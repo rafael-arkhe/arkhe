@@ -24,7 +24,7 @@ name = "arkhe-safe-core-sdk"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
-license = "MIT OR Apache-2.0"
+license = "AGPL-3.0-only"
 repository = "https://github.com/arkhe-os/safe-core-sdk"
 
 # lib disabled — project is at projects/arkhe-safe-core-sdk/

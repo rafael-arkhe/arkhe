@@ -4,7 +4,7 @@ members=["kernel/arkhe-core", "integration/auth-md", "verification/crates/arkhe-
 
 [workspace.package]
 edition = "2021"
-license = "Apache-2.0 OR MIT"
+license = "AGPL-3.0-only"
 version = "0.1.0"
 
 [workspace.dependencies]

@@ -13,7 +13,7 @@ aponta, quando solicitada, para o mecanismo que a verifica.
 - **35 membros** no workspace canónico (`safe-core-monorepo`); `cargo check --workspace` em verde
 - **Aplicação de ambiente de trabalho** (`arkhe-ui`, React + Tauri) com instaladores MSI e NSIS produzidos
 - **Updater** publicado no hashtree, versão 0.2.3
-- **Licença:** `MIT OR Apache-2.0` — textos em `LICENSE` e `LICENSE-APACHE`
+- **Licença:** `AGPL-3.0-only` — texto em `LICENSE`. Uma licença comercial está disponível com o titular do copyright.
 
 ## Estrutura
 
