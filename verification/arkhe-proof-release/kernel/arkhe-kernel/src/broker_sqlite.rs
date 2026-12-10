@@ -1,8 +1,16 @@
 //! Optional standalone durable broker journal. Does not replace PostgreSQL.
-use crate::broker::{DispatchJournal, Reservation};
+use crate::broker::{AsyncDispatchJournal, DispatchJournal, Reservation};
 use arkhe_core::Digest32;
+use async_trait::async_trait;
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
-use std::{collections::HashMap, path::Path, time::Duration};
+use std::{
+    collections::HashMap,
+    path::Path,
+    sync::Arc,
+    thread::JoinHandle,
+    time::Duration,
+};
+use tokio::sync::{mpsc, oneshot};
 
 pub struct SqliteDispatchJournal {
     connection: Connection,
@@ -198,5 +206,332 @@ impl DispatchJournal for SqliteDispatchJournal {
         }
         self.owners.remove(&slot);
         Ok(())
+    }
+}
+
+const DEFAULT_CHANNEL_CAPACITY: usize = 256;
+
+type LocalEffectFn =
+    Box<dyn FnOnce(&rusqlite::Transaction<'_>) -> Result<Vec<u8>, String> + Send + 'static>;
+
+enum JournalCommand {
+    Reserve {
+        caller: String,
+        operation: Digest32,
+        binding: Digest32,
+        reply: oneshot::Sender<Result<Reservation, String>>,
+    },
+    ReserveAuthenticated {
+        caller: String,
+        operation: Digest32,
+        binding: Digest32,
+        nonce: Digest32,
+        reply: oneshot::Sender<Result<Reservation, String>>,
+    },
+    ReservePayment {
+        caller: String,
+        operation: Digest32,
+        binding: Digest32,
+        closed_mandate: Digest32,
+        reply: oneshot::Sender<Result<Reservation, String>>,
+    },
+    Complete {
+        caller: String,
+        operation: Digest32,
+        binding: Digest32,
+        receipt: Vec<u8>,
+        reply: oneshot::Sender<Result<(), String>>,
+    },
+    TransactAuthenticated {
+        caller: String,
+        operation: Digest32,
+        binding: Digest32,
+        nonce: Digest32,
+        effect: LocalEffectFn,
+        reply: oneshot::Sender<Result<TransactionalResult, String>>,
+    },
+}
+
+struct WorkerState {
+    tx: Option<mpsc::Sender<JournalCommand>>,
+    handle: Option<JoinHandle<()>>,
+}
+
+impl Drop for WorkerState {
+    fn drop(&mut self) {
+        // Close the command channel first so the worker thread exits its loop
+        // and drops its owned SqliteDispatchJournal / rusqlite::Connection.
+        drop(self.tx.take());
+        if let Some(handle) = self.handle.take() {
+            if handle.thread().id() != std::thread::current().id() {
+                let _ = handle.join();
+            }
+        }
+    }
+}
+
+/// Async handle to a dedicated OS worker thread owning a single
+/// [`SqliteDispatchJournal`]. Cloning shares the same worker thread and SQLite
+/// connection; dropping the final handle closes the command channel and joins
+/// the worker thread cleanly.
+#[derive(Clone)]
+pub struct AsyncSqliteDispatchJournal {
+    state: Arc<WorkerState>,
+}
+
+impl AsyncSqliteDispatchJournal {
+    pub fn open(path: &Path) -> Result<Self, String> {
+        Self::open_with_capacity(path, DEFAULT_CHANNEL_CAPACITY)
+    }
+
+    pub fn open_with_capacity(path: &Path, capacity: usize) -> Result<Self, String> {
+        if capacity == 0 {
+            return Err("sqlite journal channel capacity must be at least 1".into());
+        }
+        let path_owned = path.to_path_buf();
+        let (tx, mut rx) = mpsc::channel::<JournalCommand>(capacity);
+        let (init_tx, init_rx) = std::sync::mpsc::sync_channel::<Result<(), String>>(1);
+
+        let handle = std::thread::Builder::new()
+            .name("arkhe-sqlite-journal".into())
+            .spawn(move || {
+                let mut journal = match SqliteDispatchJournal::open(&path_owned) {
+                    Ok(journal) => {
+                        let _ = init_tx.send(Ok(()));
+                        journal
+                    }
+                    Err(err) => {
+                        let _ = init_tx.send(Err(err));
+                        return;
+                    }
+                };
+
+                while let Some(cmd) = rx.blocking_recv() {
+                    match cmd {
+                        JournalCommand::Reserve {
+                            caller,
+                            operation,
+                            binding,
+                            reply,
+                        } => {
+                            let res = journal.reserve(&caller, operation, binding);
+                            let _ = reply.send(res);
+                        }
+                        JournalCommand::ReserveAuthenticated {
+                            caller,
+                            operation,
+                            binding,
+                            nonce,
+                            reply,
+                        } => {
+                            let res =
+                                journal.reserve_authenticated(&caller, operation, binding, nonce);
+                            let _ = reply.send(res);
+                        }
+                        JournalCommand::ReservePayment {
+                            caller,
+                            operation,
+                            binding,
+                            closed_mandate,
+                            reply,
+                        } => {
+                            let res = journal.reserve_payment(
+                                &caller,
+                                operation,
+                                binding,
+                                closed_mandate,
+                            );
+                            let _ = reply.send(res);
+                        }
+                        JournalCommand::Complete {
+                            caller,
+                            operation,
+                            binding,
+                            receipt,
+                            reply,
+                        } => {
+                            let res = journal.complete(&caller, operation, binding, &receipt);
+                            let _ = reply.send(res);
+                        }
+                        JournalCommand::TransactAuthenticated {
+                            caller,
+                            operation,
+                            binding,
+                            nonce,
+                            effect,
+                            reply,
+                        } => {
+                            let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                                journal.transact_authenticated(
+                                    &caller, operation, binding, nonce, effect,
+                                )
+                            }))
+                            .unwrap_or_else(|payload| {
+                                let msg = if let Some(s) = payload.downcast_ref::<&str>() {
+                                    (*s).to_owned()
+                                } else if let Some(s) = payload.downcast_ref::<String>() {
+                                    s.clone()
+                                } else {
+                                    "unknown panic".to_owned()
+                                };
+                                Err(format!("local transaction callback panicked: {msg}"))
+                            });
+                            let _ = reply.send(res);
+                        }
+                    }
+                }
+            })
+            .map_err(|e| format!("failed to spawn sqlite journal worker thread: {e}"))?;
+
+        match init_rx.recv() {
+            Ok(Ok(())) => Ok(Self {
+                state: Arc::new(WorkerState {
+                    tx: Some(tx),
+                    handle: Some(handle),
+                }),
+            }),
+            Ok(Err(err)) => {
+                drop(tx);
+                let _ = handle.join();
+                Err(err)
+            }
+            Err(_) => {
+                drop(tx);
+                let _ = handle.join();
+                Err("sqlite journal worker exited during initialization".into())
+            }
+        }
+    }
+
+    fn sender(&self) -> Result<&mpsc::Sender<JournalCommand>, String> {
+        self.state
+            .tx
+            .as_ref()
+            .ok_or_else(|| "sqlite journal worker closed".to_owned())
+    }
+
+    /// Atomic only for effects written through this same SQLite transaction.
+    /// The trusted callback MUST NOT perform network/filesystem/provider effects.
+    /// On callback error/panic the local effect, nonce and reservation roll back
+    /// without poisoning the worker thread.
+    pub async fn transact_authenticated<F>(
+        &self,
+        caller: &str,
+        operation: Digest32,
+        binding: Digest32,
+        nonce: Digest32,
+        effect: F,
+    ) -> Result<TransactionalResult, String>
+    where
+        F: FnOnce(&rusqlite::Transaction<'_>) -> Result<Vec<u8>, String> + Send + 'static,
+    {
+        let (reply_tx, reply_rx) = oneshot::channel();
+        self.sender()?
+            .send(JournalCommand::TransactAuthenticated {
+                caller: caller.to_owned(),
+                operation,
+                binding,
+                nonce,
+                effect: Box::new(effect),
+                reply: reply_tx,
+            })
+            .await
+            .map_err(|_| "sqlite journal worker closed".to_owned())?;
+        reply_rx
+            .await
+            .map_err(|_| "sqlite journal worker dropped response".to_owned())?
+    }
+}
+
+#[async_trait]
+impl AsyncDispatchJournal for AsyncSqliteDispatchJournal {
+    async fn reserve_authenticated(
+        &mut self,
+        caller: &str,
+        operation: Digest32,
+        binding: Digest32,
+        nonce: Digest32,
+    ) -> Result<Reservation, String> {
+        let (reply_tx, reply_rx) = oneshot::channel();
+        self.sender()?
+            .send(JournalCommand::ReserveAuthenticated {
+                caller: caller.to_owned(),
+                operation,
+                binding,
+                nonce,
+                reply: reply_tx,
+            })
+            .await
+            .map_err(|_| "sqlite journal worker closed".to_owned())?;
+        reply_rx
+            .await
+            .map_err(|_| "sqlite journal worker dropped response".to_owned())?
+    }
+
+    async fn reserve_payment(
+        &mut self,
+        caller: &str,
+        operation: Digest32,
+        binding: Digest32,
+        closed_mandate: Digest32,
+    ) -> Result<Reservation, String> {
+        let (reply_tx, reply_rx) = oneshot::channel();
+        self.sender()?
+            .send(JournalCommand::ReservePayment {
+                caller: caller.to_owned(),
+                operation,
+                binding,
+                closed_mandate,
+                reply: reply_tx,
+            })
+            .await
+            .map_err(|_| "sqlite journal worker closed".to_owned())?;
+        reply_rx
+            .await
+            .map_err(|_| "sqlite journal worker dropped response".to_owned())?
+    }
+
+    async fn reserve(
+        &mut self,
+        caller: &str,
+        operation: Digest32,
+        binding: Digest32,
+    ) -> Result<Reservation, String> {
+        let (reply_tx, reply_rx) = oneshot::channel();
+        self.sender()?
+            .send(JournalCommand::Reserve {
+                caller: caller.to_owned(),
+                operation,
+                binding,
+                reply: reply_tx,
+            })
+            .await
+            .map_err(|_| "sqlite journal worker closed".to_owned())?;
+        reply_rx
+            .await
+            .map_err(|_| "sqlite journal worker dropped response".to_owned())?
+    }
+
+    async fn complete(
+        &mut self,
+        caller: &str,
+        operation: Digest32,
+        binding: Digest32,
+        receipt: &[u8],
+    ) -> Result<(), String> {
+        let (reply_tx, reply_rx) = oneshot::channel();
+        self.sender()?
+            .send(JournalCommand::Complete {
+                caller: caller.to_owned(),
+                operation,
+                binding,
+                receipt: receipt.to_vec(),
+                reply: reply_tx,
+            })
+            .await
+            .map_err(|_| "sqlite journal worker closed".to_owned())?;
+        reply_rx
+            .await
+            .map_err(|_| "sqlite journal worker dropped response".to_owned())?
     }
 }

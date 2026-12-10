@@ -3,7 +3,7 @@
 use arkhe_governance::{authenticated::AuthenticatedResolver, PolicyResolver};
 use arkhe_kernel::{
     broker::{CapabilityBroker, CapabilityExecutor},
-    broker_sqlite::SqliteDispatchJournal,
+    broker_sqlite::AsyncSqliteDispatchJournal,
     ContainmentGate,
 };
 use arkhe_verify_core::policy::Context;
@@ -12,8 +12,8 @@ pub fn open<R: PolicyResolver, X: CapabilityExecutor>(
     context: Context,
     path: &std::path::Path,
     executor: X,
-) -> Result<CapabilityBroker<AuthenticatedResolver<R>, SqliteDispatchJournal, X>, String> {
-    let journal = SqliteDispatchJournal::open(path)?;
+) -> Result<CapabilityBroker<AuthenticatedResolver<R>, AsyncSqliteDispatchJournal, X>, String> {
+    let journal = AsyncSqliteDispatchJournal::open(path)?;
     Ok(CapabilityBroker::new(
         ContainmentGate::new(AuthenticatedResolver::new(resolver, context)),
         journal,
