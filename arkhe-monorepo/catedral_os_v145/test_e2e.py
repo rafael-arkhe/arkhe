@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
 """Teste end-to-end do servidor HTTP da Catedral v14.5 (thread em processo)."""
 import json
+import os
+import secrets
 import threading
 import time
 import urllib.request
 import base64
+
+os.environ.setdefault("CATHEDRAL_PASS", secrets.token_urlsafe(24))
 
 SERVER_PORT = 0  # 0 = porta efêmera; usamos fixa para simplicidade
 import socketserver
@@ -41,9 +45,11 @@ def req(path, method="GET", body=None, token=None, basic=False):
     r = urllib.request.Request(url, data=data, headers=headers, method=method)
     try:
         with urllib.request.urlopen(r, timeout=10) as resp:
-            return resp.status, json.loads(resp.read().decode())
+            raw = resp.read().decode()
+            return resp.status, (json.loads(raw) if raw else {})
     except urllib.error.HTTPError as e:
-        return e.code, json.loads(e.read().decode())
+        raw = e.read().decode()
+        return e.code, (json.loads(raw) if raw else {})
 
 
 def main():
@@ -57,6 +63,10 @@ def main():
     # 1. sem auth deve falhar
     code, _ = req("/api/health")
     results.append(("health sem auth -> 401", code == 401))
+
+    # 1b. HEAD sem auth não deve expor arquivos (401/405)
+    code, _ = req("/wormgraph.jsonl", method="HEAD")
+    results.append(("HEAD sem auth -> 401/405", code in (401, 405)))
 
     # 2. login basic
     code, body = req("/api/login", basic=True)
