@@ -1179,11 +1179,157 @@ if HAS_FLASK:
     from functools import wraps
     import hmac as _hmac
     import base64 as _b64
+    import math as _math
     import secrets as _secrets
 
     app = Flask(__name__)
     agent = None
-    _API_SECRET = os.getenv("CATEDRAL_API_SECRET", _secrets.token_hex(32))
+    _DEFAULT_TOKEN_TTL_SECONDS = 3600
+    _MAX_CLOCK_SKEW_SECONDS = 60
+
+    def _get_api_secret() -> Optional[str]:
+        secret = os.getenv("CATEDRAL_API_SECRET")
+        if not secret or not secret.strip():
+            return None
+        return secret
+
+    def _get_operator_credentials() -> Tuple[Optional[str], Optional[str]]:
+        user = os.getenv("CATEDRAL_API_USER") or os.getenv("CATHEDRAL_ADMIN") or "admin"
+        password = os.getenv("CATEDRAL_API_PASSWORD") or os.getenv("CATHEDRAL_PASS")
+        if not user or not user.strip() or not password or not password.strip():
+            return None, None
+        return user, password
+
+    def _get_token_ttl_seconds() -> int:
+        raw_ttl = os.getenv("CATEDRAL_TOKEN_TTL_SECONDS")
+        if raw_ttl is None or not raw_ttl.strip():
+            return _DEFAULT_TOKEN_TTL_SECONDS
+        try:
+            ttl = int(raw_ttl)
+            return ttl if ttl > 0 else _DEFAULT_TOKEN_TTL_SECONDS
+        except ValueError:
+            return _DEFAULT_TOKEN_TTL_SECONDS
+
+    def _validate_api_auth_config() -> None:
+        secret = _get_api_secret()
+        user, password = _get_operator_credentials()
+        if not secret or not user or not password:
+            raise RuntimeError(
+                "API authentication is not configured: CATEDRAL_API_SECRET and "
+                "CATEDRAL_API_PASSWORD (or CATHEDRAL_PASS) must be set to non-empty values."
+            )
+
+    def _issue_token_with_expiry(
+        subject: str = "admin",
+        ttl_seconds: Optional[int] = None,
+    ) -> Tuple[str, int, int]:
+        secret = _get_api_secret()
+        if not secret:
+            raise RuntimeError("CATEDRAL_API_SECRET must be configured before issuing tokens.")
+        ttl = _get_token_ttl_seconds() if ttl_seconds is None else int(ttl_seconds)
+        if ttl <= 0:
+            raise ValueError("ttl_seconds must be positive")
+        now = int(time.time())
+        exp = now + ttl
+        payload = {
+            "sub": subject,
+            "iat": now,
+            "exp": exp,
+            "nonce": _secrets.token_hex(16),
+        }
+        payload_bytes = json.dumps(
+            payload, separators=(",", ":"), sort_keys=True
+        ).encode("utf-8")
+        payload_b64 = _b64.urlsafe_b64encode(payload_bytes).rstrip(b"=").decode("ascii")
+        sig = _hmac.new(
+            secret.encode("utf-8"), payload_b64.encode("ascii"), hashlib.sha256
+        ).hexdigest()
+        return f"{payload_b64}.{sig}", exp, ttl
+
+    def _issue_token(subject: str = "admin", ttl_seconds: Optional[int] = None) -> str:
+        token, _, _ = _issue_token_with_expiry(subject=subject, ttl_seconds=ttl_seconds)
+        return token
+
+    def _verify_token(token: str) -> Optional[Dict[str, Any]]:
+        secret = _get_api_secret()
+        if not secret or not isinstance(token, str) or not token:
+            return None
+        parts = token.split(".")
+        if len(parts) != 2:
+            return None
+        payload_b64, sig = parts
+        if not payload_b64 or not sig:
+            return None
+        try:
+            expected = _hmac.new(
+                secret.encode("utf-8"), payload_b64.encode("ascii"), hashlib.sha256
+            ).hexdigest()
+        except UnicodeEncodeError:
+            return None
+        if not _hmac.compare_digest(sig, expected):
+            return None
+        try:
+            padding = "=" * (-len(payload_b64) % 4)
+            decoded = _b64.urlsafe_b64decode((payload_b64 + padding).encode("ascii"))
+            payload = json.loads(decoded.decode("utf-8"))
+        except (ValueError, TypeError, json.JSONDecodeError):
+            return None
+        if not isinstance(payload, dict):
+            return None
+        sub = payload.get("sub")
+        iat = payload.get("iat")
+        exp = payload.get("exp")
+        nonce = payload.get("nonce")
+        if not isinstance(sub, str) or not sub:
+            return None
+        if not isinstance(nonce, str) or not nonce:
+            return None
+        if (
+            not isinstance(iat, (int, float))
+            or isinstance(iat, bool)
+            or not _math.isfinite(iat)
+        ):
+            return None
+        if (
+            not isinstance(exp, (int, float))
+            or isinstance(exp, bool)
+            or not _math.isfinite(exp)
+        ):
+            return None
+        now = time.time()
+        if exp <= now or iat > exp or iat > now + _MAX_CLOCK_SKEW_SECONDS:
+            return None
+        return payload
+
+    def _extract_login_credentials() -> Tuple[Optional[str], Optional[str]]:
+        auth = request.headers.get("Authorization")
+        if auth is not None:
+            if not auth.startswith("Basic "):
+                return None, None
+            encoded = auth[len("Basic "):].strip()
+            if not encoded:
+                return None, None
+            try:
+                decoded = _b64.b64decode(encoded.encode("ascii"), validate=True).decode("utf-8")
+                if ":" not in decoded:
+                    return None, None
+                username, password = decoded.split(":", 1)
+                if not username or not password:
+                    return None, None
+                return username, password
+            except (ValueError, UnicodeDecodeError):
+                return None, None
+
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict):
+            return None, None
+        username = body.get("username") if "username" in body else body.get("user")
+        password = body.get("password")
+        if not isinstance(username, str) or not isinstance(password, str):
+            return None, None
+        if not username or not password:
+            return None, None
+        return username, password
 
     def _require_auth(f):
         @wraps(f)
@@ -1192,22 +1338,42 @@ if HAS_FLASK:
             if not auth.startswith('Bearer '):
                 return jsonify({'error': 'Unauthorized'}), 401
             token = auth[len('Bearer '):]
-            expected = _hmac.new(_API_SECRET.encode(), b'', _hmac.sha256).hexdigest()
-            if not _hmac.compare_digest(token, expected):
+            if _verify_token(token) is None:
                 return jsonify({'error': 'Unauthorized'}), 401
             return f(*args, **kwargs)
         return wrapper
-
-    def _issue_token() -> str:
-        return _hmac.new(_API_SECRET.encode(), b'', _hmac.sha256).hexdigest()
 
     @app.route('/health', methods=['GET'])
     def health():
         return jsonify({'status': 'healthy', 'version': '84', 'selo': 'CATEDRAL-OS-AGENT-2026-09-02'})
 
-    @app.route('/api/login', methods=['GET'])
+    @app.route('/api/login', methods=['POST'])
     def login():
-        return jsonify({'token': _issue_token()})
+        expected_user, expected_pass = _get_operator_credentials()
+        secret = _get_api_secret()
+        if not expected_user or not expected_pass or not secret:
+            return jsonify({'error': 'Unauthorized'}), 401
+
+        username, password = _extract_login_credentials()
+        if not username or not password:
+            return jsonify({'error': 'Unauthorized'}), 401
+
+        user_ok = _hmac.compare_digest(
+            username.encode("utf-8"), expected_user.encode("utf-8")
+        )
+        pass_ok = _hmac.compare_digest(
+            password.encode("utf-8"), expected_pass.encode("utf-8")
+        )
+        if not (user_ok and pass_ok):
+            return jsonify({'error': 'Unauthorized'}), 401
+
+        token, expires_at, expires_in = _issue_token_with_expiry(subject=expected_user)
+        return jsonify({
+            'token': token,
+            'token_type': 'Bearer',
+            'expires_at': expires_at,
+            'expires_in': expires_in,
+        })
 
     @app.route('/status', methods=['GET'])
     @_require_auth
@@ -1289,11 +1455,13 @@ if HAS_FLASK:
             'percolation_probability': perc.percolation_probability
         })
 
-    def run_api(host='0.0.0.0', port=9120):
+    def run_api(host: Optional[str] = None, port: int = 9120):
         global agent
+        _validate_api_auth_config()
+        bind_host = host or os.getenv('CATEDRAL_API_HOST') or '127.0.0.1'
         agent = CatedralOSAgent()
-        logger.info(f"API secret issuer ativo. Token via GET /api/login")
-        app.run(host=host, port=port, debug=False)
+        logger.info(f"API REST iniciada em {bind_host}:{port} (autenticação obrigatória)")
+        app.run(host=bind_host, port=port, debug=False)
 
 # ====================================================================
 # 13. PONTO DE ENTRADA PRINCIPAL
@@ -1305,7 +1473,11 @@ def main():
     parser.add_argument('--tx', help='Hash da transação para recuperação')
     parser.add_argument('--key', help='Chave privada para reenvio')
     parser.add_argument('--chain-id', type=int, default=999)
-    parser.add_argument('--host', default='0.0.0.0', help='Host da API')
+    parser.add_argument(
+        '--host',
+        default=os.getenv('CATEDRAL_API_HOST') or '127.0.0.1',
+        help='Host da API (padrão: 127.0.0.1 ou CATEDRAL_API_HOST)',
+    )
     parser.add_argument('--port', type=int, default=9120, help='Porta da API')
     parser.add_argument('--state-file', default='tgn_state.json')
     args = parser.parse_args()
@@ -1330,7 +1502,11 @@ def main():
         if not HAS_FLASK:
             logger.error("Flask não instalado. Execute: pip install flask")
             sys.exit(1)
-        run_api(host=args.host, port=args.port)
+        try:
+            run_api(host=args.host, port=args.port)
+        except RuntimeError as exc:
+            logger.error(str(exc))
+            sys.exit(1)
     elif args.mode == 'recover':
         if not args.tx or not args.key:
             logger.error("--tx e --key são obrigatórios para o modo recover")
