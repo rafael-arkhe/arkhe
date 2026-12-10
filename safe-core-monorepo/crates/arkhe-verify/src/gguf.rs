@@ -80,9 +80,12 @@
 use serde::Serialize;
 
 use arkhe_verify_wasm::encoding::{decode_base64, encode_hex};
-use arkhe_verify_wasm::{sha256_hex, Attestation, AttestationReport, TrustRoot};
+use arkhe_verify_wasm::{
+    sha256_bytes, sha256_hex, verify_parsed_attestation_inner, verify_sha256_digest, Attestation,
+    AttestationReport, TrustRoot,
+};
 
-use crate::facade::{verify_attestation, verify_sha256};
+use crate::facade::verify_sha256;
 use crate::report::Sha256Report;
 
 /// O magic de um arquivo GGUF: `GGUF`, quatro bytes.
@@ -398,30 +401,52 @@ pub fn verify_model_attestation(
     trust_root: &TrustRoot,
 ) -> GgufAttestationReport {
     let header = parse_header(model);
-    let model_digest_hex = sha256_hex(model);
+    let model_digest = sha256_bytes(model);
+    let model_digest_hex = encode_hex(&model_digest);
 
     // A atestação interpreta pelo **mesmo** tipo do core, e não por um
     // `serde_json::Value` lido a campo: o contrato é o JSON do core, e um
     // segundo parser dele seria uma segunda chance de divergir.
-    let parsed: Option<Attestation> = serde_json::from_str(attestation_json).ok();
+    let parsed: Result<Attestation, _> = serde_json::from_str(attestation_json);
 
-    let declared_payload_digest_hex = parsed
-        .as_ref()
-        .map(|attestation| attestation.payload_sha256_hex.clone());
+    let (declared_payload_digest_hex, link, payload_is_model, attestation) = match parsed {
+        Ok(parsed_attestation) => {
+            let declared = parsed_attestation.payload_sha256_hex.clone();
 
-    // Passo 1: o digest do modelo contra o que a atestação declara.
-    let link = declared_payload_digest_hex
-        .as_deref()
-        .map(|declared| verify_sha256(model, declared));
+            // Passo 1: o digest do modelo contra o que a atestação declara.
+            let link_outcome = verify_sha256_digest(&model_digest, &declared);
+            let link = Sha256Report {
+                ok: link_outcome.is_ok(),
+                expected_hex: declared.clone(),
+                computed_hex: model_digest_hex.clone(),
+                error: link_outcome.err().map(|err| err.to_string()),
+            };
 
-    // Passo 2: identidade dos bytes — sem hash, sem colisão.
-    let payload_is_model = parsed
-        .as_ref()
-        .and_then(|attestation| decode_base64(&attestation.payload_b64).ok())
-        .is_some_and(|payload| payload == model);
+            // Passo 2: identidade dos bytes — sem hash, sem colisão.
+            let decoded_payload = decode_base64(&parsed_attestation.payload_b64);
+            let payload_is_model = decoded_payload
+                .as_ref()
+                .is_ok_and(|payload| payload.as_slice() == model);
 
-    // O pipeline inteiro, do core, pela fachada.
-    let attestation = verify_attestation(attestation_json, trust_root);
+            // O pipeline inteiro do core, reusando o JSON interpretado, o
+            // payload decodificado e (quando os bytes coincidem) o digest do modelo.
+            let precomputed_digest = payload_is_model.then_some(model_digest);
+            let attestation = verify_parsed_attestation_inner(
+                &parsed_attestation,
+                decoded_payload.as_deref(),
+                precomputed_digest,
+                trust_root,
+            );
+
+            (Some(declared), Some(link), payload_is_model, attestation)
+        }
+        Err(err) => (
+            None,
+            None,
+            false,
+            AttestationReport::rejected(format!("entrada: JSON inválido: {err}")),
+        ),
+    };
 
     let link_ok = link.as_ref().is_some_and(|link| link.ok);
     let ok = header.ok && link_ok && payload_is_model && attestation.ok;
@@ -998,6 +1023,64 @@ mod tests {
         assert!(!report.payload_is_model, "sem decodificar, não há identidade");
         assert!(!report.attestation.ok);
         assert!(report.error.is_some());
+    }
+
+    #[test]
+    fn verify_model_attestation_matches_standalone_facade_reports_across_outcomes() {
+        let bytes = model();
+        let (valid_json, trust_root) = attestation_over(&bytes);
+
+        let digest_mismatch = with_field(
+            &valid_json,
+            "payload_sha256_hex",
+            serde_json::Value::String("00".repeat(32)),
+        );
+        let (other_payload_valid, other_trust_root) = attestation_over(b"outro payload qualquer");
+        let payload_mismatch_with_model_digest = with_field(
+            &other_payload_valid,
+            "payload_sha256_hex",
+            serde_json::Value::String(model_digest(&bytes)),
+        );
+        let invalid_b64 = with_field(
+            &valid_json,
+            "payload_b64",
+            serde_json::Value::String("!!!".to_string()),
+        );
+        let quorum_not_met = with_field(&valid_json, "quorum_threshold", serde_json::json!(3));
+        let quorum_below_min = with_field(&valid_json, "quorum_threshold", serde_json::json!(1));
+
+        for (label, json, root) in [
+            ("valid", valid_json.as_str(), &trust_root),
+            ("digest_mismatch", digest_mismatch.as_str(), &trust_root),
+            (
+                "other_payload_valid",
+                other_payload_valid.as_str(),
+                &other_trust_root,
+            ),
+            (
+                "payload_mismatch_with_model_digest",
+                payload_mismatch_with_model_digest.as_str(),
+                &other_trust_root,
+            ),
+            ("invalid_b64", invalid_b64.as_str(), &trust_root),
+            ("invalid_json", "não é json", &trust_root),
+            ("quorum_not_met", quorum_not_met.as_str(), &trust_root),
+            ("quorum_below_min", quorum_below_min.as_str(), &trust_root),
+        ] {
+            let report = verify_model_attestation(&bytes, json, root);
+            let standalone_attestation = crate::facade::verify_attestation(json, root);
+            assert_eq!(
+                report.attestation, standalone_attestation,
+                "divergência de AttestationReport no caso {label}"
+            );
+            if let Some(declared) = report.declared_payload_digest_hex.as_deref() {
+                assert_eq!(
+                    report.link,
+                    Some(verify_sha256(&bytes, declared)),
+                    "divergência de Sha256Report no caso {label}"
+                );
+            }
+        }
     }
 
     // --- a ausência de I/O é uma propriedade da API -----------------------

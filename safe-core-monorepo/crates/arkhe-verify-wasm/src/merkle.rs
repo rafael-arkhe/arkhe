@@ -47,7 +47,7 @@ pub fn verify_inclusion_inner(
         .map_err(|err| VerifyError::InvalidInclusionProof(err.to_string()))?;
     let root = RootHash::<Sha256>::new(root_bytes.into(), tree_size);
 
-    root.verify_inclusion(&leaf.to_vec(), leaf_index, &proof)
+    root.verify_inclusion(&leaf, leaf_index, &proof)
         .map_err(|err| VerifyError::InvalidInclusionProof(err.to_string()))
 }
 

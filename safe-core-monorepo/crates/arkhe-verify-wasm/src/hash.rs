@@ -21,7 +21,7 @@ pub fn sha256_hex(data: &[u8]) -> String {
     crate::encoding::encode_hex(&sha256_bytes(data))
 }
 
-/// Confere `SHA-256(data)` contra `expected_hex`.
+/// Confere um digest SHA-256 já calculado contra `expected_hex`.
 ///
 /// A comparação dos digests é feita com `==`, que **não** é tempo constante.
 /// Aqui isso é deliberado e não é um problema: o digest e a mensagem são
@@ -30,13 +30,24 @@ pub fn sha256_hex(data: &[u8]) -> String {
 /// de qualquer forma ao devolver `true`/`false`. A verificação que sim
 /// depende de segredo (a assinatura) usa a checagem em tempo constante da
 /// `ed25519-dalek`.
-pub fn verify_sha256_inner(data: &[u8], expected_hex: &str) -> Result<(), VerifyError> {
+pub fn verify_sha256_digest(
+    digest: &[u8; SHA256_LEN],
+    expected_hex: &str,
+) -> Result<(), VerifyError> {
     let expected = decode_fixed_hex::<SHA256_LEN>(expected_hex)?;
-    if sha256_bytes(data) == expected {
+    if digest == &expected {
         Ok(())
     } else {
         Err(VerifyError::DigestMismatch)
     }
+}
+
+/// Confere `SHA-256(data)` contra `expected_hex`.
+///
+/// Delega a comparação a [`verify_sha256_digest`], calculando o digest de
+/// `data` uma única vez.
+pub fn verify_sha256_inner(data: &[u8], expected_hex: &str) -> Result<(), VerifyError> {
+    verify_sha256_digest(&sha256_bytes(data), expected_hex)
 }
 
 #[cfg(test)]
@@ -108,5 +119,24 @@ mod tests {
     fn digest_is_32_bytes_and_payload_length_independent() {
         assert_eq!(sha256_bytes(b"").len(), SHA256_LEN);
         assert_eq!(sha256_bytes(&[0u8; 1024]).len(), SHA256_LEN);
+    }
+
+    #[test]
+    fn verify_sha256_digest_matches_verify_sha256_inner_across_outcomes() {
+        let digest = sha256_bytes(b"abc");
+        for expected in [
+            SHA256_ABC,
+            &SHA256_ABC.to_uppercase(),
+            &format!("0x{SHA256_ABC}"),
+            SHA256_EMPTY,
+            "não é hex",
+            "abcd",
+        ] {
+            assert_eq!(
+                verify_sha256_digest(&digest, expected),
+                verify_sha256_inner(b"abc", expected),
+                "divergência para expected={expected:?}"
+            );
+        }
     }
 }
