@@ -5,15 +5,19 @@
 # Servidor para hosting e resolução de DIDs did:web com suporte a DNS e DNSSEC.
 #
 # Requer: pip install flask flask-cors dnspython requests
-# Env:    DID_DOMAIN, DID_DOCUMENTS_DIR, DNS_SERVER
+# Env:    DID_DOMAIN, DID_DOCUMENTS_DIR, DNS_SERVER, DID_ADMIN_TOKEN
 # Uso:    python did_web_server_v13.py
 # =============================================================================
 from flask import Flask, jsonify, request
 from flask_cors import CORS
+import hmac
 import json
 import os
 import hashlib
+import re
 from datetime import datetime
+from pathlib import Path
+from typing import Optional
 import dns.resolver
 import dns.rdatatype
 import requests
@@ -28,6 +32,88 @@ CORS(app)
 DID_DOCUMENTS_DIR = os.environ.get("DID_DOCUMENTS_DIR", os.path.join(os.path.dirname(__file__), "documents"))
 DOMAIN = os.environ.get("DID_DOMAIN", "catedral.os")
 DNS_SERVER = os.environ.get("DNS_SERVER", "8.8.8.8")
+
+_DID_SEGMENT_RE = re.compile(r"^[A-Za-z0-9_-][A-Za-z0-9._-]*$")
+
+
+def _normalize_did_path_segments(
+    path: Optional[str],
+    *,
+    allow_colon_separator: bool = False,
+) -> tuple[str, ...]:
+    """Validate and split a relative DID path into safe path segments."""
+    if path is None:
+        return ()
+
+    if not isinstance(path, str):
+        raise ValueError("DID path must be a string")
+
+    if not path or "\x00" in path or "\\" in path:
+        raise ValueError("Invalid DID path")
+
+    if path.startswith("/") or path.endswith("/"):
+        raise ValueError("DID path must not start or end with '/'")
+
+    if allow_colon_separator:
+        if path.startswith(":") or path.endswith(":"):
+            raise ValueError("DID path must not start or end with ':'")
+        normalized = path.replace(":", "/")
+    else:
+        normalized = path
+
+    segments = normalized.split("/")
+    for segment in segments:
+        if not segment or segment in {".", ".."} or segment.startswith("."):
+            raise ValueError(f"Invalid DID path segment: {segment!r}")
+        if not _DID_SEGMENT_RE.match(segment):
+            raise ValueError(f"Disallowed characters in DID path segment: {segment!r}")
+
+    return tuple(segments)
+
+
+def _resolve_did_file_path(
+    path: Optional[str] = None,
+    *,
+    allow_colon_separator: bool = False,
+) -> Path:
+    """Resolve a DID document path strictly confined inside DID_DOCUMENTS_DIR."""
+    base_dir = Path(DID_DOCUMENTS_DIR).resolve()
+
+    if path is None:
+        target = base_dir / ".well-known" / "did.json"
+    else:
+        segments = _normalize_did_path_segments(
+            path,
+            allow_colon_separator=allow_colon_separator,
+        )
+        target = base_dir.joinpath(*segments, "did.json")
+
+    resolved_target = target.resolve()
+    if not resolved_target.is_relative_to(base_dir) or resolved_target == base_dir:
+        raise ValueError("Resolved DID path escapes DID_DOCUMENTS_DIR")
+
+    return resolved_target
+
+
+def _verify_admin_auth():
+    """Verify constant-time Bearer token or X-API-Key against DID_ADMIN_TOKEN."""
+    expected_token = os.environ.get("DID_ADMIN_TOKEN", "").strip()
+    if not expected_token:
+        return jsonify({"error": "DID creation authentication is not configured"}), 503
+
+    provided_token = ""
+    auth_header = request.headers.get("Authorization", "").strip()
+    if auth_header:
+        parts = auth_header.split(None, 1)
+        if len(parts) == 2 and parts[0].lower() == "bearer":
+            provided_token = parts[1].strip()
+    else:
+        provided_token = request.headers.get("X-API-Key", "").strip()
+
+    if not provided_token or not hmac.compare_digest(provided_token, expected_token):
+        return jsonify({"error": "Unauthorized"}), 401
+
+    return None
 
 
 # ============================================================================
@@ -60,21 +146,22 @@ class DIDWebManager:
         }
 
     @staticmethod
-    def host_did(domain: str, did_document: dict, path: str = None):
+    def host_did(domain: str, did_document: dict, path: Optional[str] = None) -> str:
         """
         Hospeda um documento DID no domínio especificado.
         - path None  -> /.well-known/did.json  (did:web:example.com)
         - path "u/a" -> /u/a/did.json          (did:web:example.com:u:a)
+        - path "u:a" -> /u/a/did.json          (did:web:example.com:u:a)
         """
-        if path:
-            file_path = os.path.join(DID_DOCUMENTS_DIR, path, "did.json")
-        else:
-            file_path = os.path.join(DID_DOCUMENTS_DIR, ".well-known", "did.json")
-
-        os.makedirs(os.path.dirname(file_path), exist_ok=True)
-        with open(file_path, "w") as f:
+        file_path = _resolve_did_file_path(path, allow_colon_separator=True)
+        file_path.parent.mkdir(parents=True, exist_ok=True)
+        base_dir = Path(DID_DOCUMENTS_DIR).resolve()
+        resolved_target = file_path.resolve()
+        if not resolved_target.is_relative_to(base_dir) or resolved_target == base_dir:
+            raise ValueError("Resolved DID path escapes DID_DOCUMENTS_DIR")
+        with open(resolved_target, "w", encoding="utf-8") as f:
             json.dump(did_document, f, indent=2)
-        return file_path
+        return str(resolved_target)
 
     @staticmethod
     def resolve_did_web(did: str, use_dns: bool = True) -> dict:
@@ -158,8 +245,11 @@ class DIDWebManager:
 def serve_did_json():
     """Serve o documento DID para o domínio raiz."""
     try:
-        with open(os.path.join(DID_DOCUMENTS_DIR, ".well-known", "did.json")) as f:
+        file_path = _resolve_did_file_path(None)
+        with open(file_path, encoding="utf-8") as f:
             return jsonify(json.load(f))
+    except ValueError:
+        return jsonify({"error": "Invalid DID path"}), 400
     except FileNotFoundError:
         return jsonify({"error": "DID document not found"}), 404
 
@@ -168,9 +258,11 @@ def serve_did_json():
 def serve_did_path(path):
     """Serve o documento DID para um path específico."""
     try:
-        file_path = os.path.join(DID_DOCUMENTS_DIR, path, "did.json")
-        with open(file_path) as f:
+        file_path = _resolve_did_file_path(path, allow_colon_separator=False)
+        with open(file_path, encoding="utf-8") as f:
             return jsonify(json.load(f))
+    except ValueError:
+        return jsonify({"error": "Invalid DID path"}), 400
     except FileNotFoundError:
         return jsonify({"error": "DID document not found"}), 404
 
@@ -178,22 +270,38 @@ def serve_did_path(path):
 @app.route('/api/did/web/create', methods=['POST'])
 def create_did_web():
     """Cria e hospeda um novo DID web."""
-    data = request.json or {}
+    auth_error = _verify_admin_auth()
+    if auth_error is not None:
+        return auth_error
+
+    data = request.get_json(silent=True) or {}
+    if not isinstance(data, dict):
+        return jsonify({"error": "Invalid JSON payload"}), 400
+
     domain = data.get('domain', DOMAIN)
     public_key = data.get('public_key')
+    raw_path = data.get('path')
 
     if not public_key:
         return jsonify({"error": "public_key required"}), 400
 
+    try:
+        segments = _normalize_did_path_segments(raw_path, allow_colon_separator=True)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+
     did = f"did:web:{domain}"
-    if data.get('path'):
-        did = f"{did}:{data.get('path')}"
+    if segments:
+        did = f"{did}:{':'.join(segments)}"
 
     document = DIDWebManager.create_did_document(did, public_key, data.get('services'))
-    DIDWebManager.host_did(domain, document, data.get('path'))
+    try:
+        DIDWebManager.host_did(domain, document, "/".join(segments) if segments else None)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
 
-    url = f"https://{domain}/{'/'.join(data.get('path').split(':'))}/did.json" \
-        if data.get('path') else f"https://{domain}/.well-known/did.json"
+    url = f"https://{domain}/{'/'.join(segments)}/did.json" \
+        if segments else f"https://{domain}/.well-known/did.json"
 
     return jsonify({
         "did": did,
