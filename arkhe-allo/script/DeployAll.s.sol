@@ -47,7 +47,7 @@ contract DeployAll {
 
         // Quadratic Funding
         qfPool = new AlloPool(deployer);
-        qf = new QuadraticFundingStrategy(address(qfPool), 7 days);
+        qf = new QuadraticFundingStrategy(address(qfPool), 7 days, oracle);
         qfPool.setStrategy(address(qf));
 
         // Dedicated Domain Allocation

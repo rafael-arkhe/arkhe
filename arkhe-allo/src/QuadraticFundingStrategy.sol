@@ -3,6 +3,8 @@ pragma solidity ^0.8.24;
 
 import {AccessControl} from "@openzeppelin/contracts/access/AccessControl.sol";
 import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+import {ECDSA} from "@openzeppelin/contracts/utils/cryptography/ECDSA.sol";
+import {MessageHashUtils} from "@openzeppelin/contracts/utils/cryptography/MessageHashUtils.sol";
 import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 
 interface IAlloPool {
@@ -13,36 +15,54 @@ interface IAlloPool {
 }
 
 /// @title QuadraticFundingStrategy — REAL QF: matchRaw_i = (Σ√c_ij)² − Σc_ij
-/// @notice Per-contribution square roots are accumulated as they arrive, so the
-///         crowd-favoring QF signal is preserved. Contributions AND the matching
-///         pool are held in the AlloPool; both are allocated then distributed, so
-///         nothing is stranded.
+/// @notice Per-donor cumulative square roots are tracked as contributions arrive,
+///         so repeat contributions from the same sender cannot inflate matching,
+///         and an oracle-signed EIP-191 donor attestation gates Sybil wallets.
+///         Contributions AND the matching pool are held in the AlloPool; both are
+///         allocated then distributed, so nothing is stranded.
 contract QuadraticFundingStrategy is AccessControl, ReentrancyGuard {
+    using ECDSA for bytes32;
+    using MessageHashUtils for bytes32;
+
+    uint256 public constant MIN_CONTRIBUTION = 1e12;
+
     IAlloPool public immutable pool;
+    address public oracle;
     uint256 public matchingPool; // matching ETH, held inside the pool
     uint256 public roundEnd;
     bool public isFinalized;
 
     struct RecipientData {
         uint256 totalContributions; // Σ c_ij (wei)
-        uint256 sumSqrt; // Σ √c_ij (integer sqrt of each contribution)
+        uint256 sumSqrt; // Σ √c_ij (integer sqrt of each donor's cumulative contribution)
         uint256 matchingAllocated;
         uint256 distributed;
         bool registered;
     }
 
     mapping(address => RecipientData) public data;
+    mapping(address => mapping(address => uint256)) public contributions;
     address[] public recipients;
 
+    event OracleUpdated(address indexed oldOracle, address indexed newOracle);
     event Contributed(address indexed recipient, address indexed from, uint256 amount);
     event MatchingCalculated(address indexed recipient, uint256 matchRaw, uint256 matchFinal);
     event Finalized(uint256 matchingPool, uint256 totalMatchRaw);
     event Distributed(address indexed recipient, uint256 amount);
 
-    constructor(address _pool, uint256 _duration) {
+    constructor(address _pool, uint256 _duration, address _oracle) {
+        require(_pool != address(0), "pool");
+        require(_oracle != address(0), "oracle");
         pool = IAlloPool(_pool);
+        oracle = _oracle;
         roundEnd = block.timestamp + _duration;
         _grantRole(DEFAULT_ADMIN_ROLE, msg.sender);
+    }
+
+    function setOracle(address _oracle) external onlyRole(DEFAULT_ADMIN_ROLE) {
+        require(_oracle != address(0), "oracle");
+        emit OracleUpdated(oracle, _oracle);
+        oracle = _oracle;
     }
 
     function registerRecipient(address r) external onlyRole(DEFAULT_ADMIN_ROLE) {
@@ -58,14 +78,28 @@ contract QuadraticFundingStrategy is AccessControl, ReentrancyGuard {
         pool.deposit{value: msg.value}();
     }
 
-    /// @notice Contribute to a recipient; ETH forwarded to the pool; Σ√c updated.
-    function contribute(address recipient) external payable nonReentrant {
+    /// @notice Helper so off-chain identity oracles and tests build the identical EIP-191 digest.
+    function donorDigest(address donor) public view returns (bytes32) {
+        return keccak256(abi.encodePacked(donor, address(this), block.chainid)).toEthSignedMessageHash();
+    }
+
+    /// @notice Contribute to a recipient; requires an oracle-signed donor identity
+    ///         attestation; ETH forwarded to the pool; per-donor Σ√c updated.
+    function contribute(address recipient, bytes calldata attestation) external payable nonReentrant {
         require(block.timestamp <= roundEnd, "round ended");
-        require(msg.value > 0, "zero");
+        require(msg.value >= MIN_CONTRIBUTION, "min contribution");
         require(data[recipient].registered, "not registered");
+
+        (address signer, ECDSA.RecoverError err,) = donorDigest(msg.sender).tryRecover(attestation);
+        require(err == ECDSA.RecoverError.NoError && signer == oracle, "unverified donor");
+
+        uint256 prev = contributions[recipient][msg.sender];
+        uint256 next = prev + msg.value;
+        contributions[recipient][msg.sender] = next;
+
         RecipientData storage d = data[recipient];
         d.totalContributions += msg.value;
-        d.sumSqrt += Math.sqrt(msg.value); // the QF signal: per-contribution sqrt
+        d.sumSqrt = d.sumSqrt - Math.sqrt(prev) + Math.sqrt(next);
         pool.deposit{value: msg.value}();
         emit Contributed(recipient, msg.sender, msg.value);
     }
