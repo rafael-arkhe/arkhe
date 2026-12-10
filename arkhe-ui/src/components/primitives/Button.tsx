@@ -13,8 +13,7 @@ export const buttonVariants = cva(
     'inline-flex shrink-0 items-center justify-center gap-2',
     'rounded-control font-medium whitespace-nowrap',
     'transition-colors select-none',
-    'outline-none focus-visible:ring-2 focus-visible:ring-focus-ring',
-    'focus-visible:ring-offset-2 focus-visible:ring-offset-surface',
+    'focus-ring',
     'disabled:pointer-events-none disabled:opacity-50',
   ],
   {
