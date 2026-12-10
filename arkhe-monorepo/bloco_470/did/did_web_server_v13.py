@@ -16,7 +16,25 @@ import hashlib
 from datetime import datetime
 import dns.resolver
 import dns.rdatatype
-import requests
+
+try:
+    from .did_web_security import (
+        DIDResolutionError,
+        DIDResponseSizeError,
+        DIDTargetValidationError,
+        fetch_did_document,
+        parse_and_validate_did_web,
+        validate_did_web_target,
+    )
+except ImportError:
+    from did_web_security import (
+        DIDResolutionError,
+        DIDResponseSizeError,
+        DIDTargetValidationError,
+        fetch_did_document,
+        parse_and_validate_did_web,
+        validate_did_web_target,
+    )
 
 app = Flask(__name__)
 CORS(app)
@@ -79,29 +97,28 @@ class DIDWebManager:
     @staticmethod
     def resolve_did_web(did: str, use_dns: bool = True) -> dict:
         """
-        Resolve um DID did:web via DNS/HTTPS.
+        Resolve um DID did:web via DNS/HTTPS com validação de alvo outbound.
         did:web:example.com        -> https://example.com/.well-known/did.json
         did:web:example.com:u:a    -> https://example.com/u/a/did.json
         """
-        parts = did.replace("did:web:", "").split(":")
-        domain = parts[0]
-        path_parts = parts[1:] if len(parts) > 1 else []
-
-        url = f"https://{domain}/{'/'.join(path_parts)}/did.json" if path_parts \
-            else f"https://{domain}/.well-known/did.json"
+        hostname, _port, _path, _url = parse_and_validate_did_web(did)
 
         # Resolve via DNS primeiro (TXT _did.<domain>), se configurado
         if use_dns:
-            dns_result = DIDWebManager._resolve_via_dns(domain)
+            dns_result = DIDWebManager._resolve_via_dns(hostname)
             if dns_result:
                 return dns_result
 
-        # Fallback: HTTP
+        # Fallback: HTTPS com validação de IP global e pinagem contra DNS rebinding
         try:
-            response = requests.get(url, timeout=10, verify=True)
-            if response.status_code == 200:
-                return response.json()
-        except Exception as e:
+            target = validate_did_web_target(did)
+        except DIDResolutionError as e:
+            print(f"DNS resolution failed: {e}")
+            return None
+
+        try:
+            return fetch_did_document(target, timeout=10)
+        except (DIDResponseSizeError, Exception) as e:
             print(f"HTTP resolution failed: {e}")
 
         return None
@@ -120,24 +137,26 @@ class DIDWebManager:
 
     @staticmethod
     def _resolve_via_dns(domain: str) -> dict:
-        """Resolve DID via DNS TXT com suporte a DNSSEC."""
+        """Resolve DID via DNS TXT com suporte a DNSSEC e validação de alvo."""
+        hostname, _port, _path, _url = parse_and_validate_did_web(f"did:web:{domain}")
         try:
             resolver = dns.resolver.Resolver()
             resolver.nameservers = [DNS_SERVER]
 
-            answers = resolver.resolve(f"_did.{domain}", dns.rdatatype.TXT, raise_on_no_answer=False)
-            for answer in answers:
-                for string in answer.strings:
-                    txt_value = string.decode()
-                    if txt_value.startswith("did:web:"):
-                        return DIDWebManager.resolve_did_web(txt_value, use_dns=False)
+            answers = resolver.resolve(f"_did.{hostname}", dns.rdatatype.TXT, raise_on_no_answer=False)
+            if answers:
+                for answer in answers:
+                    for string in answer.strings:
+                        txt_value = string.decode("utf-8", errors="strict").strip()
+                        if txt_value.startswith("did:web:"):
+                            return DIDWebManager.resolve_did_web(txt_value, use_dns=False)
 
             # Fallback: arquivo .well-known
-            url = f"https://{domain}/.well-known/did.json"
-            response = requests.get(url, timeout=5, verify=True)
-            if response.status_code == 200:
-                return response.json()
-        except dns.resolver.NoAnswer:
+            target = validate_did_web_target(f"did:web:{hostname}")
+            return fetch_did_document(target, timeout=5)
+        except DIDTargetValidationError:
+            raise
+        except (dns.resolver.NoAnswer, DIDResolutionError):
             pass
         except Exception as e:
             print(f"DNS resolution failed: {e}")
@@ -209,7 +228,11 @@ def resolve_did_web(did):
     if not did.startswith("did:web:"):
         did = f"did:web:{did}"
 
-    document = DIDWebManager.resolve_did_web(did)
+    try:
+        document = DIDWebManager.resolve_did_web(did)
+    except DIDTargetValidationError as exc:
+        return jsonify({"error": f"Invalid DID target: {exc}"}), 400
+
     if document:
         return jsonify(document)
     return jsonify({"error": "DID not found"}), 404
