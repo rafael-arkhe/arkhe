@@ -148,7 +148,8 @@ async def test_is_human_verified(gateway):
             p = await gateway.is_human("0xAlice")
     assert p.is_human is True
     assert p.score == 1.0
-    assert p.orcid_verified is True
+    assert p.orcid_verified is False
+    assert p.sanctions_clear is True
     assert p.status == VerificationStatus.VERIFIED
 
 
@@ -209,8 +210,122 @@ async def test_axiarchy_validate_approved(gateway):
 @pytest.mark.asyncio
 async def test_verify_orcid_link():
     g = PassportGateway()
-    assert await g.verify_orcid_link("0xAlice123") is True
+    # Unlinked addresses must fail closed, including legacy 0xAlice/0xArchitect prefixes
+    assert await g.verify_orcid_link("0xAlice123") is False
+    assert await g.verify_orcid_link("0xArchitect123") is False
     assert await g.verify_orcid_link("0xBob456") is False
+
+    # Explicit canonical address-to-ORCID binding must be required
+    bound_addr = "0x1111111111111111111111111111111111111111"
+    bound_orcid = "0009-0005-2697-4668"
+    g.register_orcid_binding(bound_addr, bound_orcid)
+    assert await g.verify_orcid_link(bound_addr) is True
+    assert await g.verify_orcid_link(bound_addr.upper(), bound_orcid) is True
+    assert await g.verify_orcid_link(bound_addr, "0000-0002-1825-0097") is False
+    assert await g.verify_orcid_link("0xBob456", bound_orcid) is False
+
+
+@pytest.mark.asyncio
+async def test_prefix_backdoor_rejected_fail_closed():
+    gw_no_key = PassportGateway(api_key="", scorer_id="1")
+    assert await gw_no_key.verify_dao_voter("0xAlice_inert_test_marker") is False
+    assert await gw_no_key.verify_node_access("0xArchitect_inert_test_marker") is False
+    res = await gw_no_key.axiarchy_validate("0xAlice_inert_test_marker", "treasury")
+    assert res["approved"] is False
+    assert res["orcid_verified"] is False
+
+
+@pytest.mark.asyncio
+async def test_unlinked_public_orcid_record_rejected():
+    dead_addr = "0x000000000000000000000000000000000000dead"
+    public_orcid = "0000-0002-1825-0097"
+
+    def _offline_get(url, **kwargs):
+        if "/registry/score/" in url:
+            return _mock_resp(200, {"score": "0", "status": "DONE"})
+        if "/registry/stamps/" in url:
+            return _mock_resp(200, {"items": []})
+        if "/record" in url:
+            return _mock_resp(200, {"orcid-identifier": {"path": public_orcid}, "person": {}})
+        return _mock_resp(404, {})
+
+    offline_session = AsyncMock()
+    offline_session.closed = False
+    offline_session.get = MagicMock(side_effect=_offline_get)
+
+    gw = PassportGateway(api_key="inert-test-key", scorer_id="1", session=offline_session)
+    assert await gw.verify_dao_voter(dead_addr, orcid_id=public_orcid) is False
+    assert await gw.verify_node_access(dead_addr, orcid_id=public_orcid) is False
+    proof = await gw.is_human(dead_addr, orcid_id=public_orcid)
+    assert proof.is_human is False
+    assert proof.orcid_verified is False
+    assert proof.orcid_id is None
+
+
+@pytest.mark.asyncio
+async def test_is_human_fails_closed_on_passport_error_even_with_zero_threshold():
+    gw = PassportGateway(api_key="", scorer_id="1")
+    proof = await gw.is_human("0xAlice_inert_test_marker", min_score=0.0)
+    assert proof.is_human is False
+    assert proof.status == VerificationStatus.ERROR
+
+
+@pytest.mark.asyncio
+async def test_canonical_orcid_binding_allows_verified_clean_address():
+    addr = "0xAlice123"
+    orcid = "0009-0005-2697-4668"
+    gw = PassportGateway(api_key="", scorer_id="1", orcid_bindings={addr: orcid})
+    proof = await gw.is_human(addr, orcid_id=orcid)
+    assert proof.is_human is True
+    assert proof.orcid_verified is True
+    assert proof.orcid_id == orcid
+    assert proof.sanctions_clear is True
+    assert await gw.verify_dao_voter(addr, orcid_id=orcid) is True
+    assert await gw.verify_node_access(addr, orcid_id=orcid) is True
+    assert (await gw.axiarchy_validate(addr, "vote"))["approved"] is True
+
+
+@pytest.mark.asyncio
+async def test_sanctions_screening_denies_flagged_or_failing_checks(gateway):
+    flagged_check = SanctionsCheck(
+        address="0xSanctioned",
+        risk_level=RiskLevel.SANCTIONED,
+        score=1.0,
+        is_sanctioned=True,
+    )
+    failing_screener = AsyncMock()
+    failing_screener.check_address = AsyncMock(side_effect=RuntimeError("screening offline"))
+    flagged_screener = AsyncMock()
+    flagged_screener.check_address = AsyncMock(return_value=flagged_check)
+
+    # Flagged address must be denied across all gates even with high Passport score
+    gw_flagged = PassportGateway(api_key="test-key", clean_hands=flagged_screener)
+    with patch.object(gw_flagged, "get_passport_score", AsyncMock(return_value={"score": "30.0"})), \
+         patch.object(gw_flagged, "get_passport_stamps", AsyncMock(return_value=[])):
+        proof = await gw_flagged.is_human("0xSanctioned")
+        assert proof.sanctions_clear is False
+        assert await gw_flagged.verify_dao_voter("0xSanctioned") is False
+        assert await gw_flagged.verify_node_access("0xSanctioned") is False
+        assert (await gw_flagged.axiarchy_validate("0xSanctioned", "treasury"))["approved"] is False
+
+    # Screening exception must fail closed (sanctions_clear=False)
+    gw_err = PassportGateway(api_key="test-key", clean_hands=failing_screener)
+    with patch.object(gw_err, "get_passport_score", AsyncMock(return_value={"score": "30.0"})), \
+         patch.object(gw_err, "get_passport_stamps", AsyncMock(return_value=[])):
+        proof = await gw_err.is_human("0xAlice")
+        assert proof.sanctions_clear is False
+        assert await gw_err.verify_dao_voter("0xAlice") is False
+        assert await gw_err.verify_node_access("0xAlice") is False
+        assert (await gw_err.axiarchy_validate("0xAlice", "proposal"))["approved"] is False
+
+    # Unavailable screener (None) must fail closed
+    gw_none = PassportGateway(api_key="test-key")
+    gw_none._clean_hands = None
+    with patch.object(gw_none, "get_passport_score", AsyncMock(return_value={"score": "30.0"})), \
+         patch.object(gw_none, "get_passport_stamps", AsyncMock(return_value=[])):
+        proof = await gw_none.is_human("0xAlice")
+        assert proof.sanctions_clear is False
+        assert await gw_none.verify_dao_voter("0xAlice") is False
 
 
 # ── Report ─────────────────────────────────────────────────────────
