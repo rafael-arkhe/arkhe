@@ -84,9 +84,32 @@ def create_tunnel_figure() -> go.Figure:
 def export_static_html(path: str = "dashboard.html") -> str:
     """Exporta o HTML estatico da figura atual (fallback sem Dash)."""
     fig = create_tunnel_figure()
-    html = fig.to_html(full_html=True, include_plotlyjs="cdn")
+    plot_fragment = fig.to_html(full_html=False, include_plotlyjs="cdn")
+    title = "Catedral OS v280 — Túnel de Coerência 3D"
+    html_doc = (
+        "<!DOCTYPE html>\n"
+        '<html lang="pt-BR">\n'
+        "<head>\n"
+        '    <meta charset="utf-8" />\n'
+        '    <meta name="viewport" content="width=device-width, initial-scale=1.0" />\n'
+        f"    <title>{title}</title>\n"
+        "    <style>\n"
+        "        *, *::before, *::after { box-sizing: border-box; }\n"
+        "        body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: #ffffff; color: #1a2433; }\n"
+        "        main { max-width: 100%; padding: 12px 16px; }\n"
+        "        h1 { font-size: 1.25rem; margin: 0 0 12px 0; line-height: 1.3; }\n"
+        "    </style>\n"
+        "</head>\n"
+        "<body>\n"
+        "    <main>\n"
+        f"        <h1>{title}</h1>\n"
+        f"        {plot_fragment}\n"
+        "    </main>\n"
+        "</body>\n"
+        "</html>\n"
+    )
     with open(path, "w", encoding="utf-8") as f:
-        f.write(html)
+        f.write(html_doc)
     logger.info("Dashboard estatico exportado para %s", path)
     return path
 
