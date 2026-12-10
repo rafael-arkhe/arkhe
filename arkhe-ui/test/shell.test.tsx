@@ -1,3 +1,4 @@
+import { act } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 
 import { StatusBadge } from '../src/components/primitives/StatusBadge';
@@ -52,6 +53,16 @@ describe('StatusBadge', () => {
     const { container } = render(<StatusBadge>sem estado</StatusBadge>);
     expect(q(container, '[data-slot="status-badge"]').getAttribute('data-status')).toBe('pending');
   });
+
+  it('não aplica animação infinita animate-pulse nos pontos de verified e pending', () => {
+    const verificado = render(<StatusBadge status="verified">verificado</StatusBadge>);
+    const dotVerificado = q(verificado.container, '[data-slot="status-badge-dot"]');
+    expect(dotVerificado.className).not.toContain('animate-pulse');
+
+    const pendente = render(<StatusBadge status="pending">pendente</StatusBadge>);
+    const dotPendente = q(pendente.container, '[data-slot="status-badge-dot"]');
+    expect(dotPendente.className).not.toContain('animate-pulse');
+  });
 });
 
 describe('ModeToggle', () => {
@@ -71,6 +82,17 @@ describe('ModeToggle', () => {
   it('respeita o modo que lhe passam', () => {
     const { container } = render(<ModeToggle mode="expert" />);
     expect(q(container, '[data-testid="mode-expert"]').getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('garante altura mínima >= 24px (min-h-8) e centragem nos dois botões', () => {
+    const { container } = render(<ModeToggle />);
+    for (const testId of ['mode-basic', 'mode-expert']) {
+      const btn = q(container, `[data-testid="${testId}"]`);
+      expect(btn.className).toContain('min-h-8');
+      expect(btn.className).toContain('inline-flex');
+      expect(btn.className).toContain('items-center');
+      expect(btn.className).toContain('justify-center');
+    }
   });
 });
 
@@ -103,6 +125,97 @@ describe('TopNav', () => {
     campo.value = 'leaf_hash=abc';
     campo.closest('form')!.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
     expect(onSearch).toHaveBeenCalledWith('leaf_hash=abc');
+  });
+
+  it('expande, submete e fecha a barra de pesquisa móvel com reposição de foco', () => {
+    const onSearch = vi.fn();
+    const { container } = render(<TopNav onSearch={onSearch} />);
+
+    const trigger = q(container, '[data-testid="topnav-search-toggle"]');
+    expect(trigger.getAttribute('aria-label')).toBe('Pesquisar no sistema');
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
+    const controlsId = trigger.getAttribute('aria-controls');
+    expect(controlsId).toBeTruthy();
+    expect(container.querySelector('[data-testid="topnav-mobile-search"]')).toBeNull();
+
+    click(trigger);
+
+    expect(trigger.getAttribute('aria-expanded')).toBe('true');
+    const painel = q(container, `[id="${controlsId}"]`);
+    const campoMovel = q(painel, '[data-testid="topnav-mobile-search"]') as HTMLInputElement;
+    expect(document.activeElement).toBe(campoMovel);
+
+    campoMovel.value = 'index=42';
+    campoMovel
+      .closest('form')!
+      .dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
+    expect(onSearch).toHaveBeenCalledWith('index=42');
+
+    act(() => {
+      campoMovel.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+      );
+    });
+
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
+    expect(container.querySelector('[data-testid="topnav-mobile-search"]')).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it('abre e foca a pesquisa móvel com Ctrl+K em ecrã estreito e foca a inline em desktop com Cmd+K', () => {
+    const originalMatchMedia = window.matchMedia;
+    const mockMatchMedia = (matches: boolean) => {
+      window.matchMedia = ((query: string) => ({
+        matches,
+        media: query,
+        onchange: null,
+        addListener: () => {},
+        removeListener: () => {},
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        dispatchEvent: () => false,
+      })) as unknown as typeof window.matchMedia;
+    };
+
+    try {
+      mockMatchMedia(false);
+      const { container } = render(<TopNav />);
+
+      const ctrlK = new KeyboardEvent('keydown', {
+        key: 'k',
+        ctrlKey: true,
+        bubbles: true,
+        cancelable: true,
+      });
+      act(() => {
+        window.dispatchEvent(ctrlK);
+      });
+
+      expect(ctrlK.defaultPrevented).toBe(true);
+      const campoMovel = q(container, '[data-testid="topnav-mobile-search"]');
+      expect(document.activeElement).toBe(campoMovel);
+
+      // Fecha pelo botão ESC
+      click(q(container, '[data-testid="topnav-mobile-search-close"]'));
+      expect(container.querySelector('[data-testid="topnav-mobile-search"]')).toBeNull();
+
+      // Em desktop (>= 1024px), Cmd+K foca directamente o input inline
+      mockMatchMedia(true);
+      const cmdK = new KeyboardEvent('keydown', {
+        key: 'K',
+        metaKey: true,
+        bubbles: true,
+        cancelable: true,
+      });
+      act(() => {
+        window.dispatchEvent(cmdK);
+      });
+
+      expect(cmdK.defaultPrevented).toBe(true);
+      expect(document.activeElement).toBe(q(container, '[data-testid="topnav-search"]'));
+    } finally {
+      window.matchMedia = originalMatchMedia;
+    }
   });
 });
 

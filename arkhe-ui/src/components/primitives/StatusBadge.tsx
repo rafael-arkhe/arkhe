@@ -16,9 +16,10 @@ import { cn } from '../../lib/cn';
  * não é uma "marca" nem um "erro", e tratá-lo como qualquer um dos dois
  * apagaria a distinção que o blueprint existe para mostrar.
  *
- * O ponto luminoso pulsante do blueprint só aparece em `verified` e `pending`
- * — estados transitórios ou activos. Um `error` não pulsa: é um estado final,
- * e animação num estado final sugere que ainda está a acontecer.
+ * O ponto luminoso do blueprint só aparece em estados não-terminais (`verified`,
+ * `partial` e `pending`) e renderiza de forma estática por omissão, sem
+ * pulsação infinita (WCAG 2.2 SC 2.2.2 — Pause, Stop, Hide). Um `error` não
+ * mostra ponto: é um estado final.
  */
 export const statusBadgeVariants = cva(
   [
@@ -42,9 +43,9 @@ export const statusBadgeVariants = cva(
 
 /** O estado com que um indicador luminoso é desenhado, quando o há. */
 const DOT: Record<NonNullable<StatusBadgeProps['status']>, string> = {
-  verified: 'bg-status-verified-fg animate-pulse',
+  verified: 'bg-status-verified-fg',
   partial: 'bg-status-partial-fg',
-  pending: 'bg-status-pending-fg animate-pulse',
+  pending: 'bg-status-pending-fg',
   error: 'bg-status-error-fg',
 };
 
