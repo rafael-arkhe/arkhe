@@ -53,6 +53,15 @@
   color: var(--text-secondary);
 }
 
+.app__hint:empty {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  pointer-events: none;
+}
+
 .app__code {
   font-family: var(--font-mono);
   font-size: 0.8125rem;
@@ -128,6 +137,11 @@
   white-space: pre-wrap;
   overflow-x: auto;
   color: var(--text-primary);
+}
+
+.app-failure__detail:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
 }
 
 /* --------------------------------------------------- modelo GGUF (núcleo nativo) */
