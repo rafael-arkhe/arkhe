@@ -164,26 +164,28 @@ impl WasmSandboxEvaluator {
 
 /// Locates the sandbox runner binary next to whatever executable is
 /// currently running. Handles the `cargo test` case specifically: the
-/// running test binary lives in `target/<profile>/deps/`, while `[[bin]]`
-/// targets build to `target/<profile>/` (one directory up) — both
-/// locations are tried.
+/// running test binary lives in `target/<profile>/deps/` (Cargo < 1.100)
+/// or `target/<profile>/build/<pkg>/<hash>/out/` (Cargo >= 1.100), while
+/// `[[bin]]` targets build to `target/<profile>/` — ancestor directories
+/// are searched so both Cargo layouts and co-located deployments work.
 fn find_runner_binary() -> Result<PathBuf, RsiError> {
+    if let Some(path) = option_env!("CARGO_BIN_EXE_arkhe-rsi-wasm-sandbox-runner") {
+        let p = PathBuf::from(path);
+        if p.is_file() {
+            return Ok(p);
+        }
+    }
+
     let current = std::env::current_exe()
         .map_err(|e| RsiError::Backend(format!("failed to locate the current executable: {e}")))?;
     let binary_name = format!("{RUNNER_BINARY_NAME}{}", std::env::consts::EXE_SUFFIX);
 
-    let mut candidates = Vec::new();
-    if let Some(dir) = current.parent() {
-        candidates.push(dir.join(&binary_name));
-        if let Some(parent_dir) = dir.parent() {
-            candidates.push(parent_dir.join(&binary_name));
-        }
-    }
+    let candidates: Vec<PathBuf> = current.ancestors().skip(1).take(6).map(|dir| dir.join(&binary_name)).collect();
 
     candidates.into_iter().find(|p| p.is_file()).ok_or_else(|| {
         RsiError::Backend(format!(
             "could not find the sandbox runner binary ({binary_name}) next to the current executable \
-             ({}) or its parent directory — run `cargo build --bin {RUNNER_BINARY_NAME}` first",
+             ({}) or its ancestor directories — run `cargo build --bin {RUNNER_BINARY_NAME}` first",
             current.display()
         ))
     })
