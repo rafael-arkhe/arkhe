@@ -164,26 +164,33 @@ impl WasmSandboxEvaluator {
 
 /// Locates the sandbox runner binary next to whatever executable is
 /// currently running. Handles the `cargo test` case specifically: the
-/// running test binary lives in `target/<profile>/deps/`, while `[[bin]]`
-/// targets build to `target/<profile>/` (one directory up) — both
-/// locations are tried.
+/// running test binary may live in `target/<profile>/deps/` or (in Cargo
+/// 1.100+) `target/<profile>/build/<pkg>/<hash>/out/`, while `[[bin]]`
+/// targets build to `target/<profile>/` — ancestor directories up to
+/// `target/<profile>/` are tried, as well as `CARGO_BIN_EXE_*` if set.
 fn find_runner_binary() -> Result<PathBuf, RsiError> {
+    if let Some(path) = std::env::var_os("CARGO_BIN_EXE_arkhe-rsi-wasm-sandbox-runner") {
+        let candidate = PathBuf::from(path);
+        if candidate.is_file() {
+            return Ok(candidate);
+        }
+    }
+
     let current = std::env::current_exe()
         .map_err(|e| RsiError::Backend(format!("failed to locate the current executable: {e}")))?;
     let binary_name = format!("{RUNNER_BINARY_NAME}{}", std::env::consts::EXE_SUFFIX);
 
-    let mut candidates = Vec::new();
-    if let Some(dir) = current.parent() {
-        candidates.push(dir.join(&binary_name));
-        if let Some(parent_dir) = dir.parent() {
-            candidates.push(parent_dir.join(&binary_name));
-        }
-    }
+    let candidate = current
+        .ancestors()
+        .skip(1)
+        .take(6)
+        .map(|dir| dir.join(&binary_name))
+        .find(|p| p.is_file());
 
-    candidates.into_iter().find(|p| p.is_file()).ok_or_else(|| {
+    candidate.ok_or_else(|| {
         RsiError::Backend(format!(
             "could not find the sandbox runner binary ({binary_name}) next to the current executable \
-             ({}) or its parent directory — run `cargo build --bin {RUNNER_BINARY_NAME}` first",
+             ({}) or in its ancestor directories — run `cargo build --bin {RUNNER_BINARY_NAME}` first",
             current.display()
         ))
     })
