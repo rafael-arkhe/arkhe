@@ -17,8 +17,8 @@
 //!
 //! See `manager.rs` for the secret-custody model (the manager does not
 //! retain a VM's signing key past `create_vm`) and
-//! `../../docs/decisions/ADR-0001-two-pqc-crates.md` for why this crate
-//! uses `arkhe-crypto-pqc` specifically, not `arkhe-pqc-core`.
+//! `../../docs/decisions/ADR-0001-two-pqc-crates.md` for the workspace's
+//! `arkhe-crypto-pqc` zeroization guarantees.
 
 #![deny(unsafe_code)]
 

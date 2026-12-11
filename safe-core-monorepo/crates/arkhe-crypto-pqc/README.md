@@ -4,11 +4,9 @@ Hybrid post-quantum cryptography: Ed25519 + ML-DSA-65 (FIPS 204) signatures,
 ML-KEM-1024 (FIPS 203) key encapsulation with HKDF-SHA256 derivation.
 
 Uses [`fips204`](https://docs.rs/fips204) / [`fips203`](https://docs.rs/fips203)
-— pure-Rust implementations, no C toolchain required. See
-[`arkhe-pqc-core`](../arkhe-pqc-core) for a separate implementation of the
-same idea using `pqcrypto-dilithium`/`pqcrypto-mlkem` (PQClean C bindings)
-instead; the two are independent by design, not one superseding the other
-— see [ADR-0001](../../docs/decisions/ADR-0001-two-pqc-crates.md) for why.
+— pure-Rust implementations, no C toolchain required. This is the sole
+post-quantum cryptography crate in the workspace — see
+[ADR-0001](../../docs/decisions/ADR-0001-two-pqc-crates.md).
 
 ## Status
 
