@@ -1,10 +1,9 @@
 // web/catedral_ext.js
 // Extensão do Painel da Catedral — camadas constitucionais (bloco 1070+).
 //
-// Módulo autónomo: define `updateCatedralState()` e funções de desenho por
-// camada. Espera um objeto global `state` (padrão dos sketches p5.js da
-// Catedral). O sketch principal regista `updateCatedralState()` no loop
-// `draw()`. Também hidrata o DOM lateral (ledger, substratos, selo).
+// Módulo autónomo: define `updateCatedralState()` e funções de renderização
+// SVG/DOM por camada. Espera um objeto global `state`. O controlador raiz
+// (`catedral_sketch.js`) invoca `updateCatedralState()` periodicamente.
 //
 // ⚠️ STATUS: PROTÓTIPO VISUAL (mockup). Todos os dados são ESTÁTICOS —
 // simulados no cliente. NÃO conectado a nenhum backend /api/v1. Nenhuma
@@ -17,6 +16,10 @@
 //     Λ=1 exigiria latência nula — docs/coherence_metric.md:17).
 
 /* global state */
+
+const PHI_MIN = 0.577350;
+const PHI_MAX = 0.999900;
+const PHI_ARC_LENGTH = Math.PI * 84; // semicircle radius = 84 in viewBox 0 0 240 150
 
 // ─── Dados estáticos: 19 Invariantes Constitucionais ────────────────────────
 // Segmentos em inglês não isentos (WCAG 2.2 SC 3.1.2 / Technique H58) são
@@ -70,6 +73,8 @@ function renderLangSegments(el, segments) {
 }
 
 function segmentsToText(segments) {
+    if (typeof segments === 'string') return segments;
+    if (!Array.isArray(segments)) return '';
     let out = '';
     for (let i = 0; i < segments.length; i++) {
         const seg = segments[i];
@@ -78,16 +83,14 @@ function segmentsToText(segments) {
     return out;
 }
 
-function buildInvariantSegments(inv, ok) {
-    const segments = [inv[0] + ' ('];
+function buildInvariantDescSegments(inv) {
+    const segments = [' — '];
     if (Array.isArray(inv[1])) {
         for (let i = 0; i < inv[1].length; i++) segments.push(inv[1][i]);
     } else {
         segments.push(inv[1]);
     }
-    segments.push('): ');
-    segments.push(ok ? { text: 'PASS', lang: 'en' } : 'VIOLADO');
-    segments.push(' — ');
+    segments.push(': ');
     if (Array.isArray(inv[2])) {
         for (let i = 0; i < inv[2].length; i++) segments.push(inv[2][i]);
     } else {
@@ -98,14 +101,14 @@ function buildInvariantSegments(inv, ok) {
 
 // ─── Substratos ativos (mais recentes) ──────────────────────────────────────
 const CATEDRAL_SUBSTRATOS = [
-    { id: '546-LASER-PHOTONIC-ENGINE',        v: 'v1.1', phi: 0.994 },
-    { id: '565-TLSNOTARY-BRIDGE',             v: 'v2.0', phi: 0.999 },
-    { id: '569-TELEPORT-QUANTUM-LINK',        v: 'v1.0', phi: 0.988 },
-    { id: '570-CLAUDE-CODE-ORCHESTRATOR',     v: 'v1.0', phi: 0.984 },
-    { id: 'KSM680-TORUS-TELEPORT',            v: 'v1.0', phi: 0.976 },
-    { id: '924-POTT-INTERPLANETARY-TRANSPORT',v: 'v359.0', phi: 0.990 },
-    { id: '972-ARKHE-BITCOIN',                v: 'v360.0', phi: 0.997 },
-    { id: 'FIELD-STABILITY-COHERENCE',        v: 'v375.5', phi: 0.984 },
+    { id: '546-LASER-PHOTONIC-ENGINE',         v: 'v1.1',   phi: 0.994 },
+    { id: '565-TLSNOTARY-BRIDGE',              v: 'v2.0',   phi: 0.999 },
+    { id: '569-TELEPORT-QUANTUM-LINK',         v: 'v1.0',   phi: 0.988 },
+    { id: '570-CLAUDE-CODE-ORCHESTRATOR',      v: 'v1.0',   phi: 0.984 },
+    { id: 'KSM680-TORUS-TELEPORT',             v: 'v1.0',   phi: 0.976 },
+    { id: '924-POTT-INTERPLANETARY-TRANSPORT', v: 'v359.0', phi: 0.990 },
+    { id: '972-ARKHE-BITCOIN',                 v: 'v360.0', phi: 0.997 },
+    { id: 'FIELD-STABILITY-COHERENCE',         v: 'v375.5', phi: 0.984 },
 ];
 
 const CATEDRAL_SELO =
@@ -117,124 +120,214 @@ const CATEDRAL_SELO =
 //   Cadeia real .. bloco_*.json encadeados por hash_anterior (git SHA-256)
 const CATEDRAL_DATA_ORIGIN = 'MOCK · dados estáticos · sem /api/v1';
 
-// ─── Camada de rótulo de origem (honestidade) ───────────────────────────────
-function drawDataOrigin() {
-    fill('#fbbf24');
-    textAlign(LEFT, TOP);
-    textSize(9);
-    text('FONTE: ' + CATEDRAL_DATA_ORIGIN, 24, height - 18);
+function clamp(val, min, max) {
+    return Math.min(Math.max(val, min), max);
 }
 
-// ─── Camada Φ_C (Gap-1) ─────────────────────────────────────────────────────
-function drawPhiGauge(phi) {
-    const x = 120, y = 150, r = 64;
+// ─── Camada Φ_C (Gap-1) em SVG nativo ───────────────────────────────────────
+function renderPhiGauge(phi) {
+    const clamped = clamp(phi, PHI_MIN, PHI_MAX);
+    const ratio = (clamped - PHI_MIN) / (PHI_MAX - PHI_MIN);
+    const dashOffset = PHI_ARC_LENGTH * (1 - ratio);
+    const strokeColor = phi >= 0.98 ? '#4ade80' : (phi > PHI_MIN ? '#fbbf24' : '#f87171');
+    const phiStr = phi.toFixed(4);
 
-    // Arco base (banda constitucional Gap-1)
-    push();
-    strokeWeight(12);
-    stroke('#1e2740');
-    noFill();
-    arc(x, y, r * 2, r * 2, PI, TWO_PI);
+    const svgEl = document.getElementById('phi-gauge-svg');
+    if (svgEl) {
+        svgEl.setAttribute('aria-valuenow', phiStr);
+        svgEl.setAttribute('aria-valuetext', 'Φ_C ' + phiStr + ' na jurisdição [0.577350, 0.999900]');
+    }
 
-    // Setor válido: 0.577350 (180°) .. 0.999900 (~359°)
-    const start = map(0.577350, 0.577350, 0.999900, PI, TWO_PI);
-    const stop  = map(constrain(phi, 0.577350, 0.999900), 0.577350, 0.999900, PI, TWO_PI);
-    stroke(phi >= 0.98 ? '#4ade80' : (phi > 0.577350 ? '#fbbf24' : '#f87171'));
-    arc(x, y, r * 2, r * 2, start, stop);
-    pop();
+    const activeArc = document.getElementById('phi-arc-active');
+    if (activeArc) {
+        activeArc.setAttribute('stroke', strokeColor);
+        activeArc.setAttribute('stroke-dasharray', PHI_ARC_LENGTH.toFixed(2));
+        activeArc.setAttribute('stroke-dashoffset', dashOffset.toFixed(2));
+    }
 
-    fill(phi >= 0.98 ? '#4ade80' : phi > 0.577350 ? '#fbbf24' : '#f87171');
-    textAlign(CENTER, CENTER);
-    textStyle(BOLD);
-    textSize(26);
-    text(phi.toFixed(4), x, y - 8);
-    textStyle(NORMAL);
-    textSize(10);
-    fill(150);
-    text('Φ_C · Gap-1', x, y + 18);
-    text('jurisdição [0.577350, 0.999900]', x, y + 32);
+    const valueText = document.getElementById('phi-gauge-value');
+    if (valueText && valueText.textContent !== phiStr) {
+        valueText.textContent = phiStr;
+    }
+
+    const primaryMeta = document.getElementById('phi-meta-primary');
+    if (primaryMeta) {
+        primaryMeta.style.color = strokeColor;
+    }
 }
 
-// ─── Camada dos 19 invariantes ──────────────────────────────────────────────
-function drawInvariantsGrid() {
-    const cols = 4, cellW = 118, cellH = 30;
-    const x0 = 24, y0 = 40;
-    textAlign(LEFT, TOP);
-    fill('#c7d2fe');
-    textSize(11);
-    text('INVARIANTES CONSTITUCIONAIS (19/19)', x0, 14);
+// ─── Camada dos 19 invariantes em CSS Grid nativo ───────────────────────────
+function renderInvariantsGrid() {
+    const gridEl = document.getElementById('invariants-grid');
+    if (!gridEl) return;
 
-    noStroke();
-    CATEDRAL_INVARIANTS.forEach(function (inv, i) {
-        const col = i % cols, row = Math.floor(i / cols);
-        const x = x0 + col * cellW, y = y0 + row * cellH;
-        const ok = state.invariantes[inv[0]] !== false;
-        fill(ok ? '#0d1120' : '#2a1420');
-        rect(x, y, cellW - 6, cellH - 6, 3);
-        fill(ok ? '#4ade80' : '#f87171');
-        ellipse(x + 8, y + 10, 5.5, 5.5);
-        fill('#e2e8f0');
-        textSize(9);
-        text(inv[0], x + 16, y + 5);
-        fill(ok ? '#94a3b8' : '#fbbf24');
-        textSize(7);
-        text(ok ? 'PASS' : 'VIOLADO', x + 16, y + 16);
+    const invCount = CATEDRAL_INVARIANTS.length;
+    let okCount = 0;
+
+    if (gridEl.childElementCount !== invCount) {
+        gridEl.textContent = '';
+        CATEDRAL_INVARIANTS.forEach(function (inv) {
+            const ok = state.invariantes[inv[0]] !== false;
+            if (ok) okCount++;
+
+            const li = document.createElement('li');
+            li.className = 'invariant-item' + (ok ? '' : ' is-bad');
+            li.title = segmentsToText(inv[1]) + ' — ' + segmentsToText(inv[2]);
+
+            const nameWrap = document.createElement('span');
+            nameWrap.className = 'invariant-name-wrap';
+
+            const dot = document.createElement('span');
+            dot.className = 'pill ' + (ok ? 'ok' : 'bad');
+            dot.setAttribute('aria-hidden', 'true');
+            nameWrap.appendChild(dot);
+
+            const name = document.createElement('span');
+            name.className = 'invariant-name';
+            name.textContent = inv[0];
+            nameWrap.appendChild(name);
+
+            const badge = document.createElement('span');
+            badge.className = 'invariant-status ' + (ok ? 'is-ok' : 'is-bad');
+            badge.textContent = ok ? 'PASS' : 'VIOLADO';
+            if (ok) {
+                badge.setAttribute('lang', 'en');
+            }
+
+            const srDesc = document.createElement('span');
+            srDesc.className = 'sr-only';
+            renderLangSegments(srDesc, buildInvariantDescSegments(inv));
+
+            li.appendChild(nameWrap);
+            li.appendChild(badge);
+            li.appendChild(srDesc);
+            gridEl.appendChild(li);
+        });
+    } else {
+        const items = gridEl.children;
+        for (let i = 0; i < invCount; i++) {
+            const inv = CATEDRAL_INVARIANTS[i];
+            const ok = state.invariantes[inv[0]] !== false;
+            if (ok) okCount++;
+
+            const li = items[i];
+            const expectedClass = 'invariant-item' + (ok ? '' : ' is-bad');
+            if (li.className !== expectedClass) {
+                li.className = expectedClass;
+                const dot = li.querySelector('.pill');
+                if (dot) dot.className = 'pill ' + (ok ? 'ok' : 'bad');
+                const badge = li.querySelector('.invariant-status');
+                if (badge) {
+                    badge.className = 'invariant-status ' + (ok ? 'is-ok' : 'is-bad');
+                    badge.textContent = ok ? 'PASS' : 'VIOLADO';
+                    if (ok) {
+                        badge.setAttribute('lang', 'en');
+                    } else {
+                        badge.removeAttribute('lang');
+                    }
+                }
+            }
+        }
+    }
+
+    const headingEl = document.getElementById('invariants-heading');
+    const headingText = 'Invariantes Constitucionais (' + okCount + '/' + invCount + ')';
+    if (headingEl && headingEl.textContent !== headingText) {
+        headingEl.textContent = headingText;
+    }
+
+    return { okCount: okCount, invCount: invCount };
+}
+
+// ─── Camada do mini-ledger (TemporalChain) em DOM nativo ────────────────────
+function renderLedgerMini() {
+    const entries = state.chain;
+    const dotsEl = document.getElementById('ledger-mini-dots');
+    if (dotsEl && dotsEl.childElementCount !== entries.length) {
+        dotsEl.textContent = '';
+        for (let i = 0; i < entries.length; i++) {
+            const dot = document.createElement('span');
+            dot.className = 'pill ' + (entries[i].ok ? 'ok' : 'bad');
+            dotsEl.appendChild(dot);
+        }
+    }
+
+    const summaryEl = document.getElementById('ledger-mini-summary');
+    const summaryText = entries.length + ' blocos selados · hashes SHA-256 encadeados';
+    if (summaryEl && summaryEl.textContent !== summaryText) {
+        summaryEl.textContent = summaryText;
+    }
+
+    const anchorEl = document.getElementById('ledger-mini-anchor');
+    const last = entries[entries.length - 1];
+    if (anchorEl && last) {
+        const expected = 'última âncora: bloco ' + last.bloco + ' (' + last.nome + ')';
+        if (anchorEl.dataset.rendered !== expected) {
+            anchorEl.dataset.rendered = expected;
+            anchorEl.textContent = '';
+            anchorEl.appendChild(document.createTextNode('última âncora: '));
+            const b = document.createElement('b');
+            b.textContent = 'bloco ' + last.bloco + ' (' + last.nome + ')';
+            anchorEl.appendChild(b);
+        }
+    }
+}
+
+// ─── Camada de healthcheck (Runtime-3) em DOM nativo ────────────────────────
+function renderHealth() {
+    const listEl = document.getElementById('health-list');
+    if (!listEl) return;
+
+    const healthy = state.health.runtime && state.health.audit === null;
+    const rows = [
+        {
+            ok: healthy,
+            primary: true,
+            segments: ['Healthcheck: ' + (healthy ? 'OK' : 'FALHA') + ' · proc. (Runtime-3)'],
+        },
+        {
+            ok: Boolean(state.health.runtime),
+            primary: false,
+            segments: ['venv /arkhe/venv (Runtime-2): ' + (state.health.runtime ? 'ISOLADO' : 'VIOLADO')],
+        },
+        {
+            ok: state.health.audit === null,
+            primary: false,
+            segments: ['loopseal-2 ', { text: 'proof log', lang: 'en' }, ': ' + (state.health.audit === null ? 'IMUTÁVEL' : 'ALTERADO')],
+        },
+        {
+            ok: Boolean(state.health.pg),
+            primary: false,
+            segments: ['provenance-1 tlsnotary: ' + (state.health.pg ? 'NOTARIZADO' : 'PENDENTE')],
+        },
+    ];
+
+    const key = rows.map(function (r) { return (r.ok ? '1' : '0') + segmentsToText(r.segments); }).join('|');
+    if (listEl.dataset.rendered === key) return;
+    listEl.dataset.rendered = key;
+
+    listEl.textContent = '';
+    rows.forEach(function (r) {
+        const li = document.createElement('li');
+        li.className = 'health-item ' + (r.primary ? 'is-primary' : (r.ok ? 'is-ok' : 'is-bad'));
+        const dot = document.createElement('span');
+        dot.className = 'pill ' + (r.ok ? 'ok' : 'bad');
+        dot.setAttribute('aria-hidden', 'true');
+        li.appendChild(dot);
+        const textSpan = document.createElement('span');
+        renderLangSegments(textSpan, r.segments);
+        li.appendChild(textSpan);
+        listEl.appendChild(li);
     });
 }
 
-// ─── Camada do ledger (TemporalChain) ───────────────────────────────────────
-function drawLedgerMini() {
-    fill('#c7d2fe');
-    textSize(11);
-    textAlign(LEFT, TOP);
-    text('TEMPORALCHAIN · LEDGER (append-only)', 24, 196);
-
-    push();
-    textAlign(LEFT, TOP);
-    noStroke();
-    fill('#1e2740');
-    const barW = 280, barH = 56;
-    rect(24, 212, barW, barH, 4);
-
-    const entries = state.chain;
-    for (let i = 0; i < Math.min(entries.length, 5); i++) {
-        fill(entries[i].ok ? '#4ade80' : '#f87171');
-        ellipse(24 + 12 + i * 16, 224, 7, 7);
+// ─── Camada de rótulo de origem (honestidade) ───────────────────────────────
+function renderDataOrigin() {
+    const bannerEl = document.getElementById('data-origin-banner');
+    const expected = 'FONTE: ' + CATEDRAL_DATA_ORIGIN;
+    if (bannerEl && bannerEl.textContent !== expected) {
+        bannerEl.textContent = expected;
     }
-    fill('#94a3b8');
-    textSize(8);
-    text(entries.length + ' blocos selados · hashes SHA-256 encadeados', 24 + 90, 222);
-    const last = entries[entries.length - 1];
-    if (last) {
-        fill('#c7d2fe');
-        textSize(9);
-        text('última âncora: bloco ' + last.bloco + ' (' + last.nome + ')', 24 + 9, 248);
-    }
-    pop();
-}
-
-// ─── Camada de healthcheck (Runtime-3) ──────────────────────────────────────
-function drawHealth() {
-    push();
-    translate(24, 300);
-    const healthy = state.health.runtime && state.health.audit === null;
-    fill(healthy ? '#4ade80' : '#f87171');
-    ellipse(0, 0, 12, 12);
-    fill('#c7d2fe');
-    textSize(10);
-    textAlign(LEFT, CENTER);
-    text('Healthcheck: ' + (healthy ? 'OK' : 'FALHA') + ' · proc. (Runtime-3)', 20, 0);
-
-    fill(state.health.runtime ? '#4ade80' : '#f87171');
-    text('venv /arkhe/venv (Runtime-2): ' + (state.health.runtime ? 'ISOLADO' : 'VIOLADO'), 20, 20);
-
-    fill(state.health.audit === null ? '#4ade80' : '#f87171');
-    text('loopseal-2 proof log: ' + (state.health.audit === null ? 'IMUTÁVEL' : 'ALTERADO'), 20, 40);
-
-    const pg = state.health.pg;
-    fill(pg ? '#4ade80' : '#f87171');
-    text('provenance-1 tlsnotary: ' + (pg ? 'NOTARIZADO' : 'PENDENTE'), 20, 60);
-    pop();
 }
 
 // ─── Atualização periódica do estado + hidratação DOM ───────────────────────
@@ -333,7 +426,7 @@ function updateCatedralState(options) {
     if (!state._catedral.chain) {
         state._catedral.chain = true;
         const ledger = [
-            { bloco: 1058, nome: 'errata-chain closeout',      ok: true },
+            { bloco: 1058, nome: 'errata-chain closeout',       ok: true },
             { bloco: 1052, nome: 'consolidação MEV+ANTH+ARKHE', ok: true },
             { bloco: 1008, nome: 'ponte consciência host',      ok: true },
             { bloco: 1009, nome: 'lean-bridge',                 ok: true },
@@ -344,141 +437,44 @@ function updateCatedralState(options) {
         state.chain = ledger.concat(state.chain);
     }
 
-    if (!opts.skipCanvas && typeof drawPhiGauge === 'function' && typeof fill === 'function') {
-        drawPhiGauge(state._catedral.phi);
-        drawInvariantsGrid();
-        drawLedgerMini();
-        drawHealth();
-        drawDataOrigin();
-    }
-    hydrateDom(isInitial || shouldMutateTelemetry);
+    renderPhiGauge(state._catedral.phi);
+    const invSummary = renderInvariantsGrid() || {
+        okCount: CATEDRAL_INVARIANTS.length,
+        invCount: CATEDRAL_INVARIANTS.length,
+    };
+    renderLedgerMini();
+    renderHealth();
+    renderDataOrigin();
+    hydrateDom(isInitial || shouldMutateTelemetry, invSummary);
 }
 
-// ─── Hidratação do DOM lateral e resumo acessível (fora do canvas p5) ───────
-function hydrateDom(updateClock) {
-    const cache = state._catedral._domCache || (state._catedral._domCache = {
-        invTexts: [],
-        healthTexts: [],
-        ariaLabel: null,
-        phiText: null,
-        invHeading: null,
-        ledgerText: null,
-        originText: null,
-    });
-
+// ─── Hidratação do DOM lateral e barra de métricas ──────────────────────────
+function hydrateDom(updateClock, invSummary) {
     const setText = function (id, val) {
         const el = document.getElementById(id);
         if (el && el.textContent !== val) el.textContent = val;
     };
 
     const phiStr = state._catedral.phi.toFixed(4);
-    const invCount = CATEDRAL_INVARIANTS.length;
-    let okCount = 0;
-    const invSegments = new Array(invCount);
-    const invTexts = new Array(invCount);
-    for (let i = 0; i < invCount; i++) {
-        const inv = CATEDRAL_INVARIANTS[i];
-        const ok = state.invariantes[inv[0]] !== false;
-        if (ok) okCount++;
-        invSegments[i] = buildInvariantSegments(inv, ok);
-        invTexts[i] = segmentsToText(invSegments[i]);
+    let invCount = CATEDRAL_INVARIANTS.length;
+    let okCount = invCount;
+    if (invSummary && typeof invSummary.okCount === 'number' && typeof invSummary.invCount === 'number') {
+        okCount = invSummary.okCount;
+        invCount = invSummary.invCount;
+    } else {
+        okCount = 0;
+        for (let i = 0; i < invCount; i++) {
+            if (state.invariantes[CATEDRAL_INVARIANTS[i][0]] !== false) okCount++;
+        }
     }
-
-    const healthy = state.health.runtime && state.health.audit === null;
-    const healthTexts = [
-        'Healthcheck: ' + (healthy ? 'OK' : 'FALHA') + ' · proc. (Runtime-3)',
-        'venv /arkhe/venv (Runtime-2): ' + (state.health.runtime ? 'ISOLADO' : 'VIOLADO'),
-        'loopseal-2 proof log: ' + (state.health.audit === null ? 'IMUTÁVEL' : 'ALTERADO'),
-        'provenance-1 tlsnotary: ' + (state.health.pg ? 'NOTARIZADO' : 'PENDENTE'),
-    ];
+    const healthy = Boolean(state.health && state.health.runtime && state.health.audit === null);
 
     setText('stat-phi', phiStr);
     setText('stat-bloco', String(state.chain[state.chain.length - 1].bloco));
     setText('stat-sub', String(CATEDRAL_SUBSTRATOS.length));
     setText('stat-inv', okCount + '/' + invCount);
 
-    // Resumo semântico do canvas (#catedral-telemetry-summary) — atualiza apenas em diff
-    const phiSummaryText = 'Coerência constitucional Φ_C (Gap-1): ' + phiStr + ' · jurisdição [0.577350, 0.999900]';
-    if (cache.phiText !== phiSummaryText) {
-        setText('summary-phi', phiSummaryText);
-        cache.phiText = phiSummaryText;
-    }
-
-    const invHeadingText = 'Invariantes Constitucionais (' + okCount + '/' + invCount + ')';
-    if (cache.invHeading !== invHeadingText) {
-        setText('summary-invariants-heading', invHeadingText);
-        cache.invHeading = invHeadingText;
-    }
-
-    const invListEl = document.getElementById('summary-invariants');
-    if (invListEl) {
-        if (invListEl.childElementCount === 0) {
-            for (let i = 0; i < invCount; i++) {
-                const li = document.createElement('li');
-                renderLangSegments(li, invSegments[i]);
-                invListEl.appendChild(li);
-                cache.invTexts[i] = invTexts[i];
-            }
-        } else {
-            const items = invListEl.children;
-            for (let i = 0; i < invCount && i < items.length; i++) {
-                if (cache.invTexts[i] !== invTexts[i]) {
-                    renderLangSegments(items[i], invSegments[i]);
-                    cache.invTexts[i] = invTexts[i];
-                }
-            }
-        }
-    }
-
-    const lastEntry = state.chain[state.chain.length - 1];
-    const ledgerSummaryText = state.chain.length + ' blocos selados · hashes SHA-256 encadeados' +
-        (lastEntry ? ' · última âncora: bloco ' + lastEntry.bloco + ' (' + lastEntry.nome + ')' : '');
-    if (cache.ledgerText !== ledgerSummaryText) {
-        setText('summary-ledger', ledgerSummaryText);
-        cache.ledgerText = ledgerSummaryText;
-    }
-
-    const healthListEl = document.getElementById('summary-health');
-    if (healthListEl) {
-        if (healthListEl.childElementCount === 0) {
-            for (let i = 0; i < healthTexts.length; i++) {
-                const li = document.createElement('li');
-                li.textContent = healthTexts[i];
-                healthListEl.appendChild(li);
-                cache.healthTexts[i] = healthTexts[i];
-            }
-        } else {
-            const items = healthListEl.children;
-            for (let i = 0; i < healthTexts.length && i < items.length; i++) {
-                if (cache.healthTexts[i] !== healthTexts[i]) {
-                    items[i].textContent = healthTexts[i];
-                    cache.healthTexts[i] = healthTexts[i];
-                }
-            }
-        }
-    }
-
-    const originSummaryText = 'Fonte: ' + CATEDRAL_DATA_ORIGIN;
-    if (cache.originText !== originSummaryText) {
-        setText('summary-origin', originSummaryText);
-        cache.originText = originSummaryText;
-    }
-
-    // Atualiza aria-label do <canvas> somente quando o valor muda
-    const canvasAriaLabel =
-        'Painel da Catedral: Φ_C ' + phiStr + ', ' +
-        okCount + '/' + invCount + ' invariantes ativos, ' +
-        state.chain.length + ' blocos no TemporalChain, healthcheck ' +
-        (healthy ? 'OK' : 'FALHA');
-    if (cache.ariaLabel !== canvasAriaLabel) {
-        const canvasEl = document.querySelector('#canvas-wrap canvas');
-        if (canvasEl) {
-            canvasEl.setAttribute('aria-label', canvasAriaLabel);
-            cache.ariaLabel = canvasAriaLabel;
-        }
-    }
-
-    // Ledger
+    // Ledger lateral
     const chainEl = document.getElementById('chain');
     if (chainEl && chainEl.childElementCount === 0) {
         for (let i = state.chain.length - 1; i >= 0; i--) {
@@ -505,7 +501,7 @@ function hydrateDom(updateClock) {
     const subEl = document.getElementById('subs');
     if (subEl && subEl.childElementCount === 0) {
         CATEDRAL_SUBSTRATOS.forEach(function (s) {
-            const ok = s.phi >= 0.577350;
+            const ok = s.phi >= PHI_MIN;
             const li = document.createElement('li');
             const dot = document.createElement('span');
             dot.className = 'pill ' + (ok ? 'ok' : 'bad');
@@ -522,7 +518,7 @@ function hydrateDom(updateClock) {
 
     // Selo
     const se = document.getElementById('selo');
-    if (se && se.childElementCount === 0) {
+    if (se && se.textContent !== CATEDRAL_SELO) {
         se.textContent = CATEDRAL_SELO;
     }
 

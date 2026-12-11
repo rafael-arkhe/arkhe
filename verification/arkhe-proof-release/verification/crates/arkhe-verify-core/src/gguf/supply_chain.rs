@@ -4,7 +4,12 @@ use crate::{
     error::VerifyError,
     hash::{blake3_256, sha256},
 };
-use ed25519_dalek::{Signature, VerifyingKey};
+use arkhe_verify_primitives::{
+    gguf::{parse_gguf_header, GgufHeaderError, GGUF_HEADER_LEN},
+    hex::{decode_fixed_hex, decode_hex, HexError},
+    merkle::{self, MerkleError},
+    signature::{verify_ed25519_strict, SignatureError},
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::collections::HashSet;
@@ -59,12 +64,34 @@ pub fn inspect(bytes: &[u8]) -> Result<Value, VerifyError> {
     if bytes.len() > MAX_ARTIFACT_BYTES {
         return Err(reject(1, "artifact limit exceeded"));
     }
-    let mut r = Reader { bytes, offset: 0 };
-    if r.take(4)? != b"GGUF" || r.u32()? != 3 {
-        return Err(reject(1, "expected GGUF v3 little-endian"));
-    }
-    let tensors = r.u64()?;
-    let entries = r.u64()?;
+    let header = match parse_gguf_header(bytes) {
+        Ok(h) if h.version == 3 => h,
+        Ok(_)
+        | Err(
+            GgufHeaderError::InvalidMagic { .. }
+            | GgufHeaderError::UnsupportedVersion { .. },
+        ) => return Err(reject(1, "expected GGUF v3 little-endian")),
+        Err(
+            GgufHeaderError::TruncatedCounts { version, .. }
+            | GgufHeaderError::NegativeTensorCount { version, .. }
+            | GgufHeaderError::NegativeMetadataKvCount { version, .. },
+        ) if version != 3 => return Err(reject(1, "expected GGUF v3 little-endian")),
+        Err(
+            GgufHeaderError::TruncatedMagic { .. }
+            | GgufHeaderError::TruncatedVersion { .. }
+            | GgufHeaderError::TruncatedCounts { .. },
+        ) => return Err(reject(1, "truncated GGUF")),
+        Err(
+            GgufHeaderError::NegativeTensorCount { .. }
+            | GgufHeaderError::NegativeMetadataKvCount { .. },
+        ) => return Err(reject(1, "tensor/metadata count outside profile")),
+    };
+    let mut r = Reader {
+        bytes,
+        offset: GGUF_HEADER_LEN,
+    };
+    let tensors = header.tensor_count;
+    let entries = header.metadata_kv_count;
     if tensors == 0 || tensors > 256 || entries > 128 {
         return Err(reject(1, "tensor/metadata count outside profile"));
     }
@@ -222,21 +249,20 @@ pub struct Trust {
 }
 
 fn digest(value: &str, gate: u8) -> Result<[u8; 32], VerifyError> {
-    hex::decode(value)
-        .map_err(|_| reject(gate, "invalid hex"))?
-        .try_into()
-        .map_err(|_| reject(gate, "expected 32 bytes"))
+    decode_fixed_hex::<32>(value).map_err(|err| match err {
+        HexError::InvalidHex(_) => reject(gate, "invalid hex"),
+        HexError::WrongLength { .. } => reject(gate, "expected 32 bytes"),
+    })
 }
 fn signature(public: &str, bytes: &[u8], sig: &str, gate: u8) -> Result<(), VerifyError> {
-    let key = VerifyingKey::from_bytes(&digest(public, gate)?)
-        .map_err(|_| reject(gate, "invalid key"))?;
-    if key.is_weak() {
-        return Err(reject(gate, "weak key"));
-    }
-    let raw = hex::decode(sig).map_err(|_| reject(gate, "invalid signature hex"))?;
-    let sig = Signature::from_slice(&raw).map_err(|_| reject(gate, "invalid signature length"))?;
-    key.verify_strict(bytes, &sig)
-        .map_err(|_| reject(gate, "signature rejected"))
+    let key_bytes = digest(public, gate)?;
+    let raw = decode_hex(sig).map_err(|_| reject(gate, "invalid signature hex"))?;
+    verify_ed25519_strict(bytes, &raw, &key_bytes).map_err(|err| match err {
+        SignatureError::InvalidPublicKey => reject(gate, "invalid key"),
+        SignatureError::WeakPublicKey => reject(gate, "weak key"),
+        SignatureError::WrongSignatureLength { .. } => reject(gate, "invalid signature length"),
+        SignatureError::InvalidSignature => reject(gate, "signature rejected"),
+    })
 }
 
 /// The leaf binds both the signed statement and its builder signature.
@@ -246,10 +272,10 @@ pub fn log_leaf(bundle: &Bundle) -> Result<Vec<u8>, VerifyError> {
     )
 }
 pub fn leaf_hash(leaf: &[u8]) -> [u8; 32] {
-    sha256(&[&[0u8][..], leaf].concat())
+    merkle::leaf_hash(leaf)
 }
 pub fn node_hash(left: &[u8; 32], right: &[u8; 32]) -> [u8; 32] {
-    sha256(&[&[1u8][..], left, right].concat())
+    merkle::node_hash(left, right)
 }
 
 /// RFC 6962 section 2.1.1, including unbalanced trees and exact path consumption.
@@ -260,31 +286,15 @@ pub fn verify_inclusion(
     path: &[[u8; 32]],
     root: [u8; 32],
 ) -> Result<(), VerifyError> {
-    if size == 0 || index >= size || path.len() > 64 {
-        return Err(reject(4, "invalid inclusion bounds"));
-    }
-    let (mut position, mut last) = (index, size - 1);
-    let mut hash = leaf_hash(leaf);
-    for sibling in path {
-        if last == 0 {
-            return Err(reject(4, "excess inclusion nodes"));
+    merkle::verify_inclusion(leaf, index, size, path, &root).map_err(|err| match err {
+        MerkleError::IndexOutOfRange | MerkleError::ProofTooLong => {
+            reject(4, "invalid inclusion bounds")
         }
-        if position & 1 == 1 || position == last {
-            hash = node_hash(sibling, &hash);
-            while position != 0 && position & 1 == 0 {
-                position >>= 1;
-                last >>= 1;
-            }
-        } else {
-            hash = node_hash(&hash, sibling);
+        MerkleError::ExcessProofNodes => reject(4, "excess inclusion nodes"),
+        MerkleError::RootMismatch | MerkleError::InvalidProofByteLength { .. } => {
+            reject(4, "inclusion proof rejected")
         }
-        position >>= 1;
-        last >>= 1;
-    }
-    if last != 0 || hash != root {
-        return Err(reject(4, "inclusion proof rejected"));
-    }
-    Ok(())
+    })
 }
 
 #[derive(Debug, Serialize)]

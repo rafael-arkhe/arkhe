@@ -1,9 +1,12 @@
 # ADR-0001: Two independent PQC crates (`arkhe-crypto-pqc`, `arkhe-pqc-core`)
 
-**Status:** Accepted
+**Status:** Superseded — `arkhe-pqc-core` retired; `arkhe-crypto-pqc` is now the sole workspace PQC crate.
 **Date:** 2026-07-11
+**Superseded Date:** 2026-12-10
 
-## Context
+> **Superseding decision:** `arkhe-pqc-core` has been removed from `safe-core-monorepo` because zero workspace crates depended on it, its `pqcrypto-*` secret key types lacked `Zeroize`/`ZeroizeOnDrop`, and maintaining a parallel PQC crate doubled the cryptographic audit surface. `arkhe-crypto-pqc` (pure-Rust `fips204`/`fips203` with native secret-key zeroization and no C toolchain requirement) is the sole post-quantum cryptography crate in the workspace.
+
+## Historical Context (2026-07-11)
 
 `arkhe-crypto-pqc` (hybrid Ed25519 + ML-DSA-65 signing, ML-KEM-1024 KEM) was
 built first, using the pure-Rust `fips204`/`fips203` crates, as part of
