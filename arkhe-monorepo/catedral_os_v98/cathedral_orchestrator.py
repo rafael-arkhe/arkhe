@@ -19,6 +19,7 @@ import math
 import os
 import secrets
 import subprocess
+import sys
 import re
 import urllib.parse
 from typing import Dict, List, Any, Optional, Tuple
@@ -69,18 +70,12 @@ SECRET_KEY: bytes = _load_secret_key()
 TOKEN_TTL_SECONDS = 3600
 MAX_CONTENT_LENGTH = 10 * 1024 * 1024
 STATIC_DIR = os.path.dirname(os.path.abspath(__file__))
-SHARED_STATIC_DIR = os.path.realpath(os.path.join(STATIC_DIR, "..", "web", "shared"))
+SHARED_STATIC_DIR = os.path.realpath(os.path.join(STATIC_DIR, "..", "catedral_shared"))
 ALLOWED_STATIC_FILES: Dict[str, str] = {
     "/": "clareira_fractal.html",
     "/index.html": "clareira_fractal.html",
     "/clareira_fractal.html": "clareira_fractal.html",
-    "/shared/dashboard_a11y_controls.js": "shared/dashboard_a11y_controls.js",
-    "/shared/dashboard_a11y_controls.css": "shared/dashboard_a11y_controls.css",
-}
-STATIC_CONTENT_TYPES: Dict[str, str] = {
-    ".html": "text/html; charset=utf-8",
-    ".js": "application/javascript; charset=utf-8",
-    ".css": "text/css; charset=utf-8",
+    "/catedral_shared/clareira_fractal.js": "catedral_shared/clareira_fractal.js",
 }
 TLS_DIR = os.environ.get("CATHEDRAL_TLS_DIR") or os.path.join(
     os.path.expanduser("~"), ".config", "cathedral_os_v98", "tls"
@@ -285,19 +280,10 @@ class SIMHarvester:
         return None
 
 
-def _escape_prolog_atom(value: str) -> str:
-    """Escape a Python string for safe interpolation into a single-quoted Prolog atom."""
-    if not isinstance(value, str):
-        raise TypeError("Prolog atom value must be a str")
-    if "\x00" in value:
-        raise ValueError("Prolog atom value must not contain NUL bytes")
-    return (
-        value.replace("\\", "\\\\")
-        .replace("'", "\\'")
-        .replace("\n", "\\n")
-        .replace("\r", "\\r")
-        .replace("\t", "\\t")
-    )
+_MONOREPO_ROOT = os.path.dirname(STATIC_DIR)
+if _MONOREPO_ROOT not in sys.path:
+    sys.path.insert(0, _MONOREPO_ROOT)
+from catedral_shared.prolog_utils import _escape_prolog_atom
 
 
 class CathedralCore:
@@ -456,9 +442,9 @@ class CathedralHandler(http.server.BaseHTTPRequestHandler):
         if filename not in ALLOWED_STATIC_FILES.values():
             self._json_response({"error": "Not found"}, 404)
             return
-        if filename.startswith("shared/"):
+        if filename.startswith("catedral_shared/"):
             base_dir = SHARED_STATIC_DIR
-            rel_name = filename[len("shared/"):]
+            rel_name = filename.split("/", 1)[1]
         else:
             base_dir = os.path.realpath(STATIC_DIR)
             rel_name = filename
@@ -472,8 +458,11 @@ class CathedralHandler(http.server.BaseHTTPRequestHandler):
         except OSError:
             self._json_response({"error": "Not found"}, 404)
             return
-        _, ext = os.path.splitext(target_path)
-        content_type = STATIC_CONTENT_TYPES.get(ext.lower(), "application/octet-stream")
+        content_type = (
+            'application/javascript; charset=utf-8'
+            if target_path.endswith('.js')
+            else 'text/html; charset=utf-8'
+        )
         self.send_response(200)
         self.send_header('Content-Type', content_type)
         self.send_header('Content-Length', str(len(content)))
@@ -562,7 +551,15 @@ class CathedralHandler(http.server.BaseHTTPRequestHandler):
             if err is not None:
                 self._json_response({"error": err[1]}, err[0])
                 return
-            result = self.core.think(data.get('input', ''))
+            user_input = data.get('input', '')
+            if not isinstance(user_input, str):
+                self._json_response({"error": "Invalid input: expected string"}, 400)
+                return
+            try:
+                result = self.core.think(user_input)
+            except (TypeError, ValueError) as e:
+                self._json_response({"error": str(e)}, 400)
+                return
             self._json_response(result)
         elif path == '/api/manifest_iccid':
             data, err = self._read_json_body()

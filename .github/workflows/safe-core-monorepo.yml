@@ -28,8 +28,18 @@ name: Safe Core Monorepo CI
 on:
   push:
     branches: [main, develop]
+    paths:
+      - 'safe-core-monorepo/**'
+      - '.github/workflows/safe-core-monorepo.yml'
   pull_request:
     branches: [main]
+    paths:
+      - 'safe-core-monorepo/**'
+      - '.github/workflows/safe-core-monorepo.yml'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -92,5 +102,9 @@ jobs:
           # (exit 101, reproduzido localmente). Vazio devolve o normal.
           rustflags: ""
       - run: rustup target add wasm32-wasip1
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: safe-core-monorepo -> target
       - run: cargo check --workspace
       - run: cargo test --workspace --exclude arkhe-session-evaluator --no-fail-fast

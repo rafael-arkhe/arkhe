@@ -28,6 +28,9 @@
     "preview:app": "vite preview --config vite.config.app.ts",
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
+    "lint": "biome lint .",
+    "format": "biome format --write .",
+    "format:check": "biome format .",
     "typecheck": "npm run build:wasm && tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.node.json",
     "test": "npm run build:wasm && vitest run",
     "test:watch": "npm run build:wasm && vitest",
@@ -39,6 +42,7 @@
   },
   "dependencies": {
     "@tauri-apps/api": "2.11.1",
+    "@tauri-apps/plugin-dialog": "2.9.0",
     "class-variance-authority": "0.7.1",
     "clsx": "2.1.1",
     "d3": "7.9.0",

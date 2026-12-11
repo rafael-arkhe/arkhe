@@ -13,37 +13,21 @@ import socketserver
 import hashlib
 import logging
 import os
-import urllib.parse
-from typing import Dict, List, Any, Optional, Tuple
+import sys
+from pathlib import Path
+from typing import Dict, List, Any, Optional
 from dataclasses import dataclass
 
-STATIC_DIR = os.path.dirname(os.path.abspath(__file__))
-SHARED_STATIC_DIR = os.path.realpath(os.path.join(STATIC_DIR, "..", "web", "shared"))
-ALLOWED_SHARED_STATIC_FILES: Dict[str, Tuple[str, str]] = {
-    "/shared/dashboard_a11y_controls.js": ("dashboard_a11y_controls.js", "application/javascript; charset=utf-8"),
-    "/shared/dashboard_a11y_controls.css": ("dashboard_a11y_controls.css", "text/css; charset=utf-8"),
-}
+_MONOREPO_ROOT = str(Path(__file__).resolve().parent.parent)
+if _MONOREPO_ROOT not in sys.path:
+    sys.path.insert(0, _MONOREPO_ROOT)
+from catedral_shared.prolog_utils import _escape_prolog_atom
 
 logging.basicConfig(
     level=logging.INFO,
     format='%(asctime)s [Cathedral] %(levelname)s: %(message)s'
 )
 logger = logging.getLogger('cathedral.v87')
-
-
-def _escape_prolog_atom(value: str) -> str:
-    """Escape a Python string for safe interpolation into a single-quoted Prolog atom."""
-    if not isinstance(value, str):
-        raise TypeError("Prolog atom value must be a str")
-    if "\x00" in value:
-        raise ValueError("Prolog atom value must not contain NUL bytes")
-    return (
-        value.replace("\\", "\\\\")
-        .replace("'", "\\'")
-        .replace("\n", "\\n")
-        .replace("\r", "\\r")
-        .replace("\t", "\\t")
-    )
 
 
 class CathedralCore:
@@ -188,6 +172,17 @@ class CathedralHandler(http.server.SimpleHTTPRequestHandler):
         elif req_path == '/' or req_path == '/index.html':
             self.path = '/clareira_fractal.html'
             super().do_GET()
+        elif self.path == '/catedral_shared/clareira_fractal.js':
+            shared_js = Path(_MONOREPO_ROOT) / 'catedral_shared' / 'clareira_fractal.js'
+            if shared_js.is_file():
+                content = shared_js.read_bytes()
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/javascript; charset=utf-8')
+                self.send_header('Content-Length', str(len(content)))
+                self.end_headers()
+                self.wfile.write(content)
+            else:
+                self._json_response({"error": "Not found"}, 404)
         else:
             super().do_GET()
 
