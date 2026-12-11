@@ -3,8 +3,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { InspectionResult } from '../src/app/gguf-adapter';
 import type { UpdateCheck } from '../src/app/updater-adapter';
-import type { VerifyApi } from '../src/app/verify-adapter';
-import { click, render } from './render';
+import type { AttestationReport, VerifyApi } from '../src/app/verify-adapter';
+import { cleanupAll, click, render } from './render';
 
 const loadVerifyMock = vi.fn<() => Promise<VerifyApi>>();
 const nativeInspectionAvailableMock = vi.fn<() => boolean>();
@@ -83,7 +83,7 @@ describe('App accessibility — live regions, aria-busy, and focusable failure d
 
     await act(async () => {
       readyDeferred.resolve({
-        verifyAttestation: () => ({
+        verifyAttestation: async () => ({
           ok: true,
           sha256: true,
           signature: true,
@@ -91,6 +91,7 @@ describe('App accessibility — live regions, aria-busy, and focusable failure d
           quorum: true,
           error: null,
         }),
+        dispose: vi.fn(),
       });
       await readyDeferred.promise;
     });
@@ -181,7 +182,7 @@ describe('App accessibility — live regions, aria-busy, and focusable failure d
     // Segunda tentativa resolve -> volta para ready e habilita verificação
     await act(async () => {
       secondAttempt.resolve({
-        verifyAttestation: () => ({
+        verifyAttestation: async () => ({
           ok: true,
           sha256: true,
           signature: true,
@@ -189,6 +190,7 @@ describe('App accessibility — live regions, aria-busy, and focusable failure d
           quorum: true,
           error: null,
         }),
+        dispose: vi.fn(),
       });
       await secondAttempt.promise;
     });
@@ -278,21 +280,45 @@ describe('App accessibility — live regions, aria-busy, and focusable failure d
     expect(updateHint.textContent).toBe('');
 
     // WASM fica pronto -> hint esvazia mas continua montado
+    const verifyDeferred = createDeferred<AttestationReport>();
     await act(async () => {
       wasmDeferred.resolve({
-        verifyAttestation: () => ({
-          ok: true,
-          sha256: true,
-          signature: true,
-          inclusion: true,
-          quorum: true,
-          error: null,
-        }),
+        verifyAttestation: () => verifyDeferred.promise,
+        dispose: vi.fn(),
       });
       await wasmDeferred.promise;
     });
 
     expect(attestationForm.getAttribute('aria-busy')).toBe('false');
+    expect(wasmHint.isConnected).toBe(true);
+    expect(wasmHint.textContent).toBe('');
+
+    // Verificação de atestação em curso -> aria-busy=true, botão desactivado e texto no live region
+    const attestationInput = container.querySelector('#attestation') as HTMLTextAreaElement;
+    const verifyButton = attestationForm.querySelector(
+      'button[type="submit"]',
+    ) as HTMLButtonElement;
+    setInputValue(attestationInput, '{"ok":true}');
+    submitForm(attestationForm);
+
+    expect(attestationForm.getAttribute('aria-busy')).toBe('true');
+    expect(verifyButton.disabled).toBe(true);
+    expect(wasmHint.textContent).toBe('a verificar a atestação…');
+
+    await act(async () => {
+      verifyDeferred.resolve({
+        ok: true,
+        sha256: true,
+        signature: true,
+        inclusion: true,
+        quorum: true,
+        error: null,
+      });
+      await verifyDeferred.promise;
+    });
+
+    expect(attestationForm.getAttribute('aria-busy')).toBe('false');
+    expect(verifyButton.disabled).toBe(false);
     expect(wasmHint.isConnected).toBe(true);
     expect(wasmHint.textContent).toBe('');
 
@@ -330,10 +356,10 @@ describe('App accessibility — live regions, aria-busy, and focusable failure d
   });
 
   it('torna os três blocos .app-failure__detail focáveis por teclado com role="region" e aria-label', async () => {
-    const verifyAttestation = vi.fn(() => {
+    const verifyAttestation = vi.fn(async () => {
       throw new Error('erro-attestation: ' + 'x'.repeat(160));
     });
-    loadVerifyMock.mockResolvedValueOnce({ verifyAttestation });
+    loadVerifyMock.mockResolvedValueOnce({ verifyAttestation, dispose: vi.fn() });
     inspectGgufModelMock.mockResolvedValueOnce({
       kind: 'failed',
       message: 'erro-gguf: ' + 'y'.repeat(160),
@@ -353,7 +379,7 @@ describe('App accessibility — live regions, aria-busy, and focusable failure d
     const forms = container.querySelectorAll('form');
     const attestationForm = forms[0] as HTMLFormElement;
     const ggufForm = forms[1] as HTMLFormElement;
-    const attestationInput = container.querySelector('#attestation') as HTMLInputElement;
+    const attestationInput = container.querySelector('#attestation') as HTMLTextAreaElement;
     const modelInput = container.querySelector('#model-path') as HTMLInputElement;
     const updateButton = Array.from(container.querySelectorAll('button')).find((button) =>
       button.textContent?.includes('Procurar actualizações'),
@@ -361,7 +387,10 @@ describe('App accessibility — live regions, aria-busy, and focusable failure d
 
     // 1. Falha de atestação
     setInputValue(attestationInput, '{"broken":true}');
-    submitForm(attestationForm);
+    await act(async () => {
+      attestationForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      await Promise.resolve();
+    });
 
     // 2. Falha de inspecção GGUF
     setInputValue(modelInput, '/modelos/inexistente.gguf');
@@ -397,7 +426,7 @@ describe('App accessibility — live regions, aria-busy, and focusable failure d
   it('mantém os cartões de resultado com role="status" e cobre estados de relatório, inspecção e actualização', async () => {
     const verifyAttestation = vi
       .fn()
-      .mockReturnValueOnce({
+      .mockResolvedValueOnce({
         ok: true,
         sha256: true,
         signature: true,
@@ -405,7 +434,7 @@ describe('App accessibility — live regions, aria-busy, and focusable failure d
         quorum: true,
         error: null,
       })
-      .mockReturnValueOnce({
+      .mockResolvedValueOnce({
         ok: false,
         sha256: true,
         signature: false,
@@ -413,7 +442,7 @@ describe('App accessibility — live regions, aria-busy, and focusable failure d
         quorum: true,
         error: 'assinatura inválida',
       })
-      .mockReturnValueOnce({
+      .mockResolvedValueOnce({
         ok: false,
         sha256: false,
         signature: false,
@@ -422,7 +451,7 @@ describe('App accessibility — live regions, aria-busy, and focusable failure d
         error: 'json inválido',
       });
 
-    loadVerifyMock.mockResolvedValueOnce({ verifyAttestation });
+    loadVerifyMock.mockResolvedValueOnce({ verifyAttestation, dispose: vi.fn() });
     inspectGgufModelMock
       .mockResolvedValueOnce({
         kind: 'inspected',
@@ -503,14 +532,23 @@ describe('App accessibility — live regions, aria-busy, and focusable failure d
     setInputValue(trustRootInput, '["abcd"]');
 
     // ReportCard: verified, partial, error
-    submitForm(attestationForm);
+    await act(async () => {
+      attestationForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      await Promise.resolve();
+    });
     expect(container.textContent).toContain('Verificada');
 
-    submitForm(attestationForm);
+    await act(async () => {
+      attestationForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      await Promise.resolve();
+    });
     expect(container.textContent).toContain('Parcial');
     expect(container.textContent).toContain('assinatura inválida');
 
-    submitForm(attestationForm);
+    await act(async () => {
+      attestationForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      await Promise.resolve();
+    });
     expect(container.textContent).toContain('Rejeitada');
 
     // InspectionReportCard: valid & invalid header
@@ -561,5 +599,42 @@ describe('App accessibility — live regions, aria-busy, and focusable failure d
     expect(
       container.querySelectorAll('span.app__hint[role="status"][aria-live="polite"]'),
     ).toHaveLength(3);
+  });
+
+  it('termina o worker via dispose() e ignora respostas tardias quando desmontado durante uma verificação', async () => {
+    const verifyDeferred = createDeferred<AttestationReport>();
+    const dispose = vi.fn();
+    loadVerifyMock.mockResolvedValueOnce({
+      verifyAttestation: () => verifyDeferred.promise,
+      dispose,
+    });
+
+    const { container } = render(<App />);
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    const attestationForm = container.querySelectorAll('form')[0] as HTMLFormElement;
+    const attestationInput = container.querySelector('#attestation') as HTMLTextAreaElement;
+    setInputValue(attestationInput, '{"ok":true}');
+    submitForm(attestationForm);
+
+    expect(attestationForm.getAttribute('aria-busy')).toBe('true');
+
+    cleanupAll();
+    expect(dispose).toHaveBeenCalledTimes(1);
+
+    // Resolver tarde não deve causar erro nem tentar actualizar estado desmontado.
+    await act(async () => {
+      verifyDeferred.resolve({
+        ok: true,
+        sha256: true,
+        signature: true,
+        inclusion: true,
+        quorum: true,
+        error: null,
+      });
+      await verifyDeferred.promise;
+    });
   });
 });
