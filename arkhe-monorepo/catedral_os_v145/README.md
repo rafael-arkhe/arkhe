@@ -24,8 +24,9 @@ monorepo único. Núcleo em Python puro (numpy/scipy), com camada Prolog
 Servidor HTTP:
 
 ```bash
+export CATHEDRAL_PASS="sua-senha-forte-aqui"
 python cathedral_orchestrator.py
-# → http(s)://localhost:8443  (cred: admin / catedral_secret_v145)
+# → http(s)://127.0.0.1:8443  (usuário padrão: admin; defina CATHEDRAL_HOST para alterar o bind)
 ```
 
 Testes:

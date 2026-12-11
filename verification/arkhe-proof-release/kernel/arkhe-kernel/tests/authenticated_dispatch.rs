@@ -235,10 +235,10 @@ fn broker(
     path: &std::path::Path,
     calls: Arc<AtomicUsize>,
     fail: bool,
-) -> CapabilityBroker<AuthenticatedResolver<Allow>, SqliteDispatchJournal, Effect> {
+) -> CapabilityBroker<AuthenticatedResolver<Allow>, AsyncSqliteDispatchJournal, Effect> {
     CapabilityBroker::new(
         ContainmentGate::new(AuthenticatedResolver::new(Allow, f.ctx.clone())),
-        SqliteDispatchJournal::open(path).unwrap(),
+        AsyncSqliteDispatchJournal::open(path).unwrap(),
         Effect {
             calls,
             fail,
@@ -247,7 +247,7 @@ fn broker(
     )
 }
 async fn execute(
-    b: &mut CapabilityBroker<AuthenticatedResolver<Allow>, SqliteDispatchJournal, Effect>,
+    b: &mut CapabilityBroker<AuthenticatedResolver<Allow>, AsyncSqliteDispatchJournal, Effect>,
     f: &Fixture,
 ) -> Result<Vec<u8>, String> {
     let e = AuthenticatedEvidence {
@@ -338,7 +338,7 @@ fn panic_after_external_effect_cannot_redispatch() {
     let calls = Arc::new(AtomicUsize::new(0));
     let mut b = CapabilityBroker::new(
         ContainmentGate::new(AuthenticatedResolver::new(Allow, f.ctx.clone())),
-        SqliteDispatchJournal::open(&path).unwrap(),
+        AsyncSqliteDispatchJournal::open(&path).unwrap(),
         Effect {
             calls: calls.clone(),
             fail: false,
@@ -494,7 +494,7 @@ fn process_crash_child() {
     let marker = path.with_extension("effect");
     let mut broker = CapabilityBroker::new(
         ContainmentGate::new(AuthenticatedResolver::new(Allow, f.ctx.clone())),
-        SqliteDispatchJournal::open(&path).unwrap(),
+        AsyncSqliteDispatchJournal::open(&path).unwrap(),
         Abort(marker),
     );
     let e = AuthenticatedEvidence {
@@ -634,5 +634,671 @@ async fn local_effect_receipt_and_nonce_commit_atomically_and_replay() {
         conn.query_row::<i64, _, _>("SELECT count(*) FROM local_effect", [], |r| r.get(0))
             .unwrap(),
         1
+    );
+}
+
+fn fixture_with_nonce(target: u8, nonce_tag: &[u8]) -> Fixture {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+    let pkey = SigningKey::from_bytes(&[7; 32]);
+    let wkey = SigningKey::from_bytes(&[8; 32]);
+    let rules = policy::Policy {
+        policy_id: "legacy-auth-v1".into(),
+        max_amount_cents: 100_000,
+        allowed: BTreeSet::from([("test".into(), "1".into())]),
+    };
+    let ctx = Context {
+        policy: rules,
+        audience: "legacy-host".into(),
+        now,
+        principal_keys: BTreeMap::from([("operator".into(), pkey.verifying_key().to_bytes())]),
+        worker_keys: BTreeMap::from([("worker".into(), wkey.verifying_key().to_bytes())]),
+    };
+    let policy = PolicyBinding {
+        policy_id: "legacy-auth-v1".into(),
+        version: 1,
+        policy_digest: Digest32(ctx.policy.digest()),
+    };
+    let mut intent = WorkIntent {
+        requested_by: "operator".into(),
+        intent_type: WorkIntentType::ApproveExpense,
+        target: Digest32([target; 32]),
+        parameters_digest: Digest32::ZERO,
+        context: vec![],
+        context_refs: vec![],
+        request_identity: RequestIdentity::new(nonce_tag),
+        claimed_created_at: now,
+    };
+    let action = Action {
+        operation_id: intent.operation_id().to_hex(),
+        amount_cents: 42,
+        module_id: "test".into(),
+        module_version: "1".into(),
+        payload: br#"{"payee":"vendor-a"}"#.to_vec(),
+    };
+    intent.parameters_digest = policy::legacy_parameters_digest(&action);
+    let worker = WorkerExecutionRecord {
+        classification: None,
+        operation: Some(CognitiveOperation::Analyze),
+        module_id: "test".into(),
+        module_version: "1".into(),
+        input_digest: Digest32([1; 32]),
+        output_digest: intent.parameters_digest,
+        evidence_refs: vec![],
+        confidence_bps: None,
+        uncertainty_note: None,
+        execution_id: "legacy-1".into(),
+    };
+    intent.context = vec![
+        ContextEntry {
+            kind: ContextKind::SourceReport,
+            hash: worker.input_digest,
+        },
+        ContextEntry {
+            kind: ContextKind::AnalysisRecord,
+            hash: worker.digest(),
+        },
+    ];
+    let signed = Intent {
+        principal_id: "operator".into(),
+        audience: ctx.audience.clone(),
+        policy_digest: ctx.policy.digest(),
+        not_before: now - 5,
+        expires_at: now + 3600,
+        action: action.clone(),
+    };
+    let mut record = WorkerRecord {
+        worker_id: "worker".into(),
+        action: action.clone(),
+        intent_digest: signed.digest(),
+        signature: vec![],
+    };
+    record.signature = wkey.sign(&record.signed_message()).to_bytes().to_vec();
+    let request = Request {
+        action,
+        parameters_digest: signed.digest(),
+        record_hash: record.digest(),
+        worker_record: record,
+        signed_intent: SignedIntent {
+            signature: pkey.sign(&signed.signed_message()).to_bytes().to_vec(),
+            intent: signed,
+        },
+    };
+    let m = Mandate {
+        profile: PROFILE.into(),
+        requested_by: intent.requested_by.clone(),
+        intent_type: intent.intent_type.clone(),
+        operation_id: intent.operation_id(),
+        target: intent.target,
+        policy_digest: policy.policy_digest,
+        allowed_parameters: vec![intent.parameters_digest],
+        issued_at: now - 3,
+        expires_at: now + 3600,
+    };
+    let key = SigningKey::from_bytes(&[11; 32]);
+    let log = SigningKey::from_bytes(&[12; 32]);
+    let payload = mandate_bytes(&m).unwrap();
+    let (root, steps) = build_root_and_proof(std::slice::from_ref(&payload), 0).unwrap();
+    let c = Checkpoint {
+        profile_digest: PROFILE_DIGEST_HEX.into(),
+        root,
+        leaf_count: 1,
+        issued_at: now - 1,
+    };
+    let proof = ActionProof {
+        mandate: m,
+        mandate_signature: key.sign(&payload).to_bytes().to_vec(),
+        checkpoint_signature: log.sign(&checkpoint_bytes(&c).unwrap()).to_bytes().to_vec(),
+        checkpoint: c.clone(),
+        leaf_index: 0,
+        steps,
+    };
+    let trust = Trust {
+        mandate_key: key.verifying_key(),
+        log_key: log.verifying_key(),
+        policy_digest: policy.policy_digest,
+        checkpoint: c,
+        now,
+        max_checkpoint_age: 100,
+    };
+    let store = Store(EvidenceEnvelope {
+        record_hash: worker.digest(),
+        kind: "WorkerExecutionRecord".into(),
+        subject: worker.input_digest,
+        payload_digest: worker.digest(),
+        policy_digest: None,
+        causal_parents: vec![],
+    });
+    Fixture {
+        intent,
+        worker,
+        policy,
+        store,
+        request: serde_json::to_vec(&request).unwrap(),
+        proof,
+        trust,
+        ctx,
+    }
+}
+
+fn percentile_duration(samples: &mut [std::time::Duration], pct: f64) -> std::time::Duration {
+    assert!(!samples.is_empty(), "expected non-empty latency samples");
+    samples.sort_unstable();
+    let idx = (((samples.len() as f64) * pct).ceil() as usize)
+        .saturating_sub(1)
+        .min(samples.len() - 1);
+    samples[idx]
+}
+
+#[test]
+fn external_write_lock_does_not_stall_single_threaded_tokio_runtime() {
+    use std::sync::atomic::AtomicBool;
+    use std::time::{Duration, Instant};
+
+    let f = fixture(3);
+    let path = db();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let mut b = broker(&f, &path, calls.clone(), false);
+
+    // Hold an external SQLite write lock for 500ms on a separate OS thread.
+    let (lock_tx, lock_rx) = std::sync::mpsc::sync_channel::<()>(1);
+    let lock_path = path.clone();
+    let lock_holder = std::thread::spawn(move || {
+        let conn = rusqlite::Connection::open(&lock_path).unwrap();
+        conn.execute_batch("BEGIN IMMEDIATE;").unwrap();
+        lock_tx.send(()).unwrap();
+        std::thread::sleep(Duration::from_millis(500));
+        conn.execute_batch("COMMIT;").unwrap();
+    });
+    lock_rx.recv().unwrap();
+
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+
+    struct YieldingStore<'a>(&'a Store);
+    #[async_trait]
+    impl EvidenceReader for YieldingStore<'_> {
+        async fn get(&self, h: Digest32) -> Result<Option<EvidenceEnvelope>, String> {
+            // Yield once after synchronous signature verification so the ticker
+            // is armed strictly before the SQLite journal reservation call.
+            tokio::task::yield_now().await;
+            self.0.get(h).await
+        }
+    }
+
+    let (mut jitters, dispatch_elapsed) = rt.block_on(async {
+        let done = Arc::new(AtomicBool::new(false));
+        let ticker_done = done.clone();
+        let ticker = tokio::spawn(async move {
+            let period = Duration::from_millis(10);
+            let mut interval = tokio::time::interval(period);
+            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            interval.tick().await;
+            let mut last = Instant::now();
+            let mut jitters = Vec::new();
+            loop {
+                interval.tick().await;
+                let now = Instant::now();
+                let delta = now.saturating_duration_since(last);
+                last = now;
+                jitters.push(delta.abs_diff(period));
+                if ticker_done.load(Ordering::Acquire) {
+                    break;
+                }
+            }
+            jitters
+        });
+
+        let yielding_store = YieldingStore(&f.store);
+        let e = AuthenticatedEvidence {
+            source: &yielding_store,
+            worker: f.worker.digest(),
+            request: &f.request,
+        };
+        let start = Instant::now();
+        let receipt = b
+            .execute(&f.intent, &f.worker, &f.policy, &e, &f.proof, &f.trust)
+            .await
+            .unwrap();
+        let dispatch_elapsed = start.elapsed();
+        assert_eq!(receipt, b"receipt");
+
+        done.store(true, Ordering::Release);
+        let jitters = ticker.await.unwrap();
+        (jitters, dispatch_elapsed)
+    });
+
+    lock_holder.join().unwrap();
+    drop(b);
+
+    assert!(
+        dispatch_elapsed >= Duration::from_millis(400),
+        "expected dispatch to wait for external 500ms write lock, elapsed={dispatch_elapsed:?}"
+    );
+    assert!(
+        jitters.len() >= 25,
+        "expected concurrent 10ms ticker to keep running during 500ms lock hold, got {} ticks",
+        jitters.len()
+    );
+    let p99 = percentile_duration(&mut jitters, 0.99);
+    assert!(
+        p99 < Duration::from_millis(20),
+        "single-threaded Tokio ticker p99 jitter {p99:?} exceeded 20ms during 500ms SQLite lock hold"
+    );
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    let _ = std::fs::remove_file(path);
+}
+
+#[tokio::test]
+async fn async_local_transaction_panic_rolls_back_without_poisoning_worker() {
+    let f = fixture(3);
+    let path = db();
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    conn.execute_batch("CREATE TABLE local_effect(value INTEGER NOT NULL)")
+        .unwrap();
+    let mut b = broker(&f, &path, Arc::new(AtomicUsize::new(0)), false);
+    let e = AuthenticatedEvidence {
+        source: &f.store,
+        worker: f.worker.digest(),
+        request: &f.request,
+    };
+
+    let err = b
+        .execute_authenticated_local(
+            &f.intent,
+            &f.worker,
+            &f.policy,
+            &e,
+            &f.proof,
+            &f.trust,
+            |tx, _| -> Result<Vec<u8>, String> {
+                tx.execute("INSERT INTO local_effect VALUES(99)", [])
+                    .unwrap();
+                panic!("injected async local panic")
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        err.contains("local transaction callback panicked")
+            && err.contains("injected async local panic"),
+        "unexpected panic error: {err}"
+    );
+    assert_eq!(
+        conn.query_row::<i64, _, _>("SELECT count(*) FROM local_effect", [], |r| r.get(0))
+            .unwrap(),
+        0
+    );
+    assert_eq!(
+        conn.query_row::<i64, _, _>("SELECT count(*) FROM broker_dispatch", [], |r| r.get(0))
+            .unwrap(),
+        0
+    );
+    assert_eq!(
+        conn.query_row::<i64, _, _>(
+            "SELECT count(*) FROM broker_authenticated_consumption",
+            [],
+            |r| r.get(0)
+        )
+        .unwrap(),
+        0
+    );
+
+    // Worker thread must remain healthy and process subsequent transactions cleanly.
+    let outcome = b
+        .execute_authenticated_local(
+            &f.intent,
+            &f.worker,
+            &f.policy,
+            &e,
+            &f.proof,
+            &f.trust,
+            |tx, a| {
+                tx.execute(
+                    "INSERT INTO local_effect VALUES(?1)",
+                    [a.amount_cents as i64],
+                )
+                .map_err(|e| e.to_string())?;
+                Ok(b"recovered-receipt".to_vec())
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        outcome,
+        TransactionalResult::Executed(b"recovered-receipt".to_vec())
+    );
+    assert_eq!(
+        conn.query_row::<i64, _, _>("SELECT count(*) FROM local_effect", [], |r| r.get(0))
+            .unwrap(),
+        1
+    );
+    drop(b);
+    let _ = std::fs::remove_file(path);
+}
+
+#[tokio::test]
+async fn dropping_broker_shuts_down_worker_thread_cleanly() {
+    assert!(AsyncSqliteDispatchJournal::open(std::path::Path::new(":memory:")).is_err());
+
+    let path = db();
+    for i in 0..8u8 {
+        let f = fixture_with_nonce(i, format!("shutdown-nonce-{i}").as_bytes());
+        let journal = AsyncSqliteDispatchJournal::open(&path).unwrap();
+        let cloned = journal.clone();
+
+        #[cfg(target_os = "linux")]
+        let worker_proc_path = {
+            let tid_slot = Arc::new(std::sync::Mutex::new(None));
+            let tid_writer = tid_slot.clone();
+            let op = Digest32([200 + i; 32]);
+            let binding = Digest32([210 + i; 32]);
+            let nonce = Digest32([220 + i; 32]);
+            let res = journal
+                .transact_authenticated("probe", op, binding, nonce, move |_| {
+                    let link = std::fs::read_link("/proc/thread-self").unwrap();
+                    *tid_writer.lock().unwrap() = Some(link);
+                    Ok(vec![1])
+                })
+                .await
+                .unwrap();
+            assert_eq!(res, TransactionalResult::Executed(vec![1]));
+            let link = tid_slot.lock().unwrap().take().unwrap();
+            std::path::PathBuf::from("/proc").join(link)
+        };
+
+        #[cfg(target_os = "linux")]
+        assert!(
+            worker_proc_path.exists(),
+            "expected worker thread {worker_proc_path:?} to be alive"
+        );
+
+        let calls = Arc::new(AtomicUsize::new(0));
+        let mut b = CapabilityBroker::new(
+            ContainmentGate::new(AuthenticatedResolver::new(Allow, f.ctx.clone())),
+            journal,
+            Effect {
+                calls: calls.clone(),
+                fail: false,
+                panic: false,
+            },
+        );
+        assert_eq!(execute(&mut b, &f).await.unwrap(), b"receipt");
+        drop(b);
+
+        #[cfg(target_os = "linux")]
+        assert!(
+            worker_proc_path.exists(),
+            "worker thread should stay alive while cloned handle exists"
+        );
+
+        drop(cloned);
+
+        #[cfg(target_os = "linux")]
+        assert!(
+            !worker_proc_path.exists(),
+            "worker thread {worker_proc_path:?} leaked after dropping final journal handle"
+        );
+    }
+
+    let _ = std::fs::remove_file(path);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn concurrent_in_process_dispatches_on_shared_journal_succeed_without_contention() {
+    let path = db();
+    let shared_journal = AsyncSqliteDispatchJournal::open(&path).unwrap();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let mut handles = Vec::new();
+    for i in 0..16u8 {
+        let f = fixture_with_nonce(i, format!("shared-nonce-{i}").as_bytes());
+        let journal = shared_journal.clone();
+        let calls = calls.clone();
+        handles.push(tokio::spawn(async move {
+            let mut b = CapabilityBroker::new(
+                ContainmentGate::new(AuthenticatedResolver::new(Allow, f.ctx.clone())),
+                journal,
+                Effect {
+                    calls,
+                    fail: false,
+                    panic: false,
+                },
+            );
+            execute(&mut b, &f).await
+        }));
+    }
+    for h in handles {
+        assert_eq!(h.await.unwrap().unwrap(), b"receipt");
+    }
+    assert_eq!(calls.load(Ordering::SeqCst), 16);
+    drop(shared_journal);
+    let _ = std::fs::remove_file(path);
+}
+
+#[test]
+#[ignore = "before-and-after benchmark comparing sync SqliteDispatchJournal vs AsyncSqliteDispatchJournal"]
+fn benchmark_sync_baseline_vs_async_worker() {
+    use std::sync::atomic::AtomicBool;
+    use std::time::{Duration, Instant};
+
+    // 1. Concurrent dispatch throughput + co-scheduled 10ms timer p99 jitter on shared runtime
+    let total_ops = 40usize;
+    let concurrency = 8usize;
+
+    // --- Baseline: synchronous SqliteDispatchJournal directly on Tokio worker threads ---
+    let sync_path = db();
+    drop(SqliteDispatchJournal::open(&sync_path).unwrap());
+    let sync_rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let (sync_elapsed, mut sync_jitters) = sync_rt.block_on(async {
+        let done = Arc::new(AtomicBool::new(false));
+        let t_done = done.clone();
+        let ticker = tokio::spawn(async move {
+            let period = Duration::from_millis(10);
+            let mut interval = tokio::time::interval(period);
+            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            interval.tick().await;
+            let mut last = Instant::now();
+            let mut samples = Vec::new();
+            while !t_done.load(Ordering::Acquire) {
+                interval.tick().await;
+                let now = Instant::now();
+                samples.push(now.saturating_duration_since(last).abs_diff(period));
+                last = now;
+            }
+            samples
+        });
+        let start = Instant::now();
+        let mut tasks = Vec::new();
+        for worker_idx in 0..concurrency {
+            let path = sync_path.clone();
+            tasks.push(tokio::spawn(async move {
+                let mut journal = SqliteDispatchJournal::open(&path).unwrap();
+                for j in 0..(total_ops / concurrency) {
+                    let id = (worker_idx * 100 + j) as u8;
+                    let op = Digest32([id; 32]);
+                    let binding = Digest32([id.wrapping_add(1); 32]);
+                    let nonce = Digest32([id.wrapping_add(2); 32]);
+                    let res = journal
+                        .reserve_authenticated("operator", op, binding, nonce)
+                        .unwrap();
+                    assert!(matches!(res, Reservation::Acquired));
+                    journal
+                        .complete("operator", op, binding, b"receipt")
+                        .unwrap();
+                }
+            }));
+        }
+        for t in tasks {
+            t.await.unwrap();
+        }
+        let elapsed = start.elapsed();
+        done.store(true, Ordering::Release);
+        let jitters = ticker.await.unwrap();
+        (elapsed, jitters)
+    });
+    let _ = std::fs::remove_file(&sync_path);
+
+    // --- Offloaded: AsyncSqliteDispatchJournal on dedicated OS worker thread ---
+    let async_path = db();
+    let async_rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let (async_elapsed, mut async_jitters) = async_rt.block_on(async {
+        let shared = AsyncSqliteDispatchJournal::open(&async_path).unwrap();
+        let done = Arc::new(AtomicBool::new(false));
+        let t_done = done.clone();
+        let ticker = tokio::spawn(async move {
+            let period = Duration::from_millis(10);
+            let mut interval = tokio::time::interval(period);
+            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            interval.tick().await;
+            let mut last = Instant::now();
+            let mut samples = Vec::new();
+            while !t_done.load(Ordering::Acquire) {
+                interval.tick().await;
+                let now = Instant::now();
+                samples.push(now.saturating_duration_since(last).abs_diff(period));
+                last = now;
+            }
+            samples
+        });
+        let start = Instant::now();
+        let mut tasks = Vec::new();
+        for worker_idx in 0..concurrency {
+            let mut journal = shared.clone();
+            tasks.push(tokio::spawn(async move {
+                for j in 0..(total_ops / concurrency) {
+                    let id = (worker_idx * 100 + j) as u8;
+                    let op = Digest32([id; 32]);
+                    let binding = Digest32([id.wrapping_add(1); 32]);
+                    let nonce = Digest32([id.wrapping_add(2); 32]);
+                    let res = journal
+                        .reserve_authenticated("operator", op, binding, nonce)
+                        .await
+                        .unwrap();
+                    assert!(matches!(res, Reservation::Acquired));
+                    journal
+                        .complete("operator", op, binding, b"receipt")
+                        .await
+                        .unwrap();
+                }
+            }));
+        }
+        for t in tasks {
+            t.await.unwrap();
+        }
+        let elapsed = start.elapsed();
+        done.store(true, Ordering::Release);
+        let jitters = ticker.await.unwrap();
+        drop(shared);
+        (elapsed, jitters)
+    });
+    let _ = std::fs::remove_file(&async_path);
+
+    // 2. Single-threaded Tokio runtime under 500ms external SQLite write lock
+    let measure_lock_jitter = |use_async: bool| -> (Duration, Duration, usize) {
+        let path = db();
+        let mut sync_j = (!use_async).then(|| SqliteDispatchJournal::open(&path).unwrap());
+        let mut async_j = use_async.then(|| AsyncSqliteDispatchJournal::open(&path).unwrap());
+        let (lock_tx, lock_rx) = std::sync::mpsc::sync_channel::<()>(1);
+        let lock_path = path.clone();
+        let holder = std::thread::spawn(move || {
+            let conn = rusqlite::Connection::open(&lock_path).unwrap();
+            conn.execute_batch("BEGIN IMMEDIATE;").unwrap();
+            lock_tx.send(()).unwrap();
+            std::thread::sleep(Duration::from_millis(500));
+            conn.execute_batch("COMMIT;").unwrap();
+        });
+        lock_rx.recv().unwrap();
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let mut jitters = rt.block_on(async {
+            let done = Arc::new(AtomicBool::new(false));
+            let t_done = done.clone();
+            let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
+            let ticker = tokio::spawn(async move {
+                let period = Duration::from_millis(10);
+                let mut interval = tokio::time::interval(period);
+                interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+                interval.tick().await;
+                let mut last = Instant::now();
+                let _ = ready_tx.send(());
+                let mut samples = Vec::new();
+                loop {
+                    interval.tick().await;
+                    let now = Instant::now();
+                    samples.push(now.saturating_duration_since(last).abs_diff(period));
+                    last = now;
+                    if t_done.load(Ordering::Acquire) {
+                        break;
+                    }
+                }
+                samples
+            });
+            ready_rx.await.unwrap();
+            let op = Digest32([77; 32]);
+            let binding = Digest32([78; 32]);
+            let nonce = Digest32([79; 32]);
+            if let Some(j) = async_j.as_mut() {
+                let res = j.reserve_authenticated("operator", op, binding, nonce).await.unwrap();
+                assert!(matches!(res, Reservation::Acquired));
+                j.complete("operator", op, binding, b"receipt").await.unwrap();
+            } else if let Some(j) = sync_j.as_mut() {
+                let res = j.reserve_authenticated("operator", op, binding, nonce).unwrap();
+                assert!(matches!(res, Reservation::Acquired));
+                j.complete("operator", op, binding, b"receipt").unwrap();
+            }
+            done.store(true, Ordering::Release);
+            ticker.await.unwrap()
+        });
+        holder.join().unwrap();
+        drop(async_j);
+        drop(sync_j);
+        let _ = std::fs::remove_file(&path);
+        let ticks = jitters.len();
+        let p99 = percentile_duration(&mut jitters, 0.99);
+        let max = *jitters.last().unwrap();
+        (p99, max, ticks)
+    };
+
+    let (lock_sync_p99, lock_sync_max, lock_sync_ticks) = measure_lock_jitter(false);
+    let (lock_async_p99, lock_async_max, lock_async_ticks) = measure_lock_jitter(true);
+
+    let sync_throughput = (total_ops as f64) / sync_elapsed.as_secs_f64();
+    let async_throughput = (total_ops as f64) / async_elapsed.as_secs_f64();
+    let sync_p99 = if sync_jitters.is_empty() {
+        Duration::ZERO
+    } else {
+        percentile_duration(&mut sync_jitters, 0.99)
+    };
+    let async_p99 = if async_jitters.is_empty() {
+        Duration::ZERO
+    } else {
+        percentile_duration(&mut async_jitters, 0.99)
+    };
+
+    println!("\n=== Benchmark: Sync SqliteDispatchJournal vs AsyncSqliteDispatchJournal ===");
+    println!(
+        "Concurrent ({total_ops} ops, {concurrency} tasks, 2 Tokio workers): \
+         SYNC={sync_throughput:.1} ops/s (elapsed={sync_elapsed:?}, timer p99={sync_p99:?}) | \
+         ASYNC={async_throughput:.1} ops/s (elapsed={async_elapsed:?}, timer p99={async_p99:?})"
+    );
+    println!(
+        "500ms external write-lock (1 Tokio worker, 10ms ticker): \
+         SYNC p99={lock_sync_p99:?} max={lock_sync_max:?} ticks={lock_sync_ticks} | \
+         ASYNC p99={lock_async_p99:?} max={lock_async_max:?} ticks={lock_async_ticks}"
     );
 }

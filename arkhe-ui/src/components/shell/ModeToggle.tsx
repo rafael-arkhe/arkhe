@@ -43,7 +43,7 @@ export function ModeToggle({
       data-mode={mode}
       role="group"
       aria-label="Nível de exposição do sistema"
-      className={cn('flex items-center gap-2', className)}
+      className={cn('flex items-center gap-1 lg:gap-2', className)}
       {...props}
     >
       {MODO.map(({ id, rotulo }) => {
@@ -60,8 +60,8 @@ export function ModeToggle({
               'focus-ring',
               TEXT.labelXs,
               activo
-                ? 'border-b border-brand font-bold text-brand'
-                : 'text-fg-subtle hover:text-fg',
+                ? 'border-b-2 border-brand bg-control/60 font-bold text-brand lg:bg-transparent'
+                : 'border-b-2 border-transparent text-fg-subtle hover:text-fg',
             )}
           >
             {rotulo}

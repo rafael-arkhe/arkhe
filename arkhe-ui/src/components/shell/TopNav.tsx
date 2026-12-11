@@ -1,4 +1,4 @@
-import type * as React from 'react';
+import * as React from 'react';
 
 import { cn } from '../../lib/cn';
 import { StatusBadge } from '../primitives/StatusBadge';
@@ -13,7 +13,7 @@ import { ModeToggle, type Mode } from './ModeToggle';
  * Estrutura, da esquerda para a direita:
  *
  *   identidade    → `ARKHE // OS` + alternador de modo
- *   pesquisa      → consola com o atalho `^K` (simulação de paleta de comandos)
+ *   pesquisa      → consola com o atalho `^K` (inline em `lg+`, expansível abaixo de `lg`)
  *   integridade   → os dois badges: `[ED25519: ROOT VALIDATED]` e `HITL OVERRIDE`
  *   acções        → terminal, shield, lock
  *
@@ -41,6 +41,8 @@ export type TopNavProps = Omit<React.ComponentPropsWithRef<'header'>, 'onChange'
   onSearch?: (query: string) => void;
 };
 
+const DESKTOP_MEDIA_QUERY = '(min-width: 1024px)';
+
 export function TopNav({
   className,
   mode = 'basic',
@@ -53,19 +55,71 @@ export function TopNav({
   ...props
 }: TopNavProps) {
   const rotuloRaiz = rootLabel ?? '[ED25519: ROOT VALIDATED]';
+  const mobileSearchId = React.useId();
+  const [mobileSearchOpen, setMobileSearchOpen] = React.useState(false);
+
+  const desktopSearchInputRef = React.useRef<HTMLInputElement>(null);
+  const mobileSearchInputRef = React.useRef<HTMLInputElement>(null);
+  const mobileSearchTriggerRef = React.useRef<HTMLButtonElement>(null);
+
+  const handleSearchSubmit = (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const campo = new FormData(event.currentTarget).get('query');
+    onSearch?.(typeof campo === 'string' ? campo : '');
+  };
+
+  const closeMobileSearch = React.useCallback((restoreFocus: boolean) => {
+    setMobileSearchOpen(false);
+    if (restoreFocus) {
+      mobileSearchTriggerRef.current?.focus();
+    }
+  }, []);
+
+  React.useEffect(() => {
+    if (mobileSearchOpen) {
+      mobileSearchInputRef.current?.focus();
+    }
+  }, [mobileSearchOpen]);
+
+  React.useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'k') {
+        return;
+      }
+      event.preventDefault();
+
+      const isDesktop =
+        typeof window !== 'undefined' &&
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia(DESKTOP_MEDIA_QUERY).matches;
+
+      if (isDesktop) {
+        desktopSearchInputRef.current?.focus();
+        return;
+      }
+
+      if (mobileSearchOpen) {
+        mobileSearchInputRef.current?.focus();
+      } else {
+        setMobileSearchOpen(true);
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [mobileSearchOpen]);
 
   return (
     <header
       data-slot="top-nav"
       className={cn(
-        'sticky top-0 z-40 flex h-12 w-full items-center justify-between gap-4',
-        'border-b border-border-default bg-surface px-5',
+        'sticky top-0 z-40 w-full border-b border-border-default bg-surface',
         className,
       )}
       {...props}
     >
-      <div className="flex min-w-0 items-center gap-5">
-        <div className="flex items-center gap-1">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-3 py-2 lg:h-12 lg:flex-nowrap lg:gap-4 lg:px-5 lg:py-0">
+        <div className="order-1 flex shrink-0 items-center gap-1 whitespace-nowrap">
           <span className={cn(TEXT.label, 'text-brand')} aria-hidden="true">
             ◈
           </span>
@@ -73,9 +127,6 @@ export function TopNav({
             ARKHE // OS
           </span>
         </div>
-        <div className="h-4 w-px bg-border-default" aria-hidden="true" />
-        <ModeToggle mode={mode} onModeChange={onModeChange} />
-      </div>
 
       <form
         role="search"
@@ -95,46 +146,83 @@ export function TopNav({
             type="search"
             data-testid="topnav-search"
             aria-label="Pesquisar no sistema"
-            placeholder="QUERY_MERKLE_LOG: index=[1..142] || leaf_hash…"
+            aria-expanded={mobileSearchOpen}
+            aria-controls={mobileSearchId}
+            title="Pesquisar no sistema"
             className={cn(
-              TEXT.codeSm,
-              'w-full border-none bg-transparent p-0 text-fg outline-none',
-              'placeholder:text-fg-subtle focus:ring-0',
+              'lg:hidden',
+              mobileSearchOpen && 'border border-brand bg-control text-brand',
             )}
-          />
-          <kbd
-            className={cn(
-              TEXT.labelXs,
-              'rounded border border-border-default px-1 text-fg-subtle',
-            )}
+            onClick={() => setMobileSearchOpen((open) => !open)}
           >
-            ^K
-          </kbd>
+            ⌕
+          </IconButton>
+
+          {actions ?? (
+            <div className="flex items-center gap-1">
+              <IconButton aria-label="Terminal Root" title="Terminal Root">
+                ▤
+              </IconButton>
+              <IconButton aria-label="Kernel Shield" title="Kernel Shield">
+                ◈
+              </IconButton>
+              <IconButton aria-label="Vault Locked" title="Vault Locked">
+                ▣
+              </IconButton>
+            </div>
+          )}
         </div>
-      </form>
-
-      <div className="flex shrink-0 items-center gap-3">
-        <StatusBadge status={rootStatus} data-testid="topnav-root-status">
-          {rotuloRaiz}
-        </StatusBadge>
-        <StatusBadge status={hitlStatus === 'error' ? 'error' : 'pending'} data-testid="topnav-hitl">
-          HITL OVERRIDE [FAIL-CLOSED]
-        </StatusBadge>
-
-        {actions ?? (
-          <div className="flex items-center gap-1">
-            <IconButton aria-label="Terminal Root" title="Terminal Root">
-              ▤
-            </IconButton>
-            <IconButton aria-label="Kernel Shield" title="Kernel Shield">
-              ◈
-            </IconButton>
-            <IconButton aria-label="Vault Locked" title="Vault Locked">
-              ▣
-            </IconButton>
-          </div>
-        )}
       </div>
+
+      {mobileSearchOpen && (
+        <div
+          id={mobileSearchId}
+          data-slot="top-nav-mobile-search"
+          className="border-t border-border-default bg-surface px-3 py-2 lg:hidden"
+        >
+          <form
+            role="search"
+            aria-label="Pesquisar no sistema"
+            className="flex w-full items-center gap-2 rounded-control border border-brand bg-panel px-2.5 py-1.5"
+            onSubmit={handleSearchSubmit}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape') {
+                event.preventDefault();
+                closeMobileSearch(true);
+              }
+            }}
+          >
+            <span className="shrink-0 text-brand" aria-hidden="true">
+              ⌕
+            </span>
+            <input
+              ref={mobileSearchInputRef}
+              name="query"
+              type="search"
+              data-testid="topnav-mobile-search"
+              aria-label="Pesquisar no sistema"
+              placeholder="QUERY_MERKLE_LOG: index=[1..142] || leaf_hash…"
+              className={cn(
+                TEXT.codeSm,
+                'w-full min-w-0 border-none bg-transparent p-0 text-fg outline-none',
+                'placeholder:text-fg-subtle focus:ring-0',
+              )}
+            />
+            <button
+              type="button"
+              data-testid="topnav-mobile-search-close"
+              aria-label="Fechar pesquisa"
+              onClick={() => closeMobileSearch(true)}
+              className={cn(
+                TEXT.labelXs,
+                'inline-flex min-h-6 min-w-6 shrink-0 items-center justify-center rounded border border-border-strong bg-control px-1.5 text-fg-muted transition-colors hover:border-brand hover:text-fg focus-visible:ring-2 focus-visible:ring-focus-ring',
+              )}
+            >
+              ESC
+            </button>
+          </form>
+        </div>
+      )}
     </header>
   );
 }

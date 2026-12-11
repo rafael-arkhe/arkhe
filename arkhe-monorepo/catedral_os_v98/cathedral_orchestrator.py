@@ -13,47 +13,181 @@ import ssl
 import hashlib
 import hmac
 import base64
+import binascii
 import logging
+import math
 import os
+import secrets
 import subprocess
 import re
-from typing import Dict, List, Any, Optional
+import urllib.parse
+from typing import Dict, List, Any, Optional, Tuple
 from network_orchestrator import NetworkOrchestrator, NetworkConfig
 from esim_profile import VirtualESIM
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s [Cathedral] %(levelname)s: %(message)s')
 logger = logging.getLogger('cathedral.v98')
 
+
+def _load_secret_key() -> bytes:
+    """Load JWT signing secret from environment or generate 32 random bytes."""
+    env_secret = os.environ.get("CATHEDRAL_JWT_SECRET")
+    if env_secret:
+        return env_secret.encode("utf-8")
+    return secrets.token_bytes(32)
+
+
+def _get_secret_bytes() -> bytes:
+    if isinstance(SECRET_KEY, bytes):
+        return SECRET_KEY
+    return str(SECRET_KEY).encode("utf-8")
+
+
+def _get_configured_credentials() -> Tuple[Optional[str], Optional[str]]:
+    """Return configured operator credentials from environment, or (None, None) if unset."""
+    admin_user = os.environ.get("CATHEDRAL_ADMIN")
+    admin_pass = os.environ.get("CATHEDRAL_PASS")
+    if not admin_user or not admin_pass:
+        return None, None
+    return admin_user, admin_pass
+
+
+def _verify_credentials(username: Any, password: Any) -> bool:
+    """Verify operator credentials in constant time; fail closed if unconfigured."""
+    configured_user, configured_pass = _get_configured_credentials()
+    if not configured_user or not configured_pass:
+        return False
+    if not isinstance(username, str) or not isinstance(password, str):
+        return False
+    user_ok = hmac.compare_digest(username.encode("utf-8"), configured_user.encode("utf-8"))
+    pass_ok = hmac.compare_digest(password.encode("utf-8"), configured_pass.encode("utf-8"))
+    return bool(user_ok & pass_ok)
+
+
 # Configurações de Segurança
-SECRET_KEY = "catedral_super_secret_key_v98"
-SSL_CERT_FILE = "server.crt"
-SSL_KEY_FILE = "server.key"
+SECRET_KEY: bytes = _load_secret_key()
+TOKEN_TTL_SECONDS = 3600
+MAX_CONTENT_LENGTH = 10 * 1024 * 1024
+STATIC_DIR = os.path.dirname(os.path.abspath(__file__))
+ALLOWED_STATIC_FILES: Dict[str, str] = {
+    "/": "clareira_fractal.html",
+    "/index.html": "clareira_fractal.html",
+    "/clareira_fractal.html": "clareira_fractal.html",
+}
+TLS_DIR = os.environ.get("CATHEDRAL_TLS_DIR") or os.path.join(
+    os.path.expanduser("~"), ".config", "cathedral_os_v98", "tls"
+)
+SSL_CERT_FILE = os.environ.get("CATHEDRAL_SSL_CERT") or os.path.join(TLS_DIR, "server.crt")
+SSL_KEY_FILE = os.environ.get("CATHEDRAL_SSL_KEY") or os.path.join(TLS_DIR, "server.key")
+
+
+def ensure_tls_certificates(
+    cert_file: Optional[str] = None, key_file: Optional[str] = None
+) -> Tuple[str, str]:
+    """Ensure self-signed TLS cert/key exist outside any served directory with 0600 key permissions."""
+    cert_path = cert_file or SSL_CERT_FILE
+    key_path = key_file or SSL_KEY_FILE
+
+    for path in (cert_path, key_path):
+        parent = os.path.dirname(os.path.abspath(path))
+        if parent:
+            os.makedirs(parent, mode=0o700, exist_ok=True)
+            try:
+                os.chmod(parent, 0o700)
+            except OSError:
+                pass
+
+    if not os.path.exists(cert_path) or not os.path.exists(key_path):
+        logger.info("Gerando certificados SSL auto-assinados...")
+        subprocess.run(
+            [
+                "openssl",
+                "req",
+                "-x509",
+                "-newkey",
+                "rsa:2048",
+                "-keyout",
+                key_path,
+                "-out",
+                cert_path,
+                "-days",
+                "365",
+                "-nodes",
+                "-subj",
+                "/CN=localhost",
+            ],
+            check=True,
+            capture_output=True,
+            umask=0o077,
+        )
+
+    os.chmod(key_path, 0o600)
+    if os.path.exists(cert_path):
+        os.chmod(cert_path, 0o644)
+    return cert_path, key_path
+
 
 class JWTManager:
     @staticmethod
     def create_token(payload: Dict) -> str:
         header = {"alg": "HS256", "typ": "JWT"}
-        header_b64 = JWTManager._base64_url_encode(json.dumps(header))
-        payload_b64 = JWTManager._base64_url_encode(json.dumps(payload))
-        
-        signature = hmac.new(SECRET_KEY.encode(), f"{header_b64}.{payload_b64}".encode(), hashlib.sha256).hexdigest()
-        sig_b64 = JWTManager._base64_url_encode(signature)
-        
+        header_b64 = JWTManager._base64_url_encode(json.dumps(header, separators=(",", ":")))
+        payload_b64 = JWTManager._base64_url_encode(json.dumps(payload, separators=(",", ":")))
+
+        signing_input = f"{header_b64}.{payload_b64}".encode("ascii")
+        signature = hmac.new(_get_secret_bytes(), signing_input, hashlib.sha256).digest()
+        sig_b64 = JWTManager._base64_url_encode_bytes(signature)
+
         return f"{header_b64}.{payload_b64}.{sig_b64}"
 
     @staticmethod
     def verify_token(token: str) -> bool:
+        if not isinstance(token, str):
+            return False
         try:
-            header_b64, payload_b64, sig_b64 = token.split('.')
-            expected_sig = hmac.new(SECRET_KEY.encode(), f"{header_b64}.{payload_b64}".encode(), hashlib.sha256).hexdigest()
-            expected_sig_b64 = JWTManager._base64_url_encode(expected_sig)
-            return hmac.compare_digest(sig_b64, expected_sig_b64)
-        except:
+            parts = token.split('.')
+            if len(parts) != 3 or not all(parts):
+                return False
+            header_b64, payload_b64, sig_b64 = parts
+
+            header = json.loads(JWTManager._base64_url_decode(header_b64).decode("utf-8"))
+            if not isinstance(header, dict) or header.get("alg") != "HS256":
+                return False
+
+            signing_input = f"{header_b64}.{payload_b64}".encode("ascii")
+            expected_sig = hmac.new(_get_secret_bytes(), signing_input, hashlib.sha256).digest()
+            expected_sig_b64 = JWTManager._base64_url_encode_bytes(expected_sig)
+            if not hmac.compare_digest(sig_b64, expected_sig_b64):
+                return False
+
+            payload = json.loads(JWTManager._base64_url_decode(payload_b64).decode("utf-8"))
+            if not isinstance(payload, dict):
+                return False
+
+            exp = payload.get("exp")
+            if isinstance(exp, bool) or not isinstance(exp, (int, float)):
+                return False
+            if not math.isfinite(exp) or exp <= time.time():
+                return False
+
+            return True
+        except (ValueError, TypeError, KeyError, json.JSONDecodeError, binascii.Error, UnicodeDecodeError):
             return False
 
     @staticmethod
     def _base64_url_encode(data: str) -> str:
-        return base64.urlsafe_b64encode(data.encode()).decode().rstrip('=')
+        return JWTManager._base64_url_encode_bytes(data.encode("utf-8"))
+
+    @staticmethod
+    def _base64_url_encode_bytes(data: bytes) -> str:
+        return base64.urlsafe_b64encode(data).decode("ascii").rstrip('=')
+
+    @staticmethod
+    def _base64_url_decode(data: str) -> bytes:
+        padding = (-len(data)) % 4
+        if padding == 3:
+            raise ValueError("Invalid base64url length")
+        return base64.urlsafe_b64decode(data + ("=" * padding))
 
 
 class SIMHarvester:
@@ -259,34 +393,106 @@ class WormGraph:
             return self.ledger.copy()
 
 
-class CathedralHandler(http.server.SimpleHTTPRequestHandler):
+class CathedralHandler(http.server.BaseHTTPRequestHandler):
     core: CathedralCore = None
     wormgraph: WormGraph = None
     network: NetworkOrchestrator = None
 
     def _check_auth(self) -> bool:
         auth = self.headers.get('Authorization')
-        if auth and auth.startswith('Bearer '):
-            token = auth.split(' ')[1]
-            return JWTManager.verify_token(token)
-        return False
+        if not auth or not auth.startswith('Bearer '):
+            return False
+        parts = auth.split(' ')
+        if len(parts) != 2 or not parts[1]:
+            return False
+        return JWTManager.verify_token(parts[1])
+
+    def _request_path(self) -> str:
+        return urllib.parse.urlsplit(self.path).path
+
+    def _read_json_body(self) -> Tuple[Optional[Dict[str, Any]], Optional[Tuple[int, str]]]:
+        raw_length = self.headers.get('Content-Length')
+        if raw_length is None:
+            return {}, None
+        try:
+            length = int(raw_length)
+        except ValueError:
+            return None, (400, "Invalid Content-Length")
+        if length < 0:
+            return None, (400, "Invalid Content-Length")
+        if length > MAX_CONTENT_LENGTH:
+            return None, (413, "Payload too large")
+        if length == 0:
+            return {}, None
+        try:
+            body = self.rfile.read(length).decode('utf-8')
+            data = json.loads(body)
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            return None, (400, "Invalid JSON")
+        if not isinstance(data, dict):
+            return None, (400, "Invalid JSON")
+        return data, None
+
+    def _extract_basic_credentials(self) -> Tuple[Optional[str], Optional[str]]:
+        auth = self.headers.get('Authorization')
+        if not auth or not auth.startswith('Basic '):
+            return None, None
+        try:
+            decoded = base64.b64decode(auth[6:].strip()).decode('utf-8')
+            username, password = decoded.split(':', 1)
+            return username, password
+        except (ValueError, binascii.Error, UnicodeDecodeError):
+            return None, None
+
+    def _serve_static_file(self, filename: str):
+        if filename not in ALLOWED_STATIC_FILES.values():
+            self._json_response({"error": "Not found"}, 404)
+            return
+        base_dir = os.path.realpath(STATIC_DIR)
+        target_path = os.path.realpath(os.path.join(base_dir, filename))
+        if os.path.dirname(target_path) != base_dir or not os.path.isfile(target_path):
+            self._json_response({"error": "Not found"}, 404)
+            return
+        try:
+            with open(target_path, 'rb') as f:
+                content = f.read()
+        except OSError:
+            self._json_response({"error": "Not found"}, 404)
+            return
+        self.send_response(200)
+        self.send_header('Content-Type', 'text/html; charset=utf-8')
+        self.send_header('Content-Length', str(len(content)))
+        self.end_headers()
+        self.wfile.write(content)
 
     def do_GET(self):
-        if self.path == '/api/login':
-            # Endpoint público para gerar token (simulação)
-            token = JWTManager.create_token({"user": "architect", "exp": time.time() + 3600})
-            self._json_response({"token": token})
+        path = self._request_path()
+
+        if path == '/api/login':
+            self._json_response(
+                {"error": "Method not allowed"},
+                405,
+                extra_headers={"Allow": "POST"},
+            )
+            return
+
+        if path in ALLOWED_STATIC_FILES:
+            self._serve_static_file(ALLOWED_STATIC_FILES[path])
+            return
+
+        if not path.startswith('/api/'):
+            self._json_response({"error": "Not found"}, 404)
             return
 
         if not self._check_auth():
             self._json_response({"error": "Unauthorized"}, 401)
             return
 
-        if self.path == '/api/metrics':
+        if path == '/api/metrics':
             self._json_response(self.core.get_metrics())
-        elif self.path == '/api/ledger':
+        elif path == '/api/ledger':
             self._json_response(self.wormgraph.get_ledger())
-        elif self.path == '/api/health':
+        elif path == '/api/health':
             self._json_response({
                 "status": "online", "version": "9.8",
                 "uptime": time.time(),
@@ -294,55 +500,61 @@ class CathedralHandler(http.server.SimpleHTTPRequestHandler):
                 "network": self.network.get_health() if self.network else None,
                 "security": "HTTPS + JWT Enabled"
             })
-        elif self.path == '/api/eclipse':
+        elif path == '/api/eclipse':
             self._json_response(self.core.manifest_eclipse())
-        elif self.path == '/api/network':
+        elif path == '/api/network':
             if self.network:
                 self._json_response(self.network.get_health())
             else:
                 self._json_response({"error": "Network not initialized"}, 503)
-        elif self.path == '/api/quantum':
+        elif path == '/api/quantum':
             if self.network:
                 self._json_response(self.network.get_quantum_health())
             else:
                 self._json_response({"error": "Quantum mesh not initialized"}, 503)
-        elif self.path == '/' or self.path == '/index.html':
-            self.path = '/clareira_fractal.html'
-            super().do_GET()
         else:
-            super().do_GET()
+            self._json_response({"error": "Not found"}, 404)
 
     def do_POST(self):
-        if not self._check_auth() and self.path != '/api/login':
+        path = self._request_path()
+
+        if path == '/api/login':
+            data, err = self._read_json_body()
+            if err is not None:
+                self._json_response({"error": err[1]}, err[0])
+                return
+            username = data.get("username") if "username" in data else data.get("user")
+            password = data.get("password")
+            if username is None and password is None:
+                username, password = self._extract_basic_credentials()
+            if not _verify_credentials(username, password):
+                self._json_response({"error": "Unauthorized"}, 401)
+                return
+            configured_user, _ = _get_configured_credentials()
+            token = JWTManager.create_token({
+                "user": configured_user,
+                "exp": int(time.time()) + TOKEN_TTL_SECONDS,
+            })
+            self._json_response({"token": token})
+            return
+
+        if not self._check_auth():
             self._json_response({"error": "Unauthorized"}, 401)
             return
 
-        if self.path == '/api/think':
-            length = int(self.headers.get('Content-Length', 0))
-            body = self.rfile.read(length).decode()
+        if path == '/api/think':
+            data, err = self._read_json_body()
+            if err is not None:
+                self._json_response({"error": err[1]}, err[0])
+                return
+            result = self.core.think(data.get('input', ''))
+            self._json_response(result)
+        elif path == '/api/manifest_iccid':
+            data, err = self._read_json_body()
+            if err is not None:
+                self._json_response({"error": err[1]}, err[0])
+                return
             try:
-                data = json.loads(body) if body else {}
-                if not isinstance(data, dict):
-                    self._json_response({"error": "Invalid JSON object"}, 400)
-                    return
-                user_input = data.get('input', '')
-                if not isinstance(user_input, str):
-                    self._json_response({"error": "Invalid input: expected string"}, 400)
-                    return
-                result = self.core.think(user_input)
-                self._json_response(result)
-            except json.JSONDecodeError:
-                self._json_response({"error": "Invalid JSON"}, 400)
-            except (TypeError, ValueError) as e:
-                self._json_response({"error": str(e)}, 400)
-        elif self.path == '/api/manifest_iccid':
-            length = int(self.headers.get('Content-Length', 0))
-            body = self.rfile.read(length).decode()
-            try:
-                data = json.loads(body) if body else {}
-                if not isinstance(data, dict):
-                    self._json_response({"error": "Invalid JSON object"}, 400)
-                    return
                 iccid = data.get('iccid', None)
                 manifest = self.core.manifest_iccid(iccid)
                 if manifest.get("status", "").startswith("sovereign_anchor"):
@@ -356,11 +568,12 @@ class CathedralHandler(http.server.SimpleHTTPRequestHandler):
                 self._json_response({"error": "Invalid JSON"}, 400)
             except Exception as e:
                 self._json_response({"error": str(e)}, 500)
-        elif self.path == '/api/network/stream':
-            length = int(self.headers['Content-Length'])
-            body = self.rfile.read(length).decode()
+        elif path == '/api/network/stream':
+            data, err = self._read_json_body()
+            if err is not None:
+                self._json_response({"error": err[1]}, err[0])
+                return
             try:
-                data = json.loads(body)
                 if self.network:
                     stream = self.network.route_holographic_stream(
                         data.get('content', ''), data.get('quality', '6DoF')
@@ -377,12 +590,22 @@ class CathedralHandler(http.server.SimpleHTTPRequestHandler):
         else:
             self._json_response({"error": "Not found"}, 404)
 
-    def _json_response(self, data: Any, code: int = 200):
+    def _json_response(
+        self,
+        data: Any,
+        code: int = 200,
+        extra_headers: Optional[Dict[str, str]] = None,
+    ):
+        body = json.dumps(data, default=str).encode('utf-8')
         self.send_response(code)
         self.send_header('Content-Type', 'application/json')
+        self.send_header('Content-Length', str(len(body)))
         self.send_header('Access-Control-Allow-Origin', '*')
+        if extra_headers:
+            for header_name, header_value in extra_headers.items():
+                self.send_header(header_name, header_value)
         self.end_headers()
-        self.wfile.write(json.dumps(data, default=str).encode())
+        self.wfile.write(body)
 
     def log_message(self, format, *args):
         pass
@@ -417,27 +640,24 @@ def main():
         "audit_status": "Veto ATIVO em α≥0.95"
     })
 
-    PORT = 8443 # Porta HTTPS padrão alternativa
-    
-    # Garante certificados SSL (auto-assinado para dev)
-    if not os.path.exists(SSL_CERT_FILE) or not os.path.exists(SSL_KEY_FILE):
-        logger.info("Gerando certificados SSL auto-assinados...")
-        os.system(f"openssl req -x509 -newkey rsa:2048 -keyout {SSL_KEY_FILE} -out {SSL_CERT_FILE} -days 365 -nodes -subj '/CN=localhost'")
+    PORT = 8443  # Porta HTTPS padrão alternativa
 
-    os.chdir(os.path.dirname(os.path.abspath(__file__)) or '.')
+    # Garante certificados SSL (auto-assinado para dev) fora do diretório servido
+    cert_path, key_path = ensure_tls_certificates()
 
     httpd = socketserver.TCPServer(("", PORT), CathedralHandler)
-    
+
     # Envolve o socket com TLS
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-    context.load_cert_chain(certfile=SSL_CERT_FILE, keyfile=SSL_KEY_FILE)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    context.load_cert_chain(certfile=cert_path, keyfile=key_path)
     httpd.socket = context.wrap_socket(httpd.socket, server_side=True)
 
     print(f"\n{'='*60}")
     print(f"  🏛️ CATEDRAL OS v9.8 — Conectividade Segura e Privada")
     print(f"{'='*60}")
     print(f"  HTTPS:      https://localhost:{PORT}")
-    print(f"  Auth:       JWT Required (GET /api/login for token)")
+    print(f"  Auth:       JWT Required (POST /api/login for token)")
     print(f"  Rede:       6G/LEO + Mesh Quântica ({network.metrics.active_nodes} nós)")
     print(f"  Veto:       ARMADO (α≥0.95 → KILL-SWITCH)")
     print(f"{'='*60}\n")

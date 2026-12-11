@@ -14,6 +14,7 @@ NOTA DE HONESTIDADE (auditoria):
 """
 
 import os
+import sys
 import json
 import time
 import hmac
@@ -57,8 +58,21 @@ logger = logging.getLogger('cathedral.v145')
 SSL_CERT_FILE = "server.crt"
 SSL_KEY_FILE = "server.key"
 ADMIN_USER = os.getenv("CATHEDRAL_ADMIN", "admin")
-RAW_ADMIN_PASS = os.getenv("CATHEDRAL_PASS", "catedral_secret_v145")
+RAW_ADMIN_PASS = os.getenv("CATHEDRAL_PASS")
+MIN_ADMIN_PASS_LEN = 8
 MAX_CONTENT_LENGTH = 10 * 1024 * 1024
+
+
+def _get_configured_admin_pass() -> Optional[str]:
+    return RAW_ADMIN_PASS if RAW_ADMIN_PASS is not None else os.getenv("CATHEDRAL_PASS")
+
+
+def _is_valid_admin_pass(password: Optional[str]) -> bool:
+    return (
+        isinstance(password, str)
+        and len(password) >= MIN_ADMIN_PASS_LEN
+        and bool(password.strip())
+    )
 
 
 # ============================================================================
@@ -276,7 +290,7 @@ class CathedralCore:
 # ============================================================================
 # HTTP HANDLER
 # ============================================================================
-class CathedralHandler(http.server.SimpleHTTPRequestHandler):
+class CathedralHandler(http.server.BaseHTTPRequestHandler):
     core: CathedralCore = None
 
     def _check_auth(self) -> bool:
@@ -293,23 +307,42 @@ class CathedralHandler(http.server.SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _handle_login(self):
+        auth = self.headers.get('Authorization')
+        configured_pass = _get_configured_admin_pass()
+        if auth and auth.startswith('Basic ') and _is_valid_admin_pass(configured_pass):
+            try:
+                decoded = base64.b64decode(auth[6:]).decode('utf-8')
+                user, pwd = decoded.split(':', 1)
+                user_ok = hmac.compare_digest(
+                    user.encode('utf-8'), ADMIN_USER.encode('utf-8'))
+                pass_ok = hmac.compare_digest(
+                    pwd.encode('utf-8'), configured_pass.encode('utf-8'))
+                if user_ok and pass_ok:
+                    token = self.core.auth.create_token(user)
+                    self._json_response({"token": token})
+                    return
+            except Exception:
+                pass
+        self._json_response({"error": "Unauthorized"}, 401)
+
+    def do_HEAD(self):
+        if not self._check_auth():
+            self.send_response(401)
+            self.send_header('Content-Type', 'application/json')
+            self.send_header('Content-Length', '0')
+            self.end_headers()
+            return
+        self.send_response(405)
+        self.send_header('Allow', 'GET, POST')
+        self.send_header('Content-Type', 'application/json')
+        self.send_header('Content-Length', '0')
+        self.end_headers()
+
     def do_GET(self):
         # Login (Basic Auth)
         if self.path == '/api/login':
-            auth = self.headers.get('Authorization')
-            ok = False
-            if auth and auth.startswith('Basic '):
-                try:
-                    decoded = base64.b64decode(auth[6:]).decode('utf-8')
-                    user, pwd = decoded.split(':', 1)
-                    if user == ADMIN_USER and hmac.compare_digest(
-                            pwd, RAW_ADMIN_PASS):
-                        token = self.core.auth.create_token(user)
-                        self._json_response({"token": token})
-                        return
-                except Exception:
-                    ok = False
-            self._json_response({"error": "Unauthorized"}, 401)
+            self._handle_login()
             return
 
         if not self._check_auth():
@@ -332,6 +365,10 @@ class CathedralHandler(http.server.SimpleHTTPRequestHandler):
             self._json_response({"error": "Not found"}, 404)
 
     def do_POST(self):
+        if self.path == '/api/login':
+            self._handle_login()
+            return
+
         if not self._check_auth():
             self._json_response({"error": "Unauthorized"}, 401)
             return
@@ -403,6 +440,16 @@ def generate_ssl_cert() -> bool:
 
 
 def main():
+    configured_pass = _get_configured_admin_pass()
+    if not _is_valid_admin_pass(configured_pass):
+        print(
+            f"ERRO: A variável de ambiente CATHEDRAL_PASS deve estar definida "
+            f"com pelo menos {MIN_ADMIN_PASS_LEN} caracteres antes de iniciar "
+            f"a Catedral OS v14.5.",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+
     print("\n" + "=" * 60)
     print("  🏛️ CATEDRAL OS v14.5 — UNIFICAÇÃO COMPLETA")
     print("  Substratos 163-245 (40+ camadas integradas)")
@@ -412,10 +459,11 @@ def main():
     core.network.start()
     CathedralHandler.core = core
 
+    HOST = os.getenv("CATHEDRAL_HOST", "127.0.0.1")
     PORT = int(os.getenv("CATHEDRAL_PORT", "8443"))
     use_ssl = generate_ssl_cert()
 
-    httpd = ThreadingHTTPServer(("", PORT), CathedralHandler)
+    httpd = ThreadingHTTPServer((HOST, PORT), CathedralHandler)
     scheme = "http"
     if use_ssl:
         try:
@@ -428,10 +476,10 @@ def main():
         except Exception as e:
             logger.warning(f"SSL não ativado: {e}")
 
-    print(f"\n  🌐 Servidor: {scheme}://localhost:{PORT}")
-    print(f"  🔐 Credenciais: {ADMIN_USER} / {RAW_ADMIN_PASS}")
+    print(f"\n  🌐 Servidor: {scheme}://{HOST}:{PORT}")
+    print(f"  🔐 Usuário admin: {ADMIN_USER} (senha configurada via CATHEDRAL_PASS)")
     print(f"  📊 Substratos: 163-245")
-    print(f"\n  Pressione Ctrl+C para parar.\n")
+    print(f"\n  Pressione Ctrl+C para parar.\n", flush=True)
 
     core.wormgraph.commit({"event": "cathedral_v145_boot", "version": "14.5",
                            "substrates": list(range(163, 246))})

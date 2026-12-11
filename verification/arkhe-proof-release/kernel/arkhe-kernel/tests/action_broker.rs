@@ -47,8 +47,9 @@ impl EvidenceReader for Store {
 type JournalEntries = HashMap<(String, Digest32), (Digest32, Option<Vec<u8>>)>;
 #[derive(Default)]
 struct Journal(JournalEntries);
-impl DispatchJournal for Journal {
-    fn reserve(
+#[async_trait]
+impl AsyncDispatchJournal for Journal {
+    async fn reserve(
         &mut self,
         caller: &str,
         operation: Digest32,
@@ -67,7 +68,7 @@ impl DispatchJournal for Journal {
         self.0.insert(slot, (binding, None));
         Ok(Reservation::Acquired)
     }
-    fn complete(
+    async fn complete(
         &mut self,
         caller: &str,
         operation: Digest32,

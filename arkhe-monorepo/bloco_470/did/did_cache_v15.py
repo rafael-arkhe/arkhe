@@ -21,6 +21,23 @@ from datetime import datetime, timedelta
 import hashlib
 import os
 
+try:
+    from .did_web_security import (
+        DIDResolutionError,
+        DIDResponseSizeError,
+        DIDTargetValidationError,
+        fetch_did_document,
+        validate_did_web_target,
+    )
+except ImportError:
+    from did_web_security import (
+        DIDResolutionError,
+        DIDResponseSizeError,
+        DIDTargetValidationError,
+        fetch_did_document,
+        validate_did_web_target,
+    )
+
 
 class DIDCacheV15:
     """
@@ -150,18 +167,16 @@ class DIDResolverWithCacheV15:
         return None
 
     def _resolve_did_web(self, did: str) -> Optional[Dict]:
-        """Resolve did:web com DNSSEC-aware HTTP."""
-        import requests
-
-        domain = did.replace("did:web:", "").split(":")[0]
-        url = f"https://{domain}/.well-known/did.json"
+        """Resolve did:web com validação de alvo outbound e HTTPS seguro."""
         try:
-            response = requests.get(url, timeout=10, verify=True)
-            if response.status_code == 200:
-                return response.json()
-        except Exception:
-            pass
-        return None
+            target = validate_did_web_target(did)
+        except DIDResolutionError:
+            return None
+
+        try:
+            return fetch_did_document(target, timeout=10)
+        except (DIDResponseSizeError, Exception):
+            return None
 
     def _resolve_did_key(self, did: str) -> Dict:
         """Resolve did:key."""
