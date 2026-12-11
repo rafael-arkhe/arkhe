@@ -13,6 +13,7 @@ repository.workspace = true
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+arkhe-mmr = { path = "../arkhe-mmr" }
 arkhe-verify-primitives = { path = "../arkhe-verify-primitives" }
 wasm-bindgen = "0.2"
 sha2 = { workspace = true }

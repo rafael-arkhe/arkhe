@@ -116,6 +116,8 @@ pub struct WormGraph {
     entries: Vec<WormEntry>,
     #[serde(skip)]
     node_index: HashMap<String, usize>,
+    #[serde(skip)]
+    mmr: arkhe_mmr::Mmr,
 }
 
 impl PartialEq for WormGraph {
@@ -151,14 +153,17 @@ impl WormGraph {
     /// nota de integridade em [`WormGraph`].
     pub fn from_entries(entries: Vec<WormEntry>) -> Self {
         let mut node_index = HashMap::new();
+        let mut mmr = arkhe_mmr::Mmr::new();
         for (index, entry) in entries.iter().enumerate() {
             if let Some(node) = entry.as_node() {
                 node_index.entry(node.id.clone()).or_insert(index);
             }
+            mmr.append(entry.hash);
         }
         Self {
             entries,
             node_index,
+            mmr,
         }
     }
 
@@ -207,6 +212,7 @@ impl WormGraph {
         if let Some(node) = self.entries[index].as_node() {
             self.node_index.entry(node.id.clone()).or_insert(index);
         }
+        self.mmr.append(hash);
         Ok(hash)
     }
 
@@ -316,6 +322,48 @@ impl WormGraph {
     /// vazio.
     pub fn head_hash(&self) -> ArkheHash {
         self.entries.last().map_or(GENESIS_HASH, |entry| entry.hash)
+    }
+
+    /// Raiz `AKG-MMR-v2` atual sobre os hashes das entradas anexadas.
+    ///
+    /// Para um grafo vazio devolve `BLAKE3("")` (conforme `spec/mmr-profile-v2.md`).
+    pub fn mmr_root(&self) -> ArkheHash {
+        self.mmr.root()
+    }
+
+    /// Gera uma prova de inclusão `AKG-MMR-v2` O(log N) para a entrada na posição `index`.
+    pub fn mmr_inclusion_proof(
+        &self,
+        index: usize,
+    ) -> Result<arkhe_mmr::InclusionProof, WormGraphError> {
+        Ok(self.mmr.generate_proof(index)?)
+    }
+
+    /// Gera uma prova de consistência `AKG-MMR-v2` O(log N) de `old_size` (M) para
+    /// `self.len()` (N), demonstrando extensão estritamente append-only.
+    pub fn mmr_consistency_proof(
+        &self,
+        old_size: usize,
+    ) -> Result<arkhe_mmr::ConsistencyProof, WormGraphError> {
+        Ok(self.mmr.generate_consistency_proof(old_size)?)
+    }
+
+    /// Verifica uma prova de inclusão `AKG-MMR-v2` para `entry_hash` contra `expected_root`.
+    pub fn verify_mmr_inclusion(
+        entry_hash: &ArkheHash,
+        proof: &arkhe_mmr::InclusionProof,
+        expected_root: &ArkheHash,
+    ) -> Result<(), arkhe_mmr::MmrError> {
+        arkhe_mmr::verify_inclusion_proof_checked(entry_hash, proof, expected_root)
+    }
+
+    /// Verifica uma prova de consistência `AKG-MMR-v2` entre `old_root` (M) e `new_root` (N).
+    pub fn verify_mmr_consistency(
+        old_root: &ArkheHash,
+        new_root: &ArkheHash,
+        proof: &arkhe_mmr::ConsistencyProof,
+    ) -> Result<(), arkhe_mmr::MmrError> {
+        arkhe_mmr::verify_consistency_proof_checked(old_root, new_root, proof)
     }
 
     /// `true` se existe um nó com este `id`.
@@ -849,5 +897,58 @@ mod tests {
         let restored: WormGraph = serde_json::from_str(&json).expect("desserializa");
         assert!(restored.has_node("dup"));
         assert_eq!(restored.node("dup"), Some(&first));
+    }
+
+    // --- MMR (AKG-MMR-v2) -------------------------------------------------
+
+    #[test]
+    fn mmr_inclusion_and_consistency_proofs_work_and_survive_json_roundtrip() {
+        let mut graph = WormGraph::new();
+        assert_eq!(graph.mmr_root(), arkhe_mmr::empty_root());
+
+        let h0 = graph
+            .append_node(Node::new("n0", "artifact", 10))
+            .expect("n0");
+        let h1 = graph
+            .append_node(Node::new("n1", "artifact", 20))
+            .expect("n1");
+        let h2 = graph
+            .append_edge(Edge::new("n0", "n1", "depends_on", 30))
+            .expect("e0");
+        let root_3 = graph.mmr_root();
+
+        let h3 = graph
+            .append_node(Node::new("n2", "artifact", 40))
+            .expect("n2");
+        let h4 = graph
+            .append_node(Node::new("n3", "artifact", 50))
+            .expect("n3");
+        let root_5 = graph.mmr_root();
+
+        for (idx, h) in [h0, h1, h2, h3, h4].iter().enumerate() {
+            let proof = graph.mmr_inclusion_proof(idx).expect("prova");
+            assert_eq!(proof.profile, arkhe_mmr::PROFILE_ID);
+            assert_eq!(
+                WormGraph::verify_mmr_inclusion(h, &proof, &root_5),
+                Ok(())
+            );
+        }
+
+        let cons = graph.mmr_consistency_proof(3).expect("consistência");
+        assert_eq!(cons.profile, arkhe_mmr::PROFILE_ID);
+        assert_eq!(
+            WormGraph::verify_mmr_consistency(&root_3, &root_5, &cons),
+            Ok(())
+        );
+
+        // Persisted JSON logs rebuild the exact same MMR root without changing wire format
+        let json = serde_json::to_string(&graph).expect("serializa");
+        let restored: WormGraph = serde_json::from_str(&json).expect("desserializa");
+        assert_eq!(restored.mmr_root(), root_5);
+        let restored_proof = restored.mmr_inclusion_proof(2).expect("prova restaurada");
+        assert_eq!(
+            WormGraph::verify_mmr_inclusion(&h2, &restored_proof, &root_5),
+            Ok(())
+        );
     }
 }
