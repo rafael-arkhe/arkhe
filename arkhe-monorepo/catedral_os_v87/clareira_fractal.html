@@ -62,85 +62,32 @@
             </div>
         </section>
     </main>
+    <script src="../catedral_shared/clareira_fractal.js"></script>
     <script>
         // ========================================================================
         // SUBSTRATO 203: A TELA INFINITA — VERSÃO CANÔNICA v8.7
-        // Os Quatro Axiomas Visuais da Catedral Cognitiva
         // ========================================================================
 
-        let t = 0;
-        const d = 20;
-        let W;
-        const w = 200;
-        let systemAlpha = 0.3;
-        const reducedMotionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
-        let isPaused = reducedMotionQuery.matches;
-
-        function updateMotionButton() {
-            const btn = document.getElementById('motion-toggle-btn');
-            if (!btn) return;
-            btn.setAttribute('aria-pressed', String(isPaused));
-            btn.textContent = isPaused ? '▶ Retomar Animação' : '⏸ Pausar Animação';
-        }
-
-        function setAnimationPaused(paused) {
-            isPaused = paused;
-            updateMotionButton();
-            if (isPaused) {
-                if (typeof noLoop === 'function') noLoop();
-            } else {
-                if (typeof loop === 'function') loop();
-            }
-        }
-
-        function initControls() {
-            updateMotionButton();
-            const motionBtn = document.getElementById('motion-toggle-btn');
-            if (motionBtn) {
-                motionBtn.addEventListener('click', () => setAnimationPaused(!isPaused));
-            }
-            if (typeof reducedMotionQuery.addEventListener === 'function') {
-                reducedMotionQuery.addEventListener('change', (e) => {
-                    if (e.matches) setAnimationPaused(true);
-                });
-            }
-        }
-
-        if (document.readyState === 'loading') {
-            document.addEventListener('DOMContentLoaded', initControls);
-        } else {
-            initControls();
-        }
-
-        function setup() {
-            const cnv = createCanvas(W = w * 2, W);
-            const container = document.getElementById('canvas-container');
-            if (container) cnv.parent(container);
-            colorMode(HSB);
-            setInterval(fetchAlpha, 2000);
-            if (isPaused) {
-                noLoop();
-                redraw();
-            }
-        }
-
         function fetchAlpha() {
+            const t = ClareiraFractal.getTime();
             fetch('/api/metrics')
                 .then(r => r.json())
                 .then(data => {
-                    systemAlpha = data.alpha || 0.3;
+                    const systemAlpha = data.alpha || 0.3;
+                    ClareiraFractal.setAlpha(systemAlpha);
                     document.getElementById('m-alpha').textContent = systemAlpha.toFixed(3);
                     document.getElementById('m-cycle').textContent = Math.floor(t / 31);
-                    let state = systemAlpha > 0.95 ? '🛑 VETO ATIVADO' :
-                                systemAlpha > 0.85 ? '⚠️ ESCALATE' :
-                                systemAlpha > 0.70 ? '⚠️ CRÍTICO' :
-                                systemAlpha > 0.55 ? '⚠️ ATENÇÃO' : '✅ COERENTE';
+                    const state = systemAlpha > 0.95 ? '🛑 VETO ATIVADO' :
+                                  systemAlpha > 0.85 ? '⚠️ ESCALATE' :
+                                  systemAlpha > 0.70 ? '⚠️ CRÍTICO' :
+                                  systemAlpha > 0.55 ? '⚠️ ATENÇÃO' : '✅ COERENTE';
                     document.getElementById('m-state').textContent = state;
                     document.getElementById('m-veto').textContent =
                         systemAlpha > 0.95 ? '🛑 KILL-SWITCH' : 'ARMADO';
                 })
                 .catch(() => {
-                    systemAlpha = 0.3 + 0.5 * Math.abs(Math.sin(t / 100));
+                    const systemAlpha = 0.3 + 0.5 * Math.abs(Math.sin(t / 100));
+                    ClareiraFractal.setAlpha(systemAlpha);
                     document.getElementById('m-alpha').textContent = systemAlpha.toFixed(3) + ' (auto)';
                     document.getElementById('m-cycle').textContent = Math.floor(t / 31);
                     document.getElementById('m-state').textContent =
@@ -151,32 +98,7 @@
                 });
         }
 
-        function draw() {
-            // AXIOMA IV: O Tempo Epistêmico
-            background(w * sin(t / 31), .1);
-
-            // AXIOMA II: A Flutuação Termodinâmica
-            F = u => tan(t / 71) * d * (int(u / d) % 2 ? -1 : 1);
-
-            strokeWeight(d - 2);
-
-            for (let x = 0; x < W; x += d) {
-                for (let y = 0; y < W; y += d) {
-                    // AXIOMA I: A Clareira
-                    M = mag(x - w, y - w);
-
-                    // AXIOMA III: O Gradiente de Coerência
-                    stroke(M / w * 360, w, w, .4);
-
-                    // VETO DE ANÚBIS: Clareira encolhe se α alto
-                    let radiusLimit = w * (1.1 - systemAlpha * 0.5);
-                    M < radiusLimit ? point(x + F(y), y + F(x)) : 0;
-                }
-            }
-            if (!isPaused) {
-                t++;
-            }
-        }
+        ClareiraFractal.init({ fetchMetrics: fetchAlpha });
     </script>
 </body>
 </html>

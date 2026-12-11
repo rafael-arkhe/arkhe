@@ -86,12 +86,14 @@ describe('ModeToggle', () => {
     expect(q(container, '[data-testid="mode-expert"]').getAttribute('aria-pressed')).toBe('true');
   });
 
-  it('usa contorno de foco nativo sem outline-none', () => {
+  it('usa contorno de foco nativo sem outline-none e respeita alvo mínimo de 32px', () => {
     const { container } = render(<ModeToggle />);
     for (const id of ['mode-basic', 'mode-expert']) {
       const cls = q(container, `[data-testid="${id}"]`).className;
       expect(cls).toContain('focus-ring');
       expect(cls).not.toContain('outline-none');
+      expect(cls).toContain('min-h-8');
+      expect(cls).toContain('min-w-6');
     }
   });
 });
@@ -130,7 +132,7 @@ describe('TopNav', () => {
   it('usa contorno de controlo opaco e contorno de foco nativo na pesquisa, mantendo o divisor decorativo no header', () => {
     const { container } = render(<TopNav />);
     const header = q(container, '[data-slot="top-nav"]');
-    const searchWrapper = q(container, '[data-testid="topnav-search"]').parentElement!;
+    const desktopWrapper = q(container, '[data-testid="topnav-search"]').parentElement!;
     expect(header.className).toContain('border-border-default');
     expect(searchWrapper.className).toContain('border-border-control');
     expect(searchWrapper.className).toContain('focus-within:outline-2');

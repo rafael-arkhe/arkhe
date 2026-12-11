@@ -192,6 +192,37 @@ test.describe('Acessibilidade de foco e scroll-padding', () => {
     }
   });
 
+  test('ModeToggle cumpre alvo mínimo de 32px e pesquisa móvel desenha contorno nativo 2px com retorno de foco em Escape', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(SHELL_STORY_URL);
+
+    for (const id of ['mode-basic', 'mode-expert']) {
+      const box = await page.getByTestId(id).boundingBox();
+      expect(box).not.toBeNull();
+      expect(box!.height).toBeGreaterThanOrEqual(32);
+    }
+
+    const toggle = page.getByTestId('topnav-search-toggle');
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+
+    const mobileInput = page.getByTestId('topnav-mobile-search');
+    await expect(mobileInput).toBeFocused();
+
+    const mobileForm = mobileInput.locator('xpath=ancestor::form[1]');
+    const mobileOutline = await getOutlineStyle(mobileForm);
+    expect(mobileOutline.outlineStyle).toBe('solid');
+    expect(mobileOutline.outlineWidth).toBe('2px');
+    expect(mobileOutline.outlineOffset).toBe('2px');
+    expect(mobileOutline.outlineColor).toBe('rgb(34, 211, 238)');
+
+    await page.keyboard.press('Escape');
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await expect(toggle).toBeFocused();
+  });
+
   test('auditoria axe-core no Shell passa sem violações', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto(SHELL_STORY_URL);

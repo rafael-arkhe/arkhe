@@ -230,7 +230,7 @@ export function TopNav({
           <form
             role="search"
             aria-label="Pesquisar no sistema"
-            className="flex w-full items-center gap-2 rounded-control border border-brand bg-panel px-2.5 py-1.5 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-focus-ring"
+            className="flex w-full items-center gap-2 rounded-control border border-border-control bg-panel px-2.5 py-1.5 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-focus-ring"
             onSubmit={handleSearchSubmit}
             onKeyDown={(event) => {
               if (event.key === 'Escape') {
