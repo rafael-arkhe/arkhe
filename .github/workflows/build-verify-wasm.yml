@@ -16,11 +16,13 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
-  id-token: write
 jobs:
   build-sign-verify-execute:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    permissions:
+      contents: read
+      id-token: write
     defaults:
       run:
         working-directory: verification/arkhe-proof-release
