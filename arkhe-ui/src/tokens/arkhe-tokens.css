@@ -55,6 +55,7 @@
   --palette-neutral-300: #d4d4d8;
   --palette-neutral-400: #a1a1aa;
   --palette-neutral-450: #94949e;
+  --palette-neutral-500: #71717a;
   --palette-neutral-600: #52525b;
   --palette-neutral-700: #3f3f46;
   --palette-neutral-800: #27272a;
@@ -86,6 +87,8 @@
   /* Contornos */
   --border-default: var(--palette-arkhe-border-default);
   --border-strong: var(--palette-arkhe-border-strong);
+  --border-control: var(--palette-neutral-500);
+  --border-control-strong: var(--palette-neutral-450);
 
   /* Texto */
   --text-primary: var(--palette-neutral-50);
@@ -135,6 +138,8 @@
 
   --border-default: rgba(9, 9, 11, 0.08);
   --border-strong: rgba(9, 9, 11, 0.16);
+  --border-control: var(--palette-neutral-500);
+  --border-control-strong: var(--palette-neutral-600);
 
   --text-primary: var(--palette-neutral-950);
   --text-secondary: var(--palette-neutral-700);
@@ -186,6 +191,8 @@
   /* contornos */
   --color-border-default: var(--border-default);
   --color-border-strong: var(--border-strong);
+  --color-border-control: var(--border-control);
+  --color-border-control-strong: var(--border-control-strong);
 
   /* texto */
   --color-fg: var(--text-primary);
