@@ -1,5 +1,5 @@
 //! Review routing is not authorization. Human claims require independently admitted attestation.
-use crate::{canonical::encode_value, worker::WorkerExecutionRecord, Digest32};
+use crate::{canonical, worker::WorkerExecutionRecord, Digest32};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -30,10 +30,7 @@ pub struct ReviewDecision {
 }
 impl ReviewDecision {
     pub fn digest(&self) -> Digest32 {
-        Digest32::blake3(
-            b"AKG:REVIEW:ROUTE:v1\0",
-            &encode_value(&serde_json::to_value(self).expect("review route projection")),
-        )
+        canonical::digest(b"AKG:REVIEW:ROUTE:v1\0", self).expect("review route projection")
     }
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -57,10 +54,7 @@ pub struct HumanReviewRecord {
 }
 impl HumanReviewRecord {
     pub fn digest(&self) -> Digest32 {
-        Digest32::blake3(
-            b"AKG:REVIEW:HUMAN:v1\0",
-            &encode_value(&serde_json::to_value(self).expect("human review projection")),
-        )
+        canonical::digest(b"AKG:REVIEW:HUMAN:v1\0", self).expect("human review projection")
     }
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
