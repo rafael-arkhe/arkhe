@@ -55,6 +55,16 @@ describe('StatusBadge', () => {
     const { container } = render(<StatusBadge>sem estado</StatusBadge>);
     expect(q(container, '[data-slot="status-badge"]').getAttribute('data-status')).toBe('pending');
   });
+
+  it('não aplica animação infinita animate-pulse nos pontos de verified e pending', () => {
+    const verificado = render(<StatusBadge status="verified">verificado</StatusBadge>);
+    const dotVerificado = q(verificado.container, '[data-slot="status-badge-dot"]');
+    expect(dotVerificado.className).not.toContain('animate-pulse');
+
+    const pendente = render(<StatusBadge status="pending">pendente</StatusBadge>);
+    const dotPendente = q(pendente.container, '[data-slot="status-badge-dot"]');
+    expect(dotPendente.className).not.toContain('animate-pulse');
+  });
 });
 
 describe('ModeToggle', () => {
