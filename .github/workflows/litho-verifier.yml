@@ -1,0 +1,174 @@
+name: Litho Verifier CI
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Unit Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: arkhe-monorepo/litho-verifier
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Setup Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: arkhe-monorepo/litho-verifier/requirements.txt
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Run unit tests
+        run: python litho_verifier_v310.py --test
+
+  validate-specs:
+    name: Validate Specification Files
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs: test
+    defaults:
+      run:
+        working-directory: arkhe-monorepo/litho-verifier
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Setup Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: arkhe-monorepo/litho-verifier/requirements.txt
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Find specification files
+        id: find-specs
+        run: |
+          spec_files="$(find . -type f \( -name '*.md' -o -name '*.txt' -o -name '*.spec' \) -not -path './reports/*' -not -path './data/*' -not -path './.git/*' -not -name 'requirements.txt' | tr '\n' ' ')"
+          echo "spec_files=${spec_files}" >> "$GITHUB_OUTPUT"
+
+      - name: Validate each specification file
+        id: validate
+        run: |
+          mkdir -p reports
+          EXIT_CODE=0
+          for file in ${{ steps.find-specs.outputs.spec_files }}; do
+            echo "Validando: $file"
+            python litho_verifier_v310.py "$file" --md-out "reports/$(basename "$file").md" --json-out "reports/$(basename "$file").json" || EXIT_CODE=1
+          done
+          echo "exit_code=${EXIT_CODE}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload reports
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: litho-validation-reports
+          path: arkhe-monorepo/litho-verifier/reports/
+          retention-days: 30
+
+      - name: Write validation summary
+        if: always()
+        run: |
+          python - << 'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          reports_dir = Path("reports")
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+          if not summary_path:
+              raise SystemExit(0)
+
+          lines = ["## Litho Verifier — Validation Summary\n"]
+          if not reports_dir.exists():
+              lines.append("No reports generated.\n")
+          else:
+              total_c = total_w = total_e = total_u = 0
+              for report_file in sorted(reports_dir.glob("*.json")):
+                  report = json.loads(report_file.read_text(encoding="utf-8"))
+                  counts = report.get("status_counts", {})
+                  c = counts.get("CONFIRMED", 0)
+                  w = counts.get("WARNING", 0)
+                  e = counts.get("ERROR", 0)
+                  u = counts.get("UNVERIFIABLE", 0)
+                  total_c += c
+                  total_w += w
+                  total_e += e
+                  total_u += u
+                  lines.append(
+                      f"- `{report.get('source_file', report_file.name)}`: "
+                      f"CONFIRMED={c} WARNING={w} ERROR={e} UNVERIFIABLE={u}\n"
+                  )
+              lines.append(
+                  f"\n**Total:** CONFIRMED={total_c} | WARNING={total_w} | ERROR={total_e} | UNVERIFIABLE={total_u}\n"
+              )
+
+          with open(summary_path, "a", encoding="utf-8") as fh:
+              fh.writelines(lines)
+          PY
+
+      - name: Fail on validation errors
+        if: steps.validate.outputs.exit_code != '0'
+        run: |
+          echo "Validation errors found. Inspect uploaded litho-validation-reports artifact."
+          exit 1
+
+  api-healthcheck:
+    name: API Health Check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    needs: test
+    defaults:
+      run:
+        working-directory: arkhe-monorepo/litho-verifier
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Setup Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: arkhe-monorepo/litho-verifier/requirements.txt
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt httpx
+
+      - name: Start API and verify health endpoints
+        timeout-minutes: 2
+        run: |
+          python litho_api.py &
+          API_PID=$!
+          trap 'kill "$API_PID" 2>/dev/null || true' EXIT
+          sleep 3
+          curl -sf http://localhost:8000/health
+          curl -sf http://localhost:8000/equipment

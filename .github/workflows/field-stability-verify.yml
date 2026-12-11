@@ -1,9 +1,15 @@
-name: field-stability-verify
+name: Field Stability Verify
 
 on:
-  push:
-    branches: ["**"]
+  workflow_call:
   workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
 
 env:
   TLA_VERSION: v1.7.4
@@ -11,29 +17,39 @@ env:
 
 jobs:
   verify:
+    name: Rust tests, clippy, e1 artifact, Lean lake build & TLC model check
     runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: arkhe-monorepo
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Toolchain Rust (stable + clippy)
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           components: clippy
 
-      - name: Cargo — testes do crate (70/70 lib; +8 de doc = 78 com features, Fase 7: SemanticValidity/Loopseal/CoherenceReport)
-        working-directory: arkhe-monorepo
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: arkhe-monorepo
+          shared-key: arkhe-monorepo-field-stability
+
+      - name: Cargo — testes arkhe-field-stability
         run: cargo test -p arkhe-field-stability
 
       - name: Cargo — clippy all-targets (D warnings) com feature experiments
-        working-directory: arkhe-monorepo
         run: cargo clippy -p arkhe-field-stability --all-targets --features experiments -- -D warnings
 
-      - name: Cargo — e1 regera artefato com eixos Fase 7 (Φ 0.9837, garantia 100%)
-        working-directory: arkhe-monorepo
+      - name: Cargo — e1 regera artefato com eixos Fase 7
         run: cargo run -p arkhe-field-stability --features experiments --bin e1
 
-      - name: Lake — núcleo Lean (v4.33.1, I511–I516 + FieldStabilityTLCSpec I517–I523)
+      - name: Lake — nucleo Lean (v4.33.1)
         working-directory: arkhe-monorepo/src/lean/nuclei
         run: |
           curl -sSfL "https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh" | sh -s -- -y --default-toolchain v4.33.1
