@@ -550,6 +550,150 @@ fn offline_mode_is_configurable_and_fails_closed_without_a_cache() {
     }
 }
 
+#[test]
+fn async_offline_acquire_collateral_handles_fallback_and_corrupt_cache() {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("current_thread runtime");
+
+    rt.block_on(async {
+        let quote = td10_quote([[0u8; 48]; 4], [0u8; 48], [0u8; 64]);
+
+        // 1. Offline fallback loads the cached entry and preserves TEE-03 provenance.
+        let scratch = Scratch::new("async-offline-fallback");
+        let now = arkhe_tee::now_unix_us();
+        CachedCollateral::new(
+            collateral_with_tcb_info(TCB_INFO_JSON),
+            now.saturating_sub(5_000_000),
+            CollateralSource::Pccs {
+                url: "https://pccs.phala.network".into(),
+            },
+        )
+        .save(scratch.path())
+        .unwrap();
+
+        let verifier = TdxVerifier::new(
+            "http://127.0.0.1:1",
+            Some(scratch.path().to_path_buf()),
+            TTL,
+            Duration::ZERO,
+        );
+        let decision = verifier.acquire_collateral(&quote).await.expect("fallback succeeds");
+        assert!(decision.degraded);
+        assert_eq!(decision.validity, CollateralValidity::LocalCache);
+        assert!(decision.source().describe().starts_with("local-cache:"));
+        assert!(decision.network_error.is_some());
+        assert!(decision.cache_write_error.is_none());
+
+        // 2. Corrupt cache fails closed with an informative unreadable status.
+        let corrupt_scratch = Scratch::new("async-corrupt-cache");
+        std::fs::write(
+            corrupt_scratch.path().join("collateral-fmspc-corrupt.json"),
+            "{ invalid json",
+        )
+        .unwrap();
+
+        let corrupt_verifier = TdxVerifier::new(
+            "http://127.0.0.1:1",
+            Some(corrupt_scratch.path().to_path_buf()),
+            TTL,
+            Duration::ZERO,
+        );
+        match corrupt_verifier.acquire_collateral(&quote).await {
+            Err(TeeError::NoCollateralAvailable { reason }) => {
+                assert!(reason.contains("unreadable:"), "{reason}");
+                assert!(reason.contains("127.0.0.1:1"), "{reason}");
+            }
+            other => panic!("expected NoCollateralAvailable, got {other:?}"),
+        }
+    });
+}
+
+#[test]
+fn async_acquire_collateral_allows_concurrent_task_progress_on_current_thread_runtime() {
+    use std::sync::atomic::{AtomicBool, AtomicUsize};
+    use std::sync::Arc;
+    use std::time::Instant;
+
+    let scratch = Scratch::new("async-concurrent-scan");
+    let now = arkhe_tee::now_unix_us();
+    let padding = "x".repeat(16 * 1024);
+
+    for i in 0..200u64 {
+        let mut coll = collateral_with_tcb_info(TCB_INFO_JSON);
+        coll.pck_crl_issuer_chain = padding.clone();
+        let entry = CachedCollateral::new(
+            coll,
+            now.saturating_sub(200 - i),
+            CollateralSource::Pccs {
+                url: "https://pccs.phala.network".into(),
+            },
+        );
+        let path = scratch.path().join(format!("collateral-entry-{i:04}.json"));
+        let json = serde_json::to_string_pretty(&entry).unwrap();
+        std::fs::write(&path, json).unwrap();
+    }
+
+    let verifier = TdxVerifier::new(
+        "http://127.0.0.1:1",
+        Some(scratch.path().to_path_buf()),
+        TTL,
+        Duration::ZERO,
+    );
+    let quote = td10_quote([[0u8; 48]; 4], [0u8; 48], [0u8; 64]);
+
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("current_thread runtime");
+
+    let (ticks, max_gap, elapsed) = rt.block_on(async {
+        let done = Arc::new(AtomicBool::new(false));
+        let ticks = Arc::new(AtomicUsize::new(0));
+        let done_bg = Arc::clone(&done);
+        let ticks_bg = Arc::clone(&ticks);
+
+        let ticker = tokio::spawn(async move {
+            let mut last = Instant::now();
+            let mut max_gap = Duration::ZERO;
+            while !done_bg.load(Ordering::Relaxed) {
+                tokio::task::yield_now().await;
+                let now = Instant::now();
+                let gap = now.saturating_duration_since(last);
+                if gap > max_gap {
+                    max_gap = gap;
+                }
+                last = now;
+                ticks_bg.fetch_add(1, Ordering::Relaxed);
+            }
+            max_gap
+        });
+
+        // Let the ticker start before acquire_collateral begins.
+        tokio::task::yield_now().await;
+        let ticks_before = ticks.load(Ordering::Relaxed);
+        let start = Instant::now();
+        let decision = verifier.acquire_collateral(&quote).await.expect("fallback succeeds");
+        let elapsed = start.elapsed();
+        let ticks_after = ticks.load(Ordering::Relaxed);
+        done.store(true, Ordering::Relaxed);
+        let max_gap = ticker.await.expect("ticker finished");
+
+        assert!(decision.degraded);
+        assert_eq!(decision.validity, CollateralValidity::LocalCache);
+        (ticks_after - ticks_before, max_gap, elapsed)
+    });
+
+    eprintln!(
+        "acquire_collateral over 200 cached files: elapsed={elapsed:?}, concurrent_ticks={ticks}, max_worker_stall={max_gap:?}"
+    );
+    assert!(
+        ticks > 0,
+        "concurrent task made zero progress while acquire_collateral scanned 200 cache files (elapsed={elapsed:?}, max_stall={max_gap:?})"
+    );
+}
+
 // ---------------------------------------------------------------------------
 // Provenance binding
 // ---------------------------------------------------------------------------
