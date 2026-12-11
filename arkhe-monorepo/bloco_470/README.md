@@ -54,7 +54,6 @@ bloco_470/
 ├── dashboard/
 │   ├── operator_dashboard_v13.py            # O6 — métricas operacionais
 │   └── dashboard_bls_v15.py                 # V1 — BLS12-381 + comparação de curvas
-├── .github/workflows/stone-cli.yml          # S1 — CI/CD completo stone-cli
 └── docs/
     ├── HANDOVER_v13.md
     └── HANDOVER_v15.md
@@ -68,7 +67,7 @@ bloco_470/
 |---|-----------|-----|-----|-----------|
 | D1 | DNSSEC Cloudflare/AWS | — | ✅ | `dnssec/*` |
 | R1 | Redis Cluster (K8s+Helm+Sentinel) | — | ✅ | `redis/*` |
-| S1 | stone-cli CI/CD | — | ✅ | `.github/workflows/stone-cli.yml` |
+| S1 | stone-cli (STARKVerifier) | — | ⚠️ (manual; sem workflow GHA ativo) | `onchain/contracts/verifiers/STARKVerifier.sol`, `onchain/script/DeploySTARKVerifier.s.sol` |
 | B1 | BLS12-381 em Sepolia | — | ✅ | `onchain/contracts/verifiers/BLS12_381Verifier.sol`, `bls_verifier_v15.py` |
 | C1 | Cache Redis DID (validUntil) | — | ✅ | `did/did_cache_v15.py` |
 | M1 | Monitor DNSSEC | — | ✅ | `dnssec/dnssec_monitor_v15.py` |
@@ -126,8 +125,8 @@ streamlit run dashboard/dashboard_bls_v15.py
   `snarkjs zkey export solidityverifier <zkey> Verifier.sol` para o circuito
   `governance_consensus`.
 - **stone-cli:** compilado de `starkware-libs/stone-cli`
-  (`cargo build --release`); o job `deploy-verifier-sepolia` gera o
-  `STARKVerifier.sol` real via `stone-cli serialize-proof --target evm`.
+  (`cargo build --release`); gere o `STARKVerifier.sol` real via
+  `stone-cli serialize-proof --target evm`.
 - **DNSSEC:** após ativar o signing, registre os **DS records** no registrador
   do TLD e só então confirme via `verify_dnssec_chain.sh` (AD bit = OK).
 - **Redis:** o client v15 usa `REDIS_SENTINEL_HOSTS=host:port,...`; o master
