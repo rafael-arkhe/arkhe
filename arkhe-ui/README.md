@@ -22,9 +22,8 @@ Projecto local dentro do workspace, ao lado de `arkhe-monorepo/` e
 | CI            | Workflow com pins exactos de actions                                                  |
 
 **Não entra (fases seguintes):** composição de aplicação, gráficos com `d3`,
-camadas Radix (`radix-ui` está instalado mas ainda não é usado), integração
-com o motor de verificação, tokens de movimento/elevação, documentação
-automática de props.
+camadas Radix, integração com o motor de verificação, tokens de
+movimento/elevação, documentação automática de props.
 
 ---
 
@@ -292,25 +291,17 @@ Lista honesta. Nada aqui foi omitido por conveniência.
    declarações de tipos; `package.json` não declara o campo `types` para não
    prometer um ficheiro que não existe. Consumidores TypeScript não terão
    autocomplete tipado até isto ser ligado.
-8. **`radix-ui` e `d3` estão instalados mas não são usados.** Foram pedidos
-   pela spec; ficam disponíveis para fases seguintes. Nenhuma linha de código
-   depende deles.
-9. **`storybook-addon-design-system-docs@1.0.2` está declarado mas não
-   registado** em `.storybook/main.ts`. É um addon da comunidade (publicado
-   em 2026-01) que gera docs a partir de config do Tailwind; como o v4
-   dispensa `tailwind.config.js`, registá-lo era risco sem benefício nesta
-   fase.
-10. **Documentação automática de props não está configurada** (sem
-    `@storybook/addon-docs`), pelo que não há páginas de props geradas.
-11. **Node local é 22.22.0, abaixo do `engines` do `jsdom@30.0.1`**
-    (`^22.22.2`). Com `engine-strict: false` o npm não avisa nem bloqueia.
-    Verificado que o jsdom **carrega e funciona** nesta versão (os testes de
-    primitivos correm em jsdom e passam). Ainda assim é uma divergência
-    nominal, e o CI (`24.21.0`) está dentro da faixa.
-12. **`npm audit` reporta 5 vulnerabilidades moderadas** na árvore
+8. **Documentação automática de props não está configurada** (sem
+   `@storybook/addon-docs`), pelo que não há páginas de props geradas.
+9. **Node local é 22.22.0, abaixo do `engines` do `jsdom@30.0.1`**
+   (`^22.22.2`). Com `engine-strict: false` o npm não avisa nem bloqueia.
+   Verificado que o jsdom **carrega e funciona** nesta versão (os testes de
+   primitivos correm em jsdom e passam). Ainda assim é uma divergência
+   nominal, e o CI (`24.21.0`) está dentro da faixa.
+10. **`npm audit` reporta 5 vulnerabilidades moderadas** na árvore
     transitiva da toolchain. Não foram investigadas nem corrigidas —
     `npm audit fix --force` implicaria alterações de versões fora dos pins.
-13. **Alvos mínimos, ordem de foco e navegação por teclado foram testados
+11. **Alvos mínimos, ordem de foco e navegação por teclado foram testados
     apenas ao nível de unidade** (classes e atributos), não em browser real.
     Sem os browsers do Playwright não houve verificação de comportamento
     efectivo de foco/teclado.

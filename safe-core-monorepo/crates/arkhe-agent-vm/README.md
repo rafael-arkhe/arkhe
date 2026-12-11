@@ -7,10 +7,9 @@ reinventing any of them:
 - **`arkhe-identity`** — each AAVM gets a [`Gdid`] derived from a truncated
   BLAKE3 hash of its ML-DSA-65 public key (tagged `Gdid::VERSION_ML_DSA_65`).
 - **`arkhe-crypto-pqc`** — each AAVM's identity is a hybrid Ed25519 +
-  ML-DSA-65 keypair (see [ADR-0001](../../docs/decisions/ADR-0001-two-pqc-crates.md)
-  for why this crate specifically, not `arkhe-pqc-core`: real secret-key
-  zeroization matters here, since `create_vm` briefly holds live secret
-  material).
+  ML-DSA-65 keypair (see [ADR-0001](../../docs/decisions/ADR-0001-two-pqc-crates.md):
+  native secret-key zeroization matters here, since `create_vm` briefly
+  holds live secret material).
 - **`arkhe-web3-security`** — creation, destruction, and per-action checks
   are recorded to its `EvidenceBus` under invariant IDs `FI-A01`–`FI-A08`.
 - **`arkhe-agi`** — `AAVMManager::spawn_agent_session` wraps a real
@@ -99,8 +98,9 @@ session was already spawned from it takes effect on that session's *next*
 
 **What this is not:** in-process, type-system-level policy enforcement —
 not OS-level sandboxing. Nothing in this workspace does process isolation,
-resource limiting, or syscall filtering yet (`arkhe-tool-sandbox` and
-`arkhe-syscall-bridge` are both non-functional placeholders). A
+resource limiting, or syscall filtering yet (the former `arkhe-tool-sandbox`
+and `arkhe-syscall-bridge` stubs were non-functional placeholders and have
+been removed). A
 `PolicyVerifier` stops a disallowed `process()` call from *starting*; it
 does not constrain what an allowed call can do once inference actually
 runs.

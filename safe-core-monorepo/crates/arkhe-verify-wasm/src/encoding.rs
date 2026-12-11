@@ -31,27 +31,27 @@ pub const PUBLIC_KEY_HEX_LEN: usize = 32;
 /// truncada falhe com [`VerifyError::WrongLength`] em vez de silenciosamente
 /// virar outra chave.
 pub fn decode_fixed_hex<const N: usize>(value: &str) -> Result<[u8; N], VerifyError> {
-    let trimmed = value.strip_prefix("0x").unwrap_or(value);
-    let bytes = hex::decode(trimmed).map_err(|err| VerifyError::InvalidHex(err.to_string()))?;
-    let actual = bytes.len();
-    let fixed: [u8; N] = bytes
-        .try_into()
-        .map_err(|_| VerifyError::WrongLength {
-            expected: N,
-            actual,
-        })?;
-    Ok(fixed)
+    arkhe_verify_primitives::hex::decode_fixed_hex_prefixed::<N>(value).map_err(|err| match err {
+        arkhe_verify_primitives::hex::HexError::InvalidHex(msg) => VerifyError::InvalidHex(msg),
+        arkhe_verify_primitives::hex::HexError::WrongLength { expected, actual } => {
+            VerifyError::WrongLength { expected, actual }
+        }
+    })
 }
 
 /// Decodifica hex de tamanho variável (provas de inclusão, assinaturas).
 pub fn decode_hex(value: &str) -> Result<Vec<u8>, VerifyError> {
-    let trimmed = value.strip_prefix("0x").unwrap_or(value);
-    hex::decode(trimmed).map_err(|err| VerifyError::InvalidHex(err.to_string()))
+    arkhe_verify_primitives::hex::decode_hex_prefixed(value).map_err(|err| match err {
+        arkhe_verify_primitives::hex::HexError::InvalidHex(msg) => VerifyError::InvalidHex(msg),
+        arkhe_verify_primitives::hex::HexError::WrongLength { expected, actual } => {
+            VerifyError::WrongLength { expected, actual }
+        }
+    })
 }
 
 /// Codifica bytes como hex minúsculo.
 pub fn encode_hex(bytes: &[u8]) -> String {
-    hex::encode(bytes)
+    arkhe_verify_primitives::hex::encode_hex(bytes)
 }
 
 /// Decodifica o payload em base64 standard (com padding).

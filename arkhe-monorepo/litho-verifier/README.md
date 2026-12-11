@@ -10,8 +10,7 @@ Validador automático de especificações técnicas para máquinas de litografia
 ├── litho_api.py                 # FastAPI + interface web
 ├── litho_batch.py               # Processamento em lote
 ├── litho_updater.py             # Atualização automática de specs
-├── .github/workflows/litho-verifier-ci.yml   # GitHub Actions workflow
-├── litho-verifier-ci.yml        # Cópia do workflow (referência)
+├── litho-verifier-ci.yml        # Template de workflow GitHub Actions (referência, não executa neste subdiretório)
 ├── n8n_litho_workflow.json      # Workflow n8n (importável)
 ├── requirements.txt             # Dependências
 ├── Dockerfile                   # Container da API
@@ -96,7 +95,7 @@ curl -X POST http://localhost:8000/validate/file \
 
 ## GitHub Actions
 
-O workflow `.github/workflows/litho-verifier-ci.yml` executa automaticamente em:
+O arquivo `litho-verifier-ci.yml` é um template de referência e **não executa automaticamente** a partir deste subdiretório (o GitHub Actions descobre apenas workflows em `.github/workflows/` na raiz do repositório). Caso seja copiado para `.github/workflows/` na raiz de um repositório dedicado, define execução em:
 
 - Push para main/develop (quando arquivos .md, .txt, .spec ou código são modificados)
 - Pull Requests para main

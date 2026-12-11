@@ -1,65 +1,9 @@
 //! §2.1 — `verify_sha256`: SHA-256 e a conferência contra um digest declarado.
 
-use sha2::{Digest, Sha256};
+pub use arkhe_verify_primitives::hash::{sha256_bytes, sha256_hex, Sha256Hasher, SHA256_LEN};
 
 use crate::encoding::decode_fixed_hex;
 use crate::error::VerifyError;
-
-/// Tamanho do digest SHA-256, em bytes.
-pub const SHA256_LEN: usize = 32;
-
-/// SHA-256 de `data`, em bytes.
-pub fn sha256_bytes(data: &[u8]) -> [u8; SHA256_LEN] {
-    let digest = Sha256::digest(data);
-    let mut out = [0u8; SHA256_LEN];
-    out.copy_from_slice(digest.as_slice());
-    out
-}
-
-/// SHA-256 de `data`, em hex minúsculo.
-pub fn sha256_hex(data: &[u8]) -> String {
-    crate::encoding::encode_hex(&sha256_bytes(data))
-}
-
-/// Hasher SHA-256 incremental (streaming), sem I/O.
-///
-/// Calcula o mesmo digest que [`sha256_bytes`] e [`sha256_hex`] a partir de
-/// blocos sucessivos, mantendo o uso de memória constante (`O(1)`) mesmo para
-/// ficheiros grandes.
-#[derive(Debug, Clone, Default)]
-pub struct Sha256Hasher {
-    inner: Sha256,
-}
-
-impl Sha256Hasher {
-    /// Cria um novo hasher SHA-256 vazio.
-    #[must_use]
-    pub fn new() -> Self {
-        Self {
-            inner: Sha256::new(),
-        }
-    }
-
-    /// Alimenta o hasher com o próximo bloco de bytes.
-    pub fn update(&mut self, chunk: &[u8]) {
-        self.inner.update(chunk);
-    }
-
-    /// Finaliza o cálculo e devolve o digest em bytes.
-    #[must_use]
-    pub fn finalize_bytes(self) -> [u8; SHA256_LEN] {
-        let digest = self.inner.finalize();
-        let mut out = [0u8; SHA256_LEN];
-        out.copy_from_slice(digest.as_slice());
-        out
-    }
-
-    /// Finaliza o cálculo e devolve o digest em hex minúsculo.
-    #[must_use]
-    pub fn finalize_hex(self) -> String {
-        crate::encoding::encode_hex(&self.finalize_bytes())
-    }
-}
 
 /// Confere `SHA-256(data)` contra `expected_hex`.
 ///

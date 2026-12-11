@@ -302,3 +302,75 @@ fn the_malformed_bytes_are_rejected_by_the_sanitizer_itself() {
         })
     ));
 }
+
+#[test]
+fn gate_0_refuses_large_sparse_gguf_quickly_without_reading_weights() {
+    use std::io::Write;
+    use std::time::Instant;
+
+    let dir = TempDir::new("large-sparse-refused");
+    let path = dir.0.join("refused-256m.gguf");
+    let sparse_len: u64 = 256 * 1024 * 1024;
+
+    {
+        let mut f = std::fs::File::create(&path).expect("criar ficheiro esparso");
+        let mut hdr = Vec::with_capacity(24);
+        hdr.extend_from_slice(b"GGUF");
+        hdr.extend_from_slice(&3u32.to_le_bytes());
+        hdr.extend_from_slice(&0u64.to_le_bytes());
+        // Excede max_kv_pairs (100_000): o Gate 0 deve recusar após ler apenas 24 bytes.
+        hdr.extend_from_slice(&100_001u64.to_le_bytes());
+        f.write_all(&hdr).expect("escrever cabeçalho");
+        f.set_len(sparse_len).expect("definir tamanho esparso");
+    }
+
+    let started = Instant::now();
+    let output = run(&[&path_arg(&path)]);
+    let elapsed = started.elapsed();
+    let report = stdout(&output);
+
+    assert_eq!(code(&output), 1, "relatório:\n{report}");
+    assert!(
+        gate_0_line(&report).contains("RECUSADO:"),
+        "o Gate 0 deve recusar o ficheiro:\n{report}"
+    );
+    assert!(
+        report.contains(&format!("({sparse_len} bytes)")),
+        "o relatório deve reportar o tamanho total do ficheiro:\n{report}"
+    );
+    assert!(
+        !report.contains("SHA-256 do modelo"),
+        "o digest não pode ter sido calculado após recusa do Gate 0:\n{report}"
+    );
+    assert!(
+        elapsed.as_secs() < 2,
+        "a recusa do Gate 0 deve ser imediata sem ler os 256 MiB (levou {:?})",
+        elapsed
+    );
+
+    #[cfg(target_os = "linux")]
+    if let Ok(probe) = Command::new("python3")
+        .args([
+            "-c",
+            "import os, subprocess, sys; \
+             p = subprocess.Popen(sys.argv[1:], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); \
+             _, status, ru = os.wait4(p.pid, 0); \
+             assert os.waitstatus_to_exitcode(status) == 1; \
+             print(ru.ru_maxrss)",
+            BIN,
+            &path_arg(&path),
+        ])
+        .output()
+    {
+        if probe.status.success() {
+            let rss_kib: u64 = String::from_utf8_lossy(&probe.stdout)
+                .trim()
+                .parse()
+                .expect("ru_maxrss em KiB");
+            assert!(
+                rss_kib < 48 * 1024,
+                "pico de RSS demasiado alto na recusa do Gate 0: {rss_kib} KiB"
+            );
+        }
+    }
+}

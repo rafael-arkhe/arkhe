@@ -47,9 +47,7 @@ use arkhe_verify::gguf::model_digest;
 use arkhe_verify::merkle_root_from_leaves;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
-use ct_merkle::mem_backed_tree::MemoryBackedTree;
 use ed25519_dalek::{Signer, SigningKey};
-use sha2::Sha256;
 
 /// O digest SHA-256 da fixture, confirmado independentemente por `sha256sum`
 /// sobre `fixtures/arkhe.gguf` (não só por este crate).
@@ -161,13 +159,15 @@ fn attestation_over(model: &[u8]) -> (String, String) {
     ];
     let leaf_index = 1u64;
 
-    let mut tree = MemoryBackedTree::<Sha256, Vec<u8>>::new();
-    for leaf in &leaves {
-        tree.push(leaf.clone());
-    }
-    let tree_size = tree.len();
+    let tree_size = leaves.len() as u64;
     let root_hex = encode_hex(&merkle_root_from_leaves(&leaves));
-    let proof_hex = encode_hex(&tree.prove_inclusion(leaf_index as usize).as_bytes());
+    let proof_bytes: Vec<u8> =
+        arkhe_verify_primitives::merkle::inclusion_proof(&leaves, leaf_index as usize)
+            .expect("valid leaf index")
+            .into_iter()
+            .flatten()
+            .collect();
+    let proof_hex = encode_hex(&proof_bytes);
 
     // O digest que a atestação declara: a API real, sobre os bytes do payload.
     let digest_hex = model_digest(&payload);
@@ -514,4 +514,76 @@ fn a_malformed_trust_root_is_an_input_error() {
         err.contains("trust root inválido"),
         "a mensagem tem de nomear o trust root: {err}"
     );
+}
+
+// --- 8: ficheiro GGUF esparso grande em streaming -------------------------
+
+#[test]
+fn a_large_sparse_gguf_streams_sha256_with_bounded_memory() {
+    use std::io::Write;
+
+    let dir = TempDir::new("large-sparse");
+    let path = dir.0.join("sparse-64m.gguf");
+    let sparse_len: u64 = 64 * 1024 * 1024;
+
+    {
+        let mut f = std::fs::File::create(&path).expect("criar ficheiro esparso");
+        let mut hdr = Vec::with_capacity(24);
+        hdr.extend_from_slice(b"GGUF");
+        hdr.extend_from_slice(&3u32.to_le_bytes());
+        hdr.extend_from_slice(&0u64.to_le_bytes());
+        hdr.extend_from_slice(&0u64.to_le_bytes());
+        f.write_all(&hdr).expect("escrever cabeçalho");
+        f.set_len(sparse_len).expect("definir tamanho esparso");
+    }
+
+    let expected_digest = arkhe_verify::gguf::model_digest_reader(std::io::BufReader::new(
+        std::fs::File::open(&path).expect("abrir ficheiro esparso"),
+    ))
+    .expect("calcular digest esperado em streaming");
+
+    let out = run(&[path.to_str().expect("caminho UTF-8"), "--verbose"]);
+    let text = stdout(&out);
+
+    assert_eq!(code(&out), 0, "stdout: {text}");
+    assert!(
+        text.contains(&format!("({sparse_len} bytes)")),
+        "o relatório tem de mostrar o tamanho real do ficheiro: {text}"
+    );
+    assert!(
+        text.contains(&format!("bytes disponíveis: {sparse_len}")),
+        "o gate do cabeçalho tem de preservar available_bytes: {text}"
+    );
+    assert!(
+        text.contains(&expected_digest),
+        "o digest em streaming tem de coincidir com model_digest_reader: {text}"
+    );
+
+    // Regressão de pico de RSS em Linux quando python3 está disponível:
+    // um ficheiro de 64 MiB deve ser verificado com RSS bem abaixo de 64 MiB.
+    #[cfg(target_os = "linux")]
+    if let Ok(probe) = Command::new("python3")
+        .args([
+            "-c",
+            "import os, subprocess, sys; \
+             p = subprocess.Popen(sys.argv[1:], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); \
+             _, status, ru = os.wait4(p.pid, 0); \
+             assert os.waitstatus_to_exitcode(status) == 0; \
+             print(ru.ru_maxrss)",
+            BIN,
+            path.to_str().expect("caminho UTF-8"),
+        ])
+        .output()
+    {
+        if probe.status.success() {
+            let rss_kib: u64 = String::from_utf8_lossy(&probe.stdout)
+                .trim()
+                .parse()
+                .expect("ru_maxrss em KiB");
+            assert!(
+                rss_kib < 48 * 1024,
+                "pico de RSS demasiado alto para leitura em streaming: {rss_kib} KiB"
+            );
+        }
+    }
 }
