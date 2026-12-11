@@ -90,8 +90,7 @@ async fn post_nip98(client: &Client, keys: &Keys, path: &str, body: &Value) -> R
 async fn main() -> Result<()> {
     let sk = std::env::var("BUZZ_SECRET_KEY")
         .context("BUZZ_SECRET_KEY env var (hex or nsec) is required")?;
-    let code =
-        std::env::var("BUZZ_INVITE_CODE").context("BUZZ_INVITE_CODE env var is required")?;
+    let code = std::env::var("BUZZ_INVITE_CODE").context("BUZZ_INVITE_CODE env var is required")?;
     let keys = Keys::parse(sk.as_str()).context("parse BUZZ_SECRET_KEY")?;
 
     let client = Client::new();
@@ -102,7 +101,9 @@ async fn main() -> Result<()> {
         .as_str()
         .context("policy has no version")?
         .to_string();
-    let age_required = policy["age_attestation_required"].as_bool().unwrap_or(false);
+    let age_required = policy["age_attestation_required"]
+        .as_bool()
+        .unwrap_or(false);
     println!("policy version: {version}, age_required: {age_required}");
 
     let mut accept_body = json!({
@@ -113,9 +114,11 @@ async fn main() -> Result<()> {
         accept_body["age_confirmed"] = json!(true);
     }
 
-    let accepted =
-        post_nip98(&client, &keys, "/api/invites/accept-policy", &accept_body).await?;
-    println!("accept-policy: {}", serde_json::to_string_pretty(&accepted)?);
+    let accepted = post_nip98(&client, &keys, "/api/invites/accept-policy", &accept_body).await?;
+    println!(
+        "accept-policy: {}",
+        serde_json::to_string_pretty(&accepted)?
+    );
     let receipt = accepted["receipt"]
         .as_str()
         .context("no receipt in accept-policy response")?

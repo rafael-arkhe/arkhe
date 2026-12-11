@@ -35,13 +35,7 @@ pub struct Agent {
 
 impl Agent {
     /// Cria um agente com os atributos explicitados.
-    pub fn new(
-        id: &str,
-        specialty: &str,
-        capability: f64,
-        load: f64,
-        novelty_score: f64,
-    ) -> Self {
+    pub fn new(id: &str, specialty: &str, capability: f64, load: f64, novelty_score: f64) -> Self {
         Self {
             id: AgentId(id.to_string()),
             specialty: specialty.to_string(),
@@ -119,7 +113,11 @@ impl LunarSwarm {
     /// ```
     pub fn score(&self, agent: &Agent, task: &Task, mode: FieldMode) -> f64 {
         let requested = task.specialty.as_deref().unwrap_or("");
-        let affinity = if agent.specialty == requested { 1.0 } else { 0.0 };
+        let affinity = if agent.specialty == requested {
+            1.0
+        } else {
+            0.0
+        };
         let base = agent.capability * (1.0 - agent.load) * (0.3 + 0.7 * affinity);
         let bonus = if mode == FieldMode::Explore {
             agent.novelty_score * self.explore_bonus
@@ -148,10 +146,7 @@ impl LunarSwarm {
         }
 
         if let Some(specialty) = &task.specialty {
-            let any_specialist = self
-                .agents
-                .iter()
-                .any(|a| &a.specialty == specialty);
+            let any_specialist = self.agents.iter().any(|a| &a.specialty == specialty);
             if !any_specialist {
                 return Err(SwarmError::NoSpecialist(specialty.clone()));
             }
@@ -170,10 +165,7 @@ impl LunarSwarm {
                 continue;
             }
             let score = self.score(agent, task, mode);
-            let ties_break = best
-                .as_ref()
-                .map(|(_, s)| *s < score)
-                .unwrap_or(true);
+            let ties_break = best.as_ref().map(|(_, s)| *s < score).unwrap_or(true);
             if ties_break {
                 best = Some((agent, score));
             }

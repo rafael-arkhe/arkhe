@@ -50,9 +50,10 @@ pub fn decode_hex_prefixed(value: &str) -> Result<Vec<u8>, HexError> {
 pub fn decode_fixed_hex<const N: usize>(value: &str) -> Result<[u8; N], HexError> {
     let bytes = decode_hex(value)?;
     let actual = bytes.len();
-    bytes
-        .try_into()
-        .map_err(|_| HexError::WrongLength { expected: N, actual })
+    bytes.try_into().map_err(|_| HexError::WrongLength {
+        expected: N,
+        actual,
+    })
 }
 
 /// Decodes a hex string (stripping an optional `0x` prefix) into a fixed-size

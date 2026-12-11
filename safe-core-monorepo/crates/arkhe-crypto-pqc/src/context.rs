@@ -74,7 +74,12 @@ mod tests {
     use crate::signature::generate_hybrid_keypair;
 
     fn ctx(nonce: u64) -> SigningContext {
-        SigningContext { domain: "arkhe:agent-vm".to_string(), timestamp: 1_000, nonce, policy_version: "v1".to_string() }
+        SigningContext {
+            domain: "arkhe:agent-vm".to_string(),
+            timestamp: 1_000,
+            nonce,
+            policy_version: "v1".to_string(),
+        }
     }
 
     #[test]
@@ -99,7 +104,10 @@ mod tests {
         let kp = generate_hybrid_keypair().unwrap();
         let msg = b"transfer capability";
         let sig = sign_with_context(&kp, msg, &ctx(1)).unwrap();
-        let other_domain = SigningContext { domain: "arkhe:web3-security".to_string(), ..ctx(1) };
+        let other_domain = SigningContext {
+            domain: "arkhe:web3-security".to_string(),
+            ..ctx(1)
+        };
         assert!(verify_with_context(&kp, msg, &other_domain, &sig).is_err());
     }
 
@@ -108,7 +116,10 @@ mod tests {
         let kp = generate_hybrid_keypair().unwrap();
         let msg = b"transfer capability";
         let sig = sign_with_context(&kp, msg, &ctx(1)).unwrap();
-        let other_policy = SigningContext { policy_version: "v2".to_string(), ..ctx(1) };
+        let other_policy = SigningContext {
+            policy_version: "v2".to_string(),
+            ..ctx(1)
+        };
         assert!(verify_with_context(&kp, msg, &other_policy, &sig).is_err());
     }
 
@@ -120,8 +131,18 @@ mod tests {
     #[test]
     fn no_field_concatenation_ambiguity() {
         // "ab"+"c" vs "a"+"bc" must not collide, thanks to length prefixes.
-        let a = SigningContext { domain: "ab".to_string(), timestamp: 0, nonce: 0, policy_version: "c".to_string() };
-        let b = SigningContext { domain: "a".to_string(), timestamp: 0, nonce: 0, policy_version: "bc".to_string() };
+        let a = SigningContext {
+            domain: "ab".to_string(),
+            timestamp: 0,
+            nonce: 0,
+            policy_version: "c".to_string(),
+        };
+        let b = SigningContext {
+            domain: "a".to_string(),
+            timestamp: 0,
+            nonce: 0,
+            policy_version: "bc".to_string(),
+        };
         assert_ne!(a.digest(), b.digest());
     }
 }

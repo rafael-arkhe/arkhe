@@ -46,26 +46,26 @@ pub mod monster;
 pub mod x2370;
 
 pub use glueball::{
-    CorrespondenceCheck, GlueballValidation, VseprGlueballCorrespondence, vsepr_geometry_of,
+    vsepr_geometry_of, CorrespondenceCheck, GlueballValidation, VseprGlueballCorrespondence,
 };
-pub use groups::{CompletionResult, GoldschmidtG3, PermGroup, compose, dih8, sym4};
+pub use groups::{compose, dih8, sym4, CompletionResult, GoldschmidtG3, PermGroup};
 pub use juno::{
+    juno_reference, juno_sin2_theta12, juno_spectrum_measurement, JunoMeasurement,
     JUNO_BASELINE_KM, JUNO_DAYS, JUNO_DELTA_M21_ERR, JUNO_DELTA_M21_SQ_EV2, JUNO_NATURE_REF,
-    JUNO_PRECISION_IMPROVEMENT, JUNO_SIN2_THETA12, JUNO_SIN2_THETA12_ERR, JunoMeasurement,
-    juno_reference, juno_sin2_theta12, juno_spectrum_measurement,
+    JUNO_PRECISION_IMPROVEMENT, JUNO_SIN2_THETA12, JUNO_SIN2_THETA12_ERR,
 };
-pub use mixing::{Cmplx, Layer, LayerMatrix, ReactorValidation, determine_dm21_sq_from_survival};
+pub use mixing::{determine_dm21_sq_from_survival, Cmplx, Layer, LayerMatrix, ReactorValidation};
 pub use monster::{
-    ARXIV_2607_27256, ClassificationLedger, COMPLETERS_2026,
-    DIETRICH_LEE_POPIEL_REF, MONSTER_NAME, MONSTER_ORDER_F64, MONSTER_ORDER_STR,
-    MONSTER_PRIME_EXPONENTS, MonsterMaximalArgument, NONCOMPLETERS_2026,
-    PARKER_ROWLEY_2001_REF, PARKER_ROWLEY_COMPLETERS_2001, PARKER_ROWLEY_NONCOMPLETERS_2001,
-    SPORADIC_COUNT, TOONChainMonster, ToonAnchor, monster_has_prime_part,
-    psl2_order, verify_monster_classification, verify_parker_rowley_completion,
+    monster_has_prime_part, psl2_order, verify_monster_classification,
+    verify_parker_rowley_completion, ClassificationLedger, MonsterMaximalArgument,
+    TOONChainMonster, ToonAnchor, ARXIV_2607_27256, COMPLETERS_2026, DIETRICH_LEE_POPIEL_REF,
+    MONSTER_NAME, MONSTER_ORDER_F64, MONSTER_ORDER_STR, MONSTER_PRIME_EXPONENTS,
+    NONCOMPLETERS_2026, PARKER_ROWLEY_2001_REF, PARKER_ROWLEY_COMPLETERS_2001,
+    PARKER_ROWLEY_NONCOMPLETERS_2001, SPORADIC_COUNT,
 };
 pub use x2370::{
-    BESIII_REFERENCES, B_JPSI_GAMMA_X_TIMES_B_KSTAR_LIMIT, FLAVOR_SINGLET_MIN_MEV,
-    KSTAR_SUPPRESSION_CL, SPIN_PARITY_SIGNIFICANCE_SIGMA, X2370Channel, X2370Evidence,
-    X_MASS_MEV_SIGNATURE, X_MASS_SIGNATURE_MEV, X_REFERENCE_ICHEP_2026, X_REFERENCE_V782,
-    X_WITH_SIGNATURE_MEV, besiii_evidence, besiii_references,
+    besiii_evidence, besiii_references, X2370Channel, X2370Evidence, BESIII_REFERENCES,
+    B_JPSI_GAMMA_X_TIMES_B_KSTAR_LIMIT, FLAVOR_SINGLET_MIN_MEV, KSTAR_SUPPRESSION_CL,
+    SPIN_PARITY_SIGNIFICANCE_SIGMA, X_MASS_MEV_SIGNATURE, X_MASS_SIGNATURE_MEV,
+    X_REFERENCE_ICHEP_2026, X_REFERENCE_V782, X_WITH_SIGNATURE_MEV,
 };

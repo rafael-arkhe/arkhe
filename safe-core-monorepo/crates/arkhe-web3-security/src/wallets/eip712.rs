@@ -63,14 +63,20 @@ mod tests {
     #[test]
     fn matching_domain_and_nonce_is_valid() {
         let d = domain();
-        let sig = StructuredSignature { domain_hash: d.domain_hash(), nonce: 5 };
+        let sig = StructuredSignature {
+            domain_hash: d.domain_hash(),
+            nonce: 5,
+        };
         assert!(verify_domain_and_nonce(&sig, &d, 5));
     }
 
     #[test]
     fn cross_chain_replay_is_rejected() {
         let d = domain();
-        let sig = StructuredSignature { domain_hash: d.domain_hash(), nonce: 5 };
+        let sig = StructuredSignature {
+            domain_hash: d.domain_hash(),
+            nonce: 5,
+        };
         let other_chain = Eip712Domain { chain_id: 137, ..d };
         assert!(!verify_domain_and_nonce(&sig, &other_chain, 5));
     }
@@ -78,7 +84,10 @@ mod tests {
     #[test]
     fn wrong_nonce_is_rejected() {
         let d = domain();
-        let sig = StructuredSignature { domain_hash: d.domain_hash(), nonce: 5 };
+        let sig = StructuredSignature {
+            domain_hash: d.domain_hash(),
+            nonce: 5,
+        };
         assert!(!verify_domain_and_nonce(&sig, &d, 6));
     }
 }

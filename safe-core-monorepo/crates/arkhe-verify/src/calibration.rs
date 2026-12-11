@@ -72,7 +72,9 @@ impl CalibratedDecision {
                 uncertainty: self.uncertainty,
             });
         }
-        let metadata = self.calibration_metadata.as_ref()
+        let metadata = self
+            .calibration_metadata
+            .as_ref()
             .ok_or(CalibrationError::MissingCalibrationMetadata)?;
         if metadata.evaluation_type == EvaluationType::VendorTested {
             tracing::warn!(
@@ -84,12 +86,20 @@ impl CalibratedDecision {
     }
 
     /// Verifica se a decisão é calibrada E independentemente avaliada.
-    pub fn verify_independent(&self, min_prob: f64, max_uncertainty: f64) -> Result<(), CalibrationError> {
+    pub fn verify_independent(
+        &self,
+        min_prob: f64,
+        max_uncertainty: f64,
+    ) -> Result<(), CalibrationError> {
         self.verify(min_prob, max_uncertainty)?;
-        let metadata = self.calibration_metadata.as_ref()
+        let metadata = self
+            .calibration_metadata
+            .as_ref()
             .ok_or(CalibrationError::MissingCalibrationMetadata)?;
         if metadata.evaluation_type != EvaluationType::Independent {
-            return Err(CalibrationError::NotIndependentlyEvaluated(metadata.evaluation_type));
+            return Err(CalibrationError::NotIndependentlyEvaluated(
+                metadata.evaluation_type,
+            ));
         }
         Ok(())
     }

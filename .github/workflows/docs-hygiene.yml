@@ -1,0 +1,44 @@
+# .github/workflows/docs-hygiene.yml — guard de links e caminhos em docs de onboarding
+name: Docs Hygiene
+
+on:
+  push:
+    paths:
+      - 'README.md'
+      - 'docs/**'
+      - 'arkhe-ui/README.md'
+      - 'arkhe-ui/src-tauri/README.md'
+      - 'tools/scripts/check_docs_hygiene.py'
+      - '.github/workflows/docs-hygiene.yml'
+      - 'verification/arkhe-proof-release/verification/crates/arkhe-verify-core/**'
+      - 'safe-core-monorepo/crates/arkhe-verify-wasm/**'
+  pull_request:
+    paths:
+      - 'README.md'
+      - 'docs/**'
+      - 'arkhe-ui/README.md'
+      - 'arkhe-ui/src-tauri/README.md'
+      - 'tools/scripts/check_docs_hygiene.py'
+      - '.github/workflows/docs-hygiene.yml'
+      - 'verification/arkhe-proof-release/verification/crates/arkhe-verify-core/**'
+      - 'safe-core-monorepo/crates/arkhe-verify-wasm/**'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  docs-links:
+    name: Verify onboarding doc links and local paths
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Docs hygiene checker
+        run: python3 tools/scripts/check_docs_hygiene.py

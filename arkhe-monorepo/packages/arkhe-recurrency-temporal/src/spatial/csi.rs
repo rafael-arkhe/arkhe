@@ -11,9 +11,13 @@ pub struct CsiMatrix {
 
 /// Deterministic LCG so CSI construction is reproducible across runs.
 fn lcg(seed: u64) -> impl FnMut() -> f64 {
-    let mut s = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+    let mut s = seed
+        .wrapping_mul(6364136223846793005)
+        .wrapping_add(1442695040888963407);
     move || {
-        s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        s = s
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
         // `s >> 33` spans [0, 2^31); normalize to [0, 1).
         (s >> 33) as f64 / (1u64 << 31) as f64
     }
@@ -21,7 +25,9 @@ fn lcg(seed: u64) -> impl FnMut() -> f64 {
 
 fn random_matrix(n: usize, seed: u64) -> DMatrix<Complex<f64>> {
     let mut rng = lcg(seed);
-    DMatrix::from_fn(n, n, |_, _| Complex::new(rng() * 2.0 - 1.0, rng() * 2.0 - 1.0))
+    DMatrix::from_fn(n, n, |_, _| {
+        Complex::new(rng() * 2.0 - 1.0, rng() * 2.0 - 1.0)
+    })
 }
 
 impl CsiMatrix {
@@ -39,11 +45,9 @@ impl CsiMatrix {
     /// snapshot (a fresh channel realization) instead of slowly drifting it.
     pub fn perturbed(&self, scale: f64, seed: u64) -> Self {
         let mut rng = lcg(seed);
-        let noise = DMatrix::from_fn(
-            self.matrix.nrows(),
-            self.matrix.ncols(),
-            |_, _| Complex::new(rng() * 2.0 - 1.0, rng() * 2.0 - 1.0),
-        );
+        let noise = DMatrix::from_fn(self.matrix.nrows(), self.matrix.ncols(), |_, _| {
+            Complex::new(rng() * 2.0 - 1.0, rng() * 2.0 - 1.0)
+        });
         let scaled = noise * Complex::new(scale, 0.0);
         let sum = &self.matrix + &scaled;
         let target = self.matrix.norm();

@@ -80,14 +80,13 @@ pub struct TrustRoot {
 impl TrustRoot {
     /// Interpreta o trust root a partir do JSON.
     pub fn parse(json: &str) -> Result<Self, VerifyError> {
-        let raw: Vec<String> =
-            serde_json::from_str(json).map_err(|err| VerifyError::InvalidTrustRoot(err.to_string()))?;
+        let raw: Vec<String> = serde_json::from_str(json)
+            .map_err(|err| VerifyError::InvalidTrustRoot(err.to_string()))?;
 
         let mut keys = BTreeSet::new();
         for entry in raw {
-            let key = decode_fixed_hex::<PUBLIC_KEY_HEX_LEN>(&entry).map_err(|err| {
-                VerifyError::InvalidTrustRoot(format!("chave `{entry}`: {err}"))
-            })?;
+            let key = decode_fixed_hex::<PUBLIC_KEY_HEX_LEN>(&entry)
+                .map_err(|err| VerifyError::InvalidTrustRoot(format!("chave `{entry}`: {err}")))?;
             keys.insert(key);
         }
         Ok(Self { keys })
@@ -184,7 +183,8 @@ mod tests {
         let key_a = encode_hex(&[1u8; 32]);
         let key_b = encode_hex(&[2u8; 32]);
 
-        let root = TrustRoot::parse(&format!("[\"{key_a}\",\"{key_b}\",\"{key_a}\"]")).expect("parse");
+        let root =
+            TrustRoot::parse(&format!("[\"{key_a}\",\"{key_b}\",\"{key_a}\"]")).expect("parse");
         assert_eq!(root.len(), 2, "duplicata não deve contar duas vezes");
         assert!(root.contains(&[1u8; 32]));
         assert!(root.contains(&[2u8; 32]));

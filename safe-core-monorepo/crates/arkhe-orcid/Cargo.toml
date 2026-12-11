@@ -16,3 +16,6 @@ reqwest = { version = "0.13.4", default-features = false, features = ["json", "r
 [dev-dependencies]
 mockito = "1.7.2"
 tokio = { workspace = true, features = ["rt", "macros", "sync"] }
+
+[lints]
+workspace = true

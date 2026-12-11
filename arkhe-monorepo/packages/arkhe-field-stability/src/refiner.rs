@@ -235,7 +235,11 @@ mod tests {
         assert_eq!(result.outcome, RefinerOutcome::ReachedTarget);
         assert!(result.phi > 0.95, "Φ final = {}", result.phi);
         assert!(result.overall >= 0.80, "overall final = {}", result.overall);
-        assert!(result.iterations < 1000, "iterações = {}", result.iterations);
+        assert!(
+            result.iterations < 1000,
+            "iterações = {}",
+            result.iterations
+        );
     }
 
     #[test]

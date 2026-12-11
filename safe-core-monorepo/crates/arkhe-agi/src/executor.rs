@@ -202,7 +202,12 @@ impl ToolRegistry {
     /// This is what goes into `InferenceRequest::tools` — the model can only
     /// call what it has been told about.
     pub async fn definitions(&self) -> Vec<ToolDefinition> {
-        self.tools.read().await.iter().map(|t| t.definition()).collect()
+        self.tools
+            .read()
+            .await
+            .iter()
+            .map(|t| t.definition())
+            .collect()
     }
 
     /// How many tools are registered.
@@ -463,7 +468,11 @@ mod tests {
     #[tokio::test]
     async fn registration_shows_up_in_the_advertised_definitions() {
         let registry = ToolRegistry::new();
-        registry.register(Recorder { seen: Arc::new(tokio::sync::Mutex::new(Vec::new())) }).await;
+        registry
+            .register(Recorder {
+                seen: Arc::new(tokio::sync::Mutex::new(Vec::new())),
+            })
+            .await;
 
         let definitions = registry.definitions().await;
         assert_eq!(definitions.len(), 1);
@@ -474,9 +483,15 @@ mod tests {
     async fn a_registered_tool_runs_and_its_arguments_arrive_intact() {
         let seen = Arc::new(tokio::sync::Mutex::new(Vec::new()));
         let registry = ToolRegistry::new();
-        registry.register(Recorder { seen: Arc::clone(&seen) }).await;
+        registry
+            .register(Recorder {
+                seen: Arc::clone(&seen),
+            })
+            .await;
 
-        let result = registry.execute(&call("recorder", serde_json::json!({"a": 1}))).await;
+        let result = registry
+            .execute(&call("recorder", serde_json::json!({"a": 1})))
+            .await;
 
         assert_eq!(result.unwrap(), "recorded");
         let seen = seen.lock().await;
@@ -487,7 +502,10 @@ mod tests {
     #[tokio::test]
     async fn an_unknown_tool_is_an_error_and_not_a_panic() {
         let registry = ToolRegistry::new();
-        let err = registry.execute(&call("does_not_exist", serde_json::json!({}))).await.unwrap_err();
+        let err = registry
+            .execute(&call("does_not_exist", serde_json::json!({})))
+            .await
+            .unwrap_err();
 
         match &err {
             ToolError::NotFound { name } => assert_eq!(name, "does_not_exist"),
@@ -502,12 +520,26 @@ mod tests {
         let second = Arc::new(tokio::sync::Mutex::new(Vec::new()));
         let registry = ToolRegistry::new();
 
-        registry.register(Recorder { seen: Arc::clone(&first) }).await;
-        registry.register(Recorder { seen: Arc::clone(&second) }).await;
+        registry
+            .register(Recorder {
+                seen: Arc::clone(&first),
+            })
+            .await;
+        registry
+            .register(Recorder {
+                seen: Arc::clone(&second),
+            })
+            .await;
 
         assert_eq!(registry.len().await, 1);
-        registry.execute(&call("recorder", serde_json::json!({}))).await.unwrap();
-        assert!(first.lock().await.is_empty(), "the replaced tool must not run");
+        registry
+            .execute(&call("recorder", serde_json::json!({})))
+            .await
+            .unwrap();
+        assert!(
+            first.lock().await.is_empty(),
+            "the replaced tool must not run"
+        );
         assert_eq!(second.lock().await.len(), 1);
     }
 
@@ -529,7 +561,9 @@ mod tests {
         let missing = tool.path_argument(&serde_json::json!({})).unwrap_err();
         assert!(missing.to_string().contains("fetch_url"), "{missing}");
 
-        let empty = tool.path_argument(&serde_json::json!({"url": "  "})).unwrap_err();
+        let empty = tool
+            .path_argument(&serde_json::json!({"url": "  "}))
+            .unwrap_err();
         assert!(empty.to_string().contains("empty"), "{empty}");
 
         let absolute = tool
@@ -541,21 +575,41 @@ mod tests {
     #[test]
     fn a_path_without_a_leading_slash_still_resolves_against_the_base() {
         let tool = FetchUrlTool::with_base_url("http://127.0.0.1:1");
-        assert_eq!(tool.path_argument(&serde_json::json!({"url": "weather"})).unwrap(), "/weather");
-        assert_eq!(tool.path_argument(&serde_json::json!({"url": "/weather"})).unwrap(), "/weather");
+        assert_eq!(
+            tool.path_argument(&serde_json::json!({"url": "weather"}))
+                .unwrap(),
+            "/weather"
+        );
+        assert_eq!(
+            tool.path_argument(&serde_json::json!({"url": "/weather"}))
+                .unwrap(),
+            "/weather"
+        );
     }
 
     #[tokio::test]
     async fn fetch_url_returns_the_body_and_reports_a_failed_status() {
         let mut server = mockito::Server::new_async().await;
-        let _ok = server.mock("GET", "/weather").with_status(200).with_body("sunny, 22C").create_async().await;
-        let _missing = server.mock("GET", "/gone").with_status(404).create_async().await;
+        let _ok = server
+            .mock("GET", "/weather")
+            .with_status(200)
+            .with_body("sunny, 22C")
+            .create_async()
+            .await;
+        let _missing = server
+            .mock("GET", "/gone")
+            .with_status(404)
+            .create_async()
+            .await;
 
         let tool = FetchUrlTool::with_base_url(server.url());
         let arguments = serde_json::json!({"url": "/weather"});
         assert_eq!(tool.execute(&arguments).await.unwrap(), "sunny, 22C");
 
-        let err = tool.execute(&serde_json::json!({"url": "/gone"})).await.unwrap_err();
+        let err = tool
+            .execute(&serde_json::json!({"url": "/gone"}))
+            .await
+            .unwrap_err();
         assert!(err.to_string().contains("404"), "{err}");
     }
 
@@ -564,7 +618,10 @@ mod tests {
         // Port 1 is reserved, so nothing is listening: a refused connection
         // is immediate, and the short timeout bounds the test either way.
         let tool = FetchUrlTool::with_timeout("http://127.0.0.1:1", Duration::from_millis(500));
-        let err = tool.execute(&serde_json::json!({"url": "/weather"})).await.unwrap_err();
+        let err = tool
+            .execute(&serde_json::json!({"url": "/weather"}))
+            .await
+            .unwrap_err();
         assert!(matches!(err, ToolError::Failed { .. }), "{err:?}");
     }
 }

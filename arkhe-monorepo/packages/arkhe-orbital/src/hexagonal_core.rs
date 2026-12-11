@@ -121,11 +121,7 @@ impl PolicyEngine {
     /// sinal cruza uma margem maior.
     pub fn select(&self, class: TaskClass) -> Policy {
         let (kind, max_parallelism, exploration_budget) = match class {
-            TaskClass::Critical => (
-                PolicyKind::Conservative,
-                2,
-                0.1,
-            ),
+            TaskClass::Critical => (PolicyKind::Conservative, 2, 0.1),
             TaskClass::Standard => (PolicyKind::Standard, 8, 0.25),
             TaskClass::Exploratory => (PolicyKind::Aggressive, 16, 0.5),
         };
@@ -156,7 +152,8 @@ impl Auditor {
             task_id: task_id.to_string(),
             class,
             policy: policy.kind,
-            conformed: policy.max_parallelism >= 1 && (0.0..=1.0).contains(&policy.exploration_budget),
+            conformed: policy.max_parallelism >= 1
+                && (0.0..=1.0).contains(&policy.exploration_budget),
         };
         self.trail.push(entry);
         self.seq
@@ -226,9 +223,18 @@ mod tests {
     #[test]
     fn policy_mapping() {
         let engine = PolicyEngine::default();
-        assert_eq!(engine.select(TaskClass::Critical).kind, PolicyKind::Conservative);
-        assert_eq!(engine.select(TaskClass::Standard).kind, PolicyKind::Standard);
-        assert_eq!(engine.select(TaskClass::Exploratory).kind, PolicyKind::Aggressive);
+        assert_eq!(
+            engine.select(TaskClass::Critical).kind,
+            PolicyKind::Conservative
+        );
+        assert_eq!(
+            engine.select(TaskClass::Standard).kind,
+            PolicyKind::Standard
+        );
+        assert_eq!(
+            engine.select(TaskClass::Exploratory).kind,
+            PolicyKind::Aggressive
+        );
     }
 
     #[test]

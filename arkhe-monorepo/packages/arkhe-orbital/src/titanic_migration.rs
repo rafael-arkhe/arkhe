@@ -129,11 +129,7 @@ impl TitanicMigration {
     ///
     /// Quanto maior `migration_rate` (análogo à dissipação de marés), menor o
     /// limiar — migração mais agressiva por unidade de benefício.
-    pub async fn should_migrate(
-        &self,
-        agent: &Agent,
-        current_tenant: &TenantId,
-    ) -> bool {
+    pub async fn should_migrate(&self, agent: &Agent, current_tenant: &TenantId) -> bool {
         let current = self.current_utility(agent, current_tenant);
         let Some((_, best)) = self.best_tenant(agent) else {
             return false;

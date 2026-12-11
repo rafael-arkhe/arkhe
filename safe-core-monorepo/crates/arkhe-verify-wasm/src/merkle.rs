@@ -207,7 +207,13 @@ mod tests {
             for (leaf_index, leaf) in slice.iter().enumerate() {
                 let proof = prove_bytes(slice, leaf_index);
                 assert_eq!(
-                    verify_inclusion_inner(leaf, leaf_index as u64, n as u64, &proof, expected_root),
+                    verify_inclusion_inner(
+                        leaf,
+                        leaf_index as u64,
+                        n as u64,
+                        &proof,
+                        expected_root
+                    ),
                     Ok(()),
                     "folha {leaf_index} de {n} não prova inclusão no vetor do RFC 6962"
                 );

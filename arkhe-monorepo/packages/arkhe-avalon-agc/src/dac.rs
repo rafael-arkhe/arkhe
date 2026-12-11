@@ -37,12 +37,20 @@ pub struct ClosureDac {
 impl ClosureDac {
     /// Build a write-only closure DAC with no read-back capability.
     pub fn write_only(on_write: fn(u16) -> Result<(), AgcError>) -> Self {
-        Self { last_value: None, readback: None, write_fn: Some(on_write) }
+        Self {
+            last_value: None,
+            readback: None,
+            write_fn: Some(on_write),
+        }
     }
 
     /// Build a closure DAC with a read-back that always reports `value`.
     pub fn with_static_readback(value: u16) -> Self {
-        Self { last_value: None, readback: Some(value), write_fn: None }
+        Self {
+            last_value: None,
+            readback: Some(value),
+            write_fn: None,
+        }
     }
 
     /// The last value passed to [`Dac::write`].
@@ -67,7 +75,6 @@ impl ReadBack for ClosureDac {
     type Error = AgcError;
 
     fn read_current_value(&mut self) -> Result<u16, Self::Error> {
-        self.readback
-            .ok_or(AgcError::ReadBackMismatch)
+        self.readback.ok_or(AgcError::ReadBackMismatch)
     }
 }

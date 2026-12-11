@@ -22,27 +22,49 @@ pub(crate) fn run_with_timeout<S: AsRef<OsStr>>(
     cwd: Option<&Path>,
     timeout: Duration,
 ) -> Result<(bool, String, String), RsiError> {
+    run_with_timeout_env_removed(program, args, cwd, &[], timeout)
+}
+
+/// Like [`run_with_timeout`], but removes the specified environment variables
+/// from the child process before spawning.
+pub(crate) fn run_with_timeout_env_removed<S: AsRef<OsStr>>(
+    program: S,
+    args: &[&str],
+    cwd: Option<&Path>,
+    env_remove: &[&str],
+    timeout: Duration,
+) -> Result<(bool, String, String), RsiError> {
     let mut command = Command::new(program);
-    command.args(args).stdout(Stdio::piped()).stderr(Stdio::piped());
+    command
+        .args(args)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    for var in env_remove {
+        command.env_remove(var);
+    }
     if let Some(dir) = cwd {
         command.current_dir(dir);
     }
-    let mut child =
-        command.spawn().map_err(|e| RsiError::Backend(format!("failed to spawn `{}`: {e}", args.join(" "))))?;
+    let mut child = command
+        .spawn()
+        .map_err(|e| RsiError::Backend(format!("failed to spawn `{}`: {e}", args.join(" "))))?;
 
     let (stdout, stderr) = drain_output(&mut child);
 
     let start = Instant::now();
     let status = loop {
-        if let Some(status) =
-            child.try_wait().map_err(|e| RsiError::Backend(format!("failed to poll process: {e}")))?
+        if let Some(status) = child
+            .try_wait()
+            .map_err(|e| RsiError::Backend(format!("failed to poll process: {e}")))?
         {
             break status;
         }
         if start.elapsed() > timeout {
             let _ = child.kill();
             let _ = child.wait();
-            return Err(RsiError::Backend(format!("process timed out after {timeout:?}")));
+            return Err(RsiError::Backend(format!(
+                "process timed out after {timeout:?}"
+            )));
         }
         thread::sleep(Duration::from_millis(25));
     };

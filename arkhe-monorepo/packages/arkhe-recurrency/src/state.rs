@@ -14,7 +14,9 @@
 //! [`crate::GlobalWorkspace::offer_in_state`].
 
 /// Arousal regime of the substrate (cellular recurrency → conscious state).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
 #[repr(u8)]
 pub enum ArousalRegime {
     /// No recurrence, no access (vegetative).

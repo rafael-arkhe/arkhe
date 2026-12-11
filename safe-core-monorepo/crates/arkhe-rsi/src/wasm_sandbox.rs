@@ -112,10 +112,19 @@ impl WasmSandboxEvaluator {
     /// text. Returns `Ok(None)` if the build itself failed.
     fn build_test_wasm(&self, workspace: &Path) -> Result<Option<PathBuf>, RsiError> {
         let output = Command::new("cargo")
-            .args(["test", "--no-run", "--target", "wasm32-wasip1", "--message-format=json", "--quiet"])
+            .args([
+                "test",
+                "--no-run",
+                "--target",
+                "wasm32-wasip1",
+                "--message-format=json",
+                "--quiet",
+            ])
             .current_dir(workspace)
             .output()
-            .map_err(|e| RsiError::Backend(format!("failed to spawn `cargo test --no-run`: {e}")))?;
+            .map_err(|e| {
+                RsiError::Backend(format!("failed to spawn `cargo test --no-run`: {e}"))
+            })?;
 
         if !output.status.success() {
             return Ok(None);
@@ -123,12 +132,17 @@ impl WasmSandboxEvaluator {
 
         let stdout = String::from_utf8_lossy(&output.stdout);
         for line in stdout.lines() {
-            let Ok(value) = serde_json::from_str::<Value>(line) else { continue };
+            let Ok(value) = serde_json::from_str::<Value>(line) else {
+                continue;
+            };
             if value.get("reason").and_then(Value::as_str) != Some("compiler-artifact") {
                 continue;
             }
-            let is_test_profile =
-                value.get("profile").and_then(|p| p.get("test")).and_then(Value::as_bool).unwrap_or(false);
+            let is_test_profile = value
+                .get("profile")
+                .and_then(|p| p.get("test"))
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
             if !is_test_profile {
                 continue;
             }
@@ -144,8 +158,9 @@ impl WasmSandboxEvaluator {
     /// this is a separate process rather than an in-process wasmtime call.
     fn run_in_sandbox(&self, wasm_path: &Path) -> Result<SandboxOutcome, RsiError> {
         let runner = find_runner_binary()?;
-        let wasm_path_str =
-            wasm_path.to_str().ok_or_else(|| RsiError::Backend("wasm path is not valid UTF-8".to_string()))?;
+        let wasm_path_str = wasm_path
+            .to_str()
+            .ok_or_else(|| RsiError::Backend("wasm path is not valid UTF-8".to_string()))?;
         let fuel_str = self.fuel.to_string();
 
         let (success, stdout, stderr) =
@@ -178,6 +193,7 @@ fn find_runner_binary() -> Result<PathBuf, RsiError> {
 
     let current = std::env::current_exe()
         .map_err(|e| RsiError::Backend(format!("failed to locate the current executable: {e}")))?;
+    let binary_name = format!("{RUNNER_BINARY_NAME}{}", std::env::consts::EXE_SUFFIX);
 
     let found = current
         .parent()
@@ -206,8 +222,13 @@ fn parse_runner_stdout(stdout: &str) -> Result<SandboxOutcome, RsiError> {
         }
     }
     match (exit_code, fuel_consumed) {
-        (Some(exit_code), Some(fuel_consumed)) => Ok(SandboxOutcome { exit_code, fuel_consumed }),
-        _ => Err(RsiError::Backend(format!("sandbox runner produced unparseable output: {stdout:?}"))),
+        (Some(exit_code), Some(fuel_consumed)) => Ok(SandboxOutcome {
+            exit_code,
+            fuel_consumed,
+        }),
+        _ => Err(RsiError::Backend(format!(
+            "sandbox runner produced unparseable output: {stdout:?}"
+        ))),
     }
 }
 
@@ -231,8 +252,8 @@ pub fn run_in_sandbox_process(wasm_path: &Path, fuel: u64) -> Result<SandboxOutc
 
     let mut config = Config::new();
     config.consume_fuel(true);
-    let engine =
-        Engine::new(&config).map_err(|e| RsiError::Backend(format!("failed to create wasmtime engine: {e}")))?;
+    let engine = Engine::new(&config)
+        .map_err(|e| RsiError::Backend(format!("failed to create wasmtime engine: {e}")))?;
 
     let module = Module::from_file(&engine, wasm_path)
         .map_err(|e| RsiError::Backend(format!("failed to load {}: {e}", wasm_path.display())))?;
@@ -255,7 +276,9 @@ pub fn run_in_sandbox_process(wasm_path: &Path, fuel: u64) -> Result<SandboxOutc
     let wasi_ctx: WasiP1Ctx = WasiCtxBuilder::new().build_p1();
 
     let mut store = Store::new(&engine, wasi_ctx);
-    store.set_fuel(fuel).map_err(|e| RsiError::Backend(format!("failed to set fuel: {e}")))?;
+    store
+        .set_fuel(fuel)
+        .map_err(|e| RsiError::Backend(format!("failed to set fuel: {e}")))?;
 
     let mut linker: Linker<WasiP1Ctx> = Linker::new(&engine);
     preview1::add_to_linker_sync(&mut linker, |ctx| ctx)
@@ -274,9 +297,15 @@ pub fn run_in_sandbox_process(wasm_path: &Path, fuel: u64) -> Result<SandboxOutc
     let fuel_consumed = fuel_before.saturating_sub(fuel_after);
 
     match result {
-        Ok(()) => Ok(SandboxOutcome { exit_code: 0, fuel_consumed }),
+        Ok(()) => Ok(SandboxOutcome {
+            exit_code: 0,
+            fuel_consumed,
+        }),
         Err(trap) => match trap.downcast_ref::<wasmtime_wasi::I32Exit>() {
-            Some(exit) => Ok(SandboxOutcome { exit_code: exit.0, fuel_consumed }),
+            Some(exit) => Ok(SandboxOutcome {
+                exit_code: exit.0,
+                fuel_consumed,
+            }),
             None => match trap.downcast_ref::<wasmtime::Trap>() {
                 // On `wasm32-wasip1`, a failed `assert_eq!` inside a
                 // `#[test]` panics, which the target's panic-abort
@@ -289,8 +318,13 @@ pub fn run_in_sandbox_process(wasm_path: &Path, fuel: u64) -> Result<SandboxOutc
                 // suite ran and a test failed" outcome, not an
                 // infrastructure error — any other trap kind still
                 // propagates as a real `RsiError`.
-                Some(wasmtime::Trap::UnreachableCodeReached) => Ok(SandboxOutcome { exit_code: 1, fuel_consumed }),
-                _ => Err(RsiError::Backend(format!("sandboxed execution trapped: {trap}"))),
+                Some(wasmtime::Trap::UnreachableCodeReached) => Ok(SandboxOutcome {
+                    exit_code: 1,
+                    fuel_consumed,
+                }),
+                _ => Err(RsiError::Backend(format!(
+                    "sandboxed execution trapped: {trap}"
+                ))),
             },
         },
     }
@@ -301,8 +335,9 @@ impl Evaluator for WasmSandboxEvaluator {
         let workspace = crate::workspace::isolate(&self.manifest_dir)?;
 
         let target_path = workspace.path().join(&self.target_file);
-        std::fs::write(&target_path, &artifact.content)
-            .map_err(|e| RsiError::Backend(format!("failed to write {}: {e}", target_path.display())))?;
+        std::fs::write(&target_path, &artifact.content).map_err(|e| {
+            RsiError::Backend(format!("failed to write {}: {e}", target_path.display()))
+        })?;
 
         let Some(wasm_path) = self.build_test_wasm(workspace.path())? else {
             return Ok(EvaluationResult::new(0.0).with_metric("build_ok", 0.0));
@@ -360,14 +395,24 @@ mod tests {
         assert_eq!(result.score, 1.0);
         // Real fuel accounting for a real, completed execution — not just
         // a fixed/fake value.
-        assert!(result.metrics.get("sandbox_fuel_consumed").copied().unwrap_or(0.0) > 0.0);
+        assert!(
+            result
+                .metrics
+                .get("sandbox_fuel_consumed")
+                .copied()
+                .unwrap_or(0.0)
+                > 0.0
+        );
     }
 
     #[test]
     fn code_that_fails_to_compile_scores_zero_in_the_sandbox() {
         let dir = fixture_dir();
         let evaluator = WasmSandboxEvaluator::new(dir.path(), "src/lib.rs");
-        let artifact = Artifact::new(ArtifactKind::Code, "pub fn add(a: i32, b: i32) -> i32 { a + b");
+        let artifact = Artifact::new(
+            ArtifactKind::Code,
+            "pub fn add(a: i32, b: i32) -> i32 { a + b",
+        );
         let result = evaluator.evaluate(&artifact).unwrap();
         assert_eq!(result.score, 0.0);
         assert_eq!(result.metrics.get("build_ok"), Some(&0.0));
@@ -420,7 +465,10 @@ mod tests {
 "#,
         );
         let result = evaluator.evaluate(&artifact).unwrap();
-        assert_eq!(result.score, 1.0, "the read must fail inside the sandbox for this test to pass");
+        assert_eq!(
+            result.score, 1.0,
+            "the read must fail inside the sandbox for this test to pass"
+        );
     }
 
     #[test]
@@ -435,7 +483,8 @@ mod tests {
         // (within the outer test harness's own default timeout) is the
         // proof that neither failure mode reaches the caller anymore.
         let dir = fixture_dir();
-        let evaluator = WasmSandboxEvaluator::new(dir.path(), "src/lib.rs").with_timeout(Duration::from_secs(5));
+        let evaluator = WasmSandboxEvaluator::new(dir.path(), "src/lib.rs")
+            .with_timeout(Duration::from_secs(5));
         let artifact = Artifact::new(
             ArtifactKind::Code,
             r#"
@@ -460,8 +509,14 @@ mod tests {
         let dir = fixture_dir();
         let evaluator = WasmSandboxEvaluator::new(dir.path(), "src/lib.rs");
 
-        let good = Artifact::new(ArtifactKind::Code, "pub fn add(a: i32, b: i32) -> i32 { a + b }\n");
-        let broken = Artifact::new(ArtifactKind::Code, "pub fn add(a: i32, b: i32) -> i32 { a + b");
+        let good = Artifact::new(
+            ArtifactKind::Code,
+            "pub fn add(a: i32, b: i32) -> i32 { a + b }\n",
+        );
+        let broken = Artifact::new(
+            ArtifactKind::Code,
+            "pub fn add(a: i32, b: i32) -> i32 { a + b",
+        );
         evaluator.evaluate(&good).unwrap();
         evaluator.evaluate(&broken).unwrap();
 

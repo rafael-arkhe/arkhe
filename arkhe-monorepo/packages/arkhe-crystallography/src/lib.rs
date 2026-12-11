@@ -89,7 +89,8 @@ pub fn analyze_density(density: &[f64], total_electrons_expected: f64) -> Densit
         max_density,
         min_density,
         avg_density: avg,
-        finite: density.iter().all(|v| v.is_finite()) && max_density > 0.0
+        finite: density.iter().all(|v| v.is_finite())
+            && max_density > 0.0
             && (max_density - total_electrons_expected).abs() < total_electrons_expected.max(1.0),
     }
 }
@@ -100,22 +101,65 @@ mod tests {
 
     #[test]
     fn single_gaussian_center_peaks() {
-        let cell = Cell { a: 1.0, b: 1.0, c: 1.0, nx: 32, ny: 32, nz: 32 };
-        let sites = vec![AtomSite { x: 0.5, y: 0.5, z: 0.5, atomic_number: 8.0 }];
+        let cell = Cell {
+            a: 1.0,
+            b: 1.0,
+            c: 1.0,
+            nx: 32,
+            ny: 32,
+            nz: 32,
+        };
+        let sites = vec![AtomSite {
+            x: 0.5,
+            y: 0.5,
+            z: 0.5,
+            atomic_number: 8.0,
+        }];
         let rho = compute_electron_density(&sites, &cell);
         let res = analyze_density(&rho, 8.0);
-        assert!(res.finite, "densidade deve ser finita e consistente com Z=8");
-        assert!(res.max_density > res.avg_density * 4.0, "pico central deve dominar");
+        assert!(
+            res.finite,
+            "densidade deve ser finita e consistente com Z=8"
+        );
+        assert!(
+            res.max_density > res.avg_density * 4.0,
+            "pico central deve dominar"
+        );
     }
 
     #[test]
     fn more_atoms_more_charge() {
-        let cell = Cell { a: 1.0, b: 1.0, c: 1.0, nx: 16, ny: 16, nz: 16 };
-        let mono = compute_electron_density(&[AtomSite { x: 0.5, y: 0.5, z: 0.5, atomic_number: 8.0 }], &cell);
+        let cell = Cell {
+            a: 1.0,
+            b: 1.0,
+            c: 1.0,
+            nx: 16,
+            ny: 16,
+            nz: 16,
+        };
+        let mono = compute_electron_density(
+            &[AtomSite {
+                x: 0.5,
+                y: 0.5,
+                z: 0.5,
+                atomic_number: 8.0,
+            }],
+            &cell,
+        );
         let di = compute_electron_density(
             &[
-                AtomSite { x: 0.25, y: 0.5, z: 0.5, atomic_number: 8.0 },
-                AtomSite { x: 0.75, y: 0.5, z: 0.5, atomic_number: 8.0 },
+                AtomSite {
+                    x: 0.25,
+                    y: 0.5,
+                    z: 0.5,
+                    atomic_number: 8.0,
+                },
+                AtomSite {
+                    x: 0.75,
+                    y: 0.5,
+                    z: 0.5,
+                    atomic_number: 8.0,
+                },
             ],
             &cell,
         );
@@ -126,7 +170,14 @@ mod tests {
 
     #[test]
     fn empty_grid_sanity() {
-        let cell = Cell { a: 1.0, b: 1.0, c: 1.0, nx: 4, ny: 4, nz: 4 };
+        let cell = Cell {
+            a: 1.0,
+            b: 1.0,
+            c: 1.0,
+            nx: 4,
+            ny: 4,
+            nz: 4,
+        };
         let rho = compute_electron_density(&[], &cell);
         let sum: f64 = rho.iter().sum();
         assert!(sum.abs() < 1e-12);

@@ -1,14 +1,16 @@
 //! MSSP Bridge — Minimum Sufficient Subset of Predicates.
 
-use std::collections::{BTreeMap, HashSet};
 use crate::invariants::SystemState;
+use std::collections::{BTreeMap, HashSet};
 
 /// An external invariant source.
 pub trait Provider {
     fn name(&self) -> &str;
     fn offered_ids(&self) -> Vec<String>;
     fn evaluate(&self, state: &SystemState) -> bool;
-    fn priority_hint(&self) -> u32 { 10 }
+    fn priority_hint(&self) -> u32 {
+        10
+    }
 }
 
 /// Stabilization metrics for the MSSP bridge.
@@ -29,14 +31,24 @@ pub struct MockProvider {
 
 impl MockProvider {
     pub fn new(name: impl Into<String>, ids: Vec<String>, pass: bool) -> Self {
-        Self { name: name.into(), ids, pass }
+        Self {
+            name: name.into(),
+            ids,
+            pass,
+        }
     }
 }
 
 impl Provider for MockProvider {
-    fn name(&self) -> &str { &self.name }
-    fn offered_ids(&self) -> Vec<String> { self.ids.clone() }
-    fn evaluate(&self, _state: &SystemState) -> bool { self.pass }
+    fn name(&self) -> &str {
+        &self.name
+    }
+    fn offered_ids(&self) -> Vec<String> {
+        self.ids.clone()
+    }
+    fn evaluate(&self, _state: &SystemState) -> bool {
+        self.pass
+    }
 }
 
 /// MSSP Bridge — manages multiple providers and tracks stabilization.
@@ -57,7 +69,11 @@ impl MsspBridge {
 
     pub fn with_active_rules(rules: BTreeMap<String, u32>) -> Self {
         let already_active = rules.keys().cloned().collect();
-        Self { providers: Vec::new(), active_rules: rules, already_active }
+        Self {
+            providers: Vec::new(),
+            active_rules: rules,
+            already_active,
+        }
     }
 
     pub fn register(&mut self, provider: Box<dyn Provider>) {
@@ -73,8 +89,14 @@ impl MsspBridge {
             let offered = provider.offered_ids();
             let passed = provider.evaluate(state);
             for id in &offered {
-                if self.already_active.contains(id) { continue; }
-                if passed { metrics.accepted += 1; } else { metrics.denied += 1; }
+                if self.already_active.contains(id) {
+                    continue;
+                }
+                if passed {
+                    metrics.accepted += 1;
+                } else {
+                    metrics.denied += 1;
+                }
             }
         }
         metrics
@@ -90,7 +112,9 @@ impl MsspBridge {
             let passed = provider.evaluate(state);
             let priority = provider.priority_hint();
             for id in offered {
-                if self.already_active.contains(&id) { continue; }
+                if self.already_active.contains(&id) {
+                    continue;
+                }
                 if passed {
                     self.active_rules.insert(id.clone(), priority);
                     self.already_active.insert(id);
@@ -127,5 +151,7 @@ impl MsspBridge {
 }
 
 impl Default for MsspBridge {
-    fn default() -> Self { Self::new() }
+    fn default() -> Self {
+        Self::new()
+    }
 }

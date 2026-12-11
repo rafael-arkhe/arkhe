@@ -32,6 +32,5 @@ arkhe-pott = { path = "../arkhe-pott", optional = true }
 
 [dev-dependencies]
 
-[lints.rust]
-unsafe_code = "deny"
-missing_docs = "warn"
+[lints]
+workspace = true

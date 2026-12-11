@@ -12,8 +12,8 @@
 //! | Minimal | Minimal-risk systems | No specific obligations |
 //! | NotAnAiSystem | Not an AI system | No requirements |
 
-use serde::{Deserialize, Serialize};
 use crate::invariants::{Invariant, SystemState};
+use serde::{Deserialize, Serialize};
 
 /// EU AI Act risk classification.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -47,8 +47,11 @@ impl EuAiActRisk {
             Self::Unacceptable => vec![],
             Self::High => Invariant::all(),
             Self::Limited => vec![
-                Invariant::I05, Invariant::I06, Invariant::I09,
-                Invariant::I12, Invariant::I13,
+                Invariant::I05,
+                Invariant::I06,
+                Invariant::I09,
+                Invariant::I12,
+                Invariant::I13,
             ],
             Self::Minimal => vec![Invariant::I06],
             Self::NotAnAiSystem => vec![],

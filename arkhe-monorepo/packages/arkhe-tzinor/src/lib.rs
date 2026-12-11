@@ -25,11 +25,11 @@ pub mod illumination;
 pub mod switch;
 
 pub use illumination::{
-    ENTANGLEMENT_GAIN_DB_KNOWN_PHASE, HETERODYNE_WORSECASE, ILLUM_REF_2026, DetectionStrategy,
-    IlluminationAssessment, choose_strategy, error_exponent_gain_db, heterodyne_saturates_bound,
-    known_phase_factor,
+    choose_strategy, error_exponent_gain_db, heterodyne_saturates_bound, known_phase_factor,
+    DetectionStrategy, IlluminationAssessment, ENTANGLEMENT_GAIN_DB_KNOWN_PHASE,
+    HETERODYNE_WORSECASE, ILLUM_REF_2026,
 };
 pub use switch::{
-    PPT_TILES_REF, SWITCH_REF_2026, ICORegion, NegativityReport, QuantumSwitch,
     ico_only_region_width, ico_region, local_pauli_amplification, postselected_negativity,
+    ICORegion, NegativityReport, QuantumSwitch, PPT_TILES_REF, SWITCH_REF_2026,
 };

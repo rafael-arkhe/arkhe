@@ -49,7 +49,10 @@ mod tests {
 
     #[test]
     fn safe_add_overflow_is_rejected() {
-        assert_eq!(safe_add(u128::MAX, 1), Err(ArithmeticError::AddOverflow(u128::MAX, 1)));
+        assert_eq!(
+            safe_add(u128::MAX, 1),
+            Err(ArithmeticError::AddOverflow(u128::MAX, 1))
+        );
     }
 
     #[test]
@@ -59,7 +62,10 @@ mod tests {
 
     #[test]
     fn safe_mul_overflow_is_rejected() {
-        assert_eq!(safe_mul(u128::MAX, 2), Err(ArithmeticError::MulOverflow(u128::MAX, 2)));
+        assert_eq!(
+            safe_mul(u128::MAX, 2),
+            Err(ArithmeticError::MulOverflow(u128::MAX, 2))
+        );
     }
 
     #[test]

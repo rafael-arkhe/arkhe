@@ -74,9 +74,16 @@ fn four_identifiers_survive_a_causal_chain_end_to_end() {
     let bus = EventBus::new(BusConfig::default());
 
     // A→B→C: one trace, one correlation, each event caused by the previous one.
-    let root_meta = meta(ATTESTATION_COMPLETED, "evt_a", "trc_chain", "cor_settlement");
-    let second_meta = root_meta.caused_by(EventId::new("evt_b").expect("valid"), 1_700_000_000_000_001);
-    let third_meta = second_meta.caused_by(EventId::new("evt_c").expect("valid"), 1_700_000_000_000_002);
+    let root_meta = meta(
+        ATTESTATION_COMPLETED,
+        "evt_a",
+        "trc_chain",
+        "cor_settlement",
+    );
+    let second_meta =
+        root_meta.caused_by(EventId::new("evt_b").expect("valid"), 1_700_000_000_000_001);
+    let third_meta =
+        second_meta.caused_by(EventId::new("evt_c").expect("valid"), 1_700_000_000_000_002);
 
     // Subscribe *before* publishing: the bus delivers from subscription time
     // forward (see the bus module docs).
@@ -122,10 +129,7 @@ fn four_identifiers_survive_a_causal_chain_end_to_end() {
     // 3. trace_id is constant; correlation_id is constant.
     for delivery in &delivered {
         assert_eq!(delivery.event().trace_id().as_str(), "trc_chain");
-        assert_eq!(
-            delivery.event().correlation_id().as_str(),
-            "cor_settlement"
-        );
+        assert_eq!(delivery.event().correlation_id().as_str(), "cor_settlement");
     }
 
     // 4. The log holds the same four identifiers, in the same order.
@@ -133,10 +137,16 @@ fn four_identifiers_survive_a_causal_chain_end_to_end() {
     let logged = log.events();
     assert_eq!(logged.len(), 3);
     for (index, event) in logged.iter().enumerate() {
-        assert_eq!(event.event_id().as_str(), delivered[index].event().event_id().as_str());
+        assert_eq!(
+            event.event_id().as_str(),
+            delivered[index].event().event_id().as_str()
+        );
         assert_eq!(event.trace_id().as_str(), "trc_chain");
         assert_eq!(event.correlation_id().as_str(), "cor_settlement");
-        assert_eq!(event.causation_id(), delivered[index].event().causation_id());
+        assert_eq!(
+            event.causation_id(),
+            delivered[index].event().causation_id()
+        );
     }
 
     // 5. And a JSON round trip of every event preserves all four, plus the
@@ -145,7 +155,11 @@ fn four_identifiers_survive_a_causal_chain_end_to_end() {
         let bytes = event.to_json().expect("serializes");
         let reparsed = Event::from_json(bytes.as_bytes()).expect("parses");
         assert_eq!(reparsed.meta(), event.meta(), "meta must survive JSON");
-        assert_eq!(reparsed.digest(), event.digest(), "digest must survive JSON");
+        assert_eq!(
+            reparsed.digest(),
+            event.digest(),
+            "digest must survive JSON"
+        );
         assert_eq!(
             log.entries()[sequence].digest(),
             event.digest(),
@@ -191,11 +205,20 @@ fn unknown_topics_do_not_panic() {
     let outcome = catch_unwind(AssertUnwindSafe(|| {
         let future_topic = Topic::parse("arkhe_physics.experiment.published").expect("parses");
         let mut subscriber = bus.subscribe(future_topic.clone());
-        let event = event(future_topic.clone(), "evt_future", "trc_future", "cor_future");
+        let event = event(
+            future_topic.clone(),
+            "evt_future",
+            "trc_future",
+            "cor_future",
+        );
 
         let sequence = bus.publish(event).expect("an unknown topic is publishable");
         let delivery = subscriber.try_recv().expect("no lag").expect("delivered");
-        (future_topic.to_string(), sequence.get(), delivery.topic().to_string())
+        (
+            future_topic.to_string(),
+            sequence.get(),
+            delivery.topic().to_string(),
+        )
     }));
 
     let (topic, sequence, delivered_topic) =
@@ -292,7 +315,12 @@ fn unknown_payload_members_do_not_panic() {
         }
     });
     let event = Event::new(
-        meta(ATTESTATION_COMPLETED, "evt_future_payload", "trc_p", "cor_p"),
+        meta(
+            ATTESTATION_COMPLETED,
+            "evt_future_payload",
+            "trc_p",
+            "cor_p",
+        ),
         payload.clone(),
     )
     .expect("valid");
@@ -317,26 +345,25 @@ fn malformed_wire_envelopes_are_unpublishable_and_leave_no_trace() {
     let mut subscriber = bus.subscribe(ATTESTATION_COMPLETED);
 
     // A well-formed event first, so that "no trace" means "no *new* trace".
-    bus.publish(event(ATTESTATION_COMPLETED, "evt_accepted", "trc_ok", "cor_ok"))
-        .expect("accepted");
+    bus.publish(event(
+        ATTESTATION_COMPLETED,
+        "evt_accepted",
+        "trc_ok",
+        "cor_ok",
+    ))
+    .expect("accepted");
     let events_after_accept = bus.log_len();
     let root_after_accept = bus.current_root();
     let delivered_before = subscriber.drain().expect("no lag").len();
 
     let malformed: Vec<(&str, String)> = vec![
         ("no meta member", String::from(r#"{"payload": {}}"#)),
-        (
-            "empty event_id",
-            envelope_with_meta("event_id", json!("")),
-        ),
+        ("empty event_id", envelope_with_meta("event_id", json!(""))),
         (
             "whitespace-only event_id",
             envelope_with_meta("event_id", json!("   ")),
         ),
-        (
-            "empty trace_id",
-            envelope_with_meta("trace_id", json!("")),
-        ),
+        ("empty trace_id", envelope_with_meta("trace_id", json!(""))),
         (
             "empty correlation_id",
             envelope_with_meta("correlation_id", json!("")),
@@ -349,9 +376,18 @@ fn malformed_wire_envelopes_are_unpublishable_and_leave_no_trace() {
             "schema_version missing",
             envelope_with_meta("schema_version", json!(null)),
         ),
-        ("unparseable topic", envelope_with_meta("topic", json!("Not A Topic"))),
-        ("topic of the wrong type", envelope_with_meta("topic", json!(7))),
-        ("negative timestamp", envelope_with_meta("timestamp_unix_us", json!(-1))),
+        (
+            "unparseable topic",
+            envelope_with_meta("topic", json!("Not A Topic")),
+        ),
+        (
+            "topic of the wrong type",
+            envelope_with_meta("topic", json!(7)),
+        ),
+        (
+            "negative timestamp",
+            envelope_with_meta("timestamp_unix_us", json!(-1)),
+        ),
         ("not JSON", String::from("{oops")),
         ("not an object", String::from("[1,2,3]")),
     ];
@@ -399,19 +435,31 @@ fn the_typed_constructors_reject_before_an_event_can_exist() {
     // these gates are the first line, and `publish`'s re-check is the second.
     assert!(matches!(
         EventId::new(""),
-        Err(BusError::InvalidId { kind: "event_id", .. })
+        Err(BusError::InvalidId {
+            kind: "event_id",
+            ..
+        })
     ));
     assert!(matches!(
         EventId::new("  "),
-        Err(BusError::InvalidId { kind: "event_id", .. })
+        Err(BusError::InvalidId {
+            kind: "event_id",
+            ..
+        })
     ));
     assert!(matches!(
         TraceId::new(""),
-        Err(BusError::InvalidId { kind: "trace_id", .. })
+        Err(BusError::InvalidId {
+            kind: "trace_id",
+            ..
+        })
     ));
     assert!(matches!(
         CorrelationId::new(""),
-        Err(BusError::InvalidId { kind: "correlation_id", .. })
+        Err(BusError::InvalidId {
+            kind: "correlation_id",
+            ..
+        })
     ));
     assert!(matches!(
         SchemaVersion::new(0, 3),

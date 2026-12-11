@@ -36,8 +36,8 @@ tokio = { workspace = true, features = ["sync"] }
 # incompatible kani-gated code and fails to build). See
 # src/verify/kani_harness.rs for the exact nightly toolchain pin required.
 
-[lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)"] }
-
 [dev-dependencies]
 tokio = { workspace = true, features = ["full"] }
+
+[lints]
+workspace = true

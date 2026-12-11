@@ -45,8 +45,14 @@ mod tests {
     #[test]
     fn linear_call_chain_holds() {
         let trace = vec![
-            CallStep { caller: "user".into(), callee: "vault".into() },
-            CallStep { caller: "vault".into(), callee: "token".into() },
+            CallStep {
+                caller: "user".into(),
+                callee: "vault".into(),
+            },
+            CallStep {
+                caller: "vault".into(),
+                callee: "token".into(),
+            },
         ];
         assert!(detect_reentrant_cycle(&trace).holds());
     }
@@ -55,9 +61,18 @@ mod tests {
     fn reentrant_call_back_into_vault_is_flagged() {
         // vault -> attacker -> vault (re-entry), mirrors executeDecreaseOrder.
         let trace = vec![
-            CallStep { caller: "user".into(), callee: "vault".into() },
-            CallStep { caller: "vault".into(), callee: "attacker".into() },
-            CallStep { caller: "attacker".into(), callee: "vault".into() },
+            CallStep {
+                caller: "user".into(),
+                callee: "vault".into(),
+            },
+            CallStep {
+                caller: "vault".into(),
+                callee: "attacker".into(),
+            },
+            CallStep {
+                caller: "attacker".into(),
+                callee: "vault".into(),
+            },
         ];
         assert!(!detect_reentrant_cycle(&trace).holds());
     }

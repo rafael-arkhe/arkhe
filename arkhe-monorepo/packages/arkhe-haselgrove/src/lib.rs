@@ -7,8 +7,8 @@
 
 #![no_std]
 
-use core::f64::consts::PI;
 use arrayvec::ArrayVec;
+use core::f64::consts::PI;
 
 // ═══════════════════════════════════════════════════════════════
 // § 1. CONSTANTES FÍSICAS
@@ -35,14 +35,24 @@ impl C64 {
     pub const ZERO: Self = Self(0.0, 0.0);
     pub const ONE: Self = Self(1.0, 0.0);
 
-    pub fn new(re: f64, im: f64) -> Self { Self(re, im) }
-    pub fn re(self) -> f64 { self.0 }
-    pub fn im(self) -> f64 { self.1 }
-    pub fn mag_sq(self) -> f64 { self.0 * self.0 + self.1 * self.1 }
+    pub fn new(re: f64, im: f64) -> Self {
+        Self(re, im)
+    }
+    pub fn re(self) -> f64 {
+        self.0
+    }
+    pub fn im(self) -> f64 {
+        self.1
+    }
+    pub fn mag_sq(self) -> f64 {
+        self.0 * self.0 + self.1 * self.1
+    }
 
     pub fn sqrt(self) -> Self {
         let mag = libm::sqrt(self.mag_sq());
-        if mag < 1e-30 { return Self::ZERO; }
+        if mag < 1e-30 {
+            return Self::ZERO;
+        }
         let half_re_plus_mag = libm::sqrt((mag + self.0) / 2.0);
         let half_mag_minus_re = libm::sqrt((mag - self.0) / 2.0);
         let sign_im = if self.1 >= 0.0 { 1.0 } else { -1.0 };
@@ -52,34 +62,46 @@ impl C64 {
 
 impl core::ops::Add<C64> for C64 {
     type Output = C64;
-    fn add(self, r: C64) -> C64 { C64(self.0 + r.0, self.1 + r.1) }
+    fn add(self, r: C64) -> C64 {
+        C64(self.0 + r.0, self.1 + r.1)
+    }
 }
 impl core::ops::Sub<C64> for C64 {
     type Output = C64;
-    fn sub(self, r: C64) -> C64 { C64(self.0 - r.0, self.1 - r.1) }
+    fn sub(self, r: C64) -> C64 {
+        C64(self.0 - r.0, self.1 - r.1)
+    }
 }
 impl core::ops::Mul<C64> for C64 {
     type Output = C64;
     fn mul(self, r: C64) -> C64 {
-        C64(self.0*r.0 - self.1*r.1, self.0*r.1 + self.1*r.0)
+        C64(self.0 * r.0 - self.1 * r.1, self.0 * r.1 + self.1 * r.0)
     }
 }
 impl core::ops::Div<C64> for C64 {
     type Output = C64;
     fn div(self, r: C64) -> C64 {
         let d = r.mag_sq();
-        if d < 1e-30 { return C64::ZERO; }
-        C64((self.0*r.0 + self.1*r.1)/d,
-             (self.1*r.0 - self.0*r.1)/d)
+        if d < 1e-30 {
+            return C64::ZERO;
+        }
+        C64(
+            (self.0 * r.0 + self.1 * r.1) / d,
+            (self.1 * r.0 - self.0 * r.1) / d,
+        )
     }
 }
 impl core::ops::Neg for C64 {
     type Output = C64;
-    fn neg(self) -> C64 { C64(-self.0, -self.1) }
+    fn neg(self) -> C64 {
+        C64(-self.0, -self.1)
+    }
 }
 impl core::ops::Mul<f64> for C64 {
     type Output = C64;
-    fn mul(self, s: f64) -> C64 { C64(self.0 * s, self.1 * s) }
+    fn mul(self, s: f64) -> C64 {
+        C64(self.0 * s, self.1 * s)
+    }
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -90,7 +112,7 @@ pub trait MagneticField {
     fn field_components(&self, r: f64, theta: f64, phi: f64) -> (f64, f64, f64);
     fn magnitude(&self, r: f64, theta: f64, phi: f64) -> f64 {
         let (br, bth, bph) = self.field_components(r, theta, phi);
-        libm::sqrt(br*br + bth*bth + bph*bph)
+        libm::sqrt(br * br + bth * bth + bph * bph)
     }
     fn omega_c(&self, r: f64, theta: f64, phi: f64) -> f64 {
         (QE / ME) * self.magnitude(r, theta, phi)
@@ -104,10 +126,18 @@ pub trait DensityProfile {
 
 #[derive(Clone, Copy, Debug)]
 pub enum CollisionModel {
-    SimpleExponential { nu0: f64, h_ref: f64, scale: f64 },
+    SimpleExponential {
+        nu0: f64,
+        h_ref: f64,
+        scale: f64,
+    },
     DoubleExponential {
-        nu1: f64, h1: f64, h_scale1: f64,
-        nu2: f64, h2: f64, h_scale2: f64,
+        nu1: f64,
+        h1: f64,
+        h_scale1: f64,
+        nu2: f64,
+        h2: f64,
+        h_scale2: f64,
     },
     Constant(f64),
 }
@@ -115,13 +145,15 @@ pub enum CollisionModel {
 impl CollisionModel {
     pub fn eval(&self, h: f64) -> f64 {
         match self {
-            Self::SimpleExponential { nu0, h_ref, scale } => {
-                nu0 * libm::exp(-(h - h_ref) / scale)
-            }
-            Self::DoubleExponential { nu1, h1, h_scale1, nu2, h2, h_scale2 } => {
-                nu1 * libm::exp(-(h - h1) / h_scale1)
-                + nu2 * libm::exp(-(h - h2) / h_scale2)
-            }
+            Self::SimpleExponential { nu0, h_ref, scale } => nu0 * libm::exp(-(h - h_ref) / scale),
+            Self::DoubleExponential {
+                nu1,
+                h1,
+                h_scale1,
+                nu2,
+                h2,
+                h_scale2,
+            } => nu1 * libm::exp(-(h - h1) / h_scale1) + nu2 * libm::exp(-(h - h2) / h_scale2),
             Self::Constant(nu) => *nu,
         }
     }
@@ -137,19 +169,25 @@ pub struct DipoleField {
 }
 
 impl Default for DipoleField {
-    fn default() -> Self { Self::new() }
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl DipoleField {
-    pub fn new() -> Self { Self { b0: 3.12e-5 } }
+    pub fn new() -> Self {
+        Self { b0: 3.12e-5 }
+    }
 }
 
 impl MagneticField for DipoleField {
     fn field_components(&self, r: f64, theta: f64, _phi: f64) -> (f64, f64, f64) {
         let f = (R_EARTH / r).powi(3);
-        (-2.0 * self.b0 * f * libm::cos(theta),
-         -self.b0 * f * libm::sin(theta),
-         0.0)
+        (
+            -2.0 * self.b0 * f * libm::cos(theta),
+            -self.b0 * f * libm::sin(theta),
+            0.0,
+        )
     }
 }
 
@@ -159,9 +197,9 @@ impl MagneticField for DipoleField {
 
 #[derive(Clone, Copy, Debug)]
 pub struct ChapmanLayer {
-    pub f0_mhz: f64,      // frequência crítica [MHz]
-    pub hm: f64,          // altitude do pico [m]
-    pub ym: f64,          // altura de escala [m]
+    pub f0_mhz: f64, // frequência crítica [MHz]
+    pub hm: f64,     // altitude do pico [m]
+    pub ym: f64,     // altura de escala [m]
     pub collision: CollisionModel,
 }
 
@@ -288,11 +326,10 @@ impl DensityProfile for QuasiParabolicProfile {
 // § 6. APPLETON-HARTREE
 // ═══════════════════════════════════════════════════════════════
 
-pub fn appleton_hartree(
-    wp: f64, w: f64, wc: f64, nu: f64,
-    theta_kb: f64, mode: i8,
-) -> C64 {
-    if w <= 0.0 { return C64::ONE; }
+pub fn appleton_hartree(wp: f64, w: f64, wc: f64, nu: f64, theta_kb: f64, mode: i8) -> C64 {
+    if w <= 0.0 {
+        return C64::ONE;
+    }
 
     let x = (wp / w) * (wp / w);
     let y = (wc / w).abs();
@@ -314,7 +351,9 @@ pub fn appleton_hartree(
     let n2 = C64::ONE - C64::new(x, 0.0) / full;
 
     let mut n = n2.sqrt();
-    if n.im() < 0.0 { n = -n; }
+    if n.im() < 0.0 {
+        n = -n;
+    }
 
     if !n.re().is_finite() || !n.im().is_finite() {
         return C64::ZERO;
@@ -329,14 +368,7 @@ pub fn appleton_hartree(
 /// Velocidade de grupo vg = c / n_g, com n_g = n + ω·∂n/∂ω
 /// avaliado por diferença central numérica no índice de refração.
 #[allow(non_snake_case)]
-pub fn group_velocity(
-    omega: f64,
-    wp: f64,
-    wc: f64,
-    nu: f64,
-    theta_kb: f64,
-    mode: i8,
-) -> f64 {
+pub fn group_velocity(omega: f64, wp: f64, wc: f64, nu: f64, theta_kb: f64, mode: i8) -> f64 {
     if omega <= 0.0 {
         return C_LIGHT;
     }
@@ -359,7 +391,7 @@ pub fn group_velocity(
     }
 }
 
-pub const MAX_RAY_STEPS: usize = 2048;  // reduzido para evitar stack overflow
+pub const MAX_RAY_STEPS: usize = 2048; // reduzido para evitar stack overflow
 
 #[derive(Clone, Copy, Debug)]
 pub struct RayState {
@@ -379,21 +411,29 @@ pub struct RayState {
 
 impl RayState {
     /// Construtor completo para estados intermediários
-    pub fn new(
-        r: f64, theta: f64, phi: f64,
-        kr: f64, ktheta: f64, kphi: f64,
-    ) -> Self {
+    pub fn new(r: f64, theta: f64, phi: f64, kr: f64, ktheta: f64, kphi: f64) -> Self {
         Self {
-            r, theta, phi, kr, ktheta, kphi,
-            time: 0.0, path: 0.0,
-            atten: 0.0, atten_exp: 1.0,
+            r,
+            theta,
+            phi,
+            kr,
+            ktheta,
+            kphi,
+            time: 0.0,
+            path: 0.0,
+            atten: 0.0,
+            atten_exp: 1.0,
             h_value: 0.0,
         }
     }
 
     pub fn k_physical(&self) -> (f64, f64, f64) {
         let sin_t = libm::sin(self.theta);
-        let kth = if self.r > 0.0 { self.ktheta / self.r } else { 0.0 };
+        let kth = if self.r > 0.0 {
+            self.ktheta / self.r
+        } else {
+            0.0
+        };
         let kph = if self.r > 0.0 && sin_t > 1e-10 {
             self.kphi / (self.r * sin_t)
         } else {
@@ -404,7 +444,7 @@ impl RayState {
 
     pub fn k2_physical(&self) -> f64 {
         let (kr, kth, kph) = self.k_physical();
-        kr*kr + kth*kth + kph*kph
+        kr * kr + kth * kth + kph * kph
     }
 }
 
@@ -449,13 +489,7 @@ struct DormandPrince;
 
 impl DormandPrince {
     /// Retorna (y_next, erro_estimado, k7) para sistema de 6 equações
-    fn step<F>(
-        &self,
-        f: &F,
-        t: f64,
-        y: &[f64; 6],
-        dt: f64,
-    ) -> ([f64; 6], [f64; 6], [f64; 6])
+    fn step<F>(&self, f: &F, t: f64, y: &[f64; 6], dt: f64) -> ([f64; 6], [f64; 6], [f64; 6])
     where
         F: Fn(f64, &[f64; 6]) -> [f64; 6],
     {
@@ -466,66 +500,75 @@ impl DormandPrince {
 
         // Estágio 2
         let mut y2 = *y;
-        for i in 0..6 { y2[i] += dt * (1.0/5.0) * k[0][i]; }
-        k[1] = f(t + 1.0/5.0 * dt, &y2);
+        for i in 0..6 {
+            y2[i] += dt * (1.0 / 5.0) * k[0][i];
+        }
+        k[1] = f(t + 1.0 / 5.0 * dt, &y2);
 
         // Estágio 3
         let mut y3 = *y;
         for i in 0..6 {
-            y3[i] += dt * (3.0/40.0 * k[0][i] + 9.0/40.0 * k[1][i]);
+            y3[i] += dt * (3.0 / 40.0 * k[0][i] + 9.0 / 40.0 * k[1][i]);
         }
-        k[2] = f(t + 3.0/10.0 * dt, &y3);
+        k[2] = f(t + 3.0 / 10.0 * dt, &y3);
 
         // Estágio 4
         let mut y4 = *y;
         for i in 0..6 {
-            y4[i] += dt * (44.0/45.0 * k[0][i] - 56.0/15.0 * k[1][i] + 32.0/9.0 * k[2][i]);
+            y4[i] += dt * (44.0 / 45.0 * k[0][i] - 56.0 / 15.0 * k[1][i] + 32.0 / 9.0 * k[2][i]);
         }
-        k[3] = f(t + 4.0/5.0 * dt, &y4);
+        k[3] = f(t + 4.0 / 5.0 * dt, &y4);
 
         // Estágio 5
         let mut y5 = *y;
         for i in 0..6 {
-            y5[i] += dt * (19372.0/6561.0 * k[0][i] - 25360.0/2187.0 * k[1][i]
-                           + 64448.0/6561.0 * k[2][i] - 212.0/729.0 * k[3][i]);
+            y5[i] += dt
+                * (19372.0 / 6561.0 * k[0][i] - 25360.0 / 2187.0 * k[1][i]
+                    + 64448.0 / 6561.0 * k[2][i]
+                    - 212.0 / 729.0 * k[3][i]);
         }
-        k[4] = f(t + 8.0/9.0 * dt, &y5);
+        k[4] = f(t + 8.0 / 9.0 * dt, &y5);
 
         // Estágio 6
         let mut y6 = *y;
         for i in 0..6 {
-            y6[i] += dt * (9017.0/3168.0 * k[0][i] - 355.0/33.0 * k[1][i]
-                           + 46732.0/5247.0 * k[2][i] + 49.0/176.0 * k[3][i]
-                           - 5103.0/18656.0 * k[4][i]);
+            y6[i] += dt
+                * (9017.0 / 3168.0 * k[0][i] - 355.0 / 33.0 * k[1][i]
+                    + 46732.0 / 5247.0 * k[2][i]
+                    + 49.0 / 176.0 * k[3][i]
+                    - 5103.0 / 18656.0 * k[4][i]);
         }
         k[5] = f(t + dt, &y6);
 
         // Estágio 7
         let mut y7 = *y;
         for i in 0..6 {
-            y7[i] += dt * (35.0/384.0 * k[0][i] + 500.0/1113.0 * k[2][i]
-                           + 125.0/192.0 * k[3][i] - 2187.0/6784.0 * k[4][i]
-                           + 11.0/84.0 * k[5][i]);
+            y7[i] += dt
+                * (35.0 / 384.0 * k[0][i] + 500.0 / 1113.0 * k[2][i] + 125.0 / 192.0 * k[3][i]
+                    - 2187.0 / 6784.0 * k[4][i]
+                    + 11.0 / 84.0 * k[5][i]);
         }
         k[6] = f(t + dt, &y7);
 
         // Solução de 5ª ordem
         let mut y_next = [0.0; 6];
         for i in 0..6 {
-            y_next[i] = y[i] + dt * (35.0/384.0 * k[0][i] + 500.0/1113.0 * k[2][i]
-                                     + 125.0/192.0 * k[3][i] - 2187.0/6784.0 * k[4][i]
-                                     + 11.0/84.0 * k[5][i]);
+            y_next[i] =
+                y[i] + dt
+                    * (35.0 / 384.0 * k[0][i] + 500.0 / 1113.0 * k[2][i] + 125.0 / 192.0 * k[3][i]
+                        - 2187.0 / 6784.0 * k[4][i]
+                        + 11.0 / 84.0 * k[5][i]);
         }
 
         // Solução de 4ª ordem para erro
         let mut y_err = [0.0; 6];
         for i in 0..6 {
-            let e = (35.0/384.0 - 5179.0/57600.0) * k[0][i]
-                  + (500.0/1113.0 - 7571.0/16695.0) * k[2][i]
-                  + (125.0/192.0 - 393.0/640.0) * k[3][i]
-                  + (-2187.0/6784.0 + 92097.0/339200.0) * k[4][i]
-                  + (11.0/84.0 - 187.0/2100.0) * k[5][i]
-                  + (0.0 - 1.0/40.0) * k[6][i];
+            let e = (35.0 / 384.0 - 5179.0 / 57600.0) * k[0][i]
+                + (500.0 / 1113.0 - 7571.0 / 16695.0) * k[2][i]
+                + (125.0 / 192.0 - 393.0 / 640.0) * k[3][i]
+                + (-2187.0 / 6784.0 + 92097.0 / 339200.0) * k[4][i]
+                + (11.0 / 84.0 - 187.0 / 2100.0) * k[5][i]
+                + (0.0 - 1.0 / 40.0) * k[6][i];
             y_err[i] = dt * e;
         }
 
@@ -545,7 +588,10 @@ pub struct FDSteps {
 
 impl Default for FDSteps {
     fn default() -> Self {
-        Self { dr: 100.0, dtheta: 1e-4 }
+        Self {
+            dr: 100.0,
+            dtheta: 1e-4,
+        }
     }
 }
 
@@ -619,12 +665,12 @@ where
         let nu = self.profile.collision_freq(st.r, st.theta, st.phi);
 
         let (kr, kth, kph) = st.k_physical();
-        let k_mag = libm::sqrt(kr*kr + kth*kth + kph*kph);
+        let k_mag = libm::sqrt(kr * kr + kth * kth + kph * kph);
         let (br, bth, bph) = self.field.field_components(st.r, st.theta, st.phi);
-        let b_mag = libm::sqrt(br*br + bth*bth + bph*bph);
+        let b_mag = libm::sqrt(br * br + bth * bth + bph * bph);
 
         let cos_kb = if k_mag > 0.0 && b_mag > 0.0 {
-            (kr*br + kth*bth + kph*bph) / (k_mag * b_mag)
+            (kr * br + kth * bth + kph * bph) / (k_mag * b_mag)
         } else {
             1.0
         };
@@ -668,29 +714,37 @@ where
         let h_r2 = 2.0 * h_r;
         let h_t2 = 2.0 * h_t;
 
-        let mut sr2 = *st; sr2.r += h_r2;
-        let mut sr1 = *st; sr1.r += h_r;
-        let mut sm1 = *st; sm1.r -= h_r;
-        let mut sm2 = *st; sm2.r -= h_r2;
+        let mut sr2 = *st;
+        sr2.r += h_r2;
+        let mut sr1 = *st;
+        sr1.r += h_r;
+        let mut sm1 = *st;
+        sm1.r -= h_r;
+        let mut sm2 = *st;
+        sm2.r -= h_r2;
 
         let nr2 = self.n2_real(&sr2);
         let nr1 = self.n2_real(&sr1);
         let nm1 = self.n2_real(&sm1);
         let nm2 = self.n2_real(&sm2);
 
-        let dn2_dr = (-nr2 + 8.0*nr1 - 8.0*nm1 + nm2) / (12.0 * h_r);
+        let dn2_dr = (-nr2 + 8.0 * nr1 - 8.0 * nm1 + nm2) / (12.0 * h_r);
 
-        let mut st2 = *st; st2.theta += h_t2;
-        let mut st1 = *st; st1.theta += h_t;
-        let mut stm1 = *st; stm1.theta -= h_t;
-        let mut stm2 = *st; stm2.theta -= h_t2;
+        let mut st2 = *st;
+        st2.theta += h_t2;
+        let mut st1 = *st;
+        st1.theta += h_t;
+        let mut stm1 = *st;
+        stm1.theta -= h_t;
+        let mut stm2 = *st;
+        stm2.theta -= h_t2;
 
         let nt2 = self.n2_real(&st2);
         let nt1 = self.n2_real(&st1);
         let ntm1 = self.n2_real(&stm1);
         let ntm2 = self.n2_real(&stm2);
 
-        let dn2_dt = (-nt2 + 8.0*nt1 - 8.0*ntm1 + ntm2) / (12.0 * h_t);
+        let dn2_dt = (-nt2 + 8.0 * nt1 - 8.0 * ntm1 + ntm2) / (12.0 * h_t);
 
         (
             if dn2_dr.is_finite() { dn2_dr } else { 0.0 },
@@ -703,9 +757,17 @@ where
     fn derivs(&self, _t: f64, y: &[f64; 6]) -> [f64; 6] {
         // y = [r, θ, φ, kr, kθ, kφ]
         let st = RayState {
-            r: y[0], theta: y[1], phi: y[2],
-            kr: y[3], ktheta: y[4], kphi: y[5],
-            time: 0.0, path: 0.0, atten: 0.0, atten_exp: 1.0, h_value: 0.0,
+            r: y[0],
+            theta: y[1],
+            phi: y[2],
+            kr: y[3],
+            ktheta: y[4],
+            kphi: y[5],
+            time: 0.0,
+            path: 0.0,
+            atten: 0.0,
+            atten_exp: 1.0,
+            h_value: 0.0,
         };
 
         let f = C_LIGHT * C_LIGHT / (self.omega * self.omega);
@@ -726,11 +788,11 @@ where
         let dtheta = f * st.ktheta / safe_r2;
         let dphi = f * st.kphi / (safe_r2 * safe_sin2);
 
-        let dkr = f * (st.ktheta*st.ktheta / (r * safe_r2)
-                     + st.kphi*st.kphi / (r * safe_r2 * safe_sin2))
-                  + 0.5 * dn2_dr;
-        let dktheta = f * st.kphi*st.kphi * cos_t / (safe_r2 * safe_sin3)
-                      + 0.5 * dn2_dt;
+        let dkr = f
+            * (st.ktheta * st.ktheta / (r * safe_r2)
+                + st.kphi * st.kphi / (r * safe_r2 * safe_sin2))
+            + 0.5 * dn2_dr;
+        let dktheta = f * st.kphi * st.kphi * cos_t / (safe_r2 * safe_sin3) + 0.5 * dn2_dt;
         let dkphi = 0.0;
 
         [dr, dtheta, dphi, dkr, dktheta, dkphi]
@@ -738,20 +800,11 @@ where
 
     // ── Passo adaptativo Dormand-Prince ────────────────────
 
-    fn adaptive_step(
-        &self,
-        st: &RayState,
-        dt: f64,
-    ) -> (RayState, f64, f64, f64) {
+    fn adaptive_step(&self, st: &RayState, dt: f64) -> (RayState, f64, f64, f64) {
         let dp = DormandPrince;
         let y0 = [st.r, st.theta, st.phi, st.kr, st.ktheta, st.kphi];
 
-        let (y_next, y_err, _) = dp.step(
-            &|t, y| self.derivs(t, y),
-            0.0,
-            &y0,
-            dt,
-        );
+        let (y_next, y_err, _) = dp.step(&|t, y| self.derivs(t, y), 0.0, &y0, dt);
 
         let mut next = *st;
         next.r = y_next[0];
@@ -779,7 +832,11 @@ where
 
         // Atenuação exponencial: fator exp(-∫α ds), α = -Im(n)·ω/c [Np/m]
         let alpha = -n.im() * self.omega / C_LIGHT;
-        let datten = if self.include_absorption { alpha * dt } else { 0.0 };
+        let datten = if self.include_absorption {
+            alpha * dt
+        } else {
+            0.0
+        };
         let datten_exp = (-datten).exp();
 
         next.time = st.time + dt_time;
@@ -803,7 +860,9 @@ where
 
         let account = |c: &RayState, hmax: &mut f64| {
             let h = c.h_value.abs();
-            if h.is_finite() && h > *hmax { *hmax = h; }
+            if h.is_finite() && h > *hmax {
+                *hmax = h;
+            }
         };
 
         while err_norm > 1.0 && iter < self.adaptive.max_iter {
@@ -812,13 +871,11 @@ where
             account(&candidate, track_h);
 
             if err_norm > 1.0 {
-                let factor = self.adaptive.safety
-                    * libm::pow(1.0 / err_norm, 0.2);
+                let factor = self.adaptive.safety * libm::pow(1.0 / err_norm, 0.2);
                 dt_cur = (dt_cur * factor).clamp(self.adaptive.dt_min, self.adaptive.dt_max);
                 iter += 1;
             } else {
-                let factor = self.adaptive.safety
-                    * libm::pow(1.0 / err_norm, 0.2);
+                let factor = self.adaptive.safety * libm::pow(1.0 / err_norm, 0.2);
                 let dt_next = (dt_cur * factor).clamp(self.adaptive.dt_min, self.adaptive.dt_max);
                 return (candidate, dt_next, dt_time, datten_exp);
             }
@@ -846,7 +903,11 @@ where
             traj.states.push(st);
         } else {
             stop = StopReason::MaxSteps;
-            return TraceResult { trajectory: traj, stop_reason: stop, steps_taken: 0 };
+            return TraceResult {
+                trajectory: traj,
+                stop_reason: stop,
+                steps_taken: 0,
+            };
         }
 
         for _ in 0..self.max_steps {
@@ -856,12 +917,16 @@ where
             let alt = next.r - R_EARTH;
             if alt < self.min_altitude {
                 stop = StopReason::HitGround;
-                if traj.states.len() < MAX_RAY_STEPS { traj.states.push(next); }
+                if traj.states.len() < MAX_RAY_STEPS {
+                    traj.states.push(next);
+                }
                 break;
             }
             if alt > self.max_altitude {
                 stop = StopReason::Escaped;
-                if traj.states.len() < MAX_RAY_STEPS { traj.states.push(next); }
+                if traj.states.len() < MAX_RAY_STEPS {
+                    traj.states.push(next);
+                }
                 break;
             }
             if !next.r.is_finite() || !next.theta.is_finite() {
@@ -882,7 +947,11 @@ where
         traj.h_drift = h_max - h_initial;
 
         let steps_taken = traj.states.len().saturating_sub(1);
-        TraceResult { trajectory: traj, stop_reason: stop, steps_taken }
+        TraceResult {
+            trajectory: traj,
+            stop_reason: stop,
+            steps_taken,
+        }
     }
 }
 
@@ -913,8 +982,17 @@ pub fn init_ray(
     let kphi = -k_mag * libm::cos(elev) * libm::sin(azim) * r * libm::sin(theta);
 
     RayState {
-        r, theta, phi, kr, ktheta, kphi,
-        time: 0.0, path: 0.0, atten: 0.0, atten_exp: 1.0, h_value: 0.0,
+        r,
+        theta,
+        phi,
+        kr,
+        ktheta,
+        kphi,
+        time: 0.0,
+        path: 0.0,
+        atten: 0.0,
+        atten_exp: 1.0,
+        h_value: 0.0,
     }
 }
 
@@ -928,8 +1006,12 @@ mod tests {
 
     struct Vacuum;
     impl DensityProfile for Vacuum {
-        fn omega_p(&self, _: f64, _: f64, _: f64) -> f64 { 0.0 }
-        fn collision_freq(&self, _: f64, _: f64, _: f64) -> f64 { 0.0 }
+        fn omega_p(&self, _: f64, _: f64, _: f64) -> f64 {
+            0.0
+        }
+        fn collision_freq(&self, _: f64, _: f64, _: f64) -> f64 {
+            0.0
+        }
     }
     struct NoField;
     impl MagneticField for NoField {
@@ -942,16 +1024,12 @@ mod tests {
     fn test_vacuum() {
         let omega = 2.0 * PI * 10.0e6;
         let tracer = HaselgroveTracer::new(Vacuum, NoField, omega, 1, 2000);
-        let init = init_ray(
-            R_EARTH + 300e3, PI/3.0, 0.0,
-            45.0, 0.0, omega, 1.0,
-        );
+        let init = init_ray(R_EARTH + 300e3, PI / 3.0, 0.0, 45.0, 0.0, omega, 1.0);
         let result = tracer.trace(init);
 
         for (i, st) in result.trajectory.states.iter().enumerate() {
             if i % 100 == 0 {
-                assert!(st.h_value.abs() < 1e-8,
-                    "H={} no passo {}", st.h_value, i);
+                assert!(st.h_value.abs() < 1e-8, "H={} no passo {}", st.h_value, i);
             }
         }
 
@@ -970,7 +1048,7 @@ mod tests {
             let dx = x2 - x1;
             let dy = y2 - y1;
             let dz = z2 - z1;
-            let disp = libm::sqrt(dx*dx + dy*dy + dz*dz);
+            let disp = libm::sqrt(dx * dx + dy * dy + dz * dz);
 
             let (kr, kth, kph) = first.k_physical();
             let sin_t = libm::sin(first.theta);
@@ -981,10 +1059,10 @@ mod tests {
             let kx = kr * sin_t * cos_p + kth * cos_t * cos_p - kph * sin_p;
             let ky = kr * sin_t * sin_p + kth * cos_t * sin_p + kph * cos_p;
             let kz = kr * cos_t - kth * sin_t;
-            let k_mag = libm::sqrt(kx*kx + ky*ky + kz*kz);
+            let k_mag = libm::sqrt(kx * kx + ky * ky + kz * kz);
 
             if k_mag > 0.0 && disp > 0.0 {
-                let dot = (dx*kx + dy*ky + dz*kz) / (disp * k_mag);
+                let dot = (dx * kx + dy * ky + dz * kz) / (disp * k_mag);
                 assert!(dot > 0.99, "dot={}", dot);
             }
         }
@@ -997,14 +1075,14 @@ mod tests {
         let omega = 2.0 * PI * 8.0e6;
 
         let tracer = HaselgroveTracer::new(profile, field, omega, 1, 5000);
-        let init = init_ray(
-            R_EARTH + 100e3, PI/3.0, 0.0,
-            70.0, 0.0, omega, 1.0,
-        );
+        let init = init_ray(R_EARTH + 100e3, PI / 3.0, 0.0, 70.0, 0.0, omega, 1.0);
         let result = tracer.trace(init);
 
-        assert!(result.trajectory.h_max < 1e-3,
-            "H_max = {}", result.trajectory.h_max);
+        assert!(
+            result.trajectory.h_max < 1e-3,
+            "H_max = {}",
+            result.trajectory.h_max
+        );
         assert!(result.stop_reason != StopReason::NaN);
     }
 
@@ -1017,8 +1095,8 @@ mod tests {
 
     #[test]
     fn test_ah_o_x_differ() {
-        let n_o = appleton_hartree(5e6, 10e6, 3e6, 0.0, PI/4.0, 1);
-        let n_x = appleton_hartree(5e6, 10e6, 3e6, 0.0, PI/4.0, -1);
+        let n_o = appleton_hartree(5e6, 10e6, 3e6, 0.0, PI / 4.0, 1);
+        let n_x = appleton_hartree(5e6, 10e6, 3e6, 0.0, PI / 4.0, -1);
         let diff = (n_o.re() - n_x.re()).abs();
         assert!(diff > 1e-6);
     }
@@ -1031,8 +1109,12 @@ mod tests {
         let wp_below = profile.omega_p(R_EARTH + 200e3, 0.0, 0.0);
 
         let wp_expected = 2.0 * PI * 5.0e6;
-        assert!((wp_peak - wp_expected).abs() / wp_expected < 0.01,
-            "wp_peak={}, esperado {}", wp_peak, wp_expected);
+        assert!(
+            (wp_peak - wp_expected).abs() / wp_expected < 0.01,
+            "wp_peak={}, esperado {}",
+            wp_peak,
+            wp_expected
+        );
         assert!(wp_peak > wp_above);
         assert!(wp_peak > wp_below);
     }
@@ -1040,14 +1122,22 @@ mod tests {
     #[test]
     fn test_k_physical() {
         let st = RayState {
-            r: R_EARTH, theta: PI/4.0, phi: 0.0,
-            kr: 1.0, ktheta: 2.0, kphi: 3.0,
-            time: 0.0, path: 0.0, atten: 0.0, atten_exp: 1.0, h_value: 0.0,
+            r: R_EARTH,
+            theta: PI / 4.0,
+            phi: 0.0,
+            kr: 1.0,
+            ktheta: 2.0,
+            kphi: 3.0,
+            time: 0.0,
+            path: 0.0,
+            atten: 0.0,
+            atten_exp: 1.0,
+            h_value: 0.0,
         };
         let (kr, kth, kph) = st.k_physical();
         assert!((kr - 1.0).abs() < 1e-15);
-        assert!((kth - 2.0/R_EARTH).abs() < 1e-22);
-        assert!((kph - 3.0/(R_EARTH * libm::sin(PI/4.0))).abs() < 1e-22);
+        assert!((kth - 2.0 / R_EARTH).abs() < 1e-22);
+        assert!((kph - 3.0 / (R_EARTH * libm::sin(PI / 4.0))).abs() < 1e-22);
     }
 
     /// Teste 7: Perfil Quasi-Parabolico — dp em fm0, zero fora [rb, hm]
@@ -1056,21 +1146,28 @@ mod tests {
         let f0 = 5.0;
         let hm = 300.0e3;
         let ym = 50.0e3;
-        let rb = hm - ym;      // base na borda [rb, hm]
+        let rb = hm - ym; // base na borda [rb, hm]
         let qp = QuasiParabolicProfile::new(f0, hm, ym, rb);
 
         // Pico em h = hm: wp deve ser 2π·f0
         let wp_peak = qp.omega_p(R_EARTH + hm, 0.0, 0.0);
         let wp_expected = 2.0 * PI * f0 * 1.0e6;
-        assert!((wp_peak - wp_expected).abs() / wp_expected < 0.01,
-            "wp_peak={}, esperado {}", wp_peak, wp_expected);
+        assert!(
+            (wp_peak - wp_expected).abs() / wp_expected < 0.01,
+            "wp_peak={}, esperado {}",
+            wp_peak,
+            wp_expected
+        );
 
         // Zero fora de [rb, hm]
         assert_eq!(qp.ne(rb - 10.0), 0.0, "abaixo de rb deve ser zero");
         assert_eq!(qp.ne(hm + 10.0), 0.0, "acima de hm deve ser zero");
 
         // Na borda inferior, densidade nula
-        assert!((qp.ne(rb)).abs() < 1.0,
-            "ne(rb) deve tender a zero, got {}", qp.ne(rb));
+        assert!(
+            (qp.ne(rb)).abs() < 1.0,
+            "ne(rb) deve tender a zero, got {}",
+            qp.ne(rb)
+        );
     }
 }

@@ -115,8 +115,14 @@ mod tests {
             let mut down = base;
             down[i] = (down[i] - 0.1).max(0.0);
             let down_phi = phi_default(down);
-            assert!(up_phi >= base_phi - 1e-12, "componente {i} subiu mas Φ caiu");
-            assert!(down_phi <= base_phi + 1e-12, "componente {i} caiu mas Φ subiu");
+            assert!(
+                up_phi >= base_phi - 1e-12,
+                "componente {i} subiu mas Φ caiu"
+            );
+            assert!(
+                down_phi <= base_phi + 1e-12,
+                "componente {i} caiu mas Φ subiu"
+            );
         }
     }
 

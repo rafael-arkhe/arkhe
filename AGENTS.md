@@ -2,9 +2,44 @@
 
 Guidelines and local CI parity commands for working in this repository.
 
+## Rust Workspaces (`safe-core-monorepo` and `arkhe-monorepo`)
+
+Both Rust workspaces define shared formatting rules in `rustfmt.toml` and workspace lint policies via `[workspace.lints]` in their root `Cargo.toml` (inherited by all workspace members via `[lints] workspace = true`).
+
+The GitHub Actions workflow `.github/workflows/rust-lint-format.yml` enforces formatting and Clippy checks on every pull request and push to `main`. `.github/workflows/safe-core-monorepo.yml` compiles and tests with strict compiler warnings (`RUSTFLAGS="-D warnings"`).
+
+### Local Lint, Format, and Test Commands
+
+#### `safe-core-monorepo`
+
+```bash
+cd safe-core-monorepo
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+RUSTFLAGS="-D warnings" cargo check --workspace
+RUSTFLAGS="-D warnings" cargo test --workspace --no-fail-fast
+```
+
+#### `arkhe-monorepo`
+
+```bash
+cd arkhe-monorepo
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test -p arkhe-vss -p arkhe-pacts -p arkhe-stark -p arkhe-crypto
+```
+
+### Git Blame for Baseline Formatting Commits
+
+Configure `git blame` to ignore the baseline workspace-wide formatting commits recorded in `.git-blame-ignore-revs`:
+
+```bash
+git config blame.ignoreRevsFile .git-blame-ignore-revs
+```
+
 ## Pre-commit Guardrails
 
-This repository uses the [`pre-commit`](https://pre-commit.com/) framework configured in `.pre-commit-config.yaml` to run Ruff, Biome, and `arkhe-monorepo` invariant checks locally before commit.
+This repository uses the [`pre-commit`](https://pre-commit.com/) framework configured in `.pre-commit-config.yaml` to run Ruff, Biome, `arkhe-monorepo` invariant checks, and Rust `rustfmt`/`clippy` checks locally before commit.
 
 ```bash
 pip install pre-commit

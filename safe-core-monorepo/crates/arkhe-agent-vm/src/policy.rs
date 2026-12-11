@@ -21,7 +21,10 @@ pub struct AgentPolicy {
 impl AgentPolicy {
     /// A conservative default: 1 hour max lifetime, no capabilities granted.
     pub fn restrictive() -> Self {
-        Self { max_lifetime_secs: 3600, allowed_capabilities: Vec::new() }
+        Self {
+            max_lifetime_secs: 3600,
+            allowed_capabilities: Vec::new(),
+        }
     }
 
     pub fn allows(&self, capability: &str) -> bool {
@@ -57,14 +60,20 @@ mod tests {
 
     #[test]
     fn fresh_lifecycle_is_not_expired_under_a_generous_policy() {
-        let policy = AgentPolicy { max_lifetime_secs: 3600, allowed_capabilities: vec![] };
+        let policy = AgentPolicy {
+            max_lifetime_secs: 3600,
+            allowed_capabilities: vec![],
+        };
         let lifecycle = Lifecycle::new();
         assert!(!policy.is_expired(&lifecycle));
     }
 
     #[test]
     fn effectively_unlimited_policy_is_never_expired() {
-        let policy = AgentPolicy { max_lifetime_secs: u64::MAX, allowed_capabilities: vec![] };
+        let policy = AgentPolicy {
+            max_lifetime_secs: u64::MAX,
+            allowed_capabilities: vec![],
+        };
         let lifecycle = Lifecycle::new();
         assert!(!policy.is_expired(&lifecycle));
     }

@@ -100,7 +100,10 @@ impl fmt::Display for GgufHeaderError {
             Self::NegativeMetadataKvCount {
                 raw_metadata_kv_count,
                 ..
-            } => write!(f, "negative GGUF metadata KV count: {raw_metadata_kv_count}"),
+            } => write!(
+                f,
+                "negative GGUF metadata KV count: {raw_metadata_kv_count}"
+            ),
             Self::TruncatedCounts {
                 available_bytes, ..
             } => write!(f, "truncated GGUF header counts: {available_bytes} bytes"),

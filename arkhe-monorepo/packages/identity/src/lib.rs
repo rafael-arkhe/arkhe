@@ -4,9 +4,9 @@
 #[cfg(not(feature = "std"))]
 extern crate alloc;
 
+pub mod derivation;
 pub mod error;
 pub mod types;
-pub mod derivation;
 
 #[cfg(feature = "std")]
 pub mod mnemonic;

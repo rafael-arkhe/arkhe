@@ -12,9 +12,7 @@ pub struct Behaviour {
 }
 
 impl Behaviour {
-    pub fn new(
-        key: &Keypair,
-    ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
+    pub fn new(key: &Keypair) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
         let peer_id = key.public().to_peer_id();
         let mut kad = KadBehaviour::new(peer_id, MemoryStore::new(peer_id));
         kad.set_mode(Some(Mode::Server));
@@ -22,6 +20,10 @@ impl Behaviour {
         let gossipsub = Gossipsub::new(MessageAuthenticity::Signed(key.clone()), gossipsub_config)?;
         let identify_config = IdentifyConfig::new("arkhe/1.0".to_string(), key.public());
         let identify = Identify::new(identify_config);
-        Ok(Self { kad, gossipsub, identify })
+        Ok(Self {
+            kad,
+            gossipsub,
+            identify,
+        })
     }
 }

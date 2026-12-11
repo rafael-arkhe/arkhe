@@ -64,3 +64,6 @@ sha2 = "0.11"
 # codificador (`arkhe_verify::encoding::decode_base64`). Mesma nota do
 # `arkhe-verify`.
 base64 = "0.22"
+
+[lints]
+workspace = true

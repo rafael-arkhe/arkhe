@@ -5,7 +5,9 @@
 //! advances the state daemon's tick and yields a genuine
 //! [`arkhe_recurrency::RecurrencyTicket`].
 
-use arkhe_recurrency::{ArousalRegime, GlobalWorkspace, PerceptionLoop, RecurrencyEngine, StateDaemon};
+use arkhe_recurrency::{
+    ArousalRegime, GlobalWorkspace, PerceptionLoop, RecurrencyEngine, StateDaemon,
+};
 use arkhe_thz_sensor::{Analyte, ThzMetamaterialSensor, ThzSensorError};
 
 fn engine(n: usize) -> RecurrencyEngine {
@@ -31,7 +33,10 @@ fn nominal_measurement_emits_a_ticket_with_a_closed_loop() {
     assert!(!result.measurement.anomaly_detected);
     assert_eq!(result.measurement.shift_ghz, 0.0);
     assert!(result.ticket.local_loop_closed, "default loop must close");
-    assert!(result.ticket.access_granted, "Alert must broadcast a clean frame");
+    assert!(
+        result.ticket.access_granted,
+        "Alert must broadcast a clean frame"
+    );
     assert!(result.ticket.local_depth > 0.0);
 }
 
@@ -78,7 +83,10 @@ fn wrong_substrate_dimension_is_rejected() {
     let mut eng = engine(4); // must be 8
     let air = Analyte::air();
     match sensor.detect_anomaly(&mut eng, &air, &air, "thz_bad_dim") {
-        Err(ThzSensorError::DimensionMismatch { engine: 4, sensor: 8 }) => {}
+        Err(ThzSensorError::DimensionMismatch {
+            engine: 4,
+            sensor: 8,
+        }) => {}
         other => panic!("expected DimensionMismatch(4, 8), got {other:?}"),
     }
 }

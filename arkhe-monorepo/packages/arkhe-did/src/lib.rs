@@ -82,13 +82,11 @@ impl SiweMessage {
                 expiration_time = Some(rest.trim().to_string());
             }
         }
-        let chain_id =
-            chain_id.ok_or_else(|| DidError::Malformed("sem Chain ID".into()))?;
+        let chain_id = chain_id.ok_or_else(|| DidError::Malformed("sem Chain ID".into()))?;
         let uri = uri.ok_or_else(|| DidError::Malformed("sem URI".into()))?;
         let version = version.ok_or_else(|| DidError::Malformed("sem Version".into()))?;
         let nonce = nonce.ok_or_else(|| DidError::Malformed("sem Nonce".into()))?;
-        let issued_at =
-            issued_at.ok_or_else(|| DidError::Malformed("sem Issued At".into()))?;
+        let issued_at = issued_at.ok_or_else(|| DidError::Malformed("sem Issued At".into()))?;
         Ok(Self {
             domain: domain.trim().to_string(),
             address: normalize_address(address.trim())?,
@@ -160,10 +158,7 @@ impl SiweMessage {
 
 fn normalize_address(address: &str) -> Result<String, DidError> {
     let a = address.trim();
-    if !a.starts_with("0x")
-        || a.len() != 42
-        || !a[2..].bytes().all(|b| b.is_ascii_hexdigit())
-    {
+    if !a.starts_with("0x") || a.len() != 42 || !a[2..].bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(DidError::Malformed(
             "endereço fora do padrão 0x.. 20 bytes".into(),
         ));
@@ -242,10 +237,7 @@ fn parse_rfc3339_utc(s: &str) -> Result<(i64, u32), DidError> {
     let mut rest = &s[19..];
     let mut nanos: u32 = 0;
     if let Some(after_dot) = rest.strip_prefix('.') {
-        let frac_len = after_dot
-            .bytes()
-            .take_while(|c| c.is_ascii_digit())
-            .count();
+        let frac_len = after_dot.bytes().take_while(|c| c.is_ascii_digit()).count();
         if frac_len == 0 {
             return Err(err());
         }
@@ -272,18 +264,19 @@ fn parse_rfc3339_utc(s: &str) -> Result<(i64, u32), DidError> {
             return Err(err());
         }
         let mag = (off_h as i64) * 3600 + (off_m as i64) * 60;
-        if rb[0] == b'+' { mag } else { -mag }
+        if rb[0] == b'+' {
+            mag
+        } else {
+            -mag
+        }
     } else {
         return Err(err());
     };
 
     let days = days_from_civil(year, month, day);
     let sec_clamped = second.min(59) as i64;
-    let unix_secs = days * 86_400
-        + (hour as i64) * 3_600
-        + (minute as i64) * 60
-        + sec_clamped
-        - offset_secs;
+    let unix_secs =
+        days * 86_400 + (hour as i64) * 3_600 + (minute as i64) * 60 + sec_clamped - offset_secs;
     Ok((unix_secs, nanos))
 }
 
@@ -354,10 +347,7 @@ const EIP712_DOMAIN_TYPE: &str =
     "EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)";
 
 /// Calcula o digest EIP-712 de uma mensagem tipada.
-pub fn eip712_digest(
-    domain: &Eip712Domain,
-    message: &TypedStruct,
-) -> Result<[u8; 32], DidError> {
+pub fn eip712_digest(domain: &Eip712Domain, message: &TypedStruct) -> Result<[u8; 32], DidError> {
     if !domain.verifying_contract.starts_with("0x") {
         return Err(DidError::InvalidDomain);
     }
@@ -400,8 +390,11 @@ fn encode_domain(domain: &Eip712Domain) -> [u8; 32] {
     let mut h = Keccak256::new();
     h.update(EIP712_DOMAIN_TYPE.as_bytes());
     h.update(
-        format!("{}\x02{}\x03{}", domain.name, domain.version, domain.chain_id)
-            .as_bytes(),
+        format!(
+            "{}\x02{}\x03{}",
+            domain.name, domain.version, domain.chain_id
+        )
+        .as_bytes(),
     );
     h.update(hex::decode(domain.verifying_contract.trim_start_matches("0x")).unwrap_or_default());
     h.finalize().into()
@@ -557,7 +550,10 @@ mod tests {
                 ("score".into(), TypedField::Uint256),
             ],
             values: BTreeMap::from([
-                ("owner".into(), "0x0000000000000000000000000000000000000001".into()),
+                (
+                    "owner".into(),
+                    "0x0000000000000000000000000000000000000001".into(),
+                ),
                 ("score".into(), "100".into()),
             ]),
         };
@@ -572,7 +568,10 @@ mod tests {
         let msg = "I am node abc";
         let msg_hash = Keccak256::digest(msg.as_bytes());
         let raw = sign_recoverable(&sk, &msg_hash);
-        let env = SignatureEnvelope { raw, signer_address: addr.clone() };
+        let env = SignatureEnvelope {
+            raw,
+            signer_address: addr.clone(),
+        };
         let digest: [u8; 32] = msg_hash.into();
         verify_signature(&digest, &env).unwrap();
     }
@@ -583,7 +582,10 @@ mod tests {
         let (_sk2, addr2) = signer();
         let msg_hash = Keccak256::digest(b"x");
         let raw = sign_recoverable(&sk, &msg_hash);
-        let env = SignatureEnvelope { raw, signer_address: addr2 };
+        let env = SignatureEnvelope {
+            raw,
+            signer_address: addr2,
+        };
         let digest: [u8; 32] = msg_hash.into();
         assert!(verify_signature(&digest, &env).is_err());
     }
@@ -610,7 +612,8 @@ mod tests {
             signer_address: upper_addr,
         };
         siwe.verify(&raw_msg, &env).unwrap();
-        siwe.verify_for_domain(&raw_msg, &env, "example.com").unwrap();
+        siwe.verify_for_domain(&raw_msg, &env, "example.com")
+            .unwrap();
     }
 
     #[test]

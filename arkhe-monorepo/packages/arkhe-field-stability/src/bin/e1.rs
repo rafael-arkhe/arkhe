@@ -25,8 +25,8 @@ use arkhe_field_stability::experiment::{
 };
 use arkhe_field_stability::{
     aggregate_validity, phi_from_field_stability, ChainLink, CoherenceEntry, CoherenceLedger,
-    CoherenceReport, FieldStability, GAP1_INFERIOR, IntegrityStatus, LoopSeal, LoopStatus,
-    MIN_VALIDATORS, QualityReport, SemanticValidity, Validator, Verdict, LATENCY_TOLERANCE_MS,
+    CoherenceReport, FieldStability, IntegrityStatus, LoopSeal, LoopStatus, QualityReport,
+    SemanticValidity, Validator, Verdict, GAP1_INFERIOR, LATENCY_TOLERANCE_MS, MIN_VALIDATORS,
     WEIGHT_LATENCY, WEIGHT_STABILITY, WEIGHT_SUCCESS_RATE,
 };
 
@@ -138,7 +138,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let validators: [&dyn Validator; MIN_VALIDATORS] = [
             &NominalValidator,
             &FloorValidator,
-            &NoveltyValidator { seal: novelty.clone() },
+            &NoveltyValidator {
+                seal: novelty.clone(),
+            },
         ];
         let semantic = aggregate_validity(&validators, ledger.entries().last().unwrap())
             .unwrap_or_else(|_| SemanticValidity::new(0, 0));
@@ -176,7 +178,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let ledger_json = ledger.to_json_pretty();
     let ledger_path = root.join("e1_coherence_ledger.json");
     write_text(&ledger_path, &ledger_json)?;
-    tracing::info!(experiment = "e1", phase = "ledger", entries = ledger.entries().len());
+    tracing::info!(
+        experiment = "e1",
+        phase = "ledger",
+        entries = ledger.entries().len()
+    );
 
     let integrity_status = ledger.verify_integrity();
     let report_path = root.join("e1_ledger_report.md");
@@ -218,19 +224,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     println!("========================================");
     println!("E1 Baseline — estado estacionário");
-    println!(
-        "  Φ: média {phi_mean:.4}  std {phi_std:.4}  min {phi_min:.4}  max {phi_max:.4}"
-    );
-    println!(
-        "  Acima de {PHI_FLOOR:.2} (piso): {above_pct:.1}% das janelas"
-    );
+    println!("  Φ: média {phi_mean:.4}  std {phi_std:.4}  min {phi_min:.4}  max {phi_max:.4}");
+    println!("  Acima de {PHI_FLOOR:.2} (piso): {above_pct:.1}% das janelas");
     println!("  overall médio: {:.4}", mean(&overall_series));
     println!("  Correlação Q–Φ (Pearson): {corr:.4}");
     println!("  Sucesso: {success}");
     let integrity = match &integrity_status {
         IntegrityStatus::Ok => "OK (dentro do horizonte formal TLC/Lean)".into(),
         IntegrityStatus::Broken { window_ids } => {
-            let ids = window_ids.iter().map(u64::to_string).collect::<Vec<_>>().join(", ");
+            let ids = window_ids
+                .iter()
+                .map(u64::to_string)
+                .collect::<Vec<_>>()
+                .join(", ");
             format!("QUEBRADA (window_ids: {ids})")
         }
         IntegrityStatus::BeyondHorizon { len, max_windows } => format!(

@@ -4,7 +4,9 @@
 //! exceeds the threshold, and the clamp is verified on the wire: subsequent
 //! frames are still processed but never broadcast.
 
-use arkhe_recurrency::{ArousalRegime, GlobalWorkspace, PerceptionLoop, RecurrencyEngine, StateDaemon};
+use arkhe_recurrency::{
+    ArousalRegime, GlobalWorkspace, PerceptionLoop, RecurrencyEngine, StateDaemon,
+};
 use arkhe_recurrency_daemon::proto::recurrency_service_client::RecurrencyServiceClient;
 use arkhe_recurrency_daemon::proto::recurrency_service_server::RecurrencyServiceServer;
 use arkhe_recurrency_daemon::proto::{ArousalRegime as ProtoRegime, ProcessRequest};
@@ -28,7 +30,9 @@ async fn spawn_sick_daemon() -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let mut server = tonic::transport::Server::builder();
-    let router = server.add_service(RecurrencyServiceServer::new(RecurrencyGrpcService::new(engine)));
+    let router = server.add_service(RecurrencyServiceServer::new(RecurrencyGrpcService::new(
+        engine,
+    )));
     tokio::spawn(async move {
         router
             .serve_with_incoming(tokio_stream::wrappers::TcpListenerStream::new(listener))
@@ -59,14 +63,24 @@ async fn watchdog_clamps_a_confabulating_engine() {
         .await
         .expect("rpc")
         .into_inner();
-    assert!(probe.access_granted, "sick Alert engine must broadcast (the disease)");
-    assert!(probe.error_reduction < 1e-6, "sick loop must not reduce error");
+    assert!(
+        probe.access_granted,
+        "sick Alert engine must broadcast (the disease)"
+    );
+    assert!(
+        probe.error_reduction < 1e-6,
+        "sick loop must not reduce error"
+    );
 
     // Bring the watchdog online against the same daemon.
     let mut policy = RecurrencyPolicy::new(0.8, 4, 8);
-    let mut watchdog = RecurrencyServiceClient::connect(endpoint.clone()).await.expect("watchdog connect");
+    let mut watchdog = RecurrencyServiceClient::connect(endpoint.clone())
+        .await
+        .expect("watchdog connect");
     let watcher = tokio::spawn(async move {
-        run_watchdog(&mut watchdog, &mut policy).await.expect("watchdog must run");
+        run_watchdog(&mut watchdog, &mut policy)
+            .await
+            .expect("watchdog must run");
     });
 
     // Feed a stream of confabulated frames; the vibe climbs to 1.0 and the
@@ -92,7 +106,10 @@ async fn watchdog_clamps_a_confabulating_engine() {
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
     }
     watcher.abort();
-    assert!(clamped_seen, "the anti-hallucination clamp must fire on the wire");
+    assert!(
+        clamped_seen,
+        "the anti-hallucination clamp must fire on the wire"
+    );
 }
 
 #[tokio::test]
@@ -106,7 +123,9 @@ async fn healthy_engine_never_triggers_the_watchdog() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let mut server = tonic::transport::Server::builder();
-    let router = server.add_service(RecurrencyServiceServer::new(RecurrencyGrpcService::new(engine)));
+    let router = server.add_service(RecurrencyServiceServer::new(RecurrencyGrpcService::new(
+        engine,
+    )));
     tokio::spawn(async move {
         router
             .serve_with_incoming(tokio_stream::wrappers::TcpListenerStream::new(listener))
@@ -115,9 +134,13 @@ async fn healthy_engine_never_triggers_the_watchdog() {
     });
     let endpoint = format!("http://{addr}");
 
-    let mut client = RecurrencyServiceClient::connect(endpoint.clone()).await.unwrap();
+    let mut client = RecurrencyServiceClient::connect(endpoint.clone())
+        .await
+        .unwrap();
     let mut policy = RecurrencyPolicy::new(0.8, 4, 8);
-    let mut watchdog = RecurrencyServiceClient::connect(endpoint.clone()).await.unwrap();
+    let mut watchdog = RecurrencyServiceClient::connect(endpoint.clone())
+        .await
+        .unwrap();
     let watcher = tokio::spawn(async move {
         run_watchdog(&mut watchdog, &mut policy).await.unwrap();
     });
@@ -140,5 +163,8 @@ async fn healthy_engine_never_triggers_the_watchdog() {
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
     }
     watcher.abort();
-    assert!(!clamped, "a healthy loop must never be silenced by Safe-Core");
+    assert!(
+        !clamped,
+        "a healthy loop must never be silenced by Safe-Core"
+    );
 }

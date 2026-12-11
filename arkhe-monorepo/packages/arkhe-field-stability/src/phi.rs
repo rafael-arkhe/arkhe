@@ -183,7 +183,9 @@ mod tests {
     #[test]
     fn not_acceptable_when_integrity_broken() {
         let (_i, s, l) = sound_assurance();
-        let broken = IntegrityStatus::Broken { window_ids: vec![0] };
+        let broken = IntegrityStatus::Broken {
+            window_ids: vec![0],
+        };
         let r = CoherenceReport::new(0.9517, 1.0, 0.96, broken, s, l);
         assert!(!r.acceptable);
     }
@@ -200,7 +202,10 @@ mod tests {
 
     #[test]
     fn beyond_horizon_still_sound_but_docs_flagged() {
-        let beyond = IntegrityStatus::BeyondHorizon { len: 5, max_windows: 4 };
+        let beyond = IntegrityStatus::BeyondHorizon {
+            len: 5,
+            max_windows: 4,
+        };
         let (_, s, l) = sound_assurance();
         let r = CoherenceReport::new(0.9517, 1.0, 0.96, beyond, s, l);
         // BeyondHorizon é integridade confirmada (is_ok) → garantia sólida.
@@ -253,7 +258,14 @@ mod tests {
         for &a in &grid {
             for &b in &grid {
                 for &c in &grid {
-                    let r = CoherenceReport::new(a, b, c, sound.0.clone(), sound.1.clone(), sound.2.clone());
+                    let r = CoherenceReport::new(
+                        a,
+                        b,
+                        c,
+                        sound.0.clone(),
+                        sound.1.clone(),
+                        sound.2.clone(),
+                    );
                     assert!(
                         (0.0..=1.0).contains(&r.phi),
                         "Φ={} fora de [0,1] para ({a},{b},{c})",

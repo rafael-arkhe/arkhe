@@ -63,14 +63,20 @@ mod tests {
 
     #[test]
     fn fully_repaid_loan_keeps_pool_solvent() {
-        let before = PoolState { total_collateral: 1_000, total_debt: 500 };
+        let before = PoolState {
+            total_collateral: 1_000,
+            total_debt: 500,
+        };
         let verdict = check_flash_loan_settlement(before, 10_000, 10, 10_010);
         assert!(verdict.holds());
     }
 
     #[test]
     fn under_repaid_loan_is_rejected() {
-        let before = PoolState { total_collateral: 1_000, total_debt: 500 };
+        let before = PoolState {
+            total_collateral: 1_000,
+            total_debt: 500,
+        };
         // Attacker repays less than owed — the classic flash-loan drain shape.
         let verdict = check_flash_loan_settlement(before, 10_000, 10, 9_000);
         assert!(!verdict.holds());

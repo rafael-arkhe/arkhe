@@ -76,9 +76,13 @@ mod tests {
         }
         let psi0 = DVector::from_fn(n, |i, _| 1.0 + 0.1 * (i as f64));
         let norm = psi0.norm();
-        let psi0 = psi0 / norm;        let solver = Rk4Solver::new(0.001, 0.5);
+        let psi0 = psi0 / norm;
+        let solver = Rk4Solver::new(0.001, 0.5);
         let norms = solver.solve(&c, &psi0);
         let max_dev = norms.iter().map(|x| (x - 1.0).abs()).fold(0.0, f64::max);
-        assert!(max_dev < 1e-6, "skew transport must conserve the total amplitude");
+        assert!(
+            max_dev < 1e-6,
+            "skew transport must conserve the total amplitude"
+        );
     }
 }

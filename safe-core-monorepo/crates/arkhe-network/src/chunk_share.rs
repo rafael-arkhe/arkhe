@@ -61,7 +61,10 @@ pub enum ChunkResponse {
 impl ChunkResponse {
     pub fn encode(&self) -> Vec<u8> {
         match self {
-            ChunkResponse::Found { address, ciphertext } => {
+            ChunkResponse::Found {
+                address,
+                ciphertext,
+            } => {
                 let mut buf = Vec::with_capacity(1 + 32 + ciphertext.len());
                 buf.push(1u8);
                 buf.extend_from_slice(address);
@@ -88,7 +91,10 @@ impl ChunkResponse {
         address.copy_from_slice(&rest[..32]);
         match tag {
             0 => Ok(ChunkResponse::NotFound { address }),
-            1 => Ok(ChunkResponse::Found { address, ciphertext: rest[32..].to_vec() }),
+            1 => Ok(ChunkResponse::Found {
+                address,
+                ciphertext: rest[32..].to_vec(),
+            }),
             _ => Err(ChunkShareError::UnrecognizedTag),
         }
     }
@@ -115,8 +121,13 @@ impl<'a, S: ChunkStore> MessageHandler for ChunkShareHandler<'a, S> {
     fn handle(&self, msg: &crate::message::SignedMessage) -> Result<Self::Response, Self::Error> {
         let request = ChunkRequest::decode(&msg.message.payload)?;
         match self.store.get(&request.address) {
-            Ok(ciphertext) => Ok(ChunkResponse::Found { address: request.address, ciphertext }),
-            Err(_) => Ok(ChunkResponse::NotFound { address: request.address }),
+            Ok(ciphertext) => Ok(ChunkResponse::Found {
+                address: request.address,
+                ciphertext,
+            }),
+            Err(_) => Ok(ChunkResponse::NotFound {
+                address: request.address,
+            }),
         }
     }
 }
@@ -137,7 +148,10 @@ mod tests {
 
     #[test]
     fn response_found_encode_decode_roundtrip() {
-        let resp = ChunkResponse::Found { address: [1u8; 32], ciphertext: b"hello chunk".to_vec() };
+        let resp = ChunkResponse::Found {
+            address: [1u8; 32],
+            ciphertext: b"hello chunk".to_vec(),
+        };
         assert_eq!(ChunkResponse::decode(&resp.encode()).unwrap(), resp);
     }
 
@@ -185,7 +199,13 @@ mod tests {
         let signed = signed_request_message(block.address);
         let response = dispatch(&handler, &signed).unwrap();
 
-        assert_eq!(response, ChunkResponse::Found { address: block.address, ciphertext: block.ciphertext });
+        assert_eq!(
+            response,
+            ChunkResponse::Found {
+                address: block.address,
+                ciphertext: block.ciphertext
+            }
+        );
     }
 
     #[test]
@@ -200,7 +220,11 @@ mod tests {
 
     struct PanickingStore;
     impl ChunkStore for PanickingStore {
-        fn put(&mut self, _address: Hash, _ciphertext: Vec<u8>) -> Result<(), arkhe_storage::StorageError> {
+        fn put(
+            &mut self,
+            _address: Hash,
+            _ciphertext: Vec<u8>,
+        ) -> Result<(), arkhe_storage::StorageError> {
             unreachable!()
         }
         fn get(&self, _address: &Hash) -> Result<Vec<u8>, arkhe_storage::StorageError> {
@@ -217,7 +241,13 @@ mod tests {
         let handler = ChunkShareHandler::new(&store);
         let signed = signed_request_message([0u8; 32]);
         let result = std::panic::catch_unwind(|| dispatch(&handler, &signed));
-        assert!(result.is_ok(), "dispatch() itself must not panic even when the handler's store does");
-        assert!(matches!(result.unwrap(), Err(crate::handler::DispatchError::Panic(_))));
+        assert!(
+            result.is_ok(),
+            "dispatch() itself must not panic even when the handler's store does"
+        );
+        assert!(matches!(
+            result.unwrap(),
+            Err(crate::handler::DispatchError::Panic(_))
+        ));
     }
 }

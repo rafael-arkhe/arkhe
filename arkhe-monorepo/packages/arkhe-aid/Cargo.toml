@@ -26,5 +26,5 @@ zeroize = { workspace = true }
 [dev-dependencies]
 anyhow = "1"
 
-[lints.rust]
-unsafe_code = "deny"
+[lints]
+workspace = true

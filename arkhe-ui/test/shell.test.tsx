@@ -330,6 +330,32 @@ describe('SideNav', () => {
       expect(cls).not.toContain('outline-none');
     }
   });
+
+  it('aceita items personalizados e rodapé opcional preservando compatibilidade com NAV_TABS', () => {
+    const onSelect = vi.fn();
+    const items = [
+      { id: 'verify', label: 'Verificação' },
+      { id: 'gguf', label: 'Modelo GGUF' },
+    ] as const;
+
+    const { container } = render(
+      <SideNav
+        items={items}
+        active="verify"
+        onSelect={onSelect}
+        footer={<span>WASM Runtime</span>}
+      />,
+    );
+
+    expect(container.querySelectorAll('button')).toHaveLength(2);
+    expect(q(container, '[data-testid="nav-verify"]').getAttribute('aria-current')).toBe('page');
+    expect(q(container, '[data-testid="nav-gguf"]').getAttribute('aria-current')).toBeNull();
+    expect(container.querySelector('[data-testid="nav-ledger"]')).toBeNull();
+    expect(q(container, '[data-slot="side-nav-footer"]').textContent).toContain('WASM Runtime');
+
+    click(q(container, '[data-testid="nav-gguf"]'));
+    expect(onSelect).toHaveBeenCalledWith('gguf');
+  });
 });
 
 describe('Chamber', () => {
@@ -406,6 +432,15 @@ describe('Chamber', () => {
     const section = q(container, 'section[data-slot="chamber"]');
     expect(section.getAttribute('aria-labelledby')).toBeNull();
     expect(section.querySelector('h1, h2, h3, h4, h5, h6')).toBeNull();
+  });
+
+  it('permite quebra multilinha no cabeçalho sem truncate (SC 1.4.10 / F102)', () => {
+    const { container } = render(
+      <Chamber heading="TELEMETRIA DE VERIFICAÇÃO CRIPTOGRÁFICA CONTÍNUA">conteúdo</Chamber>,
+    );
+    const heading = q(container, 'section[data-slot="chamber"] h2');
+    expect(heading.className).not.toContain('truncate');
+    expect(heading.className).toContain('break-words');
   });
 
   it('passa nas regras axe-core de cabeçalhos e landmarks', async () => {

@@ -21,3 +21,6 @@ thiserror = { workspace = true }
 blake3 = { workspace = true }
 
 [dev-dependencies]
+
+[lints]
+workspace = true

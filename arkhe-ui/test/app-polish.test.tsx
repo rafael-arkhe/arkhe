@@ -28,6 +28,9 @@ vi.mock('../src/app/verify-adapter', () => ({
 vi.mock('../src/app/gguf-adapter', () => ({
   nativeInspectionAvailable: () => ggufState.nativeAvailable,
   inspectGgufModel: (path: string) => ggufState.inspectGgufModel(path),
+  pickGgufModelFile: () => Promise.resolve({ kind: 'unavailable' }),
+  subscribeGgufFileDrop: () => () => {},
+  verifyModelAttestation: vi.fn(),
 }));
 
 vi.mock('../src/app/updater-adapter', () => ({
@@ -184,6 +187,10 @@ describe('App polish — transições de estado, progresso, formatação pt-PT e
     const { container } = render(<App />);
     await flushMicrotasks();
 
+    const navGguf = container.querySelector('[data-testid="nav-gguf"]');
+    expect(navGguf).not.toBeNull();
+    if (navGguf !== null) click(navGguf);
+
     const modelInput = container.querySelector('#model-path') as HTMLInputElement;
     const inspectForm = modelInput.closest('form');
     expect(inspectForm).not.toBeNull();
@@ -269,6 +276,10 @@ describe('App polish — transições de estado, progresso, formatação pt-PT e
 
     const { container } = render(<App />);
     await flushMicrotasks();
+
+    const navUpdates = container.querySelector('[data-testid="nav-updates"]');
+    expect(navUpdates).not.toBeNull();
+    if (navUpdates !== null) click(navUpdates);
 
     const updateButton = [...container.querySelectorAll('button')].find(
       (btn) => btn.textContent === 'Procurar actualizações',

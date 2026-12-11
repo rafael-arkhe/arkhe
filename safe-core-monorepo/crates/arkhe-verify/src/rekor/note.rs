@@ -171,10 +171,7 @@ impl SignedCheckpoint {
     ) -> Result<QuorumReport, RekorError> {
         let (subject, witnesses) = self.quorum_input(keyring)?;
         Ok(crate::verify_witness_quorum(
-            &subject,
-            &witnesses,
-            trust_root,
-            threshold,
+            &subject, &witnesses, trust_root, threshold,
         ))
     }
 }
@@ -254,11 +251,11 @@ impl WitnessKeyring {
 /// Ver a nota de formato no topo do módulo para as duas leituras da convenção
 /// que isto assume.
 pub fn parse_signed_checkpoint(note: &str) -> Result<SignedCheckpoint, RekorError> {
-    let separator = note.find(BODY_SEPARATOR).ok_or_else(|| {
-        RekorError::MalformedCheckpoint {
+    let separator = note
+        .find(BODY_SEPARATOR)
+        .ok_or_else(|| RekorError::MalformedCheckpoint {
             reason: "sem a linha em branco que separa o corpo das assinaturas".to_string(),
-        }
-    })?;
+        })?;
 
     // O corpo inclui o `\n` que termina a sua última linha — é o que as
     // assinaturas cobrem.
@@ -267,24 +264,29 @@ pub fn parse_signed_checkpoint(note: &str) -> Result<SignedCheckpoint, RekorErro
 
     let mut lines = note_body.trim_end_matches('\n').split('\n');
     let origin = lines.next().unwrap_or_default().to_string();
-    let tree_size_line = lines.next().ok_or_else(|| RekorError::MalformedCheckpoint {
-        reason: "o corpo não tem a linha do tree_size".to_string(),
-    })?;
-    let root_hash = lines.next().ok_or_else(|| RekorError::MalformedCheckpoint {
-        reason: "o corpo não tem a linha da raiz".to_string(),
-    })?;
+    let tree_size_line = lines
+        .next()
+        .ok_or_else(|| RekorError::MalformedCheckpoint {
+            reason: "o corpo não tem a linha do tree_size".to_string(),
+        })?;
+    let root_hash = lines
+        .next()
+        .ok_or_else(|| RekorError::MalformedCheckpoint {
+            reason: "o corpo não tem a linha da raiz".to_string(),
+        })?;
     if lines.next().is_some() {
         return Err(RekorError::MalformedCheckpoint {
             reason: "o corpo tem mais de três linhas".to_string(),
         });
     }
 
-    let tree_size = tree_size_line
-        .trim()
-        .parse::<u64>()
-        .map_err(|err| RekorError::MalformedCheckpoint {
-            reason: format!("tree_size `{tree_size_line}` não é um número: {err}"),
-        })?;
+    let tree_size =
+        tree_size_line
+            .trim()
+            .parse::<u64>()
+            .map_err(|err| RekorError::MalformedCheckpoint {
+                reason: format!("tree_size `{tree_size_line}` não é um número: {err}"),
+            })?;
 
     let mut witnesses = Vec::new();
     for line in signatures.lines() {
@@ -316,15 +318,17 @@ pub fn parse_signed_checkpoint(note: &str) -> Result<SignedCheckpoint, RekorErro
 /// O nome pode conter espaços, então o blob é o **último** token — daí o
 /// `rsplit_once`.
 fn parse_signature_line(line: &str) -> Result<WitnessSignature, RekorError> {
-    let rest = line
-        .strip_prefix(SIGNATURE_PREFIX)
-        .ok_or_else(|| RekorError::MalformedCheckpoint {
-            reason: format!("linha de assinatura sem o prefixo `{SIGNATURE_PREFIX}`: `{line}`"),
-        })?;
+    let rest =
+        line.strip_prefix(SIGNATURE_PREFIX)
+            .ok_or_else(|| RekorError::MalformedCheckpoint {
+                reason: format!("linha de assinatura sem o prefixo `{SIGNATURE_PREFIX}`: `{line}`"),
+            })?;
 
-    let (name, blob) = rest.rsplit_once(' ').ok_or_else(|| RekorError::MalformedCheckpoint {
-        reason: format!("linha de assinatura sem nome e blob separados: `{line}`"),
-    })?;
+    let (name, blob) = rest
+        .rsplit_once(' ')
+        .ok_or_else(|| RekorError::MalformedCheckpoint {
+            reason: format!("linha de assinatura sem nome e blob separados: `{line}`"),
+        })?;
     if name.trim().is_empty() {
         return Err(RekorError::MalformedCheckpoint {
             reason: format!("linha de assinatura sem nome: `{line}`"),
@@ -529,7 +533,10 @@ mod tests {
         let keyring = WitnessKeyring::from_json(&json).expect("parse");
         assert_eq!(keyring.len(), 2);
         assert!(!keyring.is_empty());
-        assert_eq!(keyring.public_key_hex(&key_id(1)), Some(public_hex(1).as_str()));
+        assert_eq!(
+            keyring.public_key_hex(&key_id(1)),
+            Some(public_hex(1).as_str())
+        );
         assert_eq!(keyring.public_key_hex(&key_id(9)), None);
     }
 
@@ -632,7 +639,10 @@ mod tests {
             .expect("monta");
 
         assert!(!report.ok);
-        assert_eq!(report.valid_witnesses, 2, "a contagem sobrevive ao limiar inválido");
+        assert_eq!(
+            report.valid_witnesses, 2,
+            "a contagem sobrevive ao limiar inválido"
+        );
         assert!(report.error.expect("causa").contains("mínimo"));
     }
 
@@ -644,6 +654,9 @@ mod tests {
         assert_eq!(subject, signed.checkpoint.note_body.as_bytes());
         assert_eq!(witnesses.len(), 1);
         assert_eq!(witnesses[0].public_key_hex, public_hex(1));
-        assert_eq!(witnesses[0].signature_hex, encode_hex(&signed.witnesses[0].signature));
+        assert_eq!(
+            witnesses[0].signature_hex,
+            encode_hex(&signed.witnesses[0].signature)
+        );
     }
 }

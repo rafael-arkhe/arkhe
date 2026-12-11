@@ -73,7 +73,10 @@ pub struct VetoRecord {
 
 impl AnubisVeto {
     pub fn new(threshold: f64) -> Self {
-        Self { threshold, vetoes: Vec::new() }
+        Self {
+            threshold,
+            vetoes: Vec::new(),
+        }
     }
 
     /// Compute a risk score for a hyperedge and decide whether to veto.
@@ -93,7 +96,10 @@ impl AnubisVeto {
                 ),
             });
         }
-        VetoResult { risk: total, veto: should_veto }
+        VetoResult {
+            risk: total,
+            veto: should_veto,
+        }
     }
 
     /// Surrender-based payload risk estimate: gate high-opacity payloads.
