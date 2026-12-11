@@ -33,17 +33,17 @@ pub const NONCE_LEN: usize = 12;
 #[derive(Debug, thiserror::Error)]
 pub enum EncapsulationError {
     /// The underlying ML-KEM-1024 operation failed (bad key bytes, etc.).
-    #[error("ML-KEM-1024 error: {0}")]
+    #[error("erro ML-KEM-1024: {0}")]
     Kem(#[from] KemError),
     /// AEAD encryption of the `ChkKey` failed.
-    #[error("AEAD encryption of the CHK key failed")]
+    #[error("falha na criptografia AEAD da chave CHK")]
     Encrypt,
     /// AEAD decryption failed — wrong recipient key, or a tampered
     /// ciphertext. ML-KEM's implicit-rejection semantics mean a wrong
     /// decapsulation key does not error on its own; it silently derives a
     /// different (useless) symmetric key, so the failure only surfaces
     /// here, at AEAD tag verification.
-    #[error("AEAD decryption failed — wrong recipient key or tampered ciphertext")]
+    #[error("falha na descriptografia AEAD — chave do destinatário incorreta ou texto cifrado adulterado")]
     Decrypt,
 }
 

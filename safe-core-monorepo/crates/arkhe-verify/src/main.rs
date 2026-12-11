@@ -91,7 +91,7 @@ use arkhe_verify::gguf::{
 use arkhe_verify::sanitize::{sanitize_gguf_reader_with_limits, SanitizeLimits, SanitizeReport};
 use arkhe_verify::TrustRoot;
 
-/// Exit code de um erro de entrada (ficheiro, manifesto ou trust root).
+/// Exit code de um erro de entrada (arquivo, manifesto ou trust root).
 const EXIT_INPUT: u8 = 2;
 
 /// Exit code de um veredito negativo (um gate falhado, ou `--strict` com gates
@@ -101,27 +101,27 @@ const EXIT_GATES: u8 = 1;
 /// Exit code de sucesso.
 const EXIT_OK: u8 = 0;
 
-/// Verificação de um modelo GGUF: corre o pipeline da casca nativa de
-/// `arkhe-verify` sobre um ficheiro e reporta cada gate.
+/// Verificação de um modelo GGUF: executa o pipeline da casca nativa de
+/// `arkhe-verify` sobre um arquivo e reporta cada gate.
 #[derive(Debug, Parser)]
 #[command(
     name = "arkhe-verify",
     version,
     about = "Verifica um modelo GGUF e reporta cada gate do pipeline",
     long_about = "Verifica um modelo GGUF pelo pipeline da casca nativa de `arkhe-verify`, gate a gate.\n\n\
-                  Sem `--manifest`, só o cabeçalho do ficheiro é estruturalmente verificável: o digest \
+                  Sem `--manifest`, só o cabeçalho do arquivo é estruturalmente verificável: o digest \
                   SHA-256 é calculado e impresso, mas não há valor com que compará-lo. Com `--manifest`, \
-                  o manifesto é a atestação no formato do core e o pipeline inteiro corre sobre ela; \
+                  o manifesto é a atestação no formato do core e o pipeline inteiro executa sobre ela; \
                   `--trust-root` é o que torna os gates de assinatura e de quórum avaliáveis.\n\n\
                   O gate de consistência nunca passa: o core não tem verificador de prova de \
                   consistência, e o CLI não escreve um."
 )]
 struct Args {
-    /// Ficheiro GGUF a verificar.
+    /// Arquivo GGUF a verificar.
     #[arg(value_name = "FILE")]
     file: PathBuf,
 
-    /// Atestação no formato do core (o JSON que o pipeline consome). Activa os
+    /// Atestação no formato do core (o JSON que o pipeline consome). Ativa os
     /// gates de assinatura, inclusão e quórum, e dá ao gate do digest o valor
     /// esperado (`payload_sha256_hex`).
     #[arg(long, value_name = "PATH")]
@@ -136,7 +136,7 @@ struct Args {
     trust_root: Option<PathBuf>,
 
     /// Acrescenta o detalhe de cada gate: o motivo completo dos não avaliados e
-    /// os factos por trás de cada veredito.
+    /// os fatos por trás de cada veredito.
     #[arg(long)]
     verbose: bool,
 
@@ -249,27 +249,27 @@ fn run(args: &Args) -> Result<ExitCode> {
     // pico de memória permaneça constante (`O(1)`) independentemente do tamanho
     // do modelo.
     let mut file = fs::File::open(&args.file)
-        .with_context(|| format!("não foi possível ler o ficheiro `{}`", args.file.display()))?;
+        .with_context(|| format!("não foi possível ler o arquivo `{}`", args.file.display()))?;
     let file_len = file
         .metadata()
-        .with_context(|| format!("não foi possível ler o ficheiro `{}`", args.file.display()))?
+        .with_context(|| format!("não foi possível ler o arquivo `{}`", args.file.display()))?
         .len();
 
     // **Gate 0 primeiro, e antes de tudo o resto.** O argumento é o de
     // `sanitize.rs:8-24`: a validação tem de preceder qualquer leitura guiada
-    // pelos metadados, e é por isso que ela corre em streaming sobre o cabeçalho
+    // pelos metadados, e é por isso que ela executa em streaming sobre o cabeçalho
     // e metadados antes de ler os pesos dos tensores, o manifesto ou o trust root.
-    // Um ficheiro recusado aqui não chega ao digest, nem à atestação, nem ao
+    // Um arquivo recusado aqui não chega ao digest, nem à atestação, nem ao
     // `TrustRoot::parse`.
     //
     // Os limites são construídos aqui e passados explicitamente — e não deixados
-    // no `sanitize_gguf` por omissão — para que o gate imprima os limites que de
-    // facto correram. Um CLI que imprimisse uma cópia deles poderia divergir da
+    // no `sanitize_gguf` por padrão — para que o gate imprima os limites que de
+    // fato executaram. Um CLI que imprimisse uma cópia deles poderia divergir da
     // cópia que aplica.
     let limits = SanitizeLimits::default();
     let sanitize = sanitize_gguf_reader_with_limits(BufReader::new(&mut file), file_len, &limits)
         .with_context(|| {
-        format!("não foi possível ler o ficheiro `{}`", args.file.display())
+        format!("não foi possível ler o arquivo `{}`", args.file.display())
     })?;
     if !sanitize.ok {
         let gates = gate_0_refused_gates();
@@ -302,13 +302,13 @@ fn run(args: &Args) -> Result<ExitCode> {
             None => None,
         };
 
-    // Volta ao início do ficheiro para a passagem de cabeçalho + digest (e
+    // Volta ao início do arquivo para a passagem de cabeçalho + digest (e
     // atestação, quando há manifesto).
     file.seek(SeekFrom::Start(0))
-        .with_context(|| format!("não foi possível ler o ficheiro `{}`", args.file.display()))?;
+        .with_context(|| format!("não foi possível ler o arquivo `{}`", args.file.display()))?;
 
     // Uma só passagem em streaming quando há manifesto: captura o cabeçalho,
-    // calcula o SHA-256, compara o payload e corre os quatro estágios do core.
+    // calcula o SHA-256, compara o payload e executa os quatro estágios do core.
     let (header, standalone_digest, report) = match manifest.as_deref() {
         Some(json) => {
             let report = verify_model_attestation_reader(
@@ -318,7 +318,7 @@ fn run(args: &Args) -> Result<ExitCode> {
                 &trust_root,
             )
             .with_context(|| {
-                format!("não foi possível ler o ficheiro `{}`", args.file.display())
+                format!("não foi possível ler o arquivo `{}`", args.file.display())
             })?;
 
             // Um manifesto que não interpreta como atestação é um erro de **entrada**,
@@ -348,13 +348,13 @@ fn run(args: &Args) -> Result<ExitCode> {
         }
         None => {
             let header = read_header_from_file(&mut file, file_len).with_context(|| {
-                format!("não foi possível ler o ficheiro `{}`", args.file.display())
+                format!("não foi possível ler o arquivo `{}`", args.file.display())
             })?;
             file.seek(SeekFrom::Start(0)).with_context(|| {
-                format!("não foi possível ler o ficheiro `{}`", args.file.display())
+                format!("não foi possível ler o arquivo `{}`", args.file.display())
             })?;
             let computed = model_digest_reader(BufReader::new(&mut file)).with_context(|| {
-                format!("não foi possível ler o ficheiro `{}`", args.file.display())
+                format!("não foi possível ler o arquivo `{}`", args.file.display())
             })?;
             (header, Some(computed), None)
         }
@@ -429,7 +429,7 @@ fn print_report(
 ) {
     println!("arkhe-verify — verificação de um modelo GGUF");
     println!();
-    println!("ficheiro:   {} ({} bytes)", args.file.display(), file_len);
+    println!("arquivo:    {} ({} bytes)", args.file.display(), file_len);
     match &args.manifest {
         Some(path) => println!("manifesto:  {}", path.display()),
         None => println!("manifesto:  nenhum (sem --manifest)"),
@@ -445,7 +445,7 @@ fn print_report(
             }
         ),
         None => {
-            println!("trust root: não lido — o Gate 0 recusou o ficheiro antes dos restantes gates")
+            println!("trust root: não lido — o Gate 0 recusou o arquivo antes dos restantes gates")
         }
     }
     println!();
@@ -560,17 +560,17 @@ fn print_report(
     }
 }
 
-/// O resumo de um gate que não correu porque o Gate 0 recusou o ficheiro.
-const NOT_RUN_AFTER_GATE_0: &str = "não avaliado: o Gate 0 recusou o ficheiro antes deste gate";
+/// O resumo de um gate que não executou porque o Gate 0 recusou o arquivo.
+const NOT_RUN_AFTER_GATE_0: &str = "não avaliado: o Gate 0 recusou o arquivo antes deste gate";
 
-/// O motivo, por extenso, de um gate não ter corrido depois de o Gate 0 recusar.
+/// O motivo, por extenso, de um gate não ter executado depois de o Gate 0 recusar.
 const NOT_RUN_AFTER_GATE_0_REASON: &str =
-    "o Gate 0 (sanitização) recusou os metadados deste ficheiro, e a recusa acontece antes dos \
-     restantes gates — nada mais corre sobre bytes cuja estrutura declarada não foi validada. O \
+    "o Gate 0 (sanitização) recusou os metadados deste arquivo, e a recusa acontece antes dos \
+     restantes gates — nada mais executa sobre bytes cuja estrutura declarada não foi validada. O \
      cabeçalho não é relido (é o Gate 0 que o lê), o digest SHA-256 não é calculado, o manifesto e \
      o trust root não são lidos e o pipeline da atestação não é invocado. Os gates de assinatura, \
      inclusão e quórum não ficam por isso \"não passados\": ficam **não avaliados**, que é o que de \
-     facto aconteceu.";
+     fato aconteceu.";
 
 /// Os seis gates de um ficheiro que o Gate 0 recusou: **todos** não avaliados.
 ///
@@ -618,7 +618,7 @@ fn print_gate_0(report: &SanitizeReport, limits: &SanitizeLimits, verbose: bool)
     if report.ok {
         println!(
             "  passou: 0 limites excedidos — {} pares chave-valor e {} tensor(es) percorridos, \
-             {} byte(s) de metadados lidos e {} descodificados",
+             {} byte(s) de metadados lidos e {} decodificados",
             report.kv_pairs_walked,
             report.tensors_walked,
             report.metadata_bytes,
@@ -645,7 +645,7 @@ fn print_gate_0(report: &SanitizeReport, limits: &SanitizeLimits, verbose: bool)
         field(report.version)
     );
     println!(
-        "              orçamentos: {} byte(s) lidos do ficheiro (máx {}), {} descodificados (máx {})",
+        "              orçamentos: {} byte(s) lidos do arquivo (máx {}), {} decodificados (máx {})",
         report.metadata_bytes,
         limits.max_metadata_size,
         report.decoded_metadata_bytes,
@@ -659,7 +659,7 @@ fn print_gate_0(report: &SanitizeReport, limits: &SanitizeLimits, verbose: bool)
         field(report.declared_tensor_count),
     );
     println!(
-        "              secção de dados: início {}, {} byte(s) disponíveis, maior deslocamento de \
+        "              seção de dados: início {}, {} byte(s) disponíveis, maior deslocamento de \
          tensor declarado {}",
         field(report.data_offset),
         field(report.data_bytes_available),
@@ -694,7 +694,7 @@ fn print_gate_0(report: &SanitizeReport, limits: &SanitizeLimits, verbose: bool)
         "              não medido por este bloco: a extensão dos dados dos tensores. O tamanho em \
          bytes de um tensor depende da tabela de tipos GGML do `llama.cpp`, que não vive neste \
          crate — o que o Gate 0 valida é o deslocamento declarado de cada tensor contra os bytes da \
-         secção de dados (sanitize.rs:48-62)."
+         seção de dados (sanitize.rs:48-62)."
     );
 }
 
@@ -761,7 +761,7 @@ fn digest_gate(standalone_digest: Option<&str>, report: Option<&GgufAttestationR
                  e nada foi comparado"
             ),
             "nenhum digest esperado foi fornecido. O valor impresso é o digest calculado dos bytes do \
-             ficheiro, que é o que se publica num manifesto (`payload_sha256_hex`); sem `--manifest` não \
+             arquivo, que é o que se publica num manifesto (`payload_sha256_hex`); sem `--manifest` não \
              existe contra o que comparar. O gate fica não avaliado em vez de passado, para que o resumo \
              não conte como verificada uma comparação que não ocorreu.",
         )
@@ -798,7 +798,7 @@ fn digest_gate(standalone_digest: Option<&str>, report: Option<&GgufAttestationR
             "digest",
             format!(
                 "o digest declarado confere ({computed}), mas os bytes do `payload_b64` do manifesto \
-                 não são os bytes deste ficheiro — a atestação não é sobre este ficheiro"
+                 não são os bytes deste arquivo — a atestação não é sobre este arquivo"
             ),
         )
         .detail(
@@ -812,7 +812,7 @@ fn digest_gate(standalone_digest: Option<&str>, report: Option<&GgufAttestationR
         "digest",
         format!(
             "SHA-256 do modelo: {computed} — confere com o `payload_sha256_hex` do manifesto, e os \
-             bytes do payload são os do ficheiro"
+             bytes do payload são os do arquivo"
         ),
     )
     .detail(format!("calculado: {}", computed))

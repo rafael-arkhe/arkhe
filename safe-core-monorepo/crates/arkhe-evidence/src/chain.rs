@@ -154,16 +154,16 @@ impl EvidenceRecord {
 #[derive(Debug, Clone, Copy, thiserror::Error, PartialEq, Eq)]
 pub enum ChainError {
     #[error(
-        "chain is broken at index {index}: recomputed hash does not match the stored catalog hash"
+        "a cadeia está quebrada no índice {index}: o hash recomputado não corresponde ao hash armazenado no catálogo"
     )]
     HashMismatch { index: u64 },
     #[error(
-        "chain is broken at index {index}: recomputed record hash does not match the stored record_hash (index/timestamp/prev_hash/payload)"
+        "a cadeia está quebrada no índice {index}: o hash do registro recomputado não corresponde ao record_hash armazenado (index/timestamp/prev_hash/payload)"
     )]
     RecordHashMismatch { index: u64 },
-    #[error("chain is broken at index {index}: stored prev_hash does not match the previous record's hash")]
+    #[error("a cadeia está quebrada no índice {index}: o prev_hash armazenado não corresponde ao hash do registro anterior")]
     LinkBroken { index: u64 },
-    #[error("no record at index {0}")]
+    #[error("nenhum registro no índice {0}")]
     IndexOutOfBounds(u64),
 }
 

@@ -250,7 +250,7 @@ fn when_gate_0_refuses_nothing_else_runs() {
     ] {
         let line = gate_line(&report, "[ -- ]", name);
         assert!(
-            line.contains("o Gate 0 recusou o ficheiro antes deste gate"),
+            line.contains("o Gate 0 recusou o arquivo antes deste gate"),
             "o gate `{name}` tem de dizer porque não correu: {line}"
         );
     }

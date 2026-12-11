@@ -35,19 +35,19 @@ const ML_DSA_65_CTX: &[u8] = b"arkhe-evidential-v2";
 /// Errors returned by [`EvidentialClient`], [`EvidentialDaemon`], and anchor verification.
 #[derive(Debug, thiserror::Error)]
 pub enum EvidenceClientError {
-    #[error("evidential daemon unavailable: {0}")]
+    #[error("daemon evidencial indisponível: {0}")]
     Unavailable(String),
-    #[error("evidential daemon rejected request: {0}")]
+    #[error("daemon evidencial rejeitou a requisição: {0}")]
     Rejected(String),
-    #[error("evidential storage I/O error: {0}")]
+    #[error("erro de E/S no armazenamento evidencial: {0}")]
     Io(String),
-    #[error("serialization error: {0}")]
+    #[error("erro de serialização: {0}")]
     Serialization(String),
-    #[error("cryptographic error: {0}")]
+    #[error("erro criptográfico: {0}")]
     Crypto(String),
-    #[error("anchor verification failed: {0}")]
+    #[error("falha na verificação da âncora: {0}")]
     AnchorMismatch(String),
-    #[error("evidence chain verification failed: {0}")]
+    #[error("falha na verificação da cadeia de evidências: {0}")]
     Chain(#[from] ChainError),
 }
 

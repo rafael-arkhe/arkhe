@@ -15,13 +15,13 @@ pub type SymmetricKey = [u8; SYMMETRIC_KEY_LEN];
 
 #[derive(Debug, thiserror::Error)]
 pub enum KemError {
-    #[error("ML-KEM-1024 key generation failed")]
+    #[error("falha na geração de chaves ML-KEM-1024")]
     Keygen,
-    #[error("ML-KEM-1024 encapsulation failed")]
+    #[error("falha no encapsulamento ML-KEM-1024")]
     Encapsulate,
-    #[error("ML-KEM-1024 decapsulation failed")]
+    #[error("falha no desencapsulamento ML-KEM-1024")]
     Decapsulate,
-    #[error("malformed ciphertext or key bytes")]
+    #[error("bytes de texto cifrado ou chave malformados")]
     Malformed,
 }
 
