@@ -27,6 +27,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
   invoke: vi.fn(),
   isTauri: vi.fn(),
+  open: vi.fn(),
+  onDragDropEvent: vi.fn(),
+  getCurrentWebview: vi.fn(),
 }));
 
 vi.mock('@tauri-apps/api/core', () => ({
@@ -34,7 +37,21 @@ vi.mock('@tauri-apps/api/core', () => ({
   isTauri: mocks.isTauri,
 }));
 
-import { inspectGgufModel, nativeInspectionAvailable, parseInspection } from './gguf-adapter';
+vi.mock('@tauri-apps/plugin-dialog', () => ({
+  open: mocks.open,
+}));
+
+vi.mock('@tauri-apps/api/webview', () => ({
+  getCurrentWebview: mocks.getCurrentWebview,
+}));
+
+import {
+  inspectGgufModel,
+  nativeInspectionAvailable,
+  parseInspection,
+  pickGgufModelFile,
+  subscribeGgufFileDrop,
+} from './gguf-adapter';
 
 const CAMINHO = 'C:/modelos/arkhe.gguf';
 
@@ -60,6 +77,12 @@ const RESPOSTA_VALIDA = {
 beforeEach(() => {
   mocks.invoke.mockReset();
   mocks.isTauri.mockReset();
+  mocks.open.mockReset();
+  mocks.onDragDropEvent.mockReset();
+  mocks.getCurrentWebview.mockReset();
+  mocks.getCurrentWebview.mockReturnValue({
+    onDragDropEvent: mocks.onDragDropEvent,
+  });
 });
 
 describe('inspectGgufModel — dentro do Tauri', () => {
@@ -233,5 +256,151 @@ describe('parseInspection', () => {
     expect(interpretado).not.toBeNull();
     expect(interpretado?.header.version).toBeNull();
     expect(interpretado?.header.tensor_count).toBeNull();
+  });
+});
+
+describe('pickGgufModelFile', () => {
+  it('devolve `unavailable` fora do Tauri e NÃO invoca o diálogo', async () => {
+    mocks.isTauri.mockReturnValue(false);
+
+    const resultado = await pickGgufModelFile();
+
+    expect(resultado).toEqual({ kind: 'unavailable' });
+    expect(mocks.open).not.toHaveBeenCalled();
+  });
+
+  it('abre o diálogo filtrado para `.gguf` (ficheiro único) e devolve `selected`', async () => {
+    mocks.isTauri.mockReturnValue(true);
+    mocks.open.mockResolvedValue(CAMINHO);
+
+    const resultado = await pickGgufModelFile();
+
+    expect(mocks.open).toHaveBeenCalledTimes(1);
+    expect(mocks.open).toHaveBeenCalledWith({
+      multiple: false,
+      directory: false,
+      filters: [{ name: 'Modelos GGUF', extensions: ['gguf'] }],
+    });
+    expect(resultado).toEqual({ kind: 'selected', path: CAMINHO });
+  });
+
+  it('devolve `cancelled` quando o utilizador fecha o diálogo sem escolher ficheiro', async () => {
+    mocks.isTauri.mockReturnValue(true);
+    mocks.open.mockResolvedValue(null);
+
+    const resultado = await pickGgufModelFile();
+
+    expect(resultado).toEqual({ kind: 'cancelled' });
+  });
+
+  it('aceita o primeiro caminho se o diálogo devolver um array não vazio', async () => {
+    mocks.isTauri.mockReturnValue(true);
+    mocks.open.mockResolvedValue([CAMINHO, 'C:/modelos/segundo.gguf']);
+
+    const resultado = await pickGgufModelFile();
+
+    expect(resultado).toEqual({ kind: 'selected', path: CAMINHO });
+  });
+
+  it('devolve `cancelled` quando o diálogo devolve array vazio ou string vazia', async () => {
+    mocks.isTauri.mockReturnValue(true);
+    mocks.open.mockResolvedValueOnce([]).mockResolvedValueOnce('   ');
+
+    await expect(pickGgufModelFile()).resolves.toEqual({ kind: 'cancelled' });
+    await expect(pickGgufModelFile()).resolves.toEqual({ kind: 'cancelled' });
+  });
+
+  it('devolve `failed` quando o plugin rejeita — nunca lança', async () => {
+    mocks.isTauri.mockReturnValue(true);
+    mocks.open.mockRejectedValue(new Error('dialog permission denied'));
+
+    const resultado = await pickGgufModelFile();
+
+    expect(resultado).toEqual({ kind: 'failed', message: 'dialog permission denied' });
+  });
+});
+
+describe('subscribeGgufFileDrop', () => {
+  it('fora do Tauri devolve no-op e NÃO toca em `getCurrentWebview`', () => {
+    mocks.isTauri.mockReturnValue(false);
+    const onDrop = vi.fn();
+
+    const cleanup = subscribeGgufFileDrop({ onDrop });
+    cleanup();
+
+    expect(mocks.getCurrentWebview).not.toHaveBeenCalled();
+    expect(onDrop).not.toHaveBeenCalled();
+  });
+
+  it('propaga enter, over, leave e drop (apenas o primeiro caminho em multi-ficheiro)', async () => {
+    mocks.isTauri.mockReturnValue(true);
+    const unlisten = vi.fn();
+    let capturedHandler: ((event: { payload: unknown }) => void) | null = null;
+    mocks.onDragDropEvent.mockImplementation((cb: (event: { payload: unknown }) => void) => {
+      capturedHandler = cb;
+      return Promise.resolve(unlisten);
+    });
+
+    const onEnter = vi.fn();
+    const onLeave = vi.fn();
+    const onDrop = vi.fn();
+
+    const cleanup = subscribeGgufFileDrop({ onEnter, onLeave, onDrop });
+    await Promise.resolve();
+
+    expect(capturedHandler).not.toBeNull();
+    capturedHandler!({ payload: { type: 'enter', paths: [CAMINHO], position: { x: 10, y: 10 } } });
+    expect(onEnter).toHaveBeenCalledTimes(1);
+
+    capturedHandler!({ payload: { type: 'over', position: { x: 20, y: 20 } } });
+    expect(onEnter).toHaveBeenCalledTimes(2);
+
+    capturedHandler!({ payload: { type: 'leave' } });
+    expect(onLeave).toHaveBeenCalledTimes(1);
+
+    capturedHandler!({
+      payload: {
+        type: 'drop',
+        paths: [CAMINHO, 'C:/modelos/ignorado.gguf'],
+        position: { x: 30, y: 30 },
+      },
+    });
+    expect(onLeave).toHaveBeenCalledTimes(2);
+    expect(onDrop).toHaveBeenCalledTimes(1);
+    expect(onDrop).toHaveBeenCalledWith(CAMINHO);
+
+    cleanup();
+    expect(unlisten).toHaveBeenCalledTimes(1);
+  });
+
+  it('executa `unlisten` imediatamente se desmontar antes da promessa de subscrição resolver', async () => {
+    mocks.isTauri.mockReturnValue(true);
+    const unlisten = vi.fn();
+    let resolveSubscribe!: (fn: () => void) => void;
+    mocks.onDragDropEvent.mockReturnValue(
+      new Promise<() => void>((resolve) => {
+        resolveSubscribe = resolve;
+      }),
+    );
+
+    const cleanup = subscribeGgufFileDrop({ onDrop: vi.fn() });
+    cleanup();
+
+    resolveSubscribe(unlisten);
+    await Promise.resolve();
+
+    expect(unlisten).toHaveBeenCalledTimes(1);
+  });
+
+  it('encaminha erros de subscrição para `onError` sem rejeição não tratada', async () => {
+    mocks.isTauri.mockReturnValue(true);
+    mocks.onDragDropEvent.mockRejectedValue(new Error('webview indisponível'));
+    const onError = vi.fn();
+
+    subscribeGgufFileDrop({ onDrop: vi.fn(), onError });
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(onError).toHaveBeenCalledWith('webview indisponível');
   });
 });

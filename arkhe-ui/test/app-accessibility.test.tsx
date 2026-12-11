@@ -19,6 +19,8 @@ vi.mock('../src/app/verify-adapter', () => ({
 vi.mock('../src/app/gguf-adapter', () => ({
   nativeInspectionAvailable: () => nativeInspectionAvailableMock(),
   inspectGgufModel: (path: string) => inspectGgufModelMock(path),
+  pickGgufModelFile: () => Promise.resolve({ kind: 'cancelled' }),
+  subscribeGgufFileDrop: () => () => {},
 }));
 
 vi.mock('../src/app/updater-adapter', () => ({

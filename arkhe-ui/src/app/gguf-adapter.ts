@@ -29,18 +29,28 @@
  * O que os dois partilham é só o idioma: resultado como união discriminada, em
  * vez de `null`s que se confundem. Ver `WasmState` em `App.tsx`.
  *
- * # O que este módulo **não** faz
+ * # O que este módulo **faz** e **não** faz
  *
- * Não abre diálogo de ficheiros: não há plugin de diálogo nem permissão de
- * filesystem configurados, portanto o caminho é escrito pelo utilizador. Não
- * valida o caminho — o comando lê qualquer caminho que lhe seja dado, com os
- * privilégios do utilizador; a nota de segurança em `src-tauri/src/lib.rs`
+ * Além de invocar `inspect_gguf_model`, expõe o selector nativo de ficheiros
+ * (`pickGgufModelFile`, via `@tauri-apps/plugin-dialog` com permissão
+ * `dialog:allow-open`) e a subscrição de arrasto nativo da janela
+ * (`subscribeGgufFileDrop`, via `@tauri-apps/api/webview`). Em ambos os casos
+ * apenas o **caminho** do ficheiro no SO passa para o frontend — os bytes do
+ * modelo nunca atravessam o heap do webview nem o IPC.
+ *
+ * Não valida o caminho — o comando lê qualquer caminho que lhe seja dado, com
+ * os privilégios do utilizador; a nota de segurança em `src-tauri/src/lib.rs`
  * explica quando é que isso deixa de ser aceitável.
  */
 import { invoke, isTauri } from '@tauri-apps/api/core';
+import { getCurrentWebview } from '@tauri-apps/api/webview';
+import { open } from '@tauri-apps/plugin-dialog';
 
 /** O nome do comando, registado em `src-tauri/src/lib.rs`. */
 const INSPECT_COMMAND = 'inspect_gguf_model';
+
+/** Filtro de extensões usado pelo selector nativo de modelos GGUF. */
+const GGUF_DIALOG_FILTERS = [{ name: 'Modelos GGUF', extensions: ['gguf'] }];
 
 /**
  * O cabeçalho lido dos bytes do modelo — espelho de
@@ -200,4 +210,122 @@ export async function inspectGgufModel(path: string): Promise<InspectionResult> 
   }
 
   return { kind: 'inspected', inspection };
+}
+
+/**
+ * O que pode acontecer ao abrir o diálogo nativo de selecção de modelo.
+ *
+ * Quatro saídas explícitas para que cancelar (`cancelled`) e correr no
+ * navegador (`unavailable`) nunca sejam confundidos com uma falha (`failed`).
+ */
+export type PickModelResult =
+  | { kind: 'selected'; path: string }
+  | { kind: 'cancelled' }
+  | { kind: 'unavailable' }
+  | { kind: 'failed'; message: string };
+
+/**
+ * Abre o diálogo nativo do sistema filtrado para ficheiros `.gguf` (selecção
+ * única, sem directorias) e devolve o caminho escolhido.
+ *
+ * **Nunca lança.** Fora do Tauri devolve `unavailable` sem invocar o plugin.
+ */
+export async function pickGgufModelFile(): Promise<PickModelResult> {
+  if (!isTauri()) return { kind: 'unavailable' };
+
+  let selection: string | string[] | null;
+  try {
+    selection = await open({
+      multiple: false,
+      directory: false,
+      filters: GGUF_DIALOG_FILTERS,
+    });
+  } catch (error: unknown) {
+    return { kind: 'failed', message: error instanceof Error ? error.message : String(error) };
+  }
+
+  if (selection === null || selection === undefined) {
+    return { kind: 'cancelled' };
+  }
+
+  const chosen = Array.isArray(selection) ? selection[0] : selection;
+  if (typeof chosen !== 'string' || chosen.trim() === '') {
+    return { kind: 'cancelled' };
+  }
+
+  return { kind: 'selected', path: chosen };
+}
+
+/**
+ * Callbacks para o ciclo de vida de arrasto nativo de ficheiros sobre a janela
+ * Tauri. Recebe apenas o caminho do primeiro ficheiro largado — nunca os bytes.
+ */
+export interface GgufFileDropHandlers {
+  onEnter?: () => void;
+  onLeave?: () => void;
+  onDrop: (path: string) => void;
+  onError?: (message: string) => void;
+}
+
+/**
+ * Subscreve os eventos nativos de drag-and-drop da webview Tauri e devolve uma
+ * função síncrona de limpeza (`unlisten`).
+ *
+ * Fora do Tauri devolve um no-op imediato sem tocar em `getCurrentWebview()`.
+ * Quando vários ficheiros são largados ao mesmo tempo, apenas o primeiro
+ * caminho é entregue e os restantes são ignorados.
+ */
+export function subscribeGgufFileDrop(handlers: GgufFileDropHandlers): () => void {
+  if (!isTauri()) return () => {};
+
+  let active = true;
+  let unlisten: (() => void) | null = null;
+
+  try {
+    void getCurrentWebview()
+      .onDragDropEvent((event) => {
+        if (!active) return;
+
+        const { payload } = event;
+        if (payload.type === 'enter' || payload.type === 'over') {
+          handlers.onEnter?.();
+          return;
+        }
+        if (payload.type === 'leave') {
+          handlers.onLeave?.();
+          return;
+        }
+        if (payload.type === 'drop') {
+          handlers.onLeave?.();
+          const firstPath = payload.paths[0];
+          if (typeof firstPath === 'string' && firstPath.trim() !== '') {
+            handlers.onDrop(firstPath);
+          }
+        }
+      })
+      .then(
+        (fn) => {
+          if (!active) {
+            fn();
+            return;
+          }
+          unlisten = fn;
+        },
+        (error: unknown) => {
+          if (!active) return;
+          handlers.onError?.(error instanceof Error ? error.message : String(error));
+        },
+      );
+  } catch (error: unknown) {
+    handlers.onError?.(error instanceof Error ? error.message : String(error));
+  }
+
+  return () => {
+    active = false;
+    if (unlisten !== null) {
+      const fn = unlisten;
+      unlisten = null;
+      fn();
+    }
+  };
 }
