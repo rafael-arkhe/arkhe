@@ -187,7 +187,8 @@ describe('App semantics — landmarks e hierarquia de cabeçalhos', () => {
     await flushMicrotasks();
 
     // 1. Trigger ReportCard
-    setInputValue(container.querySelector('#attestation') as HTMLInputElement, '{}');
+    setInputValue(container.querySelector('#attestation') as HTMLTextAreaElement, '{}');
+    setInputValue(container.querySelector('#trust-root') as HTMLTextAreaElement, '[]');
     const verifyForm = container.querySelector('#attestation')!.closest('form')!;
     act(() => {
       verifyForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
@@ -386,6 +387,7 @@ describe('App semantics — landmarks e hierarquia de cabeçalhos', () => {
     act(() => {
       verifyForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     });
+    await flushMicrotasks();
     expect(container.textContent).toContain('Não foi possível verificar a atestação');
 
     setInputValue(attestationInput, '{json malformado');

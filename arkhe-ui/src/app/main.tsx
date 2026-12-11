@@ -13,6 +13,7 @@ import '@arkhe/ui/styles.css';
 import './app.css';
 
 import { App } from './App';
+import { ErrorBoundary } from './ErrorBoundary';
 import { loadVerify } from './verify-adapter';
 
 const container = document.getElementById('root');
@@ -28,7 +29,9 @@ void loadVerify().catch(() => undefined);
 createRoot(container).render(
   <StrictMode>
     <ThemeProvider>
-      <App />
+      <ErrorBoundary>
+        <App />
+      </ErrorBoundary>
     </ThemeProvider>
   </StrictMode>,
 );
