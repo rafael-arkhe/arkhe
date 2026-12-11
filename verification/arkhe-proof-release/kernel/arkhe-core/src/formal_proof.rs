@@ -1,14 +1,11 @@
 //! Data for opt-in transparent license and role-validated AP2 payment predicates.
 //! Neither the data nor the producer grants authority. No ZK backend is implied.
-use crate::{canonical::encode_value, Digest32};
+use crate::{canonical, Digest32};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub fn commitment(domain: &[u8], value: &impl Serialize) -> Digest32 {
-    Digest32::blake3(
-        domain,
-        &encode_value(&serde_json::to_value(value).expect("typed proof data")),
-    )
+    canonical::digest(domain, value).expect("typed proof data")
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
