@@ -111,14 +111,14 @@
         <div class="metric"><span>Q (Patch 20)</span><b>${fmt(o.q_coefficient)}</b></div>
         <div class="metric"><span>Coerência global</span><b>${fmt(o.global_coherence)}</b></div>
         <div class="metric"><span>τ decoerência</span><b>${fmt(o.decoherence_time)}</b></div>
-        <div class="metric"><span>estado</span><b>${o.running ? "RUNNING" : "IDLE"}</b></div>` :
+        <div class="metric"><span>estado</span><b>${o.running ? "EM EXECUÇÃO" : "OCIOSO"}</b></div>` :
         `<em>sem dados</em>`;
     }
     function renderTemporal(t) {
       $("temporal").innerHTML = t ? `
         <div class="metric"><span>blocos</span><b>${t.ledger_entries}</b></div>
         <div class="metric"><span>cadeia verificada</span><b>${t.ledger_verified ? "OK" : "FALHA"}</b></div>
-        <div class="metric"><span>último seal</span><b class="hash-wrap hash-value">${t.last_seal||"-"}</b></div>` :
+        <div class="metric"><span>último selo</span><b class="hash-wrap hash-value">${t.last_seal||"-"}</b></div>` :
         `<em>sem dados</em>`;
     }
     function renderVision(v) {
@@ -153,7 +153,7 @@
         }
       }
       $("security").innerHTML = `<ul class="log">${alerts}</ul>` +
-        `<div class="metric"><span>baseline</span><b class="hash-wrap hash-value">${s?.baseline||"-"}</b></div>`;
+        `<div class="metric"><span>linha de base</span><b class="hash-wrap hash-value">${s?.baseline||"-"}</b></div>`;
     }
     async function refresh() {
       try {
