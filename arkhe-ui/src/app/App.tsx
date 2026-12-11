@@ -88,11 +88,53 @@ function basenameFromPath(path: string): string {
   return parts[parts.length - 1] ?? trimmed;
 }
 
+function formatTrustRootValidationError(validation: TrustRootValidation): string | null {
+  if (!validation.ok) {
+    const detail = validation.error ? ` (${validation.error})` : '';
+    return `Trust root inválido${detail}. Forneça um array JSON de chaves públicas Ed25519 de 32 bytes em hexadecimal.`;
+  }
+  if (validation.keyCount === 0) {
+    return 'O trust root está vazio. Adicione pelo menos uma chave pública Ed25519 de 32 bytes em hexadecimal.';
+  }
+  return null;
+}
+
+function triggerJsonDownload(filename: string, content: string): void {
+  const blob = new Blob([content], { type: 'application/json;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  URL.revokeObjectURL(url);
+}
+
 export function App() {
+  const [initialStore] = useState(() => loadTrustRootStore());
+
   const [wasm, setWasm] = useState<WasmState>({ kind: 'loading' });
   const [wasmAttempt, setWasmAttempt] = useState(0);
   const [attestationJson, setAttestationJson] = useState('');
-  const [trustRootJson, setTrustRootJson] = useState('');
+
+  const [customProfiles, setCustomProfiles] = useState<TrustRootProfile[]>(
+    initialStore.customProfiles,
+  );
+  const [activeProfileId, setActiveProfileId] = useState<string>(initialStore.activeProfileId);
+  const [isDraft, setIsDraft] = useState(false);
+  const [trustRootJson, setTrustRootJson] = useState<string>(() => {
+    const active = findProfileById(initialStore.customProfiles, initialStore.activeProfileId);
+    return active ? active.trustRootJson : getDefaultPreset().trustRootJson;
+  });
+  const [storageAvailable, setStorageAvailable] = useState(initialStore.storageAvailable);
+  const [storageNotice, setStorageNotice] = useState<string | null>(initialStore.notice);
+  const [importError, setImportError] = useState<string | null>(null);
+  const [profileFormMode, setProfileFormMode] = useState<ProfileFormMode>('closed');
+  const [profileNameDraft, setProfileNameDraft] = useState('');
+
+  const importInputRef = useRef<HTMLInputElement | null>(null);
+
   const [attachedFiles, setAttachedFiles] = useState<AttachedFileMeta[]>([]);
   const [intakeErrors, setIntakeErrors] = useState<string[]>([]);
   const [intakeAnnouncement, setIntakeAnnouncement] = useState('');
@@ -143,11 +185,205 @@ export function App() {
     };
   }, [wasmAttempt]);
 
+  const allProfiles = useMemo(
+    () => [...BUILT_IN_TRUST_ROOT_PRESETS, ...customProfiles],
+    [customProfiles],
+  );
+
+  const activeProfile = useMemo(
+    () => findProfileById(customProfiles, activeProfileId) ?? getDefaultPreset(),
+    [customProfiles, activeProfileId],
+  );
+
+  const persistStore = useCallback(
+    (nextCustomProfiles: TrustRootProfile[], nextActiveId: string) => {
+      const result = saveTrustRootStore({
+        customProfiles: nextCustomProfiles,
+        activeProfileId: nextActiveId,
+      });
+      setStorageAvailable(result.ok);
+      if (result.notice !== null) {
+        setStorageNotice(result.notice);
+      }
+    },
+    [],
+  );
+
+  const trustRootValidation: TrustRootValidation | null = useMemo(() => {
+    if (wasm.kind !== 'ready') return null;
+    try {
+      return wasm.api.validateTrustRoot(trustRootJson);
+    } catch (error: unknown) {
+      return {
+        ok: false,
+        keyCount: 0,
+        fingerprints: [],
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
+  }, [wasm, trustRootJson]);
+
+  const trustRootValid = Boolean(trustRootValidation?.ok && trustRootValidation.keyCount > 0);
+
+  const trustRootError = useMemo(() => {
+    if (importError !== null) return importError;
+    if (trustRootValidation === null) return null;
+    return formatTrustRootValidationError(trustRootValidation);
+  }, [importError, trustRootValidation]);
+
   const onRetryWasm = useCallback(() => {
     if (wasm.kind === 'loading') return;
     setWasm({ kind: 'loading' });
     setWasmAttempt((attempt) => attempt + 1);
   }, [wasm.kind]);
+
+  const verifyAttestationNow = useCallback(
+    (api: VerifyApi, nextAttestation: string, nextTrustRoot: string) => {
+      try {
+        setReport(api.verifyAttestation(nextAttestation, nextTrustRoot));
+        setFailure(null);
+      } catch (error: unknown) {
+        // O crate não lança sobre bytes não confiáveis; o que pode falhar aqui
+        // é a interpretação do relatório — e isso é um bug, não um veredito.
+        setReport(null);
+        setFailure(error instanceof Error ? error.message : String(error));
+      }
+    },
+    [],
+  );
+
+  const onSelectProfile = useCallback(
+    (profile: TrustRootProfile) => {
+      setActiveProfileId(profile.id);
+      setTrustRootJson(profile.trustRootJson);
+      setIsDraft(false);
+      setImportError(null);
+      setProfileFormMode('closed');
+      persistStore(customProfiles, profile.id);
+    },
+    [customProfiles, persistStore],
+  );
+
+  const onTrustRootJsonChange = useCallback(
+    (nextValue: string) => {
+      setTrustRootJson(nextValue);
+      setImportError(null);
+      if (!activeProfile.readonly && !isDraft) {
+        const nextProfiles = updateCustomProfileJson(customProfiles, activeProfile.id, nextValue);
+        setCustomProfiles(nextProfiles);
+        persistStore(nextProfiles, activeProfile.id);
+      } else {
+        setIsDraft(true);
+      }
+    },
+    [activeProfile, customProfiles, isDraft, persistStore],
+  );
+
+  const onOpenCreateProfile = useCallback(() => {
+    setProfileNameDraft(isDraft ? '' : `${activeProfile.name} (cópia)`);
+    setProfileFormMode('create');
+  }, [activeProfile.name, isDraft]);
+
+  const onOpenRenameProfile = useCallback(() => {
+    if (activeProfile.readonly || isDraft) return;
+    setProfileNameDraft(activeProfile.name);
+    setProfileFormMode('rename');
+  }, [activeProfile, isDraft]);
+
+  const onSaveProfileForm = useCallback(() => {
+    const trimmedName = profileNameDraft.trim();
+    if (trimmedName === '') return;
+
+    if (profileFormMode === 'create') {
+      if (!trustRootValid) return;
+      const created = createCustomProfile(trimmedName, trustRootJson);
+      const nextProfiles = [...customProfiles, created];
+      setCustomProfiles(nextProfiles);
+      setActiveProfileId(created.id);
+      setIsDraft(false);
+      setImportError(null);
+      setProfileFormMode('closed');
+      setProfileNameDraft('');
+      persistStore(nextProfiles, created.id);
+      return;
+    }
+
+    if (profileFormMode === 'rename' && !activeProfile.readonly) {
+      const nextProfiles = renameCustomProfile(customProfiles, activeProfile.id, trimmedName);
+      setCustomProfiles(nextProfiles);
+      setProfileFormMode('closed');
+      setProfileNameDraft('');
+      persistStore(nextProfiles, activeProfile.id);
+    }
+  }, [
+    activeProfile,
+    customProfiles,
+    persistStore,
+    profileFormMode,
+    profileNameDraft,
+    trustRootJson,
+    trustRootValid,
+  ]);
+
+  const onDeleteActiveProfile = useCallback(() => {
+    if (activeProfile.readonly || isDraft) return;
+    const nextProfiles = deleteCustomProfile(customProfiles, activeProfile.id);
+    const fallbackPreset = getDefaultPreset();
+    setCustomProfiles(nextProfiles);
+    setActiveProfileId(fallbackPreset.id);
+    setTrustRootJson(fallbackPreset.trustRootJson);
+    setIsDraft(false);
+    setImportError(null);
+    setProfileFormMode('closed');
+    persistStore(nextProfiles, fallbackPreset.id);
+  }, [activeProfile, customProfiles, isDraft, persistStore]);
+
+  const onExportActiveProfile = useCallback(() => {
+    const label = isDraft ? 'trust-root-personalizado' : activeProfile.name;
+    triggerJsonDownload(buildExportFilename(label), formatTrustRootForExport(trustRootJson));
+  }, [activeProfile.name, isDraft, trustRootJson]);
+
+  const onImportProfileFileChange = useCallback(
+    (event: ChangeEvent<HTMLInputElement>) => {
+      const file = event.target.files?.[0];
+      event.target.value = '';
+      if (!file) return;
+
+      void readTrustRootImportFile(file).then((result) => {
+        if (!result.ok) {
+          setImportError(result.error);
+          return;
+        }
+
+        if (wasm.kind === 'ready') {
+          const validation = wasm.api.validateTrustRoot(result.text);
+          const errorMessage = formatTrustRootValidationError(validation);
+          if (errorMessage !== null) {
+            setTrustRootJson(result.text);
+            setIsDraft(true);
+            setImportError(`Ficheiro "${file.name}": ${errorMessage}`);
+            return;
+          }
+
+          const created = createCustomProfile(result.suggestedName, result.text);
+          const nextProfiles = [...customProfiles, created];
+          setCustomProfiles(nextProfiles);
+          setActiveProfileId(created.id);
+          setTrustRootJson(created.trustRootJson);
+          setIsDraft(false);
+          setImportError(null);
+          setProfileFormMode('closed');
+          persistStore(nextProfiles, created.id);
+          return;
+        }
+
+        setTrustRootJson(result.text);
+        setIsDraft(true);
+        setImportError(null);
+      });
+    },
+    [customProfiles, persistStore, wasm],
+  );
 
   const onFilesSelected = useCallback((files: File[]) => {
     void parseIntakeFiles(files).then((result) => {
@@ -156,6 +392,8 @@ export function App() {
       }
       if (result.trustRootJson !== undefined) {
         setTrustRootJson(result.trustRootJson);
+        setIsDraft(true);
+        setImportError(null);
       }
 
       if (result.attached.length > 0) {
@@ -208,9 +446,19 @@ export function App() {
         setReport(null);
         setFailure(mapVerificationError(error));
       }
+      if (file.role === 'trust-root' || file.role === 'bundle') {
+        const fallback = findProfileById(customProfiles, activeProfileId) ?? getDefaultPreset();
+        setTrustRootJson(fallback.trustRootJson);
+        setIsDraft(false);
+        setImportError(null);
+      }
+      setIntakeErrors([]);
+      setIntakeAnnouncement(`${file.name} removido.`);
     },
     [verifying],
   );
+
+  const canVerify = wasm.kind === 'ready' && attestationJson.trim() !== '' && trustRootValid;
 
   const onSubmit = useCallback(
     (event: FormEvent<HTMLFormElement>) => {
@@ -223,6 +471,7 @@ export function App() {
 
   const onLoadSample = useCallback(() => {
     setAttestationJson(VALID_SAMPLE_ATTESTATION_JSON);
+    setActiveProfileId(DEV_LOCAL_PRESET_ID);
     setTrustRootJson(VALID_SAMPLE_TRUST_ROOT_JSON);
     if (wasm.kind === 'ready' && !verifying) {
       verifyAttestationNow(wasm.api, VALID_SAMPLE_ATTESTATION_JSON, VALID_SAMPLE_TRUST_ROOT_JSON);
@@ -240,7 +489,11 @@ export function App() {
 
     setAttestationJson(nextAttestation);
     if (useSampleFallback) {
+      setActiveProfileId(DEV_LOCAL_PRESET_ID);
       setTrustRootJson(nextTrustRoot);
+      setIsDraft(false);
+      setImportError(null);
+      persistStore(customProfiles, DEV_LOCAL_PRESET_ID);
     }
     verifyAttestationNow(wasm.api, nextAttestation, nextTrustRoot);
   }, [wasm, verifying, attestationJson, trustRootJson, verifyAttestationNow]);

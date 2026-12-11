@@ -107,6 +107,18 @@ impl TrustRoot {
     pub fn is_empty(&self) -> bool {
         self.keys.is_empty()
     }
+
+    /// Impressões digitais curtas (`xxxx…yyyy`) de cada chave confiável, em
+    /// ordem determinística.
+    pub fn short_fingerprints(&self) -> Vec<String> {
+        self.keys
+            .iter()
+            .map(|key| {
+                let hex = encode_hex(key);
+                format!("{}…{}", &hex[..4], &hex[hex.len() - 4..])
+            })
+            .collect()
+    }
 }
 
 /// Um witness, como o JavaScript o envia.
@@ -191,6 +203,30 @@ mod tests {
             TrustRoot::parse("não é json"),
             Err(VerifyError::InvalidTrustRoot(_))
         ));
+    }
+
+    #[test]
+    fn trust_root_short_fingerprints_are_deterministic_and_formatted() {
+        let mut bytes_a = [0x01u8; 32];
+        bytes_a[0] = 0x1f;
+        bytes_a[1] = 0x8f;
+        bytes_a[30] = 0x9a;
+        bytes_a[31] = 0x2c;
+
+        let mut bytes_b = [0x02u8; 32];
+        bytes_b[0] = 0xa3;
+        bytes_b[1] = 0x0b;
+        bytes_b[30] = 0x4d;
+        bytes_b[31] = 0x77;
+
+        let root = TrustRoot::parse(&format!(
+            "[\"{}\",\"{}\"]",
+            encode_hex(&bytes_b),
+            encode_hex(&bytes_a)
+        ))
+        .expect("parse");
+
+        assert_eq!(root.short_fingerprints(), vec!["1f8f…9a2c", "a30b…4d77"]);
     }
 
     #[test]
