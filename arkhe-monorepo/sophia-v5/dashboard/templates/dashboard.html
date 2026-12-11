@@ -4,34 +4,45 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>SOPHIA V5.0 — Auto-Hospedada</title>
+  <link rel="stylesheet" href="../../../web/shared/dashboard-reflow.css">
   <style>
-    :root { --bg:#0b1020; --panel:#141b30; --fg:#e6ecff; --muted:#8aa0cc;
-            --ok:#3ddc84; --warn:#f4b942; --bad:#e5484d; --accent:#7c6cff; }
-    * { box-sizing:border-box; }
+    :root { --bg:#0b1020; --panel:#141b30; --fg:#e6ecff; --muted:#9fb2da;
+            --border:var(--reflow-border, #566899);
+            --ok:#3ddc84; --warn:#f4b942; --bad:#f87171; --accent:#7c6cff; }
     body { margin:0; font-family:ui-monospace,"Cascadia Mono",Consolas,monospace;
-           background:var(--bg); color:var(--fg); }
-    header { padding:18px 24px; border-bottom:1px solid #1f2a4a;
-             display:flex; flex-wrap:wrap; gap:10px; justify-content:space-between; align-items:center; }
-    h1 { font-size:18px; letter-spacing:2px; margin:0; }
-    .sub { color:var(--muted); font-size:12px; }
+           font-size:0.875rem; background:var(--bg); color:var(--fg); }
+    header { padding:1rem 1.25rem; border-bottom:1px solid var(--border);
+             display:flex; flex-wrap:wrap; gap:0.625rem; justify-content:space-between; align-items:center; }
+    header > div { min-width:0; }
+    h1 { font-size:1.125rem; letter-spacing:0.1em; margin:0; overflow-wrap:anywhere; }
+    .sub { color:var(--muted); font-size:0.75rem; overflow-wrap:anywhere; }
     .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr));
-            gap:16px; padding:20px 24px; }
-    .card { background:var(--panel); border:1px solid #1f2a4a; border-radius:10px; padding:16px; }
-    .card h2 { font-size:13px; color:var(--muted); letter-spacing:1px; margin:0 0 12px;
-               text-transform:uppercase; }
-    .metric { display:flex; justify-content:space-between; padding:6px 0;
-              border-bottom:1px dashed #1f2a4a; }
+            gap:1rem; padding:1.25rem; min-width:0; }
+    .card { background:var(--panel); border:1px solid var(--border); border-radius:0.625rem;
+            padding:1rem; min-width:0; max-width:100%; }
+    .card h2 { font-size:0.8125rem; color:var(--muted); letter-spacing:0.06em; margin:0 0 0.75rem;
+               text-transform:uppercase; overflow-wrap:anywhere; }
+    .metric { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:baseline;
+              gap:0.25rem 0.75rem; padding:0.375rem 0; min-width:0;
+              border-bottom:1px dashed var(--border); }
     .metric:last-child { border-bottom:none; }
-    .metric span { color:var(--muted); }
-    .metric b { color:var(--ok); }
-    .pill { display:inline-block; padding:2px 10px; border-radius:999px;
-            font-size:11px; border:1px solid; }
+    .metric span { color:var(--muted); min-width:0; overflow-wrap:anywhere; }
+    .metric b { color:var(--ok); min-width:0; max-width:100%; overflow-wrap:anywhere; word-break:break-word; }
+    .hash-value { font-size:0.75rem; }
+    .pill { display:inline-block; padding:0.125rem 0.625rem; border-radius:999px;
+            font-size:0.75rem; border:1px solid; flex-shrink:0; }
     .ok   { color:var(--ok); border-color:var(--ok); }
     .warn { color:var(--warn); border-color:var(--warn); }
-    ul.log { list-style:none; margin:0; padding:0; font-size:12px; }
-    ul.log li { padding:3px 0; color:var(--muted); border-bottom:1px dashed #1f2a4a; }
+    ul.log { list-style:none; margin:0; padding:0; font-size:0.75rem; min-width:0; }
+    ul.log li { padding:0.25rem 0; color:var(--muted); border-bottom:1px dashed var(--border);
+                min-width:0; overflow-wrap:anywhere; word-break:break-word; }
     ul.log li b { color:var(--warn); }
-    .statusline { font-size:12px; color:var(--muted); padding:10px 24px; }
+    .statusline { font-size:0.75rem; color:var(--muted); padding:0.625rem 1.25rem; overflow-wrap:anywhere; }
+    @media (max-width: 480px) {
+      header { padding:0.75rem; }
+      .grid { padding:0.75rem; gap:0.75rem; }
+      .statusline { padding:0.5rem 0.75rem; }
+    }
   </style>
 </head>
 <body>
@@ -100,7 +111,7 @@
       $("temporal").innerHTML = t ? `
         <div class="metric"><span>blocos</span><b>${t.ledger_entries}</b></div>
         <div class="metric"><span>cadeia verificada</span><b>${t.ledger_verified ? "OK" : "FALHA"}</b></div>
-        <div class="metric"><span>último seal</span><b style="font-size:10px">${(t.last_seal||"-").slice(0,24)}</b></div>` :
+        <div class="metric"><span>último seal</span><b class="hash-wrap hash-value">${t.last_seal||"-"}</b></div>` :
         `<em>sem dados</em>`;
     }
     function renderVision(v) {
@@ -119,7 +130,7 @@
         for (const a of s.alerts.slice(-5)) alerts += `<li><b>!</b> ${a}</li>`;
       } else { alerts = `<li>sem alertas</li>`; }
       $("security").innerHTML = `<ul class="log">${alerts}</ul>` +
-        `<div class="metric"><span>baseline</span><b style="font-size:10px">${s?.baseline||"-"}</b></div>`;
+        `<div class="metric"><span>baseline</span><b class="hash-wrap hash-value">${s?.baseline||"-"}</b></div>`;
     }
     async function refresh() {
       try {

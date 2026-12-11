@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 
 import yaml
-from flask import Flask, jsonify, render_template
+from flask import Flask, Response, jsonify, render_template
 
 from sophia_local.orchestrator import LocalOrchestrator
 from sophia_local.edge_vision import EdgeVisionClient
@@ -23,6 +23,7 @@ app = Flask(__name__)
 
 # --- Estado em runtime (configurável por env) ---
 BASE_DIR = Path(__file__).resolve().parent.parent
+SHARED_REFLOW_CSS_PATH = BASE_DIR.parent / "web" / "shared" / "dashboard-reflow.css"
 CONFIG_PATH = Path(__file__).resolve().parent.parent.parent / "config" / "sophia.yaml"
 CONFIG: Dict[str, Any] = {}
 if CONFIG_PATH.exists():
@@ -69,6 +70,16 @@ def _start_background() -> None:
 @app.route("/")
 def index() -> str:
     return render_template("dashboard.html")
+
+
+@app.route("/web/shared/dashboard-reflow.css")
+def shared_reflow_css() -> Response:
+    if not SHARED_REFLOW_CSS_PATH.is_file():
+        return Response("/* dashboard-reflow.css not found */", status=404, mimetype="text/css")
+    return Response(
+        SHARED_REFLOW_CSS_PATH.read_text(encoding="utf-8"),
+        mimetype="text/css; charset=utf-8",
+    )
 
 
 @app.route("/api/status")
