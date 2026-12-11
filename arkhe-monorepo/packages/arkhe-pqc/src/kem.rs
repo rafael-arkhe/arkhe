@@ -1,8 +1,8 @@
-﻿//! FIPS 203 ML-KEM lattice key encapsulation (formerly CRYSTALS-Kyber).
+//! FIPS 203 ML-KEM lattice key encapsulation (formerly CRYSTALS-Kyber).
 
 use ml_kem::{
-    MlKem768, KeyInit,
     kem::{Ciphertext, Decapsulate, Encapsulate, Kem, KeyExport, TryKeyInit},
+    KeyInit, MlKem768,
 };
 
 #[derive(Debug)]
@@ -52,5 +52,3 @@ pub fn quantum_decapsulate(
     let ct = Ciphertext::<MlKem768>::try_from(ciphertext).map_err(|_| KemError::InvalidEncoding)?;
     Ok(dk.decapsulate(&ct).as_slice().to_vec())
 }
-
-

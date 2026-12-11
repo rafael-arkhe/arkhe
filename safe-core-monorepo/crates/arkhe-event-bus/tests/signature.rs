@@ -63,7 +63,10 @@ impl RecordingVerifier {
 
 impl SignatureVerifier for RecordingVerifier {
     fn verify(&self, message: &[u8], _signature: &[u8]) -> bool {
-        self.seen.lock().expect("not poisoned").push(message.to_vec());
+        self.seen
+            .lock()
+            .expect("not poisoned")
+            .push(message.to_vec());
         true
     }
 }
@@ -106,9 +109,7 @@ fn required_bus(verifier: Arc<dyn SignatureVerifier>) -> EventBus {
 
 #[test]
 fn required_without_a_verifier_refuses_every_publish() {
-    let bus = EventBus::new(
-        BusConfig::default().with_signature_policy(SignaturePolicy::Required),
-    );
+    let bus = EventBus::new(BusConfig::default().with_signature_policy(SignaturePolicy::Required));
     let mut subscriber = bus.subscribe(STORAGE_STORED);
 
     assert!(!bus.has_signature_verifier());
@@ -122,9 +123,8 @@ fn required_without_a_verifier_refuses_every_publish() {
     );
 
     // …or signed: the bus cannot check it, so it does not accept it.
-    let signed = event("evt_signed", json!({ "k": 1 })).with_signature(
-        EventSignature::from_bytes(vec![7u8; 64]).expect("valid signature"),
-    );
+    let signed = event("evt_signed", json!({ "k": 1 }))
+        .with_signature(EventSignature::from_bytes(vec![7u8; 64]).expect("valid signature"));
     assert_eq!(
         bus.publish(signed),
         Err(BusError::SignatureVerifierUnavailable)
@@ -132,7 +132,10 @@ fn required_without_a_verifier_refuses_every_publish() {
 
     assert!(BusError::SignatureVerifierUnavailable.is_rejection());
     assert_eq!(bus.log_len(), 0, "nothing entered the log");
-    assert_eq!(bus.current_root(), arkhe_event_bus::log::MerkleRoot::empty());
+    assert_eq!(
+        bus.current_root(),
+        arkhe_event_bus::log::MerkleRoot::empty()
+    );
     assert!(subscriber.try_recv().expect("no lag").is_none());
 }
 
@@ -332,9 +335,8 @@ fn a_verifier_that_reports_failure_is_believed() {
     }
 
     let bus = required_bus(Arc::new(RejectAll));
-    let event = event("evt_rejected", json!({ "k": 1 })).with_signature(
-        EventSignature::from_bytes(vec![0u8; 64]).expect("valid signature"),
-    );
+    let event = event("evt_rejected", json!({ "k": 1 }))
+        .with_signature(EventSignature::from_bytes(vec![0u8; 64]).expect("valid signature"));
     assert_eq!(
         bus.publish(event),
         Err(BusError::InvalidSignature {
@@ -349,7 +351,8 @@ fn an_optional_bus_verifies_a_signature_when_one_is_present() {
     let bus = EventBus::with_verifier(BusConfig::default(), Arc::new(DigestEqualityVerifier));
 
     // Unsigned: accepted.
-    bus.publish(event("evt_a", json!({ "k": 1 }))).expect("accepted");
+    bus.publish(event("evt_a", json!({ "k": 1 })))
+        .expect("accepted");
 
     // Signed correctly: accepted.
     let correct = event("evt_b", json!({ "k": 2 }));
@@ -357,9 +360,8 @@ fn an_optional_bus_verifies_a_signature_when_one_is_present() {
         .expect("accepted");
 
     // Signed incorrectly: refused, even though the policy is only Optional.
-    let wrong = event("evt_c", json!({ "k": 3 })).with_signature(
-        EventSignature::from_bytes(vec![4u8; 32]).expect("valid signature"),
-    );
+    let wrong = event("evt_c", json!({ "k": 3 }))
+        .with_signature(EventSignature::from_bytes(vec![4u8; 32]).expect("valid signature"));
     assert_eq!(
         bus.publish(wrong),
         Err(BusError::InvalidSignature {

@@ -88,7 +88,11 @@ impl ReputationMatrix {
     /// Esperança normalizada de uma proposta: `∑(rep×conf×support)/∑conf`.
     pub fn expected_support(&self, proposal_id: &str) -> f64 {
         let s = self.support_scores.get(proposal_id).copied().unwrap_or(0.0);
-        let c = self.total_confidence.get(proposal_id).copied().unwrap_or(0.0);
+        let c = self
+            .total_confidence
+            .get(proposal_id)
+            .copied()
+            .unwrap_or(0.0);
         if c <= 0.0 {
             0.0
         } else {
@@ -154,8 +158,26 @@ mod tests {
             description: "adicionar invariante".into(),
             expected_gain: 0.8,
         });
-        m.vote("P1", Voter { id: "v1".into(), reputation: 90.0, support: true, confidence: 0.9 }).unwrap();
-        m.vote("P1", Voter { id: "v2".into(), reputation: 80.0, support: false, confidence: 0.8 }).unwrap();
+        m.vote(
+            "P1",
+            Voter {
+                id: "v1".into(),
+                reputation: 90.0,
+                support: true,
+                confidence: 0.9,
+            },
+        )
+        .unwrap();
+        m.vote(
+            "P1",
+            Voter {
+                id: "v2".into(),
+                reputation: 80.0,
+                support: false,
+                confidence: 0.8,
+            },
+        )
+        .unwrap();
         let g = m.governance_matrix();
         assert!(g.table_live);
         assert_eq!(g.passed, 1);
@@ -164,7 +186,11 @@ mod tests {
     #[test]
     fn no_votes_fails() {
         let mut m = ReputationMatrix::new();
-        m.add_proposal(Proposal { id: "P2".into(), description: "x".into(), expected_gain: 0.9 });
+        m.add_proposal(Proposal {
+            id: "P2".into(),
+            description: "x".into(),
+            expected_gain: 0.9,
+        });
         let g = m.governance_matrix();
         assert_eq!(g.passed, 0, "proposta sem votos jamais passa");
     }
@@ -172,6 +198,16 @@ mod tests {
     #[test]
     fn unknown_proposal_rejected() {
         let mut m = ReputationMatrix::new();
-        assert!(m.vote("NOPE", Voter { id: "v".into(), reputation: 1.0, support: true, confidence: 1.0 }).is_err());
+        assert!(m
+            .vote(
+                "NOPE",
+                Voter {
+                    id: "v".into(),
+                    reputation: 1.0,
+                    support: true,
+                    confidence: 1.0
+                }
+            )
+            .is_err());
     }
 }

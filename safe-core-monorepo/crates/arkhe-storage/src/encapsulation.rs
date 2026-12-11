@@ -16,7 +16,9 @@
 //! discloses ("not AEAD") — but only for this specific point-to-point
 //! key-sharing path, not for local at-rest storage using `chk.rs` alone.
 
-use arkhe_crypto_pqc::kem::{encaps_key_from_bytes, kem_decapsulate, kem_encapsulate, KemError, KemKeypair};
+use arkhe_crypto_pqc::kem::{
+    encaps_key_from_bytes, kem_decapsulate, kem_encapsulate, KemError, KemKeypair,
+};
 use chacha20poly1305::aead::Aead;
 use chacha20poly1305::{ChaCha20Poly1305, Key, KeyInit, Nonce};
 use fips203::ml_kem_1024;
@@ -81,9 +83,15 @@ pub fn encapsulate_chk_key(
     let nonce_bytes = derive_nonce(&kem_ciphertext);
     let nonce = Nonce::from_slice(&nonce_bytes);
 
-    let ciphertext = cipher.encrypt(nonce, key.0.as_slice()).map_err(|_| EncapsulationError::Encrypt)?;
+    let ciphertext = cipher
+        .encrypt(nonce, key.0.as_slice())
+        .map_err(|_| EncapsulationError::Encrypt)?;
 
-    Ok(EncapsulatedChkKey { kem_ciphertext, nonce: nonce_bytes, ciphertext })
+    Ok(EncapsulatedChkKey {
+        kem_ciphertext,
+        nonce: nonce_bytes,
+        ciphertext,
+    })
 }
 
 /// Recovers the `ChkKey` using the recipient's own `KemKeypair`.
@@ -94,9 +102,12 @@ pub fn decapsulate_chk_key(
     let symmetric_key = kem_decapsulate(recipient, &encapsulated.kem_ciphertext)?;
     let cipher = ChaCha20Poly1305::new(Key::from_slice(&symmetric_key));
     let nonce = Nonce::from_slice(&encapsulated.nonce);
-    let plaintext =
-        cipher.decrypt(nonce, encapsulated.ciphertext.as_slice()).map_err(|_| EncapsulationError::Decrypt)?;
-    let key_bytes: [u8; 32] = plaintext.try_into().map_err(|_| EncapsulationError::Decrypt)?;
+    let plaintext = cipher
+        .decrypt(nonce, encapsulated.ciphertext.as_slice())
+        .map_err(|_| EncapsulationError::Decrypt)?;
+    let key_bytes: [u8; 32] = plaintext
+        .try_into()
+        .map_err(|_| EncapsulationError::Decrypt)?;
     Ok(ChkKey(key_bytes))
 }
 
@@ -130,7 +141,10 @@ mod tests {
         let eavesdropper = generate_kem_keypair().unwrap();
         let key = ChkKey([9u8; 32]);
         let encapsulated = encapsulate_chk_key(&key, recipient.encaps_key_bytes()).unwrap();
-        assert!(matches!(decapsulate_chk_key(&eavesdropper, &encapsulated), Err(EncapsulationError::Decrypt)));
+        assert!(matches!(
+            decapsulate_chk_key(&eavesdropper, &encapsulated),
+            Err(EncapsulationError::Decrypt)
+        ));
     }
 
     #[test]
@@ -140,7 +154,10 @@ mod tests {
         let mut encapsulated = encapsulate_chk_key(&key, recipient.encaps_key_bytes()).unwrap();
         let last = encapsulated.ciphertext.len() - 1;
         encapsulated.ciphertext[last] ^= 0xFF;
-        assert!(matches!(decapsulate_chk_key(&recipient, &encapsulated), Err(EncapsulationError::Decrypt)));
+        assert!(matches!(
+            decapsulate_chk_key(&recipient, &encapsulated),
+            Err(EncapsulationError::Decrypt)
+        ));
     }
 
     #[test]

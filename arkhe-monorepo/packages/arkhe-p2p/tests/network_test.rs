@@ -5,12 +5,15 @@ use arkhe_p2p::P2PMessage;
 
 #[tokio::test]
 async fn network_builds_and_listens() {
-    let config = NetworkConfig::new(Identity::generate_ed25519(), vec![
-        "/ip4/127.0.0.1/tcp/0".to_string(),
-    ]);
+    let config = NetworkConfig::new(
+        Identity::generate_ed25519(),
+        vec!["/ip4/127.0.0.1/tcp/0".to_string()],
+    );
     let mut network = Network::new(config).expect("network builds");
     assert!(
-        network.wait_for_listener(std::time::Duration::from_secs(10)).await,
+        network
+            .wait_for_listener(std::time::Duration::from_secs(10))
+            .await,
         "listener address should appear within timeout"
     );
     assert_eq!(network.listen_addrs().len(), 1);

@@ -5,4 +5,6 @@
 
 pub mod gdid;
 
-pub use gdid::{CapabilityBitmap, CrlBundle, Gdid, GdidCertificate, GdidError, GdidShort, MerkleProof};
+pub use gdid::{
+    CapabilityBitmap, CrlBundle, Gdid, GdidCertificate, GdidError, GdidShort, MerkleProof,
+};

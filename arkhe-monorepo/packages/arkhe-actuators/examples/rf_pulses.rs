@@ -4,7 +4,7 @@
 //! prints the resulting evidence bundle. Deterministic — no RNG.
 
 use arkhe_actuators::{
-    I18CalciumGuard, RfCellModulator, RfStimulationConfig, evidence_stays_in_firewall,
+    evidence_stays_in_firewall, I18CalciumGuard, RfCellModulator, RfStimulationConfig,
 };
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {

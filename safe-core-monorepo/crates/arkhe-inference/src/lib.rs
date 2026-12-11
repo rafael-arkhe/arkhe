@@ -1,11 +1,18 @@
+//! Crate documentation.
+
 #![warn(missing_docs)]
 #![deny(unsafe_code)]
 
-pub mod error;
-pub mod types;
-pub mod registry;
+/// Module `engine`.
 pub mod engine;
+/// Module `error`.
+pub mod error;
+/// Module `null`.
 pub mod null;
+/// Module `registry`.
+pub mod registry;
+/// Module `types`.
+pub mod types;
 
 #[cfg(feature = "mistralrs-backend")]
 pub mod mistralrs_backend;
@@ -16,14 +23,14 @@ pub mod candle_backend;
 #[cfg(feature = "gguf-backend")]
 pub mod gguf_backend;
 
-pub use error::InferenceError;
-pub use types::{
-    InferenceRequest, InferenceResponse, TokenUsage, FinishReason,
-    ChatMessage, ChatRole, SamplingParams, ToolDefinition, ToolCall,
-    StreamChunk, StreamEvent,
-};
-pub use registry::{ModelId, ModelRegistry, ModelCapabilities, BackendType, ModelLicense};
 pub use engine::InferenceEngine;
+pub use error::InferenceError;
 pub use null::NullEngine;
+pub use registry::{BackendType, ModelCapabilities, ModelId, ModelLicense, ModelRegistry};
+pub use types::{
+    ChatMessage, ChatRole, FinishReason, InferenceRequest, InferenceResponse, SamplingParams,
+    StreamChunk, StreamEvent, TokenUsage, ToolCall, ToolDefinition,
+};
 
+/// Type alias `InferenceResult`.
 pub type InferenceResult<T> = Result<T, InferenceError>;

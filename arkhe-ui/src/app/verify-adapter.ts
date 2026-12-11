@@ -40,6 +40,7 @@
  */
 import {
   initSync,
+  validate_trust_root,
   verify_attestation,
 } from '../../../safe-core-monorepo/crates/arkhe-verify-wasm/pkg-web/arkhe_verify_wasm.js';
 import {
@@ -60,6 +61,14 @@ export interface SyncVerifyApi {
    * malformada devolve um relatório com `ok: false` e a causa em `error`.
    */
   verifyAttestation(attestationJson: string, trustRootJson: string): AttestationReport;
+
+  /**
+   * Valida um trust root JSON através de `TrustRoot::parse` no módulo WASM.
+   *
+   * Não lança sobre entradas malformadas: devolve `ok: false` com a causa em
+   * `error` e `keyCount: 0`.
+   */
+  validateTrustRoot(trustRootJson: string): TrustRootValidation;
 }
 
 /** O que a app pode pedir ao verificador (executa num Web Worker dedicado). */
@@ -101,6 +110,8 @@ function syncApi(): SyncVerifyApi {
   return {
     verifyAttestation: (attestationJson, trustRootJson) =>
       parseReport(verify_attestation(attestationJson, trustRootJson)),
+    validateTrustRoot: (trustRootJson) =>
+      parseTrustRootValidation(validate_trust_root(trustRootJson)),
   };
 }
 

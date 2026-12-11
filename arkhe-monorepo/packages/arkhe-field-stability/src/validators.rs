@@ -206,7 +206,10 @@ mod tests {
     fn nine_members_seven_approve_satisfies() {
         let e = entry_ok();
         let set: Vec<&dyn Validator> = std::iter::repeat_n(&Approver as &dyn Validator, 7)
-            .chain(std::iter::repeat_n(&PhiGate { min_phi: 0.99 } as &dyn Validator, 2))
+            .chain(std::iter::repeat_n(
+                &PhiGate { min_phi: 0.99 } as &dyn Validator,
+                2,
+            ))
             .collect();
         let sv = aggregate_validity(&set, &e).unwrap();
         assert_eq!(sv.approved, 7);
@@ -218,7 +221,10 @@ mod tests {
     fn six_of_nine_is_boundary_not_satisfied() {
         let e = entry_ok();
         let set: Vec<&dyn Validator> = std::iter::repeat_n(&Approver as &dyn Validator, 6)
-            .chain(std::iter::repeat_n(&PhiGate { min_phi: 0.99 } as &dyn Validator, 3))
+            .chain(std::iter::repeat_n(
+                &PhiGate { min_phi: 0.99 } as &dyn Validator,
+                3,
+            ))
             .collect();
         let sv = aggregate_validity(&set, &e).unwrap();
         assert_eq!(sv.approved, 6);
@@ -276,7 +282,11 @@ mod tests {
             assert!(sv.ratio >= prev_ratio, "ratio deve ser não-decrescente");
             prev_ratio = sv.ratio;
             let strict_above_quorum = (approved as f64 / total as f64) > VALIDATOR_QUORUM;
-            assert_eq!(sv.is_satisfied(), strict_above_quorum, "approved={approved}");
+            assert_eq!(
+                sv.is_satisfied(),
+                strict_above_quorum,
+                "approved={approved}"
+            );
         }
     }
 

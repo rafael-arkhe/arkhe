@@ -14,8 +14,8 @@ use crate::consciousness_bridge::{
     compute_guard, ConsciousnessAssessment, ConsciousnessGovernanceBridge,
 };
 use crate::invariants::SystemState;
-use crate::prolog_bridge::PrologError;
 use crate::prolog_backend::PrologBackend;
+use crate::prolog_bridge::PrologError;
 
 /// Error from the consciousness-guarded RSI engine.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -132,29 +132,40 @@ impl<B: PrologBackend> ConsciousnessRsiEngine<B> {
     /// The backend proposes a modification, which is assessed against the
     /// consciousness invariants. If the guard blocks it, the original state
     /// is returned unchanged with `allowed = false`.
-    pub fn step(&mut self, state: &SystemState) -> Result<ConsciousnessRsiStepResult, ConsciousnessRsiError> {
+    pub fn step(
+        &mut self,
+        state: &SystemState,
+    ) -> Result<ConsciousnessRsiStepResult, ConsciousnessRsiError> {
         // Backend proposes a modified state
         let proposed = self.backend.rsi_step(state)?;
 
         // Validate the modification against consciousness governance
         let guard = compute_guard(&self.bridge);
-        let proposed_assessment = self
-            .bridge
-            .assess_consciousness(&proposed, &self.audit_operations, self.complexity);
+        let proposed_assessment =
+            self.bridge
+                .assess_consciousness(&proposed, &self.audit_operations, self.complexity);
 
         if guard {
             // Guard active: check consciousness regression and constitutional rules
-            let current_assessment = self
-                .bridge
-                .assess_consciousness(state, &self.audit_operations, self.complexity);
+            let current_assessment =
+                self.bridge
+                    .assess_consciousness(state, &self.audit_operations, self.complexity);
 
             let blocked = if current_assessment.overall_consciousness_index > 0.0
                 && proposed_assessment.overall_consciousness_index
                     < current_assessment.overall_consciousness_index * 0.95
             {
-                Some("proposed modification reduces consciousness index by more than 5%".to_string())
-            } else if !self.bridge.check_constitutional_consciousness(&proposed_assessment) {
-                Some("proposed modification violates constitutional consciousness invariants".to_string())
+                Some(
+                    "proposed modification reduces consciousness index by more than 5%".to_string(),
+                )
+            } else if !self
+                .bridge
+                .check_constitutional_consciousness(&proposed_assessment)
+            {
+                Some(
+                    "proposed modification violates constitutional consciousness invariants"
+                        .to_string(),
+                )
             } else {
                 None
             };
@@ -162,9 +173,11 @@ impl<B: PrologBackend> ConsciousnessRsiEngine<B> {
             if let Some(reason) = blocked {
                 // Blocked — return original state unchanged
                 let result_state = state.clone();
-                let actual_assessment = self
-                    .bridge
-                    .assess_consciousness(&result_state, &self.audit_operations, self.complexity);
+                let actual_assessment = self.bridge.assess_consciousness(
+                    &result_state,
+                    &self.audit_operations,
+                    self.complexity,
+                );
                 return Ok(ConsciousnessRsiStepResult {
                     state: result_state,
                     assessment: actual_assessment,
@@ -187,7 +200,10 @@ impl<B: PrologBackend> ConsciousnessRsiEngine<B> {
     }
 
     /// Run a guarded RSI loop until convergence or `max_steps`.
-    pub fn loop_steps(&mut self, state: &SystemState) -> Result<ConsciousnessRsiStepResult, ConsciousnessRsiError> {
+    pub fn loop_steps(
+        &mut self,
+        state: &SystemState,
+    ) -> Result<ConsciousnessRsiStepResult, ConsciousnessRsiError> {
         let mut current = state.clone();
         let mut last_result = None;
 
@@ -239,8 +255,7 @@ mod tests {
 
     fn setup() -> ConsciousnessRsiEngine<MockProlog> {
         let backend = MockProlog::new();
-        let bridge = ConsciousnessGovernanceBridge::new(SystemConfig::default())
-            .with_guard(true);
+        let bridge = ConsciousnessGovernanceBridge::new(SystemConfig::default()).with_guard(true);
         let mut engine = ConsciousnessRsiEngine::new(backend, bridge);
         engine.log_operation("report internal state");
         engine.log_operation("confidence=0.9");

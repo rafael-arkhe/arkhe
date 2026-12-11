@@ -147,7 +147,8 @@ fn late_subscribers_get_no_history_and_the_log_is_how_they_catch_up() {
     assert_eq!(ids, ["evt_1", "evt_2", "evt_3"]);
 
     // From now on the subscriber is live.
-    bus.publish(event(STORAGE_STORED, "evt_4")).expect("accepted");
+    bus.publish(event(STORAGE_STORED, "evt_4"))
+        .expect("accepted");
     let live = late.try_recv().expect("no lag").expect("delivered");
     assert_eq!(live.event_id().as_str(), "evt_4");
     assert_eq!(live.sequence().get(), 4);
@@ -178,7 +179,8 @@ fn dropping_the_bus_closes_its_subscriptions() {
     let bus = EventBus::new(BusConfig::default());
     let mut subscriber = bus.subscribe(STORAGE_STORED);
 
-    bus.publish(event(STORAGE_STORED, "evt_before")).expect("accepted");
+    bus.publish(event(STORAGE_STORED, "evt_before"))
+        .expect("accepted");
     assert!(subscriber.try_recv().expect("no lag").is_some());
 
     drop(bus);
@@ -196,9 +198,12 @@ fn delivery_carries_the_sequence_number_so_consumers_can_establish_order() {
     let bus = EventBus::new(BusConfig::default());
     let mut all = bus.subscribe_all();
 
-    bus.publish(event(STORAGE_STORED, "evt_1")).expect("accepted");
-    bus.publish(event(ATTESTATION_COMPLETED, "evt_2")).expect("accepted");
-    bus.publish(event(STORAGE_STORED, "evt_3")).expect("accepted");
+    bus.publish(event(STORAGE_STORED, "evt_1"))
+        .expect("accepted");
+    bus.publish(event(ATTESTATION_COMPLETED, "evt_2"))
+        .expect("accepted");
+    bus.publish(event(STORAGE_STORED, "evt_3"))
+        .expect("accepted");
 
     let delivered = all.drain().expect("no lag");
     let sequences: Vec<u64> = delivered.iter().map(|d| d.sequence().get()).collect();
@@ -210,7 +215,10 @@ fn delivery_carries_the_sequence_number_so_consumers_can_establish_order() {
     assert_eq!(checkpoint.sequence().get(), 2);
     assert!(bus.verify_against(&checkpoint).is_ok());
     assert_eq!(
-        bus.log().new_events_since(&checkpoint).expect("in range").len(),
+        bus.log()
+            .new_events_since(&checkpoint)
+            .expect("in range")
+            .len(),
         1
     );
 }

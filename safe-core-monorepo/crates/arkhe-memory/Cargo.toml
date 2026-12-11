@@ -19,3 +19,6 @@ rmp-serde = { workspace = true, optional = true }
 [features]
 default = []
 persistent = ["sled", "rmp-serde"]
+
+[lints]
+workspace = true

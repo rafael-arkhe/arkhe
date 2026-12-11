@@ -4,11 +4,13 @@ on:
     branches: ['main']
     paths:
       - 'verification/arkhe-proof-release/**'
+      - 'safe-core-monorepo/crates/arkhe-verify-primitives/**'
       - '.github/workflows/build-verify-wasm.yml'
   pull_request:
     branches: ['main']
     paths:
       - 'verification/arkhe-proof-release/**'
+      - 'safe-core-monorepo/crates/arkhe-verify-primitives/**'
       - '.github/workflows/build-verify-wasm.yml'
   workflow_dispatch:
 concurrency:
@@ -65,8 +67,8 @@ jobs:
           BASELINE_WASM_BYTES: '562849'
           MAX_WASM_BYTES: '380000'
         run: |
-          cargo build --locked --profile wasm-release --target wasm32-unknown-unknown -p arkhe-verify-wasm 2>&1 | tee artifacts/wasm-build.txt
-          raw_wasm="target/wasm32-unknown-unknown/wasm-release/arkhe_verify_wasm.wasm"
+          cargo build --locked --profile wasm-release --target wasm32-unknown-unknown -p arkhe-policy-verify-wasm 2>&1 | tee artifacts/wasm-build.txt
+          raw_wasm="target/wasm32-unknown-unknown/wasm-release/arkhe_policy_verify_wasm.wasm"
           raw_bytes=$(wc -c < "$raw_wasm")
           wasm-opt -Oz --strip-debug \
             --enable-bulk-memory \

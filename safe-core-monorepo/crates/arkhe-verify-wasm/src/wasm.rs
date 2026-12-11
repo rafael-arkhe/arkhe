@@ -145,6 +145,51 @@ pub fn verify_attestation(attestation_json: &str, trust_root_json: &str) -> Stri
     render_report(&verify_attestation_inner(attestation_json, &trust_root))
 }
 
+/// Valida um trust root JSON usando [`TrustRoot::parse`], sem lançar.
+///
+/// Devolve uma `String` JSON com a forma:
+///
+/// ```json
+/// {"ok":true,"key_count":3,"fingerprints":["1f8f…9a2c"],"error":null}
+/// ```
+///
+/// Um trust root vazio (`[]`) devolve `ok: true` e `key_count: 0`; entradas
+/// malformadas ou chaves que não tenham 32 bytes em hex devolvem `ok: false`,
+/// `key_count: 0` e a causa em `error`.
+#[wasm_bindgen]
+pub fn validate_trust_root(trust_root_json: &str) -> String {
+    #[derive(serde::Serialize)]
+    struct TrustRootValidationReport {
+        ok: bool,
+        key_count: usize,
+        fingerprints: Vec<String>,
+        error: Option<String>,
+    }
+
+    let report = match TrustRoot::parse(trust_root_json) {
+        Ok(trust_root) => TrustRootValidationReport {
+            ok: true,
+            key_count: trust_root.len(),
+            fingerprints: trust_root.short_fingerprints(),
+            error: None,
+        },
+        Err(err) => TrustRootValidationReport {
+            ok: false,
+            key_count: 0,
+            fingerprints: Vec::new(),
+            error: Some(err.to_string()),
+        },
+    };
+
+    match serde_json::to_string(&report) {
+        Ok(json) => json,
+        Err(err) => format!(
+            "{{\"ok\":false,\"key_count\":0,\"fingerprints\":[],\"error\":\"falha ao serializar a validação do trust root: {}\"}}",
+            err.to_string().replace('"', "'")
+        ),
+    }
+}
+
 /// A raiz Merkle RFC 6962 de uma lista de folhas, em hex.
 ///
 /// - `leaves_hex_json`: um array JSON de folhas em hex, ex.: `["616263"]`.
@@ -215,7 +260,10 @@ mod tests {
             b"abc",
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         ));
-        assert!(!verify_sha256(b"abcd", "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"));
+        assert!(!verify_sha256(
+            b"abcd",
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        ));
         assert_eq!(
             sha256_hex(b""),
             "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
@@ -235,10 +283,25 @@ mod tests {
         let signature = signing_key(1).sign(message).to_bytes();
         let trust_root = format!("[\"{}\"]", public_hex(1));
 
-        assert!(verify_signature(message, &signature, &public_hex(1), &trust_root));
-        assert!(!verify_signature(message, &signature, &public_hex(2), &trust_root));
+        assert!(verify_signature(
+            message,
+            &signature,
+            &public_hex(1),
+            &trust_root
+        ));
+        assert!(!verify_signature(
+            message,
+            &signature,
+            &public_hex(2),
+            &trust_root
+        ));
         // Trust root malformado não confia em nada, em vez de lançar.
-        assert!(!verify_signature(message, &signature, &public_hex(1), "não é json"));
+        assert!(!verify_signature(
+            message,
+            &signature,
+            &public_hex(1),
+            "não é json"
+        ));
     }
 
     #[test]
@@ -254,18 +317,38 @@ mod tests {
         let witnesses_json = serde_json::to_string(&witnesses).expect("serializa");
         let trust_root = format!("[\"{}\",\"{}\"]", public_hex(1), public_hex(2));
 
-        assert!(verify_witness_quorum(subject, &witnesses_json, &trust_root, 2));
+        assert!(verify_witness_quorum(
+            subject,
+            &witnesses_json,
+            &trust_root,
+            2
+        ));
         // Quórum de 1 é rejeitado mesmo com 2 witnesses válidos.
-        assert!(!verify_witness_quorum(subject, &witnesses_json, &trust_root, 1));
+        assert!(!verify_witness_quorum(
+            subject,
+            &witnesses_json,
+            &trust_root,
+            1
+        ));
         // Uma testemunha só não basta para 2.
         let one = serde_json::to_string(&witnesses[..1]).expect("serializa");
         assert!(!verify_witness_quorum(subject, &one, &trust_root, 2));
         // A mesma testemunha repetida não forja um quórum de 2.
         let repeated = vec![witnesses[0].clone(), witnesses[0].clone()];
         let repeated_json = serde_json::to_string(&repeated).expect("serializa");
-        assert!(!verify_witness_quorum(subject, &repeated_json, &trust_root, 2));
+        assert!(!verify_witness_quorum(
+            subject,
+            &repeated_json,
+            &trust_root,
+            2
+        ));
         // JSON de witnesses inválido: false, não pânico.
-        assert!(!verify_witness_quorum(subject, "{não é json}", &trust_root, 2));
+        assert!(!verify_witness_quorum(
+            subject,
+            "{não é json}",
+            &trust_root,
+            2
+        ));
     }
 
     #[test]
@@ -313,5 +396,52 @@ mod tests {
     #[test]
     fn the_subject_wrapper_is_empty_for_invalid_input() {
         assert_eq!(attestation_subject_hex("não é json"), "");
+    }
+
+    #[test]
+    fn validate_trust_root_reports_key_count_fingerprints_and_errors() {
+        let key1 = public_hex(1);
+        let key2 = public_hex(2);
+        let valid_json = format!("[\"{key1}\",\"{key2}\",\"{key1}\"]");
+        let valid_report: serde_json::Value =
+            serde_json::from_str(&validate_trust_root(&valid_json)).expect("JSON válido");
+        assert_eq!(valid_report["ok"], true);
+        assert_eq!(valid_report["key_count"], 2);
+        assert_eq!(
+            valid_report["fingerprints"]
+                .as_array()
+                .expect("array")
+                .len(),
+            2
+        );
+        assert!(valid_report["error"].is_null());
+
+        let empty_report: serde_json::Value =
+            serde_json::from_str(&validate_trust_root("[]")).expect("JSON válido");
+        assert_eq!(empty_report["ok"], true);
+        assert_eq!(empty_report["key_count"], 0);
+        assert!(empty_report["fingerprints"]
+            .as_array()
+            .expect("array")
+            .is_empty());
+        assert!(empty_report["error"].is_null());
+
+        let invalid_json: serde_json::Value =
+            serde_json::from_str(&validate_trust_root("não é json")).expect("JSON válido");
+        assert_eq!(invalid_json["ok"], false);
+        assert_eq!(invalid_json["key_count"], 0);
+        assert!(invalid_json["error"]
+            .as_str()
+            .expect("string")
+            .contains("trust root inválido"));
+
+        let wrong_len: serde_json::Value =
+            serde_json::from_str(&validate_trust_root("[\"abcd\"]")).expect("JSON válido");
+        assert_eq!(wrong_len["ok"], false);
+        assert_eq!(wrong_len["key_count"], 0);
+        assert!(wrong_len["error"]
+            .as_str()
+            .expect("string")
+            .contains("esperava 32 bytes"));
     }
 }

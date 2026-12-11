@@ -93,7 +93,9 @@ impl BuzzBridge {
     pub async fn fetch_channel_messages(&self, group_id: &str) -> Result<Vec<String>> {
         let filter = Self::channel_filter(group_id, false);
         if self.client.relays().await.is_empty() {
-            return Err(anyhow!("no relays connected — NIP-29 channel fetch requires a live relay"));
+            return Err(anyhow!(
+                "no relays connected — NIP-29 channel fetch requires a live relay"
+            ));
         }
         let events = self
             .client
@@ -113,7 +115,8 @@ mod tests {
     fn channel_message_tags_include_h_t() {
         let mut m = ChannelMessage::new("arkhe-core", "selo do experimento XYZ");
         m.topics.push("seal".into());
-        m.mentions.push("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".into());
+        m.mentions
+            .push("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".into());
         let tags = m.tags();
         let has_h = tags
             .iter()

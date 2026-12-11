@@ -3,7 +3,9 @@
 //! Wraps [`arkhe_crypto_pqc::HybridKeyPair`] with a [`WalletPolicy`] that
 //! controls how strictly a signature must satisfy both sub-schemes.
 
-use arkhe_crypto_pqc::{generate_hybrid_keypair, HybridKeyPair, HybridSignature, PqcSignatureError};
+use arkhe_crypto_pqc::{
+    generate_hybrid_keypair, HybridKeyPair, HybridSignature, PqcSignatureError,
+};
 
 use crate::wallets::policy::WalletPolicy;
 use crate::InvariantVerdict;
@@ -28,7 +30,11 @@ impl ArkheWallet {
     /// Generates a fresh wallet under the given policy.
     pub fn generate(policy: WalletPolicy) -> Result<Self, WalletError> {
         let keypair = generate_hybrid_keypair()?;
-        Ok(Self { keypair, policy, classical_key_exposed: false })
+        Ok(Self {
+            keypair,
+            policy,
+            classical_key_exposed: false,
+        })
     }
 
     pub fn policy(&self) -> WalletPolicy {

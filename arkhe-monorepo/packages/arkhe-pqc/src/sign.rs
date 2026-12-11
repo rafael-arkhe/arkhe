@@ -1,8 +1,8 @@
-﻿//! FIPS 204 ML-DSA lattice digital signatures (formerly CRYSTALS-Dilithium).
+//! FIPS 204 ML-DSA lattice digital signatures (formerly CRYSTALS-Dilithium).
 
 use ml_dsa::{
-    EncodedVerifyingKey, Generate, Keypair, MlDsa87, Signer, Signature as MlsSignature, SigningKey,
-    Verifier, VerifyingKey, signature::SignatureEncoding,
+    signature::SignatureEncoding, EncodedVerifyingKey, Generate, Keypair, MlDsa87,
+    Signature as MlsSignature, Signer, SigningKey, Verifier, VerifyingKey,
 };
 use ml_kem::KeyExport;
 
@@ -50,11 +50,12 @@ pub fn quantum_verify(
     message: &[u8],
     signature: &[u8],
 ) -> Result<(), SignatureError> {
-let enc = EncodedVerifyingKey::<MlDsa87>::try_from(public)
+    let enc = EncodedVerifyingKey::<MlDsa87>::try_from(public)
         .map_err(|_| SignatureError::InvalidPublicKey)?;
     let pk: VerifyingKey<MlDsa87> = VerifyingKey::decode(&enc);
     let sig = MlsSignature::try_from(signature).map_err(|_| SignatureError::InvalidSignature)?;
-    pk.verify(message, &sig).map_err(|_| SignatureError::Mismatch)
+    pk.verify(message, &sig)
+        .map_err(|_| SignatureError::Mismatch)
 }
 
 /// Ergonomic verify bound to a QuantumSignature.
@@ -69,7 +70,9 @@ pub struct QuantumSigner {
 
 impl QuantumSigner {
     pub fn new() -> Self {
-        Self { signing_key: SigningKey::<MlDsa87>::generate() }
+        Self {
+            signing_key: SigningKey::<MlDsa87>::generate(),
+        }
     }
 
     pub fn sign(&self, message: &[u8]) -> QuantumSignature {
@@ -90,4 +93,3 @@ impl Default for QuantumSigner {
         Self::new()
     }
 }
-

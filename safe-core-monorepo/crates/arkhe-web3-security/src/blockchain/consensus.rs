@@ -46,7 +46,11 @@ mod tests {
 
     #[test]
     fn duplicate_identity_is_sybil() {
-        let ids = vec!["node-a".to_string(), "node-b".to_string(), "node-a".to_string()];
+        let ids = vec![
+            "node-a".to_string(),
+            "node-b".to_string(),
+            "node-a".to_string(),
+        ];
         assert!(!check_no_sybil(&ids).holds());
     }
 

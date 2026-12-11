@@ -35,12 +35,13 @@
 //! `I534A..E` + `I535A`), kernel exit 0 — verificado neste crate pelo teste de
 //! integração FFI. Zero `unsafe`; zero dependências externas novas.
 
+#![warn(missing_docs)]
 pub mod gate;
 
 pub use gate::{
-    allowed, commitments, evaluate, is_well_formed, phi_to_x1e4, proofs, reject_message,
-    retained_after, GateAudit, GateDecision, GateVerdict, RejectReason, TranscriptStep,
-    CEILING_GAP1_X1E4, FLOOR_GAP1_X1E4, SCALE_X1E4, i535a_commits_le_proofs,
+    allowed, commitments, evaluate, i535a_commits_le_proofs, is_well_formed, phi_to_x1e4, proofs,
+    reject_message, retained_after, GateAudit, GateDecision, GateVerdict, RejectReason,
+    TranscriptStep, CEILING_GAP1_X1E4, FLOOR_GAP1_X1E4, SCALE_X1E4,
 };
 
 /// Nomes exatos das invariantes do gate (ordem do `#check` no núcleo

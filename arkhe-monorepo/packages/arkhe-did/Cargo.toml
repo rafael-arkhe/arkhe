@@ -16,5 +16,5 @@ hex = "0.4"
 anyhow = "1"
 rand = "0.8"
 
-[lints.rust]
-unsafe_code = "deny"
+[lints]
+workspace = true

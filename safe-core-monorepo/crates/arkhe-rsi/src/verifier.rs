@@ -54,7 +54,8 @@ impl Verifier {
             }
         }
 
-        if record.checkpoint_status == CheckpointStatus::RolledBack && record.rollback_id.is_none() {
+        if record.checkpoint_status == CheckpointStatus::RolledBack && record.rollback_id.is_none()
+        {
             return Err(RsiError::RollbackMissingId);
         }
 
@@ -106,7 +107,12 @@ mod tests {
     use super::*;
     use arkhe_rsi_core::{Artifact, ArtifactKind, EvaluationResult};
 
-    fn record(iteration: u64, content: &str, score: f64, previous_hash: Option<Digest>) -> IterationRecord {
+    fn record(
+        iteration: u64,
+        content: &str,
+        score: f64,
+        previous_hash: Option<Digest>,
+    ) -> IterationRecord {
         let artifact = Artifact::new(ArtifactKind::Code, content);
         IterationRecord::new(
             iteration,

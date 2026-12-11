@@ -24,7 +24,6 @@ impl CapabilityToken {
     /// Both the action and the resource must be listed. Expiry is not consulted
     /// here; the caller is responsible for checking [`Self::expires_at`].
     pub fn can(&self, action: &str, resource: &str) -> bool {
-        self.actions.iter().any(|a| a == action)
-            && self.resources.iter().any(|r| r == resource)
+        self.actions.iter().any(|a| a == action) && self.resources.iter().any(|r| r == resource)
     }
 }

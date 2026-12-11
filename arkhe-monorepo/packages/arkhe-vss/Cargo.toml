@@ -19,14 +19,5 @@ rand = "0.8"
 
 [dev-dependencies]
 
-[lints.rust]
-unsafe_code = "deny"
-missing_docs = "warn"
-
-# Honestidade (precedentes blocos 990/1004/1006/1011):
-#  - O teste de reconstrução usa Lagrange em x = 0: a_0 = f(0) e o segredo. As
-#    shares sao f(1)..f(n), nunca f(0) — nenhuma share "vaza" o segredo.
-#  - O dealer malicioso e simulado por adulteracao de uma share; a verificacao
-#    g^{s_i} = prod C_k^{i^k} detecta a divergencia e gera complaints.
-#  - Verificabilidade do Feldman VSS E condicional a honestidade do dealer:
-#    este crate materializa a deteccao, nao a eliminacao da suposicao.
+[lints]
+workspace = true

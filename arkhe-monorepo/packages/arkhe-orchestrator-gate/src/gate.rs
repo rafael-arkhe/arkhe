@@ -100,9 +100,7 @@ pub fn phi_to_x1e4(phi: f64) -> Option<u64> {
 /// I534: autorização de passo = `verified` E `FLOOR < Φ ≤ CEILING`.
 #[must_use]
 pub fn allowed(verdict: GateVerdict, phi_x1e4: u64) -> bool {
-    verdict == GateVerdict::Verified
-        && FLOOR_GAP1_X1E4 < phi_x1e4
-        && phi_x1e4 <= CEILING_GAP1_X1E4
+    verdict == GateVerdict::Verified && FLOOR_GAP1_X1E4 < phi_x1e4 && phi_x1e4 <= CEILING_GAP1_X1E4
 }
 
 /// Decisão tipada do gate (I534-A/B/C): nunca autoriza sem `verified`, abaixo
@@ -151,7 +149,10 @@ pub fn commitments(steps: &[TranscriptStep]) -> u64 {
 /// N.º de provas verificadas (veredito `verified`, com ou sem commit).
 #[must_use]
 pub fn proofs(steps: &[TranscriptStep]) -> u64 {
-    steps.iter().filter(|s| s.verdict == GateVerdict::Verified).count() as u64
+    steps
+        .iter()
+        .filter(|s| s.verdict == GateVerdict::Verified)
+        .count() as u64
 }
 
 /// Restrição do gate (espelho I535 `well_formed`): todo commit exige `verified`.
@@ -279,10 +280,22 @@ mod tests {
             return vec![Vec::new()];
         }
         let options = [
-            TranscriptStep { verdict: GateVerdict::Verified, commit: false },
-            TranscriptStep { verdict: GateVerdict::Verified, commit: true },
-            TranscriptStep { verdict: GateVerdict::Rejected, commit: false },
-            TranscriptStep { verdict: GateVerdict::Rejected, commit: true },
+            TranscriptStep {
+                verdict: GateVerdict::Verified,
+                commit: false,
+            },
+            TranscriptStep {
+                verdict: GateVerdict::Verified,
+                commit: true,
+            },
+            TranscriptStep {
+                verdict: GateVerdict::Rejected,
+                commit: false,
+            },
+            TranscriptStep {
+                verdict: GateVerdict::Rejected,
+                commit: true,
+            },
         ];
         let mut out = Vec::new();
         for p in steps(len - 1) {
@@ -361,7 +374,10 @@ mod tests {
         // A banda inteira conservadora (5774, 9999] ×10⁻⁴ está estritamente
         // dentro da faixa f64 real `gap1_satisfied` (0.577350…, 0.9999].
         for phi_x1e4 in 5_775..=9_999 {
-            assert!(gap1_satisfied(phi_x1e4 as f64 / SCALE_X1E4 as f64), "Φ={phi_x1e4}");
+            assert!(
+                gap1_satisfied(phi_x1e4 as f64 / SCALE_X1E4 as f64),
+                "Φ={phi_x1e4}"
+            );
         }
     }
 
@@ -393,8 +409,14 @@ mod tests {
         // `well_formed` denuncia o passo — é a hipótese que faz o trabalho.
         // A implicação material `well_formed ⟹ commits ≤ provas` é vacuamente
         // verdade para mal-formados; a conta expõe a violação.
-        let bad = [TranscriptStep { verdict: GateVerdict::Rejected, commit: true }];
-        assert!(!is_well_formed(&bad), "commit sem verified tem de ser mal-formado");
+        let bad = [TranscriptStep {
+            verdict: GateVerdict::Rejected,
+            commit: true,
+        }];
+        assert!(
+            !is_well_formed(&bad),
+            "commit sem verified tem de ser mal-formado"
+        );
         assert_eq!(commitments(&bad), 1);
         assert_eq!(proofs(&bad), 0);
         assert!(
@@ -429,8 +451,15 @@ mod tests {
     fn audit_rejects_without_verified() {
         let mut audit = GateAudit::new();
         let err = audit.try_record(0, 1, GateVerdict::Rejected, 0.9517, 1.0, 0.96);
-        assert!(matches!(err, Err(RecordError::Gate(RejectReason::NoVerifiedProof))));
-        assert_eq!(audit.ledger().entries().len(), 0, "nada gravado sem verified");
+        assert!(matches!(
+            err,
+            Err(RecordError::Gate(RejectReason::NoVerifiedProof))
+        ));
+        assert_eq!(
+            audit.ledger().entries().len(),
+            0,
+            "nada gravado sem verified"
+        );
     }
 
     #[test]
@@ -438,32 +467,55 @@ mod tests {
         let mut audit = GateAudit::new();
         // Φ=0.5 < piso (V3, rejeitado por Gap-1).
         let low = audit.try_record(0, 1, GateVerdict::Verified, 0.5, 0.5, 0.5);
-        assert!(matches!(low, Err(RecordError::Gate(RejectReason::BelowFloor))));
+        assert!(matches!(
+            low,
+            Err(RecordError::Gate(RejectReason::BelowFloor))
+        ));
         // Φ=1.0 > teto.
         let high = audit.try_record(1, 2, GateVerdict::Verified, 1.0, 1.0, 1.0);
-        assert!(matches!(high, Err(RecordError::Gate(RejectReason::AboveCeiling))));
-        assert_eq!(audit.ledger().entries().len(), 0, "nada gravado fora da banda");
+        assert!(matches!(
+            high,
+            Err(RecordError::Gate(RejectReason::AboveCeiling))
+        ));
+        assert_eq!(
+            audit.ledger().entries().len(),
+            0,
+            "nada gravado fora da banda"
+        );
     }
 
     #[test]
     fn audit_records_allowed_and_integrity_ok() {
         let mut audit = GateAudit::new();
         // Ω=0.9517, Σ=1.0, Λ=0.96 → Φ=0.9646 (canônico, I511 banda).
-        audit.try_record(0, 1, GateVerdict::Verified, 0.9517, 1.0, 0.96).unwrap();
-        audit.try_record(1, 2, GateVerdict::Verified, 0.9517, 1.0, 0.96).unwrap();
+        audit
+            .try_record(0, 1, GateVerdict::Verified, 0.9517, 1.0, 0.96)
+            .unwrap();
+        audit
+            .try_record(1, 2, GateVerdict::Verified, 0.9517, 1.0, 0.96)
+            .unwrap();
         let ledger = audit.ledger();
         assert_eq!(ledger.entries().len(), 2);
-        assert_eq!(ledger.verify_integrity(), arkhe_field_stability::IntegrityStatus::Ok);
+        assert_eq!(
+            ledger.verify_integrity(),
+            arkhe_field_stability::IntegrityStatus::Ok
+        );
         assert!((ledger.mean_phi() - 0.9646).abs() < 1e-4);
     }
 
     #[test]
     fn audit_gravity1_still_applies() {
         let mut audit = GateAudit::new();
-        audit.try_record(0, 5, GateVerdict::Verified, 0.9517, 1.0, 0.96).unwrap();
+        audit
+            .try_record(0, 5, GateVerdict::Verified, 0.9517, 1.0, 0.96)
+            .unwrap();
         let err = audit.try_record(1, 5, GateVerdict::Verified, 0.9517, 1.0, 0.96);
         assert!(matches!(err, Err(RecordError::Ledger(msg)) if msg.contains(GRAVITY_1)));
-        assert_eq!(audit.ledger().entries().len(), 1, "cadeia intacta (Loopseal-2)");
+        assert_eq!(
+            audit.ledger().entries().len(),
+            1,
+            "cadeia intacta (Loopseal-2)"
+        );
     }
 
     #[test]

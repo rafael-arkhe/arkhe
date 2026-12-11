@@ -41,7 +41,11 @@ impl Node {
     /// The node's genuine topology invariant (the Chern–Simons helicity).
     pub fn helicity(&self, iterations: usize) -> f64 {
         helicity(
-            (&self.field.omega_x, &self.field.omega_y, &self.field.omega_z),
+            (
+                &self.field.omega_x,
+                &self.field.omega_y,
+                &self.field.omega_z,
+            ),
             self.field.config.dx(),
             iterations,
         )
@@ -174,7 +178,13 @@ mod tests {
     fn coherent_majority_reported() {
         // Deterministic phases: 4 share ~0, 1 is anti-phase.
         let mut overlay = Overlay::new(Dispersion::new(2.0, 4.0));
-        for (id, phase) in [(1u64, 0.1), (2, 0.12), (3, 0.09), (4, 0.11), (5, std::f64::consts::PI)] {
+        for (id, phase) in [
+            (1u64, 0.1),
+            (2, 0.12),
+            (3, 0.09),
+            (4, 0.11),
+            (5, std::f64::consts::PI),
+        ] {
             let e = EchoSignal::new(id, 1, 1, 0.0, 4.0, phase, 0.2, 0.5, vec![]);
             overlay.register(PeerId(id));
             overlay.relay(e);

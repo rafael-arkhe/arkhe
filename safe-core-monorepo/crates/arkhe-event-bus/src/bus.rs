@@ -409,10 +409,7 @@ impl EventBus {
     }
 
     /// A bus that verifies signatures with `verifier`.
-    pub fn with_verifier(
-        config: BusConfig,
-        verifier: Arc<dyn SignatureVerifier>,
-    ) -> Self {
+    pub fn with_verifier(config: BusConfig, verifier: Arc<dyn SignatureVerifier>) -> Self {
         Self {
             verifier: Some(verifier),
             ..Self::new(config)
@@ -533,8 +530,7 @@ impl EventBus {
         let receiver = {
             let mut all_topics = lock(&self.all_topics);
             let capacity = self.config.channel_capacity;
-            let sender = all_topics
-                .get_or_insert_with(|| broadcast::channel(capacity).0);
+            let sender = all_topics.get_or_insert_with(|| broadcast::channel(capacity).0);
             sender.subscribe()
         };
 
@@ -739,7 +735,10 @@ mod tests {
 
         // `tokio`'s broadcast channel panics at capacity 0; configuration must
         // not be able to panic a library.
-        assert_eq!(BusConfig::new().with_channel_capacity(0).channel_capacity(), 1);
+        assert_eq!(
+            BusConfig::new().with_channel_capacity(0).channel_capacity(),
+            1
+        );
         assert_eq!(
             BusConfig::new()
                 .with_signature_policy(SignaturePolicy::Required)
@@ -814,9 +813,11 @@ mod tests {
         assert_eq!(all.topic(), None);
         assert_eq!(bus.all_topics_subscriber_count(), 1);
 
-        bus.publish(event(STORAGE_STORED, "evt_a")).expect("accepted");
+        bus.publish(event(STORAGE_STORED, "evt_a"))
+            .expect("accepted");
         bus.publish(event(ALERTS, "evt_b")).expect("accepted");
-        bus.publish(event(ATTESTATION_FAILED, "evt_c")).expect("accepted");
+        bus.publish(event(ATTESTATION_FAILED, "evt_c"))
+            .expect("accepted");
 
         let seen: Vec<String> = all
             .drain()
@@ -832,7 +833,8 @@ mod tests {
         let bus = EventBus::new(BusConfig::default());
         let mut subscriber = bus.subscribe(STORAGE_STORED);
 
-        bus.publish(event(STORAGE_STORED, "evt_same")).expect("accepted");
+        bus.publish(event(STORAGE_STORED, "evt_same"))
+            .expect("accepted");
         let root_after_first = bus.current_root();
 
         match bus.publish(event(STORAGE_STORED, "evt_same")) {
@@ -851,9 +853,8 @@ mod tests {
 
     #[test]
     fn required_policy_without_a_verifier_refuses_every_publish() {
-        let bus = EventBus::new(
-            BusConfig::default().with_signature_policy(SignaturePolicy::Required),
-        );
+        let bus =
+            EventBus::new(BusConfig::default().with_signature_policy(SignaturePolicy::Required));
         let mut subscriber = bus.subscribe(STORAGE_STORED);
 
         assert!(!bus.has_signature_verifier());
@@ -867,9 +868,8 @@ mod tests {
             Err(BusError::SignatureVerifierUnavailable)
         );
 
-        let signed = event(STORAGE_STORED, "evt_s").with_signature(
-            EventSignature::from_bytes(vec![1u8; 64]).expect("valid signature"),
-        );
+        let signed = event(STORAGE_STORED, "evt_s")
+            .with_signature(EventSignature::from_bytes(vec![1u8; 64]).expect("valid signature"));
         assert_eq!(
             bus.publish(signed),
             Err(BusError::SignatureVerifierUnavailable)
@@ -882,13 +882,12 @@ mod tests {
 
     #[test]
     fn required_policy_refuses_missing_and_invalid_signatures() {
-        let verifier: Arc<dyn SignatureVerifier> =
-            Arc::new(|message: &[u8], signature: &[u8]| {
-                // A deliberately trivial stand-in for a real scheme: it proves
-                // the *plumbing* (the bus hands the verifier exactly the signing
-                // bytes), not any cryptography.
-                !message.is_empty() && signature == [7u8; 64].as_slice()
-            });
+        let verifier: Arc<dyn SignatureVerifier> = Arc::new(|message: &[u8], signature: &[u8]| {
+            // A deliberately trivial stand-in for a real scheme: it proves
+            // the *plumbing* (the bus hands the verifier exactly the signing
+            // bytes), not any cryptography.
+            !message.is_empty() && signature == [7u8; 64].as_slice()
+        });
         let bus = EventBus::with_verifier(
             BusConfig::default().with_signature_policy(SignaturePolicy::Required),
             verifier,
@@ -1005,10 +1004,12 @@ mod tests {
     #[test]
     fn log_snapshots_are_point_in_time() {
         let bus = EventBus::new(BusConfig::default());
-        bus.publish(event(STORAGE_STORED, "evt_1")).expect("accepted");
+        bus.publish(event(STORAGE_STORED, "evt_1"))
+            .expect("accepted");
 
         let snapshot = bus.log();
-        bus.publish(event(STORAGE_STORED, "evt_2")).expect("accepted");
+        bus.publish(event(STORAGE_STORED, "evt_2"))
+            .expect("accepted");
 
         assert_eq!(snapshot.len(), 1);
         assert_eq!(bus.log_len(), 2);
@@ -1025,7 +1026,10 @@ mod tests {
 
         let checkpoint = bus.checkpoint_at(SequenceNumber::new(2)).expect("ok");
         assert!(bus.verify_against(&checkpoint).is_ok());
-        assert_eq!(checkpoint.root(), bus.log().root_at(SequenceNumber::new(2)).expect("ok"));
+        assert_eq!(
+            checkpoint.root(),
+            bus.log().root_at(SequenceNumber::new(2)).expect("ok")
+        );
 
         // A rewritten prefix is refused.
         let rewritten = EventLog::restore(vec![

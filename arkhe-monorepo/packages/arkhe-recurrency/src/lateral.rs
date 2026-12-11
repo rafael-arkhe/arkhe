@@ -215,7 +215,10 @@ mod tests {
         let ff = field.feedforward_ranking(&q);
         let relaxed = field.relaxed_ranking(&q);
         assert_eq!(ff[0], 0, "feedforward must pick A");
-        assert_eq!(relaxed[0], 1, "lateral recurrency must warp the winner to B");
+        assert_eq!(
+            relaxed[0], 1,
+            "lateral recurrency must warp the winner to B"
+        );
     }
 
     #[test]
@@ -230,7 +233,11 @@ mod tests {
         assert_ne!(before[0], 0, "sanity: lateral warp present before");
         field.perturb(0.0);
         let after = field.relaxed_ranking(&q);
-        assert_eq!(after, field.feedforward_ranking(&q), "disrupted laterals must collapse to identity");
+        assert_eq!(
+            after,
+            field.feedforward_ranking(&q),
+            "disrupted laterals must collapse to identity"
+        );
     }
 
     #[test]
@@ -246,6 +253,9 @@ mod tests {
         field.perturb(0.0);
         let after = field.feedforward_accuracy(&queries, &labels);
         assert!((before - 1.0).abs() < 1e-12);
-        assert!((after - before).abs() < 1e-12, "identity decoding must persist");
+        assert!(
+            (after - before).abs() < 1e-12,
+            "identity decoding must persist"
+        );
     }
 }

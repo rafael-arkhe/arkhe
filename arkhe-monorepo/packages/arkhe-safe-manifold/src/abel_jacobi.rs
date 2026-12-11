@@ -2,8 +2,8 @@
 //!
 //! Thin wrappers over [`SafeManifold`] methods for 16D projection.
 
-use crate::safe_manifold::{SafeManifold, ManifoldPoint, ManifoldProfile};
-use crate::invariants::{SystemState, SystemConfig};
+use crate::invariants::{SystemConfig, SystemState};
+use crate::safe_manifold::{ManifoldPoint, ManifoldProfile, SafeManifold};
 
 /// Project a state onto the 16D SafeManifold.
 pub fn embed_state(state: &SystemState, config: &SystemConfig) -> ManifoldPoint {

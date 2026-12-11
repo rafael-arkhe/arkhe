@@ -38,7 +38,7 @@ fn miri_error_path_zeroize() {
         let bad_seed = [0u8; 64];
         let identity = derive_master_identity(&bad_seed, "panic-test").unwrap();
         let _alive = &identity; // keeps identity alive across the deliberate panic
-        // Force a panic after identity is created (zeroize-on-unwind path)
+                                // Force a panic after identity is created (zeroize-on-unwind path)
         panic!("intentional panic to test unwind safety");
     });
     assert!(result.is_err());

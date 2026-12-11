@@ -9,4 +9,4 @@ pub mod reputation;
 
 pub use certifier::{Certificate, Certifier, VerificationStatus};
 pub use governance::{GovernanceMatrix, Proposal, ReputationMatrix, Voter};
-pub use reputation::{ReputationScore, TOON_DECAY_DAYS, evaluate_node_reputation};
+pub use reputation::{evaluate_node_reputation, ReputationScore, TOON_DECAY_DAYS};

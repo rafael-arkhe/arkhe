@@ -107,7 +107,10 @@ impl Fingerprint {
     pub fn of(public_key: &[u8; 32]) -> Self {
         let mut hasher = Sha256::new();
         hasher.update(public_key);
-        Fingerprint(format!("{KEY_PKCS8_PREFIX}{}", hex::encode(hasher.finalize())))
+        Fingerprint(format!(
+            "{KEY_PKCS8_PREFIX}{}",
+            hex::encode(hasher.finalize())
+        ))
     }
 
     /// Recomputa e compara com o fingerprint armazenado (AID-003 ver_DICTA)+
@@ -171,7 +174,9 @@ mod tests {
         let sig = AgentIdentity::sign(&key, b"data");
         assert_eq!(sig.len(), 64);
         // chave nativa ainda funciona para verificar lacos:
-        assert!(key.verify(b"data", &Signature::from_slice(&sig).unwrap()).is_ok());
+        assert!(key
+            .verify(b"data", &Signature::from_slice(&sig).unwrap())
+            .is_ok());
     }
 
     #[test]

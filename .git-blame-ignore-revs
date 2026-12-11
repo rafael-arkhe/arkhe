@@ -1,0 +1,8 @@
+# Baseline workspace-wide rustfmt formatting commits (safe-core-monorepo & arkhe-monorepo)
+# Configure locally with: git config blame.ignoreRevsFile .git-blame-ignore-revs
+
+# style(safe-core-monorepo): format workspace with cargo fmt --all
+de19693042abd74878a6a449c5dab36736e37c5c
+
+# style(arkhe-monorepo): format workspace with cargo fmt --all
+fe438c6662052e869f67f0f6059920173d470c8b

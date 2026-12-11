@@ -19,3 +19,6 @@ thiserror = { workspace = true }
 # Used by the tests of `constitution` to prove that a round trip through the
 # machine-readable form preserves the canonical hash.
 serde_json = { workspace = true }
+
+[lints]
+workspace = true

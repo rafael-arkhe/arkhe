@@ -44,8 +44,11 @@ import {
 } from './sample-fixtures';
 import {
   checkForUpdate,
+  installUpdate,
   type UpdateCheck,
+  type UpdateDownloadProgress,
   type UpdateInfo,
+  type UpdateInstallProgress,
   updaterRuntimeAvailable,
 } from './updater-adapter';
 import { useGuardedAsync } from './useGuardedAsync';
@@ -65,6 +68,8 @@ const STAGES = [
   { key: 'quorum', label: PT_PT.app.reportCard.stages.quorum },
 ] as const;
 
+type VerificationMode = 'attestation' | 'model-attestation';
+
 /**
  * O estado do carregamento do verificador local. Três estados explícitos em vez
  * de `api | null` + `error | null`.
@@ -74,14 +79,16 @@ type WasmState =
   | { kind: 'ready'; api: VerifyApi }
   | { kind: 'failed'; error: MappedError };
 
-function validateAttestationField(value: string): string | null {
-  if (value.trim() === '') {
-    return 'Informe a atestação em JSON.';
-  }
-  try {
-    JSON.parse(value);
-  } catch {
-    return 'JSON inválido na atestação. Verifique a sintaxe.';
+export type UpdateInstallState =
+  | { kind: 'idle' }
+  | { kind: 'confirming' }
+  | { kind: 'installing'; progress: UpdateDownloadProgress | null }
+  | { kind: 'installed'; update: UpdateInfo }
+  | { kind: 'failed'; message: string };
+
+function readFileAsText(file: File): Promise<string> {
+  if (typeof file.text === 'function') {
+    return file.text();
   }
   return null;
 }
@@ -104,13 +111,53 @@ function formatTimeoutMessage(operation: string, timeoutMs: number): string {
   return `${operation} excedeu o tempo limite (${duration}, timeout).`;
 }
 
+function formatTrustRootValidationError(validation: TrustRootValidation): string | null {
+  if (!validation.ok) {
+    const detail = validation.error ? ` (${validation.error})` : '';
+    return `Trust root inválido${detail}. Forneça um array JSON de chaves públicas Ed25519 de 32 bytes em hexadecimal.`;
+  }
+  if (validation.keyCount === 0) {
+    return 'O trust root está vazio. Adicione pelo menos uma chave pública Ed25519 de 32 bytes em hexadecimal.';
+  }
+  return null;
+}
+
+function triggerJsonDownload(filename: string, content: string): void {
+  const blob = new Blob([content], { type: 'application/json;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  URL.revokeObjectURL(url);
+}
+
 export function App() {
+  const [initialStore] = useState(() => loadTrustRootStore());
+
   const [wasm, setWasm] = useState<WasmState>({ kind: 'loading' });
   const [wasmAttempt, setWasmAttempt] = useState(0);
   const [attestationJson, setAttestationJson] = useState('');
-  const [trustRootJson, setTrustRootJson] = useState('');
-  const [attestationTouched, setAttestationTouched] = useState(false);
-  const [trustRootTouched, setTrustRootTouched] = useState(false);
+
+  const [customProfiles, setCustomProfiles] = useState<TrustRootProfile[]>(
+    initialStore.customProfiles,
+  );
+  const [activeProfileId, setActiveProfileId] = useState<string>(initialStore.activeProfileId);
+  const [isDraft, setIsDraft] = useState(false);
+  const [trustRootJson, setTrustRootJson] = useState<string>(() => {
+    const active = findProfileById(initialStore.customProfiles, initialStore.activeProfileId);
+    return active ? active.trustRootJson : getDefaultPreset().trustRootJson;
+  });
+  const [storageAvailable, setStorageAvailable] = useState(initialStore.storageAvailable);
+  const [storageNotice, setStorageNotice] = useState<string | null>(initialStore.notice);
+  const [importError, setImportError] = useState<string | null>(null);
+  const [profileFormMode, setProfileFormMode] = useState<ProfileFormMode>('closed');
+  const [profileNameDraft, setProfileNameDraft] = useState('');
+
+  const importInputRef = useRef<HTMLInputElement | null>(null);
+
   const [attachedFiles, setAttachedFiles] = useState<AttachedFileMeta[]>([]);
   const [intakeErrors, setIntakeErrors] = useState<string[]>([]);
   const [intakeAnnouncement, setIntakeAnnouncement] = useState('');
@@ -128,18 +175,8 @@ export function App() {
 
   const [updaterAvailable] = useState(updaterRuntimeAvailable);
   const [updateCheck, setUpdateCheck] = useState<UpdateCheck | null>(null);
-  const [updateCancelNotice, setUpdateCancelNotice] = useState<string | null>(null);
-  const updateAsync = useGuardedAsync<UpdateCheck>(UPDATE_CHECK_TIMEOUT_MS);
-
-  const mountedRef = useRef(true);
-  const verifySeqRef = useRef(0);
-
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
+  const [checking, setChecking] = useState(false);
+  const [updateInstall, setUpdateInstall] = useState<UpdateInstallState>({ kind: 'idle' });
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: wasmAttempt intentionally re-triggers local verifier load on retry
   useEffect(() => {
@@ -169,11 +206,205 @@ export function App() {
     };
   }, [wasmAttempt]);
 
+  const allProfiles = useMemo(
+    () => [...BUILT_IN_TRUST_ROOT_PRESETS, ...customProfiles],
+    [customProfiles],
+  );
+
+  const activeProfile = useMemo(
+    () => findProfileById(customProfiles, activeProfileId) ?? getDefaultPreset(),
+    [customProfiles, activeProfileId],
+  );
+
+  const persistStore = useCallback(
+    (nextCustomProfiles: TrustRootProfile[], nextActiveId: string) => {
+      const result = saveTrustRootStore({
+        customProfiles: nextCustomProfiles,
+        activeProfileId: nextActiveId,
+      });
+      setStorageAvailable(result.ok);
+      if (result.notice !== null) {
+        setStorageNotice(result.notice);
+      }
+    },
+    [],
+  );
+
+  const trustRootValidation: TrustRootValidation | null = useMemo(() => {
+    if (wasm.kind !== 'ready') return null;
+    try {
+      return wasm.api.validateTrustRoot(trustRootJson);
+    } catch (error: unknown) {
+      return {
+        ok: false,
+        keyCount: 0,
+        fingerprints: [],
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
+  }, [wasm, trustRootJson]);
+
+  const trustRootValid = Boolean(trustRootValidation?.ok && trustRootValidation.keyCount > 0);
+
+  const trustRootError = useMemo(() => {
+    if (importError !== null) return importError;
+    if (trustRootValidation === null) return null;
+    return formatTrustRootValidationError(trustRootValidation);
+  }, [importError, trustRootValidation]);
+
   const onRetryWasm = useCallback(() => {
     if (wasm.kind === 'loading') return;
     setWasm({ kind: 'loading' });
     setWasmAttempt((attempt) => attempt + 1);
   }, [wasm.kind]);
+
+  const verifyAttestationNow = useCallback(
+    (api: VerifyApi, nextAttestation: string, nextTrustRoot: string) => {
+      try {
+        setReport(api.verifyAttestation(nextAttestation, nextTrustRoot));
+        setFailure(null);
+      } catch (error: unknown) {
+        // O crate não lança sobre bytes não confiáveis; o que pode falhar aqui
+        // é a interpretação do relatório — e isso é um bug, não um veredito.
+        setReport(null);
+        setFailure(error instanceof Error ? error.message : String(error));
+      }
+    },
+    [],
+  );
+
+  const onSelectProfile = useCallback(
+    (profile: TrustRootProfile) => {
+      setActiveProfileId(profile.id);
+      setTrustRootJson(profile.trustRootJson);
+      setIsDraft(false);
+      setImportError(null);
+      setProfileFormMode('closed');
+      persistStore(customProfiles, profile.id);
+    },
+    [customProfiles, persistStore],
+  );
+
+  const onTrustRootJsonChange = useCallback(
+    (nextValue: string) => {
+      setTrustRootJson(nextValue);
+      setImportError(null);
+      if (!activeProfile.readonly && !isDraft) {
+        const nextProfiles = updateCustomProfileJson(customProfiles, activeProfile.id, nextValue);
+        setCustomProfiles(nextProfiles);
+        persistStore(nextProfiles, activeProfile.id);
+      } else {
+        setIsDraft(true);
+      }
+    },
+    [activeProfile, customProfiles, isDraft, persistStore],
+  );
+
+  const onOpenCreateProfile = useCallback(() => {
+    setProfileNameDraft(isDraft ? '' : `${activeProfile.name} (cópia)`);
+    setProfileFormMode('create');
+  }, [activeProfile.name, isDraft]);
+
+  const onOpenRenameProfile = useCallback(() => {
+    if (activeProfile.readonly || isDraft) return;
+    setProfileNameDraft(activeProfile.name);
+    setProfileFormMode('rename');
+  }, [activeProfile, isDraft]);
+
+  const onSaveProfileForm = useCallback(() => {
+    const trimmedName = profileNameDraft.trim();
+    if (trimmedName === '') return;
+
+    if (profileFormMode === 'create') {
+      if (!trustRootValid) return;
+      const created = createCustomProfile(trimmedName, trustRootJson);
+      const nextProfiles = [...customProfiles, created];
+      setCustomProfiles(nextProfiles);
+      setActiveProfileId(created.id);
+      setIsDraft(false);
+      setImportError(null);
+      setProfileFormMode('closed');
+      setProfileNameDraft('');
+      persistStore(nextProfiles, created.id);
+      return;
+    }
+
+    if (profileFormMode === 'rename' && !activeProfile.readonly) {
+      const nextProfiles = renameCustomProfile(customProfiles, activeProfile.id, trimmedName);
+      setCustomProfiles(nextProfiles);
+      setProfileFormMode('closed');
+      setProfileNameDraft('');
+      persistStore(nextProfiles, activeProfile.id);
+    }
+  }, [
+    activeProfile,
+    customProfiles,
+    persistStore,
+    profileFormMode,
+    profileNameDraft,
+    trustRootJson,
+    trustRootValid,
+  ]);
+
+  const onDeleteActiveProfile = useCallback(() => {
+    if (activeProfile.readonly || isDraft) return;
+    const nextProfiles = deleteCustomProfile(customProfiles, activeProfile.id);
+    const fallbackPreset = getDefaultPreset();
+    setCustomProfiles(nextProfiles);
+    setActiveProfileId(fallbackPreset.id);
+    setTrustRootJson(fallbackPreset.trustRootJson);
+    setIsDraft(false);
+    setImportError(null);
+    setProfileFormMode('closed');
+    persistStore(nextProfiles, fallbackPreset.id);
+  }, [activeProfile, customProfiles, isDraft, persistStore]);
+
+  const onExportActiveProfile = useCallback(() => {
+    const label = isDraft ? 'trust-root-personalizado' : activeProfile.name;
+    triggerJsonDownload(buildExportFilename(label), formatTrustRootForExport(trustRootJson));
+  }, [activeProfile.name, isDraft, trustRootJson]);
+
+  const onImportProfileFileChange = useCallback(
+    (event: ChangeEvent<HTMLInputElement>) => {
+      const file = event.target.files?.[0];
+      event.target.value = '';
+      if (!file) return;
+
+      void readTrustRootImportFile(file).then((result) => {
+        if (!result.ok) {
+          setImportError(result.error);
+          return;
+        }
+
+        if (wasm.kind === 'ready') {
+          const validation = wasm.api.validateTrustRoot(result.text);
+          const errorMessage = formatTrustRootValidationError(validation);
+          if (errorMessage !== null) {
+            setTrustRootJson(result.text);
+            setIsDraft(true);
+            setImportError(`Ficheiro "${file.name}": ${errorMessage}`);
+            return;
+          }
+
+          const created = createCustomProfile(result.suggestedName, result.text);
+          const nextProfiles = [...customProfiles, created];
+          setCustomProfiles(nextProfiles);
+          setActiveProfileId(created.id);
+          setTrustRootJson(created.trustRootJson);
+          setIsDraft(false);
+          setImportError(null);
+          setProfileFormMode('closed');
+          persistStore(nextProfiles, created.id);
+          return;
+        }
+
+        setTrustRootJson(result.text);
+        setIsDraft(true);
+        setImportError(null);
+      });
+    },
+    [customProfiles, persistStore, wasm],
+  );
 
   const onFilesSelected = useCallback((files: File[]) => {
     void parseIntakeFiles(files).then((result) => {
@@ -183,6 +414,8 @@ export function App() {
       }
       if (result.trustRootJson !== undefined) {
         setTrustRootJson(result.trustRootJson);
+        setIsDraft(true);
+        setImportError(null);
       }
 
       if (result.attached.length > 0) {
@@ -240,34 +473,19 @@ export function App() {
         setVerifying(false);
         return;
       }
-
-      Promise.resolve(invocation).then(
-        (nextReport) => {
-          if (!mountedRef.current || verifySeqRef.current !== seq) return;
-          setReport(nextReport);
-          setReportAnnouncementSeq((current) => current + 1);
-          setFailure(null);
-          setVerifying(false);
-        },
-        (error: unknown) => {
-          if (!mountedRef.current || verifySeqRef.current !== seq) return;
-          setReport(null);
-          setFailure(mapVerificationError(error));
-          setVerifying(false);
-        },
-      );
+      if (file.role === 'trust-root' || file.role === 'bundle') {
+        const fallback = findProfileById(customProfiles, activeProfileId) ?? getDefaultPreset();
+        setTrustRootJson(fallback.trustRootJson);
+        setIsDraft(false);
+        setImportError(null);
+      }
+      setIntakeErrors([]);
+      setIntakeAnnouncement(`${file.name} removido.`);
     },
     [],
   );
 
-  const canVerify =
-    wasm.kind === 'ready' &&
-    !verifying &&
-    attestationJson.trim() !== '' &&
-    trustRootJson.trim() !== '';
-
-  const attestationError = attestationTouched ? validateAttestationField(attestationJson) : null;
-  const trustRootError = trustRootTouched ? validateTrustRootField(trustRootJson) : null;
+  const canVerify = wasm.kind === 'ready' && attestationJson.trim() !== '' && trustRootValid;
 
   const onSubmit = useCallback(
     (event: FormEvent<HTMLFormElement>) => {
@@ -289,6 +507,7 @@ export function App() {
 
   const onLoadSample = useCallback(() => {
     setAttestationJson(VALID_SAMPLE_ATTESTATION_JSON);
+    setActiveProfileId(DEV_LOCAL_PRESET_ID);
     setTrustRootJson(VALID_SAMPLE_TRUST_ROOT_JSON);
     setAttestationTouched(false);
     setTrustRootTouched(false);
@@ -308,7 +527,11 @@ export function App() {
 
     setAttestationJson(nextAttestation);
     if (useSampleFallback) {
+      setActiveProfileId(DEV_LOCAL_PRESET_ID);
       setTrustRootJson(nextTrustRoot);
+      setIsDraft(false);
+      setImportError(null);
+      persistStore(customProfiles, DEV_LOCAL_PRESET_ID);
     }
     setAttestationTouched(false);
     setTrustRootTouched(false);
@@ -354,57 +577,50 @@ export function App() {
     [modelPath, runInspection],
   );
 
-  const onRetryInspection = useCallback(() => {
-    runInspection(modelPath);
-  }, [modelPath, runInspection]);
-
-  const onCancelInspect = useCallback(() => {
-    inspectAsync.cancel();
-    setInspectCancelNotice('Inspecção cancelada. Pode tentar novamente.');
-  }, [inspectAsync]);
-
-  const onClearInspection = useCallback(() => {
-    setInspection(null);
-    setInspectCancelNotice(null);
-  }, []);
-
-  const checking = updateAsync.isRunning;
+  const installingUpdate = updateInstall.kind === 'installing';
 
   const onCheckUpdate = useCallback(() => {
-    if (!updaterAvailable || updateAsync.isRunning) return;
-    setUpdateCancelNotice(null);
-    void updateAsync
-      .run(({ signal, timeoutMs }) => checkForUpdate({ signal, timeoutMs }))
-      .then((outcome) => {
-        if (outcome.status === 'unmounted') return;
-        if (outcome.status === 'cancelled') {
-          setUpdateCancelNotice('Consulta de actualizações cancelada. Pode tentar novamente.');
-          return;
-        }
-        if (outcome.status === 'timed-out') {
-          setUpdateCheck({
-            kind: 'failed',
-            message: formatTimeoutMessage('A consulta de actualizações', outcome.timeoutMs),
-          });
-          return;
-        }
-        if (outcome.value.kind === 'cancelled') {
-          setUpdateCancelNotice('Consulta de actualizações cancelada. Pode tentar novamente.');
-          return;
-        }
-        setUpdateCheck(outcome.value);
-      });
-  }, [updaterAvailable, updateAsync]);
+    if (!updaterAvailable || checking || installingUpdate) return;
+    setChecking(true);
+    setUpdateInstall({ kind: 'idle' });
+    checkForUpdate().then((result) => {
+      setUpdateCheck(result);
+      setChecking(false);
+    });
+  }, [updaterAvailable, checking, installingUpdate]);
 
-  const onCancelUpdate = useCallback(() => {
-    updateAsync.cancel();
-    setUpdateCancelNotice('Consulta de actualizações cancelada. Pode tentar novamente.');
-  }, [updateAsync]);
+  const onRequestInstallUpdate = useCallback(() => {
+    if (updateCheck?.kind !== 'available' || checking || installingUpdate) return;
+    setUpdateInstall({ kind: 'confirming' });
+  }, [updateCheck, checking, installingUpdate]);
 
-  const onClearUpdateCheck = useCallback(() => {
-    setUpdateCheck(null);
-    setUpdateCancelNotice(null);
+  const onCancelInstallUpdate = useCallback(() => {
+    setUpdateInstall((current) =>
+      current.kind === 'confirming' || current.kind === 'failed' ? { kind: 'idle' } : current,
+    );
   }, []);
+
+  const onConfirmInstallUpdate = useCallback(() => {
+    if (updateCheck?.kind !== 'available' || checking || installingUpdate) return;
+    const targetUpdate = updateCheck.update;
+    setUpdateInstall({ kind: 'installing', progress: null });
+    installUpdate(targetUpdate, (progress) => {
+      setUpdateInstall({ kind: 'installing', progress });
+    }).then((result) => {
+      if (result.kind === 'installed') {
+        setUpdateInstall({ kind: 'installed', update: result.update });
+        return;
+      }
+      if (result.kind === 'unavailable') {
+        setUpdateInstall({
+          kind: 'failed',
+          message: PT_PT.app.updateResultCard.installUnavailable,
+        });
+        return;
+      }
+      setUpdateInstall({ kind: 'failed', message: result.message });
+    });
+  }, [updateCheck, checking, installingUpdate]);
 
   const reportStatus = failure === null && report !== null ? formatReportStatus(report) : '';
   const inspectionStatus =
@@ -419,9 +635,17 @@ export function App() {
           <h1 className="app__title">{PT_PT.app.header.title}</h1>
           <ThemeToggle />
         </div>
-        <p className="app__lede">{PT_PT.app.header.lede}</p>
+        <p className="app__lede">
+          O veredito é calculado localmente por um módulo WebAssembly derivado do crate{' '}
+          <code className="app__code">arkhe-verify-wasm</code> (alvo{' '}
+          <code className="app__code">web</code>) ou pelo núcleo nativo Tauri. Nada do que se
+          escreve abaixo é enviado a um servidor.
+        </p>
         <div className="app__badge-row" role="status" aria-live="polite" aria-atomic="true">
           <WasmStatusBadge state={wasm} />
+          <Badge status={nativeAvailable ? 'verified' : 'pending'}>
+            {nativeAvailable ? 'núcleo nativo: disponível' : 'núcleo nativo: indisponível'}
+          </Badge>
         </div>
       </header>
 
@@ -722,7 +946,7 @@ export function App() {
             <Button
               type="button"
               onClick={onCheckUpdate}
-              disabled={!updaterAvailable || checking}
+              disabled={!updaterAvailable || checking || installingUpdate}
               aria-busy={checking}
             >
               {PT_PT.app.updatesCard.checkButton}
@@ -733,22 +957,24 @@ export function App() {
               </Button>
             )}
             <span className="app__hint" role="status" aria-live="polite">
-              {checking ? PT_PT.app.updatesCard.checkingHint : updateCancelNotice}
+              {checking
+                ? PT_PT.app.updatesCard.checkingHint
+                : updateInstall.kind === 'installing'
+                  ? PT_PT.app.updatesCard.installingHint
+                  : null}
             </span>
           </CardFooter>
         </Card>
 
-        <div className="app__sr-only" role="status" aria-live="polite" aria-atomic="true">
-          {updateStatus !== '' ? <span>{updateStatus}</span> : null}
-        </div>
-
-        {updateCheck !== null && updateCheck.kind !== 'cancelled' && (
+        {updateCheck !== null && (
           <UpdateResultCard
             result={updateCheck}
             onRetry={onCheckUpdate}
-            onClear={onClearUpdateCheck}
             checking={checking}
-            updaterAvailable={updaterAvailable}
+            installState={updateInstall}
+            onRequestInstall={onRequestInstallUpdate}
+            onConfirmInstall={onConfirmInstallUpdate}
+            onCancelInstall={onCancelInstallUpdate}
           />
         )}
       </main>
@@ -1044,19 +1270,160 @@ function InspectionReportCard({ inspection }: { inspection: ModelInspection }) {
   );
 }
 
-function UpdateResultCard({
+function LinkedModelAttestationSummary({ result }: { result: ModelAttestationResult }) {
+  if (result.kind === 'unavailable') {
+    return (
+      <div className="app-linked" role="status" aria-live="polite">
+        <p className="app-result__cause">
+          A verificação ligada modelo-atestação requer o runtime Tauri.
+        </p>
+      </div>
+    );
+  }
+
+  if (result.kind === 'failed') {
+    return (
+      <div className="app-linked" data-status="error" role="alert">
+        <p className="app-result__cause">
+          <span className="app-result__cause-term">Falha ao verificar ligação do modelo: </span>
+        </p>
+        <pre
+          className="app-failure__detail"
+          tabIndex={0}
+          role="region"
+          aria-label="Detalhes do erro: ligação do modelo"
+        >
+          {result.message}
+        </pre>
+      </div>
+    );
+  }
+
+  return <LinkedModelReportView report={result.report} />;
+}
+
+function LinkedModelReportView({ report }: { report: GgufAttestationReport }) {
+  const linkOk = report.link?.ok === true;
+  const passedStages = STAGES.filter((stage) => report.attestation[stage.key]).length;
+
+  const checks = [
+    { key: 'header', label: 'Cabeçalho GGUF', ok: report.header.ok },
+    { key: 'link', label: 'Digest SHA-256', ok: linkOk },
+    { key: 'bytes', label: 'Identidade dos bytes', ok: report.payload_is_model },
+    {
+      key: 'pipeline',
+      label: `Pipeline (${passedStages}/${STAGES.length} estágios)`,
+      ok: report.attestation.ok,
+    },
+  ];
+
+  return (
+    <div
+      className="app-linked"
+      data-status={report.ok ? 'verified' : 'error'}
+      role="status"
+      aria-live="polite"
+    >
+      <div className="app-linked__summary">
+        <span className="app-linked__verdict">
+          {report.ok ? (
+            <CheckCircle2 size={16} aria-hidden="true" />
+          ) : (
+            <XCircle size={16} aria-hidden="true" />
+          )}
+          Ligação modelo-atestação: {report.ok ? 'Verificada' : 'Rejeitada'}
+        </span>
+        <ul className="app-linked__checks">
+          {checks.map((check) => (
+            <li key={check.key} className="app-linked__check" data-ok={check.ok ? 'true' : 'false'}>
+              {check.ok ? (
+                <CheckCircle2 size={14} aria-hidden="true" />
+              ) : (
+                <XCircle size={14} aria-hidden="true" />
+              )}
+              <span>{check.label}</span>
+            </li>
+          ))}
+        </ul>
+      </div>
+      <ul className="app-linked__stages">
+        {STAGES.map((stage) => {
+          const passed = report.attestation[stage.key];
+          return (
+            <li key={stage.key} className="app-result__stage">
+              <span className="app-result__stage-label">{stage.label}</span>
+              <Badge status={passed ? 'verified' : 'error'}>{passed ? 'confere' : 'falha'}</Badge>
+            </li>
+          );
+        })}
+      </ul>
+      {report.error !== null && (
+        <p className="app-result__cause">
+          <span className="app-result__cause-term">Causa: </span>
+          {report.error}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/**
+ * O resultado da consulta de actualizações — os cinco casos do
+ * [`UpdateCheck`](./updater-adapter.ts), cada um com o **seu próprio** texto.
+ *
+ * A separação que importa é entre `failed` e os dois "não há novidade"
+ * (`current` e `no-release`). Com os relays a não responder, o `check()`
+ * rejeita; apresentar isso como "está actualizado" seria trocar "não consegui
+ * perguntar" por "confirmei que não há nada" — a única resposta que este ecrã
+ * não pode dar. Os cartões de erro usam `role="alert"`, enquanto os restantes
+ * desfechos são anunciados pela região live pré-montada com `role="status"`.
+ *
+ * `no-release` tem cartão próprio por uma segunda razão, mais fina: o plugin
+ * devolve `Ok(None)` tanto para "nada publicado" como para "nenhum asset serve
+ * este alvo", e o README dele recomenda tratá-lo como "sem novidade" e ficar
+ * calado — bom conselho para um banner automático, insuficiente para uma
+ * consulta que o utilizador pediu. Aqui diz-se o que se sabe: não houve nada
+ * aplicável, e portanto não houve comparação de versões nenhuma.
+ */
+export interface UpdateResultCardProps {
+  result: UpdateCheck;
+  onRetry: () => void;
+  checking: boolean;
+  installState: UpdateInstallState;
+  onRequestInstall: () => void;
+  onConfirmInstall: () => void;
+  onCancelInstall: () => void;
+}
+
+function formatUpdateBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes < 0) return '0 B';
+  if (bytes < 1024) return `${Math.round(bytes)} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1).replace('.', ',')} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1).replace('.', ',')} MB`;
+}
+
+function formatUpdateProgressStats(progress: UpdateDownloadProgress | null): string | null {
+  if (progress === null) return null;
+  if (progress.total !== null && progress.total > 0) {
+    const clamped = Math.min(progress.downloaded, progress.total);
+    const percent = Math.min(100, Math.round((clamped / progress.total) * 100));
+    return `${percent}% · ${formatUpdateBytes(clamped)} / ${formatUpdateBytes(progress.total)}`;
+  }
+  if (progress.downloaded > 0) {
+    return formatUpdateBytes(progress.downloaded);
+  }
+  return null;
+}
+
+export function UpdateResultCard({
   result,
   onRetry,
-  onClear,
   checking,
-  updaterAvailable,
-}: {
-  result: Exclude<UpdateCheck, { kind: 'cancelled' }>;
-  onRetry: () => void;
-  onClear: () => void;
-  checking: boolean;
-  updaterAvailable: boolean;
-}) {
+  installState,
+  onRequestInstall,
+  onConfirmInstall,
+  onCancelInstall,
+}: UpdateResultCardProps) {
   if (result.kind === 'failed') {
     const mapped = mapUpdateError(result.message);
     return (
@@ -1075,11 +1442,13 @@ function UpdateResultCard({
             ariaLabel={PT_PT.app.updateResultCard.failedDetailsAriaLabel}
           />
         </CardContent>
-        <CardFooter className="app-failure__actions">
-          <Button type="button" variant="ghost" onClick={onClear}>
-            Limpar
-          </Button>
-          <Button type="button" onClick={onRetry} disabled={!updaterAvailable || checking}>
+        <CardFooter>
+          <Button
+            type="button"
+            variant="secondary"
+            onClick={onRetry}
+            disabled={checking || installState.kind === 'installing'}
+          >
             {PT_PT.app.updateResultCard.retryButton}
           </Button>
         </CardFooter>
@@ -1116,6 +1485,22 @@ function UpdateResultCard({
   }
 
   const available = result.kind === 'available';
+  const progress = installState.kind === 'installing' ? installState.progress : null;
+  const progressTotal =
+    progress !== null && progress.total !== null && progress.total > 0 ? progress.total : null;
+  const progressValue =
+    progress !== null && progressTotal !== null
+      ? Math.min(progress.downloaded, progressTotal)
+      : undefined;
+  const progressLabel =
+    progress === null
+      ? PT_PT.app.updateResultCard.startingDownloadLabel
+      : progress.phase === 'finished'
+        ? PT_PT.app.updateResultCard.finalizingInstallLabel
+        : PT_PT.app.updateResultCard.downloadingLabel;
+  const progressStats = formatUpdateProgressStats(progress);
+  const mappedInstallError =
+    installState.kind === 'failed' ? mapUpdateError(installState.message) : null;
 
   return (
     <Card>
@@ -1165,13 +1550,105 @@ function UpdateResultCard({
             </dd>
           </div>
         </dl>
-      </CardContent>
-      {result.update.notes !== null && (
-        <CardFooter>
-          <p className="app-result__cause">
+        {result.update.notes !== null && (
+          <p className="app-result__cause app-update__notes">
             <span className="app-result__cause-term">{PT_PT.app.updateResultCard.notesLabel} </span>
             {result.update.notes}
           </p>
+        )}
+      </CardContent>
+      {available && (
+        <CardFooter className="app-update__footer">
+          {installState.kind === 'idle' && (
+            <div className="app-update__actions">
+              <Button type="button" onClick={onRequestInstall} disabled={checking}>
+                {PT_PT.app.updateResultCard.installButton}
+              </Button>
+            </div>
+          )}
+
+          {installState.kind === 'confirming' && (
+            <>
+              <div className="app-update__notice" role="status" aria-live="polite">
+                <p className="app-result__cause">
+                  {PT_PT.app.updateResultCard.confirmInstallNotice(result.update.version)}
+                </p>
+              </div>
+              <div className="app-update__actions">
+                <Button type="button" onClick={onConfirmInstall} disabled={checking}>
+                  {PT_PT.app.updateResultCard.confirmInstallButton}
+                </Button>
+                <Button type="button" variant="secondary" onClick={onCancelInstall}>
+                  {PT_PT.app.updateResultCard.cancelInstallButton}
+                </Button>
+              </div>
+            </>
+          )}
+
+          {installState.kind === 'installing' && (
+            <>
+              <div className="app-update__progress-section" role="status" aria-live="polite">
+                <div className="app-update__progress-header">
+                  <span className="app-update__progress-label">{progressLabel}</span>
+                  {progressStats !== null && (
+                    <span className="app-update__progress-stats">{progressStats}</span>
+                  )}
+                </div>
+                <progress
+                  className="app-update__progress"
+                  value={progressValue}
+                  max={progressTotal ?? undefined}
+                  aria-label={PT_PT.app.updateResultCard.progressAriaLabel}
+                />
+              </div>
+              <div className="app-update__actions">
+                <Button type="button" disabled aria-busy="true">
+                  {PT_PT.app.updateResultCard.installButton}
+                </Button>
+              </div>
+            </>
+          )}
+
+          {installState.kind === 'installed' && (
+            <div
+              className="app-update__notice app-update__notice--installed"
+              role="status"
+              aria-live="polite"
+            >
+              <div className="app-result__heading">
+                <span className="app-update__progress-label">
+                  {PT_PT.app.updateResultCard.installedRestartNotice(installState.update.version)}
+                </span>
+                <Badge status="verified">{PT_PT.app.updateResultCard.installedBadge}</Badge>
+              </div>
+            </div>
+          )}
+
+          {installState.kind === 'failed' && mappedInstallError !== null && (
+            <>
+              <div className="app-update__error" role="alert">
+                <p className="app-result__cause">
+                  <span className="app-result__cause-term">
+                    {PT_PT.app.updateResultCard.installFailedTitle}:{' '}
+                  </span>
+                  {mappedInstallError.summary}
+                </p>
+                <p className="app-error-hint">{mappedInstallError.hint}</p>
+                <TechnicalDetails
+                  detail={mappedInstallError.rawDetail}
+                  ariaLabel={PT_PT.app.updateResultCard.installFailedDetailsAriaLabel}
+                />
+              </div>
+              <div className="app-update__actions">
+                <Button type="button" onClick={onConfirmInstall} disabled={checking}>
+                  {PT_PT.app.updateResultCard.retryButton}
+                </Button>
+                <Button type="button" variant="secondary" onClick={onCancelInstall}>
+                  {PT_PT.app.updateResultCard.cancelInstallButton}
+                </Button>
+              </div>
+            </>
+          )}
         </CardFooter>
       )}
     </Card>

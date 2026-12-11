@@ -71,11 +71,13 @@ TOKEN_TTL_SECONDS = 3600
 MAX_CONTENT_LENGTH = 10 * 1024 * 1024
 STATIC_DIR = os.path.dirname(os.path.abspath(__file__))
 SHARED_STATIC_DIR = os.path.realpath(os.path.join(STATIC_DIR, "..", "catedral_shared"))
+WEB_SHARED_STATIC_DIR = os.path.realpath(os.path.join(STATIC_DIR, "..", "web", "shared"))
 ALLOWED_STATIC_FILES: Dict[str, str] = {
     "/": "clareira_fractal.html",
     "/index.html": "clareira_fractal.html",
     "/clareira_fractal.html": "clareira_fractal.html",
     "/catedral_shared/clareira_fractal.js": "catedral_shared/clareira_fractal.js",
+    "/web/shared/dashboard-reflow.css": "web/shared/dashboard-reflow.css",
 }
 TLS_DIR = os.environ.get("CATHEDRAL_TLS_DIR") or os.path.join(
     os.path.expanduser("~"), ".config", "cathedral_os_v98", "tls"
@@ -445,6 +447,9 @@ class CathedralHandler(http.server.BaseHTTPRequestHandler):
         if filename.startswith("catedral_shared/"):
             base_dir = SHARED_STATIC_DIR
             rel_name = filename.split("/", 1)[1]
+        elif filename.startswith("web/shared/"):
+            base_dir = WEB_SHARED_STATIC_DIR
+            rel_name = filename.split("web/shared/", 1)[1]
         else:
             base_dir = os.path.realpath(STATIC_DIR)
             rel_name = filename
@@ -458,11 +463,12 @@ class CathedralHandler(http.server.BaseHTTPRequestHandler):
         except OSError:
             self._json_response({"error": "Not found"}, 404)
             return
-        content_type = (
-            'application/javascript; charset=utf-8'
-            if target_path.endswith('.js')
-            else 'text/html; charset=utf-8'
-        )
+        if target_path.endswith('.js'):
+            content_type = 'application/javascript; charset=utf-8'
+        elif target_path.endswith('.css'):
+            content_type = 'text/css; charset=utf-8'
+        else:
+            content_type = 'text/html; charset=utf-8'
         self.send_response(200)
         self.send_header('Content-Type', content_type)
         self.send_header('Content-Length', str(len(content)))

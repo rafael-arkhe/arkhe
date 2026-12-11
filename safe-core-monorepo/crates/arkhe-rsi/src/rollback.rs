@@ -39,7 +39,9 @@ impl RollbackManager {
             .history()
             .find(|r| r.hash == target.record_hash)
             .cloned()
-            .expect("um checkpoint sempre se origina de um registro no histórico do mesmo registry");
+            .expect(
+                "um checkpoint sempre se origina de um registro no histórico do mesmo registry",
+            );
 
         let record = IterationRecord::new(
             last.iteration + 1,
@@ -63,7 +65,12 @@ mod tests {
     use crate::registry::InMemoryRegistryBackend;
     use arkhe_rsi_core::{Artifact, ArtifactKind, EvaluationResult};
 
-    fn applied_record(iteration: u64, content: &str, score: f64, previous_hash: Option<arkhe_rsi_core::Digest>) -> IterationRecord {
+    fn applied_record(
+        iteration: u64,
+        content: &str,
+        score: f64,
+        previous_hash: Option<arkhe_rsi_core::Digest>,
+    ) -> IterationRecord {
         let artifact = Artifact::new(ArtifactKind::Code, content);
         IterationRecord::new(
             iteration,
@@ -107,7 +114,10 @@ mod tests {
 
         // last_stable_checkpoint (append-only, nunca esquece) ainda aponta
         // para o checkpoint abandonado — é "bad", não "good".
-        assert_eq!(registry.last_stable_checkpoint().unwrap().record_hash, bad_hash);
+        assert_eq!(
+            registry.last_stable_checkpoint().unwrap().record_hash,
+            bad_hash
+        );
         // active_checkpoint segue o rollback e reflete o que está de fato ativo.
         assert_eq!(registry.active_checkpoint().unwrap().record_hash, good_hash);
     }
@@ -115,7 +125,9 @@ mod tests {
     #[test]
     fn rollback_fails_when_only_checkpoint_is_the_current_tip() {
         let mut registry = Registry::new(Box::new(InMemoryRegistryBackend::new()), 1.0);
-        registry.append(applied_record(1, "fn main() {}", 0.9, None)).unwrap();
+        registry
+            .append(applied_record(1, "fn main() {}", 0.9, None))
+            .unwrap();
 
         // O único checkpoint que existe É o estado atual — não há para onde reverter.
         let err = RollbackManager::rollback(&mut registry).unwrap_err();

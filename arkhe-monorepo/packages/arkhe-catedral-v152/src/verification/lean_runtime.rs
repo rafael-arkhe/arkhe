@@ -65,7 +65,12 @@ impl LeanVerifier {
     }
 
     /// I167 — entropia construtiva não-negativa.
-    pub fn check_i167(&mut self, spectrum: &[f64], n_total: usize, n_handovers: usize) -> InvariantStatus {
+    pub fn check_i167(
+        &mut self,
+        spectrum: &[f64],
+        n_total: usize,
+        n_handovers: usize,
+    ) -> InvariantStatus {
         let entropy = constructive_entropy(spectrum, n_total, n_handovers, 1.5);
         if entropy < 0.0 {
             self.violations.push(("I167".into(), entropy));
@@ -145,7 +150,10 @@ impl LeanVerifier {
         run!("I193", v.check_i193(phi_local, energy_j));
         run!("I201", v.check_i201(phi_local, phi_remote));
 
-        VerificationReport { checks, all_verified: all }
+        VerificationReport {
+            checks,
+            all_verified: all,
+        }
     }
 
     pub fn violations(&self) -> &[(String, f64)] {

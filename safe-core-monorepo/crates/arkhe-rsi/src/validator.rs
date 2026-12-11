@@ -3,7 +3,7 @@
 //! Roda antes do `Evaluator`: se o candidato nem compila, não faz sentido
 //! gastar tempo rodando testes/benchmarks em sandbox por trás dele.
 
-use crate::process_timeout::run_with_timeout;
+use crate::process_timeout::run_with_timeout_env_removed;
 use crate::workspace::isolate;
 use arkhe_rsi_core::{Artifact, RsiError, ValidationReport};
 use serde_json::Value;
@@ -53,7 +53,13 @@ impl RustClippyValidator {
     ) -> Result<(bool, Vec<String>, Vec<String>), RsiError> {
         let mut full_args = args.to_vec();
         full_args.push("--message-format=json");
-        let (success, stdout, _stderr) = run_with_timeout("cargo", &full_args, Some(workspace), self.timeout)?;
+        let (success, stdout, _stderr) = run_with_timeout_env_removed(
+            "cargo",
+            &full_args,
+            Some(workspace),
+            &["RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS"],
+            self.timeout,
+        )?;
 
         let mut errors = Vec::new();
         let mut warnings = Vec::new();
@@ -88,8 +94,9 @@ impl StaticValidator for RustClippyValidator {
         let workspace = isolate(&self.manifest_dir)?;
 
         let target_path = workspace.path().join(&self.target_file);
-        std::fs::write(&target_path, &artifact.content)
-            .map_err(|e| RsiError::Backend(format!("failed to write {}: {e}", target_path.display())))?;
+        std::fs::write(&target_path, &artifact.content).map_err(|e| {
+            RsiError::Backend(format!("failed to write {}: {e}", target_path.display()))
+        })?;
 
         let mut report = ValidationReport::new("cargo-check+clippy", "rust");
 
@@ -118,7 +125,8 @@ mod tests {
     use super::*;
     use arkhe_rsi_core::ArtifactKind;
 
-    const PLACEHOLDER: &str = "// placeholder original — nunca deveria sobreviver a um validate()\n";
+    const PLACEHOLDER: &str =
+        "// placeholder original — nunca deveria sobreviver a um validate()\n";
 
     fn fixture_dir() -> tempfile::TempDir {
         let dir = tempfile::tempdir().unwrap();
@@ -136,7 +144,10 @@ mod tests {
     fn clean_code_passes() {
         let dir = fixture_dir();
         let validator = RustClippyValidator::new(dir.path(), "src/lib.rs");
-        let artifact = Artifact::new(ArtifactKind::Code, "pub fn add(a: i32, b: i32) -> i32 { a + b }\n");
+        let artifact = Artifact::new(
+            ArtifactKind::Code,
+            "pub fn add(a: i32, b: i32) -> i32 { a + b }\n",
+        );
 
         let report = validator.validate(&artifact).unwrap();
         assert!(report.passes, "errors: {:?}", report.errors);
@@ -147,7 +158,10 @@ mod tests {
     fn syntactically_broken_code_fails() {
         let dir = fixture_dir();
         let validator = RustClippyValidator::new(dir.path(), "src/lib.rs");
-        let artifact = Artifact::new(ArtifactKind::Code, "pub fn add(a: i32, b: i32) -> i32 { a + b");
+        let artifact = Artifact::new(
+            ArtifactKind::Code,
+            "pub fn add(a: i32, b: i32) -> i32 { a + b",
+        );
 
         let report = validator.validate(&artifact).unwrap();
         assert!(!report.passes);
@@ -175,10 +189,16 @@ mod tests {
         let validator = RustClippyValidator::new(dir.path(), "src/lib.rs");
 
         validator
-            .validate(&Artifact::new(ArtifactKind::Code, "pub fn add(a: i32, b: i32) -> i32 { a + b }\n"))
+            .validate(&Artifact::new(
+                ArtifactKind::Code,
+                "pub fn add(a: i32, b: i32) -> i32 { a + b }\n",
+            ))
             .unwrap();
         validator
-            .validate(&Artifact::new(ArtifactKind::Code, "pub fn add(a: i32, b: i32) -> i32 { a + b"))
+            .validate(&Artifact::new(
+                ArtifactKind::Code,
+                "pub fn add(a: i32, b: i32) -> i32 { a + b",
+            ))
             .unwrap();
 
         let untouched = std::fs::read_to_string(dir.path().join("src/lib.rs")).unwrap();

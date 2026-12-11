@@ -51,7 +51,10 @@ impl MetricsServer {
                 tracing::error!(error = %e, "metrics server terminated");
             }
         });
-        Ok(Self { addr, _registry: registry })
+        Ok(Self {
+            addr,
+            _registry: registry,
+        })
     }
 
     /// Address the server is bound to.
@@ -80,7 +83,10 @@ async fn tickets(
         .map(|n| n.min(RECENT_CAPACITY))
         .unwrap_or(DEFAULT_TICKET_LIMIT);
     let tickets = state.recent(limit);
-    Json(TicketsResponse { count: tickets.len(), tickets })
+    Json(TicketsResponse {
+        count: tickets.len(),
+        tickets,
+    })
 }
 
 async fn health() -> (StatusCode, &'static str) {
@@ -90,8 +96,8 @@ async fn health() -> (StatusCode, &'static str) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::RecurrencyPolicy;
     use crate::telemetry::PolicyAction;
+    use crate::RecurrencyPolicy;
 
     fn observation(vibe: f64, action: PolicyAction, clamping: bool) -> PolicyObservation {
         PolicyObservation {
@@ -109,8 +115,7 @@ mod tests {
     async fn get(addr: SocketAddr, path: &str) -> (u16, String) {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
-        let request =
-            format!("GET {path} HTTP/1.1\r\nHost: test\r\nConnection: close\r\n\r\n");
+        let request = format!("GET {path} HTTP/1.1\r\nHost: test\r\nConnection: close\r\n\r\n");
         stream.write_all(request.as_bytes()).await.unwrap();
         let mut buf = Vec::new();
         stream.read_to_end(&mut buf).await.unwrap();

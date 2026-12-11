@@ -22,6 +22,7 @@ import {
   Input,
   iconButtonVariants,
   inputVariants,
+  LangText,
   Textarea,
   textareaVariants,
 } from '../src/components/primitives';
@@ -478,6 +479,41 @@ describe('FileDropzone', () => {
       />,
     );
     const results = await axe.run(container);
+    expect(results.violations).toEqual([]);
+  });
+});
+
+describe('LangText', () => {
+  it('renderiza um <span> inline com data-slot="lang-text" e atributo lang BCP 47', () => {
+    const { container } = render(<LangText lang="en">ROOT VALIDATED</LangText>);
+    const el = container.querySelector('[data-slot="lang-text"]')!;
+    expect(el.tagName).toBe('SPAN');
+    expect(el.getAttribute('lang')).toBe('en');
+    expect(el.textContent).toBe('ROOT VALIDATED');
+  });
+
+  it('encaminha ref, className e atributos HTML para o <span>', () => {
+    const ref = createRef<HTMLSpanElement>();
+    const { container } = render(
+      <LangText ref={ref} lang="en-US" className="font-mono" data-testid="en-phrase">
+        Constitutional Container Runtime
+      </LangText>,
+    );
+    const el = container.querySelector('[data-testid="en-phrase"]')!;
+    expect(ref.current).toBe(el);
+    expect(el.getAttribute('lang')).toBe('en-US');
+    expect(el.className).toBe('font-mono');
+  });
+
+  it('passa na regra axe-core valid-lang', async () => {
+    const { container } = render(
+      <p lang="pt-PT">
+        Estado: <LangText lang="en">ROOT VALIDATED</LangText>
+      </p>,
+    );
+    const results = await axe.run(container, {
+      runOnly: { type: 'rule', values: ['valid-lang'] },
+    });
     expect(results.violations).toEqual([]);
   });
 });
