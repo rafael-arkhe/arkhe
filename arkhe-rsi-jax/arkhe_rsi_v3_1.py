@@ -34,6 +34,7 @@ Notas de implementacao (correcoes sobre o rascunho v3.1):
 """
 
 import os
+import sys
 import json
 import argparse
 import datetime
@@ -43,6 +44,12 @@ from importlib import metadata as importlib_metadata
 from functools import partial
 from typing import NamedTuple, Any
 import warnings
+
+_SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
+
+import rsi_evidence
 
 warnings.filterwarnings("ignore", category=UserWarning, module="matplotlib")
 
@@ -77,7 +84,8 @@ DEFAULT_CLIP_NORM = 10.0
 DEFAULT_WEIGHT_DECAY = 1e-2
 DEFAULT_MAX_WEIGHT_NORM = 25.0
 DEFAULT_WARMUP_STEPS = 5
-FIXED_ENSEMBLE_KEY = random.PRNGKey(2024)  # chave fixa p/ medir dinamica pura
+SCRIPT_VERSION = "RSI-v3.1"
+FIXED_ENSEMBLE_KEY = random.PRNGKey(2024)  # chave fixa p/ compatibilidade de testes
 
 # ==============================================================================
 # ESTADO RSI (pytree registrado)
@@ -344,7 +352,8 @@ def train(state, key, steps=DEFAULT_STEPS, lr=DEFAULT_LR, mode=DEFAULT_MODE,
           pert=DEFAULT_PERT, clip_norm=DEFAULT_CLIP_NORM,
           weight_decay=DEFAULT_WEIGHT_DECAY,
           max_weight_norm=DEFAULT_MAX_WEIGHT_NORM,
-          warmup_steps=DEFAULT_WARMUP_STEPS):
+          warmup_steps=DEFAULT_WARMUP_STEPS,
+          eval_key=None):
     """Treina minimizando (sharp) ou maximizando (explore) S(rho)."""
     sign = 1.0 if mode == "sharp" else -1.0
     params = (state.B, state.W1, state.b1, state.W2, state.b2, state.Lambda)
@@ -363,8 +372,8 @@ def train(state, key, steps=DEFAULT_STEPS, lr=DEFAULT_LR, mode=DEFAULT_MODE,
     hist["abort_reason"] = None
 
     for step in range(steps):
-        key, sub = random.split(key)
-        loss, grads = value_and_grad(_loss)(params, sub, n_samples, pert, sign)
+        key, k_loss, k_pair = random.split(key, 3)
+        loss, grads = value_and_grad(_loss)(params, k_loss, n_samples, pert, sign)
 
         if not bool(jnp.isfinite(loss)):
             hist["aborted"] = True
@@ -391,9 +400,9 @@ def train(state, key, steps=DEFAULT_STEPS, lr=DEFAULT_LR, mode=DEFAULT_MODE,
             break
 
         B, W1, b1, W2, b2, Lambda = cand_params
-        # metricas com chave FIXA -> dinamica pura
+        # metricas com chave held-out fixa -> dinamica pura sem vazamento
         S_val = entropy_from_ensemble(Lambda, B, W1, b1, W2, b2,
-                                      FIXED_ENSEMBLE_KEY, n_samples, pert)
+                                      eval_key, n_samples, pert)
         if not bool(jnp.isfinite(S_val)):
             hist["aborted"] = True
             hist["abort_reason"] = f"non-finite S at step {step}"
@@ -401,7 +410,7 @@ def train(state, key, steps=DEFAULT_STEPS, lr=DEFAULT_LR, mode=DEFAULT_MODE,
             break
 
         params, opt_state = cand_params, cand_opt_state
-        newI, newJ = sample_pair(Lambda, sub, pert)
+        newI, newJ = sample_pair(Lambda, k_pair, pert)
         st = state.replace(B=B, W1=W1, b1=b1, W2=W2, b2=b2,
                            Lambda=Lambda, I=newI, J=newJ)
 
@@ -549,24 +558,46 @@ def interactive_plot(hist, out_path=None, n_samples=DEFAULT_ENSEMBLE_N,
 
 
 def prepare_nostr_event(state, key, n_samples=DEFAULT_ENSEMBLE_N,
-                        pert=DEFAULT_PERT, mode="trained"):
+                        pert=DEFAULT_PERT, mode="trained",
+                        accumulator_hash=None, delta_bundle_digest=None):
     rho = density_matrix(state.Lambda, state.B, state.W1, state.b1,
                          state.W2, state.b2, key, n_samples, pert)
     M = membrane(state.I, state.J, state.B, state.W1, state.b1, state.W2, state.b2)
+    s_val = float(von_neumann_entropy(rho))
+    p_val = float(purity(rho))
+    v_val = float(visibility(M))
+    lr_val = float(eigenvalue_ratio(rho))
+    er_val = float(effective_rank(rho))
+    state_digest = rsi_evidence.compute_nostr_state_digest(
+        dim=int(state.dim),
+        effective_rank=er_val,
+        mode=mode,
+        purity=p_val,
+        s_measure=s_val,
+        version=SCRIPT_VERSION,
+        visibility=v_val,
+    )
+    content = {
+        "s_measure": s_val,
+        "purity": p_val,
+        "visibility": v_val,
+        "lambda_ratio": lr_val,
+        "effective_rank": er_val,
+        "timestamp": datetime.datetime.now(datetime.timezone.utc)
+                     .isoformat().replace("+00:00", "Z"),
+        "version": SCRIPT_VERSION,
+        "dim": int(state.dim),
+        "mode": mode,
+        "schema_version": rsi_evidence.SCHEMA_VERSION,
+        "state_digest": state_digest,
+    }
+    if accumulator_hash is not None:
+        content["accumulator_hash"] = accumulator_hash
+    if delta_bundle_digest is not None:
+        content["delta_bundle_digest"] = delta_bundle_digest
     return {
         "kind": 39000,
-        "content": {
-            "s_measure": float(von_neumann_entropy(rho)),
-            "purity": float(purity(rho)),
-            "visibility": float(visibility(M)),
-            "lambda_ratio": float(eigenvalue_ratio(rho)),
-            "effective_rank": float(effective_rank(rho)),
-            "timestamp": datetime.datetime.now(datetime.timezone.utc)
-                         .isoformat().replace("+00:00", "Z"),
-            "version": "RSI-v3.1",
-            "dim": int(state.dim),
-            "mode": mode,
-        },
+        "content": content,
     }
 
 # ==============================================================================
@@ -655,6 +686,8 @@ def main():
     p.add_argument("--interactive", action="store_true")
     p.add_argument("--no-plot", action="store_true")
     p.add_argument("--nostr", action="store_true")
+    p.add_argument("--evidence-out", default=None,
+                   help="caminho para gravar bundle canonico de evidencias step-delta (JSON)")
     args = p.parse_args()
 
     os.makedirs(args.output, exist_ok=True)
@@ -670,11 +703,12 @@ def main():
     print(f"\n[1] Treinando ({args.mode}, {args.steps} passos, lr={args.lr}, "
           f"wd={args.weight_decay}, max_norm={args.max_weight_norm}, "
           f"warmup={args.warmup_steps})...")
-    hist = train(state, key, steps=args.steps, lr=args.lr, mode=args.mode,
+    hist = train(state, k_train, steps=args.steps, lr=args.lr, mode=args.mode,
                  optimizer=args.optimizer, n_samples=args.ensemble,
                  weight_decay=args.weight_decay,
                  max_weight_norm=args.max_weight_norm,
-                 warmup_steps=args.warmup_steps)
+                 warmup_steps=args.warmup_steps,
+                 eval_key=k_eval)
     if hist["aborted"]:
         print(f"    [!] Treino abortado: {hist['abort_reason']}")
     if len(hist["S"]) > 0:
@@ -692,7 +726,7 @@ def main():
     noise = []
     noise_key = k_noise
     for _ in range(20):
-        key, k = random.split(key)
+        noise_key, k = random.split(noise_key)
         noise.append(float(entropy_from_ensemble(
             final.Lambda, final.B, final.W1, final.b1,
             final.W2, final.b2, k, args.ensemble)))
@@ -703,13 +737,34 @@ def main():
         print(f"    => delta S {'DOMINA' if dom else 'e comparavel a'} "
               f"o ruido (3*std = {3 * nstd:.4f})")
 
+    nostr_ev = None
+    if args.nostr or args.evidence_out:
+        nostr_ev = prepare_nostr_event(final, k_nostr, args.ensemble, mode=args.mode)
+
+    if args.evidence_out:
+        bundle = rsi_evidence.build_evidence_bundle(
+            initial_state=state,
+            hist=hist,
+            script_version=SCRIPT_VERSION,
+            mode=args.mode,
+            optimizer=args.optimizer,
+            dim=args.dim,
+            n_samples=args.ensemble,
+            seed=args.seed,
+            nostr_event=nostr_ev,
+        )
+        ev_path = rsi_evidence.write_evidence_bundle(args.evidence_out, bundle)
+        nostr_ev = bundle["nostr_event"]
+        print(f"\n[3b] Evidencia canonica step-delta salva em {ev_path}")
+        print(f"     final_accumulator_hash = {bundle['final_accumulator_hash']}")
+
     if args.nostr:
-        ev = prepare_nostr_event(final, k_nostr, args.ensemble, mode=args.mode)
-        c = ev["content"]
+        c = nostr_ev["content"]
         print("\n[3] Evento Nostr (kind 39000) [montado localmente, NAO publicado]:")
         for kk in ("s_measure", "purity", "visibility", "lambda_ratio",
                    "effective_rank"):
             print(f"    {kk:14s}= {c[kk]:.6f}")
+        print(f"    state_digest  = {c['state_digest']}")
         print(f"    timestamp     = {c['timestamp']}")
 
     if not args.no_plot:
