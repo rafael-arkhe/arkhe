@@ -18,14 +18,12 @@ name: Ledger Golden Vectors
 on:
   push:
     paths:
-      - "arkhe-monorepo/packages/arkhe-core/src/ledger.rs"
-      - "arkhe-monorepo/packages/arkhe-core/tests/golden_vectors.rs"
-      - "arkhe-monorepo/packages/arkhe-core/Cargo.toml"
-      - "arkhe-monorepo/packages/arkhe-core/Cargo.lock"
+      - "arkhe-monorepo/packages/arkhe-core/**"
       - ".github/workflows/ledger-golden.yml"
   pull_request:
     paths:
-      - "arkhe-monorepo/packages/arkhe-core/src/ledger.rs"
+      - "arkhe-monorepo/packages/arkhe-core/**"
+      - ".github/workflows/ledger-golden.yml"
 
 permissions:
   contents: read
@@ -72,6 +70,9 @@ jobs:
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: arkhe-monorepo/packages/arkhe-core
+          key: ${{ matrix.target }}
 
       - name: Run golden vector tests (native)
         if: ${{ !matrix.use_cross }}
@@ -93,7 +94,8 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: platform-meta-${{ matrix.target }}
-          path: platform_meta.txt
+          path: arkhe-monorepo/platform_meta.txt
+          if-no-files-found: error
 
       - name: Fail if any platform diverges
         if: failure() && !matrix.continue_on_error
