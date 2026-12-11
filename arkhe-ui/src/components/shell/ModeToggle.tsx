@@ -52,7 +52,7 @@ export function ModeToggle({ className, mode = 'basic', onModeChange, ...props }
             aria-pressed={activo}
             onClick={() => onModeChange?.(id)}
             className={cn(
-              'px-2 py-0.5 transition-colors duration-150',
+              'inline-flex min-h-8 min-w-6 flex-1 items-center justify-center whitespace-nowrap rounded-t-control px-2 py-1 transition-colors duration-150 lg:flex-none',
               'focus-ring',
               TEXT.labelXs,
               activo
