@@ -8,8 +8,7 @@ export const iconButtonVariants = cva(
     'inline-flex shrink-0 items-center justify-center',
     'rounded-control',
     'transition-colors select-none',
-    'outline-none focus-visible:ring-2 focus-visible:ring-focus-ring',
-    'focus-visible:ring-offset-2 focus-visible:ring-offset-surface',
+    'focus-ring',
     'disabled:pointer-events-none disabled:opacity-50',
     // O alvo mínimo de 24x24 CSS px (WCAG 2.2 SC 2.5.8) é garantido pelo size.
     '[&>svg]:shrink-0',
@@ -19,7 +18,7 @@ export const iconButtonVariants = cva(
       variant: {
         primary: 'bg-brand text-on-brand hover:bg-brand-strong',
         secondary:
-          'border border-border-strong bg-control text-fg hover:bg-control-strong',
+          'border border-border-control bg-control text-fg hover:bg-control-strong',
         ghost: 'bg-transparent text-fg-muted hover:bg-control hover:text-fg',
         destructive: 'bg-danger text-on-danger hover:bg-danger-strong',
       },

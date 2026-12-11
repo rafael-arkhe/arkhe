@@ -6,7 +6,9 @@ pub mod gguf;
 pub mod gov;
 pub mod gov_lifecycle;
 pub mod hash;
+#[cfg(feature = "license")]
 pub mod license;
+#[cfg(feature = "memo-reconciliation")]
 pub mod memo_reconciliation;
 pub mod mmr;
 pub mod output_proof;

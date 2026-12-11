@@ -1,7 +1,8 @@
-import type * as React from 'react';
+import * as React from 'react';
 import { cva, type VariantProps } from 'class-variance-authority';
 
 import { cn } from '../../lib/cn';
+import type { HeadingTag } from '../primitives/Card';
 import { TEXT } from './text';
 
 /**
@@ -77,6 +78,8 @@ export type ChamberProps = Omit<React.ComponentPropsWithRef<'section'>, 'title'>
     /** Rodapé separado por 1px, como nas tabelas. */
     footer?: React.ReactNode;
     headingTone?: HeadingTone;
+    /** Nível semântico do título do módulo (por omissão `h2`). */
+    headingAs?: HeadingTag;
     /** `data-testid` do módulo, para os testes o poderem isolar. */
     testId?: string;
   };
@@ -91,11 +94,18 @@ export function Chamber({
   actions,
   footer,
   headingTone = 'default',
+  headingAs = 'h2',
   testId,
   children,
+  'aria-label': ariaLabel,
+  'aria-labelledby': ariaLabelledBy,
   ...props
 }: ChamberProps) {
+  const headingId = React.useId();
+  const Heading = headingAs;
   const hasHeader = heading !== undefined || actions !== undefined || subheading !== undefined;
+  const resolvedAriaLabelledBy =
+    ariaLabelledBy ?? (heading !== undefined && ariaLabel === undefined ? headingId : undefined);
   // O padding do módulo é `none` por omissão: o cabeçalho e o corpo gerem o
   // seu próprio espaçamento, senão o separador do cabeçalho não toca nas
   // bordas — que é exactamente o desenho do blueprint.
@@ -107,6 +117,8 @@ export function Chamber({
       data-level={level ?? 'panel'}
       data-accent={accent ?? 'none'}
       data-testid={testId}
+      aria-label={ariaLabel}
+      aria-labelledby={resolvedAriaLabelledBy}
       className={cn(chamberVariants({ level, accent, padding }), className)}
       {...props}
     >
@@ -119,7 +131,9 @@ export function Chamber({
         >
           <div className="min-w-0">
             {heading !== undefined && (
-              <div className={cn(TEXT.label, headingTones[headingTone], 'truncate')}>{heading}</div>
+              <Heading id={headingId} className={cn(TEXT.label, headingTones[headingTone], 'truncate')}>
+                {heading}
+              </Heading>
             )}
             {subheading !== undefined && (
               <p className={cn(TEXT.codeSm, 'mt-1 text-fg-subtle')}>{subheading}</p>

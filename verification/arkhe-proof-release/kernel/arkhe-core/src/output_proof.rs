@@ -1,5 +1,5 @@
 //! Bounded arithmetic certificate data. No authority, proof checking or effects.
-use crate::{canonical::encode_value, Digest32};
+use crate::{canonical, Digest32};
 use serde::{Deserialize, Serialize};
 
 pub const BUDGET_CHECKER: &str = "arkhe/budget-sum-checker/v1";
@@ -62,8 +62,5 @@ impl BudgetProof {
 }
 
 fn digest(domain: &[u8], value: &impl Serialize) -> Digest32 {
-    Digest32::blake3(
-        domain,
-        &encode_value(&serde_json::to_value(value).expect("typed integer proof data")),
-    )
+    canonical::digest(domain, value).expect("typed integer proof data")
 }

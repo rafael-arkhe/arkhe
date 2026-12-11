@@ -11,10 +11,10 @@
     body { margin:0; font-family:ui-monospace,"Cascadia Mono",Consolas,monospace;
            background:var(--bg); color:var(--fg); }
     header { padding:18px 24px; border-bottom:1px solid #1f2a4a;
-             display:flex; justify-content:space-between; align-items:center; }
+             display:flex; flex-wrap:wrap; gap:10px; justify-content:space-between; align-items:center; }
     h1 { font-size:18px; letter-spacing:2px; margin:0; }
     .sub { color:var(--muted); font-size:12px; }
-    .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(260px,1fr));
+    .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr));
             gap:16px; padding:20px 24px; }
     .card { background:var(--panel); border:1px solid #1f2a4a; border-radius:10px; padding:16px; }
     .card h2 { font-size:13px; color:var(--muted); letter-spacing:1px; margin:0 0 12px;
@@ -40,40 +40,52 @@
       <h1>SOPHIA V5.0 — AUTO-HOSPEDADA</h1>
       <div class="sub">agentes locais · visão em edge · cybersec/homelab · sem SaaS</div>
     </div>
-    <span class="pill ok" id="health">conectando…</span>
+    <span class="pill ok" id="health" role="status" aria-live="polite" aria-atomic="true">conectando…</span>
   </header>
 
-  <div class="statusline" id="ts">—</div>
+  <main>
+    <div class="statusline" id="ts" role="status" aria-live="polite" aria-atomic="true">—</div>
 
-  <div class="grid">
-    <div class="card">
-      <h2>Orquestrador (Patch #19–22)</h2>
-      <div id="orch"></div>
+    <div class="grid">
+      <section class="card" aria-labelledby="h-orch">
+        <h2 id="h-orch">Orquestrador (Patch #19–22)</h2>
+        <div id="orch"></div>
+      </section>
+      <section class="card" aria-labelledby="h-temporal">
+        <h2 id="h-temporal">TemporalChain (local)</h2>
+        <div id="temporal"></div>
+      </section>
+      <section class="card" aria-labelledby="h-vision">
+        <h2 id="h-vision">Visão em Edge (Pi / ESP32)</h2>
+        <div id="vision"></div>
+      </section>
+      <section class="card" aria-labelledby="h-security">
+        <h2 id="h-security">Segurança — Integridade</h2>
+        <div id="security"></div>
+      </section>
     </div>
-    <div class="card">
-      <h2>TemporalChain (local)</h2>
-      <div id="temporal"></div>
-    </div>
-    <div class="card">
-      <h2>Visão em Edge (Pi / ESP32)</h2>
-      <div id="vision"></div>
-    </div>
-    <div class="card">
-      <h2>Segurança — Integridade</h2>
-      <div id="security"></div>
-    </div>
-  </div>
 
-  <div class="grid" style="padding-top:0">
-    <div class="card" style="grid-column:1/-1">
-      <h2>Cadeia de eventos (últimas ancoragens)</h2>
-      <ul class="log" id="ledger"></ul>
+    <div class="grid" style="padding-top:0">
+      <section class="card" style="grid-column:1/-1" aria-labelledby="h-ledger">
+        <h2 id="h-ledger">Cadeia de eventos (últimas ancoragens)</h2>
+        <ul class="log" id="ledger"></ul>
+      </section>
     </div>
-  </div>
+  </main>
 
   <script>
     const $ = (id) => document.getElementById(id);
     const fmt = (x) => (Number(x).toFixed ? Number(x).toFixed(4) : x);
+    const TS_ANNOUNCE_INTERVAL_MS = 30000;
+    let lastHealthState = null;
+    let lastTsAnnounceAt = 0;
+
+    function setHealthState(state, className) {
+      if (state === lastHealthState) return;
+      lastHealthState = state;
+      $("health").className = className;
+      $("health").textContent = state;
+    }
 
     function renderOrch(o) {
       $("orch").innerHTML = o ? `
@@ -117,12 +129,14 @@
         renderTemporal(data.temporal);
         renderVision(data.vision);
         renderSecurity(data.security);
-        $("health").className = "pill ok";
-        $("health").textContent = "online";
-        $("ts").textContent = "atualizado " + new Date().toLocaleTimeString();
+        setHealthState("online", "pill ok");
+        const now = Date.now();
+        if (lastTsAnnounceAt === 0 || now - lastTsAnnounceAt >= TS_ANNOUNCE_INTERVAL_MS) {
+          lastTsAnnounceAt = now;
+          $("ts").textContent = "atualizado " + new Date(now).toLocaleTimeString();
+        }
       } catch (e) {
-        $("health").className = "pill warn";
-        $("health").textContent = "offline";
+        setHealthState("offline", "pill warn");
       }
     }
     setInterval(refresh, 1000);

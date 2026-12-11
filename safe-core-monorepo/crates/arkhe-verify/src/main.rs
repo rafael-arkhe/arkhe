@@ -698,11 +698,11 @@ fn header_gate(bytes: &[u8]) -> Gate {
 /// comparação nenhuma, e reportá-lo como passado seria fingir uma verificação
 /// que não aconteceu.
 fn digest_gate(bytes: &[u8], report: Option<&GgufAttestationReport>) -> Gate {
-    let computed = model_digest(bytes);
     let source = "fonte: digest: arkhe_verify::gguf::model_digest (crates/arkhe-verify/src/gguf.rs:326); \
                   comparação: arkhe_verify::facade::verify_sha256 (facade.rs:51), ligada em gguf.rs:415";
 
     let Some(report) = report else {
+        let computed = model_digest(bytes);
         return Gate::skipped(
             "digest",
             format!(
@@ -716,6 +716,8 @@ fn digest_gate(bytes: &[u8], report: Option<&GgufAttestationReport>) -> Gate {
         )
         .detail(source);
     };
+
+    let computed = report.model_digest_hex.as_str();
 
     let Some(link) = report.link.as_ref() else {
         return Gate::failed(

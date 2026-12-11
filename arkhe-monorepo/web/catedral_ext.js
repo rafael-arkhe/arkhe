@@ -219,26 +219,143 @@ function updateCatedralState() {
     hydrateDom();
 }
 
-// ─── Hidratação do DOM lateral (fora do canvas p5) ──────────────────────────
+// ─── Hidratação do DOM lateral e resumo acessível (fora do canvas p5) ───────
 function hydrateDom() {
+    const cache = state._catedral._domCache || (state._catedral._domCache = {
+        invTexts: [],
+        healthTexts: [],
+        ariaLabel: null,
+        phiText: null,
+        invHeading: null,
+        ledgerText: null,
+        originText: null,
+    });
+
     const setText = function (id, val) {
         const el = document.getElementById(id);
-        if (el) el.textContent = val;
+        if (el && el.textContent !== val) el.textContent = val;
     };
 
-    setText('stat-phi', state._catedral.phi.toFixed(4));
+    const phiStr = state._catedral.phi.toFixed(4);
+    const invCount = CATEDRAL_INVARIANTS.length;
+    let okCount = 0;
+    const invTexts = new Array(invCount);
+    for (let i = 0; i < invCount; i++) {
+        const inv = CATEDRAL_INVARIANTS[i];
+        const ok = state.invariantes[inv[0]] !== false;
+        if (ok) okCount++;
+        invTexts[i] = inv[0] + ' (' + inv[1] + '): ' + (ok ? 'PASS' : 'VIOLADO') + ' — ' + inv[2];
+    }
+
+    const healthy = state.health.runtime && state.health.audit === null;
+    const healthTexts = [
+        'Healthcheck: ' + (healthy ? 'OK' : 'FALHA') + ' · proc. (Runtime-3)',
+        'venv /arkhe/venv (Runtime-2): ' + (state.health.runtime ? 'ISOLADO' : 'VIOLADO'),
+        'loopseal-2 proof log: ' + (state.health.audit === null ? 'IMUTÁVEL' : 'ALTERADO'),
+        'provenance-1 tlsnotary: ' + (state.health.pg ? 'NOTARIZADO' : 'PENDENTE'),
+    ];
+
+    setText('stat-phi', phiStr);
     setText('stat-bloco', String(state.chain[state.chain.length - 1].bloco));
     setText('stat-sub', String(CATEDRAL_SUBSTRATOS.length));
-    setText('stat-inv', '19/19');
+    setText('stat-inv', okCount + '/' + invCount);
+
+    // Resumo semântico do canvas (#catedral-telemetry-summary) — atualiza apenas em diff
+    const phiSummaryText = 'Coerência constitucional Φ_C (Gap-1): ' + phiStr + ' · jurisdição [0.577350, 0.999900]';
+    if (cache.phiText !== phiSummaryText) {
+        setText('summary-phi', phiSummaryText);
+        cache.phiText = phiSummaryText;
+    }
+
+    const invHeadingText = 'Invariantes Constitucionais (' + okCount + '/' + invCount + ')';
+    if (cache.invHeading !== invHeadingText) {
+        setText('summary-invariants-heading', invHeadingText);
+        cache.invHeading = invHeadingText;
+    }
+
+    const invListEl = document.getElementById('summary-invariants');
+    if (invListEl) {
+        if (invListEl.childElementCount === 0) {
+            for (let i = 0; i < invCount; i++) {
+                const li = document.createElement('li');
+                li.textContent = invTexts[i];
+                invListEl.appendChild(li);
+                cache.invTexts[i] = invTexts[i];
+            }
+        } else {
+            const items = invListEl.children;
+            for (let i = 0; i < invCount && i < items.length; i++) {
+                if (cache.invTexts[i] !== invTexts[i]) {
+                    items[i].textContent = invTexts[i];
+                    cache.invTexts[i] = invTexts[i];
+                }
+            }
+        }
+    }
+
+    const lastEntry = state.chain[state.chain.length - 1];
+    const ledgerSummaryText = state.chain.length + ' blocos selados · hashes SHA-256 encadeados' +
+        (lastEntry ? ' · última âncora: bloco ' + lastEntry.bloco + ' (' + lastEntry.nome + ')' : '');
+    if (cache.ledgerText !== ledgerSummaryText) {
+        setText('summary-ledger', ledgerSummaryText);
+        cache.ledgerText = ledgerSummaryText;
+    }
+
+    const healthListEl = document.getElementById('summary-health');
+    if (healthListEl) {
+        if (healthListEl.childElementCount === 0) {
+            for (let i = 0; i < healthTexts.length; i++) {
+                const li = document.createElement('li');
+                li.textContent = healthTexts[i];
+                healthListEl.appendChild(li);
+                cache.healthTexts[i] = healthTexts[i];
+            }
+        } else {
+            const items = healthListEl.children;
+            for (let i = 0; i < healthTexts.length && i < items.length; i++) {
+                if (cache.healthTexts[i] !== healthTexts[i]) {
+                    items[i].textContent = healthTexts[i];
+                    cache.healthTexts[i] = healthTexts[i];
+                }
+            }
+        }
+    }
+
+    const originSummaryText = 'Fonte: ' + CATEDRAL_DATA_ORIGIN;
+    if (cache.originText !== originSummaryText) {
+        setText('summary-origin', originSummaryText);
+        cache.originText = originSummaryText;
+    }
+
+    // Atualiza aria-label do <canvas> somente quando o valor muda
+    const canvasAriaLabel =
+        'Painel da Catedral: Φ_C ' + phiStr + ', ' +
+        okCount + '/' + invCount + ' invariantes ativos, ' +
+        state.chain.length + ' blocos no TemporalChain, healthcheck ' +
+        (healthy ? 'OK' : 'FALHA');
+    if (cache.ariaLabel !== canvasAriaLabel) {
+        const canvasEl = document.querySelector('#canvas-wrap canvas');
+        if (canvasEl) {
+            canvasEl.setAttribute('aria-label', canvasAriaLabel);
+            cache.ariaLabel = canvasAriaLabel;
+        }
+    }
 
     // Ledger
     const chainEl = document.getElementById('chain');
     if (chainEl && chainEl.childElementCount === 0) {
         for (let i = state.chain.length - 1; i >= 0; i--) {
+            const ok = Boolean(state.chain[i].ok);
             const li = document.createElement('li');
             const dot = document.createElement('span');
-            dot.className = 'pill ' + (state.chain[i].ok ? 'ok' : 'bad');
+            dot.className = 'pill ' + (ok ? 'ok' : 'bad');
+            dot.setAttribute('aria-hidden', 'true');
             li.appendChild(dot);
+            const badge = document.createElement('span');
+            badge.className = 'status-badge ' + (ok ? 'status-ok' : 'status-bad');
+            badge.textContent = ok ? 'OK' : 'VIOLADO';
+            li.appendChild(badge);
+            li.appendChild(document.createTextNode(' '));
             const t = document.createElement('span');
             t.className = 'ts';
             t.textContent = '#' + state.chain[i].bloco + ' ' + state.chain[i].nome;
@@ -251,11 +368,17 @@ function hydrateDom() {
     const subEl = document.getElementById('subs');
     if (subEl && subEl.childElementCount === 0) {
         CATEDRAL_SUBSTRATOS.forEach(function (s) {
+            const ok = s.phi >= 0.577350;
             const li = document.createElement('li');
             const dot = document.createElement('span');
-            dot.className = 'pill ' + (s.phi >= 0.577350 ? 'ok' : 'bad');
+            dot.className = 'pill ' + (ok ? 'ok' : 'bad');
+            dot.setAttribute('aria-hidden', 'true');
             li.appendChild(dot);
-            li.appendChild(document.createTextNode(s.id + ' ' + s.v + ' Φ ' + s.phi.toFixed(3)));
+            const badge = document.createElement('span');
+            badge.className = 'status-badge ' + (ok ? 'status-ok' : 'status-bad');
+            badge.textContent = ok ? 'OK' : 'VIOLADO';
+            li.appendChild(badge);
+            li.appendChild(document.createTextNode(' ' + s.id + ' ' + s.v + ' Φ ' + s.phi.toFixed(3)));
             subEl.appendChild(li);
         });
     }
@@ -266,6 +389,5 @@ function hydrateDom() {
         se.textContent = CATEDRAL_SELO;
     }
 
-    const clk = document.getElementById('clock');
-    if (clk) clk.textContent = new Date().toLocaleTimeString('pt-BR');
+    setText('clock', new Date().toLocaleTimeString('pt-BR'));
 }

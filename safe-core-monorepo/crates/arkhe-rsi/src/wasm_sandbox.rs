@@ -163,18 +163,16 @@ impl WasmSandboxEvaluator {
 }
 
 /// Locates the sandbox runner binary next to whatever executable is
-/// currently running. Handles `cargo test` layouts across Cargo versions:
-/// older versions place the test binary in `target/<profile>/deps/`, while
-/// Cargo 1.100+ places it in `target/<profile>/build/<pkg>/<hash>/out/`,
-/// whereas `[[bin]]` targets build to `target/<profile>/`. Checks
-/// `CARGO_BIN_EXE_arkhe-rsi-wasm-sandbox-runner` (when set by Cargo for
-/// integration tests) and otherwise searches the executable's directory and
-/// its ancestor directories up to 5 levels.
+/// currently running, or in an ancestor build-profile directory. Handles
+/// both deployed binaries (same directory) and `cargo test` binaries
+/// across Cargo layouts: legacy `target/<profile>/deps/` (1 level up) and
+/// Cargo 1.100+ `target/<profile>/build/<pkg>/<hash>/out/` (4 levels up),
+/// while `[[bin]]` targets live in `target/<profile>/`.
 fn find_runner_binary() -> Result<PathBuf, RsiError> {
-    if let Some(env_path) = std::env::var_os("CARGO_BIN_EXE_arkhe-rsi-wasm-sandbox-runner") {
-        let path = PathBuf::from(env_path);
-        if path.is_file() {
-            return Ok(path);
+    if let Some(path) = std::env::var_os("CARGO_BIN_EXE_arkhe-rsi-wasm-sandbox-runner") {
+        let candidate = PathBuf::from(path);
+        if candidate.is_file() {
+            return Ok(candidate);
         }
     }
 
@@ -182,20 +180,20 @@ fn find_runner_binary() -> Result<PathBuf, RsiError> {
         .map_err(|e| RsiError::Backend(format!("failed to locate the current executable: {e}")))?;
     let binary_name = format!("{RUNNER_BINARY_NAME}{}", std::env::consts::EXE_SUFFIX);
 
-    current
+    let found = current
         .parent()
         .into_iter()
-        .flat_map(Path::ancestors)
-        .take(6)
+        .flat_map(|dir| dir.ancestors().take(5))
         .map(|dir| dir.join(&binary_name))
-        .find(|p| p.is_file())
-        .ok_or_else(|| {
-            RsiError::Backend(format!(
-                "could not find the sandbox runner binary ({binary_name}) next to the current executable \
-                 ({}) or its ancestor directories — run `cargo build --bin {RUNNER_BINARY_NAME}` first",
-                current.display()
-            ))
-        })
+        .find(|p| p.is_file());
+
+    found.ok_or_else(|| {
+        RsiError::Backend(format!(
+            "could not find the sandbox runner binary ({binary_name}) next to the current executable \
+             ({}) or its ancestor build directories — run `cargo build --bin {RUNNER_BINARY_NAME}` first",
+            current.display()
+        ))
+    })
 }
 
 fn parse_runner_stdout(stdout: &str) -> Result<SandboxOutcome, RsiError> {

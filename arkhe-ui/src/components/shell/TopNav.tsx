@@ -128,61 +128,23 @@ export function TopNav({
           </span>
         </div>
 
-        <div className="hidden h-4 w-px shrink-0 bg-border-default lg:order-2 lg:block" aria-hidden="true" />
-
-        <ModeToggle
-          mode={mode}
-          onModeChange={onModeChange}
-          className="order-3 w-full rounded-control border border-border-default bg-panel p-0.5 lg:order-3 lg:w-auto lg:shrink-0 lg:border-0 lg:bg-transparent lg:p-0"
-        />
-
-        <form
-          role="search"
-          aria-label="Pesquisar no sistema"
-          className="hidden min-w-0 flex-1 items-center gap-2 lg:order-4 lg:flex"
-          onSubmit={handleSearchSubmit}
-        >
-          <div className="flex w-full max-w-md items-center gap-2 rounded-control border border-border-default bg-panel px-2 py-1">
-            <span className="text-fg-subtle" aria-hidden="true">
-              ⌕
-            </span>
-            <input
-              ref={desktopSearchInputRef}
-              name="query"
-              type="search"
-              data-testid="topnav-search"
-              aria-label="Pesquisar no sistema"
-              placeholder="QUERY_MERKLE_LOG: index=[1..142] || leaf_hash…"
-              className={cn(
-                TEXT.codeSm,
-                'w-full min-w-0 border-none bg-transparent p-0 text-fg outline-none',
-                'placeholder:text-fg-subtle focus:ring-0',
-              )}
-            />
-            <kbd
-              className={cn(
-                TEXT.labelXs,
-                'rounded border border-border-default px-1 text-fg-subtle',
-              )}
-            >
-              ^K
-            </kbd>
-          </div>
-        </form>
-
-        <div className="order-4 flex w-full flex-wrap items-center gap-1.5 lg:order-5 lg:w-auto lg:shrink-0 lg:flex-nowrap lg:gap-3">
-          <StatusBadge status={rootStatus} data-testid="topnav-root-status">
-            {rotuloRaiz}
-          </StatusBadge>
-          <StatusBadge status={hitlStatus === 'error' ? 'error' : 'pending'} data-testid="topnav-hitl">
-            HITL OVERRIDE [FAIL-CLOSED]
-          </StatusBadge>
-        </div>
-
-        <div className="order-2 flex shrink-0 items-center gap-1 lg:order-6">
-          <IconButton
-            ref={mobileSearchTriggerRef}
-            data-testid="topnav-search-toggle"
+      <form
+        role="search"
+        className="hidden min-w-0 flex-1 items-center gap-2 lg:flex"
+        onSubmit={(event) => {
+          event.preventDefault();
+          const campo = new FormData(event.currentTarget).get('query');
+          onSearch?.(typeof campo === 'string' ? campo : '');
+        }}
+      >
+        <div className="flex w-full max-w-md items-center gap-2 rounded-control border border-border-control bg-panel px-2 py-1 focus-within:ring-2 focus-within:ring-focus-ring focus-within:ring-offset-2 focus-within:ring-offset-surface">
+          <span className="text-fg-subtle" aria-hidden="true">
+            ⌕
+          </span>
+          <input
+            name="query"
+            type="search"
+            data-testid="topnav-search"
             aria-label="Pesquisar no sistema"
             aria-expanded={mobileSearchOpen}
             aria-controls={mobileSearchId}
