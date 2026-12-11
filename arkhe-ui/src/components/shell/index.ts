@@ -6,7 +6,13 @@ export {
   headingTones,
 } from './Chamber';
 export { type Mode, ModeToggle, type ModeToggleProps } from './ModeToggle';
-export { NAV_TABS, type NavTabId, SideNav, type SideNavProps } from './SideNav';
+export {
+  NAV_TABS,
+  type NavTabId,
+  SideNav,
+  type SideNavItem,
+  type SideNavProps,
+} from './SideNav';
 export {
   type ResolvedTheme,
   THEME_STORAGE_KEY,

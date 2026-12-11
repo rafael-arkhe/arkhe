@@ -24,37 +24,94 @@
    `--text-secondary`, …) — a única que os consumidores devem usar.
    ===================================================================== */
 
-.app {
-  max-width: 46rem;
-  margin: 0 auto;
-  padding: 1.5rem;
+.app-shell {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  background-color: var(--surface);
+  color: var(--text-primary);
 }
 
-.app,
+.app-shell__body {
+  flex: 1 1 auto;
+  display: grid;
+  grid-template-columns: 1fr;
+  min-height: 0;
+}
+
+.app-shell__sidenav {
+  width: 100%;
+  border-right: 0;
+  border-bottom: 1px solid var(--border-default);
+}
+
+@media (min-width: 768px) {
+  .app-shell__body {
+    grid-template-columns: 13rem minmax(0, 1fr);
+  }
+
+  .app-shell__sidenav {
+    width: 13rem;
+    border-right: 1px solid var(--border-default);
+    border-bottom: 0;
+  }
+}
+
+.app-shell__rail-footer {
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+  padding: 0 0.25rem;
+}
+
+.app-shell__rail-brand {
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: var(--text-primary);
+}
+
+.app-shell__rail-runtime {
+  font-family: var(--font-mono);
+  font-size: 0.625rem;
+  letter-spacing: 0.06em;
+  color: var(--text-muted);
+}
+
 .app__main {
+  min-width: 0;
+  padding: 1.25rem 1rem 2rem;
+  background-color: var(--surface);
+}
+
+@media (min-width: 768px) {
+  .app__main {
+    padding: 1.5rem 2rem 2.5rem;
+  }
+}
+
+.app__workspace {
+  max-width: 56rem;
+  width: 100%;
+  margin: 0 auto;
   display: flex;
   flex-direction: column;
   gap: 1.5rem;
 }
 
-.app__header {
+.app__view-header {
   display: flex;
   flex-direction: column;
   gap: 0.5rem;
 }
 
-.app__header-top {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
-}
-
 .app__title {
   margin: 0;
-  font-size: 1.125rem;
+  font-size: 1.75rem;
+  line-height: 1.25;
   font-weight: 600;
+  letter-spacing: -0.02em;
   color: var(--text-primary);
 }
 
@@ -62,6 +119,16 @@
 .app__hint {
   margin: 0;
   font-size: 0.875rem;
+  color: var(--text-secondary);
+}
+
+.app__capability-note {
+  margin-top: 0.25rem;
+  padding: 0.625rem 0.875rem;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--border-default);
+  background-color: var(--panel);
+  font-size: 0.8125rem;
   color: var(--text-secondary);
 }
 
@@ -150,6 +217,21 @@
   font-size: 0.8125rem;
   color: var(--text-secondary);
   border-bottom: 1px solid var(--border-default);
+}
+
+.app-chamber__form {
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+}
+
+.app-chamber__footer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.625rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--border-default);
 }
 
 /* ---------------------------------------------------------------- formulário */
