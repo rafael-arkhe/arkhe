@@ -9,7 +9,6 @@ on:
       - "arkhe-monorepo/catedral_os_v280/dashboard.html"
       - "arkhe-monorepo/catedral_os_v280/dashboard/dash_app.py"
       - "arkhe-monorepo/tools/ci/check_dashboard_a11y.mjs"
-      - "arkhe-monorepo/.github/workflows/dashboard-a11y.yml"
       - ".github/workflows/dashboard-a11y.yml"
   push:
     paths:
@@ -19,7 +18,6 @@ on:
       - "arkhe-monorepo/catedral_os_v280/dashboard.html"
       - "arkhe-monorepo/catedral_os_v280/dashboard/dash_app.py"
       - "arkhe-monorepo/tools/ci/check_dashboard_a11y.mjs"
-      - "arkhe-monorepo/.github/workflows/dashboard-a11y.yml"
       - ".github/workflows/dashboard-a11y.yml"
   workflow_dispatch:
 
