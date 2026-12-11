@@ -107,6 +107,15 @@ describe('TopNav', () => {
     campo.closest('form')!.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
     expect(onSearch).toHaveBeenCalledWith('leaf_hash=abc');
   });
+
+  it('usa contorno de controlo opaco e anel de foco na pesquisa, mantendo o divisor decorativo no header', () => {
+    const { container } = render(<TopNav />);
+    const header = q(container, '[data-slot="top-nav"]');
+    const searchWrapper = q(container, '[data-testid="topnav-search"]').parentElement!;
+    expect(header.className).toContain('border-border-default');
+    expect(searchWrapper.className).toContain('border-border-control');
+    expect(searchWrapper.className).toContain('focus-within:ring-focus-ring');
+  });
 });
 
 describe('SideNav', () => {
