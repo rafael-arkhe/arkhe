@@ -1,4 +1,4 @@
-# Product Requirements Document — Orbe v1.0
+# Documento de Requisitos do Produto (PRD) — Orbe v1.0
 
 **Substrato:** 156 — Dipolo de Arkhe (estrutura Helmholtz)
 **Versão:** v1.0

@@ -201,8 +201,8 @@ docker push arke:v∞.Ω.∇+++
 - **569-TELEPORT-QUANTUM-LINK** (Φ_C 0.988)
 - **570-CLAUDE-CODE-ORCHESTRATOR** (Φ_C 0.984)
 - **KSM680-TORUS-TELEPORT** (Φ_C 0.976)
-- **924-POTT-INTERPLANETARY-TRANSPORT** (PoTT receipts, BIP-340, canonical CBOR — arXiv:2508.20591; v359.0 aceito, I500–I504 provados no núcleo Lean 4 em src/lean/Substrate924.lean, bloco 971)
-- **972-ARKHE-BITCOIN** (P2PKH/P2WPKH/P2TR, WIF Base58Check, BIP-340 Schnorr; v360.0 aceito, CLI bin `arkhe-bitcoin` para delegação de agentes, I505–I510 provados no núcleo Lean 4 em src/lean/SubstrateBitcoin972.lean, bloco 972)
+- **924-POTT-INTERPLANETARY-TRANSPORT** (recibos PoTT, BIP-340, CBOR canônico — arXiv:2508.20591; v359.0 aceito, I500–I504 provados no núcleo Lean 4 em `src/lean/Substrate924.lean`, bloco 971)
+- **972-ARKHE-BITCOIN** (P2PKH/P2WPKH/P2TR, WIF Base58Check, BIP-340 Schnorr; v360.0 aceito, CLI bin `arkhe-bitcoin` para delegação de agentes, I505–I510 provados no núcleo Lean 4 em `src/lean/SubstrateBitcoin972.lean`, bloco 972)
 - **FIELD-STABILITY-COHERENCE** (Φ formal Gap-1, `IterativeRefiner` V2→V1, `CoherenceLedger` SHA3-256 append-only com Gravity-1 nativo; plano v375.2 completo em 987–994, validado para faixa operacional jitter<10%; crate `arkhe-field-stability`, selo `CATEDRAL-OS-FASE4-REFORMA-LEDGER-2026-09-06`; v375.5 — Fases 5–8 reancoradas em 995–997, núcleo Lean 4 I511–I516 em `src/lean/SubstrateFieldStabilityCoherence.lean`, selos `CATEDRAL-OS-NUCLEO-LEAN-I511-I516-FIELD-STABILITY-2026-09-06` e `CATEDRAL-OS-DECISOES-BLOCO-998-2026-09-06`)
 
 ---
