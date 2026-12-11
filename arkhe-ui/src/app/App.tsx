@@ -44,8 +44,29 @@ type WasmState =
   | { kind: 'ready'; api: VerifyApi }
   | { kind: 'failed'; message: string };
 
+/**
+ * Mensagem de recurso quando `loadVerify()` rejeita sem texto utilizável
+ * (por exemplo, `new Error('')` ou `undefined`). Mantém a região de erro
+ * legível e nunca vazia.
+ */
+const WASM_ERROR_FALLBACK = 'Erro desconhecido ao carregar o verificador WASM.';
+
+function formatWasmLoadError(error: unknown): string {
+  const raw =
+    error instanceof Error
+      ? error.message
+      : typeof error === 'string'
+        ? error
+        : error == null
+          ? ''
+          : String(error);
+  const trimmed = raw.trim();
+  return trimmed === '' ? WASM_ERROR_FALLBACK : trimmed;
+}
+
 export function App() {
   const [wasm, setWasm] = useState<WasmState>({ kind: 'loading' });
+  const [wasmAttempt, setWasmAttempt] = useState(0);
   const [attestationJson, setAttestationJson] = useState('');
   const [trustRootJson, setTrustRootJson] = useState('');
   const [report, setReport] = useState<AttestationReport | null>(null);
@@ -76,7 +97,7 @@ export function App() {
         if (!cancelled) {
           setWasm({
             kind: 'failed',
-            message: error instanceof Error ? error.message : String(error),
+            message: formatWasmLoadError(error),
           });
         }
       },
@@ -84,7 +105,13 @@ export function App() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [wasmAttempt]);
+
+  const onRetryWasm = useCallback(() => {
+    if (wasm.kind === 'loading') return;
+    setWasm({ kind: 'loading' });
+    setWasmAttempt((attempt) => attempt + 1);
+  }, [wasm.kind]);
 
   const onSubmit = useCallback(
     (event: FormEvent<HTMLFormElement>) => {
@@ -158,6 +185,31 @@ export function App() {
       </header>
 
       <main className="app__main">
+      {wasm.kind === 'failed' && (
+        <Card variant="surface" role="alert">
+          <CardHeader>
+            <CardTitle as="h2">Falha ao carregar o verificador WASM</CardTitle>
+            <CardDescription>
+              A verificação de atestações está bloqueada até o módulo WebAssembly carregar.
+              Verifique a ligação ou o suporte a WebAssembly e tente novamente.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <pre
+              className="app-failure__detail"
+              tabIndex={0}
+              role="region"
+              aria-label="Detalhes do erro"
+            >
+              {wasm.message}
+            </pre>
+          </CardContent>
+          <CardFooter>
+            <Button onClick={onRetryWasm}>Tentar novamente</Button>
+          </CardFooter>
+        </Card>
+      )}
+
       <Card>
         <form onSubmit={onSubmit} aria-busy={wasm.kind === 'loading'}>
           <CardHeader>
