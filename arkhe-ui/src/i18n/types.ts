@@ -1,0 +1,392 @@
+/**
+ * Contratos tipados para a camada i18n multi-idioma do `arkhe-ui`.
+ *
+ * Sem dependências externas: a paridade estrutural entre `pt-BR`, `pt-PT` e `en`
+ * é garantida em tempo de compilação pelo TypeScript através de `MessageCatalog`.
+ */
+
+export type SupportedLocale = 'pt-BR' | 'pt-PT' | 'en';
+
+export const SUPPORTED_LOCALES: readonly SupportedLocale[] = ['pt-BR', 'pt-PT', 'en'] as const;
+
+export const DEFAULT_LOCALE: SupportedLocale = 'pt-BR';
+
+export const LOCALE_STORAGE_KEY = 'arkhe-locale';
+
+export function isSupportedLocale(value: unknown): value is SupportedLocale {
+  return value === 'pt-BR' || value === 'pt-PT' || value === 'en';
+}
+
+export interface ErrorMessageEntry {
+  readonly summary: string;
+  readonly hint: string;
+}
+
+export interface MessageCatalog {
+  readonly shell: {
+    readonly brand: string;
+    readonly modeToggle: {
+      readonly groupAriaLabel: string;
+      readonly basic: string;
+      readonly advanced: string;
+    };
+    readonly themeToggle: {
+      readonly groupAriaLabel: string;
+      readonly system: string;
+      readonly light: string;
+      readonly dark: string;
+    };
+    readonly localeSelector: {
+      readonly ariaLabel: string;
+      readonly options: {
+        readonly 'pt-BR': string;
+        readonly 'pt-PT': string;
+        readonly en: string;
+      };
+    };
+    readonly topNav: {
+      readonly searchAriaLabel: string;
+      readonly mobileSearchAriaLabel: string;
+      readonly searchPlaceholder: string;
+      readonly closeSearchAriaLabel: string;
+      readonly rootValidated: string;
+      readonly hitlOverride: string;
+      readonly actions: {
+        readonly terminal: string;
+        readonly shield: string;
+        readonly vault: string;
+      };
+    };
+    readonly sideNav: {
+      readonly ariaLabel: string;
+      readonly drawerTitle: string;
+      readonly drawerDescription: string;
+      readonly openDrawerAriaLabel: string;
+      readonly closeDrawerAriaLabel: string;
+      readonly tabs: {
+        readonly overview: string;
+        readonly artifacts: string;
+        readonly models: string;
+        readonly ledger: string;
+        readonly gates: string;
+        readonly forensics: string;
+        readonly wormgraph: string;
+        readonly network: string;
+        readonly keys: string;
+        readonly settings: string;
+      };
+    };
+  };
+  readonly primitives: {
+    readonly fileDropzone: {
+      readonly defaultButtonLabel: string;
+    };
+  };
+  readonly app: {
+    readonly shell: {
+      readonly runtimeBrowser: string;
+      readonly runtimeDesktop: string;
+      readonly browserCapabilitiesNote: string;
+    };
+    readonly workflows: {
+      readonly verify: {
+        readonly navLabel: string;
+        readonly title: string;
+        readonly lede: string;
+      };
+      readonly gguf: {
+        readonly navLabel: string;
+        readonly title: string;
+        readonly lede: string;
+      };
+      readonly updates: {
+        readonly navLabel: string;
+        readonly title: string;
+        readonly lede: string;
+      };
+    };
+    readonly header: {
+      readonly title: string;
+      readonly lede: string;
+      readonly verifierStatus: {
+        readonly loading: string;
+        readonly ready: string;
+        readonly failed: string;
+      };
+    };
+    readonly wasmFailedCard: {
+      readonly title: string;
+      readonly retryButton: string;
+      readonly detailsAriaLabel: string;
+    };
+    readonly attestationForm: {
+      readonly title: string;
+      readonly description: string;
+      readonly dropzoneLabel: string;
+      readonly dropzoneDescription: string;
+      readonly dropzoneButton: string;
+      readonly loadedFilesAriaLabel: string;
+      readonly removeFileAriaLabel: (fileName: string) => string;
+      readonly fileLoadedAnnouncement: (fileName: string, role: string) => string;
+      readonly noValidFileAnnouncement: string;
+      readonly fileRemovedAnnouncement: (fileName: string) => string;
+      readonly manualEditorToggle: string;
+      readonly attestationLabel: string;
+      readonly attestationPlaceholder: string;
+      readonly trustRootLabel: string;
+      readonly trustRootPlaceholder: string;
+      readonly submitButton: string;
+      readonly loadSampleButton: string;
+      readonly tamperDemoButton: string;
+      readonly loadingHint: string;
+      readonly verifyingHint: string;
+    };
+    readonly verificationFailureCard: {
+      readonly title: string;
+      readonly detailsAriaLabel: string;
+    };
+    readonly reportCard: {
+      readonly title: string;
+      readonly verdicts: {
+        readonly verified: string;
+        readonly partial: string;
+        readonly error: string;
+      };
+      readonly allStagesPassed: string;
+      readonly stagesFailed: (failed: number, total: number) => string;
+      readonly stagePassed: string;
+      readonly stageFailed: string;
+      readonly stages: {
+        readonly sha256: string;
+        readonly signature: string;
+        readonly inclusion: string;
+        readonly quorum: string;
+      };
+      readonly causeLabel: string;
+      readonly detailsAriaLabel: string;
+    };
+    readonly ggufForm: {
+      readonly title: string;
+      readonly badgeAvailable: string;
+      readonly badgeUnavailable: string;
+      readonly description: string;
+      readonly pathLabel: string;
+      readonly pathPlaceholder: string;
+      readonly desktopRequiredNote: string;
+      readonly submitButton: string;
+      readonly inspectingHint: string;
+    };
+    readonly inspectionCard: {
+      readonly unavailableTitle: string;
+      readonly unavailableDescription: string;
+      readonly failedTitle: string;
+      readonly failedDetailsAriaLabel: string;
+      readonly reportTitle: string;
+      readonly headerValidBadge: string;
+      readonly headerInvalidBadge: string;
+      readonly readFromPrefix: string;
+      readonly absentValue: string;
+      readonly facts: {
+        readonly digest: string;
+        readonly bytes: string;
+        readonly magic: string;
+        readonly magicValid: string;
+        readonly magicInvalid: string;
+        readonly version: string;
+        readonly tensors: string;
+        readonly metadataKv: string;
+      };
+      readonly headerCauseLabel: string;
+      readonly headerDetailsAriaLabel: string;
+    };
+    readonly updatesCard: {
+      readonly title: string;
+      readonly badgeAvailable: string;
+      readonly badgeUnavailable: string;
+      readonly description: string;
+      readonly desktopRequiredNote: string;
+      readonly checkButton: string;
+      readonly checkingHint: string;
+      readonly installingHint: string;
+    };
+    readonly updateResultCard: {
+      readonly failedTitle: string;
+      readonly failedBadge: string;
+      readonly retryButton: string;
+      readonly failedDetailsAriaLabel: string;
+      readonly unavailableTitle: string;
+      readonly unavailableBadge: string;
+      readonly unavailableDescription: string;
+      readonly noReleaseTitle: string;
+      readonly noReleaseBadge: string;
+      readonly noReleaseDescription: string;
+      readonly availableTitle: string;
+      readonly currentTitle: string;
+      readonly availableBadge: (version: string) => string;
+      readonly currentBadge: string;
+      readonly availableSummary: (currentVersion: string, latestVersion: string) => string;
+      readonly currentSummary: (currentVersion: string, publishedVersion: string) => string;
+      readonly facts: {
+        readonly currentVersion: string;
+        readonly publishedVersion: string;
+        readonly assetName: string;
+        readonly assetKind: string;
+        readonly publishedAt: string;
+        readonly notDeclared: string;
+      };
+      readonly notesLabel: string;
+      readonly installButton: string;
+      readonly confirmInstallButton: string;
+      readonly cancelInstallButton: string;
+      readonly confirmInstallNotice: (version: string) => string;
+      readonly downloadingLabel: string;
+      readonly startingDownloadLabel: string;
+      readonly finalizingInstallLabel: string;
+      readonly progressAriaLabel: string;
+      readonly installedBadge: string;
+      readonly installedRestartNotice: (version: string) => string;
+      readonly installFailedTitle: string;
+      readonly installFailedDetailsAriaLabel: string;
+      readonly installUnavailable: string;
+    };
+    readonly technicalDetails: {
+      readonly toggleLabel: string;
+    };
+    readonly errorBoundary: {
+      readonly title: string;
+      readonly description: string;
+      readonly detailsAriaLabel: string;
+      readonly unknownRenderError: string;
+      readonly retryButton: string;
+      readonly reloadButton: string;
+    };
+    readonly ovb: {
+      readonly navAriaLabel: string;
+      readonly topbarShieldTitle: string;
+      readonly navVerifier: string;
+      readonly navSwitchMode: string;
+      readonly title: string;
+      readonly subtitle: string;
+      readonly wasmReady: string;
+      readonly wasmLoading: string;
+      readonly wasmFailed: string;
+      readonly pqcBadge: string;
+      readonly switchToLegacy: string;
+      readonly switchToOvb: string;
+      readonly bundleCardTitle: string;
+      readonly bundleFormatTag: string;
+      readonly dropHint: string;
+      readonly receiptsUnit: string;
+      readonly reverifyButton: string;
+      readonly loadAnotherButton: string;
+      readonly resultsTitle: string;
+      readonly verifyingLabel: string;
+      readonly verdictPassed: (
+        passedPhases: number,
+        totalPhases: number,
+        passedChecks: number,
+        totalChecks: number,
+      ) => string;
+      readonly verdictFailed: (
+        passedPhases: number,
+        totalPhases: number,
+        passedChecks: number,
+        totalChecks: number,
+      ) => string;
+      readonly phasePassed: string;
+      readonly phaseFailed: string;
+      readonly phaseRejected: string;
+      readonly phaseAfirReceipts: (receiptCount: number) => string;
+      readonly tamperTitle: string;
+      readonly tamperDescription: string;
+      readonly tamperReceiptLabel: (receiptNumber: string) => string;
+      readonly tamperByteAltered: string;
+      readonly tamperFailedError: string;
+      readonly tamperButton: string;
+      readonly restoreButton: string;
+      readonly metadataTitle: string;
+      readonly metadataBundleId: string;
+      readonly metadataAlgorithm: string;
+      readonly metadataMmrRoot: string;
+      readonly invalidFileError: string;
+      readonly legacySubtitle: string;
+    };
+  };
+  readonly intake: {
+    readonly roles: {
+      readonly attestation: string;
+      readonly trustRoot: string;
+      readonly bundle: string;
+    };
+    readonly errors: {
+      readonly ovbUnsupported: (fileName: string) => string;
+      readonly zipUnsupported: (fileName: string) => string;
+      readonly fileTooLarge: (fileName: string, formattedSize: string) => string;
+      readonly readFailed: (fileName: string) => string;
+      readonly invalidJson: (fileName: string) => string;
+      readonly unknownShape: (fileName: string) => string;
+    };
+  };
+  readonly trustRoots: {
+    readonly presets: {
+      readonly officialName: string;
+      readonly officialDescription: string;
+      readonly devLocalName: string;
+      readonly devLocalDescription: string;
+    };
+    readonly defaultCustomDescription: string;
+    readonly defaultImportedName: string;
+    readonly notices: {
+      readonly storageUnavailable: string;
+      readonly storageBlocked: string;
+      readonly corruptedReset: string;
+      readonly saveUnavailable: string;
+      readonly saveFailed: string;
+    };
+    readonly importErrors: {
+      readonly fileTooLarge: (fileName: string) => string;
+      readonly readFailed: (fileName: string) => string;
+    };
+  };
+  readonly errors: {
+    readonly adapter: {
+      readonly ggufUnexpectedShape: string;
+      readonly ggufTimeout: (duration: string) => string;
+      readonly modelAttestationUnexpectedShape: string;
+      readonly updaterUnexpectedShape: string;
+      readonly updaterUnknownHandle: string;
+      readonly updaterTimeout: (duration: string) => string;
+    };
+    readonly fallbackDetail: string;
+    readonly wasm: {
+      readonly fetchFailed: ErrorMessageEntry;
+      readonly unsupported: ErrorMessageEntry;
+      readonly unknown: ErrorMessageEntry;
+    };
+    readonly verification: {
+      readonly malformedJson: ErrorMessageEntry;
+      readonly sha256Mismatch: ErrorMessageEntry;
+      readonly invalidSignature: ErrorMessageEntry;
+      readonly invalidInclusion: ErrorMessageEntry;
+      readonly insufficientQuorum: ErrorMessageEntry;
+      readonly unknown: ErrorMessageEntry;
+    };
+    readonly gguf: {
+      readonly fileNotFound: ErrorMessageEntry;
+      readonly permissionDenied: ErrorMessageEntry;
+      readonly notRegularFile: ErrorMessageEntry;
+      readonly fileTooLarge: ErrorMessageEntry;
+      readonly invalidTrustRoot: ErrorMessageEntry;
+      readonly invalidHeader: ErrorMessageEntry;
+      readonly unexpectedShape: ErrorMessageEntry;
+      readonly unknown: ErrorMessageEntry;
+    };
+    readonly updater: {
+      readonly networkTimeout: ErrorMessageEntry;
+      readonly unsupportedPlatform: ErrorMessageEntry;
+      readonly invalidManifest: ErrorMessageEntry;
+      readonly unexpectedShape: ErrorMessageEntry;
+      readonly unknown: ErrorMessageEntry;
+    };
+  };
+}

@@ -220,7 +220,7 @@ describe('TopNav', () => {
     expect(new Set(actionIconMarkup).size).toBe(3);
   });
 
-  it('usa rótulos PT-BR sem lang="en" nas ações padrão e permite compor LangText em rootLabel (WCAG 3.1.2)', async () => {
+  it('usa rótulos localizados nas ações sem lang="en" fixo e permite compor LangText em rootLabel (WCAG 3.1.2)', async () => {
     const { container } = render(
       <TopNav
         rootStatus="verified"

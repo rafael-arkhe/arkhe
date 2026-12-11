@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
+import { EN } from '../i18n/en';
 import { PT_BR } from '../i18n/pt-BR';
+import { PT_PT } from '../i18n/pt-PT';
 import {
   mapGgufError,
   mapUpdateError,
@@ -17,6 +19,9 @@ describe('mapWasmLoadError', () => {
     expect(mapped.summary).toBe(PT_BR.errors.wasm.fetchFailed.summary);
     expect(mapped.hint).toBe(PT_BR.errors.wasm.fetchFailed.hint);
     expect(mapped.rawDetail).toBe('Failed to fetch arkhe_verify_wasm_bg.wasm (HTTP 404)');
+
+    const mappedEn = mapWasmLoadError(new Error('HTTP 404'), EN);
+    expect(mappedEn.summary).toBe(EN.errors.wasm.fetchFailed.summary);
   });
 
   it('classifica falhas de compilação ou suporte WebAssembly', () => {
@@ -80,9 +85,39 @@ describe('mapVerificationError', () => {
 });
 
 describe('mapGgufError', () => {
-  it('classifica ficheiro não encontrado (ENOENT / PT / EN)', () => {
+  it('classifica códigos estáveis [ARKHE_GGUF_*] em qualquer idioma', () => {
+    expect(
+      mapGgufError('[ARKHE_GGUF_FILE_NOT_FOUND] não foi possível ler /x.gguf', EN),
+    ).toMatchObject({
+      category: 'gguf-file-not-found',
+      summary: EN.errors.gguf.fileNotFound.summary,
+    });
+
+    expect(
+      mapGgufError('[ARKHE_GGUF_NOT_REGULAR_FILE] não foi possível ler /tmp', PT_PT),
+    ).toMatchObject({
+      category: 'gguf-not-regular-file',
+      summary: PT_PT.errors.gguf.notRegularFile.summary,
+    });
+
+    expect(
+      mapGgufError('[ARKHE_GGUF_FILE_TOO_LARGE] o arquivo excede o limite', PT_BR),
+    ).toMatchObject({
+      category: 'gguf-file-too-large',
+      summary: PT_BR.errors.gguf.fileTooLarge.summary,
+    });
+
+    expect(
+      mapGgufError('[ARKHE_GGUF_INVALID_TRUST_ROOT] raiz de confiança inválida: EOF', EN),
+    ).toMatchObject({
+      category: 'gguf-invalid-trust-root',
+      summary: EN.errors.gguf.invalidTrustRoot.summary,
+    });
+  });
+
+  it('classifica arquivo não encontrado (ENOENT / PT / EN)', () => {
     const ptMapped = mapGgufError(
-      'não foi possível ler C:/modelos/arkhe.gguf: o sistema não consegue encontrar o ficheiro',
+      'não foi possível ler C:/modelos/arkhe.gguf: o sistema não consegue encontrar o arquivo',
     );
     expect(ptMapped.category).toBe('gguf-file-not-found');
     expect(ptMapped.summary).toBe(PT_BR.errors.gguf.fileNotFound.summary);
@@ -109,7 +144,7 @@ describe('mapGgufError', () => {
     expect(mapped.summary).toBe(PT_BR.errors.gguf.unexpectedShape.summary);
   });
 
-  it('usa fallback para erros desconhecidos de inspecção', () => {
+  it('usa fallback para erros desconhecidos de inspeção', () => {
     const mapped = mapGgufError('disk I/O interrupted');
     expect(mapped.category).toBe('gguf-unknown');
     expect(mapped.summary).toBe(PT_BR.errors.gguf.unknown.summary);
@@ -142,7 +177,7 @@ describe('mapUpdateError', () => {
     expect(mapped.summary).toBe(PT_BR.errors.updater.invalidManifest.summary);
   });
 
-  it('classifica forma inesperada da resposta do serviço de actualizações', () => {
+  it('classifica forma inesperada da resposta do serviço de atualizações', () => {
     const mapped = mapUpdateError(PT_BR.errors.adapter.updaterUnexpectedShape);
     expect(mapped.category).toBe('updater-unexpected-shape');
     expect(mapped.summary).toBe(PT_BR.errors.updater.unexpectedShape.summary);

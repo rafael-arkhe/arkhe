@@ -7,7 +7,8 @@ import {
   CardHeader,
   CardTitle,
 } from '@arkhe/ui';
-import { Component, type ErrorInfo, type ReactNode } from 'react';
+import { Component, type ContextType, type ErrorInfo, type ReactNode } from 'react';
+import { LocaleContext } from '../i18n/LocaleProvider';
 import { PT_BR } from '../i18n/pt-BR';
 
 export interface ErrorBoundaryProps {
@@ -23,12 +24,15 @@ interface ErrorBoundaryState {
 /**
  * Fronteira de erro raiz para a aplicação.
  *
- * Em vez de deixar o utilizador num ecrã escuro vazio quando ocorre uma
- * excepção não apanhada durante a renderização, apresenta um cartão acessível
- * construído com os primitivos e tokens de `@arkhe/ui`, oferecendo acções de
- * recuperação (`Tentar novamente` e `Recarregar aplicação`).
+ * Em vez de deixar o usuário em uma tela vazia quando ocorre uma exceção não
+ * tratada durante a renderização, apresenta um cartão acessível construído com
+ * os primitivos e tokens de `@arkhe/ui`, usando o catálogo do idioma ativo
+ * (com fallback seguro para `pt-BR`).
  */
 export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
+  static override contextType = LocaleContext;
+  declare context: ContextType<typeof LocaleContext>;
+
   override state: ErrorBoundaryState = { error: null };
 
   static getDerivedStateFromError(error: Error): ErrorBoundaryState {
@@ -58,18 +62,19 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
       return this.props.children;
     }
 
+    const copy = (this.context?.catalog ?? PT_BR).app.errorBoundary;
     const detail =
       typeof error.message === 'string' && error.message.trim() !== ''
         ? error.message.trim()
-        : PT_BR.app.errorBoundary.unknownDetail;
+        : copy.unknownRenderError;
 
     return (
       <div className="app">
         <main className="app__main">
           <Card variant="surface" role="alert" className="app-failure-card">
             <CardHeader>
-              <CardTitle as="h2">{PT_BR.app.errorBoundary.title}</CardTitle>
-              <CardDescription>{PT_BR.app.errorBoundary.description}</CardDescription>
+              <CardTitle as="h2">{copy.title}</CardTitle>
+              <CardDescription>{copy.description}</CardDescription>
             </CardHeader>
             <CardContent className="app-failure__body">
               {/* biome-ignore lint/a11y/useSemanticElements: scrollable <pre> keeps region role for axe scrollable-region-focusable */}
@@ -78,17 +83,17 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
                 // biome-ignore lint/a11y/noNoninteractiveTabindex: scrollable <pre> must be keyboard-focusable
                 tabIndex={0}
                 role="region"
-                aria-label={PT_BR.app.errorBoundary.detailsAriaLabel}
+                aria-label={copy.detailsAriaLabel}
               >
                 {detail}
               </pre>
             </CardContent>
             <CardFooter className="app-failure__actions">
               <Button type="button" variant="secondary" onClick={this.handleReset}>
-                {PT_BR.app.errorBoundary.retryButton}
+                {copy.retryButton}
               </Button>
               <Button type="button" onClick={this.handleReload}>
-                {PT_BR.app.errorBoundary.reloadButton}
+                {copy.reloadButton}
               </Button>
             </CardFooter>
           </Card>

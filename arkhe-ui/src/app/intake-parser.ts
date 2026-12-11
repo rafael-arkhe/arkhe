@@ -1,13 +1,12 @@
 /**
  * Leitura e classificação local de arquivos de verificação no navegador.
  *
- * Tudo ocorre localmente sobre `File.text()` — sem pedidos de rede e antes de
- * qualquer chamada ao módulo WASM. Rejeita pacotes `.ovb` (ZIP/CBOR, ainda não
- * suportados no verificador do navegador), arquivos acima de 5 MB e JSON
- * malformado ou de forma desconhecida.
+ * Tudo roda localmente sobre `File.text()` — sem pedidos de rede e antes de
+ * qualquer chamada ao módulo WASM. Rejeita pacotes `.ovb` (ZIP/CBOR no fluxo
+ * legado JSON), arquivos acima de 5 MB e JSON malformado ou de forma desconhecida.
  */
-
 import { PT_BR } from '../i18n/pt-BR';
+import type { MessageCatalog } from '../i18n/types';
 
 export const MAX_FILE_BYTES = 5 * 1024 * 1024;
 
@@ -66,15 +65,15 @@ export function formatFileSize(bytes: number): string {
   return `${kb.toFixed(1)} KB`;
 }
 
-/** Rótulo em português do Brasil para o badge de classificação do arquivo. */
-export function roleLabel(role: ClassifiedRole): string {
+/** Rótulo localizado para o selo de classificação do arquivo. */
+export function roleLabel(role: ClassifiedRole, catalog: MessageCatalog = PT_BR): string {
   switch (role) {
     case 'attestation':
-      return PT_BR.app.intake.roles.attestation;
+      return catalog.intake.roles.attestation;
     case 'trust-root':
-      return PT_BR.app.intake.roles.trustRoot;
+      return catalog.intake.roles.trustRoot;
     case 'bundle':
-      return PT_BR.app.intake.roles.bundle;
+      return catalog.intake.roles.bundle;
   }
 }
 
@@ -88,7 +87,7 @@ export function classifyParsedJson(parsed: unknown, rawText: string): Classified
   }
 
   if (isRecord(parsed)) {
-    // Objecto combinado contendo atestação e trust root no mesmo ficheiro.
+    // Objeto combinado contendo atestação e raiz de confiança no mesmo arquivo.
     const nestedAttestation = parsed.attestation;
     if (isAttestationObject(nestedAttestation)) {
       for (const key of TRUST_ROOT_BUNDLE_KEYS) {
@@ -119,11 +118,14 @@ function isZipSignature(text: string): boolean {
 }
 
 /**
- * Lê e classifica localmente uma lista de ficheiros soltos ou seleccionados.
- * Ficheiros válidos são aceites mesmo quando outro ficheiro no mesmo lote é
- * rejeitado; todos os erros são devolvidos em português europeu.
+ * Lê e classifica localmente uma lista de arquivos soltos ou selecionados.
+ * Arquivos válidos são aceitos mesmo quando outro arquivo no mesmo lote é
+ * rejeitado; todos os erros são devolvidos no idioma do catálogo ativo.
  */
-export async function parseIntakeFiles(files: readonly File[]): Promise<IntakeResult> {
+export async function parseIntakeFiles(
+  files: readonly File[],
+  catalog: MessageCatalog = PT_BR,
+): Promise<IntakeResult> {
   const result: IntakeResult = {
     attached: [],
     errors: [],
@@ -133,14 +135,12 @@ export async function parseIntakeFiles(files: readonly File[]): Promise<IntakeRe
     const lowerName = file.name.toLowerCase();
 
     if (lowerName.endsWith('.ovb')) {
-      result.errors.push(PT_BR.app.intake.errors.ovbUnsupported(file.name));
+      result.errors.push(catalog.intake.errors.ovbUnsupported(file.name));
       continue;
     }
 
     if (file.size > MAX_FILE_BYTES) {
-      result.errors.push(
-        PT_BR.app.intake.errors.fileTooLarge(file.name, formatFileSize(file.size)),
-      );
+      result.errors.push(catalog.intake.errors.fileTooLarge(file.name, formatFileSize(file.size)));
       continue;
     }
 
@@ -148,12 +148,12 @@ export async function parseIntakeFiles(files: readonly File[]): Promise<IntakeRe
     try {
       rawText = await file.text();
     } catch {
-      result.errors.push(PT_BR.app.intake.errors.readFailed(file.name));
+      result.errors.push(catalog.intake.errors.readFailed(file.name));
       continue;
     }
 
     if (isZipSignature(rawText)) {
-      result.errors.push(PT_BR.app.intake.errors.zipUnsupported(file.name));
+      result.errors.push(catalog.intake.errors.zipUnsupported(file.name));
       continue;
     }
 
@@ -161,13 +161,13 @@ export async function parseIntakeFiles(files: readonly File[]): Promise<IntakeRe
     try {
       parsed = JSON.parse(rawText);
     } catch {
-      result.errors.push(PT_BR.app.intake.errors.invalidJson(file.name));
+      result.errors.push(catalog.intake.errors.invalidJson(file.name));
       continue;
     }
 
     const classified = classifyParsedJson(parsed, rawText);
     if (classified.kind === 'unknown') {
-      result.errors.push(PT_BR.app.intake.errors.unrecognizedJson(file.name));
+      result.errors.push(catalog.intake.errors.unknownShape(file.name));
       continue;
     }
 

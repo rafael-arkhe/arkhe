@@ -77,6 +77,7 @@
 import { isTauri } from '@tauri-apps/api/core';
 
 import { PT_BR } from '../i18n/pt-BR';
+import type { MessageCatalog } from '../i18n/types';
 import { check, type DownloadEvent, type Update } from './hashtree-updater-guest';
 
 /**
@@ -112,6 +113,7 @@ export interface UpdateInfo {
 export interface CheckForUpdateOptions {
   signal?: AbortSignal;
   timeoutMs?: number;
+  catalog?: MessageCatalog;
 }
 
 export type UpdateCheck =
@@ -311,10 +313,12 @@ export async function checkForUpdate(options?: CheckForUpdateOptions): Promise<U
     return { kind: 'cancelled' };
   }
 
+  const catalog = options?.catalog ?? PT_BR;
+
   if (outcome.status === 'timed-out') {
     return {
       kind: 'failed',
-      message: PT_BR.errors.adapter.updaterTimeout(formatTimeoutDuration(outcome.timeoutMs)),
+      message: catalog.errors.adapter.updaterTimeout(formatTimeoutDuration(outcome.timeoutMs)),
     };
   }
 
@@ -337,7 +341,7 @@ export async function checkForUpdate(options?: CheckForUpdateOptions): Promise<U
   if (update === null) {
     return {
       kind: 'failed',
-      message: PT_BR.errors.adapter.updaterUnexpectedShape,
+      message: catalog.errors.adapter.updaterUnexpectedShape,
     };
   }
 
@@ -360,6 +364,7 @@ export async function checkForUpdate(options?: CheckForUpdateOptions): Promise<U
 export async function installUpdate(
   info: UpdateInfo,
   onProgress?: (progress: UpdateDownloadProgress) => void,
+  catalog: MessageCatalog = PT_BR,
 ): Promise<UpdateInstallResult> {
   if (!isTauri()) return { kind: 'unavailable' };
 
@@ -367,7 +372,7 @@ export async function installUpdate(
   if (!handle) {
     return {
       kind: 'failed',
-      message: PT_BR.errors.adapter.updaterUnknownHandle,
+      message: catalog.errors.adapter.updaterUnknownHandle,
     };
   }
 
@@ -421,7 +426,7 @@ export async function installUpdate(
   if (installed === null) {
     return {
       kind: 'failed',
-      message: PT_BR.errors.adapter.updaterUnexpectedShape,
+      message: catalog.errors.adapter.updaterUnexpectedShape,
     };
   }
 

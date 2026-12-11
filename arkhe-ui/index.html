@@ -13,6 +13,16 @@
     <script>
       (() => {
         try {
+          const storedLocale = window.localStorage.getItem('arkhe-locale');
+          const resolvedLocale =
+            storedLocale === 'pt-BR' || storedLocale === 'pt-PT' || storedLocale === 'en'
+              ? storedLocale
+              : 'pt-BR';
+          document.documentElement.lang = resolvedLocale;
+        } catch {
+          document.documentElement.lang = 'pt-BR';
+        }
+        try {
           const stored = window.localStorage.getItem('arkhe-theme');
           const prefersLight =
             typeof window.matchMedia === 'function' &&

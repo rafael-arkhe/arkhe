@@ -1,20 +1,5 @@
-import {
-  BookText,
-  Cpu,
-  KeyRound,
-  LayoutDashboard,
-  Menu,
-  Microscope,
-  Network,
-  Package,
-  Settings,
-  Share2,
-  Shield,
-  X,
-} from 'lucide-react';
-import { Dialog } from 'radix-ui';
 import type * as React from 'react';
-import { PT_BR } from '../../i18n/pt-BR';
+import { type MessageCatalog, PT_BR, useLocale } from '../../i18n';
 import { cn } from '../../lib/cn';
 import { TEXT } from './text';
 
@@ -24,33 +9,38 @@ import { TEXT } from './text';
  * O blueprint chama-lhe `SIDE NAV BAR (Persistent Rail Shared Component)` e dá
  * dez separadores. A ordem abaixo é a do blueprint, lida do ecrã de entrada e
  * dos restantes; não é uma invenção de arrumação.
- *
- * Em viewports de 1024px ou mais (`lg:`), mantém-se como carril persistente
- * `w-52`. Abaixo de 1024px, colapsa num botão compacto que abre uma gaveta
- * modal (`radix-ui` Dialog) com retenção de foco, fecho por Escape ou clique
- * no fundo e devolução automática de foco ao botão de abertura (WCAG 2.2
- * SC 1.4.10 Reflow / C32).
  */
-export const NAV_TABS = [
-  { id: 'overview', label: PT_BR.shell.sideNav.tabs.overview },
-  { id: 'artifacts', label: PT_BR.shell.sideNav.tabs.artifacts },
-  { id: 'models', label: PT_BR.shell.sideNav.tabs.models },
-  { id: 'ledger', label: PT_BR.shell.sideNav.tabs.ledger },
-  { id: 'gates', label: PT_BR.shell.sideNav.tabs.gates },
-  { id: 'forensics', label: PT_BR.shell.sideNav.tabs.forensics },
-  { id: 'wormgraph', label: PT_BR.shell.sideNav.tabs.wormgraph },
-  { id: 'network', label: PT_BR.shell.sideNav.tabs.network },
-  { id: 'keys', label: PT_BR.shell.sideNav.tabs.keys },
-  { id: 'settings', label: PT_BR.shell.sideNav.tabs.settings },
+const NAV_TAB_IDS = [
+  'overview',
+  'artifacts',
+  'models',
+  'ledger',
+  'gates',
+  'forensics',
+  'wormgraph',
+  'network',
+  'keys',
+  'settings',
 ] as const;
 
-export type NavTabId = (typeof NAV_TABS)[number]['id'];
+export type NavTabId = (typeof NAV_TAB_IDS)[number];
 
 export type SideNavItem<T extends string = string> = {
   readonly id: T;
   readonly label: string;
   readonly icon?: React.ReactNode;
 };
+
+/** Resolve os dez separadores padrão no catálogo de idioma ativo. */
+export function getNavTabs(catalog: MessageCatalog): readonly SideNavItem<NavTabId>[] {
+  return NAV_TAB_IDS.map((id) => ({
+    id,
+    label: catalog.shell.sideNav.tabs[id],
+  }));
+}
+
+/** Lista padrão em pt-BR mantida para compatibilidade com consumidores estáticos. */
+export const NAV_TABS: readonly SideNavItem<NavTabId>[] = getNavTabs(PT_BR);
 
 export type SideNavProps<T extends string = NavTabId> = Omit<
   React.ComponentPropsWithRef<'nav'>,
@@ -77,13 +67,14 @@ export function SideNav<T extends string = NavTabId>({
   footer,
   ...props
 }: SideNavProps<T>) {
-  const resolvedItems = (items ?? NAV_TABS) as readonly SideNavItem<T>[];
+  const { catalog } = useLocale();
+  const resolvedItems = (items ?? getNavTabs(catalog)) as readonly SideNavItem<T>[];
   const resolvedActive = active ?? ((items === undefined ? 'overview' : resolvedItems[0]?.id) as T);
 
   return (
     <nav
       data-slot="side-nav"
-      aria-label={PT_BR.shell.sideNav.ariaLabel}
+      aria-label={catalog.shell.sideNav.ariaLabel}
       className={cn(
         'flex w-52 shrink-0 flex-col justify-between gap-4 border-r border-border-default bg-panel p-3',
         className,
