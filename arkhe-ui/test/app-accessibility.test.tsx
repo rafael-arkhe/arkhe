@@ -110,6 +110,129 @@ describe('App accessibility — live regions, aria-busy, and focusable failure d
 
     expect(second.container.querySelector('.app__badge-row')).toBe(secondBadgeRow);
     expect(secondBadgeRow.textContent).toContain('verificador WASM: indisponível');
+
+    const alertCard = second.container.querySelector('[role="alert"]');
+    expect(alertCard).not.toBeNull();
+    expect(alertCard!.textContent).toContain('Falha ao carregar o verificador WASM');
+    const detail = alertCard!.querySelector<HTMLPreElement>('pre.app-failure__detail');
+    expect(detail).not.toBeNull();
+    expect(detail!.textContent).toBe('wasm load failed');
+    const retryButton = Array.from(alertCard!.querySelectorAll('button')).find((button) =>
+      button.textContent?.includes('Tentar novamente'),
+    );
+    expect(retryButton).toBeDefined();
+  });
+
+  it('mostra erro do WASM focável e permite recuperar com Tentar novamente', async () => {
+    const firstAttempt = createDeferred<VerifyApi>();
+    const secondAttempt = createDeferred<VerifyApi>();
+    loadVerifyMock
+      .mockReturnValueOnce(firstAttempt.promise)
+      .mockReturnValueOnce(secondAttempt.promise);
+
+    const { container } = render(<App />);
+    const attestationForm = container.querySelectorAll('form')[0] as HTMLFormElement;
+    const badgeRow = container.querySelector('.app__badge-row')!;
+    const wasmHint = container.querySelectorAll(
+      'span.app__hint[role="status"][aria-live="polite"]',
+    )[0]!;
+
+    expect(loadVerifyMock).toHaveBeenCalledTimes(1);
+    expect(attestationForm.getAttribute('aria-busy')).toBe('true');
+
+    await act(async () => {
+      firstAttempt.reject(new Error('Failed to fetch arkhe_verify_wasm_bg.wasm (HTTP 404)'));
+      await firstAttempt.promise.catch(() => {});
+    });
+
+    expect(attestationForm.getAttribute('aria-busy')).toBe('false');
+    expect(badgeRow.textContent).toContain('verificador WASM: indisponível');
+
+    const alertCard = container.querySelector('[role="alert"]');
+    expect(alertCard).not.toBeNull();
+    expect(alertCard!.textContent).toContain('Falha ao carregar o verificador WASM');
+
+    const detail = alertCard!.querySelector<HTMLPreElement>('pre.app-failure__detail')!;
+    expect(detail.textContent).toBe('Failed to fetch arkhe_verify_wasm_bg.wasm (HTTP 404)');
+    expect(detail.getAttribute('tabindex')).toBe('0');
+    expect(detail.getAttribute('role')).toBe('region');
+    expect(detail.getAttribute('aria-label')).toBe('Detalhes do erro');
+    detail.focus();
+    expect(document.activeElement).toBe(detail);
+
+    const retryButton = Array.from(alertCard!.querySelectorAll('button')).find((button) =>
+      button.textContent?.includes('Tentar novamente'),
+    ) as HTMLButtonElement;
+    expect(retryButton).toBeDefined();
+
+    // Tentar novamente volta para o estado loading com aria-busy="true"
+    click(retryButton);
+
+    expect(loadVerifyMock).toHaveBeenCalledTimes(2);
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+    expect(attestationForm.getAttribute('aria-busy')).toBe('true');
+    expect(badgeRow.textContent).toContain('verificador WASM: a carregar');
+    expect(wasmHint.textContent).toBe('a carregar o verificador…');
+
+    // Segunda tentativa resolve -> volta para ready e habilita verificação
+    await act(async () => {
+      secondAttempt.resolve({
+        verifyAttestation: () => ({
+          ok: true,
+          sha256: true,
+          signature: true,
+          inclusion: true,
+          quorum: true,
+          error: null,
+        }),
+      });
+      await secondAttempt.promise;
+    });
+
+    expect(attestationForm.getAttribute('aria-busy')).toBe('false');
+    expect(badgeRow.textContent).toContain('verificador WASM: pronto');
+    expect(wasmHint.textContent).toBe('');
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+
+    const attestationInput = container.querySelector('#attestation') as HTMLInputElement;
+    const verifyButton = attestationForm.querySelector('button[type="submit"]') as HTMLButtonElement;
+    setInputValue(attestationInput, '{"ok":true}');
+    expect(verifyButton.disabled).toBe(false);
+  });
+
+  it('usa mensagem de recurso em português quando loadVerify rejeita com erro vazio ou não-Error', async () => {
+    const emptyErrorAttempt = createDeferred<VerifyApi>();
+    const nonErrorAttempt = createDeferred<VerifyApi>();
+    loadVerifyMock
+      .mockReturnValueOnce(emptyErrorAttempt.promise)
+      .mockReturnValueOnce(nonErrorAttempt.promise);
+
+    const { container } = render(<App />);
+
+    await act(async () => {
+      emptyErrorAttempt.reject(new Error('   '));
+      await emptyErrorAttempt.promise.catch(() => {});
+    });
+
+    const detail = container.querySelector<HTMLPreElement>('[role="alert"] pre.app-failure__detail');
+    expect(detail).not.toBeNull();
+    expect(detail!.textContent).toBe('Erro desconhecido ao carregar o verificador WASM.');
+
+    const retryButton = Array.from(container.querySelectorAll('[role="alert"] button')).find(
+      (button) => button.textContent?.includes('Tentar novamente'),
+    ) as HTMLButtonElement;
+    click(retryButton);
+
+    await act(async () => {
+      nonErrorAttempt.reject('falha de rede sem Error');
+      await nonErrorAttempt.promise.catch(() => {});
+    });
+
+    const secondDetail = container.querySelector<HTMLPreElement>(
+      '[role="alert"] pre.app-failure__detail',
+    );
+    expect(secondDetail).not.toBeNull();
+    expect(secondDetail!.textContent).toBe('falha de rede sem Error');
   });
 
   it('mantém os três hints de carregamento montados como regiões live e actualiza aria-busy', async () => {
