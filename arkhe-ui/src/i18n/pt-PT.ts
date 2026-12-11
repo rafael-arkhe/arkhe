@@ -187,23 +187,23 @@ export const PT_PT = {
       },
       notesLabel: 'Notas:',
       installButton: 'Descarregar e instalar',
-      confirmPrompt: (version: string) =>
-        `Substituir a aplicação pela versão ${version}? O ficheiro executável actual será substituído em disco.`,
       confirmInstallButton: 'Confirmar instalação',
       cancelInstallButton: 'Cancelar',
+      confirmInstallNotice: (version: string) =>
+        `A versão ${version} será descarregada e instalada para substituir a versão em execução.`,
       downloadingLabel: 'A descarregar actualização…',
-      finishingLabel: 'A finalizar instalação…',
+      startingDownloadLabel: 'A iniciar transferência…',
+      finalizingInstallLabel: 'A concluir instalação…',
       restartHint: (version: string) =>
         `Quando terminar, reinicie a aplicação para usar a versão ${version}.`,
-      installedTitle: 'Actualização instalada',
-      installedBadge: (version: string) => `versão ${version} instalada`,
-      installedNotice: (version: string) =>
-        `A versão ${version} foi instalada com sucesso. Reinicie a aplicação para executar a nova versão.`,
+      progressAriaLabel: 'Progresso da transferência da actualização',
+      installedBadge: 'Instalada',
+      installedRestartNotice: (version: string) =>
+        `Actualização para a versão ${version} instalada. Reinicie a aplicação manualmente para executar a nova versão.`,
       installFailedTitle: 'Não foi possível instalar a actualização',
-      installRetryButton: 'Tentar novamente',
-      installUnavailableMessage:
+      installFailedDetailsAriaLabel: 'Detalhes técnicos — instalação da actualização',
+      installUnavailable:
         'A instalação de actualizações só está disponível na aplicação de ambiente de trabalho.',
-      installDetailsAriaLabel: 'Detalhes técnicos — instalação da actualização',
     },
     technicalDetails: {
       toggleLabel: 'Detalhes técnicos',
@@ -214,6 +214,8 @@ export const PT_PT = {
       ggufUnexpectedShape: 'A resposta da inspecção do modelo não tem a forma declarada.',
       updaterUnexpectedShape:
         'A resposta da verificação de actualizações não tem a forma declarada.',
+      updaterUnknownHandle:
+        'A actualização seleccionada já não está disponível. Procure actualizações novamente antes de instalar.',
     },
     fallbackDetail: 'Sem detalhes técnicos adicionais.',
     wasm: {

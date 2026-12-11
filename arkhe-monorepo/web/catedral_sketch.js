@@ -1,10 +1,11 @@
 // web/catedral_sketch.js
-// Sketch raiz do Painel da Catedral — registra a camada de extensão
-// `updateCatedralState()` no loop `draw()` (padrão p5 da Catedral).
+// Controlador raiz do Painel da Catedral — inicializa o estado constitucional
+// e agenda atualizações periódicas de telemetria SVG/DOM via setInterval.
 
 /* global state, updateCatedralState, initCatedralA11yController */
 
 let state = {};
+let _catedralInterval = null;
 
 function setup() {
     const wrap = document.getElementById('canvas-wrap');
@@ -38,17 +39,17 @@ function draw() {
     drawFrame();
     if (typeof updateCatedralState === 'function') {
         updateCatedralState();
+        if (_catedralInterval !== null) {
+            clearInterval(_catedralInterval);
+        }
+        _catedralInterval = setInterval(updateCatedralState, 1000);
     }
 }
 
-function drawFrame() {
-    stroke('#1e2740');
-    strokeWeight(1);
-    noFill();
-    rect(1, 1, width - 2, height - 2);
-    noStroke();
-    fill('#94a3b8');
-    textAlign(RIGHT, BOTTOM);
-    textSize(8);
-    text('arkhe · constitutional container runtime · v552.1', width - 10, height - 6);
+if (typeof document !== 'undefined') {
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', startCatedralLoop);
+    } else {
+        startCatedralLoop();
+    }
 }

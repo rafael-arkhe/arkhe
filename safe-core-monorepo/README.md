@@ -25,9 +25,9 @@ O documento afirmava "29/29 defeitos resolvidos, zero APIs fantasma". Ao montar 
 - **arkhe-bom**: usava `uuid::Uuid` sem a dependência declarada.
 - **Cargo.toml raiz**: `[workspace.dependencies]` com `optional = true` (ilegal); seção `[workspace.features]` inválida; membros fantasma (`arkhe-planning`, `arkhe-continual`) sem diretório.
 
-## Paridade entre `crates/` e o workspace (36 membros ativos)
+## Paridade entre `crates/` e o workspace (35 membros ativos)
 
-Todos os **36 diretórios** sob `safe-core-monorepo/crates/` são membros ativos declarados em `[workspace].members` no `safe-core-monorepo/Cargo.toml`, compilados e verificados pelo CI (`.github/workflows/safe-core-monorepo.yml`), que também exige paridade exata entre os diretórios em `crates/` e os membros do manifesto.
+Todos os **35 diretórios** sob `safe-core-monorepo/crates/` são membros ativos declarados em `[workspace].members` no `safe-core-monorepo/Cargo.toml`, compilados e verificados pelo CI (`.github/workflows/safe-core-monorepo.yml`), que também exige paridade exata entre os diretórios em `crates/` e os membros do manifesto.
 
 Os 25 rascunhos/stubs anteriormente órfãos e fora do workspace (como `arkhe-artifact-signing`, `arkhe-input-validation`, `arkhe-output-filter`, `arkhe-tool-sandbox`, `arkhe-cloud-provider`, `arkhe-unified-fs`, `arkhe-vector-store`, `safe-core-crypto`, `safe-core-policy`, entre outros) foram removidos da árvore de trabalho e continuam recuperáveis via histórico do git.
 

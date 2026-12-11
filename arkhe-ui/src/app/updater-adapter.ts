@@ -66,18 +66,20 @@
  * ecrã não pode dar — é a diferença entre "confirmei que está tudo em ordem" e
  * "não consegui perguntar".
  *
- * # Instalação inline com confirmação e progresso
+ * # Instalação na aplicação
  *
- * `installUpdate` liga o `Update.downloadAndInstall` do glue copiado
- * (`hashtree-updater-guest.ts`) com guarda `isTauri()`, mapeamento dos eventos
- * do `Channel` (`started`, `progress`, `finished`) e validação da resposta com
- * `parseUpdateInfo`. Como substituir o binário em execução é uma acção
- * destrutiva, a interface exige confirmação explícita antes de a invocar.
+ * `checkForUpdate` guarda cada instância `Update` devolvida pelo plugin num
+ * `WeakMap` privado indexado pelo `UpdateInfo` entregue ao chamador. Assim o
+ * formato de `UpdateCheck` mantém-se plano para a interface e para os testes,
+ * enquanto `installUpdate` consegue invocar `Update.downloadAndInstall` com
+ * progresso em tempo real e validação estrita da resposta. Como substituir o
+ * binário em execução é uma acção destrutiva, a interface exige confirmação
+ * explícita antes de a invocar.
  */
 import { isTauri } from '@tauri-apps/api/core';
 
 import { PT_PT } from '../i18n/pt-PT';
-import { check, type DownloadEvent, Update, type UpdateMetadata } from './hashtree-updater-guest';
+import { check, type DownloadEvent, type Update } from './hashtree-updater-guest';
 
 /**
  * Os factos que a interface mostra, já estreitados — a forma declarada.
@@ -117,27 +119,31 @@ export type UpdateCheck =
   | { kind: 'failed'; message: string };
 
 /**
- * Eventos de progresso emitidos durante a transferência e instalação de uma
- * actualização, já normalizados a partir do `Channel<DownloadEvent>` do plugin.
+ * Estado normalizado do progresso de transferência reportado pelo canal do
+ * plugin (`DownloadEvent`). `total` é `null` quando o servidor não declara
+ * `contentLength`, permitindo à interface apresentar uma barra indeterminada
+ * com a contagem de bytes transferidos.
  */
-export type UpdateInstallProgress =
-  | { kind: 'started'; contentLength: number | null }
-  | {
-      kind: 'progress';
-      chunkLength: number;
-      downloaded: number;
-      contentLength: number | null;
-    }
-  | { kind: 'finished'; total: number };
+export interface UpdateDownloadProgress {
+  phase: 'started' | 'downloading' | 'finished';
+  downloaded: number;
+  total: number | null;
+}
 
 /**
- * Os três desfechos possíveis de `installUpdate` — segue o mesmo idioma de
- * união discriminada que [`UpdateCheck`].
+ * Desfecho de uma tentativa de transferência e instalação via
+ * `Update.downloadAndInstall`.
  */
 export type UpdateInstallResult =
   | { kind: 'installed'; update: UpdateInfo }
   | { kind: 'unavailable' }
   | { kind: 'failed'; message: string };
+
+/**
+ * Liga cada `UpdateInfo` plano devolvido por `checkForUpdate` à instância
+ * `Update` do plugin, sem alterar a forma pública de `UpdateCheck`.
+ */
+const updateHandles = new WeakMap<UpdateInfo, Update>();
 
 /**
  * Há um runtime Tauri a atender o IPC?
@@ -251,6 +257,8 @@ export async function checkForUpdate(): Promise<UpdateCheck> {
     };
   }
 
+  updateHandles.set(update, resposta);
+
   // A comparação existiu e foi o plugin que a fez: `updateAvailable` só é
   // `false` quando houve manifesto e asset selecionado, e a versão publicada
   // não é mais recente do que a corrente.
@@ -258,53 +266,71 @@ export async function checkForUpdate(): Promise<UpdateCheck> {
 }
 
 /**
- * Descarrega e instala a actualização indicada, reportando o progresso do
- * `Channel` do plugin através de `onProgress`.
+ * Descarrega e instala uma actualização previamente devolvida por
+ * [`checkForUpdate`].
  *
- * **Nunca lança.** Fora do Tauri devolve `unavailable` sem invocar o IPC.
- * Erros devolvidos pelo plugin ou respostas malformadas devolvem `failed`.
+ * **Nunca lança.** Fora do Tauri devolve `unavailable` sem chamar `invoke`;
+ * se o `UpdateInfo` não tiver handle associado (ou não vier de uma consulta
+ * recente), devolve `failed` sem invocar o plugin.
  */
 export async function installUpdate(
-  update: UpdateInfo,
-  onProgress?: (event: UpdateInstallProgress) => void,
+  info: UpdateInfo,
+  onProgress?: (progress: UpdateDownloadProgress) => void,
 ): Promise<UpdateInstallResult> {
   if (!isTauri()) return { kind: 'unavailable' };
 
-  const metadata: UpdateMetadata = {
-    currentVersion: update.currentVersion,
-    version: update.version,
-    assetName: update.assetName,
-    assetKind: update.assetKind,
-    ...(update.notes !== null ? { notes: update.notes } : {}),
-    ...(update.publishedAt !== null ? { publishedAt: update.publishedAt } : {}),
-    updateAvailable: update.updateAvailable,
+  const handle = updateHandles.get(info);
+  if (!handle) {
+    return {
+      kind: 'failed',
+      message: PT_PT.errors.adapter.updaterUnknownHandle,
+    };
+  }
+
+  let totalBytes: number | null = null;
+  const handleEvent = (event: DownloadEvent): void => {
+    if (event.event === 'started') {
+      const len = event.data.contentLength;
+      totalBytes = typeof len === 'number' && Number.isFinite(len) && len > 0 ? len : null;
+      onProgress?.({ phase: 'started', downloaded: 0, total: totalBytes });
+      return;
+    }
+
+    if (event.event === 'progress') {
+      const downloaded =
+        typeof event.data.downloaded === 'number' &&
+        Number.isFinite(event.data.downloaded) &&
+        event.data.downloaded >= 0
+          ? event.data.downloaded
+          : 0;
+      onProgress?.({ phase: 'downloading', downloaded, total: totalBytes });
+      return;
+    }
+
+    if (event.event === 'finished') {
+      const finishedTotal =
+        typeof event.data.total === 'number' &&
+        Number.isFinite(event.data.total) &&
+        event.data.total >= 0
+          ? event.data.total
+          : null;
+      const resolvedTotal = finishedTotal ?? totalBytes;
+      onProgress?.({
+        phase: 'finished',
+        downloaded: resolvedTotal ?? 0,
+        total: resolvedTotal,
+      });
+    }
   };
 
-  let contentLength: number | null = null;
-  let resposta: UpdateMetadata;
+  let resposta: unknown;
   try {
-    resposta = await new Update(metadata).downloadAndInstall((event: DownloadEvent) => {
-      if (event.event === 'started') {
-        contentLength =
-          typeof event.data.contentLength === 'number' &&
-          Number.isFinite(event.data.contentLength) &&
-          event.data.contentLength > 0
-            ? event.data.contentLength
-            : null;
-        onProgress?.({ kind: 'started', contentLength });
-      } else if (event.event === 'progress') {
-        onProgress?.({
-          kind: 'progress',
-          chunkLength: event.data.chunkLength,
-          downloaded: event.data.downloaded,
-          contentLength,
-        });
-      } else if (event.event === 'finished') {
-        onProgress?.({ kind: 'finished', total: event.data.total });
-      }
-    });
+    resposta = await handle.downloadAndInstall(handleEvent);
   } catch (error: unknown) {
-    return { kind: 'failed', message: error instanceof Error ? error.message : String(error) };
+    return {
+      kind: 'failed',
+      message: error instanceof Error ? error.message : String(error),
+    };
   }
 
   const installed = parseUpdateInfo(resposta);
