@@ -1,4 +1,4 @@
-# Hardware Design Document — Orbe v1.0
+# Documento de Design de Hardware (HDD) — Orbe v1.0
 
 **Substrato:** 156 — Dipolo de Arkhe (estrutura Helmholtz)
 **Versão:** v1.0
