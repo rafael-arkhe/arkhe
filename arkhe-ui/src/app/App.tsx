@@ -152,14 +152,14 @@ export function App() {
           <code className="app__code">web</code>). Nada do que se escreve abaixo é enviado a um
           servidor.
         </p>
-        <div className="app__badge-row">
+        <div className="app__badge-row" role="status" aria-live="polite" aria-atomic="true">
           <WasmStatusBadge state={wasm} />
         </div>
       </header>
 
       <main className="app__main">
       <Card>
-        <form onSubmit={onSubmit}>
+        <form onSubmit={onSubmit} aria-busy={wasm.kind === 'loading'}>
           <CardHeader>
             <CardTitle as="h2">Atestação e trust root</CardTitle>
             <CardDescription>
@@ -201,7 +201,9 @@ export function App() {
             <Button type="submit" disabled={!canVerify}>
               Verificar
             </Button>
-            {wasm.kind === 'loading' && <span className="app__hint">a carregar o verificador…</span>}
+            <span className="app__hint" role="status" aria-live="polite">
+              {wasm.kind === 'loading' ? 'a carregar o verificador…' : null}
+            </span>
           </CardFooter>
         </form>
       </Card>
@@ -215,7 +217,14 @@ export function App() {
             </CardDescription>
           </CardHeader>
           <CardContent>
-            <pre className="app-failure__detail">{failure}</pre>
+            <pre
+              className="app-failure__detail"
+              tabIndex={0}
+              role="region"
+              aria-label="Detalhes do erro"
+            >
+              {failure}
+            </pre>
           </CardContent>
         </Card>
       )}
@@ -223,7 +232,7 @@ export function App() {
       {report !== null && <ReportCard report={report} />}
 
       <Card>
-        <form onSubmit={onInspect}>
+        <form onSubmit={onInspect} aria-busy={inspecting}>
           <CardHeader>
             <div className="app-result__heading">
               <CardTitle as="h2">Modelo GGUF — núcleo nativo</CardTitle>
@@ -274,7 +283,9 @@ export function App() {
             >
               Inspecionar
             </Button>
-            {inspecting && <span className="app__hint">a ler o arquivo…</span>}
+            <span className="app__hint" role="status" aria-live="polite">
+              {inspecting ? 'a ler o arquivo…' : null}
+            </span>
           </CardFooter>
         </form>
       </Card>
@@ -313,10 +324,12 @@ export function App() {
           </CardContent>
         )}
         <CardFooter>
-          <Button onClick={onCheckUpdate} disabled={checking}>
+          <Button onClick={onCheckUpdate} disabled={checking} aria-busy={checking}>
             Procurar actualizações
           </Button>
-          {checking && <span className="app__hint">a ler o manifesto publicado…</span>}
+          <span className="app__hint" role="status" aria-live="polite">
+            {checking ? 'a ler o manifesto publicado…' : null}
+          </span>
         </CardFooter>
       </Card>
 
@@ -424,7 +437,14 @@ function InspectionCard({ result }: { result: InspectionResult }) {
           </CardDescription>
         </CardHeader>
         <CardContent>
-          <pre className="app-failure__detail">{result.message}</pre>
+          <pre
+            className="app-failure__detail"
+            tabIndex={0}
+            role="region"
+            aria-label="Detalhes do erro"
+          >
+            {result.message}
+          </pre>
         </CardContent>
       </Card>
     );
@@ -547,7 +567,14 @@ function UpdateResultCard({ result }: { result: UpdateCheck }) {
           </CardDescription>
         </CardHeader>
         <CardContent>
-          <pre className="app-failure__detail">{result.message}</pre>
+          <pre
+            className="app-failure__detail"
+            tabIndex={0}
+            role="region"
+            aria-label="Detalhes do erro"
+          >
+            {result.message}
+          </pre>
         </CardContent>
       </Card>
     );
