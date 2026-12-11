@@ -80,6 +80,20 @@ function ShellWorkspace() {
               </Button>
             </CardFooter>
           </Card>
+
+          <Card variant="interactive" data-testid="shell-interactive-card">
+            <CardHeader>
+              <CardTitle>Cartão Interactivo</CardTitle>
+              <CardDescription>
+                Cartão clicável com contorno nativo focus-within em forced-colors.
+              </CardDescription>
+            </CardHeader>
+            <CardFooter>
+              <Button variant="secondary" data-testid="shell-interactive-card-btn">
+                Abrir detalhes
+              </Button>
+            </CardFooter>
+          </Card>
         </main>
       </div>
     </div>

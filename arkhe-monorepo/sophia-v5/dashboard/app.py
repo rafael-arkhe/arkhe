@@ -13,13 +13,20 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 
 import yaml
-from flask import Flask, Response, jsonify, render_template
+from flask import Flask, abort, jsonify, render_template, send_from_directory
 
 from sophia_local.orchestrator import LocalOrchestrator
 from sophia_local.edge_vision import EdgeVisionClient
 from sophia_local.security.integrity import IntegrityMonitor
 
 app = Flask(__name__)
+
+# --- Assets compartilhados de acessibilidade (read-only allowlist) ---
+SHARED_WEB_DIR = Path(__file__).resolve().parents[2] / "web" / "shared"
+ALLOWED_SHARED_ASSETS = frozenset({
+    "dashboard_a11y_controls.js",
+    "dashboard_a11y_controls.css",
+})
 
 # --- Estado em runtime (configurável por env) ---
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -72,14 +79,11 @@ def index() -> str:
     return render_template("dashboard.html")
 
 
-@app.route("/web/shared/dashboard-reflow.css")
-def shared_reflow_css() -> Response:
-    if not SHARED_REFLOW_CSS_PATH.is_file():
-        return Response("/* dashboard-reflow.css not found */", status=404, mimetype="text/css")
-    return Response(
-        SHARED_REFLOW_CSS_PATH.read_text(encoding="utf-8"),
-        mimetype="text/css; charset=utf-8",
-    )
+@app.route("/shared/<path:filename>", methods=["GET"])
+def shared_asset(filename: str) -> Any:
+    if filename not in ALLOWED_SHARED_ASSETS:
+        abort(404)
+    return send_from_directory(SHARED_WEB_DIR, filename)
 
 
 @app.route("/api/status")

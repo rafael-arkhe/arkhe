@@ -1,5 +1,5 @@
 import type * as React from 'react';
-
+import { PT_PT } from '../../i18n/pt-PT';
 import { cn } from '../../lib/cn';
 import { TEXT } from './text';
 
@@ -20,8 +20,8 @@ import { TEXT } from './text';
 export type Mode = 'basic' | 'expert';
 
 const MODO: { id: Mode; rotulo: string }[] = [
-  { id: 'basic', rotulo: 'Modo Básico' },
-  { id: 'expert', rotulo: 'Modo Expert' },
+  { id: 'basic', rotulo: PT_PT.shell.modeToggle.basic },
+  { id: 'expert', rotulo: PT_PT.shell.modeToggle.advanced },
 ];
 
 export type ModeToggleProps = Omit<React.ComponentPropsWithRef<'div'>, 'onChange'> & {
@@ -38,7 +38,7 @@ export function ModeToggle({ className, mode = 'basic', onModeChange, ...props }
       data-slot="mode-toggle"
       data-mode={mode}
       role="group"
-      aria-label="Nível de exposição do sistema"
+      aria-label={PT_PT.shell.modeToggle.groupAriaLabel}
       className={cn('flex items-center gap-1 lg:gap-2', className)}
       {...props}
     >

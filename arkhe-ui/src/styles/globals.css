@@ -32,14 +32,43 @@
   }
 }
 
+@utility focus-within-ring {
+  outline-color: var(--focus-ring);
+
+  &:focus-visible,
+  &:has(:focus-visible) {
+    outline-style: solid;
+    outline-width: 2px;
+    outline-offset: 2px;
+  }
+
+  @supports not selector(:has(*)) {
+    &:focus-within {
+      outline-style: solid;
+      outline-width: 2px;
+      outline-offset: 2px;
+    }
+  }
+}
+
 @layer base {
   html {
     color-scheme: dark;
     scroll-padding-top: 4rem;
   }
 
+  [data-theme="dark"] {
+    color-scheme: dark;
+  }
+
   [data-theme="light"] {
     color-scheme: light;
+  }
+
+  @media (prefers-color-scheme: light) {
+    :root:not([data-theme]) {
+      color-scheme: light;
+    }
   }
 
   body {

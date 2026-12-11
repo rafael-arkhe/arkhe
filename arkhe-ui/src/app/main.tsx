@@ -1,3 +1,4 @@
+import { ThemeProvider } from '@arkhe/ui';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 
@@ -26,6 +27,8 @@ void loadVerify().catch(() => undefined);
 
 createRoot(container).render(
   <StrictMode>
-    <App />
+    <ThemeProvider>
+      <App />
+    </ThemeProvider>
   </StrictMode>,
 );

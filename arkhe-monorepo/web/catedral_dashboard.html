@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Painel da Catedral — ARKHE OS</title>
-<link rel="stylesheet" href="shared/dashboard-reflow.css">
+<link rel="stylesheet" href="shared/dashboard_a11y_controls.css">
 <style>
   :root {
     --bg: #07090f;
@@ -246,70 +246,13 @@
     align-items: center;
     gap: 0.5rem;
   }
-
-  .ledger-dots {
-    display: inline-flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.375rem;
-  }
-
-  .ledger-summary-text {
-    font-size: 0.75rem;
-    color: var(--txt);
-    overflow-wrap: anywhere;
-  }
-
-  .ledger-anchor-text {
-    font-size: 0.75rem;
-    color: var(--dim);
-    overflow-wrap: anywhere;
-  }
-
-  .ledger-anchor-text b {
-    color: var(--txt);
-  }
-
-  /* Runtime Healthcheck Card */
-  .health-list {
-    list-style: none;
-    display: flex;
-    flex-direction: column;
-    gap: 0.5rem;
-    min-width: 0;
-  }
-
-  .health-item {
-    display: flex;
-    align-items: baseline;
-    gap: 0.5rem;
-    font-size: 0.8125rem;
-    overflow-wrap: anywhere;
-  }
-
-  .health-item.is-primary {
-    font-weight: 700;
-    color: var(--txt);
-  }
-
-  .health-item.is-ok {
-    color: var(--ok);
-  }
-
-  .health-item.is-bad {
-    color: var(--bad);
-  }
-
-  .origin-banner {
-    margin-top: 0.75rem;
-    padding-top: 0.625rem;
-    border-top: 1px solid var(--line);
-    font-size: 0.75rem;
-    color: var(--warn);
-    overflow-wrap: anywhere;
-  }
-
-  /* Sidebar / Secondary Column */
+  header h1 { font-size: 15px; font-weight: 600; color: var(--gold); letter-spacing: 1px; }
+  header .sub { color: var(--dim); font-size: 11px; }
+  header .stats { margin-left: auto; display: flex; flex-wrap: wrap; gap: 10px 18px; font-size: 11px; color: var(--dim); }
+  header .stats b { color: var(--txt); }
+  main { flex: 1; display: flex; min-height: 0; }
+  #canvas-wrap { flex: 1; min-width: 0; position: relative; }
+  #canvas-wrap canvas { display: block; margin: 0 auto; max-width: 100%; height: auto !important; }
   aside {
     display: flex;
     flex-direction: column;
@@ -435,7 +378,10 @@
     <span class="stat-item"><span>Invariantes</span><b id="stat-inv">19/19</b></span>
   </div>
 </header>
-
+<section id="a11y-control-bar" aria-label="Controles de atualização e acessibilidade">
+  <div id="a11y-status-live" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
+  <div id="a11y-alert-live" class="sr-only" role="alert" aria-live="assertive" aria-atomic="true"></div>
+</section>
 <main>
   <div id="telemetry-main">
     <section class="card phi-card" id="phi-section" aria-labelledby="phi-heading">
@@ -537,6 +483,8 @@
   Painel da Catedral · v552.1 · SVG/DOM · constitucionalidade verificada a cada tick · <span id="clock">—</span>
 </footer>
 
+<script src="https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.9.0/p5.min.js"></script>
+<script src="shared/dashboard_a11y_controls.js"></script>
 <script src="catedral_ext.js"></script>
 <script src="catedral_sketch.js"></script>
 </body>

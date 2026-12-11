@@ -68,6 +68,74 @@ CAMERA_PRESET_EYES: Dict[str, Dict[str, float]] = {
 
 CAMERA_ROTATION_STEP_RAD: float = 0.35
 
+UPDATE_INTERVAL_OPTIONS: Tuple[Dict[str, Any], ...] = (
+    {"label": "Intervalo: 1s", "value": 1000},
+    {"label": "Intervalo: 2s", "value": 2000},
+    {"label": "Intervalo: 5s", "value": 5000},
+    {"label": "Intervalo: 10s", "value": 10000},
+    {"label": "Intervalo: Pausado", "value": 0},
+)
+DEFAULT_UPDATE_INTERVAL_MS: int = 1000
+LEDGER_ALERT_MESSAGE: str = (
+    "Alerta critico: integridade do ledger comprometida (chain_ok = False)."
+)
+
+
+def compute_update_controls_state(
+    triggered_id: Optional[str],
+    selected_interval: Optional[int],
+    current_state: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Calcula o proximo estado dos controles de pausa e intervalo do Dash."""
+    state = dict(
+        current_state
+        or {"paused": False, "interval_ms": DEFAULT_UPDATE_INTERVAL_MS}
+    )
+    interval_ms = int(state.get("interval_ms") or DEFAULT_UPDATE_INTERVAL_MS)
+    paused = bool(state.get("paused", False))
+
+    if triggered_id == "updates-toggle-btn":
+        paused = not paused
+    elif triggered_id == "interval-select":
+        val = int(selected_interval) if selected_interval is not None else 0
+        if val <= 0:
+            paused = True
+        else:
+            paused = False
+            interval_ms = val
+
+    dropdown_value = 0 if paused else interval_ms
+    button_label = "Retomar atualizacoes" if paused else "Pausar atualizacoes"
+    aria_pressed = "true" if paused else "false"
+    status_text = (
+        "Status: Atualizacoes pausadas"
+        if paused
+        else f"Status: Atualizacoes ativas ({interval_ms // 1000}s)"
+    )
+    return {
+        "paused": paused,
+        "interval_ms": interval_ms,
+        "interval_disabled": paused,
+        "dropdown_value": dropdown_value,
+        "button_label": button_label,
+        "aria_pressed": aria_pressed,
+        "status_text": status_text,
+    }
+
+
+def compute_ledger_alert_state(
+    chain_ok: bool, previous_chain_ok: Optional[bool]
+) -> Tuple[Optional[str], bool]:
+    """Retorna (mensagem_ou_None_se_sem_mudanca, novo_chain_ok) para role='alert'."""
+    current_ok = bool(chain_ok)
+    if not current_ok:
+        if previous_chain_ok is False:
+            return None, False
+        return LEDGER_ALERT_MESSAGE, False
+    if previous_chain_ok is False:
+        return "", True
+    return None, True
+
 
 def update_state(new_state: Dict) -> None:
     """Atualiza o espelho do estado para o dashboard."""
@@ -913,7 +981,7 @@ def build_app():
         "    <style>\n"
         "        *, *::before, *::after { box-sizing: border-box; }\n"
         "        body { margin: 0; font-family: Inter, system-ui, -apple-system, sans-serif; background: #ffffff; color: #161c22; }\n"
-        "        .camera-btn:focus-visible, .data-summary:focus-visible, .table-scroll:focus-visible { outline: 2px solid #0b57d0; outline-offset: 2px; }\n"
+        "        .camera-btn:focus-visible, .a11y-btn:focus-visible, .data-summary:focus-visible, .table-scroll:focus-visible { outline: 2px solid #0b57d0; outline-offset: 2px; }\n"
         "        .modebar { background-color: #ffffff !important; border: 1px solid #c3c6d7; border-radius: 6px; }\n"
         "        .modebar-btn path { fill: #1a2433 !important; }\n"
         "        .modebar-btn:hover path, .modebar-btn.active path { fill: #0b57d0 !important; }\n"
@@ -955,10 +1023,124 @@ def build_app():
                 style={
                     "fontSize": "1.25rem",
                     "fontWeight": 600,
-                    "margin": "0 0 16px 0",
+                    "margin": "0 0 12px 0",
                     "paddingBottom": "12px",
                     "borderBottom": "1px solid #c3c6d7",
                     "overflowWrap": "anywhere",
+                },
+            ),
+            html.Section(
+                [
+                    html.Div(
+                        [
+                            html.Button(
+                                "Pausar atualizacoes",
+                                id="updates-toggle-btn",
+                                type="button",
+                                className="a11y-btn",
+                                **{"aria-pressed": "false"},
+                                style={
+                                    "padding": "6px 12px",
+                                    "borderRadius": "6px",
+                                    "border": "1px solid #0b57d0",
+                                    "backgroundColor": "#ffffff",
+                                    "color": "#0b57d0",
+                                    "fontSize": "0.8125rem",
+                                    "fontWeight": 600,
+                                    "cursor": "pointer",
+                                },
+                            ),
+                            html.Div(
+                                [
+                                    html.Label(
+                                        "Intervalo:",
+                                        htmlFor="interval-select",
+                                        style={
+                                            "fontSize": "0.8125rem",
+                                            "color": "#161c22",
+                                            "fontWeight": 500,
+                                        },
+                                    ),
+                                    dcc.Dropdown(
+                                        id="interval-select",
+                                        options=list(UPDATE_INTERVAL_OPTIONS),
+                                        value=DEFAULT_UPDATE_INTERVAL_MS,
+                                        clearable=False,
+                                        searchable=False,
+                                        style={
+                                            "minWidth": "170px",
+                                            "fontSize": "0.8125rem",
+                                            "color": "#161c22",
+                                        },
+                                    ),
+                                ],
+                                style={
+                                    "display": "flex",
+                                    "alignItems": "center",
+                                    "gap": "6px",
+                                },
+                            ),
+                            html.Button(
+                                "Atualizar agora",
+                                id="refresh-now-btn",
+                                type="button",
+                                className="a11y-btn",
+                                style={
+                                    "padding": "6px 12px",
+                                    "borderRadius": "6px",
+                                    "border": "1px solid #737686",
+                                    "backgroundColor": "#ffffff",
+                                    "color": "#161c22",
+                                    "fontSize": "0.8125rem",
+                                    "fontWeight": 500,
+                                    "cursor": "pointer",
+                                },
+                            ),
+                        ],
+                        style={
+                            "display": "flex",
+                            "flexWrap": "wrap",
+                            "alignItems": "center",
+                            "gap": "10px",
+                        },
+                    ),
+                    html.P(
+                        "Status: Atualizacoes ativas (1s)",
+                        id="updates-status",
+                        role="status",
+                        **{"aria-live": "polite", "aria-atomic": "true"},
+                        style={
+                            "margin": 0,
+                            "fontSize": "0.8125rem",
+                            "color": "#434655",
+                        },
+                    ),
+                ],
+                id="updates-control-bar",
+                **{"aria-label": "Controles de atualizacao e acessibilidade"},
+                style={
+                    "display": "flex",
+                    "flexWrap": "wrap",
+                    "alignItems": "center",
+                    "justifyContent": "space-between",
+                    "gap": "12px",
+                    "padding": "10px 14px",
+                    "marginBottom": "12px",
+                    "border": "1px solid #c3c6d7",
+                    "borderRadius": "8px",
+                    "backgroundColor": "#f7f9fc",
+                },
+            ),
+            html.Div(
+                "" if initial_metrics["chain_ok"] else LEDGER_ALERT_MESSAGE,
+                id="ledger-alert",
+                role="alert",
+                **{"aria-live": "assertive", "aria-atomic": "true"},
+                style={
+                    "marginBottom": "12px",
+                    "fontSize": "0.875rem",
+                    "fontWeight": 600,
+                    "color": "#b3261e",
                 },
             ),
             html.Div(
@@ -1097,7 +1279,19 @@ def build_app():
                 },
             ),
             dcc.Store(id="camera-state", data=initial_camera_state),
-            dcc.Interval(id="interval", interval=1000),
+            dcc.Store(
+                id="updates-state",
+                data={"paused": False, "interval_ms": DEFAULT_UPDATE_INTERVAL_MS},
+            ),
+            dcc.Store(
+                id="ledger-alert-state",
+                data={"chain_ok": bool(initial_metrics["chain_ok"])},
+            ),
+            dcc.Interval(
+                id="interval",
+                interval=DEFAULT_UPDATE_INTERVAL_MS,
+                disabled=False,
+            ),
             html.Div(id="hidden-div", style={"display": "none"}),
         ],
         style={
@@ -1143,14 +1337,47 @@ def build_app():
         )
 
     @app.callback(
+        Output("interval", "disabled"),
+        Output("interval", "interval"),
+        Output("updates-toggle-btn", "children"),
+        Output("updates-toggle-btn", "aria-pressed"),
+        Output("interval-select", "value"),
+        Output("updates-status", "children"),
+        Output("updates-state", "data"),
+        Input("updates-toggle-btn", "n_clicks"),
+        Input("interval-select", "value"),
+        State("updates-state", "data"),
+        prevent_initial_call=True,
+    )
+    def control_updates(_toggle_clicks, selected_interval, current_updates_state):
+        next_ctrl = compute_update_controls_state(
+            ctx.triggered_id,
+            selected_interval,
+            current_updates_state,
+        )
+        return (
+            next_ctrl["interval_disabled"],
+            next_ctrl["interval_ms"],
+            next_ctrl["button_label"],
+            next_ctrl["aria_pressed"],
+            next_ctrl["dropdown_value"],
+            next_ctrl["status_text"],
+            {
+                "paused": next_ctrl["paused"],
+                "interval_ms": next_ctrl["interval_ms"],
+            },
+        )
+
+    @app.callback(
         Output("tunnel-3d", "figure"),
         Output("tunnel-heading", "children"),
         Output("tunnel-summary", "children"),
         Output("tunnel-table-container", "children"),
         Input("interval", "n_intervals"),
+        Input("refresh-now-btn", "n_clicks"),
         Input("camera-state", "data"),
     )
-    def update_tunnel(_n, camera_state):
+    def update_tunnel(_n, _manual_clicks, camera_state):
         state = camera_state or initial_camera_state
         metrics = get_metrics()
         phi_str = _format_phi(metrics["phi_total"])
@@ -1169,10 +1396,24 @@ def build_app():
 
     @app.callback(
         Output("metrics-display", "children"),
+        Output("ledger-alert", "children"),
+        Output("ledger-alert-state", "data"),
         Input("interval", "n_intervals"),
+        Input("refresh-now-btn", "n_clicks"),
+        State("ledger-alert-state", "data"),
     )
-    def update_metrics(_n):
-        return _render_dash_metrics(get_metrics())
+    def update_metrics(_n, _manual_clicks, alert_state):
+        metrics = get_metrics()
+        prev_ok = (alert_state or {}).get("chain_ok")
+        alert_msg, next_ok = compute_ledger_alert_state(
+            bool(metrics["chain_ok"]), prev_ok
+        )
+        alert_output = dash.no_update if alert_msg is None else alert_msg
+        return (
+            _render_dash_metrics(metrics),
+            alert_output,
+            {"chain_ok": next_ok},
+        )
 
     return app
 

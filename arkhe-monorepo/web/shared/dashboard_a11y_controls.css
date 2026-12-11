@@ -1,0 +1,168 @@
+/* Shared Dashboard Accessibility Control Bar & Live Region Styles
+ * Zero-dependency vanilla CSS for WCAG 2.2 SC 2.2.2 & SC 4.1.3 controls.
+ */
+
+.arkhe-a11y-bar {
+    position: relative;
+    z-index: 200;
+    width: 100%;
+    max-width: 100%;
+    box-sizing: border-box;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 12px;
+    padding: 8px 18px;
+    background: #090e1c;
+    border-bottom: 1px solid #1c2541;
+    color: #c7d2fe;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+    font-size: 11px;
+    line-height: 1.4;
+}
+
+.arkhe-a11y-bar *,
+.arkhe-a11y-bar *::before,
+.arkhe-a11y-bar *::after {
+    box-sizing: border-box;
+}
+
+.arkhe-a11y-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 10px;
+    min-width: 0;
+    max-width: 100%;
+}
+
+.arkhe-a11y-bar .arkhe-a11y-btn {
+    appearance: none;
+    width: auto;
+    margin: 0;
+    padding: 5px 12px;
+    border-radius: 4px;
+    border: 1px solid #2b3a67;
+    background: #0b1021;
+    color: #e2e8f0;
+    font-family: inherit;
+    font-size: 11px;
+    font-weight: 500;
+    line-height: 1.35;
+    letter-spacing: -0.01em;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.arkhe-a11y-bar .arkhe-a11y-btn:hover {
+    background: #131c36;
+    border-color: #64748b;
+    color: #ffffff;
+}
+
+.arkhe-a11y-bar .arkhe-a11y-toggle[aria-pressed="true"] {
+    border-color: #fbbf24;
+    background: #0b1021;
+    color: #fbbf24;
+}
+
+.arkhe-a11y-bar .arkhe-a11y-toggle[aria-pressed="true"]:hover {
+    background: rgba(251, 191, 36, 0.12);
+    border-color: #fcd34d;
+    color: #fcd34d;
+}
+
+.arkhe-a11y-select-wrap {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    max-width: 100%;
+}
+
+.arkhe-a11y-bar .arkhe-a11y-select {
+    appearance: none;
+    -webkit-appearance: none;
+    width: auto;
+    max-width: 100%;
+    margin: 0;
+    padding: 5px 28px 5px 10px;
+    border-radius: 4px;
+    border: 1px solid #2b3a67;
+    background: #0b1021;
+    color: #c7d2fe;
+    font-family: inherit;
+    font-size: 11px;
+    font-weight: 500;
+    line-height: 1.35;
+    cursor: pointer;
+}
+
+.arkhe-a11y-bar .arkhe-a11y-select:hover {
+    border-color: #64748b;
+    color: #ffffff;
+}
+
+.arkhe-a11y-select-chevron {
+    pointer-events: none;
+    position: absolute;
+    right: 9px;
+    color: #94a3b8;
+    font-size: 10px;
+    line-height: 1;
+}
+
+.arkhe-a11y-bar .arkhe-a11y-btn:focus-visible,
+.arkhe-a11y-bar .arkhe-a11y-select:focus-visible {
+    outline: 2px solid #eab308;
+    outline-offset: 2px;
+    box-shadow: 0 0 0 2px #060913, 0 0 0 4px #eab308;
+}
+
+.arkhe-a11y-status {
+    margin: 0 0 0 auto;
+    color: #94a3b8;
+    font-size: 11px;
+    text-align: right;
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+}
+
+.arkhe-a11y-status-state {
+    color: #4ade80;
+    font-weight: 500;
+}
+
+.arkhe-a11y-status-state.is-paused {
+    color: #fbbf24;
+}
+
+.arkhe-a11y-sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+}
+
+@media (max-width: 640px) {
+    .arkhe-a11y-bar {
+        padding: 8px 12px;
+    }
+
+    .arkhe-a11y-controls {
+        width: 100%;
+    }
+
+    .arkhe-a11y-status {
+        margin-left: 0;
+        text-align: left;
+        width: 100%;
+    }
+}

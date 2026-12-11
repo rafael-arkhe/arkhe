@@ -67,13 +67,41 @@ def cargo_metadata_smoke(root: Path) -> bool:
     )
 
 
+def nested_workflow_files(root: Path) -> list[str]:
+    out = subprocess.run(
+        ["git", "-C", str(root), "ls-files", "--cached", "--others", "--exclude-standard"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    nested = [
+        line
+        for line in out.splitlines()
+        if "/.github/workflows/" in line
+        and not line.startswith(".github/workflows/")
+        and (root / line).exists()
+    ]
+    return sorted(set(nested))
+
+
 def main() -> int:
     args = argparse.ArgumentParser()
     args.add_argument("--expected", default=EXPECTED)
+    parsed = args.parse_args()
+
+    nested_workflows = nested_workflow_files(ROOT)
+    if nested_workflows:
+        print(
+            "::error::workspace-hygiene REGRESSAO: workflow files found outside root .github/workflows/:"
+        )
+        for wf in nested_workflows:
+            print(f"  - {wf}  (move to root .github/workflows/ or remove)")
+        return 1
+
     members = declared_members(ROOT / MANIFEST)
     committed = committed_member_dirs(ROOT)
     missing = {m for m in members if m not in committed}
-    expected = expected_missing(ROOT / args.parse_args().expected)
+    expected = expected_missing(ROOT / parsed.expected)
 
     if missing == expected:
         if missing:
