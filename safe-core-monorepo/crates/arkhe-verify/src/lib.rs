@@ -104,8 +104,9 @@ pub mod sanitize;
 pub use calibration::{CalibratedDecision, CalibrationError, CalibrationMetadata, EvaluationType};
 pub use error::RekorError;
 pub use facade::{
-    attestation_subject, tamper_ovb_receipt_byte, verify_attestation, verify_inclusion,
-    verify_ovb_bundle, verify_sha256, verify_signature, verify_witness_quorum,
+    attestation_subject, verify_attestation, verify_blake3, verify_consistency, verify_inclusion,
+    verify_mmr_consistency, verify_mmr_inclusion, verify_rekor_set, verify_sha256,
+    verify_signature, verify_witness_quorum,
 };
 pub use gguf::{
     model_digest, model_digest_reader, parse_header, verify_model_attestation,
@@ -117,11 +118,23 @@ pub use rekor::{
     LogEntry, LogEntryVerification, RekorClient, SignedCheckpoint, WitnessKeyring,
     WitnessSignature, DEFAULT_BASE_URL, KEY_ID_LEN,
 };
-pub use report::{InclusionReport, QuorumReport, Sha256Report, SignatureReport};
+pub use report::{
+    Blake3Report, ConsistencyReport, InclusionReport, QuorumReport, SetReport, Sha256Report,
+    SignatureReport,
+};
 pub use sanitize::{
     sanitize_gguf, sanitize_gguf_reader_with_limits, sanitize_gguf_with_limits, Field, Limit,
     Rejection, SanitizeLimits, SanitizeReport,
 };
+
+/// Discriminador de suíte criptográfica (`v1-classic` / `v2-pqc`), do core.
+pub use arkhe_verify_wasm::CryptoSuite;
+
+/// Prova de consistência MMR serializável, do core.
+pub use arkhe_verify_wasm::MmrConsistencyProof;
+
+/// Entrada para verificação de Rekor `signedEntryTimestamp` (SET), do core.
+pub use arkhe_verify_wasm::RekorSetInput;
 
 /// O relatório do pipeline de atestação, do core.
 ///

@@ -35,12 +35,103 @@
 
 use arkhe_verify_wasm::encoding::{decode_fixed_hex, encode_hex, PUBLIC_KEY_HEX_LEN};
 use arkhe_verify_wasm::{
-    attestation, check_witness_quorum_count, count_valid_witnesses, sha256_bytes,
-    verify_inclusion_inner, verify_sha256_digest, verify_signature_inner, AttestationReport,
-    TrustRoot, VerifyError, WitnessJson,
+    attestation, blake3_bytes, check_witness_quorum_count, count_valid_witnesses, sha256_bytes,
+    verify_blake3_digest, verify_consistency_inner, verify_inclusion_inner,
+    verify_mmr_consistency_inner, verify_mmr_inclusion_inner, verify_rekor_set_inner,
+    verify_sha256_digest, verify_signature_inner, AttestationReport, MmrConsistencyProof,
+    RekorSetInput, TrustRoot, VerifyError, WitnessJson,
 };
 
-use crate::report::{InclusionReport, QuorumReport, Sha256Report, SignatureReport};
+use crate::report::{
+    Blake3Report, ConsistencyReport, InclusionReport, QuorumReport, SetReport, Sha256Report,
+    SignatureReport,
+};
+
+/// Confere que `BLAKE3(data)` é igual a `expected_hex`.
+pub fn verify_blake3(data: &[u8], expected_hex: &str) -> Blake3Report {
+    let digest = blake3_bytes(data);
+    let outcome = verify_blake3_digest(&digest, expected_hex);
+    Blake3Report {
+        ok: outcome.is_ok(),
+        expected_hex: expected_hex.to_string(),
+        computed_hex: encode_hex(&digest),
+        error: outcome.err().map(|err| err.to_string()),
+    }
+}
+
+/// Confere uma prova de consistência Merkle RFC 6962 (§2.1.2) via core.
+pub fn verify_consistency(
+    first_size: u64,
+    second_size: u64,
+    first_root_hex: &str,
+    second_root_hex: &str,
+    proof: &[u8],
+) -> ConsistencyReport {
+    let outcome =
+        verify_consistency_inner(first_size, second_size, first_root_hex, second_root_hex, proof);
+    ConsistencyReport {
+        ok: outcome.is_ok(),
+        first_size,
+        second_size,
+        first_root_hex: first_root_hex.to_string(),
+        second_root_hex: second_root_hex.to_string(),
+        error: outcome.err().map(|err| err.to_string()),
+    }
+}
+
+/// Confere uma prova de inclusão MMR BLAKE3 via core.
+pub fn verify_mmr_inclusion(
+    leaf: &[u8],
+    leaf_index: u64,
+    tree_size: u64,
+    proof: &[u8],
+    root_hex: &str,
+) -> InclusionReport {
+    let outcome = verify_mmr_inclusion_inner(leaf, leaf_index, tree_size, proof, root_hex);
+    InclusionReport {
+        ok: outcome.is_ok(),
+        leaf_index,
+        tree_size,
+        root_hex: root_hex.to_string(),
+        error: outcome.err().map(|err| err.to_string()),
+    }
+}
+
+/// Confere uma prova de consistência MMR BLAKE3 via core.
+pub fn verify_mmr_consistency(
+    first_size: u64,
+    second_size: u64,
+    first_root_hex: &str,
+    second_root_hex: &str,
+    proof: &MmrConsistencyProof,
+) -> ConsistencyReport {
+    let outcome = verify_mmr_consistency_inner(
+        first_size,
+        second_size,
+        first_root_hex,
+        second_root_hex,
+        proof,
+    );
+    ConsistencyReport {
+        ok: outcome.is_ok(),
+        first_size,
+        second_size,
+        first_root_hex: first_root_hex.to_string(),
+        second_root_hex: second_root_hex.to_string(),
+        error: outcome.err().map(|err| err.to_string()),
+    }
+}
+
+/// Confere um Rekor `signedEntryTimestamp` (SET) contra um [`TrustRoot`] via core.
+pub fn verify_rekor_set(input: &RekorSetInput, trust_root: &TrustRoot) -> SetReport {
+    let outcome = verify_rekor_set_inner(input, trust_root);
+    SetReport {
+        ok: outcome.is_ok(),
+        log_id: input.log_id.clone(),
+        log_index: input.log_index,
+        error: outcome.err().map(|err| err.to_string()),
+    }
+}
 
 /// Confere que `SHA-256(data)` é igual a `expected_hex`.
 ///

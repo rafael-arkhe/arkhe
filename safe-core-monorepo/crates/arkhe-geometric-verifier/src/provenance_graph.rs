@@ -3,7 +3,7 @@
 
 use crate::graph::TypedGraph;
 use arkhe_core::ArkheHash;
-use arkhe_evidence::{EvidenceChain, GENESIS_HASH};
+use arkhe_evidence::{EvidenceChain, EvidenceRecord, GENESIS_HASH};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -212,6 +212,37 @@ pub async fn build_from_chain(
             payload_len: record.payload.len(),
         });
 
+        if position > 0 {
+            graph.push_edge(ProvenanceEdge {
+                from_index: (position - 1) as u64,
+                to_index: position as u64,
+            });
+        }
+    }
+
+    validate(&graph)?;
+    Ok(graph)
+}
+
+/// Builds and validates a provenance graph from a slice of [`EvidenceRecord`]s
+/// fetched from an isolated [`arkhe_evidence::EvidentialClient`].
+pub fn build_from_records(
+    records: &[EvidenceRecord],
+) -> Result<TypedGraph<ProvenanceNode, ProvenanceEdge>, ProvenanceError> {
+    EvidenceRecord::verify_slice(records).map_err(|e| ProvenanceError::BrokenChain {
+        reason: e.to_string(),
+    })?;
+
+    let mut graph: TypedGraph<ProvenanceNode, ProvenanceEdge> = TypedGraph::new();
+    for (position, record) in records.iter().enumerate() {
+        graph.push_node(ProvenanceNode {
+            index: record.index,
+            hash: record.hash,
+            record_hash: record.record_hash,
+            prev_hash: record.prev_hash,
+            timestamp: record.timestamp,
+            payload_len: record.payload.len(),
+        });
         if position > 0 {
             graph.push_edge(ProvenanceEdge {
                 from_index: (position - 1) as u64,

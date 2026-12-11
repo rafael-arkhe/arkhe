@@ -159,11 +159,14 @@ describe('verify-adapter sobre o alvo `web` do arkhe-verify-wasm', () => {
 
   it('POSITIVO: atestação válida -> ok, com os quatro estágios a concordar', () => {
     expect(verify.verifyAttestation(attestationJson, trustRootJson)).toEqual({
+      suite: 'v1-classic',
       ok: true,
       sha256: true,
       signature: true,
       inclusion: true,
       quorum: true,
+      consistency: null,
+      set: null,
       error: null,
     });
   });
@@ -241,11 +244,14 @@ describe('verify-adapter sobre o alvo `web` do arkhe-verify-wasm', () => {
     expect(
       verify.verifyAttestation(VALID_SAMPLE_ATTESTATION_JSON, VALID_SAMPLE_TRUST_ROOT_JSON),
     ).toEqual({
+      suite: 'v1-classic',
       ok: true,
       sha256: true,
       signature: true,
       inclusion: true,
       quorum: true,
+      consistency: null,
+      set: null,
       error: null,
     });
 

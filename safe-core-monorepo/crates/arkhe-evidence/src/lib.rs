@@ -5,5 +5,14 @@
 #![deny(unsafe_code)]
 
 pub mod chain;
+pub mod daemon;
+pub mod mmr;
 
 pub use chain::{ChainError, EvidenceChain, EvidenceRecord, GENESIS_HASH};
+pub use daemon::{
+    spawn_ephemeral_isolated_client, spawn_isolated_daemon, verify_records_against_anchor,
+    EvidenceClientError, EvidentialAnchor, EvidentialClient, EvidentialDaemon, EvidentialReceipt,
+    FailClosedClient, FileWitnessAnchor, IsolatedDaemonHandle, MemoryWitnessAnchor,
+    SignedCheckpoint, UnixEvidentialClient,
+};
+pub use mmr::{verify_mmr_consistency, Blake3Mmr, MmrConsistencyProof};

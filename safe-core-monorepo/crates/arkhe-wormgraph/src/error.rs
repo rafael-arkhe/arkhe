@@ -54,4 +54,8 @@ pub enum WormGraphError {
         /// Posição (0-based) em que a verificação falhou.
         index: u64,
     },
+
+    /// Falha ao gerar ou verificar uma prova `AKG-MMR-v2`.
+    #[error("erro na Merkle Mountain Range (AKG-MMR-v2): {0}")]
+    Mmr(#[from] arkhe_mmr::MmrError),
 }

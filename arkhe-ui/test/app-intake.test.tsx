@@ -78,6 +78,8 @@ describe('App — FileDropzone, auto-classificação e editor manual de JSON', (
       signature: true,
       inclusion: true,
       quorum: true,
+      consistency: null,
+      set: null,
       error: null,
     });
     loadVerifyMock.mockReset();

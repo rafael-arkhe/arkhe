@@ -1,0 +1,111 @@
+//! Integration test for Constitutional Invariant `I-WG-01`:
+//!
+//! Runs an operational runtime against an out-of-process `EvidentialDaemon`
+//! with an external `FileWitnessAnchor`, kills and restarts the operational
+//! runtime, rewrites local operational state from `GENESIS_HASH`, and confirms
+//! the verifier rejects the forged chain against the external checkpoint anchor.
+
+use std::sync::Arc;
+
+use arkhe_evidence::{
+    spawn_isolated_daemon, verify_records_against_anchor, EvidenceChain, EvidenceClientError,
+    EvidentialAnchor, EvidentialClient, FileWitnessAnchor, UnixEvidentialClient,
+};
+
+#[tokio::test]
+async fn rewritten_chain_from_genesis_is_rejected_against_external_anchor() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let wal_path = dir.path().join("daemon.wal.jsonl");
+    let socket_path = dir.path().join("daemon.sock");
+    let anchor_path = dir.path().join("external-witness-anchor.jsonl");
+
+    let anchor = Arc::new(FileWitnessAnchor::new(anchor_path.clone()));
+
+    // Phase 1: Start isolated evidential daemon and append operational records.
+    let handle = spawn_isolated_daemon(wal_path.clone(), socket_path.clone(), anchor.clone(), 1)
+        .expect("spawn daemon");
+    let client = handle.client();
+
+    let r0 = client
+        .append(b"turn-0: authorize model inference".to_vec(), 1_700_000_001)
+        .await
+        .expect("append 0");
+    let r1 = client
+        .append(b"turn-1: execute tool call".to_vec(), 1_700_000_002)
+        .await
+        .expect("append 1");
+    assert_eq!(r0.tree_size, 1);
+    assert_eq!(r1.tree_size, 2);
+
+    // Confirm external anchor recorded the signed ML-DSA-65 checkpoint.
+    let anchored_cp = anchor
+        .latest_checkpoint()
+        .await
+        .expect("read anchor")
+        .expect("checkpoint present");
+    assert_eq!(anchored_cp.tree_size, 2);
+    anchored_cp
+        .verify_signature()
+        .expect("anchored ML-DSA-65 signature must verify");
+
+    // Append one more record and verify consistency proof against the anchored checkpoint.
+    let _r2 = client
+        .append(b"turn-2: finalize response".to_vec(), 1_700_000_003)
+        .await
+        .expect("append 2");
+
+    let honest_records = client.all_records().await.expect("all_records");
+    let consistency = client
+        .consistency_proof(anchored_cp.tree_size, honest_records.len() as u64)
+        .await
+        .expect("consistency proof");
+
+    verify_records_against_anchor(&honest_records, &anchored_cp, Some(&consistency))
+        .expect("honest chain + consistency proof must verify against external anchor");
+
+    // Phase 2: Kill operational runtime & daemon; verify client fails closed when daemon is down.
+    drop(client);
+    handle.shutdown();
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+
+    let dead_client = UnixEvidentialClient::new(socket_path.clone());
+    let fail_res = dead_client
+        .append(b"unlogged-action".to_vec(), 1_700_000_004)
+        .await;
+    assert!(
+        matches!(fail_res, Err(EvidenceClientError::Unavailable(_))),
+        "client must fail closed when daemon is unreachable, got {fail_res:?}"
+    );
+
+    // Phase 3: Compromised operational runtime restarts and rewrites a fresh,
+    // internally valid chain from GENESIS_HASH with forged payloads.
+    let forged_chain = EvidenceChain::new();
+    forged_chain
+        .append(b"turn-0: FORGED benign action".to_vec(), 1_700_000_001)
+        .await;
+    forged_chain
+        .append(b"turn-1: FORGED benign tool".to_vec(), 1_700_000_002)
+        .await;
+    forged_chain
+        .append(b"turn-2: FORGED response".to_vec(), 1_700_000_003)
+        .await;
+
+    // The forged chain is internally self-consistent...
+    forged_chain
+        .verify_chain()
+        .await
+        .expect("forged chain is internally valid from GENESIS_HASH");
+
+    let mut forged_records = Vec::new();
+    for i in 0..forged_chain.len().await {
+        forged_records.push(forged_chain.record_at(i as u64).await.unwrap());
+    }
+
+    // ...but verification against the externally anchored checkpoint REJECTS it.
+    let err = verify_records_against_anchor(&forged_records, &anchored_cp, None)
+        .expect_err("forged chain rewritten from GENESIS_HASH must be rejected");
+    assert!(
+        matches!(err, EvidenceClientError::AnchorMismatch(_)),
+        "expected AnchorMismatch, got {err:?}"
+    );
+}

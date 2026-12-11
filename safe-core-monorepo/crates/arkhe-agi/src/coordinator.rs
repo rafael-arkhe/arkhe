@@ -44,9 +44,9 @@ where
     evaluator: Arc<SessionEvaluator>,
     history: tokio::sync::RwLock<SessionHistory>,
     system_prompt: String,
-    /// Tamper-evident, hash-chained record of every turn's canonical bytes
-    /// (FI-011/FI-017), used to build [`Self::provenance_graph`].
-    evidence: EvidenceChain,
+    /// Append-only client handle to an isolated evidential daemon (`I-WG-01`).
+    /// Operational state holds no signing keys and no direct WAL/MMR storage.
+    evidence: Arc<dyn EvidentialClient>,
     /// Runs `canonicalize -> BLAKE3 -> invariants -> coordinate` (FI-120)
     /// over each turn before it's admitted into `evidence`.
     geometric: GeometricVerifier,
@@ -75,7 +75,7 @@ where
     M: AgentMemory,
     I: InferenceEngine,
 {
-    /// Cria um novo coordenador.
+    /// Cria um novo coordenador conectado a um daemon evidencial isolado (`I-WG-01`).
     pub fn new(
         safety: Arc<V>,
         memory: Arc<M>,
@@ -83,6 +83,30 @@ where
         evaluator: Arc<SessionEvaluator>,
         session_id: &str,
         system_prompt: &str,
+    ) -> Self {
+        let evidence = spawn_ephemeral_isolated_client()
+            .unwrap_or_else(|e| Arc::new(FailClosedClient::new(e.to_string())));
+        Self::with_evidential_client(
+            safety,
+            memory,
+            inference,
+            evaluator,
+            session_id,
+            system_prompt,
+            evidence,
+        )
+    }
+
+    /// Cria um novo coordenador ligado explicitamente a um [`EvidentialClient`]
+    /// append-only (modo fail-closed).
+    pub fn with_evidential_client(
+        safety: Arc<V>,
+        memory: Arc<M>,
+        inference: Arc<I>,
+        evaluator: Arc<SessionEvaluator>,
+        session_id: &str,
+        system_prompt: &str,
+        evidence: Arc<dyn EvidentialClient>,
     ) -> Self {
         let mut geometric = GeometricVerifier::new();
         geometric.register(NonEmptyResponse);
@@ -94,13 +118,18 @@ where
             evaluator,
             history: tokio::sync::RwLock::new(SessionHistory::new(session_id)),
             system_prompt: system_prompt.to_string(),
-            evidence: EvidenceChain::new(),
+            evidence,
             geometric,
             memory_links: tokio::sync::RwLock::new(Vec::new()),
             metrics: MetricsRecorder::new(),
             attestor: tokio::sync::RwLock::new(None),
             tools: ToolRegistry::new(),
         }
+    }
+
+    /// Returns the append-only [`EvidentialClient`] handle used by this coordinator.
+    pub fn evidential_client(&self) -> &Arc<dyn EvidentialClient> {
+        &self.evidence
     }
 
     /// Registers `tool` so future `process()` calls both advertise it to

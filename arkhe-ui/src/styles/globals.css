@@ -2,6 +2,7 @@
    `@import "tailwindcss"` primeiro (define as camadas), tokens depois. */
 
 @import "tailwindcss";
+@import "@fontsource-variable/inter";
 @import "../tokens/arkhe-tokens.css";
 
 /* Os utilitários usados pelos componentes vivem em src/**. Declaramos a

@@ -59,6 +59,18 @@ pub enum VerifyError {
     #[error("prova de inclusão Merkle inválida: {0}")]
     InvalidInclusionProof(String),
 
+    /// A prova de consistência Merkle/MMR não confere entre as duas raízes.
+    #[error("prova de consistência inválida: {0}")]
+    InvalidConsistencyProof(String),
+
+    /// A assinatura de entrada do log (Rekor SET) é inválida.
+    #[error("signedEntryTimestamp (SET) inválido: {0}")]
+    InvalidSet(String),
+
+    /// Suíte criptográfica não suportada ou incompatível com a chave.
+    #[error("suíte criptográfica não suportada: {0}")]
+    UnsupportedSuite(String),
+
     /// O limiar pedido é menor que o mínimo exigido.
     #[error("quórum pedido ({threshold}) abaixo do mínimo exigido ({minimum})")]
     QuorumBelowMinimum {

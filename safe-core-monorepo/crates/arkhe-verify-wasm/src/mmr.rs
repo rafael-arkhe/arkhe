@@ -1,132 +1,86 @@
-//! BLAKE3-based append-only Merkle Mountain Range (MMR) verification.
-//!
-//! Leaves are domain-separated with `0x00 || leaf_digest`, internal nodes with
-//! `0x01 || left || right`, and peaks are bagged right-to-left with
-//! `0x02 || left_peak || right_bagged` to produce the canonical 32-byte MMR root.
+//! Verificação `AKG-MMR-v2` (inclusão e consistência) delegada a `arkhe-mmr`.
 
-use crate::blake3_hash::{blake3_domain, ct_eq_digest, BLAKE3_LEN};
+use crate::encoding::decode_fixed_hex;
 use crate::error::VerifyError;
 
-/// Domain prefix for MMR leaf nodes.
-const MMR_LEAF_PREFIX: &[u8] = &[0x00];
-/// Domain prefix for MMR internal nodes.
-const MMR_NODE_PREFIX: &[u8] = &[0x01];
-/// Domain prefix for MMR peak bagging.
-const MMR_BAG_PREFIX: &[u8] = &[0x02];
-
-/// Hashes a 32-byte leaf digest into an MMR leaf node.
-#[must_use]
-pub fn mmr_leaf_hash(leaf_digest: &[u8; BLAKE3_LEN]) -> [u8; BLAKE3_LEN] {
-    blake3_domain(MMR_LEAF_PREFIX, leaf_digest)
+/// Verifica uma prova de inclusão `AKG-MMR-v2` serializada em JSON.
+pub fn verify_mmr_inclusion_v2_inner(
+    leaf_hex: &str,
+    proof_json: &str,
+    expected_root_hex: &str,
+) -> Result<(), VerifyError> {
+    let leaf = decode_fixed_hex::<32>(leaf_hex)?;
+    let expected_root = decode_fixed_hex::<32>(expected_root_hex)?;
+    let proof: arkhe_mmr::InclusionProof = serde_json::from_str(proof_json)
+        .map_err(|_| VerifyError::InvalidJson("prova de inclusão AKG-MMR-v2".to_string()))?;
+    arkhe_mmr::verify_inclusion_proof_checked(&leaf, &proof, &expected_root)
+        .map_err(|e| VerifyError::InvalidInclusionProof(e.to_string()))
 }
 
-/// Hashes two child nodes into an MMR internal node.
-#[must_use]
-pub fn mmr_node_hash(left: &[u8; BLAKE3_LEN], right: &[u8; BLAKE3_LEN]) -> [u8; BLAKE3_LEN] {
-    let mut buf = [0u8; BLAKE3_LEN * 2];
-    buf[..BLAKE3_LEN].copy_from_slice(left);
-    buf[BLAKE3_LEN..].copy_from_slice(right);
-    blake3_domain(MMR_NODE_PREFIX, &buf)
-}
-
-/// Computes the ordered MMR peaks (from tallest mountain on the left to
-/// smallest mountain on the right) for the given leaf digests.
-#[must_use]
-pub fn compute_mmr_peaks(leaf_digests: &[[u8; BLAKE3_LEN]]) -> Vec<[u8; BLAKE3_LEN]> {
-    // Stack of (height, hash). Whenever two adjacent entries share the same
-    // height, merge them into a parent of height + 1.
-    let mut stack: Vec<(u32, [u8; BLAKE3_LEN])> = Vec::new();
-    for leaf in leaf_digests {
-        let mut cur_height = 0u32;
-        let mut cur_hash = mmr_leaf_hash(leaf);
-        while let Some(&(top_height, top_hash)) = stack.last() {
-            if top_height == cur_height {
-                stack.pop();
-                cur_hash = mmr_node_hash(&top_hash, &cur_hash);
-                cur_height += 1;
-            } else {
-                break;
-            }
-        }
-        stack.push((cur_height, cur_hash));
-    }
-    stack.into_iter().map(|(_, h)| h).collect()
-}
-
-/// Bags the MMR peaks right-to-left into a single 32-byte MMR root.
-///
-/// For an empty MMR (0 peaks), returns `BLAKE3(b"arkhe-mmr-empty/v2")`.
-#[must_use]
-pub fn bag_mmr_peaks(peaks: &[[u8; BLAKE3_LEN]]) -> [u8; BLAKE3_LEN] {
-    let Some((&last, init)) = peaks.split_last() else {
-        return blake3_domain(b"arkhe-mmr-empty/v2", &[]);
-    };
-    let mut acc = last;
-    for peak in init.iter().rev() {
-        let mut buf = [0u8; BLAKE3_LEN * 2];
-        buf[..BLAKE3_LEN].copy_from_slice(peak);
-        buf[BLAKE3_LEN..].copy_from_slice(&acc);
-        acc = blake3_domain(MMR_BAG_PREFIX, &buf);
-    }
-    acc
-}
-
-/// Computes the canonical MMR root for `leaf_digests`.
-#[must_use]
-pub fn compute_mmr_root(leaf_digests: &[[u8; BLAKE3_LEN]]) -> [u8; BLAKE3_LEN] {
-    let peaks = compute_mmr_peaks(leaf_digests);
-    bag_mmr_peaks(&peaks)
-}
-
-/// Verifies that `leaf_digests` produce both `expected_peaks` and `expected_root`.
-pub fn verify_mmr_consistency(
-    leaf_digests: &[[u8; BLAKE3_LEN]],
-    expected_peaks: &[[u8; BLAKE3_LEN]],
-    expected_root: &[u8; BLAKE3_LEN],
-) -> Result<[u8; BLAKE3_LEN], VerifyError> {
-    let computed_peaks = compute_mmr_peaks(leaf_digests);
-    if computed_peaks.len() != expected_peaks.len() {
-        return Err(VerifyError::InvalidMmr(format!(
-            "contagem de picos MMR não confere (esperado {}, calculado {})",
-            expected_peaks.len(),
-            computed_peaks.len()
-        )));
-    }
-    for (idx, (computed, expected)) in computed_peaks.iter().zip(expected_peaks.iter()).enumerate()
-    {
-        if !ct_eq_digest(computed, expected) {
-            return Err(VerifyError::InvalidMmr(format!(
-                "pico MMR #{idx} não confere com o histórico declarado"
-            )));
-        }
-    }
-    let computed_root = bag_mmr_peaks(&computed_peaks);
-    if !ct_eq_digest(&computed_root, expected_root) {
-        return Err(VerifyError::InvalidMmr(
-            "raiz MMR recalculada não confere com o manifesto".to_string(),
-        ));
-    }
-    Ok(computed_root)
+/// Verifica uma prova de consistência M-para-N `AKG-MMR-v2` serializada em JSON.
+pub fn verify_mmr_consistency_v2_inner(
+    old_root_hex: &str,
+    new_root_hex: &str,
+    proof_json: &str,
+) -> Result<(), VerifyError> {
+    let old_root = decode_fixed_hex::<32>(old_root_hex)?;
+    let new_root = decode_fixed_hex::<32>(new_root_hex)?;
+    let proof: arkhe_mmr::ConsistencyProof = serde_json::from_str(proof_json)
+        .map_err(|_| VerifyError::InvalidJson("prova de consistência AKG-MMR-v2".to_string()))?;
+    arkhe_mmr::verify_consistency_proof_checked(&old_root, &new_root, &proof)
+        .map_err(|e| VerifyError::InvalidInclusionProof(e.to_string()))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::blake3_hash::blake3_bytes;
 
     #[test]
-    fn mmr_peaks_and_root_detect_single_leaf_tamper() {
-        let leaves: Vec<[u8; 32]> = (0..12u32)
-            .map(|i| blake3_bytes(format!("receipt-{i}").as_bytes()))
-            .collect();
-        let peaks = compute_mmr_peaks(&leaves);
-        // 12 in binary is 1100 -> 2 mountains (sizes 8 and 4)
-        assert_eq!(peaks.len(), 2);
-        let root = bag_mmr_peaks(&peaks);
-        assert!(verify_mmr_consistency(&leaves, &peaks, &root).is_ok());
+    fn verifies_akg_mmr_v2_inclusion_and_consistency_proofs() {
+        let mut mmr = arkhe_mmr::Mmr::new();
+        let mut leaves = Vec::new();
+        let mut root_3 = [0u8; 32];
+        for i in 1u8..=7 {
+            let mut l = [0u8; 32];
+            l[31] = i;
+            mmr.append(l);
+            leaves.push(l);
+            if i == 3 {
+                root_3 = mmr.root();
+            }
+        }
+        let root_7 = mmr.root();
 
-        let mut tampered = leaves.clone();
-        tampered[3][0] ^= 0x01;
-        assert!(verify_mmr_consistency(&tampered, &peaks, &root).is_err());
+        let inc = mmr.generate_proof(2).expect("inclusion proof");
+        let inc_json = serde_json::to_string(&inc).expect("serialize");
+        assert!(verify_mmr_inclusion_v2_inner(
+            &hex::encode(leaves[2]),
+            &inc_json,
+            &hex::encode(root_7)
+        )
+        .is_ok());
+
+        // Tampered leaf fails cleanly
+        let mut bad_leaf = leaves[2];
+        bad_leaf[0] ^= 0xFF;
+        assert!(verify_mmr_inclusion_v2_inner(
+            &hex::encode(bad_leaf),
+            &inc_json,
+            &hex::encode(root_7)
+        )
+        .is_err());
+
+        let cons = mmr.generate_consistency_proof(3).expect("consistency proof");
+        let cons_json = serde_json::to_string(&cons).expect("serialize");
+        assert!(verify_mmr_consistency_v2_inner(
+            &hex::encode(root_3),
+            &hex::encode(root_7),
+            &cons_json
+        )
+        .is_ok());
+
+        // Malformed JSON and forged bounds never panic
+        assert!(verify_mmr_inclusion_v2_inner(&hex::encode(leaves[2]), "not json", &hex::encode(root_7)).is_err());
+        assert!(verify_mmr_consistency_v2_inner(&hex::encode(root_3), &hex::encode(root_7), "not json").is_err());
     }
 }

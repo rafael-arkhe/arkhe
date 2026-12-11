@@ -85,7 +85,7 @@ impl NodeFilter {
             }
         }
         if let Some(signer) = &self.signer {
-            if node.signer.as_deref() != Some(signer.as_str()) {
+            if node.signer_id() != Some(signer.as_str()) {
                 return false;
             }
         }
@@ -116,6 +116,8 @@ pub struct WormGraph {
     entries: Vec<WormEntry>,
     #[serde(skip)]
     node_index: HashMap<String, usize>,
+    #[serde(skip)]
+    mmr: arkhe_mmr::Mmr,
 }
 
 impl PartialEq for WormGraph {
@@ -151,14 +153,17 @@ impl WormGraph {
     /// nota de integridade em [`WormGraph`].
     pub fn from_entries(entries: Vec<WormEntry>) -> Self {
         let mut node_index = HashMap::new();
+        let mut mmr = arkhe_mmr::Mmr::new();
         for (index, entry) in entries.iter().enumerate() {
             if let Some(node) = entry.as_node() {
                 node_index.entry(node.id.clone()).or_insert(index);
             }
+            mmr.append(entry.hash);
         }
         Self {
             entries,
             node_index,
+            mmr,
         }
     }
 
@@ -169,6 +174,12 @@ impl WormGraph {
     pub fn append_node(&mut self, node: Node) -> Result<ArkheHash, WormGraphError> {
         if self.has_node(&node.id) {
             return Err(WormGraphError::DuplicateNode(node.id));
+        }
+        if let Err(reason) = node.verify_signer() {
+            return Err(WormGraphError::InvalidNodeSignature {
+                id: node.id,
+                reason,
+            });
         }
         self.append(Entry::Node(node))
     }
@@ -207,6 +218,7 @@ impl WormGraph {
         if let Some(node) = self.entries[index].as_node() {
             self.node_index.entry(node.id.clone()).or_insert(index);
         }
+        self.mmr.append(hash);
         Ok(hash)
     }
 
@@ -237,11 +249,14 @@ impl WormGraph {
                 match &node.signer {
                     Some(signer) => {
                         buf.push(0x01);
-                        put_str(&mut buf, signer);
+                        put_str(&mut buf, &signer.key_id);
+                        put_str(&mut buf, signer.algorithm.as_str());
+                        put_str(&mut buf, &signer.public_key_hex);
+                        put_str(&mut buf, &signer.signature_hex);
                     }
                     // O signatário ausente é marcado por um byte distinto do
                     // prefixo de um signatário presente, para que `None` e
-                    // `Some("")` não colidam.
+                    // `Some(...)` não colidam.
                     None => buf.push(0x00),
                 }
                 buf.extend_from_slice(&(node.invariants.len() as u64).to_be_bytes());
@@ -292,6 +307,14 @@ impl WormGraph {
             if recomputed != entry.hash {
                 return Err(WormGraphError::HashMismatch { index: position });
             }
+            if let Entry::Node(node) = &entry.entry {
+                if let Err(reason) = node.verify_signer() {
+                    return Err(WormGraphError::InvalidNodeSignature {
+                        id: node.id.clone(),
+                        reason,
+                    });
+                }
+            }
             expected_prev = entry.hash;
         }
         Ok(())
@@ -316,6 +339,48 @@ impl WormGraph {
     /// vazio.
     pub fn head_hash(&self) -> ArkheHash {
         self.entries.last().map_or(GENESIS_HASH, |entry| entry.hash)
+    }
+
+    /// Raiz `AKG-MMR-v2` atual sobre os hashes das entradas anexadas.
+    ///
+    /// Para um grafo vazio devolve `BLAKE3("")` (conforme `spec/mmr-profile-v2.md`).
+    pub fn mmr_root(&self) -> ArkheHash {
+        self.mmr.root()
+    }
+
+    /// Gera uma prova de inclusão `AKG-MMR-v2` O(log N) para a entrada na posição `index`.
+    pub fn mmr_inclusion_proof(
+        &self,
+        index: usize,
+    ) -> Result<arkhe_mmr::InclusionProof, WormGraphError> {
+        Ok(self.mmr.generate_proof(index)?)
+    }
+
+    /// Gera uma prova de consistência `AKG-MMR-v2` O(log N) de `old_size` (M) para
+    /// `self.len()` (N), demonstrando extensão estritamente append-only.
+    pub fn mmr_consistency_proof(
+        &self,
+        old_size: usize,
+    ) -> Result<arkhe_mmr::ConsistencyProof, WormGraphError> {
+        Ok(self.mmr.generate_consistency_proof(old_size)?)
+    }
+
+    /// Verifica uma prova de inclusão `AKG-MMR-v2` para `entry_hash` contra `expected_root`.
+    pub fn verify_mmr_inclusion(
+        entry_hash: &ArkheHash,
+        proof: &arkhe_mmr::InclusionProof,
+        expected_root: &ArkheHash,
+    ) -> Result<(), arkhe_mmr::MmrError> {
+        arkhe_mmr::verify_inclusion_proof_checked(entry_hash, proof, expected_root)
+    }
+
+    /// Verifica uma prova de consistência `AKG-MMR-v2` entre `old_root` (M) e `new_root` (N).
+    pub fn verify_mmr_consistency(
+        old_root: &ArkheHash,
+        new_root: &ArkheHash,
+        proof: &arkhe_mmr::ConsistencyProof,
+    ) -> Result<(), arkhe_mmr::MmrError> {
+        arkhe_mmr::verify_consistency_proof_checked(old_root, new_root, proof)
     }
 
     /// `true` se existe um nó com este `id`.
@@ -356,7 +421,7 @@ impl WormGraph {
         signer: &'t str,
     ) -> impl Iterator<Item = &'g Node> + 'g {
         self.nodes()
-            .filter(move |node| node.signer.as_deref() == Some(signer))
+            .filter(move |node| node.signer_id() == Some(signer))
     }
 
     /// Consulta por invariante referenciado.
@@ -402,14 +467,23 @@ impl WormGraph {
 mod tests {
     use super::*;
 
+    fn test_signing_key(seed: u8) -> ed25519_dalek::SigningKey {
+        ed25519_dalek::SigningKey::from_bytes(&[seed; 32])
+    }
+
     /// Grafo com dois nós e uma aresta entre eles — base da maioria dos
     /// testes de consulta e de cadeia.
     fn sample_graph() -> WormGraph {
         let mut graph = WormGraph::new();
+        let sk_a = test_signing_key(1);
+        let sk_b = test_signing_key(2);
         let alpha = Node::new("alpha", "invariant.check", 1_000)
-            .with_signer("witness-a")
-            .with_invariant("INV-009");
-        let beta = Node::new("beta", "artifact", 2_000).with_signer("witness-b");
+            .with_invariant("INV-009")
+            .sign_ed25519("witness-a", &sk_a)
+            .expect("assina alpha");
+        let beta = Node::new("beta", "artifact", 2_000)
+            .sign_ed25519("witness-b", &sk_b)
+            .expect("assina beta");
         graph.append_node(alpha).expect("alpha deve ser anexável");
         graph.append_node(beta).expect("beta deve ser anexável");
         graph
@@ -461,11 +535,13 @@ mod tests {
     #[test]
     fn tampering_node_payload_is_detected() {
         let mut graph = sample_graph();
+        let sk_a = test_signing_key(1);
         graph.entries[0].entry = Entry::Node(
             Node::new("alpha", "invariant.check", 1_000)
-                .with_signer("witness-a")
                 .with_invariant("INV-009")
-                .with_payload(serde_json::json!({ "verdict": "tampered" })),
+                .with_payload(serde_json::json!({ "verdict": "tampered" }))
+                .sign_ed25519("witness-a", &sk_a)
+                .expect("assina"),
         );
         assert_eq!(
             graph.verify_chain(),
@@ -476,13 +552,35 @@ mod tests {
     #[test]
     fn tampering_the_signer_is_detected() {
         let mut graph = sample_graph();
+        let sk_z = test_signing_key(9);
         if let Entry::Node(node) = &mut graph.entries[1].entry {
-            node.signer = Some("witness-z".to_string());
+            let forged = node
+                .clone()
+                .sign_ed25519("witness-z", &sk_z)
+                .expect("assina");
+            node.signer = forged.signer;
         }
         assert_eq!(
             graph.verify_chain(),
             Err(WormGraphError::HashMismatch { index: 1 })
         );
+    }
+
+    #[test]
+    fn ingesting_node_with_forged_signature_is_rejected() {
+        let mut graph = WormGraph::new();
+        let forged = Node::new("forged", "artifact", 1_000).with_signer_envelope(
+            crate::types::SignerEnvelope {
+                key_id: "attacker".to_string(),
+                algorithm: crate::types::SignerAlgorithm::Ed25519,
+                public_key_hex: hex::encode(test_signing_key(3).verifying_key().to_bytes()),
+                signature_hex: "00".repeat(64),
+            },
+        );
+        let err = graph
+            .append_node(forged)
+            .expect_err("assinatura forjada deve ser rejeitada na ingestão");
+        assert!(matches!(err, WormGraphError::InvalidNodeSignature { id, .. } if id == "forged"));
     }
 
     #[test]
@@ -854,5 +952,58 @@ mod tests {
         let restored: WormGraph = serde_json::from_str(&json).expect("desserializa");
         assert!(restored.has_node("dup"));
         assert_eq!(restored.node("dup"), Some(&first));
+    }
+
+    // --- MMR (AKG-MMR-v2) -------------------------------------------------
+
+    #[test]
+    fn mmr_inclusion_and_consistency_proofs_work_and_survive_json_roundtrip() {
+        let mut graph = WormGraph::new();
+        assert_eq!(graph.mmr_root(), arkhe_mmr::empty_root());
+
+        let h0 = graph
+            .append_node(Node::new("n0", "artifact", 10))
+            .expect("n0");
+        let h1 = graph
+            .append_node(Node::new("n1", "artifact", 20))
+            .expect("n1");
+        let h2 = graph
+            .append_edge(Edge::new("n0", "n1", "depends_on", 30))
+            .expect("e0");
+        let root_3 = graph.mmr_root();
+
+        let h3 = graph
+            .append_node(Node::new("n2", "artifact", 40))
+            .expect("n2");
+        let h4 = graph
+            .append_node(Node::new("n3", "artifact", 50))
+            .expect("n3");
+        let root_5 = graph.mmr_root();
+
+        for (idx, h) in [h0, h1, h2, h3, h4].iter().enumerate() {
+            let proof = graph.mmr_inclusion_proof(idx).expect("prova");
+            assert_eq!(proof.profile, arkhe_mmr::PROFILE_ID);
+            assert_eq!(
+                WormGraph::verify_mmr_inclusion(h, &proof, &root_5),
+                Ok(())
+            );
+        }
+
+        let cons = graph.mmr_consistency_proof(3).expect("consistência");
+        assert_eq!(cons.profile, arkhe_mmr::PROFILE_ID);
+        assert_eq!(
+            WormGraph::verify_mmr_consistency(&root_3, &root_5, &cons),
+            Ok(())
+        );
+
+        // Persisted JSON logs rebuild the exact same MMR root without changing wire format
+        let json = serde_json::to_string(&graph).expect("serializa");
+        let restored: WormGraph = serde_json::from_str(&json).expect("desserializa");
+        assert_eq!(restored.mmr_root(), root_5);
+        let restored_proof = restored.mmr_inclusion_proof(2).expect("prova restaurada");
+        assert_eq!(
+            WormGraph::verify_mmr_inclusion(&h2, &restored_proof, &root_5),
+            Ok(())
+        );
     }
 }

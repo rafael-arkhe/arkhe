@@ -75,6 +75,43 @@ pub struct InclusionArgs {
     pub root_hex: String,
 }
 
+/// Os argumentos de `arkhe_verify_consistency`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, schemars::JsonSchema)]
+pub struct ConsistencyArgs {
+    /// Tamanho da árvore anterior.
+    pub first_size: u64,
+    /// Tamanho da árvore posterior.
+    pub second_size: u64,
+    /// Raiz anterior em hex.
+    pub first_root_hex: String,
+    /// Raiz posterior em hex.
+    pub second_root_hex: String,
+    /// Prova de consistência RFC 6962 em hex (hashes concatenados).
+    pub proof_hex: String,
+}
+
+/// Os argumentos de `arkhe_verify_rekor_set`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, schemars::JsonSchema)]
+pub struct RekorSetArgs {
+    /// Corpo da entrada em base64.
+    pub body: String,
+    /// Timestamp de integração (segundos desde a época Unix).
+    pub integrated_time: u64,
+    /// Identificador do log em hex.
+    pub log_id: String,
+    /// Posição da entrada no log.
+    pub log_index: u64,
+    /// Assinatura `signedEntryTimestamp` em base64.
+    pub signed_entry_timestamp_b64: String,
+    /// Chave pública do log (Ed25519 ou ML-DSA-65) em hex.
+    pub log_public_key_hex: String,
+    /// Suíte criptográfica (`"v1-classic"` ou `"v2-pqc"`).
+    #[serde(default)]
+    pub suite: String,
+    /// Chaves públicas confiáveis do log, em hex.
+    pub trust_root: Vec<String>,
+}
+
 /// Os argumentos de `arkhe_verify_attestation`.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, schemars::JsonSchema)]
 pub struct AttestationArgs {
@@ -232,6 +269,48 @@ pub fn verify_attestation(args: AttestationArgs) -> ToolOutcome {
         &args.attestation_json,
         &trust_root,
     ))
+}
+
+/// Confere uma prova de consistência Merkle RFC 6962 delegando a [`arkhe_verify::verify_consistency`].
+pub fn verify_consistency(args: ConsistencyArgs) -> ToolOutcome {
+    let proof = match decode_hex(&args.proof_hex) {
+        Ok(proof) => proof,
+        Err(err) => return invalid("proof_hex", &err.to_string()),
+    };
+    report(&arkhe_verify::verify_consistency(
+        args.first_size,
+        args.second_size,
+        &args.first_root_hex,
+        &args.second_root_hex,
+        &proof,
+    ))
+}
+
+/// Confere um Rekor `signedEntryTimestamp` (SET) delegando a [`arkhe_verify::verify_rekor_set`].
+pub fn verify_rekor_set(args: RekorSetArgs) -> ToolOutcome {
+    let suite = match args.suite.as_str() {
+        "" | "v1-classic" => arkhe_verify::CryptoSuite::V1Classic,
+        "v2-pqc" => arkhe_verify::CryptoSuite::V2Pqc,
+        other => return invalid("suite", &format!("suíte desconhecida: {other}")),
+    };
+    let trust_root_json = match serde_json::to_string(&args.trust_root) {
+        Ok(json) => json,
+        Err(err) => return invalid("trust_root", &err.to_string()),
+    };
+    let trust_root = match TrustRoot::parse(&trust_root_json) {
+        Ok(trust_root) => trust_root,
+        Err(err) => return invalid("trust_root", &err.to_string()),
+    };
+    let input = arkhe_verify::RekorSetInput {
+        body: args.body,
+        integrated_time: args.integrated_time,
+        log_id: args.log_id,
+        log_index: args.log_index,
+        signed_entry_timestamp_b64: args.signed_entry_timestamp_b64,
+        log_public_key_hex: args.log_public_key_hex,
+        suite,
+    };
+    report(&arkhe_verify::verify_rekor_set(&input, &trust_root))
 }
 
 /// Serializa um relatório do `arkhe-verify` sem traduzir nada.
@@ -659,5 +738,83 @@ mod tests {
         );
         assert!(!rejected.ran());
         assert!(negative.ran());
+    }
+
+    #[test]
+    fn consistency_tool_verifies_valid_rfc6962_proof_and_rejects_tampering() {
+        use ct_merkle::mem_backed_tree::MemoryBackedTree;
+        use sha2::Sha256;
+
+        let leaves: Vec<Vec<u8>> = (0..6)
+            .map(|index| format!("consistency-leaf-{index}").into_bytes())
+            .collect();
+        let mut tree = MemoryBackedTree::<Sha256, Vec<u8>>::new();
+        for leaf in &leaves[..3] {
+            tree.push(leaf.clone());
+        }
+        let first_root = encode_hex(tree.root().as_bytes().as_slice());
+        for leaf in &leaves[3..] {
+            tree.push(leaf.clone());
+        }
+        let second_root = encode_hex(tree.root().as_bytes().as_slice());
+        let proof = tree.prove_consistency(3).as_bytes().to_vec();
+
+        let ok_outcome = verify_consistency(ConsistencyArgs {
+            first_size: 3,
+            second_size: 6,
+            first_root_hex: first_root.clone(),
+            second_root_hex: second_root.clone(),
+            proof_hex: encode_hex(&proof),
+        });
+        assert!(ok_outcome.ran());
+        assert!(boolean(ok_outcome.value(), "ok"));
+
+        let mut bad_proof = proof;
+        bad_proof[0] ^= 0xFF;
+        let bad_outcome = verify_consistency(ConsistencyArgs {
+            first_size: 3,
+            second_size: 6,
+            first_root_hex: first_root,
+            second_root_hex: second_root,
+            proof_hex: encode_hex(&bad_proof),
+        });
+        assert!(bad_outcome.ran());
+        assert!(!boolean(bad_outcome.value(), "ok"));
+    }
+
+    #[test]
+    fn rekor_set_tool_verifies_valid_and_rejects_tampered_set() {
+        let body = base64_encode(b"set-leaf");
+        let canonical = format!(
+            r#"{{"body":"{}","integratedTime":1700000100,"logID":"log01","logIndex":7}}"#,
+            body
+        );
+        let sig = signing_key(1).sign(canonical.as_bytes()).to_bytes();
+
+        let ok_outcome = verify_rekor_set(RekorSetArgs {
+            body: body.clone(),
+            integrated_time: 1_700_000_100,
+            log_id: "log01".to_string(),
+            log_index: 7,
+            signed_entry_timestamp_b64: base64_encode(&sig),
+            log_public_key_hex: public_hex(1),
+            suite: "v1-classic".to_string(),
+            trust_root: vec![public_hex(1)],
+        });
+        assert!(ok_outcome.ran());
+        assert!(boolean(ok_outcome.value(), "ok"));
+
+        let bad_outcome = verify_rekor_set(RekorSetArgs {
+            body,
+            integrated_time: 1_700_000_101,
+            log_id: "log01".to_string(),
+            log_index: 7,
+            signed_entry_timestamp_b64: base64_encode(&sig),
+            log_public_key_hex: public_hex(1),
+            suite: "v1-classic".to_string(),
+            trust_root: vec![public_hex(1)],
+        });
+        assert!(bad_outcome.ran());
+        assert!(!boolean(bad_outcome.value(), "ok"));
     }
 }

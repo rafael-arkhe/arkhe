@@ -17,6 +17,49 @@
 
 use serde::Serialize;
 
+/// O veredito de `verify_blake3`: o digest calculado e o declarado.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Blake3Report {
+    /// `true` se `BLAKE3(data)` é igual ao digest declarado.
+    pub ok: bool,
+    /// O digest que o chamador declarou, como veio.
+    pub expected_hex: String,
+    /// O digest efetivamente calculado de `data`, em hex minúsculo.
+    pub computed_hex: String,
+    /// A causa da falha, ou `None` se passou.
+    pub error: Option<String>,
+}
+
+/// O veredito de `verify_consistency` ou `verify_mmr_consistency`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ConsistencyReport {
+    /// `true` se a árvore de tamanho `second_size` estende consistentemente a de `first_size`.
+    pub ok: bool,
+    /// Tamanho da árvore anterior.
+    pub first_size: u64,
+    /// Tamanho da árvore posterior.
+    pub second_size: u64,
+    /// Raiz da árvore anterior, em hex.
+    pub first_root_hex: String,
+    /// Raiz da árvore posterior, em hex.
+    pub second_root_hex: String,
+    /// A causa da falha, ou `None` se passou.
+    pub error: Option<String>,
+}
+
+/// O veredito de `verify_rekor_set`: assinatura `signedEntryTimestamp` do log.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SetReport {
+    /// `true` se a assinatura SET é válida e a chave do log está no trust root.
+    pub ok: bool,
+    /// Identificador do log.
+    pub log_id: String,
+    /// Posição da entrada no log.
+    pub log_index: u64,
+    /// A causa da falha, ou `None` se passou.
+    pub error: Option<String>,
+}
+
 /// O veredito de `verify_sha256`: o digest calculado e o declarado.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Sha256Report {

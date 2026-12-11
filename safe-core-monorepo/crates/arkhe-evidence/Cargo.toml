@@ -9,7 +9,14 @@ repository.workspace = true
 
 [dependencies]
 arkhe-core = { path = "../arkhe-core", version = "0.1.0" }
-tokio = { workspace = true, features = ["sync"] }
+async-trait = { workspace = true }
+blake3 = { workspace = true }
+fips204 = "0.4"
+hex = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["sync", "net", "io-util", "fs", "rt", "macros"] }
 thiserror = { workspace = true }
 
 [dev-dependencies]

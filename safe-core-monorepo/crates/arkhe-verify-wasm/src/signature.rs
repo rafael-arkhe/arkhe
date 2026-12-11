@@ -4,11 +4,108 @@ use arkhe_verify_primitives::signature::{
     verify_ed25519_strict, SignatureError, ED25519_SIGNATURE_LEN as PRIMITIVE_SIGNATURE_LEN,
 };
 
-use crate::encoding::{decode_fixed_hex, PUBLIC_KEY_HEX_LEN};
+use crate::encoding::{decode_fixed_hex, decode_hex, ML_DSA_65_PK_LEN, PUBLIC_KEY_HEX_LEN};
 use crate::error::VerifyError;
 
 /// Tamanho de uma assinatura Ed25519, em bytes.
 pub const ED25519_SIGNATURE_LEN: usize = PRIMITIVE_SIGNATURE_LEN;
+
+/// Tamanho de uma assinatura ML-DSA-65 (NIST FIPS 204), em bytes.
+pub const ML_DSA_65_SIGNATURE_LEN: usize = ml_dsa_65::SIG_LEN;
+
+/// Discriminador de suíte criptográfica versionada.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CryptoSuite {
+    /// Suíte clássica legada: SHA-256 + Ed25519 + Merkle RFC 6962.
+    #[default]
+    #[serde(rename = "v1-classic")]
+    V1Classic,
+    /// Suíte canônica pós-quântica: BLAKE3 + ML-DSA-65 (FIPS 204) + MMR.
+    #[serde(rename = "v2-pqc")]
+    V2Pqc,
+}
+
+impl CryptoSuite {
+    /// Nome canônico da suíte (`"v1-classic"` ou `"v2-pqc"`).
+    pub const fn as_str(&self) -> &'static str {
+        match self {
+            Self::V1Classic => "v1-classic",
+            Self::V2Pqc => "v2-pqc",
+        }
+    }
+}
+
+/// Confere uma assinatura ML-DSA-65 (FIPS 204) com chave pública já decodificada.
+pub fn verify_ml_dsa_65_with_key(
+    message: &[u8],
+    signature: &[u8],
+    key_bytes: &[u8],
+) -> Result<(), VerifyError> {
+    if key_bytes.len() != ML_DSA_65_PK_LEN {
+        return Err(VerifyError::WrongLength {
+            expected: ML_DSA_65_PK_LEN,
+            actual: key_bytes.len(),
+        });
+    }
+    if signature.len() != ML_DSA_65_SIGNATURE_LEN {
+        return Err(VerifyError::WrongLength {
+            expected: ML_DSA_65_SIGNATURE_LEN,
+            actual: signature.len(),
+        });
+    }
+    let pk_arr: [u8; ML_DSA_65_PK_LEN] = key_bytes
+        .try_into()
+        .map_err(|_| VerifyError::InvalidPublicKey)?;
+    let sig_arr: [u8; ML_DSA_65_SIGNATURE_LEN] = signature
+        .try_into()
+        .map_err(|_| VerifyError::InvalidSignature)?;
+
+    let pk = ml_dsa_65::PublicKey::try_from_bytes(pk_arr)
+        .map_err(|_| VerifyError::InvalidPublicKey)?;
+    if pk.verify(message, &sig_arr, &[]) {
+        Ok(())
+    } else {
+        Err(VerifyError::InvalidSignature)
+    }
+}
+
+/// Confere uma assinatura ML-DSA-65 **e** que a chave está no trust root.
+pub fn verify_ml_dsa_65_inner(
+    message: &[u8],
+    signature: &[u8],
+    public_key_hex: &str,
+    trust_root: &crate::encoding::TrustRoot,
+) -> Result<(), VerifyError> {
+    let key_bytes = decode_hex(public_key_hex)?;
+    if key_bytes.len() != ML_DSA_65_PK_LEN {
+        return Err(VerifyError::WrongLength {
+            expected: ML_DSA_65_PK_LEN,
+            actual: key_bytes.len(),
+        });
+    }
+    if !trust_root.contains_ml_dsa_65(&key_bytes) {
+        return Err(VerifyError::UntrustedKey);
+    }
+    verify_ml_dsa_65_with_key(message, signature, &key_bytes)
+}
+
+/// Confere uma assinatura despachando pela [`CryptoSuite`] declarada.
+pub fn verify_signature_for_suite_inner(
+    suite: CryptoSuite,
+    message: &[u8],
+    signature: &[u8],
+    public_key_hex: &str,
+    trust_root: &crate::encoding::TrustRoot,
+) -> Result<(), VerifyError> {
+    match suite {
+        CryptoSuite::V1Classic => {
+            verify_signature_inner(message, signature, public_key_hex, trust_root)
+        }
+        CryptoSuite::V2Pqc => {
+            verify_ml_dsa_65_inner(message, signature, public_key_hex, trust_root)
+        }
+    }
+}
 
 /// Confere uma assinatura Ed25519 com uma chave pública já decodificada.
 ///

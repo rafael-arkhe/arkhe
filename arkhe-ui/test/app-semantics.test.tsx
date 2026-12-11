@@ -169,6 +169,8 @@ describe('App semantics — landmarks, navegação shell e hierarquia de cabeça
       signature: true,
       inclusion: true,
       quorum: true,
+      consistency: null,
+      set: null,
       error: null,
     });
     ggufState.inspectGgufModel.mockResolvedValue({
@@ -330,6 +332,8 @@ describe('App semantics — landmarks, navegação shell e hierarquia de cabeça
         signature: true,
         inclusion: true,
         quorum: true,
+        consistency: null,
+        set: null,
         error: null,
       })
       .mockResolvedValueOnce({
@@ -338,6 +342,8 @@ describe('App semantics — landmarks, navegação shell e hierarquia de cabeça
         signature: true,
         inclusion: false,
         quorum: true,
+        consistency: null,
+        set: null,
         error: 'merkle inclusion proof invalid',
       });
 
@@ -449,6 +455,8 @@ describe('App semantics — landmarks, navegação shell e hierarquia de cabeça
       signature: true,
       inclusion: false,
       quorum: true,
+      consistency: null,
+      set: null,
       error: 'merkle inclusion proof invalid',
     });
 

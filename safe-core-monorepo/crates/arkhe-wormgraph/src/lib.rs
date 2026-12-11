@@ -52,10 +52,14 @@ pub mod evidence;
 pub mod graph;
 pub mod types;
 
+pub use arkhe_mmr::{
+    ConsistencyProof, InclusionProof, MmrError, PROFILE_DIGEST_HEX as MMR_PROFILE_DIGEST_HEX,
+    PROFILE_ID as MMR_PROFILE_ID,
+};
 pub use error::WormGraphError;
 pub use evidence::{
     build_from_evidence_chain, evidence_nodes, node_id_for, verify_against_chain,
     EvidenceBridgeError, EVIDENCE_EDGE_TYPE, EVIDENCE_NODE_TYPE,
 };
 pub use graph::{NodeFilter, WormGraph, GENESIS_HASH};
-pub use types::{Edge, Entry, Node, WormEntry};
+pub use types::{Edge, Entry, Node, SignerAlgorithm, SignerEnvelope, WormEntry};

@@ -106,6 +106,25 @@
   gap: 0.5rem;
 }
 
+.app__brand {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
+.app__brand-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  flex-shrink: 0;
+  border-radius: 0.5rem;
+  border: 1px solid var(--border-strong);
+  background-color: var(--panel);
+}
+
 .app__title {
   margin: 0;
   font-size: 1.75rem;
@@ -192,6 +211,15 @@
   transition:
     color 150ms ease,
     border-color 150ms ease;
+}
+
+.app-mode__tab:hover:not(:disabled) {
+  color: var(--text-primary);
+}
+
+.app-mode__tab[aria-selected="true"] {
+  color: var(--brand);
+  border-bottom-color: var(--brand);
 }
 
 .app-mode__tab:disabled {
@@ -1686,4 +1714,92 @@
 .app-update__error .app-result__cause-term,
 .app-update__error .app-error-hint {
   color: var(--status-error-fg);
+}
+
+/* ------------------------------------------- transições de estado e progresso */
+.app-result__badges {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.app-result-card {
+  transition:
+    opacity 150ms ease,
+    border-color 150ms ease;
+}
+
+.app-result-card--stale {
+  opacity: 0.55;
+  border-color: color-mix(in srgb, var(--warning) 40%, var(--border-default));
+}
+
+.app-card--busy {
+  position: relative;
+  overflow: hidden;
+}
+
+.app-spinner {
+  width: 1rem;
+  height: 1rem;
+  flex-shrink: 0;
+  animation: app-spin 0.8s linear infinite;
+}
+
+.app-spinner__track {
+  opacity: 0.25;
+}
+
+.app-spinner__arc {
+  opacity: 0.9;
+}
+
+@keyframes app-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.app-progress-bar {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  height: 2px;
+  background-color: var(--border-strong);
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.app-progress-bar__indicator {
+  height: 100%;
+  width: 50%;
+  background-color: var(--brand);
+  animation: app-indeterminate-bar 1.6s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+@keyframes app-indeterminate-bar {
+  0% {
+    transform: translateX(-100%);
+  }
+  50% {
+    transform: translateX(0%);
+  }
+  100% {
+    transform: translateX(200%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app-spinner {
+    animation: none;
+  }
+
+  .app-progress-bar__indicator {
+    width: 100%;
+    opacity: 0.65;
+    animation: none;
+    transform: none;
+  }
 }
