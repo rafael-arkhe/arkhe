@@ -8,10 +8,9 @@ export const inputVariants = cva(
     'w-full rounded-control border bg-control text-fg',
     'placeholder:text-fg-subtle',
     'transition-colors',
-    'outline-none focus-visible:ring-2 focus-visible:ring-focus-ring',
-    'focus-visible:ring-offset-2 focus-visible:ring-offset-surface',
+    'focus-ring',
     // Estado inválido: a cor reforça, mas `aria-invalid` é que o comunica.
-    'aria-invalid:border-danger aria-invalid:ring-danger',
+    'aria-invalid:border-danger aria-invalid:outline-danger',
     'disabled:cursor-not-allowed disabled:opacity-50',
   ],
   {

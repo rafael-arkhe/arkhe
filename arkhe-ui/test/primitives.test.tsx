@@ -61,11 +61,11 @@ describe('Button', () => {
     }
   });
 
-  it('inclui anel de foco visível e offset', () => {
+  it('inclui contorno de foco visível nativo sem outline-none', () => {
     const cls = buttonVariants({ variant: 'primary' });
-    expect(cls).toContain('focus-visible:ring-2');
-    expect(cls).toContain('focus-visible:ring-focus-ring');
-    expect(cls).toContain('focus-visible:ring-offset-2');
+    expect(cls).toContain('focus-ring');
+    expect(cls).not.toContain('outline-none');
+    expect(cls).not.toContain('focus-visible:ring-2');
   });
 
   it('usa contorno de controlo opaco na variante secondary (SC 1.4.11)', () => {
@@ -77,7 +77,7 @@ describe('Button', () => {
     const cls = container.querySelector('[data-slot="button"]')!.className;
     expect(cls).toContain('px-8');
     expect(cls).not.toContain('px-4');
-    expect(cls).toContain('focus-visible:ring-2');
+    expect(cls).toContain('focus-ring');
   });
 
   it('encaminha o ref para o elemento nativo', () => {
@@ -154,7 +154,10 @@ describe('Input', () => {
     const { container } = render(<Input aria-label="x" aria-invalid="true" />);
     const el = container.querySelector('[data-slot="input"]')!;
     expect(el.getAttribute('aria-invalid')).toBe('true');
+    expect(el.className).toContain('focus-ring');
+    expect(el.className).not.toContain('outline-none');
     expect(el.className).toContain('aria-invalid:border-danger');
+    expect(el.className).toContain('aria-invalid:outline-danger');
   });
 
   it('aceita valor controlado', () => {
@@ -184,9 +187,10 @@ describe('IconButton', () => {
   it('expõe as variantes', () => {
     for (const variant of ['primary', 'secondary', 'ghost', 'destructive'] as const) {
       const { container } = render(<IconButton aria-label="x" variant={variant} />);
-      expect(container.querySelector('[data-slot="icon-button"]')!.getAttribute('data-variant')).toBe(
-        variant,
-      );
+      const el = container.querySelector('[data-slot="icon-button"]')!;
+      expect(el.getAttribute('data-variant')).toBe(variant);
+      expect(el.className).toContain('focus-ring');
+      expect(el.className).not.toContain('outline-none');
     }
     expect(iconButtonVariants({ variant: 'secondary' })).toContain('border-border-control');
   });

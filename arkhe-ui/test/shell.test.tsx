@@ -75,6 +75,15 @@ describe('ModeToggle', () => {
     const { container } = render(<ModeToggle mode="expert" />);
     expect(q(container, '[data-testid="mode-expert"]').getAttribute('aria-pressed')).toBe('true');
   });
+
+  it('usa contorno de foco nativo sem outline-none', () => {
+    const { container } = render(<ModeToggle />);
+    for (const id of ['mode-basic', 'mode-expert']) {
+      const cls = q(container, `[data-testid="${id}"]`).className;
+      expect(cls).toContain('focus-ring');
+      expect(cls).not.toContain('outline-none');
+    }
+  });
 });
 
 describe('TopNav', () => {
@@ -138,6 +147,15 @@ describe('SideNav', () => {
     const { container } = render(<SideNav onSelect={onSelect} />);
     click(q(container, '[data-testid="nav-forensics"]'));
     expect(onSelect).toHaveBeenCalledWith('forensics');
+  });
+
+  it('usa contorno de foco nativo sem outline-none nos separadores', () => {
+    const { container } = render(<SideNav />);
+    for (const tab of NAV_TABS) {
+      const cls = q(container, `[data-testid="nav-${tab.id}"]`).className;
+      expect(cls).toContain('focus-ring');
+      expect(cls).not.toContain('outline-none');
+    }
   });
 });
 
