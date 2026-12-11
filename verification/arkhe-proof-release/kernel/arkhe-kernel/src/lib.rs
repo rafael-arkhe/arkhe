@@ -381,40 +381,39 @@ impl<R: PolicyResolver> ContainmentGate<R> {
                 Some(Ok(Some(p))) => p,
                 _ => return Err("required formal proof unavailable".into()),
             };
-            let checked = match (&spec, &proof) {
+            let (digest, closed_mandate_id) = match (&spec, &proof) {
                 (FormalPredicate::License(spec), ProofCarryingOutput::License(proof)) => {
-                    arkhe_verify_core::license::verify(
+                    let digest = arkhe_verify_core::license::verify_with_digest(
                         proof,
                         spec,
                         policy.policy_digest,
                         intent,
                         worker,
                     )
+                    .map_err(str::to_owned)?;
+                    (digest, None)
                 }
                 (
                     FormalPredicate::PaymentMandate(spec),
-                    ProofCarryingOutput::PaymentMandate(proof),
-                ) => arkhe_verify_core::payment::verify(
-                    proof,
-                    spec,
-                    policy.policy_digest,
-                    intent,
-                    worker,
-                ),
-                _ => Err("formal proof kind does not match required predicate"),
-            };
-            if let Err(reason) = checked {
-                return Err(reason.into());
-            }
-            let closed_mandate_id = match &proof {
-                ProofCarryingOutput::PaymentMandate(p)
-                    if p.role.digest() == worker.input_digest =>
-                {
-                    Some(p.role.closed_mandate_id)
+                    ProofCarryingOutput::PaymentMandate(p),
+                ) => {
+                    arkhe_verify_core::payment::verify(
+                        p,
+                        spec,
+                        policy.policy_digest,
+                        intent,
+                        worker,
+                    )
+                    .map_err(str::to_owned)?;
+                    let closed_mandate_id = if p.role.digest() == worker.input_digest {
+                        Some(p.role.closed_mandate_id)
+                    } else {
+                        None
+                    };
+                    (proof.digest(), closed_mandate_id)
                 }
-                _ => None,
+                _ => return Err("formal proof kind does not match required predicate".into()),
             };
-            let digest = proof.digest();
             (Some((spec.digest(), digest)), closed_mandate_id)
         } else {
             (None, None)

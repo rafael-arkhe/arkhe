@@ -1,5 +1,40 @@
-import { defineConfig } from 'vite';
+import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
+
+/**
+ * Injecta `<link rel="preload">` para o binário `.wasm` emitido no build de
+ * produção, para que o navegador inicie o fetch durante o parsing do HTML em
+ * paralelo com o bundle JS. Em modo dev (`ctx.bundle` indefinido) não faz nada.
+ */
+function preloadWasmPlugin(): Plugin {
+  let base = '/';
+  return {
+    name: 'arkhe-preload-wasm',
+    configResolved(config) {
+      base = config.base;
+    },
+    transformIndexHtml: {
+      order: 'post',
+      handler(_html, ctx) {
+        if (!ctx.bundle) return;
+        const normalizedBase = base.endsWith('/') ? base : `${base}/`;
+        return Object.values(ctx.bundle)
+          .filter((item) => item.type === 'asset' && item.fileName.endsWith('.wasm'))
+          .map((asset) => ({
+            tag: 'link',
+            attrs: {
+              rel: 'preload',
+              href: `${normalizedBase}${asset.fileName.replace(/^\/+/, '')}`,
+              as: 'fetch',
+              type: 'application/wasm',
+              crossorigin: true,
+            },
+            injectTo: 'head' as const,
+          }));
+      },
+    },
+  };
+}
 
 /**
  * Config da **aplicação** (Fase 4) — deliberadamente separada de
@@ -24,7 +59,7 @@ import react from '@vitejs/plugin-react';
  * resolução em vez de uma mensagem.
  */
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), preloadWasmPlugin()],
   build: {
     outDir: 'dist-app',
     emptyOutDir: true,
