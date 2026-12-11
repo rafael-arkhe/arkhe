@@ -1,10 +1,11 @@
+import { Hexagon, Lock, Search, Shield, Terminal } from 'lucide-react';
 import * as React from 'react';
 
 import { cn } from '../../lib/cn';
-import { StatusBadge } from '../primitives/StatusBadge';
 import { IconButton } from '../primitives/IconButton';
+import { StatusBadge } from '../primitives/StatusBadge';
+import { type Mode, ModeToggle } from './ModeToggle';
 import { TEXT } from './text';
-import { ModeToggle, type Mode } from './ModeToggle';
 
 /**
  * Top nav bar — o componente mais reutilizado do blueprint.
@@ -119,16 +120,17 @@ export function TopNav({
       {...props}
     >
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-3 py-2 lg:h-12 lg:flex-nowrap lg:gap-4 lg:px-5 lg:py-0">
-        <div className="order-1 flex shrink-0 items-center gap-1 whitespace-nowrap">
-          <span className={cn(TEXT.label, 'text-brand')} aria-hidden="true">
-            ◈
-          </span>
+        <div className="order-1 flex shrink-0 items-center gap-1.5 whitespace-nowrap">
+          <Hexagon className="size-4 shrink-0 text-brand" strokeWidth={2} aria-hidden="true" />
           <span className={cn(TEXT.label, 'font-bold tracking-[0.2em] text-brand')}>
-            ARKHE // OS
+            {'ARKHE // OS'}
           </span>
         </div>
 
-        <div className="hidden h-4 w-px shrink-0 bg-border-default lg:order-2 lg:block" aria-hidden="true" />
+        <div
+          className="hidden h-4 w-px shrink-0 bg-border-default lg:order-2 lg:block"
+          aria-hidden="true"
+        />
 
         <ModeToggle
           mode={mode}
@@ -136,16 +138,19 @@ export function TopNav({
           className="order-3 w-full rounded-control border border-border-default bg-panel p-0.5 lg:order-3 lg:w-auto lg:shrink-0 lg:border-0 lg:bg-transparent lg:p-0"
         />
 
+        {/* biome-ignore lint/a11y/useSemanticElements: intentional form with search landmark role */}
         <form
           role="search"
           aria-label="Pesquisar no sistema"
           className="hidden min-w-0 flex-1 items-center gap-2 lg:order-4 lg:flex"
           onSubmit={handleSearchSubmit}
         >
-          <div className="flex w-full max-w-md items-center gap-2 rounded-control border border-border-control bg-panel px-2 py-1 focus-within:ring-2 focus-within:ring-focus-ring focus-within:ring-offset-2 focus-within:ring-offset-surface">
-            <span className="text-fg-subtle" aria-hidden="true">
-              ⌕
-            </span>
+          <div className="flex w-full max-w-md items-center gap-2 rounded-control border border-border-control bg-panel px-2 py-1 focus-within-ring">
+            <Search
+              className="size-3.5 shrink-0 text-fg-subtle"
+              strokeWidth={1.75}
+              aria-hidden="true"
+            />
             <input
               ref={desktopSearchInputRef}
               name="query"
@@ -174,7 +179,10 @@ export function TopNav({
           <StatusBadge status={rootStatus} data-testid="topnav-root-status">
             {rotuloRaiz}
           </StatusBadge>
-          <StatusBadge status={hitlStatus === 'error' ? 'error' : 'pending'} data-testid="topnav-hitl">
+          <StatusBadge
+            status={hitlStatus === 'error' ? 'error' : 'pending'}
+            data-testid="topnav-hitl"
+          >
             HITL OVERRIDE [FAIL-CLOSED]
           </StatusBadge>
         </div>
@@ -193,19 +201,19 @@ export function TopNav({
             )}
             onClick={() => setMobileSearchOpen((open) => !open)}
           >
-            ⌕
+            <Search strokeWidth={1.75} aria-hidden="true" />
           </IconButton>
 
           {actions ?? (
             <div className="flex items-center gap-1">
               <IconButton aria-label="Terminal Root" title="Terminal Root">
-                ▤
+                <Terminal strokeWidth={1.75} aria-hidden="true" />
               </IconButton>
               <IconButton aria-label="Kernel Shield" title="Kernel Shield">
-                ◈
+                <Shield strokeWidth={1.75} aria-hidden="true" />
               </IconButton>
               <IconButton aria-label="Vault Locked" title="Vault Locked">
-                ▣
+                <Lock strokeWidth={1.75} aria-hidden="true" />
               </IconButton>
             </div>
           )}
@@ -218,10 +226,11 @@ export function TopNav({
           data-slot="top-nav-mobile-search"
           className="border-t border-border-default bg-surface px-3 py-2 lg:hidden"
         >
+          {/* biome-ignore lint/a11y/useSemanticElements: intentional form with search landmark role */}
           <form
             role="search"
             aria-label="Pesquisar no sistema"
-            className="flex w-full items-center gap-2 rounded-control border border-brand bg-panel px-2.5 py-1.5"
+            className="flex w-full items-center gap-2 rounded-control border border-border-control bg-panel px-2.5 py-1.5 focus-within-ring"
             onSubmit={handleSearchSubmit}
             onKeyDown={(event) => {
               if (event.key === 'Escape') {
@@ -230,9 +239,11 @@ export function TopNav({
               }
             }}
           >
-            <span className="shrink-0 text-brand" aria-hidden="true">
-              ⌕
-            </span>
+            <Search
+              className="size-3.5 shrink-0 text-brand"
+              strokeWidth={1.75}
+              aria-hidden="true"
+            />
             <input
               ref={mobileSearchInputRef}
               name="query"
@@ -253,7 +264,7 @@ export function TopNav({
               onClick={() => closeMobileSearch(true)}
               className={cn(
                 TEXT.labelXs,
-                'inline-flex min-h-6 min-w-6 shrink-0 items-center justify-center rounded border border-border-strong bg-control px-1.5 text-fg-muted transition-colors hover:border-brand hover:text-fg focus-visible:ring-2 focus-visible:ring-focus-ring',
+                'inline-flex min-h-6 min-w-6 shrink-0 items-center justify-center rounded border border-border-control bg-control px-1.5 text-fg-muted transition-colors hover:border-brand hover:text-fg focus-ring',
               )}
             >
               ESC

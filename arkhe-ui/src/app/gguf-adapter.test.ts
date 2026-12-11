@@ -153,7 +153,9 @@ describe('inspectGgufModel — dentro do Tauri', () => {
   it('o `Err` do comando chega como STRING e vira `failed`, não uma excepção', async () => {
     // É o que o Rust produz numa falha de leitura:
     // `Err(format!("não foi possível ler {path}: {err}"))`.
-    mocks.invoke.mockRejectedValue(`não foi possível ler ${CAMINHO}: o sistema não consegue encontrar o ficheiro`);
+    mocks.invoke.mockRejectedValue(
+      `não foi possível ler ${CAMINHO}: o sistema não consegue encontrar o ficheiro`,
+    );
 
     const resultado = await inspectGgufModel(CAMINHO);
 

@@ -22,14 +22,19 @@ export const textareaVariants = cva(
       // A padding vive SÓ aqui (não também na base): caso contrário o
       // tailwind-merge teria de escolher e a intenção ficava ambígua.
       size: {
-        sm: 'px-2 py-1.5 text-sm',
-        md: 'px-3 py-2 text-sm',
-        lg: 'px-4 py-3 text-base',
+        sm: 'min-h-20 px-2 py-1.5 text-sm',
+        md: 'min-h-24 px-3 py-2 text-sm',
+        lg: 'min-h-32 px-4 py-2.5 text-base',
+      },
+      monospace: {
+        false: '',
+        true: 'font-mono',
       },
     },
     defaultVariants: {
       variant: 'default',
       size: 'md',
+      monospace: false,
     },
   },
 );
@@ -38,18 +43,25 @@ export type TextareaProps = React.ComponentPropsWithRef<'textarea'> &
   VariantProps<typeof textareaVariants>;
 
 /**
- * `Textarea` é o controlo multilinha nu. O rótulo acessível tem de vir do
- * consumidor: ou um `<label htmlFor>` visível, ou `aria-label`. O componente
- * não inventa um nome acessível — inventá-lo produziria um nome enganador.
+ * `Textarea` é o controlo multilinha nu, com paridade de variantes, foco e
+ * acessibilidade com `Input`. O rótulo acessível tem de vir do consumidor:
+ * um `<label htmlFor>` visível ou `aria-label`.
  */
-export function Textarea({ className, variant, size, rows = 4, ...props }: TextareaProps) {
+export function Textarea({
+  className,
+  variant,
+  size,
+  monospace,
+  rows = 4,
+  ...props
+}: TextareaProps) {
   return (
     <textarea
       data-slot="textarea"
       data-variant={variant ?? 'default'}
       data-size={size ?? 'md'}
       rows={rows}
-      className={cn(textareaVariants({ variant, size }), className)}
+      className={cn(textareaVariants({ variant, size, monospace }), className)}
       {...props}
     />
   );

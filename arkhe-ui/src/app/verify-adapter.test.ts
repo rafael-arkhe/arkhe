@@ -17,13 +17,23 @@
  * por um URL `http://`, e este ficheiro precisa de `file:` para localizar o
  * `.wasm` no disco (mesmo motivo que `test/contrast.test.ts`).
  */
-import { createHash, createPrivateKey, createPublicKey, sign as signEd25519, type KeyObject } from 'node:crypto';
+import {
+  createHash,
+  createPrivateKey,
+  createPublicKey,
+  sign as signEd25519,
+  type KeyObject,
+} from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 import { describe, expect, it } from 'vitest';
 
-import { SAMPLE_ATTESTATION_JSON, SAMPLE_TRUST_ROOT_JSON } from './sample-fixture';
+import {
+  tamperAttestationJson,
+  VALID_SAMPLE_ATTESTATION_JSON,
+  VALID_SAMPLE_TRUST_ROOT_JSON,
+} from './sample-fixtures';
 import { initVerifyFromBytes } from './verify-adapter';
 
 // ---------------------------------------------------------------------------
@@ -223,8 +233,13 @@ describe('verify-adapter sobre o alvo `web` do arkhe-verify-wasm', () => {
     });
   });
 
-  it('fixture de exemplo (Carregar exemplo) passa nos quatro estágios do WASM real', () => {
-    expect(verify.verifyAttestation(SAMPLE_ATTESTATION_JSON, SAMPLE_TRUST_ROOT_JSON)).toEqual({
+  it('fixture estática do navegador passa os quatro estágios e tamperAttestationJson falha só `inclusion`', () => {
+    expect(VALID_SAMPLE_ATTESTATION_JSON).toBe(attestationJson);
+    expect(VALID_SAMPLE_TRUST_ROOT_JSON).toBe(trustRootJson);
+
+    expect(
+      verify.verifyAttestation(VALID_SAMPLE_ATTESTATION_JSON, VALID_SAMPLE_TRUST_ROOT_JSON),
+    ).toEqual({
       ok: true,
       sha256: true,
       signature: true,
@@ -232,5 +247,28 @@ describe('verify-adapter sobre o alvo `web` do arkhe-verify-wasm', () => {
       quorum: true,
       error: null,
     });
+
+    const tampered = tamperAttestationJson(VALID_SAMPLE_ATTESTATION_JSON);
+    expect(tampered).not.toBe(VALID_SAMPLE_ATTESTATION_JSON);
+    expect(verify.verifyAttestation(tampered, VALID_SAMPLE_TRUST_ROOT_JSON)).toMatchObject({
+      ok: false,
+      sha256: true,
+      signature: true,
+      inclusion: false,
+      quorum: true,
+    });
+
+    // Fallback para `signature_hex` quando não há `merkle_proof_hex` válido
+    const withoutProof = JSON.stringify({ ...attestation, merkle_proof_hex: '' });
+    const tamperedSig = tamperAttestationJson(withoutProof);
+    expect(verify.verifyAttestation(tamperedSig, VALID_SAMPLE_TRUST_ROOT_JSON)).toMatchObject({
+      ok: false,
+      sha256: true,
+      signature: false,
+      quorum: true,
+    });
+
+    // Fallback seguro para JSON malformado
+    expect(tamperAttestationJson('não é json')).toBe(tampered);
   });
 });

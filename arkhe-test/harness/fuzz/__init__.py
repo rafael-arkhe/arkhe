@@ -1,5 +1,6 @@
 import random
 
+
 def fuzz_json_payload(base: dict) -> dict:
     fuzzed = dict(base)
     mutation_type = random.choice(["remove_key", "null_key", "type_swap", "overflow"])
