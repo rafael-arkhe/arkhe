@@ -20,6 +20,8 @@ use crate::{InvariantId, InvariantVerdict};
 pub enum AuditError {
     #[error("audit input has no functions to analyze")]
     EmptyInput,
+    #[error("evidential logging failed closed: {0}")]
+    EvidentialLogFailed(String),
 }
 
 /// Everything a single audit run needs. In a real deployment this would be
@@ -56,8 +58,12 @@ impl AuditPipeline {
         Self::default()
     }
 
+    pub fn with_evidence_bus(evidence_bus: EvidenceBus) -> Self {
+        Self { evidence_bus }
+    }
+
     /// Runs the full Recon → Hunting → Validation → GapFilling pipeline
-    /// over `input`, recording every verdict to the evidence bus.
+    /// over `input`, recording every verdict to the evidence bus in fail-closed mode.
     pub async fn run(&self, input: &AuditInput) -> Result<AuditReport, AuditError> {
         if input.functions.is_empty() {
             return Err(AuditError::EmptyInput);
@@ -68,15 +74,15 @@ impl AuditPipeline {
         let mut verdicts: Vec<(InvariantId, InvariantVerdict)> = Vec::new();
 
         let reentrancy_verdict = HuntingAgent::process(&input.call_trace);
-        self.record("FI-W04", reentrancy_verdict.clone()).await;
+        self.record("FI-W04", reentrancy_verdict.clone()).await?;
         verdicts.push(("FI-W04", reentrancy_verdict));
 
         let cei_verdict = ValidationAgent::check_cei(&input.ops);
-        self.record("FI-W03", cei_verdict.clone()).await;
+        self.record("FI-W03", cei_verdict.clone()).await?;
         verdicts.push(("FI-W03", cei_verdict));
 
         for verdict in ValidationAgent::check_nonces(&input.nonce_events) {
-            self.record("FI-W07", verdict.clone()).await;
+            self.record("FI-W07", verdict.clone()).await?;
             verdicts.push(("FI-W07", verdict));
         }
 
@@ -167,5 +173,16 @@ mod tests {
         let pipeline = AuditPipeline::new();
         let report = pipeline.run(&input).await.unwrap();
         assert!(!report.all_hold());
+    }
+
+    #[tokio::test]
+    async fn pipeline_fails_closed_when_evidential_daemon_is_unavailable() {
+        let bus = EvidenceBus::with_client(std::sync::Arc::new(
+            arkhe_evidence::FailClosedClient::new("daemon unreachable"),
+        ));
+        let pipeline = AuditPipeline::with_evidence_bus(bus);
+        let res = pipeline.run(&sample_input()).await;
+        assert!(matches!(res, Err(AuditError::EvidentialLogFailed(_))));
+        assert!(pipeline.evidence().await.is_empty());
     }
 }

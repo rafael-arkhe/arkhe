@@ -59,59 +59,158 @@ use serde::{Deserialize, Serialize};
 
 use crate::encoding::{decode_base64, decode_fixed_hex, decode_hex, TrustRoot, WitnessJson};
 use crate::error::VerifyError;
-use crate::hash::{sha256_bytes, sha256_hex, verify_sha256_digest, SHA256_LEN};
-use crate::merkle::verify_inclusion_inner;
-use crate::quorum::verify_witness_quorum_inner;
-use crate::signature::verify_signature_inner;
+use crate::hash::{
+    blake3_bytes, blake3_hex, sha256_bytes, sha256_hex, verify_blake3_digest, verify_sha256_digest,
+    SHA256_LEN,
+};
+use crate::merkle::{verify_consistency_inner, verify_inclusion_inner};
+use crate::mmr::{verify_mmr_consistency_inner, verify_mmr_inclusion_inner, MmrConsistencyProof};
+use crate::quorum::{count_valid_witnesses_for_suite, verify_witness_quorum_for_suite_inner};
+use crate::set::{verify_rekor_set_inner, RekorSetInput};
+use crate::signature::{verify_signature_for_suite_inner, CryptoSuite};
 
-/// Separador de domínio do subject da atestação.
+/// Separador de domínio do subject da atestação (`v1-classic`).
 pub const ATTESTATION_DOMAIN: &[u8] = b"arkhe-attestation/v1";
+
+/// Separador de domínio do subject da atestação (`v2-pqc`).
+pub const ATTESTATION_DOMAIN_V2_PQC: &[u8] = b"arkhe-attestation/v2-pqc";
+
+/// Prova de consistência opcional anexada a uma atestação, ligando uma raiz
+/// anterior ancorada (`previous_tree_size`, `previous_root_hex`) à raiz atual.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AttestationConsistencyProof {
+    /// Tamanho da árvore no checkpoint anterior.
+    pub previous_tree_size: u64,
+    /// Raiz da árvore no checkpoint anterior, em hex.
+    pub previous_root_hex: String,
+    /// Prova de consistência RFC 6962 (hashes concatenados em hex) para `v1-classic`.
+    #[serde(default)]
+    pub proof_hex: Option<String>,
+    /// Prova de consistência MMR para `v2-pqc`.
+    #[serde(default)]
+    pub mmr_proof: Option<MmrConsistencyProof>,
+}
 
 /// A atestação, como o JavaScript a envia.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "RawAttestation")]
 pub struct Attestation {
+    /// Discriminador de suíte criptográfica (`"v1-classic"` por padrão, ou `"v2-pqc"`).
+    #[serde(default)]
+    pub suite: CryptoSuite,
     /// O payload, em base64 standard.
     pub payload_b64: String,
-    /// O digest SHA-256 que o atestador **declara** para o payload, em hex.
+    /// O digest SHA-256 (em `v1-classic`) ou fallback de digest que o atestador declara, em hex.
     pub payload_sha256_hex: String,
+    /// O digest BLAKE3 (em `v2-pqc`) que o atestador declara para o payload, em hex.
+    #[serde(default)]
+    pub payload_blake3_hex: Option<String>,
     /// Posição do payload na árvore (0-based).
     pub merkle_leaf_index: u64,
     /// Número de folhas da árvore a que a raiz pertence.
     pub merkle_tree_size: u64,
-    /// A prova de inclusão: digests irmãos concatenados, em hex.
+    /// A prova de inclusão: digests irmãos concatenados, em hex (RFC 6962 ou MMR).
     pub merkle_proof_hex: String,
-    /// A raiz Merkle RFC 6962, em hex.
+    /// A raiz Merkle RFC 6962 (`v1-classic`) ou raiz MMR BLAKE3 (`v2-pqc`), em hex.
     pub merkle_root_hex: String,
-    /// A chave pública Ed25519 do signatário, em hex.
+    /// A chave pública do signatário (Ed25519 ou ML-DSA-65), em hex.
     pub signer_public_key_hex: String,
-    /// A assinatura Ed25519 do *subject*, em hex.
+    /// A assinatura do *subject* (Ed25519 ou ML-DSA-65), em hex.
     pub signature_hex: String,
     /// As testemunhas que atestam o mesmo *subject*.
     #[serde(default)]
     pub witnesses: Vec<WitnessJson>,
     /// Quantas testemunhas distintas são exigidas.
     pub quorum_threshold: u32,
+    /// Prova de consistência opcional contra uma raiz anterior ancorada.
+    #[serde(default)]
+    pub consistency_proof: Option<AttestationConsistencyProof>,
+    /// Rekor `signedEntryTimestamp` (SET) opcional da entrada no log.
+    #[serde(default)]
+    pub rekor_set: Option<RekorSetInput>,
+}
+
+#[derive(Deserialize)]
+struct RawAttestation {
+    #[serde(default)]
+    suite: CryptoSuite,
+    payload_b64: String,
+    #[serde(default)]
+    payload_sha256_hex: Option<String>,
+    #[serde(default)]
+    payload_blake3_hex: Option<String>,
+    merkle_leaf_index: u64,
+    merkle_tree_size: u64,
+    merkle_proof_hex: String,
+    merkle_root_hex: String,
+    signer_public_key_hex: String,
+    signature_hex: String,
+    #[serde(default)]
+    witnesses: Vec<WitnessJson>,
+    quorum_threshold: u32,
+    #[serde(default)]
+    consistency_proof: Option<AttestationConsistencyProof>,
+    #[serde(default)]
+    rekor_set: Option<RekorSetInput>,
+}
+
+impl TryFrom<RawAttestation> for Attestation {
+    type Error = &'static str;
+
+    fn try_from(raw: RawAttestation) -> Result<Self, Self::Error> {
+        let payload_sha256_hex = match raw.suite {
+            CryptoSuite::V1Classic => raw
+                .payload_sha256_hex
+                .ok_or("missing field `payload_sha256_hex`")?,
+            CryptoSuite::V2Pqc => {
+                if raw.payload_blake3_hex.is_none() && raw.payload_sha256_hex.is_none() {
+                    return Err("missing field `payload_blake3_hex`");
+                }
+                raw.payload_sha256_hex.unwrap_or_default()
+            }
+        };
+
+        Ok(Self {
+            suite: raw.suite,
+            payload_b64: raw.payload_b64,
+            payload_sha256_hex,
+            payload_blake3_hex: raw.payload_blake3_hex,
+            merkle_leaf_index: raw.merkle_leaf_index,
+            merkle_tree_size: raw.merkle_tree_size,
+            merkle_proof_hex: raw.merkle_proof_hex,
+            merkle_root_hex: raw.merkle_root_hex,
+            signer_public_key_hex: raw.signer_public_key_hex,
+            signature_hex: raw.signature_hex,
+            witnesses: raw.witnesses,
+            quorum_threshold: raw.quorum_threshold,
+            consistency_proof: raw.consistency_proof,
+            rekor_set: raw.rekor_set,
+        })
+    }
 }
 
 /// O resultado do pipeline, estágio por estágio.
 ///
-/// Os quatro estágios são avaliados de forma **independente** e reportados
-/// separadamente, mesmo quando um anterior já falhou: um verificador
-/// client-side precisa dizer *o que* não bateu, e um curto-circuito no
-/// primeiro erro esconderia que, por exemplo, o quórum estava correto e só a
-/// prova de inclusão não.
+/// Todos os estágios são avaliados de forma **independente** e reportados
+/// separadamente, mesmo quando um anterior já falhou.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct AttestationReport {
-    /// `true` somente se **todos** os quatro estágios passaram.
+    /// Suíte criptográfica avaliada (`"v1-classic"` ou `"v2-pqc"`).
+    pub suite: CryptoSuite,
+    /// `true` somente se **todos** os estágios aplicáveis passaram.
     pub ok: bool,
-    /// Estágio 1: o digest declarado confere com o payload.
+    /// Estágio 1: o digest declarado (SHA-256 ou BLAKE3) confere com o payload.
     pub sha256: bool,
     /// Estágio 2: a assinatura do signatário é válida e a chave é confiável.
     pub signature: bool,
-    /// Estágio 3: a prova de inclusão reconstrói a raiz declarada.
+    /// Estágio 3: a prova de inclusão (RFC 6962 ou MMR) reconstrói a raiz declarada.
     pub inclusion: bool,
     /// Estágio 4: há quórum de witnesses distintos e confiáveis.
     pub quorum: bool,
+    /// Estágio 5 (opcional): status da prova de consistência, quando presente no bundle.
+    pub consistency: Option<bool>,
+    /// Estágio 6 (opcional): status da verificação do Rekor SET / âncora, quando presente.
+    pub set: Option<bool>,
     /// O primeiro estágio que falhou, em ordem de pipeline — `None` se todos
     /// passaram. Para a entrada malformada, descreve o erro de interpretação.
     pub error: Option<String>,
@@ -121,28 +220,49 @@ impl AttestationReport {
     /// Um relatório em que tudo falhou, com a causa.
     pub fn rejected(error: impl Into<String>) -> Self {
         Self {
+            suite: CryptoSuite::V1Classic,
             ok: false,
             sha256: false,
             signature: false,
             inclusion: false,
             quorum: false,
+            consistency: None,
+            set: None,
             error: Some(error.into()),
         }
     }
 }
 
-/// Constrói o *subject* assinado.
-///
-/// Ver a nota de formato no topo do módulo: todos os campos têm tamanho fixo,
-/// então a concatenação é unívoca.
+/// Constrói o *subject* assinado para `v1-classic`.
 pub fn attestation_subject(
     payload_digest: &[u8; SHA256_LEN],
     merkle_root: &[u8; SHA256_LEN],
     leaf_index: u64,
     tree_size: u64,
 ) -> Vec<u8> {
-    let mut buf = Vec::with_capacity(ATTESTATION_DOMAIN.len() + SHA256_LEN * 2 + 16);
-    buf.extend_from_slice(ATTESTATION_DOMAIN);
+    attestation_subject_for_suite(
+        CryptoSuite::V1Classic,
+        payload_digest,
+        merkle_root,
+        leaf_index,
+        tree_size,
+    )
+}
+
+/// Constrói o *subject* assinado para a [`CryptoSuite`] especificada.
+pub fn attestation_subject_for_suite(
+    suite: CryptoSuite,
+    payload_digest: &[u8; SHA256_LEN],
+    merkle_root: &[u8; SHA256_LEN],
+    leaf_index: u64,
+    tree_size: u64,
+) -> Vec<u8> {
+    let domain = match suite {
+        CryptoSuite::V1Classic => ATTESTATION_DOMAIN,
+        CryptoSuite::V2Pqc => ATTESTATION_DOMAIN_V2_PQC,
+    };
+    let mut buf = Vec::with_capacity(domain.len() + SHA256_LEN * 2 + 16);
+    buf.extend_from_slice(domain);
     buf.extend_from_slice(payload_digest);
     buf.extend_from_slice(merkle_root);
     buf.extend_from_slice(&leaf_index.to_be_bytes());
@@ -162,8 +282,12 @@ pub fn attestation_subject_of(
         .map_err(|err| VerifyError::InvalidJson(err.to_string()))?;
     let payload = decode_base64(&attestation.payload_b64)?;
     let root = decode_fixed_hex::<SHA256_LEN>(&attestation.merkle_root_hex)?;
-    let digest = sha256_bytes(&payload);
-    let subject = attestation_subject(
+    let digest = match attestation.suite {
+        CryptoSuite::V1Classic => sha256_bytes(&payload),
+        CryptoSuite::V2Pqc => blake3_bytes(&payload),
+    };
+    let subject = attestation_subject_for_suite(
+        attestation.suite,
         &digest,
         &root,
         attestation.merkle_leaf_index,
@@ -182,38 +306,43 @@ pub fn attestation_subject_hex(attestation_json: &str) -> String {
 }
 
 /// Roda o pipeline completo sobre uma [`Attestation`] já interpretada e um
-/// payload já decodificado, aceitando opcionalmente um digest SHA-256
-/// pré-calculado do payload.
-///
-/// Quando `payload` é `Ok(bytes)` e `precomputed_digest` é `Some(digest)`,
-/// o digest é reutilizado sem recalcular `SHA-256(bytes)`. Quando
-/// `precomputed_digest` é `None`, o SHA-256 é calculado uma única vez e
-/// reaproveitado tanto no estágio 1 quanto na construção do *subject*.
-///
-/// Nunca falha de forma abrupta: erros de base64, hex ou de estágio são
-/// reportados no [`AttestationReport`] mantendo a avaliação independente dos
-/// quatro estágios.
+/// payload já decodificado, aceitando opcionalmente um digest pré-calculado.
 pub fn verify_parsed_attestation_inner(
     attestation: &Attestation,
     payload: Result<&[u8], &VerifyError>,
     precomputed_digest: Option<[u8; SHA256_LEN]>,
     trust_root: &TrustRoot,
 ) -> AttestationReport {
-    // --- Estágio 1: sha256 ------------------------------------------------
-    // O subject usa o digest calculado do payload real; sem payload não há
-    // digest nem subject, e as etapas que dependem deles ficam `false`.
+    let suite = attestation.suite;
+
+    // --- Estágio 1: digest (SHA-256 em v1-classic, BLAKE3 em v2-pqc) -------
     let computed_digest = match payload {
-        Ok(payload) => Some(precomputed_digest.unwrap_or_else(|| sha256_bytes(payload))),
+        Ok(payload) => Some(precomputed_digest.unwrap_or_else(|| match suite {
+            CryptoSuite::V1Classic => sha256_bytes(payload),
+            CryptoSuite::V2Pqc => blake3_bytes(payload),
+        })),
         Err(_) => None,
     };
-    let sha256_ok = computed_digest.is_some_and(|digest| {
-        verify_sha256_digest(&digest, &attestation.payload_sha256_hex).is_ok()
+
+    let declared_digest_hex = match suite {
+        CryptoSuite::V1Classic => attestation.payload_sha256_hex.as_str(),
+        CryptoSuite::V2Pqc => attestation
+            .payload_blake3_hex
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .unwrap_or(attestation.payload_sha256_hex.as_str()),
+    };
+
+    let sha256_ok = computed_digest.is_some_and(|digest| match suite {
+        CryptoSuite::V1Classic => verify_sha256_digest(&digest, declared_digest_hex).is_ok(),
+        CryptoSuite::V2Pqc => verify_blake3_digest(&digest, declared_digest_hex).is_ok(),
     });
 
     let merkle_root = decode_fixed_hex::<SHA256_LEN>(&attestation.merkle_root_hex).ok();
 
     let subject = match (computed_digest, merkle_root) {
-        (Some(digest), Some(root)) => Some(attestation_subject(
+        (Some(digest), Some(root)) => Some(attestation_subject_for_suite(
+            suite,
             &digest,
             &root,
             attestation.merkle_leaf_index,
@@ -224,7 +353,8 @@ pub fn verify_parsed_attestation_inner(
 
     // --- Estágio 2: assinatura do signatário ------------------------------
     let signature_ok = match (&subject, decode_hex(&attestation.signature_hex)) {
-        (Some(subject), Ok(signature)) => verify_signature_inner(
+        (Some(subject), Ok(signature)) => verify_signature_for_suite_inner(
+            suite,
             subject,
             &signature,
             &attestation.signer_public_key_hex,
@@ -234,22 +364,33 @@ pub fn verify_parsed_attestation_inner(
         _ => false,
     };
 
-    // --- Estágio 3: inclusão Merkle ---------------------------------------
+    // --- Estágio 3: inclusão (RFC 6962 em v1-classic, MMR em v2-pqc) ------
     let inclusion_ok = match (payload, decode_hex(&attestation.merkle_proof_hex)) {
-        (Ok(payload), Ok(proof)) => verify_inclusion_inner(
-            payload,
-            attestation.merkle_leaf_index,
-            attestation.merkle_tree_size,
-            &proof,
-            &attestation.merkle_root_hex,
-        )
-        .is_ok(),
+        (Ok(payload), Ok(proof)) => match suite {
+            CryptoSuite::V1Classic => verify_inclusion_inner(
+                payload,
+                attestation.merkle_leaf_index,
+                attestation.merkle_tree_size,
+                &proof,
+                &attestation.merkle_root_hex,
+            )
+            .is_ok(),
+            CryptoSuite::V2Pqc => verify_mmr_inclusion_inner(
+                payload,
+                attestation.merkle_leaf_index,
+                attestation.merkle_tree_size,
+                &proof,
+                &attestation.merkle_root_hex,
+            )
+            .is_ok(),
+        },
         _ => false,
     };
 
     // --- Estágio 4: quórum de witnesses -----------------------------------
     let quorum_outcome = subject.as_deref().map(|subject| {
-        verify_witness_quorum_inner(
+        verify_witness_quorum_for_suite_inner(
+            suite,
             subject,
             &attestation.witnesses,
             trust_root,
@@ -258,10 +399,48 @@ pub fn verify_parsed_attestation_inner(
     });
     let quorum_ok = matches!(quorum_outcome, Some(Ok(())));
 
-    let ok = sha256_ok && signature_ok && inclusion_ok && quorum_ok;
+    // --- Estágio 5 (opcional): consistência -------------------------------
+    let consistency_ok = attestation.consistency_proof.as_ref().map(|cp| match suite {
+        CryptoSuite::V1Classic => cp
+            .proof_hex
+            .as_deref()
+            .and_then(|hex_str| decode_hex(hex_str).ok())
+            .is_some_and(|proof_bytes| {
+                verify_consistency_inner(
+                    cp.previous_tree_size,
+                    attestation.merkle_tree_size,
+                    &cp.previous_root_hex,
+                    &attestation.merkle_root_hex,
+                    &proof_bytes,
+                )
+                .is_ok()
+            }),
+        CryptoSuite::V2Pqc => cp.mmr_proof.as_ref().is_some_and(|mmr_proof| {
+            verify_mmr_consistency_inner(
+                cp.previous_tree_size,
+                attestation.merkle_tree_size,
+                &cp.previous_root_hex,
+                &attestation.merkle_root_hex,
+                mmr_proof,
+            )
+            .is_ok()
+        }),
+    });
 
-    // A causa reportada é a do primeiro estágio que falhou, na ordem do
-    // pipeline — é o que o usuário precisa corrigir primeiro.
+    // --- Estágio 6 (opcional): Rekor SET ----------------------------------
+    let set_ok = attestation
+        .rekor_set
+        .as_ref()
+        .map(|set_input| verify_rekor_set_inner(set_input, trust_root).is_ok());
+
+    let ok = sha256_ok
+        && signature_ok
+        && inclusion_ok
+        && quorum_ok
+        && consistency_ok.unwrap_or(true)
+        && set_ok.unwrap_or(true);
+
+    // A causa reportada é a do primeiro estágio que falhou, na ordem do pipeline.
     let error = if ok {
         None
     } else if let Err(err) = payload {
@@ -272,24 +451,31 @@ pub fn verify_parsed_attestation_inner(
             attestation.merkle_root_hex
         ))
     } else if !sha256_ok {
+        let alg = match suite {
+            CryptoSuite::V1Classic => "sha256",
+            CryptoSuite::V2Pqc => "blake3",
+        };
+        let computed_hex = computed_digest
+            .map(|d| match suite {
+                CryptoSuite::V1Classic => sha256_hex(&d),
+                CryptoSuite::V2Pqc => blake3_hex(&d),
+            })
+            .unwrap_or_default();
         Some(format!(
-            "sha256: digest declarado `{}` não confere com o payload (calculado: {})",
-            attestation.payload_sha256_hex,
-            computed_digest
-                .map(|digest| sha256_hex(&digest))
-                .unwrap_or_default()
+            "{alg}: digest declarado `{declared_digest_hex}` não confere com o payload (calculado: {computed_hex})"
         ))
     } else if !signature_ok {
         Some("signature: assinatura do signatário inválida ou chave fora do trust root".to_string())
     } else if !inclusion_ok {
         Some("inclusion: a prova não reconstrói a raiz declarada".to_string())
-    } else {
+    } else if !quorum_ok {
         let valid_witnesses = match quorum_outcome {
             Some(Err(VerifyError::QuorumNotMet { valid, .. })) => valid,
             _ => subject
                 .as_deref()
                 .map(|subject| {
-                    crate::quorum::count_valid_witnesses(
+                    count_valid_witnesses_for_suite(
+                        suite,
                         subject,
                         &attestation.witnesses,
                         trust_root,
@@ -303,14 +489,21 @@ pub fn verify_parsed_attestation_inner(
             attestation.quorum_threshold,
             crate::quorum::QUORUM_MIN
         ))
+    } else if consistency_ok == Some(false) {
+        Some("consistency: prova de consistência inválida entre a raiz anterior e a atual".to_string())
+    } else {
+        Some("set: assinatura Rekor signedEntryTimestamp (SET) inválida ou chave do log fora do trust root".to_string())
     };
 
     AttestationReport {
+        suite,
         ok,
         sha256: sha256_ok,
         signature: signature_ok,
         inclusion: inclusion_ok,
         quorum: quorum_ok,
+        consistency: consistency_ok,
+        set: set_ok,
         error,
     }
 }
@@ -428,14 +621,143 @@ mod tests {
         assert_eq!(
             report,
             AttestationReport {
+                suite: CryptoSuite::V1Classic,
                 ok: true,
                 sha256: true,
                 signature: true,
                 inclusion: true,
                 quorum: true,
+                consistency: None,
+                set: None,
                 error: None,
             }
         );
+    }
+
+    #[test]
+    fn v2_pqc_attestation_with_consistency_and_set_passes_and_detects_tampering() {
+        use crate::mmr::{
+            mmr_consistency_proof_from_leaves, mmr_inclusion_proof_from_leaves, mmr_root_from_leaves,
+        };
+        use crate::set::canonical_rekor_set_payload;
+        use fips204::ml_dsa_65;
+        use fips204::traits::{KeyGen, SerDes, Signer as PqcSigner};
+
+        let leaves: Vec<Vec<u8>> = (0..6)
+            .map(|i| format!("pqc-artifact-{i}").into_bytes())
+            .collect();
+        let payload = leaves[3].clone();
+        let leaf_index = 3u64;
+        let tree_size = leaves.len() as u64;
+
+        let prev_root = mmr_root_from_leaves(&leaves[..3]);
+        let root = mmr_root_from_leaves(&leaves);
+        let inclusion_proof = mmr_inclusion_proof_from_leaves(&leaves, leaf_index).expect("proof");
+        let consistency_proof = mmr_consistency_proof_from_leaves(&leaves, 3).expect("consistency");
+
+        let digest = blake3_bytes(&payload);
+        let subject = attestation_subject_for_suite(
+            CryptoSuite::V2Pqc,
+            &digest,
+            &root,
+            leaf_index,
+            tree_size,
+        );
+
+        let (pk1, sk1) = ml_dsa_65::KG::keygen_from_seed(&[11u8; 32]);
+        let (pk2, sk2) = ml_dsa_65::KG::keygen_from_seed(&[12u8; 32]);
+        let (pk3, sk3) = ml_dsa_65::KG::keygen_from_seed(&[13u8; 32]);
+        let (pk_log, sk_log) = ml_dsa_65::KG::keygen_from_seed(&[14u8; 32]);
+
+        let sig1 = sk1.try_sign_with_seed(&[1u8; 32], &subject, &[]).expect("sig1");
+        let sig2 = sk2.try_sign_with_seed(&[2u8; 32], &subject, &[]).expect("sig2");
+        let sig3 = sk3.try_sign_with_seed(&[3u8; 32], &subject, &[]).expect("sig3");
+
+        let payload_b64 = base64_encode(&payload);
+        let set_payload =
+            canonical_rekor_set_payload(&payload_b64, 1_700_000_050, "pqc-log", leaf_index)
+                .expect("set payload");
+        let set_sig = sk_log
+            .try_sign_with_seed(&[4u8; 32], &set_payload, &[])
+            .expect("set sig");
+
+        let pk1_hex = encode_hex(&pk1.into_bytes());
+        let pk2_hex = encode_hex(&pk2.into_bytes());
+        let pk3_hex = encode_hex(&pk3.into_bytes());
+        let pk_log_hex = encode_hex(&pk_log.into_bytes());
+
+        let trust_root_json = serde_json::json!([
+            pk1_hex,
+            pk2_hex,
+            pk3_hex,
+            pk_log_hex,
+        ])
+        .to_string();
+        let trust_root = TrustRoot::parse(&trust_root_json).expect("trust root");
+
+        let doc = serde_json::json!({
+            "suite": "v2-pqc",
+            "payload_b64": payload_b64,
+            "payload_blake3_hex": encode_hex(&digest),
+            "merkle_leaf_index": leaf_index,
+            "merkle_tree_size": tree_size,
+            "merkle_proof_hex": encode_hex(&inclusion_proof),
+            "merkle_root_hex": encode_hex(&root),
+            "signer_public_key_hex": pk1_hex,
+            "signature_hex": encode_hex(&sig1),
+            "witnesses": [
+                { "public_key_hex": pk2_hex, "signature_hex": encode_hex(&sig2) },
+                { "public_key_hex": pk3_hex, "signature_hex": encode_hex(&sig3) },
+            ],
+            "quorum_threshold": 2,
+            "consistency_proof": {
+                "previous_tree_size": 3,
+                "previous_root_hex": encode_hex(&prev_root),
+                "mmr_proof": consistency_proof,
+            },
+            "rekor_set": {
+                "body": payload_b64,
+                "integrated_time": 1_700_000_050u64,
+                "log_id": "pqc-log",
+                "log_index": leaf_index,
+                "signed_entry_timestamp_b64": base64_encode(&set_sig),
+                "log_public_key_hex": pk_log_hex,
+                "suite": "v2-pqc",
+            }
+        });
+
+        let report = verify_attestation_inner(&doc.to_string(), &trust_root);
+        assert_eq!(
+            report,
+            AttestationReport {
+                suite: CryptoSuite::V2Pqc,
+                ok: true,
+                sha256: true,
+                signature: true,
+                inclusion: true,
+                quorum: true,
+                consistency: Some(true),
+                set: Some(true),
+                error: None,
+            }
+        );
+
+        // Tamper consistency previous root -> consistency fails closed
+        let mut tampered_cons = doc.clone();
+        tampered_cons["consistency_proof"]["previous_root_hex"] =
+            serde_json::Value::String("00".repeat(32));
+        let report_cons = verify_attestation_inner(&tampered_cons.to_string(), &trust_root);
+        assert!(!report_cons.ok);
+        assert_eq!(report_cons.consistency, Some(false));
+        assert_eq!(report_cons.set, Some(true));
+
+        // Tamper SET -> set fails closed
+        let mut tampered_set = doc;
+        tampered_set["rekor_set"]["integrated_time"] = serde_json::json!(999);
+        let report_set = verify_attestation_inner(&tampered_set.to_string(), &trust_root);
+        assert!(!report_set.ok);
+        assert_eq!(report_set.consistency, Some(true));
+        assert_eq!(report_set.set, Some(false));
     }
 
     #[test]

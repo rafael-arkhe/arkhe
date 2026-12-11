@@ -1032,11 +1032,14 @@ mod tests {
         assert_eq!(
             report.attestation,
             AttestationReport {
+                suite: crate::CryptoSuite::V1Classic,
                 ok: true,
                 sha256: true,
                 signature: true,
                 inclusion: true,
                 quorum: true,
+                consistency: None,
+                set: None,
                 error: None,
             }
         );

@@ -25,6 +25,9 @@ use crate::error::VerifyError;
 /// Uma chave pública Ed25519, como o JavaScript a envia em hex.
 pub const PUBLIC_KEY_HEX_LEN: usize = 32;
 
+/// Tamanho de uma chave pública ML-DSA-65 (NIST FIPS 204), em bytes.
+pub const ML_DSA_65_PK_LEN: usize = fips204::ml_dsa_65::PK_LEN;
+
 /// Decodifica hex de tamanho fixo, exigindo exatamente `N` bytes.
 ///
 /// O tamanho é verificado aqui, e não no ponto de uso, para que uma chave
@@ -74,37 +77,62 @@ pub fn decode_base64(value: &str) -> Result<Vec<u8>, VerifyError> {
 /// correto para "nenhuma chave é confiável".
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TrustRoot {
-    keys: BTreeSet<[u8; PUBLIC_KEY_HEX_LEN]>,
+    ed25519_keys: BTreeSet<[u8; PUBLIC_KEY_HEX_LEN]>,
+    ml_dsa_65_keys: BTreeSet<Vec<u8>>,
 }
 
 impl TrustRoot {
     /// Interpreta o trust root a partir do JSON.
+    ///
+    /// Aceita chaves públicas Ed25519 (32 bytes) e ML-DSA-65 (1952 bytes) em hex.
     pub fn parse(json: &str) -> Result<Self, VerifyError> {
         let raw: Vec<String> = serde_json::from_str(json)
             .map_err(|err| VerifyError::InvalidTrustRoot(err.to_string()))?;
 
-        let mut keys = BTreeSet::new();
+        let mut ed25519_keys = BTreeSet::new();
+        let mut ml_dsa_65_keys = BTreeSet::new();
         for entry in raw {
             let key = decode_fixed_hex::<PUBLIC_KEY_HEX_LEN>(&entry)
                 .map_err(|err| VerifyError::InvalidTrustRoot(format!("chave `{entry}`: {err}")))?;
             keys.insert(key);
         }
-        Ok(Self { keys })
+        Ok(Self {
+            ed25519_keys,
+            ml_dsa_65_keys,
+        })
     }
 
-    /// `true` se `key` está no trust root.
+    /// `true` se `key` (Ed25519, 32 bytes) está no trust root.
     pub fn contains(&self, key: &[u8; PUBLIC_KEY_HEX_LEN]) -> bool {
-        self.keys.contains(key)
+        self.ed25519_keys.contains(key)
     }
 
-    /// Número de chaves confiáveis.
+    /// `true` se `key` (ML-DSA-65, 1952 bytes) está no trust root.
+    pub fn contains_ml_dsa_65(&self, key: &[u8]) -> bool {
+        key.len() == ML_DSA_65_PK_LEN && self.ml_dsa_65_keys.contains(key)
+    }
+
+    /// `true` se `key` (Ed25519 ou ML-DSA-65) está no trust root.
+    pub fn contains_bytes(&self, key: &[u8]) -> bool {
+        if key.len() == PUBLIC_KEY_HEX_LEN {
+            let mut fixed = [0u8; PUBLIC_KEY_HEX_LEN];
+            fixed.copy_from_slice(key);
+            self.ed25519_keys.contains(&fixed)
+        } else if key.len() == ML_DSA_65_PK_LEN {
+            self.ml_dsa_65_keys.contains(key)
+        } else {
+            false
+        }
+    }
+
+    /// Número de chaves confiáveis (Ed25519 + ML-DSA-65).
     pub fn len(&self) -> usize {
-        self.keys.len()
+        self.ed25519_keys.len() + self.ml_dsa_65_keys.len()
     }
 
     /// `true` se o trust root não confia em nenhuma chave.
     pub fn is_empty(&self) -> bool {
-        self.keys.is_empty()
+        self.ed25519_keys.is_empty() && self.ml_dsa_65_keys.is_empty()
     }
 
     /// Impressões digitais curtas (`xxxx…yyyy`) de cada chave confiável, em

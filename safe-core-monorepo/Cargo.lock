@@ -329,6 +329,13 @@ name = "arkhe-evidence"
 version = "0.1.0"
 dependencies = [
  "arkhe-core",
+ "async-trait",
+ "blake3",
+ "fips204",
+ "hex",
+ "serde",
+ "serde_json",
+ "tempfile",
  "thiserror 1.0.69",
  "tokio",
 ]
@@ -673,6 +680,7 @@ dependencies = [
  "arkhe-verify-primitives",
  "base64 0.22.1",
  "ed25519-dalek",
+ "fips204",
  "hex",
  "serde",
  "serde_json",
@@ -687,8 +695,10 @@ version = "0.1.0"
 dependencies = [
  "arkhe-core",
  "arkhe-crypto-pqc",
+ "arkhe-evidence",
  "chrono",
  "serde",
+ "serde_json",
  "thiserror 1.0.69",
  "tokio",
 ]

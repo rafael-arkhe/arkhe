@@ -7,7 +7,50 @@
 //! cadeia específica.
 
 use arkhe_core::ArkheHash;
+use ed25519_dalek::{Signature as Ed25519Signature, Signer as _, SigningKey, Verifier as _, VerifyingKey};
+use fips204::ml_dsa_65;
+use fips204::traits::{SerDes, Signer as _, Verifier as _};
 use serde::{Deserialize, Serialize};
+
+const NODE_SIGNING_DOMAIN: &[u8] = b"arkhe-wormgraph/node-sign/v1";
+const ML_DSA_65_CTX: &[u8] = b"arkhe-wormgraph-v1";
+
+/// Algoritmo criptográfico usado no envelope de assinatura de um [`Node`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SignerAlgorithm {
+    /// Post-quantum FIPS 204 ML-DSA-65 (canônico).
+    MlDsa65,
+    /// Clássico Ed25519 (compatibilidade v1-classic).
+    Ed25519,
+}
+
+impl SignerAlgorithm {
+    /// Rótulo estável do algoritmo para codificação canônica.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            SignerAlgorithm::MlDsa65 => "ml-dsa-65",
+            SignerAlgorithm::Ed25519 => "ed25519",
+        }
+    }
+}
+
+/// Identidade criptográfica estruturada e envelope de assinatura de um [`Node`].
+///
+/// Substitui o antigo `Option<String>` não verificado por uma assinatura real
+/// conferida na ingestão ([`crate::WormGraph::append_node`]) e na verificação
+/// da cadeia ([`crate::WormGraph::verify_chain`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SignerEnvelope {
+    /// Identificador lógico do signatário (ex.: DID ou label de testemunha).
+    pub key_id: String,
+    /// Algoritmo criptográfico da assinatura.
+    pub algorithm: SignerAlgorithm,
+    /// Chave pública em hexadecimal (32 bytes para Ed25519, 1952 bytes para ML-DSA-65).
+    pub public_key_hex: String,
+    /// Assinatura em hexadecimal (64 bytes para Ed25519, 3309 bytes para ML-DSA-65).
+    pub signature_hex: String,
+}
 
 /// Um nó do grafo causal.
 ///
@@ -23,11 +66,9 @@ pub struct Node {
     pub node_type: String,
     /// Instante de criação, em milissegundos desde a época Unix.
     pub timestamp: u64,
-    /// Quem assina este nó. `None` significa nó não assinado — o campo é
-    /// opcional porque nem todo nó do grafo é atestado, e inventar uma string
-    /// vazia como sentinela tornaria essa distinção impossível de recuperar
-    /// depois do round-trip JSON.
-    pub signer: Option<String>,
+    /// Envelope criptográfico de quem assina este nó. `None` significa nó não
+    /// assinado; quando `Some`, a assinatura é verificada criptograficamente.
+    pub signer: Option<SignerEnvelope>,
     /// IDs dos invariantes a que este nó se refere.
     pub invariants: Vec<String>,
     /// Conteúdo livre do nó, como JSON.
@@ -38,7 +79,8 @@ impl Node {
     /// Cria um nó sem signatário, sem invariantes e com `payload` nulo.
     ///
     /// Os campos opcionais são preenchidos pelos construtores encadeados
-    /// [`Node::with_signer`], [`Node::with_invariant`] e [`Node::with_payload`].
+    /// [`Node::with_signer_envelope`], [`Node::sign_ml_dsa_65`],
+    /// [`Node::sign_ed25519`], [`Node::with_invariant`] e [`Node::with_payload`].
     pub fn new(id: impl Into<String>, node_type: impl Into<String>, timestamp: u64) -> Self {
         Self {
             id: id.into(),
@@ -50,10 +92,127 @@ impl Node {
         }
     }
 
-    /// Define o signatário deste nó.
-    pub fn with_signer(mut self, signer: impl Into<String>) -> Self {
-        self.signer = Some(signer.into());
+    /// Define o envelope de signatário deste nó.
+    pub fn with_signer_envelope(mut self, envelope: SignerEnvelope) -> Self {
+        self.signer = Some(envelope);
         self
+    }
+
+    /// Retorna o `key_id` do signatário, se o nó estiver assinado.
+    pub fn signer_id(&self) -> Option<&str> {
+        self.signer.as_ref().map(|s| s.key_id.as_str())
+    }
+
+    /// Bytes canônicos assinados pelo envelope criptográfico (cobre todos os
+    /// campos do nó exceto o próprio `signer`).
+    pub fn canonical_signing_bytes(&self) -> Result<Vec<u8>, String> {
+        let mut buf = Vec::new();
+        buf.extend_from_slice(NODE_SIGNING_DOMAIN);
+        for s in [&self.id, &self.node_type] {
+            buf.extend_from_slice(&(s.len() as u64).to_be_bytes());
+            buf.extend_from_slice(s.as_bytes());
+        }
+        buf.extend_from_slice(&self.timestamp.to_be_bytes());
+        buf.extend_from_slice(&(self.invariants.len() as u64).to_be_bytes());
+        for inv in &self.invariants {
+            buf.extend_from_slice(&(inv.len() as u64).to_be_bytes());
+            buf.extend_from_slice(inv.as_bytes());
+        }
+        let payload = serde_json::to_string(&self.payload).map_err(|e| e.to_string())?;
+        buf.extend_from_slice(&(payload.len() as u64).to_be_bytes());
+        buf.extend_from_slice(payload.as_bytes());
+        Ok(buf)
+    }
+
+    /// Assina este nó com Ed25519 e preenche `self.signer`.
+    pub fn sign_ed25519(
+        mut self,
+        key_id: impl Into<String>,
+        signing_key: &SigningKey,
+    ) -> Result<Self, String> {
+        let key_id = key_id.into();
+        if key_id.trim().is_empty() {
+            return Err("key_id não pode ser vazio".to_string());
+        }
+        let msg = self.canonical_signing_bytes()?;
+        let sig = signing_key.sign(&msg);
+        self.signer = Some(SignerEnvelope {
+            key_id,
+            algorithm: SignerAlgorithm::Ed25519,
+            public_key_hex: hex::encode(signing_key.verifying_key().to_bytes()),
+            signature_hex: hex::encode(sig.to_bytes()),
+        });
+        Ok(self)
+    }
+
+    /// Assina este nó com FIPS 204 ML-DSA-65 e preenche `self.signer`.
+    pub fn sign_ml_dsa_65(
+        mut self,
+        key_id: impl Into<String>,
+        public_key: &ml_dsa_65::PublicKey,
+        secret_key: &ml_dsa_65::PrivateKey,
+    ) -> Result<Self, String> {
+        let key_id = key_id.into();
+        if key_id.trim().is_empty() {
+            return Err("key_id não pode ser vazio".to_string());
+        }
+        let msg = self.canonical_signing_bytes()?;
+        let sig = secret_key
+            .try_sign(&msg, ML_DSA_65_CTX)
+            .map_err(|e| format!("falha ao assinar com ML-DSA-65: {e}"))?;
+        self.signer = Some(SignerEnvelope {
+            key_id,
+            algorithm: SignerAlgorithm::MlDsa65,
+            public_key_hex: hex::encode(public_key.clone().into_bytes()),
+            signature_hex: hex::encode(sig),
+        });
+        Ok(self)
+    }
+
+    /// Verifica criptograficamente `self.signer`, se presente.
+    pub fn verify_signer(&self) -> Result<(), String> {
+        let Some(env) = &self.signer else {
+            return Ok(());
+        };
+        if env.key_id.trim().is_empty() {
+            return Err("key_id vazio no envelope de assinatura".to_string());
+        }
+        let msg = self.canonical_signing_bytes()?;
+        let pk_bytes =
+            hex::decode(&env.public_key_hex).map_err(|e| format!("public_key_hex inválido: {e}"))?;
+        let sig_bytes =
+            hex::decode(&env.signature_hex).map_err(|e| format!("signature_hex inválido: {e}"))?;
+
+        match env.algorithm {
+            SignerAlgorithm::Ed25519 => {
+                let pk_arr: [u8; 32] = pk_bytes
+                    .try_into()
+                    .map_err(|_| "chave pública Ed25519 deve ter 32 bytes".to_string())?;
+                let sig_arr: [u8; 64] = sig_bytes
+                    .try_into()
+                    .map_err(|_| "assinatura Ed25519 deve ter 64 bytes".to_string())?;
+                let vk = VerifyingKey::from_bytes(&pk_arr)
+                    .map_err(|e| format!("chave pública Ed25519 inválida: {e}"))?;
+                let sig = Ed25519Signature::from_bytes(&sig_arr);
+                vk.verify(&msg, &sig)
+                    .map_err(|e| format!("assinatura Ed25519 inválida: {e}"))
+            }
+            SignerAlgorithm::MlDsa65 => {
+                let pk_arr: [u8; ml_dsa_65::PK_LEN] = pk_bytes
+                    .try_into()
+                    .map_err(|_| "chave pública ML-DSA-65 com comprimento inválido".to_string())?;
+                let sig_arr: [u8; ml_dsa_65::SIG_LEN] = sig_bytes
+                    .try_into()
+                    .map_err(|_| "assinatura ML-DSA-65 com comprimento inválido".to_string())?;
+                let pk = ml_dsa_65::PublicKey::try_from_bytes(pk_arr)
+                    .map_err(|e| format!("chave pública ML-DSA-65 inválida: {e}"))?;
+                if pk.verify(&msg, &sig_arr, ML_DSA_65_CTX) {
+                    Ok(())
+                } else {
+                    Err("assinatura ML-DSA-65 inválida".to_string())
+                }
+            }
+        }
     }
 
     /// Acrescenta um ID de invariante a este nó. Chamadas sucessivas acumulam.
@@ -192,11 +351,13 @@ mod tests {
 
     #[test]
     fn node_round_trips_through_json() {
+        let sk = SigningKey::from_bytes(&[7u8; 32]);
         let node = Node::new("alpha", "invariant.check", 1_700_000_000_000)
-            .with_signer("witness-a")
             .with_invariant("INV-009")
             .with_invariant("INV-011")
-            .with_payload(serde_json::json!({ "verdict": "pass", "score": 1 }));
+            .with_payload(serde_json::json!({ "verdict": "pass", "score": 1 }))
+            .sign_ed25519("witness-a", &sk)
+            .expect("assina ed25519");
 
         let json = serde_json::to_string(&node).expect("serializa");
         let restored: Node = serde_json::from_str(&json).expect("desserializa");
@@ -205,9 +366,23 @@ mod tests {
         assert_eq!(restored.id, "alpha");
         assert_eq!(restored.node_type, "invariant.check");
         assert_eq!(restored.timestamp, 1_700_000_000_000);
-        assert_eq!(restored.signer.as_deref(), Some("witness-a"));
+        assert_eq!(restored.signer_id(), Some("witness-a"));
+        assert!(restored.verify_signer().is_ok());
         assert_eq!(restored.invariants, vec!["INV-009", "INV-011"]);
         assert_eq!(restored.payload["verdict"], "pass");
+    }
+
+    #[test]
+    fn node_ml_dsa_65_signer_verifies_and_rejects_tampering() {
+        let (pk, sk) = ml_dsa_65::try_keygen().expect("keygen");
+        let mut node = Node::new("pqc-1", "attestation", 1_700_000_000_000)
+            .with_payload(serde_json::json!({ "ok": true }))
+            .sign_ml_dsa_65("did:arkhe:pqc-witness", &pk, &sk)
+            .expect("sign ml-dsa-65");
+
+        assert!(node.verify_signer().is_ok());
+        node.payload = serde_json::json!({ "ok": false });
+        assert!(node.verify_signer().is_err());
     }
 
     #[test]

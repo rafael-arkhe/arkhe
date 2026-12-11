@@ -41,7 +41,7 @@ use arkhe_verify_wasm::encoding::{decode_base64, decode_hex};
 use serde::{Deserialize, Serialize};
 
 use crate::error::RekorError;
-use crate::report::InclusionReport;
+use crate::report::{ConsistencyReport, InclusionReport, SetReport};
 
 /// Uma entrada do log de transparência, como o Rekor a publica.
 ///
@@ -144,6 +144,35 @@ pub struct ConsistencyProof {
     pub hashes: Vec<String>,
 }
 
+impl ConsistencyProof {
+    /// A prova no formato que o core consome: os digests concatenados.
+    pub fn proof_bytes(&self) -> Result<Vec<u8>, RekorError> {
+        let mut proof = Vec::with_capacity(self.hashes.len() * 32);
+        for hash in &self.hashes {
+            proof.extend_from_slice(&decode_hex(hash).map_err(encoding_error)?);
+        }
+        Ok(proof)
+    }
+
+    /// Verifica a prova de consistência RFC 6962 entre `(first_size, first_root_hex)`
+    /// e `(second_size, self.root_hash)`, delegando ao core `arkhe-verify-wasm`.
+    pub fn verify_report(
+        &self,
+        first_size: u64,
+        second_size: u64,
+        first_root_hex: &str,
+    ) -> Result<ConsistencyReport, RekorError> {
+        let proof_bytes = self.proof_bytes()?;
+        Ok(crate::verify_consistency(
+            first_size,
+            second_size,
+            first_root_hex,
+            &self.root_hash,
+            &proof_bytes,
+        ))
+    }
+}
+
 impl LogEntry {
     /// A folha da árvore: o `body` decodificado de base64.
     pub fn leaf_bytes(&self) -> Result<Vec<u8>, RekorError> {
@@ -155,6 +184,36 @@ impl LogEntry {
         self.verification
             .as_ref()
             .and_then(|verification| verification.inclusion_proof.as_ref())
+    }
+
+    /// Verifica o `signedEntryTimestamp` (SET) anexado à entrada contra `trust_root`,
+    /// delegando ao core `arkhe-verify-wasm`.
+    pub fn set_report(
+        &self,
+        log_public_key_hex: &str,
+        suite: crate::CryptoSuite,
+        trust_root: &crate::TrustRoot,
+    ) -> Result<SetReport, RekorError> {
+        let set_b64 = self
+            .verification
+            .as_ref()
+            .and_then(|v| v.signed_entry_timestamp.as_deref())
+            .ok_or_else(|| RekorError::MalformedLogEntry {
+                reason: format!(
+                    "a entrada do logIndex {} não traz signedEntryTimestamp",
+                    self.log_index
+                ),
+            })?;
+        let input = crate::RekorSetInput {
+            body: self.body.clone(),
+            integrated_time: self.integrated_time,
+            log_id: self.log_id.clone(),
+            log_index: self.log_index,
+            signed_entry_timestamp_b64: set_b64.to_string(),
+            log_public_key_hex: log_public_key_hex.to_string(),
+            suite,
+        };
+        Ok(crate::verify_rekor_set(&input, trust_root))
     }
 
     /// Verifica a inclusão desta entrada na árvore Merkle do log.

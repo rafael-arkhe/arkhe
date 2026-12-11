@@ -770,6 +770,19 @@ export function App() {
                   </div>
                 </div>
               </div>
+              {/*
+              Degradação honesta: fora do Tauri não há processo nativo. Diz-se o
+              que não está disponível e o que continua a funcionar, em vez de
+              esconder o formulário ou falhar em silêncio.
+            */}
+              {!nativeAvailable && (
+                <p className="app__hint" role="note">
+                  Não há processo nativo a atender: esta página está a correr fora do Tauri (no
+                  navegador), onde não existe acesso ao sistema de ficheiros. A verificação de
+                  atestações acima continua a funcionar — é WASM. Para inspeccionar um modelo,
+                  correr <code className="app__code">npm run tauri:dev</code>.
+                </p>
+              )}
             </CardContent>
             <CardFooter className="app-form__actions">
               <Button type="submit" disabled={!canVerify}>
@@ -1041,7 +1054,7 @@ function getReportSummary(report: AttestationReport): {
   const failed = STAGES.filter((stage) => !report[stage.key]).length;
   const verdict = report.ok
     ? VERDICTS.verified
-    : failed === STAGES.length
+    : failed === allStages.length
       ? VERDICTS.error
       : VERDICTS.partial;
   const summary = report.ok

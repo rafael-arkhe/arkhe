@@ -2,9 +2,9 @@
 
 use std::collections::BTreeSet;
 
-use crate::encoding::{decode_fixed_hex, encode_hex, WitnessJson, PUBLIC_KEY_HEX_LEN};
+use crate::encoding::{decode_fixed_hex, decode_hex, encode_hex, WitnessJson, ML_DSA_65_PK_LEN, PUBLIC_KEY_HEX_LEN};
 use crate::error::VerifyError;
-use crate::signature::verify_with_key;
+use crate::signature::{verify_ml_dsa_65_with_key, verify_with_key, CryptoSuite};
 
 /// Quórum mínimo aceito.
 ///
@@ -14,6 +14,79 @@ use crate::signature::verify_with_key;
 /// valor falha com [`VerifyError::QuorumBelowMinimum`] mesmo que haja
 /// witnesses válidos suficientes.
 pub const QUORUM_MIN: u32 = 2;
+
+/// Núcleo compartilhado: devolve o conjunto das chaves de witness distintas
+/// que assinaram `subject` validamente e estão no trust root, para a suíte informada.
+fn valid_witness_key_set_for_suite(
+    suite: CryptoSuite,
+    subject: &[u8],
+    witnesses: &[WitnessJson],
+    trust_root: &crate::encoding::TrustRoot,
+) -> BTreeSet<Vec<u8>> {
+    let mut valid: BTreeSet<Vec<u8>> = BTreeSet::new();
+
+    for witness in witnesses {
+        let Ok(signature) = decode_hex(&witness.signature_hex) else {
+            continue;
+        };
+        match suite {
+            CryptoSuite::V1Classic => {
+                let Ok(key) = decode_fixed_hex::<PUBLIC_KEY_HEX_LEN>(&witness.public_key_hex) else {
+                    continue;
+                };
+                if !trust_root.contains(&key) {
+                    continue;
+                }
+                if verify_with_key(subject, &signature, &key).is_ok() {
+                    valid.insert(key.to_vec());
+                }
+            }
+            CryptoSuite::V2Pqc => {
+                let Ok(key) = decode_hex(&witness.public_key_hex) else {
+                    continue;
+                };
+                if key.len() != ML_DSA_65_PK_LEN || !trust_root.contains_ml_dsa_65(&key) {
+                    continue;
+                }
+                if verify_ml_dsa_65_with_key(subject, &signature, &key).is_ok() {
+                    valid.insert(key);
+                }
+            }
+        }
+    }
+
+    valid
+}
+
+/// Conta quantos witnesses **distintos** produziram uma assinatura válida
+/// sobre `subject` com uma chave presente no trust root para a [`CryptoSuite`].
+pub fn count_valid_witnesses_for_suite(
+    suite: CryptoSuite,
+    subject: &[u8],
+    witnesses: &[WitnessJson],
+    trust_root: &crate::encoding::TrustRoot,
+) -> u32 {
+    valid_witness_key_set_for_suite(suite, subject, witnesses, trust_root).len() as u32
+}
+
+/// Confere que ao menos `threshold` witnesses distintos e confiáveis
+/// assinaram `subject` usando a [`CryptoSuite`] indicada.
+pub fn verify_witness_quorum_for_suite_inner(
+    suite: CryptoSuite,
+    subject: &[u8],
+    witnesses: &[WitnessJson],
+    trust_root: &crate::encoding::TrustRoot,
+    threshold: u32,
+) -> Result<(), VerifyError> {
+    if threshold < QUORUM_MIN {
+        return Err(VerifyError::QuorumBelowMinimum {
+            threshold,
+            minimum: QUORUM_MIN,
+        });
+    }
+    let valid = count_valid_witnesses_for_suite(suite, subject, witnesses, trust_root);
+    check_witness_quorum_count(valid, threshold)
+}
 
 /// Núcleo compartilhado: devolve o conjunto das chaves de witness distintas
 /// que assinaram `subject` validamente e estão no trust root.

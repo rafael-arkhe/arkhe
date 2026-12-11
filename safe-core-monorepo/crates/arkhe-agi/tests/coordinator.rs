@@ -132,6 +132,33 @@ async fn coordinator_builds_provenance_graph_after_turns() {
 }
 
 #[tokio::test]
+async fn coordinator_fails_closed_when_evidential_daemon_is_unreachable() {
+    let safety = Arc::new(AlwaysAllowVerifier);
+    let memory = Arc::new(InMemoryAgentMemory::new());
+    let inference = Arc::new(NullEngine::new(ModelId::new("test", "null")));
+    let evaluator = Arc::new(SessionEvaluator::new());
+    let broken_client = Arc::new(arkhe_evidence::FailClosedClient::new("daemon offline"));
+
+    let coord = AgiCoordinator::with_evidential_client(
+        safety,
+        memory,
+        inference,
+        evaluator,
+        "fail-closed-session",
+        "sys",
+        broken_client,
+    );
+
+    let err = coord
+        .process("must not execute without evidential log")
+        .await
+        .expect_err("process() must fail closed when evidential daemon is unreachable");
+    assert!(err.to_string().contains("evidential log failed closed"));
+    let (_, turns, _) = coord.stats().await;
+    assert_eq!(turns, 0, "history must not advance on failed evidential write");
+}
+
+#[tokio::test]
 async fn coordinator_builds_memory_graph_after_turns() {
     let safety = Arc::new(AlwaysAllowVerifier);
     let memory = Arc::new(InMemoryAgentMemory::new());
