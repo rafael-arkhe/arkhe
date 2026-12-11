@@ -1,0 +1,46 @@
+name: i18n Catalogs Validation
+
+on:
+  push:
+    branches: [main, develop]
+    paths:
+      - 'safe-core-monorepo/crates/arkhe-l10n/**'
+      - 'safe-core-monorepo/crates/arkhe-verify/**'
+      - 'safe-core-monorepo/crates/arkhe-verify-wasm/src/error.rs'
+      - 'safe-core-monorepo/crates/arkhe-mcp/**'
+      - 'verification/arkhe-proof-release/loader/**'
+      - 'arkhe-monorepo/tools/ci/check_i18n_catalogs.mjs'
+      - '.github/workflows/i18n-catalogs.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'safe-core-monorepo/crates/arkhe-l10n/**'
+      - 'safe-core-monorepo/crates/arkhe-verify/**'
+      - 'safe-core-monorepo/crates/arkhe-verify-wasm/src/error.rs'
+      - 'safe-core-monorepo/crates/arkhe-mcp/**'
+      - 'verification/arkhe-proof-release/loader/**'
+      - 'arkhe-monorepo/tools/ci/check_i18n_catalogs.mjs'
+      - '.github/workflows/i18n-catalogs.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  i18n-catalogs:
+    name: Validate i18n Catalogs and arkhe-l10n
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Validate pt-BR / en-US catalog parity and glossary
+        run: node arkhe-monorepo/tools/ci/check_i18n_catalogs.mjs
+      - uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659 # v1.17.0
+      - name: Test arkhe-l10n in default pt-BR and ARKHE_LANG=en-US
+        working-directory: safe-core-monorepo
+        run: |
+          cargo test -p arkhe-l10n
+          ARKHE_LANG=en-US cargo test -p arkhe-l10n

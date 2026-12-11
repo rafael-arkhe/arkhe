@@ -12,6 +12,7 @@ name = "arkhe-mcp"
 path = "src/main.rs"
 
 [dependencies]
+arkhe-l10n = { path = "../arkhe-l10n" }
 # A verificação vem inteira da casca nativa: `arkhe-verify` reexporta os tipos
 # (`TrustRoot`, `WitnessJson`, `encoding`, `merkle_root_from_leaves`) e as cinco
 # funções da fachada. Esta crate não depende de `arkhe-verify-wasm` — quem já

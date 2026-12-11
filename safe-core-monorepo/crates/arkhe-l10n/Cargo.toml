@@ -1,0 +1,11 @@
+[package]
+name = "arkhe-l10n"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "Shared compile-time i18n catalog (pt-BR default, optional en-US) for Arkhe crates."
+
+[dependencies]
+
+[lints]
+workspace = true

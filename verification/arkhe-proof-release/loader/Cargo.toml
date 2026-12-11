@@ -7,6 +7,7 @@ publish = false
 [workspace]
 
 [dependencies]
+arkhe-l10n = { path = "../../../safe-core-monorepo/crates/arkhe-l10n" }
 sigstore-verify = "=0.6.6"
 sigstore-trust-root = "=0.6.6"
 sigstore-types = "=0.6.6"

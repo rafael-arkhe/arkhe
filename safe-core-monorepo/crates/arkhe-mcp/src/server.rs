@@ -24,9 +24,18 @@
 //! interpretou vira erro estruturado. As duas formas carregam o JSON em
 //! `structured_content`, então o agente lê os mesmos campos nos dois casos.
 
+use std::borrow::Cow;
+
+use arkhe_l10n::{t_for, Locale};
+use rmcp::handler::server::router::tool::ToolRouter;
+use rmcp::handler::server::tool::ToolCallContext;
 use rmcp::handler::server::wrapper::Parameters;
-use rmcp::model::CallToolResult;
-use rmcp::{tool, tool_handler, tool_router, ServerHandler};
+use rmcp::model::{
+    CallToolRequestParams, CallToolResult, Implementation, ListToolsResult,
+    PaginatedRequestParams, ServerCapabilities, ServerInfo, Tool,
+};
+use rmcp::service::RequestContext;
+use rmcp::{tool, tool_router, ErrorData as McpError, RoleServer, ServerHandler};
 
 use crate::tools::{
     self, AttestationArgs, ConsistencyArgs, InclusionArgs, RekorSetArgs, Sha256Args, SignatureArgs,
@@ -35,7 +44,7 @@ use crate::tools::{
 
 /// O servidor MCP do Arkhe.
 ///
-/// Um tipo sem estado, e isso é deliberado: as quatro ferramentas são funções
+/// Um tipo sem estado, e isso é deliberado: as ferramentas são funções
 /// puras sobre os argumentos — não há sessão, cache nem acúmulo entre chamadas.
 /// Verificar duas vezes a mesma prova dá a mesma resposta, e uma chamada não
 /// pode influenciar a seguinte.
@@ -43,9 +52,54 @@ use crate::tools::{
 pub struct ArkheMcp;
 
 impl ArkheMcp {
-    /// Um servidor com as quatro ferramentas registradas.
+    /// Um servidor com as ferramentas registradas.
     pub const fn new() -> Self {
         Self
+    }
+
+    /// Constrói o roteador de ferramentas com descrições localizadas dinamicamente
+    /// a partir do catálogo `arkhe-l10n` para o `locale` informado.
+    pub fn localized_tool_router(locale: Locale) -> ToolRouter<Self> {
+        let mut router = Self::tool_router();
+        let descriptions = [
+            ("arkhe_verify_sha256", "mcp.tool.verify_sha256.description"),
+            (
+                "arkhe_verify_signature",
+                "mcp.tool.verify_signature.description",
+            ),
+            (
+                "arkhe_verify_inclusion",
+                "mcp.tool.verify_inclusion.description",
+            ),
+            (
+                "arkhe_verify_attestation",
+                "mcp.tool.verify_attestation.description",
+            ),
+            (
+                "arkhe_verify_consistency",
+                "mcp.tool.verify_consistency.description",
+            ),
+            (
+                "arkhe_verify_rekor_set",
+                "mcp.tool.verify_rekor_set.description",
+            ),
+        ];
+        for (tool_name, key) in descriptions {
+            if let Some(route) = router.map.get_mut(tool_name) {
+                route.attr.description = Some(Cow::Borrowed(t_for(locale, key)));
+            }
+        }
+        router
+    }
+
+    /// Retorna os metadados do servidor MCP (`ServerInfo`) com instruções localizadas
+    /// para o `locale` informado.
+    pub fn server_info_for(locale: Locale) -> ServerInfo {
+        let mut info = ServerInfo::default();
+        info.capabilities = ServerCapabilities::builder().enable_tools().build();
+        info.server_info = Implementation::new("arkhe-mcp", env!("CARGO_PKG_VERSION"));
+        info.instructions = Some(t_for(locale, "mcp.server.instructions").to_string());
+        info
     }
 }
 
@@ -148,15 +202,40 @@ impl ArkheMcp {
     }
 }
 
-#[tool_handler(
-    name = "arkhe-mcp",
-    instructions = "Arkhe verification server. Every tool delegates to Arkhe's core \
-                    verification (the native shell of arkhe-verify) and returns that \
-                    function's report unchanged. A report with ok=false means the \
-                    verification ran and rejected; a result with stage=\"input\" means the \
-                    arguments could not be interpreted and no verification happened."
-)]
-impl ServerHandler for ArkheMcp {}
+impl ServerHandler for ArkheMcp {
+    fn get_info(&self) -> ServerInfo {
+        Self::server_info_for(Locale::from_env())
+    }
+
+    async fn list_tools(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<ListToolsResult, McpError> {
+        let router = Self::localized_tool_router(Locale::from_env());
+        Ok(ListToolsResult {
+            tools: router.list_all(),
+            next_cursor: None,
+            meta: None,
+        })
+    }
+
+    fn get_tool(&self, name: &str) -> Option<Tool> {
+        let router = Self::localized_tool_router(Locale::from_env());
+        router.get(name).cloned()
+    }
+
+    async fn call_tool(
+        &self,
+        request: CallToolRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResult, McpError> {
+        let router = Self::localized_tool_router(Locale::from_env());
+        router
+            .call(ToolCallContext::new(self, request, context))
+            .await
+    }
+}
 
 /// Traduz o resultado de uma ferramenta na resposta MCP.
 ///
@@ -296,5 +375,37 @@ mod tests {
             info.instructions.is_some(),
             "as instruções viajam no handshake e dizem como ler os dois tipos de resposta"
         );
+    }
+
+    #[test]
+    fn tool_descriptions_and_instructions_localize_for_pt_br_and_en_us() {
+        let pt_info = ArkheMcp::server_info_for(Locale::PtBr);
+        let en_info = ArkheMcp::server_info_for(Locale::EnUs);
+        assert!(pt_info
+            .instructions
+            .as_deref()
+            .unwrap_or_default()
+            .contains("Servidor de verificação do Arkhe"));
+        assert!(en_info
+            .instructions
+            .as_deref()
+            .unwrap_or_default()
+            .contains("Arkhe verification server"));
+
+        let pt_router = ArkheMcp::localized_tool_router(Locale::PtBr);
+        let en_router = ArkheMcp::localized_tool_router(Locale::EnUs);
+        for name in TOOLS {
+            let pt_desc = pt_router
+                .get(name)
+                .and_then(|t| t.description.as_deref())
+                .unwrap_or_default();
+            let en_desc = en_router
+                .get(name)
+                .and_then(|t| t.description.as_deref())
+                .unwrap_or_default();
+            assert!(!pt_desc.is_empty());
+            assert!(!en_desc.is_empty());
+            assert_ne!(pt_desc, en_desc, "expected distinct pt-BR and en-US descriptions for {name}");
+        }
     }
 }
