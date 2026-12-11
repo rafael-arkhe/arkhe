@@ -27,12 +27,16 @@ scalar features a_p, a_q ~ N(0,1):
 If interference wins on MUL but ties on ADD, the advantage is specifically the
 non-additivity, not just "more compute". If it wins on both or neither, we say so.
 
-Run:  python interference_transformer.py
+Run:  python interference_transformer.py [--suite {stress,order-trend,all}]
 ============================================================================
 """
 
 import argparse
 from functools import partial
+import json
+import math
+from pathlib import Path
+import sys
 
 import jax
 import jax.numpy as jnp
@@ -49,7 +53,11 @@ STEPS = 1500
 BATCH = 256
 EVAL_N = 4096
 LR = 2e-3
-SEEDS = (0, 1, 2, 3, 4)
+DEFAULT_SEEDS = tuple(range(10))
+DEFAULT_MAX_GRAD_NORM = 1.0
+DEFAULT_ALPHA = 0.05
+DEFAULT_BOOTSTRAP_RESAMPLES = 10_000
+DEFAULT_BOOTSTRAP_SEED = 0
 
 # ---------------------------------------------------------------------------
 # data: sequences with two marked tokens; targets add / mul of their features
@@ -156,7 +164,39 @@ def mse_loss(p, feats, y, interference, pe):
 _ATTN_KEYS = ("Wq", "Wk", "Wv", "Wo")
 
 # ---------------------------------------------------------------------------
-# Adam
+# stability diagnostics
+# ---------------------------------------------------------------------------
+
+
+class NonFiniteError(RuntimeError):
+    """Raised when a non-finite loss, gradient, parameter, or eval metric occurs."""
+
+    def __init__(self, regime, variant, seed, step, metric, value):
+        self.regime = regime
+        self.variant = variant
+        self.seed = seed
+        self.step = step
+        self.metric = metric
+        self.value = value
+        super().__init__(
+            f"Non-finite {metric}={value} detected in "
+            f"regime={regime!r}, variant={variant!r}, seed={seed}, step={step}"
+        )
+
+    def to_dict(self):
+        return {
+            "regime": self.regime,
+            "variant": self.variant,
+            "seed": self.seed,
+            "step": self.step,
+            "metric": self.metric,
+            "value": str(self.value),
+            "message": str(self),
+        }
+
+
+# ---------------------------------------------------------------------------
+# Adam + global-norm gradient clipping
 # ---------------------------------------------------------------------------
 
 
@@ -165,12 +205,38 @@ def adam_init(p):
     return z, jax.tree_util.tree_map(jnp.zeros_like, p), jnp.asarray(0, jnp.int32)
 
 
+def clip_grads_by_global_norm(grads, max_grad_norm):
+    """Clips a pytree of gradients so its global L2 norm <= max_grad_norm.
+
+    Returns (clipped_grads, raw_grad_norm, clipped_grad_norm).
+    """
+    grad_norm_sq = sum(jnp.sum(g * g) for g in jax.tree_util.tree_leaves(grads))
+    raw_grad_norm = jnp.sqrt(grad_norm_sq)
+    scale = jnp.where(
+        raw_grad_norm > max_grad_norm,
+        max_grad_norm / jnp.maximum(raw_grad_norm, 1e-12),
+        1.0,
+    )
+    clipped_grads = jax.tree_util.tree_map(lambda g: g * scale, grads)
+    clipped_norm_sq = sum(
+        jnp.sum(g * g) for g in jax.tree_util.tree_leaves(clipped_grads)
+    )
+    clipped_grad_norm = jnp.sqrt(clipped_norm_sq)
+    return clipped_grads, raw_grad_norm, clipped_grad_norm
+
+
 @partial(jit, static_argnames=("interference", "freeze_attn"))
-def train_step(p, m, v, t, feats, y, lr, pe, interference, freeze_attn):
+def train_step(
+    p, m, v, t, feats, y, lr, pe, interference, freeze_attn,
+    max_grad_norm=DEFAULT_MAX_GRAD_NORM,
+):
     loss, grads = value_and_grad(mse_loss)(p, feats, y, interference, pe)
     if freeze_attn:                                  # attention held at init
         for k in _ATTN_KEYS:
             grads[k] = jnp.zeros_like(grads[k])
+    grads, grad_norm, clipped_grad_norm = clip_grads_by_global_norm(
+        grads, max_grad_norm
+    )
     t = t + 1
     b1, b2, eps = 0.9, 0.999, 1e-8
     m = jax.tree_util.tree_map(lambda mm, g: b1 * mm + (1 - b1) * g, m, grads)
@@ -180,92 +246,743 @@ def train_step(p, m, v, t, feats, y, lr, pe, interference, freeze_attn):
     p = jax.tree_util.tree_map(
         lambda pp, mm, vv: pp - lr * (mm / mc) / (jnp.sqrt(vv / vc) + eps),
         p, m, v)
-    return p, m, v, t, loss
+    params_finite = jax.tree_util.tree_reduce(
+        jnp.logical_and,
+        jax.tree_util.tree_map(lambda x: jnp.all(jnp.isfinite(x)), p),
+    )
+    return p, m, v, t, loss, grad_norm, clipped_grad_norm, params_finite
+
 
 # ---------------------------------------------------------------------------
 # train one model on one task
 # ---------------------------------------------------------------------------
 
 
-def run(seed, task, interference, steps=STEPS, dim=D_MODEL, seq_len=SEQ_LEN,
-        n_mark=N_MARK, freeze_attn=False):
+def run(
+    seed,
+    task,
+    interference,
+    steps=STEPS,
+    dim=D_MODEL,
+    seq_len=SEQ_LEN,
+    n_mark=N_MARK,
+    freeze_attn=False,
+    lr=LR,
+    max_grad_norm=DEFAULT_MAX_GRAD_NORM,
+    regime_name="",
+    return_diagnostics=False,
+):
+    variant = "interference" if interference else "baseline"
     key = random.PRNGKey(seed)
     key, ki = random.split(key)
     p = init_params(ki, dim)                          # SAME init for both variants
     pe = pos_encoding(seq_len, dim)
     m, v, t = adam_init(p)
-    for _ in range(steps):
+    max_raw_grad_norm = 0.0
+    max_clipped_grad_norm = 0.0
+
+    for step_idx in range(1, steps + 1):
         key, kb = random.split(key)
         feats, y = make_batch(kb, BATCH, task, seq_len, n_mark)
-        p, m, v, t, _ = train_step(p, m, v, t, feats, y, LR, pe,
-                                   interference, freeze_attn)
+        p, m, v, t, loss, grad_norm, clipped_grad_norm, params_finite = train_step(
+            p, m, v, t, feats, y, lr, pe, interference, freeze_attn, max_grad_norm
+        )
+        loss_val = float(loss)
+        grad_norm_val = float(grad_norm)
+        clipped_grad_norm_val = float(clipped_grad_norm)
+        if not math.isfinite(loss_val):
+            raise NonFiniteError(
+                regime_name, variant, seed, step_idx, "loss", loss_val
+            )
+        if not math.isfinite(grad_norm_val):
+            raise NonFiniteError(
+                regime_name, variant, seed, step_idx, "grad_norm", grad_norm_val
+            )
+        if not math.isfinite(clipped_grad_norm_val):
+            raise NonFiniteError(
+                regime_name, variant, seed, step_idx,
+                "clipped_grad_norm", clipped_grad_norm_val,
+            )
+        if not bool(params_finite):
+            raise NonFiniteError(
+                regime_name, variant, seed, step_idx, "params", float("nan")
+            )
+        if grad_norm_val > max_raw_grad_norm:
+            max_raw_grad_norm = grad_norm_val
+        if clipped_grad_norm_val > max_clipped_grad_norm:
+            max_clipped_grad_norm = clipped_grad_norm_val
+
     key, ke = random.split(key)
     fe, ye = make_batch(ke, EVAL_N, task, seq_len, n_mark)
     mse = float(mse_loss(p, fe, ye, interference, pe))
-    r2 = 1.0 - mse / float(jnp.var(ye))
+    if not math.isfinite(mse):
+        raise NonFiniteError(regime_name, variant, seed, "eval", "eval_mse", mse)
+    var_y = float(jnp.var(ye))
+    r2 = 1.0 - mse / var_y if var_y > 0.0 else float("nan")
+    if not math.isfinite(r2):
+        raise NonFiniteError(regime_name, variant, seed, "eval", "eval_r2", r2)
+
+    if return_diagnostics:
+        return mse, r2, {
+            "max_raw_grad_norm": max_raw_grad_norm,
+            "max_clipped_grad_norm": max_clipped_grad_norm,
+            "non_finite_count": 0,
+        }
     return mse, r2
 
+
 # ---------------------------------------------------------------------------
-# main
+# pure-NumPy / stdlib paired statistics (paired t-test + bootstrap CI)
 # ---------------------------------------------------------------------------
 
 
-def _regime(label, task, seeds, steps, dim, seq_len, n_mark, freeze_attn):
-    print(f"--- {label} ---")
-    n_params = sum(int(np.prod(x.shape)) for x in
-                   jax.tree_util.tree_leaves(init_params(random.PRNGKey(0), dim)))
-    print(f"    (d={dim}, markers={n_mark}, freeze_attn={freeze_attn}, "
-          f"params={n_params})")
-    rows = {}
+def _betacf(a, b, x, max_iter=200, eps=3.0e-12):
+    """Continued fraction for incomplete beta I_x(a, b) via modified Lentz."""
+    fpmin = 1.0e-300
+    qab = a + b
+    qap = a + 1.0
+    qam = a - 1.0
+    c = 1.0
+    d = 1.0 - qab * x / qap
+    if abs(d) < fpmin:
+        d = fpmin
+    d = 1.0 / d
+    h = d
+    for m in range(1, max_iter + 1):
+        m2 = 2 * m
+        aa = m * (b - m) * x / ((qam + m2) * (a + m2))
+        d = 1.0 + aa * d
+        if abs(d) < fpmin:
+            d = fpmin
+        c = 1.0 + aa / c
+        if abs(c) < fpmin:
+            c = fpmin
+        d = 1.0 / d
+        h *= d * c
+
+        aa = -(a + m) * (qab + m) * x / ((a + m2) * (qap + m2))
+        d = 1.0 + aa * d
+        if abs(d) < fpmin:
+            d = fpmin
+        c = 1.0 + aa / c
+        if abs(c) < fpmin:
+            c = fpmin
+        d = 1.0 / d
+        delta = d * c
+        h *= delta
+        if abs(delta - 1.0) < eps:
+            break
+    return h
+
+
+def _reg_incomplete_beta(x, a, b):
+    """Regularized incomplete beta function I_x(a, b) for 0 <= x <= 1."""
+    if x <= 0.0:
+        return 0.0
+    if x >= 1.0:
+        return 1.0
+    log_bt = (
+        math.lgamma(a + b)
+        - math.lgamma(a)
+        - math.lgamma(b)
+        + a * math.log(x)
+        + b * math.log(1.0 - x)
+    )
+    bt = math.exp(log_bt)
+    if x < (a + 1.0) / (a + b + 2.0):
+        return bt * _betacf(a, b, x) / a
+    return 1.0 - bt * _betacf(b, a, 1.0 - x) / b
+
+
+def paired_t_test(deltas):
+    """Two-sided one-sample Student's t-test on paired deltas (H0: mean == 0).
+
+    Returns (t_stat, p_value).
+    """
+    arr = np.asarray(deltas, dtype=np.float64)
+    n = arr.size
+    if n < 2:
+        return 0.0, 1.0
+    mean = float(np.mean(arr))
+    if np.all(arr == arr[0]):
+        if mean == 0.0:
+            return 0.0, 1.0
+        return (math.copysign(math.inf, mean), 0.0)
+    sd = float(np.std(arr, ddof=1))
+    if sd == 0.0:
+        if mean == 0.0:
+            return 0.0, 1.0
+        return (math.copysign(math.inf, mean), 0.0)
+    t_stat = mean / (sd / math.sqrt(n))
+    df = n - 1
+    x = df / (df + t_stat * t_stat)
+    p_value = _reg_incomplete_beta(x, 0.5 * df, 0.5)
+    p_value = max(0.0, min(1.0, p_value))
+    return float(t_stat), float(p_value)
+
+
+def bootstrap_ci(
+    deltas,
+    n_resamples=DEFAULT_BOOTSTRAP_RESAMPLES,
+    alpha=DEFAULT_ALPHA,
+    seed=DEFAULT_BOOTSTRAP_SEED,
+):
+    """Deterministic percentile bootstrap CI for the mean of paired deltas."""
+    arr = np.asarray(deltas, dtype=np.float64)
+    n = arr.size
+    if n == 0:
+        return float("nan"), float("nan")
+    if n == 1:
+        val = float(arr[0])
+        return val, val
+    rng = np.random.default_rng(seed)
+    idx = rng.integers(0, n, size=(n_resamples, n))
+    boot_means = arr[idx].mean(axis=1)
+    lo = float(np.percentile(boot_means, 100.0 * (alpha / 2.0)))
+    hi = float(np.percentile(boot_means, 100.0 * (1.0 - alpha / 2.0)))
+    return lo, hi
+
+
+def summarize_paired(
+    baseline_mses,
+    interference_mses,
+    alpha=DEFAULT_ALPHA,
+    n_resamples=DEFAULT_BOOTSTRAP_RESAMPLES,
+    bootstrap_seed=DEFAULT_BOOTSTRAP_SEED,
+):
+    """Computes paired per-seed statistics and statistical verdict.
+
+    Delta is defined as (baseline_mse - interference_mse), so positive delta
+    means interference achieved lower (better) MSE than baseline.
+    """
+    b = np.asarray(baseline_mses, dtype=np.float64)
+    i = np.asarray(interference_mses, dtype=np.float64)
+    if b.shape != i.shape:
+        raise ValueError("baseline_mses and interference_mses must have equal length")
+    deltas = b - i
+    n = int(deltas.size)
+    mean_delta = float(np.mean(deltas)) if n > 0 else 0.0
+    std_delta = float(np.std(deltas, ddof=1)) if n > 1 else 0.0
+    base_mean = float(np.mean(b)) if n > 0 else 0.0
+    rel_reduction_pct = 100.0 * mean_delta / (base_mean + 1e-12)
+    t_stat, p_value = paired_t_test(deltas)
+    ci_low, ci_high = bootstrap_ci(
+        deltas, n_resamples=n_resamples, alpha=alpha, seed=bootstrap_seed
+    )
+    interference_wins = int(np.sum(deltas > 0.0))
+    baseline_wins = int(np.sum(deltas < 0.0))
+    ties = int(np.sum(deltas == 0.0))
+
+    if n < 2:
+        verdict = "TIE (insufficient seeds)"
+        separated = False
+    elif p_value < alpha and ci_low > 0.0:
+        verdict = "interference BETTER"
+        separated = True
+    elif p_value < alpha and ci_high < 0.0:
+        verdict = "baseline BETTER"
+        separated = True
+    else:
+        verdict = "TIE (not significant)"
+        separated = False
+
+    return {
+        "n_seeds": n,
+        "deltas": [float(x) for x in deltas],
+        "mean_delta": mean_delta,
+        "std_delta": std_delta,
+        "rel_reduction_pct": float(rel_reduction_pct),
+        "t_stat": float(t_stat),
+        "p_value": float(p_value),
+        "ci_95_low": float(ci_low),
+        "ci_95_high": float(ci_high),
+        "interference_wins": interference_wins,
+        "baseline_wins": baseline_wins,
+        "ties": ties,
+        "alpha": float(alpha),
+        "verdict": verdict,
+        "separated": separated,
+    }
+
+
+# ---------------------------------------------------------------------------
+# suite definitions
+# ---------------------------------------------------------------------------
+
+STRESS_REGIMES = (
+    {
+        "id": "R0",
+        "label": "R0  MUL d=32, attention TRAINED (reference)",
+        "task": "mul",
+        "dim": 32,
+        "seq_len": SEQ_LEN,
+        "n_mark": 2,
+        "freeze_attn": False,
+    },
+    {
+        "id": "R0_ADD",
+        "label": "R0_ADD  ADD d=32, attention TRAINED (control for R0)",
+        "task": "add",
+        "dim": 32,
+        "seq_len": SEQ_LEN,
+        "n_mark": 2,
+        "freeze_attn": False,
+    },
+    {
+        "id": "Ra",
+        "label": "Ra  MUL d=32, attention FROZEN at init",
+        "task": "mul",
+        "dim": 32,
+        "seq_len": SEQ_LEN,
+        "n_mark": 2,
+        "freeze_attn": True,
+    },
+    {
+        "id": "Ra_ADD",
+        "label": "Ra_ADD  ADD d=32, attention FROZEN at init (control for Ra)",
+        "task": "add",
+        "dim": 32,
+        "seq_len": SEQ_LEN,
+        "n_mark": 2,
+        "freeze_attn": True,
+    },
+    {
+        "id": "Rb",
+        "label": "Rb  MUL3 y=a_p*a_q*a_r, d=32, 3 markers, attention trained",
+        "task": "mul",
+        "dim": 32,
+        "seq_len": SEQ_LEN,
+        "n_mark": 3,
+        "freeze_attn": False,
+    },
+    {
+        "id": "Rb_ADD",
+        "label": "Rb_ADD  ADD3 y=a_p+a_q+a_r, d=32, 3 markers, attention trained (control for Rb)",
+        "task": "add",
+        "dim": 32,
+        "seq_len": SEQ_LEN,
+        "n_mark": 3,
+        "freeze_attn": False,
+    },
+    {
+        "id": "Rc",
+        "label": "Rc  MUL d=8 (tight capacity), attention trained",
+        "task": "mul",
+        "dim": 8,
+        "seq_len": SEQ_LEN,
+        "n_mark": 2,
+        "freeze_attn": False,
+    },
+    {
+        "id": "Rc_ADD",
+        "label": "Rc_ADD  ADD d=8 (tight capacity), attention trained (control for Rc)",
+        "task": "add",
+        "dim": 8,
+        "seq_len": SEQ_LEN,
+        "n_mark": 2,
+        "freeze_attn": False,
+    },
+)
+
+ORDER_TREND_REGIMES = (
+    {
+        "id": "2-way",
+        "label": "2-way MUL (n_mark=2, d=32, attention trained)",
+        "task": "mul",
+        "dim": 32,
+        "seq_len": SEQ_LEN,
+        "n_mark": 2,
+        "freeze_attn": False,
+    },
+    {
+        "id": "3-way",
+        "label": "3-way MUL (n_mark=3, d=32, attention trained)",
+        "task": "mul",
+        "dim": 32,
+        "seq_len": SEQ_LEN,
+        "n_mark": 3,
+        "freeze_attn": False,
+    },
+    {
+        "id": "4-way",
+        "label": "4-way MUL (n_mark=4, d=32, attention trained)",
+        "task": "mul",
+        "dim": 32,
+        "seq_len": SEQ_LEN,
+        "n_mark": 4,
+        "freeze_attn": False,
+    },
+)
+
+
+# ---------------------------------------------------------------------------
+# evaluation & reporting helpers
+# ---------------------------------------------------------------------------
+
+
+def parse_seeds(seed_tokens=None, num_seeds=None):
+    """Parses --seeds tokens (ints, comma lists, or 'a..b' ranges) or --num-seeds."""
+    if seed_tokens is not None and num_seeds is not None:
+        raise ValueError("--seeds and --num-seeds are mutually exclusive")
+    if num_seeds is not None:
+        if num_seeds < 1:
+            raise ValueError("--num-seeds must be >= 1")
+        return list(range(num_seeds))
+    if seed_tokens is None:
+        return list(DEFAULT_SEEDS)
+
+    seeds = []
+    for token in seed_tokens:
+        for part in str(token).split(","):
+            part = part.strip()
+            if not part:
+                continue
+            if ".." in part:
+                bounds = part.split("..")
+                if len(bounds) != 2:
+                    raise ValueError(f"Invalid seed range: {part!r}")
+                start, end = int(bounds[0]), int(bounds[1])
+                if end < start:
+                    raise ValueError(f"Invalid descending seed range: {part!r}")
+                seeds.extend(range(start, end + 1))
+            else:
+                seeds.append(int(part))
+    if not seeds:
+        raise ValueError("At least one seed must be specified")
+    return seeds
+
+
+def _run_regime(
+    spec,
+    suite_name,
+    seeds,
+    steps,
+    lr=LR,
+    max_grad_norm=DEFAULT_MAX_GRAD_NORM,
+    alpha=DEFAULT_ALPHA,
+    bootstrap_resamples=DEFAULT_BOOTSTRAP_RESAMPLES,
+    bootstrap_seed=DEFAULT_BOOTSTRAP_SEED,
+):
+    dim = spec["dim"]
+    seq_len = spec["seq_len"]
+    n_mark = spec["n_mark"]
+    freeze_attn = spec["freeze_attn"]
+    task = spec["task"]
+    regime_id = spec["id"]
+
+    n_params = sum(
+        int(np.prod(x.shape))
+        for x in jax.tree_util.tree_leaves(init_params(random.PRNGKey(0), dim))
+    )
+
+    per_variant = {}
     for interference in (False, True):
+        vname = "interference" if interference else "baseline"
         mses, r2s = [], []
+        max_raw_gn = 0.0
+        max_clip_gn = 0.0
         for s in seeds:
-            mse, r2 = run(s, task, interference, steps, dim, seq_len,
-                          n_mark, freeze_attn)
-            mses.append(mse); r2s.append(r2)
-        name = "interference" if interference else "baseline    "
-        ma, ms = np.mean(mses), np.std(mses)
-        ra, rs = np.mean(r2s), np.std(r2s)
-        rows[name.strip()] = (ma, ms)
-        print(f"    {name}: test MSE = {ma:.4f} +/- {ms:.4f}   "
-              f"R^2 = {ra:.3f} +/- {rs:.3f}")
-    b, i = rows["baseline"], rows["interference"]
-    rel = 100.0 * (b[0] - i[0]) / (b[0] + 1e-12)
-    verdict = ("interference BETTER" if i[0] < b[0] - (b[1] + i[1]) / 2
-               else "baseline BETTER" if b[0] < i[0] - (b[1] + i[1]) / 2
-               else "TIE (within noise)")
-    print(f"    => MSE change (interf vs base): {rel:+.1f}%   [{verdict}]\n")
+            mse, r2, diag = run(
+                s,
+                task,
+                interference,
+                steps=steps,
+                dim=dim,
+                seq_len=seq_len,
+                n_mark=n_mark,
+                freeze_attn=freeze_attn,
+                lr=lr,
+                max_grad_norm=max_grad_norm,
+                regime_name=regime_id,
+                return_diagnostics=True,
+            )
+            mses.append(mse)
+            r2s.append(r2)
+            max_raw_gn = max(max_raw_gn, diag["max_raw_grad_norm"])
+            max_clip_gn = max(max_clip_gn, diag["max_clipped_grad_norm"])
+        per_variant[vname] = {
+            "mse_per_seed": mses,
+            "r2_per_seed": r2s,
+            "mse_mean": float(np.mean(mses)),
+            "mse_std": float(np.std(mses)),
+            "r2_mean": float(np.mean(r2s)),
+            "r2_std": float(np.std(r2s)),
+            "max_raw_grad_norm": float(max_raw_gn),
+            "max_clipped_grad_norm": float(max_clip_gn),
+        }
+
+    paired = summarize_paired(
+        per_variant["baseline"]["mse_per_seed"],
+        per_variant["interference"]["mse_per_seed"],
+        alpha=alpha,
+        n_resamples=bootstrap_resamples,
+        bootstrap_seed=bootstrap_seed,
+    )
+
+    return {
+        "id": regime_id,
+        "label": spec["label"],
+        "suite": suite_name,
+        "task": task,
+        "dim": dim,
+        "seq_len": seq_len,
+        "n_mark": n_mark,
+        "freeze_attn": freeze_attn,
+        "n_params": n_params,
+        "seeds": list(seeds),
+        "baseline": per_variant["baseline"],
+        "interference": per_variant["interference"],
+        "paired": paired,
+        "non_finite_count": 0,
+    }
 
 
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--steps", type=int, default=STEPS)
-    ap.add_argument("--seeds", type=int, nargs="+", default=[0, 1, 2, 3])
-    args = ap.parse_args()
-    S = args.seeds
+def format_stress_regime(res):
+    b = res["baseline"]
+    i = res["interference"]
+    p = res["paired"]
+    lines = [
+        f"--- {res['label']} ---",
+        (
+            f"    (task={res['task']}, d={res['dim']}, markers={res['n_mark']}, "
+            f"freeze_attn={res['freeze_attn']}, params={res['n_params']})"
+        ),
+        (
+            f"    baseline    : test MSE = {b['mse_mean']:.4f} +/- {b['mse_std']:.4f}   "
+            f"R^2 = {b['r2_mean']:.3f} +/- {b['r2_std']:.3f}"
+        ),
+        (
+            f"    interference: test MSE = {i['mse_mean']:.4f} +/- {i['mse_std']:.4f}   "
+            f"R^2 = {i['r2_mean']:.3f} +/- {i['r2_std']:.3f}"
+        ),
+        (
+            f"    => paired delta (base - interf): {p['mean_delta']:+.4f} "
+            f"({p['rel_reduction_pct']:+.1f}%) | "
+            f"95% CI [{p['ci_95_low']:+.4f}, {p['ci_95_high']:+.4f}] | "
+            f"p={p['p_value']:.4g} | "
+            f"wins(interf/base/tie)={p['interference_wins']}/{p['baseline_wins']}/{p['ties']} | "
+            f"[{p['verdict']}]"
+        ),
+        "",
+    ]
+    return "\n".join(lines)
 
-    print("=" * 72)
-    print("STRESS-TEST: does the interference term EVER separate from baseline?")
-    print(f"param-matched, same init per seed | steps={args.steps} seeds={S}")
-    print("=" * 72 + "\n")
 
-    # Reference: full trained attention, 2-way product (from the base run)
-    _regime("R0  MUL d=32, attention TRAINED (reference)",
-            "mul", S, args.steps, 32, SEQ_LEN, 2, False)
-    # (a) attention frozen at init -> interference is the only learnable combiner
-    _regime("Ra  MUL d=32, attention FROZEN at init",
-            "mul", S, args.steps, 32, SEQ_LEN, 2, True)
-    # (b) higher-order: 3-way product
-    _regime("Rb  MUL3 y=a_p*a_q*a_r, d=32, 3 markers, attention trained",
-            "mul", S, args.steps, 32, SEQ_LEN, 3, False)
-    # (c) tight capacity
-    _regime("Rc  MUL d=8 (tight capacity), attention trained",
-            "mul", S, args.steps, 8, SEQ_LEN, 2, False)
+def format_order_trend_table(results):
+    header = (
+        "order | baseline MSE       | interference MSE   | reduction | "
+        "paired delta (95% CI)          | p-value  | wins  | separated?"
+    )
+    sep = "-" * len(header)
+    lines = [header, sep]
+    for res in results:
+        b = res["baseline"]
+        i = res["interference"]
+        p = res["paired"]
+        wins_str = f"{p['interference_wins']}/{p['n_seeds']}"
+        sep_str = f"yes ({p['verdict']})" if p["separated"] else f"no ({p['verdict']})"
+        delta_ci = (
+            f"{p['mean_delta']:+.4f} [{p['ci_95_low']:+.4f}, {p['ci_95_high']:+.4f}]"
+        )
+        base_str = f"{b['mse_mean']:.4f} +/- {b['mse_std']:.4f}"
+        interf_str = f"{i['mse_mean']:.4f} +/- {i['mse_std']:.4f}"
+        lines.append(
+            f"{res['id']:<5} | "
+            f"{base_str:<18} | "
+            f"{interf_str:<18} | "
+            f"{p['rel_reduction_pct']:+8.1f}% | "
+            f"{delta_ci:<30} | "
+            f"{p['p_value']:<8.4g} | "
+            f"{wins_str:<5} | "
+            f"{sep_str}"
+        )
+    lines.append("")
+    return "\n".join(lines)
 
-    print("=" * 72)
-    print("Read: 'interference BETTER' on any regime = a real, specific win.")
-    print("All TIE/baseline = the second-order term adds no measurable capability.")
-    print("=" * 72)
+
+def build_arg_parser():
+    ap = argparse.ArgumentParser(
+        description="Param-matched paired ablation harness for the interference transformer."
+    )
+    ap.add_argument(
+        "--suite",
+        choices=("stress", "order-trend", "all"),
+        default="stress",
+        help="Benchmark suite to run (default: stress).",
+    )
+    ap.add_argument("--steps", type=int, default=STEPS, help="Training steps per run.")
+    ap.add_argument("--lr", type=float, default=LR, help="Adam learning rate.")
+    ap.add_argument(
+        "--max-grad-norm",
+        type=float,
+        default=DEFAULT_MAX_GRAD_NORM,
+        help="Global L2 gradient clipping threshold (default: 1.0).",
+    )
+    seed_group = ap.add_mutually_exclusive_group()
+    seed_group.add_argument(
+        "--seeds",
+        type=str,
+        nargs="+",
+        default=None,
+        help="Explicit seeds (e.g. '0 1 2', '0,1,2', or '0..9'). Default: 0..9.",
+    )
+    seed_group.add_argument(
+        "--num-seeds",
+        type=int,
+        default=None,
+        help="Number of seeds 0..N-1 to run (mutually exclusive with --seeds).",
+    )
+    ap.add_argument(
+        "--json-out",
+        type=str,
+        default=None,
+        help="Optional path to write structured JSON report.",
+    )
+    ap.add_argument(
+        "--text-out",
+        type=str,
+        default=None,
+        help="Optional path to write human-readable text report.",
+    )
+    return ap
+
+
+def _write_text(path_str, content):
+    path = Path(path_str)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(content, encoding="utf-8")
+
+
+def _write_json(path_str, payload):
+    path = Path(path_str)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+
+
+def main(argv=None):
+    ap = build_arg_parser()
+    args = ap.parse_args(argv)
+
+    if args.steps < 1:
+        ap.error("--steps must be >= 1")
+    if args.lr <= 0.0 or not math.isfinite(args.lr):
+        ap.error("--lr must be a finite positive number")
+    if args.max_grad_norm <= 0.0 or not math.isfinite(args.max_grad_norm):
+        ap.error("--max-grad-norm must be a finite positive number")
+
+    try:
+        seeds = parse_seeds(args.seeds, args.num_seeds)
+    except ValueError as exc:
+        ap.error(str(exc))
+
+    hyperparams = {
+        "steps": args.steps,
+        "batch_size": BATCH,
+        "eval_n": EVAL_N,
+        "lr": args.lr,
+        "max_grad_norm": args.max_grad_norm,
+        "seq_len": SEQ_LEN,
+        "alpha": DEFAULT_ALPHA,
+        "bootstrap_resamples": DEFAULT_BOOTSTRAP_RESAMPLES,
+        "bootstrap_seed": DEFAULT_BOOTSTRAP_SEED,
+    }
+
+    text_chunks = []
+
+    def emit(line=""):
+        print(line)
+        text_chunks.append(line)
+
+    emit("=" * 72)
+    emit("PAIRED ABLATION HARNESS: interference term vs param-matched baseline")
+    emit(
+        f"suite={args.suite} | steps={args.steps} | lr={args.lr:g} | "
+        f"max_grad_norm={args.max_grad_norm:g} | seeds={seeds}"
+    )
+    emit("=" * 72)
+    emit()
+
+    suites_out = {}
+    all_regimes = []
+
+    try:
+        if args.suite in ("stress", "all"):
+            emit("### SUITE: stress (MUL regimes + paired ADD controls) ###")
+            emit()
+            stress_results = []
+            for spec in STRESS_REGIMES:
+                res = _run_regime(
+                    spec,
+                    "stress",
+                    seeds,
+                    args.steps,
+                    lr=args.lr,
+                    max_grad_norm=args.max_grad_norm,
+                )
+                stress_results.append(res)
+                all_regimes.append(res)
+                emit(format_stress_regime(res))
+            suites_out["stress"] = stress_results
+
+        if args.suite in ("order-trend", "all"):
+            emit("### SUITE: order-trend (2-way, 3-way, 4-way MUL scaling) ###")
+            emit()
+            order_results = []
+            for spec in ORDER_TREND_REGIMES:
+                res = _run_regime(
+                    spec,
+                    "order-trend",
+                    seeds,
+                    args.steps,
+                    lr=args.lr,
+                    max_grad_norm=args.max_grad_norm,
+                )
+                order_results.append(res)
+                all_regimes.append(res)
+            emit(format_order_trend_table(order_results))
+            suites_out["order-trend"] = order_results
+
+    except NonFiniteError as exc:
+        err_msg = f"ERROR: {exc}"
+        print(err_msg, file=sys.stderr)
+        if args.json_out:
+            _write_json(
+                args.json_out,
+                {
+                    "status": "failed",
+                    "suite": args.suite,
+                    "hyperparams": hyperparams,
+                    "seeds": seeds,
+                    "non_finite_count": 1,
+                    "error": exc.to_dict(),
+                    "suites": suites_out,
+                    "regimes": all_regimes,
+                },
+            )
+        if args.text_out:
+            text_chunks.append(err_msg)
+            _write_text(args.text_out, "\n".join(text_chunks) + "\n")
+        sys.exit(1)
+
+    emit("=" * 72)
+    emit("Read: 'interference BETTER' on MUL with 'TIE' on paired ADD control =")
+    emit("      specific non-additivity gain rather than extra compute.")
+    emit("=" * 72)
+
+    if args.text_out:
+        _write_text(args.text_out, "\n".join(text_chunks) + "\n")
+
+    if args.json_out:
+        report = {
+            "status": "ok",
+            "suite": args.suite,
+            "hyperparams": hyperparams,
+            "seeds": seeds,
+            "non_finite_count": sum(r["non_finite_count"] for r in all_regimes),
+            "suites": suites_out,
+            "regimes": all_regimes,
+        }
+        _write_json(args.json_out, report)
 
 
 if __name__ == "__main__":
