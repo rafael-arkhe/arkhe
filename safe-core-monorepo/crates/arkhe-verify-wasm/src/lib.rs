@@ -52,6 +52,7 @@ pub mod encoding;
 pub mod error;
 pub mod hash;
 pub mod merkle;
+pub mod mmr;
 pub mod quorum;
 pub mod signature;
 pub mod wasm;

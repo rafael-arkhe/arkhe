@@ -89,6 +89,30 @@ pub fn verify_inclusion(
     verify_inclusion_inner(leaf, leaf_index, tree_size, proof, root_hex).is_ok()
 }
 
+/// Confere uma prova de inclusão `AKG-MMR-v2` serializada em JSON (delegada a `arkhe-mmr`).
+///
+/// Nunca entra em pânico nem lança exceção em entrada malformada; devolve `false`.
+#[wasm_bindgen]
+pub fn verify_mmr_inclusion_v2(
+    leaf_hex: &str,
+    proof_json: &str,
+    expected_root_hex: &str,
+) -> bool {
+    crate::mmr::verify_mmr_inclusion_v2_inner(leaf_hex, proof_json, expected_root_hex).is_ok()
+}
+
+/// Confere uma prova de consistência M-para-N `AKG-MMR-v2` serializada em JSON (delegada a `arkhe-mmr`).
+///
+/// Nunca entra em pânico nem lança exceção em entrada malformada; devolve `false`.
+#[wasm_bindgen]
+pub fn verify_mmr_consistency_v2(
+    old_root_hex: &str,
+    new_root_hex: &str,
+    proof_json: &str,
+) -> bool {
+    crate::mmr::verify_mmr_consistency_v2_inner(old_root_hex, new_root_hex, proof_json).is_ok()
+}
+
 /// §2.1 — confere que ao menos `threshold` witnesses **distintos** e
 /// confiáveis assinaram `subject`.
 ///

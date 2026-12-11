@@ -463,6 +463,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "arkhe-mmr"
+version = "0.2.0"
+dependencies = [
+ "blake3",
+ "hex",
+ "serde",
+ "serde_json",
+ "wasm-bindgen",
+]
+
+[[package]]
 name = "arkhe-network"
 version = "0.1.0"
 dependencies = [
@@ -658,6 +669,7 @@ dependencies = [
 name = "arkhe-verify-wasm"
 version = "0.1.0"
 dependencies = [
+ "arkhe-mmr",
  "arkhe-verify-primitives",
  "base64 0.22.1",
  "ed25519-dalek",
@@ -687,6 +699,7 @@ version = "0.1.0"
 dependencies = [
  "arkhe-core",
  "arkhe-evidence",
+ "arkhe-mmr",
  "serde",
  "serde_json",
  "thiserror 1.0.69",
