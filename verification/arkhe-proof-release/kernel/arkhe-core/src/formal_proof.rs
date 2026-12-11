@@ -30,8 +30,29 @@ pub struct LicenseInput {
     pub artifact: Vec<u8>,
 }
 impl LicenseInput {
+    fn write_cbor_prefix(&self, hasher: &mut blake3::Hasher) {
+        // RFC 8949 encoded-key order: "artifact" (len 8) before "spdx_json" (len 9).
+        let mut h = canonical::CanonicalHasher::new(hasher);
+        h.write_map_header(2);
+        h.write_str("artifact");
+        h.write_array_header(self.artifact.len() as u64);
+        h.finish();
+    }
+
+    fn write_cbor_suffix(&self, hasher: &mut blake3::Hasher) {
+        let mut h = canonical::CanonicalHasher::new(hasher);
+        h.write_str("spdx_json");
+        h.write_str(&self.spdx_json);
+        h.finish();
+    }
+
     pub fn digest(&self) -> Digest32 {
-        commitment(b"AKG:LICENSE:INPUT:v1\0", self)
+        let mut hasher = blake3::Hasher::new();
+        hasher.update(b"AKG:LICENSE:INPUT:v1\0");
+        self.write_cbor_prefix(&mut hasher);
+        canonical::hash_u8_slice_elements_into(&self.artifact, &mut [&mut hasher]);
+        self.write_cbor_suffix(&mut hasher);
+        Digest32(*hasher.finalize().as_bytes())
     }
     pub fn sbom_digest(&self) -> Digest32 {
         Digest32::blake3(b"AKG:LICENSE:SPDX:v1\0", self.spdx_json.as_bytes())
@@ -49,8 +70,24 @@ pub struct LicenseOutput {
     pub artifact_digest: Digest32,
 }
 impl LicenseOutput {
+    fn write_cbor(&self, h: &mut canonical::CanonicalHasher<'_>) {
+        // RFC 8949 encoded-key order: "compatible" (10), "sbom_digest" (11), "artifact_digest" (15).
+        h.write_map_header(3);
+        h.write_field("compatible", &self.compatible)
+            .expect("typed proof data");
+        h.write_field("sbom_digest", &self.sbom_digest)
+            .expect("typed proof data");
+        h.write_field("artifact_digest", &self.artifact_digest)
+            .expect("typed proof data");
+    }
+
     pub fn digest(&self) -> Digest32 {
-        commitment(b"AKG:LICENSE:OUTPUT:v1\0", self)
+        let mut hasher = blake3::Hasher::new();
+        hasher.update(b"AKG:LICENSE:OUTPUT:v1\0");
+        let mut h = canonical::CanonicalHasher::new(&mut hasher);
+        self.write_cbor(&mut h);
+        h.finish();
+        Digest32(*hasher.finalize().as_bytes())
     }
 }
 
@@ -64,6 +101,84 @@ pub struct LicenseProof {
     pub worker_digest: Digest32,
     pub input: LicenseInput,
     pub output: LicenseOutput,
+}
+impl LicenseProof {
+    fn write_pco_cbor_prefix(&self, hasher: &mut blake3::Hasher) {
+        // ProofCarryingOutput::License RFC 8949 encoded-key order: "kind" (4), "proof" (5).
+        // LicenseProof RFC 8949 encoded-key order:
+        // "input" (5), "output" (6), "checker" (7), "spec_digest" (11),
+        // "intent_digest" (13), "policy_digest" (13), "worker_digest" (13).
+        let mut h = canonical::CanonicalHasher::new(hasher);
+        h.write_map_header(2);
+        h.write_str("kind");
+        h.write_str("License");
+        h.write_str("proof");
+        h.write_map_header(7);
+        h.write_str("input");
+        h.finish();
+        self.input.write_cbor_prefix(hasher);
+    }
+
+    fn write_pco_cbor_suffix(&self, hasher: &mut blake3::Hasher) {
+        self.input.write_cbor_suffix(hasher);
+        let mut h = canonical::CanonicalHasher::new(hasher);
+        h.write_str("output");
+        self.output.write_cbor(&mut h);
+        h.write_field("checker", &self.checker)
+            .expect("typed proof data");
+        h.write_field("spec_digest", &self.spec_digest)
+            .expect("typed proof data");
+        h.write_field("intent_digest", &self.intent_digest)
+            .expect("typed proof data");
+        h.write_field("policy_digest", &self.policy_digest)
+            .expect("typed proof data");
+        h.write_field("worker_digest", &self.worker_digest)
+            .expect("typed proof data");
+        h.finish();
+    }
+
+    /// Stream canonical CBOR for both `LicenseInput::digest` and
+    /// `ProofCarryingOutput::License::digest` in a single chunked pass over
+    /// `self.input.artifact`, invoking `on_artifact_chunk` once per raw chunk.
+    pub fn stream_digests_with_artifact_chunks(
+        &self,
+        mut on_artifact_chunk: impl FnMut(&[u8]),
+    ) -> (Digest32, Digest32) {
+        let mut input_hasher = blake3::Hasher::new();
+        input_hasher.update(b"AKG:LICENSE:INPUT:v1\0");
+        self.input.write_cbor_prefix(&mut input_hasher);
+
+        let mut proof_hasher = blake3::Hasher::new();
+        proof_hasher.update(b"AKG:FORMAL:PROOF:v1\0");
+        self.write_pco_cbor_prefix(&mut proof_hasher);
+
+        const IN_CHUNK: usize = 4096;
+        let mut cbor_buf = [0u8; IN_CHUNK * 2];
+        for chunk in self.input.artifact.chunks(IN_CHUNK) {
+            on_artifact_chunk(chunk);
+            let encoded_len = canonical::encode_u8_elements_into_buf(chunk, &mut cbor_buf);
+            let encoded = &cbor_buf[..encoded_len];
+            input_hasher.update(encoded);
+            proof_hasher.update(encoded);
+        }
+
+        self.input.write_cbor_suffix(&mut input_hasher);
+        self.write_pco_cbor_suffix(&mut proof_hasher);
+
+        (
+            Digest32(*input_hasher.finalize().as_bytes()),
+            Digest32(*proof_hasher.finalize().as_bytes()),
+        )
+    }
+
+    pub(crate) fn pco_digest(&self) -> Digest32 {
+        let mut hasher = blake3::Hasher::new();
+        hasher.update(b"AKG:FORMAL:PROOF:v1\0");
+        self.write_pco_cbor_prefix(&mut hasher);
+        canonical::hash_u8_slice_elements_into(&self.input.artifact, &mut [&mut hasher]);
+        self.write_pco_cbor_suffix(&mut hasher);
+        Digest32(*hasher.finalize().as_bytes())
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -187,6 +302,9 @@ pub struct PaymentProof {
 }
 impl ProofCarryingOutput {
     pub fn digest(&self) -> Digest32 {
-        commitment(b"AKG:FORMAL:PROOF:v1\0", self)
+        match self {
+            ProofCarryingOutput::License(proof) => proof.pco_digest(),
+            ProofCarryingOutput::PaymentMandate(_) => commitment(b"AKG:FORMAL:PROOF:v1\0", self),
+        }
     }
 }
