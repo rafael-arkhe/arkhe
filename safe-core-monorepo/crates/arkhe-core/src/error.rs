@@ -25,36 +25,36 @@ pub enum ArkheError {
     /// externa que não parseia, ou uma resposta bem-formada mas vazia na parte
     /// que se ia ler. A `String` é a descrição já formatada do erro original —
     /// repetir o pedido é a resposta habitual, corrigi-lo não é.
-    #[error("Internal error: {0}")]
+    #[error("Erro interno: {0}")]
     Internal(String),
 
     /// O recurso pedido não existe: identificador desconhecido, ou entidade
     /// removida entre a listagem e o acesso. A `String` identifica o recurso.
-    #[error("Not found: {0}")]
+    #[error("Não encontrado: {0}")]
     NotFound(String),
 
     /// O chamador passou uma entrada que não respeita o contrato da operação.
     /// Distinta de [`ArkheError::NotFound`]: o recurso pode perfeitamente
     /// existir — é o pedido em si que é inválido.
-    #[error("Invalid input: {0}")]
+    #[error("Entrada inválida: {0}")]
     InvalidInput(String),
 
     /// A autorização falhou: a identidade do chamador não tem direito a
     /// executar a ação. A `String` diz por que motivo foi negada, para que a
     /// recusa seja auditável e não apenas um "não".
-    #[error("Permission denied: {0}")]
+    #[error("Permissão negada: {0}")]
     PermissionDenied(String),
 
     /// A operação excedeu o prazo que lhe foi dado. Carrega o limite excedido
     /// (não o tempo realmente decorrido), formatado com `{0:?}` — é o valor de
     /// que quem trata o erro precisa para decidir se vale a pena repetir.
-    #[error("Timeout: {0:?}")]
+    #[error("Tempo limite excedido: {0:?}")]
     Timeout(std::time::Duration),
 
     /// Uma operação de (de)serialização falhou: bytes que não correspondem ao
     /// formato esperado, ou uma estrutura que não é representável no formato
     /// de destino.
-    #[error("Serialization error: {0}")]
+    #[error("Erro de serialização: {0}")]
     Serialization(String),
 
     /// Erro de origem externa que não vale a pena modelar. O `#[from]` faz o

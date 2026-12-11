@@ -16,18 +16,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             // Acquisition is online and authenticated by Cosign's TUF client.
             // The subsequent verify-run phase performs no network operations.
             let status=std::process::Command::new(&a[2]).arg("initialize").status()?;
-            if !status.success() { return Err("Cosign TUF initialization failed; no fallback".into()); }
-            let home=std::env::var_os("USERPROFILE").or_else(||std::env::var_os("HOME")).ok_or("home unavailable")?;
+            if !status.success() { return Err("falha na inicialização TUF do Cosign; sem fallback".into()); }
+            let home=std::env::var_os("USERPROFILE").or_else(||std::env::var_os("HOME")).ok_or("diretório home indisponível")?;
             let base=std::path::PathBuf::from(home).join(".sigstore/root");
             let candidate=[base.join("tuf-repo-cdn.sigstore.dev/targets/trusted_root.json"),base.join("targets/trusted_root.json")]
-                .into_iter().find(|p|p.is_file()).ok_or("authenticated Cosign root cache missing")?;
+                .into_iter().find(|p|p.is_file()).ok_or("cache de raiz autenticada do Cosign ausente")?;
             let json=fs::read_to_string(candidate)?;
             TrustedRoot::from_json(&json)?;
             let capture=Capture {root_sha256:sha256_hex(json.as_bytes()),captured_at_unix:SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs()};
             let dir=Path::new(&a[3]); fs::create_dir_all(dir)?;
             fs::write(dir.join("trusted_root.json"),json)?;
             fs::write(dir.join("capture.json"),serde_json::to_vec_pretty(&capture)?)?;
-            println!("Cosign TUF-authenticated trust captured; offline verification can now run");
+            println!("confiança autenticada via TUF do Cosign capturada; a verificação offline agora pode ser executada");
         }
         Some("capture-trust") if a.len()==3 => {
             let root=TrustedRoot::production().await?;
@@ -36,7 +36,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             let dir=Path::new(&a[2]); fs::create_dir_all(dir)?;
             fs::write(dir.join("trusted_root.json"),json)?;
             fs::write(dir.join("capture.json"),serde_json::to_vec_pretty(&capture)?)?;
-            println!("TUF-authenticated public trust snapshot captured");
+            println!("snapshot de confiança pública autenticado via TUF capturado");
         }
         Some("verify-run") if a.len()==9 => {
             let wasm=fs::read(&a[2])?; let bundle=fs::read(&a[3])?; let dir=Path::new(&a[4]);
@@ -47,15 +47,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             let mut report=execute_vectors(&module,&serde_json::from_slice(&fs::read(&a[7])?)?)?;
             report["wasm_sha256"]=serde_json::json!(sha256_hex(&wasm)); report["identity"]=serde_json::json!(&a[5]);
             fs::write(&a[8],serde_json::to_vec_pretty(&report)?)?;
-            println!("public attestation verified offline; production WASM policy vectors executed");
+            println!("atestação pública verificada offline; vetores de política WASM de produção executados");
         }
         Some("inspect-local-abi") if a.len()==5 => {
             let wasm=fs::read(&a[2])?; let engine=wasmtime::Engine::default(); let module=wasmtime::Module::new(&engine,&wasm)?;
             let report=execute_vectors(&module,&serde_json::from_slice(&fs::read(&a[3])?)?)?;
             fs::write(&a[4],serde_json::to_vec_pretty(&report)?)?;
-            println!("local ABI diagnostic only; no attestation claim");
+            println!("apenas diagnóstico de ABI local; sem alegação de atestação");
         }
-        _=>return Err("usage: release capture-trust DIR | verify-run WASM BUNDLE TRUST_DIR IDENTITY HASH VECTORS REPORT | inspect-local-abi WASM VECTORS REPORT".into()),
+        _=>return Err("uso: release capture-trust DIR | verify-run WASM BUNDLE TRUST_DIR IDENTITY HASH VECTORS REPORT | inspect-local-abi WASM VECTORS REPORT".into()),
     }
     Ok(())
 }

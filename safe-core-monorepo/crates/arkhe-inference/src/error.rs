@@ -5,19 +5,19 @@ use thiserror::Error;
 #[derive(Debug, Error)]
 pub enum InferenceError {
     /// Variant `ModelNotFound`.
-    #[error("Model not found: {0}")]
+    #[error("Modelo não encontrado: {0}")]
     ModelNotFound(String),
 
     /// Variant `LoadFailed`.
-    #[error("Model load failed: {0}")]
+    #[error("Falha ao carregar modelo: {0}")]
     LoadFailed(String),
 
     /// Variant `InferenceFailed`.
-    #[error("Inference failed: {0}")]
+    #[error("Falha na inferência: {0}")]
     InferenceFailed(String),
 
     /// Variant `ContextOverflow`.
-    #[error("Context length exceeded: requested {requested}, max {max}")]
+    #[error("Comprimento de contexto excedido: solicitado {requested}, máximo {max}")]
     ContextOverflow {
         /// Requested token count.
         requested: usize,
@@ -26,30 +26,30 @@ pub enum InferenceError {
     },
 
     /// Variant `UnsupportedCapability`.
-    #[error("Unsupported capability: {0}")]
+    #[error("Capacidade não suportada: {0}")]
     UnsupportedCapability(String),
 
     /// Variant `BackendNotAvailable`.
-    #[error("Backend not available: {0}. Enable feature '{1}' in Cargo.toml")]
+    #[error("Backend indisponível: {0}. Habilite a feature '{1}' em Cargo.toml")]
     BackendNotAvailable(String, String),
 
     /// Variant `Timeout`.
-    #[error("Timeout after {0:?}")]
+    #[error("Tempo limite excedido após {0:?}")]
     Timeout(std::time::Duration),
 
     /// Variant `NotReady`.
-    #[error("Engine not ready: {model_id}")]
+    #[error("Motor não está pronto: {model_id}")]
     NotReady {
         /// Identifier of the model that is not ready.
         model_id: ModelId,
     },
 
     /// Variant `InvalidRequest`.
-    #[error("Invalid request: {0}")]
+    #[error("Requisição inválida: {0}")]
     InvalidRequest(String),
 
     /// Variant `Internal`.
-    #[error("Internal inference error: {0}")]
+    #[error("Erro interno de inferência: {0}")]
     Internal(String),
 }
 
