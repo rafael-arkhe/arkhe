@@ -1,8 +1,16 @@
 # ARKHE OS — CLAUDE.md
-## Runtime Constitucional de Contêineres para Sistemas Escaláveis de IA
+## Runtime Constitucional de Containers para Sistemas de IA Escaláveis
 **Versão:** v∞.Ω.∇+++ v2.2
 **Arquiteto:** ORCID 0009-0005-2697-4668
 **Última atualização:** 2026-06-02
+
+---
+
+## 🌐 POLÍTICA DE IDIOMA (`pt-BR`)
+
+- **Padrão oficial:** Toda nova documentação, interface HTML/UI, guia operacional e mensagem voltada a pessoas usuárias ou desenvolvedoras deve ser escrita em **português do Brasil (`pt-BR`)**, conforme o glossário canônico [`docs/GLOSSARIO-PT-BR.md`](docs/GLOSSARIO-PT-BR.md).
+- **Validação obrigatória:** Execute `python3 tools/scripts/check_ptbr_hygiene.py` antes de commitar alterações. Termos `pt-PT` e documentos HTML sem `lang="pt-BR"` fora de `.github/ptbr-hygiene-expected.txt` bloqueiam o CI.
+- **Preservação técnica:** Termos criptográficos e de engenharia listados no glossário (`SHA-256`, `WASM`, `MMR`, `trust root`, nomes de crates Rust, comandos CLI e identificadores de API) permanecem em inglês.
 
 ---
 
@@ -12,24 +20,24 @@
 - **Versão:** v∞.Ω.∇+++
 - **Substratos:** 340 (227–570)
 - **Princípios:** 19 Invariantes Constitucionais
-- **Base de Contêiner:** debian:bookworm-slim
+- **Base de Container:** debian:bookworm-slim
 - **Camada Quântica:** ATIVADA (Qiskit 1.2, QuTiP 5.0)
 - **Status:** CANONIZED_CLEAN
-- **Missão:** Construir um runtime constitucional, verificável e escalável para sistemas autônomos de IA — onde cada substrato é selado, cada invariante é verificado e cada ação é ancorada na TemporalChain.
+- **Missão:** Construir um runtime constitucional, verificável e escalável para sistemas autônomos de IA — onde cada substrato é selado, cada invariante é verificada e cada ação é ancorada na TemporalChain.
 
 ---
 
 ## 📜 PRINCÍPIOS CONSTITUCIONAIS (19 Invariantes)
 
 ### Família Ghost (Integridade)
-- **Ghost-1 — Integridade de Substrato:** Todos os hashes de substrato devem corresponder a manifest.sha3
-- **Ghost-2 — Selo do Contêiner:** O selo do contêiner deve estar presente e válido
-- **Ghost-3 — Verificação Cruzada de Substratos:** Todas as dependências entre substratos devem ser resolvidas
+- **Ghost-1 — Integridade de Substratos:** Todos os hashes de substrato devem corresponder a `manifest.sha3`
+- **Ghost-2 — Selo do Manifesto:** O selo do container deve estar presente e válido
+- **Ghost-3 — Verificação entre Substratos:** Todas as dependências entre substratos devem resolver
 
 ### Família Loopseal (Auditabilidade)
-- **Loopseal-1 — Âncora na TemporalChain:** Toda ação deve ser ancorada na TemporalChain
-- **Loopseal-2 — Imutabilidade do Log de Provas:** Os logs devem ser append-only e evidentes contra adulteração
-- **Loopseal-3 — Completude da Trilha de Auditoria:** Todas as operações devem deixar uma trilha de auditoria completa
+- **Loopseal-1 — Âncora Temporal:** Toda ação deve ser ancorada na TemporalChain
+- **Loopseal-2 — Imutabilidade do Log de Provas:** Os logs devem ser append-only e à prova de adulteração
+- **Loopseal-3 — Completude da Trilha de Auditoria:** Todas as operações devem deixar trilha de auditoria completa
 
 ### Família Gap (Limites)
 - **Gap-1 — Limites de Φ_C:** 0.577350 < Φ_C ≤ 0.999900
@@ -37,21 +45,21 @@
 - **Gap-3 — Consistência Dimensional:** A contagem de invariantes deve corresponder às dimensões da matriz de pesos
 
 ### Família Runtime (Execução)
-- **Runtime-1 — Isolamento de Contêiner:** Deve executar em ambiente de contêiner isolado
-- **Runtime-2 — Integridade do Venv:** O ambiente Python deve estar isolado em /arkhe/venv
+- **Runtime-1 — Isolamento de Container:** Deve executar em ambiente de container isolado
+- **Runtime-2 — Integridade de Venv:** O ambiente Python deve permanecer isolado em `/arkhe/venv`
 - **Runtime-3 — Resposta de Healthcheck:** O healthcheck deve passar a cada 60s
 
-### Família Ética (227-F)
+### Família Ethics (227-F)
 - **Ethics-1 — Alinhamento 227-F:** Todas as ações devem estar alinhadas à ética constitucional
 - **Ethics-2 — Minimização de Dados:** Apenas os dados estritamente necessários podem ser coletados ou transmitidos
 
-### Família Simplicidade (Complexidade)
-- **Simplicity-1 — Complexidade de Código:** A complexidade ciclomática não deve exceder o limiar definido
+### Família Simplicity (Complexidade)
+- **Simplicity-1 — Complexidade de Código:** A complexidade ciclomática não pode exceder o limiar definido
 - **Simplicity-2 — Superfície de Dependências:** A árvore de dependências deve ser mínima e auditada
 
 ### Meta-Invariantes
 - **Correlation-1 — Validade de Referências Cruzadas:** Referências entre substratos devem ser verificadas
-- **Gravity-1 — Consistência Temporal:** Os timestamps devem ser monotônicos e sincronizados
+- **Gravity-1 — Consistência Temporal:** Timestamps devem ser monotônicos e sincronizados
 - **Provenance-1 — Notarização TLSNotary:** Comunicações externas devem ser notarizadas
 
 ---

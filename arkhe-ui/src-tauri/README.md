@@ -48,7 +48,7 @@ Duas notas que valem mais do que a assinatura:
 
 1. **O I/O vive no comando, não na biblioteca.** `arkhe-verify` é `&[u8]`-only
    por desenho — sem `Path` e sem I/O, para que o mesmo core compile para wasm
-   (`arkhe-verify-wasm`). Este casco é o lado que tem sistema de ficheiros:
+   (`arkhe-verify-wasm`). Este casco é o lado que tem sistema de arquivos:
    lê **uma vez** e entrega os mesmos bytes às duas funções, para que o digest
    e o cabeçalho não possam descrever arquivos diferentes.
 2. **Conteúdo inválido não é erro.** O único `Err` é a falha de leitura. Um
@@ -79,7 +79,7 @@ Windows, e os PNG + `.icns` porque o empacotamento de Linux/macOS os pede. A dec
 [`icons/PROVISORIO.md`](icons/PROVISORIO.md), com o layout dos bytes, o sha256 e
 como foi validado.
 
-`bundle.icon` está declarado apontando para esse ficheiro:
+`bundle.icon` está declarado apontando para esse arquivo:
 
 ```json
 "bundle": { "icon": ["icons/32x32.png", "icons/128x128.png",
@@ -105,7 +105,7 @@ configuração que dispense o ícone.
 
 ### Medido: o que o `cargo check` realmente prova sobre o ícone
 
-Vale a pena registar, porque condiciona o valor do gate. Não é só "o ficheiro
+Vale a pena registar, porque condiciona o valor do gate. Não é só "o arquivo
 existe": o `tauri::generate_context!()` **analisa o ícone**. Substituindo-o por
 lixo, o check volta a 101:
 
@@ -142,25 +142,25 @@ TAURI_CONFIG='{"bundle":{"icon":["C:/Windows/ACU.ico"]}}' cargo check --all-targ
 ```
 
 Isso **já não é preciso**: com `icons/icon.ico` presente, `cargo check` passa
-limpo. O comando fica registado porque foi assim que o bloqueio foi isolado, e
+limpo. O comando fica registrado porque foi assim que o bloqueio foi isolado, e
 não como configuração do projecto — produzia um binário cujo ícone de recurso era
 o de outro programa.
 
 ## Versões
 
-Medidas no registo (`cargo info`, `npm view`), não presumidas:
+Medidas no registro (`cargo info`, `npm view`), não presumidas:
 
 | Crate / pacote | Versão | Porquê |
 | --- | --- | --- |
 | `tauri` | `2.11.5` | o stable; `3.0.0-alpha.0` existe e **não** é usado |
 | `tauri-build` | `2.6.3` | o par do `tauri` 2.11.5 |
-| `tauri-cli` (npm) | `2.11.4` | casa com o `tauri-cli` do registo |
-| `@tauri-apps/api` (npm) | `2.11.1` | o `latest` do registo; é o lado JS do IPC (`invoke`) |
+| `tauri-cli` (npm) | `2.11.4` | casa com o `tauri-cli` do registro |
+| `@tauri-apps/api` (npm) | `2.11.1` | o `latest` do registro; é o lado JS do IPC (`invoke`) |
 
 ## O updater: referência, relays e servidores Blossom
 
 Configuração medida, não preferida. Tudo abaixo foi verificado em **2026-09-15**
-contra o código dos crates no registo e contra a rede real. As linhas citadas são
+contra o código dos crates no registro e contra a rede real. As linhas citadas são
 as do crate tal como está em `~/.cargo/registry/src/index.crates.io-*/`.
 
 ### A referência: porque **não** tem `stable`
@@ -285,8 +285,8 @@ Dois efeitos secundários confirmam que o silêncio é a escolha certa:
   `hashtree` faz leitura por pares. O `with_servers` corre **depois** disso e
   apaga essa entrada. (Não foi medido com daemon a correr nesta máquina — estava
   parado, `htree status` → *Daemon not running*.)
-- **A configuração do utilizador.** O `new` carrega o `~/.hashtree/config.toml`
-  **do utilizador** (`lib.rs:403`). Declarar a lista no `tauri.conf.json` da app
+- **A configuração do usuário.** O `new` carrega o `~/.hashtree/config.toml`
+  **do usuário** (`lib.rs:403`). Declarar a lista no `tauri.conf.json` da app
   passa a sobrepor-se à escolha de quem usa a app.
 
 Por isso: `blossomServers` fica de fora. Os por omissão já são um superconjunto
@@ -307,8 +307,8 @@ depois de publicar:
 
 A verificação de que a lista declarada **basta**, e não apenas que o release
 resolve, foi feita isolando o conjunto. O `htree install --check` do CLI lê os
-relays do `~/.hashtree/config.toml` do utilizador — **não** do `tauri.conf.json`
-— portanto mede o conjunto, não o ficheiro. Com o `config.toml` reduzido aos três
+relays do `~/.hashtree/config.toml` do usuário — **não** do `tauri.conf.json`
+— portanto mede o conjunto, não o arquivo. Com o `config.toml` reduzido aos três
 declarados, o `--check` resolveu `0.2.2` com **zero erros de relay**. Com o
 `config.toml` reduzido a `wss://relay.iris.to` — o nome que circula como "o relay
 padrão" — o mesmo comando falha, exit 1:

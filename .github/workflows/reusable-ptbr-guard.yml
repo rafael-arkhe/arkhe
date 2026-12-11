@@ -1,0 +1,147 @@
+name: Reusable pt-BR Governance Guard
+
+on:
+  workflow_call:
+    inputs:
+      check_html_lang:
+        description: 'Validar lang="pt-BR" em arquivos .html'
+        type: boolean
+        default: true
+      check_pt_pt_lexicon:
+        description: "Detectar vocabulário pt-PT proibido conforme glossário canônico"
+        type: boolean
+        default: true
+      check_i18n_catalogs:
+        description: "Auditar nomenclatura de locales e cobertura de chaves i18n"
+        type: boolean
+        default: true
+      check_docs_language:
+        description: "Verificar idioma pt-BR na documentação raiz e em docs/"
+        type: boolean
+        default: true
+      baseline_path:
+        description: "Caminho opcional do arquivo de baseline por repositório"
+        type: string
+        default: ".github/ptbr-baseline.json"
+      glossary_ref:
+        description: "Commit SHA ou tag opcional de rafael-arkhe/arkhe para o glossário e validador"
+        type: string
+        default: ""
+      artifact_name:
+        description: "Nome do artefato JSON de auditoria publicado pelo workflow"
+        type: string
+        default: "ptbr-governance-report"
+      fail_on_regression:
+        description: "Falhar o job quando novas regressões fora do baseline forem encontradas"
+        type: boolean
+        default: true
+      exclude_paths:
+        description: "Lista separada por vírgulas de prefixos/caminhos adicionais a ignorar"
+        type: string
+        default: ""
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ptbr-guard:
+    name: pt-BR Governance & i18n Audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout target repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Resolve centralized governance ref
+        id: gov
+        env:
+          INPUT_GLOSSARY_REF: ${{ inputs.glossary_ref }}
+          WORKFLOW_REF: ${{ github.workflow_ref }}
+          CURRENT_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$INPUT_GLOSSARY_REF" ]]; then
+            echo "use_local=false" >> "$GITHUB_OUTPUT"
+            echo "ref=${INPUT_GLOSSARY_REF}" >> "$GITHUB_OUTPUT"
+          elif [[ "$CURRENT_REPO" == "rafael-arkhe/arkhe" && -f "governance/ptbr-glossary.v1.json" && -f "tools/scripts/ptbr_guard.py" ]]; then
+            echo "use_local=true" >> "$GITHUB_OUTPUT"
+            echo "ref=" >> "$GITHUB_OUTPUT"
+          else
+            extracted="${WORKFLOW_REF##*@}"
+            echo "use_local=false" >> "$GITHUB_OUTPUT"
+            echo "ref=${extracted}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout centralized governance tools (rafael-arkhe/arkhe)
+        if: steps.gov.outputs.use_local != 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: rafael-arkhe/arkhe
+          ref: ${{ steps.gov.outputs.ref }}
+          path: .ptbr-guard-tools
+          sparse-checkout: |
+            governance
+            tools/scripts
+          persist-credentials: false
+
+      - name: Validate glossary schema & doc sync (arkhe hub)
+        if: steps.gov.outputs.use_local == 'true'
+        run: |
+          python3 tools/scripts/generate_ptbr_glossary_doc.py --check
+
+      - name: Run pt-BR governance guard
+        id: guard
+        env:
+          USE_LOCAL: ${{ steps.gov.outputs.use_local }}
+          CHECK_HTML_LANG: ${{ inputs.check_html_lang }}
+          CHECK_PT_PT_LEXICON: ${{ inputs.check_pt_pt_lexicon }}
+          CHECK_I18N_CATALOGS: ${{ inputs.check_i18n_catalogs }}
+          CHECK_DOCS_LANGUAGE: ${{ inputs.check_docs_language }}
+          BASELINE_PATH: ${{ inputs.baseline_path }}
+          FAIL_ON_REGRESSION: ${{ inputs.fail_on_regression }}
+          EXCLUDE_PATHS: ${{ inputs.exclude_paths }}
+          REPO_NAME: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if [[ "$USE_LOCAL" == "true" ]]; then
+            TOOL_ROOT="."
+          else
+            TOOL_ROOT=".ptbr-guard-tools"
+          fi
+
+          ARGS=(
+            "--repo-root" "."
+            "--glossary" "${TOOL_ROOT}/governance/ptbr-glossary.v1.json"
+            "--schema" "${TOOL_ROOT}/governance/ptbr-glossary.schema.json"
+            "--report-out" "ptbr-audit-report.json"
+            "--repository-name" "${REPO_NAME}"
+            "--check-html-lang" "${CHECK_HTML_LANG:-true}"
+            "--check-pt-pt-lexicon" "${CHECK_PT_PT_LEXICON:-true}"
+            "--check-i18n-catalogs" "${CHECK_I18N_CATALOGS:-true}"
+            "--check-docs-language" "${CHECK_DOCS_LANGUAGE:-true}"
+            "--fail-on-regression" "${FAIL_ON_REGRESSION:-true}"
+          )
+
+          if [[ -n "${BASELINE_PATH:-}" && -f "${BASELINE_PATH}" ]]; then
+            ARGS+=("--baseline" "${BASELINE_PATH}")
+          fi
+
+          if [[ -n "${EXCLUDE_PATHS:-}" ]]; then
+            ARGS+=("--exclude-paths" "${EXCLUDE_PATHS}")
+          fi
+
+          python3 "${TOOL_ROOT}/tools/scripts/ptbr_guard.py" "${ARGS[@]}"
+
+      - name: Upload standardized pt-BR audit artifact
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ${{ inputs.artifact_name || 'ptbr-governance-report' }}
+          path: ptbr-audit-report.json
+          if-no-files-found: warn
+          retention-days: 30

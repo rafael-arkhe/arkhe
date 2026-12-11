@@ -149,7 +149,7 @@ describe('App semantics — landmarks, navegação shell e hierarquia de cabeça
     expect(skipped).toHaveLength(0);
 
     expect(container.textContent).not.toContain('npm run tauri:dev');
-    expect(container.textContent).not.toContain('Procurar actualizações');
+    expect(container.textContent).not.toContain('Procurar atualizações');
     expect(container.querySelector('#model-path')).toBeNull();
     expect(container.querySelector('p.app__capability-note[role="note"]')).not.toBeNull();
 
@@ -256,10 +256,10 @@ describe('App semantics — landmarks, navegação shell e hierarquia de cabeça
     ]);
 
     for (const [result, expectedHeading] of [
-      [{ kind: 'unavailable' } as InspectionResult, 'Inspecção indisponível no navegador'],
+      [{ kind: 'unavailable' } as InspectionResult, 'Inspeção indisponível no navegador'],
       [
         { kind: 'failed', message: 'ENOENT' } as InspectionResult,
-        'Não foi possível inspeccionar o modelo',
+        'Não foi possível inspecionar o modelo',
       ],
     ] as const) {
       ggufState.inspectGgufModel.mockResolvedValueOnce(result);
@@ -286,20 +286,20 @@ describe('App semantics — landmarks, navegação shell e hierarquia de cabeça
     ]);
 
     const updateButton = [...container.querySelectorAll('button')].find(
-      (btn) => btn.textContent === 'Procurar actualizações',
+      (btn) => btn.textContent === 'Procurar atualizações',
     )!;
     click(updateButton);
     await flushMicrotasks();
 
     expect([...container.querySelectorAll('h2')].map((el) => el.textContent)).toEqual([
       'Actualizações da aplicação',
-      'Actualização disponível',
+      'Atualização disponível',
     ]);
 
     for (const [result, expectedHeading] of [
       [
         { kind: 'failed', message: 'timeout' } as UpdateCheck,
-        'Não foi possível verificar actualizações',
+        'Não foi possível verificar atualizações',
       ],
       [{ kind: 'unavailable' } as UpdateCheck, 'Consulta indisponível no navegador'],
       [{ kind: 'no-release' } as UpdateCheck, 'Nenhuma versão publicada'],

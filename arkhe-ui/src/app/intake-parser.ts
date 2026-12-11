@@ -1,11 +1,13 @@
 /**
- * Leitura e classificação local de ficheiros de verificação no navegador.
+ * Leitura e classificação local de arquivos de verificação no navegador.
  *
- * Tudo corre localmente sobre `File.text()` — sem pedidos de rede e antes de
+ * Tudo ocorre localmente sobre `File.text()` — sem pedidos de rede e antes de
  * qualquer chamada ao módulo WASM. Rejeita pacotes `.ovb` (ZIP/CBOR, ainda não
- * suportados no verificador do navegador), ficheiros acima de 5 MB e JSON
+ * suportados no verificador do navegador), arquivos acima de 5 MB e JSON
  * malformado ou de forma desconhecida.
  */
+
+import { PT_BR } from '../i18n/pt-BR';
 
 export const MAX_FILE_BYTES = 5 * 1024 * 1024;
 
@@ -40,12 +42,7 @@ const ATTESTATION_KEYS = [
   'signature_hex',
 ] as const;
 
-const TRUST_ROOT_BUNDLE_KEYS = [
-  'trust_root',
-  'trustRoot',
-  'trust_roots',
-  'trusted_keys',
-] as const;
+const TRUST_ROOT_BUNDLE_KEYS = ['trust_root', 'trustRoot', 'trust_roots', 'trusted_keys'] as const;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -69,15 +66,15 @@ export function formatFileSize(bytes: number): string {
   return `${kb.toFixed(1)} KB`;
 }
 
-/** Rótulo em português europeu para o badge de classificação do ficheiro. */
+/** Rótulo em português do Brasil para o badge de classificação do arquivo. */
 export function roleLabel(role: ClassifiedRole): string {
   switch (role) {
     case 'attestation':
-      return 'Atestação';
+      return PT_BR.app.intake.roles.attestation;
     case 'trust-root':
-      return 'Trust root';
+      return PT_BR.app.intake.roles.trustRoot;
     case 'bundle':
-      return 'Atestação + Trust root';
+      return PT_BR.app.intake.roles.bundle;
   }
 }
 
@@ -136,15 +133,13 @@ export async function parseIntakeFiles(files: readonly File[]): Promise<IntakeRe
     const lowerName = file.name.toLowerCase();
 
     if (lowerName.endsWith('.ovb')) {
-      result.errors.push(
-        `Ficheiro "${file.name}": os pacotes .ovb ainda não são suportados no verificador do navegador. Carregue os ficheiros .json de atestação e trust root.`,
-      );
+      result.errors.push(PT_BR.app.intake.errors.ovbUnsupported(file.name));
       continue;
     }
 
     if (file.size > MAX_FILE_BYTES) {
       result.errors.push(
-        `Ficheiro "${file.name}" excede o limite de 5 MB (${formatFileSize(file.size)}).`,
+        PT_BR.app.intake.errors.fileTooLarge(file.name, formatFileSize(file.size)),
       );
       continue;
     }
@@ -153,14 +148,12 @@ export async function parseIntakeFiles(files: readonly File[]): Promise<IntakeRe
     try {
       rawText = await file.text();
     } catch {
-      result.errors.push(`Não foi possível ler o ficheiro "${file.name}".`);
+      result.errors.push(PT_BR.app.intake.errors.readFailed(file.name));
       continue;
     }
 
     if (isZipSignature(rawText)) {
-      result.errors.push(
-        `Ficheiro "${file.name}": arquivos ZIP/.ovb ainda não são suportados no verificador do navegador. Carregue os ficheiros .json de atestação e trust root.`,
-      );
+      result.errors.push(PT_BR.app.intake.errors.zipUnsupported(file.name));
       continue;
     }
 
@@ -168,17 +161,13 @@ export async function parseIntakeFiles(files: readonly File[]): Promise<IntakeRe
     try {
       parsed = JSON.parse(rawText);
     } catch {
-      result.errors.push(
-        `Ficheiro "${file.name}" não contém JSON válido. Verifique a sintaxe e tente novamente.`,
-      );
+      result.errors.push(PT_BR.app.intake.errors.invalidJson(file.name));
       continue;
     }
 
     const classified = classifyParsedJson(parsed, rawText);
     if (classified.kind === 'unknown') {
-      result.errors.push(
-        `Ficheiro "${file.name}" não corresponde a uma atestação nem a um trust root JSON reconhecido.`,
-      );
+      result.errors.push(PT_BR.app.intake.errors.unrecognizedJson(file.name));
       continue;
     }
 
