@@ -62,7 +62,7 @@ jobs:
           python -m rsi_evidence validate /tmp/rsi-ci-evidence/rsi_step_delta_v3_3_sharp.json
 
       - name: Upload canonical evidence digest artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: arkhe-rsi-evidence-bundle
           path: /tmp/rsi-ci-evidence/rsi_step_delta_v3_3_sharp.json
