@@ -40,3 +40,13 @@ export {
   statusBadgeVariants,
   type StatusBadgeProps,
 } from './StatusBadge';
+export {
+  Textarea,
+  textareaVariants,
+  type TextareaProps,
+} from './Textarea';
+export {
+  FileDropzone,
+  fileDropzoneVariants,
+  type FileDropzoneProps,
+} from './FileDropzone';

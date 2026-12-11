@@ -1,8 +1,8 @@
 /* Arkhe UI — ponto de entrada de estilos.
    `@import "tailwindcss"` primeiro (define as camadas), tokens depois. */
 
-@import 'tailwindcss';
-@import '../tokens/arkhe-tokens.css';
+@import "tailwindcss";
+@import "../tokens/arkhe-tokens.css";
 
 /* Os utilitários usados pelos componentes vivem em src/**. Declaramos a
    raiz de varrimento explicitamente para não depender da auto-detecção.
@@ -19,8 +19,8 @@
    COMENTÁRIOS deste CSS também. Escrever o nome de um token ou de uma
    utilidade num comentário basta para o emitir no `dist/` — foi assim que
    este comentário, na primeira versão, acrescentou 88 bytes à biblioteca. */
-@source '../';
-@source not '../app';
+@source "../";
+@source not "../app";
 
 @utility focus-ring {
   outline-color: var(--focus-ring);
@@ -32,14 +32,43 @@
   }
 }
 
+@utility focus-within-ring {
+  outline-color: var(--focus-ring);
+
+  &:focus-visible,
+  &:has(:focus-visible) {
+    outline-style: solid;
+    outline-width: 2px;
+    outline-offset: 2px;
+  }
+
+  @supports not selector(:has(*)) {
+    &:focus-within {
+      outline-style: solid;
+      outline-width: 2px;
+      outline-offset: 2px;
+    }
+  }
+}
+
 @layer base {
   html {
     color-scheme: dark;
     scroll-padding-top: 4rem;
   }
 
-  [data-theme='light'] {
+  [data-theme="dark"] {
+    color-scheme: dark;
+  }
+
+  [data-theme="light"] {
     color-scheme: light;
+  }
+
+  @media (prefers-color-scheme: light) {
+    :root:not([data-theme]) {
+      color-scheme: light;
+    }
   }
 
   body {

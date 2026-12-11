@@ -105,40 +105,11 @@
         </aside>
     </main>
 
+    <script src="../catedral_shared/clareira_fractal.js"></script>
     <script>
-        let t = 0, d = 20, W, w = 200, systemAlpha = 0.3;
         let jwtToken = null;
-        const reducedMotionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
-        let isPaused = reducedMotionQuery.matches;
 
-        function updateMotionButton() {
-            const btn = document.getElementById('motion-toggle-btn');
-            if (!btn) return;
-            btn.setAttribute('aria-pressed', String(isPaused));
-            btn.textContent = isPaused ? '▶ Retomar Animação' : '⏸ Pausar Animação';
-        }
-
-        function setAnimationPaused(paused) {
-            isPaused = paused;
-            updateMotionButton();
-            if (isPaused) {
-                if (typeof noLoop === 'function') noLoop();
-            } else {
-                if (typeof loop === 'function') loop();
-            }
-        }
-
-        function initControls() {
-            updateMotionButton();
-            const motionBtn = document.getElementById('motion-toggle-btn');
-            if (motionBtn) {
-                motionBtn.addEventListener('click', () => setAnimationPaused(!isPaused));
-            }
-            if (typeof reducedMotionQuery.addEventListener === 'function') {
-                reducedMotionQuery.addEventListener('change', (e) => {
-                    if (e.matches) setAnimationPaused(true);
-                });
-            }
+        function initIccidControls() {
             const iccidInput = document.getElementById('iccid-input');
             if (iccidInput) {
                 iccidInput.addEventListener('input', validateLuhn);
@@ -150,25 +121,6 @@
                     e.preventDefault();
                     manifestICCID();
                 });
-            }
-        }
-
-        if (document.readyState === 'loading') {
-            document.addEventListener('DOMContentLoaded', initControls);
-        } else {
-            initControls();
-        }
-
-        function setup() {
-            const cnv = createCanvas(W = w * 2, W);
-            const container = document.getElementById('canvas-container');
-            if (container) cnv.parent(container);
-            colorMode(HSB);
-            setInterval(fetchData, 2000);
-            login();
-            if (isPaused) {
-                noLoop();
-                redraw();
             }
         }
 
@@ -257,7 +209,8 @@
                 if (response.status !== 200) return;
                 let data = await response.json();
 
-                systemAlpha = data.network ? data.network.alpha_network : 0.3;
+                const systemAlpha = data.network ? data.network.alpha_network : 0.3;
+                ClareiraFractal.setAlpha(systemAlpha);
                 document.getElementById('m-alpha').textContent = systemAlpha.toFixed(3);
                 document.getElementById('m-state').textContent =
                     systemAlpha > 0.95 ? '🛑 VETO' :
@@ -278,27 +231,17 @@
                     document.getElementById('net-nodes').textContent = data.network.active_nodes;
                 }
             } catch (e) {
-                systemAlpha = 0.3 + 0.5 * Math.abs(Math.sin(t / 100));
+                const systemAlpha = 0.3 + 0.5 * Math.abs(Math.sin(ClareiraFractal.getTime() / 100));
+                ClareiraFractal.setAlpha(systemAlpha);
                 document.getElementById('m-alpha').textContent = systemAlpha.toFixed(3) + ' (auto)';
             }
         }
 
-        function draw() {
-            background(w * sin(t / 31), .1);
-            F = u => tan(t / 71) * d * (int(u / d) % 2 ? -1 : 1);
-            strokeWeight(d - 2);
-            for (let x = 0; x < W; x += d) {
-                for (let y = 0; y < W; y += d) {
-                    M = mag(x - w, y - w);
-                    stroke(M / w * 360, w, w, .4);
-                    let r = w * (1.1 - systemAlpha * 0.5);
-                    M < r ? point(x + F(y), y + F(x)) : 0;
-                }
-            }
-            if (!isPaused) {
-                t++;
-            }
-        }
+        ClareiraFractal.init({
+            onInit: initIccidControls,
+            onSetup: login,
+            fetchMetrics: fetchData,
+        });
     </script>
 </body>
 </html>

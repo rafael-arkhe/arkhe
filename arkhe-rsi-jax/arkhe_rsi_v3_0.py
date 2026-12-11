@@ -294,16 +294,25 @@ def _train_step(params, ens_key, eta, n_samples, clip):
 
 
 def train_min_entropy(state, ens_key, eta=0.5, steps=80,
-                      n_samples=ENSEMBLE_N, clip=10.0):
+                      n_samples=ENSEMBLE_N, clip=10.0, eval_key=None):
     """Minimiza S(rho) por SGD em TODOS os parametros, com chave de ensemble
-    FIXA. Retorna (novo_estado, historico_S, historico_gnorm)."""
+    FIXA de treino. Se `eval_key` for fornecido (disjunto de `ens_key`),
+    registra o historico de S(rho) avaliado na chave held-out.
+    Retorna (novo_estado, historico_S, historico_gnorm)."""
     params = (state.B, state.W1, state.b1, state.W2, state.b2, state.Lambda)
     S_hist, g_hist = [], []
     for _ in range(steps):
         params, S, gnorm = _train_step(params, ens_key, eta, n_samples, clip)
         if not bool(jnp.isfinite(S)):
             break
-        S_hist.append(float(S))
+        if eval_key is not None:
+            B, W1, b1, W2, b2, Lambda = params
+            rho_eval = density_matrix(Lambda, B, W1, b1, W2, b2, eval_key,
+                                      n_samples=n_samples)
+            S_logged = von_neumann_entropy(rho_eval)
+        else:
+            S_logged = S
+        S_hist.append(float(S_logged))
         g_hist.append(float(gnorm))
     B, W1, b1, W2, b2, Lambda = params
     new_state = state.replace(B=B, W1=W1, b1=b1, W2=W2, b2=b2, Lambda=Lambda)
@@ -319,17 +328,19 @@ def main():
     print("ARKHE-RSI-v3.0 — DEMONSTRACAO JAX (corrigida)")
     print("=" * 70)
 
-    key = random.PRNGKey(SEED)
-    state = RSIState(DIM, key)
+    root_key = random.PRNGKey(SEED)
+    (k_init, k_diag, k_rec, k_rec_eval, k_rec_noise,
+     k_train, k_eval, k_noise) = random.split(root_key, 8)
+    state = RSIState(DIM, k_init)
 
     # [1] M != 0 (R e de fato nao-linear)
-    key, k1 = random.split(key)
+    k_diag, k1 = random.split(k_diag)
     I0, J0 = sample_pair(state.Lambda, k1)
     M = membrane(I0, J0, state.B, state.W1, state.b1, state.W2, state.b2)
     print(f"\n[1] ||M|| = {jnp.linalg.norm(M):.6f}  (nao-zero => R nao-linear)")
 
     # [2] rho misto: rank > 1, S > 0, P < 1
-    key, k = random.split(key)
+    k_diag, k = random.split(k_diag)
     rho = density_matrix(state.Lambda, state.B, state.W1, state.b1,
                          state.W2, state.b2, k, n_samples=ENSEMBLE_N)
     eigvals = jnp.linalg.eigvalsh(rho)
@@ -343,7 +354,7 @@ def main():
     assert rank > 1 and S > 0.0 and P < 1.0
 
     # [3] Gradiente via autodiff
-    key, k = random.split(key)
+    k_diag, k = random.split(k_diag)
     grad_S = grad(sharpness_of_W1)(state.W1.flatten(), state, k)
     gnorm = float(jnp.linalg.norm(grad_S))
     print(f"[3] ||grad_W1 S(rho)|| = {gnorm:.6e}  "
@@ -358,16 +369,15 @@ def main():
 
     # [5] Recursao: dinamica pura (chave FIXA) vs. piso de ruido de amostragem
     print(f"\n[5] Recursao mestra (20 passos):")
-    fixed_key = random.PRNGKey(777)          # mesma chave em todos os passos
     S_dyn, P_hist, F_hist = [], [], []
     state_rec = state
     for _ in range(20):
-        key, k = random.split(key)
+        k_rec, k = random.split(k_rec)
         state_rec = recursion_step(state_rec, k)
         # medida com chave FIXA => variacao reflete so a deriva de Lambda
         rho_n = density_matrix(state_rec.Lambda, state_rec.B, state_rec.W1,
                                state_rec.b1, state_rec.W2, state_rec.b2,
-                               fixed_key, n_samples=ENSEMBLE_N)
+                               k_rec_eval, n_samples=ENSEMBLE_N)
         S_dyn.append(float(von_neumann_entropy(rho_n)))
         P_hist.append(float(purity(rho_n)))
         F_hist.append(float(fidelity(state_rec.I, state_rec.J)))
@@ -375,7 +385,7 @@ def main():
     # piso de ruido: S com Lambda FIXO (o inicial) sob re-amostragem
     noise = []
     for _ in range(20):
-        key, k = random.split(key)
+        k_rec_noise, k = random.split(k_rec_noise)
         rho_n = density_matrix(state.Lambda, state.B, state.W1, state.b1,
                                state.W2, state.b2, k, n_samples=ENSEMBLE_N)
         noise.append(float(von_neumann_entropy(rho_n)))
@@ -392,21 +402,21 @@ def main():
     print(f"    => {verdict}")
 
     # [6] Treinamento por gradiente: minimizar S(rho) sobre TODOS os parametros
-    print(f"\n[6] Treinamento (SGD, minimiza S(rho), chave de ensemble FIXA):")
-    train_key = random.PRNGKey(2024)          # chave de ensemble fixa
+    print(f"\n[6] Treinamento (SGD, minimiza S(rho), avaliacao em chave held-out):")
     eta = 0.5
     trained, S_train, g_train = train_min_entropy(
-        state, train_key, eta=eta, steps=80, n_samples=ENSEMBLE_N)
+        state, k_train, eta=eta, steps=80, n_samples=ENSEMBLE_N,
+        eval_key=k_eval)
     S_start, S_end = float(S_train[0]), float(S_train[-1])
     drop = S_start - S_end
     print(f"    eta = {eta}, passos = {len(S_train)}")
-    print(f"    S: {S_start:.4f} -> {S_end:.4f}  (queda {drop:.4f})")
+    print(f"    S (held-out): {S_start:.4f} -> {S_end:.4f}  (queda {drop:.4f})")
     print(f"    ||grad|| final = {float(g_train[-1]):.4e}")
 
     # piso de ruido nos PARAMETROS TREINADOS: std de S sob re-amostragem
     noise_tr = []
     for _ in range(30):
-        key, k = random.split(key)
+        k_noise, k = random.split(k_noise)
         rho_n = density_matrix(trained.Lambda, trained.B, trained.W1,
                                trained.b1, trained.W2, trained.b2, k,
                                n_samples=ENSEMBLE_N)
@@ -414,11 +424,11 @@ def main():
     noise_tr = jnp.array(noise_tr)
     noise_tr_std = float(jnp.std(noise_tr))
     rho_tr = density_matrix(trained.Lambda, trained.B, trained.W1, trained.b1,
-                            trained.W2, trained.b2, train_key,
+                            trained.W2, trained.b2, k_eval,
                             n_samples=ENSEMBLE_N)
     rank_tr = int(jnp.sum(jnp.linalg.eigvalsh(rho_tr) > 1e-6))
     print(f"    piso de ruido (params treinados): std(S) = {noise_tr_std:.4f}")
-    print(f"    rank(rho) treinado = {rank_tr} (vs {rank} inicial)  "
+    print(f"    rank(rho) treinado (held-out) = {rank_tr} (vs {rank} inicial)  "
           f"P treinado = {float(purity(rho_tr)):.4f}")
     dominates = drop > 3 * noise_tr_std
     print(f"    => queda de S {'DOMINA' if dominates else 'NAO domina'} o "

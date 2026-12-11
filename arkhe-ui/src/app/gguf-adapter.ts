@@ -40,9 +40,9 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { open } from '@tauri-apps/plugin-dialog';
 
-import type { AttestationReport } from './verify-adapter';
+import { PT_PT } from '../i18n/pt-PT';
 
-/** Os nomes dos comandos, registados em `src-tauri/src/lib.rs`. */
+/** O nome do comando, registado em `src-tauri/src/lib.rs`. */
 const INSPECT_COMMAND = 'inspect_gguf_model';
 const VERIFY_MODEL_COMMAND = 'verify_model_attestation';
 
@@ -198,8 +198,7 @@ export async function inspectGgufModel(path: string): Promise<InspectionResult> 
   if (inspection === null) {
     return {
       kind: 'failed',
-      message:
-        'a resposta de `inspect_gguf_model` não tem a forma declarada — não é interpretada em vez de adivinhada',
+      message: PT_PT.errors.adapter.ggufUnexpectedShape,
     };
   }
 

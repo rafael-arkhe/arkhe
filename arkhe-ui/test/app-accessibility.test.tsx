@@ -50,7 +50,9 @@ function createDeferred<T>() {
 
 function setInputValue(input: HTMLInputElement | HTMLTextAreaElement, value: string): void {
   const proto =
-    input instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    input instanceof HTMLTextAreaElement
+      ? HTMLTextAreaElement.prototype
+      : HTMLInputElement.prototype;
   const descriptor = Object.getOwnPropertyDescriptor(proto, 'value');
   act(() => {
     descriptor?.set?.call(input, value);
@@ -89,7 +91,7 @@ describe('App accessibility — live regions, aria-busy, and focusable failure d
     expect(badgeRow!.getAttribute('role')).toBe('status');
     expect(badgeRow!.getAttribute('aria-live')).toBe('polite');
     expect(badgeRow!.getAttribute('aria-atomic')).toBe('true');
-    expect(badgeRow!.textContent).toContain('verificador WASM: a carregar');
+    expect(badgeRow!.textContent).toContain('Verificador local: a carregar');
 
     await act(async () => {
       readyDeferred.resolve({
@@ -106,7 +108,7 @@ describe('App accessibility — live regions, aria-busy, and focusable failure d
     });
 
     expect(container.querySelector('.app__badge-row')).toBe(badgeRow);
-    expect(badgeRow!.textContent).toContain('verificador WASM: pronto');
+    expect(badgeRow!.textContent).toContain('Verificador local: pronto');
 
     const failedDeferred = createDeferred<VerifyApi>();
     loadVerifyMock.mockReturnValueOnce(failedDeferred.promise);
@@ -123,11 +125,19 @@ describe('App accessibility — live regions, aria-busy, and focusable failure d
     });
 
     expect(second.container.querySelector('.app__badge-row')).toBe(secondBadgeRow);
-    expect(secondBadgeRow.textContent).toContain('verificador WASM: indisponível');
+    expect(secondBadgeRow.textContent).toContain('Verificador local: indisponível');
 
     const alertCard = second.container.querySelector('[role="alert"]');
     expect(alertCard).not.toBeNull();
-    expect(alertCard!.textContent).toContain('Falha ao carregar o verificador WASM');
+    expect(alertCard!.textContent).toContain('Não foi possível carregar o verificador local');
+    const trigger = alertCard!.querySelector<HTMLButtonElement>('.app-tech-details__trigger');
+    expect(trigger).not.toBeNull();
+    expect(trigger!.getAttribute('aria-expanded')).toBe('false');
+    const panel = alertCard!.querySelector<HTMLDivElement>('.app-tech-details__panel');
+    expect(panel!.hidden).toBe(true);
+    click(trigger!);
+    expect(trigger!.getAttribute('aria-expanded')).toBe('true');
+    expect(panel!.hidden).toBe(false);
     const detail = alertCard!.querySelector<HTMLPreElement>('pre.app-failure__detail');
     expect(detail).not.toBeNull();
     expect(detail!.textContent).toBe('wasm load failed');
@@ -160,17 +170,22 @@ describe('App accessibility — live regions, aria-busy, and focusable failure d
     });
 
     expect(attestationForm.getAttribute('aria-busy')).toBe('false');
-    expect(badgeRow.textContent).toContain('verificador WASM: indisponível');
+    expect(badgeRow.textContent).toContain('Verificador local: indisponível');
 
     const alertCard = container.querySelector('[role="alert"]');
     expect(alertCard).not.toBeNull();
-    expect(alertCard!.textContent).toContain('Falha ao carregar o verificador WASM');
+    expect(alertCard!.textContent).toContain('Não foi possível carregar o verificador local');
+
+    const trigger = alertCard!.querySelector<HTMLButtonElement>('.app-tech-details__trigger')!;
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
+    click(trigger);
+    expect(trigger.getAttribute('aria-expanded')).toBe('true');
 
     const detail = alertCard!.querySelector<HTMLPreElement>('pre.app-failure__detail')!;
     expect(detail.textContent).toBe('Failed to fetch arkhe_verify_wasm_bg.wasm (HTTP 404)');
     expect(detail.getAttribute('tabindex')).toBe('0');
     expect(detail.getAttribute('role')).toBe('region');
-    expect(detail.getAttribute('aria-label')).toBe('Detalhes do erro: verificador WASM');
+    expect(detail.getAttribute('aria-label')).toContain('Detalhes técnicos');
     detail.focus();
     expect(document.activeElement).toBe(detail);
 
@@ -185,8 +200,8 @@ describe('App accessibility — live regions, aria-busy, and focusable failure d
     expect(loadVerifyMock).toHaveBeenCalledTimes(2);
     expect(container.querySelector('[role="alert"]')).toBeNull();
     expect(attestationForm.getAttribute('aria-busy')).toBe('true');
-    expect(badgeRow.textContent).toContain('verificador WASM: a carregar');
-    expect(wasmHint.textContent).toBe('a carregar o verificador…');
+    expect(badgeRow.textContent).toContain('Verificador local: a carregar');
+    expect(wasmHint.textContent).toBe('A carregar o verificador local…');
 
     // Segunda tentativa resolve -> volta para ready e habilita verificação
     await act(async () => {
@@ -204,12 +219,14 @@ describe('App accessibility — live regions, aria-busy, and focusable failure d
     });
 
     expect(attestationForm.getAttribute('aria-busy')).toBe('false');
-    expect(badgeRow.textContent).toContain('verificador WASM: pronto');
+    expect(badgeRow.textContent).toContain('Verificador local: pronto');
     expect(wasmHint.textContent).toBe('');
     expect(container.querySelector('[role="alert"]')).toBeNull();
 
     const attestationInput = container.querySelector('#attestation') as HTMLInputElement;
-    const verifyButton = attestationForm.querySelector('button[type="submit"]') as HTMLButtonElement;
+    const verifyButton = attestationForm.querySelector(
+      'button[type="submit"]',
+    ) as HTMLButtonElement;
     setInputValue(attestationInput, '{"ok":true}');
     expect(verifyButton.disabled).toBe(false);
   });
@@ -228,9 +245,11 @@ describe('App accessibility — live regions, aria-busy, and focusable failure d
       await emptyErrorAttempt.promise.catch(() => {});
     });
 
-    const detail = container.querySelector<HTMLPreElement>('[role="alert"] pre.app-failure__detail');
+    const detail = container.querySelector<HTMLPreElement>(
+      '[role="alert"] pre.app-failure__detail',
+    );
     expect(detail).not.toBeNull();
-    expect(detail!.textContent).toBe('Erro desconhecido ao carregar o verificador WASM.');
+    expect(detail!.textContent).toBe('Sem detalhes técnicos adicionais.');
 
     const retryButton = Array.from(container.querySelectorAll('[role="alert"] button')).find(
       (button) => button.textContent?.includes('Tentar novamente'),
@@ -277,7 +296,7 @@ describe('App accessibility — live regions, aria-busy, and focusable failure d
 
     // Estado inicial: WASM a carregar, GGUF e updater ociosos
     expect(attestationForm.getAttribute('aria-busy')).toBe('true');
-    expect(wasmHint.textContent).toBe('a carregar o verificador…');
+    expect(wasmHint.textContent).toBe('A carregar o verificador local…');
     expect(ggufForm.getAttribute('aria-busy')).toBe('false');
     expect(ggufHint.textContent).toBe('');
     expect(updateButton.getAttribute('aria-busy')).toBe('false');
@@ -308,7 +327,7 @@ describe('App accessibility — live regions, aria-busy, and focusable failure d
     submitForm(ggufForm);
 
     expect(ggufForm.getAttribute('aria-busy')).toBe('true');
-    expect(ggufHint.textContent).toBe('a ler o arquivo…');
+    expect(ggufHint.textContent).toBe('A ler o ficheiro…');
 
     await act(async () => {
       inspectDeferred.resolve({ kind: 'unavailable' });
@@ -323,7 +342,7 @@ describe('App accessibility — live regions, aria-busy, and focusable failure d
     click(updateButton);
 
     expect(updateButton.getAttribute('aria-busy')).toBe('true');
-    expect(updateHint.textContent).toBe('a ler o manifesto publicado…');
+    expect(updateHint.textContent).toBe('A verificar actualizações…');
 
     await act(async () => {
       updateDeferred.resolve({ kind: 'no-release' });
@@ -382,7 +401,19 @@ describe('App accessibility — live regions, aria-busy, and focusable failure d
       await Promise.resolve();
     });
 
-    const details = Array.from(container.querySelectorAll<HTMLPreElement>('pre.app-failure__detail'));
+    const triggers = Array.from(
+      container.querySelectorAll<HTMLButtonElement>('.app-tech-details__trigger'),
+    );
+    expect(triggers).toHaveLength(3);
+    for (const trigger of triggers) {
+      expect(trigger.getAttribute('aria-expanded')).toBe('false');
+      click(trigger);
+      expect(trigger.getAttribute('aria-expanded')).toBe('true');
+    }
+
+    const details = Array.from(
+      container.querySelectorAll<HTMLPreElement>('pre.app-failure__detail'),
+    );
     expect(details).toHaveLength(3);
 
     expect(details[0].textContent).toContain('erro-attestation:');
@@ -397,15 +428,23 @@ describe('App accessibility — live regions, aria-busy, and focusable failure d
     for (const [index, detail] of details.entries()) {
       expect(detail.getAttribute('tabindex')).toBe('0');
       expect(detail.getAttribute('role')).toBe('region');
-      expect(detail.getAttribute('aria-label')).toBe(expectedLabels[index]);
+      expect(detail.getAttribute('aria-label')).toContain('Detalhes técnicos');
       detail.focus();
       expect(document.activeElement).toBe(detail);
     }
   });
 
-  it('mantém os cartões de resultado com role="status" e cobre estados de relatório, inspecção e actualização', async () => {
+  it('pré-monta as três regiões live de resultado, anuncia resumos concisos e não coloca role="status" nos cartões externos', async () => {
     const verifyAttestation = vi
       .fn()
+      .mockReturnValueOnce({
+        ok: true,
+        sha256: true,
+        signature: true,
+        inclusion: true,
+        quorum: true,
+        error: null,
+      })
       .mockReturnValueOnce({
         ok: true,
         sha256: true,
@@ -429,11 +468,101 @@ describe('App accessibility — live regions, aria-busy, and focusable failure d
         inclusion: false,
         quorum: false,
         error: 'json inválido',
+      })
+      .mockImplementationOnce(() => {
+        throw new Error('erro de parse');
       });
 
     loadVerifyMock.mockResolvedValueOnce({ verifyAttestation });
+
+    const firstInspectDeferred = createDeferred<InspectionResult>();
+    const secondInspectDeferred = createDeferred<InspectionResult>();
     inspectGgufModelMock
-      .mockResolvedValueOnce({
+      .mockReturnValueOnce(firstInspectDeferred.promise)
+      .mockReturnValueOnce(secondInspectDeferred.promise)
+      .mockResolvedValueOnce({ kind: 'unavailable' })
+      .mockResolvedValueOnce({ kind: 'failed', message: 'ENOENT' });
+
+    const firstUpdateDeferred = createDeferred<UpdateCheck>();
+    const secondUpdateDeferred = createDeferred<UpdateCheck>();
+    checkForUpdateMock
+      .mockReturnValueOnce(firstUpdateDeferred.promise)
+      .mockReturnValueOnce(secondUpdateDeferred.promise)
+      .mockResolvedValueOnce({ kind: 'unavailable' })
+      .mockResolvedValueOnce({ kind: 'no-release' })
+      .mockResolvedValueOnce({ kind: 'failed', message: 'relays indisponíveis' });
+
+    const { container } = render(<App />);
+
+    // Todas as três regiões live de resultado existem desde o render inicial dentro de <main>
+    const main = container.querySelector('main')!;
+    const resultLiveRegions = Array.from(
+      main.querySelectorAll<HTMLDivElement>(
+        'div.app__sr-only[role="status"][aria-live="polite"][aria-atomic="true"]',
+      ),
+    );
+    expect(resultLiveRegions).toHaveLength(3);
+    const [reportLive, inspectionLive, updateLive] = resultLiveRegions;
+    expect(reportLive.textContent).toBe('');
+    expect(inspectionLive.textContent).toBe('');
+    expect(updateLive.textContent).toBe('');
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    const [attestationForm, ggufForm] = Array.from(container.querySelectorAll('form'));
+    const attestationInput = container.querySelector('#attestation') as HTMLInputElement;
+    const trustRootInput = container.querySelector('#trust-root') as HTMLInputElement;
+    const modelInput = container.querySelector('#model-path') as HTMLInputElement;
+    const updateButton = Array.from(container.querySelectorAll('button')).find((button) =>
+      button.textContent?.includes('Procurar actualizações'),
+    ) as HTMLButtonElement;
+
+    setInputValue(attestationInput, '{"ok":true}');
+    setInputValue(trustRootInput, '["abcd"]');
+
+    // ReportCard: verified -> repetição idêntica -> partial -> error -> failure (alert)
+    submitForm(attestationForm);
+    expect(container.textContent).toContain('Verificada');
+    expect(reportLive.textContent).toBe('Resultado: Verificada. Os quatro estágios do pipeline concordam.');
+    const firstReportSpan = reportLive.firstElementChild;
+    expect(firstReportSpan).not.toBeNull();
+
+    // Re-submissão síncrona com resultado idêntico muta o nó interno mantendo o container live
+    submitForm(attestationForm);
+    expect(main.querySelectorAll('div.app__sr-only[role="status"]')[0]).toBe(reportLive);
+    expect(reportLive.firstElementChild).not.toBe(firstReportSpan);
+    expect(reportLive.textContent).toBe('Resultado: Verificada. Os quatro estágios do pipeline concordam.');
+
+    submitForm(attestationForm);
+    expect(container.textContent).toContain('Parcial');
+    expect(container.textContent).toContain('assinatura inválida');
+    expect(reportLive.textContent).toBe('Resultado: Parcial. 1 de 4 estágios falharam.');
+
+    submitForm(attestationForm);
+    expect(container.textContent).toContain('Rejeitada');
+    expect(reportLive.textContent).toBe('Resultado: Rejeitada. 4 de 4 estágios falharam.');
+
+    // Cartão de resultado externo não tem role="status" nem aria-live
+    const reportHeading = Array.from(container.querySelectorAll('h2')).find(
+      (heading) => heading.textContent === 'Resultado',
+    )!;
+    const reportCard = reportHeading.closest('[role="status"], [aria-live]');
+    expect(reportCard).toBeNull();
+
+    // Erro de verificação usa role="alert" e limpa a região status para evitar anúncio duplicado
+    submitForm(attestationForm);
+    expect(reportLive.textContent).toBe('');
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain('Falha ao verificar');
+
+    // InspectionReportCard: valid -> limpeza durante nova leitura -> invalid -> unavailable -> failed
+    setInputValue(modelInput, '/modelos/valido.gguf');
+    submitForm(ggufForm);
+    expect(inspectionLive.textContent).toBe('');
+
+    await act(async () => {
+      firstInspectDeferred.resolve({
         kind: 'inspected',
         inspection: {
           path: '/modelos/valido.gguf',
@@ -449,8 +578,24 @@ describe('App accessibility — live regions, aria-busy, and focusable failure d
             error: null,
           },
         },
-      })
-      .mockResolvedValueOnce({
+      });
+      await firstInspectDeferred.promise;
+    });
+    expect(container.textContent).toContain('cabeçalho GGUF válido');
+    expect(inspectionLive.textContent).toBe('Inspecção do modelo: cabeçalho GGUF válido.');
+
+    const inspectionHeading = Array.from(container.querySelectorAll('h2')).find(
+      (heading) => heading.textContent === 'Inspecção do modelo',
+    )!;
+    expect(inspectionHeading.closest('[role="status"], [aria-live]')).toBeNull();
+
+    // Iniciar nova inspecção limpa o anúncio anterior enquanto decorre
+    setInputValue(modelInput, '/modelos/truncado.gguf');
+    submitForm(ggufForm);
+    expect(inspectionLive.textContent).toBe('');
+
+    await act(async () => {
+      secondInspectDeferred.resolve({
         kind: 'inspected',
         inspection: {
           path: '/modelos/truncado.gguf',
@@ -467,9 +612,34 @@ describe('App accessibility — live regions, aria-busy, and focusable failure d
           },
         },
       });
+      await secondInspectDeferred.promise;
+    });
+    expect(container.textContent).toContain('cabeçalho recusado');
+    expect(container.textContent).toContain('ausente');
+    expect(inspectionLive.textContent).toBe('Inspecção do modelo: cabeçalho recusado.');
 
-    checkForUpdateMock
-      .mockResolvedValueOnce({
+    await act(async () => {
+      ggufForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      await Promise.resolve();
+    });
+    expect(inspectionLive.textContent).toBe('Inspecção indisponível: sem runtime Tauri.');
+    const unavailableInspectionHeading = Array.from(container.querySelectorAll('h2')).find(
+      (heading) => heading.textContent === 'Inspecção indisponível',
+    )!;
+    expect(unavailableInspectionHeading.closest('[role="status"], [aria-live]')).toBeNull();
+
+    await act(async () => {
+      ggufForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      await Promise.resolve();
+    });
+    expect(inspectionLive.textContent).toBe('');
+
+    // UpdateResultCard: available -> limpeza durante nova consulta -> current -> unavailable -> no-release -> failed
+    click(updateButton);
+    expect(updateLive.textContent).toBe('');
+
+    await act(async () => {
+      firstUpdateDeferred.resolve({
         kind: 'available',
         update: {
           currentVersion: '0.1.0',
@@ -480,8 +650,25 @@ describe('App accessibility — live regions, aria-busy, and focusable failure d
           publishedAt: '2026-12-01T00:00:00Z',
           updateAvailable: true,
         },
-      })
-      .mockResolvedValueOnce({
+      });
+      await firstUpdateDeferred.promise;
+    });
+    expect(container.textContent).toContain('Actualização disponível');
+    expect(container.textContent).toContain('correcções de acessibilidade');
+    expect(updateLive.textContent).toBe(
+      'Actualização disponível: versão 0.2.0. Corre a 0.1.0; está publicado 0.2.0, que é mais recente.',
+    );
+
+    const updateHeading = Array.from(container.querySelectorAll('h2')).find(
+      (heading) => heading.textContent === 'Actualização disponível',
+    )!;
+    expect(updateHeading.closest('[role="status"], [aria-live]')).toBeNull();
+
+    click(updateButton);
+    expect(updateLive.textContent).toBe('');
+
+    await act(async () => {
+      secondUpdateDeferred.resolve({
         kind: 'current',
         update: {
           currentVersion: '0.2.0',
@@ -492,84 +679,134 @@ describe('App accessibility — live regions, aria-busy, and focusable failure d
           publishedAt: null,
           updateAvailable: false,
         },
-      })
-      .mockResolvedValueOnce({ kind: 'unavailable' });
-
-    const { container } = render(<App />);
-    await act(async () => {
-      await Promise.resolve();
-    });
-
-    const [attestationForm, ggufForm] = Array.from(container.querySelectorAll('form'));
-    const attestationInput = container.querySelector('#attestation') as HTMLInputElement;
-    const trustRootInput = container.querySelector('#trust-root') as HTMLInputElement;
-    const modelInput = container.querySelector('#model-path') as HTMLInputElement;
-    const updateButton = Array.from(container.querySelectorAll('button')).find((button) =>
-      button.textContent?.includes('Procurar actualizações'),
-    ) as HTMLButtonElement;
-
-    setInputValue(attestationInput, '{"ok":true}');
-    setInputValue(trustRootInput, '["abcd"]');
-
-    // ReportCard: verified, partial, error
-    submitForm(attestationForm);
-    expect(container.textContent).toContain('Verificada');
-
-    submitForm(attestationForm);
-    expect(container.textContent).toContain('Parcial');
-    expect(container.textContent).toContain('assinatura inválida');
-
-    submitForm(attestationForm);
-    expect(container.textContent).toContain('Rejeitada');
-
-    // InspectionReportCard: valid & invalid header
-    setInputValue(modelInput, '/modelos/valido.gguf');
-    await act(async () => {
-      ggufForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-      await Promise.resolve();
-    });
-    expect(container.textContent).toContain('cabeçalho GGUF válido');
-
-    setInputValue(modelInput, '/modelos/truncado.gguf');
-    await act(async () => {
-      ggufForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-      await Promise.resolve();
-    });
-    expect(container.textContent).toContain('cabeçalho recusado');
-    expect(container.textContent).toContain('ausente');
-
-    // UpdateResultCard: available, current, unavailable
-    await act(async () => {
-      updateButton.click();
-      await Promise.resolve();
-    });
-    expect(container.textContent).toContain('Actualização disponível');
-    expect(container.textContent).toContain('correcções de acessibilidade');
-
-    await act(async () => {
-      updateButton.click();
-      await Promise.resolve();
+      });
+      await secondUpdateDeferred.promise;
     });
     expect(container.textContent).toContain('já actualizado');
     expect(container.textContent).toContain('não declarado');
+    expect(updateLive.textContent).toBe(
+      'Sem novidade: já actualizado. Corre a 0.2.0; a versão publicada (0.2.0) não é mais recente.',
+    );
 
     await act(async () => {
       updateButton.click();
       await Promise.resolve();
     });
     expect(container.textContent).toContain('Consulta indisponível');
+    expect(updateLive.textContent).toBe('Consulta indisponível: fora do Tauri.');
+
+    await act(async () => {
+      updateButton.click();
+      await Promise.resolve();
+    });
+    expect(container.textContent).toContain('Nada publicado');
+    expect(updateLive.textContent).toBe('Nada publicado: sem release.');
+
+    await act(async () => {
+      updateButton.click();
+      await Promise.resolve();
+    });
+    expect(updateLive.textContent).toBe('');
+
+    // Os três nós de região live permaneceram exactamente os mesmos no DOM
+    const finalLiveRegions = Array.from(
+      main.querySelectorAll<HTMLDivElement>(
+        'div.app__sr-only[role="status"][aria-live="polite"][aria-atomic="true"]',
+      ),
+    );
+    expect(finalLiveRegions).toEqual([reportLive, inspectionLive, updateLive]);
   });
 
-  it('mostra notas role="note" fora do Tauri mantendo as regiões live dos hints', () => {
+  it('mostra notas role="note" e desactiva ambos os botões nativos fora do Tauri, mantendo as regiões live dos hints', () => {
     nativeInspectionAvailableMock.mockReturnValueOnce(false);
     updaterRuntimeAvailableMock.mockReturnValueOnce(false);
     loadVerifyMock.mockReturnValueOnce(createDeferred<VerifyApi>().promise);
 
     const { container } = render(<App />);
+    expect(container.querySelector('[data-slot="theme-toggle"]')).not.toBeNull();
     expect(container.querySelectorAll('p.app__hint[role="note"]')).toHaveLength(2);
     expect(
       container.querySelectorAll('span.app__hint[role="status"][aria-live="polite"]'),
     ).toHaveLength(3);
+
+    const inspectButton = Array.from(container.querySelectorAll('button')).find((button) =>
+      button.textContent?.includes('Inspecionar'),
+    ) as HTMLButtonElement;
+    const updateButton = Array.from(container.querySelectorAll('button')).find((button) =>
+      button.textContent?.includes('Procurar actualizações'),
+    ) as HTMLButtonElement;
+    expect(inspectButton.disabled).toBe(true);
+    expect(updateButton.disabled).toBe(true);
+  });
+
+  it('mapeia erros distintos no UpdateResultCard com botão Tentar novamente e detalhes técnicos colapsados', async () => {
+    loadVerifyMock.mockResolvedValueOnce({
+      verifyAttestation: () => ({
+        ok: false,
+        sha256: true,
+        signature: true,
+        inclusion: false,
+        quorum: true,
+        error: 'merkle inclusion proof invalid',
+      }),
+    });
+    checkForUpdateMock
+      .mockResolvedValueOnce({
+        kind: 'failed',
+        message: 'no update asset matched target linux-x86_64',
+      })
+      .mockResolvedValueOnce({
+        kind: 'failed',
+        message: 'wss://relay.primal.net: recv message response timeout',
+      });
+
+    const { container } = render(<App />);
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    const updateButton = Array.from(container.querySelectorAll('button')).find((button) =>
+      button.textContent?.includes('Procurar actualizações'),
+    ) as HTMLButtonElement;
+
+    // 1. AssetNotFound -> mensagem de plataforma sem alegar falha de rede/relays
+    await act(async () => {
+      updateButton.click();
+      await Promise.resolve();
+    });
+
+    const alertCard = container.querySelector('[role="alert"]');
+    expect(alertCard).not.toBeNull();
+    expect(alertCard?.textContent).toContain('sistema operativo');
+    expect(alertCard?.textContent).not.toContain('relays');
+
+    const detailsTrigger = alertCard?.querySelector<HTMLButtonElement>(
+      '.app-tech-details__trigger',
+    );
+    const detailsPanel = alertCard?.querySelector<HTMLDivElement>('.app-tech-details__panel');
+    expect(detailsTrigger?.getAttribute('aria-expanded')).toBe('false');
+    expect(detailsPanel?.hidden).toBe(true);
+
+    click(detailsTrigger as HTMLButtonElement);
+    expect(detailsTrigger?.getAttribute('aria-expanded')).toBe('true');
+    expect(detailsPanel?.hidden).toBe(false);
+    expect(detailsPanel?.textContent).toContain('no update asset matched target linux-x86_64');
+
+    // 2. Tentar novamente -> chama checkForUpdate novamente e classifica timeout de rede
+    const retryButton = Array.from(alertCard?.querySelectorAll('button') ?? []).find((button) =>
+      button.textContent?.includes('Tentar novamente'),
+    ) as HTMLButtonElement;
+    expect(retryButton).toBeDefined();
+
+    await act(async () => {
+      retryButton.click();
+      await Promise.resolve();
+    });
+
+    expect(checkForUpdateMock).toHaveBeenCalledTimes(2);
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain(
+      'Não foi possível contactar o serviço de actualizações.',
+    );
   });
 
   it('suporta Textarea multilinha, Carregar exemplo, upload .json e drag-and-drop', async () => {

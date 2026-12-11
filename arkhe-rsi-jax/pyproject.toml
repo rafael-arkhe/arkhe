@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=68.0,<81.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "arkhe-rsi-jax"
+version = "3.3.0"
+description = "ARKHE-RSI JAX ensemble interference recursion scripts"
+requires-python = ">=3.10,<3.14"
+dependencies = [
+    "jax>=0.10.0,<0.13.0",
+    "jaxlib>=0.10.0,<0.13.0",
+    "numpy>=2.0.0,<3.0.0",
+]
+
+[project.optional-dependencies]
+plot = [
+    "matplotlib>=3.8.0,<4.0.0",
+]
+
+[tool.setuptools]
+py-modules = [
+    "arkhe_rsi_v3_0",
+    "arkhe_rsi_v3_1",
+    "arkhe_rsi_v3_3",
+]

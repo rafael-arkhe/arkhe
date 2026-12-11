@@ -1,5 +1,6 @@
 from core.crypto import NonceRegistry
 
+
 class ReplayTester:
     def __init__(self):
         self.registry = NonceRegistry()
