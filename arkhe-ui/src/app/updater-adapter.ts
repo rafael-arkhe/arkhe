@@ -66,18 +66,18 @@
  * ecrã não pode dar — é a diferença entre "confirmei que está tudo em ordem" e
  * "não consegui perguntar".
  *
- * # O que este módulo **não** faz
+ * # Instalação inline com confirmação e progresso
  *
- * Não descarrega nem instala. O `downloadAndInstall` existe no glue copiado
- * (`hashtree-updater-guest.ts`) mas não tem interface nem teste nesta fase:
- * substituir o binário em execução é uma acção destrutiva que merece um
- * controlo próprio, com confirmação e progresso, e não um efeito secundário de
- * um botão de consulta.
+ * `installUpdate` liga o `Update.downloadAndInstall` do glue copiado
+ * (`hashtree-updater-guest.ts`) com guarda `isTauri()`, mapeamento dos eventos
+ * do `Channel` (`started`, `progress`, `finished`) e validação da resposta com
+ * `parseUpdateInfo`. Como substituir o binário em execução é uma acção
+ * destrutiva, a interface exige confirmação explícita antes de a invocar.
  */
 import { isTauri } from '@tauri-apps/api/core';
 
 import { PT_PT } from '../i18n/pt-PT';
-import { check, type Update } from './hashtree-updater-guest';
+import { check, type DownloadEvent, Update, type UpdateMetadata } from './hashtree-updater-guest';
 
 /**
  * Os factos que a interface mostra, já estreitados — a forma declarada.
@@ -113,6 +113,29 @@ export type UpdateCheck =
   | { kind: 'available'; update: UpdateInfo }
   | { kind: 'current'; update: UpdateInfo }
   | { kind: 'no-release' }
+  | { kind: 'unavailable' }
+  | { kind: 'failed'; message: string };
+
+/**
+ * Eventos de progresso emitidos durante a transferência e instalação de uma
+ * actualização, já normalizados a partir do `Channel<DownloadEvent>` do plugin.
+ */
+export type UpdateInstallProgress =
+  | { kind: 'started'; contentLength: number | null }
+  | {
+      kind: 'progress';
+      chunkLength: number;
+      downloaded: number;
+      contentLength: number | null;
+    }
+  | { kind: 'finished'; total: number };
+
+/**
+ * Os três desfechos possíveis de `installUpdate` — segue o mesmo idioma de
+ * união discriminada que [`UpdateCheck`].
+ */
+export type UpdateInstallResult =
+  | { kind: 'installed'; update: UpdateInfo }
   | { kind: 'unavailable' }
   | { kind: 'failed'; message: string };
 
@@ -232,4 +255,65 @@ export async function checkForUpdate(): Promise<UpdateCheck> {
   // `false` quando houve manifesto e asset selecionado, e a versão publicada
   // não é mais recente do que a corrente.
   return update.updateAvailable ? { kind: 'available', update } : { kind: 'current', update };
+}
+
+/**
+ * Descarrega e instala a actualização indicada, reportando o progresso do
+ * `Channel` do plugin através de `onProgress`.
+ *
+ * **Nunca lança.** Fora do Tauri devolve `unavailable` sem invocar o IPC.
+ * Erros devolvidos pelo plugin ou respostas malformadas devolvem `failed`.
+ */
+export async function installUpdate(
+  update: UpdateInfo,
+  onProgress?: (event: UpdateInstallProgress) => void,
+): Promise<UpdateInstallResult> {
+  if (!isTauri()) return { kind: 'unavailable' };
+
+  const metadata: UpdateMetadata = {
+    currentVersion: update.currentVersion,
+    version: update.version,
+    assetName: update.assetName,
+    assetKind: update.assetKind,
+    ...(update.notes !== null ? { notes: update.notes } : {}),
+    ...(update.publishedAt !== null ? { publishedAt: update.publishedAt } : {}),
+    updateAvailable: update.updateAvailable,
+  };
+
+  let contentLength: number | null = null;
+  let resposta: UpdateMetadata;
+  try {
+    resposta = await new Update(metadata).downloadAndInstall((event: DownloadEvent) => {
+      if (event.event === 'started') {
+        contentLength =
+          typeof event.data.contentLength === 'number' &&
+          Number.isFinite(event.data.contentLength) &&
+          event.data.contentLength > 0
+            ? event.data.contentLength
+            : null;
+        onProgress?.({ kind: 'started', contentLength });
+      } else if (event.event === 'progress') {
+        onProgress?.({
+          kind: 'progress',
+          chunkLength: event.data.chunkLength,
+          downloaded: event.data.downloaded,
+          contentLength,
+        });
+      } else if (event.event === 'finished') {
+        onProgress?.({ kind: 'finished', total: event.data.total });
+      }
+    });
+  } catch (error: unknown) {
+    return { kind: 'failed', message: error instanceof Error ? error.message : String(error) };
+  }
+
+  const installed = parseUpdateInfo(resposta);
+  if (installed === null) {
+    return {
+      kind: 'failed',
+      message: PT_PT.errors.adapter.updaterUnexpectedShape,
+    };
+  }
+
+  return { kind: 'installed', update: installed };
 }

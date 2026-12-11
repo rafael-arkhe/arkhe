@@ -45,8 +45,10 @@ import {
 } from './sample-fixtures';
 import {
   checkForUpdate,
+  installUpdate,
   type UpdateCheck,
   type UpdateInfo,
+  type UpdateInstallProgress,
   updaterRuntimeAvailable,
 } from './updater-adapter';
 import { type AttestationReport, loadVerify, type VerifyApi } from './verify-adapter';
@@ -67,6 +69,34 @@ type WasmState =
   | { kind: 'loading' }
   | { kind: 'ready'; api: VerifyApi }
   | { kind: 'failed'; error: MappedError };
+
+/**
+ * Máquina de estados da instalação inline de actualizações.
+ * A instalação exige confirmação explícita antes de substituir o binário.
+ */
+export type UpdateInstallState =
+  | { kind: 'idle' }
+  | { kind: 'confirming' }
+  | {
+      kind: 'installing';
+      phase: 'started' | 'progress' | 'finished';
+      downloaded: number;
+      contentLength: number | null;
+    }
+  | { kind: 'installed'; update: UpdateInfo }
+  | { kind: 'failed'; message: string };
+
+/** Formata bytes em PT-PT (com vírgula decimal) para o indicador de transferência. */
+function formatUpdateBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes < 0) return '0 B';
+  if (bytes < 1024) return `${Math.round(bytes)} B`;
+  const kb = bytes / 1024;
+  if (kb < 1024) return `${kb.toFixed(1).replace('.', ',')} KB`;
+  const mb = kb / 1024;
+  if (mb < 1024) return `${mb.toFixed(1).replace('.', ',')} MB`;
+  const gb = mb / 1024;
+  return `${gb.toFixed(2).replace('.', ',')} GB`;
+}
 
 function readFileAsText(file: File): Promise<string> {
   if (typeof file.text === 'function') {
@@ -117,6 +147,7 @@ export function App() {
   const [updaterAvailable] = useState(updaterRuntimeAvailable);
   const [updateCheck, setUpdateCheck] = useState<UpdateCheck | null>(null);
   const [checking, setChecking] = useState(false);
+  const [updateInstall, setUpdateInstall] = useState<UpdateInstallState>({ kind: 'idle' });
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: wasmAttempt intentionally re-triggers local verifier load on retry
   useEffect(() => {
@@ -264,13 +295,74 @@ export function App() {
   );
 
   const onCheckUpdate = useCallback(() => {
-    if (!updaterAvailable || checking) return;
+    if (!updaterAvailable || checking || updateInstall.kind === 'installing') return;
     setChecking(true);
+    setUpdateInstall({ kind: 'idle' });
     checkForUpdate().then((result) => {
       setUpdateCheck(result);
       setChecking(false);
     });
-  }, [updaterAvailable, checking]);
+  }, [updaterAvailable, checking, updateInstall.kind]);
+
+  const onRequestInstall = useCallback(() => {
+    if (updateCheck?.kind !== 'available' || updateInstall.kind === 'installing') return;
+    setUpdateInstall({ kind: 'confirming' });
+  }, [updateCheck, updateInstall.kind]);
+
+  const onCancelInstall = useCallback(() => {
+    if (updateInstall.kind === 'installing') return;
+    setUpdateInstall({ kind: 'idle' });
+  }, [updateInstall.kind]);
+
+  const onConfirmInstall = useCallback(() => {
+    if (updateCheck?.kind !== 'available' || updateInstall.kind === 'installing') return;
+    const targetUpdate = updateCheck.update;
+    setUpdateInstall({
+      kind: 'installing',
+      phase: 'started',
+      downloaded: 0,
+      contentLength: null,
+    });
+
+    void installUpdate(targetUpdate, (event: UpdateInstallProgress) => {
+      setUpdateInstall((previous) => {
+        if (previous.kind !== 'installing') return previous;
+        if (event.kind === 'started') {
+          return {
+            kind: 'installing',
+            phase: 'started',
+            downloaded: 0,
+            contentLength: event.contentLength,
+          };
+        }
+        if (event.kind === 'progress') {
+          return {
+            kind: 'installing',
+            phase: 'progress',
+            downloaded: event.downloaded,
+            contentLength: event.contentLength,
+          };
+        }
+        return {
+          kind: 'installing',
+          phase: 'finished',
+          downloaded: event.total,
+          contentLength: previous.contentLength ?? (event.total > 0 ? event.total : null),
+        };
+      });
+    }).then((result) => {
+      if (result.kind === 'installed') {
+        setUpdateInstall({ kind: 'installed', update: result.update });
+      } else if (result.kind === 'unavailable') {
+        setUpdateInstall({
+          kind: 'failed',
+          message: PT_PT.app.updateResultCard.installUnavailableMessage,
+        });
+      } else {
+        setUpdateInstall({ kind: 'failed', message: result.message });
+      }
+    });
+  }, [updateCheck, updateInstall.kind]);
 
   const reportStatus = failure === null && report !== null ? formatReportStatus(report) : '';
   const inspectionStatus =
@@ -571,19 +663,31 @@ export function App() {
           <CardFooter>
             <Button
               onClick={onCheckUpdate}
-              disabled={!updaterAvailable || checking}
+              disabled={!updaterAvailable || checking || updateInstall.kind === 'installing'}
               aria-busy={checking}
             >
-              Procurar actualizações
+              {PT_PT.app.updatesCard.checkButton}
             </Button>
             <span className="app__hint" role="status" aria-live="polite">
-              {checking ? PT_PT.app.updatesCard.checkingHint : null}
+              {checking
+                ? PT_PT.app.updatesCard.checkingHint
+                : updateInstall.kind === 'installing'
+                  ? PT_PT.app.updatesCard.installingHint
+                  : null}
             </span>
           </CardFooter>
         </Card>
 
         {updateCheck !== null && (
-          <UpdateResultCard result={updateCheck} onRetry={onCheckUpdate} checking={checking} />
+          <UpdateResultCard
+            result={updateCheck}
+            onRetry={onCheckUpdate}
+            checking={checking}
+            installState={updateInstall}
+            onRequestInstall={onRequestInstall}
+            onConfirmInstall={onConfirmInstall}
+            onCancelInstall={onCancelInstall}
+          />
         )}
       </main>
     </div>
@@ -907,9 +1011,7 @@ function LinkedModelReportView({ report }: { report: GgufAttestationReport }) {
           return (
             <li key={stage.key} className="app-result__stage">
               <span className="app-result__stage-label">{stage.label}</span>
-              <Badge status={passed ? 'verified' : 'error'}>
-                {passed ? 'confere' : 'falha'}
-              </Badge>
+              <Badge status={passed ? 'verified' : 'error'}>{passed ? 'confere' : 'falha'}</Badge>
             </li>
           );
         })}
@@ -942,7 +1044,23 @@ function LinkedModelReportView({ report }: { report: GgufAttestationReport }) {
  * consulta que o utilizador pediu. Aqui diz-se o que se sabe: não houve nada
  * aplicável, e portanto não houve comparação de versões nenhuma.
  */
-function UpdateResultCard({ result }: { result: UpdateCheck }) {
+export function UpdateResultCard({
+  result,
+  onRetry,
+  checking,
+  installState = { kind: 'idle' },
+  onRequestInstall,
+  onConfirmInstall,
+  onCancelInstall,
+}: {
+  result: UpdateCheck;
+  onRetry?: () => void;
+  checking?: boolean;
+  installState?: UpdateInstallState;
+  onRequestInstall?: () => void;
+  onConfirmInstall?: () => void;
+  onCancelInstall?: () => void;
+}) {
   if (result.kind === 'failed') {
     const mapped = mapUpdateError(result.message);
     return (
@@ -999,6 +1117,8 @@ function UpdateResultCard({ result }: { result: UpdateCheck }) {
   }
 
   const available = result.kind === 'available';
+  const showFooter = available || result.update.notes !== null;
+  const installError = installState.kind === 'failed' ? mapUpdateError(installState.message) : null;
 
   return (
     <Card>
@@ -1049,12 +1169,116 @@ function UpdateResultCard({ result }: { result: UpdateCheck }) {
           </div>
         </dl>
       </CardContent>
-      {result.update.notes !== null && (
-        <CardFooter>
-          <p className="app-result__cause">
-            <span className="app-result__cause-term">{PT_PT.app.updateResultCard.notesLabel} </span>
-            {result.update.notes}
-          </p>
+      {showFooter && (
+        <CardFooter className="app-update__footer">
+          {result.update.notes !== null && (
+            <p className="app-result__cause">
+              <span className="app-result__cause-term">
+                {PT_PT.app.updateResultCard.notesLabel}{' '}
+              </span>
+              {result.update.notes}
+            </p>
+          )}
+
+          {available && installState.kind === 'idle' && (
+            <div className="app-update__actions">
+              <Button type="button" onClick={onRequestInstall} disabled={checking}>
+                {PT_PT.app.updateResultCard.installButton}
+              </Button>
+            </div>
+          )}
+
+          {available && installState.kind === 'confirming' && (
+            <section
+              className="app-update__confirm"
+              aria-label={PT_PT.app.updateResultCard.confirmInstallButton}
+            >
+              <p className="app-update__confirm-text">
+                {PT_PT.app.updateResultCard.confirmPrompt(result.update.version)}
+              </p>
+              <div className="app-update__actions">
+                <Button type="button" onClick={onConfirmInstall}>
+                  {PT_PT.app.updateResultCard.confirmInstallButton}
+                </Button>
+                <Button type="button" variant="secondary" onClick={onCancelInstall}>
+                  {PT_PT.app.updateResultCard.cancelInstallButton}
+                </Button>
+              </div>
+            </section>
+          )}
+
+          {available && installState.kind === 'installing' && (
+            <div className="app-update__progress-wrap">
+              {installState.contentLength !== null && installState.contentLength > 0 ? (
+                <progress
+                  className="app-update__progress"
+                  value={Math.min(installState.downloaded, installState.contentLength)}
+                  max={installState.contentLength}
+                  aria-label={PT_PT.app.updateResultCard.downloadingLabel}
+                />
+              ) : (
+                <progress
+                  className="app-update__progress"
+                  aria-label={PT_PT.app.updateResultCard.downloadingLabel}
+                />
+              )}
+              <div className="app-update__status" role="status" aria-live="polite">
+                <span>
+                  {installState.phase === 'finished'
+                    ? PT_PT.app.updateResultCard.finishingLabel
+                    : PT_PT.app.updateResultCard.downloadingLabel}
+                </span>
+                <span className="app-update__metrics">
+                  {installState.contentLength !== null && installState.contentLength > 0
+                    ? `${Math.min(
+                        100,
+                        Math.round((installState.downloaded / installState.contentLength) * 100),
+                      )}% · ${formatUpdateBytes(installState.downloaded)} / ${formatUpdateBytes(
+                        installState.contentLength,
+                      )}`
+                    : formatUpdateBytes(installState.downloaded)}
+                </span>
+              </div>
+              <p className="app-update__restart-hint">
+                {PT_PT.app.updateResultCard.restartHint(result.update.version)}
+              </p>
+            </div>
+          )}
+
+          {available && installState.kind === 'installed' && (
+            <div className="app-update__notice" role="status" aria-live="polite">
+              <div className="app-update__notice-header">
+                <span className="app-update__notice-title">
+                  {PT_PT.app.updateResultCard.installedTitle}
+                </span>
+                <Badge status="verified">
+                  {PT_PT.app.updateResultCard.installedBadge(installState.update.version)}
+                </Badge>
+              </div>
+              <p className="app-update__notice-body">
+                {PT_PT.app.updateResultCard.installedNotice(installState.update.version)}
+              </p>
+            </div>
+          )}
+
+          {available && installState.kind === 'failed' && installError !== null && (
+            <div className="app-update__error" role="alert">
+              <p className="app-update__error-title">
+                {PT_PT.app.updateResultCard.installFailedTitle}
+              </p>
+              <p className="app-result__cause">{installError.summary}</p>
+              <p className="app-error-hint">{installError.hint}</p>
+              <TechnicalDetails
+                detail={installError.rawDetail}
+                ariaLabel={PT_PT.app.updateResultCard.installDetailsAriaLabel}
+              />
+              <div className="app-update__actions">
+                <Button type="button" variant="secondary" onClick={onConfirmInstall}>
+                  {PT_PT.app.updateResultCard.installRetryButton}
+                </Button>
+              </div>
+            </div>
+          )}
         </CardFooter>
       )}
     </Card>

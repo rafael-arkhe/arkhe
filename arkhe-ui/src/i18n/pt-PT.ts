@@ -149,11 +149,12 @@ export const PT_PT = {
       badgeAvailable: 'Serviço disponível',
       badgeUnavailable: 'Aplicação de ambiente de trabalho necessária',
       description:
-        'Verifique se existem novas versões disponíveis para a sua estação de trabalho. Esta consulta apenas verifica o estado e não instala nada automaticamente.',
+        'Verifique e instale novas versões disponíveis para a sua estação de trabalho. A instalação só avança após confirmação explícita.',
       desktopRequiredNote:
         'A verificação de actualizações está disponível na aplicação de ambiente de trabalho. Pode premir o botão abaixo para confirmar este estado.',
       checkButton: 'Procurar actualizações',
       checkingHint: 'A verificar actualizações…',
+      installingHint: 'instalação em curso…',
     },
     updateResultCard: {
       failedTitle: 'Não foi possível verificar actualizações',
@@ -185,6 +186,24 @@ export const PT_PT = {
         notDeclared: 'não declarado',
       },
       notesLabel: 'Notas:',
+      installButton: 'Descarregar e instalar',
+      confirmPrompt: (version: string) =>
+        `Substituir a aplicação pela versão ${version}? O ficheiro executável actual será substituído em disco.`,
+      confirmInstallButton: 'Confirmar instalação',
+      cancelInstallButton: 'Cancelar',
+      downloadingLabel: 'A descarregar actualização…',
+      finishingLabel: 'A finalizar instalação…',
+      restartHint: (version: string) =>
+        `Quando terminar, reinicie a aplicação para usar a versão ${version}.`,
+      installedTitle: 'Actualização instalada',
+      installedBadge: (version: string) => `versão ${version} instalada`,
+      installedNotice: (version: string) =>
+        `A versão ${version} foi instalada com sucesso. Reinicie a aplicação para executar a nova versão.`,
+      installFailedTitle: 'Não foi possível instalar a actualização',
+      installRetryButton: 'Tentar novamente',
+      installUnavailableMessage:
+        'A instalação de actualizações só está disponível na aplicação de ambiente de trabalho.',
+      installDetailsAriaLabel: 'Detalhes técnicos — instalação da actualização',
     },
     technicalDetails: {
       toggleLabel: 'Detalhes técnicos',
