@@ -45,6 +45,39 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+      - name: Verify workspace crate directory parity
+        run: |
+          python3 - <<'PY'
+          import sys
+          import tomllib
+          from pathlib import Path
+
+          with Path("Cargo.toml").open("rb") as fh:
+              members = {m.rstrip("/") for m in tomllib.load(fh)["workspace"].get("members", [])}
+
+          disk_dirs = {
+              f"crates/{p.name}"
+              for p in Path("crates").iterdir()
+              if p.is_dir()
+          }
+
+          orphaned = sorted(disk_dirs - members)
+          missing = sorted(members - disk_dirs)
+
+          if orphaned:
+              print("::error::Orphaned directories under safe-core-monorepo/crates/ missing from [workspace].members:")
+              for d in orphaned:
+                  print(f"  - {d}")
+          if missing:
+              print("::error::Workspace members in safe-core-monorepo/Cargo.toml missing from safe-core-monorepo/crates/:")
+              for m in missing:
+                  print(f"  - {m}")
+
+          if orphaned or missing:
+              sys.exit(1)
+
+          print(f"ok: {len(members)} crate directories match [workspace].members in safe-core-monorepo/Cargo.toml")
+          PY
       # 1.97 (o `stable` aqui e' 1.98.1): qualquer lint warning de um crate
       # local passa a ser erro. O workspace tem warnings de `missing_docs`
       # pre-existentes (arkhe-core: 20, em lib.rs:12-13, error.rs:13-31,
