@@ -60,11 +60,14 @@ class TestArklibImports:
         assert r.percentage == 10.0
 
     def test_passport_gateway(self):
+        from unittest.mock import AsyncMock, patch
         from arklib import passport_gateway
-        pg = passport_gateway.PassportGateway()
-        result = asyncio.run(pg.is_human("0xAlice123"))
-        assert result.is_human is True
-        assert asyncio.run(pg.verify_dao_voter("0xAlice123")) is True
+        pg = passport_gateway.PassportGateway(api_key="test-key")
+        with patch.object(pg, "get_passport_score", AsyncMock(return_value={"score": "25.0"})), \
+             patch.object(pg, "get_passport_stamps", AsyncMock(return_value=[])):
+            result = asyncio.run(pg.is_human("0xAlice123"))
+            assert result.is_human is True
+            assert asyncio.run(pg.verify_dao_voter("0xAlice123")) is True
 
     def test_passport_gateway_sybil(self):
         from arklib import passport_gateway
