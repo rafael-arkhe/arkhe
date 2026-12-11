@@ -2,15 +2,14 @@
 Core Invariant Verifiers (I-01 through I-10) for Arkhe-Test.
 """
 
-import hashlib
-from typing import Dict, Any, List, Optional, Tuple, Set
+from typing import Any, Dict, List, Set
+
 from .crypto import (
-    compute_chunk_hash,
-    compute_cid_v1,
-    canonical_json_bytes,
     AfirReceipt,
     NonceRegistry,
-    MLDSA65Simulator
+    canonical_json_bytes,
+    compute_chunk_hash,
+    compute_cid_v1,
 )
 from .mmr import MerkleMountainRange
 
@@ -42,18 +41,20 @@ class InvariantVerifier:
                 raise InvariantViolation(f"I-02 VIOLATION: Chunk {cid} missing from payload")
             data = chunks[cid]
             if compute_chunk_hash(data) != expected_hash:
-                raise InvariantViolation(f"I-02 VIOLATION: Chunk {cid} content does not match manifest hash")
+                raise InvariantViolation(
+                    f"I-02 VIOLATION: Chunk {cid} content does not match manifest hash"
+                )
             computed_cid = compute_cid_v1(data)
             if computed_cid != cid:
-                raise InvariantViolation(f"I-02 VIOLATION: Chunk CID {cid} divergent from content CID {computed_cid}")
+                raise InvariantViolation(
+                    f"I-02 VIOLATION: Chunk CID {cid} divergent from content CID {computed_cid}"
+                )
 
         return True
 
     @staticmethod
     def verify_afir_receipt(
-        receipt: AfirReceipt,
-        expected_pubkey: str,
-        nonce_registry: NonceRegistry
+        receipt: AfirReceipt, expected_pubkey: str, nonce_registry: NonceRegistry
     ) -> bool:
         nonce = receipt.data.get("nonce", "")
         if not nonce_registry.check_and_record(nonce):
@@ -68,8 +69,7 @@ class InvariantVerifier:
 
     @staticmethod
     def verify_mmr_append_only(
-        previous_mmr_leaves: List[str],
-        current_mmr_leaves: List[str]
+        previous_mmr_leaves: List[str], current_mmr_leaves: List[str]
     ) -> bool:
         if len(current_mmr_leaves) < len(previous_mmr_leaves):
             raise InvariantViolation(
@@ -85,15 +85,26 @@ class InvariantVerifier:
 
     @staticmethod
     def verify_offline_bundle(bundle: Dict[str, Any]) -> bool:
-        required_sections = {"bundle_id", "version", "mmr_root", "receipts", "signatures", "checksum"}
+        required_sections = {
+            "bundle_id",
+            "version",
+            "mmr_root",
+            "receipts",
+            "signatures",
+            "checksum",
+        }
         missing = required_sections - set(bundle.keys())
         if missing:
-            raise InvariantViolation(f"I-05 VIOLATION: Incomplete bundle, missing {sorted(missing)}")
+            raise InvariantViolation(
+                f"I-05 VIOLATION: Incomplete bundle, missing {sorted(missing)}"
+            )
 
         payload_to_verify = {k: v for k, v in bundle.items() if k != "checksum"}
         computed_checksum = compute_chunk_hash(canonical_json_bytes(payload_to_verify))
         if computed_checksum != bundle["checksum"]:
-            raise InvariantViolation("I-05 VIOLATION: Offline bundle checksum mismatch, bundle corrupted")
+            raise InvariantViolation(
+                "I-05 VIOLATION: Offline bundle checksum mismatch, bundle corrupted"
+            )
 
         receipt_hashes = [compute_chunk_hash(canonical_json_bytes(r)) for r in bundle["receipts"]]
         mmr = MerkleMountainRange(receipt_hashes)
@@ -107,7 +118,9 @@ class InvariantVerifier:
         device_id = checkpoint.get("device_id")
         attestation_quote = checkpoint.get("attestation_quote")
         if not device_id or not attestation_quote:
-            raise InvariantViolation("I-06 VIOLATION: Missing device binding credentials in checkpoint")
+            raise InvariantViolation(
+                "I-06 VIOLATION: Missing device binding credentials in checkpoint"
+            )
         if attestation_quote not in valid_tpm_attestations:
             raise InvariantViolation(
                 f"I-06 VIOLATION: Device attestation quote '{attestation_quote}' not in valid TPM quote store"
@@ -126,7 +139,7 @@ class InvariantVerifier:
             "invariants",
             "fail_closed_policy",
             "core_rules",
-            "security_boundaries"
+            "security_boundaries",
         }
 
         if target in CONSTITUTIONAL_TARGETS or action == "amend_constitution":
@@ -138,9 +151,7 @@ class InvariantVerifier:
 
     @staticmethod
     def verify_reward_distribution(
-        claim: Dict[str, Any],
-        verified_receipt_ids: Set[str],
-        mmr: MerkleMountainRange
+        claim: Dict[str, Any], verified_receipt_ids: Set[str], mmr: MerkleMountainRange
     ) -> bool:
         receipt_id = claim.get("receipt_id")
         claimed_leaf_index = claim.get("mmr_leaf_index")
@@ -157,17 +168,19 @@ class InvariantVerifier:
             )
 
         if mmr.leaves[claimed_leaf_index] != claimed_leaf_hash:
-            raise InvariantViolation(
-                "I-08 VIOLATION: MMR leaf hash mismatch for reward claim"
-            )
+            raise InvariantViolation("I-08 VIOLATION: MMR leaf hash mismatch for reward claim")
         return True
 
     @staticmethod
-    def verify_chain_agnostic_evidence(bundle: Dict[str, Any], external_chain_online: bool = False) -> bool:
+    def verify_chain_agnostic_evidence(
+        bundle: Dict[str, Any], external_chain_online: bool = False
+    ) -> bool:
         try:
             return InvariantVerifier.verify_offline_bundle(bundle)
         except Exception as e:
-            raise InvariantViolation(f"I-09 VIOLATION: Chain-agnostic verification failed offline: {e}")
+            raise InvariantViolation(
+                f"I-09 VIOLATION: Chain-agnostic verification failed offline: {e}"
+            )
 
     @staticmethod
     def verify_role_separation(epoch: int, worker_did: str, validator_did: str) -> bool:

@@ -31,13 +31,9 @@ export type ModeToggleProps = Omit<React.ComponentPropsWithRef<'div'>, 'onChange
   onModeChange?: (mode: Mode) => void;
 };
 
-export function ModeToggle({
-  className,
-  mode = 'basic',
-  onModeChange,
-  ...props
-}: ModeToggleProps) {
+export function ModeToggle({ className, mode = 'basic', onModeChange, ...props }: ModeToggleProps) {
   return (
+    // biome-ignore lint/a11y/useSemanticElements: intentional ARIA group role for mode toggle buttons
     <div
       data-slot="mode-toggle"
       data-mode={mode}

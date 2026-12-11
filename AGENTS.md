@@ -2,6 +2,78 @@
 
 Guidelines and local CI parity commands for working in this repository.
 
+## Pre-commit Guardrails
+
+This repository uses the [`pre-commit`](https://pre-commit.com/) framework configured in `.pre-commit-config.yaml` to run Ruff, Biome, and `arkhe-monorepo` invariant checks locally before commit.
+
+```bash
+pip install pre-commit
+pre-commit install
+```
+
+Run all configured hooks across the repository at any time:
+
+```bash
+pre-commit run --all-files
+```
+
+Validate the pre-commit configuration after editing `.pre-commit-config.yaml`:
+
+```bash
+pre-commit validate-config
+```
+
+## Frontend Guardrails (`arkhe-ui`)
+
+CI workflow: `.github/workflows/arkhe-ui-ci.yml`. All lint, format, and typecheck steps run in strict mode.
+
+```bash
+cd arkhe-ui
+npm ci
+npm run lint
+npm run format:check
+npm run typecheck
+```
+
+To auto-format files in `arkhe-ui/` with Biome:
+
+```bash
+cd arkhe-ui
+npm run format
+```
+
+Note: `npm run typecheck` checks both `arkhe-ui/tsconfig.json` and `arkhe-ui/tsconfig.node.json`. Checking `tsconfig.json` requires the `arkhe-verify-wasm` `pkg-web` artifact built from `safe-core-monorepo` (see `.github/workflows/arkhe-ui-ci.yml`).
+
+## Python Guardrails (`arkhe-test/`, `tools/scripts/`)
+
+CI workflow: `.github/workflows/lint-guardrails.yml`. Ruff configuration lives in root `pyproject.toml` (`[tool.ruff]` and `[tool.ruff.lint]`, targeting Python 3.10).
+
+```bash
+pip install ruff==0.17.6
+ruff check arkhe-test tools/scripts
+ruff format --check arkhe-test tools/scripts
+```
+
+To auto-format Python files in scope:
+
+```bash
+ruff format arkhe-test tools/scripts
+```
+
+## Monorepo Invariant Namespace Audit (`arkhe-monorepo`)
+
+CI workflow: `.github/workflows/lint-guardrails.yml`. Requires `ripgrep` (`rg`) in `PATH`.
+
+```bash
+bash arkhe-monorepo/tools/ci/check_invariants.sh
+```
+
+If using the standalone monorepo git hook instead of `pre-commit`:
+
+```bash
+git config core.hooksPath arkhe-monorepo/.githooks
+```
+
 ## Verified Arkhe WASM and Policy Release (`verification/arkhe-proof-release`)
 
 The GitHub Actions workflow `.github/workflows/build-verify-wasm.yml` runs on:

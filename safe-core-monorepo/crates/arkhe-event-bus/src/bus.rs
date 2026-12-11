@@ -72,7 +72,7 @@
 //!   ([`BusError::SubscriptionClosed`]) and loses the log.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use tokio::sync::broadcast;
 
@@ -330,6 +330,20 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+/// Acquire a shared read lock, recovering if a previous writer panicked.
+fn read_lock<T>(rwlock: &RwLock<T>) -> RwLockReadGuard<'_, T> {
+    rwlock
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Acquire an exclusive write lock, recovering if a previous writer panicked.
+fn write_lock<T>(rwlock: &RwLock<T>) -> RwLockWriteGuard<'_, T> {
+    rwlock
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 /// The typed publish/subscribe bus.
 ///
 /// Create one, subscribe to topics, publish events. The log is the authority;
@@ -369,7 +383,7 @@ pub struct EventBus {
     config: BusConfig,
     verifier: Option<Arc<dyn SignatureVerifier>>,
     ids: IdGenerator,
-    log: Mutex<EventLog>,
+    log: RwLock<EventLog>,
     channels: Mutex<HashMap<Topic, broadcast::Sender<Arc<Delivery>>>>,
     all_topics: Mutex<Option<broadcast::Sender<Arc<Delivery>>>>,
 }
@@ -388,7 +402,7 @@ impl EventBus {
             config,
             verifier: None,
             ids: IdGenerator::new(),
-            log: Mutex::new(EventLog::new()),
+            log: RwLock::new(EventLog::new()),
             channels: Mutex::new(HashMap::new()),
             all_topics: Mutex::new(None),
         }
@@ -468,7 +482,7 @@ impl EventBus {
 
         // Gate 3 — uniqueness and append, atomically.
         let (sequence, delivery) = {
-            let mut log = lock(&self.log);
+            let mut log = write_lock(&self.log);
 
             if log.contains_event_id(event.event_id().as_str()) {
                 return Err(BusError::DuplicateEventId {
@@ -553,27 +567,27 @@ impl EventBus {
     /// trade: it keeps the lock entirely inside this module, at the cost of
     /// copying the entry list (the events themselves are shared `Arc`s).
     pub fn log(&self) -> EventLog {
-        lock(&self.log).clone()
+        read_lock(&self.log).clone()
     }
 
     /// Number of events in the log.
     pub fn log_len(&self) -> usize {
-        lock(&self.log).len()
+        read_lock(&self.log).len()
     }
 
     /// The highest assigned sequence number, or `None` for an empty log.
     pub fn sequence_head(&self) -> Option<SequenceNumber> {
-        lock(&self.log).head()
+        read_lock(&self.log).head()
     }
 
     /// The Merkle root of the whole log.
     pub fn current_root(&self) -> MerkleRoot {
-        lock(&self.log).current_root()
+        read_lock(&self.log).current_root()
     }
 
     /// A checkpoint at the head of the log.
     pub fn checkpoint(&self) -> Checkpoint {
-        lock(&self.log).checkpoint()
+        read_lock(&self.log).checkpoint()
     }
 
     /// A checkpoint at `seq`.
@@ -582,7 +596,7 @@ impl EventBus {
     ///
     /// [`BusError::ReplayOutOfRange`] when `seq` is beyond the head.
     pub fn checkpoint_at(&self, seq: SequenceNumber) -> BusResult<Checkpoint> {
-        lock(&self.log).checkpoint_at(seq)
+        read_lock(&self.log).checkpoint_at(seq)
     }
 
     /// Replay from `from` (inclusive). See [`EventLog::replay`].
@@ -591,7 +605,7 @@ impl EventBus {
     ///
     /// [`BusError::ReplayOutOfRange`].
     pub fn replay(&self, from: SequenceNumber) -> BusResult<Vec<Arc<Event>>> {
-        lock(&self.log).replay(from)
+        read_lock(&self.log).replay(from)
     }
 
     /// Check the log against a checkpoint. See [`EventLog::verify_against`].
@@ -600,7 +614,7 @@ impl EventBus {
     ///
     /// [`BusError::CheckpointMismatch`], [`BusError::ReplayOutOfRange`].
     pub fn verify_against(&self, checkpoint: &Checkpoint) -> BusResult<()> {
-        lock(&self.log).verify_against(checkpoint)
+        read_lock(&self.log).verify_against(checkpoint)
     }
 
     /// The `T-12` / `T-13` signature gate.

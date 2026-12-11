@@ -21,6 +21,7 @@ export const Partial: Story = { args: { status: 'partial', children: 'parcial' }
 
 export const Pending: Story = { args: { status: 'pending', children: 'pendente' } };
 
+// biome-ignore lint/suspicious/noShadowRestrictedNames: Storybook story ID requires export name Error
 export const Error: Story = { args: { status: 'error', children: 'erro' } };
 
 export const TodosOsEstados: Story = {
