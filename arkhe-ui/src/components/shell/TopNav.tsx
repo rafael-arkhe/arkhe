@@ -1,10 +1,11 @@
+import { Hexagon, Lock, Search, Shield, Terminal } from 'lucide-react';
 import * as React from 'react';
 
 import { cn } from '../../lib/cn';
-import { StatusBadge } from '../primitives/StatusBadge';
 import { IconButton } from '../primitives/IconButton';
+import { StatusBadge } from '../primitives/StatusBadge';
+import { type Mode, ModeToggle } from './ModeToggle';
 import { TEXT } from './text';
-import { ModeToggle, type Mode } from './ModeToggle';
 
 /**
  * Top nav bar — o componente mais reutilizado do blueprint.
@@ -119,10 +120,8 @@ export function TopNav({
       {...props}
     >
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-3 py-2 lg:h-12 lg:flex-nowrap lg:gap-4 lg:px-5 lg:py-0">
-        <div className="order-1 flex shrink-0 items-center gap-1 whitespace-nowrap">
-          <span className={cn(TEXT.label, 'text-brand')} aria-hidden="true">
-            ◈
-          </span>
+        <div className="order-1 flex shrink-0 items-center gap-1.5 whitespace-nowrap">
+          <Hexagon className="size-4 shrink-0 text-brand" strokeWidth={2} aria-hidden="true" />
           <span className={cn(TEXT.label, 'font-bold tracking-[0.2em] text-brand')}>
             {'ARKHE // OS'}
           </span>
@@ -146,10 +145,12 @@ export function TopNav({
           className="hidden min-w-0 flex-1 items-center gap-2 lg:order-4 lg:flex"
           onSubmit={handleSearchSubmit}
         >
-          <div className="flex w-full max-w-md items-center gap-2 rounded-control border border-border-control bg-panel px-2 py-1 focus-within-ring">
-            <span className="text-fg-subtle" aria-hidden="true">
-              ⌕
-            </span>
+          <div className="flex w-full max-w-md items-center gap-2 rounded-control border border-border-control bg-panel px-2 py-1 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-focus-ring">
+            <Search
+              className="size-3.5 shrink-0 text-fg-subtle"
+              strokeWidth={1.75}
+              aria-hidden="true"
+            />
             <input
               ref={desktopSearchInputRef}
               name="query"
@@ -200,19 +201,19 @@ export function TopNav({
             )}
             onClick={() => setMobileSearchOpen((open) => !open)}
           >
-            ⌕
+            <Search strokeWidth={1.75} aria-hidden="true" />
           </IconButton>
 
           {actions ?? (
             <div className="flex items-center gap-1">
               <IconButton aria-label="Terminal Root" title="Terminal Root">
-                ▤
+                <Terminal strokeWidth={1.75} aria-hidden="true" />
               </IconButton>
               <IconButton aria-label="Kernel Shield" title="Kernel Shield">
-                ◈
+                <Shield strokeWidth={1.75} aria-hidden="true" />
               </IconButton>
               <IconButton aria-label="Vault Locked" title="Vault Locked">
-                ▣
+                <Lock strokeWidth={1.75} aria-hidden="true" />
               </IconButton>
             </div>
           )}
@@ -238,9 +239,11 @@ export function TopNav({
               }
             }}
           >
-            <span className="shrink-0 text-brand" aria-hidden="true">
-              ⌕
-            </span>
+            <Search
+              className="size-3.5 shrink-0 text-brand"
+              strokeWidth={1.75}
+              aria-hidden="true"
+            />
             <input
               ref={mobileSearchInputRef}
               name="query"

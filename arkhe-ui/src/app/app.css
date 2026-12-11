@@ -43,6 +43,14 @@
   gap: 0.5rem;
 }
 
+.app__header-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
 .app__title {
   margin: 0;
   font-size: 1.125rem;
@@ -63,6 +71,19 @@
   height: 1px;
   overflow: hidden;
   clip-path: inset(50%);
+  pointer-events: none;
+}
+
+.app__sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
   pointer-events: none;
 }
 
@@ -177,7 +198,9 @@
   font-size: 0.8125rem;
   font-weight: 500;
   cursor: pointer;
-  transition: background-color 150ms ease, border-color 150ms ease;
+  transition:
+    background-color 150ms ease,
+    border-color 150ms ease;
 }
 
 .app-disclosure__trigger:hover {

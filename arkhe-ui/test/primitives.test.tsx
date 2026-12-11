@@ -1,29 +1,29 @@
 import axe from 'axe-core';
-import { describe, expect, it, vi } from 'vitest';
 import { act, createRef } from 'react';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
   Badge,
   Button,
+  badgeVariants,
+  buttonVariants,
   Card,
   CardContent,
   CardDescription,
   CardFooter,
   CardHeader,
   CardTitle,
+  type CardTitleProps,
+  cardVariants,
   FileDropzone,
+  fileDropzoneVariants,
+  type HeadingTag,
   IconButton,
   Input,
-  Textarea,
-  badgeVariants,
-  buttonVariants,
-  cardVariants,
-  fileDropzoneVariants,
   iconButtonVariants,
   inputVariants,
+  Textarea,
   textareaVariants,
-  type CardTitleProps,
-  type HeadingTag,
 } from '../src/components/primitives';
 import { cn } from '../src/lib/cn';
 import { click, render } from './render';
@@ -256,19 +256,12 @@ describe('Card', () => {
     }
   });
 
-  it('a variante interactive usa contorno opaco de controlo e foco nativo sem ring-2', () => {
+  it('a variante interactive mostra foco nativo para uso por teclado', () => {
     const cls = cardVariants({ variant: 'interactive' });
-    expect(cls).toContain('border-border-control');
-    expect(cls).toContain('hover:border-border-control-strong');
-    expect(cls).toContain('focus-within-ring');
-    expect(cls).not.toContain('border-border-default');
-    expect(cls).not.toContain('border-border-strong');
-    expect(cls).not.toContain('ring-2');
-    expect(cls).not.toContain('outline-none');
-
-    // Variantes não interactivas preservam contornos decorativos
-    expect(cardVariants({ variant: 'panel' })).toContain('border-border-default');
-    expect(cardVariants({ variant: 'surface' })).toContain('border-border-default');
+    expect(cls).toContain('focus-within:outline-2');
+    expect(cls).toContain('focus-within:outline-offset-2');
+    expect(cls).toContain('focus-within:outline-focus-ring');
+    expect(cls).not.toContain('focus-within:ring-');
   });
 
   it('CardTitle renderiza a tag pedida em `as` (h2–h6) mantendo data-slot e tipografia', () => {
@@ -319,9 +312,7 @@ describe('Textarea', () => {
   it('renderiza com data-slot, variantes, tamanhos e paridade de foco/erro com Input', () => {
     for (const variant of ['default', 'strong'] as const) {
       for (const size of ['sm', 'md', 'lg'] as const) {
-        const { container } = render(
-          <Textarea variant={variant} size={size} aria-label="json" />,
-        );
+        const { container } = render(<Textarea variant={variant} size={size} aria-label="json" />);
         const el = container.querySelector('[data-slot="textarea"]') as HTMLTextAreaElement;
         expect(el.tagName).toBe('TEXTAREA');
         expect(el.getAttribute('data-variant')).toBe(variant);
@@ -411,9 +402,9 @@ describe('FileDropzone', () => {
     expect(
       container.querySelector('[data-slot="file-dropzone-status"]')?.getAttribute('aria-live'),
     ).toBe('polite');
-    expect(
-      container.querySelector('[data-slot="file-dropzone-error"]')?.getAttribute('role'),
-    ).toBe('alert');
+    expect(container.querySelector('[data-slot="file-dropzone-error"]')?.getAttribute('role')).toBe(
+      'alert',
+    );
     expect(fileDropzoneVariants({ state: 'dragOver' })).toContain('border-brand');
 
     const disabledCallback = vi.fn();

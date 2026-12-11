@@ -1,5 +1,5 @@
-import type * as React from 'react';
 import { cva, type VariantProps } from 'class-variance-authority';
+import type * as React from 'react';
 
 import { cn } from '../../lib/cn';
 
@@ -9,10 +9,10 @@ export const cardVariants = cva('rounded-panel border', {
       panel: 'border-border-default bg-panel text-fg',
       surface: 'border-border-default bg-surface text-fg',
       interactive: [
-        'border-border-control bg-panel text-fg',
-        'transition-colors hover:border-border-control-strong hover:bg-control',
-        // Cartão clicável tem de mostrar foco nativo — senão é inalcançável por teclado.
-        'focus-within-ring',
+        'border-border-default bg-panel text-fg',
+        'transition-colors hover:border-border-strong hover:bg-control',
+        // Cartão clicável tem de mostrar foco — senão é inalcançável por teclado.
+        'focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-focus-ring',
       ],
     },
     padding: {
