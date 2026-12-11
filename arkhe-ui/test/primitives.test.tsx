@@ -274,6 +274,13 @@ describe('Badge', () => {
     const { container } = render(<Badge status="verified">verificado</Badge>);
     expect(container.textContent).toContain('verificado');
   });
+
+  it('permite quebra de linha em contentores estreitos sem whitespace-nowrap (SC 1.4.10 / C33)', () => {
+    const cls = badgeVariants({ status: 'pending' });
+    expect(cls).not.toContain('whitespace-nowrap');
+    expect(cls).toContain('whitespace-normal');
+    expect(cls).toContain('break-words');
+  });
 });
 
 describe('Card', () => {

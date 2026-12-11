@@ -184,7 +184,6 @@ describe('TopNav', () => {
     expect(closeBtn.className).not.toContain('focus-visible:ring-');
     expect(closeBtn.className).not.toContain('outline-none');
 
-    const mobileForm = mobileInput.closest('form')!;
     expect(mobileForm.className).toContain('focus-within:outline-2');
     expect(mobileForm.className).toContain('focus-within:outline-offset-2');
     expect(mobileForm.className).toContain('focus-within:outline-focus-ring');
@@ -299,6 +298,64 @@ describe('SideNav', () => {
       expect(cls).not.toContain('outline-none');
     }
   });
+
+  it('mantém o carril persistente em lg+ e abre a gaveta modal com nodeSeal, 10 separadores e retorno de foco', () => {
+    const onSelect = vi.fn();
+    const { container } = render(
+      <SideNav active="models" onSelect={onSelect} nodeSeal={<span>NODE-SEAL-42</span>} />,
+    );
+
+    const desktopNav = q(container, '[data-slot="side-nav"]');
+    expect(desktopNav.className).toContain('hidden');
+    expect(desktopNav.className).toContain('lg:flex');
+    expect(desktopNav.className).toContain('w-52');
+
+    const trigger = q(container, '[data-testid="sidenav-drawer-trigger"]');
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
+    expect(document.body.querySelector('[data-testid="sidenav-drawer"]')).toBeNull();
+
+    // Abre a gaveta modal
+    click(trigger);
+    expect(trigger.getAttribute('aria-expanded')).toBe('true');
+
+    const drawer = document.body.querySelector('[data-testid="sidenav-drawer"]') as HTMLElement;
+    expect(drawer).not.toBeNull();
+    expect(drawer.getAttribute('role')).toBe('dialog');
+    expect(drawer.getAttribute('aria-modal')).toBe('true');
+    expect(drawer.textContent).toContain('Navegação');
+    expect(drawer.textContent).toContain('NODE-SEAL-42');
+
+    for (const tab of NAV_TABS) {
+      const btn = q(drawer, `[data-testid="nav-drawer-${tab.id}"]`);
+      expect(btn.textContent).toBe(tab.label);
+      expect(btn.className).toContain('focus-ring');
+    }
+    expect(q(drawer, '[data-testid="nav-drawer-models"]').getAttribute('aria-current')).toBe(
+      'page',
+    );
+
+    // Seleccionar um separador notifica onSelect e fecha a gaveta
+    click(q(drawer, '[data-testid="nav-drawer-gates"]'));
+    expect(onSelect).toHaveBeenCalledWith('gates');
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
+    expect(document.body.querySelector('[data-testid="sidenav-drawer"]')).toBeNull();
+
+    // Reabre e fecha com Escape
+    click(trigger);
+    expect(trigger.getAttribute('aria-expanded')).toBe('true');
+    const reopenedDrawer = document.body.querySelector(
+      '[data-testid="sidenav-drawer"]',
+    ) as HTMLElement;
+    expect(reopenedDrawer).not.toBeNull();
+
+    act(() => {
+      reopenedDrawer.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+      );
+    });
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
+    expect(document.body.querySelector('[data-testid="sidenav-drawer"]')).toBeNull();
+  });
 });
 
 describe('Chamber', () => {
@@ -375,6 +432,15 @@ describe('Chamber', () => {
     const section = q(container, 'section[data-slot="chamber"]');
     expect(section.getAttribute('aria-labelledby')).toBeNull();
     expect(section.querySelector('h1, h2, h3, h4, h5, h6')).toBeNull();
+  });
+
+  it('permite quebra multilinha no cabeçalho sem truncate (SC 1.4.10 / F102)', () => {
+    const { container } = render(
+      <Chamber heading="TELEMETRIA DE VERIFICAÇÃO CRIPTOGRÁFICA CONTÍNUA">conteúdo</Chamber>,
+    );
+    const heading = q(container, 'section[data-slot="chamber"] h2');
+    expect(heading.className).not.toContain('truncate');
+    expect(heading.className).toContain('break-words');
   });
 
   it('passa nas regras axe-core de cabeçalhos e landmarks', async () => {

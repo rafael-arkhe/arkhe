@@ -1,5 +1,5 @@
-import * as React from 'react';
 import { cva, type VariantProps } from 'class-variance-authority';
+import * as React from 'react';
 
 import { cn } from '../../lib/cn';
 import type { HeadingTag } from '../primitives/Card';
@@ -133,17 +133,17 @@ export function Chamber({
             {heading !== undefined && (
               <Heading
                 id={headingId}
-                className={cn(TEXT.label, headingTones[headingTone], 'truncate')}
+                className={cn(TEXT.label, headingTones[headingTone], 'break-words')}
               >
                 {heading}
               </Heading>
             )}
             {subheading !== undefined && (
-              <p className={cn(TEXT.codeSm, 'mt-1 text-fg-subtle')}>{subheading}</p>
+              <p className={cn(TEXT.codeSm, 'mt-1 break-words text-fg-subtle')}>{subheading}</p>
             )}
           </div>
           {actions !== undefined && (
-            <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div>
+            <div className="flex max-w-full flex-wrap items-center gap-2">{actions}</div>
           )}
         </header>
       )}
