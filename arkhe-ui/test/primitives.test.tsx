@@ -1,3 +1,4 @@
+import axe from 'axe-core';
 import { describe, expect, it, vi } from 'vitest';
 import { createRef } from 'react';
 
@@ -17,6 +18,8 @@ import {
   cardVariants,
   iconButtonVariants,
   inputVariants,
+  type CardTitleProps,
+  type HeadingTag,
 } from '../src/components/primitives';
 import { cn } from '../src/lib/cn';
 import { click, render } from './render';
@@ -63,6 +66,10 @@ describe('Button', () => {
     expect(cls).toContain('focus-ring');
     expect(cls).not.toContain('outline-none');
     expect(cls).not.toContain('focus-visible:ring-2');
+  });
+
+  it('usa contorno de controlo opaco na variante secondary (SC 1.4.11)', () => {
+    expect(buttonVariants({ variant: 'secondary' })).toContain('border-border-control');
   });
 
   it('permite override de className (tailwind-merge) sem perder o anel de foco', () => {
@@ -128,7 +135,9 @@ describe('Input', () => {
         expect(el.className).toBe(cn(inputVariants({ variant, size })));
         expect(el.className).toContain(heightBySize[size]);
         expect(el.className).toContain(paddingBySize[size]);
-        expect(el.className).toContain(`border-border-${variant === 'default' ? 'default' : 'strong'}`);
+        expect(el.className).toContain(
+          variant === 'default' ? 'border-border-control' : 'border-border-control-strong',
+        );
       }
     }
   });
@@ -183,6 +192,7 @@ describe('IconButton', () => {
       expect(el.className).toContain('focus-ring');
       expect(el.className).not.toContain('outline-none');
     }
+    expect(iconButtonVariants({ variant: 'secondary' })).toContain('border-border-control');
   });
 });
 
@@ -244,5 +254,48 @@ describe('Card', () => {
 
   it('a variante interactive mostra foco para uso por teclado', () => {
     expect(cardVariants({ variant: 'interactive' })).toContain('focus-within:ring-2');
+  });
+
+  it('CardTitle renderiza a tag pedida em `as` (h2–h6) mantendo data-slot e tipografia', () => {
+    const tags: readonly HeadingTag[] = ['h2', 'h3', 'h4', 'h5', 'h6'];
+    for (const tag of tags) {
+      const props: CardTitleProps = { as: tag, children: `Título ${tag}` };
+      const { container } = render(
+        <Card>
+          <CardHeader>
+            <CardTitle {...props} />
+          </CardHeader>
+        </Card>,
+      );
+      const title = container.querySelector('[data-slot="card-title"]')!;
+      expect(title.tagName).toBe(tag.toUpperCase());
+      expect(title.className).toContain('text-base');
+      expect(title.className).toContain('leading-tight');
+      expect(title.className).toContain('font-semibold');
+      expect(title.className).toContain('text-fg');
+    }
+  });
+
+  it('passa nas regras axe-core de cabeçalhos quando usado com hierarquia válida', async () => {
+    const { container } = render(
+      <main>
+        <h1>Painel</h1>
+        <Card>
+          <CardHeader>
+            <CardTitle as="h2">Secção</CardTitle>
+            <CardDescription>Descrição</CardDescription>
+          </CardHeader>
+          <CardContent>Conteúdo</CardContent>
+        </Card>
+      </main>,
+    );
+
+    const results = await axe.run(container, {
+      runOnly: {
+        type: 'rule',
+        values: ['heading-order', 'empty-heading', 'page-has-heading-one'],
+      },
+    });
+    expect(results.violations).toEqual([]);
   });
 });

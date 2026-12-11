@@ -40,3 +40,15 @@ def test_export_static_html(tmp_path):
     with open(path, "r", encoding="utf-8") as f:
         html = f.read()
     assert "plotly" in html.lower()
+
+
+def test_export_static_html_accessibility(tmp_path):
+    update_state({"phi_total": 0.769, "tunnel_grid": np.zeros((16, 16))})
+    path = str(tmp_path / "dash_a11y.html")
+    export_static_html(path)
+    with open(path, "r", encoding="utf-8") as f:
+        html = f.read()
+    assert '<html lang="pt-BR">' in html
+    assert "<title>" in html and "</title>" in html
+    assert "<main>" in html and "</main>" in html
+    assert "<h1>" in html and "</h1>" in html

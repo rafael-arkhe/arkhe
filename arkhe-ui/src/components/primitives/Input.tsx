@@ -16,8 +16,8 @@ export const inputVariants = cva(
   {
     variants: {
       variant: {
-        default: 'border-border-default',
-        strong: 'border-border-strong',
+        default: 'border-border-control',
+        strong: 'border-border-control-strong',
       },
       // A padding vive SÓ aqui (não também na base): caso contrário o
       // tailwind-merge teria de escolher e a intenção ficava ambígua.

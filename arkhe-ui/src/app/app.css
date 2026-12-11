@@ -28,6 +28,10 @@
   max-width: 46rem;
   margin: 0 auto;
   padding: 1.5rem;
+}
+
+.app,
+.app__main {
   display: flex;
   flex-direction: column;
   gap: 1.5rem;
@@ -51,6 +55,15 @@
   margin: 0;
   font-size: 0.875rem;
   color: var(--text-secondary);
+}
+
+.app__hint:empty {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  pointer-events: none;
 }
 
 .app__code {
@@ -128,6 +141,11 @@
   white-space: pre-wrap;
   overflow-x: auto;
   color: var(--text-primary);
+}
+
+.app-failure__detail:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
 }
 
 /* --------------------------------------------------- modelo GGUF (núcleo nativo) */

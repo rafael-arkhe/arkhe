@@ -1,6 +1,9 @@
+import axe from 'axe-core';
 import { describe, expect, it, vi } from 'vitest';
 
 import { StatusBadge } from '../src/components/primitives/StatusBadge';
+import type { HeadingTag } from '../src/components/primitives';
+import { Chamber } from '../src/components/shell/Chamber';
 import { ModeToggle } from '../src/components/shell/ModeToggle';
 import { NAV_TABS, SideNav } from '../src/components/shell/SideNav';
 import { TopNav } from '../src/components/shell/TopNav';
@@ -114,12 +117,13 @@ describe('TopNav', () => {
     expect(onSearch).toHaveBeenCalledWith('leaf_hash=abc');
   });
 
-  it('desenha contorno focus-within no contentor da pesquisa', () => {
+  it('usa contorno de controlo opaco e anel de foco na pesquisa, mantendo o divisor decorativo no header', () => {
     const { container } = render(<TopNav />);
-    const wrapper = q(container, '[data-testid="topnav-search"]').parentElement!;
-    expect(wrapper.className).toContain('focus-within:outline-2');
-    expect(wrapper.className).toContain('focus-within:outline-offset-2');
-    expect(wrapper.className).toContain('focus-within:outline-focus-ring');
+    const header = q(container, '[data-slot="top-nav"]');
+    const searchWrapper = q(container, '[data-testid="topnav-search"]').parentElement!;
+    expect(header.className).toContain('border-border-default');
+    expect(searchWrapper.className).toContain('border-border-control');
+    expect(searchWrapper.className).toContain('focus-within:ring-focus-ring');
   });
 });
 
@@ -152,5 +156,100 @@ describe('SideNav', () => {
       expect(cls).toContain('focus-ring');
       expect(cls).not.toContain('outline-none');
     }
+  });
+});
+
+describe('Chamber', () => {
+  it('renderiza heading como h2 por omissão e liga section via aria-labelledby', () => {
+    const { container } = render(<Chamber heading="TELEMETRIA">conteúdo</Chamber>);
+    const section = q(container, 'section[data-slot="chamber"]');
+    const heading = q(section, 'h2');
+
+    expect(heading.textContent).toBe('TELEMETRIA');
+    expect(heading.id).toBeTruthy();
+    expect(section.getAttribute('aria-labelledby')).toBe(heading.id);
+    expect(section.getAttribute('aria-label')).toBeNull();
+  });
+
+  it('respeita headingAs para qualquer tag de h2 a h6', () => {
+    const tags: readonly HeadingTag[] = ['h2', 'h3', 'h4', 'h5', 'h6'];
+    for (const tag of tags) {
+      const { container } = render(
+        <Chamber heading={`Módulo ${tag}`} headingAs={tag}>
+          corpo
+        </Chamber>,
+      );
+      const section = q(container, 'section[data-slot="chamber"]');
+      const heading = q(section, tag);
+      expect(heading.textContent).toBe(`Módulo ${tag}`);
+      expect(section.getAttribute('aria-labelledby')).toBe(heading.id);
+    }
+  });
+
+  it('gera IDs únicos quando múltiplos Chambers estão montados', () => {
+    const { container } = render(
+      <div>
+        <Chamber heading="Primeiro">a</Chamber>
+        <Chamber heading="Segundo">b</Chamber>
+      </div>,
+    );
+    const sections = [...container.querySelectorAll('section[data-slot="chamber"]')];
+    expect(sections).toHaveLength(2);
+    const id1 = sections[0].getAttribute('aria-labelledby');
+    const id2 = sections[1].getAttribute('aria-labelledby');
+    expect(id1).toBeTruthy();
+    expect(id2).toBeTruthy();
+    expect(id1).not.toBe(id2);
+    expect(sections[0].querySelector('h2')!.id).toBe(id1);
+    expect(sections[1].querySelector('h2')!.id).toBe(id2);
+  });
+
+  it('respeita aria-label explícito sem adicionar aria-labelledby', () => {
+    const { container } = render(
+      <Chamber heading="TELEMETRIA" aria-label="Painel de telemetria">
+        corpo
+      </Chamber>,
+    );
+    const section = q(container, 'section[data-slot="chamber"]');
+    expect(section.getAttribute('aria-label')).toBe('Painel de telemetria');
+    expect(section.getAttribute('aria-labelledby')).toBeNull();
+  });
+
+  it('respeita aria-labelledby explícito sem o sobrescrever', () => {
+    const { container } = render(
+      <div>
+        <span id="external-title">Título externo</span>
+        <Chamber heading="TELEMETRIA" aria-labelledby="external-title">
+          corpo
+        </Chamber>
+      </div>,
+    );
+    const section = q(container, 'section[data-slot="chamber"]');
+    expect(section.getAttribute('aria-labelledby')).toBe('external-title');
+  });
+
+  it('omite aria-labelledby e elemento de cabeçalho quando heading não é passado', () => {
+    const { container } = render(<Chamber>apenas corpo</Chamber>);
+    const section = q(container, 'section[data-slot="chamber"]');
+    expect(section.getAttribute('aria-labelledby')).toBeNull();
+    expect(section.querySelector('h1, h2, h3, h4, h5, h6')).toBeNull();
+  });
+
+  it('passa nas regras axe-core de cabeçalhos e landmarks', async () => {
+    const { container } = render(
+      <main>
+        <h1>Arkhe OS</h1>
+        <Chamber heading="TELEMETRIA">conteúdo</Chamber>
+        <Chamber heading="AUDITORIA">registos</Chamber>
+      </main>,
+    );
+
+    const results = await axe.run(container, {
+      runOnly: {
+        type: 'rule',
+        values: ['heading-order', 'empty-heading', 'landmark-unique', 'region'],
+      },
+    });
+    expect(results.violations).toEqual([]);
   });
 });

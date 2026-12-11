@@ -18,7 +18,7 @@ export const iconButtonVariants = cva(
       variant: {
         primary: 'bg-brand text-on-brand hover:bg-brand-strong',
         secondary:
-          'border border-border-strong bg-control text-fg hover:bg-control-strong',
+          'border border-border-control bg-control text-fg hover:bg-control-strong',
         ghost: 'bg-transparent text-fg-muted hover:bg-control hover:text-fg',
         destructive: 'bg-danger text-on-danger hover:bg-danger-strong',
       },

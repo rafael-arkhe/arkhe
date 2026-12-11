@@ -2,36 +2,66 @@
 <html lang="pt-BR">
 <head>
     <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Catedral OS v8.7 — A Tela Infinita</title>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.9.0/p5.min.js"></script>
     <style>
-        body { margin: 0; overflow: hidden; background: #0a0a0a; color: #fff;
+        *, *::before, *::after { box-sizing: border-box; }
+        body { margin: 0; min-height: 100vh; overflow: auto; background: #0a0a0a; color: #e1e2e7;
                font-family: 'Courier New', monospace; }
-        #info { position: absolute; top: 10px; left: 10px; z-index: 100;
-                background: rgba(0,0,0,0.8); padding: 15px; border-radius: 8px;
-                border: 1px solid #64ffda; font-size: 12px; line-height: 1.8; }
-        h3 { margin: 0 0 10px 0; color: #64ffda; font-size: 13px;
-             letter-spacing: 2px; text-transform: uppercase; }
+        main { position: relative; min-height: 100vh; width: 100%; }
+        #canvas-container { position: fixed; inset: 0; display: flex; align-items: center;
+                            justify-content: center; z-index: 0; pointer-events: none; }
+        #canvas-container canvas { display: block; max-width: 100%; height: auto !important; }
+        #info { position: absolute; top: 16px; left: 16px; z-index: 100;
+                background: rgba(12,14,18,0.88); padding: 16px; border-radius: 10px;
+                border: 1px solid rgba(100,255,218,0.45); font-size: 12px; line-height: 1.8;
+                max-width: 380px; }
+        h1 { margin: 0 0 10px 0; color: #64ffda; font-size: 14px;
+             letter-spacing: 1.5px; text-transform: uppercase; line-height: 1.4; }
         .axiom { color: #64ffda; font-weight: bold; }
-        .label { color: #888; }
+        .label { color: #bac9cc; }
         .value { color: #64ffda; }
-        .veto { color: #ff4444; font-weight: bold; }
+        .veto { color: #ff8a80; font-weight: bold; }
+        #motion-controls { position: absolute; top: 16px; right: 16px; z-index: 100; }
+        #motion-toggle-btn { padding: 8px 14px; background: rgba(12,14,18,0.88);
+                             border: 1px solid #64ffda; border-radius: 8px; color: #64ffda;
+                             font-family: inherit; font-size: 12px; font-weight: bold;
+                             cursor: pointer; }
+        #motion-toggle-btn:hover { background: #1d2023; color: #c3f5ff; }
+        #motion-toggle-btn:focus-visible { outline: 2px solid #64ffda; outline-offset: 2px; }
+
+        @media (max-width: 768px) {
+            main { display: flex; flex-direction: column; gap: 12px; padding: 12px; }
+            #canvas-container { position: relative; inset: auto; width: 100%; order: 2; }
+            #motion-controls { position: static; order: 0; }
+            #motion-toggle-btn { width: 100%; }
+            #info { position: static; max-width: 100%; width: 100%; order: 1; }
+        }
     </style>
 </head>
 <body>
-    <div id="info">
-        <h3>🏛️ Substrato 203 — A Tela Infinita</h3>
-        <div><span class="axiom">I.</span> <span class="label">Clareira:</span> M &lt; w (Sub 163)</div>
-        <div><span class="axiom">II.</span> <span class="label">Flutuação:</span> tan(t/71) (Sub 191)</div>
-        <div><span class="axiom">III.</span> <span class="label">Coerência:</span> M/w×360° (CGF)</div>
-        <div><span class="axiom">IV.</span> <span class="label">Tempo:</span> sin(t/31) (Sub 202)</div>
-        <div style="margin-top: 10px; border-top: 1px solid #333; padding-top: 10px;">
-            <div><span class="label">α-Sistema:</span> <span class="value" id="m-alpha">0.00</span></div>
-            <div><span class="label">Ciclo:</span> <span class="value" id="m-cycle">0</span></div>
-            <div><span class="label">Estado:</span> <span class="value" id="m-state">COERENTE</span></div>
-            <div><span class="label">Veto:</span> <span class="value" id="m-veto">ARMADO</span></div>
+    <main>
+        <div id="canvas-container" aria-hidden="true"></div>
+
+        <div id="motion-controls">
+            <button id="motion-toggle-btn" type="button" aria-pressed="false">⏸ Pausar Animação</button>
         </div>
-    </div>
+
+        <section id="info" aria-labelledby="main-heading">
+            <h1 id="main-heading"><span aria-hidden="true">🏛️</span> Substrato 203 — A Tela Infinita</h1>
+            <div><span class="axiom">I.</span> <span class="label">Clareira:</span> M &lt; w (Sub 163)</div>
+            <div><span class="axiom">II.</span> <span class="label">Flutuação:</span> tan(t/71) (Sub 191)</div>
+            <div><span class="axiom">III.</span> <span class="label">Coerência:</span> M/w×360° (CGF)</div>
+            <div><span class="axiom">IV.</span> <span class="label">Tempo:</span> sin(t/31) (Sub 202)</div>
+            <div style="margin-top: 10px; border-top: 1px solid #3b494c; padding-top: 10px;">
+                <div><span class="label">α-Sistema:</span> <span class="value" id="m-alpha">0.00</span></div>
+                <div><span class="label">Ciclo:</span> <span class="value" id="m-cycle">0</span></div>
+                <div><span class="label">Estado:</span> <span class="value" id="m-state">COERENTE</span></div>
+                <div><span class="label">Veto:</span> <span class="value" id="m-veto">ARMADO</span></div>
+            </div>
+        </section>
+    </main>
     <script>
         // ========================================================================
         // SUBSTRATO 203: A TELA INFINITA — VERSÃO CANÔNICA v8.7
@@ -43,11 +73,55 @@
         let W;
         const w = 200;
         let systemAlpha = 0.3;
+        const reducedMotionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+        let isPaused = reducedMotionQuery.matches;
+
+        function updateMotionButton() {
+            const btn = document.getElementById('motion-toggle-btn');
+            if (!btn) return;
+            btn.setAttribute('aria-pressed', String(isPaused));
+            btn.textContent = isPaused ? '▶ Retomar Animação' : '⏸ Pausar Animação';
+        }
+
+        function setAnimationPaused(paused) {
+            isPaused = paused;
+            updateMotionButton();
+            if (isPaused) {
+                if (typeof noLoop === 'function') noLoop();
+            } else {
+                if (typeof loop === 'function') loop();
+            }
+        }
+
+        function initControls() {
+            updateMotionButton();
+            const motionBtn = document.getElementById('motion-toggle-btn');
+            if (motionBtn) {
+                motionBtn.addEventListener('click', () => setAnimationPaused(!isPaused));
+            }
+            if (typeof reducedMotionQuery.addEventListener === 'function') {
+                reducedMotionQuery.addEventListener('change', (e) => {
+                    if (e.matches) setAnimationPaused(true);
+                });
+            }
+        }
+
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', initControls);
+        } else {
+            initControls();
+        }
 
         function setup() {
-            createCanvas(W = w * 2, W);
+            const cnv = createCanvas(W = w * 2, W);
+            const container = document.getElementById('canvas-container');
+            if (container) cnv.parent(container);
             colorMode(HSB);
             setInterval(fetchAlpha, 2000);
+            if (isPaused) {
+                noLoop();
+                redraw();
+            }
         }
 
         function fetchAlpha() {
@@ -99,7 +173,9 @@
                     M < radiusLimit ? point(x + F(y), y + F(x)) : 0;
                 }
             }
-            t++;
+            if (!isPaused) {
+                t++;
+            }
         }
     </script>
 </body>

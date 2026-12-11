@@ -42,8 +42,13 @@
 //!   em tempo de build-script no Windows. Não é um recurso de marca e tem de ser
 //!   substituído; ver `icons/PROVISORIO.md`.
 
-use arkhe_verify::gguf::{model_digest, parse_header, GgufHeaderReport};
+use std::io::Read;
+
+use arkhe_verify::gguf::{parse_header, GgufHeaderReport, Sha256Hasher, HEADER_LEN};
 use serde::Serialize;
+
+/// Tamanho fixo do buffer de leitura em streaming (64 KiB).
+const INSPECT_CHUNK_BYTES: usize = 64 * 1024;
 
 /// O que a app recebe ao inspeccionar um modelo.
 ///
@@ -64,13 +69,58 @@ pub struct ModelInspection {
     /// [`GgufHeaderReport::available_bytes`] — repetido no topo porque a
     /// aritmética do truncamento é a primeira coisa que se quer ver.
     pub bytes: usize,
-    /// `SHA-256(model)`, em hex minúsculo — [`model_digest`].
+    /// `SHA-256(model)`, em hex minúsculo — [`Sha256Hasher`].
     pub digest_hex: String,
     /// O cabeçalho lido dos **mesmos** bytes — [`parse_header`].
     pub header: GgufHeaderReport,
 }
 
-/// Lê um arquivo de modelo do disco e devolve `model_digest` e `parse_header`.
+/// Abre o ficheiro uma única vez e lê-o em blocos fixos de 64 KiB, acumulando
+/// o digest SHA-256 incrementalmente e copiando apenas os primeiros
+/// [`HEADER_LEN`] (24) bytes para o parser do cabeçalho.
+fn inspect_gguf_file(path: String) -> Result<ModelInspection, String> {
+    let mut file =
+        std::fs::File::open(&path).map_err(|err| format!("não foi possível ler {path}: {err}"))?;
+    let mut buf = vec![0u8; INSPECT_CHUNK_BYTES];
+    let mut header_buf = [0u8; HEADER_LEN];
+    let mut header_len: usize = 0;
+    let mut total_bytes: usize = 0;
+    let mut hasher = Sha256Hasher::new();
+
+    loop {
+        let read = match file.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(err) => return Err(format!("não foi possível ler {path}: {err}")),
+        };
+
+        let chunk = &buf[..read];
+        if header_len < HEADER_LEN {
+            let needed = HEADER_LEN - header_len;
+            let take = needed.min(read);
+            header_buf[header_len..header_len + take].copy_from_slice(&chunk[..take]);
+            header_len += take;
+        }
+
+        hasher.update(chunk);
+        total_bytes = total_bytes.checked_add(read).ok_or_else(|| {
+            format!("não foi possível ler {path}: tamanho do ficheiro excede o limite suportado")
+        })?;
+    }
+
+    let mut header = parse_header(&header_buf[..header_len]);
+    header.available_bytes = total_bytes;
+
+    Ok(ModelInspection {
+        digest_hex: hasher.finalize_hex(),
+        header,
+        bytes: total_bytes,
+        path,
+    })
+}
+
+/// Lê um arquivo de modelo do disco em streaming e devolve o digest SHA-256 e `parse_header`.
 ///
 /// # Porque é que esta função **não** é `pub` — e não deve passar a ser
 ///
@@ -93,8 +143,9 @@ pub struct ModelInspection {
 ///
 /// `arkhe-verify` é `&[u8]`-only por desenho, para poder compilar para wasm.
 /// Este comando é o lado que *tem* um sistema de ficheiros: lê o arquivo uma
-/// vez e entrega os mesmos bytes às duas funções do núcleo. Ler uma vez e
-/// derivar os dois factos evita a janela em que o digest e o cabeçalho
+/// vez em blocos de 64 KiB (fora do fio principal via `spawn_blocking`) e
+/// entrega os mesmos bytes ao hasher incremental e ao parser do cabeçalho. Ler
+/// uma vez pelo mesmo descritor evita a janela em que o digest e o cabeçalho
 /// descreveriam arquivos diferentes (um ficheiro substituído entre as duas
 /// leituras).
 ///
@@ -116,16 +167,11 @@ pub struct ModelInspection {
 /// [`ModelInspection::header`] com `ok: false` e a causa em `error`. Nunca
 /// devolve `Err` por conteúdo.
 #[tauri::command]
-fn inspect_gguf_model(path: String) -> Result<ModelInspection, String> {
-    let bytes =
-        std::fs::read(&path).map_err(|err| format!("não foi possível ler {path}: {err}"))?;
-
-    Ok(ModelInspection {
-        digest_hex: model_digest(&bytes),
-        header: parse_header(&bytes),
-        bytes: bytes.len(),
-        path,
-    })
+async fn inspect_gguf_model(path: String) -> Result<ModelInspection, String> {
+    let path_for_err = path.clone();
+    tauri::async_runtime::spawn_blocking(move || inspect_gguf_file(path))
+        .await
+        .map_err(|err| format!("não foi possível ler {path_for_err}: {err}"))?
 }
 
 /// A fronteira do IPC: a lista dos comandos que o frontend pode invocar.
@@ -281,8 +327,9 @@ mod tests {
         let caminho = caminho_temporario("vazio.bin");
         std::fs::write(&caminho, b"").expect("escrever fixture");
 
-        let inspeccao = inspect_gguf_model(caminho.to_string_lossy().into_owned())
-            .expect("ler a fixture");
+        let inspeccao =
+            tauri::async_runtime::block_on(inspect_gguf_model(caminho.to_string_lossy().into_owned()))
+                .expect("ler a fixture");
 
         // `SHA-256("")`, do NIST.
         assert_eq!(
@@ -302,8 +349,9 @@ mod tests {
         let caminho = caminho_temporario("magic-errado.bin");
         std::fs::write(&caminho, b"nao sou um gguf").expect("escrever fixture");
 
-        let inspeccao = inspect_gguf_model(caminho.to_string_lossy().into_owned())
-            .expect("conteúdo inválido não é Err");
+        let inspeccao =
+            tauri::async_runtime::block_on(inspect_gguf_model(caminho.to_string_lossy().into_owned()))
+                .expect("conteúdo inválido não é Err");
 
         // `!magic_ok` em vez de `magic_ok == false`: o `clippy::bool_comparison`
         // recusa a segunda forma, e com `-D warnings` isso é erro. Era o único
@@ -323,8 +371,19 @@ mod tests {
     #[test]
     fn caminho_inexistente_e_erro() {
         let caminho = caminho_temporario("nao-existe.bin");
-        let erro = inspect_gguf_model(caminho.to_string_lossy().into_owned())
-            .expect_err("caminho ausente tem de ser Err");
+        let erro =
+            tauri::async_runtime::block_on(inspect_gguf_model(caminho.to_string_lossy().into_owned()))
+                .expect_err("caminho ausente tem de ser Err");
+        assert!(erro.contains("não foi possível ler"), "erro inesperado: {erro}");
+    }
+
+    /// Uma directoria não é um ficheiro legível e devolve o mesmo formato de `Err`.
+    #[test]
+    fn directoria_e_erro() {
+        let dir = std::env::temp_dir();
+        let erro =
+            tauri::async_runtime::block_on(inspect_gguf_model(dir.to_string_lossy().into_owned()))
+                .expect_err("directoria tem de ser Err");
         assert!(erro.contains("não foi possível ler"), "erro inesperado: {erro}");
     }
 }
