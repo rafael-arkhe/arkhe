@@ -9,9 +9,12 @@ from dashboard.dash_app import (
     CAMERA_PRESET_ORDER,
     CURRENT_STATE,
     DASH_AVAILABLE,
+    LEDGER_ALERT_MESSAGE,
     MODEBAR_STYLE,
     build_app,
     compute_camera_eye,
+    compute_ledger_alert_state,
+    compute_update_controls_state,
     create_tunnel_figure,
     export_static_html,
     format_tunnel_table_data,
@@ -213,3 +216,69 @@ def test_build_app_accessibility_structure():
     for preset in CAMERA_PRESET_ORDER:
         assert preset in button_labels
     assert any(isinstance(c, dcc.Store) and c.id == "camera-state" for c in components)
+
+    # SC 2.2.2 & SC 4.1.3: pause toggle, interval dropdown, polite status, assertive alert
+    assert any(isinstance(c, html.Button) and c.id == "updates-toggle-btn" for c in components)
+    assert any(isinstance(c, html.Button) and c.id == "refresh-now-btn" for c in components)
+    assert any(isinstance(c, dcc.Dropdown) and c.id == "interval-select" for c in components)
+    assert any(
+        getattr(c, "id", None) == "updates-status" and getattr(c, "role", None) == "status"
+        for c in components
+    )
+    assert any(
+        getattr(c, "id", None) == "ledger-alert" and getattr(c, "role", None) == "alert"
+        for c in components
+    )
+
+
+def test_compute_update_controls_state():
+    # Toggle pauses interval
+    paused = compute_update_controls_state("updates-toggle-btn", 1000, {"paused": False, "interval_ms": 1000})
+    assert paused["paused"] is True
+    assert paused["interval_disabled"] is True
+    assert paused["aria_pressed"] == "true"
+    assert paused["dropdown_value"] == 0
+    assert "pausadas" in paused["status_text"]
+
+    # Toggle again resumes with previous interval
+    resumed = compute_update_controls_state("updates-toggle-btn", 0, {"paused": True, "interval_ms": 5000})
+    assert resumed["paused"] is False
+    assert resumed["interval_disabled"] is False
+    assert resumed["interval_ms"] == 5000
+    assert resumed["aria_pressed"] == "false"
+    assert resumed["dropdown_value"] == 5000
+
+    # Dropdown changes interval and resumes
+    changed = compute_update_controls_state("interval-select", 2000, {"paused": True, "interval_ms": 1000})
+    assert changed["paused"] is False
+    assert changed["interval_disabled"] is False
+    assert changed["interval_ms"] == 2000
+    assert "2s" in changed["status_text"]
+
+    # Dropdown selecting 0 (Pausado) disables interval
+    dd_paused = compute_update_controls_state("interval-select", 0, {"paused": False, "interval_ms": 2000})
+    assert dd_paused["paused"] is True
+    assert dd_paused["interval_disabled"] is True
+    assert dd_paused["interval_ms"] == 2000
+
+
+def test_compute_ledger_alert_state_deduplicates():
+    # Transition True -> False emits alert once
+    msg, next_ok = compute_ledger_alert_state(False, True)
+    assert msg == LEDGER_ALERT_MESSAGE
+    assert next_ok is False
+
+    # Repeated False -> False deduplicates (None -> dash.no_update)
+    msg_dup, next_ok_dup = compute_ledger_alert_state(False, False)
+    assert msg_dup is None
+    assert next_ok_dup is False
+
+    # Recovery False -> True clears alert
+    msg_clear, next_ok_clear = compute_ledger_alert_state(True, False)
+    assert msg_clear == ""
+    assert next_ok_clear is True
+
+    # Steady True -> True does not emit redundant updates
+    msg_steady, next_ok_steady = compute_ledger_alert_state(True, True)
+    assert msg_steady is None
+    assert next_ok_steady is True
