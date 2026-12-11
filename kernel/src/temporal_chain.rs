@@ -85,7 +85,6 @@ impl VerifyCache {
 pub struct TemporalHashChain {
     pub header: ChainHeader,
     verify_cache: VerifyCache,
-    hash_buffer: [u8; 64],
     integrity_ok: bool,
 }
 
@@ -113,7 +112,6 @@ impl TemporalHashChain {
                 head_hash: [0u8; 32],
             },
             verify_cache: VerifyCache::new(),
-            hash_buffer: [0u8; 64],
             integrity_ok: true,
         }
     }
