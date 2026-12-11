@@ -23,6 +23,7 @@ import { fileURLToPath } from 'node:url';
 
 import { describe, expect, it } from 'vitest';
 
+import { SAMPLE_ATTESTATION_JSON, SAMPLE_TRUST_ROOT_JSON } from './sample-fixture';
 import { initVerifyFromBytes } from './verify-adapter';
 
 // ---------------------------------------------------------------------------
@@ -219,6 +220,17 @@ describe('verify-adapter sobre o alvo `web` do arkhe-verify-wasm', () => {
       signature: false,
       inclusion: false,
       quorum: false,
+    });
+  });
+
+  it('fixture de exemplo (Carregar exemplo) passa nos quatro estágios do WASM real', () => {
+    expect(verify.verifyAttestation(SAMPLE_ATTESTATION_JSON, SAMPLE_TRUST_ROOT_JSON)).toEqual({
+      ok: true,
+      sha256: true,
+      signature: true,
+      inclusion: true,
+      quorum: true,
+      error: null,
     });
   });
 });

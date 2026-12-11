@@ -38,9 +38,13 @@
  * explica quando é que isso deixa de ser aceitável.
  */
 import { invoke, isTauri } from '@tauri-apps/api/core';
+import { open } from '@tauri-apps/plugin-dialog';
 
-/** O nome do comando, registado em `src-tauri/src/lib.rs`. */
+import type { AttestationReport } from './verify-adapter';
+
+/** Os nomes dos comandos, registados em `src-tauri/src/lib.rs`. */
 const INSPECT_COMMAND = 'inspect_gguf_model';
+const VERIFY_MODEL_COMMAND = 'verify_model_attestation';
 
 /**
  * O cabeçalho lido dos bytes do modelo — espelho de
@@ -200,4 +204,217 @@ export async function inspectGgufModel(path: string): Promise<InspectionResult> 
   }
 
   return { kind: 'inspected', inspection };
+}
+
+/** Espelho de `arkhe_verify::report::Sha256Report`. */
+export interface Sha256Report {
+  ok: boolean;
+  expected_hex: string;
+  computed_hex: string;
+  error: string | null;
+}
+
+/** Espelho de `arkhe_verify::gguf::GgufAttestationReport`. */
+export interface GgufAttestationReport {
+  ok: boolean;
+  header: GgufHeaderReport;
+  model_digest_hex: string;
+  declared_payload_digest_hex: string | null;
+  link: Sha256Report | null;
+  payload_is_model: boolean;
+  attestation: AttestationReport;
+  error: string | null;
+}
+
+/** As três saídas de [`verifyModelAttestation`]. */
+export type ModelAttestationResult =
+  | { kind: 'verified'; report: GgufAttestationReport }
+  | { kind: 'unavailable' }
+  | { kind: 'failed'; message: string };
+
+/** As quatro saídas de [`pickGgufModelFile`]. */
+export type FilePickResult =
+  | { kind: 'selected'; path: string }
+  | { kind: 'cancelled' }
+  | { kind: 'unavailable' }
+  | { kind: 'failed'; message: string };
+
+function parseHeaderReport(value: unknown): GgufHeaderReport | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const raw = value as Record<string, unknown>;
+  const ok = typeof raw.ok === 'boolean' ? raw.ok : null;
+  const magicOk = typeof raw.magic_ok === 'boolean' ? raw.magic_ok : null;
+  const availableBytes = numberOrNull(raw.available_bytes);
+  if (ok === null || magicOk === null || availableBytes === null) return null;
+
+  const rawError = raw.error;
+  if (rawError !== null && rawError !== undefined && typeof rawError !== 'string') {
+    return null;
+  }
+
+  return {
+    ok,
+    magic_ok: magicOk,
+    available_bytes: availableBytes,
+    version: numberOrNull(raw.version),
+    tensor_count: numberOrNull(raw.tensor_count),
+    metadata_kv_count: numberOrNull(raw.metadata_kv_count),
+    error: typeof rawError === 'string' ? rawError : null,
+  };
+}
+
+function parseSha256Report(value: unknown): Sha256Report | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const raw = value as Record<string, unknown>;
+  if (
+    typeof raw.ok !== 'boolean' ||
+    typeof raw.expected_hex !== 'string' ||
+    typeof raw.computed_hex !== 'string'
+  ) {
+    return null;
+  }
+  const rawError = raw.error;
+  if (rawError !== null && rawError !== undefined && typeof rawError !== 'string') {
+    return null;
+  }
+  return {
+    ok: raw.ok,
+    expected_hex: raw.expected_hex,
+    computed_hex: raw.computed_hex,
+    error: typeof rawError === 'string' ? rawError : null,
+  };
+}
+
+function parseAttestationReportObject(value: unknown): AttestationReport | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const raw = value as Record<string, unknown>;
+  if (
+    typeof raw.ok !== 'boolean' ||
+    typeof raw.sha256 !== 'boolean' ||
+    typeof raw.signature !== 'boolean' ||
+    typeof raw.inclusion !== 'boolean' ||
+    typeof raw.quorum !== 'boolean'
+  ) {
+    return null;
+  }
+  const rawError = raw.error;
+  if (rawError !== null && rawError !== undefined && typeof rawError !== 'string') {
+    return null;
+  }
+  return {
+    ok: raw.ok,
+    sha256: raw.sha256,
+    signature: raw.signature,
+    inclusion: raw.inclusion,
+    quorum: raw.quorum,
+    error: typeof rawError === 'string' ? rawError : null,
+  };
+}
+
+/**
+ * Estreita a resposta de `verify_model_attestation` para [`GgufAttestationReport`]
+ * ou devolve `null` se a forma divergir.
+ */
+export function parseModelAttestationReport(value: unknown): GgufAttestationReport | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const raw = value as Record<string, unknown>;
+
+  const header = parseHeaderReport(raw.header);
+  const attestation = parseAttestationReportObject(raw.attestation);
+  if (
+    typeof raw.ok !== 'boolean' ||
+    header === null ||
+    typeof raw.model_digest_hex !== 'string' ||
+    typeof raw.payload_is_model !== 'boolean' ||
+    attestation === null
+  ) {
+    return null;
+  }
+
+  const rawDeclared = raw.declared_payload_digest_hex;
+  if (rawDeclared !== null && rawDeclared !== undefined && typeof rawDeclared !== 'string') {
+    return null;
+  }
+
+  let link: Sha256Report | null = null;
+  if (raw.link !== null && raw.link !== undefined) {
+    link = parseSha256Report(raw.link);
+    if (link === null) return null;
+  }
+
+  const rawError = raw.error;
+  if (rawError !== null && rawError !== undefined && typeof rawError !== 'string') {
+    return null;
+  }
+
+  return {
+    ok: raw.ok,
+    header,
+    model_digest_hex: raw.model_digest_hex,
+    declared_payload_digest_hex: typeof rawDeclared === 'string' ? rawDeclared : null,
+    link,
+    payload_is_model: raw.payload_is_model,
+    attestation,
+    error: typeof rawError === 'string' ? rawError : null,
+  };
+}
+
+/**
+ * Abre o diálogo nativo do sistema operativo para escolher um ficheiro `.gguf`.
+ *
+ * Guardado atrás de `isTauri()`: fora do Tauri devolve `unavailable` sem tocar
+ * no plugin de diálogo.
+ */
+export async function pickGgufModelFile(): Promise<FilePickResult> {
+  if (!isTauri()) return { kind: 'unavailable' };
+
+  try {
+    const selected = await open({
+      multiple: false,
+      directory: false,
+      filters: [{ name: 'Modelo GGUF', extensions: ['gguf'] }],
+    });
+    if (typeof selected === 'string' && selected.length > 0) {
+      return { kind: 'selected', path: selected };
+    }
+    return { kind: 'cancelled' };
+  } catch (error: unknown) {
+    return { kind: 'failed', message: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+/**
+ * Pede ao processo Rust que verifique a ligação entre o modelo em `path` e a
+ * atestação/trust root fornecidos, delegando em `arkhe_verify::gguf::verify_model_attestation`.
+ *
+ * Nunca lança: devolve `verified`, `unavailable` (fora do Tauri) ou `failed`.
+ */
+export async function verifyModelAttestation(
+  path: string,
+  attestationJson: string,
+  trustRootJson: string,
+): Promise<ModelAttestationResult> {
+  if (!isTauri()) return { kind: 'unavailable' };
+
+  let raw: unknown;
+  try {
+    raw = await invoke<unknown>(VERIFY_MODEL_COMMAND, {
+      path,
+      attestationJson,
+      trustRootJson,
+    });
+  } catch (error: unknown) {
+    return { kind: 'failed', message: error instanceof Error ? error.message : String(error) };
+  }
+
+  const report = parseModelAttestationReport(raw);
+  if (report === null) {
+    return {
+      kind: 'failed',
+      message:
+        'a resposta de `verify_model_attestation` não tem a forma declarada — não é interpretada em vez de adivinhada',
+    };
+  }
+
+  return { kind: 'verified', report };
 }

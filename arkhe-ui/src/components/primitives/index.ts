@@ -9,6 +9,11 @@ export {
   type InputProps,
 } from './Input';
 export {
+  Textarea,
+  textareaVariants,
+  type TextareaProps,
+} from './Textarea';
+export {
   Badge,
   badgeVariants,
   type BadgeProps,

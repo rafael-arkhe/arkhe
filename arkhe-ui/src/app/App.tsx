@@ -1,4 +1,22 @@
-import { type FormEvent, useCallback, useEffect, useState } from 'react';
+import {
+  type ChangeEvent,
+  type DragEvent,
+  type FormEvent,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
+import {
+  Check,
+  CheckCircle2,
+  Copy,
+  FileJson,
+  FolderOpen,
+  ShieldCheck,
+  Upload,
+  XCircle,
+} from 'lucide-react';
 
 import {
   Badge,
@@ -10,14 +28,20 @@ import {
   CardHeader,
   CardTitle,
   Input,
+  Textarea,
 } from '@arkhe/ui';
 
 import {
   inspectGgufModel,
   nativeInspectionAvailable,
+  pickGgufModelFile,
+  verifyModelAttestation,
+  type GgufAttestationReport,
   type InspectionResult,
+  type ModelAttestationResult,
   type ModelInspection,
 } from './gguf-adapter';
+import { SAMPLE_ATTESTATION_JSON, SAMPLE_TRUST_ROOT_JSON } from './sample-fixture';
 import {
   checkForUpdate,
   updaterRuntimeAvailable,
@@ -64,6 +88,18 @@ function formatWasmLoadError(error: unknown): string {
   return trimmed === '' ? WASM_ERROR_FALLBACK : trimmed;
 }
 
+function readFileAsText(file: File): Promise<string> {
+  if (typeof file.text === 'function') {
+    return file.text();
+  }
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+    reader.onerror = () => reject(reader.error ?? new Error('falha ao ler o ficheiro'));
+    reader.readAsText(file);
+  });
+}
+
 export function App() {
   const [wasm, setWasm] = useState<WasmState>({ kind: 'loading' });
   const [wasmAttempt, setWasmAttempt] = useState(0);
@@ -71,14 +107,22 @@ export function App() {
   const [trustRootJson, setTrustRootJson] = useState('');
   const [report, setReport] = useState<AttestationReport | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
+  const [draggingField, setDraggingField] = useState<'attestation' | 'trust-root' | null>(null);
+
+  const attestationFileRef = useRef<HTMLInputElement>(null);
+  const trustRootFileRef = useRef<HTMLInputElement>(null);
 
   // O núcleo nativo é uma capacidade do ambiente, não um estado que a app
   // controla: pergunta-se uma vez, no primeiro render, e a resposta não muda
   // durante a vida da página.
   const [nativeAvailable] = useState(nativeInspectionAvailable);
   const [modelPath, setModelPath] = useState('');
+  const [picking, setPicking] = useState(false);
+  const [pickError, setPickError] = useState<string | null>(null);
   const [inspection, setInspection] = useState<InspectionResult | null>(null);
   const [inspecting, setInspecting] = useState(false);
+  const [modelAttestation, setModelAttestation] = useState<ModelAttestationResult | null>(null);
+  const [verifyingModel, setVerifyingModel] = useState(false);
 
   // O mesmo critério para o updater: é uma capacidade do ambiente. Lido à parte
   // do `nativeAvailable` porque são fronteiras diferentes — o updater é um
@@ -132,6 +176,80 @@ export function App() {
 
   const canVerify = wasm.kind === 'ready' && attestationJson.trim() !== '';
 
+  const onLoadSample = useCallback(() => {
+    setAttestationJson(SAMPLE_ATTESTATION_JSON);
+    setTrustRootJson(SAMPLE_TRUST_ROOT_JSON);
+    setReport(null);
+    setFailure(null);
+  }, []);
+
+  const loadJsonFileIntoField = useCallback(
+    (field: 'attestation' | 'trust-root', file: File | undefined) => {
+      if (!file) return;
+      readFileAsText(file).then(
+        (text) => {
+          if (field === 'attestation') {
+            setAttestationJson(text);
+          } else {
+            setTrustRootJson(text);
+          }
+          setFailure(null);
+        },
+        (error: unknown) => {
+          setFailure(error instanceof Error ? error.message : String(error));
+        },
+      );
+    },
+    [],
+  );
+
+  const onJsonFileChange = useCallback(
+    (field: 'attestation' | 'trust-root') => (event: ChangeEvent<HTMLInputElement>) => {
+      const file = event.target.files?.[0];
+      loadJsonFileIntoField(field, file);
+      event.target.value = '';
+    },
+    [loadJsonFileIntoField],
+  );
+
+  const onJsonDragOver = useCallback(
+    (field: 'attestation' | 'trust-root') => (event: DragEvent<HTMLDivElement>) => {
+      event.preventDefault();
+      setDraggingField(field);
+    },
+    [],
+  );
+
+  const onJsonDragLeave = useCallback((event: DragEvent<HTMLDivElement>) => {
+    if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+      setDraggingField(null);
+    }
+  }, []);
+
+  const onJsonDrop = useCallback(
+    (field: 'attestation' | 'trust-root') => (event: DragEvent<HTMLDivElement>) => {
+      event.preventDefault();
+      setDraggingField(null);
+      const file = event.dataTransfer?.files?.[0];
+      loadJsonFileIntoField(field, file);
+    },
+    [loadJsonFileIntoField],
+  );
+
+  const onPickModelFile = useCallback(() => {
+    if (!nativeAvailable || inspecting || picking) return;
+    setPicking(true);
+    setPickError(null);
+    pickGgufModelFile().then((result) => {
+      setPicking(false);
+      if (result.kind === 'selected') {
+        setModelPath(result.path);
+      } else if (result.kind === 'failed') {
+        setPickError(result.message);
+      }
+    });
+  }, [nativeAvailable, inspecting, picking]);
+
   /**
    * O botão fica desactivado durante o pedido, portanto há no máximo um em voo —
    * e não é preciso correlacionar respostas fora de ordem pelo `path` que o
@@ -143,6 +261,7 @@ export function App() {
       if (!nativeAvailable || modelPath.trim() === '' || inspecting) return;
 
       setInspecting(true);
+      setModelAttestation(null);
       // `inspectGgufModel` nunca lança: as três saídas vêm no resultado.
       inspectGgufModel(modelPath).then((result) => {
         setInspection(result);
@@ -150,6 +269,18 @@ export function App() {
       });
     },
     [nativeAvailable, modelPath, inspecting],
+  );
+
+  const onVerifyModelAttestation = useCallback(
+    (path: string) => {
+      if (!nativeAvailable || verifyingModel || attestationJson.trim() === '') return;
+      setVerifyingModel(true);
+      verifyModelAttestation(path, attestationJson, trustRootJson).then((result) => {
+        setModelAttestation(result);
+        setVerifyingModel(false);
+      });
+    },
+    [nativeAvailable, verifyingModel, attestationJson, trustRootJson],
   );
 
   /**
@@ -199,7 +330,7 @@ export function App() {
               className="app-failure__detail"
               tabIndex={0}
               role="region"
-              aria-label="Detalhes do erro"
+              aria-label="Detalhes do erro: verificador WASM"
             >
               {wasm.message}
             </pre>
@@ -213,37 +344,98 @@ export function App() {
       <Card>
         <form onSubmit={onSubmit} aria-busy={wasm.kind === 'loading'}>
           <CardHeader>
-            <CardTitle as="h2">Atestação e trust root</CardTitle>
+            <div className="app-result__heading">
+              <CardTitle as="h2">Atestação e trust root</CardTitle>
+              <Button variant="secondary" size="sm" onClick={onLoadSample}>
+                <FileJson size={15} aria-hidden="true" />
+                Carregar exemplo
+              </Button>
+            </div>
             <CardDescription>
               O JSON da atestação e a lista de chaves públicas em que se confia (array de chaves em
-              hex).
+              hex). Cole JSON multilinha, carregue ficheiros <code className="app__code">.json</code>{' '}
+              ou largue-os sobre cada campo.
             </CardDescription>
           </CardHeader>
           <CardContent className="app-form__fields">
-            <div className="app-form__field">
-              <label htmlFor="attestation" className="app-form__label">
-                Atestação (JSON)
-              </label>
-              <Input
+            <div
+              className="app-form__field app-form__dropzone"
+              data-dragging={draggingField === 'attestation' ? 'true' : undefined}
+              onDragOver={onJsonDragOver('attestation')}
+              onDragLeave={onJsonDragLeave}
+              onDrop={onJsonDrop('attestation')}
+            >
+              <div className="app-form__label-row">
+                <label htmlFor="attestation" className="app-form__label">
+                  Atestação (JSON)
+                </label>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => attestationFileRef.current?.click()}
+                >
+                  <Upload size={14} aria-hidden="true" />
+                  Carregar .json
+                </Button>
+                <input
+                  ref={attestationFileRef}
+                  type="file"
+                  accept=".json,application/json"
+                  className="app-form__file-input"
+                  aria-hidden="true"
+                  tabIndex={-1}
+                  onChange={onJsonFileChange('attestation')}
+                />
+              </div>
+              <Textarea
                 id="attestation"
                 name="attestation"
+                rows={5}
+                className="app-form__textarea"
                 value={attestationJson}
                 onChange={(event) => setAttestationJson(event.target.value)}
-                placeholder='{"payload_b64":"…","merkle_root_hex":"…", …}'
+                placeholder={'{\n  "payload_b64": "…",\n  "merkle_root_hex": "…"\n}'}
                 autoComplete="off"
                 spellCheck={false}
               />
             </div>
-            <div className="app-form__field">
-              <label htmlFor="trust-root" className="app-form__label">
-                Trust root (JSON)
-              </label>
-              <Input
+            <div
+              className="app-form__field app-form__dropzone"
+              data-dragging={draggingField === 'trust-root' ? 'true' : undefined}
+              onDragOver={onJsonDragOver('trust-root')}
+              onDragLeave={onJsonDragLeave}
+              onDrop={onJsonDrop('trust-root')}
+            >
+              <div className="app-form__label-row">
+                <label htmlFor="trust-root" className="app-form__label">
+                  Trust root (JSON)
+                </label>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => trustRootFileRef.current?.click()}
+                >
+                  <Upload size={14} aria-hidden="true" />
+                  Carregar .json
+                </Button>
+                <input
+                  ref={trustRootFileRef}
+                  type="file"
+                  accept=".json,application/json"
+                  className="app-form__file-input"
+                  aria-hidden="true"
+                  tabIndex={-1}
+                  onChange={onJsonFileChange('trust-root')}
+                />
+              </div>
+              <Textarea
                 id="trust-root"
                 name="trust-root"
+                rows={3}
+                className="app-form__textarea"
                 value={trustRootJson}
                 onChange={(event) => setTrustRootJson(event.target.value)}
-                placeholder='["1f8f…c2","a30b…77"]'
+                placeholder={'[\n  "1f8f…c2",\n  "a30b…77"\n]'}
                 autoComplete="off"
                 spellCheck={false}
               />
@@ -273,7 +465,7 @@ export function App() {
               className="app-failure__detail"
               tabIndex={0}
               role="region"
-              aria-label="Detalhes do erro"
+              aria-label="Detalhes do erro: verificação"
             >
               {failure}
             </pre>
@@ -304,15 +496,31 @@ export function App() {
               <label htmlFor="model-path" className="app-form__label">
                 Caminho do modelo
               </label>
-              <Input
-                id="model-path"
-                name="model-path"
-                value={modelPath}
-                onChange={(event) => setModelPath(event.target.value)}
-                placeholder="C:\modelos\modelo.gguf"
-                autoComplete="off"
-                spellCheck={false}
-              />
+              <div className="app-form__path-row">
+                <Input
+                  id="model-path"
+                  name="model-path"
+                  value={modelPath}
+                  onChange={(event) => setModelPath(event.target.value)}
+                  placeholder="/modelos/modelo.gguf"
+                  autoComplete="off"
+                  spellCheck={false}
+                />
+                <Button
+                  variant="secondary"
+                  onClick={onPickModelFile}
+                  disabled={!nativeAvailable || inspecting || picking}
+                >
+                  <FolderOpen size={16} aria-hidden="true" />
+                  Selecionar ficheiro
+                </Button>
+              </div>
+              {pickError !== null && (
+                <p className="app-result__cause" role="alert">
+                  <span className="app-result__cause-term">Erro ao seleccionar ficheiro: </span>
+                  {pickError}
+                </p>
+              )}
             </div>
             {/*
               Degradação honesta: fora do Tauri não há processo nativo. Diz-se o
@@ -342,7 +550,16 @@ export function App() {
         </form>
       </Card>
 
-      {inspection !== null && <InspectionCard result={inspection} />}
+      {inspection !== null && (
+        <InspectionCard
+          result={inspection}
+          nativeAvailable={nativeAvailable}
+          hasAttestation={attestationJson.trim() !== ''}
+          verifyingModel={verifyingModel}
+          modelAttestation={modelAttestation}
+          onVerifyModel={onVerifyModelAttestation}
+        />
+      )}
 
       <Card>
         <CardHeader>
@@ -462,7 +679,23 @@ function ReportCard({ report }: { report: AttestationReport }) {
  * branco. Aqui, se acontecer, diz-se o que aconteceu — e diz-se que **não** é
  * uma falha de leitura, porque não é.
  */
-function InspectionCard({ result }: { result: InspectionResult }) {
+interface InspectionCardProps {
+  result: InspectionResult;
+  nativeAvailable: boolean;
+  hasAttestation: boolean;
+  verifyingModel: boolean;
+  modelAttestation: ModelAttestationResult | null;
+  onVerifyModel: (path: string) => void;
+}
+
+function InspectionCard({
+  result,
+  nativeAvailable,
+  hasAttestation,
+  verifyingModel,
+  modelAttestation,
+  onVerifyModel,
+}: InspectionCardProps) {
   if (result.kind === 'unavailable') {
     return (
       <Card variant="surface" role="status">
@@ -493,7 +726,7 @@ function InspectionCard({ result }: { result: InspectionResult }) {
             className="app-failure__detail"
             tabIndex={0}
             role="region"
-            aria-label="Detalhes do erro"
+            aria-label="Detalhes do erro: inspecção"
           >
             {result.message}
           </pre>
@@ -502,12 +735,30 @@ function InspectionCard({ result }: { result: InspectionResult }) {
     );
   }
 
-  return <InspectionReportCard inspection={result.inspection} />;
+  return (
+    <InspectionReportCard
+      inspection={result.inspection}
+      nativeAvailable={nativeAvailable}
+      hasAttestation={hasAttestation}
+      verifyingModel={verifyingModel}
+      modelAttestation={modelAttestation}
+      onVerifyModel={onVerifyModel}
+    />
+  );
 }
 
 /** `null` é "o byte não estava lá", não zero — e escreve-se assim. */
 function ausenteOu(value: number | null): string {
   return value === null ? 'ausente' : String(value);
+}
+
+interface InspectionReportCardProps {
+  inspection: ModelInspection;
+  nativeAvailable: boolean;
+  hasAttestation: boolean;
+  verifyingModel: boolean;
+  modelAttestation: ModelAttestationResult | null;
+  onVerifyModel: (path: string) => void;
 }
 
 /**
@@ -518,8 +769,55 @@ function ausenteOu(value: number | null): string {
  * não interpreta, e esconder o digest por causa do cabeçalho esconderia o único
  * dado que existe.
  */
-function InspectionReportCard({ inspection }: { inspection: ModelInspection }) {
+function InspectionReportCard({
+  inspection,
+  nativeAvailable,
+  hasAttestation,
+  verifyingModel,
+  modelAttestation,
+  onVerifyModel,
+}: InspectionReportCardProps) {
   const { header } = inspection;
+  const [copied, setCopied] = useState(false);
+  const [copyAnnouncement, setCopyAnnouncement] = useState('');
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    setCopied(false);
+    setCopyAnnouncement('');
+    return () => {
+      if (copyTimerRef.current !== null) {
+        clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, [inspection.digest_hex]);
+
+  const onCopyDigest = useCallback(() => {
+    if (copyTimerRef.current !== null) {
+      clearTimeout(copyTimerRef.current);
+    }
+    const clipboard = navigator.clipboard;
+    if (!clipboard || typeof clipboard.writeText !== 'function') {
+      setCopyAnnouncement('Não foi possível copiar o digest SHA-256.');
+      return;
+    }
+    clipboard.writeText(inspection.digest_hex).then(
+      () => {
+        setCopied(true);
+        setCopyAnnouncement('Digest SHA-256 copiado para a área de transferência.');
+        copyTimerRef.current = setTimeout(() => {
+          setCopied(false);
+          copyTimerRef.current = null;
+        }, 1800);
+      },
+      () => {
+        setCopied(false);
+        setCopyAnnouncement('Não foi possível copiar o digest SHA-256.');
+      },
+    );
+  }, [inspection.digest_hex]);
+
+  const canVerifyModel = nativeAvailable && hasAttestation && !verifyingModel;
 
   return (
     <Card role="status" aria-live="polite">
@@ -538,7 +836,22 @@ function InspectionReportCard({ inspection }: { inspection: ModelInspection }) {
         <dl className="app-inspect__facts">
           <div className="app-inspect__fact">
             <dt className="app-inspect__fact-term">Digest SHA-256 do modelo</dt>
-            <dd className="app-inspect__fact-value">{inspection.digest_hex}</dd>
+            <dd className="app-inspect__fact-value">
+              <div className="app-inspect__digest-row">
+                <code className="app-inspect__digest-code">{inspection.digest_hex}</code>
+                <Button variant="secondary" size="sm" onClick={onCopyDigest}>
+                  {copied ? (
+                    <Check size={14} aria-hidden="true" />
+                  ) : (
+                    <Copy size={14} aria-hidden="true" />
+                  )}
+                  {copied ? 'Copiado' : 'Copiar'}
+                </Button>
+                <span className="app__sr-only" role="status" aria-live="polite">
+                  {copyAnnouncement}
+                </span>
+              </div>
+            </dd>
           </div>
           <div className="app-inspect__fact">
             <dt className="app-inspect__fact-term">Bytes entregues ao parser</dt>
@@ -564,15 +877,137 @@ function InspectionReportCard({ inspection }: { inspection: ModelInspection }) {
           </div>
         </dl>
       </CardContent>
-      {header.error !== null && (
-        <CardFooter>
+      <CardFooter className="app-inspect__footer">
+        {header.error !== null && (
           <p className="app-result__cause">
             <span className="app-result__cause-term">Causa: </span>
             {header.error}
           </p>
-        </CardFooter>
-      )}
+        )}
+        <div className="app-inspect__actions">
+          <Button
+            onClick={() => onVerifyModel(inspection.path)}
+            disabled={!canVerifyModel}
+            aria-busy={verifyingModel}
+          >
+            <ShieldCheck size={16} aria-hidden="true" />
+            Verificar atestação deste modelo
+          </Button>
+          {verifyingModel && (
+            <span className="app-result__cause" role="status" aria-live="polite">
+              a verificar ligação modelo-atestação…
+            </span>
+          )}
+          {!verifyingModel && !hasAttestation && (
+            <span className="app-result__cause">
+              Preencha a atestação acima para verificar a ligação deste modelo.
+            </span>
+          )}
+        </div>
+        {modelAttestation !== null && (
+          <LinkedModelAttestationSummary result={modelAttestation} />
+        )}
+      </CardFooter>
     </Card>
+  );
+}
+
+function LinkedModelAttestationSummary({ result }: { result: ModelAttestationResult }) {
+  if (result.kind === 'unavailable') {
+    return (
+      <div className="app-linked" role="status" aria-live="polite">
+        <p className="app-result__cause">
+          A verificação ligada modelo-atestação requer o runtime Tauri.
+        </p>
+      </div>
+    );
+  }
+
+  if (result.kind === 'failed') {
+    return (
+      <div className="app-linked" data-status="error" role="alert">
+        <p className="app-result__cause">
+          <span className="app-result__cause-term">Falha ao verificar ligação do modelo: </span>
+        </p>
+        <pre
+          className="app-failure__detail"
+          tabIndex={0}
+          role="region"
+          aria-label="Detalhes do erro: ligação do modelo"
+        >
+          {result.message}
+        </pre>
+      </div>
+    );
+  }
+
+  return <LinkedModelReportView report={result.report} />;
+}
+
+function LinkedModelReportView({ report }: { report: GgufAttestationReport }) {
+  const linkOk = report.link?.ok === true;
+  const passedStages = STAGES.filter((stage) => report.attestation[stage.key]).length;
+
+  const checks = [
+    { key: 'header', label: 'Cabeçalho GGUF', ok: report.header.ok },
+    { key: 'link', label: 'Digest SHA-256', ok: linkOk },
+    { key: 'bytes', label: 'Identidade dos bytes', ok: report.payload_is_model },
+    {
+      key: 'pipeline',
+      label: `Pipeline (${passedStages}/${STAGES.length} estágios)`,
+      ok: report.attestation.ok,
+    },
+  ];
+
+  return (
+    <div
+      className="app-linked"
+      data-status={report.ok ? 'verified' : 'error'}
+      role="status"
+      aria-live="polite"
+    >
+      <div className="app-linked__summary">
+        <span className="app-linked__verdict">
+          {report.ok ? (
+            <CheckCircle2 size={16} aria-hidden="true" />
+          ) : (
+            <XCircle size={16} aria-hidden="true" />
+          )}
+          Ligação modelo-atestação: {report.ok ? 'Verificada' : 'Rejeitada'}
+        </span>
+        <ul className="app-linked__checks">
+          {checks.map((check) => (
+            <li key={check.key} className="app-linked__check" data-ok={check.ok ? 'true' : 'false'}>
+              {check.ok ? (
+                <CheckCircle2 size={14} aria-hidden="true" />
+              ) : (
+                <XCircle size={14} aria-hidden="true" />
+              )}
+              <span>{check.label}</span>
+            </li>
+          ))}
+        </ul>
+      </div>
+      <ul className="app-linked__stages">
+        {STAGES.map((stage) => {
+          const passed = report.attestation[stage.key];
+          return (
+            <li key={stage.key} className="app-result__stage">
+              <span className="app-result__stage-label">{stage.label}</span>
+              <Badge status={passed ? 'verified' : 'error'}>
+                {passed ? 'confere' : 'falha'}
+              </Badge>
+            </li>
+          );
+        })}
+      </ul>
+      {report.error !== null && (
+        <p className="app-result__cause">
+          <span className="app-result__cause-term">Causa: </span>
+          {report.error}
+        </p>
+      )}
+    </div>
   );
 }
 
@@ -623,7 +1058,7 @@ function UpdateResultCard({ result }: { result: UpdateCheck }) {
             className="app-failure__detail"
             tabIndex={0}
             role="region"
-            aria-label="Detalhes do erro"
+            aria-label="Detalhes do erro: actualizações"
           >
             {result.message}
           </pre>
