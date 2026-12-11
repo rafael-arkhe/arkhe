@@ -8,8 +8,8 @@ use std::path::PathBuf;
 use arkhe_lean_bridge::kernel::{KernelVerdict, LeanKernel, ProofSource};
 
 use arkhe_gpu::{
-    GPU_NUCLEUS_INVARIANTS, GPU_NUCLEUS_LEAN_RELATIVE, MAX_GRID,
-    MAX_THREADS_PER_BLOCK, SIMT_CAP_MS, TILE_CAP_MS,
+    GPU_NUCLEUS_INVARIANTS, GPU_NUCLEUS_LEAN_RELATIVE, MAX_GRID, MAX_THREADS_PER_BLOCK,
+    SIMT_CAP_MS, TILE_CAP_MS,
 };
 
 /// Resolve o caminho absoluto do núcleo Lean da camada GPU no monorepo.
@@ -52,10 +52,22 @@ fn gpu_constants_parity_with_kernel_accepted_text() {
     // teste do gate/pontua): alterar uma constante no núcleo ou no Rust faz
     // deste teste falhar.
     let text = std::fs::read_to_string(nucleus_path()).expect("núcleo legível");
-    assert!(text.contains("def max_threads_per_block : Nat := 1024"), "max_threads divergiu");
-    assert!(text.contains("def max_grid : Nat := 2147483647"), "max_grid divergiu");
-    assert!(text.contains("def tile_cap_ms : Nat := 5000"), "tile_cap divergiu");
-    assert!(text.contains("def simt_cap_ms : Nat := 10000"), "simt_cap divergiu");
+    assert!(
+        text.contains("def max_threads_per_block : Nat := 1024"),
+        "max_threads divergiu"
+    );
+    assert!(
+        text.contains("def max_grid : Nat := 2147483647"),
+        "max_grid divergiu"
+    );
+    assert!(
+        text.contains("def tile_cap_ms : Nat := 5000"),
+        "tile_cap divergiu"
+    );
+    assert!(
+        text.contains("def simt_cap_ms : Nat := 10000"),
+        "simt_cap divergiu"
+    );
     assert_eq!(
         (MAX_THREADS_PER_BLOCK, MAX_GRID, TILE_CAP_MS, SIMT_CAP_MS),
         (1024, 2_147_483_647, 5_000, 10_000)
@@ -78,7 +90,9 @@ fn kernel_sound_maps_to_allow_and_in_band_geometry() {
     assert!(sound.is_sound());
     assert!(arkhe_gpu::allowed_geometry(1024, 2_147_483_647));
     assert!(arkhe_gpu::tile_duration_ok(5_000));
-    assert!(arkhe_gpu::i538a_temporal_band_closed_under_retention(5_000, 5_000));
+    assert!(arkhe_gpu::i538a_temporal_band_closed_under_retention(
+        5_000, 5_000
+    ));
     assert!(!arkhe_gpu::allowed_geometry(0, 1));
     assert!(!arkhe_gpu::allowed_geometry(1025, 1));
     assert!(!arkhe_gpu::allowed_geometry(1, 2_147_483_648));

@@ -4,7 +4,9 @@
 //! This proves the HTTP/2 contract of `proto/recurrency.proto` works, not just
 //! the handler in isolation.
 
-use arkhe_recurrency::{ArousalRegime, GlobalWorkspace, PerceptionLoop, RecurrencyEngine, StateDaemon};
+use arkhe_recurrency::{
+    ArousalRegime, GlobalWorkspace, PerceptionLoop, RecurrencyEngine, StateDaemon,
+};
 use arkhe_recurrency_daemon::proto::recurrency_service_client::RecurrencyServiceClient;
 use arkhe_recurrency_daemon::proto::{ArousalRegime as ProtoRegime, ProcessRequest, RegimeRequest};
 use arkhe_recurrency_daemon::RecurrencyGrpcService;
@@ -52,7 +54,10 @@ async fn process_stimulus_round_trips_over_http2() {
         .into_inner();
 
     assert_eq!(resp.stimulus_id, "http2_s0");
-    assert!(resp.local_loop_closed, "default loop must close over the wire");
+    assert!(
+        resp.local_loop_closed,
+        "default loop must close over the wire"
+    );
     assert!(resp.error_reduction > 0.0);
     assert!(resp.access_granted, "Alert regime must broadcast");
     assert_eq!(resp.tick, 1, "first frame on an Alert daemon ticks to 1");

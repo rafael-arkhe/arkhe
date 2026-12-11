@@ -268,7 +268,9 @@ fn run(args: &Args) -> Result<ExitCode> {
     // cópia que aplica.
     let limits = SanitizeLimits::default();
     let sanitize = sanitize_gguf_reader_with_limits(BufReader::new(&mut file), file_len, &limits)
-        .with_context(|| format!("não foi possível ler o ficheiro `{}`", args.file.display()))?;
+        .with_context(|| {
+        format!("não foi possível ler o ficheiro `{}`", args.file.display())
+    })?;
     if !sanitize.ok {
         let gates = gate_0_refused_gates();
         print_report(args, file_len, &sanitize, &limits, None, None, &gates);
@@ -315,7 +317,9 @@ fn run(args: &Args) -> Result<ExitCode> {
                 json,
                 &trust_root,
             )
-            .with_context(|| format!("não foi possível ler o ficheiro `{}`", args.file.display()))?;
+            .with_context(|| {
+                format!("não foi possível ler o ficheiro `{}`", args.file.display())
+            })?;
 
             // Um manifesto que não interpreta como atestação é um erro de **entrada**,
             // não um veredito: nada foi verificado ainda, e repetir a mesma causa em
@@ -425,11 +429,7 @@ fn print_report(
 ) {
     println!("arkhe-verify — verificação de um modelo GGUF");
     println!();
-    println!(
-        "ficheiro:   {} ({} bytes)",
-        args.file.display(),
-        file_len
-    );
+    println!("ficheiro:   {} ({} bytes)", args.file.display(), file_len);
     match &args.manifest {
         Some(path) => println!("manifesto:  {}", path.display()),
         None => println!("manifesto:  nenhum (sem --manifest)"),
@@ -444,9 +444,9 @@ fn print_report(
                 ""
             }
         ),
-        None => println!(
-            "trust root: não lido — o Gate 0 recusou o ficheiro antes dos restantes gates"
-        ),
+        None => {
+            println!("trust root: não lido — o Gate 0 recusou o ficheiro antes dos restantes gates")
+        }
     }
     println!();
 
@@ -578,9 +578,8 @@ const NOT_RUN_AFTER_GATE_0_REASON: &str =
 /// da chamada. Construído aqui em vez de no `run` para que a decisão fique num só
 /// sítio, com o motivo escrito uma vez.
 fn gate_0_refused_gates() -> Vec<Gate> {
-    let not_run = |name: &'static str| {
-        Gate::skipped(name, NOT_RUN_AFTER_GATE_0, NOT_RUN_AFTER_GATE_0_REASON)
-    };
+    let not_run =
+        |name: &'static str| Gate::skipped(name, NOT_RUN_AFTER_GATE_0, NOT_RUN_AFTER_GATE_0_REASON);
     vec![
         not_run("cabeçalho"),
         not_run("digest"),
@@ -749,10 +748,7 @@ fn header_gate(header: &GgufHeaderReport) -> Gate {
 /// num manifesto (`gguf.rs:320-328`) —, mas o gate fica `Skipped`: não houve
 /// comparação nenhuma, e reportá-lo como passado seria fingir uma verificação
 /// que não aconteceu.
-fn digest_gate(
-    standalone_digest: Option<&str>,
-    report: Option<&GgufAttestationReport>,
-) -> Gate {
+fn digest_gate(standalone_digest: Option<&str>, report: Option<&GgufAttestationReport>) -> Gate {
     let source = "fonte: digest: arkhe_verify::gguf::model_digest (crates/arkhe-verify/src/gguf.rs:326); \
                   comparação: arkhe_verify::facade::verify_sha256 (facade.rs:51), ligada em gguf.rs:415";
 

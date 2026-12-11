@@ -1,4 +1,4 @@
-﻿//! Portal Gun hypergraph: S01-S15 scientific agents as validator nodes, with
+//! Portal Gun hypergraph: S01-S15 scientific agents as validator nodes, with
 //! hyperedges (higher-order collaborations) as topology transactions.
 //!
 //! This is the pure-Rust, pure-Rust dependency floor of the v0.6.0 upgrade:
@@ -6,7 +6,7 @@
 //! Signatures come from [`arkhe_pqc`] (FIPS 203 ML-KEM + FIPS 204 ML-DSA).
 
 use arkhe_pqc::sign::{QuantumSignature, QuantumSigner};
-use chrono::{Utc};
+use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use sha3::{Digest, Sha3_256};
 use std::collections::{HashMap, HashSet};
@@ -57,10 +57,22 @@ impl AgentId {
     pub fn short_name(self) -> &'static str {
         use AgentId::*;
         match self {
-            S01 => "S01", S02 => "S02", S03 => "S03", S04 => "S04",
-            S05 => "S05", S06 => "S06", S07 => "S07", S08 => "S08",
-            S09 => "S09", S10 => "S10", S11 => "S11", S12 => "S12",
-            S13 => "S13", S14 => "S14", S15 => "S15", Architect => "ARCH",
+            S01 => "S01",
+            S02 => "S02",
+            S03 => "S03",
+            S04 => "S04",
+            S05 => "S05",
+            S06 => "S06",
+            S07 => "S07",
+            S08 => "S08",
+            S09 => "S09",
+            S10 => "S10",
+            S11 => "S11",
+            S12 => "S12",
+            S13 => "S13",
+            S14 => "S14",
+            S15 => "S15",
+            Architect => "ARCH",
         }
     }
 }
@@ -117,12 +129,29 @@ pub enum HyperedgeState {
 /// Scientific payload carried by a hyperedge.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum ScientificPayload {
-    Hypothesis { text: String, proposer: AgentId },
-    LeanProof { theorem: String, proof_hash: [u8; 32] },
-    SimulationResult { fidelity: f64, data_hash: [u8; 32] },
-    ExperimentalReadout { telemetry: Vec<f64>, timestamp: i64 },
-    VetoRequest { risk_score: f64, justification: String },
-    Certificate { aotb_hash: [u8; 32] },
+    Hypothesis {
+        text: String,
+        proposer: AgentId,
+    },
+    LeanProof {
+        theorem: String,
+        proof_hash: [u8; 32],
+    },
+    SimulationResult {
+        fidelity: f64,
+        data_hash: [u8; 32],
+    },
+    ExperimentalReadout {
+        telemetry: Vec<f64>,
+        timestamp: i64,
+    },
+    VetoRequest {
+        risk_score: f64,
+        justification: String,
+    },
+    Certificate {
+        aotb_hash: [u8; 32],
+    },
 }
 
 /// A live hyperedge.
@@ -157,10 +186,12 @@ impl PortalGunHypergraph {
     }
 
     pub fn register(&mut self, agent: AgentId) {
-        self.agents.entry(agent).or_insert_with(|| AgentRuntimeState {
-            reputation: 1.0,
-            signed_edges: 0,
-        });
+        self.agents
+            .entry(agent)
+            .or_insert_with(|| AgentRuntimeState {
+                reputation: 1.0,
+                signed_edges: 0,
+            });
     }
 
     /// Propose a new hyperedge; returns its content-addressed id.
@@ -233,8 +264,12 @@ impl PortalGunHypergraph {
             return Err(HyperedgeError::MissingConsensus);
         }
         // S04 must sign before Formalizing.
-        if matches!(new_state, HyperedgeState::Formalizing) && !self.has_signed(edge_id, AgentId::S04) {
-            return Err(HyperedgeError::Guardrail("S04 must sign before formalizing"));
+        if matches!(new_state, HyperedgeState::Formalizing)
+            && !self.has_signed(edge_id, AgentId::S04)
+        {
+            return Err(HyperedgeError::Guardrail(
+                "S04 must sign before formalizing",
+            ));
         }
 
         let edge = self
@@ -244,9 +279,14 @@ impl PortalGunHypergraph {
 
         // Simulation requires prior formalization / proposal only S04-gated.
         if matches!(new_state, HyperedgeState::Simulating)
-            && !matches!(edge.state, HyperedgeState::Formalizing | HyperedgeState::Proposed)
+            && !matches!(
+                edge.state,
+                HyperedgeState::Formalizing | HyperedgeState::Proposed
+            )
         {
-            return Err(HyperedgeError::Guardrail("must be proposed/formalized before simulation"));
+            return Err(HyperedgeError::Guardrail(
+                "must be proposed/formalized before simulation",
+            ));
         }
 
         edge.state = new_state;
@@ -260,7 +300,7 @@ impl PortalGunHypergraph {
             .unwrap_or(false)
     }
 
-pub fn get(&self, edge_id: &[u8; 32]) -> Option<&Hyperedge> {
+    pub fn get(&self, edge_id: &[u8; 32]) -> Option<&Hyperedge> {
         self.edges.get(edge_id)
     }
 
@@ -276,11 +316,17 @@ pub fn get(&self, edge_id: &[u8; 32]) -> Option<&Hyperedge> {
         // Fold payload fields into the id (content addressed).
         match payload {
             ScientificPayload::Hypothesis { text, .. } => h.update(text.as_bytes()),
-            ScientificPayload::LeanProof { theorem, proof_hash } => {
+            ScientificPayload::LeanProof {
+                theorem,
+                proof_hash,
+            } => {
                 h.update(theorem.as_bytes());
                 h.update(proof_hash);
             }
-            ScientificPayload::SimulationResult { fidelity, data_hash } => {
+            ScientificPayload::SimulationResult {
+                fidelity,
+                data_hash,
+            } => {
                 h.update(fidelity.to_le_bytes());
                 h.update(data_hash);
             }
@@ -331,4 +377,3 @@ pub mod wasm_bindings;
 
 #[cfg(test)]
 mod tests;
-

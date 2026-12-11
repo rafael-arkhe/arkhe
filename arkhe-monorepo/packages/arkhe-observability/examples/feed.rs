@@ -43,7 +43,9 @@ fn embedding(dim: usize, mode: &str, frame: u64) -> Vec<f64> {
 async fn main() -> Result<()> {
     let mode = arg("mode").unwrap_or_else(|| "healthy".to_string());
     let frames: u64 = arg("frames").unwrap_or_else(|| "20".to_string()).parse()?;
-    let interval_ms: u64 = arg("interval-ms").unwrap_or_else(|| "100".to_string()).parse()?;
+    let interval_ms: u64 = arg("interval-ms")
+        .unwrap_or_else(|| "100".to_string())
+        .parse()?;
     let grpc = arg("grpc").unwrap_or_else(|| "http://127.0.0.1:50051".to_string());
     let _ = flag("help");
 

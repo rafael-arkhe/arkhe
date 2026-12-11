@@ -93,9 +93,7 @@ pub fn evaluate(threads: u64, grid: u64, duration_ms: u64, track_cap_ms: u64) ->
 #[must_use]
 pub fn i536a_wellformed_entries_satisfied(entries: &[AuditEntry]) -> bool {
     !crate::audit::is_well_formed(entries)
-        || entries
-            .iter()
-            .all(|e| e.status == LaunchStatus::Satisfied)
+        || entries.iter().all(|e| e.status == LaunchStatus::Satisfied)
 }
 
 /// I536-B: uma geometria autorizada nunca excede o cap de threads por bloco.
@@ -154,7 +152,13 @@ mod tests {
 
     #[test]
     fn i536b_c_threads_and_grid_never_above_band() {
-        for (t, g) in [(0, 0), (1, 1), (1024, 2_147_483_647), (1025, 1), (1, 2_147_483_648)] {
+        for (t, g) in [
+            (0, 0),
+            (1, 1),
+            (1024, 2_147_483_647),
+            (1025, 1),
+            (1, 2_147_483_648),
+        ] {
             assert!(i536b_threads_within_band(t, g), "threads banda {t},{g}");
             assert!(i536c_grid_within_band(t, g), "grid banda {t},{g}");
         }
@@ -170,7 +174,10 @@ mod tests {
         assert!(!simt_duration_ok(10_001));
         for ms in [0, 1, 2_500, 5_000] {
             for k in [0, 1, 5_000] {
-                assert!(i538a_temporal_band_closed_under_retention(ms, k), "ms={ms},k={k}");
+                assert!(
+                    i538a_temporal_band_closed_under_retention(ms, k),
+                    "ms={ms},k={k}"
+                );
             }
         }
         assert!(i538a_temporal_band_closed_under_retention(5_000, 5_000));

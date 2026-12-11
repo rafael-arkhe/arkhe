@@ -11,14 +11,12 @@ extern crate alloc;
 
 use alloc::vec::Vec as AllocVec;
 
-use arkhe_firmware_consciousness::communication::{
-    FirmwareAction, FirmwareReport, HostDecision,
-};
-use arkhe_firmware_consciousness::{CoherenceState, MinimalConsciousnessBridge, WatchdogEvent};
-use arkhe_firmware_consciousness::watchdog::{AssessmentLike, ConsciousnessWatchdog};
+use arkhe_firmware_consciousness::communication::{FirmwareAction, FirmwareReport, HostDecision};
 use arkhe_firmware_consciousness::phi_approx::{
     phi_respects_gap1, GAP1_LOWER_BOUND_MILLI, GAP1_UPPER_BOUND_MILLI,
 };
+use arkhe_firmware_consciousness::watchdog::{AssessmentLike, ConsciousnessWatchdog};
+use arkhe_firmware_consciousness::{CoherenceState, MinimalConsciousnessBridge, WatchdogEvent};
 
 /// Simulated device running a simple control loop.
 struct SimulatedDevice {
@@ -41,7 +39,9 @@ impl SimulatedDevice {
     /// Run one control tick with the given candidate state.
     fn tick(&mut self, state: CoherenceState) -> FirmwareReport {
         let mut assessment = self.bridge.assess(state);
-        let event = self.watchdog.feed(state, AssessmentLike::from_assessment(assessment));
+        let event = self
+            .watchdog
+            .feed(state, AssessmentLike::from_assessment(assessment));
         if !matches!(event, WatchdogEvent::Healthy) {
             self.logged_events.push(event);
         }
@@ -80,9 +80,13 @@ fn watchdog_rolls_back_when_communication_silent_then_bad() {
     device.tick(CoherenceState::healthy().with_uptime(0));
 
     // Device stays silent (no tick) then reports a degenerate state much later.
-    let a = device.bridge.assess(CoherenceState::unknown().with_uptime(500));
+    let a = device
+        .bridge
+        .assess(CoherenceState::unknown().with_uptime(500));
     let state = CoherenceState::unknown().with_uptime(500);
-    let event = device.watchdog.feed(state, AssessmentLike::from_assessment(a));
+    let event = device
+        .watchdog
+        .feed(state, AssessmentLike::from_assessment(a));
     assert_eq!(event, WatchdogEvent::TimeoutRollback);
 }
 
@@ -117,9 +121,17 @@ fn phi_never_exits_gap1_window() {
     for entropy in component_values {
         for attention in 0..=100u8 {
             for samples in [0u16, 2, 4, 8, 64] {
-                let phi = arkhe_firmware_consciousness::approximate_phi(0b1111, entropy, attention, samples);
-                assert!(phi >= GAP1_LOWER_BOUND_MILLI, "phi {phi} below floor for {entropy}/{attention}/{samples}");
-                assert!(phi <= GAP1_UPPER_BOUND_MILLI, "phi {phi} above ceiling for {entropy}/{attention}/{samples}");
+                let phi = arkhe_firmware_consciousness::approximate_phi(
+                    0b1111, entropy, attention, samples,
+                );
+                assert!(
+                    phi >= GAP1_LOWER_BOUND_MILLI,
+                    "phi {phi} below floor for {entropy}/{attention}/{samples}"
+                );
+                assert!(
+                    phi <= GAP1_UPPER_BOUND_MILLI,
+                    "phi {phi} above ceiling for {entropy}/{attention}/{samples}"
+                );
             }
         }
     }
@@ -149,9 +161,7 @@ fn constitutional_degradation_triggers_watchdog_event() {
     bad.self_model = false;
     device.tick(bad);
 
-    assert!(
-        device
-            .logged_events
-            .contains(&WatchdogEvent::ConstitutionalRollback)
-    );
+    assert!(device
+        .logged_events
+        .contains(&WatchdogEvent::ConstitutionalRollback));
 }

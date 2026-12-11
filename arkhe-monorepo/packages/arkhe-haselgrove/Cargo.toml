@@ -9,5 +9,5 @@ license = "MIT OR Apache-2.0"
 libm = "0.2"
 arrayvec = "0.7"
 
-[lints.rust]
-unsafe_code = "deny"
+[lints]
+workspace = true

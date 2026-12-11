@@ -73,9 +73,7 @@ pub fn failed_launches(entries: &[AuditEntry]) -> u64 {
 /// do núcleo).
 #[must_use]
 pub fn is_well_formed(entries: &[AuditEntry]) -> bool {
-    entries
-        .iter()
-        .all(|e| e.status == LaunchStatus::Satisfied)
+    entries.iter().all(|e| e.status == LaunchStatus::Satisfied)
 }
 
 /// Trilha auditável append-only da camada GPU.
@@ -92,7 +90,9 @@ impl LaunchAudit {
     /// Trilha vazia.
     #[must_use]
     pub fn new() -> Self {
-        Self { entries: Vec::new() }
+        Self {
+            entries: Vec::new(),
+        }
     }
 
     /// Leitura da trilha (append-only).

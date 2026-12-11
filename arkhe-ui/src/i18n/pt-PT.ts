@@ -149,11 +149,12 @@ export const PT_PT = {
       badgeAvailable: 'Serviço disponível',
       badgeUnavailable: 'Aplicação de ambiente de trabalho necessária',
       description:
-        'Verifique se existem novas versões disponíveis para a sua estação de trabalho. Esta consulta apenas verifica o estado e não instala nada automaticamente.',
+        'Verifique se existem novas versões disponíveis e instale actualizações directamente na aplicação.',
       desktopRequiredNote:
         'A verificação de actualizações está disponível na aplicação de ambiente de trabalho. Pode premir o botão abaixo para confirmar este estado.',
       checkButton: 'Procurar actualizações',
       checkingHint: 'A verificar actualizações…',
+      installingHint: 'instalação em curso…',
     },
     updateResultCard: {
       failedTitle: 'Não foi possível verificar actualizações',
@@ -185,6 +186,22 @@ export const PT_PT = {
         notDeclared: 'não declarado',
       },
       notesLabel: 'Notas:',
+      installButton: 'Descarregar e instalar',
+      confirmInstallButton: 'Confirmar instalação',
+      cancelInstallButton: 'Cancelar',
+      confirmInstallNotice: (version: string) =>
+        `A versão ${version} será descarregada e instalada para substituir a versão em execução.`,
+      downloadingLabel: 'A descarregar actualização…',
+      startingDownloadLabel: 'A iniciar transferência…',
+      finalizingInstallLabel: 'A concluir instalação…',
+      progressAriaLabel: 'Progresso da transferência da actualização',
+      installedBadge: 'Instalada',
+      installedRestartNotice: (version: string) =>
+        `Actualização para a versão ${version} instalada. Reinicie a aplicação manualmente para executar a nova versão.`,
+      installFailedTitle: 'Não foi possível instalar a actualização',
+      installFailedDetailsAriaLabel: 'Detalhes técnicos — instalação da actualização',
+      installUnavailable:
+        'A instalação de actualizações só está disponível na aplicação de ambiente de trabalho.',
     },
     technicalDetails: {
       toggleLabel: 'Detalhes técnicos',
@@ -195,6 +212,8 @@ export const PT_PT = {
       ggufUnexpectedShape: 'A resposta da inspecção do modelo não tem a forma declarada.',
       updaterUnexpectedShape:
         'A resposta da verificação de actualizações não tem a forma declarada.',
+      updaterUnknownHandle:
+        'A actualização seleccionada já não está disponível. Procure actualizações novamente antes de instalar.',
     },
     fallbackDetail: 'Sem detalhes técnicos adicionais.',
     wasm: {

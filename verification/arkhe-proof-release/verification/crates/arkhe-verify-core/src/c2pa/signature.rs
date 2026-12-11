@@ -2,7 +2,10 @@ use crate::c2pa::claim::canonicalize_claim_v2;
 use crate::cbor::canonical::encode_json;
 use crate::error::VerifyError;
 use crate::hash::blake3_256;
-use ed25519_dalek::{Signature, VerifyingKey};
+use arkhe_verify_primitives::hex::{decode_fixed_hex, HexError};
+use arkhe_verify_primitives::signature::{
+    parse_verifying_key, verify_ed25519_strict, SignatureError,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -61,14 +64,22 @@ pub struct SignatureVerification {
     pub findings: Vec<String>,
 }
 
-fn parse_key(text: &str) -> Result<VerifyingKey, VerifyError> {
-    let bytes = hex::decode(text)
-        .map_err(|_| VerifyError::InvalidInput("trust root public key is not hex".into()))?;
-    let bytes: [u8; 32] = bytes
-        .try_into()
-        .map_err(|_| VerifyError::InvalidInput("trust root public key must be 32 bytes".into()))?;
-    VerifyingKey::from_bytes(&bytes)
-        .map_err(|_| VerifyError::InvalidInput("trust root public key is invalid".into()))
+fn parse_key_bytes(text: &str) -> Result<[u8; 32], VerifyError> {
+    let bytes = decode_fixed_hex::<32>(text).map_err(|err| match err {
+        HexError::InvalidHex(_) => {
+            VerifyError::InvalidInput("trust root public key is not hex".into())
+        }
+        HexError::WrongLength { .. } => {
+            VerifyError::InvalidInput("trust root public key must be 32 bytes".into())
+        }
+    })?;
+    // Validate the key bytes eagerly so malformed trust root keys still report InvalidInput.
+    if matches!(parse_verifying_key(&bytes), Err(SignatureError::InvalidPublicKey)) {
+        return Err(VerifyError::InvalidInput(
+            "trust root public key is invalid".into(),
+        ));
+    }
+    Ok(bytes)
 }
 
 pub fn signing_payload(
@@ -203,15 +214,15 @@ pub fn verify(
         ));
     }
 
-    let key = parse_key(&root.public_key_hex)?;
-    let signature_bytes = hex::decode(&envelope.signature_hex)
-        .map_err(|_| VerifyError::InvalidInput("signature is not hex".into()))?;
-    let signature_bytes: [u8; 64] = signature_bytes
-        .try_into()
-        .map_err(|_| VerifyError::InvalidInput("signature must be 64 bytes".into()))?;
-    let signature = Signature::from_bytes(&signature_bytes);
+    let key_bytes = parse_key_bytes(&root.public_key_hex)?;
+    let signature_bytes = decode_fixed_hex::<64>(&envelope.signature_hex).map_err(|err| match err {
+        HexError::InvalidHex(_) => VerifyError::InvalidInput("signature is not hex".into()),
+        HexError::WrongLength { .. } => {
+            VerifyError::InvalidInput("signature must be 64 bytes".into())
+        }
+    })?;
 
-    if key.verify_strict(&payload, &signature).is_err() {
+    if verify_ed25519_strict(&payload, &signature_bytes, &key_bytes).is_err() {
         return Ok(rejected(
             "SIGNATURE_INVALID",
             "ACTIVE",

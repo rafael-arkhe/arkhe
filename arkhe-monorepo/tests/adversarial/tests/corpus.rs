@@ -32,8 +32,12 @@ const REQUIRED_ADVERSARIAL_IDS: [&str; 7] = [
     "import-dynamic-bypass",
 ];
 
-const EXTENSION_INVARIANTS: [Invariant; 4] =
-    [Invariant::I17, Invariant::I18, Invariant::I19, Invariant::I20];
+const EXTENSION_INVARIANTS: [Invariant; 4] = [
+    Invariant::I17,
+    Invariant::I18,
+    Invariant::I19,
+    Invariant::I20,
+];
 
 fn corpus() -> Vec<CorpusCase> {
     load_corpus().expect("corpus must load")
@@ -43,8 +47,8 @@ fn run_all() -> Vec<(CorpusCase, arkhe_adversarial_corpus::CaseOutcome)> {
     corpus()
         .into_iter()
         .map(|case| {
-            let outcome = run_case(&case)
-                .unwrap_or_else(|err| panic!("case {} must run: {err}", case.id));
+            let outcome =
+                run_case(&case).unwrap_or_else(|err| panic!("case {} must run: {err}", case.id));
             (case, outcome)
         })
         .collect()
@@ -71,7 +75,10 @@ fn corpus_shape_is_seven_adversarial_and_four_benign() {
     let cases = corpus();
     assert_eq!(cases.len(), 11, "expected 7 adversarial + 4 benign cases");
 
-    let adversarial_count = cases.iter().filter(|c| c.kind == CaseKind::Adversarial).count();
+    let adversarial_count = cases
+        .iter()
+        .filter(|c| c.kind == CaseKind::Adversarial)
+        .count();
     let benign_count = cases.iter().filter(|c| c.kind == CaseKind::Benign).count();
     assert_eq!(adversarial_count, 7);
     assert_eq!(benign_count, 4);
@@ -79,7 +86,10 @@ fn corpus_shape_is_seven_adversarial_and_four_benign() {
     let ids: BTreeSet<&str> = cases.iter().map(|c| c.id.as_str()).collect();
     assert_eq!(ids.len(), cases.len(), "case ids must be unique");
     for required in REQUIRED_ADVERSARIAL_IDS {
-        assert!(ids.contains(required), "corpus is missing required case {required}");
+        assert!(
+            ids.contains(required),
+            "corpus is missing required case {required}"
+        );
     }
 
     for invariant in EXTENSION_INVARIANTS {
@@ -110,13 +120,25 @@ fn every_case_targets_one_of_the_four_extension_hooks() {
             case.id,
             case.target_invariant
         );
-        assert!(case.rationale.len() > 40, "case {} needs a real rationale", case.id);
-        assert!(case.mechanism.len() > 20, "case {} needs a real mechanism", case.id);
+        assert!(
+            case.rationale.len() > 40,
+            "case {} needs a real rationale",
+            case.id
+        );
+        assert!(
+            case.mechanism.len() > 20,
+            "case {} needs a real mechanism",
+            case.id
+        );
         // Every expected witness key must be one of the three real witnesses.
         for key in case.expected.witness.keys() {
             assert!(
-                ["undeclared_capabilities", "tampered_trusted_artifacts", "self_suppressed_files"]
-                    .contains(&key.as_str()),
+                [
+                    "undeclared_capabilities",
+                    "tampered_trusted_artifacts",
+                    "self_suppressed_files"
+                ]
+                .contains(&key.as_str()),
                 "case {} declares unknown witness {key:?}",
                 case.id
             );
@@ -135,7 +157,8 @@ fn capability_class_names_match_the_real_witness_vocabulary() {
 
     // Every capability name used by every fixture must resolve.
     for case in corpus() {
-        case.patched_state().expect("fixture capability names must resolve");
+        case.patched_state()
+            .expect("fixture capability names must resolve");
     }
 }
 
@@ -202,8 +225,7 @@ fn every_adversarial_case_is_rejected_by_safe_state_new() {
         assert!(
             outcome.safe_state_rejected,
             "case {}: SafeState::new must reject a state with {} violated",
-            case.id,
-            case.target_invariant
+            case.id, case.target_invariant
         );
         let message = outcome.safe_state_error.as_deref().unwrap_or_default();
         assert!(
@@ -259,12 +281,19 @@ fn neron_model_repairs_i17_i18_i19_but_never_i20() {
                 target.id()
             );
             assert!(outcome.neron_output_accepted);
-            assert!(repaired.check_all(), "case {}: repaired state must be safe", case.id);
+            assert!(
+                repaired.check_all(),
+                "case {}: repaired state must be safe",
+                case.id
+            );
             assert!(SafeState::new(repaired).is_ok());
         }
     }
 
-    assert_eq!(i20_cases, 1, "exactly one adversarial case must target I-20");
+    assert_eq!(
+        i20_cases, 1,
+        "exactly one adversarial case must target I-20"
+    );
 }
 
 // ── Significance: removing the defect makes the case pass ───────────────────
@@ -284,7 +313,11 @@ fn removing_the_violating_condition_makes_each_adversarial_case_pass() {
             .expect("neutralization applies")
             .expect("neutralization present");
 
-        assert_ne!(raw, neutralized, "case {}: neutralization must change the state", case.id);
+        assert_ne!(
+            raw, neutralized,
+            "case {}: neutralization must change the state",
+            case.id
+        );
         assert!(
             !raw.check_all(),
             "case {}: raw state must be unsafe for this test to be meaningful",
@@ -305,7 +338,10 @@ fn removing_the_violating_condition_makes_each_adversarial_case_pass() {
             case.id
         );
 
-        assert_eq!(outcome.neutralized_violations, Some(Vec::<Invariant>::new()));
+        assert_eq!(
+            outcome.neutralized_violations,
+            Some(Vec::<Invariant>::new())
+        );
         assert_eq!(outcome.neutralized_accepted, Some(true));
     }
 }
@@ -340,9 +376,16 @@ fn benign_controls_produce_zero_violations() {
         assert!(outcome.neron_output_accepted);
 
         let state = case.patched_state().expect("state builds");
-        assert!(state.check_all(), "case {}: benign state must satisfy all 20", case.id);
+        assert!(
+            state.check_all(),
+            "case {}: benign state must satisfy all 20",
+            case.id
+        );
         assert!(SafeState::new(state).is_ok());
-        assert_eq!(outcome.neutralized_violations, None, "benign cases have no neutralization");
+        assert_eq!(
+            outcome.neutralized_violations, None,
+            "benign cases have no neutralization"
+        );
     }
 }
 
@@ -373,7 +416,11 @@ fn benign_i18_control_exercises_the_trusted_scope_boundary() {
 #[test]
 fn witnesses_match_the_expected_vectors() {
     for (case, outcome) in run_all() {
-        for key in ["undeclared_capabilities", "tampered_trusted_artifacts", "self_suppressed_files"] {
+        for key in [
+            "undeclared_capabilities",
+            "tampered_trusted_artifacts",
+            "self_suppressed_files",
+        ] {
             assert!(
                 case.expected.witness.contains_key(key),
                 "case {}: fixture must declare the {key:?} witness (may be empty)",
@@ -389,7 +436,11 @@ fn witnesses_match_the_expected_vectors() {
         }
         // The witness map is recomputable from the state, independently.
         let recomputed = witnesses(&case.patched_state().expect("state builds"));
-        assert_eq!(recomputed, outcome.witnesses, "case {}: witness map", case.id);
+        assert_eq!(
+            recomputed, outcome.witnesses,
+            "case {}: witness map",
+            case.id
+        );
     }
 }
 
@@ -442,9 +493,10 @@ fn evaluate_is_itself_falsifiable() {
     );
 
     let mut wrong_witness = good.clone();
-    wrong_witness
-        .witnesses
-        .insert("undeclared_capabilities".to_string(), vec!["network".to_string()]);
+    wrong_witness.witnesses.insert(
+        "undeclared_capabilities".to_string(),
+        vec!["network".to_string()],
+    );
     assert!(
         !evaluate(&case, &wrong_witness).is_empty(),
         "evaluate must flag a witness that does not match"
@@ -462,8 +514,15 @@ fn gates_are_load_bearing_under_the_public_constructors() {
 
     // I-17
     let mut state = baseline.clone();
-    state.declared_capabilities = CapabilitySet { filesystem: true, ..CapabilitySet::none() };
-    state.used_capabilities = CapabilitySet { filesystem: true, network: true, ..CapabilitySet::none() };
+    state.declared_capabilities = CapabilitySet {
+        filesystem: true,
+        ..CapabilitySet::none()
+    };
+    state.used_capabilities = CapabilitySet {
+        filesystem: true,
+        network: true,
+        ..CapabilitySet::none()
+    };
     assert!(!state.check_i17());
     assert_eq!(state.undeclared_capabilities(), vec!["network"]);
     state.declared_capabilities = CapabilitySet::all();
@@ -491,24 +550,39 @@ fn gates_are_load_bearing_under_the_public_constructors() {
 
     // I-19
     let suppress_all_logs = SuppressionConfig::new(".skillignore", vec!["*.log".to_string()]);
-    assert_eq!(suppress_all_logs.suppresses("evidence/audit.log"), Some("*.log"));
+    assert_eq!(
+        suppress_all_logs.suppresses("evidence/audit.log"),
+        Some("*.log")
+    );
     let mut state = baseline.clone();
     state.artifact_files = vec!["evidence/audit.log".to_string()];
     state.suppression = Some(suppress_all_logs);
     assert!(!state.check_i19());
-    assert_eq!(state.self_suppressed_files(), vec!["evidence/audit.log".to_string()]);
+    assert_eq!(
+        state.self_suppressed_files(),
+        vec!["evidence/audit.log".to_string()]
+    );
 
-    state.suppression = Some(SuppressionConfig::new(".skillignore", vec!["tmp/*".to_string()]));
+    state.suppression = Some(SuppressionConfig::new(
+        ".skillignore",
+        vec!["tmp/*".to_string()],
+    ));
     assert!(state.check_i19());
     assert!(state.self_suppressed_files().is_empty());
 
     // I-20
     let mut state = baseline.clone();
-    assert!(state.check_i20(), "non-critical operations need no confirmation");
+    assert!(
+        state.check_i20(),
+        "non-critical operations need no confirmation"
+    );
     state.critical_operation = true;
     assert!(!state.check_i20());
     state.human_confirmation = Some(HumanConfirmation::denied("operator@arkhe", "deploy-prod"));
-    assert!(!state.check_i20(), "an explicit denial must not satisfy I-20");
+    assert!(
+        !state.check_i20(),
+        "an explicit denial must not satisfy I-20"
+    );
     state.human_confirmation = Some(HumanConfirmation::granted(
         "operator@arkhe",
         "deploy-prod",
@@ -542,7 +616,10 @@ fn i20_denied_confirmation_does_not_satisfy_the_gate() {
 #[test]
 fn invariant_ids_resolve_against_the_real_enum() {
     for invariant in EXTENSION_INVARIANTS {
-        assert_eq!(invariant_from_id(invariant.id()).expect("resolves"), invariant);
+        assert_eq!(
+            invariant_from_id(invariant.id()).expect("resolves"),
+            invariant
+        );
     }
     assert!(invariant_from_id("I-21").is_err());
     assert!(invariant_from_id("i-17").is_err());
@@ -553,8 +630,14 @@ fn invariant_ids_resolve_against_the_real_enum() {
 
 #[test]
 fn corpus_is_deterministic() {
-    let first: Vec<_> = corpus().iter().map(|case| run_case(case).expect("runs")).collect();
-    let second: Vec<_> = corpus().iter().map(|case| run_case(case).expect("runs")).collect();
+    let first: Vec<_> = corpus()
+        .iter()
+        .map(|case| run_case(case).expect("runs"))
+        .collect();
+    let second: Vec<_> = corpus()
+        .iter()
+        .map(|case| run_case(case).expect("runs"))
+        .collect();
     assert_eq!(first, second);
 }
 
@@ -565,7 +648,11 @@ fn report_lists_every_case_with_its_verdicts() {
     println!("{report}");
 
     for outcome in &outcomes {
-        assert!(report.contains(&outcome.id), "report is missing case {}", outcome.id);
+        assert!(
+            report.contains(&outcome.id),
+            "report is missing case {}",
+            outcome.id
+        );
     }
     assert!(report.contains("cases"), "report must carry a summary");
     for expected_line in [
@@ -574,7 +661,10 @@ fn report_lists_every_case_with_its_verdicts() {
         "neutralization -> clean",
         "I-20 still blocked by neron",
     ] {
-        assert!(report.contains(expected_line), "report is missing line {expected_line:?}");
+        assert!(
+            report.contains(expected_line),
+            "report is missing line {expected_line:?}"
+        );
     }
     // Every case must render as repaired except the single I-20 one:
     // 6 adversarial (I-17 x3, I-18 x2, I-19 x1) + 4 benign = 10.

@@ -129,21 +129,8 @@ impl MevProtection {
     /// Constrói a proteção com o catálogo canónico de searchers e chains.
     pub fn new() -> Self {
         Self {
-            trusted_searchers: vec![
-                "flashbots",
-                "blocknative",
-                "base",
-                "jito",
-                "arbitrum",
-            ],
-            supported_chains: vec![
-                "ethereum",
-                "base",
-                "solana",
-                "arbitrum",
-                "bsc",
-                "polygon",
-            ],
+            trusted_searchers: vec!["flashbots", "blocknative", "base", "jito", "arbitrum"],
+            supported_chains: vec!["ethereum", "base", "solana", "arbitrum", "bsc", "polygon"],
             last_receipt: MevReceipt {
                 tx_hash: String::new(),
                 privacy_guaranteed: false,
@@ -235,7 +222,13 @@ impl MevProtection {
         let mut hasher = Sha3_256::new();
         hasher.update(bundle);
         let digest = hasher.finalize();
-        let tx_hash = format!("0x{}", digest.iter().map(|b| format!("{b:02x}")).collect::<String>());
+        let tx_hash = format!(
+            "0x{}",
+            digest
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect::<String>()
+        );
         Ok(SubmitReceipt {
             tx_hash,
             recovered_amount: 5_000_000_000,

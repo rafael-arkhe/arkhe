@@ -53,12 +53,16 @@ fn prove_reentrancy_guard_rejects_nested_enter_after_any_prior_cycles() {
 
     let mut guard = ReentrancyGuard::new();
     for _ in 0..scenario.prior_cycles {
-        guard.enter().expect("guard is unlocked between completed cycles");
+        guard
+            .enter()
+            .expect("guard is unlocked between completed cycles");
         guard.exit();
     }
 
     // Guard is unlocked here regardless of `prior_cycles`.
-    guard.enter().expect("guard is unlocked immediately before this call");
+    guard
+        .enter()
+        .expect("guard is unlocked immediately before this call");
     // A nested reentrant call — the guard is now locked — must be rejected.
     assert!(guard.enter().is_err());
 }
@@ -83,11 +87,20 @@ fn prove_cei_check_matches_spec_for_all_three_op_sequences() {
     let flags: [bool; 3] = kani::any();
     let ops: Vec<Op> = flags
         .iter()
-        .map(|&is_external_call| if is_external_call { Op::ExternalCall } else { Op::Effect })
+        .map(|&is_external_call| {
+            if is_external_call {
+                Op::ExternalCall
+            } else {
+                Op::Effect
+            }
+        })
         .collect();
 
     let spec_violates = ops.iter().enumerate().any(|(i, op)| {
-        matches!(op, Op::Effect) && ops[..i].iter().any(|earlier| matches!(earlier, Op::ExternalCall))
+        matches!(op, Op::Effect)
+            && ops[..i]
+                .iter()
+                .any(|earlier| matches!(earlier, Op::ExternalCall))
     });
 
     let impl_violates = !check_effects_interactions_order(&ops).holds();

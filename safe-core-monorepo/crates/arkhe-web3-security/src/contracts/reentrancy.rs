@@ -42,10 +42,7 @@ impl ReentrancyGuard {
 
     /// FI-W04: executa `f` sob a guarda; qualquer chamada reentrante que
     /// tente `enter()` de dentro de `f` é rejeitada em tempo de execução.
-    pub fn execute_guarded<T>(
-        &mut self,
-        f: impl FnOnce() -> T,
-    ) -> Result<T, ReentrancyError> {
+    pub fn execute_guarded<T>(&mut self, f: impl FnOnce() -> T) -> Result<T, ReentrancyError> {
         self.enter()?;
         let result = f();
         self.exit();

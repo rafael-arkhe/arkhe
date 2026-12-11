@@ -14,7 +14,11 @@ pub struct KeyMetadata {
 }
 
 /// Verifica rotação: a chave não pode exceder `max_age`.
-pub fn check_key_rotation(key: &KeyMetadata, max_age: Duration, now: DateTime<Utc>) -> InvariantVerdict {
+pub fn check_key_rotation(
+    key: &KeyMetadata,
+    max_age: Duration,
+    now: DateTime<Utc>,
+) -> InvariantVerdict {
     if !key.backed_up {
         return InvariantVerdict::violated("key has no backup");
     }
@@ -31,7 +35,11 @@ pub fn check_key_rotation(key: &KeyMetadata, max_age: Duration, now: DateTime<Ut
 
 /// Quórum de recuperação social: número de guardiões que aprovaram uma
 /// recuperação de conta deve atingir o limiar configurado.
-pub fn check_recovery_quorum(approvals: usize, threshold: usize, total_guardians: usize) -> InvariantVerdict {
+pub fn check_recovery_quorum(
+    approvals: usize,
+    threshold: usize,
+    total_guardians: usize,
+) -> InvariantVerdict {
     if threshold == 0 || threshold > total_guardians {
         return InvariantVerdict::violated("invalid recovery threshold configuration");
     }
@@ -51,7 +59,11 @@ mod tests {
     #[test]
     fn fresh_backed_up_key_holds() {
         let now = Utc::now();
-        let key = KeyMetadata { created_at: now, backed_up: true, hardware_protected: true };
+        let key = KeyMetadata {
+            created_at: now,
+            backed_up: true,
+            hardware_protected: true,
+        };
         assert!(check_key_rotation(&key, Duration::days(365), now).holds());
     }
 
@@ -69,7 +81,11 @@ mod tests {
     #[test]
     fn key_without_backup_is_rejected() {
         let now = Utc::now();
-        let key = KeyMetadata { created_at: now, backed_up: false, hardware_protected: true };
+        let key = KeyMetadata {
+            created_at: now,
+            backed_up: false,
+            hardware_protected: true,
+        };
         assert!(!check_key_rotation(&key, Duration::days(365), now).holds());
     }
 

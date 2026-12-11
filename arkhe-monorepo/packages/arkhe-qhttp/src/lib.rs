@@ -26,15 +26,14 @@ pub mod coherence;
 pub mod uhsvt;
 
 pub use anomaly::{
-    ANOMALY_PARAMS_REQUIRED, BOUND_MACH04_FRACTION, PHASE_UNCERTAINTY_TARGET_RAD, PURSUE_CLIP_COUNT,
-    PURSUE_REF_2026, AnomalyClass, AnomalyReport, classify_anomaly, classify_phase_uncertainty,
-    reconstruct_velocity,
+    classify_anomaly, classify_phase_uncertainty, reconstruct_velocity, AnomalyClass,
+    AnomalyReport, ANOMALY_PARAMS_REQUIRED, BOUND_MACH04_FRACTION, PHASE_UNCERTAINTY_TARGET_RAD,
+    PURSUE_CLIP_COUNT, PURSUE_REF_2026,
 };
 pub use coherence::{
-    CHIRAL_ANOMALY_REF_2026, COHERENCE_LAMBDA2, ChiralCorrection, PhaseCoherenceMetric,
-    anomaly_correction_delta, coherence_function,
+    anomaly_correction_delta, coherence_function, ChiralCorrection, PhaseCoherenceMetric,
+    CHIRAL_ANOMALY_REF_2026, COHERENCE_LAMBDA2,
 };
 pub use uhsvt::{
-    LQSP_REF_2026, UhsvtSpec, transform_function_singular_values, uhsvt_spec,
-    valid_uhsvt_function,
+    transform_function_singular_values, uhsvt_spec, valid_uhsvt_function, UhsvtSpec, LQSP_REF_2026,
 };

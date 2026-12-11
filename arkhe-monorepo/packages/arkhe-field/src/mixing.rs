@@ -27,7 +27,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::juno::{JUNO_BASELINE_KM, JunoMeasurement};
+use crate::juno::{JunoMeasurement, JUNO_BASELINE_KM};
 
 /// sin²θ₁₃ (NuFIT 5.2, valor de referência).
 pub const SIN2_THETA13_REF: f64 = 0.02225;
@@ -168,8 +168,8 @@ impl LayerMatrix {
         for i in 0..3 {
             for j in 0..3 {
                 let mut s = Cmplx::new(0.0, 0.0);
-                for k in 0..3 {
-                    s = s + self.u[k][i].conj() * self.u[k][j];
+                for row in &self.u {
+                    s = s + row[i].conj() * row[j];
                 }
                 let want = if i == j { 1.0 } else { 0.0 };
                 max = max.max((s.re - want).abs()).max(s.im.abs());
@@ -331,7 +331,11 @@ mod tests {
     #[test]
     fn reference_matrix_is_unitary() {
         let m = LayerMatrix::reference_2026();
-        assert!(m.unitarity_residual() < 1e-9, "residuo {}", m.unitarity_residual());
+        assert!(
+            m.unitarity_residual() < 1e-9,
+            "residuo {}",
+            m.unitarity_residual()
+        );
     }
 
     #[test]

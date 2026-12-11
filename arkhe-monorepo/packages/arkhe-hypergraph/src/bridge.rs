@@ -55,15 +55,25 @@ impl ToonBridge {
             return Err(BridgeError::PhiOutOfBounds(record.phi_c));
         }
         let payload = match record.topological_charge {
-            Some(nsk) => ScientificPayload::SimulationResult { fidelity: nsk, data_hash: record.content_hash },
-            None => ScientificPayload::ExperimentalReadout { telemetry: vec![record.phi_c], timestamp: Utc::now().timestamp() },
+            Some(nsk) => ScientificPayload::SimulationResult {
+                fidelity: nsk,
+                data_hash: record.content_hash,
+            },
+            None => ScientificPayload::ExperimentalReadout {
+                telemetry: vec![record.phi_c],
+                timestamp: Utc::now().timestamp(),
+            },
         };
         let id = self.hypergraph.propose(HyperedgeType::Experiment, payload);
         Ok(id)
     }
 
     /// Certifica o hyperedge via S15 após assinatura dos membros (consenso).
-    pub fn certify(&mut self, edge_id: &[u8; 32], signer: &arkhe_pqc::sign::QuantumSigner) -> Result<(), BridgeError> {
+    pub fn certify(
+        &mut self,
+        edge_id: &[u8; 32],
+        signer: &arkhe_pqc::sign::QuantumSigner,
+    ) -> Result<(), BridgeError> {
         for agent in [AgentId::S05, AgentId::S06, AgentId::S09, AgentId::S14] {
             if !self.hypergraph.sign(edge_id, signer, agent) {
                 return Err(BridgeError::SignRejected(agent));
@@ -154,7 +164,10 @@ mod tests {
         assert!(action.committed);
 
         // Idempotência de forge.
-        assert!(matches!(bridge.forge_action(&id), Err(BridgeError::AlreadyForged)));
+        assert!(matches!(
+            bridge.forge_action(&id),
+            Err(BridgeError::AlreadyForged)
+        ));
     }
 
     #[test]
@@ -171,13 +184,19 @@ mod tests {
         let mut bridge = ToonBridge::new();
         let mut r = toon(0.98, 1.0);
         r.kernel_sig_ok = false;
-        assert!(matches!(bridge.sync_toon(&r), Err(BridgeError::KernelSignatureInvalid)));
+        assert!(matches!(
+            bridge.sync_toon(&r),
+            Err(BridgeError::KernelSignatureInvalid)
+        ));
     }
 
     #[test]
     fn forge_requires_certification() {
         let mut bridge = ToonBridge::new();
         let id = bridge.sync_toon(&toon(0.98, 1.0)).unwrap();
-        assert!(matches!(bridge.forge_action(&id), Err(BridgeError::NotCertified)));
+        assert!(matches!(
+            bridge.forge_action(&id),
+            Err(BridgeError::NotCertified)
+        ));
     }
 }

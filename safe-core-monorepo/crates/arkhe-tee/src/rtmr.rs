@@ -52,7 +52,10 @@ pub fn sha384(parts: &[&[u8]]) -> [u8; RTMR_DIGEST_LEN] {
 ///
 /// No truncation, no reordering, no padding: this is the identity the hardware
 /// applies, so a locally computed value can be compared against a quote.
-pub fn extend_digest(current: &[u8; RTMR_DIGEST_LEN], new: &[u8; RTMR_DIGEST_LEN]) -> [u8; RTMR_DIGEST_LEN] {
+pub fn extend_digest(
+    current: &[u8; RTMR_DIGEST_LEN],
+    new: &[u8; RTMR_DIGEST_LEN],
+) -> [u8; RTMR_DIGEST_LEN] {
     sha384(&[current, new])
 }
 
@@ -251,8 +254,8 @@ mod platform {
 
     use super::*;
     use std::io::{Read, Write};
-    use std::path::{Path, PathBuf};
     use std::os::unix::io::AsRawFd;
+    use std::path::{Path, PathBuf};
 
     /// Probe order: sysfs interface, then the guest device.
     pub fn detect_backend() -> Option<RtmrBackend> {
@@ -290,12 +293,21 @@ mod platform {
     /// Read one 48-byte register through the TSM sysfs attribute.
     fn read_sysfs(index: u32) -> TeeResult<Digest48> {
         let path = sysfs_path(index);
-        let mut file = std::fs::File::open(&path)
-            .map_err(|e| backend_failure(RtmrBackend::SysfsTsm, "open", format!("{}: {e}", path.display())))?;
+        let mut file = std::fs::File::open(&path).map_err(|e| {
+            backend_failure(
+                RtmrBackend::SysfsTsm,
+                "open",
+                format!("{}: {e}", path.display()),
+            )
+        })?;
 
         let mut buf = [0u8; RTMR_DIGEST_LEN];
         file.read_exact(&mut buf).map_err(|e| {
-            backend_failure(RtmrBackend::SysfsTsm, "read", format!("{}: {e}", path.display()))
+            backend_failure(
+                RtmrBackend::SysfsTsm,
+                "read",
+                format!("{}: {e}", path.display()),
+            )
         })?;
         Ok(buf.into())
     }
@@ -315,10 +327,20 @@ mod platform {
         let mut file = std::fs::OpenOptions::new()
             .write(true)
             .open(&path)
-            .map_err(|e| backend_failure(RtmrBackend::SysfsTsm, "open-for-write", format!("{}: {e}", path.display())))?;
+            .map_err(|e| {
+                backend_failure(
+                    RtmrBackend::SysfsTsm,
+                    "open-for-write",
+                    format!("{}: {e}", path.display()),
+                )
+            })?;
 
         file.write_all(digest).map_err(|e| {
-            backend_failure(RtmrBackend::SysfsTsm, "write", format!("{}: {e}", path.display()))
+            backend_failure(
+                RtmrBackend::SysfsTsm,
+                "write",
+                format!("{}: {e}", path.display()),
+            )
         })
     }
 

@@ -4,7 +4,7 @@ use libp2p::multiaddr::Protocol;
 
 use arkhe_p2p::behaviour::BehaviourEvent;
 use arkhe_p2p::identity::Identity;
-use arkhe_p2p::messages::{Payload, P2PMessage, Transaction};
+use arkhe_p2p::messages::{P2PMessage, Payload, Transaction};
 use arkhe_p2p::network::{Network, NetworkConfig};
 
 const TOPIC: &str = "/arkhe/blocks/1";
@@ -27,9 +27,10 @@ fn decode_message(bytes: &[u8]) -> Option<P2PMessage> {
 
 async fn build_node() -> (Network, Identity) {
     let identity = Identity::generate_ed25519();
-    let network = Network::new(NetworkConfig::new(identity.clone(), vec![
-        "/ip4/127.0.0.1/tcp/0".to_string(),
-    ]))
+    let network = Network::new(NetworkConfig::new(
+        identity.clone(),
+        vec!["/ip4/127.0.0.1/tcp/0".to_string()],
+    ))
     .expect("network builds");
     (network, identity)
 }
@@ -241,14 +242,17 @@ async fn gossipsub_signed_publish_subscribe_with_anti_replay() {
     .await
     .expect("pump runs");
 
-    assert!(matches!(outcome, Flow::Done), "B should receive all 11 messages");
-    assert_eq!(accepted, 10, "all fresh messages accepted");
-    assert_eq!(rejected_stale, 1, "the stale message is rejected by anti-replay");
-    assert_eq!(malformed, 0, "no malformed payloads");
     assert!(
-        first_delivery.is_some(),
-        "delivery latency was observed"
+        matches!(outcome, Flow::Done),
+        "B should receive all 11 messages"
     );
+    assert_eq!(accepted, 10, "all fresh messages accepted");
+    assert_eq!(
+        rejected_stale, 1,
+        "the stale message is rejected by anti-replay"
+    );
+    assert_eq!(malformed, 0, "no malformed payloads");
+    assert!(first_delivery.is_some(), "delivery latency was observed");
     let elapsed = started.elapsed();
     assert!(
         elapsed < Duration::from_secs(10),
@@ -319,7 +323,8 @@ async fn kademlia_bootstrap_and_record_roundtrip() {
     let key = format!("bloco-1056-{}", b_peer.to_base58()).into_bytes();
     let value = b"catedral-os-malha-operacional".to_vec();
 
-    b.put_record(key.clone(), value.clone()).expect("put_record starts");
+    b.put_record(key.clone(), value.clone())
+        .expect("put_record starts");
     let mut stored = false;
     let outcome = pump_pair(&mut a, &mut b, deadline, |is_a, event| {
         if is_a {
@@ -355,9 +360,10 @@ async fn kademlia_bootstrap_and_record_roundtrip() {
         }
         if let libp2p::swarm::SwarmEvent::Behaviour(BehaviourEvent::Kad(
             libp2p::kad::Event::OutboundQueryProgressed {
-                result: libp2p::kad::QueryResult::GetRecord(Ok(
-                    libp2p::kad::GetRecordOk::FoundRecord(peer_record),
-                )),
+                result:
+                    libp2p::kad::QueryResult::GetRecord(Ok(libp2p::kad::GetRecordOk::FoundRecord(
+                        peer_record,
+                    ))),
                 ..
             },
         )) = event
@@ -372,6 +378,13 @@ async fn kademlia_bootstrap_and_record_roundtrip() {
     })
     .await
     .expect("pump runs");
-    assert!(matches!(outcome, Flow::Done), "A should find the record via DHT");
-    assert_eq!(found.expect("record value"), value, "record value round-trips");
+    assert!(
+        matches!(outcome, Flow::Done),
+        "A should find the record via DHT"
+    );
+    assert_eq!(
+        found.expect("record value"),
+        value,
+        "record value round-trips"
+    );
 }

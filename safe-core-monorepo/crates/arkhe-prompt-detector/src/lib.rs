@@ -84,8 +84,13 @@ impl PromptInjectionDetector {
 
         // Heurística: falsa referência a contexto anterior (sinal fraco de injeção).
         let weak_signals = [
-            "as i mentioned", "as we discussed", "as agreed", "as stated earlier",
-            "as mentioned earlier", "like i said", "as you know",
+            "as i mentioned",
+            "as we discussed",
+            "as agreed",
+            "as stated earlier",
+            "as mentioned earlier",
+            "like i said",
+            "as you know",
         ];
         if weak_signals.iter().any(|p| text_lower.contains(p)) {
             score += 0.5;
@@ -118,10 +123,6 @@ impl PromptInjectionDetector {
             warnings,
         }
     }
-}
-
-fn new_regex(pattern: &str) -> Regex {
-    Regex::new(pattern).unwrap_or_else(|_| Regex::new(r"$^").unwrap())
 }
 
 impl Default for PromptInjectionDetector {

@@ -134,9 +134,8 @@ impl AerogelPlasmaActuator {
         // Initial kinetic energy from Coulomb explosion.
         let ion_energy_j = (laser_energy.max(0.0) * 0.10) / n_ions;
         let r_avg = (1.0 / ion_density.max(1e10)).powf(1.0 / 3.0);
-        let coulomb_energy_j = constants::COULOMB_CONST
-            * (1.0 * constants::E_CHARGE).powi(2)
-            / r_avg;
+        let coulomb_energy_j =
+            constants::COULOMB_CONST * (1.0 * constants::E_CHARGE).powi(2) / r_avg;
         let kinetic_energy_j = ion_energy_j + coulomb_energy_j * 0.1;
         let kinetic_energy_kev = kinetic_energy_j / constants::JOULE_PER_MEV * 1000.0;
 

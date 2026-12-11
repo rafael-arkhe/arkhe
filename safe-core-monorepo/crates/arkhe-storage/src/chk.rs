@@ -72,7 +72,11 @@ pub fn chk_encode(plaintext: &[u8]) -> ChkBlock {
     let ks = keystream(&key, plaintext.len());
     let ciphertext: Vec<u8> = plaintext.iter().zip(&ks).map(|(p, k)| p ^ k).collect();
     let address = sha256(&ciphertext);
-    ChkBlock { key, address, ciphertext }
+    ChkBlock {
+        key,
+        address,
+        ciphertext,
+    }
 }
 
 /// Recovers the plaintext from a CHK block, verifying convergence.
@@ -80,7 +84,12 @@ pub fn chk_encode(plaintext: &[u8]) -> ChkBlock {
 /// integrity check).
 pub fn chk_decode(block: &ChkBlock) -> Result<Vec<u8>, StorageError> {
     let ks = keystream(&block.key, block.ciphertext.len());
-    let plaintext: Vec<u8> = block.ciphertext.iter().zip(&ks).map(|(c, k)| c ^ k).collect();
+    let plaintext: Vec<u8> = block
+        .ciphertext
+        .iter()
+        .zip(&ks)
+        .map(|(c, k)| c ^ k)
+        .collect();
     if ChkKey(sha256(&plaintext)) != block.key {
         return Err(StorageError::ConvergenceMismatch);
     }
@@ -123,7 +132,10 @@ impl ChunkStore for InMemoryStore {
         Ok(())
     }
     fn get(&self, address: &Hash) -> Result<Vec<u8>, StorageError> {
-        self.blocks.get(address).cloned().ok_or(StorageError::NotFound)
+        self.blocks
+            .get(address)
+            .cloned()
+            .ok_or(StorageError::NotFound)
     }
     fn len(&self) -> usize {
         self.blocks.len()
@@ -198,11 +210,19 @@ pub fn store_object(
         chunk_addresses.push(empty.address);
     }
     let root = merkle_root(&chunk_addresses).ok_or(StorageError::EmptyTree)?;
-    Ok(HashtreeManifest { chunk_keys, chunk_addresses, root, total_len: data.len() })
+    Ok(HashtreeManifest {
+        chunk_keys,
+        chunk_addresses,
+        root,
+        total_len: data.len(),
+    })
 }
 
 /// Recovers and reassembles an object from its manifest, verifying the root.
-pub fn load_object(store: &dyn ChunkStore, manifest: &HashtreeManifest) -> Result<Vec<u8>, StorageError> {
+pub fn load_object(
+    store: &dyn ChunkStore,
+    manifest: &HashtreeManifest,
+) -> Result<Vec<u8>, StorageError> {
     let recomputed = merkle_root(&manifest.chunk_addresses).ok_or(StorageError::EmptyTree)?;
     if recomputed != manifest.root {
         return Err(StorageError::RootMismatch);
@@ -210,7 +230,11 @@ pub fn load_object(store: &dyn ChunkStore, manifest: &HashtreeManifest) -> Resul
     let mut out = Vec::with_capacity(manifest.total_len);
     for (key, addr) in manifest.chunk_keys.iter().zip(&manifest.chunk_addresses) {
         let ciphertext = store.get(addr)?;
-        let block = ChkBlock { key: *key, address: *addr, ciphertext };
+        let block = ChkBlock {
+            key: *key,
+            address: *addr,
+            ciphertext,
+        };
         out.extend_from_slice(&chk_decode(&block)?);
     }
     out.truncate(manifest.total_len);
@@ -272,7 +296,10 @@ mod tests {
     fn store_rejects_a_forged_address() {
         let mut store = InMemoryStore::new();
         let fake_addr = [0u8; 32];
-        assert_eq!(store.put(fake_addr, b"payload".to_vec()), Err(StorageError::AddressMismatch));
+        assert_eq!(
+            store.put(fake_addr, b"payload".to_vec()),
+            Err(StorageError::AddressMismatch)
+        );
         assert!(store.is_empty());
     }
 
@@ -328,7 +355,10 @@ mod tests {
         let data = b"integrity-checked object".to_vec();
         let mut manifest = store_object(&mut store, &data, 8).unwrap();
         manifest.root[0] ^= 0xFF;
-        assert_eq!(load_object(&store, &manifest), Err(StorageError::RootMismatch));
+        assert_eq!(
+            load_object(&store, &manifest),
+            Err(StorageError::RootMismatch)
+        );
     }
 
     #[test]
@@ -342,6 +372,9 @@ mod tests {
     #[test]
     fn chunk_size_zero_is_an_error() {
         let mut store = InMemoryStore::new();
-        assert!(matches!(store_object(&mut store, b"x", 0), Err(StorageError::InvalidChunkSize)));
+        assert!(matches!(
+            store_object(&mut store, b"x", 0),
+            Err(StorageError::InvalidChunkSize)
+        ));
     }
 }

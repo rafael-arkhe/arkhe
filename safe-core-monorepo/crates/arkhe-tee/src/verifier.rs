@@ -115,7 +115,9 @@ pub fn select_collateral(
                 cached: entry,
             }),
             None => Err(TeeError::NoCollateralAvailable {
-                reason: format!("live PCCS fetch failed ({network_error}) and no cached collateral was found"),
+                reason: format!(
+                    "live PCCS fetch failed ({network_error}) and no cached collateral was found"
+                ),
             }),
         },
     }
@@ -378,8 +380,7 @@ impl TdxVerifier {
                         decision.cache_write_error = Some(e.to_string());
                     }
                     Err(e) => {
-                        decision.cache_write_error =
-                            Some(format!("cache write task failed: {e}"));
+                        decision.cache_write_error = Some(format!("cache write task failed: {e}"));
                     }
                 }
             }
@@ -403,12 +404,9 @@ impl TdxVerifier {
         let report = dcap_qvl::verify::verify(raw_quote, decision.collateral(), now_secs)
             .map_err(TeeError::verification_failed)?;
 
-        let td = report
-            .report
-            .as_td10()
-            .ok_or(TeeError::NotATdxQuote {
-                tee_type: metadata.tee_type,
-            })?;
+        let td = report.report.as_td10().ok_or(TeeError::NotATdxQuote {
+            tee_type: metadata.tee_type,
+        })?;
         let report_data = ReportData64::from(td.report_data);
 
         // The decoder used for the metadata and the verifier's own view of the
@@ -466,7 +464,11 @@ impl TdxVerifier {
     }
 
     /// Synchronous [`Self::verify_async_with_claim`].
-    pub fn verify_with_claim(&self, raw_quote: &[u8], payload: &[u8]) -> TeeResult<QuoteVerification> {
+    pub fn verify_with_claim(
+        &self,
+        raw_quote: &[u8],
+        payload: &[u8],
+    ) -> TeeResult<QuoteVerification> {
         self.block_on(self.verify_async_with_claim(raw_quote, payload))?
     }
 
@@ -543,23 +545,38 @@ mod tests {
     fn a_failed_fetch_falls_back_to_a_fresh_cache_entry() {
         let now = 10_000_000_000u64;
         let fetched_at = now - 60_000_000; // one minute ago
-        let decision =
-            select_collateral(Err("connection refused".into()), Some(cache_entry(fetched_at)), TTL, now)
-                .unwrap();
+        let decision = select_collateral(
+            Err("connection refused".into()),
+            Some(cache_entry(fetched_at)),
+            TTL,
+            now,
+        )
+        .unwrap();
 
         assert_eq!(decision.validity, CollateralValidity::LocalCache);
-        assert!(decision.degraded, "cache fallback must be declared degraded");
+        assert!(
+            decision.degraded,
+            "cache fallback must be declared degraded"
+        );
         assert!(!decision.source().is_pccs());
         assert_eq!(decision.age, Duration::from_secs(60));
-        assert_eq!(decision.network_error.as_deref(), Some("connection refused"));
+        assert_eq!(
+            decision.network_error.as_deref(),
+            Some("connection refused")
+        );
     }
 
     #[test]
     fn a_failed_fetch_falls_back_to_a_stale_cache_entry_and_says_so() {
         let now = 10_000_000_000u64;
         let fetched_at = now - (TTL.as_micros() as u64) - 1;
-        let decision =
-            select_collateral(Err("timeout".into()), Some(cache_entry(fetched_at)), TTL, now).unwrap();
+        let decision = select_collateral(
+            Err("timeout".into()),
+            Some(cache_entry(fetched_at)),
+            TTL,
+            now,
+        )
+        .unwrap();
 
         assert_eq!(decision.validity, CollateralValidity::StaleCache);
         assert!(decision.degraded);
@@ -612,7 +629,10 @@ mod tests {
             .with_network_timeout(Duration::ZERO);
         assert!(offline.is_offline_forced());
         assert_eq!(offline.collateral_ttl(), Duration::from_secs(5));
-        assert_eq!(offline.cache_dir().map(|p| p.display().to_string()), Some("/tmp/x".into()));
+        assert_eq!(
+            offline.cache_dir().map(|p| p.display().to_string()),
+            Some("/tmp/x".into())
+        );
     }
 
     #[test]

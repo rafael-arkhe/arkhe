@@ -11,7 +11,9 @@ use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard};
 
 use crate::audit::{AuditEntry, LaunchAudit, LaunchOutcome, LaunchStatus};
-use crate::backend::{BackendError, BackendKind, GpuBackend, LaunchOutcome as BackendOutcome, LaunchPlan};
+use crate::backend::{
+    BackendError, BackendKind, GpuBackend, LaunchOutcome as BackendOutcome, LaunchPlan,
+};
 use crate::governance::TILE_CAP_MS;
 use crate::metrics::Metrics;
 use crate::tensor::{Shape, TensorId};
@@ -59,13 +61,20 @@ impl MockGpuBackend {
     ///
     /// * [`BackendError::UnknownTensor`] — id não alocado nesta instância.
     pub fn tensor_data(&self, id: TensorId) -> Result<Vec<f64>, BackendError> {
-        self.tensors().get(&id.raw()).cloned().ok_or(BackendError::UnknownTensor(id))
+        self.tensors()
+            .get(&id.raw())
+            .cloned()
+            .ok_or(BackendError::UnknownTensor(id))
     }
 
     /// Trilha auditável atual (cópia).
     #[must_use]
     pub fn audit(&self) -> Vec<AuditEntry> {
-        self.audit.lock().expect("lock de audit do mock").entries().to_vec()
+        self.audit
+            .lock()
+            .expect("lock de audit do mock")
+            .entries()
+            .to_vec()
     }
 
     /// Consome a trilha auditável.
@@ -149,7 +158,11 @@ impl GpuBackend for MockGpuBackend {
             .record(AuditEntry {
                 tensor: plan.tensor,
                 status: LaunchStatus::Satisfied,
-                outcome: if failed { LaunchOutcome::Failed } else { LaunchOutcome::Ok },
+                outcome: if failed {
+                    LaunchOutcome::Failed
+                } else {
+                    LaunchOutcome::Ok
+                },
                 duration_ms: plan.duration_ms,
             });
         Ok(outcome)

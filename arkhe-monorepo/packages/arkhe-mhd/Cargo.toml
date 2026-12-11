@@ -10,5 +10,5 @@ ndarray = "0.15"
 thiserror = "1"
 rand = "0.8"
 
-[lints.rust]
-unsafe_code = "deny"
+[lints]
+workspace = true

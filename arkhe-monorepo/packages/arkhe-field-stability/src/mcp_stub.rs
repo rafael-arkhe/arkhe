@@ -72,7 +72,9 @@ impl McpClient {
         if !response.status().is_success() {
             let status = response.status();
             let body = response.text().await.unwrap_or_default();
-            return Err(McpError::InvalidResponse(format!("Status: {status}, Body: {body}")));
+            return Err(McpError::InvalidResponse(format!(
+                "Status: {status}, Body: {body}"
+            )));
         }
         Ok(())
     }
@@ -84,7 +86,9 @@ impl McpClient {
         if !response.status().is_success() {
             let status = response.status();
             let body = response.text().await.unwrap_or_default();
-            return Err(McpError::InvalidResponse(format!("Status: {status}, Body: {body}")));
+            return Err(McpError::InvalidResponse(format!(
+                "Status: {status}, Body: {body}"
+            )));
         }
         Ok(response.json::<QualityReport>().await?)
     }
@@ -145,13 +149,11 @@ mod tests {
 
         Mock::given(method("GET"))
             .and(path("/quality"))
-            .respond_with(
-                ResponseTemplate::new(200).set_body_json(QualityReport {
-                    overall: 0.9,
-                    stability: 0.85,
-                    success_rate: 0.95,
-                }),
-            )
+            .respond_with(ResponseTemplate::new(200).set_body_json(QualityReport {
+                overall: 0.9,
+                stability: 0.85,
+                success_rate: 0.95,
+            }))
             .mount(&mock_server)
             .await;
 

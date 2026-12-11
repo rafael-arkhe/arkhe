@@ -18,9 +18,8 @@ pub mod zakharov_model;
 
 pub use plasma_actuator::{AerogelPlasmaActuator, AerogelState, PlasmaState};
 pub use rf_cell_modulator::{
-    ActuatorError, I18Audit, I18CalciumGuard, I18Step, I18Verdict, NanoparticleType,
-    RfCellModulator, RfStimulationConfig, StimulationResult, TargetGene,
-    evidence_stays_in_firewall,
+    evidence_stays_in_firewall, ActuatorError, I18Audit, I18CalciumGuard, I18Step, I18Verdict,
+    NanoparticleType, RfCellModulator, RfStimulationConfig, StimulationResult, TargetGene,
 };
 pub use zakharov_model::ZakharovSaturation;
 

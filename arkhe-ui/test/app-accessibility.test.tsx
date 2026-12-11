@@ -472,6 +472,7 @@ describe('App accessibility — live regions, aria-busy, and focusable failure d
       detail.focus();
       expect(document.activeElement).toBe(detail);
     }
+    expect(new Set(details.map((d) => d.getAttribute('aria-label'))).size).toBe(details.length);
   });
 
   it('pré-monta as três regiões live de resultado, anuncia resumos concisos e não coloca role="status" nos cartões externos', async () => {
