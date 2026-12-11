@@ -3,7 +3,9 @@ WASM sandbox tests.
 """
 
 import hashlib
+
 import pytest
+
 
 def test_wasm_deterministic_instruction_reduction():
     bytecode = b"\x00asm\x01\x00\x00\x00_kernel_reduction"
@@ -12,6 +14,7 @@ def test_wasm_deterministic_instruction_reduction():
     h1 = hashlib.sha256(bytecode + input_tensor).hexdigest()
     h2 = hashlib.sha256(bytecode + input_tensor).hexdigest()
     assert h1 == h2
+
 
 def test_wasm_memory_out_of_bounds_trap():
     max_allowed_pages = 16

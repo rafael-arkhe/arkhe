@@ -1,3 +1,4 @@
+import { act } from 'react';
 import axe from 'axe-core';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -31,7 +32,9 @@ function texto(container: HTMLElement): string {
 
 describe('StatusBadge', () => {
   it('renderiza o texto entre parênteses rectos, como o blueprint', () => {
-    const { container } = render(<StatusBadge status="verified">[ED25519: ROOT VALIDATED]</StatusBadge>);
+    const { container } = render(
+      <StatusBadge status="verified">[ED25519: ROOT VALIDATED]</StatusBadge>,
+    );
     expect(texto(container)).toContain('[ED25519: ROOT VALIDATED]');
   });
 
@@ -42,9 +45,7 @@ describe('StatusBadge', () => {
 
   it('desenha o ponto luminoso nos estados não-terminais, e não no error', () => {
     const pendente = render(<StatusBadge status="pending">pendente</StatusBadge>);
-    expect(
-      pendente.container.querySelector('[data-slot="status-badge-dot"]'),
-    ).not.toBeNull();
+    expect(pendente.container.querySelector('[data-slot="status-badge-dot"]')).not.toBeNull();
 
     // Um estado final que pulsa sugere que ainda está a acontecer.
     const erro = render(<StatusBadge status="error">erro</StatusBadge>);
@@ -86,12 +87,14 @@ describe('ModeToggle', () => {
     expect(q(container, '[data-testid="mode-expert"]').getAttribute('aria-pressed')).toBe('true');
   });
 
-  it('usa contorno de foco nativo sem outline-none', () => {
+  it('usa contorno de foco nativo sem outline-none e respeita alvo mínimo de 32px', () => {
     const { container } = render(<ModeToggle />);
     for (const id of ['mode-basic', 'mode-expert']) {
       const cls = q(container, `[data-testid="${id}"]`).className;
       expect(cls).toContain('focus-ring');
       expect(cls).not.toContain('outline-none');
+      expect(cls).toContain('min-h-8');
+      expect(cls).toContain('min-w-6');
     }
   });
 });
@@ -127,13 +130,91 @@ describe('TopNav', () => {
     expect(onSearch).toHaveBeenCalledWith('leaf_hash=abc');
   });
 
-  it('usa contorno de controlo opaco e anel de foco na pesquisa, mantendo o divisor decorativo no header', () => {
+  it('usa contorno de controlo opaco e contorno de foco nativo na pesquisa, mantendo o divisor decorativo no header', () => {
     const { container } = render(<TopNav />);
     const header = q(container, '[data-slot="top-nav"]');
-    const searchWrapper = q(container, '[data-testid="topnav-search"]').parentElement!;
+    const desktopWrapper = q(container, '[data-testid="topnav-search"]').parentElement!;
     expect(header.className).toContain('border-border-default');
     expect(searchWrapper.className).toContain('border-border-control');
-    expect(searchWrapper.className).toContain('focus-within:ring-focus-ring');
+    expect(searchWrapper.className).toContain('focus-within:outline-2');
+    expect(searchWrapper.className).toContain('focus-within:outline-offset-2');
+    expect(searchWrapper.className).toContain('focus-within:outline-focus-ring');
+    expect(searchWrapper.className).not.toContain('focus-within:ring-');
+  });
+
+  it('renderiza ModeToggle e propaga alterações de modo', () => {
+    const onModeChange = vi.fn();
+    const { container } = render(<TopNav mode="expert" onModeChange={onModeChange} />);
+    expect(q(container, '[data-testid="mode-expert"]').getAttribute('aria-pressed')).toBe('true');
+    expect(q(container, '[data-testid="mode-basic"]').getAttribute('aria-pressed')).toBe('false');
+
+    click(q(container, '[data-testid="mode-basic"]'));
+    expect(onModeChange).toHaveBeenCalledWith('basic');
+  });
+
+  it('abre a pesquisa mobile no botão toggle, aplica focus-ring no fecho e devolve foco ao toggle com Escape', () => {
+    const { container } = render(<TopNav />);
+    const toggle = q(container, '[data-testid="topnav-search-toggle"]');
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(container.querySelector('[data-testid="topnav-mobile-search"]')).toBeNull();
+
+    click(toggle);
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    const mobileInput = q(container, '[data-testid="topnav-mobile-search"]');
+    expect(document.activeElement).toBe(mobileInput);
+
+    const closeBtn = q(container, '[data-testid="topnav-mobile-search-close"]');
+    expect(closeBtn.className).toContain('focus-ring');
+    expect(closeBtn.className).not.toContain('focus-visible:ring-');
+
+    act(() => {
+      mobileInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    });
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(container.querySelector('[data-testid="topnav-mobile-search"]')).toBeNull();
+    expect(document.activeElement).toBe(toggle);
+  });
+
+  it('encaminha Ctrl+K e Cmd+K para a pesquisa desktop ou mobile conforme o viewport', () => {
+    const originalMatchMedia = window.matchMedia;
+    let isDesktop = true;
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      writable: true,
+      value: vi.fn().mockImplementation((query: string) => ({
+        matches: isDesktop && query === '(min-width: 1024px)',
+        media: query,
+        onchange: null,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      })),
+    });
+
+    try {
+      const { container } = render(<TopNav />);
+      const desktopInput = q(container, '[data-testid="topnav-search"]');
+
+      act(() => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, cancelable: true }));
+      });
+      expect(document.activeElement).toBe(desktopInput);
+
+      isDesktop = false;
+      act(() => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true, cancelable: true }));
+      });
+      const mobileInput = q(container, '[data-testid="topnav-mobile-search"]');
+      expect(document.activeElement).toBe(mobileInput);
+    } finally {
+      Object.defineProperty(window, 'matchMedia', {
+        configurable: true,
+        writable: true,
+        value: originalMatchMedia,
+      });
+    }
   });
 });
 

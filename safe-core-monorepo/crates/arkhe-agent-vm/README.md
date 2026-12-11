@@ -99,8 +99,9 @@ session was already spawned from it takes effect on that session's *next*
 
 **What this is not:** in-process, type-system-level policy enforcement —
 not OS-level sandboxing. Nothing in this workspace does process isolation,
-resource limiting, or syscall filtering yet (`arkhe-tool-sandbox` and
-`arkhe-syscall-bridge` are both non-functional placeholders). A
+resource limiting, or syscall filtering yet (the former `arkhe-tool-sandbox`
+and `arkhe-syscall-bridge` stubs were non-functional placeholders and have
+been removed). A
 `PolicyVerifier` stops a disallowed `process()` call from *starting*; it
 does not constrain what an allowed call can do once inference actually
 runs.

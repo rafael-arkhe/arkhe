@@ -2,33 +2,31 @@
 Arkhe Cryptographic Primitives & Canonical Serialization.
 """
 
-import json
 import hashlib
-import time
-from typing import Any, Dict, Optional, Tuple, Set
+import json
+from typing import Any, Dict, Set
 
 try:
     import blake3 as _blake3_module
+
     def blake3_digest(data: bytes) -> bytes:
         return _blake3_module.blake3(data).digest()
 except ImportError:
+
     def blake3_digest(data: bytes) -> bytes:
         return hashlib.sha256(b"BLAKE3_EMULATED:" + data).digest()
 
 
 def canonical_json_bytes(obj: Any) -> bytes:
     """RFC 8785 canonical JSON serializer: sorted keys, no whitespace separators."""
-    return json.dumps(
-        obj,
-        sort_keys=True,
-        ensure_ascii=False,
-        separators=(',', ':')
-    ).encode('utf-8')
+    return json.dumps(obj, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode(
+        "utf-8"
+    )
 
 
 def canonical_json_str(obj: Any) -> str:
     """Canonical JSON string."""
-    return canonical_json_bytes(obj).decode('utf-8')
+    return canonical_json_bytes(obj).decode("utf-8")
 
 
 def compute_chunk_hash(data: bytes) -> str:
@@ -43,6 +41,7 @@ def compute_cid_v1(data: bytes, codec: str = "raw") -> str:
 
 class NonceRegistry:
     """Tracks observed nonces to guarantee replay protection (I-03)."""
+
     def __init__(self):
         self._used_nonces: Set[str] = set()
 
@@ -61,9 +60,12 @@ class NonceRegistry:
 
 class MLDSA65Simulator:
     """Simulated Post-Quantum ML-DSA-65 signature scheme."""
+
     @staticmethod
     def sign(private_key_seed: str, message: bytes) -> str:
-        h = hashlib.sha3_512(private_key_seed.encode('utf-8') + b":ML-DSA-65:" + message).hexdigest()
+        h = hashlib.sha3_512(
+            private_key_seed.encode("utf-8") + b":ML-DSA-65:" + message
+        ).hexdigest()
         return f"mldsa65-sig:{h}"
 
     @staticmethod
@@ -79,8 +81,14 @@ class MLDSA65Simulator:
 
 class AfirReceipt:
     REQUIRED_FIELDS = {
-        "receipt_id", "epoch", "worker_did", "task_cid",
-        "result_hash", "nonce", "timestamp", "signature"
+        "receipt_id",
+        "epoch",
+        "worker_did",
+        "task_cid",
+        "result_hash",
+        "nonce",
+        "timestamp",
+        "signature",
     }
 
     def __init__(self, data: Dict[str, Any]):

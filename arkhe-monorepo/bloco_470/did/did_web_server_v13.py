@@ -15,7 +15,7 @@ import json
 import os
 import hashlib
 import re
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 import dns.resolver
@@ -159,8 +159,8 @@ class DIDWebManager:
             "authentication": [f"{did}#key-1"],
             "assertionMethod": [f"{did}#key-1"],
             "service": services or [],
-            "created": datetime.utcnow().isoformat(),
-            "updated": datetime.utcnow().isoformat(),
+            "created": datetime.now(timezone.utc).isoformat(),
+            "updated": datetime.now(timezone.utc).isoformat(),
         }
 
     @staticmethod
