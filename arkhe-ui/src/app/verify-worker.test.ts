@@ -290,4 +290,124 @@ describe('verify-worker protocol', () => {
     await expect(inFlight).rejects.toThrow(/desserializar/i);
     expect(fake.isTerminated()).toBe(true);
   });
+
+  it('routes verify-ovb and tamper-ovb messages through the worker handler and adapter', async () => {
+    const responses: VerifyWorkerResponse[] = [];
+    const rawRustOvbJson = {
+      ok: true,
+      passed_phases: 10,
+      total_phases: 10,
+      passed_checks: 44,
+      total_checks: 44,
+      metadata: {
+        bundle_id: 'ab'.repeat(32),
+        format_version: 1,
+        algorithm: 'ML-DSA-65 (FIPS 204)',
+        archive_bytes: 49152,
+        receipt_count: 12,
+        mmr_root: 'cd'.repeat(32),
+        computed_mmr_root: 'cd'.repeat(32),
+        policy_digest: 'ef'.repeat(32),
+        wasm_digest: '12'.repeat(32),
+      },
+      phases: [],
+      receipts: [],
+      error: null,
+    };
+
+    const parsedOvbReport = {
+      ok: true,
+      passedPhases: 10,
+      totalPhases: 10,
+      passedChecks: 44,
+      totalChecks: 44,
+      metadata: {
+        bundleId: 'ab'.repeat(32),
+        formatVersion: 1,
+        algorithm: 'ML-DSA-65 (FIPS 204)',
+        archiveBytes: 49152,
+        receiptCount: 12,
+        mmrRoot: 'cd'.repeat(32),
+        computedMmrRoot: 'cd'.repeat(32),
+        policyDigest: 'ef'.repeat(32),
+        wasmDigest: '12'.repeat(32),
+      },
+      phases: [],
+      receipts: [],
+      error: null,
+    };
+
+    const handler = createVerifyWorkerHandler({
+      initWasm: async () => undefined,
+      verifyAttestation: () => '{}',
+      verifyOvbBundle: () => JSON.stringify(rawRustOvbJson),
+      tamperOvbReceiptByte: (bytes, index) => {
+        const copy = new Uint8Array(bytes);
+        if (copy.length > 0) {
+          copy[0] ^= index & 0xff;
+        }
+        return copy;
+      },
+      postMessage: (msg) => responses.push(msg),
+    });
+
+    await handler({ type: 'init' });
+    await handler({ type: 'verify-ovb', id: 10, bundleBytes: new Uint8Array([1, 2, 3]) });
+    await handler({
+      type: 'tamper-ovb',
+      id: 11,
+      bundleBytes: new Uint8Array([0x10, 0x20]),
+      receiptIndex: 4,
+    });
+
+    expect(responses[0]).toEqual({ type: 'ready' });
+    expect(responses[1]).toEqual({
+      type: 'ovb-result',
+      id: 10,
+      report: parsedOvbReport,
+    });
+    expect(responses[2]).toEqual({
+      type: 'tamper-result',
+      id: 11,
+      bundleBytes: new Uint8Array([0x14, 0x20]),
+    });
+
+    const fake = createFakeWorker();
+    const apiPromise = createWorkerVerifyApi(fake.worker);
+    fake.emitMessage({ type: 'ready' });
+    const api = await apiPromise;
+
+    const verifyPromise = api.verifyOvbBundle(new Uint8Array([9, 8, 7]));
+    const tamperPromise = api.tamperOvbReceiptByte(new Uint8Array([9, 8, 7]), 4);
+
+    expect(fake.posted[1]).toEqual({
+      type: 'verify-ovb',
+      id: 1,
+      bundleBytes: new Uint8Array([9, 8, 7]),
+    });
+    expect(fake.posted[2]).toEqual({
+      type: 'tamper-ovb',
+      id: 2,
+      bundleBytes: new Uint8Array([9, 8, 7]),
+      receiptIndex: 4,
+    });
+
+    fake.emitMessage({
+      type: 'ovb-result',
+      id: 1,
+      report: parsedOvbReport as unknown as import('./verify-protocol').OvbVerificationReport,
+    });
+    fake.emitMessage({
+      type: 'tamper-result',
+      id: 2,
+      bundleBytes: new Uint8Array([1, 8, 7]),
+    });
+
+    await expect(verifyPromise).resolves.toMatchObject({
+      ok: true,
+      passedPhases: 10,
+      passedChecks: 44,
+    });
+    await expect(tamperPromise).resolves.toEqual(new Uint8Array([1, 8, 7]));
+  });
 });

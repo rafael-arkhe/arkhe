@@ -234,6 +234,52 @@ export const PT_PT = {
     technicalDetails: {
       toggleLabel: 'Detalhes técnicos',
     },
+    ovb: {
+      navVerifier: 'Verificador Offline',
+      navSwitchMode: 'Alternar Modo',
+      title: 'Verificação Offline Arkhe',
+      subtitle: 'Verificação criptográfica local em WebAssembly sem chamadas a servidores.',
+      wasmReady: 'verificador WASM: pronto',
+      wasmLoading: 'verificador WASM: a carregar',
+      wasmFailed: 'verificador WASM: indisponível',
+      pqcBadge: 'ML-DSA-65 + MMR',
+      switchToLegacy: 'Atestação JSON legada',
+      switchToOvb: 'Voltar ao verificador .ovb',
+      bundleCardTitle: 'Pacote de Verificação Offline (.ovb)',
+      bundleFormatTag: 'formato v2 · offline-first',
+      dropHint: 'Arraste outro ficheiro .ovb para esta área ou utilize os controlos ao lado',
+      reverifyButton: 'Re-verificar pacote',
+      loadAnotherButton: 'Carregar outro .ovb',
+      resultsTitle: 'Resultado da Verificação',
+      verifyingLabel: 'A verificar pacote em Web Worker…',
+      verdictPassed: (
+        passedPhases: number,
+        totalPhases: number,
+        passedChecks: number,
+        totalChecks: number,
+      ) =>
+        `Verificada · ${passedPhases}/${totalPhases} fases (${passedChecks}/${totalChecks} passos)`,
+      verdictFailed: (
+        passedPhases: number,
+        totalPhases: number,
+        passedChecks: number,
+        totalChecks: number,
+      ) =>
+        `Adulteração detetada · ${passedPhases}/${totalPhases} fases (${passedChecks}/${totalChecks} passos)`,
+      phasePassed: 'confere',
+      phaseFailed: 'falhou',
+      phaseRejected: 'rejeitado',
+      tamperTitle: 'Modo Tamper (Teste de Adulteração)',
+      tamperDescription:
+        'Injeta uma modificação determinística de 1 byte no payload do recibo #04 em memória para demonstrar a deteção imediata de adulteração pelo verificador WASM.',
+      tamperButton: 'Simular alteração de 1 byte',
+      restoreButton: 'Restaurar pacote original',
+      metadataTitle: 'Metadados Criptográficos',
+      metadataBundleId: 'Bundle ID',
+      metadataAlgorithm: 'Algoritmo',
+      metadataMmrRoot: 'Raiz MMR',
+      invalidFileError: 'Seleccione um ficheiro .ovb ou .zip válido (máx. 32 MB).',
+    },
   },
   errors: {
     adapter: {
