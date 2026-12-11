@@ -319,35 +319,68 @@ impl TdxVerifier {
             Err(e) => Err(e.to_string()),
         };
 
-        // A cache problem must not sink an otherwise successful live fetch, so
-        // the read error is carried forward instead of propagated.
-        let (cache, cache_read_error) = match &self.cache_dir {
-            Some(dir) => match collateral_cache::load_newest(dir) {
-                Ok(entry) => (entry, None),
-                Err(e) => (None, Some(e.to_string())),
-            },
-            None => (None, None),
-        };
+        self.finish_acquire_collateral(network, now_unix_us).await
+    }
 
-        let cache_status = match (&self.cache_dir, &cache, &cache_read_error) {
-            (None, _, _) => "cache_dir=<none>".to_string(),
-            (Some(dir), _, Some(err)) => format!("cache_dir={} unreadable: {err}", dir.display()),
-            (Some(dir), Some(_), None) => format!("cache_dir={} entry=found", dir.display()),
-            (Some(dir), None, None) => format!("cache_dir={} entry=absent", dir.display()),
+    /// Resolve a live PCCS outcome against the optional local cache, offloading
+    /// blocking cache I/O from Tokio worker threads.
+    async fn finish_acquire_collateral(
+        &self,
+        network: Result<CachedCollateral, String>,
+        now_unix_us: u64,
+    ) -> TeeResult<CollateralDecision> {
+        // Only scan the local cache when the live PCCS fetch failed; a
+        // successful live fetch never consults the cached entry.
+        let (cache, cache_read_error) = if network.is_err() {
+            match &self.cache_dir {
+                Some(dir) => {
+                    let dir = dir.clone();
+                    match tokio::task::spawn_blocking(move || collateral_cache::load_newest(&dir))
+                        .await
+                    {
+                        Ok(Ok(entry)) => (entry, None),
+                        Ok(Err(e)) => (None, Some(e.to_string())),
+                        Err(e) => (None, Some(format!("cache read task failed: {e}"))),
+                    }
+                }
+                None => (None, None),
+            }
+        } else {
+            (None, None)
         };
 
         let mut decision = select_collateral(network, cache, self.collateral_ttl, now_unix_us)
             .map_err(|e| match e {
-                TeeError::NoCollateralAvailable { reason } => TeeError::NoCollateralAvailable {
-                    reason: format!("{reason}; pccs_url={}; {cache_status}", self.pccs_url),
-                },
+                TeeError::NoCollateralAvailable { reason } => {
+                    let cache_status = match (&self.cache_dir, &cache_read_error) {
+                        (None, _) => "cache_dir=<none>".to_string(),
+                        (Some(dir), Some(err)) => {
+                            format!("cache_dir={} unreadable: {err}", dir.display())
+                        }
+                        (Some(dir), None) => {
+                            format!("cache_dir={} entry=absent", dir.display())
+                        }
+                    };
+                    TeeError::NoCollateralAvailable {
+                        reason: format!("{reason}; pccs_url={}; {cache_status}", self.pccs_url),
+                    }
+                }
                 other => other,
             })?;
 
         if decision.cached.source.is_pccs() {
             if let Some(dir) = &self.cache_dir {
-                if let Err(e) = decision.cached.save(dir) {
-                    decision.cache_write_error = Some(e.to_string());
+                let cached = decision.cached.clone();
+                let dir = dir.clone();
+                match tokio::task::spawn_blocking(move || cached.save(&dir)).await {
+                    Ok(Ok(_)) => {}
+                    Ok(Err(e)) => {
+                        decision.cache_write_error = Some(e.to_string());
+                    }
+                    Err(e) => {
+                        decision.cache_write_error =
+                            Some(format!("cache write task failed: {e}"));
+                    }
                 }
             }
         }
@@ -624,5 +657,185 @@ mod tests {
             other => panic!("expected CollateralFetch, got {other:?}"),
         }
         assert_eq!(DEFAULT_PCCS_URL, "https://pccs.phala.network");
+    }
+
+    struct Scratch(PathBuf);
+
+    impl Scratch {
+        fn new(tag: &str) -> Self {
+            use std::sync::atomic::{AtomicU64, Ordering};
+            static SEQ: AtomicU64 = AtomicU64::new(0);
+            let mut path = std::env::temp_dir();
+            path.push(format!(
+                "arkhe-tee-verifier-{tag}-{}-{}",
+                std::process::id(),
+                SEQ.fetch_add(1, Ordering::SeqCst)
+            ));
+            std::fs::create_dir_all(&path).unwrap();
+            Scratch(path)
+        }
+
+        fn path(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn current_thread_rt() -> tokio::runtime::Runtime {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("current_thread runtime")
+    }
+
+    #[test]
+    fn live_fetch_persists_to_cache_and_immediate_offline_fallback_reads_it() {
+        let scratch = Scratch::new("live-persist");
+        // Seed a corrupt file alongside; a live fetch must not scan the cache
+        // and must still persist the fresh entry cleanly.
+        std::fs::write(scratch.path().join("collateral-corrupt.json"), "{ bad json").unwrap();
+
+        let verifier = TdxVerifier::new(
+            "http://127.0.0.1:1",
+            Some(scratch.path().to_path_buf()),
+            TTL,
+            Duration::ZERO,
+        );
+        let now = crate::now_unix_us();
+        let live = pccs_entry(now);
+
+        current_thread_rt().block_on(async {
+            let decision = verifier
+                .finish_acquire_collateral(Ok(live.clone()), now)
+                .await
+                .expect("live fetch decision");
+            assert!(!decision.degraded);
+            assert_eq!(decision.validity, CollateralValidity::Fresh);
+            assert!(decision.source().is_pccs());
+            assert!(decision.network_error.is_none());
+            assert!(decision.cache_write_error.is_none());
+
+            // Because the blocking write was awaited before returning, an
+            // immediate offline fallback sees the persisted entry.
+            let fallback = verifier
+                .acquire_collateral(&[0u8; 16])
+                .await
+                .expect("offline fallback reads persisted entry");
+            assert!(fallback.degraded);
+            assert_eq!(fallback.validity, CollateralValidity::LocalCache);
+            assert!(!fallback.source().is_pccs());
+            assert_eq!(fallback.cached.fetched_at_unix_us, now);
+            assert!(fallback.network_error.is_some());
+        });
+    }
+
+    #[test]
+    fn live_fetch_records_cache_write_error_without_failing_verification() {
+        let scratch = Scratch::new("write-err");
+        // Point cache_dir at a regular file so `create_dir_all` fails.
+        let blocking_file = scratch.path().join("not-a-directory");
+        std::fs::write(&blocking_file, b"file").unwrap();
+
+        let verifier = TdxVerifier::new(
+            "http://127.0.0.1:1",
+            Some(blocking_file),
+            TTL,
+            Duration::ZERO,
+        );
+        let now = crate::now_unix_us();
+
+        current_thread_rt().block_on(async {
+            let decision = verifier
+                .finish_acquire_collateral(Ok(pccs_entry(now)), now)
+                .await
+                .expect("cache write failure must not fail verification");
+            assert!(!decision.degraded);
+            assert_eq!(decision.validity, CollateralValidity::Fresh);
+            assert!(decision.source().is_pccs());
+            assert!(
+                decision.cache_write_error.is_some(),
+                "expected cache_write_error to be recorded"
+            );
+        });
+    }
+
+    #[test]
+    fn offline_fallback_reports_absent_corrupt_and_missing_cache_statuses() {
+        let now = crate::now_unix_us();
+
+        current_thread_rt().block_on(async {
+            // 1. No cache_dir configured.
+            let no_cache = TdxVerifier::new("http://127.0.0.1:1", None, TTL, Duration::ZERO);
+            match no_cache
+                .finish_acquire_collateral(Err("offline".into()), now)
+                .await
+            {
+                Err(TeeError::NoCollateralAvailable { reason }) => {
+                    assert!(reason.contains("cache_dir=<none>"), "{reason}");
+                    assert!(reason.contains("offline"), "{reason}");
+                }
+                other => panic!("expected NoCollateralAvailable, got {other:?}"),
+            }
+
+            // 2. Empty cache_dir.
+            let empty_dir = Scratch::new("empty");
+            let empty_verifier = TdxVerifier::new(
+                "http://127.0.0.1:1",
+                Some(empty_dir.path().to_path_buf()),
+                TTL,
+                Duration::ZERO,
+            );
+            match empty_verifier
+                .finish_acquire_collateral(Err("offline".into()), now)
+                .await
+            {
+                Err(TeeError::NoCollateralAvailable { reason }) => {
+                    assert!(reason.contains("entry=absent"), "{reason}");
+                }
+                other => panic!("expected NoCollateralAvailable, got {other:?}"),
+            }
+
+            // 3. Corrupt cache_dir.
+            let corrupt_dir = Scratch::new("corrupt");
+            std::fs::write(corrupt_dir.path().join("collateral-broken.json"), "{").unwrap();
+            let corrupt_verifier = TdxVerifier::new(
+                "http://127.0.0.1:1",
+                Some(corrupt_dir.path().to_path_buf()),
+                TTL,
+                Duration::ZERO,
+            );
+            match corrupt_verifier
+                .finish_acquire_collateral(Err("offline".into()), now)
+                .await
+            {
+                Err(TeeError::NoCollateralAvailable { reason }) => {
+                    assert!(reason.contains("unreadable:"), "{reason}");
+                }
+                other => panic!("expected NoCollateralAvailable, got {other:?}"),
+            }
+
+            // 4. Stale cache entry is returned as degraded StaleCache.
+            let stale_dir = Scratch::new("stale");
+            let stale_entry = pccs_entry(now.saturating_sub(TTL.as_micros() as u64 + 1_000));
+            stale_entry.save(stale_dir.path()).unwrap();
+            let stale_verifier = TdxVerifier::new(
+                "http://127.0.0.1:1",
+                Some(stale_dir.path().to_path_buf()),
+                TTL,
+                Duration::ZERO,
+            );
+            let decision = stale_verifier
+                .finish_acquire_collateral(Err("offline".into()), now)
+                .await
+                .expect("stale fallback succeeds");
+            assert!(decision.degraded);
+            assert_eq!(decision.validity, CollateralValidity::StaleCache);
+            assert!(!decision.source().is_pccs());
+        });
     }
 }
