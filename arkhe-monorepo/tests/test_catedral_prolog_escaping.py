@@ -8,6 +8,7 @@ import os
 import sys
 import tempfile
 import threading
+import time
 import types
 import unittest
 import urllib.error
@@ -312,7 +313,7 @@ class TestCatedralPrologAtomEscaping(unittest.TestCase):
             elif version == "v98":
                 _IsolatedHandler.wormgraph = mod.WormGraph()
                 _IsolatedHandler.network = None
-                token = mod.JWTManager.create_token({"user": "tester"})
+                token = mod.JWTManager.create_token({"user": "tester", "exp": int(time.time()) + 300})
             elif version == "v87":
                 _IsolatedHandler.wormgraph = mod.WormGraph()
 
