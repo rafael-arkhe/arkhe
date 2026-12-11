@@ -33,7 +33,7 @@ export type TopNavProps = Omit<React.ComponentPropsWithRef<'header'>, 'onChange'
   /** Estado da raiz de confiança. Por omissão `pending` — nunca se presume. */
   rootStatus?: 'verified' | 'partial' | 'pending' | 'error';
   /** Texto do badge da raiz, se quiser sobrepor o texto por omissão. */
-  rootLabel?: string;
+  rootLabel?: React.ReactNode;
   /** Estado do override humano. */
   hitlStatus?: 'pending' | 'error';
   /** Acções de ícone à direita. Sem elas, desenham-se as três do blueprint. */
@@ -145,7 +145,7 @@ export function TopNav({
           className="hidden min-w-0 flex-1 items-center gap-2 lg:order-4 lg:flex"
           onSubmit={handleSearchSubmit}
         >
-          <div className="flex w-full max-w-md items-center gap-2 rounded-control border border-border-control bg-panel px-2 py-1 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-focus-ring">
+          <div className="flex w-full max-w-md items-center gap-2 rounded-control border border-border-control bg-panel px-2 py-1 focus-within-ring">
             <Search
               className="size-3.5 shrink-0 text-fg-subtle"
               strokeWidth={1.75}
@@ -206,13 +206,13 @@ export function TopNav({
 
           {actions ?? (
             <div className="flex items-center gap-1">
-              <IconButton aria-label="Terminal Root" title="Terminal Root">
+              <IconButton lang="en" aria-label="Terminal Root" title="Terminal Root">
                 <Terminal strokeWidth={1.75} aria-hidden="true" />
               </IconButton>
-              <IconButton aria-label="Kernel Shield" title="Kernel Shield">
+              <IconButton lang="en" aria-label="Kernel Shield" title="Kernel Shield">
                 <Shield strokeWidth={1.75} aria-hidden="true" />
               </IconButton>
-              <IconButton aria-label="Vault Locked" title="Vault Locked">
+              <IconButton lang="en" aria-label="Vault Locked" title="Vault Locked">
                 <Lock strokeWidth={1.75} aria-hidden="true" />
               </IconButton>
             </div>

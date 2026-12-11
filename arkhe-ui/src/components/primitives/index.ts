@@ -41,10 +41,9 @@ export {
   type StatusBadgeProps,
 } from './StatusBadge';
 export {
-  Textarea,
-  textareaVariants,
-  type TextareaProps,
-} from './Textarea';
+  LangText,
+  type LangTextProps,
+} from './LangText';
 export {
   FileDropzone,
   fileDropzoneVariants,

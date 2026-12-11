@@ -22,6 +22,9 @@ const PHI_MAX = 0.999900;
 const PHI_ARC_LENGTH = Math.PI * 84; // semicircle radius = 84 in viewBox 0 0 240 150
 
 // ─── Dados estáticos: 19 Invariantes Constitucionais ────────────────────────
+// Segmentos em inglês não isentos (WCAG 2.2 SC 3.1.2 / Technique H58) são
+// declarados como `{ text, lang: 'en' }`; nomes próprios e identificadores
+// técnicos (TemporalChain, TLSNotary, etc.) permanecem sem etiqueta.
 const CATEDRAL_INVARIANTS = [
     ['Ghost-1',       'Integridade de substrato',    'manifest.sha3 bate com hashes'],
     ['Ghost-2',       'Selo de manifesto',           'container sealed'],
@@ -43,6 +46,58 @@ const CATEDRAL_INVARIANTS = [
     ['Gravity-1',     'Consistência temporal',       'timestamps monotónicos'],
     ['Provenance-1',  'Notarização TLSNotary',       'comms notarizadas'],
 ];
+
+/**
+ * Popula um elemento DOM com nós de texto e `<span lang="...">` sem usar
+ * `innerHTML` (WCAG 2.2 SC 3.1.2 / Technique H58).
+ *
+ * Limitações de tecnologia de apoio: os leitores de ecrã só alternam para a
+ * voz inglesa quando existe uma voz instalada para `en`, e a leitura de
+ * tooltips `title` varia entre navegadores e tecnologias de apoio.
+ */
+function renderLangSegments(el, segments) {
+    el.textContent = '';
+    for (let i = 0; i < segments.length; i++) {
+        const seg = segments[i];
+        if (typeof seg === 'string') {
+            el.appendChild(document.createTextNode(seg));
+        } else if (seg && typeof seg.text === 'string') {
+            const span = document.createElement('span');
+            if (seg.lang) {
+                span.setAttribute('lang', seg.lang);
+            }
+            span.textContent = seg.text;
+            el.appendChild(span);
+        }
+    }
+}
+
+function segmentsToText(segments) {
+    let out = '';
+    for (let i = 0; i < segments.length; i++) {
+        const seg = segments[i];
+        out += typeof seg === 'string' ? seg : (seg && seg.text ? seg.text : '');
+    }
+    return out;
+}
+
+function buildInvariantSegments(inv, ok) {
+    const segments = [inv[0] + ' ('];
+    if (Array.isArray(inv[1])) {
+        for (let i = 0; i < inv[1].length; i++) segments.push(inv[1][i]);
+    } else {
+        segments.push(inv[1]);
+    }
+    segments.push('): ');
+    segments.push(ok ? { text: 'PASS', lang: 'en' } : 'VIOLADO');
+    segments.push(' — ');
+    if (Array.isArray(inv[2])) {
+        for (let i = 0; i < inv[2].length; i++) segments.push(inv[2][i]);
+    } else {
+        segments.push(inv[2]);
+    }
+    return segments;
+}
 
 // ─── Substratos ativos (mais recentes) ──────────────────────────────────────
 const CATEDRAL_SUBSTRATOS = [
