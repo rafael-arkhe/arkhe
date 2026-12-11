@@ -5,6 +5,7 @@ on:
     paths:
       - "arkhe-monorepo/catedral_os_v98/clareira_fractal.html"
       - "arkhe-monorepo/catedral_os_v87/clareira_fractal.html"
+      - "arkhe-monorepo/catedral_shared/clareira_fractal.js"
       - "arkhe-monorepo/sophia-v5/dashboard/templates/dashboard.html"
       - "arkhe-monorepo/catedral_os_v280/dashboard.html"
       - "arkhe-monorepo/catedral_os_v280/dashboard/dash_app.py"
@@ -14,6 +15,7 @@ on:
     paths:
       - "arkhe-monorepo/catedral_os_v98/clareira_fractal.html"
       - "arkhe-monorepo/catedral_os_v87/clareira_fractal.html"
+      - "arkhe-monorepo/catedral_shared/clareira_fractal.js"
       - "arkhe-monorepo/sophia-v5/dashboard/templates/dashboard.html"
       - "arkhe-monorepo/catedral_os_v280/dashboard.html"
       - "arkhe-monorepo/catedral_os_v280/dashboard/dash_app.py"
