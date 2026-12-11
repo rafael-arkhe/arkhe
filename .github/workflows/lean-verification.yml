@@ -1,0 +1,123 @@
+# Unified blocking Lean 4 formal verification CI.
+#
+# Covers all Lake packages not already built by dedicated component workflows:
+#   - std-only matrix (3 packages): lean-ethereum,
+#     arkhe-monorepo/catedral_os_v304/lean, arkhe-monorepo/src/lean/nuclei
+#   - Mathlib v4.32.0 chain (7 packages): lean-llm-agi + 6 sibling packages
+#     under arkhe-monorepo/packages/ that reference
+#     lean-llm-agi/.lake/packages/mathlib by relative path
+#
+# Also runs tools/scripts/check_lean_ci_coverage.py to guarantee that every
+# lakefile.toml / lakefile.lean in the repository is registered in blocking CI.
+name: Lean Formal Verification CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+    paths:
+      - "**/lakefile.toml"
+      - "**/lakefile.lean"
+      - "**/lean-toolchain"
+      - "**/lake-manifest.json"
+      - "**/*.lean"
+      - ".github/workflows/lean-verification.yml"
+      - "tools/scripts/check_lean_ci_coverage.py"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  inventory-audit:
+    name: Audit Lake package CI coverage
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Verify all Lake packages are covered by blocking CI
+        run: python3 tools/scripts/check_lean_ci_coverage.py
+
+  std-only-packages:
+    name: Build std-only (${{ matrix.package }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        package:
+          - lean-ethereum
+          - arkhe-monorepo/catedral_os_v304/lean
+          - arkhe-monorepo/src/lean/nuclei
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      # Pass lake-package-directory explicitly (defaults.run.working-directory
+      # does not propagate to `uses:` steps — see .github/workflows/agent-vm.yml).
+      - name: Build Lean package
+        uses: leanprover/lean-action@ba3fdfe5c4476c925da13bf11a005ddb47e47aee # v1.7.1
+        with:
+          lake-package-directory: ${{ matrix.package }}
+
+  mathlib-chain:
+    name: Build Mathlib v4.32.0 chain (lean-llm-agi + 6 siblings)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Cache Mathlib v4.32.0 packages and oleans
+        uses: actions/cache@v4
+        with:
+          path: |
+            lean-llm-agi/.lake/packages
+            ~/.cache/mathlib
+          key: lean-mathlib-${{ runner.os }}-${{ hashFiles('lean-llm-agi/lean-toolchain', 'lean-llm-agi/lake-manifest.json') }}
+          restore-keys: |
+            lean-mathlib-${{ runner.os }}-
+
+      - name: Install elan
+        run: |
+          set -euo pipefail
+          curl -sSfL "https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh" | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+
+      - name: Hydrate Mathlib cache and build lean-llm-agi
+        working-directory: lean-llm-agi
+        run: |
+          set -euo pipefail
+          lake exe cache get
+          lake build
+
+      - name: Build dependent sibling packages using shared Mathlib
+        run: |
+          set -euo pipefail
+          MATHLIB_PKGS="$GITHUB_WORKSPACE/lean-llm-agi/.lake/packages"
+          for pkg in \
+            arkhe-monorepo/packages/arkhe-catedral-v152/formal/lean \
+            arkhe-monorepo/packages/arkhe-photonics \
+            arkhe-monorepo/packages/arkhe-reveng \
+            arkhe-monorepo/packages/arkhe-sft \
+            arkhe-monorepo/packages/arkhe-smeasure \
+            arkhe-monorepo/packages/arkhe-web3-bounty; do
+            echo "::group::lake build ${pkg}"
+            mkdir -p "${pkg}/.lake"
+            ln -sfn "${MATHLIB_PKGS}" "${pkg}/.lake/packages"
+            (cd "${pkg}" && lake build)
+            echo "::endgroup::"
+          done

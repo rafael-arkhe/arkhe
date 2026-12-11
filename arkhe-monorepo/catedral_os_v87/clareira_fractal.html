@@ -79,13 +79,13 @@
                     ClareiraFractal.setAlpha(systemAlpha);
                     document.getElementById('m-alpha').textContent = systemAlpha.toFixed(3);
                     document.getElementById('m-cycle').textContent = Math.floor(t / 31);
-                    const state = systemAlpha > 0.95 ? I18N.stateVeto :
-                                  systemAlpha > 0.85 ? I18N.stateEscalate :
-                                  systemAlpha > 0.70 ? I18N.stateCritical :
-                                  systemAlpha > 0.55 ? I18N.stateAttention : I18N.stateCoherentIcon;
+                    const state = systemAlpha > 0.95 ? '🛑 VETO ATIVADO' :
+                                  systemAlpha > 0.85 ? '⚠️ ESCALAR' :
+                                  systemAlpha > 0.70 ? '⚠️ CRÍTICO' :
+                                  systemAlpha > 0.55 ? '⚠️ ATENÇÃO' : '✅ COERENTE';
                     document.getElementById('m-state').textContent = state;
                     document.getElementById('m-veto').textContent =
-                        systemAlpha > 0.95 ? I18N.vetoKillswitch : I18N.vetoArmed;
+                        systemAlpha > 0.95 ? '🛑 INTERRUPTOR DE EMERGÊNCIA' : 'ARMADO';
                     announceCriticalState(systemAlpha);
                 })
                 .catch(() => {
@@ -94,10 +94,10 @@
                     document.getElementById('m-alpha').textContent = systemAlpha.toFixed(3) + ' (auto)';
                     document.getElementById('m-cycle').textContent = Math.floor(t / 31);
                     document.getElementById('m-state').textContent =
-                        systemAlpha > 0.95 ? I18N.stateVeto :
-                        systemAlpha > 0.85 ? I18N.stateEscalate :
-                        systemAlpha > 0.70 ? I18N.stateCritical : I18N.stateCoherentIcon;
-                    document.getElementById('m-veto').textContent = I18N.vetoArmedAuto;
+                        systemAlpha > 0.95 ? '🛑 VETO ATIVADO' :
+                        systemAlpha > 0.85 ? '⚠️ ESCALAR' :
+                        systemAlpha > 0.70 ? '⚠️ CRÍTICO' : '✅ COERENTE';
+                    document.getElementById('m-veto').textContent = 'ARMADO (auto)';
                     announceCriticalState(systemAlpha);
                 });
         }
