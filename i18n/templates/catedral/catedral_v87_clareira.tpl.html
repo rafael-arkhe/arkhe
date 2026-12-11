@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="{{locale}}">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{{t "catedral.v87.page_title"}}</title>
+    <link rel="stylesheet" href="/shared/dashboard_a11y_controls.css">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.9.0/p5.min.js"></script>
+    <script src="/shared/dashboard_a11y_controls.js"></script>
+    <style>
+        *, *::before, *::after { box-sizing: border-box; }
+        body { margin: 0; min-height: 100vh; overflow: auto; background: #0a0a0a; color: #e1e2e7;
+               font-family: 'Courier New', monospace; }
+        main { position: relative; min-height: 100vh; width: 100%; }
+        #canvas-container { position: fixed; inset: 0; display: flex; align-items: center;
+                            justify-content: center; z-index: 0; pointer-events: none; }
+        #canvas-container canvas { display: block; max-width: 100%; height: auto !important; }
+        #info { position: absolute; top: 64px; left: 16px; z-index: 100;
+                background: rgba(12,14,18,0.88); padding: 16px; border-radius: 10px;
+                border: 1px solid rgba(100,255,218,0.45); font-size: 12px; line-height: 1.8;
+                max-width: 380px; }
+        h1 { margin: 0 0 10px 0; color: #64ffda; font-size: 14px;
+             letter-spacing: 1.5px; text-transform: uppercase; line-height: 1.4; }
+        .axiom { color: #64ffda; font-weight: bold; }
+        .label { color: #bac9cc; }
+        .value { color: #64ffda; }
+        .veto { color: #ff8a80; font-weight: bold; }
+
+        @media (max-width: 768px) {
+            main { display: flex; flex-direction: column; gap: 12px; padding: 12px; }
+            #canvas-container { position: relative; inset: auto; width: 100%; order: 2; }
+            #a11y-control-bar { order: 0; border-radius: 8px; border: 1px solid #1c2541; }
+            #info { position: static; max-width: 100%; width: 100%; order: 1; }
+        }
+    </style>
+</head>
+<body>
+    <main>
+        <div id="canvas-container" aria-hidden="true"></div>
+
+        <section id="a11y-control-bar" aria-label="{{t "common.a11y_controls_label"}}">
+            <div id="a11y-status-live" class="arkhe-a11y-sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
+            <div id="a11y-alert-live" class="arkhe-a11y-sr-only" role="alert" aria-live="assertive" aria-atomic="true"></div>
+        </section>
+
+        <section id="info" aria-labelledby="main-heading">
+            <h1 id="main-heading"><span aria-hidden="true">🏛️</span> {{t "catedral.v87.heading"}}</h1>
+            <div><span class="axiom">I.</span> <span class="label">{{t "catedral.v98.axiom_clearing"}}</span> M &lt; w (Sub 163)</div>
+            <div><span class="axiom">II.</span> <span class="label">{{t "catedral.v98.axiom_fluctuation"}}</span> tan(t/71) (Sub 191)</div>
+            <div><span class="axiom">III.</span> <span class="label">{{t "catedral.v98.axiom_coherence"}}</span> M/w×360° (CGF)</div>
+            <div><span class="axiom">IV.</span> <span class="label">{{t "catedral.v98.axiom_time"}}</span> sin(t/31) (Sub 202)</div>
+            <div style="margin-top: 10px; border-top: 1px solid #3b494c; padding-top: 10px;">
+                <div><span class="label">{{t "catedral.v87.alpha_system"}}</span> <span class="value" id="m-alpha">0.00</span></div>
+                <div><span class="label">{{t "catedral.v87.cycle_label"}}</span> <span class="value" id="m-cycle">0</span></div>
+                <div><span class="label">{{t "catedral.v98.state_label"}}</span> <span class="value" id="m-state">{{t "catedral.v98.state_coherent"}}</span></div>
+                <div><span class="label">{{t "catedral.v98.veto_label"}}</span> <span class="value" id="m-veto">{{t "catedral.v98.veto_armed"}}</span></div>
+            </div>
+        </section>
+    </main>
+    <script src="../catedral_shared/clareira_fractal.js"></script>
+    <script>
+        const I18N = {
+            stateVeto: {{t_js "catedral.v87.state_veto"}},
+            stateEscalate: {{t_js "catedral.v98.state_escalate"}},
+            stateCritical: {{t_js "catedral.v98.state_critical"}},
+            stateAttention: {{t_js "catedral.v87.state_attention"}},
+            stateCoherentIcon: {{t_js "catedral.v98.state_coherent_icon"}},
+            vetoKillswitch: {{t_js "catedral.v98.veto_killswitch"}},
+            vetoArmed: {{t_js "catedral.v98.veto_armed"}},
+            vetoArmedAuto: {{t_js "catedral.v87.veto_armed_auto"}}
+        };
+
+        function fetchAlpha() {
+            const t = ClareiraFractal.getTime();
+            fetch('/api/metrics')
+                .then(r => r.json())
+                .then(data => {
+                    const systemAlpha = data.alpha || 0.3;
+                    ClareiraFractal.setAlpha(systemAlpha);
+                    document.getElementById('m-alpha').textContent = systemAlpha.toFixed(3);
+                    document.getElementById('m-cycle').textContent = Math.floor(t / 31);
+                    const state = systemAlpha > 0.95 ? I18N.stateVeto :
+                                  systemAlpha > 0.85 ? I18N.stateEscalate :
+                                  systemAlpha > 0.70 ? I18N.stateCritical :
+                                  systemAlpha > 0.55 ? I18N.stateAttention : I18N.stateCoherentIcon;
+                    document.getElementById('m-state').textContent = state;
+                    document.getElementById('m-veto').textContent =
+                        systemAlpha > 0.95 ? I18N.vetoKillswitch : I18N.vetoArmed;
+                    announceCriticalState(systemAlpha);
+                })
+                .catch(() => {
+                    const systemAlpha = 0.3 + 0.5 * Math.abs(Math.sin(t / 100));
+                    ClareiraFractal.setAlpha(systemAlpha);
+                    document.getElementById('m-alpha').textContent = systemAlpha.toFixed(3) + ' (auto)';
+                    document.getElementById('m-cycle').textContent = Math.floor(t / 31);
+                    document.getElementById('m-state').textContent =
+                        systemAlpha > 0.95 ? I18N.stateVeto :
+                        systemAlpha > 0.85 ? I18N.stateEscalate :
+                        systemAlpha > 0.70 ? I18N.stateCritical : I18N.stateCoherentIcon;
+                    document.getElementById('m-veto').textContent = I18N.vetoArmedAuto;
+                    announceCriticalState(systemAlpha);
+                });
+        }
+
+        ClareiraFractal.init({ fetchMetrics: fetchAlpha });
+    </script>
+</body>
+</html>

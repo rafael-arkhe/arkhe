@@ -14,6 +14,7 @@ import html as html_escape
 import json
 import logging
 import math
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
@@ -48,37 +49,119 @@ MODEBAR_STYLE: Dict[str, str] = {
 
 DEFAULT_CAMERA_EYE: Dict[str, float] = {"x": 1.45, "y": 1.45, "z": 0.95}
 
+_FALLBACK_PTBR_MESSAGES: Dict[str, str] = {
+    "common.a11y_controls_label": "Controles de atualização e acessibilidade",
+    "common.metrics": "Métricas",
+    "catedral.v280.camera_active": "Câmera ativa: {label}",
+    "catedral.v280.camera_active_default": "Câmera ativa: Vista Padrão",
+    "catedral.v280.camera_preset_default": "Vista Padrão",
+    "catedral.v280.camera_preset_top": "Vista Superior",
+    "catedral.v280.camera_preset_front": "Vista Frontal",
+    "catedral.v280.camera_preset_side": "Vista Lateral",
+    "catedral.v280.camera_preset_rotate_left": "Girar Esquerda",
+    "catedral.v280.camera_preset_rotate_right": "Girar Direita",
+    "catedral.v280.camera_preset_reset": "Redefinir",
+    "catedral.v280.camera_toolbar_aria": "Controles de câmera 3D",
+    "catedral.v280.coherence_phi": "Coerência Phi",
+    "catedral.v280.empty_table": "Nenhum dado de grade disponível.",
+    "catedral.v280.graph_aria": "Gráfico de superfície 3D de Coerência Phi com Phi_total igual a {phi}",
+    "catedral.v280.handovers_label": "Handovers:",
+    "catedral.v280.interval_1s": "Intervalo: 1s",
+    "catedral.v280.interval_2s": "Intervalo: 2s",
+    "catedral.v280.interval_5s": "Intervalo: 5s",
+    "catedral.v280.interval_10s": "Intervalo: 10s",
+    "catedral.v280.interval_label": "Intervalo:",
+    "catedral.v280.interval_paused": "Intervalo: Pausado",
+    "catedral.v280.ledger_alert": "Alerta crítico: integridade do ledger comprometida (chain_ok = False).",
+    "catedral.v280.ledger_intact_label": "Ledger íntegro:",
+    "catedral.v280.metrics_aria": "Métricas do sistema",
+    "catedral.v280.no": "NÃO",
+    "catedral.v280.page_title": "Catedral OS — Painel do Túnel de Coerência",
+    "catedral.v280.pause_updates": "Pausar atualizações",
+    "catedral.v280.phi_star_label": "Phi* (alvo):",
+    "catedral.v280.phi_total_label": "Phi_total:",
+    "catedral.v280.refresh_now": "Atualizar agora",
+    "catedral.v280.resume_updates": "Retomar atualizações",
+    "catedral.v280.status_active": "Status: Atualizações ativas ({seconds}s)",
+    "catedral.v280.status_active_default": "Status: Atualizações ativas (1s)",
+    "catedral.v280.status_paused": "Status: Atualizações pausadas",
+    "catedral.v280.summary_empty": "Superfície 3D de Coerência Phi (Phi_total = {phi}): sem dados disponíveis na grade.",
+    "catedral.v280.summary_stats": "Superfície 3D {rows}x{cols} de Coerência Phi: média {mean}, mínimo {min}, máximo {max}.",
+    "catedral.v280.table_caption": "Valores de Coerência Phi na grade {rows}x{cols} (eixos Y e X)",
+    "catedral.v280.table_caption_empty": "Valores de Coerência Phi (grade vazia)",
+    "catedral.v280.table_region_aria": "Tabela rolável de Coerência Phi",
+    "catedral.v280.table_summary": "Dados da grade {rows}x{cols} (Coerência Phi)",
+    "catedral.v280.table_summary_empty": "Dados da grade (Coerência Phi)",
+    "catedral.v280.tunnel_heading": "Túnel de Coerência 3D — Phi_total = {phi}",
+    "catedral.v280.warp_label": "Warp:",
+    "catedral.v280.yes": "SIM",
+}
+
+
+def _load_ptbr_messages() -> Dict[str, str]:
+    """Carrega rótulos pt-BR dos catálogos externos common.pt-BR.json e catedral.pt-BR.json."""
+    messages = dict(_FALLBACK_PTBR_MESSAGES)
+    repo_root = Path(__file__).resolve().parents[3]
+    catalogs_dir = repo_root / "i18n" / "catalogs"
+    for filename in ("common.pt-BR.json", "catedral.pt-BR.json"):
+        catalog_path = catalogs_dir / filename
+        if catalog_path.is_file():
+            try:
+                data = json.loads(catalog_path.read_text(encoding="utf-8"))
+                if isinstance(data, dict) and isinstance(data.get("messages"), dict):
+                    for key, value in data["messages"].items():
+                        if isinstance(value, str):
+                            messages[key] = value
+            except Exception as exc:  # pragma: no cover - fallback seguro
+                logger.warning("Falha ao carregar catálogo %s: %s", catalog_path, exc)
+    return messages
+
+
+PTBR_MESSAGES: Dict[str, str] = _load_ptbr_messages()
+
+
+def _t(key: str, **kwargs: Any) -> str:
+    template = PTBR_MESSAGES.get(key, key)
+    return template.format(**kwargs) if kwargs else template
+
+
+_PRESET_DEFAULT: str = _t("catedral.v280.camera_preset_default")
+_PRESET_TOP: str = _t("catedral.v280.camera_preset_top")
+_PRESET_FRONT: str = _t("catedral.v280.camera_preset_front")
+_PRESET_SIDE: str = _t("catedral.v280.camera_preset_side")
+_PRESET_ROTATE_LEFT: str = _t("catedral.v280.camera_preset_rotate_left")
+_PRESET_ROTATE_RIGHT: str = _t("catedral.v280.camera_preset_rotate_right")
+_PRESET_RESET: str = _t("catedral.v280.camera_preset_reset")
+
 CAMERA_PRESET_ORDER: Tuple[str, ...] = (
-    "Vista Padrao",
-    "Vista Superior",
-    "Vista Frontal",
-    "Vista Lateral",
-    "Girar Esquerda",
-    "Girar Direita",
-    "Redefinir",
+    _PRESET_DEFAULT,
+    _PRESET_TOP,
+    _PRESET_FRONT,
+    _PRESET_SIDE,
+    _PRESET_ROTATE_LEFT,
+    _PRESET_ROTATE_RIGHT,
+    _PRESET_RESET,
 )
 
 CAMERA_PRESET_EYES: Dict[str, Dict[str, float]] = {
-    "Vista Padrao": {"x": 1.45, "y": 1.45, "z": 0.95},
-    "Vista Superior": {"x": 0.01, "y": 0.01, "z": 2.3},
-    "Vista Frontal": {"x": 0.01, "y": 2.2, "z": 0.35},
-    "Vista Lateral": {"x": 2.2, "y": 0.01, "z": 0.35},
-    "Redefinir": {"x": 1.45, "y": 1.45, "z": 0.95},
+    _PRESET_DEFAULT: {"x": 1.45, "y": 1.45, "z": 0.95},
+    _PRESET_TOP: {"x": 0.01, "y": 0.01, "z": 2.3},
+    _PRESET_FRONT: {"x": 0.01, "y": 2.2, "z": 0.35},
+    _PRESET_SIDE: {"x": 2.2, "y": 0.01, "z": 0.35},
+    _PRESET_RESET: {"x": 1.45, "y": 1.45, "z": 0.95},
 }
 
 CAMERA_ROTATION_STEP_RAD: float = 0.35
 
 UPDATE_INTERVAL_OPTIONS: Tuple[Dict[str, Any], ...] = (
-    {"label": "Intervalo: 1s", "value": 1000},
-    {"label": "Intervalo: 2s", "value": 2000},
-    {"label": "Intervalo: 5s", "value": 5000},
-    {"label": "Intervalo: 10s", "value": 10000},
-    {"label": "Intervalo: Pausado", "value": 0},
+    {"label": _t("catedral.v280.interval_1s"), "value": 1000},
+    {"label": _t("catedral.v280.interval_2s"), "value": 2000},
+    {"label": _t("catedral.v280.interval_5s"), "value": 5000},
+    {"label": _t("catedral.v280.interval_10s"), "value": 10000},
+    {"label": _t("catedral.v280.interval_paused"), "value": 0},
 )
 DEFAULT_UPDATE_INTERVAL_MS: int = 1000
-LEDGER_ALERT_MESSAGE: str = (
-    "Alerta critico: integridade do ledger comprometida (chain_ok = False)."
-)
+LEDGER_ALERT_MESSAGE: str = _t("catedral.v280.ledger_alert")
 
 
 def compute_update_controls_state(
@@ -105,12 +188,16 @@ def compute_update_controls_state(
             interval_ms = val
 
     dropdown_value = 0 if paused else interval_ms
-    button_label = "Retomar atualizacoes" if paused else "Pausar atualizacoes"
+    button_label = (
+        _t("catedral.v280.resume_updates")
+        if paused
+        else _t("catedral.v280.pause_updates")
+    )
     aria_pressed = "true" if paused else "false"
     status_text = (
-        "Status: Atualizacoes pausadas"
+        _t("catedral.v280.status_paused")
         if paused
-        else f"Status: Atualizacoes ativas ({interval_ms // 1000}s)"
+        else _t("catedral.v280.status_active", seconds=interval_ms // 1000)
     )
     return {
         "paused": paused,
@@ -191,18 +278,19 @@ def summarize_tunnel_grid(
             "max": None,
             "mean": None,
             "phi_total": phi_val,
-            "text": (
-                f"Superficie 3D de Coerencia Phi (Phi_total = {_format_phi(phi_val)}): "
-                "sem dados disponiveis na grade."
-            ),
+            "text": _t("catedral.v280.summary_empty", phi=_format_phi(phi_val)),
         }
 
     min_val = float(np.nanmin(arr))
     max_val = float(np.nanmax(arr))
     mean_val = float(np.nanmean(arr))
-    summary_text = (
-        f"Superficie 3D {rows}x{cols} de Coerencia Phi: "
-        f"media {mean_val:.3f}, minimo {min_val:.3f}, maximo {max_val:.3f}."
+    summary_text = _t(
+        "catedral.v280.summary_stats",
+        rows=rows,
+        cols=cols,
+        mean=f"{mean_val:.3f}",
+        min=f"{min_val:.3f}",
+        max=f"{max_val:.3f}",
     )
     return {
         "rows": rows,
@@ -223,8 +311,8 @@ def format_tunnel_table_data(grid: Any = None) -> Dict[str, Any]:
         return {
             "rows": 0,
             "cols": 0,
-            "summary_label": "Dados da grade (Coerencia Phi)",
-            "caption": "Valores de Coerencia Phi (grade vazia)",
+            "summary_label": _t("catedral.v280.table_summary_empty"),
+            "caption": _t("catedral.v280.table_caption_empty"),
             "col_headers": [],
             "body_rows": [],
         }
@@ -237,8 +325,8 @@ def format_tunnel_table_data(grid: Any = None) -> Dict[str, Any]:
     return {
         "rows": rows,
         "cols": cols,
-        "summary_label": f"Dados da grade {rows}x{cols} (Coerencia Phi)",
-        "caption": f"Valores de Coerencia Phi na grade {rows}x{cols} (eixos Y e X)",
+        "summary_label": _t("catedral.v280.table_summary", rows=rows, cols=cols),
+        "caption": _t("catedral.v280.table_caption", rows=rows, cols=cols),
         "col_headers": col_headers,
         "body_rows": body_rows,
     }
@@ -249,10 +337,10 @@ def compute_camera_eye(
 ) -> Tuple[Dict[str, float], str]:
     """Calcula a nova posicao da camera 3D e o rotulo ativo para um preset."""
     eye = dict(current_eye or DEFAULT_CAMERA_EYE)
-    if preset in ("Girar Esquerda", "Girar Direita"):
+    if preset in (_PRESET_ROTATE_LEFT, _PRESET_ROTATE_RIGHT):
         angle = (
             CAMERA_ROTATION_STEP_RAD
-            if preset == "Girar Esquerda"
+            if preset == _PRESET_ROTATE_LEFT
             else -CAMERA_ROTATION_STEP_RAD
         )
         cos_a = math.cos(angle)
@@ -262,9 +350,9 @@ def compute_camera_eye(
         return {"x": round(nx, 4), "y": round(ny, 4), "z": eye["z"]}, preset
 
     target = CAMERA_PRESET_EYES.get(preset, DEFAULT_CAMERA_EYE)
-    label = "Vista Padrao" if preset == "Redefinir" else preset
+    label = _PRESET_DEFAULT if preset == _PRESET_RESET else preset
     if preset not in CAMERA_PRESET_EYES:
-        label = "Vista Padrao"
+        label = _PRESET_DEFAULT
     return dict(target), label
 
 
@@ -299,7 +387,7 @@ def create_tunnel_figure(
             zerolinecolor="#737686",
         ),
         zaxis=dict(
-            title="Coerencia Phi",
+            title=_t("catedral.v280.coherence_phi"),
             backgroundcolor="#eef4fc",
             gridcolor="#c3c6d7",
             showbackground=True,
@@ -320,7 +408,7 @@ def create_tunnel_figure(
                 colorscale="Plasma",
                 opacity=0.9,
                 colorbar=dict(
-                    title=dict(text="Coerencia Phi", font=dict(color="#1a2433")),
+                    title=dict(text=_t("catedral.v280.coherence_phi"), font=dict(color="#1a2433")),
                     tickfont=dict(color="#434655"),
                     len=0.82,
                     y=0.45,
@@ -354,7 +442,7 @@ def _render_static_table_html(table_data: Dict[str, Any]) -> str:
             '<details class="data-disclosure">\n'
             f"    <summary>{summary_label}</summary>\n"
             '    <div class="table-scroll">\n'
-            '        <p class="empty-table-msg">Nenhum dado de grade disponivel.</p>\n'
+            f'        <p class="empty-table-msg">{html_escape.escape(_t("catedral.v280.empty_table"))}</p>\n'
             "    </div>\n"
             "</details>"
         )
@@ -372,10 +460,11 @@ def _render_static_table_html(table_data: Dict[str, Any]) -> str:
             f'<tr><th scope="row">{html_escape.escape(row_label)}</th>{cells}</tr>'
         )
     tbody_html = "\n".join(row_trs)
+    table_region_aria = html_escape.escape(_t("catedral.v280.table_region_aria"))
     return (
         '<details class="data-disclosure">\n'
         f"    <summary>{summary_label}</summary>\n"
-        '    <div class="table-scroll" tabindex="0" role="region" aria-label="Tabela rolavel de Coerencia Phi">\n'
+        f'    <div class="table-scroll" tabindex="0" role="region" aria-label="{table_region_aria}">\n'
         '        <table id="coherence-table">\n'
         f"            <caption>{caption}</caption>\n"
         "            <thead>\n"
@@ -394,7 +483,7 @@ def _render_static_camera_toolbar_html() -> str:
     """Renderiza a barra de ferramentas de presets de camera operavel por teclado."""
     buttons_html = []
     for preset in CAMERA_PRESET_ORDER:
-        is_default = preset == "Vista Padrao"
+        is_default = preset == _PRESET_DEFAULT
         pressed = "true" if is_default else "false"
         active_cls = " camera-btn--active" if is_default else ""
         escaped = html_escape.escape(preset)
@@ -402,13 +491,15 @@ def _render_static_camera_toolbar_html() -> str:
             f'<button type="button" class="camera-btn{active_cls}" '
             f'data-preset="{escaped}" aria-pressed="{pressed}">{escaped}</button>'
         )
+    toolbar_aria = html_escape.escape(_t("catedral.v280.camera_toolbar_aria"))
+    camera_active_default = html_escape.escape(_t("catedral.v280.camera_active_default"))
     return (
         '<div class="toolbar-row">\n'
-        '    <div class="camera-toolbar" role="toolbar" aria-label="Controles de camera 3D">\n'
+        f'    <div class="camera-toolbar" role="toolbar" aria-label="{toolbar_aria}">\n'
         f'        {" ".join(buttons_html)}\n'
         "    </div>\n"
         '    <p id="camera-status" class="camera-status" role="status" aria-live="polite">'
-        "Camera ativa: Vista Padrao</p>\n"
+        f"{camera_active_default}</p>\n"
         "</div>"
     )
 
@@ -429,17 +520,15 @@ def export_static_html(path: str = "dashboard.html") -> str:
         config={"responsive": True, "displayModeBar": True, "displaylogo": False},
     )
 
-    page_title = "Catedral OS — Inception Tunnel Dashboard"
-    section_heading = f"Tunel de Coerencia 3D — Phi_total = {phi_str}"
-    graph_aria_label = (
-        f"Grafico de superficie 3D de Coerencia Phi com Phi_total igual a {phi_str}"
-    )
-    presets_json = json.dumps(CAMERA_PRESET_EYES)
+    page_title = _t("catedral.v280.page_title")
+    section_heading = _t("catedral.v280.tunnel_heading", phi=phi_str)
+    graph_aria_label = _t("catedral.v280.graph_aria", phi=phi_str)
+    presets_json = json.dumps(CAMERA_PRESET_EYES, ensure_ascii=False)
     default_eye_json = json.dumps(DEFAULT_CAMERA_EYE)
 
     toolbar_html = _render_static_camera_toolbar_html()
     table_html = _render_static_table_html(table_data)
-    chain_label = "SIM" if metrics["chain_ok"] else "NAO"
+    chain_label = _t("catedral.v280.yes") if metrics["chain_ok"] else _t("catedral.v280.no")
 
     html_doc = (
         "<!DOCTYPE html>\n"
@@ -667,14 +756,14 @@ def export_static_html(path: str = "dashboard.html") -> str:
         f"        <h1>{html_escape.escape(page_title)}</h1>\n"
         "    </header>\n"
         '    <div class="layout">\n'
-        '        <aside aria-label="Metricas do sistema">\n'
-        "            <h2>Metricas</h2>\n"
+        f'        <aside aria-label="{html_escape.escape(_t("catedral.v280.metrics_aria"))}">\n'
+        f"            <h2>{html_escape.escape(_t('common.metrics'))}</h2>\n"
         '            <dl class="metrics-list">\n'
-        f'                <div class="metric-row"><dt>Phi_total:</dt><dd>{phi_str}</dd></div>\n'
-        f'                <div class="metric-row"><dt>Phi* (alvo):</dt><dd>{metrics["phi_star"]:.3f}</dd></div>\n'
-        f'                <div class="metric-row"><dt>Warp:</dt><dd>{metrics["warp"]:.3f}</dd></div>\n'
-        f'                <div class="metric-row"><dt>Handovers:</dt><dd>{metrics["handovers"]}</dd></div>\n'
-        f'                <div class="metric-row"><dt>Ledger integro:</dt><dd class="metric-ok">{chain_label}</dd></div>\n'
+        f'                <div class="metric-row"><dt>{html_escape.escape(_t("catedral.v280.phi_total_label"))}</dt><dd>{phi_str}</dd></div>\n'
+        f'                <div class="metric-row"><dt>{html_escape.escape(_t("catedral.v280.phi_star_label"))}</dt><dd>{metrics["phi_star"]:.3f}</dd></div>\n'
+        f'                <div class="metric-row"><dt>{html_escape.escape(_t("catedral.v280.warp_label"))}</dt><dd>{metrics["warp"]:.3f}</dd></div>\n'
+        f'                <div class="metric-row"><dt>{html_escape.escape(_t("catedral.v280.handovers_label"))}</dt><dd>{metrics["handovers"]}</dd></div>\n'
+        f'                <div class="metric-row"><dt>{html_escape.escape(_t("catedral.v280.ledger_intact_label"))}</dt><dd class="metric-ok">{html_escape.escape(chain_label)}</dd></div>\n'
         "            </dl>\n"
         "        </aside>\n"
         "        <main>\n"
@@ -706,9 +795,9 @@ def export_static_html(path: str = "dashboard.html") -> str:
         "        }\n"
         "        buttons.forEach(function (btn) {\n"
         "            btn.addEventListener('click', function () {\n"
-        "                const name = btn.getAttribute('data-preset') || 'Vista Padrao';\n"
-        "                if (name === 'Girar Esquerda' || name === 'Girar Direita') {\n"
-        "                    const angle = name === 'Girar Esquerda' ? rotStep : -rotStep;\n"
+        f"                const name = btn.getAttribute('data-preset') || {json.dumps(_PRESET_DEFAULT, ensure_ascii=False)};\n"
+        f"                if (name === {json.dumps(_PRESET_ROTATE_LEFT, ensure_ascii=False)} || name === {json.dumps(_PRESET_ROTATE_RIGHT, ensure_ascii=False)}) {{\n"
+        f"                    const angle = name === {json.dumps(_PRESET_ROTATE_LEFT, ensure_ascii=False)} ? rotStep : -rotStep;\n"
         "                    const cosA = Math.cos(angle);\n"
         "                    const sinA = Math.sin(angle);\n"
         "                    currentEye = {\n"
@@ -723,9 +812,9 @@ def export_static_html(path: str = "dashboard.html") -> str:
         "                if (typeof Plotly !== 'undefined' && plotEl) {\n"
         "                    Plotly.relayout(plotEl, { 'scene.camera.eye': currentEye });\n"
         "                }\n"
-        "                const label = name === 'Redefinir' ? 'Vista Padrao' : name;\n"
+        f"                const label = name === {json.dumps(_PRESET_RESET, ensure_ascii=False)} ? {json.dumps(_PRESET_DEFAULT, ensure_ascii=False)} : name;\n"
         "                if (statusEl) {\n"
-        "                    statusEl.textContent = 'Camera ativa: ' + label;\n"
+        '                    statusEl.textContent = "Câmera ativa: " + label;\n'
         "                }\n"
         "                setActive(btn);\n"
         "            });\n"
@@ -745,7 +834,7 @@ def _build_dash_table(table_data: Dict[str, Any]):
     """Constroi o componente <details>/<table> semantico para Dash."""
     if not table_data["body_rows"]:
         table_content = html.P(
-            "Nenhum dado de grade disponivel.",
+            _t("catedral.v280.empty_table"),
             style={"padding": "12px 16px", "margin": 0, "color": "#434655"},
         )
     else:
@@ -847,7 +936,7 @@ def _build_dash_table(table_data: Dict[str, Any]):
                 className="table-scroll",
                 tabIndex=0,
                 role="region",
-                **{"aria-label": "Tabela rolavel de Coerencia Phi"},
+                **{"aria-label": _t("catedral.v280.table_region_aria")},
                 style={
                     "overflowX": "auto",
                     "maxWidth": "100%",
@@ -943,9 +1032,9 @@ def _render_dash_metrics(metrics: Dict[str, Any]):
             ),
             html.Div(
                 [
-                    html.Dt("Ledger integro:", style=dt_style),
+                    html.Dt(_t("catedral.v280.ledger_intact_label"), style=dt_style),
                     html.Dd(
-                        "SIM" if metrics["chain_ok"] else "NAO",
+                        _t("catedral.v280.yes") if metrics["chain_ok"] else _t("catedral.v280.no"),
                         style={**dd_style, "color": "#0b57d0"},
                     ),
                 ],
@@ -969,7 +1058,7 @@ def build_app():
             "use export_static_html() como fallback."
         )
 
-    app = dash.Dash(__name__, title="Catedral OS — Inception Tunnel Dashboard")
+    app = dash.Dash(__name__, title=_t("catedral.v280.page_title"))
     app.index_string = (
         "<!DOCTYPE html>\n"
         '<html lang="pt-BR">\n'
@@ -1000,7 +1089,7 @@ def build_app():
     initial_table = format_tunnel_table_data()
     initial_camera_state = {
         "eye": dict(DEFAULT_CAMERA_EYE),
-        "preset": "Vista Padrao",
+        "preset": _PRESET_DEFAULT,
         "revision": 0,
     }
 
@@ -1010,8 +1099,8 @@ def build_app():
             id=_camera_btn_id(preset),
             type="button",
             className="camera-btn",
-            **{"aria-pressed": "true" if preset == "Vista Padrao" else "false"},
-            style=_camera_btn_style(preset == "Vista Padrao"),
+            **{"aria-pressed": "true" if preset == _PRESET_DEFAULT else "false"},
+            style=_camera_btn_style(preset == _PRESET_DEFAULT),
         )
         for preset in CAMERA_PRESET_ORDER
     ]
@@ -1019,7 +1108,7 @@ def build_app():
     app.layout = html.Main(
         [
             html.H1(
-                "Catedral OS — Inception Tunnel Dashboard",
+                _t("catedral.v280.page_title"),
                 style={
                     "fontSize": "1.25rem",
                     "fontWeight": 600,
@@ -1034,7 +1123,7 @@ def build_app():
                     html.Div(
                         [
                             html.Button(
-                                "Pausar atualizacoes",
+                                _t("catedral.v280.pause_updates"),
                                 id="updates-toggle-btn",
                                 type="button",
                                 className="a11y-btn",
@@ -1105,7 +1194,7 @@ def build_app():
                         },
                     ),
                     html.P(
-                        "Status: Atualizacoes ativas (1s)",
+                        _t("catedral.v280.status_active_default"),
                         id="updates-status",
                         role="status",
                         **{"aria-live": "polite", "aria-atomic": "true"},
@@ -1117,7 +1206,7 @@ def build_app():
                     ),
                 ],
                 id="updates-control-bar",
-                **{"aria-label": "Controles de atualizacao e acessibilidade"},
+                **{"aria-label": _t("common.a11y_controls_label")},
                 style={
                     "display": "flex",
                     "flexWrap": "wrap",
@@ -1148,7 +1237,7 @@ def build_app():
                     html.Section(
                         [
                             html.H2(
-                                "Metricas",
+                                _t("common.metrics"),
                                 style={
                                     "fontSize": "0.875rem",
                                     "textTransform": "uppercase",
@@ -1171,7 +1260,7 @@ def build_app():
                     html.Section(
                         [
                             html.H2(
-                                f"Tunel de Coerencia 3D — Phi_total = {initial_phi}",
+                                _t("catedral.v280.tunnel_heading", phi=initial_phi),
                                 id="tunnel-heading",
                                 style={
                                     "fontSize": "1.125rem",
@@ -1185,7 +1274,7 @@ def build_app():
                                     html.Div(
                                         camera_buttons,
                                         role="toolbar",
-                                        **{"aria-label": "Controles de camera 3D"},
+                                        **{"aria-label": _t("catedral.v280.camera_toolbar_aria")},
                                         style={
                                             "display": "flex",
                                             "flexWrap": "wrap",
@@ -1194,7 +1283,7 @@ def build_app():
                                         },
                                     ),
                                     html.P(
-                                        "Camera ativa: Vista Padrao",
+                                        _t("catedral.v280.camera_active_default"),
                                         id="camera-status",
                                         role="status",
                                         **{"aria-live": "polite"},
@@ -1233,10 +1322,7 @@ def build_app():
                                 id="tunnel-3d-wrapper",
                                 role="img",
                                 **{
-                                    "aria-label": (
-                                        f"Grafico de superficie 3D de Coerencia Phi "
-                                        f"com Phi_total igual a {initial_phi}"
-                                    ),
+                                    "aria-label": _t("catedral.v280.graph_aria", phi=initial_phi),
                                     "aria-describedby": "tunnel-summary",
                                 },
                                 style={
@@ -1316,7 +1402,7 @@ def build_app():
     def update_camera_preset(*args):
         current_state = args[-1] or dict(initial_camera_state)
         triggered_id = ctx.triggered_id
-        preset = button_id_to_preset.get(triggered_id, "Vista Padrao")
+        preset = button_id_to_preset.get(triggered_id, _PRESET_DEFAULT)
         new_eye, label = compute_camera_eye(preset, current_state.get("eye"))
         next_state = {
             "eye": new_eye,
@@ -1331,7 +1417,7 @@ def build_app():
         ]
         return (
             next_state,
-            f"Camera ativa: {label}",
+            _t("catedral.v280.camera_active", label=label),
             *pressed_values,
             *style_values,
         )
@@ -1389,7 +1475,7 @@ def build_app():
         )
         return (
             fig,
-            f"Tunel de Coerencia 3D — Phi_total = {phi_str}",
+            _t("catedral.v280.tunnel_heading", phi=phi_str),
             summary["text"],
             _build_dash_table(table_data),
         )

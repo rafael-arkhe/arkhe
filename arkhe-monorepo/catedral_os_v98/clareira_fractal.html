@@ -87,7 +87,7 @@
                 <div><span class="label">α:</span> <span class="value" id="m-alpha">0.00</span></div>
                 <div><span class="label">Estado:</span> <span class="value" id="m-state">COERENTE</span></div>
                 <div><span class="label">Veto:</span> <span class="value" id="m-veto">ARMADO</span></div>
-                <div><span class="label">Q-Fidelity:</span> <span class="value" id="m-quantum">--</span></div>
+                <div><span class="label">Fidelidade Quântica:</span> <span class="value" id="m-quantum">--</span></div>
             </div>
         </section>
 
@@ -111,6 +111,21 @@
 
     <script src="../catedral_shared/clareira_fractal.js"></script>
     <script>
+        const I18N = {
+            luhnValid: "✅ ICCID Válido (Luhn OK)",
+            luhnInvalid: "❌ ICCID Inválido",
+            invalidBefore: "❌ ICCID inválido! Corrija antes de manifestar.",
+            manifesting: "⏳ Manifestando...",
+            unauthorized: "❌ Não autorizado (JWT inválido/expirado)",
+            registeredPrefix: "✅ Registrado!<br>Hash: ",
+            connError: "❌ Erro de conexão.",
+            stateVeto: "🛑 VETO",
+            stateEscalate: "⚠️ ESCALONAR",
+            stateCritical: "⚠️ CRÍTICO",
+            stateCoherentIcon: "✅ COERENTE",
+            vetoKillswitch: "🛑 INTERRUPTOR DE PARADA",
+            vetoArmed: "ARMADO"
+        };
         let jwtToken = null;
 
         function initIccidControls() {
@@ -165,11 +180,11 @@
             }
             if (luhnChecksum(iccid)) {
                 iccidInput.setAttribute('aria-invalid', 'false');
-                statusDiv.textContent = '✅ ICCID Válido (Luhn OK)';
+                statusDiv.textContent = I18N.luhnValid;
                 statusDiv.style.color = '#64ffda';
             } else {
                 iccidInput.setAttribute('aria-invalid', 'true');
-                statusDiv.textContent = '❌ ICCID Inválido';
+                statusDiv.textContent = I18N.luhnInvalid;
                 statusDiv.style.color = '#ff8a80';
             }
         }
@@ -180,14 +195,14 @@
             const resultDiv = document.getElementById('manifest-result');
             if (!luhnChecksum(iccid)) {
                 iccidInput.setAttribute('aria-invalid', 'true');
-                resultDiv.textContent = "❌ ICCID inválido! Corrija antes de manifestar.";
+                resultDiv.textContent = I18N.invalidBefore;
                 resultDiv.style.color = '#ff8a80';
                 iccidInput.focus();
                 return;
             }
             iccidInput.setAttribute('aria-invalid', 'false');
             resultDiv.style.color = '#64ffda';
-            resultDiv.textContent = "⏳ Manifestando...";
+            resultDiv.textContent = I18N.manifesting;
             try {
                 let response = await fetch('/api/manifest_iccid', {
                     method: 'POST',
@@ -198,19 +213,19 @@
                     body: JSON.stringify({ iccid: iccid })
                 });
                 if (response.status === 401) {
-                    resultDiv.textContent = "❌ Não autorizado (JWT inválido/expirado)";
+                    resultDiv.textContent = I18N.unauthorized;
                     resultDiv.style.color = '#ff8a80';
                     return;
                 }
                 let data = await response.json();
                 if (data.status && data.status.startsWith("sovereign_anchor")) {
-                    resultDiv.innerHTML = `✅ Registrado!<br>Hash: ${data.block_hash.substring(0, 20)}...`;
+                    resultDiv.innerHTML = `${I18N.registeredPrefix}${data.block_hash.substring(0, 20)}...`;
                 } else {
                     resultDiv.textContent = `❌ Erro: ${JSON.stringify(data)}`;
                     resultDiv.style.color = '#ff8a80';
                 }
             } catch (e) {
-                resultDiv.textContent = "❌ Erro de conexão.";
+                resultDiv.textContent = I18N.connError;
                 resultDiv.style.color = '#ff8a80';
             }
         }
@@ -228,11 +243,11 @@
                 ClareiraFractal.setAlpha(systemAlpha);
                 document.getElementById('m-alpha').textContent = systemAlpha.toFixed(3);
                 document.getElementById('m-state').textContent =
-                    systemAlpha > 0.95 ? '🛑 VETO' :
-                    systemAlpha > 0.85 ? '⚠️ ESCALATE' :
-                    systemAlpha > 0.70 ? '⚠️ CRÍTICO' : '✅ COERENTE';
+                    systemAlpha > 0.95 ? I18N.stateVeto :
+                    systemAlpha > 0.85 ? I18N.stateEscalate :
+                    systemAlpha > 0.70 ? I18N.stateCritical : I18N.stateCoherentIcon;
                 document.getElementById('m-veto').textContent =
-                    systemAlpha > 0.95 ? '🛑 KILL-SWITCH' : 'ARMADO';
+                    systemAlpha > 0.95 ? I18N.vetoKillswitch : I18N.vetoArmed;
                 announceCriticalState(systemAlpha);
 
                 if (data.network && data.network.quantum) {
