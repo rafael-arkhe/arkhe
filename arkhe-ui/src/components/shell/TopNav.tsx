@@ -145,7 +145,7 @@ export function TopNav({
           className="hidden min-w-0 flex-1 items-center gap-2 lg:order-4 lg:flex"
           onSubmit={handleSearchSubmit}
         >
-          <div className="flex w-full max-w-md items-center gap-2 rounded-control border border-border-control bg-panel px-2 py-1 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-focus-ring">
+          <div className="flex w-full max-w-md items-center gap-2 rounded-control border border-border-control bg-panel px-2 py-1 focus-within-ring">
             <Search
               className="size-3.5 shrink-0 text-fg-subtle"
               strokeWidth={1.75}

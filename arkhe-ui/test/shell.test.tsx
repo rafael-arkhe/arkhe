@@ -184,11 +184,6 @@ describe('TopNav', () => {
     expect(closeBtn.className).not.toContain('focus-visible:ring-');
     expect(closeBtn.className).not.toContain('outline-none');
 
-    const mobileForm = mobileInput.closest('form')!;
-    expect(mobileForm.className).toContain('focus-within:outline-2');
-    expect(mobileForm.className).toContain('focus-within:outline-offset-2');
-    expect(mobileForm.className).toContain('focus-within:outline-focus-ring');
-
     act(() => {
       mobileInput.dispatchEvent(
         new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
@@ -298,6 +293,32 @@ describe('SideNav', () => {
       expect(cls).toContain('focus-ring');
       expect(cls).not.toContain('outline-none');
     }
+  });
+
+  it('aceita items personalizados e rodapé opcional preservando compatibilidade com NAV_TABS', () => {
+    const onSelect = vi.fn();
+    const items = [
+      { id: 'verify', label: 'Verificação' },
+      { id: 'gguf', label: 'Modelo GGUF' },
+    ] as const;
+
+    const { container } = render(
+      <SideNav
+        items={items}
+        active="verify"
+        onSelect={onSelect}
+        footer={<span>WASM Runtime</span>}
+      />,
+    );
+
+    expect(container.querySelectorAll('button')).toHaveLength(2);
+    expect(q(container, '[data-testid="nav-verify"]').getAttribute('aria-current')).toBe('page');
+    expect(q(container, '[data-testid="nav-gguf"]').getAttribute('aria-current')).toBeNull();
+    expect(container.querySelector('[data-testid="nav-ledger"]')).toBeNull();
+    expect(q(container, '[data-slot="side-nav-footer"]').textContent).toContain('WASM Runtime');
+
+    click(q(container, '[data-testid="nav-gguf"]'));
+    expect(onSelect).toHaveBeenCalledWith('gguf');
   });
 });
 

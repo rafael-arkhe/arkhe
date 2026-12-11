@@ -43,16 +43,18 @@
  * explica quando é que isso deixa de ser aceitável.
  */
 import { invoke, isTauri } from '@tauri-apps/api/core';
+import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { open } from '@tauri-apps/plugin-dialog';
 
 import { PT_PT } from '../i18n/pt-PT';
+import type { AttestationReport } from './verify-protocol';
 
 /** O nome do comando, registado em `src-tauri/src/lib.rs`. */
 const INSPECT_COMMAND = 'inspect_gguf_model';
 const VERIFY_MODEL_COMMAND = 'verify_model_attestation';
 
 /** Filtro de extensões usado pelo selector nativo de modelos GGUF. */
-const GGUF_DIALOG_FILTERS = [{ name: 'Modelos GGUF', extensions: ['gguf'] }];
+const GGUF_DIALOG_FILTERS = [{ name: 'Modelo GGUF', extensions: ['gguf'] }];
 
 /**
  * O cabeçalho lido dos bytes do modelo — espelho de
@@ -246,6 +248,9 @@ export type FilePickResult =
   | { kind: 'unavailable' }
   | { kind: 'failed'; message: string };
 
+/** Alias mantido para compatibilidade com consumidores do diálogo nativo. */
+export type PickModelResult = FilePickResult;
+
 function parseHeaderReport(value: unknown): GgufHeaderReport | null {
   if (typeof value !== 'object' || value === null) return null;
   const raw = value as Record<string, unknown>;
@@ -379,15 +384,88 @@ export async function pickGgufModelFile(): Promise<FilePickResult> {
     const selected = await open({
       multiple: false,
       directory: false,
-      filters: [{ name: 'Modelo GGUF', extensions: ['gguf'] }],
+      filters: GGUF_DIALOG_FILTERS,
     });
-    if (typeof selected === 'string' && selected.length > 0) {
-      return { kind: 'selected', path: selected };
+    const chosen = Array.isArray(selected) ? selected[0] : selected;
+    if (typeof chosen === 'string' && chosen.trim().length > 0) {
+      return { kind: 'selected', path: chosen };
     }
     return { kind: 'cancelled' };
   } catch (error: unknown) {
     return { kind: 'failed', message: error instanceof Error ? error.message : String(error) };
   }
+}
+
+/**
+ * Callbacks para o ciclo de vida de arrasto nativo de ficheiros sobre a janela
+ * Tauri. Recebe apenas o caminho do primeiro ficheiro largado — nunca os bytes.
+ */
+export interface GgufFileDropHandlers {
+  onEnter?: () => void;
+  onLeave?: () => void;
+  onDrop: (path: string) => void;
+  onError?: (message: string) => void;
+}
+
+/**
+ * Subscreve os eventos nativos de drag-and-drop da webview Tauri e devolve uma
+ * função síncrona de limpeza (`unlisten`).
+ *
+ * Fora do Tauri devolve um no-op imediato sem tocar em `getCurrentWebview()`.
+ */
+export function subscribeGgufFileDrop(handlers: GgufFileDropHandlers): () => void {
+  if (!isTauri()) return () => {};
+
+  let active = true;
+  let unlisten: (() => void) | null = null;
+
+  try {
+    void getCurrentWebview()
+      .onDragDropEvent((event) => {
+        if (!active) return;
+
+        const { payload } = event;
+        if (payload.type === 'enter' || payload.type === 'over') {
+          handlers.onEnter?.();
+          return;
+        }
+        if (payload.type === 'leave') {
+          handlers.onLeave?.();
+          return;
+        }
+        if (payload.type === 'drop') {
+          handlers.onLeave?.();
+          const firstPath = payload.paths[0];
+          if (typeof firstPath === 'string' && firstPath.trim() !== '') {
+            handlers.onDrop(firstPath);
+          }
+        }
+      })
+      .then(
+        (fn) => {
+          if (!active) {
+            fn();
+            return;
+          }
+          unlisten = fn;
+        },
+        (error: unknown) => {
+          if (!active) return;
+          handlers.onError?.(error instanceof Error ? error.message : String(error));
+        },
+      );
+  } catch (error: unknown) {
+    handlers.onError?.(error instanceof Error ? error.message : String(error));
+  }
+
+  return () => {
+    active = false;
+    if (unlisten !== null) {
+      const fn = unlisten;
+      unlisten = null;
+      fn();
+    }
+  };
 }
 
 /**
