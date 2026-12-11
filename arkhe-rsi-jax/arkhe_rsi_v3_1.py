@@ -34,8 +34,12 @@ Notas de implementacao (correcoes sobre o rascunho v3.1):
 """
 
 import os
+import json
 import argparse
 import datetime
+import platform
+import subprocess
+from importlib import metadata as importlib_metadata
 from functools import partial
 from typing import NamedTuple, Any
 import warnings
@@ -47,10 +51,15 @@ import jax.numpy as jnp
 from jax import vmap, random, jit, value_and_grad
 import numpy as np
 
-import matplotlib
-matplotlib.use("Agg")  # padrao headless-safe; trocado sob --interactive
-import matplotlib.pyplot as plt
-from matplotlib.widgets import Slider, Button
+try:
+    import matplotlib
+    matplotlib.use("Agg")  # padrao headless-safe; trocado sob --interactive
+    import matplotlib.pyplot as plt
+    from matplotlib.widgets import Slider, Button
+    _HAVE_MPL = True
+except Exception as _e:  # pragma: no cover - ambiente sem matplotlib
+    _HAVE_MPL = False
+    _MPL_ERR = _e
 
 # ==============================================================================
 # CONFIGURACAO
@@ -65,7 +74,7 @@ DEFAULT_MODE = "sharp"
 DEFAULT_OPTIMIZER = "adam"
 DEFAULT_OUTPUT_DIR = "."
 DEFAULT_CLIP_NORM = 10.0
-FIXED_ENSEMBLE_KEY = random.PRNGKey(2024)  # chave fixa p/ medir dinamica pura
+SCRIPT_VERSION = "RSI-v3.1"
 
 # ==============================================================================
 # ESTADO RSI (pytree registrado)
@@ -272,10 +281,13 @@ def _clip(grads, clip_norm):
 
 def train(state, key, steps=DEFAULT_STEPS, lr=DEFAULT_LR, mode=DEFAULT_MODE,
           optimizer=DEFAULT_OPTIMIZER, n_samples=DEFAULT_ENSEMBLE_N,
-          pert=DEFAULT_PERT, clip_norm=DEFAULT_CLIP_NORM):
+          pert=DEFAULT_PERT, clip_norm=DEFAULT_CLIP_NORM, eval_key=None):
     """Treina minimizando (sharp) ou maximizando (explore) S(rho)."""
     sign = 1.0 if mode == "sharp" else -1.0
     params = (state.B, state.W1, state.b1, state.W2, state.b2, state.Lambda)
+
+    if eval_key is None:
+        key, eval_key = random.split(key)
 
     if optimizer == "adam":
         opt_state, opt_update = adam_init(params), adam_update
@@ -286,19 +298,19 @@ def train(state, key, steps=DEFAULT_STEPS, lr=DEFAULT_LR, mode=DEFAULT_MODE,
                             "eff_rank", "loss", "global_norm", "states")}
 
     for _ in range(steps):
-        key, sub = random.split(key)
-        loss, grads = value_and_grad(_loss)(params, sub, n_samples, pert, sign)
+        key, k_loss, k_pair = random.split(key, 3)
+        loss, grads = value_and_grad(_loss)(params, k_loss, n_samples, pert, sign)
         grads, gnorm = _clip(grads, clip_norm)
         params, opt_state = opt_update(params, grads, opt_state, lr)
 
         B, W1, b1, W2, b2, Lambda = params
-        newI, newJ = sample_pair(Lambda, sub, pert)
+        newI, newJ = sample_pair(Lambda, k_pair, pert)
         st = state.replace(B=B, W1=W1, b1=b1, W2=W2, b2=b2,
                            Lambda=Lambda, I=newI, J=newJ)
 
-        # metricas com chave FIXA -> dinamica pura
+        # metricas com chave held-out fixa -> dinamica pura sem vazamento
         rho = density_matrix(Lambda, B, W1, b1, W2, b2,
-                             FIXED_ENSEMBLE_KEY, n_samples, pert)
+                             eval_key, n_samples, pert)
         M = membrane(newI, newJ, B, W1, b1, W2, b2)
         hist["S"].append(float(von_neumann_entropy(rho)))
         hist["P"].append(float(purity(rho)))
@@ -456,6 +468,71 @@ def prepare_nostr_event(state, key, n_samples=DEFAULT_ENSEMBLE_N,
     }
 
 # ==============================================================================
+# PROVENIENCIA / METADADOS SIDECAR
+# ==============================================================================
+
+
+def _get_git_commit(repo_dir=None):
+    cwd = repo_dir or os.path.dirname(os.path.abspath(__file__))
+    try:
+        res = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            cwd=cwd,
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=5,
+        )
+        sha = res.stdout.strip()
+        return sha if sha else "unknown"
+    except Exception:
+        return "unknown"
+
+
+def _pkg_version(name, fallback="unknown"):
+    try:
+        return importlib_metadata.version(name)
+    except Exception:
+        return fallback
+
+
+def build_metadata(args):
+    return {
+        "seed": int(args.seed),
+        "dim": int(args.dim),
+        "n_samples": int(args.ensemble),
+        "pert": float(DEFAULT_PERT),
+        "steps": int(args.steps),
+        "lr": float(args.lr),
+        "mode": args.mode,
+        "optimizer": args.optimizer,
+        "clip_norm": float(DEFAULT_CLIP_NORM),
+        "eig_jitter": 0.0,
+        "train_key_mode": "stochastic",
+        "script_version": SCRIPT_VERSION,
+        "git_commit": _get_git_commit(),
+        "timestamp_utc": datetime.datetime.now(datetime.timezone.utc)
+        .isoformat()
+        .replace("+00:00", "Z"),
+        "versions": {
+            "python": platform.python_version(),
+            "jax": _pkg_version("jax", getattr(jax, "__version__", "unknown")),
+            "jaxlib": _pkg_version("jaxlib"),
+            "numpy": _pkg_version("numpy", getattr(np, "__version__", "unknown")),
+        },
+    }
+
+
+def write_metadata_sidecar(state_path, metadata):
+    stem, _ = os.path.splitext(state_path)
+    meta_path = f"{stem}_metadata.json"
+    with open(meta_path, "w", encoding="utf-8") as fh:
+        json.dump(metadata, fh, indent=2, sort_keys=True)
+        fh.write("\n")
+    return meta_path
+
+
+# ==============================================================================
 # MAIN
 # ==============================================================================
 
@@ -481,12 +558,14 @@ def main():
           f"dim={args.dim}  N={args.ensemble}")
     print("=" * 70)
 
-    key = random.PRNGKey(args.seed)
-    state = RSIState(args.dim, key)
+    root_key = random.PRNGKey(args.seed)
+    k_init, k_train, k_eval, k_noise, k_nostr = random.split(root_key, 5)
+    state = RSIState(args.dim, k_init)
 
     print(f"\n[1] Treinando ({args.mode}, {args.steps} passos, lr={args.lr})...")
-    hist = train(state, key, steps=args.steps, lr=args.lr, mode=args.mode,
-                 optimizer=args.optimizer, n_samples=args.ensemble)
+    hist = train(state, k_train, steps=args.steps, lr=args.lr, mode=args.mode,
+                 optimizer=args.optimizer, n_samples=args.ensemble,
+                 eval_key=k_eval)
     S0, Sf = hist["S"][0], hist["S"][-1]
     print(f"    S(rho): {S0:.4f} -> {Sf:.4f}   (delta {Sf - S0:+.4f})")
     print(f"    P:      {hist['P'][0]:.4f} -> {hist['P'][-1]:.4f}")
@@ -496,8 +575,9 @@ def main():
     # piso de ruido nos parametros treinados
     final = hist["states"][-1]
     noise = []
+    noise_key = k_noise
     for _ in range(20):
-        key, k = random.split(key)
+        noise_key, k = random.split(noise_key)
         rho_n = density_matrix(final.Lambda, final.B, final.W1, final.b1,
                                final.W2, final.b2, k, args.ensemble)
         noise.append(float(von_neumann_entropy(rho_n)))
@@ -508,8 +588,7 @@ def main():
           f"o ruido (3*std = {3 * nstd:.4f})")
 
     if args.nostr:
-        key, k = random.split(key)
-        ev = prepare_nostr_event(final, k, args.ensemble, mode=args.mode)
+        ev = prepare_nostr_event(final, k_nostr, args.ensemble, mode=args.mode)
         c = ev["content"]
         print("\n[3] Evento Nostr (kind 39000) [montado localmente, NAO publicado]:")
         for kk in ("s_measure", "purity", "visibility", "lambda_ratio",
@@ -519,7 +598,9 @@ def main():
 
     if not args.no_plot:
         out_png = os.path.join(args.output, f"arkhe_rsi_v3_1_{args.mode}.png")
-        if args.interactive:
+        if not _HAVE_MPL:
+            print(f"\n[4] matplotlib indisponivel ({_MPL_ERR!r}); pulando a figura.")
+        elif args.interactive:
             print("\n[4] Visualizacao interativa...")
             interactive_plot(hist, out_png, args.ensemble)
         else:
@@ -532,7 +613,9 @@ def main():
              b1=np.asarray(final.b1), W2=np.asarray(final.W2),
              b2=np.asarray(final.b2), Lambda=np.asarray(final.Lambda),
              I=np.asarray(final.I), J=np.asarray(final.J), dim=final.dim)
+    meta_path = write_metadata_sidecar(state_path, build_metadata(args))
     print(f"\n[5] Estado final salvo em {state_path}")
+    print(f"    Metadados salvos em {meta_path}")
     print("\n" + "=" * 70)
     print("ARKHE-RSI-v3.1 — COMPLETO")
     print("=" * 70)

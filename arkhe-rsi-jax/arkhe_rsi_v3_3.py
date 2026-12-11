@@ -12,9 +12,12 @@ Aprimoramentos sobre v3.1 (as tres melhorias acordadas):
      NumPy; o callback do slider so faz set_data/set_sizes -- zero JAX no GUI.
 
 Otimizadores: adam (default) e sgd-momentum, ambos com gradient clipping global.
-Medicao honesta: loss usa chave de ensemble VARIAVEL (SGD estocastico); as
-metricas de trajetoria usam uma chave FIXA (dinamica pura); o piso de ruido de
-amostragem e medido separadamente ao final.
+Medicao honesta: a chave de ensemble do treino e controlada por --train-key-mode
+(stochastic = subchave nova por passo, default em sharp; fixed = chave fixa de
+treino disjunta de eval_key para estabilidade, default em explore). As metricas
+de trajetoria sempre avaliam density_matrix em uma eval_key held-out derivada de
+--seed que nunca se sobrepoe ao calculo de gradiente; inicializacao, piso de
+ruido e evento Nostr recebem subchaves independentes.
 
 Uso:
   python arkhe_rsi_v3_3.py --mode sharp   --steps 80  --eig-jitter 1e-6
@@ -24,8 +27,12 @@ Uso:
 """
 
 import os
+import json
 import argparse
 import datetime
+import platform
+import subprocess
+from importlib import metadata as importlib_metadata
 from functools import partial
 from typing import NamedTuple, Any
 import warnings
@@ -37,10 +44,15 @@ import jax.numpy as jnp
 from jax import vmap, random, jit, value_and_grad
 import numpy as np
 
-import matplotlib
-matplotlib.use("Agg")  # padrao headless-safe; trocado sob --interactive
-import matplotlib.pyplot as plt
-from matplotlib.widgets import Slider, Button
+try:
+    import matplotlib
+    matplotlib.use("Agg")  # padrao headless-safe; trocado sob --interactive
+    import matplotlib.pyplot as plt
+    from matplotlib.widgets import Slider, Button
+    _HAVE_MPL = True
+except Exception as _e:  # pragma: no cover - ambiente sem matplotlib
+    _HAVE_MPL = False
+    _MPL_ERR = _e
 
 # ==============================================================================
 # CONFIGURACAO
@@ -56,7 +68,7 @@ DEFAULT_OPTIMIZER = "adam"
 DEFAULT_OUTPUT_DIR = "."
 DEFAULT_CLIP_NORM = 10.0
 DEFAULT_EIG_JITTER = 1e-6
-FIXED_ENSEMBLE_KEY = random.PRNGKey(2024)  # chave fixa p/ medir dinamica pura
+SCRIPT_VERSION = "RSI-v3.3"
 
 # ==============================================================================
 # ESTADO RSI (pytree registrado)
@@ -257,7 +269,20 @@ def _clip(grads, clip_norm):
 def train(state, key, steps=DEFAULT_STEPS, lr=DEFAULT_LR, mode=DEFAULT_MODE,
           optimizer=DEFAULT_OPTIMIZER, n_samples=DEFAULT_ENSEMBLE_N,
           pert=DEFAULT_PERT, clip_norm=DEFAULT_CLIP_NORM,
-          eig_jitter=DEFAULT_EIG_JITTER):
+          eig_jitter=DEFAULT_EIG_JITTER, eval_key=None,
+          train_key_mode=None):
+    if train_key_mode is None:
+        train_key_mode = "fixed" if mode == "explore" else "stochastic"
+    if train_key_mode not in ("stochastic", "fixed"):
+        raise ValueError(f"train_key_mode invalido: {train_key_mode!r}")
+
+    if eval_key is None:
+        key, eval_key = random.split(key)
+
+    train_ensemble_key = None
+    if train_key_mode == "fixed":
+        key, train_ensemble_key = random.split(key)
+
     params = (state.B, state.W1, state.b1, state.W2, state.b2, state.Lambda)
     opt_state, opt_update = ((adam_init(params), adam_update)
                              if optimizer == "adam"
@@ -267,24 +292,27 @@ def train(state, key, steps=DEFAULT_STEPS, lr=DEFAULT_LR, mode=DEFAULT_MODE,
                             "loss", "grad_norm", "states")}
 
     for _ in range(steps):
-        key, sub = random.split(key)
-        # Gradiente contra a chave de ensemble FIXA -> objetivo deterministico e
-        # reproduzivel. Necessario para o modo explore: com chave estocastica por
-        # passo, o gradiente de pureza e ruidoso e o sistema colapsa no atrator
-        # alinhado (pureza sobe). O modo sharp funciona nas duas formas. A
-        # generalizacao para outras chaves e medida no piso de ruido em [2].
+        if train_key_mode == "stochastic":
+            key, k_loss, k_pair = random.split(key, 3)
+            loss_key = k_loss
+        else:
+            key, k_pair = random.split(key)
+            loss_key = train_ensemble_key
+
+        # Gradiente com loss_key (estocastica por passo ou fixa de treino),
+        # sempre disjunta da eval_key held-out usada na avaliacao da trajetoria.
         loss, grads = value_and_grad(_loss)(
-            params, FIXED_ENSEMBLE_KEY, n_samples, pert, mode, eig_jitter)
+            params, loss_key, n_samples, pert, mode, eig_jitter)
         grads, gnorm = _clip(grads, clip_norm)      # gnorm = norma REAL do grad
         params, opt_state = opt_update(params, grads, opt_state, lr)
 
         B, W1, b1, W2, b2, Lambda = params
-        newI, newJ = sample_pair(Lambda, sub, pert)  # chave variavel -> F varia
+        newI, newJ = sample_pair(Lambda, k_pair, pert)  # chave variavel -> F varia
         st = state.replace(B=B, W1=W1, b1=b1, W2=W2, b2=b2,
                            Lambda=Lambda, I=newI, J=newJ)
 
         rho = density_matrix(Lambda, B, W1, b1, W2, b2,
-                             FIXED_ENSEMBLE_KEY, n_samples, pert)
+                             eval_key, n_samples, pert)
         M = membrane(newI, newJ, B, W1, b1, W2, b2)
         hist["S"].append(float(von_neumann_entropy(rho, eig_jitter)))
         hist["P"].append(float(purity(rho)))
@@ -427,6 +455,71 @@ def prepare_nostr_event(state, key, n_samples=DEFAULT_ENSEMBLE_N, pert=DEFAULT_P
         "version": "RSI-v3.3", "dim": int(state.dim), "mode": mode}}
 
 # ==============================================================================
+# PROVENIENCIA / METADADOS SIDECAR
+# ==============================================================================
+
+
+def _get_git_commit(repo_dir=None):
+    cwd = repo_dir or os.path.dirname(os.path.abspath(__file__))
+    try:
+        res = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            cwd=cwd,
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=5,
+        )
+        sha = res.stdout.strip()
+        return sha if sha else "unknown"
+    except Exception:
+        return "unknown"
+
+
+def _pkg_version(name, fallback="unknown"):
+    try:
+        return importlib_metadata.version(name)
+    except Exception:
+        return fallback
+
+
+def build_metadata(args):
+    return {
+        "seed": int(args.seed),
+        "dim": int(args.dim),
+        "n_samples": int(args.ensemble),
+        "pert": float(DEFAULT_PERT),
+        "steps": int(args.steps),
+        "lr": float(args.lr),
+        "mode": args.mode,
+        "optimizer": args.optimizer,
+        "clip_norm": float(DEFAULT_CLIP_NORM),
+        "eig_jitter": float(args.eig_jitter),
+        "train_key_mode": args.train_key_mode,
+        "script_version": SCRIPT_VERSION,
+        "git_commit": _get_git_commit(),
+        "timestamp_utc": datetime.datetime.now(datetime.timezone.utc)
+        .isoformat()
+        .replace("+00:00", "Z"),
+        "versions": {
+            "python": platform.python_version(),
+            "jax": _pkg_version("jax", getattr(jax, "__version__", "unknown")),
+            "jaxlib": _pkg_version("jaxlib"),
+            "numpy": _pkg_version("numpy", getattr(np, "__version__", "unknown")),
+        },
+    }
+
+
+def write_metadata_sidecar(state_path, metadata):
+    stem, _ = os.path.splitext(state_path)
+    meta_path = f"{stem}_metadata.json"
+    with open(meta_path, "w", encoding="utf-8") as fh:
+        json.dump(metadata, fh, indent=2, sort_keys=True)
+        fh.write("\n")
+    return meta_path
+
+
+# ==============================================================================
 # MAIN
 # ==============================================================================
 
@@ -444,6 +537,10 @@ def main():
     p.add_argument("--seed", type=int, default=DEFAULT_SEED)
     p.add_argument("--eig-jitter", type=float, default=DEFAULT_EIG_JITTER,
                    help="eps p/ rho<-(1-eps)rho+eps I/dim antes de eigvalsh (0=off)")
+    p.add_argument("--train-key-mode", default=None,
+                   choices=["stochastic", "fixed"],
+                   help="chave de ensemble no treino: stochastic (default em sharp) "
+                        "ou fixed (chave fixa disjunta de eval_key; default em explore)")
     p.add_argument("--output", default=DEFAULT_OUTPUT_DIR)
     p.add_argument("--interactive", action="store_true")
     p.add_argument("--no-plot", action="store_true")
@@ -451,22 +548,26 @@ def main():
     args = p.parse_args()
     if args.lr is None:               # lr default depende do modo
         args.lr = 0.02 if args.mode == "explore" else 0.10
+    if args.train_key_mode is None:
+        args.train_key_mode = "fixed" if args.mode == "explore" else "stochastic"
 
     os.makedirs(args.output, exist_ok=True)
     print("=" * 70)
     print(f"ARKHE-RSI-v3.3 — modo={args.mode}  opt={args.optimizer}  "
-          f"eig_jitter={args.eig_jitter}")
+          f"eig_jitter={args.eig_jitter}  train_key_mode={args.train_key_mode}")
     print("=" * 70)
 
-    key = random.PRNGKey(args.seed)
-    state = RSIState(args.dim, key)
+    root_key = random.PRNGKey(args.seed)
+    k_init, k_train, k_eval, k_noise, k_nostr = random.split(root_key, 5)
+    state = RSIState(args.dim, k_init)
 
     obj = "S(rho)" if args.mode == "sharp" else "rank efetivo (via pureza)"
     print(f"\n[1] Treinando ({args.mode}: {obj}, {args.steps} passos, "
-          f"lr={args.lr})...")
-    hist = train(state, key, steps=args.steps, lr=args.lr, mode=args.mode,
+          f"lr={args.lr}, train_key_mode={args.train_key_mode})...")
+    hist = train(state, k_train, steps=args.steps, lr=args.lr, mode=args.mode,
                  optimizer=args.optimizer, n_samples=args.ensemble,
-                 eig_jitter=args.eig_jitter)
+                 eig_jitter=args.eig_jitter, eval_key=k_eval,
+                 train_key_mode=args.train_key_mode)
 
     print(f"    S(rho):    {hist['S'][0]:.4f} -> {hist['S'][-1]:.4f}  "
           f"(delta {hist['S'][-1]-hist['S'][0]:+.4f})")
@@ -479,7 +580,7 @@ def main():
 
     # piso de ruido no objetivo pertinente ao modo
     final = hist["states"][-1]
-    key_series = key
+    key_series = k_noise
     if args.mode == "sharp":
         vals = []
         for _ in range(20):
@@ -505,8 +606,7 @@ def main():
           f" o ruido (3*std = {3*nstd:.4f})")
 
     if args.nostr:
-        key, k = random.split(key)
-        c = prepare_nostr_event(final, k, args.ensemble, mode=args.mode)["content"]
+        c = prepare_nostr_event(final, k_nostr, args.ensemble, mode=args.mode)["content"]
         print("\n[3] Evento Nostr (kind 39000) [montado localmente, NAO publicado]:")
         for kk in ("s_measure", "purity", "effective_rank", "visibility"):
             print(f"    {kk:14s}= {c[kk]:.6f}")
@@ -514,7 +614,9 @@ def main():
     if not args.no_plot:
         out_png = os.path.join(args.output,
                                f"arkhe_rsi_v3_3_{args.mode}_{args.optimizer}.png")
-        if args.interactive:
+        if not _HAVE_MPL:
+            print(f"\n[4] matplotlib indisponivel ({_MPL_ERR!r}); pulando a figura.")
+        elif args.interactive:
             print("\n[4] Visualizacao interativa...")
             interactive_plot(hist, out_png, args.mode)
         else:
@@ -527,7 +629,9 @@ def main():
              b1=np.asarray(final.b1), W2=np.asarray(final.W2),
              b2=np.asarray(final.b2), Lambda=np.asarray(final.Lambda),
              I=np.asarray(final.I), J=np.asarray(final.J), dim=final.dim)
+    meta_path = write_metadata_sidecar(sp, build_metadata(args))
     print(f"\n[5] Estado salvo em {sp}")
+    print(f"    Metadados salvos em {meta_path}")
     print("\n" + "=" * 70)
     print("ARKHE-RSI-v3.3 — COMPLETO")
     print("=" * 70)
