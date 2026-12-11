@@ -13,8 +13,8 @@ import {
   X,
 } from 'lucide-react';
 import { Dialog } from 'radix-ui';
-import * as React from 'react';
-import { PT_PT } from '../../i18n/pt-PT';
+import type * as React from 'react';
+import { PT_BR } from '../../i18n/pt-BR';
 import { cn } from '../../lib/cn';
 import { TEXT } from './text';
 
@@ -32,16 +32,16 @@ import { TEXT } from './text';
  * SC 1.4.10 Reflow / C32).
  */
 export const NAV_TABS = [
-  { id: 'overview', label: PT_PT.shell.sideNav.tabs.overview },
-  { id: 'artifacts', label: PT_PT.shell.sideNav.tabs.artifacts },
-  { id: 'models', label: PT_PT.shell.sideNav.tabs.models },
-  { id: 'ledger', label: PT_PT.shell.sideNav.tabs.ledger },
-  { id: 'gates', label: PT_PT.shell.sideNav.tabs.gates },
-  { id: 'forensics', label: PT_PT.shell.sideNav.tabs.forensics },
-  { id: 'wormgraph', label: PT_PT.shell.sideNav.tabs.wormgraph },
-  { id: 'network', label: PT_PT.shell.sideNav.tabs.network },
-  { id: 'keys', label: PT_PT.shell.sideNav.tabs.keys },
-  { id: 'settings', label: PT_PT.shell.sideNav.tabs.settings },
+  { id: 'overview', label: PT_BR.shell.sideNav.tabs.overview },
+  { id: 'artifacts', label: PT_BR.shell.sideNav.tabs.artifacts },
+  { id: 'models', label: PT_BR.shell.sideNav.tabs.models },
+  { id: 'ledger', label: PT_BR.shell.sideNav.tabs.ledger },
+  { id: 'gates', label: PT_BR.shell.sideNav.tabs.gates },
+  { id: 'forensics', label: PT_BR.shell.sideNav.tabs.forensics },
+  { id: 'wormgraph', label: PT_BR.shell.sideNav.tabs.wormgraph },
+  { id: 'network', label: PT_BR.shell.sideNav.tabs.network },
+  { id: 'keys', label: PT_BR.shell.sideNav.tabs.keys },
+  { id: 'settings', label: PT_BR.shell.sideNav.tabs.settings },
 ] as const;
 
 export type NavTabId = (typeof NAV_TABS)[number]['id'];
@@ -83,7 +83,7 @@ export function SideNav<T extends string = NavTabId>({
   return (
     <nav
       data-slot="side-nav"
-      aria-label={PT_PT.shell.sideNav.ariaLabel}
+      aria-label={PT_BR.shell.sideNav.ariaLabel}
       className={cn(
         'flex w-52 shrink-0 flex-col justify-between gap-4 border-r border-border-default bg-panel p-3',
         className,

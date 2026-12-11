@@ -14,6 +14,7 @@
  *   português europeu.
  */
 
+import { PT_BR } from '../i18n/pt-BR';
 import { VALID_SAMPLE_TRUST_ROOT_JSON } from './sample-fixtures';
 
 export const TRUST_ROOT_STORAGE_KEY = 'arkhe.trust-root-profiles.v1';
@@ -64,15 +65,15 @@ export const DEV_LOCAL_PRESET_ID = 'dev-local';
 export const BUILT_IN_TRUST_ROOT_PRESETS: readonly TrustRootProfile[] = Object.freeze([
   Object.freeze({
     id: DEFAULT_PRESET_ID,
-    name: 'Arkhe Oficial (Release)',
-    description: 'Chaves públicas Ed25519 oficiais de lançamento e testemunhas da Arkhe.',
+    name: PT_BR.app.trustRootStore.presets.officialName,
+    description: PT_BR.app.trustRootStore.presets.officialDescription,
     trustRootJson: OFFICIAL_RELEASE_TRUST_ROOT_JSON,
     readonly: true,
   }),
   Object.freeze({
     id: DEV_LOCAL_PRESET_ID,
-    name: 'Desenvolvimento local',
-    description: 'Chaves determinísticas locais (sementes 1–3) para o exemplo de verificação.',
+    name: PT_BR.app.trustRootStore.presets.devLocalName,
+    description: PT_BR.app.trustRootStore.presets.devLocalDescription,
     trustRootJson: VALID_SAMPLE_TRUST_ROOT_JSON,
     readonly: true,
   }),
@@ -143,7 +144,7 @@ function parsePersistedCustomProfiles(raw: unknown): TrustRootProfile[] | null {
       description:
         typeof entry.description === 'string' && entry.description.trim() !== ''
           ? entry.description.trim()
-          : 'Perfil personalizado guardado localmente no navegador.',
+          : PT_BR.app.trustRootStore.defaultCustomDescription,
       trustRootJson: entry.trustRootJson,
       readonly: false,
       createdAt: typeof entry.createdAt === 'string' ? entry.createdAt : undefined,
@@ -164,8 +165,7 @@ export function loadTrustRootStore(explicitStorage?: Storage | null): StoredTrus
       customProfiles: [],
       activeProfileId: DEFAULT_PRESET_ID,
       storageAvailable: false,
-      notice:
-        'O armazenamento local do navegador está indisponível; os perfis personalizados só serão mantidos nesta sessão.',
+      notice: PT_BR.app.trustRootStore.notices.storageUnavailableLoad,
     };
   }
 
@@ -177,8 +177,7 @@ export function loadTrustRootStore(explicitStorage?: Storage | null): StoredTrus
       customProfiles: [],
       activeProfileId: DEFAULT_PRESET_ID,
       storageAvailable: false,
-      notice:
-        'O armazenamento local do navegador está bloqueado; a usar o perfil predefinido nesta sessão.',
+      notice: PT_BR.app.trustRootStore.notices.storageBlockedLoad,
     };
   }
 
@@ -198,8 +197,7 @@ export function loadTrustRootStore(explicitStorage?: Storage | null): StoredTrus
         customProfiles: [],
         activeProfileId: DEFAULT_PRESET_ID,
         storageAvailable: true,
-        notice:
-          'Os perfis guardados localmente estavam corrompidos e foram repostos para o perfil predefinido.',
+        notice: PT_BR.app.trustRootStore.notices.corruptedReset,
       };
     }
 
@@ -209,8 +207,7 @@ export function loadTrustRootStore(explicitStorage?: Storage | null): StoredTrus
         customProfiles: [],
         activeProfileId: DEFAULT_PRESET_ID,
         storageAvailable: true,
-        notice:
-          'Os perfis guardados localmente estavam corrompidos e foram repostos para o perfil predefinido.',
+        notice: PT_BR.app.trustRootStore.notices.corruptedReset,
       };
     }
 
@@ -229,8 +226,7 @@ export function loadTrustRootStore(explicitStorage?: Storage | null): StoredTrus
       customProfiles: [],
       activeProfileId: DEFAULT_PRESET_ID,
       storageAvailable: true,
-      notice:
-        'Os perfis guardados localmente estavam corrompidos e foram repostos para o perfil predefinido.',
+      notice: PT_BR.app.trustRootStore.notices.corruptedReset,
     };
   }
 }
@@ -247,8 +243,7 @@ export function saveTrustRootStore(
   if (!storage || blocked) {
     return {
       ok: false,
-      notice:
-        'O armazenamento local do navegador está indisponível; as alterações ficam activas apenas nesta sessão.',
+      notice: PT_BR.app.trustRootStore.notices.storageUnavailableSave,
     };
   }
 
@@ -272,8 +267,7 @@ export function saveTrustRootStore(
   } catch {
     return {
       ok: false,
-      notice:
-        'Não foi possível gravar no armazenamento local do navegador; as alterações ficam activas apenas nesta sessão.',
+      notice: PT_BR.app.trustRootStore.notices.storageWriteFailed,
     };
   }
 }
@@ -288,7 +282,7 @@ function generateProfileId(): string {
 export function createCustomProfile(
   name: string,
   trustRootJson: string,
-  description = 'Perfil personalizado guardado localmente no navegador.',
+  description = PT_BR.app.trustRootStore.defaultCustomDescription,
 ): TrustRootProfile {
   return {
     id: generateProfileId(),
@@ -355,11 +349,11 @@ export function buildExportFilename(profileName: string): string {
  */
 export function suggestProfileNameFromFilename(filename: string): string {
   const base = filename.replace(/\.json$/i, '').trim();
-  return base === '' ? 'Perfil importado' : base;
+  return base === '' ? PT_BR.app.trustRootStore.defaultImportedProfileName : base;
 }
 
 /**
- * Lê um ficheiro JSON local para importação de trust root, sem pedidos de rede.
+ * Lê um arquivo JSON local para importação de raiz de confiança, sem pedidos de rede.
  * A validação criptográfica e de formato das chaves é delegada ao WASM pelo chamador.
  */
 export async function readTrustRootImportFile(
@@ -368,7 +362,7 @@ export async function readTrustRootImportFile(
   if (file.size > MAX_IMPORT_BYTES) {
     return {
       ok: false,
-      error: `O ficheiro "${file.name}" excede o limite de 5 MB.`,
+      error: PT_BR.app.trustRootStore.importErrors.fileTooLarge(file.name),
     };
   }
   try {
@@ -381,7 +375,7 @@ export async function readTrustRootImportFile(
   } catch {
     return {
       ok: false,
-      error: `Não foi possível ler o ficheiro "${file.name}".`,
+      error: PT_BR.app.trustRootStore.importErrors.readFailed(file.name),
     };
   }
 }

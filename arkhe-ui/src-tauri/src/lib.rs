@@ -119,7 +119,7 @@ fn inspect_gguf_file(path: String) -> Result<ModelInspection, String> {
 
         hasher.update(chunk);
         total_bytes = total_bytes.checked_add(read).ok_or_else(|| {
-            format!("não foi possível ler {path}: tamanho do ficheiro excede o limite suportado")
+            format!("não foi possível ler {path}: tamanho do arquivo excede o limite suportado")
         })?;
     }
 
@@ -205,17 +205,17 @@ fn verify_model_attestation_file(
         .metadata()
         .map_err(|err| format!("não foi possível ler {path}: {err}"))?;
     if !metadata.is_file() {
-        return Err(format!("não foi possível ler {path}: o caminho não é um ficheiro regular"));
+        return Err(format!("não foi possível ler {path}: o caminho não é um arquivo regular"));
     }
     if metadata.len() > max_bytes {
         return Err(format!(
-            "ficheiro excede o limite de {max_bytes} bytes para verificação ligada em memória ({} bytes)",
+            "arquivo excede o limite de {max_bytes} bytes para verificação ligada em memória ({} bytes)",
             metadata.len()
         ));
     }
 
     let trust_root = TrustRoot::parse(&trust_root_json)
-        .map_err(|err| format!("trust root inválido: {err}"))?;
+        .map_err(|err| format!("raiz de confiança inválida: {err}"))?;
 
     let mut bytes = Vec::with_capacity(metadata.len() as usize);
     file.take(max_bytes.saturating_add(1))
@@ -223,7 +223,7 @@ fn verify_model_attestation_file(
         .map_err(|err| format!("não foi possível ler {path}: {err}"))?;
     if bytes.len() as u64 > max_bytes {
         return Err(format!(
-            "ficheiro excede o limite de {max_bytes} bytes para verificação ligada em memória"
+            "arquivo excede o limite de {max_bytes} bytes para verificação ligada em memória"
         ));
     }
 
@@ -373,7 +373,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_hashtree_updater::init())
         .run(tauri::generate_context!())
-        .expect("falha ao arrancar a janela da app Arkhe");
+        .expect("falha ao iniciar a janela do aplicativo Arkhe");
 }
 
 #[cfg(test)]
@@ -527,7 +527,7 @@ mod tests {
     }
 
     #[test]
-    fn verifica_atestacao_recusa_ficheiro_acima_do_limite() {
+    fn verifica_atestacao_recusa_arquivo_acima_do_limite() {
         let caminho = caminho_temporario("gguf-grande.bin");
         std::fs::write(&caminho, synthetic_gguf_bytes()).expect("escrever fixture");
 
@@ -537,15 +537,15 @@ mod tests {
             TEST_GGUF_TRUST_ROOT_JSON.to_string(),
             16,
         )
-        .expect_err("ficheiro acima do limite tem de ser recusado");
+        .expect_err("arquivo acima do limite precisa ser recusado");
 
-        assert!(erro.contains("excede o limite"), "erro inesperado: {erro}");
+        assert!(erro.contains("arquivo excede o limite"), "erro inesperado: {erro}");
 
         std::fs::remove_file(&caminho).expect("remover fixture");
     }
 
     #[test]
-    fn verifica_atestacao_recusa_trust_root_invalido() {
+    fn verifica_atestacao_recusa_raiz_de_confianca_invalida() {
         let caminho = caminho_temporario("gguf-tr-invalido.bin");
         std::fs::write(&caminho, synthetic_gguf_bytes()).expect("escrever fixture");
 
@@ -554,9 +554,12 @@ mod tests {
             TEST_GGUF_ATTESTATION_JSON.to_string(),
             "nao e json".to_string(),
         ))
-        .expect_err("trust root inválido tem de ser Err");
+        .expect_err("raiz de confiança inválida precisa ser Err");
 
-        assert!(erro.contains("trust root inválido"), "erro inesperado: {erro}");
+        assert!(
+            erro.contains("raiz de confiança inválida"),
+            "erro inesperado: {erro}"
+        );
 
         std::fs::remove_file(&caminho).expect("remover fixture");
     }
