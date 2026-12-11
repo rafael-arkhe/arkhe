@@ -320,6 +320,10 @@ fn unsupported_version_cause(version: u32) -> String {
     )
 }
 
+/// Hasher SHA-256 incremental do core, para cálculo de digest em streaming
+/// sem carregar o modelo inteiro em memória.
+pub use arkhe_verify_wasm::Sha256Hasher;
+
 /// O digest SHA-256 dos bytes do modelo, em hex minúsculo.
 ///
 /// É a metade de [`verify_model_digest`] que **expõe** o digest, para quem

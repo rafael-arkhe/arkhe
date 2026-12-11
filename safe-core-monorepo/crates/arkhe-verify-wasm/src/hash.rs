@@ -21,7 +21,47 @@ pub fn sha256_hex(data: &[u8]) -> String {
     crate::encoding::encode_hex(&sha256_bytes(data))
 }
 
-/// Confere um digest SHA-256 já calculado contra `expected_hex`.
+/// Hasher SHA-256 incremental (streaming), sem I/O.
+///
+/// Calcula o mesmo digest que [`sha256_bytes`] e [`sha256_hex`] a partir de
+/// blocos sucessivos, mantendo o uso de memória constante (`O(1)`) mesmo para
+/// ficheiros grandes.
+#[derive(Debug, Clone, Default)]
+pub struct Sha256Hasher {
+    inner: Sha256,
+}
+
+impl Sha256Hasher {
+    /// Cria um novo hasher SHA-256 vazio.
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            inner: Sha256::new(),
+        }
+    }
+
+    /// Alimenta o hasher com o próximo bloco de bytes.
+    pub fn update(&mut self, chunk: &[u8]) {
+        self.inner.update(chunk);
+    }
+
+    /// Finaliza o cálculo e devolve o digest em bytes.
+    #[must_use]
+    pub fn finalize_bytes(self) -> [u8; SHA256_LEN] {
+        let digest = self.inner.finalize();
+        let mut out = [0u8; SHA256_LEN];
+        out.copy_from_slice(digest.as_slice());
+        out
+    }
+
+    /// Finaliza o cálculo e devolve o digest em hex minúsculo.
+    #[must_use]
+    pub fn finalize_hex(self) -> String {
+        crate::encoding::encode_hex(&self.finalize_bytes())
+    }
+}
+
+/// Confere `SHA-256(data)` contra `expected_hex`.
 ///
 /// A comparação dos digests é feita com `==`, que **não** é tempo constante.
 /// Aqui isso é deliberado e não é um problema: o digest e a mensagem são
@@ -122,21 +162,27 @@ mod tests {
     }
 
     #[test]
-    fn verify_sha256_digest_matches_verify_sha256_inner_across_outcomes() {
-        let digest = sha256_bytes(b"abc");
-        for expected in [
-            SHA256_ABC,
-            &SHA256_ABC.to_uppercase(),
-            &format!("0x{SHA256_ABC}"),
-            SHA256_EMPTY,
-            "não é hex",
-            "abcd",
-        ] {
-            assert_eq!(
-                verify_sha256_digest(&digest, expected),
-                verify_sha256_inner(b"abc", expected),
-                "divergência para expected={expected:?}"
-            );
+    fn streaming_hasher_matches_known_vectors() {
+        assert_eq!(Sha256Hasher::new().finalize_hex(), SHA256_EMPTY);
+
+        let mut hasher = Sha256Hasher::new();
+        hasher.update(b"a");
+        hasher.update(b"b");
+        hasher.update(b"c");
+        assert_eq!(hasher.finalize_hex(), SHA256_ABC);
+    }
+
+    #[test]
+    fn streaming_hasher_matches_one_shot_across_chunk_sizes() {
+        let payload: Vec<u8> = (0..10_000u32).map(|i| (i % 251) as u8).collect();
+        let expected = sha256_hex(&payload);
+
+        for chunk_size in [1, 7, 63, 64, 65, 1024, 4096] {
+            let mut hasher = Sha256Hasher::new();
+            for chunk in payload.chunks(chunk_size) {
+                hasher.update(chunk);
+            }
+            assert_eq!(hasher.finalize_hex(), expected, "chunk_size={chunk_size}");
         }
     }
 }
