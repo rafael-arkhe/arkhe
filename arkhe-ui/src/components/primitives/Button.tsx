@@ -13,8 +13,7 @@ export const buttonVariants = cva(
     'inline-flex shrink-0 items-center justify-center gap-2',
     'rounded-control font-medium whitespace-nowrap',
     'transition-colors select-none',
-    'outline-none focus-visible:ring-2 focus-visible:ring-focus-ring',
-    'focus-visible:ring-offset-2 focus-visible:ring-offset-surface',
+    'focus-ring',
     'disabled:pointer-events-none disabled:opacity-50',
   ],
   {
@@ -22,7 +21,7 @@ export const buttonVariants = cva(
       variant: {
         primary: 'bg-brand text-on-brand hover:bg-brand-strong',
         secondary:
-          'border border-border-strong bg-control text-fg hover:bg-control-strong',
+          'border border-border-control bg-control text-fg hover:bg-control-strong',
         ghost: 'bg-transparent text-fg-muted hover:bg-control hover:text-fg',
         destructive: 'bg-danger text-on-danger hover:bg-danger-strong',
       },

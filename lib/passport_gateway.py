@@ -13,12 +13,28 @@ import asyncio
 import hashlib
 import json
 import os
+import re
 from typing import Dict, Optional, List, Any
 from dataclasses import dataclass, field, asdict
 from datetime import datetime, timezone
 from enum import Enum
 
 import aiohttp
+
+try:
+    from .proof_of_clean_hands import ProofOfCleanHands
+except ImportError:
+    try:
+        from proof_of_clean_hands import ProofOfCleanHands
+    except ImportError:
+        ProofOfCleanHands = None  # type: ignore[assignment]
+
+_ORCID_PATTERN = re.compile(r"^\d{4}-\d{4}-\d{4}-\d{3}[\dX]$")
+
+
+def _is_valid_orcid(orcid_id: str) -> bool:
+    """Valida formato canônico ORCID (XXXX-XXXX-XXXX-XXX[0-9X])."""
+    return isinstance(orcid_id, str) and bool(_ORCID_PATTERN.match(orcid_id.strip()))
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -62,7 +78,7 @@ class HumanityProof:
     stamps: List[StampCredential]
     orcid_verified: bool
     orcid_id: Optional[str] = None
-    sanctions_clear: bool = True    # Proof of Clean Hands
+    sanctions_clear: bool = False   # Proof of Clean Hands (fail-closed)
     status: VerificationStatus = VerificationStatus.PENDING
     timestamp: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
     seal: str = ""
@@ -111,13 +127,33 @@ class PassportGateway:
         orcid_client_id: Optional[str] = None,
         orcid_client_secret: Optional[str] = None,
         session: Optional[aiohttp.ClientSession] = None,
+        orcid_bindings: Optional[Dict[str, str]] = None,
+        clean_hands: Optional[Any] = None,
     ):
-        self.api_key = api_key or PASSPORT_API_KEY
-        self.scorer_id = scorer_id or PASSPORT_SCORER_ID
-        self.orcid_client_id = orcid_client_id or ORCID_CLIENT_ID
-        self.orcid_client_secret = orcid_client_secret or ORCID_CLIENT_SECRET
+        self.api_key = api_key if api_key is not None else PASSPORT_API_KEY
+        self.scorer_id = scorer_id if scorer_id is not None else PASSPORT_SCORER_ID
+        self.orcid_client_id = orcid_client_id if orcid_client_id is not None else ORCID_CLIENT_ID
+        self.orcid_client_secret = orcid_client_secret if orcid_client_secret is not None else ORCID_CLIENT_SECRET
         self._session = session
         self._owned_session = session is None
+        self._orcid_bindings: Dict[str, str] = {}
+        if orcid_bindings:
+            for addr, bound_orcid in orcid_bindings.items():
+                self.register_orcid_binding(addr, bound_orcid)
+        if clean_hands is not None:
+            self._clean_hands = clean_hands
+        elif ProofOfCleanHands is not None:
+            self._clean_hands = ProofOfCleanHands()
+        else:
+            self._clean_hands = None
+
+    def register_orcid_binding(self, address: str, orcid_id: str) -> None:
+        """Registra vínculo canônico verificado entre endereço EVM e ORCID."""
+        if not isinstance(address, str) or not address.strip():
+            raise ValueError("Endereço EVM inválido para vínculo ORCID")
+        if not _is_valid_orcid(orcid_id):
+            raise ValueError("ORCID ID inválido")
+        self._orcid_bindings[address.strip().lower()] = orcid_id.strip()
 
     @property
     def session(self) -> aiohttp.ClientSession:
@@ -218,15 +254,47 @@ class PassportGateway:
 
     async def verify_orcid_link(self, address: str, orcid_id: Optional[str] = None) -> bool:
         """
-        Verifica se endereço EVM está vinculado a ORCID.
-        Em produção: consulta TemporalChain (923) ou registro canônico.
+        Verifica vínculo explícito e canônico entre endereço EVM e ORCID.
+        Falha fechada: nunca aprova por prefixo de endereço nem pela mera
+        existência de um registro ORCID público sem prova de posse.
         """
-        # Stub para integração futura com substrato 982
-        if orcid_id:
-            record = await self.get_orcid_record(orcid_id)
-            return bool(record)
-        # Fallback heurístico (demo / testes)
-        return address.startswith("0xAlice") or address.startswith("0xArchitect")
+        if not isinstance(address, str) or not address.strip():
+            return False
+        addr_norm = address.strip().lower()
+        bound_orcid = self._orcid_bindings.get(addr_norm)
+        if not bound_orcid or not _is_valid_orcid(bound_orcid):
+            return False
+        if orcid_id is not None:
+            if not _is_valid_orcid(orcid_id):
+                return False
+            return bound_orcid == orcid_id.strip()
+        return True
+
+    async def _check_sanctions(self, address: str) -> bool:
+        """
+        Executa triagem de sanções via Proof of Clean Hands (989.x.1).
+        Falha fechada (False) se o serviço estiver indisponível, falhar ou
+        sinalizar risco alto/sanção.
+        """
+        if not isinstance(address, str) or not address.strip():
+            return False
+        if self._clean_hands is None:
+            return False
+        try:
+            check = await self._clean_hands.check_address(address)
+        except Exception:
+            return False
+        if check is None:
+            return False
+        if getattr(check, "is_sanctioned", True):
+            return False
+        risk_level = getattr(check, "risk_level", None)
+        if risk_level is None:
+            return False
+        risk_value = risk_level.value if hasattr(risk_level, "value") else str(risk_level).lower()
+        if risk_value in ("high", "sanctioned"):
+            return False
+        return True
 
     # ───────────────────────────────────────────────────────────────
     # Verificação canônica de humanidade
@@ -238,32 +306,42 @@ class PassportGateway:
         orcid_id: Optional[str] = None,
     ) -> HumanityProof:
         """
-        Verifica se endereço é humano via Passport + ORCID.
+        Verifica se endereço é humano via Passport + ORCID canônico.
+        Falha fechada em erros de API ou ausência de vínculo verificável.
         Retorna HumanityProof com seal canônico.
         """
         threshold = min_score if min_score is not None else MIN_HUMANITY_SCORE
         raw_score = 0.0
         stamps: List[StampCredential] = []
         status = VerificationStatus.PENDING
+        passport_ok = False
 
         try:
             score_data = await self.get_passport_score(address)
-            raw_score = float(score_data.get("score", 0))
+            raw_score = float(score_data.get("score", 0) or 0)
             stamps = await self.get_passport_stamps(address)
+            passport_ok = True
             status = VerificationStatus.VERIFIED
-        except PassportGatewayError as e:
+        except (PassportGatewayError, aiohttp.ClientError, asyncio.TimeoutError, TypeError, ValueError):
+            raw_score = 0.0
+            stamps = []
+            passport_ok = False
             status = VerificationStatus.ERROR
-            # Em modo degradado, confiar em ORCID se disponível
-            if orcid_id:
-                status = VerificationStatus.PENDING
 
-        normalized = min(raw_score / MIN_PASSPORT_SCORE, 1.0) if MIN_PASSPORT_SCORE > 0 else 0.0
+        normalized = min(raw_score / MIN_PASSPORT_SCORE, 1.0) if (passport_ok and MIN_PASSPORT_SCORE > 0) else 0.0
+        passport_verified = passport_ok and (normalized >= threshold)
         orcid_ok = await self.verify_orcid_link(address, orcid_id)
+        if not passport_ok and orcid_ok:
+            status = VerificationStatus.VERIFIED
 
-        # Proof of Clean Hands (AML) — simulado; em produção integrar com Individual Verifications
-        sanctions_clear = True
+        sanctions_clear = await self._check_sanctions(address)
+        is_human = passport_verified or orcid_ok
 
-        is_human = (normalized >= threshold) or orcid_ok
+        verified_orcid = (
+            self._orcid_bindings.get(address.strip().lower())
+            if orcid_ok and isinstance(address, str)
+            else None
+        )
 
         proof = HumanityProof(
             address=address,
@@ -272,7 +350,7 @@ class PassportGateway:
             raw_passport_score=raw_score,
             stamps=stamps,
             orcid_verified=orcid_ok,
-            orcid_id=orcid_id,
+            orcid_id=verified_orcid,
             sanctions_clear=sanctions_clear,
             status=status,
         )

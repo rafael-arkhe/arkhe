@@ -59,7 +59,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::encoding::{decode_base64, decode_fixed_hex, decode_hex, TrustRoot, WitnessJson};
 use crate::error::VerifyError;
-use crate::hash::{sha256_bytes, sha256_hex, verify_sha256_inner, SHA256_LEN};
+use crate::hash::{sha256_bytes, sha256_hex, verify_sha256_digest, SHA256_LEN};
 use crate::merkle::verify_inclusion_inner;
 use crate::quorum::verify_witness_quorum_inner;
 use crate::signature::verify_signature_inner;
@@ -179,26 +179,35 @@ pub fn attestation_subject_hex(attestation_json: &str) -> String {
     }
 }
 
-/// Roda o pipeline completo e devolve o relatório.
+/// Roda o pipeline completo sobre uma [`Attestation`] já interpretada e um
+/// payload já decodificado, aceitando opcionalmente um digest SHA-256
+/// pré-calculado do payload.
 ///
-/// Nunca falha de forma abrupta: uma entrada malformada produz um relatório
-/// com `ok: false` e a causa em `error`.
-pub fn verify_attestation_inner(attestation_json: &str, trust_root: &TrustRoot) -> AttestationReport {
-    let attestation: Attestation = match serde_json::from_str(attestation_json) {
-        Ok(attestation) => attestation,
-        Err(err) => return AttestationReport::rejected(format!("entrada: JSON inválido: {err}")),
-    };
-
+/// Quando `payload` é `Ok(bytes)` e `precomputed_digest` é `Some(digest)`,
+/// o digest é reutilizado sem recalcular `SHA-256(bytes)`. Quando
+/// `precomputed_digest` é `None`, o SHA-256 é calculado uma única vez e
+/// reaproveitado tanto no estágio 1 quanto na construção do *subject*.
+///
+/// Nunca falha de forma abrupta: erros de base64, hex ou de estágio são
+/// reportados no [`AttestationReport`] mantendo a avaliação independente dos
+/// quatro estágios.
+pub fn verify_parsed_attestation_inner(
+    attestation: &Attestation,
+    payload: Result<&[u8], &VerifyError>,
+    precomputed_digest: Option<[u8; SHA256_LEN]>,
+    trust_root: &TrustRoot,
+) -> AttestationReport {
     // --- Estágio 1: sha256 ------------------------------------------------
-    let payload = decode_base64(&attestation.payload_b64);
-    let sha256_ok = match &payload {
-        Ok(payload) => verify_sha256_inner(payload, &attestation.payload_sha256_hex).is_ok(),
-        Err(_) => false,
-    };
-
     // O subject usa o digest calculado do payload real; sem payload não há
-    // subject, e as etapas que dependem dele ficam `false`.
-    let computed_digest = payload.as_ref().ok().map(|payload| sha256_bytes(payload));
+    // digest nem subject, e as etapas que dependem deles ficam `false`.
+    let computed_digest = match payload {
+        Ok(payload) => Some(precomputed_digest.unwrap_or_else(|| sha256_bytes(payload))),
+        Err(_) => None,
+    };
+    let sha256_ok = computed_digest.is_some_and(|digest| {
+        verify_sha256_digest(&digest, &attestation.payload_sha256_hex).is_ok()
+    });
+
     let merkle_root = decode_fixed_hex::<SHA256_LEN>(&attestation.merkle_root_hex).ok();
 
     let subject = match (computed_digest, merkle_root) {
@@ -224,7 +233,7 @@ pub fn verify_attestation_inner(attestation_json: &str, trust_root: &TrustRoot) 
     };
 
     // --- Estágio 3: inclusão Merkle ---------------------------------------
-    let inclusion_ok = match (&payload, decode_hex(&attestation.merkle_proof_hex)) {
+    let inclusion_ok = match (payload, decode_hex(&attestation.merkle_proof_hex)) {
         (Ok(payload), Ok(proof)) => verify_inclusion_inner(
             payload,
             attestation.merkle_leaf_index,
@@ -237,16 +246,15 @@ pub fn verify_attestation_inner(attestation_json: &str, trust_root: &TrustRoot) 
     };
 
     // --- Estágio 4: quórum de witnesses -----------------------------------
-    let quorum_ok = match &subject {
-        Some(subject) => verify_witness_quorum_inner(
+    let quorum_outcome = subject.as_deref().map(|subject| {
+        verify_witness_quorum_inner(
             subject,
             &attestation.witnesses,
             trust_root,
             attestation.quorum_threshold,
         )
-        .is_ok(),
-        None => false,
-    };
+    });
+    let quorum_ok = matches!(quorum_outcome, Some(Ok(())));
 
     let ok = sha256_ok && signature_ok && inclusion_ok && quorum_ok;
 
@@ -254,31 +262,42 @@ pub fn verify_attestation_inner(attestation_json: &str, trust_root: &TrustRoot) 
     // pipeline — é o que o usuário precisa corrigir primeiro.
     let error = if ok {
         None
-    } else if payload.is_err() {
-        Some(format!("payload: base64 inválido: {}", payload.err().map(|err| err.to_string()).unwrap_or_default()))
+    } else if let Err(err) = payload {
+        Some(format!("payload: base64 inválido: {err}"))
     } else if merkle_root.is_none() {
-        Some(format!("merkle_root_hex inválido: `{}`", attestation.merkle_root_hex))
+        Some(format!(
+            "merkle_root_hex inválido: `{}`",
+            attestation.merkle_root_hex
+        ))
     } else if !sha256_ok {
         Some(format!(
             "sha256: digest declarado `{}` não confere com o payload (calculado: {})",
             attestation.payload_sha256_hex,
-            computed_digest.map(|digest| sha256_hex(&digest)).unwrap_or_default()
+            computed_digest
+                .map(|digest| sha256_hex(&digest))
+                .unwrap_or_default()
         ))
     } else if !signature_ok {
         Some("signature: assinatura do signatário inválida ou chave fora do trust root".to_string())
     } else if !inclusion_ok {
         Some("inclusion: a prova não reconstrói a raiz declarada".to_string())
     } else {
+        let valid_witnesses = match quorum_outcome {
+            Some(Err(VerifyError::QuorumNotMet { valid, .. })) => valid,
+            _ => subject
+                .as_deref()
+                .map(|subject| {
+                    crate::quorum::count_valid_witnesses(
+                        subject,
+                        &attestation.witnesses,
+                        trust_root,
+                    )
+                })
+                .unwrap_or(0),
+        };
         Some(format!(
             "quorum: {} witnesses distintos e confiáveis, {} exigidos (mínimo {})",
-            subject
-                .as_deref()
-                .map(|subject| crate::quorum::count_valid_witnesses(
-                    subject,
-                    &attestation.witnesses,
-                    trust_root
-                ))
-                .unwrap_or(0),
+            valid_witnesses,
             attestation.quorum_threshold,
             crate::quorum::QUORUM_MIN
         ))
@@ -292,6 +311,20 @@ pub fn verify_attestation_inner(attestation_json: &str, trust_root: &TrustRoot) 
         quorum: quorum_ok,
         error,
     }
+}
+
+/// Roda o pipeline completo e devolve o relatório.
+///
+/// Nunca falha de forma abrupta: uma entrada malformada produz um relatório
+/// com `ok: false` e a causa em `error`.
+pub fn verify_attestation_inner(attestation_json: &str, trust_root: &TrustRoot) -> AttestationReport {
+    let attestation: Attestation = match serde_json::from_str(attestation_json) {
+        Ok(attestation) => attestation,
+        Err(err) => return AttestationReport::rejected(format!("entrada: JSON inválido: {err}")),
+    };
+
+    let payload = decode_base64(&attestation.payload_b64);
+    verify_parsed_attestation_inner(&attestation, payload.as_deref(), None, trust_root)
 }
 
 #[cfg(test)]
@@ -761,5 +794,64 @@ mod tests {
             let subject = attestation_subject(&sha256_bytes(&payload), &root, 0, 1);
             assert_eq!(subject.len(), ATTESTATION_DOMAIN.len() + 80);
         }
+    }
+
+    #[test]
+    fn verify_parsed_attestation_inner_matches_verify_attestation_inner_across_cases() {
+        let fixture = valid_fixture();
+        let root = trust_root_of(&fixture);
+
+        let digest_mismatch = with_field(
+            &fixture.json,
+            "payload_sha256_hex",
+            serde_json::Value::String("00".repeat(32)),
+        );
+        let payload_mismatch = with_field(
+            &fixture.json,
+            "payload_b64",
+            serde_json::Value::String(base64_encode(b"payload-diferente")),
+        );
+        let invalid_b64 = with_field(
+            &fixture.json,
+            "payload_b64",
+            serde_json::Value::String("!!!".to_string()),
+        );
+        let quorum_not_met = with_field(&fixture.json, "quorum_threshold", serde_json::json!(3));
+        let quorum_below_min = with_field(&fixture.json, "quorum_threshold", serde_json::json!(1));
+
+        for (label, json) in [
+            ("valid", fixture.json.as_str()),
+            ("digest_mismatch", digest_mismatch.as_str()),
+            ("payload_mismatch", payload_mismatch.as_str()),
+            ("invalid_b64", invalid_b64.as_str()),
+            ("quorum_not_met", quorum_not_met.as_str()),
+            ("quorum_below_min", quorum_below_min.as_str()),
+        ] {
+            let expected = verify_attestation_inner(json, &root);
+            let parsed: Attestation = serde_json::from_str(json).expect("valid json");
+            let payload = decode_base64(&parsed.payload_b64);
+
+            let without_digest =
+                verify_parsed_attestation_inner(&parsed, payload.as_deref(), None, &root);
+            assert_eq!(without_digest, expected, "caso {label} sem precomputed_digest");
+
+            let precomputed = payload.as_ref().ok().map(|bytes| sha256_bytes(bytes));
+            let with_digest =
+                verify_parsed_attestation_inner(&parsed, payload.as_deref(), precomputed, &root);
+            assert_eq!(with_digest, expected, "caso {label} com precomputed_digest");
+        }
+
+        // Verifica que o erro de quórum reporta a contagem exata de witnesses válidos
+        // tanto em QuorumNotMet quanto em QuorumBelowMinimum.
+        let not_met_report = verify_attestation_inner(&quorum_not_met, &root);
+        assert_eq!(
+            not_met_report.error.as_deref(),
+            Some("quorum: 2 witnesses distintos e confiáveis, 3 exigidos (mínimo 2)")
+        );
+        let below_min_report = verify_attestation_inner(&quorum_below_min, &root);
+        assert_eq!(
+            below_min_report.error.as_deref(),
+            Some("quorum: 2 witnesses distintos e confiáveis, 1 exigidos (mínimo 2)")
+        );
     }
 }

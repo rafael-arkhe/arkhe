@@ -1,0 +1,91 @@
+import type { Meta, StoryObj } from '@storybook/react';
+
+import { Button } from '../primitives/Button';
+import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '../primitives/Card';
+import { IconButton } from '../primitives/IconButton';
+import { Input } from '../primitives/Input';
+import { SideNav } from './SideNav';
+import { TopNav } from './TopNav';
+
+function ShellWorkspace() {
+  return (
+    <div className="flex flex-col bg-surface text-fg" style={{ minHeight: '100vh' }}>
+      <TopNav rootStatus="verified" hitlStatus="pending" />
+      <div className="flex flex-1 min-w-0">
+        <SideNav active="overview" />
+        <main className="flex flex-1 flex-col gap-4" style={{ padding: '1.5rem' }}>
+          <Card>
+            <CardHeader>
+              <CardTitle>Verificação de Integridade</CardTitle>
+              <CardDescription>
+                Controlo de foco por teclado e compensação de deslocação sob o cabeçalho fixo.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="flex flex-col gap-3">
+              <div className="flex flex-col gap-1">
+                <label htmlFor="leaf-hash" className="text-sm font-medium text-fg">
+                  LEAF_HASH_SHA256
+                </label>
+                <Input
+                  id="leaf-hash"
+                  data-testid="shell-input-valid"
+                  defaultValue="9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+                />
+              </div>
+              <div className="flex flex-col gap-1">
+                <label htmlFor="merkle-root-invalid" className="text-sm font-medium text-fg">
+                  MERKLE_ROOT_ANCHOR (inválido)
+                </label>
+                <Input
+                  id="merkle-root-invalid"
+                  data-testid="shell-input-invalid"
+                  aria-invalid="true"
+                  defaultValue="hash-invalido"
+                />
+              </div>
+            </CardContent>
+            <CardFooter className="flex items-center gap-3">
+              <Button variant="secondary" data-testid="shell-btn-secondary">
+                Limpar
+              </Button>
+              <Button variant="primary" data-testid="shell-btn-primary">
+                Executar Verificação
+              </Button>
+              <IconButton aria-label="Inspecionar prova" data-testid="shell-icon-btn">
+                ◈
+              </IconButton>
+            </CardFooter>
+          </Card>
+
+          {/* Espaçador para validar Shift+Tab com scroll vertical sob o TopNav fixo */}
+          <div aria-hidden="true" style={{ height: '900px' }} />
+
+          <Card>
+            <CardHeader>
+              <CardTitle>Rodapé de Verificação</CardTitle>
+              <CardDescription>
+                Controlo no fundo da página para testar navegação inversa por teclado.
+              </CardDescription>
+            </CardHeader>
+            <CardFooter>
+              <Button variant="secondary" data-testid="shell-btn-bottom">
+                Voltar ao topo
+              </Button>
+            </CardFooter>
+          </Card>
+        </main>
+      </div>
+    </div>
+  );
+}
+
+const meta = {
+  title: 'Shell/Workspace',
+  component: ShellWorkspace,
+  parameters: { layout: 'fullscreen' },
+} satisfies Meta<typeof ShellWorkspace>;
+
+export default meta;
+type Story = StoryObj<typeof meta>;
+
+export const Default: Story = {};

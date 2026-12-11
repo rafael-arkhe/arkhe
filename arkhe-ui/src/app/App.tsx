@@ -143,7 +143,7 @@ export function App() {
   }, [checking]);
 
   return (
-    <main className="app">
+    <div className="app">
       <header className="app__header">
         <h1 className="app__title">Verificação de atestações</h1>
         <p className="app__lede">
@@ -152,15 +152,16 @@ export function App() {
           <code className="app__code">web</code>). Nada do que se escreve abaixo é enviado a um
           servidor.
         </p>
-        <div className="app__badge-row">
+        <div className="app__badge-row" role="status" aria-live="polite" aria-atomic="true">
           <WasmStatusBadge state={wasm} />
         </div>
       </header>
 
+      <main className="app__main">
       <Card>
-        <form onSubmit={onSubmit}>
+        <form onSubmit={onSubmit} aria-busy={wasm.kind === 'loading'}>
           <CardHeader>
-            <CardTitle>Atestação e trust root</CardTitle>
+            <CardTitle as="h2">Atestação e trust root</CardTitle>
             <CardDescription>
               O JSON da atestação e a lista de chaves públicas em que se confia (array de chaves em
               hex).
@@ -200,7 +201,9 @@ export function App() {
             <Button type="submit" disabled={!canVerify}>
               Verificar
             </Button>
-            {wasm.kind === 'loading' && <span className="app__hint">a carregar o verificador…</span>}
+            <span className="app__hint" role="status" aria-live="polite">
+              {wasm.kind === 'loading' ? 'a carregar o verificador…' : null}
+            </span>
           </CardFooter>
         </form>
       </Card>
@@ -208,13 +211,20 @@ export function App() {
       {failure !== null && (
         <Card variant="surface" role="alert">
           <CardHeader>
-            <CardTitle>Falha ao verificar</CardTitle>
+            <CardTitle as="h2">Falha ao verificar</CardTitle>
             <CardDescription>
               Isto não é um veredito: o verificador não chegou a produzir um relatório.
             </CardDescription>
           </CardHeader>
           <CardContent>
-            <pre className="app-failure__detail">{failure}</pre>
+            <pre
+              className="app-failure__detail"
+              tabIndex={0}
+              role="region"
+              aria-label="Detalhes do erro"
+            >
+              {failure}
+            </pre>
           </CardContent>
         </Card>
       )}
@@ -222,10 +232,10 @@ export function App() {
       {report !== null && <ReportCard report={report} />}
 
       <Card>
-        <form onSubmit={onInspect}>
+        <form onSubmit={onInspect} aria-busy={inspecting}>
           <CardHeader>
             <div className="app-result__heading">
-              <CardTitle>Modelo GGUF — núcleo nativo</CardTitle>
+              <CardTitle as="h2">Modelo GGUF — núcleo nativo</CardTitle>
               <Badge status={nativeAvailable ? 'verified' : 'pending'}>
                 {nativeAvailable ? 'núcleo nativo: disponível' : 'núcleo nativo: indisponível'}
               </Badge>
@@ -273,7 +283,9 @@ export function App() {
             >
               Inspecionar
             </Button>
-            {inspecting && <span className="app__hint">a ler o arquivo…</span>}
+            <span className="app__hint" role="status" aria-live="polite">
+              {inspecting ? 'a ler o arquivo…' : null}
+            </span>
           </CardFooter>
         </form>
       </Card>
@@ -283,7 +295,7 @@ export function App() {
       <Card>
         <CardHeader>
           <div className="app-result__heading">
-            <CardTitle>Actualizações da aplicação</CardTitle>
+            <CardTitle as="h2">Actualizações da aplicação</CardTitle>
             <Badge status={updaterAvailable ? 'verified' : 'pending'}>
               {updaterAvailable ? 'runtime: disponível' : 'runtime: indisponível'}
             </Badge>
@@ -312,15 +324,18 @@ export function App() {
           </CardContent>
         )}
         <CardFooter>
-          <Button onClick={onCheckUpdate} disabled={checking}>
+          <Button onClick={onCheckUpdate} disabled={checking} aria-busy={checking}>
             Procurar actualizações
           </Button>
-          {checking && <span className="app__hint">a ler o manifesto publicado…</span>}
+          <span className="app__hint" role="status" aria-live="polite">
+            {checking ? 'a ler o manifesto publicado…' : null}
+          </span>
         </CardFooter>
       </Card>
 
       {updateCheck !== null && <UpdateResultCard result={updateCheck} />}
-    </main>
+      </main>
+    </div>
   );
 }
 
@@ -349,7 +364,7 @@ function ReportCard({ report }: { report: AttestationReport }) {
     <Card role="status" aria-live="polite">
       <CardHeader>
         <div className="app-result__heading">
-          <CardTitle>Resultado</CardTitle>
+          <CardTitle as="h2">Resultado</CardTitle>
           {/* O texto do badge carrega o significado; a cor só reforça. */}
           <Badge status={verdict.status}>{verdict.label}</Badge>
         </div>
@@ -400,7 +415,7 @@ function InspectionCard({ result }: { result: InspectionResult }) {
     return (
       <Card variant="surface" role="status">
         <CardHeader>
-          <CardTitle>Inspecção indisponível</CardTitle>
+          <CardTitle as="h2">Inspecção indisponível</CardTitle>
           <CardDescription>
             O pedido foi feito sem um runtime Tauri, portanto não houve processo nativo que
             pudesse ler o arquivo. Isto não é um erro de leitura nem um veredito sobre o
@@ -415,14 +430,21 @@ function InspectionCard({ result }: { result: InspectionResult }) {
     return (
       <Card variant="surface" role="alert">
         <CardHeader>
-          <CardTitle>Inspecção não produziu resultado</CardTitle>
+          <CardTitle as="h2">Inspecção não produziu resultado</CardTitle>
           <CardDescription>
             Isto não é um veredito sobre o modelo: o comando não chegou a devolver uma
             inspecção.
           </CardDescription>
         </CardHeader>
         <CardContent>
-          <pre className="app-failure__detail">{result.message}</pre>
+          <pre
+            className="app-failure__detail"
+            tabIndex={0}
+            role="region"
+            aria-label="Detalhes do erro"
+          >
+            {result.message}
+          </pre>
         </CardContent>
       </Card>
     );
@@ -451,7 +473,7 @@ function InspectionReportCard({ inspection }: { inspection: ModelInspection }) {
     <Card role="status" aria-live="polite">
       <CardHeader>
         <div className="app-result__heading">
-          <CardTitle>Inspecção do modelo</CardTitle>
+          <CardTitle as="h2">Inspecção do modelo</CardTitle>
           <Badge status={header.ok ? 'verified' : 'error'}>
             {header.ok ? 'cabeçalho GGUF válido' : 'cabeçalho recusado'}
           </Badge>
@@ -526,7 +548,7 @@ function UpdateResultCard({ result }: { result: UpdateCheck }) {
       <Card variant="surface" role="alert">
         <CardHeader>
           <div className="app-result__heading">
-            <CardTitle>Não foi possível consultar</CardTitle>
+            <CardTitle as="h2">Não foi possível consultar</CardTitle>
             {/*
               O badge diz "falha na consulta" e não "erro de rede": o mesmo
               caminho de rejeição transporta causas que não são de rede — o
@@ -545,7 +567,14 @@ function UpdateResultCard({ result }: { result: UpdateCheck }) {
           </CardDescription>
         </CardHeader>
         <CardContent>
-          <pre className="app-failure__detail">{result.message}</pre>
+          <pre
+            className="app-failure__detail"
+            tabIndex={0}
+            role="region"
+            aria-label="Detalhes do erro"
+          >
+            {result.message}
+          </pre>
         </CardContent>
       </Card>
     );
@@ -556,7 +585,7 @@ function UpdateResultCard({ result }: { result: UpdateCheck }) {
       <Card variant="surface" role="status">
         <CardHeader>
           <div className="app-result__heading">
-            <CardTitle>Consulta indisponível</CardTitle>
+            <CardTitle as="h2">Consulta indisponível</CardTitle>
             <Badge status="pending">fora do Tauri</Badge>
           </div>
           <CardDescription>
@@ -575,7 +604,7 @@ function UpdateResultCard({ result }: { result: UpdateCheck }) {
       <Card variant="surface" role="status">
         <CardHeader>
           <div className="app-result__heading">
-            <CardTitle>Nada publicado</CardTitle>
+            <CardTitle as="h2">Nada publicado</CardTitle>
             <Badge status="pending">sem release</Badge>
           </div>
           <CardDescription>
@@ -596,7 +625,7 @@ function UpdateResultCard({ result }: { result: UpdateCheck }) {
     <Card role="status" aria-live="polite">
       <CardHeader>
         <div className="app-result__heading">
-          <CardTitle>{available ? 'Actualização disponível' : 'Sem novidade'}</CardTitle>
+          <CardTitle as="h2">{available ? 'Actualização disponível' : 'Sem novidade'}</CardTitle>
           {/*
             `partial` para "há actualização" não é um veredito de verificação — é
             o estado de atenção da paleta. O texto é que carrega o significado

@@ -56,8 +56,8 @@ export function ModeToggle({
             aria-pressed={activo}
             onClick={() => onModeChange?.(id)}
             className={cn(
-              'px-2 py-0.5 outline-none transition-colors duration-150',
-              'focus-visible:ring-2 focus-visible:ring-focus-ring',
+              'px-2 py-0.5 transition-colors duration-150',
+              'focus-ring',
               TEXT.labelXs,
               activo
                 ? 'border-b border-brand font-bold text-brand'

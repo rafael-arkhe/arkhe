@@ -433,3 +433,47 @@ fn despacho_le_a_chave_do_argumento_que_o_frontend_envia() {
 
     std::fs::remove_file(&caminho).expect("remover fixture");
 }
+
+/// 6. Um GGUF sintético multi-bloco (1 MiB, 16 leituras de 64 KiB): valida que
+///    o streaming incremental produz exactamente o mesmo digest que o núcleo
+///    one-shot e reporta o tamanho completo em `bytes` e `header.available_bytes`.
+#[test]
+fn despacho_multi_bloco_preserva_digest_e_available_bytes() {
+    const TOTAL_BYTES: usize = 1024 * 1024;
+
+    let app = app_de_teste();
+    let webview = webview_de_teste(&app);
+
+    let mut bytes = Vec::with_capacity(TOTAL_BYTES);
+    bytes.extend_from_slice(&arkhe_verify::gguf::GGUF_MAGIC);
+    bytes.extend_from_slice(&3u32.to_le_bytes());
+    bytes.extend_from_slice(&4i64.to_le_bytes());
+    bytes.extend_from_slice(&8i64.to_le_bytes());
+    let body_len = TOTAL_BYTES - bytes.len();
+    bytes.extend((0..body_len).map(|i| (i % 251) as u8));
+    assert_eq!(bytes.len(), TOTAL_BYTES);
+
+    let expected_digest = arkhe_verify::gguf::model_digest(&bytes);
+
+    let caminho = caminho_temporario("gguf-1mib.bin");
+    std::fs::write(&caminho, &bytes).expect("escrever fixture multi-bloco");
+    let caminho = caminho.to_string_lossy().into_owned();
+
+    let resposta = invocar(&webview, "inspect_gguf_model", serde_json::json!({"path": caminho}))
+        .expect("ficheiro multi-bloco legível é sucesso no IPC");
+
+    assert_eq!(resposta["path"].as_str(), Some(caminho.as_str()));
+    assert_eq!(resposta["bytes"].as_u64(), Some(TOTAL_BYTES as u64));
+    assert_eq!(resposta["digest_hex"].as_str(), Some(expected_digest.as_str()));
+
+    let cabecalho = &resposta["header"];
+    assert_eq!(cabecalho["ok"].as_bool(), Some(true));
+    assert_eq!(cabecalho["magic_ok"].as_bool(), Some(true));
+    assert_eq!(cabecalho["available_bytes"].as_u64(), Some(TOTAL_BYTES as u64));
+    assert_eq!(cabecalho["version"].as_u64(), Some(3));
+    assert_eq!(cabecalho["tensor_count"].as_u64(), Some(4));
+    assert_eq!(cabecalho["metadata_kv_count"].as_u64(), Some(8));
+    assert!(cabecalho["error"].is_null());
+
+    std::fs::remove_file(&caminho).expect("remover fixture multi-bloco");
+}

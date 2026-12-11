@@ -67,6 +67,29 @@ pub fn count_valid_witnesses(
     valid_witness_key_set(subject, witnesses, trust_root).len() as u32
 }
 
+/// Avalia uma contagem já calculada de witnesses válidos contra `threshold`
+/// e contra o mínimo [`QUORUM_MIN`].
+///
+/// Permite que chamadores que já contaram os witnesses válidos (como a fachada
+/// nativa) obtenham o mesmo veredito do core sem reexecutar a verificação de
+/// assinaturas uma segunda vez.
+pub fn check_witness_quorum_count(valid: u32, threshold: u32) -> Result<(), VerifyError> {
+    if threshold < QUORUM_MIN {
+        return Err(VerifyError::QuorumBelowMinimum {
+            threshold,
+            minimum: QUORUM_MIN,
+        });
+    }
+
+    if valid < threshold {
+        return Err(VerifyError::QuorumNotMet {
+            valid,
+            required: threshold,
+        });
+    }
+    Ok(())
+}
+
 /// Confere que ao menos `threshold` witnesses distintos e confiáveis
 /// assinaram `subject`.
 pub fn verify_witness_quorum_inner(
@@ -83,13 +106,7 @@ pub fn verify_witness_quorum_inner(
     }
 
     let valid = count_valid_witnesses(subject, witnesses, trust_root);
-    if valid < threshold {
-        return Err(VerifyError::QuorumNotMet {
-            valid,
-            required: threshold,
-        });
-    }
-    Ok(())
+    check_witness_quorum_count(valid, threshold)
 }
 
 /// Lista de chaves públicas (em hex) que satisfazem o quórum, em ordem
@@ -268,5 +285,25 @@ mod tests {
         assert!(keys.contains(&public_hex(1)));
         assert!(keys.contains(&public_hex(2)));
         assert!(keys.contains(&public_hex(3)));
+    }
+
+    #[test]
+    fn check_witness_quorum_count_enforces_minimum_and_threshold() {
+        assert_eq!(
+            check_witness_quorum_count(2, 1),
+            Err(VerifyError::QuorumBelowMinimum {
+                threshold: 1,
+                minimum: QUORUM_MIN
+            })
+        );
+        assert_eq!(
+            check_witness_quorum_count(1, 2),
+            Err(VerifyError::QuorumNotMet {
+                valid: 1,
+                required: 2
+            })
+        );
+        assert_eq!(check_witness_quorum_count(2, 2), Ok(()));
+        assert_eq!(check_witness_quorum_count(3, 2), Ok(()));
     }
 }
