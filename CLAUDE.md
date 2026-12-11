@@ -16,6 +16,8 @@
 - **Quantum Layer:** ENABLED (Qiskit 1.2, QuTiP 5.0)
 - **Status:** CANONIZED_CLEAN
 - **Mission:** To build a constitutional, verifiable, and scalable runtime for autonomous AI systems — where every substrate is sealed, every invariant is checked, and every action is anchored in the TemporalChain.
+- **Idioma Canônico e Glossário (`pt-BR`):** A política linguística centralizada vive em `governance/ptbr-glossary.v1.json` (referência gerada em `docs/GLOSSARIO-PT-BR.md`) e é auditada pelo workflow reutilizável `.github/workflows/reusable-ptbr-guard.yml`. Para validar localmente:
+  `python3 tools/scripts/ptbr_guard.py --repo-root . --glossary governance/ptbr-glossary.v1.json --baseline .github/ptbr-baseline.json`
 
 ---
 

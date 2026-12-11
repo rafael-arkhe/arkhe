@@ -2,6 +2,42 @@
 
 Guidelines and local CI parity commands for working in this repository.
 
+## Política Linguística `pt-BR` e Glossário Canônico
+
+O ecossistema Arkhe adota **português brasileiro (`pt-BR`)** como idioma canônico para interfaces, arquivos HTML (`<html lang="pt-BR">`), catálogos i18n e documentação operacional.
+
+- **Fonte única de verdade (glossário versionado):** `governance/ptbr-glossary.v1.json` (validado por `governance/ptbr-glossary.schema.json`)
+- **Referência legível gerada automaticamente:** [`docs/GLOSSARIO-PT-BR.md`](docs/GLOSSARIO-PT-BR.md)
+- **Workflow reutilizável centralizado:** `.github/workflows/reusable-ptbr-guard.yml` (invocado em `.github/workflows/ptbr-governance.yml` e no `ci-gate` de `.github/workflows/monorepo-ci.yml`)
+- **Linha de base de dívida legada:** `.github/ptbr-baseline.json`
+
+### Execução Local do Validador `pt-BR`
+
+```bash
+# Validar o schema do glossário e verificar sincronização de docs/GLOSSARIO-PT-BR.md
+python3 tools/scripts/generate_ptbr_glossary_doc.py --check
+
+# Executar os 4 verificadores (HTML lang, léxico pt-PT, catálogos i18n, idioma de docs)
+python3 tools/scripts/ptbr_guard.py \
+  --repo-root . \
+  --glossary governance/ptbr-glossary.v1.json \
+  --baseline .github/ptbr-baseline.json \
+  --report-out ptbr-audit-report.json
+```
+
+### Como Atualizar o Glossário ou a Linha de Base
+
+1. Ao adicionar ou alterar termos em `governance/ptbr-glossary.v1.json`, regenere a documentação com `python3 tools/scripts/generate_ptbr_glossary_doc.py`.
+2. Ao quitar dívidas legadas (por exemplo, migrar um arquivo HTML para `lang="pt-BR"`, traduzir chaves i18n ou eliminar termos `pt-PT`), atualize `.github/ptbr-baseline.json` executando:
+
+```bash
+python3 tools/scripts/ptbr_guard.py \
+  --repo-root . \
+  --glossary governance/ptbr-glossary.v1.json \
+  --baseline .github/ptbr-baseline.json \
+  --update-baseline
+```
+
 ## Rust Workspaces (`safe-core-monorepo` and `arkhe-monorepo`)
 
 Both Rust workspaces define shared formatting rules in `rustfmt.toml` and workspace lint policies via `[workspace.lints]` in their root `Cargo.toml` (inherited by all workspace members via `[lints] workspace = true`).
