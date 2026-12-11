@@ -17,7 +17,11 @@ pub struct Hello {
 
 /// The initiator builds a hello with its identity and a fresh nonce.
 pub fn initiator_hello(initiator: &PqcKeyMaterial, version: u32) -> Hello {
-    Hello { initiator: initiator.identity.clone(), nonce: nonce_on(&initiator.identity), version }
+    Hello {
+        initiator: initiator.identity.clone(),
+        nonce: nonce_on(&initiator.identity),
+        version,
+    }
 }
 
 #[derive(Debug, Clone)]

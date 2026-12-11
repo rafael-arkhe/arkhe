@@ -48,10 +48,10 @@ pub mod wire;
 
 // Core evidence types.
 pub use receipt::{Chain, ChainError, PayloadKind, Receipt};
-pub use wire::{H32, NodeId, Nonce16, TAI};
+pub use wire::{NodeId, Nonce16, H32, TAI};
 
 // Verification entry points.
-pub use verify::{verify_chain, VerifyOptions, Domain, Profile, AuthorizedRelay};
+pub use verify::{verify_chain, AuthorizedRelay, Domain, Profile, VerifyOptions};
 
 /// Substrate identifier registered in the ARKHE monorepo.
 pub const SUBSTRATE: &str = "924-POTT-INTERPLANETARY-TRANSPORT";

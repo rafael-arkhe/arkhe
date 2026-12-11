@@ -43,13 +43,11 @@ pub mod p4_pinned;
 pub mod rng;
 
 pub use lattice::Lattice;
-pub use p1_kuramoto::{FreqDist, KuramotoConfig, KuramotoResult, KuramotoSim, PlvrPair, PlvrResult};
-pub use p2_langevin::{
-    LangevinConfig, LangevinResult, LangevinSim, T_KT_FACTOR,
+pub use p1_kuramoto::{
+    FreqDist, KuramotoConfig, KuramotoResult, KuramotoSim, PlvrPair, PlvrResult,
 };
-pub use p3_dmi::{
-    ChiralConfig, DmiDriveSim, DmiResult, relax_chain_pitch, relax_square_domains,
-};
+pub use p2_langevin::{LangevinConfig, LangevinResult, LangevinSim, T_KT_FACTOR};
+pub use p3_dmi::{relax_chain_pitch, relax_square_domains, ChiralConfig, DmiDriveSim, DmiResult};
 pub use p4_pinned::{PinnedConfig, PinnedSim};
 pub use rng::Rng;
 

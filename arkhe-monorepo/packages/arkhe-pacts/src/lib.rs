@@ -137,7 +137,10 @@ mod tests {
     fn test_bip322_time_binding() {
         let proof = Bip322Proof::sign("bc1q...", "PACT commitment");
         let deadline = proof.timestamp + 1000;
-        assert!(proof.is_before(deadline), "Prova deve ser anterior ao deadline");
+        assert!(
+            proof.is_before(deadline),
+            "Prova deve ser anterior ao deadline"
+        );
 
         sleep(Duration::from_secs(2));
         assert!(

@@ -269,11 +269,7 @@ fn laplacian(f: &Grid, i: usize, j: usize, h: f64) -> f64 {
 /// `A·Ω`. Unlike `∫Ω·J`, this quantity is a genuine measure of topological
 /// linking structure (knottedness / parity) and is preserved under ideal
 /// (ν→0) transport — the Ledger's "Chern–Simons" invariant.
-pub fn helicity(
-    omega: (&Grid, &Grid, &Grid),
-    dx: f64,
-    iterations: usize,
-) -> f64 {
+pub fn helicity(omega: (&Grid, &Grid, &Grid), dx: f64, iterations: usize) -> f64 {
     let (ox, oy, oz) = omega;
     let nx = ox.shape()[0];
     let ny = ox.shape()[1];

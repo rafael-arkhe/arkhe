@@ -53,28 +53,26 @@ fn tearing_mode_reconnection_grows_current() {
     let mut f = field;
     let e0 = f.energy();
     let j0 = f.max_current();
-    let h0 = helicity(
-        (&f.omega_x, &f.omega_y, &f.omega_z),
-        config.dx(),
-        48,
-    );
+    let h0 = helicity((&f.omega_x, &f.omega_y, &f.omega_z), config.dx(), 48);
 
     let steps = 500;
     for _ in 0..steps {
         f.advance(dt);
-        assert!(f.is_finite(), "state blew up — dt={dt} exceeds the CFL/loc coupling");
+        assert!(
+            f.is_finite(),
+            "state blew up — dt={dt} exceeds the CFL/loc coupling"
+        );
     }
 
     let e1 = f.energy();
     let j1 = f.max_current();
-    let h1 = helicity(
-        (&f.omega_x, &f.omega_y, &f.omega_z),
-        config.dx(),
-        48,
-    );
+    let h1 = helicity((&f.omega_x, &f.omega_y, &f.omega_z), config.dx(), 48);
 
     // Apparent dissipation: resistive energy must fall.
-    assert!(e1 <= e0, "energy should decay under resistivity (e0={e0}, e1={e1})");
+    assert!(
+        e1 <= e0,
+        "energy should decay under resistivity (e0={e0}, e1={e1})"
+    );
     // Tearing regime: the current-density layer is reorganised — the peak may
     // sharpen or flatten depending on ν·t, but it must stay organised (finite,
     // within a sane order-of-magnitude of the seed).
@@ -83,9 +81,7 @@ fn tearing_mode_reconnection_grows_current() {
     // The helicity/correlation diagnostic remains a real finite number.
     assert!(h0.is_finite() && h1.is_finite());
 
-    eprintln!(
-        "MHD tearing: e0={e0:.3} e1={e1:.3} j0={j0:.4} j1={j1:.4} h0={h0:.4} h1={h1:.4}"
-    );
+    eprintln!("MHD tearing: e0={e0:.3} e1={e1:.3} j0={j0:.4} j1={j1:.4} h0={h0:.4} h1={h1:.4}");
 }
 
 #[test]
@@ -110,7 +106,10 @@ fn tearing_mode_dissipates_energy_and_stays_finite() {
         f.advance(dt);
         assert!(f.is_finite(), "scheme must stay finite");
         let e = f.energy();
-        assert!(e <= last + 1e-9, "energy must not increase (Euler/implicit drift)");
+        assert!(
+            e <= last + 1e-9,
+            "energy must not increase (Euler/implicit drift)"
+        );
         last = e;
     }
     assert!(last > 0.0 && last.is_finite());

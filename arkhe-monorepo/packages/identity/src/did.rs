@@ -38,10 +38,7 @@ fn civil_from_days(z: i64) -> (i64, u32, u32) {
     (if m <= 2 { y + 1 } else { y }, m, d)
 }
 
-pub fn generate_did_document(
-    identity: &MasterIdentity,
-    ml_dsa_65_pk: &[u8],
-) -> DidDocument {
+pub fn generate_did_document(identity: &MasterIdentity, ml_dsa_65_pk: &[u8]) -> DidDocument {
     let did = build_did(&identity.fingerprint);
     let now = now_rfc3339();
 

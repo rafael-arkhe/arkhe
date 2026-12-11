@@ -6,9 +6,9 @@
 //! - verificação **sensível à fase** (invariante de Jarlskog J ≠ 0, e assinatura
 //!   com λ ≠ 1) detecta a rotação — o MITM falha na verificação.
 
-use arkhe_ecdsa_mitm::{PhaseRotation, intercept_phase, sign_phase, verify_phase};
-use arkhe_field::mixing::{Cmplx, EigenAxis, juno_theta12_rad};
-use arkhe_field::{JUNO_DELTA_M21_SQ_EV2, LayerMatrix};
+use arkhe_ecdsa_mitm::{intercept_phase, sign_phase, verify_phase, PhaseRotation};
+use arkhe_field::mixing::{juno_theta12_rad, Cmplx, EigenAxis};
+use arkhe_field::{LayerMatrix, JUNO_DELTA_M21_SQ_EV2};
 use k256::ecdsa::{SigningKey, VerifyingKey};
 use rand::rngs::OsRng;
 
@@ -41,7 +41,10 @@ fn jarlskog_is_sensitive_to_phase() {
     let blind = matrix(0.0);
     let rotated = matrix(227.0);
     assert!(blind.jarlskog().abs() < 1e-9, "J(δ=0) deveria ser nulo");
-    assert!(rotated.jarlskog().abs() > 0.01, "J(227°) ≠ 0 — sensível à fase");
+    assert!(
+        rotated.jarlskog().abs() > 0.01,
+        "J(227°) ≠ 0 — sensível à fase"
+    );
 }
 
 #[test]
@@ -71,7 +74,10 @@ fn ecdsa_rotation_mirrors_jarlskog_sensitivity() {
     // Valor absoluto do Cmplx da camada Quantum→Ghost varia com δ (fase CP real).
     let re = matrix(227.0).at(arkhe_field::Layer::Quantum, EigenAxis::Ghost);
     let re0 = matrix(0.0).at(arkhe_field::Layer::Quantum, EigenAxis::Ghost);
-    assert!((re.norm_sq() - re0.norm_sq()).abs() < 1e-9, "norma invariante por fase");
+    assert!(
+        (re.norm_sq() - re0.norm_sq()).abs() < 1e-9,
+        "norma invariante por fase"
+    );
     assert!(Cmplx::from_polar(1.0, rot.angle_rad).norm_sq() - 1.0 < 1e-12);
 }
 

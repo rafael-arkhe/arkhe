@@ -36,9 +36,10 @@ const CLAMP_COOLDOWN: u64 = 12;
 async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt::init();
 
-    let addr = std::env::var("RECURRENCY_GRPC_ADDR").unwrap_or_else(|_| "http://127.0.0.1:50051".to_string());
-    let telemetry_path =
-        std::env::var("SAFE_CORE_TELEMETRY_PATH").unwrap_or_else(|_| "safe-core-telemetry.jsonl".to_string());
+    let addr = std::env::var("RECURRENCY_GRPC_ADDR")
+        .unwrap_or_else(|_| "http://127.0.0.1:50051".to_string());
+    let telemetry_path = std::env::var("SAFE_CORE_TELEMETRY_PATH")
+        .unwrap_or_else(|_| "safe-core-telemetry.jsonl".to_string());
     let metrics_addr: SocketAddr = std::env::var("SAFE_CORE_METRICS_ADDR")
         .unwrap_or_else(|_| "127.0.0.1:8080".to_string())
         .parse()?;
@@ -50,7 +51,10 @@ async fn main() -> anyhow::Result<()> {
     let registry = MetricsRegistry::new(&policy);
 
     let metrics_server = MetricsServer::bind(metrics_addr, registry.clone()).await?;
-    tracing::info!("safe-core metrics on http://{}/api/v1/policy/metrics", metrics_server.addr());
+    tracing::info!(
+        "safe-core metrics on http://{}/api/v1/policy/metrics",
+        metrics_server.addr()
+    );
 
     let telemetry_path_display = telemetry_path.clone();
     let mut recorder = Fanout(TelemetrySink::open(telemetry_path), registry);

@@ -203,11 +203,7 @@ impl TdaEngine {
         // Consistência interna: a persistência total (componentes não-eternos)
         // deve dominar a escala de ruído (10% do diâmetro).
         let finite: Vec<_> = d.pairs.iter().filter(|p| p.death.is_finite()).collect();
-        let diag = self
-            .edges_sorted()
-            .last()
-            .map(|e| e.w)
-            .unwrap_or(0.0);
+        let diag = self.edges_sorted().last().map(|e| e.w).unwrap_or(0.0);
         let floor = 0.1 * diag;
         let total: f64 = finite.iter().map(|p| p.lifetime()).sum();
         total >= floor
@@ -260,7 +256,10 @@ mod tests {
         let engine = TdaEngine::new(pts.clone());
         let (b0, b1) = engine.betti(1.2);
         assert_eq!(b0, 1, "grade conectada deve ter 1 componente");
-        assert!(b1 >= 1, "grade 2D deve ter ciclos (Betti-1 ≥ 1), obteve {b1}");
+        assert!(
+            b1 >= 1,
+            "grade 2D deve ter ciclos (Betti-1 ≥ 1), obteve {b1}"
+        );
         assert!(engine.is_valid(1.2));
     }
 
@@ -268,7 +267,10 @@ mod tests {
     fn persistence_diagram_is_monotonic() {
         let pts = grid(1.0, 5);
         let d = TdaEngine::new(pts).persistence_0d();
-        assert!(d.pairs.iter().all(|p| p.death.is_infinite() || p.death >= p.birth));
+        assert!(d
+            .pairs
+            .iter()
+            .all(|p| p.death.is_infinite() || p.death >= p.birth));
         assert_eq!(d.pairs.iter().filter(|p| p.death.is_infinite()).count(), 1);
     }
 
@@ -281,7 +283,10 @@ mod tests {
             p
         }));
         let engine = TdaEngine::new(pts);
-        assert!(!engine.is_valid(1.5), "dois aglomerados no raio curto deve falhar");
+        assert!(
+            !engine.is_valid(1.5),
+            "dois aglomerados no raio curto deve falhar"
+        );
     }
 
     #[test]
@@ -292,6 +297,9 @@ mod tests {
         assert!(!mt.closed, "linha aberta não forma malha fechada");
         let flat = grid(1.0, 5);
         let mt2 = MotorTopology::validate(&flat, 1.2);
-        assert!(mt2.closed, "grade plana com loops deve contar como fechada ao raio certo");
+        assert!(
+            mt2.closed,
+            "grade plana com loops deve contar como fechada ao raio certo"
+        );
     }
 }

@@ -22,9 +22,7 @@ use arkhe_pqc::sign::QuantumSigner;
 use serde::Serialize;
 use serde_json::json;
 
-use crate::{
-    AgentId, HyperedgeState, HyperedgeType, PortalGunHypergraph, ScientificPayload,
-};
+use crate::{AgentId, HyperedgeState, HyperedgeType, PortalGunHypergraph, ScientificPayload};
 
 // ---------------------------------------------------------------------------
 // Identity mapping
@@ -110,7 +108,10 @@ struct Sandbox {
 
 impl Sandbox {
     fn new() -> Self {
-        Self { hg: PortalGunHypergraph::new(), signers: HashMap::new() }
+        Self {
+            hg: PortalGunHypergraph::new(),
+            signers: HashMap::new(),
+        }
     }
 
     fn with_default_stations() -> Self {
@@ -159,12 +160,20 @@ struct OpResult {
 
 impl OpResult {
     fn ok(v: String) -> String {
-        serde_json::to_string(&Self { success: true, value: Some(v), error: None })
-            .unwrap_or_default()
+        serde_json::to_string(&Self {
+            success: true,
+            value: Some(v),
+            error: None,
+        })
+        .unwrap_or_default()
     }
     fn err(e: impl std::fmt::Display) -> String {
-        serde_json::to_string(&Self { success: false, value: None, error: Some(e.to_string()) })
-            .unwrap_or_default()
+        serde_json::to_string(&Self {
+            success: false,
+            value: None,
+            error: Some(e.to_string()),
+        })
+        .unwrap_or_default()
     }
 }
 
@@ -224,7 +233,9 @@ pub fn hg_add_agent(handle: u32, specialty: &str) -> String {
 /// List agents as JSON array of `{id, name}`.
 pub fn hg_list_agents(handle: u32) -> String {
     with_store(|s| {
-        let Some(sb) = s.get(&handle) else { return "[]".into() };
+        let Some(sb) = s.get(&handle) else {
+            return "[]".into();
+        };
         let mut out = Vec::new();
         for a in sb.hg.agents.keys() {
             out.push(json!({
@@ -243,7 +254,9 @@ pub fn hg_spawn_edge(handle: u32, name: &str, edge_type: &str) -> String {
         return OpResult::err(format!("Unknown edge_type: {edge_type}"));
     };
     with_store(|s| {
-        let Some(sb) = s.get_mut(&handle) else { return OpResult::err("Invalid handle") };
+        let Some(sb) = s.get_mut(&handle) else {
+            return OpResult::err("Invalid handle");
+        };
         let payload = ScientificPayload::Hypothesis {
             text: name.to_string(),
             proposer: AgentId::Architect,
@@ -256,7 +269,9 @@ pub fn hg_spawn_edge(handle: u32, name: &str, edge_type: &str) -> String {
 /// List edges as JSON; each entry: `{id, type, state, signed, focal, consensus}`.
 pub fn hg_list_edges(handle: u32) -> String {
     with_store(|s| {
-        let Some(sb) = s.get(&handle) else { return "[]".into() };
+        let Some(sb) = s.get(&handle) else {
+            return "[]".into();
+        };
         let edges = &sb.hg.edges;
         let mut out = Vec::new();
         for (id, e) in edges {
@@ -283,12 +298,16 @@ fn state_label(e: &crate::Hyperedge) -> String {
 
 /// A member signs the edge (ML-DSA).
 pub fn hg_sign(handle: u32, edge_id: &str, by_specialty: &str) -> String {
-    let Some(id) = unhex(edge_id) else { return OpResult::err("Bad edge id") };
+    let Some(id) = unhex(edge_id) else {
+        return OpResult::err("Bad edge id");
+    };
     let Some(by) = agent_id_from_specialty(by_specialty) else {
         return OpResult::err(format!("Unknown specialty: {by_specialty}"));
     };
     with_store(|s| {
-        let Some(sb) = s.get_mut(&handle) else { return OpResult::err("Invalid handle") };
+        let Some(sb) = s.get_mut(&handle) else {
+            return OpResult::err("Invalid handle");
+        };
         if !sb.hg.agents.contains_key(&by) {
             sb.ensure_agent(by);
         }
@@ -303,16 +322,22 @@ pub fn hg_sign(handle: u32, edge_id: &str, by_specialty: &str) -> String {
 
 /// True if every required agent has signed.
 pub fn hg_check_consensus(handle: u32, edge_id: &str) -> String {
-    let Some(id) = unhex(edge_id) else { return OpResult::err("Bad edge id") };
+    let Some(id) = unhex(edge_id) else {
+        return OpResult::err("Bad edge id");
+    };
     with_store(|s| {
-        let Some(sb) = s.get(&handle) else { return OpResult::err("Invalid handle") };
+        let Some(sb) = s.get(&handle) else {
+            return OpResult::err("Invalid handle");
+        };
         OpResult::ok(sb.hg.check_consensus(&id).to_string())
     })
 }
 
 /// Apply a state transition with the acting agent (respects engine guardrails).
 pub fn hg_transition(handle: u32, edge_id: &str, new_state: &str, by_specialty: &str) -> String {
-    let Some(id) = unhex(edge_id) else { return OpResult::err("Bad edge id") };
+    let Some(id) = unhex(edge_id) else {
+        return OpResult::err("Bad edge id");
+    };
     let Some(by) = agent_id_from_specialty(by_specialty) else {
         return OpResult::err(format!("Unknown specialty: {by_specialty}"));
     };
@@ -324,7 +349,9 @@ pub fn hg_transition(handle: u32, edge_id: &str, new_state: &str, by_specialty: 
         _ => return OpResult::err(format!("Unknown state: {new_state}")),
     };
     with_store(|s| {
-        let Some(sb) = s.get_mut(&handle) else { return OpResult::err("Invalid handle") };
+        let Some(sb) = s.get_mut(&handle) else {
+            return OpResult::err("Invalid handle");
+        };
         match sb.hg.transition(&id, st, by) {
             Ok(()) => OpResult::ok("transitioned".into()),
             Err(e) => OpResult::err(format!("{e:?}")),
@@ -334,15 +361,22 @@ pub fn hg_transition(handle: u32, edge_id: &str, new_state: &str, by_specialty: 
 
 /// Veto (the engine restricts this to `EpistemologyVeto`/S07).
 pub fn hg_veto_edge(handle: u32, edge_id: &str, reason: &str, by_specialty: &str) -> String {
-    let Some(id) = unhex(edge_id) else { return OpResult::err("Bad edge id") };
+    let Some(id) = unhex(edge_id) else {
+        return OpResult::err("Bad edge id");
+    };
     let Some(by) = agent_id_from_specialty(by_specialty) else {
         return OpResult::err(format!("Unknown specialty: {by_specialty}"));
     };
     with_store(|s| {
-        let Some(sb) = s.get_mut(&handle) else { return OpResult::err("Invalid handle") };
+        let Some(sb) = s.get_mut(&handle) else {
+            return OpResult::err("Invalid handle");
+        };
         match sb.hg.transition(
             &id,
-            HyperedgeState::Vetoed { reason: reason.into(), agent: by },
+            HyperedgeState::Vetoed {
+                reason: reason.into(),
+                agent: by,
+            },
             by,
         ) {
             Ok(()) => OpResult::ok("vetoed".into()),
@@ -354,7 +388,9 @@ pub fn hg_veto_edge(handle: u32, edge_id: &str, reason: &str, by_specialty: &str
 /// Stats snapshot for the UI.
 pub fn hg_stats(handle: u32) -> String {
     with_store(|s| {
-        let Some(sb) = s.get(&handle) else { return "{}".into() };
+        let Some(sb) = s.get(&handle) else {
+            return "{}".into();
+        };
         let edges = &sb.hg.edges;
         let stats = HgStats {
             agent_count: sb.hg.agents.len(),
@@ -382,15 +418,16 @@ mod tests {
         let h = hg_new_default();
         let id = hg_spawn_edge(h, "H-Casimir", "Casimir");
         assert!(id.contains("\"success\":true"), "propose failed: {id}");
-        let id_hex = serde_json::from_str::<serde_json::Value>(&id)
-            .unwrap()["value"]
+        let id_hex = serde_json::from_str::<serde_json::Value>(&id).unwrap()["value"]
             .as_str()
             .unwrap()
             .to_string();
 
         // S04 must sign before Formalize (guardrail would block if we tried first).
         assert!(hg_sign(h, &id_hex, "Lean4Formalization").contains("signed"));
-        assert!(hg_transition(h, &id_hex, "Formalizing", "Lean4Formalization").contains("transitioned"));
+        assert!(
+            hg_transition(h, &id_hex, "Formalizing", "Lean4Formalization").contains("transitioned")
+        );
 
         // Consensus is not yet met (Safety needs S07 + S15 too).
         assert!(hg_check_consensus(h, &id_hex).contains("false"));

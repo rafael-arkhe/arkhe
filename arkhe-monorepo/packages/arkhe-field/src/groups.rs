@@ -176,8 +176,7 @@ impl PermGroup {
         self.subgroups_by_bounded_generators()
             .into_iter()
             .filter(|s| {
-                s.order() == 4
-                    && s.elements().iter().filter(|p| order_of(p) == 2).count() == 3
+                s.order() == 4 && s.elements().iter().filter(|p| order_of(p) == 2).count() == 3
             })
             .collect()
     }
@@ -199,8 +198,16 @@ fn is_dih8(g: &PermGroup) -> bool {
     if g.order() != 8 {
         return false;
     }
-    let order4: Vec<Perm> = g.elements().into_iter().filter(|p| order_of(p) == 4).collect();
-    let order2: Vec<Perm> = g.elements().into_iter().filter(|p| order_of(p) == 2).collect();
+    let order4: Vec<Perm> = g
+        .elements()
+        .into_iter()
+        .filter(|p| order_of(p) == 4)
+        .collect();
+    let order2: Vec<Perm> = g
+        .elements()
+        .into_iter()
+        .filter(|p| order_of(p) == 2)
+        .collect();
     for r in &order4 {
         let r3 = compose(&compose(r, r), r);
         for m in &order2 {
@@ -310,10 +317,7 @@ mod tests {
         assert_ne!(kleins[0], kleins[1]);
         let o2_sym4 = sym4().normal_2_core();
         assert_eq!(o2_sym4.order(), 4, "O₂(Sym₄) = V₄");
-        assert!(
-            kleins.contains(&o2_sym4),
-            "O₂(Sym₄) é um dos dois V4 ⊆ D"
-        );
+        assert!(kleins.contains(&o2_sym4), "O₂(Sym₄) é um dos dois V4 ⊆ D");
     }
 
     #[test]

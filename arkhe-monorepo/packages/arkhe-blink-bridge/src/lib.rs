@@ -35,8 +35,8 @@ pub mod arkhe;
 pub mod mev;
 
 pub use anth::{
-    AnthActionType, AnthError, AnthProtection, AnthRiskLevel, AnthTransaction, RiskThreshold,
-    RealtimeMonitor, RuntimeSandboxVerifier,
+    AnthActionType, AnthError, AnthProtection, AnthRiskLevel, AnthTransaction, RealtimeMonitor,
+    RiskThreshold, RuntimeSandboxVerifier,
 };
 pub use arkhe::{ArkheError, ArkheTransaction, ArkheVerifier};
 pub use mev::{MevError, MevProtection, MevReceipt, MevTransaction, SubmitReceipt};
@@ -226,7 +226,10 @@ impl UnifiedBlinkBridge {
     ///
     /// Retorna `Err(BridgeError)` na primeira invariante violada — a transação
     /// nunca chega ao backend sem ter atravessado as 16 verificações.
-    pub fn process_transaction(&mut self, tx: UnifiedTransaction) -> Result<UnifiedReceipt, BridgeError> {
+    pub fn process_transaction(
+        &mut self,
+        tx: UnifiedTransaction,
+    ) -> Result<UnifiedReceipt, BridgeError> {
         // 1. ANTH-001 — verificação formal; NÃO confiar em CoT (incidente Mythos 5).
         let anth_tx = AnthTransaction::new(
             tx.data.clone(),
@@ -386,7 +389,10 @@ mod tests {
         let mut tx = happy_tx();
         tx.searcher_id = Some("untrusted_searcher".to_string());
         let err = bridge.process_transaction(tx).unwrap_err();
-        assert!(matches!(err, BridgeError::Mev(MevError::SearcherUnauthorized)));
+        assert!(matches!(
+            err,
+            BridgeError::Mev(MevError::SearcherUnauthorized)
+        ));
     }
 
     #[test]
@@ -404,7 +410,10 @@ mod tests {
         let mut tx = happy_tx();
         tx.energy_estimate = 5_000_000; // > reserva 1_000_000
         let err = bridge.process_transaction(tx).unwrap_err();
-        assert!(matches!(err, BridgeError::Arkhe(ArkheError::InsufficientEnergy { .. })));
+        assert!(matches!(
+            err,
+            BridgeError::Arkhe(ArkheError::InsufficientEnergy { .. })
+        ));
     }
 
     #[test]
@@ -413,6 +422,9 @@ mod tests {
         let mut tx = happy_tx();
         tx.risk_level = AnthRiskLevel::Critical;
         let err = bridge.process_transaction(tx).unwrap_err();
-        assert!(matches!(err, BridgeError::Anth(AnthError::RealtimeIntervention)));
+        assert!(matches!(
+            err,
+            BridgeError::Anth(AnthError::RealtimeIntervention)
+        ));
     }
 }

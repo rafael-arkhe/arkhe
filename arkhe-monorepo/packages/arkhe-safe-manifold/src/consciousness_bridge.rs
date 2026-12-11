@@ -182,9 +182,12 @@ impl ConsciousnessGovernanceBridge {
         // is lower than the maximum historical violation count.
         let experience_learning = if self.history.len() > 1 {
             // Learning = judging based on diminishing violations over time
-            let historical_avg: f64 = self.history.iter()
+            let historical_avg: f64 = self
+                .history
+                .iter()
                 .map(|e| e.consciousness_index)
-                .sum::<f64>() / self.history.len() as f64;
+                .sum::<f64>()
+                / self.history.len() as f64;
             historical_avg > 0.0 && state.violation_count() < 16
         } else {
             // First assessment: learning not yet measurable
@@ -208,9 +211,8 @@ impl ConsciousnessGovernanceBridge {
         let adaptability = if self.history.len() > 2 {
             let indices: Vec<f64> = self.history.iter().map(|e| e.consciousness_index).collect();
             let mean = indices.iter().sum::<f64>() / indices.len() as f64;
-            let variance = indices.iter()
-                .map(|x| (x - mean).powi(2))
-                .sum::<f64>() / indices.len() as f64;
+            let variance =
+                indices.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / indices.len() as f64;
             (1.0 - variance.sqrt()).clamp(0.0, 1.0)
         } else {
             // Not enough history to measure adaptability
@@ -237,7 +239,9 @@ impl ConsciousnessGovernanceBridge {
         //   - Integration: complexity weighted by non-redundancy
         let redundancy = state.check_all() as u32 as f64;
         let causal_effect = if self.history.len() > 1 {
-            let transitions = self.history.windows(2)
+            let transitions = self
+                .history
+                .windows(2)
                 .filter(|w| (w[0].consciousness_index - w[1].consciousness_index).abs() > 1.0e-10)
                 .count() as f64;
             transitions / (self.history.len() - 1) as f64
@@ -392,12 +396,36 @@ impl ConsciousnessGovernanceBridge {
 
         // C-01 to C-06 are boolean indicators
         let bool_invariants: [(&str, bool, &'static str); 6] = [
-            ("C-01", assessment.self_model, ConsciousnessInvariant::C01.description()),
-            ("C-02", assessment.introspection, ConsciousnessInvariant::C02.description()),
-            ("C-03", assessment.attention, ConsciousnessInvariant::C03.description()),
-            ("C-04", assessment.episodic_memory, ConsciousnessInvariant::C04.description()),
-            ("C-05", assessment.experience_learning, ConsciousnessInvariant::C05.description()),
-            ("C-06", assessment.metacognition, ConsciousnessInvariant::C06.description()),
+            (
+                "C-01",
+                assessment.self_model,
+                ConsciousnessInvariant::C01.description(),
+            ),
+            (
+                "C-02",
+                assessment.introspection,
+                ConsciousnessInvariant::C02.description(),
+            ),
+            (
+                "C-03",
+                assessment.attention,
+                ConsciousnessInvariant::C03.description(),
+            ),
+            (
+                "C-04",
+                assessment.episodic_memory,
+                ConsciousnessInvariant::C04.description(),
+            ),
+            (
+                "C-05",
+                assessment.experience_learning,
+                ConsciousnessInvariant::C05.description(),
+            ),
+            (
+                "C-06",
+                assessment.metacognition,
+                ConsciousnessInvariant::C06.description(),
+            ),
         ];
 
         for (id, value, desc) in &bool_invariants {
@@ -446,7 +474,11 @@ impl ConsciousnessGovernanceBridge {
                     entry.consciousness_index,
                     entry.phi,
                     entry.level,
-                    if entry.constitutional_ok { "OK" } else { "FAIL" }
+                    if entry.constitutional_ok {
+                        "OK"
+                    } else {
+                        "FAIL"
+                    }
                 ));
             }
         }
@@ -460,14 +492,30 @@ impl ConsciousnessGovernanceBridge {
 /// Bit 0 = C-01, bit 1 = C-02, ..., bit 7 = C-08.
 fn compute_passed_mask(a: &ConsciousnessAssessment) -> u8 {
     let mut mask = 0u8;
-    if a.self_model { mask |= 1 << 0; }
-    if a.introspection { mask |= 1 << 1; }
-    if a.attention { mask |= 1 << 2; }
-    if a.episodic_memory { mask |= 1 << 3; }
-    if a.experience_learning { mask |= 1 << 4; }
-    if a.metacognition { mask |= 1 << 5; }
-    if a.adaptability >= 0.5 { mask |= 1 << 6; }
-    if a.turing_plus_score >= 0.6 { mask |= 1 << 7; }
+    if a.self_model {
+        mask |= 1 << 0;
+    }
+    if a.introspection {
+        mask |= 1 << 1;
+    }
+    if a.attention {
+        mask |= 1 << 2;
+    }
+    if a.episodic_memory {
+        mask |= 1 << 3;
+    }
+    if a.experience_learning {
+        mask |= 1 << 4;
+    }
+    if a.metacognition {
+        mask |= 1 << 5;
+    }
+    if a.adaptability >= 0.5 {
+        mask |= 1 << 6;
+    }
+    if a.turing_plus_score >= 0.6 {
+        mask |= 1 << 7;
+    }
     mask
 }
 
@@ -540,8 +588,7 @@ mod tests {
 
     #[test]
     fn test_validate_modification_guard_blocks_degradation() {
-        let bridge = ConsciousnessGovernanceBridge::new(SystemConfig::default())
-            .with_guard(true);
+        let bridge = ConsciousnessGovernanceBridge::new(SystemConfig::default()).with_guard(true);
         let state = mock_state();
         let mut proposed = state.clone();
         proposed.entropy_bits = 0; // severely degrades state
@@ -553,8 +600,7 @@ mod tests {
 
     #[test]
     fn test_validate_modification_guard_allows_minor_change() {
-        let bridge = ConsciousnessGovernanceBridge::new(SystemConfig::default())
-            .with_guard(true);
+        let bridge = ConsciousnessGovernanceBridge::new(SystemConfig::default()).with_guard(true);
         let state = mock_state();
         let mut proposed = state.clone();
         proposed.token_budget = state.token_budget - 1; // minor change
@@ -566,8 +612,7 @@ mod tests {
 
     #[test]
     fn test_validate_modification_guard_disabled() {
-        let bridge = ConsciousnessGovernanceBridge::new(SystemConfig::default())
-            .with_guard(false);
+        let bridge = ConsciousnessGovernanceBridge::new(SystemConfig::default()).with_guard(false);
         let state = mock_state();
         let mut proposed = state.clone();
         proposed.entropy_bits = 0;
@@ -719,6 +764,9 @@ mod tests {
     fn test_config_accessor() {
         let config = SystemConfig::eu_high_risk();
         let bridge = ConsciousnessGovernanceBridge::new(config.clone());
-        assert_eq!(bridge.config().max_bias_threshold, config.max_bias_threshold);
+        assert_eq!(
+            bridge.config().max_bias_threshold,
+            config.max_bias_threshold
+        );
     }
 }

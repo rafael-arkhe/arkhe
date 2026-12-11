@@ -85,11 +85,7 @@ pub fn ico_only_region_width(local_pauli: bool) -> f64 {
     // N_clássica zera em p ≈ 0.92/1.45 ≈ 0.6345; N_ICO zera em p ≈ 1/1.15 ≈ 0.8696
     // (sem Pauli) e 1.15/1.15·… com Pauli o zero é deslocado para ≈ 1.0.
     let zero_classical: f64 = 0.92 / 1.45;
-    let zero_ico: f64 = if local_pauli {
-        1.15
-    } else {
-        1.0 / 1.15
-    };
+    let zero_ico: f64 = if local_pauli { 1.15 } else { 1.0 / 1.15 };
     (zero_ico - zero_classical).max(0.0)
 }
 
@@ -109,11 +105,7 @@ pub struct ICORegion {
 /// Intervalo de ruído com negatividade ICO não nula e clássica nula.
 pub fn ico_region(local_pauli: bool) -> ICORegion {
     let zero_classical: f64 = 0.92 / 1.45;
-    let zero_ico: f64 = if local_pauli {
-        1.15
-    } else {
-        1.0 / 1.15
-    };
+    let zero_ico: f64 = if local_pauli { 1.15 } else { 1.0 / 1.15 };
     ICORegion {
         noise_low: zero_classical,
         noise_high: zero_ico,

@@ -8,7 +8,7 @@
 use arkhe_blink_bridge::anth::{AnthActionType, AnthRiskLevel, RuntimeSandboxVerifier};
 use arkhe_blink_bridge::{
     AnthError, ArkheError, BridgeError, MevError, UnifiedBlinkBridge, UnifiedTransaction,
-    ARKHE_INVARIANTS, ANTH_INVARIANTS, MEV_INVARIANTS,
+    ANTH_INVARIANTS, ARKHE_INVARIANTS, MEV_INVARIANTS,
 };
 
 fn happy_tx() -> UnifiedTransaction {
@@ -35,7 +35,10 @@ fn consolidacao_cobre_16_invariantes() {
     assert_eq!(MEV_INVARIANTS.len(), 6);
     assert_eq!(ANTH_INVARIANTS.len(), 6);
     assert_eq!(ARKHE_INVARIANTS.len(), 4);
-    assert_eq!(MEV_INVARIANTS.len() + ANTH_INVARIANTS.len() + ARKHE_INVARIANTS.len(), 16);
+    assert_eq!(
+        MEV_INVARIANTS.len() + ANTH_INVARIANTS.len() + ARKHE_INVARIANTS.len(),
+        16
+    );
 }
 
 /// Fluxo feliz: a transação atravessa as 16 verificações e emite o recibo.
@@ -61,7 +64,10 @@ fn mev_004_searcher_validation_rejects_untrusted() {
     let mut tx = happy_tx();
     tx.searcher_id = Some("untrusted_searcher".to_string());
     let err = bridge.process_transaction(tx).unwrap_err();
-    assert!(matches!(err, BridgeError::Mev(MevError::SearcherUnauthorized)));
+    assert!(matches!(
+        err,
+        BridgeError::Mev(MevError::SearcherUnauthorized)
+    ));
 }
 
 /// MEV-005: as seis chains canónicas são suportadas.
@@ -98,7 +104,10 @@ fn anth_006_realtime_intervention_blocks_critical() {
     let mut tx = happy_tx();
     tx.risk_level = AnthRiskLevel::Critical;
     let err = bridge.process_transaction(tx).unwrap_err();
-    assert!(matches!(err, BridgeError::Anth(AnthError::RealtimeIntervention)));
+    assert!(matches!(
+        err,
+        BridgeError::Anth(AnthError::RealtimeIntervention)
+    ));
 }
 
 /// ANTH-005: desvio persistente do selo viola o sandbox runtime após o teto.
@@ -122,8 +131,17 @@ fn anth_005_runtime_sandbox_drift_detected() {
 #[test]
 fn bridge_state_queries() {
     let bridge = UnifiedBlinkBridge::new();
-    assert!(bridge.get_sandbox_status(), "ANTH-005: sandbox deve estar selado");
-    assert!(bridge.verify_config_integrity(), "ANTH-004: configuração íntegra");
+    assert!(
+        bridge.get_sandbox_status(),
+        "ANTH-005: sandbox deve estar selado"
+    );
+    assert!(
+        bridge.verify_config_integrity(),
+        "ANTH-004: configuração íntegra"
+    );
     let stats = bridge.get_mev_stats();
-    assert!(!stats.chain_compatible, "sem submissão ainda — receipt vazio");
+    assert!(
+        !stats.chain_compatible,
+        "sem submissão ainda — receipt vazio"
+    );
 }

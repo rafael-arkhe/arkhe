@@ -11,7 +11,7 @@ extern crate csv;
 extern crate rayon;
 
 use arkhe_xy_simulator::p1_kuramoto::{FreqDist, KuramotoConfig, KuramotoSim};
-use arkhe_xy_simulator::p3_dmi::{ChiralConfig, run_dmi};
+use arkhe_xy_simulator::p3_dmi::{run_dmi, ChiralConfig};
 use rayon::prelude::*;
 
 #[derive(serde::Serialize)]
@@ -69,9 +69,7 @@ fn main() -> anyhow::Result<()> {
     // P3: K in 0.4..1.6, alpha in 0.1..0.8 (driving + energy relaxation).
     let p3_grid: Vec<(f64, f64)> = (4..=16)
         .map(|ki| ki as f64 * 0.1)
-        .flat_map(|k| {
-            [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8].map(move |alpha| (k, alpha))
-        })
+        .flat_map(|k| [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8].map(move |alpha| (k, alpha)))
         .collect();
     let p3: Vec<P3Rec> = p3_grid
         .par_iter()

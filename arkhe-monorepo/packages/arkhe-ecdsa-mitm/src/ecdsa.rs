@@ -10,7 +10,7 @@
 use k256::ecdsa::{RecoveryId, Signature as EcdsaSignature, SigningKey, VerifyingKey};
 use sha3::{Digest, Keccak256};
 
-use crate::phase::{PhaseRotation, blend_rotation};
+use crate::phase::{blend_rotation, PhaseRotation};
 
 /// Erros do protocolo ECDSA·MITM.
 #[derive(Debug, thiserror::Error)]

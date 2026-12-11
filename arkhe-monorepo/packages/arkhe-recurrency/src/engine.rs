@@ -232,7 +232,10 @@ mod tests {
     #[test]
     fn brain_body_loop_closes_when_environment_echoes() {
         let mut eng = engine(ArousalRegime::Alert, 0.3);
-        let env = SimulatedEnvironment::with_echo("osint_tweet_1", vec![1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
+        let env = SimulatedEnvironment::with_echo(
+            "osint_tweet_1",
+            vec![1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        );
         let fb = eng
             .act_and_listen("osint_tweet_1", &env, 100)
             .expect("environment must echo");

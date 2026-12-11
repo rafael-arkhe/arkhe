@@ -8,7 +8,7 @@ use arkhe_pott::verify::{
     Domain, MTPReference, Profile, VerifyOptions,
 };
 use arkhe_pott::wire::APPENDIX_A_HEX;
-use arkhe_pott::{receipt, Chain, NodeId, PayloadKind, Receipt, H32, Nonce16};
+use arkhe_pott::{receipt, Chain, NodeId, Nonce16, PayloadKind, Receipt, H32};
 
 /// Reproduces the appendix A vector through the public encode/decode APIs.
 #[test]
@@ -34,7 +34,9 @@ fn appendix_a_bytes() -> Vec<u8> {
     compact
         .as_bytes()
         .chunks_exact(2)
-        .map(|pair| u8::from_str_radix(core::str::from_utf8(pair).expect("ascii"), 16).expect("hex"))
+        .map(|pair| {
+            u8::from_str_radix(core::str::from_utf8(pair).expect("ascii"), 16).expect("hex")
+        })
         .collect()
 }
 
@@ -106,7 +108,12 @@ fn earth_to_mars_header_chain_passes_m2() {
         .append_signed(&dsl.secret, dsl.node, t0 + min_secs(25), t0 + min_secs(50))
         .unwrap();
     chain
-        .append_signed(&mars_gw.secret, mars_gw.node, t0 + min_secs(70), t0 + min_secs(90))
+        .append_signed(
+            &mars_gw.secret,
+            mars_gw.node,
+            t0 + min_secs(70),
+            t0 + min_secs(90),
+        )
         .unwrap();
 
     let opts = VerifyOptions {
@@ -127,7 +134,11 @@ fn earth_to_mars_header_chain_passes_m2() {
         mtp_utc_secs: mtp_utc + 3_000,
         delta_mtp_secs: 3_600,
     };
-    assert!(arrived_before_expiry(verified.terminal_tai, &mtp, opts.safety_delta_secs()));
+    assert!(arrived_before_expiry(
+        verified.terminal_tai,
+        &mtp,
+        opts.safety_delta_secs()
+    ));
 
     // Latency-aware policy for this route (Earth–Mars: 22 min light time).
     assert_eq!(rtt_minutes(22), 44);

@@ -77,7 +77,9 @@ mod tests {
     #[test]
     fn known_action_echoes() {
         let env = SimulatedEnvironment::with_echo("osint_tweet_1", vec![4200.0, 0.3]);
-        let fb = env.wait_for_consequence("osint_tweet_1", 100).expect("must echo");
+        let fb = env
+            .wait_for_consequence("osint_tweet_1", 100)
+            .expect("must echo");
         assert_eq!(fb.action_id, "osint_tweet_1");
         assert_eq!(fb.perception_delta, vec![4200.0, 0.3]);
     }

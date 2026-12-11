@@ -1,4 +1,4 @@
-﻿//! Unit tests: ML-DSA signatures, ML-KEM, and the authenticated layer.
+//! Unit tests: ML-DSA signatures, ML-KEM, and the authenticated layer.
 
 use crate::auth_kem::{auth_decapsulate, auth_encapsulate, PqcKeyMaterial};
 use crate::handshake::{
@@ -39,7 +39,10 @@ fn mlkem_shared_secret_equality() {
     let kp = generate_kem_keypair();
     let (ct, ss_a) = quantum_encapsulate(&kp.encapsulation).expect("encapsulate");
     let ss_b = quantum_decapsulate(&kp.decapsulation, &ct).expect("decapsulate");
-    assert_eq!(ss_a, ss_b, "both parties must derive the same shared secret");
+    assert_eq!(
+        ss_a, ss_b,
+        "both parties must derive the same shared secret"
+    );
     assert_eq!(ss_a.len(), 32, "ML-KEM-768 shared secret is 32 bytes");
 }
 
@@ -50,14 +53,20 @@ fn mlkem_tampered_ciphertext_derives_different_secret() {
     let n = ct.len();
     ct[n - 1] ^= 0x01;
     let ss_b = quantum_decapsulate(&kp.decapsulation, &ct).expect("decapsulate");
-    assert_ne!(ss_a, ss_b, "a perturbed capsule must not reproduce the secret");
+    assert_ne!(
+        ss_a, ss_b,
+        "a perturbed capsule must not reproduce the secret"
+    );
 }
 
 #[test]
 fn mlkem_distinct_keypair_gives_distinct_secrets() {
     let a = generate_kem_keypair();
     let b = generate_kem_keypair();
-    assert_ne!(a.encapsulation, b.encapsulation, "fresh keypairs must differ");
+    assert_ne!(
+        a.encapsulation, b.encapsulation,
+        "fresh keypairs must differ"
+    );
 }
 
 #[test]
@@ -66,9 +75,11 @@ fn auth_kem_roundtrip_derives_matching_secret() {
     let bob = PqcKeyMaterial::generate();
     let label = b"arkhe:channel-a";
     let (auth, ss_alice) = auth_encapsulate(&alice.signer, &bob.identity, label).expect("encap");
-    let ss_bob =
-        auth_decapsulate(&alice.identity, &bob.kem.decapsulation, &auth).expect("decap");
-    assert_eq!(ss_alice, ss_bob, "authenticated KEM must agree on the secret");
+    let ss_bob = auth_decapsulate(&alice.identity, &bob.kem.decapsulation, &auth).expect("decap");
+    assert_eq!(
+        ss_alice, ss_bob,
+        "authenticated KEM must agree on the secret"
+    );
 }
 
 #[test]
@@ -109,11 +120,19 @@ fn three_way_handshake_converges_on_shared_secret() {
     let responder = PqcKeyMaterial::generate();
     let hello = initiator_hello(&initiator, 1);
     let (resp, ss_responder) = responder_ack(&responder, &hello).expect("ack");
-    let ss_initiator =
-        initiator_finalize_ss(&initiator, &hello, &resp).expect("finalize");
-    assert_eq!(ss_initiator, ss_responder, "3WH shared secret must converge");
+    let ss_initiator = initiator_finalize_ss(&initiator, &hello, &resp).expect("finalize");
+    assert_eq!(
+        ss_initiator, ss_responder,
+        "3WH shared secret must converge"
+    );
 
     let c = confirm_ss(&ss_initiator);
-    assert!(verify_confirm(&ss_responder, &c), "confirm digest must be accepted");
-    assert!(!verify_confirm(b"wrong-secret", &c), "wrong secret must not confirm");
+    assert!(
+        verify_confirm(&ss_responder, &c),
+        "confirm digest must be accepted"
+    );
+    assert!(
+        !verify_confirm(b"wrong-secret", &c),
+        "wrong secret must not confirm"
+    );
 }

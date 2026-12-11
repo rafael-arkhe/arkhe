@@ -43,7 +43,12 @@ impl PqcWallet {
             identity: active.identity.clone(),
             status: KeyStatus::Active,
         };
-        Self { active, active_serial: 0, history: vec![entry], next_serial: 1 }
+        Self {
+            active,
+            active_serial: 0,
+            history: vec![entry],
+            next_serial: 1,
+        }
     }
 
     pub fn active_identity(&self) -> &PqcIdentity {
@@ -84,7 +89,9 @@ impl PqcWallet {
     }
 
     pub fn is_active(&self, id: &PqcIdentity) -> bool {
-        self.history.iter().any(|e| e.identity == *id && e.status == KeyStatus::Active)
+        self.history
+            .iter()
+            .any(|e| e.identity == *id && e.status == KeyStatus::Active)
     }
 
     pub fn find_entry(&self, id: &PqcIdentity) -> Option<&WalletEntry> {

@@ -4,7 +4,7 @@ use arkhe_timechain::block::TimeBlock;
 use arkhe_timechain::encode_echo;
 use arkhe_timechain::retro::EchoSignal;
 use arkhe_timechain::utxo::FluxLedger;
-use arkhe_timechain::{consensus, BlockHash, simulate_network};
+use arkhe_timechain::{consensus, simulate_network, BlockHash};
 
 #[test]
 fn full_network_simulates_and_echoes() {
@@ -30,7 +30,10 @@ fn loop_closure_finality_in_network() {
         .map(|i| EchoSignal::new(i, 3, 3, 0.0, 4.0, 0.31, 0.4, 0.5, vec![]))
         .collect();
     let res = consensus::loop_closure(&candidate, &echoes, 0.5, 0.6);
-    assert!(res.block_final, "5/5 constructive majority finalises: {res:?}");
+    assert!(
+        res.block_final,
+        "5/5 constructive majority finalises: {res:?}"
+    );
     assert_eq!(res.total_echoes, 5);
 }
 
@@ -48,8 +51,8 @@ fn utxo_ledger_reconnects_flux() {
 #[tokio::test]
 async fn udp_echo_roundtrip_loopback() {
     use arkhe_mhd::PlasmaConfig;
-    use arkhe_timechain::{decode_echo, udp_recv_echo, udp_send_echo};
     use arkhe_timechain::Node;
+    use arkhe_timechain::{decode_echo, udp_recv_echo, udp_send_echo};
 
     let config = PlasmaConfig::new(10, 8, 1.0, 0.8, 1e-3).unwrap();
     let node = Node::new(0, config, 1);
@@ -65,8 +68,5 @@ async fn udp_echo_roundtrip_loopback() {
     assert_eq!(got.node_id, echo.node_id);
     assert_eq!(got.strength, echo.strength);
     assert_eq!(got.wavenumber, echo.wavenumber);
-    assert_eq!(
-        decode_echo(&encode_echo(&echo)).unwrap().phase,
-        echo.phase
-    );
+    assert_eq!(decode_echo(&encode_echo(&echo)).unwrap().phase, echo.phase);
 }

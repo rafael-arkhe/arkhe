@@ -116,7 +116,9 @@ impl CoherenceEvidence {
     ) -> Result<Self, CoherenceError> {
         let eps_tut = eps_tut.to_finite().ok_or(CoherenceError::NonFiniteFloat)?;
         let eps_obs = eps_obs.to_finite().ok_or(CoherenceError::NonFiniteFloat)?;
-        let coherence_r = coherence_r.to_finite().ok_or(CoherenceError::NonFiniteFloat)?;
+        let coherence_r = coherence_r
+            .to_finite()
+            .ok_or(CoherenceError::NonFiniteFloat)?;
 
         // Governance rules (loopseal / ethics family).
         if !dft_verified {
@@ -256,6 +258,9 @@ mod tests {
         let h_no_readback = honest.hash();
         honest.read_back_ok = Some(true); // claimed, but no channel!
         let h_claimed = honest.hash();
-        assert_ne!(h_no_readback, h_claimed, "faked read-back must change digest");
+        assert_ne!(
+            h_no_readback, h_claimed,
+            "faked read-back must change digest"
+        );
     }
 }
