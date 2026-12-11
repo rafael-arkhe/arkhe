@@ -30,11 +30,12 @@ automática de props.
 
 ## 2. Requisitos
 
-|                                               | Versão                  |
-| --------------------------------------------- | ----------------------- |
-| Node (CI e spec)                              | `24.21.0` (LTS Krypton) |
-| Node (máquina local onde isto foi construído) | **`22.22.0`**           |
-| npm                                           | `11.16.0`               |
+| | Versão |
+|---|---|
+| Node (CI e spec) | `24.21.0` (LTS Krypton) |
+| Node (máquina local onde isto foi construído) | **`22.22.0`** |
+| npm | `11.16.0` |
+| Rust toolchain | `cargo` + alvo `wasm32-unknown-unknown` + `wasm-bindgen-cli` na mesma versão resolvida por `safe-core-monorepo/crates/arkhe-verify-wasm` |
 
 A divergência de Node é real e está detalhada na secção 7.
 `package.json` declara `engines.node: ">=22.22.2"` (o mínimo exigido pelo
@@ -52,7 +53,15 @@ npm install          # instala a árvore exacta (pins, sem faixas)
 npm run dev          # storybook dev na porta 6006  (verificado: 200, 26 stories)
 npm run storybook    # alias do anterior
 
-# Verificação
+# Pré-build WASM (compila `arkhe-verify-wasm` para `pkg-web/` quando ausente ou desactualizado)
+npm run build:wasm           # salta o Cargo se `pkg-web/` for mais recente que as fontes Rust
+npm run build:wasm -- --force # força recompilação limpa
+
+# Aplicação web (executa `build:wasm` automaticamente)
+npm run dev:app              # servidor de desenvolvimento da app
+npm run build:app            # build de produção da app → dist-app/
+
+# Verificação (executam `build:wasm` automaticamente)
 npm run typecheck    # tsc nos dois tsconfig (app + node)
 npm test             # vitest run
 npm run test:coverage # vitest run --coverage (thresholds aplicados)
@@ -65,6 +74,13 @@ ARKHE_CONTRAST_REPORT=1 npx vitest run test/contrast.test.ts
 
 ### Scripts e o que realmente fazem
 
+- `build:wasm` — corre `scripts/ensure-wasm.mjs`: verifica `cargo`, o alvo
+  `wasm32-unknown-unknown` e a versão exacta do `wasm-bindgen-cli` (derivada via
+  `cargo tree`), compila `safe-core-monorepo/crates/arkhe-verify-wasm` e gera
+  `pkg-web/` (não rastreado no git). Salta a compilação quando `pkg-web/` está
+  actualizado; aceita `--force` para forçar rebuild. Invocado automaticamente por
+  `dev:app`, `build:app`, `typecheck` e `test` (e herdado pelo Tauri via
+  `dev:app` / `build:app`).
 - `build` — build de **biblioteca** (`dist/index.js` ESM + `dist/arkhe-ui.css`).
   `react`/`react-dom` ficam externos. Não emite `.d.ts` (ver secção 7).
 - `preview` — `vite preview` serve `dist/`, não o Storybook.

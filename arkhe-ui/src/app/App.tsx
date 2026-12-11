@@ -1,4 +1,5 @@
 import { type FormEvent, useCallback, useEffect, useState } from 'react';
+import { ChevronDown, ChevronRight, X } from 'lucide-react';
 
 import {
   Badge,
@@ -9,7 +10,10 @@ import {
   CardFooter,
   CardHeader,
   CardTitle,
+  FileDropzone,
+  IconButton,
   Input,
+  Textarea,
 } from '@arkhe/ui';
 
 import {
@@ -18,6 +22,12 @@ import {
   type InspectionResult,
   type ModelInspection,
 } from './gguf-adapter';
+import {
+  formatFileSize,
+  parseIntakeFiles,
+  roleLabel,
+  type AttachedFileMeta,
+} from './intake-parser';
 import {
   checkForUpdate,
   updaterRuntimeAvailable,
@@ -69,6 +79,10 @@ export function App() {
   const [wasmAttempt, setWasmAttempt] = useState(0);
   const [attestationJson, setAttestationJson] = useState('');
   const [trustRootJson, setTrustRootJson] = useState('');
+  const [attachedFiles, setAttachedFiles] = useState<AttachedFileMeta[]>([]);
+  const [intakeErrors, setIntakeErrors] = useState<string[]>([]);
+  const [intakeAnnouncement, setIntakeAnnouncement] = useState('');
+  const [manualOpen, setManualOpen] = useState(false);
   const [report, setReport] = useState<AttestationReport | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
 
@@ -114,12 +128,58 @@ export function App() {
     setWasmAttempt((attempt) => attempt + 1);
   }, [wasm.kind]);
 
+  const onFilesSelected = useCallback((files: File[]) => {
+    void parseIntakeFiles(files).then((result) => {
+      if (result.attestationJson !== undefined) {
+        setAttestationJson(result.attestationJson);
+      }
+      if (result.trustRootJson !== undefined) {
+        setTrustRootJson(result.trustRootJson);
+      }
+
+      if (result.attached.length > 0) {
+        setAttachedFiles((previous) => {
+          let next = [...previous];
+          for (const item of result.attached) {
+            if (item.role === 'bundle') {
+              next = [item];
+            } else {
+              next = next.filter((existing) => existing.role !== 'bundle' && existing.role !== item.role);
+              next.push(item);
+            }
+          }
+          return next;
+        });
+        const summary = result.attached
+          .map((item) => `${item.name} carregado como ${roleLabel(item.role)}`)
+          .join('; ');
+        setIntakeAnnouncement(`${summary}.`);
+      } else if (result.errors.length > 0) {
+        setIntakeAnnouncement('Nenhum ficheiro válido foi carregado.');
+      }
+
+      setIntakeErrors(result.errors);
+    });
+  }, []);
+
+  const onRemoveFile = useCallback((file: AttachedFileMeta) => {
+    setAttachedFiles((previous) => previous.filter((item) => item.id !== file.id));
+    if (file.role === 'attestation' || file.role === 'bundle') {
+      setAttestationJson('');
+    }
+    if (file.role === 'trust-root' || file.role === 'bundle') {
+      setTrustRootJson('');
+    }
+    setIntakeErrors([]);
+    setIntakeAnnouncement(`${file.name} removido.`);
+  }, []);
+
   const onSubmit = useCallback(
     (event: FormEvent<HTMLFormElement>) => {
       event.preventDefault();
       if (wasm.kind !== 'ready') return;
       try {
-        setReport(wasm.api.verifyAttestation(attestationJson, trustRootJson));
+        setReport(api.verifyAttestation(nextAttestation, nextTrustRoot));
         setFailure(null);
       } catch (error: unknown) {
         // O crate não lança sobre bytes não confiáveis; o que pode falhar aqui
@@ -128,8 +188,41 @@ export function App() {
         setFailure(error instanceof Error ? error.message : String(error));
       }
     },
-    [wasm, attestationJson, trustRootJson],
+    [],
   );
+
+  const onSubmit = useCallback(
+    (event: FormEvent<HTMLFormElement>) => {
+      event.preventDefault();
+      if (wasm.kind !== 'ready') return;
+      verifyAttestationNow(wasm.api, attestationJson, trustRootJson);
+    },
+    [wasm, attestationJson, trustRootJson, verifyAttestationNow],
+  );
+
+  const onLoadSample = useCallback(() => {
+    setAttestationJson(VALID_SAMPLE_ATTESTATION_JSON);
+    setTrustRootJson(VALID_SAMPLE_TRUST_ROOT_JSON);
+    if (wasm.kind === 'ready') {
+      verifyAttestationNow(wasm.api, VALID_SAMPLE_ATTESTATION_JSON, VALID_SAMPLE_TRUST_ROOT_JSON);
+    }
+  }, [wasm, verifyAttestationNow]);
+
+  const onTamperDemo = useCallback(() => {
+    if (wasm.kind !== 'ready') return;
+    const useSampleFallback =
+      attestationJson.trim() === '' || !canTamperAttestationJson(attestationJson);
+    const nextAttestation = tamperAttestationJson(
+      useSampleFallback ? VALID_SAMPLE_ATTESTATION_JSON : attestationJson,
+    );
+    const nextTrustRoot = useSampleFallback ? VALID_SAMPLE_TRUST_ROOT_JSON : trustRootJson;
+
+    setAttestationJson(nextAttestation);
+    if (useSampleFallback) {
+      setTrustRootJson(nextTrustRoot);
+    }
+    verifyAttestationNow(wasm.api, nextAttestation, nextTrustRoot);
+  }, [wasm, attestationJson, trustRootJson, verifyAttestationNow]);
 
   const canVerify = wasm.kind === 'ready' && attestationJson.trim() !== '';
 
@@ -263,88 +356,164 @@ export function App() {
           </form>
         </Card>
 
-        {failure !== null && (
-          <Card variant="surface" role="alert">
-            <CardHeader>
-              <CardTitle as="h2">Falha ao verificar</CardTitle>
-              <CardDescription>
-                Isto não é um veredito: o verificador não chegou a produzir um relatório.
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              {/* biome-ignore lint/a11y/useSemanticElements: scrollable <pre> keeps region role for axe scrollable-region-focusable */}
-              <pre
-                className="app-failure__detail"
-                // biome-ignore lint/a11y/noNoninteractiveTabindex: scrollable <pre> must be keyboard-focusable
-                tabIndex={0}
-                role="region"
-                aria-label="Detalhes do erro"
-              >
-                {failure}
-              </pre>
-            </CardContent>
-          </Card>
-        )}
+      <Card>
+        <form onSubmit={onSubmit} aria-busy={wasm.kind === 'loading'}>
+          <CardHeader>
+            <CardTitle as="h2">Atestação e trust root</CardTitle>
+            <CardDescription>
+              O JSON da atestação e a lista de chaves públicas em que se confia (array de chaves em
+              hex).
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="app-form__fields">
+            <FileDropzone
+              accept=".json,application/json"
+              multiple
+              label="Arraste os ficheiros de atestação e trust root (.json) ou selecione do computador"
+              description="Classificação automática de atestação e trust root · Máx. 5 MB por ficheiro"
+              buttonLabel="Selecionar ficheiros"
+              invalid={intakeErrors.length > 0}
+              statusAnnouncement={intakeAnnouncement}
+              onFilesSelected={onFilesSelected}
+            />
 
-        {report !== null && <ReportCard report={report} />}
+            {intakeErrors.length > 0 && (
+              <div className="app-intake__errors" role="alert">
+                {intakeErrors.map((message) => (
+                  <p key={message} className="app-intake__error-item">
+                    {message}
+                  </p>
+                ))}
+              </div>
+            )}
 
-        <Card>
-          <form onSubmit={onInspect} aria-busy={inspecting}>
-            <CardHeader>
-              <div className="app-result__heading">
-                <CardTitle as="h2">Modelo GGUF — núcleo nativo</CardTitle>
-                <Badge status={nativeAvailable ? 'verified' : 'pending'}>
-                  {nativeAvailable ? 'núcleo nativo: disponível' : 'núcleo nativo: indisponível'}
-                </Badge>
-              </div>
-              <CardDescription>
-                Lê o arquivo <em>no processo Rust</em> e devolve o SHA-256 e o cabeçalho dos{' '}
-                <strong>mesmos</strong> bytes, pelo comando{' '}
-                <code className="app__code">inspect_gguf_model</code>. Os bytes não atravessam o IPC
-                — é por isso que esta rota existe ao lado da do WASM.
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="app-form__fields">
-              <div className="app-form__field">
-                <label htmlFor="model-path" className="app-form__label">
-                  Caminho do modelo
-                </label>
-                <Input
-                  id="model-path"
-                  name="model-path"
-                  value={modelPath}
-                  onChange={(event) => setModelPath(event.target.value)}
-                  placeholder="C:\modelos\modelo.gguf"
-                  autoComplete="off"
-                  spellCheck={false}
-                />
-              </div>
-              {/*
-              Degradação honesta: fora do Tauri não há processo nativo. Diz-se o
-              que não está disponível e o que continua a funcionar, em vez de
-              esconder o formulário ou falhar em silêncio.
-            */}
-              {!nativeAvailable && (
-                <p className="app__hint" role="note">
-                  Não há processo nativo a atender: esta página está a correr fora do Tauri (no
-                  navegador), onde não existe acesso ao sistema de ficheiros. A verificação de
-                  atestações acima continua a funcionar — é WASM. Para inspeccionar um modelo,
-                  correr <code className="app__code">npm run tauri:dev</code>.
-                </p>
-              )}
-            </CardContent>
-            <CardFooter>
-              <Button
-                type="submit"
-                disabled={!nativeAvailable || modelPath.trim() === '' || inspecting}
+            {attachedFiles.length > 0 && (
+              <ul className="app-intake__files" aria-label="Ficheiros carregados">
+                {attachedFiles.map((file) => (
+                  <li key={file.id} className="app-intake__file-row">
+                    <div className="app-intake__file-info">
+                      <span className="app-intake__file-name">{file.name}</span>
+                      <span className="app-intake__file-size">{formatFileSize(file.size)}</span>
+                      <Badge status="verified">{roleLabel(file.role)}</Badge>
+                    </div>
+                    <IconButton
+                      size="sm"
+                      aria-label={`Remover ${file.name}`}
+                      onClick={() => onRemoveFile(file)}
+                    >
+                      <X size={15} strokeWidth={1.75} aria-hidden="true" />
+                    </IconButton>
+                  </li>
+                ))}
+              </ul>
+            )}
+
+            <div className="app-disclosure">
+              <button
+                type="button"
+                className="app-disclosure__trigger"
+                aria-expanded={manualOpen}
+                aria-controls="manual-json-editor"
+                onClick={() => setManualOpen((open) => !open)}
               >
-                Inspecionar
-              </Button>
-              <span className="app__hint" role="status" aria-live="polite">
-                {inspecting ? 'a ler o arquivo…' : null}
-              </span>
-            </CardFooter>
-          </form>
+                <span>Editar JSON manualmente</span>
+                {manualOpen ? (
+                  <ChevronDown
+                    size={15}
+                    strokeWidth={1.75}
+                    className="app-disclosure__chevron"
+                    aria-hidden="true"
+                  />
+                ) : (
+                  <ChevronRight
+                    size={15}
+                    strokeWidth={1.75}
+                    className="app-disclosure__chevron"
+                    aria-hidden="true"
+                  />
+                )}
+              </button>
+
+              <div
+                id="manual-json-editor"
+                className="app-disclosure__panel"
+                hidden={!manualOpen}
+              >
+                <div className="app-form__field">
+                  <label htmlFor="attestation" className="app-form__label">
+                    Atestação (JSON)
+                  </label>
+                  <Textarea
+                    id="attestation"
+                    name="attestation"
+                    monospace
+                    rows={6}
+                    value={attestationJson}
+                    onChange={(event) => setAttestationJson(event.target.value)}
+                    placeholder='{"payload_b64":"…","merkle_root_hex":"…", …}'
+                    autoComplete="off"
+                    spellCheck={false}
+                  />
+                </div>
+                <div className="app-form__field">
+                  <label htmlFor="trust-root" className="app-form__label">
+                    Trust root (JSON)
+                  </label>
+                  <Textarea
+                    id="trust-root"
+                    name="trust-root"
+                    monospace
+                    rows={4}
+                    value={trustRootJson}
+                    onChange={(event) => setTrustRootJson(event.target.value)}
+                    placeholder='["1f8f…c2","a30b…77"]'
+                    autoComplete="off"
+                    spellCheck={false}
+                  />
+                </div>
+              </div>
+            </div>
+          </CardContent>
+          <CardFooter className="app-form__actions">
+            <Button type="submit" disabled={!canVerify}>
+              Verificar
+            </Button>
+            <Button type="button" variant="secondary" onClick={onLoadSample}>
+              Carregar exemplo válido
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={onTamperDemo}
+              disabled={wasm.kind !== 'ready'}
+            >
+              Simular adulteração
+            </Button>
+            <span className="app__hint" role="status" aria-live="polite">
+              {wasm.kind === 'loading' ? 'a carregar o verificador…' : null}
+            </span>
+          </CardFooter>
+        </form>
+      </Card>
+
+      {failure !== null && (
+        <Card variant="surface" role="alert">
+          <CardHeader>
+            <CardTitle as="h2">Falha ao verificar</CardTitle>
+            <CardDescription>
+              Isto não é um veredito: o verificador não chegou a produzir um relatório.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <pre
+              className="app-failure__detail"
+              tabIndex={0}
+              role="region"
+              aria-label="Detalhes do erro — verificação"
+            >
+              {failure}
+            </pre>
+          </CardContent>
         </Card>
 
         {inspection !== null && <InspectionCard result={inspection} />}
@@ -499,7 +668,7 @@ function InspectionCard({ result }: { result: InspectionResult }) {
             // biome-ignore lint/a11y/noNoninteractiveTabindex: scrollable <pre> must be keyboard-focusable
             tabIndex={0}
             role="region"
-            aria-label="Detalhes do erro"
+            aria-label="Detalhes do erro — inspecção"
           >
             {result.message}
           </pre>
@@ -631,7 +800,7 @@ function UpdateResultCard({ result }: { result: UpdateCheck }) {
             // biome-ignore lint/a11y/noNoninteractiveTabindex: scrollable <pre> must be keyboard-focusable
             tabIndex={0}
             role="region"
-            aria-label="Detalhes do erro"
+            aria-label="Detalhes do erro — actualizações"
           >
             {result.message}
           </pre>

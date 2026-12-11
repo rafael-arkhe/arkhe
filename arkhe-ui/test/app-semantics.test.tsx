@@ -37,9 +37,18 @@ vi.mock('../src/app/updater-adapter', () => ({
 }));
 
 import { App } from '../src/app/App';
+import {
+  tamperAttestationJson,
+  VALID_SAMPLE_ATTESTATION_JSON,
+  VALID_SAMPLE_TRUST_ROOT_JSON,
+} from '../src/app/sample-fixtures';
 
-function setInputValue(input: HTMLInputElement, value: string): void {
-  const descriptor = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+function setInputValue(input: HTMLInputElement | HTMLTextAreaElement, value: string): void {
+  const proto =
+    input instanceof HTMLTextAreaElement
+      ? HTMLTextAreaElement.prototype
+      : HTMLInputElement.prototype;
+  const descriptor = Object.getOwnPropertyDescriptor(proto, 'value');
   act(() => {
     descriptor?.set?.call(input, value);
     input.dispatchEvent(new Event('input', { bubbles: true }));
@@ -244,5 +253,148 @@ describe('App semantics — landmarks e hierarquia de cabeçalhos', () => {
       runOnly: { type: 'rule', values: HEADING_AND_LANDMARK_RULES },
     });
     expect(results.violations).toEqual([]);
+  });
+
+  it('carrega exemplo válido e simula adulteração actualizando inputs, ReportCard, cabeçalhos e landmarks', async () => {
+    verifyState.verifyAttestation
+      .mockReturnValueOnce({
+        ok: true,
+        sha256: true,
+        signature: true,
+        inclusion: true,
+        quorum: true,
+        error: null,
+      })
+      .mockReturnValueOnce({
+        ok: false,
+        sha256: true,
+        signature: true,
+        inclusion: false,
+        quorum: true,
+        error: 'merkle inclusion proof invalid',
+      });
+
+    const { container } = render(<App />);
+    await flushMicrotasks();
+
+    const attestationInput = container.querySelector('#attestation') as HTMLInputElement;
+    const trustRootInput = container.querySelector('#trust-root') as HTMLInputElement;
+    const loadSampleButton = [...container.querySelectorAll('button')].find(
+      (btn) => btn.textContent === 'Carregar exemplo válido',
+    ) as HTMLButtonElement;
+    const tamperButton = [...container.querySelectorAll('button')].find(
+      (btn) => btn.textContent === 'Simular adulteração',
+    ) as HTMLButtonElement;
+
+    expect(loadSampleButton).toBeDefined();
+    expect(tamperButton).toBeDefined();
+    expect(tamperButton.disabled).toBe(false);
+
+    // 1. Carregar exemplo válido
+    click(loadSampleButton);
+
+    expect(attestationInput.value).toBe(VALID_SAMPLE_ATTESTATION_JSON);
+    expect(trustRootInput.value).toBe(VALID_SAMPLE_TRUST_ROOT_JSON);
+    expect(verifyState.verifyAttestation).toHaveBeenLastCalledWith(
+      VALID_SAMPLE_ATTESTATION_JSON,
+      VALID_SAMPLE_TRUST_ROOT_JSON,
+    );
+    expect(container.textContent).toContain('Verificada');
+
+    // 2. Simular adulteração sobre o exemplo carregado
+    const expectedTampered = tamperAttestationJson(VALID_SAMPLE_ATTESTATION_JSON);
+    click(tamperButton);
+
+    expect(attestationInput.value).toBe(expectedTampered);
+    expect(trustRootInput.value).toBe(VALID_SAMPLE_TRUST_ROOT_JSON);
+    expect(verifyState.verifyAttestation).toHaveBeenLastCalledWith(
+      expectedTampered,
+      VALID_SAMPLE_TRUST_ROOT_JSON,
+    );
+    expect(container.textContent).toContain('Parcial');
+
+    expect([...container.querySelectorAll('h2')].map((el) => el.textContent)).toEqual([
+      'Atestação e trust root',
+      'Resultado',
+      'Modelo GGUF — núcleo nativo',
+      'Actualizações da aplicação',
+    ]);
+    expect(container.querySelectorAll('h3, h4, h5, h6')).toHaveLength(0);
+
+    const results = await axe.run(container, {
+      runOnly: { type: 'rule', values: HEADING_AND_LANDMARK_RULES },
+    });
+    expect(results.violations).toEqual([]);
+  });
+
+  it('trata casos-limite dos botões de exemplo e adulteração (loading, JSON malformado e limpeza de falha)', async () => {
+    let resolveWasm!: (api: VerifyApi) => void;
+    verifyState.loadVerify.mockReturnValueOnce(
+      new Promise<VerifyApi>((resolve) => {
+        resolveWasm = resolve;
+      }),
+    );
+
+    const { container } = render(<App />);
+
+    const attestationInput = container.querySelector('#attestation') as HTMLInputElement;
+    const trustRootInput = container.querySelector('#trust-root') as HTMLInputElement;
+    const verifyButton = container.querySelector('button[type="submit"]') as HTMLButtonElement;
+    const loadSampleButton = [...container.querySelectorAll('button')].find(
+      (btn) => btn.textContent === 'Carregar exemplo válido',
+    ) as HTMLButtonElement;
+    const tamperButton = [...container.querySelectorAll('button')].find(
+      (btn) => btn.textContent === 'Simular adulteração',
+    ) as HTMLButtonElement;
+
+    // Enquanto WASM carrega: Simular adulteração desactivado; Carregar exemplo válido preenche os campos sem lançar
+    expect(tamperButton.disabled).toBe(true);
+    click(loadSampleButton);
+    expect(attestationInput.value).toBe(VALID_SAMPLE_ATTESTATION_JSON);
+    expect(trustRootInput.value).toBe(VALID_SAMPLE_TRUST_ROOT_JSON);
+    expect(verifyState.verifyAttestation).not.toHaveBeenCalled();
+
+    // Quando WASM fica pronto, Verificar e Simular adulteração ficam activos
+    await act(async () => {
+      resolveWasm({
+        verifyAttestation: (a, t) => verifyState.verifyAttestation(a, t),
+      });
+      await Promise.resolve();
+    });
+    expect(verifyButton.disabled).toBe(false);
+    expect(tamperButton.disabled).toBe(false);
+
+    // Simular uma falha prévia e depois recuperar com JSON malformado + Simular adulteração
+    verifyState.verifyAttestation.mockImplementationOnce(() => {
+      throw new Error('falha inesperada');
+    });
+    const verifyForm = attestationInput.closest('form')!;
+    act(() => {
+      verifyForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    expect(container.textContent).toContain('Falha ao verificar');
+
+    setInputValue(attestationInput, '{json malformado');
+    setInputValue(trustRootInput, 'invalido');
+    verifyState.verifyAttestation.mockReturnValueOnce({
+      ok: false,
+      sha256: true,
+      signature: true,
+      inclusion: false,
+      quorum: true,
+      error: 'merkle inclusion proof invalid',
+    });
+
+    click(tamperButton);
+
+    const expectedTampered = tamperAttestationJson(VALID_SAMPLE_ATTESTATION_JSON);
+    expect(attestationInput.value).toBe(expectedTampered);
+    expect(trustRootInput.value).toBe(VALID_SAMPLE_TRUST_ROOT_JSON);
+    expect(verifyState.verifyAttestation).toHaveBeenLastCalledWith(
+      expectedTampered,
+      VALID_SAMPLE_TRUST_ROOT_JSON,
+    );
+    expect(container.textContent).not.toContain('Falha ao verificar');
+    expect(container.textContent).toContain('Resultado');
   });
 });

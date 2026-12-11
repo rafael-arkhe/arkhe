@@ -38,8 +38,12 @@ function createDeferred<T>() {
   return { promise, resolve, reject };
 }
 
-function setInputValue(input: HTMLInputElement, value: string): void {
-  const descriptor = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+function setInputValue(input: HTMLInputElement | HTMLTextAreaElement, value: string): void {
+  const proto =
+    input instanceof HTMLTextAreaElement
+      ? HTMLTextAreaElement.prototype
+      : HTMLInputElement.prototype;
+  const descriptor = Object.getOwnPropertyDescriptor(proto, 'value');
   act(() => {
     descriptor?.set?.call(input, value);
     input.dispatchEvent(new Event('input', { bubbles: true }));
@@ -384,7 +388,7 @@ describe('App accessibility — live regions, aria-busy, and focusable failure d
     for (const detail of details) {
       expect(detail.getAttribute('tabindex')).toBe('0');
       expect(detail.getAttribute('role')).toBe('region');
-      expect(detail.getAttribute('aria-label')).toBe('Detalhes do erro');
+      expect(detail.getAttribute('aria-label')).toContain('Detalhes do erro');
       detail.focus();
       expect(document.activeElement).toBe(detail);
     }
