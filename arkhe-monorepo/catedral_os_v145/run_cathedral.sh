@@ -16,4 +16,4 @@ python test_e2e.py
 
 echo ""
 echo "==> Pronto. Para iniciar o servidor:"
-echo "    python cathedral_orchestrator.py"
+echo "    CATHEDRAL_PASS='<sua-senha-forte>' python cathedral_orchestrator.py"
