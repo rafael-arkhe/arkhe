@@ -24,13 +24,10 @@ use arkhe_verify::merkle_root_from_leaves;
 use arkhe_verify::{ConsistencyProof, RekorClient, RekorError};
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
-use ct_merkle::mem_backed_tree::MemoryBackedTree;
 use mockito::Matcher;
-use sha2::Sha256;
 
 /// Um corpo de resposta de `/api/v1/log/entries` com uma prova de inclusão
-/// **de verdade**: 5 folhas, a folha 2 provada, montada com o mesmo pin
-/// (`ct-merkle` 0.3.0) que o core usa.
+/// **de verdade**: 5 folhas, a folha 2 provada.
 struct Fixture {
     body_b64: String,
     root_hex: String,
@@ -45,18 +42,15 @@ fn fixture() -> Fixture {
         .collect();
     let leaf_index = 2usize;
 
-    let mut tree = MemoryBackedTree::<Sha256, Vec<u8>>::new();
-    for leaf in &leaves {
-        tree.push(leaf.clone());
-    }
-    let proof = tree.prove_inclusion(leaf_index);
+    let proof = arkhe_verify_primitives::merkle::inclusion_proof(&leaves, leaf_index)
+        .expect("valid leaf index");
 
     Fixture {
         body_b64: BASE64.encode(&leaves[leaf_index]),
         root_hex: encode_hex(&merkle_root_from_leaves(&leaves)),
         leaf_index: leaf_index as u64,
         tree_size: leaves.len() as u64,
-        hashes: proof.as_bytes().chunks(32).map(encode_hex).collect(),
+        hashes: proof.iter().map(|h| encode_hex(h)).collect(),
     }
 }
 

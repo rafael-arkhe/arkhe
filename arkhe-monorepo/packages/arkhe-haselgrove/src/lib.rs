@@ -7,9 +7,6 @@
 
 #![no_std]
 
-extern crate libm;
-extern crate arrayvec;
-
 use core::f64::consts::PI;
 use arrayvec::ArrayVec;
 

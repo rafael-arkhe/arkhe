@@ -11,6 +11,7 @@ memo-reconciliation = ["dep:sha3"]
 
 [dependencies]
 arkhe-core = { path = "../../../kernel/arkhe-core" }
+arkhe-verify-primitives = { path = "../../../../../safe-core-monorepo/crates/arkhe-verify-primitives" }
 blake3.workspace = true
 ed25519-dalek = "2.2.0"
 hex.workspace = true

@@ -7,9 +7,6 @@
 //! Emits `xy_sweep_p1.csv` and `xy_sweep_p3.csv` into the working directory.
 //! Every point follows the 5-seed protocol (mean/std reported).
 
-extern crate csv;
-extern crate rayon;
-
 use arkhe_xy_simulator::p1_kuramoto::{FreqDist, KuramotoConfig, KuramotoSim};
 use arkhe_xy_simulator::p3_dmi::{ChiralConfig, run_dmi};
 use rayon::prelude::*;
