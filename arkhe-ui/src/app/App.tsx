@@ -70,6 +70,7 @@ export function App() {
   const [attestationJson, setAttestationJson] = useState('');
   const [trustRootJson, setTrustRootJson] = useState('');
   const [report, setReport] = useState<AttestationReport | null>(null);
+  const [reportAnnouncementSeq, setReportAnnouncementSeq] = useState(0);
   const [failure, setFailure] = useState<string | null>(null);
 
   // O núcleo nativo é uma capacidade do ambiente, não um estado que a app
@@ -119,6 +120,7 @@ export function App() {
       if (wasm.kind !== 'ready') return;
       try {
         setReport(wasm.api.verifyAttestation(attestationJson, trustRootJson));
+        setReportAnnouncementSeq((seq) => seq + 1);
         setFailure(null);
       } catch (error: unknown) {
         // O crate não lança sobre bytes não confiáveis; o que pode falhar aqui
@@ -168,6 +170,12 @@ export function App() {
       setChecking(false);
     });
   }, [checking]);
+
+  const reportStatus = failure === null && report !== null ? formatReportStatus(report) : '';
+  const inspectionStatus =
+    !inspecting && inspection !== null ? formatInspectionStatus(inspection) : '';
+  const updateStatus =
+    !checking && updateCheck !== null ? formatUpdateCheckStatus(updateCheck) : '';
 
   return (
     <div className="app">
@@ -281,6 +289,10 @@ export function App() {
         </Card>
       )}
 
+      <div className="app__sr-only" role="status" aria-live="polite" aria-atomic="true">
+        {reportStatus !== '' ? <span key={reportAnnouncementSeq}>{reportStatus}</span> : null}
+      </div>
+
       {report !== null && <ReportCard report={report} />}
 
       <Card>
@@ -342,6 +354,10 @@ export function App() {
         </form>
       </Card>
 
+      <div className="app__sr-only" role="status" aria-live="polite" aria-atomic="true">
+        {inspectionStatus}
+      </div>
+
       {inspection !== null && <InspectionCard result={inspection} />}
 
       <Card>
@@ -385,6 +401,10 @@ export function App() {
         </CardFooter>
       </Card>
 
+      <div className="app__sr-only" role="status" aria-live="polite" aria-atomic="true">
+        {updateStatus}
+      </div>
+
       {updateCheck !== null && <UpdateResultCard result={updateCheck} />}
       </main>
     </div>
@@ -407,24 +427,57 @@ const VERDICTS = {
   error: { status: 'error', label: 'Rejeitada' },
 } as const;
 
-function ReportCard({ report }: { report: AttestationReport }) {
+function getReportVerdict(report: AttestationReport) {
   const failed = STAGES.filter((stage) => !report[stage.key]).length;
   const verdict =
     report.ok ? VERDICTS.verified : failed === STAGES.length ? VERDICTS.error : VERDICTS.partial;
+  const summary = report.ok
+    ? 'Os quatro estágios do pipeline concordam.'
+    : `${failed} de ${STAGES.length} estágios falharam.`;
+  return { verdict, summary };
+}
+
+function formatReportStatus(report: AttestationReport): string {
+  const { verdict, summary } = getReportVerdict(report);
+  return `Resultado: ${verdict.label}. ${summary}`;
+}
+
+function formatInspectionStatus(result: InspectionResult): string {
+  if (result.kind === 'failed') return '';
+  if (result.kind === 'unavailable') {
+    return 'Inspecção indisponível: sem runtime Tauri.';
+  }
+  return `Inspecção do modelo: ${
+    result.inspection.header.ok ? 'cabeçalho GGUF válido' : 'cabeçalho recusado'
+  }.`;
+}
+
+function formatUpdateCheckStatus(result: UpdateCheck): string {
+  if (result.kind === 'failed') return '';
+  if (result.kind === 'unavailable') {
+    return 'Consulta indisponível: fora do Tauri.';
+  }
+  if (result.kind === 'no-release') {
+    return 'Nada publicado: sem release.';
+  }
+  const available = result.kind === 'available';
+  const heading = available ? 'Actualização disponível' : 'Sem novidade';
+  const badge = available ? `versão ${result.update.version}` : 'já actualizado';
+  return `${heading}: ${badge}. ${updateSummary(result.update, available)}`;
+}
+
+function ReportCard({ report }: { report: AttestationReport }) {
+  const { verdict, summary } = getReportVerdict(report);
 
   return (
-    <Card role="status" aria-live="polite">
+    <Card>
       <CardHeader>
         <div className="app-result__heading">
           <CardTitle as="h2">Resultado</CardTitle>
           {/* O texto do badge carrega o significado; a cor só reforça. */}
           <Badge status={verdict.status}>{verdict.label}</Badge>
         </div>
-        <CardDescription>
-          {report.ok
-            ? 'Os quatro estágios do pipeline concordam.'
-            : `${failed} de ${STAGES.length} estágios falharam.`}
-        </CardDescription>
+        <CardDescription>{summary}</CardDescription>
       </CardHeader>
       <CardContent>
         <ul className="app-result__stages">
@@ -465,7 +518,7 @@ function ReportCard({ report }: { report: AttestationReport }) {
 function InspectionCard({ result }: { result: InspectionResult }) {
   if (result.kind === 'unavailable') {
     return (
-      <Card variant="surface" role="status">
+      <Card variant="surface">
         <CardHeader>
           <CardTitle as="h2">Inspecção indisponível</CardTitle>
           <CardDescription>
@@ -522,7 +575,7 @@ function InspectionReportCard({ inspection }: { inspection: ModelInspection }) {
   const { header } = inspection;
 
   return (
-    <Card role="status" aria-live="polite">
+    <Card>
       <CardHeader>
         <div className="app-result__heading">
           <CardTitle as="h2">Inspecção do modelo</CardTitle>
@@ -584,8 +637,8 @@ function InspectionReportCard({ inspection }: { inspection: ModelInspection }) {
  * (`current` e `no-release`). Com os relays a não responder, o `check()`
  * rejeita; apresentar isso como "está actualizado" seria trocar "não consegui
  * perguntar" por "confirmei que não há nada" — a única resposta que este ecrã
- * não pode dar. Os cartões de erro usam `role="alert"` e os restantes
- * `role="status"`, como os outros resultados da app.
+ * não pode dar. Os cartões de erro usam `role="alert"`, enquanto os restantes
+ * desfechos são anunciados pela região live pré-montada com `role="status"`.
  *
  * `no-release` tem cartão próprio por uma segunda razão, mais fina: o plugin
  * devolve `Ok(None)` tanto para "nada publicado" como para "nenhum asset serve
@@ -634,7 +687,7 @@ function UpdateResultCard({ result }: { result: UpdateCheck }) {
 
   if (result.kind === 'unavailable') {
     return (
-      <Card variant="surface" role="status">
+      <Card variant="surface">
         <CardHeader>
           <div className="app-result__heading">
             <CardTitle as="h2">Consulta indisponível</CardTitle>
@@ -653,7 +706,7 @@ function UpdateResultCard({ result }: { result: UpdateCheck }) {
 
   if (result.kind === 'no-release') {
     return (
-      <Card variant="surface" role="status">
+      <Card variant="surface">
         <CardHeader>
           <div className="app-result__heading">
             <CardTitle as="h2">Nada publicado</CardTitle>
@@ -674,7 +727,7 @@ function UpdateResultCard({ result }: { result: UpdateCheck }) {
   const available = result.kind === 'available';
 
   return (
-    <Card role="status" aria-live="polite">
+    <Card>
       <CardHeader>
         <div className="app-result__heading">
           <CardTitle as="h2">{available ? 'Actualização disponível' : 'Sem novidade'}</CardTitle>
