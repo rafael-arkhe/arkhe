@@ -31,9 +31,7 @@ import { click, render } from './render';
 describe('cn()', () => {
   it('junta classes e resolve conflitos do Tailwind (a última vence)', () => {
     expect(cn('p-2', 'p-4')).toBe('p-4');
-    expect(cn('text-sm', false && 'hidden', undefined, 'font-medium')).toBe(
-      'text-sm font-medium',
-    );
+    expect(cn('text-sm', false && 'hidden', undefined, 'font-medium')).toBe('text-sm font-medium');
   });
 });
 
@@ -166,7 +164,9 @@ describe('Input', () => {
 
   it('aceita valor controlado', () => {
     const { container } = render(<Input aria-label="x" value="arkhe" readOnly />);
-    expect((container.querySelector('[data-slot="input"]') as HTMLInputElement).value).toBe('arkhe');
+    expect((container.querySelector('[data-slot="input"]') as HTMLInputElement).value).toBe(
+      'arkhe',
+    );
   });
 });
 

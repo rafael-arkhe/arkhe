@@ -101,6 +101,7 @@ export function App() {
   const [updateCheck, setUpdateCheck] = useState<UpdateCheck | null>(null);
   const [checking, setChecking] = useState(false);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: wasmAttempt intentionally re-triggers WASM load on retry
   useEffect(() => {
     let cancelled = false;
     loadVerify().then(
@@ -278,30 +279,82 @@ export function App() {
       </header>
 
       <main className="app__main">
-      {wasm.kind === 'failed' && (
-        <Card variant="surface" role="alert">
-          <CardHeader>
-            <CardTitle as="h2">Falha ao carregar o verificador WASM</CardTitle>
-            <CardDescription>
-              A verificação de atestações está bloqueada até o módulo WebAssembly carregar.
-              Verifique a ligação ou o suporte a WebAssembly e tente novamente.
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <pre
-              className="app-failure__detail"
-              tabIndex={0}
-              role="region"
-              aria-label="Detalhes do erro"
-            >
-              {wasm.message}
-            </pre>
-          </CardContent>
-          <CardFooter>
-            <Button onClick={onRetryWasm}>Tentar novamente</Button>
-          </CardFooter>
+        {wasm.kind === 'failed' && (
+          <Card variant="surface" role="alert">
+            <CardHeader>
+              <CardTitle as="h2">Falha ao carregar o verificador WASM</CardTitle>
+              <CardDescription>
+                A verificação de atestações está bloqueada até o módulo WebAssembly carregar.
+                Verifique a ligação ou o suporte a WebAssembly e tente novamente.
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              {/* biome-ignore lint/a11y/useSemanticElements: scrollable <pre> keeps region role for axe scrollable-region-focusable */}
+              <pre
+                className="app-failure__detail"
+                // biome-ignore lint/a11y/noNoninteractiveTabindex: scrollable <pre> must be keyboard-focusable
+                tabIndex={0}
+                role="region"
+                aria-label="Detalhes do erro"
+              >
+                {wasm.message}
+              </pre>
+            </CardContent>
+            <CardFooter>
+              <Button onClick={onRetryWasm}>Tentar novamente</Button>
+            </CardFooter>
+          </Card>
+        )}
+
+        <Card>
+          <form onSubmit={onSubmit} aria-busy={wasm.kind === 'loading'}>
+            <CardHeader>
+              <CardTitle as="h2">Atestação e trust root</CardTitle>
+              <CardDescription>
+                O JSON da atestação e a lista de chaves públicas em que se confia (array de chaves
+                em hex).
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="app-form__fields">
+              <div className="app-form__field">
+                <label htmlFor="attestation" className="app-form__label">
+                  Atestação (JSON)
+                </label>
+                <Input
+                  id="attestation"
+                  name="attestation"
+                  value={attestationJson}
+                  onChange={(event) => setAttestationJson(event.target.value)}
+                  placeholder='{"payload_b64":"…","merkle_root_hex":"…", …}'
+                  autoComplete="off"
+                  spellCheck={false}
+                />
+              </div>
+              <div className="app-form__field">
+                <label htmlFor="trust-root" className="app-form__label">
+                  Trust root (JSON)
+                </label>
+                <Input
+                  id="trust-root"
+                  name="trust-root"
+                  value={trustRootJson}
+                  onChange={(event) => setTrustRootJson(event.target.value)}
+                  placeholder='["1f8f…c2","a30b…77"]'
+                  autoComplete="off"
+                  spellCheck={false}
+                />
+              </div>
+            </CardContent>
+            <CardFooter>
+              <Button type="submit" disabled={!canVerify}>
+                Verificar
+              </Button>
+              <span className="app__hint" role="status" aria-live="polite">
+                {wasm.kind === 'loading' ? 'a carregar o verificador…' : null}
+              </span>
+            </CardFooter>
+          </form>
         </Card>
-      )}
 
       <Card>
         <form onSubmit={onSubmit} aria-busy={wasm.kind === 'loading'}>
@@ -462,113 +515,51 @@ export function App() {
             </pre>
           </CardContent>
         </Card>
-      )}
 
-      {report !== null && <ReportCard report={report} />}
+        {inspection !== null && <InspectionCard result={inspection} />}
 
-      <Card>
-        <form onSubmit={onInspect} aria-busy={inspecting}>
+        <Card>
           <CardHeader>
             <div className="app-result__heading">
-              <CardTitle as="h2">Modelo GGUF — núcleo nativo</CardTitle>
-              <Badge status={nativeAvailable ? 'verified' : 'pending'}>
-                {nativeAvailable ? 'núcleo nativo: disponível' : 'núcleo nativo: indisponível'}
+              <CardTitle as="h2">Actualizações da aplicação</CardTitle>
+              <Badge status={updaterAvailable ? 'verified' : 'pending'}>
+                {updaterAvailable ? 'runtime: disponível' : 'runtime: indisponível'}
               </Badge>
             </div>
             <CardDescription>
-              Lê o arquivo <em>no processo Rust</em> e devolve o SHA-256 e o cabeçalho dos{' '}
-              <strong>mesmos</strong> bytes, pelo comando{' '}
-              <code className="app__code">inspect_gguf_model</code>. Os bytes não atravessam o
-              IPC — é por isso que esta rota existe ao lado da do WASM.
+              Resolve a referência de release publicada em hashtree e diz se há versão mais recente
+              para esta plataforma, pelo comando{' '}
+              <code className="app__code">plugin:hashtree-updater|check</code>. Este controlo{' '}
+              <strong>só lê o manifesto</strong>: não descarrega nem substitui nada.
             </CardDescription>
           </CardHeader>
-          <CardContent className="app-form__fields">
-            <div className="app-form__field">
-              <label htmlFor="model-path" className="app-form__label">
-                Caminho do modelo
-              </label>
-              <Input
-                id="model-path"
-                name="model-path"
-                value={modelPath}
-                onChange={(event) => setModelPath(event.target.value)}
-                placeholder="C:\modelos\modelo.gguf"
-                autoComplete="off"
-                spellCheck={false}
-              />
-            </div>
-            {/*
-              Degradação honesta: fora do Tauri não há processo nativo. Diz-se o
-              que não está disponível e o que continua a funcionar, em vez de
-              esconder o formulário ou falhar em silêncio.
-            */}
-            {!nativeAvailable && (
-              <p className="app__hint" role="note">
-                Não há processo nativo a atender: esta página está a correr fora do Tauri (no
-                navegador), onde não existe acesso ao sistema de ficheiros. A verificação de
-                atestações acima continua a funcionar — é WASM. Para inspeccionar um modelo,
-                correr <code className="app__code">npm run tauri:dev</code>.
-              </p>
-            )}
-          </CardContent>
-          <CardFooter>
-            <Button
-              type="submit"
-              disabled={!nativeAvailable || modelPath.trim() === '' || inspecting}
-            >
-              Inspecionar
-            </Button>
-            <span className="app__hint" role="status" aria-live="polite">
-              {inspecting ? 'a ler o arquivo…' : null}
-            </span>
-          </CardFooter>
-        </form>
-      </Card>
-
-      {inspection !== null && <InspectionCard result={inspection} />}
-
-      <Card>
-        <CardHeader>
-          <div className="app-result__heading">
-            <CardTitle as="h2">Actualizações da aplicação</CardTitle>
-            <Badge status={updaterAvailable ? 'verified' : 'pending'}>
-              {updaterAvailable ? 'runtime: disponível' : 'runtime: indisponível'}
-            </Badge>
-          </div>
-          <CardDescription>
-            Resolve a referência de release publicada em hashtree e diz se há versão mais recente
-            para esta plataforma, pelo comando{' '}
-            <code className="app__code">plugin:hashtree-updater|check</code>. Este controlo{' '}
-            <strong>só lê o manifesto</strong>: não descarrega nem substitui nada.
-          </CardDescription>
-        </CardHeader>
-        {/*
+          {/*
           O botão continua activo fora do Tauri, ao contrário do de inspecção.
           É deliberado: se estivesse desactivado, o estado "indisponível fora do
           Tauri" nunca seria mostrado — e é um dos desfechos que a interface tem
           de saber dizer. Carregar aqui é o que o torna observável no navegador.
         */}
-        {!updaterAvailable && (
-          <CardContent>
-            <p className="app__hint" role="note">
-              Não há processo nativo a atender o IPC: esta página está a correr fora do Tauri (no
-              navegador), onde não existe o runtime que fala com os relays. O botão funciona na
-              mesma e diz isso mesmo — não é um erro de rede nem um "não há novidade". Para
-              consultar a sério, correr <code className="app__code">npm run tauri:dev</code>.
-            </p>
-          </CardContent>
-        )}
-        <CardFooter>
-          <Button onClick={onCheckUpdate} disabled={checking} aria-busy={checking}>
-            Procurar actualizações
-          </Button>
-          <span className="app__hint" role="status" aria-live="polite">
-            {checking ? 'a ler o manifesto publicado…' : null}
-          </span>
-        </CardFooter>
-      </Card>
+          {!updaterAvailable && (
+            <CardContent>
+              <p className="app__hint" role="note">
+                Não há processo nativo a atender o IPC: esta página está a correr fora do Tauri (no
+                navegador), onde não existe o runtime que fala com os relays. O botão funciona na
+                mesma e diz isso mesmo — não é um erro de rede nem um "não há novidade". Para
+                consultar a sério, correr <code className="app__code">npm run tauri:dev</code>.
+              </p>
+            </CardContent>
+          )}
+          <CardFooter>
+            <Button onClick={onCheckUpdate} disabled={checking} aria-busy={checking}>
+              Procurar actualizações
+            </Button>
+            <span className="app__hint" role="status" aria-live="polite">
+              {checking ? 'a ler o manifesto publicado…' : null}
+            </span>
+          </CardFooter>
+        </Card>
 
-      {updateCheck !== null && <UpdateResultCard result={updateCheck} />}
+        {updateCheck !== null && <UpdateResultCard result={updateCheck} />}
       </main>
     </div>
   );
@@ -592,8 +583,11 @@ const VERDICTS = {
 
 function ReportCard({ report }: { report: AttestationReport }) {
   const failed = STAGES.filter((stage) => !report[stage.key]).length;
-  const verdict =
-    report.ok ? VERDICTS.verified : failed === STAGES.length ? VERDICTS.error : VERDICTS.partial;
+  const verdict = report.ok
+    ? VERDICTS.verified
+    : failed === STAGES.length
+      ? VERDICTS.error
+      : VERDICTS.partial;
 
   return (
     <Card role="status" aria-live="polite">
@@ -616,9 +610,7 @@ function ReportCard({ report }: { report: AttestationReport }) {
             return (
               <li key={stage.key} className="app-result__stage">
                 <span className="app-result__stage-label">{stage.label}</span>
-                <Badge status={passed ? 'verified' : 'error'}>
-                  {passed ? 'confere' : 'falha'}
-                </Badge>
+                <Badge status={passed ? 'verified' : 'error'}>{passed ? 'confere' : 'falha'}</Badge>
               </li>
             );
           })}
@@ -652,9 +644,8 @@ function InspectionCard({ result }: { result: InspectionResult }) {
         <CardHeader>
           <CardTitle as="h2">Inspecção indisponível</CardTitle>
           <CardDescription>
-            O pedido foi feito sem um runtime Tauri, portanto não houve processo nativo que
-            pudesse ler o arquivo. Isto não é um erro de leitura nem um veredito sobre o
-            modelo.
+            O pedido foi feito sem um runtime Tauri, portanto não houve processo nativo que pudesse
+            ler o arquivo. Isto não é um erro de leitura nem um veredito sobre o modelo.
           </CardDescription>
         </CardHeader>
       </Card>
@@ -667,13 +658,14 @@ function InspectionCard({ result }: { result: InspectionResult }) {
         <CardHeader>
           <CardTitle as="h2">Inspecção não produziu resultado</CardTitle>
           <CardDescription>
-            Isto não é um veredito sobre o modelo: o comando não chegou a devolver uma
-            inspecção.
+            Isto não é um veredito sobre o modelo: o comando não chegou a devolver uma inspecção.
           </CardDescription>
         </CardHeader>
         <CardContent>
+          {/* biome-ignore lint/a11y/useSemanticElements: scrollable <pre> keeps region role for axe scrollable-region-focusable */}
           <pre
             className="app-failure__detail"
+            // biome-ignore lint/a11y/noNoninteractiveTabindex: scrollable <pre> must be keyboard-focusable
             tabIndex={0}
             role="region"
             aria-label="Detalhes do erro — inspecção"
@@ -802,8 +794,10 @@ function UpdateResultCard({ result }: { result: UpdateCheck }) {
           </CardDescription>
         </CardHeader>
         <CardContent>
+          {/* biome-ignore lint/a11y/useSemanticElements: scrollable <pre> keeps region role for axe scrollable-region-focusable */}
           <pre
             className="app-failure__detail"
+            // biome-ignore lint/a11y/noNoninteractiveTabindex: scrollable <pre> must be keyboard-focusable
             tabIndex={0}
             role="region"
             aria-label="Detalhes do erro — actualizações"
@@ -845,8 +839,8 @@ function UpdateResultCard({ result }: { result: UpdateCheck }) {
           <CardDescription>
             O plugin não encontrou release nem manifesto no caminho declarado — é o que responde
             quando ainda não se publicou nada. Deliberadamente distinto de "já actualizado": aqui
-            não houve comparação de versões nenhuma, e portanto não há nada a afirmar sobre estar
-            ou não em dia. (Um manifesto que exista mas não tenha asset para esta plataforma{' '}
+            não houve comparação de versões nenhuma, e portanto não há nada a afirmar sobre estar ou
+            não em dia. (Um manifesto que exista mas não tenha asset para esta plataforma{' '}
             <strong>não</strong> cai aqui: chega como falha, com a causa em texto.)
           </CardDescription>
         </CardHeader>

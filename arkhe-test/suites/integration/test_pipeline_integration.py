@@ -4,16 +4,16 @@ Integration Test Suite.
 
 import pytest
 from core.crypto import (
+    AfirReceipt,
+    MLDSA65Simulator,
+    NonceRegistry,
+    canonical_json_bytes,
     compute_chunk_hash,
     compute_cid_v1,
-    canonical_json_bytes,
-    AfirReceipt,
-    NonceRegistry,
-    MLDSA65Simulator
 )
-from core.mmr import MerkleMountainRange
 from core.invariants import InvariantVerifier, InvariantViolation
-from core.rollback import RollbackManager, SystemState, RollbackViolation
+from core.mmr import MerkleMountainRange
+from core.rollback import RollbackManager, RollbackViolation, SystemState
 
 
 class MockNode:
@@ -30,7 +30,9 @@ class MockNode:
         self.storage[cid] = chunk
         return cid
 
-    def execute_and_sign_receipt(self, task_cid: str, result_hash: str, epoch: int, nonce: str) -> AfirReceipt:
+    def execute_and_sign_receipt(
+        self, task_cid: str, result_hash: str, epoch: int, nonce: str
+    ) -> AfirReceipt:
         payload = {
             "receipt_id": f"rec-{self.node_id}-{epoch}-{nonce[:6]}",
             "epoch": epoch,
@@ -38,7 +40,7 @@ class MockNode:
             "task_cid": task_cid,
             "result_hash": result_hash,
             "nonce": nonce,
-            "timestamp": 1761984000
+            "timestamp": 1761984000,
         }
         sig = MLDSA65Simulator.sign(self.seed, canonical_json_bytes(payload))
         payload["signature"] = sig
@@ -50,10 +52,9 @@ class MockNode:
 
 def test_node_chunk_exchange_and_tamper_rejection():
     node1 = MockNode("worker-alpha", "seed-worker-alpha")
-    node2 = MockNode("worker-beta", "seed-worker-beta")
 
     raw_weights = b"matrix-weights-v1-float16-arkhe"
-    cid = node1.store_chunk(raw_weights)
+    node1.store_chunk(raw_weights)
 
     expected_hash = compute_chunk_hash(raw_weights)
     assert InvariantVerifier.verify_chunk_integrity(raw_weights, expected_hash) is True
@@ -67,18 +68,18 @@ def test_afir_anchoring_and_mmr_history_tamper():
     worker = MockNode("worker-alpha", "seed-worker-alpha")
     registry = NonceRegistry()
 
-    r1 = worker.execute_and_sign_receipt("bafy-task-1", "00"*32, 10, "nonce-seq-10001")
+    r1 = worker.execute_and_sign_receipt("bafy-task-1", "00" * 32, 10, "nonce-seq-10001")
     assert InvariantVerifier.verify_afir_receipt(r1, worker.pubkey, registry) is True
 
     snapshot_leaves = list(worker.mmr.leaves)
 
-    r2 = worker.execute_and_sign_receipt("bafy-task-2", "11"*32, 10, "nonce-seq-10002")
+    r2 = worker.execute_and_sign_receipt("bafy-task-2", "11" * 32, 10, "nonce-seq-10002")
     assert InvariantVerifier.verify_afir_receipt(r2, worker.pubkey, registry) is True
 
     assert InvariantVerifier.verify_mmr_append_only(snapshot_leaves, worker.mmr.leaves) is True
 
     tampered_leaves = list(worker.mmr.leaves)
-    tampered_leaves[0] = "ff"*32
+    tampered_leaves[0] = "ff" * 32
     with pytest.raises(InvariantViolation, match="I-04 VIOLATION"):
         InvariantVerifier.verify_mmr_append_only(snapshot_leaves, tampered_leaves)
 
@@ -93,7 +94,7 @@ def test_offline_bundle_and_safe_rollback_pipeline():
         "version": "1.0",
         "mmr_root": state.mmr.get_root(),
         "receipts": state.receipts,
-        "signatures": ["sig-valid-1", "sig-valid-2"]
+        "signatures": ["sig-valid-1", "sig-valid-2"],
     }
     bundle["checksum"] = compute_chunk_hash(canonical_json_bytes(bundle))
 

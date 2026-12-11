@@ -20,8 +20,7 @@ export const buttonVariants = cva(
     variants: {
       variant: {
         primary: 'bg-brand text-on-brand hover:bg-brand-strong',
-        secondary:
-          'border border-border-control bg-control text-fg hover:bg-control-strong',
+        secondary: 'border border-border-control bg-control text-fg hover:bg-control-strong',
         ghost: 'bg-transparent text-fg-muted hover:bg-control hover:text-fg',
         destructive: 'bg-danger text-on-danger hover:bg-danger-strong',
       },
@@ -42,13 +41,7 @@ export const buttonVariants = cva(
 export type ButtonProps = React.ComponentPropsWithRef<'button'> &
   VariantProps<typeof buttonVariants>;
 
-export function Button({
-  className,
-  variant,
-  size,
-  type = 'button',
-  ...props
-}: ButtonProps) {
+export function Button({ className, variant, size, type = 'button', ...props }: ButtonProps) {
   return (
     <button
       data-slot="button"

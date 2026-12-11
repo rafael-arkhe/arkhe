@@ -199,7 +199,9 @@ describe('App accessibility — live regions, aria-busy, and focusable failure d
     expect(container.querySelector('[role="alert"]')).toBeNull();
 
     const attestationInput = container.querySelector('#attestation') as HTMLInputElement;
-    const verifyButton = attestationForm.querySelector('button[type="submit"]') as HTMLButtonElement;
+    const verifyButton = attestationForm.querySelector(
+      'button[type="submit"]',
+    ) as HTMLButtonElement;
     setInputValue(attestationInput, '{"ok":true}');
     expect(verifyButton.disabled).toBe(false);
   });
@@ -218,7 +220,9 @@ describe('App accessibility — live regions, aria-busy, and focusable failure d
       await emptyErrorAttempt.promise.catch(() => {});
     });
 
-    const detail = container.querySelector<HTMLPreElement>('[role="alert"] pre.app-failure__detail');
+    const detail = container.querySelector<HTMLPreElement>(
+      '[role="alert"] pre.app-failure__detail',
+    );
     expect(detail).not.toBeNull();
     expect(detail!.textContent).toBe('Erro desconhecido ao carregar o verificador WASM.');
 
@@ -372,7 +376,9 @@ describe('App accessibility — live regions, aria-busy, and focusable failure d
       await Promise.resolve();
     });
 
-    const details = Array.from(container.querySelectorAll<HTMLPreElement>('pre.app-failure__detail'));
+    const details = Array.from(
+      container.querySelectorAll<HTMLPreElement>('pre.app-failure__detail'),
+    );
     expect(details).toHaveLength(3);
 
     expect(details[0].textContent).toContain('erro-attestation:');

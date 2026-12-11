@@ -32,7 +32,9 @@ function texto(container: HTMLElement): string {
 
 describe('StatusBadge', () => {
   it('renderiza o texto entre parênteses rectos, como o blueprint', () => {
-    const { container } = render(<StatusBadge status="verified">[ED25519: ROOT VALIDATED]</StatusBadge>);
+    const { container } = render(
+      <StatusBadge status="verified">[ED25519: ROOT VALIDATED]</StatusBadge>,
+    );
     expect(texto(container)).toContain('[ED25519: ROOT VALIDATED]');
   });
 
@@ -43,9 +45,7 @@ describe('StatusBadge', () => {
 
   it('desenha o ponto luminoso nos estados não-terminais, e não no error', () => {
     const pendente = render(<StatusBadge status="pending">pendente</StatusBadge>);
-    expect(
-      pendente.container.querySelector('[data-slot="status-badge-dot"]'),
-    ).not.toBeNull();
+    expect(pendente.container.querySelector('[data-slot="status-badge-dot"]')).not.toBeNull();
 
     // Um estado final que pulsa sugere que ainda está a acontecer.
     const erro = render(<StatusBadge status="error">erro</StatusBadge>);

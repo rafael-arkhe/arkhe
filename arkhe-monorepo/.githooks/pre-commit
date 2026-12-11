@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Pre-commit opcional (bloco 1057 ratificado) — porta o portao de namespace
-# para antes do commit. Ativar: git config core.hooksPath .githooks
+# para antes do commit. Ativar: git config core.hooksPath arkhe-monorepo/.githooks
 # Falha apenas em violacao real (ID novo sem substrato); IDs parecer-rejeitados
 # passam (sao referencia documental, nunca atestacao).
 

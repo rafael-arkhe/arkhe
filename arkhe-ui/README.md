@@ -11,15 +11,15 @@ Projecto local dentro do workspace, ao lado de `arkhe-monorepo/` e
 
 **Entra:**
 
-| Área | O que foi entregue |
-|---|---|
-| Tokens | Arquitectura em duas camadas (primitivos + semânticos), dark-first, tema claro opt-in |
-| Tema Tailwind | Ligação via `@theme inline` (Tailwind v4, sem `tailwind.config.js`) |
-| Primitivos | `Button`, `Input`, `Badge`, `Card`, `IconButton` com variantes `cva` + `data-slot` |
-| Utilitário | `cn()` (clsx + tailwind-merge) |
-| Storybook | 26 stories, `@storybook/addon-a11y` com `test: 'error'` |
-| Testes | 34 testes (contraste WCAG + comportamento dos primitivos), cobertura 100% |
-| CI | Workflow com pins exactos de actions |
+| Área          | O que foi entregue                                                                    |
+| ------------- | ------------------------------------------------------------------------------------- |
+| Tokens        | Arquitectura em duas camadas (primitivos + semânticos), dark-first, tema claro opt-in |
+| Tema Tailwind | Ligação via `@theme inline` (Tailwind v4, sem `tailwind.config.js`)                   |
+| Primitivos    | `Button`, `Input`, `Badge`, `Card`, `IconButton` com variantes `cva` + `data-slot`    |
+| Utilitário    | `cn()` (clsx + tailwind-merge)                                                        |
+| Storybook     | 26 stories, `@storybook/addon-a11y` com `test: 'error'`                               |
+| Testes        | 34 testes (contraste WCAG + comportamento dos primitivos), cobertura 100%             |
+| CI            | Workflow com pins exactos de actions                                                  |
 
 **Não entra (fases seguintes):** composição de aplicação, gráficos com `d3`,
 camadas Radix (`radix-ui` está instalado mas ainda não é usado), integração
@@ -104,18 +104,18 @@ Camada 2 — SEMÂNTICOS   --surface, --panel, --control, --text-*, --brand,
 partilhados pelos dois temas — e isto é verificado por teste
 (`os primitivos são partilhados: o tema claro só reatribui a camada semântica`).
 
-**Dark-first:** `:root` já entrega o tema escuro. O tema claro é *opt-in* via
+**Dark-first:** `:root` já entrega o tema escuro. O tema claro é _opt-in_ via
 `[data-theme='light']`. Verificado por teste.
 
 ### Paleta Arkhe (primitivos de superfície — valores fixados na spec)
 
-| Token | Valor |
-|---|---|
-| `arkhe-canvas` | `#09090b` |
-| `arkhe-panel` | `#18181b` |
-| `arkhe-control` | `#27272a` |
+| Token                  | Valor                    |
+| ---------------------- | ------------------------ |
+| `arkhe-canvas`         | `#09090b`                |
+| `arkhe-panel`          | `#18181b`                |
+| `arkhe-control`        | `#27272a`                |
 | `arkhe-border-default` | `rgba(255,255,255,0.06)` |
-| `arkhe-border-strong` | `rgba(255,255,255,0.12)` |
+| `arkhe-border-strong`  | `rgba(255,255,255,0.12)` |
 
 ### Acentos semânticos — hex escolhidos, e porquê
 
@@ -123,13 +123,13 @@ Os primitivos de acento existem em duas variantes da **mesma matiz**: uma
 para superfície escura, outra para superfície clara. A escolha não foi
 estética — foi forçada pelo contraste medido.
 
-| Semântica | Uso | Tema escuro | Tema claro | Razão (escuro) | Razão (claro) |
-|---|---|---|---|---|---|
-| `--brand` | navegação / acção primária | `#22d3ee` | `#0e7490` | 11.01:1 s/ canvas | 5.13:1 s/ canvas |
-| `--skill` | skills | `#2dd4bf` | `#0f766e` | 9.52:1 s/ painel | 5.47:1 s/ painel |
-| `--subagent` | sub-agentes | `#a78bfa` | `#6d28d9` | 6.51:1 s/ painel | 7.10:1 s/ painel |
-| `--warning` | aviso / parcial | `#fbbf24` | `#9a4a08` | 10.61:1 s/ painel | 6.26:1 s/ painel |
-| `--danger` | destrutivo / erro | `#fb7185` | `#be123c` | 6.58:1 s/ painel | 6.29:1 s/ painel |
+| Semântica    | Uso                        | Tema escuro | Tema claro | Razão (escuro)    | Razão (claro)    |
+| ------------ | -------------------------- | ----------- | ---------- | ----------------- | ---------------- |
+| `--brand`    | navegação / acção primária | `#22d3ee`   | `#0e7490`  | 11.01:1 s/ canvas | 5.13:1 s/ canvas |
+| `--skill`    | skills                     | `#2dd4bf`   | `#0f766e`  | 9.52:1 s/ painel  | 5.47:1 s/ painel |
+| `--subagent` | sub-agentes                | `#a78bfa`   | `#6d28d9`  | 6.51:1 s/ painel  | 7.10:1 s/ painel |
+| `--warning`  | aviso / parcial            | `#fbbf24`   | `#9a4a08`  | 10.61:1 s/ painel | 6.26:1 s/ painel |
+| `--danger`   | destrutivo / erro          | `#fb7185`   | `#be123c`  | 6.58:1 s/ painel  | 6.29:1 s/ painel |
 
 Critério de escolha:
 
@@ -155,7 +155,7 @@ A ligação ao Tailwind acontece **só no fim do ficheiro**, em `@theme inline`:
 ```css
 @theme inline {
   --color-surface: var(--surface);
-  --color-fg:      var(--text-primary);
+  --color-fg: var(--text-primary);
   /* … */
 }
 ```
@@ -175,13 +175,13 @@ projectados no namespace `--color-*` como `--color-fg*` → daí `text-fg`,
 Todos com `data-slot`, variantes via `cva`, e override de `className` passado
 por `cn()` (o `className` do consumidor vence via tailwind-merge).
 
-| Componente | Variantes | Acessibilidade |
-|---|---|---|
-| `Button` | `primary` / `secondary` / `ghost` / `destructive` · `sm`/`md`/`lg`/`icon` | `focus-visible` ring, `disabled` |
-| `IconButton` | as mesmas 4 · `sm`/`md`/`lg` | `aria-label` **obrigatório por tipo**; alvo ≥24px (SC 2.5.8) |
-| `Input` | `default` / `strong` · `sm`/`md`/`lg` | `aria-invalid` estilizado (não só cor) |
-| `Badge` | `verified` / `partial` / `pending` / `error` | estado é textual, não só cromático (SC 1.4.1) |
-| `Card` | `panel` / `surface` / `interactive` · paddings | `interactive` mostra `focus-within` |
+| Componente   | Variantes                                                                 | Acessibilidade                                               |
+| ------------ | ------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| `Button`     | `primary` / `secondary` / `ghost` / `destructive` · `sm`/`md`/`lg`/`icon` | `focus-visible` ring, `disabled`                             |
+| `IconButton` | as mesmas 4 · `sm`/`md`/`lg`                                              | `aria-label` **obrigatório por tipo**; alvo ≥24px (SC 2.5.8) |
+| `Input`      | `default` / `strong` · `sm`/`md`/`lg`                                     | `aria-invalid` estilizado (não só cor)                       |
+| `Badge`      | `verified` / `partial` / `pending` / `error`                              | estado é textual, não só cromático (SC 1.4.1)                |
+| `Card`       | `panel` / `surface` / `interactive` · paddings                            | `interactive` mostra `focus-within`                          |
 
 Decisões deliberadas:
 
@@ -236,10 +236,10 @@ ruído visual de cartões e divisores estruturais, a camada semântica separa
 **contornos de controlo interactivo** (`--border-control` /
 `--border-control-strong`, hex opacos da escala neutra partilhada):
 
-| Token | Tema escuro | Tema claro | Razão mínima medida (s/ `--surface`, `--panel`, `--control`) |
-|---|---|---|---|
-| `--border-control` | `#71717a` (`--palette-neutral-500`) | `#71717a` (`--palette-neutral-500`) | **3.08:1** (escuro) · **4.40:1** (claro) |
-| `--border-control-strong` | `#94949e` (`--palette-neutral-450`) | `#52525b` (`--palette-neutral-600`) | **4.96:1** (escuro) · **7.03:1** (claro) |
+| Token                     | Tema escuro                         | Tema claro                          | Razão mínima medida (s/ `--surface`, `--panel`, `--control`) |
+| ------------------------- | ----------------------------------- | ----------------------------------- | ------------------------------------------------------------ |
+| `--border-control`        | `#71717a` (`--palette-neutral-500`) | `#71717a` (`--palette-neutral-500`) | **3.08:1** (escuro) · **4.40:1** (claro)                     |
+| `--border-control-strong` | `#94949e` (`--palette-neutral-450`) | `#52525b` (`--palette-neutral-600`) | **4.96:1** (escuro) · **7.03:1** (claro)                     |
 
 - **Controlos interactivos** (`Input`, `Button` `secondary`, `IconButton`
   `secondary` e pesquisa da `TopNav`) devem usar `border-border-control` (ou
@@ -321,18 +321,18 @@ Lista honesta. Nada aqui foi omitido por conveniência.
 
 Comandos executados nesta máquina (Node 22.22.0, npm 11.16.0, Windows):
 
-| Comando | Exit |
-|---|---|
-| `npm install` | 0 |
-| `npx tsc --noEmit -p tsconfig.json` | 0 |
-| `npx tsc --noEmit -p tsconfig.node.json` | 0 |
-| `npm run build` | 0 |
-| `npx vitest run` | 0 — 34 testes, 2 ficheiros |
-| `npx vitest run --coverage` | 0 — 100% stmts/branch/funcs/lines |
-| `npx storybook build` | 0 — 26 stories indexadas |
-| `npm run dev` (probe HTTP) | 200, 26 stories |
-| `npm ls --depth=0` | 0 — todas as versões iguais aos pins |
-| `npx vitest run --project=storybook` | **1** — bloqueado (ver secção 7.2) |
+| Comando                                  | Exit                                 |
+| ---------------------------------------- | ------------------------------------ |
+| `npm install`                            | 0                                    |
+| `npx tsc --noEmit -p tsconfig.json`      | 0                                    |
+| `npx tsc --noEmit -p tsconfig.node.json` | 0                                    |
+| `npm run build`                          | 0                                    |
+| `npx vitest run`                         | 0 — 34 testes, 2 ficheiros           |
+| `npx vitest run --coverage`              | 0 — 100% stmts/branch/funcs/lines    |
+| `npx storybook build`                    | 0 — 26 stories indexadas             |
+| `npm run dev` (probe HTTP)               | 200, 26 stories                      |
+| `npm ls --depth=0`                       | 0 — todas as versões iguais aos pins |
+| `npx vitest run --project=storybook`     | **1** — bloqueado (ver secção 7.2)   |
 
 ### Versões instaladas
 
