@@ -34,15 +34,24 @@
 import initVerifyGlue, {
   initSync,
   verify_attestation,
+  verify_consistency,
+  verify_mmr_consistency,
+  verify_rekor_set,
 } from '../../../safe-core-monorepo/crates/arkhe-verify-wasm/pkg-web/arkhe_verify_wasm.js';
+
+/** Suíte criptográfica suportada pelo verificador WASM. */
+export type CryptoSuite = 'v1-classic' | 'v2-pqc';
 
 /** O relatório que `verify_attestation` devolve, já interpretado. */
 export interface AttestationReport {
+  suite: CryptoSuite;
   ok: boolean;
   sha256: boolean;
   signature: boolean;
   inclusion: boolean;
   quorum: boolean;
+  consistency: boolean | null;
+  set: boolean | null;
   error: string | null;
 }
 
@@ -55,6 +64,24 @@ export interface VerifyApi {
    * malformada devolve um relatório com `ok: false` e a causa em `error`.
    */
   verifyAttestation(attestationJson: string, trustRootJson: string): AttestationReport;
+  /** Confere uma prova de consistência RFC 6962 entre dois tamanhos de árvore. */
+  verifyConsistency?(
+    firstSize: bigint,
+    secondSize: bigint,
+    firstRootHex: string,
+    secondRootHex: string,
+    proofHex: string,
+  ): boolean;
+  /** Confere uma prova de consistência MMR (BLAKE3) em JSON. */
+  verifyMmrConsistency?(
+    firstSize: bigint,
+    secondSize: bigint,
+    firstRootHex: string,
+    secondRootHex: string,
+    proofJson: string,
+  ): boolean;
+  /** Confere um Rekor `signedEntryTimestamp` (SET) em JSON contra o trust root. */
+  verifyRekorSet?(setJson: string, trustRootJson: string): boolean;
 }
 
 /**
@@ -67,20 +94,44 @@ export interface VerifyApi {
  */
 export function parseReport(reportJson: string): AttestationReport {
   const value = JSON.parse(reportJson) as Partial<Record<keyof AttestationReport, unknown>>;
+  const suiteValid = value.suite === 'v1-classic' || value.suite === 'v2-pqc';
+  const suite: CryptoSuite = value.suite === 'v2-pqc' ? 'v2-pqc' : 'v1-classic';
+  const consistency = typeof value.consistency === 'boolean' ? value.consistency : null;
+  const set = typeof value.set === 'boolean' ? value.set : null;
   return {
-    ok: value.ok === true,
+    suite,
+    ok: suiteValid && value.ok === true,
     sha256: value.sha256 === true,
     signature: value.signature === true,
     inclusion: value.inclusion === true,
     quorum: value.quorum === true,
+    consistency,
+    set,
     error: typeof value.error === 'string' ? value.error : null,
   };
+}
+
+function hexToBytes(hex: string): Uint8Array {
+  const clean = hex.startsWith('0x') || hex.startsWith('0X') ? hex.slice(2) : hex;
+  if (clean.length % 2 !== 0 || !/^[0-9a-fA-F]*$/.test(clean)) {
+    return new Uint8Array([0xff]); // non-multiple of 32 bytes -> fails closed in WASM
+  }
+  const out = new Uint8Array(clean.length / 2);
+  for (let i = 0; i < out.length; i += 1) {
+    out[i] = Number.parseInt(clean.slice(i * 2, i * 2 + 2), 16);
+  }
+  return out;
 }
 
 function api(): VerifyApi {
   return {
     verifyAttestation: (attestationJson, trustRootJson) =>
       parseReport(verify_attestation(attestationJson, trustRootJson)),
+    verifyConsistency: (firstSize, secondSize, firstRootHex, secondRootHex, proofHex) =>
+      verify_consistency(firstSize, secondSize, firstRootHex, secondRootHex, hexToBytes(proofHex)),
+    verifyMmrConsistency: (firstSize, secondSize, firstRootHex, secondRootHex, proofJson) =>
+      verify_mmr_consistency(firstSize, secondSize, firstRootHex, secondRootHex, proofJson),
+    verifyRekorSet: (setJson, trustRootJson) => verify_rekor_set(setJson, trustRootJson),
   };
 }
 

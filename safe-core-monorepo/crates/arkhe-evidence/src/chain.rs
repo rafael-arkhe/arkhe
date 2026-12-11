@@ -38,6 +38,7 @@
 
 use arkhe_core::hash::blake3_hash;
 use arkhe_core::ArkheHash;
+use serde::{Deserialize, Serialize};
 use tokio::sync::RwLock;
 
 /// The `prev_hash` of the first record in a chain — an all-zero sentinel,
@@ -60,7 +61,7 @@ const RECORD_HASH_DOMAIN: &[u8] = b"arkhe-evidence/record-hash/v1";
 /// Both `hash` and `record_hash` are filled by [`EvidenceChain::append`] and
 /// re-checked by [`EvidenceChain::verify_chain`]. See the module docs for why
 /// there are two hashes and how they differ.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EvidenceRecord {
     /// Position of this record in the chain, assigned by `append`.
     pub index: u64,
@@ -79,6 +80,38 @@ pub struct EvidenceRecord {
 }
 
 impl EvidenceRecord {
+    /// Constructs a new linked [`EvidenceRecord`] with both `hash` and `record_hash` populated.
+    pub fn build(index: u64, payload: Vec<u8>, timestamp: u64, prev_hash: ArkheHash) -> Self {
+        let hash = Self::compute_hash(&prev_hash, &payload);
+        let record_hash = Self::compute_record_hash(index, timestamp, &prev_hash, &payload);
+        Self {
+            index,
+            payload,
+            timestamp,
+            prev_hash,
+            hash,
+            record_hash,
+        }
+    }
+
+    /// Canonical leaf bytes committed into the evidential BLAKE3 MMR.
+    pub fn mmr_leaf_bytes(&self) -> Vec<u8> {
+        let mut buf = Vec::with_capacity(8 + 8 + 32 + 32 + 32 + 8 + self.payload.len());
+        buf.extend_from_slice(&self.index.to_be_bytes());
+        buf.extend_from_slice(&self.timestamp.to_be_bytes());
+        buf.extend_from_slice(&self.prev_hash);
+        buf.extend_from_slice(&self.hash);
+        buf.extend_from_slice(&self.record_hash);
+        buf.extend_from_slice(&(self.payload.len() as u64).to_be_bytes());
+        buf.extend_from_slice(&self.payload);
+        buf
+    }
+
+    /// Verifies a slice of [`EvidenceRecord`]s (both catalog linkage and additive `record_hash`).
+    pub fn verify_slice(records: &[EvidenceRecord]) -> Result<(), ChainError> {
+        EvidenceChain::verify_catalog_prefix(records, records.len())?;
+        EvidenceChain::verify_record_prefix(records, records.len())
+    }
     /// `hash(prev_hash ∥ len(payload) ∥ payload)` — the catalog's formula,
     /// unchanged. The length prefix prevents two different (prev_hash,
     /// payload) pairs whose payloads happen to share a byte-string boundary

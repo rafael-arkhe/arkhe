@@ -12,7 +12,9 @@ categories = ["cryptography", "development-tools"]
 [dependencies]
 arkhe-core = { path = "../arkhe-core", version = "0.1.0" }
 arkhe-crypto-pqc = { path = "../arkhe-crypto-pqc", version = "0.1.0" }
+arkhe-evidence = { path = "../arkhe-evidence", version = "0.1.0" }
 serde = { workspace = true }
+serde_json = { workspace = true }
 thiserror = { workspace = true }
 chrono = { workspace = true }
 tokio = { workspace = true, features = ["sync"] }

@@ -135,11 +135,14 @@ describe('App semantics — landmarks e hierarquia de cabeçalhos', () => {
     updaterState.updaterAvailable = true;
 
     verifyState.verifyAttestation.mockReturnValue({
+      suite: 'v1-classic',
       ok: true,
       sha256: true,
       signature: true,
       inclusion: true,
       quorum: true,
+      consistency: null,
+      set: null,
       error: null,
     });
     ggufState.inspectGgufModel.mockResolvedValue({
@@ -258,19 +261,25 @@ describe('App semantics — landmarks e hierarquia de cabeçalhos', () => {
   it('carrega exemplo válido e simula adulteração actualizando inputs, ReportCard, cabeçalhos e landmarks', async () => {
     verifyState.verifyAttestation
       .mockReturnValueOnce({
+        suite: 'v1-classic',
         ok: true,
         sha256: true,
         signature: true,
         inclusion: true,
         quorum: true,
+        consistency: null,
+        set: null,
         error: null,
       })
       .mockReturnValueOnce({
+        suite: 'v1-classic',
         ok: false,
         sha256: true,
         signature: true,
         inclusion: false,
         quorum: true,
+        consistency: null,
+        set: null,
         error: 'merkle inclusion proof invalid',
       });
 
@@ -377,11 +386,14 @@ describe('App semantics — landmarks e hierarquia de cabeçalhos', () => {
     setInputValue(attestationInput, '{json malformado');
     setInputValue(trustRootInput, 'invalido');
     verifyState.verifyAttestation.mockReturnValueOnce({
+      suite: 'v1-classic',
       ok: false,
       sha256: true,
       signature: true,
       inclusion: false,
       quorum: true,
+      consistency: null,
+      set: null,
       error: 'merkle inclusion proof invalid',
     });
 

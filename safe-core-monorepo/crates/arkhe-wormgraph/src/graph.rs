@@ -85,7 +85,7 @@ impl NodeFilter {
             }
         }
         if let Some(signer) = &self.signer {
-            if node.signer.as_deref() != Some(signer.as_str()) {
+            if node.signer_id() != Some(signer.as_str()) {
                 return false;
             }
         }
@@ -170,6 +170,12 @@ impl WormGraph {
         if self.has_node(&node.id) {
             return Err(WormGraphError::DuplicateNode(node.id));
         }
+        if let Err(reason) = node.verify_signer() {
+            return Err(WormGraphError::InvalidNodeSignature {
+                id: node.id,
+                reason,
+            });
+        }
         self.append(Entry::Node(node))
     }
 
@@ -237,11 +243,14 @@ impl WormGraph {
                 match &node.signer {
                     Some(signer) => {
                         buf.push(0x01);
-                        put_str(&mut buf, signer);
+                        put_str(&mut buf, &signer.key_id);
+                        put_str(&mut buf, signer.algorithm.as_str());
+                        put_str(&mut buf, &signer.public_key_hex);
+                        put_str(&mut buf, &signer.signature_hex);
                     }
                     // O signatário ausente é marcado por um byte distinto do
                     // prefixo de um signatário presente, para que `None` e
-                    // `Some("")` não colidam.
+                    // `Some(...)` não colidam.
                     None => buf.push(0x00),
                 }
                 buf.extend_from_slice(&(node.invariants.len() as u64).to_be_bytes());
@@ -291,6 +300,14 @@ impl WormGraph {
             let recomputed = Self::chain_hash(entry.sequence, &entry.prev_hash, &entry.entry)?;
             if recomputed != entry.hash {
                 return Err(WormGraphError::HashMismatch { index: position });
+            }
+            if let Entry::Node(node) = &entry.entry {
+                if let Err(reason) = node.verify_signer() {
+                    return Err(WormGraphError::InvalidNodeSignature {
+                        id: node.id.clone(),
+                        reason,
+                    });
+                }
             }
             expected_prev = entry.hash;
         }
@@ -357,7 +374,7 @@ impl WormGraph {
         signer: &'t str,
     ) -> impl Iterator<Item = &'g Node> + 'g {
         self.nodes()
-            .filter(move |node| node.signer.as_deref() == Some(signer))
+            .filter(move |node| node.signer_id() == Some(signer))
     }
 
     /// Consulta por invariante referenciado.
@@ -401,14 +418,23 @@ impl WormGraph {
 mod tests {
     use super::*;
 
+    fn test_signing_key(seed: u8) -> ed25519_dalek::SigningKey {
+        ed25519_dalek::SigningKey::from_bytes(&[seed; 32])
+    }
+
     /// Grafo com dois nós e uma aresta entre eles — base da maioria dos
     /// testes de consulta e de cadeia.
     fn sample_graph() -> WormGraph {
         let mut graph = WormGraph::new();
+        let sk_a = test_signing_key(1);
+        let sk_b = test_signing_key(2);
         let alpha = Node::new("alpha", "invariant.check", 1_000)
-            .with_signer("witness-a")
-            .with_invariant("INV-009");
-        let beta = Node::new("beta", "artifact", 2_000).with_signer("witness-b");
+            .with_invariant("INV-009")
+            .sign_ed25519("witness-a", &sk_a)
+            .expect("assina alpha");
+        let beta = Node::new("beta", "artifact", 2_000)
+            .sign_ed25519("witness-b", &sk_b)
+            .expect("assina beta");
         graph.append_node(alpha).expect("alpha deve ser anexável");
         graph.append_node(beta).expect("beta deve ser anexável");
         graph
@@ -460,11 +486,13 @@ mod tests {
     #[test]
     fn tampering_node_payload_is_detected() {
         let mut graph = sample_graph();
+        let sk_a = test_signing_key(1);
         graph.entries[0].entry = Entry::Node(
             Node::new("alpha", "invariant.check", 1_000)
-                .with_signer("witness-a")
                 .with_invariant("INV-009")
-                .with_payload(serde_json::json!({ "verdict": "tampered" })),
+                .with_payload(serde_json::json!({ "verdict": "tampered" }))
+                .sign_ed25519("witness-a", &sk_a)
+                .expect("assina"),
         );
         assert_eq!(
             graph.verify_chain(),
@@ -475,13 +503,35 @@ mod tests {
     #[test]
     fn tampering_the_signer_is_detected() {
         let mut graph = sample_graph();
+        let sk_z = test_signing_key(9);
         if let Entry::Node(node) = &mut graph.entries[1].entry {
-            node.signer = Some("witness-z".to_string());
+            let forged = node
+                .clone()
+                .sign_ed25519("witness-z", &sk_z)
+                .expect("assina");
+            node.signer = forged.signer;
         }
         assert_eq!(
             graph.verify_chain(),
             Err(WormGraphError::HashMismatch { index: 1 })
         );
+    }
+
+    #[test]
+    fn ingesting_node_with_forged_signature_is_rejected() {
+        let mut graph = WormGraph::new();
+        let forged = Node::new("forged", "artifact", 1_000).with_signer_envelope(
+            crate::types::SignerEnvelope {
+                key_id: "attacker".to_string(),
+                algorithm: crate::types::SignerAlgorithm::Ed25519,
+                public_key_hex: hex::encode(test_signing_key(3).verifying_key().to_bytes()),
+                signature_hex: "00".repeat(64),
+            },
+        );
+        let err = graph
+            .append_node(forged)
+            .expect_err("assinatura forjada deve ser rejeitada na ingestão");
+        assert!(matches!(err, WormGraphError::InvalidNodeSignature { id, .. } if id == "forged"));
     }
 
     #[test]

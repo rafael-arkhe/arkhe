@@ -8,6 +8,37 @@ use crate::error::VerifyError;
 /// Tamanho do digest SHA-256, em bytes.
 pub const SHA256_LEN: usize = 32;
 
+/// Tamanho do digest BLAKE3, em bytes.
+pub const BLAKE3_LEN: usize = 32;
+
+/// BLAKE3 de `data`, em bytes.
+pub fn blake3_bytes(data: &[u8]) -> [u8; BLAKE3_LEN] {
+    *blake3::hash(data).as_bytes()
+}
+
+/// BLAKE3 de `data`, em hex minúsculo.
+pub fn blake3_hex(data: &[u8]) -> String {
+    crate::encoding::encode_hex(&blake3_bytes(data))
+}
+
+/// Confere `BLAKE3(data)` contra `expected_hex` a partir de um digest já calculado.
+pub fn verify_blake3_digest(
+    digest: &[u8; BLAKE3_LEN],
+    expected_hex: &str,
+) -> Result<(), VerifyError> {
+    let expected = decode_fixed_hex::<BLAKE3_LEN>(expected_hex)?;
+    if digest == &expected {
+        Ok(())
+    } else {
+        Err(VerifyError::DigestMismatch)
+    }
+}
+
+/// Confere `BLAKE3(data)` contra `expected_hex`.
+pub fn verify_blake3_inner(data: &[u8], expected_hex: &str) -> Result<(), VerifyError> {
+    verify_blake3_digest(&blake3_bytes(data), expected_hex)
+}
+
 /// SHA-256 de `data`, em bytes.
 pub fn sha256_bytes(data: &[u8]) -> [u8; SHA256_LEN] {
     let digest = Sha256::digest(data);

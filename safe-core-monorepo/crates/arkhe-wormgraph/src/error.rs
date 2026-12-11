@@ -54,4 +54,13 @@ pub enum WormGraphError {
         /// Posição (0-based) em que a verificação falhou.
         index: u64,
     },
+
+    /// A assinatura criptográfica do envelope de signatário do nó é inválida.
+    #[error("assinatura inválida no nó `{id}`: {reason}")]
+    InvalidNodeSignature {
+        /// Identificador do nó cuja assinatura falhou.
+        id: String,
+        /// Motivo da falha de verificação.
+        reason: String,
+    },
 }

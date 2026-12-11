@@ -330,6 +330,13 @@ name = "arkhe-evidence"
 version = "0.1.0"
 dependencies = [
  "arkhe-core",
+ "async-trait",
+ "blake3",
+ "fips204",
+ "hex",
+ "serde",
+ "serde_json",
+ "tempfile",
  "thiserror 1.0.69",
  "tokio",
 ]
@@ -663,8 +670,10 @@ name = "arkhe-verify-wasm"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "blake3",
  "ct-merkle",
  "ed25519-dalek",
+ "fips204",
  "hex",
  "serde",
  "serde_json",
@@ -679,8 +688,10 @@ version = "0.1.0"
 dependencies = [
  "arkhe-core",
  "arkhe-crypto-pqc",
+ "arkhe-evidence",
  "chrono",
  "serde",
+ "serde_json",
  "thiserror 1.0.69",
  "tokio",
 ]
@@ -691,6 +702,9 @@ version = "0.1.0"
 dependencies = [
  "arkhe-core",
  "arkhe-evidence",
+ "ed25519-dalek",
+ "fips204",
+ "hex",
  "serde",
  "serde_json",
  "thiserror 1.0.69",

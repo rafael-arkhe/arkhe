@@ -38,11 +38,14 @@ describe('loadVerify memoization', () => {
     wasmGlueMocks.initVerifyGlue.mockReturnValueOnce(deferred.promise);
     wasmGlueMocks.verify_attestation.mockReturnValue(
       JSON.stringify({
+        suite: 'v1-classic',
         ok: true,
         sha256: true,
         signature: true,
         inclusion: true,
         quorum: true,
+        consistency: null,
+        set: null,
         error: null,
       }),
     );
@@ -63,11 +66,14 @@ describe('loadVerify memoization', () => {
     expect(api2).toBe(api3);
 
     expect(api1.verifyAttestation('{}', '[]')).toEqual({
+      suite: 'v1-classic',
       ok: true,
       sha256: true,
       signature: true,
       inclusion: true,
       quorum: true,
+      consistency: null,
+      set: null,
       error: null,
     });
   });
@@ -90,9 +96,7 @@ describe('loadVerify memoization', () => {
 
   it('resets the cached Promise when initVerifyGlue rejects so later calls can retry', async () => {
     const failure = new Error('network error fetching wasm');
-    wasmGlueMocks.initVerifyGlue
-      .mockRejectedValueOnce(failure)
-      .mockResolvedValueOnce(undefined);
+    wasmGlueMocks.initVerifyGlue.mockRejectedValueOnce(failure).mockResolvedValueOnce(undefined);
 
     const { loadVerify } = await import('./verify-adapter');
 

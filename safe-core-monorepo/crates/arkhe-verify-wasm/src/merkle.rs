@@ -11,12 +11,70 @@
 //! promoção do nó ímpar) e conferem que as duas concordam.
 
 use ct_merkle::mem_backed_tree::MemoryBackedTree;
-use ct_merkle::{InclusionProof, RootHash};
+use ct_merkle::{ConsistencyProof as CtConsistencyProof, InclusionProof, RootHash};
 use sha2::Sha256;
 
 use crate::encoding::decode_fixed_hex;
 use crate::error::VerifyError;
 use crate::hash::SHA256_LEN;
+
+/// Confere uma prova de consistência Merkle RFC 6962 (§2.1.2) entre uma raiz
+/// anterior (`first_size`, `first_root_hex`) e uma raiz posterior
+/// (`second_size`, `second_root_hex`).
+///
+/// `proof` é a concatenação crua dos digests da prova (n × 32 bytes), conforme
+/// `ct_merkle::ConsistencyProof::as_bytes()`.
+pub fn verify_consistency_inner(
+    first_size: u64,
+    second_size: u64,
+    first_root_hex: &str,
+    second_root_hex: &str,
+    proof: &[u8],
+) -> Result<(), VerifyError> {
+    if first_size > second_size {
+        return Err(VerifyError::InvalidConsistencyProof(format!(
+            "first_size ({first_size}) excede second_size ({second_size})"
+        )));
+    }
+    if !proof.len().is_multiple_of(SHA256_LEN) {
+        return Err(VerifyError::InvalidConsistencyProof(format!(
+            "comprimento da prova de consistência ({}) não é múltiplo de {SHA256_LEN}",
+            proof.len()
+        )));
+    }
+    let first_bytes = decode_fixed_hex::<SHA256_LEN>(first_root_hex)?;
+    let second_bytes = decode_fixed_hex::<SHA256_LEN>(second_root_hex)?;
+
+    if first_size == 0 {
+        // Árvore vazia é prefixo trivial de qualquer árvore válida se `first_root`
+        // for SHA-256("") e a prova for vazia.
+        let empty_root = merkle_root_from_leaves(&[]);
+        if first_bytes == empty_root && proof.is_empty() {
+            return Ok(());
+        }
+        return Err(VerifyError::InvalidConsistencyProof(
+            "first_size == 0 exige raiz vazia e prova vazia".to_string(),
+        ));
+    }
+
+    if first_size == second_size {
+        if proof.is_empty() && first_bytes == second_bytes {
+            return Ok(());
+        }
+        return Err(VerifyError::InvalidConsistencyProof(
+            "tamanhos iguais exigem raízes idênticas e prova vazia".to_string(),
+        ));
+    }
+
+    let ct_proof = CtConsistencyProof::<Sha256>::try_from_bytes(proof.to_vec())
+        .map_err(|err| VerifyError::InvalidConsistencyProof(err.to_string()))?;
+    let first_root = RootHash::<Sha256>::new(first_bytes.into(), first_size);
+    let second_root = RootHash::<Sha256>::new(second_bytes.into(), second_size);
+
+    second_root
+        .verify_consistency(&first_root, &ct_proof)
+        .map_err(|err| VerifyError::InvalidConsistencyProof(err.to_string()))
+}
 
 /// Confere uma prova de inclusão contra uma raiz conhecida.
 ///

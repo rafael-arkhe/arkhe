@@ -14,6 +14,9 @@ arkhe-core = { path = "../arkhe-core" }
 # `WormGraph` — que carrega essa assincronia. Ver a nota de modelo em
 # `src/evidence.rs`.
 arkhe-evidence = { path = "../arkhe-evidence" }
+ed25519-dalek = { workspace = true }
+fips204 = "0.4"
+hex = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }

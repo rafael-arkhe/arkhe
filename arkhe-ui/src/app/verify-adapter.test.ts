@@ -21,8 +21,8 @@ import {
   createHash,
   createPrivateKey,
   createPublicKey,
-  sign as signEd25519,
   type KeyObject,
+  sign as signEd25519,
 } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -158,11 +158,14 @@ describe('verify-adapter sobre o alvo `web` do arkhe-verify-wasm', () => {
 
   it('POSITIVO: atestação válida -> ok, com os quatro estágios a concordar', () => {
     expect(verify.verifyAttestation(attestationJson, trustRootJson)).toEqual({
+      suite: 'v1-classic',
       ok: true,
       sha256: true,
       signature: true,
       inclusion: true,
       quorum: true,
+      consistency: null,
+      set: null,
       error: null,
     });
   });
@@ -240,11 +243,14 @@ describe('verify-adapter sobre o alvo `web` do arkhe-verify-wasm', () => {
     expect(
       verify.verifyAttestation(VALID_SAMPLE_ATTESTATION_JSON, VALID_SAMPLE_TRUST_ROOT_JSON),
     ).toEqual({
+      suite: 'v1-classic',
       ok: true,
       sha256: true,
       signature: true,
       inclusion: true,
       quorum: true,
+      consistency: null,
+      set: null,
       error: null,
     });
 
@@ -270,5 +276,180 @@ describe('verify-adapter sobre o alvo `web` do arkhe-verify-wasm', () => {
 
     // Fallback seguro para JSON malformado
     expect(tamperAttestationJson('não é json')).toBe(tampered);
+  });
+
+  it('v1-classic: verifica consistência RFC 6962 e Rekor SET (válidos e adulterados)', () => {
+    const prevRoot = merkleTreeHash(leaves.slice(0, 2));
+    // Prova de consistência RFC 6962 de tamanho 2 -> 5:
+    // Para m=2 (potência de 2), PROOF(2, D[0:5]) = [MTH(D[2:4]), MTH(D[4:5])]
+    const consistencyProof = cat(
+      merkleTreeHash(leaves.slice(2, 4)),
+      merkleTreeHash(leaves.slice(4, 5)),
+    );
+    expect(
+      verify.verifyConsistency?.(2n, 5n, hex(prevRoot), hex(root), hex(consistencyProof)),
+    ).toBe(true);
+    const badConsistency = Buffer.from(consistencyProof);
+    badConsistency[0] ^= 0xff;
+    expect(verify.verifyConsistency?.(2n, 5n, hex(prevRoot), hex(root), hex(badConsistency))).toBe(
+      false,
+    );
+
+    const logKey = keypairFromSeed(9);
+    const bodyB64 = payload.toString('base64');
+    const canonicalSetPayload = JSON.stringify({
+      body: bodyB64,
+      integratedTime: 1_700_000_000,
+      logID: 'classic-log',
+      logIndex: Number(LEAF_INDEX),
+    });
+    const setSig = signEd25519(null, Buffer.from(canonicalSetPayload), logKey.privateKey);
+    const rekorSet = {
+      body: bodyB64,
+      integrated_time: 1_700_000_000,
+      log_id: 'classic-log',
+      log_index: Number(LEAF_INDEX),
+      signed_entry_timestamp_b64: setSig.toString('base64'),
+      log_public_key_hex: logKey.publicKeyHex,
+      suite: 'v1-classic',
+    };
+    const extendedTrustRoot = JSON.stringify([...trustedKeys, logKey.publicKeyHex]);
+
+    expect(verify.verifyRekorSet?.(JSON.stringify(rekorSet), extendedTrustRoot)).toBe(true);
+    expect(
+      verify.verifyRekorSet?.(JSON.stringify({ ...rekorSet, log_index: 999 }), extendedTrustRoot),
+    ).toBe(false);
+
+    const fullClassic = {
+      ...attestation,
+      suite: 'v1-classic',
+      consistency_proof: {
+        previous_tree_size: 2,
+        previous_root_hex: hex(prevRoot),
+        proof_hex: hex(consistencyProof),
+      },
+      rekor_set: rekorSet,
+    };
+    expect(verify.verifyAttestation(JSON.stringify(fullClassic), extendedTrustRoot)).toEqual({
+      suite: 'v1-classic',
+      ok: true,
+      sha256: true,
+      signature: true,
+      inclusion: true,
+      quorum: true,
+      consistency: true,
+      set: true,
+      error: null,
+    });
+  });
+
+  it('v2-pqc (BLAKE3 + ML-DSA-65 + MMR): valida bundle completo e detecta adulteração por estágio', () => {
+    const fixturePath = fileURLToPath(new URL('./v2-pqc-fixture.json', import.meta.url));
+    const fixture = JSON.parse(readFileSync(fixturePath, 'utf8')) as {
+      attestation: Record<string, unknown>;
+      trustRoot: string[];
+    };
+    const pqcTrustRoot = JSON.stringify(fixture.trustRoot);
+    const validJson = JSON.stringify(fixture.attestation);
+
+    expect(verify.verifyAttestation(validJson, pqcTrustRoot)).toEqual({
+      suite: 'v2-pqc',
+      ok: true,
+      sha256: true,
+      signature: true,
+      inclusion: true,
+      quorum: true,
+      consistency: true,
+      set: true,
+      error: null,
+    });
+
+    // Adulteração do digest BLAKE3
+    const badDigest = verify.verifyAttestation(
+      JSON.stringify({ ...fixture.attestation, payload_blake3_hex: '00'.repeat(32) }),
+      pqcTrustRoot,
+    );
+    expect(badDigest).toMatchObject({
+      suite: 'v2-pqc',
+      ok: false,
+      sha256: false,
+      signature: true,
+      inclusion: true,
+      quorum: true,
+      consistency: true,
+      set: true,
+    });
+
+    // Adulteração da assinatura ML-DSA-65
+    const sigHex = fixture.attestation.signature_hex as string;
+    const tamperedSig =
+      (Number.parseInt(sigHex.slice(0, 2), 16) ^ 0xff).toString(16).padStart(2, '0') +
+      sigHex.slice(2);
+    const badSig = verify.verifyAttestation(
+      JSON.stringify({ ...fixture.attestation, signature_hex: tamperedSig }),
+      pqcTrustRoot,
+    );
+    expect(badSig).toMatchObject({
+      suite: 'v2-pqc',
+      ok: false,
+      sha256: true,
+      signature: false,
+      inclusion: true,
+      quorum: true,
+      consistency: true,
+      set: true,
+    });
+
+    // Adulteração da prova de inclusão MMR
+    const proofHex = fixture.attestation.merkle_proof_hex as string;
+    const tamperedProof =
+      (Number.parseInt(proofHex.slice(0, 2), 16) ^ 0xff).toString(16).padStart(2, '0') +
+      proofHex.slice(2);
+    const badInclusion = verify.verifyAttestation(
+      JSON.stringify({ ...fixture.attestation, merkle_proof_hex: tamperedProof }),
+      pqcTrustRoot,
+    );
+    expect(badInclusion).toMatchObject({
+      suite: 'v2-pqc',
+      ok: false,
+      sha256: true,
+      signature: true,
+      inclusion: false,
+      quorum: true,
+      consistency: true,
+      set: true,
+    });
+
+    // Adulteração da prova de consistência MMR
+    const cp = fixture.attestation.consistency_proof as Record<string, unknown>;
+    const badConsistency = verify.verifyAttestation(
+      JSON.stringify({
+        ...fixture.attestation,
+        consistency_proof: { ...cp, previous_root_hex: 'ff'.repeat(32) },
+      }),
+      pqcTrustRoot,
+    );
+    expect(badConsistency).toMatchObject({
+      suite: 'v2-pqc',
+      ok: false,
+      consistency: false,
+      set: true,
+    });
+
+    // Adulteração do Rekor SET ML-DSA-65
+    const setObj = fixture.attestation.rekor_set as Record<string, unknown>;
+    const badSet = verify.verifyAttestation(
+      JSON.stringify({
+        ...fixture.attestation,
+        rekor_set: { ...setObj, log_index: 999 },
+      }),
+      pqcTrustRoot,
+    );
+    expect(badSet).toMatchObject({
+      suite: 'v2-pqc',
+      ok: false,
+      consistency: true,
+      set: false,
+    });
   });
 });

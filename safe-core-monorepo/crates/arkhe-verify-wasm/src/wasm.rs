@@ -19,10 +19,99 @@ use crate::attestation::{
     attestation_subject_hex as subject_hex_inner, verify_attestation_inner, AttestationReport,
 };
 use crate::encoding::{TrustRoot, WitnessJson};
-use crate::hash::{sha256_hex as sha256_hex_inner, verify_sha256_inner};
-use crate::merkle::{merkle_root_from_leaves, verify_inclusion_inner};
+use crate::hash::{
+    blake3_hex as blake3_hex_inner, sha256_hex as sha256_hex_inner, verify_blake3_inner,
+    verify_sha256_inner,
+};
+use crate::merkle::{merkle_root_from_leaves, verify_consistency_inner, verify_inclusion_inner};
+use crate::mmr::{
+    mmr_root_from_leaves, verify_mmr_consistency_inner, verify_mmr_inclusion_inner,
+    MmrConsistencyProof,
+};
 use crate::quorum::verify_witness_quorum_inner;
+use crate::set::{verify_rekor_set_inner, RekorSetInput};
 use crate::signature::verify_signature_inner;
+
+/// Confere que `BLAKE3(data)` é igual a `expected_hex`.
+#[wasm_bindgen]
+pub fn verify_blake3(data: &[u8], expected_hex: &str) -> bool {
+    verify_blake3_inner(data, expected_hex).is_ok()
+}
+
+/// O BLAKE3 de `data`, em hex minúsculo.
+#[wasm_bindgen]
+pub fn blake3_hex(data: &[u8]) -> String {
+    blake3_hex_inner(data)
+}
+
+/// Confere uma prova de consistência Merkle RFC 6962 (§2.1.2).
+#[wasm_bindgen]
+pub fn verify_consistency(
+    first_size: u64,
+    second_size: u64,
+    first_root_hex: &str,
+    second_root_hex: &str,
+    proof: &[u8],
+) -> bool {
+    verify_consistency_inner(first_size, second_size, first_root_hex, second_root_hex, proof)
+        .is_ok()
+}
+
+/// Confere uma prova de inclusão MMR BLAKE3.
+#[wasm_bindgen]
+pub fn verify_mmr_inclusion(
+    leaf: &[u8],
+    leaf_index: u64,
+    tree_size: u64,
+    proof: &[u8],
+    root_hex: &str,
+) -> bool {
+    verify_mmr_inclusion_inner(leaf, leaf_index, tree_size, proof, root_hex).is_ok()
+}
+
+/// Confere uma prova de consistência MMR BLAKE3 (JSON de `MmrConsistencyProof`).
+#[wasm_bindgen]
+pub fn verify_mmr_consistency(
+    first_size: u64,
+    second_size: u64,
+    first_root_hex: &str,
+    second_root_hex: &str,
+    proof_json: &str,
+) -> bool {
+    let Ok(proof) = serde_json::from_str::<MmrConsistencyProof>(proof_json) else {
+        return false;
+    };
+    verify_mmr_consistency_inner(first_size, second_size, first_root_hex, second_root_hex, &proof)
+        .is_ok()
+}
+
+/// A raiz MMR BLAKE3 de uma lista de folhas (JSON de strings hex).
+#[wasm_bindgen]
+pub fn mmr_root_hex(leaves_hex_json: &str) -> String {
+    let Ok(leaves_hex) = serde_json::from_str::<Vec<String>>(leaves_hex_json) else {
+        return String::new();
+    };
+    let mut leaves = Vec::with_capacity(leaves_hex.len());
+    for leaf_hex in &leaves_hex {
+        let Ok(leaf) = crate::encoding::decode_hex(leaf_hex) else {
+            return String::new();
+        };
+        leaves.push(leaf);
+    }
+    crate::encoding::encode_hex(&mmr_root_from_leaves(&leaves))
+}
+
+/// Confere um Rekor `signedEntryTimestamp` (SET) contra um trust root.
+#[wasm_bindgen]
+pub fn verify_rekor_set(set_input_json: &str, trust_root_json: &str) -> bool {
+    let Ok(trust_root) = TrustRoot::parse(trust_root_json) else {
+        return false;
+    };
+    let Ok(input) = serde_json::from_str::<RekorSetInput>(set_input_json) else {
+        return false;
+    };
+    verify_rekor_set_inner(&input, &trust_root).is_ok()
+}
 
 /// §2.1 — confere que `SHA-256(data)` é igual a `expected_hex`.
 ///

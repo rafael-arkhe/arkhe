@@ -28,7 +28,10 @@ use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::CallToolResult;
 use rmcp::{tool, tool_handler, tool_router, ServerHandler};
 
-use crate::tools::{self, AttestationArgs, InclusionArgs, Sha256Args, SignatureArgs, ToolOutcome};
+use crate::tools::{
+    self, AttestationArgs, ConsistencyArgs, InclusionArgs, RekorSetArgs, Sha256Args, SignatureArgs,
+    ToolOutcome,
+};
 
 /// O servidor MCP do Arkhe.
 ///
@@ -119,6 +122,30 @@ impl ArkheMcp {
     ) -> CallToolResult {
         into_response(tools::verify_attestation(args))
     }
+
+    /// Confere uma prova de consistência Merkle RFC 6962 entre duas raízes.
+    #[tool(
+        description = "Verify a Merkle RFC 6962 consistency proof between two tree sizes and roots \
+                       using Arkhe's core verification."
+    )]
+    fn arkhe_verify_consistency(
+        &self,
+        Parameters(args): Parameters<ConsistencyArgs>,
+    ) -> CallToolResult {
+        into_response(tools::verify_consistency(args))
+    }
+
+    /// Confere um Rekor `signedEntryTimestamp` (SET) contra um trust root.
+    #[tool(
+        description = "Verify a Rekor signedEntryTimestamp (SET) over canonical log entry metadata \
+                       against the Arkhe trust root (supports v1-classic Ed25519 and v2-pqc ML-DSA-65)."
+    )]
+    fn arkhe_verify_rekor_set(
+        &self,
+        Parameters(args): Parameters<RekorSetArgs>,
+    ) -> CallToolResult {
+        into_response(tools::verify_rekor_set(args))
+    }
 }
 
 #[tool_handler(
@@ -154,9 +181,11 @@ mod tests {
     use serde_json::Value;
 
     /// Os nomes que o servidor publica — a lista inteira, e nada além dela.
-    const TOOLS: [&str; 4] = [
+    const TOOLS: [&str; 6] = [
         "arkhe_verify_attestation",
+        "arkhe_verify_consistency",
         "arkhe_verify_inclusion",
+        "arkhe_verify_rekor_set",
         "arkhe_verify_sha256",
         "arkhe_verify_signature",
     ];
@@ -214,6 +243,23 @@ mod tests {
                     "root_hex",
                 ],
                 "arkhe_verify_attestation" => &["attestation_json", "trust_root"],
+                "arkhe_verify_consistency" => &[
+                    "first_size",
+                    "second_size",
+                    "first_root_hex",
+                    "second_root_hex",
+                    "proof_hex",
+                ],
+                "arkhe_verify_rekor_set" => &[
+                    "body",
+                    "integrated_time",
+                    "log_id",
+                    "log_index",
+                    "signed_entry_timestamp_b64",
+                    "log_public_key_hex",
+                    "suite",
+                    "trust_root",
+                ],
                 other => panic!("ferramenta sem schema declarado no teste: {other}"),
             };
 

@@ -84,11 +84,14 @@ describe('App accessibility — live regions, aria-busy, and focusable failure d
     await act(async () => {
       readyDeferred.resolve({
         verifyAttestation: () => ({
+          suite: 'v1-classic',
           ok: true,
           sha256: true,
           signature: true,
           inclusion: true,
           quorum: true,
+          consistency: null,
+          set: null,
           error: null,
         }),
       });
@@ -182,11 +185,14 @@ describe('App accessibility — live regions, aria-busy, and focusable failure d
     await act(async () => {
       secondAttempt.resolve({
         verifyAttestation: () => ({
+          suite: 'v1-classic',
           ok: true,
           sha256: true,
           signature: true,
           inclusion: true,
           quorum: true,
+          consistency: null,
+          set: null,
           error: null,
         }),
       });
@@ -281,11 +287,14 @@ describe('App accessibility — live regions, aria-busy, and focusable failure d
     await act(async () => {
       wasmDeferred.resolve({
         verifyAttestation: () => ({
+          suite: 'v1-classic',
           ok: true,
           sha256: true,
           signature: true,
           inclusion: true,
           quorum: true,
+          consistency: null,
+          set: null,
           error: null,
         }),
       });

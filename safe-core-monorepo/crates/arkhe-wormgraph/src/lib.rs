@@ -58,4 +58,4 @@ pub use evidence::{
     EvidenceBridgeError, EVIDENCE_EDGE_TYPE, EVIDENCE_NODE_TYPE,
 };
 pub use graph::{NodeFilter, WormGraph, GENESIS_HASH};
-pub use types::{Edge, Entry, Node, WormEntry};
+pub use types::{Edge, Entry, Node, SignerAlgorithm, SignerEnvelope, WormEntry};

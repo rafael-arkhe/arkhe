@@ -14,7 +14,7 @@ use arkhe_inference::{
 };
 use arkhe_session_evaluator::{SessionTrajectory, SessionEvaluator};
 use arkhe_reflector_agent::ReflectorAgent;
-use arkhe_evidence::EvidenceChain;
+use arkhe_evidence::{spawn_ephemeral_isolated_client, EvidentialClient, FailClosedClient};
 use arkhe_geometric_verifier::{
     GeometricVerifier, TypedGraph,
     memory_graph::{self, MemoryEdge, MemoryGraphError, MemoryNode},
@@ -47,9 +47,9 @@ where
     evaluator: Arc<SessionEvaluator>,
     history: tokio::sync::RwLock<SessionHistory>,
     system_prompt: String,
-    /// Tamper-evident, hash-chained record of every turn's canonical bytes
-    /// (FI-011/FI-017), used to build [`Self::provenance_graph`].
-    evidence: EvidenceChain,
+    /// Append-only client handle to an isolated evidential daemon (`I-WG-01`).
+    /// Operational state holds no signing keys and no direct WAL/MMR storage.
+    evidence: Arc<dyn EvidentialClient>,
     /// Runs `canonicalize -> BLAKE3 -> invariants -> coordinate` (FI-120)
     /// over each turn before it's admitted into `evidence`.
     geometric: GeometricVerifier,
@@ -78,7 +78,7 @@ where
     M: AgentMemory,
     I: InferenceEngine,
 {
-    /// Cria um novo coordenador.
+    /// Cria um novo coordenador conectado a um daemon evidencial isolado (`I-WG-01`).
     pub fn new(
         safety: Arc<V>,
         memory: Arc<M>,
@@ -86,6 +86,30 @@ where
         evaluator: Arc<SessionEvaluator>,
         session_id: &str,
         system_prompt: &str,
+    ) -> Self {
+        let evidence = spawn_ephemeral_isolated_client()
+            .unwrap_or_else(|e| Arc::new(FailClosedClient::new(e.to_string())));
+        Self::with_evidential_client(
+            safety,
+            memory,
+            inference,
+            evaluator,
+            session_id,
+            system_prompt,
+            evidence,
+        )
+    }
+
+    /// Cria um novo coordenador ligado explicitamente a um [`EvidentialClient`]
+    /// append-only (modo fail-closed).
+    pub fn with_evidential_client(
+        safety: Arc<V>,
+        memory: Arc<M>,
+        inference: Arc<I>,
+        evaluator: Arc<SessionEvaluator>,
+        session_id: &str,
+        system_prompt: &str,
+        evidence: Arc<dyn EvidentialClient>,
     ) -> Self {
         let mut geometric = GeometricVerifier::new();
         geometric.register(NonEmptyResponse);
@@ -97,13 +121,18 @@ where
             evaluator,
             history: tokio::sync::RwLock::new(SessionHistory::new(session_id)),
             system_prompt: system_prompt.to_string(),
-            evidence: EvidenceChain::new(),
+            evidence,
             geometric,
             memory_links: tokio::sync::RwLock::new(Vec::new()),
             metrics: MetricsRecorder::new(),
             attestor: tokio::sync::RwLock::new(None),
             tools: ToolRegistry::new(),
         }
+    }
+
+    /// Returns the append-only [`EvidentialClient`] handle used by this coordinator.
+    pub fn evidential_client(&self) -> &Arc<dyn EvidentialClient> {
+        &self.evidence
     }
 
     /// Registers `tool` so future `process()` calls both advertise it to
@@ -207,7 +236,13 @@ where
         let turn = TurnRecord { user_input: user_input.to_string(), response: response.content.clone(), attested_by };
         let artifact = self.geometric.verify(&turn)
             .map_err(|e| arkhe_core::ArkheError::Internal(e.to_string()))?;
-        self.evidence.append(artifact.canonical_bytes, now.timestamp() as u64).await;
+        self.evidence
+            .append(artifact.canonical_bytes, now.timestamp() as u64)
+            .await
+            .map_err(|e| {
+                error!(session = %session_id, error = %e, "Evidential log append failed (fail-closed)");
+                arkhe_core::ArkheError::Internal(format!("evidential log failed closed: {e}"))
+            })?;
         let geometric_ms = phase_start.elapsed().as_millis() as u64;
 
         // 4. Armazenar na memória
@@ -346,7 +381,14 @@ where
     /// `process()` call appends to. `Ok` implies the graph is acyclic and
     /// every node's `prev_hash` agrees with its predecessor's `hash`.
     pub async fn provenance_graph(&self) -> Result<TypedGraph<ProvenanceNode, ProvenanceEdge>, ProvenanceError> {
-        provenance_graph::build_from_chain(&self.evidence).await
+        let records = self
+            .evidence
+            .all_records()
+            .await
+            .map_err(|e| ProvenanceError::BrokenChain {
+                reason: e.to_string(),
+            })?;
+        provenance_graph::build_from_records(&records)
     }
 
     /// Builds the memory graph (FI-124) over the working/episodic key

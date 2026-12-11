@@ -71,11 +71,14 @@ describe('App — FileDropzone, auto-classificação e editor manual de JSON', (
   beforeEach(() => {
     verifyAttestationMock.mockReset();
     verifyAttestationMock.mockReturnValue({
+      suite: 'v1-classic',
       ok: true,
       sha256: true,
       signature: true,
       inclusion: true,
       quorum: true,
+      consistency: null,
+      set: null,
       error: null,
     });
     loadVerifyMock.mockReset();
