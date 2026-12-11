@@ -27,8 +27,7 @@ export const badgeVariants = cva(
   },
 );
 
-export type BadgeProps = React.ComponentPropsWithRef<'span'> &
-  VariantProps<typeof badgeVariants>;
+export type BadgeProps = React.ComponentPropsWithRef<'span'> & VariantProps<typeof badgeVariants>;
 
 export function Badge({ className, status, children, ...props }: BadgeProps) {
   return (

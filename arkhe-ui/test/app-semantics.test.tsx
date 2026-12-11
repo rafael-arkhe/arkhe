@@ -210,7 +210,10 @@ describe('App semantics — landmarks e hierarquia de cabeçalhos', () => {
 
     for (const [result, expectedHeading] of [
       [{ kind: 'unavailable' } as InspectionResult, 'Inspecção indisponível'],
-      [{ kind: 'failed', message: 'ENOENT' } as InspectionResult, 'Inspecção não produziu resultado'],
+      [
+        { kind: 'failed', message: 'ENOENT' } as InspectionResult,
+        'Inspecção não produziu resultado',
+      ],
     ] as const) {
       ggufState.inspectGgufModel.mockResolvedValueOnce(result);
       act(() => {

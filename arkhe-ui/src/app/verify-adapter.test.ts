@@ -17,7 +17,13 @@
  * por um URL `http://`, e este ficheiro precisa de `file:` para localizar o
  * `.wasm` no disco (mesmo motivo que `test/contrast.test.ts`).
  */
-import { createHash, createPrivateKey, createPublicKey, sign as signEd25519, type KeyObject } from 'node:crypto';
+import {
+  createHash,
+  createPrivateKey,
+  createPublicKey,
+  sign as signEd25519,
+  type KeyObject,
+} from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 

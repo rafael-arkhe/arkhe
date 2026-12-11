@@ -1,7 +1,14 @@
 import type { Meta, StoryObj } from '@storybook/react';
 
 import { Button } from '../primitives/Button';
-import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '../primitives/Card';
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardFooter,
+  CardHeader,
+  CardTitle,
+} from '../primitives/Card';
 import { IconButton } from '../primitives/IconButton';
 import { Input } from '../primitives/Input';
 import { SideNav } from './SideNav';

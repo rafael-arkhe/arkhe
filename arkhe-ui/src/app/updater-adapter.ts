@@ -231,7 +231,5 @@ export async function checkForUpdate(): Promise<UpdateCheck> {
   // A comparação existiu e foi o plugin que a fez: `updateAvailable` só é
   // `false` quando houve manifesto e asset selecionado, e a versão publicada
   // não é mais recente do que a corrente.
-  return update.updateAvailable
-    ? { kind: 'available', update }
-    : { kind: 'current', update };
+  return update.updateAvailable ? { kind: 'available', update } : { kind: 'current', update };
 }

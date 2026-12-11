@@ -28,8 +28,7 @@ export const cardVariants = cva('rounded-panel border', {
   },
 });
 
-export type CardProps = React.ComponentPropsWithRef<'div'> &
-  VariantProps<typeof cardVariants>;
+export type CardProps = React.ComponentPropsWithRef<'div'> & VariantProps<typeof cardVariants>;
 
 export function Card({ className, variant, padding, ...props }: CardProps) {
   return (
@@ -64,11 +63,7 @@ export function CardTitle({ as: Tag = 'h3', className, ...props }: CardTitleProp
 
 export function CardDescription({ className, ...props }: React.ComponentPropsWithRef<'p'>) {
   return (
-    <p
-      data-slot="card-description"
-      className={cn('text-sm text-fg-muted', className)}
-      {...props}
-    />
+    <p data-slot="card-description" className={cn('text-sm text-fg-muted', className)} {...props} />
   );
 }
 

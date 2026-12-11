@@ -30,9 +30,10 @@ function parseBlocks(css: string): Array<{ selector: string; body: string }> {
   const withoutComments = css.replace(/\/\*[\s\S]*?\*\//g, '');
   const blocks: Array<{ selector: string; body: string }> = [];
   const re = /([^{}]+)\{([^{}]*)\}/g;
-  let match: RegExpExecArray | null;
-  while ((match = re.exec(withoutComments)) !== null) {
+  let match = re.exec(withoutComments);
+  while (match !== null) {
     blocks.push({ selector: match[1].trim(), body: match[2] });
+    match = re.exec(withoutComments);
   }
   return blocks;
 }
@@ -135,9 +136,7 @@ function channelToLinear(channel8bit: number): number {
 
 /** Luminância relativa — WCAG 2.x, definição de `relative luminance`. */
 function relativeLuminance({ r, g, b }: Rgb): number {
-  return (
-    0.2126 * channelToLinear(r) + 0.7152 * channelToLinear(g) + 0.0722 * channelToLinear(b)
-  );
+  return 0.2126 * channelToLinear(r) + 0.7152 * channelToLinear(g) + 0.0722 * channelToLinear(b);
 }
 
 /** Razão de contraste — (L_claro + 0.05) / (L_escuro + 0.05), de 1:1 a 21:1. */
@@ -180,9 +179,19 @@ const TEXT_PAIRS: Pair[] = [
   { label: 'texto discreto / controlo', fg: '--text-muted', bg: '--control', min: TEXT_MIN },
   // rótulo sobre o fundo do botão
   { label: 'rótulo primário / fundo da marca', fg: '--on-brand', bg: '--brand', min: TEXT_MIN },
-  { label: 'rótulo primário / marca (hover)', fg: '--on-brand', bg: '--brand-strong', min: TEXT_MIN },
+  {
+    label: 'rótulo primário / marca (hover)',
+    fg: '--on-brand',
+    bg: '--brand-strong',
+    min: TEXT_MIN,
+  },
   { label: 'rótulo destrutivo / fundo', fg: '--on-danger', bg: '--danger', min: TEXT_MIN },
-  { label: 'rótulo destrutivo / fundo (hover)', fg: '--on-danger', bg: '--danger-strong', min: TEXT_MIN },
+  {
+    label: 'rótulo destrutivo / fundo (hover)',
+    fg: '--on-danger',
+    bg: '--danger-strong',
+    min: TEXT_MIN,
+  },
 ];
 
 // Acentos semânticos usados como TEXTO (navegação, skills, sub-agentes, aviso, erro)
@@ -197,7 +206,12 @@ const ACCENT_TEXT_PAIRS: Pair[] = [
 
 // Badges de estado: fundo tinta sólida + texto do estado
 const STATUS_PAIRS: Pair[] = [
-  { label: 'badge verified', fg: '--status-verified-fg', bg: '--status-verified-bg', min: TEXT_MIN },
+  {
+    label: 'badge verified',
+    fg: '--status-verified-fg',
+    bg: '--status-verified-bg',
+    min: TEXT_MIN,
+  },
   { label: 'badge partial', fg: '--status-partial-fg', bg: '--status-partial-bg', min: TEXT_MIN },
   { label: 'badge pending', fg: '--status-pending-fg', bg: '--status-pending-bg', min: TEXT_MIN },
   { label: 'badge error', fg: '--status-error-fg', bg: '--status-error-bg', min: TEXT_MIN },
@@ -215,7 +229,12 @@ const UI_PAIRS: Pair[] = [
   // Contornos opacos de controlos interactivos em repouso (SC 1.4.11)
   { label: 'contorno de controlo / canvas', fg: '--border-control', bg: '--surface', min: UI_MIN },
   { label: 'contorno de controlo / painel', fg: '--border-control', bg: '--panel', min: UI_MIN },
-  { label: 'contorno de controlo / controlo', fg: '--border-control', bg: '--control', min: UI_MIN },
+  {
+    label: 'contorno de controlo / controlo',
+    fg: '--border-control',
+    bg: '--control',
+    min: UI_MIN,
+  },
   {
     label: 'contorno de controlo forte / canvas',
     fg: '--border-control-strong',
