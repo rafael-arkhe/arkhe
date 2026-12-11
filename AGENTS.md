@@ -1,14 +1,31 @@
 # AGENTS.md
 
-Guidelines and local CI parity commands for working in this repository.
+Diretrizes operacionais, política de idioma (`pt-BR`) e comandos locais de paridade com o CI para trabalhar neste repositório.
 
-## Rust Workspaces (`safe-core-monorepo` and `arkhe-monorepo`)
+## Política de Idioma (`pt-BR`)
 
-Both Rust workspaces define shared formatting rules in `rustfmt.toml` and workspace lint policies via `[workspace.lints]` in their root `Cargo.toml` (inherited by all workspace members via `[lints] workspace = true`).
+Todo novo texto de interface, documentação (`README.md`, `docs/**`), comentários públicos e guias operacionais deve ser redigido em **português do Brasil (`pt-BR`)**, seguindo o glossário canônico em [`docs/GLOSSARIO-PT-BR.md`](docs/GLOSSARIO-PT-BR.md):
 
-The GitHub Actions workflow `.github/workflows/rust-lint-format.yml` enforces formatting and Clippy checks on every pull request and push to `main`. `.github/workflows/safe-core-monorepo.yml` compiles and tests with strict compiler warnings (`RUSTFLAGS="-D warnings"`).
+- Documentos `.html` devem declarar `<html lang="pt-BR">`.
+- Termos e arquivos em português europeu (`pt-PT`, como `ficheiro`, `registo`, `artefacto`, `pt-PT.ts`) são bloqueados fora do baseline de dívida conhecida.
+- Termos técnicos preservados em inglês (`SHA-256`, `WASM`, `MMR`, `trust root`, nomes de crates Rust e identificadores de API) são mantidos no original conforme o glossário.
+- A dívida histórica é registrada em `.github/ptbr-hygiene-expected.txt`; ao corrigir um arquivo listado, remova a entrada correspondente do baseline.
 
-### Local Lint, Format, and Test Commands
+Execute o verificador localmente antes de abrir um pull request:
+
+```bash
+python3 tools/scripts/check_ptbr_hygiene.py
+```
+
+Workflows de CI: `.github/workflows/docs-hygiene.yml` e hook local `ptbr-hygiene` em `.pre-commit-config.yaml`.
+
+## Workspaces Rust (`safe-core-monorepo` e `arkhe-monorepo`)
+
+Ambos os workspaces Rust definem regras compartilhadas de formatação em `rustfmt.toml` e políticas de lint via `[workspace.lints]` no `Cargo.toml` raiz (herdadas por todos os membros via `[lints] workspace = true`).
+
+O workflow do GitHub Actions `.github/workflows/rust-lint-format.yml` exige formatação e verificações do Clippy em todo pull request e push para `main`. O workflow `.github/workflows/safe-core-monorepo.yml` compila e testa com avisos estritos do compilador (`RUSTFLAGS="-D warnings"`).
+
+### Comandos Locais de Lint, Formatação e Testes
 
 #### `safe-core-monorepo`
 
@@ -29,38 +46,38 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test -p arkhe-vss -p arkhe-pacts -p arkhe-stark -p arkhe-crypto
 ```
 
-### Git Blame for Baseline Formatting Commits
+### `git blame` para Commits de Formatação de Baseline
 
-Configure `git blame` to ignore the baseline workspace-wide formatting commits recorded in `.git-blame-ignore-revs`:
+Configure o `git blame` para ignorar os commits de formatação de baseline registrados em `.git-blame-ignore-revs`:
 
 ```bash
 git config blame.ignoreRevsFile .git-blame-ignore-revs
 ```
 
-## Pre-commit Guardrails
+## Guardrails de `pre-commit`
 
-This repository uses the [`pre-commit`](https://pre-commit.com/) framework configured in `.pre-commit-config.yaml` to run Ruff, Biome, `arkhe-monorepo` invariant checks, and Rust `rustfmt`/`clippy` checks locally before commit.
+Este repositório utiliza o framework [`pre-commit`](https://pre-commit.com/) configurado em `.pre-commit-config.yaml` para executar verificações locais de higiene `pt-BR`, Ruff, Biome, invariantes do `arkhe-monorepo` e `rustfmt`/`clippy` antes do commit.
 
 ```bash
 pip install pre-commit
 pre-commit install
 ```
 
-Run all configured hooks across the repository at any time:
+Execute todos os hooks configurados no repositório a qualquer momento:
 
 ```bash
 pre-commit run --all-files
 ```
 
-Validate the pre-commit configuration after editing `.pre-commit-config.yaml`:
+Valide a configuração após editar `.pre-commit-config.yaml`:
 
 ```bash
 pre-commit validate-config
 ```
 
-## Frontend Guardrails (`arkhe-ui`)
+## Guardrails de Frontend (`arkhe-ui`)
 
-CI workflow: `.github/workflows/arkhe-ui-ci.yml`. All lint, format, and typecheck steps run in strict mode.
+Workflow de CI: `.github/workflows/arkhe-ui-ci.yml`. Todas as etapas de lint, formatação e verificação de tipos rodam em modo estrito.
 
 ```bash
 cd arkhe-ui
@@ -70,18 +87,18 @@ npm run format:check
 npm run typecheck
 ```
 
-To auto-format files in `arkhe-ui/` with Biome:
+Para formatar automaticamente arquivos em `arkhe-ui/` com Biome:
 
 ```bash
 cd arkhe-ui
 npm run format
 ```
 
-Note: `npm run typecheck` checks both `arkhe-ui/tsconfig.json` and `arkhe-ui/tsconfig.node.json`. Checking `tsconfig.json` requires the `arkhe-verify-wasm` `pkg-web` artifact built from `safe-core-monorepo` (see `.github/workflows/arkhe-ui-ci.yml`).
+Nota: `npm run typecheck` valida tanto `arkhe-ui/tsconfig.json` quanto `arkhe-ui/tsconfig.node.json`. A verificação de `tsconfig.json` exige o artefato `pkg-web` de `arkhe-verify-wasm` compilado a partir de `safe-core-monorepo` (veja `.github/workflows/arkhe-ui-ci.yml`).
 
-## Python Guardrails (`arkhe-test/`, `tools/scripts/`)
+## Guardrails de Python (`arkhe-test/`, `tools/scripts/`)
 
-CI workflow: `.github/workflows/lint-guardrails.yml`. Ruff configuration lives in root `pyproject.toml` (`[tool.ruff]` and `[tool.ruff.lint]`, targeting Python 3.10).
+Workflow de CI: `.github/workflows/lint-guardrails.yml`. A configuração do Ruff fica no `pyproject.toml` raiz (`[tool.ruff]` e `[tool.ruff.lint]`, mirando Python 3.10).
 
 ```bash
 pip install ruff==0.17.6
@@ -89,42 +106,42 @@ ruff check arkhe-test tools/scripts
 ruff format --check arkhe-test tools/scripts
 ```
 
-To auto-format Python files in scope:
+Para formatar automaticamente os arquivos Python no escopo:
 
 ```bash
 ruff format arkhe-test tools/scripts
 ```
 
-## Monorepo Invariant Namespace Audit (`arkhe-monorepo`)
+## Auditoria de Namespace de Invariantes (`arkhe-monorepo`)
 
-CI workflow: `.github/workflows/lint-guardrails.yml`. Requires `ripgrep` (`rg`) in `PATH`.
+Workflow de CI: `.github/workflows/lint-guardrails.yml`. Requer `ripgrep` (`rg`) no `PATH`.
 
 ```bash
 bash arkhe-monorepo/tools/ci/check_invariants.sh
 ```
 
-If using the standalone monorepo git hook instead of `pre-commit`:
+Caso utilize o git hook isolado do monorepo em vez de `pre-commit`:
 
 ```bash
 git config core.hooksPath arkhe-monorepo/.githooks
 ```
 
-## Verified Arkhe WASM and Policy Release (`verification/arkhe-proof-release`)
+## Release Verificado de WASM e Política Arkhe (`verification/arkhe-proof-release`)
 
-The GitHub Actions workflow `.github/workflows/build-verify-wasm.yml` runs on:
+O workflow do GitHub Actions `.github/workflows/build-verify-wasm.yml` é executado em:
 
-- `pull_request` targeting `main` (touching `verification/arkhe-proof-release/**` or `.github/workflows/build-verify-wasm.yml`): runs policy tests, legacy dispatch / SQLite replay tests, production WASM build + `wasm-opt` 380,000-byte size gate, native admission loader build, and uploads build artifacts. OIDC signing and signed admission steps are skipped on pull requests because fork PRs lack `id-token: write` and `loader/src/production.rs` requires a `@refs/heads/` certificate identity.
-- `push` to `main` and manual `workflow_dispatch`: runs all checks above plus Cosign TUF trust capture, GitHub OIDC keyless signing with Rekor, offline Cosign verification, and signed WASM admission execution (`verify-run`).
+- `pull_request` direcionado a `main` (alterando `verification/arkhe-proof-release/**` ou `.github/workflows/build-verify-wasm.yml`): executa testes de política, testes de despacho legado / replay SQLite, build WASM de produção + gate de tamanho de 380.000 bytes com `wasm-opt`, build do carregador nativo de admissão e envio dos artefatos de build. As etapas de assinatura OIDC e admissão assinada são puladas em pull requests porque PRs de forks não possuem `id-token: write` e `loader/src/production.rs` exige uma identidade de certificado `@refs/heads/`.
+- `push` para `main` e `workflow_dispatch` manual: executa todas as verificações acima além da captura de confiança TUF do Cosign, assinatura keyless OIDC do GitHub com Rekor, verificação offline do Cosign e execução de admissão assinada do WASM (`verify-run`).
 
-### Local Verification Commands
+### Comandos de Verificação Local
 
-Run all commands below from `verification/arkhe-proof-release` (pinned toolchain in `verification/arkhe-proof-release/rust-toolchain.toml`, target `wasm32-unknown-unknown`):
+Execute todos os comandos abaixo a partir de `verification/arkhe-proof-release` (toolchain fixada em `verification/arkhe-proof-release/rust-toolchain.toml`, alvo `wasm32-unknown-unknown`):
 
 ```bash
 cd verification/arkhe-proof-release
 ```
 
-1. **Native policy compatibility and adversarial tests**
+1. **Testes nativos de compatibilidade de política e testes adversariais**
 
 ```bash
 mkdir -p artifacts
@@ -132,14 +149,14 @@ ARKHE_POLICY_VECTORS_OUT="$PWD/artifacts/policy-vectors.json" \
   cargo test --locked -p arkhe-verify-core --test policy_compatibility --test policy_adversarial
 ```
 
-2. **Legacy dispatch check and SQLite journal atomicity, crash recovery, and replay tests**
+2. **Verificação de despacho legado e testes de atomicidade do journal SQLite, recuperação de falhas e replay**
 
 ```bash
 cargo check --locked -p arkhe-host-dispatch
 cargo test --locked -p arkhe-kernel --features sqlite-broker --test authenticated_dispatch --test broker_durable --test action_broker
 ```
 
-3. **Production verifier WASM build and 380,000-byte size gate**
+3. **Build WASM de produção do verificador e gate de tamanho de 380.000 bytes**
 
 ```bash
 cargo build --locked --profile wasm-release --target wasm32-unknown-unknown -p arkhe-policy-verify-wasm
@@ -154,29 +171,29 @@ wasm-opt -Oz --strip-debug \
   -o artifacts/arkhe-verify.wasm
 ```
 
-Verify that `artifacts/arkhe-verify.wasm` does not exceed `380000` bytes (`wc -c < artifacts/arkhe-verify.wasm`).
+Verifique se `artifacts/arkhe-verify.wasm` não excede `380000` bytes (`wc -c < artifacts/arkhe-verify.wasm`).
 
-4. **Pinned native admission loader build**
+4. **Build do carregador nativo de admissão fixado**
 
 ```bash
 cargo build --locked --manifest-path loader/Cargo.toml --bin release
 ```
 
-## Unified Monorepo CI Dispatcher (`.github/workflows/monorepo-ci.yml`)
+## Despachante Unificado de CI do Monorepo (`.github/workflows/monorepo-ci.yml`)
 
-All pull requests and pushes to `main` are routed by `.github/workflows/monorepo-ci.yml` to reusable component workflows under `.github/workflows/` and aggregated by the single required `ci-gate` job. Do not place workflow files outside root `.github/workflows/`.
+Todos os pull requests e pushes para `main` são roteados por `.github/workflows/monorepo-ci.yml` para workflows reutilizáveis de componentes sob `.github/workflows/` e agregados pelo único job obrigatório `ci-gate`. Não coloque arquivos de workflow fora da pasta raiz `.github/workflows/`.
 
-### 1. Workspace Hygiene & Root-Only Workflows (`workspace-hygiene`)
+### 1. Higiene do Workspace e Workflows Somente na Raiz (`workspace-hygiene`)
 
-CI workflows: `.github/workflows/monorepo-ci.yml`, `.github/workflows/workspace-hygiene.yml`.
+Workflows de CI: `.github/workflows/monorepo-ci.yml`, `.github/workflows/workspace-hygiene.yml`.
 
 ```bash
 python3 tools/scripts/check_workspace_hygiene.py
 ```
 
-### 2. ARKHE Crypto Crates (`arkhe-crypto`)
+### 2. Crates Criptográficos ARKHE (`arkhe-crypto`)
 
-CI workflow: `.github/workflows/arkhe-crypto-tests.yml` (`working-directory: arkhe-monorepo`).
+Workflow de CI: `.github/workflows/arkhe-crypto-tests.yml` (`working-directory: arkhe-monorepo`).
 
 ```bash
 cd arkhe-monorepo
@@ -189,9 +206,9 @@ cargo clippy -p arkhe-vss -p arkhe-pacts -p arkhe-stark -p arkhe-crypto --all-ta
 cargo clippy -p arkhe-crypto --all-targets --features bip322 -- -D warnings
 ```
 
-### 3. Audit Namespace (`audit-namespace`)
+### 3. Namespace de Auditoria (`audit-namespace`)
 
-CI workflow: `.github/workflows/audit-namespace.yml` (`working-directory: arkhe-monorepo`). Clippy is intentionally scoped to the I624 crate chain (not `--workspace`) because `hardy` requires MSRV 1.95.
+Workflow de CI: `.github/workflows/audit-namespace.yml` (`working-directory: arkhe-monorepo`). O Clippy é intencionalmente delimitado à cadeia de crates I624 (não `--workspace`) porque `hardy` exige MSRV 1.95.
 
 ```bash
 cd arkhe-monorepo
@@ -201,9 +218,9 @@ cargo test -p arkhe-blink-bridge
 cargo clippy -p arkhe-invariant-registry -p arkhe-blink-bridge -p arkhe-p2p --all-targets -- -D warnings
 ```
 
-### 4. Field Stability Verification (`field-stability`)
+### 4. Verificação de Estabilidade de Campo (`field-stability`)
 
-CI workflow: `.github/workflows/field-stability-verify.yml`.
+Workflow de CI: `.github/workflows/field-stability-verify.yml`.
 
 ```bash
 cd arkhe-monorepo
@@ -212,7 +229,7 @@ cargo clippy -p arkhe-field-stability --all-targets --features experiments -- -D
 cargo run -p arkhe-field-stability --features experiments --bin e1
 ```
 
-Lean kernel (`v4.32.0`) and TLC model check (`v1.7.4`):
+Núcleo Lean (`v4.33.1`) e verificação de modelo TLC (`v1.7.4`):
 
 ```bash
 (cd arkhe-monorepo/src/lean/nuclei && lake build)
@@ -222,9 +239,9 @@ Lean kernel (`v4.32.0`) and TLC model check (`v1.7.4`):
 )
 ```
 
-### 5. Litho Verifier (`litho-verifier`)
+### 5. Verificador Litho (`litho-verifier`)
 
-CI workflow: `.github/workflows/litho-verifier.yml` (`working-directory: arkhe-monorepo/litho-verifier`).
+Workflow de CI: `.github/workflows/litho-verifier.yml` (`working-directory: arkhe-monorepo/litho-verifier`).
 
 ```bash
 cd arkhe-monorepo/litho-verifier
@@ -239,9 +256,9 @@ curl -sf http://localhost:8000/equipment
 kill "$API_PID"
 ```
 
-### 6. Bloco 470 STARK Build & Verification (`bloco-470-stark`)
+### 6. Build e Verificação STARK do Bloco 470 (`bloco-470-stark`)
 
-CI workflow: `.github/workflows/bloco-470-stark.yml` (build, prove, and local verify only; Sepolia deployment is excluded). Requires Scarb `2.8.0` and `stone-cli`.
+Workflow de CI: `.github/workflows/bloco-470-stark.yml` (apenas build, prova e verificação local; implantação na Sepolia está excluída). Exige Scarb `2.8.0` e `stone-cli`.
 
 ```bash
 (cd arkhe-monorepo/bloco_470/stark/cairo && scarb build --release)
@@ -260,17 +277,17 @@ for program in governance_consensus policy_evaluation; do
 done
 ```
 
-### 7. Root Rust Workspace (`root-rust`)
+### 7. Workspace Rust Raiz (`root-rust`)
 
-CI workflow: `.github/workflows/root-rust-tests.yml` (6 workspace members in root `Cargo.toml`).
+Workflow de CI: `.github/workflows/root-rust-tests.yml` (6 membros de workspace no `Cargo.toml` raiz).
 
 ```bash
 cargo test --workspace --no-fail-fast
 ```
 
-### 8. ARKHE Test Suite (`arkhe-test`)
+### 8. Suíte de Testes ARKHE (`arkhe-test`)
 
-CI workflow: `.github/workflows/arkhe-test.yml` (`working-directory: arkhe-test`, configured by `arkhe-test/pytest.ini`).
+Workflow de CI: `.github/workflows/arkhe-test.yml` (`working-directory: arkhe-test`, configurado por `arkhe-test/pytest.ini`).
 
 ```bash
 cd arkhe-test
@@ -278,9 +295,9 @@ pip install pytest
 python -m pytest
 ```
 
-### 9. Root Python Tests (`root-python`)
+### 9. Testes Python Raiz (`root-python`)
 
-CI workflow: `.github/workflows/root-python-tests.yml` (core dependencies from `pyproject.toml`; optional ML suites run in an isolated non-blocking matrix job).
+Workflow de CI: `.github/workflows/root-python-tests.yml` (dependências centrais de `pyproject.toml`; suítes opcionais de ML rodam em um job de matriz isolado não bloqueante).
 
 ```bash
 pip install "numpy>=1.24" "pyyaml>=6.0" pytest
@@ -301,7 +318,7 @@ python -m pytest \
   tests/test_vector_theosis_1091_1.py
 ```
 
-Optional ML suites (non-blocking):
+Suítes opcionais de ML (não bloqueantes):
 
 ```bash
 python -m pytest \
@@ -312,4 +329,3 @@ python -m pytest \
   tests/test_wormgraph_50.py \
   tests/test_zkagi_pipeline.py
 ```
-

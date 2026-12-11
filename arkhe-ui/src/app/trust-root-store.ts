@@ -14,6 +14,8 @@
  *   português europeu.
  */
 
+import { PT_BR } from '../i18n/pt-BR';
+import type { MessageCatalog } from '../i18n/types';
 import { VALID_SAMPLE_TRUST_ROOT_JSON } from './sample-fixtures';
 
 export const TRUST_ROOT_STORAGE_KEY = 'arkhe.trust-root-profiles.v1';
@@ -61,25 +63,32 @@ export const OFFICIAL_RELEASE_TRUST_ROOT_JSON = JSON.stringify([
 export const DEFAULT_PRESET_ID = 'arkhe-official';
 export const DEV_LOCAL_PRESET_ID = 'dev-local';
 
-export const BUILT_IN_TRUST_ROOT_PRESETS: readonly TrustRootProfile[] = Object.freeze([
-  Object.freeze({
-    id: DEFAULT_PRESET_ID,
-    name: 'Arkhe Oficial (Release)',
-    description: 'Chaves públicas Ed25519 oficiais de lançamento e testemunhas da Arkhe.',
-    trustRootJson: OFFICIAL_RELEASE_TRUST_ROOT_JSON,
-    readonly: true,
-  }),
-  Object.freeze({
-    id: DEV_LOCAL_PRESET_ID,
-    name: 'Desenvolvimento local',
-    description: 'Chaves determinísticas locais (sementes 1–3) para o exemplo de verificação.',
-    trustRootJson: VALID_SAMPLE_TRUST_ROOT_JSON,
-    readonly: true,
-  }),
-]);
+export function getBuiltInTrustRootPresets(
+  catalog: MessageCatalog = PT_BR,
+): readonly TrustRootProfile[] {
+  return Object.freeze([
+    Object.freeze({
+      id: DEFAULT_PRESET_ID,
+      name: catalog.trustRoots.presets.officialName,
+      description: catalog.trustRoots.presets.officialDescription,
+      trustRootJson: OFFICIAL_RELEASE_TRUST_ROOT_JSON,
+      readonly: true,
+    }),
+    Object.freeze({
+      id: DEV_LOCAL_PRESET_ID,
+      name: catalog.trustRoots.presets.devLocalName,
+      description: catalog.trustRoots.presets.devLocalDescription,
+      trustRootJson: VALID_SAMPLE_TRUST_ROOT_JSON,
+      readonly: true,
+    }),
+  ]);
+}
 
-export function getDefaultPreset(): TrustRootProfile {
-  return BUILT_IN_TRUST_ROOT_PRESETS[0];
+export const BUILT_IN_TRUST_ROOT_PRESETS: readonly TrustRootProfile[] =
+  getBuiltInTrustRootPresets(PT_BR);
+
+export function getDefaultPreset(catalog: MessageCatalog = PT_BR): TrustRootProfile {
+  return getBuiltInTrustRootPresets(catalog)[0];
 }
 
 export function isBuiltInPresetId(id: string): boolean {
@@ -89,9 +98,10 @@ export function isBuiltInPresetId(id: string): boolean {
 export function findProfileById(
   customProfiles: readonly TrustRootProfile[],
   id: string,
+  catalog: MessageCatalog = PT_BR,
 ): TrustRootProfile | undefined {
   return (
-    BUILT_IN_TRUST_ROOT_PRESETS.find((preset) => preset.id === id) ??
+    getBuiltInTrustRootPresets(catalog).find((preset) => preset.id === id) ??
     customProfiles.find((profile) => profile.id === id)
   );
 }
@@ -117,7 +127,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function parsePersistedCustomProfiles(raw: unknown): TrustRootProfile[] | null {
+function parsePersistedCustomProfiles(
+  raw: unknown,
+  catalog: MessageCatalog,
+): TrustRootProfile[] | null {
   if (!Array.isArray(raw)) return null;
   const seenIds = new Set<string>(BUILT_IN_TRUST_ROOT_PRESETS.map((p) => p.id));
   const profiles: TrustRootProfile[] = [];
@@ -143,7 +156,7 @@ function parsePersistedCustomProfiles(raw: unknown): TrustRootProfile[] | null {
       description:
         typeof entry.description === 'string' && entry.description.trim() !== ''
           ? entry.description.trim()
-          : 'Perfil personalizado guardado localmente no navegador.',
+          : catalog.trustRoots.defaultCustomDescription,
       trustRootJson: entry.trustRootJson,
       readonly: false,
       createdAt: typeof entry.createdAt === 'string' ? entry.createdAt : undefined,
@@ -154,18 +167,20 @@ function parsePersistedCustomProfiles(raw: unknown): TrustRootProfile[] | null {
 }
 
 /**
- * Carrega os perfis personalizados e a última selecção a partir do
+ * Carrega os perfis personalizados e a última seleção a partir do
  * `localStorage` versionado. Nunca lança.
  */
-export function loadTrustRootStore(explicitStorage?: Storage | null): StoredTrustRootState {
+export function loadTrustRootStore(
+  explicitStorage?: Storage | null,
+  catalog: MessageCatalog = PT_BR,
+): StoredTrustRootState {
   const { storage, blocked } = getBrowserStorage(explicitStorage);
   if (!storage || blocked) {
     return {
       customProfiles: [],
       activeProfileId: DEFAULT_PRESET_ID,
       storageAvailable: false,
-      notice:
-        'O armazenamento local do navegador está indisponível; os perfis personalizados só serão mantidos nesta sessão.',
+      notice: catalog.trustRoots.notices.storageUnavailable,
     };
   }
 
@@ -177,8 +192,7 @@ export function loadTrustRootStore(explicitStorage?: Storage | null): StoredTrus
       customProfiles: [],
       activeProfileId: DEFAULT_PRESET_ID,
       storageAvailable: false,
-      notice:
-        'O armazenamento local do navegador está bloqueado; a usar o perfil predefinido nesta sessão.',
+      notice: catalog.trustRoots.notices.storageBlocked,
     };
   }
 
@@ -198,25 +212,23 @@ export function loadTrustRootStore(explicitStorage?: Storage | null): StoredTrus
         customProfiles: [],
         activeProfileId: DEFAULT_PRESET_ID,
         storageAvailable: true,
-        notice:
-          'Os perfis guardados localmente estavam corrompidos e foram repostos para o perfil predefinido.',
+        notice: catalog.trustRoots.notices.corruptedReset,
       };
     }
 
-    const customProfiles = parsePersistedCustomProfiles(parsed.customProfiles);
+    const customProfiles = parsePersistedCustomProfiles(parsed.customProfiles, catalog);
     if (customProfiles === null) {
       return {
         customProfiles: [],
         activeProfileId: DEFAULT_PRESET_ID,
         storageAvailable: true,
-        notice:
-          'Os perfis guardados localmente estavam corrompidos e foram repostos para o perfil predefinido.',
+        notice: catalog.trustRoots.notices.corruptedReset,
       };
     }
 
     const candidateActiveId =
       typeof parsed.activeProfileId === 'string' ? parsed.activeProfileId : DEFAULT_PRESET_ID;
-    const activeExists = findProfileById(customProfiles, candidateActiveId) !== undefined;
+    const activeExists = findProfileById(customProfiles, candidateActiveId, catalog) !== undefined;
 
     return {
       customProfiles,
@@ -229,26 +241,25 @@ export function loadTrustRootStore(explicitStorage?: Storage | null): StoredTrus
       customProfiles: [],
       activeProfileId: DEFAULT_PRESET_ID,
       storageAvailable: true,
-      notice:
-        'Os perfis guardados localmente estavam corrompidos e foram repostos para o perfil predefinido.',
+      notice: catalog.trustRoots.notices.corruptedReset,
     };
   }
 }
 
 /**
- * Persiste os perfis personalizados e a selecção activa no `localStorage`.
+ * Persiste os perfis personalizados e a seleção ativa no `localStorage`.
  * Nunca lança.
  */
 export function saveTrustRootStore(
   state: { customProfiles: readonly TrustRootProfile[]; activeProfileId: string },
   explicitStorage?: Storage | null,
+  catalog: MessageCatalog = PT_BR,
 ): { ok: boolean; notice: string | null } {
   const { storage, blocked } = getBrowserStorage(explicitStorage);
   if (!storage || blocked) {
     return {
       ok: false,
-      notice:
-        'O armazenamento local do navegador está indisponível; as alterações ficam activas apenas nesta sessão.',
+      notice: catalog.trustRoots.notices.saveUnavailable,
     };
   }
 
@@ -272,8 +283,7 @@ export function saveTrustRootStore(
   } catch {
     return {
       ok: false,
-      notice:
-        'Não foi possível gravar no armazenamento local do navegador; as alterações ficam activas apenas nesta sessão.',
+      notice: catalog.trustRoots.notices.saveFailed,
     };
   }
 }
@@ -288,12 +298,13 @@ function generateProfileId(): string {
 export function createCustomProfile(
   name: string,
   trustRootJson: string,
-  description = 'Perfil personalizado guardado localmente no navegador.',
+  description?: string,
+  catalog: MessageCatalog = PT_BR,
 ): TrustRootProfile {
   return {
     id: generateProfileId(),
     name: name.trim(),
-    description,
+    description: description ?? catalog.trustRoots.defaultCustomDescription,
     trustRootJson,
     readonly: false,
     createdAt: new Date().toISOString(),
@@ -338,7 +349,7 @@ export function deleteCustomProfile(
 }
 
 /**
- * Formata o nome de ficheiro de exportação seguro a partir do nome do perfil.
+ * Formata o nome de arquivo de exportação seguro a partir do nome do perfil.
  */
 export function buildExportFilename(profileName: string): string {
   const slug = profileName
@@ -351,24 +362,28 @@ export function buildExportFilename(profileName: string): string {
 }
 
 /**
- * Sugere um nome legível de perfil a partir do nome do ficheiro importado.
+ * Sugere um nome legível de perfil a partir do nome do arquivo importado.
  */
-export function suggestProfileNameFromFilename(filename: string): string {
+export function suggestProfileNameFromFilename(
+  filename: string,
+  catalog: MessageCatalog = PT_BR,
+): string {
   const base = filename.replace(/\.json$/i, '').trim();
-  return base === '' ? 'Perfil importado' : base;
+  return base === '' ? catalog.trustRoots.defaultImportedName : base;
 }
 
 /**
- * Lê um ficheiro JSON local para importação de trust root, sem pedidos de rede.
+ * Lê um arquivo JSON local para importação de raiz de confiança, sem pedidos de rede.
  * A validação criptográfica e de formato das chaves é delegada ao WASM pelo chamador.
  */
 export async function readTrustRootImportFile(
   file: File,
+  catalog: MessageCatalog = PT_BR,
 ): Promise<{ ok: true; text: string; suggestedName: string } | { ok: false; error: string }> {
   if (file.size > MAX_IMPORT_BYTES) {
     return {
       ok: false,
-      error: `O ficheiro "${file.name}" excede o limite de 5 MB.`,
+      error: catalog.trustRoots.importErrors.fileTooLarge(file.name),
     };
   }
   try {
@@ -376,12 +391,12 @@ export async function readTrustRootImportFile(
     return {
       ok: true,
       text: text.trim(),
-      suggestedName: suggestProfileNameFromFilename(file.name),
+      suggestedName: suggestProfileNameFromFilename(file.name, catalog),
     };
   } catch {
     return {
       ok: false,
-      error: `Não foi possível ler o ficheiro "${file.name}".`,
+      error: catalog.trustRoots.importErrors.readFailed(file.name),
     };
   }
 }

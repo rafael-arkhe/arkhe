@@ -1,4 +1,4 @@
-# Orbe — Manufacturing Documentation
+# Orbe — Documentação de Fabricação
 
 **Modelo:** ORB-01 · **Versão:** v1.0 · **Data:** 2026-08-30
 **Documentos relacionados:** [Manufacturing Files](./Manufacturing_Files.md), [BOM](../02-design/BOM.csv)

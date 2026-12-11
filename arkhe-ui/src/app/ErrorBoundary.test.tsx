@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { click, render } from '../../test/render';
+import { LocaleProvider } from '../i18n/LocaleProvider';
 import { ErrorBoundary } from './ErrorBoundary';
 
 function ExplodingChild({
@@ -69,7 +70,7 @@ describe('ErrorBoundary', () => {
     expect(document.activeElement).toBe(detail);
 
     const reloadButton = Array.from(alertCard?.querySelectorAll('button') ?? []).find((btn) =>
-      btn.textContent?.includes('Recarregar aplicação'),
+      btn.textContent?.includes('Recarregar aplicativo'),
     );
     expect(reloadButton).toBeDefined();
     if (reloadButton) click(reloadButton);
@@ -103,6 +104,25 @@ describe('ErrorBoundary', () => {
 
     const detail = container.querySelector<HTMLPreElement>('pre.app-failure__detail');
     expect(detail?.textContent).toBe('Erro desconhecido durante a renderização.');
+
+    consoleErrorSpy.mockRestore();
+  });
+
+  it('usa o catálogo do LocaleProvider ativo (ex.: en)', () => {
+    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    const { container } = render(
+      <LocaleProvider defaultLocale="en">
+        <ErrorBoundary>
+          <ExplodingChild shouldThrow message="boom" />
+        </ErrorBoundary>
+      </LocaleProvider>,
+    );
+
+    const alertCard = container.querySelector('[role="alert"]');
+    expect(alertCard?.textContent).toContain('An unexpected error occurred');
+    expect(alertCard?.textContent).toContain('Try again');
+    expect(alertCard?.textContent).toContain('Reload application');
 
     consoleErrorSpy.mockRestore();
   });

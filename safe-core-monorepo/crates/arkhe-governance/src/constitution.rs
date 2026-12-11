@@ -58,7 +58,7 @@ pub(crate) const DECISION_DOMAIN: &[u8] = b"arkhe.governance.decision.v1";
 pub enum GovernanceError {
     /// The proposal did not reach the quorum required by the constitution.
     #[error(
-        "quorum not met on amendment {amendment}: {approvals}/{eligible} approvals, required {required}"
+        "quórum não atingido na emenda {amendment}: {approvals}/{eligible} aprovações, exigido {required}"
     )]
     QuorumNotMet {
         /// The amendment that was checked.
@@ -73,7 +73,7 @@ pub enum GovernanceError {
 
     /// The timelock guarding the amendment has not elapsed yet.
     #[error(
-        "timelock not elapsed on amendment {amendment}: unlocks at {unlock_at}, called at {now}"
+        "timelock não decorrido na emenda {amendment}: desbloqueia em {unlock_at}, chamado em {now}"
     )]
     TimelockNotElapsed {
         /// The amendment that was checked.
@@ -85,7 +85,7 @@ pub enum GovernanceError {
     },
 
     /// The proposal's voting window closed without the proposal reaching quorum.
-    #[error("amendment {amendment} expired: voting window closed at {deadline} without quorum")]
+    #[error("emenda {amendment} expirada: janela de votação encerrada em {deadline} sem quórum")]
     ProposalExpired {
         /// The amendment that expired.
         amendment: AmendmentId,
@@ -94,14 +94,14 @@ pub enum GovernanceError {
     },
 
     /// The proposal was already applied to the constitution.
-    #[error("amendment {amendment} was already applied")]
+    #[error("a emenda {amendment} já foi aplicada")]
     AlreadyApplied {
         /// The amendment that was already applied.
         amendment: AmendmentId,
     },
 
     /// The proposal was already rejected.
-    #[error("amendment {amendment} was already rejected: {reason}")]
+    #[error("a emenda {amendment} já foi rejeitada: {reason}")]
     AlreadyRejected {
         /// The amendment that was already rejected.
         amendment: AmendmentId,
@@ -110,14 +110,14 @@ pub enum GovernanceError {
     },
 
     /// The amendment identifier is unknown to this store.
-    #[error("unknown amendment {amendment}")]
+    #[error("emenda desconhecida {amendment}")]
     UnknownAmendment {
         /// The identifier that could not be resolved.
         amendment: AmendmentId,
     },
 
     /// A governor voted twice on the same amendment.
-    #[error("governor {governor} already voted on amendment {amendment}")]
+    #[error("o governador {governor} já votou na emenda {amendment}")]
     AlreadyVoted {
         /// The amendment voted on.
         amendment: AmendmentId,
@@ -126,7 +126,7 @@ pub enum GovernanceError {
     },
 
     /// The voter is not seated in the council recorded in the amendment.
-    #[error("governor {governor} is not seated in the council recorded in amendment {amendment}")]
+    #[error("o governador {governor} não tem assento no conselho registrado na emenda {amendment}")]
     NotACouncilMember {
         /// The amendment voted on.
         amendment: AmendmentId,
@@ -135,7 +135,7 @@ pub enum GovernanceError {
     },
 
     /// The constitution changed after the proposal was made.
-    #[error("amendment {amendment} targets constitution {expected} but the constitution in force is {actual}")]
+    #[error("a emenda {amendment} refere-se à constituição {expected}, mas a constituição em vigor é {actual}")]
     StaleBaseConstitution {
         /// The amendment whose base hash no longer matches.
         amendment: AmendmentId,
@@ -146,7 +146,7 @@ pub enum GovernanceError {
     },
 
     /// A constitutional value is not usable.
-    #[error("invalid constitutional parameter '{parameter}': {reason}")]
+    #[error("parâmetro constitucional inválido '{parameter}': {reason}")]
     InvalidParameter {
         /// Name of the offending parameter.
         parameter: String,
@@ -155,14 +155,14 @@ pub enum GovernanceError {
     },
 
     /// The append-only audit chain does not verify.
-    #[error("governance audit chain is broken at entry {index}")]
+    #[error("a cadeia de auditoria de governança está quebrada na entrada {index}")]
     AuditChainBroken {
         /// Zero-based index of the first entry that fails verification.
         index: usize,
     },
 
     /// The stored constitution history does not verify.
-    #[error("constitution history is broken at version index {index}")]
+    #[error("o histórico constitucional está quebrado no índice de versão {index}")]
     ConstitutionHistoryBroken {
         /// Zero-based index of the first history entry that fails verification.
         index: usize,

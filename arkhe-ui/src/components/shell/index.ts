@@ -5,8 +5,10 @@ export {
   type HeadingTone,
   headingTones,
 } from './Chamber';
+export { LocaleSelector, type LocaleSelectorProps } from './LocaleSelector';
 export { type Mode, ModeToggle, type ModeToggleProps } from './ModeToggle';
 export {
+  getNavTabs,
   NAV_TABS,
   type NavTabId,
   SideNav,

@@ -1,4 +1,4 @@
-# Firmware Documentation — Orbe v1.0
+# Documentação de Firmware — Orbe v1.0
 
 **Modelo:** ORB-01 · **Versão:** v1.0 · **Data:** 2026-08-30
 **Documentos relacionados:** [HDD](./HDD.md), [Schematics](./Schematics.md), [BOM](./BOM.csv)
@@ -48,7 +48,7 @@ O firmware do Orbe é implementado como uma máquina de estados finitos (FSM) co
 
 ---
 
-## 2. API Documentation
+## 2. Documentação da API
 
 ### 2.1. Funções Principais
 
@@ -101,7 +101,7 @@ typedef struct {
 
 ---
 
-## 3. Memory Map
+## 3. Mapa de Memória
 
 | Endereço | Tamanho | Descrição |
 |----------|---------|-----------|

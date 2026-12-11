@@ -1,6 +1,7 @@
 import { Contrast, Moon, Sun } from 'lucide-react';
 import * as React from 'react';
 
+import { useLocale } from '../../i18n';
 import { cn } from '../../lib/cn';
 import {
   applyDocumentTheme,
@@ -10,20 +11,19 @@ import {
   type ThemePreference,
 } from './ThemeProvider';
 
-const THEME_OPTIONS: ReadonlyArray<{
+const THEME_ICONS: ReadonlyArray<{
   id: ThemePreference;
-  label: string;
   Icon: React.ComponentType<{ className?: string; strokeWidth?: number; 'aria-hidden'?: boolean }>;
 }> = [
-  { id: 'system', label: 'Sistema', Icon: Contrast },
-  { id: 'light', label: 'Claro', Icon: Sun },
-  { id: 'dark', label: 'Escuro', Icon: Moon },
+  { id: 'system', Icon: Contrast },
+  { id: 'light', Icon: Sun },
+  { id: 'dark', Icon: Moon },
 ];
 
 export type ThemeToggleProps = Omit<React.ComponentPropsWithRef<'div'>, 'onChange'> & {
   /** Preferência controlada; quando omitida, consome o `ThemeProvider` mais próximo. */
   theme?: ThemePreference;
-  /** Callback quando o utilizador escolhe uma preferência. */
+  /** Callback quando o usuário escolhe uma preferência. */
   onThemeChange?: (theme: ThemePreference) => void;
 };
 
@@ -33,6 +33,7 @@ export function ThemeToggle({
   onThemeChange,
   ...props
 }: ThemeToggleProps) {
+  const { catalog } = useLocale();
   const context = React.useContext(ThemeContext);
   const [fallbackTheme, setFallbackTheme] = React.useState<ThemePreference>('system');
 
@@ -57,15 +58,16 @@ export function ThemeToggle({
       data-slot="theme-toggle"
       data-theme-preference={currentTheme}
       role="group"
-      aria-label="Tema"
+      aria-label={catalog.shell.themeToggle.groupAriaLabel}
       className={cn(
         'inline-flex shrink-0 items-center gap-0.5 rounded-full border border-border-control bg-panel p-0.5',
         className,
       )}
       {...props}
     >
-      {THEME_OPTIONS.map(({ id, label, Icon }) => {
+      {THEME_ICONS.map(({ id, Icon }) => {
         const active = id === currentTheme;
+        const label = catalog.shell.themeToggle[id];
         return (
           <button
             key={id}

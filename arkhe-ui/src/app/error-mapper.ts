@@ -1,12 +1,14 @@
 /**
- * Mapeador de erros em linguagem clara (PT-PT).
+ * Mapeador de erros em linguagem clara para o idioma ativo (padrão `pt-BR`).
  *
  * Classifica mensagens técnicas vindas dos adaptadores (`gguf-adapter`,
- * `updater-adapter` e `verify-adapter`) num resumo accionável em português
- * europeu, numa sugestão de resolução e no texto técnico original preservado
- * para o painel colapsável "Detalhes técnicos".
+ * `updater-adapter` e `verify-adapter`) e códigos estáveis do backend Tauri
+ * (`[ARKHE_GGUF_*]`) num resumo acionável no idioma ativo, numa sugestão de
+ * resolução e no texto técnico original preservado para o painel colapsável
+ * "Detalhes técnicos".
  */
-import { PT_PT } from '../i18n/pt-PT';
+import { PT_BR } from '../i18n/pt-BR';
+import type { MessageCatalog } from '../i18n/types';
 
 export type WasmErrorCategory = 'wasm-fetch-failed' | 'wasm-unsupported' | 'wasm-unknown';
 
@@ -21,6 +23,9 @@ export type VerificationErrorCategory =
 export type GgufErrorCategory =
   | 'gguf-file-not-found'
   | 'gguf-permission-denied'
+  | 'gguf-not-regular-file'
+  | 'gguf-file-too-large'
+  | 'gguf-invalid-trust-root'
   | 'gguf-invalid-header'
   | 'gguf-unexpected-shape'
   | 'gguf-unknown';
@@ -45,7 +50,7 @@ export interface MappedError<C extends ErrorCategory = ErrorCategory> {
   rawDetail: string;
 }
 
-function normalizeRawError(error: unknown): string {
+function normalizeRawError(error: unknown, catalog: MessageCatalog): string {
   const raw =
     error instanceof Error
       ? error.message
@@ -55,11 +60,14 @@ function normalizeRawError(error: unknown): string {
           ? ''
           : String(error);
   const trimmed = raw.trim();
-  return trimmed === '' ? PT_PT.errors.fallbackDetail : trimmed;
+  return trimmed === '' ? catalog.errors.fallbackDetail : trimmed;
 }
 
-export function mapWasmLoadError(error: unknown): MappedError<WasmErrorCategory> {
-  const rawDetail = normalizeRawError(error);
+export function mapWasmLoadError(
+  error: unknown,
+  catalog: MessageCatalog = PT_BR,
+): MappedError<WasmErrorCategory> {
+  const rawDetail = normalizeRawError(error, catalog);
   const lower = rawDetail.toLowerCase();
 
   if (
@@ -72,8 +80,8 @@ export function mapWasmLoadError(error: unknown): MappedError<WasmErrorCategory>
   ) {
     return {
       category: 'wasm-fetch-failed',
-      summary: PT_PT.errors.wasm.fetchFailed.summary,
-      hint: PT_PT.errors.wasm.fetchFailed.hint,
+      summary: catalog.errors.wasm.fetchFailed.summary,
+      hint: catalog.errors.wasm.fetchFailed.hint,
       rawDetail,
     };
   }
@@ -87,22 +95,25 @@ export function mapWasmLoadError(error: unknown): MappedError<WasmErrorCategory>
   ) {
     return {
       category: 'wasm-unsupported',
-      summary: PT_PT.errors.wasm.unsupported.summary,
-      hint: PT_PT.errors.wasm.unsupported.hint,
+      summary: catalog.errors.wasm.unsupported.summary,
+      hint: catalog.errors.wasm.unsupported.hint,
       rawDetail,
     };
   }
 
   return {
     category: 'wasm-unknown',
-    summary: PT_PT.errors.wasm.unknown.summary,
-    hint: PT_PT.errors.wasm.unknown.hint,
+    summary: catalog.errors.wasm.unknown.summary,
+    hint: catalog.errors.wasm.unknown.hint,
     rawDetail,
   };
 }
 
-export function mapVerificationError(error: unknown): MappedError<VerificationErrorCategory> {
-  const rawDetail = normalizeRawError(error);
+export function mapVerificationError(
+  error: unknown,
+  catalog: MessageCatalog = PT_BR,
+): MappedError<VerificationErrorCategory> {
+  const rawDetail = normalizeRawError(error, catalog);
   const lower = rawDetail.toLowerCase();
 
   if (
@@ -115,8 +126,8 @@ export function mapVerificationError(error: unknown): MappedError<VerificationEr
   ) {
     return {
       category: 'verify-malformed-json',
-      summary: PT_PT.errors.verification.malformedJson.summary,
-      hint: PT_PT.errors.verification.malformedJson.hint,
+      summary: catalog.errors.verification.malformedJson.summary,
+      hint: catalog.errors.verification.malformedJson.hint,
       rawDetail,
     };
   }
@@ -124,8 +135,8 @@ export function mapVerificationError(error: unknown): MappedError<VerificationEr
   if (lower.includes('sha256') || lower.includes('sha-256') || lower.includes('digest')) {
     return {
       category: 'verify-sha256-mismatch',
-      summary: PT_PT.errors.verification.sha256Mismatch.summary,
-      hint: PT_PT.errors.verification.sha256Mismatch.hint,
+      summary: catalog.errors.verification.sha256Mismatch.summary,
+      hint: catalog.errors.verification.sha256Mismatch.hint,
       rawDetail,
     };
   }
@@ -135,13 +146,14 @@ export function mapVerificationError(error: unknown): MappedError<VerificationEr
     lower.includes('assinatura') ||
     lower.includes('ed25519') ||
     lower.includes('trust root') ||
+    lower.includes('raiz de confiança') ||
     lower.includes('untrusted') ||
     lower.includes('signer')
   ) {
     return {
       category: 'verify-invalid-signature',
-      summary: PT_PT.errors.verification.invalidSignature.summary,
-      hint: PT_PT.errors.verification.invalidSignature.hint,
+      summary: catalog.errors.verification.invalidSignature.summary,
+      hint: catalog.errors.verification.invalidSignature.hint,
       rawDetail,
     };
   }
@@ -149,8 +161,8 @@ export function mapVerificationError(error: unknown): MappedError<VerificationEr
   if (lower.includes('merkle') || lower.includes('inclusion') || lower.includes('inclusão')) {
     return {
       category: 'verify-invalid-inclusion',
-      summary: PT_PT.errors.verification.invalidInclusion.summary,
-      hint: PT_PT.errors.verification.invalidInclusion.hint,
+      summary: catalog.errors.verification.invalidInclusion.summary,
+      hint: catalog.errors.verification.invalidInclusion.hint,
       rawDetail,
     };
   }
@@ -163,33 +175,102 @@ export function mapVerificationError(error: unknown): MappedError<VerificationEr
   ) {
     return {
       category: 'verify-insufficient-quorum',
-      summary: PT_PT.errors.verification.insufficientQuorum.summary,
-      hint: PT_PT.errors.verification.insufficientQuorum.hint,
+      summary: catalog.errors.verification.insufficientQuorum.summary,
+      hint: catalog.errors.verification.insufficientQuorum.hint,
       rawDetail,
     };
   }
 
   return {
     category: 'verify-unknown',
-    summary: PT_PT.errors.verification.unknown.summary,
-    hint: PT_PT.errors.verification.unknown.hint,
+    summary: catalog.errors.verification.unknown.summary,
+    hint: catalog.errors.verification.unknown.hint,
     rawDetail,
   };
 }
 
-export function mapGgufError(error: unknown): MappedError<GgufErrorCategory> {
-  const rawDetail = normalizeRawError(error);
+export function mapGgufError(
+  error: unknown,
+  catalog: MessageCatalog = PT_BR,
+): MappedError<GgufErrorCategory> {
+  const rawDetail = normalizeRawError(error, catalog);
   const lower = rawDetail.toLowerCase();
 
+  // 1. Códigos estáveis emitidos pelo backend Tauri (`src-tauri/src/lib.rs`).
+  if (lower.includes('[arkhe_gguf_unexpected_shape]')) {
+    return {
+      category: 'gguf-unexpected-shape',
+      summary: catalog.errors.gguf.unexpectedShape.summary,
+      hint: catalog.errors.gguf.unexpectedShape.hint,
+      rawDetail,
+    };
+  }
+
+  if (lower.includes('[arkhe_gguf_file_not_found]')) {
+    return {
+      category: 'gguf-file-not-found',
+      summary: catalog.errors.gguf.fileNotFound.summary,
+      hint: catalog.errors.gguf.fileNotFound.hint,
+      rawDetail,
+    };
+  }
+
+  if (lower.includes('[arkhe_gguf_permission_denied]')) {
+    return {
+      category: 'gguf-permission-denied',
+      summary: catalog.errors.gguf.permissionDenied.summary,
+      hint: catalog.errors.gguf.permissionDenied.hint,
+      rawDetail,
+    };
+  }
+
+  if (lower.includes('[arkhe_gguf_not_regular_file]')) {
+    return {
+      category: 'gguf-not-regular-file',
+      summary: catalog.errors.gguf.notRegularFile.summary,
+      hint: catalog.errors.gguf.notRegularFile.hint,
+      rawDetail,
+    };
+  }
+
+  if (lower.includes('[arkhe_gguf_file_too_large]')) {
+    return {
+      category: 'gguf-file-too-large',
+      summary: catalog.errors.gguf.fileTooLarge.summary,
+      hint: catalog.errors.gguf.fileTooLarge.hint,
+      rawDetail,
+    };
+  }
+
+  if (lower.includes('[arkhe_gguf_invalid_trust_root]')) {
+    return {
+      category: 'gguf-invalid-trust-root',
+      summary: catalog.errors.gguf.invalidTrustRoot.summary,
+      hint: catalog.errors.gguf.invalidTrustRoot.hint,
+      rawDetail,
+    };
+  }
+
+  if (lower.includes('[arkhe_gguf_invalid_header]')) {
+    return {
+      category: 'gguf-invalid-header',
+      summary: catalog.errors.gguf.invalidHeader.summary,
+      hint: catalog.errors.gguf.invalidHeader.hint,
+      rawDetail,
+    };
+  }
+
+  // 2. Classificação heurística para mensagens legadas ou de SO.
   if (
     lower.includes('forma declarada') ||
     lower.includes('forma esperada') ||
-    lower.includes('unexpected shape')
+    lower.includes('unexpected shape') ||
+    lower.includes('declared shape')
   ) {
     return {
       category: 'gguf-unexpected-shape',
-      summary: PT_PT.errors.gguf.unexpectedShape.summary,
-      hint: PT_PT.errors.gguf.unexpectedShape.hint,
+      summary: catalog.errors.gguf.unexpectedShape.summary,
+      hint: catalog.errors.gguf.unexpectedShape.hint,
       rawDetail,
     };
   }
@@ -204,8 +285,8 @@ export function mapGgufError(error: unknown): MappedError<GgufErrorCategory> {
   ) {
     return {
       category: 'gguf-file-not-found',
-      summary: PT_PT.errors.gguf.fileNotFound.summary,
-      hint: PT_PT.errors.gguf.fileNotFound.hint,
+      summary: catalog.errors.gguf.fileNotFound.summary,
+      hint: catalog.errors.gguf.fileNotFound.hint,
       rawDetail,
     };
   }
@@ -220,8 +301,48 @@ export function mapGgufError(error: unknown): MappedError<GgufErrorCategory> {
   ) {
     return {
       category: 'gguf-permission-denied',
-      summary: PT_PT.errors.gguf.permissionDenied.summary,
-      hint: PT_PT.errors.gguf.permissionDenied.hint,
+      summary: catalog.errors.gguf.permissionDenied.summary,
+      hint: catalog.errors.gguf.permissionDenied.hint,
+      rawDetail,
+    };
+  }
+
+  if (
+    lower.includes('não é um arquivo regular') ||
+    lower.includes('não é um ficheiro regular') ||
+    lower.includes('not a regular file') ||
+    lower.includes('is a directory')
+  ) {
+    return {
+      category: 'gguf-not-regular-file',
+      summary: catalog.errors.gguf.notRegularFile.summary,
+      hint: catalog.errors.gguf.notRegularFile.hint,
+      rawDetail,
+    };
+  }
+
+  if (
+    lower.includes('excede o limite') ||
+    lower.includes('exceeds the') ||
+    lower.includes('file too large')
+  ) {
+    return {
+      category: 'gguf-file-too-large',
+      summary: catalog.errors.gguf.fileTooLarge.summary,
+      hint: catalog.errors.gguf.fileTooLarge.hint,
+      rawDetail,
+    };
+  }
+
+  if (
+    lower.includes('raiz de confiança') ||
+    lower.includes('trust_root') ||
+    lower.includes('trust root')
+  ) {
+    return {
+      category: 'gguf-invalid-trust-root',
+      summary: catalog.errors.gguf.invalidTrustRoot.summary,
+      hint: catalog.errors.gguf.invalidTrustRoot.hint,
       rawDetail,
     };
   }
@@ -236,33 +357,37 @@ export function mapGgufError(error: unknown): MappedError<GgufErrorCategory> {
   ) {
     return {
       category: 'gguf-invalid-header',
-      summary: PT_PT.errors.gguf.invalidHeader.summary,
-      hint: PT_PT.errors.gguf.invalidHeader.hint,
+      summary: catalog.errors.gguf.invalidHeader.summary,
+      hint: catalog.errors.gguf.invalidHeader.hint,
       rawDetail,
     };
   }
 
   return {
     category: 'gguf-unknown',
-    summary: PT_PT.errors.gguf.unknown.summary,
-    hint: PT_PT.errors.gguf.unknown.hint,
+    summary: catalog.errors.gguf.unknown.summary,
+    hint: catalog.errors.gguf.unknown.hint,
     rawDetail,
   };
 }
 
-export function mapUpdateError(error: unknown): MappedError<UpdateErrorCategory> {
-  const rawDetail = normalizeRawError(error);
+export function mapUpdateError(
+  error: unknown,
+  catalog: MessageCatalog = PT_BR,
+): MappedError<UpdateErrorCategory> {
+  const rawDetail = normalizeRawError(error, catalog);
   const lower = rawDetail.toLowerCase();
 
   if (
     lower.includes('forma declarada') ||
     lower.includes('forma esperada') ||
-    lower.includes('unexpected shape')
+    lower.includes('unexpected shape') ||
+    lower.includes('declared shape')
   ) {
     return {
       category: 'updater-unexpected-shape',
-      summary: PT_PT.errors.updater.unexpectedShape.summary,
-      hint: PT_PT.errors.updater.unexpectedShape.hint,
+      summary: catalog.errors.updater.unexpectedShape.summary,
+      hint: catalog.errors.updater.unexpectedShape.hint,
       rawDetail,
     };
   }
@@ -275,8 +400,8 @@ export function mapUpdateError(error: unknown): MappedError<UpdateErrorCategory>
   ) {
     return {
       category: 'updater-unsupported-platform',
-      summary: PT_PT.errors.updater.unsupportedPlatform.summary,
-      hint: PT_PT.errors.updater.unsupportedPlatform.hint,
+      summary: catalog.errors.updater.unsupportedPlatform.summary,
+      hint: catalog.errors.updater.unsupportedPlatform.hint,
       rawDetail,
     };
   }
@@ -284,6 +409,7 @@ export function mapUpdateError(error: unknown): MappedError<UpdateErrorCategory>
   if (
     lower.includes('timeout') ||
     lower.includes('timed out') ||
+    lower.includes('tempo limite') ||
     lower.includes('relay') ||
     lower.includes('failed to get events') ||
     lower.includes('network') ||
@@ -294,8 +420,8 @@ export function mapUpdateError(error: unknown): MappedError<UpdateErrorCategory>
   ) {
     return {
       category: 'updater-network-timeout',
-      summary: PT_PT.errors.updater.networkTimeout.summary,
-      hint: PT_PT.errors.updater.networkTimeout.hint,
+      summary: catalog.errors.updater.networkTimeout.summary,
+      hint: catalog.errors.updater.networkTimeout.hint,
       rawDetail,
     };
   }
@@ -309,16 +435,16 @@ export function mapUpdateError(error: unknown): MappedError<UpdateErrorCategory>
   ) {
     return {
       category: 'updater-invalid-manifest',
-      summary: PT_PT.errors.updater.invalidManifest.summary,
-      hint: PT_PT.errors.updater.invalidManifest.hint,
+      summary: catalog.errors.updater.invalidManifest.summary,
+      hint: catalog.errors.updater.invalidManifest.hint,
       rawDetail,
     };
   }
 
   return {
     category: 'updater-unknown',
-    summary: PT_PT.errors.updater.unknown.summary,
-    hint: PT_PT.errors.updater.unknown.hint,
+    summary: catalog.errors.updater.unknown.summary,
+    hint: catalog.errors.updater.unknown.hint,
     rawDetail,
   };
 }

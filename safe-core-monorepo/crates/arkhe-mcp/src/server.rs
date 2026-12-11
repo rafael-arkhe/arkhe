@@ -24,9 +24,18 @@
 //! interpretou vira erro estruturado. As duas formas carregam o JSON em
 //! `structured_content`, então o agente lê os mesmos campos nos dois casos.
 
+use std::borrow::Cow;
+
+use arkhe_l10n::{t_for, Locale};
+use rmcp::handler::server::router::tool::ToolRouter;
+use rmcp::handler::server::tool::ToolCallContext;
 use rmcp::handler::server::wrapper::Parameters;
-use rmcp::model::CallToolResult;
-use rmcp::{tool, tool_handler, tool_router, ServerHandler};
+use rmcp::model::{
+    CallToolRequestParams, CallToolResult, Implementation, ListToolsResult,
+    PaginatedRequestParams, ServerCapabilities, ServerInfo, Tool,
+};
+use rmcp::service::RequestContext;
+use rmcp::{tool, tool_router, ErrorData as McpError, RoleServer, ServerHandler};
 
 use crate::tools::{
     self, AttestationArgs, ConsistencyArgs, InclusionArgs, RekorSetArgs, Sha256Args, SignatureArgs,
@@ -35,7 +44,7 @@ use crate::tools::{
 
 /// O servidor MCP do Arkhe.
 ///
-/// Um tipo sem estado, e isso é deliberado: as quatro ferramentas são funções
+/// Um tipo sem estado, e isso é deliberado: as ferramentas são funções
 /// puras sobre os argumentos — não há sessão, cache nem acúmulo entre chamadas.
 /// Verificar duas vezes a mesma prova dá a mesma resposta, e uma chamada não
 /// pode influenciar a seguinte.
@@ -43,9 +52,54 @@ use crate::tools::{
 pub struct ArkheMcp;
 
 impl ArkheMcp {
-    /// Um servidor com as quatro ferramentas registradas.
+    /// Um servidor com as ferramentas registradas.
     pub const fn new() -> Self {
         Self
+    }
+
+    /// Constrói o roteador de ferramentas com descrições localizadas dinamicamente
+    /// a partir do catálogo `arkhe-l10n` para o `locale` informado.
+    pub fn localized_tool_router(locale: Locale) -> ToolRouter<Self> {
+        let mut router = Self::tool_router();
+        let descriptions = [
+            ("arkhe_verify_sha256", "mcp.tool.verify_sha256.description"),
+            (
+                "arkhe_verify_signature",
+                "mcp.tool.verify_signature.description",
+            ),
+            (
+                "arkhe_verify_inclusion",
+                "mcp.tool.verify_inclusion.description",
+            ),
+            (
+                "arkhe_verify_attestation",
+                "mcp.tool.verify_attestation.description",
+            ),
+            (
+                "arkhe_verify_consistency",
+                "mcp.tool.verify_consistency.description",
+            ),
+            (
+                "arkhe_verify_rekor_set",
+                "mcp.tool.verify_rekor_set.description",
+            ),
+        ];
+        for (tool_name, key) in descriptions {
+            if let Some(route) = router.map.get_mut(tool_name) {
+                route.attr.description = Some(Cow::Borrowed(t_for(locale, key)));
+            }
+        }
+        router
+    }
+
+    /// Retorna os metadados do servidor MCP (`ServerInfo`) com instruções localizadas
+    /// para o `locale` informado.
+    pub fn server_info_for(locale: Locale) -> ServerInfo {
+        let mut info = ServerInfo::default();
+        info.capabilities = ServerCapabilities::builder().enable_tools().build();
+        info.server_info = Implementation::new("arkhe-mcp", env!("CARGO_PKG_VERSION"));
+        info.instructions = Some(t_for(locale, "mcp.server.instructions").to_string());
+        info
     }
 }
 
@@ -57,10 +111,10 @@ impl ArkheMcp {
     /// hex não é rejeitado aqui: o core o reporta como veredito reprovado e
     /// devolve o digest calculado de qualquer forma.
     #[tool(
-        description = "Verify that SHA-256(payload) equals a declared digest. \
-                       Runs Arkhe's core verification unchanged and returns its report: \
-                       ok, computed_hex, expected_hex, and the cause when they differ. \
-                       A negative verdict is a result, not an error."
+        description = "Verifica se SHA-256(payload) é igual ao resumo declarado. \
+                       Executa a verificação central do Arkhe sem alterações e retorna seu relatório: \
+                       ok, computed_hex, expected_hex e a causa quando divergirem. \
+                       Um veredito negativo é um resultado, não um erro."
     )]
     fn arkhe_verify_sha256(&self, Parameters(args): Parameters<Sha256Args>) -> CallToolResult {
         into_response(tools::verify_sha256(args))
@@ -73,10 +127,10 @@ impl ArkheMcp {
     /// chave não confiável é uma rejeição, e o relatório diz qual dos dois
     /// falhou.
     #[tool(
-        description = "Verify an Ed25519 signature over a message and that the signing key is \
-                       in the Arkhe trust root. Reports `ok` and `trusted` separately: a \
-                       cryptographically valid signature from an untrusted key is a rejection, \
-                       and the report says which of the two failed."
+        description = "Verifica uma assinatura Ed25519 sobre uma mensagem e se a chave assinante está \
+                       na raiz de confiança do Arkhe. Reporta `ok` e `trusted` separadamente: uma \
+                       assinatura criptograficamente válida de uma chave não confiável é rejeitada, \
+                       e o relatório informa qual dos dois falhou."
     )]
     fn arkhe_verify_signature(
         &self,
@@ -91,9 +145,9 @@ impl ArkheMcp {
     /// consistência* entre tamanhos de árvore: o core não tem esse verificador,
     /// e escrever um aqui seria duplicar lógica de verificação fora do core.
     #[tool(
-        description = "Verify a Merkle RFC 6962 inclusion proof for a leaf against a known tree \
-                       root. Returns ok, leaf_index, tree_size, the declared root, and the cause \
-                       when the proof does not reconstruct it."
+        description = "Verifica uma prova de inclusão Merkle RFC 6962 para uma folha contra uma raiz \
+                       de árvore conhecida. Retorna ok, leaf_index, tree_size, a raiz declarada e a causa \
+                       quando a prova não a reconstrói."
     )]
     fn arkhe_verify_inclusion(
         &self,
@@ -109,12 +163,11 @@ impl ArkheMcp {
     /// quórum de witnesses é verificado: a ferramenta recebe o documento com os
     /// witnesses e o `quorum_threshold`, e o pipeline chama o quórum do core.
     #[tool(
-        description = "Run Arkhe's full attestation pipeline over an attestation document: \
-                       SHA-256 of the payload, the signer's Ed25519 signature against the trust \
-                       root, Merkle RFC 6962 inclusion, and the witness quorum. The four stages \
-                       are evaluated independently and reported separately, so an attestation \
-                       that fails only the quorum comes back with quorum=false and the other \
-                       three true."
+        description = "Executa o pipeline completo de atestação do Arkhe sobre um documento de atestação: \
+                       SHA-256 do payload, assinatura Ed25519 do assinante contra a raiz de confiança, \
+                       inclusão Merkle RFC 6962 e quórum de testemunhas. Os quatro estágios são avaliados \
+                       de forma independente e reportados separadamente, de modo que uma atestação que \
+                       falhe apenas no quórum retorna quorum=false e os outros três como true."
     )]
     fn arkhe_verify_attestation(
         &self,
@@ -125,8 +178,8 @@ impl ArkheMcp {
 
     /// Confere uma prova de consistência Merkle RFC 6962 entre duas raízes.
     #[tool(
-        description = "Verify a Merkle RFC 6962 consistency proof between two tree sizes and roots \
-                       using Arkhe's core verification."
+        description = "Verifica uma prova de consistência Merkle RFC 6962 entre dois tamanhos e raízes \
+                       de árvore usando a verificação central do Arkhe."
     )]
     fn arkhe_verify_consistency(
         &self,
@@ -137,8 +190,8 @@ impl ArkheMcp {
 
     /// Confere um Rekor `signedEntryTimestamp` (SET) contra um trust root.
     #[tool(
-        description = "Verify a Rekor signedEntryTimestamp (SET) over canonical log entry metadata \
-                       against the Arkhe trust root (supports v1-classic Ed25519 and v2-pqc ML-DSA-65)."
+        description = "Verifica um signedEntryTimestamp (SET) do Rekor sobre metadados canônicos de entrada \
+                       de log contra a raiz de confiança do Arkhe (suporta v1-classic Ed25519 e v2-pqc ML-DSA-65)."
     )]
     fn arkhe_verify_rekor_set(
         &self,
@@ -150,11 +203,11 @@ impl ArkheMcp {
 
 #[tool_handler(
     name = "arkhe-mcp",
-    instructions = "Arkhe verification server. Every tool delegates to Arkhe's core \
-                    verification (the native shell of arkhe-verify) and returns that \
-                    function's report unchanged. A report with ok=false means the \
-                    verification ran and rejected; a result with stage=\"input\" means the \
-                    arguments could not be interpreted and no verification happened."
+    instructions = "Servidor de verificação Arkhe. Cada ferramenta delega à verificação central do Arkhe \
+                    (casca nativa do arkhe-verify) e retorna o relatório da função sem alterações. \
+                    Um relatório com ok=false significa que a verificação foi executada e rejeitada; \
+                    um resultado com stage=\"input\" significa que os argumentos não puderam ser \
+                    interpretados e nenhuma verificação ocorreu."
 )]
 impl ServerHandler for ArkheMcp {}
 
@@ -296,5 +349,37 @@ mod tests {
             info.instructions.is_some(),
             "as instruções viajam no handshake e dizem como ler os dois tipos de resposta"
         );
+    }
+
+    #[test]
+    fn tool_descriptions_and_instructions_localize_for_pt_br_and_en_us() {
+        let pt_info = ArkheMcp::server_info_for(Locale::PtBr);
+        let en_info = ArkheMcp::server_info_for(Locale::EnUs);
+        assert!(pt_info
+            .instructions
+            .as_deref()
+            .unwrap_or_default()
+            .contains("Servidor de verificação do Arkhe"));
+        assert!(en_info
+            .instructions
+            .as_deref()
+            .unwrap_or_default()
+            .contains("Arkhe verification server"));
+
+        let pt_router = ArkheMcp::localized_tool_router(Locale::PtBr);
+        let en_router = ArkheMcp::localized_tool_router(Locale::EnUs);
+        for name in TOOLS {
+            let pt_desc = pt_router
+                .get(name)
+                .and_then(|t| t.description.as_deref())
+                .unwrap_or_default();
+            let en_desc = en_router
+                .get(name)
+                .and_then(|t| t.description.as_deref())
+                .unwrap_or_default();
+            assert!(!pt_desc.is_empty());
+            assert!(!en_desc.is_empty());
+            assert_ne!(pt_desc, en_desc, "expected distinct pt-BR and en-US descriptions for {name}");
+        }
     }
 }

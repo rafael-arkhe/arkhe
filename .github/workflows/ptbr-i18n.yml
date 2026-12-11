@@ -1,0 +1,52 @@
+name: pt-BR Localization & Template Drift
+
+on:
+  pull_request:
+    paths:
+      - "i18n/**"
+      - "arkhe-monorepo/web/catedral_dashboard.html"
+      - "arkhe-monorepo/sophia-v5/dashboard/templates/dashboard.html"
+      - "arkhe-monorepo/catedral_os_v98/clareira_fractal.html"
+      - "arkhe-monorepo/catedral_os_v87/clareira_fractal.html"
+      - "arkhe-monorepo/catedral_os_v280/dashboard.html"
+      - "arkhe-monorepo/catedral_os_v280/dashboard/dash_app.py"
+      - ".github/workflows/ptbr-i18n.yml"
+  push:
+    branches:
+      - main
+    paths:
+      - "i18n/**"
+      - "arkhe-monorepo/web/catedral_dashboard.html"
+      - "arkhe-monorepo/sophia-v5/dashboard/templates/dashboard.html"
+      - "arkhe-monorepo/catedral_os_v98/clareira_fractal.html"
+      - "arkhe-monorepo/catedral_os_v87/clareira_fractal.html"
+      - "arkhe-monorepo/catedral_os_v280/dashboard.html"
+      - "arkhe-monorepo/catedral_os_v280/dashboard/dash_app.py"
+      - ".github/workflows/ptbr-i18n.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  ptbr-i18n-check:
+    name: Validate pt-BR catalogs, templates & zero HTML drift
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+
+      - name: Validate pt-BR templates, catalogs and zero HTML drift
+        run: node i18n/scripts/build_i18n.mjs --check

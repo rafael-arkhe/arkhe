@@ -245,6 +245,13 @@ jobs:
     if: needs.changes.outputs.root-python == 'true'
     uses: ./.github/workflows/root-python-tests.yml
 
+  ptbr-governance:
+    name: pt-BR Governance & i18n Audit
+    uses: ./.github/workflows/reusable-ptbr-guard.yml
+    with:
+      baseline_path: .github/ptbr-baseline.json
+      artifact_name: ptbr-governance-report-monorepo
+
   ci-gate:
     name: CI Gate
     runs-on: ubuntu-latest
@@ -253,6 +260,7 @@ jobs:
     needs:
       - changes
       - workspace-hygiene
+      - ptbr-governance
       - arkhe-crypto
       - audit-namespace
       - field-stability
@@ -264,6 +272,7 @@ jobs:
     env:
       RES_CHANGES: ${{ needs.changes.result }}
       RES_WORKSPACE_HYGIENE: ${{ needs.workspace-hygiene.result }}
+      RES_PTBR_GOVERNANCE: ${{ needs.ptbr-governance.result }}
       RES_ARKHE_CRYPTO: ${{ needs.arkhe-crypto.result }}
       RES_AUDIT_NAMESPACE: ${{ needs.audit-namespace.result }}
       RES_FIELD_STABILITY: ${{ needs.field-stability.result }}
@@ -302,6 +311,7 @@ jobs:
           echo "Monorepo CI Gate summary:"
           check_required "changes" "$RES_CHANGES"
           check_required "workspace-hygiene" "$RES_WORKSPACE_HYGIENE"
+          check_required "ptbr-governance" "$RES_PTBR_GOVERNANCE"
           check_optional "arkhe-crypto" "$RES_ARKHE_CRYPTO"
           check_optional "audit-namespace" "$RES_AUDIT_NAMESPACE"
           check_optional "field-stability" "$RES_FIELD_STABILITY"

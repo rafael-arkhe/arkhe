@@ -25,9 +25,9 @@ pub struct SignedMessage {
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum MessageError {
-    #[error("message is truncated: expected {expected} more bytes, only {remaining} remain")]
+    #[error("mensagem truncada: esperados mais {expected} bytes, restam apenas {remaining}")]
     Truncated { expected: usize, remaining: usize },
-    #[error("sender_id is not valid UTF-8")]
+    #[error("sender_id não é UTF-8 válido")]
     InvalidSenderId,
 }
 

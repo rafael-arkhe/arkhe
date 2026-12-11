@@ -535,7 +535,7 @@ pub fn verify_model_attestation_reader<R: Read>(
         return Err(io::Error::new(
             io::ErrorKind::UnexpectedEof,
             format!(
-                "o ficheiro encolheu durante a leitura: esperados {file_len} byte(s), lidos {total_read}"
+                "o arquivo encolheu durante a leitura: esperados {file_len} byte(s), lidos {total_read}"
             ),
         ));
     }
@@ -543,7 +543,7 @@ pub fn verify_model_attestation_reader<R: Read>(
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             format!(
-                "o ficheiro cresceu durante a leitura: esperados {file_len} byte(s), lidos {total_read}"
+                "o arquivo cresceu durante a leitura: esperados {file_len} byte(s), lidos {total_read}"
             ),
         ));
     }
@@ -1412,7 +1412,7 @@ mod tests {
             &json,
             &trust_root,
         )
-        .expect_err("ficheiro encolhido deve devolver erro de I/O");
+        .expect_err("arquivo encolhido deve devolver erro de I/O");
         assert_eq!(shrunk.kind(), io::ErrorKind::UnexpectedEof);
 
         let grown = verify_model_attestation_reader(
@@ -1421,7 +1421,7 @@ mod tests {
             &json,
             &trust_root,
         )
-        .expect_err("ficheiro crescido deve devolver erro de I/O");
+        .expect_err("arquivo crescido deve devolver erro de I/O");
         assert_eq!(grown.kind(), io::ErrorKind::InvalidData);
     }
 }

@@ -105,7 +105,7 @@ describe('TopNav', () => {
     expect(texto(container)).toContain('ARKHE // OS');
     expect(texto(container)).toContain('Raiz de confiança validada');
     expect((q(container, '[data-testid="topnav-search"]') as HTMLInputElement).placeholder).toBe(
-      'Pesquisar no registo…',
+      'Pesquisar no registro…',
     );
   });
 
@@ -208,17 +208,19 @@ describe('TopNav', () => {
       expect(svg.getAttribute('aria-hidden')).toBe('true');
     }
 
-    // As três acções da barra usam ícones SVG distintos entre si.
-    const actionIconMarkup = ['Terminal Root', 'Kernel Shield', 'Vault Locked'].map((label) => {
-      const btn = q(container, `button[aria-label="${label}"]`);
-      const svg = q(btn, 'svg');
-      expect(svg.getAttribute('aria-hidden')).toBe('true');
-      return svg.innerHTML;
-    });
+    // As três ações da barra usam ícones SVG distintos entre si.
+    const actionIconMarkup = ['Terminal do sistema', 'Proteção do núcleo', 'Cofre bloqueado'].map(
+      (label) => {
+        const btn = q(container, `button[aria-label="${label}"]`);
+        const svg = q(btn, 'svg');
+        expect(svg.getAttribute('aria-hidden')).toBe('true');
+        return svg.innerHTML;
+      },
+    );
     expect(new Set(actionIconMarkup).size).toBe(3);
   });
 
-  it('marca as acções em inglês por omissão com lang="en" e permite compor LangText em rootLabel (WCAG 3.1.2)', async () => {
+  it('usa rótulos localizados nas ações sem lang="en" fixo e permite compor LangText em rootLabel (WCAG 3.1.2)', async () => {
     const { container } = render(
       <TopNav
         rootStatus="verified"
@@ -236,9 +238,9 @@ describe('TopNav', () => {
     const langSpan = q(rootBadge, 'span[lang="en"]');
     expect(langSpan.textContent).toBe('ROOT VALIDATED');
 
-    for (const label of ['Terminal Root', 'Kernel Shield', 'Vault Locked']) {
+    for (const label of ['Terminal do sistema', 'Proteção do núcleo', 'Cofre bloqueado']) {
       const btn = q(container, `button[aria-label="${label}"]`);
-      expect(btn.getAttribute('lang')).toBe('en');
+      expect(btn.getAttribute('lang')).toBeNull();
       expect(btn.getAttribute('title')).toBe(label);
     }
 

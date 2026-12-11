@@ -427,6 +427,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "arkhe-l10n"
+version = "0.1.0"
+
+[[package]]
 name = "arkhe-lean-spec-derive"
 version = "0.1.0"
 dependencies = [
@@ -439,6 +443,7 @@ dependencies = [
 name = "arkhe-mcp"
 version = "0.1.0"
 dependencies = [
+ "arkhe-l10n",
  "arkhe-verify",
  "base64 0.22.1",
  "ct-merkle",
@@ -646,6 +651,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "arkhe-core",
+ "arkhe-l10n",
  "arkhe-verify-primitives",
  "arkhe-verify-wasm",
  "base64 0.22.1",
@@ -674,12 +680,14 @@ dependencies = [
 name = "arkhe-verify-wasm"
 version = "0.1.0"
 dependencies = [
+ "arkhe-l10n",
  "arkhe-mmr",
  "arkhe-verify-primitives",
  "base64 0.22.1",
  "blake3",
  "ed25519-dalek",
  "fips204",
+ "getrandom 0.2.17",
  "hex",
  "serde",
  "serde_json",
@@ -711,6 +719,9 @@ dependencies = [
  "arkhe-core",
  "arkhe-evidence",
  "arkhe-mmr",
+ "ed25519-dalek",
+ "fips204",
+ "hex",
  "serde",
  "serde_json",
  "thiserror 1.0.69",
