@@ -86,7 +86,7 @@ export function TopNav({
           onSearch?.(typeof campo === 'string' ? campo : '');
         }}
       >
-        <div className="flex w-full max-w-md items-center gap-2 rounded-control border border-border-default bg-panel px-2 py-1">
+        <div className="flex w-full max-w-md items-center gap-2 rounded-control border border-border-control bg-panel px-2 py-1 focus-within:ring-2 focus-within:ring-focus-ring focus-within:ring-offset-2 focus-within:ring-offset-surface">
           <span className="text-fg-subtle" aria-hidden="true">
             ⌕
           </span>
