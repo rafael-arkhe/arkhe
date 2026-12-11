@@ -1,10 +1,10 @@
 import * as React from 'react';
-
+import { PT_PT } from '../../i18n/pt-PT';
 import { cn } from '../../lib/cn';
-import { StatusBadge } from '../primitives/StatusBadge';
 import { IconButton } from '../primitives/IconButton';
+import { StatusBadge } from '../primitives/StatusBadge';
+import { type Mode, ModeToggle } from './ModeToggle';
 import { TEXT } from './text';
-import { ModeToggle, type Mode } from './ModeToggle';
 
 /**
  * Top nav bar — o componente mais reutilizado do blueprint.
@@ -54,7 +54,7 @@ export function TopNav({
   onSearch,
   ...props
 }: TopNavProps) {
-  const rotuloRaiz = rootLabel ?? '[ED25519: ROOT VALIDATED]';
+  const rotuloRaiz = rootLabel ?? PT_PT.shell.topNav.rootValidated;
   const mobileSearchId = React.useId();
   const [mobileSearchOpen, setMobileSearchOpen] = React.useState(false);
 
@@ -124,7 +124,7 @@ export function TopNav({
             ◈
           </span>
           <span className={cn(TEXT.label, 'font-bold tracking-[0.2em] text-brand')}>
-            {'ARKHE // OS'}
+            {PT_PT.shell.brand}
           </span>
         </div>
 
@@ -142,7 +142,7 @@ export function TopNav({
         {/* biome-ignore lint/a11y/useSemanticElements: intentional form with search landmark role */}
         <form
           role="search"
-          aria-label="Pesquisar no sistema"
+          aria-label={PT_PT.shell.topNav.searchAriaLabel}
           className="hidden min-w-0 flex-1 items-center gap-2 lg:order-4 lg:flex"
           onSubmit={handleSearchSubmit}
         >
@@ -155,8 +155,8 @@ export function TopNav({
               name="query"
               type="search"
               data-testid="topnav-search"
-              aria-label="Pesquisar no sistema"
-              placeholder="QUERY_MERKLE_LOG: index=[1..142] || leaf_hash…"
+              aria-label={PT_PT.shell.topNav.searchAriaLabel}
+              placeholder={PT_PT.shell.topNav.searchPlaceholder}
               className={cn(
                 TEXT.codeSm,
                 'w-full min-w-0 border-none bg-transparent p-0 text-fg outline-none',
@@ -182,7 +182,7 @@ export function TopNav({
             status={hitlStatus === 'error' ? 'error' : 'pending'}
             data-testid="topnav-hitl"
           >
-            HITL OVERRIDE [FAIL-CLOSED]
+            {PT_PT.shell.topNav.hitlOverride}
           </StatusBadge>
         </div>
 
@@ -190,10 +190,10 @@ export function TopNav({
           <IconButton
             ref={mobileSearchTriggerRef}
             data-testid="topnav-search-toggle"
-            aria-label="Pesquisar no sistema"
+            aria-label={PT_PT.shell.topNav.searchAriaLabel}
             aria-expanded={mobileSearchOpen}
             aria-controls={mobileSearchId}
-            title="Pesquisar no sistema"
+            title={PT_PT.shell.topNav.searchAriaLabel}
             className={cn(
               'lg:hidden',
               mobileSearchOpen && 'border border-brand bg-control text-brand',
@@ -205,13 +205,22 @@ export function TopNav({
 
           {actions ?? (
             <div className="flex items-center gap-1">
-              <IconButton aria-label="Terminal Root" title="Terminal Root">
+              <IconButton
+                aria-label={PT_PT.shell.topNav.actions.terminal}
+                title={PT_PT.shell.topNav.actions.terminal}
+              >
                 ▤
               </IconButton>
-              <IconButton aria-label="Kernel Shield" title="Kernel Shield">
+              <IconButton
+                aria-label={PT_PT.shell.topNav.actions.shield}
+                title={PT_PT.shell.topNav.actions.shield}
+              >
                 ◈
               </IconButton>
-              <IconButton aria-label="Vault Locked" title="Vault Locked">
+              <IconButton
+                aria-label={PT_PT.shell.topNav.actions.vault}
+                title={PT_PT.shell.topNav.actions.vault}
+              >
                 ▣
               </IconButton>
             </div>
@@ -228,7 +237,7 @@ export function TopNav({
           {/* biome-ignore lint/a11y/useSemanticElements: intentional form with search landmark role */}
           <form
             role="search"
-            aria-label="Pesquisar no sistema"
+            aria-label={PT_PT.shell.topNav.searchAriaLabel}
             className="flex w-full items-center gap-2 rounded-control border border-brand bg-panel px-2.5 py-1.5"
             onSubmit={handleSearchSubmit}
             onKeyDown={(event) => {
@@ -246,8 +255,8 @@ export function TopNav({
               name="query"
               type="search"
               data-testid="topnav-mobile-search"
-              aria-label="Pesquisar no sistema"
-              placeholder="QUERY_MERKLE_LOG: index=[1..142] || leaf_hash…"
+              aria-label={PT_PT.shell.topNav.searchAriaLabel}
+              placeholder={PT_PT.shell.topNav.searchPlaceholder}
               className={cn(
                 TEXT.codeSm,
                 'w-full min-w-0 border-none bg-transparent p-0 text-fg outline-none',
@@ -257,7 +266,7 @@ export function TopNav({
             <button
               type="button"
               data-testid="topnav-mobile-search-close"
-              aria-label="Fechar pesquisa"
+              aria-label={PT_PT.shell.topNav.closeSearchAriaLabel}
               onClick={() => closeMobileSearch(true)}
               className={cn(
                 TEXT.labelXs,

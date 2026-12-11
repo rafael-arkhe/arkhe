@@ -76,6 +76,7 @@
  */
 import { isTauri } from '@tauri-apps/api/core';
 
+import { PT_PT } from '../i18n/pt-PT';
 import { check, type Update } from './hashtree-updater-guest';
 
 /**
@@ -223,8 +224,7 @@ export async function checkForUpdate(): Promise<UpdateCheck> {
   if (update === null) {
     return {
       kind: 'failed',
-      message:
-        'a resposta de `plugin:hashtree-updater|check` não tem a forma declarada — não é interpretada em vez de adivinhada',
+      message: PT_PT.errors.adapter.updaterUnexpectedShape,
     };
   }
 

@@ -160,6 +160,8 @@ describe('inspectGgufModel — dentro do Tauri', () => {
     // O ponto: não devolve `bytes: 0` nem um digest vazio como se fossem medidos.
     if (resultado.kind !== 'failed') throw new Error('esperava `failed`');
     expect(resultado.message).toContain('forma declarada');
+    expect(resultado.message).not.toContain('`');
+    expect(resultado.message).not.toContain('inspect_gguf_model');
   });
 });
 

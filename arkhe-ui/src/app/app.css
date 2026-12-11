@@ -95,6 +95,13 @@
   color: var(--text-primary);
 }
 
+.app-form__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
 /* ----------------------------------------------------- ingestão de ficheiros */
 .app-intake__files {
   margin: 0;
@@ -177,7 +184,9 @@
   font-size: 0.8125rem;
   font-weight: 500;
   cursor: pointer;
-  transition: background-color 150ms ease, border-color 150ms ease;
+  transition:
+    background-color 150ms ease,
+    border-color 150ms ease;
 }
 
 .app-disclosure__trigger:hover {
@@ -242,6 +251,70 @@
 .app-result__cause-term {
   font-weight: 500;
   color: var(--text-primary);
+}
+
+.app-failure__body {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.75rem;
+}
+
+.app-error-hint {
+  margin: 0;
+  font-size: 0.875rem;
+  color: var(--text-secondary);
+}
+
+.app-tech-details {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-control);
+  background-color: var(--surface);
+  overflow: hidden;
+}
+
+.app-tech-details__trigger {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.5rem 0.75rem;
+  border: 0;
+  background-color: var(--panel);
+  color: var(--text-secondary);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color 150ms ease,
+    color 150ms ease;
+}
+
+.app-tech-details__trigger:hover {
+  background-color: var(--control);
+  color: var(--text-primary);
+}
+
+.app-tech-details__trigger:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.app-tech-details__chevron {
+  flex-shrink: 0;
+}
+
+.app-tech-details__panel {
+  padding: 0.75rem;
+  border-top: 1px solid var(--border-default);
+  background-color: var(--surface);
+}
+
+.app-tech-details__panel[hidden] {
+  display: none;
 }
 
 .app-failure__detail {

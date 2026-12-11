@@ -1,9 +1,8 @@
-import { act } from 'react';
 import axe from 'axe-core';
+import { act } from 'react';
 import { describe, expect, it, vi } from 'vitest';
-
-import { StatusBadge } from '../src/components/primitives/StatusBadge';
 import type { HeadingTag } from '../src/components/primitives';
+import { StatusBadge } from '../src/components/primitives/StatusBadge';
 import { Chamber } from '../src/components/shell/Chamber';
 import { ModeToggle } from '../src/components/shell/ModeToggle';
 import { NAV_TABS, SideNav } from '../src/components/shell/SideNav';
@@ -101,6 +100,10 @@ describe('TopNav', () => {
   it('mostra a identidade do sistema', () => {
     const { container } = render(<TopNav />);
     expect(texto(container)).toContain('ARKHE // OS');
+    expect(texto(container)).toContain('Raiz de confiança validada');
+    expect((q(container, '[data-testid="topnav-search"]') as HTMLInputElement).placeholder).toBe(
+      'Pesquisar no registo…',
+    );
   });
 
   it('desenha sempre os dois badges de integridade, mesmo sem estado', () => {
@@ -166,7 +169,9 @@ describe('TopNav', () => {
     expect(closeBtn.className).not.toContain('focus-visible:ring-');
 
     act(() => {
-      mobileInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      mobileInput.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+      );
     });
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
     expect(container.querySelector('[data-testid="topnav-mobile-search"]')).toBeNull();
@@ -196,13 +201,17 @@ describe('TopNav', () => {
       const desktopInput = q(container, '[data-testid="topnav-search"]');
 
       act(() => {
-        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, cancelable: true }));
+        window.dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, cancelable: true }),
+        );
       });
       expect(document.activeElement).toBe(desktopInput);
 
       isDesktop = false;
       act(() => {
-        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true, cancelable: true }));
+        window.dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'k', metaKey: true, cancelable: true }),
+        );
       });
       const mobileInput = q(container, '[data-testid="topnav-mobile-search"]');
       expect(document.activeElement).toBe(mobileInput);
