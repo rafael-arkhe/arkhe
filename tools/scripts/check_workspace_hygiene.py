@@ -12,12 +12,14 @@ Resultado:
 
 Uso (na raiz do repo): python3 tools/scripts/check_workspace_hygiene.py [--expected ARQ]
 """
+
 from __future__ import annotations
 
 import argparse
 import subprocess
 import sys
 from pathlib import Path
+
 from tomllib import load
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -28,7 +30,9 @@ EXPECTED = ".github/workspace-hygiene-expected.txt"
 def declared_members(manifest: Path) -> set[str]:
     with manifest.open("rb") as fh:
         ws = load(fh)["workspace"]
-    return {str(path) for path in ws.get("members", []) if path.startswith(("packages/", "services/"))}
+    return {
+        str(path) for path in ws.get("members", []) if path.startswith(("packages/", "services/"))
+    }
 
 
 def committed_member_dirs(root: Path) -> set[str]:
@@ -52,21 +56,52 @@ def expected_missing(path: Path) -> set[str]:
 
 
 def cargo_metadata_smoke(root: Path) -> bool:
-    return subprocess.run(
-        ["cargo", "metadata", "--no-deps", "--format-version", "1"],
-        cwd=root / "arkhe-monorepo",
+    return (
+        subprocess.run(
+            ["cargo", "metadata", "--no-deps", "--format-version", "1"],
+            cwd=root / "arkhe-monorepo",
+            capture_output=True,
+            text=True,
+        ).returncode
+        == 0
+    )
+
+
+def nested_workflow_files(root: Path) -> list[str]:
+    out = subprocess.run(
+        ["git", "-C", str(root), "ls-files", "--cached", "--others", "--exclude-standard"],
         capture_output=True,
         text=True,
-    ).returncode == 0
+        check=True,
+    ).stdout
+    nested = [
+        line
+        for line in out.splitlines()
+        if "/.github/workflows/" in line
+        and not line.startswith(".github/workflows/")
+        and (root / line).exists()
+    ]
+    return sorted(set(nested))
 
 
 def main() -> int:
     args = argparse.ArgumentParser()
     args.add_argument("--expected", default=EXPECTED)
+    parsed = args.parse_args()
+
+    nested_workflows = nested_workflow_files(ROOT)
+    if nested_workflows:
+        print(
+            "::error::workspace-hygiene REGRESSAO: workflow files found outside root .github/workflows/:"
+        )
+        for wf in nested_workflows:
+            print(f"  - {wf}  (move to root .github/workflows/ or remove)")
+        return 1
+
     members = declared_members(ROOT / MANIFEST)
     committed = committed_member_dirs(ROOT)
     missing = {m for m in members if m not in committed}
-    expected = expected_missing(ROOT / args.parse_args().expected)
+    expected = expected_missing(ROOT / parsed.expected)
 
     if missing == expected:
         if missing:
@@ -82,7 +117,9 @@ def main() -> int:
     unexpected = missing - expected
     announced_but_present = expected - missing
     if unexpected:
-        print("::error::workspace-hygiene REGRESSAO: membros declarados ausentes da arvore e fora do contrato:")
+        print(
+            "::error::workspace-hygiene REGRESSAO: membros declarados ausentes da arvore e fora do contrato:"
+        )
         for m in sorted(unexpected):
             print(f"  - {m}  (adicionar a .github/workspace-hygiene-expected.txt ou commitar)")
     if announced_but_present:

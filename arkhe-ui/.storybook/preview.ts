@@ -8,11 +8,13 @@ import '../src/styles/globals.css';
 const preview: Preview = {
   parameters: {
     a11y: {
-      config: { rules: [
-        { id: 'color-contrast',        enabled: true },
-        { id: 'focus-order-semantics', enabled: true },
-        { id: 'tabindex',              enabled: true },
-      ]},
+      config: {
+        rules: [
+          { id: 'color-contrast', enabled: true },
+          { id: 'focus-order-semantics', enabled: true },
+          { id: 'tabindex', enabled: true },
+        ],
+      },
       test: 'error',
     },
   },

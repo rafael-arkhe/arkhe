@@ -13,29 +13,21 @@ import socketserver
 import hashlib
 import logging
 import os
+import sys
+from pathlib import Path
 from typing import Dict, List, Any, Optional
 from dataclasses import dataclass
+
+_MONOREPO_ROOT = str(Path(__file__).resolve().parent.parent)
+if _MONOREPO_ROOT not in sys.path:
+    sys.path.insert(0, _MONOREPO_ROOT)
+from catedral_shared.prolog_utils import _escape_prolog_atom
 
 logging.basicConfig(
     level=logging.INFO,
     format='%(asctime)s [Cathedral] %(levelname)s: %(message)s'
 )
 logger = logging.getLogger('cathedral.v87')
-
-
-def _escape_prolog_atom(value: str) -> str:
-    """Escape a Python string for safe interpolation into a single-quoted Prolog atom."""
-    if not isinstance(value, str):
-        raise TypeError("Prolog atom value must be a str")
-    if "\x00" in value:
-        raise ValueError("Prolog atom value must not contain NUL bytes")
-    return (
-        value.replace("\\", "\\\\")
-        .replace("'", "\\'")
-        .replace("\n", "\\n")
-        .replace("\r", "\\r")
-        .replace("\t", "\\t")
-    )
 
 
 class CathedralCore:
@@ -135,25 +127,62 @@ class CathedralHandler(http.server.SimpleHTTPRequestHandler):
     core: CathedralCore = None
     wormgraph: WormGraph = None
 
+    def _serve_shared_asset(self, req_path: str) -> None:
+        entry = ALLOWED_SHARED_STATIC_FILES.get(req_path)
+        if not entry:
+            self._json_response({"error": "Not found"}, 404)
+            return
+        filename, content_type = entry
+        target_path = os.path.realpath(os.path.join(SHARED_STATIC_DIR, filename))
+        if os.path.dirname(target_path) != SHARED_STATIC_DIR or not os.path.isfile(target_path):
+            self._json_response({"error": "Not found"}, 404)
+            return
+        try:
+            with open(target_path, "rb") as f:
+                content = f.read()
+        except OSError:
+            self._json_response({"error": "Not found"}, 404)
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(content)))
+        self.end_headers()
+        self.wfile.write(content)
+
     def do_GET(self):
-        if self.path == '/api/vector_field':
+        req_path = urllib.parse.urlsplit(self.path).path
+        if req_path.startswith('/shared/'):
+            self._serve_shared_asset(req_path)
+            return
+        if req_path == '/api/vector_field':
             field = self.core.get_vector_field(resolution=30, alpha=0.3)
             self._json_response(field)
-        elif self.path == '/api/metrics':
+        elif req_path == '/api/metrics':
             self._json_response(self.core.get_metrics())
-        elif self.path == '/api/ledger':
+        elif req_path == '/api/ledger':
             self._json_response(self.wormgraph.get_ledger())
-        elif self.path == '/api/health':
+        elif req_path == '/api/health':
             self._json_response({
                 "status": "online", "version": "8.7",
                 "uptime": time.time(),
                 "veto_status": "ARMED (α≥0.95 → KILL-SWITCH)"
             })
-        elif self.path == '/api/eclipse':
+        elif req_path == '/api/eclipse':
             self._json_response(self.core.manifest_eclipse())
-        elif self.path == '/' or self.path == '/index.html':
+        elif req_path == '/' or req_path == '/index.html':
             self.path = '/clareira_fractal.html'
             super().do_GET()
+        elif self.path == '/catedral_shared/clareira_fractal.js':
+            shared_js = Path(_MONOREPO_ROOT) / 'catedral_shared' / 'clareira_fractal.js'
+            if shared_js.is_file():
+                content = shared_js.read_bytes()
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/javascript; charset=utf-8')
+                self.send_header('Content-Length', str(len(content)))
+                self.end_headers()
+                self.wfile.write(content)
+            else:
+                self._json_response({"error": "Not found"}, 404)
         else:
             super().do_GET()
 

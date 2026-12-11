@@ -1,7 +1,14 @@
 import type { Meta, StoryObj } from '@storybook/react';
 
 import { Button } from '../primitives/Button';
-import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '../primitives/Card';
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardFooter,
+  CardHeader,
+  CardTitle,
+} from '../primitives/Card';
 import { IconButton } from '../primitives/IconButton';
 import { Input } from '../primitives/Input';
 import { SideNav } from './SideNav';
@@ -70,6 +77,20 @@ function ShellWorkspace() {
             <CardFooter>
               <Button variant="secondary" data-testid="shell-btn-bottom">
                 Voltar ao topo
+              </Button>
+            </CardFooter>
+          </Card>
+
+          <Card variant="interactive" data-testid="shell-interactive-card">
+            <CardHeader>
+              <CardTitle>Cartão Interactivo</CardTitle>
+              <CardDescription>
+                Cartão clicável com contorno nativo focus-within em forced-colors.
+              </CardDescription>
+            </CardHeader>
+            <CardFooter>
+              <Button variant="secondary" data-testid="shell-interactive-card-btn">
+                Abrir detalhes
               </Button>
             </CardFooter>
           </Card>

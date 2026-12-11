@@ -14,6 +14,17 @@ from pathlib import Path
 from typing import Dict, List, Optional, Any, Callable, Awaitable
 from dataclasses import dataclass, field
 
+try:
+    import yaml
+except ImportError:
+    yaml = None
+
+try:
+    from prometheus_client import start_http_server, Gauge, Counter, Histogram
+    PROMETHEUS_AVAILABLE = True
+except ImportError:
+    PROMETHEUS_AVAILABLE = False
+
 logging.basicConfig(
     level=logging.INFO,
     format='%(asctime)s [%(levelname)s] %(message)s',
@@ -24,9 +35,13 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 try:
-    import yaml
-except ImportError:
-    yaml = None
+    Path("/var/log/catedral").mkdir(parents=True, exist_ok=True)
+    _fh = logging.FileHandler("/var/log/catedral/orchestrator.log")
+    _fh.setLevel(logging.INFO)
+    _fh.setFormatter(logging.Formatter('%(asctime)s [%(levelname)s] %(message)s'))
+    logger.addHandler(_fh)
+except (PermissionError, OSError):
+    pass
 
 
 class SystemdNotifier:
@@ -46,6 +61,7 @@ class SystemdNotifier:
                 self._connected = True
             except Exception as e:
                 logger.warning(f"systemd notify unavailable: {e}")
+                self._connected = False
 
     def notify(self, status: str):
         if self._connected:
@@ -76,16 +92,17 @@ class SystemdNotifier:
                 pass
 
 
-PHI_GAUGE = None
-HANDOVER_COUNTER = None
-DAEMON_STATUS = None
-
-try:
-    from prometheus_client import start_http_server, Gauge, Counter, Histogram
+if PROMETHEUS_AVAILABLE:
     PHI_GAUGE = Gauge('catedral_phi', 'Current coherence Phi')
     HANDOVER_COUNTER = Counter('catedral_handovers_total', 'Total handovers')
+    LATENCY_HISTOGRAM = Histogram(
+        'catedral_handover_latency',
+        'Handover latency',
+        buckets=[0.001, 0.005, 0.01, 0.05, 0.1, 0.5, 1.0],
+    )
     DAEMON_STATUS = Gauge('catedral_daemon_status', 'Daemon status (1=active, 0=inactive)', ['daemon'])
-except ImportError:
+else:
+    PHI_GAUGE = HANDOVER_COUNTER = LATENCY_HISTOGRAM = DAEMON_STATUS = None
     logger.warning("prometheus_client not available, metrics disabled")
 
 

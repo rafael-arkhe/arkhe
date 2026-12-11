@@ -21,7 +21,13 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-export const Ghost: Story = { render: (args) => <IconButton {...args}><Search /></IconButton> };
+export const Ghost: Story = {
+  render: (args) => (
+    <IconButton {...args}>
+      <Search />
+    </IconButton>
+  ),
+};
 
 export const Primary: Story = {
   args: { variant: 'primary' },

@@ -1,6 +1,7 @@
 import json
-import pytest
+
 from core.mmr import MerkleMountainRange
+
 
 def test_mmr_append_and_root():
     mmr = MerkleMountainRange()
@@ -17,12 +18,14 @@ def test_mmr_append_and_root():
     assert len(mmr.leaves) == 2
     assert len(mmr.get_peaks()) == 1
 
+
 def test_mmr_golden_vector_peaks():
     with open("vectors/mmr/golden_mmr.json") as f:
         vec = json.load(f)
     mmr = MerkleMountainRange(vec["leaves"])
     assert mmr.get_root() == vec["root"]
     assert mmr.get_peaks() == vec["peaks"]
+
 
 def test_mmr_consistency_check():
     mmr = MerkleMountainRange()

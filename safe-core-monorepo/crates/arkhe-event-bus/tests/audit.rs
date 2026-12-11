@@ -422,3 +422,130 @@ fn topic_types_are_usable_as_log_keys() {
     assert_eq!(storage[0].event_id().as_str(), "evt_storage_1");
     assert_eq!(physics[0].event_id().as_str(), "evt_future_1");
 }
+
+// ---------------------------------------------------------------------------
+// Concurrent readers & incremental Merkle performance
+// ---------------------------------------------------------------------------
+
+#[test]
+fn concurrent_publishers_and_checkpoint_readers_stay_consistent() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    const PUBLISHERS: u32 = 4;
+    const PER_PUBLISHER: u32 = 100;
+    const READERS: u32 = 4;
+
+    let bus = Arc::new(EventBus::new(BusConfig::default()));
+    let done = Arc::new(AtomicBool::new(false));
+
+    let mut reader_handles = Vec::new();
+    for _ in 0..READERS {
+        let bus = Arc::clone(&bus);
+        let done = Arc::clone(&done);
+        reader_handles.push(std::thread::spawn(move || {
+            let mut observed = Vec::new();
+            while !done.load(Ordering::Acquire) || observed.is_empty() {
+                let cp = bus.checkpoint();
+                let _ = bus.current_root();
+                if !cp.is_genesis() {
+                    let at_seq = bus
+                        .checkpoint_at(cp.sequence())
+                        .expect("observed sequence must remain valid");
+                    assert_eq!(at_seq, cp);
+                    bus.verify_against(&cp)
+                        .expect("checkpoint must verify against live bus");
+                    observed.push(cp);
+                }
+                std::thread::yield_now();
+            }
+            observed
+        }));
+    }
+
+    let mut publisher_handles = Vec::new();
+    for worker in 0..PUBLISHERS {
+        let bus = Arc::clone(&bus);
+        publisher_handles.push(std::thread::spawn(move || {
+            for n in 0..PER_PUBLISHER {
+                let meta = EventMeta::root(
+                    STORAGE_STORED,
+                    SchemaVersion::V1,
+                    EventId::new(format!("evt_rw_{worker}_{n}")).expect("valid"),
+                    TraceId::new("trc_rw").expect("valid"),
+                    CorrelationId::new("cor_rw").expect("valid"),
+                    1,
+                );
+                let event =
+                    Event::new(meta, json!({ "worker": worker, "n": n })).expect("valid event");
+                bus.publish(event).expect("accepted");
+            }
+        }));
+    }
+
+    for handle in publisher_handles {
+        handle.join().expect("publisher panicked");
+    }
+    done.store(true, Ordering::Release);
+
+    let final_log = bus.log();
+    let expected_total = (PUBLISHERS * PER_PUBLISHER) as usize;
+    assert_eq!(final_log.len(), expected_total);
+    assert!(final_log.verify_integrity().is_ok());
+
+    let digests: Vec<[u8; 32]> = final_log.entries().iter().map(|e| e.digest()).collect();
+    assert_eq!(bus.current_root(), merkle_root(&digests));
+
+    for handle in reader_handles {
+        let checkpoints = handle.join().expect("reader panicked");
+        for cp in checkpoints {
+            bus.verify_against(&cp)
+                .expect("every observed checkpoint must verify against final bus");
+            let prefix = cp.sequence().get() as usize;
+            assert_eq!(
+                cp.root(),
+                merkle_root(&digests[..prefix]),
+                "checkpoint at seq {prefix} must match standalone merkle_root"
+            );
+        }
+    }
+}
+
+#[test]
+fn incremental_root_queries_are_faster_than_full_rebuild_on_ten_thousand_events() {
+    use std::time::Instant;
+
+    const EVENTS: u64 = 10_000;
+    const PREFIX_SEQ: u64 = 7_777;
+    const INCREMENTAL_ITERS: u32 = 100;
+
+    let bus = bus_with(EVENTS);
+    let log = bus.log();
+    let digests: Vec<[u8; 32]> = log.entries().iter().map(|e| e.digest()).collect();
+
+    // Baseline: full O(N) rebuild via standalone `merkle_root`.
+    let full_start = Instant::now();
+    let expected_full = merkle_root(&digests);
+    let full_elapsed = full_start.elapsed();
+
+    let expected_prefix = merkle_root(&digests[..PREFIX_SEQ as usize]);
+
+    // Incremental O(log N) queries via cached Merkle levels.
+    let inc_start = Instant::now();
+    for _ in 0..INCREMENTAL_ITERS {
+        assert_eq!(bus.current_root(), expected_full);
+        assert_eq!(
+            bus.checkpoint_at(SequenceNumber::new(PREFIX_SEQ))
+                .expect("in range")
+                .root(),
+            expected_prefix
+        );
+    }
+    let inc_elapsed = inc_start.elapsed();
+
+    // 200 incremental root queries (100 current_root + 100 checkpoint_at) over
+    // 10,000 events must still be faster than a single full O(N) merkle_root rebuild.
+    assert!(
+        inc_elapsed < full_elapsed,
+        "expected {INCREMENTAL_ITERS}x2 incremental queries ({inc_elapsed:?}) to be faster than 1 full rebuild ({full_elapsed:?})"
+    );
+}

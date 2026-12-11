@@ -1,5 +1,5 @@
-import type * as React from 'react';
 import { cva, type VariantProps } from 'class-variance-authority';
+import type * as React from 'react';
 
 import { cn } from '../../lib/cn';
 
@@ -12,7 +12,7 @@ export const cardVariants = cva('rounded-panel border', {
         'border-border-default bg-panel text-fg',
         'transition-colors hover:border-border-strong hover:bg-control',
         // Cartão clicável tem de mostrar foco — senão é inalcançável por teclado.
-        'focus-within:ring-2 focus-within:ring-focus-ring',
+        'focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-focus-ring',
       ],
     },
     padding: {
@@ -28,8 +28,7 @@ export const cardVariants = cva('rounded-panel border', {
   },
 });
 
-export type CardProps = React.ComponentPropsWithRef<'div'> &
-  VariantProps<typeof cardVariants>;
+export type CardProps = React.ComponentPropsWithRef<'div'> & VariantProps<typeof cardVariants>;
 
 export function Card({ className, variant, padding, ...props }: CardProps) {
   return (
@@ -64,11 +63,7 @@ export function CardTitle({ as: Tag = 'h3', className, ...props }: CardTitleProp
 
 export function CardDescription({ className, ...props }: React.ComponentPropsWithRef<'p'>) {
   return (
-    <p
-      data-slot="card-description"
-      className={cn('text-sm text-fg-muted', className)}
-      {...props}
-    />
+    <p data-slot="card-description" className={cn('text-sm text-fg-muted', className)} {...props} />
   );
 }
 

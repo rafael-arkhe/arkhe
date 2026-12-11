@@ -1,6 +1,8 @@
 import json
+
 import pytest
-from core.crypto import AfirReceipt, MLDSA65Simulator, canonical_json_bytes
+from core.crypto import AfirReceipt
+
 
 def test_valid_afir_schema():
     with open("vectors/afir/valid_receipt.json") as f:
@@ -9,6 +11,7 @@ def test_valid_afir_schema():
     assert receipt.data["epoch"] == 100
     assert receipt.verify_signature("mldsa65-pub:worker-alpha")
 
+
 def test_missing_fields_raises_error():
     bad_data = {
         "receipt_id": "r1",
@@ -16,6 +19,7 @@ def test_missing_fields_raises_error():
     }
     with pytest.raises(ValueError, match="missing required fields"):
         AfirReceipt(bad_data)
+
 
 def test_invalid_epoch_raises_error():
     with open("vectors/afir/valid_receipt.json") as f:

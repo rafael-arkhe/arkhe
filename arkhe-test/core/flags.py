@@ -2,10 +2,10 @@
 Feature Flag Policy Engine.
 """
 
-import sys
-import tomllib
 from pathlib import Path
-from typing import Dict, Any, List, Set, Optional
+from typing import Any, Dict, List, Optional
+
+import tomllib
 
 FORBIDDEN_FLAG_CONTROLS = {
     "signature_check",
