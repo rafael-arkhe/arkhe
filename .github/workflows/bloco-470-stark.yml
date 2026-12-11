@@ -64,7 +64,7 @@ jobs:
         uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
 
       - name: Download Cairo artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: bloco-470-cairo-artifacts
           path: arkhe-monorepo/bloco_470/stark/cairo/target/release/
