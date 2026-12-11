@@ -152,19 +152,10 @@ class WormGraph:
             return list(self.ledger)
 
 
-def _escape_prolog_atom(value: str) -> str:
-    """Escape a Python string for safe interpolation into a single-quoted Prolog atom."""
-    if not isinstance(value, str):
-        raise TypeError("Prolog atom value must be a str")
-    if "\x00" in value:
-        raise ValueError("Prolog atom value must not contain NUL bytes")
-    return (
-        value.replace("\\", "\\\\")
-        .replace("'", "\\'")
-        .replace("\n", "\\n")
-        .replace("\r", "\\r")
-        .replace("\t", "\\t")
-    )
+_MONOREPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if _MONOREPO_ROOT not in sys.path:
+    sys.path.insert(0, _MONOREPO_ROOT)
+from catedral_shared.prolog_utils import _escape_prolog_atom
 
 
 # ============================================================================

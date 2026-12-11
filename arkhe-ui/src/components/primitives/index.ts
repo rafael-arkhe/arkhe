@@ -9,6 +9,11 @@ export {
   type InputProps,
 } from './Input';
 export {
+  Textarea,
+  textareaVariants,
+  type TextareaProps,
+} from './Textarea';
+export {
   Badge,
   badgeVariants,
   type BadgeProps,
@@ -35,11 +40,6 @@ export {
   statusBadgeVariants,
   type StatusBadgeProps,
 } from './StatusBadge';
-export {
-  Textarea,
-  textareaVariants,
-  type TextareaProps,
-} from './Textarea';
 export {
   FileDropzone,
   fileDropzoneVariants,
