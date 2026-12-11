@@ -45,7 +45,9 @@ import {
 } from './sample-fixtures';
 import {
   checkForUpdate,
+  installUpdate,
   type UpdateCheck,
+  type UpdateDownloadProgress,
   type UpdateInfo,
   updaterRuntimeAvailable,
 } from './updater-adapter';
@@ -69,6 +71,13 @@ type WasmState =
   | { kind: 'loading' }
   | { kind: 'ready'; api: VerifyApi }
   | { kind: 'failed'; error: MappedError };
+
+export type UpdateInstallState =
+  | { kind: 'idle' }
+  | { kind: 'confirming' }
+  | { kind: 'installing'; progress: UpdateDownloadProgress | null }
+  | { kind: 'installed'; update: UpdateInfo }
+  | { kind: 'failed'; message: string };
 
 function readFileAsText(file: File): Promise<string> {
   if (typeof file.text === 'function') {
@@ -161,6 +170,7 @@ export function App() {
   const [updaterAvailable] = useState(updaterRuntimeAvailable);
   const [updateCheck, setUpdateCheck] = useState<UpdateCheck | null>(null);
   const [checking, setChecking] = useState(false);
+  const [updateInstall, setUpdateInstall] = useState<UpdateInstallState>({ kind: 'idle' });
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: wasmAttempt intentionally re-triggers local verifier load on retry
   useEffect(() => {
@@ -518,14 +528,50 @@ export function App() {
     [nativeAvailable],
   );
 
+  const installingUpdate = updateInstall.kind === 'installing';
+
   const onCheckUpdate = useCallback(() => {
-    if (!updaterAvailable || checking) return;
+    if (!updaterAvailable || checking || installingUpdate) return;
     setChecking(true);
+    setUpdateInstall({ kind: 'idle' });
     checkForUpdate().then((result) => {
       setUpdateCheck(result);
       setChecking(false);
     });
-  }, [updaterAvailable, checking]);
+  }, [updaterAvailable, checking, installingUpdate]);
+
+  const onRequestInstallUpdate = useCallback(() => {
+    if (updateCheck?.kind !== 'available' || checking || installingUpdate) return;
+    setUpdateInstall({ kind: 'confirming' });
+  }, [updateCheck, checking, installingUpdate]);
+
+  const onCancelInstallUpdate = useCallback(() => {
+    setUpdateInstall((current) =>
+      current.kind === 'confirming' || current.kind === 'failed' ? { kind: 'idle' } : current,
+    );
+  }, []);
+
+  const onConfirmInstallUpdate = useCallback(() => {
+    if (updateCheck?.kind !== 'available' || checking || installingUpdate) return;
+    const targetUpdate = updateCheck.update;
+    setUpdateInstall({ kind: 'installing', progress: null });
+    installUpdate(targetUpdate, (progress) => {
+      setUpdateInstall({ kind: 'installing', progress });
+    }).then((result) => {
+      if (result.kind === 'installed') {
+        setUpdateInstall({ kind: 'installed', update: result.update });
+        return;
+      }
+      if (result.kind === 'unavailable') {
+        setUpdateInstall({
+          kind: 'failed',
+          message: PT_PT.app.updateResultCard.installUnavailable,
+        });
+        return;
+      }
+      setUpdateInstall({ kind: 'failed', message: result.message });
+    });
+  }, [updateCheck, checking, installingUpdate]);
 
   const reportStatus = failure === null && report !== null ? formatReportStatus(report) : '';
   const inspectionStatus =
@@ -829,10 +875,10 @@ export function App() {
           <CardFooter>
             <Button
               onClick={onCheckUpdate}
-              disabled={!updaterAvailable || checking}
+              disabled={!updaterAvailable || checking || installingUpdate}
               aria-busy={checking}
             >
-              Procurar actualizações
+              {PT_PT.app.updatesCard.checkButton}
             </Button>
             <span className="app__hint" role="status" aria-live="polite">
               {checking ? PT_PT.app.updatesCard.checkingHint : null}
@@ -841,7 +887,15 @@ export function App() {
         </Card>
 
         {updateCheck !== null && (
-          <UpdateResultCard result={updateCheck} onRetry={onCheckUpdate} checking={checking} />
+          <UpdateResultCard
+            result={updateCheck}
+            onRetry={onCheckUpdate}
+            checking={checking}
+            installState={updateInstall}
+            onRequestInstall={onRequestInstallUpdate}
+            onConfirmInstall={onConfirmInstallUpdate}
+            onCancelInstall={onCancelInstallUpdate}
+          />
         )}
       </main>
     </div>
@@ -1200,7 +1254,45 @@ function LinkedModelReportView({ report }: { report: GgufAttestationReport }) {
  * consulta que o utilizador pediu. Aqui diz-se o que se sabe: não houve nada
  * aplicável, e portanto não houve comparação de versões nenhuma.
  */
-function UpdateResultCard({ result }: { result: UpdateCheck }) {
+export interface UpdateResultCardProps {
+  result: UpdateCheck;
+  onRetry: () => void;
+  checking: boolean;
+  installState: UpdateInstallState;
+  onRequestInstall: () => void;
+  onConfirmInstall: () => void;
+  onCancelInstall: () => void;
+}
+
+function formatUpdateBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes < 0) return '0 B';
+  if (bytes < 1024) return `${Math.round(bytes)} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1).replace('.', ',')} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1).replace('.', ',')} MB`;
+}
+
+function formatUpdateProgressStats(progress: UpdateDownloadProgress | null): string | null {
+  if (progress === null) return null;
+  if (progress.total !== null && progress.total > 0) {
+    const clamped = Math.min(progress.downloaded, progress.total);
+    const percent = Math.min(100, Math.round((clamped / progress.total) * 100));
+    return `${percent}% · ${formatUpdateBytes(clamped)} / ${formatUpdateBytes(progress.total)}`;
+  }
+  if (progress.downloaded > 0) {
+    return formatUpdateBytes(progress.downloaded);
+  }
+  return null;
+}
+
+export function UpdateResultCard({
+  result,
+  onRetry,
+  checking,
+  installState,
+  onRequestInstall,
+  onConfirmInstall,
+  onCancelInstall,
+}: UpdateResultCardProps) {
   if (result.kind === 'failed') {
     const mapped = mapUpdateError(result.message);
     return (
@@ -1220,7 +1312,12 @@ function UpdateResultCard({ result }: { result: UpdateCheck }) {
           />
         </CardContent>
         <CardFooter>
-          <Button type="button" variant="secondary" onClick={onRetry} disabled={checking}>
+          <Button
+            type="button"
+            variant="secondary"
+            onClick={onRetry}
+            disabled={checking || installState.kind === 'installing'}
+          >
             {PT_PT.app.updateResultCard.retryButton}
           </Button>
         </CardFooter>
@@ -1257,6 +1354,22 @@ function UpdateResultCard({ result }: { result: UpdateCheck }) {
   }
 
   const available = result.kind === 'available';
+  const progress = installState.kind === 'installing' ? installState.progress : null;
+  const progressTotal =
+    progress !== null && progress.total !== null && progress.total > 0 ? progress.total : null;
+  const progressValue =
+    progress !== null && progressTotal !== null
+      ? Math.min(progress.downloaded, progressTotal)
+      : undefined;
+  const progressLabel =
+    progress === null
+      ? PT_PT.app.updateResultCard.startingDownloadLabel
+      : progress.phase === 'finished'
+        ? PT_PT.app.updateResultCard.finalizingInstallLabel
+        : PT_PT.app.updateResultCard.downloadingLabel;
+  const progressStats = formatUpdateProgressStats(progress);
+  const mappedInstallError =
+    installState.kind === 'failed' ? mapUpdateError(installState.message) : null;
 
   return (
     <Card>
@@ -1306,13 +1419,105 @@ function UpdateResultCard({ result }: { result: UpdateCheck }) {
             </dd>
           </div>
         </dl>
-      </CardContent>
-      {result.update.notes !== null && (
-        <CardFooter>
-          <p className="app-result__cause">
+        {result.update.notes !== null && (
+          <p className="app-result__cause app-update__notes">
             <span className="app-result__cause-term">{PT_PT.app.updateResultCard.notesLabel} </span>
             {result.update.notes}
           </p>
+        )}
+      </CardContent>
+      {available && (
+        <CardFooter className="app-update__footer">
+          {installState.kind === 'idle' && (
+            <div className="app-update__actions">
+              <Button type="button" onClick={onRequestInstall} disabled={checking}>
+                {PT_PT.app.updateResultCard.installButton}
+              </Button>
+            </div>
+          )}
+
+          {installState.kind === 'confirming' && (
+            <>
+              <div className="app-update__notice" role="status" aria-live="polite">
+                <p className="app-result__cause">
+                  {PT_PT.app.updateResultCard.confirmInstallNotice(result.update.version)}
+                </p>
+              </div>
+              <div className="app-update__actions">
+                <Button type="button" onClick={onConfirmInstall} disabled={checking}>
+                  {PT_PT.app.updateResultCard.confirmInstallButton}
+                </Button>
+                <Button type="button" variant="secondary" onClick={onCancelInstall}>
+                  {PT_PT.app.updateResultCard.cancelInstallButton}
+                </Button>
+              </div>
+            </>
+          )}
+
+          {installState.kind === 'installing' && (
+            <>
+              <div className="app-update__progress-section" role="status" aria-live="polite">
+                <div className="app-update__progress-header">
+                  <span className="app-update__progress-label">{progressLabel}</span>
+                  {progressStats !== null && (
+                    <span className="app-update__progress-stats">{progressStats}</span>
+                  )}
+                </div>
+                <progress
+                  className="app-update__progress"
+                  value={progressValue}
+                  max={progressTotal ?? undefined}
+                  aria-label={PT_PT.app.updateResultCard.progressAriaLabel}
+                />
+              </div>
+              <div className="app-update__actions">
+                <Button type="button" disabled aria-busy="true">
+                  {PT_PT.app.updateResultCard.installButton}
+                </Button>
+              </div>
+            </>
+          )}
+
+          {installState.kind === 'installed' && (
+            <div
+              className="app-update__notice app-update__notice--installed"
+              role="status"
+              aria-live="polite"
+            >
+              <div className="app-result__heading">
+                <span className="app-update__progress-label">
+                  {PT_PT.app.updateResultCard.installedRestartNotice(installState.update.version)}
+                </span>
+                <Badge status="verified">{PT_PT.app.updateResultCard.installedBadge}</Badge>
+              </div>
+            </div>
+          )}
+
+          {installState.kind === 'failed' && mappedInstallError !== null && (
+            <>
+              <div className="app-update__error" role="alert">
+                <p className="app-result__cause">
+                  <span className="app-result__cause-term">
+                    {PT_PT.app.updateResultCard.installFailedTitle}:{' '}
+                  </span>
+                  {mappedInstallError.summary}
+                </p>
+                <p className="app-error-hint">{mappedInstallError.hint}</p>
+                <TechnicalDetails
+                  detail={mappedInstallError.rawDetail}
+                  ariaLabel={PT_PT.app.updateResultCard.installFailedDetailsAriaLabel}
+                />
+              </div>
+              <div className="app-update__actions">
+                <Button type="button" onClick={onConfirmInstall} disabled={checking}>
+                  {PT_PT.app.updateResultCard.retryButton}
+                </Button>
+                <Button type="button" variant="secondary" onClick={onCancelInstall}>
+                  {PT_PT.app.updateResultCard.cancelInstallButton}
+                </Button>
+              </div>
+            </>
+          )}
         </CardFooter>
       )}
     </Card>
