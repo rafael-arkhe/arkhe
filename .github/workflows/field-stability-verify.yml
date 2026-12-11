@@ -49,10 +49,10 @@ jobs:
       - name: Cargo — e1 regera artefato com eixos Fase 7
         run: cargo run -p arkhe-field-stability --features experiments --bin e1
 
-      - name: Lake — nucleo Lean (v4.33.1)
+      - name: Lake — nucleo Lean (v4.32.0)
         working-directory: arkhe-monorepo/src/lean/nuclei
         run: |
-          curl -sSfL "https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh" | sh -s -- -y --default-toolchain v4.33.1
+          curl -sSfL "https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh" | sh -s -- -y --default-toolchain none
           "$HOME/.elan/bin/lake" build
 
       - name: TLC — model-check ArkheCoherenceLedger (pinned v1.7.4, sha1 verificada)

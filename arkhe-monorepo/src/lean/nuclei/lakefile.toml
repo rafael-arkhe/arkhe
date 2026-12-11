@@ -5,3 +5,4 @@ defaultTargets = ["nuclei"]
 
 [[lean_lib]]
 name = "nuclei"
+roots = ["nuclei"]

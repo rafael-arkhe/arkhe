@@ -4,3 +4,4 @@ defaultTargets = ["ProductionHardware"]
 
 [[lean_lib]]
 name = "ProductionHardware"
+roots = ["ProductionHardware"]
