@@ -52,7 +52,10 @@ impl std::fmt::Display for VerifyError {
         match self {
             VerifyError::Io(e) => write!(f, "erro de I/O ao ler a fonte de prova: {e}"),
             VerifyError::LeanNotFound => {
-                write!(f, "kernel Lean não encontrado — coloque `lean` no PATH ou defina ARKHE_LEAN_BIN")
+                write!(
+                    f,
+                    "kernel Lean não encontrado — coloque `lean` no PATH ou defina ARKHE_LEAN_BIN"
+                )
             }
             VerifyError::Spawn(e) => write!(f, "falha ao lançar o kernel Lean: {e}"),
         }

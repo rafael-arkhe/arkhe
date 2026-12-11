@@ -159,7 +159,9 @@ mod tests {
         ledger.mint(coinbase, 0, 100.0, 0.33, 0);
         ledger.mint(coinbase, 1, 50.0, 0.15, 0);
 
-        let txid = ledger.spend(&[0, 1], &[(90.0, 0.30), (60.0, 0.18)], 2, 1e-9).unwrap();
+        let txid = ledger
+            .spend(&[0, 1], &[(90.0, 0.30), (60.0, 0.18)], 2, 1e-9)
+            .unwrap();
         assert_eq!(txid.len(), 32);
         // Two inputs (idx 0,1) spent; two new outputs added.
         assert!(ledger.utxos[0].spent && ledger.utxos[1].spent);

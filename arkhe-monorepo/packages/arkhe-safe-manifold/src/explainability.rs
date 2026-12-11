@@ -3,8 +3,8 @@
 //! Provides explainability score tracking for the explainability
 //! invariant (I-16) and EU AI Act Article 13 compliance.
 
-use serde::{Deserialize, Serialize};
 use crate::invariants::SystemState;
+use serde::{Deserialize, Serialize};
 
 /// Explanation methods supported.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -73,7 +73,9 @@ pub struct ExplanationTracker {
 
 impl ExplanationTracker {
     pub fn new() -> Self {
-        Self { reports: Vec::new() }
+        Self {
+            reports: Vec::new(),
+        }
     }
 
     pub fn add_report(&mut self, report: ExplainabilityReport) {

@@ -53,11 +53,7 @@ pub struct SensitiveOperation {
 impl SensitiveOperation {
     /// Tenta registrar a execucao da etapa por um agente, aplicando as regras
     /// de SoD. Retorna `Ok(())` e registra, ou `Err(SodError)` sem efeito.
-    pub fn try_record(
-        &mut self,
-        agent_fingerprint: &str,
-        step_name: &str,
-    ) -> Result<(), SodError> {
+    pub fn try_record(&mut self, agent_fingerprint: &str, step_name: &str) -> Result<(), SodError> {
         // 1. Passo existe?
         let step = self
             .steps
@@ -71,11 +67,7 @@ impl SensitiveOperation {
         }
 
         // 3. Agente ja executou outra etapa desta operacao?
-        if self
-            .executed_by
-            .iter()
-            .any(|(_, a)| a == agent_fingerprint)
-        {
+        if self.executed_by.iter().any(|(_, a)| a == agent_fingerprint) {
             return Err(SodError::DutyConflict);
         }
 
@@ -92,10 +84,7 @@ impl SensitiveOperation {
                 .iter()
                 .find(|s| s.name == step_name)
                 .is_some_and(|s| s.authorized_agent == agent_fingerprint)
-            && !self
-                .executed_by
-                .iter()
-                .any(|(_, a)| a == agent_fingerprint)
+            && !self.executed_by.iter().any(|(_, a)| a == agent_fingerprint)
     }
 
     /// `true` se todas as etapas da operacao ja foram executadas.
@@ -174,9 +163,7 @@ mod tests {
     #[test]
     fn unauthorized_agent_rejected() {
         let mut op = payment_op();
-        let err = op
-            .try_record("agent-c", "create_payment")
-            .unwrap_err();
+        let err = op.try_record("agent-c", "create_payment").unwrap_err();
         assert_eq!(err, SodError::NotAuthorized);
         assert!(!op.can_execute("agent-c", "create_payment"));
     }

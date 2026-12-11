@@ -9,8 +9,8 @@
 
 use arkhe_field_stability::experiment::{artifact_root, mean, std, write_json, write_text, Srng};
 use arkhe_field_stability::{
-    phi_from_field_stability, FieldStability, QualityReport, LATENCY_TOLERANCE_MS,
-    WEIGHT_LATENCY, WEIGHT_STABILITY, WEIGHT_SUCCESS_RATE,
+    phi_from_field_stability, FieldStability, QualityReport, LATENCY_TOLERANCE_MS, WEIGHT_LATENCY,
+    WEIGHT_STABILITY, WEIGHT_SUCCESS_RATE,
 };
 
 const WINDOWS: usize = 40;
@@ -29,8 +29,8 @@ fn phi_for_jitter(level: usize, jitter: f64) -> (Vec<f64>, Vec<f64>, String) {
     for window in 0..WINDOWS {
         let history: Vec<f64> = (0..SAMPLES_PER_WINDOW)
             .map(|_| {
-                let noise = BASE_AMPLITUDE * rng.uniform(-1.0, 1.0)
-                    + jitter * rng.uniform(-1.0, 1.0);
+                let noise =
+                    BASE_AMPLITUDE * rng.uniform(-1.0, 1.0) + jitter * rng.uniform(-1.0, 1.0);
                 (BASE_QUALITY + noise).clamp(0.0, 1.0)
             })
             .collect();
@@ -45,7 +45,10 @@ fn phi_for_jitter(level: usize, jitter: f64) -> (Vec<f64>, Vec<f64>, String) {
         );
         phis.push(phi);
         overalls.push(report.overall);
-        csv.push_str(&format!("{jitter:.2},{window},{phi:.6},{:.6}\n", report.overall));
+        csv.push_str(&format!(
+            "{jitter:.2},{window},{phi:.6},{:.6}\n",
+            report.overall
+        ));
     }
 
     (phis, overalls, csv)

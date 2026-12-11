@@ -257,7 +257,9 @@ mod tests {
     #[test]
     fn the_rejection_names_the_rule_and_the_reason() {
         let rule = NoUnredactedCpf;
-        let err = rule.check(&Turn("12345678901".to_string(), "ok".to_string())).unwrap_err();
+        let err = rule
+            .check(&Turn("12345678901".to_string(), "ok".to_string()))
+            .unwrap_err();
         assert!(err.contains("unredacted document number"), "{err}");
     }
 

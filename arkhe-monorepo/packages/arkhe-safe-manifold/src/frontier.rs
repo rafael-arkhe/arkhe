@@ -139,7 +139,11 @@ mod tests {
 
     #[test]
     fn dominant_simple_majority() {
-        let h = vec![EscapeRegion::Safe, EscapeRegion::Safe, EscapeRegion::Warning];
+        let h = vec![
+            EscapeRegion::Safe,
+            EscapeRegion::Safe,
+            EscapeRegion::Warning,
+        ];
         assert_eq!(dominant_invariant(&h), Some(EscapeRegion::Safe));
     }
 

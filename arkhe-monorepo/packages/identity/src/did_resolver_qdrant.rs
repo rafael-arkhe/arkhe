@@ -43,7 +43,11 @@ impl QdrantDidResolver {
             .next()
             .ok_or_else(|| IdentityError::DidResolution("DID not found".into()))?;
 
-        let doc_json = match point.payload.get("did_document").and_then(|v| v.kind.as_ref()) {
+        let doc_json = match point
+            .payload
+            .get("did_document")
+            .and_then(|v| v.kind.as_ref())
+        {
             Some(Kind::StringValue(s)) => s.clone(),
             _ => {
                 return Err(IdentityError::DidResolution(

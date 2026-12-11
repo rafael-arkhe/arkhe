@@ -37,7 +37,10 @@ pub enum PlanError {
     #[error("plan contains a cycle involving action(s): {0:?}")]
     Cyclic(Vec<ActionId>),
     #[error("action {action} depends on unknown action {missing_dependency}")]
-    UnknownDependency { action: ActionId, missing_dependency: ActionId },
+    UnknownDependency {
+        action: ActionId,
+        missing_dependency: ActionId,
+    },
 }
 
 #[derive(Debug, Default)]
@@ -63,22 +66,30 @@ impl PlanValidator {
             in_degree.entry(action.id).or_insert(0);
             for &dep in &action.depends_on {
                 if !known.contains(&dep) {
-                    return Err(PlanError::UnknownDependency { action: action.id, missing_dependency: dep });
+                    return Err(PlanError::UnknownDependency {
+                        action: action.id,
+                        missing_dependency: dep,
+                    });
                 }
                 *in_degree.entry(action.id).or_insert(0) += 1;
                 dependents.entry(dep).or_default().push(action.id);
             }
         }
 
-        let mut queue: VecDeque<ActionId> =
-            in_degree.iter().filter(|(_, &deg)| deg == 0).map(|(&id, _)| id).collect();
+        let mut queue: VecDeque<ActionId> = in_degree
+            .iter()
+            .filter(|(_, &deg)| deg == 0)
+            .map(|(&id, _)| id)
+            .collect();
 
         let mut sorted = Vec::with_capacity(plan.actions.len());
         while let Some(id) = queue.pop_front() {
             sorted.push(id);
             if let Some(deps) = dependents.get(&id) {
                 for &dependent in deps {
-                    let entry = in_degree.get_mut(&dependent).expect("dependent was seen while building in_degree");
+                    let entry = in_degree
+                        .get_mut(&dependent)
+                        .expect("dependent was seen while building in_degree");
                     *entry -= 1;
                     if *entry == 0 {
                         queue.push_back(dependent);
@@ -89,7 +100,12 @@ impl PlanValidator {
 
         if sorted.len() != plan.actions.len() {
             let sorted_set: HashSet<ActionId> = sorted.iter().copied().collect();
-            let remaining: Vec<ActionId> = plan.actions.iter().map(|a| a.id).filter(|id| !sorted_set.contains(id)).collect();
+            let remaining: Vec<ActionId> = plan
+                .actions
+                .iter()
+                .map(|a| a.id)
+                .filter(|id| !sorted_set.contains(id))
+                .collect();
             return Err(PlanError::Cyclic(remaining));
         }
 
@@ -102,13 +118,19 @@ mod tests {
     use super::*;
 
     fn action(id: ActionId, depends_on: &[ActionId]) -> Action {
-        Action { id, name: format!("action-{id}"), depends_on: depends_on.to_vec() }
+        Action {
+            id,
+            name: format!("action-{id}"),
+            depends_on: depends_on.to_vec(),
+        }
     }
 
     #[test]
     fn linear_chain_is_accepted_in_dependency_order() {
         // A -> B -> C (B depends on A, C depends on B)
-        let plan = Plan { actions: vec![action(1, &[]), action(2, &[1]), action(3, &[2])] };
+        let plan = Plan {
+            actions: vec![action(1, &[]), action(2, &[1]), action(3, &[2])],
+        };
         let order = PlanValidator::new().validate(&plan).unwrap();
         let pos = |id: ActionId| order.iter().position(|&x| x == id).unwrap();
         assert!(pos(1) < pos(2));
@@ -118,7 +140,9 @@ mod tests {
     #[test]
     fn direct_cycle_is_rejected() {
         // A depends on B, B depends on A.
-        let plan = Plan { actions: vec![action(1, &[2]), action(2, &[1])] };
+        let plan = Plan {
+            actions: vec![action(1, &[2]), action(2, &[1])],
+        };
         let result = PlanValidator::new().validate(&plan);
         assert!(matches!(result, Err(PlanError::Cyclic(_))));
     }
@@ -126,7 +150,9 @@ mod tests {
     #[test]
     fn longer_cycle_is_rejected() {
         // A -> B -> C -> A
-        let plan = Plan { actions: vec![action(1, &[3]), action(2, &[1]), action(3, &[2])] };
+        let plan = Plan {
+            actions: vec![action(1, &[3]), action(2, &[1]), action(3, &[2])],
+        };
         let result = PlanValidator::new().validate(&plan);
         assert!(matches!(result, Err(PlanError::Cyclic(_))));
     }
@@ -138,8 +164,14 @@ mod tests {
         //   B   C
         //    \ /
         //     D
-        let plan =
-            Plan { actions: vec![action(1, &[]), action(2, &[1]), action(3, &[1]), action(4, &[2, 3])] };
+        let plan = Plan {
+            actions: vec![
+                action(1, &[]),
+                action(2, &[1]),
+                action(3, &[1]),
+                action(4, &[2, 3]),
+            ],
+        };
         let order = PlanValidator::new().validate(&plan).unwrap();
         assert_eq!(order.len(), 4);
         let pos = |id: ActionId| order.iter().position(|&x| x == id).unwrap();
@@ -152,19 +184,32 @@ mod tests {
     #[test]
     fn empty_plan_is_accepted() {
         let plan = Plan::default();
-        assert_eq!(PlanValidator::new().validate(&plan).unwrap(), Vec::<ActionId>::new());
+        assert_eq!(
+            PlanValidator::new().validate(&plan).unwrap(),
+            Vec::<ActionId>::new()
+        );
     }
 
     #[test]
     fn dependency_on_unknown_action_is_rejected() {
-        let plan = Plan { actions: vec![action(1, &[999])] };
+        let plan = Plan {
+            actions: vec![action(1, &[999])],
+        };
         let result = PlanValidator::new().validate(&plan);
-        assert_eq!(result, Err(PlanError::UnknownDependency { action: 1, missing_dependency: 999 }));
+        assert_eq!(
+            result,
+            Err(PlanError::UnknownDependency {
+                action: 1,
+                missing_dependency: 999
+            })
+        );
     }
 
     #[test]
     fn self_dependency_is_a_cycle() {
-        let plan = Plan { actions: vec![action(1, &[1])] };
+        let plan = Plan {
+            actions: vec![action(1, &[1])],
+        };
         let result = PlanValidator::new().validate(&plan);
         assert!(matches!(result, Err(PlanError::Cyclic(_))));
     }

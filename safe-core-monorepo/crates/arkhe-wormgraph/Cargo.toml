@@ -22,3 +22,6 @@ thiserror = { workspace = true }
 # Só os testes precisam de um executor: a biblioteca apenas devolve e aguarda
 # futures de `arkhe-evidence`, sem chamar nenhuma API do tokio.
 tokio = { workspace = true, features = ["full"] }
+
+[lints]
+workspace = true

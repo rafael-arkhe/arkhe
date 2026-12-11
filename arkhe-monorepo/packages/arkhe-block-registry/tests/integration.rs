@@ -81,26 +81,49 @@ fn collision_and_reuse_detected_structural_only() {
     let mut reg = BlockRegistry::new();
 
     let h1 = compute_block_hash(5, "ROOT", None);
-    reg.insert(BlockRecord { numero: 5, tipo: "ROOT".into(), hash: h1, parent_hash: None })
-        .unwrap();
+    reg.insert(BlockRecord {
+        numero: 5,
+        tipo: "ROOT".into(),
+        hash: h1,
+        parent_hash: None,
+    })
+    .unwrap();
 
     // NumberCollision
     let h_collision = compute_block_hash(5, "AUDITORIA", None);
     let err = reg
-        .insert(BlockRecord { numero: 5, tipo: "AUDITORIA".into(), hash: h_collision, parent_hash: None })
+        .insert(BlockRecord {
+            numero: 5,
+            tipo: "AUDITORIA".into(),
+            hash: h_collision,
+            parent_hash: None,
+        })
         .unwrap_err();
     assert_eq!(err, RegistryError::NumberCollision(5));
 
     // HashReuse
     let err = reg
-        .insert(BlockRecord { numero: 6, tipo: "GHOST".into(), hash: h1, parent_hash: None })
+        .insert(BlockRecord {
+            numero: 6,
+            tipo: "GHOST".into(),
+            hash: h1,
+            parent_hash: None,
+        })
         .unwrap_err();
     assert_eq!(err, RegistryError::HashReuse(h1.to_hex()));
 
     // OrphanParent
     let orphan_parent = compute_block_hash(999, "FAKE", None);
     let err = reg
-        .insert(BlockRecord { numero: 7, tipo: "CHILD".into(), hash: compute_block_hash(7, "CHILD", Some(&orphan_parent)), parent_hash: Some(orphan_parent) })
+        .insert(BlockRecord {
+            numero: 7,
+            tipo: "CHILD".into(),
+            hash: compute_block_hash(7, "CHILD", Some(&orphan_parent)),
+            parent_hash: Some(orphan_parent),
+        })
         .unwrap_err();
-    assert_eq!(err, RegistryError::OrphanParent(compute_block_hash(999, "FAKE", None).to_hex()));
+    assert_eq!(
+        err,
+        RegistryError::OrphanParent(compute_block_hash(999, "FAKE", None).to_hex())
+    );
 }

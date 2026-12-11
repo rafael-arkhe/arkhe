@@ -2,7 +2,7 @@
   "name": "@arkhe/ui",
   "version": "0.1.0",
   "private": true,
-  "description": "Arkhe UI — Fase 1: design system (tokens, primitivos, verificação de contraste)",
+  "description": "Arkhe UI — design system (tokens, primitivos, verificação de contraste), aplicação web de verificação (WASM) e casco desktop Tauri",
   "type": "module",
   "sideEffects": [
     "**/*.css"
@@ -47,6 +47,7 @@
     "class-variance-authority": "0.7.1",
     "clsx": "2.1.1",
     "lucide-react": "1.46.0",
+    "radix-ui": "1.6.7",
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "tailwind-merge": "3.7.0"

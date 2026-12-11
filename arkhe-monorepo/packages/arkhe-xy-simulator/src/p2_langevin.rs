@@ -126,8 +126,8 @@ impl LangevinSim {
     }
 
     /// Advance one Heun step (stochastic Heun for additive noise: the same noise
-/// realization is used in predictor and corrector, sampling the canonical
-/// measure `exp(-H/T)`).
+    /// realization is used in predictor and corrector, sampling the canonical
+    /// measure `exp(-H/T)`).
     pub fn step(&mut self) {
         let dt = self.cfg.dt;
         let rt = (2.0 * self.cfg.t * dt).sqrt();
@@ -173,7 +173,10 @@ pub fn run_langevin(cfg: &LangevinConfig, burnin: usize, sample: usize) -> Lange
     let mut floor_violated = false;
 
     for &seed in &seeds {
-        let c = LangevinConfig { seed, ..cfg.clone() };
+        let c = LangevinConfig {
+            seed,
+            ..cfg.clone()
+        };
         let mut sim = LangevinSim::new(&c);
         sim.integrate(burnin);
 
@@ -193,7 +196,11 @@ pub fn run_langevin(cfg: &LangevinConfig, burnin: usize, sample: usize) -> Lange
         }
         m2 /= n_samp as f64;
         m4 /= n_samp as f64;
-        let u4 = if m2.abs() > 1e-12 { 1.0 - m4 / (3.0 * m2 * m2) } else { 0.0 };
+        let u4 = if m2.abs() > 1e-12 {
+            1.0 - m4 / (3.0 * m2 * m2)
+        } else {
+            0.0
+        };
         orders.push(order_parameter(&sim.phi));
         binders.push(u4);
         if min_e < cfg.energy_floor() - 1e-9 {

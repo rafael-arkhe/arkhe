@@ -37,7 +37,10 @@ impl fmt::Display for MerkleError {
             }
             Self::ProofTooLong => write!(f, "inclusion proof exceeds maximum depth"),
             Self::InvalidProofByteLength { actual } => {
-                write!(f, "proof byte length ({actual}) is not a multiple of {SHA256_LEN}")
+                write!(
+                    f,
+                    "proof byte length ({actual}) is not a multiple of {SHA256_LEN}"
+                )
             }
             Self::ExcessProofNodes => write!(f, "excess inclusion proof nodes"),
             Self::RootMismatch => write!(f, "this root hash doesn't match the proof's root hash"),
@@ -172,20 +175,19 @@ pub fn verify_inclusion_bytes(
     }
     let (mut position, mut last) = (leaf_index, tree_size - 1);
     let mut hash = leaf_hash(leaf);
-    for chunk in proof_bytes.chunks_exact(SHA256_LEN) {
+    let (siblings, _) = proof_bytes.as_chunks::<SHA256_LEN>();
+    for sibling in siblings {
         if last == 0 {
             return Err(MerkleError::ExcessProofNodes);
         }
-        let mut sibling = [0u8; SHA256_LEN];
-        sibling.copy_from_slice(chunk);
         if position & 1 == 1 || position == last {
-            hash = node_hash(&sibling, &hash);
+            hash = node_hash(sibling, &hash);
             while position != 0 && position & 1 == 0 {
                 position >>= 1;
                 last >>= 1;
             }
         } else {
-            hash = node_hash(&hash, &sibling);
+            hash = node_hash(&hash, sibling);
         }
         position >>= 1;
         last >>= 1;

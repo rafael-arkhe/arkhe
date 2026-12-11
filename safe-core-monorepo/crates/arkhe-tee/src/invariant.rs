@@ -121,7 +121,9 @@ pub fn check_tee_02() -> TeeResult<()> {
         ));
     }
     if extend_digest(&a, &b).len() != RTMR_DIGEST_LEN {
-        return Err(TeeError::internal("TEE-02: extension output is not 48 bytes"));
+        return Err(TeeError::internal(
+            "TEE-02: extension output is not 48 bytes",
+        ));
     }
     Ok(())
 }
@@ -158,10 +160,7 @@ pub fn check_tee_04(binding: &ProvenanceBinding, metadata: &TdxQuoteMetadata) ->
 
 /// Run the invariants that need no external input.
 pub fn check_static() -> Vec<(&'static TeeInvariant, TeeResult<()>)> {
-    vec![
-        (&TEE_01, check_tee_01()),
-        (&TEE_02, check_tee_02()),
-    ]
+    vec![(&TEE_01, check_tee_01()), (&TEE_02, check_tee_02())]
 }
 
 /// Run every invariant against a concrete verification and binding pair.
@@ -184,9 +183,7 @@ pub fn check_for(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::collateral_cache::{
-        CachedCollateral, CollateralSource, CollateralValidity,
-    };
+    use crate::collateral_cache::{CachedCollateral, CollateralSource, CollateralValidity};
     use crate::quote_meta::{TdReportKind, TEE_TYPE_TDX};
     use crate::types::{Digest32, Digest48, ReportData64};
     use std::path::PathBuf;
@@ -222,7 +219,11 @@ mod tests {
         .unwrap()
     }
 
-    fn verification_with(source: CollateralSource, degraded: bool, validity: CollateralValidity) -> QuoteVerification {
+    fn verification_with(
+        source: CollateralSource,
+        degraded: bool,
+        validity: CollateralValidity,
+    ) -> QuoteVerification {
         QuoteVerification {
             valid: true,
             report_data: ReportData64::ZERO,
@@ -248,7 +249,10 @@ mod tests {
             assert!(!inv.description.is_empty());
             assert!(!inv.name.is_empty());
         }
-        assert_eq!(by_id("TEE-03").map(|i| i.name), Some("collateral_provenance_honesty"));
+        assert_eq!(
+            by_id("TEE-03").map(|i| i.name),
+            Some("collateral_provenance_honesty")
+        );
         assert!(by_id("TEE-99").is_none());
         assert!(by_id("I601").is_none(), "canonical IDs are not reused here");
     }

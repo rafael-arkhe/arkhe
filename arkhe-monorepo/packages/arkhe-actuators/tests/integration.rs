@@ -6,11 +6,11 @@
 //! against the real `arkhe-buzz-bridge` firewall.
 
 use arkhe_actuators::{
-    I18CalciumGuard, I18Verdict, NanoparticleType, RfCellModulator, RfStimulationConfig,
-    TargetGene, evidence_stays_in_firewall,
+    evidence_stays_in_firewall, I18CalciumGuard, I18Verdict, NanoparticleType, RfCellModulator,
+    RfStimulationConfig, TargetGene,
 };
-use arkhe_buzz_bridge::{CertificationStatus, EdgeType, validate_hyperedge_firewall};
-use arkhe_neurogenesis::{SimulationConfig, simulate};
+use arkhe_buzz_bridge::{validate_hyperedge_firewall, CertificationStatus, EdgeType};
+use arkhe_neurogenesis::{simulate, SimulationConfig};
 
 #[test]
 fn stimulation_is_deterministic() {
@@ -50,7 +50,9 @@ fn in_vivo_config_reports_glycemia_reduction() {
         ..RfStimulationConfig::default()
     });
     let res = modulator.stimulate().unwrap();
-    let glucose = res.glucose_mg_dl.expect("in-vivo trace must report glycemia");
+    let glucose = res
+        .glucose_mg_dl
+        .expect("in-vivo trace must report glycemia");
     // Patent: ~30% reduction from an ~120 mg/dL baseline.
     assert!((80.0..120.0).contains(&glucose), "glucose {glucose} mg/dL");
 }
@@ -77,12 +79,7 @@ fn i18_run_guard_aborts_on_runaway() {
 #[test]
 fn i18_guard_allows_stable_train() {
     let mut guard = I18CalciumGuard::new(100.0, 800.0, 0.5);
-    let train = vec![
-        (0.0, 100.0),
-        (10.0, 500.0),
-        (20.0, 520.0),
-        (30.0, 510.0),
-    ];
+    let train = vec![(0.0, 100.0), (10.0, 500.0), (20.0, 520.0), (30.0, 510.0)];
     let audit = guard.run(&train);
     assert_eq!(audit.verdict, I18Verdict::Proceed);
 }
@@ -112,8 +109,7 @@ fn i18_reuses_neurogenesis_drift_bound() {
 fn evidence_is_certified_and_firewall_safe() {
     let modulator = RfCellModulator::new(RfStimulationConfig::default());
     let res = modulator.stimulate().unwrap();
-    let step = I18CalciumGuard::new(100.0, 800.0, 0.5)
-        .observe(0.0, res.calcium_peak_nm);
+    let step = I18CalciumGuard::new(100.0, 800.0, 0.5).observe(0.0, res.calcium_peak_nm);
     let bundle = modulator.evidence_for(&res, &step);
     assert_eq!(bundle.certification, CertificationStatus::Supported);
     assert_eq!(bundle.digest_hex().len(), 64);
@@ -126,8 +122,6 @@ fn firewall_blocks_direct_depends_on_edge() {
         ("z2".to_string(), arkhe_buzz_bridge::Zone::Z2_Continuous),
         ("z3".to_string(), arkhe_buzz_bridge::Zone::Z3_Discrete),
     ];
-    assert!(
-        validate_hyperedge_firewall(&nodes, EdgeType::TranslatesToPrimitive.as_str()).is_ok()
-    );
+    assert!(validate_hyperedge_firewall(&nodes, EdgeType::TranslatesToPrimitive.as_str()).is_ok());
     assert!(validate_hyperedge_firewall(&nodes, EdgeType::DependsOn.as_str()).is_err());
 }

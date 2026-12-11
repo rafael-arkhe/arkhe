@@ -7,15 +7,15 @@
 #![deny(unsafe_code)]
 
 pub mod agents;
-pub mod contracts;
-pub mod blockchain;
-pub mod wallets;
-pub mod dapps;
 pub mod analyzers;
+pub mod blockchain;
+pub mod contracts;
+pub mod dapps;
 pub mod reports;
-pub mod web3_adapter;
 #[cfg(kani)]
 mod verify;
+pub mod wallets;
+pub mod web3_adapter;
 
 /// Identificador de invariante formal (`FI-W01`..`FI-W20`).
 pub type InvariantId = &'static str;
@@ -37,6 +37,8 @@ impl InvariantVerdict {
 
     /// Constrói um veredito violado a partir de uma mensagem.
     pub fn violated(reason: impl Into<String>) -> Self {
-        InvariantVerdict::Violated { reason: reason.into() }
+        InvariantVerdict::Violated {
+            reason: reason.into(),
+        }
     }
 }

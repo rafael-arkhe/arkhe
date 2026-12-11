@@ -7,6 +7,7 @@
 //!     `cargo test --features bip322`; 2026-09-12) and `[EXECUTADO-CRUZADO]`
 //!     against an independent implementation (`bip322` 0.0.12).
 
+#![warn(missing_docs)]
 pub mod bip322;
 pub mod dkg;
 pub mod error;

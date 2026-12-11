@@ -10,16 +10,16 @@
 //! - Tzinor (Selos #1/#7): heteródina em fase desconhecida + quantum switch ICO.
 //! - Integridade: assinatura ECDSA com rotação de fase derivada de δ (MITM falha).
 
-use arkhe_ecdsa_mitm::{PhaseRotation, intercept_phase, sign_phase, verify_phase};
+use arkhe_ecdsa_mitm::{intercept_phase, sign_phase, verify_phase, PhaseRotation};
 use arkhe_field::LayerMatrix;
 use arkhe_gap::{
-    QEX_8_4_PLATEAU, QEX_9_4_UPPER_BOUND, ShieldingProtocol, STABILITY_EPS_8_QU4,
-    extremal_8_4, extremal_9_4, shielding_factor,
+    extremal_8_4, extremal_9_4, shielding_factor, ShieldingProtocol, QEX_8_4_PLATEAU,
+    QEX_9_4_UPPER_BOUND, STABILITY_EPS_8_QU4,
 };
 use arkhe_qhttp::{
-    PhaseCoherenceMetric, classify_anomaly, coherence_function, transform_function_singular_values,
+    classify_anomaly, coherence_function, transform_function_singular_values, PhaseCoherenceMetric,
 };
-use arkhe_tzinor::{DetectionStrategy, QuantumSwitch, choose_strategy, ico_region};
+use arkhe_tzinor::{choose_strategy, ico_region, DetectionStrategy, QuantumSwitch};
 use k256::ecdsa::{SigningKey, VerifyingKey};
 use rand::rngs::OsRng;
 
@@ -61,13 +61,25 @@ fn five_layers_close_with_the_seven_seals() {
     assert!(shielding_factor(0.5) > 0.6);
 
     // ── Tzinor — fase desconhecida → heteródina (Selo #1); ICO sob ruído (Selo #7)
-    assert_eq!(choose_strategy(false), DetectionStrategy::HeterodyneUnknownPhase);
-    assert_eq!(choose_strategy(true), DetectionStrategy::EntangledKnownPhase);
+    assert_eq!(
+        choose_strategy(false),
+        DetectionStrategy::HeterodyneUnknownPhase
+    );
+    assert_eq!(
+        choose_strategy(true),
+        DetectionStrategy::EntangledKnownPhase
+    );
     let region = ico_region(false);
-    assert!(region.noise_high > region.noise_low, "região ICO-exclusiva existe");
+    assert!(
+        region.noise_high > region.noise_low,
+        "região ICO-exclusiva existe"
+    );
     let sw = QuantumSwitch::new((region.noise_low + region.noise_high) / 2.0, false);
     let neg = sw.postselected_negativity();
-    assert!(neg.ico_only_region, "negatividade ICO não nula, clássica nula");
+    assert!(
+        neg.ico_only_region,
+        "negatividade ICO não nula, clássica nula"
+    );
 
     // ── Classificação com incerteza de fase controlada (Selo #4) ──────────────
     let report = classify_anomaly(4, 0.05, true);
@@ -82,7 +94,10 @@ fn five_layers_close_with_the_seven_seals() {
     let sig = sign_phase(&sk, msg, &rotation).expect("assina com rotação δ");
     assert!(verify_phase(&pk, msg, &sig));
     let proxy = intercept_phase(&sig, 1);
-    assert!(!verify_phase(&pk, msg, &proxy), "MITM trocando λ falha a verificação");
+    assert!(
+        !verify_phase(&pk, msg, &proxy),
+        "MITM trocando λ falha a verificação"
+    );
 }
 
 #[test]

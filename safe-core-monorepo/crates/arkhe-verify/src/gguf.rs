@@ -597,8 +597,8 @@ fn assemble_attestation_report(
             };
 
             // Passo 2: identidade dos bytes — já avaliada pelo chamador.
-            let decoded_payload = decoded_payload
-                .unwrap_or_else(|| decode_base64(&parsed_attestation.payload_b64));
+            let decoded_payload =
+                decoded_payload.unwrap_or_else(|| decode_base64(&parsed_attestation.payload_b64));
 
             // O pipeline inteiro do core, reusando o JSON interpretado, o
             // payload decodificado e (quando os bytes coincidem) o digest do modelo.
@@ -634,9 +634,10 @@ fn assemble_attestation_report(
         // A atestação não interpretou, então não há digest a conferir: a causa
         // útil é a do pipeline (JSON inválido, campo faltando), não uma
         // "divergência de digest" que nunca foi medida.
-        attestation.error.clone().or_else(|| {
-            Some("atestação não interpretou: nenhum digest declarado".to_string())
-        })
+        attestation
+            .error
+            .clone()
+            .or_else(|| Some("atestação não interpretou: nenhum digest declarado".to_string()))
     } else if !link_ok {
         Some(format!(
             "link: o modelo não tem o digest que a atestação declara ({}); calculado: {}",
@@ -736,7 +737,10 @@ mod tests {
         assert_eq!(report.metadata_kv_count, None, "e o ausente é `None`");
         let cause = report.error.expect("causa");
         assert!(cause.contains("truncado"), "causa: {cause}");
-        assert!(cause.contains("24"), "a causa diz o tamanho esperado: {cause}");
+        assert!(
+            cause.contains("24"),
+            "a causa diz o tamanho esperado: {cause}"
+        );
     }
 
     #[test]
@@ -762,7 +766,9 @@ mod tests {
 
     #[test]
     fn an_invalid_magic_is_reported_with_the_bytes_found() {
-        let report = parse_header(b"zkAG\x03\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00");
+        let report = parse_header(
+            b"zkAG\x03\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00",
+        );
 
         assert!(!report.ok);
         assert!(!report.magic_ok);
@@ -770,7 +776,10 @@ mod tests {
         assert_eq!(report.tensor_count, None);
         let cause = report.error.expect("causa");
         assert!(cause.contains("magic"), "causa: {cause}");
-        assert!(cause.contains("zkAG"), "a causa mostra o que encontrou: {cause}");
+        assert!(
+            cause.contains("zkAG"),
+            "a causa mostra o que encontrou: {cause}"
+        );
     }
 
     // --- cabeçalho: versão ------------------------------------------------
@@ -814,7 +823,10 @@ mod tests {
     fn a_negative_tensor_count_is_rejected_rather_than_widened() {
         let report = parse_header(&header(3, -1, 18));
         assert!(!report.ok);
-        assert_eq!(report.tensor_count, None, "não é reinterpretado como u64 enorme");
+        assert_eq!(
+            report.tensor_count, None,
+            "não é reinterpretado como u64 enorme"
+        );
         assert_eq!(report.metadata_kv_count, Some(18));
         assert!(report.error.expect("causa").contains("negativo"));
     }
@@ -992,9 +1004,10 @@ mod tests {
         })
         .to_string();
 
-        let trust_root =
-            TrustRoot::parse(&serde_json::json!([public_hex(1), public_hex(2), public_hex(3)]).to_string())
-                .expect("parse");
+        let trust_root = TrustRoot::parse(
+            &serde_json::json!([public_hex(1), public_hex(2), public_hex(3)]).to_string(),
+        )
+        .expect("parse");
         (json, trust_root)
     }
 
@@ -1099,9 +1112,18 @@ mod tests {
         let report = verify_model_attestation(&bytes, &json, &trust_root);
 
         assert!(!report.ok);
-        assert!(report.link.as_ref().expect("link").ok, "o digest declarado confere");
-        assert!(!report.payload_is_model, "os bytes do payload não são os do modelo");
-        assert!(!report.attestation.sha256, "e a etapa 1 da atestação recusa a troca");
+        assert!(
+            report.link.as_ref().expect("link").ok,
+            "o digest declarado confere"
+        );
+        assert!(
+            !report.payload_is_model,
+            "os bytes do payload não são os do modelo"
+        );
+        assert!(
+            !report.attestation.sha256,
+            "e a etapa 1 da atestação recusa a troca"
+        );
         assert!(report.error.expect("causa").contains("payload"));
     }
 
@@ -1115,7 +1137,10 @@ mod tests {
         assert!(report.header.ok);
         assert!(report.link.as_ref().expect("link").ok);
         assert!(report.payload_is_model);
-        assert!(report.attestation.sha256, "a matemática do log continua conferível");
+        assert!(
+            report.attestation.sha256,
+            "a matemática do log continua conferível"
+        );
         assert!(report.attestation.inclusion);
         assert!(!report.attestation.signature);
         assert!(!report.attestation.quorum);
@@ -1134,7 +1159,10 @@ mod tests {
 
         assert!(!report.ok);
         assert!(!report.header.ok);
-        assert!(report.link.as_ref().expect("link").ok, "o digest destes bytes confere");
+        assert!(
+            report.link.as_ref().expect("link").ok,
+            "o digest destes bytes confere"
+        );
         assert!(report.payload_is_model);
         assert!(report.attestation.ok);
         assert!(report.error.expect("causa").contains("truncado"));
@@ -1144,14 +1172,13 @@ mod tests {
 
     #[test]
     fn malformed_json_is_reported_rather_than_panicking() {
-        let report = verify_model_attestation(
-            &model(),
-            "isto não é json",
-            &TrustRoot::default(),
-        );
+        let report = verify_model_attestation(&model(), "isto não é json", &TrustRoot::default());
 
         assert!(!report.ok);
-        assert!(report.header.ok, "o cabeçalho do modelo não depende do JSON");
+        assert!(
+            report.header.ok,
+            "o cabeçalho do modelo não depende do JSON"
+        );
         assert_eq!(report.declared_payload_digest_hex, None);
         assert_eq!(report.link, None, "sem atestação não há digest a conferir");
         assert!(!report.payload_is_model);
@@ -1164,7 +1191,9 @@ mod tests {
         let bytes = model();
         let (json, trust_root) = attestation_over(&bytes);
         let mut root: serde_json::Value = serde_json::from_str(&json).expect("parse");
-        root.as_object_mut().expect("objeto").remove("payload_sha256_hex");
+        root.as_object_mut()
+            .expect("objeto")
+            .remove("payload_sha256_hex");
 
         let report = verify_model_attestation(&bytes, &root.to_string(), &trust_root);
         assert!(!report.ok);
@@ -1184,7 +1213,10 @@ mod tests {
 
         let report = verify_model_attestation(&bytes, &json, &trust_root);
         assert!(!report.ok);
-        assert!(!report.payload_is_model, "sem decodificar, não há identidade");
+        assert!(
+            !report.payload_is_model,
+            "sem decodificar, não há identidade"
+        );
         assert!(!report.attestation.ok);
         assert!(report.error.is_some());
     }
@@ -1357,7 +1389,8 @@ mod tests {
                 )
                 .expect("leitura em memória não falha");
                 assert_eq!(
-                    actual, expected,
+                    actual,
+                    expected,
                     "divergência entre reader e slice no caso {label} ({} bytes)",
                     bytes.len()
                 );

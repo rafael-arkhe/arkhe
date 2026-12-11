@@ -64,12 +64,8 @@ fn kat_fingerprint_determinism() {
     let entropy = [0u8; 32];
     let m1 = Mnemonic::from_entropy(&entropy).unwrap();
     let m2 = Mnemonic::from_entropy(&entropy).unwrap();
-    let seed1 = arkhe_identity::mnemonic::ArkheMnemonic::from_phrase(
-        &m1.to_string()
-    ).unwrap();
-    let seed2 = arkhe_identity::mnemonic::ArkheMnemonic::from_phrase(
-        &m2.to_string()
-    ).unwrap();
+    let seed1 = arkhe_identity::mnemonic::ArkheMnemonic::from_phrase(&m1.to_string()).unwrap();
+    let seed2 = arkhe_identity::mnemonic::ArkheMnemonic::from_phrase(&m2.to_string()).unwrap();
     let id1 = derive_master_identity(seed1.to_seed("").as_bytes(), "test").unwrap();
     let id2 = derive_master_identity(seed2.to_seed("").as_bytes(), "test").unwrap();
     assert_eq!(id1.fingerprint, id2.fingerprint);

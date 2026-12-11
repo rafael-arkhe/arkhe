@@ -1,4 +1,4 @@
-﻿#![deny(unsafe_code)]
+#![deny(unsafe_code)]
 
 //! ARKHE **Timechain** — closing the loop around the MHD phase-field and the
 //! Shadow with a real P2P overlay.
@@ -17,19 +17,17 @@ pub mod accel;
 pub mod block;
 pub mod consensus;
 pub mod net;
+pub mod quantum;
 pub mod retro;
 pub mod storage;
 pub mod utxo;
-pub mod quantum;
 
 pub use block::{hash_f64s, BlockHash, TimeBlock};
-pub use net::{
-    decode_echo, encode_echo, udp_recv_echo, udp_send_echo, Node, Overlay, PeerId,
-};
+pub use net::{decode_echo, encode_echo, udp_recv_echo, udp_send_echo, Node, Overlay, PeerId};
+pub use quantum::{quantize_block, quantum_verify_block, SealedBlock};
 pub use retro::{Dispersion, EchoSignal};
 pub use storage::{PersistentStore, Snapshot, StorageError};
 pub use utxo::{FluxLedger, Utxo, UtxoError};
-pub use quantum::{quantize_block, quantum_verify_block, SealedBlock};
 
 /// A one-stop entry: spin `n` nodes, exchange their echoes in the overlay, and
 /// report the coherent subset (used by the demo and tests).
@@ -37,8 +35,8 @@ pub fn simulate_network(n: usize, seed_base: u64) -> (Overlay, Vec<f64>) {
     use arkhe_mhd::PlasmaConfig;
     let dispersion = Dispersion::new(2.0, 4.0);
     let mut overlay = Overlay::new(dispersion);
-    let config = PlasmaConfig::new(10, 8, 1.0, 0.8, 1e-3)
-        .expect("network field grid is large enough");
+    let config =
+        PlasmaConfig::new(10, 8, 1.0, 0.8, 1e-3).expect("network field grid is large enough");
     let mut nodes: Vec<Node> = Vec::with_capacity(n);
     for i in 0..n {
         let mut node = Node::new(i as u64, config.clone(), seed_base + i as u64);

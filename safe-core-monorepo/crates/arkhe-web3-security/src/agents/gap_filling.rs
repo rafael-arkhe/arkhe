@@ -10,8 +10,9 @@ use crate::InvariantId;
 /// than derived via reflection, which Rust doesn't support) — update this
 /// alongside any new `FI-W##` invariant added elsewhere in the crate.
 pub const ALL_INVARIANT_IDS: &[InvariantId] = &[
-    "FI-W01", "FI-W02", "FI-W03", "FI-W04", "FI-W05", "FI-W06", "FI-W07", "FI-W08", "FI-W09", "FI-W10",
-    "FI-W11", "FI-W12", "FI-W13", "FI-W14", "FI-W15", "FI-W16", "FI-W17", "FI-W18", "FI-W19", "FI-W20",
+    "FI-W01", "FI-W02", "FI-W03", "FI-W04", "FI-W05", "FI-W06", "FI-W07", "FI-W08", "FI-W09",
+    "FI-W10", "FI-W11", "FI-W12", "FI-W13", "FI-W14", "FI-W15", "FI-W16", "FI-W17", "FI-W18",
+    "FI-W19", "FI-W20",
 ];
 
 pub struct GapFillingAgent;
@@ -20,7 +21,11 @@ impl GapFillingAgent {
     /// Returns every invariant ID in [`ALL_INVARIANT_IDS`] that does not
     /// appear in `checked`.
     pub fn find_gaps(checked: &[InvariantId]) -> Vec<InvariantId> {
-        ALL_INVARIANT_IDS.iter().copied().filter(|id| !checked.contains(id)).collect()
+        ALL_INVARIANT_IDS
+            .iter()
+            .copied()
+            .filter(|id| !checked.contains(id))
+            .collect()
     }
 }
 

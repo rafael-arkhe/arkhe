@@ -113,8 +113,18 @@ mod tests {
 
     fn sample() -> AavmSnapshot {
         let gdid = Gdid::from_fingerprint(&[7u8; 32], Gdid::NS_ARKHE, 1);
-        let policy = AgentPolicy { max_lifetime_secs: 3600, allowed_capabilities: vec!["llm_inference".to_string()] };
-        AavmSnapshot::capture("vm-1".to_string(), gdid, LifecycleState::Running, 42, &policy, 1_000_000)
+        let policy = AgentPolicy {
+            max_lifetime_secs: 3600,
+            allowed_capabilities: vec!["llm_inference".to_string()],
+        };
+        AavmSnapshot::capture(
+            "vm-1".to_string(),
+            gdid,
+            LifecycleState::Running,
+            42,
+            &policy,
+            1_000_000,
+        )
     }
 
     #[test]
@@ -146,9 +156,26 @@ mod tests {
     #[test]
     fn capturing_the_same_state_twice_is_deterministic() {
         let gdid = Gdid::from_fingerprint(&[7u8; 32], Gdid::NS_ARKHE, 1);
-        let policy = AgentPolicy { max_lifetime_secs: 3600, allowed_capabilities: vec!["llm_inference".to_string()] };
-        let a = AavmSnapshot::capture("vm-1".to_string(), gdid, LifecycleState::Running, 42, &policy, 1_000_000);
-        let b = AavmSnapshot::capture("vm-1".to_string(), gdid, LifecycleState::Running, 42, &policy, 1_000_000);
+        let policy = AgentPolicy {
+            max_lifetime_secs: 3600,
+            allowed_capabilities: vec!["llm_inference".to_string()],
+        };
+        let a = AavmSnapshot::capture(
+            "vm-1".to_string(),
+            gdid,
+            LifecycleState::Running,
+            42,
+            &policy,
+            1_000_000,
+        );
+        let b = AavmSnapshot::capture(
+            "vm-1".to_string(),
+            gdid,
+            LifecycleState::Running,
+            42,
+            &policy,
+            1_000_000,
+        );
         assert_eq!(a.content_hash, b.content_hash);
     }
 }

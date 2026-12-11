@@ -12,10 +12,13 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
-    let dir: PathBuf = std::env::args_os().nth(1).map(Into::into).unwrap_or_else(|| {
-        eprintln!("uso: verify <diretorio-de-blocos>");
-        std::process::exit(2);
-    });
+    let dir: PathBuf = std::env::args_os()
+        .nth(1)
+        .map(Into::into)
+        .unwrap_or_else(|| {
+            eprintln!("uso: verify <diretorio-de-blocos>");
+            std::process::exit(2);
+        });
 
     if !dir.is_dir() {
         eprintln!("diretório não encontrado: {}", dir.display());
@@ -99,7 +102,11 @@ fn main() -> ExitCode {
         let distinct: HashSet<u32> = nums.iter().copied().collect();
         if distinct.len() > 1 {
             let list: Vec<String> = distinct.iter().map(|n| n.to_string()).collect();
-            issues.push(format!("HashReuse: hash {} usado por números {}", hash.to_hex(), list.join(", ")));
+            issues.push(format!(
+                "HashReuse: hash {} usado por números {}",
+                hash.to_hex(),
+                list.join(", ")
+            ));
         }
     }
 

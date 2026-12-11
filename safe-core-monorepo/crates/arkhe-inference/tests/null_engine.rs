@@ -16,7 +16,9 @@ async fn null_streams_words() {
     let req = InferenceRequest::simple("one two three");
     let mut rx = engine.stream(req).await.unwrap();
     let mut chunks = Vec::new();
-    while let Some(c) = rx.recv().await { chunks.push(c.token); }
+    while let Some(c) = rx.recv().await {
+        chunks.push(c.token);
+    }
     assert!(chunks.len() >= 3);
 }
 

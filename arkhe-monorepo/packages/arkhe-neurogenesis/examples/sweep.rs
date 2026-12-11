@@ -48,7 +48,12 @@ struct SweepRecord {
 }
 
 impl SweepRecord {
-    fn from_result(config: &SimulationConfig, result: &SimulationResult, reference: &str, run_id: usize) -> Self {
+    fn from_result(
+        config: &SimulationConfig,
+        result: &SimulationResult,
+        reference: &str,
+        run_id: usize,
+    ) -> Self {
         Self {
             seed: config.seed,
             threshold: config.threshold,
@@ -175,7 +180,10 @@ fn main() -> anyhow::Result<()> {
         Some(r) => {
             assert_eq!(r.branches, 4, "I16 baseline must yield exactly 4 branches");
             assert!(r.passed_i16, "I16 baseline must pass I16");
-            println!("I16 baseline verified: seed={}, branches={}", r.seed, r.branches);
+            println!(
+                "I16 baseline verified: seed={}, branches={}",
+                r.seed, r.branches
+            );
         }
         None => eprintln!("warning: I16 baseline missing from sweep"),
     }
@@ -183,8 +191,14 @@ fn main() -> anyhow::Result<()> {
     let i18_ref = records.iter().find(|r| r.reference == "I18");
     match i18_ref {
         Some(r) => {
-            assert!(r.peak_drift < 0.03, "I18 baseline peak_drift must be < 0.03");
-            println!("I18 baseline verified: seed={}, peak_drift={:.4}", r.seed, r.peak_drift);
+            assert!(
+                r.peak_drift < 0.03,
+                "I18 baseline peak_drift must be < 0.03"
+            );
+            println!(
+                "I18 baseline verified: seed={}, peak_drift={:.4}",
+                r.seed, r.peak_drift
+            );
         }
         None => eprintln!("warning: I18 baseline missing from sweep"),
     }

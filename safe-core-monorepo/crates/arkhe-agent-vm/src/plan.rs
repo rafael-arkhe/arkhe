@@ -34,7 +34,10 @@ pub enum PlanFailure {
     /// The plan's action-dependency graph has a cycle (FI-031).
     Cyclic(Vec<ActionId>),
     /// An action depends on an action ID that isn't in the plan (FI-031).
-    UnknownDependency { action: ActionId, missing_dependency: ActionId },
+    UnknownDependency {
+        action: ActionId,
+        missing_dependency: ActionId,
+    },
     /// `Execution` plan whose `Lifecycle` deadline had already passed
     /// (FI-055) at evaluation time.
     DeadlineExceeded,
@@ -44,9 +47,13 @@ impl From<PlanError> for PlanFailure {
     fn from(err: PlanError) -> Self {
         match err {
             PlanError::Cyclic(ids) => PlanFailure::Cyclic(ids),
-            PlanError::UnknownDependency { action, missing_dependency } => {
-                PlanFailure::UnknownDependency { action, missing_dependency }
-            }
+            PlanError::UnknownDependency {
+                action,
+                missing_dependency,
+            } => PlanFailure::UnknownDependency {
+                action,
+                missing_dependency,
+            },
         }
     }
 }
@@ -84,11 +91,23 @@ mod tests {
     use arkhe_reasoning::Action;
 
     fn linear_plan() -> Plan {
-        Plan { actions: vec![Action { id: 1, name: "a".into(), depends_on: vec![] }] }
+        Plan {
+            actions: vec![Action {
+                id: 1,
+                name: "a".into(),
+                depends_on: vec![],
+            }],
+        }
     }
 
     fn cyclic_plan() -> Plan {
-        Plan { actions: vec![Action { id: 1, name: "a".into(), depends_on: vec![1] }] }
+        Plan {
+            actions: vec![Action {
+                id: 1,
+                name: "a".into(),
+                depends_on: vec![1],
+            }],
+        }
     }
 
     #[test]
@@ -170,10 +189,16 @@ mod tests {
     fn service_health_reflects_registered_checks() {
         let mut checker = HealthChecker::new("0.1.0");
         checker.register(Box::new(AlwaysHealthy));
-        assert_eq!(evaluate_service_health(&checker).status, HealthStatus::Healthy);
+        assert_eq!(
+            evaluate_service_health(&checker).status,
+            HealthStatus::Healthy
+        );
 
         let mut checker = HealthChecker::new("0.1.0");
         checker.register(Box::new(AlwaysUnhealthy));
-        assert_eq!(evaluate_service_health(&checker).status, HealthStatus::Unhealthy);
+        assert_eq!(
+            evaluate_service_health(&checker).status,
+            HealthStatus::Unhealthy
+        );
     }
 }

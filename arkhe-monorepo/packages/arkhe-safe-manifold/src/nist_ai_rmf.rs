@@ -3,8 +3,8 @@
 //! Implements trustworthiness characteristic scoring against the
 //! 7 NIST AI RMF characteristics, mapped to supporting invariants.
 
-use serde::{Deserialize, Serialize};
 use crate::invariants::{Invariant, SystemState};
+use serde::{Deserialize, Serialize};
 
 /// NIST AI RMF trustworthiness characteristics.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -21,8 +21,13 @@ pub enum TrustworthinessCharacteristic {
 impl TrustworthinessCharacteristic {
     pub fn all() -> Vec<Self> {
         vec![
-            Self::Valid, Self::Reliable, Self::Robust,
-            Self::Safe, Self::Secure, Self::Transparent, Self::Accountable,
+            Self::Valid,
+            Self::Reliable,
+            Self::Robust,
+            Self::Safe,
+            Self::Secure,
+            Self::Transparent,
+            Self::Accountable,
         ]
     }
 
@@ -78,7 +83,11 @@ impl NistRmfScore {
             let invariants = char.supporting_invariants();
             let total = invariants.len();
             let met = invariants.iter().filter(|inv| inv.check(state)).count();
-            let score = if total > 0 { met as f64 / total as f64 } else { 1.0 };
+            let score = if total > 0 {
+                met as f64 / total as f64
+            } else {
+                1.0
+            };
             total_score += score;
             scores.push(CharacteristicScore {
                 characteristic: char,
@@ -89,7 +98,10 @@ impl NistRmfScore {
         }
 
         let overall_score = total_score / TrustworthinessCharacteristic::all().len() as f64;
-        Self { scores, overall_score }
+        Self {
+            scores,
+            overall_score,
+        }
     }
 
     /// Check if overall score meets minimum threshold.

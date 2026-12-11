@@ -91,7 +91,7 @@ describe('App — FileDropzone, auto-classificação e editor manual de JSON', (
     const { container } = render(<App />);
     await flushAsync();
 
-    const submitButton = container.querySelector('button[type="submit"]') as HTMLButtonElement;
+    const submitButton = container.querySelector('main button[type="submit"]') as HTMLButtonElement;
     expect(submitButton.disabled).toBe(true);
 
     const dropzone = container.querySelector('[data-slot="file-dropzone"]')!;
@@ -107,7 +107,7 @@ describe('App — FileDropzone, auto-classificação e editor manual de JSON', (
     expect(container.textContent).toContain('Trust root');
     expect(submitButton.disabled).toBe(false);
 
-    const form = container.querySelector('form')!;
+    const form = container.querySelector('main form')!;
     act(() => {
       form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     });
@@ -128,7 +128,7 @@ describe('App — FileDropzone, auto-classificação e editor manual de JSON', (
     ]);
     await flushAsync();
 
-    const submitButton = container.querySelector('button[type="submit"]') as HTMLButtonElement;
+    const submitButton = container.querySelector('main button[type="submit"]') as HTMLButtonElement;
     expect(submitButton.disabled).toBe(false);
 
     const removeAttestation = container.querySelector(
@@ -169,7 +169,7 @@ describe('App — FileDropzone, auto-classificação e editor manual de JSON', (
     setTextareaValue(attestationTextarea, '{"edited":true}');
     setTextareaValue(trustRootTextarea, '["abcd"]');
 
-    const form = container.querySelector('form')!;
+    const form = container.querySelector('main form')!;
     act(() => {
       form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     });

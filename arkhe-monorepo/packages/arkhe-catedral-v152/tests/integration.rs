@@ -7,9 +7,7 @@ use arkhe_catedral_v152::core::spectral::{
 };
 use arkhe_catedral_v152::hardware::framer::frame;
 use arkhe_catedral_v152::hardware::undulator::{AdaptiveParams, RangingDelta, UndulatorNode};
-use arkhe_catedral_v152::network::ipfs_sync::{
-    DistributedLedger, InMemoryIpfs, SyncHandover,
-};
+use arkhe_catedral_v152::network::ipfs_sync::{DistributedLedger, InMemoryIpfs, SyncHandover};
 use arkhe_catedral_v152::verification::lean_runtime::LeanVerifier;
 use std::time::Duration;
 
@@ -42,7 +40,9 @@ fn undulator_full_cycle() {
 
     // Handover inicial (aceito, decaído ~1).
     std::thread::sleep(Duration::from_micros(200));
-    let h1 = u.receive_handover(0.95, "TCameraS3").expect("first must pass");
+    let h1 = u
+        .receive_handover(0.95, "TCameraS3")
+        .expect("first must pass");
     assert!(h1.decayed_phi <= h1.phi);
 
     // Estimula a proximidade de timeouts → tx de decaimento adapta.

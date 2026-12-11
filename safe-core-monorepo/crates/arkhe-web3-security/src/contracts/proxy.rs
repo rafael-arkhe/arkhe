@@ -98,7 +98,10 @@ mod tests {
     #[test]
     fn double_initialization_is_rejected() {
         let mut proxy = sample();
-        assert_eq!(proxy.initialize("new_admin"), Err(ProxyError::NotInitialized));
+        assert_eq!(
+            proxy.initialize("new_admin"),
+            Err(ProxyError::NotInitialized)
+        );
     }
 
     #[test]

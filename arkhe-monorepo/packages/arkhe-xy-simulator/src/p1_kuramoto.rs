@@ -143,9 +143,7 @@ impl KuramotoSim {
             }
             self.force(&tmp, &mut k4);
             for i in 0..n {
-                self.phi[i] += dt
-                    * (k1[i] + 2.0 * k2[i] + 2.0 * k3[i] + k4[i])
-                        / 6.0;
+                self.phi[i] += dt * (k1[i] + 2.0 * k2[i] + 2.0 * k3[i] + k4[i]) / 6.0;
                 self.phi[i] = wrap_pi(self.phi[i]);
             }
         }
@@ -169,17 +167,17 @@ impl KuramotoSim {
         let seeds = [11u64, 13, 17, 19, 23];
         let mut final_orders = vec![r_ref];
         final_orders.extend(seeds.iter().map(|&seed| {
-            let c = KuramotoConfig { seed, ..cfg.clone() };
+            let c = KuramotoConfig {
+                seed,
+                ..cfg.clone()
+            };
             let mut s = Self::new(&c);
             s.step(steps + settle);
             order_parameter(&s.phi)
         }));
 
         let mean = final_orders.iter().sum::<f64>() / final_orders.len() as f64;
-        let std = (final_orders
-            .iter()
-            .map(|r| (r - mean).powi(2))
-            .sum::<f64>()
+        let std = (final_orders.iter().map(|r| (r - mean).powi(2)).sum::<f64>()
             / final_orders.len() as f64)
             .sqrt();
 
@@ -257,12 +255,16 @@ impl PlvrPair {
             // RK4 on the pair (phi_l, phi_e).
             let (e1l, e1e) = (we, fe);
             let (l2, e2) = (
-                self.omega_l + self.k * (self.phi_e + 0.5 * dt * e1e - self.phi_l - 0.5 * dt * e1l).sin(),
-                self.omega_e + self.k * (self.phi_l + 0.5 * dt * e1l - self.phi_e - 0.5 * dt * e1e).sin(),
+                self.omega_l
+                    + self.k * (self.phi_e + 0.5 * dt * e1e - self.phi_l - 0.5 * dt * e1l).sin(),
+                self.omega_e
+                    + self.k * (self.phi_l + 0.5 * dt * e1l - self.phi_e - 0.5 * dt * e1e).sin(),
             );
             let (l3, e3) = (
-                self.omega_l + self.k * (self.phi_e + 0.5 * dt * e2 - self.phi_l - 0.5 * dt * l2).sin(),
-                self.omega_e + self.k * (self.phi_l + 0.5 * dt * l2 - self.phi_e - 0.5 * dt * e2).sin(),
+                self.omega_l
+                    + self.k * (self.phi_e + 0.5 * dt * e2 - self.phi_l - 0.5 * dt * l2).sin(),
+                self.omega_e
+                    + self.k * (self.phi_l + 0.5 * dt * l2 - self.phi_e - 0.5 * dt * e2).sin(),
             );
             let (l4, e4) = (
                 self.omega_l + self.k * ((self.phi_e + dt * e3) - (self.phi_l + dt * l3)).sin(),
@@ -305,9 +307,7 @@ pub fn plvr_lock(cfg: &PlvrPair, settle_steps: usize) -> PlvrResult {
         f64::NAN
     };
     let diff = pair.wrapped_diff();
-    let locked = cfg.analytic_lock()
-        && (diff - target).abs() < 1e-3
-        && diff.is_finite();
+    let locked = cfg.analytic_lock() && (diff - target).abs() < 1e-3 && diff.is_finite();
     PlvrResult {
         locked,
         diff_rad: diff,

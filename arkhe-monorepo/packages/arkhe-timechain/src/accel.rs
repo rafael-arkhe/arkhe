@@ -84,8 +84,7 @@ mod tests {
         use rand::rngs::StdRng;
         use rand::{Rng, SeedableRng};
         let mut rng = StdRng::seed_from_u64(1);
-        let a: nalgebra::DMatrix<f64> =
-            nalgebra::DMatrix::from_fn(20, 20, |_, _| rng.gen::<f64>());
+        let a: nalgebra::DMatrix<f64> = nalgebra::DMatrix::from_fn(20, 20, |_, _| rng.gen::<f64>());
         let accel = CpuAccelerator;
         let shadow = accel.split_shadow(&a, 4);
         assert_eq!(shadow.len(), 20 - 4);

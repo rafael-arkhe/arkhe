@@ -88,36 +88,39 @@ fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
 mod tests {
     use super::*;
 
-/// Um skyrmion radial (Néel) com perfil que satura em +z fora do disco de raio R:
-/// `mz = cos(θ)`, `m_perp = sin(θ)·r̂`, com `θ = π·(1 − u)`, `u = r/R`. Essa
-/// configuração tem carga topológica exata Q = 1 no contínuo (o gradiente anula
-/// fora do disco, já que o campo está totalmente saturado).
-fn neel_skyrmion(n: usize) -> SkyrmionField {
-    let c = (n as f64 - 1.0) / 2.0;
-    let r_max = n as f64 * 0.45; // disco dentro do grid, com borda saturada
-    let mut grid = Vec::with_capacity(n * n);
-    for iy in 0..n {
-        for ix in 0..n {
-            let gx = ix as f64 - c;
-            let gy = iy as f64 - c;
-            let r = (gx * gx + gy * gy).sqrt();
-            let u = (r / r_max).min(1.0);
-            let theta = std::f64::consts::PI * (1.0 - u);
-            let (mz, in_plane) = (theta.cos(), theta.sin());
-            let nx = if r > 1e-12 { gx / r } else { 0.0 };
-            let ny = if r > 1e-12 { gy / r } else { 0.0 };
-            grid.push([nx * in_plane, ny * in_plane, mz]);
+    /// Um skyrmion radial (Néel) com perfil que satura em +z fora do disco de raio R:
+    /// `mz = cos(θ)`, `m_perp = sin(θ)·r̂`, com `θ = π·(1 − u)`, `u = r/R`. Essa
+    /// configuração tem carga topológica exata Q = 1 no contínuo (o gradiente anula
+    /// fora do disco, já que o campo está totalmente saturado).
+    fn neel_skyrmion(n: usize) -> SkyrmionField {
+        let c = (n as f64 - 1.0) / 2.0;
+        let r_max = n as f64 * 0.45; // disco dentro do grid, com borda saturada
+        let mut grid = Vec::with_capacity(n * n);
+        for iy in 0..n {
+            for ix in 0..n {
+                let gx = ix as f64 - c;
+                let gy = iy as f64 - c;
+                let r = (gx * gx + gy * gy).sqrt();
+                let u = (r / r_max).min(1.0);
+                let theta = std::f64::consts::PI * (1.0 - u);
+                let (mz, in_plane) = (theta.cos(), theta.sin());
+                let nx = if r > 1e-12 { gx / r } else { 0.0 };
+                let ny = if r > 1e-12 { gy / r } else { 0.0 };
+                grid.push([nx * in_plane, ny * in_plane, mz]);
+            }
         }
+        SkyrmionField::new(grid, n)
     }
-    SkyrmionField::new(grid, n)
-}
 
     #[test]
     fn neel_skyrmion_has_integer_charge() {
         let sf = neel_skyrmion(64);
         let nsk = sf.skyrmion_number();
         assert!(sf.is_valid_charge(), "Nsk={nsk} deve ser ~inteiro");
-        assert!((nsk - 1.0).abs() < 0.3, "skyrmion Néel deve carregar Q=1, obteve {nsk}");
+        assert!(
+            (nsk - 1.0).abs() < 0.3,
+            "skyrmion Néel deve carregar Q=1, obteve {nsk}"
+        );
     }
 
     #[test]

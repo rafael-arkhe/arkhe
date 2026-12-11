@@ -15,5 +15,5 @@ chrono = "0.4"
 
 [dev-dependencies]
 
-[lints.rust]
-unsafe_code = "deny"
+[lints]
+workspace = true

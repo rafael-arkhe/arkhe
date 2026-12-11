@@ -346,8 +346,7 @@ impl WormGraph {
         &'g self,
         node_type: &'t str,
     ) -> impl Iterator<Item = &'g Node> + 'g {
-        self.nodes()
-            .filter(move |node| node.node_type == node_type)
+        self.nodes().filter(move |node| node.node_type == node_type)
     }
 
     /// Consulta por signatário — apenas nós assinados por exatamente
@@ -374,8 +373,7 @@ impl WormGraph {
         &'g self,
         edge_type: &'t str,
     ) -> impl Iterator<Item = &'g Edge> + 'g {
-        self.edges()
-            .filter(move |edge| edge.edge_type == edge_type)
+        self.edges().filter(move |edge| edge.edge_type == edge_type)
     }
 
     /// Arestas que saem de `from`.
@@ -392,7 +390,10 @@ impl WormGraph {
     ///
     /// Devolve um iterador (sem alocação); ver [`NodeFilter`] para as
     /// combinações e para os métodos de conveniência de filtro único.
-    pub fn query_nodes<'g>(&'g self, filter: &'g NodeFilter) -> impl Iterator<Item = &'g Node> + 'g {
+    pub fn query_nodes<'g>(
+        &'g self,
+        filter: &'g NodeFilter,
+    ) -> impl Iterator<Item = &'g Node> + 'g {
         self.nodes().filter(move |node| filter.matches(node))
     }
 }
@@ -678,7 +679,9 @@ mod tests {
         let head_before = graph.head_hash();
         let len_before = graph.len();
 
-        assert!(graph.append_node(Node::new("alpha", "artifact", 9)).is_err());
+        assert!(graph
+            .append_node(Node::new("alpha", "artifact", 9))
+            .is_err());
         assert!(graph
             .append_edge(Edge::new("alpha", "fantasma", "depends_on", 9))
             .is_err());
@@ -710,9 +713,11 @@ mod tests {
         let other_prev = WormGraph::chain_hash(0, &[1u8; 32], &entry).expect("hash");
         assert_ne!(base, other_prev);
 
-        let other_entry =
-            Entry::Node(Node::new("beta", "artifact", 1));
-        assert_ne!(base, WormGraph::chain_hash(0, &GENESIS_HASH, &other_entry).expect("hash"));
+        let other_entry = Entry::Node(Node::new("beta", "artifact", 1));
+        assert_ne!(
+            base,
+            WormGraph::chain_hash(0, &GENESIS_HASH, &other_entry).expect("hash")
+        );
     }
 
     #[test]

@@ -52,7 +52,9 @@ pub struct PrologBridge {
 /// **IMPORTANT**: Scryer's `QueryState::drop` unconditionally calls
 /// `trust_me()` which corrupts the trail for subsequent queries. We use
 /// `mem::forget` to prevent this buggy drop after consuming all answers.
-fn drain_answers(mut iter: impl Iterator<Item = Result<LeafAnswer, scryer_prolog::Term>>) -> Vec<LeafAnswer> {
+fn drain_answers(
+    mut iter: impl Iterator<Item = Result<LeafAnswer, scryer_prolog::Term>>,
+) -> Vec<LeafAnswer> {
     let mut results = Vec::new();
     loop {
         match iter.next() {
@@ -468,7 +470,11 @@ mod tests {
         let mut m1 = MachineBuilder::new().build();
         m1.load_module_string("test", "hello(world).".to_string());
         let r1: Vec<_> = drain_answers(m1.run_query("hello(world).".to_string()));
-        eprintln!("Test1 (bare fact): {} answers, any true: {}", r1.len(), r1.iter().any(|a| matches!(a, LeafAnswer::True)));
+        eprintln!(
+            "Test1 (bare fact): {} answers, any true: {}",
+            r1.len(),
+            r1.iter().any(|a| matches!(a, LeafAnswer::True))
+        );
 
         // Test 2: dynamic with assertz via run_query
         let mut m2 = MachineBuilder::new().build();
@@ -513,11 +519,16 @@ forall(Cond, Action) :- \+ (Cond, \+ Action).
 
         let r0b: Vec<_> = drain_answers(m0.run_query("exclude(=(b), [a,b,c], L).".to_string()));
         eprintln!("[poly] exclude(=(b),[a,b,c],L): {} answers", r0b.len());
-        for a in &r0b { eprintln!("  {:?}", a); }
+        for a in &r0b {
+            eprintln!("  {:?}", a);
+        }
 
-        let r0c: Vec<_> = drain_answers(m0.run_query("forall(member(A,[a,b,c]), A \\= z).".to_string()));
+        let r0c: Vec<_> =
+            drain_answers(m0.run_query("forall(member(A,[a,b,c]), A \\= z).".to_string()));
         eprintln!("[poly] forall: {} answers", r0c.len());
-        for a in &r0c { eprintln!("  {:?}", a); }
+        for a in &r0c {
+            eprintln!("  {:?}", a);
+        }
 
         // Test with full rules + rsi
         let mut m = MachineBuilder::new().build();
@@ -534,11 +545,20 @@ forall(Cond, Action) :- \+ (Cond, \+ Action).
 
         let r3: Vec<_> = drain_answers(m.run_query("no_infinite_recursion.".to_string()));
         eprintln!("[full] no_infinite_recursion: {} answers", r3.len());
-        for a in &r3 { eprintln!("  {:?}", a); }
+        for a in &r3 {
+            eprintln!("  {:?}", a);
+        }
 
-        let r4: Vec<_> = drain_answers(m.run_query("findall(Imp, generate_one(state(10,5,100,256,true,true,50,4294967296), Imp), L).".to_string()));
+        let r4: Vec<_> = drain_answers(
+            m.run_query(
+                "findall(Imp, generate_one(state(10,5,100,256,true,true,50,4294967296), Imp), L)."
+                    .to_string(),
+            ),
+        );
         eprintln!("[full] generate_one: {} answers", r4.len());
-        for a in &r4 { eprintln!("  {:?}", a); }
+        for a in &r4 {
+            eprintln!("  {:?}", a);
+        }
 
         // Debug: get_coverage step by step
         // Debug measure_performance step by step
@@ -547,7 +567,8 @@ forall(Cond, Action) :- \+ (Cond, \+ Action).
         let r1: Vec<_> = drain_answers(m.run_query(format!("get_coverage({}, C).", state)));
         eprintln!("[mp] get_coverage: {} answers", r1.len());
 
-        let r2: Vec<_> = drain_answers(m.run_query("length([i01,i02,i03,i04,i05,i06,i07,i08], N).".to_string()));
+        let r2: Vec<_> =
+            drain_answers(m.run_query("length([i01,i02,i03,i04,i05,i06,i07,i08], N).".to_string()));
         eprintln!("[mp] length: {} answers, {:?}", r2.len(), r2);
 
         let r3: Vec<_> = drain_answers(m.run_query("Score is (8 / 8) * 70 + 30.".to_string()));
@@ -568,40 +589,62 @@ forall(Cond, Action) :- \+ (Cond, \+ Action).
         // Debug: test assertz of best_score
         let r_bs1: Vec<_> = drain_answers(m.run_query("best_score(B).".to_string()));
         eprintln!("[full] best_score before: {} answers", r_bs1.len());
-        for a in &r_bs1 { eprintln!("  {:?}", a); }
+        for a in &r_bs1 {
+            eprintln!("  {:?}", a);
+        }
 
         let r_bs2: Vec<_> = drain_answers(m.run_query("assertz(best_score(0.0)).".to_string()));
         eprintln!("[full] assertz best_score: {} answers", r_bs2.len());
-        for a in &r_bs2 { eprintln!("  {:?}", a); }
+        for a in &r_bs2 {
+            eprintln!("  {:?}", a);
+        }
 
         let r_bs3: Vec<_> = drain_answers(m.run_query("best_score(B).".to_string()));
         eprintln!("[full] best_score after assertz: {} answers", r_bs3.len());
-        for a in &r_bs3 { eprintln!("  {:?}", a); }
+        for a in &r_bs3 {
+            eprintln!("  {:?}", a);
+        }
 
         // Debug: test assertz + retract cycle
         let r_ret: Vec<_> = drain_answers(m.run_query("retract(best_score(X)).".to_string()));
         eprintln!("[full] retract best_score: {} answers", r_ret.len());
-        for a in &r_ret { eprintln!("  {:?}", a); }
+        for a in &r_ret {
+            eprintln!("  {:?}", a);
+        }
 
         let r_bs4: Vec<_> = drain_answers(m.run_query("best_score(B).".to_string()));
         eprintln!("[full] best_score after retract: {} answers", r_bs4.len());
 
         // Check if best_score is defined at all
-        let r_bs5: Vec<_> = drain_answers(m.run_query("current_predicate(best_score/1).".to_string()));
-        eprintln!("[full] current_predicate(best_score/1): {} answers", r_bs5.len());
-        for a in &r_bs5 { eprintln!("  {:?}", a); }
+        let r_bs5: Vec<_> =
+            drain_answers(m.run_query("current_predicate(best_score/1).".to_string()));
+        eprintln!(
+            "[full] current_predicate(best_score/1): {} answers",
+            r_bs5.len()
+        );
+        for a in &r_bs5 {
+            eprintln!("  {:?}", a);
+        }
 
         let r5d: Vec<_> = drain_answers(m.run_query("safety_budget_ok(100).".to_string()));
         eprintln!("[full] safety_budget_ok(100): {} answers", r5d.len());
-        for a in &r5d { eprintln!("  {:?}", a); }
+        for a in &r5d {
+            eprintln!("  {:?}", a);
+        }
 
-        let r5e: Vec<_> = drain_answers(m.run_query("validate_rules(state(10,5,100,256,true,true,50,4294967296), 100).".to_string()));
+        let r5e: Vec<_> = drain_answers(m.run_query(
+            "validate_rules(state(10,5,100,256,true,true,50,4294967296), 100).".to_string(),
+        ));
         eprintln!("[full] validate_rules: {} answers", r5e.len());
-        for a in &r5e { eprintln!("  {:?}", a); }
+        for a in &r5e {
+            eprintln!("  {:?}", a);
+        }
 
         let r5: Vec<_> = drain_answers(m.run_query(format!("rsi_step({}, Out).", state)));
         eprintln!("[full] rsi_step: {} answers", r5.len());
-        for a in &r5 { eprintln!("  {:?}", a); }
+        for a in &r5 {
+            eprintln!("  {:?}", a);
+        }
     }
 
     #[test]

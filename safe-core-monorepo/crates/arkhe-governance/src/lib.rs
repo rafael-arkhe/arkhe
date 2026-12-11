@@ -62,7 +62,6 @@ pub use amendment::{
 };
 pub use constitution::{
     AmendmentClass, AuditEntry, AuditEvent, AuditLog, Constitution, ConstitutionStore,
-    ConstitutionVersion, Council, Fraction, GovernanceError, GovernorId, Timelock,
-    SECONDS_PER_DAY,
+    ConstitutionVersion, Council, Fraction, GovernanceError, GovernorId, Timelock, SECONDS_PER_DAY,
 };
 pub use paper_defaults::{ethics_council, paper_defaults, ETHICS_COUNCIL_SEATS};
