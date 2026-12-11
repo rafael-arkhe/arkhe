@@ -88,14 +88,10 @@ pub struct ModelLoader {
     config: ModelLoaderConfig,
     checkpoint: Option<ModelCheckpoint>,
     active_streams: u8,
-    staging_buffer: &'static mut [u8],
 }
 
 impl ModelLoader {
     pub fn new() -> Self {
-        let staging = unsafe {
-            core::slice::from_raw_parts_mut(0x5800_0000 as *mut u8, 8 * 1024 * 1024)
-        };
         Self {
             state: ModelState {
                 phase: AtomicU8::new(LoadPhase::Idle as u8),
@@ -113,7 +109,6 @@ impl ModelLoader {
             config: ModelLoaderConfig::default(),
             checkpoint: None,
             active_streams: 0,
-            staging_buffer: staging,
         }
     }
 

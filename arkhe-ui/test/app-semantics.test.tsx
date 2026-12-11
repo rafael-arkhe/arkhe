@@ -2,7 +2,11 @@ import axe from 'axe-core';
 import { act } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { InspectionResult } from '../src/app/gguf-adapter';
+import type {
+  FilePickResult,
+  InspectionResult,
+  ModelAttestationResult,
+} from '../src/app/gguf-adapter';
 import type { UpdateCheck } from '../src/app/updater-adapter';
 import type { AttestationReport, VerifyApi } from '../src/app/verify-adapter';
 import { click, render } from './render';
@@ -15,6 +19,9 @@ const verifyState = vi.hoisted(() => ({
 const ggufState = vi.hoisted(() => ({
   nativeAvailable: false,
   inspectGgufModel: vi.fn<(path: string) => Promise<InspectionResult>>(),
+  pickGgufModelFile: vi.fn<() => Promise<FilePickResult>>(),
+  verifyModelAttestation:
+    vi.fn<(path: string, att: string, tr: string) => Promise<ModelAttestationResult>>(),
 }));
 
 const updaterState = vi.hoisted(() => ({
@@ -29,6 +36,10 @@ vi.mock('../src/app/verify-adapter', () => ({
 vi.mock('../src/app/gguf-adapter', () => ({
   nativeInspectionAvailable: () => ggufState.nativeAvailable,
   inspectGgufModel: (path: string) => ggufState.inspectGgufModel(path),
+  pickGgufModelFile: () => ggufState.pickGgufModelFile(),
+  subscribeGgufFileDrop: () => () => {},
+  verifyModelAttestation: (path: string, att: string, tr: string) =>
+    ggufState.verifyModelAttestation(path, att, tr),
 }));
 
 vi.mock('../src/app/updater-adapter', () => ({
@@ -119,8 +130,8 @@ describe('App semantics — landmarks e hierarquia de cabeçalhos', () => {
 
     expect(h1s).toHaveLength(1);
     expect(h2s.map((el) => el.textContent)).toEqual([
-      'Atestação e trust root',
-      'Modelo GGUF — núcleo nativo',
+      'Atestação e raiz de confiança',
+      'Inspecção de modelo GGUF',
       'Actualizações da aplicação',
     ]);
     expect(skipped).toHaveLength(0);
@@ -198,9 +209,9 @@ describe('App semantics — landmarks e hierarquia de cabeçalhos', () => {
     await flushMicrotasks();
 
     expect([...container.querySelectorAll('h2')].map((el) => el.textContent)).toEqual([
-      'Atestação e trust root',
+      'Atestação e raiz de confiança',
       'Resultado',
-      'Modelo GGUF — núcleo nativo',
+      'Inspecção de modelo GGUF',
       'Inspecção do modelo',
       'Actualizações da aplicação',
       'Actualização disponível',
@@ -214,14 +225,14 @@ describe('App semantics — landmarks e hierarquia de cabeçalhos', () => {
     });
     await flushMicrotasks();
     expect([...container.querySelectorAll('h2')].map((el) => el.textContent)).toContain(
-      'Falha ao verificar',
+      'Não foi possível verificar a atestação',
     );
 
     for (const [result, expectedHeading] of [
-      [{ kind: 'unavailable' } as InspectionResult, 'Inspecção indisponível'],
+      [{ kind: 'unavailable' } as InspectionResult, 'Inspecção indisponível no navegador'],
       [
         { kind: 'failed', message: 'ENOENT' } as InspectionResult,
-        'Inspecção não produziu resultado',
+        'Não foi possível inspeccionar o modelo',
       ],
     ] as const) {
       ggufState.inspectGgufModel.mockResolvedValueOnce(result);
@@ -235,9 +246,12 @@ describe('App semantics — landmarks e hierarquia de cabeçalhos', () => {
     }
 
     for (const [result, expectedHeading] of [
-      [{ kind: 'failed', message: 'timeout' } as UpdateCheck, 'Não foi possível consultar'],
-      [{ kind: 'unavailable' } as UpdateCheck, 'Consulta indisponível'],
-      [{ kind: 'no-release' } as UpdateCheck, 'Nada publicado'],
+      [
+        { kind: 'failed', message: 'timeout' } as UpdateCheck,
+        'Não foi possível verificar actualizações',
+      ],
+      [{ kind: 'unavailable' } as UpdateCheck, 'Consulta indisponível no navegador'],
+      [{ kind: 'no-release' } as UpdateCheck, 'Nenhuma versão publicada'],
     ] as const) {
       updaterState.checkForUpdate.mockResolvedValueOnce(result);
       click(updateButton);
@@ -316,9 +330,9 @@ describe('App semantics — landmarks e hierarquia de cabeçalhos', () => {
     expect(container.textContent).toContain('Parcial');
 
     expect([...container.querySelectorAll('h2')].map((el) => el.textContent)).toEqual([
-      'Atestação e trust root',
+      'Atestação e raiz de confiança',
       'Resultado',
-      'Modelo GGUF — núcleo nativo',
+      'Inspecção de modelo GGUF',
       'Actualizações da aplicação',
     ]);
     expect(container.querySelectorAll('h3, h4, h5, h6')).toHaveLength(0);
@@ -374,7 +388,7 @@ describe('App semantics — landmarks e hierarquia de cabeçalhos', () => {
       verifyForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     });
     await flushMicrotasks();
-    expect(container.textContent).toContain('Falha ao verificar');
+    expect(container.textContent).toContain('Não foi possível verificar a atestação');
 
     setInputValue(attestationInput, '{json malformado');
     setInputValue(trustRootInput, 'invalido');
@@ -397,7 +411,7 @@ describe('App semantics — landmarks e hierarquia de cabeçalhos', () => {
       expectedTampered,
       VALID_SAMPLE_TRUST_ROOT_JSON,
     );
-    expect(container.textContent).not.toContain('Falha ao verificar');
+    expect(container.textContent).not.toContain('Não foi possível verificar a atestação');
     expect(container.textContent).toContain('Resultado');
   });
 });

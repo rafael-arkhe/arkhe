@@ -1,5 +1,5 @@
-import type * as React from 'react';
 import { cva, type VariantProps } from 'class-variance-authority';
+import type * as React from 'react';
 
 import { cn } from '../../lib/cn';
 
@@ -52,6 +52,7 @@ export function Textarea({
   variant,
   size,
   monospace,
+  rows = 4,
   ...props
 }: TextareaProps) {
   return (
@@ -59,6 +60,7 @@ export function Textarea({
       data-slot="textarea"
       data-variant={variant ?? 'default'}
       data-size={size ?? 'md'}
+      rows={rows}
       className={cn(textareaVariants({ variant, size, monospace }), className)}
       {...props}
     />
