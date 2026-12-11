@@ -30,7 +30,10 @@ pub enum FountainError {
     #[error("invalid frame: checksum mismatch")]
     ChecksumMismatch,
     #[error("invalid frame: k or block_size mismatch (expected k={} bs={})", .expected_k, .expected_bs)]
-    ParameterMismatch { expected_k: usize, expected_bs: usize },
+    ParameterMismatch {
+        expected_k: usize,
+        expected_bs: usize,
+    },
     #[error("invalid frame: degree {0} out of range")]
     InvalidDegree(usize),
 }
@@ -55,12 +58,21 @@ pub struct FountainEncoder {
 impl FountainEncoder {
     pub fn new(k: usize, block_size: usize, session_id: u32) -> Self {
         let dist = robust_soliton_cdf(k, 0.1, 0.05);
-        Self { k, block_size, session_id, seq_num: 0, dist }
+        Self {
+            k,
+            block_size,
+            session_id,
+            seq_num: 0,
+            dist,
+        }
     }
 
     pub fn next_frame(&mut self, data: &[u8]) -> Result<Vec<u8>, FountainError> {
         if data.len() > self.k * self.block_size {
-            return Err(FountainError::DataTooLarge(data.len(), self.k * self.block_size));
+            return Err(FountainError::DataTooLarge(
+                data.len(),
+                self.k * self.block_size,
+            ));
         }
 
         let seed: u64 = (u64::from(self.session_id) << 32) | u64::from(self.seq_num);
@@ -150,7 +162,8 @@ impl FountainDecoder {
         }
 
         let payload = &frame[HEADER_LEN..HEADER_LEN + self.block_size];
-        let checksum = &frame[HEADER_LEN + self.block_size..HEADER_LEN + self.block_size + CHECKSUM_LEN];
+        let checksum =
+            &frame[HEADER_LEN + self.block_size..HEADER_LEN + self.block_size + CHECKSUM_LEN];
         if Sha3_256::digest(payload).as_slice() != checksum {
             return Err(FountainError::ChecksumMismatch);
         }
@@ -161,7 +174,10 @@ impl FountainDecoder {
         let seed: u64 = (u64::from(session_id) << 32) | u64::from(seq_num);
         let indices = frame_indices(seed, degree, self.k);
 
-        self.graph.push(FrameRecord { indices, payload: payload.to_vec() });
+        self.graph.push(FrameRecord {
+            indices,
+            payload: payload.to_vec(),
+        });
         self.run_peeling();
 
         self.complete = self.blocks.iter().all(Option::is_some);
@@ -234,7 +250,11 @@ fn robust_soliton_cdf(k: usize, c: f64, delta: f64) -> Vec<f64> {
     let mut z = 0.0;
     for (d, slot) in p.iter_mut().enumerate().skip(1).take(k) {
         let d = d + 1;
-        let mut prob = if d == 1 { 1.0 / kf } else { 1.0 / (d as f64 * (d as f64 - 1.0)) };
+        let mut prob = if d == 1 {
+            1.0 / kf
+        } else {
+            1.0 / (d as f64 * (d as f64 - 1.0))
+        };
         if (d as f64) <= kf / r {
             prob += if (d as f64) < kf / r {
                 r / (d as f64 * kf)
@@ -324,7 +344,10 @@ mod tests {
             }
             dec.ingest_frame(&frame).unwrap();
         }
-        assert!(dec.is_complete(), "failed after {sent} sent / {dropped} dropped");
+        assert!(
+            dec.is_complete(),
+            "failed after {sent} sent / {dropped} dropped"
+        );
         assert_eq!(dec.get_decoded().unwrap(), data);
     }
 

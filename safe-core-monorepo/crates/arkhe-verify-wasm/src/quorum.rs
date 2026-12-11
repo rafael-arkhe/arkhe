@@ -219,7 +219,10 @@ mod tests {
     }
 
     fn trust_root(seeds: &[u8]) -> TrustRoot {
-        let keys: Vec<String> = seeds.iter().map(|&seed| format!("\"{}\"", public_hex(seed))).collect();
+        let keys: Vec<String> = seeds
+            .iter()
+            .map(|&seed| format!("\"{}\"", public_hex(seed)))
+            .collect();
         TrustRoot::parse(&format!("[{}]", keys.join(","))).expect("parse")
     }
 
@@ -351,7 +354,11 @@ mod tests {
 
     #[test]
     fn valid_witness_keys_reports_who_attested() {
-        let witnesses = vec![witness(1, SUBJECT), witness(2, SUBJECT), witness(3, SUBJECT)];
+        let witnesses = vec![
+            witness(1, SUBJECT),
+            witness(2, SUBJECT),
+            witness(3, SUBJECT),
+        ];
         let root = trust_root(&[1, 2, 3]);
         let keys = valid_witness_keys(SUBJECT, &witnesses, &root);
         assert_eq!(keys.len(), 3);

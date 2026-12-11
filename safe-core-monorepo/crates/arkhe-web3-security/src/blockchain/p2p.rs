@@ -58,21 +58,30 @@ mod tests {
 
     #[test]
     fn authenticated_known_peer_holds() {
-        let msg = P2pMessage { source_peer_id: "peer-1".into(), authenticated: true };
+        let msg = P2pMessage {
+            source_peer_id: "peer-1".into(),
+            authenticated: true,
+        };
         let peers = vec!["peer-1".to_string()];
         assert!(check_message_authenticated(&msg, &peers).holds());
     }
 
     #[test]
     fn unauthenticated_message_violates() {
-        let msg = P2pMessage { source_peer_id: "peer-1".into(), authenticated: false };
+        let msg = P2pMessage {
+            source_peer_id: "peer-1".into(),
+            authenticated: false,
+        };
         let peers = vec!["peer-1".to_string()];
         assert!(!check_message_authenticated(&msg, &peers).holds());
     }
 
     #[test]
     fn unknown_peer_violates() {
-        let msg = P2pMessage { source_peer_id: "peer-x".into(), authenticated: true };
+        let msg = P2pMessage {
+            source_peer_id: "peer-x".into(),
+            authenticated: true,
+        };
         let peers = vec!["peer-1".to_string()];
         assert!(!check_message_authenticated(&msg, &peers).holds());
     }

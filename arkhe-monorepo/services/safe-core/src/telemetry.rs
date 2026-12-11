@@ -107,13 +107,18 @@ pub struct TelemetrySink {
 
 impl std::fmt::Debug for TelemetrySink {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("TelemetrySink").field("path", &self.path).finish()
+        f.debug_struct("TelemetrySink")
+            .field("path", &self.path)
+            .finish()
     }
 }
 
 impl Clone for TelemetrySink {
     fn clone(&self) -> Self {
-        Self { inner: self.inner.clone(), path: self.path.clone() }
+        Self {
+            inner: self.inner.clone(),
+            path: self.path.clone(),
+        }
     }
 }
 
@@ -132,7 +137,10 @@ impl TelemetrySink {
                 None
             }
         };
-        Self { inner: std::sync::Arc::new(Mutex::new(inner)), path }
+        Self {
+            inner: std::sync::Arc::new(Mutex::new(inner)),
+            path,
+        }
     }
 
     /// Path the sink appends to.
@@ -153,7 +161,11 @@ impl TelemetrySink {
             }
             None => {
                 // Retry once per call: the file may have become writable.
-                match OpenOptions::new().create(true).append(true).open(&self.path) {
+                match OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(&self.path)
+                {
                     Ok(mut file) => {
                         let _ = writeln!(file, "{}", observation.to_jsonl());
                         *guard = Some(file);

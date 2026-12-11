@@ -65,7 +65,9 @@ impl P2PMessage {
     pub fn sign(mut self, identity: &Identity) -> Self {
         let bearer = identity;
         let canonical = self.canonical();
-        self.signature = bearer.sign(&canonical).expect("signature over canonical bytes");
+        self.signature = bearer
+            .sign(&canonical)
+            .expect("signature over canonical bytes");
         self
     }
 
@@ -137,7 +139,8 @@ mod tests {
             key: "bloco-1055".to_string(),
             query_type: "dht_get".to_string(),
         });
-        let message = P2PMessage::new(&identity.peer_id().to_bytes(), now() - 1000, payload).sign(&identity);
+        let message =
+            P2PMessage::new(&identity.peer_id().to_bytes(), now() - 1000, payload).sign(&identity);
         assert!(!message.is_fresh(now(), 60));
     }
 
@@ -148,7 +151,8 @@ mod tests {
             key: "bloco-1055".to_string(),
             query_type: "dht_get".to_string(),
         });
-        let message = P2PMessage::new(&identity.peer_id().to_bytes(), now() + 1000, payload).sign(&identity);
+        let message =
+            P2PMessage::new(&identity.peer_id().to_bytes(), now() + 1000, payload).sign(&identity);
         assert!(!message.is_fresh(now(), 60));
     }
 }

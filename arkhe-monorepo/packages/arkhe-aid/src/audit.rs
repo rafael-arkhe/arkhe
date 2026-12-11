@@ -135,15 +135,7 @@ mod tests {
     #[test]
     fn tampered_event_fails_verification() {
         let (identity, key) = AgentIdentity::new();
-        let mut e = SignedAuditEvent::new(
-            &identity,
-            &key,
-            "read",
-            "r1",
-            "success",
-            &ctx(),
-            None,
-        );
+        let mut e = SignedAuditEvent::new(&identity, &key, "read", "r1", "success", &ctx(), None);
         e.action = "write".to_string();
         assert!(!e.verify(&identity));
     }
@@ -187,15 +179,8 @@ mod tests {
     #[test]
     fn tampered_previous_breaks_chain() {
         let (identity, key) = AgentIdentity::new();
-        let old_genesis = SignedAuditEvent::new(
-            &identity,
-            &key,
-            "init",
-            "sys",
-            "success",
-            &ctx(),
-            None,
-        );
+        let old_genesis =
+            SignedAuditEvent::new(&identity, &key, "init", "sys", "success", &ctx(), None);
         let linked = SignedAuditEvent::new(
             &identity,
             &key,

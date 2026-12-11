@@ -39,8 +39,7 @@ impl Hash {
 
     /// Desserializa de hex string, exigindo exatamente 32 bytes.
     pub fn from_hex(s: &str) -> Result<Self, RegistryError> {
-        let bytes =
-            hex::decode(s).map_err(|e| RegistryError::InvalidHash(e.to_string()))?;
+        let bytes = hex::decode(s).map_err(|e| RegistryError::InvalidHash(e.to_string()))?;
         let arr: [u8; 32] = bytes
             .try_into()
             .map_err(|_| RegistryError::InvalidHash("esperados 32 bytes".into()))?;
@@ -296,7 +295,10 @@ mod tests {
             hash: compute_block_hash(1, "ROOT", None), // mesmo hash do bloco 1
             parent_hash: None,
         };
-        assert!(matches!(reg.insert(block), Err(RegistryError::HashReuse(_))));
+        assert!(matches!(
+            reg.insert(block),
+            Err(RegistryError::HashReuse(_))
+        ));
     }
 
     #[test]
@@ -318,7 +320,10 @@ mod tests {
             hash: compute_block_hash(1, "CHILD", Some(&fake_parent)),
             parent_hash: Some(fake_parent),
         };
-        assert!(matches!(reg.insert(block), Err(RegistryError::OrphanParent(_))));
+        assert!(matches!(
+            reg.insert(block),
+            Err(RegistryError::OrphanParent(_))
+        ));
     }
 
     #[test]
@@ -327,9 +332,27 @@ mod tests {
         let h1 = compute_block_hash(1, "ROOT", None);
         let h2 = compute_block_hash(2, "CHILD", Some(&h1));
         let h3 = compute_block_hash(3, "GRANDCHILD", Some(&h2));
-        reg.insert(BlockRecord { numero: 1, tipo: "ROOT".into(), hash: h1, parent_hash: None }).unwrap();
-        reg.insert(BlockRecord { numero: 2, tipo: "CHILD".into(), hash: h2, parent_hash: Some(h1) }).unwrap();
-        reg.insert(BlockRecord { numero: 3, tipo: "GRANDCHILD".into(), hash: h3, parent_hash: Some(h2) }).unwrap();
+        reg.insert(BlockRecord {
+            numero: 1,
+            tipo: "ROOT".into(),
+            hash: h1,
+            parent_hash: None,
+        })
+        .unwrap();
+        reg.insert(BlockRecord {
+            numero: 2,
+            tipo: "CHILD".into(),
+            hash: h2,
+            parent_hash: Some(h1),
+        })
+        .unwrap();
+        reg.insert(BlockRecord {
+            numero: 3,
+            tipo: "GRANDCHILD".into(),
+            hash: h3,
+            parent_hash: Some(h2),
+        })
+        .unwrap();
         assert!(reg.verify_chain().is_ok());
     }
 
@@ -338,12 +361,30 @@ mod tests {
         let mut reg = BlockRegistry::new();
         let h1 = compute_block_hash(1, "ROOT", None);
         let h2 = compute_block_hash(2, "CHILD", Some(&h1));
-        reg.insert(BlockRecord { numero: 1, tipo: "ROOT".into(), hash: h1, parent_hash: None }).unwrap();
-        reg.insert(BlockRecord { numero: 2, tipo: "CHILD".into(), hash: h2, parent_hash: Some(h1) }).unwrap();
+        reg.insert(BlockRecord {
+            numero: 1,
+            tipo: "ROOT".into(),
+            hash: h1,
+            parent_hash: None,
+        })
+        .unwrap();
+        reg.insert(BlockRecord {
+            numero: 2,
+            tipo: "CHILD".into(),
+            hash: h2,
+            parent_hash: Some(h1),
+        })
+        .unwrap();
         // bloco 3 referencia h1 (existe no registro) mas o predecessor imediato
         // por ordem numerica e o bloco 2 (hash h2) → verify_chain falha
         let h3 = compute_block_hash(3, "GRANDCHILD", Some(&h1));
-        reg.insert(BlockRecord { numero: 3, tipo: "GRANDCHILD".into(), hash: h3, parent_hash: Some(h1) }).unwrap();
+        reg.insert(BlockRecord {
+            numero: 3,
+            tipo: "GRANDCHILD".into(),
+            hash: h3,
+            parent_hash: Some(h1),
+        })
+        .unwrap();
         assert!(matches!(
             reg.verify_chain(),
             Err(RegistryError::OrphanParent(_))

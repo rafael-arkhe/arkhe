@@ -27,26 +27,42 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 // içadas para cima dos `import`, e os `import` são avaliados antes de qualquer
 // `const` deste ficheiro — referenciar um `const` de fora daria
 // "Cannot access before initialization".
-const mocks = vi.hoisted(() => ({
-  invoke: vi.fn(),
-  isTauri: vi.fn(),
-}));
+const mocks = vi.hoisted(() => {
+  class MockChannel<T = unknown> {
+    onmessage?: (message: T) => void;
+  }
+  return {
+    invoke: vi.fn(),
+    isTauri: vi.fn(),
+    Channel: MockChannel,
+  };
+});
 
 // `Channel` entra no mock porque o glue copiado do crate o importa ao nível do
-// módulo (é o canal do `downloadAndInstall`). Sem ele o import do módulo sob
-// teste resolveria para `undefined` — inofensivo, mas uma fábrica de mock que
-// não corresponde à forma do módulo real é uma mentira pequena que se paga
-// depois.
+// módulo (é o canal do `downloadAndInstall`).
 vi.mock('@tauri-apps/api/core', () => ({
   invoke: mocks.invoke,
   isTauri: mocks.isTauri,
-  Channel: class {},
+  Channel: class MockChannel<T> {
+    onmessage: ((message: T) => void) | null = null;
+  },
 }));
 
-import { checkForUpdate, parseUpdateInfo, updaterRuntimeAvailable } from './updater-adapter';
+import type { DownloadEvent } from './hashtree-updater-guest';
+import {
+  checkForUpdate,
+  installUpdate,
+  parseUpdateInfo,
+  type UpdateDownloadProgress,
+  updaterRuntimeAvailable,
+} from './updater-adapter';
 
-/** O nome exacto do comando, como o plugin o regista. */
+/** O nome exacto dos comandos, como o plugin os regista. */
 const COMANDO = 'plugin:hashtree-updater|check';
+const COMANDO_INSTALAR = 'plugin:hashtree-updater|download_and_install';
+
+/** O nome exacto do comando de transferência e instalação. */
+const COMANDO_INSTALAR = 'plugin:hashtree-updater|download_and_install';
 
 /** Uma resposta com a forma que `UpdateMetadata` (Rust) serializa. */
 const ACTUALIZACAO = {
@@ -193,6 +209,8 @@ describe('checkForUpdate — dentro do Tauri', () => {
     expect(resultado.kind).toBe('failed');
     if (resultado.kind !== 'failed') throw new Error('esperava `failed`');
     expect(resultado.message).toContain('forma declarada');
+    expect(resultado.message).not.toContain('`');
+    expect(resultado.message).not.toContain('plugin:hashtree-updater|check');
   });
 
   it('`notes`/`publishedAt` ausentes são `null`, e não string vazia', async () => {
@@ -205,6 +223,67 @@ describe('checkForUpdate — dentro do Tauri', () => {
     if (resultado.kind !== 'available') throw new Error('esperava `available`');
     expect(resultado.update.notes).toBeNull();
     expect(resultado.update.publishedAt).toBeNull();
+  });
+
+  it('devolve `cancelled` imediatamente se o AbortSignal já estiver abortado sem chamar `invoke`', async () => {
+    const controller = new AbortController();
+    controller.abort();
+
+    const resultado = await checkForUpdate({ signal: controller.signal });
+
+    expect(resultado).toEqual({ kind: 'cancelled' });
+    expect(resultado.kind).not.toBe('current');
+    expect(resultado.kind).not.toBe('no-release');
+    expect(mocks.invoke).not.toHaveBeenCalled();
+  });
+
+  it('devolve `cancelled` ao abortar durante `check()` pendente e ignora a resolução tardia', async () => {
+    let resolveCheck!: (value: unknown) => void;
+    mocks.invoke.mockReturnValue(
+      new Promise((resolve) => {
+        resolveCheck = resolve;
+      }),
+    );
+
+    const controller = new AbortController();
+    const pending = checkForUpdate({ signal: controller.signal, timeoutMs: 15_000 });
+    controller.abort();
+
+    const resultado = await pending;
+    expect(resultado).toEqual({ kind: 'cancelled' });
+    expect(resultado.kind).not.toBe('current');
+    expect(resultado.kind).not.toBe('no-release');
+
+    resolveCheck(SEM_NOVIDADE);
+    await Promise.resolve();
+  });
+
+  it('devolve `failed` (nunca `current` nem `no-release`) quando excede `timeoutMs`', async () => {
+    vi.useFakeTimers();
+    try {
+      let resolveCheck!: (value: unknown) => void;
+      mocks.invoke.mockReturnValue(
+        new Promise((resolve) => {
+          resolveCheck = resolve;
+        }),
+      );
+
+      const pending = checkForUpdate({ timeoutMs: 15_000 });
+      await vi.advanceTimersByTimeAsync(15_000);
+
+      const resultado = await pending;
+      expect(resultado.kind).toBe('failed');
+      expect(resultado.kind).not.toBe('current');
+      expect(resultado.kind).not.toBe('no-release');
+      if (resultado.kind !== 'failed') throw new Error('esperava `failed`');
+      expect(resultado.message).toContain('15s');
+      expect(resultado.message.toLowerCase()).toContain('timeout');
+
+      resolveCheck(SEM_NOVIDADE);
+      await Promise.resolve();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
@@ -280,5 +359,147 @@ describe('parseUpdateInfo', () => {
     const interpretado = parseUpdateInfo(SEM_NOVIDADE);
     expect(interpretado).not.toBeNull();
     expect(interpretado?.updateAvailable).toBe(false);
+  });
+});
+
+describe('installUpdate — dentro do Tauri', () => {
+  beforeEach(() => {
+    mocks.isTauri.mockReturnValue(true);
+  });
+
+  it('transmite eventos de progresso e devolve `installed` com os metadados validados', async () => {
+    mocks.invoke.mockResolvedValueOnce(ACTUALIZACAO);
+    const checkResult = await checkForUpdate();
+    expect(checkResult.kind).toBe('available');
+    if (checkResult.kind !== 'available') throw new Error('esperava `available`');
+
+    mocks.invoke.mockImplementationOnce(
+      async (_cmd: string, args?: { onEvent?: { onmessage?: (event: DownloadEvent) => void } }) => {
+        args?.onEvent?.onmessage?.({ event: 'started', data: { contentLength: 2048 } });
+        args?.onEvent?.onmessage?.({
+          event: 'progress',
+          data: { chunkLength: 1024, downloaded: 1024 },
+        });
+        args?.onEvent?.onmessage?.({
+          event: 'progress',
+          data: { chunkLength: 1024, downloaded: 2048 },
+        });
+        args?.onEvent?.onmessage?.({ event: 'finished', data: { total: 2048 } });
+        return ACTUALIZACAO;
+      },
+    );
+
+    const progressEvents: UpdateDownloadProgress[] = [];
+    const installResult = await installUpdate(checkResult.update, (event) => {
+      progressEvents.push(event);
+    });
+
+    expect(mocks.invoke).toHaveBeenCalledTimes(2);
+    expect(mocks.invoke).toHaveBeenLastCalledWith(
+      COMANDO_INSTALAR,
+      expect.objectContaining({
+        onEvent: expect.objectContaining({ onmessage: expect.any(Function) }),
+      }),
+    );
+
+    expect(progressEvents).toEqual([
+      { phase: 'started', downloaded: 0, total: 2048 },
+      { phase: 'downloading', downloaded: 1024, total: 2048 },
+      { phase: 'downloading', downloaded: 2048, total: 2048 },
+      { phase: 'finished', downloaded: 2048, total: 2048 },
+    ]);
+
+    expect(installResult).toEqual({
+      kind: 'installed',
+      update: ACTUALIZACAO,
+    });
+  });
+
+  it('trata `contentLength` ausente com `total: null` até ao evento `finished`', async () => {
+    mocks.invoke.mockResolvedValueOnce(ACTUALIZACAO);
+    const checkResult = await checkForUpdate();
+    if (checkResult.kind !== 'available') throw new Error('esperava `available`');
+
+    mocks.invoke.mockImplementationOnce(
+      async (_cmd: string, args?: { onEvent?: { onmessage?: (event: DownloadEvent) => void } }) => {
+        args?.onEvent?.onmessage?.({ event: 'started', data: {} });
+        args?.onEvent?.onmessage?.({
+          event: 'progress',
+          data: { chunkLength: 512, downloaded: 512 },
+        });
+        args?.onEvent?.onmessage?.({ event: 'finished', data: { total: 512 } });
+        return ACTUALIZACAO;
+      },
+    );
+
+    const progressEvents: UpdateDownloadProgress[] = [];
+    const installResult = await installUpdate(checkResult.update, (event) => {
+      progressEvents.push(event);
+    });
+
+    expect(progressEvents).toEqual([
+      { phase: 'started', downloaded: 0, total: null },
+      { phase: 'downloading', downloaded: 512, total: null },
+      { phase: 'finished', downloaded: 512, total: 512 },
+    ]);
+    expect(installResult.kind).toBe('installed');
+  });
+
+  it('rejeição do plugin (string ou Error) devolve `failed`', async () => {
+    mocks.invoke.mockResolvedValueOnce(ACTUALIZACAO);
+    const checkResult = await checkForUpdate();
+    if (checkResult.kind !== 'available') throw new Error('esperava `available`');
+
+    mocks.invoke.mockRejectedValueOnce('checksum mismatch on downloaded archive');
+    const first = await installUpdate(checkResult.update);
+    expect(first).toEqual({
+      kind: 'failed',
+      message: 'checksum mismatch on downloaded archive',
+    });
+
+    mocks.invoke.mockRejectedValueOnce(new Error('disk full'));
+    const second = await installUpdate(checkResult.update);
+    expect(second).toEqual({
+      kind: 'failed',
+      message: 'disk full',
+    });
+  });
+
+  it('metadados malformados devolvidos na instalação viram `failed`', async () => {
+    mocks.invoke.mockResolvedValueOnce(ACTUALIZACAO);
+    const checkResult = await checkForUpdate();
+    if (checkResult.kind !== 'available') throw new Error('esperava `available`');
+
+    mocks.invoke.mockResolvedValueOnce({ version: '0.2.1' });
+    const installResult = await installUpdate(checkResult.update);
+
+    expect(installResult.kind).toBe('failed');
+    if (installResult.kind !== 'failed') throw new Error('esperava `failed`');
+    expect(installResult.message).toContain('forma declarada');
+    expect(installResult.message).not.toContain('`');
+    expect(installResult.message).not.toContain(COMANDO_INSTALAR);
+  });
+
+  it('recusa um `UpdateInfo` desconhecido sem invocar o plugin', async () => {
+    const resultado = await installUpdate({ ...ACTUALIZACAO });
+
+    expect(resultado.kind).toBe('failed');
+    if (resultado.kind !== 'failed') throw new Error('esperava `failed`');
+    expect(resultado.message).toContain('Procure actualizações novamente');
+    expect(mocks.invoke).not.toHaveBeenCalled();
+  });
+});
+
+describe('installUpdate — fora do Tauri', () => {
+  beforeEach(() => {
+    mocks.isTauri.mockReturnValue(false);
+  });
+
+  it('devolve `unavailable` e NÃO chama o `invoke`', async () => {
+    const resultado = await installUpdate({ ...ACTUALIZACAO });
+
+    expect(resultado).toEqual({ kind: 'unavailable' });
+    expect(mocks.invoke).not.toHaveBeenCalled();
+    expect(mocks.isTauri).toHaveBeenCalled();
   });
 });

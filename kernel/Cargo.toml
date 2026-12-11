@@ -5,10 +5,6 @@ edition.workspace = true
 description = "ARKHE Ω-TEMP Kernel — TemporalHashChain, shard management, inference loop"
 
 [dependencies]
-serde.workspace = true
-serde_json.workspace = true
-thiserror.workspace = true
-rand.workspace = true
 sha3 = { version = "0.10", default-features = false }
 
 [features]

@@ -25,14 +25,11 @@ O documento afirmava "29/29 defeitos resolvidos, zero APIs fantasma". Ao montar 
 - **arkhe-bom**: usava `uuid::Uuid` sem a dependência declarada.
 - **Cargo.toml raiz**: `[workspace.dependencies]` com `optional = true` (ilegal); seção `[workspace.features]` inválida; membros fantasma (`arkhe-planning`, `arkhe-continual`) sem diretório.
 
-## O que NÃO entrou (removido do workspace)
+## Paridade entre `crates/` e o workspace (35 membros ativos)
 
-- **arkhe-artifact-signing**: 23 erros — usa APIs `SigningKey::generate`/`as_mut_bytes` que não existem no ed25519-dalek 2.x. É o "fantasma" clássico que o próprio patch.md dizia ter eliminado, mas não eliminou.
-- **arkhe-input-validation, arkhe-output-filter, arkhe-tool-sandbox**: incompletos no documento (sem Cargo.toml ou sem src/lib.rs, com submódulos declarados mas não escritos).
+Todos os **35 diretórios** sob `safe-core-monorepo/crates/` são membros ativos declarados em `[workspace].members` no `safe-core-monorepo/Cargo.toml`, compilados e verificados pelo CI (`.github/workflows/safe-core-monorepo.yml`), que também exige paridade exata entre os diretórios em `crates/` e os membros do manifesto.
 
-## Aviso sobre os diretórios extras
-
-`crates/` contém ~41 diretórios, mas o workspace só compila os 15 membros. Os ~26 restantes (arkhe-cloud-provider, arkhe-unified-fs, arkhe-vector-store, safe-core-crypto, safe-core-policy, etc.) foram extraídos do documento mas **não estão wired no Cargo.toml** — não são compilados nem verificados. Ficaram em disco porque o ambiente de extração não permite deletar arquivos. Para incorporá-los, adicione ao `members` e rode `cargo check` um a um; espere o mesmo tipo de correção feita acima.
+Os 25 rascunhos/stubs anteriormente órfãos e fora do workspace (como `arkhe-artifact-signing`, `arkhe-input-validation`, `arkhe-output-filter`, `arkhe-tool-sandbox`, `arkhe-cloud-provider`, `arkhe-unified-fs`, `arkhe-vector-store`, `safe-core-crypto`, `safe-core-policy`, entre outros) foram removidos da árvore de trabalho e continuam recuperáveis via histórico do git.
 
 ## Reproduzir
 

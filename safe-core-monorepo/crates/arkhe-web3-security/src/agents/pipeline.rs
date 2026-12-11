@@ -92,12 +92,13 @@ impl AuditPipeline {
         Ok(AuditReport { verdicts, gaps })
     }
 
-    async fn record(&self, invariant_id: InvariantId, verdict: InvariantVerdict) -> Result<(), AuditError> {
+    async fn record(&self, invariant_id: InvariantId, verdict: InvariantVerdict) {
         self.evidence_bus
-            .store(AuditEvidence { invariant_id, verdict })
-            .await
-            .map(|_| ())
-            .map_err(|e| AuditError::EvidentialLogFailed(e.to_string()))
+            .store(AuditEvidence {
+                invariant_id,
+                verdict,
+            })
+            .await;
     }
 
     pub async fn evidence(&self) -> Vec<AuditEvidence> {
@@ -117,8 +118,14 @@ mod tests {
                 makes_external_call: true,
             }],
             call_trace: vec![
-                CallStep { caller: "user".into(), callee: "vault".into() },
-                CallStep { caller: "vault".into(), callee: "token".into() },
+                CallStep {
+                    caller: "user".into(),
+                    callee: "vault".into(),
+                },
+                CallStep {
+                    caller: "vault".into(),
+                    callee: "token".into(),
+                },
             ],
             ops: vec![Op::Effect, Op::ExternalCall],
             nonce_events: vec![("alice".into(), 1), ("alice".into(), 2)],
@@ -149,9 +156,18 @@ mod tests {
     async fn reentrant_trace_is_flagged_in_the_report() {
         let mut input = sample_input();
         input.call_trace = vec![
-            CallStep { caller: "user".into(), callee: "vault".into() },
-            CallStep { caller: "vault".into(), callee: "attacker".into() },
-            CallStep { caller: "attacker".into(), callee: "vault".into() },
+            CallStep {
+                caller: "user".into(),
+                callee: "vault".into(),
+            },
+            CallStep {
+                caller: "vault".into(),
+                callee: "attacker".into(),
+            },
+            CallStep {
+                caller: "attacker".into(),
+                callee: "vault".into(),
+            },
         ];
 
         let pipeline = AuditPipeline::new();

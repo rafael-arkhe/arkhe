@@ -49,12 +49,20 @@ pub struct Lifecycle {
 }
 
 pub(crate) fn now_secs() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).expect("system clock is after 1970").as_secs()
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("system clock is after 1970")
+        .as_secs()
 }
 
 impl Lifecycle {
     pub fn new() -> Self {
-        Self { state: LifecycleState::Creating, created_at: now_secs(), terminated_at: None, deadline: None }
+        Self {
+            state: LifecycleState::Creating,
+            created_at: now_secs(),
+            terminated_at: None,
+            deadline: None,
+        }
     }
 
     pub fn state(&self) -> LifecycleState {
@@ -129,7 +137,10 @@ impl Lifecycle {
                 | (LifecycleState::SafeClosed, LifecycleState::Destroyed)
         );
         if !valid {
-            return Err(InvalidTransition { from: self.state, to });
+            return Err(InvalidTransition {
+                from: self.state,
+                to,
+            });
         }
         self.state = to;
         Ok(())
@@ -162,7 +173,13 @@ mod tests {
     #[test]
     fn skipping_running_is_rejected() {
         let mut lc = Lifecycle::new();
-        assert_eq!(lc.begin_terminate(), Err(InvalidTransition { from: LifecycleState::Creating, to: LifecycleState::Terminating }));
+        assert_eq!(
+            lc.begin_terminate(),
+            Err(InvalidTransition {
+                from: LifecycleState::Creating,
+                to: LifecycleState::Terminating
+            })
+        );
     }
 
     #[test]
@@ -173,7 +190,10 @@ mod tests {
         lc.destroy().unwrap();
         assert_eq!(
             lc.destroy(),
-            Err(InvalidTransition { from: LifecycleState::Destroyed, to: LifecycleState::Destroyed })
+            Err(InvalidTransition {
+                from: LifecycleState::Destroyed,
+                to: LifecycleState::Destroyed
+            })
         );
     }
 
@@ -183,7 +203,13 @@ mod tests {
         lc.start().unwrap();
         lc.begin_terminate().unwrap();
         lc.destroy().unwrap();
-        assert_eq!(lc.start(), Err(InvalidTransition { from: LifecycleState::Destroyed, to: LifecycleState::Running }));
+        assert_eq!(
+            lc.start(),
+            Err(InvalidTransition {
+                from: LifecycleState::Destroyed,
+                to: LifecycleState::Running
+            })
+        );
     }
 
     #[test]
@@ -212,7 +238,13 @@ mod tests {
         let mut lc = Lifecycle::new();
         lc.start().unwrap();
         lc.fault().unwrap();
-        assert_eq!(lc.start(), Err(InvalidTransition { from: LifecycleState::SafeClosed, to: LifecycleState::Running }));
+        assert_eq!(
+            lc.start(),
+            Err(InvalidTransition {
+                from: LifecycleState::SafeClosed,
+                to: LifecycleState::Running
+            })
+        );
     }
 
     #[test]
@@ -222,7 +254,10 @@ mod tests {
         lc.fault().unwrap();
         assert_eq!(
             lc.fault(),
-            Err(InvalidTransition { from: LifecycleState::SafeClosed, to: LifecycleState::SafeClosed })
+            Err(InvalidTransition {
+                from: LifecycleState::SafeClosed,
+                to: LifecycleState::SafeClosed
+            })
         );
         assert!(lc.destroy().is_ok());
         assert_eq!(lc.state(), LifecycleState::Destroyed);
@@ -234,7 +269,13 @@ mod tests {
         lc.start().unwrap();
         lc.begin_terminate().unwrap();
         lc.destroy().unwrap();
-        assert_eq!(lc.fault(), Err(InvalidTransition { from: LifecycleState::Destroyed, to: LifecycleState::SafeClosed }));
+        assert_eq!(
+            lc.fault(),
+            Err(InvalidTransition {
+                from: LifecycleState::Destroyed,
+                to: LifecycleState::SafeClosed
+            })
+        );
     }
 
     #[test]

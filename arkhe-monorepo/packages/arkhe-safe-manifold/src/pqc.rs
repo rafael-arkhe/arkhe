@@ -11,8 +11,8 @@
 //! | 1 | Hybrid | Both classical and PQC signatures |
 //! | 2 | PqcOnly | ML-KEM/ML-DSA only |
 
-use serde::{Deserialize, Serialize};
 use crate::invariants::SystemConfig;
+use serde::{Deserialize, Serialize};
 
 /// Hybrid PQC operational mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

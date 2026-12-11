@@ -49,7 +49,9 @@ impl StakingManager {
 
     pub fn register(&mut self, agent: AgentId) {
         self.stakes.entry(agent).or_insert(1.0);
-        self.focal_weights.entry(agent).or_insert(agent.focal_weight());
+        self.focal_weights
+            .entry(agent)
+            .or_insert(agent.focal_weight());
     }
 
     /// Apply a performance score `perf` (positive = good) to an agent.
@@ -62,8 +64,7 @@ impl StakingManager {
             *stake -= performance.abs() * self.burn_rate;
         }
         *stake = stake.max(self.min_stake);
-        *self.focal_weights.get_mut(&agent).unwrap() =
-            self.computed_focal(agent);
+        *self.focal_weights.get_mut(&agent).unwrap() = self.computed_focal(agent);
     }
 
     /// Default influence: clamped between the initial focal weight and a floor.
@@ -115,7 +116,10 @@ pub struct MetaModel {
 
 impl MetaModel {
     pub fn new(weights: HashMap<AgentId, f64>) -> Self {
-        Self { predictions: Vec::new(), weights }
+        Self {
+            predictions: Vec::new(),
+            weights,
+        }
     }
 
     pub fn add(&mut self, p: Prediction) {
@@ -171,7 +175,11 @@ mod tests {
     fn corr_perfect_and_nan_guard() {
         let p = [1.0, 2.0, 3.0, 4.0];
         assert!((correlation(&p, &p).unwrap() - 1.0).abs() < 1e-9);
-        assert_eq!(correlation(&p, &[0.0, 0.0, 0.0, 0.0]), None, "zero variance -> None");
+        assert_eq!(
+            correlation(&p, &[0.0, 0.0, 0.0, 0.0]),
+            None,
+            "zero variance -> None"
+        );
     }
 
     #[test]
@@ -180,8 +188,14 @@ mod tests {
         weights.insert(AgentId::S01, 0.2);
         weights.insert(AgentId::S07, 0.8);
         let mut mm = MetaModel::new(weights);
-        mm.add(Prediction { agent: AgentId::S01, value: 1.0 });
-        mm.add(Prediction { agent: AgentId::S07, value: 2.0 });
+        mm.add(Prediction {
+            agent: AgentId::S01,
+            value: 1.0,
+        });
+        mm.add(Prediction {
+            agent: AgentId::S07,
+            value: 2.0,
+        });
         // 0.2*1 + 0.8*2 = 1.8
         assert!((mm.consensus().unwrap() - 1.8).abs() < 1e-9);
     }

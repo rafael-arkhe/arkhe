@@ -57,7 +57,10 @@ fn zakharov_cascade_transfers_excess_to_ion_acoustic_modes() {
     }
     assert!(z.langmuir_amplitude <= z.wave_breaking_limit + 1e-9);
     assert!(z.ion_acoustic_amplitude > 0.0);
-    assert!(z.density_cavity_depth < 0.0, "ponderomotive force digs cavities");
+    assert!(
+        z.density_cavity_depth < 0.0,
+        "ponderomotive force digs cavities"
+    );
     assert!(z.saturation_fraction() > 0.0);
     assert!(z.higher_k_generation_rate() > 0.0);
 }

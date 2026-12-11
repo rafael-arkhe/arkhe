@@ -6,7 +6,7 @@
 //! cargo run -p arkhe-bitcoin --example generate_address --features pott
 //! ```
 
-use arkhe_bitcoin::{PrivateKey, Network};
+use arkhe_bitcoin::{Network, PrivateKey};
 use hex::encode;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -27,11 +27,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("Endereço P2TR (Taproot):   {p2tr}");
 
     // 3. Validar os endereços na rede alvo.
-    for (name, addr) in [
-        ("P2PKH", &p2pkh),
-        ("P2WPKH", &p2wpkh),
-        ("P2TR", &p2tr),
-    ] {
+    for (name, addr) in [("P2PKH", &p2pkh), ("P2WPKH", &p2wpkh), ("P2TR", &p2tr)] {
         let ok = arkhe_bitcoin::validate_address(addr, network);
         println!("Validação {name}: {ok}");
     }
@@ -40,12 +36,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(feature = "pott")]
     {
         let nonce = [42u8; 16];
-        let receipt = arkhe_bitcoin::pott_integration::create_pott_receipt_for_address(
-            &sk,
-            &p2wpkh,
-            &nonce,
-        )?;
-        println!("Receipt PoTT: h={:02x}, tin={}, tout={}", receipt.h[0], receipt.tin, receipt.tout);
+        let receipt =
+            arkhe_bitcoin::pott_integration::create_pott_receipt_for_address(&sk, &p2wpkh, &nonce)?;
+        println!(
+            "Receipt PoTT: h={:02x}, tin={}, tout={}",
+            receipt.h[0], receipt.tin, receipt.tout
+        );
     }
 
     Ok(())

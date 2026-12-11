@@ -600,7 +600,9 @@ mod tests {
         let generator = IdGenerator::with_salt([7u8; 32]);
         let mut seen = std::collections::HashSet::new();
         for n in 0..64u64 {
-            let id = generator.next_event_id(1000 + n).expect("generated id is valid");
+            let id = generator
+                .next_event_id(1000 + n)
+                .expect("generated id is valid");
             assert!(id.as_str().starts_with("evt_"), "{id}");
             assert_eq!(id.as_str().len(), 4 + 32);
             assert!(seen.insert(id.to_string()), "generated ids must not repeat");
@@ -629,7 +631,11 @@ mod tests {
     #[test]
     fn schema_version_rejects_zero_major_and_defaults_to_v1() {
         match SchemaVersion::new(0, 0) {
-            Err(BusError::InvalidSchemaVersion { major, minor, reason }) => {
+            Err(BusError::InvalidSchemaVersion {
+                major,
+                minor,
+                reason,
+            }) => {
                 assert_eq!((major, minor), (0, 0));
                 assert!(reason.contains("no schema declared"), "{reason}");
             }

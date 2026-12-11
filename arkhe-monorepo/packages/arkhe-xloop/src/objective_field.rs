@@ -146,7 +146,10 @@ mod tests {
         field.set_objective("a", 0.98);
         field.set_objective("b", 0.02);
         let d = field.energy_divergence();
-        assert!(d < 0.05, "dominant objective should have low divergence: {d}");
+        assert!(
+            d < 0.05,
+            "dominant objective should have low divergence: {d}"
+        );
         assert!(d > 0.0);
     }
 

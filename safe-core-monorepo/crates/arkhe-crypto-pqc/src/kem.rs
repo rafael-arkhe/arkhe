@@ -48,7 +48,10 @@ impl KemKeypair {
 /// Generates a fresh ML-KEM-1024 keypair.
 pub fn generate_kem_keypair() -> Result<KemKeypair, KemError> {
     let (encaps_key, decaps_key) = ml_kem_1024::KG::try_keygen().map_err(|_| KemError::Keygen)?;
-    Ok(KemKeypair { encaps_key, decaps_key })
+    Ok(KemKeypair {
+        encaps_key,
+        decaps_key,
+    })
 }
 
 /// Reconstructs a recipient's ML-KEM-1024 public (encapsulation) key from
@@ -56,7 +59,9 @@ pub fn generate_kem_keypair() -> Result<KemKeypair, KemError> {
 /// [`KemKeypair::encaps_key_bytes`]. Needed by any sender who only has the
 /// recipient's serialized public key (not their live `KemKeypair`, which
 /// they never should — it holds the recipient's secret decapsulation key).
-pub fn encaps_key_from_bytes(bytes: [u8; ml_kem_1024::EK_LEN]) -> Result<ml_kem_1024::EncapsKey, KemError> {
+pub fn encaps_key_from_bytes(
+    bytes: [u8; ml_kem_1024::EK_LEN],
+) -> Result<ml_kem_1024::EncapsKey, KemError> {
     ml_kem_1024::EncapsKey::try_from_bytes(bytes).map_err(|_| KemError::Malformed)
 }
 
@@ -76,7 +81,8 @@ pub fn kem_decapsulate(
     keypair: &KemKeypair,
     ciphertext: &[u8; ml_kem_1024::CT_LEN],
 ) -> Result<SymmetricKey, KemError> {
-    let ct = ml_kem_1024::CipherText::try_from_bytes(*ciphertext).map_err(|_| KemError::Malformed)?;
+    let ct =
+        ml_kem_1024::CipherText::try_from_bytes(*ciphertext).map_err(|_| KemError::Malformed)?;
     let shared_secret = keypair
         .decaps_key
         .try_decaps(&ct)

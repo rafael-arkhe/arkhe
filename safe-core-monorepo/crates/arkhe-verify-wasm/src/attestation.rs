@@ -270,9 +270,14 @@ pub fn attestation_subject_for_suite(
     buf
 }
 
-/// O subject de uma atestação, em bytes — para que um signatário consiga montar
-/// exatamente os bytes que precisam ser assinados.
-pub fn attestation_subject_of(attestation_json: &str) -> Result<(Vec<u8>, Attestation), VerifyError> {
+/// O subject de uma atestação, em hex — para que um signatário JavaScript
+/// consiga montar exatamente os bytes que precisam ser assinados.
+///
+/// Devolve `Err` se o payload não for base64 válido ou a raiz não for hex de
+/// 32 bytes.
+pub fn attestation_subject_of(
+    attestation_json: &str,
+) -> Result<(Vec<u8>, Attestation), VerifyError> {
     let attestation: Attestation = serde_json::from_str(attestation_json)
         .map_err(|err| VerifyError::InvalidJson(err.to_string()))?;
     let payload = decode_base64(&attestation.payload_b64)?;
@@ -507,7 +512,10 @@ pub fn verify_parsed_attestation_inner(
 ///
 /// Nunca falha de forma abrupta: uma entrada malformada produz um relatório
 /// com `ok: false` e a causa em `error`.
-pub fn verify_attestation_inner(attestation_json: &str, trust_root: &TrustRoot) -> AttestationReport {
+pub fn verify_attestation_inner(
+    attestation_json: &str,
+    trust_root: &TrustRoot,
+) -> AttestationReport {
     let attestation: Attestation = match serde_json::from_str(attestation_json) {
         Ok(attestation) => attestation,
         Err(err) => return AttestationReport::rejected(format!("entrada: JSON inválido: {err}")),
@@ -522,9 +530,7 @@ mod tests {
     use super::*;
     use crate::encoding::encode_hex;
     use crate::merkle::merkle_root_from_leaves;
-    use ct_merkle::mem_backed_tree::MemoryBackedTree;
     use ed25519_dalek::{Signer, SigningKey};
-    use sha2::Sha256;
 
     fn signing_key(seed: u8) -> SigningKey {
         SigningKey::from_bytes(&[seed; 32])
@@ -548,13 +554,14 @@ mod tests {
         let payload = leaves[2].clone();
         let leaf_index = 2u64;
 
-        let mut tree = MemoryBackedTree::<Sha256, Vec<u8>>::new();
-        for leaf in &leaves {
-            tree.push(leaf.clone());
-        }
-        let tree_size = tree.len();
+        let tree_size = leaves.len() as u64;
         let root = merkle_root_from_leaves(&leaves);
-        let proof = tree.prove_inclusion(leaf_index as usize).as_bytes().to_vec();
+        let proof: Vec<u8> =
+            arkhe_verify_primitives::merkle::inclusion_proof(&leaves, leaf_index as usize)
+                .expect("valid leaf index")
+                .into_iter()
+                .flatten()
+                .collect();
 
         let digest = sha256_bytes(&payload);
         let subject = attestation_subject(&digest, &root, leaf_index, tree_size);
@@ -582,7 +589,8 @@ mod tests {
         })
         .to_string();
 
-        let trust_root = serde_json::json!([public_hex(1), public_hex(2), public_hex(3)]).to_string();
+        let trust_root =
+            serde_json::json!([public_hex(1), public_hex(2), public_hex(3)]).to_string();
 
         Fixture { json, trust_root }
     }
@@ -782,7 +790,12 @@ mod tests {
         );
         let report = verify_attestation_inner(&json, &trust_root_of(&fixture));
         assert_eq!(
-            (report.sha256, report.signature, report.inclusion, report.quorum),
+            (
+                report.sha256,
+                report.signature,
+                report.inclusion,
+                report.quorum
+            ),
             (false, true, true, true)
         );
         assert!(report.error.expect("causa").contains("sha256"));
@@ -837,8 +850,8 @@ mod tests {
         let fixture = valid_fixture();
         // A prova não entra no subject, então mexer nela isola o estágio 3.
         let mut proof = crate::encoding::decode_hex(
-            serde_json::from_str::<serde_json::Value>(&fixture.json)
-                .expect("parse")["merkle_proof_hex"]
+            serde_json::from_str::<serde_json::Value>(&fixture.json).expect("parse")
+                ["merkle_proof_hex"]
                 .as_str()
                 .expect("string"),
         )
@@ -853,7 +866,12 @@ mod tests {
         );
         let report = verify_attestation_inner(&json, &trust_root_of(&fixture));
         assert_eq!(
-            (report.sha256, report.signature, report.inclusion, report.quorum),
+            (
+                report.sha256,
+                report.signature,
+                report.inclusion,
+                report.quorum
+            ),
             (true, true, false, true)
         );
         assert!(report.error.expect("causa").contains("inclusion"));
@@ -868,7 +886,12 @@ mod tests {
         let json = with_field(&fixture.json, "merkle_leaf_index", serde_json::json!(4));
         let report = verify_attestation_inner(&json, &trust_root_of(&fixture));
         assert_eq!(
-            (report.sha256, report.signature, report.inclusion, report.quorum),
+            (
+                report.sha256,
+                report.signature,
+                report.inclusion,
+                report.quorum
+            ),
             (true, false, false, false)
         );
     }
@@ -883,7 +906,10 @@ mod tests {
         );
         let report = verify_attestation_inner(&json, &trust_root_of(&fixture));
         assert!(!report.ok);
-        assert!(!report.sha256, "o digest declarado não bate com o novo payload");
+        assert!(
+            !report.sha256,
+            "o digest declarado não bate com o novo payload"
+        );
         assert!(!report.inclusion);
     }
 
@@ -949,7 +975,12 @@ mod tests {
         let report = verify_attestation_inner("isto não é json", &TrustRoot::default());
         assert!(!report.ok);
         assert_eq!(
-            (report.sha256, report.signature, report.inclusion, report.quorum),
+            (
+                report.sha256,
+                report.signature,
+                report.inclusion,
+                report.quorum
+            ),
             (false, false, false, false)
         );
         assert!(report.error.expect("causa").contains("JSON inválido"));
@@ -959,7 +990,9 @@ mod tests {
     fn a_missing_field_is_reported_as_invalid_json() {
         let fixture = valid_fixture();
         let mut root: serde_json::Value = serde_json::from_str(&fixture.json).expect("parse");
-        root.as_object_mut().expect("objeto").remove("merkle_root_hex");
+        root.as_object_mut()
+            .expect("objeto")
+            .remove("merkle_root_hex");
         let report = verify_attestation_inner(&root.to_string(), &trust_root_of(&fixture));
         assert!(!report.ok);
         assert!(report.error.expect("causa").contains("JSON inválido"));
@@ -1034,10 +1067,12 @@ mod tests {
             root["signature_hex"].as_str().expect("string").to_string()
         })
         .expect("hex");
-        assert!(
-            crate::signature::verify_with_key(&subject, &signature, &signing_key(1).verifying_key().to_bytes())
-                .is_ok()
-        );
+        assert!(crate::signature::verify_with_key(
+            &subject,
+            &signature,
+            &signing_key(1).verifying_key().to_bytes()
+        )
+        .is_ok());
     }
 
     #[test]
@@ -1056,7 +1091,12 @@ mod tests {
         let json = with_field(&fixture.json, "quorum_threshold", serde_json::json!(3));
         let report = verify_attestation_inner(&json, &root);
         assert_eq!(
-            (report.sha256, report.signature, report.inclusion, report.quorum),
+            (
+                report.sha256,
+                report.signature,
+                report.inclusion,
+                report.quorum
+            ),
             (true, true, true, false)
         );
 
@@ -1068,14 +1108,19 @@ mod tests {
         );
         let report = verify_attestation_inner(&json, &root);
         assert_eq!(
-            (report.sha256, report.signature, report.inclusion, report.quorum),
+            (
+                report.sha256,
+                report.signature,
+                report.inclusion,
+                report.quorum
+            ),
             (true, false, true, true)
         );
 
         // Só a inclusão quebrada (prova adulterada, subject intacto).
         let mut proof = crate::encoding::decode_hex(
-            serde_json::from_str::<serde_json::Value>(&fixture.json)
-                .expect("parse")["merkle_proof_hex"]
+            serde_json::from_str::<serde_json::Value>(&fixture.json).expect("parse")
+                ["merkle_proof_hex"]
                 .as_str()
                 .expect("string"),
         )
@@ -1088,7 +1133,12 @@ mod tests {
         );
         let report = verify_attestation_inner(&json, &root);
         assert_eq!(
-            (report.sha256, report.signature, report.inclusion, report.quorum),
+            (
+                report.sha256,
+                report.signature,
+                report.inclusion,
+                report.quorum
+            ),
             (true, true, false, true)
         );
 
@@ -1100,7 +1150,12 @@ mod tests {
         );
         let report = verify_attestation_inner(&json, &root);
         assert_eq!(
-            (report.sha256, report.signature, report.inclusion, report.quorum),
+            (
+                report.sha256,
+                report.signature,
+                report.inclusion,
+                report.quorum
+            ),
             (false, true, true, true)
         );
     }
@@ -1152,7 +1207,10 @@ mod tests {
 
             let without_digest =
                 verify_parsed_attestation_inner(&parsed, payload.as_deref(), None, &root);
-            assert_eq!(without_digest, expected, "caso {label} sem precomputed_digest");
+            assert_eq!(
+                without_digest, expected,
+                "caso {label} sem precomputed_digest"
+            );
 
             let precomputed = payload.as_ref().ok().map(|bytes| sha256_bytes(bytes));
             let with_digest =

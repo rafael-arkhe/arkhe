@@ -159,6 +159,9 @@ mod tests {
                 .expect("parse");
         assert_eq!(value["ok"], false);
         assert_eq!(value["trusted"], false);
-        assert!(value["error"].as_str().expect("string").contains("trust root"));
+        assert!(value["error"]
+            .as_str()
+            .expect("string")
+            .contains("trust root"));
     }
 }

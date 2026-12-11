@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 
 import yaml
-from flask import Flask, jsonify, render_template
+from flask import Flask, abort, jsonify, render_template, send_from_directory
 
 from sophia_local.orchestrator import LocalOrchestrator
 from sophia_local.edge_vision import EdgeVisionClient
@@ -21,8 +21,16 @@ from sophia_local.security.integrity import IntegrityMonitor
 
 app = Flask(__name__)
 
+# --- Assets compartilhados de acessibilidade (read-only allowlist) ---
+SHARED_WEB_DIR = Path(__file__).resolve().parents[2] / "web" / "shared"
+ALLOWED_SHARED_ASSETS = frozenset({
+    "dashboard_a11y_controls.js",
+    "dashboard_a11y_controls.css",
+})
+
 # --- Estado em runtime (configurável por env) ---
 BASE_DIR = Path(__file__).resolve().parent.parent
+SHARED_REFLOW_CSS_PATH = BASE_DIR.parent / "web" / "shared" / "dashboard-reflow.css"
 CONFIG_PATH = Path(__file__).resolve().parent.parent.parent / "config" / "sophia.yaml"
 CONFIG: Dict[str, Any] = {}
 if CONFIG_PATH.exists():
@@ -69,6 +77,13 @@ def _start_background() -> None:
 @app.route("/")
 def index() -> str:
     return render_template("dashboard.html")
+
+
+@app.route("/shared/<path:filename>", methods=["GET"])
+def shared_asset(filename: str) -> Any:
+    if filename not in ALLOWED_SHARED_ASSETS:
+        abort(404)
+    return send_from_directory(SHARED_WEB_DIR, filename)
 
 
 @app.route("/api/status")

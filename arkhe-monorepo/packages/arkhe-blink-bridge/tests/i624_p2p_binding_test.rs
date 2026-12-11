@@ -10,10 +10,11 @@
 //! malha foi verificada no bloco 1056) — nenhuma chave/PeerId é fabricado.
 
 use arkhe_blink_bridge::{
-    AnthActionType, AnthRiskLevel, ArkheError, ArkheVerifier, UnifiedBlinkBridge, UnifiedTransaction,
+    AnthActionType, AnthRiskLevel, ArkheError, ArkheVerifier, UnifiedBlinkBridge,
+    UnifiedTransaction,
 };
 use arkhe_p2p::identity::Identity;
-use arkhe_p2p::messages::{Payload, P2PMessage, Transaction};
+use arkhe_p2p::messages::{P2PMessage, Payload, Transaction};
 
 fn now() -> u64 {
     std::time::SystemTime::now()
@@ -59,12 +60,19 @@ fn registered_peer_is_bound_and_signed_message_verifies() {
     vault.register_key("node-a", &node);
 
     // (a) PeerId do dono registado.
-    assert!(vault.verify_peer_binding("node-a", &node.peer_id().to_bytes()).is_ok());
-    assert_eq!(vault.peer_id_bytes("node-a"), Some(node.peer_id().to_bytes()));
+    assert!(vault
+        .verify_peer_binding("node-a", &node.peer_id().to_bytes())
+        .is_ok());
+    assert_eq!(
+        vault.peer_id_bytes("node-a"),
+        Some(node.peer_id().to_bytes())
+    );
 
     // (b+c) mensagem assinada pela chave registada, dentro da janela.
     let message = message_from(&node, now());
-    assert!(vault.verify_signed_message("node-a", &message, now(), 60).is_ok());
+    assert!(vault
+        .verify_signed_message("node-a", &message, now(), 60)
+        .is_ok());
 }
 
 #[test]
@@ -135,5 +143,8 @@ fn blink_transaction_rejects_unregistered_key() {
     // Mesmo fluxo, key_id fora do cofre: I624 violado na camada ARKHE.
     let mut bridge = UnifiedBlinkBridge::new();
     let err = bridge.process_transaction(unified_tx("ghost")).unwrap_err();
-    assert!(matches!(err, arkhe_blink_bridge::BridgeError::Arkhe(ArkheError::KeyNotFound)));
+    assert!(matches!(
+        err,
+        arkhe_blink_bridge::BridgeError::Arkhe(ArkheError::KeyNotFound)
+    ));
 }

@@ -1,15 +1,14 @@
 //! §2.1 — `verify_signature`: Ed25519 conferido contra um trust root.
 
-use ed25519_dalek::{Signature, VerifyingKey};
-use fips204::ml_dsa_65;
-use fips204::traits::{SerDes, Verifier as Fips204Verifier};
-use serde::{Deserialize, Serialize};
+use arkhe_verify_primitives::signature::{
+    verify_ed25519_strict, SignatureError, ED25519_SIGNATURE_LEN as PRIMITIVE_SIGNATURE_LEN,
+};
 
 use crate::encoding::{decode_fixed_hex, decode_hex, ML_DSA_65_PK_LEN, PUBLIC_KEY_HEX_LEN};
 use crate::error::VerifyError;
 
 /// Tamanho de uma assinatura Ed25519, em bytes.
-pub const ED25519_SIGNATURE_LEN: usize = 64;
+pub const ED25519_SIGNATURE_LEN: usize = PRIMITIVE_SIGNATURE_LEN;
 
 /// Tamanho de uma assinatura ML-DSA-65 (NIST FIPS 204), em bytes.
 pub const ML_DSA_65_SIGNATURE_LEN: usize = ml_dsa_65::SIG_LEN;
@@ -119,22 +118,15 @@ pub fn verify_with_key(
     signature: &[u8],
     key_bytes: &[u8; PUBLIC_KEY_HEX_LEN],
 ) -> Result<(), VerifyError> {
-    let verifying_key =
-        VerifyingKey::from_bytes(key_bytes).map_err(|_| VerifyError::InvalidPublicKey)?;
-
-    let actual = signature.len();
-    if actual != ED25519_SIGNATURE_LEN {
-        return Err(VerifyError::WrongLength {
-            expected: ED25519_SIGNATURE_LEN,
-            actual,
-        });
-    }
-    let signature =
-        Signature::from_slice(signature).map_err(|_| VerifyError::InvalidSignature)?;
-
-    verifying_key
-        .verify_strict(message, &signature)
-        .map_err(|_| VerifyError::InvalidSignature)
+    verify_ed25519_strict(message, signature, key_bytes).map_err(|err| match err {
+        SignatureError::InvalidPublicKey => VerifyError::InvalidPublicKey,
+        SignatureError::WeakPublicKey | SignatureError::InvalidSignature => {
+            VerifyError::InvalidSignature
+        }
+        SignatureError::WrongSignatureLength { expected, actual } => {
+            VerifyError::WrongLength { expected, actual }
+        }
+    })
 }
 
 /// Confere uma assinatura Ed25519 **e** que a chave está no trust root.

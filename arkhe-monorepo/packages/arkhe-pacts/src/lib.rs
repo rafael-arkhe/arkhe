@@ -33,6 +33,7 @@
 //! 972-ARKHE-BITCOIN. Este crate testa as *propriedades* do compromisso, não a
 //! criptografia da assinatura.
 
+#![warn(missing_docs)]
 use rand::RngCore;
 use sha2::{Digest, Sha256};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -137,7 +138,10 @@ mod tests {
     fn test_bip322_time_binding() {
         let proof = Bip322Proof::sign("bc1q...", "PACT commitment");
         let deadline = proof.timestamp + 1000;
-        assert!(proof.is_before(deadline), "Prova deve ser anterior ao deadline");
+        assert!(
+            proof.is_before(deadline),
+            "Prova deve ser anterior ao deadline"
+        );
 
         sleep(Duration::from_secs(2));
         assert!(

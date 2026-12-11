@@ -32,7 +32,10 @@ pub enum DispatchError<E: std::fmt::Display + std::fmt::Debug> {
 /// Runs `handler.handle(msg)` inside `catch_unwind`. A panic is logged
 /// (`tracing::error!`) and converted to `Err(DispatchError::Panic)` instead
 /// of propagating and aborting whatever called `dispatch`.
-pub fn dispatch<H: MessageHandler>(handler: &H, msg: &SignedMessage) -> Result<H::Response, DispatchError<H::Error>> {
+pub fn dispatch<H: MessageHandler>(
+    handler: &H,
+    msg: &SignedMessage,
+) -> Result<H::Response, DispatchError<H::Error>> {
     match std::panic::catch_unwind(AssertUnwindSafe(|| handler.handle(msg))) {
         Ok(Ok(response)) => Ok(response),
         Ok(Err(e)) => Err(DispatchError::Handler(e)),
@@ -63,7 +66,11 @@ mod tests {
         use arkhe_crypto_pqc::generate_hybrid_keypair;
 
         let kp = generate_hybrid_keypair().unwrap();
-        let msg = Message { sender_id: "vm-1".to_string(), nonce: 1, payload: b"hello".to_vec() };
+        let msg = Message {
+            sender_id: "vm-1".to_string(),
+            nonce: 1,
+            payload: b"hello".to_vec(),
+        };
         sign_message(&kp, &msg).unwrap()
     }
 
@@ -113,8 +120,12 @@ mod tests {
     fn panicking_handler_does_not_abort_dispatch() {
         // The real assertion: this test itself does not crash/abort even
         // though the handler panics internally — catch_unwind contained it.
-        let result = std::panic::catch_unwind(|| dispatch(&PanickingHandler, &sample_signed_message()));
-        assert!(result.is_ok(), "dispatch() itself must not panic even when the handler does");
+        let result =
+            std::panic::catch_unwind(|| dispatch(&PanickingHandler, &sample_signed_message()));
+        assert!(
+            result.is_ok(),
+            "dispatch() itself must not panic even when the handler does"
+        );
         assert!(matches!(result.unwrap(), Err(DispatchError::Panic(_))));
     }
 }

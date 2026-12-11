@@ -4,16 +4,26 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Catedral OS v9.8 — A Tela Infinita + ICCID</title>
+    <link rel="stylesheet" href="/shared/dashboard_a11y_controls.css">
     <script src="https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.9.0/p5.min.js"></script>
+    <script src="/shared/dashboard_a11y_controls.js"></script>
     <style>
-        *, *::before, *::after { box-sizing: border-box; }
-        body { margin: 0; min-height: 100vh; overflow: auto; background: #0a0a0a; color: #e1e2e7;
-               font-family: 'Courier New', monospace; }
-        main { position: relative; min-height: 100vh; width: 100%; }
+        body { margin: 0; min-height: 100vh; overflow-y: auto; overflow-x: clip; background: #0a0a0a; color: #e1e2e7;
+               font-family: 'Courier New', monospace; font-size: 0.875rem; }
+        main { position: relative; z-index: 1; min-height: 100vh; width: 100%; padding: 1rem;
+               display: grid;
+               grid-template-columns: minmax(0, 24rem) minmax(0, 1fr);
+               grid-template-rows: auto 1fr auto;
+               grid-template-areas:
+                   "info controls"
+                   ". ."
+                   "iccid netinfo";
+               gap: 1rem;
+               align-items: start; }
         #canvas-container { position: fixed; inset: 0; display: flex; align-items: center;
                             justify-content: center; z-index: 0; pointer-events: none; }
         #canvas-container canvas { display: block; max-width: 100%; height: auto !important; }
-        #info { position: absolute; top: 16px; left: 16px; z-index: 100;
+        #info { position: absolute; top: 64px; left: 16px; z-index: 100;
                 background: rgba(12,14,18,0.88); padding: 16px; border-radius: 10px;
                 border: 1px solid rgba(100,255,218,0.45); font-size: 12px; line-height: 1.8;
                 max-width: 380px; }
@@ -24,12 +34,6 @@
         .axiom { color: #64ffda; font-weight: bold; }
         .label { color: #bac9cc; }
         .value { color: #64ffda; }
-        #motion-controls { position: absolute; top: 16px; right: 16px; z-index: 100; }
-        #motion-toggle-btn { width: auto; padding: 8px 14px; background: rgba(12,14,18,0.88);
-                             border: 1px solid #64ffda; border-radius: 8px; color: #64ffda;
-                             font-family: inherit; font-size: 12px; font-weight: bold;
-                             cursor: pointer; }
-        #motion-toggle-btn:hover { background: #1d2023; color: #c3f5ff; }
         #netinfo { position: absolute; bottom: 16px; right: 16px; z-index: 100;
                    background: rgba(12,14,18,0.88); padding: 12px 14px; border-radius: 10px;
                    border: 1px solid rgba(100,255,218,0.45); font-size: 12px; line-height: 1.7; }
@@ -38,23 +42,22 @@
                        border: 1px solid rgba(100,255,218,0.45); width: 340px; max-width: calc(100vw - 32px); }
         label[for="iccid-input"] { display: block; font-size: 12px; color: #bac9cc;
                                    margin-bottom: 6px; font-weight: bold; }
-        input { width: 100%; padding: 8px 10px; margin-bottom: 10px; background: #111111;
+        #iccid-panel input { width: 100%; padding: 8px 10px; margin-bottom: 10px; background: #111111;
                 border: 1px solid #849396; border-radius: 6px; color: #ffffff;
                 font-family: inherit; font-size: 13px; }
-        button { width: 100%; padding: 9px 12px; background: #64ffda; border: 1px solid #64ffda;
+        #iccid-panel button { width: 100%; padding: 9px 12px; background: #64ffda; border: 1px solid #64ffda;
                  border-radius: 6px; color: #001f24; font-family: inherit; font-weight: bold;
                  cursor: pointer; }
-        button:hover { background: #c3f5ff; border-color: #c3f5ff; }
-        input:focus-visible, button:focus-visible { outline: 2px solid #64ffda; outline-offset: 2px; }
-        input:focus-visible { border-color: #64ffda; }
+        #iccid-panel button:hover { background: #c3f5ff; border-color: #c3f5ff; }
+        #iccid-panel input:focus-visible, #iccid-panel button:focus-visible { outline: 2px solid #64ffda; outline-offset: 2px; }
+        #iccid-panel input:focus-visible { border-color: #64ffda; }
         #luhn-status { font-size: 12px; margin-bottom: 10px; color: #bac9cc; }
         #manifest-result { font-size: 12px; margin-top: 10px; color: #64ffda; word-break: break-word; }
 
         @media (max-width: 768px) {
             main { display: flex; flex-direction: column; gap: 12px; padding: 12px; }
             #canvas-container { position: relative; inset: auto; width: 100%; order: 4; }
-            #motion-controls { position: static; order: 0; }
-            #motion-toggle-btn { width: 100%; }
+            #a11y-control-bar { order: 0; border-radius: 8px; border: 1px solid #1c2541; }
             #info { position: static; max-width: 100%; width: 100%; order: 1; }
             #iccid-panel { position: static; width: 100%; max-width: 100%; order: 2; }
             #netinfo { position: static; width: 100%; order: 3; }
@@ -65,9 +68,10 @@
     <main>
         <div id="canvas-container" aria-hidden="true"></div>
 
-        <div id="motion-controls">
-            <button id="motion-toggle-btn" type="button" aria-pressed="false">⏸ Pausar Animação</button>
-        </div>
+        <section id="a11y-control-bar" aria-label="Controles de atualização e acessibilidade">
+            <div id="a11y-status-live" class="arkhe-a11y-sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
+            <div id="a11y-alert-live" class="arkhe-a11y-sr-only" role="alert" aria-live="assertive" aria-atomic="true"></div>
+        </section>
 
         <section id="info" aria-labelledby="main-heading">
             <h1 id="main-heading"><span aria-hidden="true">🏛️</span> Substrato 203 — A Tela Infinita (v9.8)</h1>
@@ -79,7 +83,7 @@
             <div><span class="axiom">VI.</span> <span class="label">Identidade:</span> ICCID + IIN</div>
             <div><span class="axiom">VII.</span> <span class="label">Colheita:</span> EH-CRSN</div>
             <div><span class="axiom">VIII.</span> <span class="label">Segurança:</span> AES + JWT</div>
-            <div style="margin-top: 10px; border-top: 1px solid #3b494c; padding-top: 10px;">
+            <div class="info-metrics">
                 <div><span class="label">α:</span> <span class="value" id="m-alpha">0.00</span></div>
                 <div><span class="label">Estado:</span> <span class="value" id="m-state">COERENTE</span></div>
                 <div><span class="label">Veto:</span> <span class="value" id="m-veto">ARMADO</span></div>
@@ -91,7 +95,7 @@
             <h2 id="iccid-heading"><span aria-hidden="true">🪪</span> Substrato 211 — Manifestação</h2>
             <form id="iccid-form" novalidate>
                 <label for="iccid-input">ICCID (18-22 dígitos)</label>
-                <input type="text" id="iccid-input" inputmode="numeric" placeholder="ICCID (18-22 dígitos)" value="89441111222233334446">
+                <input type="text" id="iccid-input" inputmode="numeric" placeholder="ICCID (18-22 dígitos)" value="89441111222233334446" aria-describedby="luhn-status manifest-result" aria-invalid="false" required>
                 <div id="luhn-status" role="status" aria-live="polite">Aguardando validação Luhn...</div>
                 <button type="submit">Manifestar Identidade Soberana</button>
                 <div id="manifest-result" role="status" aria-live="polite"></div>
@@ -105,40 +109,11 @@
         </aside>
     </main>
 
+    <script src="../catedral_shared/clareira_fractal.js"></script>
     <script>
-        let t = 0, d = 20, W, w = 200, systemAlpha = 0.3;
         let jwtToken = null;
-        const reducedMotionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
-        let isPaused = reducedMotionQuery.matches;
 
-        function updateMotionButton() {
-            const btn = document.getElementById('motion-toggle-btn');
-            if (!btn) return;
-            btn.setAttribute('aria-pressed', String(isPaused));
-            btn.textContent = isPaused ? '▶ Retomar Animação' : '⏸ Pausar Animação';
-        }
-
-        function setAnimationPaused(paused) {
-            isPaused = paused;
-            updateMotionButton();
-            if (isPaused) {
-                if (typeof noLoop === 'function') noLoop();
-            } else {
-                if (typeof loop === 'function') loop();
-            }
-        }
-
-        function initControls() {
-            updateMotionButton();
-            const motionBtn = document.getElementById('motion-toggle-btn');
-            if (motionBtn) {
-                motionBtn.addEventListener('click', () => setAnimationPaused(!isPaused));
-            }
-            if (typeof reducedMotionQuery.addEventListener === 'function') {
-                reducedMotionQuery.addEventListener('change', (e) => {
-                    if (e.matches) setAnimationPaused(true);
-                });
-            }
+        function initIccidControls() {
             const iccidInput = document.getElementById('iccid-input');
             if (iccidInput) {
                 iccidInput.addEventListener('input', validateLuhn);
@@ -150,25 +125,6 @@
                     e.preventDefault();
                     manifestICCID();
                 });
-            }
-        }
-
-        if (document.readyState === 'loading') {
-            document.addEventListener('DOMContentLoaded', initControls);
-        } else {
-            initControls();
-        }
-
-        function setup() {
-            const cnv = createCanvas(W = w * 2, W);
-            const container = document.getElementById('canvas-container');
-            if (container) cnv.parent(container);
-            colorMode(HSB);
-            setInterval(fetchData, 2000);
-            login();
-            if (isPaused) {
-                noLoop();
-                redraw();
             }
         }
 
@@ -200,25 +156,36 @@
         }
 
         function validateLuhn() {
-            let iccid = document.getElementById('iccid-input').value;
-            let statusDiv = document.getElementById('luhn-status');
+            const iccidInput = document.getElementById('iccid-input');
+            const iccid = iccidInput.value;
+            const statusDiv = document.getElementById('luhn-status');
+            const resultDiv = document.getElementById('manifest-result');
+            if (resultDiv && resultDiv.textContent) {
+                resultDiv.textContent = '';
+            }
             if (luhnChecksum(iccid)) {
+                iccidInput.setAttribute('aria-invalid', 'false');
                 statusDiv.textContent = '✅ ICCID Válido (Luhn OK)';
                 statusDiv.style.color = '#64ffda';
             } else {
+                iccidInput.setAttribute('aria-invalid', 'true');
                 statusDiv.textContent = '❌ ICCID Inválido';
                 statusDiv.style.color = '#ff8a80';
             }
         }
 
         async function manifestICCID() {
-            let iccid = document.getElementById('iccid-input').value;
-            let resultDiv = document.getElementById('manifest-result');
+            const iccidInput = document.getElementById('iccid-input');
+            const iccid = iccidInput.value;
+            const resultDiv = document.getElementById('manifest-result');
             if (!luhnChecksum(iccid)) {
+                iccidInput.setAttribute('aria-invalid', 'true');
                 resultDiv.textContent = "❌ ICCID inválido! Corrija antes de manifestar.";
                 resultDiv.style.color = '#ff8a80';
+                iccidInput.focus();
                 return;
             }
+            iccidInput.setAttribute('aria-invalid', 'false');
             resultDiv.style.color = '#64ffda';
             resultDiv.textContent = "⏳ Manifestando...";
             try {
@@ -257,7 +224,8 @@
                 if (response.status !== 200) return;
                 let data = await response.json();
 
-                systemAlpha = data.network ? data.network.alpha_network : 0.3;
+                const systemAlpha = data.network ? data.network.alpha_network : 0.3;
+                ClareiraFractal.setAlpha(systemAlpha);
                 document.getElementById('m-alpha').textContent = systemAlpha.toFixed(3);
                 document.getElementById('m-state').textContent =
                     systemAlpha > 0.95 ? '🛑 VETO' :
@@ -265,6 +233,7 @@
                     systemAlpha > 0.70 ? '⚠️ CRÍTICO' : '✅ COERENTE';
                 document.getElementById('m-veto').textContent =
                     systemAlpha > 0.95 ? '🛑 KILL-SWITCH' : 'ARMADO';
+                announceCriticalState(systemAlpha);
 
                 if (data.network && data.network.quantum) {
                     let q = data.network.quantum;
@@ -278,27 +247,18 @@
                     document.getElementById('net-nodes').textContent = data.network.active_nodes;
                 }
             } catch (e) {
-                systemAlpha = 0.3 + 0.5 * Math.abs(Math.sin(t / 100));
+                const systemAlpha = 0.3 + 0.5 * Math.abs(Math.sin(ClareiraFractal.getTime() / 100));
+                ClareiraFractal.setAlpha(systemAlpha);
                 document.getElementById('m-alpha').textContent = systemAlpha.toFixed(3) + ' (auto)';
+                announceCriticalState(systemAlpha);
             }
         }
 
-        function draw() {
-            background(w * sin(t / 31), .1);
-            F = u => tan(t / 71) * d * (int(u / d) % 2 ? -1 : 1);
-            strokeWeight(d - 2);
-            for (let x = 0; x < W; x += d) {
-                for (let y = 0; y < W; y += d) {
-                    M = mag(x - w, y - w);
-                    stroke(M / w * 360, w, w, .4);
-                    let r = w * (1.1 - systemAlpha * 0.5);
-                    M < r ? point(x + F(y), y + F(x)) : 0;
-                }
-            }
-            if (!isPaused) {
-                t++;
-            }
-        }
+        ClareiraFractal.init({
+            onInit: initIccidControls,
+            onSetup: login,
+            fetchMetrics: fetchData,
+        });
     </script>
 </body>
 </html>

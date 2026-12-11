@@ -11,3 +11,6 @@ description = "FI-050 — core types for the RSI iteration loop: artifacts, eval
 arkhe-core = { path = "../arkhe-core" }
 serde = { workspace = true }
 thiserror = { workspace = true }
+
+[lints]
+workspace = true

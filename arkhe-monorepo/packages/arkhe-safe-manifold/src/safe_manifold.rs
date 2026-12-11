@@ -5,9 +5,9 @@
 //! implement complex tori, holomorphic maps, or minimal models over DVRs.
 //! It projects security states into equivalence classes using bounded arithmetic.
 
-use serde::{Deserialize, Serialize};
-use crate::invariants::{SystemState, SystemConfig, ManifoldError};
 use crate::escape_region::EscapeRegion;
+use crate::invariants::{ManifoldError, SystemConfig, SystemState};
+use serde::{Deserialize, Serialize};
 
 /// Weight vector for the 16-dimensional observer defect computation.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -110,14 +110,30 @@ impl DefectConfig {
     /// Compute total penalty for violated invariants.
     pub fn compute_penalty(&self, state: &SystemState) -> f64 {
         let mut penalty = 0.0;
-        if !state.check_i05() { penalty += self.pii_penalty; }
-        if !state.check_i10() { penalty += self.sbom_penalty; }
-        if !state.check_i11() { penalty += self.model_hash_penalty; }
-        if !state.check_i12() { penalty += self.audit_penalty; }
-        if !state.check_i13() { penalty += self.supply_chain_penalty; }
-        if !state.check_i14() { penalty += self.provenance_penalty; }
-        if !state.check_i15() { penalty += self.bias_penalty; }
-        if !state.check_i16() { penalty += self.explainability_penalty; }
+        if !state.check_i05() {
+            penalty += self.pii_penalty;
+        }
+        if !state.check_i10() {
+            penalty += self.sbom_penalty;
+        }
+        if !state.check_i11() {
+            penalty += self.model_hash_penalty;
+        }
+        if !state.check_i12() {
+            penalty += self.audit_penalty;
+        }
+        if !state.check_i13() {
+            penalty += self.supply_chain_penalty;
+        }
+        if !state.check_i14() {
+            penalty += self.provenance_penalty;
+        }
+        if !state.check_i15() {
+            penalty += self.bias_penalty;
+        }
+        if !state.check_i16() {
+            penalty += self.explainability_penalty;
+        }
         penalty
     }
 
@@ -221,7 +237,9 @@ pub struct SafeManifold {
 }
 
 impl Default for SafeManifold {
-    fn default() -> Self { Self::new() }
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl SafeManifold {
@@ -289,11 +307,21 @@ impl SafeManifold {
     fn is_on_theta(&self, state: &SystemState) -> bool {
         let t = &self.theta_thresholds;
         let mut theta_count = 0;
-        if state.token_budget < t.token_theta { theta_count += 1; }
-        if state.agent_count > t.agent_theta  { theta_count += 1; }
-        if state.sandbox_fuel < t.fuel_theta  { theta_count += 1; }
-        if state.entropy_bits < t.entropy_theta { theta_count += 1; }
-        if state.rate_limit_remaining < t.rate_theta { theta_count += 1; }
+        if state.token_budget < t.token_theta {
+            theta_count += 1;
+        }
+        if state.agent_count > t.agent_theta {
+            theta_count += 1;
+        }
+        if state.sandbox_fuel < t.fuel_theta {
+            theta_count += 1;
+        }
+        if state.entropy_bits < t.entropy_theta {
+            theta_count += 1;
+        }
+        if state.rate_limit_remaining < t.rate_theta {
+            theta_count += 1;
+        }
         theta_count > 0
     }
 
@@ -304,9 +332,22 @@ impl SafeManifold {
         let w = &self.weights;
 
         let weights = [
-            w.token, w.agent, w.fuel, w.entropy, w.pii, w.signature,
-            w.rate, w.model, w.pqc, w.sbom, w.model_hash, w.audit_trail,
-            w.supply_chain, w.provenance, w.bias, w.explainability,
+            w.token,
+            w.agent,
+            w.fuel,
+            w.entropy,
+            w.pii,
+            w.signature,
+            w.rate,
+            w.model,
+            w.pqc,
+            w.sbom,
+            w.model_hash,
+            w.audit_trail,
+            w.supply_chain,
+            w.provenance,
+            w.bias,
+            w.explainability,
         ];
 
         let max_vals = [
@@ -330,7 +371,11 @@ impl SafeManifold {
 
         let mut sum = 0.0;
         for i in 0..16 {
-            let norm = if max_vals[i] <= 0.0 { 0.0 } else { ((iv[i] - av[i]) / max_vals[i]).abs().clamp(0.0, 1.0) };
+            let norm = if max_vals[i] <= 0.0 {
+                0.0
+            } else {
+                ((iv[i] - av[i]) / max_vals[i]).abs().clamp(0.0, 1.0)
+            };
             sum += weights[i] * norm * norm;
         }
         sum.sqrt()
@@ -385,7 +430,8 @@ impl SafeManifold {
         degraded.supply_chain_integrity = true;
         degraded.provenance_attested = true;
         degraded.bias_score = degraded.bias_score.min(self.config.max_bias_threshold);
-        degraded.explainability_score = degraded.explainability_score
+        degraded.explainability_score = degraded
+            .explainability_score
             .max(self.config.min_explainability_threshold);
         // I-17: drop capability usage that the manifest did not declare.
         degraded.used_capabilities = degraded
@@ -422,7 +468,10 @@ impl SafeManifold {
     }
 
     /// Explore critical regions of a state.
-    pub fn explore_critical_regions(&self, state: &SystemState) -> crate::explore_critical_regions::ExplorationResult {
+    pub fn explore_critical_regions(
+        &self,
+        state: &SystemState,
+    ) -> crate::explore_critical_regions::ExplorationResult {
         crate::explore_critical_regions::explore_critical_regions(state)
     }
 
@@ -550,9 +599,26 @@ mod tests {
     #[test]
     fn test_dimension_weights_sum_to_one() {
         let w = DimensionWeights::default();
-        let sum = w.token + w.agent + w.fuel + w.entropy + w.pii + w.signature
-            + w.rate + w.model + w.pqc + w.sbom + w.model_hash + w.audit_trail
-            + w.supply_chain + w.provenance + w.bias + w.explainability;
-        assert!((sum - 1.0).abs() < 1.0e-10, "weights must sum to 1.0, got {}", sum);
+        let sum = w.token
+            + w.agent
+            + w.fuel
+            + w.entropy
+            + w.pii
+            + w.signature
+            + w.rate
+            + w.model
+            + w.pqc
+            + w.sbom
+            + w.model_hash
+            + w.audit_trail
+            + w.supply_chain
+            + w.provenance
+            + w.bias
+            + w.explainability;
+        assert!(
+            (sum - 1.0).abs() < 1.0e-10,
+            "weights must sum to 1.0, got {}",
+            sum
+        );
     }
 }

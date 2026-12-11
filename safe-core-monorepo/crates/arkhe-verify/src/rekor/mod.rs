@@ -226,12 +226,14 @@ impl LogEntry {
     /// *impede* a verificação de acontecer, e não um veredito — ver a nota em
     /// [`crate::error`].
     pub fn inclusion_report(&self) -> Result<InclusionReport, RekorError> {
-        let proof = self.inclusion_proof().ok_or_else(|| RekorError::MalformedLogEntry {
-            reason: format!(
-                "a entrada do logIndex {} não traz inclusionProof",
-                self.log_index
-            ),
-        })?;
+        let proof = self
+            .inclusion_proof()
+            .ok_or_else(|| RekorError::MalformedLogEntry {
+                reason: format!(
+                    "a entrada do logIndex {} não traz inclusionProof",
+                    self.log_index
+                ),
+            })?;
         let leaf = self.leaf_bytes()?;
         let proof_bytes = proof.proof_bytes()?;
 
@@ -319,11 +321,15 @@ mod tests {
 
         // E o round-trip de volta preserva os nomes camelCase do Rekor.
         let restored: serde_json::Value =
-            serde_json::from_str(&serde_json::to_string(&entry).expect("serializa")).expect("parse");
+            serde_json::from_str(&serde_json::to_string(&entry).expect("serializa"))
+                .expect("parse");
         assert_eq!(restored["logIndex"], 42);
         assert_eq!(restored["logID"], "c0d23d6a");
         assert_eq!(restored["integratedTime"], 1_700_000_000u64);
-        assert_eq!(restored["verification"]["inclusionProof"]["rootHash"], "abab");
+        assert_eq!(
+            restored["verification"]["inclusionProof"]["rootHash"],
+            "abab"
+        );
     }
 
     #[test]
@@ -336,10 +342,7 @@ mod tests {
     fn a_body_that_is_not_base64_is_an_encoding_error() {
         let mut entry = entry_with_proof(Vec::new());
         entry.body = "!!!não é base64!!!".to_string();
-        assert!(matches!(
-            entry.leaf_bytes(),
-            Err(RekorError::Encoding(_))
-        ));
+        assert!(matches!(entry.leaf_bytes(), Err(RekorError::Encoding(_))));
     }
 
     #[test]

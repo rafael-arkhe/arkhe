@@ -17,6 +17,7 @@ use arkhe_recurrency::{ArousalRegime, RecurrencyEngine, RecurrencyTicket, Stimul
 use nalgebra::DVector;
 use tonic::{Request, Response, Status};
 
+#[allow(clippy::result_large_err)]
 pub mod proto {
     tonic::include_proto!("arkhe.recurrency.v1");
 }
@@ -76,7 +77,12 @@ fn to_proto_regime(r: ArousalRegime) -> i32 {
 ///   (clamped to `[1.0, 5.0]`); `1.0` when access already cleared.
 /// * `burnt_fuel` — abstract cost of the cycle, proportional to integrator
 ///   work (`steps × sites`), normalized so it stays a small float.
-fn policy_hints(ticket: &RecurrencyTicket, threshold: f64, steps: usize, sites: usize) -> (f64, f64) {
+fn policy_hints(
+    ticket: &RecurrencyTicket,
+    threshold: f64,
+    steps: usize,
+    sites: usize,
+) -> (f64, f64) {
     let suggested_gain = if ticket.access_granted {
         1.0
     } else if ticket.local_depth > 1e-12 && ticket.local_depth < threshold {
@@ -114,10 +120,15 @@ impl RecurrencyService for RecurrencyGrpcService {
             )));
         }
 
-        let ticket: RecurrencyTicket = engine.process_stimulus(StimulusId(req.stimulus_id), &embedding);
+        let ticket: RecurrencyTicket =
+            engine.process_stimulus(StimulusId(req.stimulus_id), &embedding);
 
-        let (suggested_gain, burnt_fuel) =
-            policy_hints(&ticket, engine.workspace.closure_threshold, engine.perception.steps, engine.perception.n);
+        let (suggested_gain, burnt_fuel) = policy_hints(
+            &ticket,
+            engine.workspace.closure_threshold,
+            engine.perception.steps,
+            engine.perception.n,
+        );
 
         let response = ProcessResponse {
             stimulus_id: ticket.stimulus_id.0,

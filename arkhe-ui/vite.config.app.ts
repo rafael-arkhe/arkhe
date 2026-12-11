@@ -1,5 +1,5 @@
-import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
+import { defineConfig, type Plugin } from 'vite';
 
 /**
  * Injecta `<link rel="preload">` para o binário `.wasm` emitido no build de
@@ -60,6 +60,9 @@ function preloadWasmPlugin(): Plugin {
  */
 export default defineConfig({
   plugins: [react(), preloadWasmPlugin()],
+  worker: {
+    format: 'es',
+  },
   build: {
     outDir: 'dist-app',
     emptyOutDir: true,

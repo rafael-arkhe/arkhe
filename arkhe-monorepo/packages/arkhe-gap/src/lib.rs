@@ -22,12 +22,12 @@ pub mod extremal;
 pub mod shielding;
 
 pub use extremal::{
-    EXTREMAL_8_QU4_REF, EXTREMAL_9_QU4_REF, BindKind, ExtremalBinding,
-    QEX_8_4_PLATEAU, QEX_9_4_UPPER_BOUND, STABILITY_EPS_8_QU4, STABILITY_EPS_9_QU4,
-    defect_maximal_mixing, extremal_8_4, extremal_9_4, local_stability_holds,
+    defect_maximal_mixing, extremal_8_4, extremal_9_4, local_stability_holds, BindKind,
+    ExtremalBinding, EXTREMAL_8_QU4_REF, EXTREMAL_9_QU4_REF, QEX_8_4_PLATEAU, QEX_9_4_UPPER_BOUND,
+    STABILITY_EPS_8_QU4, STABILITY_EPS_9_QU4,
 };
 pub use shielding::{
-    ARKHE_TWIST_DEG, COULOMB_SCREEN_REF, MAGIC_ANGLE_TBG_DEG, PRIMARY_SCREENING_DIST_NM,
-    SCREENING_DECAY_SCALE_NM, TBG_SCREEN_REF, CoulombShield, ShieldingProtocol,
-    is_suppressive_distance, requires_active_shielding, shielding_factor,
+    is_suppressive_distance, requires_active_shielding, shielding_factor, CoulombShield,
+    ShieldingProtocol, ARKHE_TWIST_DEG, COULOMB_SCREEN_REF, MAGIC_ANGLE_TBG_DEG,
+    PRIMARY_SCREENING_DIST_NM, SCREENING_DECAY_SCALE_NM, TBG_SCREEN_REF,
 };

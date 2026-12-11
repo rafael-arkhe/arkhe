@@ -1,12 +1,11 @@
 use arkhe_agi::{AgiCoordinator, FetchUrlTool, SessionHistory};
 use arkhe_core::{AlwaysAllowVerifier, InMemoryAgentMemory};
 use arkhe_inference::{
-    ChatMessage, FinishReason, InferenceEngine, InferenceRequest, InferenceResponse, InferenceResult, ModelId,
+    FinishReason, InferenceEngine, InferenceRequest, InferenceResponse, InferenceResult, ModelId,
     NullEngine, TokenUsage, ToolCall,
 };
 use arkhe_orcid::{OrcidClient, OrcidId};
 use arkhe_session_evaluator::SessionEvaluator;
-use arkhe_reflector_agent::ReflectorAgent;
 use std::sync::Arc;
 
 /// A test-only `InferenceEngine` standing in for "a real model decided to
@@ -30,7 +29,11 @@ impl InferenceEngine for ToolCallingEngine {
     async fn complete(&self, _request: InferenceRequest) -> InferenceResult<InferenceResponse> {
         Ok(InferenceResponse {
             content: "calling a tool".to_string(),
-            tool_calls: vec![ToolCall { id: "call-1".to_string(), name: self.tool_name.clone(), arguments: self.arguments.clone() }],
+            tool_calls: vec![ToolCall {
+                id: "call-1".to_string(),
+                name: self.tool_name.clone(),
+                arguments: self.arguments.clone(),
+            }],
             usage: TokenUsage::new(5, 5),
             finish_reason: FinishReason::ToolCall,
             timestamp: chrono::Utc::now(),
@@ -47,7 +50,12 @@ async fn coordinator_process_works() {
     let evaluator = Arc::new(SessionEvaluator::new());
 
     let coord = AgiCoordinator::new(
-        safety, memory, inference, evaluator, "test-session", "You are helpful.",
+        safety,
+        memory,
+        inference,
+        evaluator,
+        "test-session",
+        "You are helpful.",
     );
 
     let resp = coord.process("O que é soberania digital?").await.unwrap();
@@ -68,12 +76,21 @@ async fn coordinator_process_works() {
 #[tokio::test]
 async fn coordinator_safety_blocks() {
     use arkhe_core::AlwaysRejectVerifier;
-    let safety = Arc::new(AlwaysRejectVerifier { reason: "blocked".into() });
+    let safety = Arc::new(AlwaysRejectVerifier {
+        reason: "blocked".into(),
+    });
     let memory = Arc::new(InMemoryAgentMemory::new());
     let inference = Arc::new(NullEngine::new(ModelId::new("test", "null")));
     let evaluator = Arc::new(SessionEvaluator::new());
 
-    let coord = AgiCoordinator::new(safety, memory, inference, evaluator, "blocked-session", "sys");
+    let coord = AgiCoordinator::new(
+        safety,
+        memory,
+        inference,
+        evaluator,
+        "blocked-session",
+        "sys",
+    );
 
     let result = coord.process("test").await;
     assert!(result.is_err());
@@ -89,7 +106,10 @@ async fn coordinator_evaluate_session() {
     let coord = AgiCoordinator::new(safety, memory, inference, evaluator, "eval-session", "sys");
 
     coord.process("X porque Y. Portanto, Z.").await.unwrap();
-    coord.process("Verifiquei que W é verdadeiro.").await.unwrap();
+    coord
+        .process("Verifiquei que W é verdadeiro.")
+        .await
+        .unwrap();
 
     let result = coord.evaluate_session().await.unwrap();
     assert!((0.0..=1.0).contains(&result.overall_score));
@@ -160,7 +180,14 @@ async fn coordinator_tracks_latency_stats_across_turns() {
     let inference = Arc::new(NullEngine::new(ModelId::new("test", "null")));
     let evaluator = Arc::new(SessionEvaluator::new());
 
-    let coord = AgiCoordinator::new(safety, memory, inference, evaluator, "latency-session", "sys");
+    let coord = AgiCoordinator::new(
+        safety,
+        memory,
+        inference,
+        evaluator,
+        "latency-session",
+        "sys",
+    );
 
     let empty_stats = coord.latency_stats().await;
     assert_eq!(empty_stats.count, 0);
@@ -183,7 +210,9 @@ async fn coordinator_attests_turns_after_attest_with_orcid() {
         .mock("GET", "/0000-0002-1825-0097/person")
         .with_status(200)
         .with_header("content-type", "application/json")
-        .with_body(r#"{"name":{"given-names":{"value":"Josiah"},"family-name":{"value":"Carberry"}}}"#)
+        .with_body(
+            r#"{"name":{"given-names":{"value":"Josiah"},"family-name":{"value":"Carberry"}}}"#,
+        )
         .create_async()
         .await;
 
@@ -191,15 +220,28 @@ async fn coordinator_attests_turns_after_attest_with_orcid() {
     let memory = Arc::new(InMemoryAgentMemory::new());
     let inference = Arc::new(NullEngine::new(ModelId::new("test", "null")));
     let evaluator = Arc::new(SessionEvaluator::new());
-    let coord = AgiCoordinator::new(safety, memory, inference, evaluator, "attested-session", "sys");
+    let coord = AgiCoordinator::new(
+        safety,
+        memory,
+        inference,
+        evaluator,
+        "attested-session",
+        "sys",
+    );
 
     assert!(coord.attestor().await.is_none());
 
     let orcid_client = OrcidClient::with_base_url(server.url());
     let orcid_id = OrcidId::parse("0000-0002-1825-0097").unwrap();
-    let verification = coord.attest_with_orcid(&orcid_client, orcid_id).await.unwrap();
+    let verification = coord
+        .attest_with_orcid(&orcid_client, orcid_id)
+        .await
+        .unwrap();
     assert_eq!(verification.display_name, "Josiah Carberry");
-    assert_eq!(coord.attestor().await.unwrap().display_name, "Josiah Carberry");
+    assert_eq!(
+        coord.attestor().await.unwrap().display_name,
+        "Josiah Carberry"
+    );
 
     coord.process("hello").await.unwrap();
 
@@ -214,7 +256,9 @@ async fn attested_and_unattested_turns_produce_different_provenance_hashes() {
         .mock("GET", "/0000-0002-1825-0097/person")
         .with_status(200)
         .with_header("content-type", "application/json")
-        .with_body(r#"{"name":{"given-names":{"value":"Josiah"},"family-name":{"value":"Carberry"}}}"#)
+        .with_body(
+            r#"{"name":{"given-names":{"value":"Josiah"},"family-name":{"value":"Carberry"}}}"#,
+        )
         .create_async()
         .await;
 
@@ -239,7 +283,10 @@ async fn attested_and_unattested_turns_produce_different_provenance_hashes() {
         "sys",
     );
     attested
-        .attest_with_orcid(&OrcidClient::with_base_url(server.url()), OrcidId::parse("0000-0002-1825-0097").unwrap())
+        .attest_with_orcid(
+            &OrcidClient::with_base_url(server.url()),
+            OrcidId::parse("0000-0002-1825-0097").unwrap(),
+        )
         .await
         .unwrap();
     attested.process("same input").await.unwrap();
@@ -260,7 +307,10 @@ async fn process_planned_splits_multi_sentence_input_into_multiple_attested_turn
         "sys",
     );
 
-    let responses = coord.process_planned("What is X? What is Y?").await.unwrap();
+    let responses = coord
+        .process_planned("What is X? What is Y?")
+        .await
+        .unwrap();
     assert_eq!(responses.len(), 2);
     assert!(responses[0].contains("What is X?"));
     assert!(responses[1].contains("What is Y?"));
@@ -293,7 +343,9 @@ async fn process_planned_on_a_single_sentence_behaves_like_one_process_call() {
 #[tokio::test]
 async fn process_planned_stops_at_the_first_safety_rejection() {
     let coord = AgiCoordinator::new(
-        Arc::new(arkhe_core::AlwaysRejectVerifier { reason: "blocked".into() }),
+        Arc::new(arkhe_core::AlwaysRejectVerifier {
+            reason: "blocked".into(),
+        }),
         Arc::new(InMemoryAgentMemory::new()),
         Arc::new(NullEngine::new(ModelId::new("test", "null"))),
         Arc::new(SessionEvaluator::new()),
@@ -308,7 +360,12 @@ async fn process_planned_stops_at_the_first_safety_rejection() {
 #[tokio::test]
 async fn process_dispatches_a_tool_call_and_surfaces_its_result() {
     let mut server = mockito::Server::new_async().await;
-    let _mock = server.mock("GET", "/weather").with_status(200).with_body("sunny, 22C").create_async().await;
+    let _mock = server
+        .mock("GET", "/weather")
+        .with_status(200)
+        .with_body("sunny, 22C")
+        .create_async()
+        .await;
 
     let coord = AgiCoordinator::new(
         Arc::new(AlwaysAllowVerifier),
@@ -322,7 +379,9 @@ async fn process_dispatches_a_tool_call_and_surfaces_its_result() {
         "tool-session",
         "sys",
     );
-    coord.register_tool(FetchUrlTool::with_base_url(server.url())).await;
+    coord
+        .register_tool(FetchUrlTool::with_base_url(server.url()))
+        .await;
 
     let response = coord.process("what's the weather?").await.unwrap();
     assert!(response.contains("calling a tool"));

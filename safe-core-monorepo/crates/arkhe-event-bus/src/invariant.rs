@@ -144,11 +144,7 @@ pub fn checkable() -> Vec<&'static BusInvariant> {
 /// evidence and decide what to do.
 pub fn check_all() -> Vec<(&'static BusInvariant, BusResult<()>)> {
     ALL.iter()
-        .filter_map(|invariant| {
-            invariant
-                .check
-                .map(|check| (invariant, check()))
-        })
+        .filter_map(|invariant| invariant.check.map(|check| (invariant, check())))
         .collect()
 }
 
@@ -297,7 +293,12 @@ pub fn check_t_e3() -> BusResult<()> {
             ))
         }
     };
-    if delivery.event().payload().get("member_from_the_future").is_none() {
+    if delivery
+        .event()
+        .payload()
+        .get("member_from_the_future")
+        .is_none()
+    {
         return Err(BusError::internal(
             "T-E3: an unknown payload member was dropped",
         ));
@@ -309,7 +310,12 @@ pub fn check_t_e3() -> BusResult<()> {
     let future = SchemaVersion::new(2, 0)?;
     let future_meta = EventMeta {
         schema_version: future,
-        ..sample_meta(ATTESTATION_COMPLETED, "evt_future_schema", "trc_e3", "cor_e3")?
+        ..sample_meta(
+            ATTESTATION_COMPLETED,
+            "evt_future_schema",
+            "trc_e3",
+            "cor_e3",
+        )?
     };
 
     let mut consumer = bus.subscribe(ATTESTATION_COMPLETED);
@@ -507,7 +513,10 @@ pub fn check_eb_02() -> BusResult<()> {
         }
     }
 
-    if log.admits_as_new(SequenceNumber::new(3), &checkpoint).is_err() {
+    if log
+        .admits_as_new(SequenceNumber::new(3), &checkpoint)
+        .is_err()
+    {
         return Err(BusError::internal(
             "EB-02: sequence 3 is beyond the fence and must be admitted",
         ));
@@ -548,7 +557,10 @@ mod tests {
             );
         }
 
-        assert_eq!(by_id("EB-01").map(|i| i.name), Some("malformed_events_are_unpublishable"));
+        assert_eq!(
+            by_id("EB-01").map(|i| i.name),
+            Some("malformed_events_are_unpublishable")
+        );
         assert!(by_id("EB-99").is_none());
     }
 

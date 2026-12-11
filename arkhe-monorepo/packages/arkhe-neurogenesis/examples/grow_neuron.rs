@@ -48,10 +48,16 @@ fn main() {
     let mut it = std::env::args().skip(1);
     while let Some(flag) = it.next() {
         match flag.as_str() {
-            "--seed" => args.seed = parse(&it.next().unwrap_or_default()).unwrap_or_else(|| usage()),
-            "--steps" => args.steps = parse(&it.next().unwrap_or_default()).unwrap_or_else(|| usage()),
+            "--seed" => {
+                args.seed = parse(&it.next().unwrap_or_default()).unwrap_or_else(|| usage())
+            }
+            "--steps" => {
+                args.steps = parse(&it.next().unwrap_or_default()).unwrap_or_else(|| usage())
+            }
             "--n" => args.n = parse(&it.next().unwrap_or_default()).unwrap_or_else(|| usage()),
-            "--threshold" => args.threshold = parse(&it.next().unwrap_or_default()).unwrap_or_else(|| usage()),
+            "--threshold" => {
+                args.threshold = parse(&it.next().unwrap_or_default()).unwrap_or_else(|| usage())
+            }
             "--dt" => args.dt = parse(&it.next().unwrap_or_default()).unwrap_or_else(|| usage()),
             "--pt" => args.pt = true,
             "--no-pt" => args.pt = false,
@@ -82,11 +88,7 @@ fn main() {
 
     let initial = res.amplitude_series[0];
     let final_amp = res.amplitude_series[res.amplitude_series.len() - 1];
-    let peak = res
-        .amplitude_series
-        .iter()
-        .copied()
-        .fold(0.0_f64, f64::max);
+    let peak = res.amplitude_series.iter().copied().fold(0.0_f64, f64::max);
     println!("amplitude: initial={initial:.6} final={final_amp:.6} peak={peak:.6}");
     println!(
         "neuron: nodes={} branches={} events={}",

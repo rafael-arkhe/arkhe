@@ -1111,7 +1111,10 @@ mod tests {
             store.amendment(id).expect("known").timelock(),
             Timelock::from_days(7)
         );
-        assert_eq!(store.amendment(id).expect("known").timelock_until(), Some(day(7)));
+        assert_eq!(
+            store.amendment(id).expect("known").timelock_until(),
+            Some(day(7))
+        );
 
         let early = store.apply(id, day(6));
         assert!(
@@ -1462,8 +1465,13 @@ mod tests {
             store.apply(id, day(1)),
             Err(GovernanceError::TimelockNotElapsed { .. })
         ));
-        let applied = store.apply(id, day(7)).expect("applies under the old rules");
-        assert_eq!(applied.new_constitution().amendment_quorum, Fraction::new(1, 7));
+        let applied = store
+            .apply(id, day(7))
+            .expect("applies under the old rules");
+        assert_eq!(
+            applied.new_constitution().amendment_quorum,
+            Fraction::new(1, 7)
+        );
     }
 
     #[test]
@@ -1490,7 +1498,10 @@ mod tests {
         let id = store
             .propose(AmendmentClass::Common, next, day(0))
             .expect("proposal accepted");
-        assert_eq!(store.amendment(id).expect("known").quorum(), Fraction::new(4, 5));
+        assert_eq!(
+            store.amendment(id).expect("known").quorum(),
+            Fraction::new(4, 5)
+        );
         assert_eq!(store.amendment(id).expect("known").eligible(), 3);
 
         approve(&mut store, id, &council[..2], day(0));
@@ -1579,7 +1590,10 @@ mod tests {
         assert_eq!(store.history().len(), 2);
         assert_eq!(store.history()[1].hash(), applied.new_constitution_hash());
         assert_eq!(store.history()[1].version(), 2);
-        assert_eq!(store.history()[1].constitution(), applied.new_constitution());
+        assert_eq!(
+            store.history()[1].constitution(),
+            applied.new_constitution()
+        );
         assert!(store.verify().is_ok());
     }
 
@@ -1614,11 +1628,7 @@ mod tests {
         let applied = store.apply(id, day(7)).expect("applied");
 
         let entries = store.audit_log().entries();
-        assert_eq!(
-            entries.len(),
-            7,
-            "sealed + proposed + four votes + applied"
-        );
+        assert_eq!(entries.len(), 7, "sealed + proposed + four votes + applied");
         assert!(matches!(entries[0].event, AuditEvent::Sealed { .. }));
         match &entries[1].event {
             AuditEvent::Proposed {

@@ -109,9 +109,9 @@ pub use facade::{
     verify_signature, verify_witness_quorum,
 };
 pub use gguf::{
-    model_digest, parse_header, verify_model_attestation, verify_model_digest,
-    GgufAttestationReport, GgufHeaderReport, GgufModelReport, Sha256Hasher, GGUF_MAGIC,
-    HEADER_LEN, SUPPORTED_VERSIONS,
+    model_digest, model_digest_reader, parse_header, verify_model_attestation,
+    verify_model_attestation_reader, verify_model_digest, GgufAttestationReport, GgufHeaderReport,
+    GgufModelReport, Sha256Hasher, GGUF_MAGIC, HEADER_LEN, SUPPORTED_VERSIONS,
 };
 pub use rekor::{
     parse_signed_checkpoint, Checkpoint, ConsistencyProof, InclusionProof, LogEntriesResponse,
@@ -123,8 +123,8 @@ pub use report::{
     SignatureReport,
 };
 pub use sanitize::{
-    sanitize_gguf, sanitize_gguf_with_limits, Field, Limit, Rejection, SanitizeLimits,
-    SanitizeReport,
+    sanitize_gguf, sanitize_gguf_reader_with_limits, sanitize_gguf_with_limits, Field, Limit,
+    Rejection, SanitizeLimits, SanitizeReport,
 };
 
 /// Discriminador de suíte criptográfica (`v1-classic` / `v2-pqc`), do core.

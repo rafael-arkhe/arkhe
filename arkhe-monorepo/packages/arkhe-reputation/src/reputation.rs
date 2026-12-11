@@ -77,7 +77,11 @@ mod tests {
     #[test]
     fn responsive_honest_node_is_trusted() {
         let s = ReputationScore::evaluate("n1", 0.99, 0.98, 0.971, 2.0, 10.0);
-        assert!(s.is_trusted(), "nó honesto deve ser confiável ({})", s.normalized);
+        assert!(
+            s.is_trusted(),
+            "nó honesto deve ser confiável ({})",
+            s.normalized
+        );
         assert!((0.0..=100.0).contains(&s.normalized));
     }
 

@@ -2,8 +2,8 @@
 //!
 //! Tracks the Plan-Do-Check-Act cycle for AI management system compliance.
 
-use serde::{Deserialize, Serialize};
 use crate::invariants::SystemState;
+use serde::{Deserialize, Serialize};
 
 /// ISO 42001 PDCA phase.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

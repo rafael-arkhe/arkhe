@@ -126,7 +126,10 @@ fn test_unsafe_state_embedding_on_theta() {
     let mut state = SystemState::safe(manifold.config.clone());
     state.token_budget = -5000;
     let point = manifold.embed_state(&state);
-    assert!(point.on_theta, "Negative token_budget should place state on theta boundary");
+    assert!(
+        point.on_theta,
+        "Negative token_budget should place state on theta boundary"
+    );
 }
 
 #[test]
@@ -483,13 +486,21 @@ fn test_explainability_report() {
 // MSSP Bridge integration tests
 // ═════════════════════════════════════════════════════════════════════════════
 
-use arkhe_safe_manifold::mssp_bridge::{MsspBridge, MockProvider};
+use arkhe_safe_manifold::mssp_bridge::{MockProvider, MsspBridge};
 
 #[test]
 fn mssp_bridge_evaluate_and_activate() {
     let mut bridge = MsspBridge::new();
-    bridge.register(Box::new(MockProvider::new("pass", vec!["ext_01".into()], true)));
-    bridge.register(Box::new(MockProvider::new("fail", vec!["ext_02".into()], false)));
+    bridge.register(Box::new(MockProvider::new(
+        "pass",
+        vec!["ext_01".into()],
+        true,
+    )));
+    bridge.register(Box::new(MockProvider::new(
+        "fail",
+        vec!["ext_02".into()],
+        false,
+    )));
 
     let config = SystemConfig::default();
     let state = SystemState::safe(config);
@@ -504,7 +515,11 @@ fn mssp_bridge_evaluate_and_activate() {
 #[test]
 fn mssp_minimum_sufficient_subset_covers_all() {
     let mut bridge = MsspBridge::new();
-    bridge.register(Box::new(MockProvider::new("a", vec!["x1".into(), "x2".into()], true)));
+    bridge.register(Box::new(MockProvider::new(
+        "a",
+        vec!["x1".into(), "x2".into()],
+        true,
+    )));
     bridge.evaluate_and_activate(&SystemState::safe(SystemConfig::default()));
     let subset = bridge.minimum_sufficient_subset();
     assert!(subset.contains(&"x1".to_string()));
@@ -584,7 +599,7 @@ fn recovery_manager_attempt() {
 // ═════════════════════════════════════════════════════════════════════════════
 
 #[cfg(feature = "audit")]
-use arkhe_safe_manifold::audit::{AuditLog, AuditEventType};
+use arkhe_safe_manifold::audit::{AuditEventType, AuditLog};
 
 #[cfg(feature = "audit")]
 #[test]
@@ -650,12 +665,24 @@ fn test_new_invariant_blocks_safe_state_construction() {
 fn test_neron_model_repairs_i17_i18_i19() {
     let manifold = SafeManifold::new();
     let mut state = SystemState::safe(manifold.config.clone());
-    state.declared_capabilities = CapabilitySet { filesystem: true, ..CapabilitySet::none() };
-    state.used_capabilities = CapabilitySet { network: true, ..CapabilitySet::none() };
-    state.trusted_artifacts =
-        vec![TrustedArtifact::new("arkhe-core.so", "blake3:aaa", "sha256:zzz")];
+    state.declared_capabilities = CapabilitySet {
+        filesystem: true,
+        ..CapabilitySet::none()
+    };
+    state.used_capabilities = CapabilitySet {
+        network: true,
+        ..CapabilitySet::none()
+    };
+    state.trusted_artifacts = vec![TrustedArtifact::new(
+        "arkhe-core.so",
+        "blake3:aaa",
+        "sha256:zzz",
+    )];
     state.artifact_files = vec!["src/lib.rs".into()];
-    state.suppression = Some(SuppressionConfig::new(".skillignore", vec!["src/*.rs".into()]));
+    state.suppression = Some(SuppressionConfig::new(
+        ".skillignore",
+        vec!["src/*.rs".into()],
+    ));
 
     let degraded = manifold.neron_model(&state);
     assert!(degraded.check_i17());

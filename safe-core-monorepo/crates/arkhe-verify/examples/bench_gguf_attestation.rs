@@ -16,9 +16,7 @@ use arkhe_verify_wasm::encoding::encode_hex;
 use arkhe_verify_wasm::sha256_bytes;
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
-use ct_merkle::mem_backed_tree::MemoryBackedTree;
 use ed25519_dalek::{Signer, SigningKey};
-use sha2::Sha256;
 
 struct CountingAlloc;
 
@@ -58,6 +56,7 @@ fn sub_live_bytes(delta: usize) {
     }
 }
 
+#[allow(unsafe_code)]
 unsafe impl GlobalAlloc for CountingAlloc {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         let ptr = unsafe { System.alloc(layout) };
@@ -132,13 +131,14 @@ fn build_fixture(model: &[u8]) -> (String, TrustRoot) {
     ];
     let leaf_index = 1u64;
 
-    let mut tree = MemoryBackedTree::<Sha256, Vec<u8>>::new();
-    for leaf in &leaves {
-        tree.push(leaf.clone());
-    }
-    let tree_size = tree.len();
+    let tree_size = leaves.len() as u64;
     let root = merkle_root_from_leaves(&leaves);
-    let proof = tree.prove_inclusion(leaf_index as usize).as_bytes().to_vec();
+    let proof: Vec<u8> =
+        arkhe_verify_primitives::merkle::inclusion_proof(&leaves, leaf_index as usize)
+            .expect("valid leaf index")
+            .into_iter()
+            .flatten()
+            .collect();
 
     let digest = sha256_bytes(model);
     let subject = attestation_subject(&digest, &root, leaf_index, tree_size);

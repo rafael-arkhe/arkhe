@@ -16,9 +16,7 @@ use crate::invariants::{
     check_invariants_mask, constitutional_ok, CoherenceState, ATTENTION_THRESHOLD,
     ENTROPY_THRESHOLD, EPISODIC_MEMORY_THRESHOLD,
 };
-use crate::phi_approx::{
-    approximate_phi, phi_respects_gap1, DEFAULT_PHI_THRESHOLD_MILLI,
-};
+use crate::phi_approx::{approximate_phi, phi_respects_gap1, DEFAULT_PHI_THRESHOLD_MILLI};
 
 /// History capacity: 64 snapshots, each a [`CoherenceState`] (28 bytes) ->
 /// 1.8 kB of RAM on a typical 16 kB target.
@@ -142,7 +140,12 @@ impl MinimalConsciousnessBridge {
             EPISODIC_MEMORY_THRESHOLD,
             self.entropy_threshold,
         );
-        let phi = approximate_phi(mask, state.entropy, state.attention, state.episodic_memory_samples);
+        let phi = approximate_phi(
+            mask,
+            state.entropy,
+            state.attention,
+            state.episodic_memory_samples,
+        );
         let constitutional = constitutional_ok(&state, self.entropy_threshold);
         let passed = phi_respects_gap1(phi) && phi > self.phi_threshold_milli;
 
@@ -189,14 +192,16 @@ impl MinimalConsciousnessBridge {
         }
 
         match self.last_phi_milli {
-            Some(previous) => Assessment {
-                phi_milli: phi,
-                mask,
-                passed: true,
-                constitutional,
+            Some(previous) => {
+                Assessment {
+                    phi_milli: phi,
+                    mask,
+                    passed: true,
+                    constitutional,
+                }
+                .degradation_from(previous)
+                    <= MAX_PHI_DEGRADATION_MILLI
             }
-            .degradation_from(previous)
-                <= MAX_PHI_DEGRADATION_MILLI,
             None => true,
         }
     }
@@ -232,9 +237,21 @@ impl MinimalConsciousnessBridge {
         };
         // Format: "PHI=NNN MASK=MMMM\n"
         let text = [
-            b'P', b'H', b'I', b'=', (b'0' + (phi / 100) as u8), (b'0' + ((phi / 10) % 10) as u8),
-            (b'0' + (phi % 10) as u8), b' ', b'M', b'A', b'S', b'K', b'=',
-            b'0', b'x',
+            b'P',
+            b'H',
+            b'I',
+            b'=',
+            (b'0' + (phi / 100) as u8),
+            (b'0' + ((phi / 10) % 10) as u8),
+            (b'0' + (phi % 10) as u8),
+            b' ',
+            b'M',
+            b'A',
+            b'S',
+            b'K',
+            b'=',
+            b'0',
+            b'x',
         ];
         let mut written = 0usize;
         for &b in &text {
@@ -295,7 +312,7 @@ mod tests {
     fn modification_above_degradation_limit_blocked() {
         let mut bridge = MinimalConsciousnessBridge::new();
         bridge.assess(healthy()); // phi ~ 999 region
-        // A state that loses C-01, C-02, C-04 but keeps attention high
+                                  // A state that loses C-01, C-02, C-04 but keeps attention high
         let mut degraded = healthy();
         degraded.self_model = false;
         degraded.introspection = false;

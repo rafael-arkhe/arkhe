@@ -27,6 +27,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
   invoke: vi.fn(),
   isTauri: vi.fn(),
+  open: vi.fn(),
 }));
 
 vi.mock('@tauri-apps/api/core', () => ({
@@ -34,7 +35,18 @@ vi.mock('@tauri-apps/api/core', () => ({
   isTauri: mocks.isTauri,
 }));
 
-import { inspectGgufModel, nativeInspectionAvailable, parseInspection } from './gguf-adapter';
+vi.mock('@tauri-apps/plugin-dialog', () => ({
+  open: mocks.open,
+}));
+
+import {
+  inspectGgufModel,
+  nativeInspectionAvailable,
+  parseInspection,
+  parseModelAttestationReport,
+  pickGgufModelFile,
+  verifyModelAttestation,
+} from './gguf-adapter';
 
 const CAMINHO = 'C:/modelos/arkhe.gguf';
 
@@ -60,6 +72,7 @@ const RESPOSTA_VALIDA = {
 beforeEach(() => {
   mocks.invoke.mockReset();
   mocks.isTauri.mockReset();
+  mocks.open.mockReset();
 });
 
 describe('inspectGgufModel — dentro do Tauri', () => {
@@ -160,6 +173,64 @@ describe('inspectGgufModel — dentro do Tauri', () => {
     // O ponto: não devolve `bytes: 0` nem um digest vazio como se fossem medidos.
     if (resultado.kind !== 'failed') throw new Error('esperava `failed`');
     expect(resultado.message).toContain('forma declarada');
+    expect(resultado.message).not.toContain('`');
+    expect(resultado.message).not.toContain('inspect_gguf_model');
+  });
+
+  it('devolve `cancelled` imediatamente se o AbortSignal já estiver abortado sem chamar `invoke`', async () => {
+    const controller = new AbortController();
+    controller.abort();
+
+    const resultado = await inspectGgufModel(CAMINHO, { signal: controller.signal });
+
+    expect(resultado).toEqual({ kind: 'cancelled' });
+    expect(mocks.invoke).not.toHaveBeenCalled();
+  });
+
+  it('devolve `cancelled` ao abortar durante um `invoke` pendente e ignora a resolução tardia', async () => {
+    let resolveInvoke!: (value: unknown) => void;
+    mocks.invoke.mockReturnValue(
+      new Promise((resolve) => {
+        resolveInvoke = resolve;
+      }),
+    );
+
+    const controller = new AbortController();
+    const pending = inspectGgufModel(CAMINHO, { signal: controller.signal, timeoutMs: 30_000 });
+    controller.abort();
+
+    const resultado = await pending;
+    expect(resultado).toEqual({ kind: 'cancelled' });
+
+    // Resolver tarde não altera o resultado nem lança erro.
+    resolveInvoke(RESPOSTA_VALIDA);
+    await Promise.resolve();
+  });
+
+  it('devolve `failed` com mensagem clara de timeout quando excede `timeoutMs`', async () => {
+    vi.useFakeTimers();
+    try {
+      let resolveInvoke!: (value: unknown) => void;
+      mocks.invoke.mockReturnValue(
+        new Promise((resolve) => {
+          resolveInvoke = resolve;
+        }),
+      );
+
+      const pending = inspectGgufModel(CAMINHO, { timeoutMs: 5000 });
+      await vi.advanceTimersByTimeAsync(5000);
+
+      const resultado = await pending;
+      expect(resultado.kind).toBe('failed');
+      if (resultado.kind !== 'failed') throw new Error('esperava `failed`');
+      expect(resultado.message).toContain('5s');
+      expect(resultado.message.toLowerCase()).toContain('timeout');
+
+      resolveInvoke(RESPOSTA_VALIDA);
+      await Promise.resolve();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
@@ -233,5 +304,129 @@ describe('parseInspection', () => {
     expect(interpretado).not.toBeNull();
     expect(interpretado?.header.version).toBeNull();
     expect(interpretado?.header.tensor_count).toBeNull();
+  });
+});
+
+const RELATORIO_LIGADO_VALIDO = {
+  ok: true,
+  header: RESPOSTA_VALIDA.header,
+  model_digest_hex: SHA256_VAZIO,
+  declared_payload_digest_hex: SHA256_VAZIO,
+  link: {
+    ok: true,
+    expected_hex: SHA256_VAZIO,
+    computed_hex: SHA256_VAZIO,
+    error: null,
+  },
+  payload_is_model: true,
+  attestation: {
+    ok: true,
+    sha256: true,
+    signature: true,
+    inclusion: true,
+    quorum: true,
+    error: null,
+  },
+  error: null,
+};
+
+describe('pickGgufModelFile', () => {
+  it('devolve `unavailable` fora do Tauri sem chamar o plugin de diálogo', async () => {
+    mocks.isTauri.mockReturnValue(false);
+    await expect(pickGgufModelFile()).resolves.toEqual({ kind: 'unavailable' });
+    expect(mocks.open).not.toHaveBeenCalled();
+  });
+
+  it('abre diálogo filtrado para .gguf e devolve o caminho seleccionado', async () => {
+    mocks.isTauri.mockReturnValue(true);
+    mocks.open.mockResolvedValue('/modelos/arkhe.gguf');
+
+    const resultado = await pickGgufModelFile();
+    expect(mocks.open).toHaveBeenCalledWith({
+      multiple: false,
+      directory: false,
+      filters: [{ name: 'Modelo GGUF', extensions: ['gguf'] }],
+    });
+    expect(resultado).toEqual({ kind: 'selected', path: '/modelos/arkhe.gguf' });
+  });
+
+  it('devolve `cancelled` quando o diálogo é cancelado', async () => {
+    mocks.isTauri.mockReturnValue(true);
+    mocks.open.mockResolvedValue(null);
+    await expect(pickGgufModelFile()).resolves.toEqual({ kind: 'cancelled' });
+  });
+
+  it('devolve `failed` quando o plugin rejeita', async () => {
+    mocks.isTauri.mockReturnValue(true);
+    mocks.open.mockRejectedValue(new Error('dialog blocked'));
+    await expect(pickGgufModelFile()).resolves.toEqual({
+      kind: 'failed',
+      message: 'dialog blocked',
+    });
+  });
+});
+
+describe('verifyModelAttestation', () => {
+  it('devolve `unavailable` fora do Tauri sem chamar `invoke`', async () => {
+    mocks.isTauri.mockReturnValue(false);
+    await expect(verifyModelAttestation(CAMINHO, '{}', '[]')).resolves.toEqual({
+      kind: 'unavailable',
+    });
+    expect(mocks.invoke).not.toHaveBeenCalled();
+  });
+
+  it('invoca `verify_model_attestation` com argumentos camelCase e devolve `verified`', async () => {
+    mocks.isTauri.mockReturnValue(true);
+    mocks.invoke.mockResolvedValue(RELATORIO_LIGADO_VALIDO);
+
+    const resultado = await verifyModelAttestation(CAMINHO, '{"a":1}', '["ff"]');
+    expect(mocks.invoke).toHaveBeenCalledWith('verify_model_attestation', {
+      path: CAMINHO,
+      attestationJson: '{"a":1}',
+      trustRootJson: '["ff"]',
+    });
+    expect(resultado).toEqual({ kind: 'verified', report: RELATORIO_LIGADO_VALIDO });
+  });
+
+  it('devolve `failed` quando o comando rejeita ou a forma diverge', async () => {
+    mocks.isTauri.mockReturnValue(true);
+    mocks.invoke.mockRejectedValueOnce('ficheiro excede o limite');
+    await expect(verifyModelAttestation(CAMINHO, '{}', '[]')).resolves.toEqual({
+      kind: 'failed',
+      message: 'ficheiro excede o limite',
+    });
+
+    mocks.invoke.mockResolvedValueOnce({ ok: true });
+    const malformado = await verifyModelAttestation(CAMINHO, '{}', '[]');
+    expect(malformado.kind).toBe('failed');
+    if (malformado.kind === 'failed') {
+      expect(malformado.message).toContain('forma declarada');
+    }
+  });
+});
+
+describe('parseModelAttestationReport', () => {
+  it('aceita link=null e declared_payload_digest_hex=null quando atestação não interpretou', () => {
+    const parsed = parseModelAttestationReport({
+      ...RELATORIO_LIGADO_VALIDO,
+      ok: false,
+      declared_payload_digest_hex: null,
+      link: null,
+      payload_is_model: false,
+      error: 'entrada: JSON inválido',
+    });
+    expect(parsed).not.toBeNull();
+    expect(parsed?.link).toBeNull();
+    expect(parsed?.declared_payload_digest_hex).toBeNull();
+  });
+
+  it('recusa objectos com tipos inválidos', () => {
+    expect(parseModelAttestationReport(null)).toBeNull();
+    expect(
+      parseModelAttestationReport({ ...RELATORIO_LIGADO_VALIDO, link: { ok: 'yes' } }),
+    ).toBeNull();
+    expect(
+      parseModelAttestationReport({ ...RELATORIO_LIGADO_VALIDO, attestation: null }),
+    ).toBeNull();
   });
 });

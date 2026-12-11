@@ -22,13 +22,20 @@ fn forty_node_network_finalises_by_constructive_majority() {
     let echoes: Vec<EchoSignal> = (0..node_count)
         .map(|i| {
             // 5% lie — out-of-phase attack; rest honest.
-            let phase = if i % 20 == 0 { std::f64::consts::PI } else { 0.61 };
+            let phase = if i % 20 == 0 {
+                std::f64::consts::PI
+            } else {
+                0.61
+            };
             EchoSignal::new(i as u64, 99, 99, 0.0, 4.0, phase, 0.4, 0.5, vec![])
         })
         .collect();
 
     let f = loop_closure(&candidate, &echoes, 0.5, 0.6);
-    assert!(f.block_final, "majority (38/40) constructive => final: {f:?}");
+    assert!(
+        f.block_final,
+        "majority (38/40) constructive => final: {f:?}"
+    );
     assert_eq!(f.total_echoes, 40);
     assert_eq!(f.constructive_votes, 38);
     assert!(f.mean_interference > 0.0);

@@ -13,7 +13,10 @@ pub struct NetworkConfig {
 
 impl NetworkConfig {
     pub fn new(identity: Identity, listen_addrs: Vec<String>) -> Self {
-        Self { identity, listen_addrs }
+        Self {
+            identity,
+            listen_addrs,
+        }
     }
 }
 
@@ -104,7 +107,9 @@ impl Network {
         timeout: std::time::Duration,
     ) -> Option<libp2p::swarm::SwarmEvent<BehaviourEvent>> {
         use libp2p::futures::StreamExt;
-        tokio::time::timeout(timeout, self.swarm.next()).await.unwrap_or_default()
+        tokio::time::timeout(timeout, self.swarm.next())
+            .await
+            .unwrap_or_default()
     }
 
     pub fn add_bootstrap_peer(&mut self, peer: PeerId, address: Multiaddr) {

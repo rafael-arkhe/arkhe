@@ -1,4 +1,4 @@
-﻿//! Quantum sealing of the time chain.
+//! Quantum sealing of the time chain.
 use crate::block::BlockHash;
 use arkhe_pqc::sign::{quantum_sign, quantum_verify, SignatureError};
 
@@ -10,7 +10,11 @@ pub struct SealedBlock {
 
 pub fn quantize_block(hash: &BlockHash) -> SealedBlock {
     let sig = quantum_sign(&hash.0);
-    SealedBlock { hash: *hash, public: sig.public, signature: sig.signature }
+    SealedBlock {
+        hash: *hash,
+        public: sig.public,
+        signature: sig.signature,
+    }
 }
 
 pub fn quantum_verify_block(sealed: &SealedBlock) -> Result<(), SignatureError> {

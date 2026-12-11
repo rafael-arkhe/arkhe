@@ -98,7 +98,10 @@ pub enum BlossomError {
     #[error("authorization has no 't' (verb) tag")]
     MissingVerb,
     #[error("authorization is for verb {authorized:?}, not the requested {requested:?}")]
-    WrongVerb { authorized: BlossomVerb, requested: BlossomVerb },
+    WrongVerb {
+        authorized: BlossomVerb,
+        requested: BlossomVerb,
+    },
     #[error("authorization has no 'expiration' tag, or it isn't a valid timestamp")]
     MissingOrInvalidExpiration,
     #[error("authorization expired at {expiration}, now is {now}")]
@@ -111,15 +114,24 @@ pub enum BlossomError {
 
 impl BlossomAuthorization {
     fn tag_values<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a str> {
-        self.event.tags.iter().filter(move |tag| tag.first().map(String::as_str) == Some(name)).filter_map(|tag| tag.get(1)).map(String::as_str)
+        self.event
+            .tags
+            .iter()
+            .filter(move |tag| tag.first().map(String::as_str) == Some(name))
+            .filter_map(|tag| tag.get(1))
+            .map(String::as_str)
     }
 
     pub fn verb(&self) -> Option<BlossomVerb> {
-        self.tag_values("t").next().and_then(BlossomVerb::from_tag_value)
+        self.tag_values("t")
+            .next()
+            .and_then(BlossomVerb::from_tag_value)
     }
 
     pub fn expiration(&self) -> Option<u64> {
-        self.tag_values("expiration").next().and_then(|v| v.parse().ok())
+        self.tag_values("expiration")
+            .next()
+            .and_then(|v| v.parse().ok())
     }
 
     /// The blob hashes this authorization is scoped to. Empty means
@@ -145,10 +157,10 @@ pub fn build_authorization(
     created_at: u64,
     content: impl Into<String>,
 ) -> BlossomAuthorization {
-    let mut tags = vec![vec!["t".to_string(), verb.as_tag_value().to_string()], vec![
-        "expiration".to_string(),
-        expiration.to_string(),
-    ]];
+    let mut tags = vec![
+        vec!["t".to_string(), verb.as_tag_value().to_string()],
+        vec!["expiration".to_string(), expiration.to_string()],
+    ];
     for hash in blob_hashes {
         tags.push(vec!["x".to_string(), hex_encode(hash)]);
     }
@@ -170,15 +182,22 @@ pub fn verify_authorization(
     verify_event(&auth.event)?;
 
     if auth.event.kind != BLOSSOM_AUTH_KIND {
-        return Err(BlossomError::WrongKind { actual: auth.event.kind });
+        return Err(BlossomError::WrongKind {
+            actual: auth.event.kind,
+        });
     }
 
     let authorized_verb = auth.verb().ok_or(BlossomError::MissingVerb)?;
     if authorized_verb != requested_verb {
-        return Err(BlossomError::WrongVerb { authorized: authorized_verb, requested: requested_verb });
+        return Err(BlossomError::WrongVerb {
+            authorized: authorized_verb,
+            requested: requested_verb,
+        });
     }
 
-    let expiration = auth.expiration().ok_or(BlossomError::MissingOrInvalidExpiration)?;
+    let expiration = auth
+        .expiration()
+        .ok_or(BlossomError::MissingOrInvalidExpiration)?;
     if now >= expiration {
         return Err(BlossomError::Expired { expiration, now });
     }
@@ -232,10 +251,13 @@ fn hex_encode(hash: &Hash) -> String {
 }
 
 fn hex_decode(s: &str) -> Option<Vec<u8>> {
-    if s.len() % 2 != 0 {
+    if !s.len().is_multiple_of(2) {
         return None;
     }
-    (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).ok()).collect()
+    (0..s.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&s[i..i + 2], 16).ok())
+        .collect()
 }
 
 #[cfg(test)]
@@ -247,8 +269,17 @@ mod tests {
     fn authorization_roundtrip_verifies() {
         let identity = NostrIdentity::generate();
         let hash = [7u8; 32];
-        let auth = build_authorization(&identity, BlossomVerb::Upload, &[hash], 2_000_000_000, 1, "upload one blob");
-        assert!(verify_authorization(&auth, BlossomVerb::Upload, Some(&hash), 1_000_000_000).is_ok());
+        let auth = build_authorization(
+            &identity,
+            BlossomVerb::Upload,
+            &[hash],
+            2_000_000_000,
+            1,
+            "upload one blob",
+        );
+        assert!(
+            verify_authorization(&auth, BlossomVerb::Upload, Some(&hash), 1_000_000_000).is_ok()
+        );
     }
 
     #[test]
@@ -274,16 +305,34 @@ mod tests {
         let identity = NostrIdentity::generate();
         let authorized_hash = [1u8; 32];
         let requested_hash = [2u8; 32];
-        let auth =
-            build_authorization(&identity, BlossomVerb::Delete, &[authorized_hash], 2_000_000_000, 1, "");
-        let result = verify_authorization(&auth, BlossomVerb::Delete, Some(&requested_hash), 1_000_000_000);
+        let auth = build_authorization(
+            &identity,
+            BlossomVerb::Delete,
+            &[authorized_hash],
+            2_000_000_000,
+            1,
+            "",
+        );
+        let result = verify_authorization(
+            &auth,
+            BlossomVerb::Delete,
+            Some(&requested_hash),
+            1_000_000_000,
+        );
         assert!(matches!(result, Err(BlossomError::BlobNotAuthorized)));
     }
 
     #[test]
     fn unscoped_authorization_covers_any_blob() {
         let identity = NostrIdentity::generate();
-        let auth = build_authorization(&identity, BlossomVerb::List, &[], 2_000_000_000, 1, "list everything");
+        let auth = build_authorization(
+            &identity,
+            BlossomVerb::List,
+            &[],
+            2_000_000_000,
+            1,
+            "list everything",
+        );
         // No 'x' tags at all — a specific blob check still passes, since
         // BUD-01 treats an authorization with no blob scope as covering
         // any blob for that verb (used for whole-account operations).
@@ -296,7 +345,14 @@ mod tests {
     fn tampered_authorization_event_fails_signature_check() {
         let identity = NostrIdentity::generate();
         let hash = [1u8; 32];
-        let mut auth = build_authorization(&identity, BlossomVerb::Upload, &[hash], 2_000_000_000, 1, "");
+        let mut auth = build_authorization(
+            &identity,
+            BlossomVerb::Upload,
+            &[hash],
+            2_000_000_000,
+            1,
+            "",
+        );
         auth.event.sig[0] ^= 0xFF;
         let result = verify_authorization(&auth, BlossomVerb::Upload, Some(&hash), 1_000_000_000);
         assert!(matches!(result, Err(BlossomError::InvalidEvent(_))));

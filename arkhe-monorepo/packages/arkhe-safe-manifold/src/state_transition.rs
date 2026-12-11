@@ -1,7 +1,7 @@
 //! State transition tracking for the SafeManifold.
 
-use serde::{Deserialize, Serialize};
 use crate::invariants::SystemState;
+use serde::{Deserialize, Serialize};
 
 /// A single state transition record.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -22,7 +22,9 @@ pub struct TransitionHistory {
 
 impl TransitionHistory {
     pub fn new() -> Self {
-        Self { records: Vec::new() }
+        Self {
+            records: Vec::new(),
+        }
     }
 
     pub fn record(&mut self, from: SystemState, to: SystemState, reason: impl Into<String>) {

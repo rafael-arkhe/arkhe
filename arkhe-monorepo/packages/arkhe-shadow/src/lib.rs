@@ -31,7 +31,9 @@ impl ShadowCycle {
     pub fn run(data: DMatrix<f64>, cut: usize, integration_rate: f64) -> Self {
         let svd = data.clone().svd(true, true);
         let u = svd.u.expect("full-SVD left basis available from nalgebra");
-        let v = svd.v_t.expect("full-SVD right basis available from nalgebra");
+        let v = svd
+            .v_t
+            .expect("full-SVD right basis available from nalgebra");
         let s = svd.singular_values;
 
         let k = cut.min(s.len());

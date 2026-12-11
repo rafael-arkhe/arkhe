@@ -66,14 +66,9 @@ pub use attestation::{
 pub use encoding::{TrustRoot, WitnessJson, ML_DSA_65_PK_LEN};
 pub use error::VerifyError;
 pub use hash::{
-    blake3_bytes, blake3_hex, sha256_bytes, sha256_hex, verify_blake3_digest, verify_blake3_inner,
-    verify_sha256_digest, verify_sha256_inner, Sha256Hasher, BLAKE3_LEN, SHA256_LEN,
+    sha256_bytes, sha256_hex, verify_sha256_digest, verify_sha256_inner, Sha256Hasher, SHA256_LEN,
 };
-pub use merkle::{merkle_root_from_leaves, verify_consistency_inner, verify_inclusion_inner};
-pub use mmr::{
-    mmr_consistency_proof_from_leaves, mmr_inclusion_proof_from_leaves, mmr_root_from_leaves,
-    verify_mmr_consistency_inner, verify_mmr_inclusion_inner, MmrConsistencyProof,
-};
+pub use merkle::{merkle_root_from_leaves, verify_inclusion_inner};
 pub use quorum::{
     check_witness_quorum_count, count_valid_witnesses, count_valid_witnesses_for_suite,
     verify_witness_quorum_for_suite_inner, verify_witness_quorum_inner, QUORUM_MIN,

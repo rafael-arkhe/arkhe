@@ -93,10 +93,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "arkhe-mmr"
+version = "0.2.0"
+dependencies = [
+ "blake3",
+ "hex",
+ "serde",
+]
+
+[[package]]
+name = "arkhe-policy-verify-wasm"
+version = "0.1.0"
+dependencies = [
+ "arkhe-auth-md",
+ "arkhe-verify-core",
+ "ed25519-dalek",
+ "hex",
+ "serde_json",
+ "wasm-bindgen",
+]
+
+[[package]]
 name = "arkhe-verify-core"
 version = "0.1.0"
 dependencies = [
  "arkhe-core",
+ "arkhe-mmr",
+ "arkhe-verify-primitives",
  "blake3",
  "ed25519-dalek",
  "hex",
@@ -110,15 +133,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "arkhe-verify-wasm"
+name = "arkhe-verify-primitives"
 version = "0.1.0"
 dependencies = [
- "arkhe-auth-md",
- "arkhe-verify-core",
  "ed25519-dalek",
  "hex",
- "serde_json",
- "wasm-bindgen",
+ "sha2",
 ]
 
 [[package]]

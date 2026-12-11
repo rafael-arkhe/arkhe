@@ -48,7 +48,5 @@ libc = "0.2"
 # name it uses internally. Only used to encode synthetic quotes in tests.
 scale = { package = "parity-scale-codec", version = "3.7.5", features = ["std"] }
 
-[lints.rust]
-# The crate is unsafe-free except for the single ioctl call in `rtmr::platform`,
-# which carries a local `#[allow(unsafe_code)]` plus a justification comment.
-unsafe_code = "deny"
+[lints]
+workspace = true

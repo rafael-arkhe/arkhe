@@ -1,5 +1,5 @@
-import type * as React from 'react';
 import { cva, type VariantProps } from 'class-variance-authority';
+import type * as React from 'react';
 
 import { cn } from '../../lib/cn';
 
@@ -12,7 +12,7 @@ export const cardVariants = cva('rounded-panel border', {
         'border-border-default bg-panel text-fg',
         'transition-colors hover:border-border-strong hover:bg-control',
         // Cartão clicável tem de mostrar foco — senão é inalcançável por teclado.
-        'focus-within:ring-2 focus-within:ring-focus-ring',
+        'focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-focus-ring',
       ],
     },
     padding: {
@@ -75,7 +75,7 @@ export function CardFooter({ className, ...props }: React.ComponentPropsWithRef<
   return (
     <div
       data-slot="card-footer"
-      className={cn('mt-4 flex items-center gap-2', className)}
+      className={cn('mt-4 flex flex-wrap items-center gap-2', className)}
       {...props}
     />
   );
