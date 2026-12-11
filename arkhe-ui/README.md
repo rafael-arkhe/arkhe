@@ -190,8 +190,11 @@ Falha se algum par ficar abaixo de:
 - **3:1** — texto grande / elementos não textuais (SC 1.4.11, anéis de foco,
   indicadores de estado)
 
-Pares verificados: **28 por tema × 2 temas = 56**. O mínimo medido é 4.95:1
-(badge `verified` no tema claro) e o anel de foco dá 11.01:1 no escuro.
+Pares verificados: **34 por tema × 2 temas = 68** (incluindo os contornos de
+controlo em repouso `--border-control` e `--border-control-strong` sobre
+`--surface`, `--panel` e `--control`). O mínimo medido para texto é 4.95:1
+(badge `verified` no tema claro), os contornos de controlo medem ≥ 3.08:1 em
+ambos os temas e o anel de foco dá 11.01:1 no escuro.
 
 ### Esta é a cobertura, e o limite dela
 
@@ -209,26 +212,27 @@ O Storybook tem `@storybook/addon-a11y` com `test: 'error'` e três regras
 `tabindex`). Essas regras **só correm quando as stories são executadas** — o
 que exige o caminho de teste de stories, que está bloqueado (secção 7).
 
-### Lacuna conhecida: contornos de controlo (SC 1.4.11)
+### Contornos de controlo em repouso (SC 1.4.11 — resolvido)
 
-Medido, na paleta escura aprovada:
+Para cumprir WCAG 2.2 SC 1.4.11 (Non-text Contrast, ≥ 3:1) sem aumentar o
+ruído visual de cartões e divisores estruturais, a camada semântica separa
+**contornos decorativos** (`--border-default` / `--border-strong`, com alfa) de
+**contornos de controlo interactivo** (`--border-control` /
+`--border-control-strong`, hex opacos da escala neutra partilhada):
 
-| Par | Razão | Mínimo | Estado |
+| Token | Tema escuro | Tema claro | Razão mínima medida (s/ `--surface`, `--panel`, `--control`) |
 |---|---|---|---|
-| `--control` vs `--surface` | **1.34:1** | 3:1 | **abaixo** |
-| `--control` vs `--panel` | **1.19:1** | 3:1 | **abaixo** |
+| `--border-control` | `#71717a` (`--palette-neutral-500`) | `#71717a` (`--palette-neutral-500`) | **3.08:1** (escuro) · **4.40:1** (claro) |
+| `--border-control-strong` | `#94949e` (`--palette-neutral-450`) | `#52525b` (`--palette-neutral-600`) | **4.96:1** (escuro) · **7.03:1** (claro) |
 
-A fronteira de um `Input` em repouso **não cumpre** 1.4.11: nem o fundo
-`#27272a` sobre `#09090b`, nem os contornos com alfa `0.06`/`0.12` chegam a
-3:1. (Para chegar a 3:1 sobre o canvas o contorno teria de rondar `#71717a`.)
-
-O **estado** de foco, esse, cumpre (11.01:1 via `--focus-ring`), e há um teste
-a garantir isso.
-
-Isto está fixado por teste que **regista** a lacuna em vez de a esconder:
-se a paleta mudar, o teste obriga a revisitar a decisão. Fica a requerer uma
-decisão de design sobre a paleta da Fase 1 — as opções são reforçar os
-contornos (visivelmente mais claros) ou aceitar e documentar a excepção.
+- **Controlos interactivos** (`Input`, `Button` `secondary`, `IconButton`
+  `secondary` e pesquisa da `TopNav`) devem usar `border-border-control` (ou
+  `border-border-control-strong`).
+- **Fronteiras decorativas** (`Card`, `SideNav`, `Chamber` e divisor inferior
+  da `TopNav`) continuam a usar `border-border-default` / `border-border-strong`.
+- O estado de foco mantém ≥ 3:1 via `--focus-ring` (11.01:1 no escuro).
+- Todos os pares de `--border-control` e `--border-control-strong` contra
+  `--surface`, `--panel` e `--control` são exigidos em `test/contrast.test.ts`.
 
 ---
 
