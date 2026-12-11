@@ -9,17 +9,79 @@
 #   - AD bit (resposta autenticada)
 #
 # Requer: pip install dnspython flask
+# Env:    DNSSEC_API_TOKEN, DNSSEC_MAX_MONITORS, DNSSEC_MONITOR_HOST, DNSSEC_MONITOR_PORT
 # Uso:    python dnssec_monitor_v15.py
 # =============================================================================
+from collections import deque
+from functools import wraps
+import hmac
+import os
+import re
 import dns.resolver
 import dns.dnssec
 import dns.rdatatype
 import json
 import time
 import threading
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 from datetime import datetime, timedelta
 import logging
+
+
+MIN_CHECK_INTERVAL = 60
+MAX_CHECK_INTERVAL = 86400
+MAX_ALERTS = 100
+DEFAULT_MAX_MONITORS = 50
+DEFAULT_HOST = "127.0.0.1"
+DEFAULT_PORT = 8010
+
+_FQDN_RE = re.compile(
+    r"\A(?=.{1,253}\Z)"
+    r"(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+"
+    r"(?:[A-Za-z]{2,63}|xn--[A-Za-z0-9-]{1,58}[A-Za-z0-9])\Z",
+    re.IGNORECASE,
+)
+
+
+def _parse_positive_int_env(name: str, default: int) -> int:
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        value = int(raw)
+    except ValueError:
+        return default
+    return value if value > 0 else default
+
+
+MAX_MONITORS = _parse_positive_int_env("DNSSEC_MAX_MONITORS", DEFAULT_MAX_MONITORS)
+
+
+def validate_domain(domain: object) -> str:
+    """Validate and normalize a strict FQDN (max 253 characters)."""
+    if not isinstance(domain, str) or not _FQDN_RE.match(domain):
+        raise ValueError("Invalid domain: must be a valid FQDN up to 253 characters")
+    return domain.lower()
+
+
+def validate_interval(interval: object) -> int:
+    """Validate that check_interval is an integer within [MIN_CHECK_INTERVAL, MAX_CHECK_INTERVAL]."""
+    if isinstance(interval, bool) or not isinstance(interval, int):
+        raise ValueError(
+            f"Invalid interval: must be an integer between {MIN_CHECK_INTERVAL} and {MAX_CHECK_INTERVAL} seconds"
+        )
+    if interval < MIN_CHECK_INTERVAL or interval > MAX_CHECK_INTERVAL:
+        raise ValueError(
+            f"Invalid interval: must be between {MIN_CHECK_INTERVAL} and {MAX_CHECK_INTERVAL} seconds"
+        )
+    return interval
+
+
+def get_server_config() -> Tuple[str, int]:
+    """Return bind host and port from environment, defaulting to localhost."""
+    host = os.environ.get("DNSSEC_MONITOR_HOST", "").strip() or DEFAULT_HOST
+    port = _parse_positive_int_env("DNSSEC_MONITOR_PORT", DEFAULT_PORT)
+    return host, port
 
 
 class DNSSECMonitor:
@@ -31,21 +93,24 @@ class DNSSECMonitor:
     """
 
     def __init__(self, domain: str, check_interval: int = 3600):
-        self.domain = domain
-        self.check_interval = check_interval
+        self.domain = validate_domain(domain)
+        self.check_interval = validate_interval(check_interval)
         self.resolver = dns.resolver.Resolver()
         self.resolver.nameservers = ["1.1.1.1", "8.8.8.8"]
         self.resolver.use_edns(0, 4096, True)
         self._running = False
+        self._stop_event = threading.Event()
         self._thread = None
         self._last_result = None
-        self._alerts = []
+        self._alerts = deque(maxlen=MAX_ALERTS)
+        self._alerts_lock = threading.Lock()
 
     def start(self) -> None:
         """Inicia monitoramento periódico."""
         if self._running:
             return
         self._running = True
+        self._stop_event.clear()
         self._thread = threading.Thread(target=self._monitor_loop, daemon=True)
         self._thread.start()
         logging.info(f"DNSSEC Monitor started for {self.domain}")
@@ -53,6 +118,7 @@ class DNSSECMonitor:
     def stop(self) -> None:
         """Para o monitoramento."""
         self._running = False
+        self._stop_event.set()
         if self._thread:
             self._thread.join(timeout=5)
 
@@ -68,7 +134,8 @@ class DNSSECMonitor:
                 )
             except Exception as e:
                 logging.error(f"DNSSEC validation error: {e}")
-            time.sleep(self.check_interval)
+            if self._stop_event.wait(self.check_interval):
+                break
 
     def validate(self) -> Dict:
         """
@@ -231,26 +298,30 @@ class DNSSECMonitor:
     def _check_alerts(self, result: Dict) -> None:
         """Gera alertas baseados no resultado."""
         if result["score"] < 70:
-            self._alerts.append({
+            alert = {
                 "timestamp": datetime.utcnow().isoformat(),
                 "severity": "warning" if result["score"] >= 50 else "critical",
                 "domain": self.domain,
                 "score": result["score"],
                 "grade": result["grade"],
                 "issues": result["issues"],
-            })
+            }
+            with self._alerts_lock:
+                self._alerts.append(alert)
             logging.warning(
                 f"DNSSEC alert for {self.domain}: score={result['score']}, grade={result['grade']}"
             )
 
     def get_status(self) -> Dict:
         """Obtém status atual do monitoramento."""
+        with self._alerts_lock:
+            alerts_snapshot = list(self._alerts)
         return {
             "domain": self.domain,
             "running": self._running,
             "last_check": self._last_result,
-            "alerts": self._alerts[-10:],  # Últimos 10 alertas
-            "alert_count": len(self._alerts),
+            "alerts": alerts_snapshot[-10:],  # Últimos 10 alertas
+            "alert_count": len(alerts_snapshot),
         }
 
 
@@ -262,23 +333,71 @@ from flask import Flask, jsonify, request
 
 app = Flask(__name__)
 monitors: Dict[str, DNSSECMonitor] = {}
+monitors_lock = threading.Lock()
+
+
+def _verify_bearer_auth():
+    """Verify constant-time Bearer token against DNSSEC_API_TOKEN."""
+    expected_token = os.environ.get("DNSSEC_API_TOKEN", "").strip()
+    if not expected_token:
+        return jsonify({"error": "DNSSEC monitor authentication is not configured"}), 503
+
+    auth_header = request.headers.get("Authorization", "").strip()
+    provided_token = ""
+    if auth_header:
+        parts = auth_header.split(None, 1)
+        if len(parts) == 2 and parts[0].lower() == "bearer":
+            provided_token = parts[1].strip()
+
+    if not provided_token or not hmac.compare_digest(provided_token, expected_token):
+        return jsonify({"error": "Unauthorized"}), 401
+
+    return None
+
+
+def require_auth(func):
+    """Decorator enforcing Bearer token authentication on mutating endpoints."""
+    @wraps(func)
+    def wrapper(*args, **kwargs):
+        auth_error = _verify_bearer_auth()
+        if auth_error is not None:
+            return auth_error
+        return func(*args, **kwargs)
+    return wrapper
 
 
 @app.route('/api/dnssec/monitor', methods=['POST'])
+@require_auth
 def start_monitor():
     """Inicia monitoramento DNSSEC para um domínio."""
-    data = request.json or {}
-    domain = data.get('domain')
-    interval = data.get('interval', 3600)
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"error": "JSON object body required"}), 400
 
-    if not domain:
+    raw_domain = data.get('domain')
+    if not raw_domain:
         return jsonify({"error": "domain required"}), 400
-    if domain in monitors:
-        return jsonify({"error": "Domain already monitored"}), 400
 
-    monitor = DNSSECMonitor(domain, interval)
-    monitor.start()
-    monitors[domain] = monitor
+    try:
+        domain = validate_domain(raw_domain)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+
+    raw_interval = data.get('interval', 3600)
+    try:
+        interval = validate_interval(raw_interval)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+
+    with monitors_lock:
+        if domain in monitors:
+            return jsonify({"error": "Domain already monitored"}), 400
+        if len(monitors) >= MAX_MONITORS:
+            return jsonify({"error": "Maximum number of monitored domains reached"}), 429
+
+        monitor = DNSSECMonitor(domain, interval)
+        monitor.start()
+        monitors[domain] = monitor
 
     return jsonify({"status": "started", "domain": domain, "interval": interval})
 
@@ -286,18 +405,30 @@ def start_monitor():
 @app.route('/api/dnssec/status/<domain>', methods=['GET'])
 def get_dnssec_status(domain):
     """Obtém status DNSSEC de um domínio."""
-    if domain not in monitors:
+    normalized = domain.lower()
+    with monitors_lock:
+        monitor = monitors.get(normalized)
+    if monitor is None:
         return jsonify({"error": "Domain not monitored"}), 404
-    return jsonify(monitors[domain].get_status())
+    return jsonify(monitor.get_status())
 
 
 @app.route('/api/dnssec/validate', methods=['POST'])
+@require_auth
 def validate_dnssec():
     """Valida DNSSEC sob demanda."""
-    data = request.json or {}
-    domain = data.get('domain')
-    if not domain:
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"error": "JSON object body required"}), 400
+
+    raw_domain = data.get('domain')
+    if not raw_domain:
         return jsonify({"error": "domain required"}), 400
+
+    try:
+        domain = validate_domain(raw_domain)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
 
     monitor = DNSSECMonitor(domain)
     result = monitor.validate()
@@ -305,15 +436,19 @@ def validate_dnssec():
 
 
 @app.route('/api/dnssec/stop/<domain>', methods=['POST'])
+@require_auth
 def stop_monitor(domain):
     """Para o monitoramento de um domínio."""
-    if domain not in monitors:
+    normalized = domain.lower()
+    with monitors_lock:
+        monitor = monitors.pop(normalized, None)
+    if monitor is None:
         return jsonify({"error": "Domain not monitored"}), 404
-    monitors[domain].stop()
-    del monitors[domain]
-    return jsonify({"status": "stopped", "domain": domain})
+    monitor.stop()
+    return jsonify({"status": "stopped", "domain": normalized})
 
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    app.run(host="0.0.0.0", port=8010)
+    bind_host, bind_port = get_server_config()
+    app.run(host=bind_host, port=bind_port)
