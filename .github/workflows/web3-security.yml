@@ -30,19 +30,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      # Matches the toolchain-setup convention already used in
-      # .github/workflows/ci-cd.yml, rather than introducing a second one.
-      # default do action (`deny`) faz do cargo >= 1.97 transformar em erro os
-      # warnings de `missing_docs` pre-existentes do workspace (arkhe-core), e
-      # e' o que faz `cargo check --workspace` sair com exit 101. Ver
-      # safe-core-monorepo.yml para a reproducao.
       - uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659 # v1.17.0
-        with:
-          # O action define RUSTFLAGS=-D warnings por omissao. O workspace tem
-          # 20 avisos de missing_docs; com -D warnings viram erro e o check para
-          # (exit 101, reproduzido localmente). Vazio devolve o normal.
-          rustflags: ""
-        continue-on-error: true
       - run: cargo check --workspace
       - run: cargo test -p arkhe-crypto-pqc -p arkhe-web3-security
 

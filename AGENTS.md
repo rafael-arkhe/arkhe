@@ -2,6 +2,47 @@
 
 Guidelines and local CI parity commands for working in this repository.
 
+## Rust Workspaces (`safe-core-monorepo` and `arkhe-monorepo`)
+
+Both Rust workspaces define shared formatting rules in `rustfmt.toml` and workspace lint policies via `[workspace.lints]` in their root `Cargo.toml` (inherited by all workspace members via `[lints] workspace = true`).
+
+The GitHub Actions workflow `.github/workflows/rust-lint-format.yml` enforces formatting and Clippy checks on every pull request and push to `main`. `.github/workflows/safe-core-monorepo.yml`, `.github/workflows/agent-vm.yml`, and `.github/workflows/web3-security.yml` compile and test with strict compiler warnings (`RUSTFLAGS="-D warnings"`).
+
+### Local Lint, Format, and Test Commands
+
+#### `safe-core-monorepo`
+
+```bash
+cd safe-core-monorepo
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+RUSTFLAGS="-D warnings" cargo check --workspace
+RUSTFLAGS="-D warnings" cargo test --workspace --no-fail-fast
+```
+
+#### `arkhe-monorepo`
+
+```bash
+cd arkhe-monorepo
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test -p arkhe-vss -p arkhe-pacts -p arkhe-stark -p arkhe-crypto
+```
+
+### Pre-Commit Hooks and Git Blame
+
+- Install local pre-commit hooks matching CI using `.pre-commit-config.yaml`:
+
+```bash
+pre-commit install
+```
+
+- Configure `git blame` to ignore the baseline workspace-wide formatting commits recorded in `.git-blame-ignore-revs`:
+
+```bash
+git config blame.ignoreRevsFile .git-blame-ignore-revs
+```
+
 ## Verified Arkhe WASM and Policy Release (`verification/arkhe-proof-release`)
 
 The GitHub Actions workflow `.github/workflows/build-verify-wasm.yml` runs on:
