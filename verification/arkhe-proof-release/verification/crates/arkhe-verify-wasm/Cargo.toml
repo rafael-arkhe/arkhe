@@ -10,7 +10,7 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 arkhe-auth-md = { path = "../../../integration/auth-md", default-features = false }
 ed25519-dalek = "2.2.0"
-arkhe-verify-core = { path = "../arkhe-verify-core" }
+arkhe-verify-core = { path = "../arkhe-verify-core", default-features = false }
 hex.workspace = true
 serde_json.workspace = true
 wasm-bindgen.workspace = true
