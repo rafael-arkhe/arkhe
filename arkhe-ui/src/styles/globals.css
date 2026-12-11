@@ -38,8 +38,18 @@
     scroll-padding-top: 4rem;
   }
 
+  [data-theme="dark"] {
+    color-scheme: dark;
+  }
+
   [data-theme="light"] {
     color-scheme: light;
+  }
+
+  @media (prefers-color-scheme: light) {
+    :root:not([data-theme]) {
+      color-scheme: light;
+    }
   }
 
   body {

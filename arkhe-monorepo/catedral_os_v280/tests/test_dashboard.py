@@ -3,10 +3,36 @@
 
 import numpy as np
 import plotly.graph_objs as go
+import pytest
 
-from dashboard.dash_app import (DASH_AVAILABLE, CURRENT_STATE,
-                                create_tunnel_figure, export_static_html,
-                                get_metrics, update_state)
+from dashboard.dash_app import (
+    CAMERA_PRESET_ORDER,
+    CURRENT_STATE,
+    DASH_AVAILABLE,
+    MODEBAR_STYLE,
+    build_app,
+    compute_camera_eye,
+    create_tunnel_figure,
+    export_static_html,
+    format_tunnel_table_data,
+    get_metrics,
+    summarize_tunnel_grid,
+    update_state,
+)
+
+
+def _walk_dash_tree(node):
+    """Itera por todos os componentes de uma arvore de layout Dash."""
+    if node is None:
+        return
+    if isinstance(node, (list, tuple)):
+        for item in node:
+            yield from _walk_dash_tree(item)
+        return
+    yield node
+    children = getattr(node, "children", None)
+    if children is not None:
+        yield from _walk_dash_tree(children)
 
 
 def test_metrics_defaults():
@@ -27,6 +53,72 @@ def test_create_tunnel_figure():
     assert len(fig.data) == 1
 
 
+def test_create_tunnel_figure_modebar_contrast_and_no_svg_title():
+    update_state({"phi_total": 0.769, "tunnel_grid": np.linspace(0.12, 0.94, 256).reshape(16, 16)})
+    fig = create_tunnel_figure()
+    # SC 1.4.11: modebar high-contrast colors
+    assert fig.layout.modebar.bgcolor == MODEBAR_STYLE["bgcolor"] == "#ffffff"
+    assert fig.layout.modebar.color == MODEBAR_STYLE["color"] == "#1a2433"
+    assert fig.layout.modebar.activecolor == MODEBAR_STYLE["activecolor"] == "#0b57d0"
+    # SC 1.4.10: no overflowing in-canvas SVG title
+    assert fig.layout.title.text is None
+    # uirevision preserves user camera across refreshes
+    assert fig.layout.uirevision == "tunnel-camera"
+
+
+def test_summarize_and_format_helpers_edge_cases():
+    # Normal 16x16 grid
+    grid = np.linspace(0.12, 0.94, 256).reshape(16, 16)
+    summary = summarize_tunnel_grid(grid=grid, phi_total=0.769)
+    assert summary["rows"] == 16
+    assert summary["cols"] == 16
+    assert summary["min"] == pytest.approx(0.12)
+    assert summary["max"] == pytest.approx(0.94)
+    assert "minimo 0.120" in summary["text"]
+    assert "maximo 0.940" in summary["text"]
+
+    table = format_tunnel_table_data(grid=grid)
+    assert len(table["col_headers"]) == 16
+    assert table["col_headers"][0] == "X0"
+    assert table["col_headers"][-1] == "X15"
+    assert len(table["body_rows"]) == 16
+    assert table["body_rows"][0][0] == "Y0"
+
+    # phi_total is None and empty grid
+    CURRENT_STATE["phi_total"] = None
+    empty_summary = summarize_tunnel_grid(grid=np.empty((0, 0)), phi_total=None)
+    assert empty_summary["rows"] == 0
+    assert empty_summary["min"] is None
+    assert "0.000" in empty_summary["text"]
+    empty_table = format_tunnel_table_data(grid=np.empty((0, 0)))
+    assert empty_table["body_rows"] == []
+
+    # Non-16x16 grid (e.g. 3x4)
+    small_grid = np.arange(12, dtype=float).reshape(3, 4) / 12.0
+    small_table = format_tunnel_table_data(grid=small_grid)
+    assert small_table["rows"] == 3
+    assert small_table["cols"] == 4
+    assert len(small_table["col_headers"]) == 4
+    assert len(small_table["body_rows"]) == 3
+    update_state({"tunnel_grid": small_grid})
+    fig = create_tunnel_figure()
+    assert isinstance(fig, go.Figure)
+
+
+def test_compute_camera_eye_presets_and_rotation():
+    eye_top, label_top = compute_camera_eye("Vista Superior")
+    assert eye_top["z"] > 2.0
+    assert label_top == "Vista Superior"
+
+    eye_rot, label_rot = compute_camera_eye("Girar Esquerda", {"x": 1.0, "y": 0.0, "z": 1.0})
+    assert eye_rot["y"] > 0.0
+    assert label_rot == "Girar Esquerda"
+
+    eye_reset, label_reset = compute_camera_eye("Redefinir", eye_rot)
+    assert label_reset == "Vista Padrao"
+    assert eye_reset["z"] == pytest.approx(0.95)
+
+
 def test_dash_available_constant():
     # dash é opcional; a constante espelha o ambiente real.
     assert isinstance(DASH_AVAILABLE, bool)
@@ -43,7 +135,8 @@ def test_export_static_html(tmp_path):
 
 
 def test_export_static_html_accessibility(tmp_path):
-    update_state({"phi_total": 0.769, "tunnel_grid": np.zeros((16, 16))})
+    grid = np.linspace(0.12, 0.94, 256).reshape(16, 16)
+    update_state({"phi_total": 0.769, "tunnel_grid": grid})
     path = str(tmp_path / "dash_a11y.html")
     export_static_html(path)
     with open(path, "r", encoding="utf-8") as f:
@@ -52,3 +145,71 @@ def test_export_static_html_accessibility(tmp_path):
     assert "<title>" in html and "</title>" in html
     assert "<main>" in html and "</main>" in html
     assert "<h1>" in html and "</h1>" in html
+    # SC 1.1.1: ARIA graph wrapper, text summary, collapsible semantic table
+    assert 'role="img"' in html
+    assert "aria-label=" in html
+    assert 'aria-describedby="tunnel-summary"' in html
+    assert 'id="tunnel-summary"' in html
+    assert "minimo 0.120" in html and "maximo 0.940" in html
+    assert "<details" in html and "<summary>" in html
+    assert "<caption>" in html and "<thead>" in html
+    assert '<th scope="col">' in html
+    assert '<th scope="row">' in html
+    assert "overflow-x: auto" in html
+    # SC 2.1.1: keyboard camera preset toolbar and aria-live status
+    assert 'role="toolbar"' in html
+    for preset in CAMERA_PRESET_ORDER:
+        assert f'data-preset="{preset}"' in html
+    assert 'type="button"' in html
+    assert ":focus-visible" in html
+    assert 'aria-live="polite"' in html
+    assert "Plotly.relayout" in html
+    # SC 1.4.11 & SC 1.4.10: high-contrast modebar and heading with Phi_total
+    assert "#1a2433" in html
+    assert "#0b57d0" in html
+    assert "Phi_total = 0.769" in html
+
+
+@pytest.mark.skipif(not DASH_AVAILABLE, reason="dash nao instalado")
+def test_build_app_accessibility_structure():
+    from dash import dcc, html
+
+    grid = np.linspace(0.12, 0.94, 256).reshape(16, 16)
+    update_state({"phi_total": 0.769, "tunnel_grid": grid})
+    app = build_app()
+
+    # SC 1.3.1: root landmark is <main>, no skipped H3, sibling H2 headings
+    assert isinstance(app.layout, html.Main)
+    components = list(_walk_dash_tree(app.layout))
+    assert any(isinstance(c, html.H1) for c in components)
+    h2s = [c for c in components if isinstance(c, html.H2)]
+    assert len(h2s) >= 2
+    assert not any(isinstance(c, html.H3) for c in components)
+
+    # SC 1.4.10: wrapping Flexbox layout instead of fixed 20%/78% inline-block
+    flex_containers = [
+        c for c in components
+        if isinstance(getattr(c, "style", None), dict)
+        and c.style.get("display") == "flex"
+        and c.style.get("flexWrap") == "wrap"
+    ]
+    assert len(flex_containers) >= 1
+    for c in components:
+        style = getattr(c, "style", None)
+        if isinstance(style, dict):
+            assert style.get("width") not in ("20%", "78%")
+
+    # SC 1.1.1: role="img" wrapper, summary, collapsible details table
+    wrappers = [c for c in components if getattr(c, "id", None) == "tunnel-3d-wrapper"]
+    assert len(wrappers) == 1
+    assert getattr(wrappers[0], "role", None) == "img"
+    assert any(isinstance(c, html.Details) for c in components)
+    assert any(isinstance(c, html.Table) for c in components)
+    assert any(isinstance(c, html.Caption) for c in components)
+
+    # SC 2.1.1: camera toolbar buttons + dcc.Store for preserving camera angle
+    buttons = [c for c in components if isinstance(c, html.Button)]
+    button_labels = {b.children for b in buttons}
+    for preset in CAMERA_PRESET_ORDER:
+        assert preset in button_labels
+    assert any(isinstance(c, dcc.Store) and c.id == "camera-state" for c in components)

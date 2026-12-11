@@ -86,12 +86,14 @@ describe('ModeToggle', () => {
     expect(q(container, '[data-testid="mode-expert"]').getAttribute('aria-pressed')).toBe('true');
   });
 
-  it('usa contorno de foco nativo sem outline-none', () => {
+  it('usa contorno de foco nativo sem outline-none e respeita alvo mínimo de 32px', () => {
     const { container } = render(<ModeToggle />);
     for (const id of ['mode-basic', 'mode-expert']) {
       const cls = q(container, `[data-testid="${id}"]`).className;
       expect(cls).toContain('focus-ring');
       expect(cls).not.toContain('outline-none');
+      expect(cls).toContain('min-h-8');
+      expect(cls).toContain('min-w-6');
     }
   });
 });
@@ -168,6 +170,11 @@ describe('TopNav', () => {
     expect(closeBtn.className).toContain('focus-ring');
     expect(closeBtn.className).not.toContain('focus-visible:ring-');
 
+    const mobileForm = mobileInput.closest('form')!;
+    expect(mobileForm.className).toContain('focus-within:outline-2');
+    expect(mobileForm.className).toContain('focus-within:outline-offset-2');
+    expect(mobileForm.className).toContain('focus-within:outline-focus-ring');
+
     act(() => {
       mobileInput.dispatchEvent(
         new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
@@ -176,6 +183,31 @@ describe('TopNav', () => {
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
     expect(container.querySelector('[data-testid="topnav-mobile-search"]')).toBeNull();
     expect(document.activeElement).toBe(toggle);
+  });
+
+  it('usa ícones vectoriais lucide-react distintos com aria-hidden="true" e sem glifos Unicode crus', () => {
+    const { container } = render(<TopNav />);
+    const text = texto(container);
+    for (const glyph of ['◈', '⌕', '▤', '▣']) {
+      expect(text).not.toContain(glyph);
+    }
+
+    const svgs = [...container.querySelectorAll('svg')];
+    expect(svgs.length).toBeGreaterThanOrEqual(5);
+    for (const svg of svgs) {
+      expect(svg.getAttribute('aria-hidden')).toBe('true');
+    }
+
+    // As três acções da barra usam ícones SVG distintos entre si.
+    const actionIconMarkup = ['Terminal do sistema', 'Protecção do núcleo', 'Cofre bloqueado'].map(
+      (label) => {
+        const btn = q(container, `button[aria-label="${label}"]`);
+        const svg = q(btn, 'svg');
+        expect(svg.getAttribute('aria-hidden')).toBe('true');
+        return svg.innerHTML;
+      },
+    );
+    expect(new Set(actionIconMarkup).size).toBe(3);
   });
 
   it('encaminha Ctrl+K e Cmd+K para a pesquisa desktop ou mobile conforme o viewport', () => {

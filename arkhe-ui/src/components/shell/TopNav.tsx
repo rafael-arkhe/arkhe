@@ -1,3 +1,4 @@
+import { Hexagon, Lock, Search, Shield, Terminal } from 'lucide-react';
 import * as React from 'react';
 import { PT_PT } from '../../i18n/pt-PT';
 import { cn } from '../../lib/cn';
@@ -119,10 +120,8 @@ export function TopNav({
       {...props}
     >
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-3 py-2 lg:h-12 lg:flex-nowrap lg:gap-4 lg:px-5 lg:py-0">
-        <div className="order-1 flex shrink-0 items-center gap-1 whitespace-nowrap">
-          <span className={cn(TEXT.label, 'text-brand')} aria-hidden="true">
-            ◈
-          </span>
+        <div className="order-1 flex shrink-0 items-center gap-1.5 whitespace-nowrap">
+          <Hexagon className="size-4 shrink-0 text-brand" strokeWidth={2} aria-hidden="true" />
           <span className={cn(TEXT.label, 'font-bold tracking-[0.2em] text-brand')}>
             {PT_PT.shell.brand}
           </span>
@@ -147,9 +146,11 @@ export function TopNav({
           onSubmit={handleSearchSubmit}
         >
           <div className="flex w-full max-w-md items-center gap-2 rounded-control border border-border-control bg-panel px-2 py-1 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-focus-ring">
-            <span className="text-fg-subtle" aria-hidden="true">
-              ⌕
-            </span>
+            <Search
+              className="size-3.5 shrink-0 text-fg-subtle"
+              strokeWidth={1.75}
+              aria-hidden="true"
+            />
             <input
               ref={desktopSearchInputRef}
               name="query"
@@ -200,7 +201,7 @@ export function TopNav({
             )}
             onClick={() => setMobileSearchOpen((open) => !open)}
           >
-            ⌕
+            <Search strokeWidth={1.75} aria-hidden="true" />
           </IconButton>
 
           {actions ?? (
@@ -209,19 +210,19 @@ export function TopNav({
                 aria-label={PT_PT.shell.topNav.actions.terminal}
                 title={PT_PT.shell.topNav.actions.terminal}
               >
-                ▤
+                <Terminal strokeWidth={1.75} aria-hidden="true" />
               </IconButton>
               <IconButton
                 aria-label={PT_PT.shell.topNav.actions.shield}
                 title={PT_PT.shell.topNav.actions.shield}
               >
-                ◈
+                <Shield strokeWidth={1.75} aria-hidden="true" />
               </IconButton>
               <IconButton
                 aria-label={PT_PT.shell.topNav.actions.vault}
                 title={PT_PT.shell.topNav.actions.vault}
               >
-                ▣
+                <Lock strokeWidth={1.75} aria-hidden="true" />
               </IconButton>
             </div>
           )}
@@ -238,7 +239,7 @@ export function TopNav({
           <form
             role="search"
             aria-label={PT_PT.shell.topNav.searchAriaLabel}
-            className="flex w-full items-center gap-2 rounded-control border border-brand bg-panel px-2.5 py-1.5"
+            className="flex w-full items-center gap-2 rounded-control border border-border-control bg-panel px-2.5 py-1.5 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-focus-ring"
             onSubmit={handleSearchSubmit}
             onKeyDown={(event) => {
               if (event.key === 'Escape') {
@@ -247,9 +248,11 @@ export function TopNav({
               }
             }}
           >
-            <span className="shrink-0 text-brand" aria-hidden="true">
-              ⌕
-            </span>
+            <Search
+              className="size-3.5 shrink-0 text-brand"
+              strokeWidth={1.75}
+              aria-hidden="true"
+            />
             <input
               ref={mobileSearchInputRef}
               name="query"

@@ -11,6 +11,7 @@ import {
   IconButton,
   Input,
   Textarea,
+  ThemeToggle,
 } from '@arkhe/ui';
 import { ChevronDown, ChevronRight, X } from 'lucide-react';
 import { type FormEvent, useCallback, useEffect, useId, useState } from 'react';
@@ -76,6 +77,7 @@ export function App() {
   const [intakeAnnouncement, setIntakeAnnouncement] = useState('');
   const [manualOpen, setManualOpen] = useState(false);
   const [report, setReport] = useState<AttestationReport | null>(null);
+  const [reportAnnouncementSeq, setReportAnnouncementSeq] = useState(0);
   const [failure, setFailure] = useState<MappedError | null>(null);
 
   const [nativeAvailable] = useState(nativeInspectionAvailable);
@@ -168,6 +170,7 @@ export function App() {
     (api: VerifyApi, nextAttestation: string, nextTrustRoot: string) => {
       try {
         setReport(api.verifyAttestation(nextAttestation, nextTrustRoot));
+        setReportAnnouncementSeq((seq) => seq + 1);
         setFailure(null);
       } catch (error: unknown) {
         setReport(null);
@@ -227,18 +230,27 @@ export function App() {
   );
 
   const onCheckUpdate = useCallback(() => {
-    if (checking) return;
+    if (!updaterAvailable || checking) return;
     setChecking(true);
     checkForUpdate().then((result) => {
       setUpdateCheck(result);
       setChecking(false);
     });
-  }, [checking]);
+  }, [updaterAvailable, checking]);
+
+  const reportStatus = failure === null && report !== null ? formatReportStatus(report) : '';
+  const inspectionStatus =
+    !inspecting && inspection !== null ? formatInspectionStatus(inspection) : '';
+  const updateStatus =
+    !checking && updateCheck !== null ? formatUpdateCheckStatus(updateCheck) : '';
 
   return (
     <div className="app">
       <header className="app__header">
-        <h1 className="app__title">{PT_PT.app.header.title}</h1>
+        <div className="app__header-top">
+          <h1 className="app__title">{PT_PT.app.header.title}</h1>
+          <ThemeToggle />
+        </div>
         <p className="app__lede">{PT_PT.app.header.lede}</p>
         <div className="app__badge-row" role="status" aria-live="polite" aria-atomic="true">
           <WasmStatusBadge state={wasm} />
@@ -417,6 +429,10 @@ export function App() {
           </Card>
         )}
 
+        <div className="app__sr-only" role="status" aria-live="polite" aria-atomic="true">
+          {reportStatus !== '' ? <span key={reportAnnouncementSeq}>{reportStatus}</span> : null}
+        </div>
+
         {report !== null && <ReportCard report={report} />}
 
         <Card>
@@ -467,6 +483,10 @@ export function App() {
           </form>
         </Card>
 
+        <div className="app__sr-only" role="status" aria-live="polite" aria-atomic="true">
+          {inspectionStatus}
+        </div>
+
         {inspection !== null && <InspectionCard result={inspection} />}
 
         <Card>
@@ -489,7 +509,11 @@ export function App() {
             </CardContent>
           )}
           <CardFooter>
-            <Button onClick={onCheckUpdate} disabled={checking} aria-busy={checking}>
+            <Button
+              onClick={onCheckUpdate}
+              disabled={!updaterAvailable || checking}
+              aria-busy={checking}
+            >
               {PT_PT.app.updatesCard.checkButton}
             </Button>
             <span className="app__hint" role="status" aria-live="polite">
@@ -497,6 +521,10 @@ export function App() {
             </span>
           </CardFooter>
         </Card>
+
+        <div className="app__sr-only" role="status" aria-live="polite" aria-atomic="true">
+          {updateStatus}
+        </div>
 
         {updateCheck !== null && (
           <UpdateResultCard result={updateCheck} onRetry={onCheckUpdate} checking={checking} />
@@ -573,27 +601,66 @@ const VERDICTS = {
   error: { status: 'error', label: PT_PT.app.reportCard.verdicts.error },
 } as const;
 
-function ReportCard({ report }: { report: AttestationReport }) {
+function getReportVerdict(report: AttestationReport) {
   const failed = STAGES.filter((stage) => !report[stage.key]).length;
   const verdict = report.ok
     ? VERDICTS.verified
     : failed === STAGES.length
       ? VERDICTS.error
       : VERDICTS.partial;
+  const summary = report.ok
+    ? PT_PT.app.reportCard.allStagesPassed
+    : PT_PT.app.reportCard.stagesFailed(failed, STAGES.length);
+  return { verdict, summary };
+}
+
+function formatReportStatus(report: AttestationReport): string {
+  const { verdict, summary } = getReportVerdict(report);
+  return `${PT_PT.app.reportCard.title}: ${verdict.label}. ${summary}`;
+}
+
+function formatInspectionStatus(result: InspectionResult): string {
+  if (result.kind === 'failed') return '';
+  if (result.kind === 'unavailable') {
+    return `${PT_PT.app.inspectionCard.unavailableTitle}.`;
+  }
+  return `${PT_PT.app.inspectionCard.reportTitle}: ${
+    result.inspection.header.ok
+      ? PT_PT.app.inspectionCard.headerValidBadge
+      : PT_PT.app.inspectionCard.headerInvalidBadge
+  }.`;
+}
+
+function formatUpdateCheckStatus(result: UpdateCheck): string {
+  if (result.kind === 'failed') return '';
+  if (result.kind === 'unavailable') {
+    return `${PT_PT.app.updateResultCard.unavailableTitle}: ${PT_PT.app.updateResultCard.unavailableBadge}.`;
+  }
+  if (result.kind === 'no-release') {
+    return `${PT_PT.app.updateResultCard.noReleaseTitle}: ${PT_PT.app.updateResultCard.noReleaseBadge}.`;
+  }
+  const available = result.kind === 'available';
+  const heading = available
+    ? PT_PT.app.updateResultCard.availableTitle
+    : PT_PT.app.updateResultCard.currentTitle;
+  const badge = available
+    ? PT_PT.app.updateResultCard.availableBadge(result.update.version)
+    : PT_PT.app.updateResultCard.currentBadge;
+  return `${heading}: ${badge}. ${updateSummary(result.update, available)}`;
+}
+
+function ReportCard({ report }: { report: AttestationReport }) {
+  const { verdict, summary } = getReportVerdict(report);
   const mappedError = report.error !== null ? mapVerificationError(report.error) : null;
 
   return (
-    <Card role="status" aria-live="polite">
+    <Card>
       <CardHeader>
         <div className="app-result__heading">
           <CardTitle as="h2">{PT_PT.app.reportCard.title}</CardTitle>
           <Badge status={verdict.status}>{verdict.label}</Badge>
         </div>
-        <CardDescription>
-          {report.ok
-            ? PT_PT.app.reportCard.allStagesPassed
-            : PT_PT.app.reportCard.stagesFailed(failed, STAGES.length)}
-        </CardDescription>
+        <CardDescription>{summary}</CardDescription>
       </CardHeader>
       <CardContent>
         <ul className="app-result__stages">
@@ -630,7 +697,7 @@ function ReportCard({ report }: { report: AttestationReport }) {
 function InspectionCard({ result }: { result: InspectionResult }) {
   if (result.kind === 'unavailable') {
     return (
-      <Card variant="surface" role="status">
+      <Card variant="surface">
         <CardHeader>
           <CardTitle as="h2">{PT_PT.app.inspectionCard.unavailableTitle}</CardTitle>
           <CardDescription>{PT_PT.app.inspectionCard.unavailableDescription}</CardDescription>
@@ -670,7 +737,7 @@ function InspectionReportCard({ inspection }: { inspection: ModelInspection }) {
   const mappedHeaderError = header.error !== null ? mapGgufError(header.error) : null;
 
   return (
-    <Card role="status" aria-live="polite">
+    <Card>
       <CardHeader>
         <div className="app-result__heading">
           <CardTitle as="h2">{PT_PT.app.inspectionCard.reportTitle}</CardTitle>
@@ -774,7 +841,7 @@ function UpdateResultCard({
 
   if (result.kind === 'unavailable') {
     return (
-      <Card variant="surface" role="status">
+      <Card variant="surface">
         <CardHeader>
           <div className="app-result__heading">
             <CardTitle as="h2">{PT_PT.app.updateResultCard.unavailableTitle}</CardTitle>
@@ -788,7 +855,7 @@ function UpdateResultCard({
 
   if (result.kind === 'no-release') {
     return (
-      <Card variant="surface" role="status">
+      <Card variant="surface">
         <CardHeader>
           <div className="app-result__heading">
             <CardTitle as="h2">{PT_PT.app.updateResultCard.noReleaseTitle}</CardTitle>
@@ -803,7 +870,7 @@ function UpdateResultCard({
   const available = result.kind === 'available';
 
   return (
-    <Card role="status" aria-live="polite">
+    <Card>
       <CardHeader>
         <div className="app-result__heading">
           <CardTitle as="h2">

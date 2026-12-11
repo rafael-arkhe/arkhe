@@ -1,5 +1,5 @@
 import { createRequire } from 'node:module';
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import { expect, type Locator, type Page, test } from '@playwright/test';
 
 const require = createRequire(import.meta.url);
 const AXE_PATH = require.resolve('axe-core');
@@ -33,11 +33,9 @@ test.describe('Acessibilidade de foco e scroll-padding', () => {
       await page.setViewportSize({ width: 1280, height: 800 });
       await page.goto(SHELL_STORY_URL);
 
-      if (theme === 'light') {
-        await page.evaluate(() => {
-          document.documentElement.setAttribute('data-theme', 'light');
-        });
-      }
+      await page.evaluate((t) => {
+        document.documentElement.setAttribute('data-theme', t);
+      }, theme);
 
       const expectedFocusColor = theme === 'dark' ? 'rgb(34, 211, 238)' : 'rgb(14, 116, 144)';
       const expectedDangerColor = theme === 'dark' ? 'rgb(251, 113, 133)' : 'rgb(190, 18, 60)';
@@ -144,6 +142,10 @@ test.describe('Acessibilidade de foco e scroll-padding', () => {
         focusTarget: page.getByTestId('shell-btn-primary'),
         outlineTarget: page.getByTestId('shell-btn-primary'),
       },
+      {
+        focusTarget: page.getByTestId('shell-interactive-card-btn'),
+        outlineTarget: page.getByTestId('shell-interactive-card'),
+      },
     ];
 
     for (const { focusTarget, outlineTarget } of targets) {
@@ -188,6 +190,37 @@ test.describe('Acessibilidade de foco e scroll-padding', () => {
       const rect = await target.evaluate((el) => el.getBoundingClientRect());
       expect(rect.top).toBeGreaterThanOrEqual(topNavBottom);
     }
+  });
+
+  test('ModeToggle cumpre alvo mínimo de 32px e pesquisa móvel desenha contorno nativo 2px com retorno de foco em Escape', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(SHELL_STORY_URL);
+
+    for (const id of ['mode-basic', 'mode-expert']) {
+      const box = await page.getByTestId(id).boundingBox();
+      expect(box).not.toBeNull();
+      expect(box!.height).toBeGreaterThanOrEqual(32);
+    }
+
+    const toggle = page.getByTestId('topnav-search-toggle');
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+
+    const mobileInput = page.getByTestId('topnav-mobile-search');
+    await expect(mobileInput).toBeFocused();
+
+    const mobileForm = mobileInput.locator('xpath=ancestor::form[1]');
+    const mobileOutline = await getOutlineStyle(mobileForm);
+    expect(mobileOutline.outlineStyle).toBe('solid');
+    expect(mobileOutline.outlineWidth).toBe('2px');
+    expect(mobileOutline.outlineOffset).toBe('2px');
+    expect(mobileOutline.outlineColor).toBe('rgb(34, 211, 238)');
+
+    await page.keyboard.press('Escape');
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await expect(toggle).toBeFocused();
   });
 
   test('auditoria axe-core no Shell passa sem violações', async ({ page }) => {
