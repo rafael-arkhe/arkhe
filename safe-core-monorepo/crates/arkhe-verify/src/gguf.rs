@@ -77,29 +77,35 @@
 //! supported") e a 4+ está acima do que ele suporta; esta casca recusa as duas
 //! com causa, em vez de tentar adivinhar um layout.
 
+use std::io::{self, Read};
+
 use serde::Serialize;
 
+use arkhe_verify_primitives::gguf::{
+    parse_gguf_header, GgufHeaderError, GGUF_HEADER_LEN, GGUF_MAGIC as PRIMITIVE_GGUF_MAGIC,
+    GGUF_SUPPORTED_VERSIONS,
+};
 use arkhe_verify_wasm::encoding::{decode_base64, encode_hex};
 use arkhe_verify_wasm::{
     sha256_bytes, sha256_hex, verify_parsed_attestation_inner, verify_sha256_digest, Attestation,
-    AttestationReport, TrustRoot,
+    AttestationReport, TrustRoot, VerifyError, SHA256_LEN,
 };
 
 use crate::facade::verify_sha256;
 use crate::report::Sha256Report;
 
 /// O magic de um arquivo GGUF: `GGUF`, quatro bytes.
-pub const GGUF_MAGIC: [u8; 4] = *b"GGUF";
+pub const GGUF_MAGIC: [u8; 4] = PRIMITIVE_GGUF_MAGIC;
 
 /// O tamanho do cabeçalho: magic (4) + versão (4) + dois contadores (8 + 8).
-pub const HEADER_LEN: usize = 24;
+pub const HEADER_LEN: usize = GGUF_HEADER_LEN;
 
 /// As versões de GGUF cujo cabeçalho esta casca interpreta.
 ///
 /// São as que têm os contadores como inteiros de 64 bits nos deslocamentos 8 e
 /// 16. Ver a nota de versões no topo do módulo: a 1 não é interpretada (o
 /// leitor de referência a recusa) e nada acima da 3 é.
-pub const SUPPORTED_VERSIONS: [u32; 2] = [2, 3];
+pub const SUPPORTED_VERSIONS: [u32; 2] = GGUF_SUPPORTED_VERSIONS;
 
 /// O veredito de [`parse_header`]: o cabeçalho lido campo a campo.
 ///
@@ -195,27 +201,29 @@ pub struct GgufAttestationReport {
 pub fn parse_header(bytes: &[u8]) -> GgufHeaderReport {
     let available_bytes = bytes.len();
 
-    // Magic: sem 4 bytes não há nem como dizer se o arquivo é um GGUF.
-    let magic = match bytes.get(..GGUF_MAGIC.len()) {
-        Some(magic) => magic,
-        None => {
-            return GgufHeaderReport {
-                ok: false,
-                magic_ok: false,
-                available_bytes,
-                version: None,
-                tensor_count: None,
-                metadata_kv_count: None,
-                error: Some(format!(
-                    "cabeçalho truncado: {available_bytes} byte(s), e o magic `GGUF` ocupa {}",
-                    GGUF_MAGIC.len()
-                )),
-            };
-        }
-    };
-
-    if magic != GGUF_MAGIC {
-        return GgufHeaderReport {
+    match parse_gguf_header(bytes) {
+        Ok(header) => GgufHeaderReport {
+            ok: true,
+            magic_ok: true,
+            available_bytes,
+            version: Some(header.version),
+            tensor_count: Some(header.tensor_count),
+            metadata_kv_count: Some(header.metadata_kv_count),
+            error: None,
+        },
+        Err(GgufHeaderError::TruncatedMagic { available_bytes }) => GgufHeaderReport {
+            ok: false,
+            magic_ok: false,
+            available_bytes,
+            version: None,
+            tensor_count: None,
+            metadata_kv_count: None,
+            error: Some(format!(
+                "cabeçalho truncado: {available_bytes} byte(s), e o magic `GGUF` ocupa {}",
+                GGUF_MAGIC.len()
+            )),
+        },
+        Err(GgufHeaderError::InvalidMagic { found }) => GgufHeaderReport {
             ok: false,
             magic_ok: false,
             available_bytes,
@@ -224,81 +232,79 @@ pub fn parse_header(bytes: &[u8]) -> GgufHeaderReport {
             metadata_kv_count: None,
             error: Some(format!(
                 "magic inválido: esperado `GGUF`, encontrado `{}` ({})",
-                String::from_utf8_lossy(magic),
-                encode_hex(magic)
+                String::from_utf8_lossy(&found),
+                encode_hex(&found)
             )),
-        };
-    }
-
-    let version = match read_u32(bytes, 4) {
-        Some(version) => version,
-        None => {
-            return GgufHeaderReport {
-                ok: false,
-                magic_ok: true,
-                available_bytes,
-                version: None,
-                tensor_count: None,
-                metadata_kv_count: None,
-                error: Some(format!(
-                    "cabeçalho truncado: {available_bytes} byte(s) — o campo de versão termina em 8"
-                )),
-            };
-        }
-    };
-
-    // A versão decide o layout, então ela é checada antes dos contadores: ler
-    // u64 onde a versão 1 tem u32 daria números com aparência de válidos.
-    if !SUPPORTED_VERSIONS.contains(&version) {
-        return GgufHeaderReport {
+        },
+        Err(GgufHeaderError::TruncatedVersion { available_bytes }) => GgufHeaderReport {
+            ok: false,
+            magic_ok: true,
+            available_bytes,
+            version: None,
+            tensor_count: None,
+            metadata_kv_count: None,
+            error: Some(format!(
+                "cabeçalho truncado: {available_bytes} byte(s) — o campo de versão termina em 8"
+            )),
+        },
+        Err(GgufHeaderError::UnsupportedVersion {
+            version,
+            swapped_endianness,
+        }) => GgufHeaderReport {
             ok: false,
             magic_ok: true,
             available_bytes,
             version: Some(version),
             tensor_count: None,
             metadata_kv_count: None,
-            error: Some(unsupported_version_cause(version)),
-        };
-    }
-
-    // Contadores: `i64` no fio, `u64` no relatório só depois da validação —
-    // ver a nota do leitor de referência no topo do módulo.
-    let mut error = None;
-    let tensor_count = match read_i64(bytes, 8) {
-        Some(count) if count >= 0 => Some(count as u64),
-        Some(count) => {
-            error = Some(format!(
-                "contador de tensores negativo: {count} — o campo não é um u64 reinterpretado"
-            ));
-            None
-        }
-        None => None,
-    };
-    let metadata_kv_count = match read_i64(bytes, 16) {
-        Some(count) if count >= 0 => Some(count as u64),
-        Some(count) => {
-            if error.is_none() {
-                error = Some(format!("contador de pares chave-valor negativo: {count}"));
-            }
-            None
-        }
-        None => None,
-    };
-
-    if error.is_none() && (tensor_count.is_none() || metadata_kv_count.is_none()) {
-        error = Some(format!(
-            "cabeçalho truncado: {available_bytes} byte(s), e o cabeçalho da versão {version} ocupa {HEADER_LEN}"
-        ));
-    }
-
-    GgufHeaderReport {
-        ok: error.is_none(),
-        magic_ok: true,
-        available_bytes,
-        version: Some(version),
-        tensor_count,
-        metadata_kv_count,
-        error,
+            error: Some(unsupported_version_cause(version, swapped_endianness)),
+        },
+        Err(GgufHeaderError::NegativeTensorCount {
+            version,
+            raw_tensor_count,
+            metadata_kv_count,
+        }) => GgufHeaderReport {
+            ok: false,
+            magic_ok: true,
+            available_bytes,
+            version: Some(version),
+            tensor_count: None,
+            metadata_kv_count,
+            error: Some(format!(
+                "contador de tensores negativo: {raw_tensor_count} — o campo não é um u64 reinterpretado"
+            )),
+        },
+        Err(GgufHeaderError::NegativeMetadataKvCount {
+            version,
+            tensor_count,
+            raw_metadata_kv_count,
+        }) => GgufHeaderReport {
+            ok: false,
+            magic_ok: true,
+            available_bytes,
+            version: Some(version),
+            tensor_count,
+            metadata_kv_count: None,
+            error: Some(format!(
+                "contador de pares chave-valor negativo: {raw_metadata_kv_count}"
+            )),
+        },
+        Err(GgufHeaderError::TruncatedCounts {
+            version,
+            available_bytes,
+            tensor_count,
+            metadata_kv_count,
+        }) => GgufHeaderReport {
+            ok: false,
+            magic_ok: true,
+            available_bytes,
+            version: Some(version),
+            tensor_count,
+            metadata_kv_count,
+            error: Some(format!(
+                "cabeçalho truncado: {available_bytes} byte(s), e o cabeçalho da versão {version} ocupa {HEADER_LEN}"
+            )),
+        },
     }
 }
 
@@ -307,8 +313,8 @@ pub fn parse_header(bytes: &[u8]) -> GgufHeaderReport {
 ///
 /// O teste `version & 0x0000FFFF == 0` é o do leitor de referência: um arquivo
 /// de versão 3 escrito em endianness oposta lê a versão como `0x03000000`.
-fn unsupported_version_cause(version: u32) -> String {
-    if version != 0 && version & 0x0000_FFFF == 0 {
+fn unsupported_version_cause(version: u32, swapped_endianness: bool) -> String {
+    if swapped_endianness {
         return format!(
             "versão {version} (0x{version:08X}) inesperada: a metade alta está preenchida, o que é o \
              padrão de um arquivo de endianness oposta — a versão 3 escrita ao contrário lê como 0x03000000"
@@ -324,6 +330,9 @@ fn unsupported_version_cause(version: u32) -> String {
 /// sem carregar o modelo inteiro em memória.
 pub use arkhe_verify_wasm::Sha256Hasher;
 
+/// Tamanho dos blocos lidos por iteração nas funções em streaming (64 KiB).
+const STREAM_CHUNK_SIZE: usize = 64 * 1024;
+
 /// O digest SHA-256 dos bytes do modelo, em hex minúsculo.
 ///
 /// É a metade de [`verify_model_digest`] que **expõe** o digest, para quem
@@ -332,6 +341,25 @@ pub use arkhe_verify_wasm::Sha256Hasher;
 /// [`verify_model_digest`], que reusa [`crate::facade::verify_sha256`].
 pub fn model_digest(model: &[u8]) -> String {
     sha256_hex(model)
+}
+
+/// Calcula o digest SHA-256 de um modelo em **streaming** a partir de `reader`,
+/// em blocos fixos de 64 KiB usando [`Sha256Hasher`].
+///
+/// Devolve exactamente o mesmo digest em hex minúsculo que [`model_digest`],
+/// mantendo o uso de memória constante (`O(1)`).
+pub fn model_digest_reader<R: Read>(mut reader: R) -> io::Result<String> {
+    let mut hasher = Sha256Hasher::new();
+    let mut buf = vec![0u8; STREAM_CHUNK_SIZE];
+    loop {
+        match reader.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => hasher.update(&buf[..n]),
+            Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+            Err(err) => return Err(err),
+        }
+    }
+    Ok(hasher.finalize_hex())
 }
 
 /// Confere que `SHA-256(model)` é igual a `expected_hex`, e reporta o
@@ -406,12 +434,154 @@ pub fn verify_model_attestation(
 ) -> GgufAttestationReport {
     let header = parse_header(model);
     let model_digest = sha256_bytes(model);
-    let model_digest_hex = encode_hex(&model_digest);
 
     // A atestação interpreta pelo **mesmo** tipo do core, e não por um
     // `serde_json::Value` lido a campo: o contrato é o JSON do core, e um
     // segundo parser dele seria uma segunda chance de divergir.
     let parsed: Result<Attestation, _> = serde_json::from_str(attestation_json);
+    let (decoded_payload, payload_is_model) = match &parsed {
+        Ok(parsed_attestation) => {
+            let decoded = decode_base64(&parsed_attestation.payload_b64);
+            let matches = decoded
+                .as_ref()
+                .is_ok_and(|payload| payload.as_slice() == model);
+            (Some(decoded), matches)
+        }
+        Err(_) => (None, false),
+    };
+
+    assemble_attestation_report(
+        header,
+        model_digest,
+        parsed,
+        decoded_payload,
+        payload_is_model,
+        trust_root,
+    )
+}
+
+/// Verifica se `attestation_json` é uma atestação **deste** modelo em **uma
+/// única passagem em streaming** sobre `reader`.
+///
+/// Durante a leitura em blocos de 64 KiB, captura os primeiros [`HEADER_LEN`]
+/// bytes para [`parse_header`], alimenta [`Sha256Hasher`] e compara os bytes
+/// directamente contra `payload_b64` descodificado (apenas quando o comprimento
+/// do payload coincide com `file_len`). Delega a conferência do digest e o
+/// pipeline a `verify_sha256_digest` e `verify_parsed_attestation_inner`.
+///
+/// Devolve `Err(io::Error)` em erros de I/O ou se o número de bytes lidos
+/// divergir de `file_len` (por exemplo, se o ficheiro mudar de tamanho entre
+/// `metadata()` e a leitura).
+pub fn verify_model_attestation_reader<R: Read>(
+    mut reader: R,
+    file_len: u64,
+    attestation_json: &str,
+    trust_root: &TrustRoot,
+) -> io::Result<GgufAttestationReport> {
+    let parsed: Result<Attestation, _> = serde_json::from_str(attestation_json);
+    let decoded_payload = parsed
+        .as_ref()
+        .ok()
+        .map(|parsed_attestation| decode_base64(&parsed_attestation.payload_b64));
+
+    let payload_slice = decoded_payload
+        .as_ref()
+        .and_then(|res| res.as_ref().ok())
+        .map(Vec::as_slice);
+    let mut payload_matches = payload_slice.is_some_and(|payload| payload.len() as u64 == file_len);
+    let mut compared: usize = 0;
+
+    let mut header_buf = [0u8; HEADER_LEN];
+    let mut header_len: usize = 0;
+    let mut total_read: u64 = 0;
+    let mut hasher = Sha256Hasher::new();
+    let mut buf = vec![0u8; STREAM_CHUNK_SIZE];
+
+    loop {
+        let n = match reader.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+            Err(err) => return Err(err),
+        };
+        let chunk = &buf[..n];
+
+        if header_len < HEADER_LEN {
+            let need = (HEADER_LEN - header_len).min(n);
+            header_buf[header_len..header_len + need].copy_from_slice(&chunk[..need]);
+            header_len += need;
+        }
+
+        hasher.update(chunk);
+
+        if payload_matches {
+            if let Some(payload) = payload_slice {
+                let end = compared.checked_add(n);
+                match end.and_then(|end| payload.get(compared..end)) {
+                    Some(expected) if expected == chunk => {
+                        compared += n;
+                    }
+                    _ => {
+                        payload_matches = false;
+                    }
+                }
+            }
+        }
+
+        total_read = total_read.saturating_add(n as u64);
+    }
+
+    if total_read < file_len {
+        return Err(io::Error::new(
+            io::ErrorKind::UnexpectedEof,
+            format!(
+                "o ficheiro encolheu durante a leitura: esperados {file_len} byte(s), lidos {total_read}"
+            ),
+        ));
+    }
+    if total_read > file_len {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "o ficheiro cresceu durante a leitura: esperados {file_len} byte(s), lidos {total_read}"
+            ),
+        ));
+    }
+
+    if let Some(payload) = payload_slice {
+        if total_read != payload.len() as u64 {
+            payload_matches = false;
+        }
+    }
+
+    let mut header = parse_header(&header_buf[..header_len]);
+    if header_len >= HEADER_LEN {
+        header.available_bytes = usize::try_from(total_read).unwrap_or(usize::MAX);
+    }
+    let model_digest = hasher.finalize_bytes();
+
+    Ok(assemble_attestation_report(
+        header,
+        model_digest,
+        parsed,
+        decoded_payload,
+        payload_matches,
+        trust_root,
+    ))
+}
+
+/// Monta o [`GgufAttestationReport`] final a partir do cabeçalho, digest
+/// pré-calculado e resultado da comparação do payload — partilhado entre
+/// [`verify_model_attestation`] e [`verify_model_attestation_reader`].
+fn assemble_attestation_report(
+    header: GgufHeaderReport,
+    model_digest: [u8; SHA256_LEN],
+    parsed: Result<Attestation, serde_json::Error>,
+    decoded_payload: Option<Result<Vec<u8>, VerifyError>>,
+    payload_is_model: bool,
+    trust_root: &TrustRoot,
+) -> GgufAttestationReport {
+    let model_digest_hex = encode_hex(&model_digest);
 
     let (declared_payload_digest_hex, link, payload_is_model, attestation) = match parsed {
         Ok(parsed_attestation) => {
@@ -426,11 +596,9 @@ pub fn verify_model_attestation(
                 error: link_outcome.err().map(|err| err.to_string()),
             };
 
-            // Passo 2: identidade dos bytes — sem hash, sem colisão.
-            let decoded_payload = decode_base64(&parsed_attestation.payload_b64);
-            let payload_is_model = decoded_payload
-                .as_ref()
-                .is_ok_and(|payload| payload.as_slice() == model);
+            // Passo 2: identidade dos bytes — já avaliada pelo chamador.
+            let decoded_payload =
+                decoded_payload.unwrap_or_else(|| decode_base64(&parsed_attestation.payload_b64));
 
             // O pipeline inteiro do core, reusando o JSON interpretado, o
             // payload decodificado e (quando os bytes coincidem) o digest do modelo.
@@ -503,25 +671,11 @@ pub fn verify_model_attestation(
     }
 }
 
-/// O `u32` little-endian em `offset`, ou `None` se os 4 bytes não estiverem lá.
-fn read_u32(bytes: &[u8], offset: usize) -> Option<u32> {
-    let field: [u8; 4] = bytes.get(offset..offset.checked_add(4)?)?.try_into().ok()?;
-    Some(u32::from_le_bytes(field))
-}
-
-/// O `i64` little-endian em `offset`, ou `None` se os 8 bytes não estiverem lá.
-fn read_i64(bytes: &[u8], offset: usize) -> Option<i64> {
-    let field: [u8; 8] = bytes.get(offset..offset.checked_add(8)?)?.try_into().ok()?;
-    Some(i64::from_le_bytes(field))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use arkhe_verify_wasm::{merkle_root_from_leaves, sha256_bytes};
-    use ct_merkle::mem_backed_tree::MemoryBackedTree;
     use ed25519_dalek::{Signer, SigningKey};
-    use sha2::Sha256;
 
     /// Monta um cabeçalho de 24 bytes à mão: nenhuma fixture externa entra nos
     /// testes, e cada campo é posicionado byte a byte.
@@ -811,16 +965,14 @@ mod tests {
         ];
         let leaf_index = 1u64;
 
-        let mut tree = MemoryBackedTree::<Sha256, Vec<u8>>::new();
-        for leaf in &leaves {
-            tree.push(leaf.clone());
-        }
-        let tree_size = tree.len();
+        let tree_size = leaves.len() as u64;
         let root = merkle_root_from_leaves(&leaves);
-        let proof = tree
-            .prove_inclusion(leaf_index as usize)
-            .as_bytes()
-            .to_vec();
+        let proof: Vec<u8> =
+            arkhe_verify_primitives::merkle::inclusion_proof(&leaves, leaf_index as usize)
+                .expect("valid leaf index")
+                .into_iter()
+                .flatten()
+                .collect();
 
         let digest = sha256_bytes(payload);
         let subject = arkhe_verify_wasm::attestation::attestation_subject(
@@ -1143,5 +1295,130 @@ mod tests {
             let model_report: GgufModelReport = verify_model_digest(bytes, &model_digest(bytes));
             assert!(model_report.sha256.ok, "o digest de qualquer byte existe");
         }
+    }
+
+    // --- API em streaming (reader) ----------------------------------------
+
+    struct ChunkedReader<'a> {
+        bytes: &'a [u8],
+        pos: usize,
+        chunk_size: usize,
+    }
+
+    impl<'a> ChunkedReader<'a> {
+        fn new(bytes: &'a [u8], chunk_size: usize) -> Self {
+            Self {
+                bytes,
+                pos: 0,
+                chunk_size,
+            }
+        }
+    }
+
+    impl Read for ChunkedReader<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            let remaining = &self.bytes[self.pos..];
+            if remaining.is_empty() {
+                return Ok(0);
+            }
+            let n = remaining.len().min(buf.len()).min(self.chunk_size);
+            buf[..n].copy_from_slice(&remaining[..n]);
+            self.pos += n;
+            Ok(n)
+        }
+    }
+
+    #[test]
+    fn model_digest_reader_matches_model_digest_across_sizes() {
+        let mut large = header(3, 1, 0);
+        large.resize(150_000, 0x5A);
+
+        for bytes in [&b""[..], b"abc", &model(), &large] {
+            let expected = model_digest(bytes);
+            let actual = model_digest_reader(ChunkedReader::new(bytes, 13))
+                .expect("leitura em memória não falha");
+            assert_eq!(actual, expected);
+        }
+    }
+
+    #[test]
+    fn verify_model_attestation_reader_matches_slice_across_outcomes() {
+        let mut large_model = header(3, 2, 5);
+        large_model.extend(std::iter::repeat_n(0x3Cu8, 140_000));
+
+        let truncated_16 = {
+            let mut b = header(3, 0, 0);
+            b.truncate(16);
+            b
+        };
+
+        for bytes in [&b""[..], b"GGU", &truncated_16, &model(), &large_model] {
+            let (valid_json, trust_root) = attestation_over(bytes);
+            let digest_mismatch = with_field(
+                &valid_json,
+                "payload_sha256_hex",
+                serde_json::Value::String("00".repeat(32)),
+            );
+            let (other_payload, other_root) = attestation_over(b"outro payload");
+            let same_len_different_bytes = if !bytes.is_empty() {
+                let mut flipped = bytes.to_vec();
+                flipped[bytes.len() - 1] ^= 0xFF;
+                let (json, root) = attestation_over(&flipped);
+                Some((json, root))
+            } else {
+                None
+            };
+
+            let mut cases: Vec<(&str, &str, &TrustRoot)> = vec![
+                ("valid", valid_json.as_str(), &trust_root),
+                ("digest_mismatch", digest_mismatch.as_str(), &trust_root),
+                ("other_payload", other_payload.as_str(), &other_root),
+                ("invalid_json", "não é json", &trust_root),
+            ];
+            if let Some((ref json, ref root)) = same_len_different_bytes {
+                cases.push(("same_len_mismatch", json.as_str(), root));
+            }
+
+            for (label, json, root) in cases {
+                let expected = verify_model_attestation(bytes, json, root);
+                let actual = verify_model_attestation_reader(
+                    ChunkedReader::new(bytes, 17),
+                    bytes.len() as u64,
+                    json,
+                    root,
+                )
+                .expect("leitura em memória não falha");
+                assert_eq!(
+                    actual,
+                    expected,
+                    "divergência entre reader e slice no caso {label} ({} bytes)",
+                    bytes.len()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn verify_model_attestation_reader_detects_file_size_changes() {
+        let bytes = model();
+        let (json, trust_root) = attestation_over(&bytes);
+
+        let shrunk = verify_model_attestation_reader(
+            &bytes[..],
+            (bytes.len() + 10) as u64,
+            &json,
+            &trust_root,
+        )
+        .expect_err("ficheiro encolhido deve devolver erro de I/O");
+        assert_eq!(shrunk.kind(), io::ErrorKind::UnexpectedEof);
+
+        let grown = verify_model_attestation_reader(
+            &bytes[..],
+            (bytes.len() - 10) as u64,
+            &json,
+            &trust_root,
+        )
+        .expect_err("ficheiro crescido deve devolver erro de I/O");
+        assert_eq!(grown.kind(), io::ErrorKind::InvalidData);
     }
 }

@@ -77,7 +77,9 @@
 //! CVE-2026-86289 (`readGGUFV1String` calculava o fim da string em `usize` sem
 //! verificação) e do CVE-2025-53630 (`gguf_init_from_file_impl`).
 
+use std::convert::Infallible;
 use std::fmt;
+use std::io::{self, Read};
 
 use serde::Serialize;
 
@@ -120,6 +122,10 @@ const DEFAULT_ALIGNMENT: u64 = 32;
 
 /// A chave de metadados que declara o alinhamento da secção de dados, em bytes.
 const GENERAL_ALIGNMENT: &[u8] = b"general.alignment";
+
+/// Tamanho do buffer fixo em pilha usado para descartar payloads ignorados em
+/// modo streaming (`sanitize_gguf_reader_with_limits`).
+const DISCARD_BUF_LEN: usize = 8 * 1024;
 
 /// Os limites do Gate 0, com os valores por omissão que a tabela de CVEs
 /// justifica.
@@ -603,10 +609,278 @@ pub fn sanitize_gguf(bytes: &[u8]) -> SanitizeReport {
 /// serviço que só aceite modelos pequenos aperta os orçamentos sem reescrever
 /// nada.
 pub fn sanitize_gguf_with_limits(bytes: &[u8], limits: &SanitizeLimits) -> SanitizeReport {
-    let mut sanitizer = Sanitizer::new(bytes, limits);
+    let mut sanitizer = Sanitizer::new(SliceSource::new(bytes), limits);
     match sanitizer.run() {
         Ok(()) => sanitizer.into_report(None),
-        Err(rejection) => sanitizer.into_report(Some(rejection)),
+        Err(SanitizeError::Reject(rejection)) => sanitizer.into_report(Some(rejection)),
+        Err(SanitizeError::Io(never)) => match never {},
+    }
+}
+
+/// Sanita os metadados de um ficheiro GGUF em **streaming**, lendo apenas o
+/// cabeçalho, os pares chave-valor e os descritores de tensor a partir de
+/// `reader`, sem carregar o ficheiro inteiro nem ler os pesos dos tensores.
+///
+/// `total_len` é o comprimento total esperado do ficheiro (por exemplo, de
+/// `File::metadata()?.len()`), usado para validar as contagens declaradas, o
+/// padding de alinhamento (`data_offset`, `data_bytes_available`) e os
+/// deslocamentos dos tensores (`max_tensor_offset`).
+///
+/// Devolve `Ok(SanitizeReport)` tanto para ficheiros válidos como para
+/// ficheiros recusados por truncamento, limites ou estrutura inválida — com o
+/// mesmo relatório que [`sanitize_gguf_with_limits`]. Devolve `Err(io::Error)`
+/// apenas quando ocorre um erro de I/O na leitura de `reader` (incluindo EOF
+/// inesperado se o ficheiro encolher entre `metadata()` e a leitura).
+pub fn sanitize_gguf_reader_with_limits<R: Read>(
+    reader: R,
+    total_len: u64,
+    limits: &SanitizeLimits,
+) -> io::Result<SanitizeReport> {
+    let mut sanitizer = Sanitizer::new(ReaderSource::new(reader, total_len), limits);
+    match sanitizer.run() {
+        Ok(()) => Ok(sanitizer.into_report(None)),
+        Err(SanitizeError::Reject(rejection)) => Ok(sanitizer.into_report(Some(rejection))),
+        Err(SanitizeError::Io(err)) => Err(err),
+    }
+}
+
+/// Erro interno do sanitizador: distingue uma recusa estrutural ([`Rejection`])
+/// de um erro de I/O do leitor subjacente.
+enum SanitizeError<E> {
+    Reject(Rejection),
+    Io(E),
+}
+
+impl<E> From<Rejection> for SanitizeError<E> {
+    fn from(rejection: Rejection) -> Self {
+        Self::Reject(rejection)
+    }
+}
+
+/// Fonte sequencial de bytes para o [`Sanitizer`].
+///
+/// Permite partilhar exactamente o mesmo percurso entre uma slice em memória
+/// ([`SliceSource`], zero-copy) e um leitor em streaming ([`ReaderSource`],
+/// memória `O(1)`).
+trait ByteSource {
+    type IoError;
+
+    /// Comprimento total do ficheiro em bytes.
+    fn total_len(&self) -> u64;
+
+    /// Deslocamento actual do próximo byte a consumir.
+    fn pos(&self) -> u64;
+
+    /// Lê até `HEADER_LEN` bytes do início do ficheiro.
+    fn read_header_prefix(
+        &mut self,
+    ) -> Result<([u8; HEADER_LEN], usize), SanitizeError<Self::IoError>>;
+
+    /// Lê exactamente `N` bytes, ou recusa se o fim exceder o ficheiro.
+    fn read_exact_array<const N: usize>(
+        &mut self,
+        field: Field,
+    ) -> Result<[u8; N], SanitizeError<Self::IoError>>;
+
+    /// Descarta `len` bytes sem os materializar em memória.
+    fn skip(&mut self, len: u64, field: Field) -> Result<(), SanitizeError<Self::IoError>>;
+
+    /// Consome os `key_len` bytes de uma chave de metadados e devolve `true` se
+    /// a chave for exactamente `general.alignment`.
+    fn read_key_is_alignment(
+        &mut self,
+        key_len: u64,
+    ) -> Result<bool, SanitizeError<Self::IoError>> {
+        if key_len == GENERAL_ALIGNMENT.len() as u64 {
+            let key = self.read_exact_array::<17>(Field::StringBytes)?;
+            Ok(key == GENERAL_ALIGNMENT)
+        } else {
+            self.skip(key_len, Field::StringBytes)?;
+            Ok(false)
+        }
+    }
+}
+
+/// Fonte em memória sobre `&[u8]`, sem cópias nem erros de I/O.
+struct SliceSource<'a> {
+    bytes: &'a [u8],
+    pos: u64,
+}
+
+impl<'a> SliceSource<'a> {
+    fn new(bytes: &'a [u8]) -> Self {
+        Self { bytes, pos: 0 }
+    }
+
+    fn take(&mut self, len: u64, field: Field) -> Result<&'a [u8], SanitizeError<Infallible>> {
+        let start = self.pos as usize;
+        let len_usize = usize::try_from(len).map_err(|_| {
+            SanitizeError::Reject(Rejection::ArithmeticOverflow {
+                field,
+                offset: self.pos,
+            })
+        })?;
+        let end = start.checked_add(len_usize).ok_or(SanitizeError::Reject(
+            Rejection::ArithmeticOverflow {
+                field,
+                offset: self.pos,
+            },
+        ))?;
+        let slice =
+            self.bytes
+                .get(start..end)
+                .ok_or(SanitizeError::Reject(Rejection::Truncated {
+                    field,
+                    offset: self.pos,
+                    end: end as u64,
+                    available: self.bytes.len() as u64,
+                }))?;
+        self.pos = end as u64;
+        Ok(slice)
+    }
+}
+
+impl<'a> ByteSource for SliceSource<'a> {
+    type IoError = Infallible;
+
+    fn total_len(&self) -> u64 {
+        self.bytes.len() as u64
+    }
+
+    fn pos(&self) -> u64 {
+        self.pos
+    }
+
+    fn read_header_prefix(
+        &mut self,
+    ) -> Result<([u8; HEADER_LEN], usize), SanitizeError<Infallible>> {
+        let expected = self.bytes.len().min(HEADER_LEN);
+        let mut buf = [0u8; HEADER_LEN];
+        buf[..expected].copy_from_slice(&self.bytes[..expected]);
+        self.pos = expected as u64;
+        Ok((buf, expected))
+    }
+
+    fn read_exact_array<const N: usize>(
+        &mut self,
+        field: Field,
+    ) -> Result<[u8; N], SanitizeError<Infallible>> {
+        let src = self.take(N as u64, field)?;
+        let mut buffer = [0u8; N];
+        buffer.copy_from_slice(src);
+        Ok(buffer)
+    }
+
+    fn skip(&mut self, len: u64, field: Field) -> Result<(), SanitizeError<Infallible>> {
+        let _ = self.take(len, field)?;
+        Ok(())
+    }
+}
+
+/// Fonte em streaming sobre qualquer `R: Read`, mantendo uso de memória `O(1)`.
+struct ReaderSource<R: Read> {
+    reader: R,
+    total_len: u64,
+    pos: u64,
+}
+
+impl<R: Read> ReaderSource<R> {
+    fn new(reader: R, total_len: u64) -> Self {
+        Self {
+            reader,
+            total_len,
+            pos: 0,
+        }
+    }
+
+    fn check_advance(&self, len: u64, field: Field) -> Result<u64, SanitizeError<io::Error>> {
+        let start = self.pos;
+        let end =
+            start
+                .checked_add(len)
+                .ok_or(SanitizeError::Reject(Rejection::ArithmeticOverflow {
+                    field,
+                    offset: start,
+                }))?;
+        if end > self.total_len {
+            return Err(SanitizeError::Reject(Rejection::Truncated {
+                field,
+                offset: start,
+                end,
+                available: self.total_len,
+            }));
+        }
+        Ok(end)
+    }
+
+    fn read_exact_buf(&mut self, mut buf: &mut [u8]) -> Result<(), SanitizeError<io::Error>> {
+        while !buf.is_empty() {
+            match self.reader.read(buf) {
+                Ok(0) => {
+                    return Err(SanitizeError::Io(io::Error::new(
+                        io::ErrorKind::UnexpectedEof,
+                        format!(
+                            "EOF inesperado durante a leitura do ficheiro GGUF no deslocamento {} \
+                             (tamanho esperado: {} byte(s))",
+                            self.pos, self.total_len
+                        ),
+                    )));
+                }
+                Ok(n) => {
+                    buf = &mut buf[n..];
+                }
+                Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+                Err(err) => return Err(SanitizeError::Io(err)),
+            }
+        }
+        Ok(())
+    }
+}
+
+impl<R: Read> ByteSource for ReaderSource<R> {
+    type IoError = io::Error;
+
+    fn total_len(&self) -> u64 {
+        self.total_len
+    }
+
+    fn pos(&self) -> u64 {
+        self.pos
+    }
+
+    fn read_header_prefix(
+        &mut self,
+    ) -> Result<([u8; HEADER_LEN], usize), SanitizeError<io::Error>> {
+        let expected = self.total_len.min(HEADER_LEN as u64) as usize;
+        let mut buf = [0u8; HEADER_LEN];
+        self.read_exact_buf(&mut buf[..expected])?;
+        self.pos = expected as u64;
+        Ok((buf, expected))
+    }
+
+    fn read_exact_array<const N: usize>(
+        &mut self,
+        field: Field,
+    ) -> Result<[u8; N], SanitizeError<io::Error>> {
+        let end = self.check_advance(N as u64, field)?;
+        let mut buffer = [0u8; N];
+        self.read_exact_buf(&mut buffer)?;
+        self.pos = end;
+        Ok(buffer)
+    }
+
+    fn skip(&mut self, len: u64, field: Field) -> Result<(), SanitizeError<io::Error>> {
+        let end = self.check_advance(len, field)?;
+        let mut remaining = len;
+        let mut discard = [0u8; DISCARD_BUF_LEN];
+        while remaining > 0 {
+            let chunk_len = remaining.min(discard.len() as u64) as usize;
+            self.read_exact_buf(&mut discard[..chunk_len])?;
+            remaining -= chunk_len as u64;
+            self.pos += chunk_len as u64;
+        }
+        debug_assert_eq!(self.pos, end);
+        Ok(())
     }
 }
 
@@ -614,13 +888,11 @@ pub fn sanitize_gguf_with_limits(bytes: &[u8], limits: &SanitizeLimits) -> Sanit
 ///
 /// Nenhum campo é uma coleção do tamanho do ficheiro: os contadores são
 /// escalares e a secção é percorrida sem ser guardada.
-struct Sanitizer<'a> {
-    /// Os bytes crus, na íntegra.
-    bytes: &'a [u8],
+struct Sanitizer<'a, S: ByteSource> {
+    /// A fonte sequencial de bytes (slice em memória ou leitor em streaming).
+    source: S,
     /// Os limites com que o percurso corre.
     limits: &'a SanitizeLimits,
-    /// O deslocamento do próximo byte a consumir.
-    pos: usize,
     /// A versão declarada, quando o cabeçalho interpretou.
     version: Option<u32>,
     /// O número de pares chave-valor declarado.
@@ -646,13 +918,12 @@ struct Sanitizer<'a> {
     data_bytes_available: Option<u64>,
 }
 
-impl<'a> Sanitizer<'a> {
-    /// Um percurso novo, posicionado no fim do cabeçalho.
-    fn new(bytes: &'a [u8], limits: &'a SanitizeLimits) -> Self {
+impl<'a, S: ByteSource> Sanitizer<'a, S> {
+    /// Um percurso novo sobre `source`.
+    fn new(source: S, limits: &'a SanitizeLimits) -> Self {
         Self {
-            bytes,
+            source,
             limits,
-            pos: HEADER_LEN,
             version: None,
             declared_kv_count: None,
             declared_tensor_count: None,
@@ -670,15 +941,17 @@ impl<'a> Sanitizer<'a> {
     /// O relatório, com a recusa quando houve uma.
     fn into_report(self, rejection: Option<Rejection>) -> SanitizeReport {
         let error = rejection.as_ref().map(ToString::to_string);
+        let available_bytes = usize::try_from(self.source.total_len()).unwrap_or(usize::MAX);
+        let metadata_bytes = self.source.pos().saturating_sub(HEADER_LEN as u64);
         SanitizeReport {
             ok: rejection.is_none(),
-            available_bytes: self.bytes.len(),
+            available_bytes,
             version: self.version,
             declared_kv_count: self.declared_kv_count,
             declared_tensor_count: self.declared_tensor_count,
             kv_pairs_walked: self.kv_pairs_walked,
             tensors_walked: self.tensors_walked,
-            metadata_bytes: (self.pos.saturating_sub(HEADER_LEN)) as u64,
+            metadata_bytes,
             decoded_metadata_bytes: self.decoded,
             max_array_nesting_seen: self.nesting_seen,
             alignment: self.alignment,
@@ -691,10 +964,13 @@ impl<'a> Sanitizer<'a> {
     }
 
     /// O percurso inteiro, na ordem em que as verificações têm de acontecer.
-    fn run(&mut self) -> Result<(), Rejection> {
-        let header = parse_header(self.bytes);
+    fn run(&mut self) -> Result<(), SanitizeError<S::IoError>> {
+        let (header_buf, header_len) = self.source.read_header_prefix()?;
+        let header = parse_header(&header_buf[..header_len]);
         if !header.ok {
-            return Err(self.reject_header(&header));
+            return Err(SanitizeError::Reject(
+                self.reject_header(&header, &header_buf[..header_len]),
+            ));
         }
 
         // `parse_header` só devolve `ok: true` com os três campos presentes; o
@@ -704,7 +980,9 @@ impl<'a> Sanitizer<'a> {
             header.metadata_kv_count,
             header.tensor_count,
         ) else {
-            return Err(self.reject_header(&header));
+            return Err(SanitizeError::Reject(
+                self.reject_header(&header, &header_buf[..header_len]),
+            ));
         };
         self.version = Some(version);
         self.declared_kv_count = Some(kv_count);
@@ -729,7 +1007,7 @@ impl<'a> Sanitizer<'a> {
         // CVE-2026-7482): uma contagem que não cabe nos bytes presentes é
         // recusada sem iterar sobre ela. O mínimo por par/descritor é um piso —
         // a caminhada confirma o resto, elemento a elemento.
-        let available = self.bytes.len().saturating_sub(HEADER_LEN) as u64;
+        let available = self.source.total_len().saturating_sub(HEADER_LEN as u64);
         let kv_minimum =
             kv_count
                 .checked_mul(MIN_KV_BYTES)
@@ -744,7 +1022,8 @@ impl<'a> Sanitizer<'a> {
                 minimum_bytes: kv_minimum,
                 available_bytes: available,
                 offset: 16,
-            });
+            }
+            .into());
         }
         let tensor_minimum =
             tensor_count
@@ -760,7 +1039,8 @@ impl<'a> Sanitizer<'a> {
                 minimum_bytes: tensor_minimum,
                 available_bytes: available,
                 offset: 8,
-            });
+            }
+            .into());
         }
 
         self.walk_metadata(kv_count)?;
@@ -771,23 +1051,22 @@ impl<'a> Sanitizer<'a> {
     /// Traduz o relatório de [`parse_header`] numa recusa tipada, sem ler as
     /// frases dele: os factos que o relatório expõe bastam para distinguir os
     /// modos de falha.
-    fn reject_header(&self, header: &crate::gguf::GgufHeaderReport) -> Rejection {
-        let available = self.bytes.len();
+    fn reject_header(&self, header: &crate::gguf::GgufHeaderReport, prefix: &[u8]) -> Rejection {
+        let available = self.source.total_len();
 
         // Menos de quatro bytes não é um magic errado: é um ficheiro truncado, e
         // não há quatro bytes para citar.
-        if available < GGUF_MAGIC.len() {
+        if available < GGUF_MAGIC.len() as u64 {
             return Rejection::Truncated {
                 field: Field::Magic,
                 offset: 0,
                 end: GGUF_MAGIC.len() as u64,
-                available: available as u64,
+                available,
             };
         }
         if !header.magic_ok {
             // A partir daqui os quatro bytes existem: o `unwrap_or` nunca corre.
-            let found = self
-                .bytes
+            let found = prefix
                 .get(..GGUF_MAGIC.len())
                 .map(encode_hex)
                 .unwrap_or_else(|| format!("{available} byte(s)"));
@@ -798,7 +1077,7 @@ impl<'a> Sanitizer<'a> {
                 field: Field::Version,
                 offset: 4,
                 end: 8,
-                available: available as u64,
+                available,
             };
         };
         if !SUPPORTED_VERSIONS.contains(&version) {
@@ -811,14 +1090,14 @@ impl<'a> Sanitizer<'a> {
         } else {
             Field::KvCount
         };
-        if available >= HEADER_LEN {
+        if available >= HEADER_LEN as u64 {
             return Rejection::NegativeCount { field };
         }
         Rejection::Truncated {
             field,
             offset: 0,
             end: HEADER_LEN as u64,
-            available: available as u64,
+            available,
         }
     }
 
@@ -862,54 +1141,22 @@ impl<'a> Sanitizer<'a> {
         )
     }
 
-    /// Consome `len` bytes e devolve-os, ou recusa se o fim cair fora do buffer.
-    ///
-    /// Toda a aritmética de deslocamento passa aqui: o `try_from` cobre uma
-    /// plataforma de 32 bits (onde um `u64` grande não cabe num `usize`) e o
-    /// `checked_add` cobre o transbordo. O `get` garante que o deslocamento
-    /// calculado está dentro dos bytes — não há indexação direta neste módulo.
-    fn take(&mut self, len: u64, field: Field) -> Result<&'a [u8], Rejection> {
-        let start = self.pos;
-        let len = usize::try_from(len).map_err(|_| Rejection::ArithmeticOverflow {
-            field,
-            offset: start as u64,
-        })?;
-        let end = start
-            .checked_add(len)
-            .ok_or(Rejection::ArithmeticOverflow {
-                field,
-                offset: start as u64,
-            })?;
-        let slice = self.bytes.get(start..end).ok_or(Rejection::Truncated {
-            field,
-            offset: start as u64,
-            end: end as u64,
-            available: self.bytes.len() as u64,
-        })?;
-        self.pos = end;
-        Ok(slice)
-    }
-
     /// Lê um inteiro little-endian de `N` bytes.
-    ///
-    /// O `copy_from_slice` não pode entrar em pânico: `take(N)` devolve uma
-    /// slice de exatamente `N` bytes, porque o fim que ele validou é
-    /// `início + N`.
-    fn read_array<const N: usize>(&mut self, field: Field) -> Result<[u8; N], Rejection> {
-        let src = self.take(N as u64, field)?;
-        let mut buffer = [0u8; N];
-        buffer.copy_from_slice(src);
-        Ok(buffer)
+    fn read_array<const N: usize>(
+        &mut self,
+        field: Field,
+    ) -> Result<[u8; N], SanitizeError<S::IoError>> {
+        self.source.read_exact_array::<N>(field)
     }
 
     /// Lê um `u64` little-endian.
-    fn read_u64(&mut self, field: Field) -> Result<u64, Rejection> {
+    fn read_u64(&mut self, field: Field) -> Result<u64, SanitizeError<S::IoError>> {
         Ok(u64::from_le_bytes(self.read_array::<8>(field)?))
     }
 
     /// Confere o orçamento da secção lida do ficheiro no ponto atual.
     fn check_metadata_budget(&self, offset: u64) -> Result<(), Rejection> {
-        let consumed = self.pos.saturating_sub(HEADER_LEN) as u64;
+        let consumed = self.source.pos().saturating_sub(HEADER_LEN as u64);
         self.check_limit(
             Limit::MetadataSize,
             consumed,
@@ -919,9 +1166,9 @@ impl<'a> Sanitizer<'a> {
     }
 
     /// Percorre os pares chave-valor declarados.
-    fn walk_metadata(&mut self, kv_count: u64) -> Result<(), Rejection> {
+    fn walk_metadata(&mut self, kv_count: u64) -> Result<(), SanitizeError<S::IoError>> {
         for _ in 0..kv_count {
-            let entry_offset = self.pos as u64;
+            let entry_offset = self.source.pos();
             // O orçamento da secção é conferido no início de cada par: um
             // ficheiro cuja secção de metadados já passou do limite é recusado
             // sem percorrer o resto dela.
@@ -934,8 +1181,7 @@ impl<'a> Sanitizer<'a> {
                 self.limits.max_string_len,
                 entry_offset,
             )?;
-            let key = self.take(key_len, Field::StringBytes)?;
-            let key_is_alignment = key == GENERAL_ALIGNMENT;
+            let key_is_alignment = self.source.read_key_is_alignment(key_len)?;
             let key_len_cost =
                 key_len
                     .checked_add(STRING_LEN_PREFIX)
@@ -949,7 +1195,7 @@ impl<'a> Sanitizer<'a> {
             // deslocamento reportado numa recusa do valor é o do valor, não o do
             // tipo.
             let value_type = u32::from_le_bytes(self.read_array::<4>(Field::ValueType)?);
-            let value_offset = self.pos as u64;
+            let value_offset = self.source.pos();
             self.walk_value(value_type, 1, value_offset, key_is_alignment)?;
 
             self.kv_pairs_walked += 1;
@@ -969,14 +1215,15 @@ impl<'a> Sanitizer<'a> {
         depth: u64,
         offset: u64,
         alignment_key: bool,
-    ) -> Result<(), Rejection> {
+    ) -> Result<(), SanitizeError<S::IoError>> {
         if alignment_key {
             return self.read_alignment(value_type, offset);
         }
 
         if let Some(width) = scalar_width(value_type) {
-            self.take(width, Field::Value)?;
-            return self.add_decoded(DECODED_SCALAR_WIDTH, offset);
+            self.source.skip(width, Field::Value)?;
+            self.add_decoded(DECODED_SCALAR_WIDTH, offset)?;
+            return Ok(());
         }
 
         match value_type {
@@ -989,28 +1236,30 @@ impl<'a> Sanitizer<'a> {
                     self.limits.max_string_len,
                     offset,
                 )?;
-                self.take(length, Field::StringBytes)?;
+                self.source.skip(length, Field::StringBytes)?;
                 let cost = length.checked_add(DECODED_SCALAR_WIDTH).ok_or(
                     Rejection::ArithmeticOverflow {
                         field: Field::StringLength,
                         offset,
                     },
                 )?;
-                self.add_decoded(cost, offset)
+                self.add_decoded(cost, offset)?;
+                Ok(())
             }
             // ARRAY
             9 => self.walk_array(depth, offset),
             other => Err(Rejection::UnknownMetadataValueType {
                 value_type: other,
                 offset,
-            }),
+            }
+            .into()),
         }
     }
 
     /// Percorre um array de metadados: o cabeçalho, o limite de elementos e os
     /// elementos, cujo custo descodificado é o que o orçamento descodificado
     /// existe para limitar.
-    fn walk_array(&mut self, depth: u64, offset: u64) -> Result<(), Rejection> {
+    fn walk_array(&mut self, depth: u64, offset: u64) -> Result<(), SanitizeError<S::IoError>> {
         // O limite de aninhamento é conferido antes de abrir mais um nível: sem
         // isto, um ficheiro com 12 bytes por nível esgotaria a pilha.
         self.check_limit(
@@ -1021,7 +1270,7 @@ impl<'a> Sanitizer<'a> {
         )?;
         self.nesting_seen = self.nesting_seen.max(depth);
 
-        let header_offset = self.pos as u64;
+        let header_offset = self.source.pos();
         let element_type = u32::from_le_bytes(self.read_array::<4>(Field::ArrayHeader)?);
         let count = u64::from_le_bytes(self.read_array::<8>(Field::ArrayHeader)?);
         self.check_limit(
@@ -1043,7 +1292,7 @@ impl<'a> Sanitizer<'a> {
                     field: Field::ArrayElement,
                     offset: header_offset,
                 })?;
-            self.take(total, Field::ArrayElement)?;
+            self.source.skip(total, Field::ArrayElement)?;
             let decoded =
                 count
                     .checked_mul(DECODED_SCALAR_WIDTH)
@@ -1051,7 +1300,8 @@ impl<'a> Sanitizer<'a> {
                         field: Field::ArrayElement,
                         offset: header_offset,
                     })?;
-            return self.add_decoded(decoded, header_offset);
+            self.add_decoded(decoded, header_offset)?;
+            return Ok(());
         }
 
         match element_type {
@@ -1059,7 +1309,7 @@ impl<'a> Sanitizer<'a> {
             // seu próprio comprimento, e é a soma deles que o orçamento mede.
             8 => {
                 for _ in 0..count {
-                    let element_offset = self.pos as u64;
+                    let element_offset = self.source.pos();
                     let length = self.read_u64(Field::StringLength)?;
                     self.check_limit(
                         Limit::StringLength,
@@ -1067,7 +1317,7 @@ impl<'a> Sanitizer<'a> {
                         self.limits.max_string_len,
                         element_offset,
                     )?;
-                    self.take(length, Field::StringBytes)?;
+                    self.source.skip(length, Field::StringBytes)?;
                     let cost = length.checked_add(DECODED_SCALAR_WIDTH).ok_or(
                         Rejection::ArithmeticOverflow {
                             field: Field::StringLength,
@@ -1082,7 +1332,7 @@ impl<'a> Sanitizer<'a> {
             // por nível até o limite de aninhamento o travar.
             9 => {
                 for _ in 0..count {
-                    let element_offset = self.pos as u64;
+                    let element_offset = self.source.pos();
                     let nested = depth.checked_add(1).ok_or(Rejection::ArithmeticOverflow {
                         field: Field::ArrayElement,
                         offset: element_offset,
@@ -1094,7 +1344,8 @@ impl<'a> Sanitizer<'a> {
             other => Err(Rejection::UnknownMetadataValueType {
                 value_type: other,
                 offset: header_offset,
-            }),
+            }
+            .into()),
         }
     }
 
@@ -1102,7 +1353,11 @@ impl<'a> Sanitizer<'a> {
     ///
     /// Só inteiros servem, e zero não serve: sem um alinhamento não negativo
     /// não há um resto que se possa calcular, e calcular `% 0` seria um pânico.
-    fn read_alignment(&mut self, value_type: u32, offset: u64) -> Result<(), Rejection> {
+    fn read_alignment(
+        &mut self,
+        value_type: u32,
+        offset: u64,
+    ) -> Result<(), SanitizeError<S::IoError>> {
         let alignment = match value_type {
             4 => u32::from_le_bytes(self.read_array::<4>(Field::Alignment)?) as u64,
             10 => u64::from_le_bytes(self.read_array::<8>(Field::Alignment)?),
@@ -1110,20 +1365,22 @@ impl<'a> Sanitizer<'a> {
                 return Err(Rejection::AlignmentNotAnInteger {
                     value_type: other,
                     offset,
-                })
+                }
+                .into());
             }
         };
         if alignment == 0 {
-            return Err(Rejection::ZeroAlignment { offset });
+            return Err(Rejection::ZeroAlignment { offset }.into());
         }
         self.alignment = Some(alignment);
-        self.add_decoded(DECODED_SCALAR_WIDTH, offset)
+        self.add_decoded(DECODED_SCALAR_WIDTH, offset)?;
+        Ok(())
     }
 
     /// Percorre os descritores de tensor declarados.
-    fn walk_tensors(&mut self, tensor_count: u64) -> Result<(), Rejection> {
+    fn walk_tensors(&mut self, tensor_count: u64) -> Result<(), SanitizeError<S::IoError>> {
         for _ in 0..tensor_count {
-            let entry_offset = self.pos as u64;
+            let entry_offset = self.source.pos();
             self.check_metadata_budget(entry_offset)?;
 
             let name_len = self.read_u64(Field::StringLength)?;
@@ -1133,7 +1390,7 @@ impl<'a> Sanitizer<'a> {
                 self.limits.max_string_len,
                 entry_offset,
             )?;
-            self.take(name_len, Field::StringBytes)?;
+            self.source.skip(name_len, Field::StringBytes)?;
             let name_cost =
                 name_len
                     .checked_add(STRING_LEN_PREFIX)
@@ -1143,7 +1400,7 @@ impl<'a> Sanitizer<'a> {
                     })?;
             self.add_decoded(name_cost, entry_offset)?;
 
-            let dims_offset = self.pos as u64;
+            let dims_offset = self.source.pos();
             let dims = u32::from_le_bytes(self.read_array::<4>(Field::TensorDims)?) as u64;
             // CVE-2026-53923: o número de dimensões é limitado antes de ser
             // usado como contagem de um laço.
@@ -1154,7 +1411,7 @@ impl<'a> Sanitizer<'a> {
                 dims_offset,
             )?;
             for _ in 0..dims {
-                let dimension_offset = self.pos as u64;
+                let dimension_offset = self.source.pos();
                 let dimension = u64::from_le_bytes(self.read_array::<8>(Field::TensorDimension)?);
                 // CVE-2026-53923, a outra metade: uma dimensão que não cabe num
                 // `u32` é a que um kernel que a receba em `u32` trunca.
@@ -1169,7 +1426,7 @@ impl<'a> Sanitizer<'a> {
 
             let _tensor_type = self.read_array::<4>(Field::TensorType)?;
 
-            let offset_field = self.pos as u64;
+            let offset_field = self.source.pos();
             let tensor_offset = self.read_u64(Field::TensorOffset)?;
             if self
                 .max_tensor_offset
@@ -1185,9 +1442,10 @@ impl<'a> Sanitizer<'a> {
 
     /// Fecha o percurso: o orçamento da secção lida, o padding de alinhamento, o
     /// início da secção de dados e os deslocamentos declarados dos tensores.
-    fn finish_layout(&mut self, tensor_count: u64) -> Result<(), Rejection> {
-        let descriptors_end = self.pos;
-        let metadata_bytes = descriptors_end.saturating_sub(HEADER_LEN) as u64;
+    fn finish_layout(&mut self, tensor_count: u64) -> Result<(), SanitizeError<S::IoError>> {
+        let descriptors_end = self.source.pos();
+        let total_len = self.source.total_len();
+        let metadata_bytes = descriptors_end.saturating_sub(HEADER_LEN as u64);
         self.check_limit(
             Limit::MetadataSize,
             metadata_bytes,
@@ -1202,46 +1460,45 @@ impl<'a> Sanitizer<'a> {
             descriptors_end
         } else {
             let alignment = self.alignment.unwrap_or(DEFAULT_ALIGNMENT);
-            let remainder = (descriptors_end as u64) % alignment;
+            let remainder = descriptors_end % alignment;
             let padding = (alignment - remainder) % alignment;
-            let aligned = (descriptors_end as u64).checked_add(padding).ok_or(
-                Rejection::ArithmeticOverflow {
+            descriptors_end
+                .checked_add(padding)
+                .ok_or(Rejection::ArithmeticOverflow {
                     field: Field::Alignment,
-                    offset: descriptors_end as u64,
-                },
-            )?;
-            usize::try_from(aligned).map_err(|_| Rejection::ArithmeticOverflow {
-                field: Field::Alignment,
-                offset: descriptors_end as u64,
-            })?
+                    offset: descriptors_end,
+                })?
         };
 
-        if data_offset > self.bytes.len() {
+        if data_offset > total_len {
             return Err(Rejection::Truncated {
                 field: Field::Alignment,
-                offset: descriptors_end as u64,
-                end: data_offset as u64,
-                available: self.bytes.len() as u64,
-            });
+                offset: descriptors_end,
+                end: data_offset,
+                available: total_len,
+            }
+            .into());
         }
-        self.data_offset = Some(data_offset as u64);
-        self.data_bytes_available = Some((self.bytes.len() - data_offset) as u64);
+        self.data_offset = Some(data_offset);
+        self.data_bytes_available = Some(total_len - data_offset);
 
         if tensor_count > 0 {
             let (declared_offset, declared_field) = self.max_tensor_offset.unwrap_or((0, 0));
-            let end = (data_offset as u64).checked_add(declared_offset).ok_or(
-                Rejection::ArithmeticOverflow {
-                    field: Field::TensorOffset,
-                    offset: declared_field,
-                },
-            )?;
-            if end > self.bytes.len() as u64 {
+            let end =
+                data_offset
+                    .checked_add(declared_offset)
+                    .ok_or(Rejection::ArithmeticOverflow {
+                        field: Field::TensorOffset,
+                        offset: declared_field,
+                    })?;
+            if end > total_len {
                 return Err(Rejection::Truncated {
                     field: Field::TensorOffset,
                     offset: declared_field,
                     end,
-                    available: self.bytes.len() as u64,
-                });
+                    available: total_len,
+                }
+                .into());
             }
         }
         Ok(())
@@ -2384,5 +2641,111 @@ mod tests {
             let report: SanitizeReport = sanitize_gguf(bytes);
             assert_eq!(report.ok, report.rejection.is_none());
         }
+    }
+
+    /// Leitor de teste que devolve no máximo `chunk_size` bytes por chamada a
+    /// `read`, para exercitar leituras parciais em `sanitize_gguf_reader_with_limits`.
+    struct ChunkedReader<'a> {
+        bytes: &'a [u8],
+        pos: usize,
+        chunk_size: usize,
+    }
+
+    impl<'a> ChunkedReader<'a> {
+        fn new(bytes: &'a [u8], chunk_size: usize) -> Self {
+            Self {
+                bytes,
+                pos: 0,
+                chunk_size,
+            }
+        }
+    }
+
+    impl Read for ChunkedReader<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            let remaining = &self.bytes[self.pos..];
+            if remaining.is_empty() {
+                return Ok(0);
+            }
+            let n = remaining.len().min(buf.len()).min(self.chunk_size);
+            buf[..n].copy_from_slice(&remaining[..n]);
+            self.pos += n;
+            Ok(n)
+        }
+    }
+
+    #[test]
+    fn reader_matches_slice_across_valid_truncated_and_rejected_inputs() {
+        let limits = SanitizeLimits::default();
+        let valid_with_kv_and_tensor = {
+            let mut f = file(
+                3,
+                &[
+                    kv_u32("general.alignment", 64),
+                    kv_string("general.architecture", &"llama".repeat(2000)),
+                    kv_body("nested", 9, &nested_array_value(3)),
+                ],
+                &[tensor("weight.0", &[16, 32], 0, 0)],
+            );
+            // Alinha para 64 bytes e adiciona dados de tensor.
+            let rem = f.len() % 64;
+            if rem != 0 {
+                f.resize(f.len() + (64 - rem), 0);
+            }
+            f.resize(f.len() + 256, 0xAB);
+            f
+        };
+
+        let mut cases: Vec<Vec<u8>> = vec![
+            Vec::new(),
+            b"GGU".to_vec(),
+            b"GGUF\x03\x00".to_vec(),
+            b"NOPE\x03\x00\x00\x00".to_vec(),
+            FIXTURE.to_vec(),
+            header(1, 0, 0),
+            header(3, u64::MAX, 0),
+            header(3, 0, u64::MAX),
+            file_declaring(3, 0, 99_999, &[]),
+            file_declaring(3, 0, 100_001, &[]),
+            file(3, &[kv_u32("general.alignment", 0)], &[]),
+            file(3, &[kv_string("general.alignment", "32")], &[]),
+            file(3, &[kv_body("k", 13, &[0; 4])], &[]),
+            file(3, &[kv_body("k", 9, &nested_array_value(65))], &[]),
+            file_with_one_tensor("t", &[2, 3], 0, 64),
+            file_with_one_tensor("t", &[2, 3], 128, 64),
+            valid_with_kv_and_tensor.clone(),
+        ];
+
+        // Todas as truncações de um ficheiro válido com tensor e metadados.
+        let truncated_target = file_with_one_tensor("t", &[2, 3], 0, 32);
+        for len in 0..truncated_target.len() {
+            cases.push(truncated_target[..len].to_vec());
+        }
+
+        for bytes in &cases {
+            let expected = sanitize_gguf_with_limits(bytes, &limits);
+            let actual = sanitize_gguf_reader_with_limits(
+                ChunkedReader::new(bytes, 7),
+                bytes.len() as u64,
+                &limits,
+            )
+            .expect("leitura em memória não falha");
+            assert_eq!(
+                actual,
+                expected,
+                "divergência entre leitor e slice para entrada de {} byte(s)",
+                bytes.len()
+            );
+        }
+    }
+
+    #[test]
+    fn reader_returns_io_error_when_stream_shrinks_below_total_len() {
+        let limits = SanitizeLimits::default();
+        let full = file_with_one_tensor("t", &[2, 3], 0, 64);
+        // Declara o tamanho total completo, mas entrega apenas 16 bytes no stream.
+        let err = sanitize_gguf_reader_with_limits(&full[..16], full.len() as u64, &limits)
+            .expect_err("stream encolhido deve devolver erro de I/O");
+        assert_eq!(err.kind(), io::ErrorKind::UnexpectedEof);
     }
 }

@@ -1,0 +1,293 @@
+import { describe, expect, it, vi } from 'vitest';
+
+import { createWorkerVerifyApi, type WorkerLike } from './verify-adapter';
+import type { VerifyWorkerRequest, VerifyWorkerResponse } from './verify-protocol';
+import { createVerifyWorkerHandler } from './verify-worker';
+
+function createFakeWorker(): {
+  worker: WorkerLike;
+  posted: VerifyWorkerRequest[];
+  isTerminated: () => boolean;
+  emitMessage: (data: VerifyWorkerResponse) => void;
+  emitError: (message: string) => void;
+  emitMessageError: () => void;
+} {
+  const posted: VerifyWorkerRequest[] = [];
+  let terminated = false;
+  const messageListeners = new Set<(event: MessageEvent<VerifyWorkerResponse>) => void>();
+  const errorListeners = new Set<(event: ErrorEvent) => void>();
+  const messageErrorListeners = new Set<(event: MessageEvent) => void>();
+
+  const worker: WorkerLike = {
+    postMessage(message) {
+      posted.push(message);
+    },
+    terminate() {
+      terminated = true;
+    },
+    addEventListener(type: string, listener: unknown) {
+      if (type === 'message') {
+        messageListeners.add(listener as (event: MessageEvent<VerifyWorkerResponse>) => void);
+      } else if (type === 'error') {
+        errorListeners.add(listener as (event: ErrorEvent) => void);
+      } else if (type === 'messageerror') {
+        messageErrorListeners.add(listener as (event: MessageEvent) => void);
+      }
+    },
+    removeEventListener(type: string, listener: unknown) {
+      if (type === 'message') {
+        messageListeners.delete(listener as (event: MessageEvent<VerifyWorkerResponse>) => void);
+      } else if (type === 'error') {
+        errorListeners.delete(listener as (event: ErrorEvent) => void);
+      } else if (type === 'messageerror') {
+        messageErrorListeners.delete(listener as (event: MessageEvent) => void);
+      }
+    },
+  };
+
+  return {
+    worker,
+    posted,
+    isTerminated: () => terminated,
+    emitMessage(data) {
+      const event = { data } as MessageEvent<VerifyWorkerResponse>;
+      for (const listener of [...messageListeners]) {
+        listener(event);
+      }
+    },
+    emitError(message) {
+      const event = { message } as ErrorEvent;
+      for (const listener of [...errorListeners]) {
+        listener(event);
+      }
+    },
+    emitMessageError() {
+      const event = {} as MessageEvent;
+      for (const listener of [...messageErrorListeners]) {
+        listener(event);
+      }
+    },
+  };
+}
+
+describe('verify-worker protocol', () => {
+  it('correlates multiple in-flight requests by numeric ID even when responses arrive out of order', async () => {
+    const fake = createFakeWorker();
+    const apiPromise = createWorkerVerifyApi(fake.worker);
+    expect(fake.posted).toEqual([{ type: 'init' }]);
+
+    fake.emitMessage({ type: 'ready' });
+    const api = await apiPromise;
+
+    const firstPromise = api.verifyAttestation('{"id":"first"}', '["k1"]');
+    const secondPromise = api.verifyAttestation('{"id":"second"}', '["k2"]');
+
+    expect(fake.posted[1]).toEqual({
+      type: 'verify',
+      id: 1,
+      attestationJson: '{"id":"first"}',
+      trustRootJson: '["k1"]',
+    });
+    expect(fake.posted[2]).toEqual({
+      type: 'verify',
+      id: 2,
+      attestationJson: '{"id":"second"}',
+      trustRootJson: '["k2"]',
+    });
+
+    // Reply out of order: ID 2 arrives before ID 1
+    fake.emitMessage({
+      type: 'result',
+      id: 2,
+      report: {
+        ok: false,
+        sha256: true,
+        signature: false,
+        inclusion: true,
+        quorum: true,
+        error: 'bad signature on second',
+      },
+    });
+    fake.emitMessage({
+      type: 'result',
+      id: 1,
+      report: {
+        ok: true,
+        sha256: true,
+        signature: true,
+        inclusion: true,
+        quorum: true,
+        error: null,
+      },
+    });
+
+    await expect(secondPromise).resolves.toEqual({
+      ok: false,
+      sha256: true,
+      signature: false,
+      inclusion: true,
+      quorum: true,
+      error: 'bad signature on second',
+    });
+    await expect(firstPromise).resolves.toEqual({
+      ok: true,
+      sha256: true,
+      signature: true,
+      inclusion: true,
+      quorum: true,
+      error: null,
+    });
+  });
+
+  it('delivers structured AttestationReport for malformed inputs without throwing', async () => {
+    const responses: VerifyWorkerResponse[] = [];
+    const handler = createVerifyWorkerHandler({
+      initWasm: async () => undefined,
+      verifyAttestation: () =>
+        JSON.stringify({
+          ok: false,
+          sha256: false,
+          signature: false,
+          inclusion: false,
+          quorum: false,
+          error: 'invalid attestation JSON',
+        }),
+      postMessage: (msg) => responses.push(msg),
+    });
+
+    await handler({ type: 'init' });
+    await handler({
+      type: 'verify',
+      id: 7,
+      attestationJson: 'not valid json',
+      trustRootJson: '[]',
+    });
+
+    expect(responses).toEqual([
+      { type: 'ready' },
+      {
+        type: 'result',
+        id: 7,
+        report: {
+          ok: false,
+          sha256: false,
+          signature: false,
+          inclusion: false,
+          quorum: false,
+          error: 'invalid attestation JSON',
+        },
+      },
+    ]);
+  });
+
+  it('propagates init errors, per-request worker errors, and fatal worker crashes', async () => {
+    // 1. Worker handler init failure and verify-before-init error
+    const handlerResponses: VerifyWorkerResponse[] = [];
+    const failingHandler = createVerifyWorkerHandler({
+      initWasm: async () => {
+        throw new Error('wasm compile failed');
+      },
+      verifyAttestation: () => {
+        throw new Error('should not run');
+      },
+      postMessage: (msg) => handlerResponses.push(msg),
+    });
+
+    await failingHandler({
+      type: 'verify',
+      id: 1,
+      attestationJson: '{}',
+      trustRootJson: '[]',
+    });
+    await failingHandler({ type: 'init' });
+
+    expect(handlerResponses).toEqual([
+      {
+        type: 'error',
+        id: 1,
+        message: 'O verificador WASM ainda não foi inicializado no worker.',
+      },
+      {
+        type: 'init-error',
+        message: 'wasm compile failed',
+      },
+    ]);
+
+    // 2. Worker handler unexpected throw during verify_attestation
+    const runtimeErrorResponses: VerifyWorkerResponse[] = [];
+    const runtimeHandler = createVerifyWorkerHandler({
+      initWasm: async () => undefined,
+      verifyAttestation: () => {
+        throw new Error('wasm unreachable trap');
+      },
+      postMessage: (msg) => runtimeErrorResponses.push(msg),
+    });
+
+    await runtimeHandler({ type: 'init' });
+    // Second init is idempotent
+    await runtimeHandler({ type: 'init' });
+    await runtimeHandler({
+      type: 'verify',
+      id: 3,
+      attestationJson: '{}',
+      trustRootJson: '[]',
+    });
+
+    expect(runtimeErrorResponses).toEqual([
+      { type: 'ready' },
+      { type: 'ready' },
+      { type: 'error', id: 3, message: 'wasm unreachable trap' },
+    ]);
+
+    // 3. Adapter per-request error & fatal worker error event
+    const fake = createFakeWorker();
+    const onDispose = vi.fn();
+    const apiPromise = createWorkerVerifyApi(fake.worker, onDispose);
+    fake.emitMessage({ type: 'ready' });
+    const api = await apiPromise;
+
+    const req1 = api.verifyAttestation('{}', '[]');
+    fake.emitMessage({ type: 'error', id: 1, message: 'corrupted report json' });
+    await expect(req1).rejects.toThrow('corrupted report json');
+
+    const req2 = api.verifyAttestation('{}', '[]');
+    fake.emitError('worker script crashed');
+    await expect(req2).rejects.toThrow('worker script crashed');
+    expect(fake.isTerminated()).toBe(true);
+    expect(onDispose).toHaveBeenCalledTimes(1);
+
+    // Subsequent calls after crash reject immediately
+    await expect(api.verifyAttestation('{}', '[]')).rejects.toThrow(/encerrado/i);
+  });
+
+  it('terminates the worker, rejects in-flight requests, and rejects future calls on dispose()', async () => {
+    const fake = createFakeWorker();
+    const onDispose = vi.fn();
+    const apiPromise = createWorkerVerifyApi(fake.worker, onDispose);
+    fake.emitMessage({ type: 'ready' });
+    const api = await apiPromise;
+
+    const inFlight = api.verifyAttestation('{}', '[]');
+    api.dispose();
+    // Second dispose is idempotent
+    api.dispose();
+
+    expect(fake.isTerminated()).toBe(true);
+    expect(onDispose).toHaveBeenCalledTimes(1);
+    await expect(inFlight).rejects.toThrow(/encerrado/i);
+    await expect(api.verifyAttestation('{}', '[]')).rejects.toThrow(/encerrado/i);
+  });
+
+  it('handles messageerror events by rejecting pending work and terminating the worker', async () => {
+    const fake = createFakeWorker();
+    const apiPromise = createWorkerVerifyApi(fake.worker);
+    fake.emitMessage({ type: 'ready' });
+    const api = await apiPromise;
+
+    const inFlight = api.verifyAttestation('{}', '[]');
+    fake.emitMessageError();
+
+    await expect(inFlight).rejects.toThrow(/desserializar/i);
+    expect(fake.isTerminated()).toBe(true);
+  });
+});

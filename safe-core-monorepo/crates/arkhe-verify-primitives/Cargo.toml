@@ -1,0 +1,16 @@
+[package]
+name = "arkhe-verify-primitives"
+version = "0.1.0"
+edition = "2021"
+authors = ["Arkhe OS Architects <arkhe@arkhe-os.org>"]
+description = "Shared lightweight cryptographic and parsing primitives for Arkhe verification crates: SHA-256, fixed-hex decoding, strict Ed25519 verification, RFC 6962 Merkle proofs, and GGUF header parsing"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/arkhe-os/arkhe"
+
+[dependencies]
+ed25519-dalek = "2.2"
+hex = "0.4"
+sha2 = "0.10"
+
+[lints]
+workspace = true

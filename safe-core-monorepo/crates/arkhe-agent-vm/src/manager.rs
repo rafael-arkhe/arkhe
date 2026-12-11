@@ -3,10 +3,9 @@
 //! `arkhe-web3-security`'s `EvidenceBus`.
 //!
 //! Per [ADR-0001](../../../docs/decisions/ADR-0001-two-pqc-crates.md), this
-//! uses `arkhe-crypto-pqc` specifically (not `arkhe-pqc-core`) because its
-//! secret key types have real zeroization guarantees — relevant here since
-//! the manager briefly holds live agent secret key material during
-//! `create_vm`.
+//! uses `arkhe-crypto-pqc` because its secret key types have native
+//! zeroization guarantees — relevant here since the manager briefly holds
+//! live agent secret key material during `create_vm`.
 //!
 //! **Secret custody note:** the manager does not retain a VM's signing key
 //! for its whole lifetime. It's generated, used once to produce the

@@ -200,20 +200,16 @@ mod tests {
         }
     }
 
-    /// Constrói uma prova de inclusão real de uma árvore de 5 folhas, com a
-    /// `ct-merkle` — o mesmo pin que o core usa.
+    /// Constrói uma prova de inclusão real de uma árvore de 5 folhas.
     fn inclusion_fixture() -> (Vec<u8>, u64, u64, Vec<u8>, String) {
-        use ct_merkle::mem_backed_tree::MemoryBackedTree;
-        use sha2::Sha256;
-
         let leaves: Vec<Vec<u8>> = (0..5)
             .map(|index| format!("artifact-{index}").into_bytes())
             .collect();
-        let mut tree = MemoryBackedTree::<Sha256, Vec<u8>>::new();
-        for leaf in &leaves {
-            tree.push(leaf.clone());
-        }
-        let proof = tree.prove_inclusion(2).as_bytes().to_vec();
+        let proof: Vec<u8> = arkhe_verify_primitives::merkle::inclusion_proof(&leaves, 2)
+            .expect("valid leaf index")
+            .into_iter()
+            .flatten()
+            .collect();
         let root = encode_hex(&merkle_root_from_leaves(&leaves));
         (leaves[2].clone(), 2, 5, proof, root)
     }

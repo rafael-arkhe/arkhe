@@ -14,9 +14,9 @@
 //! **What this does not check:** this is in-process, type-system-level
 //! enforcement — it does not sandbox the inference engine `I` itself (no
 //! process isolation, no resource limits, no syscall filtering; nothing
-//! like that exists anywhere in this workspace yet — see
-//! `crates/arkhe-tool-sandbox` and `crates/arkhe-syscall-bridge`, both
-//! non-functional). A `PolicyVerifier` stops `AgiCoordinator::process` from
+//! like that exists anywhere in this workspace yet — the former
+//! `arkhe-tool-sandbox` and `arkhe-syscall-bridge` stubs were non-functional
+//! and have been removed). A `PolicyVerifier` stops `AgiCoordinator::process` from
 //! *starting* an inference call it shouldn't; it does not constrain what
 //! that call can do once it starts.
 

@@ -1,27 +1,51 @@
 repos:
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.17.6
+    hooks:
+      - id: ruff-check
+        files: ^(arkhe-test|tools/scripts)/.*\.py$
+      - id: ruff-format
+        args: [--check]
+        files: ^(arkhe-test|tools/scripts)/.*\.py$
+
   - repo: local
     hooks:
+      - id: biome-lint
+        name: Biome lint (arkhe-ui)
+        entry: npm --prefix arkhe-ui run lint
+        language: system
+        files: ^arkhe-ui/
+        pass_filenames: false
+      - id: biome-format-check
+        name: Biome format check (arkhe-ui)
+        entry: npm --prefix arkhe-ui run format:check
+        language: system
+        files: ^arkhe-ui/
+        pass_filenames: false
+      - id: arkhe-monorepo-invariants
+        name: Monorepo invariant namespace audit
+        entry: bash arkhe-monorepo/tools/ci/check_invariants.sh
+        language: system
+        files: ^arkhe-monorepo/
+        pass_filenames: false
       - id: rustfmt-safe-core
         name: rustfmt (safe-core-monorepo)
         entry: bash -c 'cd safe-core-monorepo && cargo fmt --all -- --check'
         language: system
         files: '^safe-core-monorepo/.*\.rs$'
         pass_filenames: false
-
       - id: clippy-safe-core
         name: clippy (safe-core-monorepo)
         entry: bash -c 'cd safe-core-monorepo && cargo clippy --workspace --all-targets -- -D warnings'
         language: system
         files: '^safe-core-monorepo/.*\.(rs|toml)$'
         pass_filenames: false
-
       - id: rustfmt-arkhe-monorepo
         name: rustfmt (arkhe-monorepo)
         entry: bash -c 'cd arkhe-monorepo && cargo fmt --all -- --check'
         language: system
         files: '^arkhe-monorepo/.*\.rs$'
         pass_filenames: false
-
       - id: clippy-arkhe-monorepo
         name: clippy (arkhe-monorepo)
         entry: bash -c 'cd arkhe-monorepo && cargo clippy --workspace --all-targets -- -D warnings'

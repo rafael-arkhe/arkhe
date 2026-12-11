@@ -21,8 +21,18 @@ name: Safe Core Monorepo CI
 on:
   push:
     branches: [main, develop]
+    paths:
+      - 'safe-core-monorepo/**'
+      - '.github/workflows/safe-core-monorepo.yml'
   pull_request:
     branches: [main]
+    paths:
+      - 'safe-core-monorepo/**'
+      - '.github/workflows/safe-core-monorepo.yml'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -38,7 +48,44 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+      - name: Verify workspace crate directory parity
+        run: |
+          python3 - <<'PY'
+          import sys
+          import tomllib
+          from pathlib import Path
+
+          with Path("Cargo.toml").open("rb") as fh:
+              members = {m.rstrip("/") for m in tomllib.load(fh)["workspace"].get("members", [])}
+
+          disk_dirs = {
+              f"crates/{p.name}"
+              for p in Path("crates").iterdir()
+              if p.is_dir()
+          }
+
+          orphaned = sorted(disk_dirs - members)
+          missing = sorted(members - disk_dirs)
+
+          if orphaned:
+              print("::error::Orphaned directories under safe-core-monorepo/crates/ missing from [workspace].members:")
+              for d in orphaned:
+                  print(f"  - {d}")
+          if missing:
+              print("::error::Workspace members in safe-core-monorepo/Cargo.toml missing from safe-core-monorepo/crates/:")
+              for m in missing:
+                  print(f"  - {m}")
+
+          if orphaned or missing:
+              sys.exit(1)
+
+          print(f"ok: {len(members)} crate directories match [workspace].members in safe-core-monorepo/Cargo.toml")
+          PY
       - uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659 # v1.17.0
       - run: rustup target add wasm32-wasip1
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: safe-core-monorepo -> target
       - run: cargo check --workspace
       - run: cargo test --workspace --no-fail-fast

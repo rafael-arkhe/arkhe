@@ -1,25 +1,29 @@
 import axe from 'axe-core';
+import { act, createRef } from 'react';
 import { describe, expect, it, vi } from 'vitest';
-import { createRef } from 'react';
 
 import {
   Badge,
   Button,
+  badgeVariants,
+  buttonVariants,
   Card,
   CardContent,
   CardDescription,
   CardFooter,
   CardHeader,
   CardTitle,
+  type CardTitleProps,
+  cardVariants,
+  FileDropzone,
+  fileDropzoneVariants,
+  type HeadingTag,
   IconButton,
   Input,
-  badgeVariants,
-  buttonVariants,
-  cardVariants,
   iconButtonVariants,
   inputVariants,
-  type CardTitleProps,
-  type HeadingTag,
+  Textarea,
+  textareaVariants,
 } from '../src/components/primitives';
 import { cn } from '../src/lib/cn';
 import { click, render } from './render';
@@ -27,9 +31,7 @@ import { click, render } from './render';
 describe('cn()', () => {
   it('junta classes e resolve conflitos do Tailwind (a última vence)', () => {
     expect(cn('p-2', 'p-4')).toBe('p-4');
-    expect(cn('text-sm', false && 'hidden', undefined, 'font-medium')).toBe(
-      'text-sm font-medium',
-    );
+    expect(cn('text-sm', false && 'hidden', undefined, 'font-medium')).toBe('text-sm font-medium');
   });
 });
 
@@ -162,7 +164,60 @@ describe('Input', () => {
 
   it('aceita valor controlado', () => {
     const { container } = render(<Input aria-label="x" value="arkhe" readOnly />);
-    expect((container.querySelector('[data-slot="input"]') as HTMLInputElement).value).toBe('arkhe');
+    expect((container.querySelector('[data-slot="input"]') as HTMLInputElement).value).toBe(
+      'arkhe',
+    );
+  });
+});
+
+describe('Textarea', () => {
+  it('renderiza com data-slot e defaults (rows=4, variant=default, size=md)', () => {
+    const { container } = render(<Textarea aria-label="payload" />);
+    const el = container.querySelector('[data-slot="textarea"]') as HTMLTextAreaElement;
+    expect(el.tagName).toBe('TEXTAREA');
+    expect(el.getAttribute('rows')).toBe('4');
+    expect(el.getAttribute('data-variant')).toBe('default');
+    expect(el.getAttribute('data-size')).toBe('md');
+    expect(el.getAttribute('aria-label')).toBe('payload');
+  });
+
+  it('aceita variantes e tamanhos com padding sem conflitos', () => {
+    const paddingBySize = { sm: 'px-2', md: 'px-3', lg: 'px-4' } as const;
+
+    for (const variant of ['default', 'strong'] as const) {
+      for (const size of ['sm', 'md', 'lg'] as const) {
+        const { container } = render(<Textarea variant={variant} size={size} aria-label="x" />);
+        const el = container.querySelector('[data-slot="textarea"]')!;
+        expect(el.getAttribute('data-variant')).toBe(variant);
+        expect(el.getAttribute('data-size')).toBe(size);
+        expect(el.className).toBe(cn(textareaVariants({ variant, size })));
+        expect(el.className).toContain(paddingBySize[size]);
+        expect(el.className).toContain(
+          variant === 'default' ? 'border-border-control' : 'border-border-control-strong',
+        );
+      }
+    }
+  });
+
+  it('comunica o estado inválido por aria-invalid e mantém focus-ring sem outline-none', () => {
+    const { container } = render(<Textarea aria-label="x" aria-invalid="true" />);
+    const el = container.querySelector('[data-slot="textarea"]')!;
+    expect(el.getAttribute('aria-invalid')).toBe('true');
+    expect(el.className).toContain('focus-ring');
+    expect(el.className).not.toContain('outline-none');
+    expect(el.className).toContain('aria-invalid:border-danger');
+    expect(el.className).toContain('aria-invalid:outline-danger');
+  });
+
+  it('encaminha o ref e aceita valor controlado multilinha', () => {
+    const ref = createRef<HTMLTextAreaElement>();
+    const { container } = render(
+      <Textarea ref={ref} aria-label="json" value={'{\n  "ok": true\n}'} readOnly />,
+    );
+    expect(ref.current).toBeInstanceOf(HTMLTextAreaElement);
+    expect((container.querySelector('[data-slot="textarea"]') as HTMLTextAreaElement).value).toBe(
+      '{\n  "ok": true\n}',
+    );
   });
 });
 
@@ -252,8 +307,12 @@ describe('Card', () => {
     }
   });
 
-  it('a variante interactive mostra foco para uso por teclado', () => {
-    expect(cardVariants({ variant: 'interactive' })).toContain('focus-within:ring-2');
+  it('a variante interactive mostra foco nativo para uso por teclado', () => {
+    const cls = cardVariants({ variant: 'interactive' });
+    expect(cls).toContain('focus-within:outline-2');
+    expect(cls).toContain('focus-within:outline-offset-2');
+    expect(cls).toContain('focus-within:outline-focus-ring');
+    expect(cls).not.toContain('focus-within:ring-');
   });
 
   it('CardTitle renderiza a tag pedida em `as` (h2–h6) mantendo data-slot e tipografia', () => {
@@ -296,6 +355,129 @@ describe('Card', () => {
         values: ['heading-order', 'empty-heading', 'page-has-heading-one'],
       },
     });
+    expect(results.violations).toEqual([]);
+  });
+});
+
+describe('Textarea', () => {
+  it('renderiza com data-slot, variantes, tamanhos e paridade de foco/erro com Input', () => {
+    for (const variant of ['default', 'strong'] as const) {
+      for (const size of ['sm', 'md', 'lg'] as const) {
+        const { container } = render(<Textarea variant={variant} size={size} aria-label="json" />);
+        const el = container.querySelector('[data-slot="textarea"]') as HTMLTextAreaElement;
+        expect(el.tagName).toBe('TEXTAREA');
+        expect(el.getAttribute('data-variant')).toBe(variant);
+        expect(el.getAttribute('data-size')).toBe(size);
+        expect(el.className).toBe(cn(textareaVariants({ variant, size })));
+        expect(el.className).toContain('focus-ring');
+        expect(el.className).not.toContain('outline-none');
+      }
+    }
+  });
+
+  it('suporta monospace, aria-invalid e encaminhamento de ref', () => {
+    const ref = createRef<HTMLTextAreaElement>();
+    const { container } = render(
+      <Textarea ref={ref} monospace aria-invalid="true" aria-label="json" />,
+    );
+    const el = container.querySelector('[data-slot="textarea"]')!;
+    expect(ref.current).toBeInstanceOf(HTMLTextAreaElement);
+    expect(el.className).toContain('font-mono');
+    expect(el.className).toContain('aria-invalid:border-danger');
+    expect(el.className).toContain('aria-invalid:outline-danger');
+  });
+});
+
+describe('FileDropzone', () => {
+  it('abre o selector nativo ao clicar ou pressionar Enter / Space', () => {
+    const onFilesSelected = vi.fn();
+    const { container } = render(
+      <FileDropzone
+        label="Arraste ficheiros"
+        description="Apenas .json"
+        onFilesSelected={onFilesSelected}
+      />,
+    );
+
+    const zone = container.querySelector('[data-slot="file-dropzone"]') as HTMLDivElement;
+    const input = container.querySelector('[data-slot="file-dropzone-input"]') as HTMLInputElement;
+    const clickSpy = vi.spyOn(input, 'click');
+
+    expect(zone.getAttribute('role')).toBe('button');
+    expect(zone.getAttribute('tabindex')).toBe('0');
+    expect(zone.className).toContain('focus-ring');
+
+    click(zone);
+    expect(clickSpy).toHaveBeenCalledTimes(1);
+
+    zone.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    expect(clickSpy).toHaveBeenCalledTimes(2);
+
+    zone.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }));
+    expect(clickSpy).toHaveBeenCalledTimes(3);
+  });
+
+  it('encaminha ficheiros soltos, aplica estado dragOver e respeita disabled', () => {
+    const onFilesSelected = vi.fn();
+    const { container } = render(
+      <FileDropzone
+        label="Arraste ficheiros"
+        onFilesSelected={onFilesSelected}
+        statusAnnouncement="ficheiro carregado"
+        errorAnnouncement="erro de ficheiro"
+      />,
+    );
+
+    const zone = container.querySelector('[data-slot="file-dropzone"]')!;
+    const file = new File(['{}'], 'attestation.json', { type: 'application/json' });
+
+    const enterEvent = new Event('dragenter', { bubbles: true, cancelable: true });
+    act(() => {
+      zone.dispatchEvent(enterEvent);
+    });
+    expect(zone.getAttribute('data-state')).toBe('dragOver');
+
+    const leaveEvent = new Event('dragleave', { bubbles: true, cancelable: true });
+    act(() => {
+      zone.dispatchEvent(leaveEvent);
+    });
+    expect(zone.getAttribute('data-state')).toBe('idle');
+
+    const dropEvent = new Event('drop', { bubbles: true, cancelable: true }) as DragEvent;
+    Object.defineProperty(dropEvent, 'dataTransfer', { value: { files: [file] } });
+    act(() => {
+      zone.dispatchEvent(dropEvent);
+    });
+    expect(onFilesSelected).toHaveBeenCalledWith([file]);
+
+    expect(
+      container.querySelector('[data-slot="file-dropzone-status"]')?.getAttribute('aria-live'),
+    ).toBe('polite');
+    expect(container.querySelector('[data-slot="file-dropzone-error"]')?.getAttribute('role')).toBe(
+      'alert',
+    );
+    expect(fileDropzoneVariants({ state: 'dragOver' })).toContain('border-brand');
+
+    const disabledCallback = vi.fn();
+    const disabledRender = render(
+      <FileDropzone label="Desactivado" disabled onFilesSelected={disabledCallback} />,
+    );
+    const disabledZone = disabledRender.container.querySelector('[data-slot="file-dropzone"]')!;
+    expect(disabledZone.getAttribute('data-state')).toBe('disabled');
+    expect(disabledZone.getAttribute('tabindex')).toBe('-1');
+    disabledZone.dispatchEvent(dropEvent);
+    expect(disabledCallback).not.toHaveBeenCalled();
+  });
+
+  it('passa na auditoria axe-core sem elementos interactivos aninhados', async () => {
+    const { container } = render(
+      <FileDropzone
+        label="Arraste os ficheiros (.json)"
+        description="Máx. 5 MB por ficheiro"
+        onFilesSelected={() => {}}
+      />,
+    );
+    const results = await axe.run(container);
     expect(results.violations).toEqual([]);
   });
 });

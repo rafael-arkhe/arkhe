@@ -1,18 +1,10 @@
 //! §2.1 — `verify_inclusion`: prova de inclusão Merkle segundo o RFC 6962.
 //!
-//! A construção da árvore e das provas usa `ct-merkle` 0.3.0, o pin do plano.
-//! Note-se que **este é o único ponto do crate que depende de `ct-merkle`**:
-//! a verificação e a construção da raiz são as duas únicas operações de
-//! árvore de que o verificador precisa, e ambas cabem neste módulo.
-//!
-//! Os testes deste módulo não confiam no `ct-merkle` para decidir o que é
-//! correto: eles reconstroem a raiz com uma implementação independente do
-//! RFC 6962 §2.1 escrita no próprio módulo de teste (prefixos `0x00`/`0x01`,
-//! promoção do nó ímpar) e conferem que as duas concordam.
+//! A verificação de inclusão e o cálculo da raiz delegam a
+//! `arkhe-verify-primitives::merkle`, implementando o RFC 6962 §2.1 sobre
+//! `sha2 = "0.10"`.
 
-use ct_merkle::mem_backed_tree::MemoryBackedTree;
-use ct_merkle::{InclusionProof, RootHash};
-use sha2::Sha256;
+use arkhe_verify_primitives::merkle::{self, MerkleError};
 
 use crate::encoding::decode_fixed_hex;
 use crate::error::VerifyError;
@@ -20,8 +12,7 @@ use crate::hash::SHA256_LEN;
 
 /// Confere uma prova de inclusão contra uma raiz conhecida.
 ///
-/// `proof` é a concatenação crua dos digests irmãos (n × 32 bytes), que é o
-/// formato de `InclusionProof::as_bytes()` / `try_from_bytes` do `ct-merkle`.
+/// `proof` é a concatenação crua dos digests irmãos (n × 32 bytes).
 /// O `leaf_index` é 0-based e `tree_size` é o número de folhas da árvore **a
 /// que a raiz pertence** — o `num_leaves` que acompanha a raiz.
 ///
@@ -43,32 +34,23 @@ pub fn verify_inclusion_inner(
     }
     let root_bytes = decode_fixed_hex::<SHA256_LEN>(root_hex)?;
 
-    let proof = InclusionProof::<Sha256>::try_from_bytes(proof.to_vec())
-        .map_err(|err| VerifyError::InvalidInclusionProof(err.to_string()))?;
-    let root = RootHash::<Sha256>::new(root_bytes.into(), tree_size);
-
-    root.verify_inclusion(&leaf, leaf_index, &proof)
-        .map_err(|err| VerifyError::InvalidInclusionProof(err.to_string()))
+    merkle::verify_inclusion_bytes(leaf, leaf_index, tree_size, proof, &root_bytes).map_err(|err| {
+        let message = match err {
+            MerkleError::InvalidProofByteLength { actual } => {
+                format!("comprimento da prova ({actual}) não é múltiplo de {SHA256_LEN}")
+            }
+            other => other.to_string(),
+        };
+        VerifyError::InvalidInclusionProof(message)
+    })
 }
 
 /// Raiz Merkle RFC 6962 de uma lista de folhas.
 ///
 /// Árvore vazia devolve `SHA-256("")`, como manda o RFC 6962 §2.1
 /// (`MTH({}) = SHA-256()`), e não zeros.
-///
-/// Os nomes `MemoryBackedTree`/`RootHash` vêm do `ct-merkle`. A construção
-/// não pode falhar; a única condição de pânico dentro de
-/// `MemoryBackedTree::push` é um número de folhas que não caberia em memória,
-/// e a única dentro de `root()` é uma árvore malformada — que não é
-/// alcançável construindo a árvore aqui, folha a folha, do zero.
 pub fn merkle_root_from_leaves(leaves: &[Vec<u8>]) -> [u8; SHA256_LEN] {
-    let mut tree = MemoryBackedTree::<Sha256, Vec<u8>>::new();
-    for leaf in leaves {
-        tree.push(leaf.clone());
-    }
-    let mut out = [0u8; SHA256_LEN];
-    out.copy_from_slice(tree.root().as_bytes().as_slice());
-    out
+    merkle::merkle_root_from_leaves(leaves)
 }
 
 #[cfg(test)]
@@ -123,12 +105,12 @@ mod tests {
         (0..n).map(|i| format!("leaf-{i}").into_bytes()).collect()
     }
 
-    fn build(leaves: &[Vec<u8>]) -> MemoryBackedTree<Sha256, Vec<u8>> {
-        let mut tree = MemoryBackedTree::<Sha256, Vec<u8>>::new();
-        for leaf in leaves {
-            tree.push(leaf.clone());
-        }
-        tree
+    fn prove_bytes(batch: &[Vec<u8>], index: usize) -> Vec<u8> {
+        arkhe_verify_primitives::merkle::inclusion_proof(batch, index)
+            .expect("valid leaf index")
+            .into_iter()
+            .flatten()
+            .collect()
     }
 
     // --- raiz: ct-merkle vs. RFC 6962 independente ------------------------
@@ -222,9 +204,8 @@ mod tests {
         for (index, expected_root) in RFC6962_MTH.iter().enumerate() {
             let n = index + 1;
             let slice = &batch[..n];
-            let tree = build(slice);
             for (leaf_index, leaf) in slice.iter().enumerate() {
-                let proof = tree.prove_inclusion(leaf_index).as_bytes().to_vec();
+                let proof = prove_bytes(slice, leaf_index);
                 assert_eq!(
                     verify_inclusion_inner(
                         leaf,
@@ -269,10 +250,9 @@ mod tests {
     // --- verify_inclusion: reconstrução da raiz ---------------------------
 
     fn proof_for(batch: &[Vec<u8>], index: usize) -> (Vec<u8>, String, u64) {
-        let tree = build(batch);
-        let proof = tree.prove_inclusion(index);
-        let root = encode_hex(tree.root().as_bytes().as_slice());
-        (proof.as_bytes().to_vec(), root, tree.len())
+        let proof = prove_bytes(batch, index);
+        let root = encode_hex(&merkle_root_from_leaves(batch));
+        (proof, root, batch.len() as u64)
     }
 
     #[test]

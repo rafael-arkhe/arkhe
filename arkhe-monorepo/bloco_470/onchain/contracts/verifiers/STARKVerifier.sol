@@ -10,8 +10,7 @@ pragma solidity ^0.8.24;
 //     --target evm
 //
 // Este arquivo é um placeholder de compilação. Substitua pelo Solidity gerado
-// pelo stone-cli (stark-evm-adapter) no pipeline de CI (bloco_470/.github/
-// workflows/stone-cli.yml, job deploy-verifier-sepolia).
+// pelo stone-cli (stark-evm-adapter) usando o comando serialize-proof acima.
 // =============================================================================
 
 contract STARKVerifier {

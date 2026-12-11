@@ -15,7 +15,7 @@ import os
 from pathlib import Path
 from typing import Dict, Optional
 import hashlib
-from datetime import datetime
+from datetime import datetime, timezone
 
 
 class StarkProver:
@@ -89,7 +89,7 @@ class StarkProver:
             "public_inputs": public_data,
             "program": program_name,
             "curve": "ed25519",
-            "timestamp": datetime.utcnow().isoformat(),
+            "timestamp": datetime.now(timezone.utc).isoformat(),
         }
 
     @classmethod

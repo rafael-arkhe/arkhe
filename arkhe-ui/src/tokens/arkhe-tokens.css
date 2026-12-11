@@ -31,6 +31,8 @@
   /* Contornos Arkhe — alfa sobre o que estiver por baixo (decorativos) */
   --palette-arkhe-border-default: rgba(255, 255, 255, 0.06);
   --palette-arkhe-border-strong: rgba(255, 255, 255, 0.12);
+  --palette-arkhe-border-light-default: rgba(9, 9, 11, 0.08);
+  --palette-arkhe-border-light-strong: rgba(9, 9, 11, 0.16);
 
   /* Acentos — matiz saturada "escura" (para superfícies escuras) */
   --palette-cyan-400: #22d3ee;
@@ -39,6 +41,7 @@
   --palette-violet-400: #a78bfa;
   --palette-amber-400: #fbbf24;
   --palette-rose-400: #fb7185;
+  --palette-rose-300: #fda4af;
 
   /* Acentos — a mesma matiz "profunda" (para superfícies claras) */
   --palette-cyan-700: #0e7490;
@@ -49,9 +52,11 @@
   --palette-rose-700: #be123c;
   --palette-rose-800: #9f1239;
 
-  /* Neutros de texto */
+  /* Neutros de texto e controlos */
   --palette-neutral-0: #ffffff;
   --palette-neutral-50: #fafafa;
+  --palette-neutral-100: #f4f4f5;
+  --palette-neutral-200: #e4e4e7;
   --palette-neutral-300: #d4d4d8;
   --palette-neutral-400: #a1a1aa;
   --palette-neutral-450: #94949e;
@@ -108,7 +113,7 @@
   --subagent: var(--palette-violet-400);
   --warning: var(--palette-amber-400);
   --danger: var(--palette-rose-400);
-  --danger-strong: var(--palette-rose-400);
+  --danger-strong: var(--palette-rose-300);
   --on-danger: var(--palette-neutral-950);
   --focus-ring: var(--brand);
 
@@ -130,14 +135,14 @@
 /* ---------------------------------------------------------------------
    CAMADA 2 — SEMÂNTICOS (tema claro: reatribui SÓ esta camada)
    --------------------------------------------------------------------- */
-[data-theme='light'] {
+[data-theme="light"] {
   --surface: var(--palette-neutral-50);
   --panel: var(--palette-neutral-0);
-  --control: #f4f4f5;
-  --control-strong: #e4e4e7;
+  --control: var(--palette-neutral-100);
+  --control-strong: var(--palette-neutral-200);
 
-  --border-default: rgba(9, 9, 11, 0.08);
-  --border-strong: rgba(9, 9, 11, 0.16);
+  --border-default: var(--palette-arkhe-border-light-default);
+  --border-strong: var(--palette-arkhe-border-light-strong);
   --border-control: var(--palette-neutral-500);
   --border-control-strong: var(--palette-neutral-600);
 
@@ -168,6 +173,48 @@
   --status-error-bg: var(--palette-tint-rose-light);
   --status-error-fg: var(--palette-rose-700);
   --status-error-border: var(--palette-tint-rose-light);
+}
+
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme]) {
+    --surface: var(--palette-neutral-50);
+    --panel: var(--palette-neutral-0);
+    --control: var(--palette-neutral-100);
+    --control-strong: var(--palette-neutral-200);
+
+    --border-default: var(--palette-arkhe-border-light-default);
+    --border-strong: var(--palette-arkhe-border-light-strong);
+    --border-control: var(--palette-neutral-500);
+    --border-control-strong: var(--palette-neutral-600);
+
+    --text-primary: var(--palette-neutral-950);
+    --text-secondary: var(--palette-neutral-700);
+    --text-muted: var(--palette-neutral-600);
+
+    --brand: var(--palette-cyan-700);
+    --brand-strong: var(--palette-cyan-800);
+    --on-brand: var(--palette-neutral-0);
+    --skill: var(--palette-teal-700);
+    --subagent: var(--palette-violet-700);
+    --warning: var(--palette-amber-800);
+    --danger: var(--palette-rose-700);
+    --danger-strong: var(--palette-rose-800);
+    --on-danger: var(--palette-neutral-0);
+    --focus-ring: var(--brand);
+
+    --status-verified-bg: var(--palette-tint-teal-light);
+    --status-verified-fg: var(--palette-teal-700);
+    --status-verified-border: var(--palette-tint-teal-light);
+    --status-partial-bg: var(--palette-tint-amber-light);
+    --status-partial-fg: var(--palette-amber-800);
+    --status-partial-border: var(--palette-tint-amber-light);
+    --status-pending-bg: var(--palette-tint-neutral-light);
+    --status-pending-fg: var(--palette-neutral-700);
+    --status-pending-border: var(--palette-tint-neutral-light);
+    --status-error-bg: var(--palette-tint-rose-light);
+    --status-error-fg: var(--palette-rose-700);
+    --status-error-border: var(--palette-tint-rose-light);
+  }
 }
 
 /* ---------------------------------------------------------------------
@@ -223,10 +270,10 @@
 
   /* tipografia — ABC Diatype é licenciada e NÃO está incluída (ver README).
      A stack cai para a fonte de sistema até a licença ser adquirida. */
-  --font-sans: 'ABC Diatype', ui-sans-serif, system-ui, -apple-system,
-    'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
-  --font-mono: ui-monospace, 'SFMono-Regular', 'Cascadia Mono', Menlo,
-    Consolas, monospace;
+  --font-sans:
+    "ABC Diatype", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue",
+    Arial, sans-serif;
+  --font-mono: ui-monospace, "SFMono-Regular", "Cascadia Mono", Menlo, Consolas, monospace;
 
   /* raios */
   --radius-control: 0.375rem;
