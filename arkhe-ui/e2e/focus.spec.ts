@@ -116,7 +116,10 @@ test.describe('Acessibilidade de foco e scroll-padding', () => {
     await page.goto(SHELL_STORY_URL);
 
     const targets: Array<{ focusTarget: Locator; outlineTarget: Locator }> = [
-      { focusTarget: page.getByTestId('mode-basic'), outlineTarget: page.getByTestId('mode-basic') },
+      {
+        focusTarget: page.getByTestId('mode-basic'),
+        outlineTarget: page.getByTestId('mode-basic'),
+      },
       {
         focusTarget: page.getByTestId('topnav-search'),
         outlineTarget: page.getByTestId('topnav-search').locator('..'),
@@ -125,7 +128,10 @@ test.describe('Acessibilidade de foco e scroll-padding', () => {
         focusTarget: page.getByRole('button', { name: 'Terminal Root' }),
         outlineTarget: page.getByRole('button', { name: 'Terminal Root' }),
       },
-      { focusTarget: page.getByTestId('nav-overview'), outlineTarget: page.getByTestId('nav-overview') },
+      {
+        focusTarget: page.getByTestId('nav-overview'),
+        outlineTarget: page.getByTestId('nav-overview'),
+      },
       {
         focusTarget: page.getByTestId('shell-input-valid'),
         outlineTarget: page.getByTestId('shell-input-valid'),

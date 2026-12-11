@@ -124,11 +124,14 @@ export function TopNav({
             ◈
           </span>
           <span className={cn(TEXT.label, 'font-bold tracking-[0.2em] text-brand')}>
-            ARKHE // OS
+            {'ARKHE // OS'}
           </span>
         </div>
 
-        <div className="hidden h-4 w-px shrink-0 bg-border-default lg:order-2 lg:block" aria-hidden="true" />
+        <div
+          className="hidden h-4 w-px shrink-0 bg-border-default lg:order-2 lg:block"
+          aria-hidden="true"
+        />
 
         <ModeToggle
           mode={mode}
@@ -136,6 +139,7 @@ export function TopNav({
           className="order-3 w-full rounded-control border border-border-default bg-panel p-0.5 lg:order-3 lg:w-auto lg:shrink-0 lg:border-0 lg:bg-transparent lg:p-0"
         />
 
+        {/* biome-ignore lint/a11y/useSemanticElements: intentional form with search landmark role */}
         <form
           role="search"
           aria-label="Pesquisar no sistema"
@@ -174,7 +178,10 @@ export function TopNav({
           <StatusBadge status={rootStatus} data-testid="topnav-root-status">
             {rotuloRaiz}
           </StatusBadge>
-          <StatusBadge status={hitlStatus === 'error' ? 'error' : 'pending'} data-testid="topnav-hitl">
+          <StatusBadge
+            status={hitlStatus === 'error' ? 'error' : 'pending'}
+            data-testid="topnav-hitl"
+          >
             HITL OVERRIDE [FAIL-CLOSED]
           </StatusBadge>
         </div>
@@ -218,6 +225,7 @@ export function TopNav({
           data-slot="top-nav-mobile-search"
           className="border-t border-border-default bg-surface px-3 py-2 lg:hidden"
         >
+          {/* biome-ignore lint/a11y/useSemanticElements: intentional form with search landmark role */}
           <form
             role="search"
             aria-label="Pesquisar no sistema"
@@ -253,7 +261,7 @@ export function TopNav({
               onClick={() => closeMobileSearch(true)}
               className={cn(
                 TEXT.labelXs,
-                'focus-ring inline-flex min-h-6 min-w-6 shrink-0 items-center justify-center rounded border border-border-strong bg-control px-1.5 text-fg-muted transition-colors hover:border-brand hover:text-fg',
+                'inline-flex min-h-6 min-w-6 shrink-0 items-center justify-center rounded border border-border-strong bg-control px-1.5 text-fg-muted transition-colors hover:border-brand hover:text-fg focus-ring',
               )}
             >
               ESC

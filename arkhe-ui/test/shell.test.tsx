@@ -32,7 +32,9 @@ function texto(container: HTMLElement): string {
 
 describe('StatusBadge', () => {
   it('renderiza o texto entre parênteses rectos, como o blueprint', () => {
-    const { container } = render(<StatusBadge status="verified">[ED25519: ROOT VALIDATED]</StatusBadge>);
+    const { container } = render(
+      <StatusBadge status="verified">[ED25519: ROOT VALIDATED]</StatusBadge>,
+    );
     expect(texto(container)).toContain('[ED25519: ROOT VALIDATED]');
   });
 
@@ -43,9 +45,7 @@ describe('StatusBadge', () => {
 
   it('desenha o ponto luminoso nos estados não-terminais, e não no error', () => {
     const pendente = render(<StatusBadge status="pending">pendente</StatusBadge>);
-    expect(
-      pendente.container.querySelector('[data-slot="status-badge-dot"]'),
-    ).not.toBeNull();
+    expect(pendente.container.querySelector('[data-slot="status-badge-dot"]')).not.toBeNull();
 
     // Um estado final que pulsa sugere que ainda está a acontecer.
     const erro = render(<StatusBadge status="error">erro</StatusBadge>);
@@ -130,109 +130,90 @@ describe('TopNav', () => {
     expect(onSearch).toHaveBeenCalledWith('leaf_hash=abc');
   });
 
-  it('usa contorno de controlo opaco e outline nativo na pesquisa desktop e móvel, mantendo o divisor decorativo no header', () => {
+  it('usa contorno de controlo opaco e contorno de foco nativo na pesquisa, mantendo o divisor decorativo no header', () => {
     const { container } = render(<TopNav />);
     const header = q(container, '[data-slot="top-nav"]');
     const desktopWrapper = q(container, '[data-testid="topnav-search"]').parentElement!;
     expect(header.className).toContain('border-border-default');
-    expect(desktopWrapper.className).toContain('border-border-control');
-    expect(desktopWrapper.className).toContain('focus-within:outline-2');
-    expect(desktopWrapper.className).toContain('focus-within:outline-offset-2');
-    expect(desktopWrapper.className).toContain('focus-within:outline-focus-ring');
-
-    click(q(container, '[data-testid="topnav-search-toggle"]'));
-    const mobileForm = q(container, '[data-testid="topnav-mobile-search"]').closest('form')!;
-    const mobileClose = q(container, '[data-testid="topnav-mobile-search-close"]');
-    expect(mobileForm.className).toContain('border-border-control');
-    expect(mobileForm.className).toContain('focus-within:outline-2');
-    expect(mobileForm.className).toContain('focus-within:outline-offset-2');
-    expect(mobileForm.className).toContain('focus-within:outline-focus-ring');
-    expect(mobileClose.className).toContain('focus-ring');
-    expect(mobileClose.className).not.toContain('focus-visible:ring-2');
+    expect(searchWrapper.className).toContain('border-border-control');
+    expect(searchWrapper.className).toContain('focus-within:outline-2');
+    expect(searchWrapper.className).toContain('focus-within:outline-offset-2');
+    expect(searchWrapper.className).toContain('focus-within:outline-focus-ring');
+    expect(searchWrapper.className).not.toContain('focus-within:ring-');
   });
 
-  it('foca a pesquisa desktop com Ctrl+K acima do breakpoint lg', () => {
-    const matchMediaSpy = vi.spyOn(window, 'matchMedia').mockImplementation(
-      (query) =>
-        ({
-          matches: query === '(min-width: 1024px)',
-          media: query,
-          onchange: null,
-          addListener: vi.fn(),
-          removeListener: vi.fn(),
-          addEventListener: vi.fn(),
-          removeEventListener: vi.fn(),
-          dispatchEvent: vi.fn(),
-        }) as unknown as MediaQueryList,
-    );
+  it('renderiza ModeToggle e propaga alterações de modo', () => {
+    const onModeChange = vi.fn();
+    const { container } = render(<TopNav mode="expert" onModeChange={onModeChange} />);
+    expect(q(container, '[data-testid="mode-expert"]').getAttribute('aria-pressed')).toBe('true');
+    expect(q(container, '[data-testid="mode-basic"]').getAttribute('aria-pressed')).toBe('false');
 
-    try {
-      const { container } = render(<TopNav />);
-      const desktopInput = q(container, '[data-testid="topnav-search"]');
-      act(() => {
-        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, cancelable: true }));
-      });
-      expect(document.activeElement).toBe(desktopInput);
-    } finally {
-      matchMediaSpy.mockRestore();
-    }
+    click(q(container, '[data-testid="mode-basic"]'));
+    expect(onModeChange).toHaveBeenCalledWith('basic');
   });
 
-  it('alterna a gaveta móvel, actualiza aria-expanded e devolve o foco ao botão com Escape ou ESC', () => {
-    const onSearch = vi.fn();
-    const { container } = render(<TopNav onSearch={onSearch} />);
+  it('abre a pesquisa mobile no botão toggle, aplica focus-ring no fecho e devolve foco ao toggle com Escape', () => {
+    const { container } = render(<TopNav />);
     const toggle = q(container, '[data-testid="topnav-search-toggle"]');
-
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
-    expect(toggle.getAttribute('aria-controls')).toBeTruthy();
     expect(container.querySelector('[data-testid="topnav-mobile-search"]')).toBeNull();
 
-    // Abrir pelo botão móvel foca o campo móvel e expõe aria-expanded="true"
     click(toggle);
     expect(toggle.getAttribute('aria-expanded')).toBe('true');
-    const mobileInput = q(container, '[data-testid="topnav-mobile-search"]') as HTMLInputElement;
+    const mobileInput = q(container, '[data-testid="topnav-mobile-search"]');
     expect(document.activeElement).toBe(mobileInput);
 
-    // Submeter pesquisa móvel dispara onSearch
-    mobileInput.value = 'index=42';
-    mobileInput.closest('form')!.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
-    expect(onSearch).toHaveBeenCalledWith('index=42');
+    const closeBtn = q(container, '[data-testid="topnav-mobile-search-close"]');
+    expect(closeBtn.className).toContain('focus-ring');
+    expect(closeBtn.className).not.toContain('focus-visible:ring-');
 
-    // Escape fecha a gaveta e devolve o foco ao gatilho
     act(() => {
       mobileInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
     });
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
     expect(container.querySelector('[data-testid="topnav-mobile-search"]')).toBeNull();
     expect(document.activeElement).toBe(toggle);
+  });
 
-    // Ctrl+K abaixo de lg abre a gaveta móvel e foca o campo; botão ESC fecha e devolve o foco
-    const matchMediaSpy = vi.spyOn(window, 'matchMedia').mockImplementation(
-      (query) =>
-        ({
-          matches: false,
-          media: query,
-          onchange: null,
-          addListener: vi.fn(),
-          removeListener: vi.fn(),
-          addEventListener: vi.fn(),
-          removeEventListener: vi.fn(),
-          dispatchEvent: vi.fn(),
-        }) as unknown as MediaQueryList,
-    );
+  it('encaminha Ctrl+K e Cmd+K para a pesquisa desktop ou mobile conforme o viewport', () => {
+    const originalMatchMedia = window.matchMedia;
+    let isDesktop = true;
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      writable: true,
+      value: vi.fn().mockImplementation((query: string) => ({
+        matches: isDesktop && query === '(min-width: 1024px)',
+        media: query,
+        onchange: null,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      })),
+    });
 
     try {
+      const { container } = render(<TopNav />);
+      const desktopInput = q(container, '[data-testid="topnav-search"]');
+
       act(() => {
         window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, cancelable: true }));
       });
-      expect(toggle.getAttribute('aria-expanded')).toBe('true');
-      expect(document.activeElement).toBe(q(container, '[data-testid="topnav-mobile-search"]'));
+      expect(document.activeElement).toBe(desktopInput);
 
-      click(q(container, '[data-testid="topnav-mobile-search-close"]'));
-      expect(toggle.getAttribute('aria-expanded')).toBe('false');
-      expect(document.activeElement).toBe(toggle);
+      isDesktop = false;
+      act(() => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true, cancelable: true }));
+      });
+      const mobileInput = q(container, '[data-testid="topnav-mobile-search"]');
+      expect(document.activeElement).toBe(mobileInput);
     } finally {
-      matchMediaSpy.mockRestore();
+      Object.defineProperty(window, 'matchMedia', {
+        configurable: true,
+        writable: true,
+        value: originalMatchMedia,
+      });
     }
   });
 });

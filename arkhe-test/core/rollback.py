@@ -2,8 +2,9 @@
 Rollback Engine for Arkhe-Test.
 """
 
-from typing import Dict, Any, List, Optional
-from .crypto import compute_chunk_hash, canonical_json_bytes
+from typing import Any, Dict, List
+
+from .crypto import canonical_json_bytes, compute_chunk_hash
 from .mmr import MerkleMountainRange
 
 
@@ -34,7 +35,7 @@ class RollbackManager:
         current_state: SystemState,
         target_code_version: str,
         target_config: Dict[str, Any],
-        attempt_evidence_prune: bool = False
+        attempt_evidence_prune: bool = False,
     ) -> SystemState:
         if attempt_evidence_prune:
             raise RollbackViolation(
@@ -49,7 +50,10 @@ class RollbackManager:
         current_state.code_version = target_code_version
         current_state.config = dict(target_config)
 
-        if len(current_state.mmr.leaves) != initial_leaf_count or current_state.mmr.get_root() != initial_root:
+        if (
+            len(current_state.mmr.leaves) != initial_leaf_count
+            or current_state.mmr.get_root() != initial_root
+        ):
             raise RollbackViolation("Integrity check failed: MMR state changed during rollback!")
 
         if len(current_state.receipts) != initial_receipts_count:

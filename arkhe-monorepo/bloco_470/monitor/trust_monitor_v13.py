@@ -15,7 +15,7 @@ import time
 import threading
 import smtplib
 import requests
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Callable, Any
 from enum import Enum
@@ -139,7 +139,7 @@ class TrustMonitor:
         elif existing_alert and score >= self.thresholds.recovery_threshold:
             # Resolve o alerta
             existing_alert.resolved = True
-            existing_alert.resolved_at = datetime.utcnow()
+            existing_alert.resolved_at = datetime.now(timezone.utc)
             self._send_alert(
                 existing_alert,
                 f"✅ Trust score recuperado: {score:.2f} (acima de {self.thresholds.recovery_threshold})",
@@ -156,7 +156,11 @@ class TrustMonitor:
         """Cria um novo alerta com deduplicação + cooldown."""
         existing = self._get_active_alert(peer)
         if existing:
-            age = (datetime.utcnow() - existing.timestamp).total_seconds()
+            now = datetime.now(timezone.utc)
+            existing_timestamp = existing.timestamp
+            if existing_timestamp.tzinfo is None:
+                existing_timestamp = existing_timestamp.replace(tzinfo=timezone.utc)
+            age = (now - existing_timestamp).total_seconds()
             if age < self.thresholds.cooldown_seconds:
                 return None
             # Atualiza o alerta existente
@@ -164,11 +168,12 @@ class TrustMonitor:
             existing.message = message
             existing.trust_score = trust_score
             existing.threshold = threshold
-            existing.timestamp = datetime.utcnow()
+            existing.timestamp = now
             alert = existing
         else:
+            now = datetime.now(timezone.utc)
             alert_id = hashlib.sha256(
-                f"{peer}:{datetime.utcnow().isoformat()}".encode()
+                f"{peer}:{now.isoformat()}".encode()
             ).hexdigest()[:8]
             alert = Alert(
                 id=alert_id,
@@ -177,7 +182,7 @@ class TrustMonitor:
                 message=message,
                 trust_score=trust_score,
                 threshold=threshold,
-                timestamp=datetime.utcnow(),
+                timestamp=now,
                 channel=AlertChannel.CONSOLE,
             )
             self.alerts[alert_id] = alert

@@ -1,5 +1,6 @@
 import random
 
+
 def inject_bit_flip(data: bytes, flips: int = 1) -> bytes:
     if not data:
         return data

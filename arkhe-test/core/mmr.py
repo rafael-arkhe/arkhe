@@ -3,7 +3,7 @@ Merkle Mountain Range (MMR) implementation for Arkhe-Test.
 """
 
 import hashlib
-from typing import List, Optional, Tuple, Dict, Any
+from typing import List, Optional, Tuple
 
 
 def hash_leaf(data: bytes) -> str:
@@ -19,8 +19,8 @@ class MerkleMountainRange:
         self.leaves: List[str] = []
         self.nodes: List[str] = []
         if initial_leaves:
-            for l in initial_leaves:
-                self.append(l)
+            for leaf in initial_leaves:
+                self.append(leaf)
 
     def append(self, leaf_hash: str) -> int:
         leaf_idx = len(self.leaves)
@@ -43,7 +43,7 @@ class MerkleMountainRange:
         for power in range(len(bits) - 1, -1, -1):
             if bits[power] == 1:
                 size = 1 << power
-                subtree_leaves = self.leaves[current_offset: current_offset + size]
+                subtree_leaves = self.leaves[current_offset : current_offset + size]
                 peaks.append(self._merkle_root(subtree_leaves))
                 current_offset += size
         return peaks
@@ -71,7 +71,9 @@ class MerkleMountainRange:
         bag = peaks[-1]
         for p in reversed(peaks[:-1]):
             bag = hash_nodes(p, bag)
-        root_final = hashlib.sha256(bytes.fromhex(bag) + len(self.leaves).to_bytes(8, 'big')).hexdigest()
+        root_final = hashlib.sha256(
+            bytes.fromhex(bag) + len(self.leaves).to_bytes(8, "big")
+        ).hexdigest()
         return root_final
 
     def verify_consistency(self, previous_snapshot_leaves: List[str]) -> Tuple[bool, str]:
