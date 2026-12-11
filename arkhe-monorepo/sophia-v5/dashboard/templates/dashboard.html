@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>SOPHIA V5.0 — Auto-Hospedada</title>
   <link rel="stylesheet" href="../../../web/shared/dashboard-reflow.css">
+  <link rel="stylesheet" href="/shared/dashboard_a11y_controls.css">
   <style>
     :root { --bg:#0b1020; --panel:#141b30; --fg:#e6ecff; --muted:#9fb2da;
             --border:var(--reflow-border, #566899);
@@ -54,6 +55,11 @@
     <span class="pill ok" id="health" role="status" aria-live="polite" aria-atomic="true">conectando…</span>
   </header>
 
+  <section id="a11y-control-bar" aria-label="Controles de atualização e acessibilidade">
+    <div id="a11y-status-live" class="arkhe-a11y-sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
+    <div id="security-alert-live" class="arkhe-a11y-sr-only" role="alert" aria-live="assertive" aria-atomic="true"></div>
+  </section>
+
   <main>
     <div class="statusline" id="ts" role="status" aria-live="polite" aria-atomic="true">—</div>
 
@@ -84,12 +90,14 @@
     </div>
   </main>
 
+  <script src="/shared/dashboard_a11y_controls.js"></script>
   <script>
     const $ = (id) => document.getElementById(id);
     const fmt = (x) => (Number(x).toFixed ? Number(x).toFixed(4) : x);
     const TS_ANNOUNCE_INTERVAL_MS = 30000;
     let lastHealthState = null;
     let lastTsAnnounceAt = 0;
+    let sophiaA11yController = null;
 
     function setHealthState(state, className) {
       if (state === lastHealthState) return;
@@ -128,7 +136,23 @@
       let alerts = "";
       if (s && s.alerts && s.alerts.length) {
         for (const a of s.alerts.slice(-5)) alerts += `<li><b>!</b> ${a}</li>`;
-      } else { alerts = `<li>sem alertas</li>`; }
+        const latestAlert = String(s.alerts[s.alerts.length - 1]);
+        const alertSignature = s.alerts.slice(-5).map(String).join("|");
+        if (sophiaA11yController) {
+          sophiaA11yController.announceAlert(
+            `Alerta de segurança: ${latestAlert}`,
+            `security:${alertSignature}`
+          );
+        } else {
+          const alertEl = $("security-alert-live");
+          if (alertEl) alertEl.textContent = `Alerta de segurança: ${latestAlert}`;
+        }
+      } else {
+        alerts = `<li>sem alertas</li>`;
+        if (sophiaA11yController) {
+          sophiaA11yController.clearAlert();
+        }
+      }
       $("security").innerHTML = `<ul class="log">${alerts}</ul>` +
         `<div class="metric"><span>baseline</span><b class="hash-wrap hash-value">${s?.baseline||"-"}</b></div>`;
     }
@@ -150,8 +174,21 @@
         setHealthState("offline", "pill warn");
       }
     }
-    setInterval(refresh, 1000);
-    refresh();
+
+    if (window.ArkheDashboardA11y && typeof window.ArkheDashboardA11y.createController === "function") {
+      sophiaA11yController = window.ArkheDashboardA11y.createController({
+        container: "#a11y-control-bar",
+        statusLiveEl: "#a11y-status-live",
+        alertLiveEl: "#security-alert-live",
+        defaultIntervalMs: 1000,
+        onPoll: refresh,
+        runInitialPoll: true,
+      });
+      window.sophiaA11yController = sophiaA11yController;
+    } else {
+      setInterval(refresh, 1000);
+      refresh();
+    }
   </script>
 </body>
 </html>

@@ -5,16 +5,19 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Catedral OS v9.8 — A Tela Infinita + ICCID</title>
     <link rel="stylesheet" href="../web/shared/dashboard-reflow.css">
+    <link rel="stylesheet" href="/shared/dashboard_a11y_controls.css">
     <script src="https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.9.0/p5.min.js"></script>
+    <script src="/shared/dashboard_a11y_controls.js"></script>
     <style>
         body { margin: 0; min-height: 100vh; overflow-y: auto; overflow-x: clip; background: #0a0a0a; color: #e1e2e7;
                font-family: 'Courier New', monospace; font-size: 0.875rem; }
         main { position: relative; z-index: 1; min-height: 100vh; width: 100%; padding: 1rem;
                display: grid;
                grid-template-columns: minmax(0, 24rem) minmax(0, 1fr);
-               grid-template-rows: auto 1fr auto;
+               grid-template-rows: auto auto 1fr auto;
                grid-template-areas:
-                   "info controls"
+                   "controls controls"
+                   "info ."
                    ". ."
                    "iccid netinfo";
                gap: 1rem;
@@ -22,6 +25,8 @@
         #canvas-container { position: fixed; inset: 0; display: flex; align-items: center;
                             justify-content: center; z-index: 0; pointer-events: none; }
         #canvas-container canvas { display: block; max-width: 100%; height: auto !important; }
+        #a11y-control-bar { grid-area: controls; z-index: 20; border-radius: 0.625rem;
+                            border: 1px solid var(--reflow-border, #566899); }
         #info { grid-area: info; z-index: 10; min-width: 0; max-width: 100%;
                 background: rgba(12,14,18,0.92); padding: 1rem; border-radius: 0.625rem;
                 border: 1px solid var(--reflow-border, #566899); font-size: 0.8125rem; line-height: 1.7;
@@ -34,12 +39,6 @@
         .label { color: #bac9cc; }
         .value { color: #64ffda; }
         .info-metrics { margin-top: 0.625rem; border-top: 1px solid var(--reflow-border, #566899); padding-top: 0.625rem; }
-        #motion-controls { grid-area: controls; justify-self: end; align-self: start; z-index: 10; min-width: 0; }
-        #motion-toggle-btn { width: auto; padding: 0.5rem 0.875rem; background: rgba(12,14,18,0.92);
-                             border: 1px solid #64ffda; border-radius: 0.5rem; color: #64ffda;
-                             font-family: inherit; font-size: 0.8125rem; font-weight: bold;
-                             cursor: pointer; }
-        #motion-toggle-btn:hover { background: #1d2023; color: #c3f5ff; }
         #netinfo { grid-area: netinfo; justify-self: end; align-self: end; z-index: 10; min-width: 0; max-width: 100%;
                    background: rgba(12,14,18,0.92); padding: 0.75rem 0.875rem; border-radius: 0.625rem;
                    border: 1px solid var(--reflow-border, #566899); font-size: 0.8125rem; line-height: 1.65;
@@ -50,15 +49,15 @@
                        overflow-wrap: anywhere; }
         label[for="iccid-input"] { display: block; font-size: 0.8125rem; color: #bac9cc;
                                    margin-bottom: 0.375rem; font-weight: bold; }
-        input { width: 100%; min-width: 0; padding: 0.5rem 0.625rem; margin-bottom: 0.625rem; background: #111111;
+        #iccid-panel input { width: 100%; min-width: 0; padding: 0.5rem 0.625rem; margin-bottom: 0.625rem; background: #111111;
                 border: 1px solid #849396; border-radius: 0.375rem; color: #ffffff;
                 font-family: inherit; font-size: 0.875rem; }
-        button { width: 100%; padding: 0.5625rem 0.75rem; background: #64ffda; border: 1px solid #64ffda;
+        #iccid-panel button { width: 100%; padding: 0.5625rem 0.75rem; background: #64ffda; border: 1px solid #64ffda;
                  border-radius: 0.375rem; color: #001f24; font-family: inherit; font-size: 0.875rem; font-weight: bold;
                  cursor: pointer; }
-        button:hover { background: #c3f5ff; border-color: #c3f5ff; }
-        input:focus-visible, button:focus-visible { outline: 2px solid #64ffda; outline-offset: 2px; }
-        input:focus-visible { border-color: #64ffda; }
+        #iccid-panel button:hover { background: #c3f5ff; border-color: #c3f5ff; }
+        #iccid-panel input:focus-visible, #iccid-panel button:focus-visible { outline: 2px solid #64ffda; outline-offset: 2px; }
+        #iccid-panel input:focus-visible { border-color: #64ffda; }
         #luhn-status { font-size: 0.8125rem; margin-bottom: 0.625rem; color: #bac9cc; overflow-wrap: anywhere; }
         #manifest-result { font-size: 0.8125rem; margin-top: 0.625rem; color: #64ffda; overflow-wrap: anywhere; }
 
@@ -75,13 +74,12 @@
                    padding: 0.75rem; }
             #canvas-container { position: relative; inset: auto; grid-area: canvas; width: 100%;
                                 min-width: 0; overflow: hidden; }
-            #motion-controls, #info, #iccid-panel, #netinfo {
+            #a11y-control-bar, #info, #iccid-panel, #netinfo {
                 justify-self: stretch;
                 align-self: stretch;
                 width: 100%;
                 max-width: 100%;
             }
-            #motion-toggle-btn { width: 100%; }
         }
     </style>
 </head>
@@ -89,9 +87,10 @@
     <main>
         <div id="canvas-container" aria-hidden="true"></div>
 
-        <div id="motion-controls">
-            <button id="motion-toggle-btn" type="button" aria-pressed="false">⏸ Pausar Animação</button>
-        </div>
+        <section id="a11y-control-bar" aria-label="Controles de atualização e acessibilidade">
+            <div id="a11y-status-live" class="arkhe-a11y-sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
+            <div id="a11y-alert-live" class="arkhe-a11y-sr-only" role="alert" aria-live="assertive" aria-atomic="true"></div>
+        </section>
 
         <section id="info" aria-labelledby="main-heading">
             <h1 id="main-heading"><span aria-hidden="true">🏛️</span> Substrato 203 — A Tela Infinita (v9.8)</h1>
@@ -132,8 +131,52 @@
     <script src="../catedral_shared/clareira_fractal.js"></script>
     <script>
         let jwtToken = null;
+        let a11yController = null;
+
+        function announceCriticalState(alpha) {
+            if (!a11yController) return;
+            if (alpha > 0.95) {
+                a11yController.announceAlert(
+                    `Alerta crítico: VETO e KILL-SWITCH ativados (α = ${alpha.toFixed(3)}).`,
+                    'v98:veto-kill-switch'
+                );
+            } else if (alpha > 0.85) {
+                a11yController.announceAlert(
+                    `Alerta crítico: estado ESCALATE (α = ${alpha.toFixed(3)}).`,
+                    'v98:escalate'
+                );
+            } else if (alpha > 0.70) {
+                a11yController.announceAlert(
+                    `Alerta crítico: estado CRÍTICO (α = ${alpha.toFixed(3)}).`,
+                    'v98:critico'
+                );
+            } else {
+                a11yController.clearAlert();
+            }
+        }
 
         function initIccidControls() {
+            if (!a11yController && window.ArkheDashboardA11y && typeof window.ArkheDashboardA11y.createController === 'function') {
+                a11yController = window.ArkheDashboardA11y.createController({
+                    container: '#a11y-control-bar',
+                    statusLiveEl: '#a11y-status-live',
+                    alertLiveEl: '#a11y-alert-live',
+                    toggleButtonId: 'motion-toggle-btn',
+                    defaultIntervalMs: 2000,
+                    manageP5: true,
+                    onPoll: fetchData,
+                    runInitialPoll: false,
+                    onPauseChange: function (paused) {
+                        if (window.ClareiraFractal && typeof window.ClareiraFractal.setAnimationPaused === 'function') {
+                            window.ClareiraFractal.setAnimationPaused(paused);
+                        }
+                    },
+                });
+                window.catedralV98A11yController = a11yController;
+                if (window.ClareiraFractal && typeof window.ClareiraFractal.setAnimationPaused === 'function') {
+                    window.ClareiraFractal.setAnimationPaused(a11yController.isPaused());
+                }
+            }
             const iccidInput = document.getElementById('iccid-input');
             if (iccidInput) {
                 iccidInput.addEventListener('input', validateLuhn);
@@ -242,6 +285,7 @@
                     systemAlpha > 0.70 ? '⚠️ CRÍTICO' : '✅ COERENTE';
                 document.getElementById('m-veto').textContent =
                     systemAlpha > 0.95 ? '🛑 KILL-SWITCH' : 'ARMADO';
+                announceCriticalState(systemAlpha);
 
                 if (data.network && data.network.quantum) {
                     let q = data.network.quantum;
@@ -258,13 +302,26 @@
                 const systemAlpha = 0.3 + 0.5 * Math.abs(Math.sin(ClareiraFractal.getTime() / 100));
                 ClareiraFractal.setAlpha(systemAlpha);
                 document.getElementById('m-alpha').textContent = systemAlpha.toFixed(3) + ' (auto)';
+                announceCriticalState(systemAlpha);
             }
         }
 
         ClareiraFractal.init({
             onInit: initIccidControls,
-            onSetup: login,
-            fetchMetrics: fetchData,
+            onSetup: function () {
+                login();
+                if (!a11yController) {
+                    initIccidControls();
+                }
+                if (a11yController && typeof a11yController.attachP5 === 'function') {
+                    a11yController.attachP5({
+                        pause: function () { if (typeof noLoop === 'function') noLoop(); },
+                        resume: function () { if (typeof loop === 'function') loop(); },
+                        redraw: function () { if (typeof redraw === 'function') redraw(); },
+                    });
+                }
+            },
+            fetchMetrics: window.ArkheDashboardA11y ? null : fetchData,
         });
     </script>
 </body>

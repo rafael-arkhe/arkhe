@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Painel da Catedral — ARKHE OS</title>
 <link rel="stylesheet" href="shared/dashboard-reflow.css">
+<link rel="stylesheet" href="shared/dashboard_a11y_controls.css">
 <style>
   :root {
     --bg: #07090f;
@@ -40,7 +41,6 @@
     gap: 0.75rem 1.25rem;
     flex-wrap: wrap;
   }
-
   .header-title {
     display: flex;
     flex-direction: column;
@@ -435,7 +435,10 @@
     <span class="stat-item"><span>Invariantes</span><b id="stat-inv">19/19</b></span>
   </div>
 </header>
-
+<section id="a11y-control-bar" aria-label="Controles de atualização e acessibilidade">
+  <div id="a11y-status-live" class="arkhe-a11y-sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
+  <div id="a11y-alert-live" class="arkhe-a11y-sr-only" role="alert" aria-live="assertive" aria-atomic="true"></div>
+</section>
 <main>
   <div id="telemetry-main">
     <section class="card phi-card" id="phi-section" aria-labelledby="phi-heading">
@@ -537,6 +540,7 @@
   Painel da Catedral · v552.1 · SVG/DOM · constitucionalidade verificada a cada tick · <span id="clock">—</span>
 </footer>
 
+<script src="shared/dashboard_a11y_controls.js"></script>
 <script src="catedral_ext.js"></script>
 <script src="catedral_sketch.js"></script>
 </body>

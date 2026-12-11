@@ -193,6 +193,8 @@ describe('checkForUpdate — dentro do Tauri', () => {
     expect(resultado.kind).toBe('failed');
     if (resultado.kind !== 'failed') throw new Error('esperava `failed`');
     expect(resultado.message).toContain('forma declarada');
+    expect(resultado.message).not.toContain('`');
+    expect(resultado.message).not.toContain('plugin:hashtree-updater|check');
   });
 
   it('`notes`/`publishedAt` ausentes são `null`, e não string vazia', async () => {

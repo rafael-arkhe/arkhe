@@ -4,7 +4,9 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Catedral OS v8.7 — A Tela Infinita</title>
+    <link rel="stylesheet" href="/shared/dashboard_a11y_controls.css">
     <script src="https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.9.0/p5.min.js"></script>
+    <script src="/shared/dashboard_a11y_controls.js"></script>
     <style>
         *, *::before, *::after { box-sizing: border-box; }
         body { margin: 0; min-height: 100vh; overflow: auto; background: #0a0a0a; color: #e1e2e7;
@@ -13,7 +15,7 @@
         #canvas-container { position: fixed; inset: 0; display: flex; align-items: center;
                             justify-content: center; z-index: 0; pointer-events: none; }
         #canvas-container canvas { display: block; max-width: 100%; height: auto !important; }
-        #info { position: absolute; top: 16px; left: 16px; z-index: 100;
+        #info { position: absolute; top: 64px; left: 16px; z-index: 100;
                 background: rgba(12,14,18,0.88); padding: 16px; border-radius: 10px;
                 border: 1px solid rgba(100,255,218,0.45); font-size: 12px; line-height: 1.8;
                 max-width: 380px; }
@@ -23,19 +25,11 @@
         .label { color: #bac9cc; }
         .value { color: #64ffda; }
         .veto { color: #ff8a80; font-weight: bold; }
-        #motion-controls { position: absolute; top: 16px; right: 16px; z-index: 100; }
-        #motion-toggle-btn { padding: 8px 14px; background: rgba(12,14,18,0.88);
-                             border: 1px solid #64ffda; border-radius: 8px; color: #64ffda;
-                             font-family: inherit; font-size: 12px; font-weight: bold;
-                             cursor: pointer; }
-        #motion-toggle-btn:hover { background: #1d2023; color: #c3f5ff; }
-        #motion-toggle-btn:focus-visible { outline: 2px solid #64ffda; outline-offset: 2px; }
 
         @media (max-width: 768px) {
             main { display: flex; flex-direction: column; gap: 12px; padding: 12px; }
             #canvas-container { position: relative; inset: auto; width: 100%; order: 2; }
-            #motion-controls { position: static; order: 0; }
-            #motion-toggle-btn { width: 100%; }
+            #a11y-control-bar { order: 0; border-radius: 8px; border: 1px solid #1c2541; }
             #info { position: static; max-width: 100%; width: 100%; order: 1; }
         }
     </style>
@@ -44,9 +38,10 @@
     <main>
         <div id="canvas-container" aria-hidden="true"></div>
 
-        <div id="motion-controls">
-            <button id="motion-toggle-btn" type="button" aria-pressed="false">⏸ Pausar Animação</button>
-        </div>
+        <section id="a11y-control-bar" aria-label="Controles de atualização e acessibilidade">
+            <div id="a11y-status-live" class="arkhe-a11y-sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
+            <div id="a11y-alert-live" class="arkhe-a11y-sr-only" role="alert" aria-live="assertive" aria-atomic="true"></div>
+        </section>
 
         <section id="info" aria-labelledby="main-heading">
             <h1 id="main-heading"><span aria-hidden="true">🏛️</span> Substrato 203 — A Tela Infinita</h1>
@@ -84,6 +79,7 @@
                     document.getElementById('m-state').textContent = state;
                     document.getElementById('m-veto').textContent =
                         systemAlpha > 0.95 ? '🛑 KILL-SWITCH' : 'ARMADO';
+                    announceCriticalState(systemAlpha);
                 })
                 .catch(() => {
                     const systemAlpha = 0.3 + 0.5 * Math.abs(Math.sin(t / 100));
@@ -95,6 +91,7 @@
                         systemAlpha > 0.85 ? '⚠️ ESCALATE' :
                         systemAlpha > 0.70 ? '⚠️ CRÍTICO' : '✅ COERENTE';
                     document.getElementById('m-veto').textContent = 'ARMADO (auto)';
+                    announceCriticalState(systemAlpha);
                 });
         }
 

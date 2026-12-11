@@ -261,14 +261,71 @@ function renderDataOrigin() {
 }
 
 // ─── Atualização periódica do estado + hidratação DOM ───────────────────────
-function updateCatedralState() {
-    if (!state) state = {};
-    if (!state._catedral) state._catedral = { phi: 0.970, chain: null };
+function initCatedralA11yController() {
+    if (window.catedralA11yController) {
+        return window.catedralA11yController;
+    }
+    if (!window.ArkheDashboardA11y || typeof window.ArkheDashboardA11y.createController !== 'function') {
+        return null;
+    }
+    const barEl = document.getElementById('a11y-control-bar');
+    if (!barEl) {
+        return null;
+    }
+    window.catedralA11yController = window.ArkheDashboardA11y.createController({
+        container: barEl,
+        statusLiveEl: '#a11y-status-live',
+        alertLiveEl: '#a11y-alert-live',
+        defaultIntervalMs: 1000,
+        manageP5: false,
+        runInitialPoll: false,
+        onPoll: function () {
+            updateCatedralState();
+        },
+        onManualRefresh: function () {
+            updateCatedralState({ manualRefresh: true });
+        },
+    });
+    return window.catedralA11yController;
+}
+
+if (typeof document !== 'undefined') {
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', function () {
+            initCatedralA11yController();
+        });
+    } else {
+        initCatedralA11yController();
+    }
+}
+
+function updateCatedralState(options) {
+    const opts = options || {};
+    if (typeof state === 'undefined' || !state) {
+        window.state = {};
+    }
+    if (!state._catedral) {
+        state._catedral = { phi: 0.9792, chain: null, lastTickAt: 0, pendingManualTick: false };
+    }
+
+    const ctrl = window.catedralA11yController || initCatedralA11yController();
+    const isPaused = Boolean(ctrl && typeof ctrl.isPaused === 'function' && ctrl.isPaused());
+    const intervalMs = ctrl && typeof ctrl.getIntervalMs === 'function' ? ctrl.getIntervalMs() : 1000;
+    const isInitial = !state._catedral.chain;
+    const isManual = Boolean(opts.manualRefresh || state._catedral.pendingManualTick);
+    state._catedral.pendingManualTick = false;
+
+    const now = Date.now();
+    const dueForTick = !isPaused && (now - (state._catedral.lastTickAt || 0) >= intervalMs);
+    const shouldMutateTelemetry = isManual || dueForTick;
 
     // Φ_C com leve ruído na banda constitucional (jitter < 10%, faixa operacional)
-    const base = state._catedral.phi;
-    const jitter = (Math.random() - 0.47) * 0.003;
-    state._catedral.phi = clamp(base + jitter, 0.977, 0.999);
+    if (shouldMutateTelemetry) {
+        const base = state._catedral.phi;
+        const jitter = (Math.random() - 0.47) * 0.003;
+        state._catedral.phi = clamp(base + jitter, 0.977, 0.999);
+        state._catedral.lastTickAt = now;
+    }
 
     state.invariantes = state.invariantes || {};
     state.chain = state.chain || [];
@@ -294,11 +351,11 @@ function updateCatedralState() {
     renderLedgerMini();
     renderHealth();
     renderDataOrigin();
-    hydrateDom(invSummary);
+    hydrateDom(invSummary, isInitial || shouldMutateTelemetry);
 }
 
 // ─── Hidratação do DOM lateral e barra de métricas ──────────────────────────
-function hydrateDom(invSummary) {
+function hydrateDom(invSummary, updateClock) {
     const setText = function (id, val) {
         const el = document.getElementById(id);
         if (el && el.textContent !== val) el.textContent = val;
@@ -361,5 +418,22 @@ function hydrateDom(invSummary) {
         se.textContent = CATEDRAL_SELO;
     }
 
-    setText('clock', new Date().toLocaleTimeString('pt-BR'));
+    if (updateClock !== false) {
+        setText('clock', new Date().toLocaleTimeString('pt-BR'));
+    }
+
+    const healthy = state.health.runtime && state.health.audit === null;
+    const ctrl = window.catedralA11yController;
+    if (ctrl && typeof ctrl.announceAlert === 'function') {
+        if (!healthy || okCount < invCount) {
+            const alertKey = 'catedral:' + (healthy ? 'ok' : 'fail') + ':' + okCount + '/' + invCount;
+            ctrl.announceAlert(
+                'Alerta constitucional: healthcheck ' + (healthy ? 'OK' : 'FALHA') +
+                ', invariantes ' + okCount + '/' + invCount + '.',
+                alertKey
+            );
+        } else if (typeof ctrl.clearAlert === 'function') {
+            ctrl.clearAlert();
+        }
+    }
 }

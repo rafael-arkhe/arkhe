@@ -27,6 +27,7 @@ Uso:
 """
 
 import os
+import sys
 import json
 import argparse
 import datetime
@@ -36,6 +37,12 @@ from importlib import metadata as importlib_metadata
 from functools import partial
 from typing import NamedTuple, Any
 import warnings
+
+_SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
+
+import rsi_evidence
 
 warnings.filterwarnings("ignore", category=UserWarning, module="matplotlib")
 
@@ -71,7 +78,8 @@ DEFAULT_WEIGHT_DECAY = 1e-2
 DEFAULT_MAX_WEIGHT_NORM = 25.0
 DEFAULT_WARMUP_STEPS = 5
 DEFAULT_EIG_JITTER = 0.0
-FIXED_ENSEMBLE_KEY = random.PRNGKey(2024)  # chave fixa p/ medir dinamica pura
+SCRIPT_VERSION = "RSI-v3.3"
+FIXED_ENSEMBLE_KEY = random.PRNGKey(2024)  # chave fixa p/ compatibilidade de testes
 
 # ==============================================================================
 # ESTADO RSI (pytree registrado)
@@ -335,8 +343,19 @@ def train(state, key, steps=DEFAULT_STEPS, lr=DEFAULT_LR, mode=DEFAULT_MODE,
           eig_jitter=DEFAULT_EIG_JITTER,
           weight_decay=DEFAULT_WEIGHT_DECAY,
           max_weight_norm=DEFAULT_MAX_WEIGHT_NORM,
-          warmup_steps=DEFAULT_WARMUP_STEPS):
+          warmup_steps=DEFAULT_WARMUP_STEPS,
+          eval_key=None,
+          train_key_mode=None):
     params = (state.B, state.W1, state.b1, state.W2, state.b2, state.Lambda)
+    if eval_key is None:
+        key, eval_key = random.split(key)
+    if train_key_mode is None:
+        train_key_mode = "fixed" if mode == "explore" else "stochastic"
+    if train_key_mode == "fixed":
+        key, train_ensemble_key = random.split(key)
+    else:
+        train_ensemble_key = None
+
     opt_state, opt_update = ((adam_init(params), adam_update)
                              if optimizer == "adam"
                              else (sgd_init(params), sgd_update))
@@ -347,14 +366,17 @@ def train(state, key, steps=DEFAULT_STEPS, lr=DEFAULT_LR, mode=DEFAULT_MODE,
     hist["abort_reason"] = None
 
     for step in range(steps):
-        key, sub = random.split(key)
-        # Gradiente contra a chave de ensemble FIXA -> objetivo deterministico e
-        # reproduzivel. Necessario para o modo explore: com chave estocastica por
-        # passo, o gradiente de pureza e ruidoso e o sistema colapsa no atrator
-        # alinhado (pureza sobe). O modo sharp funciona nas duas formas. A
-        # generalizacao para outras chaves e medida no piso de ruido em [2].
+        if train_key_mode == "stochastic":
+            key, k_loss, k_pair = random.split(key, 3)
+            loss_key = k_loss
+        else:
+            key, k_pair = random.split(key)
+            loss_key = train_ensemble_key
+
+        # Gradiente com loss_key (estocastica por passo ou fixa de treino),
+        # sempre disjunta da eval_key held-out usada na avaliacao da trajetoria.
         loss, grads = value_and_grad(_loss)(
-            params, FIXED_ENSEMBLE_KEY, n_samples, pert, mode, eig_jitter)
+            params, loss_key, n_samples, pert, mode, eig_jitter)
 
         if not bool(jnp.isfinite(loss)):
             hist["aborted"] = True
@@ -382,7 +404,7 @@ def train(state, key, steps=DEFAULT_STEPS, lr=DEFAULT_LR, mode=DEFAULT_MODE,
 
         B, W1, b1, W2, b2, Lambda = cand_params
         S_val = entropy_from_ensemble(Lambda, B, W1, b1, W2, b2,
-                                      FIXED_ENSEMBLE_KEY, n_samples, pert,
+                                      eval_key, n_samples, pert,
                                       eig_jitter)
         if not bool(jnp.isfinite(S_val)):
             hist["aborted"] = True
@@ -391,7 +413,7 @@ def train(state, key, steps=DEFAULT_STEPS, lr=DEFAULT_LR, mode=DEFAULT_MODE,
             break
 
         params, opt_state = cand_params, cand_opt_state
-        newI, newJ = sample_pair(Lambda, sub, pert)  # chave variavel -> F varia
+        newI, newJ = sample_pair(Lambda, k_pair, pert)  # chave variavel -> F varia
         st = state.replace(B=B, W1=W1, b1=b1, W2=W2, b2=b2,
                            Lambda=Lambda, I=newI, J=newJ)
 
@@ -531,18 +553,41 @@ def interactive_plot(hist, out_path=None, mode="sharp"):
 
 
 def prepare_nostr_event(state, key, n_samples=DEFAULT_ENSEMBLE_N, pert=DEFAULT_PERT,
-                        mode="trained"):
+                        mode="trained", accumulator_hash=None, delta_bundle_digest=None):
     rho = density_matrix(state.Lambda, state.B, state.W1, state.b1,
                          state.W2, state.b2, key, n_samples, pert)
     M = membrane(state.I, state.J, state.B, state.W1, state.b1, state.W2, state.b2)
-    return {"kind": 39000, "content": {
-        "s_measure": float(von_neumann_entropy(rho)),
-        "purity": float(purity(rho)),
-        "effective_rank": float(effective_rank(rho)),
-        "visibility": float(visibility(M)),
+    s_val = float(von_neumann_entropy(rho))
+    p_val = float(purity(rho))
+    er_val = float(effective_rank(rho))
+    v_val = float(visibility(M))
+    state_digest = rsi_evidence.compute_nostr_state_digest(
+        dim=int(state.dim),
+        effective_rank=er_val,
+        mode=mode,
+        purity=p_val,
+        s_measure=s_val,
+        version=SCRIPT_VERSION,
+        visibility=v_val,
+    )
+    content = {
+        "s_measure": s_val,
+        "purity": p_val,
+        "effective_rank": er_val,
+        "visibility": v_val,
         "timestamp": datetime.datetime.now(datetime.timezone.utc)
                      .isoformat().replace("+00:00", "Z"),
-        "version": "RSI-v3.3", "dim": int(state.dim), "mode": mode}}
+        "version": SCRIPT_VERSION,
+        "dim": int(state.dim),
+        "mode": mode,
+        "schema_version": rsi_evidence.SCHEMA_VERSION,
+        "state_digest": state_digest,
+    }
+    if accumulator_hash is not None:
+        content["accumulator_hash"] = accumulator_hash
+    if delta_bundle_digest is not None:
+        content["delta_bundle_digest"] = delta_bundle_digest
+    return {"kind": 39000, "content": content}
 
 # ==============================================================================
 # PROVENIENCIA / METADADOS SIDECAR
@@ -629,13 +674,21 @@ def main():
     p.add_argument("--warmup-steps", type=int, default=DEFAULT_WARMUP_STEPS)
     p.add_argument("--eig-jitter", type=float, default=DEFAULT_EIG_JITTER,
                    help="[depreciado] eps p/ rho<-(1-eps)rho+eps I/dim (default=0.0)")
+    p.add_argument("--train-key-mode", default=None,
+                   choices=["stochastic", "fixed"],
+                   help="chave de ensemble no treino: stochastic (default em sharp) "
+                        "ou fixed (chave fixa disjunta de eval_key; default em explore)")
     p.add_argument("--output", default=DEFAULT_OUTPUT_DIR)
     p.add_argument("--interactive", action="store_true")
     p.add_argument("--no-plot", action="store_true")
     p.add_argument("--nostr", action="store_true")
+    p.add_argument("--evidence-out", default=None,
+                   help="caminho para gravar bundle canonico de evidencias step-delta (JSON)")
     args = p.parse_args()
     if args.lr is None:
         args.lr = DEFAULT_LR
+    if args.train_key_mode is None:
+        args.train_key_mode = "fixed" if args.mode == "explore" else "stochastic"
 
     os.makedirs(args.output, exist_ok=True)
     print("=" * 70)
@@ -650,13 +703,15 @@ def main():
     obj = "S(rho)" if args.mode == "sharp" else "rank efetivo (via pureza)"
     print(f"\n[1] Treinando ({args.mode}: {obj}, {args.steps} passos, "
           f"lr={args.lr}, wd={args.weight_decay}, max_norm={args.max_weight_norm}, "
-          f"warmup={args.warmup_steps})...")
-    hist = train(state, key, steps=args.steps, lr=args.lr, mode=args.mode,
+          f"warmup={args.warmup_steps}, train_key_mode={args.train_key_mode})...")
+    hist = train(state, k_train, steps=args.steps, lr=args.lr, mode=args.mode,
                  optimizer=args.optimizer, n_samples=args.ensemble,
                  eig_jitter=args.eig_jitter,
                  weight_decay=args.weight_decay,
                  max_weight_norm=args.max_weight_norm,
-                 warmup_steps=args.warmup_steps)
+                 warmup_steps=args.warmup_steps,
+                 eval_key=k_eval,
+                 train_key_mode=args.train_key_mode)
 
     if hist["aborted"]:
         print(f"    [!] Treino abortado: {hist['abort_reason']}")
@@ -701,11 +756,33 @@ def main():
         print(f"    => delta {name} {'DOMINA' if delta > 3*nstd else 'e comparavel a'}"
               f" o ruido (3*std = {3*nstd:.4f})")
 
+    nostr_ev = None
+    if args.nostr or args.evidence_out:
+        nostr_ev = prepare_nostr_event(final, k_nostr, args.ensemble, mode=args.mode)
+
+    if args.evidence_out:
+        bundle = rsi_evidence.build_evidence_bundle(
+            initial_state=state,
+            hist=hist,
+            script_version=SCRIPT_VERSION,
+            mode=args.mode,
+            optimizer=args.optimizer,
+            dim=args.dim,
+            n_samples=args.ensemble,
+            seed=args.seed,
+            nostr_event=nostr_ev,
+        )
+        ev_path = rsi_evidence.write_evidence_bundle(args.evidence_out, bundle)
+        nostr_ev = bundle["nostr_event"]
+        print(f"\n[3b] Evidencia canonica step-delta salva em {ev_path}")
+        print(f"     final_accumulator_hash = {bundle['final_accumulator_hash']}")
+
     if args.nostr:
-        c = prepare_nostr_event(final, k_nostr, args.ensemble, mode=args.mode)["content"]
+        c = nostr_ev["content"]
         print("\n[3] Evento Nostr (kind 39000) [montado localmente, NAO publicado]:")
         for kk in ("s_measure", "purity", "effective_rank", "visibility"):
             print(f"    {kk:14s}= {c[kk]:.6f}")
+        print(f"    state_digest  = {c['state_digest']}")
 
     if not args.no_plot:
         out_png = os.path.join(args.output,
