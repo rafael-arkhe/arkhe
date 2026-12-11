@@ -1,5 +1,13 @@
-import { type FormEvent, useCallback, useEffect, useState } from 'react';
-import { ChevronDown, ChevronRight, X } from 'lucide-react';
+import {
+  type ChangeEvent,
+  type FormEvent,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import { ChevronDown, ChevronRight, Download, Pencil, Save, Trash2, Upload, X } from 'lucide-react';
 
 import {
   Badge,
@@ -29,12 +37,39 @@ import {
   type AttachedFileMeta,
 } from './intake-parser';
 import {
+  canTamperAttestationJson,
+  tamperAttestationJson,
+  VALID_SAMPLE_ATTESTATION_JSON,
+  VALID_SAMPLE_TRUST_ROOT_JSON,
+} from './sample-fixtures';
+import {
+  BUILT_IN_TRUST_ROOT_PRESETS,
+  buildExportFilename,
+  createCustomProfile,
+  DEV_LOCAL_PRESET_ID,
+  deleteCustomProfile,
+  findProfileById,
+  formatTrustRootForExport,
+  getDefaultPreset,
+  loadTrustRootStore,
+  readTrustRootImportFile,
+  renameCustomProfile,
+  saveTrustRootStore,
+  type TrustRootProfile,
+  updateCustomProfileJson,
+} from './trust-root-store';
+import {
   checkForUpdate,
   updaterRuntimeAvailable,
   type UpdateCheck,
   type UpdateInfo,
 } from './updater-adapter';
-import { loadVerify, type AttestationReport, type VerifyApi } from './verify-adapter';
+import {
+  loadVerify,
+  type AttestationReport,
+  type TrustRootValidation,
+  type VerifyApi,
+} from './verify-adapter';
 
 /** Os quatro estágios do pipeline, na ordem em que o crate os reporta. */
 const STAGES = [
@@ -53,6 +88,8 @@ type WasmState =
   | { kind: 'loading' }
   | { kind: 'ready'; api: VerifyApi }
   | { kind: 'failed'; message: string };
+
+type ProfileFormMode = 'closed' | 'create' | 'rename';
 
 /**
  * Mensagem de recurso quando `loadVerify()` rejeita sem texto utilizável
@@ -74,11 +111,53 @@ function formatWasmLoadError(error: unknown): string {
   return trimmed === '' ? WASM_ERROR_FALLBACK : trimmed;
 }
 
+function formatTrustRootValidationError(validation: TrustRootValidation): string | null {
+  if (!validation.ok) {
+    const detail = validation.error ? ` (${validation.error})` : '';
+    return `Trust root inválido${detail}. Forneça um array JSON de chaves públicas Ed25519 de 32 bytes em hexadecimal.`;
+  }
+  if (validation.keyCount === 0) {
+    return 'O trust root está vazio. Adicione pelo menos uma chave pública Ed25519 de 32 bytes em hexadecimal.';
+  }
+  return null;
+}
+
+function triggerJsonDownload(filename: string, content: string): void {
+  const blob = new Blob([content], { type: 'application/json;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  URL.revokeObjectURL(url);
+}
+
 export function App() {
+  const [initialStore] = useState(() => loadTrustRootStore());
+
   const [wasm, setWasm] = useState<WasmState>({ kind: 'loading' });
   const [wasmAttempt, setWasmAttempt] = useState(0);
   const [attestationJson, setAttestationJson] = useState('');
-  const [trustRootJson, setTrustRootJson] = useState('');
+
+  const [customProfiles, setCustomProfiles] = useState<TrustRootProfile[]>(
+    initialStore.customProfiles,
+  );
+  const [activeProfileId, setActiveProfileId] = useState<string>(initialStore.activeProfileId);
+  const [isDraft, setIsDraft] = useState(false);
+  const [trustRootJson, setTrustRootJson] = useState<string>(() => {
+    const active = findProfileById(initialStore.customProfiles, initialStore.activeProfileId);
+    return active ? active.trustRootJson : getDefaultPreset().trustRootJson;
+  });
+  const [storageAvailable, setStorageAvailable] = useState(initialStore.storageAvailable);
+  const [storageNotice, setStorageNotice] = useState<string | null>(initialStore.notice);
+  const [importError, setImportError] = useState<string | null>(null);
+  const [profileFormMode, setProfileFormMode] = useState<ProfileFormMode>('closed');
+  const [profileNameDraft, setProfileNameDraft] = useState('');
+
+  const importInputRef = useRef<HTMLInputElement | null>(null);
+
   const [attachedFiles, setAttachedFiles] = useState<AttachedFileMeta[]>([]);
   const [intakeErrors, setIntakeErrors] = useState<string[]>([]);
   const [intakeAnnouncement, setIntakeAnnouncement] = useState('');
@@ -122,11 +201,205 @@ export function App() {
     };
   }, [wasmAttempt]);
 
+  const allProfiles = useMemo(
+    () => [...BUILT_IN_TRUST_ROOT_PRESETS, ...customProfiles],
+    [customProfiles],
+  );
+
+  const activeProfile = useMemo(
+    () => findProfileById(customProfiles, activeProfileId) ?? getDefaultPreset(),
+    [customProfiles, activeProfileId],
+  );
+
+  const persistStore = useCallback(
+    (nextCustomProfiles: TrustRootProfile[], nextActiveId: string) => {
+      const result = saveTrustRootStore({
+        customProfiles: nextCustomProfiles,
+        activeProfileId: nextActiveId,
+      });
+      setStorageAvailable(result.ok);
+      if (result.notice !== null) {
+        setStorageNotice(result.notice);
+      }
+    },
+    [],
+  );
+
+  const trustRootValidation: TrustRootValidation | null = useMemo(() => {
+    if (wasm.kind !== 'ready') return null;
+    try {
+      return wasm.api.validateTrustRoot(trustRootJson);
+    } catch (error: unknown) {
+      return {
+        ok: false,
+        keyCount: 0,
+        fingerprints: [],
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
+  }, [wasm, trustRootJson]);
+
+  const trustRootValid = Boolean(trustRootValidation?.ok && trustRootValidation.keyCount > 0);
+
+  const trustRootError = useMemo(() => {
+    if (importError !== null) return importError;
+    if (trustRootValidation === null) return null;
+    return formatTrustRootValidationError(trustRootValidation);
+  }, [importError, trustRootValidation]);
+
   const onRetryWasm = useCallback(() => {
     if (wasm.kind === 'loading') return;
     setWasm({ kind: 'loading' });
     setWasmAttempt((attempt) => attempt + 1);
   }, [wasm.kind]);
+
+  const verifyAttestationNow = useCallback(
+    (api: VerifyApi, nextAttestation: string, nextTrustRoot: string) => {
+      try {
+        setReport(api.verifyAttestation(nextAttestation, nextTrustRoot));
+        setFailure(null);
+      } catch (error: unknown) {
+        // O crate não lança sobre bytes não confiáveis; o que pode falhar aqui
+        // é a interpretação do relatório — e isso é um bug, não um veredito.
+        setReport(null);
+        setFailure(error instanceof Error ? error.message : String(error));
+      }
+    },
+    [],
+  );
+
+  const onSelectProfile = useCallback(
+    (profile: TrustRootProfile) => {
+      setActiveProfileId(profile.id);
+      setTrustRootJson(profile.trustRootJson);
+      setIsDraft(false);
+      setImportError(null);
+      setProfileFormMode('closed');
+      persistStore(customProfiles, profile.id);
+    },
+    [customProfiles, persistStore],
+  );
+
+  const onTrustRootJsonChange = useCallback(
+    (nextValue: string) => {
+      setTrustRootJson(nextValue);
+      setImportError(null);
+      if (!activeProfile.readonly && !isDraft) {
+        const nextProfiles = updateCustomProfileJson(customProfiles, activeProfile.id, nextValue);
+        setCustomProfiles(nextProfiles);
+        persistStore(nextProfiles, activeProfile.id);
+      } else {
+        setIsDraft(true);
+      }
+    },
+    [activeProfile, customProfiles, isDraft, persistStore],
+  );
+
+  const onOpenCreateProfile = useCallback(() => {
+    setProfileNameDraft(isDraft ? '' : `${activeProfile.name} (cópia)`);
+    setProfileFormMode('create');
+  }, [activeProfile.name, isDraft]);
+
+  const onOpenRenameProfile = useCallback(() => {
+    if (activeProfile.readonly || isDraft) return;
+    setProfileNameDraft(activeProfile.name);
+    setProfileFormMode('rename');
+  }, [activeProfile, isDraft]);
+
+  const onSaveProfileForm = useCallback(() => {
+    const trimmedName = profileNameDraft.trim();
+    if (trimmedName === '') return;
+
+    if (profileFormMode === 'create') {
+      if (!trustRootValid) return;
+      const created = createCustomProfile(trimmedName, trustRootJson);
+      const nextProfiles = [...customProfiles, created];
+      setCustomProfiles(nextProfiles);
+      setActiveProfileId(created.id);
+      setIsDraft(false);
+      setImportError(null);
+      setProfileFormMode('closed');
+      setProfileNameDraft('');
+      persistStore(nextProfiles, created.id);
+      return;
+    }
+
+    if (profileFormMode === 'rename' && !activeProfile.readonly) {
+      const nextProfiles = renameCustomProfile(customProfiles, activeProfile.id, trimmedName);
+      setCustomProfiles(nextProfiles);
+      setProfileFormMode('closed');
+      setProfileNameDraft('');
+      persistStore(nextProfiles, activeProfile.id);
+    }
+  }, [
+    activeProfile,
+    customProfiles,
+    persistStore,
+    profileFormMode,
+    profileNameDraft,
+    trustRootJson,
+    trustRootValid,
+  ]);
+
+  const onDeleteActiveProfile = useCallback(() => {
+    if (activeProfile.readonly || isDraft) return;
+    const nextProfiles = deleteCustomProfile(customProfiles, activeProfile.id);
+    const fallbackPreset = getDefaultPreset();
+    setCustomProfiles(nextProfiles);
+    setActiveProfileId(fallbackPreset.id);
+    setTrustRootJson(fallbackPreset.trustRootJson);
+    setIsDraft(false);
+    setImportError(null);
+    setProfileFormMode('closed');
+    persistStore(nextProfiles, fallbackPreset.id);
+  }, [activeProfile, customProfiles, isDraft, persistStore]);
+
+  const onExportActiveProfile = useCallback(() => {
+    const label = isDraft ? 'trust-root-personalizado' : activeProfile.name;
+    triggerJsonDownload(buildExportFilename(label), formatTrustRootForExport(trustRootJson));
+  }, [activeProfile.name, isDraft, trustRootJson]);
+
+  const onImportProfileFileChange = useCallback(
+    (event: ChangeEvent<HTMLInputElement>) => {
+      const file = event.target.files?.[0];
+      event.target.value = '';
+      if (!file) return;
+
+      void readTrustRootImportFile(file).then((result) => {
+        if (!result.ok) {
+          setImportError(result.error);
+          return;
+        }
+
+        if (wasm.kind === 'ready') {
+          const validation = wasm.api.validateTrustRoot(result.text);
+          const errorMessage = formatTrustRootValidationError(validation);
+          if (errorMessage !== null) {
+            setTrustRootJson(result.text);
+            setIsDraft(true);
+            setImportError(`Ficheiro "${file.name}": ${errorMessage}`);
+            return;
+          }
+
+          const created = createCustomProfile(result.suggestedName, result.text);
+          const nextProfiles = [...customProfiles, created];
+          setCustomProfiles(nextProfiles);
+          setActiveProfileId(created.id);
+          setTrustRootJson(created.trustRootJson);
+          setIsDraft(false);
+          setImportError(null);
+          setProfileFormMode('closed');
+          persistStore(nextProfiles, created.id);
+          return;
+        }
+
+        setTrustRootJson(result.text);
+        setIsDraft(true);
+        setImportError(null);
+      });
+    },
+    [customProfiles, persistStore, wasm],
+  );
 
   const onFilesSelected = useCallback((files: File[]) => {
     void parseIntakeFiles(files).then((result) => {
@@ -135,6 +408,8 @@ export function App() {
       }
       if (result.trustRootJson !== undefined) {
         setTrustRootJson(result.trustRootJson);
+        setIsDraft(true);
+        setImportError(null);
       }
 
       if (result.attached.length > 0) {
@@ -144,7 +419,9 @@ export function App() {
             if (item.role === 'bundle') {
               next = [item];
             } else {
-              next = next.filter((existing) => existing.role !== 'bundle' && existing.role !== item.role);
+              next = next.filter(
+                (existing) => existing.role !== 'bundle' && existing.role !== item.role,
+              );
               next.push(item);
             }
           }
@@ -162,51 +439,46 @@ export function App() {
     });
   }, []);
 
-  const onRemoveFile = useCallback((file: AttachedFileMeta) => {
-    setAttachedFiles((previous) => previous.filter((item) => item.id !== file.id));
-    if (file.role === 'attestation' || file.role === 'bundle') {
-      setAttestationJson('');
-    }
-    if (file.role === 'trust-root' || file.role === 'bundle') {
-      setTrustRootJson('');
-    }
-    setIntakeErrors([]);
-    setIntakeAnnouncement(`${file.name} removido.`);
-  }, []);
-
-  const onSubmit = useCallback(
-    (event: FormEvent<HTMLFormElement>) => {
-      event.preventDefault();
-      if (wasm.kind !== 'ready') return;
-      try {
-        setReport(api.verifyAttestation(nextAttestation, nextTrustRoot));
-        setFailure(null);
-      } catch (error: unknown) {
-        // O crate não lança sobre bytes não confiáveis; o que pode falhar aqui
-        // é a interpretação do relatório — e isso é um bug, não um veredito.
-        setReport(null);
-        setFailure(error instanceof Error ? error.message : String(error));
+  const onRemoveFile = useCallback(
+    (file: AttachedFileMeta) => {
+      setAttachedFiles((previous) => previous.filter((item) => item.id !== file.id));
+      if (file.role === 'attestation' || file.role === 'bundle') {
+        setAttestationJson('');
       }
+      if (file.role === 'trust-root' || file.role === 'bundle') {
+        const fallback = findProfileById(customProfiles, activeProfileId) ?? getDefaultPreset();
+        setTrustRootJson(fallback.trustRootJson);
+        setIsDraft(false);
+        setImportError(null);
+      }
+      setIntakeErrors([]);
+      setIntakeAnnouncement(`${file.name} removido.`);
     },
-    [],
+    [activeProfileId, customProfiles],
   );
 
+  const canVerify = wasm.kind === 'ready' && attestationJson.trim() !== '' && trustRootValid;
+
   const onSubmit = useCallback(
     (event: FormEvent<HTMLFormElement>) => {
       event.preventDefault();
-      if (wasm.kind !== 'ready') return;
+      if (!canVerify || wasm.kind !== 'ready') return;
       verifyAttestationNow(wasm.api, attestationJson, trustRootJson);
     },
-    [wasm, attestationJson, trustRootJson, verifyAttestationNow],
+    [canVerify, wasm, attestationJson, trustRootJson, verifyAttestationNow],
   );
 
   const onLoadSample = useCallback(() => {
     setAttestationJson(VALID_SAMPLE_ATTESTATION_JSON);
+    setActiveProfileId(DEV_LOCAL_PRESET_ID);
     setTrustRootJson(VALID_SAMPLE_TRUST_ROOT_JSON);
+    setIsDraft(false);
+    setImportError(null);
+    persistStore(customProfiles, DEV_LOCAL_PRESET_ID);
     if (wasm.kind === 'ready') {
       verifyAttestationNow(wasm.api, VALID_SAMPLE_ATTESTATION_JSON, VALID_SAMPLE_TRUST_ROOT_JSON);
     }
-  }, [wasm, verifyAttestationNow]);
+  }, [customProfiles, persistStore, wasm, verifyAttestationNow]);
 
   const onTamperDemo = useCallback(() => {
     if (wasm.kind !== 'ready') return;
@@ -219,12 +491,14 @@ export function App() {
 
     setAttestationJson(nextAttestation);
     if (useSampleFallback) {
+      setActiveProfileId(DEV_LOCAL_PRESET_ID);
       setTrustRootJson(nextTrustRoot);
+      setIsDraft(false);
+      setImportError(null);
+      persistStore(customProfiles, DEV_LOCAL_PRESET_ID);
     }
     verifyAttestationNow(wasm.api, nextAttestation, nextTrustRoot);
-  }, [wasm, attestationJson, trustRootJson, verifyAttestationNow]);
-
-  const canVerify = wasm.kind === 'ready' && attestationJson.trim() !== '';
+  }, [wasm, attestationJson, trustRootJson, customProfiles, persistStore, verifyAttestationNow]);
 
   /**
    * O botão fica desactivado durante o pedido, portanto há no máximo um em voo —
@@ -311,134 +585,249 @@ export function App() {
             <CardHeader>
               <CardTitle as="h2">Atestação e trust root</CardTitle>
               <CardDescription>
-                O JSON da atestação e a lista de chaves públicas em que se confia (array de chaves
-                em hex).
+                O JSON da atestação e o perfil de chaves públicas Ed25519 em que se confia.
               </CardDescription>
             </CardHeader>
             <CardContent className="app-form__fields">
-              <div className="app-form__field">
-                <label htmlFor="attestation" className="app-form__label">
-                  Atestação (JSON)
-                </label>
-                <Input
-                  id="attestation"
-                  name="attestation"
-                  value={attestationJson}
-                  onChange={(event) => setAttestationJson(event.target.value)}
-                  placeholder='{"payload_b64":"…","merkle_root_hex":"…", …}'
-                  autoComplete="off"
-                  spellCheck={false}
-                />
-              </div>
-              <div className="app-form__field">
-                <label htmlFor="trust-root" className="app-form__label">
-                  Trust root (JSON)
-                </label>
-                <Input
-                  id="trust-root"
-                  name="trust-root"
-                  value={trustRootJson}
-                  onChange={(event) => setTrustRootJson(event.target.value)}
-                  placeholder='["1f8f…c2","a30b…77"]'
-                  autoComplete="off"
-                  spellCheck={false}
-                />
-              </div>
-            </CardContent>
-            <CardFooter>
-              <Button type="submit" disabled={!canVerify}>
-                Verificar
-              </Button>
-              <span className="app__hint" role="status" aria-live="polite">
-                {wasm.kind === 'loading' ? 'a carregar o verificador…' : null}
-              </span>
-            </CardFooter>
-          </form>
-        </Card>
+              <FileDropzone
+                accept=".json,application/json"
+                multiple
+                label="Arraste os ficheiros de atestação e trust root (.json) ou selecione do computador"
+                description="Classificação automática de atestação e trust root · Máx. 5 MB por ficheiro"
+                buttonLabel="Selecionar ficheiros"
+                invalid={intakeErrors.length > 0}
+                statusAnnouncement={intakeAnnouncement}
+                onFilesSelected={onFilesSelected}
+              />
 
-      <Card>
-        <form onSubmit={onSubmit} aria-busy={wasm.kind === 'loading'}>
-          <CardHeader>
-            <CardTitle as="h2">Atestação e trust root</CardTitle>
-            <CardDescription>
-              O JSON da atestação e a lista de chaves públicas em que se confia (array de chaves em
-              hex).
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="app-form__fields">
-            <FileDropzone
-              accept=".json,application/json"
-              multiple
-              label="Arraste os ficheiros de atestação e trust root (.json) ou selecione do computador"
-              description="Classificação automática de atestação e trust root · Máx. 5 MB por ficheiro"
-              buttonLabel="Selecionar ficheiros"
-              invalid={intakeErrors.length > 0}
-              statusAnnouncement={intakeAnnouncement}
-              onFilesSelected={onFilesSelected}
-            />
+              {intakeErrors.length > 0 && (
+                <div className="app-intake__errors" role="alert">
+                  {intakeErrors.map((message) => (
+                    <p key={message} className="app-intake__error-item">
+                      {message}
+                    </p>
+                  ))}
+                </div>
+              )}
 
-            {intakeErrors.length > 0 && (
-              <div className="app-intake__errors" role="alert">
-                {intakeErrors.map((message) => (
-                  <p key={message} className="app-intake__error-item">
-                    {message}
-                  </p>
-                ))}
-              </div>
-            )}
+              {attachedFiles.length > 0 && (
+                <ul className="app-intake__files" aria-label="Ficheiros carregados">
+                  {attachedFiles.map((file) => (
+                    <li key={file.id} className="app-intake__file-row">
+                      <div className="app-intake__file-info">
+                        <span className="app-intake__file-name">{file.name}</span>
+                        <span className="app-intake__file-size">{formatFileSize(file.size)}</span>
+                        <Badge status="verified">{roleLabel(file.role)}</Badge>
+                      </div>
+                      <IconButton
+                        size="sm"
+                        aria-label={`Remover ${file.name}`}
+                        onClick={() => onRemoveFile(file)}
+                      >
+                        <X size={15} strokeWidth={1.75} aria-hidden="true" />
+                      </IconButton>
+                    </li>
+                  ))}
+                </ul>
+              )}
 
-            {attachedFiles.length > 0 && (
-              <ul className="app-intake__files" aria-label="Ficheiros carregados">
-                {attachedFiles.map((file) => (
-                  <li key={file.id} className="app-intake__file-row">
-                    <div className="app-intake__file-info">
-                      <span className="app-intake__file-name">{file.name}</span>
-                      <span className="app-intake__file-size">{formatFileSize(file.size)}</span>
-                      <Badge status="verified">{roleLabel(file.role)}</Badge>
-                    </div>
-                    <IconButton
+              {/* Secção: Perfil de trust root */}
+              <div className="app-trust-root">
+                <div className="app-trust-root__header">
+                  <span className="app-form__label" id="trust-root-profile-label">
+                    Perfil de trust root
+                  </span>
+                  <span className="app-trust-root__description">
+                    {isDraft
+                      ? 'Alterações locais não guardadas (o perfil predefinido permanece inalterado).'
+                      : activeProfile.description}
+                  </span>
+                </div>
+
+                <div className="app-trust-root__bar">
+                  {/* biome-ignore lint/a11y/useSemanticElements: segmented preset buttons form an explicit ARIA group */}
+                  <div
+                    className="app-trust-root__presets"
+                    role="group"
+                    aria-labelledby="trust-root-profile-label"
+                  >
+                    {allProfiles.map((profile) => {
+                      const selected = !isDraft && activeProfile.id === profile.id;
+                      return (
+                        <button
+                          key={profile.id}
+                          type="button"
+                          className={`app-trust-root__preset-btn${selected ? ' app-trust-root__preset-btn--active' : ''}`}
+                          aria-pressed={selected}
+                          onClick={() => onSelectProfile(profile)}
+                        >
+                          {profile.name}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="app-trust-root__actions">
+                    <Button
+                      type="button"
+                      variant="secondary"
                       size="sm"
-                      aria-label={`Remover ${file.name}`}
-                      onClick={() => onRemoveFile(file)}
+                      onClick={onOpenCreateProfile}
+                      disabled={!trustRootValid}
                     >
-                      <X size={15} strokeWidth={1.75} aria-hidden="true" />
-                    </IconButton>
-                  </li>
-                ))}
-              </ul>
-            )}
+                      <Save size={14} strokeWidth={1.75} aria-hidden="true" />
+                      Guardar perfil
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => importInputRef.current?.click()}
+                    >
+                      <Upload size={14} strokeWidth={1.75} aria-hidden="true" />
+                      Importar JSON
+                    </Button>
+                    <input
+                      ref={importInputRef}
+                      type="file"
+                      accept=".json,application/json"
+                      className="app-trust-root__file-input"
+                      aria-label="Importar trust root JSON"
+                      onChange={onImportProfileFileChange}
+                    />
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={onExportActiveProfile}
+                      aria-label="Exportar JSON do perfil activo"
+                    >
+                      <Download size={14} strokeWidth={1.75} aria-hidden="true" />
+                      Exportar
+                    </Button>
+                    {!activeProfile.readonly && !isDraft && (
+                      <>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          onClick={onOpenRenameProfile}
+                          aria-label={`Renomear perfil ${activeProfile.name}`}
+                        >
+                          <Pencil size={14} strokeWidth={1.75} aria-hidden="true" />
+                          Renomear
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          onClick={onDeleteActiveProfile}
+                          aria-label={`Eliminar perfil ${activeProfile.name}`}
+                        >
+                          <Trash2 size={14} strokeWidth={1.75} aria-hidden="true" />
+                          Eliminar
+                        </Button>
+                      </>
+                    )}
+                  </div>
+                </div>
 
-            <div className="app-disclosure">
-              <button
-                type="button"
-                className="app-disclosure__trigger"
-                aria-expanded={manualOpen}
-                aria-controls="manual-json-editor"
-                onClick={() => setManualOpen((open) => !open)}
-              >
-                <span>Editar JSON manualmente</span>
-                {manualOpen ? (
-                  <ChevronDown
-                    size={15}
-                    strokeWidth={1.75}
-                    className="app-disclosure__chevron"
-                    aria-hidden="true"
-                  />
-                ) : (
-                  <ChevronRight
-                    size={15}
-                    strokeWidth={1.75}
-                    className="app-disclosure__chevron"
-                    aria-hidden="true"
-                  />
+                {profileFormMode !== 'closed' && (
+                  <div className="app-trust-root__inline-form">
+                    <Input
+                      id="trust-root-profile-name"
+                      aria-label="Nome do perfil de trust root"
+                      value={profileNameDraft}
+                      onChange={(event) => setProfileNameDraft(event.target.value)}
+                      placeholder="Ex.: Equipa Auditoria"
+                      autoComplete="off"
+                    />
+                    <Button
+                      type="button"
+                      size="sm"
+                      onClick={onSaveProfileForm}
+                      disabled={
+                        profileNameDraft.trim() === '' ||
+                        (profileFormMode === 'create' && !trustRootValid)
+                      }
+                    >
+                      {profileFormMode === 'create' ? 'Guardar' : 'Confirmar'}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => {
+                        setProfileFormMode('closed');
+                        setProfileNameDraft('');
+                      }}
+                    >
+                      Cancelar
+                    </Button>
+                  </div>
                 )}
-              </button>
 
-              <div
-                id="manual-json-editor"
-                className="app-disclosure__panel"
-                hidden={!manualOpen}
-              >
+                {storageNotice !== null && (
+                  <p className="app-trust-root__notice" role="status">
+                    {storageNotice}
+                  </p>
+                )}
+
+                <div className="app-trust-root__summary">
+                  <div className="app-trust-root__summary-left">
+                    <TrustRootValidationBadge
+                      wasmReady={wasm.kind === 'ready'}
+                      validation={trustRootValidation}
+                    />
+                    {trustRootValidation !== null &&
+                      trustRootValidation.fingerprints.length > 0 && (
+                        <ul
+                          className="app-trust-root__fingerprints"
+                          aria-label="Impressões digitais das chaves"
+                        >
+                          {trustRootValidation.fingerprints.map((fingerprint) => (
+                            <li key={fingerprint}>
+                              <code className="app-trust-root__fingerprint">{fingerprint}</code>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                  </div>
+
+                  <button
+                    type="button"
+                    className="app-disclosure__inline-trigger"
+                    aria-expanded={manualOpen}
+                    aria-controls="manual-json-editor"
+                    onClick={() => setManualOpen((open) => !open)}
+                  >
+                    <span>Editar JSON manualmente</span>
+                    {manualOpen ? (
+                      <ChevronDown
+                        size={15}
+                        strokeWidth={1.75}
+                        className="app-disclosure__chevron"
+                        aria-hidden="true"
+                      />
+                    ) : (
+                      <ChevronRight
+                        size={15}
+                        strokeWidth={1.75}
+                        className="app-disclosure__chevron"
+                        aria-hidden="true"
+                      />
+                    )}
+                  </button>
+                </div>
+
+                {trustRootError !== null && (
+                  <div className="app-intake__errors" role="alert">
+                    <p className="app-intake__error-item">{trustRootError}</p>
+                  </div>
+                )}
+              </div>
+
+              <div id="manual-json-editor" className="app-disclosure__panel" hidden={!manualOpen}>
                 <div className="app-form__field">
                   <label htmlFor="attestation" className="app-form__label">
                     Atestação (JSON)
@@ -465,55 +854,126 @@ export function App() {
                     monospace
                     rows={4}
                     value={trustRootJson}
-                    onChange={(event) => setTrustRootJson(event.target.value)}
+                    onChange={(event) => onTrustRootJsonChange(event.target.value)}
                     placeholder='["1f8f…c2","a30b…77"]'
                     autoComplete="off"
                     spellCheck={false}
+                    aria-invalid={trustRootError !== null}
                   />
                 </div>
               </div>
-            </div>
-          </CardContent>
-          <CardFooter className="app-form__actions">
-            <Button type="submit" disabled={!canVerify}>
-              Verificar
-            </Button>
-            <Button type="button" variant="secondary" onClick={onLoadSample}>
-              Carregar exemplo válido
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              onClick={onTamperDemo}
-              disabled={wasm.kind !== 'ready'}
-            >
-              Simular adulteração
-            </Button>
-            <span className="app__hint" role="status" aria-live="polite">
-              {wasm.kind === 'loading' ? 'a carregar o verificador…' : null}
-            </span>
-          </CardFooter>
-        </form>
-      </Card>
+            </CardContent>
+            <CardFooter className="app-form__actions">
+              <div className="app-form__actions-group">
+                <Button type="submit" disabled={!canVerify}>
+                  Verificar
+                </Button>
+                <Button type="button" variant="secondary" onClick={onLoadSample}>
+                  Carregar exemplo válido
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  onClick={onTamperDemo}
+                  disabled={wasm.kind !== 'ready'}
+                >
+                  Simular adulteração
+                </Button>
+                <span className="app__hint" role="status" aria-live="polite">
+                  {wasm.kind === 'loading' ? 'a carregar o verificador…' : null}
+                </span>
+              </div>
+              <span className="app-trust-root__storage-label">
+                {storageAvailable
+                  ? 'Guardado localmente no navegador'
+                  : 'Sessão local sem persistência'}
+              </span>
+            </CardFooter>
+          </form>
+        </Card>
 
-      {failure !== null && (
-        <Card variant="surface" role="alert">
-          <CardHeader>
-            <CardTitle as="h2">Falha ao verificar</CardTitle>
-            <CardDescription>
-              Isto não é um veredito: o verificador não chegou a produzir um relatório.
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <pre
-              className="app-failure__detail"
-              tabIndex={0}
-              role="region"
-              aria-label="Detalhes do erro — verificação"
-            >
-              {failure}
-            </pre>
-          </CardContent>
+        {failure !== null && (
+          <Card variant="surface" role="alert">
+            <CardHeader>
+              <CardTitle as="h2">Falha ao verificar</CardTitle>
+              <CardDescription>
+                Isto não é um veredito: o verificador não chegou a produzir um relatório.
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              {/* biome-ignore lint/a11y/useSemanticElements: scrollable <pre> keeps region role for axe scrollable-region-focusable */}
+              <pre
+                className="app-failure__detail"
+                // biome-ignore lint/a11y/noNoninteractiveTabindex: scrollable <pre> must be keyboard-focusable
+                tabIndex={0}
+                role="region"
+                aria-label="Detalhes do erro — verificação"
+              >
+                {failure}
+              </pre>
+            </CardContent>
+          </Card>
+        )}
+
+        {report !== null && <ReportCard report={report} />}
+
+        <Card>
+          <form onSubmit={onInspect} aria-busy={inspecting}>
+            <CardHeader>
+              <div className="app-result__heading">
+                <CardTitle as="h2">Modelo GGUF — núcleo nativo</CardTitle>
+                <Badge status={nativeAvailable ? 'verified' : 'pending'}>
+                  {nativeAvailable ? 'núcleo nativo: disponível' : 'núcleo nativo: indisponível'}
+                </Badge>
+              </div>
+              <CardDescription>
+                Lê o arquivo <em>no processo Rust</em> e devolve o SHA-256 e o cabeçalho dos{' '}
+                <strong>mesmos</strong> bytes, pelo comando{' '}
+                <code className="app__code">inspect_gguf_model</code>. Os bytes não atravessam o IPC
+                — é por isso que esta rota existe ao lado da do WASM.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="app-form__fields">
+              <div className="app-form__field">
+                <label htmlFor="model-path" className="app-form__label">
+                  Caminho do modelo
+                </label>
+                <Input
+                  id="model-path"
+                  name="model-path"
+                  value={modelPath}
+                  onChange={(event) => setModelPath(event.target.value)}
+                  placeholder="C:\modelos\modelo.gguf"
+                  autoComplete="off"
+                  spellCheck={false}
+                />
+              </div>
+              {/*
+                Degradação honesta: fora do Tauri não há processo nativo. Diz-se o
+                que não está disponível e o que continua a funcionar, em vez de
+                esconder o formulário ou falhar em silêncio.
+              */}
+              {!nativeAvailable && (
+                <p className="app__hint" role="note">
+                  Não há processo nativo a atender: esta página está a correr fora do Tauri (no
+                  navegador), onde não existe acesso ao sistema de ficheiros. A verificação de
+                  atestações acima continua a funcionar — é WASM. Para inspeccionar um modelo,
+                  correr <code className="app__code">npm run tauri:dev</code>.
+                </p>
+              )}
+            </CardContent>
+            <CardFooter>
+              <Button
+                type="submit"
+                disabled={!nativeAvailable || modelPath.trim() === '' || inspecting}
+              >
+                Inspecionar
+              </Button>
+              <span className="app__hint" role="status" aria-live="polite">
+                {inspecting ? 'a ler o arquivo…' : null}
+              </span>
+            </CardFooter>
+          </form>
         </Card>
 
         {inspection !== null && <InspectionCard result={inspection} />}
@@ -563,6 +1023,29 @@ export function App() {
       </main>
     </div>
   );
+}
+
+function TrustRootValidationBadge({
+  wasmReady,
+  validation,
+}: {
+  wasmReady: boolean;
+  validation: TrustRootValidation | null;
+}) {
+  if (!wasmReady || validation === null) {
+    return <Badge status="pending">a validar trust root…</Badge>;
+  }
+  if (!validation.ok) {
+    return <Badge status="error">trust root inválido</Badge>;
+  }
+  if (validation.keyCount === 0) {
+    return <Badge status="error">0 chaves Ed25519</Badge>;
+  }
+  const label =
+    validation.keyCount === 1
+      ? '1 chave Ed25519 válida'
+      : `${validation.keyCount} chaves Ed25519 válidas`;
+  return <Badge status="verified">{label}</Badge>;
 }
 
 function WasmStatusBadge({ state }: { state: WasmState }) {
@@ -754,20 +1237,6 @@ function InspectionReportCard({ inspection }: { inspection: ModelInspection }) {
 /**
  * O resultado da consulta de actualizações — os cinco casos do
  * [`UpdateCheck`](./updater-adapter.ts), cada um com o **seu próprio** texto.
- *
- * A separação que importa é entre `failed` e os dois "não há novidade"
- * (`current` e `no-release`). Com os relays a não responder, o `check()`
- * rejeita; apresentar isso como "está actualizado" seria trocar "não consegui
- * perguntar" por "confirmei que não há nada" — a única resposta que este ecrã
- * não pode dar. Os cartões de erro usam `role="alert"` e os restantes
- * `role="status"`, como os outros resultados da app.
- *
- * `no-release` tem cartão próprio por uma segunda razão, mais fina: o plugin
- * devolve `Ok(None)` tanto para "nada publicado" como para "nenhum asset serve
- * este alvo", e o README dele recomenda tratá-lo como "sem novidade" e ficar
- * calado — bom conselho para um banner automático, insuficiente para uma
- * consulta que o utilizador pediu. Aqui diz-se o que se sabe: não houve nada
- * aplicável, e portanto não houve comparação de versões nenhuma.
  */
 function UpdateResultCard({ result }: { result: UpdateCheck }) {
   if (result.kind === 'failed') {
@@ -776,15 +1245,6 @@ function UpdateResultCard({ result }: { result: UpdateCheck }) {
         <CardHeader>
           <div className="app-result__heading">
             <CardTitle as="h2">Não foi possível consultar</CardTitle>
-            {/*
-              O badge diz "falha na consulta" e não "erro de rede": o mesmo
-              caminho de rejeição transporta causas que não são de rede — o
-              plugin responde `AssetNotFound` ("no update asset matched target
-              …") quando o manifesto não tem asset para esta plataforma, e isso
-              não é um problema de rede. A causa vem em texto e é mostrada
-              abaixo, como veio. Com os relays em baixo — o estado de hoje — a
-              mensagem é de rede, e é o caso que este cartão mostra na prática.
-            */}
             <Badge status="error">falha na consulta</Badge>
           </div>
           <CardDescription>
@@ -855,11 +1315,6 @@ function UpdateResultCard({ result }: { result: UpdateCheck }) {
       <CardHeader>
         <div className="app-result__heading">
           <CardTitle as="h2">{available ? 'Actualização disponível' : 'Sem novidade'}</CardTitle>
-          {/*
-            `partial` para "há actualização" não é um veredito de verificação — é
-            o estado de atenção da paleta. O texto é que carrega o significado
-            (WCAG 2.2 SC 1.4.1), como nos outros badges.
-          */}
           <Badge status={available ? 'partial' : 'verified'}>
             {available ? `versão ${result.update.version}` : 'já actualizado'}
           </Badge>
@@ -867,9 +1322,6 @@ function UpdateResultCard({ result }: { result: UpdateCheck }) {
         <CardDescription>{updateSummary(result.update, available)}</CardDescription>
       </CardHeader>
       <CardContent>
-        {/* A mesma lista termo/valor da inspecção: aqui os valores longos são
-            nomes de asset, que têm de poder quebrar em vez de empurrar o termo
-            para fora do cartão. */}
         <dl className="app-inspect__facts">
           <div className="app-inspect__fact">
             <dt className="app-inspect__fact-term">Versão em execução</dt>
@@ -909,10 +1361,6 @@ function UpdateResultCard({ result }: { result: UpdateCheck }) {
 
 /**
  * A frase de estado, com os números dentro.
- *
- * "Não é mais recente" e não "é mais antiga": as duas versões podem ser iguais
- * (o caso normal) ou a publicada pode ser anterior — um rollback. Uma frase que
- * só admitisse a igualdade estaria a mentir num dos dois casos.
  */
 function updateSummary(update: UpdateInfo, available: boolean): string {
   return available

@@ -33,6 +33,7 @@
  */
 import initVerifyGlue, {
   initSync,
+  validate_trust_root,
   verify_attestation,
 } from '../../../safe-core-monorepo/crates/arkhe-verify-wasm/pkg-web/arkhe_verify_wasm.js';
 
@@ -46,6 +47,14 @@ export interface AttestationReport {
   error: string | null;
 }
 
+/** O resultado da validação de um trust root delegada ao `TrustRoot::parse` em WASM. */
+export interface TrustRootValidation {
+  ok: boolean;
+  keyCount: number;
+  fingerprints: string[];
+  error: string | null;
+}
+
 /** O que a app pode pedir ao verificador. */
 export interface VerifyApi {
   /**
@@ -55,6 +64,14 @@ export interface VerifyApi {
    * malformada devolve um relatório com `ok: false` e a causa em `error`.
    */
   verifyAttestation(attestationJson: string, trustRootJson: string): AttestationReport;
+
+  /**
+   * Valida um trust root JSON através de `TrustRoot::parse` no módulo WASM.
+   *
+   * Não lança sobre entradas malformadas: devolve `ok: false` com a causa em
+   * `error` e `keyCount: 0`.
+   */
+  validateTrustRoot(trustRootJson: string): TrustRootValidation;
 }
 
 /**
@@ -77,10 +94,31 @@ export function parseReport(reportJson: string): AttestationReport {
   };
 }
 
+/** Interpreta o relatório JSON devolvido por `validate_trust_root`. */
+export function parseTrustRootValidation(validationJson: string): TrustRootValidation {
+  const value = JSON.parse(validationJson) as Partial<{
+    ok: unknown;
+    key_count: unknown;
+    fingerprints: unknown;
+    error: unknown;
+  }>;
+  return {
+    ok: value.ok === true,
+    keyCount:
+      typeof value.key_count === 'number' && Number.isFinite(value.key_count) ? value.key_count : 0,
+    fingerprints: Array.isArray(value.fingerprints)
+      ? value.fingerprints.filter((item): item is string => typeof item === 'string')
+      : [],
+    error: typeof value.error === 'string' ? value.error : null,
+  };
+}
+
 function api(): VerifyApi {
   return {
     verifyAttestation: (attestationJson, trustRootJson) =>
       parseReport(verify_attestation(attestationJson, trustRootJson)),
+    validateTrustRoot: (trustRootJson) =>
+      parseTrustRootValidation(validate_trust_root(trustRootJson)),
   };
 }
 

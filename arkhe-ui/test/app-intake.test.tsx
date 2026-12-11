@@ -81,6 +81,12 @@ describe('App — FileDropzone, auto-classificação e editor manual de JSON', (
     loadVerifyMock.mockReset();
     loadVerifyMock.mockResolvedValue({
       verifyAttestation: (a, t) => verifyAttestationMock(a, t),
+      validateTrustRoot: () => ({
+        ok: true,
+        keyCount: 2,
+        fingerprints: ['1111…1111', '2222…2222'],
+        error: null,
+      }),
     });
   });
 

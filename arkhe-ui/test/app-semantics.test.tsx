@@ -81,6 +81,12 @@ describe('App semantics — landmarks e hierarquia de cabeçalhos', () => {
     verifyState.loadVerify.mockReset();
     verifyState.loadVerify.mockResolvedValue({
       verifyAttestation: (a, t) => verifyState.verifyAttestation(a, t),
+      validateTrustRoot: () => ({
+        ok: true,
+        keyCount: 3,
+        fingerprints: ['43a7…fd3c', '66be…473a', '0b51…9f2d'],
+        error: null,
+      }),
     });
 
     ggufState.nativeAvailable = false;
@@ -358,6 +364,12 @@ describe('App semantics — landmarks e hierarquia de cabeçalhos', () => {
     await act(async () => {
       resolveWasm({
         verifyAttestation: (a, t) => verifyState.verifyAttestation(a, t),
+        validateTrustRoot: () => ({
+          ok: true,
+          keyCount: 3,
+          fingerprints: ['8a88…6f5c', '8139…b394', 'ed49…37d1'],
+          error: null,
+        }),
       });
       await Promise.resolve();
     });

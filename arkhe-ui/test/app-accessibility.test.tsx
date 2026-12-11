@@ -91,6 +91,12 @@ describe('App accessibility — live regions, aria-busy, and focusable failure d
           quorum: true,
           error: null,
         }),
+        validateTrustRoot: () => ({
+          ok: true,
+          keyCount: 3,
+          fingerprints: ['43a7…fd3c', '66be…473a', '0b51…9f2d'],
+          error: null,
+        }),
       });
       await readyDeferred.promise;
     });
@@ -187,6 +193,12 @@ describe('App accessibility — live regions, aria-busy, and focusable failure d
           signature: true,
           inclusion: true,
           quorum: true,
+          error: null,
+        }),
+        validateTrustRoot: () => ({
+          ok: true,
+          keyCount: 3,
+          fingerprints: ['43a7…fd3c', '66be…473a', '0b51…9f2d'],
           error: null,
         }),
       });
@@ -288,6 +300,12 @@ describe('App accessibility — live regions, aria-busy, and focusable failure d
           quorum: true,
           error: null,
         }),
+        validateTrustRoot: () => ({
+          ok: true,
+          keyCount: 3,
+          fingerprints: ['43a7…fd3c', '66be…473a', '0b51…9f2d'],
+          error: null,
+        }),
       });
       await wasmDeferred.promise;
     });
@@ -333,7 +351,15 @@ describe('App accessibility — live regions, aria-busy, and focusable failure d
     const verifyAttestation = vi.fn(() => {
       throw new Error('erro-attestation: ' + 'x'.repeat(160));
     });
-    loadVerifyMock.mockResolvedValueOnce({ verifyAttestation });
+    loadVerifyMock.mockResolvedValueOnce({
+      verifyAttestation,
+      validateTrustRoot: () => ({
+        ok: true,
+        keyCount: 3,
+        fingerprints: ['43a7…fd3c', '66be…473a', '0b51…9f2d'],
+        error: null,
+      }),
+    });
     inspectGgufModelMock.mockResolvedValueOnce({
       kind: 'failed',
       message: 'erro-gguf: ' + 'y'.repeat(160),
@@ -422,7 +448,15 @@ describe('App accessibility — live regions, aria-busy, and focusable failure d
         error: 'json inválido',
       });
 
-    loadVerifyMock.mockResolvedValueOnce({ verifyAttestation });
+    loadVerifyMock.mockResolvedValueOnce({
+      verifyAttestation,
+      validateTrustRoot: () => ({
+        ok: true,
+        keyCount: 3,
+        fingerprints: ['43a7…fd3c', '66be…473a', '0b51…9f2d'],
+        error: null,
+      }),
+    });
     inspectGgufModelMock
       .mockResolvedValueOnce({
         kind: 'inspected',
