@@ -69,10 +69,18 @@ SECRET_KEY: bytes = _load_secret_key()
 TOKEN_TTL_SECONDS = 3600
 MAX_CONTENT_LENGTH = 10 * 1024 * 1024
 STATIC_DIR = os.path.dirname(os.path.abspath(__file__))
+SHARED_STATIC_DIR = os.path.realpath(os.path.join(STATIC_DIR, "..", "web", "shared"))
 ALLOWED_STATIC_FILES: Dict[str, str] = {
     "/": "clareira_fractal.html",
     "/index.html": "clareira_fractal.html",
     "/clareira_fractal.html": "clareira_fractal.html",
+    "/shared/dashboard_a11y_controls.js": "shared/dashboard_a11y_controls.js",
+    "/shared/dashboard_a11y_controls.css": "shared/dashboard_a11y_controls.css",
+}
+STATIC_CONTENT_TYPES: Dict[str, str] = {
+    ".html": "text/html; charset=utf-8",
+    ".js": "application/javascript; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
 }
 TLS_DIR = os.environ.get("CATHEDRAL_TLS_DIR") or os.path.join(
     os.path.expanduser("~"), ".config", "cathedral_os_v98", "tls"
@@ -448,8 +456,13 @@ class CathedralHandler(http.server.BaseHTTPRequestHandler):
         if filename not in ALLOWED_STATIC_FILES.values():
             self._json_response({"error": "Not found"}, 404)
             return
-        base_dir = os.path.realpath(STATIC_DIR)
-        target_path = os.path.realpath(os.path.join(base_dir, filename))
+        if filename.startswith("shared/"):
+            base_dir = SHARED_STATIC_DIR
+            rel_name = filename[len("shared/"):]
+        else:
+            base_dir = os.path.realpath(STATIC_DIR)
+            rel_name = filename
+        target_path = os.path.realpath(os.path.join(base_dir, rel_name))
         if os.path.dirname(target_path) != base_dir or not os.path.isfile(target_path):
             self._json_response({"error": "Not found"}, 404)
             return
@@ -459,8 +472,10 @@ class CathedralHandler(http.server.BaseHTTPRequestHandler):
         except OSError:
             self._json_response({"error": "Not found"}, 404)
             return
+        _, ext = os.path.splitext(target_path)
+        content_type = STATIC_CONTENT_TYPES.get(ext.lower(), "application/octet-stream")
         self.send_response(200)
-        self.send_header('Content-Type', 'text/html; charset=utf-8')
+        self.send_header('Content-Type', content_type)
         self.send_header('Content-Length', str(len(content)))
         self.end_headers()
         self.wfile.write(content)

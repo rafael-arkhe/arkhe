@@ -2,7 +2,7 @@
 // Sketch raiz do Painel da Catedral — registra a camada de extensão
 // `updateCatedralState()` no loop `draw()` (padrão p5 da Catedral).
 
-/* global state, updateCatedralState */
+/* global state, updateCatedralState, initCatedralA11yController */
 
 let state = {};
 
@@ -20,6 +20,17 @@ function setup() {
     }
     frameRate(10);
     textFont('ui-monospace, Menlo, Consolas, monospace');
+
+    const ctrl = typeof initCatedralA11yController === 'function'
+        ? initCatedralA11yController()
+        : window.catedralA11yController;
+    if (ctrl && typeof ctrl.attachP5 === 'function') {
+        ctrl.attachP5({
+            pause: function () { noLoop(); },
+            resume: function () { loop(); },
+            redraw: function () { redraw(); },
+        });
+    }
 }
 
 function draw() {
