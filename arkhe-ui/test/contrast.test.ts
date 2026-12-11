@@ -312,6 +312,35 @@ describe('tokens: arquitectura em duas camadas', () => {
       expect(resolveValue(token, THEMES[1].tokens)).not.toBe(resolveValue(token, THEMES[0].tokens));
     }
   });
+
+  it('a camada 2 não contém hex nem rgba literais e distingue --danger de --danger-strong no tema escuro', () => {
+    const literalColor = /#[0-9a-f]{3,8}\b|\brgba?\(/i;
+
+    for (const [name, value] of Object.entries(rootTokens)) {
+      if (name.startsWith('--palette-')) continue;
+      expect(value, `token escuro ${name} tem cor literal`).not.toMatch(literalColor);
+    }
+
+    for (const [name, value] of Object.entries(lightOverrides)) {
+      expect(value, `token claro ${name} tem cor literal`).not.toMatch(literalColor);
+    }
+
+    const mediaLightBlocks = blocks.filter((b) => b.selector === ':root:not([data-theme])');
+    expect(mediaLightBlocks.length).toBeGreaterThan(0);
+    for (const block of mediaLightBlocks) {
+      for (const [name, value] of Object.entries(parseDeclarations(block.body))) {
+        expect(value, `token prefers-color-scheme ${name} tem cor literal`).not.toMatch(
+          literalColor,
+        );
+      }
+    }
+
+    expect(rootTokens['--danger']).toBe('var(--palette-rose-400)');
+    expect(rootTokens['--danger-strong']).toBe('var(--palette-rose-300)');
+    expect(resolveValue('--danger', rootTokens)).not.toBe(
+      resolveValue('--danger-strong', rootTokens),
+    );
+  });
 });
 
 describe('contraste WCAG', () => {

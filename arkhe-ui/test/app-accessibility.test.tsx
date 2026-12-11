@@ -677,15 +677,25 @@ describe('App accessibility — live regions, aria-busy, and focusable failure d
     expect(finalLiveRegions).toEqual([reportLive, inspectionLive, updateLive]);
   });
 
-  it('mostra notas role="note" fora do Tauri mantendo as regiões live dos hints', () => {
+  it('mostra notas role="note" e desactiva ambos os botões nativos fora do Tauri, mantendo as regiões live dos hints', () => {
     nativeInspectionAvailableMock.mockReturnValueOnce(false);
     updaterRuntimeAvailableMock.mockReturnValueOnce(false);
     loadVerifyMock.mockReturnValueOnce(createDeferred<VerifyApi>().promise);
 
     const { container } = render(<App />);
+    expect(container.querySelector('[data-slot="theme-toggle"]')).not.toBeNull();
     expect(container.querySelectorAll('p.app__hint[role="note"]')).toHaveLength(2);
     expect(
       container.querySelectorAll('span.app__hint[role="status"][aria-live="polite"]'),
     ).toHaveLength(3);
+
+    const inspectButton = Array.from(container.querySelectorAll('button')).find((button) =>
+      button.textContent?.includes('Inspecionar'),
+    ) as HTMLButtonElement;
+    const updateButton = Array.from(container.querySelectorAll('button')).find((button) =>
+      button.textContent?.includes('Procurar actualizações'),
+    ) as HTMLButtonElement;
+    expect(inspectButton.disabled).toBe(true);
+    expect(updateButton.disabled).toBe(true);
   });
 });

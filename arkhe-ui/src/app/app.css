@@ -43,6 +43,14 @@
   gap: 0.5rem;
 }
 
+.app__header-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
 .app__title {
   margin: 0;
   font-size: 1.125rem;
@@ -190,7 +198,9 @@
   font-size: 0.8125rem;
   font-weight: 500;
   cursor: pointer;
-  transition: background-color 150ms ease, border-color 150ms ease;
+  transition:
+    background-color 150ms ease,
+    border-color 150ms ease;
 }
 
 .app-disclosure__trigger:hover {
