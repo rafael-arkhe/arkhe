@@ -1,9 +1,7 @@
 //! Offline observation prototype. Membership and reproducible matching do not
 //! authenticate RPC data, invoices, settlement finality, or economic delivery.
 use crate::mmr::{profile::PROFILE_DIGEST_HEX, verify_proof_at, ProofStep};
-use arkhe_core::{
-    canonical::encode_value, work::WorkIntent, worker::WorkerExecutionRecord, Digest32,
-};
+use arkhe_core::{canonical, work::WorkIntent, worker::WorkerExecutionRecord, Digest32};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
@@ -13,10 +11,10 @@ const MAX_INVOICES: usize = 256;
 
 fn bytes<T: Serialize>(value: &T) -> Vec<u8> {
     // All projections in this module are bounded structs, strings and integers.
-    encode_value(&serde_json::to_value(value).expect("serializable reconciliation projection"))
+    canonical::to_bytes(value).expect("serializable reconciliation projection")
 }
 fn digest<T: Serialize>(domain: &[u8], value: &T) -> Digest32 {
-    Digest32::blake3(domain, &bytes(value))
+    canonical::digest(domain, value).expect("serializable reconciliation projection")
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

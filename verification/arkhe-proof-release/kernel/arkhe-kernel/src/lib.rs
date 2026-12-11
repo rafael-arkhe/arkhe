@@ -25,6 +25,28 @@ pub enum AuthorizationDecision {
     Reject { reason: String },
 }
 
+pub(crate) struct AdmittedAuthorization {
+    pub(crate) authorization_ref: Digest32,
+    pub(crate) authenticated_request: Option<arkhe_verify_core::policy::Request>,
+    pub(crate) closed_mandate_id: Option<Digest32>,
+}
+
+fn verify_authenticated_request_bytes(
+    bytes: Vec<u8>,
+    ctx: &arkhe_verify_core::policy::Context,
+    intent: &WorkIntent,
+    worker: &WorkerExecutionRecord,
+    policy: &PolicyBinding,
+) -> Result<arkhe_verify_core::policy::Request, String> {
+    if bytes.len() > 1_048_576 {
+        return Err("authenticated proof too large".into());
+    }
+    let request =
+        serde_json::from_slice(&bytes).map_err(|_| "invalid authenticated policy JSON")?;
+    arkhe_verify_core::policy::verify_legacy(&request, ctx, intent, worker, policy.policy_digest)?;
+    Ok(request)
+}
+
 pub struct ContainmentGate<R: PolicyResolver> {
     resolver: R,
     emergency_stop: bool,
@@ -41,34 +63,7 @@ impl<R: PolicyResolver> ContainmentGate<R> {
     pub fn set_emergency_stop(&mut self, enabled: bool) {
         self.emergency_stop = enabled;
     }
-    pub(crate) async fn authenticated_request<E: arkhe_core::evidence::EvidenceReader>(
-        &self,
-        intent: &WorkIntent,
-        worker: &WorkerExecutionRecord,
-        policy: &PolicyBinding,
-        evidence: &E,
-    ) -> Result<Option<arkhe_verify_core::policy::Request>, String> {
-        let Some(ctx) = self.resolver.authenticated_context(intent, policy) else {
-            return Ok(None);
-        };
-        let bytes = evidence
-            .authenticated_policy_request(worker.digest())
-            .await?
-            .ok_or("required authenticated policy proof unavailable")?;
-        if bytes.len() > 1_048_576 {
-            return Err("authenticated proof too large".into());
-        }
-        let request =
-            serde_json::from_slice(&bytes).map_err(|_| "invalid authenticated policy JSON")?;
-        arkhe_verify_core::policy::verify_legacy(
-            &request,
-            &ctx,
-            intent,
-            worker,
-            policy.policy_digest,
-        )?;
-        Ok(Some(request))
-    }
+
     /// Read-only governance signal for escalation; it never grants authorization.
     pub fn policy_verdict(&self, intent: &WorkIntent, policy: &PolicyBinding) -> PolicyVerdict {
         self.resolver.resolve(intent, policy)
@@ -109,6 +104,20 @@ impl<R: PolicyResolver> ContainmentGate<R> {
         self.authorize_checked(intent, worker_record, policy)
     }
 
+    pub(crate) async fn authorize_admitted_for_broker<E: arkhe_core::evidence::EvidenceReader>(
+        &self,
+        intent: &WorkIntent,
+        worker: &WorkerExecutionRecord,
+        policy: &PolicyBinding,
+        evidence: &E,
+    ) -> Result<AdmittedAuthorization, String> {
+        if self.resolver.review_routing_required(intent, policy) {
+            return Err("policy requires review routing".into());
+        }
+        self.authorize_admitted_inner(intent, worker, policy, evidence, None)
+            .await
+    }
+
     pub async fn authorize_admitted<E: arkhe_core::evidence::EvidenceReader>(
         &self,
         intent: &WorkIntent,
@@ -116,13 +125,15 @@ impl<R: PolicyResolver> ContainmentGate<R> {
         policy: &PolicyBinding,
         evidence: &E,
     ) -> AuthorizationDecision {
-        if self.resolver.review_routing_required(intent, policy) {
-            return AuthorizationDecision::Reject {
-                reason: "policy requires review routing".into(),
-            };
-        }
-        self.authorize_admitted_inner(intent, worker, policy, evidence)
+        match self
+            .authorize_admitted_for_broker(intent, worker, policy, evidence)
             .await
+        {
+            Ok(admitted) => AuthorizationDecision::Allow {
+                authorization_ref: admitted.authorization_ref,
+            },
+            Err(reason) => AuthorizationDecision::Reject { reason },
+        }
     }
 
     /// Routing never overrides the existing admission and governance checks.
@@ -160,7 +171,7 @@ impl<R: PolicyResolver> ContainmentGate<R> {
         if routes.next().map(|e| e.hash) != Some(decision.digest()) || routes.next().is_some() {
             return reject("missing or ambiguous review route binding");
         }
-        if decision.verdict == ReviewVerdict::ReviewRequired {
+        let human_attestation = if decision.verdict == ReviewVerdict::ReviewRequired {
             let Some(human) = human else {
                 return reject("human review required");
             };
@@ -197,17 +208,19 @@ impl<R: PolicyResolver> ContainmentGate<R> {
             if refs.next().map(|e| e.hash) != Some(h) || refs.next().is_some() {
                 return reject("missing or ambiguous human review context");
             }
-            match evidence.get(h).await {
-                Ok(Some(e))
-                    if e.record_hash == h
-                        && e.payload_digest == h
-                        && e.kind == "WorkerExecutionRecord"
-                        && e.subject == worker.digest() => {}
-                _ => return reject("human review attestation not admitted"),
-            }
-        }
-        self.authorize_admitted_inner(intent, worker, policy, evidence)
+            Some(h)
+        } else {
+            None
+        };
+        match self
+            .authorize_admitted_inner(intent, worker, policy, evidence, human_attestation)
             .await
+        {
+            Ok(admitted) => AuthorizationDecision::Allow {
+                authorization_ref: admitted.authorization_ref,
+            },
+            Err(reason) => AuthorizationDecision::Reject { reason },
+        }
     }
 
     async fn authorize_admitted_inner<E: arkhe_core::evidence::EvidenceReader>(
@@ -216,70 +229,52 @@ impl<R: PolicyResolver> ContainmentGate<R> {
         worker: &WorkerExecutionRecord,
         policy: &PolicyBinding,
         evidence: &E,
-    ) -> AuthorizationDecision {
-        let reject = |reason: &str| AuthorizationDecision::Reject {
-            reason: reason.into(),
-        };
+        human_attestation: Option<Digest32>,
+    ) -> Result<AdmittedAuthorization, String> {
+        // Cheap synchronous checks run before any async evidence lookups.
         if self.emergency_stop {
-            return reject("emergency stop");
+            return Err("emergency stop".into());
         }
-        if let Err(reason) = self
-            .authenticated_request(intent, worker, policy, evidence)
-            .await
-        {
-            return reject(&reason);
-        }
-        let hash = match intent.analysis_record() {
-            Ok(h) => h,
-            Err(e) => return reject(e),
-        };
-        let envelope = match evidence.get(hash).await {
-            Ok(Some(e)) => e,
-            _ => return reject("missing admitted analysis evidence"),
-        };
+        let hash = intent.analysis_record().map_err(str::to_owned)?;
         let mut sources = intent
             .context
             .iter()
             .filter(|e| e.kind == arkhe_core::work::ContextKind::SourceReport);
         let source = match sources.next() {
             Some(e) => e.hash,
-            None => return reject("missing source report"),
+            None => return Err("missing source report".into()),
         };
         if sources.next().is_some() {
-            return reject("ambiguous source report");
+            return Err("ambiguous source report".into());
         }
         if worker.digest() != hash
-            || envelope.record_hash != hash
-            || envelope.kind != "WorkerExecutionRecord"
-            || envelope.payload_digest != hash
-            || envelope.subject != source
             || worker.input_digest != source
             || worker.output_digest != intent.parameters_digest
         {
-            return reject("analysis evidence does not bind this proposal");
+            return Err("analysis evidence does not bind this proposal".into());
         }
         let requirement = match self.resolver.required_worker_evidence(intent, policy) {
             Some(r) => r,
-            None => return reject("missing worker evidence policy"),
+            None => return Err("missing worker evidence policy".into()),
         };
         if !requirement.allowed_modules.contains(&worker.module_id) {
-            return reject("module not allowed");
+            return Err("module not allowed".into());
         }
         if !worker
             .operation
             .is_some_and(|op| requirement.allowed_operations.contains(&op))
         {
-            return reject("operation not allowed");
+            return Err("operation not allowed".into());
         }
         if let Some(expected_policy) = self.resolver.required_classification_policy(intent, policy)
         {
             let Some(binding) = worker.classification else {
-                return reject("missing typed classification binding");
+                return Err("missing typed classification binding".into());
             };
             if binding.policy_digest != expected_policy
                 || binding.classification_digest == Digest32::ZERO
             {
-                return reject("classification policy mismatch");
+                return Err("classification policy mismatch".into());
             }
             for (kind, expected) in [
                 (
@@ -295,89 +290,183 @@ impl<R: PolicyResolver> ContainmentGate<R> {
                 if entries.next().map(|entry| entry.hash) != Some(expected)
                     || entries.next().is_some()
                 {
-                    return reject("missing, ambiguous or mismatched classification context");
+                    return Err("missing, ambiguous or mismatched classification context".into());
                 }
             }
         }
-        let proof_digest = if let Some(spec) = self.resolver.required_budget_proof(intent, policy) {
-            let proof = match evidence.budget_proof(worker.digest()).await {
-                Ok(Some(p)) => p,
-                _ => return reject("required budget proof unavailable"),
+
+        let auth_ctx = self.resolver.authenticated_context(intent, policy);
+        let budget_spec = self.resolver.required_budget_proof(intent, policy);
+        let formal_spec = self.resolver.required_formal_predicate(intent, policy);
+
+        // Stage 1: join all independent evidence lookups concurrently.
+        let (human_env, auth_bytes, analysis_env, budget_proof_res, formal_proof_res) =
+            join::join5(
+                join::opt(human_attestation.map(|h| evidence.get(h))),
+                join::opt(
+                    auth_ctx
+                        .as_ref()
+                        .map(|_| evidence.authenticated_policy_request(worker.digest())),
+                ),
+                evidence.get(hash),
+                join::opt(
+                    budget_spec
+                        .as_ref()
+                        .map(|_| evidence.budget_proof(worker.digest())),
+                ),
+                join::opt(
+                    formal_spec
+                        .as_ref()
+                        .map(|_| evidence.formal_proof(worker.digest())),
+                ),
+            )
+            .await;
+
+        // Evaluate Stage 1 results in original check order to preserve exact rejection reasons.
+        if let Some(h) = human_attestation {
+            match human_env {
+                Some(Ok(Some(e)))
+                    if e.record_hash == h
+                        && e.payload_digest == h
+                        && e.kind == "WorkerExecutionRecord"
+                        && e.subject == worker.digest() => {}
+                _ => return Err("human review attestation not admitted".into()),
+            }
+        }
+
+        let authenticated_request = if let Some(ctx) = auth_ctx {
+            let bytes = auth_bytes
+                .ok_or("required authenticated policy proof unavailable")??
+                .ok_or("required authenticated policy proof unavailable")?;
+            Some(verify_authenticated_request_bytes(
+                bytes, &ctx, intent, worker, policy,
+            )?)
+        } else {
+            None
+        };
+
+        let envelope = match analysis_env {
+            Ok(Some(e)) => e,
+            _ => return Err("missing admitted analysis evidence".into()),
+        };
+        if envelope.record_hash != hash
+            || envelope.kind != "WorkerExecutionRecord"
+            || envelope.payload_digest != hash
+            || envelope.subject != source
+        {
+            return Err("analysis evidence does not bind this proposal".into());
+        }
+
+        let proof_digest = if let Some(spec) = budget_spec {
+            let proof = match budget_proof_res {
+                Some(Ok(Some(p))) => p,
+                _ => return Err("required budget proof unavailable".into()),
             };
-            match arkhe_verify_core::output_proof::verify_budget_proof(
+            let digest = arkhe_verify_core::output_proof::verify_budget_proof(
                 &proof,
                 &spec,
                 policy.policy_digest,
                 intent,
                 worker,
-            ) {
-                Ok(digest) => {
-                    match evidence.get(digest).await {
-                        Ok(Some(e))
-                            if e.record_hash == digest
-                                && e.payload_digest == digest
-                                && e.kind == "BudgetProof"
-                                && e.subject == worker.digest()
-                                && e.policy_digest == Some(policy.policy_digest)
-                                && e.causal_parents
-                                    == vec![worker.digest(), worker.input_digest] => {}
-                        _ => return reject("budget proof not admitted with expected provenance"),
-                    }
-                    Some((spec.digest(), digest))
-                }
-                Err(reason) => return reject(reason),
-            }
+            )
+            .map_err(str::to_owned)?;
+            Some((spec.digest(), digest))
         } else {
             None
         };
-        let formal_digest =
-            if let Some(spec) = self.resolver.required_formal_predicate(intent, policy) {
-                use arkhe_core::formal_proof::{FormalPredicate, ProofCarryingOutput};
-                let proof = match evidence.formal_proof(worker.digest()).await {
-                    Ok(Some(p)) => p,
-                    _ => return reject("required formal proof unavailable"),
-                };
-                let checked = match (&spec, &proof) {
-                    (FormalPredicate::License(spec), ProofCarryingOutput::License(proof)) => {
-                        arkhe_verify_core::license::verify(
-                            proof,
-                            spec,
-                            policy.policy_digest,
-                            intent,
-                            worker,
-                        )
-                    }
-                    (
-                        FormalPredicate::PaymentMandate(spec),
-                        ProofCarryingOutput::PaymentMandate(proof),
-                    ) => arkhe_verify_core::payment::verify(
+
+        let (formal_digest, closed_mandate_id) = if let Some(spec) = formal_spec {
+            use arkhe_core::formal_proof::{FormalPredicate, ProofCarryingOutput};
+            let proof = match formal_proof_res {
+                Some(Ok(Some(p))) => p,
+                _ => return Err("required formal proof unavailable".into()),
+            };
+            let checked = match (&spec, &proof) {
+                (FormalPredicate::License(spec), ProofCarryingOutput::License(proof)) => {
+                    arkhe_verify_core::license::verify(
                         proof,
                         spec,
                         policy.policy_digest,
                         intent,
                         worker,
-                    ),
-                    _ => Err("formal proof kind does not match required predicate"),
-                };
-                if let Err(reason) = checked {
-                    return reject(reason);
+                    )
                 }
-                let digest = proof.digest();
-                match evidence.get(digest).await {
-                    Ok(Some(e))
-                        if e.record_hash == digest
-                            && e.payload_digest == digest
-                            && e.kind == "FormalProof"
-                            && e.subject == worker.digest()
-                            && e.policy_digest == Some(policy.policy_digest)
-                            && e.causal_parents == vec![worker.digest(), worker.input_digest] => {}
-                    _ => return reject("formal proof not admitted with expected provenance"),
-                }
-                Some((spec.digest(), digest))
-            } else {
-                None
+                (
+                    FormalPredicate::PaymentMandate(spec),
+                    ProofCarryingOutput::PaymentMandate(proof),
+                ) => arkhe_verify_core::payment::verify(
+                    proof,
+                    spec,
+                    policy.policy_digest,
+                    intent,
+                    worker,
+                ),
+                _ => Err("formal proof kind does not match required predicate"),
             };
-        self.authorize_checked_with_proof(intent, Some(worker), policy, proof_digest, formal_digest)
+            if let Err(reason) = checked {
+                return Err(reason.into());
+            }
+            let closed_mandate_id = match &proof {
+                ProofCarryingOutput::PaymentMandate(p)
+                    if p.role.digest() == worker.input_digest =>
+                {
+                    Some(p.role.closed_mandate_id)
+                }
+                _ => None,
+            };
+            let digest = proof.digest();
+            (Some((spec.digest(), digest)), closed_mandate_id)
+        } else {
+            (None, None)
+        };
+
+        // Stage 2: join dependent provenance envelope lookups concurrently.
+        let (budget_env, formal_env) = join::join2(
+            join::opt(proof_digest.map(|(_, digest)| evidence.get(digest))),
+            join::opt(formal_digest.map(|(_, digest)| evidence.get(digest))),
+        )
+        .await;
+
+        // Evaluate Stage 2 results in original check order.
+        if let Some((_, digest)) = proof_digest {
+            match budget_env {
+                Some(Ok(Some(e)))
+                    if e.record_hash == digest
+                        && e.payload_digest == digest
+                        && e.kind == "BudgetProof"
+                        && e.subject == worker.digest()
+                        && e.policy_digest == Some(policy.policy_digest)
+                        && e.causal_parents == vec![worker.digest(), worker.input_digest] => {}
+                _ => return Err("budget proof not admitted with expected provenance".into()),
+            }
+        }
+        if let Some((_, digest)) = formal_digest {
+            match formal_env {
+                Some(Ok(Some(e)))
+                    if e.record_hash == digest
+                        && e.payload_digest == digest
+                        && e.kind == "FormalProof"
+                        && e.subject == worker.digest()
+                        && e.policy_digest == Some(policy.policy_digest)
+                        && e.causal_parents == vec![worker.digest(), worker.input_digest] => {}
+                _ => return Err("formal proof not admitted with expected provenance".into()),
+            }
+        }
+
+        match self.authorize_checked_with_proof(
+            intent,
+            Some(worker),
+            policy,
+            proof_digest,
+            formal_digest,
+        ) {
+            AuthorizationDecision::Allow { authorization_ref } => Ok(AdmittedAuthorization {
+                authorization_ref,
+                authenticated_request,
+                closed_mandate_id,
+            }),
+            AuthorizationDecision::Reject { reason } => Err(reason),
+        }
     }
 
     fn authorize_checked(
@@ -464,3 +553,4 @@ pub mod authenticated_transport;
 pub mod broker;
 #[cfg(feature = "sqlite-broker")]
 pub mod broker_sqlite;
+mod join;

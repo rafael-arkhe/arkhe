@@ -22,6 +22,8 @@ export {
   CardTitle,
   cardVariants,
   type CardProps,
+  type CardTitleProps,
+  type HeadingTag,
 } from './Card';
 export {
   IconButton,

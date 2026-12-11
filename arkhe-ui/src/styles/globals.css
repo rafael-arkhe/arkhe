@@ -22,9 +22,20 @@
 @source '../';
 @source not '../app';
 
+@utility focus-ring {
+  outline-color: var(--focus-ring);
+
+  &:focus-visible {
+    outline-style: solid;
+    outline-width: 2px;
+    outline-offset: 2px;
+  }
+}
+
 @layer base {
   html {
     color-scheme: dark;
+    scroll-padding-top: 4rem;
   }
 
   [data-theme='light'] {

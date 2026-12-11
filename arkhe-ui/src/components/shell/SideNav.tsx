@@ -75,9 +75,9 @@ export function SideNav({
             aria-current={activo ? 'page' : undefined}
             onClick={() => onSelect?.(id)}
             className={cn(
-              'flex items-center gap-2 rounded-control px-2 py-1.5 text-left outline-none',
+              'flex items-center gap-2 rounded-control px-2 py-1.5 text-left',
               'transition-colors duration-150',
-              'focus-visible:ring-2 focus-visible:ring-focus-ring',
+              'focus-ring',
               TEXT.labelSm,
               activo
                 ? 'border-l-2 border-brand bg-control text-brand'
