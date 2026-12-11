@@ -69,7 +69,7 @@ describe('ErrorBoundary', () => {
     expect(document.activeElement).toBe(detail);
 
     const reloadButton = Array.from(alertCard?.querySelectorAll('button') ?? []).find((btn) =>
-      btn.textContent?.includes('Recarregar aplicação'),
+      btn.textContent?.includes('Recarregar aplicativo'),
     );
     expect(reloadButton).toBeDefined();
     if (reloadButton) click(reloadButton);

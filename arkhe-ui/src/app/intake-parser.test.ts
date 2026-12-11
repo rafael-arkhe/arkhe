@@ -125,13 +125,13 @@ describe('intake-parser', () => {
     expect(result.errors).toHaveLength(1);
   });
 
-  it('formata tamanhos de ficheiro e rótulos de classificação', () => {
+  it('formata tamanhos de arquivo e rótulos de classificação', () => {
     expect(formatFileSize(300)).toBe('0.3 KB');
     expect(formatFileSize(1434)).toBe('1.4 KB');
     expect(formatFileSize(2 * 1024 * 1024)).toBe('2.0 MB');
     expect(roleLabel('attestation')).toBe('Atestação');
-    expect(roleLabel('trust-root')).toBe('Trust root');
-    expect(roleLabel('bundle')).toBe('Atestação + Trust root');
+    expect(roleLabel('trust-root')).toBe('Raiz de confiança');
+    expect(roleLabel('bundle')).toBe('Atestação + Raiz de confiança');
     expect(classifyParsedJson(42, '42')).toEqual({ kind: 'unknown' });
   });
 });

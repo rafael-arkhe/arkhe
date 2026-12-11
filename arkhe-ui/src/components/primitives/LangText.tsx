@@ -10,7 +10,7 @@ import type * as React from 'react';
  * apoio.
  */
 export type LangTextProps = Omit<React.ComponentPropsWithRef<'span'>, 'lang'> & {
-  /** Etiqueta de idioma BCP 47 obrigatória (ex.: `"en"`, `"pt-PT"`). */
+  /** Etiqueta de idioma BCP 47 obrigatória (ex.: `"en"`, `"pt-BR"`). */
   lang: string;
 };
 

@@ -1,183 +1,89 @@
-<!-- ARQUIVO GERADO AUTOMATICAMENTE — NÃO EDITE MANUALMENTE. -->
-<!-- Fonte canônica: governance/ptbr-glossary.v1.json -->
-<!-- Regenerar: python3 tools/scripts/generate_ptbr_glossary_doc.py -->
+# Glossário Canônico e Política de Idioma (`pt-BR`)
 
-# Glossário Canônico pt-BR — Ecossistema Arkhe
+Este documento define a política oficial de idioma em **português do Brasil (`pt-BR`)** para os cinco repositórios do ecossistema Arkhe (`arkhe`, `arkhe-chain`, `arkhe-os`, `arkhe-solana` e `quadratic-agi`).
 
-- **Versão do glossário:** `1.0.0`
-- **Versão do schema:** `1.0.0`
-- **Idioma canônico:** `pt-BR`
-- **Fonte única de verdade:** `governance/ptbr-glossary.v1.json` (validada por `governance/ptbr-glossary.schema.json`)
+## 1. Política Oficial de `pt-BR`
 
-Glossário canônico pt-BR versionado do ecossistema Arkhe (arkhe, arkhe-chain, arkhe-os, arkhe-solana, quadratic-agi) para governança linguística, padronização de interfaces e auditoria automatizada em CI.
+1. **Idioma padrão**: Toda nova documentação (`README.md`, `docs/**`), textos de interface (HTML, componentes de UI, catálogos i18n), guias operacionais (`AGENTS.md`, `CONTRIBUTING.md`, `CLAUDE.md`) e mensagens voltadas a pessoas usuárias ou desenvolvedoras devem ser escritos em **português do Brasil (`pt-BR`)**.
+2. **Atributo de idioma em HTML**: Todo documento `.html` ou `.htm` deve declarar explicitamente `<html lang="pt-BR">` no elemento raiz.
+3. **Proibição de variantes `pt-PT`**: Não introduzir arquivos de catálogo `pt-PT` (como `pt-PT.ts` ou `pt_PT.json`) nem termos exclusivos de português europeu (lusitanismos) em textos de interface ou documentação.
+4. **Preservação de código e identificadores**: Blocos de código cercados (`` ``` `` / `~~~`), código inline (`` `...` ``), nomes de crates Rust, símbolos de API, flags de CLI, variáveis de ambiente e URLs permanecem em seu formato técnico original.
+5. **Governança por baseline**: A dívida histórica já existente em cada repositório é registrada em `.github/ptbr-hygiene-expected.txt`. O verificador automatizado (`tools/scripts/check_ptbr_hygiene.py`) bloqueia qualquer nova regressão e exige a remoção da entrada no baseline assim que um arquivo legado for corrigido.
 
-## Termos Canônicos em pt-BR
+---
 
-| Conceito | Termo Canônico (`pt-BR`) | Evitar | Descrição |
-| --- | --- | --- | --- |
-| `attestation` | **atestação** | `atestado` | Comprovante criptográfico de integridade, origem ou execução verificável. |
-| `audit_trail` | **trilha de auditoria** | `Audit Trail`, `rasto de auditoria` | Sequência imutável e cronológica de eventos auditáveis do sistema. |
-| `baseline` | **linha de base** | `base de referência legada` | Conjunto registrado de dívidas conhecidas usado para bloquear novas regressões. |
-| `containment_gate` | **portão de contenção** | `Containment Gate` | Mecanismo fail-closed que impede a progressão quando invariantes falham. |
-| `evidence_chain` | **cadeia de evidências** | `Evidence Chain` | Encadeamento criptográfico de provas e artefatos verificáveis. |
-| `file` | **arquivo** | `ficheiro` | Unidade de armazenamento em disco ou artefato submetido para verificação. |
-| `inclusion_proof` | **prova de inclusão** | `Inclusion Proofs` | Prova criptográfica de pertencimento em uma estrutura MMR ou árvore de Merkle. |
-| `ledger` | **registro imutável** | `registo` | Livro-razão somente-acréscimo encadeado por hash criptográfico. |
-| `revocation_registry` | **registro de revogação** | `Revocation Registry`, `registo de revogação` | Lista verificável de credenciais, chaves ou artefatos revogados. |
-| `screen` | **tela** | `ecrã` | Superfície visual de exibição da interface de usuário. |
-| `trust_root` | **raiz de confiança** | `root of trust` | Âncora criptográfica confiável utilizada para validar atestações e assinaturas. |
-| `user` | **usuário** | `utilizador` | Pessoa ou operador que interage com a interface ou CLI do ecossistema Arkhe. |
+## 2. Tabela de Equivalências (`pt-PT` → `pt-BR`)
 
-## Vocabulário pt-PT Proibido e Substituições pt-BR
+Utilize sempre o termo da coluna **`pt-BR` (oficial)** em vez da variante europeia:
 
-| Termo `pt-PT` proibido | Substituição canônica `pt-BR` |
-| --- | --- |
-| `a aguardar` | `aguardando` |
-| `a auditar` | `auditando` |
-| `a carregar` | `carregando` |
-| `a consultar` | `consultando` |
-| `actualizar` | `atualizar` |
-| `actualização` | `atualização` |
-| `actualizações` | `atualizações` |
-| `acção` | `ação` |
-| `acções` | `ações` |
-| `artefacto` | `artefato` |
-| `artefactos` | `artefatos` |
-| `canónica` | `canônica` |
-| `canónico` | `canônico` |
-| `consola` | `console` |
-| `consolas` | `consoles` |
-| `controlo` | `controle` |
-| `controlos` | `controles` |
-| `ecrã` | `tela` |
-| `ecrãs` | `telas` |
-| `ficheiro` | `arquivo` |
-| `ficheiros` | `arquivos` |
-| `inspeccione` | `inspecione` |
-| `inspecção` | `inspeção` |
-| `monotónica` | `monotônica` |
-| `monotónico` | `monotônico` |
-| `paragem` | `parada` |
-| `paragens` | `paradas` |
-| `protecção` | `proteção` |
-| `registada` | `registrada` |
-| `registadas` | `registradas` |
-| `registado` | `registrado` |
-| `registados` | `registrados` |
-| `registo` | `registro` |
-| `registos` | `registros` |
-| `reproducibilidade` | `reprodutibilidade` |
-| `secção` | `seção` |
-| `secções` | `seções` |
-| `seleccionar` | `selecionar` |
-| `seleccione` | `selecione` |
-| `utilizador` | `usuário` |
-| `utilizadores` | `usuários` |
+| Termo `pt-PT` (evitar) | Termo `pt-BR` (oficial) | Contexto típico |
+|---|---|---|
+| `acção` / `acções` | `ação` / `ações` | Fluxos de UI, auditoria e governança |
+| `actualização` / `actualizações` | `atualização` / `atualizações` | Releases, updater e notas de versão |
+| `actualizar` | `atualizar` | Botões, instruções e CLI |
+| `artefacto` / `artefactos` | `artefato` / `artefatos` | Builds, provas, bundles e CI |
+| `canónico` / `canónica` | `canônico` / `canônica` | CBOR, glossário e representações |
+| `consola` / `consolas` | `console` / `consoles` | Terminal e painéis operacionais |
+| `controlo` / `controlos` | `controle` / `controles` | Segurança, acesso e HITL |
+| `descarregar` | `baixar` | Downloads de bundles e provas |
+| `directório` / `directórios` | `diretório` / `diretórios` | Estrutura de arquivos |
+| `ecrã` / `ecrãs` | `tela` / `telas` | Interfaces gráficas e protótipos |
+| `ficheiro` / `ficheiros` | `arquivo` / `arquivos` | Documentos, hashes e repositórios |
+| `inspecção` / `inspecções` | `inspeção` / `inspeções` | Verificação de modelos e artefatos |
+| `monotónico` / `monotónica` | `monotônico` / `monotônica` | Timestamps e invariantes (Gravity-1) |
+| `paragem` / `paragens` | `parada` / `paradas` | Contenção e encerramento seguro |
+| `protecção` / `protecções` | `proteção` / `proteções` | Núcleo, chaves e isolamento |
+| `registo` / `registos` | `registro` / `registros` | Ledger, auditoria e logs |
+| `registado` / `registada` | `registrado` / `registrada` | Entradas gravadas em cadeia |
+| `reproducibilidade` | `reprodutibilidade` | Builds determinísticos e vetores |
+| `secção` / `secções` | `seção` / `seções` | Navegação e documentação |
+| `utilizador` / `utilizadores` | `usuário` / `usuários` | Contas, permissões e UX |
+| `a aguardar` | `aguardando` | Estados de carregamento |
+| `a auditar` | `auditando` | Estados de inspeção |
+| `a consultar` | `consultando` | Estados de busca |
+| `a verificar` | `verificando` | Estados de validação criptográfica |
 
-## Termos Técnicos Preservados
+---
 
-Os termos técnicos, siglas criptográficas e nomes próprios abaixo são preservados sem tradução:
+## 3. Termos Técnicos Preservados em Inglês
 
-- `ABI`
-- `Arkhe Cockpit`
-- `Arkhe OS`
-- `Arkhe Protocol Engine`
-- `BLAKE3`
-- `Blossom`
-- `C-ABI`
-- `Catedral OS`
-- `CBOR`
-- `Cosign`
-- `CRL`
-- `DID`
-- `Diffoscope`
-- `ECDSA`
-- `Ed25519`
-- `Fail-Closed`
-- `FFI`
-- `FIPS`
-- `Fulcio`
-- `GGUF`
-- `Hashtree`
-- `HSM`
-- `ICCID`
-- `ISO/IEC`
-- `JWT`
-- `KMS`
-- `MCP`
-- `ML-DSA`
-- `MMR`
-- `NIST`
-- `Nix`
-- `Nostr`
-- `OCSP`
-- `OIDC`
-- `PCR`
-- `PIX`
-- `PKCE`
-- `Radicle`
-- `Rekor`
-- `RFC`
-- `SEV-SNP`
-- `SGX`
-- `SHA-256`
-- `SHA3`
-- `SLSA`
-- `SPI`
-- `TDX`
-- `TEE`
-- `TLS`
-- `TPM`
-- `WASM`
-- `WormGraph`
-- `Zero-Copy`
+Os termos abaixo são padrões internacionais de engenharia, criptografia, protocolos ou nomes próprios do ecossistema e **devem ser preservados em inglês** (sem tradução forçada):
 
-## Palavras em Português que Exigem Acentuação
+- **Criptografia e provas**: `SHA-256`, `SHA3-256`, `SHA3`, `BLAKE3`, `Ed25519`, `ML-DSA`, `ECDSA`, `secp256k1`, `BIP-340`, `Schnorr`, `MMR` (Merkle Mountain Range), `STARK`, `ZK`, `CBOR`, `trust root`, `proof bundle`, `receipt`.
+- **Execução, binários e WebAssembly**: `WASM`, `WebAssembly`, `FFI`, `ABI`, `C-ABI`, `GGUF`, `runtime`, `sandbox`, `container`, `workspace`, `crate`, `lockfile`.
+- **Segurança, hardware e cadeia de suprimentos**: `TEE`, `TPM`, `HSM`, `SGX`, `SEV-SNP`, `TDX`, `PCR`, `TLS`, `TLSNotary`, `OIDC`, `PKCE`, `JWT`, `DID`, `KMS`, `OCSP`, `CRL`, `SLSA`, `RFC`, `NIST`, `ISO/IEC`, `FIPS`, `Cosign`, `Rekor`, `Fulcio`, `Fail-Closed`, `Zero-Copy`.
+- **Protocolos, redes e componentes Arkhe**: `MCP`, `Nostr`, `Radicle`, `Hashtree`, `Blossom`, `WormGraph`, `TemporalChain`, `Diffoscope`, `Nix`, `Tauri`, `Arkhe OS`, `Arkhe Cockpit`, `Arkhe Protocol Engine`, `Catedral OS`, `PIX`, `SPI`.
+- **Fluxo de desenvolvimento**: `git`, `commit`, `branch`, `pull request` (`PR`), `push`, `merge`, `CI`, `pre-commit`, `lint`, `clippy`, `rustfmt`, `ruff`, `biome`.
 
-| Forma sem acento | Forma correta `pt-BR` |
-| --- | --- |
-| `atualizacoes` | `atualizações` |
-| `camera` | `câmera` |
-| `coerencia` | `coerência` |
-| `critico` | `crítico` |
-| `disponivel` | `disponível` |
-| `grafico` | `gráfico` |
-| `integro` | `íntegro` |
-| `maximo` | `máximo` |
-| `metricas` | `métricas` |
-| `minimo` | `mínimo` |
-| `padrao` | `padrão` |
-| `rolavel` | `rolável` |
-| `superficie` | `superfície` |
-| `tunel` | `túnel` |
+---
 
-## Rótulos de Interface em Inglês Proibidos
+## 4. Verificação Local e Contrato de Baseline
 
-- `Audit Trail`
-- `Constitutional Container Runtime`
-- `Containment Gate`
-- `Copy to clipboard`
-- `Download Proof Bundle`
-- `Evidence Chain`
-- `Export State`
-- `Hardware Enclaves`
-- `Inclusion Proofs`
-- `Maintainer View`
-- `Q-Fidelity`
-- `Reset View`
-- `Revocation Registry`
-- `Save & Sign`
-- `System Health & State`
-- `View Full Immutable Ledger`
+Cada um dos cinco repositórios inclui:
 
-## Como Atualizar Este Glossário
+- `tools/scripts/check_ptbr_hygiene.py`: verificador em Python 3.10+ usando exclusivamente a biblioteca padrão (sem dependências externas, execução offline).
+- `.github/ptbr-hygiene-expected.txt`: contrato explícito de dívida conhecida no formato `<regra>:<caminho-relativo>`.
 
-1. Edite `governance/ptbr-glossary.v1.json` em `rafael-arkhe/arkhe`.
-2. Regenere este documento e valide o schema executando:
+### Como executar localmente
+
+Na raiz de qualquer um dos cinco repositórios:
 
 ```bash
-python3 tools/scripts/generate_ptbr_glossary_doc.py
-python3 tools/scripts/generate_ptbr_glossary_doc.py --check
+python3 tools/scripts/check_ptbr_hygiene.py
 ```
 
-3. Publique uma nova tag/commit e atualize o SHA fixado em `.github/workflows/ptbr-governance.yml` nos repositórios consumidores.
+Em `rafael-arkhe/arkhe`, o verificador também é executado via `pre-commit`:
+
+```bash
+pre-commit run ptbr-hygiene --all-files
+```
+
+### Regras verificadas automaticamente
+
+1. **`html-lang`**: exige `<html lang="pt-BR">` em documentos `.html` e `.htm`.
+2. **`pt-pt-file` e `pt-pt-term`**: bloqueia arquivos nomeados com `pt-PT`/`pt_PT` e termos da tabela `pt-PT` fora de blocos de código, apontando arquivo, linha e termo recomendado em `pt-BR`.
+3. **`doc-lang`**: verifica se a documentação em `README.md` e `docs/**/*.md` está redigida em português (`pt-BR`) fora de blocos de código e termos técnicos preservados.
+
+### Como reduzir o baseline
+
+Quando um arquivo listado em `.github/ptbr-hygiene-expected.txt` for traduzido ou corrigido para `pt-BR`, o script detectará a entrada obsoleta e instruirá a remoção da linha correspondente em `.github/ptbr-hygiene-expected.txt`, garantindo evolução contínua rumo a 100% de conformidade.
