@@ -170,6 +170,57 @@ describe('Input', () => {
   });
 });
 
+describe('Textarea', () => {
+  it('renderiza com data-slot e defaults (rows=4, variant=default, size=md)', () => {
+    const { container } = render(<Textarea aria-label="payload" />);
+    const el = container.querySelector('[data-slot="textarea"]') as HTMLTextAreaElement;
+    expect(el.tagName).toBe('TEXTAREA');
+    expect(el.getAttribute('rows')).toBe('4');
+    expect(el.getAttribute('data-variant')).toBe('default');
+    expect(el.getAttribute('data-size')).toBe('md');
+    expect(el.getAttribute('aria-label')).toBe('payload');
+  });
+
+  it('aceita variantes e tamanhos com padding sem conflitos', () => {
+    const paddingBySize = { sm: 'px-2', md: 'px-3', lg: 'px-4' } as const;
+
+    for (const variant of ['default', 'strong'] as const) {
+      for (const size of ['sm', 'md', 'lg'] as const) {
+        const { container } = render(<Textarea variant={variant} size={size} aria-label="x" />);
+        const el = container.querySelector('[data-slot="textarea"]')!;
+        expect(el.getAttribute('data-variant')).toBe(variant);
+        expect(el.getAttribute('data-size')).toBe(size);
+        expect(el.className).toBe(cn(textareaVariants({ variant, size })));
+        expect(el.className).toContain(paddingBySize[size]);
+        expect(el.className).toContain(
+          variant === 'default' ? 'border-border-control' : 'border-border-control-strong',
+        );
+      }
+    }
+  });
+
+  it('comunica o estado inválido por aria-invalid e mantém focus-ring sem outline-none', () => {
+    const { container } = render(<Textarea aria-label="x" aria-invalid="true" />);
+    const el = container.querySelector('[data-slot="textarea"]')!;
+    expect(el.getAttribute('aria-invalid')).toBe('true');
+    expect(el.className).toContain('focus-ring');
+    expect(el.className).not.toContain('outline-none');
+    expect(el.className).toContain('aria-invalid:border-danger');
+    expect(el.className).toContain('aria-invalid:outline-danger');
+  });
+
+  it('encaminha o ref e aceita valor controlado multilinha', () => {
+    const ref = createRef<HTMLTextAreaElement>();
+    const { container } = render(
+      <Textarea ref={ref} aria-label="json" value={'{\n  "ok": true\n}'} readOnly />,
+    );
+    expect(ref.current).toBeInstanceOf(HTMLTextAreaElement);
+    expect((container.querySelector('[data-slot="textarea"]') as HTMLTextAreaElement).value).toBe(
+      '{\n  "ok": true\n}',
+    );
+  });
+});
+
 describe('IconButton', () => {
   it('exige e aplica aria-label como nome acessível', () => {
     const { container } = render(<IconButton aria-label="Fechar">×</IconButton>);

@@ -1,7 +1,11 @@
 import { act } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { InspectionResult } from '../src/app/gguf-adapter';
+import type {
+  FilePickResult,
+  InspectionResult,
+  ModelAttestationResult,
+} from '../src/app/gguf-adapter';
 import type { UpdateCheck } from '../src/app/updater-adapter';
 import type { VerifyApi } from '../src/app/verify-adapter';
 import { click, render } from './render';
@@ -9,6 +13,9 @@ import { click, render } from './render';
 const loadVerifyMock = vi.fn<() => Promise<VerifyApi>>();
 const nativeInspectionAvailableMock = vi.fn<() => boolean>();
 const inspectGgufModelMock = vi.fn<(path: string) => Promise<InspectionResult>>();
+const pickGgufModelFileMock = vi.fn<() => Promise<FilePickResult>>();
+const verifyModelAttestationMock =
+  vi.fn<(path: string, att: string, tr: string) => Promise<ModelAttestationResult>>();
 const updaterRuntimeAvailableMock = vi.fn<() => boolean>();
 const checkForUpdateMock = vi.fn<() => Promise<UpdateCheck>>();
 
@@ -19,6 +26,9 @@ vi.mock('../src/app/verify-adapter', () => ({
 vi.mock('../src/app/gguf-adapter', () => ({
   nativeInspectionAvailable: () => nativeInspectionAvailableMock(),
   inspectGgufModel: (path: string) => inspectGgufModelMock(path),
+  pickGgufModelFile: () => pickGgufModelFileMock(),
+  verifyModelAttestation: (path: string, att: string, tr: string) =>
+    verifyModelAttestationMock(path, att, tr),
 }));
 
 vi.mock('../src/app/updater-adapter', () => ({
@@ -62,6 +72,8 @@ describe('App accessibility — live regions, aria-busy, and focusable failure d
     loadVerifyMock.mockReset();
     nativeInspectionAvailableMock.mockReset();
     inspectGgufModelMock.mockReset();
+    pickGgufModelFileMock.mockReset();
+    verifyModelAttestationMock.mockReset();
     updaterRuntimeAvailableMock.mockReset();
     checkForUpdateMock.mockReset();
 
@@ -408,7 +420,12 @@ describe('App accessibility — live regions, aria-busy, and focusable failure d
     expect(details[1].textContent).toContain('erro-gguf:');
     expect(details[2].textContent).toContain('erro-updater:');
 
-    for (const detail of details) {
+    const expectedLabels = [
+      'Detalhes do erro: verificação',
+      'Detalhes do erro: inspecção',
+      'Detalhes do erro: actualizações',
+    ];
+    for (const [index, detail] of details.entries()) {
       expect(detail.getAttribute('tabindex')).toBe('0');
       expect(detail.getAttribute('role')).toBe('region');
       expect(detail.getAttribute('aria-label')).toContain('Detalhes técnicos');
@@ -790,5 +807,238 @@ describe('App accessibility — live regions, aria-busy, and focusable failure d
     expect(container.querySelector('[role="alert"]')?.textContent).toContain(
       'Não foi possível contactar o serviço de actualizações.',
     );
+  });
+
+  it('suporta Textarea multilinha, Carregar exemplo, upload .json e drag-and-drop', async () => {
+    loadVerifyMock.mockResolvedValueOnce({
+      verifyAttestation: () => ({
+        ok: true,
+        sha256: true,
+        signature: true,
+        inclusion: true,
+        quorum: true,
+        error: null,
+      }),
+    });
+
+    const { container } = render(<App />);
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    const attestationField = container.querySelector('#attestation') as HTMLTextAreaElement;
+    const trustRootField = container.querySelector('#trust-root') as HTMLTextAreaElement;
+    expect(attestationField.tagName).toBe('TEXTAREA');
+    expect(trustRootField.tagName).toBe('TEXTAREA');
+
+    // Carregar exemplo preenche ambos os campos com JSON multilinha
+    const sampleButton = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Carregar exemplo'),
+    ) as HTMLButtonElement;
+    expect(sampleButton).toBeDefined();
+    click(sampleButton);
+
+    expect(attestationField.value).toContain('\n');
+    expect(attestationField.value).toContain('payload_b64');
+    expect(trustRootField.value).toContain('\n');
+
+    // Upload .json via input file para o trust root
+    const fileInputs = Array.from(
+      container.querySelectorAll<HTMLInputElement>('input[type="file"]'),
+    );
+    expect(fileInputs).toHaveLength(2);
+    const jsonFile = new File(['["aaaa"]'], 'trust-root.json', { type: 'application/json' });
+    Object.defineProperty(fileInputs[1], 'files', { value: [jsonFile], configurable: true });
+    await act(async () => {
+      fileInputs[1].dispatchEvent(new Event('change', { bubbles: true }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(trustRootField.value).toBe('["aaaa"]');
+
+    // Drag-and-drop de um .json sobre o campo da atestação
+    const dropzone = attestationField.closest('.app-form__dropzone') as HTMLDivElement;
+    const droppedFile = new File(['{"dropped":true}'], 'att.json', { type: 'application/json' });
+    await act(async () => {
+      const dropEvent = new Event('drop', { bubbles: true, cancelable: true }) as DragEvent;
+      Object.defineProperty(dropEvent, 'dataTransfer', {
+        value: { files: [droppedFile] },
+      });
+      dropzone.dispatchEvent(dropEvent);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(attestationField.value).toBe('{"dropped":true}');
+  });
+
+  it('selecciona ficheiro .gguf no Tauri, desactiva fora do Tauri, copia digest e verifica atestação ligada', async () => {
+    loadVerifyMock.mockResolvedValueOnce({
+      verifyAttestation: () => ({
+        ok: true,
+        sha256: true,
+        signature: true,
+        inclusion: true,
+        quorum: true,
+        error: null,
+      }),
+    });
+    pickGgufModelFileMock.mockResolvedValueOnce({
+      kind: 'selected',
+      path: '/modelos/arkhe-v3.gguf',
+    });
+    const digest = 'f'.repeat(64);
+    inspectGgufModelMock.mockResolvedValueOnce({
+      kind: 'inspected',
+      inspection: {
+        path: '/modelos/arkhe-v3.gguf',
+        bytes: 211456,
+        digest_hex: digest,
+        header: {
+          ok: true,
+          magic_ok: true,
+          available_bytes: 211456,
+          version: 3,
+          tensor_count: 24,
+          metadata_kv_count: 18,
+          error: null,
+        },
+      },
+    });
+    verifyModelAttestationMock
+      .mockResolvedValueOnce({
+        kind: 'verified',
+        report: {
+          ok: true,
+          header: {
+            ok: true,
+            magic_ok: true,
+            available_bytes: 211456,
+            version: 3,
+            tensor_count: 24,
+            metadata_kv_count: 18,
+            error: null,
+          },
+          model_digest_hex: digest,
+          declared_payload_digest_hex: digest,
+          link: { ok: true, expected_hex: digest, computed_hex: digest, error: null },
+          payload_is_model: true,
+          attestation: {
+            ok: true,
+            sha256: true,
+            signature: true,
+            inclusion: true,
+            quorum: true,
+            error: null,
+          },
+          error: null,
+        },
+      })
+      .mockResolvedValueOnce({
+        kind: 'verified',
+        report: {
+          ok: false,
+          header: {
+            ok: true,
+            magic_ok: true,
+            available_bytes: 211456,
+            version: 3,
+            tensor_count: 24,
+            metadata_kv_count: 18,
+            error: null,
+          },
+          model_digest_hex: digest,
+          declared_payload_digest_hex: '0'.repeat(64),
+          link: { ok: false, expected_hex: '0'.repeat(64), computed_hex: digest, error: 'digest diverge' },
+          payload_is_model: false,
+          attestation: {
+            ok: false,
+            sha256: true,
+            signature: false,
+            inclusion: true,
+            quorum: true,
+            error: 'assinatura inválida',
+          },
+          error: 'link: o modelo não tem o digest que a atestação declara',
+        },
+      });
+
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    });
+
+    const { container } = render(<App />);
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    // Seleccionar ficheiro popula #model-path
+    const pickButton = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Selecionar ficheiro'),
+    ) as HTMLButtonElement;
+    expect(pickButton.disabled).toBe(false);
+    await act(async () => {
+      pickButton.click();
+      await Promise.resolve();
+    });
+    const modelInput = container.querySelector('#model-path') as HTMLInputElement;
+    expect(modelInput.value).toBe('/modelos/arkhe-v3.gguf');
+
+    // Inspecionar o modelo
+    const ggufForm = container.querySelectorAll('form')[1] as HTMLFormElement;
+    await act(async () => {
+      ggufForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      await Promise.resolve();
+    });
+
+    // Copiar digest escreve no clipboard e anuncia via aria-live="polite"
+    const copyButton = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Copiar'),
+    ) as HTMLButtonElement;
+    expect(copyButton).toBeDefined();
+    await act(async () => {
+      copyButton.click();
+      await Promise.resolve();
+    });
+    expect(writeText).toHaveBeenCalledWith(digest);
+    expect(copyButton.textContent).toContain('Copiado');
+    const srStatus = container.querySelector('.app__sr-only[role="status"][aria-live="polite"]');
+    expect(srStatus?.textContent).toContain('Digest SHA-256 copiado');
+
+    // Carregar exemplo e verificar ligação do modelo (verificada -> rejeitada)
+    const sampleButton = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Carregar exemplo'),
+    ) as HTMLButtonElement;
+    click(sampleButton);
+
+    const linkedButton = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Verificar atestação deste modelo'),
+    ) as HTMLButtonElement;
+    expect(linkedButton.disabled).toBe(false);
+
+    await act(async () => {
+      linkedButton.click();
+      await Promise.resolve();
+    });
+    expect(container.textContent).toContain('Ligação modelo-atestação: Verificada');
+    expect(container.textContent).toContain('Pipeline (4/4 estágios)');
+
+    await act(async () => {
+      linkedButton.click();
+      await Promise.resolve();
+    });
+    expect(container.textContent).toContain('Ligação modelo-atestação: Rejeitada');
+    expect(container.textContent).toContain('link: o modelo não tem o digest que a atestação declara');
+
+    // Fora do Tauri, o botão Selecionar ficheiro fica desactivado
+    nativeInspectionAvailableMock.mockReturnValueOnce(false);
+    updaterRuntimeAvailableMock.mockReturnValueOnce(false);
+    loadVerifyMock.mockReturnValueOnce(createDeferred<VerifyApi>().promise);
+    const browserRender = render(<App />);
+    const browserPickButton = Array.from(browserRender.container.querySelectorAll('button')).find(
+      (b) => b.textContent?.includes('Selecionar ficheiro'),
+    ) as HTMLButtonElement;
+    expect(browserPickButton.disabled).toBe(true);
   });
 });

@@ -30,6 +30,7 @@ import {
   type ModelInspection,
   nativeInspectionAvailable,
 } from './gguf-adapter';
+import { SAMPLE_ATTESTATION_JSON, SAMPLE_TRUST_ROOT_JSON } from './sample-fixture';
 import {
   type AttachedFileMeta,
   formatFileSize,
@@ -67,6 +68,18 @@ type WasmState =
   | { kind: 'ready'; api: VerifyApi }
   | { kind: 'failed'; error: MappedError };
 
+function readFileAsText(file: File): Promise<string> {
+  if (typeof file.text === 'function') {
+    return file.text();
+  }
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+    reader.onerror = () => reject(reader.error ?? new Error('falha ao ler o ficheiro'));
+    reader.readAsText(file);
+  });
+}
+
 export function App() {
   const [wasm, setWasm] = useState<WasmState>({ kind: 'loading' });
   const [wasmAttempt, setWasmAttempt] = useState(0);
@@ -79,11 +92,19 @@ export function App() {
   const [report, setReport] = useState<AttestationReport | null>(null);
   const [reportAnnouncementSeq, setReportAnnouncementSeq] = useState(0);
   const [failure, setFailure] = useState<string | null>(null);
+  const [draggingField, setDraggingField] = useState<'attestation' | 'trust-root' | null>(null);
+
+  const attestationFileRef = useRef<HTMLInputElement>(null);
+  const trustRootFileRef = useRef<HTMLInputElement>(null);
 
   const [nativeAvailable] = useState(nativeInspectionAvailable);
   const [modelPath, setModelPath] = useState('');
+  const [picking, setPicking] = useState(false);
+  const [pickError, setPickError] = useState<string | null>(null);
   const [inspection, setInspection] = useState<InspectionResult | null>(null);
   const [inspecting, setInspecting] = useState(false);
+  const [modelAttestation, setModelAttestation] = useState<ModelAttestationResult | null>(null);
+  const [verifyingModel, setVerifyingModel] = useState(false);
 
   const [updaterAvailable] = useState(updaterRuntimeAvailable);
   const [updateCheck, setUpdateCheck] = useState<UpdateCheck | null>(null);
@@ -692,7 +713,16 @@ function InspectionCard({ result }: { result: InspectionResult }) {
     );
   }
 
-  return <InspectionReportCard inspection={result.inspection} />;
+  return (
+    <InspectionReportCard
+      inspection={result.inspection}
+      nativeAvailable={nativeAvailable}
+      hasAttestation={hasAttestation}
+      verifyingModel={verifyingModel}
+      modelAttestation={modelAttestation}
+      onVerifyModel={onVerifyModel}
+    />
+  );
 }
 
 function ausenteOu(value: number | null): string {
@@ -767,6 +797,105 @@ function InspectionReportCard({ inspection }: { inspection: ModelInspection }) {
         </CardFooter>
       )}
     </Card>
+  );
+}
+
+function LinkedModelAttestationSummary({ result }: { result: ModelAttestationResult }) {
+  if (result.kind === 'unavailable') {
+    return (
+      <div className="app-linked" role="status" aria-live="polite">
+        <p className="app-result__cause">
+          A verificação ligada modelo-atestação requer o runtime Tauri.
+        </p>
+      </div>
+    );
+  }
+
+  if (result.kind === 'failed') {
+    return (
+      <div className="app-linked" data-status="error" role="alert">
+        <p className="app-result__cause">
+          <span className="app-result__cause-term">Falha ao verificar ligação do modelo: </span>
+        </p>
+        <pre
+          className="app-failure__detail"
+          tabIndex={0}
+          role="region"
+          aria-label="Detalhes do erro: ligação do modelo"
+        >
+          {result.message}
+        </pre>
+      </div>
+    );
+  }
+
+  return <LinkedModelReportView report={result.report} />;
+}
+
+function LinkedModelReportView({ report }: { report: GgufAttestationReport }) {
+  const linkOk = report.link?.ok === true;
+  const passedStages = STAGES.filter((stage) => report.attestation[stage.key]).length;
+
+  const checks = [
+    { key: 'header', label: 'Cabeçalho GGUF', ok: report.header.ok },
+    { key: 'link', label: 'Digest SHA-256', ok: linkOk },
+    { key: 'bytes', label: 'Identidade dos bytes', ok: report.payload_is_model },
+    {
+      key: 'pipeline',
+      label: `Pipeline (${passedStages}/${STAGES.length} estágios)`,
+      ok: report.attestation.ok,
+    },
+  ];
+
+  return (
+    <div
+      className="app-linked"
+      data-status={report.ok ? 'verified' : 'error'}
+      role="status"
+      aria-live="polite"
+    >
+      <div className="app-linked__summary">
+        <span className="app-linked__verdict">
+          {report.ok ? (
+            <CheckCircle2 size={16} aria-hidden="true" />
+          ) : (
+            <XCircle size={16} aria-hidden="true" />
+          )}
+          Ligação modelo-atestação: {report.ok ? 'Verificada' : 'Rejeitada'}
+        </span>
+        <ul className="app-linked__checks">
+          {checks.map((check) => (
+            <li key={check.key} className="app-linked__check" data-ok={check.ok ? 'true' : 'false'}>
+              {check.ok ? (
+                <CheckCircle2 size={14} aria-hidden="true" />
+              ) : (
+                <XCircle size={14} aria-hidden="true" />
+              )}
+              <span>{check.label}</span>
+            </li>
+          ))}
+        </ul>
+      </div>
+      <ul className="app-linked__stages">
+        {STAGES.map((stage) => {
+          const passed = report.attestation[stage.key];
+          return (
+            <li key={stage.key} className="app-result__stage">
+              <span className="app-result__stage-label">{stage.label}</span>
+              <Badge status={passed ? 'verified' : 'error'}>
+                {passed ? 'confere' : 'falha'}
+              </Badge>
+            </li>
+          );
+        })}
+      </ul>
+      {report.error !== null && (
+        <p className="app-result__cause">
+          <span className="app-result__cause-term">Causa: </span>
+          {report.error}
+        </p>
+      )}
+    </div>
   );
 }
 

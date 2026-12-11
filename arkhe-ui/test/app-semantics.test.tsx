@@ -2,7 +2,11 @@ import axe from 'axe-core';
 import { act } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { InspectionResult } from '../src/app/gguf-adapter';
+import type {
+  FilePickResult,
+  InspectionResult,
+  ModelAttestationResult,
+} from '../src/app/gguf-adapter';
 import type { UpdateCheck } from '../src/app/updater-adapter';
 import type { AttestationReport, VerifyApi } from '../src/app/verify-adapter';
 import { click, render } from './render';
@@ -15,6 +19,9 @@ const verifyState = vi.hoisted(() => ({
 const ggufState = vi.hoisted(() => ({
   nativeAvailable: false,
   inspectGgufModel: vi.fn<(path: string) => Promise<InspectionResult>>(),
+  pickGgufModelFile: vi.fn<() => Promise<FilePickResult>>(),
+  verifyModelAttestation:
+    vi.fn<(path: string, att: string, tr: string) => Promise<ModelAttestationResult>>(),
 }));
 
 const updaterState = vi.hoisted(() => ({
@@ -29,6 +36,9 @@ vi.mock('../src/app/verify-adapter', () => ({
 vi.mock('../src/app/gguf-adapter', () => ({
   nativeInspectionAvailable: () => ggufState.nativeAvailable,
   inspectGgufModel: (path: string) => ggufState.inspectGgufModel(path),
+  pickGgufModelFile: () => ggufState.pickGgufModelFile(),
+  verifyModelAttestation: (path: string, att: string, tr: string) =>
+    ggufState.verifyModelAttestation(path, att, tr),
 }));
 
 vi.mock('../src/app/updater-adapter', () => ({
