@@ -17,18 +17,24 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
 jobs:
   rust-build-test:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: safe-core-monorepo
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       # Ver o mesmo override em safe-core-monorepo.yml: sem isto o default
       # `missing_docs` que o workspace ja' tinha, e `cargo check --workspace`
       # falhava com exit 101 sem relacao com arkhe-agent-vm.
-      - uses: actions-rust-lang/setup-rust-toolchain@v1
+      - uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659 # v1.17.0
         with:
           # O action define RUSTFLAGS=-D warnings por omissao. O workspace tem
           # 20 avisos de missing_docs; com -D warnings viram erro e o check para
@@ -39,11 +45,14 @@ jobs:
 
   lean-check:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: safe-core-monorepo/crates/arkhe-agent-vm/proofs/lean
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       # `defaults.run.working-directory` so' se aplica a passos `run:` — um passo
       # `uses:` nao o herda. O `lean-action` corre `lake build` no seu proprio
       # `lake-package-directory`, que por omissao e' "." (a raiz do repositorio),
@@ -51,6 +60,6 @@ jobs:
       # Medido localmente com o mesmo elan: `lake build` na raiz -> exit 1
       # ("no configuration file with a supported extension"); neste directório
       # -> exit 0 ("Build completed successfully (5 jobs)").
-      - uses: leanprover/lean-action@v1
+      - uses: leanprover/lean-action@ba3fdfe5c4476c925da13bf11a005ddb47e47aee # v1.7.1
         with:
           lake-package-directory: safe-core-monorepo/crates/arkhe-agent-vm/proofs/lean
