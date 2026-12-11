@@ -47,6 +47,7 @@ members = [
     # `verify_signature`, `verify_inclusion`, `verify_attestation`); nenhuma
     # verificação é reimplementada. Depende do SDK oficial `rmcp`.
     "crates/arkhe-mcp",
+    "crates/arkhe-l10n",
 ]
 resolver = "2"
 

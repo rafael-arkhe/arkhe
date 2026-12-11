@@ -82,6 +82,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use anyhow::{bail, Context, Result};
+use arkhe_l10n::{t_fmt_for, t_for, Locale};
 use clap::Parser;
 
 use arkhe_verify::gguf::{
@@ -160,16 +161,16 @@ enum Status {
 
 impl Status {
     /// A marca de uma linha de gate.
-    fn mark(self) -> &'static str {
+    fn mark(self, locale: Locale) -> &'static str {
         match self {
-            Status::Passed => "[ ok ]",
-            Status::Failed => "[falha]",
-            Status::Skipped => "[ -- ]",
+            Status::Passed => t_for(locale, "verify.status.passed"),
+            Status::Failed => t_for(locale, "verify.status.failed"),
+            Status::Skipped => t_for(locale, "verify.status.skipped"),
         }
     }
 }
 
-/// Um gate do relatório: o veredito, o facto principal numa linha e o detalhe
+/// Um gate do relatório: o veredito, o fato principal numa linha e o detalhe
 /// que só `--verbose` mostra.
 #[derive(Debug)]
 struct Gate {
@@ -201,16 +202,22 @@ impl Gate {
     }
 
     /// Um gate que não foi avaliado, com o motivo **completo** em `reason`.
-    ///
-    /// `summary` é a forma compacta, e também tem de dizer porque não foi
-    /// avaliado: `--strict` imprime os gates não passados sem `--verbose`, e
-    /// uma razão que só aparecesse no modo verboso seria uma razão escondida.
-    fn skipped(name: &'static str, summary: impl Into<String>, reason: impl Into<String>) -> Self {
+    fn skipped(
+        locale: Locale,
+        name: &'static str,
+        summary: impl Into<String>,
+        reason: impl Into<String>,
+    ) -> Self {
+        let reason_str = reason.into();
         Self {
             name,
             status: Status::Skipped,
             summary: summary.into(),
-            detail: vec![format!("motivo: {}", reason.into())],
+            detail: vec![t_fmt_for(
+                locale,
+                "verify.report.reason_prefix",
+                &[("reason", &reason_str)],
+            )],
         }
     }
 
@@ -222,9 +229,6 @@ impl Gate {
 }
 
 /// Um valor de cabeçalho, ou `?` quando os bytes não estavam presentes.
-///
-/// O leitor é incremental (ver `gguf.rs:101-108`): um ficheiro truncado reporta
-/// os campos cujos bytes existiam e `None` no primeiro que faltou.
 fn field<T: std::fmt::Display>(value: Option<T>) -> String {
     match value {
         Some(value) => value.to_string(),
@@ -234,8 +238,9 @@ fn field<T: std::fmt::Display>(value: Option<T>) -> String {
 
 fn main() -> ExitCode {
     let args = Args::parse();
+    let locale = Locale::from_env();
 
-    match run(&args) {
+    match run(&args, locale) {
         Ok(code) => code,
         Err(err) => {
             eprintln!("arkhe-verify: {err:#}");
@@ -272,35 +277,39 @@ fn run(args: &Args) -> Result<ExitCode> {
         format!("não foi possível ler o arquivo `{}`", args.file.display())
     })?;
     if !sanitize.ok {
-        let gates = gate_0_refused_gates();
-        print_report(args, file_len, &sanitize, &limits, None, None, &gates);
+        let gates = gate_0_refused_gates(locale);
+        print_report(
+            args, locale, file_len, &sanitize, &limits, None, None, &gates,
+        );
         return Ok(ExitCode::from(EXIT_GATES));
     }
 
     let trust_root = match &args.trust_root {
         Some(path) => {
+            let path_str = path.display().to_string();
             let json = fs::read_to_string(path).with_context(|| {
-                format!("não foi possível ler o trust root `{}`", path.display())
+                t_fmt_for(locale, "verify.err.read_trust_root", &[("path", &path_str)])
             })?;
             TrustRoot::parse(&json).with_context(|| {
-                format!(
-                    "trust root inválido em `{}`: esperado um array JSON de chaves públicas Ed25519 \
-                     em hex, como `[\"1f8f…\", \"a30b…\"]`",
-                    path.display()
+                t_fmt_for(
+                    locale,
+                    "verify.err.invalid_trust_root",
+                    &[("path", &path_str)],
                 )
             })?
         }
-        // `TrustRoot::default()` é o array vazio: não confia em chave nenhuma.
         None => TrustRoot::default(),
     };
 
-    let manifest =
-        match &args.manifest {
-            Some(path) => Some(fs::read_to_string(path).with_context(|| {
-                format!("não foi possível ler o manifesto `{}`", path.display())
-            })?),
-            None => None,
-        };
+    let manifest = match &args.manifest {
+        Some(path) => {
+            let path_str = path.display().to_string();
+            Some(fs::read_to_string(path).with_context(|| {
+                t_fmt_for(locale, "verify.err.read_manifest", &[("path", &path_str)])
+            })?)
+        }
+        None => None,
+    };
 
     // Volta ao início do arquivo para a passagem de cabeçalho + digest (e
     // atestação, quando há manifesto).
@@ -321,25 +330,24 @@ fn run(args: &Args) -> Result<ExitCode> {
                 format!("não foi possível ler o arquivo `{}`", args.file.display())
             })?;
 
-            // Um manifesto que não interpreta como atestação é um erro de **entrada**,
-            // não um veredito: nada foi verificado ainda, e repetir a mesma causa em
-            // cinco gates esconderia isso. `link` é `None` exatamente quando a
-            // desserialização do documento falhou (`gguf.rs:413-415`).
             if report.link.is_none() {
                 let cause = report
                     .attestation
                     .error
                     .clone()
-                    .unwrap_or_else(|| "sem causa reportada pelo pipeline".to_string());
+                    .unwrap_or_else(|| t_for(locale, "verify.err.no_pipeline_cause").to_string());
                 let path = args
                     .manifest
                     .as_ref()
                     .map(|path| path.display().to_string())
                     .unwrap_or_default();
                 bail!(
-                    "o manifesto `{path}` não é uma atestação interpretável pelo pipeline: {cause}\n\
-                     (o manifesto deve ser o JSON que `arkhe_verify::facade::verify_attestation` consome — \
-                     ver `arkhe-verify-wasm/src/attestation.rs:37-52`)"
+                    "{}",
+                    t_fmt_for(
+                        locale,
+                        "verify.err.unparseable_manifest",
+                        &[("path", &path), ("cause", &cause)],
+                    )
                 );
             }
 
@@ -361,16 +369,17 @@ fn run(args: &Args) -> Result<ExitCode> {
     };
 
     let gates = vec![
-        header_gate(&header),
-        digest_gate(standalone_digest.as_deref(), report.as_ref()),
-        stage_gate(Stage::Signature, report.as_ref(), &trust_root),
-        stage_gate(Stage::Inclusion, report.as_ref(), &trust_root),
-        stage_gate(Stage::Quorum, report.as_ref(), &trust_root),
-        consistency_gate(),
+        header_gate(locale, &header),
+        digest_gate(locale, standalone_digest.as_deref(), report.as_ref()),
+        stage_gate(locale, Stage::Signature, report.as_ref(), &trust_root),
+        stage_gate(locale, Stage::Inclusion, report.as_ref(), &trust_root),
+        stage_gate(locale, Stage::Quorum, report.as_ref(), &trust_root),
+        consistency_gate(locale),
     ];
 
     print_report(
         args,
+        locale,
         file_len,
         &sanitize,
         &limits,
@@ -382,7 +391,6 @@ fn run(args: &Args) -> Result<ExitCode> {
     let failed = gates.iter().filter(|g| g.status == Status::Failed).count();
     let skipped = gates.iter().filter(|g| g.status == Status::Skipped).count();
 
-    // Um gate que **correu** e deu negativo nunca é tolerado.
     if failed > 0 {
         return Ok(ExitCode::from(EXIT_GATES));
     }
@@ -392,7 +400,7 @@ fn run(args: &Args) -> Result<ExitCode> {
     Ok(ExitCode::from(EXIT_OK))
 }
 
-/// Lê até [`HEADER_LEN`] bytes do ficheiro e interpreta o cabeçalho com
+/// Lê até [`HEADER_LEN`] bytes do arquivo e interpreta o cabeçalho com
 /// [`parse_header`], preservando `available_bytes` a partir de `file_len`.
 fn read_header_from_file(file: &mut fs::File, file_len: u64) -> io::Result<GgufHeaderReport> {
     let mut buf = [0u8; HEADER_LEN];
@@ -412,14 +420,10 @@ fn read_header_from_file(file: &mut fs::File, file_len: u64) -> io::Result<GgufH
     Ok(header)
 }
 
-/// Imprime o relatório: o cabeçalho, o Gate 0, os seis gates, o veredito do core
-/// e o resumo.
-///
-/// O `trust_root` é um `Option` porque há um caminho em que ele **não** é lido:
-/// quando o Gate 0 recusa o ficheiro, o CLI não chega a ler o ficheiro de chaves,
-/// e imprimir "0 chaves confiáveis" afirmaria uma leitura que não aconteceu.
+#[allow(clippy::too_many_arguments)]
 fn print_report(
     args: &Args,
+    locale: Locale,
     file_len: u64,
     sanitize: &SanitizeReport,
     limits: &SanitizeLimits,
@@ -427,39 +431,53 @@ fn print_report(
     report: Option<&GgufAttestationReport>,
     gates: &[Gate],
 ) {
-    println!("arkhe-verify — verificação de um modelo GGUF");
+    let file_path = args.file.display().to_string();
+    let file_bytes = file_len.to_string();
+
+    println!("{}", t_for(locale, "verify.report.title"));
     println!();
     println!("arquivo:    {} ({} bytes)", args.file.display(), file_len);
     match &args.manifest {
-        Some(path) => println!("manifesto:  {}", path.display()),
-        None => println!("manifesto:  nenhum (sem --manifest)"),
+        Some(path) => {
+            let p = path.display().to_string();
+            println!(
+                "{}",
+                t_fmt_for(locale, "verify.report.manifest_path", &[("path", &p)])
+            );
+        }
+        None => println!("{}", t_for(locale, "verify.report.manifest_none")),
     }
     match trust_root {
-        Some(trust_root) => println!(
-            "trust root: {} chave(s) confiáveis{}",
-            trust_root.len(),
-            if args.trust_root.is_none() {
-                " (sem --trust-root)"
+        Some(trust_root) => {
+            let count = trust_root.len().to_string();
+            let suffix = if args.trust_root.is_none() {
+                t_for(locale, "verify.report.trust_root_no_flag")
             } else {
                 ""
-            }
-        ),
+            };
+            println!(
+                "{}",
+                t_fmt_for(
+                    locale,
+                    "verify.report.trust_root_count",
+                    &[("count", &count), ("suffix", suffix)],
+                )
+            );
+        }
         None => {
             println!("trust root: não lido — o Gate 0 recusou o arquivo antes dos restantes gates")
         }
     }
     println!();
 
-    // O Gate 0 vem primeiro e fora da lista dos seis: ver a nota de
-    // [`print_gate_0`] sobre porque ele tem bloco próprio.
-    print_gate_0(sanitize, limits, args.verbose);
+    print_gate_0(locale, sanitize, limits, args.verbose);
     println!();
 
-    println!("gates:");
+    println!("{}", t_for(locale, "verify.report.gates_heading"));
     for gate in gates {
         println!(
             "  {} {:<13} {}",
-            gate.status.mark(),
+            gate.status.mark(locale),
             gate.name,
             gate.summary
         );
@@ -470,35 +488,62 @@ fn print_report(
         }
     }
 
-    // O veredito do core, sem tradução: é a conferência do relatório acima
-    // contra a autoridade que o produziu. Nunca é escondido atrás de
-    // `--verbose`, porque é ele que diz ao utilizador o que o pipeline concluiu.
     if let Some(report) = report {
+        let ok = report.ok.to_string();
+        let header = report.header.ok.to_string();
+        let digest = report.link.as_ref().is_some_and(|link| link.ok).to_string();
+        let payload = report.payload_is_model.to_string();
+        let pipeline = report.attestation.ok.to_string();
+        let sha256 = report.attestation.sha256.to_string();
+        let signature = report.attestation.signature.to_string();
+        let inclusion = report.attestation.inclusion.to_string();
+        let quorum = report.attestation.quorum.to_string();
+
         println!();
         println!(
-            "core: ok={} (cabeçalho={} digest={} payload={} pipeline={})",
-            report.ok,
-            report.header.ok,
-            report.link.as_ref().is_some_and(|link| link.ok),
-            report.payload_is_model,
-            report.attestation.ok,
+            "{}",
+            t_fmt_for(
+                locale,
+                "verify.report.core_line",
+                &[
+                    ("ok", &ok),
+                    ("header", &header),
+                    ("digest", &digest),
+                    ("payload", &payload),
+                    ("pipeline", &pipeline),
+                ],
+            )
         );
         println!(
-            "core, estágios: sha256={} assinatura={} inclusão={} quórum={}",
-            report.attestation.sha256,
-            report.attestation.signature,
-            report.attestation.inclusion,
-            report.attestation.quorum,
+            "{}",
+            t_fmt_for(
+                locale,
+                "verify.report.core_stages",
+                &[
+                    ("sha256", &sha256),
+                    ("signature", &signature),
+                    ("inclusion", &inclusion),
+                    ("quorum", &quorum),
+                ],
+            )
         );
         if let Some(error) = &report.attestation.error {
-            println!("core, causa (primeiro estágio que falhou): {error}");
+            println!(
+                "{}",
+                t_fmt_for(locale, "verify.report.core_cause", &[("error", error)])
+            );
         }
         if args.verbose {
             match &report.error {
-                Some(error) => {
-                    println!("core, causa do modelo (`GgufAttestationReport.error`): {error}")
-                }
-                None => println!("core, causa do modelo: nenhuma"),
+                Some(error) => println!(
+                    "{}",
+                    t_fmt_for(
+                        locale,
+                        "verify.report.core_model_cause",
+                        &[("error", error)],
+                    )
+                ),
+                None => println!("{}", t_for(locale, "verify.report.core_model_cause_none")),
             }
         }
     }
@@ -507,20 +552,30 @@ fn print_report(
     let failed = gates.iter().filter(|g| g.status == Status::Failed).count();
     let skipped = gates.iter().filter(|g| g.status == Status::Skipped).count();
 
+    let passed_s = passed.to_string();
+    let total_s = gates.len().to_string();
+    let failed_s = failed.to_string();
+    let skipped_s = skipped.to_string();
+    let gate0_suffix = if sanitize.ok {
+        t_for(locale, "verify.report.summary_gate0_ok")
+    } else {
+        t_for(locale, "verify.report.summary_gate0_refused")
+    };
+
     println!();
     println!(
-        "resumo: {passed} de {} gates passaram ({failed} falharam, {skipped} não avaliados){}",
-        gates.len(),
-        if sanitize.ok {
-            // O Gate 0 não entra na conta dos seis (ver a nota de
-            // [`print_gate_0`]), então o veredito dele é dito aqui — um resumo
-            // que dissesse só "0 de 6" num ficheiro recusado esconderia a razão
-            // do exit code.
-            "; Gate 0: passou"
-        } else {
-            "; Gate 0: RECUSADO — e é a recusa dele que impede os seis de correrem e que dá o exit code. \
-             Nenhum dos seis deu negativo: nenhum foi invocado."
-        }
+        "{}",
+        t_fmt_for(
+            locale,
+            "verify.report.summary",
+            &[
+                ("passed", &passed_s),
+                ("total", &total_s),
+                ("failed", &failed_s),
+                ("skipped", &skipped_s),
+                ("gate0_suffix", gate0_suffix),
+            ],
+        )
     );
 
     let non_passed: Vec<&Gate> = gates
@@ -529,33 +584,42 @@ fn print_report(
         .collect();
 
     if args.strict && !non_passed.is_empty() {
+        let count_s = non_passed.len().to_string();
         println!();
         println!(
-            "strict: {} gate(s) não passaram, e --strict exige todos:",
-            non_passed.len()
+            "{}",
+            t_fmt_for(
+                locale,
+                "verify.report.strict_heading",
+                &[("count", &count_s)],
+            )
         );
         for gate in &non_passed {
             println!(
                 "  {} {:<13} {}",
-                gate.status.mark(),
+                gate.status.mark(locale),
                 gate.name,
                 gate.summary
             );
         }
-        // O `--strict` deste CLI não pode devolver 0 hoje. Dizer isso é mais útil
-        // do que deixar o utilizador procurar a causa.
-        if non_passed.iter().any(|gate| gate.name == "consistência") {
-            println!(
-                "  nota: o gate `consistência` nunca passa — o core não tem verificador de prova de \
-                 consistência (crates/arkhe-verify/src/lib.rs:54-57). Com --strict, este CLI não devolve \
-                 exit 0 enquanto essa verificação não existir no core."
-            );
+        let consistency_name = t_for(locale, "verify.gate.consistency");
+        if non_passed.iter().any(|gate| gate.name == consistency_name) {
+            println!("{}", t_for(locale, "verify.report.strict_consistency_note"));
         }
     } else if failed > 0 {
+        let exit_code = EXIT_GATES.to_string();
         println!();
         println!(
-            "nota: {failed} gate(s) falharam. Um gate que correu e deu negativo sai com {EXIT_GATES} \
-             mesmo sem --strict; --strict é o que trata os {skipped} gate(s) não avaliados como falha também."
+            "{}",
+            t_fmt_for(
+                locale,
+                "verify.report.failed_note",
+                &[
+                    ("failed", &failed_s),
+                    ("exit_code", &exit_code),
+                    ("skipped", &skipped_s),
+                ],
+            )
         );
     }
 }
@@ -581,41 +645,22 @@ fn gate_0_refused_gates() -> Vec<Gate> {
     let not_run =
         |name: &'static str| Gate::skipped(name, NOT_RUN_AFTER_GATE_0, NOT_RUN_AFTER_GATE_0_REASON);
     vec![
-        not_run("cabeçalho"),
-        not_run("digest"),
-        not_run("assinatura"),
-        not_run("inclusão"),
-        not_run("quórum"),
-        not_run("consistência"),
+        not_run("verify.gate.header"),
+        not_run("verify.gate.digest"),
+        not_run("verify.gate.signature"),
+        not_run("verify.gate.inclusion"),
+        not_run("verify.gate.quorum"),
+        not_run("verify.gate.consistency"),
     ]
 }
 
-/// Imprime o **Gate 0**: `arkhe_verify::sanitize::sanitize_gguf_with_limits`
-/// (`sanitize.rs:590`).
-///
-/// # Porque ele é um bloco e não uma linha da lista dos seis gates
-///
-/// O Gate 0 é o que decide se os outros correm, e o relatório diz isso na
-/// primeira linha depois do cabeçalho. Mas ele **não** entra na lista dos seis
-/// nem no `resumo: N de 6 gates passaram`, e a razão não é estética: o contrato
-/// do resumo de seis gates está fixado nos testes que já existiam
-/// (`tests/cli_test.rs:243`, `:392`, `:403` — o `1 de 6`, o `5 de 6` e a contagem
-/// de marcas `[ ok ]`), e este trabalho não altera testes pré-existentes. O
-/// Gate 0 tem também mais a dizer do que cabe numa linha: dois orçamentos
-/// independentes, os limites que correram e o layout que ele localizou. O
-/// veredito dele tem vocabulário próprio (`passou`/`RECUSADO`) justamente para
-/// não ser confundido com uma das seis marcas.
-///
-/// O que ele mede não é o conteúdo do modelo — é se a estrutura que o ficheiro
-/// **declara** cabe nos bytes que ele **tem**, antes de qualquer alocação
-/// guiada por essa declaração. Um veredito positivo aqui não diz nada sobre o
-/// modelo; um negativo diz que não se deve ler mais nada dele.
-///
-/// `limits` é o que o `run` passou ao Gate 0: o bloco imprime os limites que
-/// correram, não uma cópia deles numa frase.
-fn print_gate_0(report: &SanitizeReport, limits: &SanitizeLimits, verbose: bool) {
-    println!("Gate 0 — sanitização dos metadados (corre antes dos gates abaixo):");
+fn print_gate_0(locale: Locale, report: &SanitizeReport, limits: &SanitizeLimits, verbose: bool) {
+    println!("{}", t_for(locale, "verify.gate0.heading"));
     if report.ok {
+        let kv = report.kv_pairs_walked.to_string();
+        let tensors = report.tensors_walked.to_string();
+        let meta_bytes = report.metadata_bytes.to_string();
+        let decoded_bytes = report.decoded_metadata_bytes.to_string();
         println!(
             "  passou: 0 limites excedidos — {} pares chave-valor e {} tensor(es) percorridos, \
              {} byte(s) de metadados lidos e {} decodificados",
@@ -625,19 +670,42 @@ fn print_gate_0(report: &SanitizeReport, limits: &SanitizeLimits, verbose: bool)
             report.decoded_metadata_bytes,
         );
     } else {
+        let cause = report
+            .rejection
+            .as_ref()
+            .map(ToString::to_string)
+            .unwrap_or_else(|| t_for(locale, "verify.gate0.refused_unknown").to_string());
         println!(
-            "  RECUSADO: {}",
-            report
-                .rejection
-                .as_ref()
-                .map(ToString::to_string)
-                .unwrap_or_else(|| "recusado sem causa reportada".to_string())
+            "{}",
+            t_fmt_for(locale, "verify.gate0.refused", &[("cause", &cause)])
         );
     }
 
     if !verbose {
         return;
     }
+
+    let version = field(report.version);
+    let meta_bytes = report.metadata_bytes.to_string();
+    let max_meta = limits.max_metadata_size.to_string();
+    let decoded_bytes = report.decoded_metadata_bytes.to_string();
+    let max_decoded = limits.max_decoded_metadata_size.to_string();
+    let kv = report.kv_pairs_walked.to_string();
+    let declared_kv = field(report.declared_kv_count);
+    let tensors = report.tensors_walked.to_string();
+    let declared_tensors = field(report.declared_tensor_count);
+    let offset = field(report.data_offset);
+    let available = field(report.data_bytes_available);
+    let max_offset = field(report.max_tensor_offset);
+    let seen = report.max_array_nesting_seen.to_string();
+    let limit = limits.max_array_nesting.to_string();
+    let max_string_len = limits.max_string_len.to_string();
+    let max_array_elements = limits.max_array_elements.to_string();
+    let max_array_nesting = limits.max_array_nesting.to_string();
+    let max_kv_pairs = limits.max_kv_pairs.to_string();
+    let max_tensor_count = limits.max_tensor_count.to_string();
+    let max_tensor_dims = limits.max_tensor_dims.to_string();
+    let max_tensor_dim_value = limits.max_tensor_dim_value.to_string();
 
     println!(
         "              versão: {} (o mesmo leitor do gate `cabeçalho`: \
@@ -666,29 +734,37 @@ fn print_gate_0(report: &SanitizeReport, limits: &SanitizeLimits, verbose: bool)
         field(report.max_tensor_offset),
     );
     println!(
-        "              aninhamento de arrays: máximo {} (limite {})",
-        report.max_array_nesting_seen, limits.max_array_nesting,
+        "{}",
+        t_fmt_for(
+            locale,
+            "verify.gate0.walk",
+            &[
+                ("kv", &kv),
+                ("declared_kv", &declared_kv),
+                ("tensors", &tensors),
+                ("declared_tensors", &declared_tensors),
+            ],
+        )
     );
     println!(
-        "              limites: max_string_len={}, max_array_elements={}, max_array_nesting={}, \
-         max_kv_pairs={}, max_tensor_count={}, max_tensor_dims={}, max_tensor_dim_value={}, \
-         max_metadata_size={} B, max_decoded_metadata_size={} B",
-        limits.max_string_len,
-        limits.max_array_elements,
-        limits.max_array_nesting,
-        limits.max_kv_pairs,
-        limits.max_tensor_count,
-        limits.max_tensor_dims,
-        limits.max_tensor_dim_value,
-        limits.max_metadata_size,
-        limits.max_decoded_metadata_size,
+        "{}",
+        t_fmt_for(
+            locale,
+            "verify.gate0.data_section",
+            &[
+                ("offset", &offset),
+                ("available", &available),
+                ("max_offset", &max_offset),
+            ],
+        )
     );
     println!(
-        "              fonte: arkhe_verify::sanitize::sanitize_gguf_with_limits \
-         (crates/arkhe-verify/src/sanitize.rs:590), invocado com SanitizeLimits::default() \
-         (sanitize.rs:227). O percurso é sobre os bytes crus: cada fim de campo passa por \
-         `usize::try_from`/`checked_add`/`checked_mul`, e nenhum valor declarado é usado como \
-         capacidade de alocação (sanitize.rs:63-74)."
+        "{}",
+        t_fmt_for(
+            locale,
+            "verify.gate0.nesting",
+            &[("seen", &seen), ("limit", &limit)],
+        )
     );
     println!(
         "              não medido por este bloco: a extensão dos dados dos tensores. O tamanho em \
@@ -696,69 +772,84 @@ fn print_gate_0(report: &SanitizeReport, limits: &SanitizeLimits, verbose: bool)
          crate — o que o Gate 0 valida é o deslocamento declarado de cada tensor contra os bytes da \
          seção de dados (sanitize.rs:48-62)."
     );
+    println!("{}", t_for(locale, "verify.gate0.source"));
+    println!("{}", t_for(locale, "verify.gate0.not_measured"));
 }
 
-/// O gate do cabeçalho: `arkhe_verify::gguf::parse_header` (`gguf.rs:192`).
-///
-/// É o único gate que corre sempre — não depende de manifesto nem de trust root.
-fn header_gate(header: &GgufHeaderReport) -> Gate {
+fn header_gate(locale: Locale, header: &GgufHeaderReport) -> Gate {
+    let name = t_for(locale, "verify.gate.header");
+    let version = field(header.version);
+    let tensors = field(header.tensor_count);
+    let kv = field(header.metadata_kv_count);
+
     let gate = if header.ok {
         Gate::passed(
-            "cabeçalho",
-            format!(
-                "versão {}, {} tensores, {} pares chave-valor",
-                field(header.version),
-                field(header.tensor_count),
-                field(header.metadata_kv_count)
+            name,
+            t_fmt_for(
+                locale,
+                "verify.header.passed",
+                &[("version", &version), ("tensors", &tensors), ("kv", &kv)],
             ),
         )
     } else {
         Gate::failed(
-            "cabeçalho",
+            name,
             match &header.error {
-                Some(cause) => format!("recusado: {cause}"),
-                None => "recusado sem causa reportada".to_string(),
+                Some(cause) => t_fmt_for(locale, "verify.header.failed", &[("cause", cause)]),
+                None => t_for(locale, "verify.header.failed_unknown").to_string(),
             },
         )
     };
 
-    gate.detail(format!("bytes disponíveis: {}", header.available_bytes))
-        .detail(format!(
-            "magic `GGUF`: {}",
-            if header.magic_ok { "presente" } else { "ausente" }
-        ))
-        .detail(format!(
-            "versão declarada: {} (versões interpretadas: {:?})",
-            field(header.version),
-            arkhe_verify::gguf::SUPPORTED_VERSIONS
-        ))
-        .detail(format!("tensores: {}", field(header.tensor_count)))
-        .detail(format!("pares chave-valor: {}", field(header.metadata_kv_count)))
-        .detail(
-            "fonte: arkhe_verify::gguf::parse_header (crates/arkhe-verify/src/gguf.rs:192). Um \
-             cabeçalho válido não é um modelo válido: o leitor lê 24 bytes de estrutura e não olha os \
-             pares chave-valor, os descritores de tensor nem o bloco de dados (gguf.rs:41-58).",
-        )
+    let bytes = header.available_bytes.to_string();
+    let magic_state = if header.magic_ok {
+        t_for(locale, "verify.header.magic_present")
+    } else {
+        t_for(locale, "verify.header.magic_absent")
+    };
+    let supported = format!("{:?}", arkhe_verify::gguf::SUPPORTED_VERSIONS);
+
+    gate.detail(t_fmt_for(
+        locale,
+        "verify.header.detail_bytes",
+        &[("bytes", &bytes)],
+    ))
+    .detail(t_fmt_for(
+        locale,
+        "verify.header.detail_magic",
+        &[("state", magic_state)],
+    ))
+    .detail(t_fmt_for(
+        locale,
+        "verify.header.detail_version",
+        &[("version", &version), ("supported", &supported)],
+    ))
+    .detail(t_fmt_for(
+        locale,
+        "verify.header.detail_tensors",
+        &[("tensors", &tensors)],
+    ))
+    .detail(t_fmt_for(locale, "verify.header.detail_kv", &[("kv", &kv)]))
+    .detail(t_for(locale, "verify.header.detail_source"))
 }
 
-/// O gate do digest: o SHA-256 do ficheiro contra o `payload_sha256_hex` que o
-/// manifesto declara, **e** a identidade dos bytes do payload.
-///
-/// Sem manifesto, o digest é calculado e impresso — é o valor que se publica
-/// num manifesto (`gguf.rs:320-328`) —, mas o gate fica `Skipped`: não houve
-/// comparação nenhuma, e reportá-lo como passado seria fingir uma verificação
-/// que não aconteceu.
-fn digest_gate(standalone_digest: Option<&str>, report: Option<&GgufAttestationReport>) -> Gate {
-    let source = "fonte: digest: arkhe_verify::gguf::model_digest (crates/arkhe-verify/src/gguf.rs:326); \
-                  comparação: arkhe_verify::facade::verify_sha256 (facade.rs:51), ligada em gguf.rs:415";
+fn digest_gate(
+    locale: Locale,
+    standalone_digest: Option<&str>,
+    report: Option<&GgufAttestationReport>,
+) -> Gate {
+    let name = t_for(locale, "verify.gate.digest");
+    let source = t_for(locale, "verify.digest.source");
 
     let Some(report) = report else {
         let computed = standalone_digest.unwrap_or("");
         return Gate::skipped(
-            "digest",
-            format!(
-                "SHA-256 do modelo: {computed} — não avaliado: sem --manifest não há digest esperado, \
-                 e nada foi comparado"
+            locale,
+            name,
+            t_fmt_for(
+                locale,
+                "verify.digest.skipped_summary",
+                &[("computed", computed)],
             ),
             "nenhum digest esperado foi fornecido. O valor impresso é o digest calculado dos bytes do \
              arquivo, que é o que se publica num manifesto (`payload_sha256_hex`); sem `--manifest` não \
@@ -771,24 +862,21 @@ fn digest_gate(standalone_digest: Option<&str>, report: Option<&GgufAttestationR
     let computed = report.model_digest_hex.as_str();
 
     let Some(link) = report.link.as_ref() else {
-        return Gate::failed(
-            "digest",
-            "não avaliado: o manifesto não interpretou como atestação, então não há digest declarado",
-        )
-        .detail(source);
+        return Gate::failed(name, t_for(locale, "verify.digest.unparseable")).detail(source);
     };
 
     if !link.ok {
         return Gate::failed(
-            "digest",
-            format!(
-                "não confere: calculado {computed}, declarado `{}`",
-                link.expected_hex
+            name,
+            t_fmt_for(
+                locale,
+                "verify.digest.mismatch",
+                &[("computed", computed), ("expected", &link.expected_hex)],
             ),
         )
         .detail(match &link.error {
-            Some(error) => format!("causa: {error}"),
-            None => "causa: não reportada".to_string(),
+            Some(error) => t_fmt_for(locale, "verify.digest.cause", &[("error", error)]),
+            None => t_for(locale, "verify.digest.cause_unknown").to_string(),
         })
         .detail(source);
     }
@@ -801,10 +889,7 @@ fn digest_gate(standalone_digest: Option<&str>, report: Option<&GgufAttestationR
                  não são os bytes deste arquivo — a atestação não é sobre este arquivo"
             ),
         )
-        .detail(
-            "a identidade dos bytes é a checagem que não depende de resistência a colisão de hash \
-             (`gguf.rs:356-362`): um payload com o mesmo digest e bytes diferentes é recusado aqui.",
-        )
+        .detail(t_for(locale, "verify.digest.payload_mismatch_detail"))
         .detail(source);
     }
 
@@ -815,36 +900,35 @@ fn digest_gate(standalone_digest: Option<&str>, report: Option<&GgufAttestationR
              bytes do payload são os do arquivo"
         ),
     )
-    .detail(format!("calculado: {}", computed))
-    .detail(format!("declarado: {}", link.expected_hex))
+    .detail(t_fmt_for(
+        locale,
+        "verify.digest.detail_computed",
+        &[("computed", computed)],
+    ))
+    .detail(t_fmt_for(
+        locale,
+        "verify.digest.detail_declared",
+        &[("expected", &link.expected_hex)],
+    ))
     .detail(source)
 }
 
-/// Um estágio do pipeline da atestação, do relatório do core.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Stage {
-    /// Estágio 2: a assinatura do signatário, contra o trust root.
     Signature,
-    /// Estágio 3: a prova de inclusão Merkle RFC 6962.
     Inclusion,
-    /// Estágio 4: o quórum de witnesses distintos e confiáveis.
     Quorum,
 }
 
 impl Stage {
-    /// O nome do gate.
-    fn name(self) -> &'static str {
+    fn name(self, locale: Locale) -> &'static str {
         match self {
-            Stage::Signature => "assinatura",
-            Stage::Inclusion => "inclusão",
-            Stage::Quorum => "quórum",
+            Stage::Signature => t_for(locale, "verify.gate.signature"),
+            Stage::Inclusion => t_for(locale, "verify.gate.inclusion"),
+            Stage::Quorum => t_for(locale, "verify.gate.quorum"),
         }
     }
 
-    /// Se o estágio depende do trust root para ser avaliável.
-    ///
-    /// A inclusão **não** depende: a verificação RFC 6962 compara a prova com a
-    /// raiz declarada, e não consulta chave nenhuma.
     fn needs_trust_root(self) -> bool {
         match self {
             Stage::Signature | Stage::Quorum => true,
@@ -852,7 +936,6 @@ impl Stage {
         }
     }
 
-    /// O veredito do estágio, do relatório do core.
     fn verdict(self, report: &GgufAttestationReport) -> bool {
         match self {
             Stage::Signature => report.attestation.signature,
@@ -861,7 +944,6 @@ impl Stage {
         }
     }
 
-    /// A citação do estágio no core, para o detalhe.
     fn source(self) -> &'static str {
         match self {
             Stage::Signature => {
@@ -883,55 +965,39 @@ impl Stage {
     }
 }
 
-/// O gate de um estágio do pipeline da atestação.
-///
-/// Os três estágios vêm do **mesmo** `AttestationReport` do core, sem tradução:
-/// a `bool` de cada um é o veredito, e o CLI não o recalcula. O que o CLI
-/// acrescenta é a razão de um estágio não ser avaliável quando não é.
 fn stage_gate(
+    locale: Locale,
     stage: Stage,
     report: Option<&GgufAttestationReport>,
     trust_root: &TrustRoot,
 ) -> Gate {
-    let name = stage.name();
+    let name = stage.name(locale);
 
     let Some(report) = report else {
         return Gate::skipped(
+            locale,
             name,
-            "não avaliado: sem --manifest não há atestação a avaliar",
-            "sem `--manifest` não há assinatura, prova de inclusão nem witnesses — os três gates da \
-             atestação não têm entrada nenhuma. Passe `--manifest <path>` com a atestação no formato do \
-             core para os avaliar.",
+            t_for(locale, "verify.stage.no_manifest_summary"),
+            t_for(locale, "verify.stage.no_manifest_reason"),
         );
     };
 
-    // Com 0 chaves confiáveis, o `false` do core mede a ausência de confiança, e
-    // não a assinatura. Reportá-lo como falha diria algo que não foi medido.
     if stage.needs_trust_root() && trust_root.is_empty() {
+        let reason = if stage == Stage::Signature {
+            t_for(locale, "verify.stage.empty_trust_root_reason_signature")
+        } else {
+            t_for(locale, "verify.stage.empty_trust_root_reason_quorum")
+        };
         return Gate::skipped(
+            locale,
             name,
-            "não avaliado: trust root vazio (0 chaves — sem --trust-root)",
-            format!(
-                "o trust root tem 0 chaves, e o core recusa qualquer {} por chave fora do trust root. O \
-                 `false` que o pipeline devolve neste caso não mede a {}, mede que nenhuma chave é \
-                 confiável — reportá-lo como falha diria algo que não foi medido. Passe `--trust-root \
-                 <path>` com as chaves em que confia para avaliar este gate.",
-                if stage == Stage::Signature {
-                    "assinatura"
-                } else {
-                    "testemunha"
-                },
-                if stage == Stage::Signature {
-                    "assinatura"
-                } else {
-                    "reunião de testemunhas"
-                },
-            ),
+            t_for(locale, "verify.stage.empty_trust_root_summary"),
+            reason,
         )
-        .detail(format!(
-            "o pipeline devolveu `{}: false` com o trust root vazio; o veredito cru está impresso no \
-             bloco `core` acima.",
-            name
+        .detail(t_fmt_for(
+            locale,
+            "verify.stage.empty_trust_root_detail",
+            &[("name", name)],
         ))
         .detail(stage.source());
     }
@@ -940,28 +1006,18 @@ fn stage_gate(
         Gate::passed(
             name,
             match stage {
-                Stage::Signature => {
-                    "a assinatura do signatário confere e a chave está no trust root"
-                }
-                Stage::Inclusion => "a prova reconstrói a raiz declarada na posição declarada",
-                Stage::Quorum => "há quórum de witnesses distintos e confiáveis",
+                Stage::Signature => t_for(locale, "verify.stage.signature.passed"),
+                Stage::Inclusion => t_for(locale, "verify.stage.inclusion.passed"),
+                Stage::Quorum => t_for(locale, "verify.stage.quorum.passed"),
             },
         )
     } else {
         Gate::failed(
             name,
             match stage {
-                Stage::Signature => {
-                    "o estágio `signature` do pipeline recusou (assinatura inválida **ou** chave fora \
-                     do trust root)"
-                }
-                Stage::Inclusion => {
-                    "o estágio `inclusion` do pipeline recusou: a prova não reconstrói a raiz declarada"
-                }
-                Stage::Quorum => {
-                    "o estágio `quorum` do pipeline recusou: witnesses distintos e confiáveis \
-                     insuficientes, abaixo do limiar declarado ou do mínimo de 2 do core"
-                }
+                Stage::Signature => t_for(locale, "verify.stage.signature.failed"),
+                Stage::Inclusion => t_for(locale, "verify.stage.inclusion.failed"),
+                Stage::Quorum => t_for(locale, "verify.stage.quorum.failed"),
             },
         )
     };
@@ -969,24 +1025,12 @@ fn stage_gate(
     gate.detail(stage.source())
 }
 
-/// O gate da prova de consistência: **não implementado**, e o gate diz isso.
-///
-/// Não há função nenhuma no core para ligar aqui — `lib.rs:54-57` registra a
-/// ausência, e `RekorClient::consistency_proof` apenas busca os bytes. Escrever
-/// a verificação neste CLI seria duplicar lógica de verificação fora do core.
-fn consistency_gate() -> Gate {
+fn consistency_gate(locale: Locale) -> Gate {
     Gate::skipped(
-        "consistência",
-        "não implementado: o core não tem verificador de prova de consistência",
-        "não implementado, e o CLI **não** escreve a verificação que falta. O core não tem um \
-         verificador de prova de consistência entre tamanhos de árvore (crates/arkhe-verify/src/lib.rs:54-57), \
-         e `RekorClient::consistency_proof` apenas **busca** os bytes — verificá-los não está \
-         implementado em lugar nenhum. Um verificador escrito neste CLI seria uma segunda implementação \
-         de verificação fora do core, que é o que a arquitetura \"um core, duas cascas\" existe para \
-         impedir. Este gate nunca passa.",
+        locale,
+        t_for(locale, "verify.gate.consistency"),
+        t_for(locale, "verify.consistency.skipped_summary"),
+        t_for(locale, "verify.consistency.skipped_reason"),
     )
-    .detail(
-        "fonte: nenhuma. Não há função do core para ligar — o gate reporta a ausência em vez de fingir \
-         sucesso.",
-    )
+    .detail(t_for(locale, "verify.consistency.detail_source"))
 }

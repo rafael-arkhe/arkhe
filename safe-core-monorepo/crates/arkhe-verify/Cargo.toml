@@ -13,6 +13,7 @@ repository.workspace = true
 # funções `*_inner` — a casca `#[wasm_bindgen]` é a outra. Nada de verificação é
 # reimplementado aqui.
 [dependencies]
+arkhe-l10n = { path = "../arkhe-l10n" }
 arkhe-verify-primitives = { path = "../arkhe-verify-primitives" }
 arkhe-verify-wasm = { path = "../arkhe-verify-wasm" }
 # O `calibration` transporta o `TypedValue` do core como carga da decisão. É o
