@@ -44,7 +44,7 @@ impl QArtEngine {
         }
     }
 
-    pub fn process_art_block(&mut self, data: &[u8], block_number: u64) -> Option<ArtBlockHeader> {
+    pub fn process_art_block(&mut self, data: &[u8], _block_number: u64) -> Option<ArtBlockHeader> {
         if data.len() < core::mem::size_of::<ArtBlockHeader>() {
             return None;
         }

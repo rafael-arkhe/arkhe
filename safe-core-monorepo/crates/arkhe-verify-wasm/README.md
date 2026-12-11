@@ -30,9 +30,14 @@ cargo check --target wasm32-unknown-unknown -p arkhe-verify-wasm
 # Testes nativos (a lógica é Rust normal; ver `crate-type` abaixo):
 cargo test -p arkhe-verify-wasm
 
-# O .wasm + glue JS:
+# O .wasm + glue JS (alvo `web`):
 cargo build --release --target wasm32-unknown-unknown -p arkhe-verify-wasm
 wasm-bindgen --target web --out-dir pkg \
+  target/wasm32-unknown-unknown/release/arkhe_verify_wasm.wasm
+
+# Artefato consumido pelo `arkhe-ui` (`pkg-web/`, não rastreado no git;
+# automatizado por `npm run build:wasm` dentro de `arkhe-ui/`):
+wasm-bindgen --target web --out-dir crates/arkhe-verify-wasm/pkg-web \
   target/wasm32-unknown-unknown/release/arkhe_verify_wasm.wasm
 ```
 

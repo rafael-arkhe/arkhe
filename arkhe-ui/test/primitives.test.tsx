@@ -1,6 +1,6 @@
 import axe from 'axe-core';
 import { describe, expect, it, vi } from 'vitest';
-import { createRef } from 'react';
+import { act, createRef } from 'react';
 
 import {
   Badge,
@@ -11,13 +11,17 @@ import {
   CardFooter,
   CardHeader,
   CardTitle,
+  FileDropzone,
   IconButton,
   Input,
+  Textarea,
   badgeVariants,
   buttonVariants,
   cardVariants,
+  fileDropzoneVariants,
   iconButtonVariants,
   inputVariants,
+  textareaVariants,
   type CardTitleProps,
   type HeadingTag,
 } from '../src/components/primitives';
@@ -27,9 +31,7 @@ import { click, render } from './render';
 describe('cn()', () => {
   it('junta classes e resolve conflitos do Tailwind (a última vence)', () => {
     expect(cn('p-2', 'p-4')).toBe('p-4');
-    expect(cn('text-sm', false && 'hidden', undefined, 'font-medium')).toBe(
-      'text-sm font-medium',
-    );
+    expect(cn('text-sm', false && 'hidden', undefined, 'font-medium')).toBe('text-sm font-medium');
   });
 });
 
@@ -162,7 +164,9 @@ describe('Input', () => {
 
   it('aceita valor controlado', () => {
     const { container } = render(<Input aria-label="x" value="arkhe" readOnly />);
-    expect((container.querySelector('[data-slot="input"]') as HTMLInputElement).value).toBe('arkhe');
+    expect((container.querySelector('[data-slot="input"]') as HTMLInputElement).value).toBe(
+      'arkhe',
+    );
   });
 });
 
@@ -296,6 +300,131 @@ describe('Card', () => {
         values: ['heading-order', 'empty-heading', 'page-has-heading-one'],
       },
     });
+    expect(results.violations).toEqual([]);
+  });
+});
+
+describe('Textarea', () => {
+  it('renderiza com data-slot, variantes, tamanhos e paridade de foco/erro com Input', () => {
+    for (const variant of ['default', 'strong'] as const) {
+      for (const size of ['sm', 'md', 'lg'] as const) {
+        const { container } = render(
+          <Textarea variant={variant} size={size} aria-label="json" />,
+        );
+        const el = container.querySelector('[data-slot="textarea"]') as HTMLTextAreaElement;
+        expect(el.tagName).toBe('TEXTAREA');
+        expect(el.getAttribute('data-variant')).toBe(variant);
+        expect(el.getAttribute('data-size')).toBe(size);
+        expect(el.className).toBe(cn(textareaVariants({ variant, size })));
+        expect(el.className).toContain('focus-ring');
+        expect(el.className).not.toContain('outline-none');
+      }
+    }
+  });
+
+  it('suporta monospace, aria-invalid e encaminhamento de ref', () => {
+    const ref = createRef<HTMLTextAreaElement>();
+    const { container } = render(
+      <Textarea ref={ref} monospace aria-invalid="true" aria-label="json" />,
+    );
+    const el = container.querySelector('[data-slot="textarea"]')!;
+    expect(ref.current).toBeInstanceOf(HTMLTextAreaElement);
+    expect(el.className).toContain('font-mono');
+    expect(el.className).toContain('aria-invalid:border-danger');
+    expect(el.className).toContain('aria-invalid:outline-danger');
+  });
+});
+
+describe('FileDropzone', () => {
+  it('abre o selector nativo ao clicar ou pressionar Enter / Space', () => {
+    const onFilesSelected = vi.fn();
+    const { container } = render(
+      <FileDropzone
+        label="Arraste ficheiros"
+        description="Apenas .json"
+        onFilesSelected={onFilesSelected}
+      />,
+    );
+
+    const zone = container.querySelector('[data-slot="file-dropzone"]') as HTMLDivElement;
+    const input = container.querySelector('[data-slot="file-dropzone-input"]') as HTMLInputElement;
+    const clickSpy = vi.spyOn(input, 'click');
+
+    expect(zone.getAttribute('role')).toBe('button');
+    expect(zone.getAttribute('tabindex')).toBe('0');
+    expect(zone.className).toContain('focus-ring');
+
+    click(zone);
+    expect(clickSpy).toHaveBeenCalledTimes(1);
+
+    zone.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    expect(clickSpy).toHaveBeenCalledTimes(2);
+
+    zone.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }));
+    expect(clickSpy).toHaveBeenCalledTimes(3);
+  });
+
+  it('encaminha ficheiros soltos, aplica estado dragOver e respeita disabled', () => {
+    const onFilesSelected = vi.fn();
+    const { container } = render(
+      <FileDropzone
+        label="Arraste ficheiros"
+        onFilesSelected={onFilesSelected}
+        statusAnnouncement="ficheiro carregado"
+        errorAnnouncement="erro de ficheiro"
+      />,
+    );
+
+    const zone = container.querySelector('[data-slot="file-dropzone"]')!;
+    const file = new File(['{}'], 'attestation.json', { type: 'application/json' });
+
+    const enterEvent = new Event('dragenter', { bubbles: true, cancelable: true });
+    act(() => {
+      zone.dispatchEvent(enterEvent);
+    });
+    expect(zone.getAttribute('data-state')).toBe('dragOver');
+
+    const leaveEvent = new Event('dragleave', { bubbles: true, cancelable: true });
+    act(() => {
+      zone.dispatchEvent(leaveEvent);
+    });
+    expect(zone.getAttribute('data-state')).toBe('idle');
+
+    const dropEvent = new Event('drop', { bubbles: true, cancelable: true }) as DragEvent;
+    Object.defineProperty(dropEvent, 'dataTransfer', { value: { files: [file] } });
+    act(() => {
+      zone.dispatchEvent(dropEvent);
+    });
+    expect(onFilesSelected).toHaveBeenCalledWith([file]);
+
+    expect(
+      container.querySelector('[data-slot="file-dropzone-status"]')?.getAttribute('aria-live'),
+    ).toBe('polite');
+    expect(
+      container.querySelector('[data-slot="file-dropzone-error"]')?.getAttribute('role'),
+    ).toBe('alert');
+    expect(fileDropzoneVariants({ state: 'dragOver' })).toContain('border-brand');
+
+    const disabledCallback = vi.fn();
+    const disabledRender = render(
+      <FileDropzone label="Desactivado" disabled onFilesSelected={disabledCallback} />,
+    );
+    const disabledZone = disabledRender.container.querySelector('[data-slot="file-dropzone"]')!;
+    expect(disabledZone.getAttribute('data-state')).toBe('disabled');
+    expect(disabledZone.getAttribute('tabindex')).toBe('-1');
+    disabledZone.dispatchEvent(dropEvent);
+    expect(disabledCallback).not.toHaveBeenCalled();
+  });
+
+  it('passa na auditoria axe-core sem elementos interactivos aninhados', async () => {
+    const { container } = render(
+      <FileDropzone
+        label="Arraste os ficheiros (.json)"
+        description="Máx. 5 MB por ficheiro"
+        onFilesSelected={() => {}}
+      />,
+    );
+    const results = await axe.run(container);
     expect(results.violations).toEqual([]);
   });
 });

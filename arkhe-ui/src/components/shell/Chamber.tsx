@@ -131,7 +131,10 @@ export function Chamber({
         >
           <div className="min-w-0">
             {heading !== undefined && (
-              <Heading id={headingId} className={cn(TEXT.label, headingTones[headingTone], 'truncate')}>
+              <Heading
+                id={headingId}
+                className={cn(TEXT.label, headingTones[headingTone], 'truncate')}
+              >
                 {heading}
               </Heading>
             )}

@@ -1036,12 +1036,262 @@ async fn dropping_broker_shuts_down_worker_thread_cleanly() {
             "worker thread should stay alive while cloned handle exists"
         );
 
-        drop(cloned);
+        if i % 2 == 0 {
+            let drop_start = std::time::Instant::now();
+            drop(cloned);
+            assert!(
+                drop_start.elapsed() < std::time::Duration::from_millis(50),
+                "dropping final journal handle should be non-blocking"
+            );
+        } else {
+            cloned.shutdown().await;
+        }
 
         #[cfg(target_os = "linux")]
+        {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+            while worker_proc_path.exists() && std::time::Instant::now() < deadline {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+            assert!(
+                !worker_proc_path.exists(),
+                "worker thread {worker_proc_path:?} leaked after closing final journal handle"
+            );
+        }
+    }
+
+    let _ = std::fs::remove_file(path);
+}
+
+#[tokio::test]
+async fn batched_commands_isolate_errors_and_panics_via_savepoints() {
+    let path = db();
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    conn.execute_batch("CREATE TABLE local_effect(value INTEGER NOT NULL)")
+        .unwrap();
+
+    let journal = AsyncSqliteDispatchJournal::open(&path).unwrap();
+
+    // Hold an external write lock so the worker blocks on the gate command while
+    // we enqueue all test commands into the channel for a single batched commit.
+    let (lock_tx, lock_rx) = std::sync::mpsc::sync_channel::<()>(1);
+    let (release_tx, release_rx) = std::sync::mpsc::sync_channel::<()>(1);
+    let lock_path = path.clone();
+    let lock_holder = std::thread::spawn(move || {
+        let lock_conn = rusqlite::Connection::open(&lock_path).unwrap();
+        lock_conn.execute_batch("BEGIN IMMEDIATE;").unwrap();
+        lock_tx.send(()).unwrap();
+        release_rx.recv().unwrap();
+        lock_conn.execute_batch("COMMIT;").unwrap();
+    });
+    lock_rx.recv().unwrap();
+
+    // 0. Gate command that causes the worker to block on BEGIN IMMEDIATE.
+    let mut j_gate = journal.clone();
+    let gate_task = tokio::spawn(async move {
+        j_gate
+            .reserve("gate", Digest32([1; 32]), Digest32([1; 32]))
+            .await
+    });
+    tokio::task::yield_now().await;
+    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+
+    // Enqueue commands in deterministic FIFO order while the worker is blocked on the gate.
+    // 1. Valid ReserveAuthenticated
+    let mut j1 = journal.clone();
+    let op1 = Digest32([10; 32]);
+    let bind1 = Digest32([11; 32]);
+    let nonce1 = Digest32([12; 32]);
+    let t1 = tokio::spawn(async move {
+        j1.reserve_authenticated("alice", op1, bind1, nonce1).await
+    });
+
+    // 2. TransactAuthenticated returning an error after writing to local_effect
+    let j2 = journal.clone();
+    let op2 = Digest32([20; 32]);
+    let bind2 = Digest32([21; 32]);
+    let nonce2 = Digest32([22; 32]);
+    let t2 = tokio::spawn(async move {
+        j2.transact_authenticated("alice", op2, bind2, nonce2, |tx| {
+            tx.execute("INSERT INTO local_effect VALUES(200)", [])
+                .map_err(|e| e.to_string())?;
+            Err("injected command error".into())
+        })
+        .await
+    });
+
+    // 3. TransactAuthenticated panicking after writing to local_effect
+    let j3 = journal.clone();
+    let op3 = Digest32([30; 32]);
+    let bind3 = Digest32([31; 32]);
+    let nonce3 = Digest32([32; 32]);
+    let t3 = tokio::spawn(async move {
+        j3.transact_authenticated("alice", op3, bind3, nonce3, |tx| {
+            tx.execute("INSERT INTO local_effect VALUES(300)", [])
+                .map_err(|e| e.to_string())?;
+            panic!("injected batch panic")
+        })
+        .await
+    });
+
+    // 4. Valid TransactAuthenticated after error + panic in the same batch
+    let j4 = journal.clone();
+    let op4 = Digest32([40; 32]);
+    let bind4 = Digest32([41; 32]);
+    let nonce4 = Digest32([42; 32]);
+    let t4 = tokio::spawn(async move {
+        j4.transact_authenticated("alice", op4, bind4, nonce4, |tx| {
+            tx.execute("INSERT INTO local_effect VALUES(400)", [])
+                .map_err(|e| e.to_string())?;
+            Ok(b"ok-4".to_vec())
+        })
+        .await
+    });
+
+    // 5 & 6. Reserve followed by Complete for the same slot inside the same batch
+    let mut j5 = journal.clone();
+    let mut j6 = journal.clone();
+    let op5 = Digest32([50; 32]);
+    let bind5 = Digest32([51; 32]);
+    let t5 = tokio::spawn(async move { j5.reserve("alice", op5, bind5).await });
+    let t6 = tokio::spawn(async move { j6.complete("alice", op5, bind5, b"receipt-5").await });
+
+    // Yield so every spawned task pushes its command into the bounded channel.
+    tokio::task::yield_now().await;
+
+    // Release external write lock so the gate finishes and commands 1..=6 execute in one batch.
+    release_tx.send(()).unwrap();
+    lock_holder.join().unwrap();
+
+    assert!(matches!(gate_task.await.unwrap().unwrap(), Reservation::Acquired));
+    assert!(matches!(t1.await.unwrap().unwrap(), Reservation::Acquired));
+    let err2 = t2.await.unwrap().unwrap_err();
+    assert_eq!(err2, "injected command error");
+    let err3 = t3.await.unwrap().unwrap_err();
+    assert!(
+        err3.contains("local transaction callback panicked") && err3.contains("injected batch panic"),
+        "unexpected panic error: {err3}"
+    );
+    assert_eq!(
+        t4.await.unwrap().unwrap(),
+        TransactionalResult::Executed(b"ok-4".to_vec())
+    );
+    assert!(matches!(t5.await.unwrap().unwrap(), Reservation::Acquired));
+    t6.await.unwrap().unwrap();
+
+    // Only command 4's local_effect row should exist (commands 2 and 3 rolled back).
+    let effect_values: Vec<i64> = {
+        let mut stmt = conn.prepare("SELECT value FROM local_effect ORDER BY value").unwrap();
+        stmt.query_map([], |r| r.get(0))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect()
+    };
+    assert_eq!(effect_values, vec![400]);
+
+    // Nonces from failed/panicked commands 2 and 3 must not be consumed.
+    let consumed_nonces: i64 = conn
+        .query_row(
+            "SELECT count(*) FROM broker_authenticated_consumption",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(consumed_nonces, 2); // only command 1 and command 4
+
+    // Command 5+6 should be persisted as COMPLETED with receipt-5.
+    let (status5, receipt5): (String, Option<Vec<u8>>) = conn
+        .query_row(
+            "SELECT status, receipt FROM broker_dispatch WHERE caller='alice' AND operation=?1",
+            [&op5.0[..]],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(status5, "COMPLETED");
+    assert_eq!(receipt5.as_deref(), Some(&b"receipt-5"[..]));
+
+    journal.shutdown().await;
+    let _ = std::fs::remove_file(path);
+}
+
+#[tokio::test]
+async fn dropping_journal_under_write_lock_does_not_block_async_runtime() {
+    let path = db();
+    let journal = AsyncSqliteDispatchJournal::open(&path).unwrap();
+
+    #[cfg(target_os = "linux")]
+    let worker_proc_path = {
+        let tid_slot = Arc::new(std::sync::Mutex::new(None));
+        let tid_writer = tid_slot.clone();
+        let res = journal
+            .transact_authenticated(
+                "probe",
+                Digest32([190; 32]),
+                Digest32([191; 32]),
+                Digest32([192; 32]),
+                move |_| {
+                    let link = std::fs::read_link("/proc/thread-self").unwrap();
+                    *tid_writer.lock().unwrap() = Some(link);
+                    Ok(vec![1])
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(res, TransactionalResult::Executed(vec![1]));
+        let link = tid_slot.lock().unwrap().take().unwrap();
+        std::path::PathBuf::from("/proc").join(link)
+    };
+
+    // Hold an external SQLite write lock for 200ms.
+    let (lock_tx, lock_rx) = std::sync::mpsc::sync_channel::<()>(1);
+    let lock_path = path.clone();
+    let lock_holder = std::thread::spawn(move || {
+        let lock_conn = rusqlite::Connection::open(&lock_path).unwrap();
+        lock_conn.execute_batch("BEGIN IMMEDIATE;").unwrap();
+        lock_tx.send(()).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        lock_conn.execute_batch("COMMIT;").unwrap();
+    });
+    lock_rx.recv().unwrap();
+
+    // Enqueue a write so the worker thread blocks inside SQLite BEGIN IMMEDIATE,
+    // then cancel the waiting task so `journal` is the final handle.
+    let mut blocked_handle = journal.clone();
+    let blocked_task = tokio::spawn(async move {
+        let _ = blocked_handle
+            .reserve_authenticated(
+                "operator",
+                Digest32([193; 32]),
+                Digest32([194; 32]),
+                Digest32([195; 32]),
+            )
+            .await;
+    });
+    tokio::task::yield_now().await;
+    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    blocked_task.abort();
+    let _ = blocked_task.await;
+
+    // Dropping the final handle must not block on the 200ms write lock.
+    let drop_start = std::time::Instant::now();
+    drop(journal);
+    let drop_elapsed = drop_start.elapsed();
+    assert!(
+        drop_elapsed < std::time::Duration::from_millis(50),
+        "dropping final journal handle blocked for {drop_elapsed:?} under 200ms write lock"
+    );
+
+    lock_holder.join().unwrap();
+
+    #[cfg(target_os = "linux")]
+    {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while worker_proc_path.exists() && std::time::Instant::now() < deadline {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
         assert!(
             !worker_proc_path.exists(),
-            "worker thread {worker_proc_path:?} leaked after dropping final journal handle"
+            "worker thread {worker_proc_path:?} did not exit after lock release"
         );
     }
 

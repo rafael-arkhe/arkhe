@@ -12,12 +12,14 @@ Resultado:
 
 Uso (na raiz do repo): python3 tools/scripts/check_workspace_hygiene.py [--expected ARQ]
 """
+
 from __future__ import annotations
 
 import argparse
 import subprocess
 import sys
 from pathlib import Path
+
 from tomllib import load
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -28,7 +30,9 @@ EXPECTED = ".github/workspace-hygiene-expected.txt"
 def declared_members(manifest: Path) -> set[str]:
     with manifest.open("rb") as fh:
         ws = load(fh)["workspace"]
-    return {str(path) for path in ws.get("members", []) if path.startswith(("packages/", "services/"))}
+    return {
+        str(path) for path in ws.get("members", []) if path.startswith(("packages/", "services/"))
+    }
 
 
 def committed_member_dirs(root: Path) -> set[str]:
@@ -52,12 +56,15 @@ def expected_missing(path: Path) -> set[str]:
 
 
 def cargo_metadata_smoke(root: Path) -> bool:
-    return subprocess.run(
-        ["cargo", "metadata", "--no-deps", "--format-version", "1"],
-        cwd=root / "arkhe-monorepo",
-        capture_output=True,
-        text=True,
-    ).returncode == 0
+    return (
+        subprocess.run(
+            ["cargo", "metadata", "--no-deps", "--format-version", "1"],
+            cwd=root / "arkhe-monorepo",
+            capture_output=True,
+            text=True,
+        ).returncode
+        == 0
+    )
 
 
 def main() -> int:
@@ -82,7 +89,9 @@ def main() -> int:
     unexpected = missing - expected
     announced_but_present = expected - missing
     if unexpected:
-        print("::error::workspace-hygiene REGRESSAO: membros declarados ausentes da arvore e fora do contrato:")
+        print(
+            "::error::workspace-hygiene REGRESSAO: membros declarados ausentes da arvore e fora do contrato:"
+        )
         for m in sorted(unexpected):
             print(f"  - {m}  (adicionar a .github/workspace-hygiene-expected.txt ou commitar)")
     if announced_but_present:
