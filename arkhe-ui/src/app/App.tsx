@@ -11,9 +11,10 @@ import {
   IconButton,
   Input,
   Textarea,
+  ThemeToggle,
 } from '@arkhe/ui';
 import { ChevronDown, ChevronRight, X } from 'lucide-react';
-import { type FormEvent, useCallback, useEffect, useId, useState } from 'react';
+import { type FormEvent, useCallback, useEffect, useState } from 'react';
 
 import { PT_PT } from '../i18n/pt-PT';
 import {
@@ -76,7 +77,8 @@ export function App() {
   const [intakeAnnouncement, setIntakeAnnouncement] = useState('');
   const [manualOpen, setManualOpen] = useState(false);
   const [report, setReport] = useState<AttestationReport | null>(null);
-  const [failure, setFailure] = useState<MappedError | null>(null);
+  const [reportAnnouncementSeq, setReportAnnouncementSeq] = useState(0);
+  const [failure, setFailure] = useState<string | null>(null);
 
   const [nativeAvailable] = useState(nativeInspectionAvailable);
   const [modelPath, setModelPath] = useState('');
@@ -227,19 +229,33 @@ export function App() {
   );
 
   const onCheckUpdate = useCallback(() => {
-    if (checking) return;
+    if (!updaterAvailable || checking) return;
     setChecking(true);
     checkForUpdate().then((result) => {
       setUpdateCheck(result);
       setChecking(false);
     });
-  }, [checking]);
+  }, [updaterAvailable, checking]);
+
+  const reportStatus = failure === null && report !== null ? formatReportStatus(report) : '';
+  const inspectionStatus =
+    !inspecting && inspection !== null ? formatInspectionStatus(inspection) : '';
+  const updateStatus =
+    !checking && updateCheck !== null ? formatUpdateCheckStatus(updateCheck) : '';
 
   return (
     <div className="app">
       <header className="app__header">
-        <h1 className="app__title">{PT_PT.app.header.title}</h1>
-        <p className="app__lede">{PT_PT.app.header.lede}</p>
+        <div className="app__header-top">
+          <h1 className="app__title">Verificação de atestações</h1>
+          <ThemeToggle />
+        </div>
+        <p className="app__lede">
+          O veredito é calculado localmente por um módulo WebAssembly derivado do crate{' '}
+          <code className="app__code">arkhe-verify-wasm</code> (alvo{' '}
+          <code className="app__code">web</code>). Nada do que se escreve abaixo é enviado a um
+          servidor.
+        </p>
         <div className="app__badge-row" role="status" aria-live="polite" aria-atomic="true">
           <WasmStatusBadge state={wasm} />
         </div>
@@ -275,9 +291,9 @@ export function App() {
               <FileDropzone
                 accept=".json,application/json"
                 multiple
-                label={PT_PT.app.attestationForm.dropzoneLabel}
-                description={PT_PT.app.attestationForm.dropzoneDescription}
-                buttonLabel={PT_PT.app.attestationForm.dropzoneButton}
+                label="Arraste os ficheiros de atestação e trust root (.json) ou selecione do computador"
+                description="Classificação automática de atestação e trust root · Máx. 5 MB por ficheiro"
+                buttonLabel="Selecionar ficheiros"
                 invalid={intakeErrors.length > 0}
                 statusAnnouncement={intakeAnnouncement}
                 onFilesSelected={onFilesSelected}
@@ -294,10 +310,7 @@ export function App() {
               )}
 
               {attachedFiles.length > 0 && (
-                <ul
-                  className="app-intake__files"
-                  aria-label={PT_PT.app.attestationForm.loadedFilesAriaLabel}
-                >
+                <ul className="app-intake__files" aria-label="Ficheiros carregados">
                   {attachedFiles.map((file) => (
                     <li key={file.id} className="app-intake__file-row">
                       <div className="app-intake__file-info">
@@ -307,7 +320,7 @@ export function App() {
                       </div>
                       <IconButton
                         size="sm"
-                        aria-label={PT_PT.app.attestationForm.removeFileAriaLabel(file.name)}
+                        aria-label={`Remover ${file.name}`}
                         onClick={() => onRemoveFile(file)}
                       >
                         <X size={15} strokeWidth={1.75} aria-hidden="true" />
@@ -325,7 +338,7 @@ export function App() {
                   aria-controls="manual-json-editor"
                   onClick={() => setManualOpen((open) => !open)}
                 >
-                  <span>{PT_PT.app.attestationForm.manualEditorToggle}</span>
+                  <span>Editar JSON manualmente</span>
                   {manualOpen ? (
                     <ChevronDown
                       size={15}
@@ -346,7 +359,7 @@ export function App() {
                 <div id="manual-json-editor" className="app-disclosure__panel" hidden={!manualOpen}>
                   <div className="app-form__field">
                     <label htmlFor="attestation" className="app-form__label">
-                      {PT_PT.app.attestationForm.attestationLabel}
+                      Atestação (JSON)
                     </label>
                     <Textarea
                       id="attestation"
@@ -355,14 +368,14 @@ export function App() {
                       rows={6}
                       value={attestationJson}
                       onChange={(event) => setAttestationJson(event.target.value)}
-                      placeholder={PT_PT.app.attestationForm.attestationPlaceholder}
+                      placeholder='{"payload_b64":"…","merkle_root_hex":"…", …}'
                       autoComplete="off"
                       spellCheck={false}
                     />
                   </div>
                   <div className="app-form__field">
                     <label htmlFor="trust-root" className="app-form__label">
-                      {PT_PT.app.attestationForm.trustRootLabel}
+                      Trust root (JSON)
                     </label>
                     <Textarea
                       id="trust-root"
@@ -371,7 +384,7 @@ export function App() {
                       rows={4}
                       value={trustRootJson}
                       onChange={(event) => setTrustRootJson(event.target.value)}
-                      placeholder={PT_PT.app.attestationForm.trustRootPlaceholder}
+                      placeholder='["1f8f…c2","a30b…77"]'
                       autoComplete="off"
                       spellCheck={false}
                     />
@@ -381,10 +394,10 @@ export function App() {
             </CardContent>
             <CardFooter className="app-form__actions">
               <Button type="submit" disabled={!canVerify}>
-                {PT_PT.app.attestationForm.submitButton}
+                Verificar
               </Button>
               <Button type="button" variant="secondary" onClick={onLoadSample}>
-                {PT_PT.app.attestationForm.loadSampleButton}
+                Carregar exemplo válido
               </Button>
               <Button
                 type="button"
@@ -392,10 +405,10 @@ export function App() {
                 onClick={onTamperDemo}
                 disabled={wasm.kind !== 'ready'}
               >
-                {PT_PT.app.attestationForm.tamperDemoButton}
+                Simular adulteração
               </Button>
               <span className="app__hint" role="status" aria-live="polite">
-                {wasm.kind === 'loading' ? PT_PT.app.attestationForm.loadingHint : null}
+                {wasm.kind === 'loading' ? 'a carregar o verificador…' : null}
               </span>
             </CardFooter>
           </form>
@@ -404,15 +417,22 @@ export function App() {
         {failure !== null && (
           <Card variant="surface" role="alert">
             <CardHeader>
-              <CardTitle as="h2">{PT_PT.app.verificationFailureCard.title}</CardTitle>
-              <CardDescription>{failure.summary}</CardDescription>
+              <CardTitle as="h2">Falha ao verificar</CardTitle>
+              <CardDescription>
+                Isto não é um veredito: o verificador não chegou a produzir um relatório.
+              </CardDescription>
             </CardHeader>
-            <CardContent className="app-failure__body">
-              <p className="app-error-hint">{failure.hint}</p>
-              <TechnicalDetails
-                detail={failure.rawDetail}
-                ariaLabel={PT_PT.app.verificationFailureCard.detailsAriaLabel}
-              />
+            <CardContent>
+              {/* biome-ignore lint/a11y/useSemanticElements: scrollable <pre> keeps region role for axe scrollable-region-focusable */}
+              <pre
+                className="app-failure__detail"
+                // biome-ignore lint/a11y/noNoninteractiveTabindex: scrollable <pre> must be keyboard-focusable
+                tabIndex={0}
+                role="region"
+                aria-label="Detalhes do erro — verificação"
+              >
+                {failure}
+              </pre>
             </CardContent>
           </Card>
         )}
@@ -423,33 +443,44 @@ export function App() {
           <form onSubmit={onInspect} aria-busy={inspecting}>
             <CardHeader>
               <div className="app-result__heading">
-                <CardTitle as="h2">{PT_PT.app.ggufForm.title}</CardTitle>
+                <CardTitle as="h2">Modelo GGUF — núcleo nativo</CardTitle>
                 <Badge status={nativeAvailable ? 'verified' : 'pending'}>
-                  {nativeAvailable
-                    ? PT_PT.app.ggufForm.badgeAvailable
-                    : PT_PT.app.ggufForm.badgeUnavailable}
+                  {nativeAvailable ? 'núcleo nativo: disponível' : 'núcleo nativo: indisponível'}
                 </Badge>
               </div>
-              <CardDescription>{PT_PT.app.ggufForm.description}</CardDescription>
+              <CardDescription>
+                Lê o arquivo <em>no processo Rust</em> e devolve o SHA-256 e o cabeçalho dos{' '}
+                <strong>mesmos</strong> bytes, pelo comando{' '}
+                <code className="app__code">inspect_gguf_model</code>. Os bytes não atravessam o IPC
+                — é por isso que esta rota existe ao lado da do WASM.
+              </CardDescription>
             </CardHeader>
             <CardContent className="app-form__fields">
               <div className="app-form__field">
                 <label htmlFor="model-path" className="app-form__label">
-                  {PT_PT.app.ggufForm.pathLabel}
+                  Caminho do modelo
                 </label>
                 <Input
                   id="model-path"
                   name="model-path"
                   value={modelPath}
                   onChange={(event) => setModelPath(event.target.value)}
-                  placeholder={PT_PT.app.ggufForm.pathPlaceholder}
+                  placeholder="C:\modelos\modelo.gguf"
                   autoComplete="off"
                   spellCheck={false}
                 />
               </div>
+              {/*
+                Degradação honesta: fora do Tauri não há processo nativo. Diz-se o
+                que não está disponível e o que continua a funcionar, em vez de
+                esconder o formulário ou falhar em silêncio.
+              */}
               {!nativeAvailable && (
                 <p className="app__hint" role="note">
-                  {PT_PT.app.ggufForm.desktopRequiredNote}
+                  Não há processo nativo a atender: esta página está a correr fora do Tauri (no
+                  navegador), onde não existe acesso ao sistema de ficheiros. A verificação de
+                  atestações acima continua a funcionar — é WASM. Para inspeccionar um modelo,
+                  correr <code className="app__code">npm run tauri:dev</code>.
                 </p>
               )}
             </CardContent>
@@ -458,10 +489,10 @@ export function App() {
                 type="submit"
                 disabled={!nativeAvailable || modelPath.trim() === '' || inspecting}
               >
-                {PT_PT.app.ggufForm.submitButton}
+                Inspecionar
               </Button>
               <span className="app__hint" role="status" aria-live="polite">
-                {inspecting ? PT_PT.app.ggufForm.inspectingHint : null}
+                {inspecting ? 'a ler o arquivo…' : null}
               </span>
             </CardFooter>
           </form>
@@ -484,13 +515,20 @@ export function App() {
           {!updaterAvailable && (
             <CardContent>
               <p className="app__hint" role="note">
-                {PT_PT.app.updatesCard.desktopRequiredNote}
+                Não há processo nativo a atender o IPC: esta página está a correr fora do Tauri (no
+                navegador), onde não existe o runtime que fala com os relays. A verificação de
+                atestações acima continua a funcionar — é WASM. Para procurar actualizações, correr{' '}
+                <code className="app__code">npm run tauri:dev</code>.
               </p>
             </CardContent>
           )}
           <CardFooter>
-            <Button onClick={onCheckUpdate} disabled={checking} aria-busy={checking}>
-              {PT_PT.app.updatesCard.checkButton}
+            <Button
+              onClick={onCheckUpdate}
+              disabled={!updaterAvailable || checking}
+              aria-busy={checking}
+            >
+              Procurar actualizações
             </Button>
             <span className="app__hint" role="status" aria-live="polite">
               {checking ? PT_PT.app.updatesCard.checkingHint : null}
@@ -573,7 +611,7 @@ const VERDICTS = {
   error: { status: 'error', label: PT_PT.app.reportCard.verdicts.error },
 } as const;
 
-function ReportCard({ report }: { report: AttestationReport }) {
+function getReportVerdict(report: AttestationReport) {
   const failed = STAGES.filter((stage) => !report[stage.key]).length;
   const verdict = report.ok
     ? VERDICTS.verified
@@ -583,17 +621,13 @@ function ReportCard({ report }: { report: AttestationReport }) {
   const mappedError = report.error !== null ? mapVerificationError(report.error) : null;
 
   return (
-    <Card role="status" aria-live="polite">
+    <Card>
       <CardHeader>
         <div className="app-result__heading">
           <CardTitle as="h2">{PT_PT.app.reportCard.title}</CardTitle>
           <Badge status={verdict.status}>{verdict.label}</Badge>
         </div>
-        <CardDescription>
-          {report.ok
-            ? PT_PT.app.reportCard.allStagesPassed
-            : PT_PT.app.reportCard.stagesFailed(failed, STAGES.length)}
-        </CardDescription>
+        <CardDescription>{summary}</CardDescription>
       </CardHeader>
       <CardContent>
         <ul className="app-result__stages">
@@ -630,7 +664,7 @@ function ReportCard({ report }: { report: AttestationReport }) {
 function InspectionCard({ result }: { result: InspectionResult }) {
   if (result.kind === 'unavailable') {
     return (
-      <Card variant="surface" role="status">
+      <Card variant="surface">
         <CardHeader>
           <CardTitle as="h2">{PT_PT.app.inspectionCard.unavailableTitle}</CardTitle>
           <CardDescription>{PT_PT.app.inspectionCard.unavailableDescription}</CardDescription>
@@ -670,7 +704,7 @@ function InspectionReportCard({ inspection }: { inspection: ModelInspection }) {
   const mappedHeaderError = header.error !== null ? mapGgufError(header.error) : null;
 
   return (
-    <Card role="status" aria-live="polite">
+    <Card>
       <CardHeader>
         <div className="app-result__heading">
           <CardTitle as="h2">{PT_PT.app.inspectionCard.reportTitle}</CardTitle>
@@ -736,15 +770,25 @@ function InspectionReportCard({ inspection }: { inspection: ModelInspection }) {
   );
 }
 
-function UpdateResultCard({
-  result,
-  onRetry,
-  checking,
-}: {
-  result: UpdateCheck;
-  onRetry: () => void;
-  checking: boolean;
-}) {
+/**
+ * O resultado da consulta de actualizações — os cinco casos do
+ * [`UpdateCheck`](./updater-adapter.ts), cada um com o **seu próprio** texto.
+ *
+ * A separação que importa é entre `failed` e os dois "não há novidade"
+ * (`current` e `no-release`). Com os relays a não responder, o `check()`
+ * rejeita; apresentar isso como "está actualizado" seria trocar "não consegui
+ * perguntar" por "confirmei que não há nada" — a única resposta que este ecrã
+ * não pode dar. Os cartões de erro usam `role="alert"`, enquanto os restantes
+ * desfechos são anunciados pela região live pré-montada com `role="status"`.
+ *
+ * `no-release` tem cartão próprio por uma segunda razão, mais fina: o plugin
+ * devolve `Ok(None)` tanto para "nada publicado" como para "nenhum asset serve
+ * este alvo", e o README dele recomenda tratá-lo como "sem novidade" e ficar
+ * calado — bom conselho para um banner automático, insuficiente para uma
+ * consulta que o utilizador pediu. Aqui diz-se o que se sabe: não houve nada
+ * aplicável, e portanto não houve comparação de versões nenhuma.
+ */
+function UpdateResultCard({ result }: { result: UpdateCheck }) {
   if (result.kind === 'failed') {
     const mapped = mapUpdateError(result.message);
     return (
@@ -774,7 +818,7 @@ function UpdateResultCard({
 
   if (result.kind === 'unavailable') {
     return (
-      <Card variant="surface" role="status">
+      <Card variant="surface">
         <CardHeader>
           <div className="app-result__heading">
             <CardTitle as="h2">{PT_PT.app.updateResultCard.unavailableTitle}</CardTitle>
@@ -788,7 +832,7 @@ function UpdateResultCard({
 
   if (result.kind === 'no-release') {
     return (
-      <Card variant="surface" role="status">
+      <Card variant="surface">
         <CardHeader>
           <div className="app-result__heading">
             <CardTitle as="h2">{PT_PT.app.updateResultCard.noReleaseTitle}</CardTitle>
@@ -803,7 +847,7 @@ function UpdateResultCard({
   const available = result.kind === 'available';
 
   return (
-    <Card role="status" aria-live="polite">
+    <Card>
       <CardHeader>
         <div className="app-result__heading">
           <CardTitle as="h2">

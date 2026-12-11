@@ -24,6 +24,10 @@ on:
       - ".github/workspace-hygiene-expected.txt"
       - "tools/scripts/check_workspace_hygiene.py"
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 

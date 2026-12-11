@@ -86,12 +86,14 @@ describe('ModeToggle', () => {
     expect(q(container, '[data-testid="mode-expert"]').getAttribute('aria-pressed')).toBe('true');
   });
 
-  it('usa contorno de foco nativo sem outline-none', () => {
+  it('usa contorno de foco nativo sem outline-none e respeita alvo mínimo de 32px', () => {
     const { container } = render(<ModeToggle />);
     for (const id of ['mode-basic', 'mode-expert']) {
       const cls = q(container, `[data-testid="${id}"]`).className;
       expect(cls).toContain('focus-ring');
       expect(cls).not.toContain('outline-none');
+      expect(cls).toContain('min-h-8');
+      expect(cls).toContain('min-w-6');
     }
   });
 });
@@ -134,13 +136,14 @@ describe('TopNav', () => {
   it('usa contorno de controlo opaco e contorno de foco nativo na pesquisa, mantendo o divisor decorativo no header', () => {
     const { container } = render(<TopNav />);
     const header = q(container, '[data-slot="top-nav"]');
-    const searchWrapper = q(container, '[data-testid="topnav-search"]').parentElement!;
+    const desktopWrapper = q(container, '[data-testid="topnav-search"]').parentElement!;
     expect(header.className).toContain('border-border-default');
-    expect(searchWrapper.className).toContain('border-border-control');
-    expect(searchWrapper.className).toContain('focus-within:outline-2');
-    expect(searchWrapper.className).toContain('focus-within:outline-offset-2');
-    expect(searchWrapper.className).toContain('focus-within:outline-focus-ring');
-    expect(searchWrapper.className).not.toContain('focus-within:ring-');
+    expect(desktopWrapper.className).toContain('border-border-control');
+    expect(desktopWrapper.className).toContain('focus-within-ring');
+    expect(desktopWrapper.className).not.toContain('border-border-default');
+    expect(desktopWrapper.className).not.toContain('border-border-strong');
+    expect(desktopWrapper.className).not.toContain('ring-2');
+    expect(desktopWrapper.className).not.toContain('focus-within:ring-');
   });
 
   it('renderiza ModeToggle e propaga alterações de modo', () => {
@@ -164,9 +167,27 @@ describe('TopNav', () => {
     const mobileInput = q(container, '[data-testid="topnav-mobile-search"]');
     expect(document.activeElement).toBe(mobileInput);
 
+    const mobileForm = mobileInput.closest('form')!;
+    expect(mobileForm.className).toContain('border-border-control');
+    expect(mobileForm.className).toContain('focus-within-ring');
+    expect(mobileForm.className).not.toContain('border-border-default');
+    expect(mobileForm.className).not.toContain('border-border-strong');
+    expect(mobileForm.className).not.toContain('ring-2');
+    expect(mobileForm.className).not.toContain('focus-within:ring-');
+
     const closeBtn = q(container, '[data-testid="topnav-mobile-search-close"]');
+    expect(closeBtn.className).toContain('border-border-control');
     expect(closeBtn.className).toContain('focus-ring');
+    expect(closeBtn.className).not.toContain('border-border-default');
+    expect(closeBtn.className).not.toContain('border-border-strong');
+    expect(closeBtn.className).not.toContain('ring-2');
     expect(closeBtn.className).not.toContain('focus-visible:ring-');
+    expect(closeBtn.className).not.toContain('outline-none');
+
+    const mobileForm = mobileInput.closest('form')!;
+    expect(mobileForm.className).toContain('focus-within:outline-2');
+    expect(mobileForm.className).toContain('focus-within:outline-offset-2');
+    expect(mobileForm.className).toContain('focus-within:outline-focus-ring');
 
     act(() => {
       mobileInput.dispatchEvent(
@@ -176,6 +197,29 @@ describe('TopNav', () => {
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
     expect(container.querySelector('[data-testid="topnav-mobile-search"]')).toBeNull();
     expect(document.activeElement).toBe(toggle);
+  });
+
+  it('usa ícones vectoriais lucide-react distintos com aria-hidden="true" e sem glifos Unicode crus', () => {
+    const { container } = render(<TopNav />);
+    const text = texto(container);
+    for (const glyph of ['◈', '⌕', '▤', '▣']) {
+      expect(text).not.toContain(glyph);
+    }
+
+    const svgs = [...container.querySelectorAll('svg')];
+    expect(svgs.length).toBeGreaterThanOrEqual(5);
+    for (const svg of svgs) {
+      expect(svg.getAttribute('aria-hidden')).toBe('true');
+    }
+
+    // As três acções da barra usam ícones SVG distintos entre si.
+    const actionIconMarkup = ['Terminal Root', 'Kernel Shield', 'Vault Locked'].map((label) => {
+      const btn = q(container, `button[aria-label="${label}"]`);
+      const svg = q(btn, 'svg');
+      expect(svg.getAttribute('aria-hidden')).toBe('true');
+      return svg.innerHTML;
+    });
+    expect(new Set(actionIconMarkup).size).toBe(3);
   });
 
   it('encaminha Ctrl+K e Cmd+K para a pesquisa desktop ou mobile conforme o viewport', () => {
