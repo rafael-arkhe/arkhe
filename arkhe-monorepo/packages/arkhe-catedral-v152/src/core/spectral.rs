@@ -51,7 +51,13 @@ pub fn compute_anti_flatness(phi: &[f64], alpha: f64, max_samples: usize) -> f64
     let p_pow: Vec<f64> = p
         .iter()
         .take(sample_size)
-        .map(|&pi| if pi > 1e-12 { pi.powf(alpha - 1.0) } else { 0.0 })
+        .map(|&pi| {
+            if pi > 1e-12 {
+                pi.powf(alpha - 1.0)
+            } else {
+                0.0
+            }
+        })
         .collect();
 
     let mut total = 0.0;
@@ -75,10 +81,7 @@ pub fn compute_anti_flatness(phi: &[f64], alpha: f64, max_samples: usize) -> f64
 pub fn organize_in_shells(spectrum: &[f64]) -> BTreeMap<usize, Vec<f64>> {
     let mut shells: BTreeMap<usize, Vec<f64>> = BTreeMap::new();
     for (idx, &val) in spectrum.iter().enumerate() {
-        shells
-            .entry(handover_level(idx + 1))
-            .or_default()
-            .push(val);
+        shells.entry(handover_level(idx + 1)).or_default().push(val);
     }
     shells
 }

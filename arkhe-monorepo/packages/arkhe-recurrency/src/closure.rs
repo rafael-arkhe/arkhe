@@ -156,7 +156,11 @@ mod tests {
         let drive = smooth_drive(4, 80);
         let states = drive.clone();
         let rep = closure_depth(&states, &drive);
-        assert!(rep.depth < 0.1, "feedforward must score ~0, got {}", rep.depth);
+        assert!(
+            rep.depth < 0.1,
+            "feedforward must score ~0, got {}",
+            rep.depth
+        );
     }
 
     /// A system whose next state is dominated by its own (rotational) dynamics

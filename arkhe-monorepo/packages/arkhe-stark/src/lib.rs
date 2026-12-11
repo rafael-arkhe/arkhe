@@ -25,6 +25,7 @@
 //!
 //! Zero `unsafe` (lint `unsafe_code = deny`).
 
+#![warn(missing_docs)]
 use sha2::{Digest, Sha256};
 use sha3::{
     digest::{ExtendableOutput, Update, XofReader},

@@ -25,9 +25,8 @@ Implementação" section.
 | `proofs/lean/` | Lean 4 formalization of SC08 + 2 more invariants | **Type-checked** — `lake build`, 6/6 jobs, exit 0 (`../docs/verification/lake-build-web3-security-2026-07-11.txt`); see `proofs/lean/README.md` for exactly what's formalized and what isn't |
 | `contracts/` (Solidity) | `PQCVerifier.sol` (ECDSA + off-chain oracle attestation, no fabricated on-chain ML-DSA precompile) + `ERC20Vulnerable` reentrancy exploit test | **Not compiled/run** — no `forge`/`solc` here |
 
-## Two coexisting PQC backends
+## PQC backend
 
-`wallets::hybrid_wallet` depends on `arkhe-crypto-pqc` specifically. A
-second, independent PQC implementation, `arkhe-pqc-core`, also exists in
-this workspace but is not wired into this crate — see
-`../../docs/decisions/ADR-0001-two-pqc-crates.md` for why both exist.
+`wallets::hybrid_wallet` depends on `arkhe-crypto-pqc`, the sole
+post-quantum cryptography crate in this workspace — see
+`../../docs/decisions/ADR-0001-two-pqc-crates.md`.

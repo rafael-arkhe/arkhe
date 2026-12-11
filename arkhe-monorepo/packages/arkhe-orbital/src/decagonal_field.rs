@@ -119,10 +119,7 @@ mod tests {
             modes.push(field.current_mode().await);
         }
         // Período 4: fases 0.0, 0.25, 0.5, 0.75 → Explore apenas na fase 0.75.
-        let explore = modes
-            .iter()
-            .filter(|m| **m == FieldMode::Explore)
-            .count();
+        let explore = modes.iter().filter(|m| **m == FieldMode::Explore).count();
         assert_eq!(explore, 1);
         assert_eq!(modes.len() - explore, 3);
     }
@@ -136,7 +133,19 @@ mod tests {
         }
         // Período 8: fases 0..0.75 (0,0.125,0.25,0.375,0.5,0.625) → Exploit;
         // fases 0.75 e 0.875 → Explore.
-        assert_eq!(modes[..6].iter().filter(|m| **m == FieldMode::Explore).count(), 0);
-        assert_eq!(modes[6..].iter().filter(|m| **m == FieldMode::Explore).count(), 2);
+        assert_eq!(
+            modes[..6]
+                .iter()
+                .filter(|m| **m == FieldMode::Explore)
+                .count(),
+            0
+        );
+        assert_eq!(
+            modes[6..]
+                .iter()
+                .filter(|m| **m == FieldMode::Explore)
+                .count(),
+            2
+        );
     }
 }

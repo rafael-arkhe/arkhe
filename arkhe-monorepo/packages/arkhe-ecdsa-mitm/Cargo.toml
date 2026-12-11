@@ -14,5 +14,5 @@ thiserror = "2"
 [dev-dependencies]
 rand = "0.8"
 
-[lints.rust]
-unsafe_code = "deny"
+[lints]
+workspace = true

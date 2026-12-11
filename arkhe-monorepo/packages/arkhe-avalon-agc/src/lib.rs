@@ -247,7 +247,10 @@ where
         D: ReadBack,
     {
         let mut ev = self.set_gain(target_mv)?;
-        let read = self.dac.read_current_value().map_err(|_| AgcError::ReadBackMismatch)?;
+        let read = self
+            .dac
+            .read_current_value()
+            .map_err(|_| AgcError::ReadBackMismatch)?;
         ev.read_back_ok = Some(read == ev.dac_value);
         if ev.read_back_ok == Some(false) {
             core::hint::black_box(&ev); // keep the evidence opaque to callers
@@ -296,8 +299,11 @@ mod controller_tests {
 
     #[test]
     fn range_check_blocks() {
-        let mut ctrl =
-            AgcController::new(AgcConfig::DEFAULT, dac::ClosureDac::write_only(|_| Ok(())), || 0u64);
+        let mut ctrl = AgcController::new(
+            AgcConfig::DEFAULT,
+            dac::ClosureDac::write_only(|_| Ok(())),
+            || 0u64,
+        );
         assert_eq!(ctrl.set_gain(1300), Err(AgcError::VoltageOutOfRange));
         // A second, different value is fine when in range.
         let ev = ctrl.set_gain(10).expect("in range");
@@ -309,8 +315,11 @@ mod controller_tests {
         use std::cell::Cell;
         let t = Cell::new(0u64);
         // ClosureDac with a static read-back that matches what config maps.
-        let mut ctrl =
-            AgcController::new(AgcConfig::DEFAULT, dac::ClosureDac::with_static_readback(0), || t.get());
+        let mut ctrl = AgcController::new(
+            AgcConfig::DEFAULT,
+            dac::ClosureDac::with_static_readback(0),
+            || t.get(),
+        );
         let ev = ctrl.set_gain_verified(600).expect("in range");
         assert_eq!(ev.applied_mv, 600);
         assert_eq!(ev.dac_value, 744);

@@ -2,6 +2,7 @@ import axe from 'axe-core';
 import { act } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import type { HeadingTag } from '../src/components/primitives';
+import { LangText } from '../src/components/primitives';
 import { StatusBadge } from '../src/components/primitives/StatusBadge';
 import { Chamber } from '../src/components/shell/Chamber';
 import { ModeToggle } from '../src/components/shell/ModeToggle';
@@ -215,6 +216,41 @@ describe('TopNav', () => {
       return svg.innerHTML;
     });
     expect(new Set(actionIconMarkup).size).toBe(3);
+  });
+
+  it('marca as acções em inglês por omissão com lang="en" e permite compor LangText em rootLabel (WCAG 3.1.2)', async () => {
+    const { container } = render(
+      <TopNav
+        rootStatus="verified"
+        rootLabel={
+          <>
+            [ED25519: <LangText lang="en">ROOT VALIDATED</LangText>]
+          </>
+        }
+      />,
+    );
+
+    const rootBadge = q(container, '[data-testid="topnav-root-status"]');
+    expect(rootBadge.textContent).toBe('[ED25519: ROOT VALIDATED]');
+    expect(rootBadge.getAttribute('lang')).toBeNull();
+    const langSpan = q(rootBadge, 'span[lang="en"]');
+    expect(langSpan.textContent).toBe('ROOT VALIDATED');
+
+    for (const label of ['Terminal Root', 'Kernel Shield', 'Vault Locked']) {
+      const btn = q(container, `button[aria-label="${label}"]`);
+      expect(btn.getAttribute('lang')).toBe('en');
+      expect(btn.getAttribute('title')).toBe(label);
+    }
+
+    // Nomes próprios e rótulos em português não recebem lang="en".
+    const hitlBadge = q(container, '[data-testid="topnav-hitl"]');
+    expect(hitlBadge.getAttribute('lang')).toBeNull();
+    expect(hitlBadge.querySelector('[lang="en"]')).toBeNull();
+
+    const results = await axe.run(container, {
+      runOnly: { type: 'rule', values: ['valid-lang'] },
+    });
+    expect(results.violations).toEqual([]);
   });
 
   it('encaminha Ctrl+K e Cmd+K para a pesquisa desktop ou mobile conforme o viewport', () => {

@@ -57,7 +57,11 @@ pub fn allocate_rewards(
         let s = v / pool;
         hhi += s * s;
     }
-    Ok(IncentiveAllocation { reward_pool: pool, per_node, concentration: hhi })
+    Ok(IncentiveAllocation {
+        reward_pool: pool,
+        per_node,
+        concentration: hhi,
+    })
 }
 
 /// Sanções aplicadas por violação de invariantes.
@@ -90,27 +94,58 @@ mod tests {
     #[test]
     fn rewards_proportional_to_contribution() {
         let contributions = vec![
-            Contribution { node_id: "a".into(), data_bytes: 100.0, quality: 1.0, role_multiplier: 1.0 },
-            Contribution { node_id: "b".into(), data_bytes: 200.0, quality: 1.0, role_multiplier: 1.0 },
-            Contribution { node_id: "c".into(), data_bytes: 300.0, quality: 1.0, role_multiplier: 1.0 },
+            Contribution {
+                node_id: "a".into(),
+                data_bytes: 100.0,
+                quality: 1.0,
+                role_multiplier: 1.0,
+            },
+            Contribution {
+                node_id: "b".into(),
+                data_bytes: 200.0,
+                quality: 1.0,
+                role_multiplier: 1.0,
+            },
+            Contribution {
+                node_id: "c".into(),
+                data_bytes: 300.0,
+                quality: 1.0,
+                role_multiplier: 1.0,
+            },
         ];
         let alloc = allocate_rewards(600.0, &contributions).unwrap();
         assert!((alloc.per_node["a"] - 100.0).abs() < 1e-9);
         assert!((alloc.per_node["b"] - 200.0).abs() < 1e-9);
         assert!((alloc.per_node["c"] - 300.0).abs() < 1e-9);
-        assert!(alloc.is_concentration_safe(), "HHI={} com 3 faixas equilibradas deve ser seguro", alloc.concentration);
+        assert!(
+            alloc.is_concentration_safe(),
+            "HHI={} com 3 faixas equilibradas deve ser seguro",
+            alloc.concentration
+        );
     }
 
     #[test]
     fn empty_contributions_rejected() {
-        assert!(matches!(allocate_rewards(10.0, &[]), Err(IncentivesError::NoContributions)));
+        assert!(matches!(
+            allocate_rewards(10.0, &[]),
+            Err(IncentivesError::NoContributions)
+        ));
     }
 
     #[test]
     fn single_node_monopoly_barred() {
-        let c = vec![Contribution { node_id: "m".into(), data_bytes: 1.0, quality: 1.0, role_multiplier: 1.0 }];
+        let c = vec![Contribution {
+            node_id: "m".into(),
+            data_bytes: 1.0,
+            quality: 1.0,
+            role_multiplier: 1.0,
+        }];
         let alloc = allocate_rewards(1.0, &c).unwrap();
-        assert!(alloc.concentration >= 0.99, "HHI={} monopólio total", alloc.concentration);
+        assert!(
+            alloc.concentration >= 0.99,
+            "HHI={} monopólio total",
+            alloc.concentration
+        );
         // Note: 1 node → HHI = 1 > MAX. Concentração é um sinalizador, não barra.
         assert!(alloc.per_node["m"] - 1.0 < 1e-9);
     }

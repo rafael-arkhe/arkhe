@@ -9,3 +9,6 @@ description = "Hallucination detection — confidence estimation and semantic co
 arkhe-core = { path = "../arkhe-core" }
 serde = { workspace = true }
 tracing = { workspace = true }
+
+[lints]
+workspace = true

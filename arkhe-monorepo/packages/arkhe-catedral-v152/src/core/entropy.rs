@@ -7,7 +7,12 @@
 use crate::core::spectral::{compute_anti_flatness, godel_threshold};
 
 /// Entropia construtiva do espectro (I167).
-pub fn constructive_entropy(spectrum: &[f64], n_total: usize, n_handovers: usize, alpha: f64) -> f64 {
+pub fn constructive_entropy(
+    spectrum: &[f64],
+    n_total: usize,
+    n_handovers: usize,
+    alpha: f64,
+) -> f64 {
     let s_tilde = spectral_entropy(spectrum, n_total);
     let a = compute_anti_flatness(spectrum, alpha, 100);
     let phi_crit = godel_threshold(n_total);
@@ -26,7 +31,11 @@ pub fn spectral_entropy(spectrum: &[f64], n_total: usize) -> f64 {
         .iter()
         .map(|&pi| if pi > 0.0 { -pi * pi.log2() } else { 0.0 })
         .sum();
-    let log_n = if n_total > 0 { (n_total as f64).log2() } else { 0.0 };
+    let log_n = if n_total > 0 {
+        (n_total as f64).log2()
+    } else {
+        0.0
+    };
     shannon + log_n
 }
 

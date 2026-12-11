@@ -16,6 +16,5 @@ sha3 = { workspace = true }
 [dev-dependencies]
 # Deterministic host tests only; no hardware required.
 
-[lints.rust]
-unsafe_code = "deny"
-missing_docs = "warn"
+[lints]
+workspace = true

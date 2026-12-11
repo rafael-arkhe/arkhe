@@ -70,8 +70,16 @@ mod tests {
     #[test]
     fn clean_oam_beam_passes() {
         let modes = vec![
-            LaguerreMode { charge: 3, amplitude: 1.0, phase_rad: 0.0 },
-            LaguerreMode { charge: -1, amplitude: 0.01, phase_rad: 0.0 },
+            LaguerreMode {
+                charge: 3,
+                amplitude: 1.0,
+                phase_rad: 0.0,
+            },
+            LaguerreMode {
+                charge: -1,
+                amplitude: 0.01,
+                phase_rad: 0.0,
+            },
         ];
         let p = OamPurity::analyze(modes, 3);
         assert!(p.purity > 0.99, "pureza {:.4}", p.purity);
@@ -81,9 +89,21 @@ mod tests {
     #[test]
     fn mixed_beam_fails_threshold() {
         let modes = vec![
-            LaguerreMode { charge: 3, amplitude: 0.6, phase_rad: 0.0 },
-            LaguerreMode { charge: 1, amplitude: 0.8, phase_rad: 0.0 },
-            LaguerreMode { charge: -2, amplitude: 0.5, phase_rad: 0.0 },
+            LaguerreMode {
+                charge: 3,
+                amplitude: 0.6,
+                phase_rad: 0.0,
+            },
+            LaguerreMode {
+                charge: 1,
+                amplitude: 0.8,
+                phase_rad: 0.0,
+            },
+            LaguerreMode {
+                charge: -2,
+                amplitude: 0.5,
+                phase_rad: 0.0,
+            },
         ];
         let p = OamPurity::analyze(modes, 3);
         assert!(!p.exceeds_threshold);
@@ -93,8 +113,16 @@ mod tests {
     #[test]
     fn wrong_dominant_charge_fails() {
         let modes = vec![
-            LaguerreMode { charge: 2, amplitude: 1.0, phase_rad: 0.0 },
-            LaguerreMode { charge: 3, amplitude: 0.01, phase_rad: 0.0 },
+            LaguerreMode {
+                charge: 2,
+                amplitude: 1.0,
+                phase_rad: 0.0,
+            },
+            LaguerreMode {
+                charge: 3,
+                amplitude: 0.01,
+                phase_rad: 0.0,
+            },
         ];
         let p = OamPurity::analyze(modes, 3);
         assert_eq!(p.dominant_charge, 2);

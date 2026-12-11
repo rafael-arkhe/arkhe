@@ -30,8 +30,10 @@ pub struct PersistentStore<P: AsRef<Path>> {
 impl<P: AsRef<Path>> PersistentStore<P> {
     /// Open (creating if needed) the store directory.
     pub fn open(dir: P) -> Result<Self, StorageError> {
-        fs::create_dir_all(dir.as_ref())
-            .map_err(|e| StorageError::Io { path: dir.as_ref().display().to_string(), source: e })?;
+        fs::create_dir_all(dir.as_ref()).map_err(|e| StorageError::Io {
+            path: dir.as_ref().display().to_string(),
+            source: e,
+        })?;
         Ok(Self { dir })
     }
 
@@ -81,8 +83,14 @@ impl<P: AsRef<Path>> PersistentStore<P> {
 /// Storage failure modes.
 #[derive(Debug)]
 pub enum StorageError {
-    Io { path: String, source: std::io::Error },
-    Read { path: String, source: std::io::Error },
+    Io {
+        path: String,
+        source: std::io::Error,
+    },
+    Read {
+        path: String,
+        source: std::io::Error,
+    },
     ReadDir(std::io::Error),
     Encode(bincode::Error),
     Decode(bincode::Error),

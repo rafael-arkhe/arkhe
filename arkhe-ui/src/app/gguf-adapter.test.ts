@@ -176,6 +176,62 @@ describe('inspectGgufModel — dentro do Tauri', () => {
     expect(resultado.message).not.toContain('`');
     expect(resultado.message).not.toContain('inspect_gguf_model');
   });
+
+  it('devolve `cancelled` imediatamente se o AbortSignal já estiver abortado sem chamar `invoke`', async () => {
+    const controller = new AbortController();
+    controller.abort();
+
+    const resultado = await inspectGgufModel(CAMINHO, { signal: controller.signal });
+
+    expect(resultado).toEqual({ kind: 'cancelled' });
+    expect(mocks.invoke).not.toHaveBeenCalled();
+  });
+
+  it('devolve `cancelled` ao abortar durante um `invoke` pendente e ignora a resolução tardia', async () => {
+    let resolveInvoke!: (value: unknown) => void;
+    mocks.invoke.mockReturnValue(
+      new Promise((resolve) => {
+        resolveInvoke = resolve;
+      }),
+    );
+
+    const controller = new AbortController();
+    const pending = inspectGgufModel(CAMINHO, { signal: controller.signal, timeoutMs: 30_000 });
+    controller.abort();
+
+    const resultado = await pending;
+    expect(resultado).toEqual({ kind: 'cancelled' });
+
+    // Resolver tarde não altera o resultado nem lança erro.
+    resolveInvoke(RESPOSTA_VALIDA);
+    await Promise.resolve();
+  });
+
+  it('devolve `failed` com mensagem clara de timeout quando excede `timeoutMs`', async () => {
+    vi.useFakeTimers();
+    try {
+      let resolveInvoke!: (value: unknown) => void;
+      mocks.invoke.mockReturnValue(
+        new Promise((resolve) => {
+          resolveInvoke = resolve;
+        }),
+      );
+
+      const pending = inspectGgufModel(CAMINHO, { timeoutMs: 5000 });
+      await vi.advanceTimersByTimeAsync(5000);
+
+      const resultado = await pending;
+      expect(resultado.kind).toBe('failed');
+      if (resultado.kind !== 'failed') throw new Error('esperava `failed`');
+      expect(resultado.message).toContain('5s');
+      expect(resultado.message.toLowerCase()).toContain('timeout');
+
+      resolveInvoke(RESPOSTA_VALIDA);
+      await Promise.resolve();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe('inspectGgufModel — fora do Tauri', () => {

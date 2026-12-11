@@ -2,8 +2,8 @@
 //!
 //! Feature-gated behind `audit` (enabled by default).
 
-use serde::{Deserialize, Serialize};
 use crate::AuditEntry;
+use serde::{Deserialize, Serialize};
 
 /// Types of auditable events.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -56,7 +56,10 @@ pub struct AuditLog {
 
 impl AuditLog {
     pub fn new() -> Self {
-        Self { entries: Vec::new(), next_seq: 1 }
+        Self {
+            entries: Vec::new(),
+            next_seq: 1,
+        }
     }
 
     pub fn log_invariant_check(&mut self, timestamp: impl Into<String>, success: bool) {
@@ -74,13 +77,22 @@ impl AuditLog {
         self.append("rollback", success, None::<String>);
     }
 
-    pub fn log_event(&mut self, event_type: &AuditEventType, success: bool, detail: Option<String>) {
+    pub fn log_event(
+        &mut self,
+        event_type: &AuditEventType,
+        success: bool,
+        detail: Option<String>,
+    ) {
         self.append(event_type.label(), success, detail);
     }
 
     /// Log a host-side device↔host consciousness decision.
     pub fn log_consciousness_device_decision(&mut self, success: bool, detail: Option<String>) {
-        self.log_event(&AuditEventType::ConsciousnessDeviceDecision, success, detail);
+        self.log_event(
+            &AuditEventType::ConsciousnessDeviceDecision,
+            success,
+            detail,
+        );
     }
 
     pub fn append(&mut self, operation: impl Into<String>, success: bool, detail: Option<String>) {
@@ -116,6 +128,9 @@ impl AuditLog {
     }
 
     pub fn filter_by_operation(&self, operation: &str) -> Vec<&AuditEntry> {
-        self.entries.iter().filter(|e| e.operation == operation).collect()
+        self.entries
+            .iter()
+            .filter(|e| e.operation == operation)
+            .collect()
     }
 }

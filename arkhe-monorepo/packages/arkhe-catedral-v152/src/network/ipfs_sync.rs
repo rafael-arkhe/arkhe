@@ -72,12 +72,7 @@ impl ZenoVerifier {
     }
 
     /// Validação cruzada: ranging compatível e Φ ∈ [0,1].
-    pub fn cross_validate(
-        &self,
-        phi: f64,
-        remote_ranging: u64,
-        local_ranging: u64,
-    ) -> bool {
+    pub fn cross_validate(&self, phi: f64, remote_ranging: u64, local_ranging: u64) -> bool {
         if remote_ranging == 0 || local_ranging == 0 {
             return false;
         }
@@ -198,7 +193,12 @@ impl<B: IpfsBackend> DistributedLedger<B> {
 
     /// Handovers em cache por nó remoto.
     pub fn cache_for(&self, node_id: &str) -> Vec<SyncHandover> {
-        self.cache.lock().unwrap().get(node_id).cloned().unwrap_or_default()
+        self.cache
+            .lock()
+            .unwrap()
+            .get(node_id)
+            .cloned()
+            .unwrap_or_default()
     }
 
     pub fn node_id(&self) -> &str {

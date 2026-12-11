@@ -163,8 +163,8 @@ impl TemporalStateDaemon {
             let tick = inner.clock;
             inner.success_rate =
                 inner.alpha * (success as u8 as f64) + (1.0 - inner.alpha) * inner.success_rate;
-            inner.mean_latency_ms =
-                inner.alpha * perception.latency_ms as f64 + (1.0 - inner.alpha) * inner.mean_latency_ms;
+            inner.mean_latency_ms = inner.alpha * perception.latency_ms as f64
+                + (1.0 - inner.alpha) * inner.mean_latency_ms;
             let record = TemporalRecord {
                 action_id: perception.action_id.clone(),
                 integrity: perception.integrity,
@@ -179,7 +179,9 @@ impl TemporalStateDaemon {
             inner.open_loops = inner.history.iter().filter(|r| !r.success).count();
             record
         };
-        let _ = self.events.send(TemporalEvent::CycleRecorded(record.clone()));
+        let _ = self
+            .events
+            .send(TemporalEvent::CycleRecorded(record.clone()));
         record
     }
 
@@ -239,7 +241,11 @@ mod tests {
         let r = d.record_cycle(&perception(0.0, 900));
         let i = d.current_integrity();
         assert!(!r.success);
-        assert!(i.success_rate < 1.0, "EWMA must drop, got {}", i.success_rate);
+        assert!(
+            i.success_rate < 1.0,
+            "EWMA must drop, got {}",
+            i.success_rate
+        );
         assert!(i.open_loops >= 1, "failed cycle must open a loop");
         assert!(i.mean_latency_ms > 0.0);
     }
@@ -251,10 +257,7 @@ mod tests {
         assert_eq!(d.set_regime(ArousalRegime::DeepSleep), ArousalRegime::Alert);
         assert_eq!(d.regime(), ArousalRegime::DeepSleep);
         match rx.try_recv() {
-            Ok(TemporalEvent::RegimeChanged {
-                previous,
-                current,
-            }) => {
+            Ok(TemporalEvent::RegimeChanged { previous, current }) => {
                 assert_eq!(previous, ArousalRegime::Alert);
                 assert_eq!(current, ArousalRegime::DeepSleep);
             }

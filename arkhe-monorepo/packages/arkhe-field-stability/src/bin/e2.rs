@@ -50,10 +50,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
 
         let reached = trace.result.outcome == RefinerOutcome::ReachedTarget;
-        let success = reached
-            && trace.result.phi > 0.95
-            && trace.result.iterations <= 1000
-            && monotonic;
+        let success =
+            reached && trace.result.phi > 0.95 && trace.result.iterations <= 1000 && monotonic;
 
         write_text(&root.join(format!("e2_{name}.csv")), &csv)?;
         tracing::info!(experiment = "e2", run = name, outcome = ?trace.result.outcome,
@@ -78,7 +76,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         );
     }
 
-    let all_ok = runs_summary.iter().all(|r| r["success"].as_bool() == Some(true));
+    let all_ok = runs_summary
+        .iter()
+        .all(|r| r["success"].as_bool() == Some(true));
     let summary = serde_json::json!({
         "experiment": "e2",
         "criterion": "refiner atinge Φ > 0.95 em <= 1000 iteracoes com convergencia monotonica",

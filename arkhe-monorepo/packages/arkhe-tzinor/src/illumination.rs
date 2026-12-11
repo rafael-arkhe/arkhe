@@ -97,8 +97,14 @@ mod tests {
 
     #[test]
     fn strategy_selection_follows_phase() {
-        assert_eq!(choose_strategy(true), DetectionStrategy::EntangledKnownPhase);
-        assert_eq!(choose_strategy(false), DetectionStrategy::HeterodyneUnknownPhase);
+        assert_eq!(
+            choose_strategy(true),
+            DetectionStrategy::EntangledKnownPhase
+        );
+        assert_eq!(
+            choose_strategy(false),
+            DetectionStrategy::HeterodyneUnknownPhase
+        );
     }
 
     #[test]

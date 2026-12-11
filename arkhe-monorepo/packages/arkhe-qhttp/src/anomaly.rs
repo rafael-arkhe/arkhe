@@ -67,11 +67,8 @@ pub fn reconstruct_velocity(
     }
     // v ∝ (pixels/quadro · alcance · velocidade_observador) / (aspecto · campo)
     Some(
-        pixels_per_frame
-            * range_km.unwrap_or(0.0)
-            * observer_km_per_s.unwrap_or(0.0)
-            / (aspect_angle_rad.unwrap_or(1.0) * field_angle_rad.unwrap_or(1.0))
-            .max(1e-9),
+        pixels_per_frame * range_km.unwrap_or(0.0) * observer_km_per_s.unwrap_or(0.0)
+            / (aspect_angle_rad.unwrap_or(1.0) * field_angle_rad.unwrap_or(1.0)).max(1e-9),
     )
 }
 

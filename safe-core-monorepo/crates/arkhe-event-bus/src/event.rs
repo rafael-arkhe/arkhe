@@ -321,7 +321,10 @@ fn assemble_signing_bytes(canonical_meta: &[u8], canonical_payload: &[u8]) -> Ve
     let meta_len = canonical_meta.len() as u64;
 
     let mut bytes = Vec::with_capacity(
-        SIGNING_DOMAIN.len() + std::mem::size_of::<u64>() + canonical_meta.len() + canonical_payload.len(),
+        SIGNING_DOMAIN.len()
+            + std::mem::size_of::<u64>()
+            + canonical_meta.len()
+            + canonical_payload.len(),
     );
     bytes.extend_from_slice(SIGNING_DOMAIN);
     bytes.extend_from_slice(&meta_len.to_le_bytes());
@@ -333,10 +336,7 @@ fn assemble_signing_bytes(canonical_meta: &[u8], canonical_payload: &[u8]) -> Ve
 /// Canonical JSON: `to_value`, an explicit recursive alphabetical key sort
 /// ([`sort_object_keys`]) so the result does not depend on `serde_json`'s
 /// `Map` implementation, then compact `to_vec`. See the module docs.
-fn canonical_json_bytes<T: serde::Serialize>(
-    field: &'static str,
-    value: &T,
-) -> BusResult<Vec<u8>> {
+fn canonical_json_bytes<T: serde::Serialize>(field: &'static str, value: &T) -> BusResult<Vec<u8>> {
     let as_value = serde_json::to_value(value)
         .map_err(|e| BusError::malformed(field, format!("cannot canonicalise as JSON: {e}")))?;
     serde_json::to_vec(&sort_object_keys(&as_value))
@@ -425,11 +425,9 @@ fn parse_meta(map: &Map<String, Value>) -> BusResult<EventMeta> {
 
 /// Parse `meta.schema_version`.
 fn parse_schema_version(map: &Map<String, Value>) -> BusResult<SchemaVersion> {
-    let value = map
-        .get("schema_version")
-        .ok_or(BusError::MissingMeta {
-            field: "schema_version",
-        })?;
+    let value = map.get("schema_version").ok_or(BusError::MissingMeta {
+        field: "schema_version",
+    })?;
 
     let object = value.as_object().ok_or_else(|| {
         BusError::malformed(
@@ -439,12 +437,12 @@ fn parse_schema_version(map: &Map<String, Value>) -> BusResult<SchemaVersion> {
     })?;
 
     let component = |name: &'static str| -> BusResult<u32> {
-        let raw = object
-            .get(name)
-            .and_then(Value::as_u64)
-            .ok_or_else(|| {
-                BusError::malformed("schema_version", format!("`{name}` must be a non-negative integer"))
-            })?;
+        let raw = object.get(name).and_then(Value::as_u64).ok_or_else(|| {
+            BusError::malformed(
+                "schema_version",
+                format!("`{name}` must be a non-negative integer"),
+            )
+        })?;
         u32::try_from(raw).map_err(|_| {
             BusError::malformed("schema_version", format!("`{name}` does not fit in u32"))
         })
@@ -591,7 +589,8 @@ mod tests {
 
     #[test]
     fn json_round_trip_preserves_a_signature() {
-        let signed = event().with_signature(EventSignature::from_bytes(vec![9u8; 64]).expect("valid"));
+        let signed =
+            event().with_signature(EventSignature::from_bytes(vec![9u8; 64]).expect("valid"));
         let json = signed.to_json().expect("serializes");
         assert!(json.contains("\"signature\":\"0909"));
         let parsed = Event::from_json(json.as_bytes()).expect("parses");
@@ -643,13 +642,17 @@ mod tests {
             ("correlation_id", json!(""), "correlation_id"),
             ("event_id", json!(7), "event_id"),
             ("topic", json!("Not A Topic"), "topic"),
-            ("schema_version", json!({"major": 0, "minor": 0}), "schema_version"),
+            (
+                "schema_version",
+                json!({"major": 0, "minor": 0}),
+                "schema_version",
+            ),
             ("timestamp_unix_us", json!(-1), "timestamp_unix_us"),
             ("timestamp_unix_us", json!("now"), "timestamp_unix_us"),
         ] {
             let json = mutate(key, &replacement);
-            let err = Event::from_json(json.as_bytes())
-                .expect_err(&format!("{key} should be rejected"));
+            let err =
+                Event::from_json(json.as_bytes()).expect_err(&format!("{key} should be rejected"));
             let named = match &err {
                 BusError::InvalidId { kind, .. } => *kind,
                 BusError::InvalidTopic { .. } => "topic",
@@ -666,15 +669,24 @@ mod tests {
     fn from_json_rejects_structural_malformations() {
         assert!(matches!(
             Event::from_json(b"not json"),
-            Err(BusError::Malformed { field: "envelope", .. })
+            Err(BusError::Malformed {
+                field: "envelope",
+                ..
+            })
         ));
         assert!(matches!(
             Event::from_json(b"[]"),
-            Err(BusError::Malformed { field: "envelope", .. })
+            Err(BusError::Malformed {
+                field: "envelope",
+                ..
+            })
         ));
         assert!(matches!(
             Event::from_json(&[0xff, 0xfe]),
-            Err(BusError::Malformed { field: "envelope", .. })
+            Err(BusError::Malformed {
+                field: "envelope",
+                ..
+            })
         ));
         assert!(matches!(
             Event::from_json(br#"{"meta": 3, "payload": null}"#),
@@ -698,13 +710,19 @@ mod tests {
         value["signature"] = json!(12);
         assert!(matches!(
             Event::from_json(value.to_string().as_bytes()),
-            Err(BusError::Malformed { field: "signature", .. })
+            Err(BusError::Malformed {
+                field: "signature",
+                ..
+            })
         ));
         // `signature` present but not hex.
         value["signature"] = json!("zzz");
         assert!(matches!(
             Event::from_json(value.to_string().as_bytes()),
-            Err(BusError::Malformed { field: "signature", .. })
+            Err(BusError::Malformed {
+                field: "signature",
+                ..
+            })
         ));
     }
 
@@ -716,7 +734,8 @@ mod tests {
         value["meta"]["future_meta_member"] = json!([1, 2, 3]);
         value["payload"]["future_payload_field"] = json!({"deep": true});
 
-        let parsed = Event::from_json(value.to_string().as_bytes()).expect("T-E3: no panic, no error");
+        let parsed =
+            Event::from_json(value.to_string().as_bytes()).expect("T-E3: no panic, no error");
         assert_eq!(parsed.event_id().as_str(), "evt_a");
         assert_eq!(
             parsed.payload().get("future_payload_field"),
@@ -734,7 +753,10 @@ mod tests {
         let rendered = format!("{:?}", event());
         assert!(rendered.contains("evt_a"), "{rendered}");
         assert!(rendered.contains("attestation.completed"), "{rendered}");
-        assert!(!rendered.contains("true"), "payload contents must not leak: {rendered}");
+        assert!(
+            !rendered.contains("true"),
+            "payload contents must not leak: {rendered}"
+        );
     }
 
     #[test]

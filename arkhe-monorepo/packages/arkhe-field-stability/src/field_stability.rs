@@ -49,11 +49,8 @@ impl FieldStability {
             return 1.0;
         }
         let mean = history.iter().sum::<f64>() / history.len() as f64;
-        let variance = history
-            .iter()
-            .map(|&x| (x - mean).powi(2))
-            .sum::<f64>()
-            / history.len() as f64;
+        let variance =
+            history.iter().map(|&x| (x - mean).powi(2)).sum::<f64>() / history.len() as f64;
         let std = variance.sqrt();
         let normalized_std = (std / 0.5).min(1.0);
         1.0 - normalized_std

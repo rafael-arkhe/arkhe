@@ -4,11 +4,11 @@ use alloc::{
     string::{String, ToString},
 };
 
+use crate::error::IdentityError;
+use crate::types::MasterIdentity;
 use hkdf::Hkdf;
 use sha3::{Digest, Sha3_256};
 use zeroize::Zeroize;
-use crate::error::IdentityError;
-use crate::types::MasterIdentity;
 
 /// Lowercase-hex encode, no external `hex` dependency (works in `no_std`).
 fn to_hex(bytes: &[u8]) -> String {
@@ -43,7 +43,11 @@ pub fn derive_master_identity(
     hasher.update(&pk);
     let fingerprint = to_hex(&hasher.finalize()[..16]);
 
-    Ok(MasterIdentity { ml_dsa_65_seed, agent_id: agent_id.to_string(), fingerprint })
+    Ok(MasterIdentity {
+        ml_dsa_65_seed,
+        agent_id: agent_id.to_string(),
+        fingerprint,
+    })
 }
 
 pub mod pqc {
@@ -53,13 +57,19 @@ pub mod pqc {
     use crate::error::IdentityError;
     use libcrux_ml_dsa::ml_dsa_65;
 
-    pub fn ml_dsa_65_keypair_from_seed(seed: &[u8; 32]) -> Result<(Vec<u8>, Vec<u8>), IdentityError> {
+    pub fn ml_dsa_65_keypair_from_seed(
+        seed: &[u8; 32],
+    ) -> Result<(Vec<u8>, Vec<u8>), IdentityError> {
         let keypair = ml_dsa_65::generate_key_pair(*seed);
-        Ok((keypair.verification_key.as_ref().to_vec(), keypair.signing_key.as_ref().to_vec()))
+        Ok((
+            keypair.verification_key.as_ref().to_vec(),
+            keypair.signing_key.as_ref().to_vec(),
+        ))
     }
 
     pub fn ml_dsa_65_sign(sk: &[u8], message: &[u8]) -> Result<Vec<u8>, IdentityError> {
-        let sk_arr: [u8; 4032] = sk.try_into()
+        let sk_arr: [u8; 4032] = sk
+            .try_into()
             .map_err(|_| IdentityError::Pqc("invalid sk length: expected 4032".into()))?;
         let signing_key = ml_dsa_65::MLDSA65SigningKey::new(sk_arr);
         let randomness = [0u8; 32];
@@ -68,10 +78,16 @@ pub mod pqc {
         Ok(sig.as_ref().to_vec())
     }
 
-    pub fn ml_dsa_65_verify(pk: &[u8], message: &[u8], signature: &[u8]) -> Result<bool, IdentityError> {
-        let pk_arr: [u8; 1952] = pk.try_into()
+    pub fn ml_dsa_65_verify(
+        pk: &[u8],
+        message: &[u8],
+        signature: &[u8],
+    ) -> Result<bool, IdentityError> {
+        let pk_arr: [u8; 1952] = pk
+            .try_into()
             .map_err(|_| IdentityError::Pqc("invalid pk length: expected 1952".into()))?;
-        let sig_arr: [u8; 3309] = signature.try_into()
+        let sig_arr: [u8; 3309] = signature
+            .try_into()
             .map_err(|_| IdentityError::Pqc("invalid sig length: expected 3309".into()))?;
         let vk = ml_dsa_65::MLDSA65VerificationKey::new(pk_arr);
         let sig = ml_dsa_65::MLDSA65Signature::new(sig_arr);

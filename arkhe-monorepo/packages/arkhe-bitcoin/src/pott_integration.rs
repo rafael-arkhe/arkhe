@@ -79,10 +79,7 @@ pub fn create_pott_receipt_for_address(
 
 /// Representação hex curta de depuração.
 fn hex_of(bytes: &[u8]) -> String {
-    bytes
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect::<String>()
+    bytes.iter().map(|b| format!("{b:02x}")).collect::<String>()
 }
 
 #[cfg(test)]
@@ -96,8 +93,8 @@ mod tests {
         let address = key.to_p2wpkh_address(Network::Testnet).unwrap();
         let nonce = [0x42u8; 16];
 
-        let receipt = create_pott_receipt_for_address(&key, &address, &nonce)
-            .expect("pott receipt");
+        let receipt =
+            create_pott_receipt_for_address(&key, &address, &nonce).expect("pott receipt");
         // O receipt guarda o digest do endereço.
         assert_eq!(receipt.h, address_digest(&address));
         assert_eq!(receipt.nu, nonce);
@@ -105,8 +102,7 @@ mod tests {
 
         // O receipt atravessa o wire canônico e é re-verificado.
         let bytes = receipt.to_wire();
-        let decoded = arkhe_pott::Receipt::from_bytes(&bytes)
-            .expect("decode canonical CBOR");
+        let decoded = arkhe_pott::Receipt::from_bytes(&bytes).expect("decode canonical CBOR");
         assert_eq!(decoded, receipt);
 
         // Assinatura verifica sob o NodeId derivado.

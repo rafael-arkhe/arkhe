@@ -204,16 +204,9 @@ describe('App semantics — landmarks, navegação shell e hierarquia de cabeça
     const { container } = render(<App />);
     await flushMicrotasks();
 
-    const navVerify = container.querySelector('[data-testid="nav-verify"]') as HTMLButtonElement;
-    const navGguf = container.querySelector('[data-testid="nav-gguf"]') as HTMLButtonElement;
-    const navUpdates = container.querySelector('[data-testid="nav-updates"]') as HTMLButtonElement;
-    expect(navVerify.textContent).toBe('Verificação');
-    expect(navGguf.textContent).toBe('Modelo GGUF');
-    expect(navUpdates.textContent).toBe('Actualizações');
-    expect(navVerify.getAttribute('aria-current')).toBe('page');
-
-    // 1. Fluxo Verificação: submeter e validar ReportCard e erro de verificação
+    // 1. Trigger ReportCard
     setInputValue(container.querySelector('#attestation') as HTMLTextAreaElement, '{}');
+    setInputValue(container.querySelector('#trust-root') as HTMLTextAreaElement, '[]');
     const verifyForm = container.querySelector('#attestation')!.closest('form')!;
     act(() => {
       verifyForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));

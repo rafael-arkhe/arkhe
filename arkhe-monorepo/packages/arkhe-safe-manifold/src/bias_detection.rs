@@ -3,8 +3,8 @@
 //! Provides fairness metric tracking for the bias invariant (I-15)
 //! and EU AI Act compliance.
 
-use serde::{Deserialize, Serialize};
 use crate::invariants::SystemState;
+use serde::{Deserialize, Serialize};
 
 /// Fairness metric types.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

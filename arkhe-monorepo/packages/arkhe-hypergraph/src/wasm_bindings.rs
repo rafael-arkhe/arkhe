@@ -63,12 +63,7 @@ pub fn hg_check_consensus(handle: u32, edge_id: &str) -> String {
 }
 
 #[wasm_bindgen(js_name = hg_transition)]
-pub fn hg_transition(
-    handle: u32,
-    edge_id: &str,
-    new_state: &str,
-    by_specialty: &str,
-) -> String {
+pub fn hg_transition(handle: u32, edge_id: &str, new_state: &str, by_specialty: &str) -> String {
     crate::wasm::hg_transition(handle, edge_id, new_state, by_specialty)
 }
 

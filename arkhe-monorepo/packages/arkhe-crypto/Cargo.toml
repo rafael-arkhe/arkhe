@@ -20,6 +20,6 @@ bdk_wallet = { version = "3.1.0", optional = true }
 # Invariantes da Catedral: zero `unsafe` é propriedade estatutária em todo o
 # monorepo (Simplicity-2 / segurança); `missing_docs` mantém os itens públicos
 # documentados (as variantes de erro e os itens públicos têm docs).
-[lints.rust]
-unsafe_code = "deny"
-missing_docs = "warn"
+
+[lints]
+workspace = true

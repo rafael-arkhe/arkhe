@@ -11,11 +11,11 @@
     },
     {
       "path": "Cargo.lock",
-      "sha256": "09d17299d6eceb72930d1beb1cdcb043b573dd1c04ad98e52a4caf0a25e3c17c"
+      "sha256": "f5f76158343a0bc102ea939ed9b4cce7f50acafdd3c575bcbd9d78f938d03b08"
     },
     {
       "path": "Cargo.toml",
-      "sha256": "d8716dceced2636aac9219bbd5d3f6d5a689c68dc744ef4245883c1a66ec77ad"
+      "sha256": "5e0010e4e2112d4f4e9f4fff55a440807970ff39c14a2500633b06601603cb0e"
     },
     {
       "path": "cognition/arkhe-agent/Cargo.toml",
@@ -275,7 +275,7 @@
     },
     {
       "path": "verification/crates/arkhe-verify-core/Cargo.toml",
-      "sha256": "577052caac3da703b08126b5a0f35f16f28f2c26897fff0e53e0ffbdec63ccf7"
+      "sha256": "337438f23d5f7ab1826f2e78e0f60a71db44b4356223aba017e7f4a041ea6db0"
     },
     {
       "path": "verification/crates/arkhe-verify-core/src/action_proof.rs",
@@ -291,7 +291,7 @@
     },
     {
       "path": "verification/crates/arkhe-verify-core/src/c2pa/signature.rs",
-      "sha256": "15f030aaaf1d087fed2ff4ed5790b46c58d293385acd6beaeb7c73f07a285229"
+      "sha256": "e2d4f600301e6811f25f6d8ee5bdbf53cb58d6d8468f7ca7c1a5546679d6188f"
     },
     {
       "path": "verification/crates/arkhe-verify-core/src/cbor/canonical.rs",
@@ -319,7 +319,7 @@
     },
     {
       "path": "verification/crates/arkhe-verify-core/src/gguf/supply_chain.rs",
-      "sha256": "92617884504717d781a75a72c416e911ffefd2a998f610f07712da1b429e6d4b"
+      "sha256": "47511a0dcd4667249687c0683258243e63bc32f01dff7c1d409c187b9c9c0460"
     },
     {
       "path": "verification/crates/arkhe-verify-core/src/gov.rs",
@@ -331,7 +331,7 @@
     },
     {
       "path": "verification/crates/arkhe-verify-core/src/hash.rs",
-      "sha256": "cc2417cbbb3984ef42529cbc42138eaef3a0eac7bd909bdde881569657958534"
+      "sha256": "5d5de2e1bbf4896b8f27a45d4d39b5981d649e9b53c6c2a4e3509fa68933de0e"
     },
     {
       "path": "verification/crates/arkhe-verify-core/src/lib.rs",
@@ -398,11 +398,11 @@
       "sha256": "2575d4a074631092681f7f138a817728048cd33fd9eabc4b1b8f139a39e3e92b"
     },
     {
-      "path": "verification/crates/arkhe-verify-wasm/Cargo.toml",
-      "sha256": "46a890106e0781de0db1eea5752b2e426d44affe1d5670fbb010bacd41cd0217"
+      "path": "verification/crates/arkhe-policy-verify-wasm/Cargo.toml",
+      "sha256": "7f69c65183574ea0df4dcafdf6a8fa40d0a3404bec0663042331a4d6b9aebe08"
     },
     {
-      "path": "verification/crates/arkhe-verify-wasm/src/lib.rs",
+      "path": "verification/crates/arkhe-policy-verify-wasm/src/lib.rs",
       "sha256": "091e2d63a909ed37c52e5c6faa0152966ac06a5d2757379f0f03acc850f6fe9f"
     }
   ]

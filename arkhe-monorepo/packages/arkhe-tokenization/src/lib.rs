@@ -24,7 +24,10 @@ pub struct TokenizerConfig {
 
 impl Default for TokenizerConfig {
     fn default() -> Self {
-        Self { vocab_size: 256, sigma: 0.1 }
+        Self {
+            vocab_size: 256,
+            sigma: 0.1,
+        }
     }
 }
 
@@ -73,10 +76,7 @@ impl QuantizedTokenizer {
 
     /// Simula a distribuição de tokens por códigos testando em uma planilha.
     pub fn simulate_distribution(&self, sample: &[f64]) -> Vec<usize> {
-        sample
-            .iter()
-            .map(|v| self.tokenize(*v))
-            .collect::<Vec<_>>()
+        sample.iter().map(|v| self.tokenize(*v)).collect::<Vec<_>>()
     }
 
     /// Entropia de Shannon (nats) da distribuição de tokens.
@@ -125,20 +125,29 @@ mod tests {
 
     #[test]
     fn entropy_budget_enforced() {
-        let t = QuantizedTokenizer::new(TokenizerConfig { vocab_size: 64, sigma: 0.1 });
+        let t = QuantizedTokenizer::new(TokenizerConfig {
+            vocab_size: 64,
+            sigma: 0.1,
+        });
         // amostra concentrada → baixa entropia → OK.
         let concentrated = vec![0.1; 1000];
         let h = t.verify_entropy_budget(&concentrated).unwrap();
         assert!(h < 0.5, "entropia baixa em dados concentrados: {h}");
 
-        let ok = QuantizedTokenizer::new(TokenizerConfig { vocab_size: 16, sigma: 0.1 });
+        let ok = QuantizedTokenizer::new(TokenizerConfig {
+            vocab_size: 16,
+            sigma: 0.1,
+        });
         assert!(ok.verify_entropy_budget(&[0.0, 1.0, 2.0]).is_ok());
     }
 
     #[test]
     fn uniform_noise_still_within_budget() {
         // mesmo ruído uniforme sobre 256 bins em [0.05,2] deve caber no orçamento
-        let t = QuantizedTokenizer::new(TokenizerConfig { vocab_size: 256, sigma: 0.1 });
+        let t = QuantizedTokenizer::new(TokenizerConfig {
+            vocab_size: 256,
+            sigma: 0.1,
+        });
         let sample: Vec<f64> = (0..1000).map(|i| (i % 97) as f64 / 96.0).collect();
         assert!(t.verify_entropy_budget(&sample).is_ok());
     }

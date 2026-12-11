@@ -43,9 +43,18 @@ mod tests {
     #[test]
     fn independent_swaps_hold() {
         let block = vec![
-            SwapTx { sender: "alice".into(), token: "ETH".into() },
-            SwapTx { sender: "bob".into(), token: "ETH".into() },
-            SwapTx { sender: "carol".into(), token: "ETH".into() },
+            SwapTx {
+                sender: "alice".into(),
+                token: "ETH".into(),
+            },
+            SwapTx {
+                sender: "bob".into(),
+                token: "ETH".into(),
+            },
+            SwapTx {
+                sender: "carol".into(),
+                token: "ETH".into(),
+            },
         ];
         assert!(check_no_sandwich(&block).holds());
     }
@@ -53,9 +62,18 @@ mod tests {
     #[test]
     fn sandwich_pattern_is_detected() {
         let block = vec![
-            SwapTx { sender: "mev_bot".into(), token: "ETH".into() },
-            SwapTx { sender: "victim".into(), token: "ETH".into() },
-            SwapTx { sender: "mev_bot".into(), token: "ETH".into() },
+            SwapTx {
+                sender: "mev_bot".into(),
+                token: "ETH".into(),
+            },
+            SwapTx {
+                sender: "victim".into(),
+                token: "ETH".into(),
+            },
+            SwapTx {
+                sender: "mev_bot".into(),
+                token: "ETH".into(),
+            },
         ];
         assert!(!check_no_sandwich(&block).holds());
     }
@@ -63,9 +81,18 @@ mod tests {
     #[test]
     fn same_sender_different_token_is_not_sandwich() {
         let block = vec![
-            SwapTx { sender: "alice".into(), token: "ETH".into() },
-            SwapTx { sender: "victim".into(), token: "USDC".into() },
-            SwapTx { sender: "alice".into(), token: "ETH".into() },
+            SwapTx {
+                sender: "alice".into(),
+                token: "ETH".into(),
+            },
+            SwapTx {
+                sender: "victim".into(),
+                token: "USDC".into(),
+            },
+            SwapTx {
+                sender: "alice".into(),
+                token: "ETH".into(),
+            },
         ];
         assert!(check_no_sandwich(&block).holds());
     }

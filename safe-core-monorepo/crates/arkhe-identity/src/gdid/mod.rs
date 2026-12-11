@@ -59,7 +59,12 @@ impl Gdid {
     }
 
     /// Constroi um GDID de forma canonica.
-    pub fn from_parts(version: u8, namespace: u8, hw_hash_truncated: &[u8; 20], nonce: u32) -> Self {
+    pub fn from_parts(
+        version: u8,
+        namespace: u8,
+        hw_hash_truncated: &[u8; 20],
+        nonce: u32,
+    ) -> Self {
         let mut bytes = [0u8; 32];
         bytes[0] = version;
         bytes[1] = namespace;

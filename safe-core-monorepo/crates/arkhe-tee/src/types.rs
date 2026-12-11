@@ -45,13 +45,14 @@ macro_rules! hex_bytes {
                     reason: e.to_string(),
                     expected_len: $n,
                 })?;
-                let bytes: [u8; $n] = raw.as_slice().try_into().map_err(|_| {
-                    TeeError::InvalidHex {
-                        value: value.to_string(),
-                        reason: format!("decoded {} bytes", raw.len()),
-                        expected_len: $n,
-                    }
-                })?;
+                let bytes: [u8; $n] =
+                    raw.as_slice()
+                        .try_into()
+                        .map_err(|_| TeeError::InvalidHex {
+                            value: value.to_string(),
+                            reason: format!("decoded {} bytes", raw.len()),
+                            expected_len: $n,
+                        })?;
                 Ok(Self(bytes))
             }
 

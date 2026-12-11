@@ -19,3 +19,6 @@ arkhe-orcid = { path = "../arkhe-orcid" }
 chrono = { workspace = true }
 mockito = "1.7.2"
 tokio = { workspace = true, features = ["rt", "macros", "sync"] }
+
+[lints]
+workspace = true

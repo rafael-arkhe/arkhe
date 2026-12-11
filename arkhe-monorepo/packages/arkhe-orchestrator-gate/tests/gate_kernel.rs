@@ -9,7 +9,7 @@ use arkhe_lean_bridge::kernel::{KernelVerdict, LeanKernel, ProofSource};
 
 use arkhe_orchestrator_gate::gate::GateVerdict;
 use arkhe_orchestrator_gate::{
-    evaluate, allowed, GATE_NUCLEUS_INVARIANTS, GATE_NUCLEUS_LEAN_RELATIVE,
+    allowed, evaluate, GATE_NUCLEUS_INVARIANTS, GATE_NUCLEUS_LEAN_RELATIVE,
 };
 
 /// Resolve o caminho absoluto do núcleo Lean do gate no monorepo.
@@ -52,13 +52,23 @@ fn gate_constants_parity_with_kernel_accepted_text() {
     // teste `criteria_constants_parity_with_kernel_accepted_text` da ponte):
     // alterar uma constante no núcleo ou no Rust faz deste teste falhar.
     let text = std::fs::read_to_string(nucleus_path()).expect("núcleo legível");
-    assert!(text.contains("def scale_x1e4 : Nat := 10000"), "escala divergiu");
-    assert!(text.contains("def floor_gap1_x1e4 : Nat := 5774"), "piso divergiu");
-    assert!(text.contains("def ceiling_gap1_x1e4 : Nat := 9999"), "teto divergiu");
-    use arkhe_orchestrator_gate::gate::{
-        CEILING_GAP1_X1E4, FLOOR_GAP1_X1E4, SCALE_X1E4,
-    };
-    assert_eq!((SCALE_X1E4, FLOOR_GAP1_X1E4, CEILING_GAP1_X1E4), (10_000, 5774, 9999));
+    assert!(
+        text.contains("def scale_x1e4 : Nat := 10000"),
+        "escala divergiu"
+    );
+    assert!(
+        text.contains("def floor_gap1_x1e4 : Nat := 5774"),
+        "piso divergiu"
+    );
+    assert!(
+        text.contains("def ceiling_gap1_x1e4 : Nat := 9999"),
+        "teto divergiu"
+    );
+    use arkhe_orchestrator_gate::gate::{CEILING_GAP1_X1E4, FLOOR_GAP1_X1E4, SCALE_X1E4};
+    assert_eq!(
+        (SCALE_X1E4, FLOOR_GAP1_X1E4, CEILING_GAP1_X1E4),
+        (10_000, 5774, 9999)
+    );
 }
 
 #[test]
