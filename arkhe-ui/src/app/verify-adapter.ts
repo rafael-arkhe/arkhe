@@ -97,12 +97,30 @@ export function initVerifyFromBytes(bytes: BufferSource | WebAssembly.Module): V
   return api();
 }
 
+let pendingVerify: Promise<VerifyApi> | null = null;
+
 /**
  * Inicializa o verificador pelo caminho do navegador: o `init` assíncrono do
  * glue, que resolve o `.wasm` a partir de `import.meta.url` — o Vite
  * transforma isso num asset do build. É esta a entrada que a app usa.
+ *
+ * Partilha a mesma `Promise` em voo entre todos os chamadores concorrentes ou
+ * repetidos (por exemplo, chamada antecipada em `main.tsx` e `useEffect` sob
+ * `<StrictMode>`), evitando múltiplos fetches e compilações. Em caso de falha,
+ * limpa a cache para permitir novas tentativas.
  */
-export async function loadVerify(): Promise<VerifyApi> {
-  await initVerifyGlue();
-  return api();
+export function loadVerify(): Promise<VerifyApi> {
+  if (pendingVerify === null) {
+    const promise = (async () => {
+      await initVerifyGlue();
+      return api();
+    })().catch((error: unknown) => {
+      if (pendingVerify === promise) {
+        pendingVerify = null;
+      }
+      throw error;
+    });
+    pendingVerify = promise;
+  }
+  return pendingVerify;
 }
