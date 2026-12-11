@@ -13,6 +13,7 @@
 //! O [`OrbitalOrchestrator`] combina os quatro: política estável → modo do
 //! pêndulo → especialista → migração titânica.
 
+#![warn(missing_docs)]
 pub mod decagonal_field;
 pub mod hexagonal_core;
 pub mod lunar_swarm;
@@ -140,16 +141,9 @@ mod tests {
     async fn route_full_cycle() {
         let core = HexagonalCore::default();
         let field = DecagonalField::default();
-        let swarm = LunarSwarm::new(vec![Agent::new(
-            "rhea",
-            "retrieval",
-            0.9,
-            0.1,
-            0.1,
-        )]);
-        let migration = TitanicMigration::new(vec![
-            Tenant::new("default").with_demand("retrieval", 0.5),
-        ]);
+        let swarm = LunarSwarm::new(vec![Agent::new("rhea", "retrieval", 0.9, 0.1, 0.1)]);
+        let migration =
+            TitanicMigration::new(vec![Tenant::new("default").with_demand("retrieval", 0.5)]);
 
         let mut orchestrator = OrbitalOrchestrator::new(core, field, swarm, migration);
         let assignment = orchestrator
@@ -171,13 +165,7 @@ mod tests {
     async fn route_tolerates_unknown_tenant() {
         let core = HexagonalCore::default();
         let field = DecagonalField::default();
-        let swarm = LunarSwarm::new(vec![Agent::new(
-            "enceladus",
-            "coding",
-            0.7,
-            0.1,
-            0.9,
-        )]);
+        let swarm = LunarSwarm::new(vec![Agent::new("enceladus", "coding", 0.7, 0.1, 0.9)]);
         // A malha NÃO contém "default": migração falha com TenantNotFound,
         // que é engolido → assignment mantém o tenant corrente.
         let migration = TitanicMigration {

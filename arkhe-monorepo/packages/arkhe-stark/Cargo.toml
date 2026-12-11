@@ -13,14 +13,5 @@ sha3 = "0.10"
 
 [dev-dependencies]
 
-[lints.rust]
-unsafe_code = "deny"
-missing_docs = "warn"
-
-# Honestidade (precedentes blocos 990/1004/1006/1011):
-#  - Este crate NAO implementa STARKs (sem FRI, sem IOP, sem proof system).
-#    Materializa SOLO a condicionalidade da resistencia pos-quantica a hash
-#    function e a validacao de parametros de seguranca — a fronteira do que o
-#    plano ratifica.
-#  - 128 bits PQ do SHA-256 E' secure-claim padrao (Grover) e nao prova deste
-#    crate; a escolha SHAKE256 para 256 bits segue o FIPS 202.
+[lints]
+workspace = true

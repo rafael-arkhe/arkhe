@@ -149,7 +149,9 @@ pub fn registry_canonico() -> InvariantRegistry {
     r.atestar(Invariante {
         id: "I624".into(),
         nome: "ARKHE Chaves (P2P Crypto-Binding)".into(),
-        descricao: "Peer binding + signed message referenciada por chave registada em blink transactions".into(),
+        descricao:
+            "Peer binding + signed message referenciada por chave registada em blink transactions"
+                .into(),
         dominio: Dominio::P2P,
         bloco: Some(1057),
         status: Status::Ratificado,
@@ -172,7 +174,9 @@ pub fn registry_canonico() -> InvariantRegistry {
     r.rejeitar_referencia(ReferenciaSubstrateless {
         id: "I624".into(),
         origem: "parecer_v510_1_integracao_ml.md:33".into(),
-        motivo_rejeicao: "'assinatura I624' no plano IA/ML marcada como 'Sem substrato de ML no monorepo'.".into(),
+        motivo_rejeicao:
+            "'assinatura I624' no plano IA/ML marcada como 'Sem substrato de ML no monorepo'."
+                .into(),
     });
     r.rejeitar_referencia(ReferenciaSubstrateless {
         id: "I624".into(),
@@ -197,8 +201,14 @@ mod tests {
         assert_eq!(i624.nome, "ARKHE Chaves (P2P Crypto-Binding)");
         assert_eq!(i624.status, Status::Ratificado);
         assert!(i624.evidencia.len() >= 4);
-        assert!(r.resolver("I625").is_none(), "I625 não pode existir sem realização");
-        assert!(r.resolver("I626").is_none(), "I626 não pode existir sem realização");
+        assert!(
+            r.resolver("I625").is_none(),
+            "I625 não pode existir sem realização"
+        );
+        assert!(
+            r.resolver("I626").is_none(),
+            "I626 não pode existir sem realização"
+        );
     }
 
     #[test]

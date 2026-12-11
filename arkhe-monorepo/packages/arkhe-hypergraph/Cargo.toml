@@ -36,3 +36,6 @@ crate-type = ["cdylib", "rlib"]
 [dev-dependencies]
 arkhe-topology = { path = "../arkhe-topology" }
 arkhe-reputation = { path = "../arkhe-reputation" }
+
+[lints]
+workspace = true

@@ -211,11 +211,8 @@ impl CoherenceLedger {
         let last_ts = self.last_timestamp();
         if entry.timestamp <= last_ts {
             return Err(format!(
-                "{} entrada (window_id={}) timestamp {} <= {}", 
-                GRAVITY_1,
-                entry.window_id,
-                entry.timestamp,
-                last_ts
+                "{} entrada (window_id={}) timestamp {} <= {}",
+                GRAVITY_1, entry.window_id, entry.timestamp, last_ts
             ));
         }
         if entry.previous_hash != self.last_hash() {
@@ -309,19 +306,15 @@ impl CoherenceLedger {
             GENESIS,
             integrity
         ));
-        out.push_str("| window | timestamp | Φ | stability (Ω) | success_rate (Σ) | latency (Λ) | prev |\n");
+        out.push_str(
+            "| window | timestamp | Φ | stability (Ω) | success_rate (Σ) | latency (Λ) | prev |\n",
+        );
         out.push_str("|---|---|---|---|---|---|---|\n");
         for e in &self.entries {
             let prev = &e.previous_hash[..e.previous_hash.len().min(12)];
             out.push_str(&format!(
                 "| {} | {} | {:.4} | {:.4} | {:.4} | {:.4} | `{}…` |\n",
-                e.window_id,
-                e.timestamp,
-                e.phi,
-                e.stability,
-                e.success_rate,
-                e.latency_score,
-                prev
+                e.window_id, e.timestamp, e.phi, e.stability, e.success_rate, e.latency_score, prev
             ));
         }
         out.push_str(&format!("\n**Φ médio:** {:.4}\n", self.mean_phi()));
@@ -376,7 +369,9 @@ mod tests {
     fn gravity1_rejects_non_monotonic_timestamp() {
         let mut ledger = CoherenceLedger::new();
         ledger.push(entry(0, 5, 0.96, GENESIS.into())).unwrap();
-        let err = ledger.push(entry(1, 5, 0.97, ledger.last_hash())).unwrap_err();
+        let err = ledger
+            .push(entry(1, 5, 0.97, ledger.last_hash()))
+            .unwrap_err();
         assert!(err.contains(GRAVITY_1), "err: {err}");
         assert!(ledger.push(entry(1, 4, 0.97, ledger.last_hash())).is_err());
         // Cadeia intacta apesar do erro (Loopseal-2).

@@ -55,6 +55,7 @@
 //! integração FFI [`tests/gpu_kernel.rs`]. Zero `unsafe`; zero dependências
 //! externas novas no core.
 
+#![warn(missing_docs)]
 pub mod audit;
 pub mod backend;
 pub mod governance;
@@ -68,8 +69,8 @@ pub use governance::{
     allowed_geometry, i536a_wellformed_entries_satisfied, i536b_threads_within_band,
     i536c_grid_within_band, i536d_geometry_positive, i537a_violations_le_launches,
     i537b_wellformed_has_no_violations, i538a_temporal_band_closed_under_retention,
-    simt_duration_ok, tile_duration_ok, LaunchDecision, RejectReason,
-    MAX_GRID, MAX_THREADS_PER_BLOCK, SIMT_CAP_MS, TILE_CAP_MS,
+    simt_duration_ok, tile_duration_ok, LaunchDecision, RejectReason, MAX_GRID,
+    MAX_THREADS_PER_BLOCK, SIMT_CAP_MS, TILE_CAP_MS,
 };
 pub use mock::MockGpuBackend;
 pub use tensor::TensorId;

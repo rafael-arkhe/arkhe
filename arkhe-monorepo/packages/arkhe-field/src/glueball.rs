@@ -15,7 +15,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::x2370::{FLAVOR_SINGLET_MIN_MEV, X2370Evidence, X_MASS_SIGNATURE_MEV};
+use crate::x2370::{X2370Evidence, FLAVOR_SINGLET_MIN_MEV, X_MASS_SIGNATURE_MEV};
 
 /// Contagem canônica dos modos de decaimento "dourados" PPP observados.
 pub const GOLDEN_PPP_MODES: usize = 5;
@@ -157,7 +157,9 @@ pub fn validate_glueball(ev: &X2370Evidence, sigma: f64) -> GlueballValidation {
         pass: ev.flavor_singlet,
         detail: format!(
             "first flavor-singlet acima de {:.0} MeV/c²; supressão K*(892): B < {:.1e} @ {:.0}% CL",
-            ev.flavor_singlet_first_above_mev, ev.kstar_suppression_limit, ev.kstar_suppression_cl * 100.0
+            ev.flavor_singlet_first_above_mev,
+            ev.kstar_suppression_limit,
+            ev.kstar_suppression_cl * 100.0
         ),
     });
 
@@ -167,7 +169,9 @@ pub fn validate_glueball(ev: &X2370Evidence, sigma: f64) -> GlueballValidation {
         pass: narrow,
         detail: format!(
             "Γ/M = {:.4} ({:.0}/{:.1}) — decaimento OZI-suprimido esperado",
-            sig.width_mev / sig.mass_mev, sig.width_mev, sig.mass_mev
+            sig.width_mev / sig.mass_mev,
+            sig.width_mev,
+            sig.mass_mev
         ),
     });
 
@@ -175,7 +179,10 @@ pub fn validate_glueball(ev: &X2370Evidence, sigma: f64) -> GlueballValidation {
     checks.push(CorrespondenceCheck {
         label: "rich_production_jpsi_radiative".to_string(),
         pass: produced,
-        detail: format!("amostra de {:.0e} eventos J/ψ (radiativo rico em glúons)", ev.jpsi_events),
+        detail: format!(
+            "amostra de {:.0e} eventos J/ψ (radiativo rico em glúons)",
+            ev.jpsi_events
+        ),
     });
 
     checks.push(CorrespondenceCheck {

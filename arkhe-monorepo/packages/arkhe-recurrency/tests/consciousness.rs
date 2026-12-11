@@ -15,8 +15,8 @@
 use anyhow::Result;
 use arkhe_neurogenesis::Rk4Solver;
 use arkhe_recurrency::{
-    closure_depth, perturbational_agreement, LateralField, PerceptionLoop, StateDaemon,
-    ArousalRegime, GlobalWorkspace, AccessDecision,
+    closure_depth, perturbational_agreement, AccessDecision, ArousalRegime, GlobalWorkspace,
+    LateralField, PerceptionLoop, StateDaemon,
 };
 use nalgebra::{DMatrix, DVector};
 
@@ -81,7 +81,10 @@ fn c1_lateral_disruption_changes_character_preserves_identity() {
     // Perceived similarity (with intact laterals) is warped toward B:
     // phenomenal character differs from feedforward identity.
     let perceived = field.relaxed_ranking(&q);
-    assert_ne!(perceived, identity, "lateral recurrency must warp character");
+    assert_ne!(
+        perceived, identity,
+        "lateral recurrency must warp character"
+    );
     assert_eq!(perceived[0], 1, "perceived winner must be B");
 
     // Identity decoding is unaffected by the lateral field.
@@ -177,7 +180,10 @@ fn c3_state_gradient_depth_is_graded_and_feedforward_fails() {
     // This is the system Table 2 predicts must fail causal-closure tests.
     let depth_ff = closure_depth(&drive, &drive).depth;
     let agree_ff = perturbational_agreement(&drive, &drive);
-    assert!(depth_ff < 0.1, "feedforward must score ~0 closure, got {depth_ff}");
+    assert!(
+        depth_ff < 0.1,
+        "feedforward must score ~0 closure, got {depth_ff}"
+    );
     assert!(
         (agree_ff - 1.0).abs() < 1e-9,
         "feedforward has no internal state: perturbation leaves no trace"

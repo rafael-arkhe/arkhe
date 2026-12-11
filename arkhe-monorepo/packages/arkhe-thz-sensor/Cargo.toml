@@ -15,5 +15,5 @@ tracing = "0.1"
 [dev-dependencies]
 approx = "0.5"
 
-[lints.rust]
-unsafe_code = "deny"
+[lints]
+workspace = true

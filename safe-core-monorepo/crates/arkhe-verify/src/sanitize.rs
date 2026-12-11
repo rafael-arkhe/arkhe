@@ -85,7 +85,7 @@ use serde::Serialize;
 
 use arkhe_verify_wasm::encoding::encode_hex;
 
-use crate::gguf::{parse_header, HEADER_LEN, SUPPORTED_VERSIONS, GGUF_MAGIC};
+use crate::gguf::{parse_header, GGUF_MAGIC, HEADER_LEN, SUPPORTED_VERSIONS};
 
 /// A largura do prefixo de comprimento de uma string GGUF: um `u64`.
 const STRING_LEN_PREFIX: u64 = 8;
@@ -672,7 +672,9 @@ trait ByteSource {
     fn pos(&self) -> u64;
 
     /// Lê até `HEADER_LEN` bytes do início do ficheiro.
-    fn read_header_prefix(&mut self) -> Result<([u8; HEADER_LEN], usize), SanitizeError<Self::IoError>>;
+    fn read_header_prefix(
+        &mut self,
+    ) -> Result<([u8; HEADER_LEN], usize), SanitizeError<Self::IoError>>;
 
     /// Lê exactamente `N` bytes, ou recusa se o fim exceder o ficheiro.
     fn read_exact_array<const N: usize>(
@@ -724,14 +726,15 @@ impl<'a> SliceSource<'a> {
                 offset: self.pos,
             },
         ))?;
-        let slice = self.bytes.get(start..end).ok_or(SanitizeError::Reject(
-            Rejection::Truncated {
-                field,
-                offset: self.pos,
-                end: end as u64,
-                available: self.bytes.len() as u64,
-            },
-        ))?;
+        let slice =
+            self.bytes
+                .get(start..end)
+                .ok_or(SanitizeError::Reject(Rejection::Truncated {
+                    field,
+                    offset: self.pos,
+                    end: end as u64,
+                    available: self.bytes.len() as u64,
+                }))?;
         self.pos = end as u64;
         Ok(slice)
     }
@@ -748,7 +751,9 @@ impl<'a> ByteSource for SliceSource<'a> {
         self.pos
     }
 
-    fn read_header_prefix(&mut self) -> Result<([u8; HEADER_LEN], usize), SanitizeError<Infallible>> {
+    fn read_header_prefix(
+        &mut self,
+    ) -> Result<([u8; HEADER_LEN], usize), SanitizeError<Infallible>> {
         let expected = self.bytes.len().min(HEADER_LEN);
         let mut buf = [0u8; HEADER_LEN];
         buf[..expected].copy_from_slice(&self.bytes[..expected]);
@@ -790,12 +795,13 @@ impl<R: Read> ReaderSource<R> {
 
     fn check_advance(&self, len: u64, field: Field) -> Result<u64, SanitizeError<io::Error>> {
         let start = self.pos;
-        let end = start.checked_add(len).ok_or(SanitizeError::Reject(
-            Rejection::ArithmeticOverflow {
-                field,
-                offset: start,
-            },
-        ))?;
+        let end =
+            start
+                .checked_add(len)
+                .ok_or(SanitizeError::Reject(Rejection::ArithmeticOverflow {
+                    field,
+                    offset: start,
+                }))?;
         if end > self.total_len {
             return Err(SanitizeError::Reject(Rejection::Truncated {
                 field,
@@ -842,7 +848,9 @@ impl<R: Read> ByteSource for ReaderSource<R> {
         self.pos
     }
 
-    fn read_header_prefix(&mut self) -> Result<([u8; HEADER_LEN], usize), SanitizeError<io::Error>> {
+    fn read_header_prefix(
+        &mut self,
+    ) -> Result<([u8; HEADER_LEN], usize), SanitizeError<io::Error>> {
         let expected = self.total_len.min(HEADER_LEN as u64) as usize;
         let mut buf = [0u8; HEADER_LEN];
         self.read_exact_buf(&mut buf[..expected])?;
@@ -967,9 +975,11 @@ impl<'a, S: ByteSource> Sanitizer<'a, S> {
 
         // `parse_header` só devolve `ok: true` com os três campos presentes; o
         // `else` é uma guarda de tipo, não um caminho alcançável.
-        let (Some(version), Some(kv_count), Some(tensor_count)) =
-            (header.version, header.metadata_kv_count, header.tensor_count)
-        else {
+        let (Some(version), Some(kv_count), Some(tensor_count)) = (
+            header.version,
+            header.metadata_kv_count,
+            header.tensor_count,
+        ) else {
             return Err(SanitizeError::Reject(
                 self.reject_header(&header, &header_buf[..header_len]),
             ));
@@ -980,7 +990,12 @@ impl<'a, S: ByteSource> Sanitizer<'a, S> {
 
         // As contagens declaradas primeiro (CVE-2026-65315): nada é percorrido
         // antes de elas caberem nos limites.
-        self.check_limit(Limit::KvPairs, kv_count, self.limits.max_kv_pairs, HEADER_LEN as u64)?;
+        self.check_limit(
+            Limit::KvPairs,
+            kv_count,
+            self.limits.max_kv_pairs,
+            HEADER_LEN as u64,
+        )?;
         self.check_limit(
             Limit::TensorCount,
             tensor_count,
@@ -993,12 +1008,13 @@ impl<'a, S: ByteSource> Sanitizer<'a, S> {
         // recusada sem iterar sobre ela. O mínimo por par/descritor é um piso —
         // a caminhada confirma o resto, elemento a elemento.
         let available = self.source.total_len().saturating_sub(HEADER_LEN as u64);
-        let kv_minimum = kv_count.checked_mul(MIN_KV_BYTES).ok_or(
-            Rejection::ArithmeticOverflow {
-                field: Field::KvCount,
-                offset: 16,
-            },
-        )?;
+        let kv_minimum =
+            kv_count
+                .checked_mul(MIN_KV_BYTES)
+                .ok_or(Rejection::ArithmeticOverflow {
+                    field: Field::KvCount,
+                    offset: 16,
+                })?;
         if kv_minimum > available {
             return Err(Rejection::DeclaredCountExceedsFile {
                 field: Field::KvCount,
@@ -1009,12 +1025,13 @@ impl<'a, S: ByteSource> Sanitizer<'a, S> {
             }
             .into());
         }
-        let tensor_minimum = tensor_count.checked_mul(MIN_TENSOR_BYTES).ok_or(
-            Rejection::ArithmeticOverflow {
-                field: Field::TensorCount,
-                offset: 8,
-            },
-        )?;
+        let tensor_minimum =
+            tensor_count
+                .checked_mul(MIN_TENSOR_BYTES)
+                .ok_or(Rejection::ArithmeticOverflow {
+                    field: Field::TensorCount,
+                    offset: 8,
+                })?;
         if tensor_minimum > available {
             return Err(Rejection::DeclaredCountExceedsFile {
                 field: Field::TensorCount,
@@ -1165,12 +1182,13 @@ impl<'a, S: ByteSource> Sanitizer<'a, S> {
                 entry_offset,
             )?;
             let key_is_alignment = self.source.read_key_is_alignment(key_len)?;
-            let key_len_cost = key_len
-                .checked_add(STRING_LEN_PREFIX)
-                .ok_or(Rejection::ArithmeticOverflow {
-                    field: Field::StringLength,
-                    offset: entry_offset,
-                })?;
+            let key_len_cost =
+                key_len
+                    .checked_add(STRING_LEN_PREFIX)
+                    .ok_or(Rejection::ArithmeticOverflow {
+                        field: Field::StringLength,
+                        offset: entry_offset,
+                    })?;
             self.add_decoded(key_len_cost, entry_offset)?;
 
             // O tipo do valor vem depois da chave e antes do valor; o
@@ -1219,12 +1237,12 @@ impl<'a, S: ByteSource> Sanitizer<'a, S> {
                     offset,
                 )?;
                 self.source.skip(length, Field::StringBytes)?;
-                let cost = length
-                    .checked_add(DECODED_SCALAR_WIDTH)
-                    .ok_or(Rejection::ArithmeticOverflow {
+                let cost = length.checked_add(DECODED_SCALAR_WIDTH).ok_or(
+                    Rejection::ArithmeticOverflow {
                         field: Field::StringLength,
                         offset,
-                    })?;
+                    },
+                )?;
                 self.add_decoded(cost, offset)?;
                 Ok(())
             }
@@ -1268,17 +1286,20 @@ impl<'a, S: ByteSource> Sanitizer<'a, S> {
             // multiplicação verificada, sem iterar elemento a elemento: são
             // `count` elementos e cada um custa o mesmo. A multiplicação é
             // verificada porque `count` chega de um `u64` do ficheiro.
-            let total = count.checked_mul(width).ok_or(Rejection::ArithmeticOverflow {
-                field: Field::ArrayElement,
-                offset: header_offset,
-            })?;
-            self.source.skip(total, Field::ArrayElement)?;
-            let decoded = count
-                .checked_mul(DECODED_SCALAR_WIDTH)
+            let total = count
+                .checked_mul(width)
                 .ok_or(Rejection::ArithmeticOverflow {
                     field: Field::ArrayElement,
                     offset: header_offset,
                 })?;
+            self.source.skip(total, Field::ArrayElement)?;
+            let decoded =
+                count
+                    .checked_mul(DECODED_SCALAR_WIDTH)
+                    .ok_or(Rejection::ArithmeticOverflow {
+                        field: Field::ArrayElement,
+                        offset: header_offset,
+                    })?;
             self.add_decoded(decoded, header_offset)?;
             return Ok(());
         }
@@ -1297,12 +1318,12 @@ impl<'a, S: ByteSource> Sanitizer<'a, S> {
                         element_offset,
                     )?;
                     self.source.skip(length, Field::StringBytes)?;
-                    let cost = length
-                        .checked_add(DECODED_SCALAR_WIDTH)
-                        .ok_or(Rejection::ArithmeticOverflow {
+                    let cost = length.checked_add(DECODED_SCALAR_WIDTH).ok_or(
+                        Rejection::ArithmeticOverflow {
                             field: Field::StringLength,
                             offset: element_offset,
-                        })?;
+                        },
+                    )?;
                     self.add_decoded(cost, element_offset)?;
                 }
                 Ok(())
@@ -1312,12 +1333,10 @@ impl<'a, S: ByteSource> Sanitizer<'a, S> {
             9 => {
                 for _ in 0..count {
                     let element_offset = self.source.pos();
-                    let nested = depth
-                        .checked_add(1)
-                        .ok_or(Rejection::ArithmeticOverflow {
-                            field: Field::ArrayElement,
-                            offset: element_offset,
-                        })?;
+                    let nested = depth.checked_add(1).ok_or(Rejection::ArithmeticOverflow {
+                        field: Field::ArrayElement,
+                        offset: element_offset,
+                    })?;
                     self.walk_value(9, nested, element_offset, false)?;
                 }
                 Ok(())
@@ -1372,12 +1391,13 @@ impl<'a, S: ByteSource> Sanitizer<'a, S> {
                 entry_offset,
             )?;
             self.source.skip(name_len, Field::StringBytes)?;
-            let name_cost = name_len
-                .checked_add(STRING_LEN_PREFIX)
-                .ok_or(Rejection::ArithmeticOverflow {
-                    field: Field::StringLength,
-                    offset: entry_offset,
-                })?;
+            let name_cost =
+                name_len
+                    .checked_add(STRING_LEN_PREFIX)
+                    .ok_or(Rejection::ArithmeticOverflow {
+                        field: Field::StringLength,
+                        offset: entry_offset,
+                    })?;
             self.add_decoded(name_cost, entry_offset)?;
 
             let dims_offset = self.source.pos();
@@ -1464,12 +1484,13 @@ impl<'a, S: ByteSource> Sanitizer<'a, S> {
 
         if tensor_count > 0 {
             let (declared_offset, declared_field) = self.max_tensor_offset.unwrap_or((0, 0));
-            let end = data_offset
-                .checked_add(declared_offset)
-                .ok_or(Rejection::ArithmeticOverflow {
-                    field: Field::TensorOffset,
-                    offset: declared_field,
-                })?;
+            let end =
+                data_offset
+                    .checked_add(declared_offset)
+                    .ok_or(Rejection::ArithmeticOverflow {
+                        field: Field::TensorOffset,
+                        offset: declared_field,
+                    })?;
             if end > total_len {
                 return Err(Rejection::Truncated {
                     field: Field::TensorOffset,
@@ -1494,8 +1515,8 @@ fn scalar_width(value_type: u32) -> Option<u64> {
     match value_type {
         0 | 1 | 7 => Some(1),
         2 | 3 => Some(2),
-        4 | 5 | 6 => Some(4),
-        10 | 11 | 12 => Some(8),
+        4..=6 => Some(4),
+        10..=12 => Some(8),
         _ => None,
     }
 }
@@ -1629,7 +1650,10 @@ mod tests {
     /// A recusa de um relatório, exigindo que ele tenha sido recusado.
     fn rejection(report: &SanitizeReport) -> Rejection {
         assert!(!report.ok, "esperava uma recusa, veio ok: {report:?}");
-        report.rejection.clone().expect("uma recusa tem de ter causa")
+        report
+            .rejection
+            .clone()
+            .expect("uma recusa tem de ter causa")
     }
 
     // --- o caminho válido -------------------------------------------------
@@ -1842,7 +1866,10 @@ mod tests {
         // O mesmo ficheiro com uma string dentro do limite passa: sem isto, a
         // recusa poderia vir de outra coisa qualquer.
         let ok = file(3, &[kv_string("k", &"x".repeat(65_535))], &[]);
-        assert!(sanitize_gguf(&ok).ok, "a 65 535 a string está dentro do limite");
+        assert!(
+            sanitize_gguf(&ok).ok,
+            "a 65 535 a string está dentro do limite"
+        );
     }
 
     #[test]
@@ -2187,7 +2214,10 @@ mod tests {
             "33 arrays descodificam 264 000 000 bytes, abaixo do limite: {:?}",
             report.error
         );
-        assert_eq!(report.decoded_metadata_bytes, 33 * 8_000_000 + 33 * 9 + 33 * 12);
+        assert_eq!(
+            report.decoded_metadata_bytes,
+            33 * 8_000_000 + 33 * 9 + 33 * 12
+        );
 
         let above: Vec<Vec<u8>> = (0..34).map(|_| one_array.clone()).collect();
         let report = sanitize_gguf(&file(3, &above, &[]));
@@ -2411,8 +2441,14 @@ mod tests {
                 "versão {version}"
             );
         }
-        assert!(sanitize_gguf(&header(2, 0, 0)).ok, "a versão 2 é interpretada");
-        assert!(sanitize_gguf(&header(3, 0, 0)).ok, "a versão 3 é interpretada");
+        assert!(
+            sanitize_gguf(&header(2, 0, 0)).ok,
+            "a versão 2 é interpretada"
+        );
+        assert!(
+            sanitize_gguf(&header(3, 0, 0)).ok,
+            "a versão 3 é interpretada"
+        );
     }
 
     #[test]
@@ -2443,7 +2479,8 @@ mod tests {
     /// consegue usar.
     #[test]
     fn every_rejection_says_what_failed_in_its_message() {
-        let cases: Vec<(Rejection, &str)> = vec![
+        let cases: Vec<(Rejection, &str)> =
+            vec![
             (
                 rejection(&sanitize_gguf(b"XXXX........")),
                 "magic inválido: esperado `GGUF`, encontrado 58585858",
@@ -2687,11 +2724,15 @@ mod tests {
 
         for bytes in &cases {
             let expected = sanitize_gguf_with_limits(bytes, &limits);
-            let actual =
-                sanitize_gguf_reader_with_limits(ChunkedReader::new(bytes, 7), bytes.len() as u64, &limits)
-                    .expect("leitura em memória não falha");
+            let actual = sanitize_gguf_reader_with_limits(
+                ChunkedReader::new(bytes, 7),
+                bytes.len() as u64,
+                &limits,
+            )
+            .expect("leitura em memória não falha");
             assert_eq!(
-                actual, expected,
+                actual,
+                expected,
                 "divergência entre leitor e slice para entrada de {} byte(s)",
                 bytes.len()
             );

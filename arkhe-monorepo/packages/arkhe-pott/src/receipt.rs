@@ -25,7 +25,7 @@ use k256::schnorr::{Signature as SchnorrSignature, SigningKey, VerifyingKey};
 use sha2::{Digest, Sha256};
 use signature::{Signer, Verifier};
 
-use crate::wire::{self, H32, NodeId, Nonce16, Sig64, TAI};
+use crate::wire::{self, NodeId, Nonce16, Sig64, H32, TAI};
 
 /// Error produced while building or parsing a chain.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -96,7 +96,9 @@ impl Receipt {
     /// relay and hashed by the next hop's `prev`.
     #[must_use]
     pub fn signing_payload(&self) -> Vec<u8> {
-        wire::encode_signing_payload(&self.h, &self.nu, &self.node, self.tin, self.tout, &self.prev)
+        wire::encode_signing_payload(
+            &self.h, &self.nu, &self.node, self.tin, self.tout, &self.prev,
+        )
     }
 
     /// Full canonical CBOR (keys 0–6) — the wire form of the receipt.

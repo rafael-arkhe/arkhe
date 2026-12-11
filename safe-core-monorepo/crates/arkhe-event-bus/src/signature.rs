@@ -132,7 +132,12 @@ impl EventSignature {
 
 impl fmt::Debug for EventSignature {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "EventSignature({} bytes, {})", self.0.len(), self.to_hex())
+        write!(
+            f,
+            "EventSignature({} bytes, {})",
+            self.0.len(),
+            self.to_hex()
+        )
     }
 }
 

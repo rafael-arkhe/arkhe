@@ -29,11 +29,7 @@ fn frame(v: f64) -> DVector<f64> {
 
 fn nominal_engine(regime: ArousalRegime) -> AnomalyAwareRecurrencyEngine {
     let daemon = Arc::new(TemporalStateDaemon::new(regime));
-    AnomalyAwareRecurrencyEngine::new(
-        PerceptionLoop::default(),
-        daemon,
-        GlobalWorkspace::new(0.3),
-    )
+    AnomalyAwareRecurrencyEngine::new(PerceptionLoop::default(), daemon, GlobalWorkspace::new(0.3))
 }
 
 fn hostile_perception() -> Perception {
@@ -55,7 +51,12 @@ async fn three_phase_cyber_physical_kill_chain() {
     // Phase 1 — SmartAD: network layer.
     // ------------------------------------------------------------------
     engine
-        .tick_correct_with_anomaly_check(StimulusId("flow_nominal".into()), &frame(1.0), &detector, &lateral)
+        .tick_correct_with_anomaly_check(
+            StimulusId("flow_nominal".into()),
+            &frame(1.0),
+            &detector,
+            &lateral,
+        )
         .expect("nominal flow must pass while Alert");
     assert_eq!(engine.regime(), ArousalRegime::Alert);
 
@@ -65,12 +66,20 @@ async fn three_phase_cyber_physical_kill_chain() {
         "partial detection expected ~0.4, got {partial}"
     );
     engine
-        .tick_correct_with_anomaly_check(StimulusId("flow_partial".into()), &frame(1.25), &detector, &lateral)
+        .tick_correct_with_anomaly_check(
+            StimulusId("flow_partial".into()),
+            &frame(1.25),
+            &detector,
+            &lateral,
+        )
         .expect("partial detection must keep issuing tickets");
     assert_eq!(engine.regime(), ArousalRegime::Alert, "partial keeps Alert");
 
     let intrusion = detector.detect(&[9.0; 8]);
-    assert!(intrusion >= 0.95, "intrusion expected >= 0.95, got {intrusion}");
+    assert!(
+        intrusion >= 0.95,
+        "intrusion expected >= 0.95, got {intrusion}"
+    );
     match engine.tick_correct_with_anomaly_check(
         StimulusId("flow_intrusion".into()),
         &frame(9.0),
@@ -88,7 +97,10 @@ async fn three_phase_cyber_physical_kill_chain() {
     for _ in 0..4 {
         lateral.update(base.clone());
     }
-    assert!(lateral.integrity() >= 0.95, "stable RF plane must be coherent");
+    assert!(
+        lateral.integrity() >= 0.95,
+        "stable RF plane must be coherent"
+    );
 
     let mut perturbed = base.perturbed(3.0, 7);
     let mut drops_below_half = false;
@@ -100,7 +112,10 @@ async fn three_phase_cyber_physical_kill_chain() {
             break;
         }
     }
-    assert!(drops_below_half, "RF perturbation must collapse integrity < 0.5");
+    assert!(
+        drops_below_half,
+        "RF perturbation must collapse integrity < 0.5"
+    );
     match engine.tick_correct_with_anomaly_check(
         StimulusId("rf_surge".into()),
         &frame(1.0),
@@ -120,8 +135,14 @@ async fn three_phase_cyber_physical_kill_chain() {
     assert_eq!(engine.regime(), ArousalRegime::Coma);
 
     let integrity = engine.current_integrity();
-    assert!(integrity.success_rate < 1.0, "temporal EWMA must drop below 1.0");
-    assert!(integrity.open_loops >= 1, "at least one open loop must remain");
+    assert!(
+        integrity.success_rate < 1.0,
+        "temporal EWMA must drop below 1.0"
+    );
+    assert!(
+        integrity.open_loops >= 1,
+        "at least one open loop must remain"
+    );
 
     match engine.tick_correct_with_anomaly_check(
         StimulusId("after_coma".into()),
@@ -141,12 +162,18 @@ fn coma_without_recording_is_the_v043_regression() {
     let daemon = Arc::new(TemporalStateDaemon::new(ArousalRegime::Alert));
     daemon.set_regime(ArousalRegime::Coma);
     let integrity = daemon.current_integrity();
-    assert_eq!(integrity.success_rate, 1.0, "unrecorded Coma hides the failure");
+    assert_eq!(
+        integrity.success_rate, 1.0,
+        "unrecorded Coma hides the failure"
+    );
     assert_eq!(integrity.open_loops, 0);
 
     let record = daemon.record_cycle(&hostile_perception());
     assert!(!record.success);
     let integrity = daemon.current_integrity();
-    assert!(integrity.success_rate < 1.0, "recorded failure must drop the EWMA");
+    assert!(
+        integrity.success_rate < 1.0,
+        "recorded failure must drop the EWMA"
+    );
     assert!(integrity.open_loops >= 1);
 }

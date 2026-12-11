@@ -133,9 +133,8 @@ impl DmiDriveSim {
             k3.copy_from_slice(&f3);
             k4.copy_from_slice(&f4);
             for i in 0..n {
-                self.phi[i] = wrap_pi(
-                    self.phi[i] + dt / 6.0 * (k1[i] + 2.0 * k2[i] + 2.0 * k3[i] + k4[i]),
-                );
+                self.phi[i] =
+                    wrap_pi(self.phi[i] + dt / 6.0 * (k1[i] + 2.0 * k2[i] + 2.0 * k3[i] + k4[i]));
             }
         }
     }
@@ -189,11 +188,7 @@ pub fn relax_chain_pitch(cfg: &ChiralConfig, steps: usize) -> f64 {
         let mut grad = vec![0.0; n];
         for i in 0..n {
             let left = if i == 0 { None } else { Some(phi[i - 1]) };
-            let right = if i == n - 1 {
-                None
-            } else {
-                Some(phi[i + 1])
-            };
+            let right = if i == n - 1 { None } else { Some(phi[i + 1]) };
             if let Some(l) = left {
                 grad[i] -= (phi[i] - l - a).sin(); // d/dphi cos(phi - l - a)
             }

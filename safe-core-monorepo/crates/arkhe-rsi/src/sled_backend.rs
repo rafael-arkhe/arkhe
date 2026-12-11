@@ -56,7 +56,12 @@ mod tests {
     use crate::registry::Registry;
     use arkhe_rsi_core::{Artifact, ArtifactKind, CheckpointStatus, EvaluationResult};
 
-    fn applied_record(iteration: u64, content: &str, score: f64, previous_hash: Option<arkhe_rsi_core::Digest>) -> IterationRecord {
+    fn applied_record(
+        iteration: u64,
+        content: &str,
+        score: f64,
+        previous_hash: Option<arkhe_rsi_core::Digest>,
+    ) -> IterationRecord {
         let artifact = Artifact::new(ArtifactKind::Code, content);
         IterationRecord::new(
             iteration,

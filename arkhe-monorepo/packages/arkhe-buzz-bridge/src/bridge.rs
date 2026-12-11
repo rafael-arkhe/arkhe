@@ -5,8 +5,8 @@ use nostr_sdk::prelude::*;
 use std::time::Duration;
 
 use crate::evidence::EvidenceBundle;
-use crate::fountain_core::{HEADER_LEN, CHECKSUM_LEN};
-use crate::firewall::{Zone, validate_event_firewall};
+use crate::firewall::{validate_event_firewall, Zone};
+use crate::fountain_core::{CHECKSUM_LEN, HEADER_LEN};
 
 /// Event kinds used by ARKHE.
 ///
@@ -28,8 +28,7 @@ pub struct BuzzBridge {
 
 impl BuzzBridge {
     pub fn new(secret_key: &str, relay_url: &str) -> Result<Self> {
-        let keys = Keys::parse(secret_key)
-            .map_err(|e| anyhow!("invalid secret key: {e}"))?;
+        let keys = Keys::parse(secret_key).map_err(|e| anyhow!("invalid secret key: {e}"))?;
         let client = Client::builder()
             .authenticator(SignerAuthenticator::new(keys.clone()))
             .build();
@@ -162,7 +161,10 @@ impl BuzzBridge {
             .timeout(Duration::from_secs(10))
             .await
             .map_err(|e| anyhow!("failed to fetch events: {e}"))?;
-        Ok(events.iter().filter_map(Self::event_to_evidence_bundle).collect())
+        Ok(events
+            .iter()
+            .filter_map(Self::event_to_evidence_bundle)
+            .collect())
     }
 }
 

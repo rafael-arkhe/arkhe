@@ -36,6 +36,10 @@ export {
   inputVariants,
 } from './Input';
 export {
+  LangText,
+  type LangTextProps,
+} from './LangText';
+export {
   StatusBadge,
   type StatusBadgeProps,
   statusBadgeVariants,

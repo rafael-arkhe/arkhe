@@ -2,7 +2,10 @@
 //! pode prosseguir; `Registry`/`Verifier` (mecanismo) validam a integridade
 //! estrutural do que é escrito. As duas coisas não se sobrepõem.
 
-use arkhe_rsi::{ApprovalWorkflow, CargoTestEvaluator, Evaluator, InMemoryRegistryBackend, Registry, RustClippyValidator, StaticValidator, Vote};
+use arkhe_rsi::{
+    ApprovalWorkflow, CargoTestEvaluator, Evaluator, InMemoryRegistryBackend, Registry,
+    RustClippyValidator, StaticValidator, Vote,
+};
 use arkhe_rsi_core::{Artifact, ArtifactKind, CheckpointStatus, EvaluationResult, IterationRecord};
 
 #[test]
@@ -65,7 +68,10 @@ fn static_validator_gates_the_evaluator() {
     let validator = RustClippyValidator::new(dir.path(), "src/lib.rs");
     let evaluator = CargoTestEvaluator::new(dir.path(), "src/lib.rs");
 
-    let broken = Artifact::new(ArtifactKind::Code, "pub fn add(a: i32, b: i32) -> i32 { a + b");
+    let broken = Artifact::new(
+        ArtifactKind::Code,
+        "pub fn add(a: i32, b: i32) -> i32 { a + b",
+    );
     let report = validator.validate(&broken).unwrap();
     assert!(!report.passes);
 

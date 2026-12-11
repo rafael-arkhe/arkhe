@@ -61,7 +61,9 @@ pub struct Z1TBridge<T = SimulatedTransport> {
 }
 
 impl<T: Z1TTransport> Default for Z1TBridge<T> {
-    fn default() -> Self { Self::new() }
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl<T: Z1TTransport> Z1TBridge<T> {

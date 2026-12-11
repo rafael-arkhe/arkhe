@@ -27,20 +27,5 @@ cutile = { version = "0.2", optional = true }
 # núcleo↔Rust dos invariantes I536/I537/I538 contra o kernel real).
 arkhe-lean-bridge = { path = "../arkhe-lean-bridge" }
 
-[lints.rust]
-unsafe_code = "deny"
-missing_docs = "warn"
-
-# Razões do design (devido rigor e honestidade):
-#  - A governança NÃO toca hardware: decide sobre LANÇAMENTOS (geometria G-07 e
-#    duração nas capas Tile/SIMT) e a auditoria registra só quando autorizado
-#    (I536/I537/I538). O hardware é uma track opcional (`tile`/`simt`) que não
-#    compila neste ambiente — mas a banda e a contabilidade são reais e
-#    formalizadas no núcleo Lean core (sem Mathlib, sem `sorry`).
-#  - O núcleo I536A..D/I537A..B/I538A espelha este crate 1:1 no texto que o
-#    kernel aceitou; o teste FFI fecha a paridade contra o kernel real.
-#  - Sem crate fictício: os alvos criados nos pareceres v520.0/v521.0/v605.0
-#    (bloco 1045, I647–I650, `arkhe-gpu` com API lazy) NÃO existiam no
-#    monorepo — este crate é o substrato real decidido aqui.
-#  - Zero `unsafe` (unsafe_code = deny); zero dependências externas novas no
-#    core (Simplicity-2).
+[lints]
+workspace = true

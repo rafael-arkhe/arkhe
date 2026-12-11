@@ -8,7 +8,11 @@ use crate::InvariantVerdict;
 /// transação, ex: via flash loan num pool de baixa liquidez) contra um preço
 /// de referência (TWAP, oráculo agregado) e rejeita se o desvio relativo
 /// excede o limiar configurado (em basis points).
-pub fn check_price_deviation(spot_price: u128, reference_price: u128, max_deviation_bps: u32) -> InvariantVerdict {
+pub fn check_price_deviation(
+    spot_price: u128,
+    reference_price: u128,
+    max_deviation_bps: u32,
+) -> InvariantVerdict {
     if reference_price == 0 {
         return InvariantVerdict::violated("reference price is zero");
     }

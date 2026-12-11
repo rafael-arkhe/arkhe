@@ -24,4 +24,4 @@ pub mod tpm;
 pub use observatory::Observatory;
 pub use signal::Signal;
 pub use telegraph::{ControlCommand, TelegraphClient};
-pub use tpm::{TpmAnchor, load as load_tpm_anchor};
+pub use tpm::{load as load_tpm_anchor, TpmAnchor};

@@ -65,7 +65,10 @@ impl Registry {
     /// Reabre um `Registry` a partir de um backend que já contém histórico
     /// (ex: reiniciar o processo com um backend em disco), revalidando toda
     /// a cadeia antes de aceitar novas escritas.
-    pub fn restore(backend: Box<dyn RegistryBackend>, max_score_drop: f64) -> Result<Self, RsiError> {
+    pub fn restore(
+        backend: Box<dyn RegistryBackend>,
+        max_score_drop: f64,
+    ) -> Result<Self, RsiError> {
         let history = backend.all()?;
         let mut verifier = Verifier::new(max_score_drop);
         let mut checkpoints = CheckpointStore::new();
@@ -105,7 +108,10 @@ impl Registry {
         self.checkpoints.last_stable()
     }
 
-    pub fn last_stable_checkpoint_excluding(&self, exclude: arkhe_rsi_core::Digest) -> Option<&Checkpoint> {
+    pub fn last_stable_checkpoint_excluding(
+        &self,
+        exclude: arkhe_rsi_core::Digest,
+    ) -> Option<&Checkpoint> {
         self.checkpoints.last_stable_excluding(exclude)
     }
 
@@ -178,7 +184,9 @@ mod tests {
     #[test]
     fn restore_revalidates_existing_backend_history() {
         let backend = InMemoryRegistryBackend::new();
-        backend.append(&applied_record(1, "fn main() {}", 0.9, None)).unwrap();
+        backend
+            .append(&applied_record(1, "fn main() {}", 0.9, None))
+            .unwrap();
 
         let restored = Registry::restore(Box::new(backend), 0.5).unwrap();
         assert_eq!(restored.history().count(), 1);

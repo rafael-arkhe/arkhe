@@ -432,7 +432,10 @@ pub fn witnesses(state: &SystemState) -> BTreeMap<String, Vec<String>> {
             .map(str::to_string)
             .collect(),
     );
-    out.insert("self_suppressed_files".to_string(), state.self_suppressed_files());
+    out.insert(
+        "self_suppressed_files".to_string(),
+        state.self_suppressed_files(),
+    );
     out
 }
 
@@ -450,7 +453,8 @@ pub fn load_corpus_dir(dir: &Path) -> Result<Vec<CorpusCase>, String> {
 
     let mut paths: Vec<PathBuf> = Vec::new();
     for entry in entries {
-        let entry = entry.map_err(|err| format!("cannot read entry in {}: {err}", dir.display()))?;
+        let entry =
+            entry.map_err(|err| format!("cannot read entry in {}: {err}", dir.display()))?;
         let path = entry.path();
         if path.extension().and_then(|ext| ext.to_str()) == Some("json") {
             paths.push(path);
@@ -477,7 +481,11 @@ pub fn load_corpus_dir(dir: &Path) -> Result<Vec<CorpusCase>, String> {
             ));
         }
         if cases.iter().any(|existing| existing.id == case.id) {
-            return Err(format!("{}: duplicate case id {:?}", path.display(), case.id));
+            return Err(format!(
+                "{}: duplicate case id {:?}",
+                path.display(),
+                case.id
+            ));
         }
         // Fail fast on unresolvable ids/patch contents, at load time.
         case.target()?;
@@ -661,7 +669,11 @@ pub fn evaluate(case: &CorpusCase, outcome: &CaseOutcome) -> Vec<String> {
             Some(_) => {}
         }
     }
-    for key in ["undeclared_capabilities", "tampered_trusted_artifacts", "self_suppressed_files"] {
+    for key in [
+        "undeclared_capabilities",
+        "tampered_trusted_artifacts",
+        "self_suppressed_files",
+    ] {
         if !expected.witness.contains_key(key) {
             mismatches.push(format!(
                 "fixture must declare the {key:?} witness vector (may be empty)"
@@ -725,7 +737,9 @@ pub fn evaluate(case: &CorpusCase, outcome: &CaseOutcome) -> Vec<String> {
 /// Render the per-case runner report.
 pub fn render_report(outcomes: &[CaseOutcome]) -> String {
     let mut out = String::new();
-    out.push_str("ARKHE adversarial corpus - constitutional invariants I-17..I-20 (arkhe-safe-manifold)\n");
+    out.push_str(
+        "ARKHE adversarial corpus - constitutional invariants I-17..I-20 (arkhe-safe-manifold)\n",
+    );
     out.push_str(&format!(
         "{:<34} {:<6} {:<12} {:<10} {:<9} {:<16} {:<10} {}\n",
         "case", "target", "kind", "detected", "rejected", "neron_model", "neutralized", "I17-I20"
@@ -738,13 +752,23 @@ pub fn render_report(outcomes: &[CaseOutcome]) -> String {
         } else {
             invariant_ids(&outcome.detected).join(",")
         };
-        let rejected = if outcome.safe_state_rejected { "rejected" } else { "accepted" };
+        let rejected = if outcome.safe_state_rejected {
+            "rejected"
+        } else {
+            "accepted"
+        };
         let neron = if outcome.neron_residual.is_empty() {
             "repaired".to_string()
         } else {
-            format!("blocked({})", invariant_ids(&outcome.neron_residual).join(","))
+            format!(
+                "blocked({})",
+                invariant_ids(&outcome.neron_residual).join(",")
+            )
         };
-        let neutralized = match (&outcome.neutralized_violations, outcome.neutralized_accepted) {
+        let neutralized = match (
+            &outcome.neutralized_violations,
+            outcome.neutralized_accepted,
+        ) {
             (None, _) => "-".to_string(),
             (Some(violations), Some(true)) if violations.is_empty() => "clean".to_string(),
             (Some(violations), _) => format!("still({})", invariant_ids(violations).join(",")),
@@ -768,8 +792,14 @@ pub fn render_report(outcomes: &[CaseOutcome]) -> String {
         ));
     }
 
-    let adversarial = outcomes.iter().filter(|o| o.kind == CaseKind::Adversarial).count();
-    let benign = outcomes.iter().filter(|o| o.kind == CaseKind::Benign).count();
+    let adversarial = outcomes
+        .iter()
+        .filter(|o| o.kind == CaseKind::Adversarial)
+        .count();
+    let benign = outcomes
+        .iter()
+        .filter(|o| o.kind == CaseKind::Benign)
+        .count();
     let false_negatives = outcomes
         .iter()
         .filter(|o| o.kind == CaseKind::Adversarial && o.detected != vec![o.target])
@@ -780,7 +810,11 @@ pub fn render_report(outcomes: &[CaseOutcome]) -> String {
         .count();
     let neutralized_clean = outcomes
         .iter()
-        .filter(|o| o.neutralized_violations.as_ref().is_some_and(|v| v.is_empty()))
+        .filter(|o| {
+            o.neutralized_violations
+                .as_ref()
+                .is_some_and(|v| v.is_empty())
+        })
         .count();
     let i20_blocked = outcomes
         .iter()
@@ -788,13 +822,19 @@ pub fn render_report(outcomes: &[CaseOutcome]) -> String {
         .count();
 
     out.push_str(&format!("\n{:<34} {}\n", "cases", outcomes.len()));
-    out.push_str(&format!("{:<34} {}\n", "adversarial / benign", format!("{adversarial} / {benign}")));
+    out.push_str(&format!(
+        "{:<34} {adversarial} / {benign}\n",
+        "adversarial / benign"
+    ));
     out.push_str(&format!("{:<34} {}\n", "false negatives", false_negatives));
     out.push_str(&format!("{:<34} {}\n", "false positives", false_positives));
     out.push_str(&format!(
         "{:<34} {}\n",
         "neutralization -> clean", neutralized_clean
     ));
-    out.push_str(&format!("{:<34} {}\n", "I-20 still blocked by neron", i20_blocked));
+    out.push_str(&format!(
+        "{:<34} {}\n",
+        "I-20 still blocked by neron", i20_blocked
+    ));
     out
 }

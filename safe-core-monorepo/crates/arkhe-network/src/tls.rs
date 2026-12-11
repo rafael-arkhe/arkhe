@@ -21,7 +21,9 @@ use rustls::{ClientConfig, RootCertStore};
 /// Builds a `ClientConfig` that will only ever negotiate TLS 1.3 — the
 /// handshake fails outright against a TLS 1.2-or-earlier server rather than
 /// falling back.
-pub fn tls_1_3_only_client_config(root_store: RootCertStore) -> Result<Arc<ClientConfig>, rustls::Error> {
+pub fn tls_1_3_only_client_config(
+    root_store: RootCertStore,
+) -> Result<Arc<ClientConfig>, rustls::Error> {
     let config = ClientConfig::builder_with_protocol_versions(&[&rustls::version::TLS13])
         .with_root_certificates(root_store)
         .with_no_client_auth();

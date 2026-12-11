@@ -53,9 +53,9 @@ use bdk_message_signer::{MessageProof, MessageSigner};
 #[cfg(feature = "bip322")]
 use bdk_wallet::Wallet;
 #[cfg(feature = "bip322")]
-use bitcoin::address::NetworkUnchecked;
-#[cfg(feature = "bip322")]
 use bitcoin::Address;
+#[cfg(feature = "bip322")]
+use bitcoin::address::NetworkUnchecked;
 
 /// Verify a BIP-322 signature against an address.
 ///
@@ -124,7 +124,8 @@ pub fn verify_bip322(
             if !finalized {
                 return Err(CryptoError::Verification(
                     "unfinalized PSBT proof: rejected \
-                     (no cryptographic verification)".into(),
+                     (no cryptographic verification)"
+                        .into(),
                 ));
             }
         }

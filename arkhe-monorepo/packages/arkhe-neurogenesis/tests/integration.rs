@@ -44,9 +44,15 @@ fn i18_pt_symmetry_bounds_total_amplitude() {
         parity_time_sym: true,
     };
     let res = cfg.run();
-    assert!(res.amplitude_series.len() > 1, "time series must be non-empty");
+    assert!(
+        res.amplitude_series.len() > 1,
+        "time series must be non-empty"
+    );
     let initial = res.amplitude_series[0];
-    assert!((initial - 1.0).abs() < 1e-9, "initial amplitude must be normalized");
+    assert!(
+        (initial - 1.0).abs() < 1e-9,
+        "initial amplitude must be normalized"
+    );
     let peak_dev = res
         .amplitude_series
         .iter()
@@ -73,5 +79,8 @@ fn simulation_matches_documented_invariant_reference() {
     };
     let res = cfg.run();
     assert_eq!(res.neuron.branches.len(), 4);
-    assert_eq!(res.neuron.nodes.len(), cfg.n + 1 + res.neuron.branches.len());
+    assert_eq!(
+        res.neuron.nodes.len(),
+        cfg.n + 1 + res.neuron.branches.len()
+    );
 }
