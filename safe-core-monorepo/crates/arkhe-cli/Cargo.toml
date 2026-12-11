@@ -3,20 +3,20 @@ name = "arkhe-cli"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Command-line interface for Arkhe OS"
+description = "Command-line interface for Arkhe OS — offline .ovb, ML-DSA-65, BLAKE3, MMR, attestation, and GGUF verification"
 
 [[bin]]
 name = "arkhe"
 path = "src/main.rs"
 
 [dependencies]
-arkhe-core = { path = "../arkhe-core" }
-arkhe-inference = { path = "../arkhe-inference" }
+anyhow = "1.0"
+arkhe-verify = { path = "../arkhe-verify" }
 clap = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
-tokio = { workspace = true, features = ["full"] }
-tracing = { workspace = true }
-tracing-subscriber = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
 
 [lints]
 workspace = true

@@ -3,7 +3,7 @@
  * `verify-worker.ts` (Web Worker dedicado).
  *
  * Não importa `arkhe-verify-wasm`: existe apenas para evitar importações
- * circulares entre o adaptador e o worker, mantendo `parseReport` e os tipos
+ * circulares entre o adaptador e o worker, mantendo os parsers e os tipos
  * de mensagens sincronizados entre ambos os lados da fronteira `postMessage`.
  */
 
@@ -17,6 +17,71 @@ export interface AttestationReport {
   error: string | null;
 }
 
+/** O relatório que `validate_trust_root` devolve, já interpretado. */
+export interface TrustRootValidation {
+  ok: boolean;
+  keyCount: number;
+  fingerprints: string[];
+  error: string | null;
+}
+
+/** Um passo individual dentro de uma fase de verificação `.ovb`. */
+export interface OvbCheckReport {
+  id: string;
+  label: string;
+  ok: boolean;
+  detail: string | null;
+}
+
+/** Uma das 10 fases de verificação de um pacote `.ovb`. */
+export interface OvbPhaseReport {
+  number: number;
+  key: string;
+  label: string;
+  ok: boolean;
+  passedChecks: number;
+  totalChecks: number;
+  checks: OvbCheckReport[];
+  error: string | null;
+}
+
+/** Resumo de um recibo AFiR individual dentro do pacote `.ovb`. */
+export interface OvbReceiptSummary {
+  index: number;
+  path: string;
+  receiptId: string;
+  blake3Hex: string;
+  expectedBlake3Hex: string | null;
+  ok: boolean;
+  error: string | null;
+}
+
+/** Metadados criptográficos extraídos do pacote `.ovb`. */
+export interface OvbMetadata {
+  formatVersion: number | null;
+  bundleId: string | null;
+  algorithm: string | null;
+  mmrRoot: string | null;
+  computedMmrRoot: string | null;
+  wasmDigest: string | null;
+  policyDigest: string | null;
+  receiptCount: number;
+  archiveBytes: number;
+}
+
+/** Relatório estruturado completo de `verify_ovb_bundle`. */
+export interface OvbVerificationReport {
+  ok: boolean;
+  passedPhases: number;
+  totalPhases: number;
+  passedChecks: number;
+  totalChecks: number;
+  phases: OvbPhaseReport[];
+  metadata: OvbMetadata;
+  receipts: OvbReceiptSummary[];
+  error: string | null;
+}
+
 /** Mensagens enviadas da thread principal para o worker de verificação. */
 export type VerifyWorkerRequest =
   | { type: 'init' }
@@ -25,6 +90,22 @@ export type VerifyWorkerRequest =
       id: number;
       attestationJson: string;
       trustRootJson: string;
+    }
+  | {
+      type: 'verify-ovb';
+      id: number;
+      bundleBytes: Uint8Array;
+    }
+  | {
+      type: 'tamper-ovb';
+      id: number;
+      bundleBytes: Uint8Array;
+      receiptIndex: number;
+    }
+  | {
+      type: 'validate-trust-root';
+      id: number;
+      trustRootJson: string;
     };
 
 /** Mensagens devolvidas pelo worker de verificação para a thread principal. */
@@ -32,15 +113,13 @@ export type VerifyWorkerResponse =
   | { type: 'ready' }
   | { type: 'init-error'; message: string }
   | { type: 'result'; id: number; report: AttestationReport }
+  | { type: 'ovb-result'; id: number; report: OvbVerificationReport }
+  | { type: 'tamper-result'; id: number; bundleBytes: Uint8Array }
+  | { type: 'trust-root-result'; id: number; validation: TrustRootValidation }
   | { type: 'error'; id: number; message: string };
 
 /**
- * Interpreta o relatório JSON.
- *
- * O crate garante a forma do relatório, mas isto é uma fronteira com um
- * módulo compilado: os campos são estreitados em vez de assumidos, para que
- * uma divergência apareça como campo `false` — e não como um objecto com
- * campos `undefined` a propagar-se pela UI.
+ * Interpreta o relatório JSON de `verify_attestation`.
  */
 export function parseReport(reportJson: string): AttestationReport {
   const value = JSON.parse(reportJson) as Partial<Record<keyof AttestationReport, unknown>>;
@@ -51,6 +130,94 @@ export function parseReport(reportJson: string): AttestationReport {
     inclusion: value.inclusion === true,
     quorum: value.quorum === true,
     error: typeof value.error === 'string' ? value.error : null,
+  };
+}
+
+/**
+ * Interpreta o relatório JSON de `validate_trust_root`.
+ */
+export function parseTrustRootValidation(reportJson: string): TrustRootValidation {
+  const value = JSON.parse(reportJson) as Record<string, unknown>;
+  const fingerprints = Array.isArray(value.fingerprints)
+    ? value.fingerprints.filter((item): item is string => typeof item === 'string')
+    : [];
+  return {
+    ok: value.ok === true,
+    keyCount: typeof value.key_count === 'number' ? value.key_count : 0,
+    fingerprints,
+    error: typeof value.error === 'string' ? value.error : null,
+  };
+}
+
+/**
+ * Interpreta o relatório JSON estruturado de `verify_ovb_bundle`.
+ */
+export function parseOvbReport(reportJson: string): OvbVerificationReport {
+  const raw = JSON.parse(reportJson) as Record<string, unknown>;
+
+  const rawPhases = Array.isArray(raw.phases) ? raw.phases : [];
+  const phases: OvbPhaseReport[] = rawPhases.map((item) => {
+    const p = (item ?? {}) as Record<string, unknown>;
+    const rawChecks = Array.isArray(p.checks) ? p.checks : [];
+    const checks: OvbCheckReport[] = rawChecks.map((cItem) => {
+      const c = (cItem ?? {}) as Record<string, unknown>;
+      return {
+        id: typeof c.id === 'string' ? c.id : '',
+        label: typeof c.label === 'string' ? c.label : '',
+        ok: c.ok === true,
+        detail: typeof c.detail === 'string' ? c.detail : null,
+      };
+    });
+    return {
+      number: typeof p.number === 'number' ? p.number : 0,
+      key: typeof p.key === 'string' ? p.key : '',
+      label: typeof p.label === 'string' ? p.label : '',
+      ok: p.ok === true,
+      passedChecks: typeof p.passed_checks === 'number' ? p.passed_checks : 0,
+      totalChecks: typeof p.total_checks === 'number' ? p.total_checks : 0,
+      checks,
+      error: typeof p.error === 'string' ? p.error : null,
+    };
+  });
+
+  const rawReceipts = Array.isArray(raw.receipts) ? raw.receipts : [];
+  const receipts: OvbReceiptSummary[] = rawReceipts.map((item) => {
+    const r = (item ?? {}) as Record<string, unknown>;
+    return {
+      index: typeof r.index === 'number' ? r.index : 0,
+      path: typeof r.path === 'string' ? r.path : '',
+      receiptId: typeof r.receipt_id === 'string' ? r.receipt_id : '',
+      blake3Hex: typeof r.blake3_hex === 'string' ? r.blake3_hex : '',
+      expectedBlake3Hex: typeof r.expected_blake3_hex === 'string' ? r.expected_blake3_hex : null,
+      ok: r.ok === true,
+      error: typeof r.error === 'string' ? r.error : null,
+    };
+  });
+
+  const rawMeta = (raw.metadata ?? {}) as Record<string, unknown>;
+  const metadata: OvbMetadata = {
+    formatVersion: typeof rawMeta.format_version === 'number' ? rawMeta.format_version : null,
+    bundleId: typeof rawMeta.bundle_id === 'string' ? rawMeta.bundle_id : null,
+    algorithm: typeof rawMeta.algorithm === 'string' ? rawMeta.algorithm : null,
+    mmrRoot: typeof rawMeta.mmr_root === 'string' ? rawMeta.mmr_root : null,
+    computedMmrRoot:
+      typeof rawMeta.computed_mmr_root === 'string' ? rawMeta.computed_mmr_root : null,
+    wasmDigest: typeof rawMeta.wasm_digest === 'string' ? rawMeta.wasm_digest : null,
+    policyDigest: typeof rawMeta.policy_digest === 'string' ? rawMeta.policy_digest : null,
+    receiptCount: typeof rawMeta.receipt_count === 'number' ? rawMeta.receipt_count : 0,
+    archiveBytes: typeof rawMeta.archive_bytes === 'number' ? rawMeta.archive_bytes : 0,
+  };
+
+  return {
+    ok: raw.ok === true,
+    passedPhases: typeof raw.passed_phases === 'number' ? raw.passed_phases : 0,
+    totalPhases: typeof raw.total_phases === 'number' ? raw.total_phases : 10,
+    passedChecks: typeof raw.passed_checks === 'number' ? raw.passed_checks : 0,
+    totalChecks: typeof raw.total_checks === 'number' ? raw.total_checks : 0,
+    phases,
+    metadata,
+    receipts,
+    error: typeof raw.error === 'string' ? raw.error : null,
   };
 }
 

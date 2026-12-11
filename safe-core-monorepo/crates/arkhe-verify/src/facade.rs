@@ -170,6 +170,22 @@ pub fn attestation_subject(attestation_json: &str) -> Result<Vec<u8>, VerifyErro
     attestation::attestation_subject_of(attestation_json).map(|(subject, _)| subject)
 }
 
+/// Verifica um pacote `.ovb` (ZIP offline v2) através das 10 fases canónicas
+/// delegando directamente no core unificado (`arkhe-verify-wasm`).
+#[must_use]
+pub fn verify_ovb_bundle(bundle_bytes: &[u8]) -> arkhe_verify_wasm::OvbVerificationReport {
+    arkhe_verify_wasm::verify_ovb_bundle_inner(bundle_bytes)
+}
+
+/// Altera deterministicamente 1 byte no recibo `receipt_index` de um pacote
+/// `.ovb`, delegando no core unificado (`arkhe-verify-wasm`).
+pub fn tamper_ovb_receipt_byte(
+    bundle_bytes: &[u8],
+    receipt_index: usize,
+) -> Result<Vec<u8>, VerifyError> {
+    arkhe_verify_wasm::tamper_ovb_receipt_byte_inner(bundle_bytes, receipt_index)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

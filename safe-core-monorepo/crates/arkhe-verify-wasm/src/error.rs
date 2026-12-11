@@ -76,4 +76,16 @@ pub enum VerifyError {
         /// Limiar exigido.
         required: u32,
     },
+
+    /// O payload CBOR não respeita RFC 8949 §4.2 determinístico.
+    #[error("CBOR determinístico inválido: {0}")]
+    InvalidCbor(String),
+
+    /// A prova ou raiz MMR não confere com os recibos.
+    #[error("consistência MMR inválida: {0}")]
+    InvalidMmr(String),
+
+    /// O pacote `.ovb` é inválido ou excedeu os limites de segurança.
+    #[error("pacote .ovb inválido: {0}")]
+    InvalidOvb(String),
 }

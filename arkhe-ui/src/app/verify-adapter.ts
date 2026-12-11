@@ -4,82 +4,70 @@
  * (`crates/arkhe-verify-wasm`, alvo `web`) e onde ele vive no disco. O resto da
  * app fala só com `VerifyApi`.
  *
- * O artefacto consumido é o `pkg-web` (wasm-bindgen `--target web`), não o
- * `pkg/` (`--target nodejs`): o glue `web` é o que um navegador carrega — tem
- * `init`/`initSync` e resolve o `.wasm` por `import.meta.url`, que é o que faz
- * o Vite emitir o binário como asset no build de app.
- *
- * Em runtime de navegador/Tauri (`loadVerify`), a inicialização e a execução de
- * `verify_attestation` correm num Web Worker dedicado (`verify-worker.ts`) para
- * manter a thread principal da UI desbloqueada em atestações grandes. Nos testes
- * Node do Vitest, `initVerifyFromBytes` continua disponível de forma síncrona
- * sem exigir polyfill de Web Worker.
- *
- * Como (re)gerar o artefacto, a partir da raiz de `safe-core-monorepo`:
- *
- *     cargo build --release --target wasm32-unknown-unknown -p arkhe-verify-wasm
- *     wasm-bindgen --target web --out-dir crates/arkhe-verify-wasm/pkg-web \
- *       target/wasm32-unknown-unknown/release/arkhe_verify_wasm.wasm
- *
- * (`pkg-web/` é artefacto de build e não entra no git.)
- *
- * # Esta fronteira é uma de duas
- *
- * A outra é o [`gguf-adapter`](./gguf-adapter.ts), que fala com o **processo
- * Rust** (o comando `inspect_gguf_model` do casco Tauri) e não com o WASM. São
- * módulos separados e não um só porque as duas fronteiras têm disponibilidade
- * diferente — esta funciona no navegador **e** dentro do Tauri; a outra só
- * dentro do Tauri — e porque o contrato desta ("os módulos que conhecem o
- * WebAssembly") deixaria de ser verdade se aqui se soubesse também de um
- * processo nativo opcional. O cabeçalho do `gguf-adapter` detalha os quatro
- * eixos em que divergem.
- *
- * O que é comum aos dois: nenhum deles reimplementa verificação. Ambos delegam
- * no mesmo core (`arkhe-verify`), por cascas diferentes — "um core, duas
- * cascas".
+ * Em runtime de navegador/Tauri (`loadVerify`), a inicialização e toda a
+ * verificação criptográfica (`.ovb` com ML-DSA-65/BLAKE3/CBOR/MMR e atestações
+ * JSON legadas) correm num Web Worker dedicado (`verify-worker.ts`) para manter
+ * a thread principal da UI desbloqueada.
  */
 import {
   initSync,
+  tamper_ovb_receipt_byte,
   validate_trust_root,
   verify_attestation,
+  verify_ovb_bundle,
 } from '../../../safe-core-monorepo/crates/arkhe-verify-wasm/pkg-web/arkhe_verify_wasm.js';
 import {
   type AttestationReport,
+  type OvbVerificationReport,
+  parseOvbReport,
   parseReport,
+  parseTrustRootValidation,
+  type TrustRootValidation,
   type VerifyWorkerRequest,
   type VerifyWorkerResponse,
 } from './verify-protocol';
 
-export { type AttestationReport, parseReport } from './verify-protocol';
+export {
+  type AttestationReport,
+  type OvbCheckReport,
+  type OvbMetadata,
+  type OvbPhaseReport,
+  type OvbReceiptSummary,
+  type OvbVerificationReport,
+  parseOvbReport,
+  parseReport,
+  parseTrustRootValidation,
+  type TrustRootValidation,
+} from './verify-protocol';
 
 /** O que o verificador síncrono (`initVerifyFromBytes`, testes Node) expõe. */
 export interface SyncVerifyApi {
-  /**
-   * Confere uma atestação completa contra um trust root de forma síncrona.
-   *
-   * Não lança sobre entradas não confiáveis: uma atestação (ou um trust root)
-   * malformada devolve um relatório com `ok: false` e a causa em `error`.
-   */
+  /** Confere uma atestação JSON legada contra um trust root de forma síncrona. */
   verifyAttestation(attestationJson: string, trustRootJson: string): AttestationReport;
 
-  /**
-   * Valida um trust root JSON através de `TrustRoot::parse` no módulo WASM.
-   *
-   * Não lança sobre entradas malformadas: devolve `ok: false` com a causa em
-   * `error` e `keyCount: 0`.
-   */
+  /** Valida um trust root JSON através de `TrustRoot::parse` no módulo WASM. */
   validateTrustRoot(trustRootJson: string): TrustRootValidation;
+
+  /** Verifica um pacote `.ovb` (ZIP v2) através das 10 fases canónicas. */
+  verifyOvbBundle(bundleBytes: Uint8Array): OvbVerificationReport;
+
+  /** Altera deterministicamente 1 byte no recibo indicado de um pacote `.ovb`. */
+  tamperOvbReceiptByte(bundleBytes: Uint8Array, receiptIndex: number): Uint8Array;
 }
 
 /** O que a app pode pedir ao verificador (executa num Web Worker dedicado). */
 export interface VerifyApi {
-  /**
-   * Confere uma atestação completa contra um trust root fora da thread principal.
-   *
-   * Não lança sobre entradas não confiáveis: uma atestação (ou um trust root)
-   * malformada resolve para um relatório com `ok: false` e a causa em `error`.
-   */
+  /** Confere uma atestação JSON legada fora da thread principal. */
   verifyAttestation(attestationJson: string, trustRootJson: string): Promise<AttestationReport>;
+
+  /** Verifica um pacote `.ovb` (ZIP v2) fora da thread principal. */
+  verifyOvbBundle(bundleBytes: Uint8Array): Promise<OvbVerificationReport>;
+
+  /** Altera 1 byte num recibo `.ovb` em memória fora da thread principal. */
+  tamperOvbReceiptByte(bundleBytes: Uint8Array, receiptIndex: number): Promise<Uint8Array>;
+
+  /** Valida um trust root JSON fora da thread principal. */
+  validateTrustRoot(trustRootJson: string): Promise<TrustRootValidation>;
 
   /**
    * Termina o Web Worker subjacente e rejeita quaisquer pedidos ainda em voo.
@@ -112,33 +100,44 @@ function syncApi(): SyncVerifyApi {
       parseReport(verify_attestation(attestationJson, trustRootJson)),
     validateTrustRoot: (trustRootJson) =>
       parseTrustRootValidation(validate_trust_root(trustRootJson)),
+    verifyOvbBundle: (bundleBytes) => parseOvbReport(verify_ovb_bundle(bundleBytes)),
+    tamperOvbReceiptByte: (bundleBytes, receiptIndex) =>
+      tamper_ovb_receipt_byte(bundleBytes, receiptIndex),
   };
 }
 
 /**
- * Inicializa o verificador a partir dos bytes do módulo.
- *
- * Síncrono e sem `fetch` nem Web Worker: é o caminho que os testes de
- * integração em Node usam (o `.wasm` lido do disco) e o que um embed sem
- * bundler usaria. Passa pelo **mesmo** glue e pelo **mesmo** `parseReport` que
- * o [`loadVerify`] — não é um mock nem uma segunda implementação.
+ * Inicializa o verificador a partir dos bytes do módulo (síncrono, para testes Node).
  */
 export function initVerifyFromBytes(bytes: BufferSource | WebAssembly.Module): SyncVerifyApi {
   initSync({ module: bytes });
   return syncApi();
 }
 
-interface PendingRequest {
-  resolve: (report: AttestationReport) => void;
-  reject: (error: Error) => void;
-}
+type PendingRequest =
+  | {
+      kind: 'attestation';
+      resolve: (report: AttestationReport) => void;
+      reject: (error: Error) => void;
+    }
+  | {
+      kind: 'ovb';
+      resolve: (report: OvbVerificationReport) => void;
+      reject: (error: Error) => void;
+    }
+  | {
+      kind: 'tamper';
+      resolve: (bytes: Uint8Array) => void;
+      reject: (error: Error) => void;
+    }
+  | {
+      kind: 'trust-root';
+      resolve: (validation: TrustRootValidation) => void;
+      reject: (error: Error) => void;
+    };
 
 /**
  * Envolve um Web Worker já instanciado no protocolo tipado de `VerifyApi`.
- *
- * Envia `{ type: 'init' }`, aguarda `{ type: 'ready' }` e só então resolve o
- * `VerifyApi`. Em caso de erro de arranque ou erro fatal do worker, termina-o e
- * rejeita os pedidos em curso.
  */
 export function createWorkerVerifyApi(
   worker: WorkerLike,
@@ -188,32 +187,51 @@ export function createWorkerVerifyApi(
       }
     };
 
+    const sendRequest = <T>(
+      makeEntry: (resolve: (value: T) => void, reject: (error: Error) => void) => PendingRequest,
+      makeMessage: (id: number) => VerifyWorkerRequest,
+    ): Promise<T> => {
+      if (disposed) {
+        return Promise.reject(new Error('O verificador WASM foi encerrado.'));
+      }
+      const id = nextRequestId++;
+      return new Promise<T>((resolve, reject) => {
+        pending.set(id, makeEntry(resolve, reject));
+        try {
+          worker.postMessage(makeMessage(id));
+        } catch (error: unknown) {
+          pending.delete(id);
+          reject(error instanceof Error ? error : new Error(String(error)));
+        }
+      });
+    };
+
     const onMessage = (event: MessageEvent<VerifyWorkerResponse>) => {
       const data = event.data;
       if (!settledInit) {
         if (data.type === 'ready') {
           settledInit = true;
           resolveInit({
-            verifyAttestation(attestationJson, trustRootJson) {
-              if (disposed) {
-                return Promise.reject(new Error('O verificador WASM foi encerrado.'));
-              }
-              const id = nextRequestId++;
-              return new Promise<AttestationReport>((resolve, reject) => {
-                pending.set(id, { resolve, reject });
-                try {
-                  worker.postMessage({
-                    type: 'verify',
-                    id,
-                    attestationJson,
-                    trustRootJson,
-                  });
-                } catch (error: unknown) {
-                  pending.delete(id);
-                  reject(error instanceof Error ? error : new Error(String(error)));
-                }
-              });
-            },
+            verifyAttestation: (attestationJson, trustRootJson) =>
+              sendRequest<AttestationReport>(
+                (resolve, reject) => ({ kind: 'attestation', resolve, reject }),
+                (id) => ({ type: 'verify', id, attestationJson, trustRootJson }),
+              ),
+            verifyOvbBundle: (bundleBytes) =>
+              sendRequest<OvbVerificationReport>(
+                (resolve, reject) => ({ kind: 'ovb', resolve, reject }),
+                (id) => ({ type: 'verify-ovb', id, bundleBytes }),
+              ),
+            tamperOvbReceiptByte: (bundleBytes, receiptIndex) =>
+              sendRequest<Uint8Array>(
+                (resolve, reject) => ({ kind: 'tamper', resolve, reject }),
+                (id) => ({ type: 'tamper-ovb', id, bundleBytes, receiptIndex }),
+              ),
+            validateTrustRoot: (trustRootJson) =>
+              sendRequest<TrustRootValidation>(
+                (resolve, reject) => ({ kind: 'trust-root', resolve, reject }),
+                (id) => ({ type: 'validate-trust-root', id, trustRootJson }),
+              ),
             dispose,
           });
           return;
@@ -226,9 +244,36 @@ export function createWorkerVerifyApi(
 
       if (data.type === 'result') {
         const entry = pending.get(data.id);
-        if (entry) {
+        if (entry && entry.kind === 'attestation') {
           pending.delete(data.id);
           entry.resolve(data.report);
+        }
+        return;
+      }
+
+      if (data.type === 'ovb-result') {
+        const entry = pending.get(data.id);
+        if (entry && entry.kind === 'ovb') {
+          pending.delete(data.id);
+          entry.resolve(data.report);
+        }
+        return;
+      }
+
+      if (data.type === 'tamper-result') {
+        const entry = pending.get(data.id);
+        if (entry && entry.kind === 'tamper') {
+          pending.delete(data.id);
+          entry.resolve(data.bundleBytes);
+        }
+        return;
+      }
+
+      if (data.type === 'trust-root-result') {
+        const entry = pending.get(data.id);
+        if (entry && entry.kind === 'trust-root') {
+          pending.delete(data.id);
+          entry.resolve(data.validation);
         }
         return;
       }
@@ -269,19 +314,7 @@ export function createWorkerVerifyApi(
 let pendingVerify: Promise<VerifyApi> | null = null;
 
 /**
- * Inicializa o verificador pelo caminho do navegador: cria um Web Worker
- * dedicado (`verify-worker.ts`, módulo ES) que carrega o glue `web` e resolve
- * o `.wasm` a partir de `import.meta.url` — o Vite empacota ambos em `dist-app/`.
- * É esta a entrada que a app usa.
- *
- * Em ambientes sem suporte a Web Workers (`typeof Worker === 'undefined'`),
- * rejeita com uma mensagem explícita; testes Node sem Worker devem usar
- * [`initVerifyFromBytes`].
- *
- * Partilha a mesma `Promise` em voo entre todos os chamadores concorrentes ou
- * repetidos (por exemplo, chamada antecipada em `main.tsx` e `useEffect` sob
- * `<StrictMode>`), evitando múltiplos workers e compilações. Em caso de falha
- * ou chamada a `dispose()`, limpa a cache para permitir novas tentativas.
+ * Inicializa o verificador pelo caminho do navegador num Web Worker dedicado.
  */
 export function loadVerify(): Promise<VerifyApi> {
   if (pendingVerify === null) {

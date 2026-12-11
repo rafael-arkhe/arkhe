@@ -1,17 +1,23 @@
 /**
- * Web Worker dedicado para verificação de atestações via `arkhe-verify-wasm`.
+ * Web Worker dedicado para verificação offline de pacotes `.ovb` (ML-DSA-65,
+ * BLAKE3, CBOR determinístico, MMR) e atestações JSON legadas via
+ * `arkhe-verify-wasm`.
  *
  * Juntamente com `verify-adapter.ts`, é um dos dois únicos módulos de `arkhe-ui`
- * que importam `arkhe-verify-wasm`. Executa a inicialização do WASM e
- * `verify_attestation` fora da thread principal da UI, devolvendo respostas
- * tipadas correlacionadas por ID numérico de pedido.
+ * que importam `arkhe-verify-wasm`. Executa a inicialização do WASM e todas as
+ * operações criptográficas fora da thread principal da UI.
  */
 import initVerifyGlue, {
+  tamper_ovb_receipt_byte,
+  validate_trust_root,
   verify_attestation,
+  verify_ovb_bundle,
 } from '../../../safe-core-monorepo/crates/arkhe-verify-wasm/pkg-web/arkhe_verify_wasm.js';
 import {
   formatWorkerError,
+  parseOvbReport,
   parseReport,
+  parseTrustRootValidation,
   type VerifyWorkerRequest,
   type VerifyWorkerResponse,
 } from './verify-protocol';
@@ -19,6 +25,9 @@ import {
 export interface VerifyWorkerDependencies {
   initWasm: () => Promise<unknown>;
   verifyAttestation: (attestationJson: string, trustRootJson: string) => string;
+  verifyOvbBundle?: (bundleBytes: Uint8Array) => string;
+  tamperOvbReceiptByte?: (bundleBytes: Uint8Array, receiptIndex: number) => Uint8Array;
+  validateTrustRoot?: (trustRootJson: string) => string;
   postMessage: (message: VerifyWorkerResponse) => void;
 }
 
@@ -67,14 +76,55 @@ export function createVerifyWorkerHandler(
     }
 
     try {
-      const report = parseReport(
-        deps.verifyAttestation(request.attestationJson, request.trustRootJson),
-      );
-      deps.postMessage({
-        type: 'result',
-        id: request.id,
-        report,
-      });
+      if (request.type === 'verify') {
+        const report = parseReport(
+          deps.verifyAttestation(request.attestationJson, request.trustRootJson),
+        );
+        deps.postMessage({
+          type: 'result',
+          id: request.id,
+          report,
+        });
+        return;
+      }
+
+      if (request.type === 'verify-ovb') {
+        if (!deps.verifyOvbBundle) {
+          throw new Error('Verificador de pacotes .ovb não está configurado no worker.');
+        }
+        const report = parseOvbReport(deps.verifyOvbBundle(request.bundleBytes));
+        deps.postMessage({
+          type: 'ovb-result',
+          id: request.id,
+          report,
+        });
+        return;
+      }
+
+      if (request.type === 'tamper-ovb') {
+        if (!deps.tamperOvbReceiptByte) {
+          throw new Error('Simulador de adulteração .ovb não está configurado no worker.');
+        }
+        const tampered = deps.tamperOvbReceiptByte(request.bundleBytes, request.receiptIndex);
+        deps.postMessage({
+          type: 'tamper-result',
+          id: request.id,
+          bundleBytes: tampered,
+        });
+        return;
+      }
+
+      if (request.type === 'validate-trust-root') {
+        if (!deps.validateTrustRoot) {
+          throw new Error('Validador de raiz de confiança não está configurado no worker.');
+        }
+        const validation = parseTrustRootValidation(deps.validateTrustRoot(request.trustRootJson));
+        deps.postMessage({
+          type: 'trust-root-result',
+          id: request.id,
+          validation,
+        });
+      }
     } catch (error: unknown) {
       deps.postMessage({
         type: 'error',
@@ -113,6 +163,9 @@ if (workerScope !== null) {
   const handleMessage = createVerifyWorkerHandler({
     initWasm: () => initVerifyGlue(),
     verifyAttestation: verify_attestation,
+    verifyOvbBundle: verify_ovb_bundle,
+    tamperOvbReceiptByte: tamper_ovb_receipt_byte,
+    validateTrustRoot: validate_trust_root,
     postMessage: (message) => workerScope.postMessage(message),
   });
 
