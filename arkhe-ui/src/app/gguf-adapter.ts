@@ -43,9 +43,11 @@
  * explica quando é que isso deixa de ser aceitável.
  */
 import { invoke, isTauri } from '@tauri-apps/api/core';
+import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { open } from '@tauri-apps/plugin-dialog';
 
 import { PT_PT } from '../i18n/pt-PT';
+import type { AttestationReport } from './verify-protocol';
 
 import type { AttestationReport } from './verify-adapter';
 
@@ -53,8 +55,10 @@ import type { AttestationReport } from './verify-adapter';
 const INSPECT_COMMAND = 'inspect_gguf_model';
 const VERIFY_MODEL_COMMAND = 'verify_model_attestation';
 
-/** Filtro de extensões usado pelo selector nativo de modelos GGUF. */
-const GGUF_DIALOG_FILTERS = [{ name: 'Modelos GGUF', extensions: ['gguf'] }];
+export interface InspectGgufOptions {
+  signal?: AbortSignal;
+  timeoutMs?: number;
+}
 
 /**
  * O cabeçalho lido dos bytes do modelo — espelho de
@@ -125,6 +129,7 @@ export interface ModelAttestation {
 export type InspectionResult =
   | { kind: 'inspected'; inspection: ModelInspection }
   | { kind: 'unavailable' }
+  | { kind: 'cancelled' }
   | { kind: 'failed'; message: string };
 
 /**
@@ -319,28 +324,110 @@ export function parseModelAttestation(value: unknown): ModelAttestation | null {
   };
 }
 
+function formatTimeoutDuration(timeoutMs: number): string {
+  if (timeoutMs >= 1000 && timeoutMs % 1000 === 0) {
+    return `${timeoutMs / 1000}s`;
+  }
+  return `${timeoutMs}ms`;
+}
+
 /**
  * Pede ao processo Rust que leia um modelo do disco e o inspeccione.
  *
- * **Nunca lança.** As três saídas estão em [`InspectionResult`], para que o
- * chamador tenha de olhar para as três em vez de apanhar uma excepção genérica.
+ * **Nunca lança.** As saídas estão em [`InspectionResult`], para que o
+ * chamador tenha de olhar para todas em vez de apanhar uma excepção genérica.
  *
  * Fora do Tauri devolve `unavailable` **sem chamar o `invoke`** — o `invoke`
  * desreferencia `window.__TAURI_INTERNALS__` e lançaria. A guarda não é
  * defensiva a mais: é o caso normal de um `dist-app` servido no navegador.
+ *
+ * Suporta `signal` e `timeoutMs` opcionais: o IPC do Tauri não cancela a thread
+ * Rust em curso, mas resoluções ou rejeições tardias são ignoradas com segurança.
  */
-export async function inspectGgufModel(path: string): Promise<InspectionResult> {
+export async function inspectGgufModel(
+  path: string,
+  options?: InspectGgufOptions,
+): Promise<InspectionResult> {
   if (!isTauri()) return { kind: 'unavailable' };
 
-  let raw: unknown;
-  try {
-    raw = await invoke<unknown>(INSPECT_COMMAND, { path });
-  } catch (error: unknown) {
-    // O `Err(String)` do Rust chega aqui como rejeição com a string dentro.
-    return { kind: 'failed', message: error instanceof Error ? error.message : String(error) };
+  const signal = options?.signal;
+  if (signal?.aborted) return { kind: 'cancelled' };
+
+  const timeoutMs = options?.timeoutMs;
+  const effectiveTimeoutMs =
+    typeof timeoutMs === 'number' && Number.isFinite(timeoutMs) && timeoutMs > 0
+      ? timeoutMs
+      : undefined;
+
+  type RaceOutcome =
+    | { status: 'resolved'; raw: unknown }
+    | { status: 'rejected'; error: unknown }
+    | { status: 'aborted' }
+    | { status: 'timed-out'; timeoutMs: number };
+
+  const invokePromise = invoke<unknown>(INSPECT_COMMAND, { path });
+
+  const outcome = await new Promise<RaceOutcome>((resolve) => {
+    let settled = false;
+    let timerId: ReturnType<typeof setTimeout> | null = null;
+
+    const cleanup = () => {
+      if (timerId !== null) {
+        clearTimeout(timerId);
+        timerId = null;
+      }
+      if (signal) {
+        signal.removeEventListener('abort', onAbort);
+      }
+    };
+
+    const finish = (result: RaceOutcome) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(result);
+    };
+
+    const onAbort = () => {
+      finish({ status: 'aborted' });
+    };
+
+    if (signal) {
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
+
+    if (effectiveTimeoutMs !== undefined) {
+      timerId = setTimeout(() => {
+        finish({ status: 'timed-out', timeoutMs: effectiveTimeoutMs });
+      }, effectiveTimeoutMs);
+    }
+
+    invokePromise.then(
+      (raw) => finish({ status: 'resolved', raw }),
+      (error: unknown) => finish({ status: 'rejected', error }),
+    );
+  });
+
+  if (outcome.status === 'aborted') {
+    return { kind: 'cancelled' };
   }
 
-  const inspection = parseInspection(raw);
+  if (outcome.status === 'timed-out') {
+    return {
+      kind: 'failed',
+      message: `A inspecção do modelo excedeu o tempo limite (${formatTimeoutDuration(outcome.timeoutMs)}, timeout).`,
+    };
+  }
+
+  if (outcome.status === 'rejected') {
+    // O `Err(String)` do Rust chega aqui como rejeição com a string dentro.
+    return {
+      kind: 'failed',
+      message: outcome.error instanceof Error ? outcome.error.message : String(outcome.error),
+    };
+  }
+
+  const inspection = parseInspection(outcome.raw);
   if (inspection === null) {
     return {
       kind: 'failed',
@@ -383,6 +470,9 @@ export type FilePickResult =
   | { kind: 'cancelled' }
   | { kind: 'unavailable' }
   | { kind: 'failed'; message: string };
+
+/** Alias mantido para compatibilidade com consumidores do diálogo nativo. */
+export type PickModelResult = FilePickResult;
 
 function parseHeaderReport(value: unknown): GgufHeaderReport | null {
   if (typeof value !== 'object' || value === null) return null;
@@ -517,15 +607,88 @@ export async function pickGgufModelFile(): Promise<FilePickResult> {
     const selected = await open({
       multiple: false,
       directory: false,
-      filters: [{ name: 'Modelo GGUF', extensions: ['gguf'] }],
+      filters: GGUF_DIALOG_FILTERS,
     });
-    if (typeof selected === 'string' && selected.length > 0) {
-      return { kind: 'selected', path: selected };
+    const chosen = Array.isArray(selected) ? selected[0] : selected;
+    if (typeof chosen === 'string' && chosen.trim().length > 0) {
+      return { kind: 'selected', path: chosen };
     }
     return { kind: 'cancelled' };
   } catch (error: unknown) {
     return { kind: 'failed', message: error instanceof Error ? error.message : String(error) };
   }
+}
+
+/**
+ * Callbacks para o ciclo de vida de arrasto nativo de ficheiros sobre a janela
+ * Tauri. Recebe apenas o caminho do primeiro ficheiro largado — nunca os bytes.
+ */
+export interface GgufFileDropHandlers {
+  onEnter?: () => void;
+  onLeave?: () => void;
+  onDrop: (path: string) => void;
+  onError?: (message: string) => void;
+}
+
+/**
+ * Subscreve os eventos nativos de drag-and-drop da webview Tauri e devolve uma
+ * função síncrona de limpeza (`unlisten`).
+ *
+ * Fora do Tauri devolve um no-op imediato sem tocar em `getCurrentWebview()`.
+ */
+export function subscribeGgufFileDrop(handlers: GgufFileDropHandlers): () => void {
+  if (!isTauri()) return () => {};
+
+  let active = true;
+  let unlisten: (() => void) | null = null;
+
+  try {
+    void getCurrentWebview()
+      .onDragDropEvent((event) => {
+        if (!active) return;
+
+        const { payload } = event;
+        if (payload.type === 'enter' || payload.type === 'over') {
+          handlers.onEnter?.();
+          return;
+        }
+        if (payload.type === 'leave') {
+          handlers.onLeave?.();
+          return;
+        }
+        if (payload.type === 'drop') {
+          handlers.onLeave?.();
+          const firstPath = payload.paths[0];
+          if (typeof firstPath === 'string' && firstPath.trim() !== '') {
+            handlers.onDrop(firstPath);
+          }
+        }
+      })
+      .then(
+        (fn) => {
+          if (!active) {
+            fn();
+            return;
+          }
+          unlisten = fn;
+        },
+        (error: unknown) => {
+          if (!active) return;
+          handlers.onError?.(error instanceof Error ? error.message : String(error));
+        },
+      );
+  } catch (error: unknown) {
+    handlers.onError?.(error instanceof Error ? error.message : String(error));
+  }
+
+  return () => {
+    active = false;
+    if (unlisten !== null) {
+      const fn = unlisten;
+      unlisten = null;
+      fn();
+    }
+  };
 }
 
 /**

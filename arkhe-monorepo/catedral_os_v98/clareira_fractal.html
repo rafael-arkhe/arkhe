@@ -95,7 +95,7 @@
             <h2 id="iccid-heading"><span aria-hidden="true">🪪</span> Substrato 211 — Manifestação</h2>
             <form id="iccid-form" novalidate>
                 <label for="iccid-input">ICCID (18-22 dígitos)</label>
-                <input type="text" id="iccid-input" inputmode="numeric" placeholder="ICCID (18-22 dígitos)" value="89441111222233334446">
+                <input type="text" id="iccid-input" inputmode="numeric" placeholder="ICCID (18-22 dígitos)" value="89441111222233334446" aria-describedby="luhn-status manifest-result" aria-invalid="false" required>
                 <div id="luhn-status" role="status" aria-live="polite">Aguardando validação Luhn...</div>
                 <button type="submit">Manifestar Identidade Soberana</button>
                 <div id="manifest-result" role="status" aria-live="polite"></div>
@@ -156,25 +156,36 @@
         }
 
         function validateLuhn() {
-            let iccid = document.getElementById('iccid-input').value;
-            let statusDiv = document.getElementById('luhn-status');
+            const iccidInput = document.getElementById('iccid-input');
+            const iccid = iccidInput.value;
+            const statusDiv = document.getElementById('luhn-status');
+            const resultDiv = document.getElementById('manifest-result');
+            if (resultDiv && resultDiv.textContent) {
+                resultDiv.textContent = '';
+            }
             if (luhnChecksum(iccid)) {
+                iccidInput.setAttribute('aria-invalid', 'false');
                 statusDiv.textContent = '✅ ICCID Válido (Luhn OK)';
                 statusDiv.style.color = '#64ffda';
             } else {
+                iccidInput.setAttribute('aria-invalid', 'true');
                 statusDiv.textContent = '❌ ICCID Inválido';
                 statusDiv.style.color = '#ff8a80';
             }
         }
 
         async function manifestICCID() {
-            let iccid = document.getElementById('iccid-input').value;
-            let resultDiv = document.getElementById('manifest-result');
+            const iccidInput = document.getElementById('iccid-input');
+            const iccid = iccidInput.value;
+            const resultDiv = document.getElementById('manifest-result');
             if (!luhnChecksum(iccid)) {
+                iccidInput.setAttribute('aria-invalid', 'true');
                 resultDiv.textContent = "❌ ICCID inválido! Corrija antes de manifestar.";
                 resultDiv.style.color = '#ff8a80';
+                iccidInput.focus();
                 return;
             }
+            iccidInput.setAttribute('aria-invalid', 'false');
             resultDiv.style.color = '#64ffda';
             resultDiv.textContent = "⏳ Manifestando...";
             try {

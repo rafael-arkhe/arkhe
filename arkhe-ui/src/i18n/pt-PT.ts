@@ -47,6 +47,29 @@ export const PT_PT = {
     },
   },
   app: {
+    shell: {
+      runtimeBrowser: 'WASM Runtime',
+      runtimeDesktop: 'Ambiente de trabalho',
+      browserCapabilitiesNote:
+        'A inspecção de modelos GGUF e a verificação de actualizações requerem a aplicação de ambiente de trabalho.',
+    },
+    workflows: {
+      verify: {
+        navLabel: 'Verificação',
+        title: 'Verificação de atestações',
+        lede: 'A verificação corre localmente no seu dispositivo. Os dados introduzidos não são enviados para servidores externos.',
+      },
+      gguf: {
+        navLabel: 'Modelo GGUF',
+        title: 'Modelo GGUF',
+        lede: 'Inspeccione localmente o resumo SHA-256 e o cabeçalho GGUF de um ficheiro de modelo sem enviar bytes pela rede.',
+      },
+      updates: {
+        navLabel: 'Actualizações',
+        title: 'Actualizações',
+        lede: 'Verifique se existem novas versões publicadas para a sua aplicação de ambiente de trabalho.',
+      },
+    },
     header: {
       title: 'Verificação de atestações',
       lede: 'A verificação corre localmente no seu dispositivo. Os dados introduzidos não são enviados para servidores externos.',
@@ -85,6 +108,7 @@ export const PT_PT = {
       loadSampleButton: 'Carregar exemplo válido',
       tamperDemoButton: 'Simular adulteração',
       loadingHint: 'A carregar o verificador local…',
+      verifyingHint: 'A verificar a atestação…',
     },
     verificationFailureCard: {
       title: 'Não foi possível verificar a atestação',

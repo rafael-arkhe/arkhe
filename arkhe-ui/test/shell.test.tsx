@@ -331,62 +331,30 @@ describe('SideNav', () => {
     }
   });
 
-  it('mantém o carril persistente em lg+ e abre a gaveta modal com nodeSeal, 10 separadores e retorno de foco', () => {
+  it('aceita items personalizados e rodapé opcional preservando compatibilidade com NAV_TABS', () => {
     const onSelect = vi.fn();
+    const items = [
+      { id: 'verify', label: 'Verificação' },
+      { id: 'gguf', label: 'Modelo GGUF' },
+    ] as const;
+
     const { container } = render(
-      <SideNav active="models" onSelect={onSelect} nodeSeal={<span>NODE-SEAL-42</span>} />,
+      <SideNav
+        items={items}
+        active="verify"
+        onSelect={onSelect}
+        footer={<span>WASM Runtime</span>}
+      />,
     );
 
-    const desktopNav = q(container, '[data-slot="side-nav"]');
-    expect(desktopNav.className).toContain('hidden');
-    expect(desktopNav.className).toContain('lg:flex');
-    expect(desktopNav.className).toContain('w-52');
+    expect(container.querySelectorAll('button')).toHaveLength(2);
+    expect(q(container, '[data-testid="nav-verify"]').getAttribute('aria-current')).toBe('page');
+    expect(q(container, '[data-testid="nav-gguf"]').getAttribute('aria-current')).toBeNull();
+    expect(container.querySelector('[data-testid="nav-ledger"]')).toBeNull();
+    expect(q(container, '[data-slot="side-nav-footer"]').textContent).toContain('WASM Runtime');
 
-    const trigger = q(container, '[data-testid="sidenav-drawer-trigger"]');
-    expect(trigger.getAttribute('aria-expanded')).toBe('false');
-    expect(document.body.querySelector('[data-testid="sidenav-drawer"]')).toBeNull();
-
-    // Abre a gaveta modal
-    click(trigger);
-    expect(trigger.getAttribute('aria-expanded')).toBe('true');
-
-    const drawer = document.body.querySelector('[data-testid="sidenav-drawer"]') as HTMLElement;
-    expect(drawer).not.toBeNull();
-    expect(drawer.getAttribute('role')).toBe('dialog');
-    expect(drawer.getAttribute('aria-modal')).toBe('true');
-    expect(drawer.textContent).toContain('Navegação');
-    expect(drawer.textContent).toContain('NODE-SEAL-42');
-
-    for (const tab of NAV_TABS) {
-      const btn = q(drawer, `[data-testid="nav-drawer-${tab.id}"]`);
-      expect(btn.textContent).toBe(tab.label);
-      expect(btn.className).toContain('focus-ring');
-    }
-    expect(q(drawer, '[data-testid="nav-drawer-models"]').getAttribute('aria-current')).toBe(
-      'page',
-    );
-
-    // Seleccionar um separador notifica onSelect e fecha a gaveta
-    click(q(drawer, '[data-testid="nav-drawer-gates"]'));
-    expect(onSelect).toHaveBeenCalledWith('gates');
-    expect(trigger.getAttribute('aria-expanded')).toBe('false');
-    expect(document.body.querySelector('[data-testid="sidenav-drawer"]')).toBeNull();
-
-    // Reabre e fecha com Escape
-    click(trigger);
-    expect(trigger.getAttribute('aria-expanded')).toBe('true');
-    const reopenedDrawer = document.body.querySelector(
-      '[data-testid="sidenav-drawer"]',
-    ) as HTMLElement;
-    expect(reopenedDrawer).not.toBeNull();
-
-    act(() => {
-      reopenedDrawer.dispatchEvent(
-        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
-      );
-    });
-    expect(trigger.getAttribute('aria-expanded')).toBe('false');
-    expect(document.body.querySelector('[data-testid="sidenav-drawer"]')).toBeNull();
+    click(q(container, '[data-testid="nav-gguf"]'));
+    expect(onSelect).toHaveBeenCalledWith('gguf');
   });
 });
 

@@ -46,175 +46,51 @@ export const NAV_TABS = [
 
 export type NavTabId = (typeof NAV_TABS)[number]['id'];
 
-const NAV_TAB_ICONS: Record<NavTabId, React.ComponentType<React.SVGProps<SVGSVGElement>>> = {
-  overview: LayoutDashboard,
-  artifacts: Package,
-  models: Cpu,
-  ledger: BookText,
-  gates: Shield,
-  forensics: Microscope,
-  wormgraph: Share2,
-  network: Network,
-  keys: KeyRound,
-  settings: Settings,
+export type SideNavItem<T extends string = string> = {
+  readonly id: T;
+  readonly label: string;
+  readonly icon?: React.ReactNode;
 };
 
-const DESKTOP_MEDIA_QUERY = '(min-width: 1024px)';
-
-export type SideNavProps = Omit<React.ComponentPropsWithRef<'nav'>, 'onSelect'> & {
+export type SideNavProps<T extends string = NavTabId> = Omit<
+  React.ComponentPropsWithRef<'nav'>,
+  'onSelect'
+> & {
+  /** Separadores a apresentar. Por omissão os dez separadores do blueprint (`NAV_TABS`). */
+  items?: readonly SideNavItem<T>[];
   /** Separador activo. */
-  active?: NavTabId;
+  active?: T;
   /** Chamado com o separador escolhido. */
-  onSelect?: (id: NavTabId) => void;
+  onSelect?: (id: T) => void;
   /** Selo do nó, mostrado por cima dos separadores. */
   nodeSeal?: React.ReactNode;
+  /** Rodapé opcional no fundo da barra lateral. */
+  footer?: React.ReactNode;
 };
 
-export function SideNav({
+export function SideNav<T extends string = NavTabId>({
   className,
-  active = 'overview',
+  items,
+  active,
   onSelect,
   nodeSeal,
+  footer,
   ...props
-}: SideNavProps) {
-  const [drawerOpen, setDrawerOpen] = React.useState(false);
-
-  React.useEffect(() => {
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
-      return;
-    }
-    const mediaQuery = window.matchMedia(DESKTOP_MEDIA_QUERY);
-    const handleChange = (event: MediaQueryListEvent) => {
-      if (event.matches) {
-        setDrawerOpen(false);
-      }
-    };
-    if (typeof mediaQuery.addEventListener === 'function') {
-      mediaQuery.addEventListener('change', handleChange);
-      return () => mediaQuery.removeEventListener('change', handleChange);
-    }
-    return undefined;
-  }, []);
-
-  const activeTabLabel = NAV_TABS.find((tab) => tab.id === active)?.label ?? NAV_TABS[0].label;
-
-  const handleDrawerSelect = (id: NavTabId) => {
-    onSelect?.(id);
-    setDrawerOpen(false);
-  };
+}: SideNavProps<T>) {
+  const resolvedItems = (items ?? NAV_TABS) as readonly SideNavItem<T>[];
+  const resolvedActive = active ?? ((items === undefined ? 'overview' : resolvedItems[0]?.id) as T);
 
   return (
-    <>
-      <Dialog.Root open={drawerOpen} onOpenChange={setDrawerOpen} modal>
-        <nav
-          data-slot="side-nav-mobile-bar"
-          aria-label={PT_PT.shell.sideNav.ariaLabel}
-          className="flex items-center justify-between gap-2 border-b border-border-default bg-panel px-3 py-2 lg:hidden"
-        >
-          <Dialog.Trigger asChild>
-            <button
-              type="button"
-              data-testid="sidenav-drawer-trigger"
-              aria-expanded={drawerOpen}
-              aria-label={PT_PT.shell.sideNav.openDrawerAriaLabel}
-              className={cn(
-                'inline-flex min-h-9 items-center gap-2 rounded-control border border-border-control bg-control px-3 py-1.5 text-fg',
-                'transition-colors duration-150 hover:border-brand hover:text-brand',
-                'focus-ring',
-                TEXT.labelSm,
-              )}
-            >
-              <Menu className="size-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-              <span>{PT_PT.shell.sideNav.drawerTitle}</span>
-            </button>
-          </Dialog.Trigger>
-          <span className={cn(TEXT.labelXs, 'min-w-0 break-words text-right text-brand')}>
-            {activeTabLabel}
-          </span>
-        </nav>
-
-        <Dialog.Portal>
-          <Dialog.Overlay
-            data-slot="side-nav-drawer-overlay"
-            className="fixed inset-0 z-50 bg-surface/80 backdrop-blur-[2px] transition-opacity duration-200 motion-reduce:transition-none"
-          />
-          <Dialog.Content
-            data-slot="side-nav-drawer"
-            data-testid="sidenav-drawer"
-            aria-modal="true"
-            className="fixed inset-y-0 left-0 z-50 flex w-[75%] max-w-[292px] flex-col border-r border-border-default bg-panel py-4 transition-transform duration-200 motion-reduce:transition-none focus:outline-none"
-          >
-            <div className="mb-2 flex items-center justify-between gap-2 border-b border-border-default px-4 pb-4">
-              <Dialog.Title className="font-sans text-base font-semibold text-fg">
-                {PT_PT.shell.sideNav.drawerTitle}
-              </Dialog.Title>
-              <Dialog.Close asChild>
-                <button
-                  type="button"
-                  data-testid="sidenav-drawer-close"
-                  aria-label={PT_PT.shell.sideNav.closeDrawerAriaLabel}
-                  className="inline-flex size-8 shrink-0 items-center justify-center rounded-control text-fg-muted transition-colors duration-150 hover:bg-control hover:text-fg focus-ring"
-                >
-                  <X className="size-4" strokeWidth={1.75} aria-hidden="true" />
-                </button>
-              </Dialog.Close>
-            </div>
-            <Dialog.Description className="sr-only">
-              {PT_PT.shell.sideNav.drawerDescription}
-            </Dialog.Description>
-
-            {nodeSeal !== undefined && (
-              <div
-                data-slot="side-nav-drawer-seal"
-                className="mx-4 mb-2 border-b border-border-default pb-3 text-fg-muted"
-              >
-                {nodeSeal}
-              </div>
-            )}
-
-            <nav
-              aria-label={PT_PT.shell.sideNav.ariaLabel}
-              className="flex flex-1 flex-col overflow-y-auto"
-            >
-              {NAV_TABS.map(({ id, label }) => {
-                const activo = id === active;
-                const Icon = NAV_TAB_ICONS[id];
-                return (
-                  <button
-                    key={id}
-                    type="button"
-                    data-testid={`nav-drawer-${id}`}
-                    aria-current={activo ? 'page' : undefined}
-                    onClick={() => handleDrawerSelect(id)}
-                    className={cn(
-                      'flex min-h-10 items-center gap-3 px-4 py-2.5 text-left',
-                      'transition-colors duration-150',
-                      'focus-ring',
-                      TEXT.labelSm,
-                      activo
-                        ? 'border-l-2 border-brand bg-control text-brand'
-                        : 'border-l-2 border-transparent text-fg-muted hover:bg-control hover:text-fg',
-                    )}
-                  >
-                    <Icon className="size-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-                    <span>{label}</span>
-                  </button>
-                );
-              })}
-            </nav>
-          </Dialog.Content>
-        </Dialog.Portal>
-      </Dialog.Root>
-
-      <nav
-        data-slot="side-nav"
-        aria-label={PT_PT.shell.sideNav.ariaLabel}
-        className={cn(
-          'hidden w-52 shrink-0 flex-col gap-1 border-r border-border-default bg-panel p-3 lg:flex',
-          className,
-        )}
-        {...props}
-      >
+    <nav
+      data-slot="side-nav"
+      aria-label={PT_PT.shell.sideNav.ariaLabel}
+      className={cn(
+        'flex w-52 shrink-0 flex-col justify-between gap-4 border-r border-border-default bg-panel p-3',
+        className,
+      )}
+      {...props}
+    >
+      <div className="flex flex-col gap-1">
         {nodeSeal !== undefined && (
           <div
             data-slot="side-nav-seal"
@@ -224,8 +100,8 @@ export function SideNav({
           </div>
         )}
 
-        {NAV_TABS.map(({ id, label }) => {
-          const activo = id === active;
+        {resolvedItems.map(({ id, label, icon }) => {
+          const activo = id === resolvedActive;
           return (
             <button
               key={id}
@@ -243,11 +119,25 @@ export function SideNav({
                   : 'border-l-2 border-transparent text-fg-muted hover:bg-control hover:text-fg',
               )}
             >
-              {label}
+              {icon !== undefined && (
+                <span className="inline-flex shrink-0 items-center" aria-hidden="true">
+                  {icon}
+                </span>
+              )}
+              <span>{label}</span>
             </button>
           );
         })}
-      </nav>
-    </>
+      </div>
+
+      {footer !== undefined && (
+        <div
+          data-slot="side-nav-footer"
+          className="border-t border-border-default pt-3 text-fg-muted"
+        >
+          {footer}
+        </div>
+      )}
+    </nav>
   );
 }

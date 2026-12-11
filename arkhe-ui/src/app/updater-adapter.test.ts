@@ -224,6 +224,67 @@ describe('checkForUpdate — dentro do Tauri', () => {
     expect(resultado.update.notes).toBeNull();
     expect(resultado.update.publishedAt).toBeNull();
   });
+
+  it('devolve `cancelled` imediatamente se o AbortSignal já estiver abortado sem chamar `invoke`', async () => {
+    const controller = new AbortController();
+    controller.abort();
+
+    const resultado = await checkForUpdate({ signal: controller.signal });
+
+    expect(resultado).toEqual({ kind: 'cancelled' });
+    expect(resultado.kind).not.toBe('current');
+    expect(resultado.kind).not.toBe('no-release');
+    expect(mocks.invoke).not.toHaveBeenCalled();
+  });
+
+  it('devolve `cancelled` ao abortar durante `check()` pendente e ignora a resolução tardia', async () => {
+    let resolveCheck!: (value: unknown) => void;
+    mocks.invoke.mockReturnValue(
+      new Promise((resolve) => {
+        resolveCheck = resolve;
+      }),
+    );
+
+    const controller = new AbortController();
+    const pending = checkForUpdate({ signal: controller.signal, timeoutMs: 15_000 });
+    controller.abort();
+
+    const resultado = await pending;
+    expect(resultado).toEqual({ kind: 'cancelled' });
+    expect(resultado.kind).not.toBe('current');
+    expect(resultado.kind).not.toBe('no-release');
+
+    resolveCheck(SEM_NOVIDADE);
+    await Promise.resolve();
+  });
+
+  it('devolve `failed` (nunca `current` nem `no-release`) quando excede `timeoutMs`', async () => {
+    vi.useFakeTimers();
+    try {
+      let resolveCheck!: (value: unknown) => void;
+      mocks.invoke.mockReturnValue(
+        new Promise((resolve) => {
+          resolveCheck = resolve;
+        }),
+      );
+
+      const pending = checkForUpdate({ timeoutMs: 15_000 });
+      await vi.advanceTimersByTimeAsync(15_000);
+
+      const resultado = await pending;
+      expect(resultado.kind).toBe('failed');
+      expect(resultado.kind).not.toBe('current');
+      expect(resultado.kind).not.toBe('no-release');
+      if (resultado.kind !== 'failed') throw new Error('esperava `failed`');
+      expect(resultado.message).toContain('15s');
+      expect(resultado.message.toLowerCase()).toContain('timeout');
+
+      resolveCheck(SEM_NOVIDADE);
+      await Promise.resolve();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe('checkForUpdate — fora do Tauri', () => {
