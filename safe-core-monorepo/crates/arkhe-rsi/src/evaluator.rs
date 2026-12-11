@@ -51,7 +51,9 @@ impl CargoTestEvaluator {
             .args(args)
             .current_dir(workspace)
             .status()
-            .map_err(|e| RsiError::Backend(format!("failed to spawn `cargo {}`: {e}", args.join(" "))))?;
+            .map_err(|e| {
+                RsiError::Backend(format!("failed to spawn `cargo {}`: {e}", args.join(" ")))
+            })?;
         Ok((status.success(), start.elapsed()))
     }
 }
@@ -61,8 +63,9 @@ impl Evaluator for CargoTestEvaluator {
         let workspace = crate::workspace::isolate(&self.manifest_dir)?;
 
         let target_path = workspace.path().join(&self.target_file);
-        std::fs::write(&target_path, &artifact.content)
-            .map_err(|e| RsiError::Backend(format!("failed to write {}: {e}", target_path.display())))?;
+        std::fs::write(&target_path, &artifact.content).map_err(|e| {
+            RsiError::Backend(format!("failed to write {}: {e}", target_path.display()))
+        })?;
 
         let (build_ok, build_time) = self.run_cargo(workspace.path(), &["build", "--quiet"])?;
         if !build_ok {
@@ -87,7 +90,8 @@ mod tests {
     use super::*;
     use arkhe_rsi_core::ArtifactKind;
 
-    const PLACEHOLDER: &str = "// placeholder original — nunca deveria sobreviver a um evaluate()\n";
+    const PLACEHOLDER: &str =
+        "// placeholder original — nunca deveria sobreviver a um evaluate()\n";
 
     /// Cria um crate Cargo real e isolado (fora do workspace) para avaliar contra.
     fn fixture_dir() -> tempfile::TempDir {
@@ -127,7 +131,10 @@ mod tests {
     fn code_that_fails_to_compile_scores_zero() {
         let dir = fixture_dir();
         let evaluator = CargoTestEvaluator::new(dir.path(), "src/lib.rs");
-        let artifact = Artifact::new(ArtifactKind::Code, "pub fn add(a: i32, b: i32) -> i32 { a + b");
+        let artifact = Artifact::new(
+            ArtifactKind::Code,
+            "pub fn add(a: i32, b: i32) -> i32 { a + b",
+        );
         let result = evaluator.evaluate(&artifact).unwrap();
         assert_eq!(result.score, 0.0);
         assert_eq!(result.metrics.get("build_ok"), Some(&0.0));
@@ -161,8 +168,14 @@ mod tests {
 
         // Roda três avaliações seguidas, incluindo uma que falha ao compilar —
         // o pior caso para "sujar" o original caso a isolação não funcione.
-        let good = Artifact::new(ArtifactKind::Code, "pub fn add(a: i32, b: i32) -> i32 { a + b }\n");
-        let broken = Artifact::new(ArtifactKind::Code, "pub fn add(a: i32, b: i32) -> i32 { a + b");
+        let good = Artifact::new(
+            ArtifactKind::Code,
+            "pub fn add(a: i32, b: i32) -> i32 { a + b }\n",
+        );
+        let broken = Artifact::new(
+            ArtifactKind::Code,
+            "pub fn add(a: i32, b: i32) -> i32 { a + b",
+        );
         evaluator.evaluate(&good).unwrap();
         evaluator.evaluate(&broken).unwrap();
 

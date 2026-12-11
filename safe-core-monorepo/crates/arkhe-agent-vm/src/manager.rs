@@ -89,7 +89,12 @@ struct AavmHandle {
 impl AavmHandle {
     async fn summary(&self) -> AavmSummary {
         let lifecycle = self.lifecycle.read().await;
-        AavmSummary { id: self.id.clone(), gdid: self.gdid, state: lifecycle.state(), age_secs: lifecycle.age_secs() }
+        AavmSummary {
+            id: self.id.clone(),
+            gdid: self.gdid,
+            state: lifecycle.state(),
+            age_secs: lifecycle.age_secs(),
+        }
     }
 }
 
@@ -110,7 +115,10 @@ pub struct AAVMManager {
 
 impl AAVMManager {
     pub fn new(evidence_bus: Arc<EvidenceBus>) -> Self {
-        Self { evidence_bus, vms: Mutex::new(Vec::new()) }
+        Self {
+            evidence_bus,
+            vms: Mutex::new(Vec::new()),
+        }
     }
 
     /// Creates a new AAVM under `policy`:
@@ -126,12 +134,18 @@ impl AAVMManager {
     ///    VM's Ed25519 sub-key, and self-verifies it (FI-A08).
     /// 6. Starts the lifecycle (`Creating -> Running`, FI-A07).
     pub async fn create_vm(&self, policy: AgentPolicy) -> Result<AavmSummary, AavmError> {
-        let keypair = generate_hybrid_keypair().expect("hybrid PQC keypair generation does not fail");
+        let keypair =
+            generate_hybrid_keypair().expect("hybrid PQC keypair generation does not fail");
 
         let pubkey_hash = blake3::hash(&keypair.verifying_key.ml_dsa_bytes());
         let mut hw_hash_truncated = [0u8; 20];
         hw_hash_truncated.copy_from_slice(&pubkey_hash.as_bytes()[..20]);
-        let gdid = Gdid::from_parts(Gdid::VERSION_ML_DSA_65, Gdid::NS_ARKHE, &hw_hash_truncated, 0);
+        let gdid = Gdid::from_parts(
+            Gdid::VERSION_ML_DSA_65,
+            Gdid::NS_ARKHE,
+            &hw_hash_truncated,
+            0,
+        );
 
         let identity_verdict = {
             let signature = keypair.signing_key.sign(IDENTITY_CHALLENGE);
@@ -140,14 +154,24 @@ impl AAVMManager {
                 Err(e) => InvariantVerdict::violated(e.to_string()),
             }
         };
-        self.evidence_bus.store(AuditEvidence { invariant_id: "FI-A01", verdict: identity_verdict.clone() }).await;
+        self.evidence_bus
+            .store(AuditEvidence {
+                invariant_id: "FI-A01",
+                verdict: identity_verdict.clone(),
+            })
+            .await;
 
         let policy_verdict = if policy.max_lifetime_secs > 0 {
             InvariantVerdict::Holds
         } else {
             InvariantVerdict::violated("policy.max_lifetime_secs must be greater than zero")
         };
-        self.evidence_bus.store(AuditEvidence { invariant_id: "FI-A02", verdict: policy_verdict.clone() }).await;
+        self.evidence_bus
+            .store(AuditEvidence {
+                invariant_id: "FI-A02",
+                verdict: policy_verdict.clone(),
+            })
+            .await;
 
         if let InvariantVerdict::Violated { reason } = &identity_verdict {
             tracing::warn!(id = %gdid.to_base58(), reason, "AAVM creation rejected: identity self-attestation failed");
@@ -167,11 +191,19 @@ impl AAVMManager {
             issued_at,
             expires_at,
         );
-        let cert_verdict = match capability_cert.verify(&keypair.signing_key.ed25519_signing_key().verifying_key(), issued_at) {
+        let cert_verdict = match capability_cert.verify(
+            &keypair.signing_key.ed25519_signing_key().verifying_key(),
+            issued_at,
+        ) {
             Ok(()) => InvariantVerdict::Holds,
             Err(e) => InvariantVerdict::violated(e.to_string()),
         };
-        self.evidence_bus.store(AuditEvidence { invariant_id: "FI-A08", verdict: cert_verdict.clone() }).await;
+        self.evidence_bus
+            .store(AuditEvidence {
+                invariant_id: "FI-A08",
+                verdict: cert_verdict.clone(),
+            })
+            .await;
         if let InvariantVerdict::Violated { reason } = &cert_verdict {
             tracing::warn!(id = %gdid.to_base58(), reason, "AAVM creation rejected: capability certificate invalid");
             return Err(AavmError::CapabilityCertificateInvalid(reason.clone()));
@@ -179,7 +211,8 @@ impl AAVMManager {
 
         let mut lifecycle = Lifecycle::new();
         let start_result = lifecycle.start();
-        self.record_transition("Creating->Running", &start_result).await;
+        self.record_transition("Creating->Running", &start_result)
+            .await;
         if let Err(e) = start_result {
             tracing::warn!(id = %gdid.to_base58(), error = %e, "AAVM creation rejected: lifecycle start failed");
             return Err(e.into());
@@ -209,7 +242,12 @@ impl AAVMManager {
             Ok(()) => InvariantVerdict::Holds,
             Err(e) => InvariantVerdict::violated(format!("{label}: {e}")),
         };
-        self.evidence_bus.store(AuditEvidence { invariant_id: "FI-A07", verdict }).await;
+        self.evidence_bus
+            .store(AuditEvidence {
+                invariant_id: "FI-A07",
+                verdict,
+            })
+            .await;
     }
 
     /// Destroys the AAVM identified by `id`, then removes it from the
@@ -224,7 +262,10 @@ impl AAVMManager {
     /// `LifecycleState::SafeClosed`'s doc comment).
     pub async fn destroy_vm(&self, id: &str) -> Result<(), AavmError> {
         let mut vms = self.vms.lock().await;
-        let pos = vms.iter().position(|h| h.id == id).ok_or_else(|| AavmError::NotFound(id.to_string()))?;
+        let pos = vms
+            .iter()
+            .position(|h| h.id == id)
+            .ok_or_else(|| AavmError::NotFound(id.to_string()))?;
 
         let current_state = vms[pos].lifecycle.read().await.state();
 
@@ -233,10 +274,14 @@ impl AAVMManager {
                 let mut lifecycle = vms[pos].lifecycle.write().await;
                 lifecycle.begin_terminate()
             };
-            self.record_transition("Running->Terminating", &begin_result).await;
+            self.record_transition("Running->Terminating", &begin_result)
+                .await;
             if let Err(e) = begin_result {
                 self.evidence_bus
-                    .store(AuditEvidence { invariant_id: "FI-A03", verdict: InvariantVerdict::violated(e.to_string()) })
+                    .store(AuditEvidence {
+                        invariant_id: "FI-A03",
+                        verdict: InvariantVerdict::violated(e.to_string()),
+                    })
                     .await;
                 tracing::warn!(id, error = %e, "AAVM destroy failed");
                 return Err(e.into());
@@ -247,13 +292,19 @@ impl AAVMManager {
             let mut lifecycle = vms[pos].lifecycle.write().await;
             lifecycle.destroy()
         };
-        self.record_transition(&format!("{current_state:?}->Destroyed"), &destroy_result).await;
+        self.record_transition(&format!("{current_state:?}->Destroyed"), &destroy_result)
+            .await;
 
         let verdict = match &destroy_result {
             Ok(()) => InvariantVerdict::Holds,
             Err(e) => InvariantVerdict::violated(e.to_string()),
         };
-        self.evidence_bus.store(AuditEvidence { invariant_id: "FI-A03", verdict }).await;
+        self.evidence_bus
+            .store(AuditEvidence {
+                invariant_id: "FI-A03",
+                verdict,
+            })
+            .await;
 
         if let Err(e) = &destroy_result {
             tracing::warn!(id, error = %e, "AAVM destroy failed");
@@ -276,7 +327,10 @@ impl AAVMManager {
     /// state does), and [`Self::destroy_vm`] is the only way out.
     pub async fn fault_vm(&self, id: &str) -> Result<(), AavmError> {
         let vms = self.vms.lock().await;
-        let handle = vms.iter().find(|h| h.id == id).ok_or_else(|| AavmError::NotFound(id.to_string()))?;
+        let handle = vms
+            .iter()
+            .find(|h| h.id == id)
+            .ok_or_else(|| AavmError::NotFound(id.to_string()))?;
 
         let result = {
             let mut lifecycle = handle.lifecycle.write().await;
@@ -287,7 +341,12 @@ impl AAVMManager {
             Ok(()) => InvariantVerdict::Holds,
             Err(e) => InvariantVerdict::violated(e.to_string()),
         };
-        self.evidence_bus.store(AuditEvidence { invariant_id: "FI-A09", verdict }).await;
+        self.evidence_bus
+            .store(AuditEvidence {
+                invariant_id: "FI-A09",
+                verdict,
+            })
+            .await;
 
         if let Err(e) = &result {
             tracing::warn!(id, error = %e, "AAVM fault_vm failed");
@@ -342,7 +401,10 @@ impl AAVMManager {
     /// service/monitoring task that never sets a deadline never times out.
     pub async fn set_deadline(&self, id: &str, deadline: Option<u64>) -> Result<(), AavmError> {
         let vms = self.vms.lock().await;
-        let handle = vms.iter().find(|h| h.id == id).ok_or_else(|| AavmError::NotFound(id.to_string()))?;
+        let handle = vms
+            .iter()
+            .find(|h| h.id == id)
+            .ok_or_else(|| AavmError::NotFound(id.to_string()))?;
         handle.lifecycle.write().await.set_deadline(deadline);
         Ok(())
     }
@@ -372,7 +434,12 @@ impl AAVMManager {
                 Ok(()) => InvariantVerdict::Holds,
                 Err(e) => InvariantVerdict::violated(e.to_string()),
             };
-            self.evidence_bus.store(AuditEvidence { invariant_id: "FI-A10", verdict }).await;
+            self.evidence_bus
+                .store(AuditEvidence {
+                    invariant_id: "FI-A10",
+                    verdict,
+                })
+                .await;
             if result.is_ok() {
                 tracing::warn!(id, "AAVM timed out (FI-055) — faulted via FI-023");
                 faulted.push(id);
@@ -386,7 +453,12 @@ impl AAVMManager {
     /// manager doesn't retain the secret key to sign on its behalf; see
     /// the module doc comment).
     pub async fn verifying_key(&self, id: &str) -> Option<HybridVerifyingKey> {
-        self.vms.lock().await.iter().find(|h| h.id == id).map(|h| h.verifying_key.clone())
+        self.vms
+            .lock()
+            .await
+            .iter()
+            .find(|h| h.id == id)
+            .map(|h| h.verifying_key.clone())
     }
 
     /// FI-A05: captures an [`AavmSnapshot`] of `id`'s current public state
@@ -395,7 +467,10 @@ impl AAVMManager {
     /// (a state hash, not a resumable checkpoint).
     pub async fn snapshot(&self, id: &str) -> Result<AavmSnapshot, AavmError> {
         let vms = self.vms.lock().await;
-        let handle = vms.iter().find(|h| h.id == id).ok_or_else(|| AavmError::NotFound(id.to_string()))?;
+        let handle = vms
+            .iter()
+            .find(|h| h.id == id)
+            .ok_or_else(|| AavmError::NotFound(id.to_string()))?;
         let lifecycle = handle.lifecycle.read().await;
         let snapshot = AavmSnapshot::capture(
             handle.id.clone(),
@@ -411,9 +486,16 @@ impl AAVMManager {
         let verdict = if snapshot.verify_integrity() {
             InvariantVerdict::Holds
         } else {
-            InvariantVerdict::violated("snapshot failed its own integrity check immediately after capture")
+            InvariantVerdict::violated(
+                "snapshot failed its own integrity check immediately after capture",
+            )
         };
-        self.evidence_bus.store(AuditEvidence { invariant_id: "FI-A05", verdict: verdict.clone() }).await;
+        self.evidence_bus
+            .store(AuditEvidence {
+                invariant_id: "FI-A05",
+                verdict: verdict.clone(),
+            })
+            .await;
         tracing::info!(id, holds = verdict.holds(), "AAVM snapshot captured");
 
         Ok(snapshot)
@@ -423,15 +505,28 @@ impl AAVMManager {
     /// is a live AAVM. No secret material — safe to hand to callers outside
     /// the manager, same custody boundary as [`AavmSummary`].
     pub async fn capability_certificate(&self, id: &str) -> Option<GdidCertificate> {
-        self.vms.lock().await.iter().find(|h| h.id == id).map(|h| h.capability_cert.clone())
+        self.vms
+            .lock()
+            .await
+            .iter()
+            .find(|h| h.id == id)
+            .map(|h| h.capability_cert.clone())
     }
 
     /// Returns the shared `Lifecycle` and `AgentPolicy` handles for a live
     /// AAVM — used by [`Self::spawn_agent_session`] to build a
     /// `SafetyVerifier` that enforces this VM's *live* state, not a
     /// point-in-time snapshot.
-    async fn session_handles(&self, id: &str) -> Option<(Arc<RwLock<Lifecycle>>, Arc<AgentPolicy>)> {
-        self.vms.lock().await.iter().find(|h| h.id == id).map(|h| (h.lifecycle.clone(), h.policy.clone()))
+    async fn session_handles(
+        &self,
+        id: &str,
+    ) -> Option<(Arc<RwLock<Lifecycle>>, Arc<AgentPolicy>)> {
+        self.vms
+            .lock()
+            .await
+            .iter()
+            .find(|h| h.id == id)
+            .map(|h| (h.lifecycle.clone(), h.policy.clone()))
     }
 
     /// Spawns an `AgiCoordinator` "inside" AAVM `id`: every `process()` call
@@ -456,8 +551,10 @@ impl AAVMManager {
         M: arkhe_core::AgentMemory,
         I: arkhe_inference::InferenceEngine,
     {
-        let (lifecycle, policy) =
-            self.session_handles(id).await.ok_or_else(|| AavmError::NotFound(id.to_string()))?;
+        let (lifecycle, policy) = self
+            .session_handles(id)
+            .await
+            .ok_or_else(|| AavmError::NotFound(id.to_string()))?;
 
         let verifier = Arc::new(crate::session::PolicyVerifier::new(
             id.to_string(),
@@ -467,7 +564,14 @@ impl AAVMManager {
         ));
 
         let evaluator = Arc::new(arkhe_session_evaluator::SessionEvaluator::new());
-        Ok(arkhe_agi::AgiCoordinator::new(verifier, memory, inference, evaluator, session_id, system_prompt))
+        Ok(arkhe_agi::AgiCoordinator::new(
+            verifier,
+            memory,
+            inference,
+            evaluator,
+            session_id,
+            system_prompt,
+        ))
     }
 }
 
@@ -476,7 +580,10 @@ mod tests {
     use super::*;
 
     fn permissive_policy() -> AgentPolicy {
-        AgentPolicy { max_lifetime_secs: 3600, allowed_capabilities: vec!["web3.audit".to_string()] }
+        AgentPolicy {
+            max_lifetime_secs: 3600,
+            allowed_capabilities: vec!["web3.audit".to_string()],
+        }
     }
 
     #[tokio::test]
@@ -493,8 +600,14 @@ mod tests {
     #[tokio::test]
     async fn create_vm_rejects_zero_lifetime_policy() {
         let manager = AAVMManager::new(Arc::new(EvidenceBus::new()));
-        let bad_policy = AgentPolicy { max_lifetime_secs: 0, allowed_capabilities: vec![] };
-        assert!(matches!(manager.create_vm(bad_policy).await, Err(AavmError::InvalidPolicy(_))));
+        let bad_policy = AgentPolicy {
+            max_lifetime_secs: 0,
+            allowed_capabilities: vec![],
+        };
+        assert!(matches!(
+            manager.create_vm(bad_policy).await,
+            Err(AavmError::InvalidPolicy(_))
+        ));
         assert!(manager.list_vms().await.is_empty());
     }
 
@@ -508,13 +621,18 @@ mod tests {
         assert!(manager.list_vms().await.is_empty());
 
         let evidence = evidence_bus.all().await;
-        assert!(evidence.iter().any(|e| e.invariant_id == "FI-A03" && e.verdict.holds()));
+        assert!(evidence
+            .iter()
+            .any(|e| e.invariant_id == "FI-A03" && e.verdict.holds()));
     }
 
     #[tokio::test]
     async fn destroy_vm_unknown_id_is_not_found() {
         let manager = AAVMManager::new(Arc::new(EvidenceBus::new()));
-        assert!(matches!(manager.destroy_vm("nonexistent").await, Err(AavmError::NotFound(_))));
+        assert!(matches!(
+            manager.destroy_vm("nonexistent").await,
+            Err(AavmError::NotFound(_))
+        ));
     }
 
     #[tokio::test]
@@ -523,7 +641,10 @@ mod tests {
         let summary = manager.create_vm(permissive_policy()).await.unwrap();
         manager.destroy_vm(&summary.id).await.unwrap();
         // Already removed from the manager after the first destroy.
-        assert!(matches!(manager.destroy_vm(&summary.id).await, Err(AavmError::NotFound(_))));
+        assert!(matches!(
+            manager.destroy_vm(&summary.id).await,
+            Err(AavmError::NotFound(_))
+        ));
     }
 
     #[tokio::test]
@@ -533,8 +654,12 @@ mod tests {
         manager.create_vm(permissive_policy()).await.unwrap();
 
         let evidence = evidence_bus.all().await;
-        assert!(evidence.iter().any(|e| e.invariant_id == "FI-A01" && e.verdict.holds()));
-        assert!(evidence.iter().any(|e| e.invariant_id == "FI-A02" && e.verdict.holds()));
+        assert!(evidence
+            .iter()
+            .any(|e| e.invariant_id == "FI-A01" && e.verdict.holds()));
+        assert!(evidence
+            .iter()
+            .any(|e| e.invariant_id == "FI-A02" && e.verdict.holds()));
     }
 
     #[tokio::test]
@@ -554,7 +679,9 @@ mod tests {
     }
 
     fn null_inference() -> Arc<arkhe_inference::NullEngine> {
-        Arc::new(arkhe_inference::NullEngine::new(arkhe_inference::ModelId::new("test", "null")))
+        Arc::new(arkhe_inference::NullEngine::new(
+            arkhe_inference::ModelId::new("test", "null"),
+        ))
     }
 
     #[tokio::test]
@@ -582,7 +709,10 @@ mod tests {
     #[tokio::test]
     async fn spawned_agent_session_processes_when_llm_inference_is_allowed() {
         let manager = AAVMManager::new(Arc::new(EvidenceBus::new()));
-        let policy = AgentPolicy { max_lifetime_secs: 3600, allowed_capabilities: vec!["llm_inference".to_string()] };
+        let policy = AgentPolicy {
+            max_lifetime_secs: 3600,
+            allowed_capabilities: vec!["llm_inference".to_string()],
+        };
         let summary = manager.create_vm(policy).await.unwrap();
 
         let coordinator = manager
@@ -603,7 +733,10 @@ mod tests {
     #[tokio::test]
     async fn destroying_the_vm_blocks_further_process_calls_on_an_already_spawned_session() {
         let manager = AAVMManager::new(Arc::new(EvidenceBus::new()));
-        let policy = AgentPolicy { max_lifetime_secs: 3600, allowed_capabilities: vec!["llm_inference".to_string()] };
+        let policy = AgentPolicy {
+            max_lifetime_secs: 3600,
+            allowed_capabilities: vec!["llm_inference".to_string()],
+        };
         let summary = manager.create_vm(policy).await.unwrap();
 
         let coordinator = manager
@@ -617,14 +750,20 @@ mod tests {
             .await
             .unwrap();
 
-        assert!(coordinator.process("first call, before destroy").await.is_ok());
+        assert!(coordinator
+            .process("first call, before destroy")
+            .await
+            .is_ok());
 
         manager.destroy_vm(&summary.id).await.unwrap();
 
         // The coordinator handle is still held by the caller (it doesn't
         // know the VM was destroyed) — but the *shared* Lifecycle it reads
         // through PolicyVerifier reflects the change immediately.
-        assert!(coordinator.process("second call, after destroy").await.is_err());
+        assert!(coordinator
+            .process("second call, after destroy")
+            .await
+            .is_err());
     }
 
     #[tokio::test]
@@ -645,7 +784,10 @@ mod tests {
     #[tokio::test]
     async fn sweep_expired_destroys_vms_past_their_policy_lifetime() {
         let manager = AAVMManager::new(Arc::new(EvidenceBus::new()));
-        let short_lived = AgentPolicy { max_lifetime_secs: 1, allowed_capabilities: vec![] };
+        let short_lived = AgentPolicy {
+            max_lifetime_secs: 1,
+            allowed_capabilities: vec![],
+        };
         let summary = manager.create_vm(short_lived).await.unwrap();
 
         // age_secs() truncates to whole seconds (SystemTime::as_secs()), so
@@ -684,7 +826,9 @@ mod tests {
         manager.snapshot(&summary.id).await.unwrap();
 
         let evidence = evidence_bus.all().await;
-        assert!(evidence.iter().any(|e| e.invariant_id == "FI-A05" && e.verdict.holds()));
+        assert!(evidence
+            .iter()
+            .any(|e| e.invariant_id == "FI-A05" && e.verdict.holds()));
     }
 
     #[tokio::test]
@@ -695,13 +839,19 @@ mod tests {
         // Snapshot after destroy_vm removes the handle from the manager —
         // there's nothing left to snapshot, matching NotFound elsewhere.
         manager.destroy_vm(&summary.id).await.unwrap();
-        assert!(matches!(manager.snapshot(&summary.id).await, Err(AavmError::NotFound(_))));
+        assert!(matches!(
+            manager.snapshot(&summary.id).await,
+            Err(AavmError::NotFound(_))
+        ));
     }
 
     #[tokio::test]
     async fn snapshot_fails_for_unknown_vm() {
         let manager = AAVMManager::new(Arc::new(EvidenceBus::new()));
-        assert!(matches!(manager.snapshot("nonexistent").await, Err(AavmError::NotFound(_))));
+        assert!(matches!(
+            manager.snapshot("nonexistent").await,
+            Err(AavmError::NotFound(_))
+        ));
     }
 
     #[tokio::test]
@@ -720,14 +870,24 @@ mod tests {
         let manager = AAVMManager::new(Arc::new(EvidenceBus::new()));
         let policy = AgentPolicy {
             max_lifetime_secs: 3600,
-            allowed_capabilities: vec!["consensus".to_string(), "llm_inference".to_string(), "fs.write".to_string()],
+            allowed_capabilities: vec![
+                "consensus".to_string(),
+                "llm_inference".to_string(),
+                "fs.write".to_string(),
+            ],
         };
         let summary = manager.create_vm(policy).await.unwrap();
 
         let cert = manager.capability_certificate(&summary.id).await.unwrap();
-        assert!(cert.capabilities.has(arkhe_identity::CapabilityBitmap::CONSENSUS));
-        assert!(cert.capabilities.has(arkhe_identity::CapabilityBitmap::INFERENCE));
-        assert!(!cert.capabilities.has(arkhe_identity::CapabilityBitmap::GOVERNANCE_VOTE));
+        assert!(cert
+            .capabilities
+            .has(arkhe_identity::CapabilityBitmap::CONSENSUS));
+        assert!(cert
+            .capabilities
+            .has(arkhe_identity::CapabilityBitmap::INFERENCE));
+        assert!(!cert
+            .capabilities
+            .has(arkhe_identity::CapabilityBitmap::GOVERNANCE_VOTE));
         // "fs.write" has no GDID-level bit — expected, different vocabulary,
         // not a bug (see capability_bitmap_from_policy's doc comment).
     }
@@ -735,7 +895,10 @@ mod tests {
     #[tokio::test]
     async fn capability_certificate_is_absent_for_unknown_vm() {
         let manager = AAVMManager::new(Arc::new(EvidenceBus::new()));
-        assert!(manager.capability_certificate("nonexistent").await.is_none());
+        assert!(manager
+            .capability_certificate("nonexistent")
+            .await
+            .is_none());
     }
 
     #[tokio::test]
@@ -745,8 +908,12 @@ mod tests {
         manager.create_vm(permissive_policy()).await.unwrap();
 
         let evidence = evidence_bus.all().await;
-        assert!(evidence.iter().any(|e| e.invariant_id == "FI-A07" && e.verdict.holds()));
-        assert!(evidence.iter().any(|e| e.invariant_id == "FI-A08" && e.verdict.holds()));
+        assert!(evidence
+            .iter()
+            .any(|e| e.invariant_id == "FI-A07" && e.verdict.holds()));
+        assert!(evidence
+            .iter()
+            .any(|e| e.invariant_id == "FI-A08" && e.verdict.holds()));
     }
 
     #[tokio::test]
@@ -755,9 +922,19 @@ mod tests {
         let manager = AAVMManager::new(evidence_bus.clone());
         let summary = manager.create_vm(permissive_policy()).await.unwrap();
 
-        let before = evidence_bus.all().await.iter().filter(|e| e.invariant_id == "FI-A07").count();
+        let before = evidence_bus
+            .all()
+            .await
+            .iter()
+            .filter(|e| e.invariant_id == "FI-A07")
+            .count();
         manager.destroy_vm(&summary.id).await.unwrap();
-        let after = evidence_bus.all().await.iter().filter(|e| e.invariant_id == "FI-A07").count();
+        let after = evidence_bus
+            .all()
+            .await
+            .iter()
+            .filter(|e| e.invariant_id == "FI-A07")
+            .count();
 
         // 1 from create_vm's Creating->Running, +2 from destroy_vm's
         // Running->Terminating and Terminating->Destroyed.
@@ -777,7 +954,9 @@ mod tests {
         assert_eq!(listed[0].state, LifecycleState::SafeClosed);
 
         let evidence = evidence_bus.all().await;
-        assert!(evidence.iter().any(|e| e.invariant_id == "FI-A09" && e.verdict.holds()));
+        assert!(evidence
+            .iter()
+            .any(|e| e.invariant_id == "FI-A09" && e.verdict.holds()));
     }
 
     #[tokio::test]
@@ -794,7 +973,10 @@ mod tests {
     #[tokio::test]
     async fn faulted_vm_rejects_further_agent_actions() {
         let manager = AAVMManager::new(Arc::new(EvidenceBus::new()));
-        let policy = AgentPolicy { max_lifetime_secs: 3600, allowed_capabilities: vec!["llm_inference".to_string()] };
+        let policy = AgentPolicy {
+            max_lifetime_secs: 3600,
+            allowed_capabilities: vec!["llm_inference".to_string()],
+        };
         let summary = manager.create_vm(policy).await.unwrap();
 
         let coordinator = manager
@@ -816,7 +998,10 @@ mod tests {
     #[tokio::test]
     async fn fault_vm_fails_for_unknown_vm() {
         let manager = AAVMManager::new(Arc::new(EvidenceBus::new()));
-        assert!(matches!(manager.fault_vm("nonexistent").await, Err(AavmError::NotFound(_))));
+        assert!(matches!(
+            manager.fault_vm("nonexistent").await,
+            Err(AavmError::NotFound(_))
+        ));
     }
 
     #[tokio::test]
@@ -831,7 +1016,10 @@ mod tests {
     async fn sweep_timed_out_leaves_vms_with_a_future_deadline_alone() {
         let manager = AAVMManager::new(Arc::new(EvidenceBus::new()));
         let summary = manager.create_vm(permissive_policy()).await.unwrap();
-        manager.set_deadline(&summary.id, Some(now_secs() + 3600)).await.unwrap();
+        manager
+            .set_deadline(&summary.id, Some(now_secs() + 3600))
+            .await
+            .unwrap();
         assert!(manager.sweep_timed_out().await.is_empty());
     }
 
@@ -843,21 +1031,34 @@ mod tests {
         // No sleep needed — set a deadline that's already in the past,
         // same deterministic pattern as the age_secs()-truncation lesson
         // learned earlier this session.
-        manager.set_deadline(&summary.id, Some(now_secs().saturating_sub(10))).await.unwrap();
+        manager
+            .set_deadline(&summary.id, Some(now_secs().saturating_sub(10)))
+            .await
+            .unwrap();
 
         let faulted = manager.sweep_timed_out().await;
         assert_eq!(faulted, vec![summary.id.clone()]);
-        assert_eq!(manager.list_vms().await[0].state, LifecycleState::SafeClosed);
+        assert_eq!(
+            manager.list_vms().await[0].state,
+            LifecycleState::SafeClosed
+        );
 
         let evidence = evidence_bus.all().await;
-        assert!(evidence.iter().any(|e| e.invariant_id == "FI-A10" && e.verdict.holds()));
-        assert!(evidence.iter().any(|e| e.invariant_id == "FI-A09" && e.verdict.holds()));
+        assert!(evidence
+            .iter()
+            .any(|e| e.invariant_id == "FI-A10" && e.verdict.holds()));
+        assert!(evidence
+            .iter()
+            .any(|e| e.invariant_id == "FI-A09" && e.verdict.holds()));
     }
 
     #[tokio::test]
     async fn timed_out_vm_rejects_further_agent_actions() {
         let manager = AAVMManager::new(Arc::new(EvidenceBus::new()));
-        let policy = AgentPolicy { max_lifetime_secs: 3600, allowed_capabilities: vec!["llm_inference".to_string()] };
+        let policy = AgentPolicy {
+            max_lifetime_secs: 3600,
+            allowed_capabilities: vec!["llm_inference".to_string()],
+        };
         let summary = manager.create_vm(policy).await.unwrap();
 
         let coordinator = manager
@@ -872,7 +1073,10 @@ mod tests {
             .unwrap();
 
         assert!(coordinator.process("before timeout").await.is_ok());
-        manager.set_deadline(&summary.id, Some(now_secs().saturating_sub(10))).await.unwrap();
+        manager
+            .set_deadline(&summary.id, Some(now_secs().saturating_sub(10)))
+            .await
+            .unwrap();
         manager.sweep_timed_out().await;
         assert!(coordinator.process("after timeout").await.is_err());
     }
@@ -880,6 +1084,9 @@ mod tests {
     #[tokio::test]
     async fn set_deadline_fails_for_unknown_vm() {
         let manager = AAVMManager::new(Arc::new(EvidenceBus::new()));
-        assert!(matches!(manager.set_deadline("nonexistent", Some(0)).await, Err(AavmError::NotFound(_))));
+        assert!(matches!(
+            manager.set_deadline("nonexistent", Some(0)).await,
+            Err(AavmError::NotFound(_))
+        ));
     }
 }

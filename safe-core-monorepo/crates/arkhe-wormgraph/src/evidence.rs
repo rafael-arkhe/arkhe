@@ -331,7 +331,9 @@ fn node_for(record: &EvidenceRecord) -> Node {
 /// Filtra por [`EVIDENCE_NODE_TYPE`]: um grafo causal pode carregar outros
 /// tipos de nó, e o cruzamento só diz respeito a estes.
 pub fn evidence_nodes(graph: &WormGraph) -> impl Iterator<Item = &Node> + '_ {
-    graph.nodes().filter(|node| node.node_type == EVIDENCE_NODE_TYPE)
+    graph
+        .nodes()
+        .filter(|node| node.node_type == EVIDENCE_NODE_TYPE)
 }
 
 /// Constrói o grafo sobre todos os registros de `chain`.
@@ -386,11 +388,13 @@ pub async fn build_from_evidence_chain(
 
     for position in 0..count {
         let index = position as u64;
-        let record = chain.record_at(index).await.ok_or_else(|| {
-            EvidenceBridgeError::ChainNotIntact {
-                reason: format!("o registro {index} desapareceu durante a construção do grafo"),
-            }
-        })?;
+        let record =
+            chain
+                .record_at(index)
+                .await
+                .ok_or_else(|| EvidenceBridgeError::ChainNotIntact {
+                    reason: format!("o registro {index} desapareceu durante a construção do grafo"),
+                })?;
 
         graph.append_node(node_for(&record))?;
 
@@ -471,12 +475,13 @@ pub async fn verify_against_chain(
             .await
             .ok_or(EvidenceBridgeError::MissingRecord { index })?;
 
-        let payload: RecordPayload = serde_json::from_value(node.payload.clone()).map_err(|err| {
-            EvidenceBridgeError::MalformedPayload {
-                index,
-                reason: err.to_string(),
-            }
-        })?;
+        let payload: RecordPayload =
+            serde_json::from_value(node.payload.clone()).map_err(|err| {
+                EvidenceBridgeError::MalformedPayload {
+                    index,
+                    reason: err.to_string(),
+                }
+            })?;
 
         // O `index` do nó é conferido contra a **posição**, não contra o
         // `index` do registro: o `arkhe-evidence` é explícito sobre não confiar
@@ -484,7 +489,10 @@ pub async fn verify_against_chain(
         // uma segunda fonte de verdade aqui só criaria a chance de as duas
         // discordarem.
         if payload.index != index {
-            return Err(EvidenceBridgeError::MisplacedIndex { position, index: payload.index });
+            return Err(EvidenceBridgeError::MisplacedIndex {
+                position,
+                index: payload.index,
+            });
         }
         // O registro, esse sim, é comparado com o próprio campo — porque este é
         // justamente o campo que `EvidenceChain::verify_chain` não olha.
@@ -641,7 +649,9 @@ mod tests {
         assert_eq!(evidence_nodes(&graph).count(), 1);
         assert_eq!(graph.edges().count(), 0);
 
-        let node = graph.node(&node_id_for(0)).expect("o nó do índice 0 existe");
+        let node = graph
+            .node(&node_id_for(0))
+            .expect("o nó do índice 0 existe");
         assert_eq!(node.node_type, EVIDENCE_NODE_TYPE);
         assert_eq!(node.timestamp, 1);
         assert!(node.signer.is_none());
@@ -677,7 +687,10 @@ mod tests {
             assert_eq!(node.payload["index"], index);
             assert_eq!(node.payload["hash"], hash_to_hex(&record.hash));
             assert_eq!(node.payload["prev_hash"], hash_to_hex(&record.prev_hash));
-            assert_eq!(node.payload["record_hash"], hash_to_hex(&record.record_hash));
+            assert_eq!(
+                node.payload["record_hash"],
+                hash_to_hex(&record.record_hash)
+            );
             assert_eq!(node.payload["payload_len"], record.payload.len());
         }
 
@@ -759,9 +772,8 @@ mod tests {
         let mut entries = graph.entries().to_vec();
         let mut payload = entries[1].entry.as_node().expect("é um nó").payload.clone();
         payload["hash"] = serde_json::Value::String(hash_to_hex(&[0xAB; 32]));
-        entries[1].entry = Entry::Node(
-            Node::new(node_id_for(1), EVIDENCE_NODE_TYPE, 2).with_payload(payload),
-        );
+        entries[1].entry =
+            Entry::Node(Node::new(node_id_for(1), EVIDENCE_NODE_TYPE, 2).with_payload(payload));
         let tampered = hand_built(entries);
 
         assert!(matches!(
@@ -809,11 +821,16 @@ mod tests {
         // cadeia. Aqui os hashes do `arkhe-evidence` coincidem (o hash não
         // cobre `timestamp`), então a divergência que sobra é o carimbo.
         let original = chain_of(3).await;
-        let graph = build_from_evidence_chain(&original).await.expect("constrói");
+        let graph = build_from_evidence_chain(&original)
+            .await
+            .expect("constrói");
         let other = chain_with_shifted_timestamps().await;
 
         assert_eq!(graph.verify_chain(), Ok(()), "o grafo está íntegro");
-        assert!(other.verify_chain().await.is_ok(), "a outra cadeia está íntegra");
+        assert!(
+            other.verify_chain().await.is_ok(),
+            "a outra cadeia está íntegra"
+        );
 
         assert_eq!(
             verify_against_chain(&graph, &other).await,
@@ -981,7 +998,11 @@ mod tests {
         }
         let tampered = hand_built(rebuilt);
 
-        assert_eq!(tampered.verify_chain(), Ok(()), "o grafo está internamente íntegro");
+        assert_eq!(
+            tampered.verify_chain(),
+            Ok(()),
+            "o grafo está internamente íntegro"
+        );
         assert_eq!(
             verify_against_chain(&tampered, &chain).await,
             Err(EvidenceBridgeError::EdgeCountMismatch {
@@ -1062,7 +1083,12 @@ mod tests {
         entries.pop().expect("a última entrada é a aresta");
         let sequence = entries.len() as u64;
         let prev_hash = entries.last().map_or(GENESIS_HASH, |entry| entry.hash);
-        let rewired = Entry::Edge(Edge::new(node_id_for(0), "artifact/x", EVIDENCE_EDGE_TYPE, 2));
+        let rewired = Entry::Edge(Edge::new(
+            node_id_for(0),
+            "artifact/x",
+            EVIDENCE_EDGE_TYPE,
+            2,
+        ));
         let hash = WormGraph::chain_hash(sequence, &prev_hash, &rewired)
             .expect("o hash do wormgraph computa");
         entries.push(WormEntry {

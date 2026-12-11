@@ -390,9 +390,9 @@ fn print_report(
                 ""
             }
         ),
-        None => println!(
-            "trust root: não lido — o Gate 0 recusou o ficheiro antes dos restantes gates"
-        ),
+        None => {
+            println!("trust root: não lido — o Gate 0 recusou o ficheiro antes dos restantes gates")
+        }
     }
     println!();
 
@@ -524,9 +524,8 @@ const NOT_RUN_AFTER_GATE_0_REASON: &str =
 /// da chamada. Construído aqui em vez de no `run` para que a decisão fique num só
 /// sítio, com o motivo escrito uma vez.
 fn gate_0_refused_gates() -> Vec<Gate> {
-    let not_run = |name: &'static str| {
-        Gate::skipped(name, NOT_RUN_AFTER_GATE_0, NOT_RUN_AFTER_GATE_0_REASON)
-    };
+    let not_run =
+        |name: &'static str| Gate::skipped(name, NOT_RUN_AFTER_GATE_0, NOT_RUN_AFTER_GATE_0_REASON);
     vec![
         not_run("cabeçalho"),
         not_run("digest"),

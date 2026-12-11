@@ -96,8 +96,7 @@ mod tests {
 
     /// Vetores conhecidos do NIST (FIPS 180-4 / exemplo A.1 do SHA-256).
     const SHA256_ABC: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
-    const SHA256_EMPTY: &str =
-        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+    const SHA256_EMPTY: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 
     #[test]
     fn known_vector_abc() {
@@ -137,7 +136,10 @@ mod tests {
     fn accepts_uppercase_hex_and_0x_prefix() {
         let upper = SHA256_ABC.to_uppercase();
         assert_eq!(verify_sha256_inner(b"abc", &upper), Ok(()));
-        assert_eq!(verify_sha256_inner(b"abc", &format!("0x{SHA256_ABC}")), Ok(()));
+        assert_eq!(
+            verify_sha256_inner(b"abc", &format!("0x{SHA256_ABC}")),
+            Ok(())
+        );
     }
 
     #[test]

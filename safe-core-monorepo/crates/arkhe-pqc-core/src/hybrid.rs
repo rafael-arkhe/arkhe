@@ -30,10 +30,12 @@
 //! and stores signatures as the real `DetachedSignature` type rather than a
 //! hand-maintained size constant, so this class of bug can't recur.
 
-use ed25519_dalek::{Signature as Ed25519Signature, Signer as _, SigningKey, Verifier as _, VerifyingKey};
+use ed25519_dalek::{
+    Signature as Ed25519Signature, Signer as _, SigningKey, Verifier as _, VerifyingKey,
+};
 use pqcrypto_dilithium::dilithium3::{
-    detached_sign, keypair, verify_detached_signature, DetachedSignature, PublicKey as MlDsaPublicKey,
-    SecretKey as MlDsaSecretKey,
+    detached_sign, keypair, verify_detached_signature, DetachedSignature,
+    PublicKey as MlDsaPublicKey, SecretKey as MlDsaSecretKey,
 };
 use pqcrypto_traits::sign::PublicKey as _;
 use rand::rngs::OsRng;
@@ -71,20 +73,30 @@ impl HybridKeyPair {
         let ed25519_sk = SigningKey::generate(&mut rng);
         let ed25519_pk = ed25519_sk.verifying_key();
         let (ml_dsa_pk, ml_dsa_sk) = keypair();
-        Self { ed25519_sk, ed25519_pk, ml_dsa_sk, ml_dsa_pk }
+        Self {
+            ed25519_sk,
+            ed25519_pk,
+            ml_dsa_sk,
+            ml_dsa_pk,
+        }
     }
 
     /// Signs `msg` under both schemes.
     pub fn sign(&self, msg: &[u8]) -> HybridSignature {
         let ed_sig: Ed25519Signature = self.ed25519_sk.sign(msg);
         let ml_sig = detached_sign(msg, &self.ml_dsa_sk);
-        HybridSignature { ed_sig: ed_sig.to_bytes(), ml_sig }
+        HybridSignature {
+            ed_sig: ed_sig.to_bytes(),
+            ml_sig,
+        }
     }
 
     /// Verifies `sig` over `msg`. **Both** sub-signatures must be valid.
     pub fn verify(&self, msg: &[u8], sig: &HybridSignature) -> Result<(), PqcSignatureError> {
         let ed_sig = Ed25519Signature::from_bytes(&sig.ed_sig);
-        self.ed25519_pk.verify(msg, &ed_sig).map_err(|_| PqcSignatureError::Ed25519Invalid)?;
+        self.ed25519_pk
+            .verify(msg, &ed_sig)
+            .map_err(|_| PqcSignatureError::Ed25519Invalid)?;
         verify_detached_signature(&sig.ml_sig, msg, &self.ml_dsa_pk)
             .map_err(|_| PqcSignatureError::MlDsaInvalid)?;
         Ok(())
@@ -132,7 +144,10 @@ mod tests {
         // dilithium5's 4627 and not the previous draft's wrong 4595.
         let kp = HybridKeyPair::generate();
         let sig = kp.sign(b"length check");
-        assert_eq!(sig.ml_sig.as_bytes().len(), pqcrypto_dilithium::dilithium3::signature_bytes());
+        assert_eq!(
+            sig.ml_sig.as_bytes().len(),
+            pqcrypto_dilithium::dilithium3::signature_bytes()
+        );
         assert_eq!(sig.ml_sig.as_bytes().len(), 3309);
     }
 }

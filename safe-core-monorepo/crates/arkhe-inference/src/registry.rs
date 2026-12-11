@@ -10,11 +10,20 @@ pub struct ModelId {
 
 impl ModelId {
     pub fn new(family: &str, name: &str) -> Self {
-        Self { family: family.to_string(), name: name.to_string() }
+        Self {
+            family: family.to_string(),
+            name: name.to_string(),
+        }
     }
-    pub fn family(&self) -> &str { &self.family }
-    pub fn name(&self) -> &str { &self.name }
-    pub fn as_str(&self) -> String { format!("{}/{}", self.family, self.name) }
+    pub fn family(&self) -> &str {
+        &self.family
+    }
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+    pub fn as_str(&self) -> String {
+        format!("{}/{}", self.family, self.name)
+    }
 }
 
 impl fmt::Display for ModelId {
@@ -44,7 +53,14 @@ pub struct ModelCapabilities {
 
 impl Default for ModelCapabilities {
     fn default() -> Self {
-        Self { chat: true, completion: false, tools: false, vision: false, streaming: false, max_context_tokens: 4096 }
+        Self {
+            chat: true,
+            completion: false,
+            tools: false,
+            vision: false,
+            streaming: false,
+            max_context_tokens: 4096,
+        }
     }
 }
 
@@ -69,7 +85,9 @@ pub struct ModelRegistry {
 }
 
 impl ModelRegistry {
-    pub fn new() -> Self { Self { models: Vec::new() } }
+    pub fn new() -> Self {
+        Self { models: Vec::new() }
+    }
 
     pub fn register(&mut self, entry: ModelEntry) {
         self.models.push(entry);
@@ -79,15 +97,22 @@ impl ModelRegistry {
         self.models.iter().find(|m| &m.id == id)
     }
 
-    pub fn list(&self) -> &[ModelEntry] { &self.models }
+    pub fn list(&self) -> &[ModelEntry] {
+        &self.models
+    }
 
     pub fn find_by_backend(&self, backend: BackendType) -> Vec<&ModelEntry> {
-        self.models.iter().filter(|m| m.backend == backend).collect()
+        self.models
+            .iter()
+            .filter(|m| m.backend == backend)
+            .collect()
     }
 }
 
 impl Default for ModelRegistry {
-    fn default() -> Self { Self::new() }
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 #[cfg(test)]
@@ -99,7 +124,10 @@ mod tests {
             id: ModelId::new(family, name),
             backend,
             capabilities: ModelCapabilities::default(),
-            license: ModelLicense { name: "MIT".into(), commercial_use: true },
+            license: ModelLicense {
+                name: "MIT".into(),
+                commercial_use: true,
+            },
             path: None,
         }
     }

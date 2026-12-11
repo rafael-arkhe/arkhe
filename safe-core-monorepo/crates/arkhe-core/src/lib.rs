@@ -11,11 +11,11 @@
 
 pub mod error;
 pub mod hash;
-pub mod safety;
 pub mod memory_traits;
+pub mod safety;
 pub mod typed_value;
 
-pub use error::{ArkheError, ArkheResult, ArkheHash};
-pub use safety::{SafetyVerdict, SafetyVerifier, AlwaysAllowVerifier, AlwaysRejectVerifier};
-pub use memory_traits::{AgentMemory, MemoryEntry, MemoryLayer, InMemoryAgentMemory};
+pub use error::{ArkheError, ArkheHash, ArkheResult};
+pub use memory_traits::{AgentMemory, InMemoryAgentMemory, MemoryEntry, MemoryLayer};
+pub use safety::{AlwaysAllowVerifier, AlwaysRejectVerifier, SafetyVerdict, SafetyVerifier};
 pub use typed_value::TypedValue;

@@ -111,8 +111,8 @@ fn sequence_numbers_stay_unique_and_monotonic_under_concurrent_publishers() {
                     CorrelationId::new("cor_race").expect("valid"),
                     1,
                 );
-                let event = Event::new(meta, json!({ "worker": worker, "n": n }))
-                    .expect("valid event");
+                let event =
+                    Event::new(meta, json!({ "worker": worker, "n": n })).expect("valid event");
                 sequences.push(bus.publish(event).expect("accepted").get());
             }
             sequences
@@ -181,7 +181,10 @@ fn the_merkle_root_moves_when_any_event_changes() {
         original.current_root(),
         "changing an event must move the root"
     );
-    assert_ne!(rebuilt.entries()[1].digest(), original.entries()[1].digest());
+    assert_ne!(
+        rebuilt.entries()[1].digest(),
+        original.entries()[1].digest()
+    );
 }
 
 #[test]
@@ -266,9 +269,7 @@ fn the_whole_flow_is_reconstructible_from_the_event_stream_alone() {
 #[test]
 fn a_checkpoint_makes_a_rewritten_prefix_detectable() {
     let bus = bus_with(5);
-    let checkpoint = bus
-        .checkpoint_at(SequenceNumber::new(3))
-        .expect("in range");
+    let checkpoint = bus.checkpoint_at(SequenceNumber::new(3)).expect("in range");
     assert_eq!(checkpoint.sequence().get(), 3);
 
     // The honest log agrees.
@@ -312,9 +313,7 @@ fn a_checkpoint_makes_a_rewritten_prefix_detectable() {
 fn fencing_refuses_history_at_or_below_the_checkpoint() {
     let bus = bus_with(5);
     let log = bus.log();
-    let checkpoint = log
-        .checkpoint_at(SequenceNumber::new(3))
-        .expect("in range");
+    let checkpoint = log.checkpoint_at(SequenceNumber::new(3)).expect("in range");
 
     // Already-fenced sequence numbers are never new.
     for fenced in 1..=3u64 {
@@ -343,9 +342,7 @@ fn fencing_refuses_history_at_or_below_the_checkpoint() {
     // A checkpoint at the head fences everything recorded so far.
     let at_head = log.checkpoint();
     assert!(log.new_events_since(&at_head).expect("in range").is_empty());
-    assert!(log
-        .admits_as_new(SequenceNumber::new(5), &at_head)
-        .is_err());
+    assert!(log.admits_as_new(SequenceNumber::new(5), &at_head).is_err());
 }
 
 #[test]
@@ -393,7 +390,8 @@ fn topic_types_are_usable_as_log_keys() {
     let bus = EventBus::new(BusConfig::default());
     let other = Topic::parse("arkhe_physics.experiment.published").expect("parses");
 
-    bus.publish(event("evt_storage_1", json!({}))).expect("accepted");
+    bus.publish(event("evt_storage_1", json!({})))
+        .expect("accepted");
     let future_meta = EventMeta::root(
         other.clone(),
         SchemaVersion::V1,

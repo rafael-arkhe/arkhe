@@ -51,22 +51,36 @@ impl Message {
 
         let sender_id_len = read_u32(bytes, &mut offset)? as usize;
         let sender_id_bytes = read_slice(bytes, &mut offset, sender_id_len)?;
-        let sender_id = String::from_utf8(sender_id_bytes.to_vec()).map_err(|_| MessageError::InvalidSenderId)?;
+        let sender_id = String::from_utf8(sender_id_bytes.to_vec())
+            .map_err(|_| MessageError::InvalidSenderId)?;
 
         let nonce = read_u64(bytes, &mut offset)?;
 
         let payload_len = read_u64(bytes, &mut offset)? as usize;
         let payload = read_slice(bytes, &mut offset, payload_len)?.to_vec();
 
-        Ok(Message { sender_id, nonce, payload })
+        Ok(Message {
+            sender_id,
+            nonce,
+            payload,
+        })
     }
 }
 
-fn read_slice<'a>(bytes: &'a [u8], offset: &mut usize, len: usize) -> Result<&'a [u8], MessageError> {
+fn read_slice<'a>(
+    bytes: &'a [u8],
+    offset: &mut usize,
+    len: usize,
+) -> Result<&'a [u8], MessageError> {
     let remaining = bytes.len().saturating_sub(*offset);
     let end = match offset.checked_add(len) {
         Some(end) if end <= bytes.len() => end,
-        _ => return Err(MessageError::Truncated { expected: len, remaining }),
+        _ => {
+            return Err(MessageError::Truncated {
+                expected: len,
+                remaining,
+            })
+        }
     };
     let slice = &bytes[*offset..end];
     *offset = end;
@@ -88,14 +102,23 @@ fn read_u64(bytes: &[u8], offset: &mut usize) -> Result<u64, MessageError> {
 }
 
 /// FI-071: signs `message`'s canonical encoding.
-pub fn sign_message(keypair: &HybridKeyPair, message: &Message) -> Result<SignedMessage, PqcSignatureError> {
+pub fn sign_message(
+    keypair: &HybridKeyPair,
+    message: &Message,
+) -> Result<SignedMessage, PqcSignatureError> {
     let signature = keypair.signing_key.sign(&message.encode())?;
-    Ok(SignedMessage { message: message.clone(), signature })
+    Ok(SignedMessage {
+        message: message.clone(),
+        signature,
+    })
 }
 
 /// FI-071: verifies `signed.signature` over `signed.message`'s canonical
 /// encoding under `verifying_key`.
-pub fn verify_message(verifying_key: &HybridVerifyingKey, signed: &SignedMessage) -> Result<(), PqcSignatureError> {
+pub fn verify_message(
+    verifying_key: &HybridVerifyingKey,
+    signed: &SignedMessage,
+) -> Result<(), PqcSignatureError> {
     verifying_key.verify(&signed.message.encode(), &signed.signature)
 }
 
@@ -105,7 +128,11 @@ mod tests {
     use arkhe_crypto_pqc::generate_hybrid_keypair;
 
     fn sample() -> Message {
-        Message { sender_id: "vm-1".to_string(), nonce: 1, payload: b"hello".to_vec() }
+        Message {
+            sender_id: "vm-1".to_string(),
+            nonce: 1,
+            payload: b"hello".to_vec(),
+        }
     }
 
     #[test]
@@ -123,20 +150,29 @@ mod tests {
             vec![0xFF, 0xFF, 0xFF, 0xFF],
             vec![0, 0, 0, 0],
             vec![0, 0, 0, 5, b'h', b'e'], // declares 5-byte sender_id, only 2 follow
-            vec![255u8; 4].into_iter().chain(std::iter::repeat(0u8).take(2)).collect(),
+            vec![255u8; 4]
+                .into_iter()
+                .chain(std::iter::repeat(0u8).take(2))
+                .collect(),
             (0..300u32).map(|i| (i % 256) as u8).collect(),
             vec![0, 0, 0, 1, 0xFF], // 1-byte sender_id that isn't valid UTF-8 continuation on its own... still must not panic
         ];
         for case in cases {
             let result = std::panic::catch_unwind(|| Message::decode(&case));
-            assert!(result.is_ok(), "Message::decode panicked on input: {case:?}");
+            assert!(
+                result.is_ok(),
+                "Message::decode panicked on input: {case:?}"
+            );
         }
     }
 
     #[test]
     fn truncated_length_prefix_is_rejected_not_panicked() {
         // Only 2 bytes total — not even enough for the u32 sender_id_len prefix.
-        assert!(matches!(Message::decode(&[0, 0]), Err(MessageError::Truncated { .. })));
+        assert!(matches!(
+            Message::decode(&[0, 0]),
+            Err(MessageError::Truncated { .. })
+        ));
     }
 
     #[test]

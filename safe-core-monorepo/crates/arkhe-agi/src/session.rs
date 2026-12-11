@@ -24,10 +24,18 @@ impl SessionHistory {
         }
     }
 
-    pub fn session_id(&self) -> &str { &self.session_id }
-    pub fn turn_count(&self) -> u64 { self.turn_count }
-    pub fn total_usage(&self) -> &TokenUsage { &self.total_usage }
-    pub fn messages(&self) -> &VecDeque<ChatMessage> { &self.messages }
+    pub fn session_id(&self) -> &str {
+        &self.session_id
+    }
+    pub fn turn_count(&self) -> u64 {
+        self.turn_count
+    }
+    pub fn total_usage(&self) -> &TokenUsage {
+        &self.total_usage
+    }
+    pub fn messages(&self) -> &VecDeque<ChatMessage> {
+        &self.messages
+    }
 
     /// Adiciona uma mensagem ao histórico.
     pub fn push(&mut self, message: ChatMessage) {

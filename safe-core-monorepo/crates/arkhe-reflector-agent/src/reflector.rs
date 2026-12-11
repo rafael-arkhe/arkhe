@@ -1,6 +1,6 @@
+use crate::types::*;
 use arkhe_inference::InferenceEngine;
 use arkhe_session_evaluator::SessionTrajectory;
-use crate::types::*;
 use tracing::info;
 
 /// Agente de reflexão — analisa sessões e extrai padrões aprendidos.
@@ -14,15 +14,24 @@ pub struct ReflectorAgent<I: InferenceEngine> {
 
 impl<I: InferenceEngine> ReflectorAgent<I> {
     pub fn new(inference: std::sync::Arc<I>) -> Self {
-        Self { _inference: inference, config: ReflectorConfig::default() }
+        Self {
+            _inference: inference,
+            config: ReflectorConfig::default(),
+        }
     }
 
     pub fn with_config(inference: std::sync::Arc<I>, config: ReflectorConfig) -> Self {
-        Self { _inference: inference, config }
+        Self {
+            _inference: inference,
+            config,
+        }
     }
 
     /// Reflete sobre uma trajetória de sessão.
-    pub async fn reflect(&self, trajectory: &SessionTrajectory) -> Result<ReflectionReport, String> {
+    pub async fn reflect(
+        &self,
+        trajectory: &SessionTrajectory,
+    ) -> Result<ReflectionReport, String> {
         info!(session = %trajectory.id, "Reflecting");
 
         let causal = self.extract_causal(trajectory);
@@ -48,7 +57,9 @@ impl<I: InferenceEngine> ReflectorAgent<I> {
         let causal_words = ["porque", "portanto", "logo", "consequentemente"];
 
         for turn in &traj.turns {
-            if turn.role != arkhe_session_evaluator::TurnRole::Assistant { continue; }
+            if turn.role != arkhe_session_evaluator::TurnRole::Assistant {
+                continue;
+            }
             let lower = turn.content.to_lowercase();
             for word in &causal_words {
                 if lower.contains(word) {
@@ -63,7 +74,9 @@ impl<I: InferenceEngine> ReflectorAgent<I> {
                     break;
                 }
             }
-            if out.len() >= self.config.max_patterns_per_session { break; }
+            if out.len() >= self.config.max_patterns_per_session {
+                break;
+            }
         }
         out
     }
@@ -71,16 +84,31 @@ impl<I: InferenceEngine> ReflectorAgent<I> {
     fn extract_procedural(&self, traj: &SessionTrajectory) -> Vec<ExtractedPattern> {
         let mut out = Vec::new();
         for artifact in &traj.artifacts {
-            if artifact.artifact_type != arkhe_session_evaluator::ArtifactType::Code { continue; }
-            let fn_count = artifact.content.lines().filter(|l| l.contains("pub fn ") || l.contains("fn ")).count();
+            if artifact.artifact_type != arkhe_session_evaluator::ArtifactType::Code {
+                continue;
+            }
+            let fn_count = artifact
+                .content
+                .lines()
+                .filter(|l| l.contains("pub fn ") || l.contains("fn "))
+                .count();
             if fn_count >= 2 {
                 out.push(ExtractedPattern {
                     id: uuid::Uuid::new_v4().to_string(),
                     pattern_type: PatternType::ProceduralSkill,
-                    description: format!("Skill com {} funções (artefato {})", fn_count, artifact.id),
+                    description: format!(
+                        "Skill com {} funções (artefato {})",
+                        fn_count, artifact.id
+                    ),
                     trigger: "Geração de código estruturado".to_string(),
                     confidence: 0.8,
-                    source_turns: artifact.metadata.get("turn_id").and_then(|v| v.as_str()).map(String::from).into_iter().collect(),
+                    source_turns: artifact
+                        .metadata
+                        .get("turn_id")
+                        .and_then(|v| v.as_str())
+                        .map(String::from)
+                        .into_iter()
+                        .collect(),
                 });
             }
         }
@@ -88,7 +116,8 @@ impl<I: InferenceEngine> ReflectorAgent<I> {
     }
 
     fn extract_corrections(&self, traj: &SessionTrajectory) -> Vec<String> {
-        traj.turns.iter()
+        traj.turns
+            .iter()
             .filter(|t| {
                 let l = t.content.to_lowercase();
                 l.contains("corrigindo") || l.contains("na verdade") || l.contains("erro meu")
@@ -97,12 +126,25 @@ impl<I: InferenceEngine> ReflectorAgent<I> {
             .collect()
     }
 
-    fn recommend(&self, causal: &[ExtractedPattern], proc: &[ExtractedPattern], corr: &[String]) -> Vec<String> {
+    fn recommend(
+        &self,
+        causal: &[ExtractedPattern],
+        proc: &[ExtractedPattern],
+        corr: &[String],
+    ) -> Vec<String> {
         let mut r = Vec::new();
-        if causal.is_empty() { r.push("Adicione raciocínio causal explícito.".to_string()); }
-        if proc.is_empty() { r.push("Gere código mais estruturado para extrair skills.".to_string()); }
-        if corr.is_empty() { r.push("Pratique auto-correção explícita.".to_string()); }
-        if r.is_empty() { r.push("Sessão bem estruturada. Continue.".to_string()); }
+        if causal.is_empty() {
+            r.push("Adicione raciocínio causal explícito.".to_string());
+        }
+        if proc.is_empty() {
+            r.push("Gere código mais estruturado para extrair skills.".to_string());
+        }
+        if corr.is_empty() {
+            r.push("Pratique auto-correção explícita.".to_string());
+        }
+        if r.is_empty() {
+            r.push("Sessão bem estruturada. Continue.".to_string());
+        }
         r
     }
 }

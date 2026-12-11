@@ -49,9 +49,7 @@ pub use collateral_cache::{
     load_newest, CachedCollateral, CollateralSource, CollateralValidity, DEFAULT_COLLATERAL_TTL,
 };
 pub use error::{TeeError, TeeResult};
-pub use quote_meta::{
-    parse_tdx_quote, TdReportKind, TdxQuoteMetadata, TEE_TYPE_SGX, TEE_TYPE_TDX,
-};
+pub use quote_meta::{parse_tdx_quote, TdReportKind, TdxQuoteMetadata, TEE_TYPE_SGX, TEE_TYPE_TDX};
 pub use report_data::{
     derive_report_data, derive_report_data_with_domain, report_data_matches, REPORT_DATA_DOMAIN,
     REPORT_DATA_LEN,
@@ -60,9 +58,7 @@ pub use rtmr::{
     agent_artifact_digest, extend_digest, RtmrBackend, RtmrExtension, RTMR_COUNT, RTMR_DIGEST_LEN,
 };
 pub use types::{Digest32, Digest48, ReportData64};
-pub use verifier::{
-    select_collateral, CollateralDecision, QuoteVerification, TdxVerifier,
-};
+pub use verifier::{select_collateral, CollateralDecision, QuoteVerification, TdxVerifier};
 
 /// Microseconds since the Unix epoch, or `0` if the system clock is set before
 /// 1970.

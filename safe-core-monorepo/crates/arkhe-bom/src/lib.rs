@@ -17,7 +17,13 @@ pub struct Component {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum ComponentType { Library, Model, Dataset, Container, Firmware }
+pub enum ComponentType {
+    Library,
+    Model,
+    Dataset,
+    Container,
+    Firmware,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HashEntry {
@@ -64,7 +70,10 @@ impl Bom {
             components: Vec::new(),
             metadata: BomMetadata {
                 timestamp: chrono::Utc::now().to_rfc3339(),
-                tools: vec![ToolEntry { name: "arkhe-bom".into(), version: Some(env!("CARGO_PKG_VERSION").into()) }],
+                tools: vec![ToolEntry {
+                    name: "arkhe-bom".into(),
+                    version: Some(env!("CARGO_PKG_VERSION").into()),
+                }],
                 component: None,
             },
         }
@@ -96,7 +105,11 @@ impl Bom {
     }
 }
 
-impl Default for Bom { fn default() -> Self { Self::new() } }
+impl Default for Bom {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -130,7 +143,10 @@ mod tests {
         b.add_component(comp("no-hash-model", vec![]));
         b.add_component(comp(
             "hashed-model",
-            vec![HashEntry { alg: "BLAKE3".into(), content: "abc123".into() }],
+            vec![HashEntry {
+                alg: "BLAKE3".into(),
+                content: "abc123".into(),
+            }],
         ));
         let issues = b.verify_integrity();
         assert_eq!(issues.len(), 1);
@@ -140,7 +156,13 @@ mod tests {
     #[test]
     fn to_json_serializes_expected_shape() {
         let mut b = Bom::new();
-        b.add_component(comp("m", vec![HashEntry { alg: "BLAKE3".into(), content: "x".into() }]));
+        b.add_component(comp(
+            "m",
+            vec![HashEntry {
+                alg: "BLAKE3".into(),
+                content: "x".into(),
+            }],
+        ));
         let json = b.to_json().expect("serializes");
         assert!(json.contains("\"bomFormat\""));
         assert!(json.contains("CycloneDX"));

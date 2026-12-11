@@ -15,16 +15,14 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use dcap_qvl::quote::{
-    AuthData, AuthDataV3, AuthDataV4, CertificationData, Data, EnclaveReport, Header, Quote,
-    QEReportCertificationData, Report, TDReport10, TDReport15,
+    AuthData, AuthDataV3, AuthDataV4, CertificationData, Data, EnclaveReport, Header,
+    QEReportCertificationData, Quote, Report, TDReport10, TDReport15,
 };
 use dcap_qvl::QuoteCollateralV3;
 use scale::Encode;
 
 use arkhe_tee::binding::ProvenanceBinding;
-use arkhe_tee::collateral_cache::{
-    self, CachedCollateral, CollateralSource, CollateralValidity,
-};
+use arkhe_tee::collateral_cache::{self, CachedCollateral, CollateralSource, CollateralValidity};
 use arkhe_tee::quote_meta::{parse_tdx_quote, TdReportKind, TEE_TYPE_SGX, TEE_TYPE_TDX};
 use arkhe_tee::report_data::{derive_report_data, report_data_matches, REPORT_DATA_DIGEST_LEN};
 use arkhe_tee::rtmr::{agent_artifact_digest, extend_digest};
@@ -183,10 +181,7 @@ fn synthetic_quote_encoding_uses_the_documented_body_type() {
 
     // header (8 + 4 + 2 + 2 + 2 + 16 + 20 bytes) then body_type: u16
     let body_type_offset = 2 + 2 + 4 + 2 + 2 + 16 + 20;
-    let body_type = u16::from_le_bytes([
-        quote[body_type_offset],
-        quote[body_type_offset + 1],
-    ]);
+    let body_type = u16::from_le_bytes([quote[body_type_offset], quote[body_type_offset + 1]]);
     assert_eq!(body_type, BODY_TD_REPORT15_TYPE);
 }
 
@@ -217,7 +212,10 @@ fn a_td10_quote_round_trips_through_the_real_parser() {
         assert!(meta.rtmr(index as u32).unwrap() == *expected, "rtmr{index}");
     }
     assert!(meta.rtmr(4).is_none());
-    assert!(meta.mr_service_td.is_none(), "TD10 carries no MR_SERVICE_TD");
+    assert!(
+        meta.mr_service_td.is_none(),
+        "TD10 carries no MR_SERVICE_TD"
+    );
 }
 
 #[test]
@@ -281,23 +279,30 @@ fn report_data_mismatch_is_detected_on_a_parsed_quote() {
     let claimed = b"the-payload-we-claim";
     let other = b"a-different-payload";
 
-    let honest = parse_tdx_quote(&td10_quote([[0u8; 48]; 4], [0u8; 48], derive_report_data(claimed)))
-        .expect("parses");
+    let honest = parse_tdx_quote(&td10_quote(
+        [[0u8; 48]; 4],
+        [0u8; 48],
+        derive_report_data(claimed),
+    ))
+    .expect("parses");
     assert!(honest.report_data_matches(claimed));
     assert!(!honest.report_data_matches(other));
 
     // A quote built for some other payload must not match our claim.
-    let dishonest =
-        parse_tdx_quote(&td10_quote([[0u8; 48]; 4], [0u8; 48], derive_report_data(other)))
-            .expect("parses");
+    let dishonest = parse_tdx_quote(&td10_quote(
+        [[0u8; 48]; 4],
+        [0u8; 48],
+        derive_report_data(other),
+    ))
+    .expect("parses");
     assert!(!dishonest.report_data_matches(claimed));
 
     // Flipping a single bit in the tail of report_data must also be caught:
     // the tail is required to be zero, so this is a real structural check.
     let mut tampered = derive_report_data(claimed);
     tampered[REPORT_DATA_DIGEST_LEN] = 0x01;
-    let tampered_meta = parse_tdx_quote(&td10_quote([[0u8; 48]; 4], [0u8; 48], tampered))
-        .expect("parses");
+    let tampered_meta =
+        parse_tdx_quote(&td10_quote([[0u8; 48]; 4], [0u8; 48], tampered)).expect("parses");
     assert!(!tampered_meta.report_data_matches(claimed));
     assert!(!report_data_matches(claimed, &tampered));
 }
@@ -450,7 +455,9 @@ fn a_fresh_cache_entry_is_used_when_the_network_is_unavailable() {
     .save(scratch.path())
     .unwrap();
 
-    let cached = collateral_cache::load_newest(scratch.path()).unwrap().unwrap();
+    let cached = collateral_cache::load_newest(scratch.path())
+        .unwrap()
+        .unwrap();
     let decision = select_collateral(Err("network unreachable".into()), Some(cached), TTL, now)
         .expect("decision");
 
@@ -476,7 +483,9 @@ fn a_stale_cache_entry_is_still_usable_but_reported_as_stale() {
     .save(scratch.path())
     .unwrap();
 
-    let cached = collateral_cache::load_newest(scratch.path()).unwrap().unwrap();
+    let cached = collateral_cache::load_newest(scratch.path())
+        .unwrap()
+        .unwrap();
     let decision = select_collateral(Err("timeout".into()), Some(cached), TTL, now).unwrap();
 
     assert_eq!(decision.validity, CollateralValidity::StaleCache);
@@ -487,7 +496,9 @@ fn a_stale_cache_entry_is_still_usable_but_reported_as_stale() {
 fn an_absent_cache_yields_no_collateral_and_no_decision() {
     let scratch = Scratch::new("absent");
 
-    assert!(collateral_cache::load_newest(scratch.path()).unwrap().is_none());
+    assert!(collateral_cache::load_newest(scratch.path())
+        .unwrap()
+        .is_none());
 
     match select_collateral(Err("offline".into()), None, TTL, 0) {
         Err(TeeError::NoCollateralAvailable { reason }) => assert!(reason.contains("offline")),
@@ -498,7 +509,11 @@ fn an_absent_cache_yields_no_collateral_and_no_decision() {
 #[test]
 fn a_corrupt_cache_is_reported_rather_than_ignored() {
     let scratch = Scratch::new("corrupt");
-    std::fs::write(scratch.path().join("collateral-fmspc-broken.json"), "{ nope").unwrap();
+    std::fs::write(
+        scratch.path().join("collateral-fmspc-broken.json"),
+        "{ nope",
+    )
+    .unwrap();
 
     match collateral_cache::load_newest(scratch.path()) {
         Err(TeeError::CacheCorrupt { reason, .. }) => assert!(!reason.is_empty()),
@@ -579,7 +594,10 @@ fn async_offline_acquire_collateral_handles_fallback_and_corrupt_cache() {
             TTL,
             Duration::ZERO,
         );
-        let decision = verifier.acquire_collateral(&quote).await.expect("fallback succeeds");
+        let decision = verifier
+            .acquire_collateral(&quote)
+            .await
+            .expect("fallback succeeds");
         assert!(decision.degraded);
         assert_eq!(decision.validity, CollateralValidity::LocalCache);
         assert!(decision.source().describe().starts_with("local-cache:"));
@@ -674,7 +692,10 @@ fn async_acquire_collateral_allows_concurrent_task_progress_on_current_thread_ru
         tokio::task::yield_now().await;
         let ticks_before = ticks.load(Ordering::Relaxed);
         let start = Instant::now();
-        let decision = verifier.acquire_collateral(&quote).await.expect("fallback succeeds");
+        let decision = verifier
+            .acquire_collateral(&quote)
+            .await
+            .expect("fallback succeeds");
         let elapsed = start.elapsed();
         let ticks_after = ticks.load(Ordering::Relaxed);
         done.store(true, Ordering::Relaxed);
@@ -759,7 +780,10 @@ fn bound_measurement_types_serialize_as_hex() {
     let json = serde_json::json!({ "digest": digest, "report_data": report_data }).to_string();
 
     assert!(json.contains(&"0a".repeat(48)));
-    assert!(!json.contains("["), "byte arrays must not serialize as number lists");
+    assert!(
+        !json.contains("["),
+        "byte arrays must not serialize as number lists"
+    );
 }
 
 // ---------------------------------------------------------------------------

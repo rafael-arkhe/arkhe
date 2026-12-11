@@ -114,7 +114,10 @@ mod tests {
             epoch: 1,
             revoked_count: 2,
             root_hash: root,
-            sparse_proof: MerkleProof { leaf_index: 0, siblings: vec![sibling_leaf] },
+            sparse_proof: MerkleProof {
+                leaf_index: 0,
+                siblings: vec![sibling_leaf],
+            },
         };
 
         assert_eq!(bundle.is_revoked(&revoked).unwrap(), true);
@@ -130,7 +133,10 @@ mod tests {
             epoch: 1,
             revoked_count: 2,
             root_hash: [0u8; 32], // raiz incorreta
-            sparse_proof: MerkleProof { leaf_index: 0, siblings: vec![sibling_leaf] },
+            sparse_proof: MerkleProof {
+                leaf_index: 0,
+                siblings: vec![sibling_leaf],
+            },
         };
 
         assert!(bundle.is_revoked(&revoked).is_err());

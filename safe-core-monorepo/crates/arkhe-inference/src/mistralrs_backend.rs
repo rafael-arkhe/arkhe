@@ -5,14 +5,13 @@
 use async_trait::async_trait;
 use chrono::Utc;
 use tokio::sync::mpsc;
-use tracing::{info, warn, error, debug};
+use tracing::{debug, error, info, warn};
 
-use crate::{
-    InferenceEngine, InferenceRequest, InferenceResponse, InferenceResult,
-    ModelId, ModelCapabilities, FinishReason, TokenUsage, StreamChunk,
-    ChatMessage, ChatRole,
-};
 use crate::error::InferenceError;
+use crate::{
+    ChatMessage, ChatRole, FinishReason, InferenceEngine, InferenceRequest, InferenceResponse,
+    InferenceResult, ModelCapabilities, ModelId, StreamChunk, TokenUsage,
+};
 
 /// Wrapper em torno do motor Mistral.rs.
 pub struct MistralRsEngine {
@@ -94,43 +93,51 @@ impl MistralRsEngine {
 
 /// Converte ChatMessage do Arkhe para o formato do Mistral.rs.
 fn to_mistral_messages(messages: &[ChatMessage]) -> Vec<mistralrs::RequestMessage> {
-    messages.iter().map(|m| {
-        match m.role {
-            ChatRole::System => mistralrs::RequestMessage::System {
-                content: mistralrs::Content::Text(m.content.clone()),
-            },
-            ChatRole::User => mistralrs::RequestMessage::User {
-                content: mistralrs::Content::Text(m.content.clone()),
-            },
-            ChatRole::Assistant => {
-                let tool_calls = if m.tool_calls.is_empty() {
-                    None
-                } else {
-                    Some(m.tool_calls.iter().map(|tc| {
-                        mistralrs::ToolCall {
-                            id: tc.id.clone(),
-                            name: tc.name.clone(),
-                            arguments: tc.arguments.to_string(),
-                        }
-                    }).collect())
-                };
-                mistralrs::RequestMessage::Assistant {
-                    content: Some(mistralrs::Content::Text(m.content.clone())),
-                    tool_calls,
+    messages
+        .iter()
+        .map(|m| {
+            match m.role {
+                ChatRole::System => mistralrs::RequestMessage::System {
+                    content: mistralrs::Content::Text(m.content.clone()),
+                },
+                ChatRole::User => mistralrs::RequestMessage::User {
+                    content: mistralrs::Content::Text(m.content.clone()),
+                },
+                ChatRole::Assistant => {
+                    let tool_calls = if m.tool_calls.is_empty() {
+                        None
+                    } else {
+                        Some(
+                            m.tool_calls
+                                .iter()
+                                .map(|tc| mistralrs::ToolCall {
+                                    id: tc.id.clone(),
+                                    name: tc.name.clone(),
+                                    arguments: tc.arguments.to_string(),
+                                })
+                                .collect(),
+                        )
+                    };
+                    mistralrs::RequestMessage::Assistant {
+                        content: Some(mistralrs::Content::Text(m.content.clone())),
+                        tool_calls,
+                    }
                 }
-            },
-            ChatRole::Tool => mistralrs::RequestMessage::Tool {
-                content: mistralrs::Content::Text(m.content.clone()),
-                name: m.name.clone().unwrap_or_default(),
-                id: String::new(), // Tool ID seria passado via metadata
-            },
-        }
-    }).collect()
+                ChatRole::Tool => mistralrs::RequestMessage::Tool {
+                    content: mistralrs::Content::Text(m.content.clone()),
+                    name: m.name.clone().unwrap_or_default(),
+                    id: String::new(), // Tool ID seria passado via metadata
+                },
+            }
+        })
+        .collect()
 }
 
 #[async_trait]
 impl InferenceEngine for MistralRsEngine {
-    fn model_id(&self) -> &ModelId { &self.model_id }
+    fn model_id(&self) -> &ModelId {
+        &self.model_id
+    }
 
     async fn complete(&self, request: InferenceRequest) -> InferenceResult<InferenceResponse> {
         self.ensure_loaded().await?;
@@ -157,13 +164,17 @@ impl InferenceEngine for MistralRsEngine {
             tools: if request.tools.is_empty() {
                 None
             } else {
-                Some(request.tools.iter().map(|t| {
-                    mistralrs::ToolDefinition {
-                        name: t.name.clone(),
-                        description: t.description.clone(),
-                        parameters: t.parameters.clone(),
-                    }
-                }).collect())
+                Some(
+                    request
+                        .tools
+                        .iter()
+                        .map(|t| mistralrs::ToolDefinition {
+                            name: t.name.clone(),
+                            description: t.description.clone(),
+                            parameters: t.parameters.clone(),
+                        })
+                        .collect(),
+                )
             },
             ..Default::default()
         };
@@ -179,12 +190,14 @@ impl InferenceEngine for MistralRsEngine {
                     "Inference completed"
                 );
 
-                let content = response.choices
+                let content = response
+                    .choices
                     .first()
                     .and_then(|c| c.message.content.clone())
                     .unwrap_or_default();
 
-                let finish_reason = response.choices
+                let finish_reason = response
+                    .choices
                     .first()
                     .map(|c| match c.finish_reason.as_str() {
                         "stop" => FinishReason::Stop,
@@ -194,23 +207,25 @@ impl InferenceEngine for MistralRsEngine {
                     })
                     .unwrap_or(FinishReason::Stop);
 
-                let usage = response.usage.as_ref().map(|u| {
-                    TokenUsage::new(
-                        u.prompt_tokens as u32,
-                        u.completion_tokens as u32,
-                    )
-                }).unwrap_or_default();
+                let usage = response
+                    .usage
+                    .as_ref()
+                    .map(|u| TokenUsage::new(u.prompt_tokens as u32, u.completion_tokens as u32))
+                    .unwrap_or_default();
 
-                let tool_calls = response.choices
+                let tool_calls = response
+                    .choices
                     .first()
                     .and_then(|c| c.message.tool_calls.as_ref())
                     .map(|tcs| {
-                        tcs.iter().map(|tc| crate::ToolCall {
-                            id: tc.id.clone(),
-                            name: tc.name.clone(),
-                            arguments: serde_json::from_str(&tc.arguments)
-                                .unwrap_or(serde_json::Value::Null),
-                        }).collect()
+                        tcs.iter()
+                            .map(|tc| crate::ToolCall {
+                                id: tc.id.clone(),
+                                name: tc.name.clone(),
+                                arguments: serde_json::from_str(&tc.arguments)
+                                    .unwrap_or(serde_json::Value::Null),
+                            })
+                            .collect()
                     })
                     .unwrap_or_default();
 
@@ -230,7 +245,10 @@ impl InferenceEngine for MistralRsEngine {
         }
     }
 
-    async fn stream(&self, request: InferenceRequest) -> InferenceResult<mpsc::Receiver<StreamChunk>> {
+    async fn stream(
+        &self,
+        request: InferenceRequest,
+    ) -> InferenceResult<mpsc::Receiver<StreamChunk>> {
         self.ensure_loaded().await?;
 
         let pipeline = self.pipeline.read().await;
@@ -266,14 +284,16 @@ impl InferenceEngine for MistralRsEngine {
                     while let Some(result) = stream.next().await {
                         match result {
                             Ok(chunk) => {
-                                let token = chunk.choices
+                                let token = chunk
+                                    .choices
                                     .first()
                                     .and_then(|c| c.delta.content.clone())
                                     .unwrap_or_default();
 
                                 let finish = chunk.choices.first().and_then(|c| {
-                                    if c.finish_reason.is_empty() { None }
-                                    else {
+                                    if c.finish_reason.is_empty() {
+                                        None
+                                    } else {
                                         Some(match c.finish_reason.as_str() {
                                             "stop" => FinishReason::Stop,
                                             "length" => FinishReason::Length,
@@ -295,11 +315,13 @@ impl InferenceEngine for MistralRsEngine {
                             }
                             Err(e) => {
                                 warn!(model = model_id_str, error = %e, "Stream error");
-                                let _ = tx.send(StreamChunk {
-                                    token: String::new(),
-                                    finish_reason: Some(FinishReason::Error),
-                                    timestamp: Utc::now(),
-                                }).await;
+                                let _ = tx
+                                    .send(StreamChunk {
+                                        token: String::new(),
+                                        finish_reason: Some(FinishReason::Error),
+                                        timestamp: Utc::now(),
+                                    })
+                                    .await;
                                 break;
                             }
                         }
@@ -307,11 +329,13 @@ impl InferenceEngine for MistralRsEngine {
                 }
                 Err(e) => {
                     error!(model = model_id_str, error = %e, "Failed to start stream");
-                    let _ = tx.send(StreamChunk {
-                        token: String::new(),
-                        finish_reason: Some(FinishReason::Error),
-                        timestamp: Utc::now(),
-                    }).await;
+                    let _ = tx
+                        .send(StreamChunk {
+                            token: String::new(),
+                            finish_reason: Some(FinishReason::Error),
+                            timestamp: Utc::now(),
+                        })
+                        .await;
                 }
             }
         });

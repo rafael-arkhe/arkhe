@@ -29,8 +29,7 @@ pub fn verify_with_key(
             actual,
         });
     }
-    let signature =
-        Signature::from_slice(signature).map_err(|_| VerifyError::InvalidSignature)?;
+    let signature = Signature::from_slice(signature).map_err(|_| VerifyError::InvalidSignature)?;
 
     verifying_key
         .verify_strict(message, &signature)

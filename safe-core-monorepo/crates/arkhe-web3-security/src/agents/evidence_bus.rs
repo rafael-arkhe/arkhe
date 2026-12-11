@@ -36,7 +36,11 @@ mod tests {
     #[tokio::test]
     async fn stores_and_returns_evidence_in_order() {
         let bus = EvidenceBus::new();
-        bus.store(AuditEvidence { invariant_id: "FI-W03", verdict: InvariantVerdict::Holds }).await;
+        bus.store(AuditEvidence {
+            invariant_id: "FI-W03",
+            verdict: InvariantVerdict::Holds,
+        })
+        .await;
         bus.store(AuditEvidence {
             invariant_id: "FI-W04",
             verdict: InvariantVerdict::violated("reentrant call detected"),

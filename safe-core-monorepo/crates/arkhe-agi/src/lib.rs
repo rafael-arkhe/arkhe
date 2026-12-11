@@ -9,8 +9,8 @@ pub mod metrics;
 pub mod planner;
 pub mod session;
 
-pub use coordinator::AgiCoordinator;
 pub use compliance::NoUnredactedCpf;
+pub use coordinator::AgiCoordinator;
 pub use executor::{FetchUrlTool, Tool, ToolError, ToolRegistry};
 pub use geometry::{NonEmptyResponse, TurnRecord};
 pub use metrics::{LatencyStats, MetricsRecorder, PhaseTimings};

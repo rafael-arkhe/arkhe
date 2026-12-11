@@ -1,8 +1,8 @@
 #![warn(missing_docs)]
 #![deny(unsafe_code)]
 
-pub mod types;
 pub mod reflector;
+pub mod types;
 
-pub use types::*;
 pub use reflector::ReflectorAgent;
+pub use types::*;

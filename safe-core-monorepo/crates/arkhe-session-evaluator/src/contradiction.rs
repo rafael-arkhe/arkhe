@@ -3,12 +3,17 @@ use crate::types::*;
 pub struct ContradictionDetector;
 
 impl Default for ContradictionDetector {
-    fn default() -> Self { Self }
+    fn default() -> Self {
+        Self
+    }
 }
 
 const NEGATION_PAIRS: &[(&str, &str)] = &[
-    ("não", "sim"), ("falso", "verdadeiro"), ("errado", "certo"),
-    ("incorreto", "correto"), ("impossível", "possível"),
+    ("não", "sim"),
+    ("falso", "verdadeiro"),
+    ("errado", "certo"),
+    ("incorreto", "correto"),
+    ("impossível", "possível"),
 ];
 
 impl ContradictionDetector {
@@ -19,7 +24,10 @@ impl ContradictionDetector {
         for i in 0..trajectory.turns.len() {
             for j in (i + 1)..trajectory.turns.len() {
                 if let Some(desc) = self.detect(&trajectory.turns[i], &trajectory.turns[j]) {
-                    evidence.push(format!("Contradição: {} vs {} — {}", trajectory.turns[i].id, trajectory.turns[j].id, desc));
+                    evidence.push(format!(
+                        "Contradição: {} vs {} — {}",
+                        trajectory.turns[i].id, trajectory.turns[j].id, desc
+                    ));
                     contradictions.push(desc);
                 }
             }
@@ -28,14 +36,19 @@ impl ContradictionDetector {
         let score = if contradictions.is_empty() {
             1.0
         } else {
-            (1.0 - (contradictions.len() as f32 / trajectory.turns.len().max(1) as f32) * 0.3).max(0.0)
+            (1.0 - (contradictions.len() as f32 / trajectory.turns.len().max(1) as f32) * 0.3)
+                .max(0.0)
         };
 
         DimensionScore::new(
             score,
-            if contradictions.is_empty() { "Nenhuma contradição.".to_string() }
-            else { format!("{} contradição(ões).", contradictions.len()) },
-        ).with_evidence(evidence)
+            if contradictions.is_empty() {
+                "Nenhuma contradição.".to_string()
+            } else {
+                format!("{} contradição(ões).", contradictions.len())
+            },
+        )
+        .with_evidence(evidence)
     }
 
     fn detect(&self, a: &Turn, b: &Turn) -> Option<String> {

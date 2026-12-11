@@ -138,7 +138,10 @@ fn build_fixture(model: &[u8]) -> (String, TrustRoot) {
     }
     let tree_size = tree.len();
     let root = merkle_root_from_leaves(&leaves);
-    let proof = tree.prove_inclusion(leaf_index as usize).as_bytes().to_vec();
+    let proof = tree
+        .prove_inclusion(leaf_index as usize)
+        .as_bytes()
+        .to_vec();
 
     let digest = sha256_bytes(model);
     let subject = attestation_subject(&digest, &root, leaf_index, tree_size);

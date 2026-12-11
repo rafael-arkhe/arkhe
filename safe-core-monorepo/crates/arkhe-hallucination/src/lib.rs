@@ -69,16 +69,11 @@ impl HallucinationDetector {
     ///
     /// ⚠️ STUB: Usa overlap de palavras — métrica muito fraca.
     /// Em produção, substituir por cosine similarity de embeddings.
-    pub fn detect(
-        &self,
-        response: &str,
-        context: &str,
-        _temperature: f32,
-    ) -> HallucinationResult {
+    pub fn detect(&self, response: &str, context: &str, _temperature: f32) -> HallucinationResult {
         // Stopwords triviais não devem contar como sobreposição semântica.
         const STOPWORDS: &[&str] = &[
-            "the", "a", "an", "is", "are", "was", "were", "be", "been", "of",
-            "to", "in", "on", "and", "or", "that", "it", "as", "for", "with",
+            "the", "a", "an", "is", "are", "was", "were", "be", "been", "of", "to", "in", "on",
+            "and", "or", "that", "it", "as", "for", "with",
         ];
         let is_content = |w: &&str| !STOPWORDS.contains(&w.to_lowercase().as_str());
         let response_words: std::collections::HashSet<&str> =
@@ -87,9 +82,7 @@ impl HallucinationDetector {
             context.split_whitespace().filter(is_content).collect();
 
         // Overlap: fração de palavras de conteúdo da resposta presentes no contexto.
-        let overlap: f32 = response_words
-            .intersection(&context_words)
-            .count() as f32
+        let overlap: f32 = response_words.intersection(&context_words).count() as f32
             / response_words.len().max(1) as f32;
 
         let semantic_confidence = overlap.clamp(0.0, 1.0);
@@ -149,11 +142,7 @@ mod tests {
     fn stopwords_alone_do_not_create_false_overlap() {
         // Resposta que só compartilha stopwords com o contexto => alucinação.
         let detector = HallucinationDetector::new(0.5);
-        let result = detector.detect(
-            "the cat is on the mat",
-            "a hash function is fast",
-            0.7,
-        );
+        let result = detector.detect("the cat is on the mat", "a hash function is fast", 0.7);
         assert!(result.is_hallucination);
         assert!(result.confidence.score < 0.5);
     }

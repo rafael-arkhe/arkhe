@@ -97,7 +97,10 @@ mod tests {
         let mut workflow = ApprovalWorkflow::new(1);
         workflow.cast_vote(id, "alice", Vote::Approve);
         workflow.cast_vote(id, "bob", Vote::Reject);
-        assert!(matches!(workflow.decide(&id), Err(RsiError::ApprovalVetoed(_))));
+        assert!(matches!(
+            workflow.decide(&id),
+            Err(RsiError::ApprovalVetoed(_))
+        ));
     }
 
     #[test]
@@ -117,6 +120,9 @@ mod tests {
         let id = candidate_id();
         let workflow = ApprovalWorkflow::new(1);
         assert!(!workflow.is_vetoed(&id));
-        assert!(matches!(workflow.decide(&id), Err(RsiError::ApprovalPending(_))));
+        assert!(matches!(
+            workflow.decide(&id),
+            Err(RsiError::ApprovalPending(_))
+        ));
     }
 }

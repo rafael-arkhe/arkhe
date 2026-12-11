@@ -184,8 +184,9 @@ fn the_valid_fixture_passes_gate_0_and_exits_zero() {
     let gates = report.find("\ngates:").expect("a lista dos gates");
     assert!(gate_0 < gates, "o Gate 0 vem primeiro:\n{report}");
     assert!(
-        report
-            .contains("resumo: 1 de 6 gates passaram (0 falharam, 5 não avaliados); Gate 0: passou"),
+        report.contains(
+            "resumo: 1 de 6 gates passaram (0 falharam, 5 não avaliados); Gate 0: passou"
+        ),
         "o resumo dos seis mantém-se, com o veredito do Gate 0 dito à parte:\n{report}"
     );
 
@@ -268,7 +269,10 @@ fn when_gate_0_refuses_nothing_else_runs() {
 
     // E nada do que os outros gates produzem aparece: sem o bloco `core`, não
     // houve pipeline de atestação.
-    assert!(!report.contains("core:"), "o pipeline não correu:\n{report}");
+    assert!(
+        !report.contains("core:"),
+        "o pipeline não correu:\n{report}"
+    );
 }
 
 #[test]
@@ -278,7 +282,10 @@ fn the_malformed_bytes_are_rejected_by_the_sanitizer_itself() {
     let bytes = malformed_bytes();
     assert_eq!(bytes.len(), 24);
     assert_eq!(&bytes[..4], b"GGUF");
-    assert_eq!(u32::from_le_bytes(bytes[4..8].try_into().expect("versão")), 3);
+    assert_eq!(
+        u32::from_le_bytes(bytes[4..8].try_into().expect("versão")),
+        3
+    );
     assert_eq!(
         u64::from_le_bytes(bytes[8..16].try_into().expect("tensores")),
         0
@@ -295,10 +302,12 @@ fn the_malformed_bytes_are_rejected_by_the_sanitizer_itself() {
     assert_eq!(report.kv_pairs_walked, 0, "nada foi percorrido");
     assert!(matches!(
         report.rejection,
-        Some(arkhe_verify::sanitize::Rejection::DeclaredCountExceedsFile {
-            declared: 99_999,
-            available_bytes: 0,
-            ..
-        })
+        Some(
+            arkhe_verify::sanitize::Rejection::DeclaredCountExceedsFile {
+                declared: 99_999,
+                available_bytes: 0,
+                ..
+            }
+        )
     ));
 }

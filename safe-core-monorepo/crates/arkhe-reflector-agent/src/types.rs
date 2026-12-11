@@ -23,7 +23,12 @@ pub struct ExtractedPattern {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub enum PatternType { CausalRule, ProceduralSkill, NegativeConstraint, SelfCorrection }
+pub enum PatternType {
+    CausalRule,
+    ProceduralSkill,
+    NegativeConstraint,
+    SelfCorrection,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ReflectorConfig {
@@ -33,6 +38,9 @@ pub struct ReflectorConfig {
 
 impl Default for ReflectorConfig {
     fn default() -> Self {
-        Self { min_confidence: 0.5, max_patterns_per_session: 20 }
+        Self {
+            min_confidence: 0.5,
+            max_patterns_per_session: 20,
+        }
     }
 }

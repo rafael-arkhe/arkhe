@@ -49,7 +49,12 @@ impl PolicyVerifier {
         lifecycle: Arc<RwLock<Lifecycle>>,
         evidence_bus: Arc<EvidenceBus>,
     ) -> Self {
-        Self { aavm_id, policy, lifecycle, evidence_bus }
+        Self {
+            aavm_id,
+            policy,
+            lifecycle,
+            evidence_bus,
+        }
     }
 
     async fn record(&self, verdict: InvariantVerdict) -> SafetyVerdict {
@@ -60,7 +65,12 @@ impl PolicyVerifier {
                 SafetyVerdict::Rejected(reason.clone())
             }
         };
-        self.evidence_bus.store(AuditEvidence { invariant_id: FI_A04, verdict }).await;
+        self.evidence_bus
+            .store(AuditEvidence {
+                invariant_id: FI_A04,
+                verdict,
+            })
+            .await;
         safety_verdict
     }
 }
@@ -80,7 +90,10 @@ impl SafetyVerifier for PolicyVerifier {
         }
 
         if !self.policy.allows(action) {
-            let reason = format!("AAVM {} policy does not allow action '{action}'", self.aavm_id);
+            let reason = format!(
+                "AAVM {} policy does not allow action '{action}'",
+                self.aavm_id
+            );
             return self.record(InvariantVerdict::violated(reason)).await;
         }
 
@@ -113,7 +126,10 @@ mod tests {
             running_lifecycle().await,
             Arc::new(EvidenceBus::new()),
         );
-        assert_eq!(verifier.verify("llm_inference", "hello").await, SafetyVerdict::Allowed);
+        assert_eq!(
+            verifier.verify("llm_inference", "hello").await,
+            SafetyVerdict::Allowed
+        );
     }
 
     #[tokio::test]
@@ -124,17 +140,27 @@ mod tests {
             running_lifecycle().await,
             Arc::new(EvidenceBus::new()),
         );
-        assert!(matches!(verifier.verify("llm_inference", "hello").await, SafetyVerdict::Rejected(_)));
+        assert!(matches!(
+            verifier.verify("llm_inference", "hello").await,
+            SafetyVerdict::Rejected(_)
+        ));
     }
 
     #[tokio::test]
     async fn action_is_rejected_once_lifecycle_leaves_running() {
         let lifecycle = running_lifecycle().await;
         let evidence_bus = Arc::new(EvidenceBus::new());
-        let verifier =
-            PolicyVerifier::new("vm-1".into(), policy_allowing(&["llm_inference"]), lifecycle.clone(), evidence_bus);
+        let verifier = PolicyVerifier::new(
+            "vm-1".into(),
+            policy_allowing(&["llm_inference"]),
+            lifecycle.clone(),
+            evidence_bus,
+        );
 
-        assert_eq!(verifier.verify("llm_inference", "hello").await, SafetyVerdict::Allowed);
+        assert_eq!(
+            verifier.verify("llm_inference", "hello").await,
+            SafetyVerdict::Allowed
+        );
 
         // Simulates AAVMManager::destroy_vm mutating the *same* shared
         // lifecycle a spawned session already holds a clone of.
@@ -143,7 +169,10 @@ mod tests {
             lc.begin_terminate().unwrap();
         }
 
-        assert!(matches!(verifier.verify("llm_inference", "hello").await, SafetyVerdict::Rejected(_)));
+        assert!(matches!(
+            verifier.verify("llm_inference", "hello").await,
+            SafetyVerdict::Rejected(_)
+        ));
     }
 
     #[tokio::test]

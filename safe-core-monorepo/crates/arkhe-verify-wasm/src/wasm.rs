@@ -215,7 +215,10 @@ mod tests {
             b"abc",
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         ));
-        assert!(!verify_sha256(b"abcd", "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"));
+        assert!(!verify_sha256(
+            b"abcd",
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        ));
         assert_eq!(
             sha256_hex(b""),
             "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
@@ -235,10 +238,25 @@ mod tests {
         let signature = signing_key(1).sign(message).to_bytes();
         let trust_root = format!("[\"{}\"]", public_hex(1));
 
-        assert!(verify_signature(message, &signature, &public_hex(1), &trust_root));
-        assert!(!verify_signature(message, &signature, &public_hex(2), &trust_root));
+        assert!(verify_signature(
+            message,
+            &signature,
+            &public_hex(1),
+            &trust_root
+        ));
+        assert!(!verify_signature(
+            message,
+            &signature,
+            &public_hex(2),
+            &trust_root
+        ));
         // Trust root malformado não confia em nada, em vez de lançar.
-        assert!(!verify_signature(message, &signature, &public_hex(1), "não é json"));
+        assert!(!verify_signature(
+            message,
+            &signature,
+            &public_hex(1),
+            "não é json"
+        ));
     }
 
     #[test]
@@ -254,18 +272,38 @@ mod tests {
         let witnesses_json = serde_json::to_string(&witnesses).expect("serializa");
         let trust_root = format!("[\"{}\",\"{}\"]", public_hex(1), public_hex(2));
 
-        assert!(verify_witness_quorum(subject, &witnesses_json, &trust_root, 2));
+        assert!(verify_witness_quorum(
+            subject,
+            &witnesses_json,
+            &trust_root,
+            2
+        ));
         // Quórum de 1 é rejeitado mesmo com 2 witnesses válidos.
-        assert!(!verify_witness_quorum(subject, &witnesses_json, &trust_root, 1));
+        assert!(!verify_witness_quorum(
+            subject,
+            &witnesses_json,
+            &trust_root,
+            1
+        ));
         // Uma testemunha só não basta para 2.
         let one = serde_json::to_string(&witnesses[..1]).expect("serializa");
         assert!(!verify_witness_quorum(subject, &one, &trust_root, 2));
         // A mesma testemunha repetida não forja um quórum de 2.
         let repeated = vec![witnesses[0].clone(), witnesses[0].clone()];
         let repeated_json = serde_json::to_string(&repeated).expect("serializa");
-        assert!(!verify_witness_quorum(subject, &repeated_json, &trust_root, 2));
+        assert!(!verify_witness_quorum(
+            subject,
+            &repeated_json,
+            &trust_root,
+            2
+        ));
         // JSON de witnesses inválido: false, não pânico.
-        assert!(!verify_witness_quorum(subject, "{não é json}", &trust_root, 2));
+        assert!(!verify_witness_quorum(
+            subject,
+            "{não é json}",
+            &trust_root,
+            2
+        ));
     }
 
     #[test]

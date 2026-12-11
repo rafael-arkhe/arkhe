@@ -4,8 +4,13 @@ use crate::InvariantVerdict;
 
 /// FI: uma operação estimada não pode exceder o gas limit do bloco, e deve
 /// deixar uma margem de segurança (`reserve_bps`) para outras transações.
-pub fn check_gas_within_block_limit(estimated_gas: u64, block_gas_limit: u64, reserve_bps: u32) -> InvariantVerdict {
-    let usable_limit = block_gas_limit - (block_gas_limit as u128 * reserve_bps as u128 / 10_000) as u64;
+pub fn check_gas_within_block_limit(
+    estimated_gas: u64,
+    block_gas_limit: u64,
+    reserve_bps: u32,
+) -> InvariantVerdict {
+    let usable_limit =
+        block_gas_limit - (block_gas_limit as u128 * reserve_bps as u128 / 10_000) as u64;
     if estimated_gas <= usable_limit {
         InvariantVerdict::Holds
     } else {

@@ -336,7 +336,12 @@ impl Checkpoint {
 
 impl std::fmt::Display for Checkpoint {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "Checkpoint(seq={}, root={})", self.seq, self.root.to_hex())
+        write!(
+            f,
+            "Checkpoint(seq={}, root={})",
+            self.seq,
+            self.root.to_hex()
+        )
     }
 }
 
@@ -567,11 +572,7 @@ impl EventLog {
     /// checkpoint's fence. Reading one's own log ([`EventLog::replay`]) is not
     /// affected: this gate is for accepting events from an untrusted source,
     /// where re-presenting already-checkpointed history is the attack.
-    pub fn admits_as_new(
-        &self,
-        seq: SequenceNumber,
-        checkpoint: &Checkpoint,
-    ) -> BusResult<()> {
+    pub fn admits_as_new(&self, seq: SequenceNumber, checkpoint: &Checkpoint) -> BusResult<()> {
         if checkpoint.fences(seq) {
             return Err(BusError::FencedSequence {
                 seq: seq.get(),
@@ -586,10 +587,7 @@ impl EventLog {
     /// # Errors
     ///
     /// [`BusError::ReplayOutOfRange`] if the checkpoint is ahead of this log.
-    pub fn new_events_since(
-        &self,
-        checkpoint: &Checkpoint,
-    ) -> BusResult<Vec<Arc<Event>>> {
+    pub fn new_events_since(&self, checkpoint: &Checkpoint) -> BusResult<Vec<Arc<Event>>> {
         self.replay(checkpoint.sequence().next())
     }
 
@@ -626,13 +624,10 @@ impl EventLog {
                 });
             }
 
-            entry
-                .event
-                .validate()
-                .map_err(|e| BusError::LogIntegrity {
-                    seq: entry.seq.get(),
-                    reason: format!("event is no longer valid: {e}"),
-                })?;
+            entry.event.validate().map_err(|e| BusError::LogIntegrity {
+                seq: entry.seq.get(),
+                reason: format!("event is no longer valid: {e}"),
+            })?;
 
             let recomputed = *blake3::hash(entry.event.signing_bytes()).as_bytes();
             if recomputed != entry.digest {
@@ -659,11 +654,7 @@ impl EventLog {
         let digest = event.digest();
 
         self.event_ids.insert(event.event_id().as_str().to_string());
-        self.entries.push(LogEntry {
-            seq,
-            digest,
-            event,
-        });
+        self.entries.push(LogEntry { seq, digest, event });
 
         seq
     }
@@ -837,7 +828,12 @@ mod tests {
             .map(|n| log.root_at(SequenceNumber::new(n)).expect("in range"))
             .collect();
         for (i, root) in roots.iter().enumerate() {
-            assert_eq!(*root, log.checkpoint_at(SequenceNumber::new(i as u64)).expect("ok").root());
+            assert_eq!(
+                *root,
+                log.checkpoint_at(SequenceNumber::new(i as u64))
+                    .expect("ok")
+                    .root()
+            );
         }
         for i in 0..roots.len() {
             for j in (i + 1)..roots.len() {
@@ -904,7 +900,9 @@ mod tests {
             "genesis is a position, not an event, so it is never fenced"
         );
 
-        assert!(log.admits_as_new(SequenceNumber::new(4), &checkpoint).is_ok());
+        assert!(log
+            .admits_as_new(SequenceNumber::new(4), &checkpoint)
+            .is_ok());
         match log.admits_as_new(SequenceNumber::new(3), &checkpoint) {
             Err(BusError::FencedSequence { seq, fence }) => assert_eq!((seq, fence), (3, 3)),
             other => panic!("expected FencedSequence, got {other:?}"),
@@ -949,7 +947,8 @@ mod tests {
         assert_eq!(entry.sequence().get(), 2);
         assert_eq!(entry.event_id().as_str(), "evt_1");
         assert_eq!(
-            log.entry(SequenceNumber::new(3)).map(|entry| entry.event_id().as_str()),
+            log.entry(SequenceNumber::new(3))
+                .map(|entry| entry.event_id().as_str()),
             Some("evt_2")
         );
 
@@ -1006,7 +1005,10 @@ mod tests {
         assert!(MerkleRoot::from_hex("zz").is_err());
         assert_eq!(serde_json::from_str::<MerkleRoot>(&json).expect("ok"), root);
         assert_eq!(format!("{root}"), root.to_hex());
-        assert_eq!(format!("{root:?}"), format!("MerkleRoot({})", root.to_hex()));
+        assert_eq!(
+            format!("{root:?}"),
+            format!("MerkleRoot({})", root.to_hex())
+        );
         assert_eq!(MerkleRoot::LEN, 32);
         assert_eq!(root.as_bytes().len(), 32);
         assert_eq!(root.to_array(), *root.as_bytes());
@@ -1016,7 +1018,10 @@ mod tests {
     fn checkpoint_displays_sequence_and_root() {
         let checkpoint = log(1).checkpoint();
         let rendered = checkpoint.to_string();
-        assert!(rendered.starts_with("Checkpoint(seq=1, root="), "{rendered}");
+        assert!(
+            rendered.starts_with("Checkpoint(seq=1, root="),
+            "{rendered}"
+        );
     }
 
     #[test]

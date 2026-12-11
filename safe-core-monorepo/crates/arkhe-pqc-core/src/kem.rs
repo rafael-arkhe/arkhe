@@ -7,8 +7,8 @@
 //! documented in `hybrid.rs`'s module doc comment.
 
 use pqcrypto_mlkem::mlkem1024::{
-    decapsulate as pqc_decapsulate, encapsulate as pqc_encapsulate, keypair, Ciphertext, PublicKey, SecretKey,
-    SharedSecret,
+    decapsulate as pqc_decapsulate, encapsulate as pqc_encapsulate, keypair, Ciphertext, PublicKey,
+    SecretKey, SharedSecret,
 };
 
 /// ML-KEM-1024 keypair. See the module doc comment on why `secret_key`
@@ -21,7 +21,10 @@ pub struct KemKeyPair {
 impl KemKeyPair {
     pub fn generate() -> Self {
         let (public_key, secret_key) = keypair();
-        Self { public_key, secret_key }
+        Self {
+            public_key,
+            secret_key,
+        }
     }
 }
 

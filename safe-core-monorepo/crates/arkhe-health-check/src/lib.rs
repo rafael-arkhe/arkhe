@@ -99,7 +99,11 @@ pub trait HealthCheckable: Send + Sync {
         let liveness = self.check_liveness();
         CheckResult {
             component: format!("{}:startup", self.name()),
-            status: if liveness.status == HealthStatus::Healthy { HealthStatus::Healthy } else { HealthStatus::Unhealthy },
+            status: if liveness.status == HealthStatus::Healthy {
+                HealthStatus::Healthy
+            } else {
+                HealthStatus::Unhealthy
+            },
             message: liveness.message,
             duration_ms: liveness.duration_ms,
             checked_at: liveness.checked_at,
@@ -137,7 +141,11 @@ impl HealthChecker {
 
     /// Gera relatório de readiness.
     pub fn readiness(&self) -> HealthReport {
-        let checks: Vec<CheckResult> = self.components.iter().map(|c| c.check_readiness()).collect();
+        let checks: Vec<CheckResult> = self
+            .components
+            .iter()
+            .map(|c| c.check_readiness())
+            .collect();
         self.aggregate(checks)
     }
 
@@ -192,9 +200,15 @@ impl FnHealthCheck {
 }
 
 impl HealthCheckable for FnHealthCheck {
-    fn name(&self) -> &str { &self.name }
-    fn check_liveness(&self) -> CheckResult { (self.liveness_fn)() }
-    fn check_readiness(&self) -> CheckResult { (self.readiness_fn)() }
+    fn name(&self) -> &str {
+        &self.name
+    }
+    fn check_liveness(&self) -> CheckResult {
+        (self.liveness_fn)()
+    }
+    fn check_readiness(&self) -> CheckResult {
+        (self.readiness_fn)()
+    }
 }
 
 /// Helper para criar CheckResult rápido.
@@ -237,23 +251,41 @@ mod tests {
 
     struct AlwaysHealthy;
     impl HealthCheckable for AlwaysHealthy {
-        fn name(&self) -> &str { "always_healthy" }
-        fn check_liveness(&self) -> CheckResult { healthy("always_healthy", "ok") }
-        fn check_readiness(&self) -> CheckResult { healthy("always_healthy", "ok") }
+        fn name(&self) -> &str {
+            "always_healthy"
+        }
+        fn check_liveness(&self) -> CheckResult {
+            healthy("always_healthy", "ok")
+        }
+        fn check_readiness(&self) -> CheckResult {
+            healthy("always_healthy", "ok")
+        }
     }
 
     struct AlwaysUnhealthy;
     impl HealthCheckable for AlwaysUnhealthy {
-        fn name(&self) -> &str { "always_unhealthy" }
-        fn check_liveness(&self) -> CheckResult { unhealthy("always_unhealthy", "down") }
-        fn check_readiness(&self) -> CheckResult { unhealthy("always_unhealthy", "down") }
+        fn name(&self) -> &str {
+            "always_unhealthy"
+        }
+        fn check_liveness(&self) -> CheckResult {
+            unhealthy("always_unhealthy", "down")
+        }
+        fn check_readiness(&self) -> CheckResult {
+            unhealthy("always_unhealthy", "down")
+        }
     }
 
     struct SometimesDegraded;
     impl HealthCheckable for SometimesDegraded {
-        fn name(&self) -> &str { "sometimes_degraded" }
-        fn check_liveness(&self) -> CheckResult { healthy("sometimes_degraded", "alive") }
-        fn check_readiness(&self) -> CheckResult { degraded("sometimes_degraded", "slow") }
+        fn name(&self) -> &str {
+            "sometimes_degraded"
+        }
+        fn check_liveness(&self) -> CheckResult {
+            healthy("sometimes_degraded", "alive")
+        }
+        fn check_readiness(&self) -> CheckResult {
+            degraded("sometimes_degraded", "slow")
+        }
     }
 
     #[test]

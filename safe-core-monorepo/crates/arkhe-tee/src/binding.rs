@@ -50,7 +50,9 @@ impl ProvenanceBinding {
     ) -> TeeResult<Self> {
         let gdid = gdid.into();
         if gdid.trim().is_empty() {
-            return Err(TeeError::internal("provenance binding requires a non-empty gdid"));
+            return Err(TeeError::internal(
+                "provenance binding requires a non-empty gdid",
+            ));
         }
         Ok(Self {
             gdid,
@@ -182,11 +184,7 @@ mod tests {
     use super::*;
     use crate::quote_meta::{TdReportKind, TdxQuoteMetadata};
 
-    fn meta_with(
-        mr_td: [u8; 48],
-        rtmrs: [[u8; 48]; 4],
-        report_data: [u8; 64],
-    ) -> TdxQuoteMetadata {
+    fn meta_with(mr_td: [u8; 48], rtmrs: [[u8; 48]; 4], report_data: [u8; 64]) -> TdxQuoteMetadata {
         TdxQuoteMetadata {
             quote_version: 4,
             tee_type: crate::quote_meta::TEE_TYPE_TDX,
@@ -206,7 +204,11 @@ mod tests {
         ProvenanceBinding::from_quote_meta(
             "gdid:arkhe:test-agent",
             ProvenanceBinding::hash_binary(b"agent-binary-v1"),
-            &meta_with([0xaa; 48], [[0x01; 48], [0x02; 48], [0x03; 48], [0x04; 48]], [0x55; 64]),
+            &meta_with(
+                [0xaa; 48],
+                [[0x01; 48], [0x02; 48], [0x03; 48], [0x04; 48]],
+                [0x55; 64],
+            ),
             1_700_000_000_000_000,
         )
         .unwrap()
@@ -239,7 +241,11 @@ mod tests {
     #[test]
     fn matching_metadata_verifies() {
         let binding = baseline();
-        let meta = meta_with([0xaa; 48], [[0x01; 48], [0x02; 48], [0x03; 48], [0x04; 48]], [0x55; 64]);
+        let meta = meta_with(
+            [0xaa; 48],
+            [[0x01; 48], [0x02; 48], [0x03; 48], [0x04; 48]],
+            [0x55; 64],
+        );
         assert!(binding.verify_against(&meta).is_ok());
     }
 
@@ -247,19 +253,31 @@ mod tests {
     fn each_measured_field_is_independently_pinned() {
         let binding = baseline();
 
-        let mutated_mr_td = meta_with([0xbb; 48], [[0x01; 48], [0x02; 48], [0x03; 48], [0x04; 48]], [0x55; 64]);
+        let mutated_mr_td = meta_with(
+            [0xbb; 48],
+            [[0x01; 48], [0x02; 48], [0x03; 48], [0x04; 48]],
+            [0x55; 64],
+        );
         match binding.verify_against(&mutated_mr_td) {
             Err(TeeError::BindingMismatch { field, .. }) => assert_eq!(field, "mr_td"),
             other => panic!("expected mr_td mismatch, got {other:?}"),
         }
 
-        let mutated_rtmr2 = meta_with([0xaa; 48], [[0x01; 48], [0x02; 48], [0x03; 48], [0x99; 48]], [0x55; 64]);
+        let mutated_rtmr2 = meta_with(
+            [0xaa; 48],
+            [[0x01; 48], [0x02; 48], [0x03; 48], [0x99; 48]],
+            [0x55; 64],
+        );
         match binding.verify_against(&mutated_rtmr2) {
             Err(TeeError::BindingMismatch { field, .. }) => assert_eq!(field, "rtmr3"),
             other => panic!("expected rtmr3 mismatch, got {other:?}"),
         }
 
-        let mutated_report_data = meta_with([0xaa; 48], [[0x01; 48], [0x02; 48], [0x03; 48], [0x04; 48]], [0x56; 64]);
+        let mutated_report_data = meta_with(
+            [0xaa; 48],
+            [[0x01; 48], [0x02; 48], [0x03; 48], [0x04; 48]],
+            [0x56; 64],
+        );
         match binding.verify_against(&mutated_report_data) {
             Err(TeeError::BindingMismatch { field, .. }) => assert_eq!(field, "report_data"),
             other => panic!("expected report_data mismatch, got {other:?}"),
@@ -296,11 +314,10 @@ mod tests {
     fn predicted_rtmr_matches_the_extension_law() {
         let binding = baseline();
         let artifact = ProvenanceBinding::hash_binary(b"artifact");
-        let predicted = binding.rtmr_after_agent_artifact_extension(1, &artifact).unwrap();
-        let expected = extend_digest(
-            &[0x02; 48],
-            &agent_artifact_digest(artifact.as_bytes()),
-        );
+        let predicted = binding
+            .rtmr_after_agent_artifact_extension(1, &artifact)
+            .unwrap();
+        let expected = extend_digest(&[0x02; 48], &agent_artifact_digest(artifact.as_bytes()));
         assert!(predicted == expected);
         assert!(binding
             .rtmr_after_agent_artifact_extension(9, &artifact)

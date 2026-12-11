@@ -50,16 +50,36 @@ pub struct ChatMessage {
 
 impl ChatMessage {
     pub fn system(content: &str) -> Self {
-        Self { role: ChatRole::System, content: content.to_string(), name: None, tool_calls: Vec::new() }
+        Self {
+            role: ChatRole::System,
+            content: content.to_string(),
+            name: None,
+            tool_calls: Vec::new(),
+        }
     }
     pub fn user(content: &str) -> Self {
-        Self { role: ChatRole::User, content: content.to_string(), name: None, tool_calls: Vec::new() }
+        Self {
+            role: ChatRole::User,
+            content: content.to_string(),
+            name: None,
+            tool_calls: Vec::new(),
+        }
     }
     pub fn assistant(content: &str) -> Self {
-        Self { role: ChatRole::Assistant, content: content.to_string(), name: None, tool_calls: Vec::new() }
+        Self {
+            role: ChatRole::Assistant,
+            content: content.to_string(),
+            name: None,
+            tool_calls: Vec::new(),
+        }
     }
     pub fn tool(name: &str, content: &str, call_id: &str) -> Self {
-        Self { role: ChatRole::Tool, content: content.to_string(), name: Some(name.to_string()), tool_calls: Vec::new() }
+        Self {
+            role: ChatRole::Tool,
+            content: content.to_string(),
+            name: Some(name.to_string()),
+            tool_calls: Vec::new(),
+        }
     }
 }
 
@@ -89,10 +109,18 @@ pub struct SamplingParams {
     pub stream: bool,
 }
 
-fn default_temperature() -> f32 { 0.7 }
-fn default_top_p() -> f32 { 0.9 }
-fn default_top_k() -> u32 { 40 }
-fn default_max_tokens() -> u32 { 4096 }
+fn default_temperature() -> f32 {
+    0.7
+}
+fn default_top_p() -> f32 {
+    0.9
+}
+fn default_top_k() -> u32 {
+    40
+}
+fn default_max_tokens() -> u32 {
+    4096
+}
 
 impl Default for SamplingParams {
     fn default() -> Self {
@@ -196,7 +224,11 @@ impl TokenUsage {
 
 impl std::fmt::Display for TokenUsage {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}+{}={}", self.prompt_tokens, self.completion_tokens, self.total_tokens)
+        write!(
+            f,
+            "{}+{}={}",
+            self.prompt_tokens, self.completion_tokens, self.total_tokens
+        )
     }
 }
 

@@ -27,7 +27,12 @@ pub struct Turn {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum TurnRole { User, Assistant, System, Tool }
+pub enum TurnRole {
+    User,
+    Assistant,
+    System,
+    Tool,
+}
 
 impl std::fmt::Display for TurnRole {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -49,7 +54,12 @@ pub struct CausalLink {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub enum CausalRelation { Premise, Correction, Refinement, Validation }
+pub enum CausalRelation {
+    Premise,
+    Correction,
+    Refinement,
+    Validation,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Artifact {
@@ -63,7 +73,14 @@ pub struct Artifact {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub enum ArtifactType { Code, Test, Configuration, Architecture, Documentation, Other }
+pub enum ArtifactType {
+    Code,
+    Test,
+    Configuration,
+    Architecture,
+    Documentation,
+    Other,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DimensionScore {
@@ -74,9 +91,16 @@ pub struct DimensionScore {
 
 impl DimensionScore {
     pub fn new(score: f32, details: impl Into<String>) -> Self {
-        Self { score: score.clamp(0.0, 1.0), details: details.into(), evidence: Vec::new() }
+        Self {
+            score: score.clamp(0.0, 1.0),
+            details: details.into(),
+            evidence: Vec::new(),
+        }
     }
-    pub fn with_evidence(mut self, evidence: Vec<String>) -> Self { self.evidence = evidence; self }
+    pub fn with_evidence(mut self, evidence: Vec<String>) -> Self {
+        self.evidence = evidence;
+        self
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

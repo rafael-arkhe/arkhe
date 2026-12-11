@@ -31,6 +31,6 @@ pub use kem::{
     KemKeypair, SymmetricKey,
 };
 pub use signature::{
-    generate_hybrid_keypair, HybridKeyPair, HybridSignature, HybridSigningKey,
-    HybridVerifyingKey, PqcSignatureError,
+    generate_hybrid_keypair, HybridKeyPair, HybridSignature, HybridSigningKey, HybridVerifyingKey,
+    PqcSignatureError,
 };
