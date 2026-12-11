@@ -22,6 +22,7 @@ import {
   mapVerificationError,
   mapWasmLoadError,
 } from './error-mapper';
+import { formatByteCount, formatLocaleCount, formatPublishedAt } from './formatters';
 import {
   type GgufAttestationReport,
   type InspectionResult,
@@ -51,7 +52,6 @@ import {
   type UpdateCheck,
   type UpdateDownloadProgress,
   type UpdateInfo,
-  type UpdateInstallProgress,
   updaterRuntimeAvailable,
 } from './updater-adapter';
 import { useGuardedAsync } from './useGuardedAsync';
@@ -70,8 +70,6 @@ const STAGES = [
   { key: 'inclusion', label: PT_PT.app.reportCard.stages.inclusion },
   { key: 'quorum', label: PT_PT.app.reportCard.stages.quorum },
 ] as const;
-
-type VerificationMode = 'attestation' | 'model-attestation';
 
 /**
  * O estado do carregamento do verificador local. Três estados explícitos em vez
@@ -114,53 +112,39 @@ function formatTimeoutMessage(operation: string, timeoutMs: number): string {
   return `${operation} excedeu o tempo limite (${duration}, timeout).`;
 }
 
-function formatTrustRootValidationError(validation: TrustRootValidation): string | null {
-  if (!validation.ok) {
-    const detail = validation.error ? ` (${validation.error})` : '';
-    return `Trust root inválido${detail}. Forneça um array JSON de chaves públicas Ed25519 de 32 bytes em hexadecimal.`;
-  }
-  if (validation.keyCount === 0) {
-    return 'O trust root está vazio. Adicione pelo menos uma chave pública Ed25519 de 32 bytes em hexadecimal.';
-  }
-  return null;
+function Spinner() {
+  return (
+    <svg className="app-spinner" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <circle
+        className="app-spinner__track"
+        cx="12"
+        cy="12"
+        r="10"
+        stroke="currentColor"
+        strokeWidth="3"
+      />
+      <path
+        className="app-spinner__arc"
+        fill="currentColor"
+        d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
+      />
+    </svg>
+  );
 }
 
-function triggerJsonDownload(filename: string, content: string): void {
-  const blob = new Blob([content], { type: 'application/json;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = filename;
-  document.body.appendChild(anchor);
-  anchor.click();
-  anchor.remove();
-  URL.revokeObjectURL(url);
+function IndeterminateProgressBar({ label }: { label: string }) {
+  return (
+    <div className="app-progress-bar" role="progressbar" aria-label={label}>
+      <div className="app-progress-bar__indicator" />
+    </div>
+  );
 }
 
 export function App() {
-  const [initialStore] = useState(() => loadTrustRootStore());
-
   const [wasm, setWasm] = useState<WasmState>({ kind: 'loading' });
   const [wasmAttempt, setWasmAttempt] = useState(0);
   const [attestationJson, setAttestationJson] = useState('');
-
-  const [customProfiles, setCustomProfiles] = useState<TrustRootProfile[]>(
-    initialStore.customProfiles,
-  );
-  const [activeProfileId, setActiveProfileId] = useState<string>(initialStore.activeProfileId);
-  const [isDraft, setIsDraft] = useState(false);
-  const [trustRootJson, setTrustRootJson] = useState<string>(() => {
-    const active = findProfileById(initialStore.customProfiles, initialStore.activeProfileId);
-    return active ? active.trustRootJson : getDefaultPreset().trustRootJson;
-  });
-  const [storageAvailable, setStorageAvailable] = useState(initialStore.storageAvailable);
-  const [storageNotice, setStorageNotice] = useState<string | null>(initialStore.notice);
-  const [importError, setImportError] = useState<string | null>(null);
-  const [profileFormMode, setProfileFormMode] = useState<ProfileFormMode>('closed');
-  const [profileNameDraft, setProfileNameDraft] = useState('');
-
-  const importInputRef = useRef<HTMLInputElement | null>(null);
-
+  const [trustRootJson, setTrustRootJson] = useState('');
   const [attachedFiles, setAttachedFiles] = useState<AttachedFileMeta[]>([]);
   const [intakeErrors, setIntakeErrors] = useState<string[]>([]);
   const [intakeAnnouncement, setIntakeAnnouncement] = useState('');
@@ -254,52 +238,6 @@ export function App() {
     };
   }, [wasmAttempt]);
 
-  const allProfiles = useMemo(
-    () => [...BUILT_IN_TRUST_ROOT_PRESETS, ...customProfiles],
-    [customProfiles],
-  );
-
-  const activeProfile = useMemo(
-    () => findProfileById(customProfiles, activeProfileId) ?? getDefaultPreset(),
-    [customProfiles, activeProfileId],
-  );
-
-  const persistStore = useCallback(
-    (nextCustomProfiles: TrustRootProfile[], nextActiveId: string) => {
-      const result = saveTrustRootStore({
-        customProfiles: nextCustomProfiles,
-        activeProfileId: nextActiveId,
-      });
-      setStorageAvailable(result.ok);
-      if (result.notice !== null) {
-        setStorageNotice(result.notice);
-      }
-    },
-    [],
-  );
-
-  const trustRootValidation: TrustRootValidation | null = useMemo(() => {
-    if (wasm.kind !== 'ready') return null;
-    try {
-      return wasm.api.validateTrustRoot(trustRootJson);
-    } catch (error: unknown) {
-      return {
-        ok: false,
-        keyCount: 0,
-        fingerprints: [],
-        error: error instanceof Error ? error.message : String(error),
-      };
-    }
-  }, [wasm, trustRootJson]);
-
-  const trustRootValid = Boolean(trustRootValidation?.ok && trustRootValidation.keyCount > 0);
-
-  const trustRootError = useMemo(() => {
-    if (importError !== null) return importError;
-    if (trustRootValidation === null) return null;
-    return formatTrustRootValidationError(trustRootValidation);
-  }, [importError, trustRootValidation]);
-
   const onRetryWasm = useCallback(() => {
     if (wasm.kind === 'loading') return;
     setWasm({ kind: 'loading' });
@@ -308,150 +246,36 @@ export function App() {
 
   const verifyAttestationNow = useCallback(
     (api: VerifyApi, nextAttestation: string, nextTrustRoot: string) => {
+      setVerifying(true);
+      let pending: Promise<AttestationReport>;
       try {
-        setReport(api.verifyAttestation(nextAttestation, nextTrustRoot));
-        setFailure(null);
+        pending = Promise.resolve(api.verifyAttestation(nextAttestation, nextTrustRoot));
       } catch (error: unknown) {
-        // O crate não lança sobre bytes não confiáveis; o que pode falhar aqui
-        // é a interpretação do relatório — e isso é um bug, não um veredito.
         setReport(null);
-        setFailure(error instanceof Error ? error.message : String(error));
+        setVerifiedInputs(null);
+        setFailure(mapVerificationError(error));
+        setVerifying(false);
+        return;
       }
+      pending.then(
+        (nextReport) => {
+          setReport(nextReport);
+          setVerifiedInputs({
+            attestationJson: nextAttestation,
+            trustRootJson: nextTrustRoot,
+          });
+          setFailure(null);
+          setVerifying(false);
+        },
+        (error: unknown) => {
+          setReport(null);
+          setVerifiedInputs(null);
+          setFailure(mapVerificationError(error));
+          setVerifying(false);
+        },
+      );
     },
     [],
-  );
-
-  const onSelectProfile = useCallback(
-    (profile: TrustRootProfile) => {
-      setActiveProfileId(profile.id);
-      setTrustRootJson(profile.trustRootJson);
-      setIsDraft(false);
-      setImportError(null);
-      setProfileFormMode('closed');
-      persistStore(customProfiles, profile.id);
-    },
-    [customProfiles, persistStore],
-  );
-
-  const onTrustRootJsonChange = useCallback(
-    (nextValue: string) => {
-      setTrustRootJson(nextValue);
-      setImportError(null);
-      if (!activeProfile.readonly && !isDraft) {
-        const nextProfiles = updateCustomProfileJson(customProfiles, activeProfile.id, nextValue);
-        setCustomProfiles(nextProfiles);
-        persistStore(nextProfiles, activeProfile.id);
-      } else {
-        setIsDraft(true);
-      }
-    },
-    [activeProfile, customProfiles, isDraft, persistStore],
-  );
-
-  const onOpenCreateProfile = useCallback(() => {
-    setProfileNameDraft(isDraft ? '' : `${activeProfile.name} (cópia)`);
-    setProfileFormMode('create');
-  }, [activeProfile.name, isDraft]);
-
-  const onOpenRenameProfile = useCallback(() => {
-    if (activeProfile.readonly || isDraft) return;
-    setProfileNameDraft(activeProfile.name);
-    setProfileFormMode('rename');
-  }, [activeProfile, isDraft]);
-
-  const onSaveProfileForm = useCallback(() => {
-    const trimmedName = profileNameDraft.trim();
-    if (trimmedName === '') return;
-
-    if (profileFormMode === 'create') {
-      if (!trustRootValid) return;
-      const created = createCustomProfile(trimmedName, trustRootJson);
-      const nextProfiles = [...customProfiles, created];
-      setCustomProfiles(nextProfiles);
-      setActiveProfileId(created.id);
-      setIsDraft(false);
-      setImportError(null);
-      setProfileFormMode('closed');
-      setProfileNameDraft('');
-      persistStore(nextProfiles, created.id);
-      return;
-    }
-
-    if (profileFormMode === 'rename' && !activeProfile.readonly) {
-      const nextProfiles = renameCustomProfile(customProfiles, activeProfile.id, trimmedName);
-      setCustomProfiles(nextProfiles);
-      setProfileFormMode('closed');
-      setProfileNameDraft('');
-      persistStore(nextProfiles, activeProfile.id);
-    }
-  }, [
-    activeProfile,
-    customProfiles,
-    persistStore,
-    profileFormMode,
-    profileNameDraft,
-    trustRootJson,
-    trustRootValid,
-  ]);
-
-  const onDeleteActiveProfile = useCallback(() => {
-    if (activeProfile.readonly || isDraft) return;
-    const nextProfiles = deleteCustomProfile(customProfiles, activeProfile.id);
-    const fallbackPreset = getDefaultPreset();
-    setCustomProfiles(nextProfiles);
-    setActiveProfileId(fallbackPreset.id);
-    setTrustRootJson(fallbackPreset.trustRootJson);
-    setIsDraft(false);
-    setImportError(null);
-    setProfileFormMode('closed');
-    persistStore(nextProfiles, fallbackPreset.id);
-  }, [activeProfile, customProfiles, isDraft, persistStore]);
-
-  const onExportActiveProfile = useCallback(() => {
-    const label = isDraft ? 'trust-root-personalizado' : activeProfile.name;
-    triggerJsonDownload(buildExportFilename(label), formatTrustRootForExport(trustRootJson));
-  }, [activeProfile.name, isDraft, trustRootJson]);
-
-  const onImportProfileFileChange = useCallback(
-    (event: ChangeEvent<HTMLInputElement>) => {
-      const file = event.target.files?.[0];
-      event.target.value = '';
-      if (!file) return;
-
-      void readTrustRootImportFile(file).then((result) => {
-        if (!result.ok) {
-          setImportError(result.error);
-          return;
-        }
-
-        if (wasm.kind === 'ready') {
-          const validation = wasm.api.validateTrustRoot(result.text);
-          const errorMessage = formatTrustRootValidationError(validation);
-          if (errorMessage !== null) {
-            setTrustRootJson(result.text);
-            setIsDraft(true);
-            setImportError(`Ficheiro "${file.name}": ${errorMessage}`);
-            return;
-          }
-
-          const created = createCustomProfile(result.suggestedName, result.text);
-          const nextProfiles = [...customProfiles, created];
-          setCustomProfiles(nextProfiles);
-          setActiveProfileId(created.id);
-          setTrustRootJson(created.trustRootJson);
-          setIsDraft(false);
-          setImportError(null);
-          setProfileFormMode('closed');
-          persistStore(nextProfiles, created.id);
-          return;
-        }
-
-        setTrustRootJson(result.text);
-        setIsDraft(true);
-        setImportError(null);
-      });
-    },
-    [customProfiles, persistStore, wasm],
   );
 
   const onFilesSelected = useCallback((files: File[]) => {
@@ -462,8 +286,6 @@ export function App() {
       }
       if (result.trustRootJson !== undefined) {
         setTrustRootJson(result.trustRootJson);
-        setIsDraft(true);
-        setImportError(null);
       }
 
       if (result.attached.length > 0) {
@@ -555,7 +377,6 @@ export function App() {
 
   const onLoadSample = useCallback(() => {
     setAttestationJson(VALID_SAMPLE_ATTESTATION_JSON);
-    setActiveProfileId(DEV_LOCAL_PRESET_ID);
     setTrustRootJson(VALID_SAMPLE_TRUST_ROOT_JSON);
     setAttestationTouched(false);
     setTrustRootTouched(false);
@@ -575,11 +396,7 @@ export function App() {
 
     setAttestationJson(nextAttestation);
     if (useSampleFallback) {
-      setActiveProfileId(DEV_LOCAL_PRESET_ID);
       setTrustRootJson(nextTrustRoot);
-      setIsDraft(false);
-      setImportError(null);
-      persistStore(customProfiles, DEV_LOCAL_PRESET_ID);
     }
     setAttestationTouched(false);
     setTrustRootTouched(false);
@@ -670,11 +487,23 @@ export function App() {
     });
   }, [updateCheck, checking, installingUpdate]);
 
-  const reportStatus = failure === null && report !== null ? formatReportStatus(report) : '';
-  const inspectionStatus =
-    !inspecting && inspection !== null ? formatInspectionStatus(inspection) : '';
-  const updateStatus =
-    !checking && updateCheck !== null ? formatUpdateCheckStatus(updateCheck) : '';
+  const attestationBusy = wasm.kind === 'loading' || verifying;
+  const attestationBusyHint =
+    wasm.kind === 'loading'
+      ? PT_PT.app.attestationForm.loadingHint
+      : verifying
+        ? PT_PT.app.attestationForm.verifyingHint
+        : null;
+
+  const reportStale =
+    report !== null &&
+    (verifying ||
+      verifiedInputs === null ||
+      verifiedInputs.attestationJson !== attestationJson ||
+      verifiedInputs.trustRootJson !== trustRootJson);
+
+  const inspectionStale =
+    inspection !== null && (inspecting || inspectedPath === null || inspectedPath !== modelPath);
 
   const topNavRootStatus =
     wasm.kind === 'ready' ? 'verified' : wasm.kind === 'failed' ? 'error' : 'pending';
@@ -688,17 +517,9 @@ export function App() {
           <h1 className="app__title">{PT_PT.app.header.title}</h1>
           <ThemeToggle />
         </div>
-        <p className="app__lede">
-          O veredito é calculado localmente por um módulo WebAssembly derivado do crate{' '}
-          <code className="app__code">arkhe-verify-wasm</code> (alvo{' '}
-          <code className="app__code">web</code>) ou pelo núcleo nativo Tauri. Nada do que se
-          escreve abaixo é enviado a um servidor.
-        </p>
+        <p className="app__lede">{PT_PT.app.header.lede}</p>
         <div className="app__badge-row" role="status" aria-live="polite" aria-atomic="true">
           <WasmStatusBadge state={wasm} />
-          <Badge status={nativeAvailable ? 'verified' : 'pending'}>
-            {nativeAvailable ? 'núcleo nativo: disponível' : 'núcleo nativo: indisponível'}
-          </Badge>
         </div>
       </header>
 
@@ -974,6 +795,9 @@ export function App() {
               </span>
             </CardFooter>
           </form>
+          {attestationBusy && attestationBusyHint !== null && (
+            <IndeterminateProgressBar label={attestationBusyHint} />
+          )}
         </Card>
 
         <div className="app__sr-only" role="status" aria-live="polite" aria-atomic="true">
@@ -1014,7 +838,7 @@ export function App() {
               </>
             )}
 
-        <Card>
+        <Card className={inspecting ? 'app-card--busy' : undefined}>
           <form onSubmit={onInspect} aria-busy={inspecting}>
             <CardHeader>
               <div className="app-result__heading">
@@ -1052,6 +876,7 @@ export function App() {
               <Button
                 type="submit"
                 disabled={!nativeAvailable || modelPath.trim() === '' || inspecting}
+                aria-busy={inspecting}
               >
                 Inspecionar
               </Button>
@@ -1065,6 +890,7 @@ export function App() {
               </span>
             </CardFooter>
           </form>
+          {inspecting && <IndeterminateProgressBar label={PT_PT.app.ggufForm.inspectingHint} />}
         </Card>
 
         <div className="app__sr-only" role="status" aria-live="polite" aria-atomic="true">
@@ -1080,7 +906,7 @@ export function App() {
           />
         )}
 
-        <Card>
+        <Card className={checking ? 'app-card--busy' : undefined}>
           <CardHeader>
             <div className="app-result__heading">
               <CardTitle as="h2">{PT_PT.app.updatesCard.title}</CardTitle>
@@ -1106,6 +932,7 @@ export function App() {
               disabled={!updaterAvailable || checking || installingUpdate}
               aria-busy={checking}
             >
+              {checking && <Spinner />}
               {PT_PT.app.updatesCard.checkButton}
             </Button>
             {checking && (
@@ -1121,6 +948,7 @@ export function App() {
                   : null}
             </span>
           </CardFooter>
+          {checking && <IndeterminateProgressBar label={PT_PT.app.updatesCard.checkingHint} />}
         </Card>
 
         {updateCheck !== null && (
@@ -1325,7 +1153,10 @@ function InspectionCard({
     return (
       <Card variant="surface" role="alert" className="app-failure-card">
         <CardHeader>
-          <CardTitle as="h2">{PT_PT.app.inspectionCard.failedTitle}</CardTitle>
+          <div className="app-result__heading">
+            <CardTitle as="h2">{PT_PT.app.inspectionCard.failedTitle}</CardTitle>
+            {stale && <Badge status="partial">{PT_PT.app.staleBadge}</Badge>}
+          </div>
           <CardDescription>{mapped.summary}</CardDescription>
         </CardHeader>
         <CardContent className="app-failure__body">
@@ -1626,6 +1457,9 @@ export function UpdateResultCard({
   onConfirmInstall,
   onCancelInstall,
 }: UpdateResultCardProps) {
+  const staleClass = checking ? 'app-result-card app-result-card--stale' : 'app-result-card';
+  const staleAttr = checking ? 'true' : undefined;
+
   if (result.kind === 'failed') {
     const mapped = mapUpdateError(result.message);
     return (
@@ -1633,7 +1467,10 @@ export function UpdateResultCard({
         <CardHeader>
           <div className="app-result__heading">
             <CardTitle as="h2">{PT_PT.app.updateResultCard.failedTitle}</CardTitle>
-            <Badge status="error">{PT_PT.app.updateResultCard.failedBadge}</Badge>
+            <div className="app-result__badges">
+              {checking && <Badge status="partial">{PT_PT.app.staleBadge}</Badge>}
+              <Badge status="error">{PT_PT.app.updateResultCard.failedBadge}</Badge>
+            </div>
           </div>
           <CardDescription>{mapped.summary}</CardDescription>
         </CardHeader>
@@ -1703,7 +1540,7 @@ export function UpdateResultCard({
     installState.kind === 'failed' ? mapUpdateError(installState.message) : null;
 
   return (
-    <Card>
+    <Card className={staleClass} data-stale={staleAttr}>
       <CardHeader>
         <div className="app-result__heading">
           <CardTitle as="h2">
@@ -1711,11 +1548,14 @@ export function UpdateResultCard({
               ? PT_PT.app.updateResultCard.availableTitle
               : PT_PT.app.updateResultCard.currentTitle}
           </CardTitle>
-          <Badge status={available ? 'partial' : 'verified'}>
-            {available
-              ? PT_PT.app.updateResultCard.availableBadge(result.update.version)
-              : PT_PT.app.updateResultCard.currentBadge}
-          </Badge>
+          <div className="app-result__badges">
+            {checking && <Badge status="partial">{PT_PT.app.staleBadge}</Badge>}
+            <Badge status={available ? 'partial' : 'verified'}>
+              {available
+                ? PT_PT.app.updateResultCard.availableBadge(result.update.version)
+                : PT_PT.app.updateResultCard.currentBadge}
+            </Badge>
+          </div>
         </div>
         <CardDescription>{updateSummary(result.update, available)}</CardDescription>
       </CardHeader>
@@ -1746,7 +1586,10 @@ export function UpdateResultCard({
               {PT_PT.app.updateResultCard.facts.publishedAt}
             </dt>
             <dd className="app-inspect__fact-value">
-              {result.update.publishedAt ?? PT_PT.app.updateResultCard.facts.notDeclared}
+              {formatPublishedAt(
+                result.update.publishedAt,
+                PT_PT.app.updateResultCard.facts.notDeclared,
+              )}
             </dd>
           </div>
         </dl>
