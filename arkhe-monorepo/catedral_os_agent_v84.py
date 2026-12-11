@@ -32,20 +32,24 @@ Execute com: python catedral_os_agent_v84.py [--mode loop|api|recover]
 """
 
 import os
+import re
 import sys
 import json
 import time
 import hashlib
+import secrets
 import argparse
 import subprocess
 import tempfile
 import threading
 import logging
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from typing import Dict, List, Optional, Any, Tuple, Union
 from collections import deque
 from enum import Enum
 from pathlib import Path
+from urllib.parse import urlparse
 
 # ====================================================================
 # 0. CONFIGURAÇÃO DE LOGGING
@@ -92,12 +96,16 @@ HAS_NETWORKX = False
 HAS_WATSONX = False
 
 try:
-    from web3 import Web3
     from eth_account import Account
-    HAS_WEB3 = True
     HAS_ETH_ACCOUNT = True
 except ImportError:
-    logger.warning("web3/eth_account não encontrado. SIWE e TrustGraphs usarão simulação honesta.")
+    logger.warning("eth_account não encontrado. SIWE recusará verificações (fail-closed).")
+
+try:
+    from web3 import Web3
+    HAS_WEB3 = True
+except ImportError:
+    logger.warning("web3 não encontrado. TrustGraphs usará simulação honesta.")
 
 try:
     from prometheus_client import Counter, Gauge, Histogram, start_http_server
@@ -296,57 +304,267 @@ class AQEC:
 # 4. SIWE (AUTENTICAÇÃO REAL) — CORREÇÃO D4
 # ====================================================================
 
+@dataclass
+class NonceStore:
+    """Emissão e consumo thread-safe de nonces single-use com TTL (segundos)."""
+
+    ttl: int = 300
+    cleanup_interval: float = 60.0
+    _seen: Dict[str, float] = field(default_factory=dict)
+    _lock: threading.Lock = field(default_factory=threading.Lock, init=False, repr=False)
+    _last_cleanup: float = field(default_factory=time.time, init=False, repr=False)
+
+    def _evict_expired_locked(self, now: float, force: bool = False) -> int:
+        """Remove nonces expirados sob o lock para evitar crescimento ilimitado."""
+        if not force and (now - self._last_cleanup) < self.cleanup_interval:
+            return 0
+        expired = [k for k, ts in self._seen.items() if (now - ts) > self.ttl]
+        for k in expired:
+            del self._seen[k]
+        self._last_cleanup = now
+        return len(expired)
+
+    def evict_expired(self) -> int:
+        """Remove explicitamente todos os nonces expirados."""
+        with self._lock:
+            return self._evict_expired_locked(time.time(), force=True)
+
+    def issue(self, nonce: Optional[str] = None) -> str:
+        """Emite e registra um novo nonce single-use com timestamp atual."""
+        now = time.time()
+        with self._lock:
+            self._evict_expired_locked(now)
+            if nonce is None:
+                nonce = secrets.token_hex(16)[:16]
+            self._seen[nonce] = now
+            return nonce
+
+    def validate(self, nonce: str) -> bool:
+        """Consome atomicamente o nonce se existir e não estiver expirado."""
+        if not nonce:
+            return False
+        now = time.time()
+        with self._lock:
+            self._evict_expired_locked(now)
+            ts = self._seen.pop(nonce, None)
+            if ts is None:
+                return False
+            return (now - ts) <= self.ttl
+
+
 class SIWEVerifier:
     """
-    Verificador SIWE EIP-4361.
+    Verificador SIWE EIP-4361 completo.
 
-    D4 (corrigido): NÃO existe fallback que aceita qualquer assinatura.
-    Sem eth_account, o verifier retorna False e explica o motivo; nunca
-    autentica cegamente.
+    D4 (corrigido) + EIP-4361:
+    - Valida domínio no cabeçalho `<domain> wants you to sign in with your Ethereum account:`
+      e correspondência com o host do campo `URI`.
+    - Valida janela temporal UTC (`Expiration Time` e `Not Before`, quando presentes),
+      falhando fechado em timestamps malformados ou sem fuso horário.
+    - Exige `Nonce` emitido pelo servidor, single-use com TTL via `NonceStore` thread-safe.
+    - NÃO existe fallback que aceita qualquer assinatura sem `eth_account`.
     """
+
+    _HEADER_RE = re.compile(
+        r"^([a-zA-Z0-9.-]+(?::\d+)?) wants you to sign in with your Ethereum account:$"
+    )
+    _ADDRESS_RE = re.compile(r"^0x[a-fA-F0-9]{40}$")
+    _NONCE_RE = re.compile(r"^[a-zA-Z0-9_-]+$")
+
+    def __init__(
+        self,
+        expected_domain: Optional[str] = None,
+        nonce_ttl: Optional[int] = None,
+        nonce_store: Optional[NonceStore] = None,
+    ):
+        domain = expected_domain if expected_domain is not None else os.getenv("SIWE_DOMAIN", "catedral.arkhe")
+        self.expected_domain = domain.strip()
+        if nonce_store is not None:
+            self.nonce_store = nonce_store
+        else:
+            ttl = int(nonce_ttl if nonce_ttl is not None else os.getenv("SIWE_NONCE_TTL", "300"))
+            self.nonce_store = NonceStore(ttl=ttl)
+
+    def issue_nonce(self) -> str:
+        """Emite um nonce single-use para assinatura SIWE."""
+        return self.nonce_store.issue()
 
     @staticmethod
     def _parse_field(message: str, key: str) -> Optional[str]:
         """Extrai o valor de um campo 'key: value' em mensagem SIWE."""
+        prefix = key + ':'
         for line in message.split('\n'):
             stripped = line.strip()
-            if stripped.startswith(key + ':'):
-                return stripped[len(key) + 1:].strip()
+            if stripped.startswith(prefix):
+                return stripped[len(prefix):].strip()
         return None
 
-    def verify(self, message: str, signature: str) -> Tuple[bool, str, Dict]:
-        if not message or not signature:
-            return False, "", {"error": "message e signature são obrigatórios"}
-
-        # Extrai o endereço declarado no payload SIWE
-        address_line = None
+    @staticmethod
+    def _parse_unique_field(message: str, key: str) -> Tuple[Optional[str], bool]:
+        """Extrai campo único 'key: value'. Retorna (valor, duplicado)."""
+        prefix = key + ':'
+        found: List[str] = []
         for line in message.split('\n'):
             stripped = line.strip()
-            if stripped.startswith('0x') and len(stripped) == 42:
-                address_line = stripped
-                break
-        if not address_line:
-            return False, "", {"error": "mensagem SIWE sem endereço (0x...) válido"}
+            if stripped.startswith(prefix):
+                found.append(stripped[len(prefix):].strip())
+        if not found:
+            return None, False
+        if len(found) > 1:
+            return found[0], True
+        return found[0], False
 
-        expected = address_line
-        nonce = self._parse_field(message, "Nonce") or ""
+    @staticmethod
+    def _parse_iso8601_utc(value: str) -> Optional[datetime]:
+        """Converte timestamp ISO-8601 com fuso horário para UTC; retorna None se inválido."""
+        if not value or not value.strip():
+            return None
+        raw = value.strip()
+        if raw.endswith('Z') or raw.endswith('z'):
+            raw = raw[:-1] + '+00:00'
+        try:
+            dt = datetime.fromisoformat(raw)
+        except ValueError:
+            return None
+        if dt.tzinfo is None:
+            return None
+        return dt.astimezone(timezone.utc)
 
+    @staticmethod
+    def _uri_matches_domain(uri: str, expected_domain: str) -> bool:
+        """Verifica se o host (e porta, se configurada) da URI corresponde ao domínio esperado."""
+        try:
+            parsed = urlparse(uri)
+        except Exception:
+            return False
+        if not parsed.scheme or not parsed.hostname:
+            return False
+        if parsed.username is not None or parsed.password is not None:
+            return False
+        expected_lower = expected_domain.lower()
+        if ':' in expected_lower:
+            if parsed.port is None:
+                return False
+            uri_authority = f"{parsed.hostname.lower()}:{parsed.port}"
+            return uri_authority == expected_lower
+        return parsed.hostname.lower() == expected_lower
+
+    def verify(
+        self,
+        message: str,
+        signature: str,
+        expected_domain: Optional[str] = None,
+        store: Optional[NonceStore] = None,
+    ) -> Tuple[bool, str, Dict]:
+        if not message or not signature:
+            return False, "", {"error": "message e signature são obrigatórios", "valid": False}
+
+        target_domain = (expected_domain if expected_domain is not None else self.expected_domain).strip()
+        if not target_domain:
+            return False, "", {"error": "expected_domain não configurado", "valid": False}
+
+        nonce_store = store if store is not None else self.nonce_store
+        lines = message.split('\n')
+
+        # 1. Cabeçalho EIP-4361 e vinculação de domínio
+        header_match = self._HEADER_RE.match(lines[0].strip()) if lines else None
+        if not header_match:
+            return False, "", {"error": "formato SIWE inválido: cabeçalho ausente ou malformado", "valid": False}
+        domain = header_match.group(1)
+        if domain.lower() != target_domain.lower():
+            return False, "", {"error": "domínio não confiável (phishing)", "domain": domain, "valid": False}
+
+        # 2. Endereço Ethereum declarado na linha 2 (EIP-4361)
+        if len(lines) < 2 or not self._ADDRESS_RE.match(lines[1].strip()):
+            return False, "", {"error": "mensagem SIWE sem endereço (0x...) válido", "valid": False}
+        expected = lines[1].strip()
+
+        # 3. URI e correspondência de host
+        uri, uri_dup = self._parse_unique_field(message, "URI")
+        if uri_dup or not uri:
+            return False, "", {"error": "URI ausente ou duplicada na mensagem SIWE", "valid": False}
+        if not self._uri_matches_domain(uri, target_domain):
+            return False, "", {
+                "error": "URI host não corresponde ao domínio esperado",
+                "domain": domain,
+                "uri": uri,
+                "valid": False,
+            }
+
+        # 4. Nonce obrigatório
+        nonce, nonce_dup = self._parse_unique_field(message, "Nonce")
+        if nonce_dup or not nonce or not self._NONCE_RE.match(nonce):
+            return False, "", {"error": "nonce ausente ou inválido", "nonce": nonce or "", "valid": False}
+
+        # 5. Janela temporal UTC (Expiration Time e Not Before, quando presentes)
+        now = datetime.now(timezone.utc)
+
+        exp_raw, exp_dup = self._parse_unique_field(message, "Expiration Time")
+        if exp_dup:
+            return False, "", {"error": "Expiration Time duplicado", "nonce": nonce, "valid": False}
+        if exp_raw is not None:
+            exp_dt = self._parse_iso8601_utc(exp_raw)
+            if exp_dt is None:
+                return False, "", {
+                    "error": "Expiration Time malformado (esperado ISO-8601 com fuso horário)",
+                    "nonce": nonce,
+                    "valid": False,
+                }
+            if now >= exp_dt:
+                return False, "", {"error": "mensagem SIWE expirada", "nonce": nonce, "valid": False}
+
+        nbf_raw, nbf_dup = self._parse_unique_field(message, "Not Before")
+        if nbf_dup:
+            return False, "", {"error": "Not Before duplicado", "nonce": nonce, "valid": False}
+        if nbf_raw is not None:
+            nbf_dt = self._parse_iso8601_utc(nbf_raw)
+            if nbf_dt is None:
+                return False, "", {
+                    "error": "Not Before malformado (esperado ISO-8601 com fuso horário)",
+                    "nonce": nonce,
+                    "valid": False,
+                }
+            if now < nbf_dt:
+                return False, "", {
+                    "error": "mensagem SIWE ainda não válida (Not Before)",
+                    "nonce": nonce,
+                    "valid": False,
+                }
+
+        # 6. Verificação criptográfica (fail-closed se eth_account ausente)
         if not HAS_ETH_ACCOUNT:
-            # Sem crypto disponível: recusa (nunca aceita por defeito)
             return False, "", {
                 "error": "eth_account não instalado — verificação criptográfica indisponível",
-                "nonce": nonce, "valid": False
+                "nonce": nonce,
+                "valid": False,
             }
 
         try:
             from eth_account.messages import encode_defunct
-            from web3 import Web3
             msg_hash = encode_defunct(text=message)
             recovered = Account.recover_message(msg_hash, signature=signature)
-            valid = recovered.lower() == expected.lower()
-            return valid, recovered, {"nonce": nonce, "valid": valid}
         except Exception as e:
             return False, "", {"error": f"falha na verificação da assinatura: {e}", "nonce": nonce, "valid": False}
+
+        if recovered.lower() != expected.lower():
+            return False, recovered, {"error": "identidade forjada", "nonce": nonce, "valid": False}
+
+        # 7. Validação e consumo atômico do nonce single-use (anti-replay)
+        if not nonce_store.validate(nonce):
+            return False, recovered, {
+                "error": "nonce inválido, reusado ou expirado",
+                "nonce": nonce,
+                "valid": False,
+            }
+
+        issued_at = self._parse_field(message, "Issued At") or ""
+        return True, recovered, {
+            "domain": domain,
+            "uri": uri,
+            "nonce": nonce,
+            "issued_at": issued_at,
+            "valid": True,
+        }
 
 # ====================================================================
 # 5. TRUSTGRAPHS (CLIENTE ON-CHAIN) — CORREÇÃO C3
@@ -1007,7 +1225,10 @@ class CatedralOSAgent:
             seed=self.config.get('seed', 42)
         ))
         self.aqec = AQEC()
-        self.siwe = SIWEVerifier()
+        self.siwe = SIWEVerifier(
+            expected_domain=self.config.get('siwe_domain'),
+            nonce_ttl=self.config.get('siwe_nonce_ttl'),
+        )
         self.extractor = CoherenceExtractor(self.config)
         self.trust = TrustGraphsClient(
             rpc_url=self.config.get('base_rpc_url'),
@@ -1116,6 +1337,9 @@ class CatedralOSAgent:
             self.recovery_fail_count += 1
             self.metrics.inc_recovery_fail()
         return result
+
+    def issue_siwe_nonce(self) -> str:
+        return self.siwe.issue_nonce()
 
     def verify_siwe(self, message: str, signature: str) -> Dict:
         valid, address, meta = self.siwe.verify(message, signature)
@@ -1406,18 +1630,30 @@ if HAS_FLASK:
         result = agent.recover_transaction(tx_hash, private_key, chain_id)
         return jsonify(result)
 
+    @app.route('/siwe/nonce', methods=['GET'])
+    @_require_auth
+    def siwe_nonce():
+        if agent is None:
+            return jsonify({'error': 'agent not initialized'}), 503
+        return jsonify({
+            'nonce': agent.issue_siwe_nonce(),
+            'domain': agent.siwe.expected_domain,
+            'ttl': agent.siwe.nonce_store.ttl,
+        })
+
     @app.route('/siwe/verify', methods=['POST'])
     @_require_auth
     def siwe_verify():
         if agent is None:
             return jsonify({'error': 'agent not initialized'}), 503
-        data = request.json
+        data = request.get_json(silent=True) or {}
         message = data.get('message')
         signature = data.get('signature')
         if not message or not signature:
             return jsonify({'error': 'message and signature required'}), 400
         result = agent.verify_siwe(message, signature)
-        return jsonify(result)
+        status_code = 200 if result.get('valid') else 401
+        return jsonify(result), status_code
 
     @app.route('/trustgraph/submit', methods=['POST'])
     @_require_auth

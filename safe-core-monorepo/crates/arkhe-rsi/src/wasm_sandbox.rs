@@ -178,7 +178,6 @@ fn find_runner_binary() -> Result<PathBuf, RsiError> {
 
     let current = std::env::current_exe()
         .map_err(|e| RsiError::Backend(format!("failed to locate the current executable: {e}")))?;
-    let binary_name = format!("{RUNNER_BINARY_NAME}{}", std::env::consts::EXE_SUFFIX);
 
     let found = current
         .parent()
