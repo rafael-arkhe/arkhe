@@ -72,7 +72,9 @@ pub enum GovernanceError {
     },
 
     /// The timelock guarding the amendment has not elapsed yet.
-    #[error("timelock not elapsed on amendment {amendment}: unlocks at {unlock_at}, called at {now}")]
+    #[error(
+        "timelock not elapsed on amendment {amendment}: unlocks at {unlock_at}, called at {now}"
+    )]
     TimelockNotElapsed {
         /// The amendment that was checked.
         amendment: AmendmentId,
@@ -490,7 +492,10 @@ impl Constitution {
             return Err(invalid("version", "version numbers start at one"));
         }
         if self.council.is_empty() {
-            return Err(invalid("council", "the council must have at least one seat"));
+            return Err(invalid(
+                "council",
+                "the council must have at least one seat",
+            ));
         }
         validate_fraction("amendment_quorum", self.amendment_quorum)?;
         validate_fraction("critical_quorum", self.critical_quorum)?;
@@ -881,8 +886,12 @@ impl AuditLog {
             if entry.sequence != expected_sequence || entry.previous_hash != previous {
                 return Err(GovernanceError::AuditChainBroken { index });
             }
-            let recomputed =
-                chain_hash(entry.sequence, entry.previous_hash, &entry.event, entry.timestamp);
+            let recomputed = chain_hash(
+                entry.sequence,
+                entry.previous_hash,
+                &entry.event,
+                entry.timestamp,
+            );
             if recomputed != entry.current_hash {
                 return Err(GovernanceError::AuditChainBroken { index });
             }
@@ -986,9 +995,13 @@ impl ConstitutionStore {
         store.record_version();
         let sealed = store.constitution.canonical_hash();
         let version = store.constitution.version;
-        store
-            .audit
-            .append(AuditEvent::Sealed { constitution: sealed, version }, at);
+        store.audit.append(
+            AuditEvent::Sealed {
+                constitution: sealed,
+                version,
+            },
+            at,
+        );
         Ok(store)
     }
 
@@ -1094,12 +1107,12 @@ mod tests {
             "P-G2"
         );
         assert_eq!(constitution.critical_quorum, Fraction::new(5, 7), "P-G3");
-        assert_eq!(constitution.critical_timelock, Timelock::from_days(14), "P-G3");
         assert_eq!(
-            constitution.kill_switch_quorum,
-            Fraction::new(4, 7),
-            "P-S1"
+            constitution.critical_timelock,
+            Timelock::from_days(14),
+            "P-G3"
         );
+        assert_eq!(constitution.kill_switch_quorum, Fraction::new(4, 7), "P-S1");
         assert_eq!(constitution.council.len(), 7, "4/7 of a seven-seat council");
         assert!(
             constitution.validate().is_ok(),
@@ -1121,7 +1134,10 @@ mod tests {
         constitution.proposal_window = Timelock::from_days(2);
 
         assert!(constitution.validate().is_ok());
-        assert_eq!(constitution.parameters_for(AmendmentClass::Common).0, Fraction::new(2, 3));
+        assert_eq!(
+            constitution.parameters_for(AmendmentClass::Common).0,
+            Fraction::new(2, 3)
+        );
         assert_eq!(
             constitution.parameters_for(AmendmentClass::Critical).1,
             Timelock::from_seconds(90)
@@ -1227,10 +1243,7 @@ mod tests {
     #[test]
     fn canonical_hash_covers_the_council_membership() {
         let mut other = paper_defaults();
-        other.council = Council::new([
-            GovernorId::new("seat-a"),
-            GovernorId::new("seat-b"),
-        ]);
+        other.council = Council::new([GovernorId::new("seat-a"), GovernorId::new("seat-b")]);
 
         assert_eq!(other.council.len(), 2);
         assert_ne!(other.canonical_hash(), paper_defaults().canonical_hash());

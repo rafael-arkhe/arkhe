@@ -16,18 +16,5 @@ sha3 = { workspace = true }
 # O cofre passa a guardar a identidade (chave) e a verificar PeerId + assinatura.
 arkhe-p2p = { path = "../arkhe-p2p" }
 
-[lints.rust]
-unsafe_code = "deny"
-missing_docs = "warn"
-
-# Razao do design (devido rigor e honestidade — precedentes blocos 990/1004/1006/1011):
-#  - O plano original referia deps de caminho `arkhe-blink`, `arkhe-formal`,
-#    `arkhe-containment` e `arkhe-governance` — NENHUMA tem substrato real neste
-#    workspace (mesmo caso dos alvos fantasma v514.0, rejeitados por auditoria).
-#    Por isso o crate e SELF-CONTAINED: implementa as tres camadas em-modulo e
-#    nao declara nenhum crate ficticio.
-#  - Backend Blink simulado em memoria (sem rede): a ponte real de assinatura/
-#    submissao pertence ao substrato 972-ARKHE-BITCOIN (fora do escopo deste bloco).
-#  - API sincrona (sem tokio): nao ha executor necessario para um backend simulado.
-#  - O vinculo arkhe-p2p aqui e de TIPOS (Identity/P2PMessage) para o cofre I624 —
-#    a malha continua responsabilidade do crate de rede (blocos 1055/1056).
+[lints]
+workspace = true

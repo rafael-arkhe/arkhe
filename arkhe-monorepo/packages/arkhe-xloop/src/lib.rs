@@ -17,6 +17,7 @@
 //!
 //! Decisão: ADR-002 (`docs/ADR-002-xloop-metric-field.md`).
 
+#![warn(missing_docs)]
 pub mod objective_field;
 pub mod temporal_field;
 
@@ -229,7 +230,11 @@ impl XLoop {
 
             completed += 1;
             let signature = format!("{}|{}", task.id, state_key);
-            let novelty = if seen.insert(signature.clone()) { 1.0 } else { 0.0 };
+            let novelty = if seen.insert(signature.clone()) {
+                1.0
+            } else {
+                0.0
+            };
             let elapsed_ms = start.elapsed().as_millis() as u64;
 
             // 2. Atualiza o campo (erro, novidade, latência da iteração).
@@ -242,9 +247,7 @@ impl XLoop {
                 GeodesicDecision::Collapse { reason, action } => {
                     warn!(%reason, ?action, "temporal collapse triggered");
                     return match action {
-                        CollapseAction::TerminateLoop => {
-                            Err(Error::TemporalCollapse { reason })
-                        }
+                        CollapseAction::TerminateLoop => Err(Error::TemporalCollapse { reason }),
                         CollapseAction::Fallback => {
                             truncation = Some(TruncationReason::FellBack);
                             break;
@@ -383,12 +386,7 @@ mod tests {
     async fn infinite_loop_terminates_or_watchdogs() {
         // Estado constante (não-terminal): cedo ou tarde o campo colapsa
         // (curvatura crítica) ou o watchdog dispara.
-        let xloop = XLoop::new(
-            Arc::new(ConstantExecutor {
-                state_key: "same",
-            }),
-            10.0,
-        );
+        let xloop = XLoop::new(Arc::new(ConstantExecutor { state_key: "same" }), 10.0);
         let task = Task::simple("loop", 2); // hard_cap = 8
         match xloop.execute_task(task).await {
             Err(Error::TemporalCollapse { .. } | Error::TemporalLoopDetected) => {}

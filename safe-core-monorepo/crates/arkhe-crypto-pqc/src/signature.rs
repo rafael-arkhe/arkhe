@@ -6,7 +6,9 @@
 //! transition posture recommended while classical schemes are phased out —
 //! see NIST SP 800-208 and the CNSA 2.0 migration guidance.
 
-use ed25519_dalek::{Signature as Ed25519Signature, Signer as _, SigningKey, Verifier as _, VerifyingKey};
+use ed25519_dalek::{
+    Signature as Ed25519Signature, Signer as _, SigningKey, Verifier as _, VerifyingKey,
+};
 use fips204::ml_dsa_65;
 use fips204::traits::{SerDes, Signer as MlDsaSigner, Verifier as MlDsaVerifier};
 use rand::rngs::OsRng;
@@ -73,11 +75,18 @@ pub fn generate_hybrid_keypair() -> Result<HybridKeyPair, PqcSignatureError> {
     let ed25519 = SigningKey::generate(&mut rng);
     let ed_verifying = ed25519.verifying_key();
 
-    let (ml_public, ml_private) = ml_dsa_65::try_keygen().map_err(|_| PqcSignatureError::MlDsaKeygen)?;
+    let (ml_public, ml_private) =
+        ml_dsa_65::try_keygen().map_err(|_| PqcSignatureError::MlDsaKeygen)?;
 
     Ok(HybridKeyPair {
-        signing_key: HybridSigningKey { ed25519, ml_dsa: ml_private },
-        verifying_key: HybridVerifyingKey { ed25519: ed_verifying, ml_dsa: ml_public },
+        signing_key: HybridSigningKey {
+            ed25519,
+            ml_dsa: ml_private,
+        },
+        verifying_key: HybridVerifyingKey {
+            ed25519: ed_verifying,
+            ml_dsa: ml_public,
+        },
     })
 }
 

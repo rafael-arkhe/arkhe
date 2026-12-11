@@ -11,7 +11,7 @@
 //! cargo run -p arkhe-bitcoin --bin arkhe-bitcoin --features pott -- receipt --secret <hex> --address <addr>
 //! ```
 
-use arkhe_bitcoin::{validate_address, PrivateKey, Network};
+use arkhe_bitcoin::{validate_address, Network, PrivateKey};
 use clap::{Parser, Subcommand};
 use serde::Serialize;
 use std::process::ExitCode;
@@ -183,8 +183,7 @@ fn run(cli: Cli) -> Result<(), String> {
             network,
         } => {
             let network = parse_network(&network)?;
-            let sk = PrivateKey::from_bytes(&parse_secret(&secret)?)
-                .map_err(|e| e.to_string())?;
+            let sk = PrivateKey::from_bytes(&parse_secret(&secret)?).map_err(|e| e.to_string())?;
             let kind = kind.to_ascii_lowercase();
             let kinds: Vec<&str> = match kind.as_str() {
                 "all" => vec!["p2pkh", "p2wpkh", "p2tr"],
@@ -206,14 +205,14 @@ fn run(cli: Cli) -> Result<(), String> {
         }
         Command::Wif { secret, network } => {
             let network = parse_network(&network)?;
-            let sk = PrivateKey::from_bytes(&parse_secret(&secret)?)
-                .map_err(|e| e.to_string())?;
+            let sk = PrivateKey::from_bytes(&parse_secret(&secret)?).map_err(|e| e.to_string())?;
             println!("{}", sk.to_wif(network).map_err(|e| e.to_string())?);
         }
         Command::Sign { secret, message } => {
-            let sk = PrivateKey::from_bytes(&parse_secret(&secret)?)
+            let sk = PrivateKey::from_bytes(&parse_secret(&secret)?).map_err(|e| e.to_string())?;
+            let sig = sk
+                .sign_message(message.as_bytes())
                 .map_err(|e| e.to_string())?;
-            let sig = sk.sign_message(message.as_bytes()).map_err(|e| e.to_string())?;
             let out = SignatureOutput {
                 message,
                 signature_hex: hex::encode(sig),
@@ -241,14 +240,13 @@ fn run(cli: Cli) -> Result<(), String> {
         } => {
             #[cfg(feature = "pott")]
             {
-                let sk = PrivateKey::from_bytes(&parse_secret(&secret)?)
-                    .map_err(|e| e.to_string())?;
+                let sk =
+                    PrivateKey::from_bytes(&parse_secret(&secret)?).map_err(|e| e.to_string())?;
                 let nonce = parse_nonce(&nonce)?;
-                let receipt =
-                    arkhe_bitcoin::pott_integration::create_pott_receipt_for_address(
-                        &sk, &address, &nonce,
-                    )
-                    .map_err(|e| e.to_string())?;
+                let receipt = arkhe_bitcoin::pott_integration::create_pott_receipt_for_address(
+                    &sk, &address, &nonce,
+                )
+                .map_err(|e| e.to_string())?;
                 let out = ReceiptOutput {
                     h: hex::encode(receipt.h),
                     nu: hex::encode(receipt.nu),
@@ -265,7 +263,7 @@ fn run(cli: Cli) -> Result<(), String> {
                 // tempo de compilação (para que o bin compile nos dois modos).
                 let _ = (secret, address, nonce);
                 return Err(
-                    "receipt requer a feature `pott` (rebuild: --features pott)".to_string(),
+                    "receipt requer a feature `pott` (rebuild: --features pott)".to_string()
                 );
             }
         }

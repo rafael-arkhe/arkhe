@@ -43,7 +43,8 @@ pub enum PolicyAction {
     Clamp,
     /// Allow the engine back to `Alert`.
     Unclamp,
-}/// Structural access to a ticket, independent of whether it came from the
+}
+/// Structural access to a ticket, independent of whether it came from the
 /// core (`RecurrencyTicket`) or the wire (`proto::ProcessResponse`).
 pub trait PolicyTicket {
     /// Pass-2 relative error reduction of the perception cycle.
@@ -262,7 +263,11 @@ pub async fn run_watchdog_with_recorder<R: telemetry::TelemetryRecorder>(
                         regime: ProtoRegime::ArousalAlert.into(),
                     })
                     .await?;
-                tracing::info!(vibe = policy.vibe, tick = ticket.tick, "safe-core release: back to Alert");
+                tracing::info!(
+                    vibe = policy.vibe,
+                    tick = ticket.tick,
+                    "safe-core release: back to Alert"
+                );
             }
             telemetry::PolicyAction::None => {}
         }
@@ -299,11 +304,21 @@ mod tests {
     }
 
     fn healthy() -> Fake {
-        Fake { err: 0.5, gain: 1.0, accessed: true, tick: 0 }
+        Fake {
+            err: 0.5,
+            gain: 1.0,
+            accessed: true,
+            tick: 0,
+        }
     }
 
     fn hallucinating() -> Fake {
-        Fake { err: 0.05, gain: 4.5, accessed: true, tick: 0 }
+        Fake {
+            err: 0.05,
+            gain: 4.5,
+            accessed: true,
+            tick: 0,
+        }
     }
 
     #[test]

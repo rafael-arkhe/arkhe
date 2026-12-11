@@ -39,3 +39,6 @@ async-trait = { workspace = true }
 # perda destas features não pode partir nada que hoje compile. `time` fica
 # (é aceite em wasm) e a versão (1.0) confere com a do workspace.
 tokio = { version = "1", features = ["sync", "rt", "time", "macros"] }
+
+[lints]
+workspace = true

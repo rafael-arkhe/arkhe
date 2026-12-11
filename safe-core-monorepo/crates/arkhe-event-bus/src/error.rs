@@ -150,7 +150,9 @@ pub enum BusError {
     /// The requested sequence is at or below an established checkpoint fence:
     /// already-fenced history must never be accepted as new. This is the
     /// `T-13` anti-replay gate.
-    #[error("sequence {seq} is at or below checkpoint fence {fence}: refusing to accept it as new")]
+    #[error(
+        "sequence {seq} is at or below checkpoint fence {fence}: refusing to accept it as new"
+    )]
     FencedSequence {
         /// The sequence number that was refused.
         seq: u64,
@@ -340,7 +342,11 @@ mod tests {
     #[test]
     fn constructor_helpers_keep_their_payloads() {
         match BusError::invalid_id("event_id", "", "identifier is empty") {
-            BusError::InvalidId { kind, value, reason } => {
+            BusError::InvalidId {
+                kind,
+                value,
+                reason,
+            } => {
                 assert_eq!(kind, "event_id");
                 assert_eq!(value, "");
                 assert_eq!(reason, "identifier is empty");

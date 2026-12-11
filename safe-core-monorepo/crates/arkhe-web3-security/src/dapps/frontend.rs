@@ -11,7 +11,10 @@ pub fn check_verified_origin(origin: &str, allowed_domains: &[&str]) -> Invarian
         return InvariantVerdict::violated(format!("origin '{origin}' is not HTTPS"));
     }
     let host = origin.trim_start_matches("https://");
-    if allowed_domains.iter().any(|d| host == *d || host.starts_with(&format!("{d}/"))) {
+    if allowed_domains
+        .iter()
+        .any(|d| host == *d || host.starts_with(&format!("{d}/")))
+    {
         InvariantVerdict::Holds
     } else {
         InvariantVerdict::violated(format!("origin '{origin}' is not in allowed domain list"))

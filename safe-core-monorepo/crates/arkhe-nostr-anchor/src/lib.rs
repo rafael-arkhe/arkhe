@@ -68,7 +68,9 @@ pub struct NostrIdentity {
 impl NostrIdentity {
     /// Generates a fresh Nostr identity keypair.
     pub fn generate() -> Self {
-        Self { signing_key: SigningKey::random(&mut rand::thread_rng()) }
+        Self {
+            signing_key: SigningKey::random(&mut rand::thread_rng()),
+        }
     }
 
     /// Loads a persistent identity from 32 secret-key bytes (BIP-340 / x-only
@@ -91,11 +93,25 @@ impl NostrIdentity {
     /// case [`root_identity`] is a thin wrapper around, for callers that
     /// need Nostr events this crate doesn't have a dedicated constructor
     /// for (e.g. Blossom/BUD-01 authorization events, kind `24242`).
-    pub fn sign_event(&self, created_at: u64, kind: u16, tags: Vec<Vec<String>>, content: String) -> NostrEvent {
+    pub fn sign_event(
+        &self,
+        created_at: u64,
+        kind: u16,
+        tags: Vec<Vec<String>>,
+        content: String,
+    ) -> NostrEvent {
         let pubkey = self.pubkey_hex();
         let id = compute_event_id(&pubkey, created_at, kind, &tags, &content);
         let signature: Signature = self.signing_key.sign(&id);
-        NostrEvent { id, pubkey, created_at, kind, tags, content, sig: signature.to_bytes() }
+        NostrEvent {
+            id,
+            pubkey,
+            created_at,
+            kind,
+            tags,
+            content,
+            sig: signature.to_bytes(),
+        }
     }
 }
 
@@ -149,9 +165,16 @@ struct EventForId<'a>(u8, &'a str, u64, u16, &'a Vec<Vec<String>>, &'a str);
 /// content]`. `serde_json`'s default (non-pretty) serializer produces no
 /// inter-token whitespace and does not escape non-ASCII bytes, matching
 /// the spec's serialization rules.
-pub fn compute_event_id(pubkey: &str, created_at: u64, kind: u16, tags: &Vec<Vec<String>>, content: &str) -> [u8; 32] {
+pub fn compute_event_id(
+    pubkey: &str,
+    created_at: u64,
+    kind: u16,
+    tags: &Vec<Vec<String>>,
+    content: &str,
+) -> [u8; 32] {
     let tuple = EventForId(0, pubkey, created_at, kind, tags, content);
-    let json = serde_json::to_vec(&tuple).expect("EventForId is a plain data tuple; serialization cannot fail");
+    let json = serde_json::to_vec(&tuple)
+        .expect("EventForId is a plain data tuple; serialization cannot fail");
     let mut h = Sha256::new();
     h.update(&json);
     h.finalize().into()
@@ -174,17 +197,28 @@ pub fn root_identity(identity: &NostrIdentity, gdid: &Gdid, created_at: u64) -> 
 /// call sites verifying some other kind of event (e.g. a Blossom/BUD-01
 /// authorization).
 pub fn verify_root_event(event: &NostrEvent) -> Result<(), NostrAnchorError> {
-    let recomputed = compute_event_id(&event.pubkey, event.created_at, event.kind, &event.tags, &event.content);
+    let recomputed = compute_event_id(
+        &event.pubkey,
+        event.created_at,
+        event.kind,
+        &event.tags,
+        &event.content,
+    );
     if recomputed != event.id {
         return Err(NostrAnchorError::IdMismatch);
     }
 
-    let pubkey_bytes = hex::decode(&event.pubkey).map_err(|e| NostrAnchorError::InvalidPublicKey(e.to_string()))?;
-    let verifying_key = VerifyingKey::from_bytes(&pubkey_bytes)
-        .map_err(|_| NostrAnchorError::InvalidPublicKey("not a valid x-only secp256k1 point".to_string()))?;
-    let signature = Signature::try_from(event.sig.as_slice()).map_err(|_| NostrAnchorError::InvalidSignature)?;
+    let pubkey_bytes = hex::decode(&event.pubkey)
+        .map_err(|e| NostrAnchorError::InvalidPublicKey(e.to_string()))?;
+    let verifying_key = VerifyingKey::from_bytes(&pubkey_bytes).map_err(|_| {
+        NostrAnchorError::InvalidPublicKey("not a valid x-only secp256k1 point".to_string())
+    })?;
+    let signature = Signature::try_from(event.sig.as_slice())
+        .map_err(|_| NostrAnchorError::InvalidSignature)?;
 
-    verifying_key.verify(&event.id, &signature).map_err(|_| NostrAnchorError::SignatureInvalid)
+    verifying_key
+        .verify(&event.id, &signature)
+        .map_err(|_| NostrAnchorError::SignatureInvalid)
 }
 
 /// Alias for [`verify_root_event`] — see its doc comment for why this is
@@ -209,8 +243,20 @@ mod tests {
 
     #[test]
     fn event_id_is_deterministic_for_the_same_fields() {
-        let a = compute_event_id("pk", 1, 30000, &vec![vec!["d".to_string(), "x".to_string()]], "content");
-        let b = compute_event_id("pk", 1, 30000, &vec![vec!["d".to_string(), "x".to_string()]], "content");
+        let a = compute_event_id(
+            "pk",
+            1,
+            30000,
+            &vec![vec!["d".to_string(), "x".to_string()]],
+            "content",
+        );
+        let b = compute_event_id(
+            "pk",
+            1,
+            30000,
+            &vec![vec!["d".to_string(), "x".to_string()]],
+            "content",
+        );
         assert_eq!(a, b);
     }
 
@@ -229,7 +275,10 @@ mod tests {
         let gdid = Gdid::from_raw([1u8; 32]);
         let mut event = root_identity(&identity, &gdid, 1_720_000_000);
         event.content = "tampered".to_string();
-        assert!(matches!(verify_root_event(&event), Err(NostrAnchorError::IdMismatch)));
+        assert!(matches!(
+            verify_root_event(&event),
+            Err(NostrAnchorError::IdMismatch)
+        ));
     }
 
     #[test]
@@ -238,7 +287,10 @@ mod tests {
         let gdid = Gdid::from_raw([2u8; 32]);
         let mut event = root_identity(&identity, &gdid, 1_720_000_000);
         event.sig[0] ^= 0xFF;
-        assert!(matches!(verify_root_event(&event), Err(NostrAnchorError::SignatureInvalid)));
+        assert!(matches!(
+            verify_root_event(&event),
+            Err(NostrAnchorError::SignatureInvalid)
+        ));
     }
 
     #[test]
@@ -278,7 +330,12 @@ mod tests {
     #[test]
     fn nip01_json_has_hex_id_and_sig_and_roundtrips_id() {
         let identity = NostrIdentity::generate();
-        let event = identity.sign_event(1_720_000_000, 30079, vec![vec!["d".into(), "x".into()]], "c".into());
+        let event = identity.sign_event(
+            1_720_000_000,
+            30079,
+            vec![vec!["d".into(), "x".into()]],
+            "c".into(),
+        );
         let json = event.to_nip01_json();
         let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
         assert_eq!(parsed["id"].as_str().unwrap(), hex::encode(event.id));

@@ -8,8 +8,8 @@
 //! so the fountain encode/decode + firewall validation can run offline.
 
 use arkhe_buzz_bridge::{
-    BuzzBridge, CertificationStatus, DivergenceReport, EdgeType, EvidenceBundle,
-    FountainDecoder, FountainEncoder, OrchORState, Zone, validate_hyperedge_firewall,
+    validate_hyperedge_firewall, BuzzBridge, CertificationStatus, DivergenceReport, EdgeType,
+    EvidenceBundle, FountainDecoder, FountainEncoder, OrchORState, Zone,
 };
 use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
@@ -30,7 +30,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     for _ in 0..192 {
         frames.push(encoder.next_frame(&data)?);
     }
-    println!("encoded {} frames (k={}, block={})", frames.len(), K_BLOCKS, BLOCK_SIZE);
+    println!(
+        "encoded {} frames (k={}, block={})",
+        frames.len(),
+        K_BLOCKS,
+        BLOCK_SIZE
+    );
 
     // 3. Simulate 30% loss.
     let mut rng = StdRng::seed_from_u64(7);
@@ -38,7 +43,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .into_iter()
         .filter(|_| rng.gen::<f64>() > 0.30)
         .collect();
-    println!("received {} frames after simulated 30% loss", received.len());
+    println!(
+        "received {} frames after simulated 30% loss",
+        received.len()
+    );
 
     // 4. Decode.
     let mut decoder = FountainDecoder::new(K_BLOCKS, BLOCK_SIZE);
@@ -51,7 +59,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     assert!(decoder.is_complete(), "fountain decode failed");
     let recovered = decoder.get_decoded().expect("decode incomplete");
     assert_eq!(recovered.as_slice(), &data[..]);
-    println!("recovered OrchOR state matches original: {:?}", OrchORState::from_bytes(&recovered));
+    println!(
+        "recovered OrchOR state matches original: {:?}",
+        OrchORState::from_bytes(&recovered)
+    );
 
     // 5. Firewall validation (offline).
     let nodes = vec![
@@ -63,7 +74,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("firewall: Z2↔Z3 direct edge blocked, TRANSLATES_TO_PRIMITIVE allowed");
 
     // 6. Optional relay round-trip.
-    match (std::env::var("BUZZ_SECRET_KEY"), std::env::var("BUZZ_RELAY_URL")) {
+    match (
+        std::env::var("BUZZ_SECRET_KEY"),
+        std::env::var("BUZZ_RELAY_URL"),
+    ) {
         (Ok(secret), Ok(relay)) => {
             let bridge = BuzzBridge::new(&secret, &relay)?;
             bridge.connect().await?;

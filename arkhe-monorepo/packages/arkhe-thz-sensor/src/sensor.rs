@@ -125,10 +125,7 @@ impl ThzMetamaterialSensor {
     /// Resonance frequencies with the Fermi-level tuning applied (THz).
     fn current_resonances(&self) -> (f64, f64) {
         let delta_f = self.fermi_level - 0.8;
-        (
-            self.f1_base + 0.3 * delta_f,
-            self.f2_base + 0.15 * delta_f,
-        )
+        (self.f1_base + 0.3 * delta_f, self.f2_base + 0.15 * delta_f)
     }
 
     /// Effective quality factors after relaxation-time broadening.
@@ -169,8 +166,8 @@ impl ThzMetamaterialSensor {
             a / (1.0 + 4.0 * q * q * delta * delta)
         };
 
-        let total = lorentzian(freq_thz, f1_shifted, a1, q1)
-            + lorentzian(freq_thz, f2_shifted, a2, q2);
+        let total =
+            lorentzian(freq_thz, f1_shifted, a1, q1) + lorentzian(freq_thz, f2_shifted, a2, q2);
         Ok(total.clamp(0.0, 1.0))
     }
 
@@ -262,7 +259,8 @@ impl ThzMetamaterialSensor {
             });
         }
         let measurement = self.measure(baseline, current);
-        let frame = DVector::from_iterator(crate::FEATURE_DIM, measurement.features.iter().copied());
+        let frame =
+            DVector::from_iterator(crate::FEATURE_DIM, measurement.features.iter().copied());
         let ticket = engine.process_stimulus(StimulusId(stimulus_id.to_string()), &frame);
 
         if measurement.anomaly_detected {

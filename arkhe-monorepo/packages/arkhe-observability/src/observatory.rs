@@ -8,11 +8,11 @@
 
 use std::collections::VecDeque;
 
-use arkhe_safe_core::{PolicyTicket, PolicyAction, RecurrencyPolicy};
+use arkhe_safe_core::{PolicyAction, PolicyTicket, RecurrencyPolicy};
 use serde_json::{json, Value};
 
 use crate::signal::{topic, Signal};
-use crate::tpm::{TpmAnchor, load as load_tpm_anchor};
+use crate::tpm::{load as load_tpm_anchor, TpmAnchor};
 
 /// Default confidence floor for identity attestations while clamping (I2: no
 /// authority may claim certainty).
@@ -94,9 +94,12 @@ impl Observatory {
 
         let mut signals = Vec::new();
         if let PolicyAction::Clamp = action {
-            signals.push(self.security_event("Safe-Core CLAMP: hallucination vibe over threshold — forcing DeepSleep"));
+            signals.push(self.security_event(
+                "Safe-Core CLAMP: hallucination vibe over threshold — forcing DeepSleep",
+            ));
         } else if let PolicyAction::Unclamp = action {
-            signals.push(self.security_event("Safe-Core RELEASE: reality returned — back to Alert"));
+            signals
+                .push(self.security_event("Safe-Core RELEASE: reality returned — back to Alert"));
         }
 
         signals.push(self.cycle_stats(ticket));
@@ -118,7 +121,8 @@ impl Observatory {
     }
 
     /// Handle a dashboard control command, returning response signals.
-    pub fn control(&mut self, metric: &str, value: &Value) -> Vec<Signal> {        let mut signals = Vec::new();
+    pub fn control(&mut self, metric: &str, value: &Value) -> Vec<Signal> {
+        let mut signals = Vec::new();
         match metric {
             "start_loop" | "stop_loop" => {
                 signals.push(self.control_response(metric, json!({"status": "ack"})));
@@ -132,7 +136,8 @@ impl Observatory {
                 for _ in 0..count {
                     self.route_cycle += 1;
                 }
-                signals.push(self.control_response(metric, json!({"status": "ack", "cycles": count})));
+                signals
+                    .push(self.control_response(metric, json!({"status": "ack", "cycles": count})));
                 signals.push(self.cycle_stats_ref(Some(topic::CONTROL)));
             }
             "evolve" => {
@@ -142,7 +147,10 @@ impl Observatory {
                     .and_then(Value::as_str)
                     .unwrap_or("MANUAL")
                     .to_string();
-                let succeeded = value.get("success").and_then(Value::as_bool).unwrap_or(true);
+                let succeeded = value
+                    .get("success")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(true);
                 let evolution = if succeeded {
                     "stable refinement"
                 } else {
@@ -169,13 +177,16 @@ impl Observatory {
                 let verified = !self.clamping();
                 let anchor = self.tpm_anchor_json();
                 let (signature, signature_valid) = self.sign_attestation();
-                signals.push(self.event("identity_attestation", json!({
-                    "confidence": confidence,
-                    "passed": verified,
-                    "tpm_anchor": anchor,
-                    "tpm_signature": signature,
-                    "tpm_signature_verified": signature_valid,
-                })));
+                signals.push(self.event(
+                    "identity_attestation",
+                    json!({
+                        "confidence": confidence,
+                        "passed": verified,
+                        "tpm_anchor": anchor,
+                        "tpm_signature": signature,
+                        "tpm_signature_verified": signature_valid,
+                    }),
+                ));
                 signals.push(self.event("execution_attestation", json!({"id": format!("att-{}", self.attestations), "policy_compliant": verified})));
                 signals.push(self.control_response(metric, json!({"status": "ok", "confidence": confidence, "verified": !self.clamping(), "ttl": 300, "tpm_anchor": anchor, "tpm_signature": signature, "tpm_signature_verified": signature_valid})));
             }
@@ -194,13 +205,18 @@ impl Observatory {
                 signals.push(self.control_response(metric, json!({"status": "ok", "reset": true})));
             }
             "train" => {
-                signals.push(self.control_response(metric, json!({"status": "ok", "note": "DPO training acknowledged (no-op)"})));
+                signals.push(self.control_response(
+                    metric,
+                    json!({"status": "ok", "note": "DPO training acknowledged (no-op)"}),
+                ));
             }
             "status" => {
                 signals.push(self.control_response(metric, self.cycle_stats_json()));
             }
             _ => {
-                signals.push(self.control_response(metric, json!({"status": "unknown", "metric": metric})));
+                signals.push(
+                    self.control_response(metric, json!({"status": "unknown", "metric": metric})),
+                );
             }
         }
         signals
@@ -268,12 +284,20 @@ impl Observatory {
 
     /// Contingency status — whether the deadman (DeepSleep) is armed.
     pub fn contingency_status(&self) -> &'static str {
-        if self.clamping() { "ACTIVE" } else { "STANDBY" }
+        if self.clamping() {
+            "ACTIVE"
+        } else {
+            "STANDBY"
+        }
     }
 
     /// Orchestrator (570) health — the Safe-Core collar's own view.
     pub fn orchestrator_status(&self) -> &'static str {
-        if self.clamping() { "DEGRADED" } else { "NOMINAL" }
+        if self.clamping() {
+            "DEGRADED"
+        } else {
+            "NOMINAL"
+        }
     }
 
     /// Multiplicity (Rashomon) statistics over the error-reduction window.
@@ -388,7 +412,10 @@ impl Observatory {
         .unwrap_or_default();
         match tpm.sign(&payload) {
             Some(signature) => {
-                let hex = signature.iter().map(|b| format!("{b:02x}")).collect::<String>();
+                let hex = signature
+                    .iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect::<String>();
                 let verified = tpm.verify(&payload, &signature);
                 (hex, verified)
             }
@@ -409,12 +436,22 @@ impl Observatory {
 
     fn phi_signal(&self) -> Signal {
         let phi = (1.0 - self.policy.vibe).clamp(0.0, 1.0);
-        Signal::new(topic::SIGNAL_PHI, "phiInterop", json!(round(phi)), "coherence")
+        Signal::new(
+            topic::SIGNAL_PHI,
+            "phiInterop",
+            json!(round(phi)),
+            "coherence",
+        )
     }
 
     fn phi_confidence_signal(&self) -> Signal {
         let phi = (1.0 - self.policy.vibe).clamp(0.0, 1.0);
-        Signal::new(topic::STATS, "phi_confidence", json!(round(phi)), "coherence")
+        Signal::new(
+            topic::STATS,
+            "phi_confidence",
+            json!(round(phi)),
+            "coherence",
+        )
     }
 
     fn dsa_signal(&self) -> Signal {
@@ -476,7 +513,11 @@ mod tests {
     fn healthy_loop_produces_positive_phi_and_approved_safety() {
         let mut o = Observatory::new(0.8, 8, 12);
         for i in 0..20 {
-            let signals = o.observe(&FakeTicket { err: 0.5, accessed: true, tick: i });
+            let signals = o.observe(&FakeTicket {
+                err: 0.5,
+                accessed: true,
+                tick: i,
+            });
             assert!(!signals.is_empty());
         }
         assert!(!o.clamping());
@@ -491,7 +532,11 @@ mod tests {
         let mut o = Observatory::new(0.8, 4, 8);
         let mut saw_clamp_event = false;
         for i in 0..30 {
-            let signals = o.observe(&FakeTicket { err: 0.05, accessed: true, tick: i });
+            let signals = o.observe(&FakeTicket {
+                err: 0.05,
+                accessed: true,
+                tick: i,
+            });
             for s in &signals {
                 if s.topic == topic::EVENTS && s.metric == "security_event" {
                     let details = s.value.get("details").and_then(Value::as_str).unwrap_or("");
@@ -512,7 +557,11 @@ mod tests {
     fn multiplicity_is_sane_for_constant_window() {
         let mut o = Observatory::new(0.8, 8, 12);
         for i in 0..16 {
-            o.observe(&FakeTicket { err: 0.5, accessed: true, tick: i });
+            o.observe(&FakeTicket {
+                err: 0.5,
+                accessed: true,
+                tick: i,
+            });
         }
         let (ambiguity, discrepancy, capacity, passed) = o.multiplicity();
         assert!(ambiguity < 0.05);
@@ -525,7 +574,11 @@ mod tests {
     fn r_squared_is_one_for_trivial_fit() {
         let mut o = Observatory::new(0.8, 8, 12);
         for i in 0..16 {
-            o.observe(&FakeTicket { err: 0.5, accessed: true, tick: i });
+            o.observe(&FakeTicket {
+                err: 0.5,
+                accessed: true,
+                tick: i,
+            });
         }
         assert!((o.r_squared() - 1.0).abs() < 1e-9);
     }
@@ -534,7 +587,11 @@ mod tests {
     fn healthy_loop_publishes_dsa_and_status_fields() {
         let mut o = Observatory::new(0.8, 8, 12);
         for i in 0..20 {
-            o.observe(&FakeTicket { err: 0.5, accessed: true, tick: i });
+            o.observe(&FakeTicket {
+                err: 0.5,
+                accessed: true,
+                tick: i,
+            });
         }
         let stats = o.cycle_stats_json();
         assert!(stats["r2"].as_f64().unwrap() > 0.9);
@@ -549,7 +606,11 @@ mod tests {
     fn hallucinating_loop_raises_threat_level() {
         let mut o = Observatory::new(0.8, 4, 8);
         for i in 0..30 {
-            o.observe(&FakeTicket { err: 0.05, accessed: true, tick: i });
+            o.observe(&FakeTicket {
+                err: 0.05,
+                accessed: true,
+                tick: i,
+            });
         }
         assert!(o.clamping());
         assert_eq!(o.threat_level(), "CRITICAL");
@@ -573,7 +634,9 @@ mod tests {
         assert!(audit[0].value.get("r2").is_some());
 
         let multiplicity = o.control("multiplicity_check", &json!(null));
-        assert!(multiplicity.iter().any(|s| s.metric == "multiplicity_attestation"));
+        assert!(multiplicity
+            .iter()
+            .any(|s| s.metric == "multiplicity_attestation"));
     }
 
     #[test]
@@ -589,11 +652,17 @@ mod tests {
     fn attestation_carries_tpm_anchor_field() {
         let mut o = Observatory::new(0.8, 8, 12);
         let signals = o.control("attest_identity", &json!(null));
-        let event = signals.iter().find(|s| s.metric == "identity_attestation").expect("attestation event");
+        let event = signals
+            .iter()
+            .find(|s| s.metric == "identity_attestation")
+            .expect("attestation event");
         assert_eq!(event.value["tpm_anchor"]["available"], json!(false));
         assert_eq!(event.value["tpm_signature"], json!(""));
         assert_eq!(event.value["tpm_signature_verified"], json!(false));
-        let response = signals.iter().find(|s| s.metric == "attest_identity_response").expect("response");
+        let response = signals
+            .iter()
+            .find(|s| s.metric == "attest_identity_response")
+            .expect("response");
         assert_eq!(response.value["tpm_anchor"]["available"], json!(false));
         assert_eq!(response.value["tpm_signature"], json!(""));
     }

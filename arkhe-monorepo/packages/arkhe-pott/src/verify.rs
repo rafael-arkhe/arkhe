@@ -26,7 +26,7 @@ use core::fmt;
 
 use crate::receipt::{prev_hash_of, Chain, PREV_ZERO};
 use crate::time::posix_from_tai_u64;
-use crate::wire::{H32, NodeId, TAI};
+use crate::wire::{NodeId, H32, TAI};
 
 /// Planetary (or organizational) anchor domain for a relay.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -224,7 +224,9 @@ pub fn verify_chain<'a>(
         if r.nu != chain.nu {
             return Err(VerifyError::NonceMismatch);
         }
-        let relay = options.find_relay(&r.node).ok_or(VerifyError::UnknownRelay(r.node))?;
+        let relay = options
+            .find_relay(&r.node)
+            .ok_or(VerifyError::UnknownRelay(r.node))?;
         domains.insert(relay.domain);
         operators.insert(relay.operator_id);
 
@@ -309,14 +311,9 @@ impl Default for MTPReference {
 /// with `t⋆_UTC` the terminal egress TAI converted to UTC/Unix seconds and
 /// `δ` the safety allowance (`J + 2σt`).
 #[must_use]
-pub fn arrived_before_expiry(
-    terminal_tai: TAI,
-    mtp: &MTPReference,
-    delta_secs: u64,
-) -> bool {
+pub fn arrived_before_expiry(terminal_tai: TAI, mtp: &MTPReference, delta_secs: u64) -> bool {
     let t_star_utc = posix_from_tai_u64(terminal_tai);
-    let timed_ok = t_star_utc
-        .saturating_add(i64::try_from(delta_secs).unwrap_or(i64::MAX))
+    let timed_ok = t_star_utc.saturating_add(i64::try_from(delta_secs).unwrap_or(i64::MAX))
         <= mtp.mtp_utc_secs.saturating_add(mtp.delta_mtp_secs);
     let height_ok = mtp.tip_height.saturating_add(mtp.kappa) <= mtp.hexpiry;
     timed_ok && height_ok
@@ -502,7 +499,10 @@ mod tests {
             profile: Profile::M2,
             ..Default::default()
         };
-        assert_eq!(verify_chain(&chain, &opts), Err(VerifyError::DiversityInsufficient));
+        assert_eq!(
+            verify_chain(&chain, &opts),
+            Err(VerifyError::DiversityInsufficient)
+        );
     }
 
     #[test]

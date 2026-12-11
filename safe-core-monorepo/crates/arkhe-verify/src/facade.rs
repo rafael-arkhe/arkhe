@@ -235,8 +235,7 @@ mod tests {
         let report = verify_sha256(b"abc", "não é hex");
         assert!(!report.ok);
         assert_eq!(
-            report.computed_hex,
-            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+            report.computed_hex, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
             "o digest calculado existe mesmo quando o declarado é inválido"
         );
         assert!(report.error.expect("causa").contains("hex"));
@@ -323,7 +322,10 @@ mod tests {
         let report = verify_inclusion(&leaf, leaf_index, tree_size, &proof, &root);
 
         assert!(!report.ok);
-        assert_eq!(report.leaf_index, leaf_index, "os dados entram no relatório");
+        assert_eq!(
+            report.leaf_index, leaf_index,
+            "os dados entram no relatório"
+        );
         assert_eq!(report.tree_size, tree_size);
         assert_eq!(report.root_hex, root);
         assert!(report.error.is_some());
@@ -367,12 +369,7 @@ mod tests {
     #[test]
     fn quorum_counts_distinct_keys_not_list_entries() {
         let one = witness(1, SUBJECT);
-        let report = verify_witness_quorum(
-            SUBJECT,
-            &[one.clone(), one],
-            &trust_root(&[1]),
-            2,
-        );
+        let report = verify_witness_quorum(SUBJECT, &[one.clone(), one], &trust_root(&[1]), 2);
         assert!(!report.ok);
         assert_eq!(report.valid_witnesses, 1);
     }
@@ -435,7 +432,10 @@ mod tests {
 
         let subject = attestation_subject(&json).expect("subject");
         assert!(subject.starts_with(b"arkhe-attestation/v1"));
-        assert_eq!(subject.len(), "arkhe-attestation/v1".len() + 32 + 32 + 8 + 8);
+        assert_eq!(
+            subject.len(),
+            "arkhe-attestation/v1".len() + 32 + 32 + 8 + 8
+        );
     }
 
     fn base64_encode(bytes: &[u8]) -> String {

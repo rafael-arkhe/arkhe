@@ -89,7 +89,9 @@ impl MetricsRegistry {
             cooldown: policy.cooldown,
             recent: VecDeque::with_capacity(RECENT_CAPACITY),
         };
-        Self { inner: Arc::new(Mutex::new(inner)) }
+        Self {
+            inner: Arc::new(Mutex::new(inner)),
+        }
     }
 
     /// Fold one observation into the counters and ring buffer.

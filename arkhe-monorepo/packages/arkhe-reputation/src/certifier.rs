@@ -34,7 +34,12 @@ pub struct Certifier;
 impl Certifier {
     /// Computa o hash de selo determinístico de um certificado.
     pub fn compute_seal(cert: &Certificate) -> String {
-        let invariants = cert.invariants_checked.iter().cloned().collect::<Vec<_>>().join(",");
+        let invariants = cert
+            .invariants_checked
+            .iter()
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(",");
         let payload = format!(
             "{}|{:.6}|{}|{}|{}",
             cert.content_hash, cert.signer_reputation, invariants, cert.issued_at_ms, cert.ttl_ms
@@ -97,14 +102,20 @@ mod tests {
     use std::collections::BTreeSet;
 
     fn invs() -> BTreeSet<String> {
-        ["Ghost-1", "Loopseal-2", "Runtime-1"].iter().map(|s| s.to_string()).collect()
+        ["Ghost-1", "Loopseal-2", "Runtime-1"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect()
     }
 
     #[test]
     fn sha3_empty_is_known_vector() {
         let digest = sha3_digest("");
         // known SHA3-256("") = a7ffc6f8bf1ed76651c14756a061d662f580ff4de43b49fa82d80a4b80f8434a
-        assert_eq!(digest, "a7ffc6f8bf1ed76651c14756a061d662f580ff4de43b49fa82d80a4b80f8434a");
+        assert_eq!(
+            digest,
+            "a7ffc6f8bf1ed76651c14756a061d662f580ff4de43b49fa82d80a4b80f8434a"
+        );
     }
 
     #[test]
@@ -118,13 +129,19 @@ mod tests {
     fn tampering_detected() {
         let mut c = Certifier::issue("abc123".into(), 95.0, invs(), 1_700_000_000_000, 86_400_000);
         c.content_hash = "forged".into();
-        assert_eq!(Certifier.verify(&c, 1_700_000_000_100), VerificationStatus::Tampered);
+        assert_eq!(
+            Certifier.verify(&c, 1_700_000_000_100),
+            VerificationStatus::Tampered
+        );
     }
 
     #[test]
     fn stale_certificate_expired() {
         let c = Certifier::issue("abc123".into(), 95.0, invs(), 1_700_000_000_000, 1000);
-        assert_eq!(Certifier.verify(&c, 2_000_000_000_000), VerificationStatus::Expired);
+        assert_eq!(
+            Certifier.verify(&c, 2_000_000_000_000),
+            VerificationStatus::Expired
+        );
     }
 
     #[test]

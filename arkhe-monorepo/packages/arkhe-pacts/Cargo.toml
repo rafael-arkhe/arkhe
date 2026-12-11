@@ -14,14 +14,5 @@ rand = "0.8"
 
 [dev-dependencies]
 
-[lints.rust]
-unsafe_code = "deny"
-missing_docs = "warn"
-
-# Honestidade (precedentes blocos 990/1004/1006/1011):
-#  - A assinatura BIP-322 aqui e SIMULADA (bytes fixos). A verificacao real
-#    (bdk_message_signer / virtual transaction to_spend->to_sign) pertence ao
-#    substrato 972-ARKHE-BITCOIN e fica fora do escopo deste bloco.
-#  - O que este crate testa e a PROPRIEDADE do compromisso: vinculacao temporal,
-#    irrevogabilidade (hash imutavel) e nao-transferibilidade (endereços
-#    distintos -> hashes distintos) — nao a criptografia da assinatura.
+[lints]
+workspace = true

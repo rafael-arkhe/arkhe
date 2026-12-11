@@ -52,7 +52,10 @@ impl HuaweiSmartADDetector {
 
     /// Detector over an explicit learned baseline.
     pub fn with_baseline(baseline: Vec<f64>, threshold: f64) -> Self {
-        Self { threshold, baseline }
+        Self {
+            threshold,
+            baseline,
+        }
     }
 
     /// The learned baseline.

@@ -22,7 +22,10 @@ pub struct ApiGate {
 
 impl ApiGate {
     pub fn new(max_requests_per_window: usize) -> Self {
-        Self { max_requests_per_window, counts: HashMap::new() }
+        Self {
+            max_requests_per_window,
+            counts: HashMap::new(),
+        }
     }
 
     /// FI-W18: rejeita requisições não autenticadas ou que excedam o limite.
@@ -52,7 +55,10 @@ mod tests {
     #[test]
     fn authenticated_request_within_limit_holds() {
         let mut gate = ApiGate::new(2);
-        let req = ApiRequest { caller: "alice".into(), authenticated: true };
+        let req = ApiRequest {
+            caller: "alice".into(),
+            authenticated: true,
+        };
         assert!(gate.check_request(&req).holds());
         assert!(gate.check_request(&req).holds());
     }
@@ -60,14 +66,20 @@ mod tests {
     #[test]
     fn unauthenticated_request_is_rejected() {
         let mut gate = ApiGate::new(2);
-        let req = ApiRequest { caller: "alice".into(), authenticated: false };
+        let req = ApiRequest {
+            caller: "alice".into(),
+            authenticated: false,
+        };
         assert!(!gate.check_request(&req).holds());
     }
 
     #[test]
     fn request_over_limit_is_rejected() {
         let mut gate = ApiGate::new(1);
-        let req = ApiRequest { caller: "alice".into(), authenticated: true };
+        let req = ApiRequest {
+            caller: "alice".into(),
+            authenticated: true,
+        };
         assert!(gate.check_request(&req).holds());
         assert!(!gate.check_request(&req).holds());
     }

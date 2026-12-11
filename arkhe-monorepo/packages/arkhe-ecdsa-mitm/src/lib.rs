@@ -21,7 +21,5 @@
 pub mod ecdsa;
 pub mod phase;
 
-pub use ecdsa::{
-    MitmError, PhaseAlignedSignature, intercept_phase, sign_phase, verify_phase,
-};
-pub use phase::{PhaseRotation, blend_rotation, mul_mod_2_256};
+pub use ecdsa::{intercept_phase, sign_phase, verify_phase, MitmError, PhaseAlignedSignature};
+pub use phase::{blend_rotation, mul_mod_2_256, PhaseRotation};

@@ -1,4 +1,4 @@
-﻿//! Nostr-compatible event semantics with an Arkhe PQC attestation layer.
+//! Nostr-compatible event semantics with an Arkhe PQC attestation layer.
 //!
 //! # Scope and honesty
 //! A native Nostr `event.sig` is BIP-340 Schnorr over secp256k1. That is outside
@@ -12,8 +12,8 @@
 //!    Arkhe network can verify. Standard Nostr relays will not accept this as
 //!    their primary `sig`; it is a complementary Arkhe-side seal.
 
-use arkhe_pqc::sign::{quantum_verify, QuantumSigner, SignatureError};
 use arkhe_pqc::auth_kem::PqcIdentity;
+use arkhe_pqc::sign::{quantum_verify, QuantumSigner, SignatureError};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use sha3::Sha3_256;
@@ -118,14 +118,33 @@ pub struct NostrEvent {
 }
 
 impl NostrEvent {
-    pub fn new(pubkey: &str, created_at: i64, kind: u16, tags: Vec<Vec<String>>, content: &str) -> Self {
+    pub fn new(
+        pubkey: &str,
+        created_at: i64,
+        kind: u16,
+        tags: Vec<Vec<String>>,
+        content: &str,
+    ) -> Self {
         let id = event_id(pubkey, created_at, kind, &tags, content);
-        Self { id, pubkey: pubkey.into(), created_at, kind, tags, content: content.into() }
+        Self {
+            id,
+            pubkey: pubkey.into(),
+            created_at,
+            kind,
+            tags,
+            content: content.into(),
+        }
     }
 
     /// Re-derive and check the NIP-01 id independent of the stored one.
     pub fn verify_id(&self) -> bool {
-        event_id(&self.pubkey, self.created_at, self.kind, &self.tags, &self.content) == self.id
+        event_id(
+            &self.pubkey,
+            self.created_at,
+            self.kind,
+            &self.tags,
+            &self.content,
+        ) == self.id
     }
 }
 
@@ -204,7 +223,7 @@ mod tests {
         arkhe.verify(&signer.public()).expect("seal verifies");
     }
 
-#[test]
+    #[test]
     fn mismatched_public_key_fails() {
         let alice = QuantumSigner::new();
         let bob = QuantumSigner::new();
@@ -218,8 +237,14 @@ mod tests {
         let kem_a = arkhe_pqc::kem::generate_kem_keypair();
         let kem_b = arkhe_pqc::kem::generate_kem_keypair();
         let signer = QuantumSigner::new();
-        let a = PqcIdentity { dsa_public: signer.public(), kem_public: kem_a.encapsulation.clone() };
-        let b = PqcIdentity { dsa_public: signer.public(), kem_public: kem_b.encapsulation.clone() };
+        let a = PqcIdentity {
+            dsa_public: signer.public(),
+            kem_public: kem_a.encapsulation.clone(),
+        };
+        let b = PqcIdentity {
+            dsa_public: signer.public(),
+            kem_public: kem_b.encapsulation.clone(),
+        };
 
         let pa = pqc_to_pubkey(&a);
         let pb = pqc_to_pubkey(&b);
@@ -236,4 +261,3 @@ mod tests {
         assert_eq!(TransportMode::from_health(0.1), TransportMode::UdpFallback);
     }
 }
-

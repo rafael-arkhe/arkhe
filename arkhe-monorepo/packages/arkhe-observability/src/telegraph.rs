@@ -117,7 +117,9 @@ impl TelegraphClient {
                     if let Some(data) = frame.data {
                         let source = data.get("source").and_then(Value::as_str);
                         let is_self = source == Some(SOURCE);
-                        if !is_self && data.get("topic").and_then(Value::as_str) == Some(topic::CONTROL) {
+                        if !is_self
+                            && data.get("topic").and_then(Value::as_str) == Some(topic::CONTROL)
+                        {
                             let metric = data
                                 .get("metric")
                                 .and_then(Value::as_str)

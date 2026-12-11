@@ -51,12 +51,11 @@ pub use constants::*;
 pub use decay::{decay_scaled, decayed, CEILING_X1E4, SCALE_X1E4};
 pub use field_stability::FieldStability;
 pub use ledger::{
-    CoherenceEntry, CoherenceLedger, IntegrityStatus, GENESIS, GRAVITY_1,
-    MAX_HORIZON_WINDOWS,
+    CoherenceEntry, CoherenceLedger, IntegrityStatus, GENESIS, GRAVITY_1, MAX_HORIZON_WINDOWS,
 };
 pub use loopseal::{verify_chain_acyclic, ChainLink, LoopSeal, LoopStatus};
 pub use mcp_stub::{HandoverPayload, McpClient, McpError};
-pub use phi::{Assurance, CoherenceReport, GAP1_INFERIOR, GAP1_SUPERIOR, gap1_satisfied};
+pub use phi::{gap1_satisfied, Assurance, CoherenceReport, GAP1_INFERIOR, GAP1_SUPERIOR};
 pub use quality_report::QualityReport;
 pub use refiner::{IterativeRefiner, RefinerOutcome, RefinerResult};
 pub use validators::{

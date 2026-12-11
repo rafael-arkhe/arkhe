@@ -105,14 +105,20 @@ impl std::fmt::Display for ArkheError {
             ArkheError::BpuNotAvailable => write!(f, "I619 VIOLADO: BPU não disponível"),
             ArkheError::ShardingNotAvailable => write!(f, "I622 VIOLADO: sharding não disponível"),
             ArkheError::InsufficientEnergy { min, actual } => {
-                write!(f, "I623 VIOLADO: energia insuficiente (mín: {min}, actual: {actual})")
+                write!(
+                    f,
+                    "I623 VIOLADO: energia insuficiente (mín: {min}, actual: {actual})"
+                )
             }
             ArkheError::KeyNotFound => write!(f, "I624 VIOLADO: chave não encontrada"),
             ArkheError::KeyPeerMismatch => {
                 write!(f, "I624 VIOLADO: PeerId não corresponde à chave registada")
             }
             ArkheError::KeySignatureInvalid => {
-                write!(f, "I624 VIOLADO: assinatura inválida para a chave registada")
+                write!(
+                    f,
+                    "I624 VIOLADO: assinatura inválida para a chave registada"
+                )
             }
             ArkheError::KeyMessageStale => {
                 write!(f, "I624 VIOLADO: mensagem fora da janela de frescor")
@@ -206,7 +212,11 @@ impl ArkheVerifier {
     }
 
     /// I624 — o PeerId apresentado pela rede deve ser o dono registado do `key_id`.
-    pub fn verify_peer_binding(&self, key_id: &str, peer_id_bytes: &[u8]) -> Result<(), ArkheError> {
+    pub fn verify_peer_binding(
+        &self,
+        key_id: &str,
+        peer_id_bytes: &[u8],
+    ) -> Result<(), ArkheError> {
         let entry = self.key_entry(key_id)?;
         if entry.identity.peer_id().to_bytes() != peer_id_bytes {
             return Err(ArkheError::KeyPeerMismatch);
@@ -287,11 +297,7 @@ mod tests {
             .as_secs()
     }
 
-    fn signed_message(
-        identity: &Identity,
-        timestamp: u64,
-        tamper: bool,
-    ) -> P2PMessage {
+    fn signed_message(identity: &Identity, timestamp: u64, tamper: bool) -> P2PMessage {
         use arkhe_p2p::messages::{Payload, Transaction};
         let mut message = P2PMessage::new(
             &identity.peer_id().to_bytes(),
@@ -317,7 +323,10 @@ mod tests {
         tx.energy_estimate = 5_000_000;
         assert!(matches!(
             v.verify_all(&tx),
-            Err(ArkheError::InsufficientEnergy { min: 5_000_000, actual: 1_000_000 })
+            Err(ArkheError::InsufficientEnergy {
+                min: 5_000_000,
+                actual: 1_000_000
+            })
         ));
     }
 
@@ -340,7 +349,9 @@ mod tests {
         let mut v = ArkheVerifier::new();
         let node = Identity::generate_ed25519();
         v.register_key("node-a", &node);
-        assert!(v.verify_peer_binding("node-a", &node.peer_id().to_bytes()).is_ok());
+        assert!(v
+            .verify_peer_binding("node-a", &node.peer_id().to_bytes())
+            .is_ok());
         assert_eq!(v.peer_id_bytes("node-a"), Some(node.peer_id().to_bytes()));
     }
 
@@ -360,7 +371,9 @@ mod tests {
         let node = Identity::generate_ed25519();
         v.register_key("node-a", &node);
         let message = signed_message(&node, now(), false);
-        assert!(v.verify_signed_message("node-a", &message, now(), 60).is_ok());
+        assert!(v
+            .verify_signed_message("node-a", &message, now(), 60)
+            .is_ok());
     }
 
     #[test]

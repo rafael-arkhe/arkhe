@@ -1,10 +1,11 @@
 //! Rate limiting com janela deslizante.
 //! ✅ F9: Usa VecDeque com limpeza, não Vec crescendo infinitamente.
 
-use serde::{Serialize, Deserialize};
-use chrono::{DateTime, Utc, Duration};
+use chrono::{DateTime, Duration, Utc};
 use dashmap::DashMap;
+use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
+#[cfg(test)]
 use std::sync::Arc;
 
 /// Configuração de rate limit.
@@ -43,10 +44,6 @@ struct RateLimitState {
 }
 
 impl RateLimitState {
-    fn new() -> Self {
-        Self::default()
-    }
-
     /// Remove timestamps fora da janela.
     fn prune(&mut self, window: Duration) {
         let cutoff = Utc::now() - window;
@@ -105,7 +102,10 @@ impl RateLimitState {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RateLimitResult {
     Allowed,
-    Rejected { reason: RejectReason, retry_after_secs: u64 },
+    Rejected {
+        reason: RejectReason,
+        retry_after_secs: u64,
+    },
 }
 
 /// Razão da rejeição.
@@ -173,7 +173,10 @@ mod tests {
         assert_eq!(rl.check("s1", 100), RateLimitResult::Allowed);
         assert_eq!(rl.check("s1", 100), RateLimitResult::Allowed);
         assert_eq!(rl.check("s1", 100), RateLimitResult::Allowed);
-        assert!(matches!(rl.check("s1", 100), RateLimitResult::Rejected { .. }));
+        assert!(matches!(
+            rl.check("s1", 100),
+            RateLimitResult::Rejected { .. }
+        ));
     }
 
     #[test]
@@ -185,10 +188,13 @@ mod tests {
             max_errors: 5,
         });
         assert_eq!(rl.check("s1", 300), RateLimitResult::Allowed);
-        assert!(matches!(rl.check("s1", 300), RateLimitResult::Rejected {
-            reason: RejectReason::TokenBudget,
-            ..
-        }));
+        assert!(matches!(
+            rl.check("s1", 300),
+            RateLimitResult::Rejected {
+                reason: RejectReason::TokenBudget,
+                ..
+            }
+        ));
     }
 
     #[test]
@@ -201,10 +207,13 @@ mod tests {
         });
         rl.record_error("s1");
         rl.record_error("s1");
-        assert!(matches!(rl.check("s1", 10), RateLimitResult::Rejected {
-            reason: RejectReason::ErrorLimit,
-            retry_after_secs: 60,
-        }));
+        assert!(matches!(
+            rl.check("s1", 10),
+            RateLimitResult::Rejected {
+                reason: RejectReason::ErrorLimit,
+                retry_after_secs: 60,
+            }
+        ));
     }
 
     #[test]
@@ -217,7 +226,10 @@ mod tests {
         });
         assert_eq!(rl.check("a", 100), RateLimitResult::Allowed);
         assert_eq!(rl.check("a", 100), RateLimitResult::Allowed);
-        assert!(matches!(rl.check("a", 100), RateLimitResult::Rejected { .. }));
+        assert!(matches!(
+            rl.check("a", 100),
+            RateLimitResult::Rejected { .. }
+        ));
         // Outro principal não é afetado
         assert_eq!(rl.check("b", 100), RateLimitResult::Allowed);
     }
@@ -245,9 +257,7 @@ mod tests {
         let mut handles = Vec::new();
         for _ in 0..10 {
             let rl = rl.clone();
-            handles.push(tokio::spawn(async move {
-                rl.check("concurrent", 100)
-            }));
+            handles.push(tokio::spawn(async move { rl.check("concurrent", 100) }));
         }
 
         for h in handles {

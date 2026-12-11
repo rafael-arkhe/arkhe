@@ -31,6 +31,8 @@ pub enum RsiError {
     #[error("candidate {0:?} has not yet reached approval quorum")]
     ApprovalPending(Digest),
 
-    #[error("record hash does not match its own content — declared {declared:?}, computed {computed:?}")]
+    #[error(
+        "record hash does not match its own content — declared {declared:?}, computed {computed:?}"
+    )]
     RecordHashMismatch { declared: Digest, computed: Digest },
 }

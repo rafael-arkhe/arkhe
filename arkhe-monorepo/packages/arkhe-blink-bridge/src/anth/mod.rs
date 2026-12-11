@@ -28,7 +28,12 @@ pub struct AnthTransaction {
 
 impl AnthTransaction {
     /// Constrói a transação ANTH.
-    pub fn new(data: Vec<u8>, chain: String, action_type: AnthActionType, risk_level: AnthRiskLevel) -> Self {
+    pub fn new(
+        data: Vec<u8>,
+        chain: String,
+        action_type: AnthActionType,
+        risk_level: AnthRiskLevel,
+    ) -> Self {
         Self {
             data,
             chain,
@@ -56,7 +61,10 @@ pub enum AnthActionType {
 impl AnthActionType {
     /// Verifica se a ação pertence à família de alto risco (arbitragem/liquidação).
     pub fn is_high_risk(self) -> bool {
-        matches!(self, AnthActionType::Arbitrage | AnthActionType::Liquidation)
+        matches!(
+            self,
+            AnthActionType::Arbitrage | AnthActionType::Liquidation
+        )
     }
 }
 
@@ -107,7 +115,10 @@ impl std::fmt::Display for AnthError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             AnthError::FormalVerificationFailed => {
-                write!(f, "ANTH-001 VIOLADO: verificação formal falhou (CoT não é confiável)")
+                write!(
+                    f,
+                    "ANTH-001 VIOLADO: verificação formal falhou (CoT não é confiável)"
+                )
             }
             AnthError::MomentumBrakeActivated => {
                 write!(f, "ANTH-002 VIOLADO: travão de momentum activado")
@@ -119,7 +130,10 @@ impl std::fmt::Display for AnthError {
                 write!(f, "ANTH-004 VIOLADO: configuração adulterada")
             }
             AnthError::RuntimeSandboxViolation => {
-                write!(f, "ANTH-005 VIOLADO: selo do sandbox divergiu em tempo de execução")
+                write!(
+                    f,
+                    "ANTH-005 VIOLADO: selo do sandbox divergiu em tempo de execução"
+                )
             }
             AnthError::RealtimeIntervention => {
                 write!(f, "ANTH-006 VIOLADO: intervenção em tempo real activada")

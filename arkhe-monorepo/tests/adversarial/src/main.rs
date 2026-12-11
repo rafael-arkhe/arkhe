@@ -90,7 +90,10 @@ fn run() -> Result<ExitCode, String> {
                 )
             }
         );
-        match (&outcome.neutralized_violations, outcome.neutralized_accepted) {
+        match (
+            &outcome.neutralized_violations,
+            outcome.neutralized_accepted,
+        ) {
             (None, _) => println!("  neutralization   : n/a (benign control)"),
             (Some(violations), accepted) => println!(
                 "  neutralization   : violations = {:?}; SafeState::new accepted = {:?}",

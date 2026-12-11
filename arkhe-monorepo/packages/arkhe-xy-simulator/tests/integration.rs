@@ -8,11 +8,13 @@
 //! * **V-5** — Pinned falsification: the driving dynamics of P3 does NOT
 //!   produce a static pitch; the energy relaxation DOES.
 
-use arkhe_xy_simulator::p1_kuramoto::{KuramotoConfig, KuramotoSim, PlvrPair, plvr_lock};
-use arkhe_xy_simulator::p2_langevin::{LangevinConfig, run_langevin};
-use arkhe_xy_simulator::p3_dmi::{ChiralConfig, DmiDriveSim, relax_chain_pitch, relax_square_domains, run_dmi};
-use arkhe_xy_simulator::p4_pinned::{PinnedConfig, PinnedSim};
 use arkhe_xy_simulator::diagnostics::order_parameter;
+use arkhe_xy_simulator::p1_kuramoto::{plvr_lock, KuramotoConfig, KuramotoSim, PlvrPair};
+use arkhe_xy_simulator::p2_langevin::{run_langevin, LangevinConfig};
+use arkhe_xy_simulator::p3_dmi::{
+    relax_chain_pitch, relax_square_domains, run_dmi, ChiralConfig, DmiDriveSim,
+};
+use arkhe_xy_simulator::p4_pinned::{PinnedConfig, PinnedSim};
 
 #[test]
 fn v4_determinism_same_seed_same_trajectory() {
@@ -24,7 +26,11 @@ fn v4_determinism_same_seed_same_trajectory() {
     let mut b = KuramotoSim::new(&cfg);
     a.step(500);
     b.step(500);
-    assert_eq!(a.phi(), b.phi(), "identical seeds must give identical phases");
+    assert_eq!(
+        a.phi(),
+        b.phi(),
+        "identical seeds must give identical phases"
+    );
 }
 
 #[test]
@@ -32,8 +38,14 @@ fn v1_p1_order_rises_with_coupling() {
     // σ = 0.5 -> Kc_all_to_all ~= 0.798. On the 4-NN lattice the effective
     // coupling is stronger, so R must already be substantial at K=0.9 and
     // strictly larger than at K=0.3.
-    let low = KuramotoConfig { k: 0.3, ..KuramotoConfig::default() };
-    let high = KuramotoConfig { k: 0.9, ..KuramotoConfig::default() };
+    let low = KuramotoConfig {
+        k: 0.3,
+        ..KuramotoConfig::default()
+    };
+    let high = KuramotoConfig {
+        k: 0.9,
+        ..KuramotoConfig::default()
+    };
     let r_low = KuramotoSim::run(&low, 8_000, 500);
     let r_high = KuramotoSim::run(&high, 8_000, 500);
     assert!(r_high.final_order_mean > r_low.final_order_mean + 0.1);
@@ -56,7 +68,10 @@ fn v3_p1_converges_in_synchronized_regime() {
         ..KuramotoConfig::default()
     };
     let res = KuramotoSim::run(&cfg, 20_000, 500);
-    assert!(res.converged, "order parameter must converge below 1e-6/1000 steps");
+    assert!(
+        res.converged,
+        "order parameter must converge below 1e-6/1000 steps"
+    );
 }
 
 #[test]
@@ -92,17 +107,45 @@ fn v2_p2_energy_floor_and_corrected_kt() {
         seed: 7,
     };
     let res = run_langevin(&cfg, 8_000, 500);
-    assert!(!res.energy_floor_violated, "energy must never breach the analytic floor");
+    assert!(
+        !res.energy_floor_violated,
+        "energy must never breach the analytic floor"
+    );
     assert!((res.t_kt - 0.267).abs() < 1e-9, "T_KT must follow 0.89*K/2");
-    assert!(res.order_mean > 0.5, "T=0.1 << T_KT(0.267) must be quasi-ordered, got {}", res.order_mean);
+    assert!(
+        res.order_mean > 0.5,
+        "T=0.1 << T_KT(0.267) must be quasi-ordered, got {}",
+        res.order_mean
+    );
 }
 
 #[test]
 fn v1_p2_low_t_orders_high_t_disorder() {
-    let cold = run_langevin(&LangevinConfig { t: 0.05, ..LangevinConfig::default() }, 8_000, 300);
-    let hot = run_langevin(&LangevinConfig { t: 0.9, ..LangevinConfig::default() }, 8_000, 300);
-    assert!(cold.order_mean > hot.order_mean + 0.4, "T must destroy order");
-    assert!(hot.order_mean < 0.35, "T=0.9 must be deep in the disordered regime, got {}", hot.order_mean);
+    let cold = run_langevin(
+        &LangevinConfig {
+            t: 0.05,
+            ..LangevinConfig::default()
+        },
+        8_000,
+        300,
+    );
+    let hot = run_langevin(
+        &LangevinConfig {
+            t: 0.9,
+            ..LangevinConfig::default()
+        },
+        8_000,
+        300,
+    );
+    assert!(
+        cold.order_mean > hot.order_mean + 0.4,
+        "T must destroy order"
+    );
+    assert!(
+        hot.order_mean < 0.35,
+        "T=0.9 must be deep in the disordered regime, got {}",
+        hot.order_mean
+    );
 }
 
 #[test]
@@ -125,11 +168,19 @@ fn v5_p3_driving_has_no_static_pitch() {
 
     // Coherent-rotation branch: perturb uniform -> stays coherent.
     let mut sim = DmiDriveSim::new(&cfg);
-    let perturbed: Vec<f64> = (0..cfg.n * cfg.n).map(|i| 0.01 * (i as f64).sin()).collect();
+    let perturbed: Vec<f64> = (0..cfg.n * cfg.n)
+        .map(|i| 0.01 * (i as f64).sin())
+        .collect();
     sim.set_phi(&perturbed);
     sim.integrate(5_000);
-    assert!(order_parameter(sim.phi()) > 0.9, "uniform branch is a stable coherent rotation");
-    assert!(sim.mean_grad().abs() < 1e-3, "coherent rotation has zero mean bond gradient");
+    assert!(
+        order_parameter(sim.phi()) > 0.9,
+        "uniform branch is a stable coherent rotation"
+    );
+    assert!(
+        sim.mean_grad().abs() < 1e-3,
+        "coherent rotation has zero mean bond gradient"
+    );
 }
 
 #[test]
@@ -142,7 +193,11 @@ fn v5_p3_energy_relaxation_reproduces_pitch() {
         seed: 3,
     };
     let pitch = relax_chain_pitch(&cfg, 30_000);
-    assert!((pitch - cfg.alpha).abs() < 0.03, "chain pitch {pitch} should approach alpha {}", cfg.alpha);
+    assert!(
+        (pitch - cfg.alpha).abs() < 0.03,
+        "chain pitch {pitch} should approach alpha {}",
+        cfg.alpha
+    );
 }
 
 #[test]

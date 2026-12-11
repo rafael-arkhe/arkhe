@@ -98,7 +98,6 @@ impl MissionSafetyKernel {
         let latency_penalty = (perception.latency_ms as f64 / 2000.0).min(1.0);
         (0.7 * integrity + 0.3 * (1.0 - latency_penalty)).clamp(0.0, 1.0)
     }
-
 }
 
 /// Grade of a perception under the iGuard confidence bounds.
@@ -212,11 +211,7 @@ impl IguardWebhookListener {
         let handle = tokio::spawn(async move {
             let _ = axum::serve(listener, app).await;
         });
-        Ok(Self {
-            addr,
-            last,
-            handle,
-        })
+        Ok(Self { addr, last, handle })
     }
 
     /// Address the endpoint is bound to.
@@ -281,7 +276,10 @@ mod tests {
         assert_eq!(r.regime, ArousalRegime::Coma);
         assert_eq!(k.daemon().regime(), ArousalRegime::Coma);
         let integrity = k.daemon().current_integrity();
-        assert!(integrity.success_rate < 1.0, "v0.4.3: cycle must be recorded");
+        assert!(
+            integrity.success_rate < 1.0,
+            "v0.4.3: cycle must be recorded"
+        );
         assert!(integrity.open_loops >= 1);
     }
 
@@ -302,9 +300,6 @@ mod tests {
         let url = format!("http://{}/iguard", listener.addr());
         let resp = k.notify_webhook(&url, alert.clone()).await.expect("notify");
         assert!(resp.accepted);
-        assert_eq!(
-            listener.last_alert().expect("received").action_id,
-            "probe"
-        );
+        assert_eq!(listener.last_alert().expect("received").action_id, "probe");
     }
 }

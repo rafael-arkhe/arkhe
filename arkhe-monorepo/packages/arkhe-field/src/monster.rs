@@ -268,10 +268,7 @@ impl TOONChainMonster {
         }
         let last = self.anchors.last().expect("não-vazia");
         let last_ok = last.sporadic == MONSTER_NAME && last.completes_g3 == Some(true);
-        let no_negatives = self
-            .anchors
-            .iter()
-            .all(|a| a.completes_g3 != Some(false));
+        let no_negatives = self.anchors.iter().all(|a| a.completes_g3 != Some(false));
         last_ok && no_negatives
     }
 
@@ -344,7 +341,11 @@ mod tests {
         let mut c = TOONChainMonster::new();
         c.append("M22", Some(true));
         let recomputed_alone = ToonAnchor::hash_of(None, "M22", Some(true));
-        assert_eq!(recomputed_alone, c.anchors()[0].block_hash, "selo radicular");
+        assert_eq!(
+            recomputed_alone,
+            c.anchors()[0].block_hash,
+            "selo radicular"
+        );
         // O selo da âncora 0 usa prev=Some(hash da anterior), diferente do caso raiz:
         c.append(MONSTER_NAME, Some(true));
         let second = &c.anchors()[1];

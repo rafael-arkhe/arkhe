@@ -1,7 +1,5 @@
+use crate::{InferenceRequest, InferenceResponse, InferenceResult, ModelId, StreamChunk};
 use async_trait::async_trait;
-use crate::{
-    InferenceRequest, InferenceResponse, InferenceResult, ModelId, StreamChunk,
-};
 use tokio::sync::mpsc;
 
 /// Trait principal do motor de inferência.
@@ -37,8 +35,12 @@ pub trait InferenceEngine: Send + Sync {
     }
 
     /// Verifica se o motor está pronto para inferência.
-    fn is_ready(&self) -> bool { true }
+    fn is_ready(&self) -> bool {
+        true
+    }
 
     /// Retorna o número máximo de tokens de contexto.
-    fn max_context_tokens(&self) -> u32 { 4096 }
+    fn max_context_tokens(&self) -> u32 {
+        4096
+    }
 }
