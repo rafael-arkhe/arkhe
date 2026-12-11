@@ -70,4 +70,4 @@
 - `bloco_1057/bloco_1057.json` — registro ratificado (selo `…-2026-09-09`).
 - `bloco_1055/bloco_1055_errata_ratificada.json` — errata ratificada (hash real).
 - `bloco_1056/bloco_1056_errata_ratificada.json` — errata ratificada + recusa de correção de tipo (precedente de honestidade).
-- `tools/ci/check_invariants.sh`, `.github/workflows/audit-namespace.yml` — portão de namespace.
+- `tools/ci/check_invariants.sh` (executado pelo workflow raiz `.github/workflows/lint-guardrails.yml` e pelo hook opcional `.githooks/pre-commit`) — portão de namespace.

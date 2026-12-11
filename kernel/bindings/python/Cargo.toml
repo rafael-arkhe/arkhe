@@ -8,5 +8,3 @@ description = "ARKHE Python bindings (PyO3)"
 crate-type = ["cdylib"]
 
 [dependencies]
-serde.workspace = true
-serde_json.workspace = true

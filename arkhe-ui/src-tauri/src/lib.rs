@@ -46,11 +46,23 @@
 
 use std::io::Read;
 
-use arkhe_verify::gguf::{parse_header, GgufHeaderReport, Sha256Hasher, HEADER_LEN};
+use arkhe_verify::gguf::{
+    parse_header, verify_model_attestation as core_verify_model_attestation, GgufAttestationReport,
+    GgufHeaderReport, Sha256Hasher, HEADER_LEN,
+};
+use arkhe_verify::TrustRoot;
 use serde::Serialize;
 
 /// Tamanho fixo do buffer de leitura em streaming (64 KiB).
 const INSPECT_CHUNK_BYTES: usize = 64 * 1024;
+
+/// Limite máximo de tamanho de ficheiro para `verify_model_attestation` (256 MiB).
+///
+/// `arkhe_verify::gguf::verify_model_attestation` carrega os bytes do modelo em
+/// memória (e decodifica `payload_b64` para confirmar identidade de bytes). Este
+/// limite impede exaustão de RAM caso o utilizador aponte para um modelo de
+/// vários GB; a inspecção (`inspect_gguf_model`) continua em streaming de 64 KiB.
+const MAX_VERIFY_MODEL_BYTES: u64 = 256 * 1024 * 1024;
 
 /// O que a app recebe ao inspeccionar um modelo.
 ///
@@ -176,6 +188,69 @@ async fn inspect_gguf_model(path: String) -> Result<ModelInspection, String> {
         .map_err(|err| format!("não foi possível ler {path_for_err}: {err}"))?
 }
 
+/// Lê o ficheiro do modelo até `max_bytes` e delega a verificação ligada a
+/// `arkhe_verify::gguf::verify_model_attestation`.
+///
+/// Verifica tanto `metadata().len()` como o total efectivo lido (via `take(max_bytes + 1)`),
+/// garantindo que um ficheiro maior do que o limite ou em crescimento não esgota a memória.
+fn verify_model_attestation_file(
+    path: String,
+    attestation_json: String,
+    trust_root_json: String,
+    max_bytes: u64,
+) -> Result<GgufAttestationReport, String> {
+    let file =
+        std::fs::File::open(&path).map_err(|err| format!("não foi possível ler {path}: {err}"))?;
+    let metadata = file
+        .metadata()
+        .map_err(|err| format!("não foi possível ler {path}: {err}"))?;
+    if !metadata.is_file() {
+        return Err(format!("não foi possível ler {path}: o caminho não é um ficheiro regular"));
+    }
+    if metadata.len() > max_bytes {
+        return Err(format!(
+            "ficheiro excede o limite de {max_bytes} bytes para verificação ligada em memória ({} bytes)",
+            metadata.len()
+        ));
+    }
+
+    let trust_root = TrustRoot::parse(&trust_root_json)
+        .map_err(|err| format!("trust root inválido: {err}"))?;
+
+    let mut bytes = Vec::with_capacity(metadata.len() as usize);
+    file.take(max_bytes.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(|err| format!("não foi possível ler {path}: {err}"))?;
+    if bytes.len() as u64 > max_bytes {
+        return Err(format!(
+            "ficheiro excede o limite de {max_bytes} bytes para verificação ligada em memória"
+        ));
+    }
+
+    Ok(core_verify_model_attestation(
+        &bytes,
+        &attestation_json,
+        &trust_root,
+    ))
+}
+
+/// Lê o modelo do disco (com limite de 256 MiB) e delega a verificação ligada
+/// (`header`, `link`, `payload_is_model`, `attestation`) a
+/// `arkhe_verify::gguf::verify_model_attestation`.
+#[tauri::command]
+async fn verify_model_attestation(
+    path: String,
+    attestation_json: String,
+    trust_root_json: String,
+) -> Result<GgufAttestationReport, String> {
+    let path_for_err = path.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        verify_model_attestation_file(path, attestation_json, trust_root_json, MAX_VERIFY_MODEL_BYTES)
+    })
+    .await
+    .map_err(|err| format!("não foi possível ler {path_for_err}: {err}"))?
+}
+
 /// A fronteira do IPC: a lista dos comandos que o frontend pode invocar.
 ///
 /// Um comando `#[tauri::command]` que não esteja nesta lista existe como função
@@ -208,7 +283,10 @@ async fn inspect_gguf_model(path: String) -> Result<ModelInspection, String> {
 /// resultado seria devolver um builder **sem** os comandos registados.
 #[must_use]
 pub fn registar_comandos<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
-    builder.invoke_handler(tauri::generate_handler![inspect_gguf_model])
+    builder.invoke_handler(tauri::generate_handler![
+        inspect_gguf_model,
+        verify_model_attestation
+    ])
 }
 
 /// Arranca a janela da app.
@@ -388,5 +466,98 @@ mod tests {
             tauri::async_runtime::block_on(inspect_gguf_model(dir.to_string_lossy().into_owned()))
                 .expect_err("directoria tem de ser Err");
         assert!(erro.contains("não foi possível ler"), "erro inesperado: {erro}");
+    }
+
+    const TEST_GGUF_ATTESTATION_JSON: &str = r#"{"payload_b64":"R0dVRgMAAAABAAAAAAAAAAIAAAAAAAAAqrvM3Q==","payload_sha256_hex":"a55ef674ce3d379bbfe58c512d000f5379234a7353895221b30028df5e1a02fb","merkle_leaf_index":1,"merkle_tree_size":3,"merkle_proof_hex":"2f4cb6916fa42005660d363b5da123f6afda6e64f0297462c1e61352215d5ac9288d5fe50b01d49b25c1610e3979545e7795403e825a0e7031aafbd811b7cf4b","merkle_root_hex":"805bc1a03715dd31fcb0414d77264509e0e1fccb081a3184cdf38be8852bb54b","signer_public_key_hex":"d54207da194977dcf46adbfec2bc2e75b52d5a8a42184fedfdc00024f0e3e8da","signature_hex":"a2b0f6ec682e2b20a785598ed17c3599a9bdfc12fd797484b75f3e3afff0d2f1dc9535b76aa0d9c174bdbc6a2878f41bd213634593e8579cc5a6706cae756509","witnesses":[{"public_key_hex":"511c34a1a2cb521df16bb246b8de8e7997ce235c7e76b22a3d7503a24819dd8a","signature_hex":"b9e1b7760070972381f26ae104b58de1c8b336320b16daa4aad3bb923f1840da4afedc42a43501a42b719b8c0ed599127eab06e9459dd241ec6ddeb4e0aa6707"},{"public_key_hex":"31debe55d37c722768b137131caa6087080b2e0b60b94bd785d14575cfa498bc","signature_hex":"78ab24b5438b4bb61c9ff9448b82a7a62e77720298529abd454ac3aa9e1d3cc0771ba15dd405ff3e3f9aa4230958e58ff43d52c66f9f46a11ee173260bcd8d09"}],"quorum_threshold":2}"#;
+    const TEST_GGUF_TRUST_ROOT_JSON: &str = r#"["d54207da194977dcf46adbfec2bc2e75b52d5a8a42184fedfdc00024f0e3e8da","511c34a1a2cb521df16bb246b8de8e7997ce235c7e76b22a3d7503a24819dd8a","31debe55d37c722768b137131caa6087080b2e0b60b94bd785d14575cfa498bc"]"#;
+
+    fn synthetic_gguf_bytes() -> Vec<u8> {
+        let mut bytes = Vec::with_capacity(28);
+        bytes.extend_from_slice(&arkhe_verify::gguf::GGUF_MAGIC);
+        bytes.extend_from_slice(&3u32.to_le_bytes());
+        bytes.extend_from_slice(&1i64.to_le_bytes());
+        bytes.extend_from_slice(&2i64.to_le_bytes());
+        bytes.extend_from_slice(&[0xAA, 0xBB, 0xCC, 0xDD]);
+        bytes
+    }
+
+    #[test]
+    fn verifica_atestacao_ligada_de_modelo_valido() {
+        let caminho = caminho_temporario("gguf-valido.bin");
+        std::fs::write(&caminho, synthetic_gguf_bytes()).expect("escrever fixture");
+
+        let report = tauri::async_runtime::block_on(verify_model_attestation(
+            caminho.to_string_lossy().into_owned(),
+            TEST_GGUF_ATTESTATION_JSON.to_string(),
+            TEST_GGUF_TRUST_ROOT_JSON.to_string(),
+        ))
+        .expect("verificação ligada válida não é Err");
+
+        assert!(report.ok);
+        assert!(report.header.ok);
+        assert!(report.link.as_ref().is_some_and(|link| link.ok));
+        assert!(report.payload_is_model);
+        assert!(report.attestation.ok);
+        assert!(report.error.is_none());
+
+        std::fs::remove_file(&caminho).expect("remover fixture");
+    }
+
+    #[test]
+    fn verifica_atestacao_rejeita_modelo_divergente() {
+        let caminho = caminho_temporario("gguf-divergente.bin");
+        let mut alterado = synthetic_gguf_bytes();
+        *alterado.last_mut().expect("bytes não vazios") ^= 0xFF;
+        std::fs::write(&caminho, alterado).expect("escrever fixture");
+
+        let report = tauri::async_runtime::block_on(verify_model_attestation(
+            caminho.to_string_lossy().into_owned(),
+            TEST_GGUF_ATTESTATION_JSON.to_string(),
+            TEST_GGUF_TRUST_ROOT_JSON.to_string(),
+        ))
+        .expect("divergência de modelo é resultado, não Err");
+
+        assert!(!report.ok);
+        assert!(report.header.ok);
+        assert!(report.link.as_ref().is_some_and(|link| !link.ok));
+        assert!(!report.payload_is_model);
+        assert!(report.error.is_some());
+
+        std::fs::remove_file(&caminho).expect("remover fixture");
+    }
+
+    #[test]
+    fn verifica_atestacao_recusa_ficheiro_acima_do_limite() {
+        let caminho = caminho_temporario("gguf-grande.bin");
+        std::fs::write(&caminho, synthetic_gguf_bytes()).expect("escrever fixture");
+
+        let erro = verify_model_attestation_file(
+            caminho.to_string_lossy().into_owned(),
+            TEST_GGUF_ATTESTATION_JSON.to_string(),
+            TEST_GGUF_TRUST_ROOT_JSON.to_string(),
+            16,
+        )
+        .expect_err("ficheiro acima do limite tem de ser recusado");
+
+        assert!(erro.contains("excede o limite"), "erro inesperado: {erro}");
+
+        std::fs::remove_file(&caminho).expect("remover fixture");
+    }
+
+    #[test]
+    fn verifica_atestacao_recusa_trust_root_invalido() {
+        let caminho = caminho_temporario("gguf-tr-invalido.bin");
+        std::fs::write(&caminho, synthetic_gguf_bytes()).expect("escrever fixture");
+
+        let erro = tauri::async_runtime::block_on(verify_model_attestation(
+            caminho.to_string_lossy().into_owned(),
+            TEST_GGUF_ATTESTATION_JSON.to_string(),
+            "nao e json".to_string(),
+        ))
+        .expect_err("trust root inválido tem de ser Err");
+
+        assert!(erro.contains("trust root inválido"), "erro inesperado: {erro}");
+
+        std::fs::remove_file(&caminho).expect("remover fixture");
     }
 }
