@@ -332,9 +332,7 @@ mod tests {
     use super::*;
     use crate::encoding::encode_hex;
     use crate::merkle::merkle_root_from_leaves;
-    use ct_merkle::mem_backed_tree::MemoryBackedTree;
     use ed25519_dalek::{Signer, SigningKey};
-    use sha2::Sha256;
 
     fn signing_key(seed: u8) -> SigningKey {
         SigningKey::from_bytes(&[seed; 32])
@@ -358,13 +356,14 @@ mod tests {
         let payload = leaves[2].clone();
         let leaf_index = 2u64;
 
-        let mut tree = MemoryBackedTree::<Sha256, Vec<u8>>::new();
-        for leaf in &leaves {
-            tree.push(leaf.clone());
-        }
-        let tree_size = tree.len();
+        let tree_size = leaves.len() as u64;
         let root = merkle_root_from_leaves(&leaves);
-        let proof = tree.prove_inclusion(leaf_index as usize).as_bytes().to_vec();
+        let proof: Vec<u8> =
+            arkhe_verify_primitives::merkle::inclusion_proof(&leaves, leaf_index as usize)
+                .expect("valid leaf index")
+                .into_iter()
+                .flatten()
+                .collect();
 
         let digest = sha256_bytes(&payload);
         let subject = attestation_subject(&digest, &root, leaf_index, tree_size);
