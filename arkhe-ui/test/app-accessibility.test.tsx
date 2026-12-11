@@ -255,10 +255,11 @@ describe('App accessibility — live regions, aria-busy, and focusable failure d
     for (const detail of details) {
       expect(detail.getAttribute('tabindex')).toBe('0');
       expect(detail.getAttribute('role')).toBe('region');
-      expect(detail.getAttribute('aria-label')).toBe('Detalhes do erro');
+      expect(detail.getAttribute('aria-label')).toMatch(/^Detalhes do erro/);
       detail.focus();
       expect(document.activeElement).toBe(detail);
     }
+    expect(new Set(details.map((d) => d.getAttribute('aria-label'))).size).toBe(details.length);
   });
 
   it('mantém os cartões de resultado com role="status" e cobre estados de relatório, inspecção e actualização', async () => {

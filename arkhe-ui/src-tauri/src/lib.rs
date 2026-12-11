@@ -31,12 +31,13 @@
 //!
 //! # O que este casco **não** faz
 //!
-//! - Não expõe a atestação completa. O delegate natural seguinte é
-//!   `arkhe_verify::gguf::verify_model_attestation`, que confere a ligação
-//!   modelo ↔ atestação; esta fase expõe só a inspecção do modelo.
 //! - Não abre diálogo de ficheiros. O caminho chega como `String` do
 //!   frontend; não há permissão de filesystem nem plugin de diálogo
 //!   configurados. Ver a nota de segurança em [`inspect_gguf_model`].
+//! - Não suporta atestação em memória acima de [`MAX_ATTESTATION_MODEL_BYTES`]
+//!   (64 MiB), porque `arkhe_verify::gguf::verify_model_attestation` carrega os
+//!   bytes do modelo e o `payload_b64` descodificado em memória. Para ficheiros
+//!   maiores, `inspect_gguf_model` continua a fazer streaming em blocos de 64 KiB.
 //! - Não traz arte. Existe um `icons/icon.ico` **provisório** — um losango
 //!   geométrico gerado por aritmética, que existe porque o `tauri-build` o exige
 //!   em tempo de build-script no Windows. Não é um recurso de marca e tem de ser
@@ -44,11 +45,25 @@
 
 use std::io::Read;
 
-use arkhe_verify::gguf::{parse_header, GgufHeaderReport, Sha256Hasher, HEADER_LEN};
+use arkhe_verify::gguf::{
+    parse_header, verify_model_attestation, GgufAttestationReport, GgufHeaderReport, Sha256Hasher,
+    HEADER_LEN,
+};
+use arkhe_verify::TrustRoot;
 use serde::Serialize;
 
 /// Tamanho fixo do buffer de leitura em streaming (64 KiB).
 const INSPECT_CHUNK_BYTES: usize = 64 * 1024;
+
+/// Limite rígido de tamanho (64 MiB) para leitura em memória em
+/// `verify_gguf_attestation`.
+///
+/// `arkhe_verify::gguf::verify_model_attestation` carrega em memória tanto os
+/// bytes do modelo como o `payload_b64` descodificado da atestação; impor este
+/// tecto antes de ler o ficheiro evita esgotar a memória em modelos de vários
+/// GB, que continuam a poder ser inspeccionados em streaming por
+/// `inspect_gguf_model`.
+pub const MAX_ATTESTATION_MODEL_BYTES: u64 = 64 * 1024 * 1024;
 
 /// O que a app recebe ao inspeccionar um modelo.
 ///
@@ -174,6 +189,97 @@ async fn inspect_gguf_model(path: String) -> Result<ModelInspection, String> {
         .map_err(|err| format!("não foi possível ler {path_for_err}: {err}"))?
 }
 
+/// O que a app recebe ao verificar um modelo GGUF contra uma atestação.
+///
+/// Ecoa `path` e `bytes` no topo e achata (`#[serde(flatten)]`) todos os campos
+/// de [`GgufAttestationReport`] (`ok`, `header`, `model_digest_hex`,
+/// `declared_payload_digest_hex`, `link`, `payload_is_model`, `attestation`,
+/// `error`) sem duplicar nenhuma lógica de verificação.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ModelAttestation {
+    /// O caminho que foi lido, ecoado de volta.
+    pub path: String,
+    /// Quantos bytes foram lidos do ficheiro do modelo.
+    pub bytes: usize,
+    /// O relatório completo produzido por `arkhe_verify::gguf::verify_model_attestation`.
+    #[serde(flatten)]
+    pub report: GgufAttestationReport,
+}
+
+/// Lê o ficheiro do modelo com limite explícito de tamanho, interpreta o trust
+/// root e delega a verificação completa a [`verify_model_attestation`].
+fn verify_gguf_attestation_file(
+    path: String,
+    attestation_json: String,
+    trust_root_json: String,
+    max_bytes: u64,
+) -> Result<ModelAttestation, String> {
+    let file =
+        std::fs::File::open(&path).map_err(|err| format!("não foi possível ler {path}: {err}"))?;
+    let metadata = file
+        .metadata()
+        .map_err(|err| format!("não foi possível ler {path}: {err}"))?;
+
+    if metadata.is_dir() {
+        return Err(format!(
+            "não foi possível ler {path}: o caminho é uma directoria"
+        ));
+    }
+
+    let file_len = metadata.len();
+    if file_len > max_bytes {
+        return Err(format!(
+            "não foi possível verificar {path}: o ficheiro tem {file_len} bytes, acima do limite de {max_bytes} bytes para atestação em memória; use a inspecção de modelo para ficheiros grandes"
+        ));
+    }
+
+    let trust_root = TrustRoot::parse(&trust_root_json)
+        .map_err(|err| format!("trust root inválido: {err}"))?;
+
+    let mut bytes = Vec::with_capacity(usize::try_from(file_len).unwrap_or(0));
+    file.take(max_bytes.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(|err| format!("não foi possível ler {path}: {err}"))?;
+
+    if (bytes.len() as u64) > max_bytes {
+        return Err(format!(
+            "não foi possível verificar {path}: o ficheiro excede o limite de {max_bytes} bytes para atestação em memória; use a inspecção de modelo para ficheiros grandes"
+        ));
+    }
+
+    let report = verify_model_attestation(&bytes, &attestation_json, &trust_root);
+    Ok(ModelAttestation {
+        path,
+        bytes: bytes.len(),
+        report,
+    })
+}
+
+/// Lê um modelo GGUF do disco (até [`MAX_ATTESTATION_MODEL_BYTES`]) e verifica-o
+/// contra `attestation_json` e `trust_root_json` delegando integralmente a
+/// `arkhe_verify::gguf::verify_model_attestation`.
+///
+/// Mantida privada pela mesma razão de [`inspect_gguf_model`] (`#[tauri::command]`
+/// gera um macro local no módulo e `pub` provoca E0255).
+#[tauri::command]
+async fn verify_gguf_attestation(
+    path: String,
+    attestation_json: String,
+    trust_root_json: String,
+) -> Result<ModelAttestation, String> {
+    let path_for_err = path.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        verify_gguf_attestation_file(
+            path,
+            attestation_json,
+            trust_root_json,
+            MAX_ATTESTATION_MODEL_BYTES,
+        )
+    })
+    .await
+    .map_err(|err| format!("não foi possível ler {path_for_err}: {err}"))?
+}
+
 /// A fronteira do IPC: a lista dos comandos que o frontend pode invocar.
 ///
 /// Um comando `#[tauri::command]` que não esteja nesta lista existe como função
@@ -206,7 +312,10 @@ async fn inspect_gguf_model(path: String) -> Result<ModelInspection, String> {
 /// resultado seria devolver um builder **sem** os comandos registados.
 #[must_use]
 pub fn registar_comandos<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
-    builder.invoke_handler(tauri::generate_handler![inspect_gguf_model])
+    builder.invoke_handler(tauri::generate_handler![
+        inspect_gguf_model,
+        verify_gguf_attestation
+    ])
 }
 
 /// Arranca a janela da app.
@@ -384,6 +493,41 @@ mod tests {
         let erro =
             tauri::async_runtime::block_on(inspect_gguf_model(dir.to_string_lossy().into_owned()))
                 .expect_err("directoria tem de ser Err");
+        assert!(erro.contains("não foi possível ler"), "erro inesperado: {erro}");
+    }
+
+    /// `verify_gguf_attestation_file` recusa ficheiros acima do tecto antes de
+    /// os carregar em memória.
+    #[test]
+    fn atestacao_recusa_ficheiro_acima_do_limite() {
+        let caminho = caminho_temporario("acima-do-limite.bin");
+        std::fs::write(&caminho, [0u8; 32]).expect("escrever fixture");
+
+        let erro = verify_gguf_attestation_file(
+            caminho.to_string_lossy().into_owned(),
+            "{}".to_string(),
+            "[]".to_string(),
+            16,
+        )
+        .expect_err("ficheiro acima do limite tem de ser recusado");
+        assert!(
+            erro.contains("acima do limite de 16 bytes"),
+            "erro inesperado: {erro}"
+        );
+
+        std::fs::remove_file(&caminho).expect("remover fixture");
+    }
+
+    /// Uma directoria também é recusada em `verify_gguf_attestation`.
+    #[test]
+    fn atestacao_directoria_e_erro() {
+        let dir = std::env::temp_dir();
+        let erro = tauri::async_runtime::block_on(verify_gguf_attestation(
+            dir.to_string_lossy().into_owned(),
+            "{}".to_string(),
+            "[]".to_string(),
+        ))
+        .expect_err("directoria tem de ser Err");
         assert!(erro.contains("não foi possível ler"), "erro inesperado: {erro}");
     }
 }

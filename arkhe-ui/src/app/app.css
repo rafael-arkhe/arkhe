@@ -74,6 +74,61 @@
 
 .app__badge-row {
   margin-top: 0.25rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+/* ----------------------------------------------------------- selector de modo */
+.app-mode__tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1.5rem;
+  padding: 0 1.5rem;
+  border-bottom: 1px solid var(--border-default);
+}
+
+.app-mode__tab {
+  position: relative;
+  padding: 0.75rem 0;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 0.875rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: color 150ms ease, border-color 150ms ease;
+}
+
+.app-mode__tab:hover:not(:disabled) {
+  color: var(--text-primary);
+}
+
+.app-mode__tab[aria-selected='true'] {
+  color: var(--brand);
+  border-bottom-color: var(--brand);
+}
+
+.app-mode__tab:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.app-mode__tab:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+  border-radius: var(--radius-control);
+}
+
+.app-mode__note {
+  margin: 0;
+  padding: 0.625rem 1.5rem;
+  font-size: 0.8125rem;
+  color: var(--text-secondary);
+  border-bottom: 1px solid var(--border-default);
 }
 
 /* ---------------------------------------------------------------- formulário */
@@ -179,4 +234,68 @@
   font-size: 0.8125rem;
   color: var(--text-primary);
   overflow-wrap: anywhere;
+}
+
+/* ------------------------------------------- relatório unificado & copiar digest */
+.app-report__sections {
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+}
+
+.app-report__section {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.app-report__section-title {
+  margin: 0;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.app-report__group {
+  padding: 0.75rem 1rem;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--border-default);
+  background: var(--surface);
+}
+
+.app-report__declared {
+  margin-top: 0.75rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--border-default);
+}
+
+.app-digest {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.app-digest__code {
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.app-copy {
+  display: inline-flex;
+  align-items: center;
+}
+
+.app-copy__status {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
 }

@@ -477,3 +477,309 @@ fn despacho_multi_bloco_preserva_digest_e_available_bytes() {
 
     std::fs::remove_file(&caminho).expect("remover fixture multi-bloco");
 }
+
+// =========================================================================
+// `verify_gguf_attestation` — despacho IPC do fluxo unificado modelo + atestação
+// =========================================================================
+
+fn signing_key(seed: u8) -> ed25519_dalek::SigningKey {
+    ed25519_dalek::SigningKey::from_bytes(&[seed; 32])
+}
+
+fn public_hex(seed: u8) -> String {
+    arkhe_verify::encoding::encode_hex(signing_key(seed).verifying_key().as_bytes())
+}
+
+fn base64_encode(bytes: &[u8]) -> String {
+    use base64::engine::general_purpose::STANDARD;
+    use base64::Engine;
+    STANDARD.encode(bytes)
+}
+
+/// Constrói uma atestação válida de ponta a ponta (3 folhas RFC 6962, folha 1
+/// atestada, signatário seed 1, quórum de 2 witnesses seeds 2 e 3) e o
+/// correspondente `trust_root_json`.
+fn atestacao_valida_para(payload: &[u8]) -> (String, String) {
+    use ct_merkle::mem_backed_tree::MemoryBackedTree;
+    use ed25519_dalek::Signer;
+    use sha2::Sha256;
+
+    let leaves: Vec<Vec<u8>> = vec![
+        b"outro-artifact".to_vec(),
+        payload.to_vec(),
+        b"terceiro-artifact".to_vec(),
+    ];
+    let leaf_index = 1u64;
+
+    let mut tree = MemoryBackedTree::<Sha256, Vec<u8>>::new();
+    for leaf in &leaves {
+        tree.push(leaf.clone());
+    }
+    let tree_size = tree.len();
+    let root = arkhe_verify::merkle_root_from_leaves(&leaves);
+    let proof = tree.prove_inclusion(leaf_index as usize).as_bytes().to_vec();
+    let digest_hex = arkhe_verify::gguf::model_digest(payload);
+
+    let rascunho = serde_json::json!({
+        "payload_b64": base64_encode(payload),
+        "payload_sha256_hex": digest_hex,
+        "merkle_leaf_index": leaf_index,
+        "merkle_tree_size": tree_size,
+        "merkle_proof_hex": arkhe_verify::encoding::encode_hex(&proof),
+        "merkle_root_hex": arkhe_verify::encoding::encode_hex(&root),
+        "signer_public_key_hex": public_hex(1),
+        "signature_hex": "",
+        "witnesses": [],
+        "quorum_threshold": 2,
+    })
+    .to_string();
+
+    let subject =
+        arkhe_verify::attestation_subject(&rascunho).expect("subject canónico da atestação");
+    let signature = signing_key(1).sign(&subject).to_bytes();
+    let witnesses: Vec<serde_json::Value> = [2u8, 3]
+        .iter()
+        .map(|&seed| {
+            serde_json::json!({
+                "public_key_hex": public_hex(seed),
+                "signature_hex": arkhe_verify::encoding::encode_hex(&signing_key(seed).sign(&subject).to_bytes()),
+            })
+        })
+        .collect();
+
+    let mut doc: serde_json::Value = serde_json::from_str(&rascunho).expect("parse rascunho");
+    doc["signature_hex"] = serde_json::Value::String(arkhe_verify::encoding::encode_hex(&signature));
+    doc["witnesses"] = serde_json::Value::Array(witnesses);
+
+    let trust_root_json =
+        serde_json::json!([public_hex(1), public_hex(2), public_hex(3)]).to_string();
+    (doc.to_string(), trust_root_json)
+}
+
+/// 7. Caminho feliz de `verify_gguf_attestation` pelo despacho IPC:
+///    argumentos em camelCase (`path`, `attestationJson`, `trustRootJson`),
+///    cabeçalho válido, ligação confirmada e os 4 estágios da atestação a verde.
+#[test]
+fn despacho_verify_gguf_attestation_caminho_feliz() {
+    let app = app_de_teste();
+    let webview = webview_de_teste(&app);
+
+    let bytes = bytes_gguf_valido();
+    let (attestation_json, trust_root_json) = atestacao_valida_para(&bytes);
+
+    let caminho = caminho_temporario("gguf-atestado-ok.bin");
+    std::fs::write(&caminho, &bytes).expect("escrever fixture");
+    let caminho = caminho.to_string_lossy().into_owned();
+
+    let resposta = invocar(
+        &webview,
+        "verify_gguf_attestation",
+        serde_json::json!({
+            "path": caminho,
+            "attestationJson": attestation_json,
+            "trustRootJson": trust_root_json,
+        }),
+    )
+    .expect("atestação válida é sucesso no IPC");
+
+    assert_eq!(resposta["path"].as_str(), Some(caminho.as_str()));
+    assert_eq!(resposta["bytes"].as_u64(), Some(28));
+    assert_eq!(resposta["ok"].as_bool(), Some(true));
+    assert_eq!(
+        resposta["model_digest_hex"].as_str(),
+        Some(SHA256_GGUF_SINTETICO)
+    );
+    assert_eq!(
+        resposta["declared_payload_digest_hex"].as_str(),
+        Some(SHA256_GGUF_SINTETICO)
+    );
+    assert_eq!(resposta["payload_is_model"].as_bool(), Some(true));
+    assert!(resposta["error"].is_null());
+
+    assert_eq!(resposta["header"]["ok"].as_bool(), Some(true));
+    assert_eq!(resposta["header"]["magic_ok"].as_bool(), Some(true));
+    assert_eq!(resposta["header"]["version"].as_u64(), Some(3));
+    assert_eq!(resposta["header"]["tensor_count"].as_u64(), Some(1));
+    assert_eq!(resposta["header"]["metadata_kv_count"].as_u64(), Some(2));
+
+    assert_eq!(resposta["link"]["ok"].as_bool(), Some(true));
+    assert_eq!(
+        resposta["link"]["computed_hex"].as_str(),
+        Some(SHA256_GGUF_SINTETICO)
+    );
+    assert_eq!(
+        resposta["link"]["expected_hex"].as_str(),
+        Some(SHA256_GGUF_SINTETICO)
+    );
+    assert!(resposta["link"]["error"].is_null());
+
+    assert_eq!(resposta["attestation"]["ok"].as_bool(), Some(true));
+    assert_eq!(resposta["attestation"]["sha256"].as_bool(), Some(true));
+    assert_eq!(resposta["attestation"]["signature"].as_bool(), Some(true));
+    assert_eq!(resposta["attestation"]["inclusion"].as_bool(), Some(true));
+    assert_eq!(resposta["attestation"]["quorum"].as_bool(), Some(true));
+    assert!(resposta["attestation"]["error"].is_null());
+
+    std::fs::remove_file(&caminho).expect("remover fixture");
+}
+
+/// 8. Digest divergente: a atestação é válida para outro modelo, mas o ficheiro
+///    em disco tem bytes diferentes → `Ok` com `ok: false`, `link.ok: false` e
+///    `payload_is_model: false`.
+#[test]
+fn despacho_verify_gguf_attestation_digest_divergente() {
+    let app = app_de_teste();
+    let webview = webview_de_teste(&app);
+
+    let modelo_atestado = bytes_gguf_valido();
+    let (attestation_json, trust_root_json) = atestacao_valida_para(&modelo_atestado);
+
+    let mut modelo_adulterado = modelo_atestado;
+    *modelo_adulterado.last_mut().expect("bytes") ^= 0xFF;
+
+    let caminho = caminho_temporario("gguf-adulterado.bin");
+    std::fs::write(&caminho, &modelo_adulterado).expect("escrever fixture");
+    let caminho = caminho.to_string_lossy().into_owned();
+
+    let resposta = invocar(
+        &webview,
+        "verify_gguf_attestation",
+        serde_json::json!({
+            "path": caminho,
+            "attestationJson": attestation_json,
+            "trustRootJson": trust_root_json,
+        }),
+    )
+    .expect("divergência de digest é veredito estruturado, não Err");
+
+    assert_eq!(resposta["ok"].as_bool(), Some(false));
+    assert_eq!(resposta["header"]["ok"].as_bool(), Some(true));
+    assert_eq!(resposta["link"]["ok"].as_bool(), Some(false));
+    assert_eq!(resposta["payload_is_model"].as_bool(), Some(false));
+    assert_ne!(
+        resposta["model_digest_hex"].as_str(),
+        resposta["declared_payload_digest_hex"].as_str()
+    );
+    assert_eq!(
+        resposta["declared_payload_digest_hex"].as_str(),
+        Some(SHA256_GGUF_SINTETICO)
+    );
+    let causa = resposta["error"].as_str().expect("causa preenchida");
+    assert!(causa.contains("digest"), "causa inesperada: {causa}");
+
+    std::fs::remove_file(&caminho).expect("remover fixture");
+}
+
+/// 9. Entrada JSON inválida:
+///    - `attestationJson` malformado produz relatório `Ok` com `ok: false`,
+///      `declared_payload_digest_hex: null`, `link: null` e erro de JSON.
+///    - `trustRootJson` malformado falha no `TrustRoot::parse` via canal `Err`.
+#[test]
+fn despacho_verify_gguf_attestation_json_invalido() {
+    let app = app_de_teste();
+    let webview = webview_de_teste(&app);
+
+    let caminho = caminho_temporario("gguf-json-invalido.bin");
+    std::fs::write(&caminho, bytes_gguf_valido()).expect("escrever fixture");
+    let caminho = caminho.to_string_lossy().into_owned();
+
+    let resposta = invocar(
+        &webview,
+        "verify_gguf_attestation",
+        serde_json::json!({
+            "path": caminho,
+            "attestationJson": "{nao e json",
+            "trustRootJson": "[]",
+        }),
+    )
+    .expect("attestationJson inválido devolve relatório estruturado");
+
+    assert_eq!(resposta["ok"].as_bool(), Some(false));
+    assert!(resposta["declared_payload_digest_hex"].is_null());
+    assert!(resposta["link"].is_null());
+    assert_eq!(resposta["payload_is_model"].as_bool(), Some(false));
+    assert_eq!(resposta["attestation"]["ok"].as_bool(), Some(false));
+    let causa = resposta["error"].as_str().expect("causa preenchida");
+    assert!(causa.contains("JSON inválido"), "causa inesperada: {causa}");
+
+    let erro_trust_root = invocar(
+        &webview,
+        "verify_gguf_attestation",
+        serde_json::json!({
+            "path": caminho,
+            "attestationJson": "{}",
+            "trustRootJson": "{nao e array",
+        }),
+    )
+    .expect_err("trustRootJson inválido tem de falhar");
+    let texto = erro_trust_root.as_str().expect("string JSON");
+    assert!(
+        texto.contains("trust root inválido"),
+        "erro inesperado: {texto}"
+    );
+
+    std::fs::remove_file(&caminho).expect("remover fixture");
+}
+
+/// 10. Caminho inexistente em `verify_gguf_attestation` chega no canal `Err`.
+#[test]
+fn despacho_verify_gguf_attestation_caminho_inexistente() {
+    let app = app_de_teste();
+    let webview = webview_de_teste(&app);
+
+    let caminho = caminho_temporario("nao-existe-atestacao.bin")
+        .to_string_lossy()
+        .into_owned();
+
+    let erro = invocar(
+        &webview,
+        "verify_gguf_attestation",
+        serde_json::json!({
+            "path": caminho,
+            "attestationJson": "{}",
+            "trustRootJson": "[]",
+        }),
+    )
+    .expect_err("caminho ausente tem de ir pelo canal de erro");
+
+    let texto = erro.as_str().expect("string JSON");
+    assert!(
+        texto.contains("não foi possível ler"),
+        "erro inesperado: {texto}"
+    );
+}
+
+/// 11. Ficheiro acima do limite de 64 MiB (`MAX_ATTESTATION_MODEL_BYTES`) é
+///     rejeitado antes da leitura em memória (usando ficheiro esparso `set_len`).
+#[test]
+fn despacho_verify_gguf_attestation_rejeita_ficheiro_acima_do_limite() {
+    let app = app_de_teste();
+    let webview = webview_de_teste(&app);
+
+    let caminho = caminho_temporario("gguf-grande-esparso.bin");
+    let ficheiro = std::fs::File::create(&caminho).expect("criar fixture esparsa");
+    ficheiro
+        .set_len(arkhe_ui_app_lib::MAX_ATTESTATION_MODEL_BYTES + 1)
+        .expect("definir tamanho esparso acima do limite");
+    drop(ficheiro);
+    let caminho = caminho.to_string_lossy().into_owned();
+
+    let erro = invocar(
+        &webview,
+        "verify_gguf_attestation",
+        serde_json::json!({
+            "path": caminho,
+            "attestationJson": "{}",
+            "trustRootJson": "[]",
+        }),
+    )
+    .expect_err("ficheiro acima de 64 MiB tem de ser recusado");
+
+    let texto = erro.as_str().expect("string JSON");
+    assert!(
+        texto.contains("acima do limite"),
+        "erro inesperado: {texto}"
+    );
+
+    std::fs::remove_file(&caminho).expect("remover fixture esparsa");
+}

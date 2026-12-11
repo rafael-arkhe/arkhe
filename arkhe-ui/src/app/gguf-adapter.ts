@@ -39,8 +39,11 @@
  */
 import { invoke, isTauri } from '@tauri-apps/api/core';
 
-/** O nome do comando, registado em `src-tauri/src/lib.rs`. */
+import type { AttestationReport } from './verify-adapter';
+
+/** Os nomes dos comandos registados em `src-tauri/src/lib.rs`. */
 const INSPECT_COMMAND = 'inspect_gguf_model';
+const VERIFY_ATTESTATION_COMMAND = 'verify_gguf_attestation';
 
 /**
  * O cabeçalho lido dos bytes do modelo — espelho de
@@ -75,6 +78,31 @@ export interface ModelInspection {
   header: GgufHeaderReport;
 }
 
+/** Espelho de `arkhe_verify::report::Sha256Report`. */
+export interface Sha256Report {
+  ok: boolean;
+  expected_hex: string;
+  computed_hex: string;
+  error: string | null;
+}
+
+/**
+ * Espelho de `ModelAttestation` em `src-tauri/src/lib.rs` (que achata
+ * `arkhe_verify::gguf::GgufAttestationReport`).
+ */
+export interface ModelAttestation {
+  path: string;
+  bytes: number;
+  ok: boolean;
+  header: GgufHeaderReport;
+  model_digest_hex: string;
+  declared_payload_digest_hex: string | null;
+  link: Sha256Report | null;
+  payload_is_model: boolean;
+  attestation: AttestationReport;
+  error: string | null;
+}
+
 /**
  * O que pode acontecer ao pedir uma inspecção — três casos, não dois.
  *
@@ -85,6 +113,14 @@ export interface ModelInspection {
  */
 export type InspectionResult =
   | { kind: 'inspected'; inspection: ModelInspection }
+  | { kind: 'unavailable' }
+  | { kind: 'failed'; message: string };
+
+/**
+ * O que pode acontecer ao pedir uma verificação unificada de modelo + atestação.
+ */
+export type ModelAttestationResult =
+  | { kind: 'verified'; report: ModelAttestation }
   | { kind: 'unavailable' }
   | { kind: 'failed'; message: string };
 
@@ -105,6 +141,86 @@ function numberOrNull(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null;
 }
 
+/** `Option<String>` estrito: `null`/`undefined` são legítimos, qualquer não-string recusa. */
+function parseOptionalString(value: unknown): { ok: true; value: string | null } | { ok: false } {
+  if (value === null || value === undefined) return { ok: true, value: null };
+  if (typeof value === 'string') return { ok: true, value };
+  return { ok: false };
+}
+
+function parseHeader(value: unknown): GgufHeaderReport | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const rawHeader = value as Record<string, unknown>;
+
+  const ok = typeof rawHeader.ok === 'boolean' ? rawHeader.ok : null;
+  const magicOk = typeof rawHeader.magic_ok === 'boolean' ? rawHeader.magic_ok : null;
+  const availableBytes = numberOrNull(rawHeader.available_bytes);
+  if (ok === null || magicOk === null || availableBytes === null) return null;
+
+  const parsedError = parseOptionalString(rawHeader.error);
+  if (!parsedError.ok) return null;
+
+  return {
+    ok,
+    magic_ok: magicOk,
+    available_bytes: availableBytes,
+    version: numberOrNull(rawHeader.version),
+    tensor_count: numberOrNull(rawHeader.tensor_count),
+    metadata_kv_count: numberOrNull(rawHeader.metadata_kv_count),
+    error: parsedError.value,
+  };
+}
+
+function parseSha256Report(value: unknown): Sha256Report | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const raw = value as Record<string, unknown>;
+
+  if (
+    typeof raw.ok !== 'boolean' ||
+    typeof raw.expected_hex !== 'string' ||
+    typeof raw.computed_hex !== 'string'
+  ) {
+    return null;
+  }
+
+  const parsedError = parseOptionalString(raw.error);
+  if (!parsedError.ok) return null;
+
+  return {
+    ok: raw.ok,
+    expected_hex: raw.expected_hex,
+    computed_hex: raw.computed_hex,
+    error: parsedError.value,
+  };
+}
+
+function parseAttestationReportStrict(value: unknown): AttestationReport | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const raw = value as Record<string, unknown>;
+
+  if (
+    typeof raw.ok !== 'boolean' ||
+    typeof raw.sha256 !== 'boolean' ||
+    typeof raw.signature !== 'boolean' ||
+    typeof raw.inclusion !== 'boolean' ||
+    typeof raw.quorum !== 'boolean'
+  ) {
+    return null;
+  }
+
+  const parsedError = parseOptionalString(raw.error);
+  if (!parsedError.ok) return null;
+
+  return {
+    ok: raw.ok,
+    sha256: raw.sha256,
+    signature: raw.signature,
+    inclusion: raw.inclusion,
+    quorum: raw.quorum,
+    error: parsedError.value,
+  };
+}
+
 /**
  * Estreita a resposta do IPC para a forma declarada — ou recusa-a.
  *
@@ -122,34 +238,12 @@ export function parseInspection(value: unknown): ModelInspection | null {
   if (typeof value !== 'object' || value === null) return null;
 
   const raw = value as Record<string, unknown>;
-  const header = raw.header;
-  if (typeof header !== 'object' || header === null) return null;
-  const rawHeader = header as Record<string, unknown>;
-
   const path = typeof raw.path === 'string' ? raw.path : null;
   const bytes = numberOrNull(raw.bytes);
   const digestHex = typeof raw.digest_hex === 'string' ? raw.digest_hex : null;
+  const header = parseHeader(raw.header);
 
-  const ok = typeof rawHeader.ok === 'boolean' ? rawHeader.ok : null;
-  const magicOk = typeof rawHeader.magic_ok === 'boolean' ? rawHeader.magic_ok : null;
-  const availableBytes = numberOrNull(rawHeader.available_bytes);
-
-  if (
-    path === null ||
-    bytes === null ||
-    digestHex === null ||
-    ok === null ||
-    magicOk === null ||
-    availableBytes === null
-  ) {
-    return null;
-  }
-
-  // `error` é `Option<String>`: ausente é `null` legítimo, mas um `error` que
-  // esteja presente e não seja string é uma forma que não se interpreta — e
-  // engolir a causa de uma recusa seria pior do que admitir que não se sabe ler.
-  const rawError = rawHeader.error;
-  if (rawError !== null && rawError !== undefined && typeof rawError !== 'string') {
+  if (path === null || bytes === null || digestHex === null || header === null) {
     return null;
   }
 
@@ -157,15 +251,60 @@ export function parseInspection(value: unknown): ModelInspection | null {
     path,
     bytes,
     digest_hex: digestHex,
-    header: {
-      ok,
-      magic_ok: magicOk,
-      available_bytes: availableBytes,
-      version: numberOrNull(rawHeader.version),
-      tensor_count: numberOrNull(rawHeader.tensor_count),
-      metadata_kv_count: numberOrNull(rawHeader.metadata_kv_count),
-      error: typeof rawError === 'string' ? rawError : null,
-    },
+    header,
+  };
+}
+
+/**
+ * Estreita a resposta do IPC de `verify_gguf_attestation` para a forma
+ * declarada — ou devolve `null` se qualquer campo obrigatório ou estruturado
+ * divergir do contrato.
+ */
+export function parseModelAttestation(value: unknown): ModelAttestation | null {
+  if (typeof value !== 'object' || value === null) return null;
+
+  const raw = value as Record<string, unknown>;
+  const path = typeof raw.path === 'string' ? raw.path : null;
+  const bytes = numberOrNull(raw.bytes);
+  const ok = typeof raw.ok === 'boolean' ? raw.ok : null;
+  const header = parseHeader(raw.header);
+  const modelDigestHex = typeof raw.model_digest_hex === 'string' ? raw.model_digest_hex : null;
+  const payloadIsModel = typeof raw.payload_is_model === 'boolean' ? raw.payload_is_model : null;
+  const attestation = parseAttestationReportStrict(raw.attestation);
+
+  if (
+    path === null ||
+    bytes === null ||
+    ok === null ||
+    header === null ||
+    modelDigestHex === null ||
+    payloadIsModel === null ||
+    attestation === null
+  ) {
+    return null;
+  }
+
+  const parsedDeclared = parseOptionalString(raw.declared_payload_digest_hex);
+  const parsedError = parseOptionalString(raw.error);
+  if (!parsedDeclared.ok || !parsedError.ok) return null;
+
+  let link: Sha256Report | null = null;
+  if (raw.link !== null && raw.link !== undefined) {
+    link = parseSha256Report(raw.link);
+    if (link === null) return null;
+  }
+
+  return {
+    path,
+    bytes,
+    ok,
+    header,
+    model_digest_hex: modelDigestHex,
+    declared_payload_digest_hex: parsedDeclared.value,
+    link,
+    payload_is_model: payloadIsModel,
+    attestation,
+    error: parsedError.value,
   };
 }
 
@@ -200,4 +339,40 @@ export async function inspectGgufModel(path: string): Promise<InspectionResult> 
   }
 
   return { kind: 'inspected', inspection };
+}
+
+/**
+ * Pede ao processo Rust que leia um modelo do disco e o verifique contra uma
+ * atestação JSON e um trust root JSON num único passo.
+ *
+ * **Nunca lança.** As três saídas estão em [`ModelAttestationResult`].
+ */
+export async function verifyGgufAttestation(
+  path: string,
+  attestationJson: string,
+  trustRootJson: string,
+): Promise<ModelAttestationResult> {
+  if (!isTauri()) return { kind: 'unavailable' };
+
+  let raw: unknown;
+  try {
+    raw = await invoke<unknown>(VERIFY_ATTESTATION_COMMAND, {
+      path,
+      attestationJson,
+      trustRootJson,
+    });
+  } catch (error: unknown) {
+    return { kind: 'failed', message: error instanceof Error ? error.message : String(error) };
+  }
+
+  const report = parseModelAttestation(raw);
+  if (report === null) {
+    return {
+      kind: 'failed',
+      message:
+        'a resposta de `verify_gguf_attestation` não tem a forma declarada — não é interpretada em vez de adivinhada',
+    };
+  }
+
+  return { kind: 'verified', report };
 }

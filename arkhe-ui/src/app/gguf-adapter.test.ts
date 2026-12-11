@@ -34,7 +34,13 @@ vi.mock('@tauri-apps/api/core', () => ({
   isTauri: mocks.isTauri,
 }));
 
-import { inspectGgufModel, nativeInspectionAvailable, parseInspection } from './gguf-adapter';
+import {
+  inspectGgufModel,
+  nativeInspectionAvailable,
+  parseInspection,
+  parseModelAttestation,
+  verifyGgufAttestation,
+} from './gguf-adapter';
 
 const CAMINHO = 'C:/modelos/arkhe.gguf';
 
@@ -231,5 +237,156 @@ describe('parseInspection', () => {
     expect(interpretado).not.toBeNull();
     expect(interpretado?.header.version).toBeNull();
     expect(interpretado?.header.tensor_count).toBeNull();
+  });
+});
+
+const ATESTACAO_JSON = '{"payload_b64":"R0dVRg=="}';
+const TRUST_ROOT_JSON = '["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]';
+
+const RESPOSTA_ATESTACAO_VALIDA = {
+  path: CAMINHO,
+  bytes: 28,
+  ok: true,
+  header: {
+    ok: true,
+    magic_ok: true,
+    available_bytes: 28,
+    version: 3,
+    tensor_count: 1,
+    metadata_kv_count: 2,
+    error: null,
+  },
+  model_digest_hex: SHA256_VAZIO,
+  declared_payload_digest_hex: SHA256_VAZIO,
+  link: {
+    ok: true,
+    expected_hex: SHA256_VAZIO,
+    computed_hex: SHA256_VAZIO,
+    error: null,
+  },
+  payload_is_model: true,
+  attestation: {
+    ok: true,
+    sha256: true,
+    signature: true,
+    inclusion: true,
+    quorum: true,
+    error: null,
+  },
+  error: null,
+};
+
+describe('verifyGgufAttestation — dentro do Tauri', () => {
+  beforeEach(() => {
+    mocks.isTauri.mockReturnValue(true);
+  });
+
+  it('chama `verify_gguf_attestation` com argumentos camelCase e devolve `verified`', async () => {
+    mocks.invoke.mockResolvedValue(RESPOSTA_ATESTACAO_VALIDA);
+
+    const resultado = await verifyGgufAttestation(CAMINHO, ATESTACAO_JSON, TRUST_ROOT_JSON);
+
+    expect(mocks.invoke).toHaveBeenCalledTimes(1);
+    expect(mocks.invoke).toHaveBeenCalledWith('verify_gguf_attestation', {
+      path: CAMINHO,
+      attestationJson: ATESTACAO_JSON,
+      trustRootJson: TRUST_ROOT_JSON,
+    });
+    expect(resultado).toEqual({
+      kind: 'verified',
+      report: RESPOSTA_ATESTACAO_VALIDA,
+    });
+  });
+
+  it('devolve `verified` com `ok: false` quando a atestação é recusada ou `link` é `null`', async () => {
+    const recusada = {
+      ...RESPOSTA_ATESTACAO_VALIDA,
+      ok: false,
+      declared_payload_digest_hex: null,
+      link: null,
+      payload_is_model: false,
+      attestation: {
+        ok: false,
+        sha256: false,
+        signature: false,
+        inclusion: false,
+        quorum: false,
+        error: 'entrada: JSON inválido',
+      },
+      error: 'entrada: JSON inválido',
+    };
+    mocks.invoke.mockResolvedValue(recusada);
+
+    const resultado = await verifyGgufAttestation(CAMINHO, '{invalido', TRUST_ROOT_JSON);
+    expect(resultado).toEqual({ kind: 'verified', report: recusada });
+  });
+
+  it('converte `Err` do Rust em `failed` sem lançar excepção', async () => {
+    mocks.invoke.mockRejectedValue(
+      'não foi possível verificar /grande.gguf: o ficheiro excede o limite de 67108864 bytes',
+    );
+
+    const resultado = await verifyGgufAttestation('/grande.gguf', ATESTACAO_JSON, TRUST_ROOT_JSON);
+    expect(resultado.kind).toBe('failed');
+    if (resultado.kind !== 'failed') throw new Error('esperava `failed`');
+    expect(resultado.message).toContain('excede o limite');
+  });
+
+  it('devolve `failed` para payload IPC malformado em vez de adivinhar', async () => {
+    mocks.invoke.mockResolvedValue({ path: CAMINHO, ok: true });
+
+    const resultado = await verifyGgufAttestation(CAMINHO, ATESTACAO_JSON, TRUST_ROOT_JSON);
+    expect(resultado.kind).toBe('failed');
+    if (resultado.kind !== 'failed') throw new Error('esperava `failed`');
+    expect(resultado.message).toContain('verify_gguf_attestation');
+    expect(resultado.message).toContain('forma declarada');
+  });
+});
+
+describe('verifyGgufAttestation — fora do Tauri', () => {
+  beforeEach(() => {
+    mocks.isTauri.mockReturnValue(false);
+  });
+
+  it('devolve `unavailable` sem chamar `invoke` e sem lançar', async () => {
+    const resultado = await verifyGgufAttestation(CAMINHO, ATESTACAO_JSON, TRUST_ROOT_JSON);
+    expect(resultado).toEqual({ kind: 'unavailable' });
+    expect(mocks.invoke).not.toHaveBeenCalled();
+  });
+});
+
+describe('parseModelAttestation', () => {
+  it('aceita o contrato completo', () => {
+    expect(parseModelAttestation(RESPOSTA_ATESTACAO_VALIDA)).toEqual(RESPOSTA_ATESTACAO_VALIDA);
+  });
+
+  it('recusa valores que não são objecto ou têm campos em falta / tipo errado', () => {
+    for (const entrada of [null, undefined, 123, 'str', [], false]) {
+      expect(parseModelAttestation(entrada)).toBeNull();
+    }
+    expect(parseModelAttestation({ ...RESPOSTA_ATESTACAO_VALIDA, ok: 'true' })).toBeNull();
+    expect(parseModelAttestation({ ...RESPOSTA_ATESTACAO_VALIDA, payload_is_model: 1 })).toBeNull();
+    expect(
+      parseModelAttestation({ ...RESPOSTA_ATESTACAO_VALIDA, declared_payload_digest_hex: 42 }),
+    ).toBeNull();
+    expect(parseModelAttestation({ ...RESPOSTA_ATESTACAO_VALIDA, error: 99 })).toBeNull();
+    expect(
+      parseModelAttestation({ ...RESPOSTA_ATESTACAO_VALIDA, link: { ok: true } }),
+    ).toBeNull();
+    expect(
+      parseModelAttestation({
+        ...RESPOSTA_ATESTACAO_VALIDA,
+        link: { ...RESPOSTA_ATESTACAO_VALIDA.link, error: 7 },
+      }),
+    ).toBeNull();
+    expect(
+      parseModelAttestation({ ...RESPOSTA_ATESTACAO_VALIDA, attestation: { ok: true } }),
+    ).toBeNull();
+    expect(
+      parseModelAttestation({
+        ...RESPOSTA_ATESTACAO_VALIDA,
+        attestation: { ...RESPOSTA_ATESTACAO_VALIDA.attestation, error: 7 },
+      }),
+    ).toBeNull();
   });
 });
