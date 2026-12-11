@@ -43,9 +43,8 @@ impl PrivateKey {
             ));
         }
         // Rejeita 0 e valores ≥ n (a curva rejeita secret nulo/over-range).
-        SecretKey::from_slice(bytes).map_err(|e| {
-            BitcoinError::InvalidPrivateKey(format!("{e}"))
-        })?;
+        SecretKey::from_slice(bytes)
+            .map_err(|e| BitcoinError::InvalidPrivateKey(format!("{e}")))?;
         Ok(Self::unsafe_from_bytes(Self::as_array(bytes)))
     }
 
@@ -67,8 +66,8 @@ impl PrivateKey {
     /// Retorna a chave pública comprimida correspondente (33 bytes).
     pub fn public_key(&self) -> Result<PublicKey> {
         let secp = Secp256k1::new();
-        let sk = SecretKey::from_slice(&self.secret)
-            .map_err(|e| BitcoinError::Crypto(e.to_string()))?;
+        let sk =
+            SecretKey::from_slice(&self.secret).map_err(|e| BitcoinError::Crypto(e.to_string()))?;
         Ok(PublicKey::from_secret_key(&secp, &sk))
     }
 
@@ -120,11 +119,8 @@ impl PrivateKey {
     /// (prefixo + 32 bytes + sufixo de compressão + checksum `sha256d` de 4
     /// bytes), nunca Base64.
     pub fn to_wif(&self, network: Network) -> Result<String> {
-        let mut k = bitcoin::PrivateKey::from_slice(
-            &self.secret,
-            network.to_bitcoin_network(),
-        )
-        .map_err(|e| BitcoinError::Crypto(e.to_string()))?;
+        let mut k = bitcoin::PrivateKey::from_slice(&self.secret, network.to_bitcoin_network())
+            .map_err(|e| BitcoinError::Crypto(e.to_string()))?;
         k.compressed = self.compressed;
         Ok(k.to_wif())
     }
@@ -135,8 +131,8 @@ impl PrivateKey {
     /// O digest da mensagem é `SHA-256(message)` (não o digest Bitcoin).
     pub fn sign_message(&self, message: &[u8]) -> Result<[u8; 64]> {
         let secp = Secp256k1::new();
-        let sk = SecretKey::from_slice(&self.secret)
-            .map_err(|e| BitcoinError::Crypto(e.to_string()))?;
+        let sk =
+            SecretKey::from_slice(&self.secret).map_err(|e| BitcoinError::Crypto(e.to_string()))?;
         let digest = Sha256::digest(message);
         let mut buf = [0u8; 32];
         buf.copy_from_slice(&digest);
@@ -185,10 +181,7 @@ mod tests {
         let k = PrivateKey::from_bytes(&[0x11u8; 32]).unwrap();
         let pk = k.public_key().unwrap();
         let (_, parity) = pk.x_only_public_key();
-        assert!(
-            parity == secp256k1::Parity::Even
-                || parity == secp256k1::Parity::Odd
-        );
+        assert!(parity == secp256k1::Parity::Even || parity == secp256k1::Parity::Odd);
     }
 
     #[test]

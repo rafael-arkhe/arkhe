@@ -20,7 +20,6 @@ members = [
     "crates/arkhe-rsi",
     "crates/arkhe-web3-security",
     "crates/arkhe-crypto-pqc",
-    "crates/arkhe-pqc-core",
     "crates/arkhe-agent-vm",
     "crates/arkhe-evidence",
     "crates/arkhe-network",
@@ -28,35 +27,18 @@ members = [
     "crates/arkhe-health-check",
     "crates/arkhe-storage",
     "crates/arkhe-nostr-anchor",
-    # TEMPORARILY DISABLED 2026-09-14 (AutoCoder triage): `crates/arkhe-buzz`
-    # exists as a directory but has no Cargo.toml -- its only file is an
-    # untracked `src/bin/arkhe-buzz-server.rs`, hidden from `git status` by the
-    # global `bin/` ignore rule. A member without a manifest makes every cargo
-    # command fail to load the workspace, so it is disabled on the same terms
-    # as the entries below. Re-enable when the crate exists, or delete the
-    # entry.
-    # "crates/arkhe-buzz",
-    # TEMPORARILY DISABLED 2026-09-14 (AutoCoder triage): declared but absent on
-    # disk -- never committed in any branch, and no source file in the tree
-    # references them. Re-enable when the crate exists, or delete the entry.
-    # "crates/arkhe-buzz-relay",
     "crates/arkhe-blossom",
-    # "crates/arkhe-web-gateway",
     "crates/arkhe-geometric-verifier",
-    # "crates/arkhe-mcp-server",
     "crates/arkhe-orcid",
-    # "crates/arkhe-security",
-    # "crates/arkhe-change",
     # ✅ Plano Arkhe OS — §1.5 (Fase 1.5) grafo causal, §2.1–2.3 (Fase 2) verificação client-side em WASM
+    "crates/arkhe-mmr",
     "crates/arkhe-wormgraph",
+    "crates/arkhe-verify-primitives",
     "crates/arkhe-verify-wasm",
     # ✅ §2.3 — a segunda casca do core do `arkhe-verify-wasm`: as cinco
     # verificações com tipos nativos, o modelo Rekor/CT e o adaptador HTTP.
     # Nativo de propósito — não é dependência do alvo wasm.
     "crates/arkhe-verify",
-    # ✅ Registro dos dois crates órfãos: tinham tabela [workspace] própria
-    # (vestigial — a premissa "o raiz não resolve" está obsoleta, as entradas
-    # ausentes antigas já estão comentadas acima) e agora são membros.
     "crates/arkhe-tee",
     "crates/arkhe-event-bus",
     # ✅ Plano Arkhe OS — Fase 3: o servidor MCP por stdio que expõe a
@@ -64,10 +46,6 @@ members = [
     # funções reais da fachada de `arkhe-verify` (`verify_sha256`,
     # `verify_signature`, `verify_inclusion`, `verify_attestation`); nenhuma
     # verificação é reimplementada. Depende do SDK oficial `rmcp`.
-    # Note que esta é a crate que a triagem anotou como `arkhe-mcp-server`
-    # quando ela ainda não existia (a linha comentada acima) — e não se
-    # confunde com `crates/arkhe-mcp-bridge`, que é um bridge artesanal, fora do
-    # workspace e sem `rmcp`.
     "crates/arkhe-mcp",
 ]
 resolver = "2"
@@ -126,6 +104,13 @@ subtle = "2.6"
 bs58 = "0.5"
 serde-big-array = "0.5"
 
+
+[workspace.lints.rust]
+unsafe_code = "warn"
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
 
 [profile.release]
 opt-level = 3

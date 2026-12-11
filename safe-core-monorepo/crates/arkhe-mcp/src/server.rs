@@ -140,10 +140,7 @@ impl ArkheMcp {
         description = "Verify a Rekor signedEntryTimestamp (SET) over canonical log entry metadata \
                        against the Arkhe trust root (supports v1-classic Ed25519 and v2-pqc ML-DSA-65)."
     )]
-    fn arkhe_verify_rekor_set(
-        &self,
-        Parameters(args): Parameters<RekorSetArgs>,
-    ) -> CallToolResult {
+    fn arkhe_verify_rekor_set(&self, Parameters(args): Parameters<RekorSetArgs>) -> CallToolResult {
         into_response(tools::verify_rekor_set(args))
     }
 }

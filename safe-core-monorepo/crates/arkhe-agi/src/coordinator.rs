@@ -6,28 +6,25 @@
 //! - Trocar implementações sem recompilar
 //! - Eliminar dependências circulares
 
-use arkhe_core::{
-    ArkheResult, SafetyVerifier, SafetyVerdict, AgentMemory, MemoryEntry, MemoryLayer,
-};
-use arkhe_inference::{
-    InferenceEngine, InferenceRequest, InferenceResponse, ChatMessage, ChatRole, FinishReason,
-};
-use arkhe_session_evaluator::{SessionTrajectory, SessionEvaluator};
-use arkhe_reflector_agent::ReflectorAgent;
-use arkhe_evidence::{spawn_ephemeral_isolated_client, EvidentialClient, FailClosedClient};
-use arkhe_geometric_verifier::{
-    GeometricVerifier, TypedGraph,
-    memory_graph::{self, MemoryEdge, MemoryGraphError, MemoryNode},
-    provenance_graph::{self, ProvenanceEdge, ProvenanceError, ProvenanceNode},
-};
-use arkhe_orcid::{OrcidClient, OrcidError, OrcidId, OrcidVerification};
 use crate::executor::{Tool, ToolRegistry};
 use crate::geometry::{NonEmptyResponse, TurnRecord};
 use crate::metrics::{LatencyStats, MetricsRecorder, PhaseTimings};
 use crate::planner;
 use crate::session::SessionHistory;
+use arkhe_core::{
+    AgentMemory, ArkheResult, MemoryEntry, MemoryLayer, SafetyVerdict, SafetyVerifier,
+};
+use arkhe_evidence::{spawn_ephemeral_isolated_client, EvidentialClient, FailClosedClient};
+use arkhe_geometric_verifier::{
+    memory_graph::{self, MemoryEdge, MemoryGraphError, MemoryNode},
+    provenance_graph::{self, ProvenanceEdge, ProvenanceError, ProvenanceNode},
+    GeometricVerifier, TypedGraph,
+};
+use arkhe_inference::{ChatMessage, ChatRole, FinishReason, InferenceEngine, InferenceRequest};
+use arkhe_orcid::{OrcidClient, OrcidError, OrcidId, OrcidVerification};
+use arkhe_session_evaluator::{SessionEvaluator, SessionTrajectory};
 use std::sync::Arc;
-use tracing::{info, warn, error};
+use tracing::{error, info, warn};
 
 /// Coordenador AGI — ponto central de orquestração.
 ///
@@ -146,7 +143,11 @@ where
     /// and, on success, caches the result so every subsequent
     /// `process()` call attests its turn's provenance record with it.
     /// Does not affect turns already processed before this call.
-    pub async fn attest_with_orcid(&self, client: &OrcidClient, orcid: OrcidId) -> Result<OrcidVerification, OrcidError> {
+    pub async fn attest_with_orcid(
+        &self,
+        client: &OrcidClient,
+        orcid: OrcidId,
+    ) -> Result<OrcidVerification, OrcidError> {
         let verification = client.verify(&orcid).await?;
         *self.attestor.write().await = Some(verification.clone());
         Ok(verification)
@@ -200,7 +201,10 @@ where
 
         // 3. Inferência
         let phase_start = std::time::Instant::now();
-        let mut response = self.inference.complete(request).await
+        let mut response = self
+            .inference
+            .complete(request)
+            .await
             .map_err(|e| arkhe_core::ArkheError::Internal(e.to_string()))?;
         let inference_ms = phase_start.elapsed().as_millis() as u64;
 
@@ -212,11 +216,15 @@ where
         for call in &response.tool_calls {
             match self.tools.execute(call).await {
                 Ok(result) => {
-                    response.content = format!("{}\n\n[tool:{}] {}", response.content, call.name, result);
+                    response.content =
+                        format!("{}\n\n[tool:{}] {}", response.content, call.name, result);
                 }
                 Err(err) => {
                     warn!(tool = %call.name, error = %err, "Tool execution failed");
-                    response.content = format!("{}\n\n[tool:{} failed] {}", response.content, call.name, err);
+                    response.content = format!(
+                        "{}\n\n[tool:{} failed] {}",
+                        response.content, call.name, err
+                    );
                 }
             }
         }
@@ -233,14 +241,24 @@ where
             .await
             .as_ref()
             .map(|v| format!("{} ({})", v.display_name, v.id));
-        let turn = TurnRecord { user_input: user_input.to_string(), response: response.content.clone(), attested_by };
-        let artifact = self.geometric.verify(&turn)
+        let turn = TurnRecord {
+            user_input: user_input.to_string(),
+            response: response.content.clone(),
+            attested_by,
+        };
+        let artifact = self
+            .geometric
+            .verify(&turn)
             .map_err(|e| arkhe_core::ArkheError::Internal(e.to_string()))?;
         self.evidence
             .append(artifact.canonical_bytes, now.timestamp() as u64)
             .await
             .map_err(|e| {
-                error!(session = %session_id, error = %e, "Evidential log append failed (fail-closed)");
+                error!(
+                    session = %session_id,
+                    error = %e,
+                    "Evidential log append failed (fail-closed)"
+                );
                 arkhe_core::ArkheError::Internal(format!("evidential log failed closed: {e}"))
             })?;
         let geometric_ms = phase_start.elapsed().as_millis() as u64;
@@ -253,7 +271,11 @@ where
         let working_entry = MemoryEntry {
             key: turn_key.clone(),
             value: format!("User: {}\nAssistant: {}", user_input, response.content),
-            score: if response.finish_reason == FinishReason::Stop { 0.9 } else { 0.5 },
+            score: if response.finish_reason == FinishReason::Stop {
+                0.9
+            } else {
+                0.5
+            },
             layer: MemoryLayer::Working,
             timestamp: now,
         };
@@ -274,7 +296,10 @@ where
 
         // Registra a associação working <-> episodic para o grafo de
         // memória (FI-124).
-        self.memory_links.write().await.push((turn_key.clone(), episode_key, 1.0));
+        self.memory_links
+            .write()
+            .await
+            .push((turn_key.clone(), episode_key, 1.0));
         let memory_ms = phase_start.elapsed().as_millis() as u64;
 
         // 5. Atualizar histórico
@@ -336,8 +361,11 @@ where
         let trajectory = SessionTrajectory {
             id: h.session_id().to_string(),
             agent_did: "arkhe:agi".to_string(),
-            turns: h.messages().iter().enumerate().map(|(i, m)| {
-                arkhe_session_evaluator::Turn {
+            turns: h
+                .messages()
+                .iter()
+                .enumerate()
+                .map(|(i, m)| arkhe_session_evaluator::Turn {
                     id: format!("t{}", i),
                     role: match m.role {
                         ChatRole::System => arkhe_session_evaluator::TurnRole::System,
@@ -352,8 +380,8 @@ where
                     artifacts: Vec::new(),
                     confidence: None,
                     causal_links: Vec::new(),
-                }
-            }).collect(),
+                })
+                .collect(),
             artifacts: Vec::new(),
             start_time: chrono::Utc::now(),
             end_time: Some(chrono::Utc::now()),
@@ -380,20 +408,24 @@ where
     /// processed so far, from the tamper-evident evidence chain each
     /// `process()` call appends to. `Ok` implies the graph is acyclic and
     /// every node's `prev_hash` agrees with its predecessor's `hash`.
-    pub async fn provenance_graph(&self) -> Result<TypedGraph<ProvenanceNode, ProvenanceEdge>, ProvenanceError> {
-        let records = self
-            .evidence
-            .all_records()
-            .await
-            .map_err(|e| ProvenanceError::BrokenChain {
-                reason: e.to_string(),
-            })?;
+    pub async fn provenance_graph(
+        &self,
+    ) -> Result<TypedGraph<ProvenanceNode, ProvenanceEdge>, ProvenanceError> {
+        let records =
+            self.evidence
+                .all_records()
+                .await
+                .map_err(|e| ProvenanceError::BrokenChain {
+                    reason: e.to_string(),
+                })?;
         provenance_graph::build_from_records(&records)
     }
 
     /// Builds the memory graph (FI-124) over the working/episodic key
     /// associations recorded by every `process()` call so far.
-    pub async fn memory_graph(&self) -> Result<TypedGraph<MemoryNode, MemoryEdge>, MemoryGraphError> {
+    pub async fn memory_graph(
+        &self,
+    ) -> Result<TypedGraph<MemoryNode, MemoryEdge>, MemoryGraphError> {
         let links = self.memory_links.read().await.clone();
         memory_graph::build_from_memory(self.memory.as_ref(), &links).await
     }

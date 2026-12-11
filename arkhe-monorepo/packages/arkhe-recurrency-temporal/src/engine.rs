@@ -13,7 +13,7 @@
 use std::sync::Arc;
 
 use arkhe_recurrency::{
-    ArousalRegime, GlobalWorkspace, PerceptionLoop, Percept, RecurrencyEngine, RecurrencyTicket,
+    ArousalRegime, GlobalWorkspace, Percept, PerceptionLoop, RecurrencyEngine, RecurrencyTicket,
     StateDaemon, StimulusId,
 };
 use nalgebra::DVector;
@@ -219,11 +219,7 @@ mod tests {
 
     fn engine(regime: ArousalRegime) -> TemporalRecurrencyEngine {
         let daemon = Arc::new(TemporalStateDaemon::new(regime));
-        TemporalRecurrencyEngine::new(
-            PerceptionLoop::default(),
-            daemon,
-            GlobalWorkspace::new(0.3),
-        )
+        TemporalRecurrencyEngine::new(PerceptionLoop::default(), daemon, GlobalWorkspace::new(0.3))
     }
 
     #[test]

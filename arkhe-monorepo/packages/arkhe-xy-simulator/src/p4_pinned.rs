@@ -121,9 +121,8 @@ impl PinnedSim {
             k3.copy_from_slice(&f3);
             k4.copy_from_slice(&f4);
             for i in 0..n {
-                self.phi[i] = wrap_pi(
-                    self.phi[i] + dt / 6.0 * (k1[i] + 2.0 * k2[i] + 2.0 * k3[i] + k4[i]),
-                );
+                self.phi[i] =
+                    wrap_pi(self.phi[i] + dt / 6.0 * (k1[i] + 2.0 * k2[i] + 2.0 * k3[i] + k4[i]));
             }
             for (i, &phase) in self.pin_map.iter().enumerate() {
                 if let Some(p) = phase {
@@ -177,9 +176,10 @@ impl PinnedSim {
             .filter(|(i, _)| self.pin_map[*i].is_none())
             .map(|(i, _)| i)
             .filter(|&i| {
-                self.pin_map.iter().enumerate().any(|(j, &p)| {
-                    p.is_some() && self.lat.dist(i, j) <= max_dist
-                })
+                self.pin_map
+                    .iter()
+                    .enumerate()
+                    .any(|(j, &p)| p.is_some() && self.lat.dist(i, j) <= max_dist)
             })
             .collect();
         if halo.is_empty() {
@@ -207,7 +207,10 @@ impl PinnedSim {
 pub fn run_pinned(cfg: &PinnedConfig, steps: usize, seeds: &[u64]) -> (f64, f64) {
     let mut orders = Vec::with_capacity(seeds.len());
     for &seed in seeds {
-        let c = PinnedConfig { seed, ..cfg.clone() };
+        let c = PinnedConfig {
+            seed,
+            ..cfg.clone()
+        };
         let mut sim = PinnedSim::new(&c);
         sim.integrate(steps);
         orders.push(sim.order());

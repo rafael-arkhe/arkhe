@@ -19,7 +19,10 @@ impl Lcg {
     }
 
     pub(crate) fn next(&mut self) -> u64 {
-        self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        self.0 = self
+            .0
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
         self.0
     }
 
@@ -60,7 +63,10 @@ impl Hamiltonian {
         }
         let mut gain = Lcg::new(seed ^ 0x5F5F);
         let gain_loss = DVector::from_fn(n, |_, _| gain.signed(GAIN_LOSS_SCALE));
-        Self { coupling, gain_loss }
+        Self {
+            coupling,
+            gain_loss,
+        }
     }
 
     /// Apply parity–time symmetry to the gain/loss vector:

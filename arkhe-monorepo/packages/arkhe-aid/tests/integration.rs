@@ -32,15 +32,7 @@ fn delegation_chain_never_widens() {
 fn signed_audit_full_chain_survives_resequence_detection() {
     let (identity, key) = AgentIdentity::new();
     let mut events: Vec<SignedAuditEvent> = Vec::new();
-    let genesis = SignedAuditEvent::new(
-        &identity,
-        &key,
-        "init",
-        "sys",
-        "success",
-        "ctx-a",
-        None,
-    );
+    let genesis = SignedAuditEvent::new(&identity, &key, "init", "sys", "success", "ctx-a", None);
     events.push(genesis);
     for i in 0..5 {
         let prev = events.last().unwrap().compute_hash();

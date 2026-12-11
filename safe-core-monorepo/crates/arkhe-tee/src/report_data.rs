@@ -28,10 +28,7 @@ pub fn derive_report_data(payload: &[u8]) -> [u8; REPORT_DATA_LEN] {
 /// Like [`derive_report_data`], with a caller-supplied domain prefix.
 ///
 /// The digest occupies bytes `0..32`; bytes `32..64` are zero.
-pub fn derive_report_data_with_domain(
-    domain: &[u8],
-    payload: &[u8],
-) -> [u8; REPORT_DATA_LEN] {
+pub fn derive_report_data_with_domain(domain: &[u8], payload: &[u8]) -> [u8; REPORT_DATA_LEN] {
     let mut hasher = blake3::Hasher::new();
     hasher.update(domain);
     hasher.update(payload);
@@ -87,7 +84,10 @@ mod tests {
         joined.extend_from_slice(REPORT_DATA_DOMAIN);
         joined.extend_from_slice(payload);
 
-        assert_eq!(&out[..REPORT_DATA_DIGEST_LEN], blake3::hash(&joined).as_bytes());
+        assert_eq!(
+            &out[..REPORT_DATA_DIGEST_LEN],
+            blake3::hash(&joined).as_bytes()
+        );
     }
 
     #[test]
@@ -126,6 +126,9 @@ mod tests {
         rd_tail[REPORT_DATA_LEN - 1] = 0xff;
         assert!(!report_data_matches(payload, &rd_tail));
 
-        assert!(!report_data_matches(b"other-payload", &derive_report_data(payload)));
+        assert!(!report_data_matches(
+            b"other-payload",
+            &derive_report_data(payload)
+        ));
     }
 }

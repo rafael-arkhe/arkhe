@@ -1,5 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react';
+import * as React from 'react';
 
+import { Badge } from '../primitives/Badge';
 import { Button } from '../primitives/Button';
 import {
   Card,
@@ -11,16 +13,23 @@ import {
 } from '../primitives/Card';
 import { IconButton } from '../primitives/IconButton';
 import { Input } from '../primitives/Input';
-import { SideNav } from './SideNav';
+import { Chamber } from './Chamber';
+import { type NavTabId, SideNav } from './SideNav';
 import { TopNav } from './TopNav';
 
 function ShellWorkspace() {
+  const [activeTab, setActiveTab] = React.useState<NavTabId>('overview');
+
   return (
-    <div className="flex flex-col bg-surface text-fg" style={{ minHeight: '100vh' }}>
+    <div className="flex min-h-screen flex-col bg-surface text-fg">
       <TopNav rootStatus="verified" hitlStatus="pending" />
-      <div className="flex flex-1 min-w-0">
-        <SideNav active="overview" />
-        <main className="flex flex-1 flex-col gap-4" style={{ padding: '1.5rem' }}>
+      <div className="flex min-w-0 flex-1 flex-col lg:flex-row">
+        <SideNav
+          active={activeTab}
+          onSelect={setActiveTab}
+          nodeSeal={<span className="font-mono text-xs">{'NODE // ARKHE-01'}</span>}
+        />
+        <main className="flex min-w-0 flex-1 flex-col gap-4 p-4 lg:p-6">
           <Card>
             <CardHeader>
               <CardTitle>Verificação de Integridade</CardTitle>
@@ -51,7 +60,7 @@ function ShellWorkspace() {
                 />
               </div>
             </CardContent>
-            <CardFooter className="flex items-center gap-3">
+            <CardFooter className="flex flex-wrap items-center gap-3">
               <Button variant="secondary" data-testid="shell-btn-secondary">
                 Limpar
               </Button>
@@ -80,6 +89,30 @@ function ShellWorkspace() {
               </Button>
             </CardFooter>
           </Card>
+
+          <Card variant="interactive" data-testid="shell-interactive-card">
+            <CardHeader>
+              <CardTitle>Cartão Interactivo</CardTitle>
+              <CardDescription>
+                Cartão clicável com contorno nativo focus-within em forced-colors.
+              </CardDescription>
+            </CardHeader>
+            <CardFooter>
+              <Button variant="secondary" data-testid="shell-interactive-card-btn">
+                Abrir detalhes
+              </Button>
+            </CardFooter>
+          </Card>
+
+          <Chamber
+            testId="shell-reflow-chamber"
+            heading="TELEMETRIA DE VERIFICAÇÃO CRIPTOGRÁFICA E AUDITORIA CONTÍNUA"
+            actions={<Badge status="pending">Aplicação de ambiente de trabalho necessária</Badge>}
+          >
+            <p className="text-sm text-fg-muted">
+              Cabeçalho multilinha e etiqueta de estado com quebra automática em ecrãs estreitos.
+            </p>
+          </Chamber>
         </main>
       </div>
     </div>

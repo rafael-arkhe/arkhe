@@ -46,7 +46,7 @@ pub enum CborError {
     /// Unexpected end of input.
     Truncated,
     /// Byte is outside the allowed CBOR subset.
-    Unsupported{ byte: u8 },
+    Unsupported { byte: u8 },
     /// An integer exceeds the representable domain of the target field.
     Overflow,
     /// A boolean field was not CBOR true/false.
@@ -82,10 +82,7 @@ const U16_HEAD: u8 = 25;
 const U32_HEAD: u8 = 26;
 
 /// Encode an unsigned integer in CBOR major-0 form.
-fn cbor_write_uint<const N: usize>(
-    out: &mut Vec<u8, N>,
-    value: u64,
-) -> Result<(), CborError> {
+fn cbor_write_uint<const N: usize>(out: &mut Vec<u8, N>, value: u64) -> Result<(), CborError> {
     // Head: major 0
     if value < U8_INDEF as u64 {
         out.push(value as u8).map_err(|_| CborError::BufferOverflow)
@@ -94,7 +91,8 @@ fn cbor_write_uint<const N: usize>(
         out.push(value as u8).map_err(|_| CborError::BufferOverflow)
     } else if value <= u16::MAX as u64 {
         out.push(U16_HEAD).map_err(|_| CborError::BufferOverflow)?;
-        out.push((value >> 8) as u8).map_err(|_| CborError::BufferOverflow)?;
+        out.push((value >> 8) as u8)
+            .map_err(|_| CborError::BufferOverflow)?;
         out.push(value as u8).map_err(|_| CborError::BufferOverflow)
     } else {
         out.push(U32_HEAD).map_err(|_| CborError::BufferOverflow)?;
@@ -114,7 +112,8 @@ fn cbor_write_i16<const N: usize>(out: &mut Vec<u8, N>, value: i16) -> Result<()
         // CBOR negative: encodes -(n+1)
         let n = (-(value as i32) - 1) as u64;
         if n < U8_INDEF as u64 {
-            out.push(0x20 | n as u8).map_err(|_| CborError::BufferOverflow)
+            out.push(0x20 | n as u8)
+                .map_err(|_| CborError::BufferOverflow)
         } else {
             out.push(0x38).map_err(|_| CborError::BufferOverflow)?;
             out.push(n as u8).map_err(|_| CborError::BufferOverflow)
@@ -123,10 +122,7 @@ fn cbor_write_i16<const N: usize>(out: &mut Vec<u8, N>, value: i16) -> Result<()
 }
 
 /// Encode a boolean (CBOR simple values true/false).
-fn cbor_write_bool<const N: usize>(
-    out: &mut Vec<u8, N>,
-    value: bool,
-) -> Result<(), CborError> {
+fn cbor_write_bool<const N: usize>(out: &mut Vec<u8, N>, value: bool) -> Result<(), CborError> {
     let b = if value { 0xf5 } else { 0xf4 };
     out.push(b).map_err(|_| CborError::BufferOverflow)
 }
@@ -301,11 +297,7 @@ pub struct FirmwareReport {
 
 impl FirmwareReport {
     /// Build a report from a coherence snapshot and its assessment.
-    pub const fn new(
-        device_id: u16,
-        state: &CoherenceState,
-        assessment: &Assessment,
-    ) -> Self {
+    pub const fn new(device_id: u16, state: &CoherenceState, assessment: &Assessment) -> Self {
         Self {
             device_id,
             phi_milli: assessment.phi_milli,
@@ -419,8 +411,10 @@ impl HostDecision {
             return Err(CborError::Truncated);
         }
 
-        let action = FirmwareAction::from_byte(action_byte as u8)
-            .ok_or(CborError::Unsupported { byte: action_byte as u8 })?;
+        let action =
+            FirmwareAction::from_byte(action_byte as u8).ok_or(CborError::Unsupported {
+                byte: action_byte as u8,
+            })?;
 
         Ok(Self {
             action,
@@ -534,8 +528,14 @@ mod tests {
     fn game_actions_mapped() {
         assert_eq!(FirmwareAction::from_byte(0), Some(FirmwareAction::Continue));
         assert_eq!(FirmwareAction::from_byte(1), Some(FirmwareAction::Rollback));
-        assert_eq!(FirmwareAction::from_byte(2), Some(FirmwareAction::AlertHost));
-        assert_eq!(FirmwareAction::from_byte(3), Some(FirmwareAction::ReconfigureThreshold));
+        assert_eq!(
+            FirmwareAction::from_byte(2),
+            Some(FirmwareAction::AlertHost)
+        );
+        assert_eq!(
+            FirmwareAction::from_byte(3),
+            Some(FirmwareAction::ReconfigureThreshold)
+        );
         assert_eq!(FirmwareAction::from_byte(7), None);
     }
 

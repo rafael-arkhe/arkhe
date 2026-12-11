@@ -1,9 +1,9 @@
-import { act } from 'react';
 import axe from 'axe-core';
+import { act } from 'react';
 import { describe, expect, it, vi } from 'vitest';
-
-import { StatusBadge } from '../src/components/primitives/StatusBadge';
 import type { HeadingTag } from '../src/components/primitives';
+import { LangText } from '../src/components/primitives';
+import { StatusBadge } from '../src/components/primitives/StatusBadge';
 import { Chamber } from '../src/components/shell/Chamber';
 import { ModeToggle } from '../src/components/shell/ModeToggle';
 import { NAV_TABS, SideNav } from '../src/components/shell/SideNav';
@@ -87,12 +87,14 @@ describe('ModeToggle', () => {
     expect(q(container, '[data-testid="mode-expert"]').getAttribute('aria-pressed')).toBe('true');
   });
 
-  it('usa contorno de foco nativo sem outline-none', () => {
+  it('usa contorno de foco nativo sem outline-none e respeita alvo mínimo de 32px', () => {
     const { container } = render(<ModeToggle />);
     for (const id of ['mode-basic', 'mode-expert']) {
       const cls = q(container, `[data-testid="${id}"]`).className;
       expect(cls).toContain('focus-ring');
       expect(cls).not.toContain('outline-none');
+      expect(cls).toContain('min-h-8');
+      expect(cls).toContain('min-w-6');
     }
   });
 });
@@ -101,6 +103,10 @@ describe('TopNav', () => {
   it('mostra a identidade do sistema', () => {
     const { container } = render(<TopNav />);
     expect(texto(container)).toContain('ARKHE // OS');
+    expect(texto(container)).toContain('Raiz de confiança validada');
+    expect((q(container, '[data-testid="topnav-search"]') as HTMLInputElement).placeholder).toBe(
+      'Pesquisar no registo…',
+    );
   });
 
   it('desenha sempre os dois badges de integridade, mesmo sem estado', () => {
@@ -131,13 +137,14 @@ describe('TopNav', () => {
   it('usa contorno de controlo opaco e contorno de foco nativo na pesquisa, mantendo o divisor decorativo no header', () => {
     const { container } = render(<TopNav />);
     const header = q(container, '[data-slot="top-nav"]');
-    const searchWrapper = q(container, '[data-testid="topnav-search"]').parentElement!;
+    const desktopWrapper = q(container, '[data-testid="topnav-search"]').parentElement!;
     expect(header.className).toContain('border-border-default');
-    expect(searchWrapper.className).toContain('border-border-control');
-    expect(searchWrapper.className).toContain('focus-within:outline-2');
-    expect(searchWrapper.className).toContain('focus-within:outline-offset-2');
-    expect(searchWrapper.className).toContain('focus-within:outline-focus-ring');
-    expect(searchWrapper.className).not.toContain('focus-within:ring-');
+    expect(desktopWrapper.className).toContain('border-border-control');
+    expect(desktopWrapper.className).toContain('focus-within-ring');
+    expect(desktopWrapper.className).not.toContain('border-border-default');
+    expect(desktopWrapper.className).not.toContain('border-border-strong');
+    expect(desktopWrapper.className).not.toContain('ring-2');
+    expect(desktopWrapper.className).not.toContain('focus-within:ring-');
   });
 
   it('renderiza ModeToggle e propaga alterações de modo', () => {
@@ -161,16 +168,89 @@ describe('TopNav', () => {
     const mobileInput = q(container, '[data-testid="topnav-mobile-search"]');
     expect(document.activeElement).toBe(mobileInput);
 
+    const mobileForm = mobileInput.closest('form')!;
+    expect(mobileForm.className).toContain('border-border-control');
+    expect(mobileForm.className).toContain('focus-within-ring');
+    expect(mobileForm.className).not.toContain('border-border-default');
+    expect(mobileForm.className).not.toContain('border-border-strong');
+    expect(mobileForm.className).not.toContain('ring-2');
+    expect(mobileForm.className).not.toContain('focus-within:ring-');
+
     const closeBtn = q(container, '[data-testid="topnav-mobile-search-close"]');
+    expect(closeBtn.className).toContain('border-border-control');
     expect(closeBtn.className).toContain('focus-ring');
+    expect(closeBtn.className).not.toContain('border-border-default');
+    expect(closeBtn.className).not.toContain('border-border-strong');
+    expect(closeBtn.className).not.toContain('ring-2');
     expect(closeBtn.className).not.toContain('focus-visible:ring-');
+    expect(closeBtn.className).not.toContain('outline-none');
 
     act(() => {
-      mobileInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      mobileInput.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+      );
     });
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
     expect(container.querySelector('[data-testid="topnav-mobile-search"]')).toBeNull();
     expect(document.activeElement).toBe(toggle);
+  });
+
+  it('usa ícones vectoriais lucide-react distintos com aria-hidden="true" e sem glifos Unicode crus', () => {
+    const { container } = render(<TopNav />);
+    const text = texto(container);
+    for (const glyph of ['◈', '⌕', '▤', '▣']) {
+      expect(text).not.toContain(glyph);
+    }
+
+    const svgs = [...container.querySelectorAll('svg')];
+    expect(svgs.length).toBeGreaterThanOrEqual(5);
+    for (const svg of svgs) {
+      expect(svg.getAttribute('aria-hidden')).toBe('true');
+    }
+
+    // As três acções da barra usam ícones SVG distintos entre si.
+    const actionIconMarkup = ['Terminal Root', 'Kernel Shield', 'Vault Locked'].map((label) => {
+      const btn = q(container, `button[aria-label="${label}"]`);
+      const svg = q(btn, 'svg');
+      expect(svg.getAttribute('aria-hidden')).toBe('true');
+      return svg.innerHTML;
+    });
+    expect(new Set(actionIconMarkup).size).toBe(3);
+  });
+
+  it('marca as acções em inglês por omissão com lang="en" e permite compor LangText em rootLabel (WCAG 3.1.2)', async () => {
+    const { container } = render(
+      <TopNav
+        rootStatus="verified"
+        rootLabel={
+          <>
+            [ED25519: <LangText lang="en">ROOT VALIDATED</LangText>]
+          </>
+        }
+      />,
+    );
+
+    const rootBadge = q(container, '[data-testid="topnav-root-status"]');
+    expect(rootBadge.textContent).toBe('[ED25519: ROOT VALIDATED]');
+    expect(rootBadge.getAttribute('lang')).toBeNull();
+    const langSpan = q(rootBadge, 'span[lang="en"]');
+    expect(langSpan.textContent).toBe('ROOT VALIDATED');
+
+    for (const label of ['Terminal Root', 'Kernel Shield', 'Vault Locked']) {
+      const btn = q(container, `button[aria-label="${label}"]`);
+      expect(btn.getAttribute('lang')).toBe('en');
+      expect(btn.getAttribute('title')).toBe(label);
+    }
+
+    // Nomes próprios e rótulos em português não recebem lang="en".
+    const hitlBadge = q(container, '[data-testid="topnav-hitl"]');
+    expect(hitlBadge.getAttribute('lang')).toBeNull();
+    expect(hitlBadge.querySelector('[lang="en"]')).toBeNull();
+
+    const results = await axe.run(container, {
+      runOnly: { type: 'rule', values: ['valid-lang'] },
+    });
+    expect(results.violations).toEqual([]);
   });
 
   it('encaminha Ctrl+K e Cmd+K para a pesquisa desktop ou mobile conforme o viewport', () => {
@@ -196,13 +276,17 @@ describe('TopNav', () => {
       const desktopInput = q(container, '[data-testid="topnav-search"]');
 
       act(() => {
-        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, cancelable: true }));
+        window.dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, cancelable: true }),
+        );
       });
       expect(document.activeElement).toBe(desktopInput);
 
       isDesktop = false;
       act(() => {
-        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true, cancelable: true }));
+        window.dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'k', metaKey: true, cancelable: true }),
+        );
       });
       const mobileInput = q(container, '[data-testid="topnav-mobile-search"]');
       expect(document.activeElement).toBe(mobileInput);
@@ -245,6 +329,32 @@ describe('SideNav', () => {
       expect(cls).toContain('focus-ring');
       expect(cls).not.toContain('outline-none');
     }
+  });
+
+  it('aceita items personalizados e rodapé opcional preservando compatibilidade com NAV_TABS', () => {
+    const onSelect = vi.fn();
+    const items = [
+      { id: 'verify', label: 'Verificação' },
+      { id: 'gguf', label: 'Modelo GGUF' },
+    ] as const;
+
+    const { container } = render(
+      <SideNav
+        items={items}
+        active="verify"
+        onSelect={onSelect}
+        footer={<span>WASM Runtime</span>}
+      />,
+    );
+
+    expect(container.querySelectorAll('button')).toHaveLength(2);
+    expect(q(container, '[data-testid="nav-verify"]').getAttribute('aria-current')).toBe('page');
+    expect(q(container, '[data-testid="nav-gguf"]').getAttribute('aria-current')).toBeNull();
+    expect(container.querySelector('[data-testid="nav-ledger"]')).toBeNull();
+    expect(q(container, '[data-slot="side-nav-footer"]').textContent).toContain('WASM Runtime');
+
+    click(q(container, '[data-testid="nav-gguf"]'));
+    expect(onSelect).toHaveBeenCalledWith('gguf');
   });
 });
 
@@ -322,6 +432,15 @@ describe('Chamber', () => {
     const section = q(container, 'section[data-slot="chamber"]');
     expect(section.getAttribute('aria-labelledby')).toBeNull();
     expect(section.querySelector('h1, h2, h3, h4, h5, h6')).toBeNull();
+  });
+
+  it('permite quebra multilinha no cabeçalho sem truncate (SC 1.4.10 / F102)', () => {
+    const { container } = render(
+      <Chamber heading="TELEMETRIA DE VERIFICAÇÃO CRIPTOGRÁFICA CONTÍNUA">conteúdo</Chamber>,
+    );
+    const heading = q(container, 'section[data-slot="chamber"] h2');
+    expect(heading.className).not.toContain('truncate');
+    expect(heading.className).toContain('break-words');
   });
 
   it('passa nas regras axe-core de cabeçalhos e landmarks', async () => {

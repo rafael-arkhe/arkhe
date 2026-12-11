@@ -1,11 +1,27 @@
-export { ModeToggle, type Mode, type ModeToggleProps } from './ModeToggle';
-export { SideNav, NAV_TABS, type NavTabId, type SideNavProps } from './SideNav';
-export { TopNav, type TopNavProps } from './TopNav';
-export { TEXT, type TextRole } from './text';
 export {
   Chamber,
-  chamberVariants,
-  headingTones,
   type ChamberProps,
+  chamberVariants,
   type HeadingTone,
+  headingTones,
 } from './Chamber';
+export { type Mode, ModeToggle, type ModeToggleProps } from './ModeToggle';
+export {
+  NAV_TABS,
+  type NavTabId,
+  SideNav,
+  type SideNavItem,
+  type SideNavProps,
+} from './SideNav';
+export {
+  type ResolvedTheme,
+  THEME_STORAGE_KEY,
+  type ThemeContextValue,
+  type ThemePreference,
+  ThemeProvider,
+  type ThemeProviderProps,
+  useTheme,
+} from './ThemeProvider';
+export { ThemeToggle, type ThemeToggleProps } from './ThemeToggle';
+export { TopNav, type TopNavProps } from './TopNav';
+export { TEXT, type TextRole } from './text';

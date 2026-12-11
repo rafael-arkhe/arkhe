@@ -1,9 +1,9 @@
 //! Integration tests: LT fountain round-trips, firewall, and event translation.
 
 use arkhe_buzz_bridge::{
-    BuzzBridge, CertificationStatus, DivergenceReport, EdgeType, EvidenceBundle,
-    FountainDecoder, FountainEncoder, KIND_EVIDENCE_BUNDLE, OrchORState, Zone,
-    validate_event_firewall, validate_hyperedge_firewall,
+    validate_event_firewall, validate_hyperedge_firewall, BuzzBridge, CertificationStatus,
+    DivergenceReport, EdgeType, EvidenceBundle, FountainDecoder, FountainEncoder, OrchORState,
+    Zone, KIND_EVIDENCE_BUNDLE,
 };
 use nostr_sdk::prelude::{EventBuilder, FinalizeEvent, Keys, Kind};
 use rand::rngs::StdRng;
@@ -15,10 +15,15 @@ fn orchid_state_survives_30pct_loss() {
     let data = original.to_bytes();
 
     let mut encoder = FountainEncoder::new(64, 57, 0xCAFE_BABE);
-    let frames: Vec<Vec<u8>> = (0..192).map(|_| encoder.next_frame(&data).unwrap()).collect();
+    let frames: Vec<Vec<u8>> = (0..192)
+        .map(|_| encoder.next_frame(&data).unwrap())
+        .collect();
 
     let mut rng = StdRng::seed_from_u64(99);
-    let received: Vec<Vec<u8>> = frames.into_iter().filter(|_| rng.gen::<f64>() > 0.30).collect();
+    let received: Vec<Vec<u8>> = frames
+        .into_iter()
+        .filter(|_| rng.gen::<f64>() > 0.30)
+        .collect();
 
     let mut decoder = FountainDecoder::new(64, 57);
     for frame in &received {
@@ -27,7 +32,11 @@ fn orchid_state_survives_30pct_loss() {
             break;
         }
     }
-    assert!(decoder.is_complete(), "decode incomplete after {} frames", received.len());
+    assert!(
+        decoder.is_complete(),
+        "decode incomplete after {} frames",
+        received.len()
+    );
     let recovered = decoder.get_decoded().unwrap();
     assert_eq!(recovered, data);
     assert_eq!(OrchORState::from_bytes(&recovered), Some(original));
@@ -65,12 +74,7 @@ fn event_firewall_binds_translation_digest() {
     let builder = BuzzBridge::evidence_bundle_to_event(&bundle);
     let event = builder.finalize(&keys).unwrap();
     assert!(
-        validate_event_firewall(
-            &event,
-            Zone::Z1_Tools,
-            Kind::Custom(KIND_EVIDENCE_BUNDLE)
-        )
-        .is_ok(),
+        validate_event_firewall(&event, Zone::Z1_Tools, Kind::Custom(KIND_EVIDENCE_BUNDLE)).is_ok(),
         "valid bundle should pass firewall"
     );
 
@@ -82,16 +86,12 @@ fn event_firewall_binds_translation_digest() {
     ];
     let mut content = serde_json::to_string(&bundle).unwrap();
     content.push(' '); // mutate content after digest was computed
-    let builder =
-        EventBuilder::new(Kind::Custom(KIND_EVIDENCE_BUNDLE), content).tags(std::mem::take(&mut tags));
+    let builder = EventBuilder::new(Kind::Custom(KIND_EVIDENCE_BUNDLE), content)
+        .tags(std::mem::take(&mut tags));
     let event = builder.finalize(&keys).unwrap();
     assert!(
-        validate_event_firewall(
-            &event,
-            Zone::Z1_Tools,
-            Kind::Custom(KIND_EVIDENCE_BUNDLE)
-        )
-        .is_err(),
+        validate_event_firewall(&event, Zone::Z1_Tools, Kind::Custom(KIND_EVIDENCE_BUNDLE))
+            .is_err(),
         "tampered bundle must fail firewall"
     );
 }

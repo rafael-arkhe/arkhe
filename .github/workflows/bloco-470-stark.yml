@@ -1,0 +1,108 @@
+name: Bloco 470 STARK Build & Verify
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+jobs:
+  compile-cairo:
+    name: Compile Cairo programs with Scarb
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: arkhe-monorepo/bloco_470/stark/cairo
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Install Scarb (Cairo package manager)
+        uses: software-mansion/setup-scarb@v1
+        with:
+          scarb-version: "2.8.0"
+
+      - name: Compile Cairo programs
+        run: scarb build --release
+
+      - name: Upload Cairo artifacts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: bloco-470-cairo-artifacts
+          path: |
+            arkhe-monorepo/bloco_470/stark/cairo/target/release/*.casm.json
+            arkhe-monorepo/bloco_470/stark/cairo/target/release/*.sierra.json
+          retention-days: 7
+
+  generate-stark-proofs:
+    name: Generate and verify STARK proofs with stone-cli
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    needs: compile-cairo
+    defaults:
+      run:
+        working-directory: arkhe-monorepo/bloco_470
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Toolchain Rust (stable)
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+
+      - name: Download Cairo artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: bloco-470-cairo-artifacts
+          path: arkhe-monorepo/bloco_470/stark/cairo/target/release/
+
+      - name: Build and install stone-cli
+        working-directory: /tmp
+        run: |
+          git clone --depth=1 https://github.com/starkware-libs/stone-cli.git
+          cd stone-cli
+          cargo build --release
+          sudo cp target/release/stone-cli /usr/local/bin/
+          stone-cli --version
+
+      - name: Generate STARK proofs
+        run: |
+          mkdir -p stark/proofs
+          for program in governance_consensus policy_evaluation; do
+            echo "Generating proof for ${program}"
+            stone-cli prove \
+              --program "stark/cairo/target/release/${program}.casm.json" \
+              --program-input "stark/inputs/${program}.json" \
+              --output "stark/proofs/${program}_proof.json" \
+              --public-output "stark/proofs/${program}_public.json" \
+              --trace "stark/proofs/${program}_trace.bin"
+          done
+
+      - name: Verify proofs locally
+        run: |
+          for program in governance_consensus policy_evaluation; do
+            echo "Verifying proof for ${program}"
+            stone-cli verify \
+              --proof "stark/proofs/${program}_proof.json" \
+              --public-output "stark/proofs/${program}_public.json"
+          done
+
+      - name: Upload STARK proofs
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: bloco-470-stark-proofs
+          path: arkhe-monorepo/bloco_470/stark/proofs/*.json
+          retention-days: 30

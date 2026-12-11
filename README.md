@@ -6,7 +6,7 @@
 **Status:** `τ: PROPOSAL` consolidado; núcleo criptográfico `τ: LEMMA`
 **Classificação epistêmica:** framework τ(א) — toda afirmação classificada
 
-> **Aviso de escopo:** Este documento é o ponto de entrada canônico para o Arkhe. Substitui múltiplas peças fragmentadas (proposta de hackathon, análises de parceria, análise geopolítica, errata do conceito Arkhe Cloud) por uma narrativa única e auto-contida. Para especificações detalhadas de componentes (WormGraph, OVB, Vault, Recovery, Genesis, Situated Agency, ZK Identity), ver `docs/INDEX.md` para navegação pelo corpus completo.
+> **Aviso de escopo:** Este documento é o ponto de entrada canônico para o Arkhe. Substitui múltiplas peças fragmentadas (proposta de hackathon, análises de parceria, análise geopolítica, errata do conceito Arkhe Cloud) por uma narrativa única e auto-contida. Para navegação pela documentação commitada em `docs/` e pelo status das especificações detalhadas de componentes ainda externas/planejadas (WormGraph, OVB, Vault, Recovery, Genesis, Situated Agency, ZK Identity), ver [`docs/INDEX.md`](docs/INDEX.md).
 
 > **Aviso epistêmico:** Cada afirmação técnica carrega classificação τ: `LEMMA` (segue de fonte primária verificada, P>0.95), `PROOF` (estabelecido por argumento, P>0.90), `PROPOSAL` (decisão normativa, P variável), `CONJECTURE` (hipótese, P 0.50-0.80), `REFUTED` (explicitamente não garantido), `PENDING` (aguardando validação). A regra do corpus: "Ausência de veredito é tratada como recusa, nunca aprovação."
 
@@ -250,7 +250,7 @@ Octra/FHE → composição privada de computações atestadas
 | **ML-DSA-65** | **1952** | **4032** | **3309** | **3 (equivale AES-192)** |
 | ML-DSA-87 | 2592 | 4896 | 4627 | 5 (equivale AES-256) |
 
-**Implementação Arkhe:** crate `fips204` v0.5 (Rust). Sandbox `arkhe-verification/src/crypto.rs` usa `ml_dsa_65::KeyPair` real (não-determinístico, exige geração randomizada).
+**Implementação Arkhe:** crate `fips204` v0.5 (Rust). O sandbox externo `arkhe-verification` (`crypto.rs`, não commitado neste repositório) usa `ml_dsa_65::KeyPair` real (não-determinístico, exige geração randomizada).
 
 **Comparação com ECDSA:** ML-DSA-65 tem assinatura ~50x maior que ECDSA (3309 B vs 64 B). Para audit records em database, 1M de ações assinadas adiciona ~3.2 GB. Inflação de certificado (pk 1952 B vs 64 B) é desafio real de deployment.
 
@@ -282,7 +282,7 @@ Octra/FHE → composição privada de computações atestadas
 - Strings no menor comprimento
 - Sem duplicações de chave
 
-**Implementação:** `arkhe-verification/src/cbor.rs` — CBOR determinístico com chaves ordenadas. Teste `cbor.rs` valida com golden GGUF vectors.
+**Implementação:** sandbox externo `arkhe-verification` (`cbor.rs`, não commitado neste repositório) — CBOR determinístico com chaves ordenadas. Teste `cbor.rs` valida com golden GGUF vectors.
 
 ### 3.4 MMR (Merkle Mountain Range)
 
@@ -438,7 +438,7 @@ Arkhe oferece cinco serviços, cada um ancorado em primitiva madura. Para cada: 
 
 | Campo | Valor |
 |---|---|
-| Local | `verification/crates/arkhe-verify-core/` |
+| Local | `verification/arkhe-proof-release/verification/crates/arkhe-verify-core/` |
 | Testes | 161 (0 falhas) |
 | Crypto | ML-DSA-65 real (fips204 v0.4.6), Ed25519 (ed25519-dalek), BLAKE3 |
 | WASM | ✅ Compilado (wasm32-unknown-unknown) |
@@ -481,7 +481,7 @@ Arkhe oferece cinco serviços, cada um ancorado em primitiva madura. Para cada: 
 
 | Campo | Valor |
 |---|---|
-| Local | `download/arkhe-verification/` |
+| Local | Externo (`arkhe-verification` — sandbox local não commitado neste repositório) |
 | Testes | 52 (0 falhas) |
 | Crypto | ML-DSA-65 real (fips204 v0.5) |
 | Deps | blake3, fips204 |
@@ -1120,21 +1120,23 @@ a IA acertou; provamos que você pode auditar exatamente o que ela fez."
 |---|---|---|---|
 | I-01..I-10 | Stack L1-L4 | Whitepaper §3.5 | Parcial (crypto + binding + MMR) |
 | I-PC1..I-PC7 | Composição confidencial | Whitepaper §16.7 | ❌ |
-| I-WG-01..I-08 | WormGraph | wormgraph-spec.md | Parcial (MMR no crate) |
-| I-TV-01..I-08 | Vault timelocked | arkhe-vault.md | ❌ (commitment é PLACEHOLDER) |
-| I-AR-01..I-09 | Account recovery | arkhe-recovery.md | ❌ |
-| I-GB-01..I-05b | Genesis | arkhe-genesis.md | ❌ |
-| I-GB-AGI-01..I-12 | AGI evidence | arkhe-situated-agency.md | ❌ |
-| I-OVB-01..I-14 | Offline bundle | ovb-spec.md | Parcial (afir_bundle.rs) |
+| I-WG-01..I-08 | WormGraph | wormgraph-spec.md *(externo — não commitado em `docs/`)* | Parcial (MMR no crate) |
+| I-TV-01..I-08 | Vault timelocked | arkhe-vault.md *(externo — não commitado em `docs/`)* | ❌ (commitment é PLACEHOLDER) |
+| I-AR-01..I-09 | Account recovery | arkhe-recovery.md *(externo — não commitado em `docs/`)* | ❌ |
+| I-GB-01..I-05b | Genesis | arkhe-genesis.md *(externo — não commitado em `docs/`)* | ❌ |
+| I-GB-AGI-01..I-12 | AGI evidence | arkhe-situated-agency.md *(externo — não commitado em `docs/`)* | ❌ |
+| I-OVB-01..I-14 | Offline bundle | ovb-spec.md *(externo — não commitado em `docs/`)* | Parcial (afir_bundle.rs) |
 | I-VR-B1..B7 | Binding byte-exact | RFC-0002 §3 | ✅ (52 + 161 testes) |
 | I-VR-I1..I5 | Independência | RFC-0002 §4 | ✅ |
 | I-VR-C1..C9 | Contestação | RFC-0002 §6 | ✅ |
 | I-VR-E1..E5 | Expiração | RFC-0002 §7 | ✅ |
 | I-BIS-01..07 | Branch state | RFC-0002 §8 | ✅ |
 | I-TAP-01..A23 | Transporte | RFC-0003 | Parcial (attestations no crate) |
-| I-TOR-01..10 | Tor | tor-arkhe.md | ❌ |
-| I-SAA-01..49 | Agência situada | arkhe-situated-agency.md | ❌ |
-| I-ZID-01..10 | ZK identity | arkhe-verify-wasm-zk-identity.md | ❌ |
+| I-TOR-01..10 | Tor | tor-arkhe.md *(externo — não commitado em `docs/`)* | ❌ |
+| I-SAA-01..49 | Agência situada | arkhe-situated-agency.md *(externo — não commitado em `docs/`)* | ❌ |
+| I-ZID-01..10 | ZK identity | arkhe-verify-wasm-zk-identity.md *(externo — não commitado em `docs/`)* | ❌ |
+
+> **Nota de localização:** Os documentos marcados acima como *(externo — não commitado em `docs/`)* ainda não fazem parte da árvore commitada deste repositório. Consulte [`docs/INDEX.md`](docs/INDEX.md) para a lista completa de documentos disponíveis em `docs/`.
 
 **Total:** 13 fontes de invariantes, ~150 invariantes individuais. **Cobertura executável:** ~45% dos invariantes têm pelo menos um teste que os exercita.
 

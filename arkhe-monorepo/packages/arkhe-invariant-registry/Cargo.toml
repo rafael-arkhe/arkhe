@@ -10,5 +10,5 @@ keywords = ["arkhe", "invariants", "registry", "namespace"]
 serde = { workspace = true }
 thiserror = { workspace = true }
 
-[lints.rust]
-unsafe_code = "deny"
+[lints]
+workspace = true

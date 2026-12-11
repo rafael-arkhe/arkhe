@@ -9,12 +9,12 @@
 //!
 //! Este teste prova que os 13 módulos conversam entre si sem duplicar estado.
 
+use arkhe_hypergraph::bridge::BridgeError;
 use arkhe_hypergraph::bridge::{ForgeAction, ToonBridge, ToonRecord};
 use arkhe_hypergraph::HyperedgeState;
-use arkhe_hypergraph::bridge::BridgeError;
 use arkhe_pqc::sign::QuantumSigner;
 use arkhe_reputation::governance::{Proposal, ReputationMatrix, Voter};
-use arkhe_reputation::reputation::{ReputationScore, evaluate_node_reputation};
+use arkhe_reputation::reputation::{evaluate_node_reputation, ReputationScore};
 use arkhe_topology::phi::PhiCoherence;
 use arkhe_topology::skyrmion::SkyrmionField;
 
@@ -58,7 +58,10 @@ fn toon_topology_reputation_governance_forge_e2e() {
         ReputationScore::evaluate("relay-7", 0.30, 0.20, 0.40, -1.0, 120.0),
     ];
     assert!(scores[0].is_trusted());
-    assert!(!scores[2].is_trusted(), "relay degradado não deve ser confiável");
+    assert!(
+        !scores[2].is_trusted(),
+        "relay degradado não deve ser confiável"
+    );
     let mean = evaluate_node_reputation(&scores);
     assert!(mean > 0.0);
 
@@ -75,14 +78,33 @@ fn toon_topology_reputation_governance_forge_e2e() {
         expected_gain: 0.85,
     });
     matrix
-        .vote("PROP-TOON-1", Voter { id: "kernel-1".into(), reputation: scores[0].normalized, support: true, confidence: 0.9 })
+        .vote(
+            "PROP-TOON-1",
+            Voter {
+                id: "kernel-1".into(),
+                reputation: scores[0].normalized,
+                support: true,
+                confidence: 0.9,
+            },
+        )
         .unwrap();
     matrix
-        .vote("PROP-TOON-1", Voter { id: "kernel-2".into(), reputation: scores[1].normalized, support: true, confidence: 0.8 })
+        .vote(
+            "PROP-TOON-1",
+            Voter {
+                id: "kernel-2".into(),
+                reputation: scores[1].normalized,
+                support: true,
+                confidence: 0.8,
+            },
+        )
         .unwrap();
     let governance = matrix.governance_matrix();
     assert!(governance.table_live, "mesa com Φ_C médio > 1/√3 está viva");
-    assert_eq!(governance.passed, 1, "proposta com apoio e mesa viva deve passar");
+    assert_eq!(
+        governance.passed, 1,
+        "proposta com apoio e mesa viva deve passar"
+    );
 
     // ── 4. Bridge kernel/forge no hypergraph (módulo #16). ───────────────────
     let signer = QuantumSigner::new();
@@ -93,14 +115,20 @@ fn toon_topology_reputation_governance_forge_e2e() {
         topological_charge: Some(nsk),
         kernel_sig_ok: true,
     };
-    let edge_id = bridge.sync_toon(&record).expect("TOON dentro dos limites constitucionais");
+    let edge_id = bridge
+        .sync_toon(&record)
+        .expect("TOON dentro dos limites constitucionais");
 
     // A proposta de governança aprovada habilita a certificação do mesmo edge.
     assert_eq!(governance.passed, 1);
-    bridge.certify(&edge_id, &signer).expect("consenso kernel + certificação S15");
+    bridge
+        .certify(&edge_id, &signer)
+        .expect("consenso kernel + certificação S15");
 
     // Ação de forge idempotente.
-    let action: ForgeAction = bridge.forge_action(&edge_id).expect("edge certificado pode forjar");
+    let action: ForgeAction = bridge
+        .forge_action(&edge_id)
+        .expect("edge certificado pode forjar");
     assert!(action.committed);
     assert_eq!(action.action_type, "forge.structure.commit");
     assert!(matches!(
@@ -111,7 +139,10 @@ fn toon_topology_reputation_governance_forge_e2e() {
     // O hyperedge certificado deve estar persistido com estado Certified.
     let edge = bridge.hypergraph.get(&edge_id).expect("edge presente");
     assert!(matches!(edge.state, HyperedgeState::Certified));
-    assert_eq!(edge.focal_score, 0.55, "focal Weight médio de Experiment (S05/S06=0.6, S09/S14=0.5)");
+    assert_eq!(
+        edge.focal_score, 0.55,
+        "focal Weight médio de Experiment (S05/S06=0.6, S09/S14=0.5)"
+    );
 }
 
 #[test]
@@ -120,7 +151,11 @@ fn degraded_relay_blocks_table() {
     let mut matrix = ReputationMatrix::new();
     matrix.add_voter(ReputationScore::evaluate("bad-1", 0.1, 0.1, 0.2, 0.0, 0.0));
     matrix.add_voter(ReputationScore::evaluate("bad-2", 0.1, 0.1, 0.2, 0.0, 0.0));
-    matrix.add_proposal(Proposal { id: "P".into(), description: "x".into(), expected_gain: 0.9 });
+    matrix.add_proposal(Proposal {
+        id: "P".into(),
+        description: "x".into(),
+        expected_gain: 0.9,
+    });
     let g = matrix.governance_matrix();
     assert!(!g.table_live);
     assert_eq!(g.passed, 0);

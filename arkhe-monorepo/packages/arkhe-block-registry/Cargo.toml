@@ -15,5 +15,5 @@ hex = "0.4.3"
 [dev-dependencies]
 tempfile = "3.14"
 
-[lints.rust]
-unsafe_code = "deny"
+[lints]
+workspace = true

@@ -1,3 +1,4 @@
+import { ThemeProvider } from '@arkhe/ui';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 
@@ -12,6 +13,7 @@ import '@arkhe/ui/styles.css';
 import './app.css';
 
 import { App } from './App';
+import { ErrorBoundary } from './ErrorBoundary';
 import { loadVerify } from './verify-adapter';
 
 const container = document.getElementById('root');
@@ -26,6 +28,10 @@ void loadVerify().catch(() => undefined);
 
 createRoot(container).render(
   <StrictMode>
-    <App />
+    <ThemeProvider>
+      <ErrorBoundary>
+        <App />
+      </ErrorBoundary>
+    </ThemeProvider>
   </StrictMode>,
 );

@@ -1,72 +1,117 @@
-# Arkhe UI — Fase 1 (design system)
+# Arkhe UI — Design System, Aplicação Web (WASM) e Casco Desktop (Tauri)
 
-Tokens, primitivos e verificação de contraste do design system Arkhe.
-Projecto local dentro do workspace, ao lado de `arkhe-monorepo/` e
-`safe-core-monorepo/`. Não é entrega de website e não toca em
-`projects/projects.json`.
+Interface local do ecossistema Arkhe dentro do workspace (ao lado de
+`arkhe-monorepo/` e `safe-core-monorepo/`), cobrindo as **Fases 1 a 5**:
+
+- **Fase 1 (Design System):** tokens em duas camadas, tema Tailwind v4,
+  primitivos acessíveis, Storybook e auditoria automatizada de contraste WCAG.
+- **Fases 2–3 (Shell e composição):** componentes de navegação e layout em
+  `src/components/shell/`.
+- **Fase 4 (Aplicação Web de Verificação):** aplicação autónoma
+  (`index.html` + `vite.config.app.ts` + `src/app/`) que executa verificação
+  local de atestações via WebAssembly (`safe-core-monorepo/crates/arkhe-verify-wasm`)
+  num Web Worker dedicado (`src/app/verify-adapter.ts`, `src/app/verify-worker.ts`).
+- **Fase 5 (Casco Desktop Tauri v2):** aplicativo instalável em
+  [`src-tauri/`](./src-tauri/README.md) (`arkhe-ui-app`, `src-tauri/Cargo.toml`)
+  que embute `dist-app/`, expõe inspeção nativa de modelos GGUF ligada a
+  `safe-core-monorepo/crates/arkhe-verify` e inclui updater hashtree.
+
+O workflow de CI activo vive na raiz do repositório em
+[`.github/workflows/arkhe-ui-ci.yml`](../.github/workflows/arkhe-ui-ci.yml).
 
 ---
 
-## 1. Escopo da Fase 1
+## 1. Escopo entregue (Fases 1–5)
 
-**Entra:**
-
-| Área          | O que foi entregue                                                                    |
-| ------------- | ------------------------------------------------------------------------------------- |
-| Tokens        | Arquitectura em duas camadas (primitivos + semânticos), dark-first, tema claro opt-in |
-| Tema Tailwind | Ligação via `@theme inline` (Tailwind v4, sem `tailwind.config.js`)                   |
-| Primitivos    | `Button`, `Input`, `Badge`, `Card`, `IconButton` com variantes `cva` + `data-slot`    |
-| Utilitário    | `cn()` (clsx + tailwind-merge)                                                        |
-| Storybook     | 26 stories, `@storybook/addon-a11y` com `test: 'error'`                               |
-| Testes        | 34 testes (contraste WCAG + comportamento dos primitivos), cobertura 100%             |
-| CI            | Workflow com pins exactos de actions                                                  |
-
-**Não entra (fases seguintes):** composição de aplicação, gráficos com `d3`,
-camadas Radix (`radix-ui` está instalado mas ainda não é usado), integração
-com o motor de verificação, tokens de movimento/elevação, documentação
-automática de props.
+| Fase / Área | O que está entregue | Onde vive |
+| --- | --- | --- |
+| Fase 1 · Tokens | Arquitectura em duas camadas (primitivos + semânticos), dark-first, tema claro opt-in | `src/tokens/arkhe-tokens.css` |
+| Fase 1 · Tema Tailwind | Ligação via `@theme inline` (Tailwind v4, sem `tailwind.config.js`) | `src/tokens/arkhe-tokens.css` |
+| Fase 1 · Primitivos | `Button`, `Input`, `Badge`, `Card`, `IconButton` com variantes `cva` + `data-slot` e `cn()` | `src/components/primitives/`, `src/lib/cn.ts` |
+| Fase 1 · Storybook | Catálogo interactivo com `@storybook/addon-a11y` (`test: 'error'`) | `.storybook/` |
+| Fases 2–3 · Shell | `TopNav`, `SideNav`, `Chamber` e layout responsivo | `src/components/shell/` |
+| Fase 4 · App Web + WASM | Aplicação React + Vite (`index.html`, `vite.config.app.ts`), gestão de trust roots, verificação offline via `arkhe-verify-wasm` em Web Worker | `index.html`, `vite.config.app.ts`, `src/app/` |
+| Fase 5 · Casco Desktop | Aplicação Tauri v2 (`arkhe-ui-app`), comando nativo `inspect_gguf_model` sobre `arkhe-verify` e updater | [`src-tauri/README.md`](./src-tauri/README.md), `src-tauri/Cargo.toml` |
+| Testes & Lint | Vitest + jsdom (contraste WCAG, primitivos, shell, app e worker), Playwright e2e e Biome (`lint` / `format:check`) | `test/`, `src/app/`, `e2e/`, `biome.json` |
+| CI | Workflow na raiz com pins exactos de actions, build WASM, typecheck, unit+coverage e e2e | [`.github/workflows/arkhe-ui-ci.yml`](../.github/workflows/arkhe-ui-ci.yml) |
 
 ---
 
 ## 2. Requisitos
 
-| | Versão |
-|---|---|
-| Node (CI e spec) | `24.21.0` (LTS Krypton) |
-| Node (máquina local onde isto foi construído) | **`22.22.0`** |
-| npm | `11.16.0` |
+| Ferramenta | Versão / Requisito |
+| --- | --- |
+| Node (CI) | `24.21.0` (LTS Krypton) |
+| Node (mínimo em `package.json`) | `>=22.22.2` (exigido por `jsdom@30.0.1`) |
+| npm | `11.x` |
 | Rust toolchain | `cargo` + alvo `wasm32-unknown-unknown` + `wasm-bindgen-cli` na mesma versão resolvida por `safe-core-monorepo/crates/arkhe-verify-wasm` |
-
-A divergência de Node é real e está detalhada na secção 7.
-`package.json` declara `engines.node: ">=22.22.2"` (o mínimo exigido pelo
-`jsdom@30.0.1`).
+| Tauri v2 (apenas Fase 5 desktop) | Dependências nativas de desktop Tauri (ver [`src-tauri/README.md`](./src-tauri/README.md)) |
 
 ---
 
 ## 3. Como rodar
 
+Todos os comandos npm abaixo executam a partir de `arkhe-ui/`.
+
+### 3.1 Instalação
+
 ```bash
+cd arkhe-ui
 npm install          # instala a árvore exacta (pins, sem faixas)
+```
 
-# Ciclo de desenvolvimento — o Storybook é a superfície de trabalho,
-# porque uma biblioteca sem index.html não tem "app" para servir.
-npm run dev          # storybook dev na porta 6006  (verificado: 200, 26 stories)
-npm run storybook    # alias do anterior
+### 3.2 Pré-requisito WASM (`arkhe-verify-wasm`)
 
-# Pré-build WASM (compila `arkhe-verify-wasm` para `pkg-web/` quando ausente ou desactualizado)
-npm run build:wasm           # salta o Cargo se `pkg-web/` for mais recente que as fontes Rust
+A aplicação web (`src/app/verify-adapter.ts`) importa o artefacto `pkg-web/`
+gerado por `wasm-bindgen --target web` a partir de
+`safe-core-monorepo/crates/arkhe-verify-wasm`. Como `pkg-web/` é saída de build
+e **não entra no git**, é obrigatório gerá-lo antes de correr `npm run dev:app`,
+`npm run build:app` ou `npm run typecheck`.
+
+**Via script automático (recomendado — invocado automaticamente por `dev:app`, `build:app`, `typecheck` e `test`):**
+
+```bash
+npm run build:wasm           # salta o Cargo se pkg-web/ estiver actualizado
 npm run build:wasm -- --force # força recompilação limpa
+```
 
-# Aplicação web (executa `build:wasm` automaticamente)
-npm run dev:app              # servidor de desenvolvimento da app
+**Ou manualmente a partir da raiz de `safe-core-monorepo/` (conforme `src/app/verify-adapter.ts`):**
+
+```bash
+cd ../safe-core-monorepo
+cargo build --release --target wasm32-unknown-unknown -p arkhe-verify-wasm
+wasm-bindgen --target web --out-dir crates/arkhe-verify-wasm/pkg-web \
+  target/wasm32-unknown-unknown/release/arkhe_verify_wasm.wasm
+```
+
+### 3.3 Desenvolvimento e builds
+
+```bash
+# Design system — Storybook na porta 6006
+npm run dev                  # storybook dev -p 6006
+npm run storybook            # alias de npm run dev
+npm run build-storybook      # build estático → storybook-static/
+
+# Aplicação web de verificação (Fase 4 — executa build:wasm + build automaticamente)
+npm run dev:app              # servidor de desenvolvimento Vite (vite.config.app.ts)
 npm run build:app            # build de produção da app → dist-app/
+npm run preview:app          # pré-visualização local de dist-app/
 
-# Verificação (executam `build:wasm` automaticamente)
-npm run typecheck    # tsc nos dois tsconfig (app + node)
-npm test             # vitest run
-npm run test:coverage # vitest run --coverage (thresholds aplicados)
-npm run build        # vite build → dist/index.js + dist/arkhe-ui.css
-npm run build-storybook
+# Aplicação desktop Tauri (Fase 5 — ver src-tauri/README.md)
+npm run tauri:dev            # janela nativa Tauri com HMR do Vite
+npm run tauri -- build       # gera instaladores nativos embutindo dist-app/
+
+# Biblioteca do design system
+npm run build                # vite build → dist/index.js + dist/arkhe-ui.css
+npm run preview              # vite preview sobre dist/
+
+# Verificação de qualidade e testes (typecheck e test executam build:wasm automaticamente)
+npm run lint                 # biome lint .
+npm run format:check         # biome format .
+npm run typecheck            # tsc --noEmit em tsconfig.json + tsconfig.node.json
+npm test                     # vitest run
+npm run test:coverage        # vitest run --coverage (thresholds aplicados)
+npm run test:e2e             # playwright test (requer build-storybook + browsers instalados)
 
 # Auditoria de contraste (imprime a tabela medida de todos os pares)
 ARKHE_CONTRAST_REPORT=1 npx vitest run test/contrast.test.ts
@@ -79,11 +124,16 @@ ARKHE_CONTRAST_REPORT=1 npx vitest run test/contrast.test.ts
   `cargo tree`), compila `safe-core-monorepo/crates/arkhe-verify-wasm` e gera
   `pkg-web/` (não rastreado no git). Salta a compilação quando `pkg-web/` está
   actualizado; aceita `--force` para forçar rebuild. Invocado automaticamente por
-  `dev:app`, `build:app`, `typecheck` e `test` (e herdado pelo Tauri via
-  `dev:app` / `build:app`).
+  `dev:app`, `build:app`, `typecheck`, `test`, `test:watch` e `test:coverage`
+  (e herdado pelo Tauri via `dev:app` / `build:app`).
+- `dev:app` / `build:app` / `preview:app` — servem, compilam (`dist-app/`) e
+  pré-visualizam a aplicação web autónoma configurada em `vite.config.app.ts`
+  com ponto de entrada em `index.html` → `src/app/main.tsx`.
+- `tauri:dev` / `tauri` — invocam o CLI Tauri v2 para a app desktop em
+  [`src-tauri/README.md`](./src-tauri/README.md).
 - `build` — build de **biblioteca** (`dist/index.js` ESM + `dist/arkhe-ui.css`).
   `react`/`react-dom` ficam externos. Não emite `.d.ts` (ver secção 7).
-- `preview` — `vite preview` serve `dist/`, não o Storybook.
+- `preview` — `vite preview` serve `dist/`, não o Storybook nem `dist-app/`.
 
 ---
 
@@ -91,7 +141,7 @@ ARKHE_CONTRAST_REPORT=1 npx vitest run test/contrast.test.ts
 
 `src/tokens/arkhe-tokens.css` é a fonte de verdade.
 
-```
+```text
 Camada 1 — PRIMITIVOS   --palette-*
   valores brutos, sem significado de uso. Nenhum componente os consome.
 
@@ -139,7 +189,7 @@ Critério de escolha:
    luminância baixa. Usar o mesmo `#22d3ee` sobre branco daria ~1.6:1 e
    falharia.
 3. **Correcção feita por medição:** `--text-muted` começou em `#71717a`, que
-   dá **3.67:1** sobre `--panel` — abaixo de 4.5:1. Foi escurecido para
+   dá **3.67:1** sobre `--panel` — abaixo de 4.5:1. Foi ajustado para
    `#94949e` (5.90:1 sobre painel, 4.96:1 sobre controlo). Sem o teste de
    contraste isto teria passado despercebido.
 
@@ -214,19 +264,17 @@ ambos os temas e o anel de foco dá 11.01:1 no escuro.
 
 ### Esta é a cobertura, e o limite dela
 
-> **O teste cobre o critério de contraste de cor — e apenas esse critério.**
+> **O teste de contraste cobre o critério de contraste de cor — e apenas esse critério.**
 
-Não é conformidade WCAG 2.2 AA. Não verifica, entre outros: nomes
-acessíveis em geral, ordem de foco, gestão de foco em modais, semântica de
-landmarks, tamanho de alvo fora dos componentes testados, movimento,
-reflow/zoom, texto alternativo, ou estrutura de cabeçalhos. A meta
-"WCAG 2.2 AA" **continua a ser intenção** nas restantes dimensões: o que esta
-fase converteu em verificação executável foi só o contraste.
+Não equivale sozinho a conformidade WCAG 2.2 AA completa. Outras dimensões
+(semântica, foco, landmarks e teclado) têm testes adicionais em `test/` e
+`e2e/` (`e2e/smoke.spec.ts`, `e2e/focus.spec.ts`), mas uma auditoria completa
+de conformidade exige validação contínua em browser real e tecnologias
+assistivas.
 
 O Storybook tem `@storybook/addon-a11y` com `test: 'error'` e três regras
 `axe-core` reais activadas (`color-contrast`, `focus-order-semantics`,
-`tabindex`). Essas regras **só correm quando as stories são executadas** — o
-que exige o caminho de teste de stories, que está bloqueado (secção 7).
+`tabindex`).
 
 ### Contornos de controlo em repouso (SC 1.4.11 — resolvido)
 
@@ -242,7 +290,7 @@ ruído visual de cartões e divisores estruturais, a camada semântica separa
 | `--border-control-strong` | `#94949e` (`--palette-neutral-450`) | `#52525b` (`--palette-neutral-600`) | **4.96:1** (escuro) · **7.03:1** (claro)                     |
 
 - **Controlos interactivos** (`Input`, `Button` `secondary`, `IconButton`
-  `secondary` e pesquisa da `TopNav`) devem usar `border-border-control` (ou
+  `secondary` e pesquisa da `TopNav`) usam `border-border-control` (ou
   `border-border-control-strong`).
 - **Fronteiras decorativas** (`Card`, `SideNav`, `Chamber` e divisor inferior
   da `TopNav`) continuam a usar `border-border-default` / `border-border-strong`.
@@ -252,97 +300,50 @@ ruído visual de cartões e divisores estruturais, a camada semântica separa
 
 ---
 
-## 7. Não feito / não verificado
+## 7. Limitações conhecidas / ainda em aberto
 
-Lista honesta. Nada aqui foi omitido por conveniência.
+Lista honesta das limitações que permanecem abertas:
 
-1. **Browsers do Playwright NÃO estão instalados** (centenas de MB).
-   `playwright.config.ts` (chromium/firefox/webkit) e `e2e/smoke.spec.ts`
-   existem, mas **nenhum teste e2e foi alguma vez executado**.
-   Para instalar: `npx playwright install` (e `npm run build-storybook`
-   antes, porque a suite serve `storybook-static/`).
-2. **`@storybook/addon-vitest` NÃO está instalado — bloqueio real.**
-   A spec fixa `@storybook/addon-vitest@10.6.0` **e** `vitest@5.0.0`, mas o
-   addon declara `peer vitest: ^3.0.0 || ^4.0.0`. São incompatíveis:
-   `npm install` falha com `ERESOLVE`. Confirmado que é o **único** conflito
-   (todo o resto instala limpo). Adicionalmente o addon exige
-   `@vitest/browser` + browsers do Playwright, que esta fase não instala.
-   Consequência: `npx vitest run --project=storybook` →
-   `Error: No projects matched the filter "storybook"` (exit 1).
-   O passo está comentado em `.github/workflows/ci.yml` com o motivo.
-   Decisão tomada com o responsável: **adiar** o addon e manter `vitest@5.0.0`,
-   em vez de forçar com `--legacy-peer-deps`.
-3. **Fase 5 bloqueada: `arkhe-verify-wasm` não existe.** Verificado por busca
-   no workspace (nomes de directórios e referências em ficheiros de texto):
-   nenhuma ocorrência. Sem esse componente não há integração de verificação
-   a ligar.
-4. **ABC Diatype é uma fonte comercial licenciada** e **não está incluída**
+1. **Browsers do Playwright são instalados sob demanda em ambientes locais.**
+   `playwright.config.ts` e a suíte `e2e/` (`e2e/smoke.spec.ts`,
+   `e2e/focus.spec.ts`) correm em CI
+   ([`.github/workflows/arkhe-ui-ci.yml`](../.github/workflows/arkhe-ui-ci.yml)).
+   Para correr localmente: `npm run build-storybook`, `npx playwright install`
+   e `npm run test:e2e`.
+2. **`@storybook/addon-vitest` NÃO está instalado — bloqueio de peer dependency.**
+   `@storybook/addon-vitest@10.6.0` declara `peer vitest: ^3.0.0 || ^4.0.0`,
+   incompatível com o pin `vitest@5.0.0` (`npm install` falha com `ERESOLVE`).
+   O passo correspondente permanece comentado em
+   [`.github/workflows/arkhe-ui-ci.yml`](../.github/workflows/arkhe-ui-ci.yml)
+   até o Storybook suportar Vitest 5.
+3. **ABC Diatype é uma fonte comercial licenciada** e **não está incluída**
    neste repositório. `--font-sans` declara-a em primeiro lugar mas cai para a
    stack de sistema (`ui-sans-serif`, `system-ui`, …) até a licença ser
-   adquirida. Nenhuma verificação visual foi feita com a fonte real —
-   portanto **as métricas tipográficas não foram validadas**.
-5. **O teste de contraste cobre apenas o critério de contraste de cor da
-   WCAG** — não é conformidade WCAG 2.2 AA (detalhado na secção 6).
-6. **O workflow de CI provavelmente NÃO corre onde está.** O GitHub Actions só
-   lê workflows em `.github/workflows/` **na raiz do repositório**. O ficheiro
-   foi criado em `arkhe-ui/.github/workflows/ci.yml` conforme a estrutura
-   pedida, por isso **não será executado** enquanto não for movido para a raiz.
-   Não foi movido porque a tarefa proíbe alterações fora de `arkhe-ui/`.
-7. **Nenhum `.d.ts` é emitido.** `npm run build` produz JS + CSS, mas não
-   declarações de tipos; `package.json` não declara o campo `types` para não
-   prometer um ficheiro que não existe. Consumidores TypeScript não terão
-   autocomplete tipado até isto ser ligado.
-8. **`radix-ui` e `d3` estão instalados mas não são usados.** Foram pedidos
-   pela spec; ficam disponíveis para fases seguintes. Nenhuma linha de código
-   depende deles.
-9. **`storybook-addon-design-system-docs@1.0.2` está declarado mas não
-   registado** em `.storybook/main.ts`. É um addon da comunidade (publicado
-   em 2026-01) que gera docs a partir de config do Tailwind; como o v4
-   dispensa `tailwind.config.js`, registá-lo era risco sem benefício nesta
-   fase.
-10. **Documentação automática de props não está configurada** (sem
-    `@storybook/addon-docs`), pelo que não há páginas de props geradas.
-11. **Node local é 22.22.0, abaixo do `engines` do `jsdom@30.0.1`**
-    (`^22.22.2`). Com `engine-strict: false` o npm não avisa nem bloqueia.
-    Verificado que o jsdom **carrega e funciona** nesta versão (os testes de
-    primitivos correm em jsdom e passam). Ainda assim é uma divergência
-    nominal, e o CI (`24.21.0`) está dentro da faixa.
-12. **`npm audit` reporta 5 vulnerabilidades moderadas** na árvore
-    transitiva da toolchain. Não foram investigadas nem corrigidas —
-    `npm audit fix --force` implicaria alterações de versões fora dos pins.
-13. **Alvos mínimos, ordem de foco e navegação por teclado foram testados
-    apenas ao nível de unidade** (classes e atributos), não em browser real.
-    Sem os browsers do Playwright não houve verificação de comportamento
-    efectivo de foco/teclado.
+   adquirida.
+4. **O teste de contraste cobre apenas o critério de contraste de cor da
+   WCAG** — não é conformidade WCAG 2.2 AA completa (detalhado na secção 6).
+5. **Nenhum `.d.ts` é emitido no build de biblioteca (`npm run build`).**
+   `package.json` não declara o campo `types` para não prometer um ficheiro
+   que não existe.
+6. **Documentação automática de props não está configurada** (sem
+   `@storybook/addon-docs`).
+7. **Ícones do casco Tauri são provisórios.** Ver detalhes e estado de builds
+   por plataforma em [`src-tauri/README.md`](./src-tauri/README.md).
 
 ---
 
-## 8. Estado verificado
+## 8. CI activo
 
-Comandos executados nesta máquina (Node 22.22.0, npm 11.16.0, Windows):
+O pipeline de CI corre a partir da raiz do repositório em
+[`.github/workflows/arkhe-ui-ci.yml`](../.github/workflows/arkhe-ui-ci.yml)
+em `push` e `pull_request` que alterem `arkhe-ui/` ou
+`safe-core-monorepo/crates/arkhe-verify-wasm/`:
 
-| Comando                                  | Exit                                 |
-| ---------------------------------------- | ------------------------------------ |
-| `npm install`                            | 0                                    |
-| `npx tsc --noEmit -p tsconfig.json`      | 0                                    |
-| `npx tsc --noEmit -p tsconfig.node.json` | 0                                    |
-| `npm run build`                          | 0                                    |
-| `npx vitest run`                         | 0 — 34 testes, 2 ficheiros           |
-| `npx vitest run --coverage`              | 0 — 100% stmts/branch/funcs/lines    |
-| `npx storybook build`                    | 0 — 26 stories indexadas             |
-| `npm run dev` (probe HTTP)               | 200, 26 stories                      |
-| `npm ls --depth=0`                       | 0 — todas as versões iguais aos pins |
-| `npx vitest run --project=storybook`     | **1** — bloqueado (ver secção 7.2)   |
-
-### Versões instaladas
-
-Todas as versões pedidas pela spec foram instaladas **exactamente** na versão
-pinada — sem `latest` e sem faixas. A única ausente é
-`@storybook/addon-vitest@10.6.0`, por incompatibilidade de peer (secção 7.2).
-
-Três pacotes foram Acrescentados por necessidade técnica, não por escolha:
-`@storybook/react-vite@10.6.0` e `@storybook/react@10.6.0` (exigidos por
-`.storybook/main.ts` / `preview.ts` — não constavam da lista),
-`class-variance-authority@0.7.1` (pedido na spec como "versão estável actual"),
-e `@types/react@19.3.0` / `@types/react-dom@19.3.0` / `@types/node@22.20.2`
-(sem eles o TypeScript não compila JSX react nem ficheiros de config).
+1. `npm ci` (Node `24.21.0`)
+2. `npm run lint` e `npm run format:check` (Biome)
+3. Toolchain Rust (`wasm32-unknown-unknown`) + `wasm-bindgen-cli` na versão
+   exacta resolvida por `cargo tree` + `npm run build:wasm`
+4. `npm run typecheck` (`tsconfig.json` + `tsconfig.node.json`)
+5. `npx vitest run --coverage`
+6. `npm run build-storybook` + `npx playwright install --with-deps` + `npx playwright test`
+7. `npx chromatic` (não-bloqueante enquanto `CHROMATIC_TOKEN` não estiver configurado)

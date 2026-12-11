@@ -265,9 +265,9 @@ impl DeviceConsciousnessBridge {
         let host_state_ok = invariants_ok && safeguards_ok;
 
         // Host re-estimate of Φ from the SafeManifold projection.
-        let host_assessment = self
-            .governance
-            .assess_consciousness(host_state, audit_operations, complexity);
+        let host_assessment =
+            self.governance
+                .assess_consciousness(host_state, audit_operations, complexity);
         let host_phi_milli = host_phi_milli_from(&host_assessment.phi_approximation);
 
         // ── C-01..C-04 from the device bitmask ─────────────────────────────
@@ -317,8 +317,8 @@ impl DeviceConsciousnessBridge {
         // ── Constitutional & window checks ─────────────────────────────────
         // Window is exclusive of the clamp floor: 578 (Gap-1 lower bound) is a
         // floor-clamped/degenerate reading, not an operating point.
-        let phi_in_window = report.phi_milli > GAP1_LOWER_BOUND_MILLI
-            && report.phi_milli <= GAP1_UPPER_BOUND_MILLI;
+        let phi_in_window =
+            report.phi_milli > GAP1_LOWER_BOUND_MILLI && report.phi_milli <= GAP1_UPPER_BOUND_MILLI;
         let constitutional = report.constitutional
             && self_model
             && introspection
@@ -326,13 +326,16 @@ impl DeviceConsciousnessBridge {
 
         // ── Combined Φ (informational) ─────────────────────────────────────
         let combined = (3 * report.phi_milli as u32 + 2 * host_phi_milli as u32) / 5;
-        let combined_phi_milli = combined
-            .clamp(GAP1_LOWER_BOUND_MILLI as u32, GAP1_UPPER_BOUND_MILLI as u32)
-            as u16;
+        let combined_phi_milli =
+            combined.clamp(GAP1_LOWER_BOUND_MILLI as u32, GAP1_UPPER_BOUND_MILLI as u32) as u16;
 
         // ── Confidence ─────────────────────────────────────────────────────
         let confidence = host_assessment.confidence
-            * if metacognition == Some(false) { 0.75 } else { 1.0 };
+            * if metacognition == Some(false) {
+                0.75
+            } else {
+                1.0
+            };
 
         let evaluation = DeviceEvaluation {
             self_model,
@@ -392,16 +395,13 @@ impl DeviceConsciousnessBridge {
                 action: FirmwareAction::Rollback,
                 phi_threshold_milli: DEFAULT_OPERATIONAL_THRESHOLD_MILLI,
                 rollback: true,
-                reason: "host canonical projection failed (invariants or safeguards)"
-                    .to_string(),
+                reason: "host canonical projection failed (invariants or safeguards)".to_string(),
             };
         }
 
         // 3. Measured metacognition failure.
         if evaluation.metacognition == Some(false) {
-            let err = evaluation
-                .calibration_error_milli
-                .unwrap_or(u16::MAX);
+            let err = evaluation.calibration_error_milli.unwrap_or(u16::MAX);
             return DeviceDecision {
                 action: FirmwareAction::AlertHost,
                 phi_threshold_milli: DEFAULT_OPERATIONAL_THRESHOLD_MILLI,
@@ -721,9 +721,24 @@ mod tests {
     #[test]
     fn suggested_threshold_is_median_clamped() {
         let history = [
-            DeviceObservation { report_tick: 1, device_phi_milli: 590, host_phi_milli: 578, host_state_ok: true },
-            DeviceObservation { report_tick: 2, device_phi_milli: 610, host_phi_milli: 578, host_state_ok: true },
-            DeviceObservation { report_tick: 3, device_phi_milli: 595, host_phi_milli: 578, host_state_ok: true },
+            DeviceObservation {
+                report_tick: 1,
+                device_phi_milli: 590,
+                host_phi_milli: 578,
+                host_state_ok: true,
+            },
+            DeviceObservation {
+                report_tick: 2,
+                device_phi_milli: 610,
+                host_phi_milli: 578,
+                host_state_ok: true,
+            },
+            DeviceObservation {
+                report_tick: 3,
+                device_phi_milli: 595,
+                host_phi_milli: 578,
+                host_state_ok: true,
+            },
         ];
         // Median of 590, 595, 610 plus current 600 -> (595+600)/2 = 597.
         assert_eq!(suggested_threshold(&history, 600), 597);

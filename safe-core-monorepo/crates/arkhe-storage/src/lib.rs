@@ -10,7 +10,9 @@ pub mod chk;
 pub mod encapsulation;
 
 pub use chk::{
-    chk_decode, chk_encode, merkle_root, load_object, store_object, ChkBlock, ChkKey, ChunkStore,
+    chk_decode, chk_encode, load_object, merkle_root, store_object, ChkBlock, ChkKey, ChunkStore,
     Hash, HashtreeManifest, InMemoryStore, StorageError,
 };
-pub use encapsulation::{decapsulate_chk_key, encapsulate_chk_key, EncapsulatedChkKey, EncapsulationError};
+pub use encapsulation::{
+    decapsulate_chk_key, encapsulate_chk_key, EncapsulatedChkKey, EncapsulationError,
+};

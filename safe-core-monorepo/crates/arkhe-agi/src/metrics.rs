@@ -258,6 +258,9 @@ mod tests {
     #[test]
     fn timings_survive_a_round_trip() {
         let json = serde_json::to_string(&timings(42)).unwrap();
-        assert_eq!(serde_json::from_str::<PhaseTimings>(&json).unwrap(), timings(42));
+        assert_eq!(
+            serde_json::from_str::<PhaseTimings>(&json).unwrap(),
+            timings(42)
+        );
     }
 }

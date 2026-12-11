@@ -105,13 +105,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     println!("========================================");
     println!("E3 Varredura de degradação (passo {STEP})");
-    for (label, res) in [
-        ("uniforme", &uniform),
-        ("enviesado", &biased),
-    ] {
+    for (label, res) in [("uniforme", &uniform), ("enviesado", &biased)] {
         let (dg, da) = (res.d_gap1, res.d_accept);
-        let dg = dg.map(|v| format!("{v:.4}")).unwrap_or_else(|| "N/D".into());
-        let da = da.map(|v| format!("{v:.4}")).unwrap_or_else(|| "N/D".into());
+        let dg = dg
+            .map(|v| format!("{v:.4}"))
+            .unwrap_or_else(|| "N/D".into());
+        let da = da
+            .map(|v| format!("{v:.4}"))
+            .unwrap_or_else(|| "N/D".into());
         println!("  {label}: cruzamento Gap-1 em d={dg} | aceitabilidade em d={da}");
     }
     println!("  Sucesso: {success}");

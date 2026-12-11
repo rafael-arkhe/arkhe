@@ -46,7 +46,7 @@ impl ApprovalWorkflow {
     pub fn is_vetoed(&self, candidate_id: &Digest) -> bool {
         self.votes
             .get(candidate_id)
-            .map_or(false, |v| v.values().any(|vote| *vote == Vote::Reject))
+            .is_some_and(|v| v.values().any(|vote| *vote == Vote::Reject))
     }
 
     /// `true` se o candidato atingiu o quorum de aprovações e não foi vetado.
@@ -54,7 +54,7 @@ impl ApprovalWorkflow {
         if self.is_vetoed(candidate_id) {
             return false;
         }
-        self.votes.get(candidate_id).map_or(false, |v| {
+        self.votes.get(candidate_id).is_some_and(|v| {
             v.values().filter(|vote| **vote == Vote::Approve).count() >= self.quorum
         })
     }
@@ -97,7 +97,10 @@ mod tests {
         let mut workflow = ApprovalWorkflow::new(1);
         workflow.cast_vote(id, "alice", Vote::Approve);
         workflow.cast_vote(id, "bob", Vote::Reject);
-        assert!(matches!(workflow.decide(&id), Err(RsiError::ApprovalVetoed(_))));
+        assert!(matches!(
+            workflow.decide(&id),
+            Err(RsiError::ApprovalVetoed(_))
+        ));
     }
 
     #[test]
@@ -117,6 +120,9 @@ mod tests {
         let id = candidate_id();
         let workflow = ApprovalWorkflow::new(1);
         assert!(!workflow.is_vetoed(&id));
-        assert!(matches!(workflow.decide(&id), Err(RsiError::ApprovalPending(_))));
+        assert!(matches!(
+            workflow.decide(&id),
+            Err(RsiError::ApprovalPending(_))
+        ));
     }
 }

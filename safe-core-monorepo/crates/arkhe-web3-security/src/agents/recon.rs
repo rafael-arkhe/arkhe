@@ -39,9 +39,21 @@ mod tests {
     #[test]
     fn deduplicates_by_name() {
         let functions = vec![
-            FunctionSignature { name: "withdraw".into(), mutates_state: true, makes_external_call: true },
-            FunctionSignature { name: "withdraw".into(), mutates_state: true, makes_external_call: true },
-            FunctionSignature { name: "deposit".into(), mutates_state: true, makes_external_call: false },
+            FunctionSignature {
+                name: "withdraw".into(),
+                mutates_state: true,
+                makes_external_call: true,
+            },
+            FunctionSignature {
+                name: "withdraw".into(),
+                mutates_state: true,
+                makes_external_call: true,
+            },
+            FunctionSignature {
+                name: "deposit".into(),
+                mutates_state: true,
+                makes_external_call: false,
+            },
         ];
         let result = ReconAgent::process(&functions);
         assert_eq!(result.len(), 2);

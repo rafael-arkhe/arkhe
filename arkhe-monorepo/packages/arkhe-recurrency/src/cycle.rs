@@ -175,7 +175,11 @@ impl PerceptionLoop {
         let h = self.hamiltonian();
         let mut psi = stimuli[0].clone();
         probe_states.push(psi.clone());
-        for (t, target) in stimuli.iter().take(stimuli.len().saturating_sub(1)).enumerate() {
+        for (t, target) in stimuli
+            .iter()
+            .take(stimuli.len().saturating_sub(1))
+            .enumerate()
+        {
             let field = |p: &DVector<f64>| {
                 self.recurrence_gain * (&h * p) + self.feedback_gain * (target - p)
             };
@@ -256,6 +260,9 @@ mod tests {
         };
         let s = DVector::from_fn(loop_cfg.n, |i, _| 0.5 + (i as f64) * 0.1);
         let p = loop_cfg.perceive(&s);
-        assert!(!p.local_recurrence, "no feedback term => no error reduction");
+        assert!(
+            !p.local_recurrence,
+            "no feedback term => no error reduction"
+        );
     }
 }

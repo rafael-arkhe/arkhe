@@ -48,7 +48,6 @@ pub struct VerifyEntry {
 
 pub struct VerifyCache {
     entries: [Option<VerifyEntry>; VERIFY_CACHE_SIZE],
-    head: usize,
     count: usize,
 }
 
@@ -56,36 +55,35 @@ impl VerifyCache {
     pub const fn new() -> Self {
         Self {
             entries: [const { None }; VERIFY_CACHE_SIZE],
-            head: 0,
             count: 0,
         }
     }
 
+    #[inline]
+    fn slot(block_number: u64) -> usize {
+        (block_number % (VERIFY_CACHE_SIZE as u64)) as usize
+    }
+
     pub fn insert(&mut self, entry: VerifyEntry) {
-        self.entries[self.head] = Some(entry);
-        self.head = (self.head + 1) % VERIFY_CACHE_SIZE;
-        if self.count < VERIFY_CACHE_SIZE {
+        let idx = Self::slot(entry.block_number);
+        if self.entries[idx].is_none() {
             self.count += 1;
         }
+        self.entries[idx] = Some(entry);
     }
 
     pub fn get(&self, block_number: u64) -> Option<VerifyEntry> {
-        for i in 0..self.count {
-            let idx = (self.head + VERIFY_CACHE_SIZE - i - 1) % VERIFY_CACHE_SIZE;
-            if let Some(entry) = self.entries[idx] {
-                if entry.block_number == block_number {
-                    return Some(entry);
-                }
-            }
+        if self.count == 0 {
+            return None;
         }
-        None
+        let idx = Self::slot(block_number);
+        self.entries[idx].filter(|entry| entry.block_number == block_number)
     }
 }
 
 pub struct TemporalHashChain {
     pub header: ChainHeader,
     verify_cache: VerifyCache,
-    hash_buffer: [u8; 64],
     integrity_ok: bool,
 }
 
@@ -113,7 +111,6 @@ impl TemporalHashChain {
                 head_hash: [0u8; 32],
             },
             verify_cache: VerifyCache::new(),
-            hash_buffer: [0u8; 64],
             integrity_ok: true,
         }
     }
@@ -200,7 +197,8 @@ impl TemporalHashChain {
 
     pub fn verify_integrity(&mut self) -> bool {
         let count = self.header.block_count.load(Ordering::SeqCst);
-        for i in 0..count {
+        let start = count.saturating_sub(VERIFY_CACHE_SIZE as u64);
+        for i in start..count {
             if let Some(entry) = self.verify_cache.get(i) {
                 if !entry.is_valid {
                     self.integrity_ok = false;
@@ -290,5 +288,148 @@ mod tests {
         let chain = TemporalHashChain::new(1);
         assert!(!chain.verify_causal_link(5, 5));
         assert!(!chain.verify_causal_link(9, 3));
+    }
+
+    #[test]
+    fn verify_cache_duplicate_block_updates_without_incrementing_count() {
+        let mut c = VerifyCache::new();
+        assert_eq!(c.count, 0);
+        assert!(c.get(7).is_none());
+
+        c.insert(VerifyEntry {
+            block_number: 7,
+            block_hash: [1u8; 32],
+            is_valid: true,
+        });
+        assert_eq!(c.count, 1);
+
+        c.insert(VerifyEntry {
+            block_number: 7,
+            block_hash: [2u8; 32],
+            is_valid: false,
+        });
+        assert_eq!(c.count, 1);
+
+        let got = c.get(7).expect("updated entry present");
+        assert_eq!(got.block_number, 7);
+        assert_eq!(got.block_hash, [2u8; 32]);
+        assert!(!got.is_valid);
+    }
+
+    #[test]
+    fn verify_cache_wrap_around_eviction_and_collision_miss() {
+        let mut c = VerifyCache::new();
+        let cap = VERIFY_CACHE_SIZE as u64;
+
+        // Non-sequential modulo collision: 7 and 7 + VERIFY_CACHE_SIZE map to the same slot.
+        c.insert(VerifyEntry {
+            block_number: 7,
+            block_hash: [0x11u8; 32],
+            is_valid: true,
+        });
+        c.insert(VerifyEntry {
+            block_number: 7 + cap,
+            block_hash: [0x22u8; 32],
+            is_valid: true,
+        });
+        assert_eq!(c.count, 1);
+        assert!(c.get(7).is_none());
+        let newer = c.get(7 + cap).expect("newer colliding block present");
+        assert_eq!(newer.block_hash, [0x22u8; 32]);
+
+        // Sequential wrap-around past VERIFY_CACHE_SIZE entries.
+        let mut seq = VerifyCache::new();
+        let total = cap + 250;
+        for block_number in 0..total {
+            seq.insert(VerifyEntry {
+                block_number,
+                block_hash: [(block_number & 0xFF) as u8; 32],
+                is_valid: true,
+            });
+        }
+        assert_eq!(seq.count, VERIFY_CACHE_SIZE);
+        for evicted in 0..250 {
+            assert!(seq.get(evicted).is_none());
+        }
+        for retained in 250..total {
+            let entry = seq.get(retained).expect("retained block present");
+            assert_eq!(entry.block_number, retained);
+            assert!(entry.is_valid);
+        }
+    }
+
+    #[test]
+    fn verify_integrity_empty_chain() {
+        let mut chain = TemporalHashChain::new(1);
+        assert!(chain.verify_integrity());
+        assert!(chain.integrity_ok);
+    }
+
+    #[test]
+    fn verify_integrity_valid_chain_past_cache_size() {
+        let mut chain = TemporalHashChain::new(1);
+        let total = (VERIFY_CACHE_SIZE as u64) + 2_000;
+        for block_number in 0..total {
+            chain.verify_cache.insert(VerifyEntry {
+                block_number,
+                block_hash: [(block_number & 0xFF) as u8; 32],
+                is_valid: true,
+            });
+        }
+        chain.header.block_count.store(total, Ordering::SeqCst);
+
+        assert!(chain.verify_integrity());
+        assert!(chain.integrity_ok);
+    }
+
+    #[test]
+    fn verify_integrity_detects_invalid_cached_entry() {
+        let mut chain = TemporalHashChain::new(1);
+        let total = (VERIFY_CACHE_SIZE as u64) + 500;
+        let bad_block = total - 123;
+        for block_number in 0..total {
+            chain.verify_cache.insert(VerifyEntry {
+                block_number,
+                block_hash: [0xAAu8; 32],
+                is_valid: block_number != bad_block,
+            });
+        }
+        chain.header.block_count.store(total, Ordering::SeqCst);
+
+        assert!(!chain.verify_integrity());
+        assert!(!chain.integrity_ok);
+    }
+
+    #[test]
+    fn verify_integrity_100k_blocks_benchmark() {
+        let mut chain = TemporalHashChain::new(1);
+        const TOTAL_BLOCKS: u64 = 100_000;
+        const FRAME_BUDGET_US: u128 = 16_667; // 60 Hz frame budget (16.67 ms)
+
+        for block_number in 0..TOTAL_BLOCKS {
+            chain.verify_cache.insert(VerifyEntry {
+                block_number,
+                block_hash: [0x5Au8; 32],
+                is_valid: true,
+            });
+        }
+        chain.header.block_count.store(TOTAL_BLOCKS, Ordering::SeqCst);
+
+        let start = std::time::Instant::now();
+        let ok = chain.verify_integrity();
+        let elapsed = start.elapsed();
+
+        assert!(ok);
+        std::eprintln!(
+            "verify_integrity at {} blocks took {:?} ({} us)",
+            TOTAL_BLOCKS,
+            elapsed,
+            elapsed.as_micros()
+        );
+        assert!(
+            elapsed.as_micros() < FRAME_BUDGET_US,
+            "verify_integrity exceeded 60 Hz frame budget: {:?} >= 16.67 ms",
+            elapsed
+        );
     }
 }

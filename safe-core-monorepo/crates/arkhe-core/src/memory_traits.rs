@@ -121,7 +121,11 @@ impl AgentMemory for InMemoryAgentMemory {
             .filter(|e| e.value.to_lowercase().contains(&query_lower))
             .take(limit)
             .collect();
-        results.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal));
+        results.sort_by(|a, b| {
+            b.score
+                .partial_cmp(&a.score)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
         results.into_iter().cloned().collect()
     }
 }
@@ -152,8 +156,12 @@ mod tests {
     #[tokio::test]
     async fn search_filters_by_value_and_respects_limit() {
         let mem = InMemoryAgentMemory::new();
-        mem.store(entry("a", "climate data east africa", 0.5)).await.unwrap();
-        mem.store(entry("b", "climate model output", 0.9)).await.unwrap();
+        mem.store(entry("a", "climate data east africa", 0.5))
+            .await
+            .unwrap();
+        mem.store(entry("b", "climate model output", 0.9))
+            .await
+            .unwrap();
         mem.store(entry("c", "unrelated note", 0.1)).await.unwrap();
         let hits = mem.search("climate", 10).await;
         assert_eq!(hits.len(), 2);

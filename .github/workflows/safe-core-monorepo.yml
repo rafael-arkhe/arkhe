@@ -12,24 +12,27 @@
 # per-crate list, so a newly added crate is covered automatically, not
 # only once someone remembers to add a line here.
 #
-# Two known-failing tests are expected and explicitly not a CI failure
-# signal here: `arkhe-session-evaluator`'s `detects_validation` and
-# `validation_detection_works` are pre-existing failures unrelated to any
-# work in this workspace (see docs/verification/README.md) — excluded via
-# `--exclude arkhe-session-evaluator` rather than accepting a red build
-# for a known, disclosed, unrelated issue. `eval-fixture`'s "unclosed
-# delimiter" build errors are not real failures either — they're
-# `arkhe-rsi`'s own deliberately-broken fixture code, exercised on purpose
-# by its evaluator tests; `--workspace` naturally includes them and they
-# do not affect the exit code of the crates that intentionally trigger
-# them.
+# `eval-fixture`'s "unclosed delimiter" build errors are `arkhe-rsi`'s own
+# deliberately-broken fixture code, exercised on purpose by its evaluator
+# tests; `--workspace` naturally includes them and they do not affect the
+# exit code of the crates that intentionally trigger them.
 name: Safe Core Monorepo CI
 
 on:
   push:
     branches: [main, develop]
+    paths:
+      - 'safe-core-monorepo/**'
+      - '.github/workflows/safe-core-monorepo.yml'
   pull_request:
     branches: [main]
+    paths:
+      - 'safe-core-monorepo/**'
+      - '.github/workflows/safe-core-monorepo.yml'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -45,19 +48,44 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      # 1.97 (o `stable` aqui e' 1.98.1): qualquer lint warning de um crate
-      # local passa a ser erro. O workspace tem warnings de `missing_docs`
-      # pre-existentes (arkhe-core: 20, em lib.rs:12-13, error.rs:13-31,
-      # safety.rs:38, memory_traits.rs), portanto `cargo check --workspace`
-      # saia com exit 101 antes de olhar para o resto do workspace — reproduzido
-      # localmente em 1.98.1 (e nao em 1.94, que ignora a chave). `warn` mantem
-      # os warnings visiveis e tira-lhes o caracter fatal.
+      - name: Verify workspace crate directory parity
+        run: |
+          python3 - <<'PY'
+          import sys
+          import tomllib
+          from pathlib import Path
+
+          with Path("Cargo.toml").open("rb") as fh:
+              members = {m.rstrip("/") for m in tomllib.load(fh)["workspace"].get("members", [])}
+
+          disk_dirs = {
+              f"crates/{p.name}"
+              for p in Path("crates").iterdir()
+              if p.is_dir()
+          }
+
+          orphaned = sorted(disk_dirs - members)
+          missing = sorted(members - disk_dirs)
+
+          if orphaned:
+              print("::error::Orphaned directories under safe-core-monorepo/crates/ missing from [workspace].members:")
+              for d in orphaned:
+                  print(f"  - {d}")
+          if missing:
+              print("::error::Workspace members in safe-core-monorepo/Cargo.toml missing from safe-core-monorepo/crates/:")
+              for m in missing:
+                  print(f"  - {m}")
+
+          if orphaned or missing:
+              sys.exit(1)
+
+          print(f"ok: {len(members)} crate directories match [workspace].members in safe-core-monorepo/Cargo.toml")
+          PY
       - uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659 # v1.17.0
-        with:
-          # O action define RUSTFLAGS=-D warnings por omissao. O workspace tem
-          # 20 avisos de missing_docs; com -D warnings viram erro e o check para
-          # (exit 101, reproduzido localmente). Vazio devolve o normal.
-          rustflags: ""
       - run: rustup target add wasm32-wasip1
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: safe-core-monorepo -> target
       - run: cargo check --workspace
-      - run: cargo test --workspace --exclude arkhe-session-evaluator --no-fail-fast
+      - run: cargo test --workspace --no-fail-fast

@@ -34,27 +34,27 @@ pub const ML_DSA_65_PK_LEN: usize = fips204::ml_dsa_65::PK_LEN;
 /// truncada falhe com [`VerifyError::WrongLength`] em vez de silenciosamente
 /// virar outra chave.
 pub fn decode_fixed_hex<const N: usize>(value: &str) -> Result<[u8; N], VerifyError> {
-    let trimmed = value.strip_prefix("0x").unwrap_or(value);
-    let bytes = hex::decode(trimmed).map_err(|err| VerifyError::InvalidHex(err.to_string()))?;
-    let actual = bytes.len();
-    let fixed: [u8; N] = bytes
-        .try_into()
-        .map_err(|_| VerifyError::WrongLength {
-            expected: N,
-            actual,
-        })?;
-    Ok(fixed)
+    arkhe_verify_primitives::hex::decode_fixed_hex_prefixed::<N>(value).map_err(|err| match err {
+        arkhe_verify_primitives::hex::HexError::InvalidHex(msg) => VerifyError::InvalidHex(msg),
+        arkhe_verify_primitives::hex::HexError::WrongLength { expected, actual } => {
+            VerifyError::WrongLength { expected, actual }
+        }
+    })
 }
 
 /// Decodifica hex de tamanho variável (provas de inclusão, assinaturas).
 pub fn decode_hex(value: &str) -> Result<Vec<u8>, VerifyError> {
-    let trimmed = value.strip_prefix("0x").unwrap_or(value);
-    hex::decode(trimmed).map_err(|err| VerifyError::InvalidHex(err.to_string()))
+    arkhe_verify_primitives::hex::decode_hex_prefixed(value).map_err(|err| match err {
+        arkhe_verify_primitives::hex::HexError::InvalidHex(msg) => VerifyError::InvalidHex(msg),
+        arkhe_verify_primitives::hex::HexError::WrongLength { expected, actual } => {
+            VerifyError::WrongLength { expected, actual }
+        }
+    })
 }
 
 /// Codifica bytes como hex minúsculo.
 pub fn encode_hex(bytes: &[u8]) -> String {
-    hex::encode(bytes)
+    arkhe_verify_primitives::hex::encode_hex(bytes)
 }
 
 /// Decodifica o payload em base64 standard (com padding).
@@ -86,15 +86,14 @@ impl TrustRoot {
     ///
     /// Aceita chaves públicas Ed25519 (32 bytes) e ML-DSA-65 (1952 bytes) em hex.
     pub fn parse(json: &str) -> Result<Self, VerifyError> {
-        let raw: Vec<String> =
-            serde_json::from_str(json).map_err(|err| VerifyError::InvalidTrustRoot(err.to_string()))?;
+        let raw: Vec<String> = serde_json::from_str(json)
+            .map_err(|err| VerifyError::InvalidTrustRoot(err.to_string()))?;
 
         let mut ed25519_keys = BTreeSet::new();
         let mut ml_dsa_65_keys = BTreeSet::new();
         for entry in raw {
-            let bytes = decode_hex(&entry).map_err(|err| {
-                VerifyError::InvalidTrustRoot(format!("chave `{entry}`: {err}"))
-            })?;
+            let bytes = decode_hex(&entry)
+                .map_err(|err| VerifyError::InvalidTrustRoot(format!("chave `{entry}`: {err}")))?;
             match bytes.len() {
                 PUBLIC_KEY_HEX_LEN => {
                     let mut fixed = [0u8; PUBLIC_KEY_HEX_LEN];
@@ -106,7 +105,7 @@ impl TrustRoot {
                 }
                 actual => {
                     return Err(VerifyError::InvalidTrustRoot(format!(
-                        "chave `{entry}`: tamanho inválido ({actual} bytes; esperado {PUBLIC_KEY_HEX_LEN} para Ed25519 ou {ML_DSA_65_PK_LEN} para ML-DSA-65)"
+                        "chave `{entry}`: esperava {PUBLIC_KEY_HEX_LEN} bytes (Ed25519) ou {ML_DSA_65_PK_LEN} bytes (ML-DSA-65), recebeu {actual}"
                     )));
                 }
             }
@@ -148,6 +147,20 @@ impl TrustRoot {
     /// `true` se o trust root não confia em nenhuma chave.
     pub fn is_empty(&self) -> bool {
         self.ed25519_keys.is_empty() && self.ml_dsa_65_keys.is_empty()
+    }
+
+    /// Impressões digitais curtas (`xxxx…yyyy`) de cada chave confiável, em
+    /// ordem determinística.
+    pub fn short_fingerprints(&self) -> Vec<String> {
+        self.ed25519_keys
+            .iter()
+            .map(|key| key.as_slice())
+            .chain(self.ml_dsa_65_keys.iter().map(Vec::as_slice))
+            .map(|key| {
+                let hex = encode_hex(key);
+                format!("{}…{}", &hex[..4], &hex[hex.len() - 4..])
+            })
+            .collect()
     }
 }
 
@@ -214,7 +227,8 @@ mod tests {
         let key_a = encode_hex(&[1u8; 32]);
         let key_b = encode_hex(&[2u8; 32]);
 
-        let root = TrustRoot::parse(&format!("[\"{key_a}\",\"{key_b}\",\"{key_a}\"]")).expect("parse");
+        let root =
+            TrustRoot::parse(&format!("[\"{key_a}\",\"{key_b}\",\"{key_a}\"]")).expect("parse");
         assert_eq!(root.len(), 2, "duplicata não deve contar duas vezes");
         assert!(root.contains(&[1u8; 32]));
         assert!(root.contains(&[2u8; 32]));
@@ -233,6 +247,30 @@ mod tests {
             TrustRoot::parse("não é json"),
             Err(VerifyError::InvalidTrustRoot(_))
         ));
+    }
+
+    #[test]
+    fn trust_root_short_fingerprints_are_deterministic_and_formatted() {
+        let mut bytes_a = [0x01u8; 32];
+        bytes_a[0] = 0x1f;
+        bytes_a[1] = 0x8f;
+        bytes_a[30] = 0x9a;
+        bytes_a[31] = 0x2c;
+
+        let mut bytes_b = [0x02u8; 32];
+        bytes_b[0] = 0xa3;
+        bytes_b[1] = 0x0b;
+        bytes_b[30] = 0x4d;
+        bytes_b[31] = 0x77;
+
+        let root = TrustRoot::parse(&format!(
+            "[\"{}\",\"{}\"]",
+            encode_hex(&bytes_b),
+            encode_hex(&bytes_a)
+        ))
+        .expect("parse");
+
+        assert_eq!(root.short_fingerprints(), vec!["1f8f…9a2c", "a30b…4d77"]);
     }
 
     #[test]

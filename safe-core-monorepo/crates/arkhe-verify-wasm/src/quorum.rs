@@ -2,7 +2,9 @@
 
 use std::collections::BTreeSet;
 
-use crate::encoding::{decode_fixed_hex, decode_hex, encode_hex, WitnessJson, ML_DSA_65_PK_LEN, PUBLIC_KEY_HEX_LEN};
+use crate::encoding::{
+    decode_fixed_hex, decode_hex, encode_hex, WitnessJson, ML_DSA_65_PK_LEN, PUBLIC_KEY_HEX_LEN,
+};
 use crate::error::VerifyError;
 use crate::signature::{verify_ml_dsa_65_with_key, verify_with_key, CryptoSuite};
 
@@ -31,7 +33,8 @@ fn valid_witness_key_set_for_suite(
         };
         match suite {
             CryptoSuite::V1Classic => {
-                let Ok(key) = decode_fixed_hex::<PUBLIC_KEY_HEX_LEN>(&witness.public_key_hex) else {
+                let Ok(key) = decode_fixed_hex::<PUBLIC_KEY_HEX_LEN>(&witness.public_key_hex)
+                else {
                     continue;
                 };
                 if !trust_root.contains(&key) {
@@ -219,7 +222,10 @@ mod tests {
     }
 
     fn trust_root(seeds: &[u8]) -> TrustRoot {
-        let keys: Vec<String> = seeds.iter().map(|&seed| format!("\"{}\"", public_hex(seed))).collect();
+        let keys: Vec<String> = seeds
+            .iter()
+            .map(|&seed| format!("\"{}\"", public_hex(seed)))
+            .collect();
         TrustRoot::parse(&format!("[{}]", keys.join(","))).expect("parse")
     }
 
@@ -351,7 +357,11 @@ mod tests {
 
     #[test]
     fn valid_witness_keys_reports_who_attested() {
-        let witnesses = vec![witness(1, SUBJECT), witness(2, SUBJECT), witness(3, SUBJECT)];
+        let witnesses = vec![
+            witness(1, SUBJECT),
+            witness(2, SUBJECT),
+            witness(3, SUBJECT),
+        ];
         let root = trust_root(&[1, 2, 3]);
         let keys = valid_witness_keys(SUBJECT, &witnesses, &root);
         assert_eq!(keys.len(), 3);

@@ -46,7 +46,11 @@ pub struct SlewRateLimiter {
 impl SlewRateLimiter {
     /// Create a limiter with the given rate (mV per ms).
     pub const fn new(max_mv_per_ms: u16) -> Self {
-        Self { max_mv_per_ms, last_mv: None, last_ms: None }
+        Self {
+            max_mv_per_ms,
+            last_mv: None,
+            last_ms: None,
+        }
     }
 
     /// Slew limit without a delay primitive: returns the clamped value.
@@ -67,7 +71,9 @@ impl SlewRateLimiter {
         };
 
         let elapsed = now_ms.saturating_sub(last_ms);
-        let max_delta = self.max_mv_per_ms.saturating_mul(elapsed.min(u16::MAX as u64) as u16);
+        let max_delta = self
+            .max_mv_per_ms
+            .saturating_mul(elapsed.min(u16::MAX as u64) as u16);
 
         let delta = target_mv.abs_diff(last_mv);
 
@@ -91,9 +97,15 @@ impl SlewRateLimiter {
     pub fn limit_strict(&mut self, target_mv: u16, now_ms: u64) -> Result<u16, SlewError> {
         let current = self.last_mv.unwrap_or(target_mv);
         let elapsed = now_ms.saturating_sub(self.last_ms.unwrap_or(now_ms));
-        let max_delta = self.max_mv_per_ms.saturating_mul(elapsed.min(u16::MAX as u64) as u16);
+        let max_delta = self
+            .max_mv_per_ms
+            .saturating_mul(elapsed.min(u16::MAX as u64) as u16);
         if target_mv.abs_diff(current) > max_delta {
-            return Err(SlewError { current_mv: current, target_mv, max_delta_mv: max_delta });
+            return Err(SlewError {
+                current_mv: current,
+                target_mv,
+                max_delta_mv: max_delta,
+            });
         }
         Ok(self.limit(target_mv, now_ms))
     }

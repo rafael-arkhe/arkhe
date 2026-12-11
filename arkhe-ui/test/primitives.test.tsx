@@ -1,29 +1,30 @@
 import axe from 'axe-core';
-import { describe, expect, it, vi } from 'vitest';
 import { act, createRef } from 'react';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
   Badge,
   Button,
+  badgeVariants,
+  buttonVariants,
   Card,
   CardContent,
   CardDescription,
   CardFooter,
   CardHeader,
   CardTitle,
+  type CardTitleProps,
+  cardVariants,
   FileDropzone,
+  fileDropzoneVariants,
+  type HeadingTag,
   IconButton,
   Input,
-  Textarea,
-  badgeVariants,
-  buttonVariants,
-  cardVariants,
-  fileDropzoneVariants,
   iconButtonVariants,
   inputVariants,
+  LangText,
+  Textarea,
   textareaVariants,
-  type CardTitleProps,
-  type HeadingTag,
 } from '../src/components/primitives';
 import { cn } from '../src/lib/cn';
 import { click, render } from './render';
@@ -170,6 +171,57 @@ describe('Input', () => {
   });
 });
 
+describe('Textarea', () => {
+  it('renderiza com data-slot e defaults (rows=4, variant=default, size=md)', () => {
+    const { container } = render(<Textarea aria-label="payload" />);
+    const el = container.querySelector('[data-slot="textarea"]') as HTMLTextAreaElement;
+    expect(el.tagName).toBe('TEXTAREA');
+    expect(el.getAttribute('rows')).toBe('4');
+    expect(el.getAttribute('data-variant')).toBe('default');
+    expect(el.getAttribute('data-size')).toBe('md');
+    expect(el.getAttribute('aria-label')).toBe('payload');
+  });
+
+  it('aceita variantes e tamanhos com padding sem conflitos', () => {
+    const paddingBySize = { sm: 'px-2', md: 'px-3', lg: 'px-4' } as const;
+
+    for (const variant of ['default', 'strong'] as const) {
+      for (const size of ['sm', 'md', 'lg'] as const) {
+        const { container } = render(<Textarea variant={variant} size={size} aria-label="x" />);
+        const el = container.querySelector('[data-slot="textarea"]')!;
+        expect(el.getAttribute('data-variant')).toBe(variant);
+        expect(el.getAttribute('data-size')).toBe(size);
+        expect(el.className).toBe(cn(textareaVariants({ variant, size })));
+        expect(el.className).toContain(paddingBySize[size]);
+        expect(el.className).toContain(
+          variant === 'default' ? 'border-border-control' : 'border-border-control-strong',
+        );
+      }
+    }
+  });
+
+  it('comunica o estado inválido por aria-invalid e mantém focus-ring sem outline-none', () => {
+    const { container } = render(<Textarea aria-label="x" aria-invalid="true" />);
+    const el = container.querySelector('[data-slot="textarea"]')!;
+    expect(el.getAttribute('aria-invalid')).toBe('true');
+    expect(el.className).toContain('focus-ring');
+    expect(el.className).not.toContain('outline-none');
+    expect(el.className).toContain('aria-invalid:border-danger');
+    expect(el.className).toContain('aria-invalid:outline-danger');
+  });
+
+  it('encaminha o ref e aceita valor controlado multilinha', () => {
+    const ref = createRef<HTMLTextAreaElement>();
+    const { container } = render(
+      <Textarea ref={ref} aria-label="json" value={'{\n  "ok": true\n}'} readOnly />,
+    );
+    expect(ref.current).toBeInstanceOf(HTMLTextAreaElement);
+    expect((container.querySelector('[data-slot="textarea"]') as HTMLTextAreaElement).value).toBe(
+      '{\n  "ok": true\n}',
+    );
+  });
+});
+
 describe('IconButton', () => {
   it('exige e aplica aria-label como nome acessível', () => {
     const { container } = render(<IconButton aria-label="Fechar">×</IconButton>);
@@ -223,6 +275,13 @@ describe('Badge', () => {
     const { container } = render(<Badge status="verified">verificado</Badge>);
     expect(container.textContent).toContain('verificado');
   });
+
+  it('permite quebra de linha em contentores estreitos sem whitespace-nowrap (SC 1.4.10 / C33)', () => {
+    const cls = badgeVariants({ status: 'pending' });
+    expect(cls).not.toContain('whitespace-nowrap');
+    expect(cls).toContain('whitespace-normal');
+    expect(cls).toContain('break-words');
+  });
 });
 
 describe('Card', () => {
@@ -256,8 +315,12 @@ describe('Card', () => {
     }
   });
 
-  it('a variante interactive mostra foco para uso por teclado', () => {
-    expect(cardVariants({ variant: 'interactive' })).toContain('focus-within:ring-2');
+  it('a variante interactive mostra foco nativo para uso por teclado', () => {
+    const cls = cardVariants({ variant: 'interactive' });
+    expect(cls).toContain('focus-within:outline-2');
+    expect(cls).toContain('focus-within:outline-offset-2');
+    expect(cls).toContain('focus-within:outline-focus-ring');
+    expect(cls).not.toContain('focus-within:ring-');
   });
 
   it('CardTitle renderiza a tag pedida em `as` (h2–h6) mantendo data-slot e tipografia', () => {
@@ -308,9 +371,7 @@ describe('Textarea', () => {
   it('renderiza com data-slot, variantes, tamanhos e paridade de foco/erro com Input', () => {
     for (const variant of ['default', 'strong'] as const) {
       for (const size of ['sm', 'md', 'lg'] as const) {
-        const { container } = render(
-          <Textarea variant={variant} size={size} aria-label="json" />,
-        );
+        const { container } = render(<Textarea variant={variant} size={size} aria-label="json" />);
         const el = container.querySelector('[data-slot="textarea"]') as HTMLTextAreaElement;
         expect(el.tagName).toBe('TEXTAREA');
         expect(el.getAttribute('data-variant')).toBe(variant);
@@ -400,9 +461,9 @@ describe('FileDropzone', () => {
     expect(
       container.querySelector('[data-slot="file-dropzone-status"]')?.getAttribute('aria-live'),
     ).toBe('polite');
-    expect(
-      container.querySelector('[data-slot="file-dropzone-error"]')?.getAttribute('role'),
-    ).toBe('alert');
+    expect(container.querySelector('[data-slot="file-dropzone-error"]')?.getAttribute('role')).toBe(
+      'alert',
+    );
     expect(fileDropzoneVariants({ state: 'dragOver' })).toContain('border-brand');
 
     const disabledCallback = vi.fn();
@@ -425,6 +486,41 @@ describe('FileDropzone', () => {
       />,
     );
     const results = await axe.run(container);
+    expect(results.violations).toEqual([]);
+  });
+});
+
+describe('LangText', () => {
+  it('renderiza um <span> inline com data-slot="lang-text" e atributo lang BCP 47', () => {
+    const { container } = render(<LangText lang="en">ROOT VALIDATED</LangText>);
+    const el = container.querySelector('[data-slot="lang-text"]')!;
+    expect(el.tagName).toBe('SPAN');
+    expect(el.getAttribute('lang')).toBe('en');
+    expect(el.textContent).toBe('ROOT VALIDATED');
+  });
+
+  it('encaminha ref, className e atributos HTML para o <span>', () => {
+    const ref = createRef<HTMLSpanElement>();
+    const { container } = render(
+      <LangText ref={ref} lang="en-US" className="font-mono" data-testid="en-phrase">
+        Constitutional Container Runtime
+      </LangText>,
+    );
+    const el = container.querySelector('[data-testid="en-phrase"]')!;
+    expect(ref.current).toBe(el);
+    expect(el.getAttribute('lang')).toBe('en-US');
+    expect(el.className).toBe('font-mono');
+  });
+
+  it('passa na regra axe-core valid-lang', async () => {
+    const { container } = render(
+      <p lang="pt-PT">
+        Estado: <LangText lang="en">ROOT VALIDATED</LangText>
+      </p>,
+    );
+    const results = await axe.run(container, {
+      runOnly: { type: 'rule', values: ['valid-lang'] },
+    });
     expect(results.violations).toEqual([]);
   });
 });

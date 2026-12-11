@@ -47,7 +47,8 @@ impl Rng {
 
     /// Uniform angle in `[-pi, pi)`.
     pub fn angle(&mut self) -> f64 {
-        self.unit().mul_add(std::f64::consts::TAU, -std::f64::consts::PI)
+        self.unit()
+            .mul_add(std::f64::consts::TAU, -std::f64::consts::PI)
     }
 }
 

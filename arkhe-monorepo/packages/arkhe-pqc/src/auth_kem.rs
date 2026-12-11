@@ -2,7 +2,7 @@
 //! Identities are bound by signing the transcript, so the receiver
 //! authenticates the sender before deriving the shared secret.
 
-use crate::kem::{quantum_encapsulate, quantum_decapsulate, QuantumKem, KemError};
+use crate::kem::{quantum_decapsulate, quantum_encapsulate, KemError, QuantumKem};
 use crate::sign::{quantum_verify, QuantumSignature, QuantumSigner, SignatureError};
 use sha2::{Digest, Sha256};
 
@@ -40,7 +40,10 @@ impl PqcIdentity {
 
     /// Human/transport-safe binding tag (hex of the SHA-256 fingerprint).
     pub fn fingerprint_hex(&self) -> String {
-        self.fingerprint().iter().map(|b| format!("{b:02x}")).collect()
+        self.fingerprint()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect()
     }
 }
 
@@ -60,7 +63,11 @@ impl PqcKeyMaterial {
             dsa_public: signer.public(),
             kem_public: kem.encapsulation.clone(),
         };
-        Self { kem, signer, identity }
+        Self {
+            kem,
+            signer,
+            identity,
+        }
     }
 }
 
@@ -90,7 +97,14 @@ pub fn auth_encapsulate(
     let (ct, ss) = quantum_encapsulate(&receiver.kem_public).map_err(AuthError::Kem)?;
     let msg = bind_label(label, &ct);
     let signature = sender.sign(&msg);
-    Ok((AuthCiphertext { ciphertext: ct, signature, label: label.to_vec() }, ss))
+    Ok((
+        AuthCiphertext {
+            ciphertext: ct,
+            signature,
+            label: label.to_vec(),
+        },
+        ss,
+    ))
 }
 
 /// Authenticated decapsulation: verify that `auth` was produced by the party
@@ -116,7 +130,11 @@ pub fn sign_authenticated(signer: &QuantumSigner, kem_public: &[u8], msg: &[u8])
         dsa_public: signature.public.clone(),
         kem_public: kem_public.to_vec(),
     };
-    SignedArtifact { identity, signature, message: msg.to_vec() }
+    SignedArtifact {
+        identity,
+        signature,
+        message: msg.to_vec(),
+    }
 }
 
 #[derive(Debug, Clone)]

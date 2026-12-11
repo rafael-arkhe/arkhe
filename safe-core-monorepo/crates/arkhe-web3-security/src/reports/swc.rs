@@ -13,12 +13,30 @@ pub struct SwcEntry {
 /// Retorna as entradas do SWC Registry cobertas pelos módulos deste crate.
 pub fn covered_swc_entries() -> Vec<SwcEntry> {
     vec![
-        SwcEntry { id: "SWC-107", title: "Reentrancy" },
-        SwcEntry { id: "SWC-105", title: "Unprotected Ether Withdrawal" },
-        SwcEntry { id: "SWC-101", title: "Integer Overflow and Underflow" },
-        SwcEntry { id: "SWC-112", title: "Delegatecall to Untrusted Callee" },
-        SwcEntry { id: "SWC-114", title: "Transaction Order Dependence" },
-        SwcEntry { id: "SWC-128", title: "DoS With Block Gas Limit" },
+        SwcEntry {
+            id: "SWC-107",
+            title: "Reentrancy",
+        },
+        SwcEntry {
+            id: "SWC-105",
+            title: "Unprotected Ether Withdrawal",
+        },
+        SwcEntry {
+            id: "SWC-101",
+            title: "Integer Overflow and Underflow",
+        },
+        SwcEntry {
+            id: "SWC-112",
+            title: "Delegatecall to Untrusted Callee",
+        },
+        SwcEntry {
+            id: "SWC-114",
+            title: "Transaction Order Dependence",
+        },
+        SwcEntry {
+            id: "SWC-128",
+            title: "DoS With Block Gas Limit",
+        },
     ]
 }
 

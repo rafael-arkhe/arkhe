@@ -153,7 +153,9 @@ impl EvidenceRecord {
 
 #[derive(Debug, Clone, Copy, thiserror::Error, PartialEq, Eq)]
 pub enum ChainError {
-    #[error("chain is broken at index {index}: recomputed hash does not match the stored catalog hash")]
+    #[error(
+        "chain is broken at index {index}: recomputed hash does not match the stored catalog hash"
+    )]
     HashMismatch { index: u64 },
     #[error(
         "chain is broken at index {index}: recomputed record hash does not match the stored record_hash (index/timestamp/prev_hash/payload)"
@@ -213,7 +215,12 @@ impl EvidenceChain {
     }
 
     pub async fn latest_hash(&self) -> ArkheHash {
-        self.records.read().await.last().map(|r| r.hash).unwrap_or(GENESIS_HASH)
+        self.records
+            .read()
+            .await
+            .last()
+            .map(|r| r.hash)
+            .unwrap_or(GENESIS_HASH)
     }
 
     /// Verifies the whole chain from genesis, checking **both** hashes: for
@@ -361,7 +368,10 @@ mod tests {
         }
 
         // Still the catalog check that fires: the payload is in its formula.
-        assert_eq!(chain.verify_chain().await, Err(ChainError::HashMismatch { index: 0 }));
+        assert_eq!(
+            chain.verify_chain().await,
+            Err(ChainError::HashMismatch { index: 0 })
+        );
     }
 
     #[tokio::test]
@@ -432,7 +442,10 @@ mod tests {
         // (genesis vs. what it actually had), so this is a LinkBroken, not
         // a HashMismatch — the record's own hash is still internally
         // consistent, it's just linked to the wrong predecessor.
-        assert_eq!(chain.verify_chain().await, Err(ChainError::LinkBroken { index: 0 }));
+        assert_eq!(
+            chain.verify_chain().await,
+            Err(ChainError::LinkBroken { index: 0 })
+        );
     }
 
     #[tokio::test]
@@ -443,7 +456,10 @@ mod tests {
         chain.append(b"c".to_vec(), 3).await;
 
         assert!(chain.verify_at(1).await.is_ok());
-        assert_eq!(chain.verify_at(10).await, Err(ChainError::IndexOutOfBounds(10)));
+        assert_eq!(
+            chain.verify_at(10).await,
+            Err(ChainError::IndexOutOfBounds(10))
+        );
     }
 
     #[tokio::test]
@@ -520,7 +536,10 @@ mod tests {
 
         assert_eq!(r0.hash, catalog(&GENESIS_HASH, b"a"));
         assert_eq!(r1.hash, catalog(&r0.hash, b"b"));
-        assert_eq!(r1.prev_hash, r0.hash, "the linkage the formula feeds is unchanged");
+        assert_eq!(
+            r1.prev_hash, r0.hash,
+            "the linkage the formula feeds is unchanged"
+        );
     }
 
     /// The record hash binds all four fields, and the domain tag keeps it

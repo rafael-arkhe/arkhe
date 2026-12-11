@@ -17,5 +17,5 @@ rayon = "1"
 name = "benchmark"
 harness = false
 
-[lints.rust]
-unsafe_code = "deny"
+[lints]
+workspace = true

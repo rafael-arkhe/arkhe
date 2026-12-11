@@ -3,11 +3,33 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Arkhe — verificação de atestações</title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon.png" />
+    <title>Arkhe — Verificação de atestações</title>
     <meta
       name="description"
-      content="Verificação client-side (§2.1–2.3): SHA-256, Ed25519 contra um trust root, inclusão Merkle RFC 6962 e quórum de testemunhas — sem confiar no servidor que produziu a atestação."
+      content="Verificação local de atestações: resumo SHA-256, assinatura Ed25519 contra uma raiz de confiança, inclusão Merkle e quórum de testemunhas, sem enviar dados para servidores externos."
     />
+    <script>
+      (() => {
+        try {
+          const stored = window.localStorage.getItem('arkhe-theme');
+          const prefersLight =
+            typeof window.matchMedia === 'function' &&
+            window.matchMedia('(prefers-color-scheme: light)').matches;
+          const resolved =
+            stored === 'light' || stored === 'dark' ? stored : prefersLight ? 'light' : 'dark';
+          document.documentElement.dataset.theme = resolved;
+        } catch {
+          if (
+            typeof window.matchMedia === 'function' &&
+            window.matchMedia('(prefers-color-scheme: light)').matches
+          ) {
+            document.documentElement.dataset.theme = 'light';
+          }
+        }
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

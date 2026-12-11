@@ -93,11 +93,14 @@ impl RekorClient {
         let response = self.get(&url, RekorError::NotFound { log_index }).await?;
 
         let entries: BTreeMap<String, LogEntry> =
-            response.json().await.map_err(|err| RekorError::MalformedLogEntry {
-                reason: format!(
-                    "GET {url} não devolveu um objeto JSON de UUID para entrada: {err}"
-                ),
-            })?;
+            response
+                .json()
+                .await
+                .map_err(|err| RekorError::MalformedLogEntry {
+                    reason: format!(
+                        "GET {url} não devolveu um objeto JSON de UUID para entrada: {err}"
+                    ),
+                })?;
 
         if entries.len() != 1 {
             return Err(RekorError::MalformedLogEntry {
@@ -145,11 +148,12 @@ impl RekorClient {
             )
             .await?;
 
-        response.json().await.map_err(|err| {
-            RekorError::UnexpectedResponse {
+        response
+            .json()
+            .await
+            .map_err(|err| RekorError::UnexpectedResponse {
                 reason: format!("GET {url} não devolveu uma prova de consistência: {err}"),
-            }
-        })
+            })
     }
 
     /// Emite o `GET` e mapeia o status, sem interpretar o corpo.

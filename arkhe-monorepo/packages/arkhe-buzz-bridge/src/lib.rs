@@ -21,7 +21,7 @@ pub mod fountain {
 pub use bridge::BuzzBridge;
 pub use bridge::{KIND_AFT_FRAME, KIND_EVIDENCE_BUNDLE, KIND_FIREWALL_AUDIT, KIND_ORCH_OR_STATE};
 pub use evidence::{CertificationStatus, DivergenceReport, EvidenceBundle};
-pub use firewall::{EdgeType, Zone, validate_event_firewall, validate_hyperedge_firewall};
+pub use firewall::{validate_event_firewall, validate_hyperedge_firewall, EdgeType, Zone};
 pub use fountain_core::{FountainDecoder, FountainEncoder, AFT_MAGIC};
 pub use nip29::{ChannelMessage, KIND_GROUP_MESSAGE};
 pub use orch_or::{OrchORState, ORCH_OR_STATE_LEN};

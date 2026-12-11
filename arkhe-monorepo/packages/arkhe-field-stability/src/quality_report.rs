@@ -40,9 +40,8 @@ impl QualityReport {
         w_success: f64,
         w_latency: f64,
     ) -> Self {
-        let overall = w_stability * fs.stability
-            + w_success * fs.success_rate
-            + w_latency * fs.latency_score;
+        let overall =
+            w_stability * fs.stability + w_success * fs.success_rate + w_latency * fs.latency_score;
 
         Self {
             overall,

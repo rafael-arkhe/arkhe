@@ -452,4 +452,32 @@ describe('verify-adapter sobre o alvo `web` do arkhe-verify-wasm', () => {
       set: false,
     });
   });
+
+  it('validateTrustRoot delega em TrustRoot::parse e devolve contagem, impressões digitais e erros', () => {
+    const valid = verify.validateTrustRoot(VALID_SAMPLE_TRUST_ROOT_JSON);
+    expect(valid.ok).toBe(true);
+    expect(valid.keyCount).toBe(3);
+    expect(valid.fingerprints).toHaveLength(3);
+    expect(valid.fingerprints.every((fp) => /^[0-9a-f]{4}…[0-9a-f]{4}$/.test(fp))).toBe(true);
+    expect(valid.error).toBeNull();
+
+    const empty = verify.validateTrustRoot('[]');
+    expect(empty).toEqual({
+      ok: true,
+      keyCount: 0,
+      fingerprints: [],
+      error: null,
+    });
+
+    const malformed = verify.validateTrustRoot('não é json');
+    expect(malformed.ok).toBe(false);
+    expect(malformed.keyCount).toBe(0);
+    expect(malformed.fingerprints).toEqual([]);
+    expect(malformed.error).toContain('trust root inválido');
+
+    const wrongLength = verify.validateTrustRoot('["abcd"]');
+    expect(wrongLength.ok).toBe(false);
+    expect(wrongLength.keyCount).toBe(0);
+    expect(wrongLength.error).toContain('esperava 32 bytes');
+  });
 });

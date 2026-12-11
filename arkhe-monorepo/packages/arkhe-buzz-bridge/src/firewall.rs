@@ -85,22 +85,21 @@ impl FromStr for EdgeType {
 /// `CONSTRAINS_THEOREM` or `TRANSLATES_TO_PRIMITIVE`. Everything else is fine.
 pub fn firewall_allows_edge(from: Zone, to: Zone, edge: EdgeType) -> bool {
     match (from, to) {
-        (Zone::Z2_Continuous, Zone::Z3_Discrete)
-        | (Zone::Z3_Discrete, Zone::Z2_Continuous) => {
+        (Zone::Z2_Continuous, Zone::Z3_Discrete) | (Zone::Z3_Discrete, Zone::Z2_Continuous) => {
             edge == EdgeType::TranslatesToPrimitive
         }
         (Zone::Z0_Theory, _) => {
-            matches!(edge, EdgeType::ConstrainsTheorem | EdgeType::TranslatesToPrimitive)
+            matches!(
+                edge,
+                EdgeType::ConstrainsTheorem | EdgeType::TranslatesToPrimitive
+            )
         }
         _ => true,
     }
 }
 
 /// Validate a hyperedge over a set of nodes (by zone).
-pub fn validate_hyperedge_firewall(
-    nodes: &[(String, Zone)],
-    edge_type: &str,
-) -> Result<()> {
+pub fn validate_hyperedge_firewall(nodes: &[(String, Zone)], edge_type: &str) -> Result<()> {
     let edge = EdgeType::from_str(edge_type)
         .map_err(|e| anyhow::anyhow!("unknown edge type: {edge_type}: {e}"))?;
     let zones: HashSet<Zone> = nodes.iter().map(|(_, z)| *z).collect();
@@ -125,12 +124,10 @@ pub fn validate_hyperedge_firewall(
 /// - For `TRANSLATES_TO_PRIMITIVE` edges, the event must carry a
 ///   `translation_digest` tag equal to the SHA3-256 of the event content (T8),
 ///   cryptographically binding the translation claim to the payload.
-pub fn validate_event_firewall(
-    event: &Event,
-    source_zone: Zone,
-    event_kind: Kind,
-) -> Result<()> {
-    event.verify().map_err(|e| anyhow::anyhow!("event signature invalid: {e}"))?;
+pub fn validate_event_firewall(event: &Event, source_zone: Zone, event_kind: Kind) -> Result<()> {
+    event
+        .verify()
+        .map_err(|e| anyhow::anyhow!("event signature invalid: {e}"))?;
 
     let target_zone_str = event
         .tags
@@ -166,7 +163,9 @@ pub fn validate_event_firewall(
             .find(|t| t.kind() == "translation_digest")
             .and_then(|t| t.content())
             .map(|s| s.to_string())
-            .ok_or_else(|| anyhow::anyhow!("TRANSLATES_TO_PRIMITIVE requires translation_digest tag"))?;
+            .ok_or_else(|| {
+                anyhow::anyhow!("TRANSLATES_TO_PRIMITIVE requires translation_digest tag")
+            })?;
         if claimed != expected {
             bail!("translation_digest does not match event content (firewall binding broken)");
         }
@@ -175,7 +174,8 @@ pub fn validate_event_firewall(
     if !firewall_allows_edge(source_zone, target_zone, edge) {
         bail!(
             "firewall violation: {:?} → {:?} requires TRANSLATES_TO_PRIMITIVE, got {edge_type_str}",
-            source_zone, target_zone
+            source_zone,
+            target_zone
         );
     }
     Ok(())
@@ -192,17 +192,45 @@ mod tests {
 
     #[test]
     fn z2_z3_requires_translation() {
-        assert!(firewall_allows_edge(Zone::Z2_Continuous, Zone::Z3_Discrete, EdgeType::TranslatesToPrimitive));
-        assert!(!firewall_allows_edge(Zone::Z2_Continuous, Zone::Z3_Discrete, EdgeType::DependsOn));
-        assert!(!firewall_allows_edge(Zone::Z3_Discrete, Zone::Z2_Continuous, EdgeType::ConstrainsTheorem));
-        assert!(firewall_allows_edge(Zone::Z3_Discrete, Zone::Z2_Continuous, EdgeType::TranslatesToPrimitive));
+        assert!(firewall_allows_edge(
+            Zone::Z2_Continuous,
+            Zone::Z3_Discrete,
+            EdgeType::TranslatesToPrimitive
+        ));
+        assert!(!firewall_allows_edge(
+            Zone::Z2_Continuous,
+            Zone::Z3_Discrete,
+            EdgeType::DependsOn
+        ));
+        assert!(!firewall_allows_edge(
+            Zone::Z3_Discrete,
+            Zone::Z2_Continuous,
+            EdgeType::ConstrainsTheorem
+        ));
+        assert!(firewall_allows_edge(
+            Zone::Z3_Discrete,
+            Zone::Z2_Continuous,
+            EdgeType::TranslatesToPrimitive
+        ));
     }
 
     #[test]
     fn z0_requires_theorem_edge() {
-        assert!(firewall_allows_edge(Zone::Z0_Theory, Zone::Z2_Continuous, EdgeType::ConstrainsTheorem));
-        assert!(firewall_allows_edge(Zone::Z0_Theory, Zone::Z3_Discrete, EdgeType::ConstrainsTheorem));
-        assert!(!firewall_allows_edge(Zone::Z0_Theory, Zone::Z3_Discrete, EdgeType::DependsOn));
+        assert!(firewall_allows_edge(
+            Zone::Z0_Theory,
+            Zone::Z2_Continuous,
+            EdgeType::ConstrainsTheorem
+        ));
+        assert!(firewall_allows_edge(
+            Zone::Z0_Theory,
+            Zone::Z3_Discrete,
+            EdgeType::ConstrainsTheorem
+        ));
+        assert!(!firewall_allows_edge(
+            Zone::Z0_Theory,
+            Zone::Z3_Discrete,
+            EdgeType::DependsOn
+        ));
     }
 
     #[test]

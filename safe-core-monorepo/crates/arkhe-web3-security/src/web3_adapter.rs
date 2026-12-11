@@ -64,7 +64,9 @@ impl Web3Adapter {
         let audit_report = self.pipeline.run(input).await?;
 
         let domain_ok = match domain_check {
-            Some((sig, domain, expected_nonce)) => verify_domain_and_nonce(sig, domain, expected_nonce),
+            Some((sig, domain, expected_nonce)) => {
+                verify_domain_and_nonce(sig, domain, expected_nonce)
+            }
             None => true,
         };
 
@@ -73,16 +75,21 @@ impl Web3Adapter {
         payload.push(domain_ok as u8);
         let content_hash = blake3_hash(&payload);
 
-        Ok(Web3Evidence { transaction_id: transaction_id.to_string(), audit_report, domain_ok, content_hash })
+        Ok(Web3Evidence {
+            transaction_id: transaction_id.to_string(),
+            audit_report,
+            domain_ok,
+            content_hash,
+        })
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::agents::FunctionSignature;
     use crate::analyzers::reentrancy::CallStep;
     use crate::contracts::reentrancy::Op;
-    use crate::agents::FunctionSignature;
 
     fn clean_input() -> AuditInput {
         AuditInput {
@@ -91,7 +98,10 @@ mod tests {
                 mutates_state: true,
                 makes_external_call: true,
             }],
-            call_trace: vec![CallStep { caller: "user".into(), callee: "vault".into() }],
+            call_trace: vec![CallStep {
+                caller: "user".into(),
+                callee: "vault".into(),
+            }],
             ops: vec![Op::Effect, Op::ExternalCall],
             nonce_events: vec![("alice".into(), 1)],
         }
@@ -101,7 +111,10 @@ mod tests {
     async fn clean_transaction_produces_clean_evidence() {
         let adapter = Web3Adapter::new();
         adapter.before_transaction("tx-1").await;
-        let evidence = adapter.after_execution("tx-1", &clean_input(), None).await.unwrap();
+        let evidence = adapter
+            .after_execution("tx-1", &clean_input(), None)
+            .await
+            .unwrap();
         assert!(evidence.is_clean());
         assert_eq!(evidence.transaction_id, "tx-1");
     }
@@ -109,16 +122,28 @@ mod tests {
     #[tokio::test]
     async fn same_input_produces_the_same_content_hash() {
         let adapter = Web3Adapter::new();
-        let a = adapter.after_execution("tx-1", &clean_input(), None).await.unwrap();
-        let b = adapter.after_execution("tx-1", &clean_input(), None).await.unwrap();
+        let a = adapter
+            .after_execution("tx-1", &clean_input(), None)
+            .await
+            .unwrap();
+        let b = adapter
+            .after_execution("tx-1", &clean_input(), None)
+            .await
+            .unwrap();
         assert_eq!(a.content_hash, b.content_hash);
     }
 
     #[tokio::test]
     async fn different_transaction_ids_produce_different_content_hashes() {
         let adapter = Web3Adapter::new();
-        let a = adapter.after_execution("tx-1", &clean_input(), None).await.unwrap();
-        let b = adapter.after_execution("tx-2", &clean_input(), None).await.unwrap();
+        let a = adapter
+            .after_execution("tx-1", &clean_input(), None)
+            .await
+            .unwrap();
+        let b = adapter
+            .after_execution("tx-2", &clean_input(), None)
+            .await
+            .unwrap();
         assert_ne!(a.content_hash, b.content_hash);
     }
 
@@ -131,9 +156,16 @@ mod tests {
             chain_id: 1,
             verifying_contract: "0xArkhe".into(),
         };
-        let sig = StructuredSignature { domain_hash: domain.domain_hash(), nonce: 5 };
+        let sig = StructuredSignature {
+            domain_hash: domain.domain_hash(),
+            nonce: 5,
+        };
         let evidence = adapter
-            .after_execution("tx-1", &clean_input(), Some((&sig, &domain, 6 /* wrong nonce */)))
+            .after_execution(
+                "tx-1",
+                &clean_input(),
+                Some((&sig, &domain, 6 /* wrong nonce */)),
+            )
             .await
             .unwrap();
         assert!(!evidence.domain_ok);

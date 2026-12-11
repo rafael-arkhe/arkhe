@@ -86,8 +86,9 @@ impl SignedCheckpoint {
         let pk_arr: [u8; ml_dsa_65::PK_LEN] = pk_bytes.try_into().map_err(|_| {
             EvidenceClientError::Crypto("invalid ML-DSA-65 public key length".to_string())
         })?;
-        let pk = ml_dsa_65::PublicKey::try_from_bytes(pk_arr)
-            .map_err(|e| EvidenceClientError::Crypto(format!("invalid ML-DSA-65 public key: {e}")))?;
+        let pk = ml_dsa_65::PublicKey::try_from_bytes(pk_arr).map_err(|e| {
+            EvidenceClientError::Crypto(format!("invalid ML-DSA-65 public key: {e}"))
+        })?;
 
         let sig_bytes = hex::decode(&self.signature_hex)
             .map_err(|e| EvidenceClientError::Crypto(format!("invalid signature hex: {e}")))?;
@@ -158,7 +159,8 @@ impl EvidentialAnchor for MemoryWitnessAnchor {
                     checkpoint.tree_size, prev.tree_size
                 )));
             }
-            if checkpoint.tree_size == prev.tree_size && checkpoint.mmr_root_hex != prev.mmr_root_hex
+            if checkpoint.tree_size == prev.tree_size
+                && checkpoint.mmr_root_hex != prev.mmr_root_hex
             {
                 return Err(EvidenceClientError::AnchorMismatch(
                     "equivocation detected: different MMR root for same tree_size".to_string(),
@@ -228,7 +230,8 @@ impl EvidentialAnchor for FileWitnessAnchor {
                     checkpoint.tree_size, prev.tree_size
                 )));
             }
-            if checkpoint.tree_size == prev.tree_size && checkpoint.mmr_root_hex != prev.mmr_root_hex
+            if checkpoint.tree_size == prev.tree_size
+                && checkpoint.mmr_root_hex != prev.mmr_root_hex
             {
                 return Err(EvidenceClientError::AnchorMismatch(
                     "equivocation detected in external anchor".to_string(),
@@ -268,6 +271,9 @@ pub trait EvidentialClient: Send + Sync {
         timestamp: u64,
     ) -> Result<EvidentialReceipt, EvidenceClientError>;
     async fn len(&self) -> Result<usize, EvidenceClientError>;
+    async fn is_empty(&self) -> Result<bool, EvidenceClientError> {
+        Ok(self.len().await? == 0)
+    }
     async fn record_at(&self, index: u64) -> Result<Option<EvidenceRecord>, EvidenceClientError>;
     async fn all_records(&self) -> Result<Vec<EvidenceRecord>, EvidenceClientError>;
     async fn latest_hash(&self) -> Result<ArkheHash, EvidenceClientError>;
@@ -538,7 +544,10 @@ fn append_wal_line(path: &Path, line: &str) -> Result<(), std::io::Error> {
     Ok(())
 }
 
-async fn handle_connection(daemon: Arc<EvidentialDaemon>, stream: UnixStream) -> std::io::Result<()> {
+async fn handle_connection(
+    daemon: Arc<EvidentialDaemon>,
+    stream: UnixStream,
+) -> std::io::Result<()> {
     let (read_half, mut write_half) = stream.into_split();
     let mut reader = TokioBufReader::new(read_half);
     let mut line = String::new();
@@ -644,7 +653,10 @@ impl EvidentialClient for UnixEvidentialClient {
         payload: Vec<u8>,
         timestamp: u64,
     ) -> Result<EvidentialReceipt, EvidenceClientError> {
-        match self.rpc(DaemonRequest::Append { payload, timestamp }).await? {
+        match self
+            .rpc(DaemonRequest::Append { payload, timestamp })
+            .await?
+        {
             DaemonResponse::Receipt(r) => Ok(r),
             DaemonResponse::Err(e) => Err(EvidenceClientError::Rejected(e)),
             _ => Err(EvidenceClientError::Rejected(

@@ -34,3 +34,6 @@ mistralrs-backend = ["dep:mistralrs"]
 candle-backend = ["dep:candle-core", "dep:candle-nn", "dep:candle-transformers"]
 gguf-backend = ["dep:llama-cpp-2"]
 full = ["mistralrs-backend", "candle-backend", "gguf-backend"]
+
+[lints]
+workspace = true

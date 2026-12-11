@@ -71,10 +71,14 @@ function contrastRatio(rgb1, rgb2) {
 }
 
 function startStaticServer(rootDir) {
+  const sharedAssetMap = {
+    'shared/dashboard_a11y_controls.js': path.resolve(rootDir, 'web/shared/dashboard_a11y_controls.js'),
+    'shared/dashboard_a11y_controls.css': path.resolve(rootDir, 'web/shared/dashboard_a11y_controls.css'),
+  };
   const server = http.createServer((req, res) => {
     const reqUrl = new URL(req.url, 'http://127.0.0.1');
     const cleanPath = decodeURIComponent(reqUrl.pathname).replace(/^\/+/, '');
-    const fullPath = path.resolve(rootDir, cleanPath);
+    const fullPath = sharedAssetMap[cleanPath] || path.resolve(rootDir, cleanPath);
     if (!fullPath.startsWith(rootDir) || !fs.existsSync(fullPath) || fs.statSync(fullPath).isDirectory()) {
       res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
       res.end('Not found');

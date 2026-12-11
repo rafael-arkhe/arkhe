@@ -120,7 +120,8 @@ impl GdidCertificate {
             capabilities,
             issuer_sig: [0u8; 64],
         };
-        let payload = postcard::to_allocvec(&cert.payload()).expect("GdidCertPayload always serializes");
+        let payload =
+            postcard::to_allocvec(&cert.payload()).expect("GdidCertPayload always serializes");
         cert.issuer_sig = signing_key.sign(&payload).to_bytes();
         cert
     }
@@ -131,7 +132,9 @@ impl GdidCertificate {
     /// a funcao pura e testavel (sem depender de `SystemTime::now()` aqui).
     pub fn verify(&self, issuer_pubkey: &VerifyingKey, now: u64) -> Result<(), GdidError> {
         if now > self.expires_at {
-            return Err(GdidError::Expired { expired_at: self.expires_at });
+            return Err(GdidError::Expired {
+                expired_at: self.expires_at,
+            });
         }
 
         if self.namespace > Gdid::NS_OEM {
@@ -142,19 +145,32 @@ impl GdidCertificate {
             return Err(GdidError::InvalidVersion(self.gdid.version()));
         }
 
-        let payload = postcard::to_allocvec(&self.payload()).map_err(|_| GdidError::InvalidSignature)?;
+        let payload =
+            postcard::to_allocvec(&self.payload()).map_err(|_| GdidError::InvalidSignature)?;
 
-        let sig = Signature::from_slice(&self.issuer_sig).map_err(|_| GdidError::InvalidSignature)?;
+        let sig =
+            Signature::from_slice(&self.issuer_sig).map_err(|_| GdidError::InvalidSignature)?;
 
-        issuer_pubkey.verify(&payload, &sig).map_err(|_| GdidError::InvalidSignature)?;
+        issuer_pubkey
+            .verify(&payload, &sig)
+            .map_err(|_| GdidError::InvalidSignature)?;
 
         // Cross-check: o GDID no certificado deve corresponder aos campos
         // canonicos reconstruidos (versao/namespace/hash/nonce), comparados
         // em tempo constante para nao vazar informacao por timing.
-        let expected_gdid =
-            Gdid::from_parts(self.gdid.version(), self.namespace, &self.gdid.hw_hash(), self.gdid.nonce());
+        let expected_gdid = Gdid::from_parts(
+            self.gdid.version(),
+            self.namespace,
+            &self.gdid.hw_hash(),
+            self.gdid.nonce(),
+        );
 
-        if expected_gdid.as_bytes().ct_eq(self.gdid.as_bytes()).unwrap_u8() == 0 {
+        if expected_gdid
+            .as_bytes()
+            .ct_eq(self.gdid.as_bytes())
+            .unwrap_u8()
+            == 0
+        {
             return Err(GdidError::GdidMismatch);
         }
 
@@ -168,7 +184,13 @@ mod tests {
     use ed25519_dalek::SigningKey;
 
     fn issue(gdid: Gdid, signing_key: &SigningKey, expires_at: u64) -> GdidCertificate {
-        GdidCertificate::issue(gdid, signing_key, CapabilityBitmap(CapabilityBitmap::INFERENCE), 0, expires_at)
+        GdidCertificate::issue(
+            gdid,
+            signing_key,
+            CapabilityBitmap(CapabilityBitmap::INFERENCE),
+            0,
+            expires_at,
+        )
     }
 
     #[test]
@@ -200,7 +222,9 @@ mod tests {
         let mut cert = issue(gdid, &signing_key, 1_000_000);
         cert.capabilities = CapabilityBitmap(CapabilityBitmap::GOVERNANCE_VOTE);
 
-        let err = cert.verify(&signing_key.verifying_key(), 500_000).unwrap_err();
+        let err = cert
+            .verify(&signing_key.verifying_key(), 500_000)
+            .unwrap_err();
         assert!(matches!(err, GdidError::InvalidSignature));
     }
 
@@ -227,7 +251,9 @@ mod tests {
         let gdid = Gdid::from_parts(Gdid::VERSION_ED25519, Gdid::NS_ARKHE, &hw, 1);
         let cert = issue(gdid, &signing_key, 1_000_000);
 
-        let err = cert.verify(&other_key.verifying_key(), 500_000).unwrap_err();
+        let err = cert
+            .verify(&other_key.verifying_key(), 500_000)
+            .unwrap_err();
         assert!(matches!(err, GdidError::InvalidSignature));
     }
 }
