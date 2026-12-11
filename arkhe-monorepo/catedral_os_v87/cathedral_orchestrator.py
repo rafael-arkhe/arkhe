@@ -23,6 +23,21 @@ logging.basicConfig(
 logger = logging.getLogger('cathedral.v87')
 
 
+def _escape_prolog_atom(value: str) -> str:
+    """Escape a Python string for safe interpolation into a single-quoted Prolog atom."""
+    if not isinstance(value, str):
+        raise TypeError("Prolog atom value must be a str")
+    if "\x00" in value:
+        raise ValueError("Prolog atom value must not contain NUL bytes")
+    return (
+        value.replace("\\", "\\\\")
+        .replace("'", "\\'")
+        .replace("\n", "\\n")
+        .replace("\r", "\\r")
+        .replace("\t", "\\t")
+    )
+
+
 class CathedralCore:
     """Interface com o núcleo lógico AGI.prolog v8.7 via PySWIP."""
 
@@ -38,8 +53,8 @@ class CathedralCore:
             logger.warning("PySWIP não disponível — modo simulação")
 
     def think(self, context: str) -> Dict[str, Any]:
+        safe = _escape_prolog_atom(context)
         if self.prolog:
-            safe = context.replace("'", "\\'").replace('"', '\\"')
             try:
                 results = list(self.prolog.query(f"think('{safe}', Output, Status)"))
                 if results:
@@ -144,14 +159,23 @@ class CathedralHandler(http.server.SimpleHTTPRequestHandler):
 
     def do_POST(self):
         if self.path == '/api/think':
-            length = int(self.headers['Content-Length'])
+            length = int(self.headers.get('Content-Length', 0))
             body = self.rfile.read(length).decode()
             try:
-                data = json.loads(body)
-                result = self.core.think(data.get('input', ''))
+                data = json.loads(body) if body else {}
+                if not isinstance(data, dict):
+                    self._json_response({"error": "Invalid JSON object"}, 400)
+                    return
+                user_input = data.get('input', '')
+                if not isinstance(user_input, str):
+                    self._json_response({"error": "Invalid input: expected string"}, 400)
+                    return
+                result = self.core.think(user_input)
                 self._json_response(result)
             except json.JSONDecodeError:
                 self._json_response({"error": "Invalid JSON"}, 400)
+            except (TypeError, ValueError) as e:
+                self._json_response({"error": str(e)}, 400)
         else:
             self._json_response({"error": "Not found"}, 404)
 

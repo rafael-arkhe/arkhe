@@ -277,6 +277,21 @@ class SIMHarvester:
         return None
 
 
+def _escape_prolog_atom(value: str) -> str:
+    """Escape a Python string for safe interpolation into a single-quoted Prolog atom."""
+    if not isinstance(value, str):
+        raise TypeError("Prolog atom value must be a str")
+    if "\x00" in value:
+        raise ValueError("Prolog atom value must not contain NUL bytes")
+    return (
+        value.replace("\\", "\\\\")
+        .replace("'", "\\'")
+        .replace("\n", "\\n")
+        .replace("\r", "\\r")
+        .replace("\t", "\\t")
+    )
+
+
 class CathedralCore:
     def __init__(self, prolog_file: str = "agi_core.pl"):
         self.prolog = None
@@ -291,8 +306,8 @@ class CathedralCore:
             logger.warning("PySWIP não disponível — modo simulação")
 
     def think(self, context: str) -> Dict[str, Any]:
+        safe = _escape_prolog_atom(context)
         if self.prolog:
-            safe = context.replace("'", "\\'").replace('"', '\\"')
             try:
                 results = list(self.prolog.query(f"think('{safe}', Output, Status)"))
                 if results:
@@ -315,9 +330,12 @@ class CathedralCore:
                 iccid = hw_data["iccid"]
             else:
                 return hw_data
+
+        if not isinstance(iccid, str) or not re.fullmatch(r"[0-9]+", iccid):
+            return {"iccid": iccid, "status": "error", "message": "ICCID inválido (não numérico)"}
             
         if self.prolog:
-            safe = iccid.replace("'", "")
+            safe = _escape_prolog_atom(iccid)
             try:
                 results = list(self.prolog.query(f"iccid_register('{safe}', BlockHash)"))
                 if results:
@@ -546,6 +564,8 @@ class CathedralHandler(http.server.BaseHTTPRequestHandler):
                         "manifest_hash": manifest.get("block_hash")
                     })
                 self._json_response(manifest)
+            except json.JSONDecodeError:
+                self._json_response({"error": "Invalid JSON"}, 400)
             except Exception as e:
                 self._json_response({"error": str(e)}, 500)
         elif path == '/api/network/stream':

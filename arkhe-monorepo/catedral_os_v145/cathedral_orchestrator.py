@@ -152,6 +152,21 @@ class WormGraph:
             return list(self.ledger)
 
 
+def _escape_prolog_atom(value: str) -> str:
+    """Escape a Python string for safe interpolation into a single-quoted Prolog atom."""
+    if not isinstance(value, str):
+        raise TypeError("Prolog atom value must be a str")
+    if "\x00" in value:
+        raise ValueError("Prolog atom value must not contain NUL bytes")
+    return (
+        value.replace("\\", "\\\\")
+        .replace("'", "\\'")
+        .replace("\n", "\\n")
+        .replace("\r", "\\r")
+        .replace("\t", "\\t")
+    )
+
+
 # ============================================================================
 # NÚCLEO DA CATEDRAL
 # ============================================================================
@@ -180,9 +195,9 @@ class CathedralCore:
 
     # ----- think -----
     def think(self, context: str) -> Dict[str, Any]:
+        safe = _escape_prolog_atom(context)
         if self.prolog:
             try:
-                safe = context.replace("'", "\\'")
                 results = list(self.prolog.query(f"think('{safe}', Output, Status)"))
                 if results:
                     return {"output": str(results[0].get("Output", "")),
@@ -366,9 +381,19 @@ class CathedralHandler(http.server.BaseHTTPRequestHandler):
         try:
             body = self.rfile.read(content_length).decode()
             data = json.loads(body) if body else {}
+            if not isinstance(data, dict):
+                self._json_response({"error": "Invalid JSON object"}, 400)
+                return
 
             if self.path == '/api/think':
-                self._json_response(self.core.think(data.get('input', '')))
+                user_input = data.get('input', '')
+                if not isinstance(user_input, str):
+                    self._json_response({"error": "Invalid input: expected string"}, 400)
+                    return
+                try:
+                    self._json_response(self.core.think(user_input))
+                except (TypeError, ValueError) as e:
+                    self._json_response({"error": str(e)}, 400)
             elif self.path == '/api/rsi':
                 self._json_response(self.core.rsi(data.get('action', 'status')))
             elif self.path == '/api/plasma/shot':
