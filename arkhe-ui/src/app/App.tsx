@@ -1,18 +1,28 @@
+import { Badge, Button, FileDropzone, Textarea, ThemeToggle } from '@arkhe/ui';
 import {
-  Badge,
-  Button,
-  Chamber,
-  FileDropzone,
-  IconButton,
-  Input,
-  SideNav,
-  type SideNavItem,
-  Textarea,
-  ThemeToggle,
-  TopNav,
-} from '@arkhe/ui';
-import { ChevronDown, ChevronRight, X } from 'lucide-react';
-import { type FormEvent, useCallback, useEffect, useId, useRef, useState } from 'react';
+  AlertCircle,
+  AlertTriangle,
+  ArrowLeftRight,
+  Bug,
+  Check,
+  CheckCircle2,
+  Package,
+  RefreshCw,
+  RotateCcw,
+  ShieldCheck,
+  Upload,
+  X,
+} from 'lucide-react';
+import {
+  type ChangeEvent,
+  type DragEvent,
+  type FormEvent,
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from 'react';
 
 import { PT_BR } from '../i18n/pt-BR';
 import {
@@ -40,6 +50,7 @@ import {
   parseIntakeFiles,
   roleLabel,
 } from './intake-parser';
+import { DEMO_OVB_FILENAME, getDemoOvbBytes } from './ovb-demo-fixture';
 import {
   canTamperAttestationJson,
   tamperAttestationJson,
@@ -57,14 +68,14 @@ import {
 import { useGuardedAsync } from './useGuardedAsync';
 import { type AttestationReport, loadVerify, type VerifyApi } from './verify-adapter';
 
-/** Limite de tempo padrão para inspeção nativa GGUF (30 s). */
-export const GGUF_INSPECT_TIMEOUT_MS = 30_000;
+type VerifierMode = 'ovb' | 'legacy-json';
 
-/** Limite de tempo padrão para consulta de atualizações (15 s). */
-export const UPDATE_CHECK_TIMEOUT_MS = 15_000;
+type WasmState =
+  | { kind: 'loading' }
+  | { kind: 'ready'; api: VerifyApi }
+  | { kind: 'failed'; error: MappedError };
 
-/** Os quatro estágios do pipeline, na ordem em que o verificador os reporta. */
-const STAGES = [
+const LEGACY_STAGES = [
   { key: 'sha256', label: PT_BR.app.reportCard.stages.sha256 },
   { key: 'signature', label: PT_BR.app.reportCard.stages.signature },
   { key: 'inclusion', label: PT_BR.app.reportCard.stages.inclusion },
@@ -87,29 +98,23 @@ export type UpdateInstallState =
   | { kind: 'installed'; update: UpdateInfo }
   | { kind: 'failed'; message: string };
 
-function readFileAsText(file: File): Promise<string> {
-  if (typeof file.text === 'function') {
-    return file.text();
-  }
-  return null;
+function shortenDigest(hex: string | null, prefix: string): string {
+  if (!hex) return '—';
+  if (hex.length <= 12) return `${prefix}:${hex}`;
+  return `${prefix}:${hex.slice(0, 4)}…${hex.slice(-4)}`;
 }
 
-function validateTrustRootField(value: string): string | null {
-  if (value.trim() === '') {
-    return PT_BR.app.attestationForm.trustRootRequiredError;
-  }
-  try {
-    JSON.parse(value);
-  } catch {
-    return PT_BR.app.attestationForm.trustRootInvalidJsonError;
-  }
-  return null;
+function shortenReceiptDigest(hex: string | null): string {
+  if (!hex) return 'blake3:—';
+  if (hex.length <= 12) return `blake3:${hex}`;
+  return `blake3:${hex.slice(0, 6)}…${hex.slice(-4)}`;
 }
 
-function formatTimeoutMessage(operation: string, timeoutMs: number): string {
-  const duration =
-    timeoutMs >= 1000 && timeoutMs % 1000 === 0 ? `${timeoutMs / 1000}s` : `${timeoutMs}ms`;
-  return PT_BR.errors.adapter.operationTimeout(operation, duration);
+function formatBundleSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  const kb = Math.round(bytes / 1024);
+  if (kb < 1024) return `${kb} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 function Spinner() {
@@ -148,28 +153,14 @@ export function App() {
   const [attachedFiles, setAttachedFiles] = useState<AttachedFileMeta[]>([]);
   const [intakeErrors, setIntakeErrors] = useState<string[]>([]);
   const [intakeAnnouncement, setIntakeAnnouncement] = useState('');
-  const [manualOpen, setManualOpen] = useState(false);
-  const [verifying, setVerifying] = useState(false);
-  const [report, setReport] = useState<AttestationReport | null>(null);
-  const [reportAnnouncementSeq, setReportAnnouncementSeq] = useState(0);
-  const [failure, setFailure] = useState<MappedError | null>(null);
-
-  const [nativeAvailable] = useState(nativeInspectionAvailable);
-  const [modelPath, setModelPath] = useState('');
-  const [inspection, setInspection] = useState<InspectionResult | null>(null);
-  const [inspectCancelNotice, setInspectCancelNotice] = useState<string | null>(null);
-  const inspectAsync = useGuardedAsync<InspectionResult>(GGUF_INSPECT_TIMEOUT_MS);
-
-  const [updaterAvailable] = useState(updaterRuntimeAvailable);
-  const [updateCheck, setUpdateCheck] = useState<UpdateCheck | null>(null);
-  const [checking, setChecking] = useState(false);
-  const [updateInstall, setUpdateInstall] = useState<UpdateInstallState>({ kind: 'idle' });
-
-  const [activeWorkflow, setActiveWorkflow] = useState<WorkflowId>('verify');
+  const [legacyVerifying, setLegacyVerifying] = useState(false);
+  const [legacyReport, setLegacyReport] = useState<AttestationReport | null>(null);
+  const [legacyFailure, setLegacyFailure] = useState<MappedError | null>(null);
 
   const mountedRef = useRef(true);
-  const verifySeqRef = useRef(0);
-  const inspectingRef = useRef(false);
+  const legacySeqRef = useRef(0);
+  const attestationInputId = useId();
+  const trustRootInputId = useId();
 
   useEffect(() => {
     mountedRef.current = true;
@@ -178,46 +169,15 @@ export function App() {
     };
   }, []);
 
-  const workflowItems = useMemo<readonly SideNavItem<WorkflowId>[]>(() => {
-    const items: SideNavItem<WorkflowId>[] = [
-      {
-        id: 'verify',
-        label: PT_BR.app.workflows.verify.navLabel,
-        icon: <ShieldCheck size={16} strokeWidth={1.75} />,
-      },
-    ];
-    if (nativeAvailable) {
-      items.push({
-        id: 'gguf',
-        label: PT_BR.app.workflows.gguf.navLabel,
-        icon: <Cpu size={16} strokeWidth={1.75} />,
-      });
-    }
-    if (updaterAvailable) {
-      items.push({
-        id: 'updates',
-        label: PT_BR.app.workflows.updates.navLabel,
-        icon: <Download size={16} strokeWidth={1.75} />,
-      });
-    }
-    return items;
-  }, [nativeAvailable, updaterAvailable]);
-
-  const resolvedWorkflow: WorkflowId =
-    activeWorkflow === 'gguf' && !nativeAvailable
-      ? 'verify'
-      : activeWorkflow === 'updates' && !updaterAvailable
-        ? 'verify'
-        : activeWorkflow;
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: wasmAttempt intentionally re-triggers local verifier load on retry
+  // Load unified WASM verifier in dedicated Web Worker
+  // biome-ignore lint/correctness/useExhaustiveDependencies: wasmAttempt intentionally retriggers worker initialization
   useEffect(() => {
     let cancelled = false;
     let activeApi: VerifyApi | null = null;
     loadVerify().then(
       (api) => {
         if (cancelled) {
-          api.dispose?.();
+          api.dispose();
           return;
         }
         activeApi = api;
@@ -225,23 +185,20 @@ export function App() {
       },
       (error: unknown) => {
         if (!cancelled) {
-          setWasm({
-            kind: 'failed',
-            error: mapWasmLoadError(error),
-          });
+          setWasm({ kind: 'failed', error: mapWasmLoadError(error) });
         }
       },
     );
     return () => {
       cancelled = true;
-      activeApi?.dispose?.();
+      activeApi?.dispose();
     };
   }, [wasmAttempt]);
 
   const onRetryWasm = useCallback(() => {
     if (wasm.kind === 'loading') return;
     setWasm({ kind: 'loading' });
-    setWasmAttempt((attempt) => attempt + 1);
+    setWasmAttempt((n) => n + 1);
   }, [wasm.kind]);
 
   const verifyAttestationNow = useCallback(
@@ -275,7 +232,7 @@ export function App() {
         },
       );
     },
-    [],
+    [wasm, runOvbVerification],
   );
 
   const onFilesSelected = useCallback((files: File[]) => {
@@ -287,22 +244,8 @@ export function App() {
       if (result.trustRootJson !== undefined) {
         setTrustRootJson(result.trustRootJson);
       }
-
       if (result.attached.length > 0) {
-        setAttachedFiles((previous) => {
-          let next = [...previous];
-          for (const item of result.attached) {
-            if (item.role === 'bundle') {
-              next = [item];
-            } else {
-              next = next.filter(
-                (existing) => existing.role !== 'bundle' && existing.role !== item.role,
-              );
-              next.push(item);
-            }
-          }
-          return next;
-        });
+        setAttachedFiles(result.attached);
         const summary = result.attached
           .map((item) =>
             PT_BR.app.attestationForm.fileLoadedAnnouncement(item.name, roleLabel(item.role)),
@@ -312,70 +255,20 @@ export function App() {
       } else if (result.errors.length > 0) {
         setIntakeAnnouncement(PT_BR.app.attestationForm.noValidFileAnnouncement);
       }
-
       setIntakeErrors(result.errors);
     });
   }, []);
 
-  const onRemoveFile = useCallback((file: AttachedFileMeta) => {
-    setAttachedFiles((previous) => previous.filter((item) => item.id !== file.id));
-    if (file.role === 'attestation' || file.role === 'bundle') {
-      setAttestationJson('');
-    }
-    if (file.role === 'trust-root' || file.role === 'bundle') {
-      setTrustRootJson('');
-    }
-    setIntakeErrors([]);
-    setIntakeAnnouncement(PT_BR.app.attestationForm.fileRemovedAnnouncement(file.name));
-  }, []);
-
-  const verifyAttestationNow = useCallback(
-    (api: VerifyApi, nextAttestation: string, nextTrustRoot: string) => {
-      const seq = ++verifySeqRef.current;
-      setVerifying(true);
-      let invocation: Promise<AttestationReport> | AttestationReport;
-      try {
-        invocation = api.verifyAttestation(nextAttestation, nextTrustRoot);
-      } catch (error: unknown) {
-        if (!mountedRef.current || verifySeqRef.current !== seq) return;
-        setReport(null);
-        setFailure(mapVerificationError(error));
-        setVerifying(false);
-        return;
-      }
-      if (file.role === 'trust-root' || file.role === 'bundle') {
-        const fallback = findProfileById(customProfiles, activeProfileId) ?? getDefaultPreset();
-        setTrustRootJson(fallback.trustRootJson);
-        setIsDraft(false);
-        setImportError(null);
-      }
-      setIntakeErrors([]);
-      setIntakeAnnouncement(`${file.name} removido.`);
-    },
-    [],
-  );
-
-  const canVerify = wasm.kind === 'ready' && attestationJson.trim() !== '' && trustRootValid;
-
-  const onSubmit = useCallback(
+  const onLegacySubmit = useCallback(
     (event: FormEvent<HTMLFormElement>) => {
       event.preventDefault();
-      if (!canVerify || wasm.kind !== 'ready') return;
-      verifyAttestationNow(wasm.api, attestationJson, trustRootJson);
+      if (wasm.kind !== 'ready' || legacyVerifying) return;
+      runLegacyVerification(wasm.api, attestationJson, trustRootJson);
     },
-    [canVerify, wasm, attestationJson, trustRootJson, verifyAttestationNow],
+    [wasm, legacyVerifying, attestationJson, trustRootJson, runLegacyVerification],
   );
 
-  const onRetryVerification = useCallback(() => {
-    if (!canVerify || wasm.kind !== 'ready') return;
-    verifyAttestationNow(wasm.api, attestationJson, trustRootJson);
-  }, [canVerify, wasm, attestationJson, trustRootJson, verifyAttestationNow]);
-
-  const onClearVerificationFailure = useCallback(() => {
-    setFailure(null);
-  }, []);
-
-  const onLoadSample = useCallback(() => {
+  const onLoadLegacySample = useCallback(() => {
     setAttestationJson(VALID_SAMPLE_ATTESTATION_JSON);
     setTrustRootJson(VALID_SAMPLE_TRUST_ROOT_JSON);
     setAttestationTouched(false);
@@ -526,251 +419,306 @@ export function App() {
         </div>
       </header>
 
-      <main className="app__main">
+      {/* Main Workspace */}
+      <main className="ovb-main">
+        {/* Page Header */}
+        <section className="ovb-header">
+          <div className="ovb-header__row">
+            <div className="ovb-header__titles">
+              <h1 className="ovb-header__title">{PT_BR.app.ovb.title}</h1>
+              <p className="ovb-header__subtitle">{PT_BR.app.ovb.subtitle}</p>
+            </div>
+            <div className="ovb-header__badges" role="status" aria-live="polite">
+              <span
+                className={`ovb-pill ${
+                  wasm.kind === 'ready'
+                    ? 'ovb-pill--verified'
+                    : wasm.kind === 'failed'
+                      ? 'ovb-pill--error'
+                      : 'ovb-pill--pending'
+                }`}
+                data-testid="wasm-status-badge"
+              >
+                <span className="ovb-pill__dot" aria-hidden="true" />
+                {wasm.kind === 'ready'
+                  ? PT_BR.app.ovb.wasmReady
+                  : wasm.kind === 'failed'
+                    ? PT_BR.app.ovb.wasmFailed
+                    : PT_BR.app.ovb.wasmLoading}
+              </span>
+              <span className="ovb-pill ovb-pill--brand">{PT_BR.app.ovb.pqcBadge}</span>
+            </div>
+          </div>
+
+          <div>
+            <button
+              type="button"
+              className="ovb-mode-link"
+              data-testid="toggle-legacy-mode"
+              onClick={() => setMode(mode === 'ovb' ? 'legacy-json' : 'ovb')}
+            >
+              <ArrowLeftRight size={14} strokeWidth={1.75} aria-hidden="true" />
+              <span>
+                {mode === 'ovb' ? PT_BR.app.ovb.switchToLegacy : PT_BR.app.ovb.switchToOvb}
+              </span>
+            </button>
+          </div>
+        </section>
+
         {wasm.kind === 'failed' && (
-          <Card variant="surface" role="alert" className="app-failure-card">
-            <CardHeader>
-              <CardTitle as="h2">{PT_BR.app.wasmFailedCard.title}</CardTitle>
-              <CardDescription>{wasm.error.summary}</CardDescription>
-            </CardHeader>
-            <CardContent className="app-failure__body">
-              <p className="app-error-hint">{wasm.error.hint}</p>
-              <TechnicalDetails
-                detail={wasm.error.rawDetail}
-                ariaLabel={PT_BR.app.wasmFailedCard.detailsAriaLabel}
-              />
-            </CardContent>
-            <CardFooter className="app-failure__actions">
+          <section className="ovb-card ovb-card--error" role="alert">
+            <div className="ovb-card__header">
+              <h2 className="ovb-card__title">{PT_BR.app.wasmFailedCard.title}</h2>
               <Button type="button" variant="secondary" onClick={onRetryWasm}>
                 {PT_BR.app.wasmFailedCard.retryButton}
               </Button>
-            </CardFooter>
-          </Card>
+            </div>
+            <p className="ovb-text-muted">{wasm.error.summary}</p>
+            <p className="ovb-text-muted">{wasm.error.hint}</p>
+          </section>
         )}
 
-        <Card>
-          <form onSubmit={onSubmit} aria-busy={wasm.kind === 'loading' || verifying}>
-            <CardHeader>
-              <CardTitle as="h2">{PT_BR.app.attestationForm.title}</CardTitle>
-              <CardDescription>{PT_BR.app.attestationForm.description}</CardDescription>
-            </CardHeader>
-            <CardContent className="app-form__fields">
-              <FileDropzone
-                accept=".json,application/json"
-                multiple
-                label={PT_BR.app.attestationForm.dropzoneLabel}
-                description={PT_BR.app.attestationForm.dropzoneDescription}
-                buttonLabel={PT_BR.app.attestationForm.dropzoneButton}
-                invalid={intakeErrors.length > 0}
-                statusAnnouncement={intakeAnnouncement}
-                onFilesSelected={onFilesSelected}
-              />
+        {mode === 'ovb' ? (
+          <>
+            {/* Top Card: .ovb Drag-and-Drop Dropzone */}
+            <section className="ovb-card">
+              <div className="ovb-card__header">
+                <h2 className="ovb-card__title">{PT_BR.app.ovb.bundleCardTitle}</h2>
+                <span className="ovb-mono-muted">{PT_BR.app.ovb.bundleFormatTag}</span>
+              </div>
 
-        <main className="app__main">
-          <div className="app__workspace">
-            {resolvedWorkflow === 'verify' && (
-              <>
-                <header className="app__view-header">
-                  <h1 className="app__title">{PT_BR.app.workflows.verify.title}</h1>
-                  <p className="app__lede">{PT_BR.app.workflows.verify.lede}</p>
-                  <div
-                    className="app__badge-row"
-                    role="status"
-                    aria-live="polite"
-                    aria-atomic="true"
-                  >
-                    <WasmStatusBadge state={wasm} />
+              <section
+                aria-label={PT_BR.app.ovb.dropHint}
+                className={`ovb-dropzone ${isDraggingOvb ? 'ovb-dropzone--dragging' : ''}`}
+                data-testid="ovb-dropzone"
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setIsDraggingOvb(true);
+                }}
+                onDragLeave={() => setIsDraggingOvb(false)}
+                onDrop={onOvbDrop}
+              >
+                <div className="ovb-dropzone__info">
+                  <div className="ovb-dropzone__icon" aria-hidden="true">
+                    <Package size={20} strokeWidth={1.75} />
                   </div>
-                  {!isDesktopRuntime && (
-                    <p className="app__hint app__capability-note" role="note">
-                      {PT_BR.app.shell.browserCapabilitiesNote}
-                    </p>
-                  )}
-                </header>
+                  <div className="ovb-dropzone__meta">
+                    <span className="ovb-mono-strong" data-testid="ovb-bundle-summary">
+                      {bundleName} ({formatBundleSize(activeBundleBytes.length)} · {receiptCount}{' '}
+                      recibos)
+                    </span>
+                    <span className="ovb-text-muted">{PT_BR.app.ovb.dropHint}</span>
+                  </div>
+                </div>
 
-                {wasm.kind === 'failed' && (
-                  <Chamber
-                    level="canvas"
-                    accent="danger"
-                    role="alert"
-                    heading={PT_BR.app.wasmFailedCard.title}
-                    subheading={wasm.error.summary}
-                    footer={
-                      <Button onClick={onRetryWasm}>{PT_BR.app.wasmFailedCard.retryButton}</Button>
-                    }
+                <div className="ovb-dropzone__actions">
+                  <button
+                    type="button"
+                    className="ovb-btn ovb-btn--primary"
+                    data-testid="btn-reverify-ovb"
+                    disabled={wasm.kind !== 'ready' || ovbVerifying}
+                    onClick={onReverifyBundle}
                   >
-                    <div className="app-failure__body">
-                      <p className="app-error-hint">{wasm.error.hint}</p>
-                      <TechnicalDetails
-                        detail={wasm.error.rawDetail}
-                        ariaLabel={PT_BR.app.wasmFailedCard.detailsAriaLabel}
-                      />
-                    </div>
-                  </Chamber>
-                )}
-
-                <Chamber
-                  heading={PT_BR.app.attestationForm.title}
-                  subheading={PT_BR.app.attestationForm.description}
-                >
-                  <form
-                    className="app-chamber__form"
-                    onSubmit={onSubmit}
-                    aria-busy={wasm.kind === 'loading' || verifying}
+                    <RefreshCw size={16} strokeWidth={1.75} aria-hidden="true" />
+                    <span>{PT_BR.app.ovb.reverifyButton}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="ovb-btn ovb-btn--secondary"
+                    data-testid="btn-upload-ovb"
+                    onClick={() => ovbFileInputRef.current?.click()}
                   >
-                    <div className="app-form__fields">
-                      <FileDropzone
-                        accept=".json,application/json"
-                        multiple
-                        label={PT_BR.app.attestationForm.dropzoneLabel}
-                        description={PT_BR.app.attestationForm.dropzoneDescription}
-                        buttonLabel={PT_BR.app.attestationForm.dropzoneButton}
-                        invalid={intakeErrors.length > 0}
-                        statusAnnouncement={intakeAnnouncement}
-                        onFilesSelected={onFilesSelected}
-                      />
+                    <Upload size={16} strokeWidth={1.75} aria-hidden="true" />
+                    <span>{PT_BR.app.ovb.loadAnotherButton}</span>
+                  </button>
+                  <input
+                    ref={ovbFileInputRef}
+                    type="file"
+                    accept=".ovb,.zip,application/zip"
+                    className="app__sr-only"
+                    aria-label={PT_BR.app.ovb.loadAnotherButton}
+                    onChange={onOvbInputChange}
+                  />
+                </div>
+              </section>
 
-                      {intakeErrors.length > 0 && (
-                        <div className="app-intake__errors" role="alert">
-                          {intakeErrors.map((message) => (
-                            <p key={message} className="app-intake__error-item">
-                              {message}
-                            </p>
-                          ))}
-                        </div>
+              {ovbError !== null && (
+                <p className="ovb-error-banner" role="alert">
+                  <AlertCircle size={16} strokeWidth={1.75} aria-hidden="true" />
+                  <span>{ovbError}</span>
+                </p>
+              )}
+            </section>
+
+            {/* Two-Column Results Area (8/4 Split) */}
+            <section className="ovb-grid">
+              {/* Left Column: 10-Phase Verification Checklist */}
+              <div className="ovb-card ovb-grid__main">
+                <div className="ovb-card__header ovb-card__header--bordered">
+                  <h2 className="ovb-card__title">{PT_BR.app.ovb.resultsTitle}</h2>
+                  {ovbVerifying ? (
+                    <span className="ovb-pill ovb-pill--pending">
+                      {PT_BR.app.ovb.verifyingLabel}
+                    </span>
+                  ) : ovbReport ? (
+                    <span
+                      className={`ovb-pill ${ovbReport.ok ? 'ovb-pill--verified' : 'ovb-pill--error'}`}
+                      data-testid="ovb-overall-verdict"
+                    >
+                      {ovbReport.ok ? (
+                        <CheckCircle2 size={14} strokeWidth={2} aria-hidden="true" />
+                      ) : (
+                        <AlertCircle size={14} strokeWidth={2} aria-hidden="true" />
                       )}
-
-              {attachedFiles.length > 0 && (
-                <ul
-                  className="app-intake__files"
-                  aria-label={PT_BR.app.attestationForm.loadedFilesAriaLabel}
-                >
-                  {attachedFiles.map((file) => (
-                    <li key={file.id} className="app-intake__file-row">
-                      <div className="app-intake__file-info">
-                        <span className="app-intake__file-name">{file.name}</span>
-                        <span className="app-intake__file-size">{formatFileSize(file.size)}</span>
-                        <Badge status="verified">{roleLabel(file.role)}</Badge>
-                      </div>
-                      <IconButton
-                        size="sm"
-                        aria-label={PT_BR.app.attestationForm.removeFileAriaLabel(file.name)}
-                        onClick={() => onRemoveFile(file)}
-                      >
-                        {PT_BR.app.attestationForm.tamperDemoButton}
-                      </Button>
-                      <span className="app__hint" role="status" aria-live="polite">
-                        {wasm.kind === 'loading'
-                          ? PT_BR.app.attestationForm.loadingHint
-                          : verifying
-                            ? PT_BR.app.attestationForm.verifyingHint
-                            : null}
+                      <span>
+                        {ovbReport.ok
+                          ? PT_BR.app.ovb.verdictPassed(
+                              ovbReport.passedPhases,
+                              ovbReport.totalPhases,
+                              ovbReport.passedChecks,
+                              ovbReport.totalChecks,
+                            )
+                          : PT_BR.app.ovb.verdictFailed(
+                              ovbReport.passedPhases,
+                              ovbReport.totalPhases,
+                              ovbReport.passedChecks,
+                              ovbReport.totalChecks,
+                            )}
                       </span>
-                    </div>
-                  </form>
-                </Chamber>
+                    </span>
+                  ) : null}
+                </div>
 
-                {failure !== null && (
-                  <Chamber
-                    level="canvas"
-                    accent="danger"
-                    role="alert"
-                    heading={PT_BR.app.verificationFailureCard.title}
-                    subheading={failure.summary}
+                <ol className="ovb-phases" data-testid="ovb-phases-list">
+                  {(ovbReport?.phases ?? []).map((phase) => {
+                    const failText =
+                      phase.key === 'final_verdict'
+                        ? PT_BR.app.ovb.phaseRejected
+                        : PT_BR.app.ovb.phaseFailed;
+                    return (
+                      <li
+                        key={phase.key}
+                        className="ovb-phase"
+                        data-testid={`ovb-phase-${phase.number}`}
+                        data-ok={String(phase.ok)}
+                      >
+                        <div className="ovb-phase__row">
+                          <span
+                            className={`ovb-phase__label ${
+                              phase.key === 'final_verdict' ? 'ovb-phase__label--strong' : ''
+                            }`}
+                          >
+                            {phaseDisplayLabel(phase, receiptCount)}
+                          </span>
+                          <div className="ovb-phase__status">
+                            <span className="ovb-mono-muted">
+                              {phase.passedChecks}/{phase.totalChecks}
+                            </span>
+                            <span
+                              className={`ovb-pill ovb-pill--compact ${
+                                phase.ok ? 'ovb-pill--verified' : 'ovb-pill--error'
+                              }`}
+                            >
+                              {phase.ok ? (
+                                <Check size={12} strokeWidth={2.25} aria-hidden="true" />
+                              ) : (
+                                <X size={12} strokeWidth={2.25} aria-hidden="true" />
+                              )}
+                              <span>{phase.ok ? PT_BR.app.ovb.phasePassed : failText}</span>
+                            </span>
+                          </div>
+                        </div>
+                        {!phase.ok && phase.error && (
+                          <p className="ovb-phase__error" role="status">
+                            {phase.error}
+                          </p>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ol>
+              </div>
+
+              {/* Right Column: Tamper Mode + Cryptographic Metadata */}
+              <div className="ovb-grid__side">
+                {/* Tamper Mode Card */}
+                <div className="ovb-card">
+                  <div className="ovb-card__header">
+                    <h2 className="ovb-card__title">{PT_BR.app.ovb.tamperTitle}</h2>
+                    <Bug
+                      size={18}
+                      strokeWidth={1.75}
+                      className="ovb-icon-danger"
+                      aria-hidden="true"
+                    />
+                  </div>
+                  <p className="ovb-text-muted">{PT_BR.app.ovb.tamperDescription}</p>
+
+                  <div className="ovb-hash-preview">
+                    <code
+                      className={`ovb-mono-code ${isTampered ? 'ovb-mono-code--danger' : ''}`}
+                      data-testid="tamper-hash-preview"
+                    >
+                      recibo #{String((targetReceipt?.index ?? 3) + 1).padStart(2, '0')} ·{' '}
+                      {shortenReceiptDigest(targetReceipt?.blake3Hex ?? null)}
+                      {isTampered ? ' (1 byte alterado)' : ''}
+                    </code>
+                    <span
+                      className={`ovb-status-dot ${
+                        isTampered ? 'ovb-status-dot--error' : 'ovb-status-dot--verified'
+                      }`}
+                      aria-hidden="true"
+                    />
+                  </div>
+
+                  <button
+                    type="button"
+                    className="ovb-btn ovb-btn--danger"
+                    data-testid="btn-tamper-ovb"
+                    disabled={wasm.kind !== 'ready' || ovbVerifying}
+                    onClick={onSimulateTamper}
                   >
-                    <div className="app-failure__body">
-                      <p className="app-error-hint">{failure.hint}</p>
-                      <TechnicalDetails
-                        detail={failure.rawDetail}
-                        ariaLabel={PT_BR.app.verificationFailureCard.detailsAriaLabel}
-                      />
-                    </div>
-                  </Chamber>
-                )}
+                    <AlertTriangle size={16} strokeWidth={1.75} aria-hidden="true" />
+                    <span>{PT_BR.app.ovb.tamperButton}</span>
+                  </button>
 
-                {report !== null && <ReportCard report={report} />}
-              </>
-            )}
-
-            {resolvedWorkflow === 'gguf' && nativeAvailable && (
-              <>
-                <header className="app__view-header">
-                  <h1 className="app__title">{PT_BR.app.workflows.gguf.title}</h1>
-                  <p className="app__lede">{PT_BR.app.workflows.gguf.lede}</p>
-                </header>
-
-                <Chamber
-                  heading={PT_BR.app.ggufForm.title}
-                  subheading={PT_BR.app.ggufForm.description}
-                  actions={<Badge status="verified">{PT_BR.app.ggufForm.badgeAvailable}</Badge>}
-                >
-                  <span>{PT_BR.app.attestationForm.manualEditorToggle}</span>
-                  {manualOpen ? (
-                    <ChevronDown
-                      size={15}
-                      strokeWidth={1.75}
-                      className="app-disclosure__chevron"
-                      aria-hidden="true"
-                    />
-                  ) : (
-                    <ChevronRight
-                      size={15}
-                      strokeWidth={1.75}
-                      className="app-disclosure__chevron"
-                      aria-hidden="true"
-                    />
+                  {isTampered && (
+                    <button
+                      type="button"
+                      className="ovb-btn ovb-btn--secondary ovb-btn--full"
+                      data-testid="btn-restore-ovb"
+                      disabled={wasm.kind !== 'ready' || ovbVerifying}
+                      onClick={onReverifyBundle}
+                    >
+                      <RotateCcw size={15} strokeWidth={1.75} aria-hidden="true" />
+                      <span>{PT_BR.app.ovb.restoreButton}</span>
+                    </button>
                   )}
-                </button>
+                </div>
 
-                <div id="manual-json-editor" className="app-disclosure__panel" hidden={!manualOpen}>
-                  <div className="app-form__field">
-                    <label htmlFor="attestation" className="app-form__label">
-                      {PT_BR.app.attestationForm.attestationLabel}
-                    </label>
-                    <Textarea
-                      id="attestation"
-                      name="attestation"
-                      monospace
-                      rows={6}
-                      value={attestationJson}
-                      onChange={(event) => setAttestationJson(event.target.value)}
-                      onBlur={() => setAttestationTouched(true)}
-                      aria-invalid={attestationError !== null ? 'true' : undefined}
-                      aria-describedby={attestationError !== null ? 'attestation-error' : undefined}
-                      placeholder={PT_BR.app.attestationForm.attestationPlaceholder}
-                      autoComplete="off"
-                      spellCheck={false}
-                    />
-                    {attestationError !== null && (
-                      <p id="attestation-error" className="app-form__error">
-                        {attestationError}
-                      </p>
-                    )}
-                  </div>
-                  <div className="app-form__field">
-                    <label htmlFor="trust-root" className="app-form__label">
-                      {PT_BR.app.attestationForm.trustRootLabel}
-                    </label>
-                    <Textarea
-                      id="trust-root"
-                      name="trust-root"
-                      monospace
-                      rows={4}
-                      value={trustRootJson}
-                      onChange={(event) => setTrustRootJson(event.target.value)}
-                      onBlur={() => setTrustRootTouched(true)}
-                      aria-invalid={trustRootError !== null ? 'true' : undefined}
-                      aria-describedby={trustRootError !== null ? 'trust-root-error' : undefined}
-                      placeholder={PT_BR.app.attestationForm.trustRootPlaceholder}
-                      autoComplete="off"
-                      spellCheck={false}
-                    />
-                    {trustRootError !== null && (
-                      <p id="trust-root-error" className="app-form__error">
-                        {trustRootError}
-                      </p>
-                    )}
-                  </div>
+                {/* Cryptographic Metadata Card */}
+                <div className="ovb-card">
+                  <h3 className="ovb-card__eyebrow">{PT_BR.app.ovb.metadataTitle}</h3>
+                  <dl className="ovb-meta-list">
+                    <div className="ovb-meta-list__row">
+                      <dt className="ovb-text-muted">{PT_BR.app.ovb.metadataBundleId}</dt>
+                      <dd className="ovb-mono-code" data-testid="ovb-meta-bundle-id">
+                        {shortenDigest(ovbReport?.metadata.bundleId ?? null, 'blake3')}
+                      </dd>
+                    </div>
+                    <div className="ovb-meta-list__row">
+                      <dt className="ovb-text-muted">{PT_BR.app.ovb.metadataAlgorithm}</dt>
+                      <dd className="ovb-mono-code" data-testid="ovb-meta-algorithm">
+                        {ovbReport?.metadata.algorithm ?? 'ML-DSA-65 / BLAKE3'}
+                      </dd>
+                    </div>
+                    <div className="ovb-meta-list__row">
+                      <dt className="ovb-text-muted">{PT_BR.app.ovb.metadataMmrRoot}</dt>
+                      <dd className="ovb-mono-code" data-testid="ovb-meta-mmr-root">
+                        {shortenDigest(ovbReport?.metadata.mmrRoot ?? null, 'mmr')}
+                      </dd>
+                    </div>
+                  </dl>
                 </div>
               </div>
               {/*
@@ -862,21 +810,16 @@ export function App() {
                     : PT_BR.app.ggufForm.badgeUnavailable}
                 </Badge>
               </div>
-              <CardDescription>{PT_BR.app.ggufForm.description}</CardDescription>
-            </CardHeader>
-            <CardContent className="app-form__fields">
-              <div className="app-form__field">
-                <label htmlFor="model-path" className="app-form__label">
-                  {PT_BR.app.ggufForm.pathLabel}
-                </label>
-                <Input
-                  id="model-path"
-                  name="model-path"
-                  value={modelPath}
-                  onChange={(event) => setModelPath(event.target.value)}
-                  placeholder={PT_BR.app.ggufForm.pathPlaceholder}
-                  autoComplete="off"
-                  spellCheck={false}
+              <form className="app-chamber__form" onSubmit={onLegacySubmit}>
+                <FileDropzone
+                  accept=".json,application/json"
+                  multiple
+                  label={PT_BR.app.attestationForm.dropzoneLabel}
+                  description={PT_BR.app.attestationForm.dropzoneDescription}
+                  buttonLabel={PT_BR.app.attestationForm.dropzoneButton}
+                  invalid={intakeErrors.length > 0}
+                  statusAnnouncement={intakeAnnouncement}
+                  onFilesSelected={onLegacyFilesSelected}
                 />
               </div>
               {!nativeAvailable && (
@@ -891,7 +834,7 @@ export function App() {
                 disabled={!nativeAvailable || modelPath.trim() === '' || inspecting}
                 aria-busy={inspecting}
               >
-                {PT_BR.app.ggufForm.submitButton}
+                Inspecionar
               </Button>
               {inspecting && (
                 <Button type="button" variant="secondary" onClick={onCancelInspect}>
@@ -1235,237 +1178,20 @@ function InspectionReportCard({
     });
   }, [inspection.digest_hex]);
 
-  return (
-    <Chamber
-      heading={PT_BR.app.inspectionCard.reportTitle}
-      subheading={
-        <>
-          {PT_BR.app.inspectionCard.readFromPrefix}{' '}
-          <code className="app__code">{inspection.path}</code>
-        </>
-      }
-      actions={
-        <Badge status={header.ok ? 'verified' : 'error'}>
-          {header.ok
-            ? PT_BR.app.inspectionCard.headerValidBadge
-            : PT_BR.app.inspectionCard.headerInvalidBadge}
-        </Badge>
-      }
-      footer={
-        <div className="app-inspect__footer">
-          {mappedHeaderError !== null && (
-            <div className="app-failure__body">
-              <p className="app-result__cause">
-                <span className="app-result__cause-term">
-                  {PT_BR.app.inspectionCard.headerCauseLabel}{' '}
-                </span>
-                {mappedHeaderError.summary}
-              </p>
-              <p className="app-error-hint">{mappedHeaderError.hint}</p>
-              <TechnicalDetails
-                detail={mappedHeaderError.rawDetail}
-                ariaLabel={PT_BR.app.inspectionCard.headerDetailsAriaLabel}
-              />
-            </div>
-          )}
-
-          <div className="app-inspect__actions">
-            <Button
-              type="button"
-              variant="secondary"
-              disabled={!nativeAvailable || !hasAttestation || verifyingModel}
-              onClick={onVerifyModel}
-            >
-              Verificar atestação deste modelo
-            </Button>
-          </div>
-
-          {modelAttestation !== null && <LinkedModelAttestationSummary result={modelAttestation} />}
-        </div>
-      }
-    >
-      <dl className="app-inspect__facts">
-        <div className="app-inspect__fact">
-          <dt className="app-inspect__fact-term">{PT_BR.app.inspectionCard.facts.digest}</dt>
-          <dd className="app-inspect__fact-value">
-            <div className="app-inspect__digest-row">
-              <code className="app-inspect__digest-code">{inspection.digest_hex}</code>
-              <Button type="button" variant="ghost" size="sm" onClick={onCopyDigest}>
-                {copied ? (
-                  <Check size={14} strokeWidth={1.75} aria-hidden="true" />
-                ) : (
-                  <Copy size={14} strokeWidth={1.75} aria-hidden="true" />
+                {attachedFiles.length > 0 && (
+                  <ul
+                    className="ovb-file-list"
+                    aria-label={PT_BR.app.attestationForm.loadedFilesAriaLabel}
+                  >
+                    {attachedFiles.map((file) => (
+                      <li key={file.id} className="ovb-file-list__item">
+                        <span className="ovb-mono-code">
+                          {file.name} ({formatFileSize(file.size)} · {roleLabel(file.role)})
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
                 )}
-                <span>{copied ? 'Copiado' : 'Copiar'}</span>
-              </Button>
-            </div>
-          </dd>
-        </div>
-        <div className="app-inspect__fact">
-          <dt className="app-inspect__fact-term">{PT_BR.app.inspectionCard.facts.bytes}</dt>
-          <dd className="app-inspect__fact-value">{inspection.bytes}</dd>
-        </div>
-        <div className="app-inspect__fact">
-          <dt className="app-inspect__fact-term">{PT_BR.app.inspectionCard.facts.magic}</dt>
-          <dd className="app-inspect__fact-value">
-            {header.magic_ok
-              ? PT_BR.app.inspectionCard.facts.magicValid
-              : PT_BR.app.inspectionCard.facts.magicInvalid}
-          </dd>
-        </div>
-        <div className="app-inspect__fact">
-          <dt className="app-inspect__fact-term">{PT_BR.app.inspectionCard.facts.version}</dt>
-          <dd className="app-inspect__fact-value">{ausenteOu(header.version)}</dd>
-        </div>
-        <div className="app-inspect__fact">
-          <dt className="app-inspect__fact-term">{PT_BR.app.inspectionCard.facts.tensors}</dt>
-          <dd className="app-inspect__fact-value">{ausenteOu(header.tensor_count)}</dd>
-        </div>
-        <div className="app-inspect__fact">
-          <dt className="app-inspect__fact-term">{PT_BR.app.inspectionCard.facts.metadataKv}</dt>
-          <dd className="app-inspect__fact-value">{ausenteOu(header.metadata_kv_count)}</dd>
-        </div>
-      </dl>
-
-      <div className="app__sr-only" role="status" aria-live="polite" aria-atomic="true">
-        {copyAnnouncement}
-      </div>
-    </Chamber>
-  );
-}
-
-function LinkedModelAttestationSummary({ result }: { result: ModelAttestationResult }) {
-  if (result.kind === 'unavailable') {
-    return (
-      <div className="app-linked" role="status" aria-live="polite">
-        <p className="app-result__cause">
-          A verificação ligada modelo-atestação requer o runtime Tauri.
-        </p>
-      </div>
-    );
-  }
-
-  if (result.kind === 'failed') {
-    return (
-      <div className="app-linked" data-status="error" role="alert">
-        <p className="app-result__cause">
-          <span className="app-result__cause-term">Falha ao verificar ligação do modelo: </span>
-        </p>
-        {/* biome-ignore lint/a11y/useSemanticElements: scrollable <pre> keeps region role for axe scrollable-region-focusable */}
-        <pre
-          className="app-failure__detail"
-          // biome-ignore lint/a11y/noNoninteractiveTabindex: scrollable <pre> must be keyboard-focusable
-          tabIndex={0}
-          role="region"
-          aria-label="Detalhes do erro: ligação do modelo"
-        >
-          {result.message}
-        </pre>
-      </div>
-    );
-  }
-
-  return <LinkedModelReportView report={result.report} />;
-}
-
-function LinkedModelReportView({ report }: { report: GgufAttestationReport }) {
-  const linkOk = report.link?.ok === true;
-  const passedStages = STAGES.filter((stage) => report.attestation[stage.key]).length;
-
-  const checks = [
-    { key: 'header', label: 'Cabeçalho GGUF', ok: report.header.ok },
-    { key: 'link', label: 'Digest SHA-256', ok: linkOk },
-    { key: 'bytes', label: 'Identidade dos bytes', ok: report.payload_is_model },
-    {
-      key: 'pipeline',
-      label: `Pipeline (${passedStages}/${STAGES.length} estágios)`,
-      ok: report.attestation.ok,
-    },
-  ];
-
-  return (
-    <div
-      className="app-linked"
-      data-status={report.ok ? 'verified' : 'error'}
-      role="status"
-      aria-live="polite"
-    >
-      <div className="app-linked__summary">
-        <span className="app-linked__verdict">
-          {report.ok ? (
-            <CheckCircle2 size={16} aria-hidden="true" />
-          ) : (
-            <XCircle size={16} aria-hidden="true" />
-          )}
-          Ligação modelo-atestação: {report.ok ? 'Verificada' : 'Rejeitada'}
-        </span>
-        <ul className="app-linked__checks">
-          {checks.map((check) => (
-            <li key={check.key} className="app-linked__check" data-ok={check.ok ? 'true' : 'false'}>
-              {check.ok ? (
-                <CheckCircle2 size={14} aria-hidden="true" />
-              ) : (
-                <XCircle size={14} aria-hidden="true" />
-              )}
-              <span>{check.label}</span>
-            </li>
-          ))}
-        </ul>
-      </div>
-      <ul className="app-linked__stages">
-        {STAGES.map((stage) => {
-          const passed = report.attestation[stage.key];
-          return (
-            <li key={stage.key} className="app-result__stage">
-              <span className="app-result__stage-label">{stage.label}</span>
-              <Badge status={passed ? 'verified' : 'error'}>{passed ? 'confere' : 'falha'}</Badge>
-            </li>
-          );
-        })}
-      </ul>
-      {report.error !== null && (
-        <p className="app-result__cause">
-          <span className="app-result__cause-term">Causa: </span>
-          {report.error}
-        </p>
-      )}
-    </div>
-  );
-}
-
-/**
- * O resultado da consulta de actualizações — os cinco casos do
- * [`UpdateCheck`](./updater-adapter.ts), cada um com o **seu próprio** texto.
- */
-export interface UpdateResultCardProps {
-  result: UpdateCheck;
-  onRetry: () => void;
-  checking: boolean;
-  installState: UpdateInstallState;
-  onRequestInstall: () => void;
-  onConfirmInstall: () => void;
-  onCancelInstall: () => void;
-}
-
-function formatUpdateBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes < 0) return '0 B';
-  if (bytes < 1024) return `${Math.round(bytes)} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1).replace('.', ',')} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1).replace('.', ',')} MB`;
-}
-
-function formatUpdateProgressStats(progress: UpdateDownloadProgress | null): string | null {
-  if (progress === null) return null;
-  if (progress.total !== null && progress.total > 0) {
-    const clamped = Math.min(progress.downloaded, progress.total);
-    const percent = Math.min(100, Math.round((clamped / progress.total) * 100));
-    return `${percent}% · ${formatUpdateBytes(clamped)} / ${formatUpdateBytes(progress.total)}`;
-  }
-  if (progress.downloaded > 0) {
-    return formatUpdateBytes(progress.downloaded);
-  }
-  return null;
-}
 
 export function UpdateResultCard({
   result,
@@ -1540,23 +1266,18 @@ export function UpdateResultCard({
     );
   }
 
-  const available = result.kind === 'available';
-  const progress = installState.kind === 'installing' ? installState.progress : null;
-  const progressTotal =
-    progress !== null && progress.total !== null && progress.total > 0 ? progress.total : null;
-  const progressValue =
-    progress !== null && progressTotal !== null
-      ? Math.min(progress.downloaded, progressTotal)
-      : undefined;
-  const progressLabel =
-    progress === null
-      ? PT_BR.app.updateResultCard.startingDownloadLabel
-      : progress.phase === 'finished'
-        ? PT_BR.app.updateResultCard.finalizingInstallLabel
-        : PT_BR.app.updateResultCard.downloadingLabel;
-  const progressStats = formatUpdateProgressStats(progress);
-  const mappedInstallError =
-    installState.kind === 'failed' ? mapUpdateError(installState.message) : null;
+                <div className="app-form__field">
+                  <label htmlFor={trustRootInputId} className="ovb-text-muted">
+                    {PT_BR.app.attestationForm.trustRootLabel}
+                  </label>
+                  <Textarea
+                    id={trustRootInputId}
+                    rows={3}
+                    value={trustRootJson}
+                    onChange={(e) => setTrustRootJson(e.target.value)}
+                    placeholder={PT_BR.app.attestationForm.trustRootPlaceholder}
+                  />
+                </div>
 
   return (
     <Card className={staleClass} data-stale={staleAttr}>
@@ -1627,98 +1348,47 @@ export function UpdateResultCard({
                 {PT_BR.app.updateResultCard.installButton}
               </Button>
             </div>
-          )}
 
-          {installState.kind === 'confirming' && (
-            <>
-              <div className="app-update__notice" role="status" aria-live="polite">
-                <p className="app-result__cause">
-                  {PT_BR.app.updateResultCard.confirmInstallNotice(result.update.version)}
-                </p>
+            {legacyFailure && (
+              <div className="ovb-card ovb-card--error" role="alert">
+                <h3 className="ovb-card__title">{PT_BR.app.verificationFailureCard.title}</h3>
+                <p className="ovb-text-muted">{legacyFailure.summary}</p>
               </div>
-              <div className="app-update__actions">
-                <Button type="button" onClick={onConfirmInstall} disabled={checking}>
-                  {PT_BR.app.updateResultCard.confirmInstallButton}
-                </Button>
-                <Button type="button" variant="secondary" onClick={onCancelInstall}>
-                  {PT_BR.app.updateResultCard.cancelInstallButton}
-                </Button>
-              </div>
-            </>
-          )}
+            )}
 
-          {installState.kind === 'installing' && (
-            <>
-              <div className="app-update__progress-section" role="status" aria-live="polite">
-                <div className="app-update__progress-header">
-                  <span className="app-update__progress-label">{progressLabel}</span>
-                  {progressStats !== null && (
-                    <span className="app-update__progress-stats">{progressStats}</span>
-                  )}
+            {legacyReport && (
+              <div className="ovb-card" data-testid="legacy-attestation-report">
+                <div className="ovb-card__header ovb-card__header--bordered">
+                  <h2 className="ovb-card__title">{PT_BR.app.reportCard.title}</h2>
+                  <Badge status={legacyReport.ok ? 'verified' : 'error'}>
+                    {legacyReport.ok
+                      ? PT_BR.app.reportCard.verdicts.verified
+                      : PT_BR.app.reportCard.verdicts.error}
+                  </Badge>
                 </div>
-                <progress
-                  className="app-update__progress"
-                  value={progressValue}
-                  max={progressTotal ?? undefined}
-                  aria-label={PT_BR.app.updateResultCard.progressAriaLabel}
-                />
+                <ol className="ovb-phases">
+                  {LEGACY_STAGES.map((stage) => {
+                    const passed = legacyReport[stage.key];
+                    return (
+                      <li key={stage.key} className="ovb-phase">
+                        <div className="ovb-phase__row">
+                          <span className="ovb-phase__label">{stage.label}</span>
+                          <Badge status={passed ? 'verified' : 'error'}>
+                            {passed
+                              ? PT_BR.app.reportCard.stagePassed
+                              : PT_BR.app.reportCard.stageFailed}
+                          </Badge>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ol>
+                {legacyReport.error && <p className="ovb-phase__error">{legacyReport.error}</p>}
               </div>
-              <div className="app-update__actions">
-                <Button type="button" disabled aria-busy="true">
-                  {PT_BR.app.updateResultCard.installButton}
-                </Button>
-              </div>
-            </>
-          )}
-
-          {installState.kind === 'installed' && (
-            <div
-              className="app-update__notice app-update__notice--installed"
-              role="status"
-              aria-live="polite"
-            >
-              <div className="app-result__heading">
-                <span className="app-update__progress-label">
-                  {PT_BR.app.updateResultCard.installedRestartNotice(installState.update.version)}
-                </span>
-                <Badge status="verified">{PT_BR.app.updateResultCard.installedBadge}</Badge>
-              </div>
-            </div>
-          )}
-
-          {installState.kind === 'failed' && mappedInstallError !== null && (
-            <>
-              <div className="app-update__error" role="alert">
-                <p className="app-result__cause">
-                  <span className="app-result__cause-term">
-                    {PT_BR.app.updateResultCard.installFailedTitle}:{' '}
-                  </span>
-                  {mappedInstallError.summary}
-                </p>
-                <p className="app-error-hint">{mappedInstallError.hint}</p>
-                <TechnicalDetails
-                  detail={mappedInstallError.rawDetail}
-                  ariaLabel={PT_BR.app.updateResultCard.installFailedDetailsAriaLabel}
-                />
-              </div>
-              <div className="app-update__actions">
-                <Button type="button" onClick={onConfirmInstall} disabled={checking}>
-                  {PT_BR.app.updateResultCard.retryButton}
-                </Button>
-                <Button type="button" variant="secondary" onClick={onCancelInstall}>
-                  {PT_BR.app.updateResultCard.cancelInstallButton}
-                </Button>
-              </div>
-            </>
-          )}
-        </CardFooter>
-      )}
-    </Card>
+            )}
+          </section>
+        )}
+      </main>
+    </div>
   );
-}
-
-function updateSummary(update: UpdateInfo, available: boolean): string {
-  return available
-    ? PT_BR.app.updateResultCard.availableSummary(update.currentVersion, update.version)
-    : PT_BR.app.updateResultCard.currentSummary(update.currentVersion, update.version);
 }

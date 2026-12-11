@@ -171,3 +171,10 @@ pub use arkhe_verify_wasm::encoding;
 /// [`encoding`]. A árvore vazia devolve `SHA-256("")`, como manda o RFC 6962
 /// §2.1.
 pub use arkhe_verify_wasm::merkle_root_from_leaves;
+
+/// Relatório estruturado e auxiliares de verificação de pacotes `.ovb` v2,
+/// reexportados diretamente do core unificado.
+pub use arkhe_verify_wasm::{
+    blake3_bytes, blake3_hex, build_demo_ovb_bundle, verify_blake3_inner, OvbCheckReport,
+    OvbMetadata, OvbPhaseReport, OvbReceiptSummary, OvbVerificationReport,
+};

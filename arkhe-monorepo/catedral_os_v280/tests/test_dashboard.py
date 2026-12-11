@@ -77,8 +77,8 @@ def test_summarize_and_format_helpers_edge_cases():
     assert summary["cols"] == 16
     assert summary["min"] == pytest.approx(0.12)
     assert summary["max"] == pytest.approx(0.94)
-    assert "minimo 0.120" in summary["text"]
-    assert "maximo 0.940" in summary["text"]
+    assert "mínimo 0.120" in summary["text"]
+    assert "máximo 0.940" in summary["text"]
 
     table = format_tunnel_table_data(grid=grid)
     assert len(table["col_headers"]) == 16
@@ -118,7 +118,7 @@ def test_compute_camera_eye_presets_and_rotation():
     assert label_rot == "Girar Esquerda"
 
     eye_reset, label_reset = compute_camera_eye("Redefinir", eye_rot)
-    assert label_reset == "Vista Padrao"
+    assert label_reset == "Vista Padrão"
     assert eye_reset["z"] == pytest.approx(0.95)
 
 
@@ -153,7 +153,7 @@ def test_export_static_html_accessibility(tmp_path):
     assert "aria-label=" in html
     assert 'aria-describedby="tunnel-summary"' in html
     assert 'id="tunnel-summary"' in html
-    assert "minimo 0.120" in html and "maximo 0.940" in html
+    assert "mínimo 0.120" in html and "máximo 0.940" in html
     assert "<details" in html and "<summary>" in html
     assert "<caption>" in html and "<thead>" in html
     assert '<th scope="col">' in html

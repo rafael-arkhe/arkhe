@@ -9,7 +9,11 @@ on:
       - "arkhe-monorepo/sophia-v5/dashboard/templates/dashboard.html"
       - "arkhe-monorepo/catedral_os_v280/dashboard.html"
       - "arkhe-monorepo/catedral_os_v280/dashboard/dash_app.py"
+      - "arkhe-monorepo/web/catedral_dashboard.html"
+      - "arkhe-ui/index.html"
       - "arkhe-monorepo/tools/ci/check_dashboard_a11y.mjs"
+      - "arkhe-monorepo/tools/ci/check_ptbr_localization.mjs"
+      - "docs/i18n/ptbr-glossary.json"
       - ".github/workflows/dashboard-a11y.yml"
   push:
     paths:
@@ -19,7 +23,11 @@ on:
       - "arkhe-monorepo/sophia-v5/dashboard/templates/dashboard.html"
       - "arkhe-monorepo/catedral_os_v280/dashboard.html"
       - "arkhe-monorepo/catedral_os_v280/dashboard/dash_app.py"
+      - "arkhe-monorepo/web/catedral_dashboard.html"
+      - "arkhe-ui/index.html"
       - "arkhe-monorepo/tools/ci/check_dashboard_a11y.mjs"
+      - "arkhe-monorepo/tools/ci/check_ptbr_localization.mjs"
+      - "docs/i18n/ptbr-glossary.json"
       - ".github/workflows/dashboard-a11y.yml"
   workflow_dispatch:
 
@@ -31,6 +39,24 @@ permissions:
   contents: read
 
 jobs:
+  ptbr-localization:
+    name: pt-BR Localization Validation — Dashboards
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+
+      - name: Run pt-BR localization validator
+        run: node arkhe-monorepo/tools/ci/check_ptbr_localization.mjs
+
   axe-core-dashboards:
     name: WCAG 2.2 AA (axe-core) — Standalone Dashboards
     runs-on: ubuntu-latest

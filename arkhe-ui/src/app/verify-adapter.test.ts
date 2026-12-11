@@ -29,6 +29,7 @@ import { fileURLToPath } from 'node:url';
 
 import { describe, expect, it } from 'vitest';
 
+import { getDemoOvbBytes } from './ovb-demo-fixture';
 import {
   tamperAttestationJson,
   VALID_SAMPLE_ATTESTATION_JSON,
@@ -304,5 +305,49 @@ describe('verify-adapter sobre o alvo `web` do arkhe-verify-wasm', () => {
     expect(wrongLength.ok).toBe(false);
     expect(wrongLength.keyCount).toBe(0);
     expect(wrongLength.error).toContain('esperava 32 bytes');
+  });
+
+  it('POSITIVO (.ovb): demo.ovb passa todas as 10 fases e 44 passos com ML-DSA-65 e MMR', () => {
+    const demoBytes = getDemoOvbBytes();
+    const report = verify.verifyOvbBundle(demoBytes);
+
+    expect(report.ok).toBe(true);
+    expect(report.passedPhases).toBe(10);
+    expect(report.totalPhases).toBe(10);
+    expect(report.passedChecks).toBe(44);
+    expect(report.totalChecks).toBe(44);
+    expect(report.metadata.algorithm).toBe('ML-DSA-65 / BLAKE3');
+    expect(report.metadata.receiptCount).toBe(12);
+    expect(report.receipts).toHaveLength(12);
+    expect(report.receipts.every((r) => r.ok)).toBe(true);
+    expect(report.error).toBeNull();
+  });
+
+  it('NEGATIVO (.ovb tamper): alterar 1 byte no recibo #04 falha Integridade de ficheiros, Recibos AFiR e MMR', () => {
+    const demoBytes = getDemoOvbBytes();
+    const tampered = verify.tamperOvbReceiptByte(demoBytes, 3);
+    expect(tampered.length).toBeGreaterThan(0);
+
+    const report = verify.verifyOvbBundle(tampered);
+    expect(report.ok).toBe(false);
+    expect(report.phases[0].ok).toBe(true); // 1. Parse ZIP
+    expect(report.phases[2].ok).toBe(true); // 3. Assinatura ML-DSA-65
+    expect(report.phases[4].ok).toBe(false); // 5. Integridade de ficheiros
+    expect(report.phases[4].error).toContain('receipts/04.cbor');
+    expect(report.phases[7].ok).toBe(false); // 8. Recibos AFiR (11/12)
+    expect(report.phases[7].passedChecks).toBe(11);
+    expect(report.phases[8].ok).toBe(false); // 9. Prova de consistência MMR
+    expect(report.phases[9].ok).toBe(false); // 10. Veredito final
+    expect(report.receipts[3].ok).toBe(false);
+  });
+
+  it('entrada .ovb malformada devolve relatório estruturado sem lançar exceção', () => {
+    const malformed = new TextEncoder().encode('não é um pacote zip');
+    expect(() => verify.verifyOvbBundle(malformed)).not.toThrow();
+    const report = verify.verifyOvbBundle(malformed);
+    expect(report.ok).toBe(false);
+    expect(report.totalPhases).toBe(10);
+    expect(report.phases[0].ok).toBe(false);
+    expect(report.error).toBeTypeOf('string');
   });
 });

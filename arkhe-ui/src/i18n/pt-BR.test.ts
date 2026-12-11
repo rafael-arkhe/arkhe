@@ -42,10 +42,11 @@ function collectStrings(node: unknown, path = 'PT_BR'): Array<{ path: string; va
     return [{ path, value: node }];
   }
   if (typeof node === 'function') {
-    const sample =
+    const args =
       node.length === 1
-        ? (node as (arg: string) => string)('exemplo')
-        : (node as (a: string, b: string) => string)('1', '2');
+        ? ['exemplo']
+        : Array.from({ length: Math.max(node.length, 2) }, (_, index) => String(index + 1));
+    const sample = (node as (...params: string[]) => string)(...args);
     return typeof sample === 'string' ? [{ path: `${path}()`, value: sample }] : [];
   }
   if (typeof node === 'object' && node !== null) {

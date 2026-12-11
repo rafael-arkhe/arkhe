@@ -14,6 +14,7 @@ import html as html_escape
 import json
 import logging
 import math
+import unicodedata
 from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
@@ -49,7 +50,7 @@ MODEBAR_STYLE: Dict[str, str] = {
 DEFAULT_CAMERA_EYE: Dict[str, float] = {"x": 1.45, "y": 1.45, "z": 0.95}
 
 CAMERA_PRESET_ORDER: Tuple[str, ...] = (
-    "Vista Padrao",
+    "Vista Padrão",
     "Vista Superior",
     "Vista Frontal",
     "Vista Lateral",
@@ -59,7 +60,7 @@ CAMERA_PRESET_ORDER: Tuple[str, ...] = (
 )
 
 CAMERA_PRESET_EYES: Dict[str, Dict[str, float]] = {
-    "Vista Padrao": {"x": 1.45, "y": 1.45, "z": 0.95},
+    "Vista Padrão": {"x": 1.45, "y": 1.45, "z": 0.95},
     "Vista Superior": {"x": 0.01, "y": 0.01, "z": 2.3},
     "Vista Frontal": {"x": 0.01, "y": 2.2, "z": 0.35},
     "Vista Lateral": {"x": 2.2, "y": 0.01, "z": 0.35},
@@ -77,7 +78,7 @@ UPDATE_INTERVAL_OPTIONS: Tuple[Dict[str, Any], ...] = (
 )
 DEFAULT_UPDATE_INTERVAL_MS: int = 1000
 LEDGER_ALERT_MESSAGE: str = (
-    "Alerta critico: integridade do ledger comprometida (chain_ok = False)."
+    "Alerta crítico: integridade do ledger comprometida (chain_ok = False)."
 )
 
 
@@ -105,12 +106,12 @@ def compute_update_controls_state(
             interval_ms = val
 
     dropdown_value = 0 if paused else interval_ms
-    button_label = "Retomar atualizacoes" if paused else "Pausar atualizacoes"
+    button_label = "Retomar atualizações" if paused else "Pausar atualizações"
     aria_pressed = "true" if paused else "false"
     status_text = (
-        "Status: Atualizacoes pausadas"
+        "Status: Atualizações pausadas"
         if paused
-        else f"Status: Atualizacoes ativas ({interval_ms // 1000}s)"
+        else f"Status: Atualizações ativas ({interval_ms // 1000}s)"
     )
     return {
         "paused": paused,
@@ -192,8 +193,8 @@ def summarize_tunnel_grid(
             "mean": None,
             "phi_total": phi_val,
             "text": (
-                f"Superficie 3D de Coerencia Phi (Phi_total = {_format_phi(phi_val)}): "
-                "sem dados disponiveis na grade."
+                f"Superfície 3D de Coerência Phi (Phi_total = {_format_phi(phi_val)}): "
+                "sem dados disponíveis na grade."
             ),
         }
 
@@ -201,8 +202,8 @@ def summarize_tunnel_grid(
     max_val = float(np.nanmax(arr))
     mean_val = float(np.nanmean(arr))
     summary_text = (
-        f"Superficie 3D {rows}x{cols} de Coerencia Phi: "
-        f"media {mean_val:.3f}, minimo {min_val:.3f}, maximo {max_val:.3f}."
+        f"Superfície 3D {rows}x{cols} de Coerência Phi: "
+        f"média {mean_val:.3f}, mínimo {min_val:.3f}, máximo {max_val:.3f}."
     )
     return {
         "rows": rows,
@@ -223,8 +224,8 @@ def format_tunnel_table_data(grid: Any = None) -> Dict[str, Any]:
         return {
             "rows": 0,
             "cols": 0,
-            "summary_label": "Dados da grade (Coerencia Phi)",
-            "caption": "Valores de Coerencia Phi (grade vazia)",
+            "summary_label": "Dados da grade (Coerência Phi)",
+            "caption": "Valores de Coerência Phi (grade vazia)",
             "col_headers": [],
             "body_rows": [],
         }
@@ -237,8 +238,8 @@ def format_tunnel_table_data(grid: Any = None) -> Dict[str, Any]:
     return {
         "rows": rows,
         "cols": cols,
-        "summary_label": f"Dados da grade {rows}x{cols} (Coerencia Phi)",
-        "caption": f"Valores de Coerencia Phi na grade {rows}x{cols} (eixos Y e X)",
+        "summary_label": f"Dados da grade {rows}x{cols} (Coerência Phi)",
+        "caption": f"Valores de Coerência Phi na grade {rows}x{cols} (eixos Y e X)",
         "col_headers": col_headers,
         "body_rows": body_rows,
     }
@@ -262,9 +263,9 @@ def compute_camera_eye(
         return {"x": round(nx, 4), "y": round(ny, 4), "z": eye["z"]}, preset
 
     target = CAMERA_PRESET_EYES.get(preset, DEFAULT_CAMERA_EYE)
-    label = "Vista Padrao" if preset == "Redefinir" else preset
+    label = "Vista Padrão" if preset == "Redefinir" else preset
     if preset not in CAMERA_PRESET_EYES:
-        label = "Vista Padrao"
+        label = "Vista Padrão"
     return dict(target), label
 
 
@@ -299,7 +300,7 @@ def create_tunnel_figure(
             zerolinecolor="#737686",
         ),
         zaxis=dict(
-            title="Coerencia Phi",
+            title="Coerência Phi",
             backgroundcolor="#eef4fc",
             gridcolor="#c3c6d7",
             showbackground=True,
@@ -320,7 +321,7 @@ def create_tunnel_figure(
                 colorscale="Plasma",
                 opacity=0.9,
                 colorbar=dict(
-                    title=dict(text="Coerencia Phi", font=dict(color="#1a2433")),
+                    title=dict(text="Coerência Phi", font=dict(color="#1a2433")),
                     tickfont=dict(color="#434655"),
                     len=0.82,
                     y=0.45,
@@ -354,7 +355,7 @@ def _render_static_table_html(table_data: Dict[str, Any]) -> str:
             '<details class="data-disclosure">\n'
             f"    <summary>{summary_label}</summary>\n"
             '    <div class="table-scroll">\n'
-            '        <p class="empty-table-msg">Nenhum dado de grade disponivel.</p>\n'
+            '        <p class="empty-table-msg">Nenhum dado de grade disponível.</p>\n'
             "    </div>\n"
             "</details>"
         )
@@ -375,7 +376,7 @@ def _render_static_table_html(table_data: Dict[str, Any]) -> str:
     return (
         '<details class="data-disclosure">\n'
         f"    <summary>{summary_label}</summary>\n"
-        '    <div class="table-scroll" tabindex="0" role="region" aria-label="Tabela rolavel de Coerencia Phi">\n'
+        '    <div class="table-scroll" tabindex="0" role="region" aria-label="Tabela rolável de Coerência Phi">\n'
         '        <table id="coherence-table">\n'
         f"            <caption>{caption}</caption>\n"
         "            <thead>\n"
@@ -394,7 +395,7 @@ def _render_static_camera_toolbar_html() -> str:
     """Renderiza a barra de ferramentas de presets de camera operavel por teclado."""
     buttons_html = []
     for preset in CAMERA_PRESET_ORDER:
-        is_default = preset == "Vista Padrao"
+        is_default = preset == "Vista Padrão"
         pressed = "true" if is_default else "false"
         active_cls = " camera-btn--active" if is_default else ""
         escaped = html_escape.escape(preset)
@@ -404,11 +405,11 @@ def _render_static_camera_toolbar_html() -> str:
         )
     return (
         '<div class="toolbar-row">\n'
-        '    <div class="camera-toolbar" role="toolbar" aria-label="Controles de camera 3D">\n'
+        '    <div class="camera-toolbar" role="toolbar" aria-label="Controles de câmera 3D">\n'
         f'        {" ".join(buttons_html)}\n'
         "    </div>\n"
         '    <p id="camera-status" class="camera-status" role="status" aria-live="polite">'
-        "Camera ativa: Vista Padrao</p>\n"
+        "Câmera ativa: Vista Padrão</p>\n"
         "</div>"
     )
 
@@ -429,17 +430,17 @@ def export_static_html(path: str = "dashboard.html") -> str:
         config={"responsive": True, "displayModeBar": True, "displaylogo": False},
     )
 
-    page_title = "Catedral OS — Inception Tunnel Dashboard"
-    section_heading = f"Tunel de Coerencia 3D — Phi_total = {phi_str}"
+    page_title = "Catedral OS — Painel do Túnel de Coerência"
+    section_heading = f"Túnel de Coerência 3D — Phi_total = {phi_str}"
     graph_aria_label = (
-        f"Grafico de superficie 3D de Coerencia Phi com Phi_total igual a {phi_str}"
+        f"Gráfico de superfície 3D de Coerência Phi com Phi_total igual a {phi_str}"
     )
-    presets_json = json.dumps(CAMERA_PRESET_EYES)
+    presets_json = json.dumps(CAMERA_PRESET_EYES, ensure_ascii=False)
     default_eye_json = json.dumps(DEFAULT_CAMERA_EYE)
 
     toolbar_html = _render_static_camera_toolbar_html()
     table_html = _render_static_table_html(table_data)
-    chain_label = "SIM" if metrics["chain_ok"] else "NAO"
+    chain_label = "SIM" if metrics["chain_ok"] else "NÃO"
 
     html_doc = (
         "<!DOCTYPE html>\n"
@@ -667,14 +668,14 @@ def export_static_html(path: str = "dashboard.html") -> str:
         f"        <h1>{html_escape.escape(page_title)}</h1>\n"
         "    </header>\n"
         '    <div class="layout">\n'
-        '        <aside aria-label="Metricas do sistema">\n'
-        "            <h2>Metricas</h2>\n"
+        '        <aside aria-label="Métricas do sistema">\n'
+        "            <h2>Métricas</h2>\n"
         '            <dl class="metrics-list">\n'
         f'                <div class="metric-row"><dt>Phi_total:</dt><dd>{phi_str}</dd></div>\n'
         f'                <div class="metric-row"><dt>Phi* (alvo):</dt><dd>{metrics["phi_star"]:.3f}</dd></div>\n'
         f'                <div class="metric-row"><dt>Warp:</dt><dd>{metrics["warp"]:.3f}</dd></div>\n'
         f'                <div class="metric-row"><dt>Handovers:</dt><dd>{metrics["handovers"]}</dd></div>\n'
-        f'                <div class="metric-row"><dt>Ledger integro:</dt><dd class="metric-ok">{chain_label}</dd></div>\n'
+        f'                <div class="metric-row"><dt>Ledger íntegro:</dt><dd class="metric-ok">{chain_label}</dd></div>\n'
         "            </dl>\n"
         "        </aside>\n"
         "        <main>\n"
@@ -706,7 +707,7 @@ def export_static_html(path: str = "dashboard.html") -> str:
         "        }\n"
         "        buttons.forEach(function (btn) {\n"
         "            btn.addEventListener('click', function () {\n"
-        "                const name = btn.getAttribute('data-preset') || 'Vista Padrao';\n"
+        "                const name = btn.getAttribute('data-preset') || 'Vista Padrão';\n"
         "                if (name === 'Girar Esquerda' || name === 'Girar Direita') {\n"
         "                    const angle = name === 'Girar Esquerda' ? rotStep : -rotStep;\n"
         "                    const cosA = Math.cos(angle);\n"
@@ -723,9 +724,9 @@ def export_static_html(path: str = "dashboard.html") -> str:
         "                if (typeof Plotly !== 'undefined' && plotEl) {\n"
         "                    Plotly.relayout(plotEl, { 'scene.camera.eye': currentEye });\n"
         "                }\n"
-        "                const label = name === 'Redefinir' ? 'Vista Padrao' : name;\n"
+        "                const label = name === 'Redefinir' ? 'Vista Padrão' : name;\n"
         "                if (statusEl) {\n"
-        "                    statusEl.textContent = 'Camera ativa: ' + label;\n"
+        "                    statusEl.textContent = 'Câmera ativa: ' + label;\n"
         "                }\n"
         "                setActive(btn);\n"
         "            });\n"
@@ -745,7 +746,7 @@ def _build_dash_table(table_data: Dict[str, Any]):
     """Constroi o componente <details>/<table> semantico para Dash."""
     if not table_data["body_rows"]:
         table_content = html.P(
-            "Nenhum dado de grade disponivel.",
+            "Nenhum dado de grade disponível.",
             style={"padding": "12px 16px", "margin": 0, "color": "#434655"},
         )
     else:
@@ -847,7 +848,7 @@ def _build_dash_table(table_data: Dict[str, Any]):
                 className="table-scroll",
                 tabIndex=0,
                 role="region",
-                **{"aria-label": "Tabela rolavel de Coerencia Phi"},
+                **{"aria-label": "Tabela rolável de Coerência Phi"},
                 style={
                     "overflowX": "auto",
                     "maxWidth": "100%",
@@ -867,7 +868,12 @@ def _build_dash_table(table_data: Dict[str, Any]):
 
 
 def _camera_btn_id(preset: str) -> str:
-    return "camera-btn-" + preset.lower().replace(" ", "-")
+    ascii_preset = (
+        unicodedata.normalize("NFKD", preset)
+        .encode("ascii", "ignore")
+        .decode("ascii")
+    )
+    return "camera-btn-" + ascii_preset.lower().replace(" ", "-")
 
 
 def _camera_btn_style(active: bool) -> Dict[str, Any]:
@@ -943,9 +949,9 @@ def _render_dash_metrics(metrics: Dict[str, Any]):
             ),
             html.Div(
                 [
-                    html.Dt("Ledger integro:", style=dt_style),
+                    html.Dt("Ledger íntegro:", style=dt_style),
                     html.Dd(
-                        "SIM" if metrics["chain_ok"] else "NAO",
+                        "SIM" if metrics["chain_ok"] else "NÃO",
                         style={**dd_style, "color": "#0b57d0"},
                     ),
                 ],
@@ -969,7 +975,7 @@ def build_app():
             "use export_static_html() como fallback."
         )
 
-    app = dash.Dash(__name__, title="Catedral OS — Inception Tunnel Dashboard")
+    app = dash.Dash(__name__, title="Catedral OS — Painel do Túnel de Coerência")
     app.index_string = (
         "<!DOCTYPE html>\n"
         '<html lang="pt-BR">\n'
@@ -1000,7 +1006,7 @@ def build_app():
     initial_table = format_tunnel_table_data()
     initial_camera_state = {
         "eye": dict(DEFAULT_CAMERA_EYE),
-        "preset": "Vista Padrao",
+        "preset": "Vista Padrão",
         "revision": 0,
     }
 
@@ -1010,8 +1016,8 @@ def build_app():
             id=_camera_btn_id(preset),
             type="button",
             className="camera-btn",
-            **{"aria-pressed": "true" if preset == "Vista Padrao" else "false"},
-            style=_camera_btn_style(preset == "Vista Padrao"),
+            **{"aria-pressed": "true" if preset == "Vista Padrão" else "false"},
+            style=_camera_btn_style(preset == "Vista Padrão"),
         )
         for preset in CAMERA_PRESET_ORDER
     ]
@@ -1019,7 +1025,7 @@ def build_app():
     app.layout = html.Main(
         [
             html.H1(
-                "Catedral OS — Inception Tunnel Dashboard",
+                "Catedral OS — Painel do Túnel de Coerência",
                 style={
                     "fontSize": "1.25rem",
                     "fontWeight": 600,
@@ -1034,7 +1040,7 @@ def build_app():
                     html.Div(
                         [
                             html.Button(
-                                "Pausar atualizacoes",
+                                "Pausar atualizações",
                                 id="updates-toggle-btn",
                                 type="button",
                                 className="a11y-btn",
@@ -1105,7 +1111,7 @@ def build_app():
                         },
                     ),
                     html.P(
-                        "Status: Atualizacoes ativas (1s)",
+                        "Status: Atualizações ativas (1s)",
                         id="updates-status",
                         role="status",
                         **{"aria-live": "polite", "aria-atomic": "true"},
@@ -1117,7 +1123,7 @@ def build_app():
                     ),
                 ],
                 id="updates-control-bar",
-                **{"aria-label": "Controles de atualizacao e acessibilidade"},
+                **{"aria-label": "Controles de atualização e acessibilidade"},
                 style={
                     "display": "flex",
                     "flexWrap": "wrap",
@@ -1148,7 +1154,7 @@ def build_app():
                     html.Section(
                         [
                             html.H2(
-                                "Metricas",
+                                "Métricas",
                                 style={
                                     "fontSize": "0.875rem",
                                     "textTransform": "uppercase",
@@ -1171,7 +1177,7 @@ def build_app():
                     html.Section(
                         [
                             html.H2(
-                                f"Tunel de Coerencia 3D — Phi_total = {initial_phi}",
+                                f"Túnel de Coerência 3D — Phi_total = {initial_phi}",
                                 id="tunnel-heading",
                                 style={
                                     "fontSize": "1.125rem",
@@ -1185,7 +1191,7 @@ def build_app():
                                     html.Div(
                                         camera_buttons,
                                         role="toolbar",
-                                        **{"aria-label": "Controles de camera 3D"},
+                                        **{"aria-label": "Controles de câmera 3D"},
                                         style={
                                             "display": "flex",
                                             "flexWrap": "wrap",
@@ -1194,7 +1200,7 @@ def build_app():
                                         },
                                     ),
                                     html.P(
-                                        "Camera ativa: Vista Padrao",
+                                        "Câmera ativa: Vista Padrão",
                                         id="camera-status",
                                         role="status",
                                         **{"aria-live": "polite"},
@@ -1234,7 +1240,7 @@ def build_app():
                                 role="img",
                                 **{
                                     "aria-label": (
-                                        f"Grafico de superficie 3D de Coerencia Phi "
+                                        f"Gráfico de superfície 3D de Coerência Phi "
                                         f"com Phi_total igual a {initial_phi}"
                                     ),
                                     "aria-describedby": "tunnel-summary",
@@ -1316,7 +1322,7 @@ def build_app():
     def update_camera_preset(*args):
         current_state = args[-1] or dict(initial_camera_state)
         triggered_id = ctx.triggered_id
-        preset = button_id_to_preset.get(triggered_id, "Vista Padrao")
+        preset = button_id_to_preset.get(triggered_id, "Vista Padrão")
         new_eye, label = compute_camera_eye(preset, current_state.get("eye"))
         next_state = {
             "eye": new_eye,
@@ -1331,7 +1337,7 @@ def build_app():
         ]
         return (
             next_state,
-            f"Camera ativa: {label}",
+            f"Câmera ativa: {label}",
             *pressed_values,
             *style_values,
         )
@@ -1389,7 +1395,7 @@ def build_app():
         )
         return (
             fig,
-            f"Tunel de Coerencia 3D — Phi_total = {phi_str}",
+            f"Túnel de Coerência 3D — Phi_total = {phi_str}",
             summary["text"],
             _build_dash_table(table_data),
         )
