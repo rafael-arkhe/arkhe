@@ -1,4 +1,4 @@
-# Product Specification Document — Orbe v1.0
+# Documento de Especificação do Produto (PSD) — Orbe v1.0
 
 **Substrato:** 156 — Dipolo de Arkhe (estrutura Helmholtz)
 **Modelo:** ORB-01

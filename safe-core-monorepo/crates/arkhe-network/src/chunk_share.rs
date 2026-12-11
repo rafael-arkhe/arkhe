@@ -29,9 +29,9 @@ pub struct ChunkRequest {
 /// Errors decoding a [`ChunkRequest`] or [`ChunkResponse`] from bytes.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ChunkShareError {
-    #[error("chunk request/response payload is truncated")]
+    #[error("payload de requisição/resposta de bloco truncado")]
     Truncated,
-    #[error("chunk response has an unrecognized tag byte")]
+    #[error("a resposta de bloco possui um byte de tag não reconhecido")]
     UnrecognizedTag,
 }
 

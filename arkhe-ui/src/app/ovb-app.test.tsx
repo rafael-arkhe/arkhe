@@ -93,7 +93,7 @@ describe('App .ovb verifier workflow (real WASM)', () => {
 
     await waitForCondition(() => {
       const badge = container.querySelector('[data-testid="ovb-overall-verdict"]');
-      return badge?.textContent?.includes('Adulteração detetada · 6/10 fases') ?? false;
+      return badge?.textContent?.includes('Adulteração detectada · 6/10 fases') ?? false;
     });
 
     expect(container.querySelector('[data-testid="tamper-hash-preview"]')?.textContent).toContain(

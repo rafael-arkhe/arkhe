@@ -61,9 +61,6 @@ import {
 const COMANDO = 'plugin:hashtree-updater|check';
 const COMANDO_INSTALAR = 'plugin:hashtree-updater|download_and_install';
 
-/** O nome exacto do comando de transferência e instalação. */
-const COMANDO_INSTALAR = 'plugin:hashtree-updater|download_and_install';
-
 /** Uma resposta com a forma que `UpdateMetadata` (Rust) serializa. */
 const ACTUALIZACAO = {
   currentVersion: '0.2.0',
@@ -277,7 +274,8 @@ describe('checkForUpdate — dentro do Tauri', () => {
       expect(resultado.kind).not.toBe('no-release');
       if (resultado.kind !== 'failed') throw new Error('esperava `failed`');
       expect(resultado.message).toContain('15s');
-      expect(resultado.message.toLowerCase()).toContain('timeout');
+      expect(resultado.message.toLowerCase()).toContain('tempo limite');
+      expect(resultado.message.toLowerCase()).not.toContain('timeout');
 
       resolveCheck(SEM_NOVIDADE);
       await Promise.resolve();
@@ -485,7 +483,7 @@ describe('installUpdate — dentro do Tauri', () => {
 
     expect(resultado.kind).toBe('failed');
     if (resultado.kind !== 'failed') throw new Error('esperava `failed`');
-    expect(resultado.message).toContain('Procure actualizações novamente');
+    expect(resultado.message).toContain('Procure atualizações novamente');
     expect(mocks.invoke).not.toHaveBeenCalled();
   });
 });

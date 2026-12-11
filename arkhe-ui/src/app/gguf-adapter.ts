@@ -46,14 +46,13 @@ import { invoke, isTauri } from '@tauri-apps/api/core';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { open } from '@tauri-apps/plugin-dialog';
 
-import { PT_PT } from '../i18n/pt-PT';
+import { PT_BR } from '../i18n/pt-BR';
 import type { AttestationReport } from './verify-protocol';
 
-import type { AttestationReport } from './verify-adapter';
-
-/** Os nomes dos comandos registados em `src-tauri/src/lib.rs`. */
+/** Os nomes dos comandos registrados em `src-tauri/src/lib.rs`. */
 const INSPECT_COMMAND = 'inspect_gguf_model';
 const VERIFY_MODEL_COMMAND = 'verify_model_attestation';
+const GGUF_DIALOG_FILTERS = [{ name: 'Modelo GGUF', extensions: ['gguf'] }];
 
 export interface InspectGgufOptions {
   signal?: AbortSignal;
@@ -130,14 +129,6 @@ export type InspectionResult =
   | { kind: 'inspected'; inspection: ModelInspection }
   | { kind: 'unavailable' }
   | { kind: 'cancelled' }
-  | { kind: 'failed'; message: string };
-
-/**
- * O que pode acontecer ao pedir uma verificação unificada de modelo + atestação.
- */
-export type ModelAttestationResult =
-  | { kind: 'verified'; report: ModelAttestation }
-  | { kind: 'unavailable' }
   | { kind: 'failed'; message: string };
 
 /**
@@ -415,7 +406,7 @@ export async function inspectGgufModel(
   if (outcome.status === 'timed-out') {
     return {
       kind: 'failed',
-      message: `A inspecção do modelo excedeu o tempo limite (${formatTimeoutDuration(outcome.timeoutMs)}, timeout).`,
+      message: PT_BR.errors.adapter.ggufTimeout(formatTimeoutDuration(outcome.timeoutMs)),
     };
   }
 
@@ -431,19 +422,11 @@ export async function inspectGgufModel(
   if (inspection === null) {
     return {
       kind: 'failed',
-      message: PT_PT.errors.adapter.ggufUnexpectedShape,
+      message: PT_BR.errors.adapter.ggufUnexpectedShape,
     };
   }
 
   return { kind: 'inspected', inspection };
-}
-
-/** Espelho de `arkhe_verify::report::Sha256Report`. */
-export interface Sha256Report {
-  ok: boolean;
-  expected_hex: string;
-  computed_hex: string;
-  error: string | null;
 }
 
 /** Espelho de `arkhe_verify::gguf::GgufAttestationReport`. */
@@ -494,28 +477,6 @@ function parseHeaderReport(value: unknown): GgufHeaderReport | null {
     version: numberOrNull(raw.version),
     tensor_count: numberOrNull(raw.tensor_count),
     metadata_kv_count: numberOrNull(raw.metadata_kv_count),
-    error: typeof rawError === 'string' ? rawError : null,
-  };
-}
-
-function parseSha256Report(value: unknown): Sha256Report | null {
-  if (typeof value !== 'object' || value === null) return null;
-  const raw = value as Record<string, unknown>;
-  if (
-    typeof raw.ok !== 'boolean' ||
-    typeof raw.expected_hex !== 'string' ||
-    typeof raw.computed_hex !== 'string'
-  ) {
-    return null;
-  }
-  const rawError = raw.error;
-  if (rawError !== null && rawError !== undefined && typeof rawError !== 'string') {
-    return null;
-  }
-  return {
-    ok: raw.ok,
-    expected_hex: raw.expected_hex,
-    computed_hex: raw.computed_hex,
     error: typeof rawError === 'string' ? rawError : null,
   };
 }
@@ -719,8 +680,7 @@ export async function verifyModelAttestation(
   if (report === null) {
     return {
       kind: 'failed',
-      message:
-        'a resposta de `verify_model_attestation` não tem a forma declarada — não é interpretada em vez de adivinhada',
+      message: PT_BR.errors.adapter.ggufModelAttestationUnexpectedShape,
     };
   }
 

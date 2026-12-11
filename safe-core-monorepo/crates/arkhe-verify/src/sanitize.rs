@@ -485,7 +485,7 @@ impl fmt::Display for Rejection {
                 available,
             } => write!(
                 f,
-                "truncado: `{}` começa em {offset} e termina em {end}, e o ficheiro tem {available} byte(s)",
+                "truncado: `{}` começa em {offset} e termina em {end}, e o arquivo tem {available} byte(s)",
                 field.label()
             ),
             Self::ArithmeticOverflow { field, offset } => write!(
@@ -515,17 +515,17 @@ impl fmt::Display for Rejection {
                 offset,
             } => write!(
                 f,
-                "`{}` declara {declared}, que exige no mínimo {minimum_bytes} byte(s), e o ficheiro só tem {available_bytes} byte(s) depois do cabeçalho (campo no deslocamento {offset})",
+                "`{}` declara {declared}, que exige no mínimo {minimum_bytes} byte(s), e o arquivo só tem {available_bytes} byte(s) depois do cabeçalho (campo no deslocamento {offset})",
                 field.label()
             ),
             Self::NegativeCount { field } => write!(
                 f,
-                "`{}` é negativo no ficheiro: o campo é um i64, e um negativo não é um u64 a reinterpretar",
+                "`{}` é negativo no arquivo: o campo é um i64, e um negativo não é um u64 a reinterpretar",
                 field.label()
             ),
             Self::ZeroAlignment { offset } => write!(
                 f,
-                "`general.alignment` declarado como zero (deslocamento {offset}): um alinhamento zero não localiza a secção de dados"
+                "`general.alignment` declarado como zero (deslocamento {offset}): um alinhamento zero não localiza a seção de dados"
             ),
             Self::AlignmentNotAnInteger { value_type, offset } => write!(
                 f,
@@ -820,7 +820,7 @@ impl<R: Read> ReaderSource<R> {
                     return Err(SanitizeError::Io(io::Error::new(
                         io::ErrorKind::UnexpectedEof,
                         format!(
-                            "EOF inesperado durante a leitura do ficheiro GGUF no deslocamento {} \
+                            "EOF inesperado durante a leitura do arquivo GGUF no deslocamento {} \
                              (tamanho esperado: {} byte(s))",
                             self.pos, self.total_len
                         ),
@@ -1761,7 +1761,7 @@ mod tests {
         assert_eq!(report.available_bytes, bytes.len());
         assert!(
             report.metadata_bytes < 1024,
-            "a secção de metadados é pequena: {}",
+            "a seção de metadados é pequena: {}",
             report.metadata_bytes
         );
     }
@@ -2143,11 +2143,11 @@ mod tests {
                 );
                 assert!(
                     report.metadata_bytes < 1 << 20,
-                    "a secção lida do ficheiro está dentro do orçamento dela: {}",
+                    "a seção lida do arquivo está dentro do orçamento dela: {}",
                     report.metadata_bytes
                 );
             }
-            other => panic!("a causa tem de ser o orçamento descodificado: {other:?}"),
+            other => panic!("a causa tem de ser o orçamento decodificado: {other:?}"),
         }
 
         let generous = SanitizeLimits {
@@ -2179,11 +2179,11 @@ mod tests {
                 assert_eq!(found, (bytes.len() - HEADER_LEN) as u64);
                 assert!(
                     report.decoded_metadata_bytes < 1 << 20,
-                    "o orçamento descodificado está folgado: {}",
+                    "o orçamento decodificado está folgado: {}",
                     report.decoded_metadata_bytes
                 );
             }
-            other => panic!("a causa tem de ser o orçamento da secção lida: {other:?}"),
+            other => panic!("a causa tem de ser o orçamento da seção lida: {other:?}"),
         }
 
         let generous = SanitizeLimits {
@@ -2236,7 +2236,7 @@ mod tests {
                     report.metadata_bytes
                 );
             }
-            other => panic!("a causa tem de ser o orçamento descodificado: {other:?}"),
+            other => panic!("a causa tem de ser o orçamento decodificado: {other:?}"),
         }
     }
 
@@ -2523,7 +2523,7 @@ mod tests {
             ),
             (
                 rejection(&sanitize_gguf(&file_declaring(3, 0, 99_999, &[]))),
-                "declara 99999, que exige no mínimo 1299987 byte(s), e o ficheiro só tem 0 byte(s)",
+                "declara 99999, que exige no mínimo 1299987 byte(s), e o arquivo só tem 0 byte(s)",
             ),
             (
                 rejection(&sanitize_gguf(&file(
@@ -2562,7 +2562,7 @@ mod tests {
         let full = file_with_one_tensor("t", &[2, 3], 0, 96);
         let data_offset = sanitize_gguf(&full)
             .data_offset
-            .expect("o ficheiro completo tem secção de dados") as usize;
+            .expect("o arquivo completo tem seção de dados") as usize;
 
         for len in 0..full.len() {
             let report = sanitize_gguf(&full[..len]);

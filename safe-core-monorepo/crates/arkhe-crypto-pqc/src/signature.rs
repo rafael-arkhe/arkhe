@@ -20,15 +20,15 @@ const ML_DSA_CONTEXT: &[u8] = &[];
 
 #[derive(Debug, thiserror::Error)]
 pub enum PqcSignatureError {
-    #[error("ML-DSA-65 key generation failed")]
+    #[error("falha na geração de chaves ML-DSA-65")]
     MlDsaKeygen,
-    #[error("ML-DSA-65 signing failed")]
+    #[error("falha ao assinar com ML-DSA-65")]
     MlDsaSign,
-    #[error("Ed25519 signature is invalid")]
+    #[error("assinatura Ed25519 inválida")]
     Ed25519Invalid,
-    #[error("ML-DSA-65 signature is invalid")]
+    #[error("assinatura ML-DSA-65 inválida")]
     MlDsaInvalid,
-    #[error("malformed key or signature bytes")]
+    #[error("bytes de chave ou assinatura malformados")]
     Malformed,
 }
 

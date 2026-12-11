@@ -1,6 +1,6 @@
 import { Hexagon, Lock, Search, Shield, Terminal } from 'lucide-react';
 import * as React from 'react';
-import { PT_PT } from '../../i18n/pt-PT';
+import { PT_BR } from '../../i18n/pt-BR';
 import { cn } from '../../lib/cn';
 import { IconButton } from '../primitives/IconButton';
 import { StatusBadge } from '../primitives/StatusBadge';
@@ -55,7 +55,7 @@ export function TopNav({
   onSearch,
   ...props
 }: TopNavProps) {
-  const rotuloRaiz = rootLabel ?? PT_PT.shell.topNav.rootValidated;
+  const rotuloRaiz = rootLabel ?? PT_BR.shell.topNav.rootValidated;
   const mobileSearchId = React.useId();
   const [mobileSearchOpen, setMobileSearchOpen] = React.useState(false);
 
@@ -123,7 +123,7 @@ export function TopNav({
         <div className="order-1 flex shrink-0 items-center gap-1.5 whitespace-nowrap">
           <Hexagon className="size-4 shrink-0 text-brand" strokeWidth={2} aria-hidden="true" />
           <span className={cn(TEXT.label, 'font-bold tracking-[0.2em] text-brand')}>
-            {PT_PT.shell.brand}
+            {PT_BR.shell.brand}
           </span>
         </div>
 
@@ -141,7 +141,7 @@ export function TopNav({
         {/* biome-ignore lint/a11y/useSemanticElements: intentional form with search landmark role */}
         <form
           role="search"
-          aria-label={PT_PT.shell.topNav.searchAriaLabel}
+          aria-label={PT_BR.shell.topNav.searchAriaLabel}
           className="hidden min-w-0 flex-1 items-center gap-2 lg:order-4 lg:flex"
           onSubmit={handleSearchSubmit}
         >
@@ -156,8 +156,8 @@ export function TopNav({
               name="query"
               type="search"
               data-testid="topnav-search"
-              aria-label={PT_PT.shell.topNav.searchAriaLabel}
-              placeholder={PT_PT.shell.topNav.searchPlaceholder}
+              aria-label={PT_BR.shell.topNav.searchAriaLabel}
+              placeholder={PT_BR.shell.topNav.searchPlaceholder}
               className={cn(
                 TEXT.codeSm,
                 'w-full min-w-0 border-none bg-transparent p-0 text-fg outline-none',
@@ -183,7 +183,7 @@ export function TopNav({
             status={hitlStatus === 'error' ? 'error' : 'pending'}
             data-testid="topnav-hitl"
           >
-            {PT_PT.shell.topNav.hitlOverride}
+            {PT_BR.shell.topNav.hitlOverride}
           </StatusBadge>
         </div>
 
@@ -191,10 +191,10 @@ export function TopNav({
           <IconButton
             ref={mobileSearchTriggerRef}
             data-testid="topnav-search-toggle"
-            aria-label={PT_PT.shell.topNav.searchAriaLabel}
+            aria-label={PT_BR.shell.topNav.searchAriaLabel}
             aria-expanded={mobileSearchOpen}
             aria-controls={mobileSearchId}
-            title={PT_PT.shell.topNav.searchAriaLabel}
+            title={PT_BR.shell.topNav.searchAriaLabel}
             className={cn(
               'lg:hidden',
               mobileSearchOpen && 'border border-brand bg-control text-brand',
@@ -206,13 +206,22 @@ export function TopNav({
 
           {actions ?? (
             <div className="flex items-center gap-1">
-              <IconButton lang="en" aria-label="Terminal Root" title="Terminal Root">
+              <IconButton
+                aria-label={PT_BR.shell.topNav.actions.terminal}
+                title={PT_BR.shell.topNav.actions.terminal}
+              >
                 <Terminal strokeWidth={1.75} aria-hidden="true" />
               </IconButton>
-              <IconButton lang="en" aria-label="Kernel Shield" title="Kernel Shield">
+              <IconButton
+                aria-label={PT_BR.shell.topNav.actions.shield}
+                title={PT_BR.shell.topNav.actions.shield}
+              >
                 <Shield strokeWidth={1.75} aria-hidden="true" />
               </IconButton>
-              <IconButton lang="en" aria-label="Vault Locked" title="Vault Locked">
+              <IconButton
+                aria-label={PT_BR.shell.topNav.actions.vault}
+                title={PT_BR.shell.topNav.actions.vault}
+              >
                 <Lock strokeWidth={1.75} aria-hidden="true" />
               </IconButton>
             </div>
@@ -229,7 +238,7 @@ export function TopNav({
           {/* biome-ignore lint/a11y/useSemanticElements: intentional form with search landmark role */}
           <form
             role="search"
-            aria-label="Pesquisar no sistema"
+            aria-label={PT_BR.shell.topNav.searchAriaLabel}
             className="flex w-full items-center gap-2 rounded-control border border-border-control bg-panel px-2.5 py-1.5 focus-within-ring"
             onSubmit={handleSearchSubmit}
             onKeyDown={(event) => {
@@ -249,8 +258,8 @@ export function TopNav({
               name="query"
               type="search"
               data-testid="topnav-mobile-search"
-              aria-label={PT_PT.shell.topNav.searchAriaLabel}
-              placeholder={PT_PT.shell.topNav.searchPlaceholder}
+              aria-label={PT_BR.shell.topNav.searchAriaLabel}
+              placeholder={PT_BR.shell.topNav.searchPlaceholder}
               className={cn(
                 TEXT.codeSm,
                 'w-full min-w-0 border-none bg-transparent p-0 text-fg outline-none',
@@ -260,7 +269,7 @@ export function TopNav({
             <button
               type="button"
               data-testid="topnav-mobile-search-close"
-              aria-label={PT_PT.shell.topNav.closeSearchAriaLabel}
+              aria-label={PT_BR.shell.topNav.closeSearchAriaLabel}
               onClick={() => closeMobileSearch(true)}
               className={cn(
                 TEXT.labelXs,

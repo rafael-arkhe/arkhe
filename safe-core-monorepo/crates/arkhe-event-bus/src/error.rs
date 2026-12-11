@@ -26,7 +26,7 @@ pub type BusResult<T> = Result<T, BusError>;
 pub enum BusError {
     /// An `EventMeta` field that §5.2 makes mandatory was absent from the wire
     /// form of an event. `field` is `"meta"` when the whole member was missing.
-    #[error("event meta is missing required field `{field}`")]
+    #[error("metadados do evento sem o campo obrigatório `{field}`")]
     MissingMeta {
         /// Name of the absent field.
         field: &'static str,
@@ -34,12 +34,12 @@ pub enum BusError {
 
     /// The event envelope had no `payload` member. §5.2's `EventMeta` is
     /// mandatory, and an event without a payload is not a well-formed event.
-    #[error("event envelope has no `payload` member")]
+    #[error("envelope de evento sem o membro `payload`")]
     MissingPayload,
 
     /// The envelope was structurally malformed: not UTF-8, not JSON, not a JSON
     /// object, or a member of the wrong JSON type.
-    #[error("malformed event envelope: {field} — {reason}")]
+    #[error("envelope de evento malformado: {field} — {reason}")]
     Malformed {
         /// Member that failed structural validation.
         field: &'static str,
@@ -50,7 +50,7 @@ pub enum BusError {
     /// An identifier ([`crate::meta::EventId`], [`crate::meta::TraceId`],
     /// [`crate::meta::CorrelationId`]) was empty, over-long, or used characters
     /// outside the accepted set.
-    #[error("invalid {kind} {value:?}: {reason}")]
+    #[error("{kind} inválido {value:?}: {reason}")]
     InvalidId {
         /// Which identifier type rejected the value (`"event_id"`, ...).
         kind: &'static str,
@@ -61,7 +61,7 @@ pub enum BusError {
     },
 
     /// A topic did not match the topic grammar (see [`crate::topic::Topic`]).
-    #[error("invalid topic {topic:?}: {reason}")]
+    #[error("tópico inválido {topic:?}: {reason}")]
     InvalidTopic {
         /// The offending value, verbatim.
         topic: String,
@@ -72,7 +72,7 @@ pub enum BusError {
     /// A schema version was structurally invalid — `major == 0` means "no
     /// schema declared", which §5.2 forbids, since `EventMeta` must carry a
     /// schema version on every event.
-    #[error("invalid schema version {major}.{minor}: {reason}")]
+    #[error("versão de esquema inválida {major}.{minor}: {reason}")]
     InvalidSchemaVersion {
         /// Major component as received.
         major: u32,
@@ -91,8 +91,8 @@ pub enum BusError {
     /// inspect the raw JSON itself. See
     /// [`crate::bus::Subscription::recv_understanding`].
     #[error(
-        "event at sequence {sequence} has schema major {event_major}, newer than the \
-         consumer's major {consumer_major}"
+        "evento na sequência {sequence} possui versão major de esquema {event_major}, mais nova que \
+         a major do consumidor {consumer_major}"
     )]
     UnsupportedSchemaVersion {
         /// Log position of the refused event.
@@ -106,7 +106,7 @@ pub enum BusError {
     /// The same `event_id` was already appended to this bus. `EventId`
     /// uniqueness is enforced per bus instance in Phase 1 (in-memory); see the
     /// crate README, "Not verified / out of scope".
-    #[error("event_id {event_id} was already published on this bus")]
+    #[error("event_id {event_id} já foi publicado neste barramento")]
     DuplicateEventId {
         /// The repeated identifier.
         event_id: String,
@@ -117,11 +117,11 @@ pub enum BusError {
     /// validated. This state is deliberately *representable* (so that it can be
     /// constructed and reported) and deliberately *unusable* (no event is ever
     /// accepted in it).
-    #[error("the bus requires signed events but no SignatureVerifier is configured")]
+    #[error("o barramento exige eventos assinados, mas nenhum SignatureVerifier está configurado")]
     SignatureVerifierUnavailable,
 
     /// The bus requires signatures and the event carried none.
-    #[error("the bus requires signed events but event {event_id} carries no signature")]
+    #[error("o barramento exige eventos assinados, mas o evento {event_id} não possui assinatura")]
     MissingSignature {
         /// Identifier of the unsigned event.
         event_id: String,
@@ -130,7 +130,7 @@ pub enum BusError {
     /// The configured verifier rejected the signature. The bus carries no key
     /// material and no crypto backend: rejection means the plugged-in verifier
     /// returned `false` (see [`crate::signature`]).
-    #[error("the signature on event {event_id} was rejected by the configured verifier")]
+    #[error("a assinatura do evento {event_id} foi rejeitada pelo verificador configurado")]
     InvalidSignature {
         /// Identifier of the event whose signature failed.
         event_id: String,
@@ -139,7 +139,7 @@ pub enum BusError {
     /// A sequence number was outside `0..=head + 1` for this log. Also returned
     /// by [`crate::log::EventLog::root_at`] when asked for a root beyond the
     /// head.
-    #[error("sequence {from_seq} is out of range (log head is {head})")]
+    #[error("sequência {from_seq} fora do intervalo (cabeça do log é {head})")]
     ReplayOutOfRange {
         /// The requested sequence number.
         from_seq: u64,
@@ -151,7 +151,7 @@ pub enum BusError {
     /// already-fenced history must never be accepted as new. This is the
     /// `T-13` anti-replay gate.
     #[error(
-        "sequence {seq} is at or below checkpoint fence {fence}: refusing to accept it as new"
+        "sequência {seq} está igual ou abaixo da cerca de checkpoint {fence}: recusando aceitar como nova"
     )]
     FencedSequence {
         /// The sequence number that was refused.
@@ -164,8 +164,8 @@ pub enum BusError {
     /// checkpoint recorded for its prefix: the fenced history was rewritten,
     /// reordered, or replaced.
     #[error(
-        "log diverges from checkpoint at sequence {checkpoint_seq}: \
-         checkpoint root {expected}, observed root {observed}"
+        "o log diverge do checkpoint na sequência {checkpoint_seq}: \
+         raiz do checkpoint {expected}, raiz observada {observed}"
     )]
     CheckpointMismatch {
         /// Sequence the checkpoint covers.
@@ -179,7 +179,7 @@ pub enum BusError {
     /// An internal log entry carried the wrong sequence number. Sequence numbers
     /// are assigned by the log itself, so this indicates memory corruption or a
     /// bug — it is surfaced rather than assumed impossible.
-    #[error("log sequence discontinuity at {seq}: expected {expected}")]
+    #[error("descontinuidade de sequência no log em {seq}: esperado {expected}")]
     LogDiscontinuity {
         /// Sequence found.
         seq: u64,
@@ -189,7 +189,7 @@ pub enum BusError {
 
     /// An entry's cached digest disagreed with the digest recomputed from the
     /// event bytes.
-    #[error("log integrity failure at sequence {seq}: {reason}")]
+    #[error("falha de integridade no log na sequência {seq}: {reason}")]
     LogIntegrity {
         /// Sequence of the offending entry.
         seq: u64,
@@ -200,7 +200,7 @@ pub enum BusError {
     /// The subscriber was too slow and the bounded channel dropped events for
     /// it. Reported explicitly — never silently. The subscription remains
     /// usable; re-synchronise through [`crate::log::EventLog::replay`].
-    #[error("subscriber lagged and missed {skipped} event(s)")]
+    #[error("assinante atrasou e perdeu {skipped} evento(s)")]
     SubscriberLagged {
         /// Number of events missed.
         skipped: u64,
@@ -208,11 +208,11 @@ pub enum BusError {
 
     /// The bus (and therefore the channel's sender) was dropped; no further
     /// events will arrive on this subscription.
-    #[error("the bus was dropped; no further events will arrive on this subscription")]
+    #[error("o barramento foi encerrado; nenhum novo evento chegará nesta assinatura")]
     SubscriptionClosed,
 
     /// An internal invariant of this crate was violated.
-    #[error("internal error: {0}")]
+    #[error("erro interno: {0}")]
     Internal(String),
 }
 
@@ -289,7 +289,7 @@ mod tests {
         let e = BusError::FencedSequence { seq: 3, fence: 5 };
         assert_eq!(
             e.to_string(),
-            "sequence 3 is at or below checkpoint fence 5: refusing to accept it as new"
+            "sequência 3 está igual ou abaixo da cerca de checkpoint 5: recusando aceitar como nova"
         );
     }
 
