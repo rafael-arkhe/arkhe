@@ -95,6 +95,61 @@
 
 .app__badge-row {
   margin-top: 0.25rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+/* ----------------------------------------------------------- selector de modo */
+.app-mode__tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1.5rem;
+  padding: 0 1.5rem;
+  border-bottom: 1px solid var(--border-default);
+}
+
+.app-mode__tab {
+  position: relative;
+  padding: 0.75rem 0;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 0.875rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: color 150ms ease, border-color 150ms ease;
+}
+
+.app-mode__tab:hover:not(:disabled) {
+  color: var(--text-primary);
+}
+
+.app-mode__tab[aria-selected='true'] {
+  color: var(--brand);
+  border-bottom-color: var(--brand);
+}
+
+.app-mode__tab:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.app-mode__tab:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+  border-radius: var(--radius-control);
+}
+
+.app-mode__note {
+  margin: 0;
+  padding: 0.625rem 1.5rem;
+  font-size: 0.8125rem;
+  color: var(--text-secondary);
+  border-bottom: 1px solid var(--border-default);
 }
 
 /* ---------------------------------------------------------------- formulário */

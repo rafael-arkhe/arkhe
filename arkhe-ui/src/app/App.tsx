@@ -59,6 +59,8 @@ const STAGES = [
   { key: 'quorum', label: PT_PT.app.reportCard.stages.quorum },
 ] as const;
 
+type VerificationMode = 'attestation' | 'model-attestation';
+
 /**
  * O estado do carregamento do verificador local. Três estados explícitos em vez
  * de `api | null` + `error | null`.
@@ -541,11 +543,14 @@ export function App() {
         <p className="app__lede">
           O veredito é calculado localmente por um módulo WebAssembly derivado do crate{' '}
           <code className="app__code">arkhe-verify-wasm</code> (alvo{' '}
-          <code className="app__code">web</code>). Nada do que se escreve abaixo é enviado a um
-          servidor.
+          <code className="app__code">web</code>) ou pelo núcleo nativo Tauri. Nada do que se
+          escreve abaixo é enviado a um servidor.
         </p>
         <div className="app__badge-row" role="status" aria-live="polite" aria-atomic="true">
           <WasmStatusBadge state={wasm} />
+          <Badge status={nativeAvailable ? 'verified' : 'pending'}>
+            {nativeAvailable ? 'núcleo nativo: disponível' : 'núcleo nativo: indisponível'}
+          </Badge>
         </div>
       </header>
 
