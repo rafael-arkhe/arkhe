@@ -32,22 +32,6 @@ permissions:
 
 jobs:
   lean-check:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    defaults:
-      run:
-        working-directory: safe-core-monorepo/crates/arkhe-agent-vm/proofs/lean
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          persist-credentials: false
-      # `defaults.run.working-directory` so' se aplica a passos `run:` — um passo
-      # `uses:` nao o herda. O `lean-action` corre `lake build` no seu proprio
-      # `lake-package-directory`, que por omissao e' "." (a raiz do repositorio),
-      # onde nao existe lakefile nem lean-toolchain: daí o exit 1 neste passo.
-      # Medido localmente com o mesmo elan: `lake build` na raiz -> exit 1
-      # ("no configuration file with a supported extension"); neste directório
-      # -> exit 0 ("Build completed successfully (5 jobs)").
-      - uses: leanprover/lean-action@ba3fdfe5c4476c925da13bf11a005ddb47e47aee # v1.7.1
-        with:
-          lake-package-directory: safe-core-monorepo/crates/arkhe-agent-vm/proofs/lean
+    uses: ./.github/workflows/lean-matrix.yml
+    with:
+      package: safe-core-monorepo/crates/arkhe-agent-vm/proofs/lean

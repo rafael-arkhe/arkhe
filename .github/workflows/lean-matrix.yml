@@ -1,0 +1,154 @@
+# Reusable blocking Lean 4 formal verification matrix CI.
+#
+# Centralizes parallel verification of every Lake package in the repository:
+#   - `discover` runs tools/scripts/check_lean_ci_coverage.py to verify that
+#     every Lake package in the repository is registered below, no relative
+#     `.lake/packages/mathlib` coupling exists, and no `continue-on-error: true`
+#     weakens blocking verification.
+#   - `build` verifies each package independently from its own directory.
+#     Mathlib packages share a single `~/.cache/mathlib` cache key by pinned
+#     Mathlib commit SHA and run `lake exe cache get` before `lake build`.
+name: Lean Formal Verification Matrix
+
+on:
+  workflow_call:
+    inputs:
+      package:
+        description: "Optional single Lake package path to verify (empty = all packages)"
+        required: false
+        type: string
+        default: ""
+  push:
+    branches: [main]
+    paths:
+      - "**/lakefile.toml"
+      - "**/lakefile.lean"
+      - "**/lean-toolchain"
+      - "**/lake-manifest.json"
+      - "**/*.lean"
+      - ".github/workflows/lean-matrix.yml"
+      - "tools/scripts/check_lean_ci_coverage.py"
+  pull_request:
+    branches: [main]
+    paths:
+      - "**/lakefile.toml"
+      - "**/lakefile.lean"
+      - "**/lean-toolchain"
+      - "**/lake-manifest.json"
+      - "**/*.lean"
+      - ".github/workflows/lean-matrix.yml"
+      - "tools/scripts/check_lean_ci_coverage.py"
+  workflow_dispatch:
+    inputs:
+      package:
+        description: "Optional single Lake package path to verify (empty = all packages)"
+        required: false
+        type: string
+        default: ""
+
+concurrency:
+  group: lean-matrix-${{ github.event_name }}-${{ inputs.package || 'all' }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  # Canonical registry of all Lake packages in the repository.
+  # The `discover` job fails automatically if any Lake package is added without
+  # being registered here.
+  LEAN_PACKAGES_JSON: |
+    [
+      {"path": "arkhe-monorepo/catedral_os_v304/lean", "mathlib": false},
+      {"path": "arkhe-monorepo/packages/arkhe-catedral-v152/formal/lean", "mathlib": true},
+      {"path": "arkhe-monorepo/packages/arkhe-photonics", "mathlib": true},
+      {"path": "arkhe-monorepo/packages/arkhe-reveng", "mathlib": true},
+      {"path": "arkhe-monorepo/packages/arkhe-sft", "mathlib": true},
+      {"path": "arkhe-monorepo/packages/arkhe-smeasure", "mathlib": true},
+      {"path": "arkhe-monorepo/packages/arkhe-web3-bounty", "mathlib": true},
+      {"path": "arkhe-monorepo/src/lean/nuclei", "mathlib": false},
+      {"path": "lean-ethereum", "mathlib": false},
+      {"path": "lean-llm-agi", "mathlib": true},
+      {"path": "safe-core-monorepo/crates/arkhe-agent-vm/proofs/lean", "mathlib": false},
+      {"path": "safe-core-monorepo/crates/arkhe-web3-security/proofs/lean", "mathlib": false},
+      {"path": "src/Governance", "mathlib": false}
+    ]
+
+jobs:
+  discover:
+    name: Discover and validate Lake package matrix
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      matrix: ${{ steps.audit.outputs.matrix }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Audit Lake package coverage and emit matrix
+        id: audit
+        env:
+          TARGET_PACKAGE: ${{ inputs.package }}
+        run: |
+          set -euo pipefail
+          matrix_json="$(python3 tools/scripts/check_lean_ci_coverage.py --emit-matrix --package "${TARGET_PACKAGE}")"
+          echo "matrix=${matrix_json}" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build (${{ matrix.path }})
+    needs: discover
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.discover.outputs.matrix) }}
+    defaults:
+      run:
+        working-directory: ${{ matrix.path }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Install elan
+        run: |
+          set -euo pipefail
+          curl -sSfL "https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh" | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+
+      - name: Resolve pinned Mathlib revision
+        if: matrix.mathlib
+        id: mathlib-rev
+        run: |
+          set -euo pipefail
+          rev="$(jq -r '.packages[] | select(.name == "mathlib") | .rev // empty' lake-manifest.json)"
+          if [[ -z "$rev" ]]; then
+            echo "::error::Mathlib package ${{ matrix.path }} is missing a pinned git mathlib rev in lake-manifest.json"
+            exit 1
+          fi
+          echo "rev=${rev}" >> "$GITHUB_OUTPUT"
+
+      # Shared cache key by Mathlib revision so all parallel Mathlib jobs reuse
+      # a single ~/.cache/mathlib archive instead of duplicating cache storage.
+      - name: Cache shared Mathlib oleans by revision
+        if: matrix.mathlib
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/mathlib
+          key: lean-mathlib-${{ runner.os }}-${{ steps.mathlib-rev.outputs.rev }}
+          restore-keys: |
+            lean-mathlib-${{ runner.os }}-
+
+      - name: Fetch prebuilt Mathlib olean cache
+        if: matrix.mathlib
+        run: |
+          set -euo pipefail
+          lake exe cache get
+
+      - name: Build Lean package
+        run: |
+          set -euo pipefail
+          lake build

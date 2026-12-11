@@ -33,23 +33,9 @@ permissions:
 
 jobs:
   lean-check:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    defaults:
-      run:
-        working-directory: safe-core-monorepo/crates/arkhe-web3-security/proofs/lean
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          persist-credentials: false
-      # Mesma medicao que em agent-vm.yml: `defaults.run.working-directory` nao
-      # chega a um passo `uses:`, e o `lean-action` usa o seu
-      # `lake-package-directory` (default ".", a raiz do repo, sem lakefile nem
-      # lean-toolchain) — era isso que fazia este job falhar no passo do action,
-      # independentemente das provas.
-      - uses: leanprover/lean-action@ba3fdfe5c4476c925da13bf11a005ddb47e47aee # v1.7.1
-        with:
-          lake-package-directory: safe-core-monorepo/crates/arkhe-web3-security/proofs/lean
+    uses: ./.github/workflows/lean-matrix.yml
+    with:
+      package: safe-core-monorepo/crates/arkhe-web3-security/proofs/lean
 
   kani-verify:
     runs-on: ubuntu-latest

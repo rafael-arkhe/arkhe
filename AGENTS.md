@@ -212,7 +212,7 @@ cargo clippy -p arkhe-field-stability --all-targets --features experiments -- -D
 cargo run -p arkhe-field-stability --features experiments --bin e1
 ```
 
-Lean kernel (`v4.33.1`) and TLC model check (`v1.7.4`):
+Lean kernel (`v4.32.0`) and TLC model check (`v1.7.4`):
 
 ```bash
 (cd arkhe-monorepo/src/lean/nuclei && lake build)

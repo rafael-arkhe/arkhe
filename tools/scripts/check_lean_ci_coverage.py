@@ -1,40 +1,43 @@
 #!/usr/bin/env python3
-"""Lean CI package coverage guard.
+"""Lean CI package coverage, decoupling, and matrix guard.
 
-Verifies that every Lake package (directory containing ``lakefile.toml`` or
-``lakefile.lean``) in the repository is covered by a blocking GitHub Actions
-workflow, and that no stale package entries remain in those workflows.
-
-Also verifies that ``.github/workflows/web3-security.yml`` does not set
-``continue-on-error: true`` in its ``lean-check`` job.
+Verifies that:
+1. Every Lake package (directory containing ``lakefile.toml`` or ``lakefile.lean``)
+   in the repository is registered in ``.github/workflows/lean-matrix.yml``, and
+   that no stale entries remain in the matrix.
+2. Each registered entry's ``mathlib`` flag matches its Lakefile dependency.
+3. No Lakefile or ``lake-manifest.json`` couples Mathlib via a relative path into
+   another package's ``.lake/packages/mathlib`` directory.
+4. Neither ``lean-matrix.yml`` nor ``web3-security.yml`` weakens Lean verification
+   with ``continue-on-error: true``.
 
 Usage (from repository root):
-    python3 tools/scripts/check_lean_ci_coverage.py [--root PATH]
+    python3 tools/scripts/check_lean_ci_coverage.py [--root PATH] [--emit-matrix] [--package PKG]
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
 
-DEDICATED_WORKFLOWS = (
-    ".github/workflows/agent-vm.yml",
+MATRIX_WORKFLOW = ".github/workflows/lean-matrix.yml"
+BLOCKING_WORKFLOWS = (
+    ".github/workflows/lean-matrix.yml",
     ".github/workflows/web3-security.yml",
-    ".github/workflows/governance-lean.yml",
+    ".github/workflows/agent-vm.yml",
 )
-UNIFIED_WORKFLOW = ".github/workflows/lean-verification.yml"
 
 LAKEFILE_NAMES = {"lakefile.toml", "lakefile.lean"}
-
-LAKE_PKG_DIR_RE = re.compile(r"^\s*lake-package-directory:\s*([^\s#]+)")
-MATRIX_ITEM_RE = re.compile(r"^\s*-\s+([A-Za-z0-9_./-]+)\s*$")
-WORKING_DIR_RE = re.compile(r"^\s*working-directory:\s*([^\s#]+)")
-LOOP_PKG_RE = re.compile(r"^\s*(arkhe-monorepo/[A-Za-z0-9_./-]+)(?:\s*\\|;\s*do)?\s*$")
+RELATIVE_MATHLIB_RE = re.compile(r"\.lake/packages/mathlib")
+MATHLIB_REQUIRE_RE = re.compile(r'name\s*=\s*"mathlib"|require\s+mathlib\b')
+CONTINUE_ON_ERROR_RE = re.compile(r"^continue-on-error:\s*true\b")
 
 
 def _normalize_pkg(raw: str) -> str:
@@ -60,106 +63,94 @@ def discover_lake_packages(root: Path) -> set[str]:
     return packages
 
 
-def extract_dedicated_workflow_packages(workflow_path: Path) -> set[str]:
-    """Extract explicit ``lake-package-directory`` entries from a workflow."""
-    packages: set[str] = set()
-    for line in workflow_path.read_text(encoding="utf-8").splitlines():
-        match = LAKE_PKG_DIR_RE.match(line)
-        if not match:
-            continue
-        val = _normalize_pkg(match.group(1))
-        if val and "${{" not in val:
-            packages.add(val)
-    return packages
-
-
-def extract_unified_workflow_packages(workflow_path: Path) -> set[str]:
-    """Extract covered Lake packages from ``lean-verification.yml``."""
+def extract_matrix_entries(workflow_path: Path) -> list[dict[str, Any]]:
+    """Extract the canonical ``LEAN_PACKAGES_JSON`` array from ``lean-matrix.yml``."""
     lines = workflow_path.read_text(encoding="utf-8").splitlines()
-    packages: set[str] = set()
-
-    in_matrix_package = False
-    matrix_indent = 0
-    in_sibling_loop = False
+    json_lines: list[str] = []
+    in_block = False
+    block_indent = 0
 
     for line in lines:
         stripped = line.strip()
-        if not stripped or stripped.startswith("#"):
+        if not in_block:
+            if stripped.startswith("LEAN_PACKAGES_JSON:"):
+                in_block = True
+                block_indent = len(line) - len(line.lstrip())
             continue
 
-        # 1. Explicit lake-package-directory entries (non-template)
-        m_dir = LAKE_PKG_DIR_RE.match(line)
-        if m_dir:
-            val = _normalize_pkg(m_dir.group(1))
-            if val and "${{" not in val:
-                packages.add(val)
-
-        # 2. working-directory for lean-llm-agi Mathlib root step
-        m_wd = WORKING_DIR_RE.match(line)
-        if m_wd:
-            val = _normalize_pkg(m_wd.group(1))
-            if val and "${{" not in val:
-                packages.add(val)
-
-        # 3. Matrix package list under `package:`
-        if stripped == "package:":
-            in_matrix_package = True
-            matrix_indent = len(line) - len(line.lstrip())
+        if not stripped:
+            json_lines.append("")
             continue
-        if in_matrix_package:
-            indent = len(line) - len(line.lstrip())
-            if indent <= matrix_indent:
-                in_matrix_package = False
-            else:
-                m_item = MATRIX_ITEM_RE.match(line)
-                if m_item:
-                    packages.add(_normalize_pkg(m_item.group(1)))
-                continue
 
-        # 4. Dependent sibling packages loop in mathlib-chain
-        if "for pkg in" in stripped:
-            in_sibling_loop = True
-            continue
-        if in_sibling_loop:
-            m_loop = LOOP_PKG_RE.match(line)
-            if m_loop:
-                packages.add(_normalize_pkg(m_loop.group(1)))
-            if "; do" in stripped or stripped == "do":
-                in_sibling_loop = False
+        indent = len(line) - len(line.lstrip())
+        if indent <= block_indent:
+            break
+        json_lines.append(line)
 
-    return packages
+    if not json_lines:
+        raise ValueError(f"Could not find LEAN_PACKAGES_JSON block in {workflow_path}")
+
+    parsed = json.loads("\n".join(json_lines))
+    if not isinstance(parsed, list):
+        raise ValueError("LEAN_PACKAGES_JSON must be a JSON list")
+
+    entries: list[dict[str, Any]] = []
+    for item in parsed:
+        if not isinstance(item, dict) or "path" not in item or "mathlib" not in item:
+            raise ValueError(f"Invalid matrix entry in {workflow_path}: {item!r}")
+        entries.append(
+            {
+                "path": _normalize_pkg(str(item["path"])),
+                "mathlib": bool(item["mathlib"]),
+            }
+        )
+    return entries
 
 
-def check_web3_security_blocking(workflow_path: Path) -> list[str]:
-    """Ensure ``lean-check`` in ``web3-security.yml`` does not allow failures."""
+def package_uses_mathlib(pkg_dir: Path) -> bool:
+    """Return True if the Lakefile in ``pkg_dir`` declares a Mathlib dependency."""
+    for name in ("lakefile.toml", "lakefile.lean"):
+        lakefile = pkg_dir / name
+        if lakefile.exists():
+            return bool(MATHLIB_REQUIRE_RE.search(lakefile.read_text(encoding="utf-8")))
+    return False
+
+
+def check_no_relative_mathlib_coupling(root: Path, packages: set[str]) -> list[str]:
+    """Ensure no Lakefile or manifest points at another package's ``.lake/packages/mathlib``."""
     errors: list[str] = []
-    lines = workflow_path.read_text(encoding="utf-8").splitlines()
-    in_lean_check = False
-    lean_check_indent = 0
+    for pkg in sorted(packages):
+        pkg_dir = root if pkg == "." else root / pkg
+        for filename in ("lakefile.toml", "lakefile.lean", "lake-manifest.json"):
+            target = pkg_dir / filename
+            if not target.exists():
+                continue
+            for lineno, line in enumerate(target.read_text(encoding="utf-8").splitlines(), start=1):
+                if RELATIVE_MATHLIB_RE.search(line):
+                    rel = target.relative_to(root).as_posix()
+                    errors.append(
+                        f"{rel}:{lineno}: relative .lake/packages/mathlib path is forbidden"
+                    )
+    return errors
 
-    for lineno, line in enumerate(lines, start=1):
+
+def check_no_continue_on_error(workflow_path: Path) -> list[str]:
+    """Ensure Lean verification workflows do not allow failures with continue-on-error."""
+    errors: list[str] = []
+    for lineno, line in enumerate(workflow_path.read_text(encoding="utf-8").splitlines(), start=1):
         stripped = line.strip()
         if not stripped or stripped.startswith("#"):
             continue
-        indent = len(line) - len(line.lstrip())
-        if stripped == "lean-check:":
-            in_lean_check = True
-            lean_check_indent = indent
-            continue
-        if in_lean_check:
-            if indent <= lean_check_indent:
-                in_lean_check = False
-                continue
-            if re.match(r"^continue-on-error:\s*true\b", stripped):
-                errors.append(
-                    f"{workflow_path.name}:{lineno}: lean-check must not set continue-on-error: true"
-                )
+        if CONTINUE_ON_ERROR_RE.match(stripped):
+            errors.append(
+                f"{workflow_path.name}:{lineno}: Lean verification workflow must not set continue-on-error: true"
+            )
     return errors
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Audit that all Lake packages are covered by blocking CI workflows."
+        description="Audit that all Lake packages are registered in .github/workflows/lean-matrix.yml."
     )
     parser.add_argument(
         "--root",
@@ -167,56 +158,109 @@ def main() -> int:
         default=ROOT,
         help="Repository root directory (defaults to repo root).",
     )
+    parser.add_argument(
+        "--emit-matrix",
+        action="store_true",
+        help="Print GitHub Actions matrix JSON to stdout (logs go to stderr).",
+    )
+    parser.add_argument(
+        "--package",
+        default="",
+        help="Optional single registered package path to emit when --emit-matrix is set.",
+    )
     args = parser.parse_args()
     root = args.root.resolve()
+    log_stream = sys.stderr if args.emit_matrix else sys.stdout
+
+    matrix_path = root / MATRIX_WORKFLOW
+    if not matrix_path.exists():
+        print(f"::error::Missing Lean matrix workflow: {MATRIX_WORKFLOW}", file=log_stream)
+        return 1
+
+    try:
+        entries = extract_matrix_entries(matrix_path)
+    except (ValueError, json.JSONDecodeError) as exc:
+        print(f"::error::Failed to parse {MATRIX_WORKFLOW}: {exc}", file=log_stream)
+        return 1
 
     discovered = discover_lake_packages(root)
+    registered_by_path: dict[str, dict[str, Any]] = {}
+    duplicates: list[str] = []
+    for entry in entries:
+        pkg = entry["path"]
+        if pkg in registered_by_path:
+            duplicates.append(pkg)
+        registered_by_path[pkg] = entry
 
-    covered: dict[str, str] = {}
-    for rel_wf in DEDICATED_WORKFLOWS:
+    errors: list[str] = []
+    for dup in duplicates:
+        errors.append(f"Duplicate package entry in {MATRIX_WORKFLOW}: {dup}")
+
+    for rel_wf in BLOCKING_WORKFLOWS:
         wf_path = root / rel_wf
         if not wf_path.exists():
-            print(f"::error::Missing expected CI workflow: {rel_wf}")
+            errors.append(f"Missing expected CI workflow: {rel_wf}")
+            continue
+        errors.extend(check_no_continue_on_error(wf_path))
+
+    errors.extend(check_no_relative_mathlib_coupling(root, discovered))
+
+    registered_set = set(registered_by_path)
+    uncovered = sorted(discovered - registered_set)
+    stale = sorted(registered_set - discovered)
+
+    if uncovered:
+        errors.append(
+            f"Uncovered Lake packages detected (register them in {MATRIX_WORKFLOW}): "
+            + ", ".join(uncovered)
+        )
+    if stale:
+        errors.append(
+            f"Stale Lake packages registered in {MATRIX_WORKFLOW} (no Lakefile found): "
+            + ", ".join(stale)
+        )
+
+    for pkg in sorted(discovered & registered_set):
+        pkg_dir = root if pkg == "." else root / pkg
+        actual_mathlib = package_uses_mathlib(pkg_dir)
+        declared_mathlib = registered_by_path[pkg]["mathlib"]
+        if actual_mathlib != declared_mathlib:
+            errors.append(
+                f"Mathlib flag mismatch for {pkg}: workflow has mathlib={declared_mathlib}, "
+                f"Lakefile has mathlib={actual_mathlib}"
+            )
+
+    if errors:
+        for err in errors:
+            print(f"::error::{err}", file=log_stream)
+        print(
+            f"discovered={len(discovered)} registered={len(registered_set)}",
+            file=log_stream,
+        )
+        return 1
+
+    target = _normalize_pkg(args.package)
+    selected = entries
+    if target:
+        if target not in registered_by_path:
+            print(
+                f"::error::Requested package '{target}' is not registered in {MATRIX_WORKFLOW}",
+                file=log_stream,
+            )
             return 1
-        for pkg in extract_dedicated_workflow_packages(wf_path):
-            covered[pkg] = rel_wf
+        selected = [registered_by_path[target]]
 
-    unified_path = root / UNIFIED_WORKFLOW
-    if not unified_path.exists():
-        print(f"::error::Missing unified Lean CI workflow: {UNIFIED_WORKFLOW}")
-        return 1
-    for pkg in extract_unified_workflow_packages(unified_path):
-        covered[pkg] = UNIFIED_WORKFLOW
+    print(
+        f"ok: all {len(discovered)}/{len(discovered)} Lake packages are registered in {MATRIX_WORKFLOW}:",
+        file=log_stream,
+    )
+    for entry in entries:
+        kind = "mathlib" if entry["mathlib"] else "std-only"
+        print(f"  - {entry['path']} ({kind})", file=log_stream)
 
-    web3_errors = check_web3_security_blocking(root / ".github/workflows/web3-security.yml")
-    if web3_errors:
-        for err in web3_errors:
-            print(f"::error::{err}")
-        return 1
+    if args.emit_matrix:
+        print(json.dumps({"include": selected}, separators=(",", ":")))
 
-    covered_set = set(covered)
-    uncovered = sorted(discovered - covered_set)
-    stale = sorted(covered_set - discovered)
-
-    if uncovered or stale:
-        if uncovered:
-            print(
-                "::error::Uncovered Lake packages detected (add them to .github/workflows/lean-verification.yml):"
-            )
-            for pkg in uncovered:
-                print(f"  - {pkg}")
-        if stale:
-            print(
-                "::error::Stale Lake packages registered in CI (no lakefile.toml/lakefile.lean found):"
-            )
-            for pkg in stale:
-                print(f"  - {pkg} (registered in {covered[pkg]})")
-        print(f"discovered={len(discovered)} covered={len(covered_set)}")
-        return 1
-
-    print(f"ok: all {len(discovered)}/{len(discovered)} Lake packages are covered by blocking CI:")
-    for pkg in sorted(discovered):
-        print(f"  - {pkg} -> {covered[pkg]}")
     return 0
 
 
