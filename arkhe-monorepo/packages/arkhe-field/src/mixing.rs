@@ -168,8 +168,8 @@ impl LayerMatrix {
         for i in 0..3 {
             for j in 0..3 {
                 let mut s = Cmplx::new(0.0, 0.0);
-                for k in 0..3 {
-                    s = s + self.u[k][i].conj() * self.u[k][j];
+                for row in &self.u {
+                    s = s + row[i].conj() * row[j];
                 }
                 let want = if i == j { 1.0 } else { 0.0 };
                 max = max.max((s.re - want).abs()).max(s.im.abs());

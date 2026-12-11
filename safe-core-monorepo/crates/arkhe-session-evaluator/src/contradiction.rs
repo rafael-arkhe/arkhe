@@ -1,5 +1,6 @@
 use crate::types::*;
 
+/// Struct `ContradictionDetector`.
 pub struct ContradictionDetector;
 
 impl Default for ContradictionDetector {
@@ -17,6 +18,7 @@ const NEGATION_PAIRS: &[(&str, &str)] = &[
 ];
 
 impl ContradictionDetector {
+    /// Method `score`.
     pub async fn score(&self, trajectory: &SessionTrajectory) -> DimensionScore {
         let mut contradictions = Vec::new();
         let mut evidence = Vec::new();

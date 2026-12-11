@@ -328,11 +328,7 @@ impl ConsciousnessGovernanceBridge {
         }
 
         // Constitutional invariants must be preserved
-        if !self.check_constitutional_consciousness(&proposed_assessment) {
-            return false;
-        }
-
-        true
+        self.check_constitutional_consciousness(&proposed_assessment)
     }
 
     /// Record a consciousness assessment in the bridge's history.

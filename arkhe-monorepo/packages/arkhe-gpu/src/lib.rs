@@ -55,6 +55,7 @@
 //! integração FFI [`tests/gpu_kernel.rs`]. Zero `unsafe`; zero dependências
 //! externas novas no core.
 
+#![warn(missing_docs)]
 pub mod audit;
 pub mod backend;
 pub mod governance;

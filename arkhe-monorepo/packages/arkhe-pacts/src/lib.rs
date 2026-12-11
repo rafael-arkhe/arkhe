@@ -33,6 +33,7 @@
 //! 972-ARKHE-BITCOIN. Este crate testa as *propriedades* do compromisso, não a
 //! criptografia da assinatura.
 
+#![warn(missing_docs)]
 use rand::RngCore;
 use sha2::{Digest, Sha256};
 use std::time::{SystemTime, UNIX_EPOCH};

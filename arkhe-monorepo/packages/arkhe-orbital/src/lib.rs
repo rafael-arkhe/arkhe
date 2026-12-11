@@ -13,6 +13,7 @@
 //! O [`OrbitalOrchestrator`] combina os quatro: política estável → modo do
 //! pêndulo → especialista → migração titânica.
 
+#![warn(missing_docs)]
 pub mod decagonal_field;
 pub mod hexagonal_core;
 pub mod lunar_swarm;

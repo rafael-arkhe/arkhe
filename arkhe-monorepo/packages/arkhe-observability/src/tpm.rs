@@ -12,6 +12,7 @@
 //! [`load`] returns `None` and the bridge runs unanchored, logging the reason.
 //! This keeps the bridge functional on CI and non-TPM hosts.
 
+#[cfg(target_os = "windows")]
 use sha3::{Digest, Sha3_256};
 
 /// TPM-provided anchor material attached to an

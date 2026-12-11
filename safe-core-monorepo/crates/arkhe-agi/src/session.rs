@@ -1,6 +1,6 @@
 //! Histórico de sessão — mantém estado entre turnos.
 
-use arkhe_inference::{ChatMessage, ChatRole, TokenUsage};
+use arkhe_inference::{ChatMessage, TokenUsage};
 use std::collections::VecDeque;
 
 const MAX_HISTORY_TURNS: usize = 100;
@@ -15,6 +15,7 @@ pub struct SessionHistory {
 }
 
 impl SessionHistory {
+    /// Associated function `new`.
     pub fn new(session_id: &str) -> Self {
         Self {
             session_id: session_id.to_string(),
@@ -24,15 +25,19 @@ impl SessionHistory {
         }
     }
 
+    /// Method `session_id`.
     pub fn session_id(&self) -> &str {
         &self.session_id
     }
+    /// Method `turn_count`.
     pub fn turn_count(&self) -> u64 {
         self.turn_count
     }
+    /// Method `total_usage`.
     pub fn total_usage(&self) -> &TokenUsage {
         &self.total_usage
     }
+    /// Method `messages`.
     pub fn messages(&self) -> &VecDeque<ChatMessage> {
         &self.messages
     }

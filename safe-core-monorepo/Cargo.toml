@@ -127,6 +127,13 @@ bs58 = "0.5"
 serde-big-array = "0.5"
 
 
+[workspace.lints.rust]
+unsafe_code = "warn"
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
 [profile.release]
 opt-level = 3
 lto = true

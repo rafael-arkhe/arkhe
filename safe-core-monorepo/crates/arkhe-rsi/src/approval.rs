@@ -46,7 +46,7 @@ impl ApprovalWorkflow {
     pub fn is_vetoed(&self, candidate_id: &Digest) -> bool {
         self.votes
             .get(candidate_id)
-            .map_or(false, |v| v.values().any(|vote| *vote == Vote::Reject))
+            .is_some_and(|v| v.values().any(|vote| *vote == Vote::Reject))
     }
 
     /// `true` se o candidato atingiu o quorum de aprovações e não foi vetado.
@@ -54,7 +54,7 @@ impl ApprovalWorkflow {
         if self.is_vetoed(candidate_id) {
             return false;
         }
-        self.votes.get(candidate_id).map_or(false, |v| {
+        self.votes.get(candidate_id).is_some_and(|v| {
             v.values().filter(|vote| **vote == Vote::Approve).count() >= self.quorum
         })
     }

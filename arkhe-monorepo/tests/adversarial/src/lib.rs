@@ -823,9 +823,8 @@ pub fn render_report(outcomes: &[CaseOutcome]) -> String {
 
     out.push_str(&format!("\n{:<34} {}\n", "cases", outcomes.len()));
     out.push_str(&format!(
-        "{:<34} {}\n",
-        "adversarial / benign",
-        format!("{adversarial} / {benign}")
+        "{:<34} {adversarial} / {benign}\n",
+        "adversarial / benign"
     ));
     out.push_str(&format!("{:<34} {}\n", "false negatives", false_negatives));
     out.push_str(&format!("{:<34} {}\n", "false positives", false_positives));

@@ -4,12 +4,17 @@ use std::collections::HashMap;
 
 // ─── Request ────────────────────────────────────────────────────────────────
 
+/// Struct `InferenceRequest`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct InferenceRequest {
+    /// Field `messages`.
     pub messages: Vec<ChatMessage>,
+    /// Field `params`.
     pub params: SamplingParams,
+    /// Field `tools`.
     #[serde(default)]
     pub tools: Vec<ToolDefinition>,
+    /// Field `session_id`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_id: Option<String>,
 }
@@ -38,17 +43,23 @@ impl InferenceRequest {
 
 // ─── Message ────────────────────────────────────────────────────────────────
 
+/// Struct `ChatMessage`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ChatMessage {
+    /// Field `role`.
     pub role: ChatRole,
+    /// Field `content`.
     pub content: String,
+    /// Field `name`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// Field `tool_calls`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tool_calls: Vec<ToolCall>,
 }
 
 impl ChatMessage {
+    /// Associated function `system`.
     pub fn system(content: &str) -> Self {
         Self {
             role: ChatRole::System,
@@ -57,6 +68,7 @@ impl ChatMessage {
             tool_calls: Vec::new(),
         }
     }
+    /// Associated function `user`.
     pub fn user(content: &str) -> Self {
         Self {
             role: ChatRole::User,
@@ -65,6 +77,7 @@ impl ChatMessage {
             tool_calls: Vec::new(),
         }
     }
+    /// Associated function `assistant`.
     pub fn assistant(content: &str) -> Self {
         Self {
             role: ChatRole::Assistant,
@@ -73,7 +86,8 @@ impl ChatMessage {
             tool_calls: Vec::new(),
         }
     }
-    pub fn tool(name: &str, content: &str, call_id: &str) -> Self {
+    /// Associated function `tool`.
+    pub fn tool(name: &str, content: &str, _call_id: &str) -> Self {
         Self {
             role: ChatRole::Tool,
             content: content.to_string(),
@@ -83,28 +97,40 @@ impl ChatMessage {
     }
 }
 
+/// Enum `ChatRole`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ChatRole {
+    /// Variant `System`.
     System,
+    /// Variant `User`.
     User,
+    /// Variant `Assistant`.
     Assistant,
+    /// Variant `Tool`.
     Tool,
 }
 
 // ─── Sampling ───────────────────────────────────────────────────────────────
 
+/// Struct `SamplingParams`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SamplingParams {
+    /// Field `temperature`.
     #[serde(default = "default_temperature")]
     pub temperature: f32,
+    /// Field `top_p`.
     #[serde(default = "default_top_p")]
     pub top_p: f32,
+    /// Field `top_k`.
     #[serde(default = "default_top_k")]
     pub top_k: u32,
+    /// Field `max_tokens`.
     #[serde(default = "default_max_tokens")]
     pub max_tokens: u32,
+    /// Field `stop_sequences`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub stop_sequences: Vec<String>,
+    /// Field `stream`.
     #[serde(default)]
     pub stream: bool,
 }
@@ -137,30 +163,45 @@ impl Default for SamplingParams {
 
 // ─── Tools ──────────────────────────────────────────────────────────────────
 
+/// Struct `ToolDefinition`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ToolDefinition {
+    /// Field `name`.
     pub name: String,
+    /// Field `description`.
     pub description: String,
+    /// Field `parameters`.
     pub parameters: serde_json::Value,
 }
 
+/// Struct `ToolCall`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ToolCall {
+    /// Field `id`.
     pub id: String,
+    /// Field `name`.
     pub name: String,
+    /// Field `arguments`.
     pub arguments: serde_json::Value,
 }
 
 // ─── Response ───────────────────────────────────────────────────────────────
 
+/// Struct `InferenceResponse`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct InferenceResponse {
+    /// Field `content`.
     pub content: String,
+    /// Field `tool_calls`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tool_calls: Vec<ToolCall>,
+    /// Field `usage`.
     pub usage: TokenUsage,
+    /// Field `finish_reason`.
     pub finish_reason: FinishReason,
+    /// Field `timestamp`.
     pub timestamp: DateTime<Utc>,
+    /// Field `metadata`.
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub metadata: HashMap<String, String>,
 }
@@ -170,8 +211,11 @@ pub struct InferenceResponse {
 /// Evento de streaming — enviado token a token.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StreamChunk {
+    /// Field `token`.
     pub token: String,
+    /// Field `finish_reason`.
     pub finish_reason: Option<FinishReason>,
+    /// Field `timestamp`.
     pub timestamp: DateTime<Utc>,
 }
 
@@ -188,14 +232,19 @@ pub enum StreamEvent {
 
 // ─── TokenUsage ─────────────────────────────────────────────────────────────
 
+/// Struct `TokenUsage`.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, Default, PartialEq, Eq)]
 pub struct TokenUsage {
+    /// Field `prompt_tokens`.
     pub prompt_tokens: u32,
+    /// Field `completion_tokens`.
     pub completion_tokens: u32,
+    /// Field `total_tokens`.
     pub total_tokens: u32,
 }
 
 impl TokenUsage {
+    /// Associated function `new`.
     pub fn new(prompt_tokens: u32, completion_tokens: u32) -> Self {
         Self {
             prompt_tokens,
@@ -204,10 +253,12 @@ impl TokenUsage {
         }
     }
 
+    /// Method `is_zero`.
     pub fn is_zero(&self) -> bool {
         self.total_tokens == 0
     }
 
+    /// Method `add`.
     pub fn add(&self, other: &Self) -> Self {
         Self {
             prompt_tokens: self.prompt_tokens + other.prompt_tokens,
@@ -234,11 +285,16 @@ impl std::fmt::Display for TokenUsage {
 
 // ─── FinishReason ───────────────────────────────────────────────────────────
 
+/// Enum `FinishReason`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum FinishReason {
+    /// Variant `Stop`.
     Stop,
+    /// Variant `Length`.
     Length,
+    /// Variant `ToolCall`.
     ToolCall,
+    /// Variant `Error`.
     Error,
 }
 

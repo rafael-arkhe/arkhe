@@ -125,10 +125,6 @@ impl PromptInjectionDetector {
     }
 }
 
-fn new_regex(pattern: &str) -> Regex {
-    Regex::new(pattern).unwrap_or_else(|_| Regex::new(r"$^").unwrap())
-}
-
 impl Default for PromptInjectionDetector {
     fn default() -> Self {
         Self::new()

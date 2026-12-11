@@ -10,6 +10,7 @@ const W_CONTRA: f32 = 0.25;
 const W_VALID: f32 = 0.20;
 const W_ARTIF: f32 = 0.25;
 
+/// Struct `SessionEvaluator`.
 pub struct SessionEvaluator {
     causal: CausalConsistencyScorer,
     contradiction: ContradictionDetector,
@@ -18,6 +19,7 @@ pub struct SessionEvaluator {
 }
 
 impl SessionEvaluator {
+    /// Associated function `new`.
     pub fn new() -> Self {
         Self {
             causal: CausalConsistencyScorer,
@@ -27,6 +29,7 @@ impl SessionEvaluator {
         }
     }
 
+    /// Method `evaluate`.
     pub async fn evaluate(&self, trajectory: &SessionTrajectory) -> EvaluationResult {
         info!(session = %trajectory.id, turns = trajectory.turns.len(), "Evaluating session");
 

@@ -34,6 +34,7 @@
 //! problema de protocolo (ex.: PVSS/verifiable secret sharing distribuído) fora
 //! do escopo deste bloco.
 
+#![warn(missing_docs)]
 use curve25519_dalek::{
     constants::RISTRETTO_BASEPOINT_POINT, ristretto::RistrettoPoint, scalar::Scalar,
     traits::Identity,

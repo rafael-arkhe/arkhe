@@ -15,15 +15,27 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 use thiserror::Error;
 
+/// Enum `HealthError`.
 #[derive(Debug, Error)]
 pub enum HealthError {
+    /// Variant `Timeout`.
     #[error("check timed out after {duration:?}")]
-    Timeout { duration: Duration },
+    Timeout {
+        /// Elapsed timeout duration.
+        duration: Duration,
+    },
 
+    /// Variant `DependencyUnhealthy`.
     #[error("dependency '{name}' is unhealthy: {reason}")]
-    DependencyUnhealthy { name: String, reason: String },
+    DependencyUnhealthy {
+        /// Dependency name.
+        name: String,
+        /// Reason the dependency is unhealthy.
+        reason: String,
+    },
 }
 
+/// Type alias `HealthResult`.
 pub type HealthResult<T> = Result<T, HealthError>;
 
 /// Status de saúde.
@@ -120,6 +132,7 @@ pub struct HealthChecker {
 }
 
 impl HealthChecker {
+    /// Associated function `new`.
     pub fn new(version: &str) -> Self {
         Self {
             components: Vec::new(),
@@ -186,6 +199,7 @@ pub struct FnHealthCheck {
 }
 
 impl FnHealthCheck {
+    /// Associated function `new`.
     pub fn new<F1, F2>(name: &str, liveness: F1, readiness: F2) -> Self
     where
         F1: Fn() -> CheckResult + Send + Sync + 'static,
@@ -223,6 +237,7 @@ pub fn healthy(component: &str, message: &str) -> CheckResult {
     }
 }
 
+/// Function `unhealthy`.
 pub fn unhealthy(component: &str, message: &str) -> CheckResult {
     CheckResult {
         component: component.into(),
@@ -234,6 +249,7 @@ pub fn unhealthy(component: &str, message: &str) -> CheckResult {
     }
 }
 
+/// Function `degraded`.
 pub fn degraded(component: &str, message: &str) -> CheckResult {
     CheckResult {
         component: component.into(),

@@ -17,6 +17,7 @@ use arkhe_recurrency::{ArousalRegime, RecurrencyEngine, RecurrencyTicket, Stimul
 use nalgebra::DVector;
 use tonic::{Request, Response, Status};
 
+#[allow(clippy::result_large_err)]
 pub mod proto {
     tonic::include_proto!("arkhe.recurrency.v1");
 }

@@ -1,3 +1,4 @@
+#![warn(missing_docs)]
 #![cfg_attr(not(feature = "std"), no_std)]
 #![deny(unsafe_code)]
 //! # ARKHE PoTT — Proof-of-Transit Timestamping (substrate `924-POTT-INTERPLANETARY-TRANSPORT`)

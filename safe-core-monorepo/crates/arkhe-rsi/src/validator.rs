@@ -3,7 +3,7 @@
 //! Roda antes do `Evaluator`: se o candidato nem compila, não faz sentido
 //! gastar tempo rodando testes/benchmarks em sandbox por trás dele.
 
-use crate::process_timeout::run_with_timeout;
+use crate::process_timeout::run_with_timeout_env_removed;
 use crate::workspace::isolate;
 use arkhe_rsi_core::{Artifact, RsiError, ValidationReport};
 use serde_json::Value;
@@ -53,8 +53,13 @@ impl RustClippyValidator {
     ) -> Result<(bool, Vec<String>, Vec<String>), RsiError> {
         let mut full_args = args.to_vec();
         full_args.push("--message-format=json");
-        let (success, stdout, _stderr) =
-            run_with_timeout("cargo", &full_args, Some(workspace), self.timeout)?;
+        let (success, stdout, _stderr) = run_with_timeout_env_removed(
+            "cargo",
+            &full_args,
+            Some(workspace),
+            &["RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS"],
+            self.timeout,
+        )?;
 
         let mut errors = Vec::new();
         let mut warnings = Vec::new();

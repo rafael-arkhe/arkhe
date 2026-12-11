@@ -1,6 +1,7 @@
 use crate::types::*;
 use regex::Regex;
 
+/// Struct `ValidationDetector`.
 pub struct ValidationDetector {
     patterns: Vec<Regex>,
 }
@@ -12,6 +13,7 @@ impl Default for ValidationDetector {
 }
 
 impl ValidationDetector {
+    /// Associated function `new`.
     pub fn new() -> Self {
         Self {
             patterns: [
@@ -27,6 +29,7 @@ impl ValidationDetector {
         }
     }
 
+    /// Method `score`.
     pub async fn score(&self, trajectory: &SessionTrajectory) -> DimensionScore {
         let assistant: Vec<&Turn> = trajectory
             .turns

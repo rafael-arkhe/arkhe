@@ -167,7 +167,7 @@ fn attestation_over(model: &[u8]) -> (String, String) {
     }
     let tree_size = tree.len();
     let root_hex = encode_hex(&merkle_root_from_leaves(&leaves));
-    let proof_hex = encode_hex(&tree.prove_inclusion(leaf_index as usize).as_bytes());
+    let proof_hex = encode_hex(tree.prove_inclusion(leaf_index as usize).as_bytes());
 
     // O digest que a atestação declara: a API real, sobre os bytes do payload.
     let digest_hex = model_digest(&payload);

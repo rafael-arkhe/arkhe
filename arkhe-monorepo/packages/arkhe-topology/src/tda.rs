@@ -137,7 +137,7 @@ impl TdaEngine {
         let edges_in = self.edges_sorted().iter().take_while(|e| e.w <= r).count();
         // Betti-1 = E - V + C (fórmula de Euler para complexo clique de grau 1).
         let cycles = edges_in + components - n;
-        (components, cycles.max(0))
+        (components, cycles)
     }
 
     /// Diagrama de persistência 0-dimensional (nascimento/morte por union-find).

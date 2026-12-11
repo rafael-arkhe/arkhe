@@ -5,6 +5,7 @@ use chrono::{DateTime, Duration, Utc};
 use dashmap::DashMap;
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
+#[cfg(test)]
 use std::sync::Arc;
 
 /// Configuração de rate limit.
@@ -43,10 +44,6 @@ struct RateLimitState {
 }
 
 impl RateLimitState {
-    fn new() -> Self {
-        Self::default()
-    }
-
     /// Remove timestamps fora da janela.
     fn prune(&mut self, window: Duration) {
         let cutoff = Utc::now() - window;

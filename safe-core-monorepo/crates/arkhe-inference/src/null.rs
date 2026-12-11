@@ -14,6 +14,7 @@ pub struct NullEngine {
 }
 
 impl NullEngine {
+    /// Associated function `new`.
     pub fn new(model_id: ModelId) -> Self {
         Self {
             model_id,

@@ -31,7 +31,5 @@ hex = "0.4"
 # features, so the library itself only ever needs `sync`.
 tokio = { version = "1", features = ["sync", "rt", "macros"] }
 
-[lints.rust]
-# Mirrors `#![forbid(unsafe_code)]` in `src/lib.rs`; there is no unsafe block
-# anywhere in this crate and none is permitted.
-unsafe_code = "forbid"
+[lints]
+workspace = true

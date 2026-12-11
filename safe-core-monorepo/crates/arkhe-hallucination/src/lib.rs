@@ -61,6 +61,7 @@ impl Default for HallucinationDetector {
 }
 
 impl HallucinationDetector {
+    /// Associated function `new`.
     pub fn new(threshold: f32) -> Self {
         Self { threshold }
     }

@@ -2,6 +2,7 @@ use crate::types::*;
 use std::collections::HashSet;
 use tracing::debug;
 
+/// Struct `CausalConsistencyScorer`.
 pub struct CausalConsistencyScorer;
 
 impl Default for CausalConsistencyScorer {
@@ -23,13 +24,14 @@ const CAUSAL_PATTERNS: &[(&str, CausalRelation)] = &[
 ];
 
 impl CausalConsistencyScorer {
+    /// Method `score`.
     pub async fn score(&self, trajectory: &SessionTrajectory) -> DimensionScore {
         let mut links = Vec::new();
         for turn in &trajectory.turns {
             let text = turn.content.to_lowercase();
             for (pattern, relation) in CAUSAL_PATTERNS {
                 if text.contains(pattern) {
-                    if let Some(prev) = trajectory.turns.iter().filter(|t| t.id != turn.id).last() {
+                    if let Some(prev) = trajectory.turns.iter().rfind(|t| t.id != turn.id) {
                         links.push(CausalLink {
                             from_turn: prev.id.clone(),
                             to_turn: turn.id.clone(),

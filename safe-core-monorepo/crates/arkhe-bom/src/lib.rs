@@ -5,62 +5,97 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
+/// Struct `Component`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Component {
+    /// Field `name`.
     pub name: String,
+    /// Field `version`.
     pub version: String,
+    /// Field `component_type`.
     pub component_type: ComponentType,
+    /// Field `purl`.
     pub purl: Option<String>,
+    /// Field `hashes`.
     pub hashes: Vec<HashEntry>,
+    /// Field `licenses`.
     pub licenses: Vec<LicenseEntry>,
+    /// Field `properties`.
     pub properties: HashMap<String, String>,
 }
 
+/// Enum `ComponentType`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ComponentType {
+    /// Variant `Library`.
     Library,
+    /// Variant `Model`.
     Model,
+    /// Variant `Dataset`.
     Dataset,
+    /// Variant `Container`.
     Container,
+    /// Variant `Firmware`.
     Firmware,
 }
 
+/// Struct `HashEntry`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HashEntry {
+    /// Field `alg`.
     pub alg: String,
+    /// Field `content`.
     pub content: String,
 }
 
+/// Struct `LicenseEntry`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LicenseEntry {
+    /// Field `id`.
     pub id: Option<String>,
+    /// Field `name`.
     pub name: Option<String>,
 }
 
+/// Struct `Bom`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Bom {
+    /// Field `bom_format`.
     pub bom_format: String,
+    /// Field `spec_version`.
     pub spec_version: String,
+    /// Field `serial_number`.
     pub serial_number: String,
+    /// Field `version`.
     pub version: u32,
+    /// Field `components`.
     pub components: Vec<Component>,
+    /// Field `metadata`.
     pub metadata: BomMetadata,
 }
 
+/// Struct `BomMetadata`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BomMetadata {
+    /// Field `timestamp`.
     pub timestamp: String,
+    /// Field `tools`.
     pub tools: Vec<ToolEntry>,
+    /// Field `component`.
     pub component: Option<Component>,
 }
 
+/// Struct `ToolEntry`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ToolEntry {
+    /// Field `name`.
     pub name: String,
+    /// Field `version`.
     pub version: Option<String>,
 }
 
 impl Bom {
+    /// Associated function `new`.
     pub fn new() -> Self {
         Self {
             bom_format: "CycloneDX".into(),
@@ -79,10 +114,12 @@ impl Bom {
         }
     }
 
+    /// Method `add_component`.
     pub fn add_component(&mut self, component: Component) {
         self.components.push(component);
     }
 
+    /// Method `to_json`.
     pub fn to_json(&self) -> serde_json::Result<String> {
         serde_json::to_string_pretty(&serde_json::json!({
             "bomFormat": self.bom_format,
@@ -94,6 +131,7 @@ impl Bom {
         }))
     }
 
+    /// Method `verify_integrity`.
     pub fn verify_integrity(&self) -> Vec<String> {
         let mut issues = Vec::new();
         for comp in &self.components {

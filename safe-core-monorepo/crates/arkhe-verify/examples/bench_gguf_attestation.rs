@@ -58,6 +58,7 @@ fn sub_live_bytes(delta: usize) {
     }
 }
 
+#[allow(unsafe_code)]
 unsafe impl GlobalAlloc for CountingAlloc {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         let ptr = unsafe { System.alloc(layout) };

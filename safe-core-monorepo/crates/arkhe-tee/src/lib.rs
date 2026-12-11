@@ -32,6 +32,7 @@
 //! platform; the tests exercise only the pure logic, the offline cache path, and
 //! — through `dcap_qvl` — the rejection of malformed quotes. See `README.md`.
 
+#![deny(unsafe_code)]
 #![warn(missing_docs)]
 
 pub mod binding;

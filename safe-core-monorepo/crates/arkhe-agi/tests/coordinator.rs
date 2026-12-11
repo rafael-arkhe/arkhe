@@ -1,11 +1,10 @@
 use arkhe_agi::{AgiCoordinator, FetchUrlTool, SessionHistory};
 use arkhe_core::{AlwaysAllowVerifier, InMemoryAgentMemory};
 use arkhe_inference::{
-    ChatMessage, FinishReason, InferenceEngine, InferenceRequest, InferenceResponse,
-    InferenceResult, ModelId, NullEngine, TokenUsage, ToolCall,
+    FinishReason, InferenceEngine, InferenceRequest, InferenceResponse, InferenceResult, ModelId,
+    NullEngine, TokenUsage, ToolCall,
 };
 use arkhe_orcid::{OrcidClient, OrcidId};
-use arkhe_reflector_agent::ReflectorAgent;
 use arkhe_session_evaluator::SessionEvaluator;
 use std::sync::Arc;
 

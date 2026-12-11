@@ -30,6 +30,7 @@
 //!   painel reporta **cobertura de invariantes testados**, não prova de soberania.
 //! * Zero `unsafe` (`unsafe_code = deny`).
 
+#![warn(missing_docs)]
 pub mod anth;
 pub mod arkhe;
 pub mod mev;

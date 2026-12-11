@@ -14,5 +14,5 @@ arkhe-ecdsa-mitm = { path = "../arkhe-ecdsa-mitm" }
 k256 = { version = "0.13", features = ["ecdsa", "std"] }
 rand = "0.8"
 
-[lints.rust]
-unsafe_code = "deny"
+[lints]
+workspace = true

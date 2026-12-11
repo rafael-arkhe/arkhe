@@ -120,7 +120,7 @@ mod tests {
             },
         };
 
-        assert_eq!(bundle.is_revoked(&revoked).unwrap(), true);
+        assert!(bundle.is_revoked(&revoked).unwrap());
         assert!(!bundle.is_valid(&revoked));
     }
 

@@ -17,6 +17,7 @@
 //!
 //! Decisão: ADR-002 (`docs/ADR-002-xloop-metric-field.md`).
 
+#![warn(missing_docs)]
 pub mod objective_field;
 pub mod temporal_field;
 

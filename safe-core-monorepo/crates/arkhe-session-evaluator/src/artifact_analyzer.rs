@@ -1,5 +1,6 @@
 use crate::types::*;
 
+/// Struct `ArtifactAnalyzer`.
 pub struct ArtifactAnalyzer;
 impl Default for ArtifactAnalyzer {
     fn default() -> Self {
@@ -18,6 +19,7 @@ const CODE_INDICATORS: &[&str] = &[
 const TEST_INDICATORS: &[&str] = &["#[cfg(test)]", "#[test]", "assert_eq!", "assert!"];
 
 impl ArtifactAnalyzer {
+    /// Method `score`.
     pub async fn score(&self, trajectory: &SessionTrajectory) -> DimensionScore {
         let code: Vec<&Artifact> = trajectory
             .artifacts

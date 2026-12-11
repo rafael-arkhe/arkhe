@@ -26,5 +26,5 @@ tonic-build = "0.12"
 # Self-contained protoc so the proto compiles on any host, not just this one.
 protoc-bin-vendored = "3"
 
-[lints.rust]
-unsafe_code = "deny"
+[lints]
+workspace = true

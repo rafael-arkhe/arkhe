@@ -13,6 +13,7 @@ pub struct ReflectorAgent<I: InferenceEngine> {
 }
 
 impl<I: InferenceEngine> ReflectorAgent<I> {
+    /// Associated function `new`.
     pub fn new(inference: std::sync::Arc<I>) -> Self {
         Self {
             _inference: inference,
@@ -20,6 +21,7 @@ impl<I: InferenceEngine> ReflectorAgent<I> {
         }
     }
 
+    /// Associated function `with_config`.
     pub fn with_config(inference: std::sync::Arc<I>, config: ReflectorConfig) -> Self {
         Self {
             _inference: inference,

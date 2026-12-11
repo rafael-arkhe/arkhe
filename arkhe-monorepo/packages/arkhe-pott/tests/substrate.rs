@@ -33,7 +33,9 @@ fn appendix_a_bytes() -> Vec<u8> {
     let compact: String = APPENDIX_A_HEX.split_whitespace().collect();
     compact
         .as_bytes()
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|pair| {
             u8::from_str_radix(core::str::from_utf8(pair).expect("ascii"), 16).expect("hex")
         })

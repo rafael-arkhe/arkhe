@@ -152,7 +152,7 @@ mod tests {
             vec![0, 0, 0, 5, b'h', b'e'], // declares 5-byte sender_id, only 2 follow
             vec![255u8; 4]
                 .into_iter()
-                .chain(std::iter::repeat(0u8).take(2))
+                .chain(std::iter::repeat_n(0u8, 2))
                 .collect(),
             (0..300u32).map(|i| (i % 256) as u8).collect(),
             vec![0, 0, 0, 1, 0xFF], // 1-byte sender_id that isn't valid UTF-8 continuation on its own... still must not panic

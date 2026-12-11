@@ -35,6 +35,7 @@
 //! `I534A..E` + `I535A`), kernel exit 0 — verificado neste crate pelo teste de
 //! integração FFI. Zero `unsafe`; zero dependências externas novas.
 
+#![warn(missing_docs)]
 pub mod gate;
 
 pub use gate::{

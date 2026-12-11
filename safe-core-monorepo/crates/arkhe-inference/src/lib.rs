@@ -1,10 +1,17 @@
+//! Crate documentation.
+
 #![warn(missing_docs)]
 #![deny(unsafe_code)]
 
+/// Module `engine`.
 pub mod engine;
+/// Module `error`.
 pub mod error;
+/// Module `null`.
 pub mod null;
+/// Module `registry`.
 pub mod registry;
+/// Module `types`.
 pub mod types;
 
 #[cfg(feature = "mistralrs-backend")]
@@ -25,4 +32,5 @@ pub use types::{
     StreamChunk, StreamEvent, TokenUsage, ToolCall, ToolDefinition,
 };
 
+/// Type alias `InferenceResult`.
 pub type InferenceResult<T> = Result<T, InferenceError>;

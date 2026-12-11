@@ -9,18 +9,22 @@ pub struct ModelId {
 }
 
 impl ModelId {
+    /// Associated function `new`.
     pub fn new(family: &str, name: &str) -> Self {
         Self {
             family: family.to_string(),
             name: name.to_string(),
         }
     }
+    /// Method `family`.
     pub fn family(&self) -> &str {
         &self.family
     }
+    /// Method `name`.
     pub fn name(&self) -> &str {
         &self.name
     }
+    /// Method `as_str`.
     pub fn as_str(&self) -> String {
         format!("{}/{}", self.family, self.name)
     }
@@ -32,22 +36,35 @@ impl fmt::Display for ModelId {
     }
 }
 
+/// Enum `BackendType`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum BackendType {
+    /// Variant `Null`.
     Null,
+    /// Variant `MistralRs`.
     MistralRs,
+    /// Variant `Candle`.
     Candle,
+    /// Variant `LlamaCpp`.
     LlamaCpp,
+    /// Variant `Remote`.
     Remote,
 }
 
+/// Struct `ModelCapabilities`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ModelCapabilities {
+    /// Field `chat`.
     pub chat: bool,
+    /// Field `completion`.
     pub completion: bool,
+    /// Field `tools`.
     pub tools: bool,
+    /// Field `vision`.
     pub vision: bool,
+    /// Field `streaming`.
     pub streaming: bool,
+    /// Field `max_context_tokens`.
     pub max_context_tokens: u32,
 }
 
@@ -64,18 +81,27 @@ impl Default for ModelCapabilities {
     }
 }
 
+/// Struct `ModelLicense`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ModelLicense {
+    /// Field `name`.
     pub name: String,
+    /// Field `commercial_use`.
     pub commercial_use: bool,
 }
 
+/// Struct `ModelEntry`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ModelEntry {
+    /// Field `id`.
     pub id: ModelId,
+    /// Field `backend`.
     pub backend: BackendType,
+    /// Field `capabilities`.
     pub capabilities: ModelCapabilities,
+    /// Field `license`.
     pub license: ModelLicense,
+    /// Field `path`.
     pub path: Option<String>,
 }
 
@@ -85,22 +111,27 @@ pub struct ModelRegistry {
 }
 
 impl ModelRegistry {
+    /// Associated function `new`.
     pub fn new() -> Self {
         Self { models: Vec::new() }
     }
 
+    /// Method `register`.
     pub fn register(&mut self, entry: ModelEntry) {
         self.models.push(entry);
     }
 
+    /// Method `get`.
     pub fn get(&self, id: &ModelId) -> Option<&ModelEntry> {
         self.models.iter().find(|m| &m.id == id)
     }
 
+    /// Method `list`.
     pub fn list(&self) -> &[ModelEntry] {
         &self.models
     }
 
+    /// Method `find_by_backend`.
     pub fn find_by_backend(&self, backend: BackendType) -> Vec<&ModelEntry> {
         self.models
             .iter()

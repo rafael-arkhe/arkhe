@@ -20,14 +20,11 @@ use arkhe_geometric_verifier::{
     provenance_graph::{self, ProvenanceEdge, ProvenanceError, ProvenanceNode},
     GeometricVerifier, TypedGraph,
 };
-use arkhe_inference::{
-    ChatMessage, ChatRole, FinishReason, InferenceEngine, InferenceRequest, InferenceResponse,
-};
+use arkhe_inference::{ChatMessage, ChatRole, FinishReason, InferenceEngine, InferenceRequest};
 use arkhe_orcid::{OrcidClient, OrcidError, OrcidId, OrcidVerification};
-use arkhe_reflector_agent::ReflectorAgent;
 use arkhe_session_evaluator::{SessionEvaluator, SessionTrajectory};
 use std::sync::Arc;
-use tracing::{error, info, warn};
+use tracing::{info, warn};
 
 /// Coordenador AGI — ponto central de orquestração.
 ///

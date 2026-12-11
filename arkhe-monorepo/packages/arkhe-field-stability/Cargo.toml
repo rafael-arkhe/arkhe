@@ -24,10 +24,6 @@ chrono = "0.4"
 # Mock HTTP para os testes do cliente MCP (mcp_stub.rs).
 wiremock = "0.6"
 
-[lints.rust]
-unsafe_code = "deny"
-missing_docs = "warn"
-
 [features]
 # Binários de experimento E1–E4 — desativados por padrão para não inflar o
 # binário de produção. Ativar com `--features experiments`.
@@ -55,3 +51,6 @@ required-features = ["experiments"]
 
 # Nota: `[profile.release]` não é declarado aqui — o workspace raiz já
 # define lto/opt-level/strip para todos os membros.
+
+[lints]
+workspace = true
