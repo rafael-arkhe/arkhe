@@ -38,7 +38,7 @@ jobs:
           node-version: "22"
       - name: Validate pt-BR / en-US catalog parity and glossary
         run: node arkhe-monorepo/tools/ci/check_i18n_catalogs.mjs
-      - uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659 # v1.17.0
+      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
       - name: Test arkhe-l10n in default pt-BR and ARKHE_LANG=en-US
         working-directory: safe-core-monorepo
         run: |
