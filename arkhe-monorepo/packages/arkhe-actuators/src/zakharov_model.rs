@@ -54,16 +54,15 @@ impl ZakharovSaturation {
         let nonlinear_coupling = self.density_cavity_depth * self.langmuir_amplitude;
 
         // Langmuir equation driven by the pump (DPDM / retrocausal signal).
-        let drive =
-            pump_amplitude - damping * self.langmuir_amplitude
-                - nonlinear_coupling * self.ion_acoustic_amplitude;
+        let drive = pump_amplitude
+            - damping * self.langmuir_amplitude
+            - nonlinear_coupling * self.ion_acoustic_amplitude;
         self.langmuir_amplitude += drive * dt;
 
         // Ion-acoustic equation (density) driven by the ponderomotive force.
         let ponderomotive_force = -0.5 * self.langmuir_amplitude.powi(2);
-        let ion_oscillation =
-            (self.electron_temp_ev / self.ion_temp_ev.max(1e-12)).sqrt()
-                * self.density_cavity_depth;
+        let ion_oscillation = (self.electron_temp_ev / self.ion_temp_ev.max(1e-12)).sqrt()
+            * self.density_cavity_depth;
         self.density_cavity_depth += (ponderomotive_force - ion_oscillation) * dt;
 
         // Saturation: clamp the Langmuir amplitude at wave breaking and
@@ -105,7 +104,10 @@ mod tests {
         }
         assert!(z.langmuir_amplitude > 0.9);
         assert!(z.langmuir_amplitude <= z.wave_breaking_limit + 1e-12);
-        assert!(z.ion_acoustic_amplitude > 0.0, "excess cascades into k-modes");
+        assert!(
+            z.ion_acoustic_amplitude > 0.0,
+            "excess cascades into k-modes"
+        );
     }
 
     #[test]

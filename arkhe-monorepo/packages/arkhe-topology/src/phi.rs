@@ -25,7 +25,10 @@ impl PhiCoherence {
     ///   avaliações estão no ponto giratório Θ = 1/√3 (Gap-1);
     /// - satura em 0.9999 quando todas as avaliações são perfeitas.
     pub fn analyze(invariants: &[f64]) -> Self {
-        assert!(!invariants.is_empty(), "pelo menos um invariante é obrigatório");
+        assert!(
+            !invariants.is_empty(),
+            "pelo menos um invariante é obrigatório"
+        );
         let mean_sq = invariants.iter().map(|v| v * v).sum::<f64>() / invariants.len() as f64;
         // Ajuste quadrático sobre Θ² = 1/3 (→ 1/√3) e 1 (→ 0.9999).
         // f(x) = A·x − B·x² com f(1)=0.9999 e f(1/3)=1/√3.
@@ -73,6 +76,10 @@ mod tests {
         // Θ = 1/√3 ≈ 0.577350: coerência mínima constitucional.
         let th = 1.0 / 3.0_f64.sqrt();
         let p = PhiCoherence::analyze(&[th, th, th]);
-        assert!(p.phi_c > 0.577350, "Φ_C={} deve exceder o limiar Giannasi", p.phi_c);
+        assert!(
+            p.phi_c > 0.577350,
+            "Φ_C={} deve exceder o limiar Giannasi",
+            p.phi_c
+        );
     }
 }

@@ -32,7 +32,9 @@ impl Identity {
     }
 
     pub fn to_protobuf(&self) -> Result<Vec<u8>, String> {
-        self.keypair.to_protobuf_encoding().map_err(|e| e.to_string())
+        self.keypair
+            .to_protobuf_encoding()
+            .map_err(|e| e.to_string())
     }
 
     pub fn peer_id(&self) -> PeerId {
@@ -56,7 +58,10 @@ impl Clone for Identity {
     fn clone(&self) -> Self {
         Self {
             keypair: LpKeypair::from_protobuf_encoding(
-                &self.keypair.to_protobuf_encoding().expect("keypair encodes"),
+                &self
+                    .keypair
+                    .to_protobuf_encoding()
+                    .expect("keypair encodes"),
             )
             .expect("keypair decodes"),
             peer_id: self.peer_id,

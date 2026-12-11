@@ -83,7 +83,8 @@ impl SvdCompressed {
     /// `energy_retained` is stored in the header so `from_bytes` round-trips
     /// losslessly instead of using a placeholder.
     pub fn to_bytes(&self) -> Vec<u8> {
-        let mut bytes = Vec::with_capacity(20 + (self.u.len() + self.sigma.len() + self.vt.len()) * 8);
+        let mut bytes =
+            Vec::with_capacity(20 + (self.u.len() + self.sigma.len() + self.vt.len()) * 8);
         bytes.extend_from_slice(&(self.m as u32).to_le_bytes());
         bytes.extend_from_slice(&(self.n as u32).to_le_bytes());
         bytes.extend_from_slice(&(self.k as u32).to_le_bytes());
@@ -278,7 +279,10 @@ mod tests {
         }
         let comp = SvdCompressed::compress(&img, 5).expect("compress");
         let err = comp.relative_error(&img).expect("error");
-        assert!(err < 1e-10, "rank-one image compress shouldn't err, got {err}");
+        assert!(
+            err < 1e-10,
+            "rank-one image compress shouldn't err, got {err}"
+        );
     }
 
     #[test]

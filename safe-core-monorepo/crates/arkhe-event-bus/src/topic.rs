@@ -282,7 +282,10 @@ mod tests {
             // The const constructor is private and unchecked, so the constants
             // are validated here, by the same parser callers must use.
             assert_eq!(constant.as_str(), name);
-            assert_eq!(Topic::parse(name).expect("canonical topic parses"), **constant);
+            assert_eq!(
+                Topic::parse(name).expect("canonical topic parses"),
+                **constant
+            );
             assert!(constant.is_canonical());
             assert!(constant.validate().is_ok());
         }
@@ -332,7 +335,10 @@ mod tests {
         assert!(Topic::parse(deep).is_err());
         let at_cap = "a.b.c.d.e.f.g.h";
         assert_eq!(
-            Topic::parse(at_cap).expect("at cap parses").segments().count(),
+            Topic::parse(at_cap)
+                .expect("at cap parses")
+                .segments()
+                .count(),
             MAX_TOPIC_SEGMENTS
         );
     }

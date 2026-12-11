@@ -12,5 +12,5 @@ serde = { version = "1", features = ["derive"] }
 [dev-dependencies]
 rand = "0.8"
 
-[lints.rust]
-unsafe_code = "deny"
+[lints]
+workspace = true

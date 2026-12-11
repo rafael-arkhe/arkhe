@@ -13,7 +13,10 @@ fn main() {
     // ── 1. SafeState (Parse, Don't Validate) ───────────────────────────────
     println!("1. SafeState — 16 invariants guaranteed at construction");
     let safe = SafeState::new(ideal.clone()).expect("state must be valid");
-    println!("   SafeState created: check_all = {}\n", safe.as_inner().check_all());
+    println!(
+        "   SafeState created: check_all = {}\n",
+        safe.as_inner().check_all()
+    );
 
     // ── 2. Canonical 16D projection ────────────────────────────────────────
     println!("2. 16D canonical projection (embed_state)");
@@ -47,7 +50,10 @@ fn main() {
     println!("6. EU AI Act — High-risk classification");
     let classification = RiskClassification::classify(&ideal, EuAiActRisk::High);
     println!("   Can deploy: {}", classification.can_deploy);
-    println!("   Missing invariants: {}\n", classification.missing_invariants.len());
+    println!(
+        "   Missing invariants: {}\n",
+        classification.missing_invariants.len()
+    );
 
     // ── 7. NIST AI RMF trustworthiness scoring ────────────────────────────
     println!("7. NIST AI RMF — Trustworthiness scoring");
@@ -57,7 +63,10 @@ fn main() {
     // ── 8. ISO 42001 PDCA cycle ───────────────────────────────────────────
     println!("8. ISO 42001 — PDCA cycle tracking");
     let pdca = PdcaState::default();
-    println!("   Phase: {:?}, Cycles: {}\n", pdca.current_phase, pdca.cycle_count);
+    println!(
+        "   Phase: {:?}, Cycles: {}\n",
+        pdca.current_phase, pdca.cycle_count
+    );
 
     // ── 9. Hybrid PQC mode ────────────────────────────────────────────────
     println!("9. Hybrid PQC — Migration tracking");
@@ -76,12 +85,18 @@ fn main() {
     println!("11. Bias detection — Fairness metrics");
     let config = SystemConfig::eu_high_risk();
     let report = FairnessReport::evaluate(&ideal, config.max_bias_threshold);
-    println!("    All passed: {}, Violations: {}\n", report.all_passed, report.violations);
+    println!(
+        "    All passed: {}, Violations: {}\n",
+        report.all_passed, report.violations
+    );
 
     // ── 12. Explainability ─────────────────────────────────────────────────
     println!("12. Explainability — Model interpretability");
     let explain = ExplainabilityReport::evaluate(&ideal);
-    println!("    Score: {}, Meets threshold: {}\n", explain.score, explain.meets_threshold);
+    println!(
+        "    Score: {}, Meets threshold: {}\n",
+        explain.score, explain.meets_threshold
+    );
 
     // ── 13. 16D vector projection ──────────────────────────────────────────
     println!("13. 16D vector projection (to_vector)");
@@ -107,7 +122,10 @@ fn main() {
     println!("16. Idempotence of neron_model");
     let once = manifold.neron_model(&unsafe_state);
     let twice = manifold.neron_model(&once);
-    println!("    neron_model(s) == neron_model(neron_model(s))? {}\n", once == twice);
+    println!(
+        "    neron_model(s) == neron_model(neron_model(s))? {}\n",
+        once == twice
+    );
 
     println!("═══════════════════════════════════════════════════════════════");
     println!("  v0.8.0 demonstration completed successfully.");

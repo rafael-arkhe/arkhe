@@ -33,7 +33,7 @@ export type TopNavProps = Omit<React.ComponentPropsWithRef<'header'>, 'onChange'
   /** Estado da raiz de confiança. Por omissão `pending` — nunca se presume. */
   rootStatus?: 'verified' | 'partial' | 'pending' | 'error';
   /** Texto do badge da raiz, se quiser sobrepor o texto por omissão. */
-  rootLabel?: string;
+  rootLabel?: React.ReactNode;
   /** Estado do override humano. */
   hitlStatus?: 'pending' | 'error';
   /** Acções de ícone à direita. Sem elas, desenham-se as três do blueprint. */
@@ -206,13 +206,13 @@ export function TopNav({
 
           {actions ?? (
             <div className="flex items-center gap-1">
-              <IconButton aria-label="Terminal Root" title="Terminal Root">
+              <IconButton lang="en" aria-label="Terminal Root" title="Terminal Root">
                 <Terminal strokeWidth={1.75} aria-hidden="true" />
               </IconButton>
-              <IconButton aria-label="Kernel Shield" title="Kernel Shield">
+              <IconButton lang="en" aria-label="Kernel Shield" title="Kernel Shield">
                 <Shield strokeWidth={1.75} aria-hidden="true" />
               </IconButton>
-              <IconButton aria-label="Vault Locked" title="Vault Locked">
+              <IconButton lang="en" aria-label="Vault Locked" title="Vault Locked">
                 <Lock strokeWidth={1.75} aria-hidden="true" />
               </IconButton>
             </div>

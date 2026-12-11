@@ -7,11 +7,13 @@
  * tipadas correlacionadas por ID numérico de pedido.
  */
 import initVerifyGlue, {
+  validate_trust_root,
   verify_attestation,
 } from '../../../safe-core-monorepo/crates/arkhe-verify-wasm/pkg-web/arkhe_verify_wasm.js';
 import {
   formatWorkerError,
   parseReport,
+  parseTrustRootValidation,
   type VerifyWorkerRequest,
   type VerifyWorkerResponse,
 } from './verify-protocol';
@@ -19,6 +21,7 @@ import {
 export interface VerifyWorkerDependencies {
   initWasm: () => Promise<unknown>;
   verifyAttestation: (attestationJson: string, trustRootJson: string) => string;
+  validateTrustRoot?: (trustRootJson: string) => string;
   postMessage: (message: VerifyWorkerResponse) => void;
 }
 
@@ -63,6 +66,25 @@ export function createVerifyWorkerHandler(
         id: request.id,
         message: 'O verificador WASM ainda não foi inicializado no worker.',
       });
+      return;
+    }
+
+    if (request.type === 'validate-trust-root') {
+      try {
+        const validateFn = deps.validateTrustRoot ?? validate_trust_root;
+        const validation = parseTrustRootValidation(validateFn(request.trustRootJson));
+        deps.postMessage({
+          type: 'trust-root-result',
+          id: request.id,
+          validation,
+        });
+      } catch (error: unknown) {
+        deps.postMessage({
+          type: 'error',
+          id: request.id,
+          message: formatWorkerError(error),
+        });
+      }
       return;
     }
 
@@ -113,6 +135,7 @@ if (workerScope !== null) {
   const handleMessage = createVerifyWorkerHandler({
     initWasm: () => initVerifyGlue(),
     verifyAttestation: verify_attestation,
+    validateTrustRoot: validate_trust_root,
     postMessage: (message) => workerScope.postMessage(message),
   });
 

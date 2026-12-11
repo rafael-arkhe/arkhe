@@ -12,6 +12,7 @@
 //! [`load`] returns `None` and the bridge runs unanchored, logging the reason.
 //! This keeps the bridge functional on CI and non-TPM hosts.
 
+#[cfg(target_os = "windows")]
 use sha3::{Digest, Sha3_256};
 
 /// TPM-provided anchor material attached to an
@@ -182,7 +183,14 @@ mod tpm_impl {
         let mut status = unsafe { NCryptOpenKey(provider, &mut key, key_name.as_ptr(), 0, 0) };
         if status != NTE_SUCCESS {
             status = unsafe {
-                NCryptCreatePersistedKey(provider, &mut key, algorithm.as_ptr(), key_name.as_ptr(), 0, 0)
+                NCryptCreatePersistedKey(
+                    provider,
+                    &mut key,
+                    algorithm.as_ptr(),
+                    key_name.as_ptr(),
+                    0,
+                    0,
+                )
             };
             if status == NTE_SUCCESS {
                 status = unsafe { NCryptFinalizeKey(key, 0) };
@@ -385,7 +393,10 @@ mod tests {
         };
         let payload = b"arkhe attestation signing self-test v1";
         let signature = anchor.sign(payload).expect("TPM must sign on hardware");
-        assert!(anchor.verify(payload, &signature), "TPM signature must verify");
+        assert!(
+            anchor.verify(payload, &signature),
+            "TPM signature must verify"
+        );
         let tampered = b"arkhe attestation signing self-test v2";
         assert!(
             !anchor.verify(tampered, &signature),

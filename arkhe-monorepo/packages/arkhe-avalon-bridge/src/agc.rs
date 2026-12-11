@@ -56,7 +56,11 @@ impl PyAgcController {
             slew_mv_per_ms,
             default_now_ms: now_ms(),
         };
-        let inner = AgcController::new(config, ClosureDac::write_only(|_| Ok(())), now_ms as fn() -> u64);
+        let inner = AgcController::new(
+            config,
+            ClosureDac::write_only(|_| Ok(())),
+            now_ms as fn() -> u64,
+        );
         Ok(Self { inner })
     }
 

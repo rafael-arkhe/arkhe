@@ -1,4 +1,4 @@
-use arkhe_inference::{NullEngine, InferenceEngine, ModelId, InferenceRequest};
+use arkhe_inference::{InferenceEngine, InferenceRequest, ModelId, NullEngine};
 
 #[tokio::test]
 async fn null_engine_returns_echo() {

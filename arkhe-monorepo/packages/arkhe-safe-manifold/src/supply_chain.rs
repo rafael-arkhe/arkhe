@@ -77,7 +77,9 @@ pub struct SupplyChainVerifier {
 
 impl SupplyChainVerifier {
     pub fn new() -> Self {
-        Self { entries: Vec::new() }
+        Self {
+            entries: Vec::new(),
+        }
     }
 
     pub fn add_entry(&mut self, entry: SbomEntry) {

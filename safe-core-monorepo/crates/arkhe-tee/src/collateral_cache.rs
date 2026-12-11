@@ -373,10 +373,7 @@ mod tests {
         );
         assert_eq!(exactly_at_ttl.age_at(now), ttl);
         assert!(!exactly_at_ttl.is_stale(ttl, now));
-        assert_eq!(
-            exactly_at_ttl.validity(ttl, now),
-            CollateralValidity::Fresh
-        );
+        assert_eq!(exactly_at_ttl.validity(ttl, now), CollateralValidity::Fresh);
 
         let one_microsecond_past = CachedCollateral::new(
             collateral_with_tcb_info(TCB_INFO_WITH_FMSPC),
@@ -445,7 +442,10 @@ mod tests {
         assert_eq!(back, entry);
         assert_eq!(back.collateral.root_ca_crl, vec![1, 2, 3]);
         assert_eq!(back.collateral.pck_crl, vec![4, 5, 6]);
-        assert_eq!(back.collateral.pck_certificate_chain.as_deref(), Some("chain"));
+        assert_eq!(
+            back.collateral.pck_certificate_chain.as_deref(),
+            Some("chain")
+        );
         assert_eq!(back.fetched_at_unix_us, 1_700_000_000_123_456);
     }
 
@@ -470,7 +470,10 @@ mod tests {
         let loaded = load_newest(scratch.path()).unwrap().expect("entry present");
         assert_eq!(loaded.collateral, entry.collateral);
         assert_eq!(loaded.fetched_at_unix_us, entry.fetched_at_unix_us);
-        assert!(loaded.is_degraded(), "loaded entries are never PCCS-sourced");
+        assert!(
+            loaded.is_degraded(),
+            "loaded entries are never PCCS-sourced"
+        );
         match &loaded.source {
             CollateralSource::LocalCache { path: p } => assert_eq!(p, &path),
             other => panic!("expected LocalCache provenance, got {other:?}"),
@@ -499,9 +502,9 @@ mod tests {
     #[test]
     fn corrupt_cache_is_reported_not_trusted() {
         let scratch = Scratch::new("corrupt");
-        let bad = scratch
-            .path()
-            .join(format!("{CACHE_FILE_PREFIX}fmspc-deadbeef{CACHE_FILE_SUFFIX}"));
+        let bad = scratch.path().join(format!(
+            "{CACHE_FILE_PREFIX}fmspc-deadbeef{CACHE_FILE_SUFFIX}"
+        ));
         std::fs::write(&bad, "{ not json").unwrap();
 
         match load_newest(scratch.path()) {
@@ -530,7 +533,9 @@ mod tests {
         newer.save(scratch.path()).unwrap();
 
         std::fs::write(
-            scratch.path().join(format!("{CACHE_FILE_PREFIX}junk{CACHE_FILE_SUFFIX}")),
+            scratch
+                .path()
+                .join(format!("{CACHE_FILE_PREFIX}junk{CACHE_FILE_SUFFIX}")),
             "nonsense",
         )
         .unwrap();

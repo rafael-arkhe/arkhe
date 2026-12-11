@@ -459,6 +459,7 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
     expect(updateDetail.textContent).toContain('erro-updater:');
     expect(updateDetail.getAttribute('tabindex')).toBe('0');
     expect(updateDetail.getAttribute('role')).toBe('region');
+    expect(updateDetail.getAttribute('aria-label')).toContain('Detalhes técnicos');
     updateDetail.focus();
     expect(document.activeElement).toBe(updateDetail);
   });
@@ -917,7 +918,7 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
 
     expect(writeText).toHaveBeenCalledWith(digest);
     expect(copyButton.textContent).toContain('Copiado');
-    expect(container.textContent).toContain('Digest SHA-256 copiado');
+    expect(container.textContent).toContain('Digest SHA-256 do modelo copiado');
 
     const linkedButton = Array.from(container.querySelectorAll('main button')).find((b) =>
       b.textContent?.includes('Verificar atestação deste modelo'),

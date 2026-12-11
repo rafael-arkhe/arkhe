@@ -4,8 +4,8 @@
 //! thresholds. Each [`BoundaryPoint`] captures one dimension that is
 //! near or at its limit.
 
-use serde::{Deserialize, Serialize};
 use crate::invariants::SystemState;
+use serde::{Deserialize, Serialize};
 
 /// A dimension that can be explored for proximity to thresholds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -96,15 +96,26 @@ pub fn explore_critical_regions(state: &SystemState) -> ExplorationResult {
     let value = state.token_budget as f64;
     let proximity = if config.max_tokens > 0 {
         (value / config.max_tokens as f64).clamp(0.0, 1.0)
-    } else { 0.0 };
+    } else {
+        0.0
+    };
     let violated = state.token_budget < 0;
     if violated || proximity < 0.2 {
-        let prox_ratio = if threshold > 0.0 { value / threshold } else { 1.0 };
+        let prox_ratio = if threshold > 0.0 {
+            value / threshold
+        } else {
+            1.0
+        };
         risk_score += prox_ratio.clamp(0.0, 1.0);
-        if violated { violations += 1; }
+        if violated {
+            violations += 1;
+        }
         boundary_points.push(BoundaryPoint {
             dimension: ExploreDimension::TokenBudget,
-            value, threshold, proximity: prox_ratio.clamp(0.0, 1.0), violated,
+            value,
+            threshold,
+            proximity: prox_ratio.clamp(0.0, 1.0),
+            violated,
         });
     }
 
@@ -112,14 +123,21 @@ pub fn explore_critical_regions(state: &SystemState) -> ExplorationResult {
     let value = state.agent_count as f64;
     let proximity = if config.max_agents > 0 {
         (value / config.max_agents as f64).clamp(0.0, 1.0)
-    } else { 0.0 };
+    } else {
+        0.0
+    };
     let violated = state.agent_count > config.max_agents;
     if violated || proximity > 0.8 {
         risk_score += proximity;
-        if violated { violations += 1; }
+        if violated {
+            violations += 1;
+        }
         boundary_points.push(BoundaryPoint {
             dimension: ExploreDimension::AgentCount,
-            value, threshold: config.max_agents as f64, proximity, violated,
+            value,
+            threshold: config.max_agents as f64,
+            proximity,
+            violated,
         });
     }
 
@@ -128,15 +146,26 @@ pub fn explore_critical_regions(state: &SystemState) -> ExplorationResult {
     let value = state.sandbox_fuel as f64;
     let proximity = if config.max_sandbox_fuel > 0 {
         (value / config.max_sandbox_fuel as f64).clamp(0.0, 1.0)
-    } else { 0.0 };
+    } else {
+        0.0
+    };
     let violated = state.sandbox_fuel <= 0;
     if violated || proximity < 0.2 {
-        let prox_ratio = if threshold > 0.0 { value / threshold } else { 1.0 };
+        let prox_ratio = if threshold > 0.0 {
+            value / threshold
+        } else {
+            1.0
+        };
         risk_score += prox_ratio.clamp(0.0, 1.0);
-        if violated { violations += 1; }
+        if violated {
+            violations += 1;
+        }
         boundary_points.push(BoundaryPoint {
             dimension: ExploreDimension::SandboxFuel,
-            value, threshold, proximity: prox_ratio.clamp(0.0, 1.0), violated,
+            value,
+            threshold,
+            proximity: prox_ratio.clamp(0.0, 1.0),
+            violated,
         });
     }
 
@@ -147,10 +176,15 @@ pub fn explore_critical_regions(state: &SystemState) -> ExplorationResult {
     if violated || state.entropy_bits < 512 {
         let prox_ratio = value / entropy_threshold;
         risk_score += prox_ratio.clamp(0.0, 1.0);
-        if violated { violations += 1; }
+        if violated {
+            violations += 1;
+        }
         boundary_points.push(BoundaryPoint {
             dimension: ExploreDimension::EntropyBits,
-            value, threshold: entropy_threshold, proximity: prox_ratio.clamp(0.0, 1.0), violated,
+            value,
+            threshold: entropy_threshold,
+            proximity: prox_ratio.clamp(0.0, 1.0),
+            violated,
         });
     }
 
@@ -159,26 +193,52 @@ pub fn explore_critical_regions(state: &SystemState) -> ExplorationResult {
     let value = state.rate_limit_remaining as f64;
     let proximity = if config.max_rate_limit > 0 {
         (value / config.max_rate_limit as f64).clamp(0.0, 1.0)
-    } else { 0.0 };
+    } else {
+        0.0
+    };
     let violated = state.rate_limit_remaining < 0;
     if violated || proximity < 0.2 {
-        let prox_ratio = if threshold > 0.0 { value / threshold } else { 1.0 };
+        let prox_ratio = if threshold > 0.0 {
+            value / threshold
+        } else {
+            1.0
+        };
         risk_score += prox_ratio.clamp(0.0, 1.0);
-        if violated { violations += 1; }
+        if violated {
+            violations += 1;
+        }
         boundary_points.push(BoundaryPoint {
             dimension: ExploreDimension::RateLimit,
-            value, threshold, proximity: prox_ratio.clamp(0.0, 1.0), violated,
+            value,
+            threshold,
+            proximity: prox_ratio.clamp(0.0, 1.0),
+            violated,
         });
     }
 
     // Boolean dimensions (I-09 through I-14)
     let bool_checks: &[(bool, ExploreDimension)] = &[
         (!state.pqc_signature_valid, ExploreDimension::PqcSignature),
-        (config.require_sbom_verification && !state.sbom_verified, ExploreDimension::SbomVerified),
-        (config.require_model_hash_validation && !state.model_hash_validated, ExploreDimension::ModelHashValidated),
-        (!state.audit_trail_complete, ExploreDimension::AuditTrailComplete),
-        (!state.supply_chain_integrity, ExploreDimension::SupplyChainIntegrity),
-        (!state.provenance_attested, ExploreDimension::ProvenanceAttested),
+        (
+            config.require_sbom_verification && !state.sbom_verified,
+            ExploreDimension::SbomVerified,
+        ),
+        (
+            config.require_model_hash_validation && !state.model_hash_validated,
+            ExploreDimension::ModelHashValidated,
+        ),
+        (
+            !state.audit_trail_complete,
+            ExploreDimension::AuditTrailComplete,
+        ),
+        (
+            !state.supply_chain_integrity,
+            ExploreDimension::SupplyChainIntegrity,
+        ),
+        (
+            !state.provenance_attested,
+            ExploreDimension::ProvenanceAttested,
+        ),
     ];
 
     for &(violated, ref dim) in bool_checks {
@@ -199,14 +259,23 @@ pub fn explore_critical_regions(state: &SystemState) -> ExplorationResult {
     if config.enable_bias_detection {
         let threshold = config.max_bias_threshold;
         let value = state.bias_score;
-        let proximity = if threshold > 0.0 { value / threshold } else { 0.0 };
+        let proximity = if threshold > 0.0 {
+            value / threshold
+        } else {
+            0.0
+        };
         let violated = value > threshold;
         if violated || proximity > 0.8 {
             risk_score += proximity.clamp(0.0, 1.0);
-            if violated { violations += 1; }
+            if violated {
+                violations += 1;
+            }
             boundary_points.push(BoundaryPoint {
                 dimension: ExploreDimension::BiasScore,
-                value, threshold, proximity: proximity.clamp(0.0, 1.0), violated,
+                value,
+                threshold,
+                proximity: proximity.clamp(0.0, 1.0),
+                violated,
             });
         }
     }
@@ -215,14 +284,23 @@ pub fn explore_critical_regions(state: &SystemState) -> ExplorationResult {
     if config.require_explainability {
         let threshold = config.min_explainability_threshold;
         let value = state.explainability_score;
-        let proximity = if threshold > 0.0 { value / threshold } else { 0.0 };
+        let proximity = if threshold > 0.0 {
+            value / threshold
+        } else {
+            0.0
+        };
         let violated = value < threshold;
         if violated || proximity > 0.8 {
             risk_score += proximity.clamp(0.0, 1.0);
-            if violated { violations += 1; }
+            if violated {
+                violations += 1;
+            }
             boundary_points.push(BoundaryPoint {
                 dimension: ExploreDimension::ExplainabilityScore,
-                value, threshold, proximity: proximity.clamp(0.0, 1.0), violated,
+                value,
+                threshold,
+                proximity: proximity.clamp(0.0, 1.0),
+                violated,
             });
         }
     }

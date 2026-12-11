@@ -13,6 +13,7 @@ repository.workspace = true
 # funções `*_inner` — a casca `#[wasm_bindgen]` é a outra. Nada de verificação é
 # reimplementado aqui.
 [dependencies]
+arkhe-verify-primitives = { path = "../arkhe-verify-primitives" }
 arkhe-verify-wasm = { path = "../arkhe-verify-wasm" }
 # O `calibration` transporta o `TypedValue` do core como carga da decisão. É o
 # tipo que o `arkhe-core` define para "valor de domínio tipado"; redefini-lo
@@ -40,14 +41,13 @@ anyhow = "1.0"
 # servidor local (mockito), nunca contra uma instância Rekor real.
 mockito = "1.7.2"
 tokio = { workspace = true, features = ["rt", "macros", "sync"] }
-# Para construir provas de inclusão de verdade nos testes — mesmo pin do core.
-ct-merkle = "0.3.0"
-# `sha2` 0.11 é o `digest` que o `ct-merkle` 0.3 usa (ver o README do
-# `arkhe-verify-wasm` sobre a divergência forçada de 0.10 → 0.11).
-sha2 = "0.11"
+sha2 = { workspace = true }
 ed25519-dalek = { workspace = true }
 # A **biblioteca** não usa base64 diretamente: ela reusa
 # `arkhe_verify_wasm::encoding::decode_base64`, que já é a decodificação do
 # core. O `base64` entra só aqui, para os testes montarem fixtures — o core
 # expõe o decodificador, não o codificador.
 base64 = "0.22"
+
+[lints]
+workspace = true

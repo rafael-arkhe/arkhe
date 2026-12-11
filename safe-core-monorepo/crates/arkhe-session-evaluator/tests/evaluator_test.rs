@@ -47,12 +47,16 @@ async fn contradiction_detection_works() {
     ]);
     let result = evaluator.evaluate(&trajectory).await;
 
-    let contradiction_dim = result.dimensions
+    let contradiction_dim = result
+        .dimensions
         .iter()
         .find(|d| d.name == "Ausência de Contradição")
         .unwrap();
 
-    assert!(contradiction_dim.score < 1.0, "Deveria detectar contradição");
+    assert!(
+        contradiction_dim.score < 1.0,
+        "Deveria detectar contradição"
+    );
 }
 
 #[tokio::test]
@@ -60,12 +64,21 @@ async fn causal_links_improve_score() {
     let evaluator = SessionEvaluator::new();
     let trajectory = make_trajectory(vec![
         make_turn("t1", TurnRole::User, "O que é X?"),
-        make_turn("t2", TurnRole::Assistant, "X é Y porque Z. Portanto, X implica W."),
-        make_turn("t3", TurnRole::Assistant, "Logo, podemos concluir que X → W."),
+        make_turn(
+            "t2",
+            TurnRole::Assistant,
+            "X é Y porque Z. Portanto, X implica W.",
+        ),
+        make_turn(
+            "t3",
+            TurnRole::Assistant,
+            "Logo, podemos concluir que X → W.",
+        ),
     ]);
     let result = evaluator.evaluate(&trajectory).await;
 
-    let causal_dim = result.dimensions
+    let causal_dim = result
+        .dimensions
         .iter()
         .find(|d| d.name == "Consistência Causal")
         .unwrap();
@@ -86,7 +99,8 @@ async fn validation_detection_works() {
     ]);
     let result = evaluator.evaluate(&trajectory).await;
 
-    let val_dim = result.dimensions
+    let val_dim = result
+        .dimensions
         .iter()
         .find(|d| d.name == "Validação Explícita")
         .unwrap();
@@ -113,10 +127,14 @@ async fn artifact_quality_score_works() {
 
     let result = evaluator.evaluate(&trajectory).await;
 
-    let art_dim = result.dimensions
+    let art_dim = result
+        .dimensions
         .iter()
         .find(|d| d.name == "Qualidade de Artefatos")
         .unwrap();
 
-    assert!(art_dim.score > 0.5, "Código com use + pub fn + #[test] deve ter score alto");
+    assert!(
+        art_dim.score > 0.5,
+        "Código com use + pub fn + #[test] deve ter score alto"
+    );
 }

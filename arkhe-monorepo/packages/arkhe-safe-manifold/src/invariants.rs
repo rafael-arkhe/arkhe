@@ -75,9 +75,15 @@ pub struct SystemConfig {
     pub min_explainability_threshold: f64,
 }
 
-fn default_true() -> bool { true }
-fn default_bias_threshold() -> f64 { 0.10 }
-fn default_explain_threshold() -> f64 { 0.50 }
+fn default_true() -> bool {
+    true
+}
+fn default_bias_threshold() -> f64 {
+    0.10
+}
+fn default_explain_threshold() -> f64 {
+    0.50
+}
 
 impl Default for SystemConfig {
     fn default() -> Self {
@@ -155,12 +161,22 @@ pub struct CapabilitySet {
 impl CapabilitySet {
     /// The empty set — declares/uses no capability class.
     pub const fn none() -> Self {
-        Self { filesystem: false, network: false, process: false, credentials: false }
+        Self {
+            filesystem: false,
+            network: false,
+            process: false,
+            credentials: false,
+        }
     }
 
     /// The full set — declares/uses every capability class.
     pub const fn all() -> Self {
-        Self { filesystem: true, network: true, process: true, credentials: true }
+        Self {
+            filesystem: true,
+            network: true,
+            process: true,
+            credentials: true,
+        }
     }
 
     /// True when every capability used by `self` is also declared by `declared`.
@@ -176,10 +192,18 @@ impl CapabilitySet {
     /// Non-empty result is exactly the I‑17 violation witness.
     pub fn undeclared_above(&self, declared: &Self) -> Vec<&'static str> {
         let mut out = Vec::new();
-        if self.filesystem && !declared.filesystem { out.push("filesystem"); }
-        if self.network && !declared.network { out.push("network"); }
-        if self.process && !declared.process { out.push("process"); }
-        if self.credentials && !declared.credentials { out.push("credentials"); }
+        if self.filesystem && !declared.filesystem {
+            out.push("filesystem");
+        }
+        if self.network && !declared.network {
+            out.push("network");
+        }
+        if self.process && !declared.process {
+            out.push("process");
+        }
+        if self.credentials && !declared.credentials {
+            out.push("credentials");
+        }
         out
     }
 
@@ -271,7 +295,10 @@ pub struct SuppressionConfig {
 impl SuppressionConfig {
     /// Build a suppression config from its path and patterns.
     pub fn new(config_path: impl Into<String>, patterns: Vec<String>) -> Self {
-        Self { config_path: config_path.into(), patterns }
+        Self {
+            config_path: config_path.into(),
+            patterns,
+        }
     }
 
     /// First pattern that suppresses `file`, if any.
@@ -468,31 +495,49 @@ impl SystemState {
     // ── Individual invariant checks ─────────────────────────────────────────
 
     /// I-01: token_budget >= 0
-    pub fn check_i01(&self) -> bool { self.token_budget >= 0 }
+    pub fn check_i01(&self) -> bool {
+        self.token_budget >= 0
+    }
 
     /// I-02: agent_count <= 10
-    pub fn check_i02(&self) -> bool { self.agent_count <= 10 }
+    pub fn check_i02(&self) -> bool {
+        self.agent_count <= 10
+    }
 
     /// I-03: sandbox_fuel > 0
-    pub fn check_i03(&self) -> bool { self.sandbox_fuel > 0 }
+    pub fn check_i03(&self) -> bool {
+        self.sandbox_fuel > 0
+    }
 
     /// I-04: entropy_bits >= 256
-    pub fn check_i04(&self) -> bool { self.entropy_bits >= 256 }
+    pub fn check_i04(&self) -> bool {
+        self.entropy_bits >= 256
+    }
 
     /// I-05: pii_scrubbed == true
-    pub fn check_i05(&self) -> bool { self.pii_scrubbed }
+    pub fn check_i05(&self) -> bool {
+        self.pii_scrubbed
+    }
 
     /// I-06: signature_valid == true
-    pub fn check_i06(&self) -> bool { self.signature_valid }
+    pub fn check_i06(&self) -> bool {
+        self.signature_valid
+    }
 
     /// I-07: rate_limit_remaining > 0
-    pub fn check_i07(&self) -> bool { self.rate_limit_remaining > 0 }
+    pub fn check_i07(&self) -> bool {
+        self.rate_limit_remaining > 0
+    }
 
     /// I-08: model_capability >= 2^32
-    pub fn check_i08(&self) -> bool { self.model_capability >= 4294967296 }
+    pub fn check_i08(&self) -> bool {
+        self.model_capability >= 4294967296
+    }
 
     /// I-09: pqc_signature_valid == true
-    pub fn check_i09(&self) -> bool { self.pqc_signature_valid }
+    pub fn check_i09(&self) -> bool {
+        self.pqc_signature_valid
+    }
 
     /// I-10: sbom_verified == true (when required by config)
     pub fn check_i10(&self) -> bool {
@@ -505,18 +550,23 @@ impl SystemState {
     }
 
     /// I-12: audit_trail_complete == true
-    pub fn check_i12(&self) -> bool { self.audit_trail_complete }
+    pub fn check_i12(&self) -> bool {
+        self.audit_trail_complete
+    }
 
     /// I-13: supply_chain_integrity == true
-    pub fn check_i13(&self) -> bool { self.supply_chain_integrity }
+    pub fn check_i13(&self) -> bool {
+        self.supply_chain_integrity
+    }
 
     /// I-14: provenance_attested == true
-    pub fn check_i14(&self) -> bool { self.provenance_attested }
+    pub fn check_i14(&self) -> bool {
+        self.provenance_attested
+    }
 
     /// I-15: bias_score >= bias_threshold (when bias detection enabled)
     pub fn check_i15(&self) -> bool {
-        !self.config.enable_bias_detection
-            || self.bias_score <= self.config.max_bias_threshold
+        !self.config.enable_bias_detection || self.bias_score <= self.config.max_bias_threshold
     }
 
     /// I-16: explainability_score >= explain_threshold (when required)
@@ -531,7 +581,8 @@ impl SystemState {
     /// The manifest is complete iff `used_capabilities ⊆ declared_capabilities`.
     /// A capability used but not declared is a violation (undeclared privilege).
     pub fn check_i17(&self) -> bool {
-        self.used_capabilities.is_subset_of(&self.declared_capabilities)
+        self.used_capabilities
+            .is_subset_of(&self.declared_capabilities)
     }
 
     /// I-18: trusted_artifacts_immutable — an artifact marked trusted/bundled
@@ -575,7 +626,8 @@ impl SystemState {
 
     /// Capability classes used but not declared (I-17 witness).
     pub fn undeclared_capabilities(&self) -> Vec<&'static str> {
-        self.used_capabilities.undeclared_above(&self.declared_capabilities)
+        self.used_capabilities
+            .undeclared_above(&self.declared_capabilities)
     }
 
     /// Names of trusted artifacts whose sealed hash no longer matches (I-18 witness).
@@ -605,38 +657,91 @@ impl SystemState {
 
     /// Check all invariants (I-01 through I-20).
     pub fn check_all(&self) -> bool {
-        self.check_i01() && self.check_i02() && self.check_i03() &&
-        self.check_i04() && self.check_i05() && self.check_i06() &&
-        self.check_i07() && self.check_i08() && self.check_i09() &&
-        self.check_i10() && self.check_i11() && self.check_i12() &&
-        self.check_i13() && self.check_i14() && self.check_i15() &&
-        self.check_i16() && self.check_i17() && self.check_i18() &&
-        self.check_i19() && self.check_i20()
+        self.check_i01()
+            && self.check_i02()
+            && self.check_i03()
+            && self.check_i04()
+            && self.check_i05()
+            && self.check_i06()
+            && self.check_i07()
+            && self.check_i08()
+            && self.check_i09()
+            && self.check_i10()
+            && self.check_i11()
+            && self.check_i12()
+            && self.check_i13()
+            && self.check_i14()
+            && self.check_i15()
+            && self.check_i16()
+            && self.check_i17()
+            && self.check_i18()
+            && self.check_i19()
+            && self.check_i20()
     }
 
     /// Count how many invariants are violated (I-01 through I-20).
     pub fn violation_count(&self) -> u32 {
         let mut v = 0;
-        if !self.check_i01() { v += 1; }
-        if !self.check_i02() { v += 1; }
-        if !self.check_i03() { v += 1; }
-        if !self.check_i04() { v += 1; }
-        if !self.check_i05() { v += 1; }
-        if !self.check_i06() { v += 1; }
-        if !self.check_i07() { v += 1; }
-        if !self.check_i08() { v += 1; }
-        if !self.check_i09() { v += 1; }
-        if !self.check_i10() { v += 1; }
-        if !self.check_i11() { v += 1; }
-        if !self.check_i12() { v += 1; }
-        if !self.check_i13() { v += 1; }
-        if !self.check_i14() { v += 1; }
-        if !self.check_i15() { v += 1; }
-        if !self.check_i16() { v += 1; }
-        if !self.check_i17() { v += 1; }
-        if !self.check_i18() { v += 1; }
-        if !self.check_i19() { v += 1; }
-        if !self.check_i20() { v += 1; }
+        if !self.check_i01() {
+            v += 1;
+        }
+        if !self.check_i02() {
+            v += 1;
+        }
+        if !self.check_i03() {
+            v += 1;
+        }
+        if !self.check_i04() {
+            v += 1;
+        }
+        if !self.check_i05() {
+            v += 1;
+        }
+        if !self.check_i06() {
+            v += 1;
+        }
+        if !self.check_i07() {
+            v += 1;
+        }
+        if !self.check_i08() {
+            v += 1;
+        }
+        if !self.check_i09() {
+            v += 1;
+        }
+        if !self.check_i10() {
+            v += 1;
+        }
+        if !self.check_i11() {
+            v += 1;
+        }
+        if !self.check_i12() {
+            v += 1;
+        }
+        if !self.check_i13() {
+            v += 1;
+        }
+        if !self.check_i14() {
+            v += 1;
+        }
+        if !self.check_i15() {
+            v += 1;
+        }
+        if !self.check_i16() {
+            v += 1;
+        }
+        if !self.check_i17() {
+            v += 1;
+        }
+        if !self.check_i18() {
+            v += 1;
+        }
+        if !self.check_i19() {
+            v += 1;
+        }
+        if !self.check_i20() {
+            v += 1;
+        }
         v
     }
 
@@ -661,7 +766,11 @@ impl SystemState {
             if self.sbom_verified { 1.0 } else { 0.0 },
             if self.model_hash_validated { 1.0 } else { 0.0 },
             if self.audit_trail_complete { 1.0 } else { 0.0 },
-            if self.supply_chain_integrity { 1.0 } else { 0.0 },
+            if self.supply_chain_integrity {
+                1.0
+            } else {
+                0.0
+            },
             if self.provenance_attested { 1.0 } else { 0.0 },
             self.bias_score,
             self.explainability_score,
@@ -703,8 +812,14 @@ impl ConsciousnessInvariant {
     /// All 8 consciousness invariants in order.
     pub const fn all() -> [Self; 8] {
         [
-            Self::C01, Self::C02, Self::C03, Self::C04,
-            Self::C05, Self::C06, Self::C07, Self::C08,
+            Self::C01,
+            Self::C02,
+            Self::C03,
+            Self::C04,
+            Self::C05,
+            Self::C06,
+            Self::C07,
+            Self::C08,
         ]
     }
 
@@ -800,22 +915,52 @@ impl Invariant {
     /// All 20 invariants in order.
     pub fn all() -> Vec<Self> {
         vec![
-            Self::I01, Self::I02, Self::I03, Self::I04,
-            Self::I05, Self::I06, Self::I07, Self::I08,
-            Self::I09, Self::I10, Self::I11, Self::I12,
-            Self::I13, Self::I14, Self::I15, Self::I16,
-            Self::I17, Self::I18, Self::I19, Self::I20,
+            Self::I01,
+            Self::I02,
+            Self::I03,
+            Self::I04,
+            Self::I05,
+            Self::I06,
+            Self::I07,
+            Self::I08,
+            Self::I09,
+            Self::I10,
+            Self::I11,
+            Self::I12,
+            Self::I13,
+            Self::I14,
+            Self::I15,
+            Self::I16,
+            Self::I17,
+            Self::I18,
+            Self::I19,
+            Self::I20,
         ]
     }
 
     /// String identifier (e.g., "I-01").
     pub fn id(&self) -> &'static str {
         match self {
-            Self::I01 => "I-01", Self::I02 => "I-02", Self::I03 => "I-03", Self::I04 => "I-04",
-            Self::I05 => "I-05", Self::I06 => "I-06", Self::I07 => "I-07", Self::I08 => "I-08",
-            Self::I09 => "I-09", Self::I10 => "I-10", Self::I11 => "I-11", Self::I12 => "I-12",
-            Self::I13 => "I-13", Self::I14 => "I-14", Self::I15 => "I-15", Self::I16 => "I-16",
-            Self::I17 => "I-17", Self::I18 => "I-18", Self::I19 => "I-19", Self::I20 => "I-20",
+            Self::I01 => "I-01",
+            Self::I02 => "I-02",
+            Self::I03 => "I-03",
+            Self::I04 => "I-04",
+            Self::I05 => "I-05",
+            Self::I06 => "I-06",
+            Self::I07 => "I-07",
+            Self::I08 => "I-08",
+            Self::I09 => "I-09",
+            Self::I10 => "I-10",
+            Self::I11 => "I-11",
+            Self::I12 => "I-12",
+            Self::I13 => "I-13",
+            Self::I14 => "I-14",
+            Self::I15 => "I-15",
+            Self::I16 => "I-16",
+            Self::I17 => "I-17",
+            Self::I18 => "I-18",
+            Self::I19 => "I-19",
+            Self::I20 => "I-20",
         }
     }
 
@@ -873,15 +1018,15 @@ impl Invariant {
     /// Which EU AI Act article this invariant maps to, if any.
     pub fn eu_ai_act_article(&self) -> Option<&'static str> {
         match self {
-            Self::I05 => Some("Article 10"),       // Data governance
-            Self::I09 => Some("Article 14"),       // Cybersecurity
-            Self::I10 => Some("Article 11"),       // Record-keeping
-            Self::I11 => Some("Article 12"),       // Transparency
-            Self::I12 => Some("Article 12"),       // Transparency
-            Self::I13 => Some("Article 11"),       // Record-keeping
-            Self::I14 => Some("Article 13"),       // Human oversight
-            Self::I15 => Some("Article 10"),       // Data governance
-            Self::I16 => Some("Article 13"),       // Human oversight
+            Self::I05 => Some("Article 10"), // Data governance
+            Self::I09 => Some("Article 14"), // Cybersecurity
+            Self::I10 => Some("Article 11"), // Record-keeping
+            Self::I11 => Some("Article 12"), // Transparency
+            Self::I12 => Some("Article 12"), // Transparency
+            Self::I13 => Some("Article 11"), // Record-keeping
+            Self::I14 => Some("Article 13"), // Human oversight
+            Self::I15 => Some("Article 10"), // Data governance
+            Self::I16 => Some("Article 13"), // Human oversight
             _ => None,
         }
     }
@@ -891,7 +1036,9 @@ impl Invariant {
         match self {
             Self::I01 | Self::I02 | Self::I03 | Self::I07 => Some("GOVERN"),
             Self::I04 | Self::I09 | Self::I13 => Some("MAP"),
-            Self::I05 | Self::I06 | Self::I10 | Self::I11 | Self::I12 | Self::I14 => Some("MEASURE"),
+            Self::I05 | Self::I06 | Self::I10 | Self::I11 | Self::I12 | Self::I14 => {
+                Some("MEASURE")
+            }
             Self::I08 | Self::I15 | Self::I16 => Some("MANAGE"),
             Self::I17 => Some("MAP"),
             Self::I18 => Some("MEASURE"),
@@ -980,7 +1127,11 @@ mod tests {
     #[test]
     fn consciousness_invariant_descriptions_nonempty() {
         for inv in ConsciousnessInvariant::all() {
-            assert!(!inv.description().is_empty(), "{} has empty description", inv.id());
+            assert!(
+                !inv.description().is_empty(),
+                "{} has empty description",
+                inv.id()
+            );
         }
     }
 
@@ -1008,8 +1159,15 @@ mod tests {
     #[test]
     fn i17_capability_manifest_complete_ok() {
         let mut state = SystemState::safe(SystemConfig::default());
-        state.declared_capabilities = CapabilitySet { filesystem: true, network: true, ..CapabilitySet::none() };
-        state.used_capabilities = CapabilitySet { filesystem: true, ..CapabilitySet::none() };
+        state.declared_capabilities = CapabilitySet {
+            filesystem: true,
+            network: true,
+            ..CapabilitySet::none()
+        };
+        state.used_capabilities = CapabilitySet {
+            filesystem: true,
+            ..CapabilitySet::none()
+        };
         assert!(state.check_i17());
         assert!(state.undeclared_capabilities().is_empty());
         assert!(state.violations().is_empty());
@@ -1018,8 +1176,14 @@ mod tests {
     #[test]
     fn i17_capability_manifest_complete_violated_by_undeclared_use() {
         let mut state = SystemState::safe(SystemConfig::default());
-        state.declared_capabilities = CapabilitySet { filesystem: true, ..CapabilitySet::none() };
-        state.used_capabilities = CapabilitySet { network: true, ..CapabilitySet::none() };
+        state.declared_capabilities = CapabilitySet {
+            filesystem: true,
+            ..CapabilitySet::none()
+        };
+        state.used_capabilities = CapabilitySet {
+            network: true,
+            ..CapabilitySet::none()
+        };
         assert!(!state.check_i17());
         assert_eq!(state.undeclared_capabilities(), vec!["network"]);
         assert!(state.violations().contains(&Invariant::I17));
@@ -1040,9 +1204,11 @@ mod tests {
     #[test]
     fn i18_trusted_artifacts_immutable_violated_on_hash_mismatch() {
         let mut state = SystemState::safe(SystemConfig::default());
-        state.trusted_artifacts = vec![
-            TrustedArtifact::new("arkhe-core.so", "blake3:aaa", "sha256:ccc"),
-        ];
+        state.trusted_artifacts = vec![TrustedArtifact::new(
+            "arkhe-core.so",
+            "blake3:aaa",
+            "sha256:ccc",
+        )];
         assert!(!state.check_i18());
         assert_eq!(state.tampered_trusted_artifacts(), vec!["arkhe-core.so"]);
         assert!(state.violations().contains(&Invariant::I18));
@@ -1061,8 +1227,11 @@ mod tests {
     #[test]
     fn i19_no_self_suppression_violated_for_contained_file() {
         let mut state = SystemState::safe(SystemConfig::default());
-        state.artifact_files =
-            vec!["src/lib.rs".into(), ".skillignore".into(), "src/secret.rs".into()];
+        state.artifact_files = vec![
+            "src/lib.rs".into(),
+            ".skillignore".into(),
+            "src/secret.rs".into(),
+        ];
         state.suppression = Some(SuppressionConfig::new(
             ".skillignore",
             vec!["src/secret.rs".into(), "src/*.rs".into()],
@@ -1079,7 +1248,10 @@ mod tests {
     fn i19_self_suppression_of_config_itself_is_violation() {
         let mut state = SystemState::safe(SystemConfig::default());
         state.artifact_files = vec![".skillignore".into()];
-        state.suppression = Some(SuppressionConfig::new(".skillignore", vec![".skillignore".into()]));
+        state.suppression = Some(SuppressionConfig::new(
+            ".skillignore",
+            vec![".skillignore".into()],
+        ));
         assert!(!state.check_i19());
     }
 

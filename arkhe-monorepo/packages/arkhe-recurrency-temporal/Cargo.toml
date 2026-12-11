@@ -19,5 +19,5 @@ reqwest = { version = "0.12", features = ["json"] }
 [dev-dependencies]
 tokio = { version = "1", features = ["full"] }
 
-[lints.rust]
-unsafe_code = "deny"
+[lints]
+workspace = true

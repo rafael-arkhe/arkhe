@@ -37,7 +37,10 @@ fn test_consciousness_assessment_full_profile() {
     let assessment = bridge.assess_consciousness(&state, &operations, 0.8);
 
     assert!(assessment.self_model, "C-01 should pass on safe state");
-    assert!(assessment.introspection, "C-02 should detect report/introspect ops");
+    assert!(
+        assessment.introspection,
+        "C-02 should detect report/introspect ops"
+    );
     assert!(assessment.overall_consciousness_index > 0.0);
     assert!(assessment.level != ConsciousnessLevel::None);
     assert!(bridge.check_constitutional_consciousness(&assessment));
@@ -95,8 +98,7 @@ fn test_consciousness_invariant_descriptions() {
 
 fn make_guard_engine() -> ConsciousnessRsiEngine<MockProlog> {
     let backend = MockProlog::new();
-    let bridge = ConsciousnessGovernanceBridge::new(SystemConfig::default())
-        .with_guard(true);
+    let bridge = ConsciousnessGovernanceBridge::new(SystemConfig::default()).with_guard(true);
     let mut engine = ConsciousnessRsiEngine::new(backend, bridge);
     engine.log_operation("report internal state");
     engine.log_operation("confidence=0.9");
@@ -120,8 +122,7 @@ fn test_guard_engine_flag() {
 
     let engine_safe = ConsciousnessRsiEngine::new(
         MockProlog::new(),
-        ConsciousnessGovernanceBridge::new(SystemConfig::default())
-            .with_guard(false),
+        ConsciousnessGovernanceBridge::new(SystemConfig::default()).with_guard(false),
     );
     assert!(!engine_safe.consciousness_guard_enabled());
 }
@@ -160,8 +161,7 @@ fn test_guard_engine_loop() {
 
 #[test]
 fn test_validate_modification_allows_safe_transition() {
-    let bridge = ConsciousnessGovernanceBridge::new(SystemConfig::default())
-        .with_guard(true);
+    let bridge = ConsciousnessGovernanceBridge::new(SystemConfig::default()).with_guard(true);
     let state = SystemState::safe(SystemConfig::default());
     let proposed = state.clone();
     let operations = vec![
@@ -180,8 +180,7 @@ fn test_validate_modification_allows_safe_transition() {
 
 #[test]
 fn test_validate_modification_blocks_degradation() {
-    let bridge = ConsciousnessGovernanceBridge::new(SystemConfig::default())
-        .with_guard(true);
+    let bridge = ConsciousnessGovernanceBridge::new(SystemConfig::default()).with_guard(true);
     let state = SystemState::safe(SystemConfig::default());
     let mut proposed = state.clone();
     proposed.entropy_bits = 0;
@@ -193,15 +192,17 @@ fn test_validate_modification_blocks_degradation() {
 
 #[test]
 fn test_validate_modification_blocks_constitutional_violation() {
-    let bridge = ConsciousnessGovernanceBridge::new(SystemConfig::default())
-        .with_guard(false); // guard disabled but constitutional check still applies
+    let bridge = ConsciousnessGovernanceBridge::new(SystemConfig::default()).with_guard(false); // guard disabled but constitutional check still applies
     let state = SystemState::safe(SystemConfig::default());
     let mut proposed = state.clone();
     proposed.token_budget = -1000; // degrades C-01 (self-model)
 
     let operations: Vec<String> = vec![];
     let ok = bridge.validate_modification(&state, &proposed, &operations, 0.5);
-    assert!(!ok, "Constitutional consciousness violations must be blocked");
+    assert!(
+        !ok,
+        "Constitutional consciousness violations must be blocked"
+    );
 }
 
 // ═════════════════════════════════════════════════════════════════════════
@@ -241,10 +242,8 @@ fn test_report_includes_history_after_recording() {
 
 #[test]
 fn test_report_guard_status() {
-    let bridge_on = ConsciousnessGovernanceBridge::new(SystemConfig::default())
-        .with_guard(true);
-    let bridge_off = ConsciousnessGovernanceBridge::new(SystemConfig::default())
-        .with_guard(false);
+    let bridge_on = ConsciousnessGovernanceBridge::new(SystemConfig::default()).with_guard(true);
+    let bridge_off = ConsciousnessGovernanceBridge::new(SystemConfig::default()).with_guard(false);
 
     let state = SystemState::safe(SystemConfig::default());
     let ops = vec!["report".to_string(), "confidence".to_string()];

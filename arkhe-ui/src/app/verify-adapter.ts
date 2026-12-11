@@ -40,16 +40,24 @@
  */
 import {
   initSync,
+  validate_trust_root,
   verify_attestation,
 } from '../../../safe-core-monorepo/crates/arkhe-verify-wasm/pkg-web/arkhe_verify_wasm.js';
 import {
   type AttestationReport,
   parseReport,
+  parseTrustRootValidation,
+  type TrustRootValidation,
   type VerifyWorkerRequest,
   type VerifyWorkerResponse,
 } from './verify-protocol';
 
-export { type AttestationReport, parseReport } from './verify-protocol';
+export {
+  type AttestationReport,
+  parseReport,
+  parseTrustRootValidation,
+  type TrustRootValidation,
+} from './verify-protocol';
 
 /** O que o verificador síncrono (`initVerifyFromBytes`, testes Node) expõe. */
 export interface SyncVerifyApi {
@@ -60,6 +68,14 @@ export interface SyncVerifyApi {
    * malformada devolve um relatório com `ok: false` e a causa em `error`.
    */
   verifyAttestation(attestationJson: string, trustRootJson: string): AttestationReport;
+
+  /**
+   * Valida um trust root JSON através de `TrustRoot::parse` no módulo WASM.
+   *
+   * Não lança sobre entradas malformadas: devolve `ok: false` com a causa em
+   * `error` e `keyCount: 0`.
+   */
+  validateTrustRoot(trustRootJson: string): TrustRootValidation;
 }
 
 /** O que a app pode pedir ao verificador (executa num Web Worker dedicado). */
@@ -70,7 +86,15 @@ export interface VerifyApi {
    * Não lança sobre entradas não confiáveis: uma atestação (ou um trust root)
    * malformada resolve para um relatório com `ok: false` e a causa em `error`.
    */
-  verifyAttestation(attestationJson: string, trustRootJson: string): Promise<AttestationReport>;
+  verifyAttestation(
+    attestationJson: string,
+    trustRootJson: string,
+  ): AttestationReport | Promise<AttestationReport>;
+
+  /**
+   * Valida um trust root JSON através de `TrustRoot::parse` no módulo WASM.
+   */
+  validateTrustRoot?(trustRootJson: string): TrustRootValidation | Promise<TrustRootValidation>;
 
   /**
    * Termina o Web Worker subjacente e rejeita quaisquer pedidos ainda em voo.
@@ -101,6 +125,8 @@ function syncApi(): SyncVerifyApi {
   return {
     verifyAttestation: (attestationJson, trustRootJson) =>
       parseReport(verify_attestation(attestationJson, trustRootJson)),
+    validateTrustRoot: (trustRootJson) =>
+      parseTrustRootValidation(validate_trust_root(trustRootJson)),
   };
 }
 
@@ -117,10 +143,17 @@ export function initVerifyFromBytes(bytes: BufferSource | WebAssembly.Module): S
   return syncApi();
 }
 
-interface PendingRequest {
-  resolve: (report: AttestationReport) => void;
-  reject: (error: Error) => void;
-}
+type PendingRequest =
+  | {
+      kind: 'verify';
+      resolve: (report: AttestationReport) => void;
+      reject: (error: Error) => void;
+    }
+  | {
+      kind: 'validate-trust-root';
+      resolve: (validation: TrustRootValidation) => void;
+      reject: (error: Error) => void;
+    };
 
 /**
  * Envolve um Web Worker já instanciado no protocolo tipado de `VerifyApi`.
@@ -189,12 +222,31 @@ export function createWorkerVerifyApi(
               }
               const id = nextRequestId++;
               return new Promise<AttestationReport>((resolve, reject) => {
-                pending.set(id, { resolve, reject });
+                pending.set(id, { kind: 'verify', resolve, reject });
                 try {
                   worker.postMessage({
                     type: 'verify',
                     id,
                     attestationJson,
+                    trustRootJson,
+                  });
+                } catch (error: unknown) {
+                  pending.delete(id);
+                  reject(error instanceof Error ? error : new Error(String(error)));
+                }
+              });
+            },
+            validateTrustRoot(trustRootJson) {
+              if (disposed) {
+                return Promise.reject(new Error('O verificador WASM foi encerrado.'));
+              }
+              const id = nextRequestId++;
+              return new Promise<TrustRootValidation>((resolve, reject) => {
+                pending.set(id, { kind: 'validate-trust-root', resolve, reject });
+                try {
+                  worker.postMessage({
+                    type: 'validate-trust-root',
+                    id,
                     trustRootJson,
                   });
                 } catch (error: unknown) {
@@ -215,9 +267,18 @@ export function createWorkerVerifyApi(
 
       if (data.type === 'result') {
         const entry = pending.get(data.id);
-        if (entry) {
+        if (entry && entry.kind === 'verify') {
           pending.delete(data.id);
           entry.resolve(data.report);
+        }
+        return;
+      }
+
+      if (data.type === 'trust-root-result') {
+        const entry = pending.get(data.id);
+        if (entry && entry.kind === 'validate-trust-root') {
+          pending.delete(data.id);
+          entry.resolve(data.validation);
         }
         return;
       }

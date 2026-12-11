@@ -57,8 +57,14 @@ impl OwaspReport {
     /// no relatório de risco).
     pub fn from_findings(findings: Vec<OwaspFinding>) -> Self {
         let total_checks = findings.len();
-        let violations = findings.into_iter().filter(|f| !f.verdict.holds()).collect();
-        Self { total_checks, violations }
+        let violations = findings
+            .into_iter()
+            .filter(|f| !f.verdict.holds())
+            .collect();
+        Self {
+            total_checks,
+            violations,
+        }
     }
 
     /// Taxa de conformidade (0.0 a 1.0).

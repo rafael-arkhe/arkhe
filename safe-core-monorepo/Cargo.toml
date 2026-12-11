@@ -20,7 +20,6 @@ members = [
     "crates/arkhe-rsi",
     "crates/arkhe-web3-security",
     "crates/arkhe-crypto-pqc",
-    "crates/arkhe-pqc-core",
     "crates/arkhe-agent-vm",
     "crates/arkhe-evidence",
     "crates/arkhe-network",
@@ -33,6 +32,7 @@ members = [
     "crates/arkhe-orcid",
     # ✅ Plano Arkhe OS — §1.5 (Fase 1.5) grafo causal, §2.1–2.3 (Fase 2) verificação client-side em WASM
     "crates/arkhe-wormgraph",
+    "crates/arkhe-verify-primitives",
     "crates/arkhe-verify-wasm",
     # ✅ §2.3 — a segunda casca do core do `arkhe-verify-wasm`: as cinco
     # verificações com tipos nativos, o modelo Rekor/CT e o adaptador HTTP.
@@ -103,6 +103,13 @@ subtle = "2.6"
 bs58 = "0.5"
 serde-big-array = "0.5"
 
+
+[workspace.lints.rust]
+unsafe_code = "warn"
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
 
 [profile.release]
 opt-level = 3

@@ -59,7 +59,12 @@ pub enum CausalError {
         "node {node} (t={node_timestamp}) claims to be caused by node {cause} (t={cause_timestamp}), \
          but the cause is timestamped after the effect"
     )]
-    EffectPrecedesCause { node: NodeId, cause: NodeId, node_timestamp: u64, cause_timestamp: u64 },
+    EffectPrecedesCause {
+        node: NodeId,
+        cause: NodeId,
+        node_timestamp: u64,
+        cause_timestamp: u64,
+    },
 }
 
 /// Validates a [`CausalGraph`]: acyclic (via Kahn's algorithm, same
@@ -87,9 +92,10 @@ impl CausalGraphValidator {
         for node in &graph.nodes {
             in_degree.entry(node.id).or_insert(0);
             for &cause_id in &node.caused_by {
-                let cause = by_id
-                    .get(&cause_id)
-                    .ok_or(CausalError::UnknownCause { node: node.id, missing_cause: cause_id })?;
+                let cause = by_id.get(&cause_id).ok_or(CausalError::UnknownCause {
+                    node: node.id,
+                    missing_cause: cause_id,
+                })?;
                 if cause.timestamp_secs > node.timestamp_secs {
                     return Err(CausalError::EffectPrecedesCause {
                         node: node.id,
@@ -103,15 +109,20 @@ impl CausalGraphValidator {
             }
         }
 
-        let mut queue: VecDeque<NodeId> =
-            in_degree.iter().filter(|(_, &deg)| deg == 0).map(|(&id, _)| id).collect();
+        let mut queue: VecDeque<NodeId> = in_degree
+            .iter()
+            .filter(|(_, &deg)| deg == 0)
+            .map(|(&id, _)| id)
+            .collect();
 
         let mut sorted = Vec::with_capacity(graph.nodes.len());
         while let Some(id) = queue.pop_front() {
             sorted.push(id);
             if let Some(deps) = dependents.get(&id) {
                 for &dependent in deps {
-                    let entry = in_degree.get_mut(&dependent).expect("dependent was seen while building in_degree");
+                    let entry = in_degree
+                        .get_mut(&dependent)
+                        .expect("dependent was seen while building in_degree");
                     *entry -= 1;
                     if *entry == 0 {
                         queue.push_back(dependent);
@@ -122,7 +133,12 @@ impl CausalGraphValidator {
 
         if sorted.len() != graph.nodes.len() {
             let sorted_set: HashSet<NodeId> = sorted.iter().copied().collect();
-            let remaining: Vec<NodeId> = graph.nodes.iter().map(|n| n.id).filter(|id| !sorted_set.contains(id)).collect();
+            let remaining: Vec<NodeId> = graph
+                .nodes
+                .iter()
+                .map(|n| n.id)
+                .filter(|id| !sorted_set.contains(id))
+                .collect();
             return Err(CausalError::Cyclic(remaining));
         }
 
@@ -135,7 +151,11 @@ mod tests {
     use super::*;
 
     fn node(id: NodeId, timestamp_secs: u64, caused_by: &[NodeId]) -> CausalNode {
-        CausalNode { id, timestamp_secs, caused_by: caused_by.to_vec() }
+        CausalNode {
+            id,
+            timestamp_secs,
+            caused_by: caused_by.to_vec(),
+        }
     }
 
     #[test]
@@ -153,7 +173,12 @@ mod tests {
     #[test]
     fn diamond_causal_graph_is_accepted() {
         let graph = CausalGraph {
-            nodes: vec![node(1, 100, &[]), node(2, 200, &[1]), node(3, 200, &[1]), node(4, 300, &[2, 3])],
+            nodes: vec![
+                node(1, 100, &[]),
+                node(2, 200, &[1]),
+                node(3, 200, &[1]),
+                node(4, 300, &[2, 3]),
+            ],
         };
         let order = CausalGraphValidator::new().validate(&graph).unwrap();
         assert_eq!(order.len(), 4);
@@ -161,39 +186,69 @@ mod tests {
 
     #[test]
     fn empty_graph_is_accepted() {
-        assert_eq!(CausalGraphValidator::new().validate(&CausalGraph::default()).unwrap(), Vec::<NodeId>::new());
+        assert_eq!(
+            CausalGraphValidator::new()
+                .validate(&CausalGraph::default())
+                .unwrap(),
+            Vec::<NodeId>::new()
+        );
     }
 
     #[test]
     fn direct_cycle_is_rejected() {
         // Same timestamp so the cycle check itself is what's exercised,
         // not the temporal check short-circuiting first.
-        let graph = CausalGraph { nodes: vec![node(1, 100, &[2]), node(2, 100, &[1])] };
-        assert!(matches!(CausalGraphValidator::new().validate(&graph), Err(CausalError::Cyclic(_))));
+        let graph = CausalGraph {
+            nodes: vec![node(1, 100, &[2]), node(2, 100, &[1])],
+        };
+        assert!(matches!(
+            CausalGraphValidator::new().validate(&graph),
+            Err(CausalError::Cyclic(_))
+        ));
     }
 
     #[test]
     fn self_causation_is_a_cycle() {
-        let graph = CausalGraph { nodes: vec![node(1, 100, &[1])] };
-        assert!(matches!(CausalGraphValidator::new().validate(&graph), Err(CausalError::Cyclic(_))));
+        let graph = CausalGraph {
+            nodes: vec![node(1, 100, &[1])],
+        };
+        assert!(matches!(
+            CausalGraphValidator::new().validate(&graph),
+            Err(CausalError::Cyclic(_))
+        ));
     }
 
     #[test]
     fn causation_by_an_unknown_node_is_rejected() {
-        let graph = CausalGraph { nodes: vec![node(1, 100, &[999])] };
+        let graph = CausalGraph {
+            nodes: vec![node(1, 100, &[999])],
+        };
         let result = CausalGraphValidator::new().validate(&graph);
-        assert_eq!(result, Err(CausalError::UnknownCause { node: 1, missing_cause: 999 }));
+        assert_eq!(
+            result,
+            Err(CausalError::UnknownCause {
+                node: 1,
+                missing_cause: 999
+            })
+        );
     }
 
     #[test]
     fn a_cause_timestamped_after_its_effect_is_rejected() {
         // Node 2 (t=100) claims to be caused by node 1 (t=200) — the
         // "cause" happens later than the "effect", which is incoherent.
-        let graph = CausalGraph { nodes: vec![node(1, 200, &[]), node(2, 100, &[1])] };
+        let graph = CausalGraph {
+            nodes: vec![node(1, 200, &[]), node(2, 100, &[1])],
+        };
         let result = CausalGraphValidator::new().validate(&graph);
         assert_eq!(
             result,
-            Err(CausalError::EffectPrecedesCause { node: 2, cause: 1, node_timestamp: 100, cause_timestamp: 200 })
+            Err(CausalError::EffectPrecedesCause {
+                node: 2,
+                cause: 1,
+                node_timestamp: 100,
+                cause_timestamp: 200
+            })
         );
     }
 
@@ -202,7 +257,9 @@ mod tests {
         // Same-second resolution is coarse enough that "simultaneous" must
         // not be treated as a violation — only a cause strictly *after*
         // its effect is.
-        let graph = CausalGraph { nodes: vec![node(1, 100, &[]), node(2, 100, &[1])] };
+        let graph = CausalGraph {
+            nodes: vec![node(1, 100, &[]), node(2, 100, &[1])],
+        };
         assert!(CausalGraphValidator::new().validate(&graph).is_ok());
     }
 
@@ -215,7 +272,12 @@ mod tests {
         // contradiction) — only the whole-cycle structure is wrong.
         // Confirms the cycle check still fires even when no single edge
         // looks locally wrong.
-        let graph = CausalGraph { nodes: vec![node(1, 100, &[3]), node(2, 100, &[1]), node(3, 100, &[2])] };
-        assert!(matches!(CausalGraphValidator::new().validate(&graph), Err(CausalError::Cyclic(_))));
+        let graph = CausalGraph {
+            nodes: vec![node(1, 100, &[3]), node(2, 100, &[1]), node(3, 100, &[2])],
+        };
+        assert!(matches!(
+            CausalGraphValidator::new().validate(&graph),
+            Err(CausalError::Cyclic(_))
+        ));
     }
 }

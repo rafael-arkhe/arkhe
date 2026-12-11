@@ -161,18 +161,16 @@ impl TemporalField {
 
         // 2. Dilatação nova (τ_eff_new)
         let new_dilation = 1.0
-            / (1.0
-                + constants::EPSILON
-                    * constants::K
-                    * constants::B
-                    * self.cognitive_variance);
+            / (1.0 + constants::EPSILON * constants::K * constants::B * self.cognitive_variance);
 
         // 3. EMA para suavizar
-        self.dilation = constants::EMA_ALPHA * self.dilation
-            + (1.0 - constants::EMA_ALPHA) * new_dilation;
+        self.dilation =
+            constants::EMA_ALPHA * self.dilation + (1.0 - constants::EMA_ALPHA) * new_dilation;
 
         // 4. Clamp para invariante
-        self.dilation = self.dilation.clamp(constants::MIN_DILATION, constants::MAX_DILATION);
+        self.dilation = self
+            .dilation
+            .clamp(constants::MIN_DILATION, constants::MAX_DILATION);
 
         // 5. Acumulação monotônica de tempo objetivo + tempo próprio
         self.objective_ms = self.objective_ms.saturating_add(latency_ms);

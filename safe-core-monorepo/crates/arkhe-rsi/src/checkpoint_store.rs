@@ -51,7 +51,10 @@ impl CheckpointStore {
     /// exclusão, "reverter para o último checkpoint estável" seria um no-op:
     /// reverteria para o próprio estado que se está tentando abandonar.
     pub fn last_stable_excluding(&self, exclude: Digest) -> Option<&Checkpoint> {
-        self.checkpoints.iter().rev().find(|c| c.record_hash != exclude)
+        self.checkpoints
+            .iter()
+            .rev()
+            .find(|c| c.record_hash != exclude)
     }
 
     /// Busca um checkpoint pelo hash do `IterationRecord` que o originou.

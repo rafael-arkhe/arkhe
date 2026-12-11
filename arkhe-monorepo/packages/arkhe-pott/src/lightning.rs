@@ -31,12 +31,19 @@ pub fn rtt_minutes(owlt_minutes: u64) -> u64 {
 /// by one block only when `RTT + J` crosses a multiple of `btarget`.
 #[must_use]
 pub fn cltv_extra_blocks(rtt_minutes: u64, jitter_minutes: u64) -> u64 {
-    rtt_minutes.saturating_add(jitter_minutes).div_ceil(BITCOIN_BLOCK_MINUTES)
+    rtt_minutes
+        .saturating_add(jitter_minutes)
+        .div_ceil(BITCOIN_BLOCK_MINUTES)
 }
 
 /// Recommended total CLTV: `Bbase + ∆extra_CLTV + Mop`.
 #[must_use]
-pub fn recommended_cltv(base_blocks: u64, rtt_minutes: u64, jitter_minutes: u64, op_margin: u64) -> u64 {
+pub fn recommended_cltv(
+    base_blocks: u64,
+    rtt_minutes: u64,
+    jitter_minutes: u64,
+    op_margin: u64,
+) -> u64 {
     base_blocks + cltv_extra_blocks(rtt_minutes, jitter_minutes) + op_margin
 }
 

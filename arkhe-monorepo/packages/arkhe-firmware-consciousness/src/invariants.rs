@@ -162,7 +162,13 @@ pub fn check_invariants_mask(
 ) -> u8 {
     let mut mask = 0u8;
     for inv in FirmwareInvariant::all() {
-        if check_invariant(state, inv, attention_threshold, memory_threshold, entropy_threshold) {
+        if check_invariant(
+            state,
+            inv,
+            attention_threshold,
+            memory_threshold,
+            entropy_threshold,
+        ) {
             mask |= inv.bit();
         }
     }
@@ -171,8 +177,19 @@ pub fn check_invariants_mask(
 
 /// Check whether the constitutional firmware invariants (C-01, C-02) pass.
 pub fn constitutional_ok(state: &CoherenceState, entropy_threshold: u16) -> bool {
-    check_invariant(state, FirmwareInvariant::C01, ATTENTION_THRESHOLD, EPISODIC_MEMORY_THRESHOLD, entropy_threshold)
-        && check_invariant(state, FirmwareInvariant::C02, ATTENTION_THRESHOLD, EPISODIC_MEMORY_THRESHOLD, entropy_threshold)
+    check_invariant(
+        state,
+        FirmwareInvariant::C01,
+        ATTENTION_THRESHOLD,
+        EPISODIC_MEMORY_THRESHOLD,
+        entropy_threshold,
+    ) && check_invariant(
+        state,
+        FirmwareInvariant::C02,
+        ATTENTION_THRESHOLD,
+        EPISODIC_MEMORY_THRESHOLD,
+        entropy_threshold,
+    )
 }
 
 #[cfg(test)]
@@ -182,7 +199,12 @@ mod tests {
     #[test]
     fn healthy_state_passes_all() {
         let state = CoherenceState::healthy();
-        let mask = check_invariants_mask(&state, ATTENTION_THRESHOLD, EPISODIC_MEMORY_THRESHOLD, ENTROPY_THRESHOLD);
+        let mask = check_invariants_mask(
+            &state,
+            ATTENTION_THRESHOLD,
+            EPISODIC_MEMORY_THRESHOLD,
+            ENTROPY_THRESHOLD,
+        );
         assert_eq!(mask, 0b1111);
     }
 
@@ -196,7 +218,12 @@ mod tests {
     fn missing_introspection_fails_c02() {
         let mut state = CoherenceState::healthy();
         state.introspection = false;
-        let mask = check_invariants_mask(&state, ATTENTION_THRESHOLD, EPISODIC_MEMORY_THRESHOLD, ENTROPY_THRESHOLD);
+        let mask = check_invariants_mask(
+            &state,
+            ATTENTION_THRESHOLD,
+            EPISODIC_MEMORY_THRESHOLD,
+            ENTROPY_THRESHOLD,
+        );
         assert_eq!(mask & FirmwareInvariant::C02.bit(), 0);
         assert!(!constitutional_ok(&state, ENTROPY_THRESHOLD));
     }
@@ -205,7 +232,12 @@ mod tests {
     fn low_entropy_fails_c01() {
         let mut state = CoherenceState::healthy();
         state.entropy = 100;
-        let mask = check_invariants_mask(&state, ATTENTION_THRESHOLD, EPISODIC_MEMORY_THRESHOLD, ENTROPY_THRESHOLD);
+        let mask = check_invariants_mask(
+            &state,
+            ATTENTION_THRESHOLD,
+            EPISODIC_MEMORY_THRESHOLD,
+            ENTROPY_THRESHOLD,
+        );
         assert_eq!(mask & FirmwareInvariant::C01.bit(), 0);
         assert!(!constitutional_ok(&state, ENTROPY_THRESHOLD));
     }
@@ -214,24 +246,43 @@ mod tests {
     fn low_attention_fails_c03_only() {
         let mut state = CoherenceState::healthy();
         state.attention = 20;
-        let mask = check_invariants_mask(&state, ATTENTION_THRESHOLD, EPISODIC_MEMORY_THRESHOLD, ENTROPY_THRESHOLD);
+        let mask = check_invariants_mask(
+            &state,
+            ATTENTION_THRESHOLD,
+            EPISODIC_MEMORY_THRESHOLD,
+            ENTROPY_THRESHOLD,
+        );
         assert_eq!(mask & FirmwareInvariant::C03.bit(), 0);
-        assert_eq!(mask & FirmwareInvariant::C01.bit(), FirmwareInvariant::C01.bit());
-        assert_eq!(mask & FirmwareInvariant::C02.bit(), FirmwareInvariant::C02.bit());
+        assert_eq!(
+            mask & FirmwareInvariant::C01.bit(),
+            FirmwareInvariant::C01.bit()
+        );
+        assert_eq!(
+            mask & FirmwareInvariant::C02.bit(),
+            FirmwareInvariant::C02.bit()
+        );
     }
 
     #[test]
     fn sparse_memory_fails_c04() {
         let mut state = CoherenceState::healthy();
         state.episodic_memory_samples = 2;
-        let mask = check_invariants_mask(&state, ATTENTION_THRESHOLD, EPISODIC_MEMORY_THRESHOLD, ENTROPY_THRESHOLD);
+        let mask = check_invariants_mask(
+            &state,
+            ATTENTION_THRESHOLD,
+            EPISODIC_MEMORY_THRESHOLD,
+            ENTROPY_THRESHOLD,
+        );
         assert_eq!(mask & FirmwareInvariant::C04.bit(), 0);
     }
 
     #[test]
     fn invariant_ids_and_descriptions() {
         assert_eq!(FirmwareInvariant::C01.id(), "C-01");
-        assert_eq!(FirmwareInvariant::C01.description(), "Self-model active with sufficient entropy");
+        assert_eq!(
+            FirmwareInvariant::C01.description(),
+            "Self-model active with sufficient entropy"
+        );
         assert_eq!(FirmwareInvariant::C04.bit(), 1 << 3);
     }
 

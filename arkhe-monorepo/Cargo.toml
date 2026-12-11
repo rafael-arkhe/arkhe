@@ -209,6 +209,12 @@ hkdf = "0.12"
 sha3 = "0.10"
 zeroize = { version = "1.7", features = ["derive"] }
 
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
 [profile.release]
 lto = true
 opt-level = 3

@@ -41,6 +41,10 @@ export {
   type StatusBadgeProps,
 } from './StatusBadge';
 export {
+  LangText,
+  type LangTextProps,
+} from './LangText';
+export {
   FileDropzone,
   fileDropzoneVariants,
   type FileDropzoneProps,

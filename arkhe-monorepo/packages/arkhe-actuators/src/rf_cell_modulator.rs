@@ -14,8 +14,8 @@
 //! guarantee that `arkhe-neurogenesis` tracks on its PT-symmetric amplitude.
 
 use arkhe_buzz_bridge::{
-    CertificationStatus, DivergenceReport, EdgeType, EvidenceBundle, Zone,
-    validate_hyperedge_firewall,
+    validate_hyperedge_firewall, CertificationStatus, DivergenceReport, EdgeType, EvidenceBundle,
+    Zone,
 };
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
@@ -235,7 +235,9 @@ impl RfCellModulator {
             return Err(ActuatorError::ZeroDuration);
         }
         if !(5.0..=110.0).contains(&self.config.field_strength_ka_m) {
-            return Err(ActuatorError::FieldOutOfRange(self.config.field_strength_ka_m));
+            return Err(ActuatorError::FieldOutOfRange(
+                self.config.field_strength_ka_m,
+            ));
         }
         Ok(())
     }
@@ -302,9 +304,8 @@ impl RfCellModulator {
 
     /// Convert a simulated result into the repository-standard evidence bundle.
     pub fn evidence_for(&self, result: &StimulationResult, step: &I18Step) -> EvidenceBundle {
-        let supported = step.within_bound
-            && step.within_uptick
-            && result.gene_expression_fold >= 1.5;
+        let supported =
+            step.within_bound && step.within_uptick && result.gene_expression_fold >= 1.5;
         let certification = if supported {
             CertificationStatus::Supported
         } else {

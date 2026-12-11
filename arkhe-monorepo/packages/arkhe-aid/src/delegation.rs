@@ -107,10 +107,7 @@ impl Delegation {
             expires_at: None,
             signature: Vec::new(),
         };
-        d.signature = crate::identity::AgentIdentity::sign(
-            signing_key,
-            &d.canonical_message(),
-        );
+        d.signature = crate::identity::AgentIdentity::sign(signing_key, &d.canonical_message());
         d
     }
 
@@ -122,11 +119,9 @@ impl Delegation {
     /// Atenuacao: todo escopo delegado esta coberto pelos escopos do delegador,
     /// considerando a hierarquia (possuir X implica todos X' com rank menor).
     pub fn is_attenuated(&self, delegator_scopes: &[Scope]) -> bool {
-        self.scopes.iter().all(|s| {
-            delegator_scopes
-                .iter()
-                .any(|h| h.rank() >= s.rank())
-        })
+        self.scopes
+            .iter()
+            .all(|s| delegator_scopes.iter().any(|h| h.rank() >= s.rank()))
     }
 
     /// Subconjunto ESTRITO (sem hierarquia): usado nas provas formais do nucleo

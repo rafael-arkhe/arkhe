@@ -82,7 +82,9 @@ impl LoopSeal {
     /// [`LoopStatus::New`] com o `previous_hash` do elo.
     pub fn push(&mut self, link: &ChainLink) -> LoopStatus {
         if let Some(idx) = self.seen.iter().position(|h| h == &link.hash) {
-            return LoopStatus::Loop { duplicate_index: idx };
+            return LoopStatus::Loop {
+                duplicate_index: idx,
+            };
         }
         self.seen.push(link.hash.clone());
         LoopStatus::New {
@@ -108,9 +110,11 @@ pub fn verify_chain_acyclic(links: &[ChainLink]) -> Option<LoopStatus> {
     let mut ls = LoopSeal::new();
     for link in links {
         match ls.push(link) {
-            LoopStatus::Loop { .. } => return Some(LoopStatus::Loop {
-                duplicate_index: ls.seen_hashes().len(),
-            }),
+            LoopStatus::Loop { .. } => {
+                return Some(LoopStatus::Loop {
+                    duplicate_index: ls.seen_hashes().len(),
+                })
+            }
             LoopStatus::New { .. } => {}
         }
     }
@@ -151,10 +155,7 @@ mod tests {
                 previous_hash: Some("GENESIS".into())
             }
         );
-        assert!(matches!(
-            ls.push(&link("H2", "H1")),
-            LoopStatus::New { .. }
-        ));
+        assert!(matches!(ls.push(&link("H2", "H1")), LoopStatus::New { .. }));
         assert!(ls.is_acyclic());
         assert_eq!(ls.seen_hashes(), &["H1", "H2"]);
     }
@@ -166,12 +167,12 @@ mod tests {
             ls.push(&link("H1", "GENESIS")),
             LoopStatus::New { .. }
         ));
-        assert!(matches!(
-            ls.push(&link("H2", "H1")),
-            LoopStatus::New { .. }
-        ));
+        assert!(matches!(ls.push(&link("H2", "H1")), LoopStatus::New { .. }));
         // H1 reaparece → loop no índice 0; estado NÃO incorpora o duplicado.
-        assert_eq!(ls.push(&link("H1", "H2")), LoopStatus::Loop { duplicate_index: 0 });
+        assert_eq!(
+            ls.push(&link("H1", "H2")),
+            LoopStatus::Loop { duplicate_index: 0 }
+        );
         assert_eq!(ls.seen_hashes(), &["H1", "H2"]);
         // A cadeia (sem o duplicado) permanece aelíclica.
         assert!(ls.is_acyclic());
@@ -185,16 +186,15 @@ mod tests {
             link("H3", "H2"),
             link("H1", "H3"), // loop detetado aqui
         ];
-        assert_eq!(verify_chain_acyclic(&links), Some(LoopStatus::Loop { duplicate_index: 3 }));
+        assert_eq!(
+            verify_chain_acyclic(&links),
+            Some(LoopStatus::Loop { duplicate_index: 3 })
+        );
     }
 
     #[test]
     fn verify_chain_acyclic_returns_none() {
-        let links = [
-            link("H1", "GENESIS"),
-            link("H2", "H1"),
-            link("H3", "H2"),
-        ];
+        let links = [link("H1", "GENESIS"), link("H2", "H1"), link("H3", "H2")];
         assert_eq!(verify_chain_acyclic(&links), None);
     }
 
@@ -210,7 +210,10 @@ mod tests {
         let mut ls = LoopSeal::new();
         ls.push(&link("H1", "GENESIS"));
         // H2 cujo hash é igual a H1 (colisão / repetição imediata).
-        assert_eq!(ls.push(&link("H1", "H1")), LoopStatus::Loop { duplicate_index: 0 });
+        assert_eq!(
+            ls.push(&link("H1", "H1")),
+            LoopStatus::Loop { duplicate_index: 0 }
+        );
     }
 
     #[test]

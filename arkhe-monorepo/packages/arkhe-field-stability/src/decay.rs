@@ -49,10 +49,7 @@ pub fn decayed(c: f64, k: f64) -> f64 {
     debug_assert!((0.0..=1.0).contains(&c), "I530: c fora da banda [0,1]");
     debug_assert!((0.0..=1.0).contains(&k), "I530: k fora da banda [0,1]");
     let next = c * k;
-    debug_assert!(
-        (0.0..=1.0).contains(&next),
-        "I530: c·k saiu da banda [0,1]"
-    );
+    debug_assert!((0.0..=1.0).contains(&next), "I530: c·k saiu da banda [0,1]");
     next
 }
 
@@ -73,10 +70,7 @@ mod tests {
     fn scaled_band_preserved_below_ceiling() {
         for c in [5774, 7000, CEILING_X1E4] {
             for k in [5774, 9000, CEILING_X1E4] {
-                assert!(
-                    decay_scaled(c, k) <= CEILING_X1E4,
-                    "I530-D: {c}·{k}"
-                );
+                assert!(decay_scaled(c, k) <= CEILING_X1E4, "I530-D: {c}·{k}");
             }
         }
     }
@@ -84,7 +78,10 @@ mod tests {
     #[test]
     fn scaled_worst_case_strict_below_ceiling() {
         assert_eq!(decay_scaled(CEILING_X1E4, CEILING_X1E4), 9_998, "I530-G");
-        assert!(decay_scaled(CEILING_X1E4, CEILING_X1E4) < CEILING_X1E4, "I530-G");
+        assert!(
+            decay_scaled(CEILING_X1E4, CEILING_X1E4) < CEILING_X1E4,
+            "I530-G"
+        );
     }
 
     #[test]

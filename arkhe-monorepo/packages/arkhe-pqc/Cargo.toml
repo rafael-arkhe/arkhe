@@ -1,4 +1,4 @@
-﻿[package]
+[package]
 name = "arkhe-pqc"
 version = "0.1.0"
 edition = "2021"
@@ -13,3 +13,6 @@ license = "MIT OR Apache-2.0"
 ml-kem = { version = "0.3.2", features = ["getrandom"] }
 ml-dsa = { version = "0.1.1", features = ["getrandom", "rand_core"] }
 sha2 = "0.10"
+
+[lints]
+workspace = true

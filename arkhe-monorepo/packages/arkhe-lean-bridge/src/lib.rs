@@ -18,6 +18,7 @@
 //! I524–I529 provados no núcleo. Documentação de mapeamento e honestidade em
 //! [`docs/e9-falsification-criteria.md`](https://arkhe.invalid/docs).
 
+#![warn(missing_docs)]
 pub mod criteria;
 pub mod kernel;
 

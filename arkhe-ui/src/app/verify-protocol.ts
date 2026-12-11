@@ -17,6 +17,14 @@ export interface AttestationReport {
   error: string | null;
 }
 
+/** O resultado da validação de um trust root delegada ao `TrustRoot::parse` em WASM. */
+export interface TrustRootValidation {
+  ok: boolean;
+  keyCount: number;
+  fingerprints: string[];
+  error: string | null;
+}
+
 /** Mensagens enviadas da thread principal para o worker de verificação. */
 export type VerifyWorkerRequest =
   | { type: 'init' }
@@ -25,6 +33,11 @@ export type VerifyWorkerRequest =
       id: number;
       attestationJson: string;
       trustRootJson: string;
+    }
+  | {
+      type: 'validate-trust-root';
+      id: number;
+      trustRootJson: string;
     };
 
 /** Mensagens devolvidas pelo worker de verificação para a thread principal. */
@@ -32,6 +45,7 @@ export type VerifyWorkerResponse =
   | { type: 'ready' }
   | { type: 'init-error'; message: string }
   | { type: 'result'; id: number; report: AttestationReport }
+  | { type: 'trust-root-result'; id: number; validation: TrustRootValidation }
   | { type: 'error'; id: number; message: string };
 
 /**
@@ -50,6 +64,25 @@ export function parseReport(reportJson: string): AttestationReport {
     signature: value.signature === true,
     inclusion: value.inclusion === true,
     quorum: value.quorum === true,
+    error: typeof value.error === 'string' ? value.error : null,
+  };
+}
+
+/** Interpreta o relatório JSON devolvido por `validate_trust_root`. */
+export function parseTrustRootValidation(validationJson: string): TrustRootValidation {
+  const value = JSON.parse(validationJson) as Partial<{
+    ok: unknown;
+    key_count: unknown;
+    fingerprints: unknown;
+    error: unknown;
+  }>;
+  return {
+    ok: value.ok === true,
+    keyCount:
+      typeof value.key_count === 'number' && Number.isFinite(value.key_count) ? value.key_count : 0,
+    fingerprints: Array.isArray(value.fingerprints)
+      ? value.fingerprints.filter((item): item is string => typeof item === 'string')
+      : [],
     error: typeof value.error === 'string' ? value.error : null,
   };
 }

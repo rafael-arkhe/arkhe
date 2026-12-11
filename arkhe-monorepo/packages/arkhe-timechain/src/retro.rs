@@ -132,6 +132,9 @@ mod tests {
     fn one_third_power_holds() {
         let d = Dispersion::new(3.0, 8.0);
         let v = d.velocity(8.0);
-        assert!((v - 3.0).abs() < 1e-9, "at k == k_ref speed must equal v_ref: {v}");
+        assert!(
+            (v - 3.0).abs() < 1e-9,
+            "at k == k_ref speed must equal v_ref: {v}"
+        );
     }
 }
