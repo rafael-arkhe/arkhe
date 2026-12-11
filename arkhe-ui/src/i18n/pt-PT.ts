@@ -43,6 +43,7 @@ export const PT_PT = {
     },
   },
   app: {
+    staleBadge: 'desatualizado',
     header: {
       title: 'Verificação de atestações',
       lede: 'A verificação corre localmente no seu dispositivo. Os dados introduzidos não são enviados para servidores externos.',
@@ -81,6 +82,7 @@ export const PT_PT = {
       loadSampleButton: 'Carregar exemplo válido',
       tamperDemoButton: 'Simular adulteração',
       loadingHint: 'A carregar o verificador local…',
+      verifyingHint: 'A verificar a atestação…',
     },
     verificationFailureCard: {
       title: 'Não foi possível verificar a atestação',

@@ -14,7 +14,7 @@ import {
   ThemeToggle,
 } from '@arkhe/ui';
 import { ChevronDown, ChevronRight, X } from 'lucide-react';
-import { type FormEvent, useCallback, useEffect, useState } from 'react';
+import { type FormEvent, useCallback, useEffect, useId, useState } from 'react';
 
 import { PT_PT } from '../i18n/pt-PT';
 import {
@@ -24,13 +24,13 @@ import {
   mapVerificationError,
   mapWasmLoadError,
 } from './error-mapper';
+import { formatByteCount, formatLocaleCount, formatPublishedAt } from './formatters';
 import {
   type InspectionResult,
   inspectGgufModel,
   type ModelInspection,
   nativeInspectionAvailable,
 } from './gguf-adapter';
-import { SAMPLE_ATTESTATION_JSON, SAMPLE_TRUST_ROOT_JSON } from './sample-fixture';
 import {
   type AttachedFileMeta,
   formatFileSize,
@@ -49,7 +49,6 @@ import {
   type UpdateCheck,
   type UpdateDownloadProgress,
   type UpdateInfo,
-  type UpdateInstallProgress,
   updaterRuntimeAvailable,
 } from './updater-adapter';
 import { type AttestationReport, loadVerify, type VerifyApi } from './verify-adapter';
@@ -61,8 +60,6 @@ const STAGES = [
   { key: 'inclusion', label: PT_PT.app.reportCard.stages.inclusion },
   { key: 'quorum', label: PT_PT.app.reportCard.stages.quorum },
 ] as const;
-
-type VerificationMode = 'attestation' | 'model-attestation';
 
 /**
  * O estado do carregamento do verificador local. Três estados explícitos em vez
@@ -80,93 +77,83 @@ export type UpdateInstallState =
   | { kind: 'installed'; update: UpdateInfo }
   | { kind: 'failed'; message: string };
 
-function readFileAsText(file: File): Promise<string> {
-  if (typeof file.text === 'function') {
-    return file.text();
-  }
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
-    reader.onerror = () => reject(reader.error ?? new Error('falha ao ler o ficheiro'));
-    reader.readAsText(file);
-  });
+interface VerifiedInputsSnapshot {
+  attestationJson: string;
+  trustRootJson: string;
 }
 
-/** Extrai o nome do ficheiro de um caminho POSIX ou Windows para o strip de confirmação. */
-function basenameFromPath(path: string): string {
-  const trimmed = path.trim();
-  if (trimmed === '') return '';
-  const parts = trimmed.split(/[\\/]+/).filter(Boolean);
-  return parts[parts.length - 1] ?? trimmed;
+function ArkheBrandMark() {
+  return (
+    <span className="app__brand-mark" aria-hidden="true">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <path
+          d="M12 2L20 6.5V17.5L12 22L4 17.5V6.5L12 2Z"
+          stroke="#06b6d4"
+          strokeWidth="1.75"
+          strokeLinejoin="round"
+        />
+        <path
+          d="M12 7L16 9.25V14.75L12 17L8 14.75V9.25L12 7Z"
+          fill="#06b6d4"
+          fillOpacity="0.22"
+          stroke="#4cd7f6"
+          strokeWidth="1.5"
+          strokeLinejoin="round"
+        />
+        <circle cx="12" cy="12" r="1.5" fill="#4cd7f6" />
+      </svg>
+    </span>
+  );
 }
 
-function formatTrustRootValidationError(validation: TrustRootValidation): string | null {
-  if (!validation.ok) {
-    const detail = validation.error ? ` (${validation.error})` : '';
-    return `Trust root inválido${detail}. Forneça um array JSON de chaves públicas Ed25519 de 32 bytes em hexadecimal.`;
-  }
-  if (validation.keyCount === 0) {
-    return 'O trust root está vazio. Adicione pelo menos uma chave pública Ed25519 de 32 bytes em hexadecimal.';
-  }
-  return null;
+function Spinner() {
+  return (
+    <svg className="app-spinner" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <circle
+        className="app-spinner__track"
+        cx="12"
+        cy="12"
+        r="10"
+        stroke="currentColor"
+        strokeWidth="3"
+      />
+      <path
+        className="app-spinner__arc"
+        fill="currentColor"
+        d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
+      />
+    </svg>
+  );
 }
 
-function triggerJsonDownload(filename: string, content: string): void {
-  const blob = new Blob([content], { type: 'application/json;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = filename;
-  document.body.appendChild(anchor);
-  anchor.click();
-  anchor.remove();
-  URL.revokeObjectURL(url);
+function IndeterminateProgressBar({ label }: { label: string }) {
+  return (
+    <div className="app-progress-bar" role="progressbar" aria-label={label}>
+      <div className="app-progress-bar__indicator" />
+    </div>
+  );
 }
 
 export function App() {
-  const [initialStore] = useState(() => loadTrustRootStore());
-
   const [wasm, setWasm] = useState<WasmState>({ kind: 'loading' });
   const [wasmAttempt, setWasmAttempt] = useState(0);
   const [attestationJson, setAttestationJson] = useState('');
-
-  const [customProfiles, setCustomProfiles] = useState<TrustRootProfile[]>(
-    initialStore.customProfiles,
-  );
-  const [activeProfileId, setActiveProfileId] = useState<string>(initialStore.activeProfileId);
-  const [isDraft, setIsDraft] = useState(false);
-  const [trustRootJson, setTrustRootJson] = useState<string>(() => {
-    const active = findProfileById(initialStore.customProfiles, initialStore.activeProfileId);
-    return active ? active.trustRootJson : getDefaultPreset().trustRootJson;
-  });
-  const [storageAvailable, setStorageAvailable] = useState(initialStore.storageAvailable);
-  const [storageNotice, setStorageNotice] = useState<string | null>(initialStore.notice);
-  const [importError, setImportError] = useState<string | null>(null);
-  const [profileFormMode, setProfileFormMode] = useState<ProfileFormMode>('closed');
-  const [profileNameDraft, setProfileNameDraft] = useState('');
-
-  const importInputRef = useRef<HTMLInputElement | null>(null);
-
+  const [trustRootJson, setTrustRootJson] = useState('');
   const [attachedFiles, setAttachedFiles] = useState<AttachedFileMeta[]>([]);
   const [intakeErrors, setIntakeErrors] = useState<string[]>([]);
   const [intakeAnnouncement, setIntakeAnnouncement] = useState('');
   const [manualOpen, setManualOpen] = useState(false);
-  const [report, setReport] = useState<AttestationReport | null>(null);
-  const [reportAnnouncementSeq, setReportAnnouncementSeq] = useState(0);
-  const [failure, setFailure] = useState<string | null>(null);
-  const [draggingField, setDraggingField] = useState<'attestation' | 'trust-root' | null>(null);
 
-  const attestationFileRef = useRef<HTMLInputElement>(null);
-  const trustRootFileRef = useRef<HTMLInputElement>(null);
+  const [verifying, setVerifying] = useState(false);
+  const [report, setReport] = useState<AttestationReport | null>(null);
+  const [verifiedInputs, setVerifiedInputs] = useState<VerifiedInputsSnapshot | null>(null);
+  const [failure, setFailure] = useState<MappedError | null>(null);
 
   const [nativeAvailable] = useState(nativeInspectionAvailable);
   const [modelPath, setModelPath] = useState('');
-  const [picking, setPicking] = useState(false);
-  const [pickError, setPickError] = useState<string | null>(null);
   const [inspection, setInspection] = useState<InspectionResult | null>(null);
+  const [inspectedPath, setInspectedPath] = useState<string | null>(null);
   const [inspecting, setInspecting] = useState(false);
-  const [modelAttestation, setModelAttestation] = useState<ModelAttestationResult | null>(null);
-  const [verifyingModel, setVerifyingModel] = useState(false);
 
   const [updaterAvailable] = useState(updaterRuntimeAvailable);
   const [updateCheck, setUpdateCheck] = useState<UpdateCheck | null>(null);
@@ -198,52 +185,6 @@ export function App() {
     };
   }, [wasmAttempt]);
 
-  const allProfiles = useMemo(
-    () => [...BUILT_IN_TRUST_ROOT_PRESETS, ...customProfiles],
-    [customProfiles],
-  );
-
-  const activeProfile = useMemo(
-    () => findProfileById(customProfiles, activeProfileId) ?? getDefaultPreset(),
-    [customProfiles, activeProfileId],
-  );
-
-  const persistStore = useCallback(
-    (nextCustomProfiles: TrustRootProfile[], nextActiveId: string) => {
-      const result = saveTrustRootStore({
-        customProfiles: nextCustomProfiles,
-        activeProfileId: nextActiveId,
-      });
-      setStorageAvailable(result.ok);
-      if (result.notice !== null) {
-        setStorageNotice(result.notice);
-      }
-    },
-    [],
-  );
-
-  const trustRootValidation: TrustRootValidation | null = useMemo(() => {
-    if (wasm.kind !== 'ready') return null;
-    try {
-      return wasm.api.validateTrustRoot(trustRootJson);
-    } catch (error: unknown) {
-      return {
-        ok: false,
-        keyCount: 0,
-        fingerprints: [],
-        error: error instanceof Error ? error.message : String(error),
-      };
-    }
-  }, [wasm, trustRootJson]);
-
-  const trustRootValid = Boolean(trustRootValidation?.ok && trustRootValidation.keyCount > 0);
-
-  const trustRootError = useMemo(() => {
-    if (importError !== null) return importError;
-    if (trustRootValidation === null) return null;
-    return formatTrustRootValidationError(trustRootValidation);
-  }, [importError, trustRootValidation]);
-
   const onRetryWasm = useCallback(() => {
     if (wasm.kind === 'loading') return;
     setWasm({ kind: 'loading' });
@@ -252,150 +193,36 @@ export function App() {
 
   const verifyAttestationNow = useCallback(
     (api: VerifyApi, nextAttestation: string, nextTrustRoot: string) => {
+      setVerifying(true);
+      let pending: Promise<AttestationReport>;
       try {
-        setReport(api.verifyAttestation(nextAttestation, nextTrustRoot));
-        setFailure(null);
+        pending = Promise.resolve(api.verifyAttestation(nextAttestation, nextTrustRoot));
       } catch (error: unknown) {
-        // O crate não lança sobre bytes não confiáveis; o que pode falhar aqui
-        // é a interpretação do relatório — e isso é um bug, não um veredito.
         setReport(null);
-        setFailure(error instanceof Error ? error.message : String(error));
+        setVerifiedInputs(null);
+        setFailure(mapVerificationError(error));
+        setVerifying(false);
+        return;
       }
+      pending.then(
+        (nextReport) => {
+          setReport(nextReport);
+          setVerifiedInputs({
+            attestationJson: nextAttestation,
+            trustRootJson: nextTrustRoot,
+          });
+          setFailure(null);
+          setVerifying(false);
+        },
+        (error: unknown) => {
+          setReport(null);
+          setVerifiedInputs(null);
+          setFailure(mapVerificationError(error));
+          setVerifying(false);
+        },
+      );
     },
     [],
-  );
-
-  const onSelectProfile = useCallback(
-    (profile: TrustRootProfile) => {
-      setActiveProfileId(profile.id);
-      setTrustRootJson(profile.trustRootJson);
-      setIsDraft(false);
-      setImportError(null);
-      setProfileFormMode('closed');
-      persistStore(customProfiles, profile.id);
-    },
-    [customProfiles, persistStore],
-  );
-
-  const onTrustRootJsonChange = useCallback(
-    (nextValue: string) => {
-      setTrustRootJson(nextValue);
-      setImportError(null);
-      if (!activeProfile.readonly && !isDraft) {
-        const nextProfiles = updateCustomProfileJson(customProfiles, activeProfile.id, nextValue);
-        setCustomProfiles(nextProfiles);
-        persistStore(nextProfiles, activeProfile.id);
-      } else {
-        setIsDraft(true);
-      }
-    },
-    [activeProfile, customProfiles, isDraft, persistStore],
-  );
-
-  const onOpenCreateProfile = useCallback(() => {
-    setProfileNameDraft(isDraft ? '' : `${activeProfile.name} (cópia)`);
-    setProfileFormMode('create');
-  }, [activeProfile.name, isDraft]);
-
-  const onOpenRenameProfile = useCallback(() => {
-    if (activeProfile.readonly || isDraft) return;
-    setProfileNameDraft(activeProfile.name);
-    setProfileFormMode('rename');
-  }, [activeProfile, isDraft]);
-
-  const onSaveProfileForm = useCallback(() => {
-    const trimmedName = profileNameDraft.trim();
-    if (trimmedName === '') return;
-
-    if (profileFormMode === 'create') {
-      if (!trustRootValid) return;
-      const created = createCustomProfile(trimmedName, trustRootJson);
-      const nextProfiles = [...customProfiles, created];
-      setCustomProfiles(nextProfiles);
-      setActiveProfileId(created.id);
-      setIsDraft(false);
-      setImportError(null);
-      setProfileFormMode('closed');
-      setProfileNameDraft('');
-      persistStore(nextProfiles, created.id);
-      return;
-    }
-
-    if (profileFormMode === 'rename' && !activeProfile.readonly) {
-      const nextProfiles = renameCustomProfile(customProfiles, activeProfile.id, trimmedName);
-      setCustomProfiles(nextProfiles);
-      setProfileFormMode('closed');
-      setProfileNameDraft('');
-      persistStore(nextProfiles, activeProfile.id);
-    }
-  }, [
-    activeProfile,
-    customProfiles,
-    persistStore,
-    profileFormMode,
-    profileNameDraft,
-    trustRootJson,
-    trustRootValid,
-  ]);
-
-  const onDeleteActiveProfile = useCallback(() => {
-    if (activeProfile.readonly || isDraft) return;
-    const nextProfiles = deleteCustomProfile(customProfiles, activeProfile.id);
-    const fallbackPreset = getDefaultPreset();
-    setCustomProfiles(nextProfiles);
-    setActiveProfileId(fallbackPreset.id);
-    setTrustRootJson(fallbackPreset.trustRootJson);
-    setIsDraft(false);
-    setImportError(null);
-    setProfileFormMode('closed');
-    persistStore(nextProfiles, fallbackPreset.id);
-  }, [activeProfile, customProfiles, isDraft, persistStore]);
-
-  const onExportActiveProfile = useCallback(() => {
-    const label = isDraft ? 'trust-root-personalizado' : activeProfile.name;
-    triggerJsonDownload(buildExportFilename(label), formatTrustRootForExport(trustRootJson));
-  }, [activeProfile.name, isDraft, trustRootJson]);
-
-  const onImportProfileFileChange = useCallback(
-    (event: ChangeEvent<HTMLInputElement>) => {
-      const file = event.target.files?.[0];
-      event.target.value = '';
-      if (!file) return;
-
-      void readTrustRootImportFile(file).then((result) => {
-        if (!result.ok) {
-          setImportError(result.error);
-          return;
-        }
-
-        if (wasm.kind === 'ready') {
-          const validation = wasm.api.validateTrustRoot(result.text);
-          const errorMessage = formatTrustRootValidationError(validation);
-          if (errorMessage !== null) {
-            setTrustRootJson(result.text);
-            setIsDraft(true);
-            setImportError(`Ficheiro "${file.name}": ${errorMessage}`);
-            return;
-          }
-
-          const created = createCustomProfile(result.suggestedName, result.text);
-          const nextProfiles = [...customProfiles, created];
-          setCustomProfiles(nextProfiles);
-          setActiveProfileId(created.id);
-          setTrustRootJson(created.trustRootJson);
-          setIsDraft(false);
-          setImportError(null);
-          setProfileFormMode('closed');
-          persistStore(nextProfiles, created.id);
-          return;
-        }
-
-        setTrustRootJson(result.text);
-        setIsDraft(true);
-        setImportError(null);
-      });
-    },
-    [customProfiles, persistStore, wasm],
   );
 
   const onFilesSelected = useCallback((files: File[]) => {
@@ -405,8 +232,6 @@ export function App() {
       }
       if (result.trustRootJson !== undefined) {
         setTrustRootJson(result.trustRootJson);
-        setIsDraft(true);
-        setImportError(null);
       }
 
       if (result.attached.length > 0) {
@@ -450,28 +275,7 @@ export function App() {
     setIntakeAnnouncement(PT_PT.app.attestationForm.fileRemovedAnnouncement(file.name));
   }, []);
 
-  const verifyAttestationNow = useCallback(
-    (api: VerifyApi, nextAttestation: string, nextTrustRoot: string) => {
-      try {
-        setReport(api.verifyAttestation(nextAttestation, nextTrustRoot));
-        setFailure(null);
-      } catch (error: unknown) {
-        setReport(null);
-        setFailure(mapVerificationError(error));
-      }
-      if (file.role === 'trust-root' || file.role === 'bundle') {
-        const fallback = findProfileById(customProfiles, activeProfileId) ?? getDefaultPreset();
-        setTrustRootJson(fallback.trustRootJson);
-        setIsDraft(false);
-        setImportError(null);
-      }
-      setIntakeErrors([]);
-      setIntakeAnnouncement(`${file.name} removido.`);
-    },
-    [verifying],
-  );
-
-  const canVerify = wasm.kind === 'ready' && attestationJson.trim() !== '' && trustRootValid;
+  const canVerify = wasm.kind === 'ready' && !verifying && attestationJson.trim() !== '';
 
   const onSubmit = useCallback(
     (event: FormEvent<HTMLFormElement>) => {
@@ -484,7 +288,6 @@ export function App() {
 
   const onLoadSample = useCallback(() => {
     setAttestationJson(VALID_SAMPLE_ATTESTATION_JSON);
-    setActiveProfileId(DEV_LOCAL_PRESET_ID);
     setTrustRootJson(VALID_SAMPLE_TRUST_ROOT_JSON);
     if (wasm.kind === 'ready' && !verifying) {
       verifyAttestationNow(wasm.api, VALID_SAMPLE_ATTESTATION_JSON, VALID_SAMPLE_TRUST_ROOT_JSON);
@@ -502,31 +305,25 @@ export function App() {
 
     setAttestationJson(nextAttestation);
     if (useSampleFallback) {
-      setActiveProfileId(DEV_LOCAL_PRESET_ID);
       setTrustRootJson(nextTrustRoot);
-      setIsDraft(false);
-      setImportError(null);
-      persistStore(customProfiles, DEV_LOCAL_PRESET_ID);
     }
     verifyAttestationNow(wasm.api, nextAttestation, nextTrustRoot);
   }, [wasm, verifying, attestationJson, trustRootJson, verifyAttestationNow]);
-
-  const canVerify = wasm.kind === 'ready' && !verifying && attestationJson.trim() !== '';
 
   const onInspect = useCallback(
     (event: FormEvent<HTMLFormElement>) => {
       event.preventDefault();
       if (!nativeAvailable || modelPath.trim() === '' || inspecting) return;
 
-      inspectingRef.current = true;
+      const targetPath = modelPath;
       setInspecting(true);
-      inspectGgufModel(modelPath).then((result) => {
+      inspectGgufModel(targetPath).then((result) => {
         setInspection(result);
-        inspectingRef.current = false;
+        setInspectedPath(targetPath);
         setInspecting(false);
       });
     },
-    [nativeAvailable],
+    [nativeAvailable, modelPath, inspecting],
   );
 
   const installingUpdate = updateInstall.kind === 'installing';
@@ -574,30 +371,37 @@ export function App() {
     });
   }, [updateCheck, checking, installingUpdate]);
 
-  const reportStatus = failure === null && report !== null ? formatReportStatus(report) : '';
-  const inspectionStatus =
-    !inspecting && inspection !== null ? formatInspectionStatus(inspection) : '';
-  const updateStatus =
-    !checking && updateCheck !== null ? formatUpdateCheckStatus(updateCheck) : '';
+  const attestationBusy = wasm.kind === 'loading' || verifying;
+  const attestationBusyHint =
+    wasm.kind === 'loading'
+      ? PT_PT.app.attestationForm.loadingHint
+      : verifying
+        ? PT_PT.app.attestationForm.verifyingHint
+        : null;
+
+  const reportStale =
+    report !== null &&
+    (verifying ||
+      verifiedInputs === null ||
+      verifiedInputs.attestationJson !== attestationJson ||
+      verifiedInputs.trustRootJson !== trustRootJson);
+
+  const inspectionStale =
+    inspection !== null && (inspecting || inspectedPath === null || inspectedPath !== modelPath);
 
   return (
     <div className="app">
       <header className="app__header">
         <div className="app__header-top">
-          <h1 className="app__title">Verificação de atestações</h1>
+          <div className="app__brand">
+            <ArkheBrandMark />
+            <h1 className="app__title">{PT_PT.app.header.title}</h1>
+          </div>
           <ThemeToggle />
         </div>
-        <p className="app__lede">
-          O veredito é calculado localmente por um módulo WebAssembly derivado do crate{' '}
-          <code className="app__code">arkhe-verify-wasm</code> (alvo{' '}
-          <code className="app__code">web</code>) ou pelo núcleo nativo Tauri. Nada do que se
-          escreve abaixo é enviado a um servidor.
-        </p>
+        <p className="app__lede">{PT_PT.app.header.lede}</p>
         <div className="app__badge-row" role="status" aria-live="polite" aria-atomic="true">
           <WasmStatusBadge state={wasm} />
-          <Badge status={nativeAvailable ? 'verified' : 'pending'}>
-            {nativeAvailable ? 'núcleo nativo: disponível' : 'núcleo nativo: indisponível'}
-          </Badge>
         </div>
       </header>
 
@@ -621,8 +425,8 @@ export function App() {
           </Card>
         )}
 
-        <Card>
-          <form onSubmit={onSubmit} aria-busy={wasm.kind === 'loading'}>
+        <Card className={attestationBusy ? 'app-card--busy' : undefined}>
+          <form onSubmit={onSubmit} aria-busy={attestationBusy}>
             <CardHeader>
               <CardTitle as="h2">{PT_PT.app.attestationForm.title}</CardTitle>
               <CardDescription>{PT_PT.app.attestationForm.description}</CardDescription>
@@ -631,9 +435,9 @@ export function App() {
               <FileDropzone
                 accept=".json,application/json"
                 multiple
-                label="Arraste os ficheiros de atestação e trust root (.json) ou selecione do computador"
-                description="Classificação automática de atestação e trust root · Máx. 5 MB por ficheiro"
-                buttonLabel="Selecionar ficheiros"
+                label={PT_PT.app.attestationForm.dropzoneLabel}
+                description={PT_PT.app.attestationForm.dropzoneDescription}
+                buttonLabel={PT_PT.app.attestationForm.dropzoneButton}
                 invalid={intakeErrors.length > 0}
                 statusAnnouncement={intakeAnnouncement}
                 onFilesSelected={onFilesSelected}
@@ -650,7 +454,10 @@ export function App() {
               )}
 
               {attachedFiles.length > 0 && (
-                <ul className="app-intake__files" aria-label="Ficheiros carregados">
+                <ul
+                  className="app-intake__files"
+                  aria-label={PT_PT.app.attestationForm.loadedFilesAriaLabel}
+                >
                   {attachedFiles.map((file) => (
                     <li key={file.id} className="app-intake__file-row">
                       <div className="app-intake__file-info">
@@ -660,7 +467,7 @@ export function App() {
                       </div>
                       <IconButton
                         size="sm"
-                        aria-label={`Remover ${file.name}`}
+                        aria-label={PT_PT.app.attestationForm.removeFileAriaLabel(file.name)}
                         onClick={() => onRemoveFile(file)}
                       >
                         <X size={15} strokeWidth={1.75} aria-hidden="true" />
@@ -678,7 +485,7 @@ export function App() {
                   aria-controls="manual-json-editor"
                   onClick={() => setManualOpen((open) => !open)}
                 >
-                  <span>Editar JSON manualmente</span>
+                  <span>{PT_PT.app.attestationForm.manualEditorToggle}</span>
                   {manualOpen ? (
                     <ChevronDown
                       size={15}
@@ -699,7 +506,7 @@ export function App() {
                 <div id="manual-json-editor" className="app-disclosure__panel" hidden={!manualOpen}>
                   <div className="app-form__field">
                     <label htmlFor="attestation" className="app-form__label">
-                      Atestação (JSON)
+                      {PT_PT.app.attestationForm.attestationLabel}
                     </label>
                     <Textarea
                       id="attestation"
@@ -708,14 +515,14 @@ export function App() {
                       rows={6}
                       value={attestationJson}
                       onChange={(event) => setAttestationJson(event.target.value)}
-                      placeholder='{"payload_b64":"…","merkle_root_hex":"…", …}'
+                      placeholder={PT_PT.app.attestationForm.attestationPlaceholder}
                       autoComplete="off"
                       spellCheck={false}
                     />
                   </div>
                   <div className="app-form__field">
                     <label htmlFor="trust-root" className="app-form__label">
-                      Trust root (JSON)
+                      {PT_PT.app.attestationForm.trustRootLabel}
                     </label>
                     <Textarea
                       id="trust-root"
@@ -724,7 +531,7 @@ export function App() {
                       rows={4}
                       value={trustRootJson}
                       onChange={(event) => setTrustRootJson(event.target.value)}
-                      placeholder='["1f8f…c2","a30b…77"]'
+                      placeholder={PT_PT.app.attestationForm.trustRootPlaceholder}
                       autoComplete="off"
                       spellCheck={false}
                     />
@@ -733,125 +540,105 @@ export function App() {
               </div>
             </CardContent>
             <CardFooter className="app-form__actions">
-              <Button type="submit" disabled={!canVerify}>
-                Verificar
-              </Button>
-              <Button type="button" variant="secondary" onClick={onLoadSample}>
-                Carregar exemplo válido
-              </Button>
-              <Button
-                type="button"
-                variant="ghost"
-                onClick={onTamperDemo}
-                disabled={wasm.kind !== 'ready'}
-              >
-                Simular adulteração
-              </Button>
+              <div className="app-form__actions-group">
+                <Button type="submit" disabled={!canVerify} aria-busy={attestationBusy}>
+                  {attestationBusy && <Spinner />}
+                  {PT_PT.app.attestationForm.submitButton}
+                </Button>
+                <Button type="button" variant="secondary" onClick={onLoadSample}>
+                  {PT_PT.app.attestationForm.loadSampleButton}
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  onClick={onTamperDemo}
+                  disabled={wasm.kind !== 'ready' || verifying}
+                >
+                  {PT_PT.app.attestationForm.tamperDemoButton}
+                </Button>
+              </div>
               <span className="app__hint" role="status" aria-live="polite">
-                {wasm.kind === 'loading' ? 'a carregar o verificador…' : null}
+                {attestationBusyHint}
               </span>
             </CardFooter>
           </form>
+          {attestationBusy && attestationBusyHint !== null && (
+            <IndeterminateProgressBar label={attestationBusyHint} />
+          )}
         </Card>
 
         {failure !== null && (
           <Card variant="surface" role="alert">
             <CardHeader>
-              <CardTitle as="h2">Falha ao verificar</CardTitle>
-              <CardDescription>
-                Isto não é um veredito: o verificador não chegou a produzir um relatório.
-              </CardDescription>
+              <CardTitle as="h2">{PT_PT.app.verificationFailureCard.title}</CardTitle>
+              <CardDescription>{failure.summary}</CardDescription>
             </CardHeader>
-            <CardContent>
-              {/* biome-ignore lint/a11y/useSemanticElements: scrollable <pre> keeps region role for axe scrollable-region-focusable */}
-              <pre
-                className="app-failure__detail"
-                // biome-ignore lint/a11y/noNoninteractiveTabindex: scrollable <pre> must be keyboard-focusable
-                tabIndex={0}
-                role="region"
-                aria-label="Detalhes do erro — verificação"
-              >
-                {failure}
-              </pre>
+            <CardContent className="app-failure__body">
+              <p className="app-error-hint">{failure.hint}</p>
+              <TechnicalDetails
+                detail={failure.rawDetail}
+                ariaLabel={PT_PT.app.verificationFailureCard.detailsAriaLabel}
+              />
             </CardContent>
           </Card>
         )}
 
-        {report !== null && <ReportCard report={report} />}
+        {report !== null && <ReportCard report={report} stale={reportStale} />}
 
-        <Card>
+        <Card className={inspecting ? 'app-card--busy' : undefined}>
           <form onSubmit={onInspect} aria-busy={inspecting}>
             <CardHeader>
               <div className="app-result__heading">
-                <CardTitle as="h2">Modelo GGUF — núcleo nativo</CardTitle>
+                <CardTitle as="h2">{PT_PT.app.ggufForm.title}</CardTitle>
                 <Badge status={nativeAvailable ? 'verified' : 'pending'}>
-                  {nativeAvailable ? 'núcleo nativo: disponível' : 'núcleo nativo: indisponível'}
+                  {nativeAvailable
+                    ? PT_PT.app.ggufForm.badgeAvailable
+                    : PT_PT.app.ggufForm.badgeUnavailable}
                 </Badge>
               </div>
-              <CardDescription>
-                Lê o arquivo <em>no processo Rust</em> e devolve o SHA-256 e o cabeçalho dos{' '}
-                <strong>mesmos</strong> bytes, pelo comando{' '}
-                <code className="app__code">inspect_gguf_model</code>. Os bytes não atravessam o IPC
-                — é por isso que esta rota existe ao lado da do WASM.
-              </CardDescription>
+              <CardDescription>{PT_PT.app.ggufForm.description}</CardDescription>
             </CardHeader>
             <CardContent className="app-form__fields">
               <div className="app-form__field">
                 <label htmlFor="model-path" className="app-form__label">
-                  Caminho do modelo
+                  {PT_PT.app.ggufForm.pathLabel}
                 </label>
                 <Input
                   id="model-path"
                   name="model-path"
                   value={modelPath}
                   onChange={(event) => setModelPath(event.target.value)}
-                  placeholder="C:\modelos\modelo.gguf"
+                  placeholder={PT_PT.app.ggufForm.pathPlaceholder}
                   autoComplete="off"
                   spellCheck={false}
                 />
               </div>
-              {/*
-                Degradação honesta: fora do Tauri não há processo nativo. Diz-se o
-                que não está disponível e o que continua a funcionar, em vez de
-                esconder o formulário ou falhar em silêncio.
-              */}
               {!nativeAvailable && (
                 <p className="app__hint" role="note">
-                  Não há processo nativo a atender: esta página está a correr fora do Tauri (no
-                  navegador), onde não existe acesso ao sistema de ficheiros. A verificação de
-                  atestações acima continua a funcionar — é WASM. Para inspeccionar um modelo,
-                  correr <code className="app__code">npm run tauri:dev</code>.
+                  {PT_PT.app.ggufForm.desktopRequiredNote}
                 </p>
               )}
             </CardContent>
-            <CardFooter>
+            <CardFooter className="app-form__actions">
               <Button
                 type="submit"
                 disabled={!nativeAvailable || modelPath.trim() === '' || inspecting}
+                aria-busy={inspecting}
               >
-                Inspecionar
-              </Button>
-              <Button type="button" variant="secondary" onClick={onLoadSample}>
-                Carregar exemplo válido
-              </Button>
-              <Button
-                type="button"
-                variant="ghost"
-                onClick={onTamperDemo}
-                disabled={wasm.kind !== 'ready'}
-              >
-                Simular adulteração
+                {inspecting && <Spinner />}
+                {PT_PT.app.ggufForm.submitButton}
               </Button>
               <span className="app__hint" role="status" aria-live="polite">
-                {inspecting ? 'a ler o arquivo…' : null}
+                {inspecting ? PT_PT.app.ggufForm.inspectingHint : null}
               </span>
             </CardFooter>
           </form>
+          {inspecting && <IndeterminateProgressBar label={PT_PT.app.ggufForm.inspectingHint} />}
         </Card>
 
-        {inspection !== null && <InspectionCard result={inspection} />}
+        {inspection !== null && <InspectionCard result={inspection} stale={inspectionStale} />}
 
-        <Card>
+        <Card className={checking ? 'app-card--busy' : undefined}>
           <CardHeader>
             <div className="app-result__heading">
               <CardTitle as="h2">{PT_PT.app.updatesCard.title}</CardTitle>
@@ -866,19 +653,17 @@ export function App() {
           {!updaterAvailable && (
             <CardContent>
               <p className="app__hint" role="note">
-                Não há processo nativo a atender o IPC: esta página está a correr fora do Tauri (no
-                navegador), onde não existe o runtime que fala com os relays. A verificação de
-                atestações acima continua a funcionar — é WASM. Para procurar actualizações, correr{' '}
-                <code className="app__code">npm run tauri:dev</code>.
+                {PT_PT.app.updatesCard.desktopRequiredNote}
               </p>
             </CardContent>
           )}
-          <CardFooter>
+          <CardFooter className="app-form__actions">
             <Button
               onClick={onCheckUpdate}
               disabled={!updaterAvailable || checking || installingUpdate}
               aria-busy={checking}
             >
+              {checking && <Spinner />}
               {PT_PT.app.updatesCard.checkButton}
             </Button>
             <span className="app__hint" role="status" aria-live="polite">
@@ -889,6 +674,7 @@ export function App() {
                   : null}
             </span>
           </CardFooter>
+          {checking && <IndeterminateProgressBar label={PT_PT.app.updatesCard.checkingHint} />}
         </Card>
 
         {updateCheck !== null && (
@@ -974,21 +760,30 @@ const VERDICTS = {
   error: { status: 'error', label: PT_PT.app.reportCard.verdicts.error },
 } as const;
 
-function getReportVerdict(report: AttestationReport) {
+function ReportCard({ report, stale = false }: { report: AttestationReport; stale?: boolean }) {
   const failed = STAGES.filter((stage) => !report[stage.key]).length;
   const verdict = report.ok
     ? VERDICTS.verified
     : failed === STAGES.length
       ? VERDICTS.error
       : VERDICTS.partial;
+  const summary = report.ok
+    ? PT_PT.app.reportCard.allStagesPassed
+    : PT_PT.app.reportCard.stagesFailed(failed, STAGES.length);
   const mappedError = report.error !== null ? mapVerificationError(report.error) : null;
 
   return (
-    <Card>
+    <Card
+      className={stale ? 'app-result-card app-result-card--stale' : 'app-result-card'}
+      data-stale={stale ? 'true' : undefined}
+    >
       <CardHeader>
         <div className="app-result__heading">
           <CardTitle as="h2">{PT_PT.app.reportCard.title}</CardTitle>
-          <Badge status={verdict.status}>{verdict.label}</Badge>
+          <div className="app-result__badges">
+            {stale && <Badge status="partial">{PT_PT.app.staleBadge}</Badge>}
+            <Badge status={verdict.status}>{verdict.label}</Badge>
+          </div>
         </div>
         <CardDescription>{summary}</CardDescription>
       </CardHeader>
@@ -1024,12 +819,17 @@ function getReportVerdict(report: AttestationReport) {
   );
 }
 
-function InspectionCard({ result }: { result: InspectionResult }) {
+function InspectionCard({ result, stale = false }: { result: InspectionResult; stale?: boolean }) {
+  const staleClass = stale ? 'app-result-card app-result-card--stale' : 'app-result-card';
+
   if (result.kind === 'unavailable') {
     return (
-      <Card variant="surface">
+      <Card variant="surface" className={staleClass} data-stale={stale ? 'true' : undefined}>
         <CardHeader>
-          <CardTitle as="h2">{PT_PT.app.inspectionCard.unavailableTitle}</CardTitle>
+          <div className="app-result__heading">
+            <CardTitle as="h2">{PT_PT.app.inspectionCard.unavailableTitle}</CardTitle>
+            {stale && <Badge status="partial">{PT_PT.app.staleBadge}</Badge>}
+          </div>
           <CardDescription>{PT_PT.app.inspectionCard.unavailableDescription}</CardDescription>
         </CardHeader>
       </Card>
@@ -1039,9 +839,17 @@ function InspectionCard({ result }: { result: InspectionResult }) {
   if (result.kind === 'failed') {
     const mapped = mapGgufError(result.message);
     return (
-      <Card variant="surface" role="alert">
+      <Card
+        variant="surface"
+        role="alert"
+        className={staleClass}
+        data-stale={stale ? 'true' : undefined}
+      >
         <CardHeader>
-          <CardTitle as="h2">{PT_PT.app.inspectionCard.failedTitle}</CardTitle>
+          <div className="app-result__heading">
+            <CardTitle as="h2">{PT_PT.app.inspectionCard.failedTitle}</CardTitle>
+            {stale && <Badge status="partial">{PT_PT.app.staleBadge}</Badge>}
+          </div>
           <CardDescription>{mapped.summary}</CardDescription>
         </CardHeader>
         <CardContent className="app-failure__body">
@@ -1055,36 +863,35 @@ function InspectionCard({ result }: { result: InspectionResult }) {
     );
   }
 
-  return (
-    <InspectionReportCard
-      inspection={result.inspection}
-      nativeAvailable={nativeAvailable}
-      hasAttestation={hasAttestation}
-      verifyingModel={verifyingModel}
-      modelAttestation={modelAttestation}
-      onVerifyModel={onVerifyModel}
-    />
-  );
+  return <InspectionReportCard inspection={result.inspection} stale={stale} />;
 }
 
-function ausenteOu(value: number | null): string {
-  return value === null ? PT_PT.app.inspectionCard.absentValue : String(value);
-}
-
-function InspectionReportCard({ inspection }: { inspection: ModelInspection }) {
+function InspectionReportCard({
+  inspection,
+  stale = false,
+}: {
+  inspection: ModelInspection;
+  stale?: boolean;
+}) {
   const { header } = inspection;
   const mappedHeaderError = header.error !== null ? mapGgufError(header.error) : null;
 
   return (
-    <Card>
+    <Card
+      className={stale ? 'app-result-card app-result-card--stale' : 'app-result-card'}
+      data-stale={stale ? 'true' : undefined}
+    >
       <CardHeader>
         <div className="app-result__heading">
           <CardTitle as="h2">{PT_PT.app.inspectionCard.reportTitle}</CardTitle>
-          <Badge status={header.ok ? 'verified' : 'error'}>
-            {header.ok
-              ? PT_PT.app.inspectionCard.headerValidBadge
-              : PT_PT.app.inspectionCard.headerInvalidBadge}
-          </Badge>
+          <div className="app-result__badges">
+            {stale && <Badge status="partial">{PT_PT.app.staleBadge}</Badge>}
+            <Badge status={header.ok ? 'verified' : 'error'}>
+              {header.ok
+                ? PT_PT.app.inspectionCard.headerValidBadge
+                : PT_PT.app.inspectionCard.headerInvalidBadge}
+            </Badge>
+          </div>
         </div>
         <CardDescription>
           {PT_PT.app.inspectionCard.readFromPrefix}{' '}
@@ -1099,7 +906,7 @@ function InspectionReportCard({ inspection }: { inspection: ModelInspection }) {
           </div>
           <div className="app-inspect__fact">
             <dt className="app-inspect__fact-term">{PT_PT.app.inspectionCard.facts.bytes}</dt>
-            <dd className="app-inspect__fact-value">{inspection.bytes}</dd>
+            <dd className="app-inspect__fact-value">{formatByteCount(inspection.bytes)}</dd>
           </div>
           <div className="app-inspect__fact">
             <dt className="app-inspect__fact-term">{PT_PT.app.inspectionCard.facts.magic}</dt>
@@ -1111,15 +918,21 @@ function InspectionReportCard({ inspection }: { inspection: ModelInspection }) {
           </div>
           <div className="app-inspect__fact">
             <dt className="app-inspect__fact-term">{PT_PT.app.inspectionCard.facts.version}</dt>
-            <dd className="app-inspect__fact-value">{ausenteOu(header.version)}</dd>
+            <dd className="app-inspect__fact-value">
+              {formatLocaleCount(header.version, PT_PT.app.inspectionCard.absentValue)}
+            </dd>
           </div>
           <div className="app-inspect__fact">
             <dt className="app-inspect__fact-term">{PT_PT.app.inspectionCard.facts.tensors}</dt>
-            <dd className="app-inspect__fact-value">{ausenteOu(header.tensor_count)}</dd>
+            <dd className="app-inspect__fact-value">
+              {formatLocaleCount(header.tensor_count, PT_PT.app.inspectionCard.absentValue)}
+            </dd>
           </div>
           <div className="app-inspect__fact">
             <dt className="app-inspect__fact-term">{PT_PT.app.inspectionCard.facts.metadataKv}</dt>
-            <dd className="app-inspect__fact-value">{ausenteOu(header.metadata_kv_count)}</dd>
+            <dd className="app-inspect__fact-value">
+              {formatLocaleCount(header.metadata_kv_count, PT_PT.app.inspectionCard.absentValue)}
+            </dd>
           </div>
         </dl>
       </CardContent>
@@ -1142,121 +955,6 @@ function InspectionReportCard({ inspection }: { inspection: ModelInspection }) {
   );
 }
 
-function LinkedModelAttestationSummary({ result }: { result: ModelAttestationResult }) {
-  if (result.kind === 'unavailable') {
-    return (
-      <div className="app-linked" role="status" aria-live="polite">
-        <p className="app-result__cause">
-          A verificação ligada modelo-atestação requer o runtime Tauri.
-        </p>
-      </div>
-    );
-  }
-
-  if (result.kind === 'failed') {
-    return (
-      <div className="app-linked" data-status="error" role="alert">
-        <p className="app-result__cause">
-          <span className="app-result__cause-term">Falha ao verificar ligação do modelo: </span>
-        </p>
-        <pre
-          className="app-failure__detail"
-          tabIndex={0}
-          role="region"
-          aria-label="Detalhes do erro: ligação do modelo"
-        >
-          {result.message}
-        </pre>
-      </div>
-    );
-  }
-
-  return <LinkedModelReportView report={result.report} />;
-}
-
-function LinkedModelReportView({ report }: { report: GgufAttestationReport }) {
-  const linkOk = report.link?.ok === true;
-  const passedStages = STAGES.filter((stage) => report.attestation[stage.key]).length;
-
-  const checks = [
-    { key: 'header', label: 'Cabeçalho GGUF', ok: report.header.ok },
-    { key: 'link', label: 'Digest SHA-256', ok: linkOk },
-    { key: 'bytes', label: 'Identidade dos bytes', ok: report.payload_is_model },
-    {
-      key: 'pipeline',
-      label: `Pipeline (${passedStages}/${STAGES.length} estágios)`,
-      ok: report.attestation.ok,
-    },
-  ];
-
-  return (
-    <div
-      className="app-linked"
-      data-status={report.ok ? 'verified' : 'error'}
-      role="status"
-      aria-live="polite"
-    >
-      <div className="app-linked__summary">
-        <span className="app-linked__verdict">
-          {report.ok ? (
-            <CheckCircle2 size={16} aria-hidden="true" />
-          ) : (
-            <XCircle size={16} aria-hidden="true" />
-          )}
-          Ligação modelo-atestação: {report.ok ? 'Verificada' : 'Rejeitada'}
-        </span>
-        <ul className="app-linked__checks">
-          {checks.map((check) => (
-            <li key={check.key} className="app-linked__check" data-ok={check.ok ? 'true' : 'false'}>
-              {check.ok ? (
-                <CheckCircle2 size={14} aria-hidden="true" />
-              ) : (
-                <XCircle size={14} aria-hidden="true" />
-              )}
-              <span>{check.label}</span>
-            </li>
-          ))}
-        </ul>
-      </div>
-      <ul className="app-linked__stages">
-        {STAGES.map((stage) => {
-          const passed = report.attestation[stage.key];
-          return (
-            <li key={stage.key} className="app-result__stage">
-              <span className="app-result__stage-label">{stage.label}</span>
-              <Badge status={passed ? 'verified' : 'error'}>{passed ? 'confere' : 'falha'}</Badge>
-            </li>
-          );
-        })}
-      </ul>
-      {report.error !== null && (
-        <p className="app-result__cause">
-          <span className="app-result__cause-term">Causa: </span>
-          {report.error}
-        </p>
-      )}
-    </div>
-  );
-}
-
-/**
- * O resultado da consulta de actualizações — os cinco casos do
- * [`UpdateCheck`](./updater-adapter.ts), cada um com o **seu próprio** texto.
- *
- * A separação que importa é entre `failed` e os dois "não há novidade"
- * (`current` e `no-release`). Com os relays a não responder, o `check()`
- * rejeita; apresentar isso como "está actualizado" seria trocar "não consegui
- * perguntar" por "confirmei que não há nada" — a única resposta que este ecrã
- * não pode dar. Os cartões de erro usam `role="alert"`, enquanto os restantes
- * desfechos são anunciados pela região live pré-montada com `role="status"`.
- *
- * `no-release` tem cartão próprio por uma segunda razão, mais fina: o plugin
- * devolve `Ok(None)` tanto para "nada publicado" como para "nenhum asset serve
- * este alvo", e o README dele recomenda tratá-lo como "sem novidade" e ficar
- * calado — bom conselho para um banner automático, insuficiente para uma
- * consulta que o utilizador pediu. Aqui diz-se o que se sabe: não houve nada
- * aplicável, e portanto não houve comparação de versões nenhuma.
- */
 export interface UpdateResultCardProps {
   result: UpdateCheck;
   onRetry: () => void;
@@ -1296,14 +994,20 @@ export function UpdateResultCard({
   onConfirmInstall,
   onCancelInstall,
 }: UpdateResultCardProps) {
+  const staleClass = checking ? 'app-result-card app-result-card--stale' : 'app-result-card';
+  const staleAttr = checking ? 'true' : undefined;
+
   if (result.kind === 'failed') {
     const mapped = mapUpdateError(result.message);
     return (
-      <Card variant="surface" role="alert">
+      <Card variant="surface" role="alert" className={staleClass} data-stale={staleAttr}>
         <CardHeader>
           <div className="app-result__heading">
             <CardTitle as="h2">{PT_PT.app.updateResultCard.failedTitle}</CardTitle>
-            <Badge status="error">{PT_PT.app.updateResultCard.failedBadge}</Badge>
+            <div className="app-result__badges">
+              {checking && <Badge status="partial">{PT_PT.app.staleBadge}</Badge>}
+              <Badge status="error">{PT_PT.app.updateResultCard.failedBadge}</Badge>
+            </div>
           </div>
           <CardDescription>{mapped.summary}</CardDescription>
         </CardHeader>
@@ -1330,11 +1034,14 @@ export function UpdateResultCard({
 
   if (result.kind === 'unavailable') {
     return (
-      <Card variant="surface">
+      <Card variant="surface" className={staleClass} data-stale={staleAttr}>
         <CardHeader>
           <div className="app-result__heading">
             <CardTitle as="h2">{PT_PT.app.updateResultCard.unavailableTitle}</CardTitle>
-            <Badge status="pending">{PT_PT.app.updateResultCard.unavailableBadge}</Badge>
+            <div className="app-result__badges">
+              {checking && <Badge status="partial">{PT_PT.app.staleBadge}</Badge>}
+              <Badge status="pending">{PT_PT.app.updateResultCard.unavailableBadge}</Badge>
+            </div>
           </div>
           <CardDescription>{PT_PT.app.updateResultCard.unavailableDescription}</CardDescription>
         </CardHeader>
@@ -1344,11 +1051,14 @@ export function UpdateResultCard({
 
   if (result.kind === 'no-release') {
     return (
-      <Card variant="surface">
+      <Card variant="surface" className={staleClass} data-stale={staleAttr}>
         <CardHeader>
           <div className="app-result__heading">
             <CardTitle as="h2">{PT_PT.app.updateResultCard.noReleaseTitle}</CardTitle>
-            <Badge status="pending">{PT_PT.app.updateResultCard.noReleaseBadge}</Badge>
+            <div className="app-result__badges">
+              {checking && <Badge status="partial">{PT_PT.app.staleBadge}</Badge>}
+              <Badge status="pending">{PT_PT.app.updateResultCard.noReleaseBadge}</Badge>
+            </div>
           </div>
           <CardDescription>{PT_PT.app.updateResultCard.noReleaseDescription}</CardDescription>
         </CardHeader>
@@ -1375,7 +1085,7 @@ export function UpdateResultCard({
     installState.kind === 'failed' ? mapUpdateError(installState.message) : null;
 
   return (
-    <Card>
+    <Card className={staleClass} data-stale={staleAttr}>
       <CardHeader>
         <div className="app-result__heading">
           <CardTitle as="h2">
@@ -1383,11 +1093,14 @@ export function UpdateResultCard({
               ? PT_PT.app.updateResultCard.availableTitle
               : PT_PT.app.updateResultCard.currentTitle}
           </CardTitle>
-          <Badge status={available ? 'partial' : 'verified'}>
-            {available
-              ? PT_PT.app.updateResultCard.availableBadge(result.update.version)
-              : PT_PT.app.updateResultCard.currentBadge}
-          </Badge>
+          <div className="app-result__badges">
+            {checking && <Badge status="partial">{PT_PT.app.staleBadge}</Badge>}
+            <Badge status={available ? 'partial' : 'verified'}>
+              {available
+                ? PT_PT.app.updateResultCard.availableBadge(result.update.version)
+                : PT_PT.app.updateResultCard.currentBadge}
+            </Badge>
+          </div>
         </div>
         <CardDescription>{updateSummary(result.update, available)}</CardDescription>
       </CardHeader>
@@ -1418,7 +1131,10 @@ export function UpdateResultCard({
               {PT_PT.app.updateResultCard.facts.publishedAt}
             </dt>
             <dd className="app-inspect__fact-value">
-              {result.update.publishedAt ?? PT_PT.app.updateResultCard.facts.notDeclared}
+              {formatPublishedAt(
+                result.update.publishedAt,
+                PT_PT.app.updateResultCard.facts.notDeclared,
+              )}
             </dd>
           </div>
         </dl>
