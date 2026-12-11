@@ -6,7 +6,7 @@ import type { UpdateCheck } from '../src/app/updater-adapter';
 import type { AttestationReport, VerifyApi } from '../src/app/verify-adapter';
 import { click, render } from './render';
 
-const verifyAttestationMock = vi.fn<(a: string, t: string) => AttestationReport>();
+const verifyAttestationMock = vi.fn<(a: string, t: string) => Promise<AttestationReport>>();
 const loadVerifyMock = vi.fn<() => Promise<VerifyApi>>();
 
 vi.mock('../src/app/verify-adapter', () => ({
@@ -72,7 +72,7 @@ function setTextareaValue(textarea: HTMLTextAreaElement, value: string): void {
 describe('App — FileDropzone, auto-classificação e editor manual de JSON', () => {
   beforeEach(() => {
     verifyAttestationMock.mockReset();
-    verifyAttestationMock.mockReturnValue({
+    verifyAttestationMock.mockResolvedValue({
       ok: true,
       sha256: true,
       signature: true,
@@ -83,6 +83,7 @@ describe('App — FileDropzone, auto-classificação e editor manual de JSON', (
     loadVerifyMock.mockReset();
     loadVerifyMock.mockResolvedValue({
       verifyAttestation: (a, t) => verifyAttestationMock(a, t),
+      dispose: vi.fn(),
     });
   });
 
@@ -110,6 +111,7 @@ describe('App — FileDropzone, auto-classificação e editor manual de JSON', (
     act(() => {
       form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     });
+    await flushAsync();
 
     expect(verifyAttestationMock).toHaveBeenCalledWith(ATTESTATION_PAYLOAD, TRUST_ROOT_PAYLOAD);
     expect(container.textContent).toContain('Verificada');
@@ -171,6 +173,7 @@ describe('App — FileDropzone, auto-classificação e editor manual de JSON', (
     act(() => {
       form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     });
+    await flushAsync();
 
     expect(verifyAttestationMock).toHaveBeenCalledWith('{"edited":true}', '["abcd"]');
   });

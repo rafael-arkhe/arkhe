@@ -12,7 +12,7 @@ import type { AttestationReport, VerifyApi } from '../src/app/verify-adapter';
 import { click, render } from './render';
 
 const verifyState = vi.hoisted(() => ({
-  verifyAttestation: vi.fn<(a: string, t: string) => AttestationReport>(),
+  verifyAttestation: vi.fn<(a: string, t: string) => Promise<AttestationReport>>(),
   loadVerify: vi.fn<() => Promise<VerifyApi>>(),
 }));
 
@@ -91,6 +91,7 @@ describe('App semantics — landmarks e hierarquia de cabeçalhos', () => {
     verifyState.loadVerify.mockReset();
     verifyState.loadVerify.mockResolvedValue({
       verifyAttestation: (a, t) => verifyState.verifyAttestation(a, t),
+      dispose: vi.fn(),
     });
 
     ggufState.nativeAvailable = false;
@@ -144,7 +145,7 @@ describe('App semantics — landmarks e hierarquia de cabeçalhos', () => {
     ggufState.nativeAvailable = true;
     updaterState.updaterAvailable = true;
 
-    verifyState.verifyAttestation.mockReturnValue({
+    verifyState.verifyAttestation.mockResolvedValue({
       ok: true,
       sha256: true,
       signature: true,
@@ -217,12 +218,11 @@ describe('App semantics — landmarks e hierarquia de cabeçalhos', () => {
     expect(container.querySelectorAll('h3, h4, h5, h6')).toHaveLength(0);
 
     // 4. Trigger verification failure, inspection unavailable & failed, and remaining updater states
-    verifyState.verifyAttestation.mockImplementation(() => {
-      throw new Error('erro de parse');
-    });
+    verifyState.verifyAttestation.mockRejectedValueOnce(new Error('erro de parse'));
     act(() => {
       verifyForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     });
+    await flushMicrotasks();
     expect([...container.querySelectorAll('h2')].map((el) => el.textContent)).toContain(
       'Não foi possível verificar a atestação',
     );
@@ -270,7 +270,7 @@ describe('App semantics — landmarks e hierarquia de cabeçalhos', () => {
 
   it('carrega exemplo válido e simula adulteração actualizando inputs, ReportCard, cabeçalhos e landmarks', async () => {
     verifyState.verifyAttestation
-      .mockReturnValueOnce({
+      .mockResolvedValueOnce({
         ok: true,
         sha256: true,
         signature: true,
@@ -278,7 +278,7 @@ describe('App semantics — landmarks e hierarquia de cabeçalhos', () => {
         quorum: true,
         error: null,
       })
-      .mockReturnValueOnce({
+      .mockResolvedValueOnce({
         ok: false,
         sha256: true,
         signature: true,
@@ -305,6 +305,7 @@ describe('App semantics — landmarks e hierarquia de cabeçalhos', () => {
 
     // 1. Carregar exemplo válido
     click(loadSampleButton);
+    await flushMicrotasks();
 
     expect(attestationInput.value).toBe(VALID_SAMPLE_ATTESTATION_JSON);
     expect(trustRootInput.value).toBe(VALID_SAMPLE_TRUST_ROOT_JSON);
@@ -317,6 +318,7 @@ describe('App semantics — landmarks e hierarquia de cabeçalhos', () => {
     // 2. Simular adulteração sobre o exemplo carregado
     const expectedTampered = tamperAttestationJson(VALID_SAMPLE_ATTESTATION_JSON);
     click(tamperButton);
+    await flushMicrotasks();
 
     expect(attestationInput.value).toBe(expectedTampered);
     expect(trustRootInput.value).toBe(VALID_SAMPLE_TRUST_ROOT_JSON);
@@ -371,6 +373,7 @@ describe('App semantics — landmarks e hierarquia de cabeçalhos', () => {
     await act(async () => {
       resolveWasm({
         verifyAttestation: (a, t) => verifyState.verifyAttestation(a, t),
+        dispose: vi.fn(),
       });
       await Promise.resolve();
     });
@@ -378,9 +381,7 @@ describe('App semantics — landmarks e hierarquia de cabeçalhos', () => {
     expect(tamperButton.disabled).toBe(false);
 
     // Simular uma falha prévia e depois recuperar com JSON malformado + Simular adulteração
-    verifyState.verifyAttestation.mockImplementationOnce(() => {
-      throw new Error('falha inesperada');
-    });
+    verifyState.verifyAttestation.mockRejectedValueOnce(new Error('falha inesperada'));
     const verifyForm = attestationInput.closest('form')!;
     act(() => {
       verifyForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
@@ -389,7 +390,7 @@ describe('App semantics — landmarks e hierarquia de cabeçalhos', () => {
 
     setInputValue(attestationInput, '{json malformado');
     setInputValue(trustRootInput, 'invalido');
-    verifyState.verifyAttestation.mockReturnValueOnce({
+    verifyState.verifyAttestation.mockResolvedValueOnce({
       ok: false,
       sha256: true,
       signature: true,
@@ -399,6 +400,7 @@ describe('App semantics — landmarks e hierarquia de cabeçalhos', () => {
     });
 
     click(tamperButton);
+    await flushMicrotasks();
 
     const expectedTampered = tamperAttestationJson(VALID_SAMPLE_ATTESTATION_JSON);
     expect(attestationInput.value).toBe(expectedTampered);

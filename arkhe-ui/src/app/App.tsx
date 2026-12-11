@@ -121,9 +121,12 @@ export function App() {
   // biome-ignore lint/correctness/useExhaustiveDependencies: wasmAttempt intentionally re-triggers local verifier load on retry
   useEffect(() => {
     let cancelled = false;
+    let activeApi: VerifyApi | null = null;
     loadVerify().then(
       (api) => {
-        if (!cancelled) setWasm({ kind: 'ready', api });
+        if (cancelled) return;
+        activeApi = api;
+        setWasm({ kind: 'ready', api });
       },
       (error: unknown) => {
         if (!cancelled) {
@@ -136,6 +139,7 @@ export function App() {
     );
     return () => {
       cancelled = true;
+      activeApi?.dispose();
     };
   }, [wasmAttempt]);
 
@@ -205,28 +209,28 @@ export function App() {
         setFailure(mapVerificationError(error));
       }
     },
-    [],
+    [verifying],
   );
 
   const onSubmit = useCallback(
     (event: FormEvent<HTMLFormElement>) => {
       event.preventDefault();
-      if (wasm.kind !== 'ready') return;
+      if (wasm.kind !== 'ready' || verifying) return;
       verifyAttestationNow(wasm.api, attestationJson, trustRootJson);
     },
-    [wasm, attestationJson, trustRootJson, verifyAttestationNow],
+    [wasm, verifying, attestationJson, trustRootJson, verifyAttestationNow],
   );
 
   const onLoadSample = useCallback(() => {
     setAttestationJson(VALID_SAMPLE_ATTESTATION_JSON);
     setTrustRootJson(VALID_SAMPLE_TRUST_ROOT_JSON);
-    if (wasm.kind === 'ready') {
+    if (wasm.kind === 'ready' && !verifying) {
       verifyAttestationNow(wasm.api, VALID_SAMPLE_ATTESTATION_JSON, VALID_SAMPLE_TRUST_ROOT_JSON);
     }
-  }, [wasm, verifyAttestationNow]);
+  }, [wasm, verifying, verifyAttestationNow]);
 
   const onTamperDemo = useCallback(() => {
-    if (wasm.kind !== 'ready') return;
+    if (wasm.kind !== 'ready' || verifying) return;
     const useSampleFallback =
       attestationJson.trim() === '' || !canTamperAttestationJson(attestationJson);
     const nextAttestation = tamperAttestationJson(
@@ -239,9 +243,9 @@ export function App() {
       setTrustRootJson(nextTrustRoot);
     }
     verifyAttestationNow(wasm.api, nextAttestation, nextTrustRoot);
-  }, [wasm, attestationJson, trustRootJson, verifyAttestationNow]);
+  }, [wasm, verifying, attestationJson, trustRootJson, verifyAttestationNow]);
 
-  const canVerify = wasm.kind === 'ready' && attestationJson.trim() !== '';
+  const canVerify = wasm.kind === 'ready' && !verifying && attestationJson.trim() !== '';
 
   const onInspect = useCallback(
     (event: FormEvent<HTMLFormElement>) => {
