@@ -340,6 +340,104 @@ impl std::fmt::Display for Checkpoint {
     }
 }
 
+/// Incrementally maintained Merkle tree levels over appended event digests.
+///
+/// `levels[0]` holds every leaf hash (`hash_leaf(&digest)`), and each higher
+/// `levels[lvl]` holds every complete internal node formed from adjacent pairs
+/// at `levels[lvl - 1]` (`levels[lvl].len() == leaf_count >> lvl`).
+///
+/// Pushing a leaf performs `O(1)` amortized `hash_internal` work. Computing the
+/// root for any prefix `count <= leaf_count` folds only the rightmost odd carry
+/// across `levels` in `O(log count)` hashes with zero heap allocations.
+#[derive(Debug, Clone, Default, PartialEq)]
+struct IncrementalMerkle {
+    levels: Vec<Vec<[u8; 32]>>,
+}
+
+impl IncrementalMerkle {
+    /// Number of leaf hashes recorded in the cache.
+    fn leaf_count(&self) -> usize {
+        self.levels.first().map_or(0, Vec::len)
+    }
+
+    /// Append a leaf digest and advance all newly completed internal pairs.
+    fn push(&mut self, digest: &[u8; 32]) {
+        let mut node = hash_leaf(digest);
+        let mut level = 0usize;
+
+        loop {
+            if self.levels.len() == level {
+                self.levels.push(Vec::new());
+            }
+
+            let nodes = match self.levels.get_mut(level) {
+                Some(nodes) => nodes,
+                None => break,
+            };
+            nodes.push(node);
+
+            let len = nodes.len();
+            if len % 2 == 0 {
+                let (Some(left), Some(right)) = (nodes.get(len - 2), nodes.get(len - 1)) else {
+                    break;
+                };
+                node = hash_internal(left, right);
+                level += 1;
+            } else {
+                break;
+            }
+        }
+    }
+
+    /// Compute the Merkle root over the first `count` leaves.
+    ///
+    /// Matches [`merkle_root`] bit-for-bit, duplicating trailing odd nodes at
+    /// each level, in `O(log count)` hashes and zero heap allocations.
+    fn root_for_prefix(&self, count: usize) -> MerkleRoot {
+        if count == 0 {
+            return MerkleRoot::empty();
+        }
+
+        let mut full = count;
+        let mut carry: Option<[u8; 32]> = None;
+        let mut level = 0usize;
+
+        loop {
+            let total = full + usize::from(carry.is_some());
+            if total == 1 {
+                return match carry {
+                    Some(root) => MerkleRoot(root),
+                    None => self
+                        .levels
+                        .get(level)
+                        .and_then(|nodes| nodes.first())
+                        .copied()
+                        .map(MerkleRoot)
+                        .unwrap_or_else(MerkleRoot::empty),
+                };
+            }
+
+            carry = if full % 2 == 1 {
+                let left = match self
+                    .levels
+                    .get(level)
+                    .and_then(|nodes| nodes.get(full - 1))
+                {
+                    Some(node) => *node,
+                    None => return MerkleRoot::empty(),
+                };
+                let right = carry.unwrap_or(left);
+                Some(hash_internal(&left, &right))
+            } else {
+                carry.map(|node| hash_internal(&node, &node))
+            };
+
+            full /= 2;
+            level += 1;
+        }
+    }
+}
+
 /// An append-only, in-memory, Merkle-rooted log of events.
 ///
 /// The log assigns sequence numbers, caches each event's digest, and can
@@ -353,6 +451,7 @@ impl std::fmt::Display for Checkpoint {
 pub struct EventLog {
     entries: Vec<LogEntry>,
     event_ids: HashSet<String>,
+    merkle: IncrementalMerkle,
 }
 
 impl EventLog {
@@ -386,11 +485,9 @@ impl EventLog {
             }
 
             let seq = log.next_sequence();
-            log.entries.push(LogEntry {
-                seq,
-                digest: event.digest(),
-                event,
-            });
+            let digest = event.digest();
+            log.merkle.push(&digest);
+            log.entries.push(LogEntry { seq, digest, event });
         }
         Ok(log)
     }
@@ -487,26 +584,12 @@ impl EventLog {
             });
         }
 
-        let slice = match self.entries.get(..count as usize) {
-            Some(slice) => slice,
-            None => {
-                // Unreachable: `count <= head == entries.len()`. Returned rather
-                // than indexed so that no panic exists on this path.
-                return Err(BusError::ReplayOutOfRange {
-                    from_seq: count,
-                    head,
-                });
-            }
-        };
-
-        let leaves: Vec<[u8; 32]> = slice.iter().map(|entry| entry.digest).collect();
-        Ok(merkle_root(&leaves))
+        Ok(self.merkle.root_for_prefix(count as usize))
     }
 
     /// The Merkle root over the whole log ([`MerkleRoot::empty`] when empty).
     pub fn current_root(&self) -> MerkleRoot {
-        let leaves: Vec<[u8; 32]> = self.entries.iter().map(|entry| entry.digest).collect();
-        merkle_root(&leaves)
+        self.merkle.root_for_prefix(self.entries.len())
     }
 
     /// A checkpoint at the head of the log.
@@ -647,6 +730,17 @@ impl EventLog {
             }
         }
 
+        if self.merkle.leaf_count() != self.entries.len() {
+            return Err(BusError::LogIntegrity {
+                seq: 0,
+                reason: format!(
+                    "merkle cache holds {} leaves for {} entries",
+                    self.merkle.leaf_count(),
+                    self.entries.len()
+                ),
+            });
+        }
+
         Ok(())
     }
 
@@ -659,6 +753,7 @@ impl EventLog {
         let digest = event.digest();
 
         self.event_ids.insert(event.event_id().as_str().to_string());
+        self.merkle.push(&digest);
         self.entries.push(LogEntry {
             seq,
             digest,
@@ -1027,5 +1122,62 @@ mod tests {
         assert_eq!(snapshot.len(), 2);
         assert_eq!(log.len(), 3);
         assert_ne!(snapshot.current_root(), log.current_root());
+    }
+
+    #[test]
+    fn incremental_merkle_matches_merkle_root_for_sizes_zero_through_sixty_four() {
+        let mut appended = EventLog::new();
+        let mut digests = Vec::new();
+
+        for size in 0..=64usize {
+            if size > 0 {
+                let ev = event(&format!("evt_parity_{size}"), size as i64);
+                digests.push(ev.digest());
+                appended.append(ev);
+            }
+
+            let restored = EventLog::restore(appended.events()).expect("valid restore");
+            assert_eq!(restored, appended);
+
+            let expected_full = merkle_root(&digests);
+            assert_eq!(
+                appended.current_root(),
+                expected_full,
+                "current_root mismatch at size {size}"
+            );
+            assert_eq!(
+                restored.current_root(),
+                expected_full,
+                "restored current_root mismatch at size {size}"
+            );
+
+            for prefix in 0..=size {
+                let expected_prefix = merkle_root(&digests[..prefix]);
+                let seq = SequenceNumber::new(prefix as u64);
+                assert_eq!(
+                    appended.root_at(seq).expect("prefix in range"),
+                    expected_prefix,
+                    "root_at({prefix}) mismatch at size {size}"
+                );
+                assert_eq!(
+                    restored.root_at(seq).expect("prefix in range"),
+                    expected_prefix,
+                    "restored root_at({prefix}) mismatch at size {size}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn verify_integrity_reports_a_merkle_leaf_count_disagreement() {
+        let mut log = log(3);
+        log.merkle.levels[0].pop();
+        match log.verify_integrity() {
+            Err(BusError::LogIntegrity { seq, reason }) => {
+                assert_eq!(seq, 0);
+                assert!(reason.contains("merkle cache"), "{reason}");
+            }
+            other => panic!("expected LogIntegrity, got {other:?}"),
+        }
     }
 }
