@@ -76,7 +76,7 @@
  */
 import { isTauri } from '@tauri-apps/api/core';
 
-import { PT_PT } from '../i18n/pt-PT';
+import { PT_BR } from '../i18n/pt-BR';
 import { check, type DownloadEvent, type Update } from './hashtree-updater-guest';
 
 /**
@@ -314,7 +314,7 @@ export async function checkForUpdate(options?: CheckForUpdateOptions): Promise<U
   if (outcome.status === 'timed-out') {
     return {
       kind: 'failed',
-      message: `A consulta de actualizações excedeu o tempo limite (${formatTimeoutDuration(outcome.timeoutMs)}, timeout).`,
+      message: PT_BR.errors.adapter.updaterTimeout(formatTimeoutDuration(outcome.timeoutMs)),
     };
   }
 
@@ -337,11 +337,11 @@ export async function checkForUpdate(options?: CheckForUpdateOptions): Promise<U
   if (update === null) {
     return {
       kind: 'failed',
-      message: PT_PT.errors.adapter.updaterUnexpectedShape,
+      message: PT_BR.errors.adapter.updaterUnexpectedShape,
     };
   }
 
-  updateHandles.set(update, resposta);
+  updateHandles.set(update, outcome.resposta);
 
   // A comparação existiu e foi o plugin que a fez: `updateAvailable` só é
   // `false` quando houve manifesto e asset selecionado, e a versão publicada
@@ -367,7 +367,7 @@ export async function installUpdate(
   if (!handle) {
     return {
       kind: 'failed',
-      message: PT_PT.errors.adapter.updaterUnknownHandle,
+      message: PT_BR.errors.adapter.updaterUnknownHandle,
     };
   }
 
@@ -421,7 +421,7 @@ export async function installUpdate(
   if (installed === null) {
     return {
       kind: 'failed',
-      message: PT_PT.errors.adapter.updaterUnexpectedShape,
+      message: PT_BR.errors.adapter.updaterUnexpectedShape,
     };
   }
 

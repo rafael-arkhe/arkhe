@@ -1,15 +1,15 @@
 # tools/arkhe-gguf — pipeline do `arkhe.gguf`
 
 Ferramentas do pipeline `safetensors → GGUF → sign → extend → anchor` para o
-artefacto `arkhe.gguf` (modelo GGUF com metadados de atestação
+artefato `arkhe.gguf` (modelo GGUF com metadados de atestação
 `arkhe.attestation.*`).
 
 ## Estado: o que corre hoje e o que não corre
 
-| Ficheiro | Estado | Porquê |
+| Arquivo | Estado | Porquê |
 |:---|:---|:---|
 | `fixture.py` | **executável** | Só usa a biblioteca padrão (`hashlib`, `struct`, `pathlib`). Gera a fixture determinística de 24 bytes. |
-| `convert.sh` | **não executável aqui** | Depende de um modelo base HF (decisão pendente do Arquiteto) e de um clone local do `llama.cpp`. Descarrega nada por si, mas nada neste repositório o satisfaz. |
+| `convert.sh` | **não executável aqui** | Depende de um modelo base HF (decisão pendente do Arquiteto) e de um clone local do `llama.cpp`. Baixa nada por si, mas nada neste repositório o satisfaz. |
 | `extend_metadata.py` | **não executável aqui** | Depende do módulo Python `gguf` (`pip install gguf`) e de um GGUF assinado de entrada — nenhum dos dois existe no repositório. |
 | `sign.sh` | **não executável aqui** | Assinatura *keyless*: requer identidade OIDC, contacto com Fulcio e com o Rekor. Não há identidade nem autorização para o fazer deste lado. |
 
@@ -36,7 +36,7 @@ python3 tools/arkhe-gguf/fixture.py
 - Um clone local de `llama.cpp` **no diretório de trabalho atual**
   (`llama.cpp/convert_hf_to_gguf.py`): `git clone https://github.com/ggerganov/llama.cpp`.
 - `pip install -r llama.cpp/requirements.txt`.
-- Um diretório de modelo HF já descarregado, passado como argumento.
+- Um diretório de modelo HF já baixado, passado como argumento.
 
 ```sh
 tools/arkhe-gguf/convert.sh <model_dir> [outfile] [outtype]
@@ -53,7 +53,7 @@ python3 tools/arkhe-gguf/extend_metadata.py <input.gguf> <output.gguf>
 
 Nota: o `__main__` traz *placeholders* (`<hash base>`, `<log_id>`,
 `<base64>`, `size_bytes: 0`) — são para preencher com os valores reais do
-artefacto, não valores medidos.
+artefato, não valores medidos.
 
 ### `sign.sh`
 - `pip install model-signing` (OpenSSF Model Signing v1.0).

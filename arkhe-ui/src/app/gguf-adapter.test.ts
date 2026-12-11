@@ -224,7 +224,8 @@ describe('inspectGgufModel — dentro do Tauri', () => {
       expect(resultado.kind).toBe('failed');
       if (resultado.kind !== 'failed') throw new Error('esperava `failed`');
       expect(resultado.message).toContain('5s');
-      expect(resultado.message.toLowerCase()).toContain('timeout');
+      expect(resultado.message.toLowerCase()).toContain('tempo limite');
+      expect(resultado.message.toLowerCase()).not.toContain('timeout');
 
       resolveInvoke(RESPOSTA_VALIDA);
       await Promise.resolve();

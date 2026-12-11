@@ -59,9 +59,16 @@
     </main>
     <script src="../catedral_shared/clareira_fractal.js"></script>
     <script>
-        // ========================================================================
-        // SUBSTRATO 203: A TELA INFINITA — VERSÃO CANÔNICA v8.7
-        // ========================================================================
+        const I18N = {
+            stateVeto: "🛑 VETO ATIVADO",
+            stateEscalate: "⚠️ ESCALONAR",
+            stateCritical: "⚠️ CRÍTICO",
+            stateAttention: "⚠️ ATENÇÃO",
+            stateCoherentIcon: "✅ COERENTE",
+            vetoKillswitch: "🛑 INTERRUPTOR DE PARADA",
+            vetoArmed: "ARMADO",
+            vetoArmedAuto: "ARMADO (auto)"
+        };
 
         function fetchAlpha() {
             const t = ClareiraFractal.getTime();

@@ -368,7 +368,7 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
     submitForm(ggufForm);
 
     expect(ggufForm.getAttribute('aria-busy')).toBe('true');
-    expect(ggufHint.textContent).toBe('A ler o ficheiro…');
+    expect(ggufHint.textContent).toBe('Lendo o arquivo…');
 
     await act(async () => {
       inspectDeferred.resolve({ kind: 'unavailable' });
@@ -382,7 +382,7 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
     // Fluxo 3: Actualizações
     click(container.querySelector('[data-testid="nav-updates"]')!);
     const updateButton = Array.from(container.querySelectorAll('main button')).find((button) =>
-      button.textContent?.includes('Procurar actualizações'),
+      button.textContent?.includes('Procurar atualizações'),
     ) as HTMLButtonElement;
     const updateHint = container.querySelector(
       'main span.app__hint[role="status"][aria-live="polite"]',
@@ -393,7 +393,7 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
     click(updateButton);
 
     expect(updateButton.getAttribute('aria-busy')).toBe('true');
-    expect(updateHint.textContent).toBe('A verificar actualizações…');
+    expect(updateHint.textContent).toBe('Verificando atualizações…');
 
     await act(async () => {
       updateDeferred.resolve({ kind: 'no-release' });
@@ -671,7 +671,7 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
 
     submitForm(ggufForm);
     await flushMicrotasks();
-    expect(inspectionLive.textContent).toBe('Inspecção indisponível no navegador.');
+    expect(inspectionLive.textContent).toBe('Inspeção indisponível no navegador.');
 
     submitForm(ggufForm);
     await flushMicrotasks();
@@ -680,7 +680,7 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
     // Updates view
     click(container.querySelector('[data-testid="nav-updates"]')!);
     const updateButton = Array.from(container.querySelectorAll('main button')).find((button) =>
-      button.textContent?.includes('Procurar actualizações'),
+      button.textContent?.includes('Procurar atualizações'),
     ) as HTMLButtonElement;
     click(updateButton);
     expect(updateLive.textContent).toBe('');
@@ -700,7 +700,7 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
       });
       await firstUpdateDeferred.promise;
     });
-    expect(updateLive.textContent).toContain('Actualização disponível: versão 0.2.0.');
+    expect(updateLive.textContent).toContain('Atualização disponível: versão 0.2.0.');
 
     click(updateButton);
     expect(updateLive.textContent).toBe('');
@@ -720,7 +720,7 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
       });
       await secondUpdateDeferred.promise;
     });
-    expect(updateLive.textContent).toContain('Aplicação actualizada: já actualizada.');
+    expect(updateLive.textContent).toContain('Aplicativo atualizado');
 
     click(updateButton);
     await flushMicrotasks();
@@ -750,7 +750,7 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
     expect(notes).toHaveLength(1);
     expect(notes[0].textContent).toContain('aplicação de ambiente de trabalho');
     expect(container.textContent).not.toContain('npm run tauri:dev');
-    expect(container.textContent).not.toContain('Procurar actualizações');
+    expect(container.textContent).not.toContain('Procurar atualizações');
     expect(container.querySelector('#model-path')).toBeNull();
   });
 
@@ -782,7 +782,7 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
     click(container.querySelector('[data-testid="nav-updates"]')!);
 
     const updateButton = Array.from(container.querySelectorAll('main button')).find((button) =>
-      button.textContent?.includes('Procurar actualizações'),
+      button.textContent?.includes('Procurar atualizações'),
     ) as HTMLButtonElement;
 
     click(updateButton);
@@ -790,7 +790,7 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
 
     const alertCard = container.querySelector('[role="alert"]');
     expect(alertCard).not.toBeNull();
-    expect(alertCard?.textContent).toContain('sistema operativo');
+    expect(alertCard?.textContent).toContain('sistema operacional');
     expect(alertCard?.textContent).not.toContain('relays');
 
     const detailsTrigger = alertCard?.querySelector<HTMLButtonElement>(
@@ -815,7 +815,7 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
 
     expect(checkForUpdateMock).toHaveBeenCalledTimes(2);
     expect(container.querySelector('[role="alert"]')?.textContent).toContain(
-      'Não foi possível contactar o serviço de actualizações.',
+      'Não foi possível contatar o serviço de atualizações.',
     );
   });
 
@@ -1052,7 +1052,7 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
     expect(trustRootInput.getAttribute('aria-invalid')).toBe('true');
     expect(trustRootInput.getAttribute('aria-describedby')).toBe('trust-root-error');
     const trustRootError = container.querySelector('#trust-root-error');
-    expect(trustRootError?.textContent).toContain('trust root em JSON');
+    expect(trustRootError?.textContent).toContain('raiz de confiança em JSON');
 
     // JSON malformado no trust root continua inválido com mensagem apropriada
     setInputValue(trustRootInput, '{malformado');
@@ -1108,7 +1108,7 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
     const trustRootInput = container.querySelector('#trust-root') as HTMLTextAreaElement;
     const modelInput = container.querySelector('#model-path') as HTMLInputElement;
     const updateButton = Array.from(container.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('Procurar actualizações'),
+      b.textContent?.includes('Procurar atualizações'),
     ) as HTMLButtonElement;
 
     // 1. Falha de verificação -> Tentar novamente recupera; se falhar de novo, Limpar fecha o cartão
@@ -1144,7 +1144,7 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
       await Promise.resolve();
     });
     const ggufAlert = container.querySelector('[role="alert"]')!;
-    expect(ggufAlert.textContent).toContain('Não foi possível inspeccionar o modelo');
+    expect(ggufAlert.textContent).toContain('Não foi possível inspecionar o modelo');
     const ggufRetry = Array.from(ggufAlert.querySelectorAll('button')).find((b) =>
       b.textContent?.includes('Tentar novamente'),
     ) as HTMLButtonElement;
@@ -1166,7 +1166,7 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
       await Promise.resolve();
     });
     const updateAlert = container.querySelector('[role="alert"]')!;
-    expect(updateAlert.textContent).toContain('Não foi possível verificar actualizações');
+    expect(updateAlert.textContent).toContain('Não foi possível verificar atualizações');
     const updateRetry = Array.from(updateAlert.querySelectorAll('button')).find((b) =>
       b.textContent?.includes('Tentar novamente'),
     ) as HTMLButtonElement;
@@ -1199,7 +1199,7 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
     const modelInput = container.querySelector('#model-path') as HTMLInputElement;
     const inspectButton = ggufForm.querySelector('button[type="submit"]') as HTMLButtonElement;
     const updateButton = Array.from(container.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('Procurar actualizações'),
+      b.textContent?.includes('Procurar atualizações'),
     ) as HTMLButtonElement;
 
     // 1. Cancelar inspecção GGUF
@@ -1274,7 +1274,7 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
       const modelInput = container.querySelector('#model-path') as HTMLInputElement;
       const inspectButton = ggufForm.querySelector('button[type="submit"]') as HTMLButtonElement;
       const updateButton = Array.from(container.querySelectorAll('button')).find((b) =>
-        b.textContent?.includes('Procurar actualizações'),
+        b.textContent?.includes('Procurar atualizações'),
       ) as HTMLButtonElement;
 
       // 1. Timeout na consulta de actualizações (15s)
@@ -1289,7 +1289,7 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
         await Promise.resolve();
       });
       expect(updateButton.disabled).toBe(false);
-      expect(container.textContent).toContain('Não foi possível verificar actualizações');
+      expect(container.textContent).toContain('Não foi possível verificar atualizações');
 
       // 2. Timeout na inspecção GGUF (30s)
       setInputValue(modelInput, '/modelos/bloqueado.gguf');
@@ -1305,7 +1305,7 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
         await Promise.resolve();
       });
       expect(inspectButton.disabled).toBe(false);
-      expect(container.textContent).toContain('Não foi possível inspeccionar o modelo');
+      expect(container.textContent).toContain('Não foi possível inspecionar o modelo');
     } finally {
       vi.useRealTimers();
     }
@@ -1327,7 +1327,7 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
     const ggufForm = container.querySelectorAll('form')[1] as HTMLFormElement;
     const modelInput = container.querySelector('#model-path') as HTMLInputElement;
     const updateButton = Array.from(container.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('Procurar actualizações'),
+      b.textContent?.includes('Procurar atualizações'),
     ) as HTMLButtonElement;
 
     setInputValue(modelInput, '/modelos/unmount.gguf');

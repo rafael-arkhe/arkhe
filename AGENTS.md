@@ -1,14 +1,31 @@
 # AGENTS.md
 
-Diretrizes e comandos locais de paridade com o CI para trabalhar neste repositório.
+Diretrizes operacionais, política de idioma (`pt-BR`) e comandos locais de paridade com o CI para trabalhar neste repositório.
+
+## Política de Idioma (`pt-BR`)
+
+Todo novo texto de interface, documentação (`README.md`, `docs/**`), comentários públicos e guias operacionais deve ser redigido em **português do Brasil (`pt-BR`)**, seguindo o glossário canônico em [`docs/GLOSSARIO-PT-BR.md`](docs/GLOSSARIO-PT-BR.md):
+
+- Documentos `.html` devem declarar `<html lang="pt-BR">`.
+- Termos e arquivos em português europeu (`pt-PT`, como `ficheiro`, `registo`, `artefacto`, `pt-PT.ts`) são bloqueados fora do baseline de dívida conhecida.
+- Termos técnicos preservados em inglês (`SHA-256`, `WASM`, `MMR`, `trust root`, nomes de crates Rust e identificadores de API) são mantidos no original conforme o glossário.
+- A dívida histórica é registrada em `.github/ptbr-hygiene-expected.txt`; ao corrigir um arquivo listado, remova a entrada correspondente do baseline.
+
+Execute o verificador localmente antes de abrir um pull request:
+
+```bash
+python3 tools/scripts/check_ptbr_hygiene.py
+```
+
+Workflows de CI: `.github/workflows/docs-hygiene.yml` e hook local `ptbr-hygiene` em `.pre-commit-config.yaml`.
 
 ## Workspaces Rust (`safe-core-monorepo` e `arkhe-monorepo`)
 
-Ambos os workspaces Rust definem regras compartilhadas de formatação em `rustfmt.toml` e políticas de lint do workspace via `[workspace.lints]` em seus `Cargo.toml` raiz (herdadas por todos os membros do workspace via `[lints] workspace = true`).
+Ambos os workspaces Rust definem regras compartilhadas de formatação em `rustfmt.toml` e políticas de lint via `[workspace.lints]` no `Cargo.toml` raiz (herdadas por todos os membros via `[lints] workspace = true`).
 
-O workflow do GitHub Actions `.github/workflows/rust-lint-format.yml` impõe verificações de formatação e Clippy em todo pull request e push para `main`. `.github/workflows/safe-core-monorepo.yml` compila e testa com avisos estritos do compilador (`RUSTFLAGS="-D warnings"`).
+O workflow do GitHub Actions `.github/workflows/rust-lint-format.yml` exige formatação e verificações do Clippy em todo pull request e push para `main`. O workflow `.github/workflows/safe-core-monorepo.yml` compila e testa com avisos estritos do compilador (`RUSTFLAGS="-D warnings"`).
 
-### Comandos Locais de Lint, Formatação e Teste
+### Comandos Locais de Lint, Formatação e Testes
 
 #### `safe-core-monorepo`
 
@@ -29,30 +46,30 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test -p arkhe-vss -p arkhe-pacts -p arkhe-stark -p arkhe-crypto
 ```
 
-### Git Blame para Commits Base de Formatação
+### `git blame` para Commits de Formatação de Baseline
 
-Configure o `git blame` para ignorar os commits base de formatação em todo o workspace registrados em `.git-blame-ignore-revs`:
+Configure o `git blame` para ignorar os commits de formatação de baseline registrados em `.git-blame-ignore-revs`:
 
 ```bash
 git config blame.ignoreRevsFile .git-blame-ignore-revs
 ```
 
-## Guardrails de Pre-commit
+## Guardrails de `pre-commit`
 
-Este repositório utiliza o framework [`pre-commit`](https://pre-commit.com/) configurado em `.pre-commit-config.yaml` para executar verificações de Ruff, Biome, invariantes do `arkhe-monorepo` e `rustfmt`/`clippy` do Rust localmente antes do commit.
+Este repositório utiliza o framework [`pre-commit`](https://pre-commit.com/) configurado em `.pre-commit-config.yaml` para executar verificações locais de higiene `pt-BR`, Ruff, Biome, invariantes do `arkhe-monorepo` e `rustfmt`/`clippy` antes do commit.
 
 ```bash
 pip install pre-commit
 pre-commit install
 ```
 
-Execute todos os hooks configurados em todo o repositório a qualquer momento:
+Execute todos os hooks configurados no repositório a qualquer momento:
 
 ```bash
 pre-commit run --all-files
 ```
 
-Valide a configuração de pre-commit após editar `.pre-commit-config.yaml`:
+Valide a configuração após editar `.pre-commit-config.yaml`:
 
 ```bash
 pre-commit validate-config
@@ -77,11 +94,11 @@ cd arkhe-ui
 npm run format
 ```
 
-Nota: `npm run typecheck` verifica tanto `arkhe-ui/tsconfig.json` quanto `arkhe-ui/tsconfig.node.json`. A verificação de `tsconfig.json` exige o artefato `pkg-web` de `arkhe-verify-wasm` compilado a partir de `safe-core-monorepo` (consulte `.github/workflows/arkhe-ui-ci.yml`).
+Nota: `npm run typecheck` valida tanto `arkhe-ui/tsconfig.json` quanto `arkhe-ui/tsconfig.node.json`. A verificação de `tsconfig.json` exige o artefato `pkg-web` de `arkhe-verify-wasm` compilado a partir de `safe-core-monorepo` (veja `.github/workflows/arkhe-ui-ci.yml`).
 
-## Guardrails Python (`arkhe-test/`, `tools/scripts/`)
+## Guardrails de Python (`arkhe-test/`, `tools/scripts/`)
 
-Workflow de CI: `.github/workflows/lint-guardrails.yml`. A configuração do Ruff reside no `pyproject.toml` raiz (`[tool.ruff]` e `[tool.ruff.lint]`, direcionada ao Python 3.10).
+Workflow de CI: `.github/workflows/lint-guardrails.yml`. A configuração do Ruff fica no `pyproject.toml` raiz (`[tool.ruff]` e `[tool.ruff.lint]`, mirando Python 3.10).
 
 ```bash
 pip install ruff==0.17.6
@@ -95,9 +112,9 @@ Para formatar automaticamente os arquivos Python no escopo:
 ruff format arkhe-test tools/scripts
 ```
 
-## Auditoria de Namespace de Invariantes do Monorepo (`arkhe-monorepo`)
+## Auditoria de Namespace de Invariantes (`arkhe-monorepo`)
 
-Workflow de CI: `.github/workflows/lint-guardrails.yml`. Exige `ripgrep` (`rg`) no `PATH`.
+Workflow de CI: `.github/workflows/lint-guardrails.yml`. Requer `ripgrep` (`rg`) no `PATH`.
 
 ```bash
 bash arkhe-monorepo/tools/ci/check_invariants.sh
