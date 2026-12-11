@@ -16,6 +16,7 @@ on:
       - ".github/workflows/workspace-hygiene.yml"
       - ".github/workspace-hygiene-expected.txt"
       - "tools/scripts/check_workspace_hygiene.py"
+      - "**/.github/workflows/**"
   pull_request:
     paths:
       - "arkhe-monorepo/Cargo.toml"
@@ -23,13 +24,25 @@ on:
       - ".github/workflows/workspace-hygiene.yml"
       - ".github/workspace-hygiene-expected.txt"
       - "tools/scripts/check_workspace_hygiene.py"
+      - "**/.github/workflows/**"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
 
 jobs:
   members-exist:
     name: Declared members must match committed-tree contract
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       - name: Workspace hygiene checker
         run: |
           python3 tools/scripts/check_workspace_hygiene.py

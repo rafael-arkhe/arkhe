@@ -5,34 +5,44 @@ on:
     paths:
       - "arkhe-monorepo/catedral_os_v98/clareira_fractal.html"
       - "arkhe-monorepo/catedral_os_v87/clareira_fractal.html"
+      - "arkhe-monorepo/catedral_shared/clareira_fractal.js"
       - "arkhe-monorepo/sophia-v5/dashboard/templates/dashboard.html"
       - "arkhe-monorepo/catedral_os_v280/dashboard.html"
       - "arkhe-monorepo/catedral_os_v280/dashboard/dash_app.py"
       - "arkhe-monorepo/tools/ci/check_dashboard_a11y.mjs"
-      - "arkhe-monorepo/.github/workflows/dashboard-a11y.yml"
       - ".github/workflows/dashboard-a11y.yml"
   push:
     paths:
       - "arkhe-monorepo/catedral_os_v98/clareira_fractal.html"
       - "arkhe-monorepo/catedral_os_v87/clareira_fractal.html"
+      - "arkhe-monorepo/catedral_shared/clareira_fractal.js"
       - "arkhe-monorepo/sophia-v5/dashboard/templates/dashboard.html"
       - "arkhe-monorepo/catedral_os_v280/dashboard.html"
       - "arkhe-monorepo/catedral_os_v280/dashboard/dash_app.py"
       - "arkhe-monorepo/tools/ci/check_dashboard_a11y.mjs"
-      - "arkhe-monorepo/.github/workflows/dashboard-a11y.yml"
       - ".github/workflows/dashboard-a11y.yml"
   workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
 
 jobs:
   axe-core-dashboards:
     name: WCAG 2.2 AA (axe-core) — Standalone Dashboards
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: "22"
 
@@ -41,7 +51,7 @@ jobs:
           mkdir -p /tmp/a11y-runner
           cd /tmp/a11y-runner
           npm init -y >/dev/null
-          npm install --no-audit --no-fund playwright axe-core
+          npm install --no-audit --no-fund --save-exact playwright@1.63.0 axe-core@4.13.0
           npx playwright install chromium --with-deps
 
       - name: Run axe-core WCAG 2.2 Level A/AA checks on all four dashboards

@@ -77,6 +77,7 @@
 #![deny(unsafe_code)]
 
 use std::fs;
+use std::io::{self, BufReader, Read, Seek, SeekFrom};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -84,9 +85,10 @@ use anyhow::{bail, Context, Result};
 use clap::Parser;
 
 use arkhe_verify::gguf::{
-    model_digest, parse_header, verify_model_attestation, GgufAttestationReport,
+    model_digest_reader, parse_header, verify_model_attestation_reader, GgufAttestationReport,
+    GgufHeaderReport, HEADER_LEN,
 };
-use arkhe_verify::sanitize::{sanitize_gguf_with_limits, SanitizeLimits, SanitizeReport};
+use arkhe_verify::sanitize::{sanitize_gguf_reader_with_limits, SanitizeLimits, SanitizeReport};
 use arkhe_verify::TrustRoot;
 
 /// Exit code de um erro de entrada (ficheiro, manifesto ou trust root).
@@ -243,26 +245,33 @@ fn main() -> ExitCode {
 }
 
 fn run(args: &Args) -> Result<ExitCode> {
-    // O I/O vive aqui, e só aqui: a API de `arkhe-verify` é sobre `&[u8]` e não
-    // conhece caminhos (`gguf.rs:16-23`). Quem lê o ficheiro é quem chama.
-    let bytes = fs::read(&args.file)
+    // O I/O vive aqui, e só aqui: o ficheiro é aberto em streaming para que o
+    // pico de memória permaneça constante (`O(1)`) independentemente do tamanho
+    // do modelo.
+    let mut file = fs::File::open(&args.file)
         .with_context(|| format!("não foi possível ler o ficheiro `{}`", args.file.display()))?;
+    let file_len = file
+        .metadata()
+        .with_context(|| format!("não foi possível ler o ficheiro `{}`", args.file.display()))?
+        .len();
 
     // **Gate 0 primeiro, e antes de tudo o resto.** O argumento é o de
     // `sanitize.rs:8-24`: a validação tem de preceder qualquer leitura guiada
-    // pelos metadados, e é por isso que ela corre sobre os bytes crus e antes de
-    // o manifesto e o trust root serem sequer lidos. Um ficheiro recusado aqui
-    // não chega ao digest, nem à atestação, nem ao `TrustRoot::parse`.
+    // pelos metadados, e é por isso que ela corre em streaming sobre o cabeçalho
+    // e metadados antes de ler os pesos dos tensores, o manifesto ou o trust root.
+    // Um ficheiro recusado aqui não chega ao digest, nem à atestação, nem ao
+    // `TrustRoot::parse`.
     //
     // Os limites são construídos aqui e passados explicitamente — e não deixados
     // no `sanitize_gguf` por omissão — para que o gate imprima os limites que de
     // facto correram. Um CLI que imprimisse uma cópia deles poderia divergir da
     // cópia que aplica.
     let limits = SanitizeLimits::default();
-    let sanitize = sanitize_gguf_with_limits(&bytes, &limits);
+    let sanitize = sanitize_gguf_reader_with_limits(BufReader::new(&mut file), file_len, &limits)
+        .with_context(|| format!("não foi possível ler o ficheiro `{}`", args.file.display()))?;
     if !sanitize.ok {
         let gates = gate_0_refused_gates();
-        print_report(args, &bytes, &sanitize, &limits, None, None, &gates);
+        print_report(args, file_len, &sanitize, &limits, None, None, &gates);
         return Ok(ExitCode::from(EXIT_GATES));
     }
 
@@ -291,40 +300,65 @@ fn run(args: &Args) -> Result<ExitCode> {
             None => None,
         };
 
-    // Uma só chamada ao pipeline do core, quando há manifesto: é a mesma que
-    // `gguf.rs` documenta como a rota do modelo (`gguf.rs:347-395`), e devolve o
-    // cabeçalho, a ligação do modelo à atestação e os quatro estágios do core.
-    let report = manifest
-        .as_deref()
-        .map(|json| verify_model_attestation(&bytes, json, &trust_root));
+    // Volta ao início do ficheiro para a passagem de cabeçalho + digest (e
+    // atestação, quando há manifesto).
+    file.seek(SeekFrom::Start(0))
+        .with_context(|| format!("não foi possível ler o ficheiro `{}`", args.file.display()))?;
 
-    // Um manifesto que não interpreta como atestação é um erro de **entrada**,
-    // não um veredito: nada foi verificado ainda, e repetir a mesma causa em
-    // cinco gates esconderia isso. `link` é `None` exatamente quando a
-    // desserialização do documento falhou (`gguf.rs:413-415`).
-    if let Some(report) = &report {
-        if report.link.is_none() {
-            let cause = report
-                .attestation
-                .error
-                .clone()
-                .unwrap_or_else(|| "sem causa reportada pelo pipeline".to_string());
-            let path = args
-                .manifest
-                .as_ref()
-                .map(|path| path.display().to_string())
-                .unwrap_or_default();
-            bail!(
-                "o manifesto `{path}` não é uma atestação interpretável pelo pipeline: {cause}\n\
-                 (o manifesto deve ser o JSON que `arkhe_verify::facade::verify_attestation` consome — \
-                 ver `arkhe-verify-wasm/src/attestation.rs:37-52`)"
-            );
+    // Uma só passagem em streaming quando há manifesto: captura o cabeçalho,
+    // calcula o SHA-256, compara o payload e corre os quatro estágios do core.
+    let (header, standalone_digest, report) = match manifest.as_deref() {
+        Some(json) => {
+            let report = verify_model_attestation_reader(
+                BufReader::new(&mut file),
+                file_len,
+                json,
+                &trust_root,
+            )
+            .with_context(|| format!("não foi possível ler o ficheiro `{}`", args.file.display()))?;
+
+            // Um manifesto que não interpreta como atestação é um erro de **entrada**,
+            // não um veredito: nada foi verificado ainda, e repetir a mesma causa em
+            // cinco gates esconderia isso. `link` é `None` exatamente quando a
+            // desserialização do documento falhou (`gguf.rs:413-415`).
+            if report.link.is_none() {
+                let cause = report
+                    .attestation
+                    .error
+                    .clone()
+                    .unwrap_or_else(|| "sem causa reportada pelo pipeline".to_string());
+                let path = args
+                    .manifest
+                    .as_ref()
+                    .map(|path| path.display().to_string())
+                    .unwrap_or_default();
+                bail!(
+                    "o manifesto `{path}` não é uma atestação interpretável pelo pipeline: {cause}\n\
+                     (o manifesto deve ser o JSON que `arkhe_verify::facade::verify_attestation` consome — \
+                     ver `arkhe-verify-wasm/src/attestation.rs:37-52`)"
+                );
+            }
+
+            let header = report.header.clone();
+            (header, None, Some(report))
         }
-    }
+        None => {
+            let header = read_header_from_file(&mut file, file_len).with_context(|| {
+                format!("não foi possível ler o ficheiro `{}`", args.file.display())
+            })?;
+            file.seek(SeekFrom::Start(0)).with_context(|| {
+                format!("não foi possível ler o ficheiro `{}`", args.file.display())
+            })?;
+            let computed = model_digest_reader(BufReader::new(&mut file)).with_context(|| {
+                format!("não foi possível ler o ficheiro `{}`", args.file.display())
+            })?;
+            (header, Some(computed), None)
+        }
+    };
 
     let gates = vec![
-        header_gate(&bytes),
-        digest_gate(&bytes, report.as_ref()),
+        header_gate(&header),
+        digest_gate(standalone_digest.as_deref(), report.as_ref()),
         stage_gate(Stage::Signature, report.as_ref(), &trust_root),
         stage_gate(Stage::Inclusion, report.as_ref(), &trust_root),
         stage_gate(Stage::Quorum, report.as_ref(), &trust_root),
@@ -333,7 +367,7 @@ fn run(args: &Args) -> Result<ExitCode> {
 
     print_report(
         args,
-        &bytes,
+        file_len,
         &sanitize,
         &limits,
         Some(&trust_root),
@@ -354,6 +388,26 @@ fn run(args: &Args) -> Result<ExitCode> {
     Ok(ExitCode::from(EXIT_OK))
 }
 
+/// Lê até [`HEADER_LEN`] bytes do ficheiro e interpreta o cabeçalho com
+/// [`parse_header`], preservando `available_bytes` a partir de `file_len`.
+fn read_header_from_file(file: &mut fs::File, file_len: u64) -> io::Result<GgufHeaderReport> {
+    let mut buf = [0u8; HEADER_LEN];
+    let mut filled = 0usize;
+    while filled < HEADER_LEN {
+        match file.read(&mut buf[filled..]) {
+            Ok(0) => break,
+            Ok(n) => filled += n,
+            Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+            Err(err) => return Err(err),
+        }
+    }
+    let mut header = parse_header(&buf[..filled]);
+    if filled >= HEADER_LEN {
+        header.available_bytes = usize::try_from(file_len).unwrap_or(usize::MAX);
+    }
+    Ok(header)
+}
+
 /// Imprime o relatório: o cabeçalho, o Gate 0, os seis gates, o veredito do core
 /// e o resumo.
 ///
@@ -362,7 +416,7 @@ fn run(args: &Args) -> Result<ExitCode> {
 /// e imprimir "0 chaves confiáveis" afirmaria uma leitura que não aconteceu.
 fn print_report(
     args: &Args,
-    bytes: &[u8],
+    file_len: u64,
     sanitize: &SanitizeReport,
     limits: &SanitizeLimits,
     trust_root: Option<&TrustRoot>,
@@ -374,7 +428,7 @@ fn print_report(
     println!(
         "ficheiro:   {} ({} bytes)",
         args.file.display(),
-        bytes.len()
+        file_len
     );
     match &args.manifest {
         Some(path) => println!("manifesto:  {}", path.display()),
@@ -648,9 +702,7 @@ fn print_gate_0(report: &SanitizeReport, limits: &SanitizeLimits, verbose: bool)
 /// O gate do cabeçalho: `arkhe_verify::gguf::parse_header` (`gguf.rs:192`).
 ///
 /// É o único gate que corre sempre — não depende de manifesto nem de trust root.
-fn header_gate(bytes: &[u8]) -> Gate {
-    let header = parse_header(bytes);
-
+fn header_gate(header: &GgufHeaderReport) -> Gate {
     let gate = if header.ok {
         Gate::passed(
             "cabeçalho",
@@ -697,12 +749,15 @@ fn header_gate(bytes: &[u8]) -> Gate {
 /// num manifesto (`gguf.rs:320-328`) —, mas o gate fica `Skipped`: não houve
 /// comparação nenhuma, e reportá-lo como passado seria fingir uma verificação
 /// que não aconteceu.
-fn digest_gate(bytes: &[u8], report: Option<&GgufAttestationReport>) -> Gate {
+fn digest_gate(
+    standalone_digest: Option<&str>,
+    report: Option<&GgufAttestationReport>,
+) -> Gate {
     let source = "fonte: digest: arkhe_verify::gguf::model_digest (crates/arkhe-verify/src/gguf.rs:326); \
                   comparação: arkhe_verify::facade::verify_sha256 (facade.rs:51), ligada em gguf.rs:415";
 
     let Some(report) = report else {
-        let computed = model_digest(bytes);
+        let computed = standalone_digest.unwrap_or("");
         return Gate::skipped(
             "digest",
             format!(

@@ -29,21 +29,31 @@
  * O que os dois partilham é só o idioma: resultado como união discriminada, em
  * vez de `null`s que se confundem. Ver `WasmState` em `App.tsx`.
  *
- * # O que este módulo **não** faz
+ * # O que este módulo **faz** e **não** faz
  *
- * Não abre diálogo de ficheiros: não há plugin de diálogo nem permissão de
- * filesystem configurados, portanto o caminho é escrito pelo utilizador. Não
- * valida o caminho — o comando lê qualquer caminho que lhe seja dado, com os
- * privilégios do utilizador; a nota de segurança em `src-tauri/src/lib.rs`
+ * Além de invocar `inspect_gguf_model`, expõe o selector nativo de ficheiros
+ * (`pickGgufModelFile`, via `@tauri-apps/plugin-dialog` com permissão
+ * `dialog:allow-open`) e a subscrição de arrasto nativo da janela
+ * (`subscribeGgufFileDrop`, via `@tauri-apps/api/webview`). Em ambos os casos
+ * apenas o **caminho** do ficheiro no SO passa para o frontend — os bytes do
+ * modelo nunca atravessam o heap do webview nem o IPC.
+ *
+ * Não valida o caminho — o comando lê qualquer caminho que lhe seja dado, com
+ * os privilégios do utilizador; a nota de segurança em `src-tauri/src/lib.rs`
  * explica quando é que isso deixa de ser aceitável.
  */
 import { invoke, isTauri } from '@tauri-apps/api/core';
+import { getCurrentWebview } from '@tauri-apps/api/webview';
+import { open } from '@tauri-apps/plugin-dialog';
+
+import { PT_PT } from '../i18n/pt-PT';
 
 import type { AttestationReport } from './verify-adapter';
 
 /** Os nomes dos comandos registados em `src-tauri/src/lib.rs`. */
 const INSPECT_COMMAND = 'inspect_gguf_model';
 const VERIFY_ATTESTATION_COMMAND = 'verify_gguf_attestation';
+const VERIFY_MODEL_COMMAND = 'verify_model_attestation';
 
 /**
  * O cabeçalho lido dos bytes do modelo — espelho de
@@ -86,13 +96,8 @@ export interface Sha256Report {
   error: string | null;
 }
 
-/**
- * Espelho de `ModelAttestation` em `src-tauri/src/lib.rs` (que achata
- * `arkhe_verify::gguf::GgufAttestationReport`).
- */
-export interface ModelAttestation {
-  path: string;
-  bytes: number;
+/** Espelho de `arkhe_verify::gguf::GgufAttestationReport`. */
+export interface GgufAttestationReport {
   ok: boolean;
   header: GgufHeaderReport;
   model_digest_hex: string;
@@ -101,6 +106,15 @@ export interface ModelAttestation {
   payload_is_model: boolean;
   attestation: AttestationReport;
   error: string | null;
+}
+
+/**
+ * Espelho de `ModelAttestation` em `src-tauri/src/lib.rs` (que achata
+ * `arkhe_verify::gguf::GgufAttestationReport` e ecoa `path` e `bytes`).
+ */
+export interface ModelAttestation extends GgufAttestationReport {
+  path: string;
+  bytes: number;
 }
 
 /**
@@ -116,13 +130,38 @@ export type InspectionResult =
   | { kind: 'unavailable' }
   | { kind: 'failed'; message: string };
 
-/**
- * O que pode acontecer ao pedir uma verificação unificada de modelo + atestação.
- */
+/** As três saídas de [`verifyModelAttestation`]. */
 export type ModelAttestationResult =
+  | { kind: 'verified'; report: GgufAttestationReport }
+  | { kind: 'unavailable' }
+  | { kind: 'failed'; message: string };
+
+/**
+ * O que pode acontecer ao pedir uma verificação unificada de modelo + atestação
+ * (`verifyGgufAttestation`).
+ */
+export type GgufModelAttestationResult =
   | { kind: 'verified'; report: ModelAttestation }
   | { kind: 'unavailable' }
   | { kind: 'failed'; message: string };
+
+/** As quatro saídas de [`pickGgufModelFile`]. */
+export type FilePickResult =
+  | { kind: 'selected'; path: string }
+  | { kind: 'cancelled' }
+  | { kind: 'unavailable' }
+  | { kind: 'failed'; message: string };
+
+/** Alias de compatibilidade para [`FilePickResult`]. */
+export type PickModelResult = FilePickResult;
+
+/** Callbacks para o arrasto nativo de ficheiros GGUF na janela Tauri. */
+export interface GgufFileDropHandlers {
+  onEnter?: () => void;
+  onLeave?: () => void;
+  onDrop: (path: string) => void;
+  onError?: (message: string) => void;
+}
 
 /**
  * Há um runtime Tauri a atender o IPC?
@@ -333,8 +372,7 @@ export async function inspectGgufModel(path: string): Promise<InspectionResult> 
   if (inspection === null) {
     return {
       kind: 'failed',
-      message:
-        'a resposta de `inspect_gguf_model` não tem a forma declarada — não é interpretada em vez de adivinhada',
+      message: PT_PT.errors.adapter.ggufUnexpectedShape,
     };
   }
 
@@ -342,16 +380,138 @@ export async function inspectGgufModel(path: string): Promise<InspectionResult> 
 }
 
 /**
- * Pede ao processo Rust que leia um modelo do disco e o verifique contra uma
- * atestação JSON e um trust root JSON num único passo.
+ * Estreita a resposta de `verify_model_attestation` para [`GgufAttestationReport`]
+ * ou devolve `null` se a forma divergir.
+ */
+export function parseModelAttestationReport(value: unknown): GgufAttestationReport | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const raw = value as Record<string, unknown>;
+
+  const header = parseHeader(raw.header);
+  const attestation = parseAttestationReportStrict(raw.attestation);
+  if (
+    typeof raw.ok !== 'boolean' ||
+    header === null ||
+    typeof raw.model_digest_hex !== 'string' ||
+    typeof raw.payload_is_model !== 'boolean' ||
+    attestation === null
+  ) {
+    return null;
+  }
+
+  const parsedDeclared = parseOptionalString(raw.declared_payload_digest_hex);
+  const parsedError = parseOptionalString(raw.error);
+  if (!parsedDeclared.ok || !parsedError.ok) return null;
+
+  let link: Sha256Report | null = null;
+  if (raw.link !== null && raw.link !== undefined) {
+    link = parseSha256Report(raw.link);
+    if (link === null) return null;
+  }
+
+  return {
+    ok: raw.ok,
+    header,
+    model_digest_hex: raw.model_digest_hex,
+    declared_payload_digest_hex: parsedDeclared.value,
+    link,
+    payload_is_model: raw.payload_is_model,
+    attestation,
+    error: parsedError.value,
+  };
+}
+
+/**
+ * Abre o diálogo nativo do sistema operativo para escolher um ficheiro `.gguf`.
  *
- * **Nunca lança.** As três saídas estão em [`ModelAttestationResult`].
+ * Guardado atrás de `isTauri()`: fora do Tauri devolve `unavailable` sem tocar
+ * no plugin de diálogo.
+ */
+export async function pickGgufModelFile(): Promise<FilePickResult> {
+  if (!isTauri()) return { kind: 'unavailable' };
+
+  try {
+    const selected = await open({
+      multiple: false,
+      directory: false,
+      filters: [{ name: 'Modelo GGUF', extensions: ['gguf'] }],
+    });
+    if (typeof selected === 'string' && selected.length > 0) {
+      return { kind: 'selected', path: selected };
+    }
+    return { kind: 'cancelled' };
+  } catch (error: unknown) {
+    return { kind: 'failed', message: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+/**
+ * Subscreve eventos nativos de drag-and-drop na janela Tauri.
+ * Fora do Tauri devolve um no-op sem tocar no webview.
+ */
+export function subscribeGgufFileDrop(handlers: GgufFileDropHandlers): () => void {
+  if (!isTauri()) return () => {};
+
+  let active = true;
+  let unlisten: (() => void) | null = null;
+
+  try {
+    void getCurrentWebview()
+      .onDragDropEvent((event) => {
+        if (!active) return;
+
+        const { payload } = event;
+        if (payload.type === 'enter' || payload.type === 'over') {
+          handlers.onEnter?.();
+          return;
+        }
+        if (payload.type === 'leave') {
+          handlers.onLeave?.();
+          return;
+        }
+        if (payload.type === 'drop') {
+          handlers.onLeave?.();
+          const firstPath = payload.paths[0];
+          if (typeof firstPath === 'string' && firstPath.trim() !== '') {
+            handlers.onDrop(firstPath);
+          }
+        }
+      })
+      .then(
+        (fn) => {
+          if (!active) {
+            fn();
+            return;
+          }
+          unlisten = fn;
+        },
+        (error: unknown) => {
+          if (!active) return;
+          handlers.onError?.(error instanceof Error ? error.message : String(error));
+        },
+      );
+  } catch (error: unknown) {
+    handlers.onError?.(error instanceof Error ? error.message : String(error));
+  }
+
+  return () => {
+    active = false;
+    unlisten?.();
+    unlisten = null;
+  };
+}
+
+/**
+ * Pede ao processo Rust que leia um modelo do disco e o verifique contra uma
+ * atestação JSON e um trust root JSON num único passo (`verify_gguf_attestation`).
+ *
+ * **Nunca lança.** As três saídas estão em [`GgufModelAttestationResult`].
  */
 export async function verifyGgufAttestation(
   path: string,
   attestationJson: string,
   trustRootJson: string,
-): Promise<ModelAttestationResult> {
+): Promise<GgufModelAttestationResult> {
   if (!isTauri()) return { kind: 'unavailable' };
 
   let raw: unknown;
@@ -371,6 +531,42 @@ export async function verifyGgufAttestation(
       kind: 'failed',
       message:
         'a resposta de `verify_gguf_attestation` não tem a forma declarada — não é interpretada em vez de adivinhada',
+    };
+  }
+
+  return { kind: 'verified', report };
+}
+
+/**
+ * Pede ao processo Rust que verifique a ligação entre o modelo em `path` e a
+ * atestação/trust root fornecidos, delegando em `arkhe_verify::gguf::verify_model_attestation`.
+ *
+ * Nunca lança: devolve `verified`, `unavailable` (fora do Tauri) ou `failed`.
+ */
+export async function verifyModelAttestation(
+  path: string,
+  attestationJson: string,
+  trustRootJson: string,
+): Promise<ModelAttestationResult> {
+  if (!isTauri()) return { kind: 'unavailable' };
+
+  let raw: unknown;
+  try {
+    raw = await invoke<unknown>(VERIFY_MODEL_COMMAND, {
+      path,
+      attestationJson,
+      trustRootJson,
+    });
+  } catch (error: unknown) {
+    return { kind: 'failed', message: error instanceof Error ? error.message : String(error) };
+  }
+
+  const report = parseModelAttestationReport(raw);
+  if (report === null) {
+    return {
+      kind: 'failed',
+      message:
+        'a resposta de `verify_model_attestation` não tem a forma declarada — não é interpretada em vez de adivinhada',
     };
   }
 

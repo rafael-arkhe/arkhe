@@ -77,12 +77,14 @@
 //! supported") e a 4+ está acima do que ele suporta; esta casca recusa as duas
 //! com causa, em vez de tentar adivinhar um layout.
 
+use std::io::{self, Read};
+
 use serde::Serialize;
 
 use arkhe_verify_wasm::encoding::{decode_base64, encode_hex};
 use arkhe_verify_wasm::{
     sha256_bytes, sha256_hex, verify_parsed_attestation_inner, verify_sha256_digest, Attestation,
-    AttestationReport, TrustRoot,
+    AttestationReport, TrustRoot, VerifyError, SHA256_LEN,
 };
 
 use crate::facade::verify_sha256;
@@ -324,6 +326,9 @@ fn unsupported_version_cause(version: u32) -> String {
 /// sem carregar o modelo inteiro em memória.
 pub use arkhe_verify_wasm::Sha256Hasher;
 
+/// Tamanho dos blocos lidos por iteração nas funções em streaming (64 KiB).
+const STREAM_CHUNK_SIZE: usize = 64 * 1024;
+
 /// O digest SHA-256 dos bytes do modelo, em hex minúsculo.
 ///
 /// É a metade de [`verify_model_digest`] que **expõe** o digest, para quem
@@ -332,6 +337,25 @@ pub use arkhe_verify_wasm::Sha256Hasher;
 /// [`verify_model_digest`], que reusa [`crate::facade::verify_sha256`].
 pub fn model_digest(model: &[u8]) -> String {
     sha256_hex(model)
+}
+
+/// Calcula o digest SHA-256 de um modelo em **streaming** a partir de `reader`,
+/// em blocos fixos de 64 KiB usando [`Sha256Hasher`].
+///
+/// Devolve exactamente o mesmo digest em hex minúsculo que [`model_digest`],
+/// mantendo o uso de memória constante (`O(1)`).
+pub fn model_digest_reader<R: Read>(mut reader: R) -> io::Result<String> {
+    let mut hasher = Sha256Hasher::new();
+    let mut buf = vec![0u8; STREAM_CHUNK_SIZE];
+    loop {
+        match reader.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => hasher.update(&buf[..n]),
+            Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+            Err(err) => return Err(err),
+        }
+    }
+    Ok(hasher.finalize_hex())
 }
 
 /// Confere que `SHA-256(model)` é igual a `expected_hex`, e reporta o
@@ -406,12 +430,154 @@ pub fn verify_model_attestation(
 ) -> GgufAttestationReport {
     let header = parse_header(model);
     let model_digest = sha256_bytes(model);
-    let model_digest_hex = encode_hex(&model_digest);
 
     // A atestação interpreta pelo **mesmo** tipo do core, e não por um
     // `serde_json::Value` lido a campo: o contrato é o JSON do core, e um
     // segundo parser dele seria uma segunda chance de divergir.
     let parsed: Result<Attestation, _> = serde_json::from_str(attestation_json);
+    let (decoded_payload, payload_is_model) = match &parsed {
+        Ok(parsed_attestation) => {
+            let decoded = decode_base64(&parsed_attestation.payload_b64);
+            let matches = decoded
+                .as_ref()
+                .is_ok_and(|payload| payload.as_slice() == model);
+            (Some(decoded), matches)
+        }
+        Err(_) => (None, false),
+    };
+
+    assemble_attestation_report(
+        header,
+        model_digest,
+        parsed,
+        decoded_payload,
+        payload_is_model,
+        trust_root,
+    )
+}
+
+/// Verifica se `attestation_json` é uma atestação **deste** modelo em **uma
+/// única passagem em streaming** sobre `reader`.
+///
+/// Durante a leitura em blocos de 64 KiB, captura os primeiros [`HEADER_LEN`]
+/// bytes para [`parse_header`], alimenta [`Sha256Hasher`] e compara os bytes
+/// directamente contra `payload_b64` descodificado (apenas quando o comprimento
+/// do payload coincide com `file_len`). Delega a conferência do digest e o
+/// pipeline a `verify_sha256_digest` e `verify_parsed_attestation_inner`.
+///
+/// Devolve `Err(io::Error)` em erros de I/O ou se o número de bytes lidos
+/// divergir de `file_len` (por exemplo, se o ficheiro mudar de tamanho entre
+/// `metadata()` e a leitura).
+pub fn verify_model_attestation_reader<R: Read>(
+    mut reader: R,
+    file_len: u64,
+    attestation_json: &str,
+    trust_root: &TrustRoot,
+) -> io::Result<GgufAttestationReport> {
+    let parsed: Result<Attestation, _> = serde_json::from_str(attestation_json);
+    let decoded_payload = parsed
+        .as_ref()
+        .ok()
+        .map(|parsed_attestation| decode_base64(&parsed_attestation.payload_b64));
+
+    let payload_slice = decoded_payload
+        .as_ref()
+        .and_then(|res| res.as_ref().ok())
+        .map(Vec::as_slice);
+    let mut payload_matches = payload_slice.is_some_and(|payload| payload.len() as u64 == file_len);
+    let mut compared: usize = 0;
+
+    let mut header_buf = [0u8; HEADER_LEN];
+    let mut header_len: usize = 0;
+    let mut total_read: u64 = 0;
+    let mut hasher = Sha256Hasher::new();
+    let mut buf = vec![0u8; STREAM_CHUNK_SIZE];
+
+    loop {
+        let n = match reader.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+            Err(err) => return Err(err),
+        };
+        let chunk = &buf[..n];
+
+        if header_len < HEADER_LEN {
+            let need = (HEADER_LEN - header_len).min(n);
+            header_buf[header_len..header_len + need].copy_from_slice(&chunk[..need]);
+            header_len += need;
+        }
+
+        hasher.update(chunk);
+
+        if payload_matches {
+            if let Some(payload) = payload_slice {
+                let end = compared.checked_add(n);
+                match end.and_then(|end| payload.get(compared..end)) {
+                    Some(expected) if expected == chunk => {
+                        compared += n;
+                    }
+                    _ => {
+                        payload_matches = false;
+                    }
+                }
+            }
+        }
+
+        total_read = total_read.saturating_add(n as u64);
+    }
+
+    if total_read < file_len {
+        return Err(io::Error::new(
+            io::ErrorKind::UnexpectedEof,
+            format!(
+                "o ficheiro encolheu durante a leitura: esperados {file_len} byte(s), lidos {total_read}"
+            ),
+        ));
+    }
+    if total_read > file_len {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "o ficheiro cresceu durante a leitura: esperados {file_len} byte(s), lidos {total_read}"
+            ),
+        ));
+    }
+
+    if let Some(payload) = payload_slice {
+        if total_read != payload.len() as u64 {
+            payload_matches = false;
+        }
+    }
+
+    let mut header = parse_header(&header_buf[..header_len]);
+    if header_len >= HEADER_LEN {
+        header.available_bytes = usize::try_from(total_read).unwrap_or(usize::MAX);
+    }
+    let model_digest = hasher.finalize_bytes();
+
+    Ok(assemble_attestation_report(
+        header,
+        model_digest,
+        parsed,
+        decoded_payload,
+        payload_matches,
+        trust_root,
+    ))
+}
+
+/// Monta o [`GgufAttestationReport`] final a partir do cabeçalho, digest
+/// pré-calculado e resultado da comparação do payload — partilhado entre
+/// [`verify_model_attestation`] e [`verify_model_attestation_reader`].
+fn assemble_attestation_report(
+    header: GgufHeaderReport,
+    model_digest: [u8; SHA256_LEN],
+    parsed: Result<Attestation, serde_json::Error>,
+    decoded_payload: Option<Result<Vec<u8>, VerifyError>>,
+    payload_is_model: bool,
+    trust_root: &TrustRoot,
+) -> GgufAttestationReport {
+    let model_digest_hex = encode_hex(&model_digest);
 
     let (declared_payload_digest_hex, link, payload_is_model, attestation) = match parsed {
         Ok(parsed_attestation) => {
@@ -426,11 +592,9 @@ pub fn verify_model_attestation(
                 error: link_outcome.err().map(|err| err.to_string()),
             };
 
-            // Passo 2: identidade dos bytes — sem hash, sem colisão.
-            let decoded_payload = decode_base64(&parsed_attestation.payload_b64);
-            let payload_is_model = decoded_payload
-                .as_ref()
-                .is_ok_and(|payload| payload.as_slice() == model);
+            // Passo 2: identidade dos bytes — já avaliada pelo chamador.
+            let decoded_payload = decoded_payload
+                .unwrap_or_else(|| decode_base64(&parsed_attestation.payload_b64));
 
             // O pipeline inteiro do core, reusando o JSON interpretado, o
             // payload decodificado e (quando os bytes coincidem) o digest do modelo.
@@ -458,7 +622,10 @@ pub fn verify_model_attestation(
     let error = if ok {
         None
     } else if !header.ok {
-        header.error.clone().or_else(|| Some("cabeçalho GGUF inválido".to_string()))
+        header
+            .error
+            .clone()
+            .or_else(|| Some("cabeçalho GGUF inválido".to_string()))
     } else if declared_payload_digest_hex.is_none() {
         // A atestação não interpretou, então não há digest a conferir: a causa
         // útil é a do pipeline (JSON inválido, campo faltando), não uma
@@ -469,7 +636,9 @@ pub fn verify_model_attestation(
     } else if !link_ok {
         Some(format!(
             "link: o modelo não tem o digest que a atestação declara ({}); calculado: {}",
-            declared_payload_digest_hex.as_deref().unwrap_or("<atestação não interpretou>"),
+            declared_payload_digest_hex
+                .as_deref()
+                .unwrap_or("<atestação não interpretou>"),
             model_digest_hex
         ))
     } else if !payload_is_model {
@@ -1103,5 +1272,129 @@ mod tests {
             let model_report: GgufModelReport = verify_model_digest(bytes, &model_digest(bytes));
             assert!(model_report.sha256.ok, "o digest de qualquer byte existe");
         }
+    }
+
+    // --- API em streaming (reader) ----------------------------------------
+
+    struct ChunkedReader<'a> {
+        bytes: &'a [u8],
+        pos: usize,
+        chunk_size: usize,
+    }
+
+    impl<'a> ChunkedReader<'a> {
+        fn new(bytes: &'a [u8], chunk_size: usize) -> Self {
+            Self {
+                bytes,
+                pos: 0,
+                chunk_size,
+            }
+        }
+    }
+
+    impl Read for ChunkedReader<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            let remaining = &self.bytes[self.pos..];
+            if remaining.is_empty() {
+                return Ok(0);
+            }
+            let n = remaining.len().min(buf.len()).min(self.chunk_size);
+            buf[..n].copy_from_slice(&remaining[..n]);
+            self.pos += n;
+            Ok(n)
+        }
+    }
+
+    #[test]
+    fn model_digest_reader_matches_model_digest_across_sizes() {
+        let mut large = header(3, 1, 0);
+        large.resize(150_000, 0x5A);
+
+        for bytes in [&b""[..], b"abc", &model(), &large] {
+            let expected = model_digest(bytes);
+            let actual = model_digest_reader(ChunkedReader::new(bytes, 13))
+                .expect("leitura em memória não falha");
+            assert_eq!(actual, expected);
+        }
+    }
+
+    #[test]
+    fn verify_model_attestation_reader_matches_slice_across_outcomes() {
+        let mut large_model = header(3, 2, 5);
+        large_model.extend(std::iter::repeat_n(0x3Cu8, 140_000));
+
+        let truncated_16 = {
+            let mut b = header(3, 0, 0);
+            b.truncate(16);
+            b
+        };
+
+        for bytes in [&b""[..], b"GGU", &truncated_16, &model(), &large_model] {
+            let (valid_json, trust_root) = attestation_over(bytes);
+            let digest_mismatch = with_field(
+                &valid_json,
+                "payload_sha256_hex",
+                serde_json::Value::String("00".repeat(32)),
+            );
+            let (other_payload, other_root) = attestation_over(b"outro payload");
+            let same_len_different_bytes = if !bytes.is_empty() {
+                let mut flipped = bytes.to_vec();
+                flipped[bytes.len() - 1] ^= 0xFF;
+                let (json, root) = attestation_over(&flipped);
+                Some((json, root))
+            } else {
+                None
+            };
+
+            let mut cases: Vec<(&str, &str, &TrustRoot)> = vec![
+                ("valid", valid_json.as_str(), &trust_root),
+                ("digest_mismatch", digest_mismatch.as_str(), &trust_root),
+                ("other_payload", other_payload.as_str(), &other_root),
+                ("invalid_json", "não é json", &trust_root),
+            ];
+            if let Some((ref json, ref root)) = same_len_different_bytes {
+                cases.push(("same_len_mismatch", json.as_str(), root));
+            }
+
+            for (label, json, root) in cases {
+                let expected = verify_model_attestation(bytes, json, root);
+                let actual = verify_model_attestation_reader(
+                    ChunkedReader::new(bytes, 17),
+                    bytes.len() as u64,
+                    json,
+                    root,
+                )
+                .expect("leitura em memória não falha");
+                assert_eq!(
+                    actual, expected,
+                    "divergência entre reader e slice no caso {label} ({} bytes)",
+                    bytes.len()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn verify_model_attestation_reader_detects_file_size_changes() {
+        let bytes = model();
+        let (json, trust_root) = attestation_over(&bytes);
+
+        let shrunk = verify_model_attestation_reader(
+            &bytes[..],
+            (bytes.len() + 10) as u64,
+            &json,
+            &trust_root,
+        )
+        .expect_err("ficheiro encolhido deve devolver erro de I/O");
+        assert_eq!(shrunk.kind(), io::ErrorKind::UnexpectedEof);
+
+        let grown = verify_model_attestation_reader(
+            &bytes[..],
+            (bytes.len() - 10) as u64,
+            &json,
+            &trust_root,
+        )
+        .expect_err("ficheiro crescido deve devolver erro de I/O");
+        assert_eq!(grown.kind(), io::ErrorKind::InvalidData);
     }
 }

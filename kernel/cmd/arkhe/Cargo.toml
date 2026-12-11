@@ -9,4 +9,3 @@ name = "arkhe"
 path = "src/main.rs"
 
 [dependencies]
-clap = { version = "4", features = ["derive"] }

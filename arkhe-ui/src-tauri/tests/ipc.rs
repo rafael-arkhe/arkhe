@@ -783,3 +783,113 @@ fn despacho_verify_gguf_attestation_rejeita_ficheiro_acima_do_limite() {
 
     std::fs::remove_file(&caminho).expect("remover fixture esparsa");
 }
+
+// =========================================================================
+// `verify_model_attestation` — despacho IPC da verificação ligada
+// =========================================================================
+
+const IPC_GGUF_ATTESTATION_JSON: &str = r#"{"payload_b64":"R0dVRgMAAAABAAAAAAAAAAIAAAAAAAAAqrvM3Q==","payload_sha256_hex":"a55ef674ce3d379bbfe58c512d000f5379234a7353895221b30028df5e1a02fb","merkle_leaf_index":1,"merkle_tree_size":3,"merkle_proof_hex":"2f4cb6916fa42005660d363b5da123f6afda6e64f0297462c1e61352215d5ac9288d5fe50b01d49b25c1610e3979545e7795403e825a0e7031aafbd811b7cf4b","merkle_root_hex":"805bc1a03715dd31fcb0414d77264509e0e1fccb081a3184cdf38be8852bb54b","signer_public_key_hex":"d54207da194977dcf46adbfec2bc2e75b52d5a8a42184fedfdc00024f0e3e8da","signature_hex":"a2b0f6ec682e2b20a785598ed17c3599a9bdfc12fd797484b75f3e3afff0d2f1dc9535b76aa0d9c174bdbc6a2878f41bd213634593e8579cc5a6706cae756509","witnesses":[{"public_key_hex":"511c34a1a2cb521df16bb246b8de8e7997ce235c7e76b22a3d7503a24819dd8a","signature_hex":"b9e1b7760070972381f26ae104b58de1c8b336320b16daa4aad3bb923f1840da4afedc42a43501a42b719b8c0ed599127eab06e9459dd241ec6ddeb4e0aa6707"},{"public_key_hex":"31debe55d37c722768b137131caa6087080b2e0b60b94bd785d14575cfa498bc","signature_hex":"78ab24b5438b4bb61c9ff9448b82a7a62e77720298529abd454ac3aa9e1d3cc0771ba15dd405ff3e3f9aa4230958e58ff43d52c66f9f46a11ee173260bcd8d09"}],"quorum_threshold":2}"#;
+const IPC_GGUF_TRUST_ROOT_JSON: &str = r#"["d54207da194977dcf46adbfec2bc2e75b52d5a8a42184fedfdc00024f0e3e8da","511c34a1a2cb521df16bb246b8de8e7997ce235c7e76b22a3d7503a24819dd8a","31debe55d37c722768b137131caa6087080b2e0b60b94bd785d14575cfa498bc"]"#;
+
+/// 12. Despacho IPC de `verify_model_attestation` para o caminho feliz:
+///     valida o registo em `registar_comandos`, o mapeamento camelCase dos
+///     argumentos (`attestationJson`, `trustRootJson`) e o JSON do relatório.
+#[test]
+fn despacho_verify_model_attestation_caminho_feliz() {
+    let app = app_de_teste();
+    let webview = webview_de_teste(&app);
+
+    let caminho = caminho_temporario("gguf-atestado.bin");
+    std::fs::write(&caminho, bytes_gguf_valido()).expect("escrever fixture");
+    let caminho = caminho.to_string_lossy().into_owned();
+
+    let resposta = invocar(
+        &webview,
+        "verify_model_attestation",
+        serde_json::json!({
+            "path": caminho,
+            "attestationJson": IPC_GGUF_ATTESTATION_JSON,
+            "trustRootJson": IPC_GGUF_TRUST_ROOT_JSON,
+        }),
+    )
+    .expect("verificação ligada válida é sucesso no IPC");
+
+    assert_eq!(resposta["ok"].as_bool(), Some(true));
+    assert_eq!(resposta["header"]["ok"].as_bool(), Some(true));
+    assert_eq!(
+        resposta["model_digest_hex"].as_str(),
+        Some(SHA256_GGUF_SINTETICO)
+    );
+    assert_eq!(resposta["link"]["ok"].as_bool(), Some(true));
+    assert_eq!(resposta["payload_is_model"].as_bool(), Some(true));
+    assert_eq!(resposta["attestation"]["ok"].as_bool(), Some(true));
+    assert_eq!(resposta["attestation"]["sha256"].as_bool(), Some(true));
+    assert_eq!(resposta["attestation"]["signature"].as_bool(), Some(true));
+    assert_eq!(resposta["attestation"]["inclusion"].as_bool(), Some(true));
+    assert_eq!(resposta["attestation"]["quorum"].as_bool(), Some(true));
+    assert!(resposta["error"].is_null());
+
+    std::fs::remove_file(&caminho).expect("remover fixture");
+}
+
+/// 13. Despacho IPC de `verify_model_attestation` com modelo divergente:
+///     devolve `Ok` com `ok: false`, `link.ok: false`, `payload_is_model: false`.
+#[test]
+fn despacho_verify_model_attestation_modelo_divergente() {
+    let app = app_de_teste();
+    let webview = webview_de_teste(&app);
+
+    let mut alterado = bytes_gguf_valido();
+    *alterado.last_mut().expect("bytes não vazios") ^= 0x01;
+
+    let caminho = caminho_temporario("gguf-divergente-ipc.bin");
+    std::fs::write(&caminho, &alterado).expect("escrever fixture");
+    let caminho = caminho.to_string_lossy().into_owned();
+
+    let resposta = invocar(
+        &webview,
+        "verify_model_attestation",
+        serde_json::json!({
+            "path": caminho,
+            "attestationJson": IPC_GGUF_ATTESTATION_JSON,
+            "trustRootJson": IPC_GGUF_TRUST_ROOT_JSON,
+        }),
+    )
+    .expect("modelo divergente devolve relatório, não Err");
+
+    assert_eq!(resposta["ok"].as_bool(), Some(false));
+    assert_eq!(resposta["header"]["ok"].as_bool(), Some(true));
+    assert_eq!(resposta["link"]["ok"].as_bool(), Some(false));
+    assert_eq!(resposta["payload_is_model"].as_bool(), Some(false));
+    assert!(resposta["error"].as_str().is_some());
+
+    std::fs::remove_file(&caminho).expect("remover fixture");
+}
+
+/// 14. Despacho IPC de `verify_model_attestation` com ficheiro ausente devolve Err.
+#[test]
+fn despacho_verify_model_attestation_caminho_inexistente_e_erro() {
+    let app = app_de_teste();
+    let webview = webview_de_teste(&app);
+
+    let caminho = caminho_temporario("nao-existe-verify.bin")
+        .to_string_lossy()
+        .into_owned();
+
+    let erro = invocar(
+        &webview,
+        "verify_model_attestation",
+        serde_json::json!({
+            "path": caminho,
+            "attestationJson": IPC_GGUF_ATTESTATION_JSON,
+            "trustRootJson": IPC_GGUF_TRUST_ROOT_JSON,
+        }),
+    )
+    .expect_err("caminho ausente tem de ir pelo canal de erro do IPC");
+
+    let texto = erro.as_str().expect("erro como string JSON");
+    assert!(
+        texto.contains("não foi possível ler"),
+        "erro inesperado: {texto}"
+    );
+}
