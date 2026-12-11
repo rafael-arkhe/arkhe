@@ -28,6 +28,10 @@ export const PT_PT = {
     },
     sideNav: {
       ariaLabel: 'Navegação principal',
+      drawerTitle: 'Navegação',
+      drawerDescription: 'Secções principais do espaço de trabalho',
+      openDrawerAriaLabel: 'Abrir navegação',
+      closeDrawerAriaLabel: 'Fechar navegação',
       tabs: {
         overview: 'Visão Geral',
         artifacts: 'Artefactos',

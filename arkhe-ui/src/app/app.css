@@ -158,6 +158,7 @@
   font-family: var(--font-mono);
   font-size: 0.8125rem;
   color: var(--text-primary);
+  overflow-wrap: anywhere;
 }
 
 .app__badge-row {
@@ -278,6 +279,7 @@
 
 .app-intake__file-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 0.75rem;
@@ -573,9 +575,10 @@
 /* ----------------------------------------------------------------- resultado */
 .app-result__heading {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 0.75rem;
+  gap: 0.5rem 0.75rem;
 }
 
 .app-result__stages {
@@ -589,13 +592,15 @@
 
 .app-result__stage {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 0.75rem;
+  gap: 0.375rem 0.75rem;
 }
 
 .app-result__stage-label {
   color: var(--text-secondary);
+  overflow-wrap: anywhere;
 }
 
 .app-result__cause {
@@ -773,6 +778,7 @@
 
 .app-gguf-selected {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 0.75rem;

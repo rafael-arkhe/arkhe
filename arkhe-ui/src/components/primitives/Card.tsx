@@ -75,7 +75,7 @@ export function CardFooter({ className, ...props }: React.ComponentPropsWithRef<
   return (
     <div
       data-slot="card-footer"
-      className={cn('mt-4 flex items-center gap-2', className)}
+      className={cn('mt-4 flex flex-wrap items-center gap-2', className)}
       {...props}
     />
   );

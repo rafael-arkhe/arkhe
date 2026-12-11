@@ -1,4 +1,19 @@
-import type * as React from 'react';
+import {
+  BookText,
+  Cpu,
+  KeyRound,
+  LayoutDashboard,
+  Menu,
+  Microscope,
+  Network,
+  Package,
+  Settings,
+  Share2,
+  Shield,
+  X,
+} from 'lucide-react';
+import { Dialog } from 'radix-ui';
+import * as React from 'react';
 import { PT_PT } from '../../i18n/pt-PT';
 import { cn } from '../../lib/cn';
 import { TEXT } from './text';
@@ -10,10 +25,11 @@ import { TEXT } from './text';
  * dez separadores. A ordem abaixo é a do blueprint, lida do ecrã de entrada e
  * dos restantes; não é uma invenção de arrumação.
  *
- * Cada entrada leva um `id` estável para os testes e para a navegação. O
- * separador activo é o único com o traço de 2px à esquerda — no `DESIGN.md`
- * "every indicator represents an explicit system state", portanto a marca é
- * binária, não uma gradação.
+ * Em viewports de 1024px ou mais (`lg:`), mantém-se como carril persistente
+ * `w-52`. Abaixo de 1024px, colapsa num botão compacto que abre uma gaveta
+ * modal (`radix-ui` Dialog) com retenção de foco, fecho por Escape ou clique
+ * no fundo e devolução automática de foco ao botão de abertura (WCAG 2.2
+ * SC 1.4.10 Reflow / C32).
  */
 export const NAV_TABS = [
   { id: 'overview', label: PT_PT.shell.sideNav.tabs.overview },

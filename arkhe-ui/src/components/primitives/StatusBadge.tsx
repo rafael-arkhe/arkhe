@@ -1,5 +1,5 @@
-import type * as React from 'react';
 import { cva, type VariantProps } from 'class-variance-authority';
+import type * as React from 'react';
 
 import { cn } from '../../lib/cn';
 
@@ -23,10 +23,10 @@ import { cn } from '../../lib/cn';
  */
 export const statusBadgeVariants = cva(
   [
-    'inline-flex shrink-0 items-center gap-1.5',
+    'inline-flex max-w-full items-center gap-1.5',
     'rounded-control border px-2 py-0.5',
     'font-mono text-[0.625rem] font-bold tracking-[0.1em] uppercase',
-    'whitespace-nowrap',
+    'whitespace-normal break-words',
   ],
   {
     variants: {
@@ -72,7 +72,7 @@ export function StatusBadge({ className, status, dot, children, ...props }: Stat
         <span
           data-slot="status-badge-dot"
           aria-hidden="true"
-          className={cn('h-1.5 w-1.5 rounded-full', DOT[chave])}
+          className={cn('h-1.5 w-1.5 shrink-0 rounded-full', DOT[chave])}
         />
       )}
       {children}

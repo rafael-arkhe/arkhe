@@ -434,6 +434,15 @@ describe('Chamber', () => {
     expect(section.querySelector('h1, h2, h3, h4, h5, h6')).toBeNull();
   });
 
+  it('permite quebra multilinha no cabeçalho sem truncate (SC 1.4.10 / F102)', () => {
+    const { container } = render(
+      <Chamber heading="TELEMETRIA DE VERIFICAÇÃO CRIPTOGRÁFICA CONTÍNUA">conteúdo</Chamber>,
+    );
+    const heading = q(container, 'section[data-slot="chamber"] h2');
+    expect(heading.className).not.toContain('truncate');
+    expect(heading.className).toContain('break-words');
+  });
+
   it('passa nas regras axe-core de cabeçalhos e landmarks', async () => {
     const { container } = render(
       <main>
