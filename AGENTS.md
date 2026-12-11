@@ -126,3 +126,155 @@ Verify that `artifacts/arkhe-verify.wasm` does not exceed `380000` bytes (`wc -c
 ```bash
 cargo build --locked --manifest-path loader/Cargo.toml --bin release
 ```
+
+## Unified Monorepo CI Dispatcher (`.github/workflows/monorepo-ci.yml`)
+
+All pull requests and pushes to `main` are routed by `.github/workflows/monorepo-ci.yml` to reusable component workflows under `.github/workflows/` and aggregated by the single required `ci-gate` job. Do not place workflow files outside root `.github/workflows/`.
+
+### 1. Workspace Hygiene & Root-Only Workflows (`workspace-hygiene`)
+
+CI workflows: `.github/workflows/monorepo-ci.yml`, `.github/workflows/workspace-hygiene.yml`.
+
+```bash
+python3 tools/scripts/check_workspace_hygiene.py
+```
+
+### 2. ARKHE Crypto Crates (`arkhe-crypto`)
+
+CI workflow: `.github/workflows/arkhe-crypto-tests.yml` (`working-directory: arkhe-monorepo`).
+
+```bash
+cd arkhe-monorepo
+cargo test -p arkhe-vss
+cargo test -p arkhe-pacts
+cargo test -p arkhe-stark
+cargo test -p arkhe-crypto
+cargo test -p arkhe-crypto --features bip322
+cargo clippy -p arkhe-vss -p arkhe-pacts -p arkhe-stark -p arkhe-crypto --all-targets -- -D warnings
+cargo clippy -p arkhe-crypto --all-targets --features bip322 -- -D warnings
+```
+
+### 3. Audit Namespace (`audit-namespace`)
+
+CI workflow: `.github/workflows/audit-namespace.yml` (`working-directory: arkhe-monorepo`). Clippy is intentionally scoped to the I624 crate chain (not `--workspace`) because `hardy` requires MSRV 1.95.
+
+```bash
+cd arkhe-monorepo
+bash tools/ci/check_invariants.sh
+cargo test -p arkhe-invariant-registry
+cargo test -p arkhe-blink-bridge
+cargo clippy -p arkhe-invariant-registry -p arkhe-blink-bridge -p arkhe-p2p --all-targets -- -D warnings
+```
+
+### 4. Field Stability Verification (`field-stability`)
+
+CI workflow: `.github/workflows/field-stability-verify.yml`.
+
+```bash
+cd arkhe-monorepo
+cargo test -p arkhe-field-stability
+cargo clippy -p arkhe-field-stability --all-targets --features experiments -- -D warnings
+cargo run -p arkhe-field-stability --features experiments --bin e1
+```
+
+Lean kernel (`v4.33.1`) and TLC model check (`v1.7.4`):
+
+```bash
+(cd arkhe-monorepo/src/lean/nuclei && lake build)
+(
+  cd arkhe-monorepo/packages/arkhe-field-stability/spec
+  java -jar tla2tools.jar -config ArkheCoherenceLedger.cfg ArkheCoherenceLedger.tla
+)
+```
+
+### 5. Litho Verifier (`litho-verifier`)
+
+CI workflow: `.github/workflows/litho-verifier.yml` (`working-directory: arkhe-monorepo/litho-verifier`).
+
+```bash
+cd arkhe-monorepo/litho-verifier
+pip install -r requirements.txt httpx
+python litho_verifier_v310.py --test
+python litho_verifier_v310.py specs_example.md --md-out reports/specs_example.md --json-out reports/specs_example.json
+python litho_api.py &
+API_PID=$!
+sleep 3
+curl -sf http://localhost:8000/health
+curl -sf http://localhost:8000/equipment
+kill "$API_PID"
+```
+
+### 6. Bloco 470 STARK Build & Verification (`bloco-470-stark`)
+
+CI workflow: `.github/workflows/bloco-470-stark.yml` (build, prove, and local verify only; Sepolia deployment is excluded). Requires Scarb `2.8.0` and `stone-cli`.
+
+```bash
+(cd arkhe-monorepo/bloco_470/stark/cairo && scarb build --release)
+cd arkhe-monorepo/bloco_470
+mkdir -p stark/proofs
+for program in governance_consensus policy_evaluation; do
+  stone-cli prove \
+    --program "stark/cairo/target/release/${program}.casm.json" \
+    --program-input "stark/inputs/${program}.json" \
+    --output "stark/proofs/${program}_proof.json" \
+    --public-output "stark/proofs/${program}_public.json" \
+    --trace "stark/proofs/${program}_trace.bin"
+  stone-cli verify \
+    --proof "stark/proofs/${program}_proof.json" \
+    --public-output "stark/proofs/${program}_public.json"
+done
+```
+
+### 7. Root Rust Workspace (`root-rust`)
+
+CI workflow: `.github/workflows/root-rust-tests.yml` (6 workspace members in root `Cargo.toml`).
+
+```bash
+cargo test --workspace --no-fail-fast
+```
+
+### 8. ARKHE Test Suite (`arkhe-test`)
+
+CI workflow: `.github/workflows/arkhe-test.yml` (`working-directory: arkhe-test`, configured by `arkhe-test/pytest.ini`).
+
+```bash
+cd arkhe-test
+pip install pytest
+python -m pytest
+```
+
+### 9. Root Python Tests (`root-python`)
+
+CI workflow: `.github/workflows/root-python-tests.yml` (core dependencies from `pyproject.toml`; optional ML suites run in an isolated non-blocking matrix job).
+
+```bash
+pip install "numpy>=1.24" "pyyaml>=6.0" pytest
+python -m pytest \
+  tests/test_arkhe_stack.py \
+  tests/test_cathedral_auto_canon.py \
+  tests/test_cathedral_universal_arch_1093.py \
+  tests/test_cathedral_windows.py \
+  tests/test_memory_hierarchy_cathedral.py \
+  tests/test_noetic_resonance.py \
+  tests/test_orchestrator_v5.py \
+  tests/test_orchestrator_v5_1.py \
+  tests/test_post_cathedral_internet.py \
+  tests/test_rsi_autonomous_1092.py \
+  tests/test_substrate_1077_goose_mcp.py \
+  tests/test_substrate_1078_antigravity_mcp.py \
+  tests/test_universal_mind.py \
+  tests/test_vector_theosis_1091_1.py
+```
+
+Optional ML suites (non-blocking):
+
+```bash
+python -m pytest \
+  tests/test_arkhe_rsi_jax.py \
+  tests/test_cathedral_integration_full.py \
+  tests/test_dkes_ntt.py \
+  tests/test_plastic_zkagi_v5.py \
+  tests/test_wormgraph_50.py \
+  tests/test_zkagi_pipeline.py
+```
+

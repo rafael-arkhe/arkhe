@@ -1,0 +1,64 @@
+name: Field Stability Verify
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  TLA_VERSION: v1.7.4
+  TLA_SHA1: bee4a54f3ee3d4afc347c3240ec2d9e93b075104
+
+jobs:
+  verify:
+    name: Rust tests, clippy, e1 artifact, Lean lake build & TLC model check
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: arkhe-monorepo
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Toolchain Rust (stable + clippy)
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          components: clippy
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: arkhe-monorepo
+          shared-key: arkhe-monorepo-field-stability
+
+      - name: Cargo — testes arkhe-field-stability
+        run: cargo test -p arkhe-field-stability
+
+      - name: Cargo — clippy all-targets (D warnings) com feature experiments
+        run: cargo clippy -p arkhe-field-stability --all-targets --features experiments -- -D warnings
+
+      - name: Cargo — e1 regera artefato com eixos Fase 7
+        run: cargo run -p arkhe-field-stability --features experiments --bin e1
+
+      - name: Lake — nucleo Lean (v4.33.1)
+        working-directory: arkhe-monorepo/src/lean/nuclei
+        run: |
+          curl -sSfL "https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh" | sh -s -- -y --default-toolchain v4.33.1
+          "$HOME/.elan/bin/lake" build
+
+      - name: TLC — model-check ArkheCoherenceLedger (pinned v1.7.4, sha1 verificada)
+        working-directory: arkhe-monorepo/packages/arkhe-field-stability/spec
+        run: |
+          curl -sSfL -o tla2tools.jar "https://github.com/tlaplus/tlaplus/releases/download/${TLA_VERSION}/tla2tools.jar"
+          echo "${TLA_SHA1}  tla2tools.jar" | sha1sum -c -
+          java -jar tla2tools.jar -config ArkheCoherenceLedger.cfg ArkheCoherenceLedger.tla > tlc_run.log 2>&1
+          grep -F -q "Model checking completed. No error has been found." tlc_run.log
