@@ -30,6 +30,7 @@ ALLOWED_SHARED_ASSETS = frozenset({
 
 # --- Estado em runtime (configurável por env) ---
 BASE_DIR = Path(__file__).resolve().parent.parent
+SHARED_REFLOW_CSS_PATH = BASE_DIR.parent / "web" / "shared" / "dashboard-reflow.css"
 CONFIG_PATH = Path(__file__).resolve().parent.parent.parent / "config" / "sophia.yaml"
 CONFIG: Dict[str, Any] = {}
 if CONFIG_PATH.exists():
