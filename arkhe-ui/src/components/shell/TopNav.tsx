@@ -1,10 +1,11 @@
+import { Hexagon, Lock, Search, Shield, Terminal } from 'lucide-react';
 import * as React from 'react';
-
+import { PT_PT } from '../../i18n/pt-PT';
 import { cn } from '../../lib/cn';
-import { StatusBadge } from '../primitives/StatusBadge';
 import { IconButton } from '../primitives/IconButton';
+import { StatusBadge } from '../primitives/StatusBadge';
+import { type Mode, ModeToggle } from './ModeToggle';
 import { TEXT } from './text';
-import { ModeToggle, type Mode } from './ModeToggle';
 
 /**
  * Top nav bar — o componente mais reutilizado do blueprint.
@@ -54,7 +55,7 @@ export function TopNav({
   onSearch,
   ...props
 }: TopNavProps) {
-  const rotuloRaiz = rootLabel ?? '[ED25519: ROOT VALIDATED]';
+  const rotuloRaiz = rootLabel ?? PT_PT.shell.topNav.rootValidated;
   const mobileSearchId = React.useId();
   const [mobileSearchOpen, setMobileSearchOpen] = React.useState(false);
 
@@ -119,12 +120,10 @@ export function TopNav({
       {...props}
     >
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-3 py-2 lg:h-12 lg:flex-nowrap lg:gap-4 lg:px-5 lg:py-0">
-        <div className="order-1 flex shrink-0 items-center gap-1 whitespace-nowrap">
-          <span className={cn(TEXT.label, 'text-brand')} aria-hidden="true">
-            ◈
-          </span>
+        <div className="order-1 flex shrink-0 items-center gap-1.5 whitespace-nowrap">
+          <Hexagon className="size-4 shrink-0 text-brand" strokeWidth={2} aria-hidden="true" />
           <span className={cn(TEXT.label, 'font-bold tracking-[0.2em] text-brand')}>
-            {'ARKHE // OS'}
+            {PT_PT.shell.brand}
           </span>
         </div>
 
@@ -142,21 +141,23 @@ export function TopNav({
         {/* biome-ignore lint/a11y/useSemanticElements: intentional form with search landmark role */}
         <form
           role="search"
-          aria-label="Pesquisar no sistema"
+          aria-label={PT_PT.shell.topNav.searchAriaLabel}
           className="hidden min-w-0 flex-1 items-center gap-2 lg:order-4 lg:flex"
           onSubmit={handleSearchSubmit}
         >
           <div className="flex w-full max-w-md items-center gap-2 rounded-control border border-border-control bg-panel px-2 py-1 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-focus-ring">
-            <span className="text-fg-subtle" aria-hidden="true">
-              ⌕
-            </span>
+            <Search
+              className="size-3.5 shrink-0 text-fg-subtle"
+              strokeWidth={1.75}
+              aria-hidden="true"
+            />
             <input
               ref={desktopSearchInputRef}
               name="query"
               type="search"
               data-testid="topnav-search"
-              aria-label="Pesquisar no sistema"
-              placeholder="QUERY_MERKLE_LOG: index=[1..142] || leaf_hash…"
+              aria-label={PT_PT.shell.topNav.searchAriaLabel}
+              placeholder={PT_PT.shell.topNav.searchPlaceholder}
               className={cn(
                 TEXT.codeSm,
                 'w-full min-w-0 border-none bg-transparent p-0 text-fg outline-none',
@@ -182,7 +183,7 @@ export function TopNav({
             status={hitlStatus === 'error' ? 'error' : 'pending'}
             data-testid="topnav-hitl"
           >
-            HITL OVERRIDE [FAIL-CLOSED]
+            {PT_PT.shell.topNav.hitlOverride}
           </StatusBadge>
         </div>
 
@@ -190,29 +191,29 @@ export function TopNav({
           <IconButton
             ref={mobileSearchTriggerRef}
             data-testid="topnav-search-toggle"
-            aria-label="Pesquisar no sistema"
+            aria-label={PT_PT.shell.topNav.searchAriaLabel}
             aria-expanded={mobileSearchOpen}
             aria-controls={mobileSearchId}
-            title="Pesquisar no sistema"
+            title={PT_PT.shell.topNav.searchAriaLabel}
             className={cn(
               'lg:hidden',
               mobileSearchOpen && 'border border-brand bg-control text-brand',
             )}
             onClick={() => setMobileSearchOpen((open) => !open)}
           >
-            ⌕
+            <Search strokeWidth={1.75} aria-hidden="true" />
           </IconButton>
 
           {actions ?? (
             <div className="flex items-center gap-1">
               <IconButton aria-label="Terminal Root" title="Terminal Root">
-                ▤
+                <Terminal strokeWidth={1.75} aria-hidden="true" />
               </IconButton>
               <IconButton aria-label="Kernel Shield" title="Kernel Shield">
-                ◈
+                <Shield strokeWidth={1.75} aria-hidden="true" />
               </IconButton>
               <IconButton aria-label="Vault Locked" title="Vault Locked">
-                ▣
+                <Lock strokeWidth={1.75} aria-hidden="true" />
               </IconButton>
             </div>
           )}
@@ -229,7 +230,7 @@ export function TopNav({
           <form
             role="search"
             aria-label="Pesquisar no sistema"
-            className="flex w-full items-center gap-2 rounded-control border border-border-control bg-panel px-2.5 py-1.5 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-focus-ring"
+            className="flex w-full items-center gap-2 rounded-control border border-border-control bg-panel px-2.5 py-1.5 focus-within-ring"
             onSubmit={handleSearchSubmit}
             onKeyDown={(event) => {
               if (event.key === 'Escape') {
@@ -238,16 +239,18 @@ export function TopNav({
               }
             }}
           >
-            <span className="shrink-0 text-brand" aria-hidden="true">
-              ⌕
-            </span>
+            <Search
+              className="size-3.5 shrink-0 text-brand"
+              strokeWidth={1.75}
+              aria-hidden="true"
+            />
             <input
               ref={mobileSearchInputRef}
               name="query"
               type="search"
               data-testid="topnav-mobile-search"
-              aria-label="Pesquisar no sistema"
-              placeholder="QUERY_MERKLE_LOG: index=[1..142] || leaf_hash…"
+              aria-label={PT_PT.shell.topNav.searchAriaLabel}
+              placeholder={PT_PT.shell.topNav.searchPlaceholder}
               className={cn(
                 TEXT.codeSm,
                 'w-full min-w-0 border-none bg-transparent p-0 text-fg outline-none',
@@ -257,11 +260,11 @@ export function TopNav({
             <button
               type="button"
               data-testid="topnav-mobile-search-close"
-              aria-label="Fechar pesquisa"
+              aria-label={PT_PT.shell.topNav.closeSearchAriaLabel}
               onClick={() => closeMobileSearch(true)}
               className={cn(
                 TEXT.labelXs,
-                'inline-flex min-h-6 min-w-6 shrink-0 items-center justify-center rounded border border-border-strong bg-control px-1.5 text-fg-muted transition-colors hover:border-brand hover:text-fg focus-ring',
+                'inline-flex min-h-6 min-w-6 shrink-0 items-center justify-center rounded border border-border-control bg-control px-1.5 text-fg-muted transition-colors hover:border-brand hover:text-fg focus-ring',
               )}
             >
               ESC
