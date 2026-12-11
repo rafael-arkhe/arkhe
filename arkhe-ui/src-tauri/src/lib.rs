@@ -89,12 +89,35 @@ pub struct ModelInspection {
     pub header: GgufHeaderReport,
 }
 
-/// Abre o ficheiro uma única vez e lê-o em blocos fixos de 64 KiB, acumulando
+fn classify_io_error_code(err: &std::io::Error) -> &'static str {
+    match err.kind() {
+        std::io::ErrorKind::NotFound => "ARKHE_GGUF_FILE_NOT_FOUND",
+        std::io::ErrorKind::PermissionDenied => "ARKHE_GGUF_PERMISSION_DENIED",
+        _ => "ARKHE_GGUF_READ_FAILED",
+    }
+}
+
+/// Abre o arquivo uma única vez e lê-o em blocos fixos de 64 KiB, acumulando
 /// o digest SHA-256 incrementalmente e copiando apenas os primeiros
 /// [`HEADER_LEN`] (24) bytes para o parser do cabeçalho.
 fn inspect_gguf_file(path: String) -> Result<ModelInspection, String> {
-    let mut file =
-        std::fs::File::open(&path).map_err(|err| format!("não foi possível ler {path}: {err}"))?;
+    let mut file = std::fs::File::open(&path).map_err(|err| {
+        format!(
+            "[{}] não foi possível ler {path}: {err}",
+            classify_io_error_code(&err)
+        )
+    })?;
+    let metadata = file.metadata().map_err(|err| {
+        format!(
+            "[{}] não foi possível ler {path}: {err}",
+            classify_io_error_code(&err)
+        )
+    })?;
+    if !metadata.is_file() {
+        return Err(format!(
+            "[ARKHE_GGUF_NOT_REGULAR_FILE] não foi possível ler {path}: o caminho não é um arquivo regular"
+        ));
+    }
     let mut buf = vec![0u8; INSPECT_CHUNK_BYTES];
     let mut header_buf = [0u8; HEADER_LEN];
     let mut header_len: usize = 0;
@@ -106,7 +129,12 @@ fn inspect_gguf_file(path: String) -> Result<ModelInspection, String> {
             Ok(0) => break,
             Ok(n) => n,
             Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
-            Err(err) => return Err(format!("não foi possível ler {path}: {err}")),
+            Err(err) => {
+                return Err(format!(
+                    "[{}] não foi possível ler {path}: {err}",
+                    classify_io_error_code(&err)
+                ));
+            }
         };
 
         let chunk = &buf[..read];
@@ -119,7 +147,9 @@ fn inspect_gguf_file(path: String) -> Result<ModelInspection, String> {
 
         hasher.update(chunk);
         total_bytes = total_bytes.checked_add(read).ok_or_else(|| {
-            format!("não foi possível ler {path}: tamanho do ficheiro excede o limite suportado")
+            format!(
+                "[ARKHE_GGUF_FILE_TOO_LARGE] não foi possível ler {path}: tamanho do arquivo excede o limite suportado"
+            )
         })?;
     }
 
@@ -185,45 +215,62 @@ async fn inspect_gguf_model(path: String) -> Result<ModelInspection, String> {
     let path_for_err = path.clone();
     tauri::async_runtime::spawn_blocking(move || inspect_gguf_file(path))
         .await
-        .map_err(|err| format!("não foi possível ler {path_for_err}: {err}"))?
+        .map_err(|err| {
+            format!("[ARKHE_GGUF_READ_FAILED] não foi possível ler {path_for_err}: {err}")
+        })?
 }
 
-/// Lê o ficheiro do modelo até `max_bytes` e delega a verificação ligada a
+/// Lê o arquivo do modelo até `max_bytes` e delega a verificação vinculada a
 /// `arkhe_verify::gguf::verify_model_attestation`.
 ///
-/// Verifica tanto `metadata().len()` como o total efectivo lido (via `take(max_bytes + 1)`),
-/// garantindo que um ficheiro maior do que o limite ou em crescimento não esgota a memória.
+/// Verifica tanto `metadata().len()` como o total efetivo lido (via `take(max_bytes + 1)`),
+/// garantindo que um arquivo maior do que o limite ou em crescimento não esgota a memória.
 fn verify_model_attestation_file(
     path: String,
     attestation_json: String,
     trust_root_json: String,
     max_bytes: u64,
 ) -> Result<GgufAttestationReport, String> {
-    let file =
-        std::fs::File::open(&path).map_err(|err| format!("não foi possível ler {path}: {err}"))?;
-    let metadata = file
-        .metadata()
-        .map_err(|err| format!("não foi possível ler {path}: {err}"))?;
+    let file = std::fs::File::open(&path).map_err(|err| {
+        format!(
+            "[{}] não foi possível ler {path}: {err}",
+            classify_io_error_code(&err)
+        )
+    })?;
+    let metadata = file.metadata().map_err(|err| {
+        format!(
+            "[{}] não foi possível ler {path}: {err}",
+            classify_io_error_code(&err)
+        )
+    })?;
     if !metadata.is_file() {
-        return Err(format!("não foi possível ler {path}: o caminho não é um ficheiro regular"));
+        return Err(format!(
+            "[ARKHE_GGUF_NOT_REGULAR_FILE] não foi possível ler {path}: o caminho não é um arquivo regular"
+        ));
     }
     if metadata.len() > max_bytes {
         return Err(format!(
-            "ficheiro excede o limite de {max_bytes} bytes para verificação ligada em memória ({} bytes)",
+            "[ARKHE_GGUF_FILE_TOO_LARGE] o arquivo excede o limite de {max_bytes} bytes para verificação vinculada em memória ({} bytes)",
             metadata.len()
         ));
     }
 
-    let trust_root = TrustRoot::parse(&trust_root_json)
-        .map_err(|err| format!("trust root inválido: {err}"))?;
+    let trust_root = TrustRoot::parse(&trust_root_json).map_err(|err| {
+        format!("[ARKHE_GGUF_INVALID_TRUST_ROOT] raiz de confiança inválida: {err}")
+    })?;
 
     let mut bytes = Vec::with_capacity(metadata.len() as usize);
     file.take(max_bytes.saturating_add(1))
         .read_to_end(&mut bytes)
-        .map_err(|err| format!("não foi possível ler {path}: {err}"))?;
+        .map_err(|err| {
+            format!(
+                "[{}] não foi possível ler {path}: {err}",
+                classify_io_error_code(&err)
+            )
+        })?;
     if bytes.len() as u64 > max_bytes {
         return Err(format!(
-            "ficheiro excede o limite de {max_bytes} bytes para verificação ligada em memória"
+            "[ARKHE_GGUF_FILE_TOO_LARGE] o arquivo excede o limite de {max_bytes} bytes para verificação vinculada em memória"
         ));
     }
 
@@ -234,7 +281,7 @@ fn verify_model_attestation_file(
     ))
 }
 
-/// Lê o modelo do disco (com limite de 256 MiB) e delega a verificação ligada
+/// Lê o modelo do disco (com limite de 256 MiB) e delega a verificação vinculada
 /// (`header`, `link`, `payload_is_model`, `attestation`) a
 /// `arkhe_verify::gguf::verify_model_attestation`.
 #[tauri::command]
@@ -245,10 +292,15 @@ async fn verify_model_attestation(
 ) -> Result<GgufAttestationReport, String> {
     let path_for_err = path.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        verify_model_attestation_file(path, attestation_json, trust_root_json, MAX_VERIFY_MODEL_BYTES)
+        verify_model_attestation_file(
+            path,
+            attestation_json,
+            trust_root_json,
+            MAX_VERIFY_MODEL_BYTES,
+        )
     })
     .await
-    .map_err(|err| format!("não foi possível ler {path_for_err}: {err}"))?
+    .map_err(|err| format!("[ARKHE_GGUF_READ_FAILED] não foi possível ler {path_for_err}: {err}"))?
 }
 
 /// A fronteira do IPC: a lista dos comandos que o frontend pode invocar.
@@ -394,7 +446,10 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .expect("relógio antes da epoch")
             .as_nanos();
-        std::env::temp_dir().join(format!("arkhe-ui-app-{}-{unico}-{nome}", std::process::id()))
+        std::env::temp_dir().join(format!(
+            "arkhe-ui-app-{}-{unico}-{nome}",
+            std::process::id()
+        ))
     }
 
     /// O caminho feliz do delegate: os bytes que o comando lê no disco são os
@@ -408,9 +463,10 @@ mod tests {
         let caminho = caminho_temporario("vazio.bin");
         std::fs::write(&caminho, b"").expect("escrever fixture");
 
-        let inspeccao =
-            tauri::async_runtime::block_on(inspect_gguf_model(caminho.to_string_lossy().into_owned()))
-                .expect("ler a fixture");
+        let inspeccao = tauri::async_runtime::block_on(inspect_gguf_model(
+            caminho.to_string_lossy().into_owned(),
+        ))
+        .expect("ler a fixture");
 
         // `SHA-256("")`, do NIST.
         assert_eq!(
@@ -430,9 +486,10 @@ mod tests {
         let caminho = caminho_temporario("magic-errado.bin");
         std::fs::write(&caminho, b"nao sou um gguf").expect("escrever fixture");
 
-        let inspeccao =
-            tauri::async_runtime::block_on(inspect_gguf_model(caminho.to_string_lossy().into_owned()))
-                .expect("conteúdo inválido não é Err");
+        let inspeccao = tauri::async_runtime::block_on(inspect_gguf_model(
+            caminho.to_string_lossy().into_owned(),
+        ))
+        .expect("conteúdo inválido não é Err");
 
         // `!magic_ok` em vez de `magic_ok == false`: o `clippy::bool_comparison`
         // recusa a segunda forma, e com `-D warnings` isso é erro. Era o único
@@ -440,7 +497,10 @@ mod tests {
         // tarefa; a asserção é a mesma.
         assert!(!inspeccao.header.magic_ok);
         assert!(!inspeccao.header.ok);
-        assert!(inspeccao.header.error.is_some(), "a causa tem de vir preenchida");
+        assert!(
+            inspeccao.header.error.is_some(),
+            "a causa tem de vir preenchida"
+        );
         // O digest é reportado mesmo com o cabeçalho recusado — o dado que
         // existe não é escondido pela falha.
         assert_eq!(inspeccao.digest_hex.len(), 64);
@@ -452,20 +512,27 @@ mod tests {
     #[test]
     fn caminho_inexistente_e_erro() {
         let caminho = caminho_temporario("nao-existe.bin");
-        let erro =
-            tauri::async_runtime::block_on(inspect_gguf_model(caminho.to_string_lossy().into_owned()))
-                .expect_err("caminho ausente tem de ser Err");
-        assert!(erro.contains("não foi possível ler"), "erro inesperado: {erro}");
+        let erro = tauri::async_runtime::block_on(inspect_gguf_model(
+            caminho.to_string_lossy().into_owned(),
+        ))
+        .expect_err("caminho ausente tem de ser Err");
+        assert!(
+            erro.contains("[ARKHE_GGUF_FILE_NOT_FOUND]") && erro.contains("não foi possível ler"),
+            "erro inesperado: {erro}"
+        );
     }
 
-    /// Uma directoria não é um ficheiro legível e devolve o mesmo formato de `Err`.
+    /// Um diretório não é um arquivo legível e devolve o código estável de `Err`.
     #[test]
     fn directoria_e_erro() {
         let dir = std::env::temp_dir();
         let erro =
             tauri::async_runtime::block_on(inspect_gguf_model(dir.to_string_lossy().into_owned()))
                 .expect_err("directoria tem de ser Err");
-        assert!(erro.contains("não foi possível ler"), "erro inesperado: {erro}");
+        assert!(
+            erro.contains("[ARKHE_GGUF_NOT_REGULAR_FILE]") && erro.contains("não foi possível ler"),
+            "erro inesperado: {erro}"
+        );
     }
 
     const TEST_GGUF_ATTESTATION_JSON: &str = r#"{"payload_b64":"R0dVRgMAAAABAAAAAAAAAAIAAAAAAAAAqrvM3Q==","payload_sha256_hex":"a55ef674ce3d379bbfe58c512d000f5379234a7353895221b30028df5e1a02fb","merkle_leaf_index":1,"merkle_tree_size":3,"merkle_proof_hex":"2f4cb6916fa42005660d363b5da123f6afda6e64f0297462c1e61352215d5ac9288d5fe50b01d49b25c1610e3979545e7795403e825a0e7031aafbd811b7cf4b","merkle_root_hex":"805bc1a03715dd31fcb0414d77264509e0e1fccb081a3184cdf38be8852bb54b","signer_public_key_hex":"d54207da194977dcf46adbfec2bc2e75b52d5a8a42184fedfdc00024f0e3e8da","signature_hex":"a2b0f6ec682e2b20a785598ed17c3599a9bdfc12fd797484b75f3e3afff0d2f1dc9535b76aa0d9c174bdbc6a2878f41bd213634593e8579cc5a6706cae756509","witnesses":[{"public_key_hex":"511c34a1a2cb521df16bb246b8de8e7997ce235c7e76b22a3d7503a24819dd8a","signature_hex":"b9e1b7760070972381f26ae104b58de1c8b336320b16daa4aad3bb923f1840da4afedc42a43501a42b719b8c0ed599127eab06e9459dd241ec6ddeb4e0aa6707"},{"public_key_hex":"31debe55d37c722768b137131caa6087080b2e0b60b94bd785d14575cfa498bc","signature_hex":"78ab24b5438b4bb61c9ff9448b82a7a62e77720298529abd454ac3aa9e1d3cc0771ba15dd405ff3e3f9aa4230958e58ff43d52c66f9f46a11ee173260bcd8d09"}],"quorum_threshold":2}"#;
@@ -539,7 +606,10 @@ mod tests {
         )
         .expect_err("ficheiro acima do limite tem de ser recusado");
 
-        assert!(erro.contains("excede o limite"), "erro inesperado: {erro}");
+        assert!(
+            erro.contains("[ARKHE_GGUF_FILE_TOO_LARGE]") && erro.contains("excede o limite"),
+            "erro inesperado: {erro}"
+        );
 
         std::fs::remove_file(&caminho).expect("remover fixture");
     }
@@ -554,9 +624,13 @@ mod tests {
             TEST_GGUF_ATTESTATION_JSON.to_string(),
             "nao e json".to_string(),
         ))
-        .expect_err("trust root inválido tem de ser Err");
+        .expect_err("raiz de confiança inválida tem de ser Err");
 
-        assert!(erro.contains("trust root inválido"), "erro inesperado: {erro}");
+        assert!(
+            erro.contains("[ARKHE_GGUF_INVALID_TRUST_ROOT]")
+                && erro.contains("raiz de confiança inválida"),
+            "erro inesperado: {erro}"
+        );
 
         std::fs::remove_file(&caminho).expect("remover fixture");
     }

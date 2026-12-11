@@ -46,18 +46,20 @@ import { invoke, isTauri } from '@tauri-apps/api/core';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { open } from '@tauri-apps/plugin-dialog';
 
-import { PT_PT } from '../i18n/pt-PT';
+import { PT_BR } from '../i18n/pt-BR';
+import type { MessageCatalog } from '../i18n/types';
 import type { AttestationReport } from './verify-protocol';
-
-import type { AttestationReport } from './verify-adapter';
 
 /** Os nomes dos comandos registados em `src-tauri/src/lib.rs`. */
 const INSPECT_COMMAND = 'inspect_gguf_model';
 const VERIFY_MODEL_COMMAND = 'verify_model_attestation';
 
+const GGUF_DIALOG_FILTERS = [{ name: 'Modelo GGUF', extensions: ['gguf'] }];
+
 export interface InspectGgufOptions {
   signal?: AbortSignal;
   timeoutMs?: number;
+  catalog?: MessageCatalog;
 }
 
 /**
@@ -119,25 +121,12 @@ export interface ModelAttestation {
 }
 
 /**
- * O que pode acontecer ao pedir uma inspecção — três casos, não dois.
- *
- * `unavailable` existe separado de `failed` de propósito. "Não há processo
- * nativo" não é "o nativo falhou": o primeiro é o comportamento correcto de um
- * `dist-app` servido no navegador, o segundo é um problema. Colapsá-los num
- * `failed` faria a app reportar um erro onde não há erro nenhum.
+ * O que pode acontecer ao pedir uma inspecção — quatro casos.
  */
 export type InspectionResult =
   | { kind: 'inspected'; inspection: ModelInspection }
   | { kind: 'unavailable' }
   | { kind: 'cancelled' }
-  | { kind: 'failed'; message: string };
-
-/**
- * O que pode acontecer ao pedir uma verificação unificada de modelo + atestação.
- */
-export type ModelAttestationResult =
-  | { kind: 'verified'; report: ModelAttestation }
-  | { kind: 'unavailable' }
   | { kind: 'failed'; message: string };
 
 /**
@@ -413,9 +402,10 @@ export async function inspectGgufModel(
   }
 
   if (outcome.status === 'timed-out') {
+    const catalog = options?.catalog ?? PT_BR;
     return {
       kind: 'failed',
-      message: `A inspecção do modelo excedeu o tempo limite (${formatTimeoutDuration(outcome.timeoutMs)}, timeout).`,
+      message: catalog.errors.adapter.ggufTimeout(formatTimeoutDuration(outcome.timeoutMs)),
     };
   }
 
@@ -429,21 +419,14 @@ export async function inspectGgufModel(
 
   const inspection = parseInspection(outcome.raw);
   if (inspection === null) {
+    const catalog = options?.catalog ?? PT_BR;
     return {
       kind: 'failed',
-      message: PT_PT.errors.adapter.ggufUnexpectedShape,
+      message: catalog.errors.adapter.ggufUnexpectedShape,
     };
   }
 
   return { kind: 'inspected', inspection };
-}
-
-/** Espelho de `arkhe_verify::report::Sha256Report`. */
-export interface Sha256Report {
-  ok: boolean;
-  expected_hex: string;
-  computed_hex: string;
-  error: string | null;
 }
 
 /** Espelho de `arkhe_verify::gguf::GgufAttestationReport`. */
@@ -474,78 +457,6 @@ export type FilePickResult =
 /** Alias mantido para compatibilidade com consumidores do diálogo nativo. */
 export type PickModelResult = FilePickResult;
 
-function parseHeaderReport(value: unknown): GgufHeaderReport | null {
-  if (typeof value !== 'object' || value === null) return null;
-  const raw = value as Record<string, unknown>;
-  const ok = typeof raw.ok === 'boolean' ? raw.ok : null;
-  const magicOk = typeof raw.magic_ok === 'boolean' ? raw.magic_ok : null;
-  const availableBytes = numberOrNull(raw.available_bytes);
-  if (ok === null || magicOk === null || availableBytes === null) return null;
-
-  const rawError = raw.error;
-  if (rawError !== null && rawError !== undefined && typeof rawError !== 'string') {
-    return null;
-  }
-
-  return {
-    ok,
-    magic_ok: magicOk,
-    available_bytes: availableBytes,
-    version: numberOrNull(raw.version),
-    tensor_count: numberOrNull(raw.tensor_count),
-    metadata_kv_count: numberOrNull(raw.metadata_kv_count),
-    error: typeof rawError === 'string' ? rawError : null,
-  };
-}
-
-function parseSha256Report(value: unknown): Sha256Report | null {
-  if (typeof value !== 'object' || value === null) return null;
-  const raw = value as Record<string, unknown>;
-  if (
-    typeof raw.ok !== 'boolean' ||
-    typeof raw.expected_hex !== 'string' ||
-    typeof raw.computed_hex !== 'string'
-  ) {
-    return null;
-  }
-  const rawError = raw.error;
-  if (rawError !== null && rawError !== undefined && typeof rawError !== 'string') {
-    return null;
-  }
-  return {
-    ok: raw.ok,
-    expected_hex: raw.expected_hex,
-    computed_hex: raw.computed_hex,
-    error: typeof rawError === 'string' ? rawError : null,
-  };
-}
-
-function parseAttestationReportObject(value: unknown): AttestationReport | null {
-  if (typeof value !== 'object' || value === null) return null;
-  const raw = value as Record<string, unknown>;
-  if (
-    typeof raw.ok !== 'boolean' ||
-    typeof raw.sha256 !== 'boolean' ||
-    typeof raw.signature !== 'boolean' ||
-    typeof raw.inclusion !== 'boolean' ||
-    typeof raw.quorum !== 'boolean'
-  ) {
-    return null;
-  }
-  const rawError = raw.error;
-  if (rawError !== null && rawError !== undefined && typeof rawError !== 'string') {
-    return null;
-  }
-  return {
-    ok: raw.ok,
-    sha256: raw.sha256,
-    signature: raw.signature,
-    inclusion: raw.inclusion,
-    quorum: raw.quorum,
-    error: typeof rawError === 'string' ? rawError : null,
-  };
-}
-
 /**
  * Estreita a resposta de `verify_model_attestation` para [`GgufAttestationReport`]
  * ou devolve `null` se a forma divergir.
@@ -554,8 +465,8 @@ export function parseModelAttestationReport(value: unknown): GgufAttestationRepo
   if (typeof value !== 'object' || value === null) return null;
   const raw = value as Record<string, unknown>;
 
-  const header = parseHeaderReport(raw.header);
-  const attestation = parseAttestationReportObject(raw.attestation);
+  const header = parseHeader(raw.header);
+  const attestation = parseAttestationReportStrict(raw.attestation);
   if (
     typeof raw.ok !== 'boolean' ||
     header === null ||
@@ -701,6 +612,7 @@ export async function verifyModelAttestation(
   path: string,
   attestationJson: string,
   trustRootJson: string,
+  catalog: MessageCatalog = PT_BR,
 ): Promise<ModelAttestationResult> {
   if (!isTauri()) return { kind: 'unavailable' };
 
@@ -719,8 +631,7 @@ export async function verifyModelAttestation(
   if (report === null) {
     return {
       kind: 'failed',
-      message:
-        'a resposta de `verify_model_attestation` não tem a forma declarada — não é interpretada em vez de adivinhada',
+      message: catalog.errors.adapter.modelAttestationUnexpectedShape,
     };
   }
 

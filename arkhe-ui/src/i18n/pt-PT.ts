@@ -1,12 +1,14 @@
 /**
- * Catálogo tipado de mensagens em português europeu (PT-PT) para a interface Arkhe.
+ * Catálogo tipado de mensagens em português europeu (pt-PT) para a interface Arkhe.
  *
  * Sem dependências externas de i18n: todas as chaves são verificadas em tempo
- * de compilação e testadas para garantir ausência de jargão interno, crases
- * literais, nomes de crates, comandos IPC ou comandos CLI de desenvolvimento.
+ * de compilação contra `MessageCatalog` e testadas para garantir ausência de
+ * termos em inglês indevidos, vocabulário pt-BR, crases literais, nomes de
+ * crates, comandos IPC ou comandos CLI de desenvolvimento.
  */
+import type { MessageCatalog } from './types';
 
-export const PT_PT = {
+export const PT_PT: MessageCatalog = {
   shell: {
     brand: 'ARKHE // OS',
     modeToggle: {
@@ -14,8 +16,23 @@ export const PT_PT = {
       basic: 'Modo Básico',
       advanced: 'Modo Avançado',
     },
+    themeToggle: {
+      groupAriaLabel: 'Tema',
+      system: 'Sistema',
+      light: 'Claro',
+      dark: 'Escuro',
+    },
+    localeSelector: {
+      ariaLabel: 'Idioma da interface',
+      options: {
+        'pt-BR': 'Português (BR)',
+        'pt-PT': 'Português (PT)',
+        en: 'English',
+      },
+    },
     topNav: {
       searchAriaLabel: 'Pesquisar no registo',
+      mobileSearchAriaLabel: 'Pesquisar no sistema',
       searchPlaceholder: 'Pesquisar no registo…',
       closeSearchAriaLabel: 'Fechar pesquisa',
       rootValidated: 'Raiz de confiança validada',
@@ -46,9 +63,14 @@ export const PT_PT = {
       },
     },
   },
+  primitives: {
+    fileDropzone: {
+      defaultButtonLabel: 'Seleccionar ficheiros',
+    },
+  },
   app: {
     shell: {
-      runtimeBrowser: 'WASM Runtime',
+      runtimeBrowser: 'Motor WebAssembly',
       runtimeDesktop: 'Ambiente de trabalho',
       browserCapabilitiesNote:
         'A inspecção de modelos GGUF e a verificação de actualizações requerem a aplicação de ambiente de trabalho.',
@@ -234,10 +256,21 @@ export const PT_PT = {
     technicalDetails: {
       toggleLabel: 'Detalhes técnicos',
     },
+    errorBoundary: {
+      title: 'Ocorreu um erro inesperado',
+      description:
+        'A interface encontrou uma falha durante a renderização. Pode tentar novamente ou recarregar a aplicação.',
+      detailsAriaLabel: 'Detalhes do erro da aplicação',
+      unknownRenderError: 'Erro desconhecido durante a renderização.',
+      retryButton: 'Tentar novamente',
+      reloadButton: 'Recarregar aplicação',
+    },
     ovb: {
-      navVerifier: 'Verificador Offline',
+      navAriaLabel: 'Modos de verificação',
+      topbarShieldTitle: 'Verificação criptográfica local',
+      navVerifier: 'Verificador Local',
       navSwitchMode: 'Alternar Modo',
-      title: 'Verificação Offline Arkhe',
+      title: 'Verificação Local Arkhe',
       subtitle: 'Verificação criptográfica local em WebAssembly sem chamadas a servidores.',
       wasmReady: 'verificador WASM: pronto',
       wasmLoading: 'verificador WASM: a carregar',
@@ -245,13 +278,14 @@ export const PT_PT = {
       pqcBadge: 'ML-DSA-65 + MMR',
       switchToLegacy: 'Atestação JSON legada',
       switchToOvb: 'Voltar ao verificador .ovb',
-      bundleCardTitle: 'Pacote de Verificação Offline (.ovb)',
-      bundleFormatTag: 'formato v2 · offline-first',
+      bundleCardTitle: 'Pacote de Verificação Local (.ovb)',
+      bundleFormatTag: 'formato v2 · execução local',
       dropHint: 'Arraste outro ficheiro .ovb para esta área ou utilize os controlos ao lado',
+      receiptsUnit: 'recibos',
       reverifyButton: 'Re-verificar pacote',
       loadAnotherButton: 'Carregar outro .ovb',
       resultsTitle: 'Resultado da Verificação',
-      verifyingLabel: 'A verificar pacote em Web Worker…',
+      verifyingLabel: 'A verificar pacote em segundo plano…',
       verdictPassed: (
         passedPhases: number,
         totalPhases: number,
@@ -269,25 +303,83 @@ export const PT_PT = {
       phasePassed: 'confere',
       phaseFailed: 'falhou',
       phaseRejected: 'rejeitado',
-      tamperTitle: 'Modo Tamper (Teste de Adulteração)',
+      phaseAfirReceipts: (receiptCount: number) => `8. Recibos AFiR (${receiptCount})`,
+      tamperTitle: 'Teste de Adulteração',
       tamperDescription:
-        'Injeta uma modificação determinística de 1 byte no payload do recibo #04 em memória para demonstrar a deteção imediata de adulteração pelo verificador WASM.',
+        'Injecta uma modificação determinística de 1 byte no conteúdo do recibo #04 em memória para demonstrar a detecção imediata de adulteração pelo verificador WASM.',
+      tamperReceiptLabel: (receiptNumber: string) => `recibo #${receiptNumber}`,
+      tamperByteAltered: ' (1 byte alterado)',
+      tamperFailedError: 'Não foi possível adulterar o recibo alvo neste pacote.',
       tamperButton: 'Simular alteração de 1 byte',
       restoreButton: 'Restaurar pacote original',
       metadataTitle: 'Metadados Criptográficos',
-      metadataBundleId: 'Bundle ID',
+      metadataBundleId: 'Identificador do pacote',
       metadataAlgorithm: 'Algoritmo',
       metadataMmrRoot: 'Raiz MMR',
       invalidFileError: 'Seleccione um ficheiro .ovb ou .zip válido (máx. 32 MB).',
+      legacySubtitle: 'SHA-256 · Ed25519 · RFC 6962 · Quórum',
+    },
+  },
+  intake: {
+    roles: {
+      attestation: 'Atestação',
+      trustRoot: 'Raiz de confiança',
+      bundle: 'Atestação + Raiz de confiança',
+    },
+    errors: {
+      ovbUnsupported: (fileName: string) =>
+        `Ficheiro "${fileName}": os pacotes .ovb ainda não são suportados neste modo. Carregue os ficheiros .json de atestação e raiz de confiança.`,
+      zipUnsupported: (fileName: string) =>
+        `Ficheiro "${fileName}": ficheiros ZIP/.ovb ainda não são suportados neste modo. Carregue os ficheiros .json de atestação e raiz de confiança.`,
+      fileTooLarge: (fileName: string, formattedSize: string) =>
+        `Ficheiro "${fileName}" excede o limite de 5 MB (${formattedSize}).`,
+      readFailed: (fileName: string) => `Não foi possível ler o ficheiro "${fileName}".`,
+      invalidJson: (fileName: string) =>
+        `Ficheiro "${fileName}" não contém JSON válido. Verifique a sintaxe e tente novamente.`,
+      unknownShape: (fileName: string) =>
+        `Ficheiro "${fileName}" não corresponde a uma atestação nem a uma raiz de confiança JSON reconhecida.`,
+    },
+  },
+  trustRoots: {
+    presets: {
+      officialName: 'Arkhe Oficial (Publicação)',
+      officialDescription: 'Chaves públicas Ed25519 oficiais de lançamento e testemunhas da Arkhe.',
+      devLocalName: 'Desenvolvimento local',
+      devLocalDescription:
+        'Chaves determinísticas locais (sementes 1–3) para o exemplo de verificação.',
+    },
+    defaultCustomDescription: 'Perfil personalizado guardado localmente no navegador.',
+    defaultImportedName: 'Perfil importado',
+    notices: {
+      storageUnavailable:
+        'O armazenamento local do navegador está indisponível; os perfis personalizados só serão mantidos nesta sessão.',
+      storageBlocked:
+        'O armazenamento local do navegador está bloqueado; a usar o perfil predefinido nesta sessão.',
+      corruptedReset:
+        'Os perfis guardados localmente estavam corrompidos e foram repostos para o perfil predefinido.',
+      saveUnavailable:
+        'O armazenamento local do navegador está indisponível; as alterações ficam activas apenas nesta sessão.',
+      saveFailed:
+        'Não foi possível gravar no armazenamento local do navegador; as alterações ficam activas apenas nesta sessão.',
+    },
+    importErrors: {
+      fileTooLarge: (fileName: string) => `O ficheiro "${fileName}" excede o limite de 5 MB.`,
+      readFailed: (fileName: string) => `Não foi possível ler o ficheiro "${fileName}".`,
     },
   },
   errors: {
     adapter: {
       ggufUnexpectedShape: 'A resposta da inspecção do modelo não tem a forma declarada.',
+      ggufTimeout: (duration: string) =>
+        `A inspecção do modelo excedeu o tempo limite (${duration}, tempo esgotado).`,
+      modelAttestationUnexpectedShape:
+        'A resposta da verificação de atestação do modelo não tem a forma declarada.',
       updaterUnexpectedShape:
         'A resposta da verificação de actualizações não tem a forma declarada.',
       updaterUnknownHandle:
         'A actualização seleccionada já não está disponível. Procure actualizações novamente antes de instalar.',
+      updaterTimeout: (duration: string) =>
+        `A consulta de actualizações excedeu o tempo limite (${duration}, tempo esgotado).`,
     },
     fallbackDetail: 'Sem detalhes técnicos adicionais.',
     wasm: {
@@ -339,6 +431,18 @@ export const PT_PT = {
         summary: 'Sem permissão para ler o ficheiro de modelo indicado.',
         hint: 'Verifique as permissões de leitura do ficheiro ou seleccione outro local.',
       },
+      notRegularFile: {
+        summary: 'O caminho indicado não aponta para um ficheiro regular.',
+        hint: 'Seleccione um ficheiro de modelo GGUF válido em vez de uma pasta.',
+      },
+      fileTooLarge: {
+        summary: 'O ficheiro de modelo excede o limite de tamanho suportado para esta operação.',
+        hint: 'Utilize a inspecção em fluxo contínuo ou seleccione um ficheiro dentro do limite.',
+      },
+      invalidTrustRoot: {
+        summary: 'A raiz de confiança fornecida para verificar o modelo é inválida.',
+        hint: 'Verifique o formato JSON e as chaves públicas Ed25519 da raiz de confiança.',
+      },
       invalidHeader: {
         summary: 'O ficheiro não apresenta um cabeçalho GGUF válido.',
         hint: 'Confirme que o ficheiro é um modelo GGUF completo e não está truncado ou corrompido.',
@@ -375,6 +479,6 @@ export const PT_PT = {
       },
     },
   },
-} as const;
+};
 
 export type PtPtCatalog = typeof PT_PT;

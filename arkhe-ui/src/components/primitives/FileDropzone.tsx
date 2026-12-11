@@ -1,7 +1,8 @@
-import * as React from 'react';
 import { cva, type VariantProps } from 'class-variance-authority';
 import { Upload } from 'lucide-react';
+import * as React from 'react';
 
+import { useLocale } from '../../i18n';
 import { cn } from '../../lib/cn';
 
 export const fileDropzoneVariants = cva(
@@ -72,7 +73,7 @@ export function FileDropzone({
   onFilesSelected,
   label,
   description,
-  buttonLabel = 'Selecionar ficheiros',
+  buttonLabel,
   accept,
   multiple = true,
   disabled = false,
@@ -84,6 +85,8 @@ export function FileDropzone({
   onClick,
   ...props
 }: FileDropzoneProps) {
+  const { catalog } = useLocale();
+  const resolvedButtonLabel = buttonLabel ?? catalog.primitives.fileDropzone.defaultButtonLabel;
   const inputRef = React.useRef<HTMLInputElement>(null);
   const dragDepthRef = React.useRef(0);
   const [isDragOver, setIsDragOver] = React.useState(false);
@@ -92,13 +95,7 @@ export function FileDropzone({
   const labelId = `${id ?? generatedId}-label`;
   const descriptionId = description ? `${id ?? generatedId}-desc` : undefined;
 
-  const visualState = disabled
-    ? 'disabled'
-    : isDragOver
-      ? 'dragOver'
-      : invalid
-        ? 'error'
-        : 'idle';
+  const visualState = disabled ? 'disabled' : isDragOver ? 'dragOver' : invalid ? 'error' : 'idle';
 
   const openPicker = () => {
     if (disabled) return;
@@ -219,7 +216,7 @@ export function FileDropzone({
           aria-hidden="true"
           className="mt-4 inline-flex items-center justify-center rounded-control border border-border-control bg-control px-3.5 py-1.5 text-xs font-medium text-fg transition-colors"
         >
-          {buttonLabel}
+          {resolvedButtonLabel}
         </span>
       </div>
 
@@ -236,11 +233,7 @@ export function FileDropzone({
       )}
 
       {errorAnnouncement && (
-        <p
-          data-slot="file-dropzone-error"
-          role="alert"
-          className="mt-2 text-xs text-danger"
-        >
+        <p data-slot="file-dropzone-error" role="alert" className="mt-2 text-xs text-danger">
           {errorAnnouncement}
         </p>
       )}
