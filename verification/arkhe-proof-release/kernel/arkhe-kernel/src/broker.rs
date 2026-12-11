@@ -1,6 +1,6 @@
 //! Host-side effect boundary. Agent processes must not possess the executor or
 //! its credentials. OS isolation and durable storage are deployment obligations.
-use crate::{AuthorizationDecision, ContainmentGate};
+use crate::ContainmentGate;
 use arkhe_core::{
     evidence::EvidenceReader, work::WorkIntent, worker::WorkerExecutionRecord, Digest32,
 };
@@ -102,19 +102,22 @@ impl<R: PolicyResolver, X: CapabilityExecutor>
         {
             return Err("local transaction profile/mandate mismatch".into());
         }
-        let request = self
+        if self
             .gate
-            .authenticated_request(intent, worker, policy, evidence)
-            .await?
-            .ok_or("local transaction requires authenticated policy")?;
-        let mandate = action_proof::verify(proof, intent, trust).map_err(str::to_owned)?;
-        if let AuthorizationDecision::Reject { reason } = self
-            .gate
-            .authorize_admitted(intent, worker, policy, evidence)
-            .await
+            .resolver
+            .authenticated_context(intent, policy)
+            .is_none()
         {
-            return Err(reason);
+            return Err("local transaction requires authenticated policy".into());
         }
+        let mandate = action_proof::verify(proof, intent, trust).map_err(str::to_owned)?;
+        let admitted = self
+            .gate
+            .authorize_admitted_for_broker(intent, worker, policy, evidence)
+            .await?;
+        let request = admitted
+            .authenticated_request
+            .ok_or("local transaction requires authenticated policy")?;
         let mut bytes = intent.parameters_digest.0.to_vec();
         bytes.extend_from_slice(&mandate.0);
         bytes.extend_from_slice(&policy.policy_digest.0);
@@ -173,24 +176,15 @@ impl<R: PolicyResolver, J: DispatchJournal, X: CapabilityExecutor> CapabilityBro
             return Err("payment capability requires AP2 formal predicate".into());
         }
         // The same credential may have multiple SD-JWT presentations. Never use
-        // raw presentation bytes as its single-use identity. A later gate read
-        // must authenticate the SAME role digest bound by this worker record.
-        let consumption = match evidence.formal_proof(worker.digest()).await? {
-            Some(arkhe_core::formal_proof::ProofCarryingOutput::PaymentMandate(proof))
-                if proof.role.digest() == worker.input_digest =>
-            {
-                proof.role.closed_mandate_id
-            }
-            _ => return Err("payment consumption identity unavailable or unbound".into()),
-        };
-        match self
+        // raw presentation bytes as its single-use identity. The gate authenticates
+        // the role digest bound by this worker record and returns closed_mandate_id.
+        let admitted = self
             .gate
-            .authorize_admitted(intent, worker, policy, evidence)
-            .await
-        {
-            AuthorizationDecision::Allow { .. } => {}
-            AuthorizationDecision::Reject { reason } => return Err(reason),
-        }
+            .authorize_admitted_for_broker(intent, worker, policy, evidence)
+            .await?;
+        let consumption = admitted
+            .closed_mandate_id
+            .ok_or("payment consumption identity unavailable or unbound")?;
         let mut bytes = intent.parameters_digest.0.to_vec();
         bytes.extend_from_slice(&intent.target.0);
         bytes.extend_from_slice(&policy.policy_digest.0);
@@ -231,18 +225,12 @@ impl<R: PolicyResolver, J: DispatchJournal, X: CapabilityExecutor> CapabilityBro
             return Err("broker policy does not match mandate trust".into());
         }
         let mandate = action_proof::verify(proof, intent, trust).map_err(str::to_owned)?;
-        let authenticated = self
+        let admitted = self
             .gate
-            .authenticated_request(intent, worker, policy, evidence)
+            .authorize_admitted_for_broker(intent, worker, policy, evidence)
             .await?;
-        let authorization = match self
-            .gate
-            .authorize_admitted(intent, worker, policy, evidence)
-            .await
-        {
-            AuthorizationDecision::Allow { authorization_ref } => authorization_ref,
-            AuthorizationDecision::Reject { reason } => return Err(reason),
-        };
+        let authenticated = admitted.authenticated_request;
+        let authorization = admitted.authorization_ref;
         // Context/worker evidence may be refreshed on a retry. The immutable
         // dispatch binding instead fixes principal, parameters, mandate and policy.
         let mut bytes = intent.parameters_digest.0.to_vec();
