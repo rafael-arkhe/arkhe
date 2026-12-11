@@ -7,7 +7,7 @@ Interface local do ecossistema Arkhe dentro do workspace (ao lado de
   primitivos acessíveis, Storybook e auditoria automatizada de contraste WCAG.
 - **Fases 2–3 (Shell e composição):** componentes de navegação e layout em
   `src/components/shell/`.
-- **Fase 4 (Aplicação Web de Verificação):** aplicação autónoma
+- **Fase 4 (Aplicação Web de Verificação):** aplicação autônoma
   (`index.html` + `vite.config.app.ts` + `src/app/`) que executa verificação
   local de atestações via WebAssembly (`safe-core-monorepo/crates/arkhe-verify-wasm`)
   num Web Worker dedicado (`src/app/verify-adapter.ts`, `src/app/verify-worker.ts`).
@@ -25,7 +25,7 @@ O workflow de CI activo vive na raiz do repositório em
 
 | Fase / Área | O que está entregue | Onde vive |
 | --- | --- | --- |
-| Fase 1 · Tokens | Arquitectura em duas camadas (primitivos + semânticos), dark-first, tema claro opt-in | `src/tokens/arkhe-tokens.css` |
+| Fase 1 · Tokens | Arquitetura em duas camadas (primitivos + semânticos), dark-first, tema claro opt-in | `src/tokens/arkhe-tokens.css` |
 | Fase 1 · Tema Tailwind | Ligação via `@theme inline` (Tailwind v4, sem `tailwind.config.js`) | `src/tokens/arkhe-tokens.css` |
 | Fase 1 · Primitivos | `Button`, `Input`, `Badge`, `Card`, `IconButton` com variantes `cva` + `data-slot` e `cn()` | `src/components/primitives/`, `src/lib/cn.ts` |
 | Fase 1 · Storybook | Catálogo interactivo com `@storybook/addon-a11y` (`test: 'error'`) | `.storybook/` |
@@ -62,7 +62,7 @@ npm install          # instala a árvore exacta (pins, sem faixas)
 
 ### 3.2 Pré-requisito WASM (`arkhe-verify-wasm`)
 
-A aplicação web (`src/app/verify-adapter.ts`) importa o artefacto `pkg-web/`
+A aplicação web (`src/app/verify-adapter.ts`) importa o artefato `pkg-web/`
 gerado por `wasm-bindgen --target web` a partir de
 `safe-core-monorepo/crates/arkhe-verify-wasm`. Como `pkg-web/` é saída de build
 e **não entra no git**, é obrigatório gerá-lo antes de correr `npm run dev:app`,
@@ -127,12 +127,12 @@ ARKHE_CONTRAST_REPORT=1 npx vitest run test/contrast.test.ts
   `dev:app`, `build:app`, `typecheck`, `test`, `test:watch` e `test:coverage`
   (e herdado pelo Tauri via `dev:app` / `build:app`).
 - `dev:app` / `build:app` / `preview:app` — servem, compilam (`dist-app/`) e
-  pré-visualizam a aplicação web autónoma configurada em `vite.config.app.ts`
+  pré-visualizam a aplicação web autônoma configurada em `vite.config.app.ts`
   com ponto de entrada em `index.html` → `src/app/main.tsx`.
 - `tauri:dev` / `tauri` — invocam o CLI Tauri v2 para a app desktop em
   [`src-tauri/README.md`](./src-tauri/README.md).
 - `build` — build de **biblioteca** (`dist/index.js` ESM + `dist/arkhe-ui.css`).
-  `react`/`react-dom` ficam externos. Não emite `.d.ts` (ver secção 7).
+  `react`/`react-dom` ficam externos. Não emite `.d.ts` (ver seção 7).
 - `preview` — `vite preview` serve `dist/`, não o Storybook nem `dist-app/`.
 
 ---
@@ -200,7 +200,7 @@ escala upstream: está declarada em `:root` como valores literais e existe
 mesmo que o Tailwind desapareça. Um teste falha se algum primitivo
 referenciar `zinc` ou `var(--color-*)`.
 
-A ligação ao Tailwind acontece **só no fim do ficheiro**, em `@theme inline`:
+A ligação ao Tailwind acontece **só no fim do arquivo**, em `@theme inline`:
 
 ```css
 @theme inline {
@@ -321,9 +321,9 @@ Lista honesta das limitações que permanecem abertas:
    stack de sistema (`ui-sans-serif`, `system-ui`, …) até a licença ser
    adquirida.
 4. **O teste de contraste cobre apenas o critério de contraste de cor da
-   WCAG** — não é conformidade WCAG 2.2 AA completa (detalhado na secção 6).
+   WCAG** — não é conformidade WCAG 2.2 AA completa (detalhado na seção 6).
 5. **Nenhum `.d.ts` é emitido no build de biblioteca (`npm run build`).**
-   `package.json` não declara o campo `types` para não prometer um ficheiro
+   `package.json` não declara o campo `types` para não prometer um arquivo
    que não existe.
 6. **Documentação automática de props não está configurada** (sem
    `@storybook/addon-docs`).
