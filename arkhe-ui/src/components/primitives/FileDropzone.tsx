@@ -1,6 +1,6 @@
-import * as React from 'react';
 import { cva, type VariantProps } from 'class-variance-authority';
 import { Upload } from 'lucide-react';
+import * as React from 'react';
 
 import { cn } from '../../lib/cn';
 
@@ -72,7 +72,7 @@ export function FileDropzone({
   onFilesSelected,
   label,
   description,
-  buttonLabel = 'Selecionar ficheiros',
+  buttonLabel = 'Selecionar arquivos',
   accept,
   multiple = true,
   disabled = false,
@@ -92,13 +92,7 @@ export function FileDropzone({
   const labelId = `${id ?? generatedId}-label`;
   const descriptionId = description ? `${id ?? generatedId}-desc` : undefined;
 
-  const visualState = disabled
-    ? 'disabled'
-    : isDragOver
-      ? 'dragOver'
-      : invalid
-        ? 'error'
-        : 'idle';
+  const visualState = disabled ? 'disabled' : isDragOver ? 'dragOver' : invalid ? 'error' : 'idle';
 
   const openPicker = () => {
     if (disabled) return;
@@ -236,11 +230,7 @@ export function FileDropzone({
       )}
 
       {errorAnnouncement && (
-        <p
-          data-slot="file-dropzone-error"
-          role="alert"
-          className="mt-2 text-xs text-danger"
-        >
+        <p data-slot="file-dropzone-error" role="alert" className="mt-2 text-xs text-danger">
           {errorAnnouncement}
         </p>
       )}

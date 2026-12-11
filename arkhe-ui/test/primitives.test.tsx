@@ -477,11 +477,11 @@ describe('FileDropzone', () => {
     expect(disabledCallback).not.toHaveBeenCalled();
   });
 
-  it('passa na auditoria axe-core sem elementos interactivos aninhados', async () => {
+  it('passa na auditoria axe-core sem elementos interativos aninhados', async () => {
     const { container } = render(
       <FileDropzone
-        label="Arraste os ficheiros (.json)"
-        description="Máx. 5 MB por ficheiro"
+        label="Arraste os arquivos (.json)"
+        description="Máx. 5 MB por arquivo"
         onFilesSelected={() => {}}
       />,
     );
@@ -514,7 +514,7 @@ describe('LangText', () => {
 
   it('passa na regra axe-core valid-lang', async () => {
     const { container } = render(
-      <p lang="pt-PT">
+      <p lang="pt-BR">
         Estado: <LangText lang="en">ROOT VALIDATED</LangText>
       </p>,
     );

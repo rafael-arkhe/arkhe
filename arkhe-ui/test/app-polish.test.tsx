@@ -62,7 +62,7 @@ function normalizeSpaces(value: string | null | undefined): string {
   return (value ?? '').replace(/\u00a0|\u202f/g, ' ');
 }
 
-describe('App polish — transições de estado, progresso, formatação pt-PT e marca', () => {
+describe('App polish — transições de estado, progresso, formatação pt-BR e marca', () => {
   beforeEach(() => {
     verifyState.verifyAttestation.mockReset();
     verifyState.loadVerify.mockReset();
@@ -199,8 +199,8 @@ describe('App polish — transições de estado, progresso, formatação pt-PT e
     expect(card?.getAttribute('data-stale')).toBeNull();
 
     const text = normalizeSpaces(card?.textContent);
-    expect(text).toContain('4,32 GiB (4 638 564 680 bytes)');
-    expect(text).toContain('12 500');
+    expect(text).toContain('4,32 GiB (4.638.564.680 bytes)');
+    expect(text).toContain('12.500');
     expect(text).toContain('ausente');
 
     // Editar caminho marca cartão anterior como desatualizado
@@ -243,10 +243,10 @@ describe('App polish — transições de estado, progresso, formatação pt-PT e
     expect(inspectButton.querySelector('.app-spinner')).toBeNull();
     expect(container.querySelector('[role="progressbar"]')).toBeNull();
     expect(card?.getAttribute('data-stale')).toBeNull();
-    expect(normalizeSpaces(card?.textContent)).toContain('2,00 KiB (2 048 bytes)');
+    expect(normalizeSpaces(card?.textContent)).toContain('2,00 KiB (2.048 bytes)');
   });
 
-  it('formata publishedAt em pt-PT com fallbacks e mostra estado desatualizado durante verificação de actualizações', async () => {
+  it('formata publishedAt em pt-BR com fallbacks e mostra estado desatualizado durante verificação de atualizações', async () => {
     let resolveSecondCheck!: (result: UpdateCheck) => void;
     updaterState.checkForUpdate
       .mockResolvedValueOnce({
@@ -271,7 +271,7 @@ describe('App polish — transições de estado, progresso, formatação pt-PT e
     await flushMicrotasks();
 
     const updateButton = [...container.querySelectorAll('button')].find(
-      (btn) => btn.textContent === 'Procurar actualizações',
+      (btn) => btn.textContent === 'Procurar atualizações',
     ) as HTMLButtonElement;
     expect(updateButton).toBeDefined();
 

@@ -1,12 +1,12 @@
 /**
- * Mapeador de erros em linguagem clara (PT-PT).
+ * Mapeador de erros em linguagem clara (pt-BR).
  *
  * Classifica mensagens técnicas vindas dos adaptadores (`gguf-adapter`,
- * `updater-adapter` e `verify-adapter`) num resumo accionável em português
- * europeu, numa sugestão de resolução e no texto técnico original preservado
- * para o painel colapsável "Detalhes técnicos".
+ * `updater-adapter` e `verify-adapter`) em um resumo acionável em português
+ * do Brasil, uma sugestão de resolução e o texto técnico original preservado
+ * para o painel expansível "Detalhes técnicos".
  */
-import { PT_PT } from '../i18n/pt-PT';
+import { PT_BR } from '../i18n/pt-BR';
 
 export type WasmErrorCategory = 'wasm-fetch-failed' | 'wasm-unsupported' | 'wasm-unknown';
 
@@ -55,7 +55,7 @@ function normalizeRawError(error: unknown): string {
           ? ''
           : String(error);
   const trimmed = raw.trim();
-  return trimmed === '' ? PT_PT.errors.fallbackDetail : trimmed;
+  return trimmed === '' ? PT_BR.errors.fallbackDetail : trimmed;
 }
 
 export function mapWasmLoadError(error: unknown): MappedError<WasmErrorCategory> {
@@ -68,12 +68,13 @@ export function mapWasmLoadError(error: unknown): MappedError<WasmErrorCategory>
     lower.includes('404') ||
     lower.includes('network') ||
     lower.includes('rede') ||
-    lower.includes('timeout')
+    lower.includes('timeout') ||
+    lower.includes('tempo limite')
   ) {
     return {
       category: 'wasm-fetch-failed',
-      summary: PT_PT.errors.wasm.fetchFailed.summary,
-      hint: PT_PT.errors.wasm.fetchFailed.hint,
+      summary: PT_BR.errors.wasm.fetchFailed.summary,
+      hint: PT_BR.errors.wasm.fetchFailed.hint,
       rawDetail,
     };
   }
@@ -87,16 +88,16 @@ export function mapWasmLoadError(error: unknown): MappedError<WasmErrorCategory>
   ) {
     return {
       category: 'wasm-unsupported',
-      summary: PT_PT.errors.wasm.unsupported.summary,
-      hint: PT_PT.errors.wasm.unsupported.hint,
+      summary: PT_BR.errors.wasm.unsupported.summary,
+      hint: PT_BR.errors.wasm.unsupported.hint,
       rawDetail,
     };
   }
 
   return {
     category: 'wasm-unknown',
-    summary: PT_PT.errors.wasm.unknown.summary,
-    hint: PT_PT.errors.wasm.unknown.hint,
+    summary: PT_BR.errors.wasm.unknown.summary,
+    hint: PT_BR.errors.wasm.unknown.hint,
     rawDetail,
   };
 }
@@ -115,8 +116,8 @@ export function mapVerificationError(error: unknown): MappedError<VerificationEr
   ) {
     return {
       category: 'verify-malformed-json',
-      summary: PT_PT.errors.verification.malformedJson.summary,
-      hint: PT_PT.errors.verification.malformedJson.hint,
+      summary: PT_BR.errors.verification.malformedJson.summary,
+      hint: PT_BR.errors.verification.malformedJson.hint,
       rawDetail,
     };
   }
@@ -124,8 +125,8 @@ export function mapVerificationError(error: unknown): MappedError<VerificationEr
   if (lower.includes('sha256') || lower.includes('sha-256') || lower.includes('digest')) {
     return {
       category: 'verify-sha256-mismatch',
-      summary: PT_PT.errors.verification.sha256Mismatch.summary,
-      hint: PT_PT.errors.verification.sha256Mismatch.hint,
+      summary: PT_BR.errors.verification.sha256Mismatch.summary,
+      hint: PT_BR.errors.verification.sha256Mismatch.hint,
       rawDetail,
     };
   }
@@ -135,13 +136,14 @@ export function mapVerificationError(error: unknown): MappedError<VerificationEr
     lower.includes('assinatura') ||
     lower.includes('ed25519') ||
     lower.includes('trust root') ||
+    lower.includes('raiz de confiança') ||
     lower.includes('untrusted') ||
     lower.includes('signer')
   ) {
     return {
       category: 'verify-invalid-signature',
-      summary: PT_PT.errors.verification.invalidSignature.summary,
-      hint: PT_PT.errors.verification.invalidSignature.hint,
+      summary: PT_BR.errors.verification.invalidSignature.summary,
+      hint: PT_BR.errors.verification.invalidSignature.hint,
       rawDetail,
     };
   }
@@ -149,8 +151,8 @@ export function mapVerificationError(error: unknown): MappedError<VerificationEr
   if (lower.includes('merkle') || lower.includes('inclusion') || lower.includes('inclusão')) {
     return {
       category: 'verify-invalid-inclusion',
-      summary: PT_PT.errors.verification.invalidInclusion.summary,
-      hint: PT_PT.errors.verification.invalidInclusion.hint,
+      summary: PT_BR.errors.verification.invalidInclusion.summary,
+      hint: PT_BR.errors.verification.invalidInclusion.hint,
       rawDetail,
     };
   }
@@ -163,16 +165,16 @@ export function mapVerificationError(error: unknown): MappedError<VerificationEr
   ) {
     return {
       category: 'verify-insufficient-quorum',
-      summary: PT_PT.errors.verification.insufficientQuorum.summary,
-      hint: PT_PT.errors.verification.insufficientQuorum.hint,
+      summary: PT_BR.errors.verification.insufficientQuorum.summary,
+      hint: PT_BR.errors.verification.insufficientQuorum.hint,
       rawDetail,
     };
   }
 
   return {
     category: 'verify-unknown',
-    summary: PT_PT.errors.verification.unknown.summary,
-    hint: PT_PT.errors.verification.unknown.hint,
+    summary: PT_BR.errors.verification.unknown.summary,
+    hint: PT_BR.errors.verification.unknown.hint,
     rawDetail,
   };
 }
@@ -188,8 +190,8 @@ export function mapGgufError(error: unknown): MappedError<GgufErrorCategory> {
   ) {
     return {
       category: 'gguf-unexpected-shape',
-      summary: PT_PT.errors.gguf.unexpectedShape.summary,
-      hint: PT_PT.errors.gguf.unexpectedShape.hint,
+      summary: PT_BR.errors.gguf.unexpectedShape.summary,
+      hint: PT_BR.errors.gguf.unexpectedShape.hint,
       rawDetail,
     };
   }
@@ -204,8 +206,8 @@ export function mapGgufError(error: unknown): MappedError<GgufErrorCategory> {
   ) {
     return {
       category: 'gguf-file-not-found',
-      summary: PT_PT.errors.gguf.fileNotFound.summary,
-      hint: PT_PT.errors.gguf.fileNotFound.hint,
+      summary: PT_BR.errors.gguf.fileNotFound.summary,
+      hint: PT_BR.errors.gguf.fileNotFound.hint,
       rawDetail,
     };
   }
@@ -220,8 +222,8 @@ export function mapGgufError(error: unknown): MappedError<GgufErrorCategory> {
   ) {
     return {
       category: 'gguf-permission-denied',
-      summary: PT_PT.errors.gguf.permissionDenied.summary,
-      hint: PT_PT.errors.gguf.permissionDenied.hint,
+      summary: PT_BR.errors.gguf.permissionDenied.summary,
+      hint: PT_BR.errors.gguf.permissionDenied.hint,
       rawDetail,
     };
   }
@@ -236,16 +238,16 @@ export function mapGgufError(error: unknown): MappedError<GgufErrorCategory> {
   ) {
     return {
       category: 'gguf-invalid-header',
-      summary: PT_PT.errors.gguf.invalidHeader.summary,
-      hint: PT_PT.errors.gguf.invalidHeader.hint,
+      summary: PT_BR.errors.gguf.invalidHeader.summary,
+      hint: PT_BR.errors.gguf.invalidHeader.hint,
       rawDetail,
     };
   }
 
   return {
     category: 'gguf-unknown',
-    summary: PT_PT.errors.gguf.unknown.summary,
-    hint: PT_PT.errors.gguf.unknown.hint,
+    summary: PT_BR.errors.gguf.unknown.summary,
+    hint: PT_BR.errors.gguf.unknown.hint,
     rawDetail,
   };
 }
@@ -261,8 +263,8 @@ export function mapUpdateError(error: unknown): MappedError<UpdateErrorCategory>
   ) {
     return {
       category: 'updater-unexpected-shape',
-      summary: PT_PT.errors.updater.unexpectedShape.summary,
-      hint: PT_PT.errors.updater.unexpectedShape.hint,
+      summary: PT_BR.errors.updater.unexpectedShape.summary,
+      hint: PT_BR.errors.updater.unexpectedShape.hint,
       rawDetail,
     };
   }
@@ -275,8 +277,8 @@ export function mapUpdateError(error: unknown): MappedError<UpdateErrorCategory>
   ) {
     return {
       category: 'updater-unsupported-platform',
-      summary: PT_PT.errors.updater.unsupportedPlatform.summary,
-      hint: PT_PT.errors.updater.unsupportedPlatform.hint,
+      summary: PT_BR.errors.updater.unsupportedPlatform.summary,
+      hint: PT_BR.errors.updater.unsupportedPlatform.hint,
       rawDetail,
     };
   }
@@ -284,6 +286,7 @@ export function mapUpdateError(error: unknown): MappedError<UpdateErrorCategory>
   if (
     lower.includes('timeout') ||
     lower.includes('timed out') ||
+    lower.includes('tempo limite') ||
     lower.includes('relay') ||
     lower.includes('failed to get events') ||
     lower.includes('network') ||
@@ -294,8 +297,8 @@ export function mapUpdateError(error: unknown): MappedError<UpdateErrorCategory>
   ) {
     return {
       category: 'updater-network-timeout',
-      summary: PT_PT.errors.updater.networkTimeout.summary,
-      hint: PT_PT.errors.updater.networkTimeout.hint,
+      summary: PT_BR.errors.updater.networkTimeout.summary,
+      hint: PT_BR.errors.updater.networkTimeout.hint,
       rawDetail,
     };
   }
@@ -309,16 +312,16 @@ export function mapUpdateError(error: unknown): MappedError<UpdateErrorCategory>
   ) {
     return {
       category: 'updater-invalid-manifest',
-      summary: PT_PT.errors.updater.invalidManifest.summary,
-      hint: PT_PT.errors.updater.invalidManifest.hint,
+      summary: PT_BR.errors.updater.invalidManifest.summary,
+      hint: PT_BR.errors.updater.invalidManifest.hint,
       rawDetail,
     };
   }
 
   return {
     category: 'updater-unknown',
-    summary: PT_PT.errors.updater.unknown.summary,
-    hint: PT_PT.errors.updater.unknown.hint,
+    summary: PT_BR.errors.updater.unknown.summary,
+    hint: PT_BR.errors.updater.unknown.hint,
     rawDetail,
   };
 }

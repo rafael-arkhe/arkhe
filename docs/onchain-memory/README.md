@@ -1,8 +1,8 @@
 # Memória on-chain do projeto Arkhe
 
 Cada mensagem abaixo foi assinada on-chain pela carteira do projeto e, portanto,
-tem carimbo de tempo registrado pela blockchain Ethereum, não por nós. O registro
-abrange o período de **2024-04-29 13:24:23** até **2026-08-07 2:56:47**.
+possui carimbo de data e hora registrado pela blockchain Ethereum, e não por nós. O registro
+abrange o período de **2024-04-29 13:24:23** a **2026-08-07 2:56:47**.
 
 | | |
 |:--|:--|
@@ -11,9 +11,9 @@ abrange o período de **2024-04-29 13:24:23** até **2026-08-07 2:56:47**.
 | Anos | 2024, 2025, 2026 |
 | Tamanho do texto | 983913 caracteres |
 
-A fonte é `arkhe-monorepo/etherscan_verified_signatures_export.json`,
-coletada do feed de assinaturas verificadas do Etherscan. `tools/onchain-memory/`
-regenera este diretório a partir dela.
+A origem é `arkhe-monorepo/etherscan_verified_signatures_export.json`,
+coletado do feed de assinaturas verificadas do Etherscan. `tools/onchain-memory/`
+regenera este diretório a partir dele.
 
 ## Tópicos, por número de mensagens que os mencionam
 
@@ -38,13 +38,13 @@ regenera este diretório a partir dela.
 
 ## Importante: estes textos estão truncados
 
-A exportação de origem contém **prévias**, não as mensagens completas. 6225 das 6576 entradas
+A exportação de origem contém **prévias**, não mensagens completas. 6225 das 6576 entradas
 terminam com `...`, e a mais longa tem 154 caracteres. O texto completo de cada mensagem
-assinada encontra-se em sua página de detalhes do Etherscan (`/verifySig/<id>`), uma página por id.
+assinada encontra-se em sua página de detalhes no Etherscan (`/verifySig/<id>`), uma página por id.
 
 Portanto, este diretório é um **índice do registro** — quem assinou o quê e quando —
-e não o texto integral. Recuperar o texto completo significa buscar 6576 páginas de detalhes,
-o que ainda não foi feito. O `id` em cada cabeçalho abaixo é o que as endereça.
+e não o seu texto integral. Recuperar o texto completo exige buscar 6576 páginas de detalhes,
+o que não foi feito. O `id` em cada cabeçalho abaixo é o identificador que os endereça.
 
 ## Por ano
 
@@ -54,7 +54,7 @@ o que ainda não foi feito. O `id` em cada cabeçalho abaixo é o que as endere�
 
 ## A primeira mensagem
 
-O registro começa com a verificação da carteira que estabeleceu o endereço:
+O registro começa com a verificação de carteira que estabeleceu o endereço:
 
 > Sign this message to confirm that you own this wallet address.
 > Here's a unique nonce: 4f3f0884-275f-47cf-a0af-f5ecaf6fa57f

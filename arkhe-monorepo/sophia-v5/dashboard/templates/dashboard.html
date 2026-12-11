@@ -49,7 +49,7 @@
   <header>
     <div>
       <h1>SOPHIA V5.0 — AUTO-HOSPEDADA</h1>
-      <div class="sub">agentes locais · visão em edge · cybersec/homelab · sem SaaS</div>
+      <div class="sub">agentes locais · visão em edge · cibersegurança/homelab · sem SaaS</div>
     </div>
     <span class="pill ok" id="health" role="status" aria-live="polite" aria-atomic="true">conectando…</span>
   </header>
@@ -91,6 +91,27 @@
 
   <script src="/shared/dashboard_a11y_controls.js"></script>
   <script>
+    const I18N = {
+      globalCoherence: "Coerência global",
+      decoherence: "τ decoerência",
+      state: "estado",
+      running: "EM EXECUÇÃO",
+      idle: "OCIOSO",
+      noData: "sem dados",
+      blocks: "blocos",
+      verifiedChain: "cadeia verificada",
+      ok: "OK",
+      fail: "FALHA",
+      lastSeal: "último selo",
+      noDetections: "sem detecções",
+      source: "fonte",
+      alertPrefix: "Alerta de segurança:",
+      noAlerts: "sem alertas",
+      baseline: "linha de base",
+      online: "online",
+      offline: "offline",
+      updatedPrefix: "atualizado "
+    };
     const $ = (id) => document.getElementById(id);
     const fmt = (x) => (Number(x).toFixed ? Number(x).toFixed(4) : x);
     const TS_ANNOUNCE_INTERVAL_MS = 30000;
@@ -128,8 +149,8 @@
           nodes += `<div class="metric"><span>${d.label}</span>` +
                    `<b>${(d.confidence*100).toFixed(0)}%</b></div>`;
         }
-      } else { nodes = `<em>sem detecções</em>`; }
-      $("vision").innerHTML = `<div class="metric"><span>fonte</span><b>${v?.camera_path||"-"}</b></div>` + nodes;
+      } else { nodes = `<em>${I18N.noDetections}</em>`; }
+      $("vision").innerHTML = `<div class="metric"><span>${I18N.source}</span><b>${v?.camera_path||"-"}</b></div>` + nodes;
     }
     function renderSecurity(s) {
       let alerts = "";
@@ -139,15 +160,15 @@
         const alertSignature = s.alerts.slice(-5).map(String).join("|");
         if (sophiaA11yController) {
           sophiaA11yController.announceAlert(
-            `Alerta de segurança: ${latestAlert}`,
+            `${I18N.alertPrefix} ${latestAlert}`,
             `security:${alertSignature}`
           );
         } else {
           const alertEl = $("security-alert-live");
-          if (alertEl) alertEl.textContent = `Alerta de segurança: ${latestAlert}`;
+          if (alertEl) alertEl.textContent = `${I18N.alertPrefix} ${latestAlert}`;
         }
       } else {
-        alerts = `<li>sem alertas</li>`;
+        alerts = `<li>${I18N.noAlerts}</li>`;
         if (sophiaA11yController) {
           sophiaA11yController.clearAlert();
         }
@@ -163,14 +184,14 @@
         renderTemporal(data.temporal);
         renderVision(data.vision);
         renderSecurity(data.security);
-        setHealthState("online", "pill ok");
+        setHealthState(I18N.online, "pill ok");
         const now = Date.now();
         if (lastTsAnnounceAt === 0 || now - lastTsAnnounceAt >= TS_ANNOUNCE_INTERVAL_MS) {
           lastTsAnnounceAt = now;
-          $("ts").textContent = "atualizado " + new Date(now).toLocaleTimeString();
+          $("ts").textContent = I18N.updatedPrefix + new Date(now).toLocaleTimeString();
         }
       } catch (e) {
-        setHealthState("offline", "pill warn");
+        setHealthState(I18N.offline, "pill warn");
       }
     }
 

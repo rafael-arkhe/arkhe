@@ -8,6 +8,7 @@ import {
   CardTitle,
 } from '@arkhe/ui';
 import { Component, type ErrorInfo, type ReactNode } from 'react';
+import { PT_BR } from '../i18n/pt-BR';
 
 export interface ErrorBoundaryProps {
   children: ReactNode;
@@ -60,18 +61,15 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
     const detail =
       typeof error.message === 'string' && error.message.trim() !== ''
         ? error.message.trim()
-        : 'Erro desconhecido durante a renderização.';
+        : PT_BR.app.errorBoundary.unknownDetail;
 
     return (
       <div className="app">
         <main className="app__main">
           <Card variant="surface" role="alert" className="app-failure-card">
             <CardHeader>
-              <CardTitle as="h2">Ocorreu um erro inesperado</CardTitle>
-              <CardDescription>
-                A interface encontrou uma falha durante a renderização. Pode tentar novamente ou
-                recarregar a aplicação.
-              </CardDescription>
+              <CardTitle as="h2">{PT_BR.app.errorBoundary.title}</CardTitle>
+              <CardDescription>{PT_BR.app.errorBoundary.description}</CardDescription>
             </CardHeader>
             <CardContent className="app-failure__body">
               {/* biome-ignore lint/a11y/useSemanticElements: scrollable <pre> keeps region role for axe scrollable-region-focusable */}
@@ -80,17 +78,17 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
                 // biome-ignore lint/a11y/noNoninteractiveTabindex: scrollable <pre> must be keyboard-focusable
                 tabIndex={0}
                 role="region"
-                aria-label="Detalhes do erro da aplicação"
+                aria-label={PT_BR.app.errorBoundary.detailsAriaLabel}
               >
                 {detail}
               </pre>
             </CardContent>
             <CardFooter className="app-failure__actions">
               <Button type="button" variant="secondary" onClick={this.handleReset}>
-                Tentar novamente
+                {PT_BR.app.errorBoundary.retryButton}
               </Button>
               <Button type="button" onClick={this.handleReload}>
-                Recarregar aplicação
+                {PT_BR.app.errorBoundary.reloadButton}
               </Button>
             </CardFooter>
           </Card>

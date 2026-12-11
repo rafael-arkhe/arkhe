@@ -9,6 +9,7 @@
 | Documento | Escopo | Status |
 |---|---|---|
 | [`arquitetura-reconciliacao.md`](./arquitetura-reconciliacao.md) | Medição e reconciliação entre a arquitetura declarada (`ARKHE-Documento-Mestre.md`) e a árvore real de crates/pacotes do repositório | Commitado (`τ: LEMMA`) |
+| [`GLOSSARIO-PT-BR.md`](./GLOSSARIO-PT-BR.md) | Glossário canônico `pt-BR`, tabela de equivalências `pt-PT` → `pt-BR`, termos técnicos preservados em inglês e política de verificação local/CI | Commitado (`τ: LEMMA`) |
 | [`onchain-memory/README.md`](./onchain-memory/README.md) | Registro histórico de mensagens assinadas on-chain pelo projeto Arkhe (2024–2026) | Commitado (`τ: LEMMA`) |
 | [`orbe/README.md`](./orbe/README.md) | Documentação técnica do **Orbe** (Substrato 156 — Dipolo de Arkhe, modelo ORB-01): conceituação, design, fabricação, operação e conformidade | Commitado (`τ: PROPOSAL` / hardware real) |
 
