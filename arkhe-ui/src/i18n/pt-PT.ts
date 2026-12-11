@@ -154,6 +154,7 @@ export const PT_PT = {
         'A verificação de actualizações está disponível na aplicação de ambiente de trabalho. Pode premir o botão abaixo para confirmar este estado.',
       checkButton: 'Procurar actualizações',
       checkingHint: 'A verificar actualizações…',
+      installingHint: 'instalação em curso…',
     },
     updateResultCard: {
       failedTitle: 'Não foi possível verificar actualizações',

@@ -27,16 +27,19 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 // içadas para cima dos `import`, e os `import` são avaliados antes de qualquer
 // `const` deste ficheiro — referenciar um `const` de fora daria
 // "Cannot access before initialization".
-const mocks = vi.hoisted(() => ({
-  invoke: vi.fn(),
-  isTauri: vi.fn(),
-}));
+const mocks = vi.hoisted(() => {
+  class MockChannel<T = unknown> {
+    onmessage?: (message: T) => void;
+  }
+  return {
+    invoke: vi.fn(),
+    isTauri: vi.fn(),
+    Channel: MockChannel,
+  };
+});
 
 // `Channel` entra no mock porque o glue copiado do crate o importa ao nível do
-// módulo (é o canal do `downloadAndInstall`). Sem ele o import do módulo sob
-// teste resolveria para `undefined` — inofensivo, mas uma fábrica de mock que
-// não corresponde à forma do módulo real é uma mentira pequena que se paga
-// depois.
+// módulo (é o canal do `downloadAndInstall`).
 vi.mock('@tauri-apps/api/core', () => ({
   invoke: mocks.invoke,
   isTauri: mocks.isTauri,
@@ -56,6 +59,9 @@ import {
 
 /** O nome exacto dos comandos, como o plugin os regista. */
 const COMANDO = 'plugin:hashtree-updater|check';
+const COMANDO_INSTALAR = 'plugin:hashtree-updater|download_and_install';
+
+/** O nome exacto do comando de transferência e instalação. */
 const COMANDO_INSTALAR = 'plugin:hashtree-updater|download_and_install';
 
 /** Uma resposta com a forma que `UpdateMetadata` (Rust) serializa. */

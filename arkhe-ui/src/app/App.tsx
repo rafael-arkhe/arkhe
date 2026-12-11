@@ -49,6 +49,7 @@ import {
   type UpdateCheck,
   type UpdateDownloadProgress,
   type UpdateInfo,
+  type UpdateInstallProgress,
   updaterRuntimeAvailable,
 } from './updater-adapter';
 import { type AttestationReport, loadVerify, type VerifyApi } from './verify-adapter';
@@ -881,7 +882,11 @@ export function App() {
               {PT_PT.app.updatesCard.checkButton}
             </Button>
             <span className="app__hint" role="status" aria-live="polite">
-              {checking ? PT_PT.app.updatesCard.checkingHint : null}
+              {checking
+                ? PT_PT.app.updatesCard.checkingHint
+                : updateInstall.kind === 'installing'
+                  ? PT_PT.app.updatesCard.installingHint
+                  : null}
             </span>
           </CardFooter>
         </Card>
@@ -1219,9 +1224,7 @@ function LinkedModelReportView({ report }: { report: GgufAttestationReport }) {
           return (
             <li key={stage.key} className="app-result__stage">
               <span className="app-result__stage-label">{stage.label}</span>
-              <Badge status={passed ? 'verified' : 'error'}>
-                {passed ? 'confere' : 'falha'}
-              </Badge>
+              <Badge status={passed ? 'verified' : 'error'}>{passed ? 'confere' : 'falha'}</Badge>
             </li>
           );
         })}
