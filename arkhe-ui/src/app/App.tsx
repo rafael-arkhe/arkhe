@@ -24,7 +24,7 @@ import {
   useState,
 } from 'react';
 
-import { PT_PT } from '../i18n/pt-PT';
+import { PT_BR } from '../i18n/pt-BR';
 import {
   type MappedError,
   mapGgufError,
@@ -76,10 +76,10 @@ type WasmState =
   | { kind: 'failed'; error: MappedError };
 
 const LEGACY_STAGES = [
-  { key: 'sha256', label: PT_PT.app.reportCard.stages.sha256 },
-  { key: 'signature', label: PT_PT.app.reportCard.stages.signature },
-  { key: 'inclusion', label: PT_PT.app.reportCard.stages.inclusion },
-  { key: 'quorum', label: PT_PT.app.reportCard.stages.quorum },
+  { key: 'sha256', label: PT_BR.app.reportCard.stages.sha256 },
+  { key: 'signature', label: PT_BR.app.reportCard.stages.signature },
+  { key: 'inclusion', label: PT_BR.app.reportCard.stages.inclusion },
+  { key: 'quorum', label: PT_BR.app.reportCard.stages.quorum },
 ] as const;
 
 /**
@@ -248,12 +248,12 @@ export function App() {
         setAttachedFiles(result.attached);
         const summary = result.attached
           .map((item) =>
-            PT_PT.app.attestationForm.fileLoadedAnnouncement(item.name, roleLabel(item.role)),
+            PT_BR.app.attestationForm.fileLoadedAnnouncement(item.name, roleLabel(item.role)),
           )
           .join('; ');
         setIntakeAnnouncement(`${summary}.`);
       } else if (result.errors.length > 0) {
-        setIntakeAnnouncement(PT_PT.app.attestationForm.noValidFileAnnouncement);
+        setIntakeAnnouncement(PT_BR.app.attestationForm.noValidFileAnnouncement);
       }
       setIntakeErrors(result.errors);
     });
@@ -307,18 +307,21 @@ export function App() {
         .then((outcome) => {
           if (outcome.status === 'unmounted') return;
           if (outcome.status === 'cancelled') {
-            setInspectCancelNotice('Inspecção cancelada. Pode tentar novamente.');
+            setInspectCancelNotice(PT_BR.app.ggufForm.cancelledNotice);
             return;
           }
           if (outcome.status === 'timed-out') {
             setInspection({
               kind: 'failed',
-              message: formatTimeoutMessage('A inspecção do modelo', outcome.timeoutMs),
+              message: formatTimeoutMessage(
+                PT_BR.app.ggufForm.timeoutOperationLabel,
+                outcome.timeoutMs,
+              ),
             });
             return;
           }
           if (outcome.value.kind === 'cancelled') {
-            setInspectCancelNotice('Inspecção cancelada. Pode tentar novamente.');
+            setInspectCancelNotice(PT_BR.app.ggufForm.cancelledNotice);
             return;
           }
           setInspection(outcome.value);
@@ -372,7 +375,7 @@ export function App() {
       if (result.kind === 'unavailable') {
         setUpdateInstall({
           kind: 'failed',
-          message: PT_PT.app.updateResultCard.installUnavailable,
+          message: PT_BR.app.updateResultCard.installUnavailable,
         });
         return;
       }
@@ -383,9 +386,9 @@ export function App() {
   const attestationBusy = wasm.kind === 'loading' || verifying;
   const attestationBusyHint =
     wasm.kind === 'loading'
-      ? PT_PT.app.attestationForm.loadingHint
+      ? PT_BR.app.attestationForm.loadingHint
       : verifying
-        ? PT_PT.app.attestationForm.verifyingHint
+        ? PT_BR.app.attestationForm.verifyingHint
         : null;
 
   const reportStale =
@@ -407,10 +410,10 @@ export function App() {
     <div className="app">
       <header className="app__header">
         <div className="app__header-top">
-          <h1 className="app__title">{PT_PT.app.header.title}</h1>
+          <h1 className="app__title">{PT_BR.app.header.title}</h1>
           <ThemeToggle />
         </div>
-        <p className="app__lede">{PT_PT.app.header.lede}</p>
+        <p className="app__lede">{PT_BR.app.header.lede}</p>
         <div className="app__badge-row" role="status" aria-live="polite" aria-atomic="true">
           <WasmStatusBadge state={wasm} />
         </div>
@@ -422,8 +425,8 @@ export function App() {
         <section className="ovb-header">
           <div className="ovb-header__row">
             <div className="ovb-header__titles">
-              <h1 className="ovb-header__title">{PT_PT.app.ovb.title}</h1>
-              <p className="ovb-header__subtitle">{PT_PT.app.ovb.subtitle}</p>
+              <h1 className="ovb-header__title">{PT_BR.app.ovb.title}</h1>
+              <p className="ovb-header__subtitle">{PT_BR.app.ovb.subtitle}</p>
             </div>
             <div className="ovb-header__badges" role="status" aria-live="polite">
               <span
@@ -438,12 +441,12 @@ export function App() {
               >
                 <span className="ovb-pill__dot" aria-hidden="true" />
                 {wasm.kind === 'ready'
-                  ? PT_PT.app.ovb.wasmReady
+                  ? PT_BR.app.ovb.wasmReady
                   : wasm.kind === 'failed'
-                    ? PT_PT.app.ovb.wasmFailed
-                    : PT_PT.app.ovb.wasmLoading}
+                    ? PT_BR.app.ovb.wasmFailed
+                    : PT_BR.app.ovb.wasmLoading}
               </span>
-              <span className="ovb-pill ovb-pill--brand">{PT_PT.app.ovb.pqcBadge}</span>
+              <span className="ovb-pill ovb-pill--brand">{PT_BR.app.ovb.pqcBadge}</span>
             </div>
           </div>
 
@@ -456,7 +459,7 @@ export function App() {
             >
               <ArrowLeftRight size={14} strokeWidth={1.75} aria-hidden="true" />
               <span>
-                {mode === 'ovb' ? PT_PT.app.ovb.switchToLegacy : PT_PT.app.ovb.switchToOvb}
+                {mode === 'ovb' ? PT_BR.app.ovb.switchToLegacy : PT_BR.app.ovb.switchToOvb}
               </span>
             </button>
           </div>
@@ -465,9 +468,9 @@ export function App() {
         {wasm.kind === 'failed' && (
           <section className="ovb-card ovb-card--error" role="alert">
             <div className="ovb-card__header">
-              <h2 className="ovb-card__title">{PT_PT.app.wasmFailedCard.title}</h2>
+              <h2 className="ovb-card__title">{PT_BR.app.wasmFailedCard.title}</h2>
               <Button type="button" variant="secondary" onClick={onRetryWasm}>
-                {PT_PT.app.wasmFailedCard.retryButton}
+                {PT_BR.app.wasmFailedCard.retryButton}
               </Button>
             </div>
             <p className="ovb-text-muted">{wasm.error.summary}</p>
@@ -480,12 +483,12 @@ export function App() {
             {/* Top Card: .ovb Drag-and-Drop Dropzone */}
             <section className="ovb-card">
               <div className="ovb-card__header">
-                <h2 className="ovb-card__title">{PT_PT.app.ovb.bundleCardTitle}</h2>
-                <span className="ovb-mono-muted">{PT_PT.app.ovb.bundleFormatTag}</span>
+                <h2 className="ovb-card__title">{PT_BR.app.ovb.bundleCardTitle}</h2>
+                <span className="ovb-mono-muted">{PT_BR.app.ovb.bundleFormatTag}</span>
               </div>
 
               <section
-                aria-label={PT_PT.app.ovb.dropHint}
+                aria-label={PT_BR.app.ovb.dropHint}
                 className={`ovb-dropzone ${isDraggingOvb ? 'ovb-dropzone--dragging' : ''}`}
                 data-testid="ovb-dropzone"
                 onDragOver={(e) => {
@@ -504,7 +507,7 @@ export function App() {
                       {bundleName} ({formatBundleSize(activeBundleBytes.length)} · {receiptCount}{' '}
                       recibos)
                     </span>
-                    <span className="ovb-text-muted">{PT_PT.app.ovb.dropHint}</span>
+                    <span className="ovb-text-muted">{PT_BR.app.ovb.dropHint}</span>
                   </div>
                 </div>
 
@@ -517,7 +520,7 @@ export function App() {
                     onClick={onReverifyBundle}
                   >
                     <RefreshCw size={16} strokeWidth={1.75} aria-hidden="true" />
-                    <span>{PT_PT.app.ovb.reverifyButton}</span>
+                    <span>{PT_BR.app.ovb.reverifyButton}</span>
                   </button>
                   <button
                     type="button"
@@ -526,14 +529,14 @@ export function App() {
                     onClick={() => ovbFileInputRef.current?.click()}
                   >
                     <Upload size={16} strokeWidth={1.75} aria-hidden="true" />
-                    <span>{PT_PT.app.ovb.loadAnotherButton}</span>
+                    <span>{PT_BR.app.ovb.loadAnotherButton}</span>
                   </button>
                   <input
                     ref={ovbFileInputRef}
                     type="file"
                     accept=".ovb,.zip,application/zip"
                     className="app__sr-only"
-                    aria-label={PT_PT.app.ovb.loadAnotherButton}
+                    aria-label={PT_BR.app.ovb.loadAnotherButton}
                     onChange={onOvbInputChange}
                   />
                 </div>
@@ -552,10 +555,10 @@ export function App() {
               {/* Left Column: 10-Phase Verification Checklist */}
               <div className="ovb-card ovb-grid__main">
                 <div className="ovb-card__header ovb-card__header--bordered">
-                  <h2 className="ovb-card__title">{PT_PT.app.ovb.resultsTitle}</h2>
+                  <h2 className="ovb-card__title">{PT_BR.app.ovb.resultsTitle}</h2>
                   {ovbVerifying ? (
                     <span className="ovb-pill ovb-pill--pending">
-                      {PT_PT.app.ovb.verifyingLabel}
+                      {PT_BR.app.ovb.verifyingLabel}
                     </span>
                   ) : ovbReport ? (
                     <span
@@ -569,13 +572,13 @@ export function App() {
                       )}
                       <span>
                         {ovbReport.ok
-                          ? PT_PT.app.ovb.verdictPassed(
+                          ? PT_BR.app.ovb.verdictPassed(
                               ovbReport.passedPhases,
                               ovbReport.totalPhases,
                               ovbReport.passedChecks,
                               ovbReport.totalChecks,
                             )
-                          : PT_PT.app.ovb.verdictFailed(
+                          : PT_BR.app.ovb.verdictFailed(
                               ovbReport.passedPhases,
                               ovbReport.totalPhases,
                               ovbReport.passedChecks,
@@ -590,8 +593,8 @@ export function App() {
                   {(ovbReport?.phases ?? []).map((phase) => {
                     const failText =
                       phase.key === 'final_verdict'
-                        ? PT_PT.app.ovb.phaseRejected
-                        : PT_PT.app.ovb.phaseFailed;
+                        ? PT_BR.app.ovb.phaseRejected
+                        : PT_BR.app.ovb.phaseFailed;
                     return (
                       <li
                         key={phase.key}
@@ -621,7 +624,7 @@ export function App() {
                               ) : (
                                 <X size={12} strokeWidth={2.25} aria-hidden="true" />
                               )}
-                              <span>{phase.ok ? PT_PT.app.ovb.phasePassed : failText}</span>
+                              <span>{phase.ok ? PT_BR.app.ovb.phasePassed : failText}</span>
                             </span>
                           </div>
                         </div>
@@ -641,7 +644,7 @@ export function App() {
                 {/* Tamper Mode Card */}
                 <div className="ovb-card">
                   <div className="ovb-card__header">
-                    <h2 className="ovb-card__title">{PT_PT.app.ovb.tamperTitle}</h2>
+                    <h2 className="ovb-card__title">{PT_BR.app.ovb.tamperTitle}</h2>
                     <Bug
                       size={18}
                       strokeWidth={1.75}
@@ -649,7 +652,7 @@ export function App() {
                       aria-hidden="true"
                     />
                   </div>
-                  <p className="ovb-text-muted">{PT_PT.app.ovb.tamperDescription}</p>
+                  <p className="ovb-text-muted">{PT_BR.app.ovb.tamperDescription}</p>
 
                   <div className="ovb-hash-preview">
                     <code
@@ -676,7 +679,7 @@ export function App() {
                     onClick={onSimulateTamper}
                   >
                     <AlertTriangle size={16} strokeWidth={1.75} aria-hidden="true" />
-                    <span>{PT_PT.app.ovb.tamperButton}</span>
+                    <span>{PT_BR.app.ovb.tamperButton}</span>
                   </button>
 
                   {isTampered && (
@@ -688,29 +691,29 @@ export function App() {
                       onClick={onReverifyBundle}
                     >
                       <RotateCcw size={15} strokeWidth={1.75} aria-hidden="true" />
-                      <span>{PT_PT.app.ovb.restoreButton}</span>
+                      <span>{PT_BR.app.ovb.restoreButton}</span>
                     </button>
                   )}
                 </div>
 
                 {/* Cryptographic Metadata Card */}
                 <div className="ovb-card">
-                  <h3 className="ovb-card__eyebrow">{PT_PT.app.ovb.metadataTitle}</h3>
+                  <h3 className="ovb-card__eyebrow">{PT_BR.app.ovb.metadataTitle}</h3>
                   <dl className="ovb-meta-list">
                     <div className="ovb-meta-list__row">
-                      <dt className="ovb-text-muted">{PT_PT.app.ovb.metadataBundleId}</dt>
+                      <dt className="ovb-text-muted">{PT_BR.app.ovb.metadataBundleId}</dt>
                       <dd className="ovb-mono-code" data-testid="ovb-meta-bundle-id">
                         {shortenDigest(ovbReport?.metadata.bundleId ?? null, 'blake3')}
                       </dd>
                     </div>
                     <div className="ovb-meta-list__row">
-                      <dt className="ovb-text-muted">{PT_PT.app.ovb.metadataAlgorithm}</dt>
+                      <dt className="ovb-text-muted">{PT_BR.app.ovb.metadataAlgorithm}</dt>
                       <dd className="ovb-mono-code" data-testid="ovb-meta-algorithm">
                         {ovbReport?.metadata.algorithm ?? 'ML-DSA-65 / BLAKE3'}
                       </dd>
                     </div>
                     <div className="ovb-meta-list__row">
-                      <dt className="ovb-text-muted">{PT_PT.app.ovb.metadataMmrRoot}</dt>
+                      <dt className="ovb-text-muted">{PT_BR.app.ovb.metadataMmrRoot}</dt>
                       <dd className="ovb-mono-code" data-testid="ovb-meta-mmr-root">
                         {shortenDigest(ovbReport?.metadata.mmrRoot ?? null, 'mmr')}
                       </dd>
@@ -725,19 +728,16 @@ export function App() {
             */}
               {!nativeAvailable && (
                 <p className="app__hint" role="note">
-                  Não há processo nativo a atender: esta página está a correr fora do Tauri (no
-                  navegador), onde não existe acesso ao sistema de ficheiros. A verificação de
-                  atestações acima continua a funcionar — é WASM. Para inspeccionar um modelo,
-                  correr <code className="app__code">npm run tauri:dev</code>.
+                  {PT_BR.app.ggufForm.desktopRequiredNote}
                 </p>
               )}
             </CardContent>
             <CardFooter className="app-form__actions">
               <Button type="submit" disabled={!canVerify}>
-                {PT_PT.app.attestationForm.submitButton}
+                {PT_BR.app.attestationForm.submitButton}
               </Button>
               <Button type="button" variant="secondary" onClick={onLoadSample}>
-                {PT_PT.app.attestationForm.loadSampleButton}
+                {PT_BR.app.attestationForm.loadSampleButton}
               </Button>
               <Button
                 type="button"
@@ -745,13 +745,13 @@ export function App() {
                 onClick={onTamperDemo}
                 disabled={wasm.kind !== 'ready' || verifying}
               >
-                {PT_PT.app.attestationForm.tamperDemoButton}
+                {PT_BR.app.attestationForm.tamperDemoButton}
               </Button>
               <span className="app__hint" role="status" aria-live="polite">
                 {wasm.kind === 'loading'
-                  ? PT_PT.app.attestationForm.loadingHint
+                  ? PT_BR.app.attestationForm.loadingHint
                   : verifying
-                    ? 'a verificar a atestação…'
+                    ? PT_BR.app.attestationForm.verifyingHint
                     : null}
               </span>
             </CardFooter>
@@ -768,14 +768,14 @@ export function App() {
         {failure !== null && (
           <Card variant="surface" role="alert" className="app-failure-card">
             <CardHeader>
-              <CardTitle as="h2">{PT_PT.app.verificationFailureCard.title}</CardTitle>
+              <CardTitle as="h2">{PT_BR.app.verificationFailureCard.title}</CardTitle>
               <CardDescription>{failure.summary}</CardDescription>
             </CardHeader>
             <CardContent className="app-failure__body">
               <p className="app-error-hint">{failure.hint}</p>
               <TechnicalDetails
                 detail={failure.rawDetail}
-                ariaLabel={PT_PT.app.verificationFailureCard.detailsAriaLabel}
+                ariaLabel={PT_BR.app.verificationFailureCard.detailsAriaLabel}
               />
             </CardContent>
             <CardFooter className="app-failure__actions">
@@ -803,20 +803,20 @@ export function App() {
           <form onSubmit={onInspect} aria-busy={inspecting}>
             <CardHeader>
               <div className="app-result__heading">
-                <CardTitle as="h2">{PT_PT.app.ggufForm.title}</CardTitle>
+                <CardTitle as="h2">{PT_BR.app.ggufForm.title}</CardTitle>
                 <Badge status={nativeAvailable ? 'verified' : 'pending'}>
                   {nativeAvailable
-                    ? PT_PT.app.ggufForm.badgeAvailable
-                    : PT_PT.app.ggufForm.badgeUnavailable}
+                    ? PT_BR.app.ggufForm.badgeAvailable
+                    : PT_BR.app.ggufForm.badgeUnavailable}
                 </Badge>
               </div>
               <form className="app-chamber__form" onSubmit={onLegacySubmit}>
                 <FileDropzone
                   accept=".json,application/json"
                   multiple
-                  label={PT_PT.app.attestationForm.dropzoneLabel}
-                  description={PT_PT.app.attestationForm.dropzoneDescription}
-                  buttonLabel={PT_PT.app.attestationForm.dropzoneButton}
+                  label={PT_BR.app.attestationForm.dropzoneLabel}
+                  description={PT_BR.app.attestationForm.dropzoneDescription}
+                  buttonLabel={PT_BR.app.attestationForm.dropzoneButton}
                   invalid={intakeErrors.length > 0}
                   statusAnnouncement={intakeAnnouncement}
                   onFilesSelected={onLegacyFilesSelected}
@@ -824,7 +824,7 @@ export function App() {
               </div>
               {!nativeAvailable && (
                 <p className="app__hint" role="note">
-                  {PT_PT.app.ggufForm.desktopRequiredNote}
+                  {PT_BR.app.ggufForm.desktopRequiredNote}
                 </p>
               )}
             </CardContent>
@@ -842,11 +842,11 @@ export function App() {
                 </Button>
               )}
               <span className="app__hint" role="status" aria-live="polite">
-                {inspecting ? PT_PT.app.ggufForm.inspectingHint : inspectCancelNotice}
+                {inspecting ? PT_BR.app.ggufForm.inspectingHint : inspectCancelNotice}
               </span>
             </CardFooter>
           </form>
-          {inspecting && <IndeterminateProgressBar label={PT_PT.app.ggufForm.inspectingHint} />}
+          {inspecting && <IndeterminateProgressBar label={PT_BR.app.ggufForm.inspectingHint} />}
         </Card>
 
         <div className="app__sr-only" role="status" aria-live="polite" aria-atomic="true">
@@ -865,19 +865,19 @@ export function App() {
         <Card className={checking ? 'app-card--busy' : undefined}>
           <CardHeader>
             <div className="app-result__heading">
-              <CardTitle as="h2">{PT_PT.app.updatesCard.title}</CardTitle>
+              <CardTitle as="h2">{PT_BR.app.updatesCard.title}</CardTitle>
               <Badge status={updaterAvailable ? 'verified' : 'pending'}>
                 {updaterAvailable
-                  ? PT_PT.app.updatesCard.badgeAvailable
-                  : PT_PT.app.updatesCard.badgeUnavailable}
+                  ? PT_BR.app.updatesCard.badgeAvailable
+                  : PT_BR.app.updatesCard.badgeUnavailable}
               </Badge>
             </div>
-            <CardDescription>{PT_PT.app.updatesCard.description}</CardDescription>
+            <CardDescription>{PT_BR.app.updatesCard.description}</CardDescription>
           </CardHeader>
           {!updaterAvailable && (
             <CardContent>
               <p className="app__hint" role="note">
-                {PT_PT.app.updatesCard.desktopRequiredNote}
+                {PT_BR.app.updatesCard.desktopRequiredNote}
               </p>
             </CardContent>
           )}
@@ -889,7 +889,7 @@ export function App() {
               aria-busy={checking}
             >
               {checking && <Spinner />}
-              {PT_PT.app.updatesCard.checkButton}
+              {PT_BR.app.updatesCard.checkButton}
             </Button>
             {checking && (
               <Button type="button" variant="secondary" onClick={onCancelUpdate}>
@@ -898,13 +898,13 @@ export function App() {
             )}
             <span className="app__hint" role="status" aria-live="polite">
               {checking
-                ? PT_PT.app.updatesCard.checkingHint
+                ? PT_BR.app.updatesCard.checkingHint
                 : updateInstall.kind === 'installing'
-                  ? PT_PT.app.updatesCard.installingHint
+                  ? PT_BR.app.updatesCard.installingHint
                   : null}
             </span>
           </CardFooter>
-          {checking && <IndeterminateProgressBar label={PT_PT.app.updatesCard.checkingHint} />}
+          {checking && <IndeterminateProgressBar label={PT_BR.app.updatesCard.checkingHint} />}
         </Card>
 
         {updateCheck !== null && (
@@ -956,7 +956,7 @@ function TechnicalDetails({ detail, ariaLabel }: { detail: string; ariaLabel: st
             aria-hidden="true"
           />
         )}
-        <span>{PT_PT.app.technicalDetails.toggleLabel}</span>
+        <span>{PT_BR.app.technicalDetails.toggleLabel}</span>
       </button>
       <div id={panelId} className="app-tech-details__panel" hidden={!open}>
         {/* biome-ignore lint/a11y/useSemanticElements: scrollable <pre> keeps region role for axe scrollable-region-focusable */}
@@ -976,18 +976,18 @@ function TechnicalDetails({ detail, ariaLabel }: { detail: string; ariaLabel: st
 
 function WasmStatusBadge({ state }: { state: WasmState }) {
   if (state.kind === 'loading') {
-    return <Badge status="pending">{PT_PT.app.header.verifierStatus.loading}</Badge>;
+    return <Badge status="pending">{PT_BR.app.header.verifierStatus.loading}</Badge>;
   }
   if (state.kind === 'failed') {
-    return <Badge status="error">{PT_PT.app.header.verifierStatus.failed}</Badge>;
+    return <Badge status="error">{PT_BR.app.header.verifierStatus.failed}</Badge>;
   }
-  return <Badge status="verified">{PT_PT.app.header.verifierStatus.ready}</Badge>;
+  return <Badge status="verified">{PT_BR.app.header.verifierStatus.ready}</Badge>;
 }
 
 const VERDICTS = {
-  verified: { status: 'verified', label: PT_PT.app.reportCard.verdicts.verified },
-  partial: { status: 'partial', label: PT_PT.app.reportCard.verdicts.partial },
-  error: { status: 'error', label: PT_PT.app.reportCard.verdicts.error },
+  verified: { status: 'verified', label: PT_BR.app.reportCard.verdicts.verified },
+  partial: { status: 'partial', label: PT_BR.app.reportCard.verdicts.partial },
+  error: { status: 'error', label: PT_BR.app.reportCard.verdicts.error },
 } as const;
 
 function getReportSummary(report: AttestationReport): {
@@ -1001,8 +1001,8 @@ function getReportSummary(report: AttestationReport): {
       ? VERDICTS.error
       : VERDICTS.partial;
   const summary = report.ok
-    ? PT_PT.app.reportCard.allStagesPassed
-    : PT_PT.app.reportCard.stagesFailed(failed, STAGES.length);
+    ? PT_BR.app.reportCard.allStagesPassed
+    : PT_BR.app.reportCard.stagesFailed(failed, STAGES.length);
   return { verdict, summary };
 }
 
@@ -1018,25 +1018,31 @@ function formatReportStatus(report: AttestationReport): string {
 function formatInspectionStatus(result: InspectionResult): string {
   if (result.kind === 'failed' || result.kind === 'cancelled') return '';
   if (result.kind === 'unavailable') {
-    return 'Inspecção indisponível: sem runtime Tauri.';
+    return PT_BR.app.inspectionCard.statusUnavailable;
   }
   return result.inspection.header.ok
-    ? 'Inspecção do modelo: cabeçalho GGUF válido.'
-    : 'Inspecção do modelo: cabeçalho recusado.';
+    ? PT_BR.app.inspectionCard.statusValid
+    : PT_BR.app.inspectionCard.statusInvalid;
 }
 
 function formatUpdateCheckStatus(result: UpdateCheck): string {
   if (result.kind === 'failed' || result.kind === 'cancelled') return '';
   if (result.kind === 'unavailable') {
-    return 'Consulta indisponível: fora do Tauri.';
+    return PT_BR.app.updateResultCard.statusUnavailable;
   }
   if (result.kind === 'no-release') {
-    return 'Nada publicado: sem release.';
+    return PT_BR.app.updateResultCard.statusNoRelease;
   }
   if (result.kind === 'available') {
-    return `Actualização disponível: versão ${result.update.version}. Corre a ${result.update.currentVersion}; está publicado ${result.update.version}, que é mais recente.`;
+    return PT_BR.app.updateResultCard.statusAvailable(
+      result.update.currentVersion,
+      result.update.version,
+    );
   }
-  return `Sem novidade: já actualizado. Corre a ${result.update.currentVersion}; a versão publicada (${result.update.version}) não é mais recente.`;
+  return PT_BR.app.updateResultCard.statusCurrent(
+    result.update.currentVersion,
+    result.update.version,
+  );
 }
 
 function ReportCard({ report }: { report: AttestationReport }) {
@@ -1045,20 +1051,20 @@ function ReportCard({ report }: { report: AttestationReport }) {
 
   return (
     <Chamber
-      heading={PT_PT.app.reportCard.title}
+      heading={PT_BR.app.reportCard.title}
       subheading={summary}
       actions={<Badge status={verdict.status}>{verdict.label}</Badge>}
       footer={
         mappedError !== null ? (
           <div className="app-failure__body">
             <p className="app-result__cause">
-              <span className="app-result__cause-term">{PT_PT.app.reportCard.causeLabel} </span>
+              <span className="app-result__cause-term">{PT_BR.app.reportCard.causeLabel} </span>
               {mappedError.summary}
             </p>
             <p className="app-error-hint">{mappedError.hint}</p>
             <TechnicalDetails
               detail={mappedError.rawDetail}
-              ariaLabel={PT_PT.app.reportCard.detailsAriaLabel}
+              ariaLabel={PT_BR.app.reportCard.detailsAriaLabel}
             />
           </div>
         ) : undefined
@@ -1071,7 +1077,7 @@ function ReportCard({ report }: { report: AttestationReport }) {
             <li key={stage.key} className="app-result__stage">
               <span className="app-result__stage-label">{stage.label}</span>
               <Badge status={passed ? 'verified' : 'error'}>
-                {passed ? PT_PT.app.reportCard.stagePassed : PT_PT.app.reportCard.stageFailed}
+                {passed ? PT_BR.app.reportCard.stagePassed : PT_BR.app.reportCard.stageFailed}
               </Badge>
             </li>
           );
@@ -1096,10 +1102,10 @@ function InspectionCard({
     return (
       <Chamber
         level="canvas"
-        heading={PT_PT.app.inspectionCard.unavailableTitle}
-        subheading={PT_PT.app.inspectionCard.unavailableDescription}
+        heading={PT_BR.app.inspectionCard.unavailableTitle}
+        subheading={PT_BR.app.inspectionCard.unavailableDescription}
       >
-        <p className="app__hint">{PT_PT.app.inspectionCard.unavailableDescription}</p>
+        <p className="app__hint">{PT_BR.app.inspectionCard.unavailableDescription}</p>
       </Chamber>
     );
   }
@@ -1110,8 +1116,8 @@ function InspectionCard({
       <Card variant="surface" role="alert" className="app-failure-card">
         <CardHeader>
           <div className="app-result__heading">
-            <CardTitle as="h2">{PT_PT.app.inspectionCard.failedTitle}</CardTitle>
-            {stale && <Badge status="partial">{PT_PT.app.staleBadge}</Badge>}
+            <CardTitle as="h2">{PT_BR.app.inspectionCard.failedTitle}</CardTitle>
+            {stale && <Badge status="partial">{PT_BR.app.staleBadge}</Badge>}
           </div>
           <CardDescription>{mapped.summary}</CardDescription>
         </CardHeader>
@@ -1119,7 +1125,7 @@ function InspectionCard({
           <p className="app-error-hint">{mapped.hint}</p>
           <TechnicalDetails
             detail={mapped.rawDetail}
-            ariaLabel={PT_PT.app.inspectionCard.failedDetailsAriaLabel}
+            ariaLabel={PT_BR.app.inspectionCard.failedDetailsAriaLabel}
           />
         </CardContent>
         <CardFooter className="app-failure__actions">
@@ -1138,7 +1144,7 @@ function InspectionCard({
 }
 
 function ausenteOu(value: number | null): string {
-  return value === null ? PT_PT.app.inspectionCard.absentValue : String(value);
+  return value === null ? PT_BR.app.inspectionCard.absentValue : String(value);
 }
 
 interface InspectionReportCardProps {
@@ -1175,7 +1181,7 @@ function InspectionReportCard({
                 {attachedFiles.length > 0 && (
                   <ul
                     className="ovb-file-list"
-                    aria-label={PT_PT.app.attestationForm.loadedFilesAriaLabel}
+                    aria-label={PT_BR.app.attestationForm.loadedFilesAriaLabel}
                   >
                     {attachedFiles.map((file) => (
                       <li key={file.id} className="ovb-file-list__item">
@@ -1205,10 +1211,10 @@ export function UpdateResultCard({
       <Card variant="surface" role="alert" className="app-failure-card">
         <CardHeader>
           <div className="app-result__heading">
-            <CardTitle as="h2">{PT_PT.app.updateResultCard.failedTitle}</CardTitle>
+            <CardTitle as="h2">{PT_BR.app.updateResultCard.failedTitle}</CardTitle>
             <div className="app-result__badges">
-              {checking && <Badge status="partial">{PT_PT.app.staleBadge}</Badge>}
-              <Badge status="error">{PT_PT.app.updateResultCard.failedBadge}</Badge>
+              {checking && <Badge status="partial">{PT_BR.app.staleBadge}</Badge>}
+              <Badge status="error">{PT_BR.app.updateResultCard.failedBadge}</Badge>
             </div>
           </div>
           <CardDescription>{mapped.summary}</CardDescription>
@@ -1217,7 +1223,7 @@ export function UpdateResultCard({
           <p className="app-error-hint">{mapped.hint}</p>
           <TechnicalDetails
             detail={mapped.rawDetail}
-            ariaLabel={PT_PT.app.updateResultCard.failedDetailsAriaLabel}
+            ariaLabel={PT_BR.app.updateResultCard.failedDetailsAriaLabel}
           />
         </CardContent>
         <CardFooter>
@@ -1227,7 +1233,7 @@ export function UpdateResultCard({
             onClick={onRetry}
             disabled={checking || installState.kind === 'installing'}
           >
-            {PT_PT.app.updateResultCard.retryButton}
+            {PT_BR.app.updateResultCard.retryButton}
           </Button>
         </CardFooter>
       </Card>
@@ -1238,11 +1244,11 @@ export function UpdateResultCard({
     return (
       <Chamber
         level="canvas"
-        heading={PT_PT.app.updateResultCard.unavailableTitle}
-        subheading={PT_PT.app.updateResultCard.unavailableDescription}
-        actions={<Badge status="pending">{PT_PT.app.updateResultCard.unavailableBadge}</Badge>}
+        heading={PT_BR.app.updateResultCard.unavailableTitle}
+        subheading={PT_BR.app.updateResultCard.unavailableDescription}
+        actions={<Badge status="pending">{PT_BR.app.updateResultCard.unavailableBadge}</Badge>}
       >
-        <p className="app__hint">{PT_PT.app.updateResultCard.unavailableDescription}</p>
+        <p className="app__hint">{PT_BR.app.updateResultCard.unavailableDescription}</p>
       </Chamber>
     );
   }
@@ -1251,25 +1257,25 @@ export function UpdateResultCard({
     return (
       <Chamber
         level="canvas"
-        heading={PT_PT.app.updateResultCard.noReleaseTitle}
-        subheading={PT_PT.app.updateResultCard.noReleaseDescription}
-        actions={<Badge status="pending">{PT_PT.app.updateResultCard.noReleaseBadge}</Badge>}
+        heading={PT_BR.app.updateResultCard.noReleaseTitle}
+        subheading={PT_BR.app.updateResultCard.noReleaseDescription}
+        actions={<Badge status="pending">{PT_BR.app.updateResultCard.noReleaseBadge}</Badge>}
       >
-        <p className="app__hint">{PT_PT.app.updateResultCard.noReleaseDescription}</p>
+        <p className="app__hint">{PT_BR.app.updateResultCard.noReleaseDescription}</p>
       </Chamber>
     );
   }
 
                 <div className="app-form__field">
                   <label htmlFor={trustRootInputId} className="ovb-text-muted">
-                    {PT_PT.app.attestationForm.trustRootLabel}
+                    {PT_BR.app.attestationForm.trustRootLabel}
                   </label>
                   <Textarea
                     id={trustRootInputId}
                     rows={3}
                     value={trustRootJson}
                     onChange={(e) => setTrustRootJson(e.target.value)}
-                    placeholder={PT_PT.app.attestationForm.trustRootPlaceholder}
+                    placeholder={PT_BR.app.attestationForm.trustRootPlaceholder}
                   />
                 </div>
 
@@ -1279,15 +1285,15 @@ export function UpdateResultCard({
         <div className="app-result__heading">
           <CardTitle as="h2">
             {available
-              ? PT_PT.app.updateResultCard.availableTitle
-              : PT_PT.app.updateResultCard.currentTitle}
+              ? PT_BR.app.updateResultCard.availableTitle
+              : PT_BR.app.updateResultCard.currentTitle}
           </CardTitle>
           <div className="app-result__badges">
-            {checking && <Badge status="partial">{PT_PT.app.staleBadge}</Badge>}
+            {checking && <Badge status="partial">{PT_BR.app.staleBadge}</Badge>}
             <Badge status={available ? 'partial' : 'verified'}>
               {available
-                ? PT_PT.app.updateResultCard.availableBadge(result.update.version)
-                : PT_PT.app.updateResultCard.currentBadge}
+                ? PT_BR.app.updateResultCard.availableBadge(result.update.version)
+                : PT_BR.app.updateResultCard.currentBadge}
             </Badge>
           </div>
         </div>
@@ -1297,39 +1303,39 @@ export function UpdateResultCard({
         <dl className="app-inspect__facts">
           <div className="app-inspect__fact">
             <dt className="app-inspect__fact-term">
-              {PT_PT.app.updateResultCard.facts.currentVersion}
+              {PT_BR.app.updateResultCard.facts.currentVersion}
             </dt>
             <dd className="app-inspect__fact-value">{result.update.currentVersion}</dd>
           </div>
           <div className="app-inspect__fact">
             <dt className="app-inspect__fact-term">
-              {PT_PT.app.updateResultCard.facts.publishedVersion}
+              {PT_BR.app.updateResultCard.facts.publishedVersion}
             </dt>
             <dd className="app-inspect__fact-value">{result.update.version}</dd>
           </div>
           <div className="app-inspect__fact">
-            <dt className="app-inspect__fact-term">{PT_PT.app.updateResultCard.facts.assetName}</dt>
+            <dt className="app-inspect__fact-term">{PT_BR.app.updateResultCard.facts.assetName}</dt>
             <dd className="app-inspect__fact-value">{result.update.assetName}</dd>
           </div>
           <div className="app-inspect__fact">
-            <dt className="app-inspect__fact-term">{PT_PT.app.updateResultCard.facts.assetKind}</dt>
+            <dt className="app-inspect__fact-term">{PT_BR.app.updateResultCard.facts.assetKind}</dt>
             <dd className="app-inspect__fact-value">{result.update.assetKind}</dd>
           </div>
           <div className="app-inspect__fact">
             <dt className="app-inspect__fact-term">
-              {PT_PT.app.updateResultCard.facts.publishedAt}
+              {PT_BR.app.updateResultCard.facts.publishedAt}
             </dt>
             <dd className="app-inspect__fact-value">
               {formatPublishedAt(
                 result.update.publishedAt,
-                PT_PT.app.updateResultCard.facts.notDeclared,
+                PT_BR.app.updateResultCard.facts.notDeclared,
               )}
             </dd>
           </div>
         </dl>
         {result.update.notes !== null && (
           <p className="app-result__cause app-update__notes">
-            <span className="app-result__cause-term">{PT_PT.app.updateResultCard.notesLabel} </span>
+            <span className="app-result__cause-term">{PT_BR.app.updateResultCard.notesLabel} </span>
             {result.update.notes}
           </p>
         )}
@@ -1339,13 +1345,13 @@ export function UpdateResultCard({
           {installState.kind === 'idle' && (
             <div className="app-update__actions">
               <Button type="button" onClick={onRequestInstall} disabled={checking}>
-                {PT_PT.app.updateResultCard.installButton}
+                {PT_BR.app.updateResultCard.installButton}
               </Button>
             </div>
 
             {legacyFailure && (
               <div className="ovb-card ovb-card--error" role="alert">
-                <h3 className="ovb-card__title">{PT_PT.app.verificationFailureCard.title}</h3>
+                <h3 className="ovb-card__title">{PT_BR.app.verificationFailureCard.title}</h3>
                 <p className="ovb-text-muted">{legacyFailure.summary}</p>
               </div>
             )}
@@ -1353,11 +1359,11 @@ export function UpdateResultCard({
             {legacyReport && (
               <div className="ovb-card" data-testid="legacy-attestation-report">
                 <div className="ovb-card__header ovb-card__header--bordered">
-                  <h2 className="ovb-card__title">{PT_PT.app.reportCard.title}</h2>
+                  <h2 className="ovb-card__title">{PT_BR.app.reportCard.title}</h2>
                   <Badge status={legacyReport.ok ? 'verified' : 'error'}>
                     {legacyReport.ok
-                      ? PT_PT.app.reportCard.verdicts.verified
-                      : PT_PT.app.reportCard.verdicts.error}
+                      ? PT_BR.app.reportCard.verdicts.verified
+                      : PT_BR.app.reportCard.verdicts.error}
                   </Badge>
                 </div>
                 <ol className="ovb-phases">
@@ -1369,8 +1375,8 @@ export function UpdateResultCard({
                           <span className="ovb-phase__label">{stage.label}</span>
                           <Badge status={passed ? 'verified' : 'error'}>
                             {passed
-                              ? PT_PT.app.reportCard.stagePassed
-                              : PT_PT.app.reportCard.stageFailed}
+                              ? PT_BR.app.reportCard.stagePassed
+                              : PT_BR.app.reportCard.stageFailed}
                           </Badge>
                         </div>
                       </li>

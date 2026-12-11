@@ -1,23 +1,23 @@
 /**
- * Utilitários de formatação em `pt-PT` para valores técnicos apresentados na
- * consola de verificação (tamanhos de modelos GGUF, contagens do cabeçalho e
+ * Utilitários de formatação em `pt-BR` para valores técnicos apresentados no
+ * console de verificação (tamanhos de modelos GGUF, contagens do cabeçalho e
  * carimbos temporais de publicações).
  */
 
 const BYTE_UNITS = ['B', 'KiB', 'MiB', 'GiB', 'TiB'] as const;
 
-const integerFormatter = new Intl.NumberFormat('pt-PT', {
+const integerFormatter = new Intl.NumberFormat('pt-BR', {
   maximumFractionDigits: 0,
   useGrouping: 'always',
 });
 
-const decimalFormatter = new Intl.NumberFormat('pt-PT', {
+const decimalFormatter = new Intl.NumberFormat('pt-BR', {
   minimumFractionDigits: 2,
   maximumFractionDigits: 2,
   useGrouping: 'always',
 });
 
-const dateTimeFormatter = new Intl.DateTimeFormat('pt-PT', {
+const dateTimeFormatter = new Intl.DateTimeFormat('pt-BR', {
   day: 'numeric',
   month: 'short',
   year: 'numeric',
@@ -27,10 +27,10 @@ const dateTimeFormatter = new Intl.DateTimeFormat('pt-PT', {
 
 /**
  * Formata um número inteiro de bytes em unidades binárias legíveis (`KiB`,
- * `MiB`, `GiB`, `TiB`) segundo `pt-PT`, preservando o valor exacto em bytes
- * entre parêntesis para auditabilidade.
+ * `MiB`, `GiB`, `TiB`) segundo `pt-BR`, preservando o valor exato em bytes
+ * entre parênteses para auditabilidade.
  *
- * Exemplo: `4_638_564_680` → `"4,32 GiB (4 638 564 680 bytes)"`.
+ * Exemplo: `4_638_564_680` → `"4,32 GiB (4.638.564.680 bytes)"`.
  */
 export function formatByteCount(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes < 0) {
@@ -57,7 +57,7 @@ export function formatByteCount(bytes: number): string {
 
 /**
  * Formata contagens inteiras (tensores, pares chave-valor, etc.) com separador
- * de milhares `pt-PT`, mantendo o rótulo de ausência para `null`.
+ * de milhares `pt-BR`, mantendo o rótulo de ausência para `null`.
  */
 export function formatLocaleCount(value: number | null, absentLabel = 'ausente'): string {
   if (value === null || !Number.isFinite(value)) {
@@ -67,7 +67,7 @@ export function formatLocaleCount(value: number | null, absentLabel = 'ausente')
 }
 
 /**
- * Formata uma data ISO-8601 em formato local `pt-PT` legível.
+ * Formata uma data ISO-8601 em formato local `pt-BR` legível.
  *
  * - `null` ou string vazia → `notDeclaredLabel` (`'não declarado'`).
  * - String inválida ou não interpretável → devolve o texto original intacto.

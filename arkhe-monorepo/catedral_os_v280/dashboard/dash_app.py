@@ -49,6 +49,90 @@ MODEBAR_STYLE: Dict[str, str] = {
 
 DEFAULT_CAMERA_EYE: Dict[str, float] = {"x": 1.45, "y": 1.45, "z": 0.95}
 
+_FALLBACK_PTBR_MESSAGES: Dict[str, str] = {
+    "common.a11y_controls_label": "Controles de atualização e acessibilidade",
+    "common.metrics": "Métricas",
+    "catedral.v280.camera_active": "Câmera ativa: {label}",
+    "catedral.v280.camera_active_default": "Câmera ativa: Vista Padrão",
+    "catedral.v280.camera_preset_default": "Vista Padrão",
+    "catedral.v280.camera_preset_top": "Vista Superior",
+    "catedral.v280.camera_preset_front": "Vista Frontal",
+    "catedral.v280.camera_preset_side": "Vista Lateral",
+    "catedral.v280.camera_preset_rotate_left": "Girar Esquerda",
+    "catedral.v280.camera_preset_rotate_right": "Girar Direita",
+    "catedral.v280.camera_preset_reset": "Redefinir",
+    "catedral.v280.camera_toolbar_aria": "Controles de câmera 3D",
+    "catedral.v280.coherence_phi": "Coerência Phi",
+    "catedral.v280.empty_table": "Nenhum dado de grade disponível.",
+    "catedral.v280.graph_aria": "Gráfico de superfície 3D de Coerência Phi com Phi_total igual a {phi}",
+    "catedral.v280.handovers_label": "Handovers:",
+    "catedral.v280.interval_1s": "Intervalo: 1s",
+    "catedral.v280.interval_2s": "Intervalo: 2s",
+    "catedral.v280.interval_5s": "Intervalo: 5s",
+    "catedral.v280.interval_10s": "Intervalo: 10s",
+    "catedral.v280.interval_label": "Intervalo:",
+    "catedral.v280.interval_paused": "Intervalo: Pausado",
+    "catedral.v280.ledger_alert": "Alerta crítico: integridade do ledger comprometida (chain_ok = False).",
+    "catedral.v280.ledger_intact_label": "Ledger íntegro:",
+    "catedral.v280.metrics_aria": "Métricas do sistema",
+    "catedral.v280.no": "NÃO",
+    "catedral.v280.page_title": "Catedral OS — Painel do Túnel de Coerência",
+    "catedral.v280.pause_updates": "Pausar atualizações",
+    "catedral.v280.phi_star_label": "Phi* (alvo):",
+    "catedral.v280.phi_total_label": "Phi_total:",
+    "catedral.v280.refresh_now": "Atualizar agora",
+    "catedral.v280.resume_updates": "Retomar atualizações",
+    "catedral.v280.status_active": "Status: Atualizações ativas ({seconds}s)",
+    "catedral.v280.status_active_default": "Status: Atualizações ativas (1s)",
+    "catedral.v280.status_paused": "Status: Atualizações pausadas",
+    "catedral.v280.summary_empty": "Superfície 3D de Coerência Phi (Phi_total = {phi}): sem dados disponíveis na grade.",
+    "catedral.v280.summary_stats": "Superfície 3D {rows}x{cols} de Coerência Phi: média {mean}, mínimo {min}, máximo {max}.",
+    "catedral.v280.table_caption": "Valores de Coerência Phi na grade {rows}x{cols} (eixos Y e X)",
+    "catedral.v280.table_caption_empty": "Valores de Coerência Phi (grade vazia)",
+    "catedral.v280.table_region_aria": "Tabela rolável de Coerência Phi",
+    "catedral.v280.table_summary": "Dados da grade {rows}x{cols} (Coerência Phi)",
+    "catedral.v280.table_summary_empty": "Dados da grade (Coerência Phi)",
+    "catedral.v280.tunnel_heading": "Túnel de Coerência 3D — Phi_total = {phi}",
+    "catedral.v280.warp_label": "Warp:",
+    "catedral.v280.yes": "SIM",
+}
+
+
+def _load_ptbr_messages() -> Dict[str, str]:
+    """Carrega rótulos pt-BR dos catálogos externos common.pt-BR.json e catedral.pt-BR.json."""
+    messages = dict(_FALLBACK_PTBR_MESSAGES)
+    repo_root = Path(__file__).resolve().parents[3]
+    catalogs_dir = repo_root / "i18n" / "catalogs"
+    for filename in ("common.pt-BR.json", "catedral.pt-BR.json"):
+        catalog_path = catalogs_dir / filename
+        if catalog_path.is_file():
+            try:
+                data = json.loads(catalog_path.read_text(encoding="utf-8"))
+                if isinstance(data, dict) and isinstance(data.get("messages"), dict):
+                    for key, value in data["messages"].items():
+                        if isinstance(value, str):
+                            messages[key] = value
+            except Exception as exc:  # pragma: no cover - fallback seguro
+                logger.warning("Falha ao carregar catálogo %s: %s", catalog_path, exc)
+    return messages
+
+
+PTBR_MESSAGES: Dict[str, str] = _load_ptbr_messages()
+
+
+def _t(key: str, **kwargs: Any) -> str:
+    template = PTBR_MESSAGES.get(key, key)
+    return template.format(**kwargs) if kwargs else template
+
+
+_PRESET_DEFAULT: str = _t("catedral.v280.camera_preset_default")
+_PRESET_TOP: str = _t("catedral.v280.camera_preset_top")
+_PRESET_FRONT: str = _t("catedral.v280.camera_preset_front")
+_PRESET_SIDE: str = _t("catedral.v280.camera_preset_side")
+_PRESET_ROTATE_LEFT: str = _t("catedral.v280.camera_preset_rotate_left")
+_PRESET_ROTATE_RIGHT: str = _t("catedral.v280.camera_preset_rotate_right")
+_PRESET_RESET: str = _t("catedral.v280.camera_preset_reset")
+
 CAMERA_PRESET_ORDER: Tuple[str, ...] = (
     "Vista Padrão",
     "Vista Superior",
@@ -70,11 +154,11 @@ CAMERA_PRESET_EYES: Dict[str, Dict[str, float]] = {
 CAMERA_ROTATION_STEP_RAD: float = 0.35
 
 UPDATE_INTERVAL_OPTIONS: Tuple[Dict[str, Any], ...] = (
-    {"label": "Intervalo: 1s", "value": 1000},
-    {"label": "Intervalo: 2s", "value": 2000},
-    {"label": "Intervalo: 5s", "value": 5000},
-    {"label": "Intervalo: 10s", "value": 10000},
-    {"label": "Intervalo: Pausado", "value": 0},
+    {"label": _t("catedral.v280.interval_1s"), "value": 1000},
+    {"label": _t("catedral.v280.interval_2s"), "value": 2000},
+    {"label": _t("catedral.v280.interval_5s"), "value": 5000},
+    {"label": _t("catedral.v280.interval_10s"), "value": 10000},
+    {"label": _t("catedral.v280.interval_paused"), "value": 0},
 )
 DEFAULT_UPDATE_INTERVAL_MS: int = 1000
 LEDGER_ALERT_MESSAGE: str = (
@@ -250,10 +334,10 @@ def compute_camera_eye(
 ) -> Tuple[Dict[str, float], str]:
     """Calcula a nova posicao da camera 3D e o rotulo ativo para um preset."""
     eye = dict(current_eye or DEFAULT_CAMERA_EYE)
-    if preset in ("Girar Esquerda", "Girar Direita"):
+    if preset in (_PRESET_ROTATE_LEFT, _PRESET_ROTATE_RIGHT):
         angle = (
             CAMERA_ROTATION_STEP_RAD
-            if preset == "Girar Esquerda"
+            if preset == _PRESET_ROTATE_LEFT
             else -CAMERA_ROTATION_STEP_RAD
         )
         cos_a = math.cos(angle)
@@ -373,6 +457,7 @@ def _render_static_table_html(table_data: Dict[str, Any]) -> str:
             f'<tr><th scope="row">{html_escape.escape(row_label)}</th>{cells}</tr>'
         )
     tbody_html = "\n".join(row_trs)
+    table_region_aria = html_escape.escape(_t("catedral.v280.table_region_aria"))
     return (
         '<details class="data-disclosure">\n'
         f"    <summary>{summary_label}</summary>\n"
@@ -403,6 +488,8 @@ def _render_static_camera_toolbar_html() -> str:
             f'<button type="button" class="camera-btn{active_cls}" '
             f'data-preset="{escaped}" aria-pressed="{pressed}">{escaped}</button>'
         )
+    toolbar_aria = html_escape.escape(_t("catedral.v280.camera_toolbar_aria"))
+    camera_active_default = html_escape.escape(_t("catedral.v280.camera_active_default"))
     return (
         '<div class="toolbar-row">\n'
         '    <div class="camera-toolbar" role="toolbar" aria-label="Controles de câmera 3D">\n'
