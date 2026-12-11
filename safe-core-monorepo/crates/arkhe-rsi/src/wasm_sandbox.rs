@@ -169,6 +169,13 @@ impl WasmSandboxEvaluator {
 /// Cargo 1.100+ `target/<profile>/build/<pkg>/<hash>/out/` (4 levels up),
 /// while `[[bin]]` targets live in `target/<profile>/`.
 fn find_runner_binary() -> Result<PathBuf, RsiError> {
+    if let Some(path) = std::env::var_os("CARGO_BIN_EXE_arkhe-rsi-wasm-sandbox-runner") {
+        let candidate = PathBuf::from(path);
+        if candidate.is_file() {
+            return Ok(candidate);
+        }
+    }
+
     let current = std::env::current_exe()
         .map_err(|e| RsiError::Backend(format!("failed to locate the current executable: {e}")))?;
     let binary_name = format!("{RUNNER_BINARY_NAME}{}", std::env::consts::EXE_SUFFIX);
