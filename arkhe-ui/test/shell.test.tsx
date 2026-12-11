@@ -102,6 +102,10 @@ describe('TopNav', () => {
   it('mostra a identidade do sistema', () => {
     const { container } = render(<TopNav />);
     expect(texto(container)).toContain('ARKHE // OS');
+    expect(texto(container)).toContain('Raiz de confiança validada');
+    expect((q(container, '[data-testid="topnav-search"]') as HTMLInputElement).placeholder).toBe(
+      'Pesquisar no registo…',
+    );
   });
 
   it('desenha sempre os dois badges de integridade, mesmo sem estado', () => {

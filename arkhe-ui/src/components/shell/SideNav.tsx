@@ -1,5 +1,5 @@
 import type * as React from 'react';
-
+import { PT_PT } from '../../i18n/pt-PT';
 import { cn } from '../../lib/cn';
 import { TEXT } from './text';
 
@@ -16,16 +16,16 @@ import { TEXT } from './text';
  * binária, não uma gradação.
  */
 export const NAV_TABS = [
-  { id: 'overview', label: 'Visão Geral' },
-  { id: 'artifacts', label: 'Artefatos' },
-  { id: 'models', label: 'Modelos' },
-  { id: 'ledger', label: 'Ledger' },
-  { id: 'gates', label: 'Gates' },
-  { id: 'forensics', label: 'Forense' },
-  { id: 'wormgraph', label: 'WormGraph' },
-  { id: 'network', label: 'Rede' },
-  { id: 'keys', label: 'Chaves' },
-  { id: 'settings', label: 'Configuração' },
+  { id: 'overview', label: PT_PT.shell.sideNav.tabs.overview },
+  { id: 'artifacts', label: PT_PT.shell.sideNav.tabs.artifacts },
+  { id: 'models', label: PT_PT.shell.sideNav.tabs.models },
+  { id: 'ledger', label: PT_PT.shell.sideNav.tabs.ledger },
+  { id: 'gates', label: PT_PT.shell.sideNav.tabs.gates },
+  { id: 'forensics', label: PT_PT.shell.sideNav.tabs.forensics },
+  { id: 'wormgraph', label: PT_PT.shell.sideNav.tabs.wormgraph },
+  { id: 'network', label: PT_PT.shell.sideNav.tabs.network },
+  { id: 'keys', label: PT_PT.shell.sideNav.tabs.keys },
+  { id: 'settings', label: PT_PT.shell.sideNav.tabs.settings },
 ] as const;
 
 export type NavTabId = (typeof NAV_TABS)[number]['id'];
@@ -49,7 +49,7 @@ export function SideNav({
   return (
     <nav
       data-slot="side-nav"
-      aria-label="Navegação do sistema"
+      aria-label={PT_PT.shell.sideNav.ariaLabel}
       className={cn(
         'flex w-52 shrink-0 flex-col gap-1 border-r border-border-default bg-panel p-3',
         className,

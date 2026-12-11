@@ -39,6 +39,8 @@
  */
 import { invoke, isTauri } from '@tauri-apps/api/core';
 
+import { PT_PT } from '../i18n/pt-PT';
+
 /** O nome do comando, registado em `src-tauri/src/lib.rs`. */
 const INSPECT_COMMAND = 'inspect_gguf_model';
 
@@ -194,8 +196,7 @@ export async function inspectGgufModel(path: string): Promise<InspectionResult> 
   if (inspection === null) {
     return {
       kind: 'failed',
-      message:
-        'a resposta de `inspect_gguf_model` não tem a forma declarada — não é interpretada em vez de adivinhada',
+      message: PT_PT.errors.adapter.ggufUnexpectedShape,
     };
   }
 

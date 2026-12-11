@@ -1,6 +1,6 @@
 import { Hexagon, Lock, Search, Shield, Terminal } from 'lucide-react';
 import * as React from 'react';
-
+import { PT_PT } from '../../i18n/pt-PT';
 import { cn } from '../../lib/cn';
 import { IconButton } from '../primitives/IconButton';
 import { StatusBadge } from '../primitives/StatusBadge';
@@ -55,7 +55,7 @@ export function TopNav({
   onSearch,
   ...props
 }: TopNavProps) {
-  const rotuloRaiz = rootLabel ?? '[ED25519: ROOT VALIDATED]';
+  const rotuloRaiz = rootLabel ?? PT_PT.shell.topNav.rootValidated;
   const mobileSearchId = React.useId();
   const [mobileSearchOpen, setMobileSearchOpen] = React.useState(false);
 
@@ -123,7 +123,7 @@ export function TopNav({
         <div className="order-1 flex shrink-0 items-center gap-1.5 whitespace-nowrap">
           <Hexagon className="size-4 shrink-0 text-brand" strokeWidth={2} aria-hidden="true" />
           <span className={cn(TEXT.label, 'font-bold tracking-[0.2em] text-brand')}>
-            {'ARKHE // OS'}
+            {PT_PT.shell.brand}
           </span>
         </div>
 
@@ -141,7 +141,7 @@ export function TopNav({
         {/* biome-ignore lint/a11y/useSemanticElements: intentional form with search landmark role */}
         <form
           role="search"
-          aria-label="Pesquisar no sistema"
+          aria-label={PT_PT.shell.topNav.searchAriaLabel}
           className="hidden min-w-0 flex-1 items-center gap-2 lg:order-4 lg:flex"
           onSubmit={handleSearchSubmit}
         >
@@ -156,8 +156,8 @@ export function TopNav({
               name="query"
               type="search"
               data-testid="topnav-search"
-              aria-label="Pesquisar no sistema"
-              placeholder="QUERY_MERKLE_LOG: index=[1..142] || leaf_hash…"
+              aria-label={PT_PT.shell.topNav.searchAriaLabel}
+              placeholder={PT_PT.shell.topNav.searchPlaceholder}
               className={cn(
                 TEXT.codeSm,
                 'w-full min-w-0 border-none bg-transparent p-0 text-fg outline-none',
@@ -183,7 +183,7 @@ export function TopNav({
             status={hitlStatus === 'error' ? 'error' : 'pending'}
             data-testid="topnav-hitl"
           >
-            HITL OVERRIDE [FAIL-CLOSED]
+            {PT_PT.shell.topNav.hitlOverride}
           </StatusBadge>
         </div>
 
@@ -191,10 +191,10 @@ export function TopNav({
           <IconButton
             ref={mobileSearchTriggerRef}
             data-testid="topnav-search-toggle"
-            aria-label="Pesquisar no sistema"
+            aria-label={PT_PT.shell.topNav.searchAriaLabel}
             aria-expanded={mobileSearchOpen}
             aria-controls={mobileSearchId}
-            title="Pesquisar no sistema"
+            title={PT_PT.shell.topNav.searchAriaLabel}
             className={cn(
               'lg:hidden',
               mobileSearchOpen && 'border border-brand bg-control text-brand',
@@ -249,8 +249,8 @@ export function TopNav({
               name="query"
               type="search"
               data-testid="topnav-mobile-search"
-              aria-label="Pesquisar no sistema"
-              placeholder="QUERY_MERKLE_LOG: index=[1..142] || leaf_hash…"
+              aria-label={PT_PT.shell.topNav.searchAriaLabel}
+              placeholder={PT_PT.shell.topNav.searchPlaceholder}
               className={cn(
                 TEXT.codeSm,
                 'w-full min-w-0 border-none bg-transparent p-0 text-fg outline-none',
@@ -260,7 +260,7 @@ export function TopNav({
             <button
               type="button"
               data-testid="topnav-mobile-search-close"
-              aria-label="Fechar pesquisa"
+              aria-label={PT_PT.shell.topNav.closeSearchAriaLabel}
               onClick={() => closeMobileSearch(true)}
               className={cn(
                 TEXT.labelXs,
