@@ -33,11 +33,11 @@
 //! Nenhuma função daqui falha de forma abrupta: entrada malformada vira um
 //! relatório com `ok: false` e a causa, exatamente como na casca wasm.
 
-use arkhe_verify_wasm::encoding::{decode_fixed_hex, PUBLIC_KEY_HEX_LEN};
+use arkhe_verify_wasm::encoding::{decode_fixed_hex, encode_hex, PUBLIC_KEY_HEX_LEN};
 use arkhe_verify_wasm::{
-    attestation, count_valid_witnesses, sha256_hex, verify_inclusion_inner, verify_sha256_inner,
-    verify_signature_inner, verify_witness_quorum_inner, AttestationReport, TrustRoot,
-    VerifyError, WitnessJson,
+    attestation, check_witness_quorum_count, count_valid_witnesses, sha256_bytes,
+    verify_inclusion_inner, verify_sha256_digest, verify_signature_inner, AttestationReport,
+    TrustRoot, VerifyError, WitnessJson,
 };
 
 use crate::report::{InclusionReport, QuorumReport, Sha256Report, SignatureReport};
@@ -49,11 +49,12 @@ use crate::report::{InclusionReport, QuorumReport, Sha256Report, SignatureReport
 /// calculado é reportado de qualquer forma, porque ele existe mesmo quando o
 /// declarado não é hex.
 pub fn verify_sha256(data: &[u8], expected_hex: &str) -> Sha256Report {
-    let outcome = verify_sha256_inner(data, expected_hex);
+    let digest = sha256_bytes(data);
+    let outcome = verify_sha256_digest(&digest, expected_hex);
     Sha256Report {
         ok: outcome.is_ok(),
         expected_hex: expected_hex.to_string(),
-        computed_hex: sha256_hex(data),
+        computed_hex: encode_hex(&digest),
         error: outcome.err().map(|err| err.to_string()),
     }
 }
@@ -131,7 +132,7 @@ pub fn verify_witness_quorum(
     // Contado antes do veredito, e reportado mesmo quando o limiar pedido é
     // inválido: é a informação que o `bool` da casca wasm descarta.
     let valid_witnesses = count_valid_witnesses(subject, witnesses, trust_root);
-    let outcome = verify_witness_quorum_inner(subject, witnesses, trust_root, threshold);
+    let outcome = check_witness_quorum_count(valid_witnesses, threshold);
     QuorumReport {
         ok: outcome.is_ok(),
         valid_witnesses,
@@ -243,6 +244,22 @@ mod tests {
             "o digest calculado existe mesmo quando o declarado é inválido"
         );
         assert!(report.error.expect("causa").contains("hex"));
+    }
+
+    #[test]
+    fn sha256_reports_digest_mismatch_with_expected_and_computed_hex() {
+        let wrong = "00".repeat(32);
+        let report = verify_sha256(b"abc", &wrong);
+        assert!(!report.ok);
+        assert_eq!(report.expected_hex, wrong);
+        assert_eq!(
+            report.computed_hex,
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        assert_eq!(
+            report.error.as_deref(),
+            Some("digest SHA-256 não confere com o declarado")
+        );
     }
 
     // --- signature ---------------------------------------------------------

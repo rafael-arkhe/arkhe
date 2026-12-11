@@ -70,13 +70,24 @@ impl Sha256Hasher {
 /// de qualquer forma ao devolver `true`/`false`. A verificação que sim
 /// depende de segredo (a assinatura) usa a checagem em tempo constante da
 /// `ed25519-dalek`.
-pub fn verify_sha256_inner(data: &[u8], expected_hex: &str) -> Result<(), VerifyError> {
+pub fn verify_sha256_digest(
+    digest: &[u8; SHA256_LEN],
+    expected_hex: &str,
+) -> Result<(), VerifyError> {
     let expected = decode_fixed_hex::<SHA256_LEN>(expected_hex)?;
-    if sha256_bytes(data) == expected {
+    if digest == &expected {
         Ok(())
     } else {
         Err(VerifyError::DigestMismatch)
     }
+}
+
+/// Confere `SHA-256(data)` contra `expected_hex`.
+///
+/// Delega a comparação a [`verify_sha256_digest`], calculando o digest de
+/// `data` uma única vez.
+pub fn verify_sha256_inner(data: &[u8], expected_hex: &str) -> Result<(), VerifyError> {
+    verify_sha256_digest(&sha256_bytes(data), expected_hex)
 }
 
 #[cfg(test)]
