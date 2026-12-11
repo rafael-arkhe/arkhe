@@ -106,7 +106,7 @@ describe('App — FileDropzone, auto-classificação e editor manual de JSON', (
     expect(container.textContent).toContain('attestation.json');
     expect(container.textContent).toContain('trust-root.json');
     expect(container.textContent).toContain('Atestação');
-    expect(container.textContent).toContain('Trust root');
+    expect(container.textContent).toContain('Raiz de confiança');
     expect(submitButton.disabled).toBe(false);
 
     const form = container.querySelector('main form')!;
