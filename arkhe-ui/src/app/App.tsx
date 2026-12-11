@@ -84,6 +84,7 @@ export function App() {
   const [intakeAnnouncement, setIntakeAnnouncement] = useState('');
   const [manualOpen, setManualOpen] = useState(false);
   const [report, setReport] = useState<AttestationReport | null>(null);
+  const [reportAnnouncementSeq, setReportAnnouncementSeq] = useState(0);
   const [failure, setFailure] = useState<string | null>(null);
 
   // O núcleo nativo é uma capacidade do ambiente, não um estado que a app
@@ -262,6 +263,12 @@ export function App() {
       setChecking(false);
     });
   }, [checking]);
+
+  const reportStatus = failure === null && report !== null ? formatReportStatus(report) : '';
+  const inspectionStatus =
+    !inspecting && inspection !== null ? formatInspectionStatus(inspection) : '';
+  const updateStatus =
+    !checking && updateCheck !== null ? formatUpdateCheckStatus(updateCheck) : '';
 
   return (
     <div className="app">
@@ -581,7 +588,7 @@ const VERDICTS = {
   error: { status: 'error', label: 'Rejeitada' },
 } as const;
 
-function ReportCard({ report }: { report: AttestationReport }) {
+function getReportVerdict(report: AttestationReport) {
   const failed = STAGES.filter((stage) => !report[stage.key]).length;
   const verdict = report.ok
     ? VERDICTS.verified
@@ -590,18 +597,14 @@ function ReportCard({ report }: { report: AttestationReport }) {
       : VERDICTS.partial;
 
   return (
-    <Card role="status" aria-live="polite">
+    <Card>
       <CardHeader>
         <div className="app-result__heading">
           <CardTitle as="h2">Resultado</CardTitle>
           {/* O texto do badge carrega o significado; a cor só reforça. */}
           <Badge status={verdict.status}>{verdict.label}</Badge>
         </div>
-        <CardDescription>
-          {report.ok
-            ? 'Os quatro estágios do pipeline concordam.'
-            : `${failed} de ${STAGES.length} estágios falharam.`}
-        </CardDescription>
+        <CardDescription>{summary}</CardDescription>
       </CardHeader>
       <CardContent>
         <ul className="app-result__stages">
@@ -640,7 +643,7 @@ function ReportCard({ report }: { report: AttestationReport }) {
 function InspectionCard({ result }: { result: InspectionResult }) {
   if (result.kind === 'unavailable') {
     return (
-      <Card variant="surface" role="status">
+      <Card variant="surface">
         <CardHeader>
           <CardTitle as="h2">Inspecção indisponível</CardTitle>
           <CardDescription>
@@ -697,7 +700,7 @@ function InspectionReportCard({ inspection }: { inspection: ModelInspection }) {
   const { header } = inspection;
 
   return (
-    <Card role="status" aria-live="polite">
+    <Card>
       <CardHeader>
         <div className="app-result__heading">
           <CardTitle as="h2">Inspecção do modelo</CardTitle>
@@ -759,8 +762,8 @@ function InspectionReportCard({ inspection }: { inspection: ModelInspection }) {
  * (`current` e `no-release`). Com os relays a não responder, o `check()`
  * rejeita; apresentar isso como "está actualizado" seria trocar "não consegui
  * perguntar" por "confirmei que não há nada" — a única resposta que este ecrã
- * não pode dar. Os cartões de erro usam `role="alert"` e os restantes
- * `role="status"`, como os outros resultados da app.
+ * não pode dar. Os cartões de erro usam `role="alert"`, enquanto os restantes
+ * desfechos são anunciados pela região live pré-montada com `role="status"`.
  *
  * `no-release` tem cartão próprio por uma segunda razão, mais fina: o plugin
  * devolve `Ok(None)` tanto para "nada publicado" como para "nenhum asset serve
@@ -811,7 +814,7 @@ function UpdateResultCard({ result }: { result: UpdateCheck }) {
 
   if (result.kind === 'unavailable') {
     return (
-      <Card variant="surface" role="status">
+      <Card variant="surface">
         <CardHeader>
           <div className="app-result__heading">
             <CardTitle as="h2">Consulta indisponível</CardTitle>
@@ -830,7 +833,7 @@ function UpdateResultCard({ result }: { result: UpdateCheck }) {
 
   if (result.kind === 'no-release') {
     return (
-      <Card variant="surface" role="status">
+      <Card variant="surface">
         <CardHeader>
           <div className="app-result__heading">
             <CardTitle as="h2">Nada publicado</CardTitle>
@@ -851,7 +854,7 @@ function UpdateResultCard({ result }: { result: UpdateCheck }) {
   const available = result.kind === 'available';
 
   return (
-    <Card role="status" aria-live="polite">
+    <Card>
       <CardHeader>
         <div className="app-result__heading">
           <CardTitle as="h2">{available ? 'Actualização disponível' : 'Sem novidade'}</CardTitle>
