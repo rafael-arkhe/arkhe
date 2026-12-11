@@ -1,8 +1,10 @@
 //! O grafo causal append-only e a sua cadeia de hashes.
 
+use std::collections::HashMap;
+
 use arkhe_core::hash::blake3_hash;
 use arkhe_core::ArkheHash;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::error::WormGraphError;
 use crate::types::{Edge, Entry, Node, WormEntry};
@@ -109,9 +111,32 @@ impl NodeFilter {
 /// estabelecida por verificação, não pelo construtor, e é justamente isso que
 /// torna a adulteração *detectável* em vez de apenas impossível de escrever
 /// por esta API.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize)]
 pub struct WormGraph {
     entries: Vec<WormEntry>,
+    #[serde(skip)]
+    node_index: HashMap<String, usize>,
+}
+
+impl PartialEq for WormGraph {
+    fn eq(&self, other: &Self) -> bool {
+        self.entries == other.entries
+    }
+}
+
+#[derive(Deserialize)]
+struct WormGraphRepr {
+    entries: Vec<WormEntry>,
+}
+
+impl<'de> Deserialize<'de> for WormGraph {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let repr = WormGraphRepr::deserialize(deserializer)?;
+        Ok(Self::from_entries(repr.entries))
+    }
 }
 
 impl WormGraph {
@@ -125,7 +150,16 @@ impl WormGraph {
     /// Não valida nada — chame [`WormGraph::verify_chain`] em seguida. Ver a
     /// nota de integridade em [`WormGraph`].
     pub fn from_entries(entries: Vec<WormEntry>) -> Self {
-        Self { entries }
+        let mut node_index = HashMap::new();
+        for (index, entry) in entries.iter().enumerate() {
+            if let Some(node) = entry.as_node() {
+                node_index.entry(node.id.clone()).or_insert(index);
+            }
+        }
+        Self {
+            entries,
+            node_index,
+        }
     }
 
     /// Anexa um nó e devolve o hash da nova entrada.
@@ -160,7 +194,8 @@ impl WormGraph {
     /// tudo-ou-nada, então uma falha de serialização não deixa uma entrada
     /// sem hash válido na cadeia.
     fn append(&mut self, entry: Entry) -> Result<ArkheHash, WormGraphError> {
-        let sequence = self.entries.len() as u64;
+        let index = self.entries.len();
+        let sequence = index as u64;
         let prev_hash = self.head_hash();
         let hash = Self::chain_hash(sequence, &prev_hash, &entry)?;
         self.entries.push(WormEntry {
@@ -169,6 +204,9 @@ impl WormGraph {
             hash,
             entry,
         });
+        if let Some(node) = self.entries[index].as_node() {
+            self.node_index.entry(node.id.clone()).or_insert(index);
+        }
         Ok(hash)
     }
 
@@ -282,12 +320,15 @@ impl WormGraph {
 
     /// `true` se existe um nó com este `id`.
     pub fn has_node(&self, id: &str) -> bool {
-        self.nodes().any(|node| node.id == id)
+        self.node_index.contains_key(id)
     }
 
     /// O nó com este `id`, se existir.
     pub fn node(&self, id: &str) -> Option<&Node> {
-        self.nodes().find(|node| node.id == id)
+        self.node_index
+            .get(id)
+            .and_then(|&index| self.entries.get(index))
+            .and_then(WormEntry::as_node)
     }
 
     /// Itera sobre todos os nós, na ordem em que foram anexados.
@@ -725,5 +766,88 @@ mod tests {
             restored.verify_chain(),
             Err(WormGraphError::HashMismatch { index: 0 })
         );
+    }
+
+    // --- índice de nós -----------------------------------------------------
+
+    #[test]
+    fn from_entries_indexes_nodes_for_lookup() {
+        let original = sample_graph();
+        let rebuilt = WormGraph::from_entries(original.entries().to_vec());
+
+        assert!(rebuilt.has_node("alpha"));
+        assert!(rebuilt.has_node("beta"));
+        assert!(!rebuilt.has_node("gama"));
+        assert_eq!(rebuilt.node("alpha"), original.node("alpha"));
+        assert_eq!(rebuilt.node("beta"), original.node("beta"));
+        assert!(rebuilt.node("gama").is_none());
+        assert_eq!(rebuilt, original);
+    }
+
+    #[test]
+    fn json_round_trip_rebuilds_node_index_without_changing_wire_format() {
+        let graph = sample_graph();
+        let value = serde_json::to_value(&graph).expect("para Value");
+        let obj = value.as_object().expect("objeto JSON");
+        assert_eq!(obj.len(), 1);
+        assert!(obj.contains_key("entries"));
+
+        let restored: WormGraph = serde_json::from_value(value).expect("desserializa");
+        assert!(restored.has_node("alpha"));
+        assert!(restored.has_node("beta"));
+        assert!(!restored.has_node("gama"));
+        assert_eq!(restored.node("alpha"), graph.node("alpha"));
+        assert_eq!(restored.node("beta"), graph.node("beta"));
+        assert!(restored.node("gama").is_none());
+    }
+
+    #[test]
+    fn rejected_appends_do_not_mutate_node_index() {
+        let mut graph = sample_graph();
+        let original_alpha = graph.node("alpha").expect("alpha existe").clone();
+
+        assert_eq!(
+            graph.append_node(Node::new("alpha", "artifact", 9_999)),
+            Err(WormGraphError::DuplicateNode("alpha".to_string()))
+        );
+        assert_eq!(
+            graph.append_edge(Edge::new("alpha", "fantasma", "depends_on", 9_999)),
+            Err(WormGraphError::UnknownNode("fantasma".to_string()))
+        );
+
+        assert!(graph.has_node("alpha"));
+        assert!(!graph.has_node("fantasma"));
+        assert_eq!(graph.node("alpha"), Some(&original_alpha));
+        assert!(graph.node("fantasma").is_none());
+    }
+
+    #[test]
+    fn duplicate_node_ids_in_unvalidated_entries_keep_first_match() {
+        let first = Node::new("dup", "first.type", 1_000);
+        let second = Node::new("dup", "second.type", 2_000);
+
+        let entry0 = WormEntry {
+            sequence: 0,
+            prev_hash: GENESIS_HASH,
+            hash: WormGraph::chain_hash(0, &GENESIS_HASH, &Entry::Node(first.clone()))
+                .expect("hash"),
+            entry: Entry::Node(first.clone()),
+        };
+        let entry1 = WormEntry {
+            sequence: 1,
+            prev_hash: entry0.hash,
+            hash: WormGraph::chain_hash(1, &entry0.hash, &Entry::Node(second.clone()))
+                .expect("hash"),
+            entry: Entry::Node(second),
+        };
+
+        let from_entries = WormGraph::from_entries(vec![entry0, entry1]);
+        assert!(from_entries.has_node("dup"));
+        assert_eq!(from_entries.node("dup"), Some(&first));
+
+        let json = serde_json::to_string(&from_entries).expect("serializa");
+        let restored: WormGraph = serde_json::from_str(&json).expect("desserializa");
+        assert!(restored.has_node("dup"));
+        assert_eq!(restored.node("dup"), Some(&first));
     }
 }
