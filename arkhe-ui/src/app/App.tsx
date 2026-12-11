@@ -80,6 +80,14 @@ function readFileAsText(file: File): Promise<string> {
   });
 }
 
+/** Extrai o nome do ficheiro de um caminho POSIX ou Windows para o strip de confirmação. */
+function basenameFromPath(path: string): string {
+  const trimmed = path.trim();
+  if (trimmed === '') return '';
+  const parts = trimmed.split(/[\\/]+/).filter(Boolean);
+  return parts[parts.length - 1] ?? trimmed;
+}
+
 export function App() {
   const [wasm, setWasm] = useState<WasmState>({ kind: 'loading' });
   const [wasmAttempt, setWasmAttempt] = useState(0);
@@ -240,13 +248,15 @@ export function App() {
       event.preventDefault();
       if (!nativeAvailable || modelPath.trim() === '' || inspecting) return;
 
+      inspectingRef.current = true;
       setInspecting(true);
       inspectGgufModel(modelPath).then((result) => {
         setInspection(result);
+        inspectingRef.current = false;
         setInspecting(false);
       });
     },
-    [nativeAvailable, modelPath, inspecting],
+    [nativeAvailable],
   );
 
   const onCheckUpdate = useCallback(() => {
@@ -511,6 +521,17 @@ export function App() {
                 disabled={!nativeAvailable || modelPath.trim() === '' || inspecting}
               >
                 Inspecionar
+              </Button>
+              <Button type="button" variant="secondary" onClick={onLoadSample}>
+                Carregar exemplo válido
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                onClick={onTamperDemo}
+                disabled={wasm.kind !== 'ready'}
+              >
+                Simular adulteração
               </Button>
               <span className="app__hint" role="status" aria-live="polite">
                 {inspecting ? 'a ler o arquivo…' : null}

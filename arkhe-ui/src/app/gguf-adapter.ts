@@ -29,12 +29,17 @@
  * O que os dois partilham é só o idioma: resultado como união discriminada, em
  * vez de `null`s que se confundem. Ver `WasmState` em `App.tsx`.
  *
- * # O que este módulo **não** faz
+ * # O que este módulo **faz** e **não** faz
  *
- * Não abre diálogo de ficheiros: não há plugin de diálogo nem permissão de
- * filesystem configurados, portanto o caminho é escrito pelo utilizador. Não
- * valida o caminho — o comando lê qualquer caminho que lhe seja dado, com os
- * privilégios do utilizador; a nota de segurança em `src-tauri/src/lib.rs`
+ * Além de invocar `inspect_gguf_model`, expõe o selector nativo de ficheiros
+ * (`pickGgufModelFile`, via `@tauri-apps/plugin-dialog` com permissão
+ * `dialog:allow-open`) e a subscrição de arrasto nativo da janela
+ * (`subscribeGgufFileDrop`, via `@tauri-apps/api/webview`). Em ambos os casos
+ * apenas o **caminho** do ficheiro no SO passa para o frontend — os bytes do
+ * modelo nunca atravessam o heap do webview nem o IPC.
+ *
+ * Não valida o caminho — o comando lê qualquer caminho que lhe seja dado, com
+ * os privilégios do utilizador; a nota de segurança em `src-tauri/src/lib.rs`
  * explica quando é que isso deixa de ser aceitável.
  */
 import { invoke, isTauri } from '@tauri-apps/api/core';
@@ -45,6 +50,9 @@ import { PT_PT } from '../i18n/pt-PT';
 /** O nome do comando, registado em `src-tauri/src/lib.rs`. */
 const INSPECT_COMMAND = 'inspect_gguf_model';
 const VERIFY_MODEL_COMMAND = 'verify_model_attestation';
+
+/** Filtro de extensões usado pelo selector nativo de modelos GGUF. */
+const GGUF_DIALOG_FILTERS = [{ name: 'Modelos GGUF', extensions: ['gguf'] }];
 
 /**
  * O cabeçalho lido dos bytes do modelo — espelho de

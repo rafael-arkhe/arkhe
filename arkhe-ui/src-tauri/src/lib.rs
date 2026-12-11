@@ -34,9 +34,11 @@
 //! - Não expõe a atestação completa. O delegate natural seguinte é
 //!   `arkhe_verify::gguf::verify_model_attestation`, que confere a ligação
 //!   modelo ↔ atestação; esta fase expõe só a inspecção do modelo.
-//! - Não abre diálogo de ficheiros. O caminho chega como `String` do
-//!   frontend; não há permissão de filesystem nem plugin de diálogo
-//!   configurados. Ver a nota de segurança em [`inspect_gguf_model`].
+//! - O diálogo nativo de selecção de ficheiros é fornecido pelo
+//!   `tauri-plugin-dialog` (com permissão `dialog:allow-open`); o comando
+//!   [`inspect_gguf_model`] continua a receber o caminho como `String` do
+//!   frontend e lê o ficheiro em streaming no processo Rust, sem passar bytes
+//!   pelo IPC. Ver a nota de segurança em [`inspect_gguf_model`].
 //! - Não traz arte. Existe um `icons/icon.ico` **provisório** — um losango
 //!   geométrico gerado por aritmética, que existe porque o `tauri-build` o exige
 //!   em tempo de build-script no Windows. Não é um recurso de marca e tem de ser
