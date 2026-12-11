@@ -19,6 +19,12 @@ import {
   type ModelInspection,
 } from './gguf-adapter';
 import {
+  canTamperAttestationJson,
+  tamperAttestationJson,
+  VALID_SAMPLE_ATTESTATION_JSON,
+  VALID_SAMPLE_TRUST_ROOT_JSON,
+} from './sample-fixtures';
+import {
   checkForUpdate,
   updaterRuntimeAvailable,
   type UpdateCheck,
@@ -113,12 +119,10 @@ export function App() {
     setWasmAttempt((attempt) => attempt + 1);
   }, [wasm.kind]);
 
-  const onSubmit = useCallback(
-    (event: FormEvent<HTMLFormElement>) => {
-      event.preventDefault();
-      if (wasm.kind !== 'ready') return;
+  const verifyAttestationNow = useCallback(
+    (api: VerifyApi, nextAttestation: string, nextTrustRoot: string) => {
       try {
-        setReport(wasm.api.verifyAttestation(attestationJson, trustRootJson));
+        setReport(api.verifyAttestation(nextAttestation, nextTrustRoot));
         setFailure(null);
       } catch (error: unknown) {
         // O crate não lança sobre bytes não confiáveis; o que pode falhar aqui
@@ -127,8 +131,41 @@ export function App() {
         setFailure(error instanceof Error ? error.message : String(error));
       }
     },
-    [wasm, attestationJson, trustRootJson],
+    [],
   );
+
+  const onSubmit = useCallback(
+    (event: FormEvent<HTMLFormElement>) => {
+      event.preventDefault();
+      if (wasm.kind !== 'ready') return;
+      verifyAttestationNow(wasm.api, attestationJson, trustRootJson);
+    },
+    [wasm, attestationJson, trustRootJson, verifyAttestationNow],
+  );
+
+  const onLoadSample = useCallback(() => {
+    setAttestationJson(VALID_SAMPLE_ATTESTATION_JSON);
+    setTrustRootJson(VALID_SAMPLE_TRUST_ROOT_JSON);
+    if (wasm.kind === 'ready') {
+      verifyAttestationNow(wasm.api, VALID_SAMPLE_ATTESTATION_JSON, VALID_SAMPLE_TRUST_ROOT_JSON);
+    }
+  }, [wasm, verifyAttestationNow]);
+
+  const onTamperDemo = useCallback(() => {
+    if (wasm.kind !== 'ready') return;
+    const useSampleFallback =
+      attestationJson.trim() === '' || !canTamperAttestationJson(attestationJson);
+    const nextAttestation = tamperAttestationJson(
+      useSampleFallback ? VALID_SAMPLE_ATTESTATION_JSON : attestationJson,
+    );
+    const nextTrustRoot = useSampleFallback ? VALID_SAMPLE_TRUST_ROOT_JSON : trustRootJson;
+
+    setAttestationJson(nextAttestation);
+    if (useSampleFallback) {
+      setTrustRootJson(nextTrustRoot);
+    }
+    verifyAttestationNow(wasm.api, nextAttestation, nextTrustRoot);
+  }, [wasm, attestationJson, trustRootJson, verifyAttestationNow]);
 
   const canVerify = wasm.kind === 'ready' && attestationJson.trim() !== '';
 
@@ -249,9 +286,20 @@ export function App() {
               />
             </div>
           </CardContent>
-          <CardFooter>
+          <CardFooter className="app-form__actions">
             <Button type="submit" disabled={!canVerify}>
               Verificar
+            </Button>
+            <Button type="button" variant="secondary" onClick={onLoadSample}>
+              Carregar exemplo válido
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={onTamperDemo}
+              disabled={wasm.kind !== 'ready'}
+            >
+              Simular adulteração
             </Button>
             <span className="app__hint" role="status" aria-live="polite">
               {wasm.kind === 'loading' ? 'a carregar o verificador…' : null}

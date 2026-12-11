@@ -95,6 +95,10 @@
   color: var(--text-primary);
 }
 
+.app-form__actions {
+  flex-wrap: wrap;
+}
+
 /* ----------------------------------------------------------------- resultado */
 .app-result__heading {
   display: flex;
