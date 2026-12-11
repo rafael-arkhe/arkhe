@@ -6,6 +6,7 @@ use arkhe_core::{
 };
 use arkhe_governance::{PolicyBinding, PolicyResolver};
 use arkhe_verify_core::action_proof::{self, ActionProof, Trust};
+use async_trait::async_trait;
 
 pub enum Reservation {
     Acquired,
@@ -55,6 +56,47 @@ pub trait DispatchJournal {
     ) -> Result<(), String>;
 }
 
+/// Async sibling of [`DispatchJournal`] so [`CapabilityBroker`] awaits durable
+/// journal I/O without blocking async runtime worker threads.
+#[async_trait]
+pub trait AsyncDispatchJournal: Send {
+    /// Atomically consumes a caller nonce and reserves dispatch. No fallback to
+    /// an old journal that lacks nonce uniqueness is permitted.
+    async fn reserve_authenticated(
+        &mut self,
+        _caller: &str,
+        _operation: Digest32,
+        _binding: Digest32,
+        _nonce: Digest32,
+    ) -> Result<Reservation, String> {
+        Err("journal lacks atomic authenticated nonce consumption".into())
+    }
+    /// Atomic reservation plus unique closed-mandate consumption across operations.
+    /// Older journals fail closed until this capability is explicitly implemented.
+    async fn reserve_payment(
+        &mut self,
+        _caller: &str,
+        _operation: Digest32,
+        _binding: Digest32,
+        _closed_mandate: Digest32,
+    ) -> Result<Reservation, String> {
+        Err("journal lacks atomic closed-mandate consumption".into())
+    }
+    async fn reserve(
+        &mut self,
+        caller: &str,
+        operation: Digest32,
+        binding: Digest32,
+    ) -> Result<Reservation, String>;
+    async fn complete(
+        &mut self,
+        caller: &str,
+        operation: Digest32,
+        binding: Digest32,
+        receipt: &[u8],
+    ) -> Result<(), String>;
+}
+
 /// A trusted host implements this against one configured capability. The agent
 /// cannot select executable paths, URLs or credentials through a broker parameter.
 pub trait CapabilityExecutor {
@@ -72,7 +114,7 @@ pub trait CapabilityExecutor {
 
 #[cfg(feature = "sqlite-broker")]
 impl<R: PolicyResolver, X: CapabilityExecutor>
-    CapabilityBroker<R, crate::broker_sqlite::SqliteDispatchJournal, X>
+    CapabilityBroker<R, crate::broker_sqlite::AsyncSqliteDispatchJournal, X>
 {
     /// Local SQLite effects only. External effects must use reserve-before-send
     /// and preserve uncertainty, or an actual provider idempotency contract.
@@ -89,9 +131,11 @@ impl<R: PolicyResolver, X: CapabilityExecutor>
     ) -> Result<crate::broker_sqlite::TransactionalResult, String>
     where
         F: FnOnce(
-            &rusqlite::Transaction<'_>,
-            &arkhe_verify_core::policy::Action,
-        ) -> Result<Vec<u8>, String>,
+                &rusqlite::Transaction<'_>,
+                &arkhe_verify_core::policy::Action,
+            ) -> Result<Vec<u8>, String>
+            + Send
+            + 'static,
     {
         if self
             .gate
@@ -126,22 +170,27 @@ impl<R: PolicyResolver, X: CapabilityExecutor>
         let mut nonce = intent.requested_by.as_bytes().to_vec();
         nonce.extend_from_slice(&intent.request_identity.0 .0);
         let nonce = Digest32::blake3(b"AKG:BROKER:AUTH-NONCE:v1\0", &nonce);
-        self.journal.transact_authenticated(
-            &intent.requested_by,
-            intent.operation_id(),
-            binding,
-            nonce,
-            |tx| effect(tx, &request.action),
-        )
+        let action = request.action;
+        self.journal
+            .transact_authenticated(
+                &intent.requested_by,
+                intent.operation_id(),
+                binding,
+                nonce,
+                move |tx| effect(tx, &action),
+            )
+            .await
     }
 }
 
-pub struct CapabilityBroker<R: PolicyResolver, J: DispatchJournal, X: CapabilityExecutor> {
+pub struct CapabilityBroker<R: PolicyResolver, J: AsyncDispatchJournal, X: CapabilityExecutor> {
     gate: ContainmentGate<R>,
     journal: J,
     executor: X,
 }
-impl<R: PolicyResolver, J: DispatchJournal, X: CapabilityExecutor> CapabilityBroker<R, J, X> {
+impl<R: PolicyResolver, J: AsyncDispatchJournal, X: CapabilityExecutor>
+    CapabilityBroker<R, J, X>
+{
     pub fn new(gate: ContainmentGate<R>, journal: J, executor: X) -> Self {
         Self {
             gate,
@@ -192,7 +241,8 @@ impl<R: PolicyResolver, J: DispatchJournal, X: CapabilityExecutor> CapabilityBro
         let id = intent.operation_id();
         match self
             .journal
-            .reserve_payment(&intent.requested_by, id, binding, consumption)?
+            .reserve_payment(&intent.requested_by, id, binding, consumption)
+            .await?
         {
             Reservation::Replay(receipt) => return Ok(receipt),
             Reservation::Uncertain => {
@@ -202,7 +252,8 @@ impl<R: PolicyResolver, J: DispatchJournal, X: CapabilityExecutor> CapabilityBro
         }
         let receipt = self.executor.execute(intent)?;
         self.journal
-            .complete(&intent.requested_by, id, binding, &receipt)?;
+            .complete(&intent.requested_by, id, binding, &receipt)
+            .await?;
         Ok(receipt)
     }
     #[allow(clippy::too_many_arguments)]
@@ -249,9 +300,12 @@ impl<R: PolicyResolver, J: DispatchJournal, X: CapabilityExecutor> CapabilityBro
             nonce.extend_from_slice(&intent.request_identity.0 .0);
             let nonce = Digest32::blake3(b"AKG:BROKER:AUTH-NONCE:v1\0", &nonce);
             self.journal
-                .reserve_authenticated(&intent.requested_by, id, binding, nonce)?
+                .reserve_authenticated(&intent.requested_by, id, binding, nonce)
+                .await?
         } else {
-            self.journal.reserve(&intent.requested_by, id, binding)?
+            self.journal
+                .reserve(&intent.requested_by, id, binding)
+                .await?
         };
         match reservation {
             Reservation::Replay(receipt) => return Ok(receipt),
@@ -268,7 +322,8 @@ impl<R: PolicyResolver, J: DispatchJournal, X: CapabilityExecutor> CapabilityBro
             None => self.executor.execute(intent)?,
         };
         self.journal
-            .complete(&intent.requested_by, id, binding, &receipt)?;
+            .complete(&intent.requested_by, id, binding, &receipt)
+            .await?;
         Ok(receipt)
     }
 }

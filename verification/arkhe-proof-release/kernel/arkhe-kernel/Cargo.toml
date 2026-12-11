@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 rusqlite = { version = "=0.32.1", features = ["bundled"], optional = true }
+tokio = { version = "1", default-features = false, features = ["sync"], optional = true }
 uuid = { workspace = true, optional = true }
 arkhe-core = { path = "../arkhe-core" }
 arkhe-governance = { path = "../../governance/arkhe-governance" }
@@ -15,7 +16,7 @@ serde_json.workspace = true
 async-trait.workspace = true
 
 [features]
-sqlite-broker = ["dep:rusqlite", "dep:uuid"]
+sqlite-broker = ["dep:rusqlite", "dep:tokio", "dep:uuid"]
 
 [dev-dependencies]
 base64 = "0.22"
