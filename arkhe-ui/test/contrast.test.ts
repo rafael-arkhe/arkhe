@@ -98,7 +98,11 @@ interface Rgb {
   b: number;
 }
 
-function parseColor(value: string): Rgb | null {
+interface Rgba extends Rgb {
+  a: number;
+}
+
+function parseColorWithAlpha(value: string): Rgba | null {
   const hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(value);
   if (hex) {
     const h = hex[1];
@@ -113,6 +117,7 @@ function parseColor(value: string): Rgb | null {
       r: parseInt(full.slice(0, 2), 16),
       g: parseInt(full.slice(2, 4), 16),
       b: parseInt(full.slice(4, 6), 16),
+      a: 1,
     };
   }
 
@@ -121,12 +126,26 @@ function parseColor(value: string): Rgb | null {
   );
   if (fn) {
     const alpha = fn[4] === undefined ? 1 : Number(fn[4]);
-    // Cores com alfa são decorativas (contornos): não entram no cálculo.
-    if (alpha < 1) return null;
-    return { r: Number(fn[1]), g: Number(fn[2]), b: Number(fn[3]) };
+    return { r: Number(fn[1]), g: Number(fn[2]), b: Number(fn[3]), a: alpha };
   }
 
   return null;
+}
+
+/** Composição Porter-Duff source-over de uma cor com alfa sobre um fundo opaco. */
+function compositeOver(fg: Rgba, bg: Rgb): Rgb {
+  const a = fg.a;
+  return {
+    r: fg.r * a + bg.r * (1 - a),
+    g: fg.g * a + bg.g * (1 - a),
+    b: fg.b * a + bg.b * (1 - a),
+  };
+}
+
+function parseColor(value: string): Rgb | null {
+  const rgba = parseColorWithAlpha(value);
+  if (!rgba || rgba.a < 1) return null;
+  return { r: rgba.r, g: rgba.g, b: rgba.b };
 }
 
 function channelToLinear(channel8bit: number): number {
@@ -153,6 +172,19 @@ function rgbFor(theme: Theme, token: string): Rgb {
   const rgb = parseColor(resolved);
   if (!rgb) throw new Error(`Token ${token} não resolveu para cor opaca (obtido: ${resolved})`);
   return rgb;
+}
+
+function rgbaFor(theme: Theme, token: string): Rgba {
+  const resolved = resolveValue(token, theme.tokens);
+  const rgba = parseColorWithAlpha(resolved);
+  if (!rgba) throw new Error(`Token ${token} não resolveu para cor válida (obtido: ${resolved})`);
+  return rgba;
+}
+
+function contrastOverSurface(theme: Theme, fgToken: string, bgToken: string): number {
+  const bg = rgbFor(theme, bgToken);
+  const fg = compositeOver(rgbaFor(theme, fgToken), bg);
+  return contrastRatio(fg, bg);
 }
 
 // ---------------------------------------------------------------------------
@@ -372,6 +404,39 @@ describe('contornos de controlo em repouso (SC 1.4.11)', () => {
       }
     });
   }
+
+  it('compõe cores rgba() sobre superfícies opacas para auditar contornos translúcidos', () => {
+    // Âncoras de composição alpha-over-opaque
+    expect(compositeOver({ r: 255, g: 255, b: 255, a: 0.5 }, { r: 0, g: 0, b: 0 })).toEqual({
+      r: 127.5,
+      g: 127.5,
+      b: 127.5,
+    });
+    expect(compositeOver({ r: 100, g: 150, b: 200, a: 1 }, { r: 10, g: 20, b: 30 })).toEqual({
+      r: 100,
+      g: 150,
+      b: 200,
+    });
+    expect(compositeOver({ r: 100, g: 150, b: 200, a: 0 }, { r: 10, g: 20, b: 30 })).toEqual({
+      r: 10,
+      g: 20,
+      b: 30,
+    });
+
+    // Contornos decorativos translúcidos ficam abaixo de 3:1 (por isso não servem em controlos interactivos)
+    const decorativeBorders = ['--border-default', '--border-strong'] as const;
+    for (const theme of THEMES) {
+      for (const border of decorativeBorders) {
+        const parsed = rgbaFor(theme, border);
+        expect(parsed.a).toBeLessThan(1);
+        for (const surface of surfaces) {
+          const ratio = contrastOverSurface(theme, border, surface);
+          expect(ratio).toBeGreaterThan(1);
+          expect(ratio).toBeLessThan(UI_MIN);
+        }
+      }
+    }
+  });
 
   it('o estado de foco cumpre ≥ 3:1 (o estado é distinguível)', () => {
     for (const theme of THEMES) {

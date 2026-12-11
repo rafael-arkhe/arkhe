@@ -9,10 +9,10 @@ export const cardVariants = cva('rounded-panel border', {
       panel: 'border-border-default bg-panel text-fg',
       surface: 'border-border-default bg-surface text-fg',
       interactive: [
-        'border-border-default bg-panel text-fg',
-        'transition-colors hover:border-border-strong hover:bg-control',
-        // Cartão clicável tem de mostrar foco — senão é inalcançável por teclado.
-        'focus-within:ring-2 focus-within:ring-focus-ring',
+        'border-border-control bg-panel text-fg',
+        'transition-colors hover:border-border-control-strong hover:bg-control',
+        // Cartão clicável tem de mostrar foco nativo — senão é inalcançável por teclado.
+        'focus-within-ring',
       ],
     },
     padding: {

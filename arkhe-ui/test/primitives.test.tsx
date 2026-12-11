@@ -256,8 +256,19 @@ describe('Card', () => {
     }
   });
 
-  it('a variante interactive mostra foco para uso por teclado', () => {
-    expect(cardVariants({ variant: 'interactive' })).toContain('focus-within:ring-2');
+  it('a variante interactive usa contorno opaco de controlo e foco nativo sem ring-2', () => {
+    const cls = cardVariants({ variant: 'interactive' });
+    expect(cls).toContain('border-border-control');
+    expect(cls).toContain('hover:border-border-control-strong');
+    expect(cls).toContain('focus-within-ring');
+    expect(cls).not.toContain('border-border-default');
+    expect(cls).not.toContain('border-border-strong');
+    expect(cls).not.toContain('ring-2');
+    expect(cls).not.toContain('outline-none');
+
+    // Variantes não interactivas preservam contornos decorativos
+    expect(cardVariants({ variant: 'panel' })).toContain('border-border-default');
+    expect(cardVariants({ variant: 'surface' })).toContain('border-border-default');
   });
 
   it('CardTitle renderiza a tag pedida em `as` (h2–h6) mantendo data-slot e tipografia', () => {

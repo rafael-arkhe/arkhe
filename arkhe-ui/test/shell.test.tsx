@@ -135,11 +135,12 @@ describe('TopNav', () => {
     const header = q(container, '[data-slot="top-nav"]');
     const desktopWrapper = q(container, '[data-testid="topnav-search"]').parentElement!;
     expect(header.className).toContain('border-border-default');
-    expect(searchWrapper.className).toContain('border-border-control');
-    expect(searchWrapper.className).toContain('focus-within:outline-2');
-    expect(searchWrapper.className).toContain('focus-within:outline-offset-2');
-    expect(searchWrapper.className).toContain('focus-within:outline-focus-ring');
-    expect(searchWrapper.className).not.toContain('focus-within:ring-');
+    expect(desktopWrapper.className).toContain('border-border-control');
+    expect(desktopWrapper.className).toContain('focus-within-ring');
+    expect(desktopWrapper.className).not.toContain('border-border-default');
+    expect(desktopWrapper.className).not.toContain('border-border-strong');
+    expect(desktopWrapper.className).not.toContain('ring-2');
+    expect(desktopWrapper.className).not.toContain('focus-within:ring-');
   });
 
   it('renderiza ModeToggle e propaga alterações de modo', () => {
@@ -163,9 +164,22 @@ describe('TopNav', () => {
     const mobileInput = q(container, '[data-testid="topnav-mobile-search"]');
     expect(document.activeElement).toBe(mobileInput);
 
+    const mobileForm = mobileInput.closest('form')!;
+    expect(mobileForm.className).toContain('border-border-control');
+    expect(mobileForm.className).toContain('focus-within-ring');
+    expect(mobileForm.className).not.toContain('border-border-default');
+    expect(mobileForm.className).not.toContain('border-border-strong');
+    expect(mobileForm.className).not.toContain('ring-2');
+    expect(mobileForm.className).not.toContain('focus-within:ring-');
+
     const closeBtn = q(container, '[data-testid="topnav-mobile-search-close"]');
+    expect(closeBtn.className).toContain('border-border-control');
     expect(closeBtn.className).toContain('focus-ring');
+    expect(closeBtn.className).not.toContain('border-border-default');
+    expect(closeBtn.className).not.toContain('border-border-strong');
+    expect(closeBtn.className).not.toContain('ring-2');
     expect(closeBtn.className).not.toContain('focus-visible:ring-');
+    expect(closeBtn.className).not.toContain('outline-none');
 
     act(() => {
       mobileInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));

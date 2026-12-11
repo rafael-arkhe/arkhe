@@ -146,7 +146,7 @@ export function TopNav({
           className="hidden min-w-0 flex-1 items-center gap-2 lg:order-4 lg:flex"
           onSubmit={handleSearchSubmit}
         >
-          <div className="flex w-full max-w-md items-center gap-2 rounded-control border border-border-control bg-panel px-2 py-1 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-focus-ring">
+          <div className="flex w-full max-w-md items-center gap-2 rounded-control border border-border-control bg-panel px-2 py-1 focus-within-ring">
             <span className="text-fg-subtle" aria-hidden="true">
               ⌕
             </span>
@@ -229,7 +229,7 @@ export function TopNav({
           <form
             role="search"
             aria-label="Pesquisar no sistema"
-            className="flex w-full items-center gap-2 rounded-control border border-border-control bg-panel px-2.5 py-1.5 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-focus-ring"
+            className="flex w-full items-center gap-2 rounded-control border border-border-control bg-panel px-2.5 py-1.5 focus-within-ring"
             onSubmit={handleSearchSubmit}
             onKeyDown={(event) => {
               if (event.key === 'Escape') {
@@ -261,7 +261,7 @@ export function TopNav({
               onClick={() => closeMobileSearch(true)}
               className={cn(
                 TEXT.labelXs,
-                'inline-flex min-h-6 min-w-6 shrink-0 items-center justify-center rounded border border-border-strong bg-control px-1.5 text-fg-muted transition-colors hover:border-brand hover:text-fg focus-ring',
+                'inline-flex min-h-6 min-w-6 shrink-0 items-center justify-center rounded border border-border-control bg-control px-1.5 text-fg-muted transition-colors hover:border-brand hover:text-fg focus-ring',
               )}
             >
               ESC
