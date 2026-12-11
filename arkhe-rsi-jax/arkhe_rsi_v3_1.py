@@ -68,13 +68,17 @@ DEFAULT_DIM = 127
 DEFAULT_ENSEMBLE_N = 64
 DEFAULT_SEED = 42
 DEFAULT_PERT = 0.5
-DEFAULT_LR = 0.1
+DEFAULT_LR = 0.02
 DEFAULT_STEPS = 80
 DEFAULT_MODE = "sharp"
 DEFAULT_OPTIMIZER = "adam"
 DEFAULT_OUTPUT_DIR = "."
 DEFAULT_CLIP_NORM = 10.0
+DEFAULT_WEIGHT_DECAY = 1e-2
+DEFAULT_MAX_WEIGHT_NORM = 25.0
+DEFAULT_WARMUP_STEPS = 5
 SCRIPT_VERSION = "RSI-v3.1"
+FIXED_ENSEMBLE_KEY = random.PRNGKey(2024)  # compatibilidade; treino/main usam chaves derivadas de --seed
 
 # ==============================================================================
 # ESTADO RSI (pytree registrado)
@@ -153,20 +157,36 @@ def sample_pair(Lambda, key, pert=DEFAULT_PERT):
     return I, J
 
 
-def _density_term(Lambda, B, W1, b1, W2, b2, key, pert):
+def _normalized_membrane(Lambda, B, W1, b1, W2, b2, key, pert):
     I, J = sample_pair(Lambda, key, pert)
     M = membrane(I, J, B, W1, b1, W2, b2)
-    return jnp.outer(M, M) / (jnp.dot(M, M) + 1e-10)
+    return M / jnp.sqrt(jnp.dot(M, M) + 1e-10)
+
+
+def _normalized_membrane_batch(Lambda, B, W1, b1, W2, b2, key,
+                               n_samples=DEFAULT_ENSEMBLE_N, pert=DEFAULT_PERT):
+    """Constroi matriz U de forma (N, d) com linhas M_k / sqrt(||M_k||^2 + 1e-10)."""
+    keys = random.split(key, n_samples)
+    return vmap(lambda k: _normalized_membrane(Lambda, B, W1, b1, W2, b2, k, pert))(keys)
 
 
 @partial(jit, static_argnames=("n_samples", "pert"))
 def density_matrix(Lambda, B, W1, b1, W2, b2, key,
                    n_samples=DEFAULT_ENSEMBLE_N, pert=DEFAULT_PERT):
-    keys = random.split(key, n_samples)
-    terms = vmap(lambda k: _density_term(Lambda, B, W1, b1, W2, b2, k, pert))(keys)
-    rho = jnp.mean(terms, axis=0)
+    U = _normalized_membrane_batch(Lambda, B, W1, b1, W2, b2, key, n_samples, pert)
+    rho = U.T @ U
     rho = (rho + rho.T) / 2
     return rho / (jnp.trace(rho) + 1e-10)
+
+
+@partial(jit, static_argnames=("n_samples", "pert"))
+def gram_matrix(Lambda, B, W1, b1, W2, b2, key,
+                n_samples=DEFAULT_ENSEMBLE_N, pert=DEFAULT_PERT):
+    """Matriz de Gram dual G = (U @ U.T) / (Tr(U @ U.T) + 1e-10) de forma (N, N)."""
+    U = _normalized_membrane_batch(Lambda, B, W1, b1, W2, b2, key, n_samples, pert)
+    G = U @ U.T
+    G = (G + G.T) / 2
+    return G / (jnp.trace(G) + 1e-10)
 
 # ==============================================================================
 # METRICAS
@@ -174,8 +194,21 @@ def density_matrix(Lambda, B, W1, b1, W2, b2, key,
 
 
 def von_neumann_entropy(rho):
-    ev = jnp.clip(jnp.linalg.eigvalsh(rho), 1e-12, 1.0)
-    return -jnp.sum(ev * jnp.log(ev))
+    ev = jnp.linalg.eigvalsh(rho)
+    mask = ev > 1e-12
+    ev_safe = jnp.where(mask, ev, 1.0)
+    return -jnp.sum(jnp.where(mask, ev_safe * jnp.log(ev_safe), 0.0))
+
+
+def entropy_from_ensemble(Lambda, B, W1, b1, W2, b2, key,
+                          n_samples=DEFAULT_ENSEMBLE_N, pert=DEFAULT_PERT):
+    """Calcula S(rho) via matriz de Gram dual (N x N) quando N < dim."""
+    dim = Lambda.shape[0]
+    if n_samples < dim:
+        G = gram_matrix(Lambda, B, W1, b1, W2, b2, key, n_samples, pert)
+        return von_neumann_entropy(G)
+    rho = density_matrix(Lambda, B, W1, b1, W2, b2, key, n_samples, pert)
+    return von_neumann_entropy(rho)
 
 
 def purity(rho):
@@ -209,8 +242,7 @@ def effective_rank(rho):
 
 def _entropy_from_params(params, key, n_samples, pert):
     B, W1, b1, W2, b2, Lambda = params
-    rho = density_matrix(Lambda, B, W1, b1, W2, b2, key, n_samples, pert)
-    return von_neumann_entropy(rho)
+    return entropy_from_ensemble(Lambda, B, W1, b1, W2, b2, key, n_samples, pert)
 
 
 def _loss(params, key, n_samples, pert, sign):
@@ -242,8 +274,19 @@ def sgd_init(params):
     return SgdState(v=jax.tree_util.tree_map(jnp.zeros_like, params))
 
 
-@partial(jit, static_argnames=("beta1", "beta2", "eps"))
-def adam_update(params, grads, st, lr, beta1=0.9, beta2=0.999, eps=1e-8):
+def _cap_matrix_norm(p, max_weight_norm):
+    if p.ndim >= 2 and max_weight_norm is not None and max_weight_norm > 0.0:
+        norm = jnp.linalg.norm(p)
+        scale = jnp.minimum(1.0, max_weight_norm / (norm + 1e-10))
+        return p * scale
+    return p
+
+
+@partial(jit, static_argnames=("beta1", "beta2", "eps", "max_weight_norm"))
+def adam_update(params, grads, st, lr, beta1=0.9, beta2=0.999, eps=1e-8,
+                weight_decay=DEFAULT_WEIGHT_DECAY,
+                max_weight_norm=DEFAULT_MAX_WEIGHT_NORM):
+    """AdamW com weight decay desacoplado e teto de norma de Frobenius em matrizes."""
     t = st.t + 1
     new_m = jax.tree_util.tree_map(lambda m, g: beta1 * m + (1 - beta1) * g,
                                    st.m, grads)
@@ -251,17 +294,35 @@ def adam_update(params, grads, st, lr, beta1=0.9, beta2=0.999, eps=1e-8):
                                    st.v, grads)
     bc1 = 1 - beta1 ** t
     bc2 = 1 - beta2 ** t
-    new_params = jax.tree_util.tree_map(
-        lambda p, m, v: p - lr * (m / bc1) / (jnp.sqrt(v / bc2) + eps),
-        params, new_m, new_v)
+
+    def _step_param(p, m, v):
+        decay = (lr * weight_decay * p) if p.ndim >= 2 else 0.0
+        p_new = p - decay - lr * (m / bc1) / (jnp.sqrt(v / bc2) + eps)
+        return _cap_matrix_norm(p_new, max_weight_norm)
+
+    new_params = jax.tree_util.tree_map(_step_param, params, new_m, new_v)
     return new_params, AdamState(m=new_m, v=new_v, t=t)
 
 
-@partial(jit, static_argnames=("mu",))
-def sgd_update(params, grads, st, lr, mu=0.9):
-    new_v = jax.tree_util.tree_map(lambda v, g: mu * v - lr * g, st.v, grads)
-    new_params = jax.tree_util.tree_map(lambda p, v: p + v, params, new_v)
+@partial(jit, static_argnames=("mu", "max_weight_norm"))
+def sgd_update(params, grads, st, lr, mu=0.9,
+               weight_decay=DEFAULT_WEIGHT_DECAY,
+               max_weight_norm=DEFAULT_MAX_WEIGHT_NORM):
+    """SGD com momentum, decay L2 e teto de norma de Frobenius em matrizes."""
+    eff_grads = jax.tree_util.tree_map(
+        lambda p, g: (g + weight_decay * p) if p.ndim >= 2 else g,
+        params, grads)
+    new_v = jax.tree_util.tree_map(lambda v, g: mu * v - lr * g, st.v, eff_grads)
+    new_params = jax.tree_util.tree_map(
+        lambda p, v: _cap_matrix_norm(p + v, max_weight_norm),
+        params, new_v)
     return new_params, SgdState(v=new_v)
+
+
+def _all_finite(pytree):
+    """Retorna True se todos os elementos de todas as folhas forem finitos."""
+    return all(bool(jnp.all(jnp.isfinite(x)))
+               for x in jax.tree_util.tree_leaves(pytree))
 
 
 def _global_norm(grads):
@@ -281,7 +342,11 @@ def _clip(grads, clip_norm):
 
 def train(state, key, steps=DEFAULT_STEPS, lr=DEFAULT_LR, mode=DEFAULT_MODE,
           optimizer=DEFAULT_OPTIMIZER, n_samples=DEFAULT_ENSEMBLE_N,
-          pert=DEFAULT_PERT, clip_norm=DEFAULT_CLIP_NORM, eval_key=None):
+          pert=DEFAULT_PERT, clip_norm=DEFAULT_CLIP_NORM,
+          weight_decay=DEFAULT_WEIGHT_DECAY,
+          max_weight_norm=DEFAULT_MAX_WEIGHT_NORM,
+          warmup_steps=DEFAULT_WARMUP_STEPS,
+          eval_key=None):
     """Treina minimizando (sharp) ou maximizando (explore) S(rho)."""
     sign = 1.0 if mode == "sharp" else -1.0
     params = (state.B, state.W1, state.b1, state.W2, state.b2, state.Lambda)
@@ -296,23 +361,55 @@ def train(state, key, steps=DEFAULT_STEPS, lr=DEFAULT_LR, mode=DEFAULT_MODE,
 
     hist = {k: [] for k in ("S", "P", "V", "F", "lambda_ratio",
                             "eff_rank", "loss", "global_norm", "states")}
+    hist["aborted"] = False
+    hist["abort_reason"] = None
 
-    for _ in range(steps):
+    for step in range(steps):
         key, k_loss, k_pair = random.split(key, 3)
         loss, grads = value_and_grad(_loss)(params, k_loss, n_samples, pert, sign)
-        grads, gnorm = _clip(grads, clip_norm)
-        params, opt_state = opt_update(params, grads, opt_state, lr)
 
-        B, W1, b1, W2, b2, Lambda = params
+        if not bool(jnp.isfinite(loss)):
+            hist["aborted"] = True
+            hist["abort_reason"] = f"non-finite loss at step {step}"
+            print(f"    [!] Abortando treino: {hist['abort_reason']}")
+            break
+        if not _all_finite(grads):
+            hist["aborted"] = True
+            hist["abort_reason"] = f"non-finite grads at step {step}"
+            print(f"    [!] Abortando treino: {hist['abort_reason']}")
+            break
+
+        grads, gnorm = _clip(grads, clip_norm)
+        step_lr = (lr * (step + 1) / warmup_steps
+                   if warmup_steps > 0 and step < warmup_steps else lr)
+        cand_params, cand_opt_state = opt_update(
+            params, grads, opt_state, step_lr,
+            weight_decay=weight_decay, max_weight_norm=max_weight_norm)
+
+        if not _all_finite(cand_params):
+            hist["aborted"] = True
+            hist["abort_reason"] = f"non-finite params at step {step}"
+            print(f"    [!] Abortando treino: {hist['abort_reason']}")
+            break
+
+        B, W1, b1, W2, b2, Lambda = cand_params
+        # metricas com chave held-out fixa -> dinamica pura sem vazamento
+        S_val = entropy_from_ensemble(Lambda, B, W1, b1, W2, b2,
+                                      eval_key, n_samples, pert)
+        if not bool(jnp.isfinite(S_val)):
+            hist["aborted"] = True
+            hist["abort_reason"] = f"non-finite S at step {step}"
+            print(f"    [!] Abortando treino: {hist['abort_reason']}")
+            break
+
+        params, opt_state = cand_params, cand_opt_state
         newI, newJ = sample_pair(Lambda, k_pair, pert)
         st = state.replace(B=B, W1=W1, b1=b1, W2=W2, b2=b2,
                            Lambda=Lambda, I=newI, J=newJ)
-
-        # metricas com chave held-out fixa -> dinamica pura sem vazamento
         rho = density_matrix(Lambda, B, W1, b1, W2, b2,
                              eval_key, n_samples, pert)
         M = membrane(newI, newJ, B, W1, b1, W2, b2)
-        hist["S"].append(float(von_neumann_entropy(rho)))
+        hist["S"].append(float(S_val))
         hist["P"].append(float(purity(rho)))
         hist["V"].append(float(visibility(M)))
         hist["F"].append(float(fidelity(newI, newJ)))
@@ -321,6 +418,9 @@ def train(state, key, steps=DEFAULT_STEPS, lr=DEFAULT_LR, mode=DEFAULT_MODE,
         hist["loss"].append(float(loss))
         hist["global_norm"].append(float(gnorm))
         hist["states"].append(st)
+
+    if len(hist["states"]) == 0:
+        hist["states"].append(state)
 
     return hist
 
@@ -342,6 +442,9 @@ def _spiral_M(st, n_samples, pert):
 
 def plot_static(hist, out_path, n_samples=DEFAULT_ENSEMBLE_N, pert=DEFAULT_PERT):
     steps = len(hist["S"])
+    if steps == 0:
+        print("    [!] Sem dados de metricas para gerar figura estatica.")
+        return
     fig, ax = plt.subplots(2, 2, figsize=(14, 12))
     x, y = _spiral_xy(_spiral_M(hist["states"][-1], n_samples, pert))
     ax[0, 0].plot(x, y, lw=0.8, color="#00d4ff")
@@ -546,6 +649,9 @@ def main():
     p.add_argument("--ensemble", type=int, default=DEFAULT_ENSEMBLE_N)
     p.add_argument("--dim", type=int, default=DEFAULT_DIM)
     p.add_argument("--seed", type=int, default=DEFAULT_SEED)
+    p.add_argument("--weight-decay", type=float, default=DEFAULT_WEIGHT_DECAY)
+    p.add_argument("--max-weight-norm", type=float, default=DEFAULT_MAX_WEIGHT_NORM)
+    p.add_argument("--warmup-steps", type=int, default=DEFAULT_WARMUP_STEPS)
     p.add_argument("--output", default=DEFAULT_OUTPUT_DIR)
     p.add_argument("--interactive", action="store_true")
     p.add_argument("--no-plot", action="store_true")
@@ -562,15 +668,26 @@ def main():
     k_init, k_train, k_eval, k_noise, k_nostr = random.split(root_key, 5)
     state = RSIState(args.dim, k_init)
 
-    print(f"\n[1] Treinando ({args.mode}, {args.steps} passos, lr={args.lr})...")
+    print(f"\n[1] Treinando ({args.mode}, {args.steps} passos, lr={args.lr}, "
+          f"wd={args.weight_decay}, max_norm={args.max_weight_norm}, "
+          f"warmup={args.warmup_steps})...")
     hist = train(state, k_train, steps=args.steps, lr=args.lr, mode=args.mode,
                  optimizer=args.optimizer, n_samples=args.ensemble,
+                 weight_decay=args.weight_decay,
+                 max_weight_norm=args.max_weight_norm,
+                 warmup_steps=args.warmup_steps,
                  eval_key=k_eval)
-    S0, Sf = hist["S"][0], hist["S"][-1]
-    print(f"    S(rho): {S0:.4f} -> {Sf:.4f}   (delta {Sf - S0:+.4f})")
-    print(f"    P:      {hist['P'][0]:.4f} -> {hist['P'][-1]:.4f}")
-    print(f"    V:      {hist['V'][0]:.4f} -> {hist['V'][-1]:.4f}")
-    print(f"    eff_rank: {hist['eff_rank'][0]:.2f} -> {hist['eff_rank'][-1]:.2f}")
+    if hist["aborted"]:
+        print(f"    [!] Treino abortado: {hist['abort_reason']}")
+    if len(hist["S"]) > 0:
+        S0, Sf = hist["S"][0], hist["S"][-1]
+        print(f"    S(rho): {S0:.4f} -> {Sf:.4f}   (delta {Sf - S0:+.4f})")
+        print(f"    P:      {hist['P'][0]:.4f} -> {hist['P'][-1]:.4f}")
+        print(f"    V:      {hist['V'][0]:.4f} -> {hist['V'][-1]:.4f}")
+        print(f"    eff_rank: {hist['eff_rank'][0]:.2f} -> {hist['eff_rank'][-1]:.2f}")
+    else:
+        S0 = Sf = None
+        print("    [!] Nenhum passo valido registrado; preservando estado inicial.")
 
     # piso de ruido nos parametros treinados
     final = hist["states"][-1]
@@ -578,14 +695,15 @@ def main():
     noise_key = k_noise
     for _ in range(20):
         noise_key, k = random.split(noise_key)
-        rho_n = density_matrix(final.Lambda, final.B, final.W1, final.b1,
-                               final.W2, final.b2, k, args.ensemble)
-        noise.append(float(von_neumann_entropy(rho_n)))
+        noise.append(float(entropy_from_ensemble(
+            final.Lambda, final.B, final.W1, final.b1,
+            final.W2, final.b2, k, args.ensemble)))
     nstd = float(jnp.std(jnp.array(noise)))
     print(f"\n[2] Piso de ruido (params treinados): std(S) = {nstd:.4f}")
-    dom = abs(Sf - S0) > 3 * nstd
-    print(f"    => delta S {'DOMINA' if dom else 'e comparavel a'} "
-          f"o ruido (3*std = {3 * nstd:.4f})")
+    if S0 is not None and Sf is not None:
+        dom = abs(Sf - S0) > 3 * nstd
+        print(f"    => delta S {'DOMINA' if dom else 'e comparavel a'} "
+              f"o ruido (3*std = {3 * nstd:.4f})")
 
     if args.nostr:
         ev = prepare_nostr_event(final, k_nostr, args.ensemble, mode=args.mode)

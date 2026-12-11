@@ -24,7 +24,7 @@ import json
 import time
 import threading
 from typing import Dict, List, Optional, Tuple
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import logging
 
 
@@ -144,7 +144,7 @@ class DNSSECMonitor:
         """
         result = {
             "domain": self.domain,
-            "checkedAt": datetime.utcnow().isoformat(),
+            "checkedAt": datetime.now(timezone.utc).isoformat(),
             "dsAtParent": self._check_ds(),
             "dnskey": self._check_dnskey(),
             "rrsigCoverage": self._check_rrsig(),
@@ -299,7 +299,7 @@ class DNSSECMonitor:
         """Gera alertas baseados no resultado."""
         if result["score"] < 70:
             alert = {
-                "timestamp": datetime.utcnow().isoformat(),
+                "timestamp": datetime.now(timezone.utc).isoformat(),
                 "severity": "warning" if result["score"] >= 50 else "critical",
                 "domain": self.domain,
                 "score": result["score"],
