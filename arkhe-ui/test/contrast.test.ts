@@ -212,6 +212,28 @@ const UI_PAIRS: Pair[] = [
   { label: 'indicador de erro / painel', fg: '--danger', bg: '--panel', min: UI_MIN },
   { label: 'anel de foco / canvas', fg: '--focus-ring', bg: '--surface', min: UI_MIN },
   { label: 'anel de foco / painel', fg: '--focus-ring', bg: '--panel', min: UI_MIN },
+  // Contornos opacos de controlos interactivos em repouso (SC 1.4.11)
+  { label: 'contorno de controlo / canvas', fg: '--border-control', bg: '--surface', min: UI_MIN },
+  { label: 'contorno de controlo / painel', fg: '--border-control', bg: '--panel', min: UI_MIN },
+  { label: 'contorno de controlo / controlo', fg: '--border-control', bg: '--control', min: UI_MIN },
+  {
+    label: 'contorno de controlo forte / canvas',
+    fg: '--border-control-strong',
+    bg: '--surface',
+    min: UI_MIN,
+  },
+  {
+    label: 'contorno de controlo forte / painel',
+    fg: '--border-control-strong',
+    bg: '--panel',
+    min: UI_MIN,
+  },
+  {
+    label: 'contorno de controlo forte / controlo',
+    fg: '--border-control-strong',
+    bg: '--control',
+    min: UI_MIN,
+  },
 ];
 
 const ALL_PAIRS = [...TEXT_PAIRS, ...ACCENT_TEXT_PAIRS, ...STATUS_PAIRS, ...UI_PAIRS];
@@ -316,40 +338,27 @@ describe('contraste WCAG', () => {
   });
 });
 
-describe('lacuna conhecida: contornos de controlo (SC 1.4.11)', () => {
-  /**
-   * A paleta dark aprovada na spec fixa `arkhe-control: #27272a` sobre
-   * `arkhe-canvas: #09090b` e contornos com alfa 0.06/0.12. Medido, isto
-   * fica muito abaixo de 3:1 — ou seja, a *fronteira* de um Input em
-   * repouso não cumpre 1.4.11 Non-text Contrast (o estado de foco cumpre,
-   * via `--focus-ring`, verificado acima).
-   *
-   * Isto NÃO é um teste a fingir que passa: fixa o valor medido para que
-   * qualquer alteração da paleta volte a expor o problema, e documenta a
-   * lacuna no README. Requer decisão de design sobre a paleta.
-   */
-  const surfacePairs: Array<{ fg: string; bg: string }> = [
-    { fg: '--control', bg: '--surface' },
-    { fg: '--control', bg: '--panel' },
-  ];
+describe('contornos de controlo em repouso (SC 1.4.11)', () => {
+  const surfaces = ['--surface', '--panel', '--control'] as const;
+  const controlBorders = ['--border-control', '--border-control-strong'] as const;
 
   for (const theme of THEMES) {
-    it(`registo da separação de superfícies no tema ${theme.name}`, () => {
-      for (const entry of surfacePairs) {
-        const ratio = contrastRatio(rgbFor(theme, entry.fg), rgbFor(theme, entry.bg));
-        // Se a paleta mudar (a separação deixar de ser baixa), este assert
-        // obriga a revisitar a lacuna em vez de a deixar passar em silêncio.
-        expect(ratio).toBeGreaterThan(1);
-        expect(ratio).toBeLessThan(UI_MIN);
+    it(`contornos de controlo são opacos e cumprem ≥ 3:1 no tema ${theme.name}`, () => {
+      for (const border of controlBorders) {
+        const borderRgb = rgbFor(theme, border);
+        for (const surface of surfaces) {
+          const ratio = contrastRatio(borderRgb, rgbFor(theme, surface));
+          expect(ratio).toBeGreaterThanOrEqual(UI_MIN);
+        }
       }
     });
   }
 
-  it('o estado de foco, esse, cumpre 3:1 (o estado é distinguível)', () => {
+  it('o estado de foco cumpre ≥ 3:1 (o estado é distinguível)', () => {
     for (const theme of THEMES) {
-      expect(contrastRatio(rgbFor(theme, '--focus-ring'), rgbFor(theme, '--surface'))).toBeGreaterThanOrEqual(
-        UI_MIN,
-      );
+      expect(
+        contrastRatio(rgbFor(theme, '--focus-ring'), rgbFor(theme, '--surface')),
+      ).toBeGreaterThanOrEqual(UI_MIN);
     }
   });
 });

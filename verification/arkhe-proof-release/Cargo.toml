@@ -26,3 +26,11 @@ axum = "0.8"
 clap = { version = "4.5", features = ["derive"] }
 sha2 = "0.10"
 wasm-bindgen = "0.2"
+
+[profile.wasm-release]
+inherits = "release"
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+strip = "symbols"
+panic = "abort"

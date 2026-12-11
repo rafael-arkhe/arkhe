@@ -59,7 +59,7 @@ pub mod wasm;
 pub use attestation::{Attestation, AttestationReport, ATTESTATION_DOMAIN};
 pub use encoding::{TrustRoot, WitnessJson};
 pub use error::VerifyError;
-pub use hash::{sha256_bytes, sha256_hex, verify_sha256_inner, SHA256_LEN};
+pub use hash::{sha256_bytes, sha256_hex, verify_sha256_inner, Sha256Hasher, SHA256_LEN};
 pub use merkle::{merkle_root_from_leaves, verify_inclusion_inner};
 pub use quorum::{count_valid_witnesses, verify_witness_quorum_inner, QUORUM_MIN};
 pub use signature::{verify_signature_inner, verify_with_key};

@@ -1,7 +1,7 @@
 //! Independently decode a bounded direct Memo -> USDC transfer() observation.
 //! Raw RPC assertions are evidence inputs, not authenticated consensus proofs.
 use crate::reconciliation::{self, Bundle, Decision, Transfer, Trust};
-use arkhe_core::{canonical::encode_value, Digest32};
+use arkhe_core::{canonical, Digest32};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha3::{Digest, Keccak256};
@@ -42,10 +42,8 @@ impl MemoEvidence {
     }
     pub fn commitment(&self) -> Result<Digest32, &'static str> {
         self.bounded()?;
-        Ok(Digest32::blake3(
-            b"AKG:ARC:DIRECT-MEMO-EVIDENCE:v1\0",
-            &encode_value(&serde_json::to_value(self).map_err(|_| "memo encoding failed")?),
-        ))
+        canonical::digest(b"AKG:ARC:DIRECT-MEMO-EVIDENCE:v1\0", self)
+            .map_err(|_| "memo encoding failed")
     }
 }
 

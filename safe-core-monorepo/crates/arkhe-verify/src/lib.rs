@@ -109,8 +109,8 @@ pub use facade::{
 };
 pub use gguf::{
     model_digest, parse_header, verify_model_attestation, verify_model_digest,
-    GgufAttestationReport, GgufHeaderReport, GgufModelReport, GGUF_MAGIC, HEADER_LEN,
-    SUPPORTED_VERSIONS,
+    GgufAttestationReport, GgufHeaderReport, GgufModelReport, Sha256Hasher, GGUF_MAGIC,
+    HEADER_LEN, SUPPORTED_VERSIONS,
 };
 pub use rekor::{
     parse_signed_checkpoint, Checkpoint, ConsistencyProof, InclusionProof, LogEntriesResponse,
