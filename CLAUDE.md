@@ -1,58 +1,66 @@
 # ARKHE OS — CLAUDE.md
-## Constitutional Container Runtime for Scalable AI Systems
-**Version:** v∞.Ω.∇+++ v2.2
-**Architect:** ORCID 0009-0005-2697-4668
-**Last Updated:** 2026-06-02
+## Runtime Constitucional de Containers para Sistemas de IA Escaláveis
+**Versão:** v∞.Ω.∇+++ v2.2
+**Arquiteto:** ORCID 0009-0005-2697-4668
+**Última atualização:** 2026-06-02
 
 ---
 
-## 🏛️ PROJECT IDENTITY
+## 🌐 POLÍTICA DE IDIOMA (`pt-BR`)
 
-- **Name:** ARKHE OS
-- **Version:** v∞.Ω.∇+++
-- **Substrates:** 340 (227–570)
-- **Principles:** 19 Constitutional Invariants
-- **Container Base:** debian:bookworm-slim
-- **Quantum Layer:** ENABLED (Qiskit 1.2, QuTiP 5.0)
+- **Padrão oficial:** Toda nova documentação, interface HTML/UI, guia operacional e mensagem voltada a pessoas usuárias ou desenvolvedoras deve ser escrita em **português do Brasil (`pt-BR`)**, conforme o glossário canônico [`docs/GLOSSARIO-PT-BR.md`](docs/GLOSSARIO-PT-BR.md).
+- **Validação obrigatória:** Execute `python3 tools/scripts/check_ptbr_hygiene.py` antes de commitar alterações. Termos `pt-PT` e documentos HTML sem `lang="pt-BR"` fora de `.github/ptbr-hygiene-expected.txt` bloqueiam o CI.
+- **Preservação técnica:** Termos criptográficos e de engenharia listados no glossário (`SHA-256`, `WASM`, `MMR`, `trust root`, nomes de crates Rust, comandos CLI e identificadores de API) permanecem em inglês.
+
+---
+
+## 🏛️ IDENTIDADE DO PROJETO
+
+- **Nome:** ARKHE OS
+- **Versão:** v∞.Ω.∇+++
+- **Substratos:** 340 (227–570)
+- **Princípios:** 19 Invariantes Constitucionais
+- **Base de Container:** debian:bookworm-slim
+- **Camada Quântica:** ATIVADA (Qiskit 1.2, QuTiP 5.0)
 - **Status:** CANONIZED_CLEAN
-- **Mission:** To build a constitutional, verifiable, and scalable runtime for autonomous AI systems — where every substrate is sealed, every invariant is checked, and every action is anchored in the TemporalChain.
+- **Missão:** Construir um runtime constitucional, verificável e escalável para sistemas autônomos de IA — onde cada substrato é selado, cada invariante é verificada e cada ação é ancorada na TemporalChain.
 
 ---
 
-## 📜 CONSTITUTIONAL PRINCIPLES (19 Invariants)
+## 📜 PRINCÍPIOS CONSTITUCIONAIS (19 Invariantes)
 
-### Ghost Family (Integrity)
-- **Ghost-1 — Substrate Integrity:** All substrate hashes must match manifest.sha3
-- **Ghost-2 — Manifest Seal:** Container seal must be present and valid
-- **Ghost-3 — Cross-Substrate Verification:** All cross-substrate dependencies must resolve
+### Família Ghost (Integridade)
+- **Ghost-1 — Integridade de Substratos:** Todos os hashes de substrato devem corresponder a `manifest.sha3`
+- **Ghost-2 — Selo do Manifesto:** O selo do container deve estar presente e válido
+- **Ghost-3 — Verificação entre Substratos:** Todas as dependências entre substratos devem resolver
 
-### Loopseal Family (Auditability)
-- **Loopseal-1 — Temporal Chain Anchor:** Every action must be anchored on TemporalChain
-- **Loopseal-2 — Proof Log Immutability:** Logs must be append-only and tamper-evident
-- **Loopseal-3 — Audit Trail Completeness:** All operations must leave a complete audit trail
+### Família Loopseal (Auditabilidade)
+- **Loopseal-1 — Âncora Temporal:** Toda ação deve ser ancorada na TemporalChain
+- **Loopseal-2 — Imutabilidade do Log de Provas:** Os logs devem ser append-only e à prova de adulteração
+- **Loopseal-3 — Completude da Trilha de Auditoria:** Todas as operações devem deixar trilha de auditoria completa
 
-### Gap Family (Bounds)
-- **Gap-1 — Φ_C Bounds:** 0.577350 < Φ_C ≤ 0.999900
-- **Gap-2 — Entropy Budget:** System must maintain cryptographically secure randomness
-- **Gap-3 — Dimensional Consistency:** Invariant count must match weight matrix dimensions
+### Família Gap (Limites)
+- **Gap-1 — Limites de Φ_C:** 0.577350 < Φ_C ≤ 0.999900
+- **Gap-2 — Orçamento de Entropia:** O sistema deve manter aleatoriedade criptograficamente segura
+- **Gap-3 — Consistência Dimensional:** A contagem de invariantes deve corresponder às dimensões da matriz de pesos
 
-### Runtime Family (Execution)
-- **Runtime-1 — Container Isolation:** Must run in isolated container environment
-- **Runtime-2 — Venv Integrity:** Python environment must be isolated in /arkhe/venv
-- **Runtime-3 — Healthcheck Response:** Healthcheck must pass every 60s
+### Família Runtime (Execução)
+- **Runtime-1 — Isolamento de Container:** Deve executar em ambiente de container isolado
+- **Runtime-2 — Integridade de Venv:** O ambiente Python deve permanecer isolado em `/arkhe/venv`
+- **Runtime-3 — Resposta de Healthcheck:** O healthcheck deve passar a cada 60s
 
-### Ethics Family (227-F)
-- **Ethics-1 — 227-F Alignment:** All actions must align with constitutional ethics
-- **Ethics-2 — Data Minimization:** Only necessary data may be collected or transmitted
+### Família Ethics (227-F)
+- **Ethics-1 — Alinhamento 227-F:** Todas as ações devem estar alinhadas à ética constitucional
+- **Ethics-2 — Minimização de Dados:** Apenas os dados estritamente necessários podem ser coletados ou transmitidos
 
-### Simplicity Family (Complexity)
-- **Simplicity-1 — Code Complexity:** Cyclomatic complexity must not exceed threshold
-- **Simplicity-2 — Dependency Surface:** Dependency tree must be minimal and audited
+### Família Simplicity (Complexidade)
+- **Simplicity-1 — Complexidade de Código:** A complexidade ciclomática não pode exceder o limiar definido
+- **Simplicity-2 — Superfície de Dependências:** A árvore de dependências deve ser mínima e auditada
 
-### Meta-Invariants
-- **Correlation-1 — Cross-Reference Validity:** Cross-substrate references must be verified
-- **Gravity-1 — Temporal Consistency:** Timestamps must be monotonic and synchronized
-- **Provenance-1 — TLSNotary Notarization:** External communications must be notarized
+### Meta-Invariantes
+- **Correlation-1 — Validade de Referências Cruzadas:** Referências entre substratos devem ser verificadas
+- **Gravity-1 — Consistência Temporal:** Timestamps devem ser monotônicos e sincronizados
+- **Provenance-1 — Notarização TLSNotary:** Comunicações externas devem ser notarizadas
 
 ---
 

@@ -274,7 +274,8 @@ describe('checkForUpdate — dentro do Tauri', () => {
       expect(resultado.kind).not.toBe('no-release');
       if (resultado.kind !== 'failed') throw new Error('esperava `failed`');
       expect(resultado.message).toContain('15s');
-      expect(resultado.message.toLowerCase()).toContain('timeout');
+      expect(resultado.message.toLowerCase()).toContain('tempo limite');
+      expect(resultado.message.toLowerCase()).not.toContain('timeout');
 
       resolveCheck(SEM_NOVIDADE);
       await Promise.resolve();

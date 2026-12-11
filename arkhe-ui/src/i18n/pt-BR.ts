@@ -370,7 +370,7 @@ export const PT_BR: MessageCatalog = {
     adapter: {
       ggufUnexpectedShape: 'A resposta da inspeção do modelo não tem a forma declarada.',
       ggufTimeout: (duration: string) =>
-        `A inspeção do modelo excedeu o tempo limite (${duration}, timeout).`,
+        `A inspeção do modelo excedeu o tempo limite (${duration}).`,
       modelAttestationUnexpectedShape:
         'A resposta da verificação de atestação do modelo não tem a forma declarada.',
       updaterUnexpectedShape:
@@ -378,7 +378,7 @@ export const PT_BR: MessageCatalog = {
       updaterUnknownHandle:
         'A atualização selecionada não está mais disponível. Procure atualizações novamente antes de instalar.',
       updaterTimeout: (duration: string) =>
-        `A consulta de atualizações excedeu o tempo limite (${duration}, timeout).`,
+        `A consulta de atualizações excedeu o tempo limite (${duration}).`,
     },
     fallbackDetail: 'Sem detalhes técnicos adicionais.',
     wasm: {

@@ -37,7 +37,7 @@
     ],
     "category": "DeveloperTool",
     "shortDescription": "Verificação de atestações do Arkhe OS",
-    "longDescription": "Verificação no cliente (SHA-256, Ed25519 contra uma raiz de confiança, inclusão Merkle RFC 6962 e quórum de testemunhas) e inspeção de modelos GGUF pelo núcleo nativo arkhe-verify."
+    "longDescription": "Verificação local (SHA-256, Ed25519 contra uma raiz de confiança, inclusão Merkle RFC 6962 e quórum de testemunhas) e inspeção de modelos GGUF pelo núcleo nativo arkhe-verify."
   },
   "plugins": {
     "hashtree-updater": {

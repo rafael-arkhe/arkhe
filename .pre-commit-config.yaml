@@ -10,6 +10,11 @@ repos:
 
   - repo: local
     hooks:
+      - id: ptbr-hygiene
+        name: Verificador de higiene linguística pt-BR
+        entry: python3 tools/scripts/check_ptbr_hygiene.py
+        language: system
+        pass_filenames: false
       - id: biome-lint
         name: Biome lint (arkhe-ui)
         entry: npm --prefix arkhe-ui run lint
