@@ -1,5 +1,5 @@
 import { createRequire } from 'node:module';
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import { expect, type Locator, type Page, test } from '@playwright/test';
 
 const require = createRequire(import.meta.url);
 const AXE_PATH = require.resolve('axe-core');
@@ -33,11 +33,9 @@ test.describe('Acessibilidade de foco e scroll-padding', () => {
       await page.setViewportSize({ width: 1280, height: 800 });
       await page.goto(SHELL_STORY_URL);
 
-      if (theme === 'light') {
-        await page.evaluate(() => {
-          document.documentElement.setAttribute('data-theme', 'light');
-        });
-      }
+      await page.evaluate((t) => {
+        document.documentElement.setAttribute('data-theme', t);
+      }, theme);
 
       const expectedFocusColor = theme === 'dark' ? 'rgb(34, 211, 238)' : 'rgb(14, 116, 144)';
       const expectedDangerColor = theme === 'dark' ? 'rgb(251, 113, 133)' : 'rgb(190, 18, 60)';
@@ -143,6 +141,10 @@ test.describe('Acessibilidade de foco e scroll-padding', () => {
       {
         focusTarget: page.getByTestId('shell-btn-primary'),
         outlineTarget: page.getByTestId('shell-btn-primary'),
+      },
+      {
+        focusTarget: page.getByTestId('shell-interactive-card-btn'),
+        outlineTarget: page.getByTestId('shell-interactive-card'),
       },
     ];
 
