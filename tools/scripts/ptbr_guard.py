@@ -1,0 +1,781 @@
+#!/usr/bin/env python3
+"""Validador centralizado de governança linguística pt-BR e cobertura i18n.
+
+Zero dependências externas (apenas biblioteca padrão Python 3.10+).
+Consumido localmente e via `.github/workflows/reusable-ptbr-guard.yml`.
+
+Uso:
+  python3 tools/scripts/ptbr_guard.py --repo-root . --glossary governance/ptbr-glossary.v1.json
+  python3 tools/scripts/ptbr_guard.py --repo-root . --glossary governance/ptbr-glossary.v1.json \
+    --baseline .github/ptbr-baseline.json --report-out ptbr-audit-report.json
+  python3 tools/scripts/ptbr_guard.py --repo-root . --glossary governance/ptbr-glossary.v1.json \
+    --baseline .github/ptbr-baseline.json --update-baseline
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import sys
+from dataclasses import asdict, dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+
+from generate_ptbr_glossary_doc import validate_glossary  # noqa: E402
+
+DEFAULT_IGNORED_DIRS = {
+    ".git",
+    ".github",
+    ".next",
+    ".ptbr-guard-tools",
+    ".venv",
+    "__pycache__",
+    "build",
+    "dist",
+    "node_modules",
+    "quarantine",
+    "target",
+    "tmp",
+    "upstream",
+    "vendor",
+    "venv",
+}
+
+DEFAULT_EXCLUDED_DOC_NAMES = {
+    "CHANGELOG.md",
+    "CODE_OF_CONDUCT.md",
+    "LICENSE.md",
+    "SECURITY.md",
+}
+
+GLOSSARY_SELF_FILES = {
+    "docs/GLOSSARIO-PT-BR.md",
+    "docs/i18n/ptbr-glossary.json",
+    "governance/ptbr-glossary.schema.json",
+    "governance/ptbr-glossary.v1.json",
+}
+
+PT_PT_LOCALE_FILE_RE = re.compile(r"^pt[-_]pt\.(ts|tsx|js|mjs|cjs|json)$", re.IGNORECASE)
+EN_CATALOG_NAMES = {"en.json", "en-us.json", "en_us.json"}
+PT_BR_CATALOG_NAMES = {"pt-br.json", "pt_br.json"}
+
+HTML_TAG_RE = re.compile(r"<html\b[^>]*>", re.IGNORECASE | re.DOTALL)
+LANG_ATTR_RE = re.compile(r"""\blang\s*=\s*["']([^"']+)["']""", re.IGNORECASE)
+
+STRIP_HTML_BLOCKS_RE = re.compile(
+    r"<!--[\s\S]*?-->"
+    r"|<script\b[^>]*>[\s\S]*?</script>"
+    r"|<style\b[^>]*>[\s\S]*?</style>"
+    r"|<pre\b[^>]*>[\s\S]*?</pre>"
+    r"|<svg\b[^>]*>[\s\S]*?</svg>"
+    r"|<code\b[^>]*>[\s\S]*?</code>",
+    re.IGNORECASE,
+)
+HTML_ANY_TAG_RE = re.compile(r"<[^>]+>")
+MD_FENCE_RE = re.compile(r"^```.*?^```", re.MULTILINE | re.DOTALL)
+MD_INLINE_CODE_RE = re.compile(r"`[^`\n]+`")
+URL_RE = re.compile(r"https?://\S+")
+WORD_RE = re.compile(r"[A-Za-zÀ-ÖØ-öø-ÿ]{2,}")
+
+PT_STOPWORDS = {
+    "para",
+    "com",
+    "uma",
+    "que",
+    "não",
+    "nao",
+    "como",
+    "por",
+    "dos",
+    "das",
+    "nos",
+    "nas",
+    "mais",
+    "pelo",
+    "pela",
+    "entre",
+    "sobre",
+    "quando",
+    "onde",
+    "apenas",
+    "todos",
+    "todas",
+    "cada",
+    "este",
+    "esta",
+    "esse",
+    "essa",
+    "isso",
+    "aqui",
+    "sem",
+    "ser",
+    "são",
+    "sao",
+    "está",
+    "esta",
+    "pode",
+    "deve",
+    "arquivo",
+    "arquivos",
+    "sistema",
+    "projeto",
+    "verificação",
+    "validação",
+    "documentação",
+    "execução",
+    "governança",
+}
+
+EN_STOPWORDS = {
+    "the",
+    "and",
+    "for",
+    "with",
+    "that",
+    "this",
+    "from",
+    "are",
+    "was",
+    "were",
+    "have",
+    "has",
+    "not",
+    "but",
+    "you",
+    "your",
+    "all",
+    "can",
+    "will",
+    "should",
+    "must",
+    "when",
+    "where",
+    "which",
+    "their",
+    "there",
+    "these",
+    "those",
+    "into",
+    "only",
+    "also",
+    "using",
+    "used",
+    "file",
+    "files",
+    "run",
+    "build",
+    "test",
+    "tests",
+    "repository",
+    "workflow",
+}
+
+PT_DIACRITIC_RE = re.compile(r"[áàâãéêíóôõúçÁÀÂÃÉÊÍÓÔÕÚÇ]")
+
+
+@dataclass(frozen=True)
+class Finding:
+    rule: str
+    file: str
+    line: int
+    message: str
+    fingerprint: str
+
+
+def _preserve_newlines(match: re.Match[str]) -> str:
+    return "\n" * match.group(0).count("\n")
+
+
+def _rel_posix(path: Path, repo_root: Path) -> str:
+    return path.relative_to(repo_root).as_posix()
+
+
+def _is_ignored(path: Path, repo_root: Path, extra_excludes: list[str]) -> bool:
+    rel = _rel_posix(path, repo_root)
+    parts = rel.split("/")
+    if any(part in DEFAULT_IGNORED_DIRS for part in parts[:-1]):
+        return True
+    if path.name.lower() == "third_party_licenses.html":
+        return True
+    for pat in extra_excludes:
+        pat_clean = pat.strip().strip("/")
+        if pat_clean and (rel == pat_clean or rel.startswith(pat_clean + "/") or pat_clean in rel):
+            return True
+    return False
+
+
+def _walk_files(repo_root: Path, extra_excludes: list[str]) -> list[Path]:
+    result: list[Path] = []
+    for root, dirs, files in os.walk(repo_root):
+        root_path = Path(root)
+        dirs[:] = sorted(
+            d
+            for d in dirs
+            if d not in DEFAULT_IGNORED_DIRS
+            and not _is_ignored(root_path / d / "_", repo_root, extra_excludes)
+        )
+        for fname in sorted(files):
+            fpath = root_path / fname
+            if not _is_ignored(fpath, repo_root, extra_excludes):
+                result.append(fpath)
+    return result
+
+
+def _read_text_safe(path: Path) -> str | None:
+    try:
+        return path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+
+
+def _mask_preserved_terms(text: str, preserved_terms: list[str]) -> str:
+    if not preserved_terms:
+        return text
+    ordered = sorted(preserved_terms, key=len, reverse=True)
+    pattern = re.compile(
+        "|".join(rf"(?<!\w){re.escape(term)}(?!\w)" for term in ordered),
+        re.IGNORECASE,
+    )
+    return pattern.sub(" ", text)
+
+
+def check_html_lang(files: list[Path], repo_root: Path) -> tuple[list[Finding], dict[str, Any]]:
+    html_files = [f for f in files if f.suffix.lower() == ".html"]
+    findings: list[Finding] = []
+    compliant = 0
+
+    for fpath in html_files:
+        text = _read_text_safe(fpath)
+        if text is None:
+            continue
+        rel = _rel_posix(fpath, repo_root)
+        match = HTML_TAG_RE.search(text)
+        if not match:
+            findings.append(
+                Finding(
+                    rule="html-lang",
+                    file=rel,
+                    line=1,
+                    message='Elemento raiz <html> ausente; esperado <html lang="pt-BR">.',
+                    fingerprint=f"html-lang:{rel}",
+                )
+            )
+            continue
+
+        line_no = text[: match.start()].count("\n") + 1
+        lang_match = LANG_ATTR_RE.search(match.group(0))
+        if not lang_match or lang_match.group(1) != "pt-BR":
+            found = f'lang="{lang_match.group(1)}"' if lang_match else "sem atributo lang"
+            findings.append(
+                Finding(
+                    rule="html-lang",
+                    file=rel,
+                    line=line_no,
+                    message=f'Esperado <html lang="pt-BR">, encontrado {found}.',
+                    fingerprint=f"html-lang:{rel}",
+                )
+            )
+        else:
+            compliant += 1
+
+    total = len(html_files)
+    pct = round((compliant / total) * 100.0, 2) if total > 0 else 100.0
+    metrics = {
+        "totalFiles": total,
+        "compliantFiles": compliant,
+        "compliancePct": pct,
+    }
+    return findings, metrics
+
+
+def _strip_html_preserving_lines(text: str) -> str:
+    cleaned = STRIP_HTML_BLOCKS_RE.sub(_preserve_newlines, text)
+    cleaned = HTML_ANY_TAG_RE.sub(_preserve_newlines, cleaned)
+    return cleaned
+
+
+def _strip_markdown_preserving_lines(text: str) -> str:
+    cleaned = MD_FENCE_RE.sub(_preserve_newlines, text)
+    cleaned = MD_INLINE_CODE_RE.sub(" ", cleaned)
+    cleaned = URL_RE.sub(" ", cleaned)
+    return cleaned
+
+
+def _is_i18n_file(rel: str) -> bool:
+    parts = [p.lower() for p in rel.split("/")]
+    return any(p in {"i18n", "locales", "locale"} for p in parts[:-1])
+
+
+def _is_test_file(name: str) -> bool:
+    lower = name.lower()
+    return ".test." in lower or ".spec." in lower or lower.startswith("test_")
+
+
+def check_pt_pt_lexicon(
+    files: list[Path],
+    repo_root: Path,
+    glossary: dict[str, Any],
+) -> tuple[list[Finding], dict[str, Any]]:
+    forbidden: dict[str, str] = glossary.get("forbiddenPtPtTerms") or {}
+    preserved: list[str] = glossary.get("preservedTechnicalTerms") or []
+
+    compiled_terms: list[tuple[str, str, re.Pattern[str]]] = [
+        (
+            term,
+            replacement,
+            re.compile(rf"(?<!\w){re.escape(term)}(?!\w)", re.IGNORECASE),
+        )
+        for term, replacement in sorted(forbidden.items(), key=lambda kv: kv[0].casefold())
+    ]
+
+    findings: list[Finding] = []
+    scanned = 0
+    files_with_violations: set[str] = set()
+
+    for fpath in files:
+        rel = _rel_posix(fpath, repo_root)
+        if rel in GLOSSARY_SELF_FILES or _is_test_file(fpath.name):
+            continue
+
+        suffix = fpath.suffix.lower()
+        in_docs = (
+            suffix == ".md"
+            and (rel.count("/") == 0 or rel.startswith("docs/"))
+            and fpath.name not in DEFAULT_EXCLUDED_DOC_NAMES
+        )
+        in_html = suffix == ".html"
+        in_i18n = _is_i18n_file(rel) and suffix in {".ts", ".tsx", ".js", ".mjs", ".json"}
+
+        if not (in_html or in_docs or in_i18n):
+            continue
+
+        raw = _read_text_safe(fpath)
+        if raw is None:
+            continue
+
+        scanned += 1
+        if in_html:
+            sanitized = _strip_html_preserving_lines(raw)
+        elif in_docs:
+            sanitized = _strip_markdown_preserving_lines(raw)
+        else:
+            sanitized = URL_RE.sub(" ", raw)
+
+        sanitized = _mask_preserved_terms(sanitized, preserved)
+
+        for term, replacement, regex in compiled_terms:
+            match = regex.search(sanitized)
+            if match:
+                line_no = sanitized[: match.start()].count("\n") + 1
+                files_with_violations.add(rel)
+                findings.append(
+                    Finding(
+                        rule="pt-pt-term",
+                        file=rel,
+                        line=line_no,
+                        message=(
+                            f'Termo pt-PT proibido "{match.group(0)}" encontrado; '
+                            f'substitua por "{replacement}".'
+                        ),
+                        fingerprint=f"pt-pt-term:{rel}:{term.casefold()}",
+                    )
+                )
+
+    metrics = {
+        "scannedFiles": scanned,
+        "filesWithViolations": len(files_with_violations),
+        "totalViolations": len(findings),
+    }
+    return findings, metrics
+
+
+def _flatten_json_keys(obj: Any, prefix: str = "") -> dict[str, str]:
+    flat: dict[str, str] = {}
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            full_key = f"{prefix}.{k}" if prefix else str(k)
+            if isinstance(v, dict):
+                flat.update(_flatten_json_keys(v, full_key))
+            elif isinstance(v, str):
+                flat[full_key] = v
+            else:
+                flat[full_key] = str(v)
+    return flat
+
+
+def _find_json_key_line(raw_text: str, key: str) -> int:
+    leaf = key.split(".")[-1]
+    for candidate in (key, leaf):
+        pat = re.compile(rf'"{re.escape(candidate)}"\s*:')
+        match = pat.search(raw_text)
+        if match:
+            return raw_text[: match.start()].count("\n") + 1
+    return 1
+
+
+def check_i18n_catalogs(files: list[Path], repo_root: Path) -> tuple[list[Finding], dict[str, Any]]:
+    findings: list[Finding] = []
+    non_ptbr_locale_files = 0
+    dirs_by_path: dict[Path, list[Path]] = {}
+
+    for fpath in files:
+        rel = _rel_posix(fpath, repo_root)
+        if not _is_i18n_file(rel) or _is_test_file(fpath.name):
+            continue
+        if rel in GLOSSARY_SELF_FILES:
+            continue
+
+        if PT_PT_LOCALE_FILE_RE.match(fpath.name):
+            non_ptbr_locale_files += 1
+            findings.append(
+                Finding(
+                    rule="i18n-locale-name",
+                    file=rel,
+                    line=1,
+                    message=(
+                        f'Catálogo i18n "{fpath.name}" usa locale pt-PT; padronize para "pt-BR".'
+                    ),
+                    fingerprint=f"i18n-locale-name:{rel}",
+                )
+            )
+
+        if fpath.suffix.lower() == ".json":
+            dirs_by_path.setdefault(fpath.parent, []).append(fpath)
+
+    catalog_groups = 0
+    total_source_keys = 0
+    total_translated_keys = 0
+
+    for dir_path, json_files in sorted(dirs_by_path.items()):
+        by_lower = {f.name.lower(): f for f in json_files}
+        en_file = next((by_lower[n] for n in EN_CATALOG_NAMES if n in by_lower), None)
+        if en_file is None:
+            continue
+
+        en_raw = _read_text_safe(en_file)
+        if en_raw is None:
+            continue
+        try:
+            en_data = json.loads(en_raw)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(en_data, dict):
+            continue
+
+        en_keys = _flatten_json_keys(en_data)
+        if not en_keys:
+            continue
+
+        catalog_groups += 1
+        total_source_keys += len(en_keys)
+        en_rel = _rel_posix(en_file, repo_root)
+
+        pt_file = next((by_lower[n] for n in PT_BR_CATALOG_NAMES if n in by_lower), None)
+        if pt_file is None:
+            dir_rel = _rel_posix(dir_path, repo_root)
+            findings.append(
+                Finding(
+                    rule="i18n-missing-catalog",
+                    file=en_rel,
+                    line=1,
+                    message=(
+                        f'Catálogo de origem "{en_file.name}" em "{dir_rel}" '
+                        'não possui arquivo correspondente "pt-br.json" ou "pt-BR.json".'
+                    ),
+                    fingerprint=f"i18n-missing-catalog:{dir_rel}",
+                )
+            )
+            continue
+
+        pt_raw = _read_text_safe(pt_file)
+        pt_rel = _rel_posix(pt_file, repo_root)
+        try:
+            pt_data = json.loads(pt_raw or "{}")
+        except json.JSONDecodeError:
+            findings.append(
+                Finding(
+                    rule="i18n-invalid-json",
+                    file=pt_rel,
+                    line=1,
+                    message=f'Catálogo "{pt_rel}" contém JSON inválido.',
+                    fingerprint=f"i18n-invalid-json:{pt_rel}",
+                )
+            )
+            continue
+
+        pt_keys = _flatten_json_keys(pt_data) if isinstance(pt_data, dict) else {}
+        for key in sorted(en_keys.keys()):
+            val = pt_keys.get(key)
+            if val is not None and val.strip():
+                total_translated_keys += 1
+            else:
+                line_no = _find_json_key_line(en_raw, key)
+                findings.append(
+                    Finding(
+                        rule="i18n-missing-key",
+                        file=en_rel,
+                        line=line_no,
+                        message=(f'Chave i18n "{key}" sem tradução em "{pt_rel}".'),
+                        fingerprint=f"i18n-missing-key:{pt_rel}:{key}",
+                    )
+                )
+
+    coverage_pct = (
+        round((total_translated_keys / total_source_keys) * 100.0, 2)
+        if total_source_keys > 0
+        else 100.0
+    )
+    metrics = {
+        "catalogGroups": catalog_groups,
+        "sourceKeys": total_source_keys,
+        "translatedKeys": total_translated_keys,
+        "coveragePct": coverage_pct,
+        "nonPtBrLocaleFiles": non_ptbr_locale_files,
+    }
+    return findings, metrics
+
+
+def _is_portuguese_doc(text: str, preserved_terms: list[str]) -> bool:
+    cleaned = _strip_markdown_preserving_lines(text)
+    cleaned = _mask_preserved_terms(cleaned, preserved_terms)
+    words = [w.lower() for w in WORD_RE.findall(cleaned)]
+    if len(words) < 20:
+        return True
+
+    pt_hits = sum(1 for w in words if w in PT_STOPWORDS)
+    en_hits = sum(1 for w in words if w in EN_STOPWORDS)
+    diacritic_words = sum(1 for w in words if PT_DIACRITIC_RE.search(w))
+
+    pt_score = pt_hits + (diacritic_words * 0.75)
+    en_score = float(en_hits)
+
+    if en_score >= 5 and en_score > pt_score * 1.35:
+        return False
+    return True
+
+
+def check_docs_language(
+    files: list[Path],
+    repo_root: Path,
+    glossary: dict[str, Any],
+) -> tuple[list[Finding], dict[str, Any]]:
+    preserved: list[str] = glossary.get("preservedTechnicalTerms") or []
+    doc_files = [
+        f
+        for f in files
+        if f.suffix.lower() == ".md"
+        and f.name not in DEFAULT_EXCLUDED_DOC_NAMES
+        and _rel_posix(f, repo_root) not in GLOSSARY_SELF_FILES
+        and (
+            _rel_posix(f, repo_root).count("/") == 0 or _rel_posix(f, repo_root).startswith("docs/")
+        )
+    ]
+
+    findings: list[Finding] = []
+    pt_docs = 0
+
+    for fpath in doc_files:
+        text = _read_text_safe(fpath)
+        if text is None:
+            continue
+        rel = _rel_posix(fpath, repo_root)
+        if _is_portuguese_doc(text, preserved):
+            pt_docs += 1
+        else:
+            findings.append(
+                Finding(
+                    rule="docs-language",
+                    file=rel,
+                    line=1,
+                    message=(
+                        f'Documento "{rel}" parece redigido majoritariamente fora de pt-BR; '
+                        "padronize ou registre na linha de base (.github/ptbr-baseline.json)."
+                    ),
+                    fingerprint=f"docs-language:{rel}",
+                )
+            )
+
+    total = len(doc_files)
+    pct = round((pt_docs / total) * 100.0, 2) if total > 0 else 100.0
+    metrics = {
+        "totalDocs": total,
+        "portugueseDocs": pt_docs,
+        "portuguesePct": pct,
+    }
+    return findings, metrics
+
+
+def load_baseline(path: Path | None) -> set[str]:
+    if path is None or not path.exists():
+        return set()
+    data = json.loads(path.read_text(encoding="utf-8"))
+    entries = data.get("entries", [])
+    if not isinstance(entries, list):
+        raise ValueError(f"Campo 'entries' inválido em {path}.")
+    return {str(e) for e in entries}
+
+
+def write_baseline(path: Path, fingerprints: set[str], glossary_version: str) -> None:
+    payload = {
+        "schemaVersion": "1.0.0",
+        "glossaryVersion": glossary_version,
+        "entries": sorted(fingerprints),
+    }
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+
+def _parse_bool(value: str) -> bool:
+    return value.strip().lower() in {"1", "true", "yes", "on"}
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Validador centralizado de conformidade pt-BR e cobertura i18n."
+    )
+    parser.add_argument("--repo-root", type=Path, default=Path("."))
+    parser.add_argument("--glossary", type=Path, required=True)
+    parser.add_argument("--schema", type=Path, default=None)
+    parser.add_argument("--baseline", type=Path, default=None)
+    parser.add_argument("--report-out", type=Path, default=None)
+    parser.add_argument("--check-html-lang", type=_parse_bool, default=True)
+    parser.add_argument("--check-pt-pt-lexicon", type=_parse_bool, default=True)
+    parser.add_argument("--check-i18n-catalogs", type=_parse_bool, default=True)
+    parser.add_argument("--check-docs-language", type=_parse_bool, default=True)
+    parser.add_argument("--fail-on-regression", type=_parse_bool, default=True)
+    parser.add_argument("--exclude-paths", type=str, default="")
+    parser.add_argument("--update-baseline", action="store_true")
+    parser.add_argument("--repository-name", type=str, default="")
+    args = parser.parse_args(argv)
+
+    repo_root = args.repo_root.resolve()
+    glossary = json.loads(args.glossary.read_text(encoding="utf-8"))
+    schema_path = args.schema
+    if schema_path is None:
+        candidate = args.glossary.parent / "ptbr-glossary.schema.json"
+        if candidate.exists():
+            schema_path = candidate
+    schema = (
+        json.loads(schema_path.read_text(encoding="utf-8"))
+        if schema_path and schema_path.exists()
+        else None
+    )
+
+    schema_errors = validate_glossary(glossary, schema)
+    if schema_errors:
+        for err in schema_errors:
+            print(f"::error file={args.glossary}::{err}")
+        return 1
+
+    extra_excludes = [p.strip() for p in args.exclude_paths.split(",") if p.strip()]
+    files = _walk_files(repo_root, extra_excludes)
+
+    all_findings: list[Finding] = []
+    metrics: dict[str, Any] = {}
+
+    if args.check_html_lang:
+        f_html, m_html = check_html_lang(files, repo_root)
+        all_findings.extend(f_html)
+        metrics["html"] = m_html
+
+    if args.check_pt_pt_lexicon:
+        f_lex, m_lex = check_pt_pt_lexicon(files, repo_root, glossary)
+        all_findings.extend(f_lex)
+        metrics["lexicon"] = m_lex
+
+    if args.check_i18n_catalogs:
+        f_i18n, m_i18n = check_i18n_catalogs(files, repo_root)
+        all_findings.extend(f_i18n)
+        metrics["i18n"] = m_i18n
+
+    if args.check_docs_language:
+        f_docs, m_docs = check_docs_language(files, repo_root, glossary)
+        all_findings.extend(f_docs)
+        metrics["docs"] = m_docs
+
+    all_findings.sort(key=lambda f: (f.file, f.line, f.rule, f.fingerprint))
+    current_fingerprints = {f.fingerprint for f in all_findings}
+
+    if args.update_baseline:
+        if args.baseline is None:
+            print("::error::--update-baseline exige --baseline.", file=sys.stderr)
+            return 1
+        write_baseline(args.baseline, current_fingerprints, glossary["version"])
+        print(
+            f"ok: baseline atualizado em {args.baseline} com {len(current_fingerprints)} entradas."
+        )
+        return 0
+
+    baseline_entries = load_baseline(args.baseline)
+    regressions = [f for f in all_findings if f.fingerprint not in baseline_entries]
+    baselined_count = len(all_findings) - len(regressions)
+    resolved_entries = sorted(baseline_entries - current_fingerprints)
+
+    for reg in regressions:
+        print(f"::error file={reg.file},line={reg.line}::[{reg.rule}] {reg.message}")
+
+    if resolved_entries:
+        print(
+            f"::notice::{len(resolved_entries)} entrada(s) da linha de base foram resolvidas! "
+            "Atualize .github/ptbr-baseline.json com --update-baseline."
+        )
+
+    passed = len(regressions) == 0
+    report = {
+        "schemaVersion": "1.0.0",
+        "glossaryVersion": glossary["version"],
+        "repository": args.repository_name or repo_root.name,
+        "generatedAt": datetime.now(timezone.utc).isoformat(),
+        "summary": {
+            "totalFindings": len(all_findings),
+            "baselinedFindings": baselined_count,
+            "newRegressions": len(regressions),
+            "resolvedBaselineEntries": len(resolved_entries),
+            "passed": passed,
+        },
+        "metrics": metrics,
+        "regressions": [asdict(r) for r in regressions],
+        "resolvedBaselineEntries": resolved_entries,
+    }
+
+    if args.report_out is not None:
+        args.report_out.parent.mkdir(parents=True, exist_ok=True)
+        args.report_out.write_text(
+            json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+        )
+
+    print(
+        f"pt-BR guard summary ({report['repository']}): "
+        f"total={len(all_findings)} baselined={baselined_count} "
+        f"regressions={len(regressions)} resolved={len(resolved_entries)}"
+    )
+    if "html" in metrics:
+        print(
+            f"  HTML pt-BR: {metrics['html']['compliantFiles']}/{metrics['html']['totalFiles']} "
+            f"({metrics['html']['compliancePct']}%)"
+        )
+    if "docs" in metrics:
+        print(
+            f"  Docs pt-BR: {metrics['docs']['portugueseDocs']}/{metrics['docs']['totalDocs']} "
+            f"({metrics['docs']['portuguesePct']}%)"
+        )
+    if "i18n" in metrics:
+        print(
+            f"  i18n coverage: {metrics['i18n']['translatedKeys']}/{metrics['i18n']['sourceKeys']} "
+            f"({metrics['i18n']['coveragePct']}%), non-pt-BR locale files={metrics['i18n']['nonPtBrLocaleFiles']}"
+        )
+
+    if not passed and args.fail_on_regression:
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
