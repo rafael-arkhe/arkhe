@@ -43,8 +43,12 @@ import {
   VALID_SAMPLE_TRUST_ROOT_JSON,
 } from '../src/app/sample-fixtures';
 
-function setInputValue(input: HTMLInputElement, value: string): void {
-  const descriptor = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+function setInputValue(input: HTMLInputElement | HTMLTextAreaElement, value: string): void {
+  const proto =
+    input instanceof HTMLTextAreaElement
+      ? HTMLTextAreaElement.prototype
+      : HTMLInputElement.prototype;
+  const descriptor = Object.getOwnPropertyDescriptor(proto, 'value');
   act(() => {
     descriptor?.set?.call(input, value);
     input.dispatchEvent(new Event('input', { bubbles: true }));

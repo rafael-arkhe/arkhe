@@ -207,6 +207,87 @@ pub fn digest<T: Serialize + ?Sized>(
     Ok(Digest32(*hasher.finalize().as_bytes()))
 }
 
+/// Streaming canonical CBOR writer backed by a stack-buffered `Blake3Sink`.
+pub(crate) struct CanonicalHasher<'a> {
+    sink: Blake3Sink<'a>,
+}
+
+impl<'a> CanonicalHasher<'a> {
+    pub(crate) fn new(hasher: &'a mut blake3::Hasher) -> Self {
+        Self {
+            sink: Blake3Sink::new(hasher),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn write_map_header(&mut self, len: u64) {
+        head_sink(5, len, &mut self.sink);
+    }
+
+    #[inline]
+    pub(crate) fn write_array_header(&mut self, len: u64) {
+        head_sink(4, len, &mut self.sink);
+    }
+
+    #[inline]
+    pub(crate) fn write_str(&mut self, s: &str) {
+        encode_str_sink(s, &mut self.sink);
+    }
+
+    #[inline]
+    pub(crate) fn write_field<T: Serialize + ?Sized>(
+        &mut self,
+        key: &str,
+        value: &T,
+    ) -> Result<(), CanonicalError> {
+        encode_str_sink(key, &mut self.sink);
+        value.serialize(CanonicalSerializer {
+            sink: &mut self.sink,
+            field: Some(key),
+        })
+    }
+
+    #[inline]
+    pub(crate) fn finish(mut self) {
+        self.sink.flush();
+    }
+}
+
+/// Encode `bytes` as CBOR unsigned integer elements (without the array header)
+/// into `out` (which must have length at least `bytes.len() * 2`) and return
+/// the number of CBOR bytes written.
+#[inline]
+pub fn encode_u8_elements_into_buf(bytes: &[u8], out: &mut [u8]) -> usize {
+    assert!(out.len() >= bytes.len() * 2);
+    let mut len = 0usize;
+    for &b in bytes {
+        if b <= 23 {
+            out[len] = b;
+            len += 1;
+        } else {
+            out[len] = 24;
+            out[len + 1] = b;
+            len += 2;
+        }
+    }
+    len
+}
+
+/// Encode `bytes` as a sequence of CBOR unsigned integers (without the array
+/// header) in fixed stack-buffered chunks and feed each encoded chunk into all
+/// provided `blake3::Hasher` sinks.
+pub fn hash_u8_slice_elements_into(bytes: &[u8], hashers: &mut [&mut blake3::Hasher]) {
+    const IN_CHUNK: usize = 4096;
+    let mut buf = [0u8; IN_CHUNK * 2];
+    for chunk in bytes.chunks(IN_CHUNK) {
+        let len = encode_u8_elements_into_buf(chunk, &mut buf);
+        let encoded = &buf[..len];
+        for hasher in hashers.iter_mut() {
+            hasher.update(encoded);
+        }
+    }
+}
+
 pub fn encode_value(value: &Value) -> Vec<u8> {
     let mut out = Vec::new();
     encode_into(value, None, &mut out);
@@ -1639,5 +1720,96 @@ mod tests {
                 payload: RawBytes(&[1, 2, 24, 255]),
             },
         );
+    }
+
+    #[test]
+    fn streamed_license_digests_match_canonical_and_json_encode_value() {
+        let mut obligations = BTreeMap::new();
+        obligations.insert("MIT".to_owned(), BTreeSet::from(["notice".to_owned()]));
+        let policy = LicensePolicy {
+            version: 1,
+            obligations,
+            permitted_obligations: BTreeSet::from(["notice".to_owned()]),
+            require_zk: false,
+        };
+
+        // Cover empty artifact, full 0..=255 byte range, and chunk-boundary sizes (4095, 4096, 4097, 9000).
+        let artifacts: Vec<Vec<u8>> = vec![
+            Vec::new(),
+            (0..=255u8).collect(),
+            (0..4095usize).map(|i| (i % 256) as u8).collect(),
+            (0..4096usize).map(|i| ((i * 7) % 256) as u8).collect(),
+            (0..4097usize).map(|i| if i % 2 == 0 { (i % 24) as u8 } else { 24 + (i % 232) as u8 }).collect(),
+            (0..9000usize).map(|i| (255 - (i % 256)) as u8).collect(),
+        ];
+
+        for artifact in artifacts {
+            let input = LicenseInput {
+                spdx_json: r#"{"spdxVersion":"SPDX-2.3","SPDXID":"SPDXRef-DOCUMENT"}"#.to_owned(),
+                artifact: artifact.clone(),
+            };
+            let expected_input_bytes = encode_value(&serde_json::to_value(&input).unwrap());
+            let expected_input_digest =
+                Digest32::blake3(b"AKG:LICENSE:INPUT:v1\0", &expected_input_bytes);
+            assert_eq!(
+                input.digest(),
+                expected_input_digest,
+                "LicenseInput::digest mismatch for len {}",
+                artifact.len()
+            );
+            assert_eq!(
+                input.digest(),
+                digest(b"AKG:LICENSE:INPUT:v1\0", &input).unwrap(),
+                "LicenseInput::digest vs canonical::digest mismatch for len {}",
+                artifact.len()
+            );
+
+            let output = LicenseOutput {
+                compatible: true,
+                sbom_digest: input.sbom_digest(),
+                artifact_digest: input.artifact_digest(),
+            };
+            let expected_output_bytes = encode_value(&serde_json::to_value(&output).unwrap());
+            let expected_output_digest =
+                Digest32::blake3(b"AKG:LICENSE:OUTPUT:v1\0", &expected_output_bytes);
+            assert_eq!(output.digest(), expected_output_digest);
+            assert_eq!(
+                output.digest(),
+                digest(b"AKG:LICENSE:OUTPUT:v1\0", &output).unwrap()
+            );
+
+            let proof = LicenseProof {
+                checker: "arkhe/spdx23-obligations/v1".to_owned(),
+                policy_digest: sample_digest(20),
+                spec_digest: policy.digest(),
+                intent_digest: sample_digest(21),
+                worker_digest: sample_digest(22),
+                input: input.clone(),
+                output,
+            };
+            let pco = ProofCarryingOutput::License(Box::new(proof.clone()));
+            let expected_pco_bytes = encode_value(&serde_json::to_value(&pco).unwrap());
+            let expected_pco_digest =
+                Digest32::blake3(b"AKG:FORMAL:PROOF:v1\0", &expected_pco_bytes);
+            assert_eq!(
+                pco.digest(),
+                expected_pco_digest,
+                "ProofCarryingOutput::License::digest mismatch for len {}",
+                artifact.len()
+            );
+            assert_eq!(
+                pco.digest(),
+                digest(b"AKG:FORMAL:PROOF:v1\0", &pco).unwrap(),
+                "ProofCarryingOutput::License::digest vs canonical::digest mismatch for len {}",
+                artifact.len()
+            );
+
+            let mut visited = Vec::with_capacity(artifact.len());
+            let (streamed_input, streamed_pco) =
+                proof.stream_digests_with_artifact_chunks(|chunk| visited.extend_from_slice(chunk));
+            assert_eq!(visited, artifact);
+            assert_eq!(streamed_input, expected_input_digest);
+            assert_eq!(streamed_pco, expected_pco_digest);
+        }
     }
 }
