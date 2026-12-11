@@ -43,7 +43,9 @@ const mocks = vi.hoisted(() => {
 vi.mock('@tauri-apps/api/core', () => ({
   invoke: mocks.invoke,
   isTauri: mocks.isTauri,
-  Channel: mocks.Channel,
+  Channel: class MockChannel<T> {
+    onmessage: ((message: T) => void) | null = null;
+  },
 }));
 
 import type { DownloadEvent } from './hashtree-updater-guest';
@@ -51,12 +53,13 @@ import {
   checkForUpdate,
   installUpdate,
   parseUpdateInfo,
-  type UpdateInstallProgress,
+  type UpdateDownloadProgress,
   updaterRuntimeAvailable,
 } from './updater-adapter';
 
-/** O nome exacto do comando de consulta, como o plugin o regista. */
+/** O nome exacto dos comandos, como o plugin os regista. */
 const COMANDO = 'plugin:hashtree-updater|check';
+const COMANDO_INSTALAR = 'plugin:hashtree-updater|download_and_install';
 
 /** O nome exacto do comando de transferência e instalação. */
 const COMANDO_INSTALAR = 'plugin:hashtree-updater|download_and_install';
@@ -303,51 +306,61 @@ describe('installUpdate — dentro do Tauri', () => {
     mocks.isTauri.mockReturnValue(true);
   });
 
-  it('invoca `download_and_install`, mapeia eventos `started`/`progress`/`finished` do Channel e devolve `installed`', async () => {
-    const eventos: UpdateInstallProgress[] = [];
+  it('transmite eventos de progresso e devolve `installed` com os metadados validados', async () => {
+    mocks.invoke.mockResolvedValueOnce(ACTUALIZACAO);
+    const checkResult = await checkForUpdate();
+    expect(checkResult.kind).toBe('available');
+    if (checkResult.kind !== 'available') throw new Error('esperava `available`');
 
-    mocks.invoke.mockImplementation(
-      async (command: string, args?: { onEvent?: { onmessage?: (e: DownloadEvent) => void } }) => {
-        expect(command).toBe(COMANDO_INSTALAR);
-        expect(args?.onEvent).toBeInstanceOf(mocks.Channel);
-
-        args?.onEvent?.onmessage?.({ event: 'started', data: { contentLength: 1000 } });
+    mocks.invoke.mockImplementationOnce(
+      async (_cmd: string, args?: { onEvent?: { onmessage?: (event: DownloadEvent) => void } }) => {
+        args?.onEvent?.onmessage?.({ event: 'started', data: { contentLength: 2048 } });
         args?.onEvent?.onmessage?.({
           event: 'progress',
-          data: { chunkLength: 400, downloaded: 400 },
+          data: { chunkLength: 1024, downloaded: 1024 },
         });
         args?.onEvent?.onmessage?.({
           event: 'progress',
-          data: { chunkLength: 600, downloaded: 1000 },
+          data: { chunkLength: 1024, downloaded: 2048 },
         });
-        args?.onEvent?.onmessage?.({ event: 'finished', data: { total: 1000 } });
-
+        args?.onEvent?.onmessage?.({ event: 'finished', data: { total: 2048 } });
         return ACTUALIZACAO;
       },
     );
 
-    const resultado = await installUpdate(ACTUALIZACAO, (evento) => {
-      eventos.push(evento);
+    const progressEvents: UpdateDownloadProgress[] = [];
+    const installResult = await installUpdate(checkResult.update, (event) => {
+      progressEvents.push(event);
     });
 
-    expect(mocks.invoke).toHaveBeenCalledTimes(1);
-    expect(eventos).toEqual([
-      { kind: 'started', contentLength: 1000 },
-      { kind: 'progress', chunkLength: 400, downloaded: 400, contentLength: 1000 },
-      { kind: 'progress', chunkLength: 600, downloaded: 1000, contentLength: 1000 },
-      { kind: 'finished', total: 1000 },
+    expect(mocks.invoke).toHaveBeenCalledTimes(2);
+    expect(mocks.invoke).toHaveBeenLastCalledWith(
+      COMANDO_INSTALAR,
+      expect.objectContaining({
+        onEvent: expect.objectContaining({ onmessage: expect.any(Function) }),
+      }),
+    );
+
+    expect(progressEvents).toEqual([
+      { phase: 'started', downloaded: 0, total: 2048 },
+      { phase: 'downloading', downloaded: 1024, total: 2048 },
+      { phase: 'downloading', downloaded: 2048, total: 2048 },
+      { phase: 'finished', downloaded: 2048, total: 2048 },
     ]);
-    expect(resultado).toEqual({
+
+    expect(installResult).toEqual({
       kind: 'installed',
       update: ACTUALIZACAO,
     });
   });
 
-  it('quando `contentLength` é omitido em `started`, reporta `contentLength: null` para progresso indeterminado', async () => {
-    const eventos: UpdateInstallProgress[] = [];
+  it('trata `contentLength` ausente com `total: null` até ao evento `finished`', async () => {
+    mocks.invoke.mockResolvedValueOnce(ACTUALIZACAO);
+    const checkResult = await checkForUpdate();
+    if (checkResult.kind !== 'available') throw new Error('esperava `available`');
 
-    mocks.invoke.mockImplementation(
-      async (_command: string, args?: { onEvent?: { onmessage?: (e: DownloadEvent) => void } }) => {
+    mocks.invoke.mockImplementationOnce(
+      async (_cmd: string, args?: { onEvent?: { onmessage?: (event: DownloadEvent) => void } }) => {
         args?.onEvent?.onmessage?.({ event: 'started', data: {} });
         args?.onEvent?.onmessage?.({
           event: 'progress',
@@ -358,48 +371,61 @@ describe('installUpdate — dentro do Tauri', () => {
       },
     );
 
-    const resultado = await installUpdate(ACTUALIZACAO, (evento) => {
-      eventos.push(evento);
+    const progressEvents: UpdateDownloadProgress[] = [];
+    const installResult = await installUpdate(checkResult.update, (event) => {
+      progressEvents.push(event);
     });
 
-    expect(resultado.kind).toBe('installed');
-    expect(eventos).toEqual([
-      { kind: 'started', contentLength: null },
-      { kind: 'progress', chunkLength: 512, downloaded: 512, contentLength: null },
-      { kind: 'finished', total: 512 },
+    expect(progressEvents).toEqual([
+      { phase: 'started', downloaded: 0, total: null },
+      { phase: 'downloading', downloaded: 512, total: null },
+      { phase: 'finished', downloaded: 512, total: 512 },
     ]);
+    expect(installResult.kind).toBe('installed');
   });
 
-  it('erro em string do plugin devolve `failed` e nunca lança', async () => {
-    mocks.invoke.mockRejectedValue('permission denied replacing binary');
+  it('rejeição do plugin (string ou Error) devolve `failed`', async () => {
+    mocks.invoke.mockResolvedValueOnce(ACTUALIZACAO);
+    const checkResult = await checkForUpdate();
+    if (checkResult.kind !== 'available') throw new Error('esperava `available`');
 
-    const resultado = await installUpdate(ACTUALIZACAO);
-
-    expect(resultado).toEqual({
+    mocks.invoke.mockRejectedValueOnce('checksum mismatch on downloaded archive');
+    const first = await installUpdate(checkResult.update);
+    expect(first).toEqual({
       kind: 'failed',
-      message: 'permission denied replacing binary',
+      message: 'checksum mismatch on downloaded archive',
+    });
+
+    mocks.invoke.mockRejectedValueOnce(new Error('disk full'));
+    const second = await installUpdate(checkResult.update);
+    expect(second).toEqual({
+      kind: 'failed',
+      message: 'disk full',
     });
   });
 
-  it('erro `Error` de transporte devolve `failed` com a mensagem', async () => {
-    mocks.invoke.mockRejectedValue(new Error('IPC interrompido'));
+  it('metadados malformados devolvidos na instalação viram `failed`', async () => {
+    mocks.invoke.mockResolvedValueOnce(ACTUALIZACAO);
+    const checkResult = await checkForUpdate();
+    if (checkResult.kind !== 'available') throw new Error('esperava `available`');
 
-    const resultado = await installUpdate(ACTUALIZACAO);
+    mocks.invoke.mockResolvedValueOnce({ version: '0.2.1' });
+    const installResult = await installUpdate(checkResult.update);
 
-    expect(resultado).toEqual({
-      kind: 'failed',
-      message: 'IPC interrompido',
-    });
+    expect(installResult.kind).toBe('failed');
+    if (installResult.kind !== 'failed') throw new Error('esperava `failed`');
+    expect(installResult.message).toContain('forma declarada');
+    expect(installResult.message).not.toContain('`');
+    expect(installResult.message).not.toContain(COMANDO_INSTALAR);
   });
 
-  it('resposta malformada de `download_and_install` é rejeitada como `failed`', async () => {
-    mocks.invoke.mockResolvedValue({ version: '0.2.1' });
-
-    const resultado = await installUpdate(ACTUALIZACAO);
+  it('recusa um `UpdateInfo` desconhecido sem invocar o plugin', async () => {
+    const resultado = await installUpdate({ ...ACTUALIZACAO });
 
     expect(resultado.kind).toBe('failed');
     if (resultado.kind !== 'failed') throw new Error('esperava `failed`');
-    expect(resultado.message).toContain('forma declarada');
+    expect(resultado.message).toContain('Procure actualizações novamente');
+    expect(mocks.invoke).not.toHaveBeenCalled();
   });
 });
 
@@ -408,12 +434,11 @@ describe('installUpdate — fora do Tauri', () => {
     mocks.isTauri.mockReturnValue(false);
   });
 
-  it('devolve `unavailable` sem invocar `invoke` nem emitir progresso', async () => {
-    const onProgress = vi.fn();
-    const resultado = await installUpdate(ACTUALIZACAO, onProgress);
+  it('devolve `unavailable` e NÃO chama o `invoke`', async () => {
+    const resultado = await installUpdate({ ...ACTUALIZACAO });
 
     expect(resultado).toEqual({ kind: 'unavailable' });
     expect(mocks.invoke).not.toHaveBeenCalled();
-    expect(onProgress).not.toHaveBeenCalled();
+    expect(mocks.isTauri).toHaveBeenCalled();
   });
 });

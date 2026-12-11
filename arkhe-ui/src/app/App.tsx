@@ -47,6 +47,7 @@ import {
   checkForUpdate,
   installUpdate,
   type UpdateCheck,
+  type UpdateDownloadProgress,
   type UpdateInfo,
   type UpdateInstallProgress,
   updaterRuntimeAvailable,
@@ -61,6 +62,8 @@ const STAGES = [
   { key: 'quorum', label: PT_PT.app.reportCard.stages.quorum },
 ] as const;
 
+type VerificationMode = 'attestation' | 'model-attestation';
+
 /**
  * O estado do carregamento do verificador local. Três estados explícitos em vez
  * de `api | null` + `error | null`.
@@ -70,33 +73,12 @@ type WasmState =
   | { kind: 'ready'; api: VerifyApi }
   | { kind: 'failed'; error: MappedError };
 
-/**
- * Máquina de estados da instalação inline de actualizações.
- * A instalação exige confirmação explícita antes de substituir o binário.
- */
 export type UpdateInstallState =
   | { kind: 'idle' }
   | { kind: 'confirming' }
-  | {
-      kind: 'installing';
-      phase: 'started' | 'progress' | 'finished';
-      downloaded: number;
-      contentLength: number | null;
-    }
+  | { kind: 'installing'; progress: UpdateDownloadProgress | null }
   | { kind: 'installed'; update: UpdateInfo }
   | { kind: 'failed'; message: string };
-
-/** Formata bytes em PT-PT (com vírgula decimal) para o indicador de transferência. */
-function formatUpdateBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes < 0) return '0 B';
-  if (bytes < 1024) return `${Math.round(bytes)} B`;
-  const kb = bytes / 1024;
-  if (kb < 1024) return `${kb.toFixed(1).replace('.', ',')} KB`;
-  const mb = kb / 1024;
-  if (mb < 1024) return `${mb.toFixed(1).replace('.', ',')} MB`;
-  const gb = mb / 1024;
-  return `${gb.toFixed(2).replace('.', ',')} GB`;
-}
 
 function readFileAsText(file: File): Promise<string> {
   if (typeof file.text === 'function') {
@@ -118,11 +100,53 @@ function basenameFromPath(path: string): string {
   return parts[parts.length - 1] ?? trimmed;
 }
 
+function formatTrustRootValidationError(validation: TrustRootValidation): string | null {
+  if (!validation.ok) {
+    const detail = validation.error ? ` (${validation.error})` : '';
+    return `Trust root inválido${detail}. Forneça um array JSON de chaves públicas Ed25519 de 32 bytes em hexadecimal.`;
+  }
+  if (validation.keyCount === 0) {
+    return 'O trust root está vazio. Adicione pelo menos uma chave pública Ed25519 de 32 bytes em hexadecimal.';
+  }
+  return null;
+}
+
+function triggerJsonDownload(filename: string, content: string): void {
+  const blob = new Blob([content], { type: 'application/json;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  URL.revokeObjectURL(url);
+}
+
 export function App() {
+  const [initialStore] = useState(() => loadTrustRootStore());
+
   const [wasm, setWasm] = useState<WasmState>({ kind: 'loading' });
   const [wasmAttempt, setWasmAttempt] = useState(0);
   const [attestationJson, setAttestationJson] = useState('');
-  const [trustRootJson, setTrustRootJson] = useState('');
+
+  const [customProfiles, setCustomProfiles] = useState<TrustRootProfile[]>(
+    initialStore.customProfiles,
+  );
+  const [activeProfileId, setActiveProfileId] = useState<string>(initialStore.activeProfileId);
+  const [isDraft, setIsDraft] = useState(false);
+  const [trustRootJson, setTrustRootJson] = useState<string>(() => {
+    const active = findProfileById(initialStore.customProfiles, initialStore.activeProfileId);
+    return active ? active.trustRootJson : getDefaultPreset().trustRootJson;
+  });
+  const [storageAvailable, setStorageAvailable] = useState(initialStore.storageAvailable);
+  const [storageNotice, setStorageNotice] = useState<string | null>(initialStore.notice);
+  const [importError, setImportError] = useState<string | null>(null);
+  const [profileFormMode, setProfileFormMode] = useState<ProfileFormMode>('closed');
+  const [profileNameDraft, setProfileNameDraft] = useState('');
+
+  const importInputRef = useRef<HTMLInputElement | null>(null);
+
   const [attachedFiles, setAttachedFiles] = useState<AttachedFileMeta[]>([]);
   const [intakeErrors, setIntakeErrors] = useState<string[]>([]);
   const [intakeAnnouncement, setIntakeAnnouncement] = useState('');
@@ -174,11 +198,205 @@ export function App() {
     };
   }, [wasmAttempt]);
 
+  const allProfiles = useMemo(
+    () => [...BUILT_IN_TRUST_ROOT_PRESETS, ...customProfiles],
+    [customProfiles],
+  );
+
+  const activeProfile = useMemo(
+    () => findProfileById(customProfiles, activeProfileId) ?? getDefaultPreset(),
+    [customProfiles, activeProfileId],
+  );
+
+  const persistStore = useCallback(
+    (nextCustomProfiles: TrustRootProfile[], nextActiveId: string) => {
+      const result = saveTrustRootStore({
+        customProfiles: nextCustomProfiles,
+        activeProfileId: nextActiveId,
+      });
+      setStorageAvailable(result.ok);
+      if (result.notice !== null) {
+        setStorageNotice(result.notice);
+      }
+    },
+    [],
+  );
+
+  const trustRootValidation: TrustRootValidation | null = useMemo(() => {
+    if (wasm.kind !== 'ready') return null;
+    try {
+      return wasm.api.validateTrustRoot(trustRootJson);
+    } catch (error: unknown) {
+      return {
+        ok: false,
+        keyCount: 0,
+        fingerprints: [],
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
+  }, [wasm, trustRootJson]);
+
+  const trustRootValid = Boolean(trustRootValidation?.ok && trustRootValidation.keyCount > 0);
+
+  const trustRootError = useMemo(() => {
+    if (importError !== null) return importError;
+    if (trustRootValidation === null) return null;
+    return formatTrustRootValidationError(trustRootValidation);
+  }, [importError, trustRootValidation]);
+
   const onRetryWasm = useCallback(() => {
     if (wasm.kind === 'loading') return;
     setWasm({ kind: 'loading' });
     setWasmAttempt((attempt) => attempt + 1);
   }, [wasm.kind]);
+
+  const verifyAttestationNow = useCallback(
+    (api: VerifyApi, nextAttestation: string, nextTrustRoot: string) => {
+      try {
+        setReport(api.verifyAttestation(nextAttestation, nextTrustRoot));
+        setFailure(null);
+      } catch (error: unknown) {
+        // O crate não lança sobre bytes não confiáveis; o que pode falhar aqui
+        // é a interpretação do relatório — e isso é um bug, não um veredito.
+        setReport(null);
+        setFailure(error instanceof Error ? error.message : String(error));
+      }
+    },
+    [],
+  );
+
+  const onSelectProfile = useCallback(
+    (profile: TrustRootProfile) => {
+      setActiveProfileId(profile.id);
+      setTrustRootJson(profile.trustRootJson);
+      setIsDraft(false);
+      setImportError(null);
+      setProfileFormMode('closed');
+      persistStore(customProfiles, profile.id);
+    },
+    [customProfiles, persistStore],
+  );
+
+  const onTrustRootJsonChange = useCallback(
+    (nextValue: string) => {
+      setTrustRootJson(nextValue);
+      setImportError(null);
+      if (!activeProfile.readonly && !isDraft) {
+        const nextProfiles = updateCustomProfileJson(customProfiles, activeProfile.id, nextValue);
+        setCustomProfiles(nextProfiles);
+        persistStore(nextProfiles, activeProfile.id);
+      } else {
+        setIsDraft(true);
+      }
+    },
+    [activeProfile, customProfiles, isDraft, persistStore],
+  );
+
+  const onOpenCreateProfile = useCallback(() => {
+    setProfileNameDraft(isDraft ? '' : `${activeProfile.name} (cópia)`);
+    setProfileFormMode('create');
+  }, [activeProfile.name, isDraft]);
+
+  const onOpenRenameProfile = useCallback(() => {
+    if (activeProfile.readonly || isDraft) return;
+    setProfileNameDraft(activeProfile.name);
+    setProfileFormMode('rename');
+  }, [activeProfile, isDraft]);
+
+  const onSaveProfileForm = useCallback(() => {
+    const trimmedName = profileNameDraft.trim();
+    if (trimmedName === '') return;
+
+    if (profileFormMode === 'create') {
+      if (!trustRootValid) return;
+      const created = createCustomProfile(trimmedName, trustRootJson);
+      const nextProfiles = [...customProfiles, created];
+      setCustomProfiles(nextProfiles);
+      setActiveProfileId(created.id);
+      setIsDraft(false);
+      setImportError(null);
+      setProfileFormMode('closed');
+      setProfileNameDraft('');
+      persistStore(nextProfiles, created.id);
+      return;
+    }
+
+    if (profileFormMode === 'rename' && !activeProfile.readonly) {
+      const nextProfiles = renameCustomProfile(customProfiles, activeProfile.id, trimmedName);
+      setCustomProfiles(nextProfiles);
+      setProfileFormMode('closed');
+      setProfileNameDraft('');
+      persistStore(nextProfiles, activeProfile.id);
+    }
+  }, [
+    activeProfile,
+    customProfiles,
+    persistStore,
+    profileFormMode,
+    profileNameDraft,
+    trustRootJson,
+    trustRootValid,
+  ]);
+
+  const onDeleteActiveProfile = useCallback(() => {
+    if (activeProfile.readonly || isDraft) return;
+    const nextProfiles = deleteCustomProfile(customProfiles, activeProfile.id);
+    const fallbackPreset = getDefaultPreset();
+    setCustomProfiles(nextProfiles);
+    setActiveProfileId(fallbackPreset.id);
+    setTrustRootJson(fallbackPreset.trustRootJson);
+    setIsDraft(false);
+    setImportError(null);
+    setProfileFormMode('closed');
+    persistStore(nextProfiles, fallbackPreset.id);
+  }, [activeProfile, customProfiles, isDraft, persistStore]);
+
+  const onExportActiveProfile = useCallback(() => {
+    const label = isDraft ? 'trust-root-personalizado' : activeProfile.name;
+    triggerJsonDownload(buildExportFilename(label), formatTrustRootForExport(trustRootJson));
+  }, [activeProfile.name, isDraft, trustRootJson]);
+
+  const onImportProfileFileChange = useCallback(
+    (event: ChangeEvent<HTMLInputElement>) => {
+      const file = event.target.files?.[0];
+      event.target.value = '';
+      if (!file) return;
+
+      void readTrustRootImportFile(file).then((result) => {
+        if (!result.ok) {
+          setImportError(result.error);
+          return;
+        }
+
+        if (wasm.kind === 'ready') {
+          const validation = wasm.api.validateTrustRoot(result.text);
+          const errorMessage = formatTrustRootValidationError(validation);
+          if (errorMessage !== null) {
+            setTrustRootJson(result.text);
+            setIsDraft(true);
+            setImportError(`Ficheiro "${file.name}": ${errorMessage}`);
+            return;
+          }
+
+          const created = createCustomProfile(result.suggestedName, result.text);
+          const nextProfiles = [...customProfiles, created];
+          setCustomProfiles(nextProfiles);
+          setActiveProfileId(created.id);
+          setTrustRootJson(created.trustRootJson);
+          setIsDraft(false);
+          setImportError(null);
+          setProfileFormMode('closed');
+          persistStore(nextProfiles, created.id);
+          return;
+        }
+
+        setTrustRootJson(result.text);
+        setIsDraft(true);
+        setImportError(null);
+      });
+    },
+    [customProfiles, persistStore, wasm],
+  );
 
   const onFilesSelected = useCallback((files: File[]) => {
     void parseIntakeFiles(files).then((result) => {
@@ -187,6 +405,8 @@ export function App() {
       }
       if (result.trustRootJson !== undefined) {
         setTrustRootJson(result.trustRootJson);
+        setIsDraft(true);
+        setImportError(null);
       }
 
       if (result.attached.length > 0) {
@@ -239,9 +459,19 @@ export function App() {
         setReport(null);
         setFailure(mapVerificationError(error));
       }
+      if (file.role === 'trust-root' || file.role === 'bundle') {
+        const fallback = findProfileById(customProfiles, activeProfileId) ?? getDefaultPreset();
+        setTrustRootJson(fallback.trustRootJson);
+        setIsDraft(false);
+        setImportError(null);
+      }
+      setIntakeErrors([]);
+      setIntakeAnnouncement(`${file.name} removido.`);
     },
     [verifying],
   );
+
+  const canVerify = wasm.kind === 'ready' && attestationJson.trim() !== '' && trustRootValid;
 
   const onSubmit = useCallback(
     (event: FormEvent<HTMLFormElement>) => {
@@ -254,6 +484,7 @@ export function App() {
 
   const onLoadSample = useCallback(() => {
     setAttestationJson(VALID_SAMPLE_ATTESTATION_JSON);
+    setActiveProfileId(DEV_LOCAL_PRESET_ID);
     setTrustRootJson(VALID_SAMPLE_TRUST_ROOT_JSON);
     if (wasm.kind === 'ready' && !verifying) {
       verifyAttestationNow(wasm.api, VALID_SAMPLE_ATTESTATION_JSON, VALID_SAMPLE_TRUST_ROOT_JSON);
@@ -271,7 +502,11 @@ export function App() {
 
     setAttestationJson(nextAttestation);
     if (useSampleFallback) {
+      setActiveProfileId(DEV_LOCAL_PRESET_ID);
       setTrustRootJson(nextTrustRoot);
+      setIsDraft(false);
+      setImportError(null);
+      persistStore(customProfiles, DEV_LOCAL_PRESET_ID);
     }
     verifyAttestationNow(wasm.api, nextAttestation, nextTrustRoot);
   }, [wasm, verifying, attestationJson, trustRootJson, verifyAttestationNow]);
@@ -294,75 +529,50 @@ export function App() {
     [nativeAvailable],
   );
 
+  const installingUpdate = updateInstall.kind === 'installing';
+
   const onCheckUpdate = useCallback(() => {
-    if (!updaterAvailable || checking || updateInstall.kind === 'installing') return;
+    if (!updaterAvailable || checking || installingUpdate) return;
     setChecking(true);
     setUpdateInstall({ kind: 'idle' });
     checkForUpdate().then((result) => {
       setUpdateCheck(result);
       setChecking(false);
     });
-  }, [updaterAvailable, checking, updateInstall.kind]);
+  }, [updaterAvailable, checking, installingUpdate]);
 
-  const onRequestInstall = useCallback(() => {
-    if (updateCheck?.kind !== 'available' || updateInstall.kind === 'installing') return;
+  const onRequestInstallUpdate = useCallback(() => {
+    if (updateCheck?.kind !== 'available' || checking || installingUpdate) return;
     setUpdateInstall({ kind: 'confirming' });
-  }, [updateCheck, updateInstall.kind]);
+  }, [updateCheck, checking, installingUpdate]);
 
-  const onCancelInstall = useCallback(() => {
-    if (updateInstall.kind === 'installing') return;
-    setUpdateInstall({ kind: 'idle' });
-  }, [updateInstall.kind]);
+  const onCancelInstallUpdate = useCallback(() => {
+    setUpdateInstall((current) =>
+      current.kind === 'confirming' || current.kind === 'failed' ? { kind: 'idle' } : current,
+    );
+  }, []);
 
-  const onConfirmInstall = useCallback(() => {
-    if (updateCheck?.kind !== 'available' || updateInstall.kind === 'installing') return;
+  const onConfirmInstallUpdate = useCallback(() => {
+    if (updateCheck?.kind !== 'available' || checking || installingUpdate) return;
     const targetUpdate = updateCheck.update;
-    setUpdateInstall({
-      kind: 'installing',
-      phase: 'started',
-      downloaded: 0,
-      contentLength: null,
-    });
-
-    void installUpdate(targetUpdate, (event: UpdateInstallProgress) => {
-      setUpdateInstall((previous) => {
-        if (previous.kind !== 'installing') return previous;
-        if (event.kind === 'started') {
-          return {
-            kind: 'installing',
-            phase: 'started',
-            downloaded: 0,
-            contentLength: event.contentLength,
-          };
-        }
-        if (event.kind === 'progress') {
-          return {
-            kind: 'installing',
-            phase: 'progress',
-            downloaded: event.downloaded,
-            contentLength: event.contentLength,
-          };
-        }
-        return {
-          kind: 'installing',
-          phase: 'finished',
-          downloaded: event.total,
-          contentLength: previous.contentLength ?? (event.total > 0 ? event.total : null),
-        };
-      });
+    setUpdateInstall({ kind: 'installing', progress: null });
+    installUpdate(targetUpdate, (progress) => {
+      setUpdateInstall({ kind: 'installing', progress });
     }).then((result) => {
       if (result.kind === 'installed') {
         setUpdateInstall({ kind: 'installed', update: result.update });
-      } else if (result.kind === 'unavailable') {
+        return;
+      }
+      if (result.kind === 'unavailable') {
         setUpdateInstall({
           kind: 'failed',
-          message: PT_PT.app.updateResultCard.installUnavailableMessage,
+          message: PT_PT.app.updateResultCard.installUnavailable,
         });
-      } else {
-        setUpdateInstall({ kind: 'failed', message: result.message });
+        return;
       }
+      setUpdateInstall({ kind: 'failed', message: result.message });
     });
-  }, [updateCheck, updateInstall.kind]);
+  }, [updateCheck, checking, installingUpdate]);
 
   const reportStatus = failure === null && report !== null ? formatReportStatus(report) : '';
   const inspectionStatus =
@@ -380,11 +590,14 @@ export function App() {
         <p className="app__lede">
           O veredito é calculado localmente por um módulo WebAssembly derivado do crate{' '}
           <code className="app__code">arkhe-verify-wasm</code> (alvo{' '}
-          <code className="app__code">web</code>). Nada do que se escreve abaixo é enviado a um
-          servidor.
+          <code className="app__code">web</code>) ou pelo núcleo nativo Tauri. Nada do que se
+          escreve abaixo é enviado a um servidor.
         </p>
         <div className="app__badge-row" role="status" aria-live="polite" aria-atomic="true">
           <WasmStatusBadge state={wasm} />
+          <Badge status={nativeAvailable ? 'verified' : 'pending'}>
+            {nativeAvailable ? 'núcleo nativo: disponível' : 'núcleo nativo: indisponível'}
+          </Badge>
         </div>
       </header>
 
@@ -663,7 +876,7 @@ export function App() {
           <CardFooter>
             <Button
               onClick={onCheckUpdate}
-              disabled={!updaterAvailable || checking || updateInstall.kind === 'installing'}
+              disabled={!updaterAvailable || checking || installingUpdate}
               aria-busy={checking}
             >
               {PT_PT.app.updatesCard.checkButton}
@@ -684,9 +897,9 @@ export function App() {
             onRetry={onCheckUpdate}
             checking={checking}
             installState={updateInstall}
-            onRequestInstall={onRequestInstall}
-            onConfirmInstall={onConfirmInstall}
-            onCancelInstall={onCancelInstall}
+            onRequestInstall={onRequestInstallUpdate}
+            onConfirmInstall={onConfirmInstallUpdate}
+            onCancelInstall={onCancelInstallUpdate}
           />
         )}
       </main>
@@ -1044,23 +1257,45 @@ function LinkedModelReportView({ report }: { report: GgufAttestationReport }) {
  * consulta que o utilizador pediu. Aqui diz-se o que se sabe: não houve nada
  * aplicável, e portanto não houve comparação de versões nenhuma.
  */
+export interface UpdateResultCardProps {
+  result: UpdateCheck;
+  onRetry: () => void;
+  checking: boolean;
+  installState: UpdateInstallState;
+  onRequestInstall: () => void;
+  onConfirmInstall: () => void;
+  onCancelInstall: () => void;
+}
+
+function formatUpdateBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes < 0) return '0 B';
+  if (bytes < 1024) return `${Math.round(bytes)} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1).replace('.', ',')} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1).replace('.', ',')} MB`;
+}
+
+function formatUpdateProgressStats(progress: UpdateDownloadProgress | null): string | null {
+  if (progress === null) return null;
+  if (progress.total !== null && progress.total > 0) {
+    const clamped = Math.min(progress.downloaded, progress.total);
+    const percent = Math.min(100, Math.round((clamped / progress.total) * 100));
+    return `${percent}% · ${formatUpdateBytes(clamped)} / ${formatUpdateBytes(progress.total)}`;
+  }
+  if (progress.downloaded > 0) {
+    return formatUpdateBytes(progress.downloaded);
+  }
+  return null;
+}
+
 export function UpdateResultCard({
   result,
   onRetry,
   checking,
-  installState = { kind: 'idle' },
+  installState,
   onRequestInstall,
   onConfirmInstall,
   onCancelInstall,
-}: {
-  result: UpdateCheck;
-  onRetry?: () => void;
-  checking?: boolean;
-  installState?: UpdateInstallState;
-  onRequestInstall?: () => void;
-  onConfirmInstall?: () => void;
-  onCancelInstall?: () => void;
-}) {
+}: UpdateResultCardProps) {
   if (result.kind === 'failed') {
     const mapped = mapUpdateError(result.message);
     return (
@@ -1080,7 +1315,12 @@ export function UpdateResultCard({
           />
         </CardContent>
         <CardFooter>
-          <Button type="button" variant="secondary" onClick={onRetry} disabled={checking}>
+          <Button
+            type="button"
+            variant="secondary"
+            onClick={onRetry}
+            disabled={checking || installState.kind === 'installing'}
+          >
             {PT_PT.app.updateResultCard.retryButton}
           </Button>
         </CardFooter>
@@ -1117,8 +1357,22 @@ export function UpdateResultCard({
   }
 
   const available = result.kind === 'available';
-  const showFooter = available || result.update.notes !== null;
-  const installError = installState.kind === 'failed' ? mapUpdateError(installState.message) : null;
+  const progress = installState.kind === 'installing' ? installState.progress : null;
+  const progressTotal =
+    progress !== null && progress.total !== null && progress.total > 0 ? progress.total : null;
+  const progressValue =
+    progress !== null && progressTotal !== null
+      ? Math.min(progress.downloaded, progressTotal)
+      : undefined;
+  const progressLabel =
+    progress === null
+      ? PT_PT.app.updateResultCard.startingDownloadLabel
+      : progress.phase === 'finished'
+        ? PT_PT.app.updateResultCard.finalizingInstallLabel
+        : PT_PT.app.updateResultCard.downloadingLabel;
+  const progressStats = formatUpdateProgressStats(progress);
+  const mappedInstallError =
+    installState.kind === 'failed' ? mapUpdateError(installState.message) : null;
 
   return (
     <Card>
@@ -1168,19 +1422,16 @@ export function UpdateResultCard({
             </dd>
           </div>
         </dl>
+        {result.update.notes !== null && (
+          <p className="app-result__cause app-update__notes">
+            <span className="app-result__cause-term">{PT_PT.app.updateResultCard.notesLabel} </span>
+            {result.update.notes}
+          </p>
+        )}
       </CardContent>
-      {showFooter && (
+      {available && (
         <CardFooter className="app-update__footer">
-          {result.update.notes !== null && (
-            <p className="app-result__cause">
-              <span className="app-result__cause-term">
-                {PT_PT.app.updateResultCard.notesLabel}{' '}
-              </span>
-              {result.update.notes}
-            </p>
-          )}
-
-          {available && installState.kind === 'idle' && (
+          {installState.kind === 'idle' && (
             <div className="app-update__actions">
               <Button type="button" onClick={onRequestInstall} disabled={checking}>
                 {PT_PT.app.updateResultCard.installButton}
@@ -1188,96 +1439,87 @@ export function UpdateResultCard({
             </div>
           )}
 
-          {available && installState.kind === 'confirming' && (
-            <section
-              className="app-update__confirm"
-              aria-label={PT_PT.app.updateResultCard.confirmInstallButton}
-            >
-              <p className="app-update__confirm-text">
-                {PT_PT.app.updateResultCard.confirmPrompt(result.update.version)}
-              </p>
+          {installState.kind === 'confirming' && (
+            <>
+              <div className="app-update__notice" role="status" aria-live="polite">
+                <p className="app-result__cause">
+                  {PT_PT.app.updateResultCard.confirmInstallNotice(result.update.version)}
+                </p>
+              </div>
               <div className="app-update__actions">
-                <Button type="button" onClick={onConfirmInstall}>
+                <Button type="button" onClick={onConfirmInstall} disabled={checking}>
                   {PT_PT.app.updateResultCard.confirmInstallButton}
                 </Button>
                 <Button type="button" variant="secondary" onClick={onCancelInstall}>
                   {PT_PT.app.updateResultCard.cancelInstallButton}
                 </Button>
               </div>
-            </section>
+            </>
           )}
 
-          {available && installState.kind === 'installing' && (
-            <div className="app-update__progress-wrap">
-              {installState.contentLength !== null && installState.contentLength > 0 ? (
+          {installState.kind === 'installing' && (
+            <>
+              <div className="app-update__progress-section" role="status" aria-live="polite">
+                <div className="app-update__progress-header">
+                  <span className="app-update__progress-label">{progressLabel}</span>
+                  {progressStats !== null && (
+                    <span className="app-update__progress-stats">{progressStats}</span>
+                  )}
+                </div>
                 <progress
                   className="app-update__progress"
-                  value={Math.min(installState.downloaded, installState.contentLength)}
-                  max={installState.contentLength}
-                  aria-label={PT_PT.app.updateResultCard.downloadingLabel}
+                  value={progressValue}
+                  max={progressTotal ?? undefined}
+                  aria-label={PT_PT.app.updateResultCard.progressAriaLabel}
                 />
-              ) : (
-                <progress
-                  className="app-update__progress"
-                  aria-label={PT_PT.app.updateResultCard.downloadingLabel}
-                />
-              )}
-              <div className="app-update__status" role="status" aria-live="polite">
-                <span>
-                  {installState.phase === 'finished'
-                    ? PT_PT.app.updateResultCard.finishingLabel
-                    : PT_PT.app.updateResultCard.downloadingLabel}
-                </span>
-                <span className="app-update__metrics">
-                  {installState.contentLength !== null && installState.contentLength > 0
-                    ? `${Math.min(
-                        100,
-                        Math.round((installState.downloaded / installState.contentLength) * 100),
-                      )}% · ${formatUpdateBytes(installState.downloaded)} / ${formatUpdateBytes(
-                        installState.contentLength,
-                      )}`
-                    : formatUpdateBytes(installState.downloaded)}
-                </span>
               </div>
-              <p className="app-update__restart-hint">
-                {PT_PT.app.updateResultCard.restartHint(result.update.version)}
-              </p>
-            </div>
-          )}
-
-          {available && installState.kind === 'installed' && (
-            <div className="app-update__notice" role="status" aria-live="polite">
-              <div className="app-update__notice-header">
-                <span className="app-update__notice-title">
-                  {PT_PT.app.updateResultCard.installedTitle}
-                </span>
-                <Badge status="verified">
-                  {PT_PT.app.updateResultCard.installedBadge(installState.update.version)}
-                </Badge>
-              </div>
-              <p className="app-update__notice-body">
-                {PT_PT.app.updateResultCard.installedNotice(installState.update.version)}
-              </p>
-            </div>
-          )}
-
-          {available && installState.kind === 'failed' && installError !== null && (
-            <div className="app-update__error" role="alert">
-              <p className="app-update__error-title">
-                {PT_PT.app.updateResultCard.installFailedTitle}
-              </p>
-              <p className="app-result__cause">{installError.summary}</p>
-              <p className="app-error-hint">{installError.hint}</p>
-              <TechnicalDetails
-                detail={installError.rawDetail}
-                ariaLabel={PT_PT.app.updateResultCard.installDetailsAriaLabel}
-              />
               <div className="app-update__actions">
-                <Button type="button" variant="secondary" onClick={onConfirmInstall}>
-                  {PT_PT.app.updateResultCard.installRetryButton}
+                <Button type="button" disabled aria-busy="true">
+                  {PT_PT.app.updateResultCard.installButton}
                 </Button>
               </div>
+            </>
+          )}
+
+          {installState.kind === 'installed' && (
+            <div
+              className="app-update__notice app-update__notice--installed"
+              role="status"
+              aria-live="polite"
+            >
+              <div className="app-result__heading">
+                <span className="app-update__progress-label">
+                  {PT_PT.app.updateResultCard.installedRestartNotice(installState.update.version)}
+                </span>
+                <Badge status="verified">{PT_PT.app.updateResultCard.installedBadge}</Badge>
+              </div>
             </div>
+          )}
+
+          {installState.kind === 'failed' && mappedInstallError !== null && (
+            <>
+              <div className="app-update__error" role="alert">
+                <p className="app-result__cause">
+                  <span className="app-result__cause-term">
+                    {PT_PT.app.updateResultCard.installFailedTitle}:{' '}
+                  </span>
+                  {mappedInstallError.summary}
+                </p>
+                <p className="app-error-hint">{mappedInstallError.hint}</p>
+                <TechnicalDetails
+                  detail={mappedInstallError.rawDetail}
+                  ariaLabel={PT_PT.app.updateResultCard.installFailedDetailsAriaLabel}
+                />
+              </div>
+              <div className="app-update__actions">
+                <Button type="button" onClick={onConfirmInstall} disabled={checking}>
+                  {PT_PT.app.updateResultCard.retryButton}
+                </Button>
+                <Button type="button" variant="secondary" onClick={onCancelInstall}>
+                  {PT_PT.app.updateResultCard.cancelInstallButton}
+                </Button>
+              </div>
+            </>
           )}
         </CardFooter>
       )}

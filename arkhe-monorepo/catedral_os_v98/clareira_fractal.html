@@ -8,10 +8,18 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.9.0/p5.min.js"></script>
     <script src="/shared/dashboard_a11y_controls.js"></script>
     <style>
-        *, *::before, *::after { box-sizing: border-box; }
-        body { margin: 0; min-height: 100vh; overflow: auto; background: #0a0a0a; color: #e1e2e7;
-               font-family: 'Courier New', monospace; }
-        main { position: relative; min-height: 100vh; width: 100%; }
+        body { margin: 0; min-height: 100vh; overflow-y: auto; overflow-x: clip; background: #0a0a0a; color: #e1e2e7;
+               font-family: 'Courier New', monospace; font-size: 0.875rem; }
+        main { position: relative; z-index: 1; min-height: 100vh; width: 100%; padding: 1rem;
+               display: grid;
+               grid-template-columns: minmax(0, 24rem) minmax(0, 1fr);
+               grid-template-rows: auto 1fr auto;
+               grid-template-areas:
+                   "info controls"
+                   ". ."
+                   "iccid netinfo";
+               gap: 1rem;
+               align-items: start; }
         #canvas-container { position: fixed; inset: 0; display: flex; align-items: center;
                             justify-content: center; z-index: 0; pointer-events: none; }
         #canvas-container canvas { display: block; max-width: 100%; height: auto !important; }
@@ -75,7 +83,7 @@
             <div><span class="axiom">VI.</span> <span class="label">Identidade:</span> ICCID + IIN</div>
             <div><span class="axiom">VII.</span> <span class="label">Colheita:</span> EH-CRSN</div>
             <div><span class="axiom">VIII.</span> <span class="label">Segurança:</span> AES + JWT</div>
-            <div style="margin-top: 10px; border-top: 1px solid #3b494c; padding-top: 10px;">
+            <div class="info-metrics">
                 <div><span class="label">α:</span> <span class="value" id="m-alpha">0.00</span></div>
                 <div><span class="label">Estado:</span> <span class="value" id="m-state">COERENTE</span></div>
                 <div><span class="label">Veto:</span> <span class="value" id="m-veto">ARMADO</span></div>

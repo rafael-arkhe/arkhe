@@ -1,0 +1,112 @@
+/* arkhe-monorepo/web/shared/dashboard-reflow.css
+ * Shared zero-build responsive stylesheet for standalone Arkhe dashboards.
+ * Implements WCAG 2.2 SC 1.4.10 Reflow (C31, C32, C33), SC 1.4.4 Resize Text
+ * (G142, G179), SC 1.4.11 Non-text Contrast (G209), and SC 1.4.3 Contrast (G18).
+ */
+
+:root {
+  /* High-contrast border token:
+   * 3.64:1 against #07090f, 3.43:1 against #0d1120, 3.15:1 against #141b30 */
+  --reflow-border: #566899;
+  --reflow-border-strong: #6b80b8;
+  --reflow-surface: #0d1120;
+  --reflow-surface-alt: #111827;
+  --reflow-bg: #07090f;
+  --reflow-text: #e2e8f0;
+  --reflow-muted: #94a3b8;
+  --reflow-ok: #4ade80;
+  --reflow-warn: #fbbf24;
+  --reflow-bad: #f87171;
+  --reflow-gold: #f5c542;
+  --reflow-focus: #64ffda;
+  --reflow-radius: 0.5rem;
+  --reflow-gap: 1rem;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  font-size: 100%;
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  max-width: 100%;
+  overflow-x: clip;
+  line-height: 1.5;
+}
+
+/* Wrapping utility for 64-char hashes, file paths, and unbroken tokens (C32) */
+.hash-wrap,
+.reflow-wrap {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  white-space: normal;
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* Zoom-safe card primitive with >= 3:1 non-text border contrast (G209) */
+.reflow-card {
+  background: var(--reflow-surface);
+  border: 1px solid var(--reflow-border);
+  border-radius: var(--reflow-radius);
+  padding: 1rem;
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* Zoom-safe key/value metric row (C31) */
+.reflow-metric {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.25rem 0.75rem;
+  min-width: 0;
+}
+
+.reflow-metric > * {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Responsive auto-fill grid that collapses cleanly to 1 column at 320px */
+.reflow-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(140px, 100%), 1fr));
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+/* Single-column reflow helper for constrained viewports (320px / 150%-400% zoom) */
+.reflow-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--reflow-gap);
+  min-width: 0;
+}
+
+img,
+svg,
+canvas {
+  max-width: 100%;
+  height: auto;
+}
+
+:focus-visible {
+  outline: 2px solid var(--reflow-focus);
+  outline-offset: 2px;
+}
+
+@media (max-width: 640px) {
+  :root {
+    --reflow-gap: 0.75rem;
+  }
+}
