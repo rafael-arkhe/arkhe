@@ -19,27 +19,82 @@
 /* global state */
 
 // ─── Dados estáticos: 19 Invariantes Constitucionais ────────────────────────
+// Segmentos em inglês não isentos (WCAG 2.2 SC 3.1.2 / Technique H58) são
+// declarados como `{ text, lang: 'en' }`; nomes próprios e identificadores
+// técnicos (TemporalChain, TLSNotary, etc.) permanecem sem etiqueta.
 const CATEDRAL_INVARIANTS = [
     ['Ghost-1',      'Integridade de substrato',    'manifest.sha3 bate com hashes'],
-    ['Ghost-2',      'Selo de manifesto',           'container sealed'],
-    ['Ghost-3',      'Verificação cross-substrate', 'dependências resolvem'],
+    ['Ghost-2',      'Selo de manifesto',           [{ text: 'container sealed', lang: 'en' }]],
+    ['Ghost-3',      ['Verificação ', { text: 'cross-substrate', lang: 'en' }], 'dependências resolvem'],
     ['Loopseal-1',   'Âncora TemporalChain',        'toda ação ancorada'],
-    ['Loopseal-2',   'Imutabilidade do proof log',  'append-only, tamper-evident'],
-    ['Loopseal-3',   'Audit trail completo',        'rastro integral'],
+    ['Loopseal-2',   ['Imutabilidade do ', { text: 'proof log', lang: 'en' }], [{ text: 'append-only, tamper-evident', lang: 'en' }]],
+    ['Loopseal-3',   [{ text: 'Audit trail', lang: 'en' }, ' completo'], 'rastro integral'],
     ['Gap-1',        'Bound Φ_C',                   '0.577350 < Φ ≤ 0.999900'],
-    ['Gap-2',        'Entropy budget',              'entropia criptográfica'],
+    ['Gap-2',        [{ text: 'Entropy budget', lang: 'en' }], 'entropia criptográfica'],
     ['Gap-3',        'Consistência dimensional',    'invariantes × pesos'],
     ['Runtime-1',    'Isolamento de container',     'runtime isolado'],
     ['Runtime-2',    'Integridade venv',            '/arkhe/venv isolado'],
     ['Runtime-3',    'Healthcheck',                 'passa a cada 60s'],
     ['Ethics-1',     'Alinhamento 227-F',           'constitucional'],
-    ['Ethics-2',     'Data minimization',           'só o necessário'],
+    ['Ethics-2',     [{ text: 'Data minimization', lang: 'en' }], 'só o necessário'],
     ['Simplicity-1', 'Complexidade ciclomática',    'abaixo do limiar'],
     ['Simplicity-2', 'Superfície de dependências',  'árvore mínima auditada'],
     ['Correlation-1','Referências cruzadas',        'verificadas'],
     ['Gravity-1',    'Consistência temporal',       'timestamps monotónicos'],
     ['Provenance-1', 'Notarização TLSNotary',       'comms notarizadas'],
 ];
+
+/**
+ * Popula um elemento DOM com nós de texto e `<span lang="...">` sem usar
+ * `innerHTML` (WCAG 2.2 SC 3.1.2 / Technique H58).
+ *
+ * Limitações de tecnologia de apoio: os leitores de ecrã só alternam para a
+ * voz inglesa quando existe uma voz instalada para `en`, e a leitura de
+ * tooltips `title` varia entre navegadores e tecnologias de apoio.
+ */
+function renderLangSegments(el, segments) {
+    el.textContent = '';
+    for (let i = 0; i < segments.length; i++) {
+        const seg = segments[i];
+        if (typeof seg === 'string') {
+            el.appendChild(document.createTextNode(seg));
+        } else if (seg && typeof seg.text === 'string') {
+            const span = document.createElement('span');
+            if (seg.lang) {
+                span.setAttribute('lang', seg.lang);
+            }
+            span.textContent = seg.text;
+            el.appendChild(span);
+        }
+    }
+}
+
+function segmentsToText(segments) {
+    let out = '';
+    for (let i = 0; i < segments.length; i++) {
+        const seg = segments[i];
+        out += typeof seg === 'string' ? seg : (seg && seg.text ? seg.text : '');
+    }
+    return out;
+}
+
+function buildInvariantSegments(inv, ok) {
+    const segments = [inv[0] + ' ('];
+    if (Array.isArray(inv[1])) {
+        for (let i = 0; i < inv[1].length; i++) segments.push(inv[1][i]);
+    } else {
+        segments.push(inv[1]);
+    }
+    segments.push('): ');
+    segments.push(ok ? { text: 'PASS', lang: 'en' } : 'VIOLADO');
+    segments.push(' — ');
+    if (Array.isArray(inv[2])) {
+        for (let i = 0; i < inv[2].length; i++) segments.push(inv[2][i]);
+    } else {
+        segments.push(inv[2]);
+    }
+    return segments;
+}
 
 // ─── Substratos ativos (mais recentes) ──────────────────────────────────────
 const CATEDRAL_SUBSTRATOS = [
@@ -319,12 +374,14 @@ function hydrateDom(updateClock) {
     const phiStr = state._catedral.phi.toFixed(4);
     const invCount = CATEDRAL_INVARIANTS.length;
     let okCount = 0;
+    const invSegments = new Array(invCount);
     const invTexts = new Array(invCount);
     for (let i = 0; i < invCount; i++) {
         const inv = CATEDRAL_INVARIANTS[i];
         const ok = state.invariantes[inv[0]] !== false;
         if (ok) okCount++;
-        invTexts[i] = inv[0] + ' (' + inv[1] + '): ' + (ok ? 'PASS' : 'VIOLADO') + ' — ' + inv[2];
+        invSegments[i] = buildInvariantSegments(inv, ok);
+        invTexts[i] = segmentsToText(invSegments[i]);
     }
 
     const healthy = state.health.runtime && state.health.audit === null;
@@ -358,7 +415,7 @@ function hydrateDom(updateClock) {
         if (invListEl.childElementCount === 0) {
             for (let i = 0; i < invCount; i++) {
                 const li = document.createElement('li');
-                li.textContent = invTexts[i];
+                renderLangSegments(li, invSegments[i]);
                 invListEl.appendChild(li);
                 cache.invTexts[i] = invTexts[i];
             }
@@ -366,7 +423,7 @@ function hydrateDom(updateClock) {
             const items = invListEl.children;
             for (let i = 0; i < invCount && i < items.length; i++) {
                 if (cache.invTexts[i] !== invTexts[i]) {
-                    items[i].textContent = invTexts[i];
+                    renderLangSegments(items[i], invSegments[i]);
                     cache.invTexts[i] = invTexts[i];
                 }
             }
