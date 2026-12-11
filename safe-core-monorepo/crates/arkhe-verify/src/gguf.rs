@@ -79,6 +79,10 @@
 
 use serde::Serialize;
 
+use arkhe_verify_primitives::gguf::{
+    parse_gguf_header, GgufHeaderError, GGUF_HEADER_LEN, GGUF_MAGIC as PRIMITIVE_GGUF_MAGIC,
+    GGUF_SUPPORTED_VERSIONS,
+};
 use arkhe_verify_wasm::encoding::{decode_base64, encode_hex};
 use arkhe_verify_wasm::{
     sha256_bytes, sha256_hex, verify_parsed_attestation_inner, verify_sha256_digest, Attestation,
@@ -89,17 +93,17 @@ use crate::facade::verify_sha256;
 use crate::report::Sha256Report;
 
 /// O magic de um arquivo GGUF: `GGUF`, quatro bytes.
-pub const GGUF_MAGIC: [u8; 4] = *b"GGUF";
+pub const GGUF_MAGIC: [u8; 4] = PRIMITIVE_GGUF_MAGIC;
 
 /// O tamanho do cabeçalho: magic (4) + versão (4) + dois contadores (8 + 8).
-pub const HEADER_LEN: usize = 24;
+pub const HEADER_LEN: usize = GGUF_HEADER_LEN;
 
 /// As versões de GGUF cujo cabeçalho esta casca interpreta.
 ///
 /// São as que têm os contadores como inteiros de 64 bits nos deslocamentos 8 e
 /// 16. Ver a nota de versões no topo do módulo: a 1 não é interpretada (o
 /// leitor de referência a recusa) e nada acima da 3 é.
-pub const SUPPORTED_VERSIONS: [u32; 2] = [2, 3];
+pub const SUPPORTED_VERSIONS: [u32; 2] = GGUF_SUPPORTED_VERSIONS;
 
 /// O veredito de [`parse_header`]: o cabeçalho lido campo a campo.
 ///
@@ -195,27 +199,29 @@ pub struct GgufAttestationReport {
 pub fn parse_header(bytes: &[u8]) -> GgufHeaderReport {
     let available_bytes = bytes.len();
 
-    // Magic: sem 4 bytes não há nem como dizer se o arquivo é um GGUF.
-    let magic = match bytes.get(..GGUF_MAGIC.len()) {
-        Some(magic) => magic,
-        None => {
-            return GgufHeaderReport {
-                ok: false,
-                magic_ok: false,
-                available_bytes,
-                version: None,
-                tensor_count: None,
-                metadata_kv_count: None,
-                error: Some(format!(
-                    "cabeçalho truncado: {available_bytes} byte(s), e o magic `GGUF` ocupa {}",
-                    GGUF_MAGIC.len()
-                )),
-            };
-        }
-    };
-
-    if magic != GGUF_MAGIC {
-        return GgufHeaderReport {
+    match parse_gguf_header(bytes) {
+        Ok(header) => GgufHeaderReport {
+            ok: true,
+            magic_ok: true,
+            available_bytes,
+            version: Some(header.version),
+            tensor_count: Some(header.tensor_count),
+            metadata_kv_count: Some(header.metadata_kv_count),
+            error: None,
+        },
+        Err(GgufHeaderError::TruncatedMagic { available_bytes }) => GgufHeaderReport {
+            ok: false,
+            magic_ok: false,
+            available_bytes,
+            version: None,
+            tensor_count: None,
+            metadata_kv_count: None,
+            error: Some(format!(
+                "cabeçalho truncado: {available_bytes} byte(s), e o magic `GGUF` ocupa {}",
+                GGUF_MAGIC.len()
+            )),
+        },
+        Err(GgufHeaderError::InvalidMagic { found }) => GgufHeaderReport {
             ok: false,
             magic_ok: false,
             available_bytes,
@@ -224,81 +230,79 @@ pub fn parse_header(bytes: &[u8]) -> GgufHeaderReport {
             metadata_kv_count: None,
             error: Some(format!(
                 "magic inválido: esperado `GGUF`, encontrado `{}` ({})",
-                String::from_utf8_lossy(magic),
-                encode_hex(magic)
+                String::from_utf8_lossy(&found),
+                encode_hex(&found)
             )),
-        };
-    }
-
-    let version = match read_u32(bytes, 4) {
-        Some(version) => version,
-        None => {
-            return GgufHeaderReport {
-                ok: false,
-                magic_ok: true,
-                available_bytes,
-                version: None,
-                tensor_count: None,
-                metadata_kv_count: None,
-                error: Some(format!(
-                    "cabeçalho truncado: {available_bytes} byte(s) — o campo de versão termina em 8"
-                )),
-            };
-        }
-    };
-
-    // A versão decide o layout, então ela é checada antes dos contadores: ler
-    // u64 onde a versão 1 tem u32 daria números com aparência de válidos.
-    if !SUPPORTED_VERSIONS.contains(&version) {
-        return GgufHeaderReport {
+        },
+        Err(GgufHeaderError::TruncatedVersion { available_bytes }) => GgufHeaderReport {
+            ok: false,
+            magic_ok: true,
+            available_bytes,
+            version: None,
+            tensor_count: None,
+            metadata_kv_count: None,
+            error: Some(format!(
+                "cabeçalho truncado: {available_bytes} byte(s) — o campo de versão termina em 8"
+            )),
+        },
+        Err(GgufHeaderError::UnsupportedVersion {
+            version,
+            swapped_endianness,
+        }) => GgufHeaderReport {
             ok: false,
             magic_ok: true,
             available_bytes,
             version: Some(version),
             tensor_count: None,
             metadata_kv_count: None,
-            error: Some(unsupported_version_cause(version)),
-        };
-    }
-
-    // Contadores: `i64` no fio, `u64` no relatório só depois da validação —
-    // ver a nota do leitor de referência no topo do módulo.
-    let mut error = None;
-    let tensor_count = match read_i64(bytes, 8) {
-        Some(count) if count >= 0 => Some(count as u64),
-        Some(count) => {
-            error = Some(format!(
-                "contador de tensores negativo: {count} — o campo não é um u64 reinterpretado"
-            ));
-            None
-        }
-        None => None,
-    };
-    let metadata_kv_count = match read_i64(bytes, 16) {
-        Some(count) if count >= 0 => Some(count as u64),
-        Some(count) => {
-            if error.is_none() {
-                error = Some(format!("contador de pares chave-valor negativo: {count}"));
-            }
-            None
-        }
-        None => None,
-    };
-
-    if error.is_none() && (tensor_count.is_none() || metadata_kv_count.is_none()) {
-        error = Some(format!(
-            "cabeçalho truncado: {available_bytes} byte(s), e o cabeçalho da versão {version} ocupa {HEADER_LEN}"
-        ));
-    }
-
-    GgufHeaderReport {
-        ok: error.is_none(),
-        magic_ok: true,
-        available_bytes,
-        version: Some(version),
-        tensor_count,
-        metadata_kv_count,
-        error,
+            error: Some(unsupported_version_cause(version, swapped_endianness)),
+        },
+        Err(GgufHeaderError::NegativeTensorCount {
+            version,
+            raw_tensor_count,
+            metadata_kv_count,
+        }) => GgufHeaderReport {
+            ok: false,
+            magic_ok: true,
+            available_bytes,
+            version: Some(version),
+            tensor_count: None,
+            metadata_kv_count,
+            error: Some(format!(
+                "contador de tensores negativo: {raw_tensor_count} — o campo não é um u64 reinterpretado"
+            )),
+        },
+        Err(GgufHeaderError::NegativeMetadataKvCount {
+            version,
+            tensor_count,
+            raw_metadata_kv_count,
+        }) => GgufHeaderReport {
+            ok: false,
+            magic_ok: true,
+            available_bytes,
+            version: Some(version),
+            tensor_count,
+            metadata_kv_count: None,
+            error: Some(format!(
+                "contador de pares chave-valor negativo: {raw_metadata_kv_count}"
+            )),
+        },
+        Err(GgufHeaderError::TruncatedCounts {
+            version,
+            available_bytes,
+            tensor_count,
+            metadata_kv_count,
+        }) => GgufHeaderReport {
+            ok: false,
+            magic_ok: true,
+            available_bytes,
+            version: Some(version),
+            tensor_count,
+            metadata_kv_count,
+            error: Some(format!(
+                "cabeçalho truncado: {available_bytes} byte(s), e o cabeçalho da versão {version} ocupa {HEADER_LEN}"
+            )),
+        },
     }
 }
 
@@ -307,8 +311,8 @@ pub fn parse_header(bytes: &[u8]) -> GgufHeaderReport {
 ///
 /// O teste `version & 0x0000FFFF == 0` é o do leitor de referência: um arquivo
 /// de versão 3 escrito em endianness oposta lê a versão como `0x03000000`.
-fn unsupported_version_cause(version: u32) -> String {
-    if version != 0 && version & 0x0000_FFFF == 0 {
+fn unsupported_version_cause(version: u32, swapped_endianness: bool) -> String {
+    if swapped_endianness {
         return format!(
             "versão {version} (0x{version:08X}) inesperada: a metade alta está preenchida, o que é o \
              padrão de um arquivo de endianness oposta — a versão 3 escrita ao contrário lê como 0x03000000"
@@ -497,25 +501,11 @@ pub fn verify_model_attestation(
     }
 }
 
-/// O `u32` little-endian em `offset`, ou `None` se os 4 bytes não estiverem lá.
-fn read_u32(bytes: &[u8], offset: usize) -> Option<u32> {
-    let field: [u8; 4] = bytes.get(offset..offset.checked_add(4)?)?.try_into().ok()?;
-    Some(u32::from_le_bytes(field))
-}
-
-/// O `i64` little-endian em `offset`, ou `None` se os 8 bytes não estiverem lá.
-fn read_i64(bytes: &[u8], offset: usize) -> Option<i64> {
-    let field: [u8; 8] = bytes.get(offset..offset.checked_add(8)?)?.try_into().ok()?;
-    Some(i64::from_le_bytes(field))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use arkhe_verify_wasm::{merkle_root_from_leaves, sha256_bytes};
-    use ct_merkle::mem_backed_tree::MemoryBackedTree;
     use ed25519_dalek::{Signer, SigningKey};
-    use sha2::Sha256;
 
     /// Monta um cabeçalho de 24 bytes à mão: nenhuma fixture externa entra nos
     /// testes, e cada campo é posicionado byte a byte.
@@ -794,13 +784,14 @@ mod tests {
         ];
         let leaf_index = 1u64;
 
-        let mut tree = MemoryBackedTree::<Sha256, Vec<u8>>::new();
-        for leaf in &leaves {
-            tree.push(leaf.clone());
-        }
-        let tree_size = tree.len();
+        let tree_size = leaves.len() as u64;
         let root = merkle_root_from_leaves(&leaves);
-        let proof = tree.prove_inclusion(leaf_index as usize).as_bytes().to_vec();
+        let proof: Vec<u8> =
+            arkhe_verify_primitives::merkle::inclusion_proof(&leaves, leaf_index as usize)
+                .expect("valid leaf index")
+                .into_iter()
+                .flatten()
+                .collect();
 
         let digest = sha256_bytes(payload);
         let subject = arkhe_verify_wasm::attestation::attestation_subject(

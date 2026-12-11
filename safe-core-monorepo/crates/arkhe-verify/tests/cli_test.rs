@@ -47,9 +47,7 @@ use arkhe_verify::gguf::model_digest;
 use arkhe_verify::merkle_root_from_leaves;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
-use ct_merkle::mem_backed_tree::MemoryBackedTree;
 use ed25519_dalek::{Signer, SigningKey};
-use sha2::Sha256;
 
 /// O digest SHA-256 da fixture, confirmado independentemente por `sha256sum`
 /// sobre `fixtures/arkhe.gguf` (não só por este crate).
@@ -161,13 +159,15 @@ fn attestation_over(model: &[u8]) -> (String, String) {
     ];
     let leaf_index = 1u64;
 
-    let mut tree = MemoryBackedTree::<Sha256, Vec<u8>>::new();
-    for leaf in &leaves {
-        tree.push(leaf.clone());
-    }
-    let tree_size = tree.len();
+    let tree_size = leaves.len() as u64;
     let root_hex = encode_hex(&merkle_root_from_leaves(&leaves));
-    let proof_hex = encode_hex(&tree.prove_inclusion(leaf_index as usize).as_bytes());
+    let proof_bytes: Vec<u8> =
+        arkhe_verify_primitives::merkle::inclusion_proof(&leaves, leaf_index as usize)
+            .expect("valid leaf index")
+            .into_iter()
+            .flatten()
+            .collect();
+    let proof_hex = encode_hex(&proof_bytes);
 
     // O digest que a atestação declara: a API real, sobre os bytes do payload.
     let digest_hex = model_digest(&payload);

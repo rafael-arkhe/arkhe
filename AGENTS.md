@@ -107,7 +107,7 @@ cargo test --locked -p arkhe-kernel --features sqlite-broker --test authenticate
 3. **Production verifier WASM build and 380,000-byte size gate**
 
 ```bash
-cargo build --locked --profile wasm-release --target wasm32-unknown-unknown -p arkhe-verify-wasm
+cargo build --locked --profile wasm-release --target wasm32-unknown-unknown -p arkhe-policy-verify-wasm
 wasm-opt -Oz --strip-debug \
   --enable-bulk-memory \
   --enable-nontrapping-float-to-int \
@@ -115,7 +115,7 @@ wasm-opt -Oz --strip-debug \
   --enable-mutable-globals \
   --enable-multivalue \
   --enable-reference-types \
-  target/wasm32-unknown-unknown/wasm-release/arkhe_verify_wasm.wasm \
+  target/wasm32-unknown-unknown/wasm-release/arkhe_policy_verify_wasm.wasm \
   -o artifacts/arkhe-verify.wasm
 ```
 
