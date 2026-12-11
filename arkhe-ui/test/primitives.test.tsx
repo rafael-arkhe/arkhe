@@ -65,6 +65,10 @@ describe('Button', () => {
     expect(cls).toContain('focus-visible:ring-offset-2');
   });
 
+  it('usa contorno de controlo opaco na variante secondary (SC 1.4.11)', () => {
+    expect(buttonVariants({ variant: 'secondary' })).toContain('border-border-control');
+  });
+
   it('permite override de className (tailwind-merge) sem perder o anel de foco', () => {
     const { container } = render(<Button className="px-8">x</Button>);
     const cls = container.querySelector('[data-slot="button"]')!.className;
@@ -128,7 +132,9 @@ describe('Input', () => {
         expect(el.className).toBe(cn(inputVariants({ variant, size })));
         expect(el.className).toContain(heightBySize[size]);
         expect(el.className).toContain(paddingBySize[size]);
-        expect(el.className).toContain(`border-border-${variant === 'default' ? 'default' : 'strong'}`);
+        expect(el.className).toContain(
+          variant === 'default' ? 'border-border-control' : 'border-border-control-strong',
+        );
       }
     }
   });
@@ -179,6 +185,7 @@ describe('IconButton', () => {
         variant,
       );
     }
+    expect(iconButtonVariants({ variant: 'secondary' })).toContain('border-border-control');
   });
 });
 
