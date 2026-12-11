@@ -9,6 +9,8 @@ interface Vm {
     function warp(uint256) external;
     function deal(address, uint256) external;
     function prank(address) external;
+    function addr(uint256) external returns (address);
+    function sign(uint256, bytes32) external returns (uint8, bytes32, bytes32);
     function expectRevert(bytes calldata) external;
 }
 
@@ -18,12 +20,16 @@ contract QuadraticFundingTest {
     AlloPool pool;
     QuadraticFundingStrategy qf;
 
+    uint256 constant ORACLE_PK = 0xA11CE;
+    address oracle;
+
     address constant A = address(0xA11CE); // 4 contributors × 1 ETH
     address constant B = address(0xB0B); // 2 contributors × 2 ETH  (same 4 ETH total)
 
     function setUp() public {
+        oracle = vm.addr(ORACLE_PK);
         pool = new AlloPool(address(this));
-        qf = new QuadraticFundingStrategy(address(pool), 1 days);
+        qf = new QuadraticFundingStrategy(address(pool), 1 days, oracle);
         pool.setStrategy(address(qf));
         vm.deal(address(this), 1000 ether);
         qf.fundMatching{value: 100 ether}();
@@ -31,10 +37,17 @@ contract QuadraticFundingTest {
         qf.registerRecipient(B);
     }
 
+    function _signDonor(uint256 pk, address donor) internal returns (bytes memory) {
+        bytes32 digest = qf.donorDigest(donor);
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(pk, digest);
+        return abi.encodePacked(r, s, v);
+    }
+
     function _contribute(address from, address to, uint256 amt) internal {
-        vm.deal(from, amt);
+        bytes memory sig = _signDonor(ORACLE_PK, from);
+        vm.deal(from, from.balance + amt);
         vm.prank(from);
-        qf.contribute{value: amt}(to);
+        qf.contribute{value: amt}(to, sig);
     }
 
     function _req(bool cond, string memory why) internal pure {
@@ -86,5 +99,132 @@ contract QuadraticFundingTest {
         qf.distribute(A);
         vm.expectRevert(bytes("nothing"));
         qf.distribute(A);
+    }
+
+    /// Splitting 1 ETH into 100 calls from the same sender must yield the exact same
+    /// sumSqrt and matching allocation as a single 1 ETH call from one sender.
+    function testSplittingInto100CallsMatchesSingleCall() public {
+        address splitter = address(0x301);
+        address single = address(0x302);
+        address coDonorA = address(0x303);
+        address coDonorB = address(0x304);
+
+        // Pair both A and B with an identical 1 ETH co-donor so both have non-zero matching.
+        _contribute(coDonorA, A, 1 ether);
+        _contribute(coDonorB, B, 1 ether);
+
+        // Splitter sends 1 ETH to A across 100 calls of 0.01 ETH each.
+        bytes memory splitterSig = _signDonor(ORACLE_PK, splitter);
+        vm.deal(splitter, 1 ether);
+        for (uint256 i = 0; i < 100; i++) {
+            vm.prank(splitter);
+            qf.contribute{value: 0.01 ether}(A, splitterSig);
+        }
+
+        // Single donor sends 1 ETH to B in one call.
+        _contribute(single, B, 1 ether);
+
+        _req(qf.contributions(A, splitter) == 1 ether, "splitter cumulative total wrong");
+        _req(qf.contributions(B, single) == 1 ether, "single cumulative total wrong");
+
+        (uint256 totA, uint256 sqrtA,,,) = qf.data(A);
+        (uint256 totB, uint256 sqrtB,,,) = qf.data(B);
+        _req(totA == totB, "total contributions mismatch");
+        _req(sqrtA == sqrtB, "sumSqrt inflated by splitting");
+
+        vm.warp(block.timestamp + 2 days);
+        qf.calculateMatching();
+
+        uint256 mA = qf.matchingOf(A);
+        uint256 mB = qf.matchingOf(B);
+        _req(mA == mB, "matching allocation inflated by splitting");
+        _req(mA == 50 ether, "expected exact 50/50 split");
+    }
+
+    /// A single donor splitting 4 ETH into 100 calls gets 0 raw match and cannot
+    /// capture the matching pool from a recipient with multiple distinct donors.
+    function testSingleSplitterGetsZeroMatchAgainstCrowd() public {
+        _contribute(address(0x101), A, 1 ether);
+        _contribute(address(0x102), A, 1 ether);
+        _contribute(address(0x103), A, 1 ether);
+        _contribute(address(0x104), A, 1 ether);
+
+        address attacker = address(0xBAD1);
+        bytes memory attackerSig = _signDonor(ORACLE_PK, attacker);
+        vm.deal(attacker, 4 ether);
+        for (uint256 i = 0; i < 100; i++) {
+            vm.prank(attacker);
+            qf.contribute{value: 0.04 ether}(B, attackerSig);
+        }
+
+        vm.warp(block.timestamp + 2 days);
+        qf.calculateMatching();
+
+        _req(qf.matchingOf(B) == 0, "single donor splitter must receive 0 matching");
+        _req(qf.matchingOf(A) == 100 ether, "crowd recipient must receive full matching pool");
+    }
+
+    /// Unverified callers (empty signature, forged signature, or another donor's
+    /// signature) must revert before mutating state or depositing into the pool.
+    function testUnverifiedCallerReverts() public {
+        address attacker = address(0xBAD);
+        address verified = address(0x101);
+        vm.deal(attacker, 10 ether);
+        uint256 poolBalBefore = address(pool).balance;
+
+        // 1. Empty signature reverts.
+        vm.prank(attacker);
+        vm.expectRevert(bytes("bad signature"));
+        qf.contribute{value: 1 ether}(A, "");
+
+        // 2. Self-signed forged signature reverts.
+        uint256 attackerPk = 0xB0B;
+        bytes memory forged = _signDonor(attackerPk, attacker);
+        vm.prank(attacker);
+        vm.expectRevert(bytes("bad signature"));
+        qf.contribute{value: 1 ether}(A, forged);
+
+        // 3. Valid oracle signature issued for a different donor reverts.
+        bytes memory sigForVerified = _signDonor(ORACLE_PK, verified);
+        vm.prank(attacker);
+        vm.expectRevert(bytes("bad signature"));
+        qf.contribute{value: 1 ether}(A, sigForVerified);
+
+        // State and pool balance remain completely untouched.
+        (uint256 totA, uint256 sqrtA,,,) = qf.data(A);
+        _req(totA == 0 && sqrtA == 0, "state mutated on failed auth");
+        _req(qf.contributions(A, attacker) == 0, "contribution recorded on failed auth");
+        _req(address(pool).balance == poolBalBefore, "pool balance changed on failed auth");
+    }
+
+    /// Dust contributions below minContribution revert.
+    function testBelowMinContributionReverts() public {
+        address donor = address(0x401);
+        bytes memory sig = _signDonor(ORACLE_PK, donor);
+        vm.deal(donor, 1 ether);
+
+        vm.prank(donor);
+        vm.expectRevert(bytes("below min"));
+        qf.contribute{value: 1}(A, sig);
+    }
+
+    /// Admin can rotate the identity oracle; old oracle signatures stop working.
+    function testOracleRotation() public {
+        uint256 newOraclePk = 0xCAFE;
+        address newOracle = vm.addr(newOraclePk);
+        address donor = address(0x501);
+        vm.deal(donor, 2 ether);
+
+        bytes memory oldSig = _signDonor(ORACLE_PK, donor);
+        qf.setOracle(newOracle);
+
+        vm.prank(donor);
+        vm.expectRevert(bytes("bad signature"));
+        qf.contribute{value: 1 ether}(A, oldSig);
+
+        bytes memory newSig = _signDonor(newOraclePk, donor);
+        vm.prank(donor);
+        qf.contribute{value: 1 ether}(A, newSig);
+        _req(qf.contributions(A, donor) == 1 ether, "new oracle sig failed");
     }
 }
