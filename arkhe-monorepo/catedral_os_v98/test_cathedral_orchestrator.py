@@ -4,6 +4,7 @@
 import base64
 import hashlib
 import hmac
+from html.parser import HTMLParser
 import http.client
 import http.server
 import json
@@ -323,6 +324,42 @@ class TestCathedralHTTPServer(unittest.TestCase):
             self.assertEqual(st_unauth, 404, msg=f"Unauth {forbidden}")
             st_auth, _, _ = self._request("GET", forbidden, headers=auth_header)
             self.assertEqual(st_auth, 404, msg=f"Auth {forbidden}")
+
+    def test_iccid_form_accessibility_markup(self):
+        class _ElementAttrCollector(HTMLParser):
+            def __init__(self):
+                super().__init__()
+                self.elements = {}
+
+            def handle_starttag(self, tag, attrs):
+                attr_map = dict(attrs)
+                el_id = attr_map.get("id")
+                if el_id:
+                    self.elements[el_id] = (tag, attr_map)
+
+        st, body, _ = self._request("GET", "/")
+        self.assertEqual(st, 200)
+
+        parser = _ElementAttrCollector()
+        parser.feed(body)
+
+        self.assertIn("iccid-form", parser.elements)
+        form_tag, form_attrs = parser.elements["iccid-form"]
+        self.assertEqual(form_tag, "form")
+        self.assertIn("novalidate", form_attrs)
+
+        self.assertIn("iccid-input", parser.elements)
+        input_tag, input_attrs = parser.elements["iccid-input"]
+        self.assertEqual(input_tag, "input")
+        self.assertEqual(input_attrs.get("aria-describedby"), "luhn-status manifest-result")
+        self.assertEqual(input_attrs.get("aria-invalid"), "false")
+        self.assertIn("required", input_attrs)
+
+        for status_id in ("luhn-status", "manifest-result"):
+            self.assertIn(status_id, parser.elements)
+            _, status_attrs = parser.elements[status_id]
+            self.assertEqual(status_attrs.get("role"), "status")
+            self.assertEqual(status_attrs.get("aria-live"), "polite")
 
     def test_handler_does_not_inherit_simple_http_handler(self):
         self.assertFalse(issubclass(co.CathedralHandler, http.server.SimpleHTTPRequestHandler))
