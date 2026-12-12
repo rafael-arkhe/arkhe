@@ -621,31 +621,11 @@ def prepare_nostr_event(state, key, n_samples=DEFAULT_ENSEMBLE_N, pert=DEFAULT_P
 
 
 def _get_git_commit(repo_dir=None):
-    cwd = repo_dir or os.path.dirname(os.path.abspath(__file__))
-    try:
-        res = subprocess.run(
-            ["git", "rev-parse", "HEAD"],
-            cwd=cwd,
-            capture_output=True,
-            text=True,
-            check=True,
-            timeout=5,
-        )
-        sha = res.stdout.strip()
-        return sha if sha else "unknown"
-    except Exception:
-        return "unknown"
-
-
-def _pkg_version(name, fallback="unknown"):
-    try:
-        return importlib_metadata.version(name)
-    except Exception:
-        return fallback
+    return rsi_evidence.get_git_commit(repo_dir)
 
 
 def build_metadata(args):
-    return {
+    hyperparams = {
         "seed": int(args.seed),
         "dim": int(args.dim),
         "n_samples": int(args.ensemble),
@@ -662,27 +642,23 @@ def build_metadata(args):
         "warmup_steps": int(getattr(args, "warmup_steps", DEFAULT_WARMUP_STEPS)),
         "eig_jitter": float(args.eig_jitter),
         "train_key_mode": args.train_key_mode,
-        "script_version": SCRIPT_VERSION,
-        "git_commit": _get_git_commit(),
-        "timestamp_utc": datetime.datetime.now(datetime.timezone.utc)
-        .isoformat()
-        .replace("+00:00", "Z"),
-        "versions": {
-            "python": platform.python_version(),
-            "jax": _pkg_version("jax", getattr(jax, "__version__", "unknown")),
-            "jaxlib": _pkg_version("jaxlib"),
-            "numpy": _pkg_version("numpy", getattr(np, "__version__", "unknown")),
-        },
+        "weight_decay": float(args.weight_decay),
+        "max_weight_norm": float(args.max_weight_norm),
+        "warmup_steps": int(args.warmup_steps),
     }
+    return rsi_evidence.build_provenance_envelope(
+        artifact_kind="rsi_training_metadata",
+        script_version=SCRIPT_VERSION,
+        hyperparams=hyperparams,
+        git_commit=_get_git_commit(),
+        versions=rsi_evidence.collect_runtime_versions(jax_module=jax, numpy_module=np),
+    )
 
 
 def write_metadata_sidecar(state_path, metadata):
     stem, _ = os.path.splitext(state_path)
     meta_path = f"{stem}_metadata.json"
-    with open(meta_path, "w", encoding="utf-8") as fh:
-        json.dump(metadata, fh, indent=2, sort_keys=True)
-        fh.write("\n")
-    return meta_path
+    return str(rsi_evidence.write_provenance_envelope(meta_path, metadata))
 
 
 # ==============================================================================

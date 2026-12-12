@@ -36,4 +36,8 @@ py-modules = [
 [tool.pytest.ini_options]
 testpaths = ["tests", "."]
 python_files = ["test_*.py"]
+markers = [
+    "fast: fast unit, schema, and short smoke tests",
+    "slow: longer stability, end-to-end CLI, and reproducibility tests",
+]
 
