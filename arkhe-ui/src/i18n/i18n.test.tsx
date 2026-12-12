@@ -177,6 +177,21 @@ describe('i18n catalogs parity and purity', () => {
       }
     }
   });
+
+  it('não expõe jargão de runtime (WASM, WebAssembly, Web Worker) na seção app.ovb em nenhum idioma', () => {
+    for (const [name, catalog] of [
+      ['PT_BR', PT_BR],
+      ['PT_PT', PT_PT],
+      ['EN', EN],
+    ] as const) {
+      for (const entry of collectStrings(catalog.app.ovb, `${name}.app.ovb`)) {
+        expect(
+          /\b(?:wasm|webassembly|web worker)\b/i.test(entry.value),
+          `${entry.path} ("${entry.value}") não deve mencionar WASM, WebAssembly ou Web Worker`,
+        ).toBe(false);
+      }
+    }
+  });
 });
 
 describe('LocaleProvider and useLocale', () => {

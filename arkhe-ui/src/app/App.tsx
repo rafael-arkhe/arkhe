@@ -50,6 +50,7 @@ import {
 } from './sample-fixtures';
 import {
   type AttestationReport,
+  classifyOvbFailure,
   loadVerify,
   type OvbPhaseReport,
   type OvbVerificationReport,
@@ -92,6 +93,10 @@ function phaseDisplayLabel(
 ): string {
   if (phase.key === 'afir_receipts' && receiptCount > 0) {
     return catalog.app.ovb.phaseAfirReceipts(receiptCount);
+  }
+  const phases = catalog.app.ovb.phases as Record<string, string>;
+  if (Object.hasOwn(phases, phase.key)) {
+    return phases[phase.key];
   }
   return phase.label;
 }
@@ -563,31 +568,59 @@ export function App() {
                       {catalog.app.ovb.verifyingLabel}
                     </span>
                   ) : ovbReport ? (
-                    <span
-                      className={`ovb-pill ${ovbReport.ok ? 'ovb-pill--verified' : 'ovb-pill--error'}`}
-                      data-testid="ovb-overall-verdict"
-                    >
-                      {ovbReport.ok ? (
-                        <CheckCircle2 size={14} strokeWidth={2} aria-hidden="true" />
-                      ) : (
-                        <AlertCircle size={14} strokeWidth={2} aria-hidden="true" />
-                      )}
-                      <span>
-                        {ovbReport.ok
-                          ? catalog.app.ovb.verdictPassed(
+                    (() => {
+                      const failureKind = classifyOvbFailure(ovbReport);
+                      const isWarning =
+                        failureKind === 'invalid_format' || failureKind === 'policy_failure';
+                      const pillVariant = ovbReport.ok
+                        ? 'ovb-pill--verified'
+                        : isWarning
+                          ? 'ovb-pill--warning'
+                          : 'ovb-pill--error';
+                      const verdictText = ovbReport.ok
+                        ? catalog.app.ovb.verdictPassed(
+                            ovbReport.passedPhases,
+                            ovbReport.totalPhases,
+                            ovbReport.passedChecks,
+                            ovbReport.totalChecks,
+                          )
+                        : failureKind === 'invalid_format'
+                          ? catalog.app.ovb.verdictInvalidFormat(
                               ovbReport.passedPhases,
                               ovbReport.totalPhases,
                               ovbReport.passedChecks,
                               ovbReport.totalChecks,
                             )
-                          : catalog.app.ovb.verdictFailed(
-                              ovbReport.passedPhases,
-                              ovbReport.totalPhases,
-                              ovbReport.passedChecks,
-                              ovbReport.totalChecks,
-                            )}
-                      </span>
-                    </span>
+                          : failureKind === 'policy_failure'
+                            ? catalog.app.ovb.verdictPolicyFailed(
+                                ovbReport.passedPhases,
+                                ovbReport.totalPhases,
+                                ovbReport.passedChecks,
+                                ovbReport.totalChecks,
+                              )
+                            : catalog.app.ovb.verdictFailed(
+                                ovbReport.passedPhases,
+                                ovbReport.totalPhases,
+                                ovbReport.passedChecks,
+                                ovbReport.totalChecks,
+                              );
+                      return (
+                        <span
+                          className={`ovb-pill ${pillVariant}`}
+                          data-testid="ovb-overall-verdict"
+                          data-verdict={failureKind ?? 'verified'}
+                        >
+                          {ovbReport.ok ? (
+                            <CheckCircle2 size={14} strokeWidth={2} aria-hidden="true" />
+                          ) : isWarning ? (
+                            <AlertTriangle size={14} strokeWidth={2} aria-hidden="true" />
+                          ) : (
+                            <AlertCircle size={14} strokeWidth={2} aria-hidden="true" />
+                          )}
+                          <span>{verdictText}</span>
+                        </span>
+                      );
+                    })()
                   ) : null}
                 </div>
 
