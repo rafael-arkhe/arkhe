@@ -316,6 +316,7 @@ class TestCatedralPrologAtomEscaping(unittest.TestCase):
                 token = mod.JWTManager.create_token({"user": "tester", "exp": int(time.time()) + 300})
             elif version == "v87":
                 _IsolatedHandler.wormgraph = mod.WormGraph()
+                token = core.auth.create_token("tester")
 
             server = http.server.HTTPServer(("127.0.0.1", 0), _IsolatedHandler)
             port = server.server_address[1]

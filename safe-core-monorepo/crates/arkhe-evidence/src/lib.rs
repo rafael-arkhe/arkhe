@@ -20,4 +20,7 @@ pub use daemon::{
     MemoryWitnessAnchor, PeerCredPolicy, SignedCheckpoint, UnixEvidentialClient,
     ARKHE_EVIDENTIAL_SOCKET_ENV,
 };
-pub use mmr::{verify_mmr_consistency, Blake3Mmr, MmrConsistencyProof};
+pub use mmr::{
+    record_leaf_digest, verify_mmr_consistency, verify_mmr_inclusion, Blake3Mmr, ConsistencyProof,
+    InclusionProof, MmrConsistencyProof, MmrError, MmrInclusionProof, PROFILE_ID,
+};

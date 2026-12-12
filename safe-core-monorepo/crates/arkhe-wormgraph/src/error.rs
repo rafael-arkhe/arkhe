@@ -55,16 +55,16 @@ pub enum WormGraphError {
         index: u64,
     },
 
+    /// Assinatura do signatário de um nó é inválida ou foi adulterada.
+    #[error("assinatura inválida para o nó `{id}`: {reason}")]
+    InvalidNodeSignature {
+        /// Identificador do nó cuja assinatura falhou na verificação.
+        id: String,
+        /// Causa da falha de verificação da assinatura.
+        reason: String,
+    },
+
     /// Falha ao gerar ou verificar uma prova `AKG-MMR-v2`.
     #[error("erro na Merkle Mountain Range (AKG-MMR-v2): {0}")]
     Mmr(#[from] arkhe_mmr::MmrError),
-
-    /// Assinatura criptográfica inválida ou ausente no nó.
-    #[error("assinatura inválida no nó `{id}`: {reason}")]
-    InvalidNodeSignature {
-        /// Identificador do nó.
-        id: String,
-        /// Motivo da falha na verificação da assinatura.
-        reason: String,
-    },
 }

@@ -1,7 +1,8 @@
-# Blocking CI for formal governance proofs in src/Governance/
-# Verifies zero custom axioms / sorry / admit outside comments,
-# builds all six Lean modules with Lake (Init-only, no Mathlib),
-# and audits `#print axioms` on every theorem.
+# Blocking CI for formal governance proofs and compiled C/Python validators in src/Governance/
+# Verifies zero custom axioms / sorry / admit / `: True` theorem stubs outside comments,
+# builds all six Lean modules + static/shared C libraries with Lake (Init-only, no Mathlib),
+# audits `#print axioms` on every theorem, links and runs C unit tests against Lean,
+# and executes Python `ctypes` integration tests.
 name: Governance Lean Proofs CI
 
 on:
@@ -10,18 +11,44 @@ on:
     paths:
       - "src/Governance/**"
       - ".github/workflows/governance-lean.yml"
+      - "governance_validators.py"
+      - "arpa_randcast.c"
+      - "likelihood_kernel.c"
+      - "cluster_client.c"
+      - "thermodynamics_kernel.c"
+      - "toon_ledger.py"
+      - "likelihood_analysis.py"
+      - "cluster_client.py"
+      - "tests/test_governance_validators.py"
   pull_request:
     branches: [main]
     paths:
       - "src/Governance/**"
       - ".github/workflows/governance-lean.yml"
+      - "governance_validators.py"
+      - "arpa_randcast.c"
+      - "likelihood_kernel.c"
+      - "cluster_client.c"
+      - "thermodynamics_kernel.c"
+      - "toon_ledger.py"
+      - "likelihood_analysis.py"
+      - "cluster_client.py"
+      - "tests/test_governance_validators.py"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
 
 jobs:
   lean-check:
-    name: Build and audit src/Governance Lean proofs
+    name: Build and audit src/Governance Lean proofs and C/Python validators
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -29,7 +56,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Block axiom, sorry, and admit outside comments
+      - name: Block axiom, sorry, admit, and trivial `: True` theorem stubs outside comments
         run: |
           python3 - <<'PY'
           import pathlib
@@ -83,6 +110,7 @@ jobs:
               return "".join(out)
 
           forbidden = re.compile(r"\b(axiom|sorry|admit)\b")
+          true_stub = re.compile(r"^\s*theorem\b[^\n]*:\s*True\b")
           failures = []
           root = pathlib.Path("src/Governance")
           for path in sorted(root.rglob("*.lean")):
@@ -93,18 +121,26 @@ jobs:
                   m = forbidden.search(line)
                   if m:
                       failures.append(f"{path}:{lineno}: forbidden keyword '{m.group(1)}'")
+                  if true_stub.search(line):
+                      failures.append(f"{path}:{lineno}: forbidden ': True' theorem stub")
 
           if failures:
-              print("ERROR: Forbidden Lean keywords detected in src/Governance/:")
+              print("ERROR: Forbidden Lean declarations detected in src/Governance/:")
               for item in failures:
                   print(f"  {item}")
               sys.exit(1)
-          print("OK: Zero axiom, sorry, or admit declarations in src/Governance/.")
+          print("OK: Zero axiom, sorry, admit, or ': True' theorem stubs in src/Governance/.")
           PY
 
       - uses: leanprover/lean-action@ba3fdfe5c4476c925da13bf11a005ddb47e47aee # v1.7.1
         with:
           lake-package-directory: src/Governance
+
+      - name: Verify Lean static and shared library artifacts
+        run: |
+          test -f src/Governance/.lake/build/lib/libgovernance__proofs_Governance.a
+          test -f src/Governance/.lake/build/lib/libgovernance__proofs_Governance.so
+          echo "OK: Static and shared Lean validator libraries built."
 
       - name: Audit theorem axioms via #print axioms
         working-directory: src/Governance
@@ -125,7 +161,7 @@ jobs:
           ]
 
           allowed_axioms = {"propext", "Classical.choice", "Quot.sound"}
-          theorem_re = re.compile(r"^\s*theorem\s+([A-Za-z0-9_']+)", re.MULTILINE)
+          theorem_re = re.compile(r"^\s*theorem\s+([A-Za-z0-9_'.]+)", re.MULTILINE)
 
           lines = [f"import {mod}" for mod, _ in modules]
           thm_names = []
@@ -169,3 +205,38 @@ jobs:
 
           print(f"OK: Audited {len(thm_names)} theorems; only standard Lean kernel axioms used.")
           PY
+
+      - name: Compile and run C unit tests linked against Lean validators
+        run: |
+          LEAN_LIBDIR="$(cd src/Governance && lake env lean --print-libdir)"
+          GOV_LIB="src/Governance/.lake/build/lib/libgovernance__proofs_Governance.a"
+          LINK_FLAGS="${GOV_LIB} -L${LEAN_LIBDIR} -Wl,-rpath,${LEAN_LIBDIR} -lleanshared -lm"
+
+          gcc -std=c99 -Wall -Wextra -Werror -DARPA_UNIT_TEST arpa_randcast.c ${LINK_FLAGS} -o /tmp/arpa_test
+          /tmp/arpa_test
+
+          gcc -std=c99 -Wall -Wextra -Werror -DLIKELIHOOD_UNIT_TEST likelihood_kernel.c ${LINK_FLAGS} -o /tmp/lik_test
+          /tmp/lik_test
+
+          gcc -std=c99 -Wall -Wextra -Werror -DCLUSTER_UNIT_TEST cluster_client.c ${LINK_FLAGS} -o /tmp/cluster_test
+          /tmp/cluster_test
+
+          gcc -std=c99 -Wall -Wextra -Werror -DTHERMO_UNIT_TEST thermodynamics_kernel.c ${LINK_FLAGS} -o /tmp/thermo_test
+          /tmp/thermo_test
+
+          # Also verify bare-metal (AURIX TC4x) host-free compilation split
+          gcc -std=c99 -Wall -Wextra -Werror -DARKHE_BARE_METAL -DARPA_UNIT_TEST arpa_randcast.c -o /tmp/arpa_bm_test
+          /tmp/arpa_bm_test
+          gcc -std=c99 -Wall -Wextra -Werror -DARKHE_BARE_METAL -DLIKELIHOOD_UNIT_TEST likelihood_kernel.c -lm -o /tmp/lik_bm_test
+          /tmp/lik_bm_test
+          gcc -std=c99 -Wall -Wextra -Werror -DARKHE_BARE_METAL -DCLUSTER_UNIT_TEST cluster_client.c -o /tmp/cluster_bm_test
+          /tmp/cluster_bm_test
+          gcc -std=c99 -Wall -Wextra -Werror -DARKHE_BARE_METAL -DTHERMO_UNIT_TEST thermodynamics_kernel.c -o /tmp/thermo_bm_test
+          /tmp/thermo_bm_test
+
+      - name: Run Python ctypes validator selftests and integration suite
+        run: |
+          python3 toon_ledger.py
+          python3 likelihood_analysis.py
+          python3 cluster_client.py
+          python3 -m unittest discover -s tests -p test_governance_validators.py -v

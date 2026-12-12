@@ -103,8 +103,8 @@ impl AuditPipeline {
                 verdict,
             })
             .await
-            .map_err(|e| AuditError::EvidentialLogFailed(e.to_string()))?;
-        Ok(())
+            .map(|_| ())
+            .map_err(|e| AuditError::EvidentialLogFailed(e.to_string()))
     }
 
     pub async fn evidence(&self) -> Vec<AuditEvidence> {
