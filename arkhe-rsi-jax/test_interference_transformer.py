@@ -42,6 +42,12 @@ def test_parse_seeds_validation():
         it.parse_seeds(num_seeds=0)
     with pytest.raises(ValueError, match="descending"):
         it.parse_seeds(["5..2"])
+    with pytest.raises(ValueError, match="Duplicate seeds"):
+        it.parse_seeds(["0", "1", "0"])
+    with pytest.raises(ValueError, match="Duplicate seeds"):
+        it.parse_seeds(["0,2,2"])
+    with pytest.raises(ValueError, match="Duplicate seeds"):
+        it.parse_seeds(["0..3", "2..5"])
 
 
 # ==============================================================================
@@ -112,6 +118,34 @@ def test_summarize_paired_detects_consistent_per_seed_gain_despite_seed_variance
     summary_tie = it.summarize_paired(base, noisy_interf)
     assert summary_tie["verdict"] == "TIE (not significant)"
     assert summary_tie["separated"] is False
+
+
+def test_summarize_paired_bonferroni_adjustment():
+    # Borderline separation: significant at nominal alpha=0.05 (p ~ 0.02),
+    # but NOT significant after Bonferroni adjustment for m=8 regimes (alpha/8 = 0.00625).
+    base = np.zeros(6, dtype=np.float64)
+    deltas = np.array([0.01, 0.03, 0.02, 0.005, 0.04, 0.002], dtype=np.float64)
+    interf = base - deltas
+
+    unadj = it.summarize_paired(base, interf, alpha=0.05, n_comparisons=1)
+    assert 0.00625 < unadj["p_value"] < 0.05
+    assert unadj["alpha"] == pytest.approx(0.05)
+    assert unadj["alpha_adjusted"] == pytest.approx(0.05)
+    assert unadj["n_comparisons"] == 1
+    assert unadj["separated"] is True
+    assert unadj["verdict"] == "interference BETTER"
+
+    adj = it.summarize_paired(base, interf, alpha=0.05, n_comparisons=8)
+    assert adj["alpha"] == pytest.approx(0.05)
+    assert adj["alpha_adjusted"] == pytest.approx(0.05 / 8)
+    assert adj["n_comparisons"] == 8
+    assert adj["p_value_adjusted"] == pytest.approx(min(1.0, unadj["p_value"] * 8))
+    assert adj["separated"] is False
+    assert adj["verdict"] == "TIE (not significant)"
+
+
+def test_get_git_commit_degrades_gracefully_outside_repo(tmp_path):
+    assert it._get_git_commit(str(tmp_path)) == "unknown"
 
 
 # ==============================================================================
@@ -297,6 +331,11 @@ def test_cli_all_suite_json_and_text_outputs(tmp_path):
     assert report["seeds"] == [0, 1]
     assert report["non_finite_count"] == 0
     assert report["hyperparams"]["max_grad_norm"] == 0.5
+    assert report["hyperparams"]["n_comparisons"] == 11
+    assert report["hyperparams"]["alpha_adjusted"] == pytest.approx(it.DEFAULT_ALPHA / 11)
+    assert isinstance(report["git_commit"], str) and len(report["git_commit"]) > 0
+    assert report["timestamp_utc"].endswith("Z")
+    assert {"python", "jax", "jaxlib", "numpy"}.issubset(report["versions"].keys())
     assert "stress" in report["suites"]
     assert "order-trend" in report["suites"]
     assert len(report["suites"]["stress"]) == 8
@@ -312,6 +351,8 @@ def test_cli_all_suite_json_and_text_outputs(tmp_path):
         p = reg["paired"]
         assert len(p["deltas"]) == 2
         assert "p_value" in p and "ci_95_low" in p and "ci_95_high" in p
+        assert p["n_comparisons"] == 11
+        assert p["alpha_adjusted"] == pytest.approx(it.DEFAULT_ALPHA / 11)
         assert "interference_wins" in p and "verdict" in p
         assert reg["non_finite_count"] == 0
 
@@ -350,3 +391,6 @@ def test_cli_exits_nonzero_with_diagnostic_on_extreme_lr(tmp_path):
     assert fail_report["non_finite_count"] == 1
     assert fail_report["error"]["regime"] == "R0"
     assert fail_report["error"]["seed"] == 0
+    assert isinstance(fail_report["git_commit"], str) and len(fail_report["git_commit"]) > 0
+    assert fail_report["timestamp_utc"].endswith("Z")
+    assert {"python", "jax", "jaxlib", "numpy"}.issubset(fail_report["versions"].keys())

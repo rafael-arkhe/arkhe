@@ -11,8 +11,8 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 use arkhe_observability::{Observatory, TelegraphClient};
-use arkhe_recurrency_daemon::proto::recurrency_service_client::RecurrencyServiceClient;
 use arkhe_recurrency_daemon::proto::WatchRequest;
+use arkhe_recurrency_daemon::{connect_client, ClientSecurityConfig};
 use tokio::sync::mpsc;
 
 const VIBE_THRESHOLD: f64 = 0.8;
@@ -30,7 +30,9 @@ async fn main() -> Result<()> {
     let grpc_addr = env_or("RECURRENCY_GRPC_ADDR", "http://127.0.0.1:50051");
     let telegraph_url = env_or("TELEGRAPH_WS_URL", "ws://127.0.0.1:7474");
 
-    let mut client = RecurrencyServiceClient::connect(grpc_addr.clone())
+    let security =
+        ClientSecurityConfig::from_env_with_token_fallback(Some("RECURRENCY_OBSERVABILITY_TOKEN"))?;
+    let mut client = connect_client(grpc_addr.clone(), &security)
         .await
         .with_context(|| format!("connect recurrency daemon at {grpc_addr}"))?;
 

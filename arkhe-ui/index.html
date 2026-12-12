@@ -18,7 +18,13 @@
             storedLocale === 'pt-BR' || storedLocale === 'pt-PT' || storedLocale === 'en'
               ? storedLocale
               : 'pt-BR';
+          const titles = {
+            'pt-BR': 'Arkhe — Verificação de atestações',
+            'pt-PT': 'Arkhe — Verificação de atestações',
+            en: 'Arkhe — Attestation verification',
+          };
           document.documentElement.lang = resolvedLocale;
+          document.title = titles[resolvedLocale];
         } catch {
           document.documentElement.lang = 'pt-BR';
         }

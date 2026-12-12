@@ -1,0 +1,45 @@
+name: ARKHE Allo Foundry Tests
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  foundry-tests:
+    name: Foundry build & test (arkhe-allo)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: arkhe-allo
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Install Foundry toolchain
+        uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1.9.2
+
+      - name: Install OpenZeppelin Contracts (v5.1.0)
+        run: |
+          if [ ! -d lib/@openzeppelin/contracts ]; then
+            mkdir -p lib/@openzeppelin
+            git -C lib/@openzeppelin init -q
+            git -C lib/@openzeppelin remote add origin https://github.com/OpenZeppelin/openzeppelin-contracts.git
+            git -C lib/@openzeppelin fetch --depth 1 origin 69c8def5f222ff96f2b5beff05dfba996368aa79
+            git -C lib/@openzeppelin checkout --detach FETCH_HEAD
+          fi
+
+      - name: Build contracts
+        run: forge build
+
+      - name: Run Foundry tests
+        run: forge test -vvv
