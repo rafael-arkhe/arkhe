@@ -28,7 +28,9 @@ py-modules = [
     "arkhe_rsi_v3_0",
     "arkhe_rsi_v3_1",
     "arkhe_rsi_v3_3",
+    "check_rsi_hygiene",
     "rsi_evidence",
+    "validate_rsi_artifacts",
 ]
 
 [tool.pytest.ini_options]
