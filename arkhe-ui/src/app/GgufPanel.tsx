@@ -6,20 +6,19 @@ import {
   CardHeader,
   CardTitle,
   Input,
+  TechnicalDetails,
   useLocale,
 } from '@arkhe/ui';
 import {
   AlertCircle,
   Check,
   CheckCircle2,
-  ChevronDown,
-  ChevronRight,
   Copy,
   FileCheck2,
   FolderOpen,
   Upload,
 } from 'lucide-react';
-import { type FormEvent, useCallback, useEffect, useId, useRef, useState } from 'react';
+import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 
 import { mapGgufError } from './error-mapper';
 import { formatByteCount, formatLocaleCount } from './formatters';
@@ -163,15 +162,23 @@ function TechnicalDetails({
         )}
         <span>{toggleLabel}</span>
       </button>
-      <section
+      <div
         id={panelId}
         className="app-tech-details__panel"
-        aria-label={ariaLabel}
         hidden={!open}
         data-testid={`${testIdPrefix}-details-panel`}
       >
-        <pre className="app-failure__detail">{rawDetail}</pre>
-      </section>
+        {/* biome-ignore lint/a11y/useSemanticElements: scrollable <pre> keeps region role for axe scrollable-region-focusable */}
+        <pre
+          className="app-failure__detail"
+          // biome-ignore lint/a11y/noNoninteractiveTabindex: scrollable <pre> must be keyboard-focusable
+          tabIndex={0}
+          role="region"
+          aria-label={ariaLabel}
+        >
+          {rawDetail}
+        </pre>
+      </div>
     </div>
   );
 }
@@ -606,7 +613,7 @@ export function GgufPanel({
                       <TechnicalDetails
                         toggleLabel={technicalDetails.toggleLabel}
                         ariaLabel={inspectionCard.headerDetailsAriaLabel}
-                        rawDetail={inspection.inspection.header.error}
+                        detail={inspection.inspection.header.error}
                         testIdPrefix="gguf-header-error"
                       />
                     </div>
@@ -666,7 +673,7 @@ export function GgufPanel({
                     <TechnicalDetails
                       toggleLabel={technicalDetails.toggleLabel}
                       ariaLabel={inspectionCard.failedDetailsAriaLabel}
-                      rawDetail={mapped.rawDetail}
+                      detail={mapped.rawDetail}
                       testIdPrefix="gguf-error"
                     />
                   </CardContent>

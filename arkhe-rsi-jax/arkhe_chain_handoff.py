@@ -1,0 +1,208 @@
+"""Exportador de handoff ``WorkerExecutionRecord`` para ``arkhe-chain``.
+
+Produz e valida payloads JSON compatíveis com:
+- ``arkhe-chain/schemas/worker-execution-record.schema.json``
+- ``arkhe-chain/cognition/arkhe-learning/src/lib.rs`` (``Proposal`` e ``propose``)
+
+Todos os digests utilizam BLAKE3 (64 caracteres hexadecimais minúsculos), e o
+``output_digest`` reproduz exatamente a separação de domínio
+``b"AKG:LEARNING:PROPOSAL:v0\\0"`` usada em ``arkhe-learning``.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any, Mapping
+
+import blake3
+import numpy as np
+import rsi_evidence
+
+DEFAULT_MODULE_ID = "arkhe-learning"
+DEFAULT_MODULE_VERSION = "3.3.0"
+DEFAULT_UNCERTAINTY_NOTE = "proposal only; requires containment review and shadow run"
+
+LEARNING_PROPOSAL_DOMAIN = b"AKG:LEARNING:PROPOSAL:v0\0"
+CHECKPOINT_DIGEST_DOMAIN = b"AKG:LEARNING:CHECKPOINT:v0\0"
+ROLLBACK_CHECKPOINT_DOMAIN = b"AKG:LEARNING:ROLLBACK:v0\0"
+
+REQUIRED_WORKER_RECORD_FIELDS = (
+    "module_id",
+    "module_version",
+    "input_digest",
+    "output_digest",
+    "evidence_refs",
+    "execution_id",
+)
+
+
+class HandoffValidationError(ValueError):
+    """Erro disparado quando um registro de handoff viola o contrato ``arkhe-chain``."""
+
+
+def _is_hex64(value: Any) -> bool:
+    if not isinstance(value, str) or len(value) != 64:
+        return False
+    return all(ch in "0123456789abcdef" for ch in value)
+
+
+def blake3_domain_hex(domain: bytes, payload: bytes) -> str:
+    """Calcula BLAKE3 com prefixo de domínio idêntico a ``Digest32::blake3``."""
+    hasher = blake3.blake3()
+    hasher.update(domain)
+    hasher.update(payload)
+    return hasher.hexdigest()
+
+
+def _serialize_checkpoint_arrays(params: Mapping[str, Any]) -> bytes:
+    """Serializa tensores de checkpoint em fluxo determinístico little-endian float32."""
+    if not isinstance(params, Mapping) or len(params) == 0:
+        raise HandoffValidationError("Checkpoint deve ser um mapeamento não vazio de arrays.")
+    chunks: list[bytes] = []
+    for name in sorted(params.keys()):
+        arr = np.ascontiguousarray(np.asarray(params[name], dtype=np.float32), dtype="<f4")
+        if not np.all(np.isfinite(arr)):
+            raise HandoffValidationError(f"Checkpoint contém valores não finitos em {name!r}.")
+        shape_bytes = ",".join(str(dim) for dim in arr.shape).encode("ascii")
+        chunks.append(name.encode("utf-8") + b":" + shape_bytes + b":" + arr.tobytes() + b"\0")
+    return b"".join(chunks)
+
+
+def compute_checkpoint_digest(params: Mapping[str, Any]) -> str:
+    """Calcula digest BLAKE3 canônico de 64 hex chars para um checkpoint de modelo."""
+    return blake3_domain_hex(CHECKPOINT_DIGEST_DOMAIN, _serialize_checkpoint_arrays(params))
+
+
+def compute_rollback_checkpoint_digest(params: Mapping[str, Any]) -> str:
+    """Calcula digest BLAKE3 de 64 hex chars do checkpoint de rollback."""
+    return blake3_domain_hex(ROLLBACK_CHECKPOINT_DOMAIN, _serialize_checkpoint_arrays(params))
+
+
+def compute_evidence_bundle_digest(bundle: Mapping[str, Any]) -> str:
+    """Valida o bundle ``arkhe.rsi.step_delta.v2`` e retorna seu digest BLAKE3 canônico."""
+    rsi_evidence.validate_evidence_bundle(bundle)
+    return rsi_evidence.blake3_hex(rsi_evidence.canonical_json_bytes(bundle))
+
+
+def compute_learning_proposal_digest(
+    *,
+    baseline_ref: str,
+    candidate_ref: str,
+    evaluation_ref: str,
+    rollback_ref: str,
+) -> str:
+    """Reproduz ``arkhe_learning::propose`` (``AKG:LEARNING:PROPOSAL:v0\\0``)."""
+    for label, ref in (
+        ("baseline_ref", baseline_ref),
+        ("candidate_ref", candidate_ref),
+        ("evaluation_ref", evaluation_ref),
+        ("rollback_ref", rollback_ref),
+    ):
+        if not _is_hex64(ref):
+            raise HandoffValidationError(
+                f"{label} deve ser um digest BLAKE3 hexadecimal minúsculo de 64 caracteres: {ref!r}"
+            )
+    payload = (
+        bytes.fromhex(baseline_ref)
+        + bytes.fromhex(candidate_ref)
+        + bytes.fromhex(evaluation_ref)
+        + bytes.fromhex(rollback_ref)
+    )
+    return blake3_domain_hex(LEARNING_PROPOSAL_DOMAIN, payload)
+
+
+def build_worker_execution_record(
+    *,
+    baseline_ref: str,
+    candidate_ref: str,
+    evaluation_ref: str,
+    rollback_ref: str,
+    module_id: str = DEFAULT_MODULE_ID,
+    module_version: str = DEFAULT_MODULE_VERSION,
+    confidence_bps: int | None = None,
+    uncertainty_note: str | None = DEFAULT_UNCERTAINTY_NOTE,
+) -> dict[str, Any]:
+    """Constrói um ``WorkerExecutionRecord`` compatível com ``arkhe-chain``."""
+    output_digest = compute_learning_proposal_digest(
+        baseline_ref=baseline_ref,
+        candidate_ref=candidate_ref,
+        evaluation_ref=evaluation_ref,
+        rollback_ref=rollback_ref,
+    )
+    record: dict[str, Any] = {
+        "module_id": str(module_id),
+        "module_version": str(module_version),
+        "input_digest": baseline_ref,
+        "output_digest": output_digest,
+        "evidence_refs": [evaluation_ref, rollback_ref],
+        "confidence_bps": confidence_bps,
+        "uncertainty_note": uncertainty_note,
+        "execution_id": f"learn:{output_digest}",
+    }
+    validate_worker_execution_record(record)
+    return record
+
+
+def validate_worker_execution_record(record: Mapping[str, Any]) -> None:
+    """Valida um dicionário contra ``worker-execution-record.schema.json``."""
+    if not isinstance(record, Mapping):
+        raise HandoffValidationError("WorkerExecutionRecord deve ser um objeto JSON.")
+
+    for field in REQUIRED_WORKER_RECORD_FIELDS:
+        if field not in record:
+            raise HandoffValidationError(f"Campo obrigatório ausente: {field!r}")
+
+    for str_field in ("module_id", "module_version", "execution_id"):
+        val = record[str_field]
+        if not isinstance(val, str) or not val.strip():
+            raise HandoffValidationError(f"Campo {str_field!r} deve ser string não vazia.")
+
+    for digest_field in ("input_digest", "output_digest"):
+        val = record[digest_field]
+        if not _is_hex64(val):
+            raise HandoffValidationError(
+                f"Campo {digest_field!r} deve corresponder a ^[0-9a-f]{{64}}$: {val!r}"
+            )
+
+    evidence_refs = record["evidence_refs"]
+    if not isinstance(evidence_refs, list) or len(evidence_refs) < 2:
+        raise HandoffValidationError(
+            "evidence_refs deve ser uma lista com pelo menos [evaluation_ref, rollback_ref]."
+        )
+    for idx, ref in enumerate(evidence_refs):
+        if not _is_hex64(ref):
+            raise HandoffValidationError(
+                f"evidence_refs[{idx}] deve corresponder a ^[0-9a-f]{{64}}$: {ref!r}"
+            )
+
+    confidence_bps = record.get("confidence_bps")
+    if confidence_bps is not None:
+        if (
+            isinstance(confidence_bps, bool)
+            or not isinstance(confidence_bps, int)
+            or not (0 <= confidence_bps <= 10_000)
+        ):
+            raise HandoffValidationError(
+                f"confidence_bps deve ser inteiro em [0, 10000] ou null: {confidence_bps!r}"
+            )
+
+    uncertainty_note = record.get("uncertainty_note")
+    if uncertainty_note is not None and not isinstance(uncertainty_note, str):
+        raise HandoffValidationError("uncertainty_note deve ser string ou null.")
+
+
+def write_worker_execution_record(path: str | Path, record: Mapping[str, Any]) -> Path:
+    """Valida e grava um ``WorkerExecutionRecord`` em JSON canônico."""
+    validate_worker_execution_record(record)
+    out_path = Path(path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_bytes(rsi_evidence.canonical_json_bytes(record) + b"\n")
+    return out_path
+
+
+def load_and_validate_worker_execution_record(path: str | Path) -> dict[str, Any]:
+    """Carrega e valida um arquivo JSON ``WorkerExecutionRecord``."""
+    raw = json.loads(Path(path).read_text(encoding="utf-8"))
+    validate_worker_execution_record(raw)
+    return raw

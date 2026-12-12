@@ -3,6 +3,7 @@
 
 use std::fmt;
 
+#[cfg(feature = "ml-dsa-65")]
 use arkhe_pqc_core::{MlDsa65PublicKey, PqcError, ML_DSA_65_PK_LEN, ML_DSA_65_SIG_LEN};
 use ed25519_dalek::{Signature, VerifyingKey};
 
@@ -13,9 +14,11 @@ pub const ED25519_PUBLIC_KEY_LEN: usize = 32;
 pub const ED25519_SIGNATURE_LEN: usize = 64;
 
 /// Length of an ML-DSA-65 (NIST FIPS 204) public key in bytes.
+#[cfg(feature = "ml-dsa-65")]
 pub const ML_DSA_65_PUBLIC_KEY_LEN: usize = ML_DSA_65_PK_LEN;
 
 /// Length of an ML-DSA-65 (NIST FIPS 204) signature in bytes.
+#[cfg(feature = "ml-dsa-65")]
 pub const ML_DSA_65_SIGNATURE_LEN: usize = ML_DSA_65_SIG_LEN;
 
 /// Legacy empty FIPS 204 context (`&[]`) retained during transition for
@@ -196,6 +199,7 @@ pub fn verify_ed25519_strict(
 }
 
 /// Parses an ML-DSA-65 (NIST FIPS 204) public key from raw bytes.
+#[cfg(feature = "ml-dsa-65")]
 pub fn parse_ml_dsa_65_public_key(key_bytes: &[u8]) -> Result<MlDsa65PublicKey, SignatureError> {
     MlDsa65PublicKey::from_bytes(key_bytes).map_err(|err| match err {
         PqcError::InvalidPublicKeyLength { expected, actual } => {
@@ -207,6 +211,7 @@ pub fn parse_ml_dsa_65_public_key(key_bytes: &[u8]) -> Result<MlDsa65PublicKey, 
 
 /// Verifies an ML-DSA-65 (NIST FIPS 204) signature using a registered
 /// [`Fips204Context`].
+#[cfg(feature = "ml-dsa-65")]
 pub fn verify_ml_dsa_65(
     message: &[u8],
     signature: &[u8],
@@ -225,6 +230,7 @@ pub fn verify_ml_dsa_65(
 
 /// Verifies an ML-DSA-65 (NIST FIPS 204) signature after checking that
 /// `context_bytes` is present in [`Fips204Context`].
+#[cfg(feature = "ml-dsa-65")]
 pub fn verify_ml_dsa_65_with_context_bytes(
     message: &[u8],
     signature: &[u8],
@@ -239,6 +245,7 @@ pub fn verify_ml_dsa_65_with_context_bytes(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(feature = "ml-dsa-65")]
     use arkhe_pqc_core::keygen_ml_dsa_65_from_seed;
     use ed25519_dalek::{Signer, SigningKey};
 
@@ -278,6 +285,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "ml-dsa-65")]
     #[test]
     fn ml_dsa_65_verifies_registered_context_and_rejects_mismatch_or_tampering() {
         let (pk, sk) = keygen_ml_dsa_65_from_seed(&[0x42u8; 32]);

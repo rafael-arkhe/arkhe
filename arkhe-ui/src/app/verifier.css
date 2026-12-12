@@ -558,7 +558,7 @@
 }
 
 .ovb-dropzone {
-  border: 1px dashed var(--border-strong);
+  border: 1px dashed var(--border-control);
   background-color: var(--surface);
   border-radius: 0.625rem;
   padding: 1.25rem;
@@ -918,7 +918,10 @@
   color: var(--text-primary);
 }
 
-.app-failure__detail:focus-visible {
+.app-failure__detail:focus-visible,
+.ovb-table-wrap:focus-visible,
+.ovb-json-pre:focus-visible,
+.gguf-table-wrap:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }

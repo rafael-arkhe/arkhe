@@ -8,13 +8,44 @@ package api
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
+	"arkhe-lcs/internal/subid"
 	"arkhe-lcs/internal/udm"
 )
+
+// MaxAuthVectors is the upper bound on authentication vectors that may be
+// requested in a single GET /v1/vectors/{imsi} call.
+const MaxAuthVectors = 16
+
+// RequireBearerToken wraps next with constant-time Bearer token authentication.
+// It fails closed (HTTP 401) whenever expectedToken is empty or the
+// Authorization header does not match "Bearer <expectedToken>".
+func RequireBearerToken(expectedToken string, next http.Handler) http.Handler {
+	expected := []byte(expectedToken)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		const prefix = "Bearer "
+		auth := r.Header.Get("Authorization")
+		if len(expected) == 0 || !strings.HasPrefix(auth, prefix) {
+			w.Header().Set("WWW-Authenticate", `Bearer realm="udm-bridge"`)
+			writeErr(w, http.StatusUnauthorized, "unauthorized")
+			return
+		}
+		provided := []byte(auth[len(prefix):])
+		if subtle.ConstantTimeCompare(provided, expected) != 1 {
+			w.Header().Set("WWW-Authenticate", `Bearer realm="udm-bridge"`)
+			writeErr(w, http.StatusUnauthorized, "unauthorized")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
 
 // GMLCServer is the auxiliary REST API (subscriber / vectors) used by the
 // udm-bridge Diameter leg.
@@ -43,10 +74,15 @@ func (s *GMLCServer) SubscriberHandler(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "imsi required")
 		return
 	}
+	cleanIMSI, err := subid.NormalizeIMSI(imsi)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid imsi")
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
 	start := time.Now()
-	sd, err := s.client.GetSubscriberData(ctx, imsi)
+	sd, err := s.client.GetSubscriberData(ctx, cleanIMSI)
 	if err != nil {
 		writeErr(w, http.StatusNotFound, err.Error())
 		return
@@ -61,6 +97,12 @@ func (s *GMLCServer) SubscriberHandler(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// Bounds for the n query parameter on GET /v1/vectors/{imsi}.
+const (
+	MinAuthVectors = 1
+	MaxAuthVectors = 5
+)
+
 // VectorHandler handles GET /v1/vectors/{imsi}?snName=...&n=...
 func (s *GMLCServer) VectorHandler(w http.ResponseWriter, r *http.Request) {
 	imsi := r.PathValue("imsi")
@@ -68,19 +110,28 @@ func (s *GMLCServer) VectorHandler(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "imsi required")
 		return
 	}
+	cleanIMSI, err := subid.NormalizeIMSI(imsi)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid imsi")
+		return
+	}
 	snName := r.URL.Query().Get("snName")
-	n := 1
+	n := MinAuthVectors
 	if q := r.URL.Query().Get("n"); q != "" {
 		v, err := strconv.Atoi(q)
 		if err != nil {
 			writeErr(w, http.StatusBadRequest, "invalid n")
 			return
 		}
+		if v < MinAuthVectors || v > MaxAuthVectors {
+			writeErr(w, http.StatusBadRequest, fmt.Sprintf("n must be between %d and %d", MinAuthVectors, MaxAuthVectors))
+			return
+		}
 		n = v
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
-	vecs, err := s.client.AuthenticationInformation(ctx, imsi, snName, n)
+	vecs, err := s.client.AuthenticationInformation(ctx, cleanIMSI, snName, n)
 	if err != nil {
 		writeErr(w, http.StatusNotFound, err.Error())
 		return
