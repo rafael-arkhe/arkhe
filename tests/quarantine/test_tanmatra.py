@@ -1,5 +1,7 @@
 """Tests for Substrate 953 — Tanmatra (Embodied Sensory/Motor)."""
+
 import sys
+
 sys.path.insert(0, "substrates/953-tanmatra")
 from tanmatra import TanmatraInterface
 

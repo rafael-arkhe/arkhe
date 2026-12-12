@@ -11,7 +11,7 @@
 use arkhe_core::hash::blake3_hash;
 use arkhe_core::ArkheHash;
 
-use crate::agents::{AuditError, AuditInput, AuditPipeline, AuditReport};
+use crate::agents::{AuditError, AuditInput, AuditPipeline, AuditReport, EvidenceBus};
 use crate::wallets::eip712::{verify_domain_and_nonce, Eip712Domain, StructuredSignature};
 
 /// BLAKE3 digest, 32 bytes — see the module doc comment on why this reuses
@@ -34,18 +34,15 @@ impl Web3Evidence {
     }
 }
 
-#[derive(Default)]
 pub struct Web3Adapter {
     pipeline: AuditPipeline,
 }
 
 impl Web3Adapter {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    pub fn with_pipeline(pipeline: AuditPipeline) -> Self {
-        Self { pipeline }
+    pub fn new(evidence_bus: EvidenceBus) -> Self {
+        Self {
+            pipeline: AuditPipeline::new(evidence_bus),
+        }
     }
 
     /// Runs before a transaction is admitted. No pre-execution invariant is
@@ -112,9 +109,8 @@ mod tests {
     }
 
     fn test_adapter() -> Web3Adapter {
-        let client = arkhe_evidence::spawn_ephemeral_isolated_client().expect("ephemeral client");
-        Web3Adapter::with_pipeline(AuditPipeline::with_evidence_bus(
-            crate::agents::EvidenceBus::with_client(client),
+        Web3Adapter::new(EvidenceBus::new(
+            arkhe_evidence_client::LocalDevSimulatorClient::new_arc(),
         ))
     }
 

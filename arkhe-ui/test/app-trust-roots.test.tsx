@@ -25,6 +25,7 @@ vi.mock('../src/app/gguf-adapter', () => ({
 }));
 
 vi.mock('../src/app/updater-adapter', () => ({
+  DEFAULT_APP_VERSION: '0.1.0',
   updaterRuntimeAvailable: () => false,
   checkForUpdate: vi.fn<() => Promise<UpdateCheck>>(),
   installUpdate: vi.fn(),

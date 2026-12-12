@@ -93,7 +93,7 @@ export function LocaleProvider({
     readStoredLocale(storageKey, safeDefault),
   );
 
-  React.useEffect(() => {
+  React.useLayoutEffect(() => {
     applyDocumentLocale(locale);
   }, [locale]);
 

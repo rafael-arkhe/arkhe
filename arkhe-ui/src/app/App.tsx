@@ -6,7 +6,6 @@ import {
   CardHeader,
   CardTitle,
   FileDropzone,
-  IconButton,
   type Mode,
   SideNav,
   type SideNavItem,
@@ -72,27 +71,18 @@ import {
   VALID_SAMPLE_ATTESTATION_JSON,
   VALID_SAMPLE_TRUST_ROOT_JSON,
 } from './sample-fixtures';
+import { TrustRootDrawer } from './TrustRootDrawer';
+import { TrustRootProvider, useOptionalTrustRoots, useTrustRoots } from './TrustRootProvider';
 import { type PendingDropzoneTrustRoot, TrustRootSelector } from './TrustRootSelector';
-import {
-  createCustomProfile,
-  DEFAULT_PRESET_ID,
-  DEV_LOCAL_PRESET_ID,
-  deleteCustomProfile,
-  findProfileById,
-  getBuiltInTrustRootPresets,
-  getDefaultPreset,
-  loadTrustRootStore,
-  renameCustomProfile,
-  saveTrustRootStore,
-  suggestProfileNameFromFilename,
-  type TrustRootProfile,
-  updateCustomProfileJson,
-} from './trust-root-store';
+import { DEV_LOCAL_PRESET_ID, suggestProfileNameFromFilename } from './trust-root-store';
+import { UpdatesDrawer } from './UpdatesDrawer';
 import { UPDATE_CHECK_TIMEOUT_MS, UpdatesPanel } from './UpdatesPanel';
+import { useAppUpdater } from './useAppUpdater';
 import {
   type AttestationReport,
   classifyOvbFailure,
   loadVerify,
+  type OvbVerdictKind,
   type OvbVerificationReport,
   type TrustRootValidation,
   type VerifyApi,
@@ -125,24 +115,46 @@ function formatBundleSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+function resolveOvbVerdictKind(report: OvbVerificationReport): OvbVerdictKind {
+  if (report.verdictKind) return report.verdictKind;
+  return report.ok ? 'verified' : 'integrity_violation';
+}
+
+function verdictTone(kind: OvbVerdictKind): 'verified' | 'warning' | 'error' {
+  if (kind === 'verified') return 'verified';
+  if (kind === 'invalid_format' || kind === 'policy_violation') return 'warning';
+  return 'error';
+}
+
+function formatOvbVerdictText(report: OvbVerificationReport, catalog: MessageCatalog): string {
+  const { passedPhases, totalPhases, passedChecks, totalChecks } = report;
+  switch (resolveOvbVerdictKind(report)) {
+    case 'verified':
+      return catalog.app.ovb.verdictPassed(passedPhases, totalPhases, passedChecks, totalChecks);
+    case 'invalid_format':
+      return catalog.app.ovb.verdictInvalidFormat(
+        passedPhases,
+        totalPhases,
+        passedChecks,
+        totalChecks,
+      );
+    case 'policy_violation':
+      return catalog.app.ovb.verdictPolicyViolation(
+        passedPhases,
+        totalPhases,
+        passedChecks,
+        totalChecks,
+      );
+    case 'integrity_violation':
+      return catalog.app.ovb.verdictFailed(passedPhases, totalPhases, passedChecks, totalChecks);
+  }
+}
+
 function formatOvbVerdictAnnouncement(
   report: OvbVerificationReport,
   catalog: MessageCatalog,
 ): string {
-  const verdictText = report.ok
-    ? catalog.app.ovb.verdictPassed(
-        report.passedPhases,
-        report.totalPhases,
-        report.passedChecks,
-        report.totalChecks,
-      )
-    : catalog.app.ovb.verdictFailed(
-        report.passedPhases,
-        report.totalPhases,
-        report.passedChecks,
-        report.totalChecks,
-      );
-  return `${catalog.app.ovb.resultsTitle}: ${verdictText}`;
+  return `${catalog.app.ovb.resultsTitle}: ${formatOvbVerdictText(report, catalog)}`;
 }
 
 function formatLegacyVerdictAnnouncement(
@@ -163,18 +175,62 @@ function formatLegacyVerdictAnnouncement(
 }
 
 export function App() {
+  const existingTrustRoots = useOptionalTrustRoots();
+  if (existingTrustRoots === null) {
+    return (
+      <TrustRootProvider>
+        <AppWorkspace />
+      </TrustRootProvider>
+    );
+  }
+  return <AppWorkspace />;
+}
+
+function AppWorkspace() {
   const { catalog } = useLocale();
   const { announce, clear } = useLiveAnnouncer();
   const catalogRef = useRef(catalog);
   catalogRef.current = catalog;
 
+  const {
+    presets: builtInPresets,
+    customProfiles,
+    activeProfile: activeTrustRootProfile,
+    notice: trustRootStorageNotice,
+    selectProfile: selectContextProfile,
+    createProfile: createContextProfile,
+    renameProfile: renameContextProfile,
+    updateProfileJson: updateContextProfileJson,
+    deleteProfile: deleteContextProfile,
+  } = useTrustRoots();
+
   const nativeAvailable = nativeInspectionAvailable();
+  const updater = useAppUpdater();
 
   // --- Shared shell state ---
   const [shellMode, setShellMode] = useState<Mode>('basic');
   const [activeSection, setActiveSection] = useState<WorkspaceSection>('verify');
   const [verificationMode, setVerificationMode] = useState<VerificationMode>('ovb');
-  const [shieldTooltipDismissed, setShieldTooltipDismissed] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [updatesDrawerOpen, setUpdatesDrawerOpen] = useState(false);
+  const [trustRootValidations, setTrustRootValidations] = useState<
+    Record<string, TrustRootValidation>
+  >({});
+  const drawerTriggerRef = useRef<HTMLElement | null>(null);
+  const updatesDrawerTriggerRef = useRef<HTMLElement | null>(null);
+  const inFlightValidationsRef = useRef<Set<string>>(new Set());
+
+  const openTrustRootDrawer = useCallback((trigger: HTMLElement | null) => {
+    drawerTriggerRef.current = trigger;
+    setUpdatesDrawerOpen(false);
+    setDrawerOpen(true);
+  }, []);
+
+  const openUpdatesDrawer = useCallback((trigger: HTMLElement | null) => {
+    updatesDrawerTriggerRef.current = trigger;
+    setDrawerOpen(false);
+    setUpdatesDrawerOpen(true);
+  }, []);
 
   useDocumentTitle(
     activeSection === 'verify'
@@ -212,30 +268,18 @@ export function App() {
   const [ovbAnnouncement, setOvbAnnouncement] = useState('');
 
   // --- Secondary workflow: Legacy 4-stage JSON Attestation & Trust Roots ---
-  const [initialTrustRootStore] = useState(() => loadTrustRootStore(undefined, catalog));
-  const [customProfiles, setCustomProfiles] = useState<TrustRootProfile[]>(
-    () => initialTrustRootStore.customProfiles,
-  );
-  const [activeProfileId, setActiveProfileId] = useState<string>(
-    () => initialTrustRootStore.activeProfileId,
-  );
-  const [trustRootStorageNotice, setTrustRootStorageNotice] = useState<string | null>(
-    () => initialTrustRootStore.notice,
-  );
   const [attestationJson, setAttestationJson] = useState(VALID_SAMPLE_ATTESTATION_JSON);
-  const [trustRootJson, setTrustRootJson] = useState<string>(() => {
-    const active =
-      findProfileById(
-        initialTrustRootStore.customProfiles,
-        initialTrustRootStore.activeProfileId,
-        catalog,
-      ) ?? getDefaultPreset(catalog);
-    return active.trustRootJson;
-  });
+  const [trustRootJson, setTrustRootJson] = useState<string>(
+    () => activeTrustRootProfile.trustRootJson,
+  );
   const [trustRootValidation, setTrustRootValidation] = useState<TrustRootValidation | null>(null);
   const [validatingTrustRoot, setValidatingTrustRoot] = useState(false);
   const [pendingDropzoneTrustRoot, setPendingDropzoneTrustRoot] =
     useState<PendingDropzoneTrustRoot | null>(null);
+
+  useEffect(() => {
+    setTrustRootJson(activeTrustRootProfile.trustRootJson);
+  }, [activeTrustRootProfile.trustRootJson]);
   const [attachedFiles, setAttachedFiles] = useState<AttachedFileMeta[]>([]);
   const [intakeErrors, setIntakeErrors] = useState<string[]>([]);
   const [intakeAnnouncement, setIntakeAnnouncement] = useState('');
@@ -268,19 +312,11 @@ export function App() {
   const ggufVerifySeqRef = useRef(0);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const ovbDropzoneContainerRef = useRef<HTMLDivElement | null>(null);
-  const ovbFileInputRef = useRef<HTMLInputElement | null>(null);
   const tamperFileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const shieldTooltipId = useId();
   const tamperReceiptSelectId = useId();
   const ovbDetailsId = useId();
   const legacyFailureDetailsId = useId();
-
-  const builtInPresets = useMemo(() => getBuiltInTrustRootPresets(catalog), [catalog]);
-  const activeTrustRootProfile = useMemo(
-    () => findProfileById(customProfiles, activeProfileId, catalog) ?? builtInPresets[0],
-    [customProfiles, activeProfileId, catalog, builtInPresets],
-  );
 
   const legacyStages = useMemo(
     () =>
@@ -588,6 +624,35 @@ export function App() {
     clear,
   ]);
 
+  const ensureTrustRootValidated = useCallback(
+    (rawTrustRootJson: string) => {
+      if (wasm.kind !== 'ready' || typeof wasm.api.validateTrustRoot !== 'function') return;
+      if (inFlightValidationsRef.current.has(rawTrustRootJson)) return;
+      inFlightValidationsRef.current.add(rawTrustRootJson);
+      void Promise.resolve(wasm.api.validateTrustRoot(rawTrustRootJson)).then(
+        (validation) => {
+          inFlightValidationsRef.current.delete(rawTrustRootJson);
+          if (!mountedRef.current) return;
+          setTrustRootValidations((prev) => ({ ...prev, [rawTrustRootJson]: validation }));
+        },
+        (error: unknown) => {
+          inFlightValidationsRef.current.delete(rawTrustRootJson);
+          if (!mountedRef.current) return;
+          setTrustRootValidations((prev) => ({
+            ...prev,
+            [rawTrustRootJson]: {
+              ok: false,
+              keyCount: 0,
+              fingerprints: [],
+              error: error instanceof Error ? error.message : String(error),
+            },
+          }));
+        },
+      );
+    },
+    [wasm],
+  );
+
   // Validate active trust root JSON via WASM whenever it changes
   useEffect(() => {
     if (wasm.kind !== 'ready' || typeof wasm.api.validateTrustRoot !== 'function') return;
@@ -597,87 +662,60 @@ export function App() {
       (result) => {
         if (!mountedRef.current || trustRootValidateSeqRef.current !== seq) return;
         setTrustRootValidation(result);
+        setTrustRootValidations((prev) => ({ ...prev, [trustRootJson]: result }));
         setValidatingTrustRoot(false);
       },
       (error: unknown) => {
         if (!mountedRef.current || trustRootValidateSeqRef.current !== seq) return;
-        setTrustRootValidation({
+        const failed: TrustRootValidation = {
           ok: false,
           keyCount: 0,
           fingerprints: [],
           error: error instanceof Error ? error.message : String(error),
-        });
+        };
+        setTrustRootValidation(failed);
+        setTrustRootValidations((prev) => ({ ...prev, [trustRootJson]: failed }));
         setValidatingTrustRoot(false);
       },
     );
   }, [wasm, trustRootJson]);
 
-  const persistTrustRootState = useCallback(
-    (nextProfiles: readonly TrustRootProfile[], nextActiveId: string) => {
-      const result = saveTrustRootStore(
-        { customProfiles: nextProfiles, activeProfileId: nextActiveId },
-        undefined,
-        catalogRef.current,
-      );
-      setTrustRootStorageNotice(result.notice);
-    },
-    [],
-  );
-
   const onSelectTrustRootProfile = useCallback(
     (profileId: string) => {
-      const target = findProfileById(customProfiles, profileId, catalogRef.current);
-      if (!target) return;
-      setActiveProfileId(target.id);
-      setTrustRootJson(target.trustRootJson);
+      selectContextProfile(profileId);
       setPendingDropzoneTrustRoot(null);
-      persistTrustRootState(customProfiles, target.id);
     },
-    [customProfiles, persistTrustRootState],
+    [selectContextProfile],
   );
 
   const onCreateTrustRootProfile = useCallback(
     (name: string, json: string) => {
-      const created = createCustomProfile(name, json, undefined, catalogRef.current);
-      const nextProfiles = [...customProfiles, created];
-      setCustomProfiles(nextProfiles);
-      setActiveProfileId(created.id);
-      setTrustRootJson(created.trustRootJson);
+      createContextProfile(name, json, undefined, true);
       setPendingDropzoneTrustRoot(null);
-      persistTrustRootState(nextProfiles, created.id);
     },
-    [customProfiles, persistTrustRootState],
+    [createContextProfile],
   );
 
   const onRenameTrustRootProfile = useCallback(
     (profileId: string, nextName: string) => {
-      const nextProfiles = renameCustomProfile(customProfiles, profileId, nextName);
-      setCustomProfiles(nextProfiles);
-      persistTrustRootState(nextProfiles, activeProfileId);
+      renameContextProfile(profileId, nextName);
     },
-    [customProfiles, activeProfileId, persistTrustRootState],
+    [renameContextProfile],
   );
 
   const onUpdateTrustRootProfileJson = useCallback(
     (profileId: string, nextJson: string) => {
-      const nextProfiles = updateCustomProfileJson(customProfiles, profileId, nextJson);
-      setCustomProfiles(nextProfiles);
-      persistTrustRootState(nextProfiles, activeProfileId);
+      updateContextProfileJson(profileId, nextJson);
     },
-    [customProfiles, activeProfileId, persistTrustRootState],
+    [updateContextProfileJson],
   );
 
   const onDeleteTrustRootProfile = useCallback(
     (profileId: string) => {
-      const nextProfiles = deleteCustomProfile(customProfiles, profileId);
-      const fallback = getDefaultPreset(catalogRef.current);
-      setCustomProfiles(nextProfiles);
-      setActiveProfileId(DEFAULT_PRESET_ID);
-      setTrustRootJson(fallback.trustRootJson);
+      deleteContextProfile(profileId);
       setPendingDropzoneTrustRoot(null);
-      persistTrustRootState(nextProfiles, DEFAULT_PRESET_ID);
     },
-    [customProfiles, persistTrustRootState],
+    [deleteContextProfile],
   );
 
   const onSaveDropzoneProfile = useCallback(() => {
@@ -800,15 +838,14 @@ export function App() {
 
   const onLoadLegacySample = useCallback(() => {
     setAttestationJson(VALID_SAMPLE_ATTESTATION_JSON);
-    setActiveProfileId(DEV_LOCAL_PRESET_ID);
+    selectContextProfile(DEV_LOCAL_PRESET_ID);
     setTrustRootJson(VALID_SAMPLE_TRUST_ROOT_JSON);
     setPendingDropzoneTrustRoot(null);
     setIntakeErrors([]);
-    persistTrustRootState(customProfiles, DEV_LOCAL_PRESET_ID);
     if (wasm.kind === 'ready' && !legacyVerifying) {
       runLegacyVerification(wasm.api, VALID_SAMPLE_ATTESTATION_JSON, VALID_SAMPLE_TRUST_ROOT_JSON);
     }
-  }, [wasm, legacyVerifying, customProfiles, persistTrustRootState, runLegacyVerification]);
+  }, [wasm, legacyVerifying, selectContextProfile, runLegacyVerification]);
 
   const onTamperLegacySample = useCallback(() => {
     if (wasm.kind !== 'ready' || legacyVerifying) return;
@@ -1041,7 +1078,7 @@ export function App() {
             ovbReport.totalChecks,
           )
         : ovbFailureKind === 'policy_failure'
-          ? catalog.app.ovb.verdictPolicyFailed(
+          ? catalog.app.ovb.verdictPolicyViolation(
               ovbReport.passedPhases,
               ovbReport.totalPhases,
               ovbReport.passedChecks,
@@ -1138,18 +1175,21 @@ export function App() {
           <div role="status" aria-live="polite" aria-atomic="true">
             {ovbVerifying ? (
               <span className="ovb-pill ovb-pill--pending">{catalog.app.ovb.verifyingLabel}</span>
-            ) : ovbReport && ovbVerdictLabel ? (
+            ) : ovbReport ? (
               <span
-                className={`ovb-pill ${ovbReport.ok ? 'ovb-pill--verified' : 'ovb-pill--error'}`}
+                className={`ovb-pill ovb-pill--${verdictTone(resolveOvbVerdictKind(ovbReport))}`}
                 data-testid="ovb-overall-verdict"
                 data-verdict={ovbReport.ok ? 'verified' : (ovbFailureKind ?? 'tampering')}
+                data-verdict-kind={resolveOvbVerdictKind(ovbReport)}
               >
-                {ovbReport.ok ? (
+                {resolveOvbVerdictKind(ovbReport) === 'verified' ? (
                   <CheckCircle2 size={14} strokeWidth={2} aria-hidden="true" />
-                ) : (
+                ) : resolveOvbVerdictKind(ovbReport) === 'integrity_violation' ? (
                   <AlertCircle size={14} strokeWidth={2} aria-hidden="true" />
+                ) : (
+                  <AlertTriangle size={14} strokeWidth={2} aria-hidden="true" />
                 )}
-                <span>{ovbVerdictLabel}</span>
+                <span>{ovbVerdictLabel ?? formatOvbVerdictText(ovbReport, catalog)}</span>
               </span>
             ) : null}
           </div>
@@ -1254,39 +1294,66 @@ export function App() {
 
   return (
     <div className="app-shell">
-      <a className="ovb-skip-link" href="#ovb-main">
-        {catalog.app.ovb.skipToMain}
-      </a>
-
       <TopNav
+        skipToMainHref="#ovb-main"
+        skipToMainLabel={catalog.app.ovb.skipToMain}
         mode={shellMode}
         onModeChange={setShellMode}
         rootStatus={topNavRootStatus}
         rootLabel={topNavRootLabel}
         actions={
           <>
-            <div className={`ovb-shield${shieldTooltipDismissed ? ' ovb-shield--dismissed' : ''}`}>
-              <IconButton
-                variant="secondary"
-                size="sm"
-                aria-label={catalog.app.ovb.topbarShieldTitle}
-                aria-describedby={shieldTooltipId}
-                title={catalog.app.ovb.topbarShieldTitle}
-                data-testid="ovb-shield-status"
-                onMouseLeave={() => setShieldTooltipDismissed(false)}
-                onBlur={() => setShieldTooltipDismissed(false)}
-                onKeyDown={(event) => {
-                  if (event.key === 'Escape') {
-                    setShieldTooltipDismissed(true);
-                  }
-                }}
-              >
-                <ShieldCheck size={16} strokeWidth={1.75} aria-hidden="true" />
-              </IconButton>
-              <span id={shieldTooltipId} role="tooltip" className="ovb-shield__tooltip">
-                {catalog.app.ovb.topbarShieldTitle}
+            <button
+              type="button"
+              className={`ovb-update-pill ${updater.hasUpdateAvailable ? 'ovb-update-pill--available' : ''}`}
+              data-testid="updates-topbar-trigger"
+              aria-haspopup="dialog"
+              aria-expanded={updatesDrawerOpen}
+              aria-label={catalog.app.updatesDrawer.topbarAriaLabel(
+                updater.currentVersion,
+                updater.hasUpdateAvailable,
+              )}
+              onClick={(event) => openUpdatesDrawer(event.currentTarget)}
+            >
+              {updater.hasUpdateAvailable && (
+                <span
+                  className="ovb-update-pill__dot"
+                  data-testid="updates-topbar-indicator"
+                  aria-hidden="true"
+                />
+              )}
+              <span className="ovb-update-pill__text">
+                {updater.hasUpdateAvailable
+                  ? catalog.app.updatesDrawer.topbarAvailableLabel(updater.currentVersion)
+                  : catalog.app.updatesDrawer.topbarLabel(updater.currentVersion)}
               </span>
-            </div>
+            </button>
+            <button
+              type="button"
+              className="ovb-trust-pill"
+              data-testid="trust-root-topbar-trigger"
+              aria-haspopup="dialog"
+              aria-expanded={drawerOpen}
+              aria-label={catalog.trustRoots.topbar.pillAriaLabel(activeTrustRootProfile.name)}
+              onClick={(event) => openTrustRootDrawer(event.currentTarget)}
+            >
+              <ShieldCheck
+                size={16}
+                strokeWidth={1.75}
+                className="ovb-trust-pill__icon"
+                aria-hidden="true"
+              />
+              <span className="ovb-trust-pill__text">
+                {catalog.trustRoots.topbar.pillLabel(activeTrustRootProfile.name)}
+              </span>
+            </button>
+            <StatusBadge
+              status="verified"
+              data-testid="ovb-offline-shield"
+              title={catalog.app.ovb.topbarShieldTitle}
+            >
+              {catalog.app.ovb.topbarShieldTitle}
+            </StatusBadge>
             <ThemeToggle />
           </>
         }
@@ -1385,22 +1452,6 @@ export function App() {
 
                 {verificationMode === 'ovb' ? (
                   <>
-                    <input
-                      ref={ovbFileInputRef}
-                      type="file"
-                      accept=".ovb,.zip,application/zip"
-                      className="app__sr-only"
-                      data-testid="ovb-file-input"
-                      aria-label={catalog.app.ovb.loadAnotherButton}
-                      onChange={(event) => {
-                        const files = event.target.files ? Array.from(event.target.files) : [];
-                        if (files.length > 0) {
-                          onOvbFilesSelected(files);
-                        }
-                        event.target.value = '';
-                      }}
-                    />
-
                     <Card padding="lg" className="ovb-panel">
                       <CardHeader className="ovb-panel__header">
                         <CardTitle as="h2">{catalog.app.ovb.bundleCardTitle}</CardTitle>
@@ -1421,7 +1472,11 @@ export function App() {
                               type="button"
                               className="ovb-sample-banner__btn"
                               data-testid="btn-upload-sample-banner"
-                              onClick={() => ovbFileInputRef.current?.click()}
+                              onClick={() =>
+                                ovbDropzoneContainerRef.current
+                                  ?.querySelector<HTMLInputElement>('input[type="file"]')
+                                  ?.click()
+                              }
                             >
                               {catalog.app.ovb.sampleUploadButton}
                             </button>
@@ -1448,6 +1503,7 @@ export function App() {
 
                         <div ref={ovbDropzoneContainerRef}>
                           <FileDropzone
+                            size="compact"
                             accept=".ovb,.zip,application/zip"
                             multiple={false}
                             data-testid="ovb-dropzone"
@@ -1719,6 +1775,66 @@ export function App() {
                               ))}
                             </ul>
                           )}
+
+                          <div className="ovb-trust-summary-wrap">
+                            <div
+                              className="ovb-trust-summary"
+                              data-testid="legacy-trust-root-summary"
+                            >
+                              <div className="ovb-trust-summary__info">
+                                <ShieldCheck
+                                  size={18}
+                                  strokeWidth={1.75}
+                                  className={
+                                    trustRootValidation && !trustRootValidation.ok
+                                      ? 'ovb-icon-danger'
+                                      : 'ovb-trust-summary__icon'
+                                  }
+                                  aria-hidden="true"
+                                />
+                                <div className="ovb-trust-summary__text">
+                                  <span className="ovb-trust-summary__label">
+                                    {catalog.trustRoots.summaryBar.label}
+                                  </span>
+                                  <span
+                                    className="ovb-trust-summary__value"
+                                    data-testid="legacy-trust-root-value"
+                                  >
+                                    {activeTrustRootProfile.name}
+                                    {' · '}
+                                    {trustRootValidation?.ok
+                                      ? catalog.trustRoots.summaryBar.validKeys(
+                                          trustRootValidation.keyCount,
+                                        )
+                                      : trustRootValidation
+                                        ? catalog.trustRoots.summaryBar.invalidProfile
+                                        : catalog.trustRoots.summaryBar.validating}
+                                  </span>
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                className="ovb-btn ovb-btn--secondary ovb-btn--compact"
+                                data-testid="manage-trust-roots-btn"
+                                aria-haspopup="dialog"
+                                aria-expanded={drawerOpen}
+                                onClick={(event) => openTrustRootDrawer(event.currentTarget)}
+                              >
+                                {catalog.trustRoots.summaryBar.manageButton}
+                              </button>
+                            </div>
+
+                            {trustRootStorageNotice !== null && (
+                              <p
+                                className="ovb-drawer__banner ovb-drawer__banner--warning"
+                                role="status"
+                                data-testid="legacy-trust-root-notice"
+                              >
+                                <AlertTriangle size={15} strokeWidth={1.75} aria-hidden="true" />
+                                <span>{trustRootStorageNotice}</span>
+                              </p>
+                            )}
+                          </div>
 
                           <TrustRootSelector
                             builtInPresets={builtInPresets}
@@ -2025,6 +2141,25 @@ export function App() {
           </div>
         </main>
       </div>
+
+      <TrustRootDrawer
+        open={drawerOpen}
+        mode={
+          activeSection === 'verify' && verificationMode === 'legacy-json' ? 'legacy-json' : 'ovb'
+        }
+        verifyApi={wasm.kind === 'ready' ? wasm.api : null}
+        validations={trustRootValidations}
+        onEnsureValidated={ensureTrustRootValidated}
+        onClose={() => setDrawerOpen(false)}
+        returnFocusRef={drawerTriggerRef}
+      />
+
+      <UpdatesDrawer
+        open={updatesDrawerOpen}
+        updater={updater}
+        onClose={() => setUpdatesDrawerOpen(false)}
+        returnFocusRef={updatesDrawerTriggerRef}
+      />
     </div>
   );
 }

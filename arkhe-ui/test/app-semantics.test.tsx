@@ -46,8 +46,10 @@ vi.mock('../src/app/gguf-adapter', () => ({
 }));
 
 vi.mock('../src/app/updater-adapter', () => ({
+  DEFAULT_APP_VERSION: '0.1.0',
   updaterRuntimeAvailable: () => updaterState.updaterAvailable,
   checkForUpdate: () => updaterState.checkForUpdate(),
+  installUpdate: vi.fn(),
 }));
 
 import { App } from '../src/app/App';
@@ -56,6 +58,13 @@ import {
   VALID_SAMPLE_ATTESTATION_JSON,
   VALID_SAMPLE_TRUST_ROOT_JSON,
 } from '../src/app/sample-fixtures';
+
+function must<T>(value: T | null | undefined): T {
+  if (value == null) {
+    throw new Error('Expected non-null value in test');
+  }
+  return value;
+}
 
 function setInputValue(input: HTMLInputElement | HTMLTextAreaElement, value: string): void {
   const proto =
@@ -123,8 +132,8 @@ describe('App semantics — landmarks, navegação shell e hierarquia de cabeça
     expect(sideNav).not.toBeNull();
     expect(main).not.toBeNull();
     expect(container.querySelectorAll('main')).toHaveLength(1);
-    expect(main!.contains(topNav)).toBe(false);
-    expect(main!.contains(sideNav)).toBe(false);
+    expect(main?.contains(topNav)).toBe(false);
+    expect(main?.contains(sideNav)).toBe(false);
 
     const results = await axe.run(container, {
       runOnly: { type: 'rule', values: HEADING_AND_LANDMARK_RULES },
@@ -221,7 +230,7 @@ describe('App semantics — landmarks, navegação shell e hierarquia de cabeça
 
     setInputValue(container.querySelector('#attestation') as HTMLTextAreaElement, '{}');
     setInputValue(container.querySelector('#trust-root') as HTMLTextAreaElement, '[]');
-    const verifyForm = container.querySelector('#attestation')!.closest('form')!;
+    const verifyForm = must(container.querySelector('#attestation')?.closest('form'));
     act(() => {
       verifyForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     });
@@ -256,7 +265,7 @@ describe('App semantics — landmarks, navegação shell e hierarquia de cabeça
     ]);
 
     setInputValue(container.querySelector('#model-path') as HTMLInputElement, '/tmp/model.gguf');
-    const inspectForm = container.querySelector('#model-path')!.closest('form')!;
+    const inspectForm = must(container.querySelector('#model-path')?.closest('form'));
     act(() => {
       inspectForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     });
@@ -304,9 +313,11 @@ describe('App semantics — landmarks, navegação shell e hierarquia de cabeça
       'Atualizações',
     ]);
 
-    const updateButton = [...container.querySelectorAll('button')].find((btn) =>
-      btn.textContent?.includes('Procurar atualizações'),
-    )!;
+    const updateButton = must(
+      [...container.querySelectorAll('button')].find((btn) =>
+        btn.textContent?.includes('Procurar atualizações'),
+      ),
+    );
     click(updateButton);
     await flushMicrotasks();
 
@@ -467,7 +478,7 @@ describe('App semantics — landmarks, navegação shell e hierarquia de cabeça
 
     // Simular uma falha prévia e depois recuperar com JSON malformado + Simular adulteração
     verifyState.verifyAttestation.mockRejectedValueOnce(new Error('falha inesperada'));
-    const verifyForm = attestationInput.closest('form')!;
+    const verifyForm = must(attestationInput.closest('form'));
     act(() => {
       verifyForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     });

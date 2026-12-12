@@ -1,7 +1,6 @@
 from decimal import Decimal
 
 import pytest
-
 from substrate_286_bis import (
     InvariantProofAssistant,
     ProofStep,
@@ -27,8 +26,15 @@ def canonical_report():
 class TestMiniProofAssistant:
     def test_lower_bound_rule_accepts_valid_observation(self):
         steps = [
-            ProofStep("obs", "assume_observation", "ObservedH", evidence={"variable": "H", "value": 0.7}),
-            ProofStep("bound", "lower_bound_ge", "GhostInvariant", evidence={"variable": "H", "threshold": 0.5}),
+            ProofStep(
+                "obs", "assume_observation", "ObservedH", evidence={"variable": "H", "value": 0.7}
+            ),
+            ProofStep(
+                "bound",
+                "lower_bound_ge",
+                "GhostInvariant",
+                evidence={"variable": "H", "threshold": 0.5},
+            ),
             ProofStep("final", "final_theorem", "GhostTheorem", premises=["GhostInvariant"]),
         ]
         result = InvariantProofAssistant().verify(steps, "GhostTheorem")
@@ -37,8 +43,15 @@ class TestMiniProofAssistant:
 
     def test_lower_bound_rule_rejects_invalid_observation(self):
         steps = [
-            ProofStep("obs", "assume_observation", "ObservedH", evidence={"variable": "H", "value": 0.1}),
-            ProofStep("bound", "lower_bound_ge", "GhostInvariant", evidence={"variable": "H", "threshold": 0.5}),
+            ProofStep(
+                "obs", "assume_observation", "ObservedH", evidence={"variable": "H", "value": 0.1}
+            ),
+            ProofStep(
+                "bound",
+                "lower_bound_ge",
+                "GhostInvariant",
+                evidence={"variable": "H", "threshold": 0.5},
+            ),
         ]
         result = InvariantProofAssistant().verify(steps, "GhostInvariant")
         assert not result.verified
@@ -46,8 +59,15 @@ class TestMiniProofAssistant:
 
     def test_upper_bound_rule_rejects_closed_gap(self):
         steps = [
-            ProofStep("obs", "assume_observation", "ObservedM", evidence={"variable": "M", "value": 1.0}),
-            ProofStep("gap", "upper_bound_lt", "GapInvariant", evidence={"variable": "M", "threshold": 1.0}),
+            ProofStep(
+                "obs", "assume_observation", "ObservedM", evidence={"variable": "M", "value": 1.0}
+            ),
+            ProofStep(
+                "gap",
+                "upper_bound_lt",
+                "GapInvariant",
+                evidence={"variable": "M", "threshold": 1.0},
+            ),
         ]
         result = InvariantProofAssistant().verify(steps, "GapInvariant")
         assert not result.verified
@@ -130,7 +150,11 @@ class TestSubstrate286BISVerifier:
 
     def test_decimal_inputs_are_preserved(self):
         report = canonical_report()
-        report["final_state"] = {"H": Decimal("0.700"), "Q": Decimal("0.500"), "M": Decimal("0.900")}
+        report["final_state"] = {
+            "H": Decimal("0.700"),
+            "Q": Decimal("0.500"),
+            "M": Decimal("0.900"),
+        }
         certificate = Substrate286BISVerifier().verify_report(report)
         assert certificate.verified
 
@@ -139,7 +163,9 @@ class TestLeanSpecArtifact:
     def test_lean_spec_exists_and_names_invariant_theorem(self):
         from pathlib import Path
 
-        spec = Path(__file__).resolve().parents[1] / "substrate_286_bis" / "lean" / "Arkhe286BIS.lean"
+        spec = (
+            Path(__file__).resolve().parents[1] / "substrate_286_bis" / "lean" / "Arkhe286BIS.lean"
+        )
         text = spec.read_text(encoding="utf-8")
         assert "theorem invariant_preservation" in text
         assert "GhostInvariant" in text

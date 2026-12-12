@@ -1,8 +1,12 @@
 """Tests for Substrate 972.1 — Nostr-Tor-IPFS-Bridge."""
-import sys, asyncio, pytest
+
+import asyncio
+import sys
+
+import pytest
 
 sys.path.insert(0, "substrates/9721-nostr-tor-ipfs-bridge")
-from bridge import NostrBridge, TorBridge, IpfsBridge, NostrTorIpfsBridge, BridgeManifest
+from bridge import BridgeManifest, IpfsBridge, NostrBridge, NostrTorIpfsBridge, TorBridge
 
 
 class TestNostrBridge:

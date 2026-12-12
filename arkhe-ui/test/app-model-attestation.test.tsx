@@ -38,6 +38,7 @@ vi.mock('../src/app/gguf-adapter', () => ({
 }));
 
 vi.mock('../src/app/updater-adapter', () => ({
+  DEFAULT_APP_VERSION: '0.1.0',
   updaterRuntimeAvailable: () => mocks.updaterAvailable,
   checkForUpdate: () => mocks.checkForUpdate(),
   installUpdate: vi.fn(),
@@ -297,7 +298,7 @@ describe('App — fluxo unificado Modelo GGUF + Atestação e cópia de digest',
       container.querySelector('#model-path') as HTMLInputElement,
       '/modelos/adulterado.gguf',
     );
-    const inspectForm = container.querySelector('#model-path')!.closest('form') as HTMLFormElement;
+    const inspectForm = container.querySelector('#model-path')?.closest('form') as HTMLFormElement;
     act(() => {
       inspectForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     });
@@ -395,10 +396,10 @@ describe('App — fluxo unificado Modelo GGUF + Atestação e cópia de digest',
     expect(container.querySelector('#model-path')).toBeNull();
 
     // Voltar para Verificação -> JSON Legado e verificar que WASM continua funcional
-    click(container.querySelector('[data-testid="nav-verify"]')!);
+    click(container.querySelector('[data-testid="nav-verify"]') as HTMLElement);
     openLegacyEditors(container);
     setInputValue(container.querySelector('#attestation') as HTMLTextAreaElement, '{"ok":true}');
-    const form = container.querySelector('#attestation')!.closest('form') as HTMLFormElement;
+    const form = container.querySelector('#attestation')?.closest('form') as HTMLFormElement;
     act(() => {
       form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     });

@@ -33,6 +33,7 @@ function createDeferred<T>() {
 function makeSampleOvbReport(ok = true): OvbVerificationReport {
   return {
     ok,
+    verdictKind: ok ? 'verified' : 'integrity_violation',
     passedPhases: ok ? 10 : 9,
     totalPhases: 10,
     passedChecks: ok ? 44 : 43,

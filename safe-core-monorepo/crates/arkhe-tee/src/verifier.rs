@@ -237,6 +237,8 @@ pub struct TdxVerifier {
     collateral_ttl: Duration,
     network_timeout: Duration,
     collateral_policy: CollateralPolicy,
+    #[cfg(feature = "pccs")]
+    http_client: Arc<Mutex<Option<CollateralClient>>>,
 }
 
 impl TdxVerifier {
@@ -257,6 +259,8 @@ impl TdxVerifier {
             collateral_ttl,
             network_timeout,
             collateral_policy: CollateralPolicy::FailClosedOnStale,
+            #[cfg(feature = "pccs")]
+            http_client: Arc::new(Mutex::new(None)),
         }
     }
 

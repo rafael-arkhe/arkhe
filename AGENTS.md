@@ -31,11 +31,11 @@ python3 tools/scripts/workflow_permissions_guard.py
 
 Workflows de CI: `.github/workflows/workflow-permissions-guard.yml` (chamador) e `.github/workflows/reusable-workflow-permissions-guard.yml` (reutilizável centralizado).
 
-## Workspaces Rust (`safe-core-monorepo` e `arkhe-monorepo`)
+## Workspaces Rust (`safe-core-monorepo`, `arkhe-monorepo`, raiz, `verification/arkhe-proof-release` e `arkhe-ui/src-tauri`)
 
-Ambos os workspaces Rust definem regras compartilhadas de formatação em `rustfmt.toml` e políticas de lint via `[workspace.lints]` no `Cargo.toml` raiz (herdadas por todos os membros via `[lints] workspace = true`).
+Os workspaces `safe-core-monorepo` e `arkhe-monorepo` definem regras compartilhadas de formatação em `rustfmt.toml` e políticas de lint via `[workspace.lints]` no `Cargo.toml` raiz (herdadas por todos os membros via `[lints] workspace = true`).
 
-O workflow do GitHub Actions `.github/workflows/rust-lint-format.yml` exige formatação e verificações do Clippy em todo pull request e push para `main`, além de executar `cargo test --workspace --no-fail-fast` em `arkhe-monorepo`. O workflow `.github/workflows/safe-core-monorepo.yml` compila e testa com avisos estritos do compilador (`RUSTFLAGS="-D warnings"`).
+O workflow do GitHub Actions `.github/workflows/rust-lint-format.yml` exige formatação (`cargo fmt --all -- --check`) e verificações do Clippy (`cargo clippy --workspace --all-targets -- -D warnings`) nos cinco manifestos Rust (`safe-core-monorepo/Cargo.toml`, `arkhe-monorepo/Cargo.toml`, `Cargo.toml`, `verification/arkhe-proof-release/Cargo.toml` e `arkhe-ui/src-tauri/Cargo.toml`) em todo pull request e push para `main`. O workflow `.github/workflows/safe-core-monorepo.yml` compila e testa com avisos estritos do compilador (`RUSTFLAGS="-D warnings"`).
 
 ### Comandos Locais de Lint, Formatação e Testes
 
@@ -76,9 +76,11 @@ git config blame.ignoreRevsFile .git-blame-ignore-revs
 
 ## Guardrails de `pre-commit`
 
-Este repositório utiliza o framework [`pre-commit`](https://pre-commit.com/) configurado em `.pre-commit-config.yaml` (baseado no template canônico em `tools/scripts/pre-commit-config.template.yaml`) para executar verificações locais de higiene `pt-BR`, guarda de locale `pt-BR`, higiene de documentação, Ruff, Biome, invariantes do `arkhe-monorepo` e `rustfmt`/`clippy` antes do commit.
+Este repositório utiliza o framework [`pre-commit`](https://pre-commit.com/) configurado em `.pre-commit-config.yaml` (baseado no template canônico em `tools/scripts/pre-commit-config.template.yaml`, com revisões de hooks externos fixadas por SHA de commit de 40 caracteres) para executar verificações locais de higiene `pt-BR`, guarda de idioma `pt-BR` (`check_pt_br_locale.py`), higiene de documentação (`check_docs_hygiene.py`), Ruff, Biome, invariantes do `arkhe-monorepo` e `rustfmt`/`clippy` antes do commit.
 
-Workflow de CI: job `guardrail-audit` em `.github/workflows/guardrail-audit.yml` (que reutiliza `.github/workflows/reusable-guardrail-audit.yml` e `tools/scripts/audit_guardrails.py` para validar `.pre-commit-config.yaml`, fixação por SHA de 40 caracteres e referências de jobs em `AGENTS.md`).
+Workflows de CI:
+- Job `pre-commit-validate` em `.github/workflows/lint-guardrails.yml` (executa `pre-commit validate-config` e verifica fixação por SHA de 40 caracteres em hooks externos).
+- Job `guardrail-audit` em `.github/workflows/guardrail-audit.yml` (reutiliza `.github/workflows/reusable-guardrail-audit.yml` e `tools/scripts/audit_guardrails.py` para validar `.pre-commit-config.yaml`, fixação por SHA de 40 caracteres e referências de jobs em `AGENTS.md`).
 
 ```bash
 python3 tools/scripts/audit_guardrails.py --repo-root .
@@ -103,7 +105,7 @@ pre-commit validate-config
 
 ## Guardrails de Frontend (`arkhe-ui`)
 
-Workflow de CI: job `verify` em `.github/workflows/arkhe-ui-ci.yml`. Todas as etapas de lint (`biome lint --error-on-warnings .`), formatação, verificação de tipos, testes unitários (Vitest), build estático do Storybook e testes ponta a ponta (Playwright) rodam em modo estrito.
+Workflow de CI: job `verify` em `.github/workflows/arkhe-ui-ci.yml`. Todas as etapas de lint (`biome lint --error-on-warnings .`), formatação, verificação de tipos, testes unitários com cobertura (Vitest), build estático do Storybook e testes ponta a ponta (Playwright) rodam em modo estrito.
 
 ```bash
 cd arkhe-ui
@@ -162,21 +164,21 @@ cd arkhe-ui/src-tauri
 cargo test
 ```
 
-## Guardrails de Python (`arkhe-test/`, `tools/scripts/`)
+## Guardrails de Python (`arkhe-test/`, `tools/scripts/`, `tests/`, `lib/`, `*.py`)
 
-Workflow de CI: job `python-ruff` em `.github/workflows/lint-guardrails.yml`. A configuração do Ruff fica no `pyproject.toml` raiz (`[tool.ruff]` e `[tool.ruff.lint]`, mirando Python 3.10 em todo o repositório). Além da verificação completa em `arkhe-test/` e `tools/scripts/`, todo pull request executa Ruff com escopo de diff nas linhas modificadas de qualquer arquivo `.py` do repositório.
+Workflow de CI: job `python-ruff` em `.github/workflows/lint-guardrails.yml`. A configuração do Ruff fica no `pyproject.toml` raiz (`[tool.ruff]` e `[tool.ruff.lint]`, mirando Python 3.10), com adesão faseada por diretórios (Onda 0: `arkhe-test/`, `tools/scripts/`; Onda 1: `tests/`, `lib/`, `*.py`; ondas futuras rastreadas em `extend-exclude` no `pyproject.toml`). Além da verificação completa na Onda 0 e na Onda 1, todo pull request executa Ruff com escopo de diff nas linhas modificadas de qualquer arquivo `.py` do repositório.
 
 ```bash
 pip install ruff==0.17.6
-ruff check arkhe-test tools/scripts
-ruff format --check arkhe-test tools/scripts
+ruff check arkhe-test tools/scripts tests lib *.py
+ruff format --check arkhe-test tools/scripts tests lib *.py
 python3 tools/scripts/ruff_diff_check.py --base origin/main --head HEAD
 ```
 
 Para formatar automaticamente os arquivos Python no escopo:
 
 ```bash
-ruff format arkhe-test tools/scripts
+ruff format arkhe-test tools/scripts tests lib *.py
 ```
 
 ## Auditoria de Namespace de Invariantes (`arkhe-monorepo`)

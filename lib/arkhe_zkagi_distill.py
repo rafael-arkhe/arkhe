@@ -8,20 +8,21 @@
 ╚══════════════════════════════════════════════════════════════════════════════╝
 """
 
-import os, sys, json, math, time, hashlib, logging, pickle
-from pathlib import Path
-from typing import Dict, List, Optional, Tuple, Iterator, Callable
-from dataclasses import dataclass, field, asdict
+import json
+import logging
+import os
+import time
+from dataclasses import dataclass
+from typing import Dict, Iterator, Optional
 
 import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from torch.utils.data import Dataset, DataLoader, IterableDataset
+from arkhe_zkagi_model import ZkAGI, ZkAGIConfig, create_zkagi
 from torch.optim import AdamW
 from torch.optim.lr_scheduler import CosineAnnealingWarmRestarts
-
-from arkhe_zkagi_model import ZkAGI, ZkAGIConfig, create_zkagi
+from torch.utils.data import DataLoader, Dataset, IterableDataset
 
 logger = logging.getLogger(__name__)
 
@@ -29,9 +30,11 @@ logger = logging.getLogger(__name__)
 # 1. Synthetic Training Data (validation-scale)
 # =============================================================================
 
+
 class SyntheticDataset(IterableDataset):
-    def __init__(self, vocab_size: int = 32000, seq_len: int = 256,
-                 num_samples: int = 1000, seed: int = 42):
+    def __init__(
+        self, vocab_size: int = 32000, seq_len: int = 256, num_samples: int = 1000, seed: int = 42
+    ):
         self.vocab_size = vocab_size
         self.seq_len = seq_len
         self.num_samples = num_samples
@@ -48,9 +51,15 @@ class SyntheticDataset(IterableDataset):
 # 2. Knowledge Distillation Loss
 # =============================================================================
 
+
 class ZkDistillationLoss(nn.Module):
-    def __init__(self, temperature: float = 2.0, alpha: float = 0.7,
-                 theosis_weight: float = 0.3, pantheon_weight: float = 0.1):
+    def __init__(
+        self,
+        temperature: float = 2.0,
+        alpha: float = 0.7,
+        theosis_weight: float = 0.3,
+        pantheon_weight: float = 0.1,
+    ):
         super().__init__()
         self.temperature = temperature
         self.alpha = alpha
@@ -59,9 +68,14 @@ class ZkDistillationLoss(nn.Module):
         self.kl_loss = nn.KLDivLoss(reduction="batchmean")
         self.ce_loss = nn.CrossEntropyLoss()
 
-    def forward(self, student_logits: torch.Tensor, teacher_logits: torch.Tensor,
-                labels: torch.Tensor, student_theosis: Optional[torch.Tensor] = None,
-                teacher_theosis: Optional[torch.Tensor] = None) -> Dict[str, torch.Tensor]:
+    def forward(
+        self,
+        student_logits: torch.Tensor,
+        teacher_logits: torch.Tensor,
+        labels: torch.Tensor,
+        student_theosis: Optional[torch.Tensor] = None,
+        teacher_theosis: Optional[torch.Tensor] = None,
+    ) -> Dict[str, torch.Tensor]:
         B, T, V = student_logits.shape
 
         s_logits = student_logits.view(-1, V)
@@ -69,7 +83,7 @@ class ZkDistillationLoss(nn.Module):
 
         s_soft = F.log_softmax(s_logits / self.temperature, dim=-1)
         t_soft = F.softmax(t_logits / self.temperature, dim=-1)
-        kl = self.kl_loss(s_soft, t_soft) * (self.temperature ** 2)
+        kl = self.kl_loss(s_soft, t_soft) * (self.temperature**2)
 
         ce = self.ce_loss(s_logits, labels.view(-1))
 
@@ -77,14 +91,18 @@ class ZkDistillationLoss(nn.Module):
 
         theosis_loss = torch.tensor(0.0)
         if student_theosis is not None and teacher_theosis is not None:
-            theosis_loss = F.mse_loss(
-                student_theosis.view(-1), teacher_theosis.view(-1).detach()
-            ) * self.theosis_weight
+            theosis_loss = (
+                F.mse_loss(student_theosis.view(-1), teacher_theosis.view(-1).detach())
+                * self.theosis_weight
+            )
 
         total = distill + theosis_loss
         return {
-            "loss": total, "distill_loss": distill, "ce_loss": ce,
-            "kl_loss": kl, "theosis_loss": theosis_loss
+            "loss": total,
+            "distill_loss": distill,
+            "ce_loss": ce,
+            "kl_loss": kl,
+            "theosis_loss": theosis_loss,
         }
 
 
@@ -101,13 +119,14 @@ class PantheonRegularizer:
         for i in range(len(pw)):
             for j in range(i + 1, len(pw)):
                 dot = (pw[i] * pw[j]).sum()
-                ortho_loss = ortho_loss + dot ** 2
+                ortho_loss = ortho_loss + dot**2
         return self.strength * center_loss + self.ortho_weight * ortho_loss
 
 
 # =============================================================================
 # 3. Distillation Trainer
 # =============================================================================
+
 
 @dataclass
 class DistillConfig:
@@ -154,8 +173,9 @@ class ZkDistillationEngine:
         student_logits = s_out["logits"]
         student_theosis = s_out["theosis_score"]
 
-        losses = self.loss_fn(student_logits, teacher_logits, labels,
-                              student_theosis, teacher_theosis)
+        losses = self.loss_fn(
+            student_logits, teacher_logits, labels, student_theosis, teacher_theosis
+        )
 
         reg_loss = self.pantheon_reg(self.student)
         total_loss = losses["loss"] + reg_loss
@@ -165,8 +185,7 @@ class ZkDistillationEngine:
         torch.nn.utils.clip_grad_norm_(self.student.parameters(), self.config.max_grad_norm)
         self.optimizer.step()
 
-        return {k: v.item() if isinstance(v, torch.Tensor) else v
-                for k, v in losses.items()}
+        return {k: v.item() if isinstance(v, torch.Tensor) else v for k, v in losses.items()}
 
     def train(self, dataset: Dataset, num_epochs: Optional[int] = None) -> Dict:
         epochs = num_epochs or self.config.num_epochs
@@ -207,8 +226,13 @@ class ZkDistillationEngine:
             labels = batch["labels"].to(self.config.device)
             t_out = self.teacher(x, pantheon_active=True)
             s_out = self.student(x, pantheon_active=True)
-            losses = self.loss_fn(s_out["logits"], t_out["logits"], labels,
-                                  s_out["theosis_score"], t_out["theosis_score"])
+            losses = self.loss_fn(
+                s_out["logits"],
+                t_out["logits"],
+                labels,
+                s_out["theosis_score"],
+                t_out["theosis_score"],
+            )
             total_loss += losses["loss"].item()
             count += 1
         self.student.train()
@@ -226,6 +250,7 @@ class ZkDistillationEngine:
 # =============================================================================
 # 4. GGUF Export (metadata + tensor layout)
 # =============================================================================
+
 
 def export_gguf_proto(model: ZkAGI, output_path: str = "zkAGI.gguf") -> str:
     meta = model.get_model_metadata()
@@ -293,13 +318,15 @@ def export_gguf_proto(model: ZkAGI, output_path: str = "zkAGI.gguf") -> str:
     }
 
     for name, param in tensor_order:
-        manifest["tensor_info"].append({
-            "name": name,
-            "shape": list(param.shape),
-            "dtype": str(param.dtype),
-            "numel": param.numel(),
-            "size_bytes": param.numel() * param.element_size(),
-        })
+        manifest["tensor_info"].append(
+            {
+                "name": name,
+                "shape": list(param.shape),
+                "dtype": str(param.dtype),
+                "numel": param.numel(),
+                "size_bytes": param.numel() * param.element_size(),
+            }
+        )
 
     manifest_path = output_path.replace(".gguf", "_manifest.json")
     with open(manifest_path, "w") as f:
@@ -312,6 +339,7 @@ def export_gguf_proto(model: ZkAGI, output_path: str = "zkAGI.gguf") -> str:
 # =============================================================================
 # 5. Full Pipeline
 # =============================================================================
+
 
 def run_distillation_pipeline(production: bool = False) -> Dict:
     results = {}
@@ -330,10 +358,24 @@ def run_distillation_pipeline(production: bool = False) -> Dict:
         logger.info("=" * 60)
         logger.info("  VALIDATION DISTILLATION: dim=128, 2 layers")
         logger.info("=" * 60)
-        tconfig = ZkAGIConfig(dim=128, hidden_dim=384, num_layers=2,
-                              num_heads=4, num_kv_heads=2, vocab_size=32000, max_seq_len=2048)
-        sconfig = ZkAGIConfig(dim=128, hidden_dim=384, num_layers=2,
-                              num_heads=4, num_kv_heads=2, vocab_size=32000, max_seq_len=2048)
+        tconfig = ZkAGIConfig(
+            dim=128,
+            hidden_dim=384,
+            num_layers=2,
+            num_heads=4,
+            num_kv_heads=2,
+            vocab_size=32000,
+            max_seq_len=2048,
+        )
+        sconfig = ZkAGIConfig(
+            dim=128,
+            hidden_dim=384,
+            num_layers=2,
+            num_heads=4,
+            num_kv_heads=2,
+            vocab_size=32000,
+            max_seq_len=2048,
+        )
         teacher = create_zkagi(tconfig)
         student = create_zkagi(sconfig)
         dataset = SyntheticDataset(vocab_size=32000, seq_len=256, num_samples=50)
@@ -343,8 +385,7 @@ def run_distillation_pipeline(production: bool = False) -> Dict:
 
     logger.info("Starting distillation...")
     metrics = engine.train(dataset, num_epochs=distill_config.num_epochs)
-    results["metrics"] = {k: float(np.mean(v[-10:])) if v else 0.0
-                          for k, v in metrics.items()}
+    results["metrics"] = {k: float(np.mean(v[-10:])) if v else 0.0 for k, v in metrics.items()}
 
     eval_result = engine.evaluate(dataset)
     results["eval_loss"] = eval_result["eval_loss"]
@@ -381,13 +422,13 @@ if __name__ == "__main__":
 
     results = run_distillation_pipeline(production=False)
 
-    print(f"\n  Distillation Results:")
+    print("\n  Distillation Results:")
     print(f"    Final model: {results.get('final_model', 'N/A')}")
     print(f"    Eval loss: {results['eval_loss']:.4f}")
     print(f"    Metrics: {json.dumps(results['metrics'], indent=4)}")
     print(f"    Manifest: {results.get('manifest', 'N/A')}")
-    print(f"\n  ZK Proof:")
+    print("\n  ZK Proof:")
     print(f"    Circuit hash: {results['zk_proof']['circuit_hash'][:16]}...")
     print(f"    Type: {results['zk_proof']['proof_type']}")
-    print(f"\n  ✅ Distillation pipeline verified")
+    print("\n  ✅ Distillation pipeline verified")
     print("=" * 70)

@@ -2,8 +2,6 @@
 // ARKHE Q-Art Engine — Kernel Module
 // ============================================================================
 
-
-
 #[repr(u8)]
 #[derive(Clone, Copy)]
 pub enum ArtBlockType {
@@ -68,6 +66,12 @@ impl QArtEngine {
     }
 }
 
+impl Default for QArtEngine {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -84,7 +88,7 @@ mod tests {
         let mut e = QArtEngine::new();
         assert!(e.process_art_block(b"no", 0).is_none());
         let mut bad = [0u8; 32];
-        bad[0..4].copy_from_slice(&[b'X', b'X', b'X', b'X']);
+        bad[0..4].copy_from_slice(b"XXXX");
         assert!(e.process_art_block(&bad, 0).is_none());
         assert_eq!(e.registered_artworks, 0);
     }

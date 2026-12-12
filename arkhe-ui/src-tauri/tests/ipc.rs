@@ -66,7 +66,10 @@ fn caminho_temporario(nome: &str) -> std::path::PathBuf {
         .duration_since(std::time::UNIX_EPOCH)
         .expect("relógio antes da epoch")
         .as_nanos();
-    std::env::temp_dir().join(format!("arkhe-ui-app-ipc-{}-{unico}-{nome}", std::process::id()))
+    std::env::temp_dir().join(format!(
+        "arkhe-ui-app-ipc-{}-{unico}-{nome}",
+        std::process::id()
+    ))
 }
 
 /// `SHA-256` dos bytes de [`bytes_gguf_valido`] (28 bytes), calculado **fora**
@@ -235,8 +238,12 @@ fn despacho_do_caminho_feliz_traz_digest_e_cabecalho_ok() {
     std::fs::write(&caminho, bytes_gguf_valido()).expect("escrever fixture");
     let caminho = caminho.to_string_lossy().into_owned();
 
-    let resposta = invocar(&webview, "inspect_gguf_model", serde_json::json!({"path": caminho}))
-        .expect("um ficheiro legível é sucesso no IPC");
+    let resposta = invocar(
+        &webview,
+        "inspect_gguf_model",
+        serde_json::json!({"path": caminho}),
+    )
+    .expect("um ficheiro legível é sucesso no IPC");
 
     assert_eq!(resposta["path"].as_str(), Some(caminho.as_str()));
     assert_eq!(resposta["bytes"].as_u64(), Some(28));
@@ -279,15 +286,23 @@ fn despacho_do_caso_truncado_e_resultado_e_nao_erro() {
     std::fs::write(&caminho, &truncado).expect("escrever fixture");
     let caminho = caminho.to_string_lossy().into_owned();
 
-    let resposta = invocar(&webview, "inspect_gguf_model", serde_json::json!({"path": caminho}))
-        .expect("um cabeçalho truncado não é erro de chamada — é resultado");
+    let resposta = invocar(
+        &webview,
+        "inspect_gguf_model",
+        serde_json::json!({"path": caminho}),
+    )
+    .expect("um cabeçalho truncado não é erro de chamada — é resultado");
 
     assert_eq!(resposta["bytes"].as_u64(), Some(16));
     assert_eq!(resposta["digest_hex"].as_str(), Some(SHA256_GGUF_TRUNCADO));
 
     let cabecalho = &resposta["header"];
     assert_eq!(cabecalho["ok"].as_bool(), Some(false));
-    assert_eq!(cabecalho["magic_ok"].as_bool(), Some(true), "o magic está lá");
+    assert_eq!(
+        cabecalho["magic_ok"].as_bool(),
+        Some(true),
+        "o magic está lá"
+    );
     assert_eq!(cabecalho["available_bytes"].as_u64(), Some(16));
     assert_eq!(cabecalho["version"].as_u64(), Some(3));
     assert_eq!(cabecalho["tensor_count"].as_u64(), Some(1));
@@ -325,8 +340,12 @@ fn despacho_de_caminho_inexistente_chega_no_canal_de_erro() {
         .to_string_lossy()
         .into_owned();
 
-    let erro = invocar(&webview, "inspect_gguf_model", serde_json::json!({"path": caminho}))
-        .expect_err("caminho ausente tem de ir pelo canal de erro do IPC");
+    let erro = invocar(
+        &webview,
+        "inspect_gguf_model",
+        serde_json::json!({"path": caminho}),
+    )
+    .expect_err("caminho ausente tem de ir pelo canal de erro do IPC");
 
     let texto = erro
         .as_str()
@@ -459,17 +478,27 @@ fn despacho_multi_bloco_preserva_digest_e_available_bytes() {
     std::fs::write(&caminho, &bytes).expect("escrever fixture multi-bloco");
     let caminho = caminho.to_string_lossy().into_owned();
 
-    let resposta = invocar(&webview, "inspect_gguf_model", serde_json::json!({"path": caminho}))
-        .expect("ficheiro multi-bloco legível é sucesso no IPC");
+    let resposta = invocar(
+        &webview,
+        "inspect_gguf_model",
+        serde_json::json!({"path": caminho}),
+    )
+    .expect("ficheiro multi-bloco legível é sucesso no IPC");
 
     assert_eq!(resposta["path"].as_str(), Some(caminho.as_str()));
     assert_eq!(resposta["bytes"].as_u64(), Some(TOTAL_BYTES as u64));
-    assert_eq!(resposta["digest_hex"].as_str(), Some(expected_digest.as_str()));
+    assert_eq!(
+        resposta["digest_hex"].as_str(),
+        Some(expected_digest.as_str())
+    );
 
     let cabecalho = &resposta["header"];
     assert_eq!(cabecalho["ok"].as_bool(), Some(true));
     assert_eq!(cabecalho["magic_ok"].as_bool(), Some(true));
-    assert_eq!(cabecalho["available_bytes"].as_u64(), Some(TOTAL_BYTES as u64));
+    assert_eq!(
+        cabecalho["available_bytes"].as_u64(),
+        Some(TOTAL_BYTES as u64)
+    );
     assert_eq!(cabecalho["version"].as_u64(), Some(3));
     assert_eq!(cabecalho["tensor_count"].as_u64(), Some(4));
     assert_eq!(cabecalho["metadata_kv_count"].as_u64(), Some(8));

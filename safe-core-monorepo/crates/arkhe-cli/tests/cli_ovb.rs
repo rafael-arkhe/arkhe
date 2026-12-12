@@ -416,3 +416,54 @@ fn cli_parallel_directory_verify_emits_valid_sarif_2_1_0_and_enforces_trust_root
     assert_eq!(custody_json["ok"], true);
     assert_eq!(custody_json["passed"], 2);
 }
+
+#[test]
+fn cli_help_and_errors_support_pt_br_and_en_us_locales() {
+    let help_pt = Command::new(arkhe_bin())
+        .env("ARKHE_LANG", "pt-BR")
+        .arg("--help")
+        .output()
+        .expect("run --help pt-BR");
+    assert_eq!(help_pt.status.code(), Some(0));
+    let pt_stdout = String::from_utf8_lossy(&help_pt.stdout);
+    assert!(
+        pt_stdout.contains("Verificação offline de pacotes .ovb"),
+        "expected pt-BR help, got:\n{pt_stdout}"
+    );
+
+    let help_en = Command::new(arkhe_bin())
+        .env("ARKHE_LANG", "en-US")
+        .arg("--help")
+        .output()
+        .expect("run --help en-US");
+    assert_eq!(help_en.status.code(), Some(0));
+    let en_stdout = String::from_utf8_lossy(&help_en.stdout);
+    assert!(
+        en_stdout.contains("Offline verification for .ovb bundles"),
+        "expected en-US help, got:\n{en_stdout}"
+    );
+
+    let err_pt = Command::new(arkhe_bin())
+        .env("ARKHE_LANG", "pt-BR")
+        .args(["verify-ovb", "/nonexistent/missing.ovb"])
+        .output()
+        .expect("run missing verify-ovb pt-BR");
+    assert_eq!(err_pt.status.code(), Some(2));
+    let pt_stderr = String::from_utf8_lossy(&err_pt.stderr);
+    assert!(
+        pt_stderr.contains("não foi possível ler o pacote"),
+        "expected pt-BR error, got:\n{pt_stderr}"
+    );
+
+    let err_en = Command::new(arkhe_bin())
+        .env("ARKHE_LANG", "en-US")
+        .args(["verify-ovb", "/nonexistent/missing.ovb"])
+        .output()
+        .expect("run missing verify-ovb en-US");
+    assert_eq!(err_en.status.code(), Some(2));
+    let en_stderr = String::from_utf8_lossy(&err_en.stderr);
+    assert!(
+        en_stderr.contains("could not read bundle"),
+        "expected en-US error, got:\n{en_stderr}"
+    );
+}

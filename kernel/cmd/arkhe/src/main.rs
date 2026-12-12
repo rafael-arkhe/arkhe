@@ -1,3 +1,3 @@
 fn main() {
-    println!("ARKHE CLI v{}", "6.1.0");
+    println!("ARKHE CLI v6.1.0");
 }

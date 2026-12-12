@@ -46,6 +46,7 @@ export interface MessageCatalog {
       };
     };
     readonly topNav: {
+      readonly skipToMain: string;
       readonly searchAriaLabel: string;
       readonly mobileSearchAriaLabel: string;
       readonly searchPlaceholder: string;
@@ -86,6 +87,7 @@ export interface MessageCatalog {
   readonly app: {
     readonly documentTitles: {
       readonly ovb: string;
+      readonly gguf: string;
       readonly legacy: string;
       readonly error: string;
     };
@@ -277,9 +279,25 @@ export interface MessageCatalog {
       readonly progressAriaLabel: string;
       readonly installedBadge: string;
       readonly installedRestartNotice: (version: string) => string;
+      readonly restartNowButton: string;
+      readonly restartingLabel: string;
+      readonly restartFailedNotice: string;
       readonly installFailedTitle: string;
       readonly installFailedDetailsAriaLabel: string;
       readonly installUnavailable: string;
+    };
+    readonly updatesDrawer: {
+      readonly topbarLabel: (version: string) => string;
+      readonly topbarAvailableLabel: (version: string) => string;
+      readonly topbarAriaLabel: (version: string, available: boolean) => string;
+      readonly subtitleDesktop: (version: string) => string;
+      readonly subtitleBrowser: (version: string) => string;
+      readonly closeAriaLabel: string;
+      readonly checkOnStartupLabel: string;
+      readonly checkNowButton: string;
+      readonly idleTitle: string;
+      readonly idleDescription: string;
+      readonly releaseNotesLabel: string;
     };
     readonly technicalDetails: {
       readonly toggleLabel: string;
@@ -297,6 +315,7 @@ export interface MessageCatalog {
       readonly navAriaLabel: string;
       readonly topbarShieldTitle: string;
       readonly navVerifier: string;
+      readonly navGgufModel: string;
       readonly navTamperLab: string;
       readonly navLegacyJson: string;
       readonly navSwitchMode: string;
@@ -310,6 +329,10 @@ export interface MessageCatalog {
       readonly switchToOvb: string;
       readonly bundleCardTitle: string;
       readonly bundleFormatTag: string;
+      readonly emptyTitle: string;
+      readonly emptyHint: string;
+      readonly selectBundleButton: string;
+      readonly trySampleButton: string;
       readonly sampleBadge: string;
       readonly sampleNotice: (bundleName: string) => string;
       readonly sampleUploadButton: string;
@@ -340,12 +363,30 @@ export interface MessageCatalog {
         passedChecks: number,
         totalChecks: number,
       ) => string;
-      readonly verdictPolicyFailed: (
+      readonly verdictPolicyViolation: (
         passedPhases: number,
         totalPhases: number,
         passedChecks: number,
         totalChecks: number,
       ) => string;
+      readonly verdicts: {
+        readonly verified: {
+          readonly title: string;
+          readonly description: string;
+        };
+        readonly invalid_format: {
+          readonly title: string;
+          readonly description: string;
+        };
+        readonly policy_violation: {
+          readonly title: string;
+          readonly description: string;
+        };
+        readonly integrity_violation: {
+          readonly title: string;
+          readonly description: string;
+        };
+      };
       readonly phases: {
         readonly zip_parse: string;
         readonly manifest_cbor: string;
@@ -363,8 +404,11 @@ export interface MessageCatalog {
       readonly phaseRejected: string;
       readonly phaseAfirReceipts: (receiptCount: number) => string;
       readonly tamperTitle: string;
+      readonly tamperCollapsedHint: string;
+      readonly tamperExpandedHint: string;
       readonly tamperDescription: (receiptNumber: string) => string;
       readonly tamperReceiptSelectLabel: string;
+      readonly tamperNoReceiptsNotice: string;
       readonly tamperEmptyReceipts: string;
       readonly tamperLabBundleSummaryLabel: string;
       readonly tamperReceiptLabel: (receiptNumber: string) => string;
@@ -411,6 +455,121 @@ export interface MessageCatalog {
       readonly hideFullValueAriaLabel: (label: string) => string;
       readonly invalidFileError: string;
       readonly legacySubtitle: string;
+      readonly tabsAriaLabel: string;
+      readonly tabPhases: (passedPhases: number, totalPhases: number) => string;
+      readonly tabReceipts: (receiptCount: number) => string;
+      readonly tabMetadata: string;
+      readonly tabRawJson: string;
+      readonly exportJsonButton: string;
+      readonly exportCsvButton: string;
+      readonly printSummaryButton: string;
+      readonly copyButton: string;
+      readonly copiedLabel: string;
+      readonly copyDigestAriaLabel: (receiptId: string) => string;
+      readonly copyFieldAriaLabel: (fieldLabel: string) => string;
+      readonly copyJsonButton: string;
+      readonly downloadJsonButton: string;
+      readonly filterAll: (count: number) => string;
+      readonly filterPassed: (count: number) => string;
+      readonly filterFailed: (count: number) => string;
+      readonly phaseFilterAriaLabel: string;
+      readonly phaseExpandAriaLabel: (phaseLabel: string) => string;
+      readonly phaseNoChecks: string;
+      readonly phaseEmptyFailed: string;
+      readonly checkPassed: string;
+      readonly checkFailed: string;
+      readonly receiptsSearchPlaceholder: string;
+      readonly receiptsSearchAriaLabel: string;
+      readonly receiptsFilterAriaLabel: string;
+      readonly receiptsMmrMismatchWarning: string;
+      readonly receiptsEmpty: string;
+      readonly receiptsTableAriaLabel: string;
+      readonly receiptsColIndex: string;
+      readonly receiptsColPath: string;
+      readonly receiptsColId: string;
+      readonly receiptsColActualDigest: string;
+      readonly receiptsColExpectedDigest: string;
+      readonly receiptsColStatus: string;
+      readonly receiptsColActions: string;
+      readonly receiptStatusPassed: string;
+      readonly receiptStatusFailed: string;
+      readonly receiptTamperAction: string;
+      readonly receiptTamperedBadge: string;
+      readonly receiptTamperAriaLabel: (receiptPath: string) => string;
+      readonly rawJsonTitle: string;
+      readonly rawJsonDescription: string;
+      readonly noReportPlaceholder: string;
+    };
+    readonly ggufWorkbench: {
+      readonly sidebarTitle: string;
+      readonly sidebarEmpty: string;
+      readonly inspectFileButton: string;
+      readonly inspectingButton: string;
+      readonly dropzoneHint: string;
+      readonly dropzoneActive: string;
+      readonly emptyStateTitle: string;
+      readonly emptyStateDescription: string;
+      readonly browserFallbackTitle: string;
+      readonly browserFallbackDescription: string;
+      readonly browserFallbackBadge: string;
+      readonly statusVerified: string;
+      readonly statusHeaderValid: string;
+      readonly statusAttention: string;
+      readonly statusFailed: string;
+      readonly copyDigestButton: string;
+      readonly copiedDigestButton: string;
+      readonly headerVersionBadge: (version: number, tensors: number) => string;
+      readonly headerInvalidBadge: string;
+      readonly bindingFullPayloadBadge: string;
+      readonly bindingStreamingDigestBadge: string;
+      readonly bindingNotVerifiedBadge: string;
+      readonly tabsAriaLabel: string;
+      readonly tabOverview: string;
+      readonly tabMetadataKv: string;
+      readonly tabAttestation: string;
+      readonly overviewArchitecture: string;
+      readonly overviewFileSize: string;
+      readonly overviewFormatVersion: string;
+      readonly overviewTensors: string;
+      readonly overviewKvCount: string;
+      readonly overviewBindingMode: string;
+      readonly overviewPath: string;
+      readonly overviewUnknownArchitecture: string;
+      readonly overviewHeaderErrorTitle: string;
+      readonly metadataSearchPlaceholder: string;
+      readonly metadataSearchAriaLabel: string;
+      readonly metadataCountSummary: (shown: number, total: number) => string;
+      readonly metadataColumnKey: string;
+      readonly metadataColumnType: string;
+      readonly metadataColumnValue: string;
+      readonly metadataEmpty: string;
+      readonly metadataNoMatch: string;
+      readonly metadataTruncatedNotice: string;
+      readonly metadataErrorNotice: (message: string) => string;
+      readonly metadataEntryTruncatedTag: string;
+      readonly attestationDropzoneTitle: string;
+      readonly attestationDropzoneDescription: string;
+      readonly attestationDropzoneButton: string;
+      readonly attestationJsonLabel: string;
+      readonly attestationJsonPlaceholder: string;
+      readonly attestationTrustRootLabel: string;
+      readonly attestationTrustRootPlaceholder: string;
+      readonly attestationVerifyButton: string;
+      readonly attestationVerifyingButton: string;
+      readonly attestationStreamingNote: string;
+      readonly attestationFullPayloadNote: string;
+      readonly attestationDigestLinkLabel: string;
+      readonly attestationDigestLinkMatched: string;
+      readonly attestationDigestLinkMismatch: string;
+      readonly attestationDigestLinkUnavailable: string;
+      readonly attestationVerdictPassed: string;
+      readonly attestationVerdictFailed: string;
+      readonly attestationPayloadModeLabel: string;
+      readonly attestationPayloadFullValue: string;
+      readonly attestationPayloadStreamingValue: string;
+      readonly footerLocalOnly: string;
+      readonly footerSessionOnly: string;
+      readonly footerChunkInfo: string;
     };
   };
   readonly intake: {
@@ -447,6 +606,66 @@ export interface MessageCatalog {
     readonly importErrors: {
       readonly fileTooLarge: (fileName: string) => string;
       readonly readFailed: (fileName: string) => string;
+    };
+    readonly topbar: {
+      readonly pillLabel: (profileName: string) => string;
+      readonly pillAriaLabel: (profileName: string) => string;
+    };
+    readonly summaryBar: {
+      readonly label: string;
+      readonly validKeys: (keyCount: number) => string;
+      readonly invalidProfile: string;
+      readonly validating: string;
+      readonly manageButton: string;
+    };
+    readonly drawer: {
+      readonly title: string;
+      readonly subtitle: string;
+      readonly closeAriaLabel: string;
+      readonly ovbScopeNote: string;
+      readonly importButton: string;
+      readonly importInputAriaLabel: string;
+      readonly newProfileButton: string;
+      readonly builtInSectionTitle: string;
+      readonly readOnlyBadge: string;
+      readonly customSectionTitle: string;
+      readonly savedCount: (count: number) => string;
+      readonly emptyCustomMessage: string;
+      readonly keyCount: (count: number) => string;
+      readonly activeWithKeys: (keyCount: number) => string;
+      readonly activeInvalid: string;
+      readonly activeValidating: string;
+      readonly useProfileButton: string;
+      readonly editJsonButton: string;
+      readonly renameButton: string;
+      readonly exportButton: string;
+      readonly deleteButton: string;
+      readonly fingerprintsLabel: string;
+      readonly noFingerprints: string;
+      readonly editor: {
+        readonly createTitle: string;
+        readonly importTitle: string;
+        readonly editTitle: (profileName: string) => string;
+        readonly nameLabel: string;
+        readonly namePlaceholder: string;
+        readonly descriptionLabel: string;
+        readonly descriptionPlaceholder: string;
+        readonly jsonLabel: string;
+        readonly jsonPlaceholder: string;
+        readonly validationPending: string;
+        readonly validationUnavailable: string;
+        readonly validationValid: (keyCount: number) => string;
+        readonly validationInvalidPrefix: string;
+        readonly nameRequiredError: string;
+        readonly saveButton: string;
+        readonly saveAndActivateButton: string;
+        readonly cancelButton: string;
+      };
+      readonly rename: {
+        readonly inputAriaLabel: string;
+        readonly saveButton: string;
+        readonly cancelButton: string;
+      };
     };
     readonly picker: {
       readonly profileLabel: string;

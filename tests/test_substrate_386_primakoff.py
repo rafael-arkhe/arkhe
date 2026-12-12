@@ -60,7 +60,9 @@ def test_substrate_386_accounting_and_warn_boundary():
     assert report.highlights["expected_signal_counts"] == 6200.0
 
     beam_module = _module(verifier, "386-AXION-BEAM-SIM")
-    boundary = next((sev, det) for inv, sev, _, det in beam_module.checks if inv == "AB4_SOURCE_BOUNDARY")
+    boundary = next(
+        (sev, det) for inv, sev, _, det in beam_module.checks if inv == "AB4_SOURCE_BOUNDARY"
+    )
     assert boundary[0] == Severity.WARN
     assert boundary[1]["synthetic_source"] is True
 

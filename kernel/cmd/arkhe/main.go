@@ -25,10 +25,9 @@ func main() {
 			}
 			conn, err := grpc.Dial(oracleAddr,
 				grpc.WithTransportCredentials(insecure.NewCredentials()),
-				grpc.WithDefaultCallOptions(grpc.WaitForReady(true)),
 			)
 			if err != nil {
-				return fmt.Errorf("connect to oracle: %w", err)
+				return fmt.Errorf("connect to oracle (%s): %w — verify the oracle daemon is running and check --oracle", oracleAddr, err)
 			}
 			commands.InitClients(conn)
 			return nil

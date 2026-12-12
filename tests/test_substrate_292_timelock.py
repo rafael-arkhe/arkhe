@@ -1,8 +1,7 @@
 import json
 
 from substrate_292_timelock import TimelockCommitmentEngine
-from substrate_292_timelock.timelock_commitment import BitcoinTimelockBounty, HASH_ALGORITHM
-
+from substrate_292_timelock.timelock_commitment import HASH_ALGORITHM, BitcoinTimelockBounty
 
 FIXED_IVS = [bytes([i + 1]) * 32 for i in range(4)]
 
@@ -38,7 +37,9 @@ def test_locked_view_hides_all_but_first_iv():
 
 def test_constitutional_report_has_loopseal_and_gap():
     engine = TimelockCommitmentEngine(assumed_hash_rate=800)
-    commitment = engine.create(b"constitutional timelock", delay_seconds=16, num_chains=4, ivs=FIXED_IVS)
+    commitment = engine.create(
+        b"constitutional timelock", delay_seconds=16, num_chains=4, ivs=FIXED_IVS
+    )
     report = commitment.constitutional_report()
     assert report["loopseal"]
     assert report["gap"]

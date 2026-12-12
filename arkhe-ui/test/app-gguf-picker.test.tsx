@@ -46,11 +46,20 @@ vi.mock('../src/app/gguf-adapter', () => ({
 }));
 
 vi.mock('../src/app/updater-adapter', () => ({
+  DEFAULT_APP_VERSION: '0.1.0',
   updaterRuntimeAvailable: () => false,
   checkForUpdate: vi.fn<() => Promise<UpdateCheck>>(),
+  installUpdate: vi.fn(),
 }));
 
 import { App } from '../src/app/App';
+
+function must<T>(value: T | null | undefined): T {
+  if (value == null) {
+    throw new Error('Expected non-null value in test');
+  }
+  return value;
+}
 
 const VALID_INSPECTION: InspectionResult = {
   kind: 'inspected',
@@ -96,7 +105,7 @@ describe('App — diálogo nativo GGUF e zona de drag-and-drop', () => {
     const { container } = render(<App />);
     await flushAsync();
 
-    click(container.querySelector('[data-testid="nav-gguf"]')!);
+    click(must(container.querySelector('[data-testid="nav-gguf"]')));
 
     const browseButton = Array.from(container.querySelectorAll('button')).find((btn) =>
       btn.textContent?.includes('Selecionar arquivo…'),
@@ -114,7 +123,7 @@ describe('App — diálogo nativo GGUF e zona de drag-and-drop', () => {
 
     const selectedStrip = container.querySelector('[data-slot="gguf-selected-file"]');
     expect(selectedStrip).not.toBeNull();
-    expect(selectedStrip!.textContent).toContain('Llama-3.1-8B-Instruct-Q4_K_M.gguf');
+    expect(selectedStrip?.textContent).toContain('Llama-3.1-8B-Instruct-Q4_K_M.gguf');
     expect(container.textContent).toContain('cabeçalho GGUF válido');
   });
 
@@ -128,7 +137,7 @@ describe('App — diálogo nativo GGUF e zona de drag-and-drop', () => {
     const { container } = render(<App />);
     await flushAsync();
 
-    click(container.querySelector('[data-testid="nav-gguf"]')!);
+    click(must(container.querySelector('[data-testid="nav-gguf"]')));
 
     const browseButton = Array.from(container.querySelectorAll('button')).find((btn) =>
       btn.textContent?.includes('Selecionar arquivo…'),
@@ -160,21 +169,21 @@ describe('App — diálogo nativo GGUF e zona de drag-and-drop', () => {
     const { container } = render(<App />);
     await flushAsync();
 
-    click(container.querySelector('[data-testid="nav-gguf"]')!);
+    click(must(container.querySelector('[data-testid="nav-gguf"]')));
 
-    const dropzone = container.querySelector('[data-slot="gguf-dropzone"]')!;
+    const dropzone = must(container.querySelector('[data-slot="gguf-dropzone"]'));
     expect(dropzone.getAttribute('data-dragging')).toBe('false');
     expect(ggufMocks.lastDropHandlers).not.toBeNull();
 
     act(() => {
-      ggufMocks.lastDropHandlers!.onEnter?.();
+      ggufMocks.lastDropHandlers?.onEnter?.();
     });
     expect(dropzone.getAttribute('data-dragging')).toBe('true');
     expect(dropzone.textContent).toContain('Solte o arquivo .gguf');
 
     act(() => {
-      ggufMocks.lastDropHandlers!.onLeave?.();
-      ggufMocks.lastDropHandlers!.onDrop(droppedPath);
+      ggufMocks.lastDropHandlers?.onLeave?.();
+      ggufMocks.lastDropHandlers?.onDrop(droppedPath);
     });
     await flushAsync();
 

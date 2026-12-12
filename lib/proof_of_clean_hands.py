@@ -3,11 +3,13 @@ Proof of Clean Hands — Substrato 989.x.1
 Verificacao AML/Sanctions/PEP para operadores de no AGI-Telcom (957).
 Deities: Nemesis, Themis, Athena
 """
-import hashlib, json
-from typing import Dict, Optional, Any, Set
+
+import hashlib
+import json
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
+from typing import Any, Dict, Optional
 
 
 class RiskLevel(Enum):
@@ -34,7 +36,14 @@ class SanctionsCheck:
     seal: str = ""
 
     def compute_seal(self) -> str:
-        p = {"address": self.address, "risk": self.risk_level.value, "score": round(self.score, 4), "sanctioned": self.is_sanctioned, "pep": self.is_pep, "timestamp": self.timestamp}
+        p = {
+            "address": self.address,
+            "risk": self.risk_level.value,
+            "score": round(self.score, 4),
+            "sanctioned": self.is_sanctioned,
+            "pep": self.is_pep,
+            "timestamp": self.timestamp,
+        }
         self.seal = f"POC-{hashlib.sha3_256(json.dumps(p, sort_keys=True).encode()).hexdigest()[:16].upper()}"
         return self.seal
 
@@ -47,19 +56,38 @@ class ProofOfCleanHands:
     def __init__(self):
         self.checks = {}
 
-    async def check_address(self, address: str, jurisdiction: Optional[str] = None) -> SanctionsCheck:
+    async def check_address(
+        self, address: str, jurisdiction: Optional[str] = None
+    ) -> SanctionsCheck:
         h = int(hashlib.sha3_256(address.encode()).hexdigest(), 16)
         if h % 100 < 5:
-            risk, score, sanctioned = RiskLevel.HIGH, 0.85, False
+            risk, score, _sanctioned = RiskLevel.HIGH, 0.85, False
         elif h % 100 < 15:
-            risk, score, sanctioned = RiskLevel.MEDIUM, 0.45, False
+            risk, score, _sanctioned = RiskLevel.MEDIUM, 0.45, False
         elif h % 100 < 35:
-            risk, score, sanctioned = RiskLevel.LOW, 0.15, False
+            risk, score, _sanctioned = RiskLevel.LOW, 0.15, False
         else:
-            risk, score, sanctioned = RiskLevel.CLEAR, 0.0, False
-        if jurisdiction and jurisdiction in self.HIGH_RISK_JURISDICTIONS and risk.value not in ("sanctioned", "high"):
+            risk, score, _sanctioned = RiskLevel.CLEAR, 0.0, False
+        if (
+            jurisdiction
+            and jurisdiction in self.HIGH_RISK_JURISDICTIONS
+            and risk.value not in ("sanctioned", "high")
+        ):
             risk, score = RiskLevel.HIGH, max(score, 0.75)
-        c = SanctionsCheck(address=address, risk_level=risk, score=score, is_sanctioned=bool(h % 1000 == 0), is_pep=bool(h % 500 == 0), is_adverse_media=bool(h % 200 == 0), is_high_risk_jurisdiction=bool(jurisdiction in self.HIGH_RISK_JURISDICTIONS if jurisdiction else False), sanctions_lists=["OFAC", "UN"] if (h % 1000 == 0) else [], pep_countries=["US"] if (h % 500 == 0) else [], adverse_media_mentions=3 if (h % 200 == 0) else 0)
+        c = SanctionsCheck(
+            address=address,
+            risk_level=risk,
+            score=score,
+            is_sanctioned=bool(h % 1000 == 0),
+            is_pep=bool(h % 500 == 0),
+            is_adverse_media=bool(h % 200 == 0),
+            is_high_risk_jurisdiction=bool(
+                jurisdiction in self.HIGH_RISK_JURISDICTIONS if jurisdiction else False
+            ),
+            sanctions_lists=["OFAC", "UN"] if (h % 1000 == 0) else [],
+            pep_countries=["US"] if (h % 500 == 0) else [],
+            adverse_media_mentions=3 if (h % 200 == 0) else 0,
+        )
         c.compute_seal()
         self.checks[address] = c
         return c
@@ -83,7 +111,16 @@ class ProofOfCleanHands:
         me = sum(1 for c in self.checks.values() if c.risk_level == RiskLevel.MEDIUM)
         hi = sum(1 for c in self.checks.values() if c.risk_level == RiskLevel.HIGH)
         sa = sum(1 for c in self.checks.values() if c.risk_level == RiskLevel.SANCTIONED)
-        return {"total": t, "clear": cl, "low": lo, "medium": me, "high": hi, "sanctioned": sa, "blocked": hi + sa, "risk_score": round(sum(c.score for c in self.checks.values()) / t, 4)}
+        return {
+            "total": t,
+            "clear": cl,
+            "low": lo,
+            "medium": me,
+            "high": hi,
+            "sanctioned": sa,
+            "blocked": hi + sa,
+            "risk_score": round(sum(c.score for c in self.checks.values()) / t, 4),
+        }
 
     def generate_report(self) -> str:
         s = self.get_risk_summary()
