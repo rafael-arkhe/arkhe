@@ -1,4 +1,4 @@
-import { HiddenFileTrigger, LiveAnnouncerContext, useLiveAnnouncer, useLocale } from '@arkhe/ui';
+import { HiddenFileTrigger, LangText, useLocale } from '@arkhe/ui';
 import {
   AlertCircle,
   AlertTriangle,
@@ -51,10 +51,11 @@ function formatBundleSize(bytes: number): string {
 
 export interface OvbVerifierPanelProps {
   wasm: WasmState;
-  trustRootJson?: string;
+  /** Callback to announce OVB verification and tamper results in a polite live region. */
+  onAnnounceResult?: (announcement: string) => void;
 }
 
-export function OvbVerifierPanel({ wasm, trustRootJson }: OvbVerifierPanelProps) {
+export function OvbVerifierPanel({ wasm, onAnnounceResult }: OvbVerifierPanelProps) {
   const { catalog } = useLocale();
   const trustRootContext = useOptionalTrustRoots();
   const effectiveTrustRootJson =
@@ -63,6 +64,8 @@ export function OvbVerifierPanel({ wasm, trustRootJson }: OvbVerifierPanelProps)
   const hasLiveAnnouncer = useContext(LiveAnnouncerContext) !== null;
   const catalogRef = useRef(catalog);
   catalogRef.current = catalog;
+  const onAnnounceResultRef = useRef(onAnnounceResult);
+  onAnnounceResultRef.current = onAnnounceResult;
 
   const [bundleName, setBundleName] = useState<string>(DEMO_OVB_FILENAME);
   const [originalBundleBytes, setOriginalBundleBytes] = useState<Uint8Array>(() =>
@@ -77,11 +80,7 @@ export function OvbVerifierPanel({ wasm, trustRootJson }: OvbVerifierPanelProps)
 
   const mountedRef = useRef(true);
   const ovbVerifySeqRef = useRef(0);
-  const lastVerifiedRef = useRef<{
-    api: VerifyApi;
-    bytes: Uint8Array;
-    trustRootJson: string;
-  } | null>(null);
+  const lastVerifiedTrustRootRef = useRef<string | undefined>(undefined);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -136,21 +135,24 @@ export function OvbVerifierPanel({ wasm, trustRootJson }: OvbVerifierPanelProps)
     [announceOvbReport],
   );
 
-  // Auto-verify initial demo.ovb as soon as WASM worker is ready, and re-verify
-  // whenever the active trust root profile changes (100% offline).
+  // Auto-verify initial demo.ovb as soon as WASM worker is ready (100% offline),
+  // and re-verify whenever the active trust root changes.
   useEffect(() => {
-    if (wasm.kind !== 'ready') return;
-    const prev = lastVerifiedRef.current;
-    if (
-      prev !== null &&
-      prev.api === wasm.api &&
-      prev.bytes === activeBundleBytes &&
-      prev.trustRootJson === effectiveTrustRootJson
-    ) {
-      return;
+    if (wasm.kind !== 'ready' || ovbVerifying) return;
+    const trustRootChanged =
+      ovbReport !== null && lastVerifiedTrustRootRef.current !== effectiveTrustRootJson;
+    if ((ovbReport === null && ovbError === null) || trustRootChanged) {
+      runOvbVerification(wasm.api, activeBundleBytes, effectiveTrustRootJson);
     }
-    runOvbVerification(wasm.api, activeBundleBytes, effectiveTrustRootJson);
-  }, [wasm, activeBundleBytes, effectiveTrustRootJson, runOvbVerification]);
+  }, [
+    wasm,
+    ovbReport,
+    ovbVerifying,
+    ovbError,
+    activeBundleBytes,
+    effectiveTrustRootJson,
+    runOvbVerification,
+  ]);
 
   const loadOvbFile = useCallback(
     async (file: File) => {
@@ -223,6 +225,7 @@ export function OvbVerifierPanel({ wasm, trustRootJson }: OvbVerifierPanelProps)
         if (tamperedBytes.length === 0) {
           setOvbError(catalogRef.current.app.ovb.tamperFailedError);
           setOvbVerifying(false);
+          onAnnounceResultRef.current?.('');
           return;
         }
         lastVerifiedRef.current = {
@@ -243,6 +246,7 @@ export function OvbVerifierPanel({ wasm, trustRootJson }: OvbVerifierPanelProps)
         if (!mountedRef.current || ovbVerifySeqRef.current !== seq) return;
         setOvbError(error instanceof Error ? error.message : String(error));
         setOvbVerifying(false);
+        onAnnounceResultRef.current?.('');
       });
   }, [wasm, ovbVerifying, originalBundleBytes, effectiveTrustRootJson, announceOvbReport]);
 
@@ -250,6 +254,8 @@ export function OvbVerifierPanel({ wasm, trustRootJson }: OvbVerifierPanelProps)
     ovbReport?.receipts[TARGET_TAMPER_RECEIPT_INDEX] ?? ovbReport?.receipts[0] ?? null;
   const receiptCount = ovbReport?.metadata.receiptCount ?? 12;
   const targetReceiptNumber = String((targetReceipt?.index ?? 3) + 1).padStart(2, '0');
+  const isUntrustedSigner =
+    ovbReport !== null && !ovbReport.ok && ovbReport.verdictKind === 'untrusted_signer';
 
   return (
     <>
@@ -361,6 +367,20 @@ export function OvbVerifierPanel({ wasm, trustRootJson }: OvbVerifierPanelProps)
               ) : null}
             </div>
           </div>
+
+          {isUntrustedSigner && (
+            <div
+              className="ovb-warning-banner"
+              data-testid="ovb-untrusted-signer-warning"
+              role="status"
+            >
+              <AlertTriangle size={16} strokeWidth={1.75} aria-hidden="true" />
+              <div className="ovb-warning-banner__body">
+                <strong>{catalog.app.ovb.verdicts.untrusted_signer.title}</strong>
+                <p>{catalog.app.ovb.verdicts.untrusted_signer.description}</p>
+              </div>
+            </div>
+          )}
 
           <ol className="ovb-phases" data-testid="ovb-phases-list">
             {(ovbReport?.phases ?? []).map((phase) => {

@@ -25,7 +25,7 @@ use clap::{
 };
 use serde::{Deserialize, Serialize};
 
-use arkhe_verify::encoding::decode_fixed_hex;
+use arkhe_verify::encoding::{decode_fixed_hex, encode_hex};
 use arkhe_verify::gguf::{
     model_digest_reader, parse_header, verify_model_attestation_reader, HEADER_LEN,
 };
@@ -107,17 +107,19 @@ struct VerifyOvbArgs {
 
 #[derive(Subcommand, Debug)]
 enum Commands {
-    /// Subcomandos de verificação offline (zero rede)
+    /// Namespace de verificação offline (zero rede)
     Verify {
         #[command(subcommand)]
         command: VerifyCommands,
     },
-    /// Orquestração do daemon do oráculo
+    /// Namespace de orquestração do daemon do oráculo (delega para arkhe-oracle-helper)
     Oracle(OracleArgs),
-    /// Captura de confiança e verificação offline de release
+    /// Namespace de verificação de release (delega para o carregador de release isolado)
     Release(ReleaseArgs),
-    /// Interface interativa de terminal
+    /// Interface interativa de terminal do Arkhe OS (delega para arkhe-tui)
     Tui(TuiArgs),
+
+    // ── Aliases retrocompatíveis de nível superior ──────────────────────────
     /// Verifica um ou mais pacotes OfflineVerificationBundle (.ovb) nas 10 fases canônicas
     #[command(hide = true)]
     VerifyOvb(VerifyOvbArgs),
@@ -131,6 +133,9 @@ enum Commands {
         allow_untrusted_signer: bool,
         #[arg(long)]
         json: bool,
+        /// Arquivo JSON ou lista de chaves públicas ML-DSA-65 confiáveis (trust root)
+        #[arg(long = "trust-root")]
+        trust_root: Option<PathBuf>,
     },
     /// Gera um par de chaves ML-DSA-65 (FIPS 204) usando o CSPRNG do sistema
     #[command(hide = true)]
@@ -141,6 +146,22 @@ enum Commands {
         /// Caminho de saída da chave pública ML-DSA-65 (hex)
         #[arg(long = "output-pub")]
         output_pub: PathBuf,
+    },
+    /// Empacota artefatos reais em um pacote .ovb v2 assinado com ML-DSA-65
+    #[command(hide = true)]
+    PackOvb {
+        /// Artefatos a empacotar no pacote .ovb (pode ser repetido)
+        #[arg(long = "artifact", required = true)]
+        artifacts: Vec<PathBuf>,
+        /// Caminho da chave privada ML-DSA-65 (4032 bytes brutos ou hex)
+        #[arg(long = "signing-key")]
+        signing_key: PathBuf,
+        /// Caminho opcional para política CBOR personalizada
+        #[arg(long)]
+        policy: Option<PathBuf>,
+        /// Caminho de saída do arquivo .ovb
+        #[arg(short, long)]
+        output: PathBuf,
     },
     /// Exporta um pacote .ovb v2 assinado com ML-DSA-65, BLAKE3, CBOR determinístico e MMR
     #[command(hide = true)]
@@ -206,6 +227,7 @@ enum Commands {
     #[command(hide = true)]
     VerifyCustody(VerifyOvbArgs),
     /// Verifica uma atestação JSON legada (SHA-256 + Ed25519 + Merkle RFC 6962 + Quórum)
+    #[command(hide = true)]
     VerifyAttestation {
         attestation: PathBuf,
         #[arg(long = "trust-root")]
@@ -269,6 +291,8 @@ enum VerifyCommands {
         allow_untrusted_signer: bool,
         #[arg(long)]
         json: bool,
+        #[arg(long = "trust-root")]
+        trust_root: Option<PathBuf>,
     },
     ExportOvb {
         #[arg(short, long)]
@@ -572,11 +596,13 @@ fn wants_json(cmd: &Commands) -> bool {
         Commands::Oracle(o) => o.json,
         Commands::Verify {
             command:
-                VerifyCommands::Ovb(a) | VerifyCommands::Release(a) | VerifyCommands::Custody(a),
+                VerifyCommands::Ovb(args)
+                | VerifyCommands::Release(args)
+                | VerifyCommands::Custody(args),
         }
-        | Commands::VerifyOvb(a)
-        | Commands::VerifyRelease(a)
-        | Commands::VerifyCustody(a) => a.json || a.format == OutputFormat::Json,
+        | Commands::VerifyOvb(args)
+        | Commands::VerifyRelease(args)
+        | Commands::VerifyCustody(args) => args.json || args.format == OutputFormat::Json,
         Commands::Verify {
             command:
                 VerifyCommands::InspectOvb { json, .. }
@@ -639,16 +665,9 @@ fn run(command: Commands, locale: Locale) -> Result<ExitCode> {
         Commands::VerifyCustody(args) => run_verify_ovb_batch(&args, true, locale),
         Commands::InspectOvb {
             bundle,
+            json,
             trust_root,
-            allow_untrusted_signer,
-            json,
-        } => run_inspect_ovb(
-            &bundle,
-            trust_root.as_deref(),
-            allow_untrusted_signer,
-            json,
-            locale,
-        ),
+        } => run_inspect_ovb(&bundle, json, trust_root.as_deref(), locale),
         Commands::Keygen {
             output_key,
             output_pub,
@@ -929,16 +948,9 @@ fn run_verify(command: VerifyCommands, locale: Locale) -> Result<ExitCode> {
         VerifyCommands::Custody(args) => run_verify_ovb_batch(&args, true, locale),
         VerifyCommands::InspectOvb {
             bundle,
+            json,
             trust_root,
-            allow_untrusted_signer,
-            json,
-        } => run_inspect_ovb(
-            &bundle,
-            trust_root.as_deref(),
-            allow_untrusted_signer,
-            json,
-            locale,
-        ),
+        } => run_inspect_ovb(&bundle, json, trust_root.as_deref(), locale),
         VerifyCommands::ExportOvb {
             output,
             receipts,
@@ -952,7 +964,7 @@ fn run_verify(command: VerifyCommands, locale: Locale) -> Result<ExitCode> {
             None,
             None,
             false,
-            true,
+            false,
             receipts,
             seed,
             locale,
@@ -989,7 +1001,7 @@ fn run_verify(command: VerifyCommands, locale: Locale) -> Result<ExitCode> {
                     "cli.out.ovb_tampered",
                     &[
                         ("path", &output.display().to_string()),
-                        ("receipt", &format!("{:02}", receipt + 1)),
+                        ("receipt", &receipt_num),
                     ],
                 )
             );
@@ -1180,7 +1192,11 @@ fn run_pack_ovb(
     fs::write(output, &bytes)
         .with_context(|| format!("não foi possível gravar o pacote `{}`", output.display()))?;
 
-    let report = verify_ovb_bundle_with_trust_root(&bytes, None);
+    let signer_pk = LocalMlDsa65Signer::from_pem_or_bytes(&sk_bytes)
+        .map_err(|e| anyhow::anyhow!("falha ao derivar chave pública do assinador: {e}"))?
+        .public_key_bytes();
+    let self_trust_root = trust_root_for_public_key(&signer_pk)?;
+    let report = verify_ovb_bundle_with_trust_root(&bytes, Some(&self_trust_root));
     println!(
         "Pacote .ovb empacotado: {} ({} bytes, {} recibos, {}/{} passos verificados)",
         output.display(),
@@ -1501,9 +1517,11 @@ fn run_export_ovb(
         bail!("--signer e --signing-key não podem ser usados simultaneamente");
     }
 
-    let bytes = if !has_custom_flags {
-        build_demo_ovb_bundle(receipts, seed)
-            .map_err(|e| anyhow::anyhow!("falha ao construir pacote .ovb: {e}"))?
+    let (bytes, self_trust_root) = if !has_custom_flags {
+        let bytes = build_demo_ovb_bundle(receipts, seed)
+            .map_err(|e| anyhow::anyhow!("falha ao construir pacote .ovb: {e}"))?;
+        let demo_pk = LocalMlDsa65Signer::from_demo_seed(seed).public_key_bytes();
+        (bytes, trust_root_for_public_key(&demo_pk)?)
     } else if manifest.is_none()
         && signer_spec.is_none()
         && (signing_key.is_some() || policy.is_some() || wasm.is_some() || embed_artifacts)
@@ -1558,6 +1576,9 @@ fn run_export_ovb(
             None => None,
         };
 
+        let signer_pk = LocalMlDsa65Signer::from_pem_or_bytes(&signing_key_bytes)
+            .map_err(|e| anyhow::anyhow!("falha ao derivar chave pública do assinador: {e}"))?
+            .public_key_bytes();
         let spec = OvbCustomBundleSpec {
             signing_key_bytes,
             artifacts: artifact_inputs,
@@ -1566,8 +1587,9 @@ fn run_export_ovb(
             policy_cbor,
             wasm_bytes,
         };
-        build_custom_ovb_bundle(&spec)
-            .map_err(|e| anyhow::anyhow!("falha ao construir pacote .ovb: {e}"))?
+        let bytes = build_custom_ovb_bundle(&spec)
+            .map_err(|e| anyhow::anyhow!("falha ao construir pacote .ovb: {e}"))?;
+        (bytes, trust_root_for_public_key(&signer_pk)?)
     } else {
         let mut spec = build_spec_from_cli(manifest, cli_artifacts, locale)?;
         if let Some(w) = wasm {
@@ -1581,14 +1603,16 @@ fn run_export_ovb(
             )
         })?;
         let signer = resolve_signer(signer_str, locale)?;
-        build_ovb_bundle(&spec, signer.as_ref())
-            .map_err(|e| anyhow::anyhow!("falha ao construir pacote .ovb: {e}"))?
+        let signer_pk = signer.public_key_bytes();
+        let bytes = build_ovb_bundle(&spec, signer.as_ref())
+            .map_err(|e| anyhow::anyhow!("falha ao construir pacote .ovb: {e}"))?;
+        (bytes, trust_root_for_public_key(&signer_pk)?)
     };
 
     let output_disp = output.display().to_string();
     fs::write(output, &bytes)
         .with_context(|| t_fmt_for(locale, "cli.err.write_bundle", &[("path", &output_disp)]))?;
-    let report = verify_ovb_bundle_with_trust_root(&bytes, None);
+    let report = verify_ovb_bundle_with_trust_root(&bytes, Some(&self_trust_root));
     let len_str = bytes.len().to_string();
     let rec_str = report.metadata.receipt_count.to_string();
     let passed_str = report.passed_checks.to_string();
@@ -1687,20 +1711,15 @@ struct VerifiedEntry {
     io_error: Option<String>,
 }
 
-fn run_verify_ovb_batch(
-    args: &VerifyOvbArgs,
-    default_verbose: bool,
-    locale: Locale,
-) -> Result<ExitCode> {
-    let format = if args.json {
-        OutputFormat::Json
-    } else {
-        args.format
-    };
-    let verbose = args.verbose || default_verbose;
+fn trust_root_for_public_key(pk: &[u8]) -> Result<TrustRoot> {
+    let json = format!("[\"{}\"]", encode_hex(pk));
+    TrustRoot::parse(&json)
+        .map_err(|e| anyhow::anyhow!("falha ao construir raiz de confiança do assinador: {e}"))
+}
 
-    let trust_root = match (&args.trust_root, args.allow_untrusted_signer) {
-        (Some(tr_path), _) => {
+fn load_optional_trust_root(path: Option<&Path>, locale: Locale) -> Result<Option<TrustRoot>> {
+    match path {
+        Some(tr_path) => {
             let tr_disp = tr_path.display().to_string();
             let tr_str = fs::read_to_string(tr_path).with_context(|| {
                 t_fmt_for(locale, "cli.err.read_trust_root", &[("path", &tr_disp)])
@@ -1713,21 +1732,25 @@ fn run_verify_ovb_batch(
                     &[("error", &err)]
                 ))
             })?;
-            Some(tr)
+            Ok(Some(tr))
         }
-        (None, true) => {
-            eprintln!(
-                "AVISO: verificação sem trust root (--allow-untrusted-signer): autenticidade do signatário NÃO verificada."
-            );
-            None
-        }
-        (None, false) => {
-            bail!(
-                "--trust-root <caminho> é obrigatório para verificar pacotes .ovb (forneça um trust root JSON com chaves públicas ML-DSA-65 autorizadas ou use --allow-untrusted-signer apenas para inspeção estrutural sem garantia de autenticidade)"
-            );
-        }
+        None => Ok(None),
+    }
+}
+
+fn run_verify_ovb_batch(
+    args: &VerifyOvbArgs,
+    default_verbose: bool,
+    locale: Locale,
+) -> Result<ExitCode> {
+    let format = if args.json {
+        OutputFormat::Json
+    } else {
+        args.format
     };
-    let untrusted_signer = trust_root.is_none();
+    let verbose = args.verbose || default_verbose;
+
+    let trust_root = load_optional_trust_root(args.trust_root.as_deref(), locale)?;
 
     let (targets, is_batch) = collect_ovb_paths(&args.bundles, locale)?;
 
@@ -1931,44 +1954,15 @@ fn run_verify_ovb_batch(
 
 fn run_inspect_ovb(
     bundle: &Path,
-    trust_root: Option<&Path>,
-    allow_untrusted_signer: bool,
     json: bool,
+    trust_root_path: Option<&Path>,
     locale: Locale,
 ) -> Result<ExitCode> {
-    let parsed_trust_root = match trust_root {
-        Some(tr_path) => {
-            let tr_disp = tr_path.display().to_string();
-            let tr_str = fs::read_to_string(tr_path).with_context(|| {
-                t_fmt_for(locale, "cli.err.read_trust_root", &[("path", &tr_disp)])
-            })?;
-            let tr = TrustRoot::parse(&tr_str).map_err(|e| {
-                let err = e.to_string();
-                anyhow::anyhow!(t_fmt_for(
-                    locale,
-                    "cli.err.invalid_trust_root",
-                    &[("error", &err)]
-                ))
-            })?;
-            Some(tr)
-        }
-        None => {
-            if allow_untrusted_signer {
-                eprintln!(
-                    "AVISO: inspeção sem trust root (--allow-untrusted-signer): autenticidade do signatário NÃO verificada."
-                );
-            } else {
-                eprintln!(
-                    "AVISO: inspeção estrutural sem --trust-root: autenticidade do signatário NÃO verificada."
-                );
-            }
-            None
-        }
-    };
     let bundle_disp = bundle.display().to_string();
     let bytes = fs::read(bundle)
         .with_context(|| t_fmt_for(locale, "cli.err.read_bundle", &[("path", &bundle_disp)]))?;
-    let report = verify_ovb_bundle_with_trust_root(&bytes, parsed_trust_root.as_ref());
+    let trust_root = load_optional_trust_root(trust_root_path, locale)?;
+    let report = verify_ovb_bundle_with_trust_root(&bytes, trust_root.as_ref());
     if json {
         println!("{}", serde_json::to_string_pretty(&report.metadata)?);
     } else {
@@ -2044,7 +2038,12 @@ fn run_inspect_ovb(
             )
         );
     }
-    Ok(ExitCode::from(if report.ok { EXIT_OK } else { EXIT_FAIL }))
+    let exit_ok = if trust_root.is_some() {
+        report.ok
+    } else {
+        report.metadata.format_version.is_some()
+    };
+    Ok(ExitCode::from(if exit_ok { EXIT_OK } else { EXIT_FAIL }))
 }
 
 fn print_ovb_report(
@@ -2109,11 +2108,6 @@ fn print_ovb_report(
         }
     }
     println!();
-    if untrusted_signer {
-        println!(
-            "AVISO: signatário NÃO autenticado (--allow-untrusted-signer); resultado cobre apenas integridade estrutural."
-        );
-    }
     println!(
         "{}",
         t_fmt_for(

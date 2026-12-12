@@ -11,6 +11,7 @@ import initVerifyGlue, {
   tamper_ovb_receipt_byte,
   validate_trust_root,
   verify_attestation,
+  verify_ovb_bundle,
   verify_ovb_bundle_with_trust_root,
 } from '@arkhe/verify-wasm';
 import {
@@ -25,7 +26,8 @@ import {
 export interface VerifyWorkerDependencies {
   initWasm: () => Promise<unknown>;
   verifyAttestation: (attestationJson: string, trustRootJson: string) => string;
-  verifyOvbBundle?: (bundleBytes: Uint8Array, trustRootJson: string) => string;
+  verifyOvbBundle?: (bundleBytes: Uint8Array) => string;
+  verifyOvbBundleWithTrustRoot?: (bundleBytes: Uint8Array, trustRootJson: string) => string;
   tamperOvbReceiptByte?: (bundleBytes: Uint8Array, receiptIndex: number) => Uint8Array;
   validateTrustRoot?: (trustRootJson: string) => string;
   postMessage: (message: VerifyWorkerResponse) => void;
@@ -89,12 +91,18 @@ export function createVerifyWorkerHandler(
       }
 
       if (request.type === 'verify-ovb') {
-        if (!deps.verifyOvbBundle) {
+        const trimmedTrustRoot = request.trustRootJson?.trim() ?? '';
+        let reportJson: string;
+        if (trimmedTrustRoot.length > 0 && deps.verifyOvbBundleWithTrustRoot) {
+          reportJson = deps.verifyOvbBundleWithTrustRoot(request.bundleBytes, trimmedTrustRoot);
+        } else if (deps.verifyOvbBundle) {
+          reportJson = deps.verifyOvbBundle(request.bundleBytes);
+        } else if (deps.verifyOvbBundleWithTrustRoot) {
+          reportJson = deps.verifyOvbBundleWithTrustRoot(request.bundleBytes, trimmedTrustRoot);
+        } else {
           throw new Error('Verificador de pacotes .ovb não está configurado no worker.');
         }
-        const report = parseOvbReport(
-          deps.verifyOvbBundle(request.bundleBytes, request.trustRootJson),
-        );
+        const report = parseOvbReport(reportJson);
         deps.postMessage({
           type: 'ovb-result',
           id: request.id,
@@ -165,7 +173,8 @@ if (workerScope !== null) {
   const handleMessage = createVerifyWorkerHandler({
     initWasm: () => initVerifyGlue(),
     verifyAttestation: verify_attestation,
-    verifyOvbBundle: verify_ovb_bundle_with_trust_root,
+    verifyOvbBundle: verify_ovb_bundle,
+    verifyOvbBundleWithTrustRoot: verify_ovb_bundle_with_trust_root,
     tamperOvbReceiptByte: tamper_ovb_receipt_byte,
     validateTrustRoot: validate_trust_root,
     postMessage: (message) => workerScope.postMessage(message),

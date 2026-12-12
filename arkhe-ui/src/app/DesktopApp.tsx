@@ -30,9 +30,11 @@ import {
 import {
   type ChangeEvent,
   type FormEvent,
+  type KeyboardEvent,
   useCallback,
   useContext,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -91,6 +93,7 @@ export const UPDATE_CHECK_TIMEOUT_MS = 15_000;
 
 type DesktopWorkflow = 'verify' | 'gguf' | 'trust-roots' | 'updates';
 type VerifyMode = 'attestation' | 'model-attestation' | 'ovb';
+const VERIFY_MODES: readonly VerifyMode[] = ['attestation', 'model-attestation', 'ovb'];
 
 type InstallState =
   | { kind: 'idle' }
@@ -479,6 +482,11 @@ export function DesktopApp() {
 
   const [workflow, setWorkflow] = useState<DesktopWorkflow>('verify');
   const [verifyMode, setVerifyMode] = useState<VerifyMode>('attestation');
+  const verifyTabRefs = useRef<Record<VerifyMode, HTMLButtonElement | null>>({
+    attestation: null,
+    'model-attestation': null,
+    ovb: null,
+  });
 
   // Shared attestation + trust root state
   const [attestationJson, setAttestationJson] = useState('');
@@ -1003,6 +1011,32 @@ export function DesktopApp() {
     />
   );
 
+  const handleVerifyTabKeyDown = useCallback(
+    (event: KeyboardEvent<HTMLButtonElement>, tab: VerifyMode) => {
+      const enabledTabs = hasNativeInspection
+        ? VERIFY_MODES
+        : VERIFY_MODES.filter((mode) => mode !== 'model-attestation');
+      const idx = enabledTabs.indexOf(tab);
+      if (idx < 0) return;
+      let nextTab: VerifyMode | null = null;
+      if (event.key === 'ArrowRight') {
+        nextTab = enabledTabs[(idx + 1) % enabledTabs.length] ?? null;
+      } else if (event.key === 'ArrowLeft') {
+        nextTab = enabledTabs[(idx - 1 + enabledTabs.length) % enabledTabs.length] ?? null;
+      } else if (event.key === 'Home') {
+        nextTab = enabledTabs[0] ?? null;
+      } else if (event.key === 'End') {
+        nextTab = enabledTabs[enabledTabs.length - 1] ?? null;
+      }
+      if (nextTab !== null) {
+        event.preventDefault();
+        setVerifyMode(nextTab);
+        verifyTabRefs.current[nextTab]?.focus();
+      }
+    },
+    [hasNativeInspection],
+  );
+
   const activeFingerprints = useMemo(
     () => parseTrustRootFingerprints(trustRootJson),
     [trustRootJson],
@@ -1015,6 +1049,10 @@ export function DesktopApp() {
         rootStatus={wasmBadgeStatus}
         rootLabel={wasmBadgeLabel}
         showLocaleSelector
+        menuExpanded={navDrawerOpen}
+        menuControlsId={navDrawerId}
+        menuTriggerRef={menuTriggerRef}
+        onMenuClick={() => setNavDrawerOpen((open) => !open)}
         actions={<ThemeToggle />}
       />
 
@@ -1024,6 +1062,11 @@ export function DesktopApp() {
           items={navItems}
           active={workflow}
           onSelect={setWorkflow}
+          drawerId={navDrawerId}
+          drawerOpen={navDrawerOpen}
+          onDrawerOpenChange={setNavDrawerOpen}
+          returnFocusRef={menuTriggerRef}
+          showMobileTrigger={false}
           footer={
             <div className="app-shell__rail-footer">
               <span className="app-shell__rail-brand">

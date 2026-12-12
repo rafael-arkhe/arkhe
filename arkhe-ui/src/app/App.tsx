@@ -50,53 +50,35 @@ function AppShell() {
       </a>
 
       {/* Top Navigation Bar */}
-      <header className="ovb-topbar">
-        <div className="ovb-topbar__inner">
-          <div className="ovb-topbar__left">
-            <div className="ovb-brand">
-              <span className="ovb-brand__dot" aria-hidden="true" />
-              <span className="ovb-brand__name">{catalog.shell.brand}</span>
-            </div>
-            <nav className="ovb-nav" aria-label={catalog.app.ovb.navAriaLabel}>
-              <button
-                type="button"
-                className={`ovb-nav__item ${mode === 'ovb' ? 'ovb-nav__item--active' : ''}`}
-                aria-current={mode === 'ovb' ? 'page' : undefined}
-                onClick={() => setMode('ovb')}
-              >
-                {catalog.app.ovb.navVerifier}
-              </button>
-              <button
-                type="button"
-                className={`ovb-nav__item ${mode === 'legacy-json' ? 'ovb-nav__item--active' : ''}`}
-                aria-current={mode === 'legacy-json' ? 'page' : undefined}
-                onClick={() => setMode(mode === 'ovb' ? 'legacy-json' : 'ovb')}
-              >
-                {catalog.app.ovb.navSwitchMode}
-              </button>
-            </nav>
-          </div>
-          <div className="ovb-topbar__right">
+      <TopNav
+        skipToMainHref="#ovb-main"
+        skipToMainLabel={catalog.app.ovb.skipToMain}
+        showModeToggle={false}
+        showSearch={false}
+        statusSlot={null}
+        navigation={
+          <nav className="ovb-nav" aria-label={catalog.app.ovb.navAriaLabel}>
             <button
-              ref={topbarTriggerRef}
               type="button"
-              className="ovb-pill ovb-pill--brand"
-              data-testid="trust-root-topbar-trigger"
-              aria-haspopup="dialog"
-              aria-expanded={drawerOpen}
-              onClick={() => setDrawerOpen(true)}
+              data-testid="nav-tab-ovb"
+              className={`ovb-nav__item ${mode === 'ovb' ? 'ovb-nav__item--active' : ''}`}
+              aria-current={mode === 'ovb' ? 'page' : undefined}
+              onClick={() => setMode('ovb')}
             >
-              <KeyRound size={14} strokeWidth={1.75} aria-hidden="true" />
-              <span>{catalog.trustRoots.topbar.pillLabel(activeProfile.name)}</span>
+              {catalog.app.ovb.navVerifier}
             </button>
-            <span className="ovb-topbar__icon" title={catalog.app.ovb.topbarShieldTitle}>
-              <ShieldCheck size={18} strokeWidth={1.75} aria-hidden="true" />
-            </span>
-            <LocaleSelector />
-            <ThemeToggle />
-          </div>
-        </div>
-      </header>
+            <button
+              type="button"
+              className={`ovb-nav__item ${mode === 'legacy-json' ? 'ovb-nav__item--active' : ''}`}
+              aria-current={mode === 'legacy-json' ? 'page' : undefined}
+              onClick={() => setMode(mode === 'ovb' ? 'legacy-json' : 'ovb')}
+            >
+              {catalog.app.ovb.navSwitchMode}
+            </button>
+          </nav>
+        }
+        actions={<ThemeToggle />}
+      />
 
       {/* Main Workspace */}
       <main id="ovb-main" tabIndex={-1} className="ovb-main">
@@ -162,7 +144,7 @@ function AppShell() {
         )}
 
         {mode === 'ovb' ? (
-          <OvbVerifierPanel wasm={wasm} trustRootJson={activeProfile.trustRootJson} />
+          <OvbVerifierPanel wasm={wasm} onAnnounceResult={announce} />
         ) : (
           <LegacyAttestationPanel
             wasm={wasm}

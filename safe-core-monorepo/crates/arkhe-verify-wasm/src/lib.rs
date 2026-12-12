@@ -86,7 +86,7 @@ pub use ovb::{
     pack_ovb_bundle_inner, tamper_ovb_receipt_byte_inner, verify_ovb_bundle_inner,
     verify_ovb_bundle_with_trust_root_inner, OvbArtifactInput, OvbArtifactSpec, OvbBundleSpec,
     OvbCheckReport, OvbCustomBundleSpec, OvbMetadata, OvbPhaseReport, OvbPolicySpec,
-    OvbReceiptSpec, OvbReceiptSummary, OvbVerificationReport,
+    OvbReceiptSpec, OvbReceiptSummary, OvbVerdictKind, OvbVerificationReport,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use pqc::generate_mldsa65_keypair;

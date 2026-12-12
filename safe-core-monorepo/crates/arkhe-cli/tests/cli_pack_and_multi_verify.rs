@@ -5,7 +5,8 @@
 use std::fs;
 use std::process::Command;
 
-use arkhe_verify::LocalMlDsa65Signer;
+use arkhe_verify::encoding::encode_hex;
+use arkhe_verify::{LocalMlDsa65Signer, OvbSigner};
 use arkhe_verify_wasm::cbor::{encode_canonical, CborValue};
 use arkhe_verify_wasm::pqc::deterministic_mldsa65_secret_key_bytes;
 
@@ -51,7 +52,23 @@ fn cli_pack_ovb_real_artifacts_and_verify_passes_all_10_phases() {
         String::from_utf8_lossy(&pack.stderr)
     );
 
-    // 2. Verifica o pacote gerado -> exit 0, 10/10 fases aprovadas
+    let trust_root_path = dir.path().join("trust-root.json");
+    let pk_bytes = LocalMlDsa65Signer::from_demo_seed(2026).public_key_bytes();
+    fs::write(&trust_root_path, format!("[\"{}\"]", encode_hex(&pk_bytes)))
+        .expect("write trust root");
+
+    // 2a. Verifica sem --trust-root -> fail closed (exit 1, untrusted_signer)
+    let verify_unanchored = Command::new(arkhe_bin())
+        .args(["verify-ovb", out_ovb.to_str().unwrap(), "--json"])
+        .output()
+        .expect("run unanchored verify-ovb");
+    assert_eq!(verify_unanchored.status.code(), Some(1));
+    let unanchored_report: serde_json::Value =
+        serde_json::from_slice(&verify_unanchored.stdout).expect("parse unanchored json");
+    assert_eq!(unanchored_report["ok"], false);
+    assert_eq!(unanchored_report["verdict_kind"], "untrusted_signer");
+
+    // 2b. Verifica o pacote gerado com --trust-root -> exit 0, 10/10 fases aprovadas
     let verify = Command::new(arkhe_bin())
         .args([
             "verify-ovb",
@@ -66,6 +83,7 @@ fn cli_pack_ovb_real_artifacts_and_verify_passes_all_10_phases() {
     let report: serde_json::Value =
         serde_json::from_slice(&verify.stdout).expect("parse single verify-ovb json");
     assert_eq!(report["ok"], true);
+    assert_eq!(report["verdict_kind"], "verified");
     assert_eq!(report["passed_phases"], 10);
     assert_eq!(report["total_phases"], 10);
     assert_eq!(report["metadata"]["receipt_count"], 2);
@@ -121,6 +139,11 @@ fn cli_pack_ovb_with_custom_policy_and_error_exit_codes() {
         .output()
         .expect("run pack-ovb with custom policy");
     assert_eq!(pack_ok.status.code(), Some(0));
+
+    let trust_root_path = dir.path().join("custom-trust-root.json");
+    let pk_bytes = LocalMlDsa65Signer::from_demo_seed(77).public_key_bytes();
+    fs::write(&trust_root_path, format!("[\"{}\"]", encode_hex(&pk_bytes)))
+        .expect("write trust root");
 
     let verify = Command::new(arkhe_bin())
         .args([
@@ -200,6 +223,17 @@ fn cli_sequential_multi_bundle_verify_ndjson_and_exit_codes() {
         .output()
         .expect("tamper-ovb");
     assert_eq!(tamper.status.code(), Some(0));
+
+    let trust_root_path = dir.path().join("multi-trust-root.json");
+    let trusted_keys: Vec<String> = [2026u64, 2027]
+        .into_iter()
+        .map(|seed| encode_hex(&LocalMlDsa65Signer::from_demo_seed(seed).public_key_bytes()))
+        .collect();
+    fs::write(
+        &trust_root_path,
+        serde_json::to_string(&trusted_keys).expect("serialize trust root"),
+    )
+    .expect("write multi trust root");
 
     // 1. Dois pacotes válidos em modo texto -> exit 0 e ambos os relatórios impressos
     let text_ok = Command::new(arkhe_bin())

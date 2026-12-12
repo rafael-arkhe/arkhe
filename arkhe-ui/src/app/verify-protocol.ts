@@ -93,7 +93,8 @@ export type OvbVerdictKind =
   | 'verified'
   | 'invalid_format'
   | 'integrity_violation'
-  | 'policy_violation';
+  | 'policy_violation'
+  | 'untrusted_signer';
 
 /** Relatório estruturado completo de `verify_ovb_bundle`. */
 export interface OvbVerificationReport {
@@ -122,7 +123,7 @@ export type VerifyWorkerRequest =
       type: 'verify-ovb';
       id: number;
       bundleBytes: Uint8Array;
-      trustRootJson: string;
+      trustRootJson?: string;
     }
   | {
       type: 'tamper-ovb';
@@ -187,7 +188,8 @@ function parseVerdictKind(rawKind: unknown, ok: boolean, phases: OvbPhaseReport[
     rawKind === 'verified' ||
     rawKind === 'invalid_format' ||
     rawKind === 'integrity_violation' ||
-    rawKind === 'policy_violation'
+    rawKind === 'policy_violation' ||
+    rawKind === 'untrusted_signer'
   ) {
     return rawKind;
   }
@@ -202,16 +204,24 @@ function parseVerdictKind(rawKind: unknown, ok: boolean, phases: OvbPhaseReport[
   if (hasFailed(['zip_parse', 'manifest_cbor'], [1, 2])) {
     return 'invalid_format';
   }
+  const phase3 = phases.find((p) => p.key === 'mldsa65_signature' || p.number === 3);
+  const phase3TrustFailed = phase3?.checks.some((c) => c.id === '3.6' && !c.ok) ?? false;
+  const phase3IntegrityFailed =
+    phase3 !== undefined &&
+    !phase3.ok &&
+    (phase3.checks.length === 0 || phase3.checks.some((c) => c.id !== '3.6' && !c.ok));
+
   if (
-    hasFailed(
-      ['mldsa65_signature', 'bundle_id', 'file_integrity', 'afir_receipts', 'mmr_consistency'],
-      [3, 4, 5, 8, 9],
-    )
+    phase3IntegrityFailed ||
+    hasFailed(['bundle_id', 'file_integrity', 'afir_receipts', 'mmr_consistency'], [4, 5, 8, 9])
   ) {
     return 'integrity_violation';
   }
   if (hasFailed(['wasm_digest', 'execution_policy'], [6, 7])) {
     return 'policy_violation';
+  }
+  if (phase3TrustFailed) {
+    return 'untrusted_signer';
   }
   return 'integrity_violation';
 }

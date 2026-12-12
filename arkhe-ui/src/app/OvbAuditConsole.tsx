@@ -1,4 +1,4 @@
-import { ScrollableRegion } from '@arkhe/ui';
+import { LangText, ScrollableRegion } from '@arkhe/ui';
 import {
   AlertCircle,
   AlertTriangle,
@@ -884,13 +884,10 @@ export function OvbAuditConsole({
           {!report ? (
             <p className="ovb-empty-state">{catalog.app.ovb.noReportPlaceholder}</p>
           ) : (
-            // biome-ignore lint/a11y/useSemanticElements: scrollable <pre> keeps region role for axe scrollable-region-focusable
-            <pre
+            <ScrollableRegion
+              as="pre"
               className="ovb-json-pre"
-              // biome-ignore lint/a11y/noNoninteractiveTabindex: scrollable <pre> must be keyboard-focusable
-              tabIndex={0}
-              role="region"
-              aria-label={catalog.app.ovb.rawJsonTitle}
+              ariaLabel={catalog.app.ovb.rawJsonTitle}
             >
               <code data-testid="ovb-raw-json-code">{rawJson}</code>
             </ScrollableRegion>
