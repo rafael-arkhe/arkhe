@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Lean CI package coverage, decoupling, and matrix guard.
+"""Lean CI package coverage, standalone manifest governance, decoupling, and matrix guard.
 
 Verifies that:
 1. Every Lake package (directory containing ``lakefile.toml`` or ``lakefile.lean``)
@@ -8,8 +8,11 @@ Verifies that:
 2. Each registered entry's ``mathlib`` flag matches its Lakefile dependency.
 3. No Lakefile or ``lake-manifest.json`` couples Mathlib via a relative path into
    another package's ``.lake/packages/mathlib`` directory.
-4. Neither ``lean-matrix.yml`` nor ``web3-security.yml`` weakens Lean verification
-   with ``continue-on-error: true``.
+4. No blocking Lean workflow weakens verification with ``continue-on-error: true``.
+5. Every git-tracked or unignored ``.lean`` file outside ``.lake`` is either
+   inside a registered Lake package or classified in
+   ``tools/scripts/lean_standalone_manifest.json`` with status ``archive`` or
+   ``migrate`` (with zero missing or stale entries).
 
 Usage (from repository root):
     python3 tools/scripts/check_lean_ci_coverage.py [--root PATH] [--emit-matrix] [--package PKG]
@@ -28,8 +31,11 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[2]
 
 MATRIX_WORKFLOW = ".github/workflows/lean-matrix.yml"
+STANDALONE_MANIFEST = "tools/scripts/lean_standalone_manifest.json"
+VALID_STANDALONE_STATUSES = frozenset({"archive", "migrate"})
 BLOCKING_WORKFLOWS = (
     ".github/workflows/lean-matrix.yml",
+    ".github/workflows/governance-lean.yml",
     ".github/workflows/web3-security.yml",
     ".github/workflows/agent-vm.yml",
 )
@@ -44,16 +50,20 @@ def _normalize_pkg(raw: str) -> str:
     return raw.strip().strip("'\"").rstrip("/")
 
 
-def discover_lake_packages(root: Path) -> set[str]:
-    """Return all repository-relative directories containing a Lakefile."""
+def _list_repo_files(root: Path) -> list[str]:
     proc = subprocess.run(
         ["git", "-C", str(root), "ls-files", "--cached", "--others", "--exclude-standard"],
         capture_output=True,
         text=True,
         check=True,
     )
+    return proc.stdout.splitlines()
+
+
+def discover_lake_packages(root: Path) -> set[str]:
+    """Return all repository-relative directories containing a Lakefile."""
     packages: set[str] = set()
-    for rel in proc.stdout.splitlines():
+    for rel in _list_repo_files(root):
         path = Path(rel)
         if ".lake" in path.parts:
             continue
@@ -61,6 +71,98 @@ def discover_lake_packages(root: Path) -> set[str]:
             pkg_dir = path.parent.as_posix()
             packages.add("." if pkg_dir == "." else pkg_dir)
     return packages
+
+
+def discover_lean_files(root: Path) -> set[str]:
+    """Return all repository-relative ``.lean`` files outside ``.lake``."""
+    lean_files: set[str] = set()
+    for rel in _list_repo_files(root):
+        path = Path(rel)
+        if ".lake" in path.parts:
+            continue
+        if path.suffix == ".lean" and (root / path).exists():
+            lean_files.add(path.as_posix())
+    return lean_files
+
+
+def _is_inside_package(rel_path: str, packages: set[str]) -> bool:
+    for pkg in packages:
+        if pkg == ".":
+            return True
+        if rel_path.startswith(pkg + "/"):
+            return True
+    return False
+
+
+def validate_standalone_manifest(
+    root: Path,
+    all_lean_files: set[str],
+    packages: set[str],
+) -> tuple[list[str], dict[str, str]]:
+    """Validate that every standalone ``.lean`` file is explicitly classified."""
+    errors: list[str] = []
+    manifest_path = root / STANDALONE_MANIFEST
+    standalone_files = {f for f in all_lean_files if not _is_inside_package(f, packages)}
+
+    if not manifest_path.exists():
+        errors.append(
+            f"Missing standalone Lean manifest: {STANDALONE_MANIFEST} "
+            f"({len(standalone_files)} standalone .lean file(s) unclassified)"
+        )
+        return errors, {}
+
+    try:
+        parsed = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        return [f"Failed to parse {STANDALONE_MANIFEST}: {exc}"], {}
+
+    raw_entries = parsed.get("files") if isinstance(parsed, dict) else None
+    if not isinstance(raw_entries, list):
+        return [f"{STANDALONE_MANIFEST} must contain a JSON object with a 'files' list"], {}
+
+    manifest_by_path: dict[str, str] = {}
+    for idx, item in enumerate(raw_entries):
+        if not isinstance(item, dict):
+            errors.append(f"{STANDALONE_MANIFEST}: entry #{idx} must be a JSON object")
+            continue
+        rel = str(item.get("path", "")).strip()
+        status = str(item.get("status", "")).strip()
+        owner = str(item.get("owner", "")).strip()
+        rationale = str(item.get("rationale", "")).strip()
+        if not rel:
+            errors.append(f"{STANDALONE_MANIFEST}: entry #{idx} is missing 'path'")
+            continue
+        if rel in manifest_by_path:
+            errors.append(f"{STANDALONE_MANIFEST}: duplicate entry for '{rel}'")
+            continue
+        if status not in VALID_STANDALONE_STATUSES:
+            errors.append(
+                f"{STANDALONE_MANIFEST}: invalid status '{status}' for '{rel}' "
+                f"(expected one of {sorted(VALID_STANDALONE_STATUSES)})"
+            )
+        if not owner:
+            errors.append(f"{STANDALONE_MANIFEST}: missing 'owner' for '{rel}'")
+        if not rationale:
+            errors.append(f"{STANDALONE_MANIFEST}: missing 'rationale' for '{rel}'")
+        manifest_by_path[rel] = status
+
+    manifest_set = set(manifest_by_path)
+    unclassified = sorted(standalone_files - manifest_set)
+    stale = sorted(manifest_set - standalone_files)
+
+    if unclassified:
+        errors.append(
+            "Unclassified standalone .lean file(s) outside Lake packages. "
+            f"Place them in a registered Lake package or register them in {STANDALONE_MANIFEST} "
+            "(with status 'archive' or 'migrate'): " + ", ".join(unclassified)
+        )
+    if stale:
+        errors.append(
+            f"Stale entries in {STANDALONE_MANIFEST} "
+            "(file missing or already covered by a Lake package): " + ", ".join(stale)
+        )
+
+    return errors, manifest_by_path
 
 
 def extract_matrix_entries(workflow_path: Path) -> list[dict[str, Any]]:
@@ -184,6 +286,7 @@ def main() -> int:
         return 1
 
     discovered = discover_lake_packages(root)
+    all_lean_files = discover_lean_files(root)
     registered_by_path: dict[str, dict[str, Any]] = {}
     duplicates: list[str] = []
     for entry in entries:
@@ -204,8 +307,13 @@ def main() -> int:
         errors.extend(check_no_continue_on_error(wf_path))
 
     errors.extend(check_no_relative_mathlib_coupling(root, discovered))
+    manifest_errors, manifest_by_path = validate_standalone_manifest(
+        root, all_lean_files, discovered
+    )
+    errors.extend(manifest_errors)
 
     registered_set = set(registered_by_path)
+    errors.extend(check_no_orphan_lean_files(root, registered_set))
     uncovered = sorted(discovered - registered_set)
     stale = sorted(registered_set - discovered)
 
@@ -250,8 +358,14 @@ def main() -> int:
             return 1
         selected = [registered_by_path[target]]
 
+    archive_count = sum(1 for status in manifest_by_path.values() if status == "archive")
+    migrate_count = sum(1 for status in manifest_by_path.values() if status == "migrate")
+    in_pkg_count = len(all_lean_files) - len(manifest_by_path)
     print(
-        f"ok: all {len(discovered)}/{len(discovered)} Lake packages are registered in {MATRIX_WORKFLOW}:",
+        f"ok: all {len(discovered)}/{len(discovered)} Lake packages are registered in {MATRIX_WORKFLOW} "
+        f"and all {len(all_lean_files)} .lean files are accounted for "
+        f"({in_pkg_count} in Lake packages, {len(manifest_by_path)} standalone: "
+        f"{migrate_count} migrate, {archive_count} archive):",
         file=log_stream,
     )
     for entry in entries:

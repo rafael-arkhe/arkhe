@@ -77,6 +77,8 @@ ALLOWED_STATIC_FILES: Dict[str, str] = {
     "/index.html": "clareira_fractal.html",
     "/clareira_fractal.html": "clareira_fractal.html",
     "/catedral_shared/clareira_fractal.js": "catedral_shared/clareira_fractal.js",
+    "/shared/dashboard_a11y_controls.js": "web/shared/dashboard_a11y_controls.js",
+    "/shared/dashboard_a11y_controls.css": "web/shared/dashboard_a11y_controls.css",
     "/web/shared/dashboard-reflow.css": "web/shared/dashboard-reflow.css",
 }
 TLS_DIR = os.environ.get("CATHEDRAL_TLS_DIR") or os.path.join(

@@ -1,0 +1,6 @@
+{"version": "1.2.0",
+ "packagesDir": ".lake/packages",
+ "packages": [],
+ "name": "bloco_997_field_stability",
+ "lakeDir": ".lake",
+ "fixedToolchain": false}

@@ -64,6 +64,9 @@ def ValidResponseFor (req : ChatRequest) (resp : ChatResponse) : Prop :=
    2. ROTEAMENTO E POLÍTICA DE PROVEDORES (executáveis)
 ---------------------------------------------------------------------------- -/
 
+/-- Margem máxima de sobrecarga de tokens acima de `max_tokens`. -/
+def tokenOverheadMargin : Nat := 100
+
 def veniceProvider (req : ChatRequest) : Bool :=
   decide (req.provider = "venice")
 

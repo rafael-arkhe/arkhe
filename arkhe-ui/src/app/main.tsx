@@ -1,4 +1,4 @@
-import { LocaleProvider, ThemeProvider } from '@arkhe/ui';
+import { LiveAnnouncerProvider, LocaleProvider, ThemeProvider } from '@arkhe/ui';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 
@@ -30,9 +30,11 @@ createRoot(container).render(
   <StrictMode>
     <LocaleProvider>
       <ThemeProvider>
-        <ErrorBoundary>
-          <App />
-        </ErrorBoundary>
+        <LiveAnnouncerProvider>
+          <ErrorBoundary>
+            <App />
+          </ErrorBoundary>
+        </LiveAnnouncerProvider>
       </ThemeProvider>
     </LocaleProvider>
   </StrictMode>,

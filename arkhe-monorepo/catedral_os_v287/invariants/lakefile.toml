@@ -1,0 +1,5 @@
+name = "catedral_os_v287_invariants"
+defaultTargets = ["ASIPatchInvariants"]
+
+[[lean_lib]]
+name = "ASIPatchInvariants"

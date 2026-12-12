@@ -97,6 +97,9 @@ export default defineConfig(({ mode }) => {
 
   return {
     plugins: [react(), preloadWasmPlugin(), ...(isDesktop ? [desktopEntryPlugin()] : [])],
+    optimizeDeps: {
+      exclude: ['@arkhe/verify-wasm'],
+    },
     worker: {
       format: 'es',
     },
@@ -108,9 +111,7 @@ export default defineConfig(({ mode }) => {
       },
     },
     server: {
-      // O adaptador importa o `pkg-web` gerado a partir do crate Rust, que vive
-      // fora desta directoria (`../safe-core-monorepo/...`). Sem isto o servidor
-      // de desenvolvimento recusa servir o módulo por estar fora da raiz.
+      // Permite servir o pacote local do workspace `@arkhe/verify-wasm` e o `pkg-web`.
       fs: { allow: ['..'] },
     },
   };
