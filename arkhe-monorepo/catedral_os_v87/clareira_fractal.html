@@ -38,7 +38,7 @@
     <main>
         <div id="canvas-container" aria-hidden="true"></div>
 
-        <section id="a11y-control-bar" aria-label="Controles de atualização e acessibilidade">
+        <section id="a11y-control-bar" data-a11y-bar data-a11y-interval="2000" data-a11y-manage-p5="true" data-a11y-toggle-id="motion-toggle-btn" aria-label="Controles de atualização e acessibilidade">
             <div id="a11y-status-live" class="arkhe-a11y-sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
             <div id="a11y-alert-live" class="arkhe-a11y-sr-only" role="alert" aria-live="assertive" aria-atomic="true"></div>
         </section>
@@ -86,7 +86,7 @@
                     document.getElementById('m-state').textContent = state;
                     document.getElementById('m-veto').textContent =
                         systemAlpha > 0.95 ? '🛑 INTERRUPTOR DE EMERGÊNCIA' : 'ARMADO';
-                    announceCriticalState(systemAlpha);
+                    ClareiraFractal.announceThresholdAlert(systemAlpha);
                 })
                 .catch(() => {
                     const systemAlpha = 0.3 + 0.5 * Math.abs(Math.sin(t / 100));
@@ -98,7 +98,7 @@
                         systemAlpha > 0.85 ? '⚠️ ESCALAR' :
                         systemAlpha > 0.70 ? '⚠️ CRÍTICO' : '✅ COERENTE';
                     document.getElementById('m-veto').textContent = 'ARMADO (auto)';
-                    announceCriticalState(systemAlpha);
+                    ClareiraFractal.announceThresholdAlert(systemAlpha);
                 });
         }
 

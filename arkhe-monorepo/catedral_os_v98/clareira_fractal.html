@@ -8,6 +8,7 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.9.0/p5.min.js"></script>
     <script src="/shared/dashboard_a11y_controls.js"></script>
     <style>
+        *, *::before, *::after { box-sizing: border-box; }
         body { margin: 0; min-height: 100vh; overflow-y: auto; overflow-x: clip; background: #0a0a0a; color: #e1e2e7;
                font-family: 'Courier New', monospace; font-size: 0.875rem; }
         main { position: relative; z-index: 1; min-height: 100vh; width: 100%; padding: 1rem;
@@ -23,7 +24,8 @@
         #canvas-container { position: fixed; inset: 0; display: flex; align-items: center;
                             justify-content: center; z-index: 0; pointer-events: none; }
         #canvas-container canvas { display: block; max-width: 100%; height: auto !important; }
-        #info { position: absolute; top: 64px; left: 16px; z-index: 100;
+        #a11y-control-bar { grid-column: 1 / -1; border-radius: 8px; border: 1px solid #1c2541; }
+        #info { position: absolute; top: 80px; left: 16px; z-index: 100;
                 background: rgba(12,14,18,0.88); padding: 16px; border-radius: 10px;
                 border: 1px solid rgba(100,255,218,0.45); font-size: 12px; line-height: 1.8;
                 max-width: 380px; }
@@ -68,7 +70,7 @@
     <main>
         <div id="canvas-container" aria-hidden="true"></div>
 
-        <section id="a11y-control-bar" aria-label="Controles de atualização e acessibilidade">
+        <section id="a11y-control-bar" data-a11y-bar data-a11y-interval="2000" data-a11y-manage-p5="true" data-a11y-toggle-id="motion-toggle-btn" aria-label="Controles de atualização e acessibilidade">
             <div id="a11y-status-live" class="arkhe-a11y-sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
             <div id="a11y-alert-live" class="arkhe-a11y-sr-only" role="alert" aria-live="assertive" aria-atomic="true"></div>
         </section>
@@ -248,7 +250,7 @@
                     systemAlpha > 0.70 ? '⚠️ CRÍTICO' : '✅ COERENTE';
                 document.getElementById('m-veto').textContent =
                     systemAlpha > 0.95 ? '🛑 INTERRUPTOR DE EMERGÊNCIA' : 'ARMADO';
-                announceCriticalState(systemAlpha);
+                ClareiraFractal.announceThresholdAlert(systemAlpha);
 
                 if (data.network && data.network.quantum) {
                     let q = data.network.quantum;
@@ -265,7 +267,7 @@
                 const systemAlpha = 0.3 + 0.5 * Math.abs(Math.sin(ClareiraFractal.getTime() / 100));
                 ClareiraFractal.setAlpha(systemAlpha);
                 document.getElementById('m-alpha').textContent = systemAlpha.toFixed(3) + ' (auto)';
-                announceCriticalState(systemAlpha);
+                ClareiraFractal.announceThresholdAlert(systemAlpha);
             }
         }
 
