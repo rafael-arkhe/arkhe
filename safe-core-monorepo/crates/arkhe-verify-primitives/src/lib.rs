@@ -32,10 +32,7 @@ pub use merkle::{
     verify_inclusion_bytes, MerkleError,
 };
 #[cfg(feature = "ml-dsa-65")]
-pub use ml_dsa_65::{
-    parse_ml_dsa_65_public_key, verify_ml_dsa_65, verify_ml_dsa_65_with_public_key, MlDsa65Error,
-    MlDsa65PublicKey, ML_DSA_65_PUBLIC_KEY_LEN, ML_DSA_65_SIGNATURE_LEN,
-};
+pub use ml_dsa_65::{verify_ml_dsa_65_with_public_key, MlDsa65Error, MlDsa65PublicKey};
 pub use signature::{
     parse_ml_dsa_65_public_key, parse_verifying_key, verify_ed25519_strict, verify_ml_dsa_65,
     verify_ml_dsa_65_with_context_bytes, Fips204Context, SignatureError, ED25519_PUBLIC_KEY_LEN,

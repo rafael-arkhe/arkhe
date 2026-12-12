@@ -33,14 +33,16 @@
 //! Nenhuma função daqui falha de forma abrupta: entrada malformada vira um
 //! relatório com `ok: false` e a causa, exatamente como na casca wasm.
 
-use arkhe_verify_wasm::encoding::{decode_fixed_hex, decode_hex, encode_hex, PUBLIC_KEY_HEX_LEN};
+use arkhe_verify_wasm::encoding::{
+    decode_fixed_hex, decode_hex, encode_hex, ML_DSA_65_PK_LEN, PUBLIC_KEY_HEX_LEN,
+};
 use arkhe_verify_wasm::{
     attestation, blake3_bytes, check_witness_quorum_count, count_valid_witnesses, sha256_bytes,
     verify_blake3_digest, verify_consistency_inner, verify_inclusion_inner, verify_ml_dsa_65_inner,
-    verify_ml_dsa_65_inner_with_context, verify_mmr_consistency_inner, verify_mmr_inclusion_inner,
-    verify_rekor_set_inner, verify_sha256_digest, verify_signature_for_suite_inner,
-    verify_signature_inner, AttestationReport, CryptoSuite, MmrConsistencyProof, RekorSetInput,
-    TrustRoot, VerifyError, WitnessJson,
+    verify_ml_dsa_65_inner_with_context, verify_mmr_consistency_v2_inner,
+    verify_mmr_inclusion_v2_inner, verify_rekor_set_inner, verify_sha256_digest,
+    verify_signature_for_suite_inner, AttestationReport, CryptoSuite, MmrConsistencyProof,
+    MmrInclusionProof, RekorSetInput, TrustRoot, VerifyError, WitnessJson,
 };
 
 use crate::report::{
@@ -174,83 +176,6 @@ pub fn verify_signature(
         _ => CryptoSuite::V1Classic,
     };
     verify_signature_for_suite(suite, message, signature, public_key_hex, trust_root)
-}
-
-/// Confere uma assinatura despachando explicitamente pela [`CryptoSuite`]
-/// (`v1-classic` para Ed25519 ou `v2-pqc` para ML-DSA-65) contra o `trust_root`.
-pub fn verify_signature_for_suite(
-    suite: CryptoSuite,
-    message: &[u8],
-    signature: &[u8],
-    public_key_hex: &str,
-    trust_root: &TrustRoot,
-) -> SignatureReport {
-    let trusted = match suite {
-        CryptoSuite::V1Classic => decode_fixed_hex::<PUBLIC_KEY_HEX_LEN>(public_key_hex)
-            .map(|key| trust_root.contains(&key))
-            .unwrap_or(false),
-        CryptoSuite::V2Pqc => decode_hex(public_key_hex)
-            .map(|key| trust_root.contains_ml_dsa_65(&key))
-            .unwrap_or(false),
-    };
-
-    let outcome =
-        verify_signature_for_suite_inner(suite, message, signature, public_key_hex, trust_root);
-    SignatureReport {
-        ok: outcome.is_ok(),
-        public_key_hex: public_key_hex.to_string(),
-        trusted,
-        error: outcome.err().map(|err| err.to_string()),
-    }
-}
-
-/// Confere uma assinatura ML-DSA-65 (FIPS 204) contra o `trust_root` usando o
-/// contexto legado vazio (`Fips204Context::LegacyEmpty`).
-pub fn verify_ml_dsa_65(
-    message: &[u8],
-    signature: &[u8],
-    public_key_hex: &str,
-    trust_root: &TrustRoot,
-) -> SignatureReport {
-    let trusted = decode_hex(public_key_hex)
-        .map(|key| trust_root.contains_ml_dsa_65(&key))
-        .unwrap_or(false);
-
-    let outcome = verify_ml_dsa_65_inner(message, signature, public_key_hex, trust_root);
-    SignatureReport {
-        ok: outcome.is_ok(),
-        public_key_hex: public_key_hex.to_string(),
-        trusted,
-        error: outcome.err().map(|err| err.to_string()),
-    }
-}
-
-/// Confere uma assinatura ML-DSA-65 (FIPS 204) sob um [`Fips204Context`]
-/// registrado contra o `trust_root`.
-pub fn verify_ml_dsa_65_with_context(
-    message: &[u8],
-    signature: &[u8],
-    public_key_hex: &str,
-    trust_root: &TrustRoot,
-    context: Fips204Context,
-) -> SignatureReport {
-    let trusted = decode_hex(public_key_hex)
-        .map(|key| trust_root.contains_ml_dsa_65(&key))
-        .unwrap_or(false);
-
-    let outcome = verify_ml_dsa_65_with_context_inner(
-        message,
-        signature,
-        public_key_hex,
-        trust_root,
-        context,
-    );
-    SignatureReport {
-        ok: outcome.is_ok(),
-        public_key_hex: public_key_hex.to_string(),
-        trusted,
-        error: outcome.err().map(|err| err.to_string()),
-    }
 }
 
 /// Confere uma assinatura ML-DSA-65 (FIPS 204) com contexto vazio (`&[]`) **e**

@@ -51,6 +51,17 @@ pub enum TeeError {
         reason: String,
     },
 
+    /// Cached collateral is stale and the configured policy fails closed on stale cache.
+    #[error("cached collateral is stale (age={age_secs}s, ttl={ttl_secs}s): {network_error}")]
+    StaleCollateralRejected {
+        /// Age of the cached collateral in seconds.
+        age_secs: u64,
+        /// Configured TTL in seconds.
+        ttl_secs: u64,
+        /// Underlying network fetch error.
+        network_error: String,
+    },
+
     /// Strict verification rejected degraded or stale collateral (`degraded == true`
     /// or `CollateralValidity::StaleCache`).
     #[error("strict collateral policy rejected quote verification: {reason} (degraded={degraded}, validity={validity})")]

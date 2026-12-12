@@ -110,9 +110,12 @@ pub use facade::{
     verify_sha256, verify_signature, verify_signature_for_suite, verify_witness_quorum,
 };
 pub use gguf::{
-    model_digest, model_digest_reader, parse_header, verify_model_attestation,
-    verify_model_attestation_reader, verify_model_digest, GgufAttestationReport, GgufHeaderReport,
-    GgufModelReport, Sha256Hasher, GGUF_MAGIC, HEADER_LEN, SUPPORTED_VERSIONS,
+    inspect_gguf_reader, inspect_gguf_reader_with_limits, model_digest, model_digest_reader,
+    parse_header, verify_model_attestation, verify_model_attestation_reader,
+    verify_model_attestation_reader_with_threshold, verify_model_digest, GgufAttestationReport,
+    GgufBindingMode, GgufHeaderReport, GgufMetadataEntry, GgufMetadataLimits, GgufModelReport,
+    GgufStreamInspection, Sha256Hasher, GGUF_MAGIC, HEADER_LEN, MAX_FULL_PAYLOAD_BINDING_BYTES,
+    SUPPORTED_VERSIONS,
 };
 pub use rekor::{
     parse_signed_checkpoint, Checkpoint, ConsistencyProof, InclusionProof, LogEntriesResponse,

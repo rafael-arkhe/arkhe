@@ -18,7 +18,7 @@ use wasm_bindgen::prelude::*;
 use crate::attestation::{
     attestation_subject_hex as subject_hex_inner, verify_attestation_inner, AttestationReport,
 };
-use crate::encoding::{decode_hex, TrustRoot, WitnessJson};
+use crate::encoding::{decode_fixed_hex, decode_hex, TrustRoot, WitnessJson};
 use crate::hash::{
     blake3_hex as blake3_hex_inner, sha256_hex as sha256_hex_inner, verify_blake3_inner,
     verify_sha256_inner,
