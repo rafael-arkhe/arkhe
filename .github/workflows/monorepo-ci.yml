@@ -41,6 +41,7 @@ jobs:
       root-rust: ${{ steps.filter.outputs.root-rust }}
       arkhe-test: ${{ steps.filter.outputs.arkhe-test }}
       root-python: ${{ steps.filter.outputs.root-python }}
+      c-safety-kernels: ${{ steps.filter.outputs.c-safety-kernels }}
       safe-core-monorepo: ${{ steps.filter.outputs.safe-core-monorepo }}
     steps:
       - name: Checkout repository
@@ -74,6 +75,7 @@ jobs:
           root_rust=false
           arkhe_test=false
           root_python=false
+          c_safety_kernels=false
           safe_core_monorepo=false
 
           if [[ "$EVENT_NAME" == "schedule" || ( "$EVENT_NAME" == "workflow_dispatch" && "${RUN_ALL:-true}" == "true" ) ]]; then
@@ -90,6 +92,7 @@ jobs:
             root_rust=true
             arkhe_test=true
             root_python=true
+            c_safety_kernels=true
             safe_core_monorepo=true
           else
             if [[ "$EVENT_NAME" == "pull_request" ]]; then
@@ -219,6 +222,17 @@ jobs:
               fi
 
               case "$file" in
+                coherence.h|\
+                zeno_veto.c|\
+                observador_primordial.c|\
+                metatron_unitary_kernel.c|\
+                arkhe-monorepo/bloco_517/metatron_observer_bridge.c|\
+                .github/workflows/c-safety-kernels.yml)
+                  c_safety_kernels=true
+                  ;;
+              esac
+
+              case "$file" in
                 safe-core-monorepo/*|\
                 .github/workflows/safe-core-monorepo.yml)
                   safe_core_monorepo=true
@@ -241,6 +255,7 @@ jobs:
             echo "root-rust=${root_rust}"
             echo "arkhe-test=${arkhe_test}"
             echo "root-python=${root_python}"
+            echo "c-safety-kernels=${c_safety_kernels}"
             echo "safe-core-monorepo=${safe_core_monorepo}"
           } >> "$GITHUB_OUTPUT"
 
@@ -258,6 +273,7 @@ jobs:
           echo "  root-rust=${root_rust}"
           echo "  arkhe-test=${arkhe_test}"
           echo "  root-python=${root_python}"
+          echo "  c-safety-kernels=${c_safety_kernels}"
           echo "  safe-core-monorepo=${safe_core_monorepo}"
 
   workspace-hygiene:
@@ -351,6 +367,12 @@ jobs:
     if: needs.changes.outputs.root-python == 'true'
     uses: ./.github/workflows/root-python-tests.yml
 
+  c-safety-kernels:
+    name: C Safety Kernels CI
+    needs: changes
+    if: needs.changes.outputs.c-safety-kernels == 'true'
+    uses: ./.github/workflows/c-safety-kernels.yml
+
   safe-core-monorepo:
     name: Safe Core Monorepo CI
     needs: changes
@@ -386,6 +408,7 @@ jobs:
       - root-rust
       - arkhe-test
       - root-python
+      - c-safety-kernels
       - safe-core-monorepo
     env:
       RES_CHANGES: ${{ needs.changes.result }}
@@ -404,6 +427,7 @@ jobs:
       RES_ROOT_RUST: ${{ needs.root-rust.result }}
       RES_ARKHE_TEST: ${{ needs.arkhe-test.result }}
       RES_ROOT_PYTHON: ${{ needs.root-python.result }}
+      RES_C_SAFETY_KERNELS: ${{ needs.c-safety-kernels.result }}
       RES_SAFE_CORE_MONOREPO: ${{ needs.safe-core-monorepo.result }}
     steps:
       - name: Evaluate aggregated CI status
@@ -449,6 +473,7 @@ jobs:
           check_optional "root-rust" "$RES_ROOT_RUST"
           check_optional "arkhe-test" "$RES_ARKHE_TEST"
           check_optional "root-python" "$RES_ROOT_PYTHON"
+          check_optional "c-safety-kernels" "$RES_C_SAFETY_KERNELS"
           check_optional "safe-core-monorepo" "$RES_SAFE_CORE_MONOREPO"
 
           if [[ "$failed" -ne 0 ]]; then

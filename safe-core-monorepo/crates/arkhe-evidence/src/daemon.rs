@@ -19,9 +19,13 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use arkhe_core::ArkheHash;
+use arkhe_verify_primitives::ml_dsa_65::{
+    parse_ml_dsa_65_public_key, verify_ml_dsa_65, verify_ml_dsa_65_with_public_key, MlDsa65Error,
+    ML_DSA_65_PUBLIC_KEY_LEN,
+};
 use async_trait::async_trait;
 use fips204::ml_dsa_65;
-use fips204::traits::{SerDes, Signer, Verifier};
+use fips204::traits::{SerDes, Signer};
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader as TokioBufReader};
 use tokio::net::{UnixListener, UnixStream};
@@ -113,30 +117,41 @@ impl SignedCheckpoint {
         buf
     }
 
-    /// Verifies the `ML-DSA-65` signature over this checkpoint.
+    /// Verifies the `ML-DSA-65` signature over this checkpoint against the
+    /// verifier's pinned public key (`pinned_public_key_hex`).
     ///
     /// Rejects missing, empty, or unsupported MMR profiles to prevent downgrade attacks.
-    pub fn verify_signature(&self) -> Result<(), EvidenceClientError> {
+    pub fn verify_signature(&self, pinned_public_key_hex: &str) -> Result<(), EvidenceClientError> {
+        if pinned_public_key_hex.trim().is_empty() {
+            return Err(EvidenceClientError::Crypto(
+                "pinned ML-DSA-65 public key is required".to_string(),
+            ));
+        }
+
+        let pinned_bytes = hex::decode(pinned_public_key_hex.trim()).map_err(|e| {
+            EvidenceClientError::Crypto(format!("invalid pinned public key hex: {e}"))
+        })?;
+        if pinned_bytes.len() != ML_DSA_65_PUBLIC_KEY_LEN {
+            return Err(EvidenceClientError::Crypto(
+                "invalid pinned ML-DSA-65 public key length".to_string(),
+            ));
+        }
+
         let pk_bytes = hex::decode(&self.public_key_hex)
             .map_err(|e| EvidenceClientError::Crypto(format!("invalid public key hex: {e}")))?;
-        let pk_arr: [u8; ml_dsa_65::PK_LEN] = pk_bytes.try_into().map_err(|_| {
-            EvidenceClientError::Crypto("invalid ML-DSA-65 public key length".to_string())
-        })?;
-        if pk_arr != pinned_arr {
+        if pk_bytes.len() != ML_DSA_65_PUBLIC_KEY_LEN {
+            return Err(EvidenceClientError::Crypto(
+                "invalid ML-DSA-65 public key length".to_string(),
+            ));
+        }
+        if pk_bytes != pinned_bytes {
             return Err(EvidenceClientError::Crypto(
                 "checkpoint public key does not match pinned ML-DSA-65 public key".to_string(),
             ));
         }
 
-        let pk = ml_dsa_65::PublicKey::try_from_bytes(pinned_arr).map_err(|e| {
-            EvidenceClientError::Crypto(format!("invalid ML-DSA-65 public key: {e}"))
-        })?;
-
         let sig_bytes = hex::decode(&self.signature_hex)
             .map_err(|e| EvidenceClientError::Crypto(format!("invalid signature hex: {e}")))?;
-        let sig_arr: [u8; ml_dsa_65::SIG_LEN] = sig_bytes.try_into().map_err(|_| {
-            EvidenceClientError::Crypto("invalid ML-DSA-65 signature length".to_string())
-        })?;
 
         let mmr_root = decode_32(&self.mmr_root_hex)?;
         let latest_hash = decode_32(&self.latest_record_hash_hex)?;
@@ -174,13 +189,20 @@ impl SignedCheckpoint {
             )));
         };
 
-        if pk.verify(&msg, &sig_arr, ML_DSA_65_CTX) {
-            Ok(())
-        } else {
-            Err(EvidenceClientError::Crypto(
+        verify_ml_dsa_65(&msg, &sig_bytes, &pinned_bytes, ML_DSA_65_CTX).map_err(|err| match err {
+            MlDsa65Error::WrongPublicKeyLength { .. } => {
+                EvidenceClientError::Crypto("invalid ML-DSA-65 public key length".to_string())
+            }
+            MlDsa65Error::InvalidPublicKey => {
+                EvidenceClientError::Crypto(format!("invalid ML-DSA-65 public key: {err}"))
+            }
+            MlDsa65Error::WrongSignatureLength { .. } => {
+                EvidenceClientError::Crypto("invalid ML-DSA-65 signature length".to_string())
+            }
+            MlDsa65Error::InvalidSignature => EvidenceClientError::Crypto(
                 "ML-DSA-65 checkpoint signature verification failed".to_string(),
-            ))
-        }
+            ),
+        })
     }
 }
 
@@ -236,7 +258,7 @@ impl EvidentialAnchor for MemoryWitnessAnchor {
                 PROFILE_ID, checkpoint.profile
             )));
         }
-        checkpoint.verify_signature()?;
+        checkpoint.verify_signature(&self.pinned_public_key_hex)?;
         let mut guard = self.checkpoints.lock().await;
         if let Some(prev) = guard.last() {
             if checkpoint.tree_size < prev.tree_size {
@@ -577,11 +599,12 @@ pub fn load_signing_keypair(
 
     let pk_bytes = hex::decode(&parsed.public_key_hex)
         .map_err(|e| EvidenceClientError::Crypto(format!("invalid public key hex: {e}")))?;
-    let pk_arr: [u8; ml_dsa_65::PK_LEN] = pk_bytes.try_into().map_err(|_| {
-        EvidenceClientError::Crypto("invalid ML-DSA-65 public key length".to_string())
+    let pk = parse_ml_dsa_65_public_key(&pk_bytes).map_err(|err| match err {
+        MlDsa65Error::WrongPublicKeyLength { .. } => {
+            EvidenceClientError::Crypto("invalid ML-DSA-65 public key length".to_string())
+        }
+        _ => EvidenceClientError::Crypto(format!("invalid ML-DSA-65 public key: {err}")),
     })?;
-    let pk = ml_dsa_65::PublicKey::try_from_bytes(pk_arr)
-        .map_err(|e| EvidenceClientError::Crypto(format!("invalid ML-DSA-65 public key: {e}")))?;
 
     let sk_bytes = hex::decode(&parsed.private_key_hex)
         .map_err(|e| EvidenceClientError::Crypto(format!("invalid private key hex: {e}")))?;
@@ -594,11 +617,13 @@ pub fn load_signing_keypair(
     let probe_sig = sk
         .try_sign(KEY_PROBE_MSG, ML_DSA_65_CTX)
         .map_err(|e| EvidenceClientError::Crypto(format!("key self-check sign failed: {e}")))?;
-    if !pk.verify(KEY_PROBE_MSG, &probe_sig, ML_DSA_65_CTX) {
-        return Err(EvidenceClientError::Crypto(
-            "ML-DSA-65 keypair mismatch between public and private keys".to_string(),
-        ));
-    }
+    verify_ml_dsa_65_with_public_key(&pk, KEY_PROBE_MSG, &probe_sig, ML_DSA_65_CTX).map_err(
+        |_| {
+            EvidenceClientError::Crypto(
+                "ML-DSA-65 keypair mismatch between public and private keys".to_string(),
+            )
+        },
+    )?;
 
     Ok((parsed.public_key_hex, sk))
 }
@@ -721,15 +746,14 @@ impl EvidentialDaemon {
                     Err(e) => return DaemonResponse::Err(format!("serialize error: {e}")),
                 };
 
-                state.mmr.append_bytes(&record.mmr_leaf_bytes());
-                state.records.push(record.clone());
+                let mut next_mmr = state.mmr.clone();
+                next_mmr.append_bytes(&record.mmr_leaf_bytes());
 
-                let tree_size = state.mmr.leaf_count();
-                let mmr_root = state.mmr.root();
-                let inclusion_proof = match state.mmr.generate_proof(index as usize) {
+                let tree_size = next_mmr.leaf_count();
+                let mmr_root = next_mmr.root();
+                let inclusion_proof = match next_mmr.generate_proof(index as usize) {
                     Ok(p) => p,
                     Err(e) => {
-                        state.mmr.pop();
                         return DaemonResponse::Err(format!(
                             "failed to compute AKG-MMR-v2 inclusion proof: {e}"
                         ))
@@ -781,7 +805,6 @@ impl EvidentialDaemon {
                 let sig = match state.signing_key.try_sign(&msg, ML_DSA_65_CTX) {
                     Ok(s) => s,
                     Err(e) => {
-                        state.mmr.pop();
                         return DaemonResponse::Err(format!("ML-DSA-65 sign failed: {e}"));
                     }
                 };
@@ -799,16 +822,15 @@ impl EvidentialDaemon {
                 let should_anchor = tree_size % state.anchor_every == 0;
                 if should_anchor {
                     if let Err(e) = self.anchor.anchor_checkpoint(&checkpoint).await {
-                        state.mmr.pop();
                         return DaemonResponse::Err(format!("anchor failed: {e}"));
                     }
                 }
 
                 if let Err(e) = append_wal_line(&state.wal_path, &line) {
-                    state.mmr.pop();
                     return DaemonResponse::Err(format!("wal write failed: {e}"));
                 }
 
+                state.mmr = next_mmr;
                 state.records.push(record.clone());
                 state.latest_checkpoint = Some(checkpoint.clone());
 
@@ -1383,7 +1405,7 @@ pub fn verify_records_against_anchor(
     }
 
     if anchored.profile == PROFILE_ID {
-        anchored.verify_signature()?;
+        anchored.verify_signature(pinned_public_key_hex)?;
         EvidenceRecord::verify_slice(records)?;
 
         let current_size = records.len() as u64;
@@ -1458,7 +1480,7 @@ pub fn verify_records_against_anchor(
                 ));
             }
 
-            anchored.verify_signature()?;
+            anchored.verify_signature(pinned_public_key_hex)?;
             EvidenceRecord::verify_slice(records)?;
 
             let current_size = records.len() as u64;

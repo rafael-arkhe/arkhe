@@ -70,6 +70,11 @@ export const PT_PT: MessageCatalog = {
     },
   },
   app: {
+    documentTitles: {
+      ovb: 'Verificação Local (.ovb) — Arkhe',
+      legacy: 'Atestação JSON legada — Arkhe',
+      error: 'Erro inesperado — Arkhe',
+    },
     shell: {
       runtimeBrowser: 'Motor WebAssembly',
       runtimeDesktop: 'Ambiente de trabalho',
@@ -275,10 +280,10 @@ export const PT_PT: MessageCatalog = {
       navLegacyJson: 'JSON Legado',
       navSwitchMode: 'Alternar Modo',
       title: 'Verificação Local Arkhe',
-      subtitle: 'Verificação criptográfica local em WebAssembly sem chamadas a servidores.',
-      wasmReady: 'verificador WASM: pronto',
-      wasmLoading: 'verificador WASM: a carregar',
-      wasmFailed: 'verificador WASM: indisponível',
+      subtitle: 'Verificação criptográfica local no seu dispositivo sem chamadas a servidores.',
+      wasmReady: 'Verificador local: pronto',
+      wasmLoading: 'Verificador local: a carregar',
+      wasmFailed: 'Verificador local: indisponível',
       pqcBadge: 'ML-DSA-65 + MMR',
       switchToLegacy: 'Atestação JSON legada',
       switchToOvb: 'Voltar ao verificador .ovb',
@@ -293,7 +298,7 @@ export const PT_PT: MessageCatalog = {
       reverifyButton: 'Re-verificar pacote',
       loadAnotherButton: 'Carregar outro .ovb',
       resultsTitle: 'Resultado da Verificação',
-      verifyingLabel: 'A verificar pacote em segundo plano…',
+      verifyingLabel: 'A verificar pacote localmente…',
       verdictPassed: (
         passedPhases: number,
         totalPhases: number,
@@ -308,6 +313,32 @@ export const PT_PT: MessageCatalog = {
         totalChecks: number,
       ) =>
         `Adulteração detetada · ${passedPhases}/${totalPhases} fases (${passedChecks}/${totalChecks} passos)`,
+      verdictInvalidFormat: (
+        passedPhases: number,
+        totalPhases: number,
+        passedChecks: number,
+        totalChecks: number,
+      ) =>
+        `Formato inválido · ${passedPhases}/${totalPhases} fases (${passedChecks}/${totalChecks} passos)`,
+      verdictPolicyFailed: (
+        passedPhases: number,
+        totalPhases: number,
+        passedChecks: number,
+        totalChecks: number,
+      ) =>
+        `Falha de política · ${passedPhases}/${totalPhases} fases (${passedChecks}/${totalChecks} passos)`,
+      phases: {
+        zip_parse: '1. Leitura do ficheiro ZIP',
+        manifest_cbor: '2. Manifesto CBOR',
+        mldsa65_signature: '3. Assinatura ML-DSA-65',
+        bundle_id: '4. Identificador do pacote (BLAKE3)',
+        file_integrity: '5. Integridade de ficheiros',
+        wasm_digest: '6. Resumo do módulo fixado',
+        execution_policy: '7. Política de execução',
+        afir_receipts: '8. Recibos AFiR',
+        mmr_consistency: '9. Prova de consistência MMR',
+        final_verdict: '10. Veredito final',
+      },
       phasePassed: 'confere',
       phaseFailed: 'falhou',
       phaseRejected: 'rejeitado',
@@ -409,6 +440,29 @@ export const PT_PT: MessageCatalog = {
     importErrors: {
       fileTooLarge: (fileName: string) => `O ficheiro "${fileName}" excede o limite de 5 MB.`,
       readFailed: (fileName: string) => `Não foi possível ler o ficheiro "${fileName}".`,
+    },
+    picker: {
+      profileLabel: 'Perfil de raiz de confiança',
+      builtInBadge: 'Predefinido · Só de leitura',
+      customBadge: 'Personalizado',
+      importButton: 'Importar .json',
+      exportButton: 'Exportar .json',
+      renameButton: 'Renomear',
+      deleteButton: 'Eliminar',
+      saveAsProfileButton: 'Guardar como perfil',
+      updateProfileButton: 'Actualizar perfil',
+      saveButton: 'Guardar',
+      cancelButton: 'Cancelar',
+      profileNameLabel: 'Nome do perfil',
+      profileNamePlaceholder: 'Ex.: Chaves da Equipa de Auditoria',
+      validatingKeys: 'A validar chaves…',
+      validKeysCount: (count: number) =>
+        count === 1 ? '1 chave Ed25519 válida' : `${count} chaves Ed25519 válidas`,
+      invalidTrustRoot: 'Raiz de confiança inválida',
+      importValidationFailed: 'O ficheiro importado não é uma raiz de confiança Ed25519 válida.',
+      emptyNameError: 'Indique um nome para o perfil.',
+      dropzoneSavePrompt: (suggestedName: string) =>
+        `Raiz de confiança carregada de "${suggestedName}". Guarde localmente para reutilizar entre sessões.`,
     },
   },
   errors: {

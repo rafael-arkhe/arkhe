@@ -1,5 +1,5 @@
 import { cva, type VariantProps } from 'class-variance-authority';
-import type * as React from 'react';
+import * as React from 'react';
 
 import { cn } from '../../lib/cn';
 
@@ -51,7 +51,9 @@ export type CardTitleProps = React.ComponentPropsWithRef<'h3'> & {
   as?: HeadingTag;
 };
 
-export function CardTitle({ as: Tag = 'h3', className, ...props }: CardTitleProps) {
+export function CardTitle({ as, className, ...props }: CardTitleProps) {
+  const contextLevel = useHeadingLevel();
+  const Tag: HeadingTag = as ?? (contextLevel ? HEADING_TAGS[contextLevel] : 'h3');
   return (
     <Tag
       data-slot="card-title"
