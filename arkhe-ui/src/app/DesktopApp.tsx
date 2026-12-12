@@ -3,8 +3,13 @@ import {
   Button,
   HiddenFileTrigger,
   Input,
+  LiveAnnouncerContext,
   SideNav,
   type SideNavItem,
+  Tab,
+  TabList,
+  TabPanel,
+  Tabs,
   Textarea,
   ThemeToggle,
   TopNav,
@@ -25,7 +30,9 @@ import {
 import {
   type ChangeEvent,
   type FormEvent,
+  type KeyboardEvent,
   useCallback,
+  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -85,6 +92,7 @@ export const UPDATE_CHECK_TIMEOUT_MS = 15_000;
 
 type DesktopWorkflow = 'verify' | 'gguf' | 'trust-roots' | 'updates';
 type VerifyMode = 'attestation' | 'model-attestation' | 'ovb';
+const VERIFY_MODES: readonly VerifyMode[] = ['attestation', 'model-attestation', 'ovb'];
 
 type InstallState =
   | { kind: 'idle' }
@@ -291,19 +299,13 @@ function TrustRootProfilesBar({
               </Button>
             </>
           )}
-          <Button type="button" variant="secondary" onClick={() => importInputRef.current?.click()}>
-            {catalog.app.desktop.trustRootUi.importButton}
-          </Button>
-          <input
-            ref={importInputRef}
-            type="file"
-            accept=".json,application/json"
-            tabIndex={-1}
-            aria-hidden="true"
-            className="hidden"
-            aria-label={catalog.app.desktop.trustRootUi.importInputAriaLabel}
-            onChange={onFileChange}
-          />
+          <HiddenFileTrigger accept=".json,application/json" onChange={onFileChange}>
+            {({ open }) => (
+              <Button type="button" variant="secondary" onClick={open}>
+                {catalog.app.desktop.trustRootUi.importButton}
+              </Button>
+            )}
+          </HiddenFileTrigger>
           <Button type="button" variant="secondary" onClick={onExportProfile}>
             {catalog.app.desktop.trustRootUi.exportButton}
           </Button>
@@ -465,6 +467,7 @@ function buildUpdateAnnouncement(result: UpdateCheck, catalog: MessageCatalog): 
 
 export function DesktopApp() {
   const { locale, catalog } = useLocale();
+  const liveAnnouncerCtx = useContext(LiveAnnouncerContext);
   const catalogRef = useRef(catalog);
   catalogRef.current = catalog;
   const localeRef = useRef<SupportedLocale>(locale);
@@ -478,6 +481,11 @@ export function DesktopApp() {
 
   const [workflow, setWorkflow] = useState<DesktopWorkflow>('verify');
   const [verifyMode, setVerifyMode] = useState<VerifyMode>('attestation');
+  const verifyTabRefs = useRef<Record<VerifyMode, HTMLButtonElement | null>>({
+    attestation: null,
+    'model-attestation': null,
+    ovb: null,
+  });
 
   // Shared attestation + trust root state
   const [attestationJson, setAttestationJson] = useState('');
@@ -516,15 +524,48 @@ export function DesktopApp() {
     text: '',
   });
 
-  const announceReport = useCallback((text: string) => {
-    setReportAnnouncement((prev) => ({ seq: prev.seq + 1, text }));
-  }, []);
-  const announceInspection = useCallback((text: string) => {
-    setInspectionAnnouncement((prev) => ({ seq: prev.seq + 1, text }));
-  }, []);
-  const announceUpdate = useCallback((text: string) => {
-    setUpdateAnnouncement((prev) => ({ seq: prev.seq + 1, text }));
-  }, []);
+  const announceReport = useCallback(
+    (text: string) => {
+      if (liveAnnouncerCtx) {
+        if (text.trim() === '') {
+          liveAnnouncerCtx.clear('polite');
+        } else {
+          liveAnnouncerCtx.announce(text, 'polite');
+        }
+        return;
+      }
+      setReportAnnouncement((prev) => ({ seq: prev.seq + 1, text }));
+    },
+    [liveAnnouncerCtx],
+  );
+  const announceInspection = useCallback(
+    (text: string) => {
+      if (liveAnnouncerCtx) {
+        if (text.trim() === '') {
+          liveAnnouncerCtx.clear('polite');
+        } else {
+          liveAnnouncerCtx.announce(text, 'polite');
+        }
+        return;
+      }
+      setInspectionAnnouncement((prev) => ({ seq: prev.seq + 1, text }));
+    },
+    [liveAnnouncerCtx],
+  );
+  const announceUpdate = useCallback(
+    (text: string) => {
+      if (liveAnnouncerCtx) {
+        if (text.trim() === '') {
+          liveAnnouncerCtx.clear('polite');
+        } else {
+          liveAnnouncerCtx.announce(text, 'polite');
+        }
+        return;
+      }
+      setUpdateAnnouncement((prev) => ({ seq: prev.seq + 1, text }));
+    },
+    [liveAnnouncerCtx],
+  );
 
   // Unified Model + Attestation tab state
   const [modelAttestationPath, setModelAttestationPath] = useState('');
@@ -797,8 +838,20 @@ export function DesktopApp() {
       );
       setLinkedVerificationResult(result);
       setLinkedVerificationRunning(false);
+      if (result.kind === 'verified') {
+        const verdict = result.report.ok
+          ? catalogRef.current.app.reportCard.verdicts.verified
+          : catalogRef.current.app.reportCard.verdicts.error;
+        announceReport(
+          `${catalogRef.current.app.desktop.modelAttestation.linkedSummaryPrefix} ${verdict}.`,
+        );
+      } else if (result.kind === 'failed') {
+        announceReport(
+          `${catalogRef.current.app.desktop.modelAttestation.failedTitle}: ${mapGgufError(result.message, catalogRef.current).summary}`,
+        );
+      }
     },
-    [linkedVerificationRunning, attestationJson, trustRootJson],
+    [linkedVerificationRunning, attestationJson, trustRootJson, announceReport],
   );
 
   const onSubmitModelAttestation = useCallback(
@@ -957,6 +1010,32 @@ export function DesktopApp() {
     />
   );
 
+  const handleVerifyTabKeyDown = useCallback(
+    (event: KeyboardEvent<HTMLButtonElement>, tab: VerifyMode) => {
+      const enabledTabs = hasNativeInspection
+        ? VERIFY_MODES
+        : VERIFY_MODES.filter((mode) => mode !== 'model-attestation');
+      const idx = enabledTabs.indexOf(tab);
+      if (idx < 0) return;
+      let nextTab: VerifyMode | null = null;
+      if (event.key === 'ArrowRight') {
+        nextTab = enabledTabs[(idx + 1) % enabledTabs.length] ?? null;
+      } else if (event.key === 'ArrowLeft') {
+        nextTab = enabledTabs[(idx - 1 + enabledTabs.length) % enabledTabs.length] ?? null;
+      } else if (event.key === 'Home') {
+        nextTab = enabledTabs[0] ?? null;
+      } else if (event.key === 'End') {
+        nextTab = enabledTabs[enabledTabs.length - 1] ?? null;
+      }
+      if (nextTab !== null) {
+        event.preventDefault();
+        setVerifyMode(nextTab);
+        verifyTabRefs.current[nextTab]?.focus();
+      }
+    },
+    [hasNativeInspection],
+  );
+
   const activeFingerprints = useMemo(
     () => parseTrustRootFingerprints(trustRootJson),
     [trustRootJson],
@@ -965,6 +1044,7 @@ export function DesktopApp() {
   return (
     <div className="app-shell" data-slot="desktop-app">
       <TopNav
+        skipToMainHref="#desktop-main"
         rootStatus={wasmBadgeStatus}
         rootLabel={wasmBadgeLabel}
         showLocaleSelector
@@ -988,40 +1068,44 @@ export function DesktopApp() {
         />
 
         <main className="app__main">
-          {/* Three pre-mounted polite live regions for screen readers */}
-          <div
-            className="app__sr-only"
-            role="status"
-            aria-live="polite"
-            aria-atomic="true"
-            data-testid="live-report"
-          >
-            {reportAnnouncement.text ? (
-              <span key={reportAnnouncement.seq}>{reportAnnouncement.text}</span>
-            ) : null}
-          </div>
-          <div
-            className="app__sr-only"
-            role="status"
-            aria-live="polite"
-            aria-atomic="true"
-            data-testid="live-inspection"
-          >
-            {inspectionAnnouncement.text ? (
-              <span key={inspectionAnnouncement.seq}>{inspectionAnnouncement.text}</span>
-            ) : null}
-          </div>
-          <div
-            className="app__sr-only"
-            role="status"
-            aria-live="polite"
-            aria-atomic="true"
-            data-testid="live-update"
-          >
-            {updateAnnouncement.text ? (
-              <span key={updateAnnouncement.seq}>{updateAnnouncement.text}</span>
-            ) : null}
-          </div>
+          {/* Three pre-mounted polite live regions for standalone renders without LiveAnnouncerProvider */}
+          {!liveAnnouncerCtx && (
+            <>
+              <div
+                className="app__sr-only"
+                role="status"
+                aria-live="polite"
+                aria-atomic="true"
+                data-testid="live-report"
+              >
+                {reportAnnouncement.text ? (
+                  <span key={reportAnnouncement.seq}>{reportAnnouncement.text}</span>
+                ) : null}
+              </div>
+              <div
+                className="app__sr-only"
+                role="status"
+                aria-live="polite"
+                aria-atomic="true"
+                data-testid="live-inspection"
+              >
+                {inspectionAnnouncement.text ? (
+                  <span key={inspectionAnnouncement.seq}>{inspectionAnnouncement.text}</span>
+                ) : null}
+              </div>
+              <div
+                className="app__sr-only"
+                role="status"
+                aria-live="polite"
+                aria-atomic="true"
+                data-testid="live-update"
+              >
+                {updateAnnouncement.text ? (
+                  <span key={updateAnnouncement.seq}>{updateAnnouncement.text}</span>
+                ) : null}
+              </div>
+            </>
+          )}
 
           <div className="app__workspace">
             {/* ===================================================== VERIFY */}
@@ -1067,60 +1151,40 @@ export function DesktopApp() {
                   </section>
                 )}
 
-                <div
-                  className="app-mode__tabs"
-                  role="tablist"
-                  aria-label={catalog.app.workflows.verify.title}
-                >
-                  <button
-                    id="tab-attestation"
-                    type="button"
-                    role="tab"
-                    className="app-mode__tab"
-                    aria-selected={verifyMode === 'attestation'}
-                    aria-controls="panel-attestation"
-                    onClick={() => setVerifyMode('attestation')}
+                <Tabs value={verifyMode} onValueChange={setVerifyMode} idPrefix="">
+                  <TabList
+                    className="app-mode__tabs"
+                    aria-label={catalog.app.workflows.verify.title}
                   >
-                    {catalog.app.desktop.verificationTabs.attestation}
-                  </button>
-                  <button
-                    id="tab-model-attestation"
-                    type="button"
-                    role="tab"
-                    className="app-mode__tab"
-                    aria-selected={verifyMode === 'model-attestation'}
-                    aria-controls="panel-model-attestation"
-                    disabled={!hasNativeInspection}
-                    aria-describedby={
-                      !hasNativeInspection ? 'model-attestation-unavailable-note' : undefined
-                    }
-                    onClick={() => {
-                      if (hasNativeInspection) setVerifyMode('model-attestation');
-                    }}
-                  >
-                    {catalog.app.desktop.verificationTabs.modelAttestation}
-                  </button>
-                  <button
-                    id="tab-ovb"
-                    type="button"
-                    role="tab"
-                    className="app-mode__tab"
-                    aria-selected={verifyMode === 'ovb'}
-                    aria-controls="panel-ovb"
-                    onClick={() => setVerifyMode('ovb')}
-                  >
-                    {catalog.app.desktop.verificationTabs.ovb}
-                  </button>
-                </div>
+                    <Tab value="attestation" className="app-mode__tab">
+                      {catalog.app.desktop.verificationTabs.attestation}
+                    </Tab>
+                    <Tab
+                      value="model-attestation"
+                      className="app-mode__tab"
+                      disabled={!hasNativeInspection}
+                      aria-describedby={
+                        !hasNativeInspection ? 'model-attestation-unavailable-note' : undefined
+                      }
+                    >
+                      {catalog.app.desktop.verificationTabs.modelAttestation}
+                    </Tab>
+                    <Tab value="ovb" className="app-mode__tab">
+                      {catalog.app.desktop.verificationTabs.ovb}
+                    </Tab>
+                  </TabList>
 
-                {!hasNativeInspection && (
-                  <p id="model-attestation-unavailable-note" className="app-mode__note" role="note">
-                    {catalog.app.desktop.verificationTabs.modelAttestationUnavailableNote}
-                  </p>
-                )}
+                  {!hasNativeInspection && (
+                    <p
+                      id="model-attestation-unavailable-note"
+                      className="app-mode__note"
+                      role="note"
+                    >
+                      {catalog.app.desktop.verificationTabs.modelAttestationUnavailableNote}
+                    </p>
+                  )}
 
-                {verifyMode === 'attestation' && (
-                  <div id="panel-attestation" role="tabpanel" aria-labelledby="tab-attestation">
+                  <TabPanel value="attestation">
                     <LegacyAttestationPanel
                       wasm={wasm}
                       attestationJson={attestationJson}
@@ -1131,16 +1195,9 @@ export function DesktopApp() {
                       trustRootProfilesSlot={trustRootBarElement}
                       onAnnounceResult={announceReport}
                     />
-                  </div>
-                )}
+                  </TabPanel>
 
-                {verifyMode === 'model-attestation' && (
-                  <div
-                    id="panel-model-attestation"
-                    role="tabpanel"
-                    aria-labelledby="tab-model-attestation"
-                    className="ovb-legacy"
-                  >
+                  <TabPanel value="model-attestation" className="ovb-legacy">
                     <section className="ovb-card">
                       <div className="ovb-card__header">
                         <h2 className="ovb-card__title">
@@ -1322,14 +1379,12 @@ export function DesktopApp() {
                         </p>
                       </section>
                     )}
-                  </div>
-                )}
+                  </TabPanel>
 
-                {verifyMode === 'ovb' && (
-                  <div id="panel-ovb" role="tabpanel" aria-labelledby="tab-ovb">
+                  <TabPanel value="ovb">
                     <OvbVerifierPanel wasm={wasm} />
-                  </div>
-                )}
+                  </TabPanel>
+                </Tabs>
               </>
             )}
 
@@ -1775,11 +1830,18 @@ export function DesktopApp() {
                       rows={5}
                       value={trustRootJson}
                       aria-invalid={externalTrustRootError ? 'true' : undefined}
+                      aria-describedby={
+                        externalTrustRootError ? 'trust-root-manager-json-error' : undefined
+                      }
                       onChange={(e) => setTrustRootJson(e.target.value)}
                       placeholder={catalog.app.attestationForm.trustRootPlaceholder}
                     />
                     {externalTrustRootError && (
-                      <p className="app-form__error" role="alert">
+                      <p
+                        id="trust-root-manager-json-error"
+                        className="app-form__error"
+                        role="alert"
+                      >
                         {externalTrustRootError}
                       </p>
                     )}
@@ -2057,7 +2119,12 @@ function UpdateResultCard({
           {installState.kind === 'installing' && (
             <div className="app-update__progress-section">
               <div className="app-update__progress-header">
-                <span className="app-update__progress-label">
+                <span
+                  className="app-update__progress-label"
+                  role="status"
+                  aria-live="polite"
+                  aria-atomic="true"
+                >
                   {installState.progress.phase === 'started'
                     ? catalog.app.updateResultCard.startingDownloadLabel
                     : installState.progress.phase === 'finished'

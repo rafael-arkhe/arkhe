@@ -2,6 +2,7 @@ import { Check, ChevronDown, ChevronRight, Copy, X } from 'lucide-react';
 import { useMemo } from 'react';
 
 import type { MessageCatalog } from '../i18n/types';
+import { resolveOvbPhaseLabel } from './ovb-phase-label';
 import type { OvbPhaseReport, OvbReceiptSummary } from './verify-protocol';
 
 export interface OvbPhaseAccordionProps {
@@ -16,22 +17,6 @@ export interface OvbPhaseAccordionProps {
   onTogglePhase: (phaseNumber: number) => void;
   onToggleFailedOnly: (checked: boolean) => void;
   onCopy: (key: string, value: string, label: string) => void;
-}
-
-type OvbPhaseKey = keyof MessageCatalog['app']['ovb']['phases'];
-
-function phaseDisplayLabel(
-  phase: OvbPhaseReport,
-  receiptCount: number,
-  catalog: MessageCatalog,
-): string {
-  if (phase.key === 'afir_receipts' && receiptCount > 0) {
-    return catalog.app.ovb.phaseAfirReceipts(receiptCount);
-  }
-  if (Object.hasOwn(catalog.app.ovb.phases, phase.key)) {
-    return catalog.app.ovb.phases[phase.key as OvbPhaseKey];
-  }
-  return phase.label;
 }
 
 function formatReceiptIndex(index: number): string {
@@ -102,7 +87,7 @@ export function OvbPhaseAccordion({
                     phase.key === 'final_verdict' || !phase.ok ? 'ovb-phase__label--strong' : ''
                   }`}
                 >
-                  {phaseDisplayLabel(phase, receiptCount, catalog)}
+                  {resolveOvbPhaseLabel(phase, receiptCount, catalog).node}
                 </span>
               </span>
 

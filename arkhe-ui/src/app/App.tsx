@@ -1,4 +1,4 @@
-import { Button, LocaleSelector, ThemeToggle, useLocale } from '@arkhe/ui';
+import { Button, LocaleSelector, ThemeToggle, useLiveAnnouncer, useLocale } from '@arkhe/ui';
 import { ArrowLeftRight, ShieldCheck } from 'lucide-react';
 import { useState } from 'react';
 
@@ -11,11 +11,16 @@ type VerifierMode = 'ovb' | 'legacy-json';
 
 export function App() {
   const { catalog } = useLocale();
+  const { announce } = useLiveAnnouncer();
   const [mode, setMode] = useState<VerifierMode>('ovb');
   const { wasm, onRetryWasm } = useWasmVerifier();
 
   return (
     <div className="ovb-app">
+      <a className="ovb-skip-link" href="#ovb-main">
+        {catalog.app.ovb.skipToMain}
+      </a>
+
       {/* Top Navigation Bar */}
       <header className="ovb-topbar">
         <div className="ovb-topbar__inner">
@@ -54,7 +59,7 @@ export function App() {
       </header>
 
       {/* Main Workspace */}
-      <main className="ovb-main">
+      <main id="ovb-main" tabIndex={-1} className="ovb-main">
         {/* Page Header */}
         <section className="ovb-header">
           <div className="ovb-header__row">
@@ -117,13 +122,18 @@ export function App() {
         )}
 
         {mode === 'ovb' ? (
-          <OvbVerifierPanel wasm={wasm} />
+          <OvbVerifierPanel wasm={wasm} onAnnounceResult={announce} />
         ) : (
           <LegacyAttestationPanel
             wasm={wasm}
             initialAttestationJson={VALID_SAMPLE_ATTESTATION_JSON}
             initialTrustRootJson={VALID_SAMPLE_TRUST_ROOT_JSON}
             defaultManualEditorOpen
+            onAnnounceResult={(message) => {
+              if (message) {
+                announce(message, 'polite');
+              }
+            }}
           />
         )}
       </main>

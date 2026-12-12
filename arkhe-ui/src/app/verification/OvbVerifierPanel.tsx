@@ -1,4 +1,4 @@
-import { HiddenFileTrigger, useLocale } from '@arkhe/ui';
+import { HiddenFileTrigger, LangText, useLocale } from '@arkhe/ui';
 import {
   AlertCircle,
   AlertTriangle,
@@ -11,11 +11,19 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { type ChangeEvent, type DragEvent, useCallback, useEffect, useRef, useState } from 'react';
+import {
+  type ChangeEvent,
+  type DragEvent,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
 
-import type { MessageCatalog } from '../../i18n/types';
 import { DEMO_OVB_FILENAME, getDemoOvbBytes } from '../ovb-demo-fixture';
-import type { OvbPhaseReport, OvbVerificationReport, VerifyApi } from '../verify-adapter';
+import { resolveOvbPhaseLabel } from '../ovb-phase-label';
+import type { OvbVerificationReport, VerifyApi } from '../verify-adapter';
 import type { WasmState } from './shared-ui';
 
 const MAX_UPLOAD_BYTES = 32 * 1024 * 1024;
@@ -40,25 +48,20 @@ function formatBundleSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-function phaseDisplayLabel(
-  phase: OvbPhaseReport,
-  receiptCount: number,
-  catalog: MessageCatalog,
-): string {
-  if (phase.key === 'afir_receipts' && receiptCount > 0) {
-    return catalog.app.ovb.phaseAfirReceipts(receiptCount);
-  }
-  return phase.label;
-}
-
 export interface OvbVerifierPanelProps {
   wasm: WasmState;
+  /** Callback to announce OVB verification and tamper results in a polite live region. */
+  onAnnounceResult?: (announcement: string) => void;
 }
 
-export function OvbVerifierPanel({ wasm }: OvbVerifierPanelProps) {
+export function OvbVerifierPanel({ wasm, onAnnounceResult }: OvbVerifierPanelProps) {
   const { catalog } = useLocale();
+  const { announce } = useLiveAnnouncer();
+  const hasLiveAnnouncer = useContext(LiveAnnouncerContext) !== null;
   const catalogRef = useRef(catalog);
   catalogRef.current = catalog;
+  const onAnnounceResultRef = useRef(onAnnounceResult);
+  onAnnounceResultRef.current = onAnnounceResult;
 
   const [bundleName, setBundleName] = useState<string>(DEMO_OVB_FILENAME);
   const [originalBundleBytes, setOriginalBundleBytes] = useState<Uint8Array>(() =>
@@ -81,25 +84,50 @@ export function OvbVerifierPanel({ wasm }: OvbVerifierPanelProps) {
     };
   }, []);
 
-  const runOvbVerification = useCallback((api: VerifyApi, bytes: Uint8Array) => {
-    if (typeof api.verifyOvbBundle !== 'function') return;
-    const seq = ++ovbVerifySeqRef.current;
-    setOvbVerifying(true);
-    setOvbError(null);
-    void api.verifyOvbBundle(bytes).then(
-      (report) => {
-        if (!mountedRef.current || ovbVerifySeqRef.current !== seq) return;
-        setOvbReport(report);
-        setOvbVerifying(false);
-      },
-      (error: unknown) => {
-        if (!mountedRef.current || ovbVerifySeqRef.current !== seq) return;
-        setOvbReport(null);
-        setOvbError(error instanceof Error ? error.message : String(error));
-        setOvbVerifying(false);
-      },
-    );
-  }, []);
+  const announceOvbReport = useCallback(
+    (report: OvbVerificationReport) => {
+      const c = catalogRef.current;
+      const verdict = report.ok
+        ? c.app.ovb.verdictPassed(
+            report.passedPhases,
+            report.totalPhases,
+            report.passedChecks,
+            report.totalChecks,
+          )
+        : c.app.ovb.verdictFailed(
+            report.passedPhases,
+            report.totalPhases,
+            report.passedChecks,
+            report.totalChecks,
+          );
+      announce(verdict, 'polite');
+    },
+    [announce],
+  );
+
+  const runOvbVerification = useCallback(
+    (api: VerifyApi, bytes: Uint8Array) => {
+      if (typeof api.verifyOvbBundle !== 'function') return;
+      const seq = ++ovbVerifySeqRef.current;
+      setOvbVerifying(true);
+      setOvbError(null);
+      void api.verifyOvbBundle(bytes).then(
+        (report) => {
+          if (!mountedRef.current || ovbVerifySeqRef.current !== seq) return;
+          setOvbReport(report);
+          setOvbVerifying(false);
+          announceOvbReport(report);
+        },
+        (error: unknown) => {
+          if (!mountedRef.current || ovbVerifySeqRef.current !== seq) return;
+          setOvbReport(null);
+          setOvbError(error instanceof Error ? error.message : String(error));
+          setOvbVerifying(false);
+        },
+      );
+    },
+    [announceOvbReport],
+  );
 
   // Auto-verify initial demo.ovb as soon as WASM worker is ready (100% offline)
   useEffect(() => {
@@ -179,6 +207,7 @@ export function OvbVerifierPanel({ wasm }: OvbVerifierPanelProps) {
         if (tamperedBytes.length === 0) {
           setOvbError(catalogRef.current.app.ovb.tamperFailedError);
           setOvbVerifying(false);
+          onAnnounceResultRef.current?.('');
           return;
         }
         setActiveBundleBytes(tamperedBytes);
@@ -187,14 +216,16 @@ export function OvbVerifierPanel({ wasm }: OvbVerifierPanelProps) {
           if (!mountedRef.current || ovbVerifySeqRef.current !== seq) return;
           setOvbReport(report);
           setOvbVerifying(false);
+          announceOvbReport(report);
         });
       })
       .catch((error: unknown) => {
         if (!mountedRef.current || ovbVerifySeqRef.current !== seq) return;
         setOvbError(error instanceof Error ? error.message : String(error));
         setOvbVerifying(false);
+        onAnnounceResultRef.current?.('');
       });
-  }, [wasm, ovbVerifying, originalBundleBytes]);
+  }, [wasm, ovbVerifying, originalBundleBytes, announceOvbReport]);
 
   const targetReceipt =
     ovbReport?.receipts[TARGET_TAMPER_RECEIPT_INDEX] ?? ovbReport?.receipts[0] ?? null;
@@ -245,25 +276,19 @@ export function OvbVerifierPanel({ wasm }: OvbVerifierPanelProps) {
               <RefreshCw size={16} strokeWidth={1.75} aria-hidden="true" />
               <span>{catalog.app.ovb.reverifyButton}</span>
             </button>
-            <button
-              type="button"
-              className="ovb-btn ovb-btn--secondary"
-              data-testid="btn-upload-ovb"
-              onClick={() => ovbFileInputRef.current?.click()}
-            >
-              <Upload size={16} strokeWidth={1.75} aria-hidden="true" />
-              <span>{catalog.app.ovb.loadAnotherButton}</span>
-            </button>
-            <input
-              ref={ovbFileInputRef}
-              type="file"
-              accept=".ovb,.zip,application/zip"
-              tabIndex={-1}
-              aria-hidden="true"
-              className="hidden"
-              aria-label={catalog.app.ovb.loadAnotherButton}
-              onChange={onOvbInputChange}
-            />
+            <HiddenFileTrigger accept=".ovb,.zip,application/zip" onChange={onOvbInputChange}>
+              {({ open }) => (
+                <button
+                  type="button"
+                  className="ovb-btn ovb-btn--secondary"
+                  data-testid="btn-upload-ovb"
+                  onClick={open}
+                >
+                  <Upload size={16} strokeWidth={1.75} aria-hidden="true" />
+                  <span>{catalog.app.ovb.loadAnotherButton}</span>
+                </button>
+              )}
+            </HiddenFileTrigger>
           </div>
         </section>
 
@@ -281,35 +306,41 @@ export function OvbVerifierPanel({ wasm }: OvbVerifierPanelProps) {
         <div className="ovb-card ovb-grid__main">
           <div className="ovb-card__header ovb-card__header--bordered">
             <h2 className="ovb-card__title">{catalog.app.ovb.resultsTitle}</h2>
-            {ovbVerifying ? (
-              <span className="ovb-pill ovb-pill--pending">{catalog.app.ovb.verifyingLabel}</span>
-            ) : ovbReport ? (
-              <span
-                className={`ovb-pill ${ovbReport.ok ? 'ovb-pill--verified' : 'ovb-pill--error'}`}
-                data-testid="ovb-overall-verdict"
-              >
-                {ovbReport.ok ? (
-                  <CheckCircle2 size={14} strokeWidth={2} aria-hidden="true" />
-                ) : (
-                  <AlertCircle size={14} strokeWidth={2} aria-hidden="true" />
-                )}
-                <span>
-                  {ovbReport.ok
-                    ? catalog.app.ovb.verdictPassed(
-                        ovbReport.passedPhases,
-                        ovbReport.totalPhases,
-                        ovbReport.passedChecks,
-                        ovbReport.totalChecks,
-                      )
-                    : catalog.app.ovb.verdictFailed(
-                        ovbReport.passedPhases,
-                        ovbReport.totalPhases,
-                        ovbReport.passedChecks,
-                        ovbReport.totalChecks,
-                      )}
+            <div
+              role={hasLiveAnnouncer ? undefined : 'status'}
+              aria-live={hasLiveAnnouncer ? undefined : 'polite'}
+              aria-atomic={hasLiveAnnouncer ? undefined : 'true'}
+            >
+              {ovbVerifying ? (
+                <span className="ovb-pill ovb-pill--pending">{catalog.app.ovb.verifyingLabel}</span>
+              ) : ovbReport ? (
+                <span
+                  className={`ovb-pill ${ovbReport.ok ? 'ovb-pill--verified' : 'ovb-pill--error'}`}
+                  data-testid="ovb-overall-verdict"
+                >
+                  {ovbReport.ok ? (
+                    <CheckCircle2 size={14} strokeWidth={2} aria-hidden="true" />
+                  ) : (
+                    <AlertCircle size={14} strokeWidth={2} aria-hidden="true" />
+                  )}
+                  <span>
+                    {ovbReport.ok
+                      ? catalog.app.ovb.verdictPassed(
+                          ovbReport.passedPhases,
+                          ovbReport.totalPhases,
+                          ovbReport.passedChecks,
+                          ovbReport.totalChecks,
+                        )
+                      : catalog.app.ovb.verdictFailed(
+                          ovbReport.passedPhases,
+                          ovbReport.totalPhases,
+                          ovbReport.passedChecks,
+                          ovbReport.totalChecks,
+                        )}
+                  </span>
                 </span>
-              </span>
-            ) : null}
+              ) : null}
+            </div>
           </div>
 
           <ol className="ovb-phases" data-testid="ovb-phases-list">
@@ -331,7 +362,7 @@ export function OvbVerifierPanel({ wasm }: OvbVerifierPanelProps) {
                         phase.key === 'final_verdict' ? 'ovb-phase__label--strong' : ''
                       }`}
                     >
-                      {phaseDisplayLabel(phase, receiptCount, catalog)}
+                      {resolveOvbPhaseLabel(phase, receiptCount, catalog).node}
                     </span>
                     <div className="ovb-phase__status">
                       <span className="ovb-mono-muted">
@@ -370,7 +401,9 @@ export function OvbVerifierPanel({ wasm }: OvbVerifierPanelProps) {
               <h2 className="ovb-card__title">{catalog.app.ovb.tamperTitle}</h2>
               <Bug size={18} strokeWidth={1.75} className="ovb-icon-danger" aria-hidden="true" />
             </div>
-            <p className="ovb-text-muted">{catalog.app.ovb.tamperDescription}</p>
+            <p className="ovb-text-muted">
+              {catalog.app.ovb.tamperDescription(targetReceiptNumber)}
+            </p>
 
             <div className="ovb-hash-preview">
               <code
