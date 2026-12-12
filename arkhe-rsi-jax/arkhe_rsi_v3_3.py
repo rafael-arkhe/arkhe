@@ -76,6 +76,8 @@ DEFAULT_OUTPUT_DIR = "."
 DEFAULT_CLIP_NORM = 10.0
 DEFAULT_WEIGHT_DECAY = 1e-2
 DEFAULT_MAX_WEIGHT_NORM = 25.0
+DEFAULT_MAX_SPECTRAL_NORM = 2.5
+DEFAULT_MAX_1D_RMS = 1.0
 DEFAULT_WARMUP_STEPS = 5
 DEFAULT_EIG_JITTER = 0.0
 SCRIPT_VERSION = "RSI-v3.3"
@@ -274,44 +276,74 @@ def sgd_init(params):
     return SgdState(v=jax.tree_util.tree_map(jnp.zeros_like, params))
 
 
-def _cap_matrix_norm(p, max_weight_norm):
-    if p.ndim >= 2 and max_weight_norm is not None and max_weight_norm > 0.0:
-        norm = jnp.linalg.norm(p)
-        scale = jnp.minimum(1.0, max_weight_norm / (norm + 1e-10))
+def _cap_param_norm(p, max_weight_norm, max_spectral_norm, max_1d_rms):
+    """Aplica tetos de norma espectral/Frobenius em matrizes (>=2D) e RMS em vetores 1D."""
+    if p.ndim >= 2:
+        if max_spectral_norm is not None and max_spectral_norm > 0.0:
+            sigma = jnp.linalg.svd(p, compute_uv=False)[0]
+            scale = jnp.where(
+                jnp.isfinite(sigma),
+                jnp.minimum(1.0, max_spectral_norm / (sigma + 1e-10)),
+                jnp.nan,
+            )
+            p = p * scale
+        if max_weight_norm is not None and max_weight_norm > 0.0:
+            norm = jnp.linalg.norm(p)
+            scale = jnp.where(
+                jnp.isfinite(norm),
+                jnp.minimum(1.0, max_weight_norm / (norm + 1e-10)),
+                jnp.nan,
+            )
+            p = p * scale
+        return p
+    if p.ndim == 1 and max_1d_rms is not None and max_1d_rms > 0.0:
+        rms = jnp.sqrt(jnp.mean(p * p))
+        scale = jnp.where(
+            jnp.isfinite(rms),
+            jnp.minimum(1.0, max_1d_rms / (rms + 1e-10)),
+            jnp.nan,
+        )
         return p * scale
     return p
 
 
-@partial(jit, static_argnames=("beta1", "beta2", "eps", "max_weight_norm"))
+@partial(jit, static_argnames=("beta1", "beta2", "eps", "max_weight_norm",
+                               "max_spectral_norm", "max_1d_rms"))
 def adam_update(params, grads, st, lr, beta1=0.9, beta2=0.999, eps=1e-8,
                 weight_decay=DEFAULT_WEIGHT_DECAY,
-                max_weight_norm=DEFAULT_MAX_WEIGHT_NORM):
-    """AdamW com weight decay desacoplado e teto de norma de Frobenius em matrizes."""
+                max_weight_norm=DEFAULT_MAX_WEIGHT_NORM,
+                max_spectral_norm=DEFAULT_MAX_SPECTRAL_NORM,
+                max_1d_rms=DEFAULT_MAX_1D_RMS):
+    """AdamW com weight decay desacoplado e tetos de norma espectral, Frobenius e RMS 1D."""
     t = st.t + 1
     m = jax.tree_util.tree_map(lambda m, g: beta1 * m + (1 - beta1) * g, st.m, grads)
     v = jax.tree_util.tree_map(lambda v, g: beta2 * v + (1 - beta2) * g * g, st.v, grads)
     bc1, bc2 = 1 - beta1 ** t, 1 - beta2 ** t
 
     def _step_param(p, mm, vv):
-        decay = (lr * weight_decay * p) if p.ndim >= 2 else 0.0
+        decay = lr * weight_decay * p
         p_new = p - decay - lr * (mm / bc1) / (jnp.sqrt(vv / bc2) + eps)
-        return _cap_matrix_norm(p_new, max_weight_norm)
+        return _cap_param_norm(p_new, max_weight_norm, max_spectral_norm, max_1d_rms)
 
     new = jax.tree_util.tree_map(_step_param, params, m, v)
     return new, AdamState(m=m, v=v, t=t)
 
 
-@partial(jit, static_argnames=("mu", "max_weight_norm"))
+@partial(jit, static_argnames=("mu", "max_weight_norm",
+                               "max_spectral_norm", "max_1d_rms"))
 def sgd_update(params, grads, st, lr, mu=0.9,
                weight_decay=DEFAULT_WEIGHT_DECAY,
-               max_weight_norm=DEFAULT_MAX_WEIGHT_NORM):
-    """SGD com momentum, decay L2 e teto de norma de Frobenius em matrizes."""
+               max_weight_norm=DEFAULT_MAX_WEIGHT_NORM,
+               max_spectral_norm=DEFAULT_MAX_SPECTRAL_NORM,
+               max_1d_rms=DEFAULT_MAX_1D_RMS):
+    """SGD com momentum, decay L2 e tetos de norma espectral, Frobenius e RMS 1D."""
     eff_grads = jax.tree_util.tree_map(
-        lambda p, g: (g + weight_decay * p) if p.ndim >= 2 else g,
+        lambda p, g: g + weight_decay * p,
         params, grads)
     v = jax.tree_util.tree_map(lambda v, g: mu * v - lr * g, st.v, eff_grads)
     new = jax.tree_util.tree_map(
-        lambda p, vv: _cap_matrix_norm(p + vv, max_weight_norm),
+        lambda p, vv: _cap_param_norm(
+            p + vv, max_weight_norm, max_spectral_norm, max_1d_rms),
         params, v)
     return new, SgdState(v=v)
 
@@ -343,6 +375,8 @@ def train(state, key, steps=DEFAULT_STEPS, lr=DEFAULT_LR, mode=DEFAULT_MODE,
           eig_jitter=DEFAULT_EIG_JITTER,
           weight_decay=DEFAULT_WEIGHT_DECAY,
           max_weight_norm=DEFAULT_MAX_WEIGHT_NORM,
+          max_spectral_norm=DEFAULT_MAX_SPECTRAL_NORM,
+          max_1d_rms=DEFAULT_MAX_1D_RMS,
           warmup_steps=DEFAULT_WARMUP_STEPS,
           eval_key=None,
           train_key_mode=None):
@@ -394,7 +428,8 @@ def train(state, key, steps=DEFAULT_STEPS, lr=DEFAULT_LR, mode=DEFAULT_MODE,
                    if warmup_steps > 0 and step < warmup_steps else lr)
         cand_params, cand_opt_state = opt_update(
             params, grads, opt_state, step_lr,
-            weight_decay=weight_decay, max_weight_norm=max_weight_norm)
+            weight_decay=weight_decay, max_weight_norm=max_weight_norm,
+            max_spectral_norm=max_spectral_norm, max_1d_rms=max_1d_rms)
 
         if not _all_finite(cand_params):
             hist["aborted"] = True
@@ -671,6 +706,8 @@ def main():
     p.add_argument("--seed", type=int, default=DEFAULT_SEED)
     p.add_argument("--weight-decay", type=float, default=DEFAULT_WEIGHT_DECAY)
     p.add_argument("--max-weight-norm", type=float, default=DEFAULT_MAX_WEIGHT_NORM)
+    p.add_argument("--max-spectral-norm", type=float, default=DEFAULT_MAX_SPECTRAL_NORM)
+    p.add_argument("--max-1d-rms", type=float, default=DEFAULT_MAX_1D_RMS)
     p.add_argument("--warmup-steps", type=int, default=DEFAULT_WARMUP_STEPS)
     p.add_argument("--eig-jitter", type=float, default=DEFAULT_EIG_JITTER,
                    help="[depreciado] eps p/ rho<-(1-eps)rho+eps I/dim (default=0.0)")
@@ -703,12 +740,15 @@ def main():
     obj = "S(rho)" if args.mode == "sharp" else "rank efetivo (via pureza)"
     print(f"\n[1] Treinando ({args.mode}: {obj}, {args.steps} passos, "
           f"lr={args.lr}, wd={args.weight_decay}, max_norm={args.max_weight_norm}, "
+          f"max_spec={args.max_spectral_norm}, max_1d_rms={args.max_1d_rms}, "
           f"warmup={args.warmup_steps}, train_key_mode={args.train_key_mode})...")
     hist = train(state, k_train, steps=args.steps, lr=args.lr, mode=args.mode,
                  optimizer=args.optimizer, n_samples=args.ensemble,
                  eig_jitter=args.eig_jitter,
                  weight_decay=args.weight_decay,
                  max_weight_norm=args.max_weight_norm,
+                 max_spectral_norm=args.max_spectral_norm,
+                 max_1d_rms=args.max_1d_rms,
                  warmup_steps=args.warmup_steps,
                  eval_key=k_eval,
                  train_key_mode=args.train_key_mode)
