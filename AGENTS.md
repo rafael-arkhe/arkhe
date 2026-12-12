@@ -77,14 +77,25 @@ pre-commit validate-config
 
 ## Guardrails de Frontend (`arkhe-ui`)
 
-Workflow de CI: `.github/workflows/arkhe-ui-ci.yml`. Todas as etapas de lint, formatação e verificação de tipos rodam em modo estrito.
+Workflow de CI: `.github/workflows/arkhe-ui-ci.yml`. Todas as etapas de lint, formatação, verificação de tipos, testes unitários, e2e e verificação visual (quando `CHROMATIC_TOKEN` está configurado) rodam em modo estrito (*fail-closed*).
 
 ```bash
 cd arkhe-ui
 npm ci
 npm run lint
 npm run format:check
+npm run build:wasm
 npm run typecheck
+npx vitest run --coverage
+npm run build-storybook
+npx playwright test
+```
+
+Para executar a verificação visual do Chromatic localmente (falha em modo estrito em qualquer regressão visual quando o token está definido):
+
+```bash
+cd arkhe-ui
+CHROMATIC_PROJECT_TOKEN="<seu-token>" npx chromatic
 ```
 
 Para formatar automaticamente arquivos em `arkhe-ui/` com Biome:
@@ -94,7 +105,7 @@ cd arkhe-ui
 npm run format
 ```
 
-Nota: `npm run typecheck` valida tanto `arkhe-ui/tsconfig.json` quanto `arkhe-ui/tsconfig.node.json`. A verificação de `tsconfig.json` exige o artefato `pkg-web` de `arkhe-verify-wasm` compilado a partir de `safe-core-monorepo` (veja `.github/workflows/arkhe-ui-ci.yml`).
+Nota: `npm run typecheck` valida tanto `arkhe-ui/tsconfig.json` quanto `arkhe-ui/tsconfig.node.json`. A verificação de `tsconfig.json` exige o artefato `pkg-web` de `arkhe-verify-wasm` compilado a partir de `safe-core-monorepo` via `npm run build:wasm` (veja `.github/workflows/arkhe-ui-ci.yml`).
 
 ## Guardrails de Python (`arkhe-test/`, `tools/scripts/`)
 
@@ -297,7 +308,7 @@ python -m pytest
 
 ### 9. Testes Python Raiz (`root-python`)
 
-Workflow de CI: `.github/workflows/root-python-tests.yml` (dependências centrais de `pyproject.toml`; suítes opcionais de ML rodam em um job de matriz isolado não bloqueante).
+Workflow de CI: `.github/workflows/root-python-tests.yml` (dependências centrais de `pyproject.toml`; suítes opcionais de ML rodam em modo *fail-closed* no job `optional-ml-tests` e bloqueiam o `ci-gate` em erros de asserção ou coleta, aceitando apenas o código de saída `0` ou `5` quando todos os testes são pulados via `pytest.importorskip`).
 
 ```bash
 pip install "numpy>=1.24" "pyyaml>=6.0" pytest
@@ -318,14 +329,20 @@ python -m pytest \
   tests/test_vector_theosis_1091_1.py
 ```
 
-Suítes opcionais de ML (não bloqueantes):
+Suítes opcionais de ML (*fail-closed*; código de saída `5` indica que todos os testes da suíte foram pulados por ausência de dependência opcional):
 
 ```bash
-python -m pytest \
+for suite in \
   tests/test_arkhe_rsi_jax.py \
   tests/test_cathedral_integration_full.py \
   tests/test_dkes_ntt.py \
   tests/test_plastic_zkagi_v5.py \
   tests/test_wormgraph_50.py \
-  tests/test_zkagi_pipeline.py
+  tests/test_zkagi_pipeline.py; do
+  python -m pytest "$suite"
+  rc=$?
+  if [[ "$rc" -ne 0 && "$rc" -ne 5 ]]; then
+    exit "$rc"
+  fi
+done
 ```

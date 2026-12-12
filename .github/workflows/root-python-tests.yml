@@ -59,7 +59,6 @@ jobs:
     name: Optional ML suites (${{ matrix.suite }})
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    continue-on-error: true
     strategy:
       fail-fast: false
       matrix:
@@ -91,7 +90,7 @@ jobs:
           python -m pip install --upgrade pip
           pip install "numpy>=1.24" "pyyaml>=6.0" pytest
 
-      - name: Run optional ML suite (non-blocking)
+      - name: Run optional ML suite
         run: |
           set +e
           python -m pytest "${{ matrix.suite }}"

@@ -135,11 +135,14 @@ jobs:
       - name: Testes e2e
         run: npx playwright test
 
-      # Não-bloqueante: requer uma conta Chromatic e o segredo CHROMATIC_TOKEN.
-      # Sem conta este passo falha, e o job nasceria vermelho por uma razão que
-      # nada tem a ver com o código. Quando a conta existir, retirar a linha abaixo.
+      # Fail-closed quando CHROMATIC_TOKEN está configurado; pula com aviso
+      # explícito quando o segredo está ausente no ambiente de CI.
       - name: Chromatic
         env:
           CHROMATIC_PROJECT_TOKEN: ${{ secrets.CHROMATIC_TOKEN }}
-        run: npx chromatic
-        continue-on-error: true
+        run: |
+          if [ -z "${CHROMATIC_PROJECT_TOKEN:-}" ]; then
+            echo "::notice::CHROMATIC_TOKEN não configurado; pulando verificação visual do Chromatic."
+            exit 0
+          fi
+          npx chromatic
