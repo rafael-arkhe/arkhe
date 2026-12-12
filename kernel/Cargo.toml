@@ -1,5 +1,5 @@
 [package]
-name = "arkhe-kernel"
+name = "arkhe-kernel-baremetal"
 version.workspace = true
 edition.workspace = true
 description = "ARKHE Ω-TEMP Kernel — TemporalHashChain, shard management, inference loop"

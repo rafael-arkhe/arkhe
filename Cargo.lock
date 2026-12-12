@@ -26,7 +26,7 @@ name = "arkhe-cmd"
 version = "1.0.0"
 
 [[package]]
-name = "arkhe-kernel"
+name = "arkhe-kernel-baremetal"
 version = "1.0.0"
 dependencies = [
  "sha3",

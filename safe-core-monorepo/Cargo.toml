@@ -1,8 +1,7 @@
 [workspace]
 members = [
-    "crates/arkhe-core",
+    "crates/arkhe-safe-core",
     "crates/arkhe-identity",
-    "crates/arkhe-governance",
     "crates/arkhe-pea",
     "crates/arkhe-memory",
     "crates/arkhe-inference",
@@ -36,7 +35,6 @@ members = [
     "crates/arkhe-orcid",
     # ✅ Plano Arkhe OS — §1.5 (Fase 1.5) grafo causal, §2.1–2.3 (Fase 2) verificação client-side em WASM
     "crates/arkhe-mmr",
-    "crates/arkhe-wormgraph",
     "crates/arkhe-verify-primitives",
     "crates/arkhe-verify-wasm",
     # ✅ §2.3 — a segunda casca do core do `arkhe-verify-wasm`: as cinco

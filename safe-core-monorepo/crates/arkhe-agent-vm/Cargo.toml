@@ -8,7 +8,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-arkhe-core = { path = "../arkhe-core", version = "0.1.0" }
+arkhe-core = { package = "arkhe-safe-core", path = "../arkhe-safe-core", version = "0.1.0" }
 arkhe-identity = { path = "../arkhe-identity", version = "0.1.0" }
 arkhe-crypto-pqc = { path = "../arkhe-crypto-pqc", version = "0.1.0" }
 arkhe-web3-security = { path = "../arkhe-web3-security", version = "0.1.0" }

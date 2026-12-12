@@ -6,7 +6,7 @@ license.workspace = true
 description = "Reflects on sessions and extracts learning patterns"
 
 [dependencies]
-arkhe-core = { path = "../arkhe-core" }
+arkhe-core = { package = "arkhe-safe-core", path = "../arkhe-safe-core" }
 arkhe-inference = { path = "../arkhe-inference" }
 arkhe-session-evaluator = { path = "../arkhe-session-evaluator" }
 serde = { workspace = true }
