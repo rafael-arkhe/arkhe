@@ -1102,9 +1102,8 @@ async fn batched_commands_isolate_errors_and_panics_via_savepoints() {
     let op1 = Digest32([10; 32]);
     let bind1 = Digest32([11; 32]);
     let nonce1 = Digest32([12; 32]);
-    let t1 = tokio::spawn(async move {
-        j1.reserve_authenticated("alice", op1, bind1, nonce1).await
-    });
+    let t1 =
+        tokio::spawn(async move { j1.reserve_authenticated("alice", op1, bind1, nonce1).await });
 
     // 2. TransactAuthenticated returning an error after writing to local_effect
     let j2 = journal.clone();
@@ -1163,13 +1162,17 @@ async fn batched_commands_isolate_errors_and_panics_via_savepoints() {
     release_tx.send(()).unwrap();
     lock_holder.join().unwrap();
 
-    assert!(matches!(gate_task.await.unwrap().unwrap(), Reservation::Acquired));
+    assert!(matches!(
+        gate_task.await.unwrap().unwrap(),
+        Reservation::Acquired
+    ));
     assert!(matches!(t1.await.unwrap().unwrap(), Reservation::Acquired));
     let err2 = t2.await.unwrap().unwrap_err();
     assert_eq!(err2, "injected command error");
     let err3 = t3.await.unwrap().unwrap_err();
     assert!(
-        err3.contains("local transaction callback panicked") && err3.contains("injected batch panic"),
+        err3.contains("local transaction callback panicked")
+            && err3.contains("injected batch panic"),
         "unexpected panic error: {err3}"
     );
     assert_eq!(
@@ -1181,7 +1184,9 @@ async fn batched_commands_isolate_errors_and_panics_via_savepoints() {
 
     // Only command 4's local_effect row should exist (commands 2 and 3 rolled back).
     let effect_values: Vec<i64> = {
-        let mut stmt = conn.prepare("SELECT value FROM local_effect ORDER BY value").unwrap();
+        let mut stmt = conn
+            .prepare("SELECT value FROM local_effect ORDER BY value")
+            .unwrap();
         stmt.query_map([], |r| r.get(0))
             .unwrap()
             .map(|r| r.unwrap())
@@ -1503,11 +1508,18 @@ fn benchmark_sync_baseline_vs_async_worker() {
             let binding = Digest32([78; 32]);
             let nonce = Digest32([79; 32]);
             if let Some(j) = async_j.as_mut() {
-                let res = j.reserve_authenticated("operator", op, binding, nonce).await.unwrap();
+                let res = j
+                    .reserve_authenticated("operator", op, binding, nonce)
+                    .await
+                    .unwrap();
                 assert!(matches!(res, Reservation::Acquired));
-                j.complete("operator", op, binding, b"receipt").await.unwrap();
+                j.complete("operator", op, binding, b"receipt")
+                    .await
+                    .unwrap();
             } else if let Some(j) = sync_j.as_mut() {
-                let res = j.reserve_authenticated("operator", op, binding, nonce).unwrap();
+                let res = j
+                    .reserve_authenticated("operator", op, binding, nonce)
+                    .unwrap();
                 assert!(matches!(res, Reservation::Acquired));
                 j.complete("operator", op, binding, b"receipt").unwrap();
             }

@@ -87,7 +87,12 @@ fn migration_reason_never_grants_runtime_access_or_relaxes_spending() {
         payload: vec![],
     };
     let reason = removal(&old, &new);
-    assert!(compatible_for(&old, &new, &r, std::slice::from_ref(&reason)));
+    assert!(compatible_for(
+        &old,
+        &new,
+        &r,
+        std::slice::from_ref(&reason)
+    ));
     assert!(!new.permits_action(&r));
     new.max_amount_cents = 49_999;
     assert!(!compatible_for(&old, &new, &r, &[removal(&old, &new)]));

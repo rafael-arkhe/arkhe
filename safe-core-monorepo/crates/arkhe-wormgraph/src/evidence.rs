@@ -394,7 +394,7 @@ pub async fn build_from_evidence_chain<C: EvidentialClient + ?Sized>(
         reason: err.to_string(),
     })?;
 
-    let mut graph = WormGraph::new();
+    let mut graph = WormGraph::new().allow_unsigned_legacy();
 
     for (position, record) in records.iter().enumerate() {
         let index = position as u64;

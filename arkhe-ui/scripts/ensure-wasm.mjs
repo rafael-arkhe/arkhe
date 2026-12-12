@@ -63,7 +63,7 @@ function fail(message) {
   process.exit(1);
 }
 
-function validateWorkspacePackageManifest() {
+function _validateWorkspacePackageManifest() {
   if (!existsSync(WORKSPACE_PKG_JSON_PATH)) {
     fail(`Missing workspace package manifest: ${WORKSPACE_PKG_JSON_PATH}`);
   }
@@ -405,7 +405,11 @@ export async function installPrebuiltWasm(options = {}) {
   console.log(`[build:wasm] Downloading prebuilt pkg-web/ from ${manifest.url}...`);
   const tarballBytes = await fetchBytes(manifest.url);
 
-  const verifiedHex = verifySha256(tarballBytes, expectedDigest, manifest.artifactName || manifest.url);
+  const verifiedHex = verifySha256(
+    tarballBytes,
+    expectedDigest,
+    manifest.artifactName || manifest.url,
+  );
   console.log(`[build:wasm] Verified SHA-256 digest: ${verifiedHex}`);
 
   const tempRoot = mkdtempSync(path.join(os.tmpdir(), 'arkhe-wasm-prebuilt-'));

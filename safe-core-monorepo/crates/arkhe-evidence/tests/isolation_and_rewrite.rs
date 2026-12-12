@@ -176,6 +176,7 @@ async fn rewritten_chain_from_genesis_is_rejected_against_external_anchor() {
 }
 
 struct SlowGateAnchor {
+    pinned_public_key_hex: String,
     block_on_tree_size: u64,
     entered: Arc<tokio::sync::Notify>,
     release: Arc<tokio::sync::Notify>,
@@ -188,7 +189,7 @@ impl EvidentialAnchor for SlowGateAnchor {
         &self,
         checkpoint: &SignedCheckpoint,
     ) -> Result<(), EvidenceClientError> {
-        checkpoint.verify_signature()?;
+        checkpoint.verify_signature(&self.pinned_public_key_hex)?;
         if checkpoint.tree_size == self.block_on_tree_size {
             self.entered.notify_one();
             self.release.notified().await;
@@ -210,19 +211,24 @@ impl EvidentialAnchor for SlowGateAnchor {
 async fn concurrent_reads_do_not_stall_during_slow_anchor() {
     let dir = tempfile::tempdir().expect("tempdir");
     let wal_path = dir.path().join("slow_anchor.wal.jsonl");
+    let key_path = dir.path().join("slow_anchor.ml-dsa-65.key");
     let socket_path = dir.path().join("slow_anchor.sock");
+
+    let pinned_pk_hex = generate_and_save_keypair(&key_path).expect("generate persistent keypair");
+    let policy = PeerCredPolicy::current_uid().expect("current uid policy");
 
     let entered = Arc::new(tokio::sync::Notify::new());
     let release = Arc::new(tokio::sync::Notify::new());
     let anchor = Arc::new(SlowGateAnchor {
+        pinned_public_key_hex: pinned_pk_hex,
         block_on_tree_size: 2,
         entered: Arc::clone(&entered),
         release: Arc::clone(&release),
         checkpoints: tokio::sync::Mutex::new(Vec::new()),
     });
 
-    let handle =
-        spawn_isolated_daemon(wal_path, socket_path, anchor, 1).expect("spawn isolated daemon");
+    let handle = spawn_isolated_daemon(wal_path, key_path, socket_path, anchor, 1, policy)
+        .expect("spawn isolated daemon");
     let writer_client = handle.client();
     let reader_client = handle.client();
 
@@ -245,12 +251,13 @@ async fn concurrent_reads_do_not_stall_during_slow_anchor() {
         .await
         .expect("append should reach slow anchor");
 
-    // Concurrent read RPCs (`len` and `latest_checkpoint`) must resolve promptly without stalling.
+    // Concurrent read RPCs (`len` and `latest_checkpoint`) must resolve promptly without stalling,
+    // observing the last committed (anchored) state while record 2 is awaiting external anchoring.
     let len = tokio::time::timeout(std::time::Duration::from_millis(500), reader_client.len())
         .await
         .expect("len RPC must not stall while slow anchor is in flight")
         .expect("len RPC should succeed");
-    assert_eq!(len, 2);
+    assert_eq!(len, 1);
 
     let cp = tokio::time::timeout(
         std::time::Duration::from_millis(500),
@@ -260,7 +267,7 @@ async fn concurrent_reads_do_not_stall_during_slow_anchor() {
     .expect("latest_checkpoint RPC must not stall while slow anchor is in flight")
     .expect("latest_checkpoint RPC should succeed")
     .expect("checkpoint should be present");
-    assert_eq!(cp.tree_size, 2);
+    assert_eq!(cp.tree_size, 1);
 
     // Release the slow anchor and confirm the in-flight append finishes cleanly.
     release.notify_one();
@@ -269,6 +276,16 @@ async fn concurrent_reads_do_not_stall_during_slow_anchor() {
         .expect("append task join")
         .expect("append 1 should succeed");
     assert_eq!(r1.tree_size, 2);
+    assert_eq!(reader_client.len().await.expect("len after release"), 2);
+    assert_eq!(
+        reader_client
+            .latest_checkpoint()
+            .await
+            .expect("latest_checkpoint after release")
+            .expect("checkpoint present")
+            .tree_size,
+        2
+    );
 
     handle.shutdown();
 }
@@ -277,15 +294,28 @@ async fn concurrent_reads_do_not_stall_during_slow_anchor() {
 async fn file_witness_anchor_restart_recovers_tail_and_enforces_monotonicity() {
     let dir = tempfile::tempdir().expect("tempdir");
     let wal_path = dir.path().join("restart.wal.jsonl");
+    let key_path = dir.path().join("restart.ml-dsa-65.key");
     let socket_path = dir.path().join("restart.sock");
     let anchor_path = dir.path().join("restart.anchor.jsonl");
 
+    let pinned_pk_hex = generate_and_save_keypair(&key_path).expect("generate persistent keypair");
+    let policy = PeerCredPolicy::current_uid().expect("current uid policy");
+
     // Phase 1: Anchor two checkpoints (tree_size 1 and 2) and drop the anchor instance.
     let (cp1, cp2) = {
-        let anchor = Arc::new(FileWitnessAnchor::new(anchor_path.clone()));
-        let handle =
-            spawn_isolated_daemon(wal_path.clone(), socket_path.clone(), anchor.clone(), 1)
-                .expect("spawn daemon");
+        let anchor = Arc::new(FileWitnessAnchor::new(
+            anchor_path.clone(),
+            pinned_pk_hex.clone(),
+        ));
+        let handle = spawn_isolated_daemon(
+            wal_path.clone(),
+            key_path.clone(),
+            socket_path.clone(),
+            anchor.clone(),
+            1,
+            policy.clone(),
+        )
+        .expect("spawn daemon");
         let client = handle.client();
 
         let r1 = client
@@ -305,9 +335,18 @@ async fn file_witness_anchor_restart_recovers_tail_and_enforces_monotonicity() {
     let cp2_equivocating = {
         let alt_wal = dir.path().join("alt.wal.jsonl");
         let alt_sock = dir.path().join("alt.sock");
-        let alt_anchor = Arc::new(arkhe_evidence::MemoryWitnessAnchor::new());
-        let handle =
-            spawn_isolated_daemon(alt_wal, alt_sock, alt_anchor, 1).expect("spawn alt daemon");
+        let alt_anchor = Arc::new(arkhe_evidence::MemoryWitnessAnchor::new(
+            pinned_pk_hex.clone(),
+        ));
+        let handle = spawn_isolated_daemon(
+            alt_wal,
+            key_path.clone(),
+            alt_sock,
+            alt_anchor,
+            1,
+            policy.clone(),
+        )
+        .expect("spawn alt daemon");
         let client = handle.client();
         let _ = client
             .append(b"forged-1".to_vec(), 1_700_000_101)
@@ -324,7 +363,7 @@ async fn file_witness_anchor_restart_recovers_tail_and_enforces_monotonicity() {
     };
 
     // Phase 2a: Restart FileWitnessAnchor and call anchor_checkpoint first (lazy init on write).
-    let restarted_write_first = FileWitnessAnchor::new(anchor_path.clone());
+    let restarted_write_first = FileWitnessAnchor::new(anchor_path.clone(), pinned_pk_hex.clone());
     let regressed_err = restarted_write_first
         .anchor_checkpoint(&cp1)
         .await
@@ -341,7 +380,7 @@ async fn file_witness_anchor_restart_recovers_tail_and_enforces_monotonicity() {
     assert!(matches!(equiv_err, EvidenceClientError::AnchorMismatch(_)));
 
     // Phase 2b: Restart FileWitnessAnchor and verify latest_checkpoint lazily matches disk state.
-    let restarted_anchor = Arc::new(FileWitnessAnchor::new(anchor_path.clone()));
+    let restarted_anchor = Arc::new(FileWitnessAnchor::new(anchor_path.clone(), pinned_pk_hex));
     let recovered = restarted_anchor
         .latest_checkpoint()
         .await
@@ -351,8 +390,15 @@ async fn file_witness_anchor_restart_recovers_tail_and_enforces_monotonicity() {
 
     // Continuing with a restarted daemon on the same WAL appends tree_size = 3 cleanly.
     let socket_path_2 = dir.path().join("restart2.sock");
-    let handle2 = spawn_isolated_daemon(wal_path, socket_path_2, restarted_anchor.clone(), 1)
-        .expect("respawn daemon");
+    let handle2 = spawn_isolated_daemon(
+        wal_path,
+        key_path,
+        socket_path_2,
+        restarted_anchor.clone(),
+        1,
+        policy,
+    )
+    .expect("respawn daemon");
     let client2 = handle2.client();
     let r3 = client2
         .append(b"record-3".to_vec(), 1_700_000_103)

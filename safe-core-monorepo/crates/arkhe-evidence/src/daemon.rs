@@ -288,6 +288,7 @@ impl EvidentialAnchor for MemoryWitnessAnchor {
     }
 }
 
+#[derive(Default)]
 struct FileAnchorState {
     initialized: bool,
     latest: Option<SignedCheckpoint>,
@@ -298,7 +299,7 @@ struct FileAnchorState {
 pub struct FileWitnessAnchor {
     path: PathBuf,
     pinned_public_key_hex: String,
-    lock: Mutex<()>,
+    state: Mutex<FileAnchorState>,
 }
 
 impl FileWitnessAnchor {
@@ -306,7 +307,7 @@ impl FileWitnessAnchor {
         Self {
             path: path.into(),
             pinned_public_key_hex: pinned_public_key_hex.into(),
-            lock: Mutex::new(()),
+            state: Mutex::new(FileAnchorState::default()),
         }
     }
 
@@ -346,6 +347,41 @@ fn read_all_checkpoints_sync(path: &Path) -> Result<Vec<SignedCheckpoint>, Evide
     Ok(out)
 }
 
+fn append_line_with_handle(
+    path: &Path,
+    existing_file: Option<File>,
+    line: &str,
+) -> (Option<File>, std::io::Result<()>) {
+    let mut file = match existing_file {
+        Some(f) => f,
+        None => {
+            if let Some(parent) = path.parent() {
+                if !parent.as_os_str().is_empty() {
+                    if let Err(e) = std::fs::create_dir_all(parent) {
+                        return (None, Err(e));
+                    }
+                }
+            }
+            match OpenOptions::new()
+                .create(true)
+                .append(true)
+                .mode(0o600)
+                .open(path)
+            {
+                Ok(f) => f,
+                Err(e) => return (None, Err(e)),
+            }
+        }
+    };
+    if let Err(e) = writeln!(file, "{line}") {
+        return (Some(file), Err(e));
+    }
+    if let Err(e) = file.sync_all() {
+        return (Some(file), Err(e));
+    }
+    (Some(file), Ok(()))
+}
+
 #[async_trait]
 impl EvidentialAnchor for FileWitnessAnchor {
     async fn anchor_checkpoint(
@@ -359,7 +395,8 @@ impl EvidentialAnchor for FileWitnessAnchor {
             )));
         }
         let cp_for_verify = checkpoint.clone();
-        tokio::task::spawn_blocking(move || cp_for_verify.verify_signature())
+        let pinned_key = self.pinned_public_key_hex.clone();
+        tokio::task::spawn_blocking(move || cp_for_verify.verify_signature(&pinned_key))
             .await
             .map_err(|e| {
                 EvidenceClientError::Io(format!("signature verification task failed: {e}"))
@@ -383,18 +420,6 @@ impl EvidentialAnchor for FileWitnessAnchor {
                 ));
             }
         }
-        if let Some(parent) = self.path.parent() {
-            if !parent.as_os_str().is_empty() {
-                std::fs::create_dir_all(parent)
-                    .map_err(|e| EvidenceClientError::Io(e.to_string()))?;
-            }
-        }
-        let mut file = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .mode(0o600)
-            .open(&self.path)
-            .map_err(|e| EvidenceClientError::Io(e.to_string()))?;
         let line = serde_json::to_string(checkpoint)
             .map_err(|e| EvidenceClientError::Serialization(e.to_string()))?;
         let path = self.path.clone();
@@ -646,8 +671,7 @@ fn prepare_socket_dir(socket_path: &Path) -> Result<(), EvidenceClientError> {
     Ok(())
 }
 
-struct DaemonState {
-    wal_path: PathBuf,
+struct DaemonReadState {
     records: Vec<EvidenceRecord>,
     mmr: Mmr,
     public_key_hex: String,
@@ -710,7 +734,7 @@ impl EvidentialDaemon {
             })),
             write_lock: Arc::new(Mutex::new(WalWriter {
                 wal_path,
-                file: Some(wal_file),
+                file: None,
             })),
             signing_key: Arc::new(sk),
             anchor,
@@ -719,7 +743,7 @@ impl EvidentialDaemon {
 
     async fn hydrate_latest_checkpoint(&self) -> Result<(), EvidenceClientError> {
         if let Some(cp) = self.anchor.latest_checkpoint().await? {
-            let mut state = self.state.lock().await;
+            let mut state = self.state.write().await;
             cp.verify_signature(&state.public_key_hex)?;
             state.latest_checkpoint = Some(cp);
         }
@@ -732,11 +756,17 @@ impl EvidentialDaemon {
                 // Serialize writes and anchoring without blocking concurrent read RPCs.
                 let mut writer = self.write_lock.lock().await;
 
-                let (index, prev_hash) = {
+                let (index, prev_hash, mut next_mmr, public_key_hex, anchor_every) = {
                     let state = self.state.read().await;
                     let idx = state.records.len() as u64;
                     let prev = state.records.last().map(|r| r.hash).unwrap_or(GENESIS_HASH);
-                    (idx, prev)
+                    (
+                        idx,
+                        prev,
+                        state.mmr.clone(),
+                        state.public_key_hex.clone(),
+                        state.anchor_every,
+                    )
                 };
 
                 let record = EvidenceRecord::build(index, payload, timestamp, prev_hash);
@@ -746,9 +776,7 @@ impl EvidentialDaemon {
                     Err(e) => return DaemonResponse::Err(format!("serialize error: {e}")),
                 };
 
-                let mut next_mmr = state.mmr.clone();
                 next_mmr.append_bytes(&record.mmr_leaf_bytes());
-
                 let tree_size = next_mmr.leaf_count();
                 let mmr_root = next_mmr.root();
                 let inclusion_proof = match next_mmr.generate_proof(index as usize) {
@@ -758,32 +786,6 @@ impl EvidentialDaemon {
                             "failed to compute AKG-MMR-v2 inclusion proof: {e}"
                         ))
                     }
-                }
-
-                let (tree_size, mmr_root, inclusion_proof, public_key_hex, should_anchor) = {
-                    let mut state = self.state.write().await;
-                    state.mmr.append_bytes(&record.mmr_leaf_bytes());
-                    state.records.push(record.clone());
-
-                    let tree_size = state.mmr.leaf_count();
-                    let mmr_root = state.mmr.root();
-                    let inclusion_proof = match state.mmr.generate_proof(index as usize) {
-                        Ok(p) => p,
-                        Err(e) => {
-                            return DaemonResponse::Err(format!(
-                                "failed to compute AKG-MMR-v2 inclusion proof: {e}"
-                            ))
-                        }
-                    };
-                    let public_key_hex = state.public_key_hex.clone();
-                    let should_anchor = tree_size % state.anchor_every == 0;
-                    (
-                        tree_size,
-                        mmr_root,
-                        inclusion_proof,
-                        public_key_hex,
-                        should_anchor,
-                    )
                 };
                 let inclusion_proof_bytes = match serde_json::to_vec(&inclusion_proof) {
                     Ok(b) => b,
@@ -802,7 +804,7 @@ impl EvidentialDaemon {
                     &record.hash,
                     timestamp,
                 );
-                let sig = match state.signing_key.try_sign(&msg, ML_DSA_65_CTX) {
+                let sig = match self.signing_key.try_sign(&msg, ML_DSA_65_CTX) {
                     Ok(s) => s,
                     Err(e) => {
                         return DaemonResponse::Err(format!("ML-DSA-65 sign failed: {e}"));
@@ -819,20 +821,38 @@ impl EvidentialDaemon {
                     signature_hex: hex::encode(sig),
                 };
 
-                let should_anchor = tree_size % state.anchor_every == 0;
+                let should_anchor = tree_size % anchor_every == 0;
                 if should_anchor {
                     if let Err(e) = self.anchor.anchor_checkpoint(&checkpoint).await {
                         return DaemonResponse::Err(format!("anchor failed: {e}"));
                     }
                 }
 
-                if let Err(e) = append_wal_line(&state.wal_path, &line) {
-                    return DaemonResponse::Err(format!("wal write failed: {e}"));
+                let wal_path = writer.wal_path.clone();
+                let existing_file = writer.file.take();
+                let wal_res = tokio::task::spawn_blocking(move || {
+                    append_line_with_handle(&wal_path, existing_file, &line)
+                })
+                .await;
+                match wal_res {
+                    Ok((file_opt, Ok(()))) => {
+                        writer.file = file_opt;
+                    }
+                    Ok((file_opt, Err(e))) => {
+                        writer.file = file_opt;
+                        return DaemonResponse::Err(format!("wal write failed: {e}"));
+                    }
+                    Err(e) => {
+                        return DaemonResponse::Err(format!("wal write task failed: {e}"));
+                    }
                 }
 
-                state.mmr = next_mmr;
-                state.records.push(record.clone());
-                state.latest_checkpoint = Some(checkpoint.clone());
+                {
+                    let mut state = self.state.write().await;
+                    state.mmr = next_mmr;
+                    state.records.push(record.clone());
+                    state.latest_checkpoint = Some(checkpoint.clone());
+                }
 
                 DaemonResponse::Receipt(Box::new(EvidentialReceipt {
                     profile,
@@ -948,22 +968,6 @@ impl EvidentialDaemon {
         let _ = std::fs::remove_file(&socket_path);
         Ok(())
     }
-}
-
-fn append_wal_line(path: &Path, line: &str) -> Result<(), std::io::Error> {
-    if let Some(parent) = path.parent() {
-        if !parent.as_os_str().is_empty() {
-            std::fs::create_dir_all(parent)?;
-        }
-    }
-    let mut file = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .mode(0o600)
-        .open(path)?;
-    writeln!(file, "{line}")?;
-    file.sync_all()?;
-    Ok(())
 }
 
 async fn handle_connection(

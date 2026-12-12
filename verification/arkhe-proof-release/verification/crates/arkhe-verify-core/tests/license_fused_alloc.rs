@@ -1,8 +1,6 @@
 use arkhe_core::{
     canonical::{self, encode_value},
-    formal_proof::{
-        LicenseInput, LicenseOutput, LicensePolicy, LicenseProof, ProofCarryingOutput,
-    },
+    formal_proof::{LicenseInput, LicenseOutput, LicensePolicy, LicenseProof, ProofCarryingOutput},
     work::{RequestIdentity, WorkIntent, WorkIntentType},
     worker::WorkerExecutionRecord,
     Digest32,
@@ -193,14 +191,9 @@ fn verify_with_digest_matches_canonical_and_preserves_error_ordering() {
             canonical::digest(b"AKG:FORMAL:PROOF:v1\0", &pco).unwrap()
         );
 
-        let actual_digest = license::verify_with_digest(
-            &f.proof,
-            &f.policy,
-            f.policy_digest,
-            &f.intent,
-            &f.worker,
-        )
-        .expect("valid license proof should verify");
+        let actual_digest =
+            license::verify_with_digest(&f.proof, &f.policy, f.policy_digest, &f.intent, &f.worker)
+                .expect("valid license proof should verify");
         assert_eq!(actual_digest, expected_digest);
         license::verify(&f.proof, &f.policy, f.policy_digest, &f.intent, &f.worker)
             .expect("verify wrapper should succeed");
@@ -283,14 +276,9 @@ fn verify_with_digest_4mib_and_16mib_have_bounded_heap_and_allocations() {
         PEAK_BYTES.store(baseline_live, Ordering::SeqCst);
         let start = Instant::now();
 
-        let digest = license::verify_with_digest(
-            &f.proof,
-            &f.policy,
-            f.policy_digest,
-            &f.intent,
-            &f.worker,
-        )
-        .expect("fused license verification should succeed");
+        let digest =
+            license::verify_with_digest(&f.proof, &f.policy, f.policy_digest, &f.intent, &f.worker)
+                .expect("fused license verification should succeed");
 
         let elapsed = start.elapsed();
         let allocs = ALLOC_COUNT.load(Ordering::SeqCst);

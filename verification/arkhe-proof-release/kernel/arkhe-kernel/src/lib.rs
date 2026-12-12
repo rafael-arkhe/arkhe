@@ -393,10 +393,7 @@ impl<R: PolicyResolver> ContainmentGate<R> {
                     .map_err(str::to_owned)?;
                     (digest, None)
                 }
-                (
-                    FormalPredicate::PaymentMandate(spec),
-                    ProofCarryingOutput::PaymentMandate(p),
-                ) => {
+                (FormalPredicate::PaymentMandate(spec), ProofCarryingOutput::PaymentMandate(p)) => {
                     arkhe_verify_core::payment::verify(
                         p,
                         spec,

@@ -17,8 +17,9 @@ pub fn parse_public_key_hex(text: &str) -> Result<ml_dsa_65::PublicKey, VerifyEr
         .strip_prefix("0x")
         .or_else(|| text.strip_prefix("0X"))
         .unwrap_or(text);
-    let bytes = hex::decode(trimmed)
-        .map_err(|_| VerifyError::InvalidInput("trust root ML-DSA-65 public key is not hex".into()))?;
+    let bytes = hex::decode(trimmed).map_err(|_| {
+        VerifyError::InvalidInput("trust root ML-DSA-65 public key is not hex".into())
+    })?;
     let key_arr: [u8; ML_DSA_65_PUBLIC_KEY_LEN] = bytes.try_into().map_err(|_| {
         VerifyError::InvalidInput(format!(
             "trust root ML-DSA-65 public key must be {ML_DSA_65_PUBLIC_KEY_LEN} bytes"
@@ -62,7 +63,12 @@ pub fn verify_default(
     signature_hex: &str,
     public_key_hex: &str,
 ) -> Result<bool, VerifyError> {
-    verify_with_context(message, signature_hex, public_key_hex, DEFAULT_FIPS204_CONTEXT)
+    verify_with_context(
+        message,
+        signature_hex,
+        public_key_hex,
+        DEFAULT_FIPS204_CONTEXT,
+    )
 }
 
 #[cfg(test)]
@@ -80,8 +86,8 @@ mod tests {
         let sig = sk.try_sign_with_seed(&[0u8; 32], msg, ctx).expect("sign");
         let sig_hex = hex::encode(sig);
 
-        assert_eq!(verify_with_context(msg, &sig_hex, &pk_hex, ctx).unwrap(), true);
-        assert_eq!(verify_with_context(msg, &sig_hex, &pk_hex, &[]).unwrap(), false);
-        assert_eq!(verify_with_context(b"tampered", &sig_hex, &pk_hex, ctx).unwrap(), false);
+        assert!(verify_with_context(msg, &sig_hex, &pk_hex, ctx).unwrap());
+        assert!(!verify_with_context(msg, &sig_hex, &pk_hex, &[]).unwrap());
+        assert!(!verify_with_context(b"tampered", &sig_hex, &pk_hex, ctx).unwrap());
     }
 }

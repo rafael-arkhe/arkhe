@@ -1,6 +1,4 @@
-use arkhe_core::formal_proof::{
-    LicenseInput, LicenseOutput, LicenseProof, ProofCarryingOutput,
-};
+use arkhe_core::formal_proof::{LicenseInput, LicenseOutput, LicenseProof, ProofCarryingOutput};
 use arkhe_core::Digest32;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering};

@@ -586,8 +586,8 @@ impl SqliteDispatchJournal {
                     reply,
                 } => {
                     let slot = (caller.clone(), operation);
-                    let Some(owner) = lookup_owner(&self.owners, &staged_owners, &slot)
-                        .map(str::to_owned)
+                    let Some(owner) =
+                        lookup_owner(&self.owners, &staged_owners, &slot).map(str::to_owned)
                     else {
                         pending_replies.push(PendingReply::Complete(
                             reply,
@@ -632,7 +632,9 @@ impl SqliteDispatchJournal {
                         break;
                     }
                     let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        transact_authenticated_in_tx(&tx, &caller, operation, binding, nonce, effect)
+                        transact_authenticated_in_tx(
+                            &tx, &caller, operation, binding, nonce, effect,
+                        )
                     }))
                     .unwrap_or_else(|payload| {
                         let msg = if let Some(s) = payload.downcast_ref::<&str>() {
@@ -646,8 +648,7 @@ impl SqliteDispatchJournal {
                     });
                     match finish_savepoint(&tx, res) {
                         Ok(res) => {
-                            pending_replies
-                                .push(PendingReply::TransactAuthenticated(reply, res));
+                            pending_replies.push(PendingReply::TransactAuthenticated(reply, res));
                         }
                         Err(fatal) => {
                             let _ = reply.send(Err(fatal.clone()));

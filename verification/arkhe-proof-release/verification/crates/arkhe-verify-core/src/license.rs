@@ -75,10 +75,7 @@ fn expression_allowed(text: &str, policy: &LicensePolicy) -> Result<bool, &'stat
     }))
 }
 
-fn check_evaluate_bounds(
-    input: &LicenseInput,
-    policy: &LicensePolicy,
-) -> Result<(), &'static str> {
+fn check_evaluate_bounds(input: &LicenseInput, policy: &LicensePolicy) -> Result<(), &'static str> {
     if policy.version != 1 || policy.require_zk {
         return Err("unsupported license policy or required ZK backend unavailable");
     }

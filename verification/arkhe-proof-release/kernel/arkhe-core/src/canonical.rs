@@ -197,10 +197,7 @@ pub fn hash_into<T: Serialize + ?Sized>(
 
 /// Hash `domain` followed by the AKG-CBOR-v1 encoding of `value` directly into
 /// a `blake3::Hasher`.
-pub fn digest<T: Serialize + ?Sized>(
-    domain: &[u8],
-    value: &T,
-) -> Result<Digest32, CanonicalError> {
+pub fn digest<T: Serialize + ?Sized>(domain: &[u8], value: &T) -> Result<Digest32, CanonicalError> {
     let mut hasher = blake3::Hasher::new();
     hasher.update(domain);
     hash_into(&mut hasher, value)?;
@@ -446,12 +443,12 @@ impl<'a, S: Sink + ?Sized> ser::Serializer for CanonicalSerializer<'a, S> {
 
     fn serialize_i128(self, v: i128) -> Result<(), CanonicalError> {
         if v >= 0 {
-            let n = u64::try_from(v)
-                .map_err(|_| CanonicalError::new("integer out of u64 range"))?;
+            let n =
+                u64::try_from(v).map_err(|_| CanonicalError::new("integer out of u64 range"))?;
             head_sink(0, n, self.sink);
         } else {
-            let n = i64::try_from(v)
-                .map_err(|_| CanonicalError::new("integer out of i64 range"))?;
+            let n =
+                i64::try_from(v).map_err(|_| CanonicalError::new("integer out of i64 range"))?;
             head_sink(1, (-1 - n) as u64, self.sink);
         }
         Ok(())
@@ -726,11 +723,9 @@ impl<'a, S: Sink + ?Sized> SeqSerializer<'a, S> {
                 *written += 1;
                 Ok(())
             }
-            SeqMode::DigestBuffered { buf } => {
-                value.serialize(DigestByteSerializer {
-                    sink: &mut VecSink(buf),
-                })
-            }
+            SeqMode::DigestBuffered { buf } => value.serialize(DigestByteSerializer {
+                sink: &mut VecSink(buf),
+            }),
             SeqMode::ArrayFixed {
                 child_field,
                 written,
@@ -761,7 +756,9 @@ impl<'a, S: Sink + ?Sized> SeqSerializer<'a, S> {
     fn finish(self) -> Result<(), CanonicalError> {
         match self.mode {
             SeqMode::DigestFixed { expected, written }
-            | SeqMode::ArrayFixed { expected, written, .. } => {
+            | SeqMode::ArrayFixed {
+                expected, written, ..
+            } => {
                 if written != expected {
                     return Err(CanonicalError::new(
                         "sequence length did not match declared length",
@@ -788,7 +785,10 @@ impl<S: Sink + ?Sized> ser::SerializeSeq for SeqSerializer<'_, S> {
     type Error = CanonicalError;
 
     #[inline]
-    fn serialize_element<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), CanonicalError> {
+    fn serialize_element<T: ?Sized + Serialize>(
+        &mut self,
+        value: &T,
+    ) -> Result<(), CanonicalError> {
         self.push_element(value)
     }
 
@@ -802,7 +802,10 @@ impl<S: Sink + ?Sized> ser::SerializeTuple for SeqSerializer<'_, S> {
     type Error = CanonicalError;
 
     #[inline]
-    fn serialize_element<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), CanonicalError> {
+    fn serialize_element<T: ?Sized + Serialize>(
+        &mut self,
+        value: &T,
+    ) -> Result<(), CanonicalError> {
         self.push_element(value)
     }
 
@@ -902,7 +905,8 @@ impl<'a, S: Sink + ?Sized> ser::Serializer for DigestByteSerializer<'a, S> {
     }
 
     fn serialize_i128(self, v: i128) -> Result<(), CanonicalError> {
-        let n = u64::try_from(v).map_err(|_| CanonicalError::new("expected unsigned digest byte"))?;
+        let n =
+            u64::try_from(v).map_err(|_| CanonicalError::new("expected unsigned digest byte"))?;
         self.sink.write_byte(n as u8);
         Ok(())
     }
@@ -1409,7 +1413,10 @@ mod tests {
             "MIT".to_owned(),
             BTreeSet::from(["attribution".to_owned(), "notice".to_owned()]),
         );
-        obligations.insert("Apache-2.0".to_owned(), BTreeSet::from(["notice".to_owned()]));
+        obligations.insert(
+            "Apache-2.0".to_owned(),
+            BTreeSet::from(["notice".to_owned()]),
+        );
         let license_policy = LicensePolicy {
             version: 1,
             obligations,
@@ -1639,8 +1646,32 @@ mod tests {
         assert!(digest(b"DOMAIN\0", &42.25f64).is_err());
 
         // Extreme integers and negative values.
-        assert_equiv(b"D\0", &(0u64, 23u64, 24u64, 255u64, 256u64, 65535u64, 65536u64, u32::MAX, u64::MAX));
-        assert_equiv(b"D\0", &(-1i64, -24i64, -25i64, -256i64, -65536i64, i64::MIN, i64::MAX));
+        assert_equiv(
+            b"D\0",
+            &(
+                0u64,
+                23u64,
+                24u64,
+                255u64,
+                256u64,
+                65535u64,
+                65536u64,
+                u32::MAX,
+                u64::MAX,
+            ),
+        );
+        assert_equiv(
+            b"D\0",
+            &(
+                -1i64,
+                -24i64,
+                -25i64,
+                -256i64,
+                -65536i64,
+                i64::MIN,
+                i64::MAX,
+            ),
+        );
 
         // Unit, unit struct, tuple struct, externally/internally/adjacently tagged enums.
         #[derive(Serialize)]
@@ -1739,7 +1770,15 @@ mod tests {
             (0..=255u8).collect(),
             (0..4095usize).map(|i| (i % 256) as u8).collect(),
             (0..4096usize).map(|i| ((i * 7) % 256) as u8).collect(),
-            (0..4097usize).map(|i| if i % 2 == 0 { (i % 24) as u8 } else { 24 + (i % 232) as u8 }).collect(),
+            (0..4097usize)
+                .map(|i| {
+                    if i % 2 == 0 {
+                        (i % 24) as u8
+                    } else {
+                        24 + (i % 232) as u8
+                    }
+                })
+                .collect(),
             (0..9000usize).map(|i| (255 - (i % 256)) as u8).collect(),
         ];
 

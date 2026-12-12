@@ -8,7 +8,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use arkhe_evidence::{
-    spawn_isolated_daemon, EvidentialAnchor, EvidentialClient, FileWitnessAnchor,
+    generate_and_save_keypair, spawn_isolated_daemon, EvidentialAnchor, EvidentialClient,
+    FileWitnessAnchor, PeerCredPolicy,
 };
 
 fn percentile(sorted: &[Duration], pct: f64) -> Duration {
@@ -29,11 +30,16 @@ async fn main() {
     {
         let dir = tempfile::tempdir().expect("tempdir");
         let wal_path = dir.path().join("bench200.wal.jsonl");
+        let key_path = dir.path().join("bench200.ml-dsa-65.key");
         let sock_path = dir.path().join("bench200.sock");
         let anchor_path = dir.path().join("bench200.anchor.jsonl");
-        let anchor: Arc<dyn EvidentialAnchor> = Arc::new(FileWitnessAnchor::new(anchor_path));
+        let pinned_pk_hex = generate_and_save_keypair(&key_path).expect("generate keypair");
+        let policy = PeerCredPolicy::current_uid().expect("current uid policy");
+        let anchor: Arc<dyn EvidentialAnchor> =
+            Arc::new(FileWitnessAnchor::new(anchor_path, pinned_pk_hex));
 
-        let handle = spawn_isolated_daemon(wal_path, sock_path, anchor, 1).expect("spawn daemon");
+        let handle = spawn_isolated_daemon(wal_path, key_path, sock_path, anchor, 1, policy)
+            .expect("spawn daemon");
         let client = handle.client();
 
         let mut samples = Vec::with_capacity(200);
@@ -60,11 +66,16 @@ async fn main() {
     {
         let dir = tempfile::tempdir().expect("tempdir");
         let wal_path = dir.path().join("bench500.wal.jsonl");
+        let key_path = dir.path().join("bench500.ml-dsa-65.key");
         let sock_path = dir.path().join("bench500.sock");
         let anchor_path = dir.path().join("bench500.anchor.jsonl");
-        let anchor: Arc<dyn EvidentialAnchor> = Arc::new(FileWitnessAnchor::new(anchor_path));
+        let pinned_pk_hex = generate_and_save_keypair(&key_path).expect("generate keypair");
+        let policy = PeerCredPolicy::current_uid().expect("current uid policy");
+        let anchor: Arc<dyn EvidentialAnchor> =
+            Arc::new(FileWitnessAnchor::new(anchor_path, pinned_pk_hex));
 
-        let handle = spawn_isolated_daemon(wal_path, sock_path, anchor, 1).expect("spawn daemon");
+        let handle = spawn_isolated_daemon(wal_path, key_path, sock_path, anchor, 1, policy)
+            .expect("spawn daemon");
         let client = handle.client();
 
         let mut early = Vec::new();
@@ -115,11 +126,16 @@ async fn main() {
     {
         let dir = tempfile::tempdir().expect("tempdir");
         let wal_path = dir.path().join("bench_conc.wal.jsonl");
+        let key_path = dir.path().join("bench_conc.ml-dsa-65.key");
         let sock_path = dir.path().join("bench_conc.sock");
         let anchor_path = dir.path().join("bench_conc.anchor.jsonl");
-        let anchor: Arc<dyn EvidentialAnchor> = Arc::new(FileWitnessAnchor::new(anchor_path));
+        let pinned_pk_hex = generate_and_save_keypair(&key_path).expect("generate keypair");
+        let policy = PeerCredPolicy::current_uid().expect("current uid policy");
+        let anchor: Arc<dyn EvidentialAnchor> =
+            Arc::new(FileWitnessAnchor::new(anchor_path, pinned_pk_hex));
 
-        let handle = spawn_isolated_daemon(wal_path, sock_path, anchor, 1).expect("spawn daemon");
+        let handle = spawn_isolated_daemon(wal_path, key_path, sock_path, anchor, 1, policy)
+            .expect("spawn daemon");
         let writer_client = handle.client();
         let reader_client = handle.client();
         let done = Arc::new(AtomicBool::new(false));

@@ -35,7 +35,7 @@ use rmcp::model::{
     PaginatedRequestParams, ServerCapabilities, ServerInfo, Tool,
 };
 use rmcp::service::RequestContext;
-use rmcp::{tool, tool_handler, tool_router, ErrorData as McpError, RoleServer, ServerHandler};
+use rmcp::{tool, tool_router, ErrorData as McpError, RoleServer, ServerHandler};
 
 use crate::tools::{
     self, AttestationArgs, ConsistencyArgs, InclusionArgs, MlDsa65SignatureArgs, RekorSetArgs,

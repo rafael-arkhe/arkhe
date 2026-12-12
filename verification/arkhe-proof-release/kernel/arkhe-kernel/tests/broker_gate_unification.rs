@@ -725,7 +725,7 @@ async fn execute_invokes_authenticated_policy_request_once() {
     let exec_calls = Arc::new(AtomicUsize::new(0));
     let mut broker = CapabilityBroker::new(
         ContainmentGate::new(AuthenticatedResolver::new(AllowResolver, f.ctx.clone())),
-        SqliteDispatchJournal::open(&path).unwrap(),
+        AsyncSqliteDispatchJournal::open(&path).unwrap(),
         CountingExecutor {
             calls: exec_calls.clone(),
         },
@@ -757,7 +757,7 @@ async fn execute_authenticated_local_invokes_authenticated_policy_request_once()
         .unwrap();
     let mut broker = CapabilityBroker::new(
         ContainmentGate::new(AuthenticatedResolver::new(AllowResolver, f.ctx.clone())),
-        SqliteDispatchJournal::open(&path).unwrap(),
+        AsyncSqliteDispatchJournal::open(&path).unwrap(),
         CountingExecutor {
             calls: Arc::new(AtomicUsize::new(0)),
         },
@@ -796,7 +796,7 @@ async fn execute_payment_invokes_formal_proof_once() {
         ContainmentGate::new(PaymentResolver {
             predicate: f.predicate.clone(),
         }),
-        SqliteDispatchJournal::open(&path).unwrap(),
+        AsyncSqliteDispatchJournal::open(&path).unwrap(),
         CountingExecutor {
             calls: exec_calls.clone(),
         },
@@ -961,7 +961,7 @@ async fn benchmark_broker_entrypoints_with_simulated_io_delay() {
             AllowResolver,
             f_exec.ctx.clone(),
         )),
-        SqliteDispatchJournal::open(&path_exec).unwrap(),
+        AsyncSqliteDispatchJournal::open(&path_exec).unwrap(),
         CountingExecutor {
             calls: Arc::new(AtomicUsize::new(0)),
         },
@@ -991,7 +991,7 @@ async fn benchmark_broker_entrypoints_with_simulated_io_delay() {
             AllowResolver,
             f_local.ctx.clone(),
         )),
-        SqliteDispatchJournal::open(&path_local).unwrap(),
+        AsyncSqliteDispatchJournal::open(&path_local).unwrap(),
         CountingExecutor {
             calls: Arc::new(AtomicUsize::new(0)),
         },
@@ -1021,7 +1021,7 @@ async fn benchmark_broker_entrypoints_with_simulated_io_delay() {
         ContainmentGate::new(PaymentResolver {
             predicate: f_pay.predicate.clone(),
         }),
-        SqliteDispatchJournal::open(&path_pay).unwrap(),
+        AsyncSqliteDispatchJournal::open(&path_pay).unwrap(),
         CountingExecutor {
             calls: Arc::new(AtomicUsize::new(0)),
         },

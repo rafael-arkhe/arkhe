@@ -67,10 +67,9 @@ pub fn inspect(bytes: &[u8]) -> Result<Value, VerifyError> {
     let header = match parse_gguf_header(bytes) {
         Ok(h) if h.version == 3 => h,
         Ok(_)
-        | Err(
-            GgufHeaderError::InvalidMagic { .. }
-            | GgufHeaderError::UnsupportedVersion { .. },
-        ) => return Err(reject(1, "expected GGUF v3 little-endian")),
+        | Err(GgufHeaderError::InvalidMagic { .. } | GgufHeaderError::UnsupportedVersion { .. }) => {
+            return Err(reject(1, "expected GGUF v3 little-endian"))
+        }
         Err(
             GgufHeaderError::TruncatedCounts { version, .. }
             | GgufHeaderError::NegativeTensorCount { version, .. }

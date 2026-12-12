@@ -7,7 +7,9 @@ use arkhe_core::{
 use arkhe_verify_core::{
     memo_reconciliation::{MemoBundle, MemoEvidence, MemoObservation},
     mmr::{profile::PROFILE_DIGEST_HEX, ProofStep},
-    reconciliation::{self, Bundle, Decision, Input, Invoice, Record, Rule, Status, Transfer, Trust},
+    reconciliation::{
+        self, Bundle, Decision, Input, Invoice, Record, Rule, Status, Transfer, Trust,
+    },
 };
 use serde::Serialize;
 

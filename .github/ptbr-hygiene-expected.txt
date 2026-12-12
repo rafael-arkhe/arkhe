@@ -42,7 +42,6 @@ pt-pt-term:arkhe-ui/src/app/gguf-adapter.ts
 pt-pt-term:arkhe-ui/src/app/hashtree-updater-guest.ts
 pt-pt-term:arkhe-ui/src/app/intake-parser.test.ts
 pt-pt-term:arkhe-ui/src/app/intake-parser.ts
-pt-pt-term:arkhe-ui/src/app/ovb-app.test.tsx
 pt-pt-term:arkhe-ui/src/app/sample-fixture.ts
 pt-pt-term:arkhe-ui/src/app/trust-root-store.test.ts
 pt-pt-term:arkhe-ui/src/app/trust-root-store.ts
@@ -65,7 +64,6 @@ pt-pt-term:arkhe-ui/src/components/shell/text.ts
 pt-pt-term:arkhe-ui/src/i18n/i18n.test.tsx
 pt-pt-term:arkhe-ui/src/i18n/pt-BR.test.ts
 pt-pt-term:arkhe-ui/src/i18n/pt-PT.ts
-pt-pt-term:arkhe-ui/test/app-accessibility.test.tsx
 pt-pt-term:arkhe-ui/test/app-gguf-picker.test.tsx
 pt-pt-term:arkhe-ui/test/app-intake.test.tsx
 pt-pt-term:arkhe-ui/test/app-model-attestation.test.tsx

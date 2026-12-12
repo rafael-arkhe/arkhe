@@ -188,9 +188,7 @@ pub struct CapabilityBroker<R: PolicyResolver, J: AsyncDispatchJournal, X: Capab
     journal: J,
     executor: X,
 }
-impl<R: PolicyResolver, J: AsyncDispatchJournal, X: CapabilityExecutor>
-    CapabilityBroker<R, J, X>
-{
+impl<R: PolicyResolver, J: AsyncDispatchJournal, X: CapabilityExecutor> CapabilityBroker<R, J, X> {
     pub fn new(gate: ContainmentGate<R>, journal: J, executor: X) -> Self {
         Self {
             gate,

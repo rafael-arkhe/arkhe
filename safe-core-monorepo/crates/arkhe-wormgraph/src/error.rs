@@ -63,4 +63,8 @@ pub enum WormGraphError {
         /// Motivo detalhado da rejeição.
         reason: String,
     },
+
+    /// Falha ao gerar ou validar uma prova `AKG-MMR-v2`.
+    #[error("falha de prova MMR: {0}")]
+    Mmr(#[from] arkhe_mmr::MmrError),
 }

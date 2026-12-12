@@ -242,12 +242,9 @@ pub fn verify_signature(args: SignatureArgs) -> ToolOutcome {
     };
 
     let result = match args.suite.trim() {
-        "" => arkhe_verify::verify_signature(
-            &message,
-            &signature,
-            &args.public_key_hex,
-            &trust_root,
-        ),
+        "" => {
+            arkhe_verify::verify_signature(&message, &signature, &args.public_key_hex, &trust_root)
+        }
         "v1-classic" => arkhe_verify::verify_signature_for_suite(
             CryptoSuite::V1Classic,
             &message,
@@ -265,7 +262,9 @@ pub fn verify_signature(args: SignatureArgs) -> ToolOutcome {
         other => {
             return invalid(
                 "suite",
-                &format!("suíte criptográfica não suportada: `{other}` (use `v1-classic` ou `v2-pqc`)"),
+                &format!(
+                    "suíte criptográfica não suportada: `{other}` (use `v1-classic` ou `v2-pqc`)"
+                ),
             );
         }
     };
@@ -307,16 +306,22 @@ pub fn verify_ml_dsa_65(args: MlDsa65SignatureArgs) -> ToolOutcome {
             &trust_root,
         ))
     } else {
-        let context = match decode_hex(&args.fips204_context_hex) {
+        let context_bytes = match decode_hex(&args.fips204_context_hex) {
             Ok(context) => context,
             Err(err) => return invalid("fips204_context_hex", &err.to_string()),
+        };
+        let Some(context) = arkhe_verify::Fips204Context::from_bytes(&context_bytes) else {
+            return invalid(
+                "fips204_context_hex",
+                "contexto FIPS 204 não registrado no registro canônico",
+            );
         };
         report(&arkhe_verify::verify_ml_dsa_65_with_context(
             &message,
             &signature,
             &args.public_key_hex,
             &trust_root,
-            &context,
+            context,
         ))
     }
 }

@@ -69,8 +69,7 @@ fn cache_entry(fetched_at: u64) -> CachedCollateral {
 
 fn sibling_golden_vectors_path() -> Option<PathBuf> {
     let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let candidate = manifest_dir
-        .join("../../../../quadratic-agi/tests/golden_vectors.json");
+    let candidate = manifest_dir.join("../../../../quadratic-agi/tests/golden_vectors.json");
     if candidate.is_file() {
         Some(candidate)
     } else {
@@ -80,12 +79,24 @@ fn sibling_golden_vectors_path() -> Option<PathBuf> {
 
 #[test]
 fn fips204_context_registry_covers_all_normative_domains() {
-    assert_eq!(Fips204Context::LegacyEmpty.as_bytes(), FIPS204_CTX_LEGACY_EMPTY);
-    assert_eq!(Fips204Context::WormgraphV1.as_bytes(), FIPS204_CTX_WORMGRAPH_V1);
-    assert_eq!(Fips204Context::EvidentialV2.as_bytes(), FIPS204_CTX_EVIDENTIAL_V2);
+    assert_eq!(
+        Fips204Context::LegacyEmpty.as_bytes(),
+        FIPS204_CTX_LEGACY_EMPTY
+    );
+    assert_eq!(
+        Fips204Context::WormgraphV1.as_bytes(),
+        FIPS204_CTX_WORMGRAPH_V1
+    );
+    assert_eq!(
+        Fips204Context::EvidentialV2.as_bytes(),
+        FIPS204_CTX_EVIDENTIAL_V2
+    );
     assert_eq!(Fips204Context::AfirV2.as_bytes(), FIPS204_CTX_AFIR_V2);
     assert_eq!(Fips204Context::Rfc0002V1.as_bytes(), FIPS204_CTX_RFC0002_V1);
-    assert_eq!(Fips204Context::C2paClaimV1.as_bytes(), FIPS204_CTX_C2PA_CLAIM_V1);
+    assert_eq!(
+        Fips204Context::C2paClaimV1.as_bytes(),
+        FIPS204_CTX_C2PA_CLAIM_V1
+    );
 
     for ctx in Fips204Context::ALL {
         assert!(Fips204Context::is_registered(ctx.as_bytes()));
@@ -106,34 +117,23 @@ fn golden_v2_ml_dsa_65_contexts_and_tee_policies_hold_standalone() {
         .try_sign_with_seed(&[0x22u8; 32], payload, Fips204Context::AfirV2.as_bytes())
         .expect("assinatura AFiR");
 
-    let ok_report = verify_ml_dsa_65_with_context(
-        payload,
-        &sig,
-        &pk_hex,
-        &trust,
-        Fips204Context::AfirV2,
+    let ok_report =
+        verify_ml_dsa_65_with_context(payload, &sig, &pk_hex, &trust, Fips204Context::AfirV2);
+    assert!(
+        ok_report.ok,
+        "AFiR válida deve passar: {:?}",
+        ok_report.error
     );
-    assert!(ok_report.ok, "AFiR válida deve passar: {:?}", ok_report.error);
     assert!(ok_report.trusted);
 
-    let wrong_ctx = verify_ml_dsa_65_with_context(
-        payload,
-        &sig,
-        &pk_hex,
-        &trust,
-        Fips204Context::EvidentialV2,
-    );
+    let wrong_ctx =
+        verify_ml_dsa_65_with_context(payload, &sig, &pk_hex, &trust, Fips204Context::EvidentialV2);
     assert!(!wrong_ctx.ok, "contexto FIPS 204 divergente deve falhar");
 
     let mut tampered = payload.to_vec();
     tampered[0] ^= 0xFF;
-    let tampered_report = verify_ml_dsa_65_with_context(
-        &tampered,
-        &sig,
-        &pk_hex,
-        &trust,
-        Fips204Context::AfirV2,
-    );
+    let tampered_report =
+        verify_ml_dsa_65_with_context(&tampered, &sig, &pk_hex, &trust, Fips204Context::AfirV2);
     assert!(!tampered_report.ok, "payload adulterado deve falhar");
 
     // 2. Contexto legado vazio continua aceito pela suíte V2Pqc durante a transição.
@@ -150,7 +150,12 @@ fn golden_v2_ml_dsa_65_contexts_and_tee_policies_hold_standalone() {
     let stale_fetched = now - (3601 * 1_000_000);
 
     assert!(matches!(
-        select_collateral(Err("offline".into()), Some(cache_entry(stale_fetched)), ttl, now),
+        select_collateral(
+            Err("offline".into()),
+            Some(cache_entry(stale_fetched)),
+            ttl,
+            now
+        ),
         Err(TeeError::StaleCollateralRejected {
             age_secs: 3601,
             ttl_secs: 3600,
@@ -292,9 +297,8 @@ fn cross_repo_golden_vectors_v2_json_matches_arkhe_verifiers() {
                         decode_hex(v["input"]["fips204_context_hex"].as_str().unwrap()).unwrap();
                     let sig_arr: [u8; ML_DSA_65_SIGNATURE_LEN] = sig.try_into().unwrap();
                     let pk_arr: [u8; ML_DSA_65_PUBLIC_KEY_LEN] = pk.try_into().unwrap();
-                    let ok =
-                        verify_ml_dsa_65_with_context_bytes(&payload, &sig_arr, &pk_arr, &ctx)
-                            .is_ok();
+                    let ok = verify_ml_dsa_65_with_context_bytes(&payload, &sig_arr, &pk_arr, &ctx)
+                        .is_ok();
                     assert_eq!(
                         ok,
                         v["expected_output"]["signature_valid"].as_bool().unwrap(),

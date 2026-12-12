@@ -119,7 +119,7 @@ export function serializeOvbReportToCliJson(report: OvbVerificationReport): stri
 }
 
 /**
- * Constrói um nome de ficheiro determinístico para o relatório JSON exportado.
+ * Constrói um nome de arquivo determinístico para o relatório JSON exportado.
  */
 export function buildOvbReportFilename(bundleName: string): string {
   const trimmed = bundleName.trim();
@@ -129,7 +129,7 @@ export function buildOvbReportFilename(bundleName: string): string {
 }
 
 /**
- * Descarrega localmente o relatório `.ovb` como ficheiro `.json` sem chamadas
+ * Baixa localmente o relatório `.ovb` como arquivo `.json` sem chamadas
  * de rede.
  */
 export function downloadOvbReportJson(

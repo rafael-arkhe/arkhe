@@ -98,7 +98,9 @@ pub fn verify_proof(
             .and_then(|s| s.parse::<usize>().ok())
             .ok_or_else(|| VerifyError::InvalidInput("invalid bag peak direction".into()))?;
         if idx >= layout.len() || peaks[idx].is_some() {
-            return Err(VerifyError::InvalidInput("invalid or duplicate bag peak".into()));
+            return Err(VerifyError::InvalidInput(
+                "invalid or duplicate bag peak".into(),
+            ));
         }
         peaks[idx] = Some(step.hash);
     }
