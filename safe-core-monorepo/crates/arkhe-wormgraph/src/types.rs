@@ -11,7 +11,7 @@ use std::collections::BTreeSet;
 use arkhe_core::ArkheHash;
 use ed25519_dalek::{Signature as Ed25519Signature, Signer as _, SigningKey, VerifyingKey};
 use fips204::ml_dsa_65;
-use fips204::traits::{SerDes, Signer as _, Verifier as _};
+use fips204::traits::{SerDes, Signer as _};
 use serde::{Deserialize, Serialize};
 
 const NODE_SIGNING_DOMAIN: &[u8] = b"arkhe-wormgraph/node-sign/v1";
