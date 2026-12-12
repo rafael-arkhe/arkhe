@@ -51,6 +51,18 @@ pub enum TeeError {
         reason: String,
     },
 
+    /// Strict verification rejected degraded or stale collateral (`degraded == true`
+    /// or `CollateralValidity::StaleCache`).
+    #[error("strict collateral policy rejected quote verification: {reason} (degraded={degraded}, validity={validity})")]
+    StrictCollateralRejected {
+        /// Human-readable cause of the strict policy rejection.
+        reason: String,
+        /// Whether collateral came from a degraded fallback instead of live PCCS.
+        degraded: bool,
+        /// Freshness classification (`fresh` or `stale-cache`).
+        validity: String,
+    },
+
     /// Reading or writing a collateral cache file failed.
     #[error("collateral cache I/O failed at {path}: {source}")]
     CacheIo {
