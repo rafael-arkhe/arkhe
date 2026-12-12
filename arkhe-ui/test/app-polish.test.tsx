@@ -265,26 +265,21 @@ describe('App polish — transições de estado, progresso, formatação pt-BR e
     click(updatesTrigger as HTMLButtonElement);
 
     const updateButton = container.querySelector<HTMLButtonElement>(
-      '[data-testid="btn-check-updates"]',
+      '[data-testid="updates-drawer-check-btn"]',
     ) as HTMLButtonElement;
     expect(updateButton).not.toBeNull();
 
     click(updateButton);
     await flushMicrotasks();
 
-    const updateCard = container.querySelector('[data-testid="update-result-available"]');
+    const updateCard = container.querySelector('[data-testid="updates-drawer-result-available"]');
     expect(updateCard).not.toBeNull();
     expect(updateCard?.textContent).not.toContain('2026-12-10T14:30:00Z');
     expect(updateCard?.textContent).toContain('2026');
-    expect(updateCard?.getAttribute('data-stale')).toBeNull();
 
-    // Segunda consulta mostra spinner, progressbar e marca resultado como desatualizado
+    // Segunda consulta mostra estado em andamento enquanto aguarda resposta
     click(updateButton);
-    expect(updateButton.getAttribute('aria-busy')).toBe('true');
-    expect(updateButton.querySelector('.app-spinner')).not.toBeNull();
-    expect(container.querySelector('[role="progressbar"]')).not.toBeNull();
-    expect(updateCard?.getAttribute('data-stale')).toBe('true');
-    expect(updateCard?.textContent).toContain('desatualizado');
+    expect(updateButton.disabled).toBe(true);
 
     await act(async () => {
       resolveSecondCheck({
@@ -302,10 +297,9 @@ describe('App polish — transições de estado, progresso, formatação pt-BR e
       await Promise.resolve();
     });
 
-    expect(updateButton.querySelector('.app-spinner')).toBeNull();
-    expect(container.querySelector('[role="progressbar"]')).toBeNull();
-    const currentCard = container.querySelector('[data-testid="update-result-current"]');
-    expect(currentCard?.getAttribute('data-stale')).toBeNull();
+    expect(updateButton.disabled).toBe(false);
+    const currentCard = container.querySelector('[data-testid="updates-drawer-result-current"]');
+    expect(currentCard).not.toBeNull();
     expect(currentCard?.textContent).toContain('não declarado');
   });
 });

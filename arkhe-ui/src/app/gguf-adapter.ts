@@ -85,6 +85,17 @@ export interface GgufHeaderReport {
   error: string | null;
 }
 
+/** Espelho de `arkhe_verify::gguf::GgufMetadataEntry`. */
+export interface GgufMetadataEntry {
+  key: string;
+  value_type: string;
+  value: string;
+  truncated: boolean;
+}
+
+/** Espelho de `arkhe_verify::gguf::GgufBindingMode`. */
+export type GgufBindingMode = 'full_payload' | 'streaming_digest';
+
 /** Espelho de `ModelInspection` em `src-tauri/src/lib.rs`. */
 export interface ModelInspection {
   /** O caminho lido, ecoado de volta pelo comando. */
@@ -93,6 +104,12 @@ export interface ModelInspection {
   /** `SHA-256(model)`, em hex minúsculo. */
   digest_hex: string;
   header: GgufHeaderReport;
+  /** Pares chave-valor extraídos em streaming limitado (opcional para compatibilidade). */
+  metadata_entries?: GgufMetadataEntry[];
+  /** `true` se os metadados atingiram teto de entradas ou orçamento de bytes. */
+  metadata_truncated?: boolean;
+  /** Erro de leitura do bloco de metadados, quando houver. */
+  metadata_error?: string | null;
 }
 
 /** Espelho de `arkhe_verify::report::Sha256Report`. */
@@ -116,6 +133,7 @@ export interface ModelAttestation {
   declared_payload_digest_hex: string | null;
   link: Sha256Report | null;
   payload_is_model: boolean;
+  binding_mode?: GgufBindingMode;
   attestation: AttestationReport;
   error: string | null;
 }
@@ -150,6 +168,49 @@ function numberOrNull(value: unknown): number | null {
 function parseOptionalString(value: unknown): { ok: true; value: string | null } | { ok: false } {
   if (value === null || value === undefined) return { ok: true, value: null };
   if (typeof value === 'string') return { ok: true, value };
+  return { ok: false };
+}
+
+function parseMetadataEntry(value: unknown): GgufMetadataEntry | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const raw = value as Record<string, unknown>;
+  if (
+    typeof raw.key !== 'string' ||
+    typeof raw.value_type !== 'string' ||
+    typeof raw.value !== 'string' ||
+    typeof raw.truncated !== 'boolean'
+  ) {
+    return null;
+  }
+  return {
+    key: raw.key,
+    value_type: raw.value_type,
+    value: raw.value,
+    truncated: raw.truncated,
+  };
+}
+
+function parseOptionalMetadataEntries(
+  value: unknown,
+): { ok: true; value: GgufMetadataEntry[] | undefined } | { ok: false } {
+  if (value === undefined) return { ok: true, value: undefined };
+  if (!Array.isArray(value)) return { ok: false };
+  const entries: GgufMetadataEntry[] = [];
+  for (const item of value) {
+    const parsed = parseMetadataEntry(item);
+    if (parsed === null) return { ok: false };
+    entries.push(parsed);
+  }
+  return { ok: true, value: entries };
+}
+
+function parseOptionalBindingMode(
+  value: unknown,
+): { ok: true; value: GgufBindingMode | undefined } | { ok: false } {
+  if (value === undefined) return { ok: true, value: undefined };
+  if (value === 'full_payload' || value === 'streaming_digest') {
+    return { ok: true, value };
+  }
   return { ok: false };
 }
 
@@ -252,12 +313,33 @@ export function parseInspection(value: unknown): ModelInspection | null {
     return null;
   }
 
-  return {
+  const parsedEntries = parseOptionalMetadataEntries(raw.metadata_entries);
+  if (!parsedEntries.ok) return null;
+
+  if (raw.metadata_truncated !== undefined && typeof raw.metadata_truncated !== 'boolean') {
+    return null;
+  }
+
+  const parsedMetadataError = parseOptionalString(raw.metadata_error);
+  if (!parsedMetadataError.ok) return null;
+
+  const result: ModelInspection = {
     path,
     bytes,
     digest_hex: digestHex,
     header,
   };
+  if (parsedEntries.value !== undefined) {
+    result.metadata_entries = parsedEntries.value;
+  }
+  if (raw.metadata_truncated !== undefined) {
+    result.metadata_truncated = raw.metadata_truncated;
+  }
+  if (raw.metadata_error !== undefined) {
+    result.metadata_error = parsedMetadataError.value;
+  }
+
+  return result;
 }
 
 /**
@@ -291,7 +373,8 @@ export function parseModelAttestation(value: unknown): ModelAttestation | null {
 
   const parsedDeclared = parseOptionalString(raw.declared_payload_digest_hex);
   const parsedError = parseOptionalString(raw.error);
-  if (!parsedDeclared.ok || !parsedError.ok) return null;
+  const parsedBindingMode = parseOptionalBindingMode(raw.binding_mode);
+  if (!parsedDeclared.ok || !parsedError.ok || !parsedBindingMode.ok) return null;
 
   let link: Sha256Report | null = null;
   if (raw.link !== null && raw.link !== undefined) {
@@ -299,7 +382,7 @@ export function parseModelAttestation(value: unknown): ModelAttestation | null {
     if (link === null) return null;
   }
 
-  return {
+  const result: ModelAttestation = {
     path,
     bytes,
     ok,
@@ -311,6 +394,10 @@ export function parseModelAttestation(value: unknown): ModelAttestation | null {
     attestation,
     error: parsedError.value,
   };
+  if (parsedBindingMode.value !== undefined) {
+    result.binding_mode = parsedBindingMode.value;
+  }
+  return result;
 }
 
 function formatTimeoutDuration(timeoutMs: number): string {
@@ -437,6 +524,7 @@ export interface GgufAttestationReport {
   declared_payload_digest_hex: string | null;
   link: Sha256Report | null;
   payload_is_model: boolean;
+  binding_mode?: GgufBindingMode;
   attestation: AttestationReport;
   error: string | null;
 }
@@ -493,7 +581,10 @@ export function parseModelAttestationReport(value: unknown): GgufAttestationRepo
     return null;
   }
 
-  return {
+  const parsedBindingMode = parseOptionalBindingMode(raw.binding_mode);
+  if (!parsedBindingMode.ok) return null;
+
+  const result: GgufAttestationReport = {
     ok: raw.ok,
     header,
     model_digest_hex: raw.model_digest_hex,
@@ -503,6 +594,10 @@ export function parseModelAttestationReport(value: unknown): GgufAttestationRepo
     attestation,
     error: typeof rawError === 'string' ? rawError : null,
   };
+  if (parsedBindingMode.value !== undefined) {
+    result.binding_mode = parsedBindingMode.value;
+  }
+  return result;
 }
 
 /**

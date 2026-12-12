@@ -62,6 +62,13 @@ import {
   VALID_SAMPLE_TRUST_ROOT_JSON,
 } from '../src/app/sample-fixtures';
 
+function must<T>(value: T | null | undefined): T {
+  if (value == null) {
+    throw new Error('Expected non-null value in test');
+  }
+  return value;
+}
+
 function setInputValue(input: HTMLInputElement | HTMLTextAreaElement, value: string): void {
   const proto =
     input instanceof HTMLTextAreaElement
@@ -170,7 +177,7 @@ describe('App semantics — landmarks, topbar adaptativa, gavetas e hierarquia d
     expect(container.querySelector('[data-testid="toggle-legacy-mode"]')).not.toBeNull();
     expect(container.querySelector('[data-testid="trust-root-topbar-trigger"]')).not.toBeNull();
     expect(container.querySelector('[data-testid="nav-gguf"]')).toBeNull();
-    expect(container.querySelector('[data-testid="updates-topbar-trigger"]')).toBeNull();
+    expect(container.querySelector('[data-testid="updates-topbar-trigger"]')).not.toBeNull();
 
     expect(container.textContent).not.toContain('npm run tauri:dev');
     expect(container.textContent).not.toContain('Procurar atualizações');
@@ -243,7 +250,7 @@ describe('App semantics — landmarks, topbar adaptativa, gavetas e hierarquia d
     click(navLegacy);
     const textarea = container.querySelector('main textarea') as HTMLTextAreaElement;
     setInputValue(textarea, '{}');
-    const verifyForm = textarea.closest('form') as HTMLFormElement;
+    const verifyForm = must(textarea.closest('form'));
     act(() => {
       verifyForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     });
@@ -257,7 +264,7 @@ describe('App semantics — landmarks, topbar adaptativa, gavetas e hierarquia d
     expect(container.querySelector('h1')?.textContent).toBe('Modelo GGUF');
 
     setInputValue(container.querySelector('#model-path') as HTMLInputElement, '/tmp/model.gguf');
-    const inspectForm = container.querySelector('#model-path')?.closest('form') as HTMLFormElement;
+    const inspectForm = must(container.querySelector('#model-path')?.closest('form'));
     act(() => {
       inspectForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     });
@@ -275,11 +282,13 @@ describe('App semantics — landmarks, topbar adaptativa, gavetas e hierarquia d
     expect(container.querySelector('#model-path')).not.toBeNull();
 
     const checkBtn = container.querySelector<HTMLButtonElement>(
-      '[data-testid="btn-check-updates"]',
+      '[data-testid="updates-drawer-check-btn"]',
     ) as HTMLButtonElement;
     click(checkBtn);
     await flushMicrotasks();
-    expect(container.querySelector('[data-testid="update-result-available"]')).not.toBeNull();
+    expect(
+      container.querySelector('[data-testid="updates-drawer-result-available"]'),
+    ).not.toBeNull();
 
     // Fechar gaveta com Escape
     act(() => {

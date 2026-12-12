@@ -188,6 +188,14 @@ describe('App accessibility — @arkhe/ui primitives, topbar tabs, drawers, and 
     expect(dropzone).not.toBeNull();
     expect(dropzone?.getAttribute('data-slot')).toBe('file-dropzone');
 
+    // Carrega o pacote de demonstração no modo empty-first para verificar resultados e reverificação
+    const sampleBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="btn-try-sample-ovb"]',
+    );
+    expect(sampleBtn).not.toBeNull();
+    click(sampleBtn as HTMLButtonElement);
+    await flushMicrotasks();
+
     // Botão de reverificação OVB e resultado geral
     const reverifyBtn = container.querySelector('[data-testid="btn-reverify-ovb"]');
     expect(reverifyBtn).not.toBeNull();
@@ -265,7 +273,7 @@ describe('App accessibility — @arkhe/ui primitives, topbar tabs, drawers, and 
     expect(browserRender.container.querySelector('[data-testid="nav-gguf"]')).toBeNull();
     expect(
       browserRender.container.querySelector('[data-testid="updates-topbar-trigger"]'),
-    ).toBeNull();
+    ).not.toBeNull();
     expect(
       browserRender.container.querySelector('[data-testid="trust-root-topbar-trigger"]'),
     ).not.toBeNull();

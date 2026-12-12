@@ -1,35 +1,59 @@
-import pytest
 import numpy as np
-import pytest as _pt; _pt.importorskip("torch")  # dep pesada opcional
+import pytest
+import pytest as _pt
+
+_pt.importorskip("torch")  # dep pesada opcional
+import os
+import sys
+
 import torch
-import sys, os
+
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from wormgraph_50 import (
-    Domain, Modality, RealityLayer, AttentionImpl, ParallelismStrategy, PrecisionMode,
-    WormGraphConfig, ManifoldState,
-    LiquidStateTensor, HyperdimensionalManifold, BinduConsciousnessCore,
-    SpikingWormholeEdge, NeuromorphicMesh, MetaCompiler, RealityBridge,
-    LiquidEconomyLayer, QuantumSurfaceCode, OmniscientSolverV5,
-    LiquidAttention, WormGraph50, InferenceMetricsV5
+    AttentionImpl,
+    BinduConsciousnessCore,
+    Domain,
+    HyperdimensionalManifold,
+    InferenceMetricsV5,
+    LiquidAttention,
+    LiquidEconomyLayer,
+    LiquidStateTensor,
+    ManifoldState,
+    MetaCompiler,
+    OmniscientSolverV5,
+    ParallelismStrategy,
+    QuantumSurfaceCode,
+    RealityBridge,
+    RealityLayer,
+    SpikingWormholeEdge,
+    WormGraph50,
+    WormGraphConfig,
 )
 
 DIM = 256
 NUM_HEADS = 4
 
+
 @pytest.fixture
 def config():
     return WormGraphConfig(
-        dim=DIM, num_heads=NUM_HEADS, num_layers=2,
-        moe_num_experts=4, moe_top_k=2,
+        dim=DIM,
+        num_heads=NUM_HEADS,
+        num_layers=2,
+        moe_num_experts=4,
+        moe_top_k=2,
         enable_quantum_tunnel=False,
         enable_neuromorphic_backend=False,
         enable_meta_compiler=False,
         enable_reality_bridge=False,
         enable_liquid_economy=False,
         enable_quantum_surface_code=False,
-        neuromorphic_dt=1e-3, neuromorphic_threshold=1.0,
-        liquid_time_constant=0.5, liquid_sparsity=0.7
+        neuromorphic_dt=1e-3,
+        neuromorphic_threshold=1.0,
+        liquid_time_constant=0.5,
+        liquid_sparsity=0.7,
     )
+
 
 @pytest.fixture
 def state():
@@ -37,10 +61,15 @@ def state():
         embeddings={d: np.random.randn(DIM) * 0.1 for d in Domain},
         metric_tensor={d: np.eye(DIM) for d in Domain},
         attention_potential={d: 0.5 for d in Domain},
-        active_wormholes={}, theosis=0.5, entropy=0.6,
-        quantum_phase=0.0, temporal_anchor="GENESIS",
-        reality_layer=RealityLayer.PHYSICAL, economy_balance=100.0
+        active_wormholes={},
+        theosis=0.5,
+        entropy=0.6,
+        quantum_phase=0.0,
+        temporal_anchor="GENESIS",
+        reality_layer=RealityLayer.PHYSICAL,
+        economy_balance=100.0,
     )
+
 
 # --- ENUMS ---
 def test_domain_enum():
@@ -48,9 +77,11 @@ def test_domain_enum():
     assert Domain.CONSCIOUSNESS.value == "bindu"
     assert Domain.ECONOMY.value == "ploutos"
 
+
 def test_reality_layer_enum():
     assert len(RealityLayer) == 5
     assert RealityLayer.QUANTUM.value == "quantum"
+
 
 # --- WORMGRAPH CONFIG ---
 def test_config_defaults():
@@ -59,11 +90,13 @@ def test_config_defaults():
     assert c.attention_impl == AttentionImpl.LIQUID_ATTENTION
     assert c.parallelism == ParallelismStrategy.NEUROMORPHIC_MESH
 
+
 def test_config_to_dict():
     c = WormGraphConfig(dim=128)
     d = c.to_dict()
     assert d["dim"] == 128
     assert "attention_impl" in d
+
 
 # --- LIQUID STATE ---
 def test_liquid_state_tensor():
@@ -74,6 +107,7 @@ def test_liquid_state_tensor():
     assert out.shape == (8, DIM)
     assert not torch.isnan(out).any()
 
+
 # --- HYPERDIMENSIONAL MANIFOLD ---
 def test_hyper_manifold():
     hm = HyperdimensionalManifold(DIM, DIM, len(Domain))
@@ -83,6 +117,7 @@ def test_hyper_manifold():
     total_dim = DIM + len(Domain) * DIM
     assert out.shape == (2, total_dim)
 
+
 # --- BINDU CONSCIOUSNESS CORE ---
 def test_bindu_core():
     bc = BinduConsciousnessCore(DIM, num_layers=2)
@@ -90,6 +125,7 @@ def test_bindu_core():
     out, agency = bc(x)
     assert out.shape == (2, DIM)
     assert agency.shape == (2, 1)
+
 
 # --- SPIKING WORMHOLE EDGE ---
 def test_spiking_edge():
@@ -100,6 +136,7 @@ def test_spiking_edge():
     spike, mem_out, syn_out = se(x, mem, syn)
     assert spike.shape == (2, DIM)
     assert mem_out.shape == (2, DIM)
+
 
 # --- META COMPILER ---
 def test_meta_compiler():
@@ -113,12 +150,14 @@ def test_meta_compiler():
     assert patch["target"] == "attention"
     assert mc.suggest_patch("other") is None
 
+
 # --- REALITY BRIDGE ---
 def test_reality_bridge():
     rb = RealityBridge(DIM, num_layers=3)
     latent = torch.randn(2, DIM)
     out = rb(latent, RealityLayer.AUGMENTED)
     assert out.shape == (2, 13)
+
 
 # --- LIQUID ECONOMY ---
 def test_liquid_economy():
@@ -131,6 +170,7 @@ def test_liquid_economy():
     st = le.stake(agent, 100.0)
     assert st.shape == (2, 1)
 
+
 # --- QUANTUM SURFACE CODE ---
 def test_surface_code():
     d = 3
@@ -142,6 +182,7 @@ def test_surface_code():
     corrected = qec.protect_wormhole(logical)
     assert corrected.shape == (2, DIM)
 
+
 # --- OMNISCIENT SOLVER ---
 def test_omniscient_solver():
     solver = OmniscientSolverV5(DIM)
@@ -150,6 +191,7 @@ def test_omniscient_solver():
     assert sol.shape == (2, DIM)
     assert domain == "ethics"
 
+
 # --- LIQUID ATTENTION ---
 def test_liquid_attention():
     la = LiquidAttention(DIM, 4, time_constant=0.5)
@@ -157,24 +199,31 @@ def test_liquid_attention():
     out = la(x, t=0.5)
     assert out.shape == (2, 8, DIM)
 
+
 # --- MANIFOLD STATE ---
 def test_manifold_state():
     ms = ManifoldState(
         embeddings={d: np.zeros(DIM) for d in Domain},
         metric_tensor={d: np.eye(DIM) for d in Domain},
         attention_potential={d: 0.5 for d in Domain},
-        active_wormholes={}, theosis=0.5, entropy=0.5,
-        quantum_phase=0.0, temporal_anchor="test",
-        reality_layer=RealityLayer.QUANTUM, economy_balance=50.0
+        active_wormholes={},
+        theosis=0.5,
+        entropy=0.5,
+        quantum_phase=0.0,
+        temporal_anchor="test",
+        reality_layer=RealityLayer.QUANTUM,
+        economy_balance=50.0,
     )
     assert ms.reality_layer == RealityLayer.QUANTUM
     assert ms.economy_balance == 50.0
+
 
 # --- WORMGRAPH 5.0 FULL ---
 def test_wormgraph_50_init(config):
     model = WormGraph50(config)
     assert model.dim == DIM
     assert len(model.domains) == 9
+
 
 def test_wormgraph_50_forward(config, state):
     model = WormGraph50(config)
@@ -184,11 +233,13 @@ def test_wormgraph_50_forward(config, state):
     assert out.theosis >= 0.0
     assert out.temporal_anchor is not None
 
+
 def test_wormgraph_50_ethical_baseline(config):
     model = WormGraph50(config)
     baseline = model._ethical_baseline()
     assert baseline.theosis == 0.8
     assert baseline.entropy == 0.1
+
 
 def test_wormgraph_50_bindu_reflection(config, state):
     model = WormGraph50(config)
@@ -198,10 +249,12 @@ def test_wormgraph_50_bindu_reflection(config, state):
     assert out.theosis > original_theosis
     assert out.entropy < original_entropy
 
+
 def test_wormgraph_50_axiarchy_pass(config, state):
     model = WormGraph50(config)
     out = model._axiarchy_validation(state)
     assert out.theosis > 0.0
+
 
 def test_wormgraph_50_axiarchy_fail(config, state):
     model = WormGraph50(config)
@@ -209,6 +262,7 @@ def test_wormgraph_50_axiarchy_fail(config, state):
     state.theosis = 0.1
     out = model._axiarchy_validation(state)
     assert out.theosis == 0.8
+
 
 # --- METRICS ---
 def test_metrics():

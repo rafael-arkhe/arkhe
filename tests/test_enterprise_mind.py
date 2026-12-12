@@ -1,5 +1,9 @@
 """Tests for Substrate 970 — Enterprise-Mind."""
-import sys, pytest
+
+import sys
+
+import pytest
+
 sys.path.insert(0, "substrates/970-enterprise-mind")
 from enterprise_mind import EnterpriseMind, EnterpriseSensor, EnterpriseSolution
 

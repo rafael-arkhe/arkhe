@@ -1,7 +1,11 @@
 """Tests for Substrate 972 — Internet-Cathedral."""
-import sys, pytest
+
+import sys
+
+import pytest
+
 sys.path.insert(0, "substrates/972-internet-cathedral")
-from internet_cathedral import InternetCathedralDeployer, DeployResult
+from internet_cathedral import InternetCathedralDeployer
 
 
 class TestInternetCathedral:

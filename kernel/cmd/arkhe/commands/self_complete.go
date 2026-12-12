@@ -3,8 +3,6 @@ package commands
 import (
 	"context"
 	"fmt"
-	"log"
-	"os"
 	"os/exec"
 	"time"
 
@@ -31,6 +29,8 @@ func selfCompleteRun(cmd *cobra.Command, args []string) error {
 	dryRun, _ := cmd.Flags().GetBool("dry-run")
 	loop, _ := cmd.Flags().GetBool("loop")
 	engineBin, _ := cmd.Flags().GetString("engine-bin")
+	out := cmd.OutOrStdout()
+	errOut := cmd.ErrOrStderr()
 
 	runSelfComplete := func() error {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
@@ -42,32 +42,32 @@ func selfCompleteRun(cmd *cobra.Command, args []string) error {
 		}
 
 		c := exec.CommandContext(ctx, engineBin, execArgs...)
-		c.Stdout = os.Stdout
-		c.Stderr = os.Stderr
+		c.Stdout = out
+		c.Stderr = errOut
 
-		fmt.Println("\u250c\u2500\u2500 ARKHE SELF-COMPLETION ENGINE \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2510")
+		fmt.Fprintln(out, "\u250c\u2500\u2500 ARKHE SELF-COMPLETION ENGINE \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2510")
 		if dryRun {
-			fmt.Println("\u2502  Mode: DRY RUN (no changes applied)              \u2502")
+			fmt.Fprintln(out, "\u2502  Mode: DRY RUN (no changes applied)              \u2502")
 		} else {
-			fmt.Println("\u2502  Mode: LIVE                                     \u2502")
+			fmt.Fprintln(out, "\u2502  Mode: LIVE                                     \u2502")
 		}
-		fmt.Printf("\u2502  Engine: %-44s\u2502\n", engineBin)
-		fmt.Println("\u2502  Phases:                                       \u2502")
-		fmt.Println("\u2502    1. Analyze gaps                             \u2502")
-		fmt.Println("\u2502    2. Generate Coq specs                       \u2502")
-		fmt.Println("\u2502    3. Prove correctness (ZK)                   \u2502")
-		fmt.Println("\u2502    4. Integrate proofs                          \u2502")
-		fmt.Println("\u2502    5. Hot-reload firmware                       \u2502")
-		fmt.Println("\u2514\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2518")
+		fmt.Fprintf(out, "\u2502  Engine: %-44s\u2502\n", engineBin)
+		fmt.Fprintln(out, "\u2502  Phases:                                       \u2502")
+		fmt.Fprintln(out, "\u2502    1. Analyze gaps                             \u2502")
+		fmt.Fprintln(out, "\u2502    2. Generate Coq specs                       \u2502")
+		fmt.Fprintln(out, "\u2502    3. Prove correctness (ZK)                   \u2502")
+		fmt.Fprintln(out, "\u2502    4. Integrate proofs                          \u2502")
+		fmt.Fprintln(out, "\u2502    5. Hot-reload firmware                       \u2502")
+		fmt.Fprintln(out, "\u2514\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2518")
 
 		return c.Run()
 	}
 
 	if loop {
-		fmt.Println("Self-complete loop started (24h interval). Press Ctrl+C to stop.")
+		fmt.Fprintln(out, "Self-complete loop started (24h interval). Press Ctrl+C to stop.")
 		for {
 			if err := runSelfComplete(); err != nil {
-				log.Printf("self-complete cycle failed: %v", err)
+				fmt.Fprintf(errOut, "self-complete cycle failed (engine %q): %v — verify the engine binary path and check --engine-bin\n", engineBin, err)
 			}
 			time.Sleep(24 * time.Hour)
 		}

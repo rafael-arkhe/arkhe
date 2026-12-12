@@ -113,7 +113,7 @@ describe('App Updates navigation mode & UpdatesPanel', () => {
       '[data-testid="updates-topbar-trigger"]',
     );
     expect(updatesTrigger).not.toBeNull();
-    expect(updatesTrigger?.textContent).toContain(EN.app.workflows.updates.navLabel);
+    expect(updatesTrigger?.textContent).toContain('v0.2.3');
     expect(updatesTrigger?.getAttribute('aria-expanded')).toBe('false');
     expect(container.querySelector('[data-testid="updates-drawer"]')).toBeNull();
     expect(mocks.checkForUpdate).not.toHaveBeenCalled();
@@ -125,7 +125,6 @@ describe('App Updates navigation mode & UpdatesPanel', () => {
     expect(drawer).not.toBeNull();
     expect(drawer?.getAttribute('role')).toBe('dialog');
     expect(drawer?.getAttribute('aria-modal')).toBe('true');
-    expect(container.querySelector('[data-testid="updates-panel"]')).not.toBeNull();
     expect(mocks.checkForUpdate).not.toHaveBeenCalled();
 
     // Focus trap cycles Tab/Shift+Tab inside the drawer
@@ -133,13 +132,18 @@ describe('App Updates navigation mode & UpdatesPanel', () => {
       '[data-testid="updates-drawer-close"]',
     );
     const checkBtn = container.querySelector<HTMLButtonElement>(
-      '[data-testid="btn-check-updates"]',
+      '[data-testid="updates-drawer-check-btn"]',
     );
     expect(closeBtn).not.toBeNull();
     expect(checkBtn).not.toBeNull();
 
+    const focusable = Array.from(
+      drawer?.querySelectorAll<HTMLElement>('button:not([disabled])') ?? [],
+    );
+    const lastFocusable = focusable[focusable.length - 1];
+
     act(() => {
-      checkBtn?.focus();
+      lastFocusable?.focus();
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
     });
     expect(document.activeElement).toBe(closeBtn);
@@ -150,7 +154,7 @@ describe('App Updates navigation mode & UpdatesPanel', () => {
         new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true }),
       );
     });
-    expect(document.activeElement).toBe(checkBtn);
+    expect(document.activeElement).toBe(lastFocusable);
 
     // Escape closes drawer and restores focus to trigger
     act(() => {
@@ -161,21 +165,7 @@ describe('App Updates navigation mode & UpdatesPanel', () => {
     expect(document.activeElement).toBe(updatesTrigger);
   });
 
-  it('hides the Updates topbar trigger in browser runtime and enforces mutual exclusion with Trust Roots drawer', () => {
-    mocks.updaterRuntimeAvailable.mockReturnValue(false);
-    const browserRender = render(
-      <LocaleProvider defaultLocale="en">
-        <App />
-      </LocaleProvider>,
-    );
-    expect(
-      browserRender.container.querySelector('[data-testid="updates-topbar-trigger"]'),
-    ).toBeNull();
-    expect(
-      browserRender.container.querySelector('[data-testid="trust-root-topbar-trigger"]'),
-    ).not.toBeNull();
-    cleanupAll();
-
+  it('enforces mutual exclusion between Updates drawer and Trust Roots drawer', () => {
     mocks.updaterRuntimeAvailable.mockReturnValue(true);
     const { container } = render(
       <LocaleProvider defaultLocale="en">
@@ -562,19 +552,10 @@ describe('App Updates navigation mode & UpdatesPanel', () => {
 
       const { container } = render(
         <LocaleProvider defaultLocale={locale}>
-          <App />
+          <UpdatesPanel />
         </LocaleProvider>,
       );
 
-      const updatesTrigger = container.querySelector<HTMLButtonElement>(
-        '[data-testid="updates-topbar-trigger"]',
-      );
-      expect(updatesTrigger?.textContent).toContain(catalog.app.workflows.updates.navLabel);
-      click(updatesTrigger as HTMLButtonElement);
-
-      expect(container.querySelector('[data-testid="updates-drawer"] h2')?.textContent).toBe(
-        catalog.app.workflows.updates.title,
-      );
       expect(
         container.querySelector('[data-testid="updates-control-card"]')?.textContent,
       ).toContain(catalog.app.updatesCard.title);

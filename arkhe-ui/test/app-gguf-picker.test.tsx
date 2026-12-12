@@ -80,6 +80,13 @@ vi.mock('../src/app/updater-adapter', async (importOriginal) => {
 
 import { App } from '../src/app/App';
 
+function must<T>(value: T | null | undefined): T {
+  if (value == null) {
+    throw new Error('Expected non-null value in test');
+  }
+  return value;
+}
+
 const VALID_INSPECTION: InspectionResult = {
   kind: 'inspected',
   inspection: {
@@ -124,7 +131,7 @@ describe('App — diálogo nativo GGUF e zona de drag-and-drop', () => {
     const { container } = render(<App />);
     await flushAsync();
 
-    click(container.querySelector('[data-testid="nav-gguf"]') as HTMLElement);
+    click(must(container.querySelector('[data-testid="nav-gguf"]')));
 
     const browseButton = container.querySelector<HTMLButtonElement>(
       '[data-testid="btn-gguf-browse"]',
@@ -156,7 +163,7 @@ describe('App — diálogo nativo GGUF e zona de drag-and-drop', () => {
     const { container } = render(<App />);
     await flushAsync();
 
-    click(container.querySelector('[data-testid="nav-gguf"]') as HTMLElement);
+    click(must(container.querySelector('[data-testid="nav-gguf"]')));
 
     const browseButton = container.querySelector<HTMLButtonElement>(
       '[data-testid="btn-gguf-browse"]',
@@ -188,9 +195,9 @@ describe('App — diálogo nativo GGUF e zona de drag-and-drop', () => {
     const { container } = render(<App />);
     await flushAsync();
 
-    click(container.querySelector('[data-testid="nav-gguf"]') as HTMLElement);
+    click(must(container.querySelector('[data-testid="nav-gguf"]')));
 
-    const dropzone = container.querySelector('[data-slot="gguf-dropzone"]') as HTMLElement;
+    const dropzone = must(container.querySelector('[data-slot="gguf-dropzone"]'));
     expect(dropzone.getAttribute('data-dragging')).toBe('false');
     expect(ggufMocks.lastDropHandlers).not.toBeNull();
 

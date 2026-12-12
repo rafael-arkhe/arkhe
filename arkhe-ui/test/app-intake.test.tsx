@@ -33,6 +33,13 @@ vi.mock('../src/app/updater-adapter', async (importOriginal) => {
 
 import { App } from '../src/app/App';
 
+function must<T>(value: T | null | undefined): T {
+  if (value == null) {
+    throw new Error('Expected non-null value in test');
+  }
+  return value;
+}
+
 const ATTESTATION_PAYLOAD = JSON.stringify({
   payload_b64: 'YXJ0aWZhY3QtMg==',
   payload_sha256_hex: 'a'.repeat(64),
@@ -124,7 +131,7 @@ describe('App — FileDropzone, auto-classificação e verificação JSON legada
 
     click(container.querySelector('[data-testid="toggle-legacy-mode"]') as HTMLElement);
 
-    const dropzone = container.querySelector('[data-slot="file-dropzone"]') as HTMLElement;
+    const dropzone = must(container.querySelector('[data-slot="file-dropzone"]'));
     dropFiles(dropzone, [
       new File([ATTESTATION_PAYLOAD], 'attestation.json', { type: 'application/json' }),
       new File([TRUST_ROOT_PAYLOAD], 'trust-root.json', { type: 'application/json' }),
@@ -136,7 +143,7 @@ describe('App — FileDropzone, auto-classificação e verificação JSON legada
     expect(container.textContent).toContain('Atestação');
     expect(container.textContent).toContain('Raiz de confiança');
 
-    const form = container.querySelector('main form') as HTMLElement;
+    const form = must(container.querySelector('main form'));
     act(() => {
       form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     });
@@ -150,13 +157,13 @@ describe('App — FileDropzone, auto-classificação e verificação JSON legada
     const { container } = render(<App />);
     await flushAsync();
 
-    click(container.querySelector('[data-testid="toggle-legacy-mode"]') as HTMLElement);
+    click(must(container.querySelector('[data-testid="toggle-legacy-mode"]')));
 
     const attestationTextarea = container.querySelector('main textarea') as HTMLTextAreaElement;
     expect(attestationTextarea).not.toBeNull();
     setTextareaValue(attestationTextarea, '{"edited":true}');
 
-    const form = container.querySelector('main form') as HTMLElement;
+    const form = must(container.querySelector('main form'));
     act(() => {
       form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     });
@@ -172,9 +179,9 @@ describe('App — FileDropzone, auto-classificação e verificação JSON legada
     const { container } = render(<App />);
     await flushAsync();
 
-    click(container.querySelector('[data-testid="toggle-legacy-mode"]') as HTMLElement);
+    click(must(container.querySelector('[data-testid="toggle-legacy-mode"]')));
 
-    const dropzone = container.querySelector('[data-slot="file-dropzone"]') as HTMLElement;
+    const dropzone = must(container.querySelector('[data-slot="file-dropzone"]'));
     dropFiles(dropzone, [
       new File(['PK\u0003\u0004zip'], 'pacote.ovb', { type: 'application/octet-stream' }),
     ]);
