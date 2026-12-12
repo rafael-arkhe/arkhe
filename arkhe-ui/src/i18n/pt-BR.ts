@@ -70,6 +70,11 @@ export const PT_BR: MessageCatalog = {
     },
   },
   app: {
+    documentTitles: {
+      ovb: 'Verificação Offline (.ovb) — Arkhe',
+      legacy: 'Atestação JSON legada — Arkhe',
+      error: 'Erro inesperado — Arkhe',
+    },
     shell: {
       runtimeBrowser: 'Motor WebAssembly',
       runtimeDesktop: 'Aplicativo desktop',
@@ -405,6 +410,29 @@ export const PT_BR: MessageCatalog = {
     importErrors: {
       fileTooLarge: (fileName: string) => `O arquivo "${fileName}" excede o limite de 5 MB.`,
       readFailed: (fileName: string) => `Não foi possível ler o arquivo "${fileName}".`,
+    },
+    picker: {
+      profileLabel: 'Perfil de raiz de confiança',
+      builtInBadge: 'Predefinido · Somente leitura',
+      customBadge: 'Personalizado',
+      importButton: 'Importar .json',
+      exportButton: 'Exportar .json',
+      renameButton: 'Renomear',
+      deleteButton: 'Excluir',
+      saveAsProfileButton: 'Salvar como perfil',
+      updateProfileButton: 'Atualizar perfil',
+      saveButton: 'Salvar',
+      cancelButton: 'Cancelar',
+      profileNameLabel: 'Nome do perfil',
+      profileNamePlaceholder: 'Ex.: Chaves da Equipe de Auditoria',
+      validatingKeys: 'Validando chaves…',
+      validKeysCount: (count: number) =>
+        count === 1 ? '1 chave Ed25519 válida' : `${count} chaves Ed25519 válidas`,
+      invalidTrustRoot: 'Raiz de confiança inválida',
+      importValidationFailed: 'O arquivo importado não é uma raiz de confiança Ed25519 válida.',
+      emptyNameError: 'Informe um nome para o perfil.',
+      dropzoneSavePrompt: (suggestedName: string) =>
+        `Raiz de confiança carregada de "${suggestedName}". Salve localmente para reutilizar entre sessões.`,
     },
   },
   errors: {

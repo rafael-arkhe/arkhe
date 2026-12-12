@@ -32,6 +32,7 @@ PAYLOAD_KEYS_ORDERED = (
     "effective_rank_e6",
     "entropy_e6",
     "grad_norm_e6",
+    "loss_delta_e6",
     "loss_e6",
     "metric_delta_hash",
     "mode",
@@ -42,6 +43,7 @@ PAYLOAD_KEYS_ORDERED = (
     "script_version",
     "step_index",
     "visibility_e6",
+    "weight_norm_e6",
 )
 
 RECORD_KEYS_ORDERED = (
@@ -63,6 +65,7 @@ NOSTR_EVENT_KEYS_ORDERED = (
 )
 
 BUNDLE_KEYS_ORDERED = (
+    "convergence_bounds",
     "dim",
     "final_accumulator_hash",
     "mode",
@@ -85,8 +88,35 @@ _SECP256K1_G = (
 )
 
 
+_RUST_STEP_REASON_RE = re.compile(r"^\[[^\]]+\]\s+step=(\d+):\s*(.+)$")
+
+
 class SchemaValidationError(ValueError):
     """Raised when an RSI evidence bundle or Nostr event violates the canonical contract."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        step_index: int | None = None,
+        reason: str | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.step_index = step_index
+        self.reason = reason if reason is not None else message
+
+
+def _schema_error_from_rust(exc: Exception) -> SchemaValidationError:
+    """Convert an ``arkhe_ann_py`` error into ``SchemaValidationError`` preserving step and reason."""
+    msg = str(exc)
+    match = _RUST_STEP_REASON_RE.match(msg)
+    if match:
+        return SchemaValidationError(
+            msg,
+            step_index=int(match.group(1)),
+            reason=match.group(2),
+        )
+    return SchemaValidationError(msg, reason=msg)
 
 
 def _is_hex_len(value: Any, length: int) -> bool:
@@ -240,7 +270,15 @@ def scale_metric(value: float) -> int:
     fval = float(value)
     if not math.isfinite(fval):
         raise SchemaValidationError(f"Non-finite metric value cannot be serialized: {value!r}")
-    return int(round(fval * METRIC_SCALE))
+    scaled_float = fval * METRIC_SCALE
+    if not math.isfinite(scaled_float):
+        raise SchemaValidationError(f"Scaled metric value overflows finite float range: {value!r}")
+    scaled = int(round(scaled_float))
+    if scaled < I64_MIN or scaled > I64_MAX:
+        raise SchemaValidationError(
+            f"Scaled metric value exceeds signed 64-bit integer range: {value!r} -> {scaled}"
+        )
+    return scaled
 
 
 def canonical_json_bytes(obj: Any) -> bytes:
@@ -257,6 +295,23 @@ def canonical_json_bytes(obj: Any) -> bytes:
 def blake3_hex(data: bytes) -> str:
     """Compute lowercase 64-char hex BLAKE3 digest matching ``arkhe_core::hash_blake3``."""
     return blake3.blake3(data).hexdigest()
+
+
+def compute_policy_digest(bounds: ConvergenceBounds | Mapping[str, Any]) -> str:
+    """Compute deterministic BLAKE3 digest over canonical ``convergence_bounds`` JSON."""
+    coerced = ConvergenceBounds.coerce(bounds)
+    return blake3_hex(canonical_json_bytes(coerced.to_dict()))
+
+
+def compute_weight_norm(state: Any) -> float:
+    """Compute combined Frobenius norm over 2D parameter matrices (B, W1, W2)."""
+    sq_sum = 0.0
+    for field_name in ("B", "W1", "W2"):
+        arr = np.asarray(getattr(state, field_name), dtype=np.float64)
+        if not np.all(np.isfinite(arr)):
+            raise SchemaValidationError(f"Non-finite parameter matrix in {field_name}")
+        sq_sum += float(np.sum(arr * arr))
+    return math.sqrt(sq_sum)
 
 
 def compute_param_delta_hash(prev_state: Any, next_state: Any) -> str:
@@ -280,17 +335,21 @@ def compute_metric_delta_hash(
     purity_e6: int,
     visibility_e6: int,
     effective_rank_e6: int,
+    loss_delta_e6: int,
     loss_e6: int,
     grad_norm_e6: int,
+    weight_norm_e6: int,
 ) -> str:
     """Compute BLAKE3 digest of the canonical scaled metric dictionary."""
     canonical_metrics = {
         "effective_rank_e6": int(effective_rank_e6),
         "entropy_e6": int(entropy_e6),
         "grad_norm_e6": int(grad_norm_e6),
+        "loss_delta_e6": int(loss_delta_e6),
         "loss_e6": int(loss_e6),
         "purity_e6": int(purity_e6),
         "visibility_e6": int(visibility_e6),
+        "weight_norm_e6": int(weight_norm_e6),
     }
     return blake3_hex(canonical_json_bytes(canonical_metrics))
 
@@ -437,38 +496,53 @@ def parse_nostr_content(event: Mapping[str, Any]) -> dict[str, Any]:
 class WindingAccumulator:
     """Python mirror of ``arkhe_ann_spec::WindingAccumulatorState``."""
 
-    def __init__(self, modulus: int = DEFAULT_QUASI_PERIODIC_MODULUS) -> None:
-        if modulus <= 0:
+    def __init__(
+        self,
+        modulus: int = DEFAULT_QUASI_PERIODIC_MODULUS,
+        convergence_bounds: ConvergenceBounds | Mapping[str, Any] | None = None,
+    ) -> None:
+        if not _is_strict_int(modulus) or modulus <= 0:
             raise ValueError("quasi_periodic_modulus must be positive")
         self.winding_index: int = 0
         self.accumulator_hash: bytes = bytes(32)
         self.quasi_periodic_modulus: int = int(modulus)
         self.invariant_roots: list[str] = []
+        self.convergence_bounds: ConvergenceBounds = ConvergenceBounds.coerce(convergence_bounds)
 
     @property
     def accumulator_hash_hex(self) -> str:
         return self.accumulator_hash.hex()
 
-    def wind_step(self, state_delta: bytes) -> str:
-        self.winding_index = (self.winding_index + 1) % self.quasi_periodic_modulus
+    def wind_step(self, state_delta: bytes, metrics: StepMetrics) -> str:
+        self.convergence_bounds.validate_metrics(metrics)
+        next_index = (self.winding_index + 1) % self.quasi_periodic_modulus
         data = (
             self.accumulator_hash
-            + self.winding_index.to_bytes(8, byteorder="big", signed=False)
+            + next_index.to_bytes(8, byteorder="big", signed=False)
             + state_delta
         )
-        self.accumulator_hash = blake3.blake3(data).digest()
-        hex_digest = self.accumulator_hash.hex()
+        next_hash = blake3.blake3(data).digest()
+        hex_digest = next_hash.hex()
+        self.winding_index = next_index
+        self.accumulator_hash = next_hash
         self.invariant_roots.append(hex_digest)
         return hex_digest
 
-    @staticmethod
     def verify_state_transition(
+        self,
         previous_hash_hex: str,
         delta: bytes,
         expected_hash_hex: str,
         step: int,
+        metrics: StepMetrics,
     ) -> bool:
+        try:
+            self.convergence_bounds.validate_metrics(metrics)
+        except SchemaValidationError:
+            return False
         if not (_is_hex_digest(previous_hash_hex) and _is_hex_digest(expected_hash_hex)):
+            return False
+        if not _is_strict_int(step) or step < 0 or step >= self.quasi_periodic_modulus:
             return False
         data = (
             bytes.fromhex(previous_hash_hex)
@@ -489,10 +563,12 @@ def build_step_delta_payload(
     visibility: float,
     effective_rank: float,
     loss: float,
+    loss_delta: float,
     grad_norm: float,
+    weight_norm: float,
     param_delta_hash: str,
 ) -> dict[str, Any]:
-    """Construct a canonical step-delta payload dictionary with exact sorted keys."""
+    """Construct a canonical v2 step-delta payload dictionary with exact sorted keys."""
     if not _is_hex_digest(param_delta_hash):
         raise SchemaValidationError(f"Invalid param_delta_hash: {param_delta_hash!r}")
 
@@ -500,21 +576,26 @@ def build_step_delta_payload(
     purity_e6 = scale_metric(purity)
     visibility_e6 = scale_metric(visibility)
     effective_rank_e6 = scale_metric(effective_rank)
+    loss_delta_e6 = scale_metric(loss_delta)
     loss_e6 = scale_metric(loss)
     grad_norm_e6 = scale_metric(grad_norm)
+    weight_norm_e6 = scale_metric(weight_norm)
     metric_delta_hash = compute_metric_delta_hash(
         entropy_e6=entropy_e6,
         purity_e6=purity_e6,
         visibility_e6=visibility_e6,
         effective_rank_e6=effective_rank_e6,
+        loss_delta_e6=loss_delta_e6,
         loss_e6=loss_e6,
         grad_norm_e6=grad_norm_e6,
+        weight_norm_e6=weight_norm_e6,
     )
 
     return {
         "effective_rank_e6": effective_rank_e6,
         "entropy_e6": entropy_e6,
         "grad_norm_e6": grad_norm_e6,
+        "loss_delta_e6": loss_delta_e6,
         "loss_e6": loss_e6,
         "metric_delta_hash": metric_delta_hash,
         "mode": str(mode),
@@ -525,6 +606,7 @@ def build_step_delta_payload(
         "script_version": str(script_version),
         "step_index": int(step_index),
         "visibility_e6": visibility_e6,
+        "weight_norm_e6": weight_norm_e6,
     }
 
 
@@ -549,15 +631,31 @@ def build_evidence_bundle(
     if n_steps == 0:
         raise SchemaValidationError("Cannot build evidence bundle from zero completed steps")
 
+    bounds = ConvergenceBounds.coerce(convergence_bounds)
     grad_key = "grad_norm" if "grad_norm" in hist else "global_norm"
-    acc = WindingAccumulator(modulus=quasi_periodic_modulus)
+    has_weight_norm = "weight_norm" in hist and len(hist["weight_norm"]) == n_steps
+    has_loss_delta = "loss_delta" in hist and len(hist["loss_delta"]) == n_steps
+    acc = WindingAccumulator(modulus=quasi_periodic_modulus, convergence_bounds=bounds)
     records: list[dict[str, Any]] = []
     delta_digests: list[str] = []
 
     prev_state = initial_state
+    prev_loss_e6: int | None = None
     for idx in range(n_steps):
         next_state = hist["states"][idx]
         param_delta_hash = compute_param_delta_hash(prev_state, next_state)
+        weight_norm = (
+            float(hist["weight_norm"][idx])
+            if has_weight_norm
+            else compute_weight_norm(next_state)
+        )
+        if has_loss_delta:
+            loss_delta = float(hist["loss_delta"][idx])
+        elif idx == 0:
+            loss_delta = 0.0
+        else:
+            loss_delta = float(hist["loss"][idx]) - float(hist["loss"][idx - 1])
+
         payload = build_step_delta_payload(
             step_index=idx + 1,
             script_version=script_version,
@@ -568,13 +666,20 @@ def build_evidence_bundle(
             visibility=hist["V"][idx],
             effective_rank=hist["eff_rank"][idx],
             loss=hist["loss"][idx],
+            loss_delta=loss_delta,
             grad_norm=hist[grad_key][idx],
+            weight_norm=weight_norm,
             param_delta_hash=param_delta_hash,
+        )
+        metrics = StepMetrics(
+            weight_norm_fp=payload["weight_norm_e6"],
+            loss_delta_fp=payload["loss_delta_e6"],
+            entropy_fp=payload["entropy_e6"],
         )
         canonical_delta = canonical_json_bytes(payload)
         delta_digest = blake3_hex(canonical_delta)
         prev_hash_hex = acc.accumulator_hash_hex
-        next_hash_hex = acc.wind_step(canonical_delta)
+        next_hash_hex = acc.wind_step(canonical_delta, metrics)
         delta_digests.append(delta_digest)
         records.append(
             {
@@ -605,6 +710,7 @@ def build_evidence_bundle(
     bound_nostr_content["accumulator_hash"] = final_hash_hex
     bound_nostr_content["bundle_header_digest"] = header_digest
     bound_nostr_content["delta_bundle_digest"] = bundle_digest
+    bound_nostr_content["policy_digest"] = policy_digest
     bound_nostr_content["schema_version"] = SCHEMA_VERSION
 
     privkey = (
@@ -641,6 +747,7 @@ def build_evidence_bundle(
     )
 
     bundle = {
+        "convergence_bounds": bounds.to_dict(),
         "dim": int(dim),
         "final_accumulator_hash": final_hash_hex,
         "mode": str(mode),
@@ -653,7 +760,7 @@ def build_evidence_bundle(
         "seed": int(seed),
         "steps": records,
     }
-    validate_evidence_bundle(bundle)
+    validate_evidence_bundle(bundle, policy_ceiling=bounds)
     return bundle
 
 
@@ -778,7 +885,9 @@ def validate_evidence_bundle(
 ) -> str:
     """Validate a signed v2 canonical RSI evidence bundle and replay its BLAKE3 accumulator chain.
 
-    Returns the verified ``final_accumulator_hash``.
+    Enforces committed ``convergence_bounds`` against ``policy_ceiling`` (defaults to
+    ``ConvergenceBounds.default()``) and validates every step's ``StepMetrics`` against the
+    committed bounds. Returns the verified ``final_accumulator_hash``.
     """
     if not isinstance(bundle, Mapping):
         raise SchemaValidationError("Evidence bundle must be a JSON object")
@@ -804,22 +913,34 @@ def validate_evidence_bundle(
     if not isinstance(modulus, int) or isinstance(modulus, bool) or modulus <= 0:
         raise SchemaValidationError(f"Invalid quasi_periodic_modulus: {modulus!r}")
 
+    bundle_bounds = ConvergenceBounds.from_mapping(bundle["convergence_bounds"])
+    ceiling = ConvergenceBounds.coerce(policy_ceiling)
+    bundle_bounds.check_within_policy(ceiling)
+
     steps = bundle["steps"]
     if not isinstance(steps, list) or len(steps) == 0:
         raise SchemaValidationError("Evidence bundle must contain at least one step record")
 
-    acc = WindingAccumulator(modulus=modulus)
+    acc = WindingAccumulator(modulus=modulus, convergence_bounds=bundle_bounds)
     delta_digests: list[str] = []
 
     for idx, record in enumerate(steps, start=1):
         if not isinstance(record, Mapping):
-            raise SchemaValidationError(f"Step {idx} record must be a JSON object")
+            raise SchemaValidationError(
+                f"Step {idx} record must be a JSON object",
+                step_index=idx,
+            )
         if tuple(sorted(record.keys())) != RECORD_KEYS_ORDERED:
-            raise SchemaValidationError(f"Step {idx} record keys do not match canonical schema")
-
+            raise SchemaValidationError(
+                f"Step {idx} record keys do not match canonical schema",
+                step_index=idx,
+            )
         payload = record["payload"]
         if not isinstance(payload, Mapping):
-            raise SchemaValidationError(f"Step {idx} payload must be a JSON object")
+            raise SchemaValidationError(
+                f"Step {idx} payload must be a JSON object",
+                step_index=idx,
+            )
         if tuple(sorted(payload.keys())) != PAYLOAD_KEYS_ORDERED:
             raise SchemaValidationError(f"Step {idx} payload keys do not match canonical schema")
 
@@ -837,7 +958,8 @@ def validate_evidence_bundle(
             )
         if payload["step_index"] != idx:
             raise SchemaValidationError(
-                f"Step {idx} expected step_index={idx}, got {payload['step_index']!r}"
+                f"Step {idx} payload keys do not match canonical schema",
+                step_index=idx,
             )
         if not _is_hex_digest(payload["param_delta_hash"]):
             raise SchemaValidationError(f"Step {idx} invalid param_delta_hash")
@@ -847,29 +969,35 @@ def validate_evidence_bundle(
             purity_e6=payload["purity_e6"],
             visibility_e6=payload["visibility_e6"],
             effective_rank_e6=payload["effective_rank_e6"],
+            loss_delta_e6=payload["loss_delta_e6"],
             loss_e6=payload["loss_e6"],
             grad_norm_e6=payload["grad_norm_e6"],
+            weight_norm_e6=payload["weight_norm_e6"],
         )
         if payload["metric_delta_hash"] != expected_metric_hash:
             raise SchemaValidationError(f"Step {idx} metric_delta_hash mismatch")
 
-        canonical_delta = canonical_json_bytes(payload)
-        computed_delta_digest = blake3_hex(canonical_delta)
-        if record["delta_digest"] != computed_delta_digest:
-            raise SchemaValidationError(f"Step {idx} delta_digest mismatch")
-        delta_digests.append(computed_delta_digest)
+    try:
+        bundle_json = canonical_json_bytes(bundle).decode("utf-8")
+    except (TypeError, ValueError) as exc:
+        raise SchemaValidationError(f"Failed to serialize evidence bundle: {exc}") from exc
 
         prev_hash_hex = acc.accumulator_hash_hex
         if record["previous_accumulator_hash"] != prev_hash_hex:
             raise SchemaValidationError(f"Step {idx} previous_accumulator_hash mismatch")
 
-        next_hash_hex = acc.wind_step(canonical_delta)
+        metrics = StepMetrics(
+            weight_norm_fp=payload["weight_norm_e6"],
+            loss_delta_fp=payload["loss_delta_e6"],
+            entropy_fp=payload["entropy_e6"],
+        )
+        next_hash_hex = acc.wind_step(canonical_delta, metrics)
         if record["winding_index"] != acc.winding_index:
             raise SchemaValidationError(f"Step {idx} winding_index mismatch")
         if record["accumulator_hash"] != next_hash_hex:
             raise SchemaValidationError(f"Step {idx} accumulator_hash mismatch")
         if not acc.verify_state_transition(
-            prev_hash_hex, canonical_delta, next_hash_hex, record["winding_index"]
+            prev_hash_hex, canonical_delta, next_hash_hex, record["winding_index"], metrics
         ):
             raise SchemaValidationError(f"Step {idx} verify_state_transition failed")
 
@@ -896,6 +1024,9 @@ def validate_evidence_bundle(
     expected_bundle_digest = compute_delta_bundle_digest(delta_digests)
     if nostr_content["delta_bundle_digest"] != expected_bundle_digest:
         raise SchemaValidationError("nostr_event delta_bundle_digest mismatch")
+    expected_policy_digest = compute_policy_digest(bundle_bounds)
+    if nostr_content["policy_digest"] != expected_policy_digest:
+        raise SchemaValidationError("nostr_event policy_digest mismatch")
 
     expected_header_digest = compute_bundle_header_digest(
         dim=bundle["dim"],
@@ -914,9 +1045,14 @@ def validate_evidence_bundle(
     return final_hash_hex
 
 
-def write_evidence_bundle(path: str | Path, bundle: Mapping[str, Any]) -> Path:
+def write_evidence_bundle(
+    path: str | Path,
+    bundle: Mapping[str, Any],
+    *,
+    policy_ceiling: ConvergenceBounds | Mapping[str, Any] | None = None,
+) -> Path:
     """Validate and write a canonical JSON evidence bundle to disk."""
-    validate_evidence_bundle(bundle)
+    validate_evidence_bundle(bundle, policy_ceiling=policy_ceiling)
     out_path = Path(path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_bytes(canonical_json_bytes(bundle) + b"\n")

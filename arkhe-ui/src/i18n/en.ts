@@ -69,6 +69,11 @@ export const EN: MessageCatalog = {
     },
   },
   app: {
+    documentTitles: {
+      ovb: 'Offline Verification (.ovb) — Arkhe',
+      legacy: 'Legacy JSON attestation — Arkhe',
+      error: 'Unexpected error — Arkhe',
+    },
     shell: {
       runtimeBrowser: 'WebAssembly Engine',
       runtimeDesktop: 'Desktop app',
@@ -402,6 +407,29 @@ export const EN: MessageCatalog = {
     importErrors: {
       fileTooLarge: (fileName: string) => `File "${fileName}" exceeds the 5 MB limit.`,
       readFailed: (fileName: string) => `Could not read file "${fileName}".`,
+    },
+    picker: {
+      profileLabel: 'Trust root profile',
+      builtInBadge: 'Built-in · Read-only',
+      customBadge: 'Custom',
+      importButton: 'Import .json',
+      exportButton: 'Export .json',
+      renameButton: 'Rename',
+      deleteButton: 'Delete',
+      saveAsProfileButton: 'Save as profile',
+      updateProfileButton: 'Update profile',
+      saveButton: 'Save',
+      cancelButton: 'Cancel',
+      profileNameLabel: 'Profile name',
+      profileNamePlaceholder: 'e.g. Audit Team Keys',
+      validatingKeys: 'Validating keys…',
+      validKeysCount: (count: number) =>
+        count === 1 ? '1 valid Ed25519 key' : `${count} valid Ed25519 keys`,
+      invalidTrustRoot: 'Invalid trust root',
+      importValidationFailed: 'The imported file is not a valid Ed25519 trust root.',
+      emptyNameError: 'Enter a name for the profile.',
+      dropzoneSavePrompt: (suggestedName: string) =>
+        `Trust root loaded from "${suggestedName}". Save it locally to reuse across sessions.`,
     },
   },
   errors: {

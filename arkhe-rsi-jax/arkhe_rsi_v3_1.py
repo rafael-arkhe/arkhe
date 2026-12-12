@@ -367,7 +367,7 @@ def train(state, key, steps=DEFAULT_STEPS, lr=DEFAULT_LR, mode=DEFAULT_MODE,
         opt_state, opt_update = sgd_init(params), sgd_update
 
     hist = {k: [] for k in ("S", "P", "V", "F", "lambda_ratio",
-                            "eff_rank", "loss", "global_norm", "states")}
+                            "eff_rank", "loss", "global_norm", "weight_norm", "states")}
     hist["aborted"] = False
     hist["abort_reason"] = None
 
@@ -425,6 +425,8 @@ def train(state, key, steps=DEFAULT_STEPS, lr=DEFAULT_LR, mode=DEFAULT_MODE,
         hist["eff_rank"].append(float(effective_rank(rho)))
         hist["loss"].append(float(loss))
         hist["global_norm"].append(float(gnorm))
+        weight_norm = float(jnp.sqrt(jnp.sum(B * B) + jnp.sum(W1 * W1) + jnp.sum(W2 * W2)))
+        hist["weight_norm"].append(weight_norm)
         hist["states"].append(st)
 
     if len(hist["states"]) == 0:
