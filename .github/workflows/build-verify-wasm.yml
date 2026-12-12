@@ -19,12 +19,9 @@ concurrency:
 permissions:
   contents: read
 jobs:
-  build-sign-verify-execute:
+  build-and-test:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
-    permissions:
-      contents: read
-      id-token: write
     defaults:
       run:
         working-directory: verification/arkhe-proof-release
@@ -39,9 +36,6 @@ jobs:
         with:
           toolchain: '1.96.0'
           targets: wasm32-unknown-unknown
-      - uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5
-        with:
-          cosign-release: 'v2.6.1'
       - name: Install pinned Binaryen (wasm-opt)
         env:
           BINARYEN_VERSION: version_134.a
@@ -92,23 +86,58 @@ jobs:
           sha256sum artifacts/arkhe-verify.wasm > artifacts/wasm.sha256
       - name: Build pinned native admission loader
         run: cargo build --locked --manifest-path loader/Cargo.toml --bin release
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: arkhe-build-artifacts-${{ github.sha }}
+          path: verification/arkhe-proof-release/artifacts/
+          if-no-files-found: error
+          retention-days: 30
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: arkhe-admission-loader-${{ github.sha }}
+          path: verification/arkhe-proof-release/loader/target/debug/release
+          if-no-files-found: error
+          retention-days: 1
+
+  sign-and-verify:
+    needs: build-and-test
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    defaults:
+      run:
+        working-directory: verification/arkhe-proof-release
+        shell: bash
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: arkhe-build-artifacts-${{ github.sha }}
+          path: verification/arkhe-proof-release/artifacts
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: arkhe-admission-loader-${{ github.sha }}
+          path: verification/arkhe-proof-release/loader/target/debug
+      - uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5
+        with:
+          cosign-release: 'v2.6.1'
       - name: Capture authenticated public trust using Cosign TUF
-        if: github.event_name != 'pull_request'
         run: |
+          chmod +x loader/target/debug/release
           loader/target/debug/release capture-trust-cosign "$(command -v cosign)" artifacts/trust 2>&1 | tee artifacts/trust-acquisition.txt
       - name: Public keyless signing with GitHub OIDC and Rekor v1
-        if: github.event_name != 'pull_request'
         run: |
           cosign version --json > artifacts/cosign-version.json
           cosign sign-blob --yes --new-bundle-format --bundle artifacts/arkhe-verify.wasm.bundle.json --rekor-url https://rekor.sigstore.dev artifacts/arkhe-verify.wasm 2>&1 | tee artifacts/signing.txt
       - name: Independently verify with Cosign offline
-        if: github.event_name != 'pull_request'
         env:
           EXPECTED_IDENTITY: https://github.com/${{ github.repository }}/.github/workflows/build-verify-wasm.yml@${{ github.ref }}
         run: |
           cosign verify-blob --offline --new-bundle-format --bundle artifacts/arkhe-verify.wasm.bundle.json --trusted-root artifacts/trust/trusted_root.json --certificate-identity "$EXPECTED_IDENTITY" --certificate-oidc-issuer https://token.actions.githubusercontent.com artifacts/arkhe-verify.wasm 2>&1 | tee artifacts/cosign-offline-verify.txt
       - name: Admit and execute policy vectors in the signed production WASM
-        if: github.event_name != 'pull_request'
         env:
           EXPECTED_IDENTITY: https://github.com/${{ github.repository }}/.github/workflows/build-verify-wasm.yml@${{ github.ref }}
         run: |
