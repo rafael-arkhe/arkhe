@@ -13,6 +13,10 @@ on:
         default: "workflow-permissions-report"
   workflow_dispatch:
 
+concurrency:
+  group: reusable-workflow-permissions-guard-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 

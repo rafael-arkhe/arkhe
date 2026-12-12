@@ -1,10 +1,6 @@
 # .github/workflows/ledger-golden.yml — v0.3.3 (corrigendum 3)
 # Realocado para .github/workflows/ raiz do repo (GitHub Actions só descobre workflows no root).
 # Relativo a arkhe-monorepo/, paths incluem prefixo arkhe-monorepo/.
-# arkhe-core agora é workspace standalone (erratum bloco 1077): o workspace
-# arkhe-monorepo commitado referencia 22 crates não commitados e não resolve em
-# CI; os testes rodam via --manifest-path packages/arkhe-core/Cargo.toml com
-# Cargo.lock próprio do crate (--locked).
 # Golden vectors cross-platform do ledger (Ghost-1 determinismo).
 # Se qualquer target divergir dos valores fixados em golden_vectors,
 # o PR é bloqueado antes do merge.
@@ -19,10 +15,12 @@ on:
   push:
     paths:
       - "arkhe-monorepo/packages/arkhe-core/**"
+      - "arkhe-monorepo/Cargo.lock"
       - ".github/workflows/ledger-golden.yml"
   pull_request:
     paths:
       - "arkhe-monorepo/packages/arkhe-core/**"
+      - "arkhe-monorepo/Cargo.lock"
       - ".github/workflows/ledger-golden.yml"
 
 concurrency:
@@ -78,17 +76,17 @@ jobs:
       - name: Cache cargo
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: arkhe-monorepo/packages/arkhe-core
+          workspaces: arkhe-monorepo
           cache-key: ${{ matrix.target }}
           enable-sccache: ${{ !matrix.use_cross }}
 
       - name: Run golden vector tests (native)
         if: ${{ !matrix.use_cross }}
-        run: cargo test --locked --manifest-path packages/arkhe-core/Cargo.toml golden_vector -- --test-threads=1
+        run: cargo test --locked -p arkhe-core golden_vector -- --test-threads=1
 
       - name: Run golden vector tests (cross)
         if: matrix.use_cross
-        run: cross test --locked --manifest-path packages/arkhe-core/Cargo.toml --target ${{ matrix.target }} golden_vector -- --test-threads=1
+        run: cross test --locked -p arkhe-core --target ${{ matrix.target }} golden_vector -- --test-threads=1
 
       - name: Capture platform metadata
         if: always()

@@ -10,6 +10,7 @@ repository.workspace = true
 [dependencies]
 arkhe-core = { path = "../arkhe-core" }
 arkhe-mmr = { path = "../arkhe-mmr" }
+arkhe-verify-primitives = { path = "../arkhe-verify-primitives" }
 # A ponte de `crate::evidence` lê uma `EvidenceChain`. O grafo em si continua
 # síncrono: `arkhe-evidence` é assíncrono (tokio), e é a ponte — não o
 # `WormGraph` — que carrega essa assincronia. Ver a nota de modelo em
@@ -23,6 +24,7 @@ serde_json = { workspace = true }
 thiserror = { workspace = true }
 
 [dev-dependencies]
+arkhe-evidence = { path = "../arkhe-evidence", features = ["ephemeral-dev"] }
 # Só os testes precisam de um executor: a biblioteca apenas devolve e aguarda
 # futures de `arkhe-evidence`, sem chamar nenhuma API do tokio.
 tokio = { workspace = true, features = ["full"] }

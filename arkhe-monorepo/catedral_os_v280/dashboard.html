@@ -296,7 +296,7 @@
         }
         buttons.forEach(function (btn) {
             btn.addEventListener('click', function () {
-                const name = btn.getAttribute('data-preset') || 'Vista Padrão';
+                const name = btn.getAttribute('data-preset') || "Vista Padrão";
                 if (name === 'Girar Esquerda' || name === 'Girar Direita') {
                     const angle = name === 'Girar Esquerda' ? rotStep : -rotStep;
                     const cosA = Math.cos(angle);
@@ -313,9 +313,9 @@
                 if (typeof Plotly !== 'undefined' && plotEl) {
                     Plotly.relayout(plotEl, { 'scene.camera.eye': currentEye });
                 }
-                const label = name === 'Redefinir' ? 'Vista Padrão' : name;
+                const label = name === 'Redefinir' ? "Vista Padrão" : name;
                 if (statusEl) {
-                    statusEl.textContent = 'Câmera ativa: ' + label;
+                    statusEl.textContent = "Câmera ativa: " + label;
                 }
                 setActive(btn);
             });
