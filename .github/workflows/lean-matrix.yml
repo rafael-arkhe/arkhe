@@ -35,6 +35,9 @@ on:
       - "zeno_veto.c"
       - "coherence.h"
       - "tools/scripts/sync_zeno_params.py"
+      - "agi_params.json"
+      - "arkhe-rsi-jax/agi_params.py"
+      - "tools/scripts/sync_agi_params.py"
       - ".github/workflows/lean-matrix.yml"
       - "tools/scripts/check_lean_ci_coverage.py"
       - "tools/scripts/audit_lean_soundness.py"
@@ -52,6 +55,9 @@ on:
       - "zeno_veto.c"
       - "coherence.h"
       - "tools/scripts/sync_zeno_params.py"
+      - "agi_params.json"
+      - "arkhe-rsi-jax/agi_params.py"
+      - "tools/scripts/sync_agi_params.py"
       - ".github/workflows/lean-matrix.yml"
       - "tools/scripts/check_lean_ci_coverage.py"
       - "tools/scripts/audit_lean_soundness.py"
@@ -132,6 +138,11 @@ jobs:
             --keywords-only \
             --manifest tools/scripts/lean_standalone_manifest.json \
             --status migrate
+
+      - name: Verify AGI manifest parity (Lean & Python)
+        run: |
+          set -euo pipefail
+          python3 tools/scripts/sync_agi_params.py --check
 
   build:
     name: Build & Audit (${{ matrix.path }})

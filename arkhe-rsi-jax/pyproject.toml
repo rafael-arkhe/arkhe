@@ -27,6 +27,7 @@ dev = [
 
 [tool.setuptools]
 py-modules = [
+    "agi_params",
     "arkhe_rsi_v3_0",
     "arkhe_rsi_v3_1",
     "arkhe_rsi_v3_3",
