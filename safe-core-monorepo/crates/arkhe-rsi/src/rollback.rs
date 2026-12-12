@@ -5,12 +5,34 @@
 //! revertido), validado e persistido pelo mesmo caminho de qualquer outra
 //! iteração — `Registry::append` / `Verifier::push`.
 
+use crate::agi_params;
 use crate::registry::Registry;
 use arkhe_rsi_core::{CheckpointStatus, IterationRecord, RsiError};
 
 pub struct RollbackManager;
 
 impl RollbackManager {
+    /// Indica se um escore violou o piso constitucional `agi_params::SAFETY_FLOOR`
+    /// e exige reversão para o último checkpoint estável.
+    pub fn should_rollback(score: f64) -> bool {
+        !score.is_finite() || score < agi_params::SAFETY_FLOOR
+    }
+
+    /// Executa `rollback` automaticamente quando o registro no topo do histórico
+    /// está abaixo de `agi_params::SAFETY_FLOOR`.
+    pub fn rollback_if_below_safety_floor(
+        registry: &mut Registry,
+    ) -> Result<Option<IterationRecord>, RsiError> {
+        let Some(last) = registry.history().last() else {
+            return Ok(None);
+        };
+        if Self::should_rollback(last.final_score) {
+            Self::rollback(registry).map(Some)
+        } else {
+            Ok(None)
+        }
+    }
+
     /// Reverte para o último checkpoint estável anterior ao estado atual,
     /// anexando um novo `IterationRecord` de status `RolledBack` ao `Registry`.
     ///
@@ -132,5 +154,33 @@ mod tests {
         // O único checkpoint que existe É o estado atual — não há para onde reverter.
         let err = RollbackManager::rollback(&mut registry).unwrap_err();
         assert!(matches!(err, RsiError::NoStableCheckpoint));
+    }
+
+    #[test]
+    fn rollback_if_below_safety_floor_uses_synced_agi_threshold() {
+        let mut registry = Registry::new(Box::new(InMemoryRegistryBackend::new()), 1.0);
+        let good = applied_record(1, "fn main() {}", agi_params::SAFETY_FLOOR + 0.1, None);
+        let good_hash = good.hash;
+        registry.append(good).unwrap();
+
+        assert!(
+            RollbackManager::rollback_if_below_safety_floor(&mut registry)
+                .unwrap()
+                .is_none()
+        );
+
+        let degraded = applied_record(
+            2,
+            "fn main() { let _ = 0; }",
+            agi_params::SAFETY_FLOOR - 0.1,
+            Some(good_hash),
+        );
+        registry.append(degraded).unwrap();
+
+        let rolled_back = RollbackManager::rollback_if_below_safety_floor(&mut registry)
+            .unwrap()
+            .expect("deve disparar rollback abaixo de SAFETY_FLOOR");
+        assert_eq!(rolled_back.checkpoint_status, CheckpointStatus::RolledBack);
+        assert_eq!(rolled_back.rollback_id, Some(good_hash));
     }
 }

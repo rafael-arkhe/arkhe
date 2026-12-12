@@ -35,6 +35,10 @@ on:
       - "zeno_veto.c"
       - "coherence.h"
       - "tools/scripts/sync_zeno_params.py"
+      - "agi_params.json"
+      - "tools/scripts/sync_agi_params.py"
+      - "arkhe-rsi-jax/**"
+      - "safe-core-monorepo/crates/arkhe-rsi/**"
       - ".github/workflows/lean-matrix.yml"
       - "tools/scripts/check_lean_ci_coverage.py"
       - "tools/scripts/audit_lean_soundness.py"
@@ -52,6 +56,10 @@ on:
       - "zeno_veto.c"
       - "coherence.h"
       - "tools/scripts/sync_zeno_params.py"
+      - "agi_params.json"
+      - "tools/scripts/sync_agi_params.py"
+      - "arkhe-rsi-jax/**"
+      - "safe-core-monorepo/crates/arkhe-rsi/**"
       - ".github/workflows/lean-matrix.yml"
       - "tools/scripts/check_lean_ci_coverage.py"
       - "tools/scripts/audit_lean_soundness.py"
@@ -203,3 +211,9 @@ jobs:
         run: |
           set -euo pipefail
           python3 "${GITHUB_WORKSPACE}/tools/scripts/audit_lean_soundness.py" --package .
+
+      - name: Verify AGI manifest parity (Lean, Python, Rust)
+        if: matrix.path == 'lean-llm-agi'
+        run: |
+          set -euo pipefail
+          python3 "${GITHUB_WORKSPACE}/tools/scripts/sync_agi_params.py" --check
