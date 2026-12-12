@@ -15,7 +15,7 @@ on:
   workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
 jobs:
@@ -35,10 +35,13 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@d86e0fa8f147d6539442c26a61ebba8becc19489
+      - name: Setup Rust CI (pinned 1.96.0, rust-cache without sccache)
+        uses: ./.github/actions/setup-rust-ci
         with:
           toolchain: '1.96.0'
           targets: wasm32-unknown-unknown
+          workspaces: verification/arkhe-proof-release
+          enable-sccache: 'false'
       - uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5
         with:
           cosign-release: 'v2.6.1'
