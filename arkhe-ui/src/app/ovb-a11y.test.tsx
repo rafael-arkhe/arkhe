@@ -16,6 +16,11 @@ vi.mock('./verify-adapter', () => ({
 }));
 
 import { App } from './App';
+import { OvbAuditConsole } from './OvbAuditConsole';
+import { OvbPhaseAccordion } from './OvbPhaseAccordion';
+import { resolveOvbPhaseLabel } from './ovb-phase-label';
+import { OvbVerifierPanel } from './verification/OvbVerifierPanel';
+import type { OvbPhaseReport } from './verify-protocol';
 
 function createOvbReport(ok: boolean): OvbVerificationReport {
   return {
@@ -288,5 +293,317 @@ describe('App accessibility — announcer, headings, dropzone errors, and docume
       },
     });
     expect(legacyAxe.violations).toEqual([]);
+  });
+});
+
+function createAllTenPhasesReport(includeUnmapped = false): OvbVerificationReport {
+  const phases: OvbPhaseReport[] = [
+    {
+      number: 1,
+      key: 'zip_parse',
+      label: '1. Parse ZIP',
+      ok: true,
+      passedChecks: 1,
+      totalChecks: 1,
+      checks: [],
+      error: null,
+    },
+    {
+      number: 2,
+      key: 'manifest_cbor',
+      label: '2. Manifesto CBOR',
+      ok: true,
+      passedChecks: 1,
+      totalChecks: 1,
+      checks: [],
+      error: null,
+    },
+    {
+      number: 3,
+      key: 'mldsa65_signature',
+      label: '3. Assinatura ML-DSA-65',
+      ok: true,
+      passedChecks: 1,
+      totalChecks: 1,
+      checks: [],
+      error: null,
+    },
+    {
+      number: 4,
+      key: 'bundle_id',
+      label: '4. Identificador do pacote',
+      ok: true,
+      passedChecks: 1,
+      totalChecks: 1,
+      checks: [],
+      error: null,
+    },
+    {
+      number: 5,
+      key: 'file_integrity',
+      label: '5. Integridade de arquivos',
+      ok: true,
+      passedChecks: 1,
+      totalChecks: 1,
+      checks: [],
+      error: null,
+    },
+    {
+      number: 6,
+      key: 'wasm_digest',
+      label: '6. Digest WASM',
+      ok: true,
+      passedChecks: 1,
+      totalChecks: 1,
+      checks: [],
+      error: null,
+    },
+    {
+      number: 7,
+      key: 'execution_policy',
+      label: '7. Política de execução',
+      ok: true,
+      passedChecks: 1,
+      totalChecks: 1,
+      checks: [],
+      error: null,
+    },
+    {
+      number: 8,
+      key: 'afir_receipts',
+      label: '8. Recibos AFiR',
+      ok: true,
+      passedChecks: 12,
+      totalChecks: 12,
+      checks: [],
+      error: null,
+    },
+    {
+      number: 9,
+      key: 'mmr_consistency',
+      label: '9. Consistência MMR',
+      ok: true,
+      passedChecks: 1,
+      totalChecks: 1,
+      checks: [],
+      error: null,
+    },
+    {
+      number: 10,
+      key: 'final_verdict',
+      label: '10. Veredito final',
+      ok: true,
+      passedChecks: 1,
+      totalChecks: 1,
+      checks: [],
+      error: null,
+    },
+  ];
+  if (includeUnmapped) {
+    phases.push({
+      number: 11,
+      key: 'custom_wasm_phase',
+      label: '11. Fase experimental em português',
+      ok: true,
+      passedChecks: 1,
+      totalChecks: 1,
+      checks: [],
+      error: null,
+    });
+  }
+  return {
+    ok: true,
+    passedPhases: phases.length,
+    totalPhases: phases.length,
+    passedChecks: 21,
+    totalChecks: 21,
+    phases,
+    receipts: [
+      {
+        index: 0,
+        path: 'receipts/01.cbor',
+        receiptId: 'receipt-01',
+        blake3Hex: 'a'.repeat(64),
+        expectedBlake3Hex: 'a'.repeat(64),
+        ok: true,
+        error: null,
+      },
+    ],
+    metadata: {
+      formatVersion: 2,
+      bundleId: 'b'.repeat(64),
+      algorithm: 'ML-DSA-65 / BLAKE3',
+      mmrRoot: 'c'.repeat(64),
+      computedMmrRoot: 'c'.repeat(64),
+      wasmDigest: null,
+      policyDigest: null,
+      receiptCount: 12,
+      archiveBytes: 4096,
+    },
+    error: null,
+  };
+}
+
+describe('OVB phase label resolver, LangText fallback, and OvbAuditConsole Tabs/status', () => {
+  it('renders all 10 OVB phases in English across OvbVerifierPanel, OvbAuditConsole, and OvbPhaseAccordion with LangText lang="pt-BR" fallback for unmapped keys', async () => {
+    const report = createAllTenPhasesReport(true);
+    const expectedEnglishLabels = [
+      EN.app.ovb.phases.zip_parse,
+      EN.app.ovb.phases.manifest_cbor,
+      EN.app.ovb.phases.mldsa65_signature,
+      EN.app.ovb.phases.bundle_id,
+      EN.app.ovb.phases.file_integrity,
+      EN.app.ovb.phases.wasm_digest,
+      EN.app.ovb.phases.execution_policy,
+      EN.app.ovb.phaseAfirReceipts(12),
+      EN.app.ovb.phases.mmr_consistency,
+      EN.app.ovb.phases.final_verdict,
+    ];
+
+    // Direct helper check
+    const fallback = resolveOvbPhaseLabel(
+      { key: 'custom_wasm_phase', label: '11. Fase experimental em português' },
+      12,
+      EN,
+    );
+    expect(fallback.isFallback).toBe(true);
+    expect(fallback.text).toBe('11. Fase experimental em português');
+
+    // 1) OvbVerifierPanel in English mode
+    const verifierView = render(
+      <LocaleProvider defaultLocale="en">
+        <LiveAnnouncerProvider>
+          <OvbVerifierPanel
+            wasm={{
+              kind: 'ready',
+              api: {
+                verifyOvbBundle: async () => report,
+                tamperOvbReceiptByte: async (bytes) => bytes,
+                verifyAttestation: async () => createLegacyReport(true),
+                validateTrustRoot: async () => VALID_TRUST_ROOT_RESULT,
+                dispose: vi.fn(),
+              },
+            }}
+          />
+        </LiveAnnouncerProvider>
+      </LocaleProvider>,
+    );
+    await flushMicrotasks();
+
+    for (const label of expectedEnglishLabels) {
+      expect(verifierView.container.textContent).toContain(label);
+    }
+    const verifierFallbackLang = verifierView.container.querySelector(
+      '[data-testid="ovb-phase-11"] [data-slot="lang-text"][lang="pt-BR"]',
+    );
+    expect(verifierFallbackLang?.textContent).toBe('11. Fase experimental em português');
+
+    // 2) OvbAuditConsole in English mode
+    const consoleView = render(
+      <OvbAuditConsole
+        bundleName="demo.ovb"
+        report={report}
+        verifying={false}
+        disabled={false}
+        tamperedReceiptIndex={null}
+        catalog={EN}
+        onSimulateTamper={vi.fn()}
+        onRestoreOriginal={vi.fn()}
+      />,
+    );
+
+    for (const label of expectedEnglishLabels) {
+      expect(consoleView.container.textContent).toContain(label);
+    }
+    const consoleFallbackLang = consoleView.container.querySelector(
+      '[data-testid="ovb-phase-11"] [data-slot="lang-text"][lang="pt-BR"]',
+    );
+    expect(consoleFallbackLang?.textContent).toBe('11. Fase experimental em português');
+
+    // 3) OvbPhaseAccordion in English mode
+    const accordionView = render(
+      <OvbPhaseAccordion
+        phases={report.phases}
+        receipts={report.receipts}
+        receiptCount={12}
+        expandedPhases={new Set()}
+        failedOnlyReceipts={false}
+        copiedKey={null}
+        catalog={EN}
+        onTogglePhase={vi.fn()}
+        onToggleFailedOnly={vi.fn()}
+        onCopy={vi.fn()}
+      />,
+    );
+
+    for (const label of expectedEnglishLabels) {
+      expect(accordionView.container.textContent).toContain(label);
+    }
+    const accordionFallbackLang = accordionView.container.querySelector(
+      '[data-testid="ovb-phase-11"] [data-slot="lang-text"][lang="pt-BR"]',
+    );
+    expect(accordionFallbackLang?.textContent).toBe('11. Fase experimental em português');
+  });
+
+  it('exposes role="status" live verdict bar and shared Tabs keyboard navigation in OvbAuditConsole', async () => {
+    const report = createAllTenPhasesReport(false);
+    const { container } = render(
+      <OvbAuditConsole
+        bundleName="demo.ovb"
+        report={report}
+        verifying={false}
+        disabled={false}
+        tamperedReceiptIndex={null}
+        catalog={EN}
+        onSimulateTamper={vi.fn()}
+        onRestoreOriginal={vi.fn()}
+      />,
+    );
+
+    const statusBar = container.querySelector('.ovb-verdict-bar__status');
+    expect(statusBar?.getAttribute('role')).toBe('status');
+    expect(statusBar?.getAttribute('aria-live')).toBe('polite');
+
+    const tabPhases = container.querySelector<HTMLButtonElement>('[data-testid="tab-phases"]')!;
+    const tabReceipts = container.querySelector<HTMLButtonElement>('[data-testid="tab-receipts"]')!;
+    const tabRawJson = container.querySelector<HTMLButtonElement>('[data-testid="tab-raw-json"]')!;
+    const panelPhases = container.querySelector<HTMLDivElement>('[data-testid="panel-phases"]')!;
+    const panelReceipts = container.querySelector<HTMLDivElement>(
+      '[data-testid="panel-receipts"]',
+    )!;
+
+    expect(tabPhases.id).toBe('ovb-tab-phases');
+    expect(tabPhases.getAttribute('aria-controls')).toBe('ovb-panel-phases');
+    expect(panelPhases.getAttribute('aria-labelledby')).toBe('ovb-tab-phases');
+    expect(tabPhases.tabIndex).toBe(0);
+    expect(tabReceipts.tabIndex).toBe(-1);
+
+    tabPhases.focus();
+    act(() => {
+      tabPhases.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }),
+      );
+    });
+    expect(document.activeElement).toBe(tabReceipts);
+    expect(tabReceipts.getAttribute('aria-selected')).toBe('true');
+    expect(tabReceipts.tabIndex).toBe(0);
+    expect(panelReceipts.hidden).toBe(false);
+    expect(panelPhases.hidden).toBe(true);
+
+    act(() => {
+      tabReceipts.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'End', bubbles: true, cancelable: true }),
+      );
+    });
+    expect(document.activeElement).toBe(tabRawJson);
+    expect(tabRawJson.getAttribute('aria-selected')).toBe('true');
+
+    const results = await axe.run(container, {
+      runOnly: {
+        type: 'rule',
+        values: ['aria-valid-attr', 'aria-valid-attr-value', 'aria-required-children'],
+      },
+    });
+    expect(results.violations).toEqual([]);
   });
 });
