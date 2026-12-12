@@ -83,6 +83,8 @@ DEFAULT_OUTPUT_DIR = "."
 DEFAULT_CLIP_NORM = 10.0
 DEFAULT_WEIGHT_DECAY = 1e-2
 DEFAULT_MAX_WEIGHT_NORM = 25.0
+DEFAULT_MAX_SPECTRAL_NORM = 2.5
+DEFAULT_MAX_1D_RMS = 1.0
 DEFAULT_WARMUP_STEPS = 5
 SCRIPT_VERSION = "RSI-v3.1"
 FIXED_ENSEMBLE_KEY = random.PRNGKey(2024)  # chave fixa p/ compatibilidade de testes
@@ -281,55 +283,96 @@ def sgd_init(params):
     return SgdState(v=jax.tree_util.tree_map(jnp.zeros_like, params))
 
 
-def _cap_matrix_norm(p, max_weight_norm):
-    if p.ndim >= 2 and max_weight_norm is not None and max_weight_norm > 0.0:
-        norm = jnp.linalg.norm(p)
-        scale = jnp.minimum(1.0, max_weight_norm / (norm + 1e-10))
+def _cap_param_norm(p, max_weight_norm, max_spectral_norm, max_1d_rms):
+    """Aplica tetos de norma espectral/Frobenius em matrizes (>=2D) e RMS em vetores 1D."""
+    if p.ndim >= 2:
+        if max_spectral_norm is not None and max_spectral_norm > 0.0:
+            sigma = jnp.linalg.svd(p, compute_uv=False)[0]
+            scale = jnp.where(
+                jnp.isfinite(sigma),
+                jnp.minimum(1.0, max_spectral_norm / (sigma + 1e-10)),
+                jnp.nan,
+            )
+            p = p * scale
+        if max_weight_norm is not None and max_weight_norm > 0.0:
+            norm = jnp.linalg.norm(p)
+            scale = jnp.where(
+                jnp.isfinite(norm),
+                jnp.minimum(1.0, max_weight_norm / (norm + 1e-10)),
+                jnp.nan,
+            )
+            p = p * scale
+        return p
+    if p.ndim == 1 and max_1d_rms is not None and max_1d_rms > 0.0:
+        rms = jnp.sqrt(jnp.mean(p * p))
+        scale = jnp.where(
+            jnp.isfinite(rms),
+            jnp.minimum(1.0, max_1d_rms / (rms + 1e-10)),
+            jnp.nan,
+        )
         return p * scale
     return p
 
 
-@partial(jit, static_argnames=("beta1", "beta2", "eps", "max_weight_norm"))
-def adam_update(params, grads, st, lr, beta1=0.9, beta2=0.999, eps=1e-8,
-                weight_decay=DEFAULT_WEIGHT_DECAY,
-                max_weight_norm=DEFAULT_MAX_WEIGHT_NORM):
-    """AdamW com weight decay desacoplado e teto de norma de Frobenius em matrizes."""
+@partial(
+    jit,
+    static_argnames=("beta1", "beta2", "eps", "max_weight_norm", "max_spectral_norm", "max_1d_rms"),
+)
+def adam_update(
+    params,
+    grads,
+    st,
+    lr,
+    beta1=0.9,
+    beta2=0.999,
+    eps=1e-8,
+    weight_decay=DEFAULT_WEIGHT_DECAY,
+    max_weight_norm=DEFAULT_MAX_WEIGHT_NORM,
+    max_spectral_norm=DEFAULT_MAX_SPECTRAL_NORM,
+    max_1d_rms=DEFAULT_MAX_1D_RMS,
+):
+    """AdamW com weight decay desacoplado e tetos de norma espectral, Frobenius e RMS 1D."""
     t = st.t + 1
-    new_m = jax.tree_util.tree_map(lambda m, g: beta1 * m + (1 - beta1) * g,
-                                   st.m, grads)
-    new_v = jax.tree_util.tree_map(lambda v, g: beta2 * v + (1 - beta2) * g * g,
-                                   st.v, grads)
-    bc1 = 1 - beta1 ** t
-    bc2 = 1 - beta2 ** t
+    new_m = jax.tree_util.tree_map(lambda m, g: beta1 * m + (1 - beta1) * g, st.m, grads)
+    new_v = jax.tree_util.tree_map(lambda v, g: beta2 * v + (1 - beta2) * g * g, st.v, grads)
+    bc1 = 1 - beta1**t
+    bc2 = 1 - beta2**t
 
     def _step_param(p, m, v):
-        decay = (lr * weight_decay * p) if p.ndim >= 2 else 0.0
+        decay = lr * weight_decay * p
         p_new = p - decay - lr * (m / bc1) / (jnp.sqrt(v / bc2) + eps)
-        return _cap_matrix_norm(p_new, max_weight_norm)
+        return _cap_param_norm(p_new, max_weight_norm, max_spectral_norm, max_1d_rms)
 
     new_params = jax.tree_util.tree_map(_step_param, params, new_m, new_v)
     return new_params, AdamState(m=new_m, v=new_v, t=t)
 
 
-@partial(jit, static_argnames=("mu", "max_weight_norm"))
-def sgd_update(params, grads, st, lr, mu=0.9,
-               weight_decay=DEFAULT_WEIGHT_DECAY,
-               max_weight_norm=DEFAULT_MAX_WEIGHT_NORM):
-    """SGD com momentum, decay L2 e teto de norma de Frobenius em matrizes."""
-    eff_grads = jax.tree_util.tree_map(
-        lambda p, g: (g + weight_decay * p) if p.ndim >= 2 else g,
-        params, grads)
+@partial(jit, static_argnames=("mu", "max_weight_norm", "max_spectral_norm", "max_1d_rms"))
+def sgd_update(
+    params,
+    grads,
+    st,
+    lr,
+    mu=0.9,
+    weight_decay=DEFAULT_WEIGHT_DECAY,
+    max_weight_norm=DEFAULT_MAX_WEIGHT_NORM,
+    max_spectral_norm=DEFAULT_MAX_SPECTRAL_NORM,
+    max_1d_rms=DEFAULT_MAX_1D_RMS,
+):
+    """SGD com momentum, decay L2 e tetos de norma espectral, Frobenius e RMS 1D."""
+    eff_grads = jax.tree_util.tree_map(lambda p, g: g + weight_decay * p, params, grads)
     new_v = jax.tree_util.tree_map(lambda v, g: mu * v - lr * g, st.v, eff_grads)
     new_params = jax.tree_util.tree_map(
-        lambda p, v: _cap_matrix_norm(p + v, max_weight_norm),
-        params, new_v)
+        lambda p, v: _cap_param_norm(p + v, max_weight_norm, max_spectral_norm, max_1d_rms),
+        params,
+        new_v,
+    )
     return new_params, SgdState(v=new_v)
 
 
 def _all_finite(pytree):
     """Retorna True se todos os elementos de todas as folhas forem finitos."""
-    return all(bool(jnp.all(jnp.isfinite(x)))
-               for x in jax.tree_util.tree_leaves(pytree))
+    return all(bool(jnp.all(jnp.isfinite(x))) for x in jax.tree_util.tree_leaves(pytree))
 
 
 def _global_norm(grads):
@@ -342,18 +385,29 @@ def _clip(grads, clip_norm):
     coeff = jnp.minimum(1.0, clip_norm / (gnorm + 1e-10))
     return jax.tree_util.tree_map(lambda g: g * coeff, grads), gnorm
 
+
 # ==============================================================================
 # TREINO
 # ==============================================================================
 
 
-def train(state, key, steps=DEFAULT_STEPS, lr=DEFAULT_LR, mode=DEFAULT_MODE,
-          optimizer=DEFAULT_OPTIMIZER, n_samples=DEFAULT_ENSEMBLE_N,
-          pert=DEFAULT_PERT, clip_norm=DEFAULT_CLIP_NORM,
-          weight_decay=DEFAULT_WEIGHT_DECAY,
-          max_weight_norm=DEFAULT_MAX_WEIGHT_NORM,
-          warmup_steps=DEFAULT_WARMUP_STEPS,
-          eval_key=None):
+def train(
+    state,
+    key,
+    steps=DEFAULT_STEPS,
+    lr=DEFAULT_LR,
+    mode=DEFAULT_MODE,
+    optimizer=DEFAULT_OPTIMIZER,
+    n_samples=DEFAULT_ENSEMBLE_N,
+    pert=DEFAULT_PERT,
+    clip_norm=DEFAULT_CLIP_NORM,
+    weight_decay=DEFAULT_WEIGHT_DECAY,
+    max_weight_norm=DEFAULT_MAX_WEIGHT_NORM,
+    max_spectral_norm=DEFAULT_MAX_SPECTRAL_NORM,
+    max_1d_rms=DEFAULT_MAX_1D_RMS,
+    warmup_steps=DEFAULT_WARMUP_STEPS,
+    eval_key=None,
+):
     """Treina minimizando (sharp) ou maximizando (explore) S(rho)."""
     sign = 1.0 if mode == "sharp" else -1.0
     params = (state.B, state.W1, state.b1, state.W2, state.b2, state.Lambda)
@@ -366,8 +420,21 @@ def train(state, key, steps=DEFAULT_STEPS, lr=DEFAULT_LR, mode=DEFAULT_MODE,
     else:
         opt_state, opt_update = sgd_init(params), sgd_update
 
-    hist = {k: [] for k in ("S", "P", "V", "F", "lambda_ratio",
-                            "eff_rank", "loss", "global_norm", "states")}
+    hist = {
+        k: []
+        for k in (
+            "S",
+            "P",
+            "V",
+            "F",
+            "lambda_ratio",
+            "eff_rank",
+            "loss",
+            "global_norm",
+            "weight_norm",
+            "states",
+        )
+    }
     hist["aborted"] = False
     hist["abort_reason"] = None
 
@@ -387,11 +454,17 @@ def train(state, key, steps=DEFAULT_STEPS, lr=DEFAULT_LR, mode=DEFAULT_MODE,
             break
 
         grads, gnorm = _clip(grads, clip_norm)
-        step_lr = (lr * (step + 1) / warmup_steps
-                   if warmup_steps > 0 and step < warmup_steps else lr)
+        step_lr = lr * (step + 1) / warmup_steps if warmup_steps > 0 and step < warmup_steps else lr
         cand_params, cand_opt_state = opt_update(
-            params, grads, opt_state, step_lr,
-            weight_decay=weight_decay, max_weight_norm=max_weight_norm)
+            params,
+            grads,
+            opt_state,
+            step_lr,
+            weight_decay=weight_decay,
+            max_weight_norm=max_weight_norm,
+            max_spectral_norm=max_spectral_norm,
+            max_1d_rms=max_1d_rms,
+        )
 
         if not _all_finite(cand_params):
             hist["aborted"] = True
@@ -425,6 +498,8 @@ def train(state, key, steps=DEFAULT_STEPS, lr=DEFAULT_LR, mode=DEFAULT_MODE,
         hist["eff_rank"].append(float(effective_rank(rho)))
         hist["loss"].append(float(loss))
         hist["global_norm"].append(float(gnorm))
+        weight_norm = float(jnp.sqrt(jnp.sum(B * B) + jnp.sum(W1 * W1) + jnp.sum(W2 * W2)))
+        hist["weight_norm"].append(weight_norm)
         hist["states"].append(st)
 
     if len(hist["states"]) == 0:
@@ -559,7 +634,9 @@ def interactive_plot(hist, out_path=None, n_samples=DEFAULT_ENSEMBLE_N,
 
 def prepare_nostr_event(state, key, n_samples=DEFAULT_ENSEMBLE_N,
                         pert=DEFAULT_PERT, mode="trained",
-                        accumulator_hash=None, delta_bundle_digest=None):
+                        accumulator_hash=None, delta_bundle_digest=None,
+                        bundle_header_digest=None, private_key_hex=None,
+                        created_at=None, tags=None):
     rho = density_matrix(state.Lambda, state.B, state.W1, state.b1,
                          state.W2, state.b2, key, n_samples, pert)
     M = membrane(state.I, state.J, state.B, state.W1, state.b1, state.W2, state.b2)
@@ -568,23 +645,29 @@ def prepare_nostr_event(state, key, n_samples=DEFAULT_ENSEMBLE_N,
     v_val = float(visibility(M))
     lr_val = float(eigenvalue_ratio(rho))
     er_val = float(effective_rank(rho))
+    now_dt = datetime.datetime.now(datetime.timezone.utc)
+    ts_iso = now_dt.isoformat().replace("+00:00", "Z")
+    ts_unix = int(now_dt.timestamp()) if created_at is None else int(created_at)
     state_digest = rsi_evidence.compute_nostr_state_digest(
+        bundle_header_digest=header_digest,
         dim=int(state.dim),
         effective_rank=er_val,
+        lambda_ratio=lr_val,
         mode=mode,
         purity=p_val,
         s_measure=s_val,
+        timestamp=ts_iso,
         version=SCRIPT_VERSION,
         visibility=v_val,
     )
     content = {
+        "bundle_header_digest": header_digest,
         "s_measure": s_val,
         "purity": p_val,
         "visibility": v_val,
         "lambda_ratio": lr_val,
         "effective_rank": er_val,
-        "timestamp": datetime.datetime.now(datetime.timezone.utc)
-                     .isoformat().replace("+00:00", "Z"),
+        "timestamp": ts_iso,
         "version": SCRIPT_VERSION,
         "dim": int(state.dim),
         "mode": mode,
@@ -595,10 +678,25 @@ def prepare_nostr_event(state, key, n_samples=DEFAULT_ENSEMBLE_N,
         content["accumulator_hash"] = accumulator_hash
     if delta_bundle_digest is not None:
         content["delta_bundle_digest"] = delta_bundle_digest
-    return {
-        "kind": 39000,
-        "content": content,
-    }
+    if bundle_header_digest is not None:
+        content["bundle_header_digest"] = bundle_header_digest
+    privkey = (
+        private_key_hex
+        or os.environ.get("ARKHE_NOSTR_PRIVKEY_HEX")
+        or rsi_evidence.generate_nostr_private_key_hex()
+    )
+    event_tags = (
+        tags
+        if tags is not None
+        else [["d", f"arkhe-rsi:{SCRIPT_VERSION}:{mode}"], ["schema", rsi_evidence.SCHEMA_VERSION]]
+    )
+    return rsi_evidence.sign_nostr_event(
+        content,
+        privkey,
+        created_at=ts_unix,
+        kind=rsi_evidence.NOSTR_KIND_RSI_EVIDENCE,
+        tags=event_tags,
+    )
 
 # ==============================================================================
 # PROVENIENCIA / METADADOS SIDECAR
@@ -606,31 +704,11 @@ def prepare_nostr_event(state, key, n_samples=DEFAULT_ENSEMBLE_N,
 
 
 def _get_git_commit(repo_dir=None):
-    cwd = repo_dir or os.path.dirname(os.path.abspath(__file__))
-    try:
-        res = subprocess.run(
-            ["git", "rev-parse", "HEAD"],
-            cwd=cwd,
-            capture_output=True,
-            text=True,
-            check=True,
-            timeout=5,
-        )
-        sha = res.stdout.strip()
-        return sha if sha else "unknown"
-    except Exception:
-        return "unknown"
-
-
-def _pkg_version(name, fallback="unknown"):
-    try:
-        return importlib_metadata.version(name)
-    except Exception:
-        return fallback
+    return rsi_evidence.get_git_commit(repo_dir)
 
 
 def build_metadata(args):
-    return {
+    hyperparams = {
         "seed": int(args.seed),
         "dim": int(args.dim),
         "n_samples": int(args.ensemble),
@@ -640,29 +718,30 @@ def build_metadata(args):
         "mode": args.mode,
         "optimizer": args.optimizer,
         "clip_norm": float(DEFAULT_CLIP_NORM),
+        "weight_decay": float(getattr(args, "weight_decay", DEFAULT_WEIGHT_DECAY)),
+        "max_weight_norm": float(
+            getattr(args, "max_weight_norm", DEFAULT_MAX_WEIGHT_NORM)
+        ),
+        "warmup_steps": int(getattr(args, "warmup_steps", DEFAULT_WARMUP_STEPS)),
         "eig_jitter": 0.0,
         "train_key_mode": "stochastic",
-        "script_version": SCRIPT_VERSION,
-        "git_commit": _get_git_commit(),
-        "timestamp_utc": datetime.datetime.now(datetime.timezone.utc)
-        .isoformat()
-        .replace("+00:00", "Z"),
-        "versions": {
-            "python": platform.python_version(),
-            "jax": _pkg_version("jax", getattr(jax, "__version__", "unknown")),
-            "jaxlib": _pkg_version("jaxlib"),
-            "numpy": _pkg_version("numpy", getattr(np, "__version__", "unknown")),
-        },
+        "weight_decay": float(args.weight_decay),
+        "max_weight_norm": float(args.max_weight_norm),
+        "warmup_steps": int(args.warmup_steps),
     }
+    return rsi_evidence.build_provenance_envelope(
+        artifact_kind="rsi_training_metadata",
+        script_version=SCRIPT_VERSION,
+        hyperparams=hyperparams,
+        git_commit=_get_git_commit(),
+        versions=rsi_evidence.collect_runtime_versions(jax_module=jax, numpy_module=np),
+    )
 
 
 def write_metadata_sidecar(state_path, metadata):
     stem, _ = os.path.splitext(state_path)
     meta_path = f"{stem}_metadata.json"
-    with open(meta_path, "w", encoding="utf-8") as fh:
-        json.dump(metadata, fh, indent=2, sort_keys=True)
-        fh.write("\n")
-    return meta_path
+    return str(rsi_evidence.write_provenance_envelope(meta_path, metadata))
 
 
 # ==============================================================================
@@ -681,34 +760,54 @@ def main():
     p.add_argument("--seed", type=int, default=DEFAULT_SEED)
     p.add_argument("--weight-decay", type=float, default=DEFAULT_WEIGHT_DECAY)
     p.add_argument("--max-weight-norm", type=float, default=DEFAULT_MAX_WEIGHT_NORM)
+    p.add_argument("--max-spectral-norm", type=float, default=DEFAULT_MAX_SPECTRAL_NORM)
+    p.add_argument("--max-1d-rms", type=float, default=DEFAULT_MAX_1D_RMS)
     p.add_argument("--warmup-steps", type=int, default=DEFAULT_WARMUP_STEPS)
     p.add_argument("--output", default=DEFAULT_OUTPUT_DIR)
     p.add_argument("--interactive", action="store_true")
     p.add_argument("--no-plot", action="store_true")
     p.add_argument("--nostr", action="store_true")
+    p.add_argument("--nostr-privkey-env", default="ARKHE_NOSTR_PRIVKEY_HEX",
+                   help="variavel de ambiente contendo chave privada secp256k1 (hex, nunca registrada)")
+    p.add_argument("--nostr-privkey-file", default=None,
+                   help="caminho para arquivo contendo chave privada secp256k1 (hex, nunca registrada)")
     p.add_argument("--evidence-out", default=None,
                    help="caminho para gravar bundle canonico de evidencias step-delta (JSON)")
     args = p.parse_args()
 
     os.makedirs(args.output, exist_ok=True)
     print("=" * 70)
-    print(f"ARKHE-RSI-v3.1 — modo={args.mode}  opt={args.optimizer}  "
-          f"dim={args.dim}  N={args.ensemble}")
+    print(
+        f"ARKHE-RSI-v3.1 — modo={args.mode}  opt={args.optimizer}  "
+        f"dim={args.dim}  N={args.ensemble}"
+    )
     print("=" * 70)
 
     root_key = random.PRNGKey(args.seed)
     k_init, k_train, k_eval, k_noise, k_nostr = random.split(root_key, 5)
     state = RSIState(args.dim, k_init)
 
-    print(f"\n[1] Treinando ({args.mode}, {args.steps} passos, lr={args.lr}, "
-          f"wd={args.weight_decay}, max_norm={args.max_weight_norm}, "
-          f"warmup={args.warmup_steps})...")
-    hist = train(state, k_train, steps=args.steps, lr=args.lr, mode=args.mode,
-                 optimizer=args.optimizer, n_samples=args.ensemble,
-                 weight_decay=args.weight_decay,
-                 max_weight_norm=args.max_weight_norm,
-                 warmup_steps=args.warmup_steps,
-                 eval_key=k_eval)
+    print(
+        f"\n[1] Treinando ({args.mode}, {args.steps} passos, lr={args.lr}, "
+        f"wd={args.weight_decay}, max_norm={args.max_weight_norm}, "
+        f"max_spec={args.max_spectral_norm}, max_1d_rms={args.max_1d_rms}, "
+        f"warmup={args.warmup_steps})..."
+    )
+    hist = train(
+        state,
+        k_train,
+        steps=args.steps,
+        lr=args.lr,
+        mode=args.mode,
+        optimizer=args.optimizer,
+        n_samples=args.ensemble,
+        weight_decay=args.weight_decay,
+        max_weight_norm=args.max_weight_norm,
+        max_spectral_norm=args.max_spectral_norm,
+        max_1d_rms=args.max_1d_rms,
+        warmup_steps=args.warmup_steps,
+        eval_key=k_eval,
+    )
     if hist["aborted"]:
         print(f"    [!] Treino abortado: {hist['abort_reason']}")
     if len(hist["S"]) > 0:
@@ -738,8 +837,18 @@ def main():
               f"o ruido (3*std = {3 * nstd:.4f})")
 
     nostr_ev = None
+    signing_key_hex = None
     if args.nostr or args.evidence_out:
-        nostr_ev = prepare_nostr_event(final, k_nostr, args.ensemble, mode=args.mode)
+        signing_key_hex = _resolve_nostr_signing_key(args)
+        nostr_ev = prepare_nostr_event(
+            final,
+            k_nostr,
+            args.ensemble,
+            mode=args.mode,
+            optimizer=args.optimizer,
+            seed=args.seed,
+            signing_key_hex=signing_key_hex,
+        )
 
     if args.evidence_out:
         bundle = rsi_evidence.build_evidence_bundle(
@@ -752,6 +861,7 @@ def main():
             n_samples=args.ensemble,
             seed=args.seed,
             nostr_event=nostr_ev,
+            signing_key_hex=signing_key_hex,
         )
         ev_path = rsi_evidence.write_evidence_bundle(args.evidence_out, bundle)
         nostr_ev = bundle["nostr_event"]
@@ -759,13 +869,15 @@ def main():
         print(f"     final_accumulator_hash = {bundle['final_accumulator_hash']}")
 
     if args.nostr:
-        c = nostr_ev["content"]
-        print("\n[3] Evento Nostr (kind 39000) [montado localmente, NAO publicado]:")
+        c = rsi_evidence.parse_nostr_content(nostr_ev)
+        print("\n[3] Evento Nostr (kind 39000, NIP-01/BIP-340) [montado localmente, NAO publicado]:")
         for kk in ("s_measure", "purity", "visibility", "lambda_ratio",
                    "effective_rank"):
             print(f"    {kk:14s}= {c[kk]:.6f}")
         print(f"    state_digest  = {c['state_digest']}")
         print(f"    timestamp     = {c['timestamp']}")
+        print(f"    pubkey        = {nostr_ev['pubkey']}")
+        print(f"    event_id      = {nostr_ev['id']}")
 
     if not args.no_plot:
         out_png = os.path.join(args.output, f"arkhe_rsi_v3_1_{args.mode}.png")

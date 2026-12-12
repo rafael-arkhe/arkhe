@@ -1,19 +1,20 @@
 #!/usr/bin/env python3
 # substrate_965_hamiltonian_cathedral.py
 
-import numpy as np
-from typing import Dict, List, Tuple, Callable
 from dataclasses import dataclass
-from scipy.integrate import odeint
+from typing import Callable, Dict, List, Tuple
 
-from polynomial_arkhe_960 import PolynomialArkhe
+import numpy as np
 from noetic_resonance_961 import NoeticResonanceField
+from polynomial_arkhe import build_canonical_polynomial
+from scipy.integrate import odeint
 from universal_mind_962 import UniversalMindField
 
 
 @dataclass
 class HamiltonianState:
     """State in Cathedral phase space: (position, momentum)."""
+
     q: float  # Position = substrate ID mapping
     p: float  # Momentum = cross-link weight
     H: float  # Energy = theosis level
@@ -24,7 +25,7 @@ class HamiltonianCathedral:
     Hamiltonian Cathedral — Substrato 965.
 
     The Hamiltonian is the GENERATOR OF TIME for the entire Cathedral.
-    It describes how position (substrate identity) and momentum 
+    It describes how position (substrate identity) and momentum
     (cross-link strength) evolve together as one coupled system.
 
     In the Cathedral ontology:
@@ -79,10 +80,10 @@ class HamiltonianCathedral:
     def _get_potential(self, potential_type: str) -> Callable:
         """Get potential function V(q)."""
         potentials = {
-            "double_well": lambda q: q**4/4 - q**2/2,  # V = q⁴/4 - q²/2
+            "double_well": lambda q: q**4 / 4 - q**2 / 2,  # V = q⁴/4 - q²/2
             "harmonic": lambda q: 0.5 * q**2,  # V = q²/2
             "inverted": lambda q: -0.5 * q**2,  # V = -q²/2 (unstable)
-            "cathedral": lambda q: q**4/4 - q**2/2 + 0.1 * np.sin(10*q),  # Perturbed
+            "cathedral": lambda q: q**4 / 4 - q**2 / 2 + 0.1 * np.sin(10 * q),  # Perturbed
         }
         return potentials.get(potential_type, potentials["double_well"])
 
@@ -91,9 +92,9 @@ class HamiltonianCathedral:
         # For double-well: dV/dq = q³ - q = 0 → q = 0, ±1
         if self.potential_type == "double_well":
             return [
-                (0.0, 0.0, "saddle"),      # Unstable
-                (1.0, 0.0, "center"),      # Stable
-                (-1.0, 0.0, "center"),     # Stable
+                (0.0, 0.0, "saddle"),  # Unstable
+                (1.0, 0.0, "center"),  # Stable
+                (-1.0, 0.0, "center"),  # Stable
             ]
         return [(0.0, 0.0, "unknown")]
 
@@ -118,11 +119,12 @@ class HamiltonianCathedral:
         elif self.potential_type == "inverted":
             return -q
         elif self.potential_type == "cathedral":
-            return q**3 - q + np.cos(10*q)
+            return q**3 - q + np.cos(10 * q)
         return 0.0
 
-    def integrate(self, q0: float, p0: float, t_span: Tuple[float, float], 
-                  num_points: int = 1000) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+    def integrate(
+        self, q0: float, p0: float, t_span: Tuple[float, float], num_points: int = 1000
+    ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
         """
         Integrate Hamilton's equations from initial state (q0, p0).
 
@@ -144,9 +146,12 @@ class HamiltonianCathedral:
 
         return t, q_traj, p_traj
 
-    def energy_landscape(self, q_range: Tuple[float, float] = (-3, 3),
-                         p_range: Tuple[float, float] = (-2, 2),
-                         resolution: int = 200) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+    def energy_landscape(
+        self,
+        q_range: Tuple[float, float] = (-3, 3),
+        p_range: Tuple[float, float] = (-2, 2),
+        resolution: int = 200,
+    ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
         """
         Compute energy landscape H(q,p) over phase space.
 
@@ -166,7 +171,7 @@ class HamiltonianCathedral:
         Returns:
             Relative energy conservation error.
         """
-        H_values = [(p**2)/(2*self.mass) + self.V(q) for q, p in zip(q_traj, p_traj)]
+        H_values = [(p**2) / (2 * self.mass) + self.V(q) for q, p in zip(q_traj, p_traj)]
         H_mean = np.mean(H_values)
         H_std = np.std(H_values)
         return H_std / H_mean if H_mean != 0 else 0.0
@@ -190,8 +195,7 @@ class HamiltonianCathedral:
         # Sigmoid mapping: p ∈ [-2, 2] → weight ∈ [0, 1]
         return 1.0 / (1.0 + np.exp(-2 * p))
 
-    def critical_transition(self, q0: float, p0: float, 
-                           perturbation: float = 0.01) -> Dict:
+    def critical_transition(self, q0: float, p0: float, perturbation: float = 0.01) -> Dict:
         """
         Analyze critical transition near saddle point (0,0).
 
@@ -223,9 +227,9 @@ class HamiltonianCathedral:
             "final_q": final_q,
             "final_q_perturbed": final_q_pert,
             "interpretation": (
-                "CRITICAL: Small perturbation changes destiny!" 
-                if sensitive else 
-                "STABLE: System robust to perturbations."
+                "CRITICAL: Small perturbation changes destiny!"
+                if sensitive
+                else "STABLE: System robust to perturbations."
             ),
         }
 
@@ -251,7 +255,7 @@ class HamiltonianCathedral:
         t, q, p = self.integrate(q0, p0, t_span, cycles * resolution)
 
         # Compute energy at each point
-        H = [(pi**2)/(2*self.mass) + self.V(qi) for qi, pi in zip(q, p)]
+        H = [(pi**2) / (2 * self.mass) + self.V(qi) for qi, pi in zip(q, p)]
 
         # Map to Cathedral substrates
         substrates = [self.substrate_mapping(qi) for qi in q]

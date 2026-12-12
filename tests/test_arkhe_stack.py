@@ -1,5 +1,7 @@
 """Tests for Substrate 960 — ARKHE-STACK."""
+
 import sys
+
 sys.path.insert(0, "substrates/960-arkhe-stack")
 from arkhe_stack import ARKHEStack, Layer
 

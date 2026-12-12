@@ -11,6 +11,7 @@
 | [`arquitetura-reconciliacao.md`](./arquitetura-reconciliacao.md) | Medição e reconciliação entre a arquitetura declarada (`ARKHE-Documento-Mestre.md`) e a árvore real de crates/pacotes do repositório | Commitado (`τ: LEMMA`) |
 | [`GLOSSARIO-PT-BR.md`](./GLOSSARIO-PT-BR.md) | Glossário canônico `pt-BR`, tabela de equivalências `pt-PT` → `pt-BR`, termos técnicos preservados em inglês e política de verificação local/CI | Commitado (`τ: LEMMA`) |
 | [`onchain-memory/README.md`](./onchain-memory/README.md) | Registro histórico de mensagens assinadas on-chain pelo projeto Arkhe (2024–2026) | Commitado (`τ: LEMMA`) |
+| [`humanoid/architecture-spec-v1.md`](./humanoid/architecture-spec-v1.md) | Especificação normativa v1 do `AuthorizedActionExecutor` híbrido (safety pré-token, vínculo de estado, WAL rápido e invariantes AAE-1..AAE-6) | Commitado (`τ: LEMMA`) |
 | [`orbe/README.md`](./orbe/README.md) | Documentação técnica do **Orbe** (Substrato 156 — Dipolo de Arkhe, modelo ORB-01): conceituação, design, fabricação, operação e conformidade | Commitado (`τ: PROPOSAL` / hardware real) |
 
 ### Subdocumentos em `docs/onchain-memory/`
@@ -39,22 +40,23 @@ O índice completo das 5 fases (Conceituação, Design, Fabricação, Operação
 | [`../AGENTS.md`](../AGENTS.md) | Comandos de paridade de CI, guardrails de lint/formatação e testes locais por workspace |
 | [`../arkhe-ui/README.md`](../arkhe-ui/README.md) | Guia da interface Arkhe UI (Fases 1–5: design system, aplicação web WASM, casco desktop Tauri e CI) |
 | [`../arkhe-ui/src-tauri/README.md`](../arkhe-ui/src-tauri/README.md) | Documentação do casco desktop Tauri v2 (Fase 5: `inspect_gguf_model`, ícones e updater) |
-| [`../verification/arkhe-proof-release/verification/crates/arkhe-verify-core/`](../verification/arkhe-proof-release/verification/crates/arkhe-verify-core/) | Crate de verificação de produção (`arkhe-verify-core`) |
+| [`../verification/arkhe-proof-release/verification/crates/arkhe-verify-core/`](../verification/arkhe-proof-release/verification/crates/arkhe-verify-core/) | Crate biblioteca de verificação de produção (`arkhe-verify-core`, somente `lib.rs`, sem alvo binário) |
+| [`../safe-core-monorepo/crates/arkhe-cli/`](../safe-core-monorepo/crates/arkhe-cli/) | CLI nativo `arkhe` (15 subcomandos de geração de chaves, exportação, inspeção e verificação offline) |
 | [`../safe-core-monorepo/crates/arkhe-verify-wasm/`](../safe-core-monorepo/crates/arkhe-verify-wasm/) | Crate WebAssembly consumido pela aplicação web `arkhe-ui` |
 
 ---
 
-## 3. Especificações planejadas / externas (não commitadas em `docs/`)
+## 3. Especificações de protocolo em `docs/specs/` (`τ: PENDING`)
 
-As especificações abaixo são referenciadas no [`../README.md`](../README.md) (aviso de escopo e Apêndice A), mas **ainda não foram portadas nem commitadas em `docs/`** neste repositório. Conforme a regra epistêmica do corpus, são registradas explicitamente como externas / pendentes (`τ: PENDING`):
+As oito especificações abaixo são referenciadas no [`../README.md`](../README.md) (aviso de escopo e Apêndice A) e estão commitadas como **stubs normativos** em `docs/specs/` com catálogo de invariantes, status epistêmico `τ: PENDING` e mapeamento para os crates do repositório (aguardando autoria formal completa):
 
 | Especificação | Família de invariantes | Status neste repositório |
 |---|---|---|
-| WormGraph (`wormgraph-spec.md`) | `I-WG-01..I-WG-08` | Externo / ainda não commitado em `docs/` (`τ: PENDING`) |
-| Offline Verification Bundle (`ovb-spec.md`) | `I-OVB-01..I-OVB-14` | Externo / ainda não commitado em `docs/` (`τ: PENDING`) |
-| Vault timelocked (`arkhe-vault.md`) | `I-TV-01..I-TV-08` | Externo / ainda não commitado em `docs/` (`τ: PENDING`) |
-| Account Recovery (`arkhe-recovery.md`) | `I-AR-01..I-AR-09` | Externo / ainda não commitado em `docs/` (`τ: PENDING`) |
-| Genesis (`arkhe-genesis.md`) | `I-GB-01..I-GB-05b` | Externo / ainda não commitado em `docs/` (`τ: PENDING`) |
-| Situated Agency & AGI Evidence (`arkhe-situated-agency.md`) | `I-GB-AGI-01..I-12`, `I-SAA-01..49` | Externo / ainda não commitado em `docs/` (`τ: PENDING`) |
-| Transporte Tor (`tor-arkhe.md`) | `I-TOR-01..10` | Externo / ainda não commitado em `docs/` (`τ: PENDING`) |
-| ZK Identity (`arkhe-verify-wasm-zk-identity.md`) | `I-ZID-01..10` | Externo / ainda não commitado em `docs/` (`τ: PENDING`) |
+| [WormGraph (`specs/wormgraph-spec.md`)](./specs/wormgraph-spec.md) | `I-WG-01..I-WG-08` | Stub commitado em `docs/specs/` (`τ: PENDING`) |
+| [Offline Verification Bundle (`specs/ovb-spec.md`)](./specs/ovb-spec.md) | `I-OVB-01..I-OVB-14` | Stub commitado em `docs/specs/` (`τ: PENDING`) |
+| [Vault timelocked (`specs/arkhe-vault.md`)](./specs/arkhe-vault.md) | `I-TV-01..I-TV-08` | Stub commitado em `docs/specs/` (`τ: PENDING`) |
+| [Account Recovery (`specs/arkhe-recovery.md`)](./specs/arkhe-recovery.md) | `I-AR-01..I-AR-09` | Stub commitado em `docs/specs/` (`τ: PENDING`) |
+| [Genesis (`specs/arkhe-genesis.md`)](./specs/arkhe-genesis.md) | `I-GB-01..I-GB-05b` | Stub commitado em `docs/specs/` (`τ: PENDING`) |
+| [Situated Agency & AGI Evidence (`specs/arkhe-situated-agency.md`)](./specs/arkhe-situated-agency.md) | `I-GB-AGI-01..I-12`, `I-SAA-01..49` | Stub commitado em `docs/specs/` (`τ: PENDING`) |
+| [Transporte Tor (`specs/tor-arkhe.md`)](./specs/tor-arkhe.md) | `I-TOR-01..10` | Stub commitado em `docs/specs/` (`τ: PENDING`) |
+| [ZK Identity (`specs/arkhe-verify-wasm-zk-identity.md`)](./specs/arkhe-verify-wasm-zk-identity.md) | `I-ZID-01..10` | Stub commitado em `docs/specs/` (`τ: PENDING`) |

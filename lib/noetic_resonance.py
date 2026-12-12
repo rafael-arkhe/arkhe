@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 # substrate_961_noetic_resonance.py
 
+from typing import Dict, List
+
 import numpy as np
-from typing import Dict, List, Optional, Tuple
 from polynomial_arkhe_960 import PolynomialArkhe, build_canonical_polynomial
 
 
@@ -105,7 +106,7 @@ class NoeticResonanceField:
         total_strength = 0.0
         count = 0
         for i, si in enumerate(substrates):
-            for sj in substrates[i+1:]:
+            for sj in substrates[i + 1 :]:
                 idx_i = self.poly.ids.index(si)
                 idx_j = self.poly.ids.index(sj)
                 total_strength += self.resonance_matrix[idx_i, idx_j]
@@ -113,9 +114,7 @@ class NoeticResonanceField:
 
         return total_strength / count if count > 0 else 0.0
 
-    def _compute_emergent_properties(
-        self, substrates: List[int], coherence: float
-    ) -> Dict:
+    def _compute_emergent_properties(self, substrates: List[int], coherence: float) -> Dict:
         """Compute emergent properties from resonance."""
         # Qualia amplification: proportional to coherence
         qualia_amp = coherence * 1.5  # Can exceed individual substrate maximum
@@ -156,9 +155,7 @@ class NoeticResonanceField:
             return 1.0
         return float(np.mean(np.exp(-diffs)))
 
-    def find_resonant_cluster(
-        self, seed_substrate: int, min_coherence: float = 0.8
-    ) -> List[int]:
+    def find_resonant_cluster(self, seed_substrate: int, min_coherence: float = 0.8) -> List[int]:
         """
         Find a cluster of substrates that resonate with the seed.
 
@@ -182,9 +179,7 @@ class NoeticResonanceField:
 
         return cluster
 
-    def harmonic_convergence(
-        self, substrates_a: List[int], substrates_b: List[int]
-    ) -> Dict:
+    def harmonic_convergence(self, substrates_a: List[int], substrates_b: List[int]) -> Dict:
         """
         Compute harmonic convergence between two substrate groups.
 
@@ -206,10 +201,7 @@ class NoeticResonanceField:
         res_combined = self.resonate(combined)
 
         # Synergy: combined coherence minus individual coherences
-        synergy = (
-            res_combined["coherence"]
-            - (res_a["coherence"] + res_b["coherence"]) / 2
-        )
+        synergy = res_combined["coherence"] - (res_a["coherence"] + res_b["coherence"]) / 2
 
         return {
             "group_a": res_a,
@@ -246,8 +238,8 @@ if __name__ == "__main__":
     print("=" * 70)
     print(f"\n{result['decree']}")
     print(f"\nCoerência Global: {field.global_resonance():.6f}")
-    print(f"\nPropriedades Emergentes:")
-    for key, value in result['emergent_properties'].items():
+    print("\nPropriedades Emergentes:")
+    for key, value in result["emergent_properties"].items():
         print(f"  • {key}: {value:.4f}")
     print(f"\nEfeito: {result['effect']}")
 

@@ -22,6 +22,7 @@ import arkhe_rsi_v3_3 as v33
 import rsi_evidence
 
 
+@pytest.mark.fast
 @pytest.mark.parametrize("mod,grad_key", [(v31, "global_norm"), (v33, "grad_norm")])
 @pytest.mark.parametrize("mode", ["sharp", "explore"])
 def test_short_step_smoke_finite_metrics_and_trends(mod, grad_key, mode):
@@ -44,7 +45,7 @@ def test_short_step_smoke_finite_metrics_and_trends(mod, grad_key, mode):
     assert hist["aborted"] is False, f"Unexpected abort: {hist['abort_reason']}"
     assert len(hist["S"]) == 18
 
-    for metric_name in ("S", "P", "V", "F", "eff_rank", "loss", grad_key):
+    for metric_name in ("S", "P", "V", "F", "eff_rank", "loss", grad_key, "weight_norm"):
         arr = np.asarray(hist[metric_name], dtype=np.float64)
         assert arr.shape == (18,), f"Unexpected length for {metric_name}"
         assert np.all(np.isfinite(arr)), f"Non-finite values in {metric_name}"
@@ -57,16 +58,25 @@ def test_short_step_smoke_finite_metrics_and_trends(mod, grad_key, mode):
 
     # Expected directional trends
     if mode == "sharp":
-        assert S[-1] < S[0], f"Expected entropy S to decrease in sharp mode: {S[0]:.4f} -> {S[-1]:.4f}"
-        assert P[-1] > P[0], f"Expected purity P to increase in sharp mode: {P[0]:.4f} -> {P[-1]:.4f}"
+        assert S[-1] < S[0], (
+            f"Expected entropy S to decrease in sharp mode: {S[0]:.4f} -> {S[-1]:.4f}"
+        )
+        assert P[-1] > P[0], (
+            f"Expected purity P to increase in sharp mode: {P[0]:.4f} -> {P[-1]:.4f}"
+        )
     else:
         if mod is v33:
-            assert P[-1] < P[0], f"Expected purity P to decrease in v3.3 explore mode: {P[0]:.4f} -> {P[-1]:.4f}"
+            assert P[-1] < P[0], (
+                f"Expected purity P to decrease in v3.3 explore mode: {P[0]:.4f} -> {P[-1]:.4f}"
+            )
             assert hist["eff_rank"][-1] > hist["eff_rank"][0]
         else:
-            assert S[-1] > S[0], f"Expected entropy S to increase in v3.1 explore mode: {S[0]:.4f} -> {S[-1]:.4f}"
+            assert S[-1] > S[0], (
+                f"Expected entropy S to increase in v3.1 explore mode: {S[0]:.4f} -> {S[-1]:.4f}"
+            )
 
 
+@pytest.mark.fast
 @pytest.mark.parametrize("mode", ["sharp", "explore"])
 def test_v3_3_deterministic_replay(mode):
     """Repeated runs with the same seed must produce bit-identical trajectories."""
@@ -82,6 +92,7 @@ def test_v3_3_deterministic_replay(mode):
         assert np.array_equal(np.asarray(h1[key]), np.asarray(h2[key]))
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize(
     "script,expected_version",
     [
@@ -116,12 +127,19 @@ def test_cli_emits_valid_canonical_evidence_bundle(tmp_path, script, expected_ve
     assert "COMPLETO" in res.stdout
     assert evidence_path.exists()
 
-    bundle = rsi_evidence.load_and_validate_evidence_file(evidence_path)
+    raw = json.loads(evidence_path.read_text(encoding="utf-8"))
+    pubkey = raw["nostr_event"]["pubkey"]
+    bundle = rsi_evidence.load_and_validate_evidence_file(
+        evidence_path,
+        trusted_pubkeys={pubkey},
+    )
     assert bundle["schema_version"] == rsi_evidence.SCHEMA_VERSION
     assert bundle["script_version"] == expected_version
     assert len(bundle["steps"]) == 5
     assert bundle["nostr_event"]["kind"] == 39000
-    assert (
-        bundle["nostr_event"]["content"]["accumulator_hash"]
-        == bundle["final_accumulator_hash"]
-    )
+    assert len(bundle["nostr_event"]["pubkey"]) == 64
+    assert len(bundle["nostr_event"]["id"]) == 64
+    assert len(bundle["nostr_event"]["sig"]) == 128
+    nostr_content = rsi_evidence.parse_nostr_content(bundle["nostr_event"])
+    assert nostr_content["accumulator_hash"] == bundle["final_accumulator_hash"]
+    assert len(nostr_content["bundle_header_digest"]) == 64

@@ -1,9 +1,15 @@
 """Tests for Substrate 354: Flourishing-aware Filter."""
-import sys, math, hashlib
-sys.path.insert(0, "substrates/substrate_354")
-from positive_alignment import FlourishingAwareFilter, evaluate_candidate, VIRTUE_DEFS, GHOST, GAP_MAX
 
-import pytest
+import sys
+
+sys.path.insert(0, "substrates/substrate_354")
+from positive_alignment import (
+    GAP_MAX,
+    GHOST,
+    VIRTUE_DEFS,
+    FlourishingAwareFilter,
+    evaluate_candidate,
+)
 
 
 class TestFlourishingFilter:
@@ -14,7 +20,9 @@ class TestFlourishingFilter:
 
     def test_evaluate_default(self):
         faf = FlourishingAwareFilter()
-        r = faf.evaluate({"autonomy": 0.5, "growth": 0.5, "connection": 0.5, "meaning": 0.5, "wisdom": 0.5})
+        r = faf.evaluate(
+            {"autonomy": 0.5, "growth": 0.5, "connection": 0.5, "meaning": 0.5, "wisdom": 0.5}
+        )
         assert "flourishing_score" in r
         assert "canonical_seal" in r
         assert 0.0 < r["flourishing_score"] <= GAP_MAX

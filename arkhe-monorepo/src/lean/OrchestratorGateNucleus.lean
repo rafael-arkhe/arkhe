@@ -4,7 +4,7 @@
      `packages/arkhe-lean-bridge` (FFI ao kernel: LeanKernel → KernelVerdict)
      `packages/arkhe-field-stability` (banda Gap-1, 𝝫 canónico quadrático).
    Núcleo Lean 4 (v4.33.1), SEM Mathlib — convenção do repositório
-   (blocos 966/971/972/996/1009: core com `omega`, `native_decide`, `simp`;
+   (blocos 966/971/972/996/1009: core com `omega`, `decide`, `simp`;
    proibido `sorry`; proibido `import Mathlib`).
 
    CORRECÇÃO DO DOCUMENTO v514.0 (bloco 1018 proposto):
@@ -125,7 +125,7 @@ theorem I534E_band_closed_under_retention (v : Verdict) (k phi : Nat)
     (phi * k) / scale_x1e4 ≤ (ceiling_gap1_x1e4 * ceiling_gap1_x1e4) / scale_x1e4 := by
       exact Nat.div_le_div_right hprod
     _ ≤ ceiling_gap1_x1e4 := by
-      native_decide
+      decide
 
 /- ==========================================================================
    I535 — CONTENÇÃO CONTABILÍSTICA (commits ≤ provas verificadas)

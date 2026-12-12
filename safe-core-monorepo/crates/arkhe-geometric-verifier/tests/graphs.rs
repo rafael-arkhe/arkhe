@@ -7,7 +7,7 @@
 //! nodes joined by one edge, and two turns yield two provenance nodes.
 
 use arkhe_core::{AgentMemory, InMemoryAgentMemory, MemoryEntry, MemoryLayer};
-use arkhe_evidence::EvidenceChain;
+use arkhe_evidence_client::{EvidentialClient, LocalDevSimulatorClient};
 use arkhe_geometric_verifier::{
     memory_graph, provenance_graph, GeometricVerifier, TypedGraph, VerifiableRecord,
     VerificationRule,
@@ -95,16 +95,14 @@ fn an_attested_turn_hashes_differently_from_an_unattested_one() {
 #[tokio::test]
 async fn the_canonical_bytes_of_a_turn_can_be_chained_and_verified() {
     let verifier = GeometricVerifier::new();
-    let chain = EvidenceChain::new();
+    let client = LocalDevSimulatorClient::new();
 
-    for (index, response) in ["first", "second"].iter().enumerate() {
+    for response in ["first", "second"].iter() {
         let artifact = verifier.verify(&turn(response)).unwrap();
-        chain.append(artifact.canonical_bytes, index as u64).await;
+        client.append(artifact.canonical_bytes).await.unwrap();
     }
 
-    assert!(chain.verify_chain().await.is_ok());
-
-    let graph = provenance_graph::build_from_chain(&chain).await.unwrap();
+    let graph = provenance_graph::build_from_client(&client).await.unwrap();
     assert_eq!(graph.node_count(), 2);
     assert_eq!(graph.edges().len(), 1);
 
@@ -175,16 +173,17 @@ async fn two_turns_of_memory_links_produce_four_nodes_and_two_edges() {
 
 #[tokio::test]
 async fn a_chain_of_two_turns_is_the_two_node_graph_the_coordinator_expects() {
-    let chain = EvidenceChain::new();
-    chain.append(b"turn one".to_vec(), 1_700_000_000).await;
-    chain.append(b"turn two".to_vec(), 1_700_000_060).await;
+    let client = LocalDevSimulatorClient::new();
+    let r0 = client.append(b"turn one".to_vec()).await.unwrap();
+    let r1 = client.append(b"turn two".to_vec()).await.unwrap();
 
-    let graph = provenance_graph::build_from_chain(&chain).await.unwrap();
+    let graph = provenance_graph::build_from_client(&client).await.unwrap();
 
     assert_eq!(graph.node_count(), 2);
     assert_eq!(graph.node(0).unwrap().index, 0);
     assert_eq!(graph.node(1).unwrap().index, 1);
-    assert_eq!(graph.node(1).unwrap().timestamp, 1_700_000_060);
+    assert!(graph.node(1).unwrap().timestamp > r0.record.timestamp);
+    assert_eq!(graph.node(1).unwrap().timestamp, r1.record.timestamp);
     assert_eq!(graph.edges()[0].from_index, 0);
     assert_eq!(graph.edges()[0].to_index, 1);
 }
