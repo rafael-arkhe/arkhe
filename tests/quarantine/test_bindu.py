@@ -1,5 +1,7 @@
 """Tests for Substrate 952 — Bindu (point of consciousness)."""
+
 import sys
+
 sys.path.insert(0, "substrates/952-bindu")
 from bindu import Bindu
 

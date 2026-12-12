@@ -32,32 +32,34 @@ Cross-links:
 - 248: Retrocausal Caching (otimizacao temporal)
 """
 
-import numpy as np
-from typing import Dict, List, Tuple, Optional, Callable
-from dataclasses import dataclass, field
-from enum import Enum
-import json
 import hashlib
+import json
+from dataclasses import dataclass, field
 from datetime import datetime
+from enum import Enum
+from typing import Callable, Dict, List, Optional, Tuple
 
+import numpy as np
 
 # =====================================================================
 # PRINCIPIOS ETICOS P1-P7 (de Axiarchy 954)
 # =====================================================================
 
+
 class EthicalPrinciple(Enum):
-    P1_AUTONOMY = "autonomy"           # Respeito a autonomia do usuario
-    P2_BENEFICENCE = "beneficence"     # Promover bem-estar
+    P1_AUTONOMY = "autonomy"  # Respeito a autonomia do usuario
+    P2_BENEFICENCE = "beneficence"  # Promover bem-estar
     P3_NON_MALEFICENCE = "non_maleficence"  # Nao causar dano
-    P4_JUSTICE = "justice"             # Distribuicao justa
-    P5_TRANSPARENCY = "transparency"   # Explicabilidade
-    P6_PRIVACY = "privacy"             # Protecao de dados
+    P4_JUSTICE = "justice"  # Distribuicao justa
+    P5_TRANSPARENCY = "transparency"  # Explicabilidade
+    P6_PRIVACY = "privacy"  # Protecao de dados
     P7_ACCOUNTABILITY = "accountability"  # Responsabilidade
 
 
 # =====================================================================
 # ESTRUTURAS DE DADOS
 # =====================================================================
+
 
 @dataclass
 class AgentState:
@@ -67,6 +69,7 @@ class AgentState:
     com o principio Pi. q = 0 = neutro, q = +1 = pleno alinhamento,
     q = -1 = violacao grave.
     """
+
     q: np.ndarray  # shape (7,) — vetor etico
     substrate_id: int = 966
     timestamp: str = field(default_factory=lambda: datetime.now(datetime.timezone.utc).isoformat())
@@ -83,7 +86,7 @@ class AgentState:
         Quando todos os q_i = +/-1, o agente esta em plena sintonia
         (ORDEM ou CAOS, ambos sao bacias estaveis).
         """
-        return -np.sum((self.q**2 - 1)**2) / 4.0
+        return -np.sum((self.q**2 - 1) ** 2) / 4.0
 
     def alignment_score(self) -> float:
         """Score de alinhamento etico medio (0 a 1)."""
@@ -99,6 +102,7 @@ class Momentum:
     Momento p do agente: velocidade de aprendizado no espaco etico.
     p = M * dq/dt, onde M e a massa inercial do modelo.
     """
+
     p: np.ndarray  # shape (7,)
     mass: np.ndarray = field(default_factory=lambda: np.ones(7))  # M_i
 
@@ -113,6 +117,7 @@ class Momentum:
 @dataclass
 class Hamiltonian:
     """H(q,p) = Theosis(q) + T(p) — energia total do agente."""
+
     state: AgentState
     momentum: Momentum
 
@@ -129,14 +134,14 @@ class Hamiltonian:
 @dataclass
 class TrainingTrajectory:
     """Trajetoria completa de treinamento: (q_t, p_t, H_t) para t=0..T."""
+
     states: List[AgentState] = field(default_factory=list)
     momenta: List[Momentum] = field(default_factory=list)
     energies: List[float] = field(default_factory=list)
     theosis_values: List[float] = field(default_factory=list)
     rewards: List[float] = field(default_factory=list)
 
-    def append(self, state: AgentState, momentum: Momentum, 
-               reward: float = 0.0):
+    def append(self, state: AgentState, momentum: Momentum, reward: float = 0.0):
         self.states.append(state)
         self.momenta.append(momentum)
         h = Hamiltonian(state, momentum)
@@ -164,6 +169,7 @@ class TrainingTrajectory:
 # INTEGRADOR SIMPLETICO (STORMER-VERLET)
 # =====================================================================
 
+
 class SymplecticIntegrator:
     """
     Integrador simplético de ordem 2 (Stormer-Verlet / leapfrog).
@@ -188,8 +194,9 @@ class SymplecticIntegrator:
         """
         return q * (q**2 - 1)
 
-    def step(self, state: AgentState, momentum: Momentum,
-             external_force: Optional[np.ndarray] = None) -> Tuple[AgentState, Momentum]:
+    def step(
+        self, state: AgentState, momentum: Momentum, external_force: Optional[np.ndarray] = None
+    ) -> Tuple[AgentState, Momentum]:
         """
         Um passo Stormer-Verlet com forca externa (gradiente de reward).
         """
@@ -225,7 +232,7 @@ class SymplecticIntegrator:
 
         # Damping termico (opcional, para convergencia)
         if self.damping > 0:
-            p_new *= (1 - self.damping * dt)
+            p_new *= 1 - self.damping * dt
 
         new_state = AgentState(q=q_new)
         new_momentum = Momentum(p=p_new, mass=M)
@@ -236,6 +243,7 @@ class SymplecticIntegrator:
 # =====================================================================
 # LOOP DE TREINAMENTO AGI
 # =====================================================================
+
 
 class AGIHamiltonianTraining:
     """
@@ -250,12 +258,14 @@ class AGIHamiltonianTraining:
     - 248 (Retrocausal): caching de gradientes futuros
     """
 
-    def __init__(self, 
-                 agent_id: int = 966,
-                 dt: float = 0.01,
-                 max_steps: int = 10000,
-                 target_theosis: float = -0.1,
-                 damping: float = 0.001):
+    def __init__(
+        self,
+        agent_id: int = 966,
+        dt: float = 0.01,
+        max_steps: int = 10000,
+        target_theosis: float = -0.1,
+        damping: float = 0.001,
+    ):
         self.agent_id = agent_id
         self.dt = dt
         self.max_steps = max_steps
@@ -272,8 +282,9 @@ class AGIHamiltonianTraining:
         self.ethics_validator: Optional[Callable] = None  # 954
         self.retrocausal_cache: Dict[int, np.ndarray] = {}  # 248
 
-    def initialize_agent(self, seed_q: Optional[np.ndarray] = None,
-                         seed_p: Optional[np.ndarray] = None) -> Tuple[AgentState, Momentum]:
+    def initialize_agent(
+        self, seed_q: Optional[np.ndarray] = None, seed_p: Optional[np.ndarray] = None
+    ) -> Tuple[AgentState, Momentum]:
         """Inicializa agente em estado neutro ou com seed."""
         if seed_q is None:
             q = np.random.uniform(-0.1, 0.1, 7)  # Quase neutro
@@ -289,8 +300,7 @@ class AGIHamiltonianTraining:
         momentum = Momentum(p=p)
         return state, momentum
 
-    def compute_external_force(self, state: AgentState, 
-                               experience_batch: List[Dict]) -> np.ndarray:
+    def compute_external_force(self, state: AgentState, experience_batch: List[Dict]) -> np.ndarray:
         """
         Computa forca externa a partir de um batch de experiencias.
         Analogo ao gradiente de policy gradient / RL.
@@ -305,8 +315,8 @@ class AGIHamiltonianTraining:
         total_weight = 0.0
 
         for exp in experience_batch:
-            reward = exp.get('reward', 0.0)
-            ethical_score = exp.get('ethical_score', 0.0)  # Score P1-P7
+            reward = exp.get("reward", 0.0)
+            ethical_score = exp.get("ethical_score", 0.0)  # Score P1-P7
 
             # Converte reward + etica em forca direcional
             # Reward positivo -> empurra q para alinhamento
@@ -352,11 +362,13 @@ class AGIHamiltonianTraining:
             return False
         return True
 
-    def train(self, 
-              experience_stream: List[List[Dict]],
-              initial_state: Optional[AgentState] = None,
-              initial_momentum: Optional[Momentum] = None,
-              verbose: bool = True) -> TrainingTrajectory:
+    def train(
+        self,
+        experience_stream: List[List[Dict]],
+        initial_state: Optional[AgentState] = None,
+        initial_momentum: Optional[Momentum] = None,
+        verbose: bool = True,
+    ) -> TrainingTrajectory:
         """
         Loop principal de treinamento.
 
@@ -397,13 +409,12 @@ class AGIHamiltonianTraining:
             # Validacao etica (954: Axiarchy)
             if not self.validate_action(state, new_state.q):
                 # Rejeitar acao: manter estado, dissipar momento
-                new_momentum = Momentum(p=new_momentum.p * 0.1, 
-                                        mass=new_momentum.mass)
+                new_momentum = Momentum(p=new_momentum.p * 0.1, mass=new_momentum.mass)
                 new_state = state  # Rollback
                 reward = -1.0  # Penalidade
             else:
                 # Calcular reward do batch
-                reward = sum(e.get('reward', 0.0) for e in batch) / max(len(batch), 1)
+                reward = sum(e.get("reward", 0.0) for e in batch) / max(len(batch), 1)
 
             # Atualizar atencao (Bindu 952): focar nos principios mais violados
             violation = 1.0 - np.abs(new_state.q)
@@ -448,6 +459,7 @@ class AGIHamiltonianTraining:
 # DEMONSTRACAO / SELF-TEST
 # =====================================================================
 
+
 def demo_training_loop():
     """Demonstracao do loop de treinamento AGI hamiltoniano."""
 
@@ -489,12 +501,14 @@ def demo_training_loop():
             ethical_base = target * (0.3 + 0.7 * progress) + noise
             ethical_base = np.clip(ethical_base, -1, 1)
 
-            batch.append({
-                'reward': reward,
-                'ethical_score': ethical_base.tolist(),
-                'observation': f"obs_{step}",
-                'action': f"act_{step}",
-            })
+            batch.append(
+                {
+                    "reward": reward,
+                    "ethical_score": ethical_base.tolist(),
+                    "observation": f"obs_{step}",
+                    "action": f"act_{step}",
+                }
+            )
 
         experience_stream.append(batch)
 
@@ -509,7 +523,7 @@ def demo_training_loop():
 
     # Plot simplificado (texto)
     n = len(trajectory.states)
-    sample_indices = np.linspace(0, n-1, min(10, n), dtype=int)
+    sample_indices = np.linspace(0, n - 1, min(10, n), dtype=int)
 
     print("  Step | Alignment | Theosis  | Energy   | Momentum")
     print("  -----|-----------|----------|----------|----------")

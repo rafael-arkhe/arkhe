@@ -1,8 +1,9 @@
 """Tests for Substrate 390-DASHBOARD."""
+
 import sys
+
 sys.path.insert(0, "substrates/substrate_390_dashboard")
 from substrate_390_dashboard import DashboardDataSource, PulseEvent
-import pytest
 
 
 class TestPulseEvent:

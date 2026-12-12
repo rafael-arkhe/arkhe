@@ -153,24 +153,32 @@ impl AAVMManager {
                 Err(e) => InvariantVerdict::violated(e.to_string()),
             }
         };
-        self.evidence_bus
+        if let Err(err) = self
+            .evidence_bus
             .store(AuditEvidence {
                 invariant_id: "FI-A01",
                 verdict: identity_verdict.clone(),
             })
-            .await;
+            .await
+        {
+            tracing::warn!(error = %err, invariant_id = "FI-A01", "failed to record AAVM evidence");
+        }
 
         let policy_verdict = if policy.max_lifetime_secs > 0 {
             InvariantVerdict::Holds
         } else {
             InvariantVerdict::violated("policy.max_lifetime_secs must be greater than zero")
         };
-        self.evidence_bus
+        if let Err(err) = self
+            .evidence_bus
             .store(AuditEvidence {
                 invariant_id: "FI-A02",
                 verdict: policy_verdict.clone(),
             })
-            .await;
+            .await
+        {
+            tracing::warn!(error = %err, invariant_id = "FI-A02", "failed to record AAVM evidence");
+        }
 
         if let InvariantVerdict::Violated { reason } = &identity_verdict {
             tracing::warn!(id = %gdid.to_base58(), reason, "AAVM creation rejected: identity self-attestation failed");
@@ -197,12 +205,16 @@ impl AAVMManager {
             Ok(()) => InvariantVerdict::Holds,
             Err(e) => InvariantVerdict::violated(e.to_string()),
         };
-        self.evidence_bus
+        if let Err(err) = self
+            .evidence_bus
             .store(AuditEvidence {
                 invariant_id: "FI-A08",
                 verdict: cert_verdict.clone(),
             })
-            .await;
+            .await
+        {
+            tracing::warn!(error = %err, invariant_id = "FI-A08", "failed to record AAVM evidence");
+        }
         if let InvariantVerdict::Violated { reason } = &cert_verdict {
             tracing::warn!(id = %gdid.to_base58(), reason, "AAVM creation rejected: capability certificate invalid");
             return Err(AavmError::CapabilityCertificateInvalid(reason.clone()));
@@ -241,12 +253,16 @@ impl AAVMManager {
             Ok(()) => InvariantVerdict::Holds,
             Err(e) => InvariantVerdict::violated(format!("{label}: {e}")),
         };
-        self.evidence_bus
+        if let Err(err) = self
+            .evidence_bus
             .store(AuditEvidence {
                 invariant_id: "FI-A07",
                 verdict,
             })
-            .await;
+            .await
+        {
+            tracing::warn!(error = %err, invariant_id = "FI-A07", "failed to record AAVM evidence");
+        }
     }
 
     /// Destroys the AAVM identified by `id`, then removes it from the
@@ -276,12 +292,16 @@ impl AAVMManager {
             self.record_transition("Running->Terminating", &begin_result)
                 .await;
             if let Err(e) = begin_result {
-                self.evidence_bus
+                if let Err(err) = self
+                    .evidence_bus
                     .store(AuditEvidence {
                         invariant_id: "FI-A03",
                         verdict: InvariantVerdict::violated(e.to_string()),
                     })
-                    .await;
+                    .await
+                {
+                    tracing::warn!(error = %err, invariant_id = "FI-A03", "failed to record AAVM evidence");
+                }
                 tracing::warn!(id, error = %e, "AAVM destroy failed");
                 return Err(e.into());
             }
@@ -298,12 +318,16 @@ impl AAVMManager {
             Ok(()) => InvariantVerdict::Holds,
             Err(e) => InvariantVerdict::violated(e.to_string()),
         };
-        self.evidence_bus
+        if let Err(err) = self
+            .evidence_bus
             .store(AuditEvidence {
                 invariant_id: "FI-A03",
                 verdict,
             })
-            .await;
+            .await
+        {
+            tracing::warn!(error = %err, invariant_id = "FI-A03", "failed to record AAVM evidence");
+        }
 
         if let Err(e) = &destroy_result {
             tracing::warn!(id, error = %e, "AAVM destroy failed");
@@ -340,12 +364,16 @@ impl AAVMManager {
             Ok(()) => InvariantVerdict::Holds,
             Err(e) => InvariantVerdict::violated(e.to_string()),
         };
-        self.evidence_bus
+        if let Err(err) = self
+            .evidence_bus
             .store(AuditEvidence {
                 invariant_id: "FI-A09",
                 verdict,
             })
-            .await;
+            .await
+        {
+            tracing::warn!(error = %err, invariant_id = "FI-A09", "failed to record AAVM evidence");
+        }
 
         if let Err(e) = &result {
             tracing::warn!(id, error = %e, "AAVM fault_vm failed");
@@ -433,12 +461,16 @@ impl AAVMManager {
                 Ok(()) => InvariantVerdict::Holds,
                 Err(e) => InvariantVerdict::violated(e.to_string()),
             };
-            self.evidence_bus
+            if let Err(err) = self
+                .evidence_bus
                 .store(AuditEvidence {
                     invariant_id: "FI-A10",
                     verdict,
                 })
-                .await;
+                .await
+            {
+                tracing::warn!(error = %err, invariant_id = "FI-A10", "failed to record AAVM evidence");
+            }
             if result.is_ok() {
                 tracing::warn!(id, "AAVM timed out (FI-055) — faulted via FI-023");
                 faulted.push(id);
@@ -489,12 +521,16 @@ impl AAVMManager {
                 "snapshot failed its own integrity check immediately after capture",
             )
         };
-        self.evidence_bus
+        if let Err(err) = self
+            .evidence_bus
             .store(AuditEvidence {
                 invariant_id: "FI-A05",
                 verdict: verdict.clone(),
             })
-            .await;
+            .await
+        {
+            tracing::warn!(error = %err, invariant_id = "FI-A05", "failed to record AAVM evidence");
+        }
         tracing::info!(id, holds = verdict.holds(), "AAVM snapshot captured");
 
         Ok(snapshot)
@@ -570,6 +606,7 @@ impl AAVMManager {
             evaluator,
             session_id,
             system_prompt,
+            Arc::clone(self.evidence_bus.evidential_client()),
         ))
     }
 }
@@ -587,7 +624,9 @@ mod tests {
 
     #[tokio::test]
     async fn create_vm_starts_running_and_is_listed() {
-        let manager = AAVMManager::new(Arc::new(EvidenceBus::new()));
+        let manager = AAVMManager::new(Arc::new(EvidenceBus::new(
+            arkhe_evidence_client::LocalDevSimulatorClient::new_arc(),
+        )));
         let summary = manager.create_vm(permissive_policy()).await.unwrap();
         assert_eq!(summary.state, LifecycleState::Running);
 
@@ -598,7 +637,9 @@ mod tests {
 
     #[tokio::test]
     async fn create_vm_rejects_zero_lifetime_policy() {
-        let manager = AAVMManager::new(Arc::new(EvidenceBus::new()));
+        let manager = AAVMManager::new(Arc::new(EvidenceBus::new(
+            arkhe_evidence_client::LocalDevSimulatorClient::new_arc(),
+        )));
         let bad_policy = AgentPolicy {
             max_lifetime_secs: 0,
             allowed_capabilities: vec![],
@@ -612,7 +653,9 @@ mod tests {
 
     #[tokio::test]
     async fn destroy_vm_removes_it_and_records_evidence() {
-        let evidence_bus = Arc::new(EvidenceBus::new());
+        let evidence_bus = Arc::new(EvidenceBus::new(
+            arkhe_evidence_client::LocalDevSimulatorClient::new_arc(),
+        ));
         let manager = AAVMManager::new(evidence_bus.clone());
         let summary = manager.create_vm(permissive_policy()).await.unwrap();
 
@@ -627,7 +670,9 @@ mod tests {
 
     #[tokio::test]
     async fn destroy_vm_unknown_id_is_not_found() {
-        let manager = AAVMManager::new(Arc::new(EvidenceBus::new()));
+        let manager = AAVMManager::new(Arc::new(EvidenceBus::new(
+            arkhe_evidence_client::LocalDevSimulatorClient::new_arc(),
+        )));
         assert!(matches!(
             manager.destroy_vm("nonexistent").await,
             Err(AavmError::NotFound(_))
@@ -636,7 +681,9 @@ mod tests {
 
     #[tokio::test]
     async fn destroy_vm_twice_fails_the_second_time() {
-        let manager = AAVMManager::new(Arc::new(EvidenceBus::new()));
+        let manager = AAVMManager::new(Arc::new(EvidenceBus::new(
+            arkhe_evidence_client::LocalDevSimulatorClient::new_arc(),
+        )));
         let summary = manager.create_vm(permissive_policy()).await.unwrap();
         manager.destroy_vm(&summary.id).await.unwrap();
         // Already removed from the manager after the first destroy.
@@ -648,7 +695,9 @@ mod tests {
 
     #[tokio::test]
     async fn evidence_bus_records_identity_and_policy_checks_on_create() {
-        let evidence_bus = Arc::new(EvidenceBus::new());
+        let evidence_bus = Arc::new(EvidenceBus::new(
+            arkhe_evidence_client::LocalDevSimulatorClient::new_arc(),
+        ));
         let manager = AAVMManager::new(evidence_bus.clone());
         manager.create_vm(permissive_policy()).await.unwrap();
 
@@ -663,7 +712,9 @@ mod tests {
 
     #[tokio::test]
     async fn verifying_key_is_available_for_a_live_vm() {
-        let manager = AAVMManager::new(Arc::new(EvidenceBus::new()));
+        let manager = AAVMManager::new(Arc::new(EvidenceBus::new(
+            arkhe_evidence_client::LocalDevSimulatorClient::new_arc(),
+        )));
         let summary = manager.create_vm(permissive_policy()).await.unwrap();
         assert!(manager.verifying_key(&summary.id).await.is_some());
         assert!(manager.verifying_key("nonexistent").await.is_none());
@@ -671,7 +722,9 @@ mod tests {
 
     #[tokio::test]
     async fn sweep_expired_leaves_fresh_vms_alone() {
-        let manager = AAVMManager::new(Arc::new(EvidenceBus::new()));
+        let manager = AAVMManager::new(Arc::new(EvidenceBus::new(
+            arkhe_evidence_client::LocalDevSimulatorClient::new_arc(),
+        )));
         manager.create_vm(permissive_policy()).await.unwrap();
         assert!(manager.sweep_expired().await.is_empty());
         assert_eq!(manager.list_vms().await.len(), 1);
@@ -685,7 +738,9 @@ mod tests {
 
     #[tokio::test]
     async fn spawned_agent_session_rejects_when_llm_inference_not_in_policy() {
-        let manager = AAVMManager::new(Arc::new(EvidenceBus::new()));
+        let manager = AAVMManager::new(Arc::new(EvidenceBus::new(
+            arkhe_evidence_client::LocalDevSimulatorClient::new_arc(),
+        )));
         let summary = manager.create_vm(permissive_policy()).await.unwrap();
 
         let coordinator = manager
@@ -707,7 +762,9 @@ mod tests {
 
     #[tokio::test]
     async fn spawned_agent_session_processes_when_llm_inference_is_allowed() {
-        let manager = AAVMManager::new(Arc::new(EvidenceBus::new()));
+        let manager = AAVMManager::new(Arc::new(EvidenceBus::new(
+            arkhe_evidence_client::LocalDevSimulatorClient::new_arc(),
+        )));
         let policy = AgentPolicy {
             max_lifetime_secs: 3600,
             allowed_capabilities: vec!["llm_inference".to_string()],
@@ -731,7 +788,9 @@ mod tests {
 
     #[tokio::test]
     async fn destroying_the_vm_blocks_further_process_calls_on_an_already_spawned_session() {
-        let manager = AAVMManager::new(Arc::new(EvidenceBus::new()));
+        let manager = AAVMManager::new(Arc::new(EvidenceBus::new(
+            arkhe_evidence_client::LocalDevSimulatorClient::new_arc(),
+        )));
         let policy = AgentPolicy {
             max_lifetime_secs: 3600,
             allowed_capabilities: vec!["llm_inference".to_string()],
@@ -767,7 +826,9 @@ mod tests {
 
     #[tokio::test]
     async fn spawn_agent_session_fails_for_unknown_vm() {
-        let manager = AAVMManager::new(Arc::new(EvidenceBus::new()));
+        let manager = AAVMManager::new(Arc::new(EvidenceBus::new(
+            arkhe_evidence_client::LocalDevSimulatorClient::new_arc(),
+        )));
         let result = manager
             .spawn_agent_session(
                 "nonexistent",
@@ -782,7 +843,9 @@ mod tests {
 
     #[tokio::test]
     async fn sweep_expired_destroys_vms_past_their_policy_lifetime() {
-        let manager = AAVMManager::new(Arc::new(EvidenceBus::new()));
+        let manager = AAVMManager::new(Arc::new(EvidenceBus::new(
+            arkhe_evidence_client::LocalDevSimulatorClient::new_arc(),
+        )));
         let short_lived = AgentPolicy {
             max_lifetime_secs: 1,
             allowed_capabilities: vec![],
@@ -806,7 +869,9 @@ mod tests {
 
     #[tokio::test]
     async fn snapshot_captures_live_vm_state() {
-        let manager = AAVMManager::new(Arc::new(EvidenceBus::new()));
+        let manager = AAVMManager::new(Arc::new(EvidenceBus::new(
+            arkhe_evidence_client::LocalDevSimulatorClient::new_arc(),
+        )));
         let summary = manager.create_vm(permissive_policy()).await.unwrap();
 
         let snap = manager.snapshot(&summary.id).await.unwrap();
@@ -818,7 +883,9 @@ mod tests {
 
     #[tokio::test]
     async fn snapshot_records_fi_a05_evidence() {
-        let evidence_bus = Arc::new(EvidenceBus::new());
+        let evidence_bus = Arc::new(EvidenceBus::new(
+            arkhe_evidence_client::LocalDevSimulatorClient::new_arc(),
+        ));
         let manager = AAVMManager::new(evidence_bus.clone());
         let summary = manager.create_vm(permissive_policy()).await.unwrap();
 
@@ -832,7 +899,9 @@ mod tests {
 
     #[tokio::test]
     async fn snapshot_reflects_state_after_destroy() {
-        let manager = AAVMManager::new(Arc::new(EvidenceBus::new()));
+        let manager = AAVMManager::new(Arc::new(EvidenceBus::new(
+            arkhe_evidence_client::LocalDevSimulatorClient::new_arc(),
+        )));
         let summary = manager.create_vm(permissive_policy()).await.unwrap();
 
         // Snapshot after destroy_vm removes the handle from the manager —
@@ -846,7 +915,9 @@ mod tests {
 
     #[tokio::test]
     async fn snapshot_fails_for_unknown_vm() {
-        let manager = AAVMManager::new(Arc::new(EvidenceBus::new()));
+        let manager = AAVMManager::new(Arc::new(EvidenceBus::new(
+            arkhe_evidence_client::LocalDevSimulatorClient::new_arc(),
+        )));
         assert!(matches!(
             manager.snapshot("nonexistent").await,
             Err(AavmError::NotFound(_))
@@ -855,7 +926,9 @@ mod tests {
 
     #[tokio::test]
     async fn create_vm_issues_a_self_verifying_capability_certificate() {
-        let manager = AAVMManager::new(Arc::new(EvidenceBus::new()));
+        let manager = AAVMManager::new(Arc::new(EvidenceBus::new(
+            arkhe_evidence_client::LocalDevSimulatorClient::new_arc(),
+        )));
         let summary = manager.create_vm(permissive_policy()).await.unwrap();
 
         let cert = manager.capability_certificate(&summary.id).await.unwrap();
@@ -866,7 +939,9 @@ mod tests {
 
     #[tokio::test]
     async fn capability_certificate_maps_known_policy_strings_to_bitmap_flags() {
-        let manager = AAVMManager::new(Arc::new(EvidenceBus::new()));
+        let manager = AAVMManager::new(Arc::new(EvidenceBus::new(
+            arkhe_evidence_client::LocalDevSimulatorClient::new_arc(),
+        )));
         let policy = AgentPolicy {
             max_lifetime_secs: 3600,
             allowed_capabilities: vec![
@@ -893,7 +968,9 @@ mod tests {
 
     #[tokio::test]
     async fn capability_certificate_is_absent_for_unknown_vm() {
-        let manager = AAVMManager::new(Arc::new(EvidenceBus::new()));
+        let manager = AAVMManager::new(Arc::new(EvidenceBus::new(
+            arkhe_evidence_client::LocalDevSimulatorClient::new_arc(),
+        )));
         assert!(manager
             .capability_certificate("nonexistent")
             .await
@@ -902,7 +979,9 @@ mod tests {
 
     #[tokio::test]
     async fn create_vm_records_fi_a07_and_fi_a08_evidence() {
-        let evidence_bus = Arc::new(EvidenceBus::new());
+        let evidence_bus = Arc::new(EvidenceBus::new(
+            arkhe_evidence_client::LocalDevSimulatorClient::new_arc(),
+        ));
         let manager = AAVMManager::new(evidence_bus.clone());
         manager.create_vm(permissive_policy()).await.unwrap();
 
@@ -917,7 +996,9 @@ mod tests {
 
     #[tokio::test]
     async fn destroy_vm_records_two_fi_a07_transitions() {
-        let evidence_bus = Arc::new(EvidenceBus::new());
+        let evidence_bus = Arc::new(EvidenceBus::new(
+            arkhe_evidence_client::LocalDevSimulatorClient::new_arc(),
+        ));
         let manager = AAVMManager::new(evidence_bus.clone());
         let summary = manager.create_vm(permissive_policy()).await.unwrap();
 
@@ -943,7 +1024,9 @@ mod tests {
 
     #[tokio::test]
     async fn fault_vm_forces_safe_closed_and_records_fi_a09() {
-        let evidence_bus = Arc::new(EvidenceBus::new());
+        let evidence_bus = Arc::new(EvidenceBus::new(
+            arkhe_evidence_client::LocalDevSimulatorClient::new_arc(),
+        ));
         let manager = AAVMManager::new(evidence_bus.clone());
         let summary = manager.create_vm(permissive_policy()).await.unwrap();
 
@@ -960,7 +1043,9 @@ mod tests {
 
     #[tokio::test]
     async fn faulted_vm_can_still_be_destroyed() {
-        let manager = AAVMManager::new(Arc::new(EvidenceBus::new()));
+        let manager = AAVMManager::new(Arc::new(EvidenceBus::new(
+            arkhe_evidence_client::LocalDevSimulatorClient::new_arc(),
+        )));
         let summary = manager.create_vm(permissive_policy()).await.unwrap();
 
         manager.fault_vm(&summary.id).await.unwrap();
@@ -971,7 +1056,9 @@ mod tests {
 
     #[tokio::test]
     async fn faulted_vm_rejects_further_agent_actions() {
-        let manager = AAVMManager::new(Arc::new(EvidenceBus::new()));
+        let manager = AAVMManager::new(Arc::new(EvidenceBus::new(
+            arkhe_evidence_client::LocalDevSimulatorClient::new_arc(),
+        )));
         let policy = AgentPolicy {
             max_lifetime_secs: 3600,
             allowed_capabilities: vec!["llm_inference".to_string()],
@@ -996,7 +1083,9 @@ mod tests {
 
     #[tokio::test]
     async fn fault_vm_fails_for_unknown_vm() {
-        let manager = AAVMManager::new(Arc::new(EvidenceBus::new()));
+        let manager = AAVMManager::new(Arc::new(EvidenceBus::new(
+            arkhe_evidence_client::LocalDevSimulatorClient::new_arc(),
+        )));
         assert!(matches!(
             manager.fault_vm("nonexistent").await,
             Err(AavmError::NotFound(_))
@@ -1005,7 +1094,9 @@ mod tests {
 
     #[tokio::test]
     async fn sweep_timed_out_leaves_vms_without_a_deadline_alone() {
-        let manager = AAVMManager::new(Arc::new(EvidenceBus::new()));
+        let manager = AAVMManager::new(Arc::new(EvidenceBus::new(
+            arkhe_evidence_client::LocalDevSimulatorClient::new_arc(),
+        )));
         manager.create_vm(permissive_policy()).await.unwrap();
         assert!(manager.sweep_timed_out().await.is_empty());
         assert_eq!(manager.list_vms().await[0].state, LifecycleState::Running);
@@ -1013,7 +1104,9 @@ mod tests {
 
     #[tokio::test]
     async fn sweep_timed_out_leaves_vms_with_a_future_deadline_alone() {
-        let manager = AAVMManager::new(Arc::new(EvidenceBus::new()));
+        let manager = AAVMManager::new(Arc::new(EvidenceBus::new(
+            arkhe_evidence_client::LocalDevSimulatorClient::new_arc(),
+        )));
         let summary = manager.create_vm(permissive_policy()).await.unwrap();
         manager
             .set_deadline(&summary.id, Some(now_secs() + 3600))
@@ -1024,7 +1117,9 @@ mod tests {
 
     #[tokio::test]
     async fn sweep_timed_out_faults_vms_past_their_deadline_and_records_evidence() {
-        let evidence_bus = Arc::new(EvidenceBus::new());
+        let evidence_bus = Arc::new(EvidenceBus::new(
+            arkhe_evidence_client::LocalDevSimulatorClient::new_arc(),
+        ));
         let manager = AAVMManager::new(evidence_bus.clone());
         let summary = manager.create_vm(permissive_policy()).await.unwrap();
         // No sleep needed — set a deadline that's already in the past,
@@ -1053,7 +1148,9 @@ mod tests {
 
     #[tokio::test]
     async fn timed_out_vm_rejects_further_agent_actions() {
-        let manager = AAVMManager::new(Arc::new(EvidenceBus::new()));
+        let manager = AAVMManager::new(Arc::new(EvidenceBus::new(
+            arkhe_evidence_client::LocalDevSimulatorClient::new_arc(),
+        )));
         let policy = AgentPolicy {
             max_lifetime_secs: 3600,
             allowed_capabilities: vec!["llm_inference".to_string()],
@@ -1082,7 +1179,9 @@ mod tests {
 
     #[tokio::test]
     async fn set_deadline_fails_for_unknown_vm() {
-        let manager = AAVMManager::new(Arc::new(EvidenceBus::new()));
+        let manager = AAVMManager::new(Arc::new(EvidenceBus::new(
+            arkhe_evidence_client::LocalDevSimulatorClient::new_arc(),
+        )));
         assert!(matches!(
             manager.set_deadline("nonexistent", Some(0)).await,
             Err(AavmError::NotFound(_))

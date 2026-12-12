@@ -78,7 +78,7 @@ theorem I517_typeok_instance :
     e2.window = GenesisWindow + 1 ∧
     e2.ts = e1.ts + 1 ∧
     e3.hash = e2.hash + 1 := by
-  native_decide
+  decide
 
 /- ==========================================================================
    I518 — Gravity-1 (instância): timestamps estritamente crescentes.
@@ -86,7 +86,7 @@ theorem I517_typeok_instance :
    ========================================================================== -/
 theorem I518_gravity1_instance :
     e1.ts = 1 ∧ e2.ts = 2 ∧ e1.ts < e2.ts := by
-  native_decide
+  decide
 
 /- ==========================================================================
    I519 — Loopseal-2 (instância): cada entry carrega o hash do antecessor;
@@ -94,7 +94,7 @@ theorem I518_gravity1_instance :
    ========================================================================== -/
 theorem I519_loopseal2_instance :
     e1.prev = GenesisHash ∧ e2.prev = e1.hash ∧ e3.prev = e2.hash := by
-  native_decide
+  decide
 
 /- ==========================================================================
    I520 — GenesisAnchored (instância): primeira janela é a gênese sintética.
@@ -102,7 +102,7 @@ theorem I519_loopseal2_instance :
    ========================================================================== -/
 theorem I520_genesis_anchored_instance :
     e1.window = GenesisWindow := by
-  native_decide
+  decide
 
 /- ==========================================================================
    I521 — UniqueWindows (instância): janelas únicas, sem reuso.
@@ -110,7 +110,7 @@ theorem I520_genesis_anchored_instance :
    ========================================================================== -/
 theorem I521_unique_windows_instance :
     e1.window < e2.window ∧ e2.window < e3.window := by
-  native_decide
+  decide
 
 /- ==========================================================================
    I522 — HashTagsDistinct (instância): tags abstratas distintas.
@@ -118,7 +118,7 @@ theorem I521_unique_windows_instance :
    ========================================================================== -/
 theorem I522_hash_tags_distinct_instance :
     e1.hash < e2.hash ∧ e2.hash < e3.hash := by
-  native_decide
+  decide
 
 /- ==========================================================================
    I523 — Liveness no modelo finito (hipótese de finitude EXPLÍCITA):
@@ -134,6 +134,6 @@ theorem I523_liveness_finite_progress :
     e3.hash = e2.hash + 1 ∧
     (2 : Nat) < MaxWindows ∧
     ¬ MaxWindows < MaxWindows := by
-  native_decide
+  decide
 
 end ArkheFieldStability.TLCSpec

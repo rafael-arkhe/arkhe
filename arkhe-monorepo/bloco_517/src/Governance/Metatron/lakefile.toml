@@ -1,0 +1,5 @@
+name = "bloco_517_shader_theorems"
+defaultTargets = ["ShaderTheorems"]
+
+[[lean_lib]]
+name = "ShaderTheorems"

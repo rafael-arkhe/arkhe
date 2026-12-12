@@ -44,25 +44,17 @@
 //!   em tempo de build-script no Windows. Não é um recurso de marca e tem de ser
 //!   substituído; ver `icons/PROVISORIO.md`.
 
-use std::io::Read;
+use std::io::{BufReader, Read};
 
 use arkhe_verify::gguf::{
-    parse_header, verify_model_attestation as core_verify_model_attestation, GgufAttestationReport,
-    GgufHeaderReport, Sha256Hasher, HEADER_LEN,
+    parse_header, verify_model_attestation_reader, GgufAttestationReport, GgufHeaderReport,
+    Sha256Hasher, HEADER_LEN,
 };
 use arkhe_verify::TrustRoot;
 use serde::Serialize;
 
 /// Tamanho fixo do buffer de leitura em streaming (64 KiB).
 const INSPECT_CHUNK_BYTES: usize = 64 * 1024;
-
-/// Limite máximo de tamanho de ficheiro para `verify_model_attestation` (256 MiB).
-///
-/// `arkhe_verify::gguf::verify_model_attestation` carrega os bytes do modelo em
-/// memória (e decodifica `payload_b64` para confirmar identidade de bytes). Este
-/// limite impede exaustão de RAM caso o utilizador aponte para um modelo de
-/// vários GB; a inspecção (`inspect_gguf_model`) continua em streaming de 64 KiB.
-const MAX_VERIFY_MODEL_BYTES: u64 = 256 * 1024 * 1024;
 
 /// O que a app recebe ao inspeccionar um modelo.
 ///
@@ -220,16 +212,12 @@ async fn inspect_gguf_model(path: String) -> Result<ModelInspection, String> {
         })?
 }
 
-/// Lê o arquivo do modelo até `max_bytes` e delega a verificação vinculada a
-/// `arkhe_verify::gguf::verify_model_attestation`.
-///
-/// Verifica tanto `metadata().len()` como o total efetivo lido (via `take(max_bytes + 1)`),
-/// garantindo que um arquivo maior do que o limite ou em crescimento não esgota a memória.
+/// Abre o arquivo do modelo e delega a verificação vinculada em streaming
+/// (blocos fixos de 64 KiB) a `arkhe_verify::gguf::verify_model_attestation_reader`.
 fn verify_model_attestation_file(
     path: String,
     attestation_json: String,
     trust_root_json: String,
-    max_bytes: u64,
 ) -> Result<GgufAttestationReport, String> {
     let file = std::fs::File::open(&path).map_err(|err| {
         format!(
@@ -248,42 +236,28 @@ fn verify_model_attestation_file(
             "[ARKHE_GGUF_NOT_REGULAR_FILE] não foi possível ler {path}: o caminho não é um arquivo regular"
         ));
     }
-    if metadata.len() > max_bytes {
-        return Err(format!(
-            "[ARKHE_GGUF_FILE_TOO_LARGE] o arquivo excede o limite de {max_bytes} bytes para verificação vinculada em memória ({} bytes)",
-            metadata.len()
-        ));
-    }
 
     let trust_root = TrustRoot::parse(&trust_root_json).map_err(|err| {
         format!("[ARKHE_GGUF_INVALID_TRUST_ROOT] raiz de confiança inválida: {err}")
     })?;
 
-    let mut bytes = Vec::with_capacity(metadata.len() as usize);
-    file.take(max_bytes.saturating_add(1))
-        .read_to_end(&mut bytes)
-        .map_err(|err| {
-            format!(
-                "[{}] não foi possível ler {path}: {err}",
-                classify_io_error_code(&err)
-            )
-        })?;
-    if bytes.len() as u64 > max_bytes {
-        return Err(format!(
-            "[ARKHE_GGUF_FILE_TOO_LARGE] o arquivo excede o limite de {max_bytes} bytes para verificação vinculada em memória"
-        ));
-    }
-
-    Ok(core_verify_model_attestation(
-        &bytes,
+    verify_model_attestation_reader(
+        BufReader::new(file),
+        metadata.len(),
         &attestation_json,
         &trust_root,
-    ))
+    )
+    .map_err(|err| {
+        format!(
+            "[{}] não foi possível ler {path}: {err}",
+            classify_io_error_code(&err)
+        )
+    })
 }
 
-/// Lê o modelo do disco (com limite de 256 MiB) e delega a verificação vinculada
-/// (`header`, `link`, `payload_is_model`, `attestation`) a
-/// `arkhe_verify::gguf::verify_model_attestation`.
+/// Lê o modelo do disco em streaming (blocos de 64 KiB) e delega a verificação
+/// vinculada (`header`, `link`, `payload_is_model`, `attestation`) a
+/// `arkhe_verify::gguf::verify_model_attestation_reader`.
 #[tauri::command]
 async fn verify_model_attestation(
     path: String,
@@ -292,12 +266,7 @@ async fn verify_model_attestation(
 ) -> Result<GgufAttestationReport, String> {
     let path_for_err = path.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        verify_model_attestation_file(
-            path,
-            attestation_json,
-            trust_root_json,
-            MAX_VERIFY_MODEL_BYTES,
-        )
+        verify_model_attestation_file(path, attestation_json, trust_root_json)
     })
     .await
     .map_err(|err| format!("[ARKHE_GGUF_READ_FAILED] não foi possível ler {path_for_err}: {err}"))?
@@ -423,6 +392,7 @@ pub fn run() {
 
     registar_comandos(tauri::Builder::default())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_hashtree_updater::init())
         .run(tauri::generate_context!())
         .expect("falha ao arrancar a janela da app Arkhe");
@@ -593,25 +563,119 @@ mod tests {
         std::fs::remove_file(&caminho).expect("remover fixture");
     }
 
+    fn encode_hex_lower(bytes: &[u8]) -> String {
+        let mut out = String::with_capacity(bytes.len() * 2);
+        for byte in bytes {
+            use std::fmt::Write;
+            let _ = write!(&mut out, "{byte:02x}");
+        }
+        out
+    }
+
+    fn build_signed_attestation(payload: &[u8]) -> (String, String) {
+        use base64::Engine as _;
+        use ed25519_dalek::{Signer, SigningKey};
+        use sha2::{Digest, Sha256};
+
+        let digest: [u8; 32] = Sha256::digest(payload).into();
+        let mut leaf_hasher = Sha256::new();
+        leaf_hasher.update([0x00u8]);
+        leaf_hasher.update(payload);
+        let root: [u8; 32] = leaf_hasher.finalize().into();
+
+        let leaf_index = 0u64;
+        let tree_size = 1u64;
+        let mut subject = Vec::with_capacity(20 + 32 + 32 + 16);
+        subject.extend_from_slice(b"arkhe-attestation/v1");
+        subject.extend_from_slice(&digest);
+        subject.extend_from_slice(&root);
+        subject.extend_from_slice(&leaf_index.to_be_bytes());
+        subject.extend_from_slice(&tree_size.to_be_bytes());
+
+        let key_for = |seed: u8| SigningKey::from_bytes(&[seed; 32]);
+        let signer = key_for(1);
+        let witness_a = key_for(2);
+        let witness_b = key_for(3);
+
+        let pub_hex = |k: &SigningKey| encode_hex_lower(k.verifying_key().as_bytes());
+        let sig_hex = |k: &SigningKey| encode_hex_lower(&k.sign(&subject).to_bytes());
+
+        let attestation_json = serde_json::json!({
+            "payload_b64": base64::engine::general_purpose::STANDARD.encode(payload),
+            "payload_sha256_hex": encode_hex_lower(&digest),
+            "merkle_leaf_index": leaf_index,
+            "merkle_tree_size": tree_size,
+            "merkle_proof_hex": "",
+            "merkle_root_hex": encode_hex_lower(&root),
+            "signer_public_key_hex": pub_hex(&signer),
+            "signature_hex": sig_hex(&signer),
+            "witnesses": [
+                {
+                    "public_key_hex": pub_hex(&witness_a),
+                    "signature_hex": sig_hex(&witness_a),
+                },
+                {
+                    "public_key_hex": pub_hex(&witness_b),
+                    "signature_hex": sig_hex(&witness_b),
+                },
+            ],
+            "quorum_threshold": 2,
+        })
+        .to_string();
+
+        let trust_root_json =
+            serde_json::json!([pub_hex(&signer), pub_hex(&witness_a), pub_hex(&witness_b)])
+                .to_string();
+
+        (attestation_json, trust_root_json)
+    }
+
     #[test]
-    fn verifica_atestacao_recusa_ficheiro_acima_do_limite() {
-        let caminho = caminho_temporario("gguf-grande.bin");
-        std::fs::write(&caminho, synthetic_gguf_bytes()).expect("escrever fixture");
+    fn verifica_atestacao_em_streaming_multi_bloco() {
+        let total_len = INSPECT_CHUNK_BYTES * 2 + 123;
+        let mut model = synthetic_gguf_bytes();
+        model.resize(total_len, 0x5Au8);
+        let (attestation_json, trust_root_json) = build_signed_attestation(&model);
 
-        let erro = verify_model_attestation_file(
+        let caminho = caminho_temporario("gguf-streaming-multi-bloco.bin");
+        std::fs::write(&caminho, &model).expect("escrever fixture multi-bloco");
+
+        let report = verify_model_attestation_file(
             caminho.to_string_lossy().into_owned(),
-            TEST_GGUF_ATTESTATION_JSON.to_string(),
-            TEST_GGUF_TRUST_ROOT_JSON.to_string(),
-            16,
+            attestation_json.clone(),
+            trust_root_json.clone(),
         )
-        .expect_err("ficheiro acima do limite tem de ser recusado");
+        .expect("verificação em streaming acima de 64 KiB não é Err");
 
-        assert!(
-            erro.contains("[ARKHE_GGUF_FILE_TOO_LARGE]") && erro.contains("excede o limite"),
-            "erro inesperado: {erro}"
-        );
+        assert!(report.ok);
+        assert!(report.header.ok);
+        assert_eq!(report.header.available_bytes, total_len);
+        assert!(report.link.as_ref().is_some_and(|link| link.ok));
+        assert!(report.payload_is_model);
+        assert!(report.attestation.ok);
+        assert!(report.error.is_none());
 
-        std::fs::remove_file(&caminho).expect("remover fixture");
+        // Altera um byte além do primeiro bloco de 64 KiB para confirmar que
+        // todos os blocos são lidos, hasheados e comparados.
+        let mut alterado = model;
+        *alterado.last_mut().expect("bytes não vazios") ^= 0xFF;
+        std::fs::write(&caminho, &alterado).expect("reescrever fixture alterada");
+
+        let report_divergente = verify_model_attestation_file(
+            caminho.to_string_lossy().into_owned(),
+            attestation_json,
+            trust_root_json,
+        )
+        .expect("divergência em streaming é resultado, não Err");
+
+        assert!(!report_divergente.ok);
+        assert!(report_divergente.header.ok);
+        assert_eq!(report_divergente.header.available_bytes, total_len);
+        assert!(report_divergente.link.as_ref().is_some_and(|link| !link.ok));
+        assert!(!report_divergente.payload_is_model);
+        assert!(report_divergente.error.is_some());
+
+        std::fs::remove_file(&caminho).expect("remover fixture multi-bloco");
     }
 
     #[test]

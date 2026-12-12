@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "schemaVersion": 1,
+  "description": "Manifesto hermético de toolchain para arkhe-ui e arkhe-verify-wasm",
+  "node": {
+    "version": "24.21.0"
+  },
+  "npm": {
+    "version": "11.6.2"
+  },
+  "rust": {
+    "version": "1.96.0",
+    "targets": [
+      "wasm32-unknown-unknown"
+    ],
+    "components": [
+      "rustfmt",
+      "clippy"
+    ]
+  },
+  "wasmBindgenCli": {
+    "version": "0.2.126"
+  },
+  "wasmArtifact": {
+    "crate": "arkhe-verify-wasm",
+    "version": "0.1.0",
+    "tag": "arkhe-verify-wasm-v0.1.0",
+    "archive": "arkhe-verify-wasm-web-v0.1.0.tar.gz",
+    "url": "https://github.com/rafael-arkhe/arkhe/releases/download/arkhe-verify-wasm-v0.1.0/arkhe-verify-wasm-web-v0.1.0.tar.gz",
+    "sha256": "6d2147df38151c3b024af919b7c94bd8e860f5ce302f6489d6779e2f17bcc64d",
+    "files": {
+      "arkhe_verify_wasm.d.ts": "deebb3c790910c5f34ff4e7ca791351701631050eb6060515e2c7b940c6582e4",
+      "arkhe_verify_wasm.js": "bdbabc478ddaa83781aa4ad8a5050ce06c062094b633be31085bba9b828e8c31",
+      "arkhe_verify_wasm_bg.wasm": "e804ff6a13617272143a2fda8666fec43f59bb320fe8ca722c1b5d5c6d656470",
+      "arkhe_verify_wasm_bg.wasm.d.ts": "0866568d4bcf9bdb6225358f633ff451f13f37ab7d071245fbae837c5fe87db6"
+    }
+  }
+}

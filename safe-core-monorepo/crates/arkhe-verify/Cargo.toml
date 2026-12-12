@@ -20,9 +20,13 @@ arkhe-verify-wasm = { path = "../arkhe-verify-wasm" }
 # tipo que o `arkhe-core` define para "valor de domínio tipado"; redefini-lo
 # aqui criaria a chance de as duas definições divergirem.
 arkhe-core = { path = "../arkhe-core" }
+arkhe-crypto-pqc = { path = "../arkhe-crypto-pqc" }
+base64 = "0.22"
+fips204 = "0.4"
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
+zeroize = { workspace = true }
 # Só o `calibration` usa `tracing`, e só para o `warn!` que registra a aceitação
 # de uma decisão vendor-tested (a decisão passa; o aviso fica).
 tracing = { workspace = true }
@@ -44,11 +48,8 @@ mockito = "1.7.2"
 tokio = { workspace = true, features = ["rt", "macros", "sync"] }
 sha2 = { workspace = true }
 ed25519-dalek = { workspace = true }
-# A **biblioteca** não usa base64 diretamente: ela reusa
-# `arkhe_verify_wasm::encoding::decode_base64`, que já é a decodificação do
-# core. O `base64` entra só aqui, para os testes montarem fixtures — o core
-# expõe o decodificador, não o codificador.
-base64 = "0.22"
+tempfile = { workspace = true }
+arkhe-tee = { path = "../arkhe-tee" }
 
 [lints]
 workspace = true

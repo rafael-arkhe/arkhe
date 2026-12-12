@@ -33,82 +33,90 @@ NOTAS:
     escalava em relação à origem da mesa (deslocando a peça).
 """
 
+import os
 import re
 import sys
-import os
-from typing import List, Tuple, Optional
+from typing import List, Optional, Tuple
 
 # -----------------------------------------------------------------------------
 # CONFIGURAÇÃO
 # -----------------------------------------------------------------------------
-SCALE = 50.0 / 56.0          # 0.892857 -> R=56 para R=50 (diâmetro 112->100 mm)
-RETRACTION_MM = 1.5          # Retração em mm (absoluto, pois M82)
-Z_HOP_MM = 10.0              # Z-hop na transição entre anéis
-Z_HOP_PONTE_MM = 0.8         # Z-hop entre pontes / travels
-Z_HOP_TRAVEL_MM = 0.3        # Z-hop mínimo para travels de camada
-FAN_SPEED = 255              # Ventoinha de resfriamento (0-255)
+SCALE = 50.0 / 56.0  # 0.892857 -> R=56 para R=50 (diâmetro 112->100 mm)
+RETRACTION_MM = 1.5  # Retração em mm (absoluto, pois M82)
+Z_HOP_MM = 10.0  # Z-hop na transição entre anéis
+Z_HOP_PONTE_MM = 0.8  # Z-hop entre pontes / travels
+Z_HOP_TRAVEL_MM = 0.3  # Z-hop mínimo para travels de camada
+FAN_SPEED = 255  # Ventoinha de resfriamento (0-255)
 
 # Eixos geométricos conhecidos (obtidos da análise estática do arquivo).
-RING_CENTER_X = 60.0         # eixo comum das bobinas
-RING_ZP_CENTER_Y = 60.0      # centro do anel Z+ (superior)
-RING_ZM_CENTER_Y = 160.0     # centro do anel Z- (inferior)
-FIRST_LAYER_Z = 0.20         # Z da primeira camada
-BRIDGE_Z = 5.2               # Z do bloco de pontes
+RING_CENTER_X = 60.0  # eixo comum das bobinas
+RING_ZP_CENTER_Y = 60.0  # centro do anel Z+ (superior)
+RING_ZM_CENTER_Y = 160.0  # centro do anel Z- (inferior)
+FIRST_LAYER_Z = 0.20  # Z da primeira camada
+BRIDGE_Z = 5.2  # Z do bloco de pontes
+
 
 # -----------------------------------------------------------------------------
 # LEITURA E ESCRITA
 # -----------------------------------------------------------------------------
 def ler_gcode(caminho: str) -> List[str]:
-    with open(caminho, 'r', encoding='utf-8') as f:
+    with open(caminho, "r", encoding="utf-8") as f:
         return f.readlines()
 
 
 def escrever_gcode(caminho: str, linhas: List[str]):
-    with open(caminho, 'w', encoding='utf-8') as f:
+    with open(caminho, "w", encoding="utf-8") as f:
         f.writelines(linhas)
 
 
 # -----------------------------------------------------------------------------
 # FUNÇÕES AUXILIARES
 # -----------------------------------------------------------------------------
-_NUM = r'([+-]?(?:\d+\.?\d*|\.\d+))'
+_NUM = r"([+-]?(?:\d+\.?\d*|\.\d+))"
 
 
 def get_value(line: str, code: str) -> Optional[float]:
     """Extrai o valor numérico simples (X,Y,Z,E,F) de um código em uma linha."""
-    m = re.search(r'\b' + code + r'\s*' + _NUM, line)
+    m = re.search(r"\b" + code + r"\s*" + _NUM, line)
     return float(m.group(1)) if m else None
 
 
 def has_code(line: str, code: str) -> bool:
-    return re.search(r'\b' + code + r'\s*' + _NUM, line) is not None
+    return re.search(r"\b" + code + r"\s*" + _NUM, line) is not None
 
 
-def parse_g1(line: str) -> Tuple[Optional[float], Optional[float], Optional[float], Optional[float], Optional[float]]:
+def parse_g1(
+    line: str,
+) -> Tuple[Optional[float], Optional[float], Optional[float], Optional[float], Optional[float]]:
     """Extrai X, Y, Z, E, F de G1/G0. Linha que não seja movimento -> (None,None,None,None,None)."""
-    if not line.startswith(('G1', 'G0')):
+    if not line.startswith(("G1", "G0")):
         return (None, None, None, None, None)
-    return (get_value(line, 'X'), get_value(line, 'Y'),
-            get_value(line, 'Z'), get_value(line, 'E'), get_value(line, 'F'))
+    return (
+        get_value(line, "X"),
+        get_value(line, "Y"),
+        get_value(line, "Z"),
+        get_value(line, "E"),
+        get_value(line, "F"),
+    )
 
 
 def is_movement(line: str) -> bool:
-    return line.startswith(('G1', 'G0'))
+    return line.startswith(("G1", "G0"))
 
 
 def is_extrusion(line: str) -> bool:
-    return is_movement(line) and has_code(line, 'E')
+    return is_movement(line) and has_code(line, "E")
 
 
 def is_travel(line: str) -> bool:
     """Travel = movimento com X ou Y, sem extrusão e sem mudança de Z objetivo."""
     if not is_movement(line):
         return False
-    return has_code(line, 'X') or has_code(line, 'Y')
+    return has_code(line, "X") or has_code(line, "Y")
 
 
 def has_xy(line: str) -> bool:
-    return has_code(line, 'X') or has_code(line, 'Y')
+    return has_code(line, "X") or has_code(line, "Y")
 
 
 def scaled_y(y: float) -> float:
@@ -129,14 +137,14 @@ def emular_escala(line: str) -> str:
     if not is_movement(line):
         return line
     nova = line
-    x = get_value(line, 'X')
+    x = get_value(line, "X")
     if x is not None:
         nx = RING_CENTER_X + (x - RING_CENTER_X) * SCALE
-        nova = re.sub(r'\bX\s*' + _NUM, f'X{nx:.4f}', nova, count=1)
-    y = get_value(line, 'Y')
+        nova = re.sub(r"\bX\s*" + _NUM, f"X{nx:.4f}", nova, count=1)
+    y = get_value(line, "Y")
     if y is not None:
         ny = scaled_y(y)
-        nova = re.sub(r'\bY\s*' + _NUM, f'Y{ny:.4f}', nova, count=1)
+        nova = re.sub(r"\bY\s*" + _NUM, f"Y{ny:.4f}", nova, count=1)
     return nova
 
 
@@ -153,9 +161,8 @@ def aplicar_patch(linhas: List[str]) -> List[str]:
     i = 0
 
     dentro_pontes = False
-    ultimo_e = 0.0             # último valor E absoluto visto (pós-reset)
+    ultimo_e = 0.0  # último valor E absoluto visto (pós-reset)
     ultimo_z = FIRST_LAYER_Z
-    escala_ativa = False       # já emitimos M106? (não usado diretamente)
 
     def registrar_e(valor: float):
         nonlocal ultimo_e
@@ -182,7 +189,7 @@ def aplicar_patch(linhas: List[str]) -> List[str]:
         # (backward jump) — sinal de camada reiniciada sem reset no arquivo.
         # ---------------------------------------------------------------
         if is_extrusion(linha):
-            e = get_value(linha, 'E')
+            e = get_value(linha, "E")
             # Backward jump relevante: novo E <= (último E - limiar)
             if ultimo_e > RETRACTION_MM and e is not None and e < (ultimo_e - 0.5):
                 out.append("G92 E0 ; reset extrusion between layers [static-analysis C6]\n")
@@ -202,26 +209,28 @@ def aplicar_patch(linhas: List[str]) -> List[str]:
         # Corrigimos a partir desta última ponte: subimos, retraímos e
         # viajamos pelo centro das bobinas em vez de cruzar em diagonal.
         # ---------------------------------------------------------------
-        if (is_extrusion(linha)
-                and get_value(linha, 'X') is not None
-                and abs((get_value(linha, 'X') or 0) - 60.0) < 0.01
-                and abs((get_value(linha, 'Y') or 0) - 4.0) < 0.01):
+        if (
+            is_extrusion(linha)
+            and get_value(linha, "X") is not None
+            and abs((get_value(linha, "X") or 0) - 60.0) < 0.01
+            and abs((get_value(linha, "Y") or 0) - 4.0) < 0.01
+        ):
             # confirma que, em poucas linhas à frente, vem a descida e o travel
             # transversal problemático G1 X116.000 Y160.000
             j = i + 1
             achou_travel = -1
             while j < N and j <= i + 12:
-                if re.search(r'\bG1\b.*\bX\s*116\.\d*\s+Y\s*160\.\d*\s+F', linhas[j]):
+                if re.search(r"\bG1\b.*\bX\s*116\.\d*\s+Y\s*160\.\d*\s+F", linhas[j]):
                     achou_travel = j
                     break
                 j += 1
             if achou_travel != -1:
                 out.append(emular_escala(linha))
-                registrar_e(get_value(linha, 'E'))
+                registrar_e(get_value(linha, "E"))
                 # preserva comentários/banners que ficariam entre as linhas
                 # substituídas (ex.: "; --- RING Z- ..." e "; Layer 1, ...")
                 for k in range(i + 1, achou_travel):
-                    if linhas[k].lstrip().startswith(';'):
+                    if linhas[k].lstrip().startswith(";"):
                         out.append(linhas[k])
                 # desliga a ventoinha das pontes
                 out.append("M107 ; fan OFF after bridges [C3]\n")
@@ -253,14 +262,14 @@ def aplicar_patch(linhas: List[str]) -> List[str]:
             continue
 
         if dentro_pontes and "; --- RING Z-" in comando:
-            out.append(f"M107 ; fan OFF after bridges [C3]\n")
+            out.append("M107 ; fan OFF after bridges [C3]\n")
             dentro_pontes = False
 
         # ---------------------------------------------------------------
         # C2 / C5. TRAVELS: retração (+ Z-hop entre pontes e travels)
         # ---------------------------------------------------------------
-        if is_travel(linha) and not has_code(linha, 'E'):
-            z = get_value(linha, 'Z')
+        if is_travel(linha) and not has_code(linha, "E"):
+            z = get_value(linha, "Z")
             # Evita retração quando ainda não há filamento (E≈0) — evita E negativo
             tem_filamento = ultimo_e > RETRACTION_MM
             blocos = []
@@ -291,9 +300,9 @@ def aplicar_patch(linhas: List[str]) -> List[str]:
         # ---------------------------------------------------------------
         if is_movement(linha):
             nova = emular_escala(linha)
-            registrar_e(get_value(nova, 'E'))
-            if get_value(nova, 'Z') is not None:
-                ultimo_z = get_value(nova, 'Z')
+            registrar_e(get_value(nova, "E"))
+            if get_value(nova, "Z") is not None:
+                ultimo_z = get_value(nova, "Z")
             out.append(nova)
             i += 1
             continue
@@ -343,14 +352,14 @@ def main():
     #    Detectamos sequências "E cai" sem que o próximo valor E o restabeleça.
     retrocessos = 0
     e_seq = []
-    reset_marks = []   # índices (em e_seq) logo antes de um G92 E0
+    reset_marks = []  # índices (em e_seq) logo antes de um G92 E0
     indice_seq = 0
-    for l in corrigidas:
-        s = l.strip()
-        if s.startswith('G92 E0'):
+    for line in corrigidas:
+        s = line.strip()
+        if s.startswith("G92 E0"):
             reset_marks.append((indice_seq - 1, indice_seq))  # antes/depois do reset
-        elif is_extrusion(l):
-            e = get_value(l, 'E')
+        elif is_extrusion(line):
+            e = get_value(line, "E")
             if e is not None:
                 e_seq.append(e)
                 indice_seq += 1
@@ -358,27 +367,30 @@ def main():
     # para cada marca de reset, o 'antes' não deve restaurar o 'depois',
     # porque foi justamente um reset.
     skipped = set()
-    for (a, b) in reset_marks:
+    for a, b in reset_marks:
         skipped.add(a + 1)
     for k in range(1, len(e_seq)):
         if k in skipped:
             continue
         queda = e_seq[k - 1] - e_seq[k]
         if queda > 0.5:
-            restaurado = any((e_seq[j] - e_seq[k]) >= (queda * 0.9)
-                             for j in range(k + 1, min(k + 6, len(e_seq))))
+            restaurado = any(
+                (e_seq[j] - e_seq[k]) >= (queda * 0.9) for j in range(k + 1, min(k + 6, len(e_seq)))
+            )
             if not restaurado:
                 retrocessos += 1
-    print(f"  Retrocessos de E não intencionais (sem restauração): {retrocessos}  "
-          f"{'(esperado 0)' if retrocessos == 0 else 'ATENCAO'}")
+    print(
+        f"  Retrocessos de E não intencionais (sem restauração): {retrocessos}  "
+        f"{'(esperado 0)' if retrocessos == 0 else 'ATENCAO'}"
+    )
 
     # 2. Alcance X/Y pós-escala, ignorando os moves do cabeçalho/rodapé
     #    (G1 X10 Y10 de priming e G1 X0 Y0 final movem até a origem da mesa).
     in_part = False
     xs = []
     ys = []
-    for l in corrigidas:
-        s = l.strip()
+    for line in corrigidas:
+        s = line.strip()
         if "; --- START GCODE ---" in s:
             in_part = False
             continue
@@ -390,24 +402,28 @@ def main():
             continue
         if not in_part:
             continue
-        x = get_value(l, 'X')
-        y = get_value(l, 'Y')
+        x = get_value(line, "X")
+        y = get_value(line, "Y")
         if x is not None:
             xs.append(x)
         if y is not None:
             ys.append(y)
     if xs:
-        print(f"  Peça — Alcance X: {min(xs):.2f} .. {max(xs):.2f}  "
-              f"(diâmetro {max(xs)-min(xs):.1f} mm — alvo 100)")
+        print(
+            f"  Peça — Alcance X: {min(xs):.2f} .. {max(xs):.2f}  "
+            f"(diâmetro {max(xs) - min(xs):.1f} mm — alvo 100)"
+        )
     if ys:
-        print(f"  Peça — Alcance Y: {min(ys):.2f} .. {max(ys):.2f}  "
-              f"(altura {max(ys)-min(ys):.1f} mm)")
+        print(
+            f"  Peça — Alcance Y: {min(ys):.2f} .. {max(ys):.2f}  "
+            f"(altura {max(ys) - min(ys):.1f} mm)"
+        )
 
     # 3. Contagem de comandos de retração/resfriamento
-    n_g92 = sum(1 for l in corrigidas if l.strip().startswith('G92 E0'))
-    n_m106 = sum(1 for l in corrigidas if l.strip().startswith('M106'))
-    n_m107 = sum(1 for l in corrigidas if l.strip().startswith('M107'))
-    n_retracoes = sum(1 for l in corrigidas if is_extrusion(l) and get_value(l, 'E') is not None)
+    n_g92 = sum(1 for line in corrigidas if line.strip().startswith("G92 E0"))
+    n_m106 = sum(1 for line in corrigidas if line.strip().startswith("M106"))
+    n_m107 = sum(1 for line in corrigidas if line.strip().startswith("M107"))
+    sum(1 for line in corrigidas if is_extrusion(line) and get_value(line, "E") is not None)
     print(f"  G92 E0 inseridos: {n_g92} (esperado 25/anel Z+) | M106: {n_m106} | M107: {n_m107}")
 
     print(f"\nArquivo corrigido salvo como: {arquivo_saida}")

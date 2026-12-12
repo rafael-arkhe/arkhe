@@ -4,11 +4,20 @@ Arquiteto ORCID: 0009-0005-2697-4668
 Seal: 989-PASSPORT-GATEWAY-4B3CB68C02D21E5A
 """
 
-import sys, os, pytest
-from unittest.mock import patch, AsyncMock, MagicMock
+import os
+import sys
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from passport_gateway import PassportGateway, PassportGatewayError, HumanityProof, StampCredential, VerificationStatus
+from passport_gateway import (
+    HumanityProof,
+    PassportGateway,
+    PassportGatewayError,
+    StampCredential,
+    VerificationStatus,
+)
 
 
 @pytest.fixture
@@ -18,6 +27,7 @@ def gateway():
 
 # ── Data class tests ──────────────────────────────────────────────
 
+
 def test_gateway_constants():
     assert PassportGateway.SUBSTRATE_ID == 989
     assert PassportGateway.VARIANT == "x"
@@ -25,7 +35,15 @@ def test_gateway_constants():
 
 
 def test_humanity_proof_seal():
-    p = HumanityProof(address="0xTest", is_human=True, score=0.85, raw_passport_score=17.0, stamps=[], orcid_verified=True, status=VerificationStatus.VERIFIED)
+    p = HumanityProof(
+        address="0xTest",
+        is_human=True,
+        score=0.85,
+        raw_passport_score=17.0,
+        stamps=[],
+        orcid_verified=True,
+        status=VerificationStatus.VERIFIED,
+    )
     s = p.compute_seal()
     assert s.startswith("HP-")
     assert len(s) == 19
@@ -33,13 +51,37 @@ def test_humanity_proof_seal():
 
 
 def test_humanity_proof_equality():
-    p1 = HumanityProof(address="0xA", is_human=True, score=0.9, raw_passport_score=18.0, stamps=[], orcid_verified=True, status=VerificationStatus.VERIFIED)
-    p2 = HumanityProof(address="0xB", is_human=True, score=0.9, raw_passport_score=18.0, stamps=[], orcid_verified=True, status=VerificationStatus.VERIFIED)
+    p1 = HumanityProof(
+        address="0xA",
+        is_human=True,
+        score=0.9,
+        raw_passport_score=18.0,
+        stamps=[],
+        orcid_verified=True,
+        status=VerificationStatus.VERIFIED,
+    )
+    p2 = HumanityProof(
+        address="0xB",
+        is_human=True,
+        score=0.9,
+        raw_passport_score=18.0,
+        stamps=[],
+        orcid_verified=True,
+        status=VerificationStatus.VERIFIED,
+    )
     assert p1.compute_seal() != p2.compute_seal()
 
 
 def test_humanity_proof_to_dict():
-    p = HumanityProof(address="0xTest", is_human=True, score=0.85, raw_passport_score=17.0, stamps=[StampCredential(provider="Google")], orcid_verified=True, status=VerificationStatus.VERIFIED)
+    p = HumanityProof(
+        address="0xTest",
+        is_human=True,
+        score=0.85,
+        raw_passport_score=17.0,
+        stamps=[StampCredential(provider="Google")],
+        orcid_verified=True,
+        status=VerificationStatus.VERIFIED,
+    )
     d = p.to_dict()
     assert d["address"] == "0xTest"
     assert d["is_human"] is True
@@ -49,6 +91,7 @@ def test_humanity_proof_to_dict():
 
 # ── Gateway lifecycle ─────────────────────────────────────────────
 
+
 @pytest.mark.asyncio
 async def test_gateway_start_stop():
     g = PassportGateway(api_key="test-key")
@@ -57,14 +100,20 @@ async def test_gateway_start_stop():
     await g.stop()
 
 
+VALID_ADDR_ALICE = "0x1111111111111111111111111111111111111111"
+VALID_ADDR_UNKNOWN = "0x2222222222222222222222222222222222222222"
+VALID_ADDR_EMPTY = "0x3333333333333333333333333333333333333333"
+
+
 @pytest.mark.asyncio
 async def test_gateway_no_api_key():
     g = PassportGateway(api_key="")
     with pytest.raises(PassportGatewayError, match="PASSPORT_API_KEY"):
-        await g.get_passport_score("0xAlice")
+        await g.get_passport_score(VALID_ADDR_ALICE)
 
 
 # ── Passport API (mocked via _session) ────────────────────────────
+
 
 def _mock_resp(status, json_data):
     r = AsyncMock(status=status, json=AsyncMock(return_value=json_data))
@@ -80,8 +129,10 @@ async def test_get_passport_score_success(gateway):
     sess.get = MagicMock(return_value=_mock_resp(200, {"score": "25.5", "status": "done"}))
     gateway._session = sess
     gateway._owned_session = False
-    r = await gateway.get_passport_score("0xAlice")
+    r = await gateway.get_passport_score(VALID_ADDR_ALICE)
     assert r["score"] == "25.5"
+    _, kwargs = sess.get.call_args
+    assert kwargs["headers"] == {"X-API-Key": "test-key"}
 
 
 @pytest.mark.asyncio
@@ -91,9 +142,10 @@ async def test_get_passport_score_not_found(gateway):
     sess.get = MagicMock(return_value=_mock_resp(404, {}))
     gateway._session = sess
     gateway._owned_session = False
-    r = await gateway.get_passport_score("0xUnknown")
+    r = await gateway.get_passport_score(VALID_ADDR_UNKNOWN)
     assert r["score"] == 0
     assert r["status"] == "NOT_FOUND"
+    assert r["address"] == VALID_ADDR_UNKNOWN
 
 
 @pytest.mark.asyncio
@@ -106,7 +158,7 @@ async def test_get_passport_score_401(gateway):
     gateway._session = sess
     gateway._owned_session = False
     with pytest.raises(PassportGatewayError, match="API Key inv.lida"):
-        await gateway.get_passport_score("0xAlice")
+        await gateway.get_passport_score(VALID_ADDR_ALICE)
 
 
 @pytest.mark.asyncio
@@ -122,10 +174,12 @@ async def test_get_passport_stamps(gateway):
     sess.get = MagicMock(return_value=_mock_resp(200, data))
     gateway._session = sess
     gateway._owned_session = False
-    stamps = await gateway.get_passport_stamps("0xAlice")
+    stamps = await gateway.get_passport_stamps(VALID_ADDR_ALICE)
     assert len(stamps) == 2
     assert stamps[0].provider == "Google"
     assert stamps[1].provider == "GitHub"
+    _, kwargs = sess.get.call_args
+    assert kwargs["headers"] == {"X-API-Key": "test-key"}
 
 
 @pytest.mark.asyncio
@@ -135,11 +189,12 @@ async def test_get_passport_stamps_empty(gateway):
     sess.get = MagicMock(return_value=_mock_resp(200, {"items": []}))
     gateway._session = sess
     gateway._owned_session = False
-    stamps = await gateway.get_passport_stamps("0xEmpty")
+    stamps = await gateway.get_passport_stamps(VALID_ADDR_EMPTY)
     assert stamps == []
 
 
 # ── Verification logic (mocked inner methods) ─────────────────────
+
 
 @pytest.mark.asyncio
 async def test_is_human_verified(gateway):
@@ -182,10 +237,22 @@ async def test_is_human_below_threshold(gateway):
 
 @pytest.mark.asyncio
 async def test_verify_dao_voter(gateway):
-    with patch.object(gateway, "is_human", AsyncMock(return_value=HumanityProof(
-        address="0xAlice", is_human=True, score=1.0, raw_passport_score=30.0,
-        stamps=[], orcid_verified=True, sanctions_clear=True,
-        status=VerificationStatus.VERIFIED))):
+    with patch.object(
+        gateway,
+        "is_human",
+        AsyncMock(
+            return_value=HumanityProof(
+                address="0xAlice",
+                is_human=True,
+                score=1.0,
+                raw_passport_score=30.0,
+                stamps=[],
+                orcid_verified=True,
+                sanctions_clear=True,
+                status=VerificationStatus.VERIFIED,
+            )
+        ),
+    ):
         assert await gateway.verify_dao_voter("0xAlice") is True
 
 
@@ -197,10 +264,22 @@ async def test_verify_node_access(gateway):
 
 @pytest.mark.asyncio
 async def test_axiarchy_validate_approved(gateway):
-    with patch.object(gateway, "is_human", AsyncMock(return_value=HumanityProof(
-        address="0xAlice", is_human=True, score=1.0, raw_passport_score=30.0,
-        stamps=[], orcid_verified=True, sanctions_clear=True,
-        status=VerificationStatus.VERIFIED))):
+    with patch.object(
+        gateway,
+        "is_human",
+        AsyncMock(
+            return_value=HumanityProof(
+                address="0xAlice",
+                is_human=True,
+                score=1.0,
+                raw_passport_score=30.0,
+                stamps=[],
+                orcid_verified=True,
+                sanctions_clear=True,
+                status=VerificationStatus.VERIFIED,
+            )
+        ),
+    ):
         r = await gateway.axiarchy_validate("0xAlice", "vote")
     assert r["approved"] is True
     assert r["action"] == "vote"
@@ -300,8 +379,10 @@ async def test_sanctions_screening_denies_flagged_or_failing_checks(gateway):
 
     # Flagged address must be denied across all gates even with high Passport score
     gw_flagged = PassportGateway(api_key="test-key", clean_hands=flagged_screener)
-    with patch.object(gw_flagged, "get_passport_score", AsyncMock(return_value={"score": "30.0"})), \
-         patch.object(gw_flagged, "get_passport_stamps", AsyncMock(return_value=[])):
+    with (
+        patch.object(gw_flagged, "get_passport_score", AsyncMock(return_value={"score": "30.0"})),
+        patch.object(gw_flagged, "get_passport_stamps", AsyncMock(return_value=[])),
+    ):
         proof = await gw_flagged.is_human("0xSanctioned")
         assert proof.sanctions_clear is False
         assert await gw_flagged.verify_dao_voter("0xSanctioned") is False
@@ -310,8 +391,10 @@ async def test_sanctions_screening_denies_flagged_or_failing_checks(gateway):
 
     # Screening exception must fail closed (sanctions_clear=False)
     gw_err = PassportGateway(api_key="test-key", clean_hands=failing_screener)
-    with patch.object(gw_err, "get_passport_score", AsyncMock(return_value={"score": "30.0"})), \
-         patch.object(gw_err, "get_passport_stamps", AsyncMock(return_value=[])):
+    with (
+        patch.object(gw_err, "get_passport_score", AsyncMock(return_value={"score": "30.0"})),
+        patch.object(gw_err, "get_passport_stamps", AsyncMock(return_value=[])),
+    ):
         proof = await gw_err.is_human("0xAlice")
         assert proof.sanctions_clear is False
         assert await gw_err.verify_dao_voter("0xAlice") is False
@@ -321,14 +404,17 @@ async def test_sanctions_screening_denies_flagged_or_failing_checks(gateway):
     # Unavailable screener (None) must fail closed
     gw_none = PassportGateway(api_key="test-key")
     gw_none._clean_hands = None
-    with patch.object(gw_none, "get_passport_score", AsyncMock(return_value={"score": "30.0"})), \
-         patch.object(gw_none, "get_passport_stamps", AsyncMock(return_value=[])):
+    with (
+        patch.object(gw_none, "get_passport_score", AsyncMock(return_value={"score": "30.0"})),
+        patch.object(gw_none, "get_passport_stamps", AsyncMock(return_value=[])),
+    ):
         proof = await gw_none.is_human("0xAlice")
         assert proof.sanctions_clear is False
         assert await gw_none.verify_dao_voter("0xAlice") is False
 
 
 # ── Report ─────────────────────────────────────────────────────────
+
 
 def test_generate_report():
     g = PassportGateway()
@@ -339,12 +425,211 @@ def test_generate_report():
     assert "Hermes" in r
 
 
+# ── Identifier validation, URL encoding & header scoping ───────────
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "bad_address",
+    [
+        "../../../probe-score?injected=1#",
+        "../../probe-stamps?injected=2#",
+        "../probe",
+        "0xAlice",
+        "0x1234",
+        "1111111111111111111111111111111111111111",
+        "0x" + "g" * 40,
+        "",
+        "   ",
+    ],
+)
+async def test_invalid_evm_address_rejected_before_http(gateway, bad_address):
+    sess = AsyncMock()
+    sess.closed = False
+    sess.get = MagicMock()
+    sess.post = MagicMock()
+    gateway._session = sess
+    gateway._owned_session = False
+
+    with pytest.raises(ValueError):
+        await gateway.get_passport_score(bad_address)
+    with pytest.raises(ValueError):
+        await gateway.get_passport_stamps(bad_address)
+    with pytest.raises(ValueError):
+        await gateway.submit_passport(bad_address)
+
+    sess.get.assert_not_called()
+    sess.post.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "bad_scorer_id",
+    [
+        "../probe",
+        "1?injected=1#",
+        "42/extra",
+        "abc",
+        "",
+        "   ",
+    ],
+)
+async def test_invalid_scorer_id_rejected_before_http(bad_scorer_id):
+    sess = AsyncMock()
+    sess.closed = False
+    sess.get = MagicMock()
+    sess.post = MagicMock()
+    gw = PassportGateway(api_key="test-key", scorer_id=bad_scorer_id, session=sess)
+
+    with pytest.raises(ValueError):
+        await gw.get_passport_score(VALID_ADDR_ALICE)
+    with pytest.raises(ValueError):
+        await gw.get_passport_stamps(VALID_ADDR_ALICE)
+    with pytest.raises(ValueError):
+        await gw.submit_passport(VALID_ADDR_ALICE)
+
+    sess.get.assert_not_called()
+    sess.post.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "bad_orcid",
+    [
+        "../probe-orcid?injected=3#",
+        "../../../etc/passwd",
+        "0009-0005-2697-4668?x=1",
+        "0009-0005-2697-4668/extra",
+        "not-an-orcid",
+        "",
+        "   ",
+    ],
+)
+async def test_invalid_orcid_rejected_before_http(gateway, bad_orcid):
+    sess = AsyncMock()
+    sess.closed = False
+    sess.get = MagicMock()
+    gateway._session = sess
+    gateway._owned_session = False
+
+    with pytest.raises(ValueError):
+        await gateway.get_orcid_record(bad_orcid)
+
+    sess.get.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_whitespace_stripped_on_valid_identifiers():
+    sess = AsyncMock()
+    sess.closed = False
+    sess.get = MagicMock(
+        side_effect=[
+            _mock_resp(200, {"score": "21.0"}),
+            _mock_resp(200, {"items": []}),
+            _mock_resp(200, {"orcid-identifier": {"path": "0009-0005-2697-4668"}}),
+        ]
+    )
+    sess.post = MagicMock(return_value=_mock_resp(200, {"status": "SUBMITTED"}))
+
+    gw = PassportGateway(api_key="test-key", scorer_id="  42  ", session=sess)
+    padded_addr = f"  {VALID_ADDR_ALICE}  "
+    padded_orcid = "  0009-0005-2697-4668  "
+
+    await gw.get_passport_score(padded_addr)
+    await gw.get_passport_stamps(padded_addr)
+    await gw.get_orcid_record(padded_orcid)
+    await gw.submit_passport(padded_addr)
+
+    score_url = sess.get.call_args_list[0].args[0]
+    stamps_url = sess.get.call_args_list[1].args[0]
+    orcid_url = sess.get.call_args_list[2].args[0]
+    assert score_url.endswith(f"/registry/score/42/{VALID_ADDR_ALICE}")
+    assert stamps_url.endswith(f"/registry/stamps/{VALID_ADDR_ALICE}")
+    assert orcid_url.endswith("/0009-0005-2697-4668/record")
+    assert sess.post.call_args.kwargs["json"]["address"] == VALID_ADDR_ALICE
+    assert sess.post.call_args.kwargs["json"]["scorer_id"] == "42"
+    assert sess.post.call_args.kwargs["headers"] == {"X-API-Key": "test-key"}
+
+
+@pytest.mark.asyncio
+async def test_session_does_not_attach_api_key_globally():
+    gw = PassportGateway(api_key="secret-passport-key", scorer_id="1")
+    try:
+        sess = gw.session
+        assert "X-API-Key" not in sess.headers
+    finally:
+        await gw.stop()
+
+
+@pytest.mark.asyncio
+async def test_loopback_traversal_blocked_and_api_key_scoped(monkeypatch):
+    import passport_gateway as pg_mod
+    from aiohttp import web
+
+    received = []
+
+    async def handler(request):
+        received.append((request.method, request.path_qs, dict(request.headers)))
+        if request.path.startswith("/registry/score/"):
+            return web.json_response({"score": "25.0", "status": "DONE"})
+        if request.path.startswith("/registry/stamps/"):
+            return web.json_response({"items": []})
+        if request.path.endswith("/record"):
+            return web.json_response({"orcid-identifier": {"path": "0009-0005-2697-4668"}})
+        return web.json_response({}, status=404)
+
+    app = web.Application()
+    app.router.add_route("*", "/{tail:.*}", handler)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, "127.0.0.1", 0)
+    await site.start()
+    port = site._server.sockets[0].getsockname()[1]
+    base_url = f"http://127.0.0.1:{port}"
+
+    monkeypatch.setattr(pg_mod, "PASSPORT_BASE_URL", base_url)
+    monkeypatch.setattr(pg_mod, "ORCID_BASE_URL", base_url)
+
+    gw = PassportGateway(api_key="inert-test-key", scorer_id="1")
+    try:
+        # Traversal / injection inputs must raise ValueError and send 0 requests
+        with pytest.raises(ValueError):
+            await gw.get_passport_score("../../../probe-score?injected=1#")
+        with pytest.raises(ValueError):
+            await gw.get_passport_stamps("../../probe-stamps?injected=2#")
+        with pytest.raises(ValueError):
+            await gw.get_orcid_record("../probe-orcid?injected=3#")
+        assert received == []
+
+        # Valid Passport requests include X-API-Key
+        score = await gw.get_passport_score(VALID_ADDR_ALICE)
+        assert score["score"] == "25.0"
+        stamps = await gw.get_passport_stamps(VALID_ADDR_ALICE)
+        assert stamps == []
+
+        # Valid ORCID request must NOT include X-API-Key
+        rec = await gw.get_orcid_record("0009-0005-2697-4668")
+        assert rec["orcid-identifier"]["path"] == "0009-0005-2697-4668"
+
+        assert len(received) == 3
+        assert received[0][1] == f"/registry/score/1/{VALID_ADDR_ALICE}"
+        assert received[0][2].get("X-API-Key") == "inert-test-key"
+        assert received[1][1] == f"/registry/stamps/{VALID_ADDR_ALICE}"
+        assert received[1][2].get("X-API-Key") == "inert-test-key"
+        assert received[2][1] == "/0009-0005-2697-4668/record"
+        assert "X-API-Key" not in received[2][2]
+    finally:
+        await gw.stop()
+        await runner.cleanup()
+
+
 # ═══════════════════════════════════════════════════════════════════
 # Testes de TemporalChain Anchor (923)
 # ═══════════════════════════════════════════════════════════════════
 
-import hashlib, json, time
-from temporal_chain_anchor import TemporalChainAnchor, HumanityAnchor, TemporalBlock
+import time  # noqa: E402
+
+from temporal_chain_anchor import TemporalChainAnchor  # noqa: E402
 
 
 @pytest.fixture
@@ -391,7 +676,7 @@ def test_chain_summary(anchor):
 # Testes de Proof of Clean Hands (989.x.1)
 # ═══════════════════════════════════════════════════════════════════
 
-from proof_of_clean_hands import ProofOfCleanHands, RiskLevel, SanctionsCheck
+from proof_of_clean_hands import ProofOfCleanHands, RiskLevel, SanctionsCheck  # noqa: E402
 
 
 @pytest.fixture
@@ -402,7 +687,13 @@ def clean_hands():
 @pytest.mark.asyncio
 async def test_check_address(clean_hands):
     check = await clean_hands.check_address("0xClear1234567890abcdef")
-    assert check.risk_level in {RiskLevel.CLEAR, RiskLevel.LOW, RiskLevel.MEDIUM, RiskLevel.HIGH, RiskLevel.SANCTIONED}
+    assert check.risk_level in {
+        RiskLevel.CLEAR,
+        RiskLevel.LOW,
+        RiskLevel.MEDIUM,
+        RiskLevel.HIGH,
+        RiskLevel.SANCTIONED,
+    }
     assert 0 <= check.score <= 1
     assert check.seal.startswith("POC-")
 
@@ -442,7 +733,7 @@ async def test_risk_summary_populated(clean_hands):
 # Testes de Distributed Cache (989.x.3)
 # ═══════════════════════════════════════════════════════════════════
 
-from distributed_cache import DistributedCache, CacheEntry, CacheLayer
+from distributed_cache import CacheEntry, DistributedCache  # noqa: E402
 
 
 @pytest.fixture
@@ -470,6 +761,7 @@ async def test_cache_set_and_get(cache):
 async def test_cache_expiration(cache):
     await cache.set("0xAlice", {"is_human": True}, ttl=0)
     import time as _t
+
     _t.sleep(0.1)
     assert await cache.get("0xAlice") is None
 
@@ -515,7 +807,7 @@ def test_cache_entry_expiration():
 # Testes de DeSci Nodes Bridge (989.y)
 # ═══════════════════════════════════════════════════════════════════
 
-from desci_nodes_bridge import DeSciNodesBridge, ResearchObject, ResearchObjectType, FAIRMetadata
+from desci_nodes_bridge import DeSciNodesBridge, FAIRMetadata, ResearchObjectType  # noqa: E402
 
 
 @pytest.fixture
@@ -525,7 +817,15 @@ def desci():
 
 @pytest.mark.asyncio
 async def test_create_research_object(desci):
-    ro = await desci.create_research_object(ro_type=ResearchObjectType.PUBLICATION, content=b"Test paper content", title="Test Paper", description="A test paper", orcid_id="0009-0005-2697-4668", keywords=["test", "cathedral"], cathedral_substrates=[934, 964])
+    ro = await desci.create_research_object(
+        ro_type=ResearchObjectType.PUBLICATION,
+        content=b"Test paper content",
+        title="Test Paper",
+        description="A test paper",
+        orcid_id="0009-0005-2697-4668",
+        keywords=["test", "cathedral"],
+        cathedral_substrates=[934, 964],
+    )
     assert ro.ro_id.startswith("dpid-")
     assert ro.ro_type == ResearchObjectType.PUBLICATION
     assert ro.cid.startswith("Qm")
@@ -535,13 +835,26 @@ async def test_create_research_object(desci):
 
 @pytest.mark.asyncio
 async def test_create_dataset(desci):
-    ro = await desci.create_research_object(ro_type=ResearchObjectType.DATASET, content=b"1,2,3\n4,5,6", title="Test Dataset", description="CSV dataset", keywords=["dataset"])
+    ro = await desci.create_research_object(
+        ro_type=ResearchObjectType.DATASET,
+        content=b"1,2,3\n4,5,6",
+        title="Test Dataset",
+        description="CSV dataset",
+        keywords=["dataset"],
+    )
     assert ro.ro_type == ResearchObjectType.DATASET
 
 
 @pytest.mark.asyncio
 async def test_fair_score(desci):
-    ro = await desci.create_research_object(ro_type=ResearchObjectType.CODE, content=b"print('hello')", title="Test Code", description="Python script", orcid_id="0009-0005-2697-4668", keywords=["python"])
+    ro = await desci.create_research_object(
+        ro_type=ResearchObjectType.CODE,
+        content=b"print('hello')",
+        title="Test Code",
+        description="Python script",
+        orcid_id="0009-0005-2697-4668",
+        keywords=["python"],
+    )
     assert 0 <= ro.fair.compute_fair_score() <= 1
     assert ro.fair.compute_fair_score() > 0.5
 
@@ -558,7 +871,12 @@ def test_fair_score_defaults():
 
 @pytest.mark.asyncio
 async def test_link_to_substrate(desci):
-    ro = await desci.create_research_object(ro_type=ResearchObjectType.PUBLICATION, content=b"content", title="Link Test", description="Testing links")
+    ro = await desci.create_research_object(
+        ro_type=ResearchObjectType.PUBLICATION,
+        content=b"content",
+        title="Link Test",
+        description="Testing links",
+    )
     assert desci.link_to_substrate(ro.ro_id, 989, "989-TEST-SEAL") is True
     assert 989 in desci.research_objects[ro.ro_id].cathedral_substrates
     assert desci.link_to_substrate("nonexistent", 989, "seal") is False
@@ -566,7 +884,14 @@ async def test_link_to_substrate(desci):
 
 @pytest.mark.asyncio
 async def test_get_fair_report(desci):
-    ro = await desci.create_research_object(ro_type=ResearchObjectType.PUBLICATION, content=b"content", title="FAIR Test", description="Testing FAIR", orcid_id="0009-0005-2697-4668", keywords=["FAIR"])
+    ro = await desci.create_research_object(
+        ro_type=ResearchObjectType.PUBLICATION,
+        content=b"content",
+        title="FAIR Test",
+        description="Testing FAIR",
+        orcid_id="0009-0005-2697-4668",
+        keywords=["FAIR"],
+    )
     r = desci.get_fair_report(ro.ro_id)
     assert r is not None
     assert r["dpid"] == ro.ro_id
@@ -576,9 +901,14 @@ async def test_get_fair_report(desci):
 
 
 @pytest.mark.asyncio
-async def test_generate_report(desci):
+async def test_desci_generate_report(desci):
     for i in range(3):
-        await desci.create_research_object(ro_type=ResearchObjectType.PUBLICATION, content=f"content {i}".encode(), title=f"Paper {i}", description=f"Desc {i}")
+        await desci.create_research_object(
+            ro_type=ResearchObjectType.PUBLICATION,
+            content=f"content {i}".encode(),
+            title=f"Paper {i}",
+            description=f"Desc {i}",
+        )
     r = desci.generate_report()
     assert "989.y-DESCI-NODES-BRIDGE" in r
     assert "Total: 3" in r
@@ -593,7 +923,12 @@ def test_generate_dpid(desci):
 
 @pytest.mark.asyncio
 async def test_research_object_seal(desci):
-    ro = await desci.create_research_object(ro_type=ResearchObjectType.MODEL, content=b"model weights", title="ML Model", description="Trained model")
+    ro = await desci.create_research_object(
+        ro_type=ResearchObjectType.MODEL,
+        content=b"model weights",
+        title="ML Model",
+        description="Trained model",
+    )
     assert ro.seal.startswith("RO-")
     assert len(ro.seal) == 19
 
@@ -602,10 +937,18 @@ async def test_research_object_seal(desci):
 # Testes de Kernel Isolation Engine (989.z)
 # ═══════════════════════════════════════════════════════════════════
 
-from kernel_isolation_engine import (
-    KernelIsolationEngine, ZonePartition, ZoneType, RegionStatus,
-    MemoryFence, TrafficShapingFence, KillSwitch, TemporalProbe,
-    TransitionWitness, AnomalyRecord, AnomalySeverity, FenceType
+from kernel_isolation_engine import (  # noqa: E402
+    AnomalyRecord,
+    AnomalySeverity,
+    FenceType,
+    KernelIsolationEngine,
+    MemoryFence,
+    RegionStatus,
+    TemporalProbe,
+    TrafficShapingFence,
+    TransitionWitness,
+    ZonePartition,
+    ZoneType,
 )
 
 
@@ -619,7 +962,6 @@ def engine():
 
 
 class TestKernelIsolationEngine:
-
     def test_substrate_constants(self):
         assert KernelIsolationEngine.SUBSTRATE_ID == "989.z"
         assert "KERNEL-ISOLATION-ENGINE" in KernelIsolationEngine.SEAL
@@ -674,7 +1016,14 @@ class TestKernelIsolationEngine:
         assert engine.update_zone_status("void", RegionStatus.LOCKED, "test") is None
 
     def test_transition_witness_seal(self):
-        w = TransitionWitness(witness_id="w1", zone_id="z1", from_status=RegionStatus.NOMINAL, to_status=RegionStatus.LOCKED, triggered_by="kill_switch", substrates_affected=[989])
+        w = TransitionWitness(
+            witness_id="w1",
+            zone_id="z1",
+            from_status=RegionStatus.NOMINAL,
+            to_status=RegionStatus.LOCKED,
+            triggered_by="kill_switch",
+            substrates_affected=[989],
+        )
         w.compute_seal()
         assert w.seal.startswith("WITNESS-")
 
@@ -687,7 +1036,9 @@ class TestKernelIsolationEngine:
     # ── Memory Fences ──────────────────────────────────────────
 
     def test_create_memory_fence(self, engine):
-        f = engine.create_memory_fence("zone-core", threshold_mb=1024, allocated_mb=512, spillover="zone-mesh")
+        f = engine.create_memory_fence(
+            "zone-core", threshold_mb=1024, allocated_mb=512, spillover="zone-mesh"
+        )
         assert f.fence_type == FenceType.MEMORY
         assert f.seal().startswith("FENCE-")
 
@@ -696,7 +1047,9 @@ class TestKernelIsolationEngine:
             engine.create_memory_fence("void", 1024, 512)
 
     def test_memory_fence_usage_pct(self):
-        f = MemoryFence(fence_id="f1", zone_id="z1", allocated_mb=512, threshold_mb=1024, current_usage_mb=256)
+        f = MemoryFence(
+            fence_id="f1", zone_id="z1", allocated_mb=512, threshold_mb=1024, current_usage_mb=256
+        )
         assert f.usage_pct == 25.0
         f.current_usage_mb = 1024
         assert f.usage_pct == 100.0
@@ -739,7 +1092,9 @@ class TestKernelIsolationEngine:
         assert f.current_rate <= 15
 
     def test_traffic_fence_saturation(self):
-        f = TrafficShapingFence(fence_id="f1", zone_id="z1", max_packets_per_sec=10, burst_capacity=0)
+        f = TrafficShapingFence(
+            fence_id="f1", zone_id="z1", max_packets_per_sec=10, burst_capacity=0
+        )
         assert f.is_saturated is False  # current_rate 0 < 10
         f.current_rate = 10
         assert f.is_saturated is True
@@ -747,7 +1102,9 @@ class TestKernelIsolationEngine:
         assert f.is_saturated is True
 
     def test_traffic_fence_tick(self):
-        f = TrafficShapingFence(fence_id="f1", zone_id="z1", max_packets_per_sec=100, current_rate=80)
+        f = TrafficShapingFence(
+            fence_id="f1", zone_id="z1", max_packets_per_sec=100, current_rate=80
+        )
         f.tick(decay=30)
         assert f.current_rate == 50
         f.tick(decay=100)
@@ -827,7 +1184,14 @@ class TestKernelIsolationEngine:
     # ── Anomaly Detection ───────────────────────────────────────
 
     def test_detect_anomaly(self, engine):
-        a = engine.detect_anomaly("zone-core", "latency_ms", observed=2500.0, threshold=500.0, severity=AnomalySeverity.CRITICAL, description="Latency 5x threshold")
+        a = engine.detect_anomaly(
+            "zone-core",
+            "latency_ms",
+            observed=2500.0,
+            threshold=500.0,
+            severity=AnomalySeverity.CRITICAL,
+            description="Latency 5x threshold",
+        )
         assert a.anomaly_id.startswith("anomaly-")
         assert a.severity == AnomalySeverity.CRITICAL
         assert a.metric == "latency_ms"
@@ -835,7 +1199,9 @@ class TestKernelIsolationEngine:
         assert a.resolved is False
 
     def test_resolve_anomaly(self, engine):
-        a = engine.detect_anomaly("zone-core", "packet_loss", 0.15, 0.05, AnomalySeverity.HIGH, "15% packet loss")
+        a = engine.detect_anomaly(
+            "zone-core", "packet_loss", 0.15, 0.05, AnomalySeverity.HIGH, "15% packet loss"
+        )
         assert engine.resolve_anomaly(a.anomaly_id) is True
         assert a.resolved is True
 
@@ -846,12 +1212,22 @@ class TestKernelIsolationEngine:
         engine.detect_anomaly("zone-core", "cpu", 95, 80, AnomalySeverity.HIGH, "CPU at 95%")
         engine.detect_anomaly("zone-mesh", "mem", 90, 85, AnomalySeverity.MEDIUM, "Memory at 90%")
         assert len(engine.get_active_anomalies()) == 2
-        a3 = engine.detect_anomaly("zone-edge", "disk", 99, 90, AnomalySeverity.CRITICAL, "Disk full")
+        a3 = engine.detect_anomaly(
+            "zone-edge", "disk", 99, 90, AnomalySeverity.CRITICAL, "Disk full"
+        )
         engine.resolve_anomaly(a3.anomaly_id)
         assert len(engine.get_active_anomalies()) == 2
 
     def test_anomaly_record_compute_seal(self):
-        a = AnomalyRecord(anomaly_id="a1", zone_id="z1", severity=AnomalySeverity.LOW, metric="test", observed_value=1.0, threshold_value=2.0, description="test")
+        a = AnomalyRecord(
+            anomaly_id="a1",
+            zone_id="z1",
+            severity=AnomalySeverity.LOW,
+            metric="test",
+            observed_value=1.0,
+            threshold_value=2.0,
+            description="test",
+        )
         a.compute_seal()
         assert a.seal.startswith("ANOM-")
 
@@ -909,7 +1285,7 @@ class TestKernelIsolationEngine:
 # Testes de DARK-PID Adapter (989.y.1)
 # ═══════════════════════════════════════════════════════════════════
 
-from dark_pid_adapter import DarkPIDAdapter, DarkARKRecord, DarkMintResult, ARKStatus
+from dark_pid_adapter import ARKStatus, DarkARKRecord, DarkMintResult, DarkPIDAdapter  # noqa: E402
 
 
 @pytest.fixture
@@ -918,14 +1294,15 @@ def dark():
 
 
 class TestDarkPIDAdapter:
-
     def test_substrate_constants(self):
         assert DarkPIDAdapter.SUBSTRATE_ID == "989.y.1"
         assert "DARK-PID-ADAPTER" in DarkPIDAdapter.SEAL
 
     @pytest.mark.asyncio
     async def test_mint_ark(self, dark):
-        r = await dark.mint_ark("https://arkhe.org/ro/test", {"title": "Test"}, {"doi": "10.1234/test"})
+        r = await dark.mint_ark(
+            "https://arkhe.org/ro/test", {"title": "Test"}, {"doi": "10.1234/test"}
+        )
         assert r.success is True
         assert r.ark_id is not None
         assert r.ark_id.startswith("ark:/")
@@ -957,7 +1334,12 @@ class TestDarkPIDAdapter:
 
     @pytest.mark.asyncio
     async def test_mint_research_object_ark(self, dark):
-        r = await dark.mint_research_object_ark(ro_id="dpid-2001-arkhe", title="DARK Test", description="Testing DARK-PID", ipfs_cid="QmTest123")
+        r = await dark.mint_research_object_ark(
+            ro_id="dpid-2001-arkhe",
+            title="DARK Test",
+            description="Testing DARK-PID",
+            ipfs_cid="QmTest123",
+        )
         assert r.success is True
         assert r.ark_id in dark.arks
         rec = dark.arks[r.ark_id]
@@ -966,7 +1348,14 @@ class TestDarkPIDAdapter:
 
     @pytest.mark.asyncio
     async def test_mint_research_with_orcid_doi(self, dark):
-        r = await dark.mint_research_object_ark(ro_id="dpid-2002", title="ORCID Test", description="With ORCID/DOI", ipfs_cid="QmOrcid", orcid_id="0009-0005-2697-4668", doi="10.arkhe/2002")
+        r = await dark.mint_research_object_ark(
+            ro_id="dpid-2002",
+            title="ORCID Test",
+            description="With ORCID/DOI",
+            ipfs_cid="QmOrcid",
+            orcid_id="0009-0005-2697-4668",
+            doi="10.arkhe/2002",
+        )
         rec = dark.arks[r.ark_id]
         assert rec.external_pids.get("orcid") == "0009-0005-2697-4668"
         assert rec.external_pids.get("doi") == "10.arkhe/2002"
@@ -980,13 +1369,22 @@ class TestDarkPIDAdapter:
             assert "La Referencia" in rec.target_url or "la-ref" in rec.target_url
 
     def test_dark_ark_record_compute_seal(self):
-        rec = DarkARKRecord(ark_id="ark:/12345/fk4test1", dark_pid="dark-pid://12345/fk4test1", target_url="https://arkhe.org/test")
+        rec = DarkARKRecord(
+            ark_id="ark:/12345/fk4test1",
+            dark_pid="dark-pid://12345/fk4test1",
+            target_url="https://arkhe.org/test",
+        )
         s = rec.compute_seal()
         assert s.startswith("ARK-")
         assert rec.seal == s
 
     def test_dark_mint_result_compute_seal(self):
-        mr = DarkMintResult(success=True, ark_id="ark:/12345/fk4test2", dark_pid="dark-pid://12345/fk4test2", transaction_hash="0xabc")
+        mr = DarkMintResult(
+            success=True,
+            ark_id="ark:/12345/fk4test2",
+            dark_pid="dark-pid://12345/fk4test2",
+            transaction_hash="0xabc",
+        )
         s = mr.compute_seal()
         assert s.startswith("MINT-")
 
@@ -1003,6 +1401,7 @@ class TestDarkPIDAdapter:
     @pytest.mark.asyncio
     async def test_with_temporal_anchor(self):
         from temporal_chain_anchor import TemporalChainAnchor
+
         tca = TemporalChainAnchor()
         adapter = DarkPIDAdapter(temporal_anchor=tca)
         r = await adapter.mint_ark("https://arkhe.org/anchored", {"type": "test"})
@@ -1015,7 +1414,14 @@ class TestDarkPIDAdapter:
 # Testes de Unified Orchestrator (989.w)
 # ═══════════════════════════════════════════════════════════════════
 
-from unified_orchestrator import UnifiedOrchestrator, SubstrateStatus, CircuitState, HealthCheck, CircuitBreaker, OrchestratorMetrics
+from unified_orchestrator import (  # noqa: E402
+    CircuitBreaker,
+    CircuitState,
+    HealthCheck,
+    OrchestratorMetrics,
+    SubstrateStatus,
+    UnifiedOrchestrator,
+)
 
 
 @pytest.fixture
@@ -1024,7 +1430,6 @@ def orch():
 
 
 class TestUnifiedOrchestrator:
-
     def test_substrate_constants(self):
         assert UnifiedOrchestrator.SUBSTRATE_ID == "989.w"
         assert "UNIFIED-ORCHESTRATOR" in UnifiedOrchestrator.SEAL
@@ -1033,6 +1438,7 @@ class TestUnifiedOrchestrator:
         class Stub:
             def generate_report(self):
                 return "stub"
+
         assert orch.register_substrate("989.x", Stub()) is True
         assert len(orch.substrates) == 1
 
@@ -1050,6 +1456,7 @@ class TestUnifiedOrchestrator:
         class Stub:
             def generate_report(self):
                 return "ok"
+
         orch.register_substrate("989.x", Stub())
         ck = await orch.health_check("989.x")
         assert ck.status == SubstrateStatus.HEALTHY
@@ -1060,6 +1467,7 @@ class TestUnifiedOrchestrator:
         class Broken:
             def generate_report(self):
                 raise Exception("fail")
+
         orch.register_substrate("989.x", Broken())
         ck = await orch.health_check("989.x")
         assert ck.status == SubstrateStatus.UNHEALTHY
@@ -1076,6 +1484,7 @@ class TestUnifiedOrchestrator:
         class Stub:
             def generate_report(self):
                 return "ok"
+
         orch.register_substrate("989.x", Stub())
         orch.register_substrate("989.y", Stub())
         results = await orch.run_all_health_checks()
@@ -1091,11 +1500,18 @@ class TestUnifiedOrchestrator:
         class Broken:
             def generate_report(self):
                 raise Exception("fail")
+
         orch.register_substrate("989.x", Broken())
         cb = orch.circuit_breakers["989.x"]
         cb.threshold = 2
         for _ in range(2):
-            ck = HealthCheck(substrate_id="989.x", timestamp="2026-01-01T00:00:00", latency_ms=0, status=SubstrateStatus.UNHEALTHY, error="fail")
+            ck = HealthCheck(
+                substrate_id="989.x",
+                timestamp="2026-01-01T00:00:00",
+                latency_ms=0,
+                status=SubstrateStatus.UNHEALTHY,
+                error="fail",
+            )
             orch._update_circuit_breaker("989.x", ck)
         assert cb.state == CircuitState.OPEN
         assert orch.metrics.circuit_breaks == 1
@@ -1105,7 +1521,12 @@ class TestUnifiedOrchestrator:
         cb.state = CircuitState.OPEN
         cb.failure_count = 5
         cb.last_failure = "2020-01-01T00:00:00+00:00"
-        ck = HealthCheck(substrate_id="989.x", timestamp="2026-01-01T00:00:00", latency_ms=0, status=SubstrateStatus.HEALTHY)
+        ck = HealthCheck(
+            substrate_id="989.x",
+            timestamp="2026-01-01T00:00:00",
+            latency_ms=0,
+            status=SubstrateStatus.HEALTHY,
+        )
         orch._update_circuit_breaker("989.x", ck)
         assert cb.state == CircuitState.HALF_OPEN
 
@@ -1113,7 +1534,12 @@ class TestUnifiedOrchestrator:
         cb = orch.circuit_breakers["989.x"]
         cb.state = CircuitState.HALF_OPEN
         cb.half_open_max = 1
-        ck = HealthCheck(substrate_id="989.x", timestamp="2026-01-01T00:00:00", latency_ms=0, status=SubstrateStatus.HEALTHY)
+        ck = HealthCheck(
+            substrate_id="989.x",
+            timestamp="2026-01-01T00:00:00",
+            latency_ms=0,
+            status=SubstrateStatus.HEALTHY,
+        )
         orch._update_circuit_breaker("989.x", ck)
         assert cb.state == CircuitState.CLOSED
         assert orch.metrics.auto_heals == 1
@@ -1123,6 +1549,7 @@ class TestUnifiedOrchestrator:
         class Stub:
             def greet(self):
                 return "hello"
+
         orch.register_substrate("989.x", Stub())
         result = await orch.execute("989.x", "greet")
         assert result == "hello"
@@ -1145,12 +1572,15 @@ class TestUnifiedOrchestrator:
     async def test_execute_unknown_operation(self, orch):
         class Stub:
             pass
+
         orch.register_substrate("989.x", Stub())
         with pytest.raises(Exception, match="not found"):
             await orch.execute("989.x", "nonexistent")
 
     def test_orchestrator_metrics_properties(self):
-        m = OrchestratorMetrics(total_requests=100, successful_requests=85, failed_requests=15, total_latency_ms=50000)
+        m = OrchestratorMetrics(
+            total_requests=100, successful_requests=85, failed_requests=15, total_latency_ms=50000
+        )
         assert m.avg_latency_ms == 500.0
         assert m.success_rate == 0.85
         assert m.availability == 0.85
@@ -1159,6 +1589,7 @@ class TestUnifiedOrchestrator:
         class Stub:
             def generate_report(self):
                 return "ok"
+
         orch.register_substrate("989.x", Stub())
         orch._compute_global_metrics()
         r = orch.generate_report()
@@ -1167,6 +1598,7 @@ class TestUnifiedOrchestrator:
     def test_auto_heal(self, orch):
         """Auto-heal on already-CLOSED should be a no-op."""
         import asyncio
+
         asyncio.run(orch.auto_heal())
         assert True  # no exception
 
@@ -1175,7 +1607,13 @@ class TestUnifiedOrchestrator:
 # Testes de FAIR Metrics Dashboard (989.v)
 # ═══════════════════════════════════════════════════════════════════
 
-from fair_metrics_dashboard import FAIRMetricsDashboard, FAIRScore, FAIRAlert, FAIRTrend, FAIRDimension, AlertLevel
+from fair_metrics_dashboard import (  # noqa: E402
+    AlertLevel,
+    FAIRDimension,
+    FAIRMetricsDashboard,
+    FAIRScore,
+    FAIRTrend,
+)
 
 
 @pytest.fixture
@@ -1184,13 +1622,27 @@ def fair():
 
 
 class TestFAIRMetricsDashboard:
-
     def test_substrate_constants(self):
         assert FAIRMetricsDashboard.SUBSTRATE_ID == "989.v"
         assert "FAIR-METRICS-DASHBOARD" in FAIRMetricsDashboard.SEAL
 
     def test_compute_full_metadata(self, fair):
-        meta = {"dpid": "dpid-1001", "doi": "10.arkhe/1001", "title": "Test", "description": "Desc", "keywords": ["k1"], "access_protocol": "https", "license": "CC-BY-4.0", "access_level": "public", "data_format": "json", "ontology": "schema.org", "cross_references": ["dpid-1002"], "provenance": "ARKHE", "version": "1.0.0", "cathedral_seals": ["934"]}
+        meta = {
+            "dpid": "dpid-1001",
+            "doi": "10.arkhe/1001",
+            "title": "Test",
+            "description": "Desc",
+            "keywords": ["k1"],
+            "access_protocol": "https",
+            "license": "CC-BY-4.0",
+            "access_level": "public",
+            "data_format": "json",
+            "ontology": "schema.org",
+            "cross_references": ["dpid-1002"],
+            "provenance": "ARKHE",
+            "version": "1.0.0",
+            "cathedral_seals": ["934"],
+        }
         score = fair.compute_fair_score("dpid-1001", meta)
         assert score.overall == 1.0
         assert score.seal.startswith("FAIR-")
@@ -1208,7 +1660,22 @@ class TestFAIRMetricsDashboard:
         assert s1.seal != s2.seal
 
     def test_get_ro_dashboard(self, fair):
-        meta = {"dpid": "dpid-1001", "doi": "10.arkhe/1001", "title": "T", "description": "D", "keywords": ["k"], "access_protocol": "https", "license": "CC-BY-4.0", "access_level": "public", "data_format": "json", "ontology": "schema.org", "cross_references": ["r1"], "provenance": "ARKHE", "version": "1.0.0", "cathedral_seals": ["934"]}
+        meta = {
+            "dpid": "dpid-1001",
+            "doi": "10.arkhe/1001",
+            "title": "T",
+            "description": "D",
+            "keywords": ["k"],
+            "access_protocol": "https",
+            "license": "CC-BY-4.0",
+            "access_level": "public",
+            "data_format": "json",
+            "ontology": "schema.org",
+            "cross_references": ["r1"],
+            "provenance": "ARKHE",
+            "version": "1.0.0",
+            "cathedral_seals": ["934"],
+        }
         fair.compute_fair_score("dpid-1001", meta)
         d = fair.get_ro_dashboard("dpid-1001")
         assert d is not None
@@ -1225,7 +1692,21 @@ class TestFAIRMetricsDashboard:
         assert s["avg_overall"] == 0.0
 
     def test_global_summary_populated(self, fair):
-        fair.compute_fair_score("ro-1", {"dpid": "ro-1", "title": "T1", "description": "D1", "access_protocol": "https", "license": "CC-BY-4.0", "access_level": "public", "data_format": "json", "ontology": "schema.org", "provenance": "ARKHE", "version": "1.0.0"})
+        fair.compute_fair_score(
+            "ro-1",
+            {
+                "dpid": "ro-1",
+                "title": "T1",
+                "description": "D1",
+                "access_protocol": "https",
+                "license": "CC-BY-4.0",
+                "access_level": "public",
+                "data_format": "json",
+                "ontology": "schema.org",
+                "provenance": "ARKHE",
+                "version": "1.0.0",
+            },
+        )
         fair.compute_fair_score("ro-2", {"dpid": "ro-2"})
         s = fair.get_global_summary()
         assert s["total_ros"] == 2
@@ -1239,7 +1720,16 @@ class TestFAIRMetricsDashboard:
         assert any(a.level == AlertLevel.CRITICAL for a in fair.alerts)
 
     def test_alert_generation_for_overall(self, fair):
-        meta = {"dpid": "ro-low", "title": "T", "description": "D", "access_protocol": "https", "license": "CC-BY-4.0", "access_level": "public", "data_format": "json", "ontology": "schema.org"}
+        meta = {
+            "dpid": "ro-low",
+            "title": "T",
+            "description": "D",
+            "access_protocol": "https",
+            "license": "CC-BY-4.0",
+            "access_level": "public",
+            "data_format": "json",
+            "ontology": "schema.org",
+        }
         fair.compute_fair_score("ro-low", meta)
         alerts = [a for a in fair.alerts if "verall" in a.message or "OVERALL" in a.message.upper()]
         assert len(alerts) >= 1
@@ -1273,7 +1763,19 @@ class TestFAIRMetricsDashboard:
         assert d["overall"] == 0.825
 
     def test_generate_report(self, fair):
-        fair.compute_fair_score("ro-1", {"dpid": "ro-1", "title": "T", "description": "D", "access_protocol": "https", "license": "CC-BY-4.0", "access_level": "public", "data_format": "json", "ontology": "schema.org"})
+        fair.compute_fair_score(
+            "ro-1",
+            {
+                "dpid": "ro-1",
+                "title": "T",
+                "description": "D",
+                "access_protocol": "https",
+                "license": "CC-BY-4.0",
+                "access_level": "public",
+                "data_format": "json",
+                "ontology": "schema.org",
+            },
+        )
         r = fair.generate_report()
         assert "989.v-FAIR-METRICS-DASHBOARD" in r
         assert "ROs:" in r

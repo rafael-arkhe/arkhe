@@ -4,19 +4,22 @@ Isolamento de regioes criticas do kernel da malha global, com barreiras de memor
 traffic shaping, kill switch, probes temporais, e witnesses de transicao.
 Deities: Proteus, Janus, Hecate, Morpheus
 """
-import hashlib, json, time
-from typing import Dict, Optional, List, Any, Tuple
+
+import hashlib
+import json
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
-
+from typing import Any, Dict, List, Optional
 
 # ── Enums ───────────────────────────────────────────────────────────
+
 
 class ZoneType(Enum):
     CRITICAL = "critical"
     RESILIENT = "resilient"
     ISOLATED = "isolated"
+
 
 class RegionStatus(Enum):
     NOMINAL = "nominal"
@@ -25,11 +28,13 @@ class RegionStatus(Enum):
     LOCKED = "locked"
     RECOVERING = "recovering"
 
+
 class FenceType(Enum):
     MEMORY = "memory"
     TRAFFIC = "traffic"
     KILL_SWITCH = "kill_switch"
     TEMPORAL = "temporal"
+
 
 class AnomalySeverity(Enum):
     LOW = 1
@@ -39,6 +44,7 @@ class AnomalySeverity(Enum):
 
 
 # ── Data classes ────────────────────────────────────────────────────
+
 
 @dataclass
 class ZonePartition:
@@ -52,7 +58,11 @@ class ZonePartition:
     created_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
 
     def compute_seal(self) -> str:
-        p = {"zone_id": self.zone_id, "substrates": sorted(self.substrates), "status": self.status.value}
+        p = {
+            "zone_id": self.zone_id,
+            "substrates": sorted(self.substrates),
+            "status": self.status.value,
+        }
         return f"ZONE-{hashlib.sha3_256(json.dumps(p, sort_keys=True).encode()).hexdigest()[:16].upper()}"
 
     @property
@@ -80,12 +90,15 @@ class MemoryFence:
         return self.current_usage_mb >= self.threshold_mb
 
     def seal(self) -> str:
-        payload = json.dumps({
-            "fence_id": self.fence_id,
-            "zone_id": self.zone_id,
-            "usage": self.current_usage_mb,
-            "threshold": self.threshold_mb,
-        }, sort_keys=True)
+        payload = json.dumps(
+            {
+                "fence_id": self.fence_id,
+                "zone_id": self.zone_id,
+                "usage": self.current_usage_mb,
+                "threshold": self.threshold_mb,
+            },
+            sort_keys=True,
+        )
         return f"FENCE-{hashlib.sha3_256(payload.encode()).hexdigest()[:16].upper()}"
 
 
@@ -107,7 +120,9 @@ class TrafficShapingFence:
         if self.current_rate + packet_size > self.max_packets_per_sec + self.burst_capacity:
             self.drops += 1
             return False
-        self.current_rate = min(self.current_rate + packet_size, self.max_packets_per_sec + self.burst_capacity)
+        self.current_rate = min(
+            self.current_rate + packet_size, self.max_packets_per_sec + self.burst_capacity
+        )
         return True
 
     def tick(self, decay: int = 10):
@@ -164,7 +179,12 @@ class TemporalProbe:
     seal: str = ""
 
     def compute_seal(self) -> str:
-        p = {"probe_id": self.probe_id, "zone_id": self.zone_id, "source": self.origin_substrate, "target": self.target_substrate}
+        p = {
+            "probe_id": self.probe_id,
+            "zone_id": self.zone_id,
+            "source": self.origin_substrate,
+            "target": self.target_substrate,
+        }
         self.seal = f"PROBE-{hashlib.sha3_256(json.dumps(p, sort_keys=True).encode()).hexdigest()[:16].upper()}"
         return self.seal
 
@@ -181,7 +201,12 @@ class TransitionWitness:
     seal: str = ""
 
     def compute_seal(self) -> str:
-        p = {"witness_id": self.witness_id, "zone_id": self.zone_id, "from": self.from_status.value, "to": self.to_status.value}
+        p = {
+            "witness_id": self.witness_id,
+            "zone_id": self.zone_id,
+            "from": self.from_status.value,
+            "to": self.to_status.value,
+        }
         self.seal = f"WITNESS-{hashlib.sha3_256(json.dumps(p, sort_keys=True).encode()).hexdigest()[:16].upper()}"
         return self.seal
 
@@ -200,12 +225,18 @@ class AnomalyRecord:
     seal: str = ""
 
     def compute_seal(self) -> str:
-        p = {"anomaly_id": self.anomaly_id, "zone_id": self.zone_id, "severity": self.severity.value, "metric": self.metric}
+        p = {
+            "anomaly_id": self.anomaly_id,
+            "zone_id": self.zone_id,
+            "severity": self.severity.value,
+            "metric": self.metric,
+        }
         self.seal = f"ANOM-{hashlib.sha3_256(json.dumps(p, sort_keys=True).encode()).hexdigest()[:16].upper()}"
         return self.seal
 
 
 # ── Core Engine ─────────────────────────────────────────────────────
+
 
 class KernelIsolationEngine:
     SUBSTRATE_ID = "989.z"
@@ -232,36 +263,85 @@ class KernelIsolationEngine:
 
     # ── Zone Management ──────────────────────────────────────────
 
-    def add_zone(self, zone_id: str, zone_type: ZoneType, substrates: List[int], parent: Optional[str] = None, resilience: int = 3) -> ZonePartition:
-        z = ZonePartition(zone_id=zone_id, zone_type=zone_type, substrates=substrates, parent_zone=parent, resilience_level=resilience)
+    def add_zone(
+        self,
+        zone_id: str,
+        zone_type: ZoneType,
+        substrates: List[int],
+        parent: Optional[str] = None,
+        resilience: int = 3,
+    ) -> ZonePartition:
+        z = ZonePartition(
+            zone_id=zone_id,
+            zone_type=zone_type,
+            substrates=substrates,
+            parent_zone=parent,
+            resilience_level=resilience,
+        )
         self.zones[zone_id] = z
         return z
 
     def get_zone(self, zone_id: str) -> Optional[ZonePartition]:
         return self.zones.get(zone_id)
 
-    def update_zone_status(self, zone_id: str, status: RegionStatus, triggered_by: str = "kernel") -> Optional[TransitionWitness]:
+    def update_zone_status(
+        self, zone_id: str, status: RegionStatus, triggered_by: str = "kernel"
+    ) -> Optional[TransitionWitness]:
         z = self.get_zone(zone_id)
         if not z:
             return None
         old = z.status
         z.status = status
-        z.isolation_history.append({"from": old.value, "to": status.value, "by": triggered_by, "at": datetime.now(timezone.utc).isoformat()})
-        w = TransitionWitness(witness_id=self._next_id("witness"), zone_id=zone_id, from_status=old, to_status=status, triggered_by=triggered_by, substrates_affected=z.substrates)
+        z.isolation_history.append(
+            {
+                "from": old.value,
+                "to": status.value,
+                "by": triggered_by,
+                "at": datetime.now(timezone.utc).isoformat(),
+            }
+        )
+        w = TransitionWitness(
+            witness_id=self._next_id("witness"),
+            zone_id=zone_id,
+            from_status=old,
+            to_status=status,
+            triggered_by=triggered_by,
+            substrates_affected=z.substrates,
+        )
         w.compute_seal()
         self.witnesses.append(w)
         return w
 
     def get_zone_map(self) -> Dict[str, Dict[str, Any]]:
-        return {zid: {"type": z.zone_type.value, "status": z.status.value, "substrates": z.substrates, "resilience": z.resilience_level} for zid, z in self.zones.items()}
+        return {
+            zid: {
+                "type": z.zone_type.value,
+                "status": z.status.value,
+                "substrates": z.substrates,
+                "resilience": z.resilience_level,
+            }
+            for zid, z in self.zones.items()
+        }
 
     # ── Memory Fences ────────────────────────────────────────────
 
-    def create_memory_fence(self, zone_id: str, threshold_mb: float, allocated_mb: float, spillover: Optional[str] = None) -> MemoryFence:
+    def create_memory_fence(
+        self,
+        zone_id: str,
+        threshold_mb: float,
+        allocated_mb: float,
+        spillover: Optional[str] = None,
+    ) -> MemoryFence:
         z = self.get_zone(zone_id)
         if not z:
             raise ValueError(f"Zone {zone_id} not found")
-        f = MemoryFence(fence_id=self._next_id("fence"), zone_id=zone_id, threshold_mb=threshold_mb, allocated_mb=allocated_mb, spillover_zone=spillover)
+        f = MemoryFence(
+            fence_id=self._next_id("fence"),
+            zone_id=zone_id,
+            threshold_mb=threshold_mb,
+            allocated_mb=allocated_mb,
+            spillover_zone=spillover,
+        )
         self.memory_fences[f.fence_id] = f
         return f
 
@@ -271,7 +351,15 @@ class KernelIsolationEngine:
             return None
         f.current_usage_mb = usage_mb
         if f.is_breached:
-            a = AnomalyRecord(anomaly_id=self._next_id("anomaly"), zone_id=f.zone_id, severity=AnomalySeverity.HIGH, metric="memory_usage_pct", observed_value=f.usage_pct, threshold_value=100.0, description=f"Memory fence {fence_id} breached: {usage_mb:.1f}/{f.threshold_mb:.1f} MB")
+            a = AnomalyRecord(
+                anomaly_id=self._next_id("anomaly"),
+                zone_id=f.zone_id,
+                severity=AnomalySeverity.HIGH,
+                metric="memory_usage_pct",
+                observed_value=f.usage_pct,
+                threshold_value=100.0,
+                description=f"Memory fence {fence_id} breached: {usage_mb:.1f}/{f.threshold_mb:.1f} MB",
+            )
             a.compute_seal()
             self.anomalies[a.anomaly_id] = a
             return a
@@ -279,36 +367,61 @@ class KernelIsolationEngine:
 
     # ── Traffic Shaping ──────────────────────────────────────────
 
-    def create_traffic_fence(self, zone_id: str, max_pps: int, burst: int = 100) -> TrafficShapingFence:
+    def create_traffic_fence(
+        self, zone_id: str, max_pps: int, burst: int = 100
+    ) -> TrafficShapingFence:
         z = self.get_zone(zone_id)
         if not z:
             raise ValueError(f"Zone {zone_id} not found")
-        f = TrafficShapingFence(fence_id=self._next_id("fence"), zone_id=zone_id, max_packets_per_sec=max_pps, burst_capacity=burst)
+        f = TrafficShapingFence(
+            fence_id=self._next_id("fence"),
+            zone_id=zone_id,
+            max_packets_per_sec=max_pps,
+            burst_capacity=burst,
+        )
         self.traffic_fences[f.fence_id] = f
         return f
 
     # ── Kill Switches ────────────────────────────────────────────
 
-    def create_kill_switch(self, zone_id: str, auto_arm: bool = True, cooldown: int = 300) -> KillSwitch:
+    def create_kill_switch(
+        self, zone_id: str, auto_arm: bool = True, cooldown: int = 300
+    ) -> KillSwitch:
         z = self.get_zone(zone_id)
         if not z:
             raise ValueError(f"Zone {zone_id} not found")
-        ks = KillSwitch(switch_id=self._next_id("switch"), zone_id=zone_id, auto_arm_on_breach=auto_arm, cooldown_seconds=cooldown)
+        ks = KillSwitch(
+            switch_id=self._next_id("switch"),
+            zone_id=zone_id,
+            auto_arm_on_breach=auto_arm,
+            cooldown_seconds=cooldown,
+        )
         self.kill_switches[ks.switch_id] = ks
         return ks
 
     # ── Temporal Probes ──────────────────────────────────────────
 
-    def send_probe(self, zone_id: str, origin: int, target: int, coherence_source: float, ttl: int = 10) -> TemporalProbe:
+    def send_probe(
+        self, zone_id: str, origin: int, target: int, coherence_source: float, ttl: int = 10
+    ) -> TemporalProbe:
         z = self.get_zone(zone_id)
         if not z:
             raise ValueError(f"Zone {zone_id} not found")
-        p = TemporalProbe(probe_id=self._next_id("probe"), zone_id=zone_id, origin_substrate=origin, target_substrate=target, ttl_blocks=ttl, coherence_at_source=coherence_source)
+        p = TemporalProbe(
+            probe_id=self._next_id("probe"),
+            zone_id=zone_id,
+            origin_substrate=origin,
+            target_substrate=target,
+            ttl_blocks=ttl,
+            coherence_at_source=coherence_source,
+        )
         p.compute_seal()
         self.temporal_probes[p.probe_id] = p
         return p
 
-    def ack_probe(self, probe_id: str, coherence_target: float, latency_ms: float, hops: int) -> bool:
+    def ack_probe(
+        self, probe_id: str, coherence_target: float, latency_ms: float, hops: int
+    ) -> bool:
         p = self.temporal_probes.get(probe_id)
         if not p:
             return False
@@ -320,8 +433,24 @@ class KernelIsolationEngine:
 
     # ── Anomaly Detection ────────────────────────────────────────
 
-    def detect_anomaly(self, zone_id: str, metric: str, observed: float, threshold: float, severity: AnomalySeverity, description: str) -> AnomalyRecord:
-        a = AnomalyRecord(anomaly_id=self._next_id("anomaly"), zone_id=zone_id, severity=severity, metric=metric, observed_value=observed, threshold_value=threshold, description=description)
+    def detect_anomaly(
+        self,
+        zone_id: str,
+        metric: str,
+        observed: float,
+        threshold: float,
+        severity: AnomalySeverity,
+        description: str,
+    ) -> AnomalyRecord:
+        a = AnomalyRecord(
+            anomaly_id=self._next_id("anomaly"),
+            zone_id=zone_id,
+            severity=severity,
+            metric=metric,
+            observed_value=observed,
+            threshold_value=threshold,
+            description=description,
+        )
         a.compute_seal()
         self.anomalies[a.anomaly_id] = a
         return a
@@ -339,17 +468,52 @@ class KernelIsolationEngine:
     # ── System Status ────────────────────────────────────────────
 
     def system_status(self) -> Dict[str, Any]:
-        total_fences = len(self.memory_fences) + len(self.traffic_fences)
+        len(self.memory_fences) + len(self.traffic_fences)
         breached = sum(1 for f in self.memory_fences.values() if f.is_breached)
         saturated = sum(1 for f in self.traffic_fences.values() if f.is_saturated)
         armed_ks = sum(1 for ks in self.kill_switches.values() if ks.armed)
         active_anomalies = len(self.get_active_anomalies())
-        return {"zones": len(self.zones), "memory_fences": len(self.memory_fences), "traffic_fences": len(self.traffic_fences), "breached": breached, "saturated": saturated, "kill_switches": len(self.kill_switches), "armed_ks": armed_ks, "triggered_ks": sum(1 for ks in self.kill_switches.values() if ks.triggered), "probes_sent": len(self.temporal_probes), "probes_acked": sum(1 for p in self.temporal_probes.values() if p.is_ack), "witnesses": len(self.witnesses), "anomalies_total": len(self.anomalies), "anomalies_active": active_anomalies}
+        return {
+            "zones": len(self.zones),
+            "memory_fences": len(self.memory_fences),
+            "traffic_fences": len(self.traffic_fences),
+            "breached": breached,
+            "saturated": saturated,
+            "kill_switches": len(self.kill_switches),
+            "armed_ks": armed_ks,
+            "triggered_ks": sum(1 for ks in self.kill_switches.values() if ks.triggered),
+            "probes_sent": len(self.temporal_probes),
+            "probes_acked": sum(1 for p in self.temporal_probes.values() if p.is_ack),
+            "witnesses": len(self.witnesses),
+            "anomalies_total": len(self.anomalies),
+            "anomalies_active": active_anomalies,
+        }
 
     def generate_report(self) -> str:
         s = self.system_status()
-        lines = ["989.z-KERNEL-ISOLATION-ENGINE", f"Zones: {s['zones']} | Fences: {s['memory_fences']}+{s['traffic_fences']}", f"Breached: {s['breached']} | Saturated: {s['saturated']}", f"Kill Switches: {s['armed_ks']} armed / {s['triggered_ks']} triggered", f"Probes: {s['probes_acked']}/{s['probes_sent']} acked", f"Anomalies: {s['anomalies_active']} active / {s['anomalies_total']} total", f"Witnesses: {s['witnesses']} transitions recorded"]
+        lines = [
+            "989.z-KERNEL-ISOLATION-ENGINE",
+            f"Zones: {s['zones']} | Fences: {s['memory_fences']}+{s['traffic_fences']}",
+            f"Breached: {s['breached']} | Saturated: {s['saturated']}",
+            f"Kill Switches: {s['armed_ks']} armed / {s['triggered_ks']} triggered",
+            f"Probes: {s['probes_acked']}/{s['probes_sent']} acked",
+            f"Anomalies: {s['anomalies_active']} active / {s['anomalies_total']} total",
+            f"Witnesses: {s['witnesses']} transitions recorded",
+        ]
         return "\n".join(lines)
 
 
-__all__ = ["KernelIsolationEngine", "ZonePartition", "ZoneType", "RegionStatus", "MemoryFence", "TrafficShapingFence", "KillSwitch", "TemporalProbe", "TransitionWitness", "AnomalyRecord", "AnomalySeverity", "FenceType"]
+__all__ = [
+    "KernelIsolationEngine",
+    "ZonePartition",
+    "ZoneType",
+    "RegionStatus",
+    "MemoryFence",
+    "TrafficShapingFence",
+    "KillSwitch",
+    "TemporalProbe",
+    "TransitionWitness",
+    "AnomalyRecord",
+    "AnomalySeverity",
+    "FenceType",
+]

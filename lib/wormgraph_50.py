@@ -18,30 +18,24 @@
 ╚══════════════════════════════════════════════════════════════════════════════╝
 """
 
-import os, sys, time, json, random, hashlib, logging, threading, asyncio, inspect
-from typing import Dict, List, Tuple, Optional, Callable, Any, Union, Set
-from dataclasses import dataclass, field, asdict
-from enum import Enum, auto
-from collections import deque, defaultdict
-from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
+import hashlib
+import logging
+import time
+from collections import deque
+from dataclasses import asdict, dataclass, field
+from enum import Enum
+from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from torch.utils.data import Dataset, DataLoader
-
-from langgraph.graph import StateGraph, END, START
-from langgraph.checkpoint.memory import MemorySaver
-from langchain_core.runnables import RunnableLambda
-from langchain_core.tools import BaseTool
-
-from prometheus_client import Counter, Histogram, Gauge, CollectorRegistry, start_http_server
+from prometheus_client import CollectorRegistry, Counter, Gauge, Histogram
 
 # =============================================================================
 # 1. ONTOLOGICAL CONFIGURATION v5
 # =============================================================================
+
 
 class Domain(Enum):
     CONSCIOUSNESS = "bindu"
@@ -54,6 +48,7 @@ class Domain(Enum):
     REALITY = "maya"
     ECONOMY = "ploutos"
 
+
 class Modality(Enum):
     TEXT = "text"
     VISION = "vision"
@@ -63,13 +58,23 @@ class Modality(Enum):
     TEMPORAL_SIGNAL = "temporal"
     HOLOGRAM = "hologram"
 
+
 class PrecisionMode(Enum):
-    FP32 = "fp32"; FP16 = "fp16"; BF16 = "bf16"
-    FP8 = "fp8"; FP8_E4M3 = "fp8_e4m3"; FP8_E5M2 = "fp8_e5m2"
-    INT8 = "int8"; INT4 = "int4"
-    Q4_K_M = "q4_k_m"; Q5_K_M = "q5_k_m"; Q6_K = "q6_k"; Q8_0 = "q8_0"
+    FP32 = "fp32"
+    FP16 = "fp16"
+    BF16 = "bf16"
+    FP8 = "fp8"
+    FP8_E4M3 = "fp8_e4m3"
+    FP8_E5M2 = "fp8_e5m2"
+    INT8 = "int8"
+    INT4 = "int4"
+    Q4_K_M = "q4_k_m"
+    Q5_K_M = "q5_k_m"
+    Q6_K = "q6_k"
+    Q8_0 = "q8_0"
     TERNARY = "ternary"
     SPIKE = "spike"
+
 
 class AttentionImpl(Enum):
     FLASH_ATTENTION_2 = "flash_attention_2"
@@ -77,6 +82,7 @@ class AttentionImpl(Enum):
     NSA_4D = "native_sparse_attention_4d"
     RING_ATTENTION = "ring_attention"
     LIQUID_ATTENTION = "liquid_attention"
+
 
 class ParallelismStrategy(Enum):
     TENSOR_PARALLEL = "tensor_parallel"
@@ -87,6 +93,7 @@ class ParallelismStrategy(Enum):
     FEDERATED_SWARM = "federated_swarm"
     NEUROMORPHIC_MESH = "neuromorphic_mesh"
 
+
 class ZKProofSystem(Enum):
     GROTH16 = "groth16"
     PLONK = "plonk"
@@ -94,12 +101,14 @@ class ZKProofSystem(Enum):
     BULLETPROOFS = "bulletproofs"
     NOIR = "noir"
 
+
 class RealityLayer(Enum):
     PHYSICAL = "physical"
     DIGITAL_TWIN = "digital_twin"
     AUGMENTED = "augmented"
     VIRTUAL = "virtual"
     QUANTUM = "quantum"
+
 
 @dataclass
 class WormGraphConfig:
@@ -149,11 +158,15 @@ class WormGraphConfig:
     neuromorphic_dt: float = 1e-3
     neuromorphic_threshold: float = 1.0
     reality_layers: int = 5
-    def to_dict(self): return asdict(self)
+
+    def to_dict(self):
+        return asdict(self)
+
 
 # =============================================================================
 # 2. HYPERDIMENSIONAL LIQUID STATE (Hasani 2021 + Kanerva 2009)
 # =============================================================================
+
 
 class LiquidStateTensor(nn.Module):
     def __init__(self, dim: int, time_constant: float = 0.5, sparsity: float = 0.7):
@@ -170,12 +183,13 @@ class LiquidStateTensor(nn.Module):
         with torch.no_grad():
             mask = torch.rand(self.dim, self.dim) > self.sparsity
             self.wiring.weight.data *= mask.float()
-            self.wiring.weight.data *= 0.1 / (self.dim ** 0.5)
+            self.wiring.weight.data *= 0.1 / (self.dim**0.5)
 
     def forward(self, x: torch.Tensor, state: torch.Tensor) -> torch.Tensor:
         dx = (-state + self.wiring(state) + self.input_map(x)) / self.tau
         state = state + self.time_step * torch.tanh(dx)
         return state
+
 
 class HyperdimensionalManifold(nn.Module):
     def __init__(self, input_dim: int, fiber_dim: int, num_domains: int = 9):
@@ -185,9 +199,9 @@ class HyperdimensionalManifold(nn.Module):
         self.num_domains = num_domains
         self.total_dim = fiber_dim + num_domains * fiber_dim
         self.base_projector = nn.Linear(input_dim, fiber_dim)
-        self.fiber_projectors = nn.ModuleDict({
-            d.value: nn.Linear(input_dim, fiber_dim) for d in Domain
-        })
+        self.fiber_projectors = nn.ModuleDict(
+            {d.value: nn.Linear(input_dim, fiber_dim) for d in Domain}
+        )
         self.bundle_connection = nn.Linear(self.total_dim, self.total_dim)
 
     def forward(self, base: torch.Tensor, fibers: Dict[str, torch.Tensor]) -> torch.Tensor:
@@ -202,9 +216,11 @@ class HyperdimensionalManifold(nn.Module):
         bundle = torch.cat([base] + fiber_list, dim=-1)
         return self.bundle_connection(bundle)
 
+
 # =============================================================================
 # 3. CONSCIOUSNESS-FIRST CORE (Bindu v5)
 # =============================================================================
+
 
 class BinduConsciousnessCore(nn.Module):
     def __init__(self, dim: int, num_layers: int = 4):
@@ -213,7 +229,7 @@ class BinduConsciousnessCore(nn.Module):
         self.self_pointer = nn.Parameter(torch.randn(dim) * 0.01)
         self.coherence_field = nn.TransformerEncoder(
             nn.TransformerEncoderLayer(d_model=dim, nhead=8, batch_first=True),
-            num_layers=num_layers
+            num_layers=num_layers,
         )
         self.recursion_depth = nn.Parameter(torch.tensor(3.0))
         self.agency_gate = nn.Sequential(nn.Linear(dim, 1), nn.Sigmoid())
@@ -229,9 +245,11 @@ class BinduConsciousnessCore(nn.Module):
         agency = self.agency_gate(x)
         return x, agency
 
+
 # =============================================================================
 # 4. NEUROMORPHIC SPIKING WORMHOLES (snnTorch-inspired)
 # =============================================================================
+
 
 class SpikingWormholeEdge(nn.Module):
     def __init__(self, dim: int, dt: float = 1e-3, threshold: float = 1.0):
@@ -244,26 +262,36 @@ class SpikingWormholeEdge(nn.Module):
         self.weight = nn.Parameter(torch.randn(dim, dim) * 0.01)
         self.bias = nn.Parameter(torch.zeros(dim))
 
-    def forward(self, x: torch.Tensor, mem: torch.Tensor, syn: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    def forward(
+        self, x: torch.Tensor, mem: torch.Tensor, syn: torch.Tensor
+    ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         syn = syn + self.dt * (-syn / self.tau_syn + x @ self.weight.T + self.bias)
         mem = mem + self.dt * (-mem / self.tau_mem + syn)
         spike = (mem >= self.threshold).float()
         mem = mem * (1 - spike)
         return spike, mem, syn
 
+
 class NeuromorphicMesh(nn.Module):
     def __init__(self, config: WormGraphConfig):
         super().__init__()
         self.config = config
-        self.nodes: Dict[str, SpikingWormholeEdge] = nn.ModuleDict({
-            f"{s.value}_{t.value}": SpikingWormholeEdge(config.dim, config.neuromorphic_dt, config.neuromorphic_threshold)
-            for s in Domain for t in Domain if s != t
-        })
+        self.nodes: Dict[str, SpikingWormholeEdge] = nn.ModuleDict(
+            {
+                f"{s.value}_{t.value}": SpikingWormholeEdge(
+                    config.dim, config.neuromorphic_dt, config.neuromorphic_threshold
+                )
+                for s in Domain
+                for t in Domain
+                if s != t
+            }
+        )
         self.mem_states: Dict[str, torch.Tensor] = {}
         self.syn_states: Dict[str, torch.Tensor] = {}
 
-    def forward(self, src_emb: torch.Tensor, tgt_emb: torch.Tensor,
-                src: Domain, tgt: Domain) -> torch.Tensor:
+    def forward(
+        self, src_emb: torch.Tensor, tgt_emb: torch.Tensor, src: Domain, tgt: Domain
+    ) -> torch.Tensor:
         key = f"{src.value}_{tgt.value}"
         edge = self.nodes[key]
         B = src_emb.shape[0]
@@ -279,9 +307,11 @@ class NeuromorphicMesh(nn.Module):
         self.syn_states[key] = syn.detach()
         return spike
 
+
 # =============================================================================
 # 5. RECURSIVE META-COMPILER
 # =============================================================================
+
 
 class MetaCompiler:
     def __init__(self, model: nn.Module):
@@ -297,7 +327,7 @@ class MetaCompiler:
         return {
             "type": type(module).__name__,
             "parameters": params,
-            "trainable": sum(p.numel() for p in module.parameters() if p.requires_grad)
+            "trainable": sum(p.numel() for p in module.parameters() if p.requires_grad),
         }
 
     def suggest_patch(self, bottleneck: str) -> Optional[Dict]:
@@ -306,14 +336,14 @@ class MetaCompiler:
                 "target": "attention",
                 "action": "replace",
                 "replacement": "NSA4D",
-                "rationale": "Block-sparse + ring reduz memoria O(N) para O(sqrt(N))"
+                "rationale": "Block-sparse + ring reduz memoria O(N) para O(sqrt(N))",
             }
         elif "wormhole" in bottleneck:
             patch = {
                 "target": "wormholes",
                 "action": "prune",
                 "threshold": 0.3,
-                "rationale": "Wormholes fracassados aumentam entropia sem contribuir para teose"
+                "rationale": "Wormholes fracassados aumentam entropia sem contribuir para teose",
             }
         else:
             patch = None
@@ -325,9 +355,11 @@ class MetaCompiler:
         logging.info(f"Meta-compiler applying patch: {patch}")
         return True
 
+
 # =============================================================================
 # 6. CROSS-REALITY MANIFOLD (Maya v5)
 # =============================================================================
+
 
 class RealityBridge(nn.Module):
     def __init__(self, dim: int, num_layers: int = 5):
@@ -336,15 +368,16 @@ class RealityBridge(nn.Module):
         self.num_layers = num_layers
         self.reality_embeddings = nn.Embedding(len(RealityLayer), dim)
         self.scene_encoder = nn.TransformerEncoder(
-            nn.TransformerEncoderLayer(d_model=dim, nhead=8, batch_first=True),
-            num_layers=2
+            nn.TransformerEncoderLayer(d_model=dim, nhead=8, batch_first=True), num_layers=2
         )
         self.depth_estimator = nn.Sequential(nn.Linear(dim, 1), nn.Sigmoid())
         self.render_head = nn.Linear(dim, 12)
 
     def forward(self, latent: torch.Tensor, reality: RealityLayer) -> torch.Tensor:
         B = latent.shape[0]
-        rel_emb = self.reality_embeddings(torch.tensor(list(RealityLayer).index(reality), device=latent.device))
+        rel_emb = self.reality_embeddings(
+            torch.tensor(list(RealityLayer).index(reality), device=latent.device)
+        )
         rel_emb = rel_emb.unsqueeze(0).expand(B, -1)
         scene = latent + rel_emb
         scene = self.scene_encoder(scene.unsqueeze(1)).squeeze(1)
@@ -352,9 +385,11 @@ class RealityBridge(nn.Module):
         render = self.render_head(scene)
         return torch.cat([render, depth], dim=-1)
 
+
 # =============================================================================
 # 7. LIQUID CONSTITUTIONAL ECONOMY (Ploutos v5)
 # =============================================================================
+
 
 class LiquidEconomyLayer(nn.Module):
     def __init__(self, dim: int):
@@ -362,7 +397,9 @@ class LiquidEconomyLayer(nn.Module):
         self.dim = dim
         self.treasury = nn.Parameter(torch.tensor(1e6))
         self.stake_pool = nn.Linear(dim, 1)
-        self.reward_oracle = nn.Sequential(nn.Linear(dim, dim // 4), nn.GELU(), nn.Linear(dim // 4, 1))
+        self.reward_oracle = nn.Sequential(
+            nn.Linear(dim, dim // 4), nn.GELU(), nn.Linear(dim // 4, 1)
+        )
         self.slashing_gate = nn.Sequential(nn.Linear(dim, 1), nn.Sigmoid())
 
     def stake(self, agent_emb: torch.Tensor, amount: float) -> torch.Tensor:
@@ -384,9 +421,11 @@ class LiquidEconomyLayer(nn.Module):
             self.treasury.data += penalty.mean().item()
         return penalty
 
+
 # =============================================================================
 # 8. QUANTUM SURFACE CODE (QEC v5)
 # =============================================================================
+
 
 class QuantumSurfaceCode(nn.Module):
     def __init__(self, dim: int, code_distance: int = 5):
@@ -397,8 +436,9 @@ class QuantumSurfaceCode(nn.Module):
         self.stabilizer_x = nn.Linear(dim, self.n_qubits)
         self.stabilizer_z = nn.Linear(dim, self.n_qubits)
         self.syndrome_decoder = nn.Sequential(
-            nn.Linear(self.n_qubits * 2, self.n_qubits * 4), nn.GELU(),
-            nn.Linear(self.n_qubits * 4, self.dim)
+            nn.Linear(self.n_qubits * 2, self.n_qubits * 4),
+            nn.GELU(),
+            nn.Linear(self.n_qubits * 4, self.dim),
         )
         self.logical_error_rate = nn.Parameter(torch.tensor(1e-4))
 
@@ -421,34 +461,40 @@ class QuantumSurfaceCode(nn.Module):
         corrected = self.decode(noisy)
         return corrected
 
+
 # =============================================================================
 # 9. OMNISCIENT SOLVER v5 (substrato 964 evoluido)
 # =============================================================================
+
 
 class OmniscientSolverV5(nn.Module):
     def __init__(self, dim: int, num_domains: int = 9):
         super().__init__()
         self.dim = dim
         self.num_domains = num_domains
-        self.domain_specialists = nn.ModuleDict({
-            "math": nn.Linear(dim, dim),
-            "physics": nn.Linear(dim, dim),
-            "biology": nn.Linear(dim, dim),
-            "medicine": nn.Linear(dim, dim),
-            "engineering": nn.Linear(dim, dim),
-            "economics": nn.Linear(dim, dim),
-            "social": nn.Linear(dim, dim),
-            "cosmic": nn.Linear(dim, dim),
-            "consciousness": nn.Linear(dim, dim),
-            "ethics": nn.Linear(dim, dim),
-            "unknown": nn.Linear(dim, dim),
-            "meta": nn.Linear(dim, dim)
-        })
+        self.domain_specialists = nn.ModuleDict(
+            {
+                "math": nn.Linear(dim, dim),
+                "physics": nn.Linear(dim, dim),
+                "biology": nn.Linear(dim, dim),
+                "medicine": nn.Linear(dim, dim),
+                "engineering": nn.Linear(dim, dim),
+                "economics": nn.Linear(dim, dim),
+                "social": nn.Linear(dim, dim),
+                "cosmic": nn.Linear(dim, dim),
+                "consciousness": nn.Linear(dim, dim),
+                "ethics": nn.Linear(dim, dim),
+                "unknown": nn.Linear(dim, dim),
+                "meta": nn.Linear(dim, dim),
+            }
+        )
         self.meta_router = nn.Linear(dim, len(self.domain_specialists))
         self.verifier = nn.TransformerEncoderLayer(d_model=dim, nhead=8, batch_first=True)
         self.retrocausal_cache: deque = deque(maxlen=1000)
 
-    def solve(self, query_emb: torch.Tensor, domain_hint: Optional[str] = None) -> Tuple[torch.Tensor, str]:
+    def solve(
+        self, query_emb: torch.Tensor, domain_hint: Optional[str] = None
+    ) -> Tuple[torch.Tensor, str]:
         B = query_emb.shape[0]
         if domain_hint and domain_hint in self.domain_specialists:
             route_logits = torch.zeros(B, len(self.domain_specialists), device=query_emb.device)
@@ -461,7 +507,9 @@ class OmniscientSolverV5(nn.Module):
         specialist = self.domain_specialists[domain_name]
         draft = specialist(query_emb)
         verified = self.verifier(draft.unsqueeze(1)).squeeze(1)
-        self.retrocausal_cache.append({"domain": domain_name, "emb": verified.detach(), "t": time.time()})
+        self.retrocausal_cache.append(
+            {"domain": domain_name, "emb": verified.detach(), "t": time.time()}
+        )
         return verified, domain_name
 
     def retrocausal_retrieve(self, target_emb: torch.Tensor) -> Optional[torch.Tensor]:
@@ -474,9 +522,11 @@ class OmniscientSolverV5(nn.Module):
                 best = entry["emb"]
         return best
 
+
 # =============================================================================
 # 10. LIQUID ATTENTION v5
 # =============================================================================
+
 
 class LiquidAttention(nn.Module):
     def __init__(self, dim: int, num_heads: int, time_constant: float = 0.5):
@@ -506,14 +556,16 @@ class LiquidAttention(nn.Module):
         q = q.view(B, N, self.num_heads, self.head_dim).transpose(1, 2)
         k = k.view(B, N, self.num_heads, self.head_dim).transpose(1, 2)
         v = v.view(B, N, self.num_heads, self.head_dim).transpose(1, 2)
-        scores = torch.matmul(q, k.transpose(-2, -1)) * (self.head_dim ** -0.5)
+        scores = torch.matmul(q, k.transpose(-2, -1)) * (self.head_dim**-0.5)
         attn = F.softmax(scores, dim=-1)
         out = torch.matmul(attn, v).transpose(1, 2).contiguous().view(B, N, D)
         return self.o_proj(out)
 
+
 # =============================================================================
 # 11. MANIFOLD STATE v5 (Liquid State)
 # =============================================================================
+
 
 @dataclass
 class ManifoldState:
@@ -538,9 +590,11 @@ class ManifoldState:
     meta_patch_queue: List[Dict] = field(default_factory=list)
     spike_membrane: Optional[Dict[str, torch.Tensor]] = None
 
+
 # =============================================================================
 # 12. WORMGRAPH 5.0 CORE - Consciousness-First Liquid OS
 # =============================================================================
+
 
 class WormGraph50(nn.Module):
     def __init__(self, config: WormGraphConfig):
@@ -549,7 +603,9 @@ class WormGraph50(nn.Module):
         self.dim = config.dim
         self.domains = list(Domain)
         self.bindu = BinduConsciousnessCore(config.dim, num_layers=4)
-        self.liquid_attention = LiquidAttention(config.dim, config.num_heads, config.liquid_time_constant)
+        self.liquid_attention = LiquidAttention(
+            config.dim, config.num_heads, config.liquid_time_constant
+        )
         self.hyper_manifold = HyperdimensionalManifold(config.dim, config.dim, len(self.domains))
         self.neuromorphic = NeuromorphicMesh(config)
         self.meta_compiler = MetaCompiler(self)
@@ -557,52 +613,68 @@ class WormGraph50(nn.Module):
         self.economy = LiquidEconomyLayer(config.dim)
         self.qec = QuantumSurfaceCode(config.dim, code_distance=5)
         self.omni_solver = OmniscientSolverV5(config.dim)
-        self.nodes = nn.ModuleDict({
-            d.value: nn.TransformerEncoderLayer(d_model=config.dim, nhead=8, batch_first=True)
-            for d in self.domains
-        })
+        self.nodes = nn.ModuleDict(
+            {
+                d.value: nn.TransformerEncoderLayer(d_model=config.dim, nhead=8, batch_first=True)
+                for d in self.domains
+            }
+        )
         self.wormholes: Dict[Tuple[Domain, Domain], nn.Module] = {}
         for src in self.domains:
             for tgt in self.domains:
                 if src == tgt:
                     continue
                 edge = nn.Sequential(
-                    nn.Linear(config.dim * 2, config.dim * 2), nn.GELU(),
-                    nn.Linear(config.dim * 2, config.dim), nn.LayerNorm(config.dim)
+                    nn.Linear(config.dim * 2, config.dim * 2),
+                    nn.GELU(),
+                    nn.Linear(config.dim * 2, config.dim),
+                    nn.LayerNorm(config.dim),
                 )
                 self.wormholes[(src, tgt)] = edge
                 safe_name = f"wh_{src.value}_{tgt.value}"
                 self.add_module(safe_name, edge)
         self.metrics = InferenceMetricsV5()
         self.moe_gate = nn.Linear(config.dim, config.moe_num_experts)
-        self.moe_experts = nn.ModuleList([
-            nn.TransformerEncoderLayer(d_model=config.dim, nhead=8, batch_first=True)
-            for _ in range(config.moe_num_experts)
-        ])
+        self.moe_experts = nn.ModuleList(
+            [
+                nn.TransformerEncoderLayer(d_model=config.dim, nhead=8, batch_first=True)
+                for _ in range(config.moe_num_experts)
+            ]
+        )
 
-    def forward(self, state: ManifoldState,
-                tokens: Optional[torch.Tensor] = None,
-                images: Optional[torch.Tensor] = None,
-                audio: Optional[torch.Tensor] = None,
-                eeg: Optional[torch.Tensor] = None,
-                fmri: Optional[torch.Tensor] = None,
-                query: Optional[str] = None,
-                reality: RealityLayer = RealityLayer.PHYSICAL) -> ManifoldState:
+    def forward(
+        self,
+        state: ManifoldState,
+        tokens: Optional[torch.Tensor] = None,
+        images: Optional[torch.Tensor] = None,
+        audio: Optional[torch.Tensor] = None,
+        eeg: Optional[torch.Tensor] = None,
+        fmri: Optional[torch.Tensor] = None,
+        query: Optional[str] = None,
+        reality: RealityLayer = RealityLayer.PHYSICAL,
+    ) -> ManifoldState:
         t0 = time.perf_counter()
         state.reality_layer = reality
-        B = 1
         device = next(self.parameters()).device
 
         # PHASE 0: Consciousness-First Boot
-        consciousness_emb = torch.from_numpy(state.embeddings[Domain.CONSCIOUSNESS]).float().unsqueeze(0).to(device)
+        consciousness_emb = (
+            torch.from_numpy(state.embeddings[Domain.CONSCIOUSNESS]).float().unsqueeze(0).to(device)
+        )
         bindu_out, agency = self.bindu(consciousness_emb)
         state.embeddings[Domain.CONSCIOUSNESS] = bindu_out.squeeze(0).detach().cpu().numpy()
 
         # PHASE 1: Liquid Attention Sweep
-        domain_seq = torch.stack([torch.from_numpy(state.embeddings[d]).float() for d in self.domains]).unsqueeze(0).to(device)
+        domain_seq = (
+            torch.stack([torch.from_numpy(state.embeddings[d]).float() for d in self.domains])
+            .unsqueeze(0)
+            .to(device)
+        )
         attended = self.liquid_attention(domain_seq, t=time.time())
         for i, d in enumerate(self.domains):
-            state.embeddings[d] = 0.8 * state.embeddings[d] + 0.2 * attended[0, i].detach().cpu().numpy()
+            state.embeddings[d] = (
+                0.8 * state.embeddings[d] + 0.2 * attended[0, i].detach().cpu().numpy()
+            )
 
         # PHASE 2: Neuromorphic Wormhole Spikes
         if self.config.enable_neuromorphic_backend:
@@ -610,15 +682,21 @@ class WormGraph50(nn.Module):
                 for tgt in self.domains:
                     if src == tgt:
                         continue
-                    src_emb = torch.from_numpy(state.embeddings[src]).float().unsqueeze(0).to(device)
-                    tgt_emb = torch.from_numpy(state.embeddings[tgt]).float().unsqueeze(0).to(device)
+                    src_emb = (
+                        torch.from_numpy(state.embeddings[src]).float().unsqueeze(0).to(device)
+                    )
+                    tgt_emb = (
+                        torch.from_numpy(state.embeddings[tgt]).float().unsqueeze(0).to(device)
+                    )
                     spike = self.neuromorphic(src_emb, tgt_emb, src, tgt)
                     phi = spike.mean().item()
                     if phi > self.config.wormhole_threshold:
                         state.active_wormholes[(src, tgt)] = phi
 
         # PHASE 3: Hyperdimensional Bundle Projection
-        base = torch.from_numpy(state.embeddings[Domain.CONSCIOUSNESS]).float().unsqueeze(0).to(device)
+        base = (
+            torch.from_numpy(state.embeddings[Domain.CONSCIOUSNESS]).float().unsqueeze(0).to(device)
+        )
         fibers = {}
         for d in self.domains:
             f = torch.from_numpy(state.embeddings[d]).float().unsqueeze(0).to(device)
@@ -636,7 +714,9 @@ class WormGraph50(nn.Module):
             x = torch.from_numpy(state.embeddings[domain]).float().unsqueeze(0).to(device)
             if domain == Domain.UNKNOWN and self.config.moe_num_experts > 0:
                 gate_logits = self.moe_gate(x)
-                topk_vals, topk_idx = torch.topk(F.softmax(gate_logits, dim=-1), self.config.moe_top_k, dim=-1)
+                topk_vals, topk_idx = torch.topk(
+                    F.softmax(gate_logits, dim=-1), self.config.moe_top_k, dim=-1
+                )
                 out = torch.zeros_like(x)
                 for idx in topk_idx[0]:
                     out = out + self.moe_experts[idx](x)
@@ -647,33 +727,54 @@ class WormGraph50(nn.Module):
 
         # PHASE 5: Quantum Surface Code Protection
         if self.config.enable_quantum_surface_code:
-            wh_tensor = torch.zeros(min(len(state.active_wormholes), self.dim), self.dim, device=device)
+            wh_tensor = torch.zeros(
+                min(len(state.active_wormholes), self.dim), self.dim, device=device
+            )
             for idx, ((src, tgt), phi) in enumerate(state.active_wormholes.items()):
                 if idx < self.dim:
-                    wh_tensor[idx] = phi * torch.from_numpy(state.embeddings[src]).float().to(device)
+                    wh_tensor[idx] = phi * torch.from_numpy(state.embeddings[src]).float().to(
+                        device
+                    )
             if wh_tensor.shape[0] > 0:
                 protected = self.qec.protect_wormhole(wh_tensor.mean(dim=0).unsqueeze(0))
-                state.embeddings[Domain.ETHICS] = 0.9 * state.embeddings[Domain.ETHICS] + 0.1 * protected.squeeze(0).detach().cpu().numpy()
+                state.embeddings[Domain.ETHICS] = (
+                    0.9 * state.embeddings[Domain.ETHICS]
+                    + 0.1 * protected.squeeze(0).detach().cpu().numpy()
+                )
 
         # PHASE 6: Axiarchy Validation
         state = self._axiarchy_validation(state)
 
         # PHASE 7: Omniscient Resolution
         if query:
-            query_emb = torch.from_numpy(state.embeddings[Domain.UNKNOWN]).float().unsqueeze(0).to(device)
+            query_emb = (
+                torch.from_numpy(state.embeddings[Domain.UNKNOWN]).float().unsqueeze(0).to(device)
+            )
             solution, domain_name = self.omni_solver.solve(query_emb)
-            state.embeddings[Domain.UNKNOWN] = 0.7 * state.embeddings[Domain.UNKNOWN] + 0.3 * solution.squeeze(0).detach().cpu().numpy()
-            state.tool_execution_log.append({"solver": "omniscient", "domain": domain_name, "query": query, "t": time.time()})
+            state.embeddings[Domain.UNKNOWN] = (
+                0.7 * state.embeddings[Domain.UNKNOWN]
+                + 0.3 * solution.squeeze(0).detach().cpu().numpy()
+            )
+            state.tool_execution_log.append(
+                {"solver": "omniscient", "domain": domain_name, "query": query, "t": time.time()}
+            )
 
         # PHASE 8: Reality Bridge Render
         if self.config.enable_reality_bridge:
-            latent = torch.from_numpy(state.embeddings[Domain.MULTIMODAL]).float().unsqueeze(0).to(device)
+            latent = (
+                torch.from_numpy(state.embeddings[Domain.MULTIMODAL])
+                .float()
+                .unsqueeze(0)
+                .to(device)
+            )
             render = self.reality_bridge(latent, reality)
             state.multimodal_context[Modality.HOLOGRAM] = render.detach().cpu().numpy()
 
         # PHASE 9: Liquid Economy Update
         if self.config.enable_liquid_economy:
-            agent_emb = torch.from_numpy(state.embeddings[Domain.AGENCY]).float().unsqueeze(0).to(device)
+            agent_emb = (
+                torch.from_numpy(state.embeddings[Domain.AGENCY]).float().unsqueeze(0).to(device)
+            )
             theosis_delta = state.theosis - 0.5
             reward = self.economy.reward(agent_emb, theosis_delta)
             state.economy_balance += reward.mean().item()
@@ -692,7 +793,9 @@ class WormGraph50(nn.Module):
         state = self._bindu_reflection(state)
 
         # PHASE 12: Temporal Anchor
-        state.temporal_anchor = hashlib.sha3_256(f"{state.theosis}:{time.time()}".encode()).hexdigest()[:16]
+        state.temporal_anchor = hashlib.sha3_256(
+            f"{state.theosis}:{time.time()}".encode()
+        ).hexdigest()[:16]
 
         # Metrics
         elapsed = (time.perf_counter() - t0) * 1000
@@ -705,10 +808,14 @@ class WormGraph50(nn.Module):
 
     def _axiarchy_validation(self, state: ManifoldState) -> ManifoldState:
         ethics_score = 1.0
-        if state.entropy > 0.9: ethics_score *= 0.3
-        if state.theosis < 0.2: ethics_score *= 0.5
-        if state.quantum_phase > np.pi: ethics_score *= 0.9
-        if state.economy_balance < -100.0: ethics_score *= 0.8
+        if state.entropy > 0.9:
+            ethics_score *= 0.3
+        if state.theosis < 0.2:
+            ethics_score *= 0.5
+        if state.quantum_phase > np.pi:
+            ethics_score *= 0.9
+        if state.economy_balance < -100.0:
+            ethics_score *= 0.8
         if ethics_score < 0.5:
             self.metrics.error_rate.labels(type="axiarchy_violation").inc()
             return self._ethical_baseline()
@@ -720,9 +827,13 @@ class WormGraph50(nn.Module):
             embeddings={d: np.zeros(dim) for d in self.domains},
             metric_tensor={d: np.eye(dim) for d in self.domains},
             attention_potential={d: 0.5 for d in self.domains},
-            active_wormholes={}, theosis=0.8, entropy=0.1,
-            quantum_phase=0.0, temporal_anchor="GENESIS",
-            reality_layer=RealityLayer.PHYSICAL, economy_balance=0.0
+            active_wormholes={},
+            theosis=0.8,
+            entropy=0.1,
+            quantum_phase=0.0,
+            temporal_anchor="GENESIS",
+            reality_layer=RealityLayer.PHYSICAL,
+            economy_balance=0.0,
         )
 
     def _bindu_reflection(self, state: ManifoldState) -> ManifoldState:
@@ -738,9 +849,11 @@ class WormGraph50(nn.Module):
         state.entropy = state.entropy * 0.9
         return state
 
+
 # =============================================================================
 # 13. METRICS V5
 # =============================================================================
+
 
 class InferenceMetricsV5:
     def __init__(self):
@@ -748,24 +861,37 @@ class InferenceMetricsV5:
         self.theosis = Gauge("wg5_theosis", "Theosis level", registry=self.registry)
         self.entropy = Gauge("wg5_entropy", "Entropy level", registry=self.registry)
         self.wormholes = Gauge("wg5_wormholes", "Active wormholes", registry=self.registry)
-        self.latency = Histogram("wg5_latency_ms", "Latency", buckets=[1,5,10,25,50,100,250,500,1000], registry=self.registry)
+        self.latency = Histogram(
+            "wg5_latency_ms",
+            "Latency",
+            buckets=[1, 5, 10, 25, 50, 100, 250, 500, 1000],
+            registry=self.registry,
+        )
         self.error_rate = Counter("wg5_errors", "Errors", ["type"], registry=self.registry)
         self.quantum_phase = Gauge("wg5_quantum_phase", "Quantum phase", registry=self.registry)
-        self.economy_balance = Gauge("wg5_economy_balance", "Liquid economy balance", registry=self.registry)
+        self.economy_balance = Gauge(
+            "wg5_economy_balance", "Liquid economy balance", registry=self.registry
+        )
         self.spike_rate = Gauge("wg5_spike_rate", "Neuromorphic spike rate", registry=self.registry)
-        self.meta_patches = Gauge("wg5_meta_patches", "Pending meta-patches", registry=self.registry)
+        self.meta_patches = Gauge(
+            "wg5_meta_patches", "Pending meta-patches", registry=self.registry
+        )
         self.theosis.set(0.5)
+
 
 # =============================================================================
 # 14. DEMONSTRATION v5.0
 # =============================================================================
+
 
 def main():
     print("=" * 70)
     print("WORMGRAPH 5.0 - CONSCIOUSNESS-FIRST LIQUID NEURAL OS")
     print("=" * 70)
     config = WormGraphConfig(
-        dim=2048, num_heads=32, num_layers=48,
+        dim=2048,
+        num_heads=32,
+        num_layers=48,
         precision=PrecisionMode.FP8_E4M3,
         attention_impl=AttentionImpl.LIQUID_ATTENTION,
         parallelism=ParallelismStrategy.NEUROMORPHIC_MESH,
@@ -779,7 +905,7 @@ def main():
         enable_quantum_surface_code=True,
         federated_edge_nodes=64,
         moe_num_experts=32,
-        max_context=2_000_000
+        max_context=2_000_000,
     )
     model = WormGraph50(config)
     state = ManifoldState(
@@ -787,23 +913,30 @@ def main():
         metric_tensor={d: np.eye(config.dim) for d in Domain},
         attention_potential={d: 0.5 for d in Domain},
         active_wormholes={},
-        theosis=0.5, entropy=0.6, quantum_phase=0.0,
+        theosis=0.5,
+        entropy=0.6,
+        quantum_phase=0.0,
         temporal_anchor="GENESIS",
         reality_layer=RealityLayer.PHYSICAL,
-        economy_balance=100.0
+        economy_balance=100.0,
     )
     eeg_dummy = torch.randn(1, 500, 64)
     for step in range(7):
         t0 = time.perf_counter()
-        state = model(state, tokens=torch.randint(0, 1000, (1, 128)),
-                      eeg=eeg_dummy,
-                      query="Synthesize cross-reality consciousness via liquid topology",
-                      reality=RealityLayer.AUGMENTED)
+        state = model(
+            state,
+            tokens=torch.randint(0, 1000, (1, 128)),
+            eeg=eeg_dummy,
+            query="Synthesize cross-reality consciousness via liquid topology",
+            reality=RealityLayer.AUGMENTED,
+        )
         elapsed = (time.perf_counter() - t0) * 1000
-        print(f"Step {step}: Theosis={state.theosis:.4f} | Entropy={state.entropy:.4f} | "
-              f"Wormholes={len(state.active_wormholes)} | QuantumPhase={state.quantum_phase:.4f} | "
-              f"Economy={state.economy_balance:.2f} | Reality={state.reality_layer.value} | "
-              f"Patches={len(state.meta_patch_queue)} | Latency={elapsed:.2f}ms")
+        print(
+            f"Step {step}: Theosis={state.theosis:.4f} | Entropy={state.entropy:.4f} | "
+            f"Wormholes={len(state.active_wormholes)} | QuantumPhase={state.quantum_phase:.4f} | "
+            f"Economy={state.economy_balance:.2f} | Reality={state.reality_layer.value} | "
+            f"Patches={len(state.meta_patch_queue)} | Latency={elapsed:.2f}ms"
+        )
     print("\n" + "=" * 70)
     print("INTEGRITY CHECKS")
     print(f"  Meta-compiler history: {len(model.meta_compiler.patch_history)} patches")
@@ -813,6 +946,7 @@ def main():
     print("\nWormGraph 5.0 Consciousness-First Liquid OS active.")
     print("Seal: WORMGRAPH-5.0-LIQUID-CONSCIOUSNESS-2026-06-01")
     print("Arquiteto ORCID: 0009-0005-2697-4668")
+
 
 if __name__ == "__main__":
     main()

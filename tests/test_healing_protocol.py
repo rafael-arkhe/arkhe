@@ -1,4 +1,3 @@
-import pytest
 import math
 import sys
 from pathlib import Path
@@ -6,13 +5,18 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src" / "arkhe"))
 
 from l_m.healing_protocol import (
-    HealingEngine, HealingProtocol, HealingSession, BiologicalTarget,
-    BiophotonSource, ProtocolType, GHOST, GAP_MAX, PHI,
+    GAP_MAX,
+    PHI,
+    BiologicalTarget,
+    BiophotonSource,
+    HealingEngine,
+    HealingProtocol,
+    HealingSession,
+    ProtocolType,
 )
 
 
 class TestHealingProtocol:
-
     def test_protocol_definitions_exist(self):
         protocols = HealingProtocol.standard_protocols()
         assert len(protocols) == 4
@@ -32,7 +36,6 @@ class TestHealingProtocol:
 
 
 class TestBiophotonSource:
-
     def test_calibrated_flux_positive(self):
         source = BiophotonSource.calibrated_for_healing()
         assert source.photon_flux > 0
@@ -49,7 +52,6 @@ class TestBiophotonSource:
 
 
 class TestBiologicalTarget:
-
     def test_severity_classification(self):
         targets = BiologicalTarget.standard_targets()
         assert len(targets) == 4
@@ -64,7 +66,6 @@ class TestBiologicalTarget:
 
 
 class TestHealingSession:
-
     def test_session_generates_seal(self):
         target = BiologicalTarget("T-001", 0.50)
         protocol = HealingProtocol.standard_protocols()[ProtocolType.CRITICAL_DEFICIT]
@@ -98,7 +99,6 @@ class TestHealingSession:
 
 
 class TestHealingEngine:
-
     def test_engine_initializes(self):
         engine = HealingEngine()
         assert engine.photon_source is not None

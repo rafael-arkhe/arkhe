@@ -1,7 +1,12 @@
 import hashlib
 import math
 
-from substrates.substrate_382.quartet import Quartet382Verifier, Severity, main, write_markdown_report
+from substrates.substrate_382.quartet import (
+    Quartet382Verifier,
+    Severity,
+    main,
+    write_markdown_report,
+)
 
 
 def _module(verifier, name):
@@ -18,7 +23,12 @@ def test_quartet_accounting_matches_canonical_decree():
     assert report.warnings == 2
     assert report.phi_c == 0.882353
     assert report.components["382-SCOOP"] == {"checks": 4, "pass": 3, "warn": 1, "phi_c": 0.75}
-    assert report.components["382-WORMHOLE-SIM"] == {"checks": 5, "pass": 5, "warn": 0, "phi_c": 1.0}
+    assert report.components["382-WORMHOLE-SIM"] == {
+        "checks": 5,
+        "pass": 5,
+        "warn": 0,
+        "phi_c": 1.0,
+    }
     assert report.components["382-DETECTOR"] == {"checks": 4, "pass": 4, "warn": 0, "phi_c": 1.0}
     assert report.components["382-QUARK"] == {"checks": 4, "pass": 3, "warn": 1, "phi_c": 0.75}
 
@@ -62,7 +72,9 @@ def test_quartet_detector_and_quark_values():
     halos = next(det for inv, _, _, det in detector.checks if inv == "HALOS")
     sensitivity = next(det for inv, _, _, det in detector.checks if inv == "SENSITIVITY")
     thrust = next(det for inv, _, _, det in quark.checks if inv == "THRUST")
-    confinement = next((sev, det) for inv, sev, _, det in quark.checks if inv == "STRANGENESS_CONFINEMENT")
+    confinement = next(
+        (sev, det) for inv, sev, _, det in quark.checks if inv == "STRANGENESS_CONFINEMENT"
+    )
 
     assert halos["halos"] == 48
     assert sensitivity["sensitivity"] == 0.78

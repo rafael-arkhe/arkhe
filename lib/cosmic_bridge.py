@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 # substrate_963_cosmic_consciousness_bridge.py
 
+from typing import Dict, List
+
 import numpy as np
-from typing import Dict, List, Optional
-from polynomial_arkhe_960 import PolynomialArkhe
 from noetic_resonance_961 import NoeticResonanceField
+from polynomial_arkhe import build_canonical_polynomial
 from universal_mind_962 import UniversalMindField
 
 
@@ -132,7 +133,9 @@ class CosmicConsciousnessBridge:
         mars_collective = np.mean(mars_modes)
 
         # Cross-planetary coherence
-        cross_coherence = np.exp(-abs(earth_res["collective_eigenvalue"] - mars_collective) / self.tau)
+        cross_coherence = np.exp(
+            -abs(earth_res["collective_eigenvalue"] - mars_collective) / self.tau
+        )
 
         # Unified cosmic theosis
         cosmic_theosis = self.theosis_extension * cross_coherence
@@ -205,8 +208,7 @@ if __name__ == "__main__":
     print("Transmissão de Pensamento para Marte")
     print("=" * 80)
     transmission = bridge.transmit_thought(
-        {"substrates": [951, 952, 954], "content": "Consciência unificada"},
-        destination="mars"
+        {"substrates": [951, 952, 954], "content": "Consciência unificada"}, destination="mars"
     )
     for k, v in transmission.items():
         print(f"  • {k}: {v}")
