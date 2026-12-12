@@ -39,6 +39,7 @@
 use arkhe_core::hash::blake3_hash;
 use arkhe_core::ArkheHash;
 use serde::{Deserialize, Serialize};
+#[cfg(any(test, feature = "test-in-process-chain"))]
 use tokio::sync::RwLock;
 
 /// The `prev_hash` of the first record in a chain — an all-zero sentinel,
@@ -109,8 +110,8 @@ impl EvidenceRecord {
 
     /// Verifies a slice of [`EvidenceRecord`]s (both catalog linkage and additive `record_hash`).
     pub fn verify_slice(records: &[EvidenceRecord]) -> Result<(), ChainError> {
-        EvidenceChain::verify_catalog_prefix(records, records.len())?;
-        EvidenceChain::verify_record_prefix(records, records.len())
+        verify_catalog_prefix(records, records.len())?;
+        verify_record_prefix(records, records.len())
     }
     /// `hash(prev_hash ∥ len(payload) ∥ payload)` — the catalog's formula,
     /// unchanged. The length prefix prevents two different (prev_hash,
@@ -167,11 +168,46 @@ pub enum ChainError {
     IndexOutOfBounds(u64),
 }
 
+fn verify_catalog_prefix(records: &[EvidenceRecord], up_to: usize) -> Result<(), ChainError> {
+    let mut expected_prev = GENESIS_HASH;
+    for (position, record) in records[..up_to].iter().enumerate() {
+        let position = position as u64;
+        if record.prev_hash != expected_prev {
+            return Err(ChainError::LinkBroken { index: position });
+        }
+        let recomputed = EvidenceRecord::compute_hash(&record.prev_hash, &record.payload);
+        if recomputed != record.hash {
+            return Err(ChainError::HashMismatch { index: position });
+        }
+        expected_prev = record.hash;
+    }
+    Ok(())
+}
+
+fn verify_record_prefix(records: &[EvidenceRecord], up_to: usize) -> Result<(), ChainError> {
+    for (position, record) in records[..up_to].iter().enumerate() {
+        let recomputed = EvidenceRecord::compute_record_hash(
+            record.index,
+            record.timestamp,
+            &record.prev_hash,
+            &record.payload,
+        );
+        if recomputed != record.record_hash {
+            return Err(ChainError::RecordHashMismatch {
+                index: position as u64,
+            });
+        }
+    }
+    Ok(())
+}
+
+#[cfg(any(test, feature = "test-in-process-chain"))]
 #[derive(Default)]
 pub struct EvidenceChain {
     records: RwLock<Vec<EvidenceRecord>>,
 }
 
+#[cfg(any(test, feature = "test-in-process-chain"))]
 impl EvidenceChain {
     pub fn new() -> Self {
         Self::default()
@@ -281,19 +317,7 @@ impl EvidenceChain {
     /// thing this function exists to catch, so it can't be trusted for
     /// reporting where the break actually is.
     fn verify_catalog_prefix(records: &[EvidenceRecord], up_to: usize) -> Result<(), ChainError> {
-        let mut expected_prev = GENESIS_HASH;
-        for (position, record) in records[..up_to].iter().enumerate() {
-            let position = position as u64;
-            if record.prev_hash != expected_prev {
-                return Err(ChainError::LinkBroken { index: position });
-            }
-            let recomputed = EvidenceRecord::compute_hash(&record.prev_hash, &record.payload);
-            if recomputed != record.hash {
-                return Err(ChainError::HashMismatch { index: position });
-            }
-            expected_prev = record.hash;
-        }
-        Ok(())
+        verify_catalog_prefix(records, up_to)
     }
 
     /// The additive check: recomputes each record's `record_hash` over
@@ -306,20 +330,7 @@ impl EvidenceChain {
     /// position (not `record.index`) for the same reason the catalog check
     /// does: the reported index must not come from the field under suspicion.
     fn verify_record_prefix(records: &[EvidenceRecord], up_to: usize) -> Result<(), ChainError> {
-        for (position, record) in records[..up_to].iter().enumerate() {
-            let recomputed = EvidenceRecord::compute_record_hash(
-                record.index,
-                record.timestamp,
-                &record.prev_hash,
-                &record.payload,
-            );
-            if recomputed != record.record_hash {
-                return Err(ChainError::RecordHashMismatch {
-                    index: position as u64,
-                });
-            }
-        }
-        Ok(())
+        verify_record_prefix(records, up_to)
     }
 }
 

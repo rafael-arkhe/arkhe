@@ -367,7 +367,7 @@ def train(state, key, steps=DEFAULT_STEPS, lr=DEFAULT_LR, mode=DEFAULT_MODE,
         opt_state, opt_update = sgd_init(params), sgd_update
 
     hist = {k: [] for k in ("S", "P", "V", "F", "lambda_ratio",
-                            "eff_rank", "loss", "global_norm", "states")}
+                            "eff_rank", "loss", "global_norm", "weight_norm", "states")}
     hist["aborted"] = False
     hist["abort_reason"] = None
 
@@ -425,6 +425,8 @@ def train(state, key, steps=DEFAULT_STEPS, lr=DEFAULT_LR, mode=DEFAULT_MODE,
         hist["eff_rank"].append(float(effective_rank(rho)))
         hist["loss"].append(float(loss))
         hist["global_norm"].append(float(gnorm))
+        weight_norm = float(jnp.sqrt(jnp.sum(B * B) + jnp.sum(W1 * W1) + jnp.sum(W2 * W2)))
+        hist["weight_norm"].append(weight_norm)
         hist["states"].append(st)
 
     if len(hist["states"]) == 0:
@@ -557,34 +559,11 @@ def interactive_plot(hist, out_path=None, n_samples=DEFAULT_ENSEMBLE_N,
 # ==============================================================================
 
 
-def _resolve_nostr_signing_key(args):
-    if getattr(args, "nostr_privkey_file", None):
-        with open(args.nostr_privkey_file, "r", encoding="utf-8") as fh:
-            return fh.read().strip()
-    env_name = getattr(args, "nostr_privkey_env", "ARKHE_NOSTR_PRIVKEY_HEX")
-    env_val = os.environ.get(env_name, "").strip()
-    if env_val:
-        return env_val
-    return rsi_evidence.generate_secp256k1_privkey_hex()
-
-
-def prepare_nostr_event(
-    state,
-    key,
-    n_samples=DEFAULT_ENSEMBLE_N,
-    pert=DEFAULT_PERT,
-    mode="trained",
-    accumulator_hash=None,
-    delta_bundle_digest=None,
-    bundle_header_digest=None,
-    optimizer=DEFAULT_OPTIMIZER,
-    seed=DEFAULT_SEED,
-    quasi_periodic_modulus=rsi_evidence.DEFAULT_QUASI_PERIODIC_MODULUS,
-    signing_key_hex=None,
-    created_at=None,
-    tags=None,
-    aux_rand=None,
-):
+def prepare_nostr_event(state, key, n_samples=DEFAULT_ENSEMBLE_N,
+                        pert=DEFAULT_PERT, mode="trained",
+                        accumulator_hash=None, delta_bundle_digest=None,
+                        bundle_header_digest=None, private_key_hex=None,
+                        created_at=None, tags=None):
     rho = density_matrix(state.Lambda, state.B, state.W1, state.b1,
                          state.W2, state.b2, key, n_samples, pert)
     M = membrane(state.I, state.J, state.B, state.W1, state.b1, state.W2, state.b2)
@@ -594,21 +573,8 @@ def prepare_nostr_event(
     lr_val = float(eigenvalue_ratio(rho))
     er_val = float(effective_rank(rho))
     now_dt = datetime.datetime.now(datetime.timezone.utc)
-    ts_str = now_dt.isoformat().replace("+00:00", "Z")
+    ts_iso = now_dt.isoformat().replace("+00:00", "Z")
     ts_unix = int(now_dt.timestamp()) if created_at is None else int(created_at)
-    header_digest = (
-        bundle_header_digest
-        if bundle_header_digest is not None
-        else rsi_evidence.compute_bundle_header_digest(
-            dim=int(state.dim),
-            mode=mode,
-            n_samples=int(n_samples),
-            optimizer=optimizer,
-            quasi_periodic_modulus=int(quasi_periodic_modulus),
-            script_version=SCRIPT_VERSION,
-            seed=int(seed),
-        )
-    )
     state_digest = rsi_evidence.compute_nostr_state_digest(
         bundle_header_digest=header_digest,
         dim=int(state.dim),
@@ -617,7 +583,7 @@ def prepare_nostr_event(
         mode=mode,
         purity=p_val,
         s_measure=s_val,
-        timestamp=ts_str,
+        timestamp=ts_iso,
         version=SCRIPT_VERSION,
         visibility=v_val,
     )
@@ -628,7 +594,7 @@ def prepare_nostr_event(
         "visibility": v_val,
         "lambda_ratio": lr_val,
         "effective_rank": er_val,
-        "timestamp": ts_str,
+        "timestamp": ts_iso,
         "version": SCRIPT_VERSION,
         "dim": int(state.dim),
         "mode": mode,
@@ -639,27 +605,24 @@ def prepare_nostr_event(
         content["accumulator_hash"] = accumulator_hash
     if delta_bundle_digest is not None:
         content["delta_bundle_digest"] = delta_bundle_digest
-    key_hex = (
-        signing_key_hex
-        if signing_key_hex is not None
-        else rsi_evidence.generate_secp256k1_privkey_hex()
+    if bundle_header_digest is not None:
+        content["bundle_header_digest"] = bundle_header_digest
+    privkey = (
+        private_key_hex
+        or os.environ.get("ARKHE_NOSTR_PRIVKEY_HEX")
+        or rsi_evidence.generate_nostr_private_key_hex()
     )
     event_tags = (
         tags
         if tags is not None
-        else [
-            ["d", "arkhe-rsi"],
-            ["schema", rsi_evidence.SCHEMA_VERSION],
-            ["header", header_digest],
-        ]
+        else [["d", f"arkhe-rsi:{SCRIPT_VERSION}:{mode}"], ["schema", rsi_evidence.SCHEMA_VERSION]]
     )
     return rsi_evidence.sign_nostr_event(
-        content=content,
-        signing_key_hex=key_hex,
-        kind=39000,
+        content,
+        privkey,
         created_at=ts_unix,
+        kind=rsi_evidence.NOSTR_KIND_RSI_EVIDENCE,
         tags=event_tags,
-        aux_rand=aux_rand,
     )
 
 # ==============================================================================
@@ -668,31 +631,11 @@ def prepare_nostr_event(
 
 
 def _get_git_commit(repo_dir=None):
-    cwd = repo_dir or os.path.dirname(os.path.abspath(__file__))
-    try:
-        res = subprocess.run(
-            ["git", "rev-parse", "HEAD"],
-            cwd=cwd,
-            capture_output=True,
-            text=True,
-            check=True,
-            timeout=5,
-        )
-        sha = res.stdout.strip()
-        return sha if sha else "unknown"
-    except Exception:
-        return "unknown"
-
-
-def _pkg_version(name, fallback="unknown"):
-    try:
-        return importlib_metadata.version(name)
-    except Exception:
-        return fallback
+    return rsi_evidence.get_git_commit(repo_dir)
 
 
 def build_metadata(args):
-    return {
+    hyperparams = {
         "seed": int(args.seed),
         "dim": int(args.dim),
         "n_samples": int(args.ensemble),
@@ -702,29 +645,30 @@ def build_metadata(args):
         "mode": args.mode,
         "optimizer": args.optimizer,
         "clip_norm": float(DEFAULT_CLIP_NORM),
+        "weight_decay": float(getattr(args, "weight_decay", DEFAULT_WEIGHT_DECAY)),
+        "max_weight_norm": float(
+            getattr(args, "max_weight_norm", DEFAULT_MAX_WEIGHT_NORM)
+        ),
+        "warmup_steps": int(getattr(args, "warmup_steps", DEFAULT_WARMUP_STEPS)),
         "eig_jitter": 0.0,
         "train_key_mode": "stochastic",
-        "script_version": SCRIPT_VERSION,
-        "git_commit": _get_git_commit(),
-        "timestamp_utc": datetime.datetime.now(datetime.timezone.utc)
-        .isoformat()
-        .replace("+00:00", "Z"),
-        "versions": {
-            "python": platform.python_version(),
-            "jax": _pkg_version("jax", getattr(jax, "__version__", "unknown")),
-            "jaxlib": _pkg_version("jaxlib"),
-            "numpy": _pkg_version("numpy", getattr(np, "__version__", "unknown")),
-        },
+        "weight_decay": float(args.weight_decay),
+        "max_weight_norm": float(args.max_weight_norm),
+        "warmup_steps": int(args.warmup_steps),
     }
+    return rsi_evidence.build_provenance_envelope(
+        artifact_kind="rsi_training_metadata",
+        script_version=SCRIPT_VERSION,
+        hyperparams=hyperparams,
+        git_commit=_get_git_commit(),
+        versions=rsi_evidence.collect_runtime_versions(jax_module=jax, numpy_module=np),
+    )
 
 
 def write_metadata_sidecar(state_path, metadata):
     stem, _ = os.path.splitext(state_path)
     meta_path = f"{stem}_metadata.json"
-    with open(meta_path, "w", encoding="utf-8") as fh:
-        json.dump(metadata, fh, indent=2, sort_keys=True)
-        fh.write("\n")
-    return meta_path
+    return str(rsi_evidence.write_provenance_envelope(meta_path, metadata))
 
 
 # ==============================================================================
@@ -836,15 +780,15 @@ def main():
         print(f"     final_accumulator_hash = {bundle['final_accumulator_hash']}")
 
     if args.nostr:
-        c = nostr_ev["content"]
-        print("\n[3] Evento Nostr (kind 39000) [montado localmente, NAO publicado]:")
+        c = rsi_evidence.parse_nostr_content(nostr_ev)
+        print("\n[3] Evento Nostr (kind 39000, NIP-01/BIP-340) [montado localmente, NAO publicado]:")
         for kk in ("s_measure", "purity", "visibility", "lambda_ratio",
                    "effective_rank"):
             print(f"    {kk:14s}= {c[kk]:.6f}")
         print(f"    state_digest  = {c['state_digest']}")
         print(f"    timestamp     = {c['timestamp']}")
-        print(f"    event_id      = {nostr_ev['id']}")
         print(f"    pubkey        = {nostr_ev['pubkey']}")
+        print(f"    event_id      = {nostr_ev['id']}")
 
     if not args.no_plot:
         out_png = os.path.join(args.output, f"arkhe_rsi_v3_1_{args.mode}.png")
