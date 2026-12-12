@@ -3,7 +3,7 @@
 pub use arkhe_verify_primitives::hash::{sha256_bytes, sha256_hex, Sha256Hasher, SHA256_LEN};
 use subtle::ConstantTimeEq;
 
-use crate::encoding::decode_fixed_hex;
+use crate::encoding::{decode_fixed_hex, encode_hex};
 use crate::error::VerifyError;
 
 /// Tamanho do digest BLAKE3, em bytes.
