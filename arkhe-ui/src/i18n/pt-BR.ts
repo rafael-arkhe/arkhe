@@ -270,10 +270,10 @@ export const PT_BR: MessageCatalog = {
       navVerifier: 'Verificador Offline',
       navSwitchMode: 'Alternar Modo',
       title: 'Verificação Offline Arkhe',
-      subtitle: 'Verificação criptográfica local em WebAssembly sem chamadas a servidores.',
-      wasmReady: 'verificador WASM: pronto',
-      wasmLoading: 'verificador WASM: carregando',
-      wasmFailed: 'verificador WASM: indisponível',
+      subtitle: 'Verificação criptográfica local no seu dispositivo sem chamadas a servidores.',
+      wasmReady: 'Verificador local: pronto',
+      wasmLoading: 'Verificador local: carregando',
+      wasmFailed: 'Verificador local: indisponível',
       pqcBadge: 'ML-DSA-65 + MMR',
       switchToLegacy: 'Atestação JSON legada',
       switchToOvb: 'Voltar ao verificador .ovb',
@@ -284,7 +284,7 @@ export const PT_BR: MessageCatalog = {
       reverifyButton: 'Reverificar pacote',
       loadAnotherButton: 'Carregar outro .ovb',
       resultsTitle: 'Resultado da Verificação',
-      verifyingLabel: 'Verificando pacote em Web Worker…',
+      verifyingLabel: 'Verificando pacote localmente…',
       verdictPassed: (
         passedPhases: number,
         totalPhases: number,
@@ -299,13 +299,61 @@ export const PT_BR: MessageCatalog = {
         totalChecks: number,
       ) =>
         `Adulteração detectada · ${passedPhases}/${totalPhases} fases (${passedChecks}/${totalChecks} passos)`,
+      verdictInvalidFormat: (
+        passedPhases: number,
+        totalPhases: number,
+        passedChecks: number,
+        totalChecks: number,
+      ) =>
+        `Formato de arquivo inválido · ${passedPhases}/${totalPhases} fases (${passedChecks}/${totalChecks} passos)`,
+      verdictPolicyViolation: (
+        passedPhases: number,
+        totalPhases: number,
+        passedChecks: number,
+        totalChecks: number,
+      ) =>
+        `Violação de política · ${passedPhases}/${totalPhases} fases (${passedChecks}/${totalChecks} passos)`,
+      verdicts: {
+        verified: {
+          title: 'Pacote verificado',
+          description:
+            'Todas as 10 fases de verificação foram aprovadas. Assinaturas criptográficas, resumos de arquivos e a prova de consistência MMR estão íntegros.',
+        },
+        invalid_format: {
+          title: 'Formato de arquivo inválido (não é adulteração)',
+          description:
+            'Este arquivo não pôde ser lido como um pacote .ovb válido. Verifique se o arquivo está completo e tente carregá-lo novamente.',
+        },
+        policy_violation: {
+          title: 'Violação de política de execução',
+          description:
+            'O arquivo pôde ser lido, mas não atende às regras obrigatórias de política de execução ou ao resumo fixado do verificador.',
+        },
+        integrity_violation: {
+          title: 'Adulteração detectada',
+          description:
+            'Uma ou mais verificações criptográficas falharam. O conteúdo do pacote, as assinaturas ou a prova de consistência MMR não conferem com o manifesto selado.',
+        },
+      },
+      phases: {
+        zip_parse: '1. Leitura do arquivo ZIP',
+        manifest_cbor: '2. Manifesto CBOR',
+        mldsa65_signature: '3. Assinatura ML-DSA-65',
+        bundle_id: '4. Identificador do pacote (BLAKE3)',
+        file_integrity: '5. Integridade de arquivos',
+        wasm_digest: '6. Resumo fixado do verificador',
+        execution_policy: '7. Política de execução',
+        afir_receipts: '8. Recibos AFiR',
+        mmr_consistency: '9. Prova de consistência MMR',
+        final_verdict: '10. Veredito final',
+      },
       phasePassed: 'confere',
       phaseFailed: 'falhou',
       phaseRejected: 'rejeitado',
       phaseAfirReceipts: (receiptCount: number) => `8. Recibos AFiR (${receiptCount})`,
       tamperTitle: 'Teste de Adulteração',
       tamperDescription:
-        'Injeta uma modificação determinística de 1 byte no conteúdo do recibo #04 em memória para demonstrar a detecção imediata de adulteração pelo verificador WASM.',
+        'Injeta uma modificação determinística de 1 byte no conteúdo do recibo #04 em memória para demonstrar a detecção imediata de adulteração pelo verificador local.',
       tamperReceiptLabel: (receiptNumber: string) => `recibo #${receiptNumber}`,
       tamperByteAltered: ' (1 byte alterado)',
       tamperFailedError: 'Não foi possível adulterar o recibo alvo neste pacote.',

@@ -177,6 +177,42 @@ describe('i18n catalogs parity and purity', () => {
       }
     }
   });
+
+  it('mantém todas as 10 chaves de fase OVB e remove jargão WASM/WebAssembly/Web Worker em todos os idiomas', () => {
+    const expectedPhaseKeys = [
+      'zip_parse',
+      'manifest_cbor',
+      'mldsa65_signature',
+      'bundle_id',
+      'file_integrity',
+      'wasm_digest',
+      'execution_policy',
+      'afir_receipts',
+      'mmr_consistency',
+      'final_verdict',
+    ];
+    const jargonPatterns = [/\bWASM\b/i, /\bWebAssembly\b/i, /\bWeb Worker\b/i];
+
+    for (const [name, catalog] of [
+      ['PT_BR', PT_BR],
+      ['PT_PT', PT_PT],
+      ['EN', EN],
+    ] as const) {
+      expect(Object.keys(catalog.app.ovb.phases)).toEqual(expectedPhaseKeys);
+      for (const entry of collectStrings(catalog.app.ovb, `${name}.app.ovb`)) {
+        for (const pattern of jargonPatterns) {
+          expect(
+            pattern.test(entry.value),
+            `${entry.path} ("${entry.value}") não deve expor jargão interno (${pattern})`,
+          ).toBe(false);
+        }
+      }
+    }
+
+    expect(PT_BR.app.ovb.phases.file_integrity).toBe('5. Integridade de arquivos');
+    expect(EN.app.ovb.phases.file_integrity).toBe('5. File integrity');
+    expect(PT_PT.app.ovb.phases.file_integrity).toBe('5. Integridade de ficheiros');
+  });
 });
 
 describe('LocaleProvider and useLocale', () => {

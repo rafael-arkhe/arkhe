@@ -268,10 +268,10 @@ export const EN: MessageCatalog = {
       navVerifier: 'Offline Verifier',
       navSwitchMode: 'Switch Mode',
       title: 'Arkhe Offline Verification',
-      subtitle: 'Local cryptographic verification in WebAssembly with zero server calls.',
-      wasmReady: 'WASM verifier: ready',
-      wasmLoading: 'WASM verifier: loading',
-      wasmFailed: 'WASM verifier: unavailable',
+      subtitle: 'Local cryptographic verification on your device with zero server calls.',
+      wasmReady: 'Local verifier: ready',
+      wasmLoading: 'Local verifier: loading',
+      wasmFailed: 'Local verifier: unavailable',
       pqcBadge: 'ML-DSA-65 + MMR',
       switchToLegacy: 'Legacy JSON attestation',
       switchToOvb: 'Back to .ovb verifier',
@@ -282,7 +282,7 @@ export const EN: MessageCatalog = {
       reverifyButton: 'Re-verify bundle',
       loadAnotherButton: 'Load another .ovb',
       resultsTitle: 'Verification Result',
-      verifyingLabel: 'Verifying bundle in Web Worker…',
+      verifyingLabel: 'Verifying bundle locally…',
       verdictPassed: (
         passedPhases: number,
         totalPhases: number,
@@ -297,13 +297,61 @@ export const EN: MessageCatalog = {
         totalChecks: number,
       ) =>
         `Tampering detected · ${passedPhases}/${totalPhases} phases (${passedChecks}/${totalChecks} checks)`,
+      verdictInvalidFormat: (
+        passedPhases: number,
+        totalPhases: number,
+        passedChecks: number,
+        totalChecks: number,
+      ) =>
+        `Invalid file format · ${passedPhases}/${totalPhases} phases (${passedChecks}/${totalChecks} checks)`,
+      verdictPolicyViolation: (
+        passedPhases: number,
+        totalPhases: number,
+        passedChecks: number,
+        totalChecks: number,
+      ) =>
+        `Policy violation · ${passedPhases}/${totalPhases} phases (${passedChecks}/${totalChecks} checks)`,
+      verdicts: {
+        verified: {
+          title: 'Bundle verified',
+          description:
+            'All 10 verification phases passed. Cryptographic signatures, file digests, and the MMR consistency proof are intact.',
+        },
+        invalid_format: {
+          title: 'Invalid file format (not tampering)',
+          description:
+            'This file could not be read as a valid .ovb archive. Check that the download completed and try loading the file again.',
+        },
+        policy_violation: {
+          title: 'Execution policy violation',
+          description:
+            'This archive was parsed successfully, but it does not satisfy the required runtime digest or execution policy rules.',
+        },
+        integrity_violation: {
+          title: 'Tampering detected',
+          description:
+            'One or more cryptographic checks failed. The bundle contents, signatures, or MMR consistency proof do not match the sealed manifest.',
+        },
+      },
+      phases: {
+        zip_parse: '1. ZIP archive parsing',
+        manifest_cbor: '2. CBOR manifest',
+        mldsa65_signature: '3. ML-DSA-65 signature',
+        bundle_id: '4. Bundle ID (BLAKE3)',
+        file_integrity: '5. File integrity',
+        wasm_digest: '6. Pinned runtime digest',
+        execution_policy: '7. Execution policy',
+        afir_receipts: '8. AFiR Receipts',
+        mmr_consistency: '9. MMR consistency proof',
+        final_verdict: '10. Final verdict',
+      },
       phasePassed: 'passed',
       phaseFailed: 'failed',
       phaseRejected: 'rejected',
       phaseAfirReceipts: (receiptCount: number) => `8. AFiR Receipts (${receiptCount})`,
       tamperTitle: 'Tamper Test',
       tamperDescription:
-        'Injects a deterministic 1-byte modification into receipt #04 in memory to demonstrate immediate tamper detection by the WASM verifier.',
+        'Modifies 1 byte in receipt #04 in memory to verify immediate local tamper detection.',
       tamperReceiptLabel: (receiptNumber: string) => `receipt #${receiptNumber}`,
       tamperByteAltered: ' (1 byte modified)',
       tamperFailedError: 'Could not tamper with the target receipt in this bundle.',

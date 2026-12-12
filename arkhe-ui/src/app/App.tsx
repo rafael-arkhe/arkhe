@@ -52,6 +52,7 @@ import {
   type AttestationReport,
   loadVerify,
   type OvbPhaseReport,
+  type OvbVerdictKind,
   type OvbVerificationReport,
   type VerifyApi,
 } from './verify-adapter';
@@ -85,6 +86,8 @@ function formatBundleSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+type OvbPhaseKey = keyof MessageCatalog['app']['ovb']['phases'];
+
 function phaseDisplayLabel(
   phase: OvbPhaseReport,
   receiptCount: number,
@@ -93,7 +96,40 @@ function phaseDisplayLabel(
   if (phase.key === 'afir_receipts' && receiptCount > 0) {
     return catalog.app.ovb.phaseAfirReceipts(receiptCount);
   }
+  if (Object.hasOwn(catalog.app.ovb.phases, phase.key)) {
+    return catalog.app.ovb.phases[phase.key as OvbPhaseKey];
+  }
   return phase.label;
+}
+
+function verdictTone(kind: OvbVerdictKind): 'verified' | 'warning' | 'error' {
+  if (kind === 'verified') return 'verified';
+  if (kind === 'invalid_format' || kind === 'policy_violation') return 'warning';
+  return 'error';
+}
+
+function verdictBadgeText(report: OvbVerificationReport, catalog: MessageCatalog): string {
+  const { passedPhases, totalPhases, passedChecks, totalChecks, verdictKind } = report;
+  switch (verdictKind) {
+    case 'verified':
+      return catalog.app.ovb.verdictPassed(passedPhases, totalPhases, passedChecks, totalChecks);
+    case 'invalid_format':
+      return catalog.app.ovb.verdictInvalidFormat(
+        passedPhases,
+        totalPhases,
+        passedChecks,
+        totalChecks,
+      );
+    case 'policy_violation':
+      return catalog.app.ovb.verdictPolicyViolation(
+        passedPhases,
+        totalPhases,
+        passedChecks,
+        totalChecks,
+      );
+    case 'integrity_violation':
+      return catalog.app.ovb.verdictFailed(passedPhases, totalPhases, passedChecks, totalChecks);
+  }
 }
 
 export function App() {
@@ -564,32 +600,48 @@ export function App() {
                     </span>
                   ) : ovbReport ? (
                     <span
-                      className={`ovb-pill ${ovbReport.ok ? 'ovb-pill--verified' : 'ovb-pill--error'}`}
+                      className={`ovb-pill ovb-pill--${verdictTone(ovbReport.verdictKind)}`}
                       data-testid="ovb-overall-verdict"
+                      data-verdict-kind={ovbReport.verdictKind}
                     >
-                      {ovbReport.ok ? (
+                      {ovbReport.verdictKind === 'verified' ? (
                         <CheckCircle2 size={14} strokeWidth={2} aria-hidden="true" />
-                      ) : (
+                      ) : ovbReport.verdictKind === 'integrity_violation' ? (
                         <AlertCircle size={14} strokeWidth={2} aria-hidden="true" />
+                      ) : (
+                        <AlertTriangle size={14} strokeWidth={2} aria-hidden="true" />
                       )}
-                      <span>
-                        {ovbReport.ok
-                          ? catalog.app.ovb.verdictPassed(
-                              ovbReport.passedPhases,
-                              ovbReport.totalPhases,
-                              ovbReport.passedChecks,
-                              ovbReport.totalChecks,
-                            )
-                          : catalog.app.ovb.verdictFailed(
-                              ovbReport.passedPhases,
-                              ovbReport.totalPhases,
-                              ovbReport.passedChecks,
-                              ovbReport.totalChecks,
-                            )}
-                      </span>
+                      <span>{verdictBadgeText(ovbReport, catalog)}</span>
                     </span>
                   ) : null}
                 </div>
+
+                {!ovbVerifying && ovbReport && (
+                  <div
+                    className={`ovb-verdict-banner ovb-verdict-banner--${verdictTone(ovbReport.verdictKind)}`}
+                    data-testid="ovb-verdict-banner"
+                    data-verdict-kind={ovbReport.verdictKind}
+                    role={ovbReport.verdictKind === 'verified' ? 'status' : 'alert'}
+                  >
+                    <span className="ovb-verdict-banner__icon" aria-hidden="true">
+                      {ovbReport.verdictKind === 'verified' ? (
+                        <CheckCircle2 size={20} strokeWidth={2} />
+                      ) : ovbReport.verdictKind === 'integrity_violation' ? (
+                        <AlertCircle size={20} strokeWidth={2} />
+                      ) : (
+                        <AlertTriangle size={20} strokeWidth={2} />
+                      )}
+                    </span>
+                    <div className="ovb-verdict-banner__body">
+                      <h3 className="ovb-verdict-banner__title">
+                        {catalog.app.ovb.verdicts[ovbReport.verdictKind].title}
+                      </h3>
+                      <p className="ovb-verdict-banner__desc">
+                        {catalog.app.ovb.verdicts[ovbReport.verdictKind].description}
+                      </p>
+                    </div>
+                  </div>
+                )}
 
                 <ol className="ovb-phases" data-testid="ovb-phases-list">
                   {(ovbReport?.phases ?? []).map((phase) => {
@@ -597,6 +649,10 @@ export function App() {
                       phase.key === 'final_verdict'
                         ? catalog.app.ovb.phaseRejected
                         : catalog.app.ovb.phaseFailed;
+                    const failTone =
+                      ovbReport && verdictTone(ovbReport.verdictKind) === 'warning'
+                        ? 'warning'
+                        : 'error';
                     return (
                       <li
                         key={phase.key}
@@ -618,7 +674,7 @@ export function App() {
                             </span>
                             <span
                               className={`ovb-pill ovb-pill--compact ${
-                                phase.ok ? 'ovb-pill--verified' : 'ovb-pill--error'
+                                phase.ok ? 'ovb-pill--verified' : `ovb-pill--${failTone}`
                               }`}
                             >
                               {phase.ok ? (
@@ -631,7 +687,12 @@ export function App() {
                           </div>
                         </div>
                         {!phase.ok && phase.error && (
-                          <p className="ovb-phase__error" role="status">
+                          <p
+                            className={`ovb-phase__error ${
+                              failTone === 'warning' ? 'ovb-phase__error--warning' : ''
+                            }`}
+                            role="status"
+                          >
                             {phase.error}
                           </p>
                         )}
@@ -677,7 +738,11 @@ export function App() {
                     type="button"
                     className="ovb-btn ovb-btn--danger"
                     data-testid="btn-tamper-ovb"
-                    disabled={wasm.kind !== 'ready' || ovbVerifying}
+                    disabled={
+                      wasm.kind !== 'ready' ||
+                      ovbVerifying ||
+                      ovbReport?.verdictKind === 'invalid_format'
+                    }
                     onClick={onSimulateTamper}
                   >
                     <AlertTriangle size={16} strokeWidth={1.75} aria-hidden="true" />

@@ -49,6 +49,8 @@ vi.mock('./verify-adapter', async (importOriginal) => {
   };
 });
 
+import { LocaleProvider } from '../i18n/LocaleProvider';
+import { LOCALE_STORAGE_KEY } from '../i18n/types';
 import { App } from './App';
 
 async function waitForCondition(predicate: () => boolean, timeoutMs = 4000): Promise<void> {
@@ -65,18 +67,34 @@ async function waitForCondition(predicate: () => boolean, timeoutMs = 4000): Pro
 describe('App .ovb verifier workflow (real WASM)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    window.localStorage.removeItem(LOCALE_STORAGE_KEY);
   });
 
   it('auto-verifies demo.ovb (10/10 phases, 44/44 checks) and detects 1-byte tamper on receipt #04', async () => {
-    const { container } = render(<App />);
+    const { container } = render(
+      <LocaleProvider>
+        <App />
+      </LocaleProvider>,
+    );
 
     await waitForCondition(() => {
       const badge = container.querySelector('[data-testid="ovb-overall-verdict"]');
       return badge?.textContent?.includes('Verificada · 10/10 fases (44/44 passos)') ?? false;
     });
 
+    const wasmBadge = container.querySelector('[data-testid="wasm-status-badge"]');
+    expect(wasmBadge?.textContent).toContain('Verificador local: pronto');
+    expect(wasmBadge?.textContent).not.toMatch(/WASM|Web Worker/i);
+
+    const verifiedBanner = container.querySelector('[data-testid="ovb-verdict-banner"]');
+    expect(verifiedBanner?.getAttribute('data-verdict-kind')).toBe('verified');
+    expect(verifiedBanner?.textContent).toContain('Pacote verificado');
+
     expect(container.querySelector('[data-testid="ovb-phase-5"]')?.textContent).toContain(
-      'Integridade de ficheiros',
+      'Integridade de arquivos',
+    );
+    expect(container.querySelector('[data-testid="ovb-phase-5"]')?.textContent).not.toContain(
+      'ficheiros',
     );
     expect(container.querySelector('[data-testid="ovb-phase-8"]')?.textContent).toContain('12/12');
     expect(container.querySelector('[data-testid="ovb-phase-9"]')?.textContent).toContain(
@@ -95,6 +113,11 @@ describe('App .ovb verifier workflow (real WASM)', () => {
       const badge = container.querySelector('[data-testid="ovb-overall-verdict"]');
       return badge?.textContent?.includes('Adulteração detectada · 6/10 fases') ?? false;
     });
+
+    const tamperBanner = container.querySelector('[data-testid="ovb-verdict-banner"]');
+    expect(tamperBanner?.getAttribute('data-verdict-kind')).toBe('integrity_violation');
+    expect(tamperBanner?.className).toContain('ovb-verdict-banner--error');
+    expect(tamperBanner?.textContent).toContain('Adulteração detectada');
 
     expect(container.querySelector('[data-testid="tamper-hash-preview"]')?.textContent).toContain(
       '1 byte alterado',
@@ -120,8 +143,97 @@ describe('App .ovb verifier workflow (real WASM)', () => {
     });
   });
 
+  it('renders an amber invalid_format verdict banner for malformed non-ZIP files in pt-BR and en', async () => {
+    const { container } = render(
+      <LocaleProvider>
+        <App />
+      </LocaleProvider>,
+    );
+
+    await waitForCondition(() => {
+      return container.querySelector('[data-testid="ovb-overall-verdict"]') !== null;
+    });
+
+    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"]');
+    expect(fileInput).not.toBeNull();
+    const badFile = new File([new Uint8Array([0x50, 0x4b, 0x00, 0x00])], 'corrupted-export.ovb', {
+      type: 'application/zip',
+    });
+    Object.defineProperty(fileInput, 'files', {
+      value: [badFile],
+      configurable: true,
+    });
+    act(() => {
+      fileInput?.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+
+    await waitForCondition(() => {
+      const banner = container.querySelector('[data-testid="ovb-verdict-banner"]');
+      return banner?.getAttribute('data-verdict-kind') === 'invalid_format';
+    });
+
+    const ptBanner = container.querySelector('[data-testid="ovb-verdict-banner"]');
+    expect(ptBanner?.className).toContain('ovb-verdict-banner--warning');
+    expect(ptBanner?.textContent).toContain('Formato de arquivo inválido (não é adulteração)');
+    expect(container.querySelector('[data-testid="ovb-overall-verdict"]')?.textContent).toContain(
+      'Formato de arquivo inválido',
+    );
+
+    // Switch locale to English and verify all 10 phase labels + amber banner translate cleanly
+    const localeSelect = container.querySelector<HTMLSelectElement>(
+      '[data-testid="locale-selector"]',
+    );
+    expect(localeSelect).not.toBeNull();
+    act(() => {
+      if (localeSelect) {
+        localeSelect.value = 'en';
+        localeSelect.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+    });
+
+    expect(container.querySelector('[data-testid="wasm-status-badge"]')?.textContent).toContain(
+      'Local verifier: ready',
+    );
+    expect(container.querySelector('[data-testid="ovb-verdict-banner"]')?.textContent).toContain(
+      'Invalid file format (not tampering)',
+    );
+    expect(container.querySelector('[data-testid="ovb-overall-verdict"]')?.textContent).toContain(
+      'Invalid file format',
+    );
+
+    const expectedEnglishPhases = [
+      '1. ZIP archive parsing',
+      '2. CBOR manifest',
+      '3. ML-DSA-65 signature',
+      '4. Bundle ID (BLAKE3)',
+      '5. File integrity',
+      '6. Pinned runtime digest',
+      '7. Execution policy',
+      '8. AFiR Receipts',
+      '9. MMR consistency proof',
+      '10. Final verdict',
+    ];
+    expectedEnglishPhases.forEach((expectedLabel, idx) => {
+      const phaseEl = container.querySelector(`[data-testid="ovb-phase-${idx + 1}"]`);
+      expect(phaseEl?.textContent).toContain(expectedLabel);
+    });
+
+    // Zero Portuguese phase titles or WASM/Web Worker jargon in English mode
+    const phaseLabelsText = Array.from(container.querySelectorAll('.ovb-phase__label'))
+      .map((el) => el.textContent ?? '')
+      .join(' ');
+    expect(phaseLabelsText).not.toMatch(
+      /Integridade|Manifesto|Assinatura|Veredito|Recibos|Política|ficheiros|arquivos/i,
+    );
+    expect(container.textContent).not.toMatch(/WASM verifier|verificador WASM|Web Worker/i);
+  });
+
   it('preserves secondary legacy JSON attestation tab', async () => {
-    const { container } = render(<App />);
+    const { container } = render(
+      <LocaleProvider>
+        <App />
+      </LocaleProvider>,
+    );
 
     await waitForCondition(() => {
       return container.querySelector('[data-testid="ovb-overall-verdict"]') !== null;

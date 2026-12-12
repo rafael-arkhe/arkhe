@@ -35,6 +35,7 @@ export {
   type OvbMetadata,
   type OvbPhaseReport,
   type OvbReceiptSummary,
+  type OvbVerdictKind,
   type OvbVerificationReport,
   parseOvbReport,
   parseReport,

@@ -123,11 +123,27 @@ pub struct OvbMetadata {
     pub archive_bytes: usize,
 }
 
+/// High-level semantic category for an `.ovb` verification verdict.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OvbVerdictKind {
+    /// All 10 verification phases and all checks passed.
+    Verified,
+    /// Archive container or CBOR manifest could not be parsed (phases 1–2).
+    InvalidFormat,
+    /// Cryptographic integrity or authenticity failed (phases 3–5, 8–9, or fallback).
+    IntegrityViolation,
+    /// Pinned runtime digest or execution policy failed (phases 6–7).
+    PolicyViolation,
+}
+
 /// Full structured report returned by [`verify_ovb_bundle_inner`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OvbVerificationReport {
     /// Final fail-closed verdict (`true` iff all 10 phases and all checks passed).
     pub ok: bool,
+    /// Structured semantic category for the verification outcome.
+    pub verdict_kind: OvbVerdictKind,
     /// Number of phases that passed (`0..=10`).
     pub passed_phases: usize,
     /// Total number of phases (`10`).
@@ -144,6 +160,25 @@ pub struct OvbVerificationReport {
     pub receipts: Vec<OvbReceiptSummary>,
     /// First fatal error cause, if any.
     pub error: Option<String>,
+}
+
+fn derive_verdict_kind(ok: bool, phases: &[OvbPhaseReport]) -> OvbVerdictKind {
+    if ok {
+        return OvbVerdictKind::Verified;
+    }
+
+    let has_failed_in =
+        |numbers: &[u8]| phases.iter().any(|p| !p.ok && numbers.contains(&p.number));
+
+    if has_failed_in(&[1, 2]) {
+        OvbVerdictKind::InvalidFormat
+    } else if has_failed_in(&[3, 4, 5, 8, 9]) {
+        OvbVerdictKind::IntegrityViolation
+    } else if has_failed_in(&[6, 7]) {
+        OvbVerdictKind::PolicyViolation
+    } else {
+        OvbVerdictKind::IntegrityViolation
+    }
 }
 
 struct PhaseBuilder {
@@ -628,7 +663,7 @@ pub fn verify_ovb_bundle_inner(bundle_bytes: &[u8]) -> OvbVerificationReport {
         if missing_in_zip.is_empty() {
             p2.push(
                 "2.4",
-                "Tabela de ficheiros do manifesto corresponde ao ZIP",
+                "Tabela de arquivos do manifesto corresponde ao ZIP",
                 true,
                 None,
             );
@@ -636,10 +671,10 @@ pub fn verify_ovb_bundle_inner(bundle_bytes: &[u8]) -> OvbVerificationReport {
         } else {
             p2.push(
                 "2.4",
-                "Tabela de ficheiros do manifesto corresponde ao ZIP",
+                "Tabela de arquivos do manifesto corresponde ao ZIP",
                 false,
                 Some(format!(
-                    "ficheiros declarados ausentes no ZIP: {}",
+                    "arquivos declarados ausentes no ZIP: {}",
                     missing_in_zip.join(", ")
                 )),
             );
@@ -648,7 +683,7 @@ pub fn verify_ovb_bundle_inner(bundle_bytes: &[u8]) -> OvbVerificationReport {
     } else {
         p2.push(
             "2.4",
-            "Tabela de ficheiros do manifesto corresponde ao ZIP",
+            "Tabela de arquivos do manifesto corresponde ao ZIP",
             false,
             Some("manifesto indisponível".to_string()),
         );
@@ -781,15 +816,15 @@ pub fn verify_ovb_bundle_inner(bundle_bytes: &[u8]) -> OvbVerificationReport {
     let phase4 = p4.finish();
 
     // -----------------------------------------------------------------------
-    // Phase 5: Integridade de ficheiros (6 checks)
+    // Phase 5: Integridade de arquivos (6 checks)
     // -----------------------------------------------------------------------
-    let mut p5 = PhaseBuilder::new(5, "file_integrity", "5. Integridade de ficheiros");
+    let mut p5 = PhaseBuilder::new(5, "file_integrity", "5. Integridade de arquivos");
     let check_file_digest = |path: &str| -> Result<(), String> {
         let Some(m) = parsed_manifest.as_ref() else {
             return Err("manifesto indisponível".to_string());
         };
         let Some(expected) = m.files.get(path) else {
-            return Err(format!("'{path}' não declarado na tabela de ficheiros"));
+            return Err(format!("'{path}' não declarado na tabela de arquivos"));
         };
         let Some(bytes) = entries.get(path) else {
             return Err(format!("'{path}' ausente no arquivo ZIP"));
@@ -869,13 +904,13 @@ pub fn verify_ovb_bundle_inner(bundle_bytes: &[u8]) -> OvbVerificationReport {
     };
     p5.push(
         "5.5",
-        "Ausência de ficheiros não declarados no pacote",
+        "Ausência de arquivos não declarados no pacote",
         undeclared_files.is_empty(),
         if undeclared_files.is_empty() {
             None
         } else {
             Some(format!(
-                "ficheiros não declarados: {}",
+                "arquivos não declarados: {}",
                 undeclared_files.join(", ")
             ))
         },
@@ -884,12 +919,12 @@ pub fn verify_ovb_bundle_inner(bundle_bytes: &[u8]) -> OvbVerificationReport {
     let all_files_ok = p5.checks.iter().all(|c| c.ok);
     p5.push(
         "5.6",
-        "Integridade global da tabela de ficheiros",
+        "Integridade global da tabela de arquivos",
         all_files_ok,
         if all_files_ok {
             None
         } else {
-            Some("adulteração ou inconsistência detetada nos ficheiros do pacote".to_string())
+            Some("adulteração ou inconsistência detectada nos arquivos do pacote".to_string())
         },
     );
     let phase5 = p5.finish();
@@ -1254,10 +1289,12 @@ pub fn verify_ovb_bundle_inner(bundle_bytes: &[u8]) -> OvbVerificationReport {
     let total_checks: usize = phases.iter().map(|p| p.total_checks).sum();
     let passed_checks: usize = phases.iter().map(|p| p.passed_checks).sum();
     let ok = passed_phases == total_phases && passed_checks == total_checks;
+    let verdict_kind = derive_verdict_kind(ok, &phases);
     let error = phases.iter().find_map(|p| p.error.clone());
 
     OvbVerificationReport {
         ok,
+        verdict_kind,
         passed_phases,
         total_phases,
         passed_checks,
@@ -1601,10 +1638,12 @@ mod tests {
         let report = verify_ovb_bundle_inner(&bundle);
 
         assert!(report.ok, "unexpected failure: {:?}", report.error);
+        assert_eq!(report.verdict_kind, OvbVerdictKind::Verified);
         assert_eq!(report.passed_phases, 10);
         assert_eq!(report.total_phases, 10);
         assert_eq!(report.passed_checks, 44);
         assert_eq!(report.total_checks, 44);
+        assert_eq!(report.phases[4].label, "5. Integridade de arquivos");
         assert_eq!(report.receipts.len(), 12);
         assert!(report.receipts.iter().all(|r| r.ok));
         assert_eq!(
@@ -1620,12 +1659,13 @@ mod tests {
         let report = verify_ovb_bundle_inner(&tampered);
 
         assert!(!report.ok);
+        assert_eq!(report.verdict_kind, OvbVerdictKind::IntegrityViolation);
         // Phases 1, 2, 3, 4, 6, 7 still pass
         assert!(report.phases[0].ok); // 1. Parse ZIP
         assert!(report.phases[1].ok); // 2. Manifesto CBOR
         assert!(report.phases[2].ok); // 3. Assinatura ML-DSA-65
         assert!(report.phases[3].ok); // 4. Bundle ID
-        assert!(!report.phases[4].ok); // 5. Integridade de ficheiros FAILS
+        assert!(!report.phases[4].ok); // 5. Integridade de arquivos FAILS
         assert!(report.phases[5].ok); // 6. Digest WASM fixado
         assert!(report.phases[6].ok); // 7. Política de execução
         assert!(!report.phases[7].ok); // 8. Recibos AFiR FAILS (11/12)
@@ -1645,8 +1685,52 @@ mod tests {
     fn malformed_bytes_never_panic_and_return_structured_fail_report() {
         let report = verify_ovb_bundle_inner(b"not a zip archive");
         assert!(!report.ok);
+        assert_eq!(report.verdict_kind, OvbVerdictKind::InvalidFormat);
         assert_eq!(report.total_phases, 10);
         assert!(!report.phases[0].ok);
         assert!(report.error.is_some());
+    }
+
+    #[test]
+    fn policy_violation_derives_policy_violation_verdict_kind() {
+        let bundle = build_demo_ovb_bundle(2, 2026).expect("build demo bundle");
+        let mut report = verify_ovb_bundle_inner(&bundle);
+        assert_eq!(report.verdict_kind, OvbVerdictKind::Verified);
+
+        // Simulate a bundle where phases 1–5, 8–9 pass and phase 7 (execution_policy) fails
+        report.phases[6].ok = false;
+        report.phases[9].ok = false;
+        assert_eq!(
+            derive_verdict_kind(false, &report.phases),
+            OvbVerdictKind::PolicyViolation
+        );
+
+        // Simulate phase 6 (wasm_digest) failing while phases 1–5, 8–9 pass
+        report.phases[6].ok = true;
+        report.phases[5].ok = false;
+        assert_eq!(
+            derive_verdict_kind(false, &report.phases),
+            OvbVerdictKind::PolicyViolation
+        );
+    }
+
+    #[test]
+    fn verdict_kind_serializes_as_snake_case() {
+        assert_eq!(
+            serde_json::to_string(&OvbVerdictKind::Verified).unwrap(),
+            "\"verified\""
+        );
+        assert_eq!(
+            serde_json::to_string(&OvbVerdictKind::InvalidFormat).unwrap(),
+            "\"invalid_format\""
+        );
+        assert_eq!(
+            serde_json::to_string(&OvbVerdictKind::IntegrityViolation).unwrap(),
+            "\"integrity_violation\""
+        );
+        assert_eq!(
+            serde_json::to_string(&OvbVerdictKind::PolicyViolation).unwrap(),
+            "\"policy_violation\""
+        );
     }
 }

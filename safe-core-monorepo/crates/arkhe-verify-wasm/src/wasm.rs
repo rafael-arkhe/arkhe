@@ -368,7 +368,7 @@ fn render_ovb_report(report: &OvbVerificationReport) -> String {
     match serde_json::to_string(report) {
         Ok(json) => json,
         Err(err) => format!(
-            "{{\"ok\":false,\"passed_phases\":0,\"total_phases\":10,\"passed_checks\":0,\"total_checks\":0,\"phases\":[],\"metadata\":{{\"format_version\":null,\"bundle_id\":null,\"algorithm\":null,\"mmr_root\":null,\"computed_mmr_root\":null,\"wasm_digest\":null,\"policy_digest\":null,\"receipt_count\":0,\"archive_bytes\":0}},\"receipts\":[],\"error\":\"falha ao serializar o relatório OVB: {}\"}}",
+            "{{\"ok\":false,\"verdict_kind\":\"invalid_format\",\"passed_phases\":0,\"total_phases\":10,\"passed_checks\":0,\"total_checks\":0,\"phases\":[],\"metadata\":{{\"format_version\":null,\"bundle_id\":null,\"algorithm\":null,\"mmr_root\":null,\"computed_mmr_root\":null,\"wasm_digest\":null,\"policy_digest\":null,\"receipt_count\":0,\"archive_bytes\":0}},\"receipts\":[],\"error\":\"falha ao serializar o relatório OVB: {}\"}}",
             err.to_string().replace('"', "'")
         ),
     }

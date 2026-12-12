@@ -81,7 +81,7 @@ pub use mmr::{
 };
 pub use ovb::{
     build_demo_ovb_bundle, tamper_ovb_receipt_byte_inner, verify_ovb_bundle_inner, OvbCheckReport,
-    OvbMetadata, OvbPhaseReport, OvbReceiptSummary, OvbVerificationReport,
+    OvbMetadata, OvbPhaseReport, OvbReceiptSummary, OvbVerdictKind, OvbVerificationReport,
 };
 pub use pqc::{verify_mldsa65_inner, ML_DSA_65_SIG_LEN};
 pub use quorum::{
