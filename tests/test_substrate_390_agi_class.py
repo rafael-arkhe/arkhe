@@ -1,8 +1,9 @@
 """Tests for Substrate 390-AGI-CLASS."""
+
 import sys
+
 sys.path.insert(0, "substrates/substrate_390_agi_class")
 from substrate_390_agi_class import AGIClassifier, PulseFeatures
-import pytest
 
 
 class TestPulseFeatures:

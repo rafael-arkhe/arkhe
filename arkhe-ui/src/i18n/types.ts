@@ -46,6 +46,7 @@ export interface MessageCatalog {
       };
     };
     readonly topNav: {
+      readonly skipToMain: string;
       readonly searchAriaLabel: string;
       readonly mobileSearchAriaLabel: string;
       readonly searchPlaceholder: string;
@@ -284,6 +285,10 @@ export interface MessageCatalog {
       readonly switchToOvb: string;
       readonly bundleCardTitle: string;
       readonly bundleFormatTag: string;
+      readonly emptyTitle: string;
+      readonly emptyHint: string;
+      readonly selectBundleButton: string;
+      readonly trySampleButton: string;
       readonly sampleBadge: string;
       readonly sampleNotice: (bundleName: string) => string;
       readonly sampleUploadButton: string;
@@ -314,12 +319,30 @@ export interface MessageCatalog {
         passedChecks: number,
         totalChecks: number,
       ) => string;
-      readonly verdictPolicyFailed: (
+      readonly verdictPolicyViolation: (
         passedPhases: number,
         totalPhases: number,
         passedChecks: number,
         totalChecks: number,
       ) => string;
+      readonly verdicts: {
+        readonly verified: {
+          readonly title: string;
+          readonly description: string;
+        };
+        readonly invalid_format: {
+          readonly title: string;
+          readonly description: string;
+        };
+        readonly policy_violation: {
+          readonly title: string;
+          readonly description: string;
+        };
+        readonly integrity_violation: {
+          readonly title: string;
+          readonly description: string;
+        };
+      };
       readonly phases: {
         readonly zip_parse: string;
         readonly manifest_cbor: string;
@@ -337,8 +360,11 @@ export interface MessageCatalog {
       readonly phaseRejected: string;
       readonly phaseAfirReceipts: (receiptCount: number) => string;
       readonly tamperTitle: string;
+      readonly tamperCollapsedHint: string;
+      readonly tamperExpandedHint: string;
       readonly tamperDescription: (receiptNumber: string) => string;
       readonly tamperReceiptSelectLabel: string;
+      readonly tamperNoReceiptsNotice: string;
       readonly tamperEmptyReceipts: string;
       readonly tamperLabBundleSummaryLabel: string;
       readonly tamperReceiptLabel: (receiptNumber: string) => string;
@@ -385,6 +411,50 @@ export interface MessageCatalog {
       readonly hideFullValueAriaLabel: (label: string) => string;
       readonly invalidFileError: string;
       readonly legacySubtitle: string;
+      readonly tabsAriaLabel: string;
+      readonly tabPhases: (passedPhases: number, totalPhases: number) => string;
+      readonly tabReceipts: (receiptCount: number) => string;
+      readonly tabMetadata: string;
+      readonly tabRawJson: string;
+      readonly exportJsonButton: string;
+      readonly exportCsvButton: string;
+      readonly printSummaryButton: string;
+      readonly copyButton: string;
+      readonly copiedLabel: string;
+      readonly copyDigestAriaLabel: (receiptId: string) => string;
+      readonly copyFieldAriaLabel: (fieldLabel: string) => string;
+      readonly copyJsonButton: string;
+      readonly downloadJsonButton: string;
+      readonly filterAll: (count: number) => string;
+      readonly filterPassed: (count: number) => string;
+      readonly filterFailed: (count: number) => string;
+      readonly phaseFilterAriaLabel: string;
+      readonly phaseExpandAriaLabel: (phaseLabel: string) => string;
+      readonly phaseNoChecks: string;
+      readonly phaseEmptyFailed: string;
+      readonly checkPassed: string;
+      readonly checkFailed: string;
+      readonly receiptsSearchPlaceholder: string;
+      readonly receiptsSearchAriaLabel: string;
+      readonly receiptsFilterAriaLabel: string;
+      readonly receiptsMmrMismatchWarning: string;
+      readonly receiptsEmpty: string;
+      readonly receiptsTableAriaLabel: string;
+      readonly receiptsColIndex: string;
+      readonly receiptsColPath: string;
+      readonly receiptsColId: string;
+      readonly receiptsColActualDigest: string;
+      readonly receiptsColExpectedDigest: string;
+      readonly receiptsColStatus: string;
+      readonly receiptsColActions: string;
+      readonly receiptStatusPassed: string;
+      readonly receiptStatusFailed: string;
+      readonly receiptTamperAction: string;
+      readonly receiptTamperedBadge: string;
+      readonly receiptTamperAriaLabel: (receiptPath: string) => string;
+      readonly rawJsonTitle: string;
+      readonly rawJsonDescription: string;
+      readonly noReportPlaceholder: string;
     };
   };
   readonly intake: {

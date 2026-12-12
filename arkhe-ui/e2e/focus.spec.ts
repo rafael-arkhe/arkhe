@@ -201,7 +201,7 @@ test.describe('Acessibilidade de foco e scroll-padding', () => {
     for (const id of ['mode-basic', 'mode-expert']) {
       const box = await page.getByTestId(id).boundingBox();
       expect(box).not.toBeNull();
-      expect(box!.height).toBeGreaterThanOrEqual(32);
+      expect(box?.height).toBeGreaterThanOrEqual(32);
     }
 
     const toggle = page.getByTestId('topnav-search-toggle');

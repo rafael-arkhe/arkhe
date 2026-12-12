@@ -6,7 +6,6 @@ import copy
 import json
 import sys
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 from jax import random
@@ -51,10 +50,18 @@ def _generate_sample_bundle(mod=v33, mode="sharp", steps=4, convergence_bounds=N
         n_samples=8,
         seed=42,
         nostr_event=nostr_ev,
+        convergence_bounds=convergence_bounds,
         nostr_private_key_hex=TEST_NOSTR_PRIVKEY_HEX,
         created_at=1770000100,
         aux_rand=bytes(32),
     )
+    assert rsi_evidence.derive_xonly_pubkey_hex(sk) == expected_pk
+    sig = rsi_evidence.bip340_sign(msg, sk, aux_rand=aux)
+    assert sig == expected_sig
+    assert rsi_evidence.bip340_verify(msg, expected_pk, sig)
+    # Flipping one byte invalidates the signature
+    bad_sig = ("00" if sig[:2] != "00" else "ff") + sig[2:]
+    assert not rsi_evidence.bip340_verify(msg, expected_pk, bad_sig)
 
 
 def test_bip340_reference_vector():
@@ -122,6 +129,9 @@ def test_canonical_json_key_ordering_is_strictly_sorted():
     positions = [canonical.index(f'"{k}":') for k in rsi_evidence.PAYLOAD_KEYS_ORDERED]
     assert positions == sorted(positions)
 
+    # Private signing key must never be serialized in the bundle
+    assert TEST_PRIVKEY_HEX not in json.dumps(bundle)
+
 
 @pytest.mark.parametrize("mod", [v31, v33])
 def test_prepare_nostr_event_contains_valid_nip01_bip340_contract(mod):
@@ -183,11 +193,19 @@ def test_validate_evidence_bundle_rejects_tampering_and_metadata_drift():
     )
     assert verified_hash == bundle["final_accumulator_hash"]
 
+    # 0. Empty trusted pubkeys fails closed
+    with pytest.raises(rsi_evidence.SchemaValidationError):
+        rsi_evidence.validate_evidence_bundle(bundle, trusted_pubkeys=[])
+
+    # 0b. Untrusted publisher pubkey fails closed
+    with pytest.raises(rsi_evidence.SchemaValidationError):
+        rsi_evidence.validate_evidence_bundle(bundle, trusted_pubkeys=[OTHER_PUBKEY_HEX])
+
     # 1. Tampered metric value
     bad_metric = copy.deepcopy(bundle)
     bad_metric["steps"][1]["payload"]["entropy_e6"] += 1
     with pytest.raises(rsi_evidence.SchemaValidationError):
-        rsi_evidence.validate_evidence_bundle(bad_metric)
+        rsi_evidence.validate_evidence_bundle(bad_metric, trusted_pubkeys=[TEST_PUBKEY_HEX])
 
     # 2. Tampered weight_norm_e6 or loss_delta_e6
     bad_weight = copy.deepcopy(bundle)
@@ -204,13 +222,13 @@ def test_validate_evidence_bundle_rejects_tampering_and_metadata_drift():
     bad_acc = copy.deepcopy(bundle)
     bad_acc["steps"][0]["accumulator_hash"] = "ff" * 32
     with pytest.raises(rsi_evidence.SchemaValidationError):
-        rsi_evidence.validate_evidence_bundle(bad_acc)
+        rsi_evidence.validate_evidence_bundle(bad_acc, trusted_pubkeys=[TEST_PUBKEY_HEX])
 
     # 4. Tampered winding_index
     bad_idx = copy.deepcopy(bundle)
     bad_idx["steps"][0]["winding_index"] = 99
     with pytest.raises(rsi_evidence.SchemaValidationError):
-        rsi_evidence.validate_evidence_bundle(bad_idx)
+        rsi_evidence.validate_evidence_bundle(bad_idx, trusted_pubkeys=[TEST_PUBKEY_HEX])
 
     # 4. Tampered top-level bundle metadata (seed, n_samples, dim) breaks bundle_header_digest
     bad_seed = copy.deepcopy(bundle)
@@ -245,7 +263,7 @@ def test_validate_evidence_bundle_rejects_tampering_and_metadata_drift():
     bad_schema = copy.deepcopy(bundle)
     bad_schema["schema_version"] = "arkhe.rsi.step_delta.v1"
     with pytest.raises(rsi_evidence.SchemaValidationError):
-        rsi_evidence.validate_evidence_bundle(bad_schema)
+        rsi_evidence.validate_evidence_bundle(legacy_v1, trusted_pubkeys=[TEST_PUBKEY_HEX])
 
     # 8. Empty steps rejected
     empty_steps = copy.deepcopy(bundle)
@@ -338,3 +356,101 @@ def test_diverging_synthetic_metrics_fail_construction_and_validation():
     forged["steps"][0]["delta_digest"] = rsi_evidence.blake3_hex(delta0)
     with pytest.raises(rsi_evidence.SchemaValidationError):
         rsi_evidence.validate_evidence_bundle(forged)
+
+
+def _rehash_and_resign_v2_bundle(bundle: dict) -> dict:
+    """Recompute all step digests, accumulator hashes, and Nostr BIP-340 signature."""
+    modulus = bundle["quasi_periodic_modulus"]
+    prev_hash = bytes(32)
+    winding_index = 0
+    delta_digests: list[str] = []
+
+    for rec in bundle["steps"]:
+        p = rec["payload"]
+        p["metric_delta_hash"] = rsi_evidence.compute_metric_delta_hash(
+            entropy_e6=p["entropy_e6"],
+            purity_e6=p["purity_e6"],
+            visibility_e6=p["visibility_e6"],
+            effective_rank_e6=p["effective_rank_e6"],
+            loss_delta_e6=p["loss_delta_e6"],
+            loss_e6=p["loss_e6"],
+            grad_norm_e6=p["grad_norm_e6"],
+            weight_norm_e6=p["weight_norm_e6"],
+        )
+        canonical = rsi_evidence.canonical_json_bytes(p)
+        delta_digest = rsi_evidence.blake3_hex(canonical)
+        delta_digests.append(delta_digest)
+        rec["delta_digest"] = delta_digest
+        rec["previous_accumulator_hash"] = prev_hash.hex()
+        winding_index = (winding_index + 1) % modulus
+        rec["winding_index"] = winding_index
+        next_hash = rsi_evidence.blake3.blake3(
+            prev_hash + winding_index.to_bytes(8, "big") + canonical
+        ).digest()
+        rec["accumulator_hash"] = next_hash.hex()
+        prev_hash = next_hash
+
+    final_hash_hex = prev_hash.hex()
+    bundle["final_accumulator_hash"] = final_hash_hex
+    content = rsi_evidence.parse_nostr_content(bundle["nostr_event"])
+    content["accumulator_hash"] = final_hash_hex
+    content["delta_bundle_digest"] = rsi_evidence.compute_delta_bundle_digest(delta_digests)
+    bundle["nostr_event"] = rsi_evidence.sign_nostr_event(
+        content,
+        TEST_NOSTR_PRIVKEY_HEX,
+        created_at=1770000100,
+        tags=bundle["nostr_event"]["tags"],
+        aux_rand=bytes(32),
+    )
+    return bundle
+
+
+def test_validate_evidence_bundle_rejects_signed_diverging_and_unphysical_payloads():
+    """Cryptographically valid signed bundles with diverging/unphysical metrics must be rejected."""
+    base = _generate_sample_bundle(steps=2)
+
+    # 1. Combined diverging payload: entropy=-999, loss=999999, grad_norm=1e9, effective_rank=-50
+    diverging = copy.deepcopy(base)
+    p1 = diverging["steps"][1]["payload"]
+    p1["entropy_e6"] = -999 * rsi_evidence.METRIC_SCALE
+    p1["loss_e6"] = 999_999 * rsi_evidence.METRIC_SCALE
+    p1["grad_norm_e6"] = 1_000_000_000 * rsi_evidence.METRIC_SCALE
+    p1["effective_rank_e6"] = -50 * rsi_evidence.METRIC_SCALE
+    _rehash_and_resign_v2_bundle(diverging)
+    with pytest.raises(rsi_evidence.SchemaValidationError):
+        rsi_evidence.validate_evidence_bundle(diverging)
+
+    # 2. Isolated negative effective_rank (-50)
+    bad_rank = copy.deepcopy(base)
+    bad_rank["steps"][0]["payload"]["effective_rank_e6"] = -50 * rsi_evidence.METRIC_SCALE
+    _rehash_and_resign_v2_bundle(bad_rank)
+    with pytest.raises(rsi_evidence.SchemaValidationError, match="effective_rank_e6"):
+        rsi_evidence.validate_evidence_bundle(bad_rank)
+
+    # 3. Isolated excessive gradient norm (1e9)
+    bad_grad = copy.deepcopy(base)
+    bad_grad["steps"][0]["payload"]["grad_norm_e6"] = 1_000_000_000 * rsi_evidence.METRIC_SCALE
+    _rehash_and_resign_v2_bundle(bad_grad)
+    with pytest.raises(rsi_evidence.SchemaValidationError, match="grad_norm_e6"):
+        rsi_evidence.validate_evidence_bundle(bad_grad)
+
+    # 4. Isolated exploding consecutive loss_e6 (even if loss_delta_e6 is forged to 0)
+    bad_loss = copy.deepcopy(base)
+    bad_loss["steps"][1]["payload"]["loss_e6"] = 999_999 * rsi_evidence.METRIC_SCALE
+    bad_loss["steps"][1]["payload"]["loss_delta_e6"] = 0
+    _rehash_and_resign_v2_bundle(bad_loss)
+    with pytest.raises(rsi_evidence.SchemaValidationError, match="consecutive loss delta"):
+        rsi_evidence.validate_evidence_bundle(bad_loss)
+
+    # 5. Out-of-range purity (> 1.0) and visibility (< 0.0)
+    bad_purity = copy.deepcopy(base)
+    bad_purity["steps"][0]["payload"]["purity_e6"] = rsi_evidence.METRIC_SCALE + 1
+    _rehash_and_resign_v2_bundle(bad_purity)
+    with pytest.raises(rsi_evidence.SchemaValidationError, match="purity_e6"):
+        rsi_evidence.validate_evidence_bundle(bad_purity)
+
+    bad_vis = copy.deepcopy(base)
+    bad_vis["steps"][0]["payload"]["visibility_e6"] = -1
+    _rehash_and_resign_v2_bundle(bad_vis)
+    with pytest.raises(rsi_evidence.SchemaValidationError, match="visibility_e6"):
+        rsi_evidence.validate_evidence_bundle(bad_vis)

@@ -8,11 +8,13 @@ Cross-links: [989.x, 989.y, 989.z, 989.x.1, 989.x.2, 989.x.3, 989.x.4, 970, 972,
 Deities: Zeus, Athena, Hermes, Hephaestus
 Status: CANONIZED_PROVISIONAL
 """
-import asyncio, hashlib, json, time
-from typing import Dict, List, Optional, Any, Set
+
+import asyncio
+import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
+from typing import Any, Dict, List, Optional, Set
 
 
 class SubstrateStatus(Enum):
@@ -81,7 +83,18 @@ class OrchestratorMetrics:
 class UnifiedOrchestrator:
     SUBSTRATE_ID = "989.w"
     SEAL = "989.w-UNIFIED-ORCHESTRATOR-F3A4B5C6D7E8F901"
-    MANAGED_SUBSTRATES = ["989.x", "989.x.1", "989.x.2", "989.x.3", "989.x.4", "989.y", "989.z", "970", "972", "964"]
+    MANAGED_SUBSTRATES = [
+        "989.x",
+        "989.x.1",
+        "989.x.2",
+        "989.x.3",
+        "989.x.4",
+        "989.y",
+        "989.z",
+        "970",
+        "972",
+        "964",
+    ]
 
     def __init__(self):
         self.substrates: Dict[str, Any] = {}
@@ -92,7 +105,9 @@ class UnifiedOrchestrator:
         self.is_running = False
         self._tasks: Set[asyncio.Task] = set()
         for sid in self.MANAGED_SUBSTRATES:
-            self.circuit_breakers[sid] = CircuitBreaker(substrate_id=sid, threshold=5, timeout_seconds=30)
+            self.circuit_breakers[sid] = CircuitBreaker(
+                substrate_id=sid, threshold=5, timeout_seconds=30
+            )
             self.health_checks[sid] = []
 
     def log(self, msg: str):
@@ -111,15 +126,32 @@ class UnifiedOrchestrator:
         instance = self.substrates.get(substrate_id)
         if not instance:
             lat = (time.time() - start) * 1000
-            return HealthCheck(substrate_id=substrate_id, timestamp=datetime.now(timezone.utc).isoformat(), latency_ms=lat, status=SubstrateStatus.OFFLINE, error="Not registered")
+            return HealthCheck(
+                substrate_id=substrate_id,
+                timestamp=datetime.now(timezone.utc).isoformat(),
+                latency_ms=lat,
+                status=SubstrateStatus.OFFLINE,
+                error="Not registered",
+            )
         try:
             if hasattr(instance, "generate_report"):
                 instance.generate_report()
             lat = (time.time() - start) * 1000
-            return HealthCheck(substrate_id=substrate_id, timestamp=datetime.now(timezone.utc).isoformat(), latency_ms=lat, status=SubstrateStatus.HEALTHY)
+            return HealthCheck(
+                substrate_id=substrate_id,
+                timestamp=datetime.now(timezone.utc).isoformat(),
+                latency_ms=lat,
+                status=SubstrateStatus.HEALTHY,
+            )
         except Exception as e:
             lat = (time.time() - start) * 1000
-            return HealthCheck(substrate_id=substrate_id, timestamp=datetime.now(timezone.utc).isoformat(), latency_ms=lat, status=SubstrateStatus.UNHEALTHY, error=str(e))
+            return HealthCheck(
+                substrate_id=substrate_id,
+                timestamp=datetime.now(timezone.utc).isoformat(),
+                latency_ms=lat,
+                status=SubstrateStatus.UNHEALTHY,
+                error=str(e),
+            )
 
     async def run_all_health_checks(self) -> Dict[str, HealthCheck]:
         results = {}
@@ -185,11 +217,15 @@ class UnifiedOrchestrator:
             method = getattr(instance, operation, None)
             if not method:
                 raise Exception(f"Operation {operation} not found on {substrate_id}")
-            result = await method(*args, **kwargs) if hasattr(method, '__await__') else method(*args, **kwargs)
+            result = (
+                await method(*args, **kwargs)
+                if hasattr(method, "__await__")
+                else method(*args, **kwargs)
+            )
             self.metrics.successful_requests += 1
             self.metrics.total_latency_ms += (time.time() - start) * 1000
             return result
-        except Exception as e:
+        except Exception:
             self.metrics.failed_requests += 1
             self.metrics.total_latency_ms += (time.time() - start) * 1000
             ck = await self.health_check(substrate_id)
@@ -214,9 +250,21 @@ class UnifiedOrchestrator:
         total = len(self.substrates)
         if total == 0:
             return
-        healthy = sum(1 for chk in self.health_checks.values() if chk and chk[-1].status == SubstrateStatus.HEALTHY)
-        degraded = sum(1 for chk in self.health_checks.values() if chk and chk[-1].status == SubstrateStatus.DEGRADED)
-        unhealthy = sum(1 for chk in self.health_checks.values() if chk and chk[-1].status == SubstrateStatus.UNHEALTHY)
+        healthy = sum(
+            1
+            for chk in self.health_checks.values()
+            if chk and chk[-1].status == SubstrateStatus.HEALTHY
+        )
+        degraded = sum(
+            1
+            for chk in self.health_checks.values()
+            if chk and chk[-1].status == SubstrateStatus.DEGRADED
+        )
+        unhealthy = sum(
+            1
+            for chk in self.health_checks.values()
+            if chk and chk[-1].status == SubstrateStatus.UNHEALTHY
+        )
         self.metrics.theosis = healthy / total
         self.metrics.entropy = (degraded + unhealthy) / total
         self.metrics.resilience = 1.0 - (unhealthy / total)
@@ -228,10 +276,25 @@ class UnifiedOrchestrator:
     def generate_report(self) -> str:
         self._compute_global_metrics()
         m = self.metrics
-        lines = [f"989.w-UNIFIED-ORCHESTRATOR", f"Theosis: {m.theosis:.4f} | Entropy: {m.entropy:.4f} | Resilience: {m.resilience:.4f}", f"Requests: {m.total_requests} (ok:{m.successful_requests} fail:{m.failed_requests})", f"Avg Latency: {m.avg_latency_ms:.2f}ms | Availability: {m.availability:.4f}", f"Circuit Breaks: {m.circuit_breaks} | Auto Heals: {m.auto_heals}"]
+        lines = [
+            "989.w-UNIFIED-ORCHESTRATOR",
+            f"Theosis: {m.theosis:.4f} | Entropy: {m.entropy:.4f} | Resilience: {m.resilience:.4f}",
+            f"Requests: {m.total_requests} (ok:{m.successful_requests} fail:{m.failed_requests})",
+            f"Avg Latency: {m.avg_latency_ms:.2f}ms | Availability: {m.availability:.4f}",
+            f"Circuit Breaks: {m.circuit_breaks} | Auto Heals: {m.auto_heals}",
+        ]
         for sid, cb in self.circuit_breakers.items():
-            lines.append(f"  {sid}: {cb.state.value.upper()} (f:{cb.failure_count} s:{cb.success_count})")
+            lines.append(
+                f"  {sid}: {cb.state.value.upper()} (f:{cb.failure_count} s:{cb.success_count})"
+            )
         return "\n".join(lines)
 
 
-__all__ = ["UnifiedOrchestrator", "HealthCheck", "CircuitBreaker", "OrchestratorMetrics", "SubstrateStatus", "CircuitState"]
+__all__ = [
+    "UnifiedOrchestrator",
+    "HealthCheck",
+    "CircuitBreaker",
+    "OrchestratorMetrics",
+    "SubstrateStatus",
+    "CircuitState",
+]

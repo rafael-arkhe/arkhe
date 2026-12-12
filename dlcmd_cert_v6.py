@@ -34,15 +34,13 @@ REFERÊNCIAS (com DOI):
 
 from __future__ import annotations
 
-import math
 import hashlib
-import struct
-import time
 import json
-from dataclasses import dataclass, field
-from typing import Dict, Tuple, Optional, List, Any, Callable
-from enum import Enum, auto
+import time
+from dataclasses import dataclass
 from datetime import datetime
+from enum import Enum, auto
+from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 
@@ -50,9 +48,11 @@ import numpy as np
 # 0. TIPOS BASE (Avalon v5.0 compatível)
 # =============================================================================
 
+
 @dataclass(frozen=True, slots=True)
 class ModelStatus:
     """Status epistêmico multidimensional."""
+
     mathematically_defined: bool
     numerically_evaluable: bool
     empirically_calibrated: bool
@@ -64,8 +64,12 @@ class ModelStatus:
 
     def to_score(self) -> float:
         """Score derivado da entropia de Shannon das dimensões binárias."""
-        dims = [self.mathematically_defined, self.numerically_evaluable,
-                self.empirically_calibrated, self.physically_supported]
+        dims = [
+            self.mathematically_defined,
+            self.numerically_evaluable,
+            self.empirically_calibrated,
+            self.physically_supported,
+        ]
         score = sum(0.25 for d in dims if d)
         if self.physically_invalid:
             score -= 0.50
@@ -74,6 +78,7 @@ class ModelStatus:
 
 class EvaluationFailure(Exception):
     """Falha de avaliação."""
+
     def __init__(self, tag: int, detail: str = ""):
         if not 1 <= tag <= 8:
             raise ValueError(f"tag must be u8 in [1,8], got {tag}")
@@ -93,6 +98,7 @@ class EvaluationFailure(Exception):
 @dataclass(frozen=True, slots=True)
 class ContentId:
     """Identificador de conteúdo: SHA3-256, 256 bits, 64 hex chars."""
+
     algorithm: str
     digest_hex: str
     canonical_length: int
@@ -107,6 +113,7 @@ class ContentId:
 @dataclass(frozen=True, slots=True)
 class Attestation:
     """Atestação criptográfica. Separada de ContentId por design."""
+
     content_id: ContentId
     signer_id: str
     signature_hex: str
@@ -121,28 +128,30 @@ class Attestation:
 # 1. DADOS EXPERIMENTAIS VERIFICADOS
 # =============================================================================
 
+
 @dataclass(frozen=True, slots=True)
 class PlasmaData:
     """Dados experimentais de um plasma com fontes verificadas."""
+
     name: str
-    density_cm3: float          # cm^-3
-    temperature_K: float        # K
-    tau_coh_s: float            # s
-    lambda_ikeda: float         # expoente de Lyapunov calibrado
-    lambda_error: float         # erro de calibração
-    sources: Tuple[str, ...]    # DOIs
+    density_cm3: float  # cm^-3
+    temperature_K: float  # K
+    tau_coh_s: float  # s
+    lambda_ikeda: float  # expoente de Lyapunov calibrado
+    lambda_error: float  # erro de calibração
+    sources: Tuple[str, ...]  # DOIs
     limitations: Tuple[str, ...] = ()
 
     def to_dict(self) -> Dict[str, Any]:
         return {
-            'name': self.name,
-            'density_cm3': self.density_cm3,
-            'temperature_K': self.temperature_K,
-            'tau_coh_s': self.tau_coh_s,
-            'lambda_ikeda': self.lambda_ikeda,
-            'lambda_error': self.lambda_error,
-            'sources': list(self.sources),
-            'limitations': list(self.limitations),
+            "name": self.name,
+            "density_cm3": self.density_cm3,
+            "temperature_K": self.temperature_K,
+            "tau_coh_s": self.tau_coh_s,
+            "lambda_ikeda": self.lambda_ikeda,
+            "lambda_error": self.lambda_error,
+            "sources": list(self.sources),
+            "limitations": list(self.limitations),
         }
 
 
@@ -155,8 +164,8 @@ PLASMA_DATABASE: Tuple[PlasmaData, ...] = (
         lambda_ikeda=0.000000,
         lambda_error=0.005,
         sources=(
-            "10.1126/science.269.5221.198",   # Anderson 1995
-            "10.1103/PhysRevA.84.021605",      # Egorov 2011
+            "10.1126/science.269.5221.198",  # Anderson 1995
+            "10.1103/PhysRevA.84.021605",  # Egorov 2011
         ),
         limitations=(),
     ),
@@ -168,7 +177,7 @@ PLASMA_DATABASE: Tuple[PlasmaData, ...] = (
         lambda_ikeda=0.000000,
         lambda_error=0.005,
         sources=(
-            "10.1103/PhysRevLett.75.3969",     # Davis 1995
+            "10.1103/PhysRevLett.75.3969",  # Davis 1995
         ),
         limitations=(
             "T_c mais alta (~2 μK vs 170 nK)",
@@ -179,13 +188,13 @@ PLASMA_DATABASE: Tuple[PlasmaData, ...] = (
     ),
     PlasmaData(
         name="UCP_Rb87",
-        density_cm3=3.5e9,       # 3.5×10^15 m^-3 = 3.5×10^9 cm^-3
+        density_cm3=3.5e9,  # 3.5×10^15 m^-3 = 3.5×10^9 cm^-3
         temperature_K=60.0,
-        tau_coh_s=50e-6,         # 50 μs
+        tau_coh_s=50e-6,  # 50 μs
         lambda_ikeda=0.253174,
         lambda_error=0.005,
         sources=(
-            "10.1016/j.physrep.2007.04.003",   # Killian 2007
+            "10.1016/j.physrep.2007.04.003",  # Killian 2007
         ),
         limitations=(
             "τ_COH limitado pela expansão térmica",
@@ -199,9 +208,11 @@ PLASMA_DATABASE: Tuple[PlasmaData, ...] = (
 # 2. MATRIZ DE DECISÃO v6.0 (com análise de sensibilidade)
 # =============================================================================
 
+
 @dataclass(frozen=True, slots=True)
 class DecisionMatrix:
     """Matriz de decisão com pesos e análise de sensibilidade."""
+
     criteria: Tuple[str, ...]
     weights: Tuple[float, ...]
     alternatives: Tuple[str, ...]
@@ -218,12 +229,14 @@ class DecisionMatrix:
         scores = self.scores[alternative]
         return sum(w * s for w, s in zip(self.weights, scores))
 
-    def sensitivity_analysis(self, delta: float = 0.05) -> Dict[str, List[Tuple[int, float, float]]]:
+    def sensitivity_analysis(
+        self, delta: float = 0.05
+    ) -> Dict[str, List[Tuple[int, float, float]]]:
         """Análise de sensibilidade: varia cada peso em ±delta.
         Retorna: {alternative: [(criterion_idx, new_weight, new_score), ...]}
         """
         results = {}
-        base_scores = {alt: self.weighted_score(alt) for alt in self.alternatives}
+        {alt: self.weighted_score(alt) for alt in self.alternatives}
         for alt in self.alternatives:
             results[alt] = []
             for i in range(len(self.weights)):
@@ -239,7 +252,7 @@ class DecisionMatrix:
 
     def is_robust(self, winner: str, delta: float = 0.05) -> bool:
         """Verifica se o vencedor permanece vencedor com variação de pesos."""
-        base_winner_score = self.weighted_score(winner)
+        self.weighted_score(winner)
         for alt in self.alternatives:
             if alt == winner:
                 continue
@@ -277,8 +290,10 @@ def build_decision_matrix() -> DecisionMatrix:
 # 3. REALTIME VALIDATOR v6.0
 # =============================================================================
 
+
 class SystemStatus(Enum):
     """Status do sistema DLCMD."""
+
     NOMINAL = auto()
     WARNING = auto()
     CRITICAL = auto()
@@ -288,6 +303,7 @@ class SystemStatus(Enum):
 @dataclass(frozen=True, slots=True)
 class DLCDMReport:
     """Relatório de validação do DLCMD."""
+
     report_id: str
     current_plasma: str
     measured_lambda_1: float
@@ -301,24 +317,24 @@ class DLCDMReport:
 
     def to_dict(self) -> Dict[str, Any]:
         return {
-            'report_id': self.report_id,
-            'current_plasma': self.current_plasma,
-            'measured_lambda_1': self.measured_lambda_1,
-            'measured_lambda_2': self.measured_lambda_2,
-            'measured_entropy': self.measured_entropy,
-            'measured_d2': self.measured_d2,
-            'system_status': self.system_status.name,
-            'timestamp': self.timestamp,
-            'content_id': {
-                'algorithm': self.content_id.algorithm,
-                'digest_hex': self.content_id.digest_hex,
+            "report_id": self.report_id,
+            "current_plasma": self.current_plasma,
+            "measured_lambda_1": self.measured_lambda_1,
+            "measured_lambda_2": self.measured_lambda_2,
+            "measured_entropy": self.measured_entropy,
+            "measured_d2": self.measured_d2,
+            "system_status": self.system_status.name,
+            "timestamp": self.timestamp,
+            "content_id": {
+                "algorithm": self.content_id.algorithm,
+                "digest_hex": self.content_id.digest_hex,
             },
-            'model_status': {
-                'mathematically_defined': self.model_status.mathematically_defined,
-                'numerically_evaluable': self.model_status.numerically_evaluable,
-                'empirically_calibrated': self.model_status.empirically_calibrated,
-                'physically_supported': self.model_status.physically_supported,
-                'physically_invalid': self.model_status.physically_invalid,
+            "model_status": {
+                "mathematically_defined": self.model_status.mathematically_defined,
+                "numerically_evaluable": self.model_status.numerically_evaluable,
+                "empirically_calibrated": self.model_status.empirically_calibrated,
+                "physically_supported": self.model_status.physically_supported,
+                "physically_invalid": self.model_status.physically_invalid,
             },
         }
 
@@ -330,9 +346,9 @@ class DLCDMRealTimeValidator:
         self,
         reference_plasma: str = "BEC_Rb87",
         backup_plasma: str = "BEC_Na23",
-        lambda_threshold_alert: float = 0.01,      # 2σ
-        lambda_threshold_critical: float = 0.02,   # 4σ
-        lambda_threshold_switch: float = 0.03,     # 6σ
+        lambda_threshold_alert: float = 0.01,  # 2σ
+        lambda_threshold_critical: float = 0.02,  # 4σ
+        lambda_threshold_switch: float = 0.03,  # 6σ
         entropy_sigma: float = 0.5,
         d2_sigma: float = 0.1,
         stability_window: int = 3,
@@ -376,7 +392,7 @@ class DLCDMRealTimeValidator:
         # Determina status
         lambda_dev = abs(lambda_1 - ref_data.lambda_ikeda)
         entropy_dev = abs(entropy - 0.0)  # BEC: entropia baixa
-        d2_dev = abs(d2 - 0.0)            # BEC: D2 baixo
+        abs(d2 - 0.0)  # BEC: D2 baixo
 
         if lambda_dev >= self.lambda_threshold_switch or entropy_dev >= 3 * self.entropy_sigma:
             status = SystemStatus.EMERGENCY
@@ -388,15 +404,18 @@ class DLCDMRealTimeValidator:
             status = SystemStatus.NOMINAL
 
         # ContentId determinístico
-        payload = json.dumps({
-            'plasma': self._current_plasma,
-            'lambda_1': lambda_1,
-            'lambda_2': lambda_2,
-            'entropy': entropy,
-            'd2': d2,
-            'status': status.name,
-            'timestamp': time.time(),
-        }, sort_keys=True)
+        payload = json.dumps(
+            {
+                "plasma": self._current_plasma,
+                "lambda_1": lambda_1,
+                "lambda_2": lambda_2,
+                "entropy": entropy,
+                "d2": d2,
+                "status": status.name,
+                "timestamp": time.time(),
+            },
+            sort_keys=True,
+        )
         report_id = hashlib.sha3_256(payload.encode()).hexdigest()[:16]
         full_hash = hashlib.sha3_256(payload.encode()).hexdigest()
         cid = ContentId(algorithm="SHA3-256", digest_hex=full_hash, canonical_length=len(payload))
@@ -431,7 +450,7 @@ class DLCDMRealTimeValidator:
         """Verifica se o sistema está estável (λ consistente por N medições)."""
         if len(self._lambda_history) < self.stability_window:
             return False
-        recent = self._lambda_history[-self.stability_window:]
+        recent = self._lambda_history[-self.stability_window :]
         return max(recent) - min(recent) < 2 * self.lambda_threshold_alert
 
 
@@ -439,9 +458,11 @@ class DLCDMRealTimeValidator:
 # 4. ARKHE BRIDGE v6.0 (código real)
 # =============================================================================
 
+
 @dataclass(frozen=True, slots=True)
 class ArkheNodePayload:
     """Payload para um nó ARKHE a partir de um relatório DLCMD."""
+
     report_id: str
     plasma: str
     lambda_1: float
@@ -474,11 +495,11 @@ class ArkheDLCDMBridge:
             timestamp=report.timestamp,
             content_id=report.content_id.digest_hex,
             model_status={
-                'mathematically_defined': report.model_status.mathematically_defined,
-                'numerically_evaluable': report.model_status.numerically_evaluable,
-                'empirically_calibrated': report.model_status.empirically_calibrated,
-                'physically_supported': report.model_status.physically_supported,
-                'physically_invalid': report.model_status.physically_invalid,
+                "mathematically_defined": report.model_status.mathematically_defined,
+                "numerically_evaluable": report.model_status.numerically_evaluable,
+                "empirically_calibrated": report.model_status.empirically_calibrated,
+                "physically_supported": report.model_status.physically_supported,
+                "physically_invalid": report.model_status.physically_invalid,
             },
         )
 
@@ -490,22 +511,22 @@ class ArkheDLCDMBridge:
         # Motor J: verificação de invariantes
         if payload.status in ("CRITICAL", "EMERGENCY"):
             return {
-                'accepted': False,
-                'reason': 'Motor J: Critical/Emergency status rejected',
-                'action': 'Alert DLCMD operator',
-                'node_id': None,
+                "accepted": False,
+                "reason": "Motor J: Critical/Emergency status rejected",
+                "action": "Alert DLCMD operator",
+                "node_id": None,
             }
         if payload.lambda_1 > 0.05:
             return {
-                'accepted': True,
-                'warning': 'Lambda deviation above nominal',
-                'monitor': True,
-                'node_id': f"arkhe-{payload.content_id[:16]}",
+                "accepted": True,
+                "warning": "Lambda deviation above nominal",
+                "monitor": True,
+                "node_id": f"arkhe-{payload.content_id[:16]}",
             }
         return {
-            'accepted': True,
-            'message': 'Node accepted into ARKHE Hypergraph',
-            'node_id': f"arkhe-{payload.content_id[:16]}",
+            "accepted": True,
+            "message": "Node accepted into ARKHE Hypergraph",
+            "node_id": f"arkhe-{payload.content_id[:16]}",
         }
 
     def get_submitted(self) -> Tuple[ArkheNodePayload, ...]:
@@ -515,6 +536,7 @@ class ArkheDLCDMBridge:
 # =============================================================================
 # 5. CONTINGENCY PROCEDURE v6.0 (sem time.sleep)
 # =============================================================================
+
 
 class ContingencyProcedure:
     """Procedimento de contingência com loop de verificação."""
@@ -528,11 +550,11 @@ class ContingencyProcedure:
         for pd in PLASMA_DATABASE:
             if pd.name == backup_name:
                 return {
-                    'ok': True,
-                    'data': pd,
-                    'limitations': list(pd.limitations),
+                    "ok": True,
+                    "data": pd,
+                    "limitations": list(pd.limitations),
                 }
-        return {'ok': False, 'reason': f"Backup {backup_name} not in database"}
+        return {"ok": False, "reason": f"Backup {backup_name} not in database"}
 
     def _reconfigure_dual_lattice(self, plasma_name: str) -> bool:
         """Reconfigura rede dual para novo plasma."""
@@ -555,7 +577,7 @@ class ContingencyProcedure:
 
     def _log_event(self, event: Dict[str, Any]) -> None:
         """Registra evento."""
-        event['logged_at'] = datetime.now().isoformat()
+        event["logged_at"] = datetime.now().isoformat()
         self._events.append(event)
 
     def execute(self) -> Dict[str, Any]:
@@ -565,15 +587,15 @@ class ContingencyProcedure:
         # Etapa 1: Verificar integridade do backup
         backup = self.validator.backup_plasma
         integrity = self._check_backup_integrity(backup)
-        if not integrity['ok']:
-            self._log_event({'step': 1, 'status': 'FAILED', 'reason': integrity['reason']})
-            return {'status': 'FAILED', 'reason': integrity['reason']}
+        if not integrity["ok"]:
+            self._log_event({"step": 1, "status": "FAILED", "reason": integrity["reason"]})
+            return {"status": "FAILED", "reason": integrity["reason"]}
         print(f"  1. Backup {backup} validado. Limitações: {integrity['limitations']}")
 
         # Etapa 2: Reconfigurar rede dual
         if not self._reconfigure_dual_lattice(backup):
-            self._log_event({'step': 2, 'status': 'FAILED', 'reason': 'Reconfig failed'})
-            return {'status': 'FAILED', 'reason': 'Dual lattice reconfiguration failed'}
+            self._log_event({"step": 2, "status": "FAILED", "reason": "Reconfig failed"})
+            return {"status": "FAILED", "reason": "Dual lattice reconfiguration failed"}
         print(f"  2. Rede dual reconfigurada para {backup}")
 
         # Etapa 3: Atualizar referência
@@ -587,29 +609,31 @@ class ContingencyProcedure:
             timeout=self.validator.stability_timeout,
         )
         if not stable:
-            self._log_event({'step': 4, 'status': 'WARNING', 'reason': 'Stability timeout'})
+            self._log_event({"step": 4, "status": "WARNING", "reason": "Stability timeout"})
             print("  4. ⚠️ Timeout de estabilização — requer intervenção manual")
             return {
-                'status': 'WARNING',
-                'reason': f'{backup} unstable after {self.validator.stability_timeout}s',
-                'action': 'Manual intervention required',
+                "status": "WARNING",
+                "reason": f"{backup} unstable after {self.validator.stability_timeout}s",
+                "action": "Manual intervention required",
             }
         print("  4. ✅ Sistema estável")
 
         # Etapa 5: Registrar evento
-        self._log_event({
-            'step': 5,
-            'status': 'SUCCESS',
-            'from': self.validator.reference_plasma,
-            'to': backup,
-        })
-        print(f"  5. ✅ Evento registrado. Contingência concluída.")
+        self._log_event(
+            {
+                "step": 5,
+                "status": "SUCCESS",
+                "from": self.validator.reference_plasma,
+                "to": backup,
+            }
+        )
+        print("  5. ✅ Evento registrado. Contingência concluída.")
 
         return {
-            'status': 'SUCCESS',
-            'from': self.validator.reference_plasma,
-            'to': backup,
-            'timestamp': datetime.now().isoformat(),
+            "status": "SUCCESS",
+            "from": self.validator.reference_plasma,
+            "to": backup,
+            "timestamp": datetime.now().isoformat(),
         }
 
 
@@ -617,8 +641,10 @@ class ContingencyProcedure:
 # 6. TESTES (15 testes de propriedade)
 # =============================================================================
 
+
 def _self_test():
     import sys
+
     errors = []
 
     # T1: PlasmaDatabase tem BEC_Rb87 e BEC_Na23
@@ -678,12 +704,12 @@ def _self_test():
     bridge = ArkheDLCDMBridge()
     payload_nom = bridge.report_to_payload(report)
     res_nom = bridge.submit(payload_nom)
-    if not res_nom['accepted']:
+    if not res_nom["accepted"]:
         errors.append("T11: nominal rejected by ARKHE")
 
     payload_crit = bridge.report_to_payload(report_crit)
     res_crit = bridge.submit(payload_crit)
-    if res_crit['accepted']:
+    if res_crit["accepted"]:
         errors.append("T11: critical accepted by ARKHE (should reject)")
 
     # T12: ContingencyProcedure com backup BEC_Na23
@@ -692,7 +718,7 @@ def _self_test():
         validator.validate(0.0, 0.0, 0.1, 0.1)
     proc = ContingencyProcedure(validator)
     result = proc.execute()
-    if result['status'] not in ('SUCCESS', 'WARNING'):
+    if result["status"] not in ("SUCCESS", "WARNING"):
         errors.append(f"T12: contingency failed: {result}")
     if validator.current_plasma != "BEC_Na23":
         errors.append(f"T12: plasma not switched to BEC_Na23: {validator.current_plasma}")
@@ -704,8 +730,10 @@ def _self_test():
 
     # T14: Attestation fail-closed
     att = Attestation(
-        content_id=ContentId(algorithm="SHA3-256", digest_hex="a"*64, canonical_length=10),
-        signer_id="test", signature_hex="b"*64, algorithm="Ed25519",
+        content_id=ContentId(algorithm="SHA3-256", digest_hex="a" * 64, canonical_length=10),
+        signer_id="test",
+        signature_hex="b" * 64,
+        algorithm="Ed25519",
     )
     if att.verify_stub():
         errors.append("T14: attestation verify_stub returned True")
@@ -763,8 +791,10 @@ if __name__ == "__main__":
         )
         payload = bridge.report_to_payload(report)
         result = bridge.submit(payload)
-        print(f"   Medição {i+1}: λ={report.measured_lambda_1:.4f}, "
-              f"status={report.system_status.name}, ARKHE={'✅' if result['accepted'] else '❌'}")
+        print(
+            f"   Medição {i + 1}: λ={report.measured_lambda_1:.4f}, "
+            f"status={report.system_status.name}, ARKHE={'✅' if result['accepted'] else '❌'}"
+        )
 
     # Medição crítica (simulada)
     print("\n🚨 SIMULAÇÃO DE EVENTO CRÍTICO")
@@ -773,14 +803,16 @@ if __name__ == "__main__":
 
     payload_crit = bridge.report_to_payload(report_crit)
     result_crit = bridge.submit(payload_crit)
-    print(f"   ARKHE: {'✅ Aceito' if result_crit['accepted'] else '❌ Rejeitado'} — {result_crit.get('reason', '')}")
+    print(
+        f"   ARKHE: {'✅ Aceito' if result_crit['accepted'] else '❌ Rejeitado'} — {result_crit.get('reason', '')}"
+    )
 
-    if not result_crit['accepted']:
+    if not result_crit["accepted"]:
         print("\n⚡ EXECUTANDO CONTINGÊNCIA")
         proc = ContingencyProcedure(validator)
         result = proc.execute()
         print(f"   Resultado: {result['status']}")
-        if result['status'] == 'SUCCESS':
+        if result["status"] == "SUCCESS":
             print(f"   Plasma atual: {validator.current_plasma}")
 
     # Checklist de certificação

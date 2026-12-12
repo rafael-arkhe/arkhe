@@ -1,6 +1,5 @@
-from pathlib import Path
 import re
-
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 MODULE = ROOT / "substrate_248" / "powershell" / "ArkheRegistry.psm1"
@@ -35,14 +34,14 @@ def test_required_cmdlets_are_exported():
 
 def test_policy_and_registry_roots_are_canonical():
     text = MODULE.read_text(encoding="utf-8")
-    assert 'HKLM:\\SOFTWARE\\ARKHE' in text
-    assert 'HKLM:\\SOFTWARE\\Policies\\ARKHE' in text
+    assert "HKLM:\\SOFTWARE\\ARKHE" in text
+    assert "HKLM:\\SOFTWARE\\Policies\\ARKHE" in text
     assert '"/etc/arkhe"' in text
 
 
 def test_msi_snapshots_are_registered_under_installer_key():
     text = MODULE.read_text(encoding="utf-8")
-    assert 'Installer\\Snapshots\\$Version' in text
+    assert "Installer\\Snapshots\\$Version" in text
     assert '"CurrentVersion"' in text
     assert '"RollbackUtc"' in text
 
