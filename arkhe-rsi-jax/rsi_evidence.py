@@ -80,9 +80,7 @@ def scale_metric(value: float) -> int:
         raise SchemaValidationError(f"Non-finite metric value cannot be serialized: {value!r}")
     scaled_float = fval * METRIC_SCALE
     if not math.isfinite(scaled_float):
-        raise SchemaValidationError(
-            f"Scaled metric value overflows finite float range: {value!r}"
-        )
+        raise SchemaValidationError(f"Scaled metric value overflows finite float range: {value!r}")
     scaled = int(round(scaled_float))
     if scaled < I64_MIN or scaled > I64_MAX:
         raise SchemaValidationError(

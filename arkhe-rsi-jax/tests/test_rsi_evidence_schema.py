@@ -170,4 +170,3 @@ def test_compute_nostr_state_digest_halfway_parity_vector():
         visibility=2.5e-6,
     )
     assert digest == "51c7172271eb89fbbb39eaac0c1f8e31004d872444606f8091a422e19320e352"
-
