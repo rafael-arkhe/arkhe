@@ -2,10 +2,9 @@
 resolver = "2"
 members = [
     "kernel",
-    "kernel/cmd/arkhe",
-    "kernel/bindings/cli",
     "kernel/bindings/python",
-    "kernel/bindings/wasm", "projects/arkhe-sagemaker-proxy",
+    "kernel/bindings/wasm",
+    "projects/arkhe-sagemaker-proxy",
 ]
 
 [workspace.package]

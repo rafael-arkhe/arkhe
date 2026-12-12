@@ -16,6 +16,9 @@ members = [
     "packages/arkhe-neurogenesis",
     "packages/arkhe-recurrency",
     "packages/arkhe-recurrency-temporal",
+    # LEGADO (ilha gRPC fora do caminho canônico da AGI): mantido apenas por
+    # compatibilidade histórica. O runtime canônico de produção da AGI está em
+    # `arkhe-chain/orchestration/arkhe-runtime`.
     "packages/arkhe-recurrency-daemon",
     "packages/arkhe-thz-sensor",
     "packages/arkhe-buzz-bridge",
@@ -25,7 +28,8 @@ members = [
     # Deep-space Delay/Disruption Tolerant Networking agent (BPv7 + CGR + RaptorQ)
     "packages/arkhe-ia-dtn",
     "packages/arkhe-buzz",
-    # 491-AGI-CORTEX service stack
+    # LEGADO (ilha gRPC 491-AGI-CORTEX fora do caminho canônico da AGI):
+    # substituído pelo runtime canônico `arkhe-chain/orchestration/arkhe-runtime`.
     "services/safe-core",
     # Telegraph ξM-field observability bridge (Chladni Cloud / Cathedral v26.5 dashboard)
     "packages/arkhe-observability",

@@ -1,3 +1,7 @@
+# Nota de arquitetura: o binário canônico de produção da AGI está consolidado em
+# `arkhe-chain/orchestration/arkhe-runtime`. Este workspace mantém as ferramentas
+# offline de verificação (`arkhe-cli`, `arkhe-mcp`, `arkhe-verify`) e a ponte
+# formal Lean 4 (`arkhe-agi-lean-bridge`).
 [workspace]
 members = [
     "crates/arkhe-safe-core",
