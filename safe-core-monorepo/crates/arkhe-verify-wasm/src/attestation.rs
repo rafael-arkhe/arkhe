@@ -689,8 +689,7 @@ mod tests {
     #[test]
     fn v2_pqc_attestation_with_consistency_and_set_passes_and_detects_tampering() {
         use crate::set::canonical_rekor_set_payload;
-        use fips204::ml_dsa_65;
-        use fips204::traits::{KeyGen, SerDes, Signer as PqcSigner};
+        use arkhe_pqc_core::keygen_ml_dsa_65_from_seed;
 
         let leaves: Vec<Vec<u8>> = (0..6)
             .map(|i| format!("pqc-artifact-{i}").into_bytes())
@@ -716,33 +715,27 @@ mod tests {
             tree_size,
         );
 
-        let (pk1, sk1) = ml_dsa_65::KG::keygen_from_seed(&[11u8; 32]);
-        let (pk2, sk2) = ml_dsa_65::KG::keygen_from_seed(&[12u8; 32]);
-        let (pk3, sk3) = ml_dsa_65::KG::keygen_from_seed(&[13u8; 32]);
-        let (pk_log, sk_log) = ml_dsa_65::KG::keygen_from_seed(&[14u8; 32]);
+        let (pk1, sk1) = keygen_ml_dsa_65_from_seed(&[11u8; 32]);
+        let (pk2, sk2) = keygen_ml_dsa_65_from_seed(&[12u8; 32]);
+        let (pk3, sk3) = keygen_ml_dsa_65_from_seed(&[13u8; 32]);
+        let (pk_log, sk_log) = keygen_ml_dsa_65_from_seed(&[14u8; 32]);
 
-        let sig1 = sk1
-            .try_sign_with_seed(&[1u8; 32], &subject, &[])
-            .expect("sig1");
-        let sig2 = sk2
-            .try_sign_with_seed(&[2u8; 32], &subject, &[])
-            .expect("sig2");
-        let sig3 = sk3
-            .try_sign_with_seed(&[3u8; 32], &subject, &[])
-            .expect("sig3");
+        let sig1 = sk1.sign_deterministic(&subject, &[]).expect("sig1");
+        let sig2 = sk2.sign_deterministic(&subject, &[]).expect("sig2");
+        let sig3 = sk3.sign_deterministic(&subject, &[]).expect("sig3");
 
         let payload_b64 = base64_encode(&payload);
         let set_payload =
             canonical_rekor_set_payload(&payload_b64, 1_700_000_050, "pqc-log", leaf_index)
                 .expect("set payload");
         let set_sig = sk_log
-            .try_sign_with_seed(&[4u8; 32], &set_payload, &[])
+            .sign_deterministic(&set_payload, &[])
             .expect("set sig");
 
-        let pk1_hex = encode_hex(&pk1.into_bytes());
-        let pk2_hex = encode_hex(&pk2.into_bytes());
-        let pk3_hex = encode_hex(&pk3.into_bytes());
-        let pk_log_hex = encode_hex(&pk_log.into_bytes());
+        let pk1_hex = encode_hex(&pk1.to_bytes());
+        let pk2_hex = encode_hex(&pk2.to_bytes());
+        let pk3_hex = encode_hex(&pk3.to_bytes());
+        let pk_log_hex = encode_hex(&pk_log.to_bytes());
 
         let trust_root_json =
             serde_json::json!([pk1_hex, pk2_hex, pk3_hex, pk_log_hex,]).to_string();
@@ -1383,8 +1376,7 @@ mod tests {
     #[test]
     fn stage6_rekor_set_rejects_v1_classic_downgrade_on_v2_pqc_attestation() {
         use crate::set::canonical_rekor_set_payload;
-        use fips204::ml_dsa_65;
-        use fips204::traits::{KeyGen, SerDes, Signer as PqcSigner};
+        use arkhe_pqc_core::keygen_ml_dsa_65_from_seed;
 
         let leaves: Vec<Vec<u8>> = (0..5)
             .map(|i| format!("artifact-{i}").into_bytes())
@@ -1406,19 +1398,13 @@ mod tests {
             tree_size,
         );
 
-        let (pk1, sk1) = ml_dsa_65::KG::keygen_from_seed(&[21u8; 32]);
-        let (pk2, sk2) = ml_dsa_65::KG::keygen_from_seed(&[22u8; 32]);
-        let (pk3, sk3) = ml_dsa_65::KG::keygen_from_seed(&[23u8; 32]);
+        let (pk1, sk1) = keygen_ml_dsa_65_from_seed(&[21u8; 32]);
+        let (pk2, sk2) = keygen_ml_dsa_65_from_seed(&[22u8; 32]);
+        let (pk3, sk3) = keygen_ml_dsa_65_from_seed(&[23u8; 32]);
 
-        let sig1 = sk1
-            .try_sign_with_seed(&[1u8; 32], &subject, &[])
-            .expect("sig1");
-        let sig2 = sk2
-            .try_sign_with_seed(&[2u8; 32], &subject, &[])
-            .expect("sig2");
-        let sig3 = sk3
-            .try_sign_with_seed(&[3u8; 32], &subject, &[])
-            .expect("sig3");
+        let sig1 = sk1.sign_deterministic(&subject, &[]).expect("sig1");
+        let sig2 = sk2.sign_deterministic(&subject, &[]).expect("sig2");
+        let sig3 = sk3.sign_deterministic(&subject, &[]).expect("sig3");
 
         // Chave Ed25519 confiável assinando um SET `v1-classic` para o mesmo payload e índice.
         let classic_log_sk = signing_key(5);
@@ -1429,9 +1415,9 @@ mod tests {
                 .expect("set payload");
         let classic_set_sig = classic_log_sk.sign(&set_payload).to_bytes();
 
-        let pk1_hex = encode_hex(&pk1.into_bytes());
-        let pk2_hex = encode_hex(&pk2.into_bytes());
-        let pk3_hex = encode_hex(&pk3.into_bytes());
+        let pk1_hex = encode_hex(&pk1.to_bytes());
+        let pk2_hex = encode_hex(&pk2.to_bytes());
+        let pk3_hex = encode_hex(&pk3.to_bytes());
 
         let trust_root = TrustRoot::parse(
             &serde_json::json!([pk1_hex, pk2_hex, pk3_hex, classic_log_pk_hex]).to_string(),

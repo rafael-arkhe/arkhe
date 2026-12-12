@@ -107,8 +107,8 @@ fn perfect_tree_root(leaf_hashes: &[[u8; BLAKE3_LEN]]) -> [u8; BLAKE3_LEN] {
     let mut level = leaf_hashes.to_vec();
     while level.len() > 1 {
         let mut next = Vec::with_capacity(level.len() / 2);
-        for pair in level.as_chunks::<2>().0 {
-            next.push(mmr_node_hash(&pair[0], &pair[1]));
+        for [left, right] in level.as_chunks::<2>().0 {
+            next.push(mmr_node_hash(left, right));
         }
         level = next;
     }
@@ -175,8 +175,8 @@ pub fn mmr_inclusion_proof_from_leaves(
         let sibling_pos = pos ^ 1;
         proof.extend_from_slice(&level[sibling_pos]);
         let mut next = Vec::with_capacity(level.len() / 2);
-        for pair in level.as_chunks::<2>().0 {
-            next.push(mmr_node_hash(&pair[0], &pair[1]));
+        for [left, right] in level.as_chunks::<2>().0 {
+            next.push(mmr_node_hash(left, right));
         }
         level = next;
         pos /= 2;
@@ -587,11 +587,27 @@ mod tests {
             .collect();
         let peaks = compute_mmr_peaks(&leaves);
         assert_eq!(peaks.len(), 2);
-        let root = bag_mmr_peaks(&peaks);
+        let root = compute_mmr_root(&leaves);
         assert!(verify_mmr_consistency(&leaves, &peaks, &root).is_ok());
 
         let mut tampered = leaves.clone();
-        tampered[3][0] ^= 0x01;
+        tampered[5][0] ^= 0x01;
         assert!(verify_mmr_consistency(&tampered, &peaks, &root).is_err());
+    }
+
+    #[test]
+    fn attestation_mmr_inclusion_and_consistency_roundtrip() {
+        let leaves: Vec<Vec<u8>> = (0..7u32)
+            .map(|i| format!("leaf-{i}").into_bytes())
+            .collect();
+        let root_3 = crate::encoding::encode_hex(&mmr_root_from_leaves(&leaves[..3]));
+        let root_7 = crate::encoding::encode_hex(&mmr_root_from_leaves(&leaves));
+
+        let proof = mmr_inclusion_proof_from_leaves(&leaves, 4).expect("inclusion proof");
+        assert!(verify_mmr_inclusion_inner(&leaves[4], 4, 7, &proof, &root_7).is_ok());
+        assert!(verify_mmr_inclusion_inner(b"tampered", 4, 7, &proof, &root_7).is_err());
+
+        let cons = mmr_consistency_proof_from_leaves(&leaves, 3).expect("consistency proof");
+        assert!(verify_mmr_consistency_inner(3, 7, &root_3, &root_7, &cons).is_ok());
     }
 }

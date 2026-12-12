@@ -188,6 +188,8 @@ tokio = { version = "1", features = ["full"] }
 thiserror = "1"
 tracing = "0.1"
 tracing-subscriber = "0.3"
+# Núcleo PQC compartilhado entre safe-core-monorepo e arkhe-monorepo (FIPS 203/204).
+arkhe-pqc-core = { path = "../safe-core-monorepo/crates/arkhe-pqc-core", version = "0.1.0", default-features = false }
 sha3 = "0.10"
 zeroize = { version = "1.7", features = ["derive"] }
 

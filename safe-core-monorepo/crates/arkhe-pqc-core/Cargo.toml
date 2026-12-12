@@ -1,0 +1,31 @@
+[package]
+name = "arkhe-pqc-core"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+description = "Núcleo compartilhado de criptografia pós-quântica (FIPS 204 ML-DSA-65/87 e FIPS 203 ML-KEM-768/1024) em Rust puro para os workspaces Arkhe"
+license.workspace = true
+repository.workspace = true
+keywords = ["pqc", "post-quantum", "ml-dsa", "ml-kem", "fips204"]
+categories = ["cryptography"]
+
+[features]
+default = ["verify-only", "ml-dsa-65"]
+# Verificação sem RNG do sistema operacional (compatível com wasm32-unknown-unknown).
+verify-only = []
+# Geração de chaves e assinatura com CSPRNG do sistema operacional.
+sign = ["fips204/default-rng"]
+# Encapsulamento de chaves FIPS 203 (ML-KEM-768 e ML-KEM-1024).
+kem = ["dep:fips203", "fips203/default-rng", "fips203/ml-kem-768", "fips203/ml-kem-1024"]
+# Parâmetro FIPS 204 ML-DSA-65.
+ml-dsa-65 = ["fips204/ml-dsa-65"]
+# Parâmetro FIPS 204 ML-DSA-87.
+ml-dsa-87 = ["fips204/ml-dsa-87"]
+
+[dependencies]
+fips204 = { version = "0.4", default-features = false }
+fips203 = { version = "0.4", default-features = false, optional = true }
+thiserror = "1.0"
+
+[lints]
+workspace = true

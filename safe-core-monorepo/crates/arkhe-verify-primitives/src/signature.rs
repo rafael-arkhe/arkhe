@@ -3,9 +3,8 @@
 
 use std::fmt;
 
+use arkhe_pqc_core::{MlDsa65PublicKey, PqcError, ML_DSA_65_PK_LEN, ML_DSA_65_SIG_LEN};
 use ed25519_dalek::{Signature, VerifyingKey};
-use fips204::ml_dsa_65;
-use fips204::traits::{SerDes, Verifier as MlDsaVerifier};
 
 /// Length of an Ed25519 public key in bytes.
 pub const ED25519_PUBLIC_KEY_LEN: usize = 32;
@@ -14,10 +13,10 @@ pub const ED25519_PUBLIC_KEY_LEN: usize = 32;
 pub const ED25519_SIGNATURE_LEN: usize = 64;
 
 /// Length of an ML-DSA-65 (NIST FIPS 204) public key in bytes.
-pub const ML_DSA_65_PUBLIC_KEY_LEN: usize = ml_dsa_65::PK_LEN;
+pub const ML_DSA_65_PUBLIC_KEY_LEN: usize = ML_DSA_65_PK_LEN;
 
 /// Length of an ML-DSA-65 (NIST FIPS 204) signature in bytes.
-pub const ML_DSA_65_SIGNATURE_LEN: usize = ml_dsa_65::SIG_LEN;
+pub const ML_DSA_65_SIGNATURE_LEN: usize = ML_DSA_65_SIG_LEN;
 
 /// Legacy empty FIPS 204 context (`&[]`) retained during transition for
 /// signatures already emitted by `arkhe-crypto-pqc` and `arkhe-verify-wasm`.
@@ -110,6 +109,12 @@ impl Fips204Context {
     }
 }
 
+impl AsRef<[u8]> for Fips204Context {
+    fn as_ref(&self) -> &[u8] {
+        self.as_bytes()
+    }
+}
+
 /// Error returned when parsing keys or verifying Ed25519 / ML-DSA-65 signatures.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SignatureError {
@@ -191,20 +196,13 @@ pub fn verify_ed25519_strict(
 }
 
 /// Parses an ML-DSA-65 (NIST FIPS 204) public key from raw bytes.
-pub fn parse_ml_dsa_65_public_key(
-    key_bytes: &[u8],
-) -> Result<ml_dsa_65::PublicKey, SignatureError> {
-    let actual = key_bytes.len();
-    if actual != ML_DSA_65_PUBLIC_KEY_LEN {
-        return Err(SignatureError::WrongPublicKeyLength {
-            expected: ML_DSA_65_PUBLIC_KEY_LEN,
-            actual,
-        });
-    }
-    let arr: [u8; ML_DSA_65_PUBLIC_KEY_LEN] = key_bytes
-        .try_into()
-        .map_err(|_| SignatureError::InvalidPublicKey)?;
-    ml_dsa_65::PublicKey::try_from_bytes(arr).map_err(|_| SignatureError::InvalidPublicKey)
+pub fn parse_ml_dsa_65_public_key(key_bytes: &[u8]) -> Result<MlDsa65PublicKey, SignatureError> {
+    MlDsa65PublicKey::from_bytes(key_bytes).map_err(|err| match err {
+        PqcError::InvalidPublicKeyLength { expected, actual } => {
+            SignatureError::WrongPublicKeyLength { expected, actual }
+        }
+        _ => SignatureError::InvalidPublicKey,
+    })
 }
 
 /// Verifies an ML-DSA-65 (NIST FIPS 204) signature using a registered
@@ -216,21 +214,13 @@ pub fn verify_ml_dsa_65(
     context: Fips204Context,
 ) -> Result<(), SignatureError> {
     let pk = parse_ml_dsa_65_public_key(key_bytes)?;
-    let actual = signature.len();
-    if actual != ML_DSA_65_SIGNATURE_LEN {
-        return Err(SignatureError::WrongSignatureLength {
-            expected: ML_DSA_65_SIGNATURE_LEN,
-            actual,
-        });
-    }
-    let sig_arr: [u8; ML_DSA_65_SIGNATURE_LEN] = signature
-        .try_into()
-        .map_err(|_| SignatureError::InvalidSignature)?;
-    if pk.verify(message, &sig_arr, context.as_bytes()) {
-        Ok(())
-    } else {
-        Err(SignatureError::InvalidSignature)
-    }
+    pk.verify(message, signature, context.as_bytes())
+        .map_err(|err| match err {
+            PqcError::InvalidSignatureLength { expected, actual } => {
+                SignatureError::WrongSignatureLength { expected, actual }
+            }
+            _ => SignatureError::InvalidSignature,
+        })
 }
 
 /// Verifies an ML-DSA-65 (NIST FIPS 204) signature after checking that
@@ -249,8 +239,8 @@ pub fn verify_ml_dsa_65_with_context_bytes(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use arkhe_pqc_core::keygen_ml_dsa_65_from_seed;
     use ed25519_dalek::{Signer, SigningKey};
-    use fips204::traits::{KeyGen, Signer as MlDsaSigner};
 
     #[test]
     fn accepts_valid_signature_and_rejects_tampering() {
@@ -290,11 +280,11 @@ mod tests {
 
     #[test]
     fn ml_dsa_65_verifies_registered_context_and_rejects_mismatch_or_tampering() {
-        let (pk, sk) = ml_dsa_65::KG::keygen_from_seed(&[0x42u8; 32]);
-        let pk_bytes = pk.into_bytes();
+        let (pk, sk) = keygen_ml_dsa_65_from_seed(&[0x42u8; 32]);
+        let pk_bytes = pk.to_bytes();
         let message = b"arkhe-afir-payload";
         let sig = sk
-            .try_sign_with_seed(&[0u8; 32], message, Fips204Context::AfirV2.as_bytes())
+            .sign_deterministic(message, Fips204Context::AfirV2.as_bytes())
             .expect("sign");
 
         assert_eq!(

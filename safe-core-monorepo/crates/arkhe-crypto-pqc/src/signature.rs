@@ -6,12 +6,13 @@
 //! transition posture recommended while classical schemes are phased out —
 //! see NIST SP 800-208 and the CNSA 2.0 migration guidance.
 
-use arkhe_verify_primitives::ml_dsa_65::verify_ml_dsa_65_with_public_key;
+use arkhe_pqc_core::{
+    generate_ml_dsa_65_keypair, MlDsa65PrivateKey, MlDsa65PublicKey, ML_DSA_65_PK_LEN,
+    ML_DSA_65_SIG_LEN,
+};
 use ed25519_dalek::{
     Signature as Ed25519Signature, Signer as _, SigningKey, Verifier as _, VerifyingKey,
 };
-use fips204::ml_dsa_65;
-use fips204::traits::{SerDes, Signer as MlDsaSigner};
 use rand::rngs::OsRng;
 
 /// Empty domain-separation context imported from the canonical FIPS 204
@@ -45,14 +46,14 @@ pub enum PqcSignatureError {
 /// already inherited from both fields.
 pub struct HybridSigningKey {
     ed25519: SigningKey,
-    ml_dsa: ml_dsa_65::PrivateKey,
+    ml_dsa: MlDsa65PrivateKey,
 }
 
 /// Hybrid verifying key: Ed25519 public point + ML-DSA-65 public key.
 #[derive(Clone)]
 pub struct HybridVerifyingKey {
     ed25519: VerifyingKey,
-    ml_dsa: ml_dsa_65::PublicKey,
+    ml_dsa: MlDsa65PublicKey,
 }
 
 pub struct HybridKeyPair {
@@ -61,12 +62,12 @@ pub struct HybridKeyPair {
 }
 
 /// A hybrid signature: fixed-size Ed25519 signature (64 bytes) plus a
-/// fixed-size ML-DSA-65 signature (`ml_dsa_65::SIG_LEN` bytes, sized by the
+/// fixed-size ML-DSA-65 signature (`ML_DSA_65_SIG_LEN` bytes, sized by the
 /// algorithm's own constant rather than an unsized `Vec<u8>`).
 #[derive(Debug, Clone)]
 pub struct HybridSignature {
     pub ed_sig: [u8; 64],
-    pub ml_sig: [u8; ml_dsa_65::SIG_LEN],
+    pub ml_sig: [u8; ML_DSA_65_SIG_LEN],
 }
 
 /// Generates a fresh hybrid keypair using the OS CSPRNG for both schemes.
@@ -76,7 +77,7 @@ pub fn generate_hybrid_keypair() -> Result<HybridKeyPair, PqcSignatureError> {
     let ed_verifying = ed25519.verifying_key();
 
     let (ml_public, ml_private) =
-        ml_dsa_65::try_keygen().map_err(|_| PqcSignatureError::MlDsaKeygen)?;
+        generate_ml_dsa_65_keypair().map_err(|_| PqcSignatureError::MlDsaKeygen)?;
 
     Ok(HybridKeyPair {
         signing_key: HybridSigningKey {
@@ -99,7 +100,7 @@ impl HybridSigningKey {
 
         let ml_sig = self
             .ml_dsa
-            .try_sign(msg, ML_DSA_CONTEXT)
+            .sign(msg, ML_DSA_CONTEXT)
             .map_err(|_| PqcSignatureError::MlDsaSign)?;
 
         Ok(HybridSignature {
@@ -111,7 +112,7 @@ impl HybridSigningKey {
     pub fn verifying_key(&self) -> HybridVerifyingKey {
         HybridVerifyingKey {
             ed25519: self.ed25519.verifying_key(),
-            ml_dsa: self.ml_dsa.get_public_key(),
+            ml_dsa: self.ml_dsa.public_key(),
         }
     }
 
@@ -139,7 +140,8 @@ impl HybridVerifyingKey {
             .verify(msg, &ed_sig)
             .map_err(|_| PqcSignatureError::Ed25519Invalid)?;
 
-        verify_ml_dsa_65_with_public_key(&self.ml_dsa, msg, &sig.ml_sig, ML_DSA_CONTEXT)
+        self.ml_dsa
+            .verify(msg, &sig.ml_sig, ML_DSA_CONTEXT)
             .map_err(|_| PqcSignatureError::MlDsaInvalid)?;
 
         Ok(())
@@ -149,8 +151,8 @@ impl HybridVerifyingKey {
         self.ed25519.to_bytes()
     }
 
-    pub fn ml_dsa_bytes(&self) -> [u8; ml_dsa_65::PK_LEN] {
-        self.ml_dsa.clone().into_bytes()
+    pub fn ml_dsa_bytes(&self) -> [u8; ML_DSA_65_PK_LEN] {
+        self.ml_dsa.to_bytes()
     }
 
     /// Verifies only the ML-DSA-65 half of `sig`, ignoring the Ed25519 half.
@@ -158,7 +160,7 @@ impl HybridVerifyingKey {
     /// classical signature to also be present/valid — see
     /// `arkhe-web3-security`'s `WalletPolicy::PqcOnly`.
     pub fn verify_ml_dsa_only(&self, msg: &[u8], sig: &HybridSignature) -> bool {
-        verify_ml_dsa_65_with_public_key(&self.ml_dsa, msg, &sig.ml_sig, ML_DSA_CONTEXT).is_ok()
+        self.ml_dsa.verify(msg, &sig.ml_sig, ML_DSA_CONTEXT).is_ok()
     }
 }
 

@@ -18,10 +18,10 @@ local-dev-simulator = []
 [dependencies]
 arkhe-core = { path = "../arkhe-core", version = "0.1.0" }
 arkhe-mmr = { path = "../arkhe-mmr", version = "0.2.0" }
+arkhe-pqc-core = { path = "../arkhe-pqc-core", default-features = false, features = ["sign", "ml-dsa-65"] }
 async-trait = { workspace = true }
 blake3 = { workspace = true }
 ed25519-dalek = { workspace = true }
-fips204 = "0.4"
 hex = { workspace = true }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-pemfile = "2"

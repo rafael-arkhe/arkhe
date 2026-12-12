@@ -11,9 +11,9 @@ repository.workspace = true
 arkhe-core = { path = "../arkhe-core" }
 arkhe-mmr = { path = "../arkhe-mmr" }
 arkhe-evidence-client = { path = "../arkhe-evidence-client" }
+arkhe-pqc-core = { path = "../arkhe-pqc-core", default-features = false, features = ["sign", "ml-dsa-65"] }
 arkhe-verify-primitives = { path = "../arkhe-verify-primitives", features = ["ml-dsa-65"] }
 ed25519-dalek = { workspace = true }
-fips204 = "0.4"
 hex = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

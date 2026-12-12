@@ -1,10 +1,9 @@
 //! FIPS 204 ML-DSA lattice digital signatures (formerly CRYSTALS-Dilithium).
 
-use ml_dsa::{
-    signature::SignatureEncoding, EncodedVerifyingKey, Generate, Keypair, MlDsa87,
-    Signature as MlsSignature, Signer, SigningKey, Verifier, VerifyingKey,
-};
-use ml_kem::KeyExport;
+use arkhe_pqc_core::{generate_ml_dsa_87_keypair, verify_ml_dsa_87, MlDsa87PrivateKey, PqcError};
+
+/// Contexto FIPS 204 vazio preservado para compatibilidade wire com `MlDsa87`.
+const ML_DSA_87_CONTEXT: &[u8] = &[];
 
 #[derive(Debug)]
 pub enum SignatureError {
@@ -29,10 +28,12 @@ pub struct QuantumSignature {
     pub message: Vec<u8>,
 }
 
-fn sign_with_key(sk: &SigningKey<MlDsa87>, message: &[u8]) -> QuantumSignature {
-    let sig = sk.sign(message);
+fn sign_with_key(sk: &MlDsa87PrivateKey, message: &[u8]) -> QuantumSignature {
+    let sig = sk
+        .sign(message, ML_DSA_87_CONTEXT)
+        .expect("ML-DSA-87 signing with empty context and OS CSPRNG");
     QuantumSignature {
-        public: sk.verifying_key().to_bytes().to_vec(),
+        public: sk.public_key().to_bytes().to_vec(),
         signature: sig.to_vec(),
         message: message.to_vec(),
     }
@@ -40,7 +41,7 @@ fn sign_with_key(sk: &SigningKey<MlDsa87>, message: &[u8]) -> QuantumSignature {
 
 /// Generate a fresh ML-DSA-87 signing key and sign `message`.
 pub fn quantum_sign(message: &[u8]) -> QuantumSignature {
-    let sk = SigningKey::<MlDsa87>::generate();
+    let (_pk, sk) = generate_ml_dsa_87_keypair().expect("ML-DSA-87 keygen with OS CSPRNG");
     sign_with_key(&sk, message)
 }
 
@@ -50,12 +51,13 @@ pub fn quantum_verify(
     message: &[u8],
     signature: &[u8],
 ) -> Result<(), SignatureError> {
-    let enc = EncodedVerifyingKey::<MlDsa87>::try_from(public)
-        .map_err(|_| SignatureError::InvalidPublicKey)?;
-    let pk: VerifyingKey<MlDsa87> = VerifyingKey::decode(&enc);
-    let sig = MlsSignature::try_from(signature).map_err(|_| SignatureError::InvalidSignature)?;
-    pk.verify(message, &sig)
-        .map_err(|_| SignatureError::Mismatch)
+    verify_ml_dsa_87(public, message, signature, ML_DSA_87_CONTEXT).map_err(|err| match err {
+        PqcError::InvalidPublicKey | PqcError::InvalidPublicKeyLength { .. } => {
+            SignatureError::InvalidPublicKey
+        }
+        PqcError::InvalidSignatureLength { .. } => SignatureError::InvalidSignature,
+        _ => SignatureError::Mismatch,
+    })
 }
 
 /// Ergonomic verify bound to a QuantumSignature.
@@ -65,14 +67,14 @@ pub fn quantum_verify_sig(s: &QuantumSignature) -> Result<(), SignatureError> {
 
 /// Reusable signer holding an ML-DSA-87 signing key.
 pub struct QuantumSigner {
-    signing_key: SigningKey<MlDsa87>,
+    signing_key: MlDsa87PrivateKey,
 }
 
 impl QuantumSigner {
     pub fn new() -> Self {
-        Self {
-            signing_key: SigningKey::<MlDsa87>::generate(),
-        }
+        let (_pk, signing_key) =
+            generate_ml_dsa_87_keypair().expect("ML-DSA-87 keygen with OS CSPRNG");
+        Self { signing_key }
     }
 
     pub fn sign(&self, message: &[u8]) -> QuantumSignature {
@@ -84,7 +86,7 @@ impl QuantumSigner {
     }
 
     pub fn public(&self) -> Vec<u8> {
-        self.signing_key.verifying_key().to_bytes().to_vec()
+        self.signing_key.public_key().to_bytes().to_vec()
     }
 }
 

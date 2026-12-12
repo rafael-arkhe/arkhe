@@ -26,7 +26,7 @@ use crate::error::VerifyError;
 pub const PUBLIC_KEY_HEX_LEN: usize = 32;
 
 /// Tamanho de uma chave pública ML-DSA-65 (NIST FIPS 204), em bytes.
-pub const ML_DSA_65_PK_LEN: usize = arkhe_verify_primitives::signature::ML_DSA_65_PUBLIC_KEY_LEN;
+pub const ML_DSA_65_PK_LEN: usize = arkhe_pqc_core::ML_DSA_65_PK_LEN;
 
 /// Decodifica hex de tamanho fixo, exigindo exatamente `N` bytes.
 ///

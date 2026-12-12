@@ -21,8 +21,8 @@ arkhe-verify-wasm = { path = "../arkhe-verify-wasm" }
 # aqui criaria a chance de as duas definições divergirem.
 arkhe-core = { path = "../arkhe-core" }
 arkhe-crypto-pqc = { path = "../arkhe-crypto-pqc" }
+arkhe-pqc-core = { path = "../arkhe-pqc-core", default-features = false, features = ["sign", "ml-dsa-65"] }
 base64 = "0.22"
-fips204 = "0.4"
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }

@@ -6,17 +6,18 @@
 
 use std::fmt;
 
-use fips204::ml_dsa_65;
-use fips204::traits::{SerDes, Verifier as _};
+use arkhe_pqc_core::{
+    MlDsa65PublicKey as CoreMlDsa65PublicKey, PqcError, ML_DSA_65_PK_LEN, ML_DSA_65_SIG_LEN,
+};
 
 /// Length of an ML-DSA-65 (NIST FIPS 204) public key in bytes.
-pub const ML_DSA_65_PUBLIC_KEY_LEN: usize = ml_dsa_65::PK_LEN;
+pub const ML_DSA_65_PUBLIC_KEY_LEN: usize = ML_DSA_65_PK_LEN;
 
 /// Length of an ML-DSA-65 (NIST FIPS 204) signature in bytes.
-pub const ML_DSA_65_SIGNATURE_LEN: usize = ml_dsa_65::SIG_LEN;
+pub const ML_DSA_65_SIGNATURE_LEN: usize = ML_DSA_65_SIG_LEN;
 
 /// Validated ML-DSA-65 (NIST FIPS 204) public key.
-pub type MlDsa65PublicKey = ml_dsa_65::PublicKey;
+pub type MlDsa65PublicKey = CoreMlDsa65PublicKey;
 
 /// Error returned when parsing ML-DSA-65 public keys or verifying signatures.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -66,15 +67,12 @@ impl std::error::Error for MlDsa65Error {}
 
 /// Parses and validates an ML-DSA-65 public key from raw bytes.
 pub fn parse_ml_dsa_65_public_key(key_bytes: &[u8]) -> Result<MlDsa65PublicKey, MlDsa65Error> {
-    let actual = key_bytes.len();
-    let arr: [u8; ML_DSA_65_PUBLIC_KEY_LEN] =
-        key_bytes
-            .try_into()
-            .map_err(|_| MlDsa65Error::WrongPublicKeyLength {
-                expected: ML_DSA_65_PUBLIC_KEY_LEN,
-                actual,
-            })?;
-    ml_dsa_65::PublicKey::try_from_bytes(arr).map_err(|_| MlDsa65Error::InvalidPublicKey)
+    MlDsa65PublicKey::from_bytes(key_bytes).map_err(|err| match err {
+        PqcError::InvalidPublicKeyLength { expected, actual } => {
+            MlDsa65Error::WrongPublicKeyLength { expected, actual }
+        }
+        _ => MlDsa65Error::InvalidPublicKey,
+    })
 }
 
 /// Verifies an ML-DSA-65 signature over `message` with an explicit FIPS 204
@@ -85,19 +83,14 @@ pub fn verify_ml_dsa_65_with_public_key(
     signature: &[u8],
     context: &[u8],
 ) -> Result<(), MlDsa65Error> {
-    let actual = signature.len();
-    let sig_arr: [u8; ML_DSA_65_SIGNATURE_LEN] =
-        signature
-            .try_into()
-            .map_err(|_| MlDsa65Error::WrongSignatureLength {
-                expected: ML_DSA_65_SIGNATURE_LEN,
-                actual,
-            })?;
-    if public_key.verify(message, &sig_arr, context) {
-        Ok(())
-    } else {
-        Err(MlDsa65Error::InvalidSignature)
-    }
+    public_key
+        .verify(message, signature, context)
+        .map_err(|err| match err {
+            PqcError::InvalidSignatureLength { expected, actual } => {
+                MlDsa65Error::WrongSignatureLength { expected, actual }
+            }
+            _ => MlDsa65Error::InvalidSignature,
+        })
 }
 
 /// Parses `public_key_bytes` and verifies an ML-DSA-65 signature over
@@ -115,19 +108,19 @@ pub fn verify_ml_dsa_65(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fips204::traits::{KeyGen as _, Signer as _};
+    use arkhe_pqc_core::{keygen_ml_dsa_65_from_seed, MlDsa65PrivateKey};
 
-    fn deterministic_keypair(seed: u8) -> ([u8; ML_DSA_65_PUBLIC_KEY_LEN], ml_dsa_65::PrivateKey) {
-        let (pk, sk) = ml_dsa_65::KG::keygen_from_seed(&[seed; 32]);
-        (pk.into_bytes(), sk)
+    fn deterministic_keypair(seed: u8) -> ([u8; ML_DSA_65_PUBLIC_KEY_LEN], MlDsa65PrivateKey) {
+        let (pk, sk) = keygen_ml_dsa_65_from_seed(&[seed; 32]);
+        (pk.to_bytes(), sk)
     }
 
     fn deterministic_sign(
-        sk: &ml_dsa_65::PrivateKey,
+        sk: &MlDsa65PrivateKey,
         message: &[u8],
         context: &[u8],
     ) -> [u8; ML_DSA_65_SIGNATURE_LEN] {
-        sk.try_sign_with_seed(&[0u8; 32], message, context)
+        sk.sign_deterministic(message, context)
             .expect("deterministic ML-DSA-65 signing")
     }
 

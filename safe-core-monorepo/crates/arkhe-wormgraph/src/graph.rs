@@ -695,7 +695,7 @@ mod tests {
     #[test]
     fn pinned_ed25519_and_ml_dsa_65_nodes_are_accepted_and_verified() {
         let sk_ed = test_signing_key(42);
-        let (pk_pqc, sk_pqc) = fips204::ml_dsa_65::try_keygen().expect("keygen ml-dsa-65");
+        let (pk_pqc, sk_pqc) = arkhe_pqc_core::generate_ml_dsa_65_keypair().expect("keygen ml-dsa-65");
         let trust_root = TrustRoot::new()
             .with_ed25519_verifying_key(&sk_ed.verifying_key())
             .with_ml_dsa_65_public_key(&pk_pqc);

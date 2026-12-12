@@ -10,7 +10,6 @@ description = "FI-032 — content-addressed storage: convergent CHK encryption, 
 [dependencies]
 sha2 = { workspace = true }
 arkhe-crypto-pqc = { path = "../arkhe-crypto-pqc", version = "0.1.0" }
-fips203 = "0.4"
 chacha20poly1305 = "0.10"
 thiserror = { workspace = true }
 

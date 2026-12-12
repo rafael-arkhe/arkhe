@@ -18,10 +18,10 @@
 
 use arkhe_crypto_pqc::kem::{
     encaps_key_from_bytes, kem_decapsulate, kem_encapsulate, KemError, KemKeypair,
+    ML_KEM_1024_CT_LEN, ML_KEM_1024_EK_LEN,
 };
 use chacha20poly1305::aead::Aead;
 use chacha20poly1305::{ChaCha20Poly1305, Key, KeyInit, Nonce};
-use fips203::ml_kem_1024;
 use sha2::{Digest, Sha256};
 
 use crate::chk::ChkKey;
@@ -54,7 +54,7 @@ pub enum EncapsulationError {
 pub struct EncapsulatedChkKey {
     /// ML-KEM-1024 ciphertext — the recipient decapsulates this to derive
     /// the same symmetric key the sender used.
-    pub kem_ciphertext: [u8; ml_kem_1024::CT_LEN],
+    pub kem_ciphertext: [u8; ML_KEM_1024_CT_LEN],
     /// AEAD nonce. Derived (not random) — see `derive_nonce`.
     pub nonce: [u8; NONCE_LEN],
     /// The `ChkKey`'s 32 bytes, AEAD-encrypted (includes the 16-byte tag).
@@ -67,7 +67,7 @@ pub struct EncapsulatedChkKey {
 /// sender must never hold the recipient's secret decapsulation key).
 pub fn encapsulate_chk_key(
     key: &ChkKey,
-    recipient_encaps_key_bytes: [u8; ml_kem_1024::EK_LEN],
+    recipient_encaps_key_bytes: [u8; ML_KEM_1024_EK_LEN],
 ) -> Result<EncapsulatedChkKey, EncapsulationError> {
     let recipient_key = encaps_key_from_bytes(recipient_encaps_key_bytes)?;
     let (symmetric_key, kem_ciphertext) = kem_encapsulate(&recipient_key)?;

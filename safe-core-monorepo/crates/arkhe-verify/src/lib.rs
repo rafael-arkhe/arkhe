@@ -175,9 +175,6 @@ pub use arkhe_verify_wasm::VerifyError;
 /// casca wasm; ver o módulo `encoding` do core.
 pub use arkhe_verify_wasm::encoding;
 
-/// Auxiliares pós-quânticos ML-DSA-65 (FIPS 204), reexportados do core.
-pub use arkhe_verify_wasm::pqc;
-
 /// A raiz Merkle RFC 6962 de uma lista de folhas, do core.
 ///
 /// É um auxiliar de **integração** (quem produz uma entrada precisa saber a
