@@ -139,7 +139,8 @@
     color: #fbbf24;
 }
 
-.arkhe-a11y-sr-only {
+.arkhe-a11y-sr-only,
+.sr-only {
     position: absolute;
     width: 1px;
     height: 1px;

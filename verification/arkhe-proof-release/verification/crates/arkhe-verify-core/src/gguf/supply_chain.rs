@@ -260,8 +260,11 @@ fn signature(public: &str, bytes: &[u8], sig: &str, gate: u8) -> Result<(), Veri
     verify_ed25519_strict(bytes, &raw, &key_bytes).map_err(|err| match err {
         SignatureError::InvalidPublicKey => reject(gate, "invalid key"),
         SignatureError::WeakPublicKey => reject(gate, "weak key"),
+        SignatureError::WrongPublicKeyLength { .. } => reject(gate, "invalid key length"),
         SignatureError::WrongSignatureLength { .. } => reject(gate, "invalid signature length"),
-        SignatureError::InvalidSignature => reject(gate, "signature rejected"),
+        SignatureError::InvalidSignature | SignatureError::UnregisteredContext => {
+            reject(gate, "signature rejected")
+        }
     })
 }
 
