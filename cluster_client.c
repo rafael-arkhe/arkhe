@@ -167,8 +167,8 @@ static int json_scan_string(const char *body, const char *key, char *out, size_t
     return 0;
 }
 
-/* Procura `"key":<número>` (usage) — valor numérico sem aspas. */
-static int json_scan_int(const char *body, const char *key, int *out) {
+/* Procura `"key":<número>` (usage) — inteiro sem sinal sem aspas. */
+static int json_scan_uint32(const char *body, const char *key, uint32_t *out) {
     size_t key_len = strlen(key);
     const char *c = body;
     while ((c = strstr(c, key)) != NULL) {
@@ -185,7 +185,9 @@ static int json_scan_int(const char *body, const char *key, int *out) {
                     size_t n = 0;
                     while (*sep && *sep >= '0' && *sep <= '9' && n + 1 < sizeof(tmp)) tmp[n++] = *sep++;
                     tmp[n] = '\0';
-                    *out = (int)strtol(tmp, NULL, 10);
+                    unsigned long val = strtoul(tmp, NULL, 10);
+                    if (val > UINT32_MAX) return 0;
+                    *out = (uint32_t)val;
                     return 1;
                 }
             }
@@ -331,7 +333,8 @@ static int cluster_post(const ClusterConfig *config, const char *url,
     static const char fake[] =
         "{\"id\":\"chatcmpl-fake483\",\"model\":\"llama-3.3-70b-instruct\","
         "\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":"
-        "\"OK catedral:\\u03a6C observado. gamma_B = 1.20 E0 = 0.18 eta = 0.10\"}}],"
+        "\"OK catedral:\\u03a6C observado. gamma_B = 1.20 E0 = 0.18 eta = 0.10\"},"
+        "\"finish_reason\":\"stop\"}],"
         "\"usage\":{\"prompt_tokens\":42,\"completion_tokens\":18,\"total_tokens\":60}}";
     *response_body = cluster_strdup(fake);
     return 200;
@@ -372,7 +375,7 @@ ChatResponse *cluster_chat_completion(const ClusterConfig *config, const ChatReq
     if (http == 200 && body) {
         cluster_parse_response_for_request(body, req->max_tokens, resp);
     } else {
-        /* 402 (x402/sem saldo) ou falha 5xx: resposta vazia + sinalização */
+        /* 402 (x402/sem saldo), max_tokens inválido ou falha 5xx: resposta vazia + sinalização */
         resp->ok = false;
     }
 
@@ -464,13 +467,41 @@ static void test_build_json_no_crash(void) {
 
 static void test_parse_response(void) {
     const char *body =
-        "{\"choices\":[{\"message\":{\"content\":\"explicacao A\"}}],"
+        "{\"choices\":[{\"message\":{\"content\":\"explicacao A\"},\"finish_reason\":\"stop\"}],"
         "\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":5,\"total_tokens\":15}}";
     ChatResponse resp;
-    cluster_parse_response(body, &resp);
+    cluster_parse_response(body, 64u, &resp);
     CHECK(resp.ok == true);
     CHECK(strcmp(resp.content, "explicacao A") == 0);
-    CHECK(resp.total_tokens == 15);
+    CHECK(strcmp(resp.finish_reason, "stop") == 0);
+    CHECK(resp.prompt_tokens == 10u);
+    CHECK(resp.completion_tokens == 5u);
+    CHECK(resp.total_tokens == 15u);
+}
+
+static void test_parse_response_token_bounds(void) {
+    /* 1. Rejeita completion_tokens > total_tokens */
+    const char *bad_completion =
+        "{\"choices\":[{\"message\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}],"
+        "\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":25,\"total_tokens\":15}}";
+    ChatResponse resp;
+    cluster_parse_response(bad_completion, 64u, &resp);
+    CHECK(resp.ok == false);
+
+    /* 2. Rejeita total_tokens > max_tokens + 100 (64 + 100 = 164 < 165) */
+    const char *bad_total =
+        "{\"choices\":[{\"message\":{\"content\":\"ok\"},\"finish_reason\":\"length\"}],"
+        "\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":65,\"total_tokens\":165}}";
+    cluster_parse_response(bad_total, 64u, &resp);
+    CHECK(resp.ok == false);
+    CHECK(strcmp(resp.finish_reason, "length") == 0);
+
+    /* 3. Aceita limite exato total_tokens == max_tokens + 100 */
+    const char *at_limit =
+        "{\"choices\":[{\"message\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}],"
+        "\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":64,\"total_tokens\":164}}";
+    cluster_parse_response(at_limit, 64u, &resp);
+    CHECK(resp.ok == true);
 }
 
 static void test_chat_fake_transport(void) {
@@ -537,6 +568,7 @@ int main(void) {
     test_config_defaults();
     test_build_json_no_crash();
     test_parse_response();
+    test_parse_response_token_bounds();
     test_chat_fake_transport();
     test_observador_adapter();
     test_x402_default_no_key();
