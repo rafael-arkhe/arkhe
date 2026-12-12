@@ -57,7 +57,11 @@ impl From<qr_code::types::QrError> for OpticalError {
 ///
 /// O primeiro pacote do frame carrega o `ObjectTransmissionInformation`
 /// (12 bytes) que o decodificador precisa para reconstruir a configuração.
-pub fn fec_encode(data: &[u8], mtu: u16, repair_packets: u32) -> Result<Vec<Vec<u8>>, OpticalError> {
+pub fn fec_encode(
+    data: &[u8],
+    mtu: u16,
+    repair_packets: u32,
+) -> Result<Vec<Vec<u8>>, OpticalError> {
     if data.is_empty() || mtu == 0 {
         return Err(OpticalError::InvalidInput);
     }
@@ -157,7 +161,10 @@ mod tests {
 
     #[test]
     fn test_fec_empty_input_rejected() {
-        assert_eq!(fec_encode(&[], OPTICAL_MTU, 0), Err(OpticalError::InvalidInput));
+        assert_eq!(
+            fec_encode(&[], OPTICAL_MTU, 0),
+            Err(OpticalError::InvalidInput)
+        );
         assert_eq!(fec_encode(b"x", 0, 0), Err(OpticalError::InvalidInput));
     }
 

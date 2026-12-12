@@ -105,9 +105,10 @@ services:
       - ROQUO_ENABLED=true
       - ROQUO_API_URL=http://roquo-sim:8080
       - SQC_API_URL=http://sqc-sim:8080
+      - ARKHE_API_KEY=${ARKHE_API_KEY:-}
       - SIMULATION_MODE=true
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     volumes:
       - ./src:/app/src
       - ./core:/app/core
@@ -138,10 +139,12 @@ services:
       context: ./simulators
       dockerfile: Dockerfile.roquo
     environment:
+      - HOST=0.0.0.0
+      - ARKHE_API_KEY=${ARKHE_API_KEY:-}
       - SIMULATE_LATENCY_MS=100
       - SIMULATE_QUANTUM_BACKEND=true
     ports:
-      - "8081:8080"
+      - "127.0.0.1:8081:8080"
     networks:
       - arkhe-network
 
@@ -151,11 +154,13 @@ services:
       context: ./simulators
       dockerfile: Dockerfile.glass5d
     environment:
+      - HOST=0.0.0.0
+      - ARKHE_API_KEY=${ARKHE_API_KEY:-}
       - MAX_CAPACITY_TB=360
       - WORM_ENABLED=true
       - VERIFICATION_ENABLED=true
     ports:
-      - "8082:8080"
+      - "127.0.0.1:8082:8080"
     volumes:
       - glass5d_data:/tmp/glass5d
     networks:
@@ -167,10 +172,11 @@ services:
       context: ./simulators
       dockerfile: Dockerfile.sqc
     environment:
+      - HOST=0.0.0.0
       - ORCHESTRATION_ENABLED=true
       - QUANTUM_BACKENDS=reimei,ibm_kobe
     ports:
-      - "8083:8080"
+      - "127.0.0.1:8083:8080"
     networks:
       - arkhe-network
 

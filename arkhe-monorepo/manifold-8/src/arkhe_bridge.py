@@ -8,6 +8,7 @@ Integra ROQUO, Glass5D, SQC Interface e Skyrmions.
 
 import json
 import hashlib
+import os
 import uuid
 import requests
 from requests.adapters import HTTPAdapter
@@ -97,12 +98,14 @@ class ArkheBridge:
         self._http.mount("https://", adapter)
 
         # Headers com autenticação
+        api_key = os.environ.get("ARKHE_API_KEY", settings.ARKHE_API_KEY)
         self.headers = {
-            "Authorization": f"Bearer {settings.ARKHE_API_KEY}",
             "Content-Type": "application/json",
             "X-Session-Id": self.session_id,
             "X-Client-Version": "8.1",
         }
+        if api_key:
+            self.headers["Authorization"] = f"Bearer {api_key}"
 
         # Cache de jobs / leituras simuladas
         self._job_cache: Dict[str, Dict] = {}
