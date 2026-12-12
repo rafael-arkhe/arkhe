@@ -261,8 +261,13 @@ describe('Inline OVB inspector, full metadata, and JSON export', () => {
       return container.querySelector('[data-testid="ovb-overall-verdict"]') !== null;
     });
 
-    // Simulate 1-byte tamper
+    // Switch to Tamper Lab tab and simulate 1-byte tamper
+    const tamperTab = container.querySelector<HTMLElement>('[data-testid="nav-tab-tamper-lab"]');
+    expect(tamperTab).not.toBeNull();
+    click(tamperTab as HTMLElement);
+
     const tamperBtn = container.querySelector<HTMLElement>('[data-testid="btn-tamper-ovb"]');
+    expect(tamperBtn).not.toBeNull();
     click(tamperBtn as HTMLElement);
 
     await waitForCondition(() => {

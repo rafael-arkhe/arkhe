@@ -8,6 +8,7 @@
 import type { MessageCatalog } from './types';
 
 export const EN: MessageCatalog = {
+  documentTitle: 'Arkhe — Attestation verification',
   shell: {
     brand: 'ARKHE // OS',
     modeToggle: {
@@ -263,9 +264,12 @@ export const EN: MessageCatalog = {
       reloadButton: 'Reload application',
     },
     ovb: {
+      skipToMain: 'Skip to main content',
       navAriaLabel: 'Verification modes',
       topbarShieldTitle: 'Offline cryptographic verification',
       navVerifier: 'Offline Verifier',
+      navTamperLab: 'Tamper Lab',
+      navLegacyJson: 'Legacy JSON',
       navSwitchMode: 'Switch Mode',
       title: 'Arkhe Offline Verification',
       subtitle: 'Local cryptographic verification in WebAssembly with zero server calls.',
@@ -277,6 +281,10 @@ export const EN: MessageCatalog = {
       switchToOvb: 'Back to .ovb verifier',
       bundleCardTitle: 'Offline Verification Bundle (.ovb)',
       bundleFormatTag: 'v2 format · local-first',
+      sampleBadge: 'Sample bundle',
+      sampleNotice: (bundleName: string) =>
+        `Viewing preloaded sample bundle (${bundleName}). Upload your own .ovb file to audit production data.`,
+      sampleUploadButton: 'Upload your .ovb',
       dropHint: 'Drag another .ovb file here or use the controls on the side',
       receiptsUnit: 'receipts',
       reverifyButton: 'Re-verify bundle',
@@ -301,9 +309,13 @@ export const EN: MessageCatalog = {
       phaseFailed: 'failed',
       phaseRejected: 'rejected',
       phaseAfirReceipts: (receiptCount: number) => `8. AFiR Receipts (${receiptCount})`,
-      tamperTitle: 'Tamper Test',
-      tamperDescription:
-        'Injects a deterministic 1-byte modification into receipt #04 in memory to demonstrate immediate tamper detection by the WASM verifier.',
+      tamperTitle: 'Tamper Lab',
+      tamperDescription: (receiptNumber: string) =>
+        `Injects a deterministic 1-byte modification into receipt #${receiptNumber} in memory to demonstrate immediate tamper detection by the WASM verifier.`,
+      tamperReceiptSelectLabel: 'Target receipt',
+      tamperEmptyReceipts:
+        'This bundle contains no AFiR receipts to tamper with. Load a bundle with at least one receipt to run a 1-byte tamper simulation.',
+      tamperLabBundleSummaryLabel: 'Active bundle in memory',
       tamperReceiptLabel: (receiptNumber: string) => `receipt #${receiptNumber}`,
       tamperByteAltered: ' (1 byte modified)',
       tamperFailedError: 'Could not tamper with the target receipt in this bundle.',
@@ -320,6 +332,9 @@ export const EN: MessageCatalog = {
       metadataFormatVersion: 'Format Version',
       metadataReceiptCount: 'Receipt Count',
       metadataArchiveBytes: 'Archive Size',
+      metadataReceipts: 'Receipts',
+      metadataReceiptsVerified: (count: number) => `${count} verified`,
+      openTamperLabLink: 'Test tamper detection in Tamper Lab →',
       expandAllButton: 'Expand all',
       collapseAllButton: 'Collapse all',
       copyJsonButton: 'Copy JSON',

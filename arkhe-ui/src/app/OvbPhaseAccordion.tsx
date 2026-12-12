@@ -130,9 +130,9 @@ export function OvbPhaseAccordion({
                   </p>
                 )}
 
-                {phase.checks.length > 0 ? (
+                {(phase.checks ?? []).length > 0 ? (
                   <ul className="ovb-checks-list" data-testid={`ovb-phase-${phase.number}-checks`}>
-                    {phase.checks.map((check) => (
+                    {(phase.checks ?? []).map((check) => (
                       <li
                         key={check.id}
                         className={`ovb-check-row ${

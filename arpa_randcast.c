@@ -211,6 +211,21 @@ static void arpa_build_getlogs_body(char *buf, size_t cap, const char *consumer,
         request_topic ? request_topic : "");
 }
 
+static int arpa_parse_randomness_log(ARPAState *state, const char *resp) {
+    if (!state || !resp) return 0;
+    /* extrai "data":"0x<64hex>[timestamp 64hex]" — bytes 0..31 = randomness */
+    char data[600];
+    state->has_randomness = false;
+    if (json_scan_string(resp, "data", data, sizeof(data))) {
+        size_t n = arpa_hex_to_bytes(data, 32, state->randomness, sizeof(state->randomness));
+        state->has_randomness = (n == 32) && arpa_bytes_nonzero(state->randomness);
+        if (!state->has_randomness) {
+            memset(state->randomness, 0, sizeof(state->randomness));
+        }
+    }
+    return state->has_randomness ? 1 : 0;
+}
+
 int arpa_poll_randomness(ARPAState *state, const char *request_id_hex) {
     if (!state) return 0;
     char body[1024];
@@ -239,7 +254,7 @@ int arpa_poll_randomness(ARPAState *state, const char *request_id_hex) {
 #ifdef ARPA_REAL_API
     if (resp) free(resp);
 #endif
-    return state->has_randomness;
+    return state->has_randomness ? 1 : 0;
 }
 
 /* ==========================================================================

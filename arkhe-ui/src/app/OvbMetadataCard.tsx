@@ -10,6 +10,7 @@ export interface OvbMetadataCardProps {
   catalog: MessageCatalog;
   formatBundleSize: (bytes: number) => string;
   onCopy: (key: string, value: string, label: string) => void;
+  onOpenTamperLab?: () => void;
 }
 
 type DigestFieldKey = 'bundleId' | 'mmrRoot' | 'computedMmrRoot' | 'wasmDigest' | 'policyDigest';
@@ -26,6 +27,7 @@ export function OvbMetadataCard({
   catalog,
   formatBundleSize,
   onCopy,
+  onOpenTamperLab,
 }: OvbMetadataCardProps) {
   const [revealedFields, setRevealedFields] = useState<ReadonlySet<DigestFieldKey>>(
     () => new Set(),
@@ -67,12 +69,12 @@ export function OvbMetadataCard({
         }`}
         data-mismatch={mismatch ? 'true' : undefined}
       >
-        <div className="ovb-meta-list__content">
-          <dt className={`ovb-meta-list__label ${mismatch ? 'ovb-mono-code--danger' : ''}`}>
-            {label}
-            {mismatch ? ` (${catalog.app.ovb.metadataComputedMmrMismatch})` : ''}
-          </dt>
-          <dd
+        <dt className={`ovb-meta-list__label ${mismatch ? 'ovb-mono-code--danger' : ''}`}>
+          {label}
+          {mismatch ? ` (${catalog.app.ovb.metadataComputedMmrMismatch})` : ''}
+        </dt>
+        <dd className="ovb-meta-list__value-row">
+          <span
             className={`ovb-mono-code ${mismatch ? 'ovb-mono-code--danger' : ''} ${
               isRevealed ? 'ovb-mono-code--expanded' : 'ovb-mono-code--truncate'
             }`}
@@ -80,49 +82,49 @@ export function OvbMetadataCard({
             title={value ?? undefined}
           >
             {displayValue}
-          </dd>
-        </div>
-        {value && (
-          <div className="ovb-meta-list__actions">
-            <button
-              type="button"
-              className={`ovb-icon-btn ${mismatch ? 'ovb-icon-btn--danger' : ''}`}
-              aria-pressed={isRevealed}
-              aria-label={
-                isRevealed
-                  ? catalog.app.ovb.hideFullValueAriaLabel(label)
-                  : catalog.app.ovb.revealFullValueAriaLabel(label)
-              }
-              title={
-                isRevealed
-                  ? catalog.app.ovb.hideFullValueAriaLabel(label)
-                  : catalog.app.ovb.revealFullValueAriaLabel(label)
-              }
-              data-testid={`btn-reveal-${fieldKey}`}
-              onClick={() => toggleReveal(fieldKey)}
-            >
-              {isRevealed ? (
-                <EyeOff size={15} strokeWidth={1.75} aria-hidden="true" />
-              ) : (
-                <Eye size={15} strokeWidth={1.75} aria-hidden="true" />
-              )}
-            </button>
-            <button
-              type="button"
-              className={`ovb-icon-btn ${mismatch ? 'ovb-icon-btn--danger' : ''}`}
-              aria-label={catalog.app.ovb.copyDigestAriaLabel(label)}
-              title={catalog.app.ovb.copyDigestAriaLabel(label)}
-              data-testid={`btn-copy-${fieldKey}`}
-              onClick={() => onCopy(copyId, value, label)}
-            >
-              {copiedKey === copyId ? (
-                <Check size={15} strokeWidth={2} aria-hidden="true" />
-              ) : (
-                <Copy size={15} strokeWidth={1.75} aria-hidden="true" />
-              )}
-            </button>
-          </div>
-        )}
+          </span>
+          {value && (
+            <div className="ovb-meta-list__actions">
+              <button
+                type="button"
+                className={`ovb-icon-btn ${mismatch ? 'ovb-icon-btn--danger' : ''}`}
+                aria-pressed={isRevealed}
+                aria-label={
+                  isRevealed
+                    ? catalog.app.ovb.hideFullValueAriaLabel(label)
+                    : catalog.app.ovb.revealFullValueAriaLabel(label)
+                }
+                title={
+                  isRevealed
+                    ? catalog.app.ovb.hideFullValueAriaLabel(label)
+                    : catalog.app.ovb.revealFullValueAriaLabel(label)
+                }
+                data-testid={`btn-reveal-${fieldKey}`}
+                onClick={() => toggleReveal(fieldKey)}
+              >
+                {isRevealed ? (
+                  <EyeOff size={15} strokeWidth={1.75} aria-hidden="true" />
+                ) : (
+                  <Eye size={15} strokeWidth={1.75} aria-hidden="true" />
+                )}
+              </button>
+              <button
+                type="button"
+                className={`ovb-icon-btn ${mismatch ? 'ovb-icon-btn--danger' : ''}`}
+                aria-label={catalog.app.ovb.copyDigestAriaLabel(label)}
+                title={catalog.app.ovb.copyDigestAriaLabel(label)}
+                data-testid={`btn-copy-${fieldKey}`}
+                onClick={() => onCopy(copyId, value, label)}
+              >
+                {copiedKey === copyId ? (
+                  <Check size={15} strokeWidth={2} aria-hidden="true" />
+                ) : (
+                  <Copy size={15} strokeWidth={1.75} aria-hidden="true" />
+                )}
+              </button>
+            </div>
+          )}
+        </dd>
       </div>
     );
   };
@@ -132,14 +134,18 @@ export function OvbMetadataCard({
     metadata?.formatVersion !== null && metadata?.formatVersion !== undefined
       ? `v${metadata.formatVersion}`
       : '—';
-  const receiptCountValue = metadata ? String(metadata.receiptCount) : '—';
-  const archiveBytesValue = metadata
-    ? `${formatBundleSize(metadata.archiveBytes)} (${metadata.archiveBytes} B)`
-    : '—';
+  const receiptCountValue =
+    metadata?.receiptCount !== null && metadata?.receiptCount !== undefined
+      ? String(metadata.receiptCount)
+      : '—';
+  const archiveBytesValue =
+    metadata?.archiveBytes !== null && metadata?.archiveBytes !== undefined
+      ? `${formatBundleSize(metadata.archiveBytes)} (${metadata.archiveBytes} B)`
+      : '—';
 
   return (
     <div className="ovb-card" data-testid="ovb-metadata-card">
-      <h3 className="ovb-card__eyebrow">{catalog.app.ovb.metadataTitle}</h3>
+      <h2 className="ovb-card__eyebrow">{catalog.app.ovb.metadataTitle}</h2>
       <dl className="ovb-meta-list">
         {renderDigestRow({
           fieldKey: 'bundleId',
@@ -150,30 +156,30 @@ export function OvbMetadataCard({
         })}
 
         <div className="ovb-meta-list__row ovb-meta-list__row--stacked">
-          <div className="ovb-meta-list__content">
-            <dt className="ovb-meta-list__label">{catalog.app.ovb.metadataAlgorithm}</dt>
-            <dd className="ovb-mono-code" data-testid="ovb-meta-algorithm">
+          <dt className="ovb-meta-list__label">{catalog.app.ovb.metadataAlgorithm}</dt>
+          <dd className="ovb-meta-list__value-row">
+            <span className="ovb-mono-code" data-testid="ovb-meta-algorithm">
               {algorithmValue}
-            </dd>
-          </div>
-          <div className="ovb-meta-list__actions">
-            <button
-              type="button"
-              className="ovb-icon-btn"
-              aria-label={catalog.app.ovb.copyDigestAriaLabel(catalog.app.ovb.metadataAlgorithm)}
-              title={catalog.app.ovb.copyDigestAriaLabel(catalog.app.ovb.metadataAlgorithm)}
-              data-testid="btn-copy-algorithm"
-              onClick={() =>
-                onCopy('meta-algorithm', algorithmValue, catalog.app.ovb.metadataAlgorithm)
-              }
-            >
-              {copiedKey === 'meta-algorithm' ? (
-                <Check size={15} strokeWidth={2} aria-hidden="true" />
-              ) : (
-                <Copy size={15} strokeWidth={1.75} aria-hidden="true" />
-              )}
-            </button>
-          </div>
+            </span>
+            <div className="ovb-meta-list__actions">
+              <button
+                type="button"
+                className="ovb-icon-btn"
+                aria-label={catalog.app.ovb.copyDigestAriaLabel(catalog.app.ovb.metadataAlgorithm)}
+                title={catalog.app.ovb.copyDigestAriaLabel(catalog.app.ovb.metadataAlgorithm)}
+                data-testid="btn-copy-algorithm"
+                onClick={() =>
+                  onCopy('meta-algorithm', algorithmValue, catalog.app.ovb.metadataAlgorithm)
+                }
+              >
+                {copiedKey === 'meta-algorithm' ? (
+                  <Check size={15} strokeWidth={2} aria-hidden="true" />
+                ) : (
+                  <Copy size={15} strokeWidth={1.75} aria-hidden="true" />
+                )}
+              </button>
+            </div>
+          </dd>
         </div>
 
         {renderDigestRow({
@@ -230,6 +236,18 @@ export function OvbMetadataCard({
           </dd>
         </div>
       </dl>
+      {onOpenTamperLab && (
+        <div className="ovb-meta-footer">
+          <button
+            type="button"
+            className="ovb-meta-link"
+            data-testid="link-open-tamper-lab"
+            onClick={onOpenTamperLab}
+          >
+            {catalog.app.ovb.openTamperLabLink}
+          </button>
+        </div>
+      )}
     </div>
   );
 }
