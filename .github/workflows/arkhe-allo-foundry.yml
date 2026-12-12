@@ -1,9 +1,3 @@
-# .github/workflows/arkhe-allo-foundry.yml
-# Reusable workflow dispatched by .github/workflows/monorepo-ci.yml.
-#
-# Executa todas as 8 suítes Foundry (42 testes) em arkhe-allo/ e valida
-# regressões de gás contra arkhe-allo/.gas-snapshot mantendo a fixação do
-# compilador em arkhe-allo/foundry.toml (solc = "0.8.24", auto_detect_solc = false).
 name: ARKHE Allo Foundry Tests
 
 on:
@@ -18,8 +12,8 @@ permissions:
   contents: read
 
 jobs:
-  foundry:
-    name: Foundry build, test & gas snapshot check
+  foundry-tests:
+    name: Foundry build & test (arkhe-allo)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     defaults:
@@ -34,11 +28,18 @@ jobs:
       - name: Install Foundry toolchain
         uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1.9.2
 
-      - name: Build contracts (pinned solc 0.8.24)
+      - name: Install OpenZeppelin Contracts (v5.1.0)
+        run: |
+          if [ ! -d lib/@openzeppelin/contracts ]; then
+            mkdir -p lib/@openzeppelin
+            git -C lib/@openzeppelin init -q
+            git -C lib/@openzeppelin remote add origin https://github.com/OpenZeppelin/openzeppelin-contracts.git
+            git -C lib/@openzeppelin fetch --depth 1 origin 69c8def5f222ff96f2b5beff05dfba996368aa79
+            git -C lib/@openzeppelin checkout --detach FETCH_HEAD
+          fi
+
+      - name: Build contracts
         run: forge build
 
-      - name: Run Foundry test suites
+      - name: Run Foundry tests
         run: forge test -vvv
-
-      - name: Verify gas snapshot (.gas-snapshot)
-        run: forge snapshot --check

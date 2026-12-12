@@ -7,6 +7,12 @@ description = "FI-011/FI-017 — hash-chained, tamper-evident evidence log (prev
 license.workspace = true
 repository.workspace = true
 
+[features]
+default = []
+# Deprecated read-only compatibility verifier for historical `arkhe-mmr/root/v1` checkpoints.
+# Scheduled for removal on 2027-06-30.
+legacy-mmr-v1 = []
+
 [dependencies]
 arkhe-core = { path = "../arkhe-core", version = "0.1.0" }
 arkhe-mmr = { path = "../arkhe-mmr", version = "0.2.0" }
@@ -16,11 +22,12 @@ fips204 = "0.4"
 hex = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-tempfile = { workspace = true }
-tokio = { workspace = true, features = ["sync", "net", "io-util", "fs", "rt", "macros"] }
+tempfile = { workspace = true, optional = true }
+tokio = { workspace = true, features = ["sync", "net", "io-util", "fs", "rt", "macros", "signal"] }
 thiserror = { workspace = true }
 
 [dev-dependencies]
+tempfile = { workspace = true }
 tokio = { workspace = true, features = ["full"] }
 
 [lints]
