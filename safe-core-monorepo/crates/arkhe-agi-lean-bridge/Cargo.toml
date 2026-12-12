@@ -1,0 +1,12 @@
+[package]
+name = "arkhe-agi-lean-bridge"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Ponte FFI isolada para o kernel computável AGIKernel compilado em Lean 4"
+
+[dependencies]
+thiserror = { workspace = true }
+
+[lints]
+workspace = true

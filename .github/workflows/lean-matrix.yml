@@ -35,6 +35,14 @@ on:
       - "zeno_veto.c"
       - "coherence.h"
       - "tools/scripts/sync_zeno_params.py"
+      - "agi_params.json"
+      - "agi_validators.py"
+      - "tools/scripts/sync_agi_params.py"
+      - "tests/test_agi_validators.py"
+      - "arkhe-rsi-jax/validate_rsi_artifacts.py"
+      - "safe-core-monorepo/crates/arkhe-agi-lean-bridge/**"
+      - "safe-core-monorepo/crates/arkhe-agi/src/invariant_gate.rs"
+      - "safe-core-monorepo/crates/arkhe-agi/tests/lean_invariant_gate.rs"
       - ".github/workflows/lean-matrix.yml"
       - "tools/scripts/check_lean_ci_coverage.py"
       - "tools/scripts/audit_lean_soundness.py"
@@ -52,6 +60,14 @@ on:
       - "zeno_veto.c"
       - "coherence.h"
       - "tools/scripts/sync_zeno_params.py"
+      - "agi_params.json"
+      - "agi_validators.py"
+      - "tools/scripts/sync_agi_params.py"
+      - "tests/test_agi_validators.py"
+      - "arkhe-rsi-jax/validate_rsi_artifacts.py"
+      - "safe-core-monorepo/crates/arkhe-agi-lean-bridge/**"
+      - "safe-core-monorepo/crates/arkhe-agi/src/invariant_gate.rs"
+      - "safe-core-monorepo/crates/arkhe-agi/tests/lean_invariant_gate.rs"
       - ".github/workflows/lean-matrix.yml"
       - "tools/scripts/check_lean_ci_coverage.py"
       - "tools/scripts/audit_lean_soundness.py"
@@ -203,3 +219,33 @@ jobs:
         run: |
           set -euo pipefail
           python3 "${GITHUB_WORKSPACE}/tools/scripts/audit_lean_soundness.py" --package .
+
+      - name: Verify AGI parameter manifest sync and compiled shared library
+        if: matrix.path == 'lean-llm-agi'
+        run: |
+          set -euo pipefail
+          python3 "${GITHUB_WORKSPACE}/tools/scripts/sync_agi_params.py" --check
+          test -f .lake/build/lib/libllm__agi_AGIKernel.a
+          test -f .lake/build/lib/libllm__agi_AGIKernel.so
+
+      - name: Run Python ctypes AGI validator parity tests
+        if: matrix.path == 'lean-llm-agi'
+        working-directory: ${{ github.workspace }}
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s tests -p test_agi_validators.py -v
+
+      - name: Setup Rust toolchain for AGI FFI integration tests
+        if: matrix.path == 'lean-llm-agi'
+        uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+
+      - name: Run Rust FFI integration tests via isolated arkhe-agi-lean-bridge
+        if: matrix.path == 'lean-llm-agi'
+        working-directory: ${{ github.workspace }}/safe-core-monorepo
+        env:
+          ARKHE_REQUIRE_LEAN_FFI: "1"
+          RUSTFLAGS: "-D warnings"
+        run: |
+          set -euo pipefail
+          cargo test -p arkhe-agi-lean-bridge --no-fail-fast
+          cargo test -p arkhe-agi --test lean_invariant_gate --no-fail-fast

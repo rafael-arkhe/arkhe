@@ -5,11 +5,21 @@ on:
     paths:
       - 'arkhe-rsi-jax/**'
       - 'tests/test_arkhe_rsi_jax.py'
+      - 'tests/test_agi_validators.py'
+      - 'agi_params.json'
+      - 'agi_validators.py'
+      - 'lean-llm-agi/AGIKernel.lean'
+      - 'lean-llm-agi/AGIKernelParams.lean'
       - '.github/workflows/arkhe-rsi-jax-ci.yml'
   pull_request:
     paths:
       - 'arkhe-rsi-jax/**'
       - 'tests/test_arkhe_rsi_jax.py'
+      - 'tests/test_agi_validators.py'
+      - 'agi_params.json'
+      - 'agi_validators.py'
+      - 'lean-llm-agi/AGIKernel.lean'
+      - 'lean-llm-agi/AGIKernelParams.lean'
       - '.github/workflows/arkhe-rsi-jax-ci.yml'
   schedule:
     - cron: '0 4 * * 0'
@@ -48,6 +58,30 @@ jobs:
       - name: Run RSI unit, stability & root reproducibility tests
         working-directory: arkhe-rsi-jax
         run: pytest -v -c pyproject.toml tests test_rsi_stability.py ../tests/test_arkhe_rsi_jax.py
+
+      - name: Install elan (pinned v4.5.0, SHA-256 verified) and build computable AGIKernel
+        env:
+          ELAN_VERSION: v4.5.0
+          ELAN_SHA256: 797beeb1244d07a6887942f85b32b5c03339c5a69adbb24ffa6ca747eb6bd5e4
+        run: |
+          set -euo pipefail
+          tmp_dir="$(mktemp -d)"
+          trap 'rm -rf "$tmp_dir"' EXIT
+          archive="${tmp_dir}/elan-x86_64-unknown-linux-gnu.tar.gz"
+          curl -sSfL -o "$archive" "https://github.com/leanprover/elan/releases/download/${ELAN_VERSION}/elan-x86_64-unknown-linux-gnu.tar.gz"
+          echo "${ELAN_SHA256}  ${archive}" | sha256sum -c -
+          tar -xzf "$archive" -C "$tmp_dir"
+          "${tmp_dir}/elan-init" -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.elan/bin:$PATH"
+          python3 tools/scripts/sync_agi_params.py --check
+          (cd lean-llm-agi && lake build AGIKernel)
+
+      - name: Run Lean AGIKernel ctypes parity tests with arkhe-rsi-jax
+        run: |
+          set -euo pipefail
+          export PATH="$HOME/.elan/bin:$PATH"
+          python3 -m unittest discover -s tests -p test_agi_validators.py -v
 
       - name: Generate and validate canonical RSI evidence and provenance envelopes
         working-directory: arkhe-rsi-jax

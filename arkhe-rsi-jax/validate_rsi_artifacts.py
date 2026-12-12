@@ -27,11 +27,15 @@ from typing import Any, Sequence
 import numpy as np
 
 _SCRIPT_DIR = Path(__file__).resolve().parent
-if str(_SCRIPT_DIR) not in sys.path:
-    sys.path.insert(0, str(_SCRIPT_DIR))
+_REPO_ROOT = _SCRIPT_DIR.parent
+for _path in (_SCRIPT_DIR, _REPO_ROOT):
+    if str(_path) not in sys.path:
+        sys.path.insert(0, str(_path))
 
 import interference_transformer  # noqa: E402
 import rsi_evidence  # noqa: E402
+
+import agi_validators  # noqa: E402
 
 EXPECTED_NPZ_KEYS = frozenset({"B", "W1", "b1", "W2", "b2", "Lambda", "I", "J", "dim"})
 MATRIX_KEYS = ("B", "W1", "W2")
@@ -148,6 +152,7 @@ def validate_checkpoint_and_sidecar(
             raise ArtifactValidationError(f"{npz_path}: valores nao-finitos encontrados em '{k}'")
 
     norms: dict[str, float] = {}
+    lean_available = agi_validators.is_agi_library_available()
     for mat_name in MATRIX_KEYS:
         norm = float(np.linalg.norm(arrays[mat_name].astype(np.float64)))
         norms[mat_name] = norm
@@ -156,6 +161,21 @@ def validate_checkpoint_and_sidecar(
                 f"{npz_path}: norma de Frobenius de {mat_name}={norm:.4f} "
                 f"excede limite {max_weight_norm:.4f}"
             )
+        if lean_available and max_weight_norm == 25.0:
+            code = agi_validators.validate_rsi_step_delta_e6(
+                agi_validators.float_to_e6(norm, rounding="floor"),
+                0,
+                0,
+                0,
+                0,
+                1,
+                0,
+            )
+            if code != agi_validators.AGI_OK:
+                raise ArtifactValidationError(
+                    f"{npz_path}: kernel Lean AGIKernel rejeitou norma de {mat_name}={norm:.4f} "
+                    f"(veredito={agi_validators.verdict_name(code)})"
+                )
 
     sech2 = compute_tanh_sech2_stats(arrays)
     l1_stats = sech2["layer1"]
@@ -333,6 +353,56 @@ def validate_ablation_outputs(
     }
 
 
+def validate_evidence_steps_with_lean(
+    bundle: dict[str, Any],
+    *,
+    require_lean_kernel: bool = False,
+) -> dict[str, Any]:
+    """Valida todos os passos `step-delta` de um bundle `rsi_evidence` via kernel Lean 4."""
+    if not agi_validators.is_agi_library_available():
+        if require_lean_kernel:
+            raise ArtifactValidationError(
+                "Biblioteca Lean AGIKernel obrigatória ausente "
+                f"({agi_validators.default_agi_library_path()}). "
+                "Execute `lake build AGIKernel` em `lean-llm-agi/`."
+            )
+        return {"lean_kernel_validated": False, "steps_checked": 0}
+
+    bounds = bundle.get("convergence_bounds") or {}
+    min_entropy_e6 = int(bounds.get("min_entropy_fp", 0))
+    max_entropy_e6 = int(bounds.get("max_entropy_fp", agi_validators.MAX_SAFE_FIXED))
+    max_loss_delta_e6 = int(bounds.get("max_loss_delta_fp", agi_validators.MAX_SAFE_FIXED))
+
+    steps = bundle.get("steps") or []
+    prev_loss_e6: int | None = None
+    checked = 0
+    for idx, record in enumerate(steps):
+        payload = record.get("payload", record) if isinstance(record, dict) else {}
+        weight_norm_e6 = int(payload.get("weight_norm_e6", 0))
+        loss_e6 = int(payload.get("loss_e6", 0))
+        entropy_e6 = int(payload.get("entropy_e6", min_entropy_e6))
+        loss_before_e6 = loss_e6 if prev_loss_e6 is None else prev_loss_e6
+
+        code = agi_validators.validate_rsi_step_delta_e6(
+            weight_norm_e6=weight_norm_e6,
+            loss_before_e6=loss_before_e6,
+            loss_after_e6=loss_e6,
+            entropy_e6=entropy_e6,
+            min_entropy_e6=min_entropy_e6,
+            max_entropy_e6=max_entropy_e6,
+            max_loss_delta_e6=max_loss_delta_e6,
+        )
+        if code != agi_validators.AGI_OK:
+            raise ArtifactValidationError(
+                f"Passo RSI #{idx} rejeitado pelo kernel Lean AGIKernel "
+                f"(código={code}, veredito={agi_validators.verdict_name(code)})"
+            )
+        prev_loss_e6 = loss_e6
+        checked += 1
+
+    return {"lean_kernel_validated": True, "steps_checked": checked}
+
+
 def validate_artifact_bundle(
     artifact_dir: Path,
     *,
@@ -343,6 +413,7 @@ def validate_artifact_bundle(
     require_checkpoints: bool = True,
     require_evidence: bool = True,
     require_ablation: bool = True,
+    require_lean_kernel: bool = False,
     min_seeds: int = 10,
 ) -> dict[str, Any]:
     """Valida todos os artefatos presentes em ``artifact_dir`` e retorna resumo estruturado."""
@@ -389,6 +460,9 @@ def validate_artifact_bundle(
             bundle = rsi_evidence.load_and_validate_evidence_file(ev_path)
         except Exception as exc:
             raise ArtifactValidationError(f"Evidencia invalida {ev_path}: {exc}") from exc
+        lean_check = validate_evidence_steps_with_lean(
+            bundle, require_lean_kernel=require_lean_kernel
+        )
         evidence_summaries.append(
             {
                 "path": ev_path.relative_to(artifact_dir).as_posix(),
@@ -397,6 +471,7 @@ def validate_artifact_bundle(
                 "mode": bundle["mode"],
                 "steps": len(bundle["steps"]),
                 "final_accumulator_hash": bundle["final_accumulator_hash"],
+                "lean_kernel_validated": lean_check["lean_kernel_validated"],
             }
         )
 
@@ -461,6 +536,11 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--require-evidence", action="store_true")
     parser.add_argument("--require-ablation", action="store_true")
     parser.add_argument(
+        "--require-lean-kernel",
+        action="store_true",
+        help="Exige a biblioteca Lean AGIKernel compilada para validar evidências e checkpoints.",
+    )
+    parser.add_argument(
         "--split-ablation-reports",
         action="store_true",
         help="Gera stress_results.txt e order_trend.txt a partir de ablation_all.json antes da validacao.",
@@ -494,6 +574,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             require_checkpoints=args.require_checkpoints,
             require_evidence=args.require_evidence,
             require_ablation=args.require_ablation,
+            require_lean_kernel=args.require_lean_kernel,
             min_seeds=args.min_seeds,
         )
     except ArtifactValidationError as exc:
