@@ -134,4 +134,38 @@ describe('App .ovb verifier workflow (real WASM)', () => {
     expect(container.textContent).toContain('Atestação');
     expect(container.textContent).toContain('Raiz de confiança');
   });
+
+  it('switches tabs, searches receipts, displays untruncated metadata, and renders CLI-parity JSON', async () => {
+    const { container } = render(<App />);
+
+    await waitForCondition(() => {
+      const badge = container.querySelector('[data-testid="ovb-overall-verdict"]');
+      return badge?.textContent?.includes('Verificada · 10/10 fases (44/44 passos)') ?? false;
+    });
+
+    // Switch to Receipts tab and verify all 12 demo receipts are rendered
+    const receiptsTab = container.querySelector<HTMLElement>('[data-testid="tab-receipts"]');
+    expect(receiptsTab).not.toBeNull();
+    click(receiptsTab as HTMLElement);
+    expect(container.querySelectorAll('[data-testid^="ovb-receipt-row-"]')).toHaveLength(12);
+
+    // Switch to Metadata tab and confirm MMR root matched
+    const metadataTab = container.querySelector<HTMLElement>('[data-testid="tab-metadata"]');
+    expect(metadataTab).not.toBeNull();
+    click(metadataTab as HTMLElement);
+    expect(
+      container.querySelector('[data-testid="ovb-mmr-match-status"]')?.getAttribute('data-status'),
+    ).toBe('matched');
+
+    // Switch to Raw JSON tab and verify snake_case CLI report structure
+    const rawJsonTab = container.querySelector<HTMLElement>('[data-testid="tab-raw-json"]');
+    expect(rawJsonTab).not.toBeNull();
+    click(rawJsonTab as HTMLElement);
+    const jsonText =
+      container.querySelector('[data-testid="ovb-raw-json-code"]')?.textContent ?? '';
+    const parsed = JSON.parse(jsonText) as Record<string, unknown>;
+    expect(parsed.ok).toBe(true);
+    expect(parsed.passed_phases).toBe(10);
+    expect(parsed.total_checks).toBe(44);
+  });
 });

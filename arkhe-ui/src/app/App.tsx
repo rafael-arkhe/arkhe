@@ -7,20 +7,7 @@ import {
   ThemeToggle,
   useLocale,
 } from '@arkhe/ui';
-import {
-  AlertCircle,
-  AlertTriangle,
-  ArrowLeftRight,
-  Bug,
-  Check,
-  CheckCircle2,
-  Package,
-  RefreshCw,
-  RotateCcw,
-  ShieldCheck,
-  Upload,
-  X,
-} from 'lucide-react';
+import { AlertCircle, ArrowLeftRight, Package, RefreshCw, ShieldCheck, Upload } from 'lucide-react';
 import {
   type ChangeEvent,
   type DragEvent,
@@ -33,7 +20,6 @@ import {
   useState,
 } from 'react';
 
-import type { MessageCatalog } from '../i18n/types';
 import { type MappedError, mapVerificationError, mapWasmLoadError } from './error-mapper';
 import {
   type AttachedFileMeta,
@@ -41,6 +27,7 @@ import {
   parseIntakeFiles,
   roleLabel,
 } from './intake-parser';
+import { OvbAuditConsole } from './OvbAuditConsole';
 import { DEMO_OVB_FILENAME, getDemoOvbBytes } from './ovb-demo-fixture';
 import {
   canTamperAttestationJson,
@@ -51,7 +38,6 @@ import {
 import {
   type AttestationReport,
   loadVerify,
-  type OvbPhaseReport,
   type OvbVerificationReport,
   type VerifyApi,
 } from './verify-adapter';
@@ -64,36 +50,12 @@ type WasmState =
   | { kind: 'failed'; error: MappedError };
 
 const MAX_UPLOAD_BYTES = 32 * 1024 * 1024;
-const TARGET_TAMPER_RECEIPT_INDEX = 3; // recibo #04 (0-based)
-
-function shortenDigest(hex: string | null, prefix: string): string {
-  if (!hex) return '—';
-  if (hex.length <= 12) return `${prefix}:${hex}`;
-  return `${prefix}:${hex.slice(0, 4)}…${hex.slice(-4)}`;
-}
-
-function shortenReceiptDigest(hex: string | null): string {
-  if (!hex) return 'blake3:—';
-  if (hex.length <= 12) return `blake3:${hex}`;
-  return `blake3:${hex.slice(0, 6)}…${hex.slice(-4)}`;
-}
 
 function formatBundleSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   const kb = Math.round(bytes / 1024);
   if (kb < 1024) return `${kb} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
-function phaseDisplayLabel(
-  phase: OvbPhaseReport,
-  receiptCount: number,
-  catalog: MessageCatalog,
-): string {
-  if (phase.key === 'afir_receipts' && receiptCount > 0) {
-    return catalog.app.ovb.phaseAfirReceipts(receiptCount);
-  }
-  return phase.label;
 }
 
 export function App() {
@@ -111,7 +73,7 @@ export function App() {
     getDemoOvbBytes(),
   );
   const [activeBundleBytes, setActiveBundleBytes] = useState<Uint8Array>(() => getDemoOvbBytes());
-  const [isTampered, setIsTampered] = useState(false);
+  const [tamperedReceiptIndex, setTamperedReceiptIndex] = useState<number | null>(null);
   const [ovbVerifying, setOvbVerifying] = useState(false);
   const [ovbReport, setOvbReport] = useState<OvbVerificationReport | null>(null);
   const [ovbError, setOvbError] = useState<string | null>(null);
@@ -224,7 +186,7 @@ export function App() {
         setBundleName(file.name);
         setOriginalBundleBytes(bytes);
         setActiveBundleBytes(bytes);
-        setIsTampered(false);
+        setTamperedReceiptIndex(null);
         setOvbError(null);
         if (wasm.kind === 'ready') {
           runOvbVerification(wasm.api, bytes);
@@ -265,38 +227,41 @@ export function App() {
   const onReverifyBundle = useCallback(() => {
     if (wasm.kind !== 'ready' || ovbVerifying) return;
     setActiveBundleBytes(originalBundleBytes);
-    setIsTampered(false);
+    setTamperedReceiptIndex(null);
     runOvbVerification(wasm.api, originalBundleBytes);
   }, [wasm, ovbVerifying, originalBundleBytes, runOvbVerification]);
 
-  const onSimulateTamper = useCallback(() => {
-    if (wasm.kind !== 'ready' || ovbVerifying) return;
-    const seq = ++ovbVerifySeqRef.current;
-    setOvbVerifying(true);
-    setOvbError(null);
-    void wasm.api
-      .tamperOvbReceiptByte(originalBundleBytes, TARGET_TAMPER_RECEIPT_INDEX)
-      .then((tamperedBytes) => {
-        if (!mountedRef.current || ovbVerifySeqRef.current !== seq) return;
-        if (tamperedBytes.length === 0) {
-          setOvbError(catalogRef.current.app.ovb.tamperFailedError);
-          setOvbVerifying(false);
-          return;
-        }
-        setActiveBundleBytes(tamperedBytes);
-        setIsTampered(true);
-        return wasm.api.verifyOvbBundle(tamperedBytes).then((report) => {
+  const onSimulateTamper = useCallback(
+    (receiptIndex: number) => {
+      if (wasm.kind !== 'ready' || ovbVerifying) return;
+      const seq = ++ovbVerifySeqRef.current;
+      setOvbVerifying(true);
+      setOvbError(null);
+      void wasm.api
+        .tamperOvbReceiptByte(originalBundleBytes, receiptIndex)
+        .then((tamperedBytes) => {
           if (!mountedRef.current || ovbVerifySeqRef.current !== seq) return;
-          setOvbReport(report);
+          if (tamperedBytes.length === 0) {
+            setOvbError(catalogRef.current.app.ovb.tamperFailedError);
+            setOvbVerifying(false);
+            return;
+          }
+          setActiveBundleBytes(tamperedBytes);
+          setTamperedReceiptIndex(receiptIndex);
+          return wasm.api.verifyOvbBundle(tamperedBytes).then((report) => {
+            if (!mountedRef.current || ovbVerifySeqRef.current !== seq) return;
+            setOvbReport(report);
+            setOvbVerifying(false);
+          });
+        })
+        .catch((error: unknown) => {
+          if (!mountedRef.current || ovbVerifySeqRef.current !== seq) return;
+          setOvbError(error instanceof Error ? error.message : String(error));
           setOvbVerifying(false);
         });
-      })
-      .catch((error: unknown) => {
-        if (!mountedRef.current || ovbVerifySeqRef.current !== seq) return;
-        setOvbError(error instanceof Error ? error.message : String(error));
-        setOvbVerifying(false);
-      });
-  }, [wasm, ovbVerifying, originalBundleBytes]);
+    },
+    [wasm, ovbVerifying, originalBundleBytes],
+  );
 
   // --- Legacy JSON attestation handlers ---
   const runLegacyVerification = useCallback(
@@ -377,10 +342,7 @@ export function App() {
     runLegacyVerification(wasm.api, tampered, trustRootJson);
   }, [wasm, legacyVerifying, attestationJson, trustRootJson, runLegacyVerification]);
 
-  const targetReceipt =
-    ovbReport?.receipts[TARGET_TAMPER_RECEIPT_INDEX] ?? ovbReport?.receipts[0] ?? null;
   const receiptCount = ovbReport?.metadata.receiptCount ?? 12;
-  const targetReceiptNumber = String((targetReceipt?.index ?? 3) + 1).padStart(2, '0');
 
   return (
     <div className="ovb-app">
@@ -552,178 +514,17 @@ export function App() {
               )}
             </section>
 
-            {/* Two-Column Results Area (8/4 Split) */}
-            <section className="ovb-grid">
-              {/* Left Column: 10-Phase Verification Checklist */}
-              <div className="ovb-card ovb-grid__main">
-                <div className="ovb-card__header ovb-card__header--bordered">
-                  <h2 className="ovb-card__title">{catalog.app.ovb.resultsTitle}</h2>
-                  {ovbVerifying ? (
-                    <span className="ovb-pill ovb-pill--pending">
-                      {catalog.app.ovb.verifyingLabel}
-                    </span>
-                  ) : ovbReport ? (
-                    <span
-                      className={`ovb-pill ${ovbReport.ok ? 'ovb-pill--verified' : 'ovb-pill--error'}`}
-                      data-testid="ovb-overall-verdict"
-                    >
-                      {ovbReport.ok ? (
-                        <CheckCircle2 size={14} strokeWidth={2} aria-hidden="true" />
-                      ) : (
-                        <AlertCircle size={14} strokeWidth={2} aria-hidden="true" />
-                      )}
-                      <span>
-                        {ovbReport.ok
-                          ? catalog.app.ovb.verdictPassed(
-                              ovbReport.passedPhases,
-                              ovbReport.totalPhases,
-                              ovbReport.passedChecks,
-                              ovbReport.totalChecks,
-                            )
-                          : catalog.app.ovb.verdictFailed(
-                              ovbReport.passedPhases,
-                              ovbReport.totalPhases,
-                              ovbReport.passedChecks,
-                              ovbReport.totalChecks,
-                            )}
-                      </span>
-                    </span>
-                  ) : null}
-                </div>
-
-                <ol className="ovb-phases" data-testid="ovb-phases-list">
-                  {(ovbReport?.phases ?? []).map((phase) => {
-                    const failText =
-                      phase.key === 'final_verdict'
-                        ? catalog.app.ovb.phaseRejected
-                        : catalog.app.ovb.phaseFailed;
-                    return (
-                      <li
-                        key={phase.key}
-                        className="ovb-phase"
-                        data-testid={`ovb-phase-${phase.number}`}
-                        data-ok={String(phase.ok)}
-                      >
-                        <div className="ovb-phase__row">
-                          <span
-                            className={`ovb-phase__label ${
-                              phase.key === 'final_verdict' ? 'ovb-phase__label--strong' : ''
-                            }`}
-                          >
-                            {phaseDisplayLabel(phase, receiptCount, catalog)}
-                          </span>
-                          <div className="ovb-phase__status">
-                            <span className="ovb-mono-muted">
-                              {phase.passedChecks}/{phase.totalChecks}
-                            </span>
-                            <span
-                              className={`ovb-pill ovb-pill--compact ${
-                                phase.ok ? 'ovb-pill--verified' : 'ovb-pill--error'
-                              }`}
-                            >
-                              {phase.ok ? (
-                                <Check size={12} strokeWidth={2.25} aria-hidden="true" />
-                              ) : (
-                                <X size={12} strokeWidth={2.25} aria-hidden="true" />
-                              )}
-                              <span>{phase.ok ? catalog.app.ovb.phasePassed : failText}</span>
-                            </span>
-                          </div>
-                        </div>
-                        {!phase.ok && phase.error && (
-                          <p className="ovb-phase__error" role="status">
-                            {phase.error}
-                          </p>
-                        )}
-                      </li>
-                    );
-                  })}
-                </ol>
-              </div>
-
-              {/* Right Column: Tamper Mode + Cryptographic Metadata */}
-              <div className="ovb-grid__side">
-                {/* Tamper Mode Card */}
-                <div className="ovb-card">
-                  <div className="ovb-card__header">
-                    <h2 className="ovb-card__title">{catalog.app.ovb.tamperTitle}</h2>
-                    <Bug
-                      size={18}
-                      strokeWidth={1.75}
-                      className="ovb-icon-danger"
-                      aria-hidden="true"
-                    />
-                  </div>
-                  <p className="ovb-text-muted">{catalog.app.ovb.tamperDescription}</p>
-
-                  <div className="ovb-hash-preview">
-                    <code
-                      className={`ovb-mono-code ${isTampered ? 'ovb-mono-code--danger' : ''}`}
-                      data-testid="tamper-hash-preview"
-                    >
-                      {catalog.app.ovb.tamperReceiptLabel(targetReceiptNumber)} ·{' '}
-                      {shortenReceiptDigest(targetReceipt?.blake3Hex ?? null)}
-                      {isTampered ? ` ${catalog.app.ovb.tamperByteAltered}` : ''}
-                    </code>
-                    <span
-                      className={`ovb-status-dot ${
-                        isTampered ? 'ovb-status-dot--error' : 'ovb-status-dot--verified'
-                      }`}
-                      aria-hidden="true"
-                    />
-                  </div>
-
-                  <button
-                    type="button"
-                    className="ovb-btn ovb-btn--danger"
-                    data-testid="btn-tamper-ovb"
-                    disabled={wasm.kind !== 'ready' || ovbVerifying}
-                    onClick={onSimulateTamper}
-                  >
-                    <AlertTriangle size={16} strokeWidth={1.75} aria-hidden="true" />
-                    <span>{catalog.app.ovb.tamperButton}</span>
-                  </button>
-
-                  {isTampered && (
-                    <button
-                      type="button"
-                      className="ovb-btn ovb-btn--secondary ovb-btn--full"
-                      data-testid="btn-restore-ovb"
-                      disabled={wasm.kind !== 'ready' || ovbVerifying}
-                      onClick={onReverifyBundle}
-                    >
-                      <RotateCcw size={15} strokeWidth={1.75} aria-hidden="true" />
-                      <span>{catalog.app.ovb.restoreButton}</span>
-                    </button>
-                  )}
-                </div>
-
-                {/* Cryptographic Metadata Card */}
-                <div className="ovb-card">
-                  <h3 className="ovb-card__eyebrow">{catalog.app.ovb.metadataTitle}</h3>
-                  <dl className="ovb-meta-list">
-                    <div className="ovb-meta-list__row">
-                      <dt className="ovb-text-muted">{catalog.app.ovb.metadataBundleId}</dt>
-                      <dd className="ovb-mono-code" data-testid="ovb-meta-bundle-id">
-                        {shortenDigest(ovbReport?.metadata.bundleId ?? null, 'blake3')}
-                      </dd>
-                    </div>
-                    <div className="ovb-meta-list__row">
-                      <dt className="ovb-text-muted">{catalog.app.ovb.metadataAlgorithm}</dt>
-                      <dd className="ovb-mono-code" data-testid="ovb-meta-algorithm">
-                        {ovbReport?.metadata.algorithm ?? 'ML-DSA-65 / BLAKE3'}
-                      </dd>
-                    </div>
-                    <div className="ovb-meta-list__row">
-                      <dt className="ovb-text-muted">{catalog.app.ovb.metadataMmrRoot}</dt>
-                      <dd className="ovb-mono-code" data-testid="ovb-meta-mmr-root">
-                        {shortenDigest(ovbReport?.metadata.mmrRoot ?? null, 'mmr')}
-                      </dd>
-                    </div>
-                  </dl>
-                </div>
-              </div>
-            </section>
+            {/* Tabbed Audit Console */}
+            <OvbAuditConsole
+              bundleName={bundleName}
+              report={ovbReport}
+              verifying={ovbVerifying}
+              disabled={wasm.kind !== 'ready'}
+              tamperedReceiptIndex={tamperedReceiptIndex}
+              catalog={catalog}
+              onSimulateTamper={onSimulateTamper}
+              onRestoreOriginal={onReverifyBundle}
+            />
           </>
         ) : (
           /* Secondary Mode: Legacy 4-stage JSON Attestation Verification */
