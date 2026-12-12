@@ -551,6 +551,7 @@ mod tests {
         )
         .is_ok());
 
+        // Tampered leaf fails cleanly
         let mut bad_leaf = leaves[2];
         bad_leaf[0] ^= 0xFF;
         assert!(verify_mmr_inclusion_v2_inner(
@@ -571,6 +572,7 @@ mod tests {
         )
         .is_ok());
 
+        // Malformed JSON and forged bounds never panic
         assert!(verify_mmr_inclusion_v2_inner(
             &hex::encode(leaves[2]),
             "not json",

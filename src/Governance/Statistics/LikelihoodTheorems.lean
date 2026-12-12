@@ -22,6 +22,8 @@ structure LikelihoodReport where
   mu_hat_ppm : Nat
   p_local_ppm : Nat
   p_global_ppm : Nat
+  sig_local_thousandths : Nat
+  sig_global_thousandths : Nat
   chi2_thousandths : Nat
   num_events : Nat
 deriving DecidableEq, Repr

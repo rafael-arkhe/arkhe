@@ -39,13 +39,15 @@ impl CryptoSuite {
     }
 }
 
-/// Confere uma assinatura ML-DSA-65 (FIPS 204) com chave pública já decodificada.
-pub fn verify_ml_dsa_65_with_key(
+/// Confere uma assinatura ML-DSA-65 (FIPS 204) com chave pública já decodificada
+/// e contexto FIPS 204 explícito.
+pub fn verify_ml_dsa_65_with_context(
     message: &[u8],
     signature: &[u8],
     key_bytes: &[u8],
+    context: &[u8],
 ) -> Result<(), VerifyError> {
-    verify_ml_dsa_65(message, signature, key_bytes, &[]).map_err(|err| match err {
+    verify_ml_dsa_65(message, signature, key_bytes, context).map_err(|err| match err {
         MlDsa65Error::WrongPublicKeyLength { expected, actual }
         | MlDsa65Error::WrongSignatureLength { expected, actual } => {
             VerifyError::WrongLength { expected, actual }
@@ -55,12 +57,24 @@ pub fn verify_ml_dsa_65_with_key(
     })
 }
 
-/// Confere uma assinatura ML-DSA-65 **e** que a chave está no trust root.
-pub fn verify_ml_dsa_65_inner(
+/// Confere uma assinatura ML-DSA-65 (FIPS 204) com chave pública já decodificada
+/// usando o contexto vazio padrão (`&[]`).
+pub fn verify_ml_dsa_65_with_key(
+    message: &[u8],
+    signature: &[u8],
+    key_bytes: &[u8],
+) -> Result<(), VerifyError> {
+    verify_ml_dsa_65_with_context(message, signature, key_bytes, &[])
+}
+
+/// Confere uma assinatura ML-DSA-65 com contexto FIPS 204 explícito **e** que a
+/// chave está no trust root.
+pub fn verify_ml_dsa_65_inner_with_context(
     message: &[u8],
     signature: &[u8],
     public_key_hex: &str,
     trust_root: &crate::encoding::TrustRoot,
+    context: &[u8],
 ) -> Result<(), VerifyError> {
     let key_bytes = decode_hex(public_key_hex)?;
     if key_bytes.len() != ML_DSA_65_PK_LEN {
@@ -72,7 +86,17 @@ pub fn verify_ml_dsa_65_inner(
     if !trust_root.contains_ml_dsa_65(&key_bytes) {
         return Err(VerifyError::UntrustedKey);
     }
-    verify_ml_dsa_65_with_key(message, signature, &key_bytes)
+    verify_ml_dsa_65_with_context(message, signature, &key_bytes, context)
+}
+
+/// Confere uma assinatura ML-DSA-65 **e** que a chave está no trust root.
+pub fn verify_ml_dsa_65_inner(
+    message: &[u8],
+    signature: &[u8],
+    public_key_hex: &str,
+    trust_root: &crate::encoding::TrustRoot,
+) -> Result<(), VerifyError> {
+    verify_ml_dsa_65_inner_with_context(message, signature, public_key_hex, trust_root, &[])
 }
 
 /// Confere uma assinatura despachando pela [`CryptoSuite`] declarada.

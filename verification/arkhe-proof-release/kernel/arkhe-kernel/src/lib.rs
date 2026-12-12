@@ -549,6 +549,8 @@ impl<R: PolicyResolver> ContainmentGate<R> {
     }
 }
 pub mod authenticated_transport;
+#[cfg(feature = "sqlite-broker")]
+pub mod authorized_action_executor;
 pub mod broker;
 #[cfg(feature = "sqlite-broker")]
 pub mod broker_sqlite;

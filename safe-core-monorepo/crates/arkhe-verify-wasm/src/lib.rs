@@ -77,7 +77,8 @@ pub use merkle::{merkle_root_from_leaves, verify_consistency_inner, verify_inclu
 pub use mmr::{
     bag_mmr_peaks, compute_mmr_peaks, compute_mmr_root, mmr_consistency_proof_from_leaves,
     mmr_inclusion_proof_from_leaves, mmr_root_from_leaves, verify_mmr_consistency,
-    verify_mmr_consistency_inner, verify_mmr_inclusion_inner, MmrConsistencyProof,
+    verify_mmr_consistency_inner, verify_mmr_consistency_v2_inner, verify_mmr_inclusion_inner,
+    verify_mmr_inclusion_v2_inner, MmrConsistencyProof,
 };
 pub use ovb::{
     build_demo_ovb_bundle, tamper_ovb_receipt_byte_inner, verify_ovb_bundle_inner, OvbCheckReport,
@@ -92,6 +93,7 @@ pub use set::{
     RekorSetInput,
 };
 pub use signature::{
-    verify_ml_dsa_65_inner, verify_ml_dsa_65_with_key, verify_signature_for_suite_inner,
-    verify_signature_inner, verify_with_key, CryptoSuite, ML_DSA_65_SIGNATURE_LEN,
+    verify_ml_dsa_65_inner, verify_ml_dsa_65_inner_with_context, verify_ml_dsa_65_with_context,
+    verify_ml_dsa_65_with_key, verify_signature_for_suite_inner, verify_signature_inner,
+    verify_with_key, CryptoSuite, ML_DSA_65_SIGNATURE_LEN,
 };
