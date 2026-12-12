@@ -84,6 +84,11 @@ export interface MessageCatalog {
     };
   };
   readonly app: {
+    readonly documentTitles: {
+      readonly ovb: string;
+      readonly legacy: string;
+      readonly error: string;
+    };
     readonly shell: {
       readonly runtimeBrowser: string;
       readonly runtimeDesktop: string;
@@ -300,6 +305,30 @@ export interface MessageCatalog {
         passedChecks: number,
         totalChecks: number,
       ) => string;
+      readonly verdictInvalidFormat: (
+        passedPhases: number,
+        totalPhases: number,
+        passedChecks: number,
+        totalChecks: number,
+      ) => string;
+      readonly verdictPolicyFailed: (
+        passedPhases: number,
+        totalPhases: number,
+        passedChecks: number,
+        totalChecks: number,
+      ) => string;
+      readonly phases: {
+        readonly zip_parse: string;
+        readonly manifest_cbor: string;
+        readonly mldsa65_signature: string;
+        readonly bundle_id: string;
+        readonly file_integrity: string;
+        readonly wasm_digest: string;
+        readonly execution_policy: string;
+        readonly afir_receipts: string;
+        readonly mmr_consistency: string;
+        readonly final_verdict: string;
+      };
       readonly phasePassed: string;
       readonly phaseFailed: string;
       readonly phaseRejected: string;

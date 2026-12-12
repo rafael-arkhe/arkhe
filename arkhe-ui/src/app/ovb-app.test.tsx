@@ -173,14 +173,14 @@ describe('App .ovb verifier workflow (real WASM)', () => {
     expect(container.querySelector('[data-testid="btn-tamper-ovb"]')).toBeNull();
 
     expect(container.querySelector('[data-testid="ovb-phase-5"]')?.textContent).toContain(
-      'Integridade de ficheiros',
+      '5. Integridade de arquivos',
     );
     expect(container.querySelector('[data-testid="ovb-phase-8"]')?.textContent).toContain('12/12');
     expect(container.querySelector('[data-testid="ovb-phase-9"]')?.textContent).toContain(
-      'Prova de consistência MMR',
+      '9. Prova de consistência MMR',
     );
     expect(container.querySelector('[data-testid="ovb-phase-10"]')?.textContent).toContain(
-      'Veredito final',
+      '10. Veredito final',
     );
 
     // Switch to Tamper Lab tab
@@ -208,6 +208,10 @@ describe('App .ovb verifier workflow (real WASM)', () => {
       const badge = container.querySelector('[data-testid="ovb-overall-verdict"]');
       return badge?.textContent?.includes('Adulteração detectada · 6/10 fases') ?? false;
     });
+
+    const tamperVerdict = container.querySelector('[data-testid="ovb-overall-verdict"]');
+    expect(tamperVerdict?.className).toContain('ovb-pill--error');
+    expect(tamperVerdict?.getAttribute('data-verdict')).toBe('tampering');
 
     expect(container.querySelector('[data-testid="tamper-hash-preview"]')?.textContent).toContain(
       '1 byte alterado',
@@ -380,5 +384,83 @@ describe('App .ovb verifier workflow (real WASM)', () => {
     expect(ovbTab?.getAttribute('aria-current')).toBe('page');
     expect(legacyTab?.getAttribute('aria-current')).toBeNull();
     expect(container.querySelector('[data-testid="ovb-overall-verdict"]')).not.toBeNull();
+  });
+});
+
+describe('classifyOvbFailure', () => {
+  function makeReport(failedKeys: string[], ok = failedKeys.length === 0): OvbVerificationReport {
+    const keys = [
+      'zip_parse',
+      'manifest_cbor',
+      'mldsa65_signature',
+      'bundle_id',
+      'file_integrity',
+      'wasm_digest',
+      'execution_policy',
+      'afir_receipts',
+      'mmr_consistency',
+      'final_verdict',
+    ];
+    return {
+      ok,
+      passedPhases: ok ? 10 : 10 - failedKeys.length,
+      totalPhases: 10,
+      passedChecks: ok ? 44 : 10,
+      totalChecks: 44,
+      phases: keys.map((key, index) => ({
+        number: index + 1,
+        key,
+        label: `${index + 1}. ${key}`,
+        ok: !failedKeys.includes(key),
+        passedChecks: failedKeys.includes(key) ? 0 : 1,
+        totalChecks: 1,
+        checks: [],
+        error: failedKeys.includes(key) ? 'failed' : null,
+      })),
+      metadata: {
+        formatVersion: 2,
+        bundleId: null,
+        algorithm: null,
+        mmrRoot: null,
+        computedMmrRoot: null,
+        wasmDigest: null,
+        policyDigest: null,
+        receiptCount: 0,
+        archiveBytes: 0,
+      },
+      receipts: [],
+      error: ok ? null : 'failed',
+    };
+  }
+
+  it('returns null for verified reports', () => {
+    expect(classifyOvbFailure(makeReport([]))).toBeNull();
+  });
+
+  it('classifies zip_parse and manifest_cbor as invalid_format', () => {
+    expect(classifyOvbFailure(makeReport(['zip_parse', 'final_verdict']))).toBe('invalid_format');
+    expect(classifyOvbFailure(makeReport(['manifest_cbor', 'final_verdict']))).toBe(
+      'invalid_format',
+    );
+  });
+
+  it('classifies wasm_digest and execution_policy as policy_failure', () => {
+    expect(classifyOvbFailure(makeReport(['wasm_digest', 'final_verdict']))).toBe('policy_failure');
+    expect(classifyOvbFailure(makeReport(['execution_policy', 'final_verdict']))).toBe(
+      'policy_failure',
+    );
+  });
+
+  it('classifies cryptographic phase failures and fallback as tampering', () => {
+    expect(classifyOvbFailure(makeReport(['mldsa65_signature', 'final_verdict']))).toBe(
+      'tampering',
+    );
+    expect(classifyOvbFailure(makeReport(['bundle_id', 'final_verdict']))).toBe('tampering');
+    expect(
+      classifyOvbFailure(makeReport(['file_integrity', 'afir_receipts', 'final_verdict'])),
+    ).toBe('tampering');
+    expect(classifyOvbFailure(makeReport(['afir_receipts', 'final_verdict']))).toBe('tampering');
+    expect(classifyOvbFailure(makeReport(['mmr_consistency', 'final_verdict']))).toBe('tampering');
+    expect(classifyOvbFailure(makeReport(['final_verdict']))).toBe('tampering');
   });
 });

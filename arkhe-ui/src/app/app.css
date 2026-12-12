@@ -665,6 +665,12 @@
   border-color: var(--status-error-fg);
 }
 
+.ovb-pill--warning {
+  background-color: var(--status-partial-bg);
+  color: var(--status-partial-fg);
+  border-color: var(--status-partial-fg);
+}
+
 .ovb-pill--pending {
   background-color: var(--status-pending-bg);
   color: var(--status-pending-fg);

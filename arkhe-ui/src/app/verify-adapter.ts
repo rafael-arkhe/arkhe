@@ -29,8 +29,11 @@ import {
 
 export {
   type AttestationReport,
+  classifyOvbFailure,
   type OvbCheckReport,
+  type OvbFailureKind,
   type OvbMetadata,
+  type OvbPhaseKey,
   type OvbPhaseReport,
   type OvbReceiptSummary,
   type OvbVerificationReport,

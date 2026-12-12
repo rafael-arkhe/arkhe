@@ -8,10 +8,15 @@ import { SideNav } from '../components/shell/SideNav';
 import { ThemeToggle } from '../components/shell/ThemeToggle';
 import { TopNav } from '../components/shell/TopNav';
 import { EN } from './en';
-import { LocaleProvider, useLocale } from './LocaleProvider';
+import { LocaleProvider, useDocumentTitle, useLocale } from './LocaleProvider';
 import { PT_BR } from './pt-BR';
 import { PT_PT } from './pt-PT';
-import { DEFAULT_LOCALE, LOCALE_STORAGE_KEY, type SupportedLocale } from './types';
+import {
+  DEFAULT_LOCALE,
+  LOCALE_STORAGE_KEY,
+  SUPPORTED_LOCALES,
+  type SupportedLocale,
+} from './types';
 
 function collectShape(node: unknown, path = ''): Map<string, string> {
   const result = new Map<string, string>();
@@ -121,6 +126,21 @@ function LocaleProbe() {
   );
 }
 
+function TitleProbe({ view }: { view: 'ovb' | 'legacy' | 'error' }) {
+  const { setLocale } = useLocale();
+  useDocumentTitle(view);
+  return (
+    <div>
+      <button type="button" data-testid="title-en" onClick={() => setLocale('en')}>
+        EN
+      </button>
+      <button type="button" data-testid="title-pt-pt" onClick={() => setLocale('pt-PT')}>
+        PT-PT
+      </button>
+    </div>
+  );
+}
+
 describe('i18n catalogs parity and purity', () => {
   it('mantém paridade estrutural completa entre PT_BR, PT_PT e EN', () => {
     const ptBrShape = collectShape(PT_BR);
@@ -173,6 +193,21 @@ describe('i18n catalogs parity and purity', () => {
         expect(
           rule.pattern.test(entry.value),
           `${entry.path} ("${entry.value}") não pode conter ${rule.name}`,
+        ).toBe(false);
+      }
+    }
+  });
+
+  it('não expõe jargão de runtime (WASM, WebAssembly, Web Worker) na seção app.ovb em nenhum idioma', () => {
+    for (const [name, catalog] of [
+      ['PT_BR', PT_BR],
+      ['PT_PT', PT_PT],
+      ['EN', EN],
+    ] as const) {
+      for (const entry of collectStrings(catalog.app.ovb, `${name}.app.ovb`)) {
+        expect(
+          /\b(?:wasm|webassembly|web worker)\b/i.test(entry.value),
+          `${entry.path} ("${entry.value}") não deve mencionar WASM, WebAssembly ou Web Worker`,
         ).toBe(false);
       }
     }
@@ -287,6 +322,10 @@ describe('LocaleProvider and useLocale', () => {
     const select = container.querySelector<HTMLSelectElement>('[data-testid="locale-selector"]');
     expect(select).not.toBeNull();
     if (!select) return;
+    const options = Array.from(select.querySelectorAll('option'));
+    expect(options.map((opt) => [opt.value, opt.getAttribute('lang')])).toEqual(
+      SUPPORTED_LOCALES.map((code) => [code, code]),
+    );
     expect(select.value).toBe('pt-BR');
     const optionLangs = Array.from(select.querySelectorAll('option')).map((opt) => ({
       value: opt.value,
@@ -325,5 +364,27 @@ describe('LocaleProvider and useLocale', () => {
       runOnly: { type: 'rule', values: ['select-name', 'label', 'valid-lang'] },
     });
     expect(results.violations).toEqual([]);
+  });
+
+  it('sincroniza document.title via useDocumentTitle ao trocar idioma, modo ou usar fora de LocaleProvider', () => {
+    render(<TitleProbe view="ovb" />);
+    expect(document.title).toBe(PT_BR.app.documentTitles.ovb);
+
+    const { container } = render(
+      <LocaleProvider>
+        <TitleProbe view="legacy" />
+      </LocaleProvider>,
+    );
+    expect(document.title).toBe(PT_BR.app.documentTitles.legacy);
+
+    const btnEn = container.querySelector('[data-testid="title-en"]');
+    expect(btnEn).not.toBeNull();
+    if (btnEn) click(btnEn);
+    expect(document.title).toBe(EN.app.documentTitles.legacy);
+
+    const btnPtPt = container.querySelector('[data-testid="title-pt-pt"]');
+    expect(btnPtPt).not.toBeNull();
+    if (btnPtPt) click(btnPtPt);
+    expect(document.title).toBe(PT_PT.app.documentTitles.legacy);
   });
 });
