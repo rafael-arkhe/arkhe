@@ -13,14 +13,27 @@ use arkhe_evidence::{
 async fn rewritten_chain_from_genesis_is_rejected_against_external_anchor() {
     let dir = tempfile::tempdir().expect("tempdir");
     let wal_path = dir.path().join("daemon.wal.jsonl");
-    let socket_path = dir.path().join("daemon.sock");
+    let key_path = dir.path().join("daemon.ml-dsa-65.key");
+    let socket_path = dir.path().join("run").join("daemon.sock");
     let anchor_path = dir.path().join("external-witness-anchor.jsonl");
 
-    let anchor = Arc::new(FileWitnessAnchor::new(anchor_path.clone()));
+    let pinned_pk_hex = generate_and_save_keypair(&key_path).expect("generate persistent keypair");
+    let anchor = Arc::new(FileWitnessAnchor::new(
+        anchor_path.clone(),
+        pinned_pk_hex.clone(),
+    ));
+    let policy = PeerCredPolicy::current_uid().expect("current uid policy");
 
     // Phase 1: Start isolated evidential daemon and append operational records.
-    let handle = spawn_isolated_daemon(wal_path.clone(), socket_path.clone(), anchor.clone(), 1)
-        .expect("spawn daemon");
+    let handle = spawn_isolated_daemon(
+        wal_path.clone(),
+        key_path.clone(),
+        socket_path.clone(),
+        anchor.clone(),
+        1,
+        policy,
+    )
+    .expect("spawn daemon");
     let client = handle.client();
 
     let r0 = client
@@ -61,8 +74,8 @@ async fn rewritten_chain_from_genesis_is_rejected_against_external_anchor() {
     assert_eq!(anchored_cp.profile, PROFILE_ID);
     assert_eq!(anchored_cp.tree_size, 2);
     anchored_cp
-        .verify_signature()
-        .expect("anchored ML-DSA-65 signature must verify");
+        .verify_signature(&pinned_pk_hex)
+        .expect("anchored ML-DSA-65 signature must verify against pinned key");
 
     // Append one more record and verify consistency proof against the anchored checkpoint.
     let _r2 = client
@@ -118,30 +131,32 @@ async fn rewritten_chain_from_genesis_is_rejected_against_external_anchor() {
 
     // Phase 3: Compromised operational runtime restarts and rewrites a fresh,
     // internally valid chain from GENESIS_HASH with forged payloads.
-    let forged_chain = EvidenceChain::new();
-    forged_chain
-        .append(b"turn-0: FORGED benign action".to_vec(), 1_700_000_001)
-        .await;
-    forged_chain
-        .append(b"turn-1: FORGED benign tool".to_vec(), 1_700_000_002)
-        .await;
-    forged_chain
-        .append(b"turn-2: FORGED response".to_vec(), 1_700_000_003)
-        .await;
+    let f0 = EvidenceRecord::build(
+        0,
+        b"turn-0: FORGED benign action".to_vec(),
+        1_700_000_001,
+        GENESIS_HASH,
+    );
+    let f1 = EvidenceRecord::build(
+        1,
+        b"turn-1: FORGED benign tool".to_vec(),
+        1_700_000_002,
+        f0.hash,
+    );
+    let f2 = EvidenceRecord::build(
+        2,
+        b"turn-2: FORGED response".to_vec(),
+        1_700_000_003,
+        f1.hash,
+    );
+    let forged_records = vec![f0, f1, f2];
 
     // The forged chain is internally self-consistent...
-    forged_chain
-        .verify_chain()
-        .await
+    EvidenceRecord::verify_slice(&forged_records)
         .expect("forged chain is internally valid from GENESIS_HASH");
 
-    let mut forged_records = Vec::new();
-    for i in 0..forged_chain.len().await {
-        forged_records.push(forged_chain.record_at(i as u64).await.unwrap());
-    }
-
     // ...but verification against the externally anchored checkpoint REJECTS it.
-    let err = verify_records_against_anchor(&forged_records, &anchored_cp, None)
+    let err = verify_records_against_anchor(&forged_records, &anchored_cp, None, &pinned_pk_hex)
         .expect_err("forged chain rewritten from GENESIS_HASH must be rejected");
     assert!(
         matches!(err, EvidenceClientError::AnchorMismatch(_)),

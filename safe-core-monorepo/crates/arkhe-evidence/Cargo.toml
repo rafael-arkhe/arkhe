@@ -22,11 +22,12 @@ fips204 = "0.4"
 hex = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-tempfile = { workspace = true }
-tokio = { workspace = true, features = ["sync", "net", "io-util", "fs", "rt", "macros"] }
+tempfile = { workspace = true, optional = true }
+tokio = { workspace = true, features = ["sync", "net", "io-util", "fs", "rt", "macros", "signal"] }
 thiserror = { workspace = true }
 
 [dev-dependencies]
+tempfile = { workspace = true }
 tokio = { workspace = true, features = ["full"] }
 
 [lints]
