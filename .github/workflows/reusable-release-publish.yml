@@ -47,6 +47,10 @@ on:
         required: false
         default: false
 
+concurrency:
+  group: reusable-release-publish-${{ github.ref }}
+  cancel-in-progress: false
+
 permissions:
   contents: read
 

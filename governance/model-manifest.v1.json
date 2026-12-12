@@ -1,0 +1,8 @@
+{
+  "schema_version": "1.0",
+  "model": "arkhe.gguf",
+  "repo_id": "arkhe-os/arkhe",
+  "source_url": "https://huggingface.co/arkhe-os/arkhe/resolve/main/arkhe.gguf",
+  "expected_sha256": "10bf45ab933af59e501b9fa63a0a8a1d26a9ec15adf2f13f7dfbe567dbc07708",
+  "signature_filename": "arkhe.gguf.sig"
+}

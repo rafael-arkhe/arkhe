@@ -38,6 +38,10 @@ on:
         required: false
         default: ""
 
+concurrency:
+  group: reusable-rust-release-${{ github.ref }}
+  cancel-in-progress: false
+
 permissions:
   contents: read
 
