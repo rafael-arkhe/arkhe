@@ -299,6 +299,7 @@ dependencies = [
 name = "arkhe-crypto-pqc"
 version = "0.1.0"
 dependencies = [
+ "arkhe-verify-primitives",
  "blake3",
  "ed25519-dalek",
  "fips203",
@@ -327,6 +328,7 @@ name = "arkhe-evidence"
 version = "0.1.0"
 dependencies = [
  "arkhe-core",
+ "arkhe-verify-primitives",
  "async-trait",
  "blake3",
  "fips204",
@@ -672,6 +674,7 @@ name = "arkhe-verify-primitives"
 version = "0.1.0"
 dependencies = [
  "ed25519-dalek",
+ "fips204",
  "hex",
  "sha2 0.10.9",
 ]
@@ -719,6 +722,7 @@ dependencies = [
  "arkhe-core",
  "arkhe-evidence",
  "arkhe-mmr",
+ "arkhe-verify-primitives",
  "ed25519-dalek",
  "fips204",
  "hex",

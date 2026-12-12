@@ -58,14 +58,65 @@ pub fn verify_consistency_inner(
         ));
     }
 
-    let ct_proof = CtConsistencyProof::<Sha256>::try_from_bytes(proof.to_vec())
-        .map_err(|err| VerifyError::InvalidConsistencyProof(err.to_string()))?;
-    let first_root = RootHash::<Sha256>::new(first_bytes.into(), first_size);
-    let second_root = RootHash::<Sha256>::new(second_bytes.into(), second_size);
+    if proof.is_empty() {
+        return Err(VerifyError::InvalidConsistencyProof(
+            "prova de consistência vazia para tamanhos distintos".to_string(),
+        ));
+    }
 
-    second_root
-        .verify_consistency(&first_root, &ct_proof)
-        .map_err(|err| VerifyError::InvalidConsistencyProof(err.to_string()))
+    let mut node = first_size - 1;
+    let mut last_node = second_size - 1;
+    while (node & 1) == 1 {
+        node >>= 1;
+        last_node >>= 1;
+    }
+
+    let mut chunks = proof.chunks_exact(SHA256_LEN);
+    let mut next_chunk = || -> Result<[u8; SHA256_LEN], VerifyError> {
+        let slice = chunks.next().ok_or_else(|| {
+            VerifyError::InvalidConsistencyProof("prova de consistência truncada".to_string())
+        })?;
+        let mut arr = [0u8; SHA256_LEN];
+        arr.copy_from_slice(slice);
+        Ok(arr)
+    };
+
+    let (mut fr, mut sn) = if node != 0 {
+        let first_node = next_chunk()?;
+        (first_node, first_node)
+    } else {
+        (first_bytes, first_bytes)
+    };
+
+    for slice in chunks {
+        if last_node == 0 {
+            return Err(VerifyError::InvalidConsistencyProof(
+                "prova de consistência contém nós excedentes".to_string(),
+            ));
+        }
+        let mut c = [0u8; SHA256_LEN];
+        c.copy_from_slice(slice);
+        if (node & 1) == 1 || node == last_node {
+            fr = merkle::node_hash(&c, &fr);
+            sn = merkle::node_hash(&c, &sn);
+            while node != 0 && (node & 1) == 0 {
+                node >>= 1;
+                last_node >>= 1;
+            }
+        } else {
+            sn = merkle::node_hash(&sn, &c);
+        }
+        node >>= 1;
+        last_node >>= 1;
+    }
+
+    if last_node == 0 && fr == first_bytes && sn == second_bytes {
+        Ok(())
+    } else {
+        Err(VerifyError::InvalidConsistencyProof(
+            "prova de consistência não reconstrói as raízes declaradas".to_string(),
+        ))
+    }
 }
 
 /// Confere uma prova de inclusão contra uma raiz conhecida.
@@ -458,5 +509,68 @@ mod tests {
         // O formato consumido por `verify_inclusion_inner` é exatamente o que
         // o produtor da prova publica — confere o round-trip.
         assert_eq!(decode_hex(&encode_hex(&proof)).expect("decodifica"), proof);
+    }
+
+    // --- verify_consistency: RFC 6962 §2.1.2 -------------------------------
+
+    fn subproof(m: usize, batch: &[Vec<u8>], b: bool) -> Vec<[u8; 32]> {
+        let n = batch.len();
+        if m == n {
+            if b {
+                return Vec::new();
+            }
+            return vec![rfc6962::mth(batch)];
+        }
+        let k = n.next_power_of_two() / 2;
+        if m <= k {
+            let mut p = subproof(m, &batch[..k], b);
+            p.push(rfc6962::mth(&batch[k..]));
+            p
+        } else {
+            let mut p = subproof(m - k, &batch[k..], false);
+            p.push(rfc6962::mth(&batch[..k]));
+            p
+        }
+    }
+
+    fn consistency_proof_bytes(batch: &[Vec<u8>], first_size: usize) -> Vec<u8> {
+        if first_size == 0 || first_size == batch.len() {
+            return Vec::new();
+        }
+        subproof(first_size, batch, true)
+            .into_iter()
+            .flatten()
+            .collect()
+    }
+
+    #[test]
+    fn consistency_proofs_verify_across_all_size_pairs_and_reject_tampering() {
+        let batch = leaves(10);
+        for first in 0..=10usize {
+            let first_root = encode_hex(&merkle_root_from_leaves(&batch[..first]));
+            for second in first..=10usize {
+                let second_root = encode_hex(&merkle_root_from_leaves(&batch[..second]));
+                let proof = consistency_proof_bytes(&batch[..second], first);
+                assert_eq!(
+                    verify_consistency_inner(
+                        first as u64,
+                        second as u64,
+                        &first_root,
+                        &second_root,
+                        &proof
+                    ),
+                    Ok(()),
+                    "consistência RFC 6962 falhou para {first} -> {second}"
+                );
+            }
+        }
+
+        // Tampered root and tampered proof are rejected.
+        let first_root = encode_hex(&merkle_root_from_leaves(&batch[..3]));
+        let second_root = encode_hex(&merkle_root_from_leaves(&batch[..7]));
+        let mut proof = consistency_proof_bytes(&batch[..7], 3);
+        assert!(verify_consistency_inner(3, 7, &first_root, &first_root, &proof).is_err());
+        proof[0] ^= 0x01;
+        assert!(verify_consistency_inner(3, 7, &first_root, &second_root, &proof).is_err());
     }
 }

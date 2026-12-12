@@ -7,9 +7,12 @@
 //! cadeia específica.
 
 use arkhe_core::ArkheHash;
-use ed25519_dalek::{Signature as Ed25519Signature, Signer as _, SigningKey, Verifier as _, VerifyingKey};
+use arkhe_verify_primitives::ml_dsa_65::{verify_ml_dsa_65, MlDsa65Error};
+use ed25519_dalek::{
+    Signature as Ed25519Signature, Signer as _, SigningKey, Verifier as _, VerifyingKey,
+};
 use fips204::ml_dsa_65;
-use fips204::traits::{SerDes, Signer as _, Verifier as _};
+use fips204::traits::{SerDes, Signer as _};
 use serde::{Deserialize, Serialize};
 
 const NODE_SIGNING_DOMAIN: &[u8] = b"arkhe-wormgraph/node-sign/v1";
@@ -198,19 +201,22 @@ impl Node {
                     .map_err(|e| format!("assinatura Ed25519 inválida: {e}"))
             }
             SignerAlgorithm::MlDsa65 => {
-                let pk_arr: [u8; ml_dsa_65::PK_LEN] = pk_bytes
-                    .try_into()
-                    .map_err(|_| "chave pública ML-DSA-65 com comprimento inválido".to_string())?;
-                let sig_arr: [u8; ml_dsa_65::SIG_LEN] = sig_bytes
-                    .try_into()
-                    .map_err(|_| "assinatura ML-DSA-65 com comprimento inválido".to_string())?;
-                let pk = ml_dsa_65::PublicKey::try_from_bytes(pk_arr)
-                    .map_err(|e| format!("chave pública ML-DSA-65 inválida: {e}"))?;
-                if pk.verify(&msg, &sig_arr, ML_DSA_65_CTX) {
-                    Ok(())
-                } else {
-                    Err("assinatura ML-DSA-65 inválida".to_string())
-                }
+                verify_ml_dsa_65(&msg, &sig_bytes, &pk_bytes, ML_DSA_65_CTX).map_err(|err| {
+                    match err {
+                        MlDsa65Error::WrongPublicKeyLength { .. } => {
+                            "chave pública ML-DSA-65 com comprimento inválido".to_string()
+                        }
+                        MlDsa65Error::WrongSignatureLength { .. } => {
+                            "assinatura ML-DSA-65 com comprimento inválido".to_string()
+                        }
+                        MlDsa65Error::InvalidPublicKey => {
+                            format!("chave pública ML-DSA-65 inválida: {err}")
+                        }
+                        MlDsa65Error::InvalidSignature => {
+                            "assinatura ML-DSA-65 inválida".to_string()
+                        }
+                    }
+                })
             }
         }
     }

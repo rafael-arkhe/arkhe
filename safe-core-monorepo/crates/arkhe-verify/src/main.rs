@@ -249,7 +249,7 @@ fn main() -> ExitCode {
     }
 }
 
-fn run(args: &Args) -> Result<ExitCode> {
+fn run(args: &Args, locale: Locale) -> Result<ExitCode> {
     // O I/O vive aqui, e só aqui: o ficheiro é aberto em streaming para que o
     // pico de memória permaneça constante (`O(1)`) independentemente do tamanho
     // do modelo.
@@ -641,9 +641,10 @@ const NOT_RUN_AFTER_GATE_0_REASON: &str =
 /// Nenhuma função dos seis é invocada — não é só a ordem da lista, é a ausência
 /// da chamada. Construído aqui em vez de no `run` para que a decisão fique num só
 /// sítio, com o motivo escrito uma vez.
-fn gate_0_refused_gates() -> Vec<Gate> {
-    let not_run =
-        |name: &'static str| Gate::skipped(name, NOT_RUN_AFTER_GATE_0, NOT_RUN_AFTER_GATE_0_REASON);
+fn gate_0_refused_gates(locale: Locale) -> Vec<Gate> {
+    let summary = t_for(locale, "verify.gate0.not_run_summary");
+    let reason = t_for(locale, "verify.gate0.not_run_reason");
+    let not_run = |key: &str| Gate::skipped(locale, t_for(locale, key), summary, reason);
     vec![
         not_run("verify.gate.header"),
         not_run("verify.gate.digest"),
@@ -662,12 +663,17 @@ fn print_gate_0(locale: Locale, report: &SanitizeReport, limits: &SanitizeLimits
         let meta_bytes = report.metadata_bytes.to_string();
         let decoded_bytes = report.decoded_metadata_bytes.to_string();
         println!(
-            "  passou: 0 limites excedidos — {} pares chave-valor e {} tensor(es) percorridos, \
-             {} byte(s) de metadados lidos e {} decodificados",
-            report.kv_pairs_walked,
-            report.tensors_walked,
-            report.metadata_bytes,
-            report.decoded_metadata_bytes,
+            "{}",
+            t_fmt_for(
+                locale,
+                "verify.gate0.passed",
+                &[
+                    ("kv", &kv),
+                    ("tensors", &tensors),
+                    ("meta_bytes", &meta_bytes),
+                    ("decoded_bytes", &decoded_bytes),
+                ],
+            )
         );
     } else {
         let cause = report
@@ -708,30 +714,21 @@ fn print_gate_0(locale: Locale, report: &SanitizeReport, limits: &SanitizeLimits
     let max_tensor_dim_value = limits.max_tensor_dim_value.to_string();
 
     println!(
-        "              versão: {} (o mesmo leitor do gate `cabeçalho`: \
-         `arkhe_verify::gguf::parse_header`)",
-        field(report.version)
+        "{}",
+        t_fmt_for(locale, "verify.gate0.version", &[("version", &version)])
     );
     println!(
-        "              orçamentos: {} byte(s) lidos do arquivo (máx {}), {} decodificados (máx {})",
-        report.metadata_bytes,
-        limits.max_metadata_size,
-        report.decoded_metadata_bytes,
-        limits.max_decoded_metadata_size,
-    );
-    println!(
-        "              percurso: {} de {} pares chave-valor, {} de {} tensor(es)",
-        report.kv_pairs_walked,
-        field(report.declared_kv_count),
-        report.tensors_walked,
-        field(report.declared_tensor_count),
-    );
-    println!(
-        "              seção de dados: início {}, {} byte(s) disponíveis, maior deslocamento de \
-         tensor declarado {}",
-        field(report.data_offset),
-        field(report.data_bytes_available),
-        field(report.max_tensor_offset),
+        "{}",
+        t_fmt_for(
+            locale,
+            "verify.gate0.budgets",
+            &[
+                ("meta_bytes", &meta_bytes),
+                ("max_meta", &max_meta),
+                ("decoded_bytes", &decoded_bytes),
+                ("max_decoded", &max_decoded),
+            ],
+        )
     );
     println!(
         "{}",
@@ -767,10 +764,22 @@ fn print_gate_0(locale: Locale, report: &SanitizeReport, limits: &SanitizeLimits
         )
     );
     println!(
-        "              não medido por este bloco: a extensão dos dados dos tensores. O tamanho em \
-         bytes de um tensor depende da tabela de tipos GGML do `llama.cpp`, que não vive neste \
-         crate — o que o Gate 0 valida é o deslocamento declarado de cada tensor contra os bytes da \
-         seção de dados (sanitize.rs:48-62)."
+        "{}",
+        t_fmt_for(
+            locale,
+            "verify.gate0.limits",
+            &[
+                ("max_string_len", &max_string_len),
+                ("max_array_elements", &max_array_elements),
+                ("max_array_nesting", &max_array_nesting),
+                ("max_kv_pairs", &max_kv_pairs),
+                ("max_tensor_count", &max_tensor_count),
+                ("max_tensor_dims", &max_tensor_dims),
+                ("max_tensor_dim_value", &max_tensor_dim_value),
+                ("max_metadata_size", &max_meta),
+                ("max_decoded_metadata_size", &max_decoded),
+            ],
+        )
     );
     println!("{}", t_for(locale, "verify.gate0.source"));
     println!("{}", t_for(locale, "verify.gate0.not_measured"));

@@ -48,13 +48,14 @@
 #![warn(missing_docs)]
 
 pub mod attestation;
-pub mod blake3_hash;
 pub mod cbor;
 pub mod encoding;
 pub mod error;
 pub mod hash;
 pub mod merkle;
 pub mod mmr;
+pub mod ovb;
+pub mod pqc;
 pub mod quorum;
 pub mod set;
 pub mod signature;
@@ -68,15 +69,20 @@ pub use attestation::{
 pub use encoding::{TrustRoot, WitnessJson, ML_DSA_65_PK_LEN};
 pub use error::VerifyError;
 pub use hash::{
-    sha256_bytes, sha256_hex, verify_sha256_digest, verify_sha256_inner, Sha256Hasher, SHA256_LEN,
+    blake3_bytes, blake3_domain, blake3_hex, ct_eq_digest, sha256_bytes, sha256_hex,
+    verify_blake3_digest, verify_blake3_inner, verify_sha256_digest, verify_sha256_inner,
+    Sha256Hasher, BLAKE3_LEN, SHA256_LEN,
 };
-pub use merkle::{merkle_root_from_leaves, verify_inclusion_inner};
-pub use mmr::{bag_mmr_peaks, compute_mmr_peaks, compute_mmr_root, verify_mmr_consistency};
+pub use merkle::{merkle_root_from_leaves, verify_consistency_inner, verify_inclusion_inner};
+pub use mmr::{
+    bag_mmr_peaks, compute_mmr_peaks, compute_mmr_root, mmr_root_from_leaves,
+    verify_mmr_consistency, verify_mmr_consistency_inner, verify_mmr_inclusion_inner,
+    MmrConsistencyProof,
+};
 pub use ovb::{
     build_demo_ovb_bundle, tamper_ovb_receipt_byte_inner, verify_ovb_bundle_inner, OvbCheckReport,
     OvbMetadata, OvbPhaseReport, OvbReceiptSummary, OvbVerificationReport,
 };
-pub use pqc::{verify_mldsa65_inner, ML_DSA_65_PK_LEN, ML_DSA_65_SIG_LEN};
 pub use quorum::{
     check_witness_quorum_count, count_valid_witnesses, count_valid_witnesses_for_suite,
     verify_witness_quorum_for_suite_inner, verify_witness_quorum_inner, QUORUM_MIN,

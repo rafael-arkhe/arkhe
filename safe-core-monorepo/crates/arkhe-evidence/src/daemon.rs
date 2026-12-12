@@ -18,9 +18,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use arkhe_core::ArkheHash;
+use arkhe_verify_primitives::ml_dsa_65::{verify_ml_dsa_65, MlDsa65Error};
 use async_trait::async_trait;
 use fips204::ml_dsa_65;
-use fips204::traits::{SerDes, Signer, Verifier};
+use fips204::traits::{SerDes, Signer};
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader as TokioBufReader};
 use tokio::net::{UnixListener, UnixStream};
@@ -83,29 +84,27 @@ impl SignedCheckpoint {
     pub fn verify_signature(&self) -> Result<(), EvidenceClientError> {
         let pk_bytes = hex::decode(&self.public_key_hex)
             .map_err(|e| EvidenceClientError::Crypto(format!("invalid public key hex: {e}")))?;
-        let pk_arr: [u8; ml_dsa_65::PK_LEN] = pk_bytes.try_into().map_err(|_| {
-            EvidenceClientError::Crypto("invalid ML-DSA-65 public key length".to_string())
-        })?;
-        let pk = ml_dsa_65::PublicKey::try_from_bytes(pk_arr)
-            .map_err(|e| EvidenceClientError::Crypto(format!("invalid ML-DSA-65 public key: {e}")))?;
-
         let sig_bytes = hex::decode(&self.signature_hex)
             .map_err(|e| EvidenceClientError::Crypto(format!("invalid signature hex: {e}")))?;
-        let sig_arr: [u8; ml_dsa_65::SIG_LEN] = sig_bytes.try_into().map_err(|_| {
-            EvidenceClientError::Crypto("invalid ML-DSA-65 signature length".to_string())
-        })?;
 
         let mmr_root = decode_32(&self.mmr_root_hex)?;
         let latest_hash = decode_32(&self.latest_record_hash_hex)?;
         let msg = Self::signing_bytes(self.tree_size, &mmr_root, &latest_hash, self.timestamp);
 
-        if pk.verify(&msg, &sig_arr, ML_DSA_65_CTX) {
-            Ok(())
-        } else {
-            Err(EvidenceClientError::Crypto(
+        verify_ml_dsa_65(&msg, &sig_bytes, &pk_bytes, ML_DSA_65_CTX).map_err(|err| match err {
+            MlDsa65Error::WrongPublicKeyLength { .. } => {
+                EvidenceClientError::Crypto("invalid ML-DSA-65 public key length".to_string())
+            }
+            MlDsa65Error::InvalidPublicKey => {
+                EvidenceClientError::Crypto(format!("invalid ML-DSA-65 public key: {err}"))
+            }
+            MlDsa65Error::WrongSignatureLength { .. } => {
+                EvidenceClientError::Crypto("invalid ML-DSA-65 signature length".to_string())
+            }
+            MlDsa65Error::InvalidSignature => EvidenceClientError::Crypto(
                 "ML-DSA-65 checkpoint signature verification failed".to_string(),
-            ))
-        }
+            ),
+        })
     }
 }
 
