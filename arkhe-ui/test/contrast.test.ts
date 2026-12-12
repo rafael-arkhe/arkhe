@@ -548,5 +548,20 @@ describe('contornos de controlo em repouso (SC 1.4.11)', () => {
     const ggufDropzone = extractRule(desktopCss, '.app-gguf-dropzone');
     expect(ggufDropzone).toContain('var(--border-control)');
     expect(ggufDropzone).not.toMatch(decorativeTokenRe);
+
+    const ovbDropzone = extractRule(verifierCss, '.ovb-dropzone');
+    expect(ovbDropzone).toContain('var(--border-control)');
+    expect(ovbDropzone).not.toMatch(decorativeTokenRe);
+    expect(ovbDropzone).not.toMatch(/\bborder:\s*0\b/);
+
+    const trustRootPresets = extractRule(desktopCss, '.app-trust-root__presets');
+    expect(trustRootPresets).toContain('var(--border-control)');
+    expect(trustRootPresets).not.toMatch(decorativeTokenRe);
+    expect(trustRootPresets).not.toMatch(/\bborder:\s*0\b/);
+
+    const updateProgress = extractRule(desktopCss, '.app-update__progress');
+    expect(updateProgress).toContain('var(--border-control)');
+    expect(updateProgress).not.toMatch(decorativeTokenRe);
+    expect(updateProgress).not.toMatch(/\bborder:\s*0\b/);
   });
 });

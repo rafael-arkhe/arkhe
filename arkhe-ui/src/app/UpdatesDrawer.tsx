@@ -1,14 +1,5 @@
-import { Badge, Button, useLocale } from '@arkhe/ui';
-import {
-  AlertCircle,
-  CheckCircle2,
-  ChevronDown,
-  ChevronRight,
-  Download,
-  RefreshCw,
-  RotateCcw,
-  X,
-} from 'lucide-react';
+import { Badge, Button, TechnicalDetails, useLocale } from '@arkhe/ui';
+import { AlertCircle, CheckCircle2, Download, RefreshCw, RotateCcw, X } from 'lucide-react';
 import { type RefObject, useEffect, useId, useRef, useState } from 'react';
 
 import { mapUpdateError } from './error-mapper';
@@ -83,15 +74,23 @@ function DrawerTechnicalDetails({
         )}
         <span>{toggleLabel}</span>
       </button>
-      <section
+      <div
         id={panelId}
         className="app-tech-details__panel"
-        aria-label={ariaLabel}
         hidden={!open}
         data-testid={`${testIdPrefix}-details-panel`}
       >
-        <pre className="app-failure__detail">{rawDetail}</pre>
-      </section>
+        {/* biome-ignore lint/a11y/useSemanticElements: scrollable <pre> keeps region role for axe scrollable-region-focusable */}
+        <pre
+          className="app-failure__detail"
+          // biome-ignore lint/a11y/noNoninteractiveTabindex: scrollable <pre> must be keyboard-focusable
+          tabIndex={0}
+          role="region"
+          aria-label={ariaLabel}
+        >
+          {rawDetail}
+        </pre>
+      </div>
     </div>
   );
 }
@@ -462,10 +461,10 @@ export function UpdatesDrawer({ open, updater, onClose, returnFocusRef }: Update
               <span>{updateResultCard.retryButton}</span>
             </Button>
           </div>
-          <DrawerTechnicalDetails
+          <TechnicalDetails
             toggleLabel={technicalDetails.toggleLabel}
             ariaLabel={updateResultCard.installFailedDetailsAriaLabel}
-            rawDetail={mappedInstallError.rawDetail}
+            detail={mappedInstallError.rawDetail}
             open={installDetailsOpen}
             onToggle={() => setInstallDetailsOpen((prev) => !prev)}
             testIdPrefix="drawer-install-error"
@@ -715,10 +714,10 @@ export function UpdatesDrawer({ open, updater, onClose, returnFocusRef }: Update
                       </Button>
                     </div>
 
-                    <DrawerTechnicalDetails
+                    <TechnicalDetails
                       toggleLabel={technicalDetails.toggleLabel}
                       ariaLabel={updateResultCard.failedDetailsAriaLabel}
-                      rawDetail={mappedError.rawDetail}
+                      detail={mappedError.rawDetail}
                       open={checkDetailsOpen}
                       onToggle={() => setCheckDetailsOpen((prev) => !prev)}
                       testIdPrefix="drawer-check-error"

@@ -1,0 +1,411 @@
+//! Layered memory retrieval, consolidation, and score feedback.
+//!
+//! [`MemoryOrchestrator`] wraps an [`AgentMemory`] backend to provide:
+//! - pre-planning and pre-node retrieval filtered across [`MemoryLayer::Semantic`],
+//!   [`MemoryLayer::Procedural`], and [`MemoryLayer::Episodic`];
+//! - per-turn working + episodic recording compatible with FI-124 memory graphs;
+//! - post-workflow consolidation promoting verified conclusions into
+//!   [`MemoryLayer::Semantic`] and successful tool sequences into
+//!   [`MemoryLayer::Procedural`];
+//! - score adjustment via [`AgentMemory::update_score`] driven by
+//!   [`crate::reflection::ReflectionController`].
+
+use arkhe_core::{AgentMemory, MemoryEntry, MemoryLayer};
+use arkhe_geometric_verifier::{
+    memory_graph::{self, MemoryEdge, MemoryGraphError, MemoryNode},
+    TypedGraph,
+};
+use chrono::{DateTime, Utc};
+use std::collections::HashSet;
+use std::sync::Arc;
+use tracing::warn;
+
+/// Result of a pre-planning layered memory retrieval pass.
+#[derive(Debug, Clone, Default)]
+pub struct RetrievedMemory {
+    /// Distilled facts and conclusions from [`MemoryLayer::Semantic`].
+    pub semantic: Vec<MemoryEntry>,
+    /// Reusable tool/workflow sequences from [`MemoryLayer::Procedural`].
+    pub procedural: Vec<MemoryEntry>,
+    /// Prior session episodes from [`MemoryLayer::Episodic`].
+    pub episodic: Vec<MemoryEntry>,
+}
+
+impl RetrievedMemory {
+    /// Flattens all retrieved entries into a single slice-friendly vector
+    /// ordered semantic → procedural → episodic.
+    pub fn all_entries(&self) -> Vec<MemoryEntry> {
+        let mut out =
+            Vec::with_capacity(self.semantic.len() + self.procedural.len() + self.episodic.len());
+        out.extend(self.semantic.iter().cloned());
+        out.extend(self.procedural.iter().cloned());
+        out.extend(self.episodic.iter().cloned());
+        out
+    }
+
+    /// Returns the memory keys of all retrieved entries, deduplicated.
+    pub fn keys(&self) -> Vec<String> {
+        let mut seen = HashSet::new();
+        let mut keys = Vec::new();
+        for entry in self
+            .semantic
+            .iter()
+            .chain(self.procedural.iter())
+            .chain(self.episodic.iter())
+        {
+            if seen.insert(entry.key.clone()) {
+                keys.push(entry.key.clone());
+            }
+        }
+        keys
+    }
+
+    /// Formats retrieved entries as a compact system context block, or `None` if empty.
+    pub fn format_context(&self) -> Option<String> {
+        let entries = self.all_entries();
+        if entries.is_empty() {
+            return None;
+        }
+        let mut buf = String::from("Retrieved memory context:\n");
+        for entry in entries {
+            buf.push_str(&format!(
+                "- [{:?}] ({:.2}) {}\n",
+                entry.layer, entry.score, entry.value
+            ));
+        }
+        Some(buf)
+    }
+}
+
+/// Summary of a single node outcome handed to [`MemoryOrchestrator::consolidate`].
+#[derive(Debug, Clone)]
+pub struct ConsolidationCandidate {
+    /// Executed node ID.
+    pub node_id: String,
+    /// Prompt executed by the node.
+    pub prompt: String,
+    /// Verified output produced by the node.
+    pub output: String,
+    /// Names of tools that succeeded during this node.
+    pub tools_used: Vec<String>,
+    /// Confidence score in `[0.0, 1.0]`.
+    pub confidence: f32,
+    /// Whether the node passed geometric verification.
+    pub verified: bool,
+}
+
+/// Report returned by [`MemoryOrchestrator::consolidate`].
+#[derive(Debug, Clone, Default)]
+pub struct ConsolidationReport {
+    /// Keys written to [`MemoryLayer::Semantic`].
+    pub semantic_keys: Vec<String>,
+    /// Keys written to [`MemoryLayer::Procedural`].
+    pub procedural_keys: Vec<String>,
+}
+
+/// Coordinates layered retrieval, turn persistence, consolidation, and score updates.
+pub struct MemoryOrchestrator<M: AgentMemory> {
+    memory: Arc<M>,
+    /// `(working_key, episodic_key, weight)` links recorded per turn for FI-124 `memory_graph`.
+    memory_links: tokio::sync::RwLock<Vec<(String, String, f32)>>,
+}
+
+impl<M: AgentMemory> MemoryOrchestrator<M> {
+    /// Creates a new orchestrator over `memory`.
+    pub fn new(memory: Arc<M>) -> Self {
+        Self {
+            memory,
+            memory_links: tokio::sync::RwLock::new(Vec::new()),
+        }
+    }
+
+    /// Returns a reference to the underlying [`AgentMemory`] handle.
+    pub fn inner(&self) -> &Arc<M> {
+        &self.memory
+    }
+
+    /// Queries `Semantic`, `Procedural`, and `Episodic` layers before planning.
+    pub async fn retrieve_for_planning(
+        &self,
+        query: &str,
+        limit_per_layer: usize,
+    ) -> RetrievedMemory {
+        let semantic = self
+            .search_layer_with_fallback(query, &[MemoryLayer::Semantic], limit_per_layer)
+            .await;
+        let procedural = self
+            .search_layer_with_fallback(query, &[MemoryLayer::Procedural], limit_per_layer)
+            .await;
+        let episodic = self
+            .search_layer_with_fallback(query, &[MemoryLayer::Episodic], limit_per_layer)
+            .await;
+        RetrievedMemory {
+            semantic,
+            procedural,
+            episodic,
+        }
+    }
+
+    /// Queries the requested `layers` (or `Semantic`, `Procedural`, `Episodic`
+    /// when `layers` is empty) before executing a DAG node.
+    pub async fn retrieve_for_node(
+        &self,
+        prompt: &str,
+        layers: &[MemoryLayer],
+        limit: usize,
+    ) -> Vec<MemoryEntry> {
+        let target_layers = if layers.is_empty() {
+            &[
+                MemoryLayer::Semantic,
+                MemoryLayer::Procedural,
+                MemoryLayer::Episodic,
+            ][..]
+        } else {
+            layers
+        };
+        self.search_layer_with_fallback(prompt, target_layers, limit)
+            .await
+    }
+
+    /// Persists a completed turn into [`MemoryLayer::Working`] and
+    /// [`MemoryLayer::Episodic`] and records their FI-124 link.
+    pub async fn record_turn(
+        &self,
+        session_id: &str,
+        user_input: &str,
+        response: &str,
+        score: f32,
+        now: DateTime<Utc>,
+    ) -> (String, String) {
+        let turn_key = format!(
+            "{}:turn-{}-{}",
+            session_id,
+            now.timestamp_millis(),
+            uuid::Uuid::new_v4().simple()
+        );
+        let episode_key = format!("{}:ep:{}", session_id, uuid::Uuid::new_v4());
+
+        let working_entry = MemoryEntry {
+            key: turn_key.clone(),
+            value: format!("User: {user_input}\nAssistant: {response}"),
+            score: score.clamp(0.0, 1.0),
+            layer: MemoryLayer::Working,
+            timestamp: now,
+        };
+        if let Err(e) = self.memory.store(working_entry).await {
+            warn!(error = %e, "Failed to store in working memory");
+        }
+
+        let episode_entry = MemoryEntry {
+            key: episode_key.clone(),
+            value: format!("Query: {user_input}"),
+            score: 0.7,
+            layer: MemoryLayer::Episodic,
+            timestamp: now,
+        };
+        if let Err(e) = self.memory.store(episode_entry).await {
+            warn!(error = %e, "Failed to store in episodic memory");
+        }
+
+        self.memory_links
+            .write()
+            .await
+            .push((turn_key.clone(), episode_key.clone(), 1.0));
+
+        (turn_key, episode_key)
+    }
+
+    /// Runs a post-workflow consolidation pass:
+    /// - promotes verified node conclusions into [`MemoryLayer::Semantic`];
+    /// - promotes successful tool sequences into [`MemoryLayer::Procedural`].
+    pub async fn consolidate(
+        &self,
+        session_id: &str,
+        goal: &str,
+        candidates: &[ConsolidationCandidate],
+        overall_score: f32,
+    ) -> ConsolidationReport {
+        let mut report = ConsolidationReport::default();
+        let now = Utc::now();
+        let base_score = overall_score.clamp(0.5, 1.0);
+
+        let mut all_tools: Vec<String> = Vec::new();
+        for candidate in candidates {
+            if candidate.verified && !candidate.output.trim().is_empty() {
+                let sem_key = format!("{session_id}:sem:{}", uuid::Uuid::new_v4());
+                let sem_value = format!(
+                    "Goal: {} | Node {}: {}",
+                    goal.trim(),
+                    candidate.node_id,
+                    candidate.output.trim()
+                );
+                let sem_entry = MemoryEntry {
+                    key: sem_key.clone(),
+                    value: sem_value,
+                    score: ((candidate.confidence + base_score) * 0.5).clamp(0.0, 1.0),
+                    layer: MemoryLayer::Semantic,
+                    timestamp: now,
+                };
+                if let Err(e) = self.memory.store(sem_entry).await {
+                    warn!(error = %e, "Failed to promote semantic memory");
+                } else {
+                    report.semantic_keys.push(sem_key);
+                }
+            }
+            for tool in &candidate.tools_used {
+                if !all_tools.contains(tool) {
+                    all_tools.push(tool.clone());
+                }
+            }
+        }
+
+        if !all_tools.is_empty() {
+            let proc_key = format!("{session_id}:proc:{}", uuid::Uuid::new_v4());
+            let proc_value = format!(
+                "Goal: {} | Workflow tools: {}",
+                goal.trim(),
+                all_tools.join(" -> ")
+            );
+            let proc_entry = MemoryEntry {
+                key: proc_key.clone(),
+                value: proc_value,
+                score: base_score,
+                layer: MemoryLayer::Procedural,
+                timestamp: now,
+            };
+            if let Err(e) = self.memory.store(proc_entry).await {
+                warn!(error = %e, "Failed to promote procedural memory");
+            } else {
+                report.procedural_keys.push(proc_key);
+            }
+        }
+
+        report
+    }
+
+    /// Adjusts the score of each existing entry in `keys` by `delta` (clamped to `[0.0, 1.0]`).
+    pub async fn adjust_scores(&self, keys: &[String], delta: f32) -> Vec<(String, f32)> {
+        let mut updated = Vec::new();
+        for key in keys {
+            if let Some(entry) = self.memory.get(key).await {
+                let next_score = (entry.score + delta).clamp(0.0, 1.0);
+                if self.memory.update_score(key, next_score).await.is_ok() {
+                    updated.push((key.clone(), next_score));
+                }
+            }
+        }
+        updated
+    }
+
+    /// Builds the FI-124 memory graph over all recorded working/episodic links.
+    pub async fn memory_graph(
+        &self,
+    ) -> Result<TypedGraph<MemoryNode, MemoryEdge>, MemoryGraphError> {
+        let links = self.memory_links.read().await.clone();
+        memory_graph::build_from_memory(self.memory.as_ref(), &links).await
+    }
+
+    async fn search_layer_with_fallback(
+        &self,
+        query: &str,
+        layers: &[MemoryLayer],
+        limit: usize,
+    ) -> Vec<MemoryEntry> {
+        if limit == 0 {
+            return Vec::new();
+        }
+        let direct = self.memory.search_by_layer(query, layers, limit).await;
+        if !direct.is_empty() {
+            return direct;
+        }
+
+        // Keyword fallback for natural-language prompts that don't match verbatim.
+        let mut seen = HashSet::new();
+        let mut hits = Vec::new();
+        for token in extract_keywords(query) {
+            for entry in self.memory.search_by_layer(&token, layers, limit).await {
+                if seen.insert(entry.key.clone()) {
+                    hits.push(entry);
+                }
+            }
+        }
+        hits.sort_by(|a, b| {
+            b.score
+                .partial_cmp(&a.score)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+        hits.truncate(limit);
+        hits
+    }
+}
+
+fn extract_keywords(text: &str) -> Vec<String> {
+    let mut seen = HashSet::new();
+    let mut tokens = Vec::new();
+    for raw in text.split(|c: char| !c.is_alphanumeric() && c != '_' && c != '-') {
+        let lower = raw.to_lowercase();
+        if lower.len() >= 4 && seen.insert(lower.clone()) {
+            tokens.push(lower);
+        }
+    }
+    tokens
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use arkhe_core::InMemoryAgentMemory;
+
+    #[tokio::test]
+    async fn consolidation_promotes_semantic_and_procedural_and_subsequent_session_recalls_them() {
+        let mem = Arc::new(InMemoryAgentMemory::new());
+        let orchestrator = MemoryOrchestrator::new(Arc::clone(&mem));
+
+        let report = orchestrator
+            .consolidate(
+                "sess-1",
+                "audit climate telemetry",
+                &[ConsolidationCandidate {
+                    node_id: "synth".into(),
+                    prompt: "summarize".into(),
+                    output: "Climate telemetry verified at 22C.".into(),
+                    tools_used: vec!["fetch_url".into()],
+                    confidence: 0.9,
+                    verified: true,
+                }],
+                0.85,
+            )
+            .await;
+
+        assert_eq!(report.semantic_keys.len(), 1);
+        assert_eq!(report.procedural_keys.len(), 1);
+
+        let recalled = orchestrator
+            .retrieve_for_planning("climate telemetry", 5)
+            .await;
+        assert_eq!(recalled.semantic.len(), 1);
+        assert_eq!(recalled.procedural.len(), 1);
+        assert!(recalled.semantic[0].value.contains("22C"));
+        assert!(recalled.procedural[0].value.contains("fetch_url"));
+    }
+
+    #[tokio::test]
+    async fn adjust_scores_downranks_contributing_entries() {
+        let mem = Arc::new(InMemoryAgentMemory::new());
+        let orchestrator = MemoryOrchestrator::new(Arc::clone(&mem));
+        mem.store(MemoryEntry {
+            key: "sem-1".into(),
+            value: "stale fact".into(),
+            score: 0.8,
+            layer: MemoryLayer::Semantic,
+            timestamp: Utc::now(),
+        })
+        .await
+        .unwrap();
+
+        let updated = orchestrator.adjust_scores(&["sem-1".into()], -0.3).await;
+        assert_eq!(updated.len(), 1);
+        assert!((updated[0].1 - 0.5).abs() < 1e-5);
+        assert!((mem.get("sem-1").await.unwrap().score - 0.5).abs() < 1e-5);
+    }
+}

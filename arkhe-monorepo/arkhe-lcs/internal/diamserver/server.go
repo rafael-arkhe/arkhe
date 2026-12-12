@@ -5,10 +5,13 @@ package diamserver
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"io"
 	"log"
 	"net"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -19,13 +22,17 @@ import (
 	"arkhe-lcs/pkg/throttle"
 )
 
+const diamResultNoCommonSecurity uint32 = 5010
+
 // Handler resolves subscriber data through a udm.Client.
 type Handler struct {
-	Client   udm.Client
-	Ring     *ring.Buffer
-	Capacity float64
-	Origin   string
-	Realm    string
+	Client       udm.Client
+	Ring         *ring.Buffer
+	Capacity     float64
+	Origin       string
+	Realm        string
+	AllowedPeers map[string]struct{}
+	RequireMTLS  bool
 
 	mu     sync.Mutex
 	tps    map[net.Addr]*meter
@@ -38,16 +45,33 @@ type meter struct {
 	rate float64
 }
 
-// NewHandler returns a configured Diameter handler.
+// NewHandler returns a configured Diameter handler that fails closed by
+// requiring mTLS and an explicit peer allowlist unless configured otherwise.
 func NewHandler(client udm.Client, rb *ring.Buffer, capacity float64, origin, realm string) *Handler {
 	return &Handler{
-		Client:   client,
-		Ring:     rb,
-		Capacity: capacity,
-		Origin:   origin,
-		Realm:    realm,
-		tps:      make(map[net.Addr]*meter),
+		Client:       client,
+		Ring:         rb,
+		Capacity:     capacity,
+		Origin:       origin,
+		Realm:        realm,
+		AllowedPeers: make(map[string]struct{}),
+		RequireMTLS:  true,
+		tps:          make(map[net.Addr]*meter),
 	}
+}
+
+// SetPeerAuth configures the explicit Diameter peer allowlist and whether
+// mutual TLS is required on peer connections.
+func (h *Handler) SetPeerAuth(allowedPeers []string, requireMTLS bool) {
+	allow := make(map[string]struct{}, len(allowedPeers))
+	for _, p := range allowedPeers {
+		p = strings.TrimSpace(p)
+		if p != "" {
+			allow[p] = struct{}{}
+		}
+	}
+	h.AllowedPeers = allow
+	h.RequireMTLS = requireMTLS
 }
 
 // Served returns the number of handled commands.
@@ -83,6 +107,23 @@ func (h *Handler) Serve(conn net.Conn) {
 }
 
 func (h *Handler) handshake(conn net.Conn) error {
+	var peerCert *x509.Certificate
+	if h.RequireMTLS {
+		tlsConn, ok := conn.(*tls.Conn)
+		if !ok {
+			return errUnauthorizedPeer
+		}
+		_ = conn.SetDeadline(time.Now().Add(15 * time.Second))
+		if err := tlsConn.Handshake(); err != nil {
+			return err
+		}
+		state := tlsConn.ConnectionState()
+		if !state.HandshakeComplete || len(state.VerifiedChains) == 0 || len(state.PeerCertificates) == 0 {
+			return errUnauthorizedPeer
+		}
+		peerCert = state.PeerCertificates[0]
+	}
+
 	parser := diameter.NewFrameParser()
 	for {
 		_ = conn.SetDeadline(time.Now().Add(15 * time.Second))
@@ -92,6 +133,14 @@ func (h *Handler) handshake(conn net.Conn) error {
 		}
 		for _, m := range msgs {
 			if m.Header.CommandCode == diameter.CmdCapabilitiesExchange && m.Header.IsRequest() {
+				originHost := m.GetString(diameter.AVPOriginHost)
+				if !h.authorizePeer(originHost, peerCert) {
+					cea := diameter.NewCEA(m, diamResultNoCommonSecurity, h.Origin, h.Realm)
+					if b, encErr := cea.Encode(); encErr == nil {
+						_, _ = conn.Write(b)
+					}
+					return errUnauthorizedPeer
+				}
 				cea := diameter.NewCEA(m, 2001, h.Origin, h.Realm)
 				b, err := cea.Encode()
 				if err != nil {
@@ -102,6 +151,39 @@ func (h *Handler) handshake(conn net.Conn) error {
 			}
 		}
 	}
+}
+
+func (h *Handler) authorizePeer(originHost string, peerCert *x509.Certificate) bool {
+	if !h.RequireMTLS && len(h.AllowedPeers) == 0 {
+		return true
+	}
+	if originHost == "" {
+		return false
+	}
+	if _, ok := h.AllowedPeers[originHost]; !ok {
+		return false
+	}
+	if h.RequireMTLS {
+		if peerCert == nil || !certMatchesIdentity(peerCert, originHost) {
+			return false
+		}
+	}
+	return true
+}
+
+func certMatchesIdentity(cert *x509.Certificate, identity string) bool {
+	if cert == nil || identity == "" {
+		return false
+	}
+	if cert.Subject.CommonName == identity {
+		return true
+	}
+	for _, dns := range cert.DNSNames {
+		if strings.EqualFold(dns, identity) {
+			return true
+		}
+	}
+	return false
 }
 
 func (h *Handler) dispatch(conn net.Conn, m *diameter.Message) {
@@ -267,4 +349,7 @@ func itoa(v uint32) string {
 	return string(b[i:])
 }
 
-var errStopped = errors.New("diamserver: stopped")
+var (
+	errStopped          = errors.New("diamserver: stopped")
+	errUnauthorizedPeer = errors.New("diamserver: unauthorized peer")
+)
