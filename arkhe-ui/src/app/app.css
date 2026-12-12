@@ -843,6 +843,11 @@
   background-color: currentColor;
 }
 
+.ovb-mode-link:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
 .ovb-card {
   background-color: var(--panel);
   border: 1px solid var(--border-strong);
@@ -991,6 +996,11 @@
   cursor: not-allowed;
 }
 
+.ovb-btn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
 .ovb-btn--primary {
   background-color: var(--brand);
   color: var(--on-brand);
@@ -1002,7 +1012,7 @@
 
 .ovb-btn--secondary {
   background-color: var(--control);
-  border-color: var(--border-strong);
+  border-color: var(--border-control);
   color: var(--text-primary);
 }
 
