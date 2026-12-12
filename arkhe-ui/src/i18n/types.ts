@@ -181,6 +181,26 @@ export interface MessageCatalog {
       readonly desktopRequiredNote: string;
       readonly submitButton: string;
       readonly inspectingHint: string;
+      readonly chooseFileButton: string;
+      readonly dropzoneTitle: string;
+      readonly dropzoneActiveTitle: string;
+      readonly dropzoneSubtitle: string;
+      readonly staleBadge: string;
+      readonly copyDigestButton: string;
+      readonly copiedDigestButton: string;
+      readonly copyDigestAriaLabel: (label: string) => string;
+      readonly copiedAnnouncement: (label: string) => string;
+      readonly attestationSectionTitle: string;
+      readonly attestationSectionDescription: string;
+      readonly attestationSubmitButton: string;
+      readonly attestationVerifyingHint: string;
+      readonly attestationResultTitle: string;
+      readonly attestationHeaderLabel: string;
+      readonly attestationLinkLabel: string;
+      readonly attestationPipelineLabel: string;
+      readonly attestationDeclaredDigestLabel: string;
+      readonly attestationFailedTitle: string;
+      readonly attestationUnavailableTitle: string;
     };
     readonly inspectionCard: {
       readonly unavailableTitle: string;
@@ -214,6 +234,9 @@ export interface MessageCatalog {
       readonly checkButton: string;
       readonly checkingHint: string;
       readonly installingHint: string;
+      readonly closeDrawerAriaLabel: string;
+      readonly topbarTriggerAriaLabel: string;
+      readonly staleBadge: string;
     };
     readonly updateResultCard: {
       readonly failedTitle: string;

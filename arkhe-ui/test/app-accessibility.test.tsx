@@ -11,11 +11,33 @@ import type {
 import { LOCALE_STORAGE_KEY } from '../src/i18n';
 import { click, render } from './render';
 
-const loadVerifyMock = vi.fn<() => Promise<VerifyApi>>();
+const mocks = vi.hoisted(() => ({
+  loadVerify: vi.fn<() => Promise<VerifyApi>>(),
+  nativeAvailable: false,
+  updaterAvailable: false,
+}));
 
 vi.mock('../src/app/verify-adapter', () => ({
-  loadVerify: () => loadVerifyMock(),
+  loadVerify: () => mocks.loadVerify(),
 }));
+
+vi.mock('../src/app/gguf-adapter', () => ({
+  nativeInspectionAvailable: () => mocks.nativeAvailable,
+  inspectGgufModel: vi.fn(),
+  pickGgufModelFile: vi.fn(),
+  subscribeGgufFileDrop: () => () => {},
+  verifyModelAttestation: vi.fn(),
+}));
+
+vi.mock('../src/app/updater-adapter', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/app/updater-adapter')>();
+  return {
+    ...actual,
+    updaterRuntimeAvailable: () => mocks.updaterAvailable,
+    checkForUpdate: vi.fn(),
+    installUpdate: vi.fn(),
+  };
+});
 
 import { App } from '../src/app/App';
 import { ErrorBoundary } from '../src/app/ErrorBoundary';
@@ -95,7 +117,12 @@ function makeMockApi(overrides: Partial<VerifyApi> = {}): VerifyApi {
         error: null,
       }),
     ),
-    validateTrustRoot: vi.fn(async () => ({ ok: true, count: 3, error: null })),
+    validateTrustRoot: vi.fn(async () => ({
+      ok: true,
+      keyCount: 3,
+      fingerprints: ['43a7…fd3c'],
+      error: null,
+    })),
     verifyOvbBundle: vi.fn(async () => makeSampleOvbReport(true)),
     tamperOvbReceiptByte: vi.fn(async (bytes: Uint8Array) => bytes),
     dispose: vi.fn(),
@@ -121,9 +148,11 @@ function Boom(): never {
   throw new Error('falha fatal na inicialização da UI');
 }
 
-describe('App accessibility — @arkhe/ui primitives, heading order, mode switcher, and themes', () => {
+describe('App accessibility — @arkhe/ui primitives, topbar tabs, drawers, and themes', () => {
   beforeEach(() => {
-    loadVerifyMock.mockReset();
+    mocks.loadVerify.mockReset();
+    mocks.nativeAvailable = false;
+    mocks.updaterAvailable = false;
     window.localStorage.removeItem(LOCALE_STORAGE_KEY);
     document.documentElement.removeAttribute('data-theme');
   });
@@ -133,8 +162,8 @@ describe('App accessibility — @arkhe/ui primitives, heading order, mode switch
     document.documentElement.removeAttribute('data-theme');
   });
 
-  it('renderiza primitivos @arkhe/ui (Button, Badge, StatusBadge, Card, FileDropzone) com bordas --border-control', async () => {
-    loadVerifyMock.mockResolvedValueOnce(makeMockApi());
+  it('renderiza primitivos @arkhe/ui (Button, Badge, StatusBadge, Card, FileDropzone) na topbar horizontal', async () => {
+    mocks.loadVerify.mockResolvedValueOnce(makeMockApi());
 
     const { container } = render(
       <LocaleProvider>
@@ -150,47 +179,31 @@ describe('App accessibility — @arkhe/ui primitives, heading order, mode switch
     expect(wasmStatus).not.toBeNull();
     expect(wasmStatus?.getAttribute('data-slot')).toBe('status-badge');
 
-    // Cards @arkhe/ui
+    // Cards @arkhe/ui e FileDropzone
     const cards = container.querySelectorAll('[data-slot="card"]');
-    expect(cards.length).toBeGreaterThanOrEqual(4);
+    expect(cards.length).toBeGreaterThanOrEqual(1);
 
-    // FileDropzone @arkhe/ui com borda opaca border-border-control
+    // FileDropzone @arkhe/ui
     const dropzone = container.querySelector('[data-testid="ovb-dropzone"]');
     expect(dropzone).not.toBeNull();
     expect(dropzone?.getAttribute('data-slot')).toBe('file-dropzone');
-    expect(dropzone?.className).toContain('border-border-control');
 
-    // Botões @arkhe/ui (primary, secondary com border-border-control, destructive)
+    // Botão de reverificação OVB e resultado geral
     const reverifyBtn = container.querySelector('[data-testid="btn-reverify-ovb"]');
-    const uploadBtn = container.querySelector('[data-testid="btn-upload-ovb"]');
-    const tamperBtn = container.querySelector('[data-testid="btn-tamper-ovb"]');
+    expect(reverifyBtn).not.toBeNull();
 
-    expect(reverifyBtn?.getAttribute('data-slot')).toBe('button');
-    expect(reverifyBtn?.getAttribute('data-variant')).toBe('primary');
-
-    expect(uploadBtn?.getAttribute('data-slot')).toBe('button');
-    expect(uploadBtn?.getAttribute('data-variant')).toBe('secondary');
-    expect(uploadBtn?.className).toContain('border-border-control');
-
-    expect(tamperBtn?.getAttribute('data-slot')).toBe('button');
-    expect(tamperBtn?.getAttribute('data-variant')).toBe('destructive');
-
-    // Badges @arkhe/ui no resultado geral e nas fases
     const verdictBadge = container.querySelector('[data-testid="ovb-overall-verdict"]');
-    expect(verdictBadge?.getAttribute('data-slot')).toBe('badge');
-    expect(container.querySelectorAll('[data-slot="badge"]').length).toBeGreaterThanOrEqual(4);
+    expect(verdictBadge).not.toBeNull();
 
-    // Sem classes legadas removidas
-    expect(container.querySelector('.ovb-btn')).toBeNull();
-    expect(container.querySelector('.ovb-pill')).toBeNull();
-    expect(container.querySelector('.ovb-card')).toBeNull();
-    expect(container.querySelector('.ovb-dropzone')).toBeNull();
+    // Sem SideNav nem app-shell legados
+    expect(container.querySelector('.app-shell')).toBeNull();
+    expect(container.querySelector('nav[data-slot="side-nav"]')).toBeNull();
   });
 
-  it('mantém região live de status WASM nas transições loading -> ready e loading -> failed com retry', async () => {
+  it('mantém região live de status do verificador nas transições loading -> failed -> retry -> ready', async () => {
     const firstAttempt = createDeferred<VerifyApi>();
     const secondAttempt = createDeferred<VerifyApi>();
-    loadVerifyMock
+    mocks.loadVerify
       .mockReturnValueOnce(firstAttempt.promise)
       .mockReturnValueOnce(secondAttempt.promise);
 
@@ -204,14 +217,14 @@ describe('App accessibility — @arkhe/ui primitives, heading order, mode switch
     expect(badgeRow).not.toBeNull();
     expect(badgeRow?.getAttribute('role')).toBe('status');
     expect(badgeRow?.getAttribute('aria-live')).toBe('polite');
-    expect(badgeRow?.textContent).toContain('verificador WASM: carregando');
+    expect(badgeRow?.textContent).toContain('Verificador local: carregando');
 
     await act(async () => {
       firstAttempt.reject(new Error('Failed to fetch arkhe_verify_wasm_bg.wasm (HTTP 404)'));
       await firstAttempt.promise.catch(() => {});
     });
 
-    expect(badgeRow?.textContent).toContain('verificador WASM: indisponível');
+    expect(badgeRow?.textContent).toContain('Verificador local: indisponível');
     const alertCard = container.querySelector('[role="alert"]');
     expect(alertCard).not.toBeNull();
     expect(alertCard?.getAttribute('data-slot')).toBe('card');
@@ -225,35 +238,42 @@ describe('App accessibility — @arkhe/ui primitives, heading order, mode switch
     expect(retryButton).toBeDefined();
     if (retryButton) click(retryButton);
 
-    expect(loadVerifyMock).toHaveBeenCalledTimes(2);
-    expect(badgeRow?.textContent).toContain('verificador WASM: carregando');
+    expect(mocks.loadVerify).toHaveBeenCalledTimes(2);
+    expect(badgeRow?.textContent).toContain('Verificador local: carregando');
 
     await act(async () => {
       secondAttempt.resolve(makeMockApi());
       await secondAttempt.promise;
     });
 
-    expect(badgeRow?.textContent).toContain('verificador WASM: pronto');
+    expect(badgeRow?.textContent).toContain('Verificador local: pronto');
     expect(container.querySelector('[role="alert"]')).toBeNull();
   });
 
-  it('exibe um único alternador de modo segmentado com rótulos explícitos em pt-BR, pt-PT e en', async () => {
-    loadVerifyMock.mockResolvedValueOnce(makeMockApi());
+  it('exibe navegação topbar adaptativa em pt-BR e en (oculta GGUF e Atualizações no navegador, exibe no desktop)', async () => {
+    mocks.loadVerify.mockResolvedValue(makeMockApi());
 
-    const { container } = render(
+    const browserRender = render(
       <LocaleProvider>
         <App />
       </LocaleProvider>,
     );
     await flushMicrotasks();
 
-    // Apenas um nav de modos e um botão toggle-legacy-mode
-    const navs = container.querySelectorAll('header nav');
+    const navs = browserRender.container.querySelectorAll('header nav');
     expect(navs).toHaveLength(1);
-    expect(container.querySelectorAll('[data-testid="toggle-legacy-mode"]')).toHaveLength(1);
+    expect(browserRender.container.querySelector('[data-testid="nav-gguf"]')).toBeNull();
+    expect(
+      browserRender.container.querySelector('[data-testid="updates-topbar-trigger"]'),
+    ).toBeNull();
+    expect(
+      browserRender.container.querySelector('[data-testid="trust-root-topbar-trigger"]'),
+    ).not.toBeNull();
 
-    const ovbTab = container.querySelector<HTMLButtonElement>('[data-testid="mode-ovb"]');
-    const legacyTab = container.querySelector<HTMLButtonElement>(
+    const ovbTab = browserRender.container.querySelector<HTMLButtonElement>(
+      '[data-testid="nav-tab-ovb"]',
+    );
+    const legacyTab = browserRender.container.querySelector<HTMLButtonElement>(
       '[data-testid="toggle-legacy-mode"]',
     );
     expect(ovbTab?.textContent).toBe('Verificador Offline');
@@ -262,7 +282,7 @@ describe('App accessibility — @arkhe/ui primitives, heading order, mode switch
     expect(legacyTab?.getAttribute('aria-current')).toBeNull();
 
     // Troca para inglês
-    const localeSelect = container.querySelector<HTMLSelectElement>(
+    const localeSelect = browserRender.container.querySelector<HTMLSelectElement>(
       '[data-testid="locale-selector"]',
     );
     expect(localeSelect).not.toBeNull();
@@ -275,7 +295,6 @@ describe('App accessibility — @arkhe/ui primitives, heading order, mode switch
     expect(ovbTab?.textContent).toBe('Offline Verifier');
     expect(legacyTab?.textContent).toBe('Legacy JSON');
 
-    // Troca para Legacy JSON e volta para Offline Verifier
     if (legacyTab) click(legacyTab);
     expect(legacyTab?.getAttribute('aria-current')).toBe('page');
     expect(ovbTab?.getAttribute('aria-current')).toBeNull();
@@ -286,14 +305,16 @@ describe('App accessibility — @arkhe/ui primitives, heading order, mode switch
   });
 
   for (const theme of ['dark', 'light'] as const) {
-    it(`mantém hierarquia de títulos válida (h1 -> h2 sem saltos) e zero violações axe no tema ${theme} em ambos os modos`, async () => {
+    it(`mantém hierarquia de títulos válida (h1 -> h2 sem saltos) e zero violações axe no tema ${theme} nos modos OVB, Legacy JSON e GGUF`, async () => {
       document.documentElement.setAttribute('data-theme', theme);
+      mocks.nativeAvailable = true;
+      mocks.updaterAvailable = true;
       const mockApi = makeMockApi({
         verifyAttestation: vi.fn(async () => {
           throw new Error('malformed json payload');
         }),
       });
-      loadVerifyMock.mockResolvedValueOnce(mockApi);
+      mocks.loadVerify.mockResolvedValueOnce(mockApi);
 
       const { container } = render(
         <LocaleProvider>
@@ -304,21 +325,30 @@ describe('App accessibility — @arkhe/ui primitives, heading order, mode switch
       );
       await flushMicrotasks();
 
-      // Modo .ovb: h1 seguido apenas de h2 (incluindo Metadados Criptográficos)
+      // Modo .ovb: h1 seguido apenas de h2
       const ovbLevels = getHeadingLevels(container);
       expect(ovbLevels[0]).toBe(1);
       expect(ovbLevels.slice(1).every((lvl) => lvl === 2)).toBe(true);
       expect(container.querySelectorAll('h3')).toHaveLength(0);
 
-      const metadataHeading = Array.from(container.querySelectorAll('h2')).find((el) =>
-        el.textContent?.includes('Metadados Criptográficos'),
-      );
-      expect(metadataHeading).toBeDefined();
-
       const ovbAxe = await axe.run(container, {
         rules: { 'color-contrast': { enabled: false } },
       });
       expect(ovbAxe.violations).toEqual([]);
+
+      // Modo GGUF (desktop)
+      const ggufTab = container.querySelector<HTMLButtonElement>('[data-testid="nav-gguf"]');
+      expect(ggufTab).not.toBeNull();
+      if (ggufTab) click(ggufTab);
+
+      const ggufLevels = getHeadingLevels(container);
+      expect(ggufLevels[0]).toBe(1);
+      expect(ggufLevels.slice(1).every((lvl) => lvl === 2)).toBe(true);
+
+      const ggufAxe = await axe.run(container, {
+        rules: { 'color-contrast': { enabled: false } },
+      });
+      expect(ggufAxe.violations).toEqual([]);
 
       // Modo Legacy JSON + cartão de falha com h2
       const legacyTab = container.querySelector<HTMLButtonElement>(

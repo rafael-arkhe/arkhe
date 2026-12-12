@@ -19,7 +19,6 @@ import {
 import {
   AlertCircle,
   AlertTriangle,
-  Bug,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -33,18 +32,11 @@ import {
   ShieldCheck,
   Upload,
 } from 'lucide-react';
-import {
-  type ChangeEvent,
-  type FormEvent,
-  useCallback,
-  useEffect,
-  useId,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
+import { type FormEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 
 import { type MappedError, mapVerificationError, mapWasmLoadError } from './error-mapper';
+import { GgufWorkspace } from './GgufWorkspace';
+import { nativeInspectionAvailable } from './gguf-adapter';
 import {
   type AttachedFileMeta,
   formatFileSize,
@@ -68,6 +60,9 @@ import {
 import { TrustRootDrawer } from './TrustRootDrawer';
 import { TrustRootProvider, useOptionalTrustRoots, useTrustRoots } from './TrustRootProvider';
 import { DEV_LOCAL_PRESET_ID, suggestProfileNameFromFilename } from './trust-root-store';
+import { UpdatesDrawer } from './UpdatesDrawer';
+import { UPDATE_CHECK_TIMEOUT_MS } from './UpdatesPanel';
+import { updaterRuntimeAvailable } from './updater-adapter';
 import {
   type AttestationReport,
   loadVerify,
@@ -75,11 +70,11 @@ import {
   type TrustRootValidation,
   type VerifyApi,
 } from './verify-adapter';
-import { classifyOvbFailure } from './verify-protocol';
 
 export { UPDATE_CHECK_TIMEOUT_MS };
 
-type VerifierMode = 'ovb' | 'tamper-lab' | 'legacy-json' | 'updates';
+type VerifierMode = 'ovb' | 'tamper-lab' | 'legacy-json' | 'gguf';
+type ActiveDrawer = 'trust-roots' | 'updates' | null;
 
 type WasmState =
   | { kind: 'loading' }
@@ -158,22 +153,41 @@ function AppWorkspace() {
   catalogRef.current = catalog;
   const { activeProfile, notice, selectProfile, createProfile } = useTrustRoots();
 
+  const nativeGgufAvailable = nativeInspectionAvailable();
+  const updatesAvailable = updaterRuntimeAvailable();
+
   const [mode, setMode] = useState<VerifierMode>('ovb');
+  const effectiveMode: VerifierMode = mode === 'gguf' && !nativeGgufAvailable ? 'ovb' : mode;
   useDocumentTitle(
-    mode === 'ovb' || mode === 'tamper-lab'
+    effectiveMode === 'ovb' || effectiveMode === 'tamper-lab'
       ? 'ovb'
-      : mode === 'updates'
-        ? (c) => `${c.app.workflows.updates.title} — ${c.shell.brand}`
+      : effectiveMode === 'gguf'
+        ? (c) => `${c.app.workflows.gguf.title} — ${c.shell.brand}`
         : 'legacy',
   );
   const [wasm, setWasm] = useState<WasmState>({ kind: 'loading' });
   const [wasmAttempt, setWasmAttempt] = useState(0);
-  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [activeDrawer, setActiveDrawer] = useState<ActiveDrawer>(null);
   const [trustRootValidations, setTrustRootValidations] = useState<
     Record<string, TrustRootValidation>
   >({});
-  const drawerTriggerRef = useRef<HTMLElement | null>(null);
+  const trustRootTriggerRef = useRef<HTMLElement | null>(null);
+  const updatesTriggerRef = useRef<HTMLElement | null>(null);
   const inFlightValidationsRef = useRef<Set<string>>(new Set());
+
+  const openTrustRootDrawer = useCallback((trigger: HTMLElement | null) => {
+    trustRootTriggerRef.current = trigger;
+    setActiveDrawer('trust-roots');
+  }, []);
+
+  const openUpdatesDrawer = useCallback((trigger: HTMLElement | null) => {
+    updatesTriggerRef.current = trigger;
+    setActiveDrawer('updates');
+  }, []);
+
+  const closeDrawer = useCallback(() => {
+    setActiveDrawer(null);
+  }, []);
 
   // --- Primary workflow: Offline Verification Bundle (.ovb) ---
   const [bundleName, setBundleName] = useState<string>(DEMO_OVB_FILENAME);
@@ -275,7 +289,7 @@ function AppWorkspace() {
     );
     return () => {
       cancelled = true;
-      activeApi?.dispose();
+      activeApi?.dispose?.();
     };
   }, [wasmAttempt]);
 
@@ -362,25 +376,9 @@ function AppWorkspace() {
       if (file) {
         void loadOvbFile(file);
       }
-      void loadOvbFile(primaryFile);
     },
     [loadOvbFile],
   );
-
-  const onRestoreDemoBundle = useCallback(() => {
-    const demoBytes = getDemoOvbBytes();
-    setBundleName(DEMO_OVB_FILENAME);
-    setOriginalBundleBytes(demoBytes);
-    setActiveBundleBytes(demoBytes);
-    setIsTampered(false);
-    setOvbError(null);
-    setOvbMultiFileNotice(null);
-    if (wasm.kind === 'ready') {
-      runOvbVerification(wasm.api, demoBytes);
-    } else {
-      setOvbReport(null);
-    }
-  }, [wasm, runOvbVerification]);
 
   const onReverifyBundle = useCallback(() => {
     if (wasm.kind !== 'ready' || ovbVerifying) return;
@@ -801,8 +799,8 @@ function AppWorkspace() {
             <nav className="ovb-nav" aria-label={catalog.app.ovb.navAriaLabel}>
               <button
                 type="button"
-                className={`ovb-nav__item ${mode === 'ovb' ? 'ovb-nav__item--active' : ''}`}
-                aria-current={mode === 'ovb' ? 'page' : undefined}
+                className={`ovb-nav__item ${effectiveMode === 'ovb' ? 'ovb-nav__item--active' : ''}`}
+                aria-current={effectiveMode === 'ovb' ? 'page' : undefined}
                 data-testid="nav-tab-ovb"
                 onClick={() => handleModeChange('ovb')}
               >
@@ -810,8 +808,8 @@ function AppWorkspace() {
               </button>
               <button
                 type="button"
-                className={`ovb-nav__item ${mode === 'tamper-lab' ? 'ovb-nav__item--active' : ''}`}
-                aria-current={mode === 'tamper-lab' ? 'page' : undefined}
+                className={`ovb-nav__item ${effectiveMode === 'tamper-lab' ? 'ovb-nav__item--active' : ''}`}
+                aria-current={effectiveMode === 'tamper-lab' ? 'page' : undefined}
                 data-testid="nav-tab-tamper-lab"
                 onClick={() => handleModeChange('tamper-lab')}
               >
@@ -819,31 +817,33 @@ function AppWorkspace() {
               </button>
               <button
                 type="button"
-                className={`ovb-nav__item ${mode === 'legacy-json' ? 'ovb-nav__item--active' : ''}`}
-                aria-current={mode === 'legacy-json' ? 'page' : undefined}
+                className={`ovb-nav__item ${effectiveMode === 'legacy-json' ? 'ovb-nav__item--active' : ''}`}
+                aria-current={effectiveMode === 'legacy-json' ? 'page' : undefined}
                 data-testid="toggle-legacy-mode"
                 onClick={() => handleModeChange('legacy-json')}
               >
                 {catalog.app.ovb.navLegacyJson}
               </button>
-              <button
-                type="button"
-                className={`ovb-nav__item ${mode === 'updates' ? 'ovb-nav__item--active' : ''}`}
-                aria-current={mode === 'updates' ? 'page' : undefined}
-                data-testid="nav-updates"
-                onClick={() => handleModeChange('updates')}
-              >
-                {catalog.app.workflows.updates.navLabel}
-              </button>
+              {nativeGgufAvailable && (
+                <button
+                  type="button"
+                  className={`ovb-nav__item ${effectiveMode === 'gguf' ? 'ovb-nav__item--active' : ''}`}
+                  aria-current={effectiveMode === 'gguf' ? 'page' : undefined}
+                  data-testid="nav-gguf"
+                  onClick={() => handleModeChange('gguf')}
+                >
+                  {catalog.app.workflows.gguf.navLabel}
+                </button>
+              )}
             </nav>
           </div>
           <div className="ovb-topbar__right">
             <button
               type="button"
-              className="ovb-trust-pill"
+              className={`ovb-trust-pill ${activeDrawer === 'trust-roots' ? 'ovb-trust-pill--active' : ''}`}
               data-testid="trust-root-topbar-trigger"
               aria-haspopup="dialog"
-              aria-expanded={drawerOpen}
+              aria-expanded={activeDrawer === 'trust-roots'}
               aria-label={catalog.trustRoots.topbar.pillAriaLabel(activeProfile.name)}
               onClick={(event) => openTrustRootDrawer(event.currentTarget)}
             >
@@ -857,6 +857,20 @@ function AppWorkspace() {
                 {catalog.trustRoots.topbar.pillLabel(activeProfile.name)}
               </span>
             </button>
+            {updatesAvailable && (
+              <button
+                type="button"
+                className={`ovb-utility-btn ${activeDrawer === 'updates' ? 'ovb-utility-btn--active' : ''}`}
+                data-testid="updates-topbar-trigger"
+                aria-haspopup="dialog"
+                aria-expanded={activeDrawer === 'updates'}
+                aria-label={catalog.app.updatesCard.topbarTriggerAriaLabel}
+                onClick={(event) => openUpdatesDrawer(event.currentTarget)}
+              >
+                <RefreshCw size={15} strokeWidth={1.75} aria-hidden="true" />
+                <span>{catalog.app.workflows.updates.navLabel}</span>
+              </button>
+            )}
             <div className={`ovb-shield${shieldTooltipDismissed ? ' ovb-shield--dismissed' : ''}`}>
               <IconButton
                 variant="secondary"
@@ -891,8 +905,16 @@ function AppWorkspace() {
         <section className="ovb-header">
           <div className="ovb-header__row">
             <div className="ovb-header__titles">
-              <h1 className="ovb-header__title">{catalog.app.ovb.title}</h1>
-              <p className="ovb-header__subtitle">{catalog.app.ovb.subtitle}</p>
+              <h1 className="ovb-header__title">
+                {effectiveMode === 'gguf'
+                  ? catalog.app.workflows.gguf.title
+                  : catalog.app.ovb.title}
+              </h1>
+              <p className="ovb-header__subtitle">
+                {effectiveMode === 'gguf'
+                  ? catalog.app.workflows.gguf.lede
+                  : catalog.app.ovb.subtitle}
+              </p>
             </div>
             <div className="ovb-header__badges" role="status" aria-live="polite">
               <StatusBadge
@@ -929,10 +951,10 @@ function AppWorkspace() {
           </Card>
         )}
 
-        {mode === 'ovb' ? (
+        {effectiveMode === 'ovb' ? (
           <>
             {/* Top Card: .ovb Drag-and-Drop Dropzone */}
-            <Card padding="lg" className="ovb-panel">
+            <Card ref={ovbDropzoneCardRef} padding="lg" className="ovb-panel">
               <CardHeader className="ovb-panel__header">
                 <CardTitle as="h2">{catalog.app.ovb.bundleCardTitle}</CardTitle>
                 <span className="ovb-mono-muted">{catalog.app.ovb.bundleFormatTag}</span>
@@ -1027,7 +1049,7 @@ function AppWorkspace() {
               </aside>
             </section>
           </>
-        ) : mode === 'tamper-lab' ? (
+        ) : effectiveMode === 'tamper-lab' ? (
           /* Dedicated Tamper Lab Mode (shares active bundle bytes in memory) */
           <>
             <input
@@ -1127,83 +1149,58 @@ function AppWorkspace() {
               )}
             </section>
 
-            {wasm.kind === 'failed' && (
-              <section className="ovb-card ovb-card--error" role="alert">
-                <div className="ovb-card__header">
-                  <h2 className="ovb-card__title">{catalog.app.wasmFailedCard.title}</h2>
-                  <Button type="button" variant="secondary" onClick={onRetryWasm}>
-                    {catalog.app.wasmFailedCard.retryButton}
-                  </Button>
-                </div>
-                <p className="ovb-text-muted">{wasm.error.summary}</p>
-                <p className="ovb-text-muted">{wasm.error.hint}</p>
-              </section>
-            )}
+            <section className="ovb-grid">
+              {verificationResultCard}
 
-              {/* Right Column: Tamper Controls + Cryptographic Metadata */}
               <aside className="ovb-grid__side">
-                <div className="ovb-card" data-testid="tamper-lab-card">
-                  <div className="ovb-card__header">
-                    <h2 className="ovb-card__title">{catalog.app.ovb.bundleCardTitle}</h2>
-                    <span className="ovb-mono-muted">{catalog.app.ovb.bundleFormatTag}</span>
-                  </div>
+                <Card padding="lg" className="ovb-panel" data-testid="tamper-lab-card">
+                  <CardHeader className="ovb-panel__header">
+                    <CardTitle as="h2">{catalog.app.ovb.tamperTitle}</CardTitle>
+                  </CardHeader>
+                  <CardContent className="ovb-panel__stack">
+                    <p className="ovb-text-muted" data-testid="tamper-description">
+                      {catalog.app.ovb.tamperDescription(selectedReceiptNumber)}
+                    </p>
 
-                  {isSampleBundle && (
-                    <div
-                      className="ovb-sample-banner"
-                      data-testid="ovb-sample-banner"
-                      role="status"
-                    >
-                      <div className="ovb-sample-banner__content">
-                        <Info size={16} strokeWidth={1.75} aria-hidden="true" />
-                        <span>{catalog.app.ovb.sampleNotice(bundleName)}</span>
-                      </div>
-                      <button
-                        type="button"
-                        className="ovb-sample-banner__btn"
-                        data-testid="btn-upload-sample-banner"
-                        onClick={() => {
-                          ovbDropzoneContainerRef.current
-                            ?.querySelector<HTMLInputElement>('input[type="file"]')
-                            ?.click();
-                        }}
-                      >
-                        {catalog.app.ovb.sampleUploadButton}
-                      </button>
-                    </div>
-                  )}
+                    {hasReceipts ? (
+                      <>
+                        <div className="app-form__field">
+                          <label htmlFor={tamperReceiptSelectId} className="ovb-text-muted">
+                            {catalog.app.ovb.tamperReceiptSelectLabel}
+                          </label>
+                          <select
+                            id={tamperReceiptSelectId}
+                            className="ovb-trust-input"
+                            data-testid="tamper-receipt-select"
+                            value={String(effectiveReceiptIndex)}
+                            onChange={(event) => {
+                              setSelectedReceiptIndex(Number(event.target.value));
+                            }}
+                          >
+                            {receipts.map((receipt) => {
+                              const num = String(receipt.index + 1).padStart(2, '0');
+                              return (
+                                <option key={receipt.index} value={String(receipt.index)}>
+                                  {catalog.app.ovb.tamperReceiptLabel(num)} ·{' '}
+                                  {shortenReceiptDigest(receipt.blake3Hex)}
+                                </option>
+                              );
+                            })}
+                          </select>
+                        </div>
 
-                  <div className="ovb-bundle-meta">
-                    <div className="ovb-bundle-meta__icon" aria-hidden="true">
-                      <Package size={20} strokeWidth={1.75} />
-                    </div>
-                    <div className="ovb-dropzone__summary-row">
-                      <span className="ovb-mono-strong" data-testid="ovb-bundle-summary">
-                        {bundleName} ({formatBundleSize(activeBundleBytes.length)} · {receiptCount}{' '}
-                        {catalog.app.ovb.receiptsUnit})
-                      </span>
-                      {isSampleBundle && (
-                        <span
-                          className="ovb-pill ovb-pill--compact ovb-pill--sample"
-                          data-testid="ovb-sample-badge"
-                        >
-                          {catalog.app.ovb.sampleBadge}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-
-                  <div ref={ovbDropzoneContainerRef}>
-                    <FileDropzone
-                      accept=".ovb,.zip,application/zip"
-                      multiple={false}
-                      data-testid="ovb-dropzone"
-                      label={catalog.app.ovb.dropHint}
-                      buttonLabel={catalog.app.ovb.loadAnotherButton}
-                      invalid={ovbError !== null}
-                      onFilesSelected={onOvbFilesSelected}
-                    />
-                  </div>
+                        {selectedReceipt && (
+                          <p className="ovb-mono-muted" data-testid="tamper-hash-preview">
+                            {shortenReceiptDigest(selectedReceipt.blake3Hex)}
+                            {isSelectedReceiptTampered
+                              ? ` · ${catalog.app.ovb.tamperByteAltered}`
+                              : ''}
+                          </p>
+                        )}
+                      </>
+                    ) : (
+                      <p className="ovb-text-muted">{catalog.app.ovb.tamperEmptyReceipts}</p>
+                    )}
 
                     <Button
                       type="button"
@@ -1244,6 +1241,8 @@ function AppWorkspace() {
               </aside>
             </section>
           </>
+        ) : effectiveMode === 'gguf' ? (
+          <GgufWorkspace onOpenTrustRoots={openTrustRootDrawer} />
         ) : (
           /* Secondary Mode: Legacy 4-stage JSON Attestation Verification */
           <section className="ovb-legacy">
@@ -1331,7 +1330,7 @@ function AppWorkspace() {
                         className="ovb-btn ovb-btn--secondary ovb-btn--compact"
                         data-testid="manage-trust-roots-btn"
                         aria-haspopup="dialog"
-                        aria-expanded={drawerOpen}
+                        aria-expanded={activeDrawer === 'trust-roots'}
                         onClick={(event) => openTrustRootDrawer(event.currentTarget)}
                       >
                         {catalog.trustRoots.summaryBar.manageButton}
@@ -1425,18 +1424,26 @@ function AppWorkspace() {
                 </CardContent>
               </Card>
             )}
-          </>
+          </section>
         )}
       </main>
 
       <TrustRootDrawer
-        open={drawerOpen}
-        mode={mode === 'legacy-json' ? 'legacy-json' : 'ovb'}
+        open={activeDrawer === 'trust-roots'}
+        mode={effectiveMode === 'legacy-json' ? 'legacy-json' : 'ovb'}
         verifyApi={wasm.kind === 'ready' ? wasm.api : null}
         validations={trustRootValidations}
         onEnsureValidated={ensureTrustRootValidated}
-        onClose={() => setDrawerOpen(false)}
-        returnFocusRef={drawerTriggerRef}
+        onClose={closeDrawer}
+        returnFocusRef={trustRootTriggerRef}
+        restoreFocus={activeDrawer === null}
+      />
+
+      <UpdatesDrawer
+        open={activeDrawer === 'updates'}
+        onClose={closeDrawer}
+        returnFocusRef={updatesTriggerRef}
+        restoreFocus={activeDrawer === null}
       />
     </div>
   );
