@@ -475,7 +475,11 @@ export function UpdatesPanel() {
         <p className="ovb-text-muted">{updatesCard.description}</p>
 
         {!runtimeAvailable && (
-          <p className="app__capability-note" data-testid="updates-desktop-required-note">
+          <p
+            className="app__capability-note"
+            role="note"
+            data-testid="updates-desktop-required-note"
+          >
             {updatesCard.desktopRequiredNote}
           </p>
         )}
@@ -485,6 +489,7 @@ export function UpdatesPanel() {
             type="button"
             variant="primary"
             data-testid="btn-check-updates"
+            aria-busy={isChecking}
             disabled={isChecking || isInstalling}
             onClick={() => {
               void handleCheckForUpdates();
@@ -509,7 +514,11 @@ export function UpdatesPanel() {
         </div>
 
         {isChecking && (
-          <div className="app-progress-bar" aria-hidden="true">
+          <div
+            className="app-progress-bar"
+            role="progressbar"
+            aria-label={updatesCard.checkingHint}
+          >
             <div className="app-progress-bar__indicator" />
           </div>
         )}
@@ -519,11 +528,15 @@ export function UpdatesPanel() {
       {effectiveResult !== null && effectiveResult.kind === 'available' && (
         <section
           className={`ovb-card app-result-card ${isChecking ? 'app-result-card--stale' : ''}`}
+          data-stale={isChecking ? 'true' : undefined}
           data-testid="update-result-available"
         >
           <div className="ovb-card__header">
             <h2 className="ovb-card__title">{updateResultCard.availableTitle}</h2>
             <div className="app-result__badges">
+              {isChecking && (
+                <Badge status="pending">{catalog.app.inspectionCard.staleBadge}</Badge>
+              )}
               <span
                 className="ovb-pill ovb-pill--brand"
                 data-testid="update-available-version-badge"
@@ -555,6 +568,7 @@ export function UpdatesPanel() {
       {effectiveResult !== null && effectiveResult.kind === 'current' && (
         <section
           className={`ovb-card app-result-card ${isChecking ? 'app-result-card--stale' : ''}`}
+          data-stale={isChecking ? 'true' : undefined}
           data-testid="update-result-current"
         >
           <div className="ovb-card__header">

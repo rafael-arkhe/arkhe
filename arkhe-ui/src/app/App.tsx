@@ -7,10 +7,13 @@ import {
   CardTitle,
   FileDropzone,
   IconButton,
-  LocaleSelector,
+  type Mode,
+  SideNav,
+  type SideNavItem,
   StatusBadge,
   Textarea,
   ThemeToggle,
+  TopNav,
   useDocumentTitle,
   useLiveAnnouncer,
   useLocale,
@@ -18,31 +21,37 @@ import {
 import {
   AlertCircle,
   AlertTriangle,
-  Bug,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  ChevronUp,
   Copy,
+  Cpu,
   Download,
   Info,
+  KeyRound,
   Package,
   RefreshCw,
   RotateCcw,
-  ShieldAlert,
   ShieldCheck,
   Upload,
+  X,
 } from 'lucide-react';
-import {
-  type ChangeEvent,
-  type FormEvent,
-  useCallback,
-  useEffect,
-  useId,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
+import { type FormEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 
+import type { MessageCatalog } from '../i18n';
 import { type MappedError, mapVerificationError, mapWasmLoadError } from './error-mapper';
+import { GgufPanel } from './GgufPanel';
+import {
+  type InspectionResult,
+  inspectGgufModel,
+  type ModelAttestationResult,
+  nativeInspectionAvailable,
+  pickGgufModelFile,
+  subscribeGgufFileDrop,
+  verifyModelAttestation,
+} from './gguf-adapter';
 import {
   type AttachedFileMeta,
   formatFileSize,
@@ -79,18 +88,20 @@ import {
   type TrustRootProfile,
   updateCustomProfileJson,
 } from './trust-root-store';
+import { UPDATE_CHECK_TIMEOUT_MS, UpdatesPanel } from './UpdatesPanel';
 import {
   type AttestationReport,
+  classifyOvbFailure,
   loadVerify,
   type OvbVerificationReport,
   type TrustRootValidation,
   type VerifyApi,
 } from './verify-adapter';
-import { classifyOvbFailure } from './verify-protocol';
 
 export { UPDATE_CHECK_TIMEOUT_MS };
 
-type VerifierMode = 'ovb' | 'tamper-lab' | 'legacy-json' | 'updates';
+type WorkspaceSection = 'verify' | 'gguf' | 'trust-roots' | 'updates';
+type VerificationMode = 'ovb' | 'tamper-lab' | 'legacy-json';
 
 type WasmState =
   | { kind: 'loading' }
@@ -99,6 +110,7 @@ type WasmState =
 
 const MAX_UPLOAD_BYTES = 32 * 1024 * 1024;
 const COPY_FEEDBACK_MS = 1600;
+const SKELETON_PHASES = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] as const;
 
 function shortenReceiptDigest(hex: string | null): string {
   if (!hex) return 'blake3:—';
@@ -111,21 +123,6 @@ function formatBundleSize(bytes: number): string {
   const kb = Math.round(bytes / 1024);
   if (kb < 1024) return `${kb} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
-function phaseDisplayLabel(
-  phase: OvbPhaseReport,
-  receiptCount: number,
-  catalog: MessageCatalog,
-): string {
-  if (phase.key === 'afir_receipts' && receiptCount > 0) {
-    return catalog.app.ovb.phaseAfirReceipts(receiptCount);
-  }
-  const phases = catalog.app.ovb.phases as Record<string, string>;
-  if (Object.hasOwn(phases, phase.key)) {
-    return phases[phase.key];
-  }
-  return phase.label;
 }
 
 function formatOvbVerdictAnnouncement(
@@ -171,14 +168,26 @@ export function App() {
   const catalogRef = useRef(catalog);
   catalogRef.current = catalog;
 
-  const [mode, setMode] = useState<VerifierMode>('ovb');
+  const nativeAvailable = nativeInspectionAvailable();
+
+  // --- Shared shell state ---
+  const [shellMode, setShellMode] = useState<Mode>('basic');
+  const [activeSection, setActiveSection] = useState<WorkspaceSection>('verify');
+  const [verificationMode, setVerificationMode] = useState<VerificationMode>('ovb');
+  const [shieldTooltipDismissed, setShieldTooltipDismissed] = useState(false);
+
   useDocumentTitle(
-    mode === 'ovb' || mode === 'tamper-lab'
-      ? 'ovb'
-      : mode === 'updates'
-        ? (c) => `${c.app.workflows.updates.title} — ${c.shell.brand}`
-        : 'legacy',
+    activeSection === 'verify'
+      ? verificationMode === 'legacy-json'
+        ? 'legacy'
+        : 'ovb'
+      : activeSection === 'gguf'
+        ? (c) => `${c.app.workflows.gguf.title} — ${c.shell.brand}`
+        : activeSection === 'trust-roots'
+          ? (c) => `${c.app.workflows.trustRoots.title} — ${c.shell.brand}`
+          : (c) => `${c.app.workflows.updates.title} — ${c.shell.brand}`,
   );
+
   const [wasm, setWasm] = useState<WasmState>({ kind: 'loading' });
   const [wasmAttempt, setWasmAttempt] = useState(0);
 
@@ -194,21 +203,15 @@ export function App() {
   const [tamperedReceiptIndex, setTamperedReceiptIndex] = useState<number | null>(null);
   const [ovbVerifying, setOvbVerifying] = useState(false);
   const [ovbReport, setOvbReport] = useState<OvbVerificationReport | null>(null);
-  const [ovbError, setOvbError] = useState<string | null>(null);
+  const [ovbError, setOvbError] = useState<MappedError | null>(null);
+  const [ovbDetailsOpen, setOvbDetailsOpen] = useState(false);
+  const [ovbMultiFileNotice, setOvbMultiFileNotice] = useState<string | null>(null);
   const [expandedPhases, setExpandedPhases] = useState<ReadonlySet<number>>(() => new Set());
   const [failedOnlyReceipts, setFailedOnlyReceipts] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [ovbAnnouncement, setOvbAnnouncement] = useState('');
-  const [shieldTooltipDismissed, setShieldTooltipDismissed] = useState(false);
 
-  const ovbVerifySeqRef = useRef(0);
-  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const ovbDropzoneCardRef = useRef<HTMLElement | null>(null);
-  const tamperFileInputRef = useRef<HTMLInputElement | null>(null);
-  const shieldTooltipId = useId();
-  const tamperReceiptSelectId = useId();
-
-  // --- Secondary workflow: Legacy 4-stage JSON Attestation ---
+  // --- Secondary workflow: Legacy 4-stage JSON Attestation & Trust Roots ---
   const [initialTrustRootStore] = useState(() => loadTrustRootStore(undefined, catalog));
   const [customProfiles, setCustomProfiles] = useState<TrustRootProfile[]>(
     () => initialTrustRootStore.customProfiles,
@@ -236,16 +239,42 @@ export function App() {
   const [attachedFiles, setAttachedFiles] = useState<AttachedFileMeta[]>([]);
   const [intakeErrors, setIntakeErrors] = useState<string[]>([]);
   const [intakeAnnouncement, setIntakeAnnouncement] = useState('');
+  const [manualEditorOpen, setManualEditorOpen] = useState(false);
   const [legacyVerifying, setLegacyVerifying] = useState(false);
   const [legacyReport, setLegacyReport] = useState<AttestationReport | null>(null);
+  const [legacyVerifiedSnapshot, setLegacyVerifiedSnapshot] = useState<{
+    attestation: string;
+    trustRoot: string;
+  } | null>(null);
   const [legacyFailure, setLegacyFailure] = useState<MappedError | null>(null);
+  const [legacyFailureDetailsOpen, setLegacyFailureDetailsOpen] = useState(false);
+
+  // --- GGUF Model workflow ---
+  const [modelPath, setModelPath] = useState('');
+  const [inspecting, setInspecting] = useState(false);
+  const [picking, setPicking] = useState(false);
+  const [pickError, setPickError] = useState<string | null>(null);
+  const [ggufDragging, setGgufDragging] = useState(false);
+  const [inspection, setInspection] = useState<InspectionResult | null>(null);
+  const [inspectedPath, setInspectedPath] = useState<string | null>(null);
+  const [verifyingModel, setVerifyingModel] = useState(false);
+  const [modelAttestation, setModelAttestation] = useState<ModelAttestationResult | null>(null);
 
   const mountedRef = useRef(true);
+  const ovbVerifySeqRef = useRef(0);
   const legacySeqRef = useRef(0);
   const trustRootValidateSeqRef = useRef(0);
-  const attestationInputId = useId();
-  const trustRootInputId = useId();
+  const ggufInspectSeqRef = useRef(0);
+  const ggufVerifySeqRef = useRef(0);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const ovbDropzoneContainerRef = useRef<HTMLDivElement | null>(null);
+  const ovbFileInputRef = useRef<HTMLInputElement | null>(null);
+  const tamperFileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const shieldTooltipId = useId();
+  const tamperReceiptSelectId = useId();
   const ovbDetailsId = useId();
+  const legacyFailureDetailsId = useId();
 
   const builtInPresets = useMemo(() => getBuiltInTrustRootPresets(catalog), [catalog]);
   const activeTrustRootProfile = useMemo(
@@ -264,6 +293,32 @@ export function App() {
     [catalog],
   );
 
+  const navItems = useMemo<readonly SideNavItem<WorkspaceSection>[]>(
+    () => [
+      {
+        id: 'verify',
+        label: catalog.app.workflows.verify.navLabel,
+        icon: <ShieldCheck size={16} strokeWidth={1.75} />,
+      },
+      {
+        id: 'gguf',
+        label: catalog.app.workflows.gguf.navLabel,
+        icon: <Cpu size={16} strokeWidth={1.75} />,
+      },
+      {
+        id: 'trust-roots',
+        label: catalog.app.workflows.trustRoots.navLabel,
+        icon: <KeyRound size={16} strokeWidth={1.75} />,
+      },
+      {
+        id: 'updates',
+        label: catalog.app.workflows.updates.navLabel,
+        icon: <RefreshCw size={16} strokeWidth={1.75} />,
+      },
+    ],
+    [catalog],
+  );
+
   useEffect(() => {
     mountedRef.current = true;
     return () => {
@@ -274,7 +329,7 @@ export function App() {
     };
   }, []);
 
-  // Auto-expand failing phases whenever a new verification report arrives
+  // Auto-expand failing phases whenever a new OVB report arrives
   useEffect(() => {
     if (!ovbReport) {
       setExpandedPhases(new Set());
@@ -294,14 +349,9 @@ export function App() {
   // biome-ignore lint/correctness/useExhaustiveDependencies: wasmAttempt intentionally retriggers worker initialization
   useEffect(() => {
     let cancelled = false;
-    let activeApi: VerifyApi | null = null;
     loadVerify().then(
       (api) => {
-        if (cancelled) {
-          api.dispose();
-          return;
-        }
-        activeApi = api;
+        if (cancelled) return;
         setWasm({ kind: 'ready', api });
       },
       (error: unknown) => {
@@ -312,17 +362,20 @@ export function App() {
     );
     return () => {
       cancelled = true;
-      activeApi?.dispose();
     };
   }, [wasmAttempt]);
 
   const runOvbVerification = useCallback(
     (api: VerifyApi, bytes: Uint8Array) => {
+      if (typeof api.verifyOvbBundle !== 'function') {
+        return;
+      }
       const seq = ++ovbVerifySeqRef.current;
       setOvbVerifying(true);
       setOvbError(null);
+      setOvbDetailsOpen(false);
       announce(catalogRef.current.app.ovb.verifyingLabel, 'polite');
-      void api.verifyOvbBundle(bytes).then(
+      void Promise.resolve(api.verifyOvbBundle(bytes)).then(
         (report) => {
           if (!mountedRef.current || ovbVerifySeqRef.current !== seq) return;
           setOvbReport(report);
@@ -332,7 +385,8 @@ export function App() {
         (error: unknown) => {
           if (!mountedRef.current || ovbVerifySeqRef.current !== seq) return;
           setOvbReport(null);
-          setOvbError(error instanceof Error ? error.message : String(error));
+          setOvbError(mapVerificationError(error, catalogRef.current));
+          setOvbDetailsOpen(false);
           setOvbVerifying(false);
           clear('polite');
         },
@@ -343,7 +397,13 @@ export function App() {
 
   // Auto-verify initial demo.ovb as soon as WASM worker is ready (100% offline)
   useEffect(() => {
-    if (wasm.kind === 'ready' && ovbReport === null && !ovbVerifying && ovbError === null) {
+    if (
+      wasm.kind === 'ready' &&
+      typeof wasm.api.verifyOvbBundle === 'function' &&
+      ovbReport === null &&
+      !ovbVerifying &&
+      ovbError === null
+    ) {
       runOvbVerification(wasm.api, activeBundleBytes);
     }
   }, [wasm, ovbReport, ovbVerifying, ovbError, activeBundleBytes, runOvbVerification]);
@@ -356,13 +416,17 @@ export function App() {
 
   const loadOvbFile = useCallback(
     async (file: File) => {
+      const activeCatalog = catalogRef.current;
       if (file.size === 0 || file.size > MAX_UPLOAD_BYTES) {
-        const activeCatalog = catalogRef.current;
+        const rawDetail =
+          file.size === 0
+            ? `Empty file: ${file.name} (0 bytes)`
+            : `File too large: ${file.name} (${file.size} bytes)`;
         setOvbError({
           category: 'verify-unknown',
           summary: activeCatalog.app.ovb.invalidFileError,
           hint: activeCatalog.errors.verification.unknown.hint,
-          rawDetail: '',
+          rawDetail,
         });
         setOvbDetailsOpen(false);
         return;
@@ -394,9 +458,14 @@ export function App() {
 
   const onOvbFilesSelected = useCallback(
     (files: File[]) => {
-      const file = files[0];
-      if (file) {
-        void loadOvbFile(file);
+      const primaryFile = files[0];
+      if (!primaryFile) return;
+      if (files.length > 1) {
+        setOvbMultiFileNotice(
+          catalogRef.current.app.ovb.multiFileNotice(primaryFile.name, files.length - 1),
+        );
+      } else {
+        setOvbMultiFileNotice(null);
       }
       void loadOvbFile(primaryFile);
     },
@@ -406,10 +475,14 @@ export function App() {
   const onRestoreDemoBundle = useCallback(() => {
     const demoBytes = getDemoOvbBytes();
     setBundleName(DEMO_OVB_FILENAME);
+    setIsSampleBundle(true);
     setOriginalBundleBytes(demoBytes);
     setActiveBundleBytes(demoBytes);
     setIsTampered(false);
+    setTamperedReceiptIndex(null);
+    setSelectedReceiptIndex(0);
     setOvbError(null);
+    setOvbDetailsOpen(false);
     setOvbMultiFileNotice(null);
     if (wasm.kind === 'ready') {
       runOvbVerification(wasm.api, demoBytes);
@@ -426,8 +499,8 @@ export function App() {
     runOvbVerification(wasm.api, originalBundleBytes);
   }, [wasm, ovbVerifying, originalBundleBytes, runOvbVerification]);
 
-  const handleModeChange = useCallback(
-    (nextMode: VerifierMode) => {
+  const handleVerificationModeChange = useCallback(
+    (nextMode: VerificationMode) => {
       if (nextMode === 'ovb' && isTampered) {
         setActiveBundleBytes(originalBundleBytes);
         setIsTampered(false);
@@ -436,10 +509,14 @@ export function App() {
           runOvbVerification(wasm.api, originalBundleBytes);
         }
       }
-      setMode(nextMode);
+      setVerificationMode(nextMode);
     },
     [isTampered, originalBundleBytes, wasm, runOvbVerification],
   );
+
+  const handleSelectSection = useCallback((section: WorkspaceSection) => {
+    setActiveSection(section);
+  }, []);
 
   const receipts = ovbReport?.receipts ?? [];
   const hasReceipts = receipts.length > 0;
@@ -454,14 +531,21 @@ export function App() {
   const isSelectedReceiptTampered = isTampered && tamperedReceiptIndex === effectiveReceiptIndex;
 
   const onSimulateTamper = useCallback(() => {
-    if (wasm.kind !== 'ready' || ovbVerifying || !hasReceipts) return;
+    if (
+      wasm.kind !== 'ready' ||
+      typeof wasm.api.tamperOvbReceiptByte !== 'function' ||
+      ovbVerifying ||
+      !hasReceipts
+    ) {
+      return;
+    }
     const targetIndex = effectiveReceiptIndex;
     const seq = ++ovbVerifySeqRef.current;
     setOvbVerifying(true);
     setOvbError(null);
+    setOvbDetailsOpen(false);
     announce(catalogRef.current.app.ovb.verifyingLabel, 'polite');
-    void wasm.api
-      .tamperOvbReceiptByte(originalBundleBytes, targetIndex)
+    void Promise.resolve(wasm.api.tamperOvbReceiptByte(originalBundleBytes, targetIndex))
       .then((tamperedBytes) => {
         if (!mountedRef.current || ovbVerifySeqRef.current !== seq) return;
         if (tamperedBytes.length === 0) {
@@ -480,7 +564,7 @@ export function App() {
         setActiveBundleBytes(tamperedBytes);
         setIsTampered(true);
         setTamperedReceiptIndex(targetIndex);
-        return wasm.api.verifyOvbBundle(tamperedBytes).then((report) => {
+        return Promise.resolve(wasm.api.verifyOvbBundle(tamperedBytes)).then((report) => {
           if (!mountedRef.current || ovbVerifySeqRef.current !== seq) return;
           setOvbReport(report);
           setOvbVerifying(false);
@@ -506,10 +590,10 @@ export function App() {
 
   // Validate active trust root JSON via WASM whenever it changes
   useEffect(() => {
-    if (wasm.kind !== 'ready') return;
+    if (wasm.kind !== 'ready' || typeof wasm.api.validateTrustRoot !== 'function') return;
     const seq = ++trustRootValidateSeqRef.current;
     setValidatingTrustRoot(true);
-    void wasm.api.validateTrustRoot(trustRootJson).then(
+    void Promise.resolve(wasm.api.validateTrustRoot(trustRootJson)).then(
       (result) => {
         if (!mountedRef.current || trustRootValidateSeqRef.current !== seq) return;
         setTrustRootValidation(result);
@@ -602,7 +686,10 @@ export function App() {
   }, [pendingDropzoneTrustRoot, onCreateTrustRootProfile]);
 
   const onValidateImportJson = useMemo(
-    () => (wasm.kind === 'ready' ? (json: string) => wasm.api.validateTrustRoot(json) : undefined),
+    () =>
+      wasm.kind === 'ready' && typeof wasm.api.validateTrustRoot === 'function'
+        ? (json: string) => Promise.resolve(wasm.api.validateTrustRoot(json))
+        : undefined,
     [wasm],
   );
 
@@ -612,11 +699,13 @@ export function App() {
       const seq = ++legacySeqRef.current;
       setLegacyVerifying(true);
       announce(catalogRef.current.app.attestationForm.verifyingHint, 'polite');
-      void api.verifyAttestation(nextAttestation, nextTrustRoot).then(
+      void Promise.resolve(api.verifyAttestation(nextAttestation, nextTrustRoot)).then(
         (report) => {
           if (!mountedRef.current || legacySeqRef.current !== seq) return;
           setLegacyReport(report);
+          setLegacyVerifiedSnapshot({ attestation: nextAttestation, trustRoot: nextTrustRoot });
           setLegacyFailure(null);
+          setLegacyFailureDetailsOpen(false);
           setLegacyVerifying(false);
           announce(formatLegacyVerdictAnnouncement(report, catalogRef.current), 'polite');
         },
@@ -624,6 +713,7 @@ export function App() {
           if (!mountedRef.current || legacySeqRef.current !== seq) return;
           setLegacyReport(null);
           setLegacyFailure(mapVerificationError(error, catalogRef.current));
+          setLegacyFailureDetailsOpen(false);
           setLegacyVerifying(false);
           clear('polite');
         },
@@ -669,6 +759,16 @@ export function App() {
 
   const onRemoveAttachedFile = useCallback((file: AttachedFileMeta) => {
     setAttachedFiles((prev) => prev.filter((item) => item.id !== file.id));
+    if (file.role === 'attestation') {
+      setAttestationJson('');
+    } else if (file.role === 'trust-root') {
+      setTrustRootJson('');
+      setPendingDropzoneTrustRoot(null);
+    } else if (file.role === 'bundle') {
+      setAttestationJson('');
+      setTrustRootJson('');
+      setPendingDropzoneTrustRoot(null);
+    }
     setIntakeAnnouncement(
       catalogRef.current.app.attestationForm.fileRemovedAnnouncement(file.name),
     );
@@ -677,10 +777,25 @@ export function App() {
   const onLegacySubmit = useCallback(
     (event: FormEvent<HTMLFormElement>) => {
       event.preventDefault();
-      if (wasm.kind !== 'ready' || legacyVerifying) return;
+      if (
+        wasm.kind !== 'ready' ||
+        legacyVerifying ||
+        attestationJson.trim() === '' ||
+        trustRootJson.trim() === '' ||
+        trustRootValidation?.ok === false
+      ) {
+        return;
+      }
       runLegacyVerification(wasm.api, attestationJson, trustRootJson);
     },
-    [wasm, legacyVerifying, attestationJson, trustRootJson, runLegacyVerification],
+    [
+      wasm,
+      legacyVerifying,
+      attestationJson,
+      trustRootJson,
+      trustRootValidation,
+      runLegacyVerification,
+    ],
   );
 
   const onLoadLegacySample = useCallback(() => {
@@ -688,6 +803,7 @@ export function App() {
     setActiveProfileId(DEV_LOCAL_PRESET_ID);
     setTrustRootJson(VALID_SAMPLE_TRUST_ROOT_JSON);
     setPendingDropzoneTrustRoot(null);
+    setIntakeErrors([]);
     persistTrustRootState(customProfiles, DEV_LOCAL_PRESET_ID);
     if (wasm.kind === 'ready' && !legacyVerifying) {
       runLegacyVerification(wasm.api, VALID_SAMPLE_ATTESTATION_JSON, VALID_SAMPLE_TRUST_ROOT_JSON);
@@ -696,15 +812,123 @@ export function App() {
 
   const onTamperLegacySample = useCallback(() => {
     if (wasm.kind !== 'ready' || legacyVerifying) return;
-    const base =
-      attestationJson.trim() !== '' && canTamperAttestationJson(attestationJson)
-        ? attestationJson
-        : VALID_SAMPLE_ATTESTATION_JSON;
+    const canTamperCurrent =
+      attestationJson.trim() !== '' && canTamperAttestationJson(attestationJson);
+    const base = canTamperCurrent ? attestationJson : VALID_SAMPLE_ATTESTATION_JSON;
+    const nextTrustRoot = canTamperCurrent ? trustRootJson : VALID_SAMPLE_TRUST_ROOT_JSON;
     const tampered = tamperAttestationJson(base);
     setAttestationJson(tampered);
-    runLegacyVerification(wasm.api, tampered, trustRootJson);
+    if (!canTamperCurrent) {
+      setTrustRootJson(nextTrustRoot);
+    }
+    runLegacyVerification(wasm.api, tampered, nextTrustRoot);
   }, [wasm, legacyVerifying, attestationJson, trustRootJson, runLegacyVerification]);
 
+  // --- GGUF Model handlers ---
+  const runGgufInspection = useCallback((targetPath: string) => {
+    const trimmed = targetPath.trim();
+    if (trimmed === '') return;
+    const seq = ++ggufInspectSeqRef.current;
+    setInspecting(true);
+    setPickError(null);
+    void inspectGgufModel(trimmed).then(
+      (result) => {
+        if (!mountedRef.current || ggufInspectSeqRef.current !== seq) return;
+        setInspection(result);
+        setInspectedPath(trimmed);
+        setInspecting(false);
+      },
+      (error: unknown) => {
+        if (!mountedRef.current || ggufInspectSeqRef.current !== seq) return;
+        setInspection({
+          kind: 'failed',
+          message: error instanceof Error ? error.message : String(error),
+        });
+        setInspectedPath(trimmed);
+        setInspecting(false);
+      },
+    );
+  }, []);
+
+  const onGgufInspectSubmit = useCallback(
+    (event: FormEvent<HTMLFormElement>) => {
+      event.preventDefault();
+      if (!nativeAvailable || inspecting) return;
+      runGgufInspection(modelPath);
+    },
+    [nativeAvailable, inspecting, modelPath, runGgufInspection],
+  );
+
+  const onPickModelFile = useCallback(() => {
+    if (!nativeAvailable || picking) return;
+    setPicking(true);
+    setPickError(null);
+    void pickGgufModelFile().then(
+      (result) => {
+        if (!mountedRef.current) return;
+        setPicking(false);
+        if (result.kind === 'selected') {
+          setModelPath(result.path);
+          runGgufInspection(result.path);
+        } else if (result.kind === 'failed') {
+          setPickError(result.message);
+        }
+      },
+      (error: unknown) => {
+        if (!mountedRef.current) return;
+        setPicking(false);
+        setPickError(error instanceof Error ? error.message : String(error));
+      },
+    );
+  }, [nativeAvailable, picking, runGgufInspection]);
+
+  const onVerifyModelAttestation = useCallback(() => {
+    if (!nativeAvailable || verifyingModel || modelPath.trim() === '') return;
+    const seq = ++ggufVerifySeqRef.current;
+    setVerifyingModel(true);
+    void verifyModelAttestation(modelPath.trim(), attestationJson, trustRootJson).then(
+      (result) => {
+        if (!mountedRef.current || ggufVerifySeqRef.current !== seq) return;
+        setModelAttestation(result);
+        setVerifyingModel(false);
+      },
+      (error: unknown) => {
+        if (!mountedRef.current || ggufVerifySeqRef.current !== seq) return;
+        setModelAttestation({
+          kind: 'failed',
+          message: error instanceof Error ? error.message : String(error),
+        });
+        setVerifyingModel(false);
+      },
+    );
+  }, [nativeAvailable, verifyingModel, modelPath, attestationJson, trustRootJson]);
+
+  // Subscribe to native Tauri GGUF drag-and-drop events
+  useEffect(() => {
+    if (!nativeAvailable || typeof subscribeGgufFileDrop !== 'function') return;
+    const unsubscribe = subscribeGgufFileDrop({
+      onEnter: () => {
+        if (mountedRef.current) setGgufDragging(true);
+      },
+      onLeave: () => {
+        if (mountedRef.current) setGgufDragging(false);
+      },
+      onDrop: (droppedPath) => {
+        if (!mountedRef.current) return;
+        setGgufDragging(false);
+        setModelPath(droppedPath);
+        setActiveSection('gguf');
+        runGgufInspection(droppedPath);
+      },
+    });
+    return () => {
+      if (typeof unsubscribe === 'function') {
+        unsubscribe();
+      }
+    };
+  }, [nativeAvailable, runGgufInspection]);
+
+  // --- OVB accordion & export helpers ---
   const allPhasesExpanded = useMemo(() => {
     const phases = ovbReport?.phases ?? [];
     return phases.length > 0 && phases.every((phase) => expandedPhases.has(phase.number));
@@ -793,6 +1017,119 @@ export function App() {
       : catalog.app.reportCard.verdicts.error;
   }, [legacyVerifying, legacyReport, legacyStages, catalog]);
 
+  const isLegacyStale =
+    legacyReport !== null &&
+    (legacyVerifying ||
+      (legacyVerifiedSnapshot !== null &&
+        (legacyVerifiedSnapshot.attestation !== attestationJson ||
+          legacyVerifiedSnapshot.trustRoot !== trustRootJson)));
+
+  const ovbFailureKind = ovbReport && !ovbReport.ok ? classifyOvbFailure(ovbReport) : null;
+  const ovbVerdictLabel = ovbReport
+    ? ovbReport.ok
+      ? catalog.app.ovb.verdictPassed(
+          ovbReport.passedPhases,
+          ovbReport.totalPhases,
+          ovbReport.passedChecks,
+          ovbReport.totalChecks,
+        )
+      : ovbFailureKind === 'invalid_format'
+        ? catalog.app.ovb.verdictInvalidFormat(
+            ovbReport.passedPhases,
+            ovbReport.totalPhases,
+            ovbReport.passedChecks,
+            ovbReport.totalChecks,
+          )
+        : ovbFailureKind === 'policy_failure'
+          ? catalog.app.ovb.verdictPolicyFailed(
+              ovbReport.passedPhases,
+              ovbReport.totalPhases,
+              ovbReport.passedChecks,
+              ovbReport.totalChecks,
+            )
+          : catalog.app.ovb.verdictFailed(
+              ovbReport.passedPhases,
+              ovbReport.totalPhases,
+              ovbReport.passedChecks,
+              ovbReport.totalChecks,
+            )
+    : null;
+
+  const topNavRootStatus: 'verified' | 'pending' | 'error' =
+    wasm.kind === 'failed'
+      ? 'error'
+      : trustRootValidation?.ok === false
+        ? 'error'
+        : wasm.kind === 'ready'
+          ? 'verified'
+          : 'pending';
+
+  const topNavRootLabel =
+    wasm.kind === 'ready'
+      ? catalog.app.ovb.wasmReady
+      : wasm.kind === 'failed'
+        ? catalog.app.ovb.wasmFailed
+        : catalog.app.ovb.wasmLoading;
+
+  const renderOvbErrorPanel = () => {
+    if (ovbError === null) return null;
+    return (
+      <div className="ovb-error-banner" role="alert" data-testid="ovb-error-banner">
+        <div className="ovb-error-card" data-testid="ovb-error-card">
+          <AlertCircle
+            size={18}
+            strokeWidth={1.75}
+            className="ovb-error-banner__icon"
+            aria-hidden="true"
+          />
+          <div className="ovb-error-banner__body">
+            <p className="ovb-error-banner__summary">{ovbError.summary}</p>
+            <p className="ovb-error-banner__hint app-error-hint">{ovbError.hint}</p>
+            {ovbError.rawDetail.trim() !== '' && (
+              <div className="ovb-error-banner__disclosure">
+                <button
+                  type="button"
+                  className="ovb-error-banner__toggle"
+                  data-testid="ovb-error-details-toggle"
+                  aria-expanded={ovbDetailsOpen}
+                  aria-controls={ovbDetailsId}
+                  onClick={() => setOvbDetailsOpen((open) => !open)}
+                >
+                  <span>{catalog.app.technicalDetails.toggleLabel}</span>
+                  {ovbDetailsOpen ? (
+                    <ChevronUp size={14} strokeWidth={2} aria-hidden="true" />
+                  ) : (
+                    <ChevronDown size={14} strokeWidth={2} aria-hidden="true" />
+                  )}
+                </button>
+                <pre
+                  id={ovbDetailsId}
+                  className="ovb-error-banner__detail"
+                  data-testid="ovb-error-details-panel"
+                  hidden={!ovbDetailsOpen}
+                >
+                  <code>{ovbError.rawDetail}</code>
+                </pre>
+              </div>
+            )}
+            <div className="ovb-error-banner__actions">
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                data-testid="btn-restore-demo-ovb"
+                onClick={onRestoreDemoBundle}
+              >
+                <RotateCcw size={14} strokeWidth={1.75} aria-hidden="true" />
+                <span>{catalog.app.ovb.restoreDemoButton}</span>
+              </Button>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  };
+
   const verificationResultCard = (
     <div className="ovb-card ovb-grid__main">
       <div className="ovb-card__header ovb-card__header--bordered ovb-results-header">
@@ -801,31 +1138,18 @@ export function App() {
           <div role="status" aria-live="polite" aria-atomic="true">
             {ovbVerifying ? (
               <span className="ovb-pill ovb-pill--pending">{catalog.app.ovb.verifyingLabel}</span>
-            ) : ovbReport ? (
+            ) : ovbReport && ovbVerdictLabel ? (
               <span
                 className={`ovb-pill ${ovbReport.ok ? 'ovb-pill--verified' : 'ovb-pill--error'}`}
                 data-testid="ovb-overall-verdict"
+                data-verdict={ovbReport.ok ? 'verified' : (ovbFailureKind ?? 'tampering')}
               >
                 {ovbReport.ok ? (
                   <CheckCircle2 size={14} strokeWidth={2} aria-hidden="true" />
                 ) : (
                   <AlertCircle size={14} strokeWidth={2} aria-hidden="true" />
                 )}
-                <span>
-                  {ovbReport.ok
-                    ? catalog.app.ovb.verdictPassed(
-                        ovbReport.passedPhases,
-                        ovbReport.totalPhases,
-                        ovbReport.passedChecks,
-                        ovbReport.totalChecks,
-                      )
-                    : catalog.app.ovb.verdictFailed(
-                        ovbReport.passedPhases,
-                        ovbReport.totalPhases,
-                        ovbReport.passedChecks,
-                        ovbReport.totalChecks,
-                      )}
-                </span>
+                <span>{ovbVerdictLabel}</span>
               </span>
             ) : null}
           </div>
@@ -880,99 +1204,71 @@ export function App() {
         {ovbAnnouncement}
       </output>
 
-      <OvbPhaseAccordion
-        phases={ovbReport?.phases ?? []}
-        receipts={ovbReport?.receipts ?? []}
-        receiptCount={receiptCount}
-        expandedPhases={expandedPhases}
-        failedOnlyReceipts={failedOnlyReceipts}
-        copiedKey={copiedKey}
-        catalog={catalog}
-        onTogglePhase={onTogglePhase}
-        onToggleFailedOnly={setFailedOnlyReceipts}
-        onCopy={onCopyValue}
-      />
+      {wasm.kind === 'loading' || (ovbVerifying && ovbReport === null) ? (
+        <ol className="ovb-phases" data-testid="ovb-phases-list" aria-busy="true">
+          {SKELETON_PHASES.map((n) => (
+            <li
+              key={n}
+              className="ovb-phase ovb-phase--skeleton"
+              data-testid={`ovb-phase-skeleton-${n}`}
+            >
+              <div className="ovb-phase__row">
+                <span className="ovb-skeleton-bar" aria-hidden="true" />
+              </div>
+            </li>
+          ))}
+        </ol>
+      ) : ovbError !== null && ovbReport === null ? (
+        <div className="ovb-recovery" data-testid="ovb-phases-recovery">
+          <p className="ovb-card__title">{catalog.app.ovb.checklistUnavailableTitle}</p>
+          <p className="ovb-text-muted">{catalog.app.ovb.checklistUnavailableDescription}</p>
+          <div className="ovb-bundle-actions">
+            <Button
+              type="button"
+              variant="secondary"
+              data-testid="btn-retry-ovb"
+              disabled={wasm.kind !== 'ready' || ovbVerifying}
+              onClick={onReverifyBundle}
+            >
+              <RefreshCw size={15} strokeWidth={1.75} aria-hidden="true" />
+              <span>{catalog.app.ovb.reverifyButton}</span>
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <OvbPhaseAccordion
+          phases={ovbReport?.phases ?? []}
+          receipts={ovbReport?.receipts ?? []}
+          receiptCount={receiptCount}
+          expandedPhases={expandedPhases}
+          failedOnlyReceipts={failedOnlyReceipts}
+          copiedKey={copiedKey}
+          catalog={catalog}
+          onTogglePhase={onTogglePhase}
+          onToggleFailedOnly={setFailedOnlyReceipts}
+          onCopy={onCopyValue}
+        />
+      )}
     </div>
   );
 
   return (
-    <div className="ovb-app">
+    <div className="app-shell">
       <a className="ovb-skip-link" href="#ovb-main">
         {catalog.app.ovb.skipToMain}
       </a>
 
-      {/* Top Navigation Bar */}
-      <header className="ovb-topbar">
-        <div className="ovb-topbar__inner">
-          <div className="ovb-topbar__left">
-            <div className="ovb-brand">
-              <span className="ovb-brand__dot" aria-hidden="true" />
-              <span className="ovb-brand__name">{catalog.shell.brand}</span>
-            </div>
-            <nav className="ovb-nav" aria-label={catalog.app.ovb.navAriaLabel}>
-              <button
-                type="button"
-                className={`ovb-nav__item ${mode === 'ovb' ? 'ovb-nav__item--active' : ''}`}
-                aria-current={mode === 'ovb' ? 'page' : undefined}
-                data-testid="nav-tab-ovb"
-                onClick={() => handleModeChange('ovb')}
-              >
-                {catalog.app.ovb.navVerifier}
-              </button>
-              <button
-                type="button"
-                className={`ovb-nav__item ${mode === 'tamper-lab' ? 'ovb-nav__item--active' : ''}`}
-                aria-current={mode === 'tamper-lab' ? 'page' : undefined}
-                data-testid="nav-tab-tamper-lab"
-                onClick={() => handleModeChange('tamper-lab')}
-              >
-                {catalog.app.ovb.navTamperLab}
-              </button>
-              <button
-                type="button"
-                className={`ovb-nav__item ${mode === 'legacy-json' ? 'ovb-nav__item--active' : ''}`}
-                aria-current={mode === 'legacy-json' ? 'page' : undefined}
-                data-testid="toggle-legacy-mode"
-                onClick={() => handleModeChange('legacy-json')}
-              >
-                {catalog.app.ovb.navLegacyJson}
-              </button>
-              <button
-                type="button"
-                className={`ovb-nav__item ${mode === 'updates' ? 'ovb-nav__item--active' : ''}`}
-                aria-current={mode === 'updates' ? 'page' : undefined}
-                data-testid="nav-updates"
-                onClick={() => handleModeChange('updates')}
-              >
-                {catalog.app.workflows.updates.navLabel}
-              </button>
-            </nav>
-          </div>
-          <nav className="ovb-nav" aria-label={catalog.app.ovb.navAriaLabel}>
-            <button
-              type="button"
-              className={`ovb-nav__item ${mode === 'ovb' ? 'ovb-nav__item--active' : ''}`}
-              data-testid="mode-ovb"
-              aria-current={mode === 'ovb' ? 'page' : undefined}
-              onClick={() => setMode('ovb')}
-            >
-              {catalog.app.ovb.navVerifier}
-            </button>
-            <button
-              type="button"
-              className={`ovb-nav__item ${mode === 'legacy-json' ? 'ovb-nav__item--active' : ''}`}
-              data-testid="toggle-legacy-mode"
-              aria-current={mode === 'legacy-json' ? 'page' : undefined}
-              onClick={() => setMode('legacy-json')}
-            >
-              {catalog.app.ovb.navLegacyJson}
-            </button>
-          </nav>
-          <div className="ovb-topbar__right">
+      <TopNav
+        mode={shellMode}
+        onModeChange={setShellMode}
+        rootStatus={topNavRootStatus}
+        rootLabel={topNavRootLabel}
+        actions={
+          <>
             <div className={`ovb-shield${shieldTooltipDismissed ? ' ovb-shield--dismissed' : ''}`}>
               <IconButton
                 variant="secondary"
-                size="md"
+                size="sm"
                 aria-label={catalog.app.ovb.topbarShieldTitle}
                 aria-describedby={shieldTooltipId}
                 title={catalog.app.ovb.topbarShieldTitle}
@@ -985,518 +1281,750 @@ export function App() {
                   }
                 }}
               >
-                <ShieldCheck size={18} strokeWidth={1.75} aria-hidden="true" />
+                <ShieldCheck size={16} strokeWidth={1.75} aria-hidden="true" />
               </IconButton>
               <span id={shieldTooltipId} role="tooltip" className="ovb-shield__tooltip">
                 {catalog.app.ovb.topbarShieldTitle}
               </span>
             </div>
-            <LocaleSelector />
             <ThemeToggle />
-          </div>
-        </div>
-      </header>
-
-      {/* Main Workspace */}
-      <main id="ovb-main" tabIndex={-1} className="ovb-main">
-        {/* Page Header */}
-        <section className="ovb-header">
-          <div className="ovb-header__row">
-            <div className="ovb-header__titles">
-              <h1 className="ovb-header__title">{catalog.app.ovb.title}</h1>
-              <p className="ovb-header__subtitle">{catalog.app.ovb.subtitle}</p>
-            </div>
-            <div className="ovb-header__badges" role="status" aria-live="polite">
-              <StatusBadge
-                status={
-                  wasm.kind === 'ready' ? 'verified' : wasm.kind === 'failed' ? 'error' : 'pending'
-                }
-                data-testid="wasm-status-badge"
-              >
-                {wasm.kind === 'ready'
-                  ? catalog.app.ovb.wasmReady
-                  : wasm.kind === 'failed'
-                    ? catalog.app.ovb.wasmFailed
-                    : catalog.app.ovb.wasmLoading}
-              </StatusBadge>
-              <Badge status="pending" className="ovb-badge--brand">
-                {catalog.app.ovb.pqcBadge}
-              </Badge>
-            </div>
-          </div>
-        </section>
-
-        {wasm.kind === 'failed' && (
-          <Card padding="lg" className="ovb-panel ovb-panel--error" role="alert">
-            <CardHeader className="ovb-panel__header">
-              <CardTitle as="h2">{catalog.app.wasmFailedCard.title}</CardTitle>
-              <Button type="button" variant="secondary" onClick={onRetryWasm}>
-                {catalog.app.wasmFailedCard.retryButton}
-              </Button>
-            </CardHeader>
-            <CardContent className="ovb-panel__stack">
-              <p className="ovb-text-muted">{wasm.error.summary}</p>
-              <p className="ovb-text-muted">{wasm.error.hint}</p>
-            </CardContent>
-          </Card>
-        )}
-
-        {mode === 'ovb' ? (
-          <>
-            {/* Top Card: .ovb Drag-and-Drop Dropzone */}
-            <Card padding="lg" className="ovb-panel">
-              <CardHeader className="ovb-panel__header">
-                <CardTitle as="h2">{catalog.app.ovb.bundleCardTitle}</CardTitle>
-                <span className="ovb-mono-muted">{catalog.app.ovb.bundleFormatTag}</span>
-              </CardHeader>
-
-              {isSampleBundle && (
-                <div className="ovb-sample-banner" data-testid="ovb-sample-banner" role="status">
-                  <div className="ovb-sample-banner__content">
-                    <Info size={16} strokeWidth={1.75} aria-hidden="true" />
-                    <span>{catalog.app.ovb.sampleNotice(bundleName)}</span>
-                  </div>
-                  <button
-                    type="button"
-                    className="ovb-sample-banner__btn"
-                    data-testid="btn-upload-sample-banner"
-                    onClick={() =>
-                      ovbDropzoneCardRef.current
-                        ?.querySelector<HTMLInputElement>('input[type="file"]')
-                        ?.click()
-                    }
-                  >
-                    {catalog.app.ovb.sampleUploadButton}
-                  </button>
-                </div>
-              )}
-
-              <div className="ovb-bundle-meta">
-                <div className="ovb-bundle-meta__icon" aria-hidden="true">
-                  <Package size={20} strokeWidth={1.75} />
-                </div>
-                <span className="ovb-mono-strong" data-testid="ovb-bundle-summary">
-                  {bundleName} ({formatBundleSize(activeBundleBytes.length)} · {receiptCount}{' '}
-                  {catalog.app.ovb.receiptsUnit})
-                </span>
-                {isSampleBundle && (
-                  <span
-                    className="ovb-pill ovb-pill--compact ovb-pill--sample"
-                    data-testid="ovb-sample-badge"
-                  >
-                    {catalog.app.ovb.sampleBadge}
-                  </span>
-                )}
-              </div>
-
-              <FileDropzone
-                accept=".ovb,.zip,application/zip"
-                multiple={false}
-                data-testid="ovb-dropzone"
-                label={catalog.app.ovb.dropHint}
-                buttonLabel={catalog.app.ovb.loadAnotherButton}
-                invalid={ovbError !== null}
-                onFilesSelected={onOvbFilesSelected}
-              />
-
-              <div className="ovb-bundle-actions">
-                <button
-                  type="button"
-                  className="ovb-btn ovb-btn--primary ovb-btn--full"
-                  data-testid="btn-reverify-ovb"
-                  disabled={wasm.kind !== 'ready' || ovbVerifying}
-                  onClick={onReverifyBundle}
-                >
-                  <RefreshCw size={16} strokeWidth={1.75} aria-hidden="true" />
-                  <span>{catalog.app.ovb.reverifyButton}</span>
-                </button>
-              </div>
-
-                {ovbError !== null && (
-                  <p className="ovb-error-banner" role="alert">
-                    <AlertCircle size={16} strokeWidth={1.75} aria-hidden="true" />
-                    <span>{ovbError}</span>
-                  </p>
-                )}
-              </CardContent>
-            </Card>
-
-            {/* Two-Column Results Area (8/4 Split) */}
-            <section className="ovb-grid">
-              {/* Left Column: 10-Phase Verification Checklist */}
-              {verificationResultCard}
-
-              {/* Right Column: Cryptographic Metadata */}
-              <aside className="ovb-grid__side">
-                <OvbMetadataCard
-                  metadata={ovbReport?.metadata ?? null}
-                  copiedKey={copiedKey}
-                  catalog={catalog}
-                  formatBundleSize={formatBundleSize}
-                  onCopy={onCopyValue}
-                  onOpenTamperLab={() => handleModeChange('tamper-lab')}
-                />
-              </aside>
-            </section>
           </>
-        ) : mode === 'tamper-lab' ? (
-          /* Dedicated Tamper Lab Mode (shares active bundle bytes in memory) */
-          <>
-            <input
-              ref={tamperFileInputRef}
-              type="file"
-              accept=".ovb,.zip,application/zip"
-              className="app__sr-only"
-              data-testid="ovb-file-input"
-              aria-label={catalog.app.ovb.loadAnotherButton}
-              onChange={(event) => {
-                const file = event.target.files?.[0];
-                if (file) {
-                  void loadOvbFile(file);
-                }
-                event.target.value = '';
-              }}
-            />
+        }
+      />
 
-            <section className="ovb-card">
-              <div className="ovb-dropzone__info ovb-tamper-strip">
-                <div className="ovb-dropzone__info">
-                  <div className="ovb-dropzone__icon" aria-hidden="true">
-                    <Package size={20} strokeWidth={1.75} />
+      <div className="app-shell__body">
+        <SideNav
+          className="app-shell__sidenav"
+          items={navItems}
+          active={activeSection}
+          onSelect={handleSelectSection}
+          footer={
+            <div className="app-shell__rail-footer">
+              <span className="app-shell__rail-brand">{catalog.shell.brand}</span>
+              <span className="app-shell__rail-runtime">
+                {nativeAvailable
+                  ? catalog.app.shell.runtimeDesktop
+                  : catalog.app.shell.runtimeBrowser}
+              </span>
+            </div>
+          }
+        />
+
+        <main id="ovb-main" tabIndex={-1} className="app__main">
+          <div className="app__workspace">
+            {activeSection === 'verify' && (
+              <>
+                <header className="app__view-header app__view-header--row">
+                  <div className="ovb-header__titles">
+                    <h1 className="app__title">{catalog.app.ovb.title}</h1>
+                    <p className="app__lede">{catalog.app.ovb.subtitle}</p>
                   </div>
-                  <div className="ovb-dropzone__meta">
-                    <span className="ovb-card__eyebrow">
-                      {catalog.app.ovb.tamperLabBundleSummaryLabel}
-                    </span>
-                    <div className="ovb-dropzone__summary-row">
-                      <span className="ovb-mono-strong" data-testid="tamper-bundle-summary">
-                        {bundleName} ({formatBundleSize(activeBundleBytes.length)} · {receiptCount}{' '}
-                        {catalog.app.ovb.receiptsUnit})
-                      </span>
-                      {isSampleBundle && (
-                        <span
-                          className="ovb-pill ovb-pill--compact ovb-pill--sample"
-                          data-testid="tamper-sample-badge"
-                        >
-                          {catalog.app.ovb.sampleBadge}
-                        </span>
-                      )}
-                    </div>
+                  <div className="ovb-header__badges" role="status" aria-live="polite">
+                    <StatusBadge
+                      status={
+                        wasm.kind === 'ready'
+                          ? 'verified'
+                          : wasm.kind === 'failed'
+                            ? 'error'
+                            : 'pending'
+                      }
+                      data-testid="wasm-status-badge"
+                    >
+                      {topNavRootLabel}
+                    </StatusBadge>
+                    <Badge status="pending" className="ovb-badge--brand">
+                      {catalog.app.ovb.pqcBadge}
+                    </Badge>
                   </div>
-                </div>
-                <div className="ovb-dropzone__actions">
+                </header>
+
+                <nav className="ovb-subnav" aria-label={catalog.app.ovb.navAriaLabel}>
                   <button
                     type="button"
-                    className="ovb-btn ovb-btn--secondary"
-                    data-testid="btn-upload-ovb-tamper"
-                    onClick={() => tamperFileInputRef.current?.click()}
+                    className={`ovb-nav__item ${verificationMode === 'ovb' ? 'ovb-nav__item--active' : ''}`}
+                    aria-current={verificationMode === 'ovb' ? 'page' : undefined}
+                    data-testid="nav-tab-ovb"
+                    onClick={() => handleVerificationModeChange('ovb')}
                   >
-                    <Upload size={16} strokeWidth={1.75} aria-hidden="true" />
-                    <span>{catalog.app.ovb.loadAnotherButton}</span>
+                    {catalog.app.ovb.navVerifier}
                   </button>
-                </div>
-              </div>
-              {ovbError !== null && (
-                <div className="ovb-error-banner" role="alert" data-testid="ovb-error-banner">
-                  <AlertCircle
-                    size={18}
-                    strokeWidth={1.75}
-                    className="ovb-error-banner__icon"
-                    aria-hidden="true"
-                  />
-                  <div className="ovb-error-banner__body">
-                    <p className="ovb-error-banner__summary">{ovbError.summary}</p>
-                    <p className="ovb-error-banner__hint">{ovbError.hint}</p>
-                    {ovbError.rawDetail.trim() !== '' && (
-                      <div className="ovb-error-banner__disclosure">
-                        <button
-                          type="button"
-                          className="ovb-error-banner__toggle"
-                          data-testid="ovb-error-details-toggle"
-                          aria-expanded={ovbDetailsOpen}
-                          aria-controls={ovbDetailsId}
-                          onClick={() => setOvbDetailsOpen((open) => !open)}
-                        >
-                          <span>{catalog.app.technicalDetails.toggleLabel}</span>
-                          {ovbDetailsOpen ? (
-                            <ChevronUp size={14} strokeWidth={2} aria-hidden="true" />
-                          ) : (
-                            <ChevronDown size={14} strokeWidth={2} aria-hidden="true" />
-                          )}
-                        </button>
-                        <pre
-                          id={ovbDetailsId}
-                          className="ovb-error-banner__detail"
-                          data-testid="ovb-error-details-panel"
-                          hidden={!ovbDetailsOpen}
-                        >
-                          <code>{ovbError.rawDetail}</code>
-                        </pre>
-                      </div>
-                    )}
-                  </div>
-                </div>
-              )}
-            </section>
+                  <button
+                    type="button"
+                    className={`ovb-nav__item ${verificationMode === 'tamper-lab' ? 'ovb-nav__item--active' : ''}`}
+                    aria-current={verificationMode === 'tamper-lab' ? 'page' : undefined}
+                    data-testid="nav-tab-tamper-lab"
+                    onClick={() => handleVerificationModeChange('tamper-lab')}
+                  >
+                    {catalog.app.ovb.navTamperLab}
+                  </button>
+                  <button
+                    type="button"
+                    className={`ovb-nav__item ${verificationMode === 'legacy-json' ? 'ovb-nav__item--active' : ''}`}
+                    aria-current={verificationMode === 'legacy-json' ? 'page' : undefined}
+                    data-testid="toggle-legacy-mode"
+                    onClick={() => handleVerificationModeChange('legacy-json')}
+                  >
+                    {catalog.app.ovb.navLegacyJson}
+                  </button>
+                </nav>
 
-            {wasm.kind === 'failed' && (
-              <section className="ovb-card ovb-card--error" role="alert">
-                <div className="ovb-card__header">
-                  <h2 className="ovb-card__title">{catalog.app.wasmFailedCard.title}</h2>
-                  <Button type="button" variant="secondary" onClick={onRetryWasm}>
-                    {catalog.app.wasmFailedCard.retryButton}
-                  </Button>
-                </div>
-                <p className="ovb-text-muted">{wasm.error.summary}</p>
-                <p className="ovb-text-muted">{wasm.error.hint}</p>
-              </section>
-            )}
-
-              {/* Right Column: Tamper Controls + Cryptographic Metadata */}
-              <aside className="ovb-grid__side">
-                <div className="ovb-card" data-testid="tamper-lab-card">
-                  <div className="ovb-card__header">
-                    <h2 className="ovb-card__title">{catalog.app.ovb.bundleCardTitle}</h2>
-                    <span className="ovb-mono-muted">{catalog.app.ovb.bundleFormatTag}</span>
-                  </div>
-
-                  {isSampleBundle && (
-                    <div
-                      className="ovb-sample-banner"
-                      data-testid="ovb-sample-banner"
-                      role="status"
-                    >
-                      <div className="ovb-sample-banner__content">
-                        <Info size={16} strokeWidth={1.75} aria-hidden="true" />
-                        <span>{catalog.app.ovb.sampleNotice(bundleName)}</span>
-                      </div>
-                      <button
-                        type="button"
-                        className="ovb-sample-banner__btn"
-                        data-testid="btn-upload-sample-banner"
-                        onClick={() => {
-                          ovbDropzoneContainerRef.current
-                            ?.querySelector<HTMLInputElement>('input[type="file"]')
-                            ?.click();
-                        }}
-                      >
-                        {catalog.app.ovb.sampleUploadButton}
-                      </button>
-                    </div>
-                  )}
-
-                  <div className="ovb-bundle-meta">
-                    <div className="ovb-bundle-meta__icon" aria-hidden="true">
-                      <Package size={20} strokeWidth={1.75} />
-                    </div>
-                    <div className="ovb-dropzone__summary-row">
-                      <span className="ovb-mono-strong" data-testid="ovb-bundle-summary">
-                        {bundleName} ({formatBundleSize(activeBundleBytes.length)} · {receiptCount}{' '}
-                        {catalog.app.ovb.receiptsUnit})
-                      </span>
-                      {isSampleBundle && (
-                        <span
-                          className="ovb-pill ovb-pill--compact ovb-pill--sample"
-                          data-testid="ovb-sample-badge"
-                        >
-                          {catalog.app.ovb.sampleBadge}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-
-                  <div ref={ovbDropzoneContainerRef}>
-                    <FileDropzone
-                      accept=".ovb,.zip,application/zip"
-                      multiple={false}
-                      data-testid="ovb-dropzone"
-                      label={catalog.app.ovb.dropHint}
-                      buttonLabel={catalog.app.ovb.loadAnotherButton}
-                      invalid={ovbError !== null}
-                      onFilesSelected={onOvbFilesSelected}
-                    />
-                  </div>
-
-                    <Button
-                      type="button"
-                      variant="destructive"
-                      className="ovb-btn-full"
-                      data-testid="btn-tamper-ovb"
-                      disabled={wasm.kind !== 'ready' || ovbVerifying}
-                      onClick={onSimulateTamper}
-                    >
-                      <AlertTriangle size={16} strokeWidth={1.75} aria-hidden="true" />
-                      <span>{catalog.app.ovb.tamperButton}</span>
-                    </Button>
-
-                    {isTampered && (
-                      <Button
-                        type="button"
-                        variant="secondary"
-                        className="ovb-btn-full"
-                        data-testid="btn-restore-ovb"
-                        disabled={wasm.kind !== 'ready' || ovbVerifying}
-                        onClick={onReverifyBundle}
-                      >
-                        <RotateCcw size={15} strokeWidth={1.75} aria-hidden="true" />
-                        <span>{catalog.app.ovb.restoreButton}</span>
+                {wasm.kind === 'failed' && (
+                  <Card padding="lg" className="ovb-panel ovb-panel--error" role="alert">
+                    <CardHeader className="ovb-panel__header">
+                      <CardTitle as="h2">{catalog.app.wasmFailedCard.title}</CardTitle>
+                      <Button type="button" variant="secondary" onClick={onRetryWasm}>
+                        {catalog.app.wasmFailedCard.retryButton}
                       </Button>
-                    )}
-                  </CardContent>
-                </Card>
+                    </CardHeader>
+                    <CardContent className="ovb-panel__stack">
+                      <p className="ovb-text-muted">{wasm.error.summary}</p>
+                      <p className="ovb-text-muted">{wasm.error.hint}</p>
+                    </CardContent>
+                  </Card>
+                )}
 
-                {/* Cryptographic Metadata Card */}
-                <OvbMetadataCard
-                  metadata={ovbReport?.metadata ?? null}
-                  copiedKey={copiedKey}
-                  catalog={catalog}
-                  formatBundleSize={formatBundleSize}
-                  onCopy={onCopyValue}
-                />
-              </aside>
-            </section>
-          </>
-        ) : (
-          /* Secondary Mode: Legacy 4-stage JSON Attestation Verification */
-          <section className="ovb-legacy">
-            <Card padding="lg" className="ovb-panel">
-              <CardHeader className="ovb-panel__header">
-                <CardTitle as="h2">{catalog.app.attestationForm.title}</CardTitle>
-                <span className="ovb-mono-muted">{catalog.app.ovb.legacySubtitle}</span>
-              </div>
-              <form className="app-chamber__form" onSubmit={onLegacySubmit}>
-                <FileDropzone
-                  accept=".json,application/json"
-                  multiple
-                  label={catalog.app.attestationForm.dropzoneLabel}
-                  description={catalog.app.attestationForm.dropzoneDescription}
-                  buttonLabel={catalog.app.attestationForm.dropzoneButton}
-                  invalid={intakeErrors.length > 0}
-                  statusAnnouncement={intakeAnnouncement}
-                  errorAnnouncement={intakeErrors.length > 0 ? intakeErrors.join(' ') : undefined}
-                  onFilesSelected={onLegacyFilesSelected}
-                />
+                {verificationMode === 'ovb' ? (
+                  <>
+                    <input
+                      ref={ovbFileInputRef}
+                      type="file"
+                      accept=".ovb,.zip,application/zip"
+                      className="app__sr-only"
+                      data-testid="ovb-file-input"
+                      aria-label={catalog.app.ovb.loadAnotherButton}
+                      onChange={(event) => {
+                        const files = event.target.files ? Array.from(event.target.files) : [];
+                        if (files.length > 0) {
+                          onOvbFilesSelected(files);
+                        }
+                        event.target.value = '';
+                      }}
+                    />
 
-                  {attachedFiles.length > 0 && (
-                    <ul
-                      className="ovb-file-list"
-                      aria-label={catalog.app.attestationForm.loadedFilesAriaLabel}
-                    >
-                      {attachedFiles.map((file) => (
-                        <li key={file.id} className="ovb-file-list__item">
-                          <span className="ovb-mono-code">
-                            {file.name} ({formatFileSize(file.size)} ·{' '}
-                            {roleLabel(file.role, catalog)})
+                    <Card padding="lg" className="ovb-panel">
+                      <CardHeader className="ovb-panel__header">
+                        <CardTitle as="h2">{catalog.app.ovb.bundleCardTitle}</CardTitle>
+                        <span className="ovb-mono-muted">{catalog.app.ovb.bundleFormatTag}</span>
+                      </CardHeader>
+                      <CardContent className="ovb-panel__stack">
+                        {isSampleBundle && (
+                          <div
+                            className="ovb-sample-banner"
+                            data-testid="ovb-sample-banner"
+                            role="status"
+                          >
+                            <div className="ovb-sample-banner__content">
+                              <Info size={16} strokeWidth={1.75} aria-hidden="true" />
+                              <span>{catalog.app.ovb.sampleNotice(bundleName)}</span>
+                            </div>
+                            <button
+                              type="button"
+                              className="ovb-sample-banner__btn"
+                              data-testid="btn-upload-sample-banner"
+                              onClick={() => ovbFileInputRef.current?.click()}
+                            >
+                              {catalog.app.ovb.sampleUploadButton}
+                            </button>
+                          </div>
+                        )}
+
+                        <div className="ovb-bundle-meta">
+                          <div className="ovb-bundle-meta__icon" aria-hidden="true">
+                            <Package size={20} strokeWidth={1.75} />
+                          </div>
+                          <span className="ovb-mono-strong" data-testid="ovb-bundle-summary">
+                            {bundleName} ({formatBundleSize(activeBundleBytes.length)} ·{' '}
+                            {receiptCount} {catalog.app.ovb.receiptsUnit})
                           </span>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
+                          {isSampleBundle && (
+                            <span
+                              className="ovb-pill ovb-pill--compact ovb-pill--sample"
+                              data-testid="ovb-sample-badge"
+                            >
+                              {catalog.app.ovb.sampleBadge}
+                            </span>
+                          )}
+                        </div>
 
-                  <div className="app-form__field">
-                    <label htmlFor={attestationInputId} className="ovb-text-muted">
-                      {catalog.app.attestationForm.attestationLabel}
-                    </label>
-                    <Textarea
-                      id={attestationInputId}
-                      rows={5}
-                      value={attestationJson}
-                      onChange={(e) => setAttestationJson(e.target.value)}
-                      placeholder={catalog.app.attestationForm.attestationPlaceholder}
+                        <div ref={ovbDropzoneContainerRef}>
+                          <FileDropzone
+                            accept=".ovb,.zip,application/zip"
+                            multiple={false}
+                            data-testid="ovb-dropzone"
+                            label={catalog.app.ovb.dropHint}
+                            buttonLabel={catalog.app.ovb.loadAnotherButton}
+                            invalid={ovbError !== null}
+                            onFilesSelected={onOvbFilesSelected}
+                          />
+                        </div>
+
+                        {ovbMultiFileNotice !== null && (
+                          <p
+                            className="ovb-multifile-notice"
+                            role="status"
+                            data-testid="ovb-multifile-notice"
+                          >
+                            <Info size={15} strokeWidth={1.75} aria-hidden="true" />
+                            <span>{ovbMultiFileNotice}</span>
+                          </p>
+                        )}
+
+                        <div className="ovb-bundle-actions">
+                          <button
+                            type="button"
+                            className="ovb-btn ovb-btn--primary ovb-btn--full"
+                            data-testid="btn-reverify-ovb"
+                            disabled={wasm.kind !== 'ready' || ovbVerifying}
+                            onClick={onReverifyBundle}
+                          >
+                            <RefreshCw size={16} strokeWidth={1.75} aria-hidden="true" />
+                            <span>{catalog.app.ovb.reverifyButton}</span>
+                          </button>
+                        </div>
+
+                        {renderOvbErrorPanel()}
+                      </CardContent>
+                    </Card>
+
+                    <section className="ovb-grid">
+                      {verificationResultCard}
+
+                      <aside className="ovb-grid__side">
+                        <OvbMetadataCard
+                          metadata={ovbReport?.metadata ?? null}
+                          copiedKey={copiedKey}
+                          catalog={catalog}
+                          formatBundleSize={formatBundleSize}
+                          onCopy={onCopyValue}
+                          onOpenTamperLab={() => handleVerificationModeChange('tamper-lab')}
+                        />
+                      </aside>
+                    </section>
+                  </>
+                ) : verificationMode === 'tamper-lab' ? (
+                  <>
+                    <input
+                      ref={tamperFileInputRef}
+                      type="file"
+                      accept=".ovb,.zip,application/zip"
+                      className="app__sr-only"
+                      data-testid="ovb-file-input"
+                      aria-label={catalog.app.ovb.loadAnotherButton}
+                      onChange={(event) => {
+                        const files = event.target.files ? Array.from(event.target.files) : [];
+                        if (files.length > 0) {
+                          onOvbFilesSelected(files);
+                        }
+                        event.target.value = '';
+                      }}
                     />
-                  </div>
 
-                  <div className="app-form__field">
-                    <label htmlFor={trustRootInputId} className="ovb-text-muted">
-                      {catalog.app.attestationForm.trustRootLabel}
-                    </label>
-                    <Textarea
-                      id={trustRootInputId}
-                      rows={3}
-                      value={trustRootJson}
-                      onChange={(e) => setTrustRootJson(e.target.value)}
-                      placeholder={catalog.app.attestationForm.trustRootPlaceholder}
-                    />
-                  </div>
+                    <section className="ovb-card">
+                      <div className="ovb-dropzone__info ovb-tamper-strip">
+                        <div className="ovb-dropzone__info">
+                          <div className="ovb-dropzone__icon" aria-hidden="true">
+                            <Package size={20} strokeWidth={1.75} />
+                          </div>
+                          <div className="ovb-dropzone__meta">
+                            <span className="ovb-card__eyebrow">
+                              {catalog.app.ovb.tamperLabBundleSummaryLabel}
+                            </span>
+                            <div className="ovb-dropzone__summary-row">
+                              <span className="ovb-mono-strong" data-testid="tamper-bundle-summary">
+                                {bundleName} ({formatBundleSize(activeBundleBytes.length)} ·{' '}
+                                {receiptCount} {catalog.app.ovb.receiptsUnit})
+                              </span>
+                              {isSampleBundle && (
+                                <span
+                                  className="ovb-pill ovb-pill--compact ovb-pill--sample"
+                                  data-testid="tamper-sample-badge"
+                                >
+                                  {catalog.app.ovb.sampleBadge}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                        <div className="ovb-dropzone__actions">
+                          <button
+                            type="button"
+                            className="ovb-btn ovb-btn--secondary"
+                            data-testid="btn-upload-ovb-tamper"
+                            onClick={() => tamperFileInputRef.current?.click()}
+                          >
+                            <Upload size={16} strokeWidth={1.75} aria-hidden="true" />
+                            <span>{catalog.app.ovb.loadAnotherButton}</span>
+                          </button>
+                        </div>
+                      </div>
+                      {renderOvbErrorPanel()}
+                    </section>
 
-                  <div className="app-chamber__footer-actions">
-                    <Button type="submit" disabled={wasm.kind !== 'ready' || legacyVerifying}>
-                      {catalog.app.attestationForm.submitButton}
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      disabled={wasm.kind !== 'ready' || legacyVerifying}
-                      onClick={onLoadLegacySample}
+                    <section className="ovb-grid">
+                      {verificationResultCard}
+
+                      <aside className="ovb-grid__side">
+                        <Card padding="lg" className="ovb-panel" data-testid="tamper-lab-card">
+                          <CardHeader className="ovb-panel__header">
+                            <CardTitle as="h2">{catalog.app.ovb.tamperTitle}</CardTitle>
+                          </CardHeader>
+                          <CardContent className="ovb-panel__stack">
+                            {hasReceipts ? (
+                              <>
+                                <div className="app-form__field">
+                                  <label htmlFor={tamperReceiptSelectId} className="ovb-text-muted">
+                                    {catalog.app.ovb.tamperReceiptSelectLabel}
+                                  </label>
+                                  <select
+                                    id={tamperReceiptSelectId}
+                                    className="app-trust-root__select"
+                                    data-testid="tamper-receipt-select"
+                                    value={String(effectiveReceiptIndex)}
+                                    onChange={(e) =>
+                                      setSelectedReceiptIndex(Number(e.target.value))
+                                    }
+                                  >
+                                    {receipts.map((receipt) => {
+                                      const num = String(receipt.index + 1).padStart(2, '0');
+                                      return (
+                                        <option key={receipt.index} value={String(receipt.index)}>
+                                          #{num} · {receipt.path}
+                                        </option>
+                                      );
+                                    })}
+                                  </select>
+                                </div>
+
+                                <p className="ovb-text-muted" data-testid="tamper-description">
+                                  {catalog.app.ovb.tamperDescription(selectedReceiptNumber)}
+                                </p>
+
+                                {selectedReceipt && (
+                                  <div
+                                    className="ovb-hash-preview"
+                                    data-testid="tamper-hash-preview"
+                                  >
+                                    <span className="ovb-mono-muted">
+                                      #{selectedReceiptNumber} ·{' '}
+                                      {isSelectedReceiptTampered
+                                        ? catalog.app.ovb.tamperByteAltered
+                                        : shortenReceiptDigest(selectedReceipt.blake3Hex)}
+                                    </span>
+                                  </div>
+                                )}
+                              </>
+                            ) : (
+                              <p className="ovb-text-muted" data-testid="tamper-empty-receipts">
+                                {catalog.app.ovb.tamperEmptyReceipts}
+                              </p>
+                            )}
+
+                            <Button
+                              type="button"
+                              variant="destructive"
+                              className="ovb-btn-full"
+                              data-testid="btn-tamper-ovb"
+                              disabled={wasm.kind !== 'ready' || ovbVerifying || !hasReceipts}
+                              onClick={onSimulateTamper}
+                            >
+                              <AlertTriangle size={16} strokeWidth={1.75} aria-hidden="true" />
+                              <span>{catalog.app.ovb.tamperButton}</span>
+                            </Button>
+
+                            {isTampered && (
+                              <Button
+                                type="button"
+                                variant="secondary"
+                                className="ovb-btn-full"
+                                data-testid="btn-restore-ovb"
+                                disabled={wasm.kind !== 'ready' || ovbVerifying}
+                                onClick={onReverifyBundle}
+                              >
+                                <RotateCcw size={15} strokeWidth={1.75} aria-hidden="true" />
+                                <span>{catalog.app.ovb.restoreButton}</span>
+                              </Button>
+                            )}
+                          </CardContent>
+                        </Card>
+
+                        <OvbMetadataCard
+                          metadata={ovbReport?.metadata ?? null}
+                          copiedKey={copiedKey}
+                          catalog={catalog}
+                          formatBundleSize={formatBundleSize}
+                          onCopy={onCopyValue}
+                        />
+                      </aside>
+                    </section>
+                  </>
+                ) : (
+                  <section className="ovb-legacy">
+                    <Card padding="lg" className="ovb-panel">
+                      <CardHeader className="ovb-panel__header">
+                        <CardTitle as="h2">{catalog.app.attestationForm.title}</CardTitle>
+                        <span className="ovb-mono-muted">{catalog.app.ovb.legacySubtitle}</span>
+                      </CardHeader>
+                      <CardContent className="ovb-panel__stack">
+                        <form className="app-chamber__form" onSubmit={onLegacySubmit}>
+                          <FileDropzone
+                            accept=".json,application/json"
+                            multiple
+                            label={catalog.app.attestationForm.dropzoneLabel}
+                            description={catalog.app.attestationForm.dropzoneDescription}
+                            buttonLabel={catalog.app.attestationForm.dropzoneButton}
+                            invalid={intakeErrors.length > 0}
+                            statusAnnouncement={intakeAnnouncement}
+                            errorAnnouncement={
+                              intakeErrors.length > 0 ? intakeErrors.join(' ') : undefined
+                            }
+                            onFilesSelected={onLegacyFilesSelected}
+                          />
+
+                          {intakeErrors.length > 0 && (
+                            <ul
+                              className="app-intake__errors"
+                              data-testid="legacy-intake-errors"
+                              role="alert"
+                            >
+                              {intakeErrors.map((err) => (
+                                <li key={err} className="app-intake__error-item">
+                                  {err}
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+
+                          {attachedFiles.length > 0 && (
+                            <ul
+                              className="app-intake__files"
+                              aria-label={catalog.app.attestationForm.loadedFilesAriaLabel}
+                            >
+                              {attachedFiles.map((file) => (
+                                <li key={file.id} className="app-intake__file-row">
+                                  <span className="app-intake__file-name">{file.name}</span>
+                                  <span className="ovb-mono-muted">
+                                    {formatFileSize(file.size)} · {roleLabel(file.role, catalog)}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    className="app-intake__remove"
+                                    aria-label={catalog.app.attestationForm.removeFileAriaLabel(
+                                      file.name,
+                                    )}
+                                    onClick={() => onRemoveAttachedFile(file)}
+                                  >
+                                    <X size={14} strokeWidth={2} aria-hidden="true" />
+                                  </button>
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+
+                          <TrustRootSelector
+                            builtInPresets={builtInPresets}
+                            customProfiles={customProfiles}
+                            activeProfile={activeTrustRootProfile}
+                            trustRootJson={trustRootJson}
+                            trustRootInputId="trust-root"
+                            validation={trustRootValidation}
+                            validating={validatingTrustRoot}
+                            storageNotice={trustRootStorageNotice}
+                            pendingDropzoneProfile={pendingDropzoneTrustRoot}
+                            onSelectProfile={onSelectTrustRootProfile}
+                            onTrustRootJsonChange={setTrustRootJson}
+                            onCreateProfile={onCreateTrustRootProfile}
+                            onRenameProfile={onRenameTrustRootProfile}
+                            onUpdateProfileJson={onUpdateTrustRootProfileJson}
+                            onDeleteProfile={onDeleteTrustRootProfile}
+                            onSaveDropzoneProfile={onSaveDropzoneProfile}
+                            onValidateImportJson={onValidateImportJson}
+                          />
+
+                          <div className="app-intake__manual">
+                            <button
+                              type="button"
+                              className="app-intake__manual-toggle"
+                              aria-expanded={manualEditorOpen}
+                              aria-controls="manual-json-editor"
+                              onClick={() => setManualEditorOpen((prev) => !prev)}
+                            >
+                              {manualEditorOpen ? (
+                                <ChevronDown size={14} strokeWidth={2} aria-hidden="true" />
+                              ) : (
+                                <ChevronRight size={14} strokeWidth={2} aria-hidden="true" />
+                              )}
+                              <span>{catalog.app.attestationForm.manualEditorToggle}</span>
+                            </button>
+
+                            <div
+                              id="manual-json-editor"
+                              className="app-form__fields"
+                              hidden={!manualEditorOpen}
+                            >
+                              <div className="app-form__field">
+                                <label htmlFor="attestation" className="ovb-text-muted">
+                                  {catalog.app.attestationForm.attestationLabel}
+                                </label>
+                                <Textarea
+                                  id="attestation"
+                                  rows={5}
+                                  value={attestationJson}
+                                  onChange={(e) => setAttestationJson(e.target.value)}
+                                  placeholder={catalog.app.attestationForm.attestationPlaceholder}
+                                />
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="app-chamber__footer-actions">
+                            <Button
+                              type="submit"
+                              disabled={
+                                wasm.kind !== 'ready' ||
+                                legacyVerifying ||
+                                attestationJson.trim() === '' ||
+                                trustRootJson.trim() === '' ||
+                                trustRootValidation?.ok === false
+                              }
+                              aria-busy={
+                                wasm.kind === 'loading' || legacyVerifying ? 'true' : 'false'
+                              }
+                            >
+                              {(wasm.kind === 'loading' || legacyVerifying) && (
+                                <svg
+                                  className="app-spinner"
+                                  viewBox="0 0 24 24"
+                                  fill="none"
+                                  aria-hidden="true"
+                                >
+                                  <circle
+                                    className="app-spinner__track"
+                                    cx="12"
+                                    cy="12"
+                                    r="10"
+                                    stroke="currentColor"
+                                    strokeWidth="3"
+                                  />
+                                  <path
+                                    className="app-spinner__arc"
+                                    fill="currentColor"
+                                    d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
+                                  />
+                                </svg>
+                              )}
+                              <span>
+                                {legacyVerifying
+                                  ? catalog.app.attestationForm.verifyingHint
+                                  : catalog.app.attestationForm.submitButton}
+                              </span>
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="secondary"
+                              disabled={legacyVerifying}
+                              onClick={onLoadLegacySample}
+                            >
+                              {catalog.app.attestationForm.loadSampleButton}
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="secondary"
+                              disabled={wasm.kind !== 'ready' || legacyVerifying}
+                              onClick={onTamperLegacySample}
+                            >
+                              {catalog.app.attestationForm.tamperDemoButton}
+                            </Button>
+                          </div>
+
+                          {(wasm.kind === 'loading' || legacyVerifying) && (
+                            <div
+                              className="app-progress"
+                              role="progressbar"
+                              aria-label={catalog.app.attestationForm.verifyingHint}
+                            >
+                              <div className="app-progress__bar" />
+                            </div>
+                          )}
+                        </form>
+                      </CardContent>
+                    </Card>
+
+                    {legacyFailure && (
+                      <div className="ovb-card ovb-card--error" role="alert">
+                        <h2 className="ovb-card__title">
+                          {catalog.app.verificationFailureCard.title}
+                        </h2>
+                        <p className="ovb-text-muted">{legacyFailure.summary}</p>
+                        <p className="ovb-text-muted">{legacyFailure.hint}</p>
+                        {legacyFailure.rawDetail.trim() !== '' && (
+                          <div className="app-tech-details" data-testid="legacy-failure-details">
+                            <button
+                              type="button"
+                              className="app-tech-details__trigger"
+                              aria-expanded={legacyFailureDetailsOpen}
+                              aria-controls={legacyFailureDetailsId}
+                              data-testid="legacy-failure-details-toggle"
+                              onClick={() => setLegacyFailureDetailsOpen((open) => !open)}
+                            >
+                              {legacyFailureDetailsOpen ? (
+                                <ChevronDown size={14} strokeWidth={2} aria-hidden="true" />
+                              ) : (
+                                <ChevronRight size={14} strokeWidth={2} aria-hidden="true" />
+                              )}
+                              <span>{catalog.app.technicalDetails.toggleLabel}</span>
+                            </button>
+                            <section
+                              id={legacyFailureDetailsId}
+                              className="app-tech-details__panel"
+                              aria-label={catalog.app.technicalDetails.toggleLabel}
+                              hidden={!legacyFailureDetailsOpen}
+                              data-testid="legacy-failure-details-panel"
+                            >
+                              <pre className="app-failure__detail">{legacyFailure.rawDetail}</pre>
+                            </section>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    <p
+                      className="app__sr-only"
+                      role="status"
+                      aria-live="polite"
+                      aria-atomic="true"
+                      data-testid="legacy-verification-status"
                     >
-                      {catalog.app.attestationForm.loadSampleButton}
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      disabled={wasm.kind !== 'ready' || legacyVerifying}
-                      onClick={onTamperLegacySample}
-                    >
-                      {catalog.app.attestationForm.tamperDemoButton}
-                    </Button>
-                  </div>
-                </form>
-              </CardContent>
-            </Card>
+                      {legacyStatusMessage}
+                    </p>
 
-            {legacyFailure && (
-              <div className="ovb-card ovb-card--error" role="alert">
-                <h2 className="ovb-card__title">{catalog.app.verificationFailureCard.title}</h2>
-                <p className="ovb-text-muted">{legacyFailure.summary}</p>
-                <p className="ovb-text-muted">{legacyFailure.hint}</p>
-              </div>
-            )}
-
-            <p
-              className="app__sr-only"
-              role="status"
-              aria-live="polite"
-              aria-atomic="true"
-              data-testid="legacy-verification-status"
-            >
-              {legacyStatusMessage}
-            </p>
-
-            {legacyReport && (
-              <Card padding="lg" className="ovb-panel" data-testid="legacy-attestation-report">
-                <CardHeader className="ovb-panel__header ovb-panel__header--bordered">
-                  <CardTitle as="h2">{catalog.app.reportCard.title}</CardTitle>
-                  <Badge status={legacyReport.ok ? 'verified' : 'error'}>
-                    {legacyReport.ok
-                      ? catalog.app.reportCard.verdicts.verified
-                      : catalog.app.reportCard.verdicts.error}
-                  </Badge>
-                </CardHeader>
-                <CardContent>
-                  <ol className="ovb-phases">
-                    {legacyStages.map((stage) => {
-                      const passed = legacyReport[stage.key];
-                      return (
-                        <li key={stage.key} className="ovb-phase">
-                          <div className="ovb-phase__row">
-                            <span className="ovb-phase__label">{stage.label}</span>
-                            <Badge status={passed ? 'verified' : 'error'}>
-                              {passed
-                                ? catalog.app.reportCard.stagePassed
-                                : catalog.app.reportCard.stageFailed}
+                    {legacyReport && (
+                      <Card
+                        padding="lg"
+                        className={`ovb-panel app-result-card${isLegacyStale ? ' app-result-card--stale' : ''}`}
+                        data-testid="legacy-attestation-report"
+                        data-stale={isLegacyStale ? 'true' : undefined}
+                      >
+                        <CardHeader className="ovb-panel__header ovb-panel__header--bordered">
+                          <CardTitle as="h2">{catalog.app.reportCard.title}</CardTitle>
+                          <div className="app-result-card__badges">
+                            {isLegacyStale && (
+                              <Badge status="pending" data-testid="legacy-stale-badge">
+                                {catalog.app.inspectionCard.staleBadge}
+                              </Badge>
+                            )}
+                            <Badge
+                              status={
+                                legacyReport.ok
+                                  ? 'verified'
+                                  : legacyStages.some((stage) => legacyReport[stage.key])
+                                    ? 'partial'
+                                    : 'error'
+                              }
+                            >
+                              {legacyReport.ok
+                                ? catalog.app.reportCard.verdicts.verified
+                                : legacyStages.some((stage) => legacyReport[stage.key])
+                                  ? catalog.app.reportCard.verdicts.partial
+                                  : catalog.app.reportCard.verdicts.error}
                             </Badge>
                           </div>
-                        </li>
-                      );
-                    })}
-                  </ol>
-                  {legacyReport.error && <p className="ovb-phase__error">{legacyReport.error}</p>}
-                </CardContent>
-              </Card>
+                        </CardHeader>
+                        <CardContent>
+                          <ol className="ovb-phases">
+                            {legacyStages.map((stage) => {
+                              const passed = legacyReport[stage.key];
+                              return (
+                                <li key={stage.key} className="ovb-phase">
+                                  <div className="ovb-phase__row">
+                                    <span className="ovb-phase__label">{stage.label}</span>
+                                    <Badge status={passed ? 'verified' : 'error'}>
+                                      {passed
+                                        ? catalog.app.reportCard.stagePassed
+                                        : catalog.app.reportCard.stageFailed}
+                                    </Badge>
+                                  </div>
+                                </li>
+                              );
+                            })}
+                          </ol>
+                          {legacyReport.error && (
+                            <p className="ovb-phase__error">{legacyReport.error}</p>
+                          )}
+                        </CardContent>
+                      </Card>
+                    )}
+                  </section>
+                )}
+              </>
             )}
-          </>
-        )}
-      </main>
+
+            {activeSection === 'gguf' && (
+              <GgufPanel
+                nativeAvailable={nativeAvailable}
+                modelPath={modelPath}
+                onModelPathChange={setModelPath}
+                inspecting={inspecting}
+                picking={picking}
+                pickError={pickError}
+                ggufDragging={ggufDragging}
+                inspection={inspection}
+                inspectedPath={inspectedPath}
+                onInspectSubmit={onGgufInspectSubmit}
+                onPickModelFile={onPickModelFile}
+                attestationJson={attestationJson}
+                trustRootJson={trustRootJson}
+                verifyingModel={verifyingModel}
+                modelAttestation={modelAttestation}
+                onVerifyModelAttestation={onVerifyModelAttestation}
+              />
+            )}
+
+            {activeSection === 'trust-roots' && (
+              <>
+                <header className="app__view-header">
+                  <h1 className="app__title">{catalog.app.workflows.trustRoots.title}</h1>
+                  <p className="app__lede">{catalog.app.workflows.trustRoots.lede}</p>
+                </header>
+
+                <Card padding="lg" className="ovb-panel">
+                  <CardContent className="ovb-panel__stack">
+                    <TrustRootSelector
+                      builtInPresets={builtInPresets}
+                      customProfiles={customProfiles}
+                      activeProfile={activeTrustRootProfile}
+                      trustRootJson={trustRootJson}
+                      trustRootInputId="trust-root"
+                      validation={trustRootValidation}
+                      validating={validatingTrustRoot}
+                      storageNotice={trustRootStorageNotice}
+                      pendingDropzoneProfile={pendingDropzoneTrustRoot}
+                      onSelectProfile={onSelectTrustRootProfile}
+                      onTrustRootJsonChange={setTrustRootJson}
+                      onCreateProfile={onCreateTrustRootProfile}
+                      onRenameProfile={onRenameTrustRootProfile}
+                      onUpdateProfileJson={onUpdateTrustRootProfileJson}
+                      onDeleteProfile={onDeleteTrustRootProfile}
+                      onSaveDropzoneProfile={onSaveDropzoneProfile}
+                      onValidateImportJson={onValidateImportJson}
+                    />
+                  </CardContent>
+                </Card>
+              </>
+            )}
+
+            {activeSection === 'updates' && (
+              <>
+                <header className="app__view-header">
+                  <h1 className="app__title">{catalog.app.workflows.updates.title}</h1>
+                  <p className="app__lede">{catalog.app.workflows.updates.lede}</p>
+                </header>
+
+                <UpdatesPanel />
+              </>
+            )}
+          </div>
+        </main>
+      </div>
     </div>
   );
 }

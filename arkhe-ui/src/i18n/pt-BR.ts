@@ -92,6 +92,11 @@ export const PT_BR: MessageCatalog = {
         title: 'Modelo GGUF',
         lede: 'Inspecione localmente o resumo SHA-256 e o cabeçalho GGUF de um arquivo de modelo sem enviar bytes pela rede.',
       },
+      trustRoots: {
+        navLabel: 'Raízes de Confiança',
+        title: 'Raízes de Confiança',
+        lede: 'Gerencie perfis locais de chaves públicas Ed25519 para verificação de atestações.',
+      },
       updates: {
         navLabel: 'Atualizações',
         title: 'Atualizações',
@@ -173,8 +178,27 @@ export const PT_BR: MessageCatalog = {
       pathPlaceholder: 'Informe o caminho completo do arquivo de modelo local…',
       desktopRequiredNote:
         'A inspeção local de modelos está disponível no aplicativo desktop. A verificação de atestações acima continua funcionando no navegador.',
+      selectFileButton: 'Selecionar arquivo…',
+      dropzoneTitle: 'Arraste um arquivo .gguf para esta janela ou selecione do disco',
+      dropzoneTitleDragging: 'Solte o arquivo .gguf aqui para inspecionar',
+      dropzoneSubtitle:
+        'A leitura ocorre localmente no aplicativo desktop — os bytes nunca saem do dispositivo.',
       submitButton: 'Inspecionar',
       inspectingHint: 'Lendo o arquivo…',
+      verifyModelTitle: 'Verificação do modelo e atestação',
+      verifyModelDescription:
+        'Verifica o cabeçalho GGUF, o resumo SHA-256 e a ligação criptográfica com a atestação e a raiz de confiança ativas.',
+      verifyModelButton: 'Verificar modelo e atestação',
+      verifyingModelHint: 'Verificando modelo e atestação…',
+      verifyModelUnavailableTitle: 'Verificação de modelo indisponível',
+      verifyModelUnavailableDescription:
+        'A verificação unificada de modelo GGUF e atestação exige o aplicativo desktop.',
+      verifyModelFailedTitle: 'Verificação não produziu resultado',
+      verifyModelReportTitle: 'Verificação do modelo e atestação',
+      headerCheckLabel: 'Cabeçalho GGUF',
+      linkCheckLabel: 'Ligação modelo ↔ atestação',
+      attestationPipelineLabel: 'Pipeline da atestação',
+      declaredDigestLabel: 'Resumo declarado na atestação',
     },
     inspectionCard: {
       unavailableTitle: 'Inspeção indisponível no navegador',
@@ -185,6 +209,11 @@ export const PT_BR: MessageCatalog = {
       reportTitle: 'Inspeção do modelo',
       headerValidBadge: 'cabeçalho GGUF válido',
       headerInvalidBadge: 'cabeçalho recusado',
+      staleBadge: 'desatualizado',
+      copyButton: 'Copiar',
+      copiedButton: 'Copiado',
+      copyDigestAriaLabel: (label: string) => `Copiar ${label}`,
+      copiedAnnouncement: (label: string) => `${label} copiado para a área de transferência.`,
       readFromPrefix: 'Arquivo lido:',
       absentValue: 'ausente',
       facts: {
@@ -298,6 +327,10 @@ export const PT_BR: MessageCatalog = {
       loadAnotherButton: 'Carregar outro .ovb',
       resultsTitle: 'Resultado da Verificação',
       verifyingLabel: 'Verificando pacote localmente…',
+      verificationFailedBadge: 'Falha na verificação',
+      checklistUnavailableTitle: 'Checklist indisponível',
+      checklistUnavailableDescription:
+        'O verificador não retornou um relatório de fases para este pacote.',
       verdictPassed: (
         passedPhases: number,
         totalPhases: number,
@@ -344,7 +377,7 @@ export const PT_BR: MessageCatalog = {
       phaseAfirReceipts: (receiptCount: number) => `8. Recibos AFiR (${receiptCount})`,
       tamperTitle: 'Laboratório de Adulteração',
       tamperDescription: (receiptNumber: string) =>
-        `Injeta uma modificação determinística de 1 byte no conteúdo do recibo #${receiptNumber} em memória para demonstrar a detecção imediata de adulteração pelo verificador WASM.`,
+        `Injeta uma modificação determinística de 1 byte no conteúdo do recibo #${receiptNumber} em memória para demonstrar a detecção imediata de adulteração pelo verificador local.`,
       tamperReceiptSelectLabel: 'Recibo alvo',
       tamperEmptyReceipts:
         'Este pacote não contém recibos AFiR para adulteração. Carregue um pacote com pelo menos um recibo para executar a simulação de 1 byte.',
@@ -368,7 +401,7 @@ export const PT_BR: MessageCatalog = {
       metadataMmrRoot: 'Raiz MMR',
       metadataComputedMmrRoot: 'Raiz MMR calculada',
       metadataComputedMmrMismatch: 'divergente',
-      metadataWasmDigest: 'Resumo WASM',
+      metadataWasmDigest: 'Resumo do módulo',
       metadataPolicyDigest: 'Resumo da política',
       metadataFormatVersion: 'Versão do formato',
       metadataReceiptCount: 'Quantidade de recibos',

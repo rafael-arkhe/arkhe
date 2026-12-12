@@ -91,6 +91,11 @@ export const EN: MessageCatalog = {
         title: 'GGUF Model',
         lede: 'Locally inspect the SHA-256 digest and GGUF header of a model file without sending bytes over the network.',
       },
+      trustRoots: {
+        navLabel: 'Trust Roots',
+        title: 'Trust Roots',
+        lede: 'Manage local Ed25519 public key profiles for attestation verification.',
+      },
       updates: {
         navLabel: 'Updates',
         title: 'Updates',
@@ -171,8 +176,27 @@ export const EN: MessageCatalog = {
       pathPlaceholder: 'Enter the full path of the local model file…',
       desktopRequiredNote:
         'Local model inspection is available in the desktop application. Attestation verification above continues to work in the browser.',
+      selectFileButton: 'Select file',
+      dropzoneTitle: 'Drag and drop a local .gguf file here to populate the path',
+      dropzoneTitleDragging: 'Drop the .gguf file here to inspect',
+      dropzoneSubtitle:
+        'Reading runs locally in the desktop app — model bytes never leave your device.',
       submitButton: 'Inspect',
       inspectingHint: 'Reading file…',
+      verifyModelTitle: 'Model & attestation verification',
+      verifyModelDescription:
+        'Verifies the GGUF header, SHA-256 digest, and cryptographic link against the active attestation and trust root.',
+      verifyModelButton: 'Verify model & attestation',
+      verifyingModelHint: 'Verifying model and attestation…',
+      verifyModelUnavailableTitle: 'Model verification unavailable',
+      verifyModelUnavailableDescription:
+        'Unified GGUF model and attestation verification requires the desktop application.',
+      verifyModelFailedTitle: 'Verification produced no result',
+      verifyModelReportTitle: 'Model & attestation verification',
+      headerCheckLabel: 'GGUF header',
+      linkCheckLabel: 'Model ↔ attestation link',
+      attestationPipelineLabel: 'Attestation pipeline',
+      declaredDigestLabel: 'Declared attestation digest',
     },
     inspectionCard: {
       unavailableTitle: 'Inspection unavailable in browser',
@@ -183,6 +207,11 @@ export const EN: MessageCatalog = {
       reportTitle: 'Model inspection',
       headerValidBadge: 'valid GGUF header',
       headerInvalidBadge: 'header rejected',
+      staleBadge: 'outdated',
+      copyButton: 'Copy',
+      copiedButton: 'Copied',
+      copyDigestAriaLabel: (label: string) => `Copy ${label}`,
+      copiedAnnouncement: (label: string) => `${label} copied to clipboard.`,
       readFromPrefix: 'File read:',
       absentValue: 'absent',
       facts: {
@@ -296,6 +325,10 @@ export const EN: MessageCatalog = {
       loadAnotherButton: 'Load another .ovb',
       resultsTitle: 'Verification Result',
       verifyingLabel: 'Verifying bundle locally…',
+      verificationFailedBadge: 'Verification failed',
+      checklistUnavailableTitle: 'Checklist unavailable',
+      checklistUnavailableDescription:
+        'The verifier did not return a phase report for this bundle.',
       verdictPassed: (
         passedPhases: number,
         totalPhases: number,
@@ -342,7 +375,7 @@ export const EN: MessageCatalog = {
       phaseAfirReceipts: (receiptCount: number) => `8. AFiR Receipts (${receiptCount})`,
       tamperTitle: 'Tamper Lab',
       tamperDescription: (receiptNumber: string) =>
-        `Injects a deterministic 1-byte modification into receipt #${receiptNumber} in memory to demonstrate immediate tamper detection by the WASM verifier.`,
+        `Injects a deterministic 1-byte modification into receipt #${receiptNumber} in memory to demonstrate immediate tamper detection by the local verifier.`,
       tamperReceiptSelectLabel: 'Target receipt',
       tamperEmptyReceipts:
         'This bundle contains no AFiR receipts to tamper with. Load a bundle with at least one receipt to run a 1-byte tamper simulation.',
@@ -364,7 +397,7 @@ export const EN: MessageCatalog = {
       metadataMmrRoot: 'MMR Root',
       metadataComputedMmrRoot: 'Computed MMR Root',
       metadataComputedMmrMismatch: 'mismatch',
-      metadataWasmDigest: 'WASM Digest',
+      metadataWasmDigest: 'Module Digest',
       metadataPolicyDigest: 'Policy Digest',
       metadataFormatVersion: 'Format Version',
       metadataReceiptCount: 'Receipt Count',

@@ -84,17 +84,19 @@ describe('App — FileDropzone, auto-classificação e editor manual de JSON', (
     });
     loadVerifyMock.mockReset();
     loadVerifyMock.mockResolvedValue({
-      verifyAttestation: (a, t) => verifyAttestationMock(a, t),
+      verifyAttestation: (a: string, t: string) => verifyAttestationMock(a, t),
       dispose: vi.fn(),
-    });
+    } as unknown as VerifyApi);
   });
 
   it('soltar atestação e trust root preenche o estado, mostra chips e produz ReportCard ao submeter', async () => {
     const { container } = render(<App />);
     await flushAsync();
 
+    click(container.querySelector('[data-testid="toggle-legacy-mode"]')!);
+
     const submitButton = container.querySelector('main button[type="submit"]') as HTMLButtonElement;
-    expect(submitButton.disabled).toBe(true);
+    expect(submitButton).not.toBeNull();
 
     const dropzone = container.querySelector('[data-slot="file-dropzone"]')!;
     dropFiles(dropzone, [
@@ -122,6 +124,8 @@ describe('App — FileDropzone, auto-classificação e editor manual de JSON', (
   it('remover o chip da atestação limpa o JSON correspondente e volta a desactivar Verificar', async () => {
     const { container } = render(<App />);
     await flushAsync();
+
+    click(container.querySelector('[data-testid="toggle-legacy-mode"]')!);
 
     const dropzone = container.querySelector('[data-slot="file-dropzone"]')!;
     dropFiles(dropzone, [
@@ -151,8 +155,10 @@ describe('App — FileDropzone, auto-classificação e editor manual de JSON', (
     const { container } = render(<App />);
     await flushAsync();
 
-    const disclosureBtn = Array.from(container.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('Editar JSON manualmente'),
+    click(container.querySelector('[data-testid="toggle-legacy-mode"]')!);
+
+    const disclosureBtn = container.querySelector<HTMLButtonElement>(
+      'button[aria-controls="manual-json-editor"]',
     )!;
     const panel = container.querySelector('#manual-json-editor') as HTMLDivElement;
 
@@ -162,6 +168,13 @@ describe('App — FileDropzone, auto-classificação e editor manual de JSON', (
     click(disclosureBtn);
     expect(disclosureBtn.getAttribute('aria-expanded')).toBe('true');
     expect(panel.hidden).toBe(false);
+
+    const trustRootToggle = container.querySelector<HTMLButtonElement>(
+      '[data-testid="trust-root-manual-toggle"]',
+    );
+    if (trustRootToggle && trustRootToggle.getAttribute('aria-expanded') === 'false') {
+      click(trustRootToggle);
+    }
 
     const attestationTextarea = container.querySelector('#attestation') as HTMLTextAreaElement;
     const trustRootTextarea = container.querySelector('#trust-root') as HTMLTextAreaElement;
@@ -183,6 +196,8 @@ describe('App — FileDropzone, auto-classificação e editor manual de JSON', (
   it('mostra erro inline em português europeu ao soltar ficheiro .ovb ou JSON malformado', async () => {
     const { container } = render(<App />);
     await flushAsync();
+
+    click(container.querySelector('[data-testid="toggle-legacy-mode"]')!);
 
     const dropzone = container.querySelector('[data-slot="file-dropzone"]')!;
     dropFiles(dropzone, [

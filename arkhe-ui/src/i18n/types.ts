@@ -105,6 +105,11 @@ export interface MessageCatalog {
         readonly title: string;
         readonly lede: string;
       };
+      readonly trustRoots: {
+        readonly navLabel: string;
+        readonly title: string;
+        readonly lede: string;
+      };
       readonly updates: {
         readonly navLabel: string;
         readonly title: string;
@@ -179,8 +184,24 @@ export interface MessageCatalog {
       readonly pathLabel: string;
       readonly pathPlaceholder: string;
       readonly desktopRequiredNote: string;
+      readonly selectFileButton: string;
+      readonly dropzoneTitle: string;
+      readonly dropzoneTitleDragging: string;
+      readonly dropzoneSubtitle: string;
       readonly submitButton: string;
       readonly inspectingHint: string;
+      readonly verifyModelTitle: string;
+      readonly verifyModelDescription: string;
+      readonly verifyModelButton: string;
+      readonly verifyingModelHint: string;
+      readonly verifyModelUnavailableTitle: string;
+      readonly verifyModelUnavailableDescription: string;
+      readonly verifyModelFailedTitle: string;
+      readonly verifyModelReportTitle: string;
+      readonly headerCheckLabel: string;
+      readonly linkCheckLabel: string;
+      readonly attestationPipelineLabel: string;
+      readonly declaredDigestLabel: string;
     };
     readonly inspectionCard: {
       readonly unavailableTitle: string;
@@ -190,6 +211,11 @@ export interface MessageCatalog {
       readonly reportTitle: string;
       readonly headerValidBadge: string;
       readonly headerInvalidBadge: string;
+      readonly staleBadge: string;
+      readonly copyButton: string;
+      readonly copiedButton: string;
+      readonly copyDigestAriaLabel: (label: string) => string;
+      readonly copiedAnnouncement: (label: string) => string;
       readonly readFromPrefix: string;
       readonly absentValue: string;
       readonly facts: {

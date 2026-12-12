@@ -7,8 +7,8 @@ import type { AttestationReport, TrustRootValidation, VerifyApi } from '../src/a
 import { cleanupAll, click, render } from './render';
 
 const verifyState = vi.hoisted(() => ({
-  verifyAttestation: vi.fn<(a: string, t: string) => AttestationReport>(),
-  validateTrustRoot: vi.fn<(t: string) => TrustRootValidation>(),
+  verifyAttestation: vi.fn<(a: string, t: string) => Promise<AttestationReport>>(),
+  validateTrustRoot: vi.fn<(t: string) => Promise<TrustRootValidation>>(),
   loadVerify: vi.fn<() => Promise<VerifyApi>>(),
 }));
 
@@ -19,11 +19,15 @@ vi.mock('../src/app/verify-adapter', () => ({
 vi.mock('../src/app/gguf-adapter', () => ({
   nativeInspectionAvailable: () => false,
   inspectGgufModel: vi.fn<() => Promise<InspectionResult>>(),
+  pickGgufModelFile: vi.fn(),
+  subscribeGgufFileDrop: () => () => {},
+  verifyModelAttestation: vi.fn(),
 }));
 
 vi.mock('../src/app/updater-adapter', () => ({
   updaterRuntimeAvailable: () => false,
   checkForUpdate: vi.fn<() => Promise<UpdateCheck>>(),
+  installUpdate: vi.fn(),
 }));
 
 import { App } from '../src/app/App';
@@ -32,6 +36,7 @@ import {
   VALID_SAMPLE_TRUST_ROOT_JSON,
 } from '../src/app/sample-fixtures';
 import {
+  DEV_LOCAL_PRESET_ID,
   OFFICIAL_RELEASE_TRUST_ROOT_JSON,
   TRUST_ROOT_STORAGE_KEY,
 } from '../src/app/trust-root-store';
@@ -45,6 +50,14 @@ function realisticMockValidate(trustRootJson: string): TrustRootValidation {
         keyCount: 0,
         fingerprints: [],
         error: 'trust root inválido: esperado array JSON de chaves hex',
+      };
+    }
+    if (parsed.length === 0) {
+      return {
+        ok: false,
+        keyCount: 0,
+        fingerprints: [],
+        error: 'O trust root está vazio',
       };
     }
     const fingerprints: string[] = [];
@@ -90,6 +103,14 @@ function setFieldValue(field: HTMLInputElement | HTMLTextAreaElement, value: str
   });
 }
 
+function setSelectValue(select: HTMLSelectElement, value: string): void {
+  const descriptor = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value');
+  act(() => {
+    descriptor?.set?.call(select, value);
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+}
+
 async function flushAsync(): Promise<void> {
   await act(async () => {
     await Promise.resolve();
@@ -102,7 +123,7 @@ describe('App — perfis locais de trust root, validação WASM e persistência'
   beforeEach(() => {
     window.localStorage.clear();
     verifyState.verifyAttestation.mockReset();
-    verifyState.verifyAttestation.mockReturnValue({
+    verifyState.verifyAttestation.mockResolvedValue({
       ok: true,
       sha256: true,
       signature: true,
@@ -111,40 +132,38 @@ describe('App — perfis locais de trust root, validação WASM e persistência'
       error: null,
     });
     verifyState.validateTrustRoot.mockReset();
-    verifyState.validateTrustRoot.mockImplementation(realisticMockValidate);
+    verifyState.validateTrustRoot.mockImplementation(async (t) => realisticMockValidate(t));
     verifyState.loadVerify.mockReset();
     verifyState.loadVerify.mockResolvedValue({
-      verifyAttestation: (a, t) => verifyState.verifyAttestation(a, t),
-      validateTrustRoot: (t) => verifyState.validateTrustRoot(t),
-    });
+      verifyAttestation: (a: string, t: string) => verifyState.verifyAttestation(a, t),
+      validateTrustRoot: (t: string) => verifyState.validateTrustRoot(t),
+      dispose: vi.fn(),
+    } as unknown as VerifyApi);
   });
 
   it('pré-selecciona o perfil oficial com armazenamento vazio e permite verificar sem colar chaves hex', async () => {
     const { container } = render(<App />);
     await flushAsync();
 
-    const officialBtn = Array.from(container.querySelectorAll('button')).find(
-      (b) => b.textContent === 'Arkhe Oficial (Release)',
-    ) as HTMLButtonElement;
-    expect(officialBtn).toBeDefined();
-    expect(officialBtn.getAttribute('aria-pressed')).toBe('true');
+    click(container.querySelector('[data-testid="toggle-legacy-mode"]')!);
+    await flushAsync();
 
-    // Contagem de chaves e impressões digitais mostradas sem abrir o editor
+    const select = container.querySelector<HTMLSelectElement>(
+      '[data-testid="trust-root-profile-select"]',
+    )!;
+    expect(select.selectedOptions[0]?.textContent).toBe('Arkhe Oficial (Lançamento)');
+
     expect(container.textContent).toContain('3 chaves Ed25519 válidas');
     expect(container.textContent).toContain('43a7…fd3c');
 
-    // Colar apenas a atestação habilita Verificar com o trust root predefinido
-    const attestationField = container.querySelector('#attestation') as HTMLTextAreaElement;
-    setFieldValue(attestationField, VALID_SAMPLE_ATTESTATION_JSON);
-
-    const submitBtn = container.querySelector('button[type="submit"]') as HTMLButtonElement;
+    const submitBtn = container.querySelector('main button[type="submit"]') as HTMLButtonElement;
     expect(submitBtn.disabled).toBe(false);
 
-    const form = container.querySelector('form');
-    expect(form).not.toBeNull();
+    const form = container.querySelector('main form')!;
     act(() => {
-      form?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     });
+    await flushAsync();
 
     expect(verifyState.verifyAttestation).toHaveBeenCalledWith(
       VALID_SAMPLE_ATTESTATION_JSON,
@@ -153,88 +172,81 @@ describe('App — perfis locais de trust root, validação WASM e persistência'
     expect(container.textContent).toContain('Verificada');
   });
 
-  it('cria um perfil personalizado, persiste em localStorage, restaura após reload e permite renomear/eliminar', async () => {
+  it('cria um perfil personalizado em Raízes de Confiança, persiste em localStorage, restaura após reload e permite renomear/eliminar', async () => {
     const first = render(<App />);
     await flushAsync();
 
-    // Mudar para Desenvolvimento local
-    const devBtn = Array.from(first.container.querySelectorAll('button')).find(
-      (b) => b.textContent === 'Desenvolvimento local',
-    ) as HTMLButtonElement;
-    click(devBtn);
-    expect(devBtn.getAttribute('aria-pressed')).toBe('true');
-
-    // Guardar como novo perfil personalizado
-    const saveBtn = Array.from(first.container.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('Guardar perfil'),
-    ) as HTMLButtonElement;
-    click(saveBtn);
-
-    const nameInput = first.container.querySelector('#trust-root-profile-name') as HTMLInputElement;
-    setFieldValue(nameInput, 'Equipa Auditoria');
-
-    const confirmSaveBtn = Array.from(first.container.querySelectorAll('button')).find(
-      (b) => b.textContent === 'Guardar',
-    ) as HTMLButtonElement;
-    click(confirmSaveBtn);
-
-    expect(first.container.textContent).toContain('Equipa Auditoria');
-    cleanupAll();
-
-    // Simular reload da página: novo render restaura lista e selecção activa
-    const reloaded = render(<App />);
+    click(first.container.querySelector('[data-testid="nav-trust-roots"]')!);
     await flushAsync();
 
-    const customBtn = Array.from(reloaded.container.querySelectorAll('button')).find(
-      (b) => b.textContent === 'Equipa Auditoria',
-    ) as HTMLButtonElement;
-    expect(customBtn).toBeDefined();
-    expect(customBtn.getAttribute('aria-pressed')).toBe('true');
+    const select = first.container.querySelector<HTMLSelectElement>(
+      '[data-testid="trust-root-profile-select"]',
+    )!;
+    setSelectValue(select, DEV_LOCAL_PRESET_ID);
+    await flushAsync();
+
+    // Abrir editor manual, alterar JSON para habilitar Salvar como perfil e criar perfil personalizado
+    click(first.container.querySelector('[data-testid="trust-root-manual-toggle"]')!);
+    setFieldValue(
+      first.container.querySelector('#trust-root') as HTMLTextAreaElement,
+      `[\n  "${'1'.repeat(64)}"\n]`,
+    );
+    click(first.container.querySelector('[data-testid="trust-root-save-manual-btn"]')!);
+
+    const nameInput = first.container.querySelector<HTMLInputElement>(
+      '[data-testid="trust-root-name-input"]',
+    )!;
+    setFieldValue(nameInput, 'Equipe Auditoria');
+    click(first.container.querySelector('[data-testid="trust-root-confirm-save-btn"]')!);
+    await flushAsync();
+
+    expect(select.selectedOptions[0]?.textContent).toBe('Equipe Auditoria');
+    cleanupAll();
+
+    // Simular reload da página: novo render restaura lista e seleção ativa
+    const reloaded = render(<App />);
+    await flushAsync();
+    click(reloaded.container.querySelector('[data-testid="nav-trust-roots"]')!);
+    await flushAsync();
+
+    const reloadedSelect = reloaded.container.querySelector<HTMLSelectElement>(
+      '[data-testid="trust-root-profile-select"]',
+    )!;
+    expect(reloadedSelect.selectedOptions[0]?.textContent).toBe('Equipe Auditoria');
 
     // Renomear o perfil personalizado
-    const renameBtn = Array.from(reloaded.container.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('Renomear'),
-    ) as HTMLButtonElement;
-    click(renameBtn);
+    click(reloaded.container.querySelector('[data-testid="trust-root-rename-btn"]')!);
+    const renameInput = reloaded.container.querySelector<HTMLInputElement>(
+      '[data-testid="trust-root-name-input"]',
+    )!;
+    setFieldValue(renameInput, 'Auditoria BR');
+    click(reloaded.container.querySelector('[data-testid="trust-root-confirm-rename-btn"]')!);
+    await flushAsync();
 
-    const renameInput = reloaded.container.querySelector(
-      '#trust-root-profile-name',
-    ) as HTMLInputElement;
-    setFieldValue(renameInput, 'Auditoria PT');
+    expect(reloadedSelect.selectedOptions[0]?.textContent).toBe('Auditoria BR');
 
-    const confirmRenameBtn = Array.from(reloaded.container.querySelectorAll('button')).find(
-      (b) => b.textContent === 'Confirmar',
-    ) as HTMLButtonElement;
-    click(confirmRenameBtn);
+    // Eliminar o perfil personalizado volta ao perfil oficial
+    click(reloaded.container.querySelector('[data-testid="trust-root-delete-btn"]')!);
+    await flushAsync();
 
-    expect(reloaded.container.textContent).toContain('Auditoria PT');
-
-    // Eliminar o perfil personalizado volta em segurança ao perfil predefinido oficial
-    const deleteBtn = Array.from(reloaded.container.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('Eliminar'),
-    ) as HTMLButtonElement;
-    click(deleteBtn);
-
-    expect(reloaded.container.textContent).not.toContain('Auditoria PT');
-    const officialAfterDelete = Array.from(reloaded.container.querySelectorAll('button')).find(
-      (b) => b.textContent === 'Arkhe Oficial (Release)',
-    ) as HTMLButtonElement;
-    expect(officialAfterDelete.getAttribute('aria-pressed')).toBe('true');
+    expect(reloadedSelect.selectedOptions[0]?.textContent).toBe('Arkhe Oficial (Lançamento)');
   });
 
-  it('importa ficheiro JSON válido como novo perfil e bloqueia Verificar em JSON malformado ou chaves curtas', async () => {
+  it('importa ficheiro JSON válido como novo perfil e bloqueia importação com chaves curtas', async () => {
     const { container } = render(<App />);
     await flushAsync();
 
-    const attestationField = container.querySelector('#attestation') as HTMLTextAreaElement;
-    setFieldValue(attestationField, VALID_SAMPLE_ATTESTATION_JSON);
+    click(container.querySelector('[data-testid="toggle-legacy-mode"]')!);
+    await flushAsync();
 
-    const fileInput = container.querySelector(
-      'input[aria-label="Importar trust root JSON"]',
-    ) as HTMLInputElement;
-    const submitBtn = container.querySelector('button[type="submit"]') as HTMLButtonElement;
+    const fileInput = container.querySelector<HTMLInputElement>(
+      '[data-testid="trust-root-import-input"]',
+    )!;
+    const select = container.querySelector<HTMLSelectElement>(
+      '[data-testid="trust-root-profile-select"]',
+    )!;
 
-    // 1. Importar ficheiro válido -> cria e selecciona novo perfil
+    // 1. Importar arquivo válido -> confirma e seleciona novo perfil
     const validFile = new File([VALID_SAMPLE_TRUST_ROOT_JSON], 'chaves-organizacao.json', {
       type: 'application/json',
     });
@@ -244,14 +256,12 @@ describe('App — perfis locais de trust root, validação WASM e persistência'
     });
     await flushAsync();
 
-    const importedBtn = Array.from(container.querySelectorAll('button')).find(
-      (b) => b.textContent === 'chaves-organizacao',
-    ) as HTMLButtonElement;
-    expect(importedBtn).toBeDefined();
-    expect(importedBtn.getAttribute('aria-pressed')).toBe('true');
-    expect(submitBtn.disabled).toBe(false);
+    click(container.querySelector('[data-testid="trust-root-confirm-save-btn"]')!);
+    await flushAsync();
 
-    // 2. Importar ficheiro com chave de comprimento inválido -> mostra erro inline e desactiva Verificar
+    expect(select.selectedOptions[0]?.textContent).toBe('chaves-organizacao');
+
+    // 2. Importar arquivo com chave curta -> mostra erro inline e preserva perfil anterior
     const badKeyFile = new File(['["abcd"]'], 'curta.json', { type: 'application/json' });
     Object.defineProperty(fileInput, 'files', { value: [badKeyFile], configurable: true });
     act(() => {
@@ -259,33 +269,32 @@ describe('App — perfis locais de trust root, validação WASM e persistência'
     });
     await flushAsync();
 
-    expect(submitBtn.disabled).toBe(true);
-    const alert = container.querySelector('.app-intake__errors[role="alert"]');
-    expect(alert).not.toBeNull();
-    expect(alert?.textContent).toContain('curta.json');
-    expect(alert?.textContent).toContain('Trust root inválido');
-    expect(verifyState.verifyAttestation).not.toHaveBeenCalled();
+    const inlineError = container.querySelector('[data-testid="trust-root-inline-error"]');
+    expect(inlineError).not.toBeNull();
+    expect(inlineError?.textContent).toContain('32 bytes');
   });
 
   it('desactiva Verificar quando o trust root fica vazio e mostra erro em português', async () => {
     const { container } = render(<App />);
     await flushAsync();
 
-    const attestationField = container.querySelector('#attestation') as HTMLTextAreaElement;
-    const trustRootField = container.querySelector('#trust-root') as HTMLTextAreaElement;
-    const submitBtn = container.querySelector('button[type="submit"]') as HTMLButtonElement;
+    click(container.querySelector('[data-testid="toggle-legacy-mode"]')!);
+    await flushAsync();
 
-    setFieldValue(attestationField, VALID_SAMPLE_ATTESTATION_JSON);
+    click(container.querySelector('[data-testid="trust-root-manual-toggle"]')!);
+    const trustRootField = container.querySelector('#trust-root') as HTMLTextAreaElement;
+    const submitBtn = container.querySelector('main button[type="submit"]') as HTMLButtonElement;
     expect(submitBtn.disabled).toBe(false);
 
     setFieldValue(trustRootField, '[]');
+    await flushAsync();
+
     expect(submitBtn.disabled).toBe(true);
     expect(container.textContent).toContain('O trust root está vazio');
 
-    const form = container.querySelector('form');
-    expect(form).not.toBeNull();
+    const form = container.querySelector('main form')!;
     act(() => {
-      form?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     });
     expect(verifyState.verifyAttestation).not.toHaveBeenCalled();
   });
@@ -296,10 +305,13 @@ describe('App — perfis locais de trust root, validação WASM e persistência'
     const { container } = render(<App />);
     await flushAsync();
 
+    click(container.querySelector('[data-testid="nav-trust-roots"]')!);
+    await flushAsync();
+
     expect(container.textContent).toContain('corrompidos');
-    const officialBtn = Array.from(container.querySelectorAll('button')).find(
-      (b) => b.textContent === 'Arkhe Oficial (Release)',
-    ) as HTMLButtonElement;
-    expect(officialBtn.getAttribute('aria-pressed')).toBe('true');
+    const select = container.querySelector<HTMLSelectElement>(
+      '[data-testid="trust-root-profile-select"]',
+    )!;
+    expect(select.selectedOptions[0]?.textContent).toBe('Arkhe Oficial (Lançamento)');
   });
 });

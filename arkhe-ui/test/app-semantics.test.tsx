@@ -95,9 +95,9 @@ describe('App semantics — landmarks, navegação shell e hierarquia de cabeça
     verifyState.verifyAttestation.mockReset();
     verifyState.loadVerify.mockReset();
     verifyState.loadVerify.mockResolvedValue({
-      verifyAttestation: (a, t) => verifyState.verifyAttestation(a, t),
+      verifyAttestation: (a: string, t: string) => verifyState.verifyAttestation(a, t),
       dispose: vi.fn(),
-    });
+    } as unknown as VerifyApi);
 
     ggufState.nativeAvailable = false;
     ggufState.inspectGgufModel.mockReset();
@@ -132,25 +132,28 @@ describe('App semantics — landmarks, navegação shell e hierarquia de cabeça
     expect(results.violations).toEqual([]);
   });
 
-  it('em modo navegador mostra apenas o fluxo de verificação, sem cartões nativos nem npm run tauri:dev', async () => {
+  it('em modo navegador mostra os 4 separadores na SideNav, abre Verificação .ovb por padrão e exibe avisos de capacidade sem npm run tauri:dev', async () => {
     const { container } = render(<App />);
     await flushMicrotasks();
 
     expect(container.querySelector('[data-testid="nav-verify"]')).not.toBeNull();
-    expect(container.querySelector('[data-testid="nav-gguf"]')).toBeNull();
-    expect(container.querySelector('[data-testid="nav-updates"]')).toBeNull();
+    expect(container.querySelector('[data-testid="nav-gguf"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="nav-trust-roots"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="nav-updates"]')).not.toBeNull();
 
     const h1s = [...container.querySelectorAll('h1')];
-    const h2s = [...container.querySelectorAll('h2')];
-    const skipped = [...container.querySelectorAll('h3, h4, h5, h6')];
-
-    expect(h1s.map((el) => el.textContent)).toEqual(['Verificação de atestações']);
-    expect(h2s.map((el) => el.textContent)).toEqual(['Atestação e raiz de confiança']);
-    expect(skipped).toHaveLength(0);
-
+    expect(h1s).toHaveLength(1);
+    expect(container.querySelectorAll('h3, h4, h5, h6')).toHaveLength(0);
     expect(container.textContent).not.toContain('npm run tauri:dev');
-    expect(container.textContent).not.toContain('Procurar atualizações');
     expect(container.querySelector('#model-path')).toBeNull();
+
+    // Em Modelo GGUF fora do Tauri exibe nota de capacidade
+    click(container.querySelector('[data-testid="nav-gguf"]')!);
+    expect(container.querySelector('p.app__capability-note[role="note"]')).not.toBeNull();
+    expect(container.textContent).not.toContain('npm run tauri:dev');
+
+    // Em Atualizações fora do Tauri exibe nota de capacidade
+    click(container.querySelector('[data-testid="nav-updates"]')!);
     expect(container.querySelector('p.app__capability-note[role="note"]')).not.toBeNull();
 
     const results = await axe.run(container, {
@@ -159,7 +162,7 @@ describe('App semantics — landmarks, navegação shell e hierarquia de cabeça
     expect(results.violations).toEqual([]);
   });
 
-  it('em modo desktop alterna entre Verificação, Modelo GGUF e Actualizações mantendo <h1>/<h2> e landmarks válidos', async () => {
+  it('em modo desktop alterna entre Verificação, Modelo GGUF, Raízes de Confiança e Atualizações mantendo <h1>/<h2> e landmarks válidos', async () => {
     ggufState.nativeAvailable = true;
     updaterState.updaterAvailable = true;
 
@@ -206,7 +209,16 @@ describe('App semantics — landmarks, navegação shell e hierarquia de cabeça
     const { container } = render(<App />);
     await flushMicrotasks();
 
-    // 1. Trigger ReportCard
+    const navVerify = container.querySelector('[data-testid="nav-verify"]')!;
+    const navGguf = container.querySelector('[data-testid="nav-gguf"]')!;
+    const navTrustRoots = container.querySelector('[data-testid="nav-trust-roots"]')!;
+    const navUpdates = container.querySelector('[data-testid="nav-updates"]')!;
+
+    // 1. Entrar em JSON Legado e disparar ReportCard
+    click(container.querySelector('[data-testid="toggle-legacy-mode"]')!);
+    click(container.querySelector('button[aria-controls="manual-json-editor"]')!);
+    click(container.querySelector('[data-testid="trust-root-manual-toggle"]')!);
+
     setInputValue(container.querySelector('#attestation') as HTMLTextAreaElement, '{}');
     setInputValue(container.querySelector('#trust-root') as HTMLTextAreaElement, '[]');
     const verifyForm = container.querySelector('#attestation')!.closest('form')!;
@@ -251,8 +263,8 @@ describe('App semantics — landmarks, navegação shell e hierarquia de cabeça
     await flushMicrotasks();
 
     expect([...container.querySelectorAll('h2')].map((el) => el.textContent)).toEqual([
-      'Inspecção de modelo GGUF',
-      'Inspecção do modelo',
+      'Inspeção de modelo GGUF',
+      'Inspeção do modelo',
     ]);
 
     for (const [result, expectedHeading] of [
@@ -277,22 +289,29 @@ describe('App semantics — landmarks, navegação shell e hierarquia de cabeça
     });
     expect(ggufAxe.violations).toEqual([]);
 
-    // 3. Alternar para Actualizações: apenas o fluxo de actualizações é renderizado em <main>
+    // 3. Alternar para Raízes de Confiança
+    click(navTrustRoots);
+    expect(navTrustRoots.getAttribute('aria-current')).toBe('page');
+    expect([...container.querySelectorAll('h1')].map((el) => el.textContent)).toEqual([
+      'Raízes de Confiança',
+    ]);
+
+    // 4. Alternar para Atualizações
     click(navUpdates);
     expect(navUpdates.getAttribute('aria-current')).toBe('page');
     expect(container.querySelector('#model-path')).toBeNull();
     expect([...container.querySelectorAll('h1')].map((el) => el.textContent)).toEqual([
-      'Actualizações',
+      'Atualizações',
     ]);
 
-    const updateButton = [...container.querySelectorAll('button')].find(
-      (btn) => btn.textContent === 'Procurar atualizações',
+    const updateButton = [...container.querySelectorAll('button')].find((btn) =>
+      btn.textContent?.includes('Procurar atualizações'),
     )!;
     click(updateButton);
     await flushMicrotasks();
 
     expect([...container.querySelectorAll('h2')].map((el) => el.textContent)).toEqual([
-      'Actualizações da aplicação',
+      'Atualizações do aplicativo',
       'Atualização disponível',
     ]);
 
@@ -319,7 +338,7 @@ describe('App semantics — landmarks, navegação shell e hierarquia de cabeça
     });
     expect(updatesAxe.violations).toEqual([]);
 
-    // 4. Voltar para Verificação preserva estado do formulário
+    // 5. Voltar para Verificação preserva estado do formulário
     click(navVerify);
     expect((container.querySelector('#attestation') as HTMLTextAreaElement).value).toBe('{}');
   });
@@ -349,6 +368,10 @@ describe('App semantics — landmarks, navegação shell e hierarquia de cabeça
 
     const { container } = render(<App />);
     await flushMicrotasks();
+
+    click(container.querySelector('[data-testid="toggle-legacy-mode"]')!);
+    click(container.querySelector('button[aria-controls="manual-json-editor"]')!);
+    click(container.querySelector('[data-testid="trust-root-manual-toggle"]')!);
 
     const attestationInput = container.querySelector('#attestation') as HTMLTextAreaElement;
     const trustRootInput = container.querySelector('#trust-root') as HTMLTextAreaElement;
@@ -410,6 +433,10 @@ describe('App semantics — landmarks, navegação shell e hierarquia de cabeça
 
     const { container } = render(<App />);
 
+    click(container.querySelector('[data-testid="toggle-legacy-mode"]')!);
+    click(container.querySelector('button[aria-controls="manual-json-editor"]')!);
+    click(container.querySelector('[data-testid="trust-root-manual-toggle"]')!);
+
     const attestationInput = container.querySelector('#attestation') as HTMLTextAreaElement;
     const trustRootInput = container.querySelector('#trust-root') as HTMLTextAreaElement;
     const verifyButton = container.querySelector('main button[type="submit"]') as HTMLButtonElement;
@@ -430,9 +457,9 @@ describe('App semantics — landmarks, navegação shell e hierarquia de cabeça
     // Quando WASM fica pronto, Verificar e Simular adulteração ficam activos
     await act(async () => {
       resolveWasm({
-        verifyAttestation: (a, t) => verifyState.verifyAttestation(a, t),
+        verifyAttestation: (a: string, t: string) => verifyState.verifyAttestation(a, t),
         dispose: vi.fn(),
-      });
+      } as unknown as VerifyApi);
       await Promise.resolve();
     });
     expect(verifyButton.disabled).toBe(false);

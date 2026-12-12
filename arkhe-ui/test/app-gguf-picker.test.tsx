@@ -21,7 +21,7 @@ const ggufMocks = vi.hoisted(() => ({
 
 vi.mock('../src/app/verify-adapter', () => ({
   loadVerify: () =>
-    Promise.resolve<VerifyApi>({
+    Promise.resolve({
       verifyAttestation: async () => ({
         ok: true,
         sha256: true,
@@ -31,7 +31,7 @@ vi.mock('../src/app/verify-adapter', () => ({
         error: null,
       }),
       dispose: vi.fn(),
-    }),
+    } as unknown as VerifyApi),
 }));
 
 vi.mock('../src/app/gguf-adapter', () => ({
@@ -99,7 +99,7 @@ describe('App — diálogo nativo GGUF e zona de drag-and-drop', () => {
     click(container.querySelector('[data-testid="nav-gguf"]')!);
 
     const browseButton = Array.from(container.querySelectorAll('button')).find((btn) =>
-      btn.textContent?.includes('Escolher ficheiro…'),
+      btn.textContent?.includes('Selecionar arquivo…'),
     ) as HTMLButtonElement;
     expect(browseButton).toBeDefined();
     expect(browseButton.disabled).toBe(false);
@@ -131,7 +131,7 @@ describe('App — diálogo nativo GGUF e zona de drag-and-drop', () => {
     click(container.querySelector('[data-testid="nav-gguf"]')!);
 
     const browseButton = Array.from(container.querySelectorAll('button')).find((btn) =>
-      btn.textContent?.includes('Escolher ficheiro…'),
+      btn.textContent?.includes('Selecionar arquivo…'),
     ) as HTMLButtonElement;
 
     click(browseButton);
@@ -170,7 +170,7 @@ describe('App — diálogo nativo GGUF e zona de drag-and-drop', () => {
       ggufMocks.lastDropHandlers!.onEnter?.();
     });
     expect(dropzone.getAttribute('data-dragging')).toBe('true');
-    expect(dropzone.textContent).toContain('Largue o ficheiro .gguf');
+    expect(dropzone.textContent).toContain('Solte o arquivo .gguf');
 
     act(() => {
       ggufMocks.lastDropHandlers!.onLeave?.();
@@ -190,7 +190,10 @@ describe('App — diálogo nativo GGUF e zona de drag-and-drop', () => {
     const { container } = render(<App />);
     await flushAsync();
 
-    expect(container.querySelector('[data-testid="nav-gguf"]')).toBeNull();
+    const navGguf = container.querySelector('[data-testid="nav-gguf"]');
+    expect(navGguf).not.toBeNull();
+    click(navGguf!);
+
     expect(container.querySelector('[data-slot="gguf-dropzone"]')).toBeNull();
     expect(ggufMocks.subscribeGgufFileDrop).not.toHaveBeenCalled();
     expect(container.querySelector('p.app__capability-note[role="note"]')).not.toBeNull();

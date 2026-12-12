@@ -28,6 +28,9 @@ vi.mock('../src/app/verify-adapter', () => ({
 vi.mock('../src/app/gguf-adapter', () => ({
   nativeInspectionAvailable: () => ggufState.nativeAvailable,
   inspectGgufModel: (path: string) => ggufState.inspectGgufModel(path),
+  pickGgufModelFile: vi.fn(),
+  subscribeGgufFileDrop: () => () => {},
+  verifyModelAttestation: vi.fn(),
 }));
 
 vi.mock('../src/app/updater-adapter', () => ({
@@ -67,9 +70,9 @@ describe('App polish — transições de estado, progresso, formatação pt-BR e
     verifyState.verifyAttestation.mockReset();
     verifyState.loadVerify.mockReset();
     verifyState.loadVerify.mockResolvedValue({
-      verifyAttestation: (a, t) => verifyState.verifyAttestation(a, t),
+      verifyAttestation: (a: string, t: string) => verifyState.verifyAttestation(a, t),
       dispose: vi.fn(),
-    });
+    } as unknown as VerifyApi);
 
     ggufState.nativeAvailable = true;
     ggufState.inspectGgufModel.mockReset();
@@ -88,16 +91,18 @@ describe('App polish — transições de estado, progresso, formatação pt-BR e
 
     const { container } = render(<App />);
 
-    const submitButton = container.querySelector('button[type="submit"]') as HTMLButtonElement;
+    click(container.querySelector('[data-testid="toggle-legacy-mode"]')!);
+
+    const submitButton = container.querySelector('main button[type="submit"]') as HTMLButtonElement;
     expect(submitButton.getAttribute('aria-busy')).toBe('true');
     expect(submitButton.querySelector('.app-spinner')).not.toBeNull();
     expect(container.querySelector('[role="progressbar"]')).not.toBeNull();
 
     await act(async () => {
       resolveWasm({
-        verifyAttestation: (a, t) => verifyState.verifyAttestation(a, t),
+        verifyAttestation: (a: string, t: string) => verifyState.verifyAttestation(a, t),
         dispose: vi.fn(),
-      });
+      } as unknown as VerifyApi);
       await Promise.resolve();
     });
 
@@ -118,6 +123,17 @@ describe('App polish — transições de estado, progresso, formatação pt-BR e
 
     const { container } = render(<App />);
     await flushMicrotasks();
+
+    click(container.querySelector('[data-testid="toggle-legacy-mode"]')!);
+
+    const manualToggle = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Editar JSON manualmente'),
+    );
+    if (manualToggle) click(manualToggle);
+    const trustRootToggle = container.querySelector<HTMLButtonElement>(
+      '[data-testid="trust-root-manual-toggle"]',
+    );
+    if (trustRootToggle) click(trustRootToggle);
 
     const attestationInput = container.querySelector('#attestation') as HTMLTextAreaElement;
     const trustRootInput = container.querySelector('#trust-root') as HTMLTextAreaElement;
@@ -183,6 +199,8 @@ describe('App polish — transições de estado, progresso, formatação pt-BR e
 
     const { container } = render(<App />);
     await flushMicrotasks();
+
+    click(container.querySelector('[data-testid="nav-gguf"]')!);
 
     const modelInput = container.querySelector('#model-path') as HTMLInputElement;
     const inspectForm = modelInput.closest('form');
@@ -270,8 +288,10 @@ describe('App polish — transições de estado, progresso, formatação pt-BR e
     const { container } = render(<App />);
     await flushMicrotasks();
 
-    const updateButton = [...container.querySelectorAll('button')].find(
-      (btn) => btn.textContent === 'Procurar atualizações',
+    click(container.querySelector('[data-testid="nav-updates"]')!);
+
+    const updateButton = [...container.querySelectorAll('button')].find((btn) =>
+      btn.textContent?.includes('Procurar atualizações'),
     ) as HTMLButtonElement;
     expect(updateButton).toBeDefined();
 
@@ -306,11 +326,13 @@ describe('App polish — transições de estado, progresso, formatação pt-BR e
         },
       });
       await Promise.resolve();
+      await Promise.resolve();
     });
 
     expect(updateButton.querySelector('.app-spinner')).toBeNull();
     expect(container.querySelector('[role="progressbar"]')).toBeNull();
-    expect(updateCard?.getAttribute('data-stale')).toBeNull();
-    expect(updateCard?.textContent).toContain('não declarado');
+    const updatedCard = container.querySelector('.app-result-card');
+    expect(updatedCard?.getAttribute('data-stale')).toBeNull();
+    expect(updatedCard?.textContent).toContain('não declarado');
   });
 });

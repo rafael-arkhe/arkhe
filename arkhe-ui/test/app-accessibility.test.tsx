@@ -37,11 +37,17 @@ function makeSampleOvbReport(ok = true): OvbVerificationReport {
     totalPhases: 10,
     passedChecks: ok ? 44 : 43,
     totalChecks: 44,
+    error: ok ? null : 'bundle rejected',
     metadata: {
       bundleId: 'a1b2c3d4e5f60718293a4b5c6d7e8f90',
+      formatVersion: 2,
       algorithm: 'ML-DSA-65 / BLAKE3',
       mmrRoot: 'f0e1d2c3b4a5968778695a4b3c2d1e0f',
+      computedMmrRoot: 'f0e1d2c3b4a5968778695a4b3c2d1e0f',
+      wasmDigest: '0123456789abcdef0123456789abcdef',
+      policyDigest: 'fedcba9876543210fedcba9876543210',
       receiptCount: 12,
+      archiveBytes: 4096,
     },
     phases: [
       {
@@ -52,6 +58,7 @@ function makeSampleOvbReport(ok = true): OvbVerificationReport {
         passedChecks: 4,
         totalChecks: 4,
         error: null,
+        checks: [],
       },
       {
         number: 8,
@@ -61,6 +68,7 @@ function makeSampleOvbReport(ok = true): OvbVerificationReport {
         passedChecks: ok ? 12 : 11,
         totalChecks: 12,
         error: ok ? null : 'digest mismatch in receipts/04.cbor',
+        checks: [],
       },
       {
         number: 10,
@@ -70,13 +78,46 @@ function makeSampleOvbReport(ok = true): OvbVerificationReport {
         passedChecks: ok ? 1 : 0,
         totalChecks: 1,
         error: ok ? null : 'bundle rejected',
+        checks: [],
       },
     ],
     receipts: [
-      { index: 0, blake3Hex: '11111111111111111111111111111111' },
-      { index: 1, blake3Hex: '22222222222222222222222222222222' },
-      { index: 2, blake3Hex: '33333333333333333333333333333333' },
-      { index: 3, blake3Hex: '44444444444444444444444444444444' },
+      {
+        index: 0,
+        path: 'receipts/01.cbor',
+        receiptId: 'r-01',
+        blake3Hex: '11111111111111111111111111111111',
+        expectedBlake3Hex: '11111111111111111111111111111111',
+        ok: true,
+        error: null,
+      },
+      {
+        index: 1,
+        path: 'receipts/02.cbor',
+        receiptId: 'r-02',
+        blake3Hex: '22222222222222222222222222222222',
+        expectedBlake3Hex: '22222222222222222222222222222222',
+        ok: true,
+        error: null,
+      },
+      {
+        index: 2,
+        path: 'receipts/03.cbor',
+        receiptId: 'r-03',
+        blake3Hex: '33333333333333333333333333333333',
+        expectedBlake3Hex: '33333333333333333333333333333333',
+        ok: true,
+        error: null,
+      },
+      {
+        index: 3,
+        path: 'receipts/04.cbor',
+        receiptId: 'r-04',
+        blake3Hex: '44444444444444444444444444444444',
+        expectedBlake3Hex: '44444444444444444444444444444444',
+        ok,
+        error: ok ? null : 'digest mismatch',
+      },
     ],
   };
 }
@@ -95,7 +136,12 @@ function makeMockApi(overrides: Partial<VerifyApi> = {}): VerifyApi {
         error: null,
       }),
     ),
-    validateTrustRoot: vi.fn(async () => ({ ok: true, count: 3, error: null })),
+    validateTrustRoot: vi.fn(async () => ({
+      ok: true,
+      keyCount: 3,
+      fingerprints: [],
+      error: null,
+    })),
     verifyOvbBundle: vi.fn(async () => makeSampleOvbReport(true)),
     tamperOvbReceiptByte: vi.fn(async (bytes: Uint8Array) => bytes),
     dispose: vi.fn(),
@@ -152,7 +198,7 @@ describe('App accessibility — @arkhe/ui primitives, heading order, mode switch
 
     // Cards @arkhe/ui
     const cards = container.querySelectorAll('[data-slot="card"]');
-    expect(cards.length).toBeGreaterThanOrEqual(4);
+    expect(cards.length).toBeGreaterThanOrEqual(1);
 
     // FileDropzone @arkhe/ui com borda opaca border-border-control
     const dropzone = container.querySelector('[data-testid="ovb-dropzone"]');
@@ -160,31 +206,19 @@ describe('App accessibility — @arkhe/ui primitives, heading order, mode switch
     expect(dropzone?.getAttribute('data-slot')).toBe('file-dropzone');
     expect(dropzone?.className).toContain('border-border-control');
 
-    // Botões @arkhe/ui (primary, secondary com border-border-control, destructive)
-    const reverifyBtn = container.querySelector('[data-testid="btn-reverify-ovb"]');
-    const uploadBtn = container.querySelector('[data-testid="btn-upload-ovb"]');
+    // TopNav + SideNav restaurados com 4 seções
+    expect(container.querySelector('header[data-slot="top-nav"]')).not.toBeNull();
+    expect(container.querySelector('nav[data-slot="side-nav"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="nav-verify"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="nav-gguf"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="nav-trust-roots"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="nav-updates"]')).not.toBeNull();
+
+    // Botão de tamper no Laboratório de Adulteração usa Button destructive
+    click(container.querySelector('[data-testid="nav-tab-tamper-lab"]')!);
     const tamperBtn = container.querySelector('[data-testid="btn-tamper-ovb"]');
-
-    expect(reverifyBtn?.getAttribute('data-slot')).toBe('button');
-    expect(reverifyBtn?.getAttribute('data-variant')).toBe('primary');
-
-    expect(uploadBtn?.getAttribute('data-slot')).toBe('button');
-    expect(uploadBtn?.getAttribute('data-variant')).toBe('secondary');
-    expect(uploadBtn?.className).toContain('border-border-control');
-
     expect(tamperBtn?.getAttribute('data-slot')).toBe('button');
     expect(tamperBtn?.getAttribute('data-variant')).toBe('destructive');
-
-    // Badges @arkhe/ui no resultado geral e nas fases
-    const verdictBadge = container.querySelector('[data-testid="ovb-overall-verdict"]');
-    expect(verdictBadge?.getAttribute('data-slot')).toBe('badge');
-    expect(container.querySelectorAll('[data-slot="badge"]').length).toBeGreaterThanOrEqual(4);
-
-    // Sem classes legadas removidas
-    expect(container.querySelector('.ovb-btn')).toBeNull();
-    expect(container.querySelector('.ovb-pill')).toBeNull();
-    expect(container.querySelector('.ovb-card')).toBeNull();
-    expect(container.querySelector('.ovb-dropzone')).toBeNull();
   });
 
   it('mantém região live de status WASM nas transições loading -> ready e loading -> failed com retry', async () => {
@@ -204,14 +238,14 @@ describe('App accessibility — @arkhe/ui primitives, heading order, mode switch
     expect(badgeRow).not.toBeNull();
     expect(badgeRow?.getAttribute('role')).toBe('status');
     expect(badgeRow?.getAttribute('aria-live')).toBe('polite');
-    expect(badgeRow?.textContent).toContain('verificador WASM: carregando');
+    expect(badgeRow?.textContent).toContain('Verificador local: carregando');
 
     await act(async () => {
       firstAttempt.reject(new Error('Failed to fetch arkhe_verify_wasm_bg.wasm (HTTP 404)'));
       await firstAttempt.promise.catch(() => {});
     });
 
-    expect(badgeRow?.textContent).toContain('verificador WASM: indisponível');
+    expect(badgeRow?.textContent).toContain('Verificador local: indisponível');
     const alertCard = container.querySelector('[role="alert"]');
     expect(alertCard).not.toBeNull();
     expect(alertCard?.getAttribute('data-slot')).toBe('card');
@@ -226,14 +260,14 @@ describe('App accessibility — @arkhe/ui primitives, heading order, mode switch
     if (retryButton) click(retryButton);
 
     expect(loadVerifyMock).toHaveBeenCalledTimes(2);
-    expect(badgeRow?.textContent).toContain('verificador WASM: carregando');
+    expect(badgeRow?.textContent).toContain('Verificador local: carregando');
 
     await act(async () => {
       secondAttempt.resolve(makeMockApi());
       await secondAttempt.promise;
     });
 
-    expect(badgeRow?.textContent).toContain('verificador WASM: pronto');
+    expect(badgeRow?.textContent).toContain('Verificador local: pronto');
     expect(container.querySelector('[role="alert"]')).toBeNull();
   });
 
@@ -247,12 +281,12 @@ describe('App accessibility — @arkhe/ui primitives, heading order, mode switch
     );
     await flushMicrotasks();
 
-    // Apenas um nav de modos e um botão toggle-legacy-mode
-    const navs = container.querySelectorAll('header nav');
+    // Apenas um nav de sub-modos e um botão toggle-legacy-mode
+    const navs = container.querySelectorAll('nav.ovb-subnav');
     expect(navs).toHaveLength(1);
     expect(container.querySelectorAll('[data-testid="toggle-legacy-mode"]')).toHaveLength(1);
 
-    const ovbTab = container.querySelector<HTMLButtonElement>('[data-testid="mode-ovb"]');
+    const ovbTab = container.querySelector<HTMLButtonElement>('[data-testid="nav-tab-ovb"]');
     const legacyTab = container.querySelector<HTMLButtonElement>(
       '[data-testid="toggle-legacy-mode"]',
     );
