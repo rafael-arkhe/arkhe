@@ -364,11 +364,16 @@ export function TrustRootSelector({
           ) : null}
         </div>
 
-        {validation?.ok && validation.fingerprints.length > 0 && (
-          <span className="app-trust-root__fingerprints-line" data-testid="trust-root-fingerprints">
-            {validation.fingerprints.join(' · ')}
-          </span>
-        )}
+        {validation?.ok &&
+          Array.isArray(validation.fingerprints) &&
+          validation.fingerprints.length > 0 && (
+            <span
+              className="app-trust-root__fingerprints-line"
+              data-testid="trust-root-fingerprints"
+            >
+              {validation.fingerprints.join(' · ')}
+            </span>
+          )}
       </div>
 
       {/* Inline validation error, import error, or storage degradation notice */}

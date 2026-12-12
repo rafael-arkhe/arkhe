@@ -13,7 +13,7 @@ const mocks = vi.hoisted(() => ({
   verifyAttestation: vi.fn<(a: string, t: string) => Promise<AttestationReport>>(),
   nativeAvailable: true,
   inspectGgufModel: vi.fn<(path: string) => Promise<InspectionResult>>(),
-  verifyGgufAttestation:
+  verifyModelAttestation:
     vi.fn<
       (
         path: string,
@@ -67,6 +67,7 @@ function setFieldValue(input: HTMLInputElement | HTMLTextAreaElement, value: str
 
 async function flushMicrotasks(): Promise<void> {
   await act(async () => {
+    await Promise.resolve();
     await Promise.resolve();
     await Promise.resolve();
   });
@@ -124,8 +125,6 @@ describe('App — fluxo unificado Modelo GGUF + Atestação e cópia de resumo',
     mocks.verifyModelAttestation.mockResolvedValueOnce({
       kind: 'verified',
       report: {
-        path: '/modelos/arkhe-q4.gguf',
-        bytes: 211456,
         ok: true,
         header: {
           ok: true,
@@ -176,11 +175,33 @@ describe('App — fluxo unificado Modelo GGUF + Atestação e cópia de resumo',
     setFieldValue(pathInput, '/modelos/arkhe-q4.gguf');
     setFieldValue(attestationInput, '{"payload_b64":"R0dVRg=="}');
 
-    const form = attestationInput.closest('form') as HTMLFormElement;
-    await act(async () => {
-      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-      await Promise.resolve();
+    mocks.inspectGgufModel.mockResolvedValueOnce({
+      kind: 'inspected',
+      inspection: {
+        path: '/modelos/arkhe-q4.gguf',
+        bytes: 211456,
+        digest_hex: MODEL_DIGEST,
+        header: {
+          ok: true,
+          magic_ok: true,
+          available_bytes: 211456,
+          version: 3,
+          tensor_count: 12,
+          metadata_kv_count: 28,
+          error: null,
+        },
+      },
     });
+    click(container.querySelector('[data-testid="nav-gguf"]')!);
+    setInputValue(
+      container.querySelector('#model-path') as HTMLInputElement,
+      '/modelos/arkhe-q4.gguf',
+    );
+    const inspectForm = container.querySelector('#model-path')!.closest('form') as HTMLFormElement;
+    act(() => {
+      inspectForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    await flushMicrotasks();
 
     expect(mocks.verifyModelAttestation).toHaveBeenCalledWith(
       '/modelos/arkhe-q4.gguf',
@@ -226,8 +247,6 @@ describe('App — fluxo unificado Modelo GGUF + Atestação e cópia de resumo',
       .mockResolvedValueOnce({
         kind: 'verified',
         report: {
-          path: '/modelos/adulterado.gguf',
-          bytes: 28,
           ok: false,
           header: {
             ok: true,
@@ -262,7 +281,7 @@ describe('App — fluxo unificado Modelo GGUF + Atestação e cópia de resumo',
       })
       .mockResolvedValueOnce({
         kind: 'failed',
-        message: 'ficheiro acima do limite de 67108864 bytes',
+        message: 'arquivo acima do limite de 67108864 bytes',
       })
       .mockResolvedValueOnce({ kind: 'unavailable' });
 
@@ -281,6 +300,13 @@ describe('App — fluxo unificado Modelo GGUF + Atestação e cópia de resumo',
       form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
       await Promise.resolve();
     });
+    await flushMicrotasks();
+
+    const verifyModelBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="btn-verify-model-attestation"]',
+    )!;
+    click(verifyModelBtn);
+    await flushMicrotasks();
 
     expect(container.textContent).toContain('Parcial');
     expect(container.textContent).toContain(OTHER_DIGEST);
@@ -295,18 +321,14 @@ describe('App — fluxo unificado Modelo GGUF + Atestação e cópia de resumo',
     expect(writeTextMock).toHaveBeenCalledWith(OTHER_DIGEST);
 
     // Estado failed
-    await act(async () => {
-      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-      await Promise.resolve();
-    });
+    click(verifyModelBtn);
+    await flushMicrotasks();
     expect(container.textContent).toContain('Verificação não produziu resultado');
     expect(container.textContent).toContain('acima do limite');
 
     // Estado unavailable
-    await act(async () => {
-      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-      await Promise.resolve();
-    });
+    click(verifyModelBtn);
+    await flushMicrotasks();
     expect(container.textContent).toContain('Verificação de modelo indisponível');
   });
 
@@ -377,13 +399,16 @@ describe('App — fluxo unificado Modelo GGUF + Atestação e cópia de resumo',
       'indisponível fora do Tauri',
     );
 
-    // Fluxo WASM continua a funcionar normalmente
-    setInputValue(container.querySelector('#attestation') as HTMLInputElement, '{"ok":true}');
+    // Voltar para Verificação -> JSON Legado e verificar que WASM continua funcional
+    click(container.querySelector('[data-testid="nav-verify"]') as HTMLElement);
+    openLegacyEditors(container);
+    setInputValue(container.querySelector('#attestation') as HTMLTextAreaElement, '{"ok":true}');
     const form = container.querySelector('#attestation')?.closest('form') as HTMLFormElement;
     act(() => {
       form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
       await Promise.resolve();
     });
+    await flushMicrotasks();
     expect(mocks.verifyAttestation).toHaveBeenCalledTimes(1);
     expect(container.textContent).toContain('Verificada');
   });

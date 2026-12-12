@@ -475,7 +475,11 @@ export function UpdatesPanel() {
         <p className="ovb-text-muted">{updatesCard.description}</p>
 
         {!runtimeAvailable && (
-          <p className="app__capability-note" data-testid="updates-desktop-required-note">
+          <p
+            className="app__capability-note"
+            role="note"
+            data-testid="updates-desktop-required-note"
+          >
             {updatesCard.desktopRequiredNote}
           </p>
         )}
@@ -562,6 +566,7 @@ export function UpdatesPanel() {
       {effectiveResult !== null && effectiveResult.kind === 'current' && (
         <section
           className={`ovb-card app-result-card ${isChecking ? 'app-result-card--stale' : ''}`}
+          data-stale={isChecking ? 'true' : undefined}
           data-testid="update-result-current"
         >
           <div className="ovb-card__header">

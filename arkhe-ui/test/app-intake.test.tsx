@@ -122,7 +122,7 @@ describe('App — FileDropzone, auto-classificação e verificação JSON legada
       }),
       tamperOvbReceiptByte: async (bytes: Uint8Array) => bytes,
       dispose: vi.fn(),
-    });
+    } as unknown as VerifyApi);
   });
 
   it('soltar atestação e raiz de confiança no modo JSON Legado preenche o estado, mostra arquivos e produz resultado ao submeter', async () => {
@@ -157,6 +157,8 @@ describe('App — FileDropzone, auto-classificação e verificação JSON legada
     const { container } = render(<App />);
     await flushAsync();
 
+    click(must(container.querySelector('[data-testid="toggle-legacy-mode"]')));
+
     const dropzone = must(container.querySelector('[data-slot="file-dropzone"]'));
     dropFiles(dropzone, [
       new File([ATTESTATION_PAYLOAD], 'attestation.json', { type: 'application/json' }),
@@ -185,10 +187,10 @@ describe('App — FileDropzone, auto-classificação e verificação JSON legada
     const { container } = render(<App />);
     await flushAsync();
 
+    click(must(container.querySelector('[data-testid="toggle-legacy-mode"]')));
+
     const disclosureBtn = must(
-      Array.from(container.querySelectorAll('button')).find((b) =>
-        b.textContent?.includes('Editar JSON manualmente'),
-      ),
+      container.querySelector<HTMLButtonElement>('button[aria-controls="manual-json-editor"]'),
     );
     const panel = container.querySelector('#manual-json-editor') as HTMLDivElement;
 
@@ -198,6 +200,13 @@ describe('App — FileDropzone, auto-classificação e verificação JSON legada
     click(disclosureBtn);
     expect(disclosureBtn.getAttribute('aria-expanded')).toBe('true');
     expect(panel.hidden).toBe(false);
+
+    const trustRootToggle = container.querySelector<HTMLButtonElement>(
+      '[data-testid="trust-root-manual-toggle"]',
+    );
+    if (trustRootToggle && trustRootToggle.getAttribute('aria-expanded') === 'false') {
+      click(trustRootToggle);
+    }
 
     const attestationTextarea = container.querySelector('#attestation') as HTMLTextAreaElement;
     const trustRootTextarea = container.querySelector('#trust-root') as HTMLTextAreaElement;
@@ -223,6 +232,8 @@ describe('App — FileDropzone, auto-classificação e verificação JSON legada
   it('mostra erro inline ao soltar arquivo .ovb no dropzone de JSON Legado', async () => {
     const { container } = render(<App />);
     await flushAsync();
+
+    click(must(container.querySelector('[data-testid="toggle-legacy-mode"]')));
 
     const dropzone = must(container.querySelector('[data-slot="file-dropzone"]'));
     dropFiles(dropzone, [

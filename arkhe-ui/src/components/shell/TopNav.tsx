@@ -203,40 +203,110 @@ export function TopNav({
       )}
       {...props}
     >
-      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-3 py-2 lg:h-12 lg:flex-nowrap lg:gap-4 lg:px-5 lg:py-0">
-        <div className="flex shrink-0 items-center gap-1.5 whitespace-nowrap">
-          <Hexagon className="size-4 shrink-0 text-brand" strokeWidth={2} aria-hidden="true" />
+      {skipToMainHref && (
+        <a
+          href={skipToMainHref}
+          data-slot="skip-link"
+          data-testid="topnav-skip-link"
+          className={cn(
+            TEXT.label,
+            'sr-only focus-visible:not-sr-only focus-visible:absolute focus-visible:left-3 focus-visible:top-2 focus-visible:z-50',
+            'inline-flex items-center rounded-control border border-border-control bg-panel px-3 py-1.5 text-fg shadow-md',
+            'focus-ring',
+          )}
+        >
+          {skipToMainLabel ?? catalog.shell.topNav.skipToMain}
+        </a>
+      )}
+
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-3 py-2 lg:min-h-12 lg:flex-nowrap lg:gap-4 lg:px-5 lg:py-1.5">
+        <div className="flex min-w-0 shrink-0 items-center gap-1.5 whitespace-nowrap">
+          <span className="inline-flex shrink-0 text-brand" aria-hidden="true">
+            {brandIcon ?? (
+              <Hexagon className="size-4 shrink-0 text-brand" strokeWidth={2} aria-hidden="true" />
+            )}
+          </span>
           <span className={cn(TEXT.label, 'font-bold tracking-[0.2em] text-brand')}>
             {catalog.shell.brand}
           </span>
         </div>
 
-        <div className="hidden h-4 w-px shrink-0 bg-border-default lg:block" aria-hidden="true" />
+        {showDivider && (
+          <div className="hidden h-4 w-px shrink-0 bg-border-default lg:block" aria-hidden="true" />
+        )}
 
-        <ModeToggle
-          mode={mode}
-          onModeChange={onModeChange}
-          className="w-full rounded-control border border-border-control bg-panel p-0.5 transition-colors hover:border-border-control-strong lg:w-auto lg:shrink-0 lg:border-0 lg:bg-transparent lg:p-0"
-        />
+        {navigation && (
+          <div className="flex min-w-0 flex-wrap items-center gap-2 lg:shrink-0">{navigation}</div>
+        )}
 
-        {/* biome-ignore lint/a11y/useSemanticElements: intentional form with search landmark role */}
-        <form
-          role="search"
-          aria-label={catalog.shell.topNav.searchAriaLabel}
-          className="hidden min-w-0 flex-1 items-center gap-2 lg:flex"
-          onSubmit={handleSearchSubmit}
-        >
-          <div className="flex w-full max-w-md items-center gap-2 rounded-control border border-border-control bg-panel px-2 py-1 focus-within-ring">
-            <Search
-              className="size-3.5 shrink-0 text-fg-subtle"
-              strokeWidth={1.75}
-              aria-hidden="true"
-            />
-            <input
-              ref={desktopSearchInputRef}
-              name="query"
-              type="search"
-              data-testid="topnav-search"
+        {showModeToggle && (
+          <ModeToggle
+            mode={mode}
+            onModeChange={onModeChange}
+            className="w-full rounded-control border border-border-control bg-panel p-0.5 transition-colors hover:border-border-control-strong lg:w-auto lg:shrink-0 lg:border-0 lg:bg-transparent lg:p-0"
+          />
+        )}
+
+        {showSearch && (
+          /* biome-ignore lint/a11y/useSemanticElements: intentional form with search landmark role */
+          <form
+            role="search"
+            aria-label={catalog.shell.topNav.searchAriaLabel}
+            className="hidden min-w-0 flex-1 items-center gap-2 lg:flex"
+            onSubmit={handleSearchSubmit}
+          >
+            <div className="flex w-full max-w-md items-center gap-2 rounded-control border border-border-control bg-panel px-2 py-1 focus-within-ring">
+              <Search
+                className="size-3.5 shrink-0 text-fg-subtle"
+                strokeWidth={1.75}
+                aria-hidden="true"
+              />
+              <input
+                ref={desktopSearchInputRef}
+                name="query"
+                type="search"
+                data-testid="topnav-search"
+                aria-label={catalog.shell.topNav.searchAriaLabel}
+                placeholder={catalog.shell.topNav.searchPlaceholder}
+                className={cn(
+                  TEXT.codeSm,
+                  'w-full min-w-0 border-none bg-transparent p-0 text-fg outline-none',
+                  'placeholder:text-fg-subtle focus:ring-0',
+                )}
+              />
+              <kbd
+                className={cn(
+                  TEXT.labelXs,
+                  'rounded border border-border-default px-1 text-fg-subtle',
+                )}
+              >
+                ^K
+              </kbd>
+            </div>
+          </form>
+        )}
+
+        <div className="flex w-full flex-wrap items-center gap-1.5 lg:w-auto lg:shrink-0 lg:flex-nowrap lg:gap-3">
+          {statusSlot ?? (
+            <>
+              <StatusBadge status={rootStatus} data-testid="topnav-root-status">
+                {rotuloRaiz}
+              </StatusBadge>
+              <StatusBadge
+                status={hitlStatus === 'error' ? 'error' : 'pending'}
+                data-testid="topnav-hitl"
+              >
+                {catalog.shell.topNav.hitlOverride}
+              </StatusBadge>
+            </>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1 lg:shrink-0 lg:flex-nowrap">
+          {showSearch && (
+            <IconButton
+              ref={mobileSearchTriggerRef}
+              data-testid="topnav-search-toggle"
               aria-label={catalog.shell.topNav.searchAriaLabel}
               aria-expanded={mobileSearchOpen}
               aria-controls={mobileSearchId}
@@ -247,39 +317,9 @@ export function TopNav({
               )}
               onClick={() => setMobileSearchOpen((open) => !open)}
             >
-              ^K
-            </kbd>
-          </div>
-        </form>
-
-        <div className="flex w-full flex-wrap items-center gap-1.5 lg:w-auto lg:shrink-0 lg:flex-nowrap lg:gap-3">
-          <StatusBadge status={rootStatus} data-testid="topnav-root-status">
-            {rotuloRaiz}
-          </StatusBadge>
-          <StatusBadge
-            status={hitlStatus === 'error' ? 'error' : 'pending'}
-            data-testid="topnav-hitl"
-          >
-            {catalog.shell.topNav.hitlOverride}
-          </StatusBadge>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-1 lg:shrink-0 lg:flex-nowrap">
-          <IconButton
-            ref={mobileSearchTriggerRef}
-            data-testid="topnav-search-toggle"
-            aria-label={catalog.shell.topNav.searchAriaLabel}
-            aria-expanded={mobileSearchOpen}
-            aria-controls={mobileSearchId}
-            title={catalog.shell.topNav.searchAriaLabel}
-            className={cn(
-              'lg:hidden',
-              mobileSearchOpen && 'border border-brand bg-control text-brand',
-            )}
-            onClick={() => setMobileSearchOpen((open) => !open)}
-          >
-            <Search strokeWidth={1.75} aria-hidden="true" />
-          </IconButton>
+              <Search strokeWidth={1.75} aria-hidden="true" />
+            </IconButton>
+          )}
 
           {showLocaleSelector && <LocaleSelector />}
 

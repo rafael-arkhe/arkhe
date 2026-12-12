@@ -221,9 +221,14 @@ export function FileDropzone({
                 <Upload className="size-5" strokeWidth={1.75} />
               </span>
 
-        <span id={labelId} data-testid={labelTestId} className="text-sm font-medium text-fg">
-          {label}
-        </span>
+              <div className="flex max-w-full min-w-0 flex-1 flex-col gap-0.5">
+                <span
+                  id={labelId}
+                  data-testid={labelTestId}
+                  className="break-words text-sm font-medium text-fg"
+                >
+                  {label}
+                </span>
 
                 {description && (
                   <span id={descriptionId} className="break-words text-xs text-fg-muted">
@@ -233,13 +238,43 @@ export function FileDropzone({
               </div>
             </div>
 
-        {resolvedButtonLabel !== null && (
-          <span
-            aria-hidden="true"
-            className="mt-4 inline-flex items-center justify-center rounded-control border border-border-control bg-control px-3.5 py-1.5 text-xs font-medium text-fg transition-colors"
-          >
-            {resolvedButtonLabel}
-          </span>
+            {resolvedButtonLabel !== null && (
+              <span
+                aria-hidden="true"
+                className="inline-flex max-w-full shrink-0 items-center justify-center rounded-control border border-border-control bg-control px-3.5 py-1.5 text-xs font-medium text-fg whitespace-normal break-words transition-colors"
+              >
+                {resolvedButtonLabel}
+              </span>
+            )}
+          </>
+        ) : (
+          <>
+            <span
+              aria-hidden="true"
+              className="mb-3.5 inline-flex size-10 items-center justify-center rounded-control border border-border-default bg-control text-brand"
+            >
+              <Upload className="size-5" strokeWidth={1.75} />
+            </span>
+
+            <span id={labelId} data-testid={labelTestId} className="text-sm font-medium text-fg">
+              {label}
+            </span>
+
+            {description && (
+              <span id={descriptionId} className="mt-1.5 text-xs text-fg-muted">
+                {description}
+              </span>
+            )}
+
+            {resolvedButtonLabel !== null && (
+              <span
+                aria-hidden="true"
+                className="mt-4 inline-flex items-center justify-center rounded-control border border-border-control bg-control px-3.5 py-1.5 text-xs font-medium text-fg transition-colors"
+              >
+                {resolvedButtonLabel}
+              </span>
+            )}
+          </>
         )}
       </div>
 

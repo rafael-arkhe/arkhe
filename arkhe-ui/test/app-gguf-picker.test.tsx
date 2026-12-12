@@ -21,7 +21,7 @@ const ggufMocks = vi.hoisted(() => ({
 
 vi.mock('../src/app/verify-adapter', () => ({
   loadVerify: () =>
-    Promise.resolve<VerifyApi>({
+    Promise.resolve({
       verifyAttestation: async () => ({
         ok: true,
         sha256: true,
@@ -55,7 +55,7 @@ vi.mock('../src/app/verify-adapter', () => ({
       }),
       tamperOvbReceiptByte: async (bytes: Uint8Array) => bytes,
       dispose: vi.fn(),
-    }),
+    } as unknown as VerifyApi),
 }));
 
 vi.mock('../src/app/gguf-adapter', () => ({
@@ -225,7 +225,10 @@ describe('App — diálogo nativo GGUF e zona de drag-and-drop', () => {
     const { container } = render(<App />);
     await flushAsync();
 
-    expect(container.querySelector('[data-testid="nav-gguf"]')).toBeNull();
+    const navGguf = container.querySelector('[data-testid="nav-gguf"]');
+    expect(navGguf).not.toBeNull();
+    click(navGguf!);
+
     expect(container.querySelector('[data-slot="gguf-dropzone"]')).toBeNull();
     expect(ggufMocks.subscribeGgufFileDrop).not.toHaveBeenCalled();
     expect(container.textContent).not.toContain('npm run tauri:dev');

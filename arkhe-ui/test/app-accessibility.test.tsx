@@ -55,15 +55,22 @@ function createDeferred<T>() {
 function makeSampleOvbReport(ok = true): OvbVerificationReport {
   return {
     ok,
+    verdictKind: ok ? 'verified' : 'integrity_violation',
     passedPhases: ok ? 10 : 9,
     totalPhases: 10,
     passedChecks: ok ? 44 : 43,
     totalChecks: 44,
+    error: ok ? null : 'bundle rejected',
     metadata: {
       bundleId: 'a1b2c3d4e5f60718293a4b5c6d7e8f90',
+      formatVersion: 2,
       algorithm: 'ML-DSA-65 / BLAKE3',
       mmrRoot: 'f0e1d2c3b4a5968778695a4b3c2d1e0f',
+      computedMmrRoot: 'f0e1d2c3b4a5968778695a4b3c2d1e0f',
+      wasmDigest: '0123456789abcdef0123456789abcdef',
+      policyDigest: 'fedcba9876543210fedcba9876543210',
       receiptCount: 12,
+      archiveBytes: 4096,
     },
     phases: [
       {
@@ -74,6 +81,7 @@ function makeSampleOvbReport(ok = true): OvbVerificationReport {
         passedChecks: 4,
         totalChecks: 4,
         error: null,
+        checks: [],
       },
       {
         number: 8,
@@ -83,6 +91,7 @@ function makeSampleOvbReport(ok = true): OvbVerificationReport {
         passedChecks: ok ? 12 : 11,
         totalChecks: 12,
         error: ok ? null : 'digest mismatch in receipts/04.cbor',
+        checks: [],
       },
       {
         number: 10,
@@ -92,13 +101,46 @@ function makeSampleOvbReport(ok = true): OvbVerificationReport {
         passedChecks: ok ? 1 : 0,
         totalChecks: 1,
         error: ok ? null : 'bundle rejected',
+        checks: [],
       },
     ],
     receipts: [
-      { index: 0, blake3Hex: '11111111111111111111111111111111' },
-      { index: 1, blake3Hex: '22222222222222222222222222222222' },
-      { index: 2, blake3Hex: '33333333333333333333333333333333' },
-      { index: 3, blake3Hex: '44444444444444444444444444444444' },
+      {
+        index: 0,
+        path: 'receipts/01.cbor',
+        receiptId: 'r-01',
+        blake3Hex: '11111111111111111111111111111111',
+        expectedBlake3Hex: '11111111111111111111111111111111',
+        ok: true,
+        error: null,
+      },
+      {
+        index: 1,
+        path: 'receipts/02.cbor',
+        receiptId: 'r-02',
+        blake3Hex: '22222222222222222222222222222222',
+        expectedBlake3Hex: '22222222222222222222222222222222',
+        ok: true,
+        error: null,
+      },
+      {
+        index: 2,
+        path: 'receipts/03.cbor',
+        receiptId: 'r-03',
+        blake3Hex: '33333333333333333333333333333333',
+        expectedBlake3Hex: '33333333333333333333333333333333',
+        ok: true,
+        error: null,
+      },
+      {
+        index: 3,
+        path: 'receipts/04.cbor',
+        receiptId: 'r-04',
+        blake3Hex: '44444444444444444444444444444444',
+        expectedBlake3Hex: '44444444444444444444444444444444',
+        ok,
+        error: ok ? null : 'digest mismatch',
+      },
     ],
   };
 }

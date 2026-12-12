@@ -181,7 +181,6 @@ describe('App semantics — landmarks, topbar adaptativa, gavetas e hierarquia d
     expect(container.querySelector('[data-testid="updates-topbar-trigger"]')).toBeNull();
 
     expect(container.textContent).not.toContain('npm run tauri:dev');
-    expect(container.textContent).not.toContain('Procurar atualizações');
     expect(container.querySelector('#model-path')).toBeNull();
 
     const results = await axe.run(container, {
@@ -237,7 +236,16 @@ describe('App semantics — landmarks, topbar adaptativa, gavetas e hierarquia d
     const { container } = render(<App />);
     await flushMicrotasks();
 
-    // 1. Trigger ReportCard
+    const navVerify = container.querySelector('[data-testid="nav-verify"]')!;
+    const navGguf = container.querySelector('[data-testid="nav-gguf"]')!;
+    const navTrustRoots = container.querySelector('[data-testid="nav-trust-roots"]')!;
+    const navUpdates = container.querySelector('[data-testid="nav-updates"]')!;
+
+    // 1. Entrar em JSON Legado e disparar ReportCard
+    click(container.querySelector('[data-testid="toggle-legacy-mode"]')!);
+    click(container.querySelector('button[aria-controls="manual-json-editor"]')!);
+    click(container.querySelector('[data-testid="trust-root-manual-toggle"]')!);
+
     setInputValue(container.querySelector('#attestation') as HTMLTextAreaElement, '{}');
     setInputValue(container.querySelector('#trust-root') as HTMLTextAreaElement, '[]');
     const verifyForm = must(container.querySelector('#attestation')?.closest('form'));
@@ -281,17 +289,24 @@ describe('App semantics — landmarks, topbar adaptativa, gavetas e hierarquia d
     });
     expect(ggufAxe.violations).toEqual([]);
 
-    // 3. Alternar para Actualizações: apenas o fluxo de actualizações é renderizado em <main>
+    // 3. Alternar para Raízes de Confiança
+    click(navTrustRoots);
+    expect(navTrustRoots.getAttribute('aria-current')).toBe('page');
+    expect([...container.querySelectorAll('h1')].map((el) => el.textContent)).toEqual([
+      'Raízes de Confiança',
+    ]);
+
+    // 4. Alternar para Atualizações
     click(navUpdates);
     expect(navUpdates.getAttribute('aria-current')).toBe('page');
     expect(container.querySelector('#model-path')).toBeNull();
     expect([...container.querySelectorAll('h1')].map((el) => el.textContent)).toEqual([
-      'Actualizações',
+      'Atualizações',
     ]);
 
     const updateButton = must(
-      [...container.querySelectorAll('button')].find(
-        (btn) => btn.textContent === 'Procurar atualizações',
+      [...container.querySelectorAll('button')].find((btn) =>
+        btn.textContent?.includes('Procurar atualizações'),
       ),
     );
     click(updateButton);
@@ -392,6 +407,10 @@ describe('App semantics — landmarks, topbar adaptativa, gavetas e hierarquia d
 
     const { container } = render(<App />);
 
+    click(container.querySelector('[data-testid="toggle-legacy-mode"]')!);
+    click(container.querySelector('button[aria-controls="manual-json-editor"]')!);
+    click(container.querySelector('[data-testid="trust-root-manual-toggle"]')!);
+
     const attestationInput = container.querySelector('#attestation') as HTMLTextAreaElement;
     const trustRootInput = container.querySelector('#trust-root') as HTMLTextAreaElement;
     const verifyButton = container.querySelector('main button[type="submit"]') as HTMLButtonElement;
@@ -412,9 +431,9 @@ describe('App semantics — landmarks, topbar adaptativa, gavetas e hierarquia d
     // Quando WASM fica pronto, Verificar e Simular adulteração ficam activos
     await act(async () => {
       resolveWasm({
-        verifyAttestation: (a, t) => verifyState.verifyAttestation(a, t),
+        verifyAttestation: (a: string, t: string) => verifyState.verifyAttestation(a, t),
         dispose: vi.fn(),
-      });
+      } as unknown as VerifyApi);
       await Promise.resolve();
     });
     expect(verifyButton.disabled).toBe(false);

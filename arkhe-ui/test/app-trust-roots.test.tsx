@@ -36,6 +36,7 @@ vi.mock('../src/app/updater-adapter', async (importOriginal) => {
 import { App } from '../src/app/App';
 import { VALID_SAMPLE_ATTESTATION_JSON } from '../src/app/sample-fixtures';
 import {
+  DEV_LOCAL_PRESET_ID,
   OFFICIAL_RELEASE_TRUST_ROOT_JSON,
   TRUST_ROOT_STORAGE_KEY,
 } from '../src/app/trust-root-store';
@@ -49,6 +50,14 @@ async function realisticMockValidate(trustRootJson: string): Promise<TrustRootVa
         keyCount: 0,
         fingerprints: [],
         error: 'trust root inválido: esperado array JSON de chaves hex',
+      };
+    }
+    if (parsed.length === 0) {
+      return {
+        ok: false,
+        keyCount: 0,
+        fingerprints: [],
+        error: 'O trust root está vazio',
       };
     }
     const fingerprints: string[] = [];
@@ -94,6 +103,14 @@ function setFieldValue(field: HTMLInputElement | HTMLTextAreaElement, value: str
   });
 }
 
+function setSelectValue(select: HTMLSelectElement, value: string): void {
+  const descriptor = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value');
+  act(() => {
+    descriptor?.set?.call(select, value);
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+}
+
 async function flushAsync(): Promise<void> {
   await act(async () => {
     await Promise.resolve();
@@ -117,7 +134,7 @@ describe('App — gaveta de Raízes de Confiança, validação e persistência',
       error: null,
     });
     verifyState.validateTrustRoot.mockReset();
-    verifyState.validateTrustRoot.mockImplementation(realisticMockValidate);
+    verifyState.validateTrustRoot.mockImplementation(async (t) => realisticMockValidate(t));
     verifyState.loadVerify.mockReset();
     verifyState.loadVerify.mockResolvedValue({
       verifyAttestation: (a, t) => verifyState.verifyAttestation(a, t),
@@ -216,6 +233,8 @@ describe('App — gaveta de Raízes de Confiança, validação e persistência',
 
     // Simular reload: seleção e lista restauradas do localStorage
     const reloaded = render(<App />);
+    await flushAsync();
+    click(reloaded.container.querySelector('[data-testid="nav-trust-roots"]')!);
     await flushAsync();
 
     expect(
