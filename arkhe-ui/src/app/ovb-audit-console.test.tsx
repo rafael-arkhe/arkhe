@@ -1,0 +1,413 @@
+import axe from 'axe-core';
+import { act } from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { cleanupAll, click, render } from '../../test/render';
+import type { OvbVerificationReport } from './verify-protocol';
+
+const FULL_BUNDLE_ID = 'a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90';
+const FULL_MMR_ROOT = '111122223333444455556666777788889999aaaabbbbccccddddeeeeffff0000';
+const FULL_COMPUTED_MMR_MISMATCH =
+  '9999888877776666555544443333222211110000ffffeeeeddddccccbbbbaaaa';
+const FULL_WASM_DIGEST = '22223333444455556666777788889999aaaabbbbccccddddeeeeffff00001111';
+const FULL_POLICY_DIGEST = '3333444455556666777788889999aaaabbbbccccddddeeeeffff000011112222';
+
+function buildReport(tamperedIndex: number | null): OvbVerificationReport {
+  const receipts = [0, 1, 2, 3].map((idx) => {
+    const num = String(idx + 1).padStart(2, '0');
+    const expected = `${num}aa11bb22cc33dd44ee55ff6600112233445566778899aabbccddeeff0011${num}`;
+    const tampered = tamperedIndex === idx;
+    const actual = tampered
+      ? `ff00ee11dd22cc33bb44aa559966887766554433221100ffeeddccbbaa9988${num}`
+      : expected;
+    return {
+      index: idx,
+      path: `receipts/${num}.cbor`,
+      receiptId: `AFIR-${num}`,
+      blake3Hex: actual,
+      expectedBlake3Hex: expected,
+      ok: !tampered,
+      error: tampered ? `Digest mismatch on receipts/${num}.cbor` : null,
+    };
+  });
+
+  const isTampered = tamperedIndex !== null;
+  const tamperedPath =
+    tamperedIndex !== null ? `receipts/${String(tamperedIndex + 1).padStart(2, '0')}.cbor` : null;
+
+  const phases = [
+    {
+      number: 1,
+      key: 'zip_parse',
+      label: '1. Estrutura ZIP',
+      ok: true,
+      passedChecks: 2,
+      totalChecks: 2,
+      checks: [
+        {
+          id: 'zip.manifest',
+          label: 'manifest.cbor presente',
+          ok: true,
+          detail: 'manifest.cbor (1.2 KB)',
+        },
+        {
+          id: 'zip.receipts',
+          label: 'Diretório receipts/ válido',
+          ok: true,
+          detail: '4 recibos encontrados',
+        },
+      ],
+      error: null,
+    },
+    {
+      number: 5,
+      key: 'file_integrity',
+      label: '5. Integridade de ficheiros',
+      ok: !isTampered,
+      passedChecks: isTampered ? 3 : 4,
+      totalChecks: 4,
+      checks: receipts.map((r) => ({
+        id: `integrity.${r.receiptId}`,
+        label: `BLAKE3 ${r.path}`,
+        ok: r.ok,
+        detail: r.ok ? 'Digest verificado' : `Divergência em ${r.path}`,
+      })),
+      error: tamperedPath ? `Digest mismatch on ${tamperedPath}` : null,
+    },
+    {
+      number: 8,
+      key: 'afir_receipts',
+      label: '8. Recibos AFiR',
+      ok: !isTampered,
+      passedChecks: isTampered ? 3 : 4,
+      totalChecks: 4,
+      checks: receipts.map((r) => ({
+        id: `afir.${r.receiptId}`,
+        label: `Assinatura ${r.receiptId}`,
+        ok: r.ok,
+        detail: r.ok ? 'ML-DSA-65 válida' : 'Assinatura inválida após adulteração',
+      })),
+      error: tamperedPath ? `Signature check failed for ${tamperedPath}` : null,
+    },
+    {
+      number: 9,
+      key: 'mmr_consistency',
+      label: '9. Prova de consistência MMR',
+      ok: !isTampered,
+      passedChecks: isTampered ? 0 : 1,
+      totalChecks: 1,
+      checks: [
+        {
+          id: 'mmr.root',
+          label: 'Raiz MMR recomputada',
+          ok: !isTampered,
+          detail: isTampered ? 'computed_mmr_root != mmr_root' : 'Raiz MMR coincide',
+        },
+      ],
+      error: isTampered ? 'MMR root mismatch' : null,
+    },
+    {
+      number: 10,
+      key: 'final_verdict',
+      label: '10. Veredito final',
+      ok: !isTampered,
+      passedChecks: isTampered ? 0 : 1,
+      totalChecks: 1,
+      checks: [
+        {
+          id: 'verdict.final',
+          label: 'Decisão fail-closed',
+          ok: !isTampered,
+          detail: isTampered ? 'Rejeitado por divergência criptográfica' : 'Todas as fases OK',
+        },
+      ],
+      error: isTampered ? 'Bundle rejected' : null,
+    },
+  ];
+
+  return {
+    ok: !isTampered,
+    passedPhases: isTampered ? 6 : 10,
+    totalPhases: 10,
+    passedChecks: isTampered ? 40 : 44,
+    totalChecks: 44,
+    phases,
+    metadata: {
+      formatVersion: 2,
+      bundleId: FULL_BUNDLE_ID,
+      algorithm: 'ML-DSA-65 / BLAKE3',
+      mmrRoot: FULL_MMR_ROOT,
+      computedMmrRoot: isTampered ? FULL_COMPUTED_MMR_MISMATCH : FULL_MMR_ROOT,
+      wasmDigest: FULL_WASM_DIGEST,
+      policyDigest: FULL_POLICY_DIGEST,
+      receiptCount: 4,
+      archiveBytes: 24576,
+    },
+    receipts,
+    error: isTampered ? 'Tampering detected' : null,
+  };
+}
+
+let lastTamperedIndex: number | null = null;
+const tamperSpy = vi.fn(async (_bytes: Uint8Array, receiptIndex: number) => {
+  lastTamperedIndex = receiptIndex;
+  return new Uint8Array([0x50, 0x4b, receiptIndex]);
+});
+
+vi.mock('./verify-adapter', () => ({
+  loadVerify: vi.fn(async () => ({
+    verifyAttestation: vi.fn(async () => ({
+      ok: true,
+      sha256: true,
+      signature: true,
+      inclusion: true,
+      quorum: true,
+      error: null,
+    })),
+    validateTrustRoot: vi.fn(async () => ({
+      ok: true,
+      keyCount: 1,
+      fingerprints: [],
+      error: null,
+    })),
+    verifyOvbBundle: vi.fn(async (bytes: Uint8Array) => {
+      if (bytes.length === 3 && bytes[0] === 0x50 && bytes[1] === 0x4b) {
+        return buildReport(bytes[2] ?? lastTamperedIndex);
+      }
+      return buildReport(null);
+    }),
+    tamperOvbReceiptByte: tamperSpy,
+    dispose: () => undefined,
+  })),
+}));
+
+import { App } from './App';
+
+async function waitForCondition(predicate: () => boolean, timeoutMs = 3000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (predicate()) return;
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 15));
+    });
+  }
+  throw new Error('Timed out waiting for condition');
+}
+
+function setInputValue(input: HTMLInputElement, value: string): void {
+  const nativeSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+  act(() => {
+    nativeSetter?.call(input, value);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+}
+
+describe('Tabbed OVB Audit Console', () => {
+  beforeEach(() => {
+    lastTamperedIndex = null;
+    tamperSpy.mockClear();
+  });
+
+  afterEach(() => {
+    cleanupAll();
+    vi.restoreAllMocks();
+  });
+
+  it('supports WAI-ARIA tab switching with keyboard navigation and preserves bundle state', async () => {
+    const { container } = render(<App />);
+
+    await waitForCondition(
+      () => container.querySelector('[data-testid="ovb-overall-verdict"]') !== null,
+    );
+
+    const tabPhases = container.querySelector<HTMLButtonElement>('[data-testid="tab-phases"]');
+    const tabReceipts = container.querySelector<HTMLButtonElement>('[data-testid="tab-receipts"]');
+    const tabMetadata = container.querySelector<HTMLButtonElement>('[data-testid="tab-metadata"]');
+    const tabRawJson = container.querySelector<HTMLButtonElement>('[data-testid="tab-raw-json"]');
+
+    expect(tabPhases?.getAttribute('aria-selected')).toBe('true');
+    expect(container.querySelector('[data-testid="panel-phases"]')?.hasAttribute('hidden')).toBe(
+      false,
+    );
+    expect(container.querySelector('[data-testid="panel-receipts"]')?.hasAttribute('hidden')).toBe(
+      true,
+    );
+
+    // ArrowRight moves from Phases -> Receipts
+    act(() => {
+      tabPhases?.focus();
+      tabPhases?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+    });
+    expect(tabReceipts?.getAttribute('aria-selected')).toBe('true');
+    expect(container.querySelector('[data-testid="panel-receipts"]')?.hasAttribute('hidden')).toBe(
+      false,
+    );
+
+    // End jumps to Raw JSON
+    act(() => {
+      tabReceipts?.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }));
+    });
+    expect(tabRawJson?.getAttribute('aria-selected')).toBe('true');
+
+    // ArrowLeft moves from Raw JSON -> Metadata
+    act(() => {
+      tabRawJson?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
+    });
+    expect(tabMetadata?.getAttribute('aria-selected')).toBe('true');
+
+    // Home jumps back to Phases
+    act(() => {
+      tabMetadata?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }));
+    });
+    expect(tabPhases?.getAttribute('aria-selected')).toBe('true');
+
+    // Bundle verdict remains intact after tab navigation
+    expect(container.querySelector('[data-testid="ovb-overall-verdict"]')?.textContent).toContain(
+      '10/10',
+    );
+  });
+
+  it('expands per-phase checks and filters phases by failed status', async () => {
+    const { container } = render(<App />);
+
+    await waitForCondition(() => container.querySelector('[data-testid="ovb-phase-1"]') !== null);
+
+    // Expand phase 1 to inspect individual checks
+    const toggle1 = container.querySelector<HTMLButtonElement>(
+      '[data-testid="ovb-phase-toggle-1"]',
+    );
+    expect(toggle1?.getAttribute('aria-expanded')).toBe('false');
+    click(toggle1 as HTMLElement);
+
+    expect(toggle1?.getAttribute('aria-expanded')).toBe('true');
+    const checks1 = container.querySelector('[data-testid="ovb-phase-checks-1"]');
+    expect(checks1?.textContent).toContain('zip.manifest');
+    expect(checks1?.textContent).toContain('manifest.cbor (1.2 KB)');
+
+    // Filter to failed only while all pass -> empty state
+    const failedFilter = container.querySelector<HTMLElement>(
+      '[data-testid="phase-filter-failed"]',
+    );
+    click(failedFilter as HTMLElement);
+    expect(container.querySelector('[data-testid="phases-empty-state"]')).not.toBeNull();
+  });
+
+  it('searches and filters receipts, copies full BLAKE3 digest, and tampers any selected receipt row', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    });
+
+    const { container } = render(<App />);
+    await waitForCondition(
+      () => container.querySelector('[data-testid="ovb-overall-verdict"]') !== null,
+    );
+
+    // Switch to Receipts tab
+    click(container.querySelector('[data-testid="tab-receipts"]') as HTMLElement);
+    expect(container.querySelectorAll('[data-testid^="ovb-receipt-row-"]')).toHaveLength(4);
+
+    // Copy full BLAKE3 digest for receipt #02 (index 1)
+    click(container.querySelector('[data-testid="btn-copy-receipt-1"]') as HTMLElement);
+    expect(writeText).toHaveBeenCalledWith(
+      '02aa11bb22cc33dd44ee55ff6600112233445566778899aabbccddeeff001102',
+    );
+
+    // Search by receiptId narrows rows
+    const searchInput = container.querySelector<HTMLInputElement>(
+      '[data-testid="receipt-search-input"]',
+    );
+    setInputValue(searchInput as HTMLInputElement, 'AFIR-02');
+    expect(container.querySelectorAll('[data-testid^="ovb-receipt-row-"]')).toHaveLength(1);
+    expect(container.querySelector('[data-testid="ovb-receipt-row-1"]')).not.toBeNull();
+
+    // Trigger per-row tamper on receipt #02 (index 1, not hardcoded index 3)
+    click(container.querySelector('[data-testid="btn-tamper-receipt-1"]') as HTMLElement);
+
+    await waitForCondition(() => {
+      const badge = container.querySelector('[data-testid="ovb-overall-verdict"]');
+      return badge?.textContent?.includes('6/10') ?? false;
+    });
+
+    expect(tamperSpy).toHaveBeenCalledWith(expect.any(Uint8Array), 1);
+    expect(container.querySelector('[data-testid="badge-tampered-receipt-1"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="receipts-mmr-mismatch"]')).not.toBeNull();
+
+    // Clear search and filter by Failed status -> only tampered receipt #02 remains
+    setInputValue(searchInput as HTMLInputElement, '');
+    click(container.querySelector('[data-testid="receipt-filter-failed"]') as HTMLElement);
+    expect(container.querySelectorAll('[data-testid^="ovb-receipt-row-"]')).toHaveLength(1);
+    expect(container.querySelector('[data-testid="ovb-receipt-row-1"]')).not.toBeNull();
+
+    // Switch to Metadata tab and confirm MMR mismatch and untruncated digests
+    click(container.querySelector('[data-testid="tab-metadata"]') as HTMLElement);
+    const mmrBadge = container.querySelector('[data-testid="ovb-mmr-match-status"]');
+    expect(mmrBadge?.getAttribute('data-status')).toBe('mismatch');
+    expect(container.querySelector('[data-testid="ovb-meta-bundle-id"]')?.textContent).toBe(
+      FULL_BUNDLE_ID,
+    );
+    expect(container.querySelector('[data-testid="ovb-meta-mmr-root"]')?.textContent).toBe(
+      FULL_MMR_ROOT,
+    );
+    expect(container.querySelector('[data-testid="ovb-meta-computed-mmr-root"]')?.textContent).toBe(
+      FULL_COMPUTED_MMR_MISMATCH,
+    );
+    expect(container.querySelector('[data-testid="ovb-meta-wasm-digest"]')?.textContent).toBe(
+      FULL_WASM_DIGEST,
+    );
+    expect(container.querySelector('[data-testid="ovb-meta-policy-digest"]')?.textContent).toBe(
+      FULL_POLICY_DIGEST,
+    );
+  });
+
+  it('renders CLI-parity Raw JSON and triggers local JSON, CSV, and print exports', async () => {
+    const createObjectURL = vi.fn(() => 'blob:local-test');
+    const revokeObjectURL = vi.fn();
+    Object.defineProperty(URL, 'createObjectURL', { value: createObjectURL, configurable: true });
+    Object.defineProperty(URL, 'revokeObjectURL', { value: revokeObjectURL, configurable: true });
+    const printSpy = vi.spyOn(window, 'print').mockImplementation(() => undefined);
+    const anchorClickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, 'click')
+      .mockImplementation(() => undefined);
+
+    const { container } = render(<App />);
+    await waitForCondition(
+      () => container.querySelector('[data-testid="ovb-overall-verdict"]') !== null,
+    );
+
+    // Raw JSON tab
+    click(container.querySelector('[data-testid="tab-raw-json"]') as HTMLElement);
+    const rawCode = container.querySelector('[data-testid="ovb-raw-json-code"]')?.textContent ?? '';
+    const parsed = JSON.parse(rawCode) as Record<string, unknown>;
+    expect(parsed.passed_phases).toBe(10);
+    expect(parsed.total_checks).toBe(44);
+    expect((parsed.metadata as Record<string, unknown>).computed_mmr_root).toBe(FULL_MMR_ROOT);
+
+    // Export JSON + Export CSV + Print summary from verdict bar
+    click(container.querySelector('[data-testid="btn-export-json"]') as HTMLElement);
+    click(container.querySelector('[data-testid="btn-export-csv"]') as HTMLElement);
+    click(container.querySelector('[data-testid="btn-print-summary"]') as HTMLElement);
+
+    expect(createObjectURL).toHaveBeenCalledTimes(2);
+    expect(revokeObjectURL).toHaveBeenCalledTimes(2);
+    expect(anchorClickSpy).toHaveBeenCalledTimes(2);
+    expect(printSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('passes axe accessibility checks on the tabbed audit console', async () => {
+    const { container } = render(<App />);
+    await waitForCondition(
+      () => container.querySelector('[data-testid="ovb-overall-verdict"]') !== null,
+    );
+
+    const results = await axe.run(container, {
+      runOnly: {
+        type: 'rule',
+        values: ['aria-valid-attr', 'aria-valid-attr-value', 'button-name', 'label'],
+      },
+    });
+    expect(results.violations).toEqual([]);
+  });
+});

@@ -20,6 +20,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
 
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
@@ -29,11 +30,41 @@ jobs:
       - name: Install pinned Ruff
         run: python -m pip install --no-cache-dir ruff==0.17.6
 
-      - name: Ruff lint check
+      - name: Ruff lint check (clean directories)
         run: ruff check arkhe-test tools/scripts
 
-      - name: Ruff format check
+      - name: Ruff format check (clean directories)
         run: ruff format --check arkhe-test tools/scripts
+
+      - name: Diff-scoped Ruff lint & format check (modified Python files)
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_BASE_REF: ${{ github.base_ref }}
+          BEFORE_SHA: ${{ github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          BASE_COMMIT=""
+          if [[ "$EVENT_NAME" == "pull_request" ]]; then
+            if [[ -n "${PR_BASE_SHA:-}" ]] && git cat-file -e "${PR_BASE_SHA}^{commit}" 2>/dev/null; then
+              BASE_COMMIT="$PR_BASE_SHA"
+            elif [[ -n "${PR_BASE_REF:-}" ]]; then
+              git fetch --no-tags --depth=1 origin "$PR_BASE_REF" 2>/dev/null || true
+              BASE_COMMIT="origin/${PR_BASE_REF}"
+            fi
+          elif [[ -n "${BEFORE_SHA:-}" && "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ]] && git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
+            BASE_COMMIT="$BEFORE_SHA"
+          elif git rev-parse --verify HEAD~1 >/dev/null 2>&1; then
+            BASE_COMMIT="HEAD~1"
+          fi
+
+          if [[ -z "$BASE_COMMIT" ]]; then
+            echo "No base commit available for diff-scoped Ruff check; skipping legacy diff step."
+            exit 0
+          fi
+
+          python3 tools/scripts/ruff_diff_check.py --base "$BASE_COMMIT" --head "${HEAD_SHA:-HEAD}"
 
   monorepo-invariants:
     name: Monorepo invariant namespace audit
@@ -65,3 +96,19 @@ jobs:
 
       - name: Check pt-BR locale guard
         run: python3 tools/scripts/check_pt_br_locale.py
+
+  tee-verify-async-guard:
+    name: Guard against unauthorized TdxVerifier::verify_async calls
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.10'
+
+      - name: Check production code for direct verify_async calls
+        run: python3 tools/scripts/check_tee_verify_async.py

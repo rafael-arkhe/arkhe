@@ -78,9 +78,9 @@ jobs:
           persist-credentials: false
 
       - name: Build and install stone-cli
-        working-directory: _stone-cli
         run: |
           set -euo pipefail
+          cd "${GITHUB_WORKSPACE}/_stone-cli"
           cargo build --release --locked
           mkdir -p "$HOME/.local/bin"
           install -m 0755 target/release/stone-cli "$HOME/.local/bin/stone-cli"
