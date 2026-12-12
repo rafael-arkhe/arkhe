@@ -6,6 +6,7 @@ Carrega `libgovernance__proofs_Governance.{so,dylib}` gerada por `lake build` em
 para `toon_ledger.py`, `likelihood_analysis.py`, `cluster_client.py` e demais
 consumidores em Python.
 """
+
 from __future__ import annotations
 
 import ctypes
@@ -79,7 +80,15 @@ def _default_library_path() -> pathlib.Path:
         return pathlib.Path(env_override)
     ext = ".dylib" if sys.platform == "darwin" else ".so"
     repo_root = pathlib.Path(__file__).resolve().parent
-    return repo_root / "src" / "Governance" / ".lake" / "build" / "lib" / f"libgovernance__proofs_Governance{ext}"
+    return (
+        repo_root
+        / "src"
+        / "Governance"
+        / ".lake"
+        / "build"
+        / "lib"
+        / f"libgovernance__proofs_Governance{ext}"
+    )
 
 
 def load_governance_library(path: Optional[str | os.PathLike[str]] = None) -> ctypes.CDLL:
@@ -157,7 +166,9 @@ def hex256_to_limbs(hex_str: str) -> Tuple[int, int, int, int]:
         raise ValueError("Digest hexadecimal deve ser uma string.")
     cleaned = hex_str[2:] if hex_str.startswith(("0x", "0X")) else hex_str
     if len(cleaned) != 64:
-        raise ValueError(f"Digest hexadecimal de 256 bits deve ter 64 caracteres, recebido {len(cleaned)}.")
+        raise ValueError(
+            f"Digest hexadecimal de 256 bits deve ter 64 caracteres, recebido {len(cleaned)}."
+        )
     raw = bytes.fromhex(cleaned)
     return (
         int.from_bytes(raw[0:8], "big"),
@@ -174,6 +185,7 @@ def _check_u64(value: int) -> bool:
 # ---------------------------------------------------------------------------
 # Integrity.ToonLedgerTheorems
 # ---------------------------------------------------------------------------
+
 
 def validate_toon_genesis(height: int, prev_hash: str, block_hash: str, expected_hash: str) -> bool:
     if not _check_u64(height):
@@ -210,11 +222,24 @@ def validate_toon_link(
     lib = load_governance_library()
     return bool(
         lib.arkhe_toon_validate_link(
-            prev_height, curr_height,
-            pb0, pb1, pb2, pb3,
-            cp0, cp1, cp2, cp3,
-            cb0, cb1, cb2, cb3,
-            e0, e1, e2, e3,
+            prev_height,
+            curr_height,
+            pb0,
+            pb1,
+            pb2,
+            pb3,
+            cp0,
+            cp1,
+            cp2,
+            cp3,
+            cb0,
+            cb1,
+            cb2,
+            cb3,
+            e0,
+            e1,
+            e2,
+            e3,
         )
     )
 
@@ -232,6 +257,7 @@ def validate_toon_block_hash(block_hash: str, expected_hash: str) -> bool:
 # ---------------------------------------------------------------------------
 # Randomness.ARPAVerifiable
 # ---------------------------------------------------------------------------
+
 
 def validate_arpa_fulfillment(request_id_hex: str, randomness_hex: str) -> bool:
     try:
@@ -254,6 +280,7 @@ def arpa_seed_bits(top64: int) -> int:
 # Statistics.LikelihoodTheorems
 # ---------------------------------------------------------------------------
 
+
 def validate_likelihood_report(
     mu_hat_ppm: int,
     p_local_ppm: int,
@@ -261,7 +288,9 @@ def validate_likelihood_report(
     chi2_thousandths: int,
     num_events: int,
 ) -> bool:
-    if not all(_check_u64(v) for v in (mu_hat_ppm, p_local_ppm, p_global_ppm, chi2_thousandths, num_events)):
+    if not all(
+        _check_u64(v) for v in (mu_hat_ppm, p_local_ppm, p_global_ppm, chi2_thousandths, num_events)
+    ):
         return False
     lib = load_governance_library()
     return bool(
@@ -281,6 +310,7 @@ def likelihood_is_signal(sig_global_thousandths: int, mu_hat_ppm: int) -> bool:
 # ---------------------------------------------------------------------------
 # External.ClusterProtocol
 # ---------------------------------------------------------------------------
+
 
 def validate_cluster_response(
     max_tokens: int,
@@ -308,6 +338,7 @@ def cluster_price_per_chat_mills() -> int:
 # Thermodynamics.ExactInequalities
 # ---------------------------------------------------------------------------
 
+
 def validate_thermo_landauer(energy_cut: int, bits_erased: int) -> bool:
     if not (_check_u64(energy_cut) and _check_u64(bits_erased)):
         return False
@@ -332,6 +363,7 @@ def thermo_mean_div_le_self(a: int, b: int) -> bool:
 # ---------------------------------------------------------------------------
 # Metatron.CubeTheorems
 # ---------------------------------------------------------------------------
+
 
 def validate_metatron_cube(handover_millionths: int, norm_millionths: int) -> bool:
     if not (_check_u64(handover_millionths) and _check_u64(norm_millionths)):

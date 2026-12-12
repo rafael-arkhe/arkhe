@@ -3,10 +3,10 @@ repos:
     rev: 9026c9127e153371d7a78dfcb0c45ae2046a3d10 # v0.17.6
     hooks:
       - id: ruff-check
-        files: ^(arkhe-test|tools/scripts)/.*\.py$
+        files: ^((arkhe-test|tools/scripts|tests|lib)/.*\.py|[^/]+\.py)$
       - id: ruff-format
         args: [--check]
-        files: ^(arkhe-test|tools/scripts)/.*\.py$
+        files: ^((arkhe-test|tools/scripts|tests|lib)/.*\.py|[^/]+\.py)$
 
   - repo: local
     hooks:
@@ -16,12 +16,12 @@ repos:
         language: system
         pass_filenames: false
       - id: pt-br-locale
-        name: Guarda de regressão de locale pt-BR
+        name: Verificador de regressão de idioma pt-BR (CLI/TUI/MCP)
         entry: python3 tools/scripts/check_pt_br_locale.py
         language: system
         pass_filenames: false
       - id: docs-hygiene
-        name: Verificador de higiene de documentação
+        name: Verificador de higiene de documentação (links e caminhos)
         entry: python3 tools/scripts/check_docs_hygiene.py
         language: system
         pass_filenames: false

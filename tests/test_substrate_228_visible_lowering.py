@@ -2,7 +2,6 @@ import json
 
 from substrates.substrate_228 import AMLCompiler, compile_aml
 
-
 SOURCE = """
 contract VisibleToken {
     storage balances: map[address]int;
@@ -57,7 +56,9 @@ def test_lowering_exposes_require_events_return_and_bytecode():
 
 def test_source_to_assembly_proofs_are_hash_bound():
     artifact = compile_aml(SOURCE)
-    proof = next(p for p in artifact.proofs if p.source == "balances[caller] = balances[caller] - amount")
+    proof = next(
+        p for p in artifact.proofs if p.source == "balances[caller] = balances[caller] - amount"
+    )
 
     assert proof.rule == "storage_store"
     assert proof.assembly == ("EVAL balances[caller] - amount", "STORAGE_STORE balances:caller")

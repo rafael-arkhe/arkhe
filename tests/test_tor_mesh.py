@@ -1,8 +1,12 @@
 """Tests for Substrate 974 — Tor-Mesh."""
-import sys, asyncio, pytest
+
+import asyncio
+import sys
+
+import pytest
 
 sys.path.insert(0, "substrates/974-tor-mesh")
-from tor_mesh import TorNode, TorEndpoint
+from tor_mesh import TorNode
 
 
 class TestTorMesh:

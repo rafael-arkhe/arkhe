@@ -100,9 +100,15 @@ fn os_relays_declarados_resolvem_a_raiz_publicada() {
 
     println!("relays declarados : {relays:?}");
     println!("versao resolvida  : {}", update.version);
-    println!("asset             : {} ({})", update.asset_name, update.asset_kind);
+    println!(
+        "asset             : {} ({})",
+        update.asset_name, update.asset_kind
+    );
 
-    assert_eq!(update.version, "0.2.2", "resolver devia dar a versao publicada");
+    assert_eq!(
+        update.version, "0.2.2",
+        "resolver devia dar a versao publicada"
+    );
     assert_eq!(update.asset_kind, "binary");
     assert!(update.update_available, "0.0.0 -> 0.2.2 e mais recente");
 }

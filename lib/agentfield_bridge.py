@@ -27,16 +27,16 @@ import asyncio
 import hashlib
 import json
 import time
-from typing import Dict, Optional, List, Any, Callable, Type, TypeVar
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum, IntEnum
 from functools import wraps
-
+from typing import Any, Callable, Dict, List, Optional, Type
 
 # =====================================================================
 # ENUMS E ESTRUTURAS DE DADOS
 # =====================================================================
+
 
 class BridgePriority(IntEnum):
     CRITICAL = 0
@@ -55,6 +55,7 @@ class BridgeStatus(Enum):
 @dataclass
 class BridgeConfig:
     """Configuração canônica da ponte AgentField-ARKHE."""
+
     arkhe_orchestrator_endpoint: str = "grpc://localhost:50051"
     arkhe_bindu_endpoint: str = "ws://localhost:50052"
     arkhe_passport_endpoint: str = "https://api.arkhe-cathedral.org/v1/identity/passport"
@@ -82,17 +83,20 @@ class BridgeConfig:
     ipfs_public_gateway: str = "https://ipfs.io/ipfs/"
 
     enable_nostr: bool = False
-    nostr_relays: List[str] = field(default_factory=lambda: [
-        "wss://relay.arkhe-cathedral.org",
-        "wss://nostr.wine",
-        "wss://relay.damus.io",
-    ])
+    nostr_relays: List[str] = field(
+        default_factory=lambda: [
+            "wss://relay.arkhe-cathedral.org",
+            "wss://nostr.wine",
+            "wss://relay.damus.io",
+        ]
+    )
     nostr_private_key: Optional[str] = None
 
 
 @dataclass
 class ArkheJobResult:
     """Resultado enriquecido de um job ARKHE via AgentField."""
+
     job_id: str
     model_id: str
     result: str
@@ -119,6 +123,7 @@ class ArkheJobResult:
 @dataclass
 class ReasonerContext:
     """Contexto de execução de um reasoner AgentField-ARKHE."""
+
     reasoner_id: str
     tags: List[str] = field(default_factory=list)
     schema: Optional[Type] = None
@@ -131,6 +136,7 @@ class ReasonerContext:
 # =====================================================================
 # PONTE PRINCIPAL
 # =====================================================================
+
 
 class AgentFieldBridge:
     """
@@ -154,7 +160,9 @@ class AgentFieldBridge:
         self.reasoners: Dict[str, ReasonerContext] = {}
         self.memory_cache: Dict[str, Any] = {}
         self.call_history: List[Dict] = []
-        self._session_id = f"af-session-{hashlib.sha3_256(str(time.time()).encode()).hexdigest()[:12]}"
+        self._session_id = (
+            f"af-session-{hashlib.sha3_256(str(time.time()).encode()).hexdigest()[:12]}"
+        )
 
     # ───────────────────────────────────────────────
     # Hermes: Conexão
@@ -219,10 +227,10 @@ class AgentFieldBridge:
         identity = await self._passport_verify(passport_token)
 
         prompt = f"System: {system}\nUser: {user}" if user else system
-        task_type = self._infer_task_type(system)
+        self._infer_task_type(system)
 
         model_id = model or self.config.default_model
-        job_id = f"af-job-{int(time.time()*1000)}-{model_id}"
+        job_id = f"af-job-{int(time.time() * 1000)}-{model_id}"
 
         result_text = self._mock_orchestrator_response(model_id, prompt)
 
@@ -231,11 +239,15 @@ class AgentFieldBridge:
 
         temporal_anchor = None
         if self.config.enable_temporal_anchor:
-            temporal_anchor = f"923-BLOCK-AF-{hashlib.sha3_256(job_id.encode()).hexdigest()[:16].upper()}"
+            temporal_anchor = (
+                f"923-BLOCK-AF-{hashlib.sha3_256(job_id.encode()).hexdigest()[:16].upper()}"
+            )
 
         bindu_id = None
         if self.config.enable_bindu_memory:
-            bindu_id = f"BINDU-{self._session_id}-{hashlib.sha3_256(prompt.encode()).hexdigest()[:12]}"
+            bindu_id = (
+                f"BINDU-{self._session_id}-{hashlib.sha3_256(prompt.encode()).hexdigest()[:12]}"
+            )
             self.memory_cache[bindu_id] = {
                 "prompt": prompt,
                 "result": result_text,
@@ -267,7 +279,7 @@ class AgentFieldBridge:
         if self.config.enable_nostr:
             nostr_id = await self._publish_to_nostr(
                 f"AgentField inference completed: {job_result.job_id}",
-                tags=[["t", "inference"], ["model", model_id], ["substrate", "989.y.4"]]
+                tags=[["t", "inference"], ["model", model_id], ["substrate", "989.y.4"]],
             )
             if nostr_id:
                 job_result.result += f"\n[Nostr] event:{nostr_id}"
@@ -275,12 +287,14 @@ class AgentFieldBridge:
         if self.config.enable_tor:
             job_result.result += "\n[Tor] routed anonymously"
 
-        self.call_history.append({
-            "timestamp": datetime.now(timezone.utc).isoformat(),
-            "job_id": job_id,
-            "model": model_id,
-            "seal": job_result.seal,
-        })
+        self.call_history.append(
+            {
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "job_id": job_id,
+                "model": model_id,
+                "seal": job_result.seal,
+            }
+        )
 
         return job_result
 
@@ -347,6 +361,7 @@ class AgentFieldBridge:
 
             wrapper._arkhe_reasoner_id = reasoner_id
             return wrapper
+
         return decorator
 
     # ───────────────────────────────────────────────
@@ -430,19 +445,30 @@ class AgentFieldBridge:
 
     def _mock_orchestrator_response(self, model_id: str, prompt: str) -> str:
         responses = {
-            "deepseek_v4_pro": "[ARKHE-100T] Análise profunda via DeepSeek-V4-Pro (1.6T): " + prompt[:60] + "...",
-            "kimi_k2_5": "[ARKHE-100T] Raciocínio multimodal via Kimi K2.5 (1040B): " + prompt[:60] + "...",
-            "llama_4_behemoth": "[ARKHE-100T] Contexto longo via Llama 4 Behemoth (~2T): " + prompt[:60] + "...",
-            "mimo_v2_5_pro": "[ARKHE-100T] Código/agente via MiMo-V2.5-Pro (1.02T): " + prompt[:60] + "...",
+            "deepseek_v4_pro": "[ARKHE-100T] Análise profunda via DeepSeek-V4-Pro (1.6T): "
+            + prompt[:60]
+            + "...",
+            "kimi_k2_5": "[ARKHE-100T] Raciocínio multimodal via Kimi K2.5 (1040B): "
+            + prompt[:60]
+            + "...",
+            "llama_4_behemoth": "[ARKHE-100T] Contexto longo via Llama 4 Behemoth (~2T): "
+            + prompt[:60]
+            + "...",
+            "mimo_v2_5_pro": "[ARKHE-100T] Código/agente via MiMo-V2.5-Pro (1.02T): "
+            + prompt[:60]
+            + "...",
         }
         return responses.get(model_id, f"[ARKHE-100T] Resposta via {model_id}: {prompt[:60]}...")
 
     def _structure_output(self, text: str, schema: Type) -> str:
-        return json.dumps({
-            "structured": True,
-            "schema": schema.__name__ if hasattr(schema, "__name__") else str(schema),
-            "content": text[:200],
-        }, ensure_ascii=False)
+        return json.dumps(
+            {
+                "structured": True,
+                "schema": schema.__name__ if hasattr(schema, "__name__") else str(schema),
+                "content": text[:200],
+            },
+            ensure_ascii=False,
+        )
 
     def get_bridge_metrics(self) -> Dict[str, Any]:
         return {
@@ -464,7 +490,18 @@ class AgentFieldBridge:
                 "ipfs_enabled": self.config.enable_ipfs,
                 "nostr_enabled": self.config.enable_nostr,
             },
-            "cross_links": ["939", "951", "952", "954", "972", "972.1", "989.x", "989.y.3", "966", "970"],
+            "cross_links": [
+                "939",
+                "951",
+                "952",
+                "954",
+                "972",
+                "972.1",
+                "989.x",
+                "989.y.3",
+                "966",
+                "970",
+            ],
             "deities": ["Hermes", "Athena", "Themis", "Hephaestus", "Hecate", "Mnemosyne", "Iris"],
             "odometer": "∞.Ω.∇+++.989.y.4.1",
         }
@@ -474,7 +511,9 @@ class AgentFieldBridge:
         lines = []
         lines.append("╔" + "═" * 68 + "╗")
         lines.append("║  ARKHE CATHEDRAL — AGENTFIELD-BRIDGE (989.y.4)" + " " * 18 + "║")
-        lines.append("║  'Hermes conecta; Athena traduz; Themis valida; Hephaestus forja'" + " " * 2 + "║")
+        lines.append(
+            "║  'Hermes conecta; Athena traduz; Themis valida; Hephaestus forja'" + " " * 2 + "║"
+        )
         lines.append("╠" + "═" * 68 + "╣")
         lines.append(f"  Seal: {self.SEAL}")
         lines.append(f"  Status: CANONIZED_PROVISIONAL | Bridge: {m['status']}")
@@ -510,6 +549,7 @@ class AgentFieldBridge:
 # =====================================================================
 # DEMONSTRAÇÃO
 # =====================================================================
+
 
 async def demo():
     print("=" * 70)

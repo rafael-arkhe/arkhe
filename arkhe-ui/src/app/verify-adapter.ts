@@ -36,6 +36,7 @@ export {
   type OvbPhaseKey,
   type OvbPhaseReport,
   type OvbReceiptSummary,
+  type OvbVerdictKind,
   type OvbVerificationReport,
   parseOvbReport,
   parseReport,

@@ -1,8 +1,9 @@
 """Tests for Substrate 390-RAD-HARD."""
+
 import sys
+
 sys.path.insert(0, "substrates/substrate_390_rad_hard")
-from substrate_390_rad_hard import Substrate390RadHard, RadHardSiPM, RadHardFiber
-import pytest
+from substrate_390_rad_hard import RadHardFiber, RadHardSiPM, Substrate390RadHard
 
 
 class TestRadHardSiPM:

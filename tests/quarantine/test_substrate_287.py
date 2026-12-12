@@ -1,14 +1,13 @@
 import json
 
 import pytest
-
 from arkhe_global import GlobalRegionOrchestrator
 from substrate_287 import (
     ArkheBidirectionalChannel,
     ArkheBidirectionalProtocol,
-    TFQKDTemporalRouter,
     TemporalMeshOperator,
     TemporalMode,
+    TFQKDTemporalRouter,
     TimeSymmetricState,
     TimeSymmetryChannel,
 )
@@ -47,7 +46,9 @@ def test_time_symmetric_state_dimension_guard():
 
 def test_channel_establishes_offer_confirmation_and_transaction():
     channel = ArkheBidirectionalChannel(seed=42)
-    tx = channel.establish_transaction({"H": 1, "Q": 1, "M": 0.5}, {"H": 1.1, "Q": 1.2, "M": 0.6}, 0, 50)
+    tx = channel.establish_transaction(
+        {"H": 1, "Q": 1, "M": 0.5}, {"H": 1.1, "Q": 1.2, "M": 0.6}, 0, 50
+    )
     assert tx.mode == TemporalMode.TRANSACTION
     assert tx.verify_transaction()
     assert len(channel.messages) == 3
@@ -170,7 +171,9 @@ async def test_route_transaction_anchors_event():
     protocol = _protocol_with_transactions(1)
     orchestrator = GlobalRegionOrchestrator()
     router = TFQKDTemporalRouter(orchestrator, seed=42)
-    route = await router.route_transaction(protocol.channel.transactions[0], "us-east-1", "eu-west-1")
+    route = await router.route_transaction(
+        protocol.channel.transactions[0], "us-east-1", "eu-west-1"
+    )
     assert route.routing_mode == "tf_qkd_direct_temporal_anchor"
     assert route.anchor_seal
     assert len(route.canonical_seal) == 64
@@ -182,7 +185,9 @@ async def test_route_transaction_for_planned_backbone():
     protocol = _protocol_with_transactions(1)
     orchestrator = GlobalRegionOrchestrator()
     router = TFQKDTemporalRouter(orchestrator, seed=42)
-    route = await router.route_transaction(protocol.channel.transactions[0], "me-south-1", "eu-west-1")
+    route = await router.route_transaction(
+        protocol.channel.transactions[0], "me-south-1", "eu-west-1"
+    )
     assert route.routing_mode == "tf_qkd_planned_backbone_overlay"
     assert route.tf_qkd_state == "planned_or_pilot"
     assert route.retroactive
@@ -230,7 +235,11 @@ async def test_region_planner_matches_substrate_287_policy():
     orchestrator = GlobalRegionOrchestrator()
     plan = orchestrator.tf_qkd_planner.generate_deployment_plan()
     assert plan["planned_region_count"] == 3
-    assert {item["region_id"] for item in plan["regions"]} == {"af-south-1", "me-south-1", "ap-south-1"}
+    assert {item["region_id"] for item in plan["regions"]} == {
+        "af-south-1",
+        "me-south-1",
+        "ap-south-1",
+    }
 
 
 def test_protocol_final_state_can_feed_formal_verifier():

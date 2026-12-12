@@ -7,7 +7,7 @@ const meta = {
   component: FileDropzone,
   parameters: { layout: 'centered' },
   argTypes: {
-    size: { control: 'select', options: ['sm', 'md', 'lg'] },
+    size: { control: 'select', options: ['compact', 'sm', 'md', 'lg'] },
     disabled: { control: 'boolean' },
     invalid: { control: 'boolean' },
     multiple: { control: 'boolean' },
@@ -55,6 +55,6 @@ export const Disabled: Story = {
 
 export const Compacto: Story = {
   args: {
-    size: 'sm',
+    size: 'compact',
   },
 };

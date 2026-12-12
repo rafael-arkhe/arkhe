@@ -1,7 +1,6 @@
 import json
 
 import pytest
-
 from substrate_288 import (
     FIPSQuantumTemporalAuditor,
     OrbitalFederatedAutoHealing288,
@@ -99,7 +98,9 @@ def test_repeater_expansion_has_twelve_regions():
     planner = QuantumRepeaterRegionalPlanner()
     report = planner.generate_12_region_plan()
     assert report["region_count"] == 12
-    assert {"ca-central-1", "eu-central-2", "ap-northeast-3", "ap-southeast-1"}.issubset(report["regions"])
+    assert {"ca-central-1", "eu-central-2", "ap-northeast-3", "ap-southeast-1"}.issubset(
+        report["regions"]
+    )
     assert len(report["canonical_seal"]) == 64
 
 
@@ -138,7 +139,10 @@ def test_orbital_auto_healing_canonical_report_matches_decree():
     assert report["tests"]["passed"] == 8
     assert report["tests"]["total"] == 8
     assert report["tests"]["phi_c"] == 1.0
-    assert report["canonical_seal"] == "b4f014fd38fa592cf5fc8474a51599f96b2b2437e0df5697d0ed0a4c17397c7a"
+    assert (
+        report["canonical_seal"]
+        == "b4f014fd38fa592cf5fc8474a51599f96b2b2437e0df5697d0ed0a4c17397c7a"
+    )
     assert len(report["satellites"]) == 5
     assert report["healing"]["successful_actions"] == 5
     assert report["healing"]["retrocausal_actions"] == 2
@@ -158,10 +162,15 @@ def test_unified_282_287_288_report_matches_decree():
     unified = OrbitalFederatedAutoHealing288().unified_report()
     assert unified["tests"] == {"passed": 94, "total": 94}
     assert unified["global_phi_c"] == 1.0
-    assert unified["unified_seal"] == "5e9ca1d322177fa231c0ba0c679529214673c5167d1248a47a4a39593e508f1b"
+    assert (
+        unified["unified_seal"]
+        == "5e9ca1d322177fa231c0ba0c679529214673c5167d1248a47a4a39593e508f1b"
+    )
     assert unified["constitutional_invariants"]["ghost"]
 
 
 def test_orbital_auto_healing_report_json_serializable():
     engine = OrbitalFederatedAutoHealing288()
-    assert isinstance(json.dumps({"report": engine.report(), "unified": engine.unified_report()}), str)
+    assert isinstance(
+        json.dumps({"report": engine.report(), "unified": engine.unified_report()}), str
+    )

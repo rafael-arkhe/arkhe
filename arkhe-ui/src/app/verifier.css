@@ -592,12 +592,13 @@
 
 .ovb-btn--secondary {
   background-color: var(--control);
-  border-color: var(--border-strong);
+  border-color: var(--border-control);
   color: var(--text-primary);
 }
 
 .ovb-btn--secondary:hover:not(:disabled) {
   background-color: var(--control-strong);
+  border-color: var(--border-control-strong);
 }
 
 .ovb-btn--danger {

@@ -27,6 +27,13 @@ vi.mock('../src/app/updater-adapter', () => ({
 
 import { DesktopApp } from '../src/app/DesktopApp';
 
+function must<T>(value: T | null | undefined): T {
+  if (value == null) {
+    throw new Error('Expected non-null value in test');
+  }
+  return value;
+}
+
 const ATTESTATION_PAYLOAD = JSON.stringify({
   payload_b64: 'YXJ0aWZhY3QtMg==',
   payload_sha256_hex: 'a'.repeat(64),
@@ -96,7 +103,7 @@ describe('App — FileDropzone, auto-classificação e editor manual de JSON', (
     const submitButton = container.querySelector('main button[type="submit"]') as HTMLButtonElement;
     expect(submitButton.disabled).toBe(true);
 
-    const dropzone = container.querySelector('[data-slot="file-dropzone"]')!;
+    const dropzone = must(container.querySelector('[data-slot="file-dropzone"]'));
     dropFiles(dropzone, [
       new File([ATTESTATION_PAYLOAD], 'attestation.json', { type: 'application/json' }),
       new File([TRUST_ROOT_PAYLOAD], 'trust-root.json', { type: 'application/json' }),
@@ -109,7 +116,7 @@ describe('App — FileDropzone, auto-classificação e editor manual de JSON', (
     expect(container.textContent).toContain('Raiz de confiança');
     expect(submitButton.disabled).toBe(false);
 
-    const form = container.querySelector('main form')!;
+    const form = must(container.querySelector('main form'));
     act(() => {
       form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     });
@@ -123,7 +130,7 @@ describe('App — FileDropzone, auto-classificação e editor manual de JSON', (
     const { container } = render(<DesktopApp />);
     await flushAsync();
 
-    const dropzone = container.querySelector('[data-slot="file-dropzone"]')!;
+    const dropzone = must(container.querySelector('[data-slot="file-dropzone"]'));
     dropFiles(dropzone, [
       new File([ATTESTATION_PAYLOAD], 'attestation.json', { type: 'application/json' }),
       new File([TRUST_ROOT_PAYLOAD], 'trust-root.json', { type: 'application/json' }),
@@ -133,12 +140,12 @@ describe('App — FileDropzone, auto-classificação e editor manual de JSON', (
     const submitButton = container.querySelector('main button[type="submit"]') as HTMLButtonElement;
     expect(submitButton.disabled).toBe(false);
 
-    const removeAttestation = container.querySelector(
-      'button[aria-label="Remover attestation.json"]',
-    )!;
+    const removeAttestation = must(
+      container.querySelector('button[aria-label="Remover attestation.json"]'),
+    );
     click(removeAttestation);
 
-    const fileList = container.querySelector('.app-intake__files')!;
+    const fileList = must(container.querySelector('.app-intake__files'));
     expect(fileList.textContent).not.toContain('attestation.json');
     expect(fileList.textContent).toContain('trust-root.json');
     expect(container.querySelector('[data-slot="file-dropzone-status"]')?.textContent).toBe(
@@ -151,9 +158,11 @@ describe('App — FileDropzone, auto-classificação e editor manual de JSON', (
     const { container } = render(<DesktopApp />);
     await flushAsync();
 
-    const disclosureBtn = Array.from(container.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('Editar JSON manualmente'),
-    )!;
+    const disclosureBtn = must(
+      Array.from(container.querySelectorAll('button')).find((b) =>
+        b.textContent?.includes('Editar JSON manualmente'),
+      ),
+    );
     const panel = container.querySelector('#manual-json-editor') as HTMLDivElement;
 
     expect(disclosureBtn.getAttribute('aria-expanded')).toBe('false');
@@ -171,7 +180,7 @@ describe('App — FileDropzone, auto-classificação e editor manual de JSON', (
     setTextareaValue(attestationTextarea, '{"edited":true}');
     setTextareaValue(trustRootTextarea, '["abcd"]');
 
-    const form = container.querySelector('main form')!;
+    const form = must(container.querySelector('main form'));
     act(() => {
       form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     });
@@ -184,7 +193,7 @@ describe('App — FileDropzone, auto-classificação e editor manual de JSON', (
     const { container } = render(<DesktopApp />);
     await flushAsync();
 
-    const dropzone = container.querySelector('[data-slot="file-dropzone"]')!;
+    const dropzone = must(container.querySelector('[data-slot="file-dropzone"]'));
     dropFiles(dropzone, [
       new File(['PK\u0003\u0004zip'], 'pacote.ovb', { type: 'application/octet-stream' }),
     ]);
@@ -192,7 +201,7 @@ describe('App — FileDropzone, auto-classificação e editor manual de JSON', (
 
     const alert = container.querySelector('.app-intake__errors[role="alert"]');
     expect(alert).not.toBeNull();
-    expect(alert!.textContent).toContain('.ovb');
-    expect(alert!.textContent).toContain('.json');
+    expect(alert?.textContent).toContain('.ovb');
+    expect(alert?.textContent).toContain('.json');
   });
 });

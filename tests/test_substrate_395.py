@@ -1,8 +1,9 @@
 """Tests for Substrate 395: PRIMAKOFF-COMBINADO Hybrid Axion Search."""
+
 import sys
+
 sys.path.insert(0, "substrates/substrate_395")
-from substrate_395_primakoff_combinado import PrimakoffCombinado, GHOST
-import pytest
+from substrate_395_primakoff_combinado import PrimakoffCombinado
 
 
 class TestPrimakoffCombinado:
