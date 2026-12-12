@@ -21,6 +21,7 @@ pub use daemon::{
     ARKHE_EVIDENTIAL_SOCKET_ENV,
 };
 pub use mmr::{
-    record_leaf_digest, verify_mmr_consistency, verify_mmr_inclusion, Blake3Mmr, ConsistencyProof,
-    InclusionProof, MmrConsistencyProof, MmrError, MmrInclusionProof, PROFILE_ID,
+    verify_consistency_proof, verify_inclusion_proof, ConsistencyProof, InclusionProof, Mmr,
+    MmrConsistencyProof, MmrError, LEGACY_MMR_V1_PROFILE_ID, LEGACY_MMR_V1_REMOVAL_DATE,
+    PROFILE_ID,
 };
