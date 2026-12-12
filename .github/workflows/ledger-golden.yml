@@ -68,7 +68,16 @@ jobs:
         with:
           toolchain: stable
           targets: ${{ matrix.target }}
-          tools: ${{ matrix.use_cross && 'cross@0.2.5' || '' }}
+
+      - name: Install cross (aarch64-linux only)
+        if: matrix.use_cross
+        uses: taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579 # v2.91.0
+        with:
+          tool: cross@0.2.5
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
           workspaces: arkhe-monorepo/packages/arkhe-core
           cache-key: ${{ matrix.target }}
           enable-sccache: ${{ !matrix.use_cross }}
