@@ -8,7 +8,7 @@ repository.workspace = true
 description = "FI-050 — core types for the RSI iteration loop: artifacts, evaluations, checkpoints, hash-chained iteration records"
 
 [dependencies]
-arkhe-core = { path = "../arkhe-core" }
+arkhe-core = { package = "arkhe-safe-core", path = "../arkhe-safe-core" }
 serde = { workspace = true }
 thiserror = { workspace = true }
 

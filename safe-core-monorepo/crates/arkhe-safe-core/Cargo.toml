@@ -1,5 +1,5 @@
 [package]
-name = "arkhe-core"
+name = "arkhe-safe-core"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true

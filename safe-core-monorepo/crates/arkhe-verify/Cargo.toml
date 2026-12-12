@@ -19,7 +19,7 @@ arkhe-verify-wasm = { path = "../arkhe-verify-wasm" }
 # O `calibration` transporta o `TypedValue` do core como carga da decisão. É o
 # tipo que o `arkhe-core` define para "valor de domínio tipado"; redefini-lo
 # aqui criaria a chance de as duas definições divergirem.
-arkhe-core = { path = "../arkhe-core" }
+arkhe-core = { package = "arkhe-safe-core", path = "../arkhe-safe-core" }
 arkhe-crypto-pqc = { path = "../arkhe-crypto-pqc" }
 arkhe-pqc-core = { path = "../arkhe-pqc-core", default-features = false, features = ["sign", "ml-dsa-65"] }
 base64 = "0.22"
