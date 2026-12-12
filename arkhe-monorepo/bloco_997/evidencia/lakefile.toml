@@ -1,0 +1,5 @@
+name = "bloco_997_field_stability"
+defaultTargets = ["SubstrateFieldStabilityCoherence"]
+
+[[lean_lib]]
+name = "SubstrateFieldStabilityCoherence"

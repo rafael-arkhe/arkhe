@@ -9,6 +9,7 @@ description = "ARKHE-RSI JAX ensemble interference recursion scripts"
 requires-python = ">=3.10,<3.14"
 dependencies = [
     "blake3>=1.0.0,<2.0.0",
+    "cryptography>=42.0.0,<47.0.0",
     "jax>=0.10.0,<0.13.0",
     "jaxlib>=0.10.0,<0.13.0",
     "numpy>=2.0.0,<3.0.0",
@@ -21,6 +22,7 @@ plot = [
 ]
 dev = [
     "pytest>=8.0.0,<10.0.0",
+    "scipy>=1.13.0,<2.0.0",
 ]
 
 [tool.setuptools]
@@ -28,12 +30,16 @@ py-modules = [
     "arkhe_rsi_v3_0",
     "arkhe_rsi_v3_1",
     "arkhe_rsi_v3_3",
-    "check_rsi_hygiene",
+    "interference_transformer",
     "rsi_evidence",
     "validate_rsi_artifacts",
 ]
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
+testpaths = ["tests", "."]
 python_files = ["test_*.py"]
+markers = [
+    "fast: fast unit, schema, and short smoke tests",
+    "slow: longer stability, end-to-end CLI, and reproducibility tests",
+]
 

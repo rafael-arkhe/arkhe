@@ -1,0 +1,56 @@
+name: Zeno C Unit Tests & Manifest Drift Gate
+
+on:
+  workflow_call:
+  push:
+    branches: [main]
+    paths:
+      - "zeno_params.json"
+      - "zeno_params.h"
+      - "zeno_veto.c"
+      - "coherence.h"
+      - "lean-llm-agi/ZenoParams.lean"
+      - "lean-llm-agi/Percolation.lean"
+      - "tools/scripts/sync_zeno_params.py"
+      - ".github/workflows/zeno-c-tests.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "zeno_params.json"
+      - "zeno_params.h"
+      - "zeno_veto.c"
+      - "coherence.h"
+      - "lean-llm-agi/ZenoParams.lean"
+      - "lean-llm-agi/Percolation.lean"
+      - "tools/scripts/sync_zeno_params.py"
+      - ".github/workflows/zeno-c-tests.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  zeno-c-and-drift:
+    name: Zeno manifest parity & C unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Verify Zeno manifest parity (C header & Lean module)
+        run: |
+          set -euo pipefail
+          python3 tools/scripts/sync_zeno_params.py --check
+
+      - name: Build and run zeno_veto.c unit tests (C99 strict)
+        run: |
+          set -euo pipefail
+          gcc -std=c99 -Wall -Wextra -Werror -DZENO_UNIT_TEST zeno_veto.c -lm -o /tmp/zeno_veto_test
+          /tmp/zeno_veto_test

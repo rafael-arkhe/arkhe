@@ -2,7 +2,7 @@
    SubstrateFieldStabilityValidators — I532 (Fase 7 reancorada, v389.0)
    Catedral OS — Bloco 1007 (REANCORAGEM_FASE_7)
    Núcleo Lean 4 (v4.33.1), SEM Mathlib — convenção do repositório
-   (bloco 966/971/972/996: núcleos core com `omega`, `native_decide`).
+   (bloco 966/971/972/996: núcleos core com `omega`, `decide`).
 
    PONTE COM O CÓDIGO REAL (`packages/arkhe-field-stability/src/validators.rs`):
 
@@ -21,7 +21,7 @@
    (`property_quorum_boundary_extended_sets`, `property_ratio_monotone...`).
 
    Os teoremas abaixo são GERAIS (quantificados) — provados no kernel com
-   `omega`/`native_decide`/`rfl`. Nenhum `sorry` — sem dívida formal.
+   `omega`/`decide`/`rfl`. Nenhum `sorry` — sem dívida formal.
    ============================================================================ -/
 
 namespace ArkheFieldStability.Validators
@@ -47,19 +47,21 @@ def SemanticSatisfied (approved total : Nat) : Prop :=
    e `6 > 6` é falso. Teorema geral: razão igual a 2/3 implica não-quórum. -/
 theorem I532B_exact_quorum_is_not_strict (a t : Nat) (h : 3 * a = 2 * t) :
     ¬ QuorumStrict a t := by
+  unfold QuorumStrict
   omega
 
-/- I532-C — INCREMENTO MÍNIMO: se `a + 1` sanciona, `a` não sanciona.
-   A fronteira `> 2/3` admite um único limiar inteiro `⌊2t/3⌋ + 1`:
-   ultrapassá-lo exige subir ATÉ acima de 2/3 (nunca exatamente em 2/3). -/
-theorem I532C_threshold_is_minimal (a t : Nat) (hs : QuorumStrict (a + 1) t) :
-    ¬ QuorumStrict a t := by
+/- I532-C — LIMIAR INTEIRO EXATO: a fronteira `> 2/3` admite o limiar único
+   `⌊2t/3⌋ + 1`: `2*t/3 + 1` sanciona e `2*t/3` não sanciona. -/
+theorem I532C_threshold_is_minimal (t : Nat) :
+    QuorumStrict (2 * t / 3 + 1) t ∧ ¬ QuorumStrict (2 * t / 3) t := by
+  unfold QuorumStrict
   omega
 
 /- I532-D — MONOTONIA EM A (validators.rs:270-281): mais aprovações, mesmo
    total, preservam a sanção. `property_ratio_monotone_in_approved_count`. -/
 theorem I532D_monotone_approved (a a' t : Nat) (h : a ≤ a') (hs : QuorumStrict a t) :
     QuorumStrict a' t := by
+  unfold QuorumStrict at *
   omega
 
 /- I532-E — PORTÃO DO CONJUNTO MÍNIMO (validators.rs:103-108): com menos que
@@ -81,46 +83,53 @@ theorem I532F_satisfied_iff (a t : Nat) :
    a = 0, `0 > 0` é falso. -/
 theorem I532G_zero_total_never_satisfied :
     ¬ SemanticSatisfied 0 0 := by
-  native_decide
+  unfold SemanticSatisfied QuorumStrict MIN_VALIDATORS
+  decide
 
 /- ==========================================================================
-   INSTÂNCIAS DOS TESTES REAIS (validators.rs) — `native_decide`.
+   INSTÂNCIAS DOS TESTES REAIS (validators.rs) — `decide`.
    ========================================================================== -/
 
 /- I532-H1 — `three_validators_all_approve_satisfies` (validators.rs:175):
    3 validadores, 3 aprovações -> satisfeito (3·3 = 9 > 6 = 2·3). -/
 theorem I532H1_three_of_three_satisfied :
     SemanticSatisfied 3 3 := by
-  native_decide
+  unfold SemanticSatisfied QuorumStrict MIN_VALIDATORS
+  decide
 
 /- I532-H2 — `two_of_three_is_not_quorum_strict` (validators.rs:186):
    2/3 exato NÃO sanciona (6 > 6 é falso). -/
 theorem I532H2_two_of_three_not_quorum :
     ¬ SemanticSatisfied 2 3 := by
-  native_decide
+  unfold SemanticSatisfied QuorumStrict MIN_VALIDATORS
+  decide
 
 /- I532-H3 — `six_of_nine_is_boundary_not_satisfied` (validators.rs:218):
    6/9 = 2/3 exato NÃO sanciona (18 > 18 é falso). -/
 theorem I532H3_six_of_nine_not_quorum :
     ¬ SemanticSatisfied 6 9 := by
-  native_decide
+  unfold SemanticSatisfied QuorumStrict MIN_VALIDATORS
+  decide
 
 /- I532-H4 — `nine_members_seven_approve_satisfies` (validators.rs:206):
    7/9 > 2/3 (21 > 18) sanciona. -/
 theorem I532H4_seven_of_nine_satisfied :
     SemanticSatisfied 7 9 := by
-  native_decide
+  unfold SemanticSatisfied QuorumStrict MIN_VALIDATORS
+  decide
 
 /- I532-H5 — `too_few_validators_errors` (validators.rs:230): conjunto com
    2 < 3 validadores falha mesmo com 100% de aprovação. -/
 theorem I532H5_two_validators_all_approve_rejected :
     ¬ SemanticSatisfied 2 2 := by
-  native_decide
+  unfold SemanticSatisfied QuorumStrict MIN_VALIDATORS
+  decide
 
 /- I532-H6 — `empty_set_errors_and_ratio_guarded` (validators.rs:243):
    conjunto vazio (0 < 3) nunca sanciona. -/
 theorem I532H6_empty_set_rejected :
     ¬ SemanticSatisfied 0 3 := by
-  native_decide
+  unfold SemanticSatisfied QuorumStrict MIN_VALIDATORS
+  decide
 
 end ArkheFieldStability.Validators

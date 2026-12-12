@@ -3,7 +3,7 @@
    Catedral OS — Verificação formal da Ponte Lean (bloco de registo proposto:
    bloco_1009; ficheiro não registado até decisão executiva).
    Núcleo Lean 4 (v4.33.1), SEM Mathlib — convenção do repositório
-   (bloco 966/971/972/996: núcleos core com `omega`, `native_decide`, `simp`).
+   (bloco 966/971/972/996: núcleos core com `omega`, `decide`, `simp`).
 
    ORIGEM DO PLANO: parecer v492.0→v494.1 (ledger paralelo 'clareira', invariantes
    I601–I606). DECISÃO DE HONESTIDADE: os IDs I601–I606 pertencem a um ledger
@@ -135,12 +135,12 @@ def quiet_phi_e9_x1e4 : Nat := 9800
 /-- I527-A: o alvo 0.85 fica dentro da banda. -/
 theorem I527A_target_inside_gap1 :
     floor_gap1_x1e4 < target_phi_e9_x1e4 ∧ target_phi_e9_x1e4 ≤ ceiling_gap1_x1e4 := by
-  native_decide
+  decide
 
 /-- I527-B: a faixa quieta 0.98 também fica dentro da banda (ordem alvo < quieto). -/
 theorem I527B_quiet_inside_gap1 :
     target_phi_e9_x1e4 < quiet_phi_e9_x1e4 ∧ quiet_phi_e9_x1e4 ≤ ceiling_gap1_x1e4 := by
-  native_decide
+  decide
 
 /- ==========================================================================
    I528 (← I605) — FRONTEIRA DE ROBUSTEZ DO E4 (colapso 20% → Φ 0.7214)
@@ -156,7 +156,7 @@ def collapse_phi_e4_x1e4 : Nat := 7214
 /-- I528: o colapso de 20% preserva a banda (piso < 0.7214 < quieto). -/
 theorem I528_collapse_preserves_band :
     floor_gap1_x1e4 < collapse_phi_e4_x1e4 ∧ collapse_phi_e4_x1e4 < quiet_phi_e9_x1e4 := by
-  native_decide
+  decide
 
 /- ==========================================================================
    I529 (← I606) — CANALIZAÇÃO: TETO GAP-1 É EXCLUSIVO E TRANSITIVO
