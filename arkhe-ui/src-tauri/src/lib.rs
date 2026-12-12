@@ -392,6 +392,7 @@ pub fn run() {
 
     registar_comandos(tauri::Builder::default())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_hashtree_updater::init())
         .run(tauri::generate_context!())
         .expect("falha ao arrancar a janela da app Arkhe");

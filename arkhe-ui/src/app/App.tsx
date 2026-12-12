@@ -19,7 +19,6 @@ import {
 import {
   AlertCircle,
   AlertTriangle,
-  Bug,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -33,16 +32,7 @@ import {
   ShieldCheck,
   Upload,
 } from 'lucide-react';
-import {
-  type ChangeEvent,
-  type FormEvent,
-  useCallback,
-  useEffect,
-  useId,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
+import { type FormEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 
 import { type MappedError, mapVerificationError, mapWasmLoadError } from './error-mapper';
 import {
@@ -68,6 +58,9 @@ import {
 import { TrustRootDrawer } from './TrustRootDrawer';
 import { TrustRootProvider, useOptionalTrustRoots, useTrustRoots } from './TrustRootProvider';
 import { DEV_LOCAL_PRESET_ID, suggestProfileNameFromFilename } from './trust-root-store';
+import { UpdatesDrawer } from './UpdatesDrawer';
+import { UPDATE_CHECK_TIMEOUT_MS, UpdatesPanel } from './UpdatesPanel';
+import { useAppUpdater } from './useAppUpdater';
 import {
   type AttestationReport,
   loadVerify,
@@ -75,7 +68,6 @@ import {
   type TrustRootValidation,
   type VerifyApi,
 } from './verify-adapter';
-import { classifyOvbFailure } from './verify-protocol';
 
 export { UPDATE_CHECK_TIMEOUT_MS };
 
@@ -169,11 +161,26 @@ function AppWorkspace() {
   const [wasm, setWasm] = useState<WasmState>({ kind: 'loading' });
   const [wasmAttempt, setWasmAttempt] = useState(0);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [updatesDrawerOpen, setUpdatesDrawerOpen] = useState(false);
   const [trustRootValidations, setTrustRootValidations] = useState<
     Record<string, TrustRootValidation>
   >({});
   const drawerTriggerRef = useRef<HTMLElement | null>(null);
+  const updatesDrawerTriggerRef = useRef<HTMLElement | null>(null);
   const inFlightValidationsRef = useRef<Set<string>>(new Set());
+  const updater = useAppUpdater();
+
+  const openTrustRootDrawer = useCallback((trigger: HTMLElement | null) => {
+    drawerTriggerRef.current = trigger;
+    setUpdatesDrawerOpen(false);
+    setDrawerOpen(true);
+  }, []);
+
+  const openUpdatesDrawer = useCallback((trigger: HTMLElement | null) => {
+    updatesDrawerTriggerRef.current = trigger;
+    setDrawerOpen(false);
+    setUpdatesDrawerOpen(true);
+  }, []);
 
   // --- Primary workflow: Offline Verification Bundle (.ovb) ---
   const [bundleName, setBundleName] = useState<string>(DEMO_OVB_FILENAME);
@@ -362,25 +369,9 @@ function AppWorkspace() {
       if (file) {
         void loadOvbFile(file);
       }
-      void loadOvbFile(primaryFile);
     },
     [loadOvbFile],
   );
-
-  const onRestoreDemoBundle = useCallback(() => {
-    const demoBytes = getDemoOvbBytes();
-    setBundleName(DEMO_OVB_FILENAME);
-    setOriginalBundleBytes(demoBytes);
-    setActiveBundleBytes(demoBytes);
-    setIsTampered(false);
-    setOvbError(null);
-    setOvbMultiFileNotice(null);
-    if (wasm.kind === 'ready') {
-      runOvbVerification(wasm.api, demoBytes);
-    } else {
-      setOvbReport(null);
-    }
-  }, [wasm, runOvbVerification]);
 
   const onReverifyBundle = useCallback(() => {
     if (wasm.kind !== 'ready' || ovbVerifying) return;
@@ -840,6 +831,31 @@ function AppWorkspace() {
           <div className="ovb-topbar__right">
             <button
               type="button"
+              className={`ovb-update-pill ${updater.hasUpdateAvailable ? 'ovb-update-pill--available' : ''}`}
+              data-testid="updates-topbar-trigger"
+              aria-haspopup="dialog"
+              aria-expanded={updatesDrawerOpen}
+              aria-label={catalog.app.updatesDrawer.topbarAriaLabel(
+                updater.currentVersion,
+                updater.hasUpdateAvailable,
+              )}
+              onClick={(event) => openUpdatesDrawer(event.currentTarget)}
+            >
+              {updater.hasUpdateAvailable && (
+                <span
+                  className="ovb-update-pill__dot"
+                  data-testid="updates-topbar-indicator"
+                  aria-hidden="true"
+                />
+              )}
+              <span className="ovb-update-pill__text">
+                {updater.hasUpdateAvailable
+                  ? catalog.app.updatesDrawer.topbarAvailableLabel(updater.currentVersion)
+                  : catalog.app.updatesDrawer.topbarLabel(updater.currentVersion)}
+              </span>
+            </button>
+            <button
+              type="button"
               className="ovb-trust-pill"
               data-testid="trust-root-topbar-trigger"
               aria-haspopup="dialog"
@@ -891,8 +907,12 @@ function AppWorkspace() {
         <section className="ovb-header">
           <div className="ovb-header__row">
             <div className="ovb-header__titles">
-              <h1 className="ovb-header__title">{catalog.app.ovb.title}</h1>
-              <p className="ovb-header__subtitle">{catalog.app.ovb.subtitle}</p>
+              <h1 className="ovb-header__title">
+                {mode === 'updates' ? catalog.app.workflows.updates.title : catalog.app.ovb.title}
+              </h1>
+              <p className="ovb-header__subtitle">
+                {mode === 'updates' ? catalog.app.workflows.updates.lede : catalog.app.ovb.subtitle}
+              </p>
             </div>
             <div className="ovb-header__badges" role="status" aria-live="polite">
               <StatusBadge
@@ -932,82 +952,88 @@ function AppWorkspace() {
         {mode === 'ovb' ? (
           <>
             {/* Top Card: .ovb Drag-and-Drop Dropzone */}
-            <Card padding="lg" className="ovb-panel">
-              <CardHeader className="ovb-panel__header">
-                <CardTitle as="h2">{catalog.app.ovb.bundleCardTitle}</CardTitle>
-                <span className="ovb-mono-muted">{catalog.app.ovb.bundleFormatTag}</span>
-              </CardHeader>
-              <CardContent>
-                {isSampleBundle && (
-                  <div className="ovb-sample-banner" data-testid="ovb-sample-banner" role="status">
-                    <div className="ovb-sample-banner__content">
-                      <Info size={16} strokeWidth={1.75} aria-hidden="true" />
-                      <span>{catalog.app.ovb.sampleNotice(bundleName)}</span>
+            <section ref={ovbDropzoneCardRef}>
+              <Card padding="lg" className="ovb-panel">
+                <CardHeader className="ovb-panel__header">
+                  <CardTitle as="h2">{catalog.app.ovb.bundleCardTitle}</CardTitle>
+                  <span className="ovb-mono-muted">{catalog.app.ovb.bundleFormatTag}</span>
+                </CardHeader>
+                <CardContent>
+                  {isSampleBundle && (
+                    <div
+                      className="ovb-sample-banner"
+                      data-testid="ovb-sample-banner"
+                      role="status"
+                    >
+                      <div className="ovb-sample-banner__content">
+                        <Info size={16} strokeWidth={1.75} aria-hidden="true" />
+                        <span>{catalog.app.ovb.sampleNotice(bundleName)}</span>
+                      </div>
+                      <button
+                        type="button"
+                        className="ovb-sample-banner__btn"
+                        data-testid="btn-upload-sample-banner"
+                        onClick={() =>
+                          ovbDropzoneCardRef.current
+                            ?.querySelector<HTMLInputElement>('input[type="file"]')
+                            ?.click()
+                        }
+                      >
+                        {catalog.app.ovb.sampleUploadButton}
+                      </button>
                     </div>
+                  )}
+
+                  <div className="ovb-bundle-meta">
+                    <div className="ovb-bundle-meta__icon" aria-hidden="true">
+                      <Package size={20} strokeWidth={1.75} />
+                    </div>
+                    <span className="ovb-mono-strong" data-testid="ovb-bundle-summary">
+                      {bundleName} ({formatBundleSize(activeBundleBytes.length)} · {receiptCount}{' '}
+                      {catalog.app.ovb.receiptsUnit})
+                    </span>
+                    {isSampleBundle && (
+                      <span
+                        className="ovb-pill ovb-pill--compact ovb-pill--sample"
+                        data-testid="ovb-sample-badge"
+                      >
+                        {catalog.app.ovb.sampleBadge}
+                      </span>
+                    )}
+                  </div>
+
+                  <FileDropzone
+                    accept=".ovb,.zip,application/zip"
+                    multiple={false}
+                    data-testid="ovb-dropzone"
+                    label={catalog.app.ovb.dropHint}
+                    buttonLabel={catalog.app.ovb.loadAnotherButton}
+                    invalid={ovbError !== null}
+                    onFilesSelected={onOvbFilesSelected}
+                  />
+
+                  <div className="ovb-bundle-actions">
                     <button
                       type="button"
-                      className="ovb-sample-banner__btn"
-                      data-testid="btn-upload-sample-banner"
-                      onClick={() =>
-                        ovbDropzoneCardRef.current
-                          ?.querySelector<HTMLInputElement>('input[type="file"]')
-                          ?.click()
-                      }
+                      className="ovb-btn ovb-btn--primary ovb-btn--full"
+                      data-testid="btn-reverify-ovb"
+                      disabled={wasm.kind !== 'ready' || ovbVerifying}
+                      onClick={onReverifyBundle}
                     >
-                      {catalog.app.ovb.sampleUploadButton}
+                      <RefreshCw size={16} strokeWidth={1.75} aria-hidden="true" />
+                      <span>{catalog.app.ovb.reverifyButton}</span>
                     </button>
                   </div>
-                )}
 
-                <div className="ovb-bundle-meta">
-                  <div className="ovb-bundle-meta__icon" aria-hidden="true">
-                    <Package size={20} strokeWidth={1.75} />
-                  </div>
-                  <span className="ovb-mono-strong" data-testid="ovb-bundle-summary">
-                    {bundleName} ({formatBundleSize(activeBundleBytes.length)} · {receiptCount}{' '}
-                    {catalog.app.ovb.receiptsUnit})
-                  </span>
-                  {isSampleBundle && (
-                    <span
-                      className="ovb-pill ovb-pill--compact ovb-pill--sample"
-                      data-testid="ovb-sample-badge"
-                    >
-                      {catalog.app.ovb.sampleBadge}
-                    </span>
+                  {ovbError !== null && (
+                    <p className="ovb-error-banner" role="alert">
+                      <AlertCircle size={16} strokeWidth={1.75} aria-hidden="true" />
+                      <span>{ovbError.summary}</span>
+                    </p>
                   )}
-                </div>
-
-                <FileDropzone
-                  accept=".ovb,.zip,application/zip"
-                  multiple={false}
-                  data-testid="ovb-dropzone"
-                  label={catalog.app.ovb.dropHint}
-                  buttonLabel={catalog.app.ovb.loadAnotherButton}
-                  invalid={ovbError !== null}
-                  onFilesSelected={onOvbFilesSelected}
-                />
-
-                <div className="ovb-bundle-actions">
-                  <button
-                    type="button"
-                    className="ovb-btn ovb-btn--primary ovb-btn--full"
-                    data-testid="btn-reverify-ovb"
-                    disabled={wasm.kind !== 'ready' || ovbVerifying}
-                    onClick={onReverifyBundle}
-                  >
-                    <RefreshCw size={16} strokeWidth={1.75} aria-hidden="true" />
-                    <span>{catalog.app.ovb.reverifyButton}</span>
-                  </button>
-                </div>
-
-                {ovbError !== null && (
-                  <p className="ovb-error-banner" role="alert">
-                    <AlertCircle size={16} strokeWidth={1.75} aria-hidden="true" />
-                    <span>{ovbError.summary}</span>
-                  </p>
-                )}
-              </CardContent>
-            </Card>
+                </CardContent>
+              </Card>
+            </section>
 
             {/* Two-Column Results Area (8/4 Split) */}
             <section className="ovb-grid">
@@ -1140,70 +1166,52 @@ function AppWorkspace() {
               </section>
             )}
 
+            <section className="ovb-grid">
+              {/* Left Column: 10-Phase Verification Checklist */}
+              {verificationResultCard}
+
               {/* Right Column: Tamper Controls + Cryptographic Metadata */}
               <aside className="ovb-grid__side">
-                <div className="ovb-card" data-testid="tamper-lab-card">
-                  <div className="ovb-card__header">
-                    <h2 className="ovb-card__title">{catalog.app.ovb.bundleCardTitle}</h2>
+                <Card padding="lg" className="ovb-panel" data-testid="tamper-lab-card">
+                  <CardHeader className="ovb-panel__header">
+                    <CardTitle as="h2">{catalog.app.ovb.tamperTitle}</CardTitle>
                     <span className="ovb-mono-muted">{catalog.app.ovb.bundleFormatTag}</span>
-                  </div>
+                  </CardHeader>
+                  <CardContent className="ovb-panel__stack">
+                    <p className="ovb-text-muted">
+                      {catalog.app.ovb.tamperDescription(selectedReceiptNumber)}
+                    </p>
 
-                  {isSampleBundle && (
-                    <div
-                      className="ovb-sample-banner"
-                      data-testid="ovb-sample-banner"
-                      role="status"
-                    >
-                      <div className="ovb-sample-banner__content">
-                        <Info size={16} strokeWidth={1.75} aria-hidden="true" />
-                        <span>{catalog.app.ovb.sampleNotice(bundleName)}</span>
-                      </div>
-                      <button
-                        type="button"
-                        className="ovb-sample-banner__btn"
-                        data-testid="btn-upload-sample-banner"
-                        onClick={() => {
-                          ovbDropzoneContainerRef.current
-                            ?.querySelector<HTMLInputElement>('input[type="file"]')
-                            ?.click();
-                        }}
-                      >
-                        {catalog.app.ovb.sampleUploadButton}
-                      </button>
-                    </div>
-                  )}
-
-                  <div className="ovb-bundle-meta">
-                    <div className="ovb-bundle-meta__icon" aria-hidden="true">
-                      <Package size={20} strokeWidth={1.75} />
-                    </div>
-                    <div className="ovb-dropzone__summary-row">
-                      <span className="ovb-mono-strong" data-testid="ovb-bundle-summary">
-                        {bundleName} ({formatBundleSize(activeBundleBytes.length)} · {receiptCount}{' '}
-                        {catalog.app.ovb.receiptsUnit})
-                      </span>
-                      {isSampleBundle && (
-                        <span
-                          className="ovb-pill ovb-pill--compact ovb-pill--sample"
-                          data-testid="ovb-sample-badge"
+                    {hasReceipts && (
+                      <div className="app-form__field">
+                        <label htmlFor={tamperReceiptSelectId} className="ovb-text-muted">
+                          {catalog.app.ovb.tamperReceiptSelectLabel}
+                        </label>
+                        <select
+                          id={tamperReceiptSelectId}
+                          className="ovb-trust-input"
+                          data-testid="tamper-receipt-select"
+                          value={effectiveReceiptIndex}
+                          onChange={(event) => setSelectedReceiptIndex(Number(event.target.value))}
                         >
-                          {catalog.app.ovb.sampleBadge}
-                        </span>
-                      )}
-                    </div>
-                  </div>
+                          {receipts.map((receipt) => {
+                            const num = String(receipt.index + 1).padStart(2, '0');
+                            return (
+                              <option key={receipt.index} value={receipt.index}>
+                                #{num} · {shortenReceiptDigest(receipt.blake3Hex)}
+                              </option>
+                            );
+                          })}
+                        </select>
+                      </div>
+                    )}
 
-                  <div ref={ovbDropzoneContainerRef}>
-                    <FileDropzone
-                      accept=".ovb,.zip,application/zip"
-                      multiple={false}
-                      data-testid="ovb-dropzone"
-                      label={catalog.app.ovb.dropHint}
-                      buttonLabel={catalog.app.ovb.loadAnotherButton}
-                      invalid={ovbError !== null}
-                      onFilesSelected={onOvbFilesSelected}
-                    />
-                  </div>
+                    {isSelectedReceiptTampered && (
+                      <p className="ovb-error-banner" role="status">
+                        <AlertTriangle size={15} strokeWidth={1.75} aria-hidden="true" />
+                        <span>{catalog.app.ovb.tamperByteAltered}</span>
+                      </p>
+                    )}
 
                     <Button
                       type="button"
@@ -1244,6 +1252,8 @@ function AppWorkspace() {
               </aside>
             </section>
           </>
+        ) : mode === 'updates' ? (
+          <UpdatesPanel />
         ) : (
           /* Secondary Mode: Legacy 4-stage JSON Attestation Verification */
           <section className="ovb-legacy">
@@ -1425,7 +1435,7 @@ function AppWorkspace() {
                 </CardContent>
               </Card>
             )}
-          </>
+          </section>
         )}
       </main>
 
@@ -1437,6 +1447,13 @@ function AppWorkspace() {
         onEnsureValidated={ensureTrustRootValidated}
         onClose={() => setDrawerOpen(false)}
         returnFocusRef={drawerTriggerRef}
+      />
+
+      <UpdatesDrawer
+        open={updatesDrawerOpen}
+        updater={updater}
+        onClose={() => setUpdatesDrawerOpen(false)}
+        returnFocusRef={updatesDrawerTriggerRef}
       />
     </div>
   );

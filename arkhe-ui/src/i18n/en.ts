@@ -252,9 +252,30 @@ export const EN: MessageCatalog = {
       installedBadge: 'Installed',
       installedRestartNotice: (version: string) =>
         `Update to version ${version} installed. Restart the application manually to run the new version.`,
+      restartNowButton: 'Restart now',
+      restartingLabel: 'Restarting…',
+      restartFailedNotice:
+        'Could not restart automatically. Please restart the application manually to run the new version.',
       installFailedTitle: 'Could not install the update',
       installFailedDetailsAriaLabel: 'Technical details — update installation',
       installUnavailable: 'Installing updates is only available in the desktop application.',
+    },
+    updatesDrawer: {
+      topbarLabel: (version: string) => `v${version}`,
+      topbarAvailableLabel: (version: string) => `v${version} · Update available`,
+      topbarAriaLabel: (version: string, available: boolean) =>
+        available
+          ? `Version ${version}, update available. Open updates drawer`
+          : `Version ${version}. Open updates drawer`,
+      subtitleDesktop: (version: string) => `Desktop app · v${version}`,
+      subtitleBrowser: (version: string) => `Browser runtime · v${version}`,
+      closeAriaLabel: 'Close updates drawer',
+      checkOnStartupLabel: 'Check for updates on startup',
+      checkNowButton: 'Check now',
+      idleTitle: 'On-demand update checks',
+      idleDescription:
+        'No network requests are made automatically. Click Check now or enable startup checks to look for new releases.',
+      releaseNotesLabel: 'Release notes',
     },
     technicalDetails: {
       toggleLabel: 'Technical details',

@@ -254,9 +254,30 @@ export const PT_BR: MessageCatalog = {
       installedBadge: 'Instalada',
       installedRestartNotice: (version: string) =>
         `Atualização para a versão ${version} instalada. Reinicie o aplicativo manualmente para executar a nova versão.`,
+      restartNowButton: 'Reiniciar agora',
+      restartingLabel: 'Reiniciando…',
+      restartFailedNotice:
+        'Não foi possível reiniciar automaticamente. Reinicie o aplicativo manualmente para executar a nova versão.',
       installFailedTitle: 'Não foi possível instalar a atualização',
       installFailedDetailsAriaLabel: 'Detalhes técnicos — instalação da atualização',
       installUnavailable: 'A instalação de atualizações só está disponível no aplicativo desktop.',
+    },
+    updatesDrawer: {
+      topbarLabel: (version: string) => `v${version}`,
+      topbarAvailableLabel: (version: string) => `v${version} · Atualização disponível`,
+      topbarAriaLabel: (version: string, available: boolean) =>
+        available
+          ? `Versão ${version}, atualização disponível. Abrir painel de atualizações`
+          : `Versão ${version}. Abrir painel de atualizações`,
+      subtitleDesktop: (version: string) => `Aplicativo desktop · v${version}`,
+      subtitleBrowser: (version: string) => `Navegador · v${version}`,
+      closeAriaLabel: 'Fechar painel de atualizações',
+      checkOnStartupLabel: 'Procurar atualizações ao iniciar',
+      checkNowButton: 'Verificar agora',
+      idleTitle: 'Verificação manual sob demanda',
+      idleDescription:
+        'Nenhuma conexão de rede é feita automaticamente. Clique em Verificar agora ou ative a opção ao iniciar para consultar novas versões.',
+      releaseNotesLabel: 'Notas da versão',
     },
     technicalDetails: {
       toggleLabel: 'Detalhes técnicos',
