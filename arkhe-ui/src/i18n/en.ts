@@ -266,7 +266,6 @@ export const EN: MessageCatalog = {
       navAriaLabel: 'Verification modes',
       topbarShieldTitle: 'Offline cryptographic verification',
       navVerifier: 'Offline Verifier',
-      navSwitchMode: 'Switch Mode',
       title: 'Arkhe Offline Verification',
       subtitle: 'Local cryptographic verification in WebAssembly with zero server calls.',
       wasmReady: 'WASM verifier: ready',

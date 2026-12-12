@@ -392,24 +392,6 @@ export function App() {
               <span className="ovb-brand__dot" aria-hidden="true" />
               <span className="ovb-brand__name">{catalog.shell.brand}</span>
             </div>
-            <nav className="ovb-nav" aria-label={catalog.app.ovb.navAriaLabel}>
-              <button
-                type="button"
-                className={`ovb-nav__item ${mode === 'ovb' ? 'ovb-nav__item--active' : ''}`}
-                aria-current={mode === 'ovb' ? 'page' : undefined}
-                onClick={() => setMode('ovb')}
-              >
-                {catalog.app.ovb.navVerifier}
-              </button>
-              <button
-                type="button"
-                className={`ovb-nav__item ${mode === 'legacy-json' ? 'ovb-nav__item--active' : ''}`}
-                aria-current={mode === 'legacy-json' ? 'page' : undefined}
-                onClick={() => setMode(mode === 'ovb' ? 'legacy-json' : 'ovb')}
-              >
-                {catalog.app.ovb.navSwitchMode}
-              </button>
-            </nav>
           </div>
           <div className="ovb-topbar__right">
             <span className="ovb-topbar__icon" title={catalog.app.ovb.topbarShieldTitle}>
@@ -700,7 +682,7 @@ export function App() {
 
                 {/* Cryptographic Metadata Card */}
                 <div className="ovb-card">
-                  <h3 className="ovb-card__eyebrow">{catalog.app.ovb.metadataTitle}</h3>
+                  <h2 className="ovb-card__eyebrow">{catalog.app.ovb.metadataTitle}</h2>
                   <dl className="ovb-meta-list">
                     <div className="ovb-meta-list__row">
                       <dt className="ovb-text-muted">{catalog.app.ovb.metadataBundleId}</dt>
@@ -813,7 +795,7 @@ export function App() {
 
             {legacyFailure && (
               <div className="ovb-card ovb-card--error" role="alert">
-                <h3 className="ovb-card__title">{catalog.app.verificationFailureCard.title}</h3>
+                <h2 className="ovb-card__title">{catalog.app.verificationFailureCard.title}</h2>
                 <p className="ovb-text-muted">{legacyFailure.summary}</p>
               </div>
             )}

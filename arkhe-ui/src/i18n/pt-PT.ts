@@ -269,7 +269,6 @@ export const PT_PT: MessageCatalog = {
       navAriaLabel: 'Modos de verificação',
       topbarShieldTitle: 'Verificação criptográfica local',
       navVerifier: 'Verificador Local',
-      navSwitchMode: 'Alternar Modo',
       title: 'Verificação Local Arkhe',
       subtitle: 'Verificação criptográfica local em WebAssembly sem chamadas a servidores.',
       wasmReady: 'verificador WASM: pronto',
