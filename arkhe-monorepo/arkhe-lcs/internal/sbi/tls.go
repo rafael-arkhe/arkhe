@@ -66,15 +66,28 @@ func InitMTLS(certFile, keyFile, caFile string) error {
 	return initErr
 }
 
-// ServerTLSConfig builds the server-side TLS config forcing HTTP/2 via ALPN.
+// ServerTLSConfig builds the server-side TLS config enforcing mutual TLS and
+// advertising HTTP/2 via ALPN.
 func ServerTLSConfig() (*tls.Config, error) {
 	client := GetTLSConfig()
 	if client == nil || len(client.Certificates) == 0 {
 		return nil, errors.New("sbi: mTLS not initialized (no server certificate)")
 	}
+	if client.RootCAs == nil {
+		return nil, errors.New("sbi: mTLS not initialized (no CA pool)")
+	}
 	return &tls.Config{
 		Certificates: client.Certificates,
-		NextProtos:   []string{"h2"},
+		ClientAuth:   tls.RequireAndVerifyClientCert,
+		ClientCAs:    client.RootCAs,
+		NextProtos:   []string{"h2", "http/1.1"},
 		MinVersion:   tls.VersionTLS12,
 	}, nil
+}
+
+// resetTLS resets the process-wide TLS state for isolated unit tests.
+func resetTLS() {
+	tlsOnce = sync.Once{}
+	tlsConf = nil
+	tlsErr = nil
 }
