@@ -5,21 +5,12 @@ import {
   CardContent,
   CardHeader,
   CardTitle,
+  TechnicalDetails,
   Textarea,
   useLocale,
 } from '@arkhe/ui';
-import {
-  AlertCircle,
-  Check,
-  ChevronDown,
-  ChevronRight,
-  Copy,
-  FileCode2,
-  FolderOpen,
-  ShieldCheck,
-  Upload,
-} from 'lucide-react';
-import { type FormEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { AlertCircle, Check, Copy, FileCode2, FolderOpen, ShieldCheck, Upload } from 'lucide-react';
+import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { mapGgufError } from './error-mapper';
 import { formatByteCount, formatLocaleCount } from './formatters';
@@ -80,9 +71,6 @@ export function GgufWorkspace({ onOpenTrustRoots }: GgufWorkspaceProps) {
   const mountedRef = useRef(true);
   const inspectSeqRef = useRef(0);
   const attestSeqRef = useRef(0);
-
-  const inspectDetailsId = useId();
-  const headerDetailsId = useId();
 
   useEffect(() => {
     mountedRef.current = true;
@@ -439,37 +427,20 @@ export function GgufWorkspace({ onOpenTrustRoots }: GgufWorkspaceProps) {
           </dl>
 
           {inspectionResult.inspection.header.error && (
-            <div className="app-tech-details">
+            <div className="app-failure__body">
               <p className="app-result__cause">
                 <strong className="app-result__cause-term">
                   {inspectionCard.headerCauseLabel}
                 </strong>{' '}
                 {inspectionResult.inspection.header.error}
               </p>
-              <button
-                type="button"
-                className="app-tech-details__trigger"
-                aria-expanded={headerDetailsOpen}
-                aria-controls={headerDetailsId}
-                onClick={() => setHeaderDetailsOpen((open) => !open)}
-              >
-                {headerDetailsOpen ? (
-                  <ChevronDown size={14} strokeWidth={2} aria-hidden="true" />
-                ) : (
-                  <ChevronRight size={14} strokeWidth={2} aria-hidden="true" />
-                )}
-                <span>{technicalDetails.toggleLabel}</span>
-              </button>
-              <section
-                id={headerDetailsId}
-                className="app-tech-details__panel"
-                aria-label={inspectionCard.headerDetailsAriaLabel}
-                hidden={!headerDetailsOpen}
-              >
-                <pre className="app-failure__detail">
-                  {inspectionResult.inspection.header.error}
-                </pre>
-              </section>
+              <TechnicalDetails
+                toggleLabel={technicalDetails.toggleLabel}
+                ariaLabel={inspectionCard.headerDetailsAriaLabel}
+                detail={inspectionResult.inspection.header.error}
+                open={headerDetailsOpen}
+                onToggle={() => setHeaderDetailsOpen((open) => !open)}
+              />
             </div>
           )}
         </section>
@@ -504,30 +475,13 @@ export function GgufWorkspace({ onOpenTrustRoots }: GgufWorkspaceProps) {
               <div className="app-failure__body">
                 <p className="app-result__cause">{mapped.summary}</p>
                 <p className="app-error-hint">{mapped.hint}</p>
-                <div className="app-tech-details">
-                  <button
-                    type="button"
-                    className="app-tech-details__trigger"
-                    aria-expanded={inspectDetailsOpen}
-                    aria-controls={inspectDetailsId}
-                    onClick={() => setInspectDetailsOpen((open) => !open)}
-                  >
-                    {inspectDetailsOpen ? (
-                      <ChevronDown size={14} strokeWidth={2} aria-hidden="true" />
-                    ) : (
-                      <ChevronRight size={14} strokeWidth={2} aria-hidden="true" />
-                    )}
-                    <span>{technicalDetails.toggleLabel}</span>
-                  </button>
-                  <section
-                    id={inspectDetailsId}
-                    className="app-tech-details__panel"
-                    aria-label={inspectionCard.failedDetailsAriaLabel}
-                    hidden={!inspectDetailsOpen}
-                  >
-                    <pre className="app-failure__detail">{mapped.rawDetail}</pre>
-                  </section>
-                </div>
+                <TechnicalDetails
+                  toggleLabel={technicalDetails.toggleLabel}
+                  ariaLabel={inspectionCard.failedDetailsAriaLabel}
+                  detail={mapped.rawDetail}
+                  open={inspectDetailsOpen}
+                  onToggle={() => setInspectDetailsOpen((open) => !open)}
+                />
               </div>
             </section>
           );

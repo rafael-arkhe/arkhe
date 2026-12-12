@@ -1,6 +1,6 @@
-import { Input, Textarea, useLocale } from '@arkhe/ui';
+import { HiddenFileTrigger, Input, Textarea, useLocale } from '@arkhe/ui';
 import { ChevronRight } from 'lucide-react';
-import { type ChangeEvent, useCallback, useId, useRef, useState } from 'react';
+import { type ChangeEvent, useCallback, useId, useState } from 'react';
 
 import {
   buildExportFilename,
@@ -62,7 +62,6 @@ export function TrustRootSelector({
   const selectId = useId();
   const nameInputId = useId();
   const manualPanelId = useId();
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [manualOpen, setManualOpen] = useState(false);
   const [inlineMode, setInlineMode] = useState<InlineMode>('none');
@@ -219,25 +218,24 @@ export function TrustRootSelector({
         </div>
 
         <div className="app-trust-root__actions">
-          <input
-            ref={fileInputRef}
-            type="file"
+          <HiddenFileTrigger
             accept=".json,application/json"
-            className="app-trust-root__file-input"
-            aria-label={picker.importButton}
-            data-testid="trust-root-import-input"
+            inputTestId="trust-root-import-input"
             onChange={(e) => {
               void handleImportFileChange(e);
             }}
-          />
-          <button
-            type="button"
-            className="app-trust-root__action-btn"
-            data-testid="trust-root-import-btn"
-            onClick={() => fileInputRef.current?.click()}
           >
-            {picker.importButton}
-          </button>
+            {({ open }) => (
+              <button
+                type="button"
+                className="app-trust-root__action-btn"
+                data-testid="trust-root-import-btn"
+                onClick={open}
+              >
+                {picker.importButton}
+              </button>
+            )}
+          </HiddenFileTrigger>
           <button
             type="button"
             className="app-trust-root__action-btn"

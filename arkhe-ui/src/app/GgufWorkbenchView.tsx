@@ -1,4 +1,12 @@
-import { Badge, Button, FileDropzone, StatusBadge, Textarea, useLocale } from '@arkhe/ui';
+import {
+  Badge,
+  Button,
+  FileDropzone,
+  ScrollableRegion,
+  StatusBadge,
+  Textarea,
+  useLocale,
+} from '@arkhe/ui';
 import {
   AlertCircle,
   AlertTriangle,
@@ -668,7 +676,11 @@ export function GgufWorkbenchView({
                   ) : filteredMetadata.length === 0 ? (
                     <p className="gguf-metadata__empty">{wb.metadataNoMatch}</p>
                   ) : (
-                    <div className="gguf-table-wrap">
+                    <ScrollableRegion
+                      as="div"
+                      className="gguf-table-wrap"
+                      ariaLabel={wb.tabMetadataKv}
+                    >
                       <table className="gguf-kv-table" data-testid="gguf-kv-table">
                         <thead>
                           <tr>
@@ -702,7 +714,7 @@ export function GgufWorkbenchView({
                           ))}
                         </tbody>
                       </table>
-                    </div>
+                    </ScrollableRegion>
                   )}
                 </div>
               )}

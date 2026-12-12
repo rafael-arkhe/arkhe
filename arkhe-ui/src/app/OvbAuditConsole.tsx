@@ -1,3 +1,4 @@
+import { ScrollableRegion } from '@arkhe/ui';
 import {
   AlertCircle,
   AlertTriangle,
@@ -727,7 +728,11 @@ export function OvbAuditConsole({
           )}
         </div>
 
-        <div className="ovb-table-wrap">
+        <ScrollableRegion
+          as="div"
+          className="ovb-table-wrap"
+          ariaLabel={catalog.app.ovb.receiptsTableAriaLabel}
+        >
           {!report ? (
             <p className="ovb-empty-state">{catalog.app.ovb.noReportPlaceholder}</p>
           ) : filteredReceipts.length === 0 ? (
@@ -852,7 +857,7 @@ export function OvbAuditConsole({
               </tbody>
             </table>
           )}
-        </div>
+        </ScrollableRegion>
       </div>
 
       {/* Panel 3: Cryptographic Metadata */}
@@ -993,9 +998,13 @@ export function OvbAuditConsole({
           {!report ? (
             <p className="ovb-empty-state">{catalog.app.ovb.noReportPlaceholder}</p>
           ) : (
-            <pre className="ovb-json-pre">
+            <ScrollableRegion
+              as="pre"
+              className="ovb-json-pre"
+              ariaLabel={catalog.app.ovb.rawJsonTitle}
+            >
               <code data-testid="ovb-raw-json-code">{rawJson}</code>
-            </pre>
+            </ScrollableRegion>
           )}
         </div>
       </div>

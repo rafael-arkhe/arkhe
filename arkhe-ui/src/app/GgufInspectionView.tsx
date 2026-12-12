@@ -3,6 +3,7 @@ import {
   Button,
   FileDropzone,
   Input,
+  TechnicalDetails,
   Textarea,
   useLiveAnnouncer,
   useLocale,
@@ -13,8 +14,6 @@ import {
   Box,
   Check,
   CheckCircle2,
-  ChevronDown,
-  ChevronRight,
   Copy,
   FileText,
   FolderOpen,
@@ -63,64 +62,6 @@ function extractFileName(filePath: string): string {
   const normalized = filePath.replace(/\\/g, '/').trim();
   const segments = normalized.split('/').filter((segment) => segment.length > 0);
   return segments[segments.length - 1] ?? normalized;
-}
-
-interface TechnicalDetailsProps {
-  toggleLabel: string;
-  ariaLabel: string;
-  rawDetail: string;
-  open: boolean;
-  onToggle: () => void;
-  testIdPrefix: string;
-}
-
-function TechnicalDetails({
-  toggleLabel,
-  ariaLabel,
-  rawDetail,
-  open,
-  onToggle,
-  testIdPrefix,
-}: TechnicalDetailsProps) {
-  const panelId = useId();
-  return (
-    <div className="app-tech-details" data-testid={`${testIdPrefix}-details`}>
-      <button
-        type="button"
-        className="app-tech-details__trigger"
-        aria-expanded={open}
-        aria-controls={panelId}
-        data-testid={`${testIdPrefix}-details-toggle`}
-        onClick={onToggle}
-      >
-        {open ? (
-          <ChevronDown
-            size={14}
-            strokeWidth={2}
-            className="app-tech-details__chevron"
-            aria-hidden="true"
-          />
-        ) : (
-          <ChevronRight
-            size={14}
-            strokeWidth={2}
-            className="app-tech-details__chevron"
-            aria-hidden="true"
-          />
-        )}
-        <span>{toggleLabel}</span>
-      </button>
-      <section
-        id={panelId}
-        className="app-tech-details__panel"
-        aria-label={ariaLabel}
-        hidden={!open}
-        data-testid={`${testIdPrefix}-details-panel`}
-      >
-        <pre className="app-failure__detail">{rawDetail}</pre>
-      </section>
-    </div>
-  );
 }
 
 /**
@@ -626,7 +567,7 @@ export function GgufInspectionView() {
                   <TechnicalDetails
                     toggleLabel={catalog.app.technicalDetails.toggleLabel}
                     ariaLabel={inspectionCard.failedDetailsAriaLabel}
-                    rawDetail={mappedInspectionError.rawDetail}
+                    detail={mappedInspectionError.rawDetail}
                     open={inspectionDetailsOpen}
                     onToggle={() => setInspectionDetailsOpen((prev) => !prev)}
                     testIdPrefix="gguf-inspection-error"
@@ -747,7 +688,7 @@ export function GgufInspectionView() {
                     <TechnicalDetails
                       toggleLabel={catalog.app.technicalDetails.toggleLabel}
                       ariaLabel={inspectionCard.headerDetailsAriaLabel}
-                      rawDetail={inspection.header.error}
+                      detail={inspection.header.error}
                       open={headerDetailsOpen}
                       onToggle={() => setHeaderDetailsOpen((prev) => !prev)}
                       testIdPrefix="gguf-header-error"
@@ -851,7 +792,7 @@ export function GgufInspectionView() {
                   <TechnicalDetails
                     toggleLabel={catalog.app.technicalDetails.toggleLabel}
                     ariaLabel={ggufAttestation.failedDetailsAriaLabel}
-                    rawDetail={mappedAttestationError.rawDetail}
+                    detail={mappedAttestationError.rawDetail}
                     open={attestationDetailsOpen}
                     onToggle={() => setAttestationDetailsOpen((prev) => !prev)}
                     testIdPrefix="gguf-attestation-error"

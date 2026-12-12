@@ -6,20 +6,19 @@ import {
   CardHeader,
   CardTitle,
   Input,
+  TechnicalDetails,
   useLocale,
 } from '@arkhe/ui';
 import {
   AlertCircle,
   Check,
   CheckCircle2,
-  ChevronDown,
-  ChevronRight,
   Copy,
   FileCheck2,
   FolderOpen,
   Upload,
 } from 'lucide-react';
-import { type FormEvent, useCallback, useEffect, useId, useRef, useState } from 'react';
+import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 
 import { mapGgufError } from './error-mapper';
 import { formatByteCount, formatLocaleCount } from './formatters';
@@ -118,61 +117,6 @@ function CopyDigestButton({
         {copied ? copiedAnnouncement : ''}
       </span>
     </span>
-  );
-}
-
-interface TechnicalDetailsProps {
-  toggleLabel: string;
-  ariaLabel: string;
-  rawDetail: string;
-  testIdPrefix: string;
-}
-
-function TechnicalDetails({
-  toggleLabel,
-  ariaLabel,
-  rawDetail,
-  testIdPrefix,
-}: TechnicalDetailsProps) {
-  const [open, setOpen] = useState(false);
-  const panelId = useId();
-  return (
-    <div className="app-tech-details" data-testid={`${testIdPrefix}-details`}>
-      <button
-        type="button"
-        className="app-tech-details__trigger"
-        aria-expanded={open}
-        aria-controls={panelId}
-        data-testid={`${testIdPrefix}-details-toggle`}
-        onClick={() => setOpen((prev) => !prev)}
-      >
-        {open ? (
-          <ChevronDown
-            size={14}
-            strokeWidth={2}
-            className="app-tech-details__chevron"
-            aria-hidden="true"
-          />
-        ) : (
-          <ChevronRight
-            size={14}
-            strokeWidth={2}
-            className="app-tech-details__chevron"
-            aria-hidden="true"
-          />
-        )}
-        <span>{toggleLabel}</span>
-      </button>
-      <section
-        id={panelId}
-        className="app-tech-details__panel"
-        aria-label={ariaLabel}
-        hidden={!open}
-        data-testid={`${testIdPrefix}-details-panel`}
-      >
-        <pre className="app-failure__detail">{rawDetail}</pre>
-      </section>
-    </div>
   );
 }
 
@@ -606,7 +550,7 @@ export function GgufPanel({
                       <TechnicalDetails
                         toggleLabel={technicalDetails.toggleLabel}
                         ariaLabel={inspectionCard.headerDetailsAriaLabel}
-                        rawDetail={inspection.inspection.header.error}
+                        detail={inspection.inspection.header.error}
                         testIdPrefix="gguf-header-error"
                       />
                     </div>
@@ -666,7 +610,7 @@ export function GgufPanel({
                     <TechnicalDetails
                       toggleLabel={technicalDetails.toggleLabel}
                       ariaLabel={inspectionCard.failedDetailsAriaLabel}
-                      rawDetail={mapped.rawDetail}
+                      detail={mapped.rawDetail}
                       testIdPrefix="gguf-error"
                     />
                   </CardContent>

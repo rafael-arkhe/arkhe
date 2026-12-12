@@ -1,14 +1,6 @@
-import { Badge, Button, useLocale } from '@arkhe/ui';
-import {
-  AlertCircle,
-  CheckCircle2,
-  ChevronDown,
-  ChevronRight,
-  Download,
-  RefreshCw,
-  RotateCcw,
-} from 'lucide-react';
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { Badge, Button, TechnicalDetails, useLocale } from '@arkhe/ui';
+import { AlertCircle, CheckCircle2, Download, RefreshCw, RotateCcw } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { mapUpdateError } from './error-mapper';
 import { formatByteCount, formatPublishedAt } from './formatters';
@@ -37,64 +29,6 @@ function formatTimeoutDuration(timeoutMs: number): string {
     return `${timeoutMs / 1000}s`;
   }
   return `${timeoutMs}ms`;
-}
-
-interface TechnicalDetailsProps {
-  toggleLabel: string;
-  ariaLabel: string;
-  rawDetail: string;
-  open: boolean;
-  onToggle: () => void;
-  testIdPrefix: string;
-}
-
-function TechnicalDetails({
-  toggleLabel,
-  ariaLabel,
-  rawDetail,
-  open,
-  onToggle,
-  testIdPrefix,
-}: TechnicalDetailsProps) {
-  const panelId = useId();
-  return (
-    <div className="app-tech-details" data-testid={`${testIdPrefix}-details`}>
-      <button
-        type="button"
-        className="app-tech-details__trigger"
-        aria-expanded={open}
-        aria-controls={panelId}
-        data-testid={`${testIdPrefix}-details-toggle`}
-        onClick={onToggle}
-      >
-        {open ? (
-          <ChevronDown
-            size={14}
-            strokeWidth={2}
-            className="app-tech-details__chevron"
-            aria-hidden="true"
-          />
-        ) : (
-          <ChevronRight
-            size={14}
-            strokeWidth={2}
-            className="app-tech-details__chevron"
-            aria-hidden="true"
-          />
-        )}
-        <span>{toggleLabel}</span>
-      </button>
-      <section
-        id={panelId}
-        className="app-tech-details__panel"
-        aria-label={ariaLabel}
-        hidden={!open}
-        data-testid={`${testIdPrefix}-details-panel`}
-      >
-        <pre className="app-failure__detail">{rawDetail}</pre>
-      </section>
-    </div>
-  );
 }
 
 interface ReleaseFactsProps {
@@ -444,7 +378,7 @@ export function UpdatesPanel() {
           <TechnicalDetails
             toggleLabel={technicalDetails.toggleLabel}
             ariaLabel={updateResultCard.installFailedDetailsAriaLabel}
-            rawDetail={mappedInstallError.rawDetail}
+            detail={mappedInstallError.rawDetail}
             open={installDetailsOpen}
             onToggle={() => setInstallDetailsOpen((prev) => !prev)}
             testIdPrefix="install-error"
@@ -657,7 +591,7 @@ export function UpdatesPanel() {
                 <TechnicalDetails
                   toggleLabel={technicalDetails.toggleLabel}
                   ariaLabel={updateResultCard.failedDetailsAriaLabel}
-                  rawDetail={mappedError.rawDetail}
+                  detail={mappedError.rawDetail}
                   open={checkDetailsOpen}
                   onToggle={() => setCheckDetailsOpen((prev) => !prev)}
                   testIdPrefix="check-error"
