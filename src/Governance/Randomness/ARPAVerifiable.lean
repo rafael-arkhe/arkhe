@@ -14,6 +14,10 @@ namespace ARPAVerifiable
    1. TIPOS DO CONTRATO (dados puros, sem campos Prop embutidos)
 ---------------------------------------------------------------------------- -/
 
+def UINT256_MAX : Nat := 2 ^ 256 - 1
+def SEED53_MOD : Nat := 2 ^ 53
+def HIGH53_SHIFT : Nat := 2 ^ 203
+
 structure FulfillmentLog where
   requestId : Nat   -- bytes32 on-chain (0 ≤ requestId ≤ 2^256 - 1)
   randomness : Nat  -- uint256 on-chain (RandomnessFulfilled.data[0..31])

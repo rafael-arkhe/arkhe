@@ -163,7 +163,10 @@ impl PartialEq for RouteState {
 
 impl Ord for RouteState {
     fn cmp(&self, other: &Self) -> Ordering {
-        other.cost.partial_cmp(&self.cost).unwrap_or(Ordering::Equal)
+        other
+            .cost
+            .partial_cmp(&self.cost)
+            .unwrap_or(Ordering::Equal)
     }
 }
 
@@ -210,7 +213,10 @@ impl ContactPlan {
         let mut heap = BinaryHeap::new();
 
         dist[src] = current_time;
-        heap.push(RouteState { node: src, cost: current_time });
+        heap.push(RouteState {
+            node: src,
+            cost: current_time,
+        });
 
         while let Some(RouteState { node, cost }) = heap.pop() {
             if cost > dist[node] {
@@ -249,7 +255,10 @@ impl ContactPlan {
                 if new_cost < dist[other] {
                     dist[other] = new_cost;
                     prev[other] = node;
-                    heap.push(RouteState { node: other, cost: new_cost });
+                    heap.push(RouteState {
+                        node: other,
+                        cost: new_cost,
+                    });
                 }
             }
         }
@@ -315,31 +324,60 @@ mod tests {
         let mut plan = ContactPlan::new();
 
         plan.add_node(NetworkNode {
-            id: 0, name: "A".to_string(), node_type: NodeType::HotBubble,
-            position_ly: (0.0, 0.0, 0.0), buffer_cap: 100, buffer: 0,
-            failed: false, schwarzschild_radius_m: 0.0,
+            id: 0,
+            name: "A".to_string(),
+            node_type: NodeType::HotBubble,
+            position_ly: (0.0, 0.0, 0.0),
+            buffer_cap: 100,
+            buffer: 0,
+            failed: false,
+            schwarzschild_radius_m: 0.0,
         });
         plan.add_node(NetworkNode {
-            id: 1, name: "B".to_string(), node_type: NodeType::Relay,
-            position_ly: (0.5, 0.0, 0.0), buffer_cap: 100, buffer: 0,
-            failed: false, schwarzschild_radius_m: 0.0,
+            id: 1,
+            name: "B".to_string(),
+            node_type: NodeType::Relay,
+            position_ly: (0.5, 0.0, 0.0),
+            buffer_cap: 100,
+            buffer: 0,
+            failed: false,
+            schwarzschild_radius_m: 0.0,
         });
         plan.add_node(NetworkNode {
-            id: 2, name: "C".to_string(), node_type: NodeType::Gateway,
-            position_ly: (1.0, 0.0, 0.0), buffer_cap: 100, buffer: 0,
-            failed: false, schwarzschild_radius_m: 0.0,
+            id: 2,
+            name: "C".to_string(),
+            node_type: NodeType::Gateway,
+            position_ly: (1.0, 0.0, 0.0),
+            buffer_cap: 100,
+            buffer: 0,
+            failed: false,
+            schwarzschild_radius_m: 0.0,
         });
 
         plan.add_edge(NetworkEdge {
-            from: 0, to: 1, distance_ly: 0.5,
-            data_rate_bps: 1_000_000.0, packet_loss: 0.05,
-            contacts: vec![ContactWindow { start: 0.0, end: 1e9, period: 0.0 }],
+            from: 0,
+            to: 1,
+            distance_ly: 0.5,
+            data_rate_bps: 1_000_000.0,
+            packet_loss: 0.05,
+            contacts: vec![ContactWindow {
+                start: 0.0,
+                end: 1e9,
+                period: 0.0,
+            }],
             active: false,
         });
         plan.add_edge(NetworkEdge {
-            from: 1, to: 2, distance_ly: 0.5,
-            data_rate_bps: 1_000_000.0, packet_loss: 0.05,
-            contacts: vec![ContactWindow { start: 0.0, end: 1e9, period: 0.0 }],
+            from: 1,
+            to: 2,
+            distance_ly: 0.5,
+            data_rate_bps: 1_000_000.0,
+            packet_loss: 0.05,
+            contacts: vec![ContactWindow {
+                start: 0.0,
+                end: 1e9,
+                period: 0.0,
+            }],
             active: false,
         });
 
@@ -354,32 +392,61 @@ mod tests {
         let mut plan = ContactPlan::new();
 
         plan.add_node(NetworkNode {
-            id: 0, name: "A".into(), node_type: NodeType::HotBubble,
-            position_ly: (0.0, 0.0, 0.0), buffer_cap: 100, buffer: 0,
-            failed: false, schwarzschild_radius_m: 0.0,
+            id: 0,
+            name: "A".into(),
+            node_type: NodeType::HotBubble,
+            position_ly: (0.0, 0.0, 0.0),
+            buffer_cap: 100,
+            buffer: 0,
+            failed: false,
+            schwarzschild_radius_m: 0.0,
         });
         plan.add_node(NetworkNode {
-            id: 1, name: "B".into(), node_type: NodeType::Relay,
-            position_ly: (0.5, 0.0, 0.0), buffer_cap: 50, buffer: 0,
-            failed: true, schwarzschild_radius_m: 0.0,
+            id: 1,
+            name: "B".into(),
+            node_type: NodeType::Relay,
+            position_ly: (0.5, 0.0, 0.0),
+            buffer_cap: 50,
+            buffer: 0,
+            failed: true,
+            schwarzschild_radius_m: 0.0,
         });
         plan.add_node(NetworkNode {
-            id: 2, name: "C".into(), node_type: NodeType::Gateway,
-            position_ly: (1.0, 0.0, 0.0), buffer_cap: 100, buffer: 0,
-            failed: false, schwarzschild_radius_m: 0.0,
+            id: 2,
+            name: "C".into(),
+            node_type: NodeType::Gateway,
+            position_ly: (1.0, 0.0, 0.0),
+            buffer_cap: 100,
+            buffer: 0,
+            failed: false,
+            schwarzschild_radius_m: 0.0,
         });
 
         // A -> C direto (sem passar por B falho)
         plan.add_edge(NetworkEdge {
-            from: 0, to: 2, distance_ly: 1.0,
-            data_rate_bps: 500_000.0, packet_loss: 0.1,
-            contacts: vec![ContactWindow { start: 0.0, end: 1e9, period: 0.0 }],
+            from: 0,
+            to: 2,
+            distance_ly: 1.0,
+            data_rate_bps: 500_000.0,
+            packet_loss: 0.1,
+            contacts: vec![ContactWindow {
+                start: 0.0,
+                end: 1e9,
+                period: 0.0,
+            }],
             active: false,
         });
         plan.add_edge(NetworkEdge {
-            from: 0, to: 1, distance_ly: 0.5,
-            data_rate_bps: 1_000_000.0, packet_loss: 0.05,
-            contacts: vec![ContactWindow { start: 0.0, end: 1e9, period: 0.0 }],
+            from: 0,
+            to: 1,
+            distance_ly: 0.5,
+            data_rate_bps: 1_000_000.0,
+            packet_loss: 0.05,
+            contacts: vec![ContactWindow {
+                start: 0.0,
+                end: 1e9,
+                period: 0.0,
+            }],
             active: false,
         });
 
@@ -393,20 +460,37 @@ mod tests {
         let mut plan = ContactPlan::new();
 
         plan.add_node(NetworkNode {
-            id: 0, name: "A".into(), node_type: NodeType::HotBubble,
-            position_ly: (0.0, 0.0, 0.0), buffer_cap: 100, buffer: 0,
-            failed: false, schwarzschild_radius_m: 0.0,
+            id: 0,
+            name: "A".into(),
+            node_type: NodeType::HotBubble,
+            position_ly: (0.0, 0.0, 0.0),
+            buffer_cap: 100,
+            buffer: 0,
+            failed: false,
+            schwarzschild_radius_m: 0.0,
         });
         plan.add_node(NetworkNode {
-            id: 1, name: "B".into(), node_type: NodeType::Relay,
-            position_ly: (0.5, 0.0, 0.0), buffer_cap: 0, buffer: 0, // Buffer cheio!
-            failed: false, schwarzschild_radius_m: 0.0,
+            id: 1,
+            name: "B".into(),
+            node_type: NodeType::Relay,
+            position_ly: (0.5, 0.0, 0.0),
+            buffer_cap: 0,
+            buffer: 0, // Buffer cheio!
+            failed: false,
+            schwarzschild_radius_m: 0.0,
         });
 
         plan.add_edge(NetworkEdge {
-            from: 0, to: 1, distance_ly: 0.5,
-            data_rate_bps: 1_000_000.0, packet_loss: 0.05,
-            contacts: vec![ContactWindow { start: 0.0, end: 1e9, period: 0.0 }],
+            from: 0,
+            to: 1,
+            distance_ly: 0.5,
+            data_rate_bps: 1_000_000.0,
+            packet_loss: 0.05,
+            contacts: vec![ContactWindow {
+                start: 0.0,
+                end: 1e9,
+                period: 0.0,
+            }],
             active: false,
         });
 

@@ -28,8 +28,8 @@ use tokio::sync::{oneshot, Mutex, RwLock};
 
 use crate::chain::{ChainError, EvidenceRecord, GENESIS_HASH};
 use crate::mmr::{
-    record_leaf_digest, verify_consistency_proof_checked, Blake3Mmr, InclusionProof,
-    MmrConsistencyProof, BLAKE3_LEN, PROFILE_ID,
+    empty_root, verify_consistency_proof_checked, InclusionProof, Mmr, MmrConsistencyProof,
+    BLAKE3_LEN, LEGACY_MMR_V1_PROFILE_ID, PROFILE_ID,
 };
 
 const CHECKPOINT_DOMAIN: &[u8] = b"arkhe-evidential/checkpoint/v2-pqc";
@@ -57,6 +57,8 @@ pub enum EvidenceClientError {
 /// Signed MMR checkpoint emitted by [`EvidentialDaemon`] using `ML-DSA-65`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SignedCheckpoint {
+    /// Explicit MMR profile identifier (always `"AKG-MMR-v2"` for newly emitted checkpoints).
+    pub profile: String,
     pub tree_size: u64,
     pub mmr_root_hex: String,
     pub latest_record_hash_hex: String,
@@ -66,8 +68,33 @@ pub struct SignedCheckpoint {
 }
 
 impl SignedCheckpoint {
-    /// Canonical message signed by `ML-DSA-65`.
+    /// Canonical `AKG-MMR-v2` message signed by `ML-DSA-65`, explicitly binding `profile`.
     pub fn signing_bytes(
+        profile: &str,
+        tree_size: u64,
+        mmr_root: &[u8; BLAKE3_LEN],
+        latest_record_hash: &ArkheHash,
+        timestamp: u64,
+    ) -> Vec<u8> {
+        let mut buf =
+            Vec::with_capacity(CHECKPOINT_DOMAIN.len() + 8 + profile.len() + 8 + 32 + 32 + 8);
+        buf.extend_from_slice(CHECKPOINT_DOMAIN);
+        buf.extend_from_slice(&(profile.len() as u64).to_be_bytes());
+        buf.extend_from_slice(profile.as_bytes());
+        buf.extend_from_slice(&tree_size.to_be_bytes());
+        buf.extend_from_slice(mmr_root);
+        buf.extend_from_slice(latest_record_hash);
+        buf.extend_from_slice(&timestamp.to_be_bytes());
+        buf
+    }
+
+    /// Legacy pre-migration signing payload for historical `arkhe-mmr/root/v1` checkpoints.
+    #[cfg(feature = "legacy-mmr-v1")]
+    #[deprecated(
+        since = "0.2.0",
+        note = "Legacy signing payload for historical arkhe-mmr/root/v1 checkpoints; scheduled for removal on 2027-06-30."
+    )]
+    pub fn legacy_v1_signing_bytes(
         tree_size: u64,
         mmr_root: &[u8; BLAKE3_LEN],
         latest_record_hash: &ArkheHash,
@@ -83,6 +110,8 @@ impl SignedCheckpoint {
     }
 
     /// Verifies the `ML-DSA-65` signature over this checkpoint.
+    ///
+    /// Rejects missing, empty, or unsupported MMR profiles to prevent downgrade attacks.
     pub fn verify_signature(&self) -> Result<(), EvidenceClientError> {
         let pk_bytes = hex::decode(&self.public_key_hex)
             .map_err(|e| EvidenceClientError::Crypto(format!("invalid public key hex: {e}")))?;
@@ -101,7 +130,39 @@ impl SignedCheckpoint {
 
         let mmr_root = decode_32(&self.mmr_root_hex)?;
         let latest_hash = decode_32(&self.latest_record_hash_hex)?;
-        let msg = Self::signing_bytes(self.tree_size, &mmr_root, &latest_hash, self.timestamp);
+
+        let msg = if self.profile == PROFILE_ID {
+            Self::signing_bytes(
+                &self.profile,
+                self.tree_size,
+                &mmr_root,
+                &latest_hash,
+                self.timestamp,
+            )
+        } else if self.profile == LEGACY_MMR_V1_PROFILE_ID {
+            #[cfg(feature = "legacy-mmr-v1")]
+            {
+                #[allow(deprecated)]
+                Self::legacy_v1_signing_bytes(
+                    self.tree_size,
+                    &mmr_root,
+                    &latest_hash,
+                    self.timestamp,
+                )
+            }
+            #[cfg(not(feature = "legacy-mmr-v1"))]
+            {
+                return Err(EvidenceClientError::Rejected(format!(
+                    "legacy MMR profile '{}' is rejected in strict mode; expected '{}'",
+                    self.profile, PROFILE_ID
+                )));
+            }
+        } else {
+            return Err(EvidenceClientError::Rejected(format!(
+                "unsupported MMR profile '{}'; expected '{}'",
+                self.profile, PROFILE_ID
+            )));
+        };
 
         if pk.verify(&msg, &sig_arr, ML_DSA_65_CTX) {
             Ok(())
@@ -117,12 +178,13 @@ impl SignedCheckpoint {
 /// signs an appended record.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EvidentialReceipt {
+    /// Explicit MMR profile identifier (always `"AKG-MMR-v2"`).
+    pub profile: String,
     pub record: EvidenceRecord,
     pub tree_size: u64,
-    pub mmr_profile: String,
     pub mmr_root_hex: String,
-    pub leaf_digest_hex: String,
     pub inclusion_proof: InclusionProof,
+    pub inclusion_proof_hex: String,
     pub checkpoint: SignedCheckpoint,
 }
 
@@ -155,6 +217,12 @@ impl EvidentialAnchor for MemoryWitnessAnchor {
         &self,
         checkpoint: &SignedCheckpoint,
     ) -> Result<(), EvidenceClientError> {
+        if checkpoint.profile != PROFILE_ID {
+            return Err(EvidenceClientError::Rejected(format!(
+                "refusing to anchor non-{} checkpoint (got '{}')",
+                PROFILE_ID, checkpoint.profile
+            )));
+        }
         checkpoint.verify_signature()?;
         let mut guard = self.checkpoints.lock().await;
         if let Some(prev) = guard.last() {
@@ -251,6 +319,12 @@ impl EvidentialAnchor for FileWitnessAnchor {
         &self,
         checkpoint: &SignedCheckpoint,
     ) -> Result<(), EvidenceClientError> {
+        if checkpoint.profile != PROFILE_ID {
+            return Err(EvidenceClientError::Rejected(format!(
+                "refusing to anchor non-{} checkpoint (got '{}')",
+                PROFILE_ID, checkpoint.profile
+            )));
+        }
         let cp_for_verify = checkpoint.clone();
         tokio::task::spawn_blocking(move || cp_for_verify.verify_signature())
             .await
@@ -382,7 +456,7 @@ impl EvidentialClient for FailClosedClient {
 
 struct DaemonReadState {
     records: Vec<EvidenceRecord>,
-    mmr: Blake3Mmr,
+    mmr: Mmr,
     public_key_hex: String,
     latest_checkpoint: Option<SignedCheckpoint>,
     anchor_every: u64,
@@ -393,7 +467,7 @@ struct WalWriter {
     file: Option<File>,
 }
 
-/// Isolated evidential daemon owning the persistent WAL, BLAKE3 MMR, and
+/// Isolated evidential daemon owning the persistent WAL, `AKG-MMR-v2` MMR, and
 /// `ML-DSA-65` signing key.
 pub struct EvidentialDaemon {
     state: Arc<RwLock<DaemonReadState>>,
@@ -412,7 +486,7 @@ impl EvidentialDaemon {
     ) -> Result<Self, EvidenceClientError> {
         let wal_path = wal_path.into();
         let mut records = Vec::new();
-        let mut mmr = Blake3Mmr::new();
+        let mut mmr = Mmr::new();
 
         if wal_path.exists() {
             let file = File::open(&wal_path).map_err(|e| EvidenceClientError::Io(e.to_string()))?;
@@ -424,7 +498,7 @@ impl EvidentialDaemon {
                 }
                 let rec: EvidenceRecord = serde_json::from_str(&line)
                     .map_err(|e| EvidenceClientError::Serialization(e.to_string()))?;
-                mmr.push(&rec.mmr_leaf_bytes());
+                mmr.append_bytes(&rec.mmr_leaf_bytes());
                 records.push(rec);
             }
             EvidenceRecord::verify_slice(&records)?;
@@ -496,19 +570,18 @@ impl EvidentialDaemon {
                     }
                 }
 
-                let leaf_digest = record_leaf_digest(&record.mmr_leaf_bytes());
                 let (tree_size, mmr_root, inclusion_proof, public_key_hex, should_anchor) = {
                     let mut state = self.state.write().await;
-                    state.mmr.push_leaf(leaf_digest);
+                    state.mmr.append_bytes(&record.mmr_leaf_bytes());
                     state.records.push(record.clone());
 
-                    let tree_size = state.mmr.len();
+                    let tree_size = state.mmr.leaf_count();
                     let mmr_root = state.mmr.root();
-                    let inclusion_proof = match state.mmr.inclusion_proof(index) {
+                    let inclusion_proof = match state.mmr.generate_proof(index as usize) {
                         Ok(p) => p,
                         Err(e) => {
                             return DaemonResponse::Err(format!(
-                                "failed to compute inclusion proof: {e}"
+                                "failed to compute AKG-MMR-v2 inclusion proof: {e}"
                             ))
                         }
                     };
@@ -522,9 +595,23 @@ impl EvidentialDaemon {
                         should_anchor,
                     )
                 };
+                let inclusion_proof_bytes = match serde_json::to_vec(&inclusion_proof) {
+                    Ok(b) => b,
+                    Err(e) => {
+                        return DaemonResponse::Err(format!(
+                            "failed to serialize AKG-MMR-v2 inclusion proof: {e}"
+                        ))
+                    }
+                };
 
-                let msg =
-                    SignedCheckpoint::signing_bytes(tree_size, &mmr_root, &record.hash, timestamp);
+                let profile = PROFILE_ID.to_string();
+                let msg = SignedCheckpoint::signing_bytes(
+                    &profile,
+                    tree_size,
+                    &mmr_root,
+                    &record.hash,
+                    timestamp,
+                );
                 let signing_key = Arc::clone(&self.signing_key);
                 let sig = match tokio::task::spawn_blocking(move || {
                     signing_key.try_sign(&msg, ML_DSA_65_CTX)
@@ -541,6 +628,7 @@ impl EvidentialDaemon {
                 };
 
                 let checkpoint = SignedCheckpoint {
+                    profile: profile.clone(),
                     tree_size,
                     mmr_root_hex: hex::encode(mmr_root),
                     latest_record_hash_hex: hex::encode(record.hash),
@@ -561,12 +649,12 @@ impl EvidentialDaemon {
                 }
 
                 DaemonResponse::Receipt(Box::new(EvidentialReceipt {
+                    profile,
                     record,
                     tree_size,
-                    mmr_profile: PROFILE_ID.to_string(),
                     mmr_root_hex: hex::encode(mmr_root),
-                    leaf_digest_hex: hex::encode(leaf_digest),
                     inclusion_proof,
+                    inclusion_proof_hex: hex::encode(inclusion_proof_bytes),
                     checkpoint,
                 }))
             }
@@ -596,7 +684,22 @@ impl EvidentialDaemon {
                 second_size,
             } => {
                 let state = self.state.read().await;
-                match state.mmr.consistency_proof(first_size, second_size) {
+                let total = state.mmr.leaf_count();
+                if first_size > second_size || second_size > total {
+                    return DaemonResponse::Err(format!(
+                        "cannot build consistency proof for {first_size} -> {second_size}"
+                    ));
+                }
+                let proof_res = if second_size == total {
+                    state.mmr.generate_consistency_proof(first_size as usize)
+                } else {
+                    let mut prefix_mmr = Mmr::new();
+                    for rec in &state.records[..second_size as usize] {
+                        prefix_mmr.append_bytes(&rec.mmr_leaf_bytes());
+                    }
+                    prefix_mmr.generate_consistency_proof(first_size as usize)
+                };
+                match proof_res {
                     Ok(proof) => DaemonResponse::ConsistencyProof(proof),
                     Err(e) => DaemonResponse::Err(format!(
                         "cannot build consistency proof for {first_size} -> {second_size}: {e}"
@@ -1035,62 +1138,151 @@ impl EvidentialClient for ManagedUnixEvidentialClient {
 /// Verifies a local sequence of [`EvidenceRecord`]s against an externally anchored
 /// [`SignedCheckpoint`]. Rejects any chain that was truncated, modified, or
 /// rewritten from [`GENESIS_HASH`].
+///
+/// By default, only `AKG-MMR-v2` checkpoints and consistency proofs are accepted.
+/// When compiled with the deprecated `legacy-mmr-v1` Cargo feature, historical
+/// `arkhe-mmr/root/v1` checkpoints may be verified in read-only mode (without
+/// mixing `v1` checkpoints with `v2` consistency proofs).
 pub fn verify_records_against_anchor(
     records: &[EvidenceRecord],
     anchored: &SignedCheckpoint,
     consistency_proof: Option<&MmrConsistencyProof>,
 ) -> Result<(), EvidenceClientError> {
-    anchored.verify_signature()?;
-    EvidenceRecord::verify_slice(records)?;
-
-    let current_size = records.len() as u64;
-    if current_size < anchored.tree_size {
-        return Err(EvidenceClientError::AnchorMismatch(format!(
-            "log truncated: current size {} < anchored tree_size {}",
-            current_size, anchored.tree_size
-        )));
-    }
-
-    let mut mmr = Blake3Mmr::new();
-    for rec in records {
-        mmr.push(&rec.mmr_leaf_bytes());
-    }
-
-    let anchored_root = decode_32(&anchored.mmr_root_hex)?;
-    let prefix_root = mmr.root_at(anchored.tree_size);
-    if prefix_root != anchored_root {
-        return Err(EvidenceClientError::AnchorMismatch(
-            "prefix MMR root disagrees with externally anchored checkpoint (chain rewrite detected)"
-                .to_string(),
+    if anchored.profile.is_empty() {
+        return Err(EvidenceClientError::Rejected(
+            "checkpoint missing required MMR profile".to_string(),
         ));
     }
 
-    if anchored.tree_size > 0 {
-        let anchored_record = &records[(anchored.tree_size - 1) as usize];
-        let expected_hash = decode_32(&anchored.latest_record_hash_hex)?;
-        if anchored_record.hash != expected_hash {
+    if anchored.profile == PROFILE_ID {
+        anchored.verify_signature()?;
+        EvidenceRecord::verify_slice(records)?;
+
+        let current_size = records.len() as u64;
+        if current_size < anchored.tree_size {
+            return Err(EvidenceClientError::AnchorMismatch(format!(
+                "log truncated: current size {} < anchored tree_size {}",
+                current_size, anchored.tree_size
+            )));
+        }
+
+        let mut mmr = Mmr::new();
+        let mut prefix_root = empty_root();
+        for (idx, rec) in records.iter().enumerate() {
+            mmr.append_bytes(&rec.mmr_leaf_bytes());
+            if (idx as u64) + 1 == anchored.tree_size {
+                prefix_root = mmr.root();
+            }
+        }
+
+        let anchored_root = decode_32(&anchored.mmr_root_hex)?;
+        if prefix_root != anchored_root {
             return Err(EvidenceClientError::AnchorMismatch(
-                "record hash at anchored tree_size disagrees with checkpoint".to_string(),
+                "prefix MMR root disagrees with externally anchored checkpoint (chain rewrite detected)"
+                    .to_string(),
             ));
         }
+
+        if anchored.tree_size > 0 {
+            let anchored_record = &records[(anchored.tree_size - 1) as usize];
+            let expected_hash = decode_32(&anchored.latest_record_hash_hex)?;
+            if anchored_record.hash != expected_hash {
+                return Err(EvidenceClientError::AnchorMismatch(
+                    "record hash at anchored tree_size disagrees with checkpoint".to_string(),
+                ));
+            }
+        }
+
+        if let Some(proof) = consistency_proof {
+            if proof.profile != PROFILE_ID {
+                return Err(EvidenceClientError::Rejected(format!(
+                    "consistency proof profile '{}' does not match checkpoint profile '{}'",
+                    proof.profile, anchored.profile
+                )));
+            }
+            if proof.old_size != anchored.tree_size || proof.new_size != current_size {
+                return Err(EvidenceClientError::AnchorMismatch(format!(
+                    "consistency proof range ({} -> {}) does not match ({} -> {})",
+                    proof.old_size, proof.new_size, anchored.tree_size, current_size
+                )));
+            }
+            let current_root = mmr.root();
+            verify_consistency_proof_checked(&anchored_root, &current_root, proof).map_err(
+                |e| {
+                    EvidenceClientError::AnchorMismatch(format!(
+                        "MMR consistency proof from anchored checkpoint to current root failed: {e}"
+                    ))
+                },
+            )?;
+        }
+
+        return Ok(());
     }
 
-    if let Some(proof) = consistency_proof {
-        if proof.old_size != anchored.tree_size || proof.new_size != current_size {
-            return Err(EvidenceClientError::AnchorMismatch(format!(
-                "MMR consistency proof range ({} -> {}) does not match anchored/current sizes ({} -> {})",
-                proof.old_size, proof.new_size, anchored.tree_size, current_size
-            )));
+    if anchored.profile == LEGACY_MMR_V1_PROFILE_ID {
+        #[cfg(feature = "legacy-mmr-v1")]
+        {
+            // Prevent mixing legacy v1 checkpoints with v2 consistency proofs.
+            if consistency_proof.is_some() {
+                return Err(EvidenceClientError::Rejected(
+                    "cannot mix legacy arkhe-mmr/root/v1 checkpoint with AKG-MMR-v2 consistency proof"
+                        .to_string(),
+                ));
+            }
+
+            anchored.verify_signature()?;
+            EvidenceRecord::verify_slice(records)?;
+
+            let current_size = records.len() as u64;
+            if current_size < anchored.tree_size {
+                return Err(EvidenceClientError::AnchorMismatch(format!(
+                    "log truncated: current size {} < anchored tree_size {}",
+                    current_size, anchored.tree_size
+                )));
+            }
+
+            let leaves: Vec<Vec<u8>> = records.iter().map(|r| r.mmr_leaf_bytes()).collect();
+            #[allow(deprecated)]
+            let prefix_root = crate::mmr::legacy_v1::root_at_v1(&leaves, anchored.tree_size)
+                .ok_or_else(|| {
+                    EvidenceClientError::AnchorMismatch(
+                        "failed to compute legacy arkhe-mmr/root/v1 prefix root".to_string(),
+                    )
+                })?;
+
+            let anchored_root = decode_32(&anchored.mmr_root_hex)?;
+            if prefix_root != anchored_root {
+                return Err(EvidenceClientError::AnchorMismatch(
+                    "prefix legacy MMR root disagrees with externally anchored checkpoint (chain rewrite detected)"
+                        .to_string(),
+                ));
+            }
+
+            if anchored.tree_size > 0 {
+                let anchored_record = &records[(anchored.tree_size - 1) as usize];
+                let expected_hash = decode_32(&anchored.latest_record_hash_hex)?;
+                if anchored_record.hash != expected_hash {
+                    return Err(EvidenceClientError::AnchorMismatch(
+                        "record hash at anchored tree_size disagrees with checkpoint".to_string(),
+                    ));
+                }
+            }
+
+            return Ok(());
         }
-        let current_root = mmr.root();
-        if let Err(e) = verify_consistency_proof_checked(&anchored_root, &current_root, proof) {
-            return Err(EvidenceClientError::AnchorMismatch(format!(
-                "MMR consistency proof from anchored checkpoint to current root failed: {e}"
+        #[cfg(not(feature = "legacy-mmr-v1"))]
+        {
+            return Err(EvidenceClientError::Rejected(format!(
+                "legacy MMR profile '{}' is rejected in strict mode; expected '{}'",
+                anchored.profile, PROFILE_ID
             )));
         }
     }
 
-    Ok(())
+    Err(EvidenceClientError::Rejected(format!(
+        "unsupported MMR profile '{}'; expected '{}'",
+        anchored.profile, PROFILE_ID
+    )))
 }
 
 fn decode_32(hex_str: &str) -> Result<[u8; 32], EvidenceClientError> {
