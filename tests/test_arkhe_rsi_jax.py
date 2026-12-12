@@ -31,9 +31,6 @@ REQUIRED_META_KEYS = {
     "warmup_steps",
     "eig_jitter",
     "train_key_mode",
-    "weight_decay",
-    "max_weight_norm",
-    "warmup_steps",
     "script_version",
     "schema_version",
     "artifact_kind",
@@ -49,6 +46,7 @@ REQUIRED_VERSION_KEYS = {"python", "jax", "jaxlib", "numpy"}
 def _load_module(name: str, filename: str):
     spec = importlib.util.spec_from_file_location(name, RSI_DIR / filename)
     mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod
     spec.loader.exec_module(mod)
     return mod
 
@@ -287,6 +285,12 @@ def test_checkpoints_and_metadata_sidecars(
         "6",
         "--seed",
         "77",
+        "--weight-decay",
+        "0.002",
+        "--max-weight-norm",
+        "18.5",
+        "--warmup-steps",
+        "3",
         "--no-plot",
         "--nostr",
         "--output",
@@ -312,6 +316,12 @@ def test_checkpoints_and_metadata_sidecars(
     assert meta["dim"] == 12
     assert meta["n_samples"] == 6
     assert meta["steps"] == 4
+    assert meta["weight_decay"] == pytest.approx(0.002)
+    assert meta["max_weight_norm"] == pytest.approx(18.5)
+    assert meta["warmup_steps"] == 3
+    assert meta["hyperparams"]["weight_decay"] == pytest.approx(0.002)
+    assert meta["hyperparams"]["max_weight_norm"] == pytest.approx(18.5)
+    assert meta["hyperparams"]["warmup_steps"] == 3
     assert meta["script_version"] == expected_version
     assert meta["train_key_mode"] == expected_train_key_mode
     assert isinstance(meta["git_commit"], str) and len(meta["git_commit"]) > 0

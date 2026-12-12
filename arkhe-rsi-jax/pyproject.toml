@@ -32,6 +32,7 @@ py-modules = [
     "arkhe_rsi_v3_3",
     "interference_transformer",
     "rsi_evidence",
+    "rsi_provenance",
     "validate_rsi_artifacts",
 ]
 

@@ -53,6 +53,7 @@ import jax  # noqa: E402
 import jax.numpy as jnp  # noqa: E402
 import numpy as np  # noqa: E402
 import rsi_evidence  # noqa: E402
+import rsi_provenance  # noqa: E402
 from jax import jit, random, value_and_grad, vmap  # noqa: E402
 
 # ---------------------------------------------------------------------------
@@ -598,6 +599,7 @@ def apply_multiple_testing_corrections(regimes, alpha=DEFAULT_ALPHA):
         verdict_holm, sig_holm = _verdict_for_p_value(n_seeds, p_holm, ci_low, ci_high, alpha)
         verdict_bh, sig_bh = _verdict_for_p_value(n_seeds, p_bh, ci_low, ci_high, alpha)
         p["p_value_raw"] = p_raw
+        p["p_value_adjusted"] = p_holm
         p["p_value_holm"] = p_holm
         p["p_value_bh"] = p_bh
         p["n_tests"] = n_tests
@@ -766,42 +768,15 @@ def parse_seeds(seed_tokens=None, num_seeds=None):
 
 
 def _get_git_commit(repo_dir=None):
-    cwd = repo_dir or os.path.dirname(os.path.abspath(__file__))
-    try:
-        res = subprocess.run(
-            ["git", "rev-parse", "HEAD"],
-            cwd=cwd,
-            capture_output=True,
-            text=True,
-            check=True,
-            timeout=5,
-        )
-        sha = res.stdout.strip()
-        return sha if sha else "unknown"
-    except Exception:
-        return "unknown"
+    return rsi_provenance.get_git_commit(repo_dir)
 
 
-def _pkg_version(name, fallback="unknown"):
-    try:
-        return importlib_metadata.version(name)
-    except Exception:
-        return fallback
-
-
-def _build_provenance():
-    return {
-        "git_commit": _get_git_commit(),
-        "timestamp_utc": datetime.datetime.now(datetime.timezone.utc)
-        .isoformat()
-        .replace("+00:00", "Z"),
-        "versions": {
-            "python": platform.python_version(),
-            "jax": _pkg_version("jax", getattr(jax, "__version__", "unknown")),
-            "jaxlib": _pkg_version("jaxlib"),
-            "numpy": _pkg_version("numpy", getattr(np, "__version__", "unknown")),
-        },
-    }
+def _build_provenance(repo_dir=None):
+    return rsi_provenance.build_provenance(
+        jax_module=jax,
+        numpy_module=np,
+        repo_dir=repo_dir,
+    )
 
 
 def _run_regime(
@@ -1037,19 +1012,19 @@ def main(argv=None):
     )
     alpha_adjusted = DEFAULT_ALPHA / n_comparisons
 
-    hyperparams = {
-        "steps": args.steps,
-        "batch_size": BATCH,
-        "eval_n": EVAL_N,
-        "lr": args.lr,
-        "max_grad_norm": args.max_grad_norm,
-        "seq_len": SEQ_LEN,
-        "alpha": DEFAULT_ALPHA,
-        "alpha_adjusted": alpha_adjusted,
-        "n_comparisons": n_comparisons,
-        "bootstrap_resamples": DEFAULT_BOOTSTRAP_RESAMPLES,
-        "bootstrap_seed": DEFAULT_BOOTSTRAP_SEED,
-    }
+    hyperparams = rsi_provenance.build_interference_hyperparams(
+        steps=args.steps,
+        batch_size=BATCH,
+        eval_n=EVAL_N,
+        lr=args.lr,
+        max_grad_norm=args.max_grad_norm,
+        seq_len=SEQ_LEN,
+        alpha=DEFAULT_ALPHA,
+        alpha_adjusted=alpha_adjusted,
+        n_comparisons=n_comparisons,
+        bootstrap_resamples=DEFAULT_BOOTSTRAP_RESAMPLES,
+        bootstrap_seed=DEFAULT_BOOTSTRAP_SEED,
+    )
 
     text_chunks = []
 
@@ -1116,23 +1091,20 @@ def main(argv=None):
         err_msg = f"ERROR: {exc}"
         print(err_msg, file=sys.stderr)
         if args.json_out:
-            fail_envelope = rsi_evidence.build_provenance_envelope(
-                artifact_kind="interference_ablation_report",
-                script_version=SCRIPT_VERSION,
+            fail_envelope = rsi_provenance.build_interference_report(
+                status="failed",
+                suite=args.suite,
+                seeds=seeds,
                 hyperparams=hyperparams,
-                payload_fields={
-                    "status": "failed",
-                    "suite": args.suite,
-                    "seeds": seeds,
-                    "non_finite_count": 1,
-                    "error": exc.to_dict(),
-                    "suites": suites_out,
-                    "regimes": all_regimes,
-                    **_build_provenance(),
-                },
-                versions=rsi_evidence.collect_runtime_versions(jax_module=jax, numpy_module=np),
+                suites=suites_out,
+                regimes=all_regimes,
+                non_finite_count=1,
+                script_version=SCRIPT_VERSION,
+                error=exc.to_dict(),
+                jax_module=jax,
+                numpy_module=np,
             )
-            rsi_evidence.write_provenance_envelope(args.json_out, fail_envelope)
+            rsi_provenance.write_provenance_json(args.json_out, fail_envelope)
         if args.text_out:
             text_chunks.append(err_msg)
             _write_text(args.text_out, "\n".join(text_chunks) + "\n")
@@ -1147,17 +1119,19 @@ def main(argv=None):
         _write_text(args.text_out, "\n".join(text_chunks) + "\n")
 
     if args.json_out:
-        report = {
-            "status": "ok",
-            "suite": args.suite,
-            "hyperparams": hyperparams,
-            "seeds": seeds,
-            "non_finite_count": sum(r["non_finite_count"] for r in all_regimes),
-            "suites": suites_out,
-            "regimes": all_regimes,
-            **_build_provenance(),
-        }
-        _write_json(args.json_out, report)
+        report = rsi_provenance.build_interference_report(
+            status="ok",
+            suite=args.suite,
+            seeds=seeds,
+            hyperparams=hyperparams,
+            suites=suites_out,
+            regimes=all_regimes,
+            non_finite_count=sum(r["non_finite_count"] for r in all_regimes),
+            script_version=SCRIPT_VERSION,
+            jax_module=jax,
+            numpy_module=np,
+        )
+        rsi_provenance.write_provenance_json(args.json_out, report)
 
 
 if __name__ == "__main__":

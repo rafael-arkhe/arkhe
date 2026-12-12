@@ -1154,7 +1154,6 @@ def _validate_trusted_pubkeys(trusted_pubkeys: Collection[str] | None) -> set[st
 def validate_nostr_event(
     event: Mapping[str, Any],
     *,
-    trusted_pubkeys: Collection[str] | None = None,
     require_accumulator_binding: bool = False,
     trusted_pubkeys: Collection[str] | None = None,
 ) -> dict[str, Any]:
@@ -1218,6 +1217,7 @@ def validate_nostr_event(
 
     content = parse_nostr_content(event)
     required_fields = (
+        "bundle_header_digest",
         "dim",
         "effective_rank",
         "mode",
@@ -1228,9 +1228,7 @@ def validate_nostr_event(
         "timestamp",
         "version",
         "visibility",
-    ]
-    if not is_v1:
-        required_fields.append("bundle_header_digest")
+    )
     for field in required_fields:
         if field not in content:
             raise SchemaValidationError(f"Missing required nostr_event.content field: {field}")
@@ -1238,34 +1236,8 @@ def validate_nostr_event(
     if not isinstance(content["timestamp"], str) or not content["timestamp"].strip():
         raise SchemaValidationError("nostr_event.content.timestamp must be a non-empty string")
 
-    if is_v1:
-        expected_state_digest = _compute_nostr_state_digest_v1(
-            dim=content["dim"],
-            effective_rank=content["effective_rank"],
-            mode=content["mode"],
-            purity=content["purity"],
-            s_measure=content["s_measure"],
-            version=content["version"],
-            visibility=content["visibility"],
-        )
-    else:
-        expected_state_digest = compute_nostr_state_digest(
-            bundle_header_digest=content["bundle_header_digest"],
-            dim=content["dim"],
-            effective_rank=content["effective_rank"],
-            lambda_ratio=content.get("lambda_ratio"),
-            mode=content["mode"],
-            purity=content["purity"],
-            s_measure=content["s_measure"],
-            timestamp=content["timestamp"],
-            version=content["version"],
-            visibility=content["visibility"],
-        )
-
-    if not isinstance(content["timestamp"], str) or not content["timestamp"].strip():
-        raise SchemaValidationError("nostr_event.content.timestamp must be a non-empty string")
-
     expected_state_digest = compute_nostr_state_digest(
+        bundle_header_digest=content["bundle_header_digest"],
         dim=content["dim"],
         effective_rank=content["effective_rank"],
         lambda_ratio=content.get("lambda_ratio"),
@@ -1313,30 +1285,21 @@ def validate_evidence_bundle(
     committed bounds, and checks integer-only physical and gradient-norm bounds.
     Returns the verified ``final_accumulator_hash``.
     """
-    allowed_pubkeys = _validate_trusted_pubkeys(trusted_pubkeys)
+    if trusted_pubkeys is not None:
+        _validate_trusted_pubkeys(trusted_pubkeys)
 
     if not isinstance(bundle, Mapping):
         raise SchemaValidationError("Evidence bundle must be a JSON object")
 
     schema_version = bundle.get("schema_version")
-    is_v1 = schema_version == SCHEMA_VERSION_V1
-    if schema_version == SCHEMA_VERSION:
-        expected_bundle_keys = BUNDLE_KEYS_ORDERED
-        expected_payload_keys = PAYLOAD_KEYS_ORDERED
-    elif is_v1 and allow_legacy_v1_migration:
-        expected_bundle_keys = BUNDLE_KEYS_ORDERED_V1
-        expected_payload_keys = PAYLOAD_KEYS_ORDERED_V1
-    else:
+    if schema_version != SCHEMA_VERSION:
         raise SchemaValidationError(f"Unsupported schema_version: {schema_version!r}")
 
-    if tuple(sorted(bundle.keys())) != expected_bundle_keys:
+    if tuple(sorted(bundle.keys())) != BUNDLE_KEYS_ORDERED:
         raise SchemaValidationError(
-            f"Bundle keys mismatch: expected {expected_bundle_keys}, "
+            f"Bundle keys mismatch: expected {BUNDLE_KEYS_ORDERED}, "
             f"got {tuple(sorted(bundle.keys()))}"
         )
-
-    if bundle["schema_version"] != SCHEMA_VERSION:
-        raise SchemaValidationError(f"Unsupported schema_version: {bundle['schema_version']!r}")
 
     dim = bundle["dim"]
     if not isinstance(dim, int) or isinstance(dim, bool) or dim <= 0:

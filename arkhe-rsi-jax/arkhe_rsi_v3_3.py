@@ -43,6 +43,7 @@ if _SCRIPT_DIR not in sys.path:
     sys.path.insert(0, _SCRIPT_DIR)
 
 import rsi_evidence
+import rsi_provenance
 
 warnings.filterwarnings("ignore", category=UserWarning, module="matplotlib")
 
@@ -641,6 +642,7 @@ def prepare_nostr_event(state, key, n_samples=DEFAULT_ENSEMBLE_N, pert=DEFAULT_P
     now_dt = datetime.datetime.now(datetime.timezone.utc)
     ts_iso = now_dt.isoformat().replace("+00:00", "Z")
     ts_unix = int(now_dt.timestamp()) if created_at is None else int(created_at)
+    header_digest = bundle_header_digest or rsi_evidence.ZERO_DIGEST_HEX
     state_digest = rsi_evidence.compute_nostr_state_digest(
         bundle_header_digest=header_digest,
         dim=int(state.dim),
@@ -696,44 +698,41 @@ def prepare_nostr_event(state, key, n_samples=DEFAULT_ENSEMBLE_N, pert=DEFAULT_P
 
 
 def _get_git_commit(repo_dir=None):
-    return rsi_evidence.get_git_commit(repo_dir)
+    return rsi_provenance.get_git_commit(repo_dir)
 
 
 def build_metadata(args):
-    hyperparams = {
-        "seed": int(args.seed),
-        "dim": int(args.dim),
-        "n_samples": int(args.ensemble),
-        "pert": float(DEFAULT_PERT),
-        "steps": int(args.steps),
-        "lr": float(args.lr),
-        "mode": args.mode,
-        "optimizer": args.optimizer,
-        "clip_norm": float(DEFAULT_CLIP_NORM),
-        "weight_decay": float(getattr(args, "weight_decay", DEFAULT_WEIGHT_DECAY)),
-        "max_weight_norm": float(
+    hyperparams = rsi_provenance.build_training_hyperparams(
+        seed=int(args.seed),
+        dim=int(args.dim),
+        n_samples=int(args.ensemble),
+        pert=float(DEFAULT_PERT),
+        steps=int(args.steps),
+        lr=float(args.lr),
+        mode=args.mode,
+        optimizer=args.optimizer,
+        clip_norm=float(DEFAULT_CLIP_NORM),
+        eig_jitter=float(args.eig_jitter),
+        train_key_mode=args.train_key_mode,
+        weight_decay=float(getattr(args, "weight_decay", DEFAULT_WEIGHT_DECAY)),
+        max_weight_norm=float(
             getattr(args, "max_weight_norm", DEFAULT_MAX_WEIGHT_NORM)
         ),
-        "warmup_steps": int(getattr(args, "warmup_steps", DEFAULT_WARMUP_STEPS)),
-        "eig_jitter": float(args.eig_jitter),
-        "train_key_mode": args.train_key_mode,
-        "weight_decay": float(args.weight_decay),
-        "max_weight_norm": float(args.max_weight_norm),
-        "warmup_steps": int(args.warmup_steps),
-    }
-    return rsi_evidence.build_provenance_envelope(
-        artifact_kind="rsi_training_metadata",
+        warmup_steps=int(getattr(args, "warmup_steps", DEFAULT_WARMUP_STEPS)),
+    )
+    return rsi_provenance.build_training_metadata(
         script_version=SCRIPT_VERSION,
         hyperparams=hyperparams,
         git_commit=_get_git_commit(),
-        versions=rsi_evidence.collect_runtime_versions(jax_module=jax, numpy_module=np),
+        jax_module=jax,
+        numpy_module=np,
     )
 
 
 def write_metadata_sidecar(state_path, metadata):
     stem, _ = os.path.splitext(state_path)
     meta_path = f"{stem}_metadata.json"
-    return str(rsi_evidence.write_provenance_envelope(meta_path, metadata))
+    return str(rsi_provenance.write_provenance_json(meta_path, metadata))
 
 
 # ==============================================================================
