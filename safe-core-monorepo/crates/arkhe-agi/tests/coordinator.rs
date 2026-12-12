@@ -130,6 +130,22 @@ async fn coordinator_evaluate_session() {
     let result = coord.evaluate_session().await.unwrap();
     assert!((0.0..=1.0).contains(&result.overall_score));
     assert_eq!(result.dimensions.len(), 4);
+
+    let traj = coord.trajectory().await;
+    assert!(!traj.artifacts.is_empty());
+    assert!(traj.end_time.is_some());
+    let assistant_turns: Vec<_> = traj
+        .turns
+        .iter()
+        .filter(|t| t.role == arkhe_session_evaluator::TurnRole::Assistant)
+        .collect();
+    assert_eq!(assistant_turns.len(), 2);
+    for turn in assistant_turns {
+        assert!(!turn.causal_links.is_empty());
+        assert!(turn.reasoning.is_some());
+        assert!(turn.validation.is_some());
+        assert!(turn.confidence.is_some());
+    }
 }
 
 #[tokio::test]

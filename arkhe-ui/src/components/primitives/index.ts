@@ -31,6 +31,11 @@ export {
   fileDropzoneVariants,
 } from './FileDropzone';
 export {
+  HiddenFileTrigger,
+  type HiddenFileTriggerProps,
+  type HiddenFileTriggerRenderProps,
+} from './HiddenFileTrigger';
+export {
   IconButton,
   type IconButtonProps,
   iconButtonVariants,
@@ -53,20 +58,18 @@ export {
   useLiveAnnouncer,
 } from './LiveAnnouncer';
 export {
+  ScrollableRegion,
+  type ScrollableRegionProps,
+} from './ScrollableRegion';
+export {
   StatusBadge,
   type StatusBadgeProps,
   statusBadgeVariants,
 } from './StatusBadge';
 export {
-  Tab,
-  TabList,
-  type TabListProps,
-  TabPanel,
-  type TabPanelProps,
-  type TabProps,
-  Tabs,
-  type TabsProps,
-} from './Tabs';
+  TechnicalDetails,
+  type TechnicalDetailsProps,
+} from './TechnicalDetails';
 export {
   Textarea,
   type TextareaProps,

@@ -2,14 +2,9 @@ import {
   Badge,
   Button,
   FileDropzone,
-  LiveAnnouncerContext,
+  ScrollableRegion,
   StatusBadge,
-  Tab,
-  TabList,
-  TabPanel,
-  Tabs,
   Textarea,
-  useLiveAnnouncer,
   useLocale,
 } from '@arkhe/ui';
 import {
@@ -736,7 +731,7 @@ export function GgufWorkbenchView({
                           ))}
                         </tbody>
                       </table>
-                    </div>
+                    </ScrollableRegion>
                   )}
                 </div>
               </TabPanel>

@@ -1,4 +1,4 @@
-import { Tab, TabList, TabPanel, Tabs } from '@arkhe/ui';
+import { ScrollableRegion } from '@arkhe/ui';
 import {
   AlertCircle,
   AlertTriangle,
@@ -565,37 +565,11 @@ export function OvbAuditConsole({
                     </li>
                   );
                 })}
-              </ol>
-            )}
-          </div>
-        </TabPanel>
-
-        {/* Panel 2: Receipts */}
-        <TabPanel
-          value="receipts"
-          keepMounted
-          className="ovb-console__panel ovb-console__panel--printable"
-          data-testid="panel-receipts"
-        >
-          <div className="ovb-toolbar">
-            <div className="ovb-toolbar__controls">
-              <div className="ovb-search">
-                <Search
-                  size={15}
-                  strokeWidth={1.75}
-                  className="ovb-search__icon"
-                  aria-hidden="true"
-                />
-                <input
-                  type="search"
-                  className="ovb-search__input"
-                  data-testid="receipt-search-input"
-                  value={receiptSearch}
-                  onChange={(e) => setReceiptSearch(e.target.value)}
-                  placeholder={catalog.app.ovb.receiptsSearchPlaceholder}
-                  aria-label={catalog.app.ovb.receiptsSearchAriaLabel}
-                />
-              </div>
+              </tbody>
+            </table>
+          )}
+        </ScrollableRegion>
+      </div>
 
               <fieldset
                 className="ovb-segmented"
@@ -906,24 +880,23 @@ export function OvbAuditConsole({
             </div>
           </div>
 
-          <div className="ovb-panel-body">
-            {!report ? (
-              <p className="ovb-empty-state">{catalog.app.ovb.noReportPlaceholder}</p>
-            ) : (
-              // biome-ignore lint/a11y/useSemanticElements: scrollable <pre> keeps region role for axe scrollable-region-focusable
-              <pre
-                className="ovb-json-pre"
-                // biome-ignore lint/a11y/noNoninteractiveTabindex: scrollable <pre> must be keyboard-focusable
-                tabIndex={0}
-                role="region"
-                aria-label={catalog.app.ovb.rawJsonTitle}
-              >
-                <code data-testid="ovb-raw-json-code">{rawJson}</code>
-              </pre>
-            )}
-          </div>
-        </TabPanel>
-      </Tabs>
+        <div className="ovb-panel-body">
+          {!report ? (
+            <p className="ovb-empty-state">{catalog.app.ovb.noReportPlaceholder}</p>
+          ) : (
+            // biome-ignore lint/a11y/useSemanticElements: scrollable <pre> keeps region role for axe scrollable-region-focusable
+            <pre
+              className="ovb-json-pre"
+              // biome-ignore lint/a11y/noNoninteractiveTabindex: scrollable <pre> must be keyboard-focusable
+              tabIndex={0}
+              role="region"
+              aria-label={catalog.app.ovb.rawJsonTitle}
+            >
+              <code data-testid="ovb-raw-json-code">{rawJson}</code>
+            </ScrollableRegion>
+          )}
+        </div>
+      </div>
     </section>
   );
 }

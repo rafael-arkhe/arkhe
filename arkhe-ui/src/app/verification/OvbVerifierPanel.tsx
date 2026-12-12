@@ -1,4 +1,4 @@
-import { LiveAnnouncerContext, useLiveAnnouncer, useLocale } from '@arkhe/ui';
+import { HiddenFileTrigger, useLocale } from '@arkhe/ui';
 import {
   AlertCircle,
   AlertTriangle,
@@ -71,7 +71,6 @@ export function OvbVerifierPanel({ wasm }: OvbVerifierPanelProps) {
   const [isDraggingOvb, setIsDraggingOvb] = useState(false);
 
   const mountedRef = useRef(true);
-  const ovbFileInputRef = useRef<HTMLInputElement | null>(null);
   const ovbVerifySeqRef = useRef(0);
 
   useEffect(() => {
