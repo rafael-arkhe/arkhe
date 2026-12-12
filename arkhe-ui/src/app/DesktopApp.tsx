@@ -26,6 +26,7 @@ import {
   type FormEvent,
   useCallback,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -955,6 +956,10 @@ export function DesktopApp() {
     />
   );
 
+  const [navDrawerOpen, setNavDrawerOpen] = useState(false);
+  const navDrawerId = useId();
+  const menuTriggerRef = useRef<HTMLButtonElement | null>(null);
+
   const activeFingerprints = useMemo(
     () => parseTrustRootFingerprints(trustRootJson),
     [trustRootJson],
@@ -963,9 +968,14 @@ export function DesktopApp() {
   return (
     <div className="app-shell" data-slot="desktop-app">
       <TopNav
+        skipToMainHref="#desktop-main"
         rootStatus={wasmBadgeStatus}
         rootLabel={wasmBadgeLabel}
         showLocaleSelector
+        menuExpanded={navDrawerOpen}
+        menuControlsId={navDrawerId}
+        menuTriggerRef={menuTriggerRef}
+        onMenuClick={() => setNavDrawerOpen((open) => !open)}
         actions={<ThemeToggle />}
       />
 
@@ -975,6 +985,11 @@ export function DesktopApp() {
           items={navItems}
           active={workflow}
           onSelect={setWorkflow}
+          drawerId={navDrawerId}
+          drawerOpen={navDrawerOpen}
+          onDrawerOpenChange={setNavDrawerOpen}
+          returnFocusRef={menuTriggerRef}
+          showMobileTrigger={false}
           footer={
             <div className="app-shell__rail-footer">
               <span className="app-shell__rail-brand">
@@ -985,7 +1000,7 @@ export function DesktopApp() {
           }
         />
 
-        <main className="app__main">
+        <main id="desktop-main" tabIndex={-1} className="app__main">
           {/* Three pre-mounted polite live regions for screen readers */}
           <div
             className="app__sr-only"

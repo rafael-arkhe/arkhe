@@ -1,5 +1,5 @@
-import { Button, LocaleSelector, ThemeToggle, useLocale } from '@arkhe/ui';
-import { ArrowLeftRight, ShieldCheck } from 'lucide-react';
+import { Button, ThemeToggle, TopNav, useLocale } from '@arkhe/ui';
+import { ArrowLeftRight } from 'lucide-react';
 import { useState } from 'react';
 
 import { VALID_SAMPLE_ATTESTATION_JSON, VALID_SAMPLE_TRUST_ROOT_JSON } from './sample-fixtures';
@@ -17,44 +17,38 @@ export function App() {
   return (
     <div className="ovb-app">
       {/* Top Navigation Bar */}
-      <header className="ovb-topbar">
-        <div className="ovb-topbar__inner">
-          <div className="ovb-topbar__left">
-            <div className="ovb-brand">
-              <span className="ovb-brand__dot" aria-hidden="true" />
-              <span className="ovb-brand__name">{catalog.shell.brand}</span>
-            </div>
-            <nav className="ovb-nav" aria-label={catalog.app.ovb.navAriaLabel}>
-              <button
-                type="button"
-                className={`ovb-nav__item ${mode === 'ovb' ? 'ovb-nav__item--active' : ''}`}
-                aria-current={mode === 'ovb' ? 'page' : undefined}
-                onClick={() => setMode('ovb')}
-              >
-                {catalog.app.ovb.navVerifier}
-              </button>
-              <button
-                type="button"
-                className={`ovb-nav__item ${mode === 'legacy-json' ? 'ovb-nav__item--active' : ''}`}
-                aria-current={mode === 'legacy-json' ? 'page' : undefined}
-                onClick={() => setMode(mode === 'ovb' ? 'legacy-json' : 'ovb')}
-              >
-                {catalog.app.ovb.navSwitchMode}
-              </button>
-            </nav>
-          </div>
-          <div className="ovb-topbar__right">
-            <span className="ovb-topbar__icon" title={catalog.app.ovb.topbarShieldTitle}>
-              <ShieldCheck size={18} strokeWidth={1.75} aria-hidden="true" />
-            </span>
-            <LocaleSelector />
-            <ThemeToggle />
-          </div>
-        </div>
-      </header>
+      <TopNav
+        skipToMainHref="#ovb-main"
+        skipToMainLabel={catalog.app.ovb.skipToMain}
+        showModeToggle={false}
+        showSearch={false}
+        statusSlot={null}
+        navigation={
+          <nav className="ovb-nav" aria-label={catalog.app.ovb.navAriaLabel}>
+            <button
+              type="button"
+              data-testid="nav-tab-ovb"
+              className={`ovb-nav__item ${mode === 'ovb' ? 'ovb-nav__item--active' : ''}`}
+              aria-current={mode === 'ovb' ? 'page' : undefined}
+              onClick={() => setMode('ovb')}
+            >
+              {catalog.app.ovb.navVerifier}
+            </button>
+            <button
+              type="button"
+              className={`ovb-nav__item ${mode === 'legacy-json' ? 'ovb-nav__item--active' : ''}`}
+              aria-current={mode === 'legacy-json' ? 'page' : undefined}
+              onClick={() => setMode(mode === 'ovb' ? 'legacy-json' : 'ovb')}
+            >
+              {catalog.app.ovb.navSwitchMode}
+            </button>
+          </nav>
+        }
+        actions={<ThemeToggle />}
+      />
 
       {/* Main Workspace */}
-      <main className="ovb-main">
+      <main id="ovb-main" tabIndex={-1} className="ovb-main">
         {/* Page Header */}
         <section className="ovb-header">
           <div className="ovb-header__row">

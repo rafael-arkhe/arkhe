@@ -17,8 +17,14 @@
 .app-shell__body {
   flex: 1 1 auto;
   display: grid;
-  grid-template-columns: 12.5rem minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
   min-height: 0;
+}
+
+@media (min-width: 1024px) {
+  .app-shell__body {
+    grid-template-columns: 12.5rem minmax(0, 1fr);
+  }
 }
 
 .app-shell__sidenav {
@@ -50,9 +56,15 @@
 
 .app__main {
   min-width: 0;
-  padding: 1.5rem 2rem 2.5rem;
+  padding: 1rem 0.75rem 2rem;
   background-color: var(--surface);
   overflow-y: auto;
+}
+
+@media (min-width: 640px) {
+  .app__main {
+    padding: 1.5rem 2rem 2.5rem;
+  }
 }
 
 .app__workspace {
