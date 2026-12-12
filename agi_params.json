@@ -1,15 +1,10 @@
 {
-  "fixed_point_scale": 1000000,
-  "max_safe_fixed": 1000000000000,
-  "safety_threshold": 0.8,
-  "human_utility_threshold": 0.7,
+  "safety_score_min": 0.8,
+  "human_utility_min": 0.7,
+  "robustness_min": 0.5,
+  "explainability_center": 0.5,
+  "explainability_variance_max": 0.1,
   "capability_ceiling": 1.0,
-  "robustness_floor": 0.5,
-  "explainability_max_variance": 0.1,
-  "max_capability_step": 0.1,
-  "contraction_factor": 0.9,
-  "max_perturbation_radius": 0.05,
-  "max_safety_drop": 0.05,
-  "max_utility_drop": 0.05,
-  "max_weight_norm": 25.0
+  "max_step_delta": 0.1,
+  "perturbation_tolerance": 0.25
 }

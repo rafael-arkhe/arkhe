@@ -16,6 +16,7 @@ import (
 	"arkhe-lcs/internal/hss"
 	"arkhe-lcs/internal/ring"
 	"arkhe-lcs/internal/sbi"
+	"arkhe-lcs/internal/subid"
 	"arkhe-lcs/pkg/diameter"
 )
 
@@ -67,7 +68,12 @@ func (h *SLgHandler) ProcessRingBuffer(ctx context.Context, r *ring.ShmRing) {
 			}
 
 			var supi string
-			if strings.HasPrefix(rawIdentity, "suci-") || !strings.HasPrefix(rawIdentity, "imsi-") {
+			if strings.HasPrefix(rawIdentity, "suci-") {
+				if err := subid.ValidateSUCI(rawIdentity); err != nil {
+					log.Printf("SLg: SUCI invalido: %v", err)
+					release()
+					continue
+				}
 				s, err := h.udmClient.DeconcealSUCI(ctx, rawIdentity)
 				if err != nil {
 					log.Printf("SLg: deconceal SUCI falhou: %v", err)
@@ -76,7 +82,14 @@ func (h *SLgHandler) ProcessRingBuffer(ctx context.Context, r *ring.ShmRing) {
 				}
 				supi = s
 			} else {
-				supi = "imsi-" + strings.TrimPrefix(rawIdentity, "imsi-")
+				supi = rawIdentity
+			}
+
+			supi, err = subid.NormalizeSUPI(supi)
+			if err != nil {
+				log.Printf("SLg: SUPI invalido: %v", err)
+				release()
+				continue
 			}
 
 			// Reuse the 5G SBI clients for UDM and AMF.

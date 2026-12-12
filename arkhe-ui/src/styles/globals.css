@@ -55,12 +55,7 @@
 @layer base {
   html {
     color-scheme: dark;
-  }
-
-  @media (min-width: 1024px) {
-    html {
-      scroll-padding-top: 4rem;
-    }
+    scroll-padding-top: var(--arkhe-header-height, 4rem);
   }
 
   [data-theme="dark"] {

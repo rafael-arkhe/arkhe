@@ -1,0 +1,837 @@
+import { LiveAnnouncerProvider, LocaleProvider } from '@arkhe/ui';
+import { act } from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { cleanupAll, click, render } from '../../test/render';
+import { EN } from '../i18n/en';
+import { PT_BR } from '../i18n/pt-BR';
+import { PT_PT } from '../i18n/pt-PT';
+import { DEFAULT_LOCALE, LOCALE_STORAGE_KEY, type SupportedLocale } from '../i18n/types';
+import type {
+  AttestationReport,
+  OvbPhaseKey,
+  OvbPhaseReport,
+  OvbVerificationReport,
+  TrustRootValidation,
+  VerifyApi,
+} from './verify-adapter';
+
+const mocks = vi.hoisted(() => ({
+  loadVerify: vi.fn<() => Promise<VerifyApi>>(),
+  nativeInspectionAvailable: vi.fn<() => boolean>(() => false),
+  inspectGgufModel: vi.fn(),
+  pickGgufModelFile: vi.fn(),
+  subscribeGgufFileDrop: vi.fn(() => () => {}),
+  verifyModelAttestation: vi.fn(),
+  updaterAvailable: vi.fn<() => boolean>(() => false),
+  checkForUpdate: vi.fn(),
+  installUpdate: vi.fn(),
+}));
+
+vi.mock('./verify-adapter', () => ({
+  loadVerify: () => mocks.loadVerify(),
+}));
+
+vi.mock('./gguf-adapter', async () => {
+  const actual = await vi.importActual<typeof import('./gguf-adapter')>('./gguf-adapter');
+  return {
+    ...actual,
+    nativeInspectionAvailable: () => mocks.nativeInspectionAvailable(),
+    inspectGgufModel: (...args: unknown[]) => mocks.inspectGgufModel(...args),
+    pickGgufModelFile: (...args: unknown[]) => mocks.pickGgufModelFile(...args),
+    subscribeGgufFileDrop: (...args: unknown[]) => mocks.subscribeGgufFileDrop(...args),
+    verifyModelAttestation: (...args: unknown[]) => mocks.verifyModelAttestation(...args),
+  };
+});
+
+vi.mock('./updater-adapter', async () => {
+  const actual = await vi.importActual<typeof import('./updater-adapter')>('./updater-adapter');
+  return {
+    ...actual,
+    updaterRuntimeAvailable: () => mocks.updaterAvailable(),
+    checkForUpdate: (...args: unknown[]) => mocks.checkForUpdate(...args),
+    installUpdate: (...args: unknown[]) => mocks.installUpdate(...args),
+  };
+});
+
+import { App } from './App';
+import { DesktopApp } from './DesktopApp';
+import { type GgufSessionModel, GgufWorkbenchView } from './GgufWorkbenchView';
+import { OvbAuditConsole } from './OvbAuditConsole';
+import { TrustRootDrawer } from './TrustRootDrawer';
+import { TrustRootProvider } from './TrustRootProvider';
+import { OvbVerifierPanel } from './verification/OvbVerifierPanel';
+
+const ALL_PHASE_KEYS: readonly OvbPhaseKey[] = [
+  'zip_parse',
+  'manifest_cbor',
+  'mldsa65_signature',
+  'bundle_id',
+  'file_integrity',
+  'wasm_digest',
+  'execution_policy',
+  'afir_receipts',
+  'mmr_consistency',
+  'final_verdict',
+];
+
+function buildAllPhasesReport(ok = true, extraUnknownPhase = false): OvbVerificationReport {
+  const phases: OvbPhaseReport[] = ALL_PHASE_KEYS.map((key, idx) => ({
+    number: idx + 1,
+    key,
+    label: `${idx + 1}. Canonical English (${key})`,
+    ok,
+    passedChecks: ok ? 2 : 1,
+    totalChecks: 2,
+    checks: [
+      {
+        id: `${idx + 1}.1`,
+        label: `Check ${idx + 1}`,
+        ok,
+        detail: null,
+      },
+    ],
+    error: ok ? null : `Error in ${key}`,
+  }));
+
+  if (extraUnknownPhase) {
+    phases.push({
+      number: 11,
+      key: 'custom_extension_phase',
+      label: '11. Custom English Phase',
+      ok: true,
+      passedChecks: 1,
+      totalChecks: 1,
+      checks: [],
+      error: null,
+    });
+  }
+
+  return {
+    ok,
+    verdictKind: ok ? 'verified' : 'integrity_violation',
+    passedPhases: ok ? 10 : 6,
+    totalPhases: 10,
+    passedChecks: ok ? 44 : 40,
+    totalChecks: 44,
+    phases,
+    receipts: [
+      {
+        index: 3,
+        path: 'receipts/04.cbor',
+        receiptId: 'AFIR-04',
+        blake3Hex: 'a'.repeat(64),
+        expectedBlake3Hex: 'a'.repeat(64),
+        ok,
+        error: ok ? null : 'hash mismatch',
+      },
+    ],
+    metadata: {
+      formatVersion: 2,
+      bundleId: 'b'.repeat(64),
+      algorithm: 'ML-DSA-65 / BLAKE3',
+      mmrRoot: 'c'.repeat(64),
+      computedMmrRoot: 'c'.repeat(64),
+      wasmDigest: null,
+      policyDigest: null,
+      receiptCount: 12,
+      archiveBytes: 4096,
+    },
+    error: ok ? null : 'Integrity violation',
+  };
+}
+
+function createLegacyReport(ok = true): AttestationReport {
+  return {
+    ok,
+    sha256: true,
+    signature: ok,
+    inclusion: true,
+    quorum: true,
+    error: ok ? null : 'Invalid signature',
+  };
+}
+
+const VALID_TRUST_ROOT_VALIDATION: TrustRootValidation = {
+  ok: true,
+  keyCount: 1,
+  fingerprints: ['aaaa…bbbb'],
+  error: null,
+};
+
+async function flushMicrotasks(): Promise<void> {
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+}
+
+function pressKey(el: Element, key: string): void {
+  act(() => {
+    el.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+  });
+}
+
+function changeValue(el: HTMLInputElement | HTMLTextAreaElement, value: string): void {
+  const proto =
+    el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+  const descriptor = Object.getOwnPropertyDescriptor(proto, 'value');
+  act(() => {
+    descriptor?.set?.call(el, value);
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+}
+
+describe('Panel ARIA and key-only WASM phase contract', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    window.localStorage.removeItem(LOCALE_STORAGE_KEY);
+    document.documentElement.lang = DEFAULT_LOCALE;
+    mocks.nativeInspectionAvailable.mockReturnValue(false);
+    mocks.updaterAvailable.mockReturnValue(false);
+  });
+
+  afterEach(() => {
+    cleanupAll();
+    window.localStorage.removeItem(LOCALE_STORAGE_KEY);
+    document.documentElement.lang = DEFAULT_LOCALE;
+  });
+
+  describe('OvbVerifierPanel', () => {
+    it('invokes onAnnounceResult on verification and tamper completion without double-announcing inline', async () => {
+      const announce = vi.fn();
+      const api: VerifyApi = {
+        verifyOvbBundle: vi
+          .fn()
+          .mockResolvedValueOnce(buildAllPhasesReport(true))
+          .mockResolvedValueOnce(buildAllPhasesReport(false)),
+        tamperOvbReceiptByte: vi.fn(async () => new Uint8Array([1, 2, 3, 4])),
+        verifyAttestation: vi.fn(async () => createLegacyReport(true)),
+        validateTrustRoot: vi.fn(async () => VALID_TRUST_ROOT_VALIDATION),
+        dispose: vi.fn(),
+      };
+
+      const { container } = render(
+        <LocaleProvider defaultLocale="en">
+          <OvbVerifierPanel wasm={{ kind: 'ready', api }} onAnnounceResult={announce} />
+        </LocaleProvider>,
+      );
+
+      await flushMicrotasks();
+
+      expect(announce).toHaveBeenCalledWith(EN.app.ovb.verdictPassed(10, 10, 44, 44));
+      const verdictPill = container.querySelector('[data-testid="ovb-overall-verdict"]');
+      expect(verdictPill).not.toBeNull();
+      // When onAnnounceResult is wired, avoid duplicate announcement on the inline pill.
+      expect(verdictPill?.getAttribute('role')).toBeNull();
+      expect(verdictPill?.getAttribute('aria-live')).toBeNull();
+
+      const tamperBtn = container.querySelector<HTMLButtonElement>(
+        '[data-testid="btn-tamper-ovb"]',
+      );
+      expect(tamperBtn).not.toBeNull();
+      tamperBtn?.focus();
+      if (tamperBtn) click(tamperBtn);
+      await flushMicrotasks();
+
+      expect(document.activeElement).toBe(tamperBtn);
+      expect(announce).toHaveBeenLastCalledWith(EN.app.ovb.verdictFailed(6, 10, 40, 44));
+    });
+
+    it('exposes role="status" and aria-live="polite" on the verdict pill when standalone', async () => {
+      const api: VerifyApi = {
+        verifyOvbBundle: vi.fn(async () => buildAllPhasesReport(true)),
+        tamperOvbReceiptByte: vi.fn(async () => new Uint8Array([1, 2, 3, 4])),
+        verifyAttestation: vi.fn(async () => createLegacyReport(true)),
+        validateTrustRoot: vi.fn(async () => VALID_TRUST_ROOT_VALIDATION),
+        dispose: vi.fn(),
+      };
+
+      const { container } = render(
+        <LocaleProvider defaultLocale="en">
+          <OvbVerifierPanel wasm={{ kind: 'ready', api }} />
+        </LocaleProvider>,
+      );
+
+      await flushMicrotasks();
+
+      const verdictPill = container.querySelector('[data-testid="ovb-overall-verdict"]');
+      expect(verdictPill?.getAttribute('role')).toBe('status');
+      expect(verdictPill?.getAttribute('aria-live')).toBe('polite');
+    });
+
+    it.each([
+      ['en', EN],
+      ['pt-BR', PT_BR],
+      ['pt-PT', PT_PT],
+    ] as const)(
+      'resolves all 10 phases from catalog.app.ovb.phases in %s and wraps unknown keys in LangText',
+      async (locale: SupportedLocale, expectedCatalog) => {
+        const api: VerifyApi = {
+          verifyOvbBundle: vi.fn(async () => buildAllPhasesReport(true, true)),
+          tamperOvbReceiptByte: vi.fn(async () => new Uint8Array([1])),
+          verifyAttestation: vi.fn(async () => createLegacyReport(true)),
+          validateTrustRoot: vi.fn(async () => VALID_TRUST_ROOT_VALIDATION),
+          dispose: vi.fn(),
+        };
+
+        const { container } = render(
+          <LocaleProvider defaultLocale={locale}>
+            <OvbVerifierPanel wasm={{ kind: 'ready', api }} />
+          </LocaleProvider>,
+        );
+
+        await flushMicrotasks();
+
+        for (const [idx, key] of ALL_PHASE_KEYS.entries()) {
+          const phaseRow = container.querySelector(`[data-testid="ovb-phase-${idx + 1}"]`);
+          const labelEl = phaseRow?.querySelector('.ovb-phase__label');
+          const expected =
+            key === 'afir_receipts'
+              ? expectedCatalog.app.ovb.phaseAfirReceipts(12)
+              : expectedCatalog.app.ovb.phases[key];
+          expect(labelEl?.textContent).toBe(expected);
+        }
+
+        const unknownRow = container.querySelector('[data-testid="ovb-phase-11"]');
+        const langSpan = unknownRow?.querySelector('[data-slot="lang-text"]');
+        expect(langSpan?.getAttribute('lang')).toBe('en');
+        expect(langSpan?.textContent).toBe('11. Custom English Phase');
+      },
+    );
+  });
+
+  describe('App live announcer wiring', () => {
+    it('wires useLiveAnnouncer().announce to both OvbVerifierPanel and LegacyAttestationPanel', async () => {
+      const api: VerifyApi = {
+        verifyOvbBundle: vi.fn(async () => buildAllPhasesReport(true)),
+        tamperOvbReceiptByte: vi.fn(async () => new Uint8Array([1, 2, 3, 4])),
+        verifyAttestation: vi.fn(async () => createLegacyReport(true)),
+        validateTrustRoot: vi.fn(async () => VALID_TRUST_ROOT_VALIDATION),
+        dispose: vi.fn(),
+      };
+      mocks.loadVerify.mockResolvedValue(api);
+
+      const { container } = render(
+        <LocaleProvider defaultLocale="en">
+          <LiveAnnouncerProvider>
+            <App />
+          </LiveAnnouncerProvider>
+        </LocaleProvider>,
+      );
+
+      await flushMicrotasks();
+
+      const polite = container.querySelector('[data-slot="live-announcer-polite"]');
+      expect(polite?.textContent).toContain(EN.app.ovb.verdictPassed(10, 10, 44, 44));
+
+      const toggleBtn = container.querySelector<HTMLButtonElement>(
+        '[data-testid="toggle-legacy-mode"]',
+      );
+      expect(toggleBtn).not.toBeNull();
+      if (toggleBtn) click(toggleBtn);
+      await flushMicrotasks();
+
+      const submitBtn = container.querySelector<HTMLButtonElement>('button[type="submit"]');
+      expect(submitBtn).not.toBeNull();
+      if (submitBtn) click(submitBtn);
+      await flushMicrotasks();
+
+      expect(polite?.textContent).toContain(EN.app.reportCard.verdicts.verified);
+    });
+  });
+
+  describe('OvbAuditConsole', () => {
+    it.each([
+      ['en', EN],
+      ['pt-BR', PT_BR],
+      ['pt-PT', PT_PT],
+    ] as const)(
+      'exposes polite status live region and resolves all 10 phases in %s with LangText fallback',
+      (locale: SupportedLocale, expectedCatalog) => {
+        const { container } = render(
+          <LocaleProvider defaultLocale={locale}>
+            <OvbAuditConsole
+              bundleName="demo.ovb"
+              report={buildAllPhasesReport(true, true)}
+              verifying={false}
+              disabled={false}
+              tamperedReceiptIndex={null}
+              catalog={expectedCatalog}
+              onSimulateTamper={vi.fn()}
+              onRestoreOriginal={vi.fn()}
+            />
+          </LocaleProvider>,
+        );
+
+        const statusBar = container.querySelector('.ovb-verdict-bar__status');
+        expect(statusBar?.getAttribute('role')).toBe('status');
+        expect(statusBar?.getAttribute('aria-live')).toBe('polite');
+
+        for (const [idx, key] of ALL_PHASE_KEYS.entries()) {
+          const phaseRow = container.querySelector(`[data-testid="ovb-phase-${idx + 1}"]`);
+          const labelEl = phaseRow?.querySelector('.ovb-phase__label');
+          const expected =
+            key === 'afir_receipts'
+              ? expectedCatalog.app.ovb.phaseAfirReceipts(12)
+              : expectedCatalog.app.ovb.phases[key];
+          expect(labelEl?.textContent).toBe(expected);
+        }
+
+        const unknownRow = container.querySelector('[data-testid="ovb-phase-11"]');
+        const langSpan = unknownRow?.querySelector('[data-slot="lang-text"]');
+        expect(langSpan?.getAttribute('lang')).toBe('en');
+        expect(langSpan?.textContent).toBe('11. Custom English Phase');
+      },
+    );
+  });
+
+  describe('GgufWorkbenchView', () => {
+    const model: GgufSessionModel = {
+      id: '/models/demo.gguf',
+      inspection: {
+        path: '/models/demo.gguf',
+        bytes: 64 * 1024 * 1024,
+        digest_hex: '11'.repeat(32),
+        header: {
+          ok: true,
+          magic_ok: true,
+          available_bytes: 64 * 1024 * 1024,
+          version: 3,
+          tensor_count: 42,
+          metadata_kv_count: 1,
+          error: null,
+        },
+        metadata_entries: [
+          { key: 'general.architecture', value_type: 'string', value: 'llama', truncated: false },
+        ],
+        metadata_truncated: false,
+        metadata_error: null,
+      },
+      attestationReport: {
+        ok: true,
+        header: {
+          ok: true,
+          magic_ok: true,
+          available_bytes: 64 * 1024 * 1024,
+          version: 3,
+          tensor_count: 42,
+          metadata_kv_count: 1,
+          error: null,
+        },
+        model_digest_hex: '11'.repeat(32),
+        declared_payload_digest_hex: '11'.repeat(32),
+        link: {
+          ok: true,
+          expected_hex: '11'.repeat(32),
+          computed_hex: '11'.repeat(32),
+          error: null,
+        },
+        payload_is_model: true,
+        binding_mode: 'full_payload',
+        attestation: {
+          ok: true,
+          sha256: true,
+          signature: true,
+          inclusion: true,
+          quorum: true,
+          error: null,
+        },
+        error: null,
+      },
+      attestationError: null,
+      attestationJson: '{}',
+      trustRootJson: '[]',
+    };
+
+    it('supports roving tabIndex, aria-controls/aria-labelledby, arrow/Home/End navigation, and live verdict', () => {
+      const { container } = render(
+        <LocaleProvider defaultLocale="en">
+          <GgufWorkbenchView
+            models={[model]}
+            selectedModelId={model.id}
+            onAddOrUpdateModel={vi.fn()}
+            onSelectModel={vi.fn()}
+            defaultTrustRootJson="[]"
+            isNativeAvailable
+          />
+        </LocaleProvider>,
+      );
+
+      const tabOverview = container.querySelector<HTMLButtonElement>(
+        '[data-testid="gguf-tab-overview"]',
+      );
+      const tabMetadata = container.querySelector<HTMLButtonElement>(
+        '[data-testid="gguf-tab-metadata"]',
+      );
+      const tabAttestation = container.querySelector<HTMLButtonElement>(
+        '[data-testid="gguf-tab-attestation"]',
+      );
+      const panel = container.querySelector<HTMLElement>('[role="tabpanel"]');
+
+      expect(tabOverview?.tabIndex).toBe(0);
+      expect(tabMetadata?.tabIndex).toBe(-1);
+      expect(tabAttestation?.tabIndex).toBe(-1);
+      expect(tabOverview?.getAttribute('aria-controls')).toBe(panel?.id);
+      expect(panel?.getAttribute('aria-labelledby')).toBe(tabOverview?.id);
+
+      // ArrowRight -> metadata
+      tabOverview?.focus();
+      if (tabOverview) pressKey(tabOverview, 'ArrowRight');
+      expect(document.activeElement).toBe(tabMetadata);
+      expect(tabMetadata?.tabIndex).toBe(0);
+      expect(tabOverview?.tabIndex).toBe(-1);
+      expect(panel?.getAttribute('aria-labelledby')).toBe(tabMetadata?.id);
+
+      // End -> attestation
+      if (tabMetadata) pressKey(tabMetadata, 'End');
+      expect(document.activeElement).toBe(tabAttestation);
+      expect(tabAttestation?.tabIndex).toBe(0);
+      expect(panel?.getAttribute('aria-labelledby')).toBe(tabAttestation?.id);
+
+      const verdict = container.querySelector('[data-testid="gguf-attestation-verdict"]');
+      expect(verdict?.getAttribute('role')).toBe('status');
+      expect(verdict?.getAttribute('aria-live')).toBe('polite');
+
+      // Home -> overview
+      if (tabAttestation) pressKey(tabAttestation, 'Home');
+      expect(document.activeElement).toBe(tabOverview);
+      expect(tabOverview?.tabIndex).toBe(0);
+
+      // ArrowLeft from overview wraps to attestation
+      if (tabOverview) pressKey(tabOverview, 'ArrowLeft');
+      expect(document.activeElement).toBe(tabAttestation);
+      expect(tabAttestation?.tabIndex).toBe(0);
+    });
+  });
+
+  describe('TrustRootDrawer', () => {
+    it('links invalid name and JSON inputs to their role="alert" error IDs via aria-invalid and aria-describedby', async () => {
+      const api: VerifyApi = {
+        verifyOvbBundle: vi.fn(async () => buildAllPhasesReport(true)),
+        tamperOvbReceiptByte: vi.fn(async () => new Uint8Array([1])),
+        verifyAttestation: vi.fn(async () => createLegacyReport(true)),
+        validateTrustRoot: vi.fn(async (json: string): Promise<TrustRootValidation> => {
+          if (json.includes('bad')) {
+            return { ok: false, keyCount: 0, fingerprints: [], error: 'Malformed JSON' };
+          }
+          return VALID_TRUST_ROOT_VALIDATION;
+        }),
+        dispose: vi.fn(),
+      };
+
+      const { container } = render(
+        <LocaleProvider defaultLocale="en">
+          <TrustRootProvider>
+            <TrustRootDrawer
+              open
+              onClose={vi.fn()}
+              returnFocusRef={{ current: null }}
+              verifyApi={api}
+              validations={{}}
+              onEnsureValidated={vi.fn()}
+            />
+          </TrustRootProvider>
+        </LocaleProvider>,
+      );
+
+      await flushMicrotasks();
+
+      const createBtn = container.querySelector<HTMLButtonElement>(
+        '[data-testid="trust-root-new-btn"]',
+      );
+      expect(createBtn).not.toBeNull();
+      if (createBtn) click(createBtn);
+      await flushMicrotasks();
+
+      // Trigger JSON validation error
+      const jsonInput = container.querySelector<HTMLTextAreaElement>(
+        '[data-testid="trust-root-editor-json"]',
+      );
+      expect(jsonInput).not.toBeNull();
+      if (jsonInput) changeValue(jsonInput, '{bad');
+      await flushMicrotasks();
+
+      const jsonError = container.querySelector('[data-testid="trust-root-editor-error"]');
+      expect(jsonError?.getAttribute('role')).toBe('alert');
+      expect(jsonError?.id).toBeTruthy();
+      expect(jsonInput?.getAttribute('aria-invalid')).toBe('true');
+      expect(jsonInput?.getAttribute('aria-describedby')).toBe(jsonError?.id);
+
+      // Make JSON valid so save button enables, then submit with empty name to trigger name error
+      if (jsonInput) changeValue(jsonInput, '["valid"]');
+      await flushMicrotasks();
+
+      expect(jsonInput?.getAttribute('aria-invalid')).toBeNull();
+      expect(jsonInput?.getAttribute('aria-describedby')).toBeNull();
+
+      const saveBtn = container.querySelector<HTMLButtonElement>(
+        '[data-testid="trust-root-editor-save"]',
+      );
+      expect(saveBtn?.disabled).toBe(false);
+      if (saveBtn) click(saveBtn);
+      await flushMicrotasks();
+
+      const nameInput = container.querySelector<HTMLInputElement>(
+        '[data-testid="trust-root-editor-name"]',
+      );
+      const nameError = container.querySelector('.ovb-trust-editor__error');
+      expect(nameError?.getAttribute('role')).toBe('alert');
+      expect(nameError?.id).toBeTruthy();
+      expect(nameInput?.getAttribute('aria-invalid')).toBe('true');
+      expect(nameInput?.getAttribute('aria-describedby')).toBe(nameError?.id);
+    });
+  });
+
+  describe('DesktopApp', () => {
+    it('skips disabled verify tab on arrow keys, announces OVB verdicts once, and links trust-root-manager-json errors', async () => {
+      const api: VerifyApi = {
+        verifyOvbBundle: vi.fn(async () => buildAllPhasesReport(true)),
+        tamperOvbReceiptByte: vi.fn(async () => new Uint8Array([1, 2, 3, 4])),
+        verifyAttestation: vi.fn(async () => createLegacyReport(true)),
+        validateTrustRoot: vi.fn(async (json: string): Promise<TrustRootValidation> => {
+          if (json.includes('invalid')) {
+            return { ok: false, keyCount: 0, fingerprints: [], error: 'Invalid trust root JSON' };
+          }
+          return VALID_TRUST_ROOT_VALIDATION;
+        }),
+        dispose: vi.fn(),
+      };
+      mocks.loadVerify.mockResolvedValue(api);
+      mocks.nativeInspectionAvailable.mockReturnValue(false);
+
+      const { container } = render(
+        <LocaleProvider defaultLocale="en">
+          <DesktopApp />
+        </LocaleProvider>,
+      );
+
+      await flushMicrotasks();
+
+      const tabAttestation = container.querySelector<HTMLButtonElement>('#tab-attestation');
+      const tabModel = container.querySelector<HTMLButtonElement>('#tab-model-attestation');
+      const tabOvb = container.querySelector<HTMLButtonElement>('#tab-ovb');
+
+      expect(tabAttestation?.tabIndex).toBe(0);
+      expect(tabModel?.disabled).toBe(true);
+      expect(tabModel?.tabIndex).toBe(-1);
+      expect(tabOvb?.tabIndex).toBe(-1);
+
+      // ArrowRight from attestation skips disabled model-attestation and moves to ovb
+      tabAttestation?.focus();
+      if (tabAttestation) pressKey(tabAttestation, 'ArrowRight');
+      await flushMicrotasks();
+
+      expect(document.activeElement).toBe(tabOvb);
+      expect(tabOvb?.tabIndex).toBe(0);
+      expect(tabAttestation?.tabIndex).toBe(-1);
+
+      // OVB verdict announced in live-report, without duplicate inline live region
+      const liveReport = container.querySelector('[data-testid="live-report"]');
+      expect(liveReport?.textContent).toContain(EN.app.ovb.verdictPassed(10, 10, 44, 44));
+      const ovbPill = container.querySelector('[data-testid="ovb-overall-verdict"]');
+      expect(ovbPill?.getAttribute('role')).toBeNull();
+
+      // Switch to Trust Roots workflow and trigger error
+      const navButtons = Array.from(container.querySelectorAll<HTMLButtonElement>('nav button'));
+      const trustRootsNav = navButtons.find((b) =>
+        b.textContent?.includes(EN.app.workflows.trustRoots.navLabel),
+      );
+      expect(trustRootsNav).toBeDefined();
+      if (trustRootsNav) click(trustRootsNav);
+      await flushMicrotasks();
+
+      const managerTextarea = container.querySelector<HTMLTextAreaElement>(
+        '#trust-root-manager-json',
+      );
+      expect(managerTextarea).not.toBeNull();
+      if (managerTextarea) changeValue(managerTextarea, '{invalid');
+      await flushMicrotasks();
+
+      const managerError = container.querySelector('#trust-root-manager-json-error');
+      expect(managerError?.getAttribute('role')).toBe('alert');
+      expect(managerTextarea?.getAttribute('aria-invalid')).toBe('true');
+      expect(managerTextarea?.getAttribute('aria-describedby')).toBe(
+        'trust-root-manager-json-error',
+      );
+    });
+
+    it('announces linked model attestation in live-report and scopes update progress live region to phase label', async () => {
+      const api: VerifyApi = {
+        verifyOvbBundle: vi.fn(async () => buildAllPhasesReport(true)),
+        tamperOvbReceiptByte: vi.fn(async () => new Uint8Array([1])),
+        verifyAttestation: vi.fn(async () => createLegacyReport(true)),
+        validateTrustRoot: vi.fn(async () => VALID_TRUST_ROOT_VALIDATION),
+        dispose: vi.fn(),
+      };
+      mocks.loadVerify.mockResolvedValue(api);
+      mocks.nativeInspectionAvailable.mockReturnValue(true);
+      mocks.updaterAvailable.mockReturnValue(true);
+      mocks.inspectGgufModel.mockResolvedValue({
+        kind: 'inspected',
+        inspection: {
+          path: '/models/linked.gguf',
+          bytes: 1024,
+          digest_hex: 'aa'.repeat(32),
+          header: {
+            ok: true,
+            magic_ok: true,
+            available_bytes: 1024,
+            version: 3,
+            tensor_count: 1,
+            metadata_kv_count: 0,
+            error: null,
+          },
+        },
+      });
+      mocks.verifyModelAttestation.mockResolvedValue({
+        kind: 'verified',
+        report: {
+          ok: true,
+          header: {
+            ok: true,
+            magic_ok: true,
+            available_bytes: 1024,
+            version: 3,
+            tensor_count: 1,
+            metadata_kv_count: 0,
+            error: null,
+          },
+          model_digest_hex: 'aa'.repeat(32),
+          declared_payload_digest_hex: 'aa'.repeat(32),
+          link: {
+            ok: true,
+            expected_hex: 'aa'.repeat(32),
+            computed_hex: 'aa'.repeat(32),
+            error: null,
+          },
+          payload_is_model: true,
+          binding_mode: 'full_payload',
+          attestation: {
+            ok: true,
+            sha256: true,
+            signature: true,
+            inclusion: true,
+            quorum: true,
+            error: null,
+          },
+          error: null,
+        },
+      });
+
+      const updateInfo = {
+        currentVersion: '0.1.0',
+        version: '0.2.0',
+        assetName: 'arkhe-0.2.0.AppImage',
+        assetKind: 'AppImage',
+        publishedAt: null,
+        notes: null,
+      };
+      mocks.checkForUpdate.mockResolvedValue({ kind: 'available', update: updateInfo });
+      let resolveInstall: ((val: unknown) => void) | null = null;
+      mocks.installUpdate.mockImplementation(
+        async (_info: unknown, onProgress: (p: unknown) => void) => {
+          onProgress({ phase: 'downloading', downloaded: 512, total: 1024 });
+          return await new Promise((resolve) => {
+            resolveInstall = resolve;
+          });
+        },
+      );
+
+      const { container } = render(
+        <LocaleProvider defaultLocale="en">
+          <DesktopApp />
+        </LocaleProvider>,
+      );
+
+      await flushMicrotasks();
+
+      // Navigate to GGUF workflow, inspect model, and run linked model attestation
+      const navButtons = Array.from(container.querySelectorAll<HTMLButtonElement>('nav button'));
+      const ggufNav = navButtons.find((b) =>
+        b.textContent?.includes(EN.app.workflows.gguf.navLabel),
+      );
+      expect(ggufNav).toBeDefined();
+      if (ggufNav) click(ggufNav);
+      await flushMicrotasks();
+
+      const modelInput = container.querySelector<HTMLInputElement>('#model-path');
+      expect(modelInput).not.toBeNull();
+      if (modelInput) changeValue(modelInput, '/models/linked.gguf');
+
+      const inspectSubmit = container.querySelector<HTMLButtonElement>('button[type="submit"]');
+      expect(inspectSubmit).not.toBeNull();
+      if (inspectSubmit) click(inspectSubmit);
+      await flushMicrotasks();
+
+      // Provide attestation JSON first so linked verify button is enabled (switch back to verify tab or check if enabled)
+      const verifyNav = navButtons.find((b) =>
+        b.textContent?.includes(EN.app.workflows.verify.navLabel),
+      );
+      if (verifyNav) click(verifyNav);
+      await flushMicrotasks();
+      const loadSampleBtn = Array.from(
+        container.querySelectorAll<HTMLButtonElement>('button'),
+      ).find((b) => b.textContent?.includes(EN.app.attestationForm.loadSampleButton));
+      if (loadSampleBtn) click(loadSampleBtn);
+      await flushMicrotasks();
+
+      if (ggufNav) click(ggufNav);
+      await flushMicrotasks();
+
+      const linkedBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(
+        (b) => b.textContent?.includes(EN.app.desktop.modelAttestation.verifyLinkedButton),
+      );
+      expect(linkedBtn).toBeDefined();
+      if (linkedBtn) click(linkedBtn);
+      await flushMicrotasks();
+
+      const liveReport = container.querySelector('[data-testid="live-report"]');
+      expect(liveReport?.textContent).toContain(EN.app.desktop.modelAttestation.reportTitle);
+      expect(liveReport?.textContent).toContain(EN.app.reportCard.verdicts.verified);
+
+      // Navigate to Updates workflow and check UpdateResultCard progress phase live region
+      const updatesNav = navButtons.find((b) =>
+        b.textContent?.includes(EN.app.workflows.updates.navLabel),
+      );
+      expect(updatesNav).toBeDefined();
+      if (updatesNav) click(updatesNav);
+      await flushMicrotasks();
+
+      const checkBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(
+        (b) => b.textContent?.includes(EN.app.updatesCard.checkButton),
+      );
+      if (checkBtn) click(checkBtn);
+      await flushMicrotasks();
+
+      const installBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(
+        (b) => b.textContent?.includes(EN.app.updateResultCard.installButton),
+      );
+      if (installBtn) click(installBtn);
+      await flushMicrotasks();
+
+      const confirmBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(
+        (b) => b.textContent?.includes(EN.app.updateResultCard.confirmInstallButton),
+      );
+      if (confirmBtn) click(confirmBtn);
+      await flushMicrotasks();
+
+      const phaseLabel = container.querySelector('.app-update__progress-label');
+      const byteStats = container.querySelector('.app-update__progress-stats');
+      expect(phaseLabel?.getAttribute('role')).toBe('status');
+      expect(phaseLabel?.getAttribute('aria-live')).toBe('polite');
+      expect(byteStats?.getAttribute('role')).toBeNull();
+      expect(byteStats?.getAttribute('aria-live')).toBeNull();
+      expect(phaseLabel?.contains(byteStats as Node)).toBe(false);
+
+      // Resolve pending install promise cleanly
+      await act(async () => {
+        resolveInstall?.({ kind: 'installed', update: updateInfo });
+        await Promise.resolve();
+      });
+    });
+  });
+});

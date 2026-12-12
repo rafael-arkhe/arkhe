@@ -449,6 +449,12 @@ export interface MessageCatalog {
         passedChecks: number,
         totalChecks: number,
       ) => string;
+      readonly verdictUntrustedSigner: (
+        passedPhases: number,
+        totalPhases: number,
+        passedChecks: number,
+        totalChecks: number,
+      ) => string;
       readonly verdicts: {
         readonly verified: {
           readonly title: string;
@@ -463,6 +469,10 @@ export interface MessageCatalog {
           readonly description: string;
         };
         readonly integrity_violation: {
+          readonly title: string;
+          readonly description: string;
+        };
+        readonly untrusted_signer: {
           readonly title: string;
           readonly description: string;
         };

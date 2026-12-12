@@ -1,4 +1,4 @@
-import { Textarea, useLocale } from '@arkhe/ui';
+import { HiddenFileTrigger, Textarea, useLocale } from '@arkhe/ui';
 import {
   AlertCircle,
   AlertTriangle,
@@ -109,15 +109,16 @@ export function TrustRootDrawer({
 
   const drawerRef = useRef<HTMLElement | null>(null);
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
-  const importInputRef = useRef<HTMLInputElement | null>(null);
   const wasOpenRef = useRef(false);
   const editorValidationSeqRef = useRef(0);
 
   const titleId = useId();
   const subtitleId = useId();
   const editorNameId = useId();
+  const editorNameErrorId = `${editorNameId}-error`;
   const editorDescId = useId();
   const editorJsonId = useId();
+  const editorJsonErrorId = `${editorJsonId}-error`;
 
   const [editor, setEditor] = useState<EditorState | null>(null);
   const [editorValidation, setEditorValidation] = useState<TrustRootValidation | null>(null);
@@ -403,24 +404,23 @@ export function TrustRootDrawer({
 
         {/* Barra de ações principais: Importar .json e Novo perfil */}
         <div className="ovb-drawer__toolbar">
-          <button
-            type="button"
-            className="ovb-btn ovb-btn--primary ovb-drawer__toolbar-btn"
-            data-testid="trust-root-import-btn"
-            onClick={() => importInputRef.current?.click()}
-          >
-            <Upload size={15} strokeWidth={1.75} aria-hidden="true" />
-            <span>{drawerText.importButton}</span>
-          </button>
-          <input
-            ref={importInputRef}
-            type="file"
+          <HiddenFileTrigger
             accept=".json,application/json"
-            className="app__sr-only"
-            aria-label={drawerText.importInputAriaLabel}
-            data-testid="trust-root-import-input"
+            inputTestId="trust-root-import-input"
             onChange={onImportFileChange}
-          />
+          >
+            {({ open }) => (
+              <button
+                type="button"
+                className="ovb-btn ovb-btn--primary ovb-drawer__toolbar-btn"
+                data-testid="trust-root-import-btn"
+                onClick={open}
+              >
+                <Upload size={15} strokeWidth={1.75} aria-hidden="true" />
+                <span>{drawerText.importButton}</span>
+              </button>
+            )}
+          </HiddenFileTrigger>
           <button
             type="button"
             className="ovb-btn ovb-btn--secondary ovb-drawer__toolbar-btn"
@@ -499,14 +499,18 @@ export function TrustRootDrawer({
                       className="ovb-trust-input"
                       data-testid="trust-root-editor-name"
                       value={editor.name}
+                      aria-invalid={editorNameError ? 'true' : undefined}
+                      aria-describedby={editorNameError ? editorNameErrorId : undefined}
                       placeholder={drawerText.editor.namePlaceholder}
+                      aria-invalid={editorNameError ? 'true' : undefined}
+                      aria-describedby={editorNameError ? editorNameErrorId : undefined}
                       onChange={(e) => {
                         setEditorNameError(null);
                         setEditor({ ...editor, name: e.target.value });
                       }}
                     />
                     {editorNameError && (
-                      <p className="ovb-trust-editor__error" role="alert">
+                      <p id={editorNameErrorId} className="ovb-trust-editor__error" role="alert">
                         {editorNameError}
                       </p>
                     )}
@@ -538,7 +542,27 @@ export function TrustRootDrawer({
                   rows={5}
                   data-testid="trust-root-editor-json"
                   value={editor.trustRootJson}
+                  aria-invalid={
+                    verifyApi && !editorValidating && editorValidation && !editorValidation.ok
+                      ? 'true'
+                      : undefined
+                  }
+                  aria-describedby={
+                    verifyApi && !editorValidating && editorValidation && !editorValidation.ok
+                      ? editorJsonErrorId
+                      : undefined
+                  }
                   placeholder={drawerText.editor.jsonPlaceholder}
+                  aria-invalid={
+                    verifyApi && !editorValidating && editorValidation && !editorValidation.ok
+                      ? 'true'
+                      : undefined
+                  }
+                  aria-describedby={
+                    verifyApi && !editorValidating && editorValidation && !editorValidation.ok
+                      ? editorJsonErrorId
+                      : undefined
+                  }
                   onChange={(e) => setEditor({ ...editor, trustRootJson: e.target.value })}
                 />
               </div>
@@ -559,6 +583,7 @@ export function TrustRootDrawer({
                   </div>
                 ) : editorValidation ? (
                   <div
+                    id={editorJsonErrorId}
                     className="ovb-drawer__banner ovb-drawer__banner--error"
                     role="alert"
                     data-testid="trust-root-editor-error"

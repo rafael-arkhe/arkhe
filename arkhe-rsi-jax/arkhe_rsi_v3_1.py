@@ -680,8 +680,6 @@ def prepare_nostr_event(state, key, n_samples=DEFAULT_ENSEMBLE_N,
         content["accumulator_hash"] = accumulator_hash
     if delta_bundle_digest is not None:
         content["delta_bundle_digest"] = delta_bundle_digest
-    if bundle_header_digest is not None:
-        content["bundle_header_digest"] = bundle_header_digest
     privkey = (
         private_key_hex
         or os.environ.get("ARKHE_NOSTR_PRIVKEY_HEX")
