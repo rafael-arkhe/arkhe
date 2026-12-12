@@ -83,6 +83,11 @@ export interface MessageCatalog {
     };
   };
   readonly app: {
+    readonly documentTitles: {
+      readonly ovb: string;
+      readonly legacy: string;
+      readonly error: string;
+    };
     readonly shell: {
       readonly runtimeBrowser: string;
       readonly runtimeDesktop: string;

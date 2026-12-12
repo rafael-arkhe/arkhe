@@ -81,6 +81,7 @@ export function FileDropzone({
   statusAnnouncement,
   errorAnnouncement,
   id,
+  'aria-describedby': ariaDescribedBy,
   onKeyDown,
   onClick,
   ...props
@@ -92,8 +93,12 @@ export function FileDropzone({
   const [isDragOver, setIsDragOver] = React.useState(false);
 
   const generatedId = React.useId();
-  const labelId = `${id ?? generatedId}-label`;
-  const descriptionId = description ? `${id ?? generatedId}-desc` : undefined;
+  const baseId = id ?? generatedId;
+  const labelId = `${baseId}-label`;
+  const descriptionId = description ? `${baseId}-desc` : undefined;
+  const errorId = errorAnnouncement ? `${baseId}-error` : undefined;
+  const describedBy =
+    [ariaDescribedBy, descriptionId, errorId].filter(Boolean).join(' ') || undefined;
 
   const visualState = disabled ? 'disabled' : isDragOver ? 'dragOver' : invalid ? 'error' : 'idle';
 
@@ -183,7 +188,7 @@ export function FileDropzone({
         role="button"
         tabIndex={disabled ? -1 : 0}
         aria-labelledby={labelId}
-        aria-describedby={descriptionId}
+        aria-describedby={describedBy}
         aria-disabled={disabled || undefined}
         aria-invalid={invalid || undefined}
         onClick={handleClick}
@@ -233,7 +238,12 @@ export function FileDropzone({
       )}
 
       {errorAnnouncement && (
-        <p data-slot="file-dropzone-error" role="alert" className="mt-2 text-xs text-danger">
+        <p
+          id={errorId}
+          data-slot="file-dropzone-error"
+          role="alert"
+          className="mt-2 text-xs text-danger"
+        >
           {errorAnnouncement}
         </p>
       )}

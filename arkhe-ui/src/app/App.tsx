@@ -5,6 +5,8 @@ import {
   LocaleSelector,
   Textarea,
   ThemeToggle,
+  useDocumentTitle,
+  useLiveAnnouncer,
   useLocale,
 } from '@arkhe/ui';
 import {
@@ -96,12 +98,51 @@ function phaseDisplayLabel(
   return phase.label;
 }
 
+function formatOvbVerdictAnnouncement(
+  report: OvbVerificationReport,
+  catalog: MessageCatalog,
+): string {
+  const verdictText = report.ok
+    ? catalog.app.ovb.verdictPassed(
+        report.passedPhases,
+        report.totalPhases,
+        report.passedChecks,
+        report.totalChecks,
+      )
+    : catalog.app.ovb.verdictFailed(
+        report.passedPhases,
+        report.totalPhases,
+        report.passedChecks,
+        report.totalChecks,
+      );
+  return `${catalog.app.ovb.resultsTitle}: ${verdictText}`;
+}
+
+function formatLegacyVerdictAnnouncement(
+  report: AttestationReport,
+  catalog: MessageCatalog,
+): string {
+  const verdictLabel = report.ok
+    ? catalog.app.reportCard.verdicts.verified
+    : catalog.app.reportCard.verdicts.error;
+  const failedCount = [report.sha256, report.signature, report.inclusion, report.quorum].filter(
+    (passed) => !passed,
+  ).length;
+  const detail =
+    failedCount === 0
+      ? catalog.app.reportCard.allStagesPassed
+      : catalog.app.reportCard.stagesFailed(failedCount, 4);
+  return `${catalog.app.reportCard.title}: ${verdictLabel}. ${detail}`;
+}
+
 export function App() {
   const { catalog } = useLocale();
+  const { announce, clear } = useLiveAnnouncer();
   const catalogRef = useRef(catalog);
   catalogRef.current = catalog;
 
   const [mode, setMode] = useState<VerifierMode>('ovb');
+  useDocumentTitle(mode === 'ovb' ? 'ovb' : 'legacy');
   const [wasm, setWasm] = useState<WasmState>({ kind: 'loading' });
   const [wasmAttempt, setWasmAttempt] = useState(0);
 
@@ -179,24 +220,30 @@ export function App() {
     };
   }, [wasmAttempt]);
 
-  const runOvbVerification = useCallback((api: VerifyApi, bytes: Uint8Array) => {
-    const seq = ++ovbVerifySeqRef.current;
-    setOvbVerifying(true);
-    setOvbError(null);
-    void api.verifyOvbBundle(bytes).then(
-      (report) => {
-        if (!mountedRef.current || ovbVerifySeqRef.current !== seq) return;
-        setOvbReport(report);
-        setOvbVerifying(false);
-      },
-      (error: unknown) => {
-        if (!mountedRef.current || ovbVerifySeqRef.current !== seq) return;
-        setOvbReport(null);
-        setOvbError(error instanceof Error ? error.message : String(error));
-        setOvbVerifying(false);
-      },
-    );
-  }, []);
+  const runOvbVerification = useCallback(
+    (api: VerifyApi, bytes: Uint8Array) => {
+      const seq = ++ovbVerifySeqRef.current;
+      setOvbVerifying(true);
+      setOvbError(null);
+      announce(catalogRef.current.app.ovb.verifyingLabel, 'polite');
+      void api.verifyOvbBundle(bytes).then(
+        (report) => {
+          if (!mountedRef.current || ovbVerifySeqRef.current !== seq) return;
+          setOvbReport(report);
+          setOvbVerifying(false);
+          announce(formatOvbVerdictAnnouncement(report, catalogRef.current), 'polite');
+        },
+        (error: unknown) => {
+          if (!mountedRef.current || ovbVerifySeqRef.current !== seq) return;
+          setOvbReport(null);
+          setOvbError(error instanceof Error ? error.message : String(error));
+          setOvbVerifying(false);
+          clear('polite');
+        },
+      );
+    },
+    [announce, clear],
+  );
 
   // Auto-verify initial demo.ovb as soon as WASM worker is ready (100% offline)
   useEffect(() => {
@@ -274,6 +321,7 @@ export function App() {
     const seq = ++ovbVerifySeqRef.current;
     setOvbVerifying(true);
     setOvbError(null);
+    announce(catalogRef.current.app.ovb.verifyingLabel, 'polite');
     void wasm.api
       .tamperOvbReceiptByte(originalBundleBytes, TARGET_TAMPER_RECEIPT_INDEX)
       .then((tamperedBytes) => {
@@ -281,6 +329,7 @@ export function App() {
         if (tamperedBytes.length === 0) {
           setOvbError(catalogRef.current.app.ovb.tamperFailedError);
           setOvbVerifying(false);
+          clear('polite');
           return;
         }
         setActiveBundleBytes(tamperedBytes);
@@ -289,36 +338,41 @@ export function App() {
           if (!mountedRef.current || ovbVerifySeqRef.current !== seq) return;
           setOvbReport(report);
           setOvbVerifying(false);
+          announce(formatOvbVerdictAnnouncement(report, catalogRef.current), 'polite');
         });
       })
       .catch((error: unknown) => {
         if (!mountedRef.current || ovbVerifySeqRef.current !== seq) return;
         setOvbError(error instanceof Error ? error.message : String(error));
         setOvbVerifying(false);
+        clear('polite');
       });
-  }, [wasm, ovbVerifying, originalBundleBytes]);
+  }, [wasm, ovbVerifying, originalBundleBytes, announce, clear]);
 
   // --- Legacy JSON attestation handlers ---
   const runLegacyVerification = useCallback(
     (api: VerifyApi, nextAttestation: string, nextTrustRoot: string) => {
       const seq = ++legacySeqRef.current;
       setLegacyVerifying(true);
+      announce(catalogRef.current.app.attestationForm.verifyingHint, 'polite');
       void api.verifyAttestation(nextAttestation, nextTrustRoot).then(
         (report) => {
           if (!mountedRef.current || legacySeqRef.current !== seq) return;
           setLegacyReport(report);
           setLegacyFailure(null);
           setLegacyVerifying(false);
+          announce(formatLegacyVerdictAnnouncement(report, catalogRef.current), 'polite');
         },
         (error: unknown) => {
           if (!mountedRef.current || legacySeqRef.current !== seq) return;
           setLegacyReport(null);
           setLegacyFailure(mapVerificationError(error, catalogRef.current));
           setLegacyVerifying(false);
+          clear('polite');
         },
       );
     },
-    [],
+    [announce, clear],
   );
 
   const onLegacyFilesSelected = useCallback((files: File[]) => {
@@ -700,7 +754,7 @@ export function App() {
 
                 {/* Cryptographic Metadata Card */}
                 <div className="ovb-card">
-                  <h3 className="ovb-card__eyebrow">{catalog.app.ovb.metadataTitle}</h3>
+                  <h2 className="ovb-card__eyebrow">{catalog.app.ovb.metadataTitle}</h2>
                   <dl className="ovb-meta-list">
                     <div className="ovb-meta-list__row">
                       <dt className="ovb-text-muted">{catalog.app.ovb.metadataBundleId}</dt>
@@ -742,6 +796,7 @@ export function App() {
                   buttonLabel={catalog.app.attestationForm.dropzoneButton}
                   invalid={intakeErrors.length > 0}
                   statusAnnouncement={intakeAnnouncement}
+                  errorAnnouncement={intakeErrors.length > 0 ? intakeErrors.join(' ') : undefined}
                   onFilesSelected={onLegacyFilesSelected}
                 />
 
@@ -813,7 +868,7 @@ export function App() {
 
             {legacyFailure && (
               <div className="ovb-card ovb-card--error" role="alert">
-                <h3 className="ovb-card__title">{catalog.app.verificationFailureCard.title}</h3>
+                <h2 className="ovb-card__title">{catalog.app.verificationFailureCard.title}</h2>
                 <p className="ovb-text-muted">{legacyFailure.summary}</p>
               </div>
             )}
