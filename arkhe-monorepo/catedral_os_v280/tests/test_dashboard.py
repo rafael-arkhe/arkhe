@@ -164,8 +164,9 @@ def test_export_static_html_accessibility(tmp_path):
     assert "<title>" in html and "</title>" in html
     assert "<main>" in html and "</main>" in html
     assert "<h1>" in html and "</h1>" in html
-    # SC 1.1.1: ARIA graph wrapper, text summary, collapsible semantic table
-    assert 'role="img"' in html
+    # SC 1.1.1 & SC 4.1.2: non-hiding ARIA region wrapper, text summary, collapsible semantic table
+    assert 'role="region"' in html
+    assert 'role="img"' not in html
     assert "aria-label=" in html
     assert 'aria-describedby="tunnel-summary"' in html
     assert 'id="tunnel-summary"' in html
@@ -184,9 +185,15 @@ def test_export_static_html_accessibility(tmp_path):
     assert 'aria-live="polite"' in html
     assert "Plotly.relayout" in html
     assert "Plotly.downloadImage" in html
-    # SC 4.1.2 & G108: Plotly ModeBar disabled in favor of native toolbar buttons
-    assert '"displayModeBar": false' in html
-    assert '"displayModeBar": true' not in html
+    # SC 2.1.1 & SC 4.1.2: Plotly ModeBar enabled and patched for keyboard & AT access
+    assert '"displayModeBar": true' in html
+    assert '"displayModeBar": false' not in html
+    assert ".modebar-btn:focus-visible" in html
+    assert "MutationObserver" in html
+    assert "btn.setAttribute('tabindex', '0')" in html
+    assert "btn.setAttribute('role', 'button')" in html
+    assert "btn.getAttribute('data-title')" in html
+    assert "event.key === 'Enter'" in html
     # Native zoom & PNG export buttons and stateful vs momentary aria-pressed semantics
     assert 'data-preset="Ampliar"' in html
     assert 'data-preset="Reduzir"' in html
@@ -233,18 +240,22 @@ def test_build_app_accessibility_structure():
         if isinstance(style, dict):
             assert style.get("width") not in ("20%", "78%")
 
-    # SC 1.1.1: role="img" wrapper, summary, collapsible details table
+    # SC 1.1.1 & SC 4.1.2: role="region" wrapper (non-hiding), summary, collapsible details table
     wrappers = [c for c in components if getattr(c, "id", None) == "tunnel-3d-wrapper"]
     assert len(wrappers) == 1
-    assert getattr(wrappers[0], "role", None) == "img"
+    assert getattr(wrappers[0], "role", None) == "region"
     assert any(isinstance(c, html.Details) for c in components)
     assert any(isinstance(c, html.Table) for c in components)
     assert any(isinstance(c, html.Caption) for c in components)
 
-    # SC 2.1.1 & SC 4.1.2: native toolbar buttons, displayModeBar=False, stateful vs momentary ARIA
+    # SC 2.1.1 & SC 4.1.2: native toolbar buttons, displayModeBar=True + client a11y hook, stateful vs momentary ARIA
     graphs = [c for c in components if isinstance(c, dcc.Graph) and c.id == "tunnel-3d"]
     assert len(graphs) == 1
-    assert graphs[0].config["displayModeBar"] is False
+    assert graphs[0].config["displayModeBar"] is True
+    assert ".modebar-btn:focus-visible" in app.index_string
+    assert "MutationObserver" in app.index_string
+    assert "btn.setAttribute('tabindex', '0')" in app.index_string
+    assert "btn.setAttribute('role', 'button')" in app.index_string
 
     buttons = [c for c in components if isinstance(c, html.Button)]
     buttons_by_label = {b.children: b for b in buttons}

@@ -48,6 +48,70 @@ MODEBAR_STYLE: Dict[str, str] = {
     "activecolor": "#0b57d0",
 }
 
+MODEBAR_A11Y_HELPER_JS: str = (
+    "(function () {\n"
+    "    function enhanceModeBar(root) {\n"
+    "        const scope = root && typeof root.querySelectorAll === 'function' ? root : document;\n"
+    "        const toolbars = scope.querySelectorAll('.modebar');\n"
+    "        toolbars.forEach(function (bar) {\n"
+    "            if (!bar.getAttribute('role')) {\n"
+    "                bar.setAttribute('role', 'toolbar');\n"
+    "            }\n"
+    "            if (!bar.getAttribute('aria-label')) {\n"
+    "                bar.setAttribute('aria-label', 'Ferramentas do gráfico Plotly');\n"
+    "            }\n"
+    "        });\n"
+    "        const buttons = scope.querySelectorAll('.modebar-btn');\n"
+    "        buttons.forEach(function (btn) {\n"
+    "            btn.setAttribute('tabindex', '0');\n"
+    "            btn.setAttribute('role', 'button');\n"
+    "            const label =\n"
+    "                btn.getAttribute('data-title') ||\n"
+    "                btn.getAttribute('title') ||\n"
+    "                btn.getAttribute('aria-label') ||\n"
+    "                'Ação do gráfico';\n"
+    "            btn.setAttribute('aria-label', label);\n"
+    "            const svgs = btn.querySelectorAll('svg');\n"
+    "            svgs.forEach(function (svg) {\n"
+    "                svg.setAttribute('aria-hidden', 'true');\n"
+    "                svg.setAttribute('focusable', 'false');\n"
+    "            });\n"
+    "            if (btn.dataset.a11yModebarBound !== '1') {\n"
+    "                btn.dataset.a11yModebarBound = '1';\n"
+    "                btn.addEventListener('keydown', function (event) {\n"
+    "                    if (event.key === 'Enter' || event.key === ' ' || event.key === 'Spacebar') {\n"
+    "                        event.preventDefault();\n"
+    "                        btn.click();\n"
+    "                    }\n"
+    "                });\n"
+    "            }\n"
+    "        });\n"
+    "    }\n"
+    "    function observeModeBar() {\n"
+    "        const target =\n"
+    "            document.getElementById('tunnel-3d-wrapper') ||\n"
+    "            document.querySelector('.plot-wrapper') ||\n"
+    "            document.body;\n"
+    "        if (!target) {\n"
+    "            return;\n"
+    "        }\n"
+    "        enhanceModeBar(target);\n"
+    "        if (typeof MutationObserver !== 'undefined') {\n"
+    "            const observer = new MutationObserver(function () {\n"
+    "                enhanceModeBar(target);\n"
+    "            });\n"
+    "            observer.observe(target, { childList: true, subtree: true });\n"
+    "        }\n"
+    "    }\n"
+    "    window.__arkheEnhanceModeBar = enhanceModeBar;\n"
+    "    if (document.readyState === 'loading') {\n"
+    "        document.addEventListener('DOMContentLoaded', observeModeBar);\n"
+    "    } else {\n"
+    "        observeModeBar();\n"
+    "    }\n"
+    "})();\n"
+)
+
 DEFAULT_CAMERA_EYE: Dict[str, float] = {"x": 1.45, "y": 1.45, "z": 0.95}
 
 _FALLBACK_PTBR_MESSAGES: Dict[str, str] = {
@@ -594,7 +658,7 @@ def export_static_html(path: str = "dashboard.html") -> str:
         full_html=False,
         include_plotlyjs="cdn",
         div_id=plot_div_id,
-        config={"responsive": True, "displayModeBar": False, "displaylogo": False},
+        config={"responsive": True, "displayModeBar": True, "displaylogo": False},
     )
 
     page_title = "Catedral OS — Painel do Túnel de Coerência"
@@ -616,6 +680,7 @@ def export_static_html(path: str = "dashboard.html") -> str:
         '    <meta charset="utf-8" />\n'
         '    <meta name="viewport" content="width=device-width, initial-scale=1.0" />\n'
         f"    <title>{html_escape.escape(page_title)}</title>\n"
+        '    <link rel="stylesheet" href="/shared/dashboard_tokens.css" />\n'
         "    <style>\n"
         "        *, *::before, *::after { box-sizing: border-box; }\n"
         "        body {\n"
@@ -738,13 +803,13 @@ def export_static_html(path: str = "dashboard.html") -> str:
         "            font-weight: 500;\n"
         "            padding: 6px 12px;\n"
         "            border-radius: 6px;\n"
-        "            border: 1px solid #737686;\n"
+        "            border: 1px solid var(--arkhe-border-control, #737686);\n"
         "            background: #ffffff;\n"
         "            color: #161c22;\n"
         "            cursor: pointer;\n"
         "            line-height: 1.3;\n"
         "        }\n"
-        "        .camera-btn:hover { background: #eef4fc; }\n"
+        "        .camera-btn:hover { background: #eef4fc; border-color: var(--arkhe-border-control-strong, #52525b); }\n"
         "        .camera-btn--active {\n"
         "            background: #0b57d0;\n"
         "            color: #ffffff;\n"
@@ -780,12 +845,14 @@ def export_static_html(path: str = "dashboard.html") -> str:
         "            color: #434655;\n"
         "        }\n"
         "        .data-disclosure {\n"
-        "            border: 1px solid #c3c6d7;\n"
+        "            border: 1px solid var(--arkhe-border-control, #737686);\n"
         "            border-radius: 8px;\n"
         "            background: #ffffff;\n"
         "            max-width: 100%;\n"
         "            overflow: hidden;\n"
+        "            transition: border-color 0.15s ease;\n"
         "        }\n"
+        "        .data-disclosure:hover { border-color: var(--arkhe-border-control-strong, #52525b); }\n"
         "        .data-disclosure summary {\n"
         "            padding: 12px 16px;\n"
         "            background: #eef4fc;\n"
@@ -794,7 +861,7 @@ def export_static_html(path: str = "dashboard.html") -> str:
         "            color: #161c22;\n"
         "            cursor: pointer;\n"
         "        }\n"
-        "        .data-disclosure[open] summary { border-bottom: 1px solid #c3c6d7; }\n"
+        "        .data-disclosure[open] summary { border-bottom: 1px solid var(--arkhe-border-control, #737686); }\n"
         "        .table-scroll {\n"
         "            overflow-x: auto;\n"
         "            max-width: 100%;\n"
@@ -842,12 +909,15 @@ def export_static_html(path: str = "dashboard.html") -> str:
         "            white-space: nowrap;\n"
         "        }\n"
         "        .empty-table-msg { padding: 12px 16px; margin: 0; color: #434655; }\n"
-        "        .modebar { background-color: #ffffff !important; border: 1px solid #c3c6d7; border-radius: 6px; }\n"
+        "        .modebar-container { max-width: 100%; }\n"
+        "        .modebar { background-color: #ffffff !important; border: 1px solid #c3c6d7; border-radius: 6px; max-width: 100%; overflow: visible !important; }\n"
+        "        .modebar-group { overflow: visible !important; }\n"
         "        .modebar-btn path { fill: #1a2433 !important; }\n"
         "        .modebar-btn:hover path, .modebar-btn.active path { fill: #0b57d0 !important; }\n"
+        "        .modebar-btn:focus-visible { outline: 2px solid #0b57d0 !important; outline-offset: 1px; border-radius: 4px; position: relative; z-index: 2; }\n"
         "    </style>\n"
         "</head>\n"
-        "<body>\n"
+        '<body data-theme="light">\n'
         "    <header>\n"
         f"        <h1>{html_escape.escape(page_title)}</h1>\n"
         "    </header>\n"
@@ -866,7 +936,7 @@ def export_static_html(path: str = "dashboard.html") -> str:
         f"            <h2>{html_escape.escape(section_heading)}</h2>\n"
         f"            {toolbar_html}\n"
         '            <div class="plot-card">\n'
-        f'                <div class="plot-wrapper" role="img" aria-label="{html_escape.escape(graph_aria_label)}" aria-describedby="tunnel-summary">\n'
+        f'                <div class="plot-wrapper" role="region" aria-label="{html_escape.escape(graph_aria_label)}" aria-describedby="tunnel-summary">\n'
         f"                    {plot_fragment}\n"
         "                </div>\n"
         "            </div>\n"
@@ -961,6 +1031,7 @@ def export_static_html(path: str = "dashboard.html") -> str:
         "            });\n"
         "        }\n"
         "    })();\n"
+        f"{MODEBAR_A11Y_HELPER_JS}"
         "    </script>\n"
         "</body>\n"
         "</html>\n"
@@ -1217,14 +1288,20 @@ def build_app():
         "        *, *::before, *::after { box-sizing: border-box; }\n"
         "        body { margin: 0; font-family: Inter, system-ui, -apple-system, sans-serif; background: #ffffff; color: #161c22; }\n"
         "        .camera-btn:focus-visible, .a11y-btn:focus-visible, .data-summary:focus-visible, .table-scroll:focus-visible { outline: 2px solid #0b57d0; outline-offset: 2px; }\n"
-        "        .modebar { background-color: #ffffff !important; border: 1px solid #c3c6d7; border-radius: 6px; }\n"
+        "        .modebar-container { max-width: 100%; }\n"
+        "        .modebar { background-color: #ffffff !important; border: 1px solid #c3c6d7; border-radius: 6px; max-width: 100%; overflow: visible !important; }\n"
+        "        .modebar-group { overflow: visible !important; }\n"
         "        .modebar-btn path { fill: #1a2433 !important; }\n"
         "        .modebar-btn:hover path, .modebar-btn.active path { fill: #0b57d0 !important; }\n"
+        "        .modebar-btn:focus-visible { outline: 2px solid #0b57d0 !important; outline-offset: 1px; border-radius: 4px; position: relative; z-index: 2; }\n"
         "    </style>\n"
         "</head>\n"
         "<body>\n"
         "    {%app_entry%}\n"
         "    <footer>{%config%}{%scripts%}{%renderer%}</footer>\n"
+        "    <script>\n"
+        f"{MODEBAR_A11Y_HELPER_JS}"
+        "    </script>\n"
         "</body>\n"
         "</html>\n"
     )
@@ -1516,13 +1593,13 @@ def build_app():
                                         style={"height": "440px", "width": "100%"},
                                         config={
                                             "responsive": True,
-                                            "displayModeBar": False,
+                                            "displayModeBar": True,
                                             "displaylogo": False,
                                         },
                                     )
                                 ],
                                 id="tunnel-3d-wrapper",
-                                role="img",
+                                role="region",
                                 **{
                                     "aria-label": (
                                         f"Gráfico de superfície 3D de Coerência Phi "
