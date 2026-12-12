@@ -297,7 +297,9 @@ python -m pytest
 
 ### 9. Testes Python Raiz (`root-python`)
 
-Workflow de CI: `.github/workflows/root-python-tests.yml` (dependências centrais de `pyproject.toml`; suítes opcionais de ML rodam em um job de matriz isolado não bloqueante).
+Workflow de CI: `.github/workflows/root-python-tests.yml` (dependências centrais de `pyproject.toml`).
+
+Verificação rápida bloqueante em pull requests (`core-tests`):
 
 ```bash
 pip install "numpy>=1.24" "pyyaml>=6.0" pytest
@@ -318,7 +320,7 @@ python -m pytest \
   tests/test_vector_theosis_1091_1.py
 ```
 
-Suítes opcionais de ML (não bloqueantes):
+Verificação completa agendada / `main` (`optional-ml-tests`, bloqueante em `push` para `main`, `schedule` noturno e `workflow_dispatch`; código de saída `5` indica pulo via `pytest.importorskip`):
 
 ```bash
 python -m pytest \
@@ -328,4 +330,29 @@ python -m pytest \
   tests/test_plastic_zkagi_v5.py \
   tests/test_wormgraph_50.py \
   tests/test_zkagi_pipeline.py
+```
+
+### 10. Interface Web (`arkhe-ui`)
+
+Workflow de CI: `.github/workflows/arkhe-ui-ci.yml`.
+
+Verificação rápida bloqueante em pull requests (`verify`):
+
+```bash
+cd arkhe-ui
+npm ci
+npm run lint
+npm run format:check
+npm run build:wasm
+npm run typecheck
+npx vitest run --coverage
+npm run build-storybook
+npx playwright test
+```
+
+Verificação visual dedicada (`chromatic`, executada após `verify`, pula sem erro quando `CHROMATIC_TOKEN` não está definido e falha fechado quando presente):
+
+```bash
+cd arkhe-ui
+CHROMATIC_PROJECT_TOKEN="$CHROMATIC_TOKEN" npx chromatic
 ```
