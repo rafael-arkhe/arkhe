@@ -11,7 +11,7 @@
  *   node scripts/ensure-wasm.mjs [--force]
  */
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 
 const TARGET_TRIPLE = 'wasm32-unknown-unknown';
@@ -25,6 +25,8 @@ const REQUIRED_OUTPUTS = [
 const SCRIPT_DIR = import.meta.dirname;
 const REPO_ROOT = path.resolve(SCRIPT_DIR, '..', '..');
 const MONOREPO_DIR = path.join(REPO_ROOT, 'safe-core-monorepo');
+const WORKSPACE_CARGO_TOML_PATH = path.join(MONOREPO_DIR, 'Cargo.toml');
+const WORKSPACE_CARGO_LOCK_PATH = path.join(MONOREPO_DIR, 'Cargo.lock');
 const CRATE_DIR = path.join(MONOREPO_DIR, 'crates', CRATE_NAME);
 const CARGO_TOML_PATH = path.join(CRATE_DIR, 'Cargo.toml');
 const CRATE_SRC_DIR = path.join(CRATE_DIR, 'src');
@@ -50,6 +52,39 @@ function newestMtimeInDir(dirPath) {
   return newest;
 }
 
+function collectWorkspaceCrateDirs(entryCrateDir) {
+  const visited = new Set();
+  const queue = [path.resolve(entryCrateDir)];
+  const pathPattern = /\bpath\s*=\s*["']([^"']+)["']/g;
+
+  while (queue.length > 0) {
+    const crateDir = queue.shift();
+    if (!crateDir || visited.has(crateDir)) {
+      continue;
+    }
+    visited.add(crateDir);
+
+    const manifestPath = path.join(crateDir, 'Cargo.toml');
+    if (!existsSync(manifestPath)) {
+      continue;
+    }
+
+    const content = readFileSync(manifestPath, 'utf8')
+      .split(/\r?\n/)
+      .map((line) => line.replace(/#.*$/, ''))
+      .join('\n');
+
+    for (const match of content.matchAll(pathPattern)) {
+      const candidateDir = path.resolve(crateDir, match[1]);
+      if (!visited.has(candidateDir) && existsSync(path.join(candidateDir, 'Cargo.toml'))) {
+        queue.push(candidateDir);
+      }
+    }
+  }
+
+  return [...visited];
+}
+
 function isPkgWebUpToDate() {
   let oldestOutput = Infinity;
   for (const fileName of REQUIRED_OUTPUTS) {
@@ -68,10 +103,27 @@ function isPkgWebUpToDate() {
     return false;
   }
 
-  const newestInput = Math.max(
-    statSync(CARGO_TOML_PATH).mtimeMs,
-    newestMtimeInDir(CRATE_SRC_DIR),
-  );
+  let newestInput = 0;
+  for (const workspaceFile of [WORKSPACE_CARGO_TOML_PATH, WORKSPACE_CARGO_LOCK_PATH]) {
+    if (existsSync(workspaceFile)) {
+      newestInput = Math.max(newestInput, statSync(workspaceFile).mtimeMs);
+    }
+  }
+
+  for (const crateDir of collectWorkspaceCrateDirs(CRATE_DIR)) {
+    const manifestPath = path.join(crateDir, 'Cargo.toml');
+    if (existsSync(manifestPath)) {
+      newestInput = Math.max(newestInput, statSync(manifestPath).mtimeMs);
+    }
+    const buildScriptPath = path.join(crateDir, 'build.rs');
+    if (existsSync(buildScriptPath)) {
+      newestInput = Math.max(newestInput, statSync(buildScriptPath).mtimeMs);
+    }
+    const srcDir = path.join(crateDir, 'src');
+    if (existsSync(srcDir)) {
+      newestInput = Math.max(newestInput, newestMtimeInDir(srcDir));
+    }
+  }
 
   return oldestOutput >= newestInput;
 }
@@ -144,16 +196,12 @@ function checkWasmTarget() {
 }
 
 function resolveExpectedWasmBindgenVersion() {
-  const res = runCapture(
-    'cargo',
-    ['tree', '-p', CRATE_NAME, '-i', 'wasm-bindgen'],
-    { cwd: MONOREPO_DIR },
-  );
+  const res = runCapture('cargo', ['tree', '-p', CRATE_NAME, '-i', 'wasm-bindgen'], {
+    cwd: MONOREPO_DIR,
+  });
   if (res.error || res.status !== 0) {
     const details = (res.stderr || res.stdout || '').trim();
-    fail(
-      `Failed to resolve expected \`wasm-bindgen\` version via \`cargo tree\`.\n${details}`,
-    );
+    fail(`Failed to resolve expected \`wasm-bindgen\` version via \`cargo tree\`.\n${details}`);
   }
 
   const match = res.stdout.match(/^wasm-bindgen v([0-9.]+)/m);
@@ -206,11 +254,9 @@ function main() {
     `[build:wasm] Building ${CRATE_NAME} (${TARGET_TRIPLE}, wasm-bindgen ${expectedVersion})...`,
   );
 
-  runInherited(
-    'cargo',
-    ['build', '--release', '--target', TARGET_TRIPLE, '-p', CRATE_NAME],
-    { cwd: MONOREPO_DIR },
-  );
+  runInherited('cargo', ['build', '--release', '--target', TARGET_TRIPLE, '-p', CRATE_NAME], {
+    cwd: MONOREPO_DIR,
+  });
 
   mkdirSync(PKG_WEB_DIR, { recursive: true });
 
