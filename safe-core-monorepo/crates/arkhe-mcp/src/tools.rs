@@ -26,7 +26,7 @@ use serde::Serialize;
 use serde_json::{json, Value};
 
 use arkhe_verify::encoding::{decode_base64, decode_hex};
-use arkhe_verify::TrustRoot;
+use arkhe_verify::{CryptoSuite, TrustRoot};
 
 /// Os argumentos de `arkhe_verify_sha256`.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, schemars::JsonSchema)]
@@ -43,12 +43,47 @@ pub struct Sha256Args {
 pub struct SignatureArgs {
     /// A mensagem assinada, em base64 standard.
     pub message_b64: String,
-    /// A assinatura Ed25519 da mensagem, em hex.
+    /// A assinatura Ed25519 (64 bytes) ou ML-DSA-65 (3309 bytes) da mensagem, em hex.
     pub signature_hex: String,
-    /// A chave pública Ed25519 do signatário, em hex (32 bytes).
+    /// A chave pública Ed25519 (32 bytes) ou ML-DSA-65 (1952 bytes) do signatário, em hex.
     pub public_key_hex: String,
+    /// Suíte criptográfica opcional (`"v1-classic"` ou `"v2-pqc"`). Quando omitida,
+    /// é inferida pelo tamanho da chave pública.
+    #[serde(default)]
+    pub suite: String,
     /// As chaves públicas em que a verificação confia, em hex. Um array vazio é
     /// válido e não confia em nada.
+    pub trust_root: Vec<String>,
+}
+
+/// Os argumentos de `arkhe_verify_ml_dsa_65`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, schemars::JsonSchema)]
+pub struct MlDsa65SignatureArgs {
+    /// A mensagem assinada, em base64 standard.
+    pub message_b64: String,
+    /// A assinatura ML-DSA-65 (FIPS 204, 3309 bytes) da mensagem, em hex.
+    pub signature_hex: String,
+    /// A chave pública ML-DSA-65 (1952 bytes) do signatário, em hex.
+    pub public_key_hex: String,
+    /// As chaves públicas em que a verificação confia, em hex (Ed25519 ou ML-DSA-65).
+    pub trust_root: Vec<String>,
+    /// Contexto FIPS 204 opcional em hex (vazio por padrão, equivalente a `&[]`).
+    #[serde(default)]
+    pub fips204_context_hex: String,
+}
+
+/// Os argumentos de `arkhe_verify_signature_for_suite`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, schemars::JsonSchema)]
+pub struct SuiteSignatureArgs {
+    /// Suíte criptográfica (`"v1-classic"` para Ed25519 ou `"v2-pqc"` para ML-DSA-65).
+    pub suite: String,
+    /// A mensagem assinada, em base64 standard.
+    pub message_b64: String,
+    /// A assinatura da mensagem, em hex.
+    pub signature_hex: String,
+    /// A chave pública do signatário, em hex (32 bytes para Ed25519, 1952 bytes para ML-DSA-65).
+    pub public_key_hex: String,
+    /// As chaves públicas em que a verificação confia, em hex.
     pub trust_root: Vec<String>,
 }
 
@@ -206,7 +241,118 @@ pub fn verify_signature(args: SignatureArgs) -> ToolOutcome {
         Err(err) => return invalid("trust_root", &err.to_string()),
     };
 
-    report(&arkhe_verify::verify_signature(
+    let result = match args.suite.trim() {
+        "" => arkhe_verify::verify_signature(
+            &message,
+            &signature,
+            &args.public_key_hex,
+            &trust_root,
+        ),
+        "v1-classic" => arkhe_verify::verify_signature_for_suite(
+            CryptoSuite::V1Classic,
+            &message,
+            &signature,
+            &args.public_key_hex,
+            &trust_root,
+        ),
+        "v2-pqc" => arkhe_verify::verify_signature_for_suite(
+            CryptoSuite::V2Pqc,
+            &message,
+            &signature,
+            &args.public_key_hex,
+            &trust_root,
+        ),
+        other => {
+            return invalid(
+                "suite",
+                &format!("suíte criptográfica não suportada: `{other}` (use `v1-classic` ou `v2-pqc`)"),
+            );
+        }
+    };
+
+    report(&result)
+}
+
+/// Confere uma assinatura ML-DSA-65 (FIPS 204) **e** que a chave está no trust root.
+///
+/// Delega a [`arkhe_verify::verify_ml_dsa_65`] (ou
+/// [`arkhe_verify::verify_ml_dsa_65_with_context`] quando `fips204_context_hex`
+/// não for vazio), que por sua vez delegam ao core `arkhe-verify-wasm`.
+pub fn verify_ml_dsa_65(args: MlDsa65SignatureArgs) -> ToolOutcome {
+    let message = match decode_base64(&args.message_b64) {
+        Ok(message) => message,
+        Err(err) => return invalid("message_b64", &err.to_string()),
+    };
+
+    let signature = match decode_hex(&args.signature_hex) {
+        Ok(signature) => signature,
+        Err(err) => return invalid("signature_hex", &err.to_string()),
+    };
+
+    let trust_root_json = match serde_json::to_string(&args.trust_root) {
+        Ok(json) => json,
+        Err(err) => return invalid("trust_root", &err.to_string()),
+    };
+
+    let trust_root = match TrustRoot::parse(&trust_root_json) {
+        Ok(trust_root) => trust_root,
+        Err(err) => return invalid("trust_root", &err.to_string()),
+    };
+
+    if args.fips204_context_hex.is_empty() {
+        report(&arkhe_verify::verify_ml_dsa_65(
+            &message,
+            &signature,
+            &args.public_key_hex,
+            &trust_root,
+        ))
+    } else {
+        let context = match decode_hex(&args.fips204_context_hex) {
+            Ok(context) => context,
+            Err(err) => return invalid("fips204_context_hex", &err.to_string()),
+        };
+        report(&arkhe_verify::verify_ml_dsa_65_with_context(
+            &message,
+            &signature,
+            &args.public_key_hex,
+            &trust_root,
+            &context,
+        ))
+    }
+}
+
+/// Confere uma assinatura despachando pela suíte criptográfica declarada
+/// (`"v1-classic"` ou `"v2-pqc"`), delegando a
+/// [`arkhe_verify::verify_signature_for_suite`].
+pub fn verify_signature_for_suite(args: SuiteSignatureArgs) -> ToolOutcome {
+    let suite = match args.suite.as_str() {
+        "v1-classic" => arkhe_verify::CryptoSuite::V1Classic,
+        "v2-pqc" => arkhe_verify::CryptoSuite::V2Pqc,
+        other => return invalid("suite", &format!("suíte desconhecida: {other}")),
+    };
+
+    let message = match decode_base64(&args.message_b64) {
+        Ok(message) => message,
+        Err(err) => return invalid("message_b64", &err.to_string()),
+    };
+
+    let signature = match decode_hex(&args.signature_hex) {
+        Ok(signature) => signature,
+        Err(err) => return invalid("signature_hex", &err.to_string()),
+    };
+
+    let trust_root_json = match serde_json::to_string(&args.trust_root) {
+        Ok(json) => json,
+        Err(err) => return invalid("trust_root", &err.to_string()),
+    };
+
+    let trust_root = match TrustRoot::parse(&trust_root_json) {
+        Ok(trust_root) => trust_root,
+        Err(err) => return invalid("trust_root", &err.to_string()),
+    };
+
+    report(&arkhe_verify::verify_signature_for_suite(
+        suite,
         &message,
         &signature,
         &args.public_key_hex,
@@ -528,12 +674,49 @@ mod tests {
             signature_hex: encode_hex(&signing_key(1).sign(message).to_bytes()),
             public_key_hex: public_hex(1),
             trust_root: vec![public_hex(1), public_hex(2)],
+            suite: String::new(),
         });
 
         assert!(outcome.ran());
         let value = outcome.value();
         assert!(boolean(value, "ok"), "erro: {}", value["error"]);
         assert!(boolean(value, "trusted"));
+    }
+
+    #[test]
+    fn signature_accepts_ml_dsa_65_via_v2_pqc_and_rejects_unknown_suite() {
+        use fips204::ml_dsa_65;
+        use fips204::traits::{KeyGen, SerDes, Signer as PqcSigner};
+
+        let (pk, sk) = ml_dsa_65::KG::keygen_from_seed(&[0x55u8; 32]);
+        let pk_hex = encode_hex(&pk.into_bytes());
+        let message = b"arkhe-mcp: ml-dsa-65 verification";
+        let sig = sk
+            .try_sign_with_seed(&[0x33u8; 32], message, &[])
+            .expect("assinatura ml-dsa-65");
+
+        let outcome = verify_signature(SignatureArgs {
+            message_b64: base64_encode(message),
+            signature_hex: encode_hex(&sig),
+            public_key_hex: pk_hex.clone(),
+            trust_root: vec![pk_hex.clone()],
+            suite: "v2-pqc".to_string(),
+        });
+        assert!(outcome.ran());
+        let value = outcome.value();
+        assert!(boolean(value, "ok"), "erro: {}", value["error"]);
+        assert!(boolean(value, "trusted"));
+
+        let bad_suite = verify_signature(SignatureArgs {
+            message_b64: base64_encode(message),
+            signature_hex: encode_hex(&sig),
+            public_key_hex: pk_hex.clone(),
+            trust_root: vec![pk_hex],
+            suite: "v99-invalida".to_string(),
+        });
+        assert!(!bad_suite.ran());
+        assert_eq!(text(bad_suite.value(), "stage"), "input");
+        assert_eq!(text(bad_suite.value(), "field"), "suite");
     }
 
     #[test]
@@ -544,6 +727,7 @@ mod tests {
             signature_hex: encode_hex(&signing_key(9).sign(message).to_bytes()),
             public_key_hex: public_hex(9),
             trust_root: vec![public_hex(1)],
+            suite: String::new(),
         });
 
         assert!(
@@ -566,14 +750,55 @@ mod tests {
             message_b64: base64_encode(message),
             signature_hex: encode_hex(&signing_key(1).sign(message).to_bytes()),
             public_key_hex: public_hex(1),
-            // Uma chave de 3 bytes: o `TrustRoot` do core exige 32.
+            // Uma chave de 3 bytes: o `TrustRoot` do core exige 32 (Ed25519) ou 1952 (ML-DSA-65).
             trust_root: vec!["abc".to_string()],
+            suite: String::new(),
         });
 
         assert!(!outcome.ran());
         let value = outcome.value();
         assert_eq!(text(value, "stage"), "input");
         assert_eq!(text(value, "field"), "trust_root");
+    }
+
+    #[test]
+    fn ml_dsa_65_and_suite_tools_verify_valid_and_reject_invalid_suite() {
+        let message = b"arkhe-mcp: ml-dsa-65 subject";
+        let (pk_bytes, sk) = arkhe_verify::pqc::deterministic_mldsa65_keypair(19);
+        let pk_hex = encode_hex(&pk_bytes);
+        let sig = arkhe_verify::pqc::deterministic_mldsa65_sign(&sk, message).expect("sign");
+        let sig_hex = encode_hex(&sig);
+
+        let direct = verify_ml_dsa_65(MlDsa65SignatureArgs {
+            message_b64: base64_encode(message),
+            signature_hex: sig_hex.clone(),
+            public_key_hex: pk_hex.clone(),
+            trust_root: vec![pk_hex.clone()],
+            fips204_context_hex: String::new(),
+        });
+        assert!(direct.ran());
+        assert!(boolean(direct.value(), "ok"));
+        assert!(boolean(direct.value(), "trusted"));
+
+        let suite_ok = verify_signature_for_suite(SuiteSignatureArgs {
+            suite: "v2-pqc".to_string(),
+            message_b64: base64_encode(message),
+            signature_hex: sig_hex.clone(),
+            public_key_hex: pk_hex.clone(),
+            trust_root: vec![pk_hex.clone()],
+        });
+        assert!(suite_ok.ran());
+        assert!(boolean(suite_ok.value(), "ok"));
+
+        let suite_bad = verify_signature_for_suite(SuiteSignatureArgs {
+            suite: "unknown-suite".to_string(),
+            message_b64: base64_encode(message),
+            signature_hex: sig_hex,
+            public_key_hex: pk_hex.clone(),
+            trust_root: vec![pk_hex],
+        });
+        assert!(!suite_bad.ran());
+        assert_eq!(text(suite_bad.value(), "field"), "suite");
     }
 
     // --- inclusion ----------------------------------------------------------

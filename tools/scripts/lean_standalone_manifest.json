@@ -1,0 +1,132 @@
+{
+  "schema_version": 1,
+  "description": "Reviewed manifest of standalone .lean files outside registered Lake packages. New entries require explicit owner review; prefer placing new proofs inside a Lake package.",
+  "files": [
+    {
+      "path": "arkhe-monorepo/bloco_517/src/Governance/Metatron/ShaderTheorems.lean",
+      "status": "archive",
+      "owner": "@rafael-arkhe",
+      "rationale": "Historical Bloco 517 shader theorem snapshot retained for archival reference."
+    },
+    {
+      "path": "arkhe-monorepo/bloco_966/lean/PromptRefinement.lean",
+      "status": "archive",
+      "owner": "@rafael-arkhe",
+      "rationale": "Historical Bloco 966 prompt refinement draft retained for archival reference."
+    },
+    {
+      "path": "arkhe-monorepo/bloco_997/evidencia/SubstrateFieldStabilityCoherence.lean",
+      "status": "archive",
+      "owner": "@rafael-arkhe",
+      "rationale": "Historical Bloco 997 evidence snapshot; active proofs live in arkhe-monorepo/src/lean/nuclei."
+    },
+    {
+      "path": "arkhe-monorepo/catedral_os_v280/invariants/ConsolidationInvariants.lean",
+      "status": "archive",
+      "owner": "@rafael-arkhe",
+      "rationale": "Historical Catedral OS v280 invariant snapshot."
+    },
+    {
+      "path": "arkhe-monorepo/catedral_os_v287/invariants/ASIPatchInvariants.lean",
+      "status": "archive",
+      "owner": "@rafael-arkhe",
+      "rationale": "Historical Catedral OS v287 invariant snapshot."
+    },
+    {
+      "path": "arkhe-monorepo/catedral_os_v294/invariants/NHSEInvariants.lean",
+      "status": "archive",
+      "owner": "@rafael-arkhe",
+      "rationale": "Historical Catedral OS v294 invariant snapshot."
+    },
+    {
+      "path": "arkhe-monorepo/catedral_os_v294/invariants/_probe1.lean",
+      "status": "archive",
+      "owner": "@rafael-arkhe",
+      "rationale": "Historical Catedral OS v294 diagnostic probe."
+    },
+    {
+      "path": "arkhe-monorepo/catedral_os_v86/catedral_os_v86.lean",
+      "status": "archive",
+      "owner": "@rafael-arkhe",
+      "rationale": "Historical Catedral OS v86 formalization retained for archival reference."
+    },
+    {
+      "path": "arkhe-monorepo/packages/arkhe-epistemic/formal/lean/ArkheEpistemic.lean",
+      "status": "migrate",
+      "owner": "@rafael-arkhe",
+      "rationale": "Active epistemic proof file pending Lake package creation and registration in lean-matrix.yml."
+    },
+    {
+      "path": "arkhe-monorepo/packages/arkhe-hypergraph/lean_specs/band_iso_core.lean",
+      "status": "migrate",
+      "owner": "@rafael-arkhe",
+      "rationale": "Active hypergraph band isomorphism core proof pending Lake package registration."
+    },
+    {
+      "path": "arkhe-monorepo/packages/arkhe-hypergraph/lean_specs/band_iso_lattice.lean",
+      "status": "migrate",
+      "owner": "@rafael-arkhe",
+      "rationale": "Active hypergraph band isomorphism lattice proof pending Lake package registration."
+    },
+    {
+      "path": "arkhe-monorepo/packages/arkhe-safe-manifold/formal/lean/ARKHE.lean",
+      "status": "migrate",
+      "owner": "@rafael-arkhe",
+      "rationale": "Active safe-manifold proof file pending Lake package registration."
+    },
+    {
+      "path": "arkhe-monorepo/src/lean/AgentIdentityNucleus.lean",
+      "status": "migrate",
+      "owner": "@rafael-arkhe",
+      "rationale": "Active nucleus proof file pending migration into arkhe-monorepo/src/lean/nuclei."
+    },
+    {
+      "path": "arkhe-monorepo/src/lean/GpuInvariantsNucleus.lean",
+      "status": "migrate",
+      "owner": "@rafael-arkhe",
+      "rationale": "Active nucleus proof file pending migration into arkhe-monorepo/src/lean/nuclei."
+    },
+    {
+      "path": "arkhe-monorepo/src/lean/I530_CoherenceDecay.lean",
+      "status": "migrate",
+      "owner": "@rafael-arkhe",
+      "rationale": "Active coherence decay proof file pending migration into a Lake package."
+    },
+    {
+      "path": "arkhe-monorepo/src/lean/LeanBridgeNucleus.lean",
+      "status": "migrate",
+      "owner": "@rafael-arkhe",
+      "rationale": "Active nucleus proof file pending migration into arkhe-monorepo/src/lean/nuclei."
+    },
+    {
+      "path": "arkhe-monorepo/src/lean/OrchestratorGateNucleus.lean",
+      "status": "migrate",
+      "owner": "@rafael-arkhe",
+      "rationale": "Active nucleus proof file pending migration into arkhe-monorepo/src/lean/nuclei."
+    },
+    {
+      "path": "arkhe-monorepo/src/lean/SafeManifoldNucleus.lean",
+      "status": "migrate",
+      "owner": "@rafael-arkhe",
+      "rationale": "Active nucleus proof file pending migration into arkhe-monorepo/src/lean/nuclei."
+    },
+    {
+      "path": "arkhe-monorepo/src/lean/Substrate924.lean",
+      "status": "migrate",
+      "owner": "@rafael-arkhe",
+      "rationale": "Active substrate proof file pending migration into a Lake package."
+    },
+    {
+      "path": "arkhe-monorepo/src/lean/SubstrateBitcoin972.lean",
+      "status": "migrate",
+      "owner": "@rafael-arkhe",
+      "rationale": "Active substrate proof file pending migration into a Lake package."
+    },
+    {
+      "path": "arkhe-monorepo/src/lean/SubstrateFieldStabilityCoherence.lean",
+      "status": "migrate",
+      "owner": "@rafael-arkhe",
+      "rationale": "Active field-stability coherence proof file pending consolidation with arkhe-monorepo/src/lean/nuclei."
+    }
+  ]
+}

@@ -24,8 +24,8 @@ pub struct Eid {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum EidScheme {
-    Dtn,  // dtn://
-    Ipn,  // ipn:
+    Dtn, // dtn://
+    Ipn, // ipn:
 }
 
 impl Eid {
@@ -266,8 +266,7 @@ impl DiscoveryService {
         let payload = serde_json::to_vec(&meta).map_err(|e| bpv7::Error::Message(e.to_string()))?;
 
         let source = self.local_eid.as_str();
-        bpv7::sign_beacon(&source, &self.beacon_destination, &payload, key)
-            .map(|s| s.wire)
+        bpv7::sign_beacon(&source, &self.beacon_destination, &payload, key).map(|s| s.wire)
     }
 
     /// Fase 1 — Processa um beacon BPv7 recebido, verificando o BIB.
@@ -310,7 +309,11 @@ impl DiscoveryService {
             .map_err(|e| bpv7::Error::Message(e.to_string()))?;
 
         // O EID de origem vem do bloco primário (assinado via IPPT), não do payload.
-        let eid = match verified.source.strip_prefix("dtn://").map(|n| n.trim_end_matches('/')) {
+        let eid = match verified
+            .source
+            .strip_prefix("dtn://")
+            .map(|n| n.trim_end_matches('/'))
+        {
             Some(node) if !node.is_empty() => Eid::dtn(node),
             _ => Eid::ipn_from_str(&verified.source).unwrap_or(Eid::dtn(&meta.node)),
         };
@@ -332,9 +335,9 @@ impl DiscoveryService {
     fn is_known_beacon_frequency(&self, freq_hz: u64) -> bool {
         // Frequências conhecidas de beacon (ex: bandas ISM, bandas de deep space)
         const BEACON_FREQS: &[u64] = &[
-            2_400_000_000, // 2.4 GHz
-            5_800_000_000, // 5.8 GHz
-            8_400_000_000, // 8.4 GHz (X-band, NASA DSN)
+            2_400_000_000,  // 2.4 GHz
+            5_800_000_000,  // 5.8 GHz
+            8_400_000_000,  // 8.4 GHz (X-band, NASA DSN)
             32_000_000_000, // 32 GHz (Ka-band)
         ];
         BEACON_FREQS.contains(&freq_hz)

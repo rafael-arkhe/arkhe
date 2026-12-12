@@ -92,3 +92,327 @@ fn cli_export_verify_tamper_and_inspect_ovb_end_to_end() {
     let digest = b3_out.split_whitespace().next().unwrap_or("");
     assert_eq!(digest.len(), 64);
 }
+
+#[test]
+fn cli_keygen_declarative_manifest_export_and_trust_root_verify() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let key_path = dir.path().join("signer.key");
+    let pub_path = dir.path().join("signer.pub");
+    let other_key_path = dir.path().join("other.key");
+    let other_pub_path = dir.path().join("other.pub");
+    let artifact_path = dir.path().join("release.bin");
+    let manifest_path = dir.path().join("ovb-build.json");
+    let bundle_path = dir.path().join("release.ovb");
+    let trusted_root_path = dir.path().join("keys-trusted.json");
+    let untrusted_root_path = dir.path().join("keys-other.json");
+
+    std::fs::write(&artifact_path, b"arkhe-release-binary-v2").expect("write artifact");
+
+    // 1. Generate two ML-DSA-65 keypairs
+    let kg1 = Command::new(arkhe_bin())
+        .args([
+            "keygen",
+            "--output-key",
+            key_path.to_str().unwrap(),
+            "--output-pub",
+            pub_path.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run keygen 1");
+    assert!(
+        kg1.status.success(),
+        "keygen 1 failed: {}",
+        String::from_utf8_lossy(&kg1.stderr)
+    );
+
+    let kg2 = Command::new(arkhe_bin())
+        .args([
+            "keygen",
+            "--output-key",
+            other_key_path.to_str().unwrap(),
+            "--output-pub",
+            other_pub_path.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run keygen 2");
+    assert!(kg2.status.success());
+
+    let pub_hex = std::fs::read_to_string(&pub_path)
+        .expect("read pub")
+        .trim()
+        .to_string();
+    let other_pub_hex = std::fs::read_to_string(&other_pub_path)
+        .expect("read other pub")
+        .trim()
+        .to_string();
+    assert_eq!(pub_hex.len(), 1952 * 2);
+
+    std::fs::write(&trusted_root_path, format!("[\"{pub_hex}\"]")).expect("write trusted root");
+    std::fs::write(&untrusted_root_path, format!("[\"{other_pub_hex}\"]"))
+        .expect("write other root");
+
+    // 2. Write declarative ovb-build.json manifest
+    let manifest_json = serde_json::json!({
+        "policy": {
+            "require_mldsa65": true,
+            "require_blake3": true,
+            "require_mmr": true,
+            "max_receipts": 64,
+            "offline_only": true
+        },
+        "artifacts": ["release.bin"],
+        "receipts": [
+            {
+                "id": "REL-01",
+                "sequence": 1,
+                "event_type": "release.artifact",
+                "artifact": "release.bin"
+            }
+        ]
+    });
+    std::fs::write(
+        &manifest_path,
+        serde_json::to_string_pretty(&manifest_json).unwrap(),
+    )
+    .expect("write manifest");
+
+    // 3. Export signed .ovb bundle using declarative manifest and file: signer
+    let export = Command::new(arkhe_bin())
+        .args([
+            "export-ovb",
+            "--manifest",
+            manifest_path.to_str().unwrap(),
+            "--signer",
+            &format!("file:{}", key_path.display()),
+            "--output",
+            bundle_path.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run export-ovb with manifest");
+    assert!(
+        export.status.success(),
+        "export-ovb failed: {}",
+        String::from_utf8_lossy(&export.stderr)
+    );
+
+    // 4. Verify with trusted root -> exit 0, 10/10 phases
+    let verify_trusted = Command::new(arkhe_bin())
+        .args([
+            "verify-ovb",
+            bundle_path.to_str().unwrap(),
+            "--trust-root",
+            trusted_root_path.to_str().unwrap(),
+            "--format",
+            "json",
+        ])
+        .output()
+        .expect("run verify-ovb trusted");
+    assert_eq!(verify_trusted.status.code(), Some(0));
+    let trusted_json: serde_json::Value =
+        serde_json::from_slice(&verify_trusted.stdout).expect("parse json");
+    assert_eq!(trusted_json["ok"], true);
+    assert_eq!(trusted_json["passed_phases"], 10);
+    assert_eq!(trusted_json["total_phases"], 10);
+
+    // 5. Verify with untrusted root -> exit 1 and untrusted signer error
+    let verify_untrusted = Command::new(arkhe_bin())
+        .args([
+            "verify-ovb",
+            bundle_path.to_str().unwrap(),
+            "--trust-root",
+            untrusted_root_path.to_str().unwrap(),
+            "--format",
+            "json",
+        ])
+        .output()
+        .expect("run verify-ovb untrusted");
+    assert_eq!(verify_untrusted.status.code(), Some(1));
+    let untrusted_json: serde_json::Value =
+        serde_json::from_slice(&verify_untrusted.stdout).expect("parse untrusted json");
+    assert_eq!(untrusted_json["ok"], false);
+    assert_eq!(untrusted_json["phases"][2]["ok"], false);
+    assert!(untrusted_json["error"]
+        .as_str()
+        .unwrap_or("")
+        .contains("trust root"));
+}
+
+#[test]
+fn cli_parallel_directory_verify_emits_valid_sarif_2_1_0_and_enforces_trust_root() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let dist_dir = dir.path().join("dist");
+    std::fs::create_dir_all(&dist_dir).expect("mkdir dist");
+
+    let key_a = dir.path().join("a.key");
+    let pub_a = dir.path().join("a.pub");
+    let key_b = dir.path().join("b.key");
+    let pub_b = dir.path().join("b.pub");
+
+    assert!(Command::new(arkhe_bin())
+        .args([
+            "keygen",
+            "--output-key",
+            key_a.to_str().unwrap(),
+            "--output-pub",
+            pub_a.to_str().unwrap(),
+        ])
+        .status()
+        .expect("keygen a")
+        .success());
+    assert!(Command::new(arkhe_bin())
+        .args([
+            "keygen",
+            "--output-key",
+            key_b.to_str().unwrap(),
+            "--output-pub",
+            pub_b.to_str().unwrap(),
+        ])
+        .status()
+        .expect("keygen b")
+        .success());
+
+    let pub_a_hex = std::fs::read_to_string(&pub_a)
+        .expect("read pub_a")
+        .trim()
+        .to_string();
+    let trust_root_path = dir.path().join("keys.json");
+    std::fs::write(&trust_root_path, format!("[\"{pub_a_hex}\"]")).expect("write keys.json");
+
+    // Create 3 trusted bundles in dist/ using --artifact + --signer
+    for i in 1..=3 {
+        let art = dir.path().join(format!("app-{i}.bin"));
+        std::fs::write(&art, format!("payload-{i}")).expect("write art");
+        let out = dist_dir.join(format!("bundle-{i}.ovb"));
+        let status = Command::new(arkhe_bin())
+            .args([
+                "export-ovb",
+                "--artifact",
+                art.to_str().unwrap(),
+                "--signer",
+                key_a.to_str().unwrap(),
+                "--output",
+                out.to_str().unwrap(),
+            ])
+            .status()
+            .expect("export bundle");
+        assert!(status.success());
+    }
+
+    // All 3 trusted -> exit 0, valid SARIF 2.1.0 with 0 results and 3 artifacts
+    let sarif_ok = Command::new(arkhe_bin())
+        .args([
+            "verify-ovb",
+            dist_dir.to_str().unwrap(),
+            "--trust-root",
+            trust_root_path.to_str().unwrap(),
+            "--jobs",
+            "4",
+            "--format",
+            "sarif",
+        ])
+        .output()
+        .expect("verify-ovb sarif ok");
+    assert_eq!(sarif_ok.status.code(), Some(0));
+    let ok_doc: serde_json::Value =
+        serde_json::from_slice(&sarif_ok.stdout).expect("parse sarif ok");
+    assert_eq!(ok_doc["version"], "2.1.0");
+    assert_eq!(
+        ok_doc["$schema"],
+        "https://json.schemastore.org/sarif-2.1.0.json"
+    );
+    assert_eq!(ok_doc["runs"][0]["artifacts"].as_array().unwrap().len(), 3);
+    assert_eq!(ok_doc["runs"][0]["results"].as_array().unwrap().len(), 0);
+    assert_eq!(
+        ok_doc["runs"][0]["invocations"][0]["executionSuccessful"],
+        true
+    );
+
+    // Add 1 bundle signed by untrusted key_b into dist/
+    let art_rogue = dir.path().join("rogue.bin");
+    std::fs::write(&art_rogue, b"rogue-payload").expect("write rogue");
+    let rogue_ovb = dist_dir.join("bundle-4-rogue.ovb");
+    assert!(Command::new(arkhe_bin())
+        .args([
+            "export-ovb",
+            "--artifact",
+            art_rogue.to_str().unwrap(),
+            "--signer",
+            key_b.to_str().unwrap(),
+            "--output",
+            rogue_ovb.to_str().unwrap(),
+        ])
+        .status()
+        .expect("export rogue")
+        .success());
+
+    // Verify directory in parallel -> exit 1, SARIF reports OVB003-TRUST for rogue bundle
+    let sarif_fail = Command::new(arkhe_bin())
+        .args([
+            "verify-ovb",
+            dist_dir.to_str().unwrap(),
+            "--trust-root",
+            trust_root_path.to_str().unwrap(),
+            "--jobs",
+            "4",
+            "--format",
+            "sarif",
+        ])
+        .output()
+        .expect("verify-ovb sarif fail");
+    assert_eq!(sarif_fail.status.code(), Some(1));
+    let fail_doc: serde_json::Value =
+        serde_json::from_slice(&sarif_fail.stdout).expect("parse sarif fail");
+    assert_eq!(fail_doc["version"], "2.1.0");
+    assert_eq!(
+        fail_doc["runs"][0]["artifacts"].as_array().unwrap().len(),
+        4
+    );
+    assert_eq!(
+        fail_doc["runs"][0]["invocations"][0]["executionSuccessful"],
+        false
+    );
+    let results = fail_doc["runs"][0]["results"].as_array().unwrap();
+    assert_eq!(results.len(), 1);
+    assert_eq!(results[0]["ruleId"], "OVB003-TRUST");
+
+    // Verify aliases (verify-release and verify-custody) also support batch + --fail-fast + --format json
+    let release_batch = Command::new(arkhe_bin())
+        .args([
+            "verify-release",
+            dist_dir.to_str().unwrap(),
+            "--trust-root",
+            trust_root_path.to_str().unwrap(),
+            "--jobs",
+            "2",
+            "--fail-fast",
+            "--format",
+            "json",
+        ])
+        .output()
+        .expect("verify-release batch");
+    assert_eq!(release_batch.status.code(), Some(1));
+    let release_json: serde_json::Value =
+        serde_json::from_slice(&release_batch.stdout).expect("parse release json");
+    assert_eq!(release_json["ok"], false);
+    assert!(release_json["failed"].as_u64().unwrap() >= 1);
+
+    let custody_batch = Command::new(arkhe_bin())
+        .args([
+            "verify-custody",
+            dist_dir.join("bundle-1.ovb").to_str().unwrap(),
+            dist_dir.join("bundle-2.ovb").to_str().unwrap(),
+            "--trust-root",
+            trust_root_path.to_str().unwrap(),
+            "--jobs",
+            "2",
+            "--format",
+            "json",
+        ])
+        .output()
+        .expect("verify-custody batch");
+    assert_eq!(custody_batch.status.code(), Some(0));
+    let custody_json: serde_json::Value =
+        serde_json::from_slice(&custody_batch.stdout).expect("parse custody json");
+    assert_eq!(custody_json["ok"], true);
+    assert_eq!(custody_json["passed"], 2);
+}

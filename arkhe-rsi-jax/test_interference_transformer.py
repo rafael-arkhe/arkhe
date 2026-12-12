@@ -8,26 +8,28 @@ import sys
 
 import jax
 import jax.numpy as jnp
-from jax import random
 import numpy as np
 import pytest
+from jax import random
 from scipy import stats as scipy_stats
 
 sys.path.insert(0, os.path.dirname(__file__))
 
 import interference_transformer as it
-
+import rsi_evidence
 
 # ==============================================================================
 # 1. Seed parsing and defaults
 # ==============================================================================
 
 
+@pytest.mark.fast
 def test_default_seeds_are_0_through_9():
     assert it.DEFAULT_SEEDS == tuple(range(10))
     assert it.parse_seeds() == list(range(10))
 
 
+@pytest.mark.fast
 def test_parse_seeds_formats():
     assert it.parse_seeds(["0", "2", "4"]) == [0, 2, 4]
     assert it.parse_seeds(["0..4"]) == [0, 1, 2, 3, 4]
@@ -35,6 +37,7 @@ def test_parse_seeds_formats():
     assert it.parse_seeds(num_seeds=5) == [0, 1, 2, 3, 4]
 
 
+@pytest.mark.fast
 def test_parse_seeds_validation():
     with pytest.raises(ValueError, match="mutually exclusive"):
         it.parse_seeds(seed_tokens=["0", "1"], num_seeds=2)
@@ -42,6 +45,12 @@ def test_parse_seeds_validation():
         it.parse_seeds(num_seeds=0)
     with pytest.raises(ValueError, match="descending"):
         it.parse_seeds(["5..2"])
+    with pytest.raises(ValueError, match="Duplicate seeds"):
+        it.parse_seeds(["0", "1", "0"])
+    with pytest.raises(ValueError, match="Duplicate seeds"):
+        it.parse_seeds(["0,2,2"])
+    with pytest.raises(ValueError, match="Duplicate seeds"):
+        it.parse_seeds(["0..3", "2..5"])
 
 
 # ==============================================================================
@@ -49,6 +58,7 @@ def test_parse_seeds_validation():
 # ==============================================================================
 
 
+@pytest.mark.fast
 @pytest.mark.parametrize(
     "deltas",
     [
@@ -66,6 +76,7 @@ def test_paired_t_test_matches_scipy(deltas):
     assert np.isclose(p_val, float(ref.pvalue), rtol=1e-8, atol=1e-12)
 
 
+@pytest.mark.fast
 def test_paired_t_test_edge_cases():
     assert it.paired_t_test([0.1]) == (0.0, 1.0)
     assert it.paired_t_test([0.0, 0.0, 0.0]) == (0.0, 1.0)
@@ -75,6 +86,7 @@ def test_paired_t_test_edge_cases():
     assert math.isinf(t_neg) and t_neg < 0 and p_neg == 0.0
 
 
+@pytest.mark.fast
 def test_bootstrap_ci_is_deterministic_and_brackets_mean():
     deltas = [0.02, 0.03, 0.025, 0.018, 0.027, 0.022, 0.029, 0.021, 0.024, 0.026]
     lo1, hi1 = it.bootstrap_ci(deltas)
@@ -85,6 +97,7 @@ def test_bootstrap_ci_is_deterministic_and_brackets_mean():
     assert lo1 > 0.0
 
 
+@pytest.mark.fast
 def test_summarize_paired_detects_consistent_per_seed_gain_despite_seed_variance():
     # Large between-seed variance (baseline spans 0.05..0.50), but interference
     # beats baseline by a consistent ~0.015 on every seed. Legacy unpaired half-SD
@@ -114,11 +127,40 @@ def test_summarize_paired_detects_consistent_per_seed_gain_despite_seed_variance
     assert summary_tie["separated"] is False
 
 
+def test_summarize_paired_bonferroni_adjustment():
+    # Borderline separation: significant at nominal alpha=0.05 (p ~ 0.02),
+    # but NOT significant after Bonferroni adjustment for m=8 regimes (alpha/8 = 0.00625).
+    base = np.zeros(6, dtype=np.float64)
+    deltas = np.array([0.01, 0.03, 0.02, 0.005, 0.04, 0.002], dtype=np.float64)
+    interf = base - deltas
+
+    unadj = it.summarize_paired(base, interf, alpha=0.05, n_comparisons=1)
+    assert 0.00625 < unadj["p_value"] < 0.05
+    assert unadj["alpha"] == pytest.approx(0.05)
+    assert unadj["alpha_adjusted"] == pytest.approx(0.05)
+    assert unadj["n_comparisons"] == 1
+    assert unadj["separated"] is True
+    assert unadj["verdict"] == "interference BETTER"
+
+    adj = it.summarize_paired(base, interf, alpha=0.05, n_comparisons=8)
+    assert adj["alpha"] == pytest.approx(0.05)
+    assert adj["alpha_adjusted"] == pytest.approx(0.05 / 8)
+    assert adj["n_comparisons"] == 8
+    assert adj["p_value_adjusted"] == pytest.approx(min(1.0, unadj["p_value"] * 8))
+    assert adj["separated"] is False
+    assert adj["verdict"] == "TIE (not significant)"
+
+
+def test_get_git_commit_degrades_gracefully_outside_repo(tmp_path):
+    assert it._get_git_commit(str(tmp_path)) == "unknown"
+
+
 # ==============================================================================
 # 3. Model parity, gradient clipping, and finiteness guards
 # ==============================================================================
 
 
+@pytest.mark.fast
 def test_clip_grads_by_global_norm_caps_large_gradients():
     grads = {
         "W1": jnp.ones((8, 8), dtype=jnp.float32) * 3.0,
@@ -136,6 +178,7 @@ def test_clip_grads_by_global_norm_caps_large_gradients():
     assert float(raw_s) == pytest.approx(float(clipped_s_norm), rel=1e-6)
 
 
+@pytest.mark.fast
 @pytest.mark.parametrize("interference", [False, True])
 @pytest.mark.parametrize("freeze_attn", [False, True])
 def test_train_step_enforces_max_grad_norm(interference, freeze_attn):
@@ -159,6 +202,7 @@ def test_train_step_enforces_max_grad_norm(interference, freeze_attn):
             assert np.allclose(np.asarray(p_new[k]), np.asarray(p[k]))
 
 
+@pytest.mark.fast
 def test_run_aborts_on_nan_loss_with_structured_diagnostic(monkeypatch):
     real_train_step = it.train_step
 
@@ -188,6 +232,7 @@ def test_run_aborts_on_nan_loss_with_structured_diagnostic(monkeypatch):
     assert "Rc" in msg and "interference" in msg and "seed=7" in msg and "step=2" in msg
 
 
+@pytest.mark.fast
 def test_run_aborts_on_nan_grad_norm(monkeypatch):
     real_train_step = it.train_step
 
@@ -206,6 +251,7 @@ def test_run_aborts_on_nan_grad_norm(monkeypatch):
     assert err.metric == "grad_norm"
 
 
+@pytest.mark.fast
 def test_run_aborts_on_nan_eval_mse(monkeypatch):
     def _nan_mse(*args, **kwargs):
         return jnp.asarray(jnp.nan)
@@ -222,6 +268,7 @@ def test_run_aborts_on_nan_eval_mse(monkeypatch):
     assert err.metric == "eval_mse"
 
 
+@pytest.mark.fast
 def test_run_aborts_on_extreme_lr():
     with pytest.raises(it.NonFiniteError) as exc_info:
         it.run(
@@ -245,6 +292,7 @@ def test_run_aborts_on_extreme_lr():
 # ==============================================================================
 
 
+@pytest.mark.fast
 def test_suite_definitions_cover_mul_add_and_order_trend():
     stress_ids = [r["id"] for r in it.STRESS_REGIMES]
     assert "R0" in stress_ids and "R0_ADD" in stress_ids
@@ -256,6 +304,7 @@ def test_suite_definitions_cover_mul_add_and_order_trend():
     assert order_marks == [2, 3, 4]
 
 
+@pytest.mark.slow
 def test_cli_all_suite_json_and_text_outputs(tmp_path):
     json_path = tmp_path / "report.json"
     text_path = tmp_path / "report.txt"
@@ -292,11 +341,19 @@ def test_cli_all_suite_json_and_text_outputs(tmp_path):
     assert text_out.strip() == proc.stdout.strip()
 
     report = json.loads(json_path.read_text(encoding="utf-8"))
+    rsi_evidence.validate_provenance_envelope(report)
+    assert report["schema_version"] == rsi_evidence.PROVENANCE_SCHEMA_VERSION
+    assert report["artifact_kind"] == "interference_ablation_report"
     assert report["status"] == "ok"
     assert report["suite"] == "all"
     assert report["seeds"] == [0, 1]
     assert report["non_finite_count"] == 0
     assert report["hyperparams"]["max_grad_norm"] == 0.5
+    assert report["hyperparams"]["n_comparisons"] == 11
+    assert report["hyperparams"]["alpha_adjusted"] == pytest.approx(it.DEFAULT_ALPHA / 11)
+    assert isinstance(report["git_commit"], str) and len(report["git_commit"]) > 0
+    assert report["timestamp_utc"].endswith("Z")
+    assert {"python", "jax", "jaxlib", "numpy"}.issubset(report["versions"].keys())
     assert "stress" in report["suites"]
     assert "order-trend" in report["suites"]
     assert len(report["suites"]["stress"]) == 8
@@ -312,10 +369,13 @@ def test_cli_all_suite_json_and_text_outputs(tmp_path):
         p = reg["paired"]
         assert len(p["deltas"]) == 2
         assert "p_value" in p and "ci_95_low" in p and "ci_95_high" in p
+        assert p["n_comparisons"] == 11
+        assert p["alpha_adjusted"] == pytest.approx(it.DEFAULT_ALPHA / 11)
         assert "interference_wins" in p and "verdict" in p
         assert reg["non_finite_count"] == 0
 
 
+@pytest.mark.slow
 def test_cli_exits_nonzero_with_diagnostic_on_extreme_lr(tmp_path):
     json_path = tmp_path / "fail.json"
     script = os.path.join(os.path.dirname(__file__), "interference_transformer.py")
@@ -346,7 +406,11 @@ def test_cli_exits_nonzero_with_diagnostic_on_extreme_lr(tmp_path):
     assert "step=" in proc.stderr
 
     fail_report = json.loads(json_path.read_text(encoding="utf-8"))
+    rsi_evidence.validate_provenance_envelope(fail_report)
     assert fail_report["status"] == "failed"
     assert fail_report["non_finite_count"] == 1
     assert fail_report["error"]["regime"] == "R0"
     assert fail_report["error"]["seed"] == 0
+    assert isinstance(fail_report["git_commit"], str) and len(fail_report["git_commit"]) > 0
+    assert fail_report["timestamp_utc"].endswith("Z")
+    assert {"python", "jax", "jaxlib", "numpy"}.issubset(fail_report["versions"].keys())

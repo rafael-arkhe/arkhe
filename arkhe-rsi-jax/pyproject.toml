@@ -22,6 +22,7 @@ plot = [
 ]
 dev = [
     "pytest>=8.0.0,<10.0.0",
+    "scipy>=1.13.0,<2.0.0",
 ]
 
 [tool.setuptools]
@@ -29,10 +30,15 @@ py-modules = [
     "arkhe_rsi_v3_0",
     "arkhe_rsi_v3_1",
     "arkhe_rsi_v3_3",
+    "interference_transformer",
     "rsi_evidence",
 ]
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
+testpaths = ["tests", "."]
 python_files = ["test_*.py"]
+markers = [
+    "fast: fast unit, schema, and short smoke tests",
+    "slow: longer stability, end-to-end CLI, and reproducibility tests",
+]
 

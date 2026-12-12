@@ -1,0 +1,191 @@
+name: Reusable Release Checksums, Provenance & Publish
+
+on:
+  workflow_call:
+    inputs:
+      artifact_pattern:
+        description: "Padrao glob dos artefatos de build a baixar (ex.: release-*, rust-release-*)"
+        type: string
+        required: true
+      release_tag:
+        description: "Tag da release no GitHub (ex.: v1.2.3)"
+        type: string
+        required: true
+      oci_image_name:
+        description: "Nome qualificado opcional da imagem OCI sem digest (ex.: ghcr.io/org/imagem)"
+        type: string
+        required: false
+        default: ""
+      oci_image_digest:
+        description: "Digest SHA-256 opcional da imagem OCI (formato sha256:<64-hex>)"
+        type: string
+        required: false
+        default: ""
+      release_notes:
+        description: "Notas adicionais opcionais para a GitHub Release"
+        type: string
+        required: false
+        default: ""
+      checksum_filename:
+        description: "Nome do arquivo de checksums gerado na release"
+        type: string
+        required: false
+        default: "SHA256SUMS"
+      generate_release_notes:
+        description: "Gerar notas automaticas da release no GitHub"
+        type: boolean
+        required: false
+        default: true
+      draft:
+        description: "Criar a GitHub Release como rascunho"
+        type: boolean
+        required: false
+        default: false
+      prerelease:
+        description: "Marcar a GitHub Release como pre-release"
+        type: boolean
+        required: false
+        default: false
+
+concurrency:
+  group: reusable-release-publish-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    name: Checksum, Attest & Publish Release
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Validate caller inputs
+        shell: bash
+        env:
+          ARTIFACT_PATTERN: ${{ inputs.artifact_pattern }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          OCI_IMAGE_NAME: ${{ inputs.oci_image_name }}
+          OCI_IMAGE_DIGEST: ${{ inputs.oci_image_digest }}
+          CHECKSUM_FILENAME: ${{ inputs.checksum_filename }}
+        run: |
+          set -euo pipefail
+
+          if [[ -z "$ARTIFACT_PATTERN" || "$ARTIFACT_PATTERN" == *".."* || ! "$ARTIFACT_PATTERN" =~ ^[A-Za-z0-9._*?/-]+$ ]]; then
+            echo "::error::artifact_pattern invalido."
+            exit 1
+          fi
+
+          if [[ -z "$RELEASE_TAG" || "$RELEASE_TAG" == -* || "$RELEASE_TAG" == *".."* || ! "$RELEASE_TAG" =~ ^[A-Za-z0-9._+-]+$ ]]; then
+            echo "::error::release_tag invalido."
+            exit 1
+          fi
+
+          if [[ -z "$CHECKSUM_FILENAME" || "$CHECKSUM_FILENAME" == *"/"* || "$CHECKSUM_FILENAME" == *".."* || "$CHECKSUM_FILENAME" == -* || ! "$CHECKSUM_FILENAME" =~ ^[A-Za-z0-9._-]+$ ]]; then
+            echo "::error::checksum_filename invalido."
+            exit 1
+          fi
+
+          if [[ -n "$OCI_IMAGE_NAME" || -n "$OCI_IMAGE_DIGEST" ]]; then
+            if [[ -z "$OCI_IMAGE_NAME" || -z "$OCI_IMAGE_DIGEST" ]]; then
+              echo "::error::oci_image_name e oci_image_digest devem ser informados juntos."
+              exit 1
+            fi
+            if [[ ! "$OCI_IMAGE_NAME" =~ ^[a-z0-9]+([._/-][a-z0-9]+)*$ ]]; then
+              echo "::error::oci_image_name invalido."
+              exit 1
+            fi
+            if [[ ! "$OCI_IMAGE_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+              echo "::error::oci_image_digest invalido (esperado sha256:<64-hex>)."
+              exit 1
+            fi
+          fi
+
+      - name: Download build artifacts
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: ${{ inputs.artifact_pattern }}
+          path: release-dist
+          merge-multiple: true
+
+      - name: Generate and verify SHA256SUMS
+        id: checksums
+        shell: bash
+        env:
+          CHECKSUM_FILENAME: ${{ inputs.checksum_filename }}
+        run: |
+          set -euo pipefail
+
+          if [[ ! -d release-dist ]]; then
+            echo "::error::Diretorio release-dist nao encontrado."
+            exit 1
+          fi
+
+          cd release-dist
+          mapfile -t FILES < <(find . -type f ! -name "$CHECKSUM_FILENAME" | sed 's|^\./||' | LC_ALL=C sort)
+
+          if [[ "${#FILES[@]}" -eq 0 ]]; then
+            echo "::error::Nenhum artefato encontrado em release-dist para publicacao."
+            exit 1
+          fi
+
+          sha256sum "${FILES[@]}" > "$CHECKSUM_FILENAME"
+          sha256sum --check --strict "$CHECKSUM_FILENAME"
+          echo "file_count=${#FILES[@]}" >> "$GITHUB_OUTPUT"
+
+      - name: Attest release files (SLSA build provenance)
+        id: attest_files
+        uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3
+        with:
+          subject-path: release-dist/**
+
+      - name: Attest OCI image digest (SLSA build provenance)
+        if: inputs.oci_image_name != '' && inputs.oci_image_digest != ''
+        id: attest_oci
+        uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3
+        with:
+          subject-name: ${{ inputs.oci_image_name }}
+          subject-digest: ${{ inputs.oci_image_digest }}
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
+        with:
+          tag_name: ${{ inputs.release_tag }}
+          draft: ${{ inputs.draft }}
+          prerelease: ${{ inputs.prerelease }}
+          generate_release_notes: ${{ inputs.generate_release_notes }}
+          body: ${{ inputs.release_notes }}
+          files: release-dist/**
+          fail_on_unmatched_files: true
+
+      - name: Write release publication summary
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          CHECKSUM_FILENAME: ${{ inputs.checksum_filename }}
+          FILE_COUNT: ${{ steps.checksums.outputs.file_count }}
+          OCI_IMAGE_NAME: ${{ inputs.oci_image_name }}
+          OCI_IMAGE_DIGEST: ${{ inputs.oci_image_digest }}
+          FILES_ATTESTATION_URL: ${{ steps.attest_files.outputs.attestation-url }}
+          OCI_ATTESTATION_URL: ${{ steps.attest_oci.outputs.attestation-url }}
+        run: |
+          set -euo pipefail
+          {
+            echo "## Release publicada (${RELEASE_TAG})"
+            echo ""
+            echo "- Artefatos checksummed: ${FILE_COUNT}"
+            echo "- Arquivo de checksums: \`${CHECKSUM_FILENAME}\`"
+            if [[ -n "$FILES_ATTESTATION_URL" ]]; then
+              echo "- Atestacao SLSA (arquivos): ${FILES_ATTESTATION_URL}"
+            fi
+            if [[ -n "$OCI_IMAGE_NAME" && -n "$OCI_IMAGE_DIGEST" ]]; then
+              echo "- Imagem OCI atestada: \`${OCI_IMAGE_NAME}@${OCI_IMAGE_DIGEST}\`"
+              if [[ -n "$OCI_ATTESTATION_URL" ]]; then
+                echo "- Atestacao SLSA (OCI): ${OCI_ATTESTATION_URL}"
+              fi
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
