@@ -3,7 +3,16 @@ import { act } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { click, render as renderBase } from '../../test/render';
 import { LocaleProvider } from '../i18n';
-import type { VerifyApi } from './verify-adapter';
+import { PT_BR } from '../i18n/pt-BR';
+import { ErrorBoundary } from './ErrorBoundary';
+import { GgufPanel } from './GgufPanel';
+import { OvbAuditConsole } from './OvbAuditConsole';
+import { TrustRootDrawer } from './TrustRootDrawer';
+import { TrustRootProvider } from './TrustRootProvider';
+import { TrustRootSelector } from './TrustRootSelector';
+import { BUILT_IN_TRUST_ROOT_PRESETS } from './trust-root-store';
+import { OvbVerifierPanel } from './verification/OvbVerifierPanel';
+import type { OvbVerificationReport, VerifyApi } from './verify-adapter';
 
 function render(ui: React.ReactElement) {
   return renderBase(<LocaleProvider>{ui}</LocaleProvider>);
@@ -184,17 +193,6 @@ describe('App OVB accessibility remediation', () => {
   });
 });
 
-import { PT_BR } from '../i18n/pt-BR';
-import { ErrorBoundary } from './ErrorBoundary';
-import { GgufPanel } from './GgufPanel';
-import { OvbAuditConsole } from './OvbAuditConsole';
-import { TrustRootDrawer } from './TrustRootDrawer';
-import { TrustRootProvider } from './TrustRootProvider';
-import { TrustRootSelector } from './TrustRootSelector';
-import { BUILT_IN_TRUST_ROOT_PRESETS } from './trust-root-store';
-import { OvbVerifierPanel } from './verification/OvbVerifierPanel';
-import type { OvbVerificationReport } from './verify-adapter';
-
 function ThrowingChild(): never {
   throw new Error('render failure');
 }
@@ -358,12 +356,12 @@ describe('Shared HiddenFileTrigger, TechnicalDetails, and ScrollableRegion views
     expect(tableWrap?.getAttribute('data-slot')).toBe('scrollable-region');
     expect(tableWrap?.getAttribute('tabindex')).toBe('0');
     expect(tableWrap?.getAttribute('role')).toBe('region');
-    expect(tableWrap?.getAttribute('aria-label')).toBeTruthy();
+    expect(tableWrap?.getAttribute('aria-label')).toBe(PT_BR.app.ovb.receiptsTableAriaLabel);
 
     expect(jsonPre?.getAttribute('data-slot')).toBe('scrollable-region');
     expect(jsonPre?.getAttribute('tabindex')).toBe('0');
     expect(jsonPre?.getAttribute('role')).toBe('region');
-    expect(jsonPre?.getAttribute('aria-label')).toBeTruthy();
+    expect(jsonPre?.getAttribute('aria-label')).toBe(PT_BR.app.ovb.rawJsonTitle);
 
     const auditAxe = await axe.run(auditRender.container);
     expect(auditAxe.violations).toEqual([]);

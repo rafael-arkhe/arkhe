@@ -8,6 +8,7 @@ import { EN } from '../i18n/en';
 import { PT_BR } from '../i18n/pt-BR';
 import { PT_PT } from '../i18n/pt-PT';
 import { LOCALE_STORAGE_KEY } from '../i18n/types';
+import { TrustRootDrawer } from './TrustRootDrawer';
 import { TrustRootProvider } from './TrustRootProvider';
 import { DEFAULT_PRESET_ID, DEV_LOCAL_PRESET_ID, TRUST_ROOT_STORAGE_KEY } from './trust-root-store';
 import type { TrustRootValidation, VerifyApi } from './verify-adapter';
@@ -520,5 +521,42 @@ describe('TrustRootProvider e TrustRootDrawer', () => {
       });
       expect(results.violations).toEqual([]);
     }
+  });
+});
+
+describe('TrustRootDrawer hidden file input focus exclusion', () => {
+  it('excludes the hidden JSON import input from the keyboard tab order and passes axe-core', async () => {
+    const returnFocusRef = { current: null };
+    const { container } = render(
+      <LocaleProvider defaultLocale="pt-BR">
+        <TrustRootProvider>
+          <TrustRootDrawer
+            open={true}
+            mode="ovb"
+            verifyApi={null}
+            validations={{}}
+            onEnsureValidated={vi.fn()}
+            onClose={vi.fn()}
+            returnFocusRef={returnFocusRef}
+          />
+        </TrustRootProvider>
+      </LocaleProvider>,
+    );
+
+    const fileInput = container.querySelector<HTMLInputElement>(
+      '[data-testid="trust-root-import-input"]',
+    );
+    expect(fileInput).not.toBeNull();
+    expect(fileInput?.tabIndex).toBe(-1);
+    expect(fileInput?.getAttribute('aria-hidden')).toBe('true');
+    expect(fileInput?.className).toContain('hidden');
+
+    const results = await axe.run(container, {
+      runOnly: {
+        type: 'tag',
+        values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'],
+      },
+    });
+    expect(results.violations).toEqual([]);
   });
 });

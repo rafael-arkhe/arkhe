@@ -9,8 +9,8 @@
 use crate::executor::{Tool, ToolRegistry};
 use crate::geometry::{NonEmptyResponse, TurnRecord};
 use crate::metrics::{LatencyStats, MetricsRecorder, PhaseTimings};
-use crate::planner;
-use crate::session::SessionHistory;
+use crate::planner::{SentencePlanner, TaskPlanner};
+use crate::session::{RecordedToolTurn, RecordedTurn, SessionHistory};
 use arkhe_core::{
     AgentMemory, ArkheResult, MemoryEntry, MemoryLayer, SafetyVerdict, SafetyVerifier,
 };
@@ -20,11 +20,40 @@ use arkhe_geometric_verifier::{
     provenance_graph::{self, ProvenanceEdge, ProvenanceError, ProvenanceNode},
     GeometricVerifier, TypedGraph,
 };
-use arkhe_inference::{ChatMessage, ChatRole, FinishReason, InferenceEngine, InferenceRequest};
+use arkhe_inference::{
+    ChatMessage, ChatRole, FinishReason, InferenceEngine, InferenceRequest, TokenUsage,
+};
 use arkhe_orcid::{OrcidClient, OrcidError, OrcidId, OrcidVerification};
 use arkhe_session_evaluator::{SessionEvaluator, SessionTrajectory};
+use std::collections::HashSet;
 use std::sync::Arc;
 use tracing::{error, info, warn};
+
+/// Configuration for [`AgiCoordinator`] memory recall, bounded ReAct tool loops,
+/// and evaluation feedback persistence.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgiConfig {
+    /// Maximum number of entries queried from [`AgentMemory::search`] before inference.
+    pub memory_recall_limit: usize,
+    /// Maximum total characters of recalled memory injected as a system message.
+    pub max_memory_chars: usize,
+    /// Maximum number of tool-execution rounds permitted per `process()` call.
+    pub max_tool_rounds: usize,
+    /// Whether [`AgiCoordinator::evaluate_session`] persists concerns and suggestions
+    /// into [`AgentMemory`] under [`MemoryLayer::Semantic`].
+    pub store_eval_feedback: bool,
+}
+
+impl Default for AgiConfig {
+    fn default() -> Self {
+        Self {
+            memory_recall_limit: 5,
+            max_memory_chars: 2_000,
+            max_tool_rounds: 5,
+            store_eval_feedback: true,
+        }
+    }
+}
 
 /// Coordenador AGI — ponto central de orquestração.
 ///
@@ -67,6 +96,10 @@ where
     /// Tools this coordinator can dispatch a `ToolCall` to. Empty by
     /// default — register via [`Self::register_tool`].
     tools: ToolRegistry,
+    /// Runtime configuration for memory recall, bounded tool loops, and eval feedback.
+    config: AgiConfig,
+    /// Pluggable task planner used by [`Self::process_planned`]. Defaults to [`SentencePlanner`].
+    planner: Arc<dyn TaskPlanner>,
 }
 
 impl<V, M, I> AgiCoordinator<V, M, I>
@@ -138,7 +171,26 @@ where
             metrics: MetricsRecorder::new(),
             attestor: tokio::sync::RwLock::new(None),
             tools: ToolRegistry::new(),
+            config: AgiConfig::default(),
+            planner: Arc::new(SentencePlanner),
         }
+    }
+
+    /// Overrides the coordinator's [`AgiConfig`].
+    pub fn with_config(mut self, config: AgiConfig) -> Self {
+        self.config = config;
+        self
+    }
+
+    /// Overrides the [`TaskPlanner`] used by [`Self::process_planned`].
+    pub fn with_planner(mut self, planner: Arc<dyn TaskPlanner>) -> Self {
+        self.planner = planner;
+        self
+    }
+
+    /// Returns the active [`AgiConfig`].
+    pub fn config(&self) -> &AgiConfig {
+        &self.config
     }
 
     /// Returns the append-only [`EvidentialClient`] handle used by this coordinator.
@@ -172,16 +224,103 @@ where
         self.attestor.read().await.clone()
     }
 
+    /// Queries [`AgentMemory::search`], deduplicates entries already present in
+    /// `recent_history`, and formats a system-message context block within
+    /// `self.config.max_memory_chars`.
+    async fn build_recalled_memory_message(
+        &self,
+        user_input: &str,
+        recent_history: &[ChatMessage],
+    ) -> Option<ChatMessage> {
+        if self.config.memory_recall_limit == 0 || self.config.max_memory_chars == 0 {
+            return None;
+        }
+
+        let entries = self
+            .memory
+            .search(user_input, self.config.memory_recall_limit)
+            .await;
+        if entries.is_empty() {
+            return None;
+        }
+
+        let history_contents: HashSet<&str> = recent_history
+            .iter()
+            .map(|m| m.content.trim())
+            .filter(|c| !c.is_empty())
+            .collect();
+
+        let header = "Recalled memory:\n";
+        let max_chars = self.config.max_memory_chars;
+        if max_chars <= header.chars().count() {
+            let mut seen = HashSet::new();
+            for entry in entries {
+                let value = entry.value.trim();
+                if value.is_empty()
+                    || is_duplicate_of_history(value, &history_contents)
+                    || !seen.insert(value.to_string())
+                {
+                    continue;
+                }
+                let truncated: String = value.chars().take(max_chars).collect();
+                if !truncated.is_empty() {
+                    return Some(ChatMessage::system(&truncated));
+                }
+            }
+            return None;
+        }
+
+        let mut buffer = String::from(header);
+        let mut used_chars = header.chars().count();
+        let mut added_any = false;
+        let mut seen = HashSet::new();
+
+        for entry in entries {
+            let value = entry.value.trim();
+            if value.is_empty()
+                || is_duplicate_of_history(value, &history_contents)
+                || !seen.insert(value.to_string())
+            {
+                continue;
+            }
+
+            let line = format!("- [{:?}] {}\n", entry.layer, value);
+            let line_chars = line.chars().count();
+            if used_chars + line_chars <= max_chars {
+                buffer.push_str(&line);
+                used_chars += line_chars;
+                added_any = true;
+            } else {
+                let remaining = max_chars.saturating_sub(used_chars);
+                if !added_any && remaining > 0 {
+                    let truncated: String = line.chars().take(remaining).collect();
+                    if !truncated.trim().is_empty() {
+                        buffer.push_str(&truncated);
+                        added_any = true;
+                    }
+                }
+                break;
+            }
+        }
+
+        if added_any {
+            Some(ChatMessage::system(buffer.trim_end()))
+        } else {
+            None
+        }
+    }
+
     /// Processa input do usuário com ciclo completo.
     ///
     /// Fluxo:
     /// 1. Verificar segurança
-    /// 2. Construir requisição (histórico + novo input)
-    /// 3. Executar inferência
-    /// 4. Armazenar na memória
-    /// 5. Atualizar histórico
+    /// 2. Recuperar memória relevante e construir requisição (histórico + novo input)
+    /// 3. Executar inferência com loop ReAct limitado para chamadas de ferramentas
+    /// 4. Verificação geométrica + registro evidencial fail-closed
+    /// 5. Armazenar na memória e atualizar histórico com metadados do turno
     pub async fn process(&self, user_input: &str) -> ArkheResult<String> {
         let start = std::time::Instant::now();
+        let user_timestamp = chrono::Utc::now();
         let session_id = {
             let h = self.history.read().await;
             h.session_id().to_string()
@@ -198,50 +337,137 @@ where
         }
         let safety_ms = phase_start.elapsed().as_millis() as u64;
 
-        // 2. Construir requisição com histórico
-        let mut messages = vec![ChatMessage::system(&self.system_prompt)];
-        {
+        // 2. Recuperar memória relevante e construir requisição com histórico
+        let history_messages = {
             let h = self.history.read().await;
-            messages.extend(h.to_vec());
+            h.to_vec()
+        };
+        let recalled_memory = self
+            .build_recalled_memory_message(user_input, &history_messages)
+            .await;
+
+        let mut messages = vec![ChatMessage::system(&self.system_prompt)];
+        if let Some(mem_msg) = recalled_memory {
+            messages.push(mem_msg);
         }
+        messages.extend(history_messages);
         messages.push(ChatMessage::user(user_input));
 
+        let tool_defs = self.tools.definitions().await;
+
+        // 3. Inferência com loop ReAct limitado (max_tool_rounds)
+        let phase_start = std::time::Instant::now();
         let request = InferenceRequest {
-            messages,
+            messages: messages.clone(),
             params: arkhe_inference::SamplingParams::default(),
-            tools: self.tools.definitions().await,
+            tools: tool_defs.clone(),
             session_id: Some(session_id.clone()),
         };
-
-        // 3. Inferência
-        let phase_start = std::time::Instant::now();
         let mut response = self
             .inference
             .complete(request)
             .await
             .map_err(|e| arkhe_core::ArkheError::Internal(e.to_string()))?;
-        let inference_ms = phase_start.elapsed().as_millis() as u64;
+        let mut total_usage = response.usage;
 
-        // 3a. Executor: se o motor pediu ferramentas, executa cada uma e
-        // anexa o resultado ao conteúdo da resposta. Nenhum InferenceEngine
-        // real está conectado ainda que de fato emita tool_calls
-        // (NullEngine só ecoa) — este caminho existe para quando um
-        // motor real fizer isso; ver crates/arkhe-agi/src/executor.rs.
-        for call in &response.tool_calls {
-            match self.tools.execute(call).await {
-                Ok(result) => {
-                    response.content =
-                        format!("{}\n\n[tool:{}] {}", response.content, call.name, result);
+        let mut tool_turns: Vec<RecordedToolTurn> = Vec::new();
+        let mut all_tools_succeeded = true;
+        let mut rounds: usize = 0;
+        let mut last_tool_outputs: Vec<String> = Vec::new();
+
+        while !response.tool_calls.is_empty() && rounds < self.config.max_tool_rounds {
+            rounds += 1;
+            last_tool_outputs.clear();
+
+            let mut assistant_msg = ChatMessage::assistant(&response.content);
+            assistant_msg.tool_calls = response.tool_calls.clone();
+            messages.push(assistant_msg);
+
+            for call in &response.tool_calls {
+                let tool_payload = format!("{}:{}", call.name, call.arguments);
+                let tool_verdict = self.safety.verify("tool_execution", &tool_payload).await;
+                let (tool_result_text, formatted_note, succeeded) = match tool_verdict {
+                    SafetyVerdict::Rejected(reason) => {
+                        warn!(
+                            session = %session_id,
+                            tool = %call.name,
+                            reason = %reason,
+                            "Tool call rejected by safety verifier"
+                        );
+                        let note =
+                            format!("[tool:{} failed] safety rejected: {}", call.name, reason);
+                        (note.clone(), note, false)
+                    }
+                    SafetyVerdict::Allowed => match self.tools.execute(call).await {
+                        Ok(result) => (
+                            result.clone(),
+                            format!("[tool:{}] {}", call.name, result),
+                            true,
+                        ),
+                        Err(err) => {
+                            warn!(tool = %call.name, error = %err, "Tool execution failed");
+                            let note = format!("[tool:{} failed] {}", call.name, err);
+                            (note.clone(), note, false)
+                        }
+                    },
+                };
+
+                if !succeeded {
+                    all_tools_succeeded = false;
                 }
-                Err(err) => {
-                    warn!(tool = %call.name, error = %err, "Tool execution failed");
-                    response.content = format!(
-                        "{}\n\n[tool:{} failed] {}",
-                        response.content, call.name, err
-                    );
+                last_tool_outputs.push(formatted_note);
+
+                let tool_msg = ChatMessage::tool(&call.name, &tool_result_text, &call.id);
+                let tool_ts = chrono::Utc::now();
+                messages.push(tool_msg.clone());
+                tool_turns.push(RecordedToolTurn {
+                    message: tool_msg,
+                    timestamp: tool_ts,
+                    tool_name: call.name.clone(),
+                    succeeded,
+                });
+            }
+
+            let followup_request = InferenceRequest {
+                messages: messages.clone(),
+                params: arkhe_inference::SamplingParams::default(),
+                tools: tool_defs.clone(),
+                session_id: Some(session_id.clone()),
+            };
+            response = self
+                .inference
+                .complete(followup_request)
+                .await
+                .map_err(|e| arkhe_core::ArkheError::Internal(e.to_string()))?;
+            total_usage = total_usage.add(&response.usage);
+        }
+
+        let hit_tool_round_cap = !response.tool_calls.is_empty();
+        if hit_tool_round_cap {
+            warn!(
+                session = %session_id,
+                max_tool_rounds = self.config.max_tool_rounds,
+                pending_tool_calls = response.tool_calls.len(),
+                "Tool loop reached max_tool_rounds with pending tool calls"
+            );
+            for note in &last_tool_outputs {
+                if response.content.is_empty() {
+                    response.content = note.clone();
+                } else {
+                    response.content = format!("{}\n\n{}", response.content, note);
                 }
             }
+            let cap_note = format!(
+                "[tool_loop: reached max_tool_rounds ({}) with pending tool calls]",
+                self.config.max_tool_rounds
+            );
+            if response.content.is_empty() {
+                response.content = cap_note;
+            } else {
+                response.content = format!("{}\n\n{}", response.content, cap_note);
+            }
         }
+        let inference_ms = phase_start.elapsed().as_millis() as u64;
 
         let now = chrono::Utc::now();
 
@@ -264,6 +490,7 @@ where
             .geometric
             .verify(&turn)
             .map_err(|e| arkhe_core::ArkheError::Internal(e.to_string()))?;
+        let validation_note = format!("geometric_verified:{:?}", artifact.coordinate);
         self.evidence
             .append(artifact.canonical_bytes)
             .await
@@ -283,7 +510,7 @@ where
         let working_entry = MemoryEntry {
             key: turn_key.clone(),
             value: format!("User: {}\nAssistant: {}", user_input, response.content),
-            score: if response.finish_reason == FinishReason::Stop {
+            score: if response.finish_reason == FinishReason::Stop && !hit_tool_round_cap {
                 0.9
             } else {
                 0.5
@@ -314,10 +541,30 @@ where
             .push((turn_key.clone(), episode_key, 1.0));
         let memory_ms = phase_start.elapsed().as_millis() as u64;
 
-        // 5. Atualizar histórico
+        // 5. Atualizar histórico com metadados reais do turno
+        let reasoning = response
+            .metadata
+            .get("reasoning")
+            .or_else(|| response.metadata.get("reasoning_summary"))
+            .cloned();
+        let confidence = compute_confidence(
+            response.finish_reason,
+            all_tools_succeeded,
+            hit_tool_round_cap,
+        );
         {
             let mut h = self.history.write().await;
-            h.push_turn(user_input, &response.content, response.usage);
+            h.push_recorded_turn(RecordedTurn {
+                user_input: user_input.to_string(),
+                user_timestamp,
+                tool_turns,
+                assistant_response: response.content.clone(),
+                assistant_timestamp: now,
+                reasoning,
+                validation: Some(validation_note),
+                confidence: Some(confidence),
+                usage: total_usage,
+            });
         }
 
         let duration = start.elapsed();
@@ -337,29 +584,27 @@ where
             inference_ms = timings.inference_ms,
             geometric_ms = timings.geometric_ms,
             memory_ms = timings.memory_ms,
-            tokens = response.usage.total_tokens,
+            tokens = total_usage.total_tokens,
             "Response generated"
         );
 
         Ok(response.content)
     }
 
-    /// Decomposes `user_input` via [`planner::decompose`] into an ordered
-    /// [`crate::planner::Plan`], then runs each step through
-    /// [`Self::process`] in sequence, returning each step's response in
-    /// order. Not an LLM-based planner — see the [`planner`] module docs
-    /// for why: this is deterministic sentence-boundary splitting, so a
-    /// plain single-sentence input decomposes to exactly one step and
-    /// behaves identically to calling [`Self::process`] directly. Each
-    /// step becomes its own fully-attested turn — its own safety check,
-    /// inference call, geometric verification, and provenance/memory
-    /// record — rather than one opaque blob covering the whole input.
+    /// Decomposes `user_input` via the configured [`TaskPlanner`] (defaulting to
+    /// [`SentencePlanner`]) into an ordered [`crate::planner::Plan`], then runs
+    /// each step through [`Self::process`] in sequence, returning each step's
+    /// response in order.
+    ///
+    /// Each step becomes its own fully-attested turn — its own safety check,
+    /// memory recall, inference/tool loop, geometric verification, and
+    /// provenance/memory record.
     ///
     /// If any step fails (e.g. safety rejection), processing stops and
     /// the error is returned; steps already completed keep their history/
     /// provenance/memory records, they are not rolled back.
     pub async fn process_planned(&self, user_input: &str) -> ArkheResult<Vec<String>> {
-        let plan = planner::decompose(user_input);
+        let plan = self.planner.plan(user_input).await;
         let mut responses = Vec::with_capacity(plan.steps.len());
         for step in &plan.steps {
             responses.push(self.process(&step.text).await?);
@@ -367,45 +612,95 @@ where
         Ok(responses)
     }
 
-    /// Avalia a sessão atual.
-    pub async fn evaluate_session(&self) -> ArkheResult<arkhe_session_evaluator::EvaluationResult> {
+    /// Builds a [`SessionTrajectory`] from the recorded [`SessionHistory`]
+    /// messages, real timestamps, geometric validation notes, tool artifacts,
+    /// confidence scores, and causal links.
+    pub async fn session_trajectory(&self) -> SessionTrajectory {
         let h = self.history.read().await;
-        let trajectory = SessionTrajectory {
+        let turns: Vec<arkhe_session_evaluator::Turn> = h
+            .messages()
+            .iter()
+            .zip(h.metadata().iter())
+            .map(|(m, meta)| arkhe_session_evaluator::Turn {
+                id: meta.turn_id.clone(),
+                role: match m.role {
+                    ChatRole::System => arkhe_session_evaluator::TurnRole::System,
+                    ChatRole::User => arkhe_session_evaluator::TurnRole::User,
+                    ChatRole::Assistant => arkhe_session_evaluator::TurnRole::Assistant,
+                    ChatRole::Tool => arkhe_session_evaluator::TurnRole::Tool,
+                },
+                content: m.content.clone(),
+                timestamp: meta.timestamp,
+                reasoning: meta.reasoning.clone(),
+                validation: meta.validation.clone(),
+                artifacts: meta.artifacts.clone(),
+                confidence: meta.confidence,
+                causal_links: meta.causal_links.clone(),
+            })
+            .collect();
+
+        let start_time = turns
+            .first()
+            .map(|t| t.timestamp)
+            .unwrap_or_else(|| h.started_at());
+        let end_time = turns.last().map(|t| t.timestamp);
+
+        let mut metadata = std::collections::HashMap::new();
+        metadata.insert(
+            "turn_count".to_string(),
+            serde_json::Value::from(h.turn_count()),
+        );
+        metadata.insert(
+            "total_tokens".to_string(),
+            serde_json::Value::from(h.total_usage().total_tokens),
+        );
+
+        SessionTrajectory {
             id: h.session_id().to_string(),
             agent_did: "arkhe:agi".to_string(),
-            turns: h
-                .messages()
-                .iter()
-                .enumerate()
-                .map(|(i, m)| arkhe_session_evaluator::Turn {
-                    id: format!("t{}", i),
-                    role: match m.role {
-                        ChatRole::System => arkhe_session_evaluator::TurnRole::System,
-                        ChatRole::User => arkhe_session_evaluator::TurnRole::User,
-                        ChatRole::Assistant => arkhe_session_evaluator::TurnRole::Assistant,
-                        ChatRole::Tool => arkhe_session_evaluator::TurnRole::Tool,
-                    },
-                    content: m.content.clone(),
-                    timestamp: chrono::Utc::now(),
-                    reasoning: None,
-                    validation: None,
-                    artifacts: Vec::new(),
-                    confidence: None,
-                    causal_links: Vec::new(),
-                })
-                .collect(),
-            artifacts: Vec::new(),
-            start_time: chrono::Utc::now(),
-            end_time: Some(chrono::Utc::now()),
-            metadata: std::collections::HashMap::new(),
-        };
-        drop(h);
+            turns,
+            artifacts: h.artifacts().to_vec(),
+            start_time,
+            end_time,
+            metadata,
+        }
+    }
 
-        Ok(self.evaluator.evaluate(&trajectory).await)
+    /// Avalia a sessão atual usando a trajetória gravada e, quando configurado
+    /// (`store_eval_feedback`), persiste preocupações e sugestões na memória
+    /// semântica ([`MemoryLayer::Semantic`]).
+    pub async fn evaluate_session(&self) -> ArkheResult<arkhe_session_evaluator::EvaluationResult> {
+        let trajectory = self.session_trajectory().await;
+        let result = self.evaluator.evaluate(&trajectory).await;
+
+        if self.config.store_eval_feedback && !result.concerns.is_empty() {
+            let now = chrono::Utc::now();
+            let mut summary_parts = vec![format!(
+                "Evaluation feedback ({:.0}%): {}",
+                result.overall_score * 100.0,
+                result.summary
+            )];
+            summary_parts.push(format!("Concerns: {}", result.concerns.join("; ")));
+            if !result.suggestions.is_empty() {
+                summary_parts.push(format!("Suggestions: {}", result.suggestions.join("; ")));
+            }
+            let entry = MemoryEntry {
+                key: format!("{}:eval:{}", result.session_id, now.timestamp_millis()),
+                value: summary_parts.join(" | "),
+                score: 0.85,
+                layer: MemoryLayer::Semantic,
+                timestamp: now,
+            };
+            if let Err(e) = self.memory.store(entry).await {
+                warn!(error = %e, "Failed to store evaluation feedback in semantic memory");
+            }
+        }
+
+        Ok(result)
     }
 
     /// Retorna estatísticas da sessão.
-    pub async fn stats(&self) -> (String, u64, arkhe_inference::TokenUsage) {
+    pub async fn stats(&self) -> (String, u64, TokenUsage) {
         let h = self.history.read().await;
         (h.session_id().to_string(), h.turn_count(), *h.total_usage())
     }
@@ -433,5 +728,56 @@ where
     ) -> Result<TypedGraph<MemoryNode, MemoryEdge>, MemoryGraphError> {
         let links = self.memory_links.read().await.clone();
         memory_graph::build_from_memory(self.memory.as_ref(), &links).await
+    }
+}
+
+/// Checks whether a recalled memory entry already duplicates recent messages in `SessionHistory`.
+fn is_duplicate_of_history(value: &str, history_contents: &HashSet<&str>) -> bool {
+    if history_contents.contains(value) {
+        return true;
+    }
+    if let Some(query) = value.strip_prefix("Query: ") {
+        if history_contents.contains(query.trim()) {
+            return true;
+        }
+    }
+    if let Some(rest) = value.strip_prefix("User: ") {
+        if let Some((user_part, assistant_part)) = rest.split_once("\nAssistant: ") {
+            if history_contents.contains(user_part.trim())
+                && history_contents.contains(assistant_part.trim())
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Computes a bounded confidence score in `[0.0, 1.0]` from the final finish reason and tool outcomes.
+fn compute_confidence(
+    finish_reason: FinishReason,
+    all_tools_succeeded: bool,
+    hit_tool_round_cap: bool,
+) -> f32 {
+    if hit_tool_round_cap {
+        return if all_tools_succeeded { 0.5 } else { 0.35 };
+    }
+    match finish_reason {
+        FinishReason::Stop => {
+            if all_tools_succeeded {
+                0.9
+            } else {
+                0.7
+            }
+        }
+        FinishReason::Length => {
+            if all_tools_succeeded {
+                0.6
+            } else {
+                0.45
+            }
+        }
+        FinishReason::ToolCall => 0.5,
+        FinishReason::Error => 0.2,
     }
 }

@@ -15,7 +15,6 @@ import json
 import math
 import os
 import platform
-import re
 import secrets
 import subprocess
 import sys
@@ -186,9 +185,6 @@ _SECP256K1_G = (
 )
 
 
-_RUST_STEP_REASON_RE = re.compile(r"^\[[^\]]+\]\s+step=(\d+):\s*(.+)$")
-
-
 class SchemaValidationError(ValueError):
     """Raised when an RSI evidence bundle or Nostr event violates the canonical contract."""
 
@@ -202,19 +198,6 @@ class SchemaValidationError(ValueError):
         super().__init__(message)
         self.step_index = step_index
         self.reason = reason if reason is not None else message
-
-
-def _schema_error_from_rust(exc: Exception) -> SchemaValidationError:
-    """Convert an ``arkhe_ann_py`` error into ``SchemaValidationError`` preserving step and reason."""
-    msg = str(exc)
-    match = _RUST_STEP_REASON_RE.match(msg)
-    if match:
-        return SchemaValidationError(
-            msg,
-            step_index=int(match.group(1)),
-            reason=match.group(2),
-        )
-    return SchemaValidationError(msg, reason=msg)
 
 
 def _is_strict_int(value: Any) -> bool:
