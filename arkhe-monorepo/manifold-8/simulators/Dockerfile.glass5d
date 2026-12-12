@@ -2,6 +2,7 @@ FROM python:3.11-slim
 
 WORKDIR /app
 
+COPY http_security.py /app/http_security.py
 COPY glass5d_sim.py /app/glass5d_sim.py
 
 EXPOSE 8080

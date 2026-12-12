@@ -1,10 +1,10 @@
 # Lista de triagem da Fase 1 para testes Python raiz (tests/test_*.py).
 #
 # Política (Fase 1 -> Fase 2):
-#   - Estes 83 arquivos apresentam falhas pré-existentes de coleta ou execução
+#   - Estes 82 arquivos apresentam falhas pré-existentes de coleta ou execução
 #     e rodam no job não bloqueante `legacy-triage` de
 #     `.github/workflows/root-python-tests.yml` (com publicação de JUnit XML).
-#   - Os 14 arquivos saudáveis + qualquer novo `tests/test_*.py` descoberto
+#   - Os arquivos saudáveis + qualquer novo `tests/test_*.py` descoberto
 #     automaticamente via `pyproject.toml` rodam como BLOQUEANTES em `core-tests`.
 #   - Os 6 arquivos de ML opcionais rodam no job isolado `optional-ml-tests`.
 #   - Ao corrigir um arquivo abaixo, remova a linha correspondente para promovê-lo
@@ -16,7 +16,6 @@ tests/test_agentfield_bridge.py
 tests/test_agi_hamiltonian_training.py
 tests/test_arklib.py
 tests/test_bridge.py
-tests/test_build_orchestrator.py
 tests/test_cannabis_triad.py
 tests/test_catedral_os_agent_v84_auth.py
 tests/test_cosmic_bridge.py

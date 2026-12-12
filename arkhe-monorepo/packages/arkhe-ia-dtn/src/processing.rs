@@ -276,9 +276,8 @@ impl DataProcessor {
 
     /// Determina prioridade com base na inferência e fonte.
     fn determine_priority(&self, inference: &InferenceResult, source: &str) -> Priority {
-        if inference.confidence > 0.95 {
-            Priority::High
-        } else if source.contains("critical") || source.contains("voyager") {
+        if inference.confidence > 0.95 || source.contains("critical") || source.contains("voyager")
+        {
             Priority::High
         } else if inference.confidence > 0.7 {
             Priority::Medium
@@ -316,7 +315,9 @@ mod tests {
     fn test_gibberish_detection() {
         let processor = DataProcessor::new(InferenceConfig::default());
         let normal = vec![0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08];
-        let gibberish = vec![0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0x55, 0x55, 0x55, 0xAA, 0xAA, 0xAA, 0xAA];
+        let gibberish = vec![
+            0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0x55, 0x55, 0x55, 0xAA, 0xAA, 0xAA, 0xAA,
+        ];
         assert!(!processor.is_likely_gibberish(&normal));
         assert!(processor.is_likely_gibberish(&gibberish));
     }

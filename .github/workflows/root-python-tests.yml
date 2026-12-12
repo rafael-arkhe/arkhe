@@ -8,6 +8,8 @@ on:
         type: boolean
         required: false
         default: false
+  schedule:
+    - cron: "0 3 * * *"
   workflow_dispatch:
     inputs:
       enforce_triage:
@@ -60,6 +62,8 @@ jobs:
             "--ignore=tests/test_plastic_zkagi_v5.py"
             "--ignore=tests/test_wormgraph_50.py"
             "--ignore=tests/test_zkagi_pipeline.py"
+            # Requer biblioteca compartilhada Lean 4 compilada por `lake build` em src/Governance/ (coberto por governance-lean.yml)
+            "--ignore=tests/test_governance_validators.py"
           )
 
           if [[ -f ".github/root-python-phase1-triage.txt" ]]; then
@@ -91,9 +95,12 @@ jobs:
 
   optional-ml-tests:
     name: Optional ML suites (${{ matrix.suite }})
+    if: >-
+      github.event_name == 'schedule' ||
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    continue-on-error: true
     strategy:
       fail-fast: false
       matrix:
@@ -125,7 +132,7 @@ jobs:
           python -m pip install --upgrade pip
           pip install "numpy>=1.24" "pyyaml>=6.0" pytest pytest-xdist
 
-      - name: Run optional ML suite (non-blocking)
+      - name: Run optional ML suite
         run: |
           set +e
           python -m pytest -n auto "${{ matrix.suite }}"

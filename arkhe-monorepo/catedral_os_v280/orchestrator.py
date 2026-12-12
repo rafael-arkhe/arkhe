@@ -30,7 +30,7 @@ from typing import Dict, Optional
 from core.decider import Decider
 from core.state import SystemState
 from dashboard.dash_app import CURRENT_STATE, export_static_html, get_metrics
-from persistence.ipfs_ledger import IPFSLedger
+from persistence import IPFSLedger
 from scheduler.multi_tunnel import MultiTunnelScheduler
 from stress.stress_tester import StressTester
 from validation.lean_validator import MiniLeanValidator
@@ -50,7 +50,9 @@ class CatedralOS:
         self.num_tunnels = num_tunnels
         self.phi_star = phi_star
         self.seed = seed
-        self.ledger = IPFSLedger(use_ipfs=use_ipfs, local_path=ledger_path)
+        self.ledger = IPFSLedger(
+            use_ipfs=use_ipfs, local_path=ledger_path, ledger_id="catedral-os-v280"
+        )
         self.validator = MiniLeanValidator()
         self.scheduler = MultiTunnelScheduler(num_tunnels=num_tunnels, seed=seed)
 

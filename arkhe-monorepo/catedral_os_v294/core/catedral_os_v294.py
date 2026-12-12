@@ -26,7 +26,7 @@ import numpy as np
 
 from quantum.nhse_engine import NHSEngine
 from quantum.nhse_decider import NHSEDecider
-from persistence.ipfs_ledger import IPFSLedger
+from persistence import IPFSLedger
 from validation.lean_validator import MiniLeanValidator
 
 logging.basicConfig(
@@ -47,7 +47,9 @@ class CatedralOSv294:
             self.nhse, state_dim=state_dim, action_dim=action_dim,
             lr=lr, gamma=gamma_dqn, seed=seed,
         )
-        self.ledger = IPFSLedger(use_ipfs=use_ipfs, local_path=ledger_path)
+        self.ledger = IPFSLedger(
+            use_ipfs=use_ipfs, local_path=ledger_path, ledger_id="catedral-os-v294"
+        )
         self.validator = MiniLeanValidator()
         self.phi_0 = phi_0
         self.state: Dict[str, Any] = {

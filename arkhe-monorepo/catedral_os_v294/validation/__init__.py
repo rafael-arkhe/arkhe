@@ -1,6 +1,17 @@
 # validation/__init__.py
-"""Validacao dos invariantes I319-I323 (L3)."""
+"""Validação dos invariantes I319-I323 (L3) — v294.0."""
 
-from validation.lean_validator import MiniLeanValidator, InvariantStatus, VerificationReport
+from validation.lean_validator import (
+    InvariantStatus,
+    MiniLeanValidator,
+    VerificationReport,
+)
 
-__all__ = ["MiniLeanValidator", "InvariantStatus", "VerificationReport"]
+VALIDATION_VERSION = "v294.0"
+
+__all__ = [
+    "MiniLeanValidator",
+    "InvariantStatus",
+    "VerificationReport",
+    "VALIDATION_VERSION",
+]

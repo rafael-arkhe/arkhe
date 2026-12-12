@@ -19,11 +19,23 @@ python3 tools/scripts/check_ptbr_hygiene.py
 
 Workflows de CI: `.github/workflows/docs-hygiene.yml` e hook local `ptbr-hygiene` em `.pre-commit-config.yaml`.
 
+## Guarda de Permissões Mínimas em Workflows (`.github/workflows/`)
+
+Todos os workflows do GitHub Actions devem declarar `permissions: { contents: read }` no nível superior e restringir escopos de escrita (`contents: write`, `packages: write`, `pages: write`, `id-token: write`, etc.) apenas a jobs dedicados que não executam em `pull_request`.
+
+Execute o validador localmente após editar qualquer arquivo em `.github/workflows/`:
+
+```bash
+python3 tools/scripts/workflow_permissions_guard.py
+```
+
+Workflows de CI: `.github/workflows/workflow-permissions-guard.yml` (chamador) e `.github/workflows/reusable-workflow-permissions-guard.yml` (reutilizável centralizado).
+
 ## Workspaces Rust (`safe-core-monorepo` e `arkhe-monorepo`)
 
 Ambos os workspaces Rust definem regras compartilhadas de formatação em `rustfmt.toml` e políticas de lint via `[workspace.lints]` no `Cargo.toml` raiz (herdadas por todos os membros via `[lints] workspace = true`).
 
-O workflow do GitHub Actions `.github/workflows/rust-lint-format.yml` exige formatação e verificações do Clippy em todo pull request e push para `main`. O workflow `.github/workflows/safe-core-monorepo.yml` compila e testa com avisos estritos do compilador (`RUSTFLAGS="-D warnings"`).
+O workflow do GitHub Actions `.github/workflows/rust-lint-format.yml` exige formatação e verificações do Clippy em todo pull request e push para `main`, além de executar `cargo test --workspace --no-fail-fast` em `arkhe-monorepo`. O workflow `.github/workflows/safe-core-monorepo.yml` compila e testa com avisos estritos do compilador (`RUSTFLAGS="-D warnings"`).
 
 ### Comandos Locais de Lint, Formatação e Testes
 
@@ -46,6 +58,8 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo nextest run --workspace --profile ci --no-fail-fast
 # Execução fatiada (paridade com os 4 shards do CI):
 cargo nextest run --workspace --profile ci --partition hash:1/4 --no-fail-fast
+# Alternativa padrão via cargo test:
+cargo test --workspace --no-fail-fast
 # Crates criptográficos auditados (também cobertos por arkhe-crypto-tests.yml):
 cargo test -p arkhe-vss -p arkhe-pacts -p arkhe-stark -p arkhe-crypto
 ```
@@ -62,7 +76,13 @@ git config blame.ignoreRevsFile .git-blame-ignore-revs
 
 ## Guardrails de `pre-commit`
 
-Este repositório utiliza o framework [`pre-commit`](https://pre-commit.com/) configurado em `.pre-commit-config.yaml` para executar verificações locais de higiene `pt-BR`, Ruff, Biome, invariantes do `arkhe-monorepo` e `rustfmt`/`clippy` antes do commit.
+Este repositório utiliza o framework [`pre-commit`](https://pre-commit.com/) configurado em `.pre-commit-config.yaml` (baseado no template canônico em `tools/scripts/pre-commit-config.template.yaml`) para executar verificações locais de higiene `pt-BR`, guarda de locale `pt-BR`, higiene de documentação, Ruff, Biome, invariantes do `arkhe-monorepo` e `rustfmt`/`clippy` antes do commit.
+
+Workflow de CI: job `guardrail-audit` em `.github/workflows/guardrail-audit.yml` (que reutiliza `.github/workflows/reusable-guardrail-audit.yml` e `tools/scripts/audit_guardrails.py` para validar `.pre-commit-config.yaml`, fixação por SHA de 40 caracteres e referências de jobs em `AGENTS.md`).
+
+```bash
+python3 tools/scripts/audit_guardrails.py --repo-root .
+```
 
 ```bash
 pip install pre-commit
@@ -83,7 +103,7 @@ pre-commit validate-config
 
 ## Guardrails de Frontend (`arkhe-ui`)
 
-Workflow de CI: `.github/workflows/arkhe-ui-ci.yml`. Todas as etapas de lint, formatação e verificação de tipos rodam em modo estrito.
+Workflow de CI: job `verify` em `.github/workflows/arkhe-ui-ci.yml`. Todas as etapas de lint (`biome lint --error-on-warnings .`), formatação, verificação de tipos, testes unitários (Vitest), build estático do Storybook e testes ponta a ponta (Playwright) rodam em modo estrito.
 
 ```bash
 cd arkhe-ui
@@ -91,6 +111,9 @@ npm ci
 npm run lint
 npm run format:check
 npm run typecheck
+npx vitest run --coverage
+npm run build-storybook
+npx playwright test
 ```
 
 Para formatar automaticamente arquivos em `arkhe-ui/` com Biome:
@@ -113,14 +136,26 @@ cd arkhe-ui/src-tauri
 cargo test --no-fail-fast
 ```
 
+## Contratos Solidity (`arkhe-allo`)
+
+Workflows de CI: `.github/workflows/arkhe-allo.yml` (acionado diretamente em alterações de `arkhe-allo/**`) e `.github/workflows/arkhe-allo-foundry.yml` (despachado por `.github/workflows/monorepo-ci.yml`, incluindo verificação de `.gas-snapshot`). Requer Foundry (`forge`) e os contratos OpenZeppelin 5.x em `arkhe-allo/lib/@openzeppelin/contracts` (mapeados em `arkhe-allo/foundry.toml`):
+
+```bash
+cd arkhe-allo
+forge build
+forge test -vvv
+forge snapshot --check
+```
+
 ## Guardrails de Python (`arkhe-test/`, `tools/scripts/`)
 
-Workflow de CI: `.github/workflows/lint-guardrails.yml`. A configuração do Ruff fica no `pyproject.toml` raiz (`[tool.ruff]` e `[tool.ruff.lint]`, mirando Python 3.10).
+Workflow de CI: job `python-ruff` em `.github/workflows/lint-guardrails.yml`. A configuração do Ruff fica no `pyproject.toml` raiz (`[tool.ruff]` e `[tool.ruff.lint]`, mirando Python 3.10 em todo o repositório). Além da verificação completa em `arkhe-test/` e `tools/scripts/`, todo pull request executa Ruff com escopo de diff nas linhas modificadas de qualquer arquivo `.py` do repositório.
 
 ```bash
 pip install ruff==0.17.6
 ruff check arkhe-test tools/scripts
 ruff format --check arkhe-test tools/scripts
+python3 tools/scripts/ruff_diff_check.py --base origin/main --head HEAD
 ```
 
 Para formatar automaticamente os arquivos Python no escopo:
@@ -316,6 +351,8 @@ python -m pytest
 
 Workflow de CI: `.github/workflows/root-python-tests.yml` (dependências centrais de `pyproject.toml`, descoberta automática de `tests/test_*.py` em paralelo com `pytest-xdist`).
 
+Verificação rápida bloqueante em pull requests (`core-tests`):
+
 ```bash
 pip install "numpy>=1.24" "pyyaml>=6.0" pytest pytest-xdist
 python -m pytest -n auto
@@ -324,7 +361,7 @@ python -m pytest -n auto
 Classificação dos 103 arquivos `tests/test_*.py` na Fase 1 (observar e triar antes de bloquear integralmente):
 
 - **Suítes centrais bloqueantes (`core-tests`)**: descoberta automática via `pyproject.toml`, ignorando apenas os 6 arquivos de ML opcionais e as entradas de `.github/root-python-phase1-triage.txt`. Qualquer novo `tests/test_*.py` entra automaticamente como bloqueante.
-- **Suítes opcionais de ML (`optional-ml-tests`, não bloqueantes)**:
+- **Suítes opcionais de ML (`optional-ml-tests`, bloqueante em `push` para `main`, `schedule` noturno e `workflow_dispatch`; código de saída `5` indica pulo via `pytest.importorskip`)**:
 
 ```bash
 python -m pytest -n auto \
@@ -340,7 +377,7 @@ python -m pytest -n auto \
 
 ### 10. Workspace Completo `arkhe-monorepo` com `cargo-nextest` (`arkhe-monorepo-tests`)
 
-Workflow de CI: `.github/workflows/arkhe-monorepo-tests.yml` (configuração JUnit em `arkhe-monorepo/.config/nextest.toml`). Executa todos os 56 crates ativos do workspace em 4 shards paralelos (`--partition hash:i/4`) com artefatos JUnit XML distintos por shard (`nextest-junit-shard-1..4`).
+Workflow de CI: `.github/workflows/arkhe-monorepo-tests.yml` (configuração JUnit em `arkhe-monorepo/.config/nextest.toml`). Executa os crates ativos do workspace em 4 shards paralelos (`--partition hash:i/4`) com artefatos JUnit XML distintos por shard (`nextest-junit-shard-1..4`).
 
 ```bash
 cd arkhe-monorepo
@@ -353,7 +390,7 @@ cargo nextest run --workspace \
   --profile ci --no-fail-fast
 ```
 
-Na Fase 1, os 51 crates saudáveis bloqueiam imediatamente em `ci-gate`, enquanto os 5 crates com falhas pré-existentes (`arkhe-epistemic`, `arkhe-gpu`, `arkhe-lean-bridge`, `arkhe-orchestrator-gate`, `arkhe-safe-manifold`) rodam no job de triagem `nextest-phase1-triage` com artefato `nextest-junit-phase1-triage`. Critério de saída da Fase 1: 0 falhas por 5 execuções noturnas consecutivas (ou isolamento explícito dos testes Lean) em até 14 dias / 2 sprints para ativar `enforce_triage: true` (Fase 2).
+Na Fase 1, os crates saudáveis bloqueiam imediatamente em `ci-gate`, enquanto os 5 crates com falhas pré-existentes (`arkhe-epistemic`, `arkhe-gpu`, `arkhe-lean-bridge`, `arkhe-orchestrator-gate`, `arkhe-safe-manifold`) rodam no job de triagem `nextest-phase1-triage` com artefato `nextest-junit-phase1-triage`. Critério de saída da Fase 1: 0 falhas por 5 execuções noturnas consecutivas (ou isolamento explícito dos testes Lean) em até 14 dias / 2 sprints para ativar `enforce_triage: true` (Fase 2).
 
 ### 11. Contratos Foundry (`arkhe-allo-foundry`)
 
@@ -364,4 +401,29 @@ cd arkhe-allo
 forge build
 forge test -vvv
 forge snapshot --check
+```
+
+### 12. Interface Web (`arkhe-ui`)
+
+Workflow de CI: `.github/workflows/arkhe-ui-ci.yml`.
+
+Verificação rápida bloqueante em pull requests (`verify`):
+
+```bash
+cd arkhe-ui
+npm ci
+npm run lint
+npm run format:check
+npm run build:wasm
+npm run typecheck
+npx vitest run --coverage
+npm run build-storybook
+npx playwright test
+```
+
+Verificação visual dedicada (`chromatic`, executada após `verify`, pula sem erro quando `CHROMATIC_TOKEN` não está definido e falha fechado quando presente):
+
+```bash
+cd arkhe-ui
+CHROMATIC_PROJECT_TOKEN="$CHROMATIC_TOKEN" npx chromatic
 ```
