@@ -51,6 +51,18 @@ pub enum TeeError {
         reason: String,
     },
 
+    /// Cached collateral exceeded its TTL while live PCCS fetch failed under
+    /// `CollateralPolicy::FailClosedOnStale`.
+    #[error("stale collateral rejected (age={age_secs}s > ttl={ttl_secs}s; PCCS error: {network_error})")]
+    StaleCollateralRejected {
+        /// Age of the cached collateral in seconds.
+        age_secs: u64,
+        /// Configured TTL in seconds.
+        ttl_secs: u64,
+        /// Underlying PCCS network error that forced the cache lookup.
+        network_error: String,
+    },
+
     /// Strict verification rejected degraded or stale collateral (`degraded == true`
     /// or `CollateralValidity::StaleCache`).
     #[error("strict collateral policy rejected quote verification: {reason} (degraded={degraded}, validity={validity})")]

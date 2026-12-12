@@ -192,6 +192,147 @@ class TestPtBrGuard(unittest.TestCase):
             self.assertIn("::error file=new.html,line=1::[html-lang]", out_fail)
             self.assertNotIn("file=legacy.html", out_fail)
 
+    def test_local_i18n_glossary_self_file_is_ignored_by_lexicon_rule(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            glossary_dir = repo / "i18n" / "glossary"
+            glossary_dir.mkdir(parents=True)
+            (glossary_dir / "ptbr-glossary.json").write_text(
+                json.dumps(
+                    {
+                        "forbiddenPtPtTerms": {
+                            "ficheiro": "arquivo",
+                            "registo": "registro",
+                            "utilizador": "usuário",
+                        }
+                    },
+                    indent=2,
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            rc, out = self._run_guard(
+                [
+                    "--repo-root",
+                    str(repo),
+                    "--glossary",
+                    str(GLOSSARY_PATH),
+                ]
+            )
+            self.assertEqual(rc, 0)
+            self.assertNotIn("ptbr-glossary.json", out)
+
+    def test_template_fragments_and_locale_placeholders_html_lang_and_lexicon(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            tpl_dir = repo / "i18n" / "templates" / "cockpit"
+            tpl_dir.mkdir(parents=True)
+            # Partial fragment without <html> under i18n/templates/ must pass html-lang
+            (tpl_dir / "panel.tpl.html").write_text(
+                "<body><main><p>Painel de verificação em português do Brasil.</p></main></body>\n",
+                encoding="utf-8",
+            )
+            # Parameterized shell with lang="{{locale}}" must pass html-lang
+            (tpl_dir / "shell.tpl.html").write_text(
+                '<!doctype html>\n<html lang="{{locale}}">\n<body><p>Olá</p></body>\n</html>\n',
+                encoding="utf-8",
+            )
+            rc_ok, _ = self._run_guard(
+                [
+                    "--repo-root",
+                    str(repo),
+                    "--glossary",
+                    str(GLOSSARY_PATH),
+                ]
+            )
+            self.assertEqual(rc_ok, 0)
+
+            # Introducing a pt-PT term inside a .tpl.html fragment must still fail pt-pt-term
+            (tpl_dir / "panel.tpl.html").write_text(
+                "<body><main><p>Carregue o ficheiro de auditoria.</p></main></body>\n",
+                encoding="utf-8",
+            )
+            rc_ptpt, out_ptpt = self._run_guard(
+                [
+                    "--repo-root",
+                    str(repo),
+                    "--glossary",
+                    str(GLOSSARY_PATH),
+                ]
+            )
+            self.assertEqual(rc_ptpt, 1)
+            self.assertIn(
+                "::error file=i18n/templates/cockpit/panel.tpl.html,line=1::[pt-pt-term]",
+                out_ptpt,
+            )
+
+            # Complete .html outside i18n/templates/ without <html> or without lang must fail
+            (tpl_dir / "panel.tpl.html").write_text(
+                "<body><main><p>Carregue o arquivo de auditoria.</p></main></body>\n",
+                encoding="utf-8",
+            )
+            (repo / "fragment_outside.html").write_text(
+                "<div><p>Sem tag raiz html</p></div>\n",
+                encoding="utf-8",
+            )
+            (repo / "missing_lang.html").write_text(
+                "<!doctype html>\n<html>\n<body><p>Sem lang</p></body>\n</html>\n",
+                encoding="utf-8",
+            )
+            rc_html, out_html = self._run_guard(
+                [
+                    "--repo-root",
+                    str(repo),
+                    "--glossary",
+                    str(GLOSSARY_PATH),
+                ]
+            )
+            self.assertEqual(rc_html, 1)
+            self.assertIn("::error file=fragment_outside.html,line=1::[html-lang]", out_html)
+            self.assertIn("::error file=missing_lang.html,line=2::[html-lang]", out_html)
+
+    def test_docs_en_excluded_while_english_outside_docs_en_fails(self) -> None:
+        english_body = (
+            "# Disposable PostgreSQL Gate Evidence\n\n"
+            "This report documents the execution of all integration tests and SQL audits "
+            "against a disposable database container. The results confirm that all checks "
+            "passed with zero failures and that the runtime roles are restricted.\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            en_dir = repo / "docs" / "en" / "protocol"
+            en_dir.mkdir(parents=True)
+            (en_dir / "overview.md").write_text(english_body, encoding="utf-8")
+
+            rc_en_ok, _ = self._run_guard(
+                [
+                    "--repo-root",
+                    str(repo),
+                    "--glossary",
+                    str(GLOSSARY_PATH),
+                ]
+            )
+            self.assertEqual(rc_en_ok, 0)
+
+            evidence_dir = repo / "docs" / "evidence" / "2026-12-11-postgres-disposable-gate"
+            evidence_dir.mkdir(parents=True)
+            (evidence_dir / "RESULTS.md").write_text(english_body, encoding="utf-8")
+
+            rc_fail, out_fail = self._run_guard(
+                [
+                    "--repo-root",
+                    str(repo),
+                    "--glossary",
+                    str(GLOSSARY_PATH),
+                ]
+            )
+            self.assertEqual(rc_fail, 1)
+            self.assertIn(
+                "::error file=docs/evidence/2026-12-11-postgres-disposable-gate/RESULTS.md,line=1::[docs-language]",
+                out_fail,
+            )
+            self.assertNotIn("docs/en/protocol/overview.md", out_fail)
+
 
 if __name__ == "__main__":
     unittest.main()

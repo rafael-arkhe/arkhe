@@ -13,6 +13,7 @@ path = "src/main.rs"
 anyhow = "1.0"
 arkhe-verify = { path = "../arkhe-verify" }
 clap = { workspace = true, features = ["derive"] }
+serde = { workspace = true }
 serde_json = { workspace = true }
 
 [dev-dependencies]

@@ -148,6 +148,7 @@ void metatron_cube_init(MetatronCube *cube, double dt, double gamma_b) {
 
     int rc = cmat_inv(METATRON_DIM, tempA, invA);
     assert(rc == 0);
+    (void)rc;
     cmat_mul(METATRON_DIM, invA, tempB, U);
 
     memset(cube->U, 0, sizeof(cube->U));
@@ -206,16 +207,19 @@ uint32_t metatron_cube_steps(const MetatronCube *cube) {
     return cube->steps;
 }
 
-/* Costura REAL com o Observador: produz o CoherenceState de coherence.h. */
+/* Costura REAL com o Observador e Zeno: produz o CoherenceState canônico de coherence.h. */
 CoherenceState metatron_cube_to_coherence(const MetatronCube *cube) {
-    assert(cube != NULL);
+    if (cube == NULL) {
+        CoherenceState fc = { .phi_c = 0.0, .phi_delta = 1.0, .ratio = 0.0, .entropy = 1.0 };
+        return fc;
+    }
     double hv = metatron_cube_handover(cube);
-    if (hv < 0.0) hv = 0.0;
+    if (!isfinite(hv) || hv < 0.0) hv = 0.0;
     if (hv > 1.0) hv = 1.0;
 
     CoherenceState coh;
     coh.phi_c = hv;
-    coh.phi_delta = 1.0 - hv;
+    coh.phi_delta = 1.0;
     coh.ratio = hv;
     coh.entropy = 1.0 - hv;
     return coh;
@@ -229,7 +233,12 @@ CoherenceState metatron_cube_to_coherence(const MetatronCube *cube) {
 
 #ifdef METATRON_UNIT_TEST
 
+/* Reativa assert() na suíte de testes para validar sob -DNDEBUG */
+#undef NDEBUG
+#include <assert.h>
+
 #include "observador_primordial.c"
+#include "zeno_veto.c"
 
 static double complex u_dagger_u[13][13];
 
@@ -346,6 +355,42 @@ static void test_observador_integration(void) {
     printf("✅ test_observador_integration PASSED\n");
 }
 
+static void test_zeno_contract_handoff(void) {
+    MetatronCube cube;
+    ZenoState zeno;
+    CoherenceState init_coh;
+
+    metatron_cube_init(&cube, 0.001, 255.0);
+    Zeno_Init(&zeno, ZENO_TARGET_RATIO, ZENO_TOLERANCE, &init_coh);
+
+    /* hv = 1.0 -> phi_delta = 1.0 -> ratio = 1.0 -> sem veto em Zeno_Measure */
+    CoherenceState coh_full = metatron_cube_to_coherence(&cube);
+    assert(coh_full.phi_c == 1.0);
+    assert(coh_full.phi_delta == 1.0);
+    assert(coh_full.ratio == 1.0);
+    assert(coh_full.entropy == 0.0);
+    assert(Zeno_Measure(&zeno, &coh_full, 0) == false);
+    assert(zeno.ratio == 1.0);
+
+    /* hv = 0.50 -> phi_delta = 1.0 -> ratio = 0.50 (< 0.608) -> veto obrigatório */
+    metatron_place_unit_state(&cube, 0.50);
+    CoherenceState coh_half = metatron_cube_to_coherence(&cube);
+    assert(fabs(coh_half.phi_c - 0.50) < 1e-12);
+    assert(coh_half.phi_delta == 1.0);
+    assert(fabs(coh_half.ratio - 0.50) < 1e-12);
+    assert(Zeno_Measure(&zeno, &coh_half, 0) == true);
+    assert(zeno.veto_count == 1);
+
+    /* handover NaN deve falhar fechado (phi_c=0, phi_delta=1, ratio=0, entropy=1) */
+    cube.handover = NAN;
+    CoherenceState coh_nan = metatron_cube_to_coherence(&cube);
+    assert(coh_nan.phi_c == 0.0 && coh_nan.phi_delta == 1.0);
+    assert(coh_nan.ratio == 0.0 && coh_nan.entropy == 1.0);
+    assert(Zeno_Measure(&zeno, &coh_nan, 0) == true);
+
+    printf("✅ test_zeno_contract_handoff PASSED\n");
+}
+
 int main(void) {
     printf("=== METATRON UNIT TESTS (K13, dt=0.001, gamma_b=255.0) ===\n");
     test_cayley_invert_roundtrip();
@@ -354,6 +399,7 @@ int main(void) {
     test_determinism();
     test_placement_bounds();
     test_observador_integration();
+    test_zeno_contract_handoff();
     printf("=== ALL METATRON TESTS PASSED ===\n");
     return 0;
 }
