@@ -17,6 +17,10 @@ on:
       - ".github/workspace-hygiene-expected.txt"
       - "tools/scripts/check_workspace_hygiene.py"
       - "tools/scripts/check_workflow_hygiene.py"
+      - "tools/scripts/check_repo_hygiene.py"
+      - "tools/scripts/tests/test_check_repo_hygiene.py"
+      - ".github/repo-hygiene-allowlist.txt"
+      - ".gitmodules"
       - "**/.github/workflows/**"
   pull_request:
     paths:
@@ -26,6 +30,10 @@ on:
       - ".github/workspace-hygiene-expected.txt"
       - "tools/scripts/check_workspace_hygiene.py"
       - "tools/scripts/check_workflow_hygiene.py"
+      - "tools/scripts/check_repo_hygiene.py"
+      - "tools/scripts/tests/test_check_repo_hygiene.py"
+      - ".github/repo-hygiene-allowlist.txt"
+      - ".gitmodules"
       - "**/.github/workflows/**"
   workflow_dispatch:
 
@@ -48,6 +56,10 @@ jobs:
       - name: Workspace hygiene checker
         run: |
           python3 tools/scripts/check_workspace_hygiene.py
-      - name: Workflow hygiene unit tests
+      - name: Repository hygiene guard (zero-byte files, snapshots, mirrors, submodules)
+        run: |
+          python3 tools/scripts/check_repo_hygiene.py
+      - name: Workflow and repository hygiene unit tests
         run: |
           python3 -m unittest discover -s tools/scripts/tests -p 'test_check_workflow_hygiene.py' -v
+          python3 -m unittest discover -s tools/scripts/tests -p 'test_check_repo_hygiene.py' -v
