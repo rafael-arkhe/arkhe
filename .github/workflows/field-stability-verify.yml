@@ -51,8 +51,16 @@ jobs:
 
       - name: Lake — nucleo Lean (v4.32.0)
         working-directory: arkhe-monorepo/src/lean/nuclei
+        env:
+          ELAN_INIT_COMMIT: 36ddaff586712bd1b667caf5ee2a55137eb5a89a
+          ELAN_INIT_SHA256: a620ff1641616222c8d37c54845492004bb84d6877cdbc944dd65c1aa685bf53
         run: |
-          curl -sSfL "https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh" | sh -s -- -y --default-toolchain none
+          set -euo pipefail
+          curl -sSfL -o /tmp/elan-init.sh \
+            "https://raw.githubusercontent.com/leanprover/elan/${ELAN_INIT_COMMIT}/elan-init.sh"
+          echo "${ELAN_INIT_SHA256}  /tmp/elan-init.sh" | sha256sum -c -
+          sh /tmp/elan-init.sh -y --default-toolchain none
+          rm -f /tmp/elan-init.sh
           "$HOME/.elan/bin/lake" build
 
       - name: TLC — model-check ArkheCoherenceLedger (pinned v1.7.4, sha1 verificada)

@@ -30,7 +30,7 @@ jobs:
           persist-credentials: false
 
       - name: Install Scarb (Cairo package manager)
-        uses: software-mansion/setup-scarb@v1
+        uses: software-mansion/setup-scarb@2a96b748888e3329ee44ac9ac073d930e692b3cd # v1.6.2
         with:
           scarb-version: "2.8.0"
 
@@ -64,19 +64,28 @@ jobs:
         uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
 
       - name: Download Cairo artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: bloco-470-cairo-artifacts
           path: arkhe-monorepo/bloco_470/stark/cairo/target/release/
 
+      - name: Checkout stone-cli (pinned v0.2.0)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: zksecurity/stone-cli
+          ref: 0837805a86b42b7d637db759b082aa0999891b52 # v0.2.0
+          path: .stone-cli-src
+          persist-credentials: false
+
       - name: Build and install stone-cli
-        working-directory: /tmp
+        working-directory: .stone-cli-src
         run: |
-          git clone --depth=1 https://github.com/starkware-libs/stone-cli.git
-          cd stone-cli
-          cargo build --release
-          sudo cp target/release/stone-cli /usr/local/bin/
-          stone-cli --version
+          set -euo pipefail
+          cargo build --release --locked
+          mkdir -p "$HOME/.local/bin"
+          install -m 0755 target/release/stone-cli "$HOME/.local/bin/stone-cli"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/stone-cli" --version
 
       - name: Generate STARK proofs
         run: |

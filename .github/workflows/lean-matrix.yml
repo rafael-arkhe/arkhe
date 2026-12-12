@@ -113,10 +113,17 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install elan
+      - name: Install elan (pinned v4.5.0, SHA-256 verified)
+        env:
+          ELAN_INIT_COMMIT: 36ddaff586712bd1b667caf5ee2a55137eb5a89a
+          ELAN_INIT_SHA256: a620ff1641616222c8d37c54845492004bb84d6877cdbc944dd65c1aa685bf53
         run: |
           set -euo pipefail
-          curl -sSfL "https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh" | sh -s -- -y --default-toolchain none
+          curl -sSfL -o /tmp/elan-init.sh \
+            "https://raw.githubusercontent.com/leanprover/elan/${ELAN_INIT_COMMIT}/elan-init.sh"
+          echo "${ELAN_INIT_SHA256}  /tmp/elan-init.sh" | sha256sum -c -
+          sh /tmp/elan-init.sh -y --default-toolchain none
+          rm -f /tmp/elan-init.sh
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
 
       - name: Resolve pinned Mathlib revision
@@ -135,7 +142,7 @@ jobs:
       # a single ~/.cache/mathlib archive instead of duplicating cache storage.
       - name: Cache shared Mathlib oleans by revision
         if: matrix.mathlib
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ~/.cache/mathlib
           key: lean-mathlib-${{ runner.os }}-${{ steps.mathlib-rev.outputs.rev }}

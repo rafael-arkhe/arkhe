@@ -329,3 +329,16 @@ python -m pytest \
   tests/test_wormgraph_50.py \
   tests/test_zkagi_pipeline.py
 ```
+
+## Auditoria de Cadeia de Suprimentos de CI (`.github/workflows/**`)
+
+Todas as referências externas `uses:` em `.github/workflows/**` devem estar fixadas em SHAs de commit de 40 caracteres hexadecimais (com comentário da versão), sem pipes remotos não verificados (`curl | sh`) nem `git clone` não fixado em etapas shell.
+
+Workflows de CI: `.github/workflows/ci-supply-chain-guard.yml` e `.github/workflows/reusable-ci-supply-chain-guard.yml`.
+
+Execute a verificação localmente na raiz do repositório:
+
+```bash
+python3 tools/scripts/ci_supply_chain_guard.py --repo-root .
+zizmor --offline .github/workflows
+```
