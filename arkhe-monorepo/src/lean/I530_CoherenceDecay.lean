@@ -2,7 +2,7 @@
    I530_CoherenceDecay — Invariante I530 (DECAIMENTO DE COERÊNCIA EM [0,1])
    Catedral OS — Extensão field-stability (bloco 1009, v390.0).
    Núcleo Lean 4 (v4.33.1), SEM Mathlib — convenção do repositório
-   (blocos 966/971/972/996/1009: núcleos core com `omega`, `native_decide`,
+   (blocos 966/971/972/996/1009: núcleos core com `omega`, `decide`,
    `simp`; proibido `sorry`; proibido `import Mathlib`).
 
    CORRECÇÃO DAS DEFEITOS DO PLANO (documento v509.1 proposto):
@@ -72,7 +72,7 @@ theorem I530C_decayed_within_unit (c k : Nat)
     c * k / scale_x1e4 ≤ (scale_x1e4 * scale_x1e4) / scale_x1e4 := by
       exact Nat.div_le_div_right hprod
     _ = scale_x1e4 := by
-      native_decide
+      decide
 
 /- ==========================================================================
    I530-D — PRESERVAÇÃO DO TETO GAP-1
@@ -94,9 +94,9 @@ theorem I530D_decayed_within_ceiling (c k : Nat)
     c * k / scale_x1e4 ≤ (ceiling_x1e4 * ceiling_x1e4) / scale_x1e4 := by
       exact Nat.div_le_div_right hprod
     _ = 9998 := by
-      native_decide
+      decide
     _ ≤ ceiling_x1e4 := by
-      native_decide
+      decide
 
 /- ==========================================================================
    I530-G — DECAÍDO MÁXIMO É STRICTO ABAIXO DO TETO
@@ -107,7 +107,7 @@ theorem I530D_decayed_within_ceiling (c k : Nat)
 /-- I530-G: pior caso nunca toca o teto (9998 < 9999). -/
 theorem I530G_worst_case_strictly_below_ceiling :
     (ceiling_x1e4 * ceiling_x1e4) / scale_x1e4 < ceiling_x1e4 := by
-  native_decide
+  decide
 
 /- ==========================================================================
    I530-E — MONOTONIA NO C (coerência atual)

@@ -14,13 +14,16 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::fmt;
 
+use std::collections::HashMap;
+
 use hardy_bpv7::{
     block,
-    bpsec::{key, rfc9173::ScopeFlags, signer},
+    bpsec::{self, key, rfc9173::ScopeFlags, signer},
     builder::Builder,
-    bundle::{self, ParsedBundle},
+    bundle, checks,
     creation_timestamp::CreationTimestamp,
     eid::Eid,
+    parse,
 };
 
 /// Erro de integração BPv7/BPSec.
@@ -123,7 +126,7 @@ pub struct VerifiedBeacon {
 pub fn hmac_sha2_key(kid: &str, secret: &[u8]) -> key::Key {
     key::Key {
         key_type: key::Type::OctetSequence {
-            key: secret.to_vec().into_boxed_slice(),
+            key: key::SecretBytes::new(secret.to_vec()),
         },
         key_algorithm: Some(key::KeyAlgorithm::HS256),
         operations: Some(
@@ -176,23 +179,62 @@ pub fn sign_beacon(
 /// correta no `KeySet`, um payload adulterado falha; com chave ausente a
 /// verificação é pulada (NoKey) e `bib_present` indica a ausência de BIB.
 pub fn verify_beacon(wire: &[u8], keys: &key::KeySet) -> Result<VerifiedBeacon, Error> {
-    let parsed = ParsedBundle::parse_with_keys(wire, keys)?;
+    let parse::Parsed {
+        data,
+        mut bundle,
+        bcbs: bcb_ops,
+        bibs: mut bib_ops,
+    } = parse::parse(bytes::Bytes::copy_from_slice(wire))?;
 
-    let payload_block = find_payload_block(&parsed.bundle)?;
+    checks::classify_unsupported(&bundle.blocks, &bcb_ops, &bib_ops, &[])?;
 
-    let bib_present = matches!(
-        parsed.bundle.blocks.get(&payload_block).map(|b| &b.bib),
-        Some(block::BibCoverage::Some(_))
-    );
+    let mut decrypted = HashMap::new();
+    let no_updates = HashMap::new();
+    let failed_bibs = checks::decrypt_and_validate_covered_bibs(
+        &data,
+        keys,
+        &mut bundle.blocks,
+        &bcb_ops,
+        &mut bib_ops,
+        &mut decrypted,
+        &no_updates,
+    )?;
+    if !failed_bibs.is_empty() {
+        return Err(bpsec::Error::DecryptionFailed.into());
+    }
 
-    let payload = match parsed.bundle.block_data(payload_block, wire, keys)? {
-        block::Payload::Borrowed(d) => d.to_vec(),
-        block::Payload::Decrypted(z) => z.to_vec(),
+    let deferred = checks::verify_all_bibs(
+        &data,
+        keys,
+        &bundle.blocks,
+        &bib_ops,
+        &decrypted,
+        &no_updates,
+    )?;
+    if !deferred.is_empty() {
+        return Err(bpsec::Error::IntegrityCheckFailed.into());
+    }
+
+    let payload_block = find_payload_block(&bundle)?;
+    let block = bundle
+        .blocks
+        .get(&payload_block)
+        .ok_or(Error::NoPayloadBlock)?;
+
+    let bib_present = matches!(block.bib, block::BibCoverage::Some(_));
+
+    let payload = if let Some(plain) = decrypted.get(&payload_block) {
+        plain.to_vec()
+    } else {
+        let range = block.payload_range();
+        let start = usize::try_from(range.start).map_err(|_| Error::NoPayloadBlock)?;
+        let end = usize::try_from(range.end).map_err(|_| Error::NoPayloadBlock)?;
+        data.get(start..end).ok_or(Error::NoPayloadBlock)?.to_vec()
     };
 
     Ok(VerifiedBeacon {
-        source: parsed.bundle.id.source.to_string(),
-        destination: parsed.bundle.destination.to_string(),
+        source: bundle.primary.id.source.to_string(),
+        destination: bundle.primary.destination.to_string(),
         payload,
         bib_present,
     })
@@ -225,7 +267,12 @@ mod tests {
 
         let signed = sign_beacon("ipn:1.2", "ipn:2.1", payload, &key).unwrap();
         assert!(!signed.wire.is_empty());
-        assert!(signed.bundle.destination.to_string().starts_with("ipn:2.1"));
+        assert!(signed
+            .bundle
+            .primary
+            .destination
+            .to_string()
+            .starts_with("ipn:2.1"));
 
         let verified = verify_beacon(&signed.wire, &keys).unwrap();
         assert_eq!(verified.source, "ipn:1.2");

@@ -42,6 +42,32 @@ impl InferenceEngine for ToolCallingEngine {
     }
 }
 
+fn test_coordinator<V, M, I>(
+    safety: Arc<V>,
+    memory: Arc<M>,
+    inference: Arc<I>,
+    evaluator: Arc<SessionEvaluator>,
+    session_id: &str,
+    system_prompt: &str,
+) -> AgiCoordinator<V, M, I>
+where
+    V: arkhe_core::SafetyVerifier,
+    M: arkhe_core::AgentMemory,
+    I: InferenceEngine,
+{
+    let client = arkhe_evidence::spawn_ephemeral_isolated_client()
+        .expect("spawn ephemeral evidential client");
+    AgiCoordinator::with_evidential_client(
+        safety,
+        memory,
+        inference,
+        evaluator,
+        session_id,
+        system_prompt,
+        client,
+    )
+}
+
 #[tokio::test]
 async fn coordinator_process_works() {
     let safety = Arc::new(AlwaysAllowVerifier);
@@ -49,7 +75,7 @@ async fn coordinator_process_works() {
     let inference = Arc::new(NullEngine::new(ModelId::new("test", "null")));
     let evaluator = Arc::new(SessionEvaluator::new());
 
-    let coord = AgiCoordinator::new(
+    let coord = test_coordinator(
         safety,
         memory,
         inference,
@@ -103,7 +129,7 @@ async fn coordinator_evaluate_session() {
     let inference = Arc::new(NullEngine::new(ModelId::new("test", "null")));
     let evaluator = Arc::new(SessionEvaluator::new());
 
-    let coord = AgiCoordinator::new(safety, memory, inference, evaluator, "eval-session", "sys");
+    let coord = test_coordinator(safety, memory, inference, evaluator, "eval-session", "sys");
 
     coord.process("X porque Y. Portanto, Z.").await.unwrap();
     coord
@@ -123,7 +149,7 @@ async fn coordinator_builds_provenance_graph_after_turns() {
     let inference = Arc::new(NullEngine::new(ModelId::new("test", "null")));
     let evaluator = Arc::new(SessionEvaluator::new());
 
-    let coord = AgiCoordinator::new(safety, memory, inference, evaluator, "prov-session", "sys");
+    let coord = test_coordinator(safety, memory, inference, evaluator, "prov-session", "sys");
     coord.process("first turn").await.unwrap();
     coord.process("second turn").await.unwrap();
 
@@ -168,7 +194,7 @@ async fn coordinator_builds_memory_graph_after_turns() {
     let inference = Arc::new(NullEngine::new(ModelId::new("test", "null")));
     let evaluator = Arc::new(SessionEvaluator::new());
 
-    let coord = AgiCoordinator::new(safety, memory, inference, evaluator, "mem-session", "sys");
+    let coord = test_coordinator(safety, memory, inference, evaluator, "mem-session", "sys");
     coord.process("hello").await.unwrap();
 
     let graph = coord.memory_graph().await.unwrap();
@@ -183,7 +209,7 @@ async fn coordinator_tracks_latency_stats_across_turns() {
     let inference = Arc::new(NullEngine::new(ModelId::new("test", "null")));
     let evaluator = Arc::new(SessionEvaluator::new());
 
-    let coord = AgiCoordinator::new(
+    let coord = test_coordinator(
         safety,
         memory,
         inference,
@@ -223,7 +249,7 @@ async fn coordinator_attests_turns_after_attest_with_orcid() {
     let memory = Arc::new(InMemoryAgentMemory::new());
     let inference = Arc::new(NullEngine::new(ModelId::new("test", "null")));
     let evaluator = Arc::new(SessionEvaluator::new());
-    let coord = AgiCoordinator::new(
+    let coord = test_coordinator(
         safety,
         memory,
         inference,
@@ -265,7 +291,7 @@ async fn attested_and_unattested_turns_produce_different_provenance_hashes() {
         .create_async()
         .await;
 
-    let unattested = AgiCoordinator::new(
+    let unattested = test_coordinator(
         Arc::new(AlwaysAllowVerifier),
         Arc::new(InMemoryAgentMemory::new()),
         Arc::new(NullEngine::new(ModelId::new("test", "null"))),
@@ -277,7 +303,7 @@ async fn attested_and_unattested_turns_produce_different_provenance_hashes() {
     let unattested_graph = unattested.provenance_graph().await.unwrap();
     let unattested_hash = unattested_graph.node(0).unwrap().hash;
 
-    let attested = AgiCoordinator::new(
+    let attested = test_coordinator(
         Arc::new(AlwaysAllowVerifier),
         Arc::new(InMemoryAgentMemory::new()),
         Arc::new(NullEngine::new(ModelId::new("test", "null"))),
@@ -301,7 +327,7 @@ async fn attested_and_unattested_turns_produce_different_provenance_hashes() {
 
 #[tokio::test]
 async fn process_planned_splits_multi_sentence_input_into_multiple_attested_turns() {
-    let coord = AgiCoordinator::new(
+    let coord = test_coordinator(
         Arc::new(AlwaysAllowVerifier),
         Arc::new(InMemoryAgentMemory::new()),
         Arc::new(NullEngine::new(ModelId::new("test", "null"))),
@@ -327,7 +353,7 @@ async fn process_planned_splits_multi_sentence_input_into_multiple_attested_turn
 
 #[tokio::test]
 async fn process_planned_on_a_single_sentence_behaves_like_one_process_call() {
-    let coord = AgiCoordinator::new(
+    let coord = test_coordinator(
         Arc::new(AlwaysAllowVerifier),
         Arc::new(InMemoryAgentMemory::new()),
         Arc::new(NullEngine::new(ModelId::new("test", "null"))),
@@ -370,7 +396,7 @@ async fn process_dispatches_a_tool_call_and_surfaces_its_result() {
         .create_async()
         .await;
 
-    let coord = AgiCoordinator::new(
+    let coord = test_coordinator(
         Arc::new(AlwaysAllowVerifier),
         Arc::new(InMemoryAgentMemory::new()),
         Arc::new(ToolCallingEngine {
@@ -394,7 +420,7 @@ async fn process_dispatches_a_tool_call_and_surfaces_its_result() {
 
 #[tokio::test]
 async fn process_surfaces_a_failed_tool_call_without_erroring_the_turn() {
-    let coord = AgiCoordinator::new(
+    let coord = test_coordinator(
         Arc::new(AlwaysAllowVerifier),
         Arc::new(InMemoryAgentMemory::new()),
         Arc::new(ToolCallingEngine {
