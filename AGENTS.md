@@ -35,7 +35,7 @@ Workflows de CI: `.github/workflows/workflow-permissions-guard.yml` (chamador) e
 
 Ambos os workspaces Rust definem regras compartilhadas de formatação em `rustfmt.toml` e políticas de lint via `[workspace.lints]` no `Cargo.toml` raiz (herdadas por todos os membros via `[lints] workspace = true`).
 
-O workflow do GitHub Actions `.github/workflows/rust-lint-format.yml` exige formatação e verificações do Clippy em todo pull request e push para `main`. O workflow `.github/workflows/safe-core-monorepo.yml` compila e testa com avisos estritos do compilador (`RUSTFLAGS="-D warnings"`).
+O workflow do GitHub Actions `.github/workflows/rust-lint-format.yml` exige formatação e verificações do Clippy em todo pull request e push para `main`, além de executar `cargo test --workspace --no-fail-fast` em `arkhe-monorepo`. O workflow `.github/workflows/safe-core-monorepo.yml` compila e testa com avisos estritos do compilador (`RUSTFLAGS="-D warnings"`).
 
 ### Comandos Locais de Lint, Formatação e Testes
 
@@ -55,7 +55,7 @@ RUSTFLAGS="-D warnings" cargo test --workspace --no-fail-fast
 cd arkhe-monorepo
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
-cargo test -p arkhe-vss -p arkhe-pacts -p arkhe-stark -p arkhe-crypto
+cargo test --workspace --no-fail-fast
 ```
 
 ### `git blame` para Commits de Formatação de Baseline
@@ -107,6 +107,25 @@ npm run format
 ```
 
 Nota: `npm run typecheck` valida tanto `arkhe-ui/tsconfig.json` quanto `arkhe-ui/tsconfig.node.json`. A verificação de `tsconfig.json` exige o artefato `pkg-web` de `arkhe-verify-wasm` compilado a partir de `safe-core-monorepo` (veja `.github/workflows/arkhe-ui-ci.yml`).
+
+### Testes Rust do Tauri (`arkhe-ui/src-tauri`)
+
+O job `tauri-tests` em `.github/workflows/arkhe-ui-ci.yml` executa a suíte de testes Rust do casco Tauri. No Linux, instale primeiro as dependências nativas do Tauri (`libwebkit2gtk-4.1-dev`, `libgtk-3-dev`, `libayatana-appindicator3-dev`, `librsvg2-dev` e `patchelf`):
+
+```bash
+cd arkhe-ui/src-tauri
+cargo test
+```
+
+## Contratos Solidity (`arkhe-allo`)
+
+Workflow de CI: `.github/workflows/arkhe-allo.yml` (acionado em alterações de `arkhe-allo/**`). Requer Foundry (`forge`) e os contratos OpenZeppelin 5.x em `arkhe-allo/lib/@openzeppelin/contracts` (mapeados em `arkhe-allo/foundry.toml`):
+
+```bash
+cd arkhe-allo
+forge build
+forge test -vvv
+```
 
 ## Guardrails de Python (`arkhe-test/`, `tools/scripts/`)
 
