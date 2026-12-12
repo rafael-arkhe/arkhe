@@ -292,3 +292,137 @@ async fn mtls_spiffe_tee_quorum_end_to_end_and_fail_closed() {
         EvidenceClientError::AnchorMismatch(_)
     ));
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn concurrent_32_appends_with_interleaved_reads_preserve_chain_and_amortize_fsyncs() {
+    let server_id = "spiffe://arkhe.local/ns/evidence/sa/tee-log";
+    let client_id = "spiffe://arkhe.local/ns/ops/sa/arkhe-agi";
+    let rogue_id = "spiffe://arkhe.local/ns/untrusted/sa/rogue";
+    let pki = generate_test_pki(server_id, client_id, rogue_id);
+
+    let att_root_key = SigningKey::from_bytes(&[0x77u8; 32]);
+    let signer = Arc::new(
+        SealedEnclaveSigner::generate(
+            TeePlatform::IntelTdx,
+            "tdx-mrtd-group-commit-test",
+            &att_root_key,
+        )
+        .expect("enclave signer"),
+    );
+
+    let w1 = Arc::new(InMemoryWitness::from_seed("witness-1", [21u8; 32]));
+    let w2 = Arc::new(InMemoryWitness::from_seed("witness-2", [22u8; 32]));
+    let w3 = Arc::new(InMemoryWitness::from_seed("witness-3", [23u8; 32]));
+    let trust: PinnedEnclaveTrust = signer.pinned_trust(
+        vec![
+            w1.trusted_descriptor(),
+            w2.trusted_descriptor(),
+            w3.trusted_descriptor(),
+        ],
+        2,
+    );
+
+    let witnesses: Vec<Arc<dyn RemoteWitness>> = vec![w1, w2, w3];
+    let quorum_anchor =
+        Arc::new(WitnessQuorumAnchor::new(witnesses, 2, trust.clone()).expect("quorum anchor"));
+
+    let tmp = TempDir::new().expect("tempdir");
+    let wal_path = tmp.path().join("concurrent_32.wal");
+    let service = Arc::new(
+        TeeEvidentialService::open(&wal_path, signer, quorum_anchor)
+            .await
+            .expect("open service"),
+    );
+
+    let server_tls = MtlsServerConfig {
+        server_cert_chain_pem: pki.server_cert_pem,
+        server_private_key_pem: pki.server_key_pem,
+        client_ca_cert_pem: pki.ca_pem.clone(),
+        allowed_client_spiffe_ids: vec![SpiffeIdentity::parse(client_id).expect("client spiffe")],
+    };
+    let bind_addr: SocketAddr = "127.0.0.1:0".parse().expect("addr");
+    let handle = spawn_mtls_service(bind_addr, server_tls, Arc::clone(&service))
+        .await
+        .expect("spawn mtls");
+
+    let client_cfg = MtlsClientConfig {
+        endpoint: handle.addr.to_string(),
+        server_name: "localhost".to_string(),
+        workload_spiffe_id: SpiffeIdentity::parse(client_id).expect("client spiffe"),
+        expected_server_spiffe_id: SpiffeIdentity::parse(server_id).expect("server spiffe"),
+        client_cert_pem: pki.client_cert_pem,
+        client_key_pem: pki.client_key_pem,
+        ca_bundle_pem: pki.ca_pem,
+        pinned_trust: trust.clone(),
+        connect_timeout: Duration::from_secs(5),
+        rpc_timeout: Duration::from_secs(10),
+    };
+    let client = Arc::new(MtlsEvidentialClient::new(client_cfg).expect("mtls client"));
+
+    // Dispara 32 appends concorrentes e leituras intercaladas (len + latest_checkpoint).
+    let mut append_tasks = Vec::with_capacity(32);
+    for i in 0..32usize {
+        let c = Arc::clone(&client);
+        append_tasks.push(tokio::spawn(async move {
+            c.append(format!("concurrent-record-{i}").into_bytes())
+                .await
+                .expect("concurrent append")
+        }));
+    }
+
+    let reader_client = Arc::clone(&client);
+    let reader_task = tokio::spawn(async move {
+        let mut max_len = 0usize;
+        for _ in 0..16 {
+            let n = reader_client.len().await.expect("interleaved len");
+            assert!(n >= max_len, "len deve ser monotônico");
+            max_len = n;
+            let _ = reader_client
+                .latest_checkpoint()
+                .await
+                .expect("interleaved latest_checkpoint");
+        }
+    });
+
+    let mut receipts = Vec::with_capacity(32);
+    for task in append_tasks {
+        receipts.push(task.await.expect("append join"));
+    }
+    reader_task.await.expect("reader join");
+
+    // Verifica provas de inclusão AKG-MMR-v2 e assinaturas fixadas de todos os recibos.
+    for receipt in &receipts {
+        receipt.checkpoint.verify_pinned(&trust).expect("pinned cp");
+        let leaf: [u8; 32] = hex::decode(&receipt.leaf_digest_hex)
+            .expect("leaf hex")
+            .try_into()
+            .expect("32-byte leaf");
+        let root: [u8; 32] = hex::decode(&receipt.mmr_root_hex)
+            .expect("root hex")
+            .try_into()
+            .expect("32-byte root");
+        verify_inclusion_proof_checked(&leaf, &receipt.inclusion_proof, &root)
+            .expect("inclusion proof AKG-MMR-v2");
+    }
+
+    let all = client.all_records().await.expect("all records");
+    assert_eq!(all.len(), 32);
+    arkhe_evidence_client::EvidenceRecord::verify_slice(&all).expect("hash chain integrity");
+
+    let latest_cp = client
+        .latest_checkpoint()
+        .await
+        .expect("latest cp")
+        .expect("checkpoint present");
+    assert_eq!(latest_cp.tree_size, 32);
+    verify_records_against_anchor(&all, &latest_cp, &trust, None).expect("anchor verification");
+
+    // Group-commit deve amortizar fsyncs no WAL em relação ao total de 32 anexações concorrentes.
+    let fsyncs = service.wal_fsync_count();
+    assert!(
+        fsyncs > 0 && fsyncs < 32,
+        "esperado group-commit amortizado (< 32 fsyncs), obtido {fsyncs}"
+    );
+
+    handle.shutdown().await;
+}
