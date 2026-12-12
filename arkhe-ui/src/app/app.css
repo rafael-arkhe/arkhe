@@ -409,6 +409,12 @@
   color: var(--text-primary);
 }
 
+.ovb-nav__item:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+  border-radius: var(--radius-control);
+}
+
 .ovb-nav__item--active {
   color: var(--brand);
   border-bottom-color: var(--brand);
@@ -527,6 +533,37 @@
     padding-top: 0.375rem;
     border-top: 1px solid var(--border-default);
   }
+}
+
+.ovb-topbar__links {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding-left: 0.625rem;
+  border-left: 1px solid var(--border-default);
+}
+
+.ovb-topbar__link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.25rem 0.375rem;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: var(--text-secondary);
+  text-decoration: none;
+  border-radius: var(--radius-control);
+  transition: color 150ms ease;
+}
+
+.ovb-topbar__link:hover {
+  color: var(--text-primary);
+}
+
+.ovb-topbar__link:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+  border-radius: var(--radius-control);
 }
 
 .ovb-main {
@@ -773,23 +810,6 @@
   height: 0.4375rem;
   border-radius: 9999px;
   background-color: currentColor;
-}
-
-.ovb-mode-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.375rem;
-  border: 0;
-  background: transparent;
-  padding: 0;
-  font: inherit;
-  font-size: 0.8125rem;
-  color: var(--text-secondary);
-  cursor: pointer;
-}
-
-.ovb-mode-link:hover {
-  color: var(--brand);
 }
 
 .ovb-card {
