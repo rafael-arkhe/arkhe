@@ -252,9 +252,25 @@ export interface MessageCatalog {
       readonly progressAriaLabel: string;
       readonly installedBadge: string;
       readonly installedRestartNotice: (version: string) => string;
+      readonly restartNowButton: string;
+      readonly restartingLabel: string;
+      readonly restartFailedNotice: string;
       readonly installFailedTitle: string;
       readonly installFailedDetailsAriaLabel: string;
       readonly installUnavailable: string;
+    };
+    readonly updatesDrawer: {
+      readonly topbarLabel: (version: string) => string;
+      readonly topbarAvailableLabel: (version: string) => string;
+      readonly topbarAriaLabel: (version: string, available: boolean) => string;
+      readonly subtitleDesktop: (version: string) => string;
+      readonly subtitleBrowser: (version: string) => string;
+      readonly closeAriaLabel: string;
+      readonly checkOnStartupLabel: string;
+      readonly checkNowButton: string;
+      readonly idleTitle: string;
+      readonly idleDescription: string;
+      readonly releaseNotesLabel: string;
     };
     readonly technicalDetails: {
       readonly toggleLabel: string;
