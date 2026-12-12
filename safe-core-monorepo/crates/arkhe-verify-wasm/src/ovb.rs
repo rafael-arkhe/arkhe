@@ -19,8 +19,9 @@ use crate::encoding::{decode_fixed_hex, encode_hex};
 use crate::error::VerifyError;
 use crate::mmr::{compute_mmr_peaks, compute_mmr_root, verify_mmr_consistency};
 use crate::pqc::{
-    deterministic_mldsa65_keypair, deterministic_mldsa65_sign, parse_mldsa65_public_key,
-    verify_mldsa65_inner, ML_DSA_65_PK_LEN, ML_DSA_65_SIG_LEN,
+    deterministic_mldsa65_keypair, deterministic_mldsa65_sign,
+    parse_mldsa65_private_key_bytes_or_hex, parse_mldsa65_public_key,
+    sign_mldsa65_with_private_key, verify_mldsa65_inner, ML_DSA_65_PK_LEN, ML_DSA_65_SIG_LEN,
 };
 
 /// Maximum total `.ovb` ZIP archive size accepted (32 MiB).
@@ -881,13 +882,29 @@ pub fn verify_ovb_bundle_inner(bundle_bytes: &[u8]) -> OvbVerificationReport {
         },
     );
 
-    let all_files_ok = p5.checks.iter().all(|c| c.ok);
+    let mut extra_file_mismatches: Vec<String> = Vec::new();
+    if let Some(ref m) = parsed_manifest {
+        for path in m.files.keys() {
+            if path != "policy.cbor"
+                && path != "wasm/verify.wasm"
+                && !(path.starts_with("receipts/") && path.ends_with(".cbor"))
+            {
+                if let Err(err) = check_file_digest(path) {
+                    extra_file_mismatches.push(err);
+                }
+            }
+        }
+    }
+
+    let all_files_ok = p5.checks.iter().all(|c| c.ok) && extra_file_mismatches.is_empty();
     p5.push(
         "5.6",
         "Integridade global da tabela de ficheiros",
         all_files_ok,
         if all_files_ok {
             None
+        } else if !extra_file_mismatches.is_empty() {
+            Some(extra_file_mismatches.join("; "))
         } else {
             Some("adulteração ou inconsistência detetada nos ficheiros do pacote".to_string())
         },
@@ -1269,6 +1286,427 @@ pub fn verify_ovb_bundle_inner(bundle_bytes: &[u8]) -> OvbVerificationReport {
     }
 }
 
+/// Real build artifact input to be hashed with BLAKE3 and sealed into a custom
+/// `.ovb` v2 bundle.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OvbArtifactInput {
+    /// Logical file name of the artifact (stored at `artifacts/<name>` when embedded).
+    pub name: String,
+    /// Raw bytes of the artifact.
+    pub bytes: Vec<u8>,
+}
+
+/// Custom AFiR receipt definition to be signed and sealed into a custom `.ovb` v2 bundle.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OvbReceiptSpec {
+    /// Optional receipt identifier (defaults to `AFIR-01`, `AFIR-02`, ...).
+    pub receipt_id: Option<String>,
+    /// Event type string (e.g., `"artifact.attestation"` or `"release.build"`).
+    pub event_type: String,
+    /// Numeric minor-unit amount (`0` for non-financial artifact attestations).
+    pub amount_minor: u64,
+    /// Currency or unit code (e.g., `"NONE"` or `"BRL"`).
+    pub currency: String,
+    /// 32-byte BLAKE3 digest bound to this receipt.
+    pub payload_blake3: [u8; BLAKE3_LEN],
+}
+
+/// Specification for constructing a custom, ML-DSA-65 signed `.ovb` v2 bundle
+/// from real artifacts, custom receipts, optional policy CBOR, and optional WASM bytes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OvbBundleSpec {
+    /// ML-DSA-65 private key (raw 4032 bytes or UTF-8 hex string).
+    pub signing_key_bytes: Vec<u8>,
+    /// Real artifacts to hash with BLAKE3 and seal into signed receipts.
+    pub artifacts: Vec<OvbArtifactInput>,
+    /// Additional custom receipt definitions to sign and include in the bundle.
+    pub receipts: Vec<OvbReceiptSpec>,
+    /// When `true`, embeds each artifact's raw bytes under `artifacts/<name>`.
+    pub embed_artifacts: bool,
+    /// Optional custom canonical CBOR execution policy (`policy.cbor`).
+    pub policy_cbor: Option<Vec<u8>>,
+    /// Optional custom WebAssembly verifier binary (`wasm/verify.wasm`).
+    pub wasm_bytes: Option<Vec<u8>>,
+}
+
+fn default_wasm_bytes() -> Vec<u8> {
+    vec![
+        0x00, 0x61, 0x73, 0x6d, // \0asm
+        0x01, 0x00, 0x00, 0x00, // version 1
+    ]
+}
+
+fn default_policy_cbor() -> Vec<u8> {
+    encode_canonical(&CborValue::Map(vec![
+        (CborValue::Text("max_receipts".into()), CborValue::Uint(256)),
+        (
+            CborValue::Text("offline_only".into()),
+            CborValue::Bool(true),
+        ),
+        (
+            CborValue::Text("require_blake3".into()),
+            CborValue::Bool(true),
+        ),
+        (
+            CborValue::Text("require_mldsa65".into()),
+            CborValue::Bool(true),
+        ),
+        (CborValue::Text("require_mmr".into()), CborValue::Bool(true)),
+        (CborValue::Text("version".into()), CborValue::Uint(2)),
+    ]))
+}
+
+fn validate_custom_policy_cbor(bytes: &[u8], receipt_count: usize) -> Result<(), VerifyError> {
+    if bytes.is_empty() || bytes.len() > MAX_CBOR_PAYLOAD_BYTES || bytes.len() > MAX_OVB_ENTRY_BYTES
+    {
+        return Err(VerifyError::InvalidOvb(
+            "policy.cbor vazio ou acima do limite permitido".to_string(),
+        ));
+    }
+    let cbor = decode_canonical(bytes)?;
+    let require_mldsa65 = cbor
+        .map_get("require_mldsa65")
+        .and_then(CborValue::as_bool)
+        .ok_or_else(|| {
+            VerifyError::InvalidOvb("policy.cbor sem campo booleano 'require_mldsa65'".to_string())
+        })?;
+    let require_blake3 = cbor
+        .map_get("require_blake3")
+        .and_then(CborValue::as_bool)
+        .ok_or_else(|| {
+            VerifyError::InvalidOvb("policy.cbor sem campo booleano 'require_blake3'".to_string())
+        })?;
+    let require_mmr = cbor
+        .map_get("require_mmr")
+        .and_then(CborValue::as_bool)
+        .ok_or_else(|| {
+            VerifyError::InvalidOvb("policy.cbor sem campo booleano 'require_mmr'".to_string())
+        })?;
+    let max_receipts = cbor
+        .map_get("max_receipts")
+        .and_then(CborValue::as_u64)
+        .ok_or_else(|| {
+            VerifyError::InvalidOvb("policy.cbor sem campo inteiro 'max_receipts'".to_string())
+        })?;
+    let offline_only = cbor
+        .map_get("offline_only")
+        .and_then(CborValue::as_bool)
+        .ok_or_else(|| {
+            VerifyError::InvalidOvb("policy.cbor sem campo booleano 'offline_only'".to_string())
+        })?;
+
+    let _ = require_mldsa65;
+    if !require_blake3 || !require_mmr || !offline_only {
+        return Err(VerifyError::InvalidOvb(
+            "policy.cbor deve exigir BLAKE3, MMR e modo offline_only".to_string(),
+        ));
+    }
+    if (receipt_count as u64) > max_receipts {
+        return Err(VerifyError::InvalidOvb(format!(
+            "número de recibos ({receipt_count}) excede policy.max_receipts ({max_receipts})"
+        )));
+    }
+    Ok(())
+}
+
+fn validate_wasm_artifact(bytes: &[u8]) -> Result<(), VerifyError> {
+    if bytes.len() < 8 || &bytes[0..4] != b"\0asm" {
+        return Err(VerifyError::InvalidOvb(
+            "wasm/verify.wasm deve começar com o cabeçalho binário WebAssembly (\\0asm)"
+                .to_string(),
+        ));
+    }
+    if bytes.len() > MAX_OVB_ENTRY_BYTES {
+        return Err(VerifyError::InvalidOvb(format!(
+            "wasm/verify.wasm excede o limite de {MAX_OVB_ENTRY_BYTES} bytes"
+        )));
+    }
+    Ok(())
+}
+
+fn validate_artifact_filename(name: &str) -> Result<(), VerifyError> {
+    if name.is_empty() || name == "." || name == ".." || name.contains('/') || name.contains('\\') {
+        return Err(VerifyError::InvalidOvb(format!(
+            "nome de artefato inseguro para arquivamento: '{name}'"
+        )));
+    }
+    Ok(())
+}
+
+/// Builds a custom, ML-DSA-65 signed, BLAKE3-hashed, deterministic CBOR,
+/// MMR-backed `.ovb` v2 ZIP bundle from real artifact bytes, optional custom
+/// receipts, custom policy CBOR, optional WASM bytes, and a caller-supplied
+/// ML-DSA-65 private key.
+///
+/// Enforces all OVB archive size and entry limits (`MAX_OVB_ARCHIVE_BYTES`,
+/// `MAX_OVB_ENTRIES`, `MAX_OVB_ENTRY_BYTES`, `MAX_OVB_TOTAL_UNCOMPRESSED_BYTES`).
+pub fn build_ovb_bundle(spec: &OvbBundleSpec) -> Result<Vec<u8>, VerifyError> {
+    let (pk_bytes, sk) = parse_mldsa65_private_key_bytes_or_hex(&spec.signing_key_bytes)?;
+
+    let mut files_bytes: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+    let mut files_digests: BTreeMap<String, [u8; BLAKE3_LEN]> = BTreeMap::new();
+    let mut all_receipts: Vec<OvbReceiptSpec> =
+        Vec::with_capacity(spec.artifacts.len().saturating_add(spec.receipts.len()));
+
+    for artifact in &spec.artifacts {
+        let digest = blake3_bytes(&artifact.bytes);
+        if spec.embed_artifacts {
+            validate_artifact_filename(&artifact.name)?;
+            if artifact.bytes.len() > MAX_OVB_ENTRY_BYTES {
+                return Err(VerifyError::InvalidOvb(format!(
+                    "artefato '{}' excede o limite de {MAX_OVB_ENTRY_BYTES} bytes",
+                    artifact.name
+                )));
+            }
+            let archive_path = format!("artifacts/{}", artifact.name);
+            if !is_safe_archive_path(&archive_path) {
+                return Err(VerifyError::InvalidOvb(format!(
+                    "caminho de artefato inseguro: '{archive_path}'"
+                )));
+            }
+            if files_bytes.contains_key(&archive_path) {
+                return Err(VerifyError::InvalidOvb(format!(
+                    "artefato duplicado no pacote: '{archive_path}'"
+                )));
+            }
+            files_bytes.insert(archive_path.clone(), artifact.bytes.clone());
+            files_digests.insert(archive_path, digest);
+        }
+
+        all_receipts.push(OvbReceiptSpec {
+            receipt_id: None,
+            event_type: "artifact.attestation".to_string(),
+            amount_minor: 0,
+            currency: "NONE".to_string(),
+            payload_blake3: digest,
+        });
+    }
+    all_receipts.extend(spec.receipts.iter().cloned());
+
+    let receipt_count = all_receipts.len();
+    if receipt_count == 0 || receipt_count > 128 {
+        return Err(VerifyError::InvalidOvb(
+            "o pacote deve conter entre 1 e 128 recibos/artefatos".to_string(),
+        ));
+    }
+
+    let wasm_artifact = match &spec.wasm_bytes {
+        Some(custom) => {
+            validate_wasm_artifact(custom)?;
+            custom.clone()
+        }
+        None => default_wasm_bytes(),
+    };
+    let wasm_digest = blake3_bytes(&wasm_artifact);
+
+    let policy_cbor = match &spec.policy_cbor {
+        Some(custom) => {
+            validate_custom_policy_cbor(custom, receipt_count)?;
+            custom.clone()
+        }
+        None => default_policy_cbor(),
+    };
+    let policy_digest = blake3_bytes(&policy_cbor);
+
+    files_bytes.insert("policy.cbor".to_string(), policy_cbor);
+    files_digests.insert("policy.cbor".to_string(), policy_digest);
+
+    files_bytes.insert("wasm/verify.wasm".to_string(), wasm_artifact);
+    files_digests.insert("wasm/verify.wasm".to_string(), wasm_digest);
+
+    let seq_width = if receipt_count >= 100 { 3 } else { 2 };
+    let mut leaf_digests: Vec<[u8; BLAKE3_LEN]> = Vec::with_capacity(receipt_count);
+
+    for (i, rspec) in all_receipts.iter().enumerate() {
+        let seq = (i + 1) as u64;
+        let receipt_id = rspec
+            .receipt_id
+            .clone()
+            .unwrap_or_else(|| format!("AFIR-{seq:02}"));
+        let msg = receipt_signing_message(
+            &receipt_id,
+            seq,
+            &rspec.event_type,
+            rspec.amount_minor,
+            &rspec.currency,
+            &rspec.payload_blake3,
+        );
+        let sig = sign_mldsa65_with_private_key(&sk, &msg)?;
+
+        let receipt_cbor = encode_canonical(&CborValue::Map(vec![
+            (
+                CborValue::Text("amount_minor".into()),
+                CborValue::Uint(rspec.amount_minor),
+            ),
+            (
+                CborValue::Text("currency".into()),
+                CborValue::Text(rspec.currency.clone()),
+            ),
+            (
+                CborValue::Text("event_type".into()),
+                CborValue::Text(rspec.event_type.clone()),
+            ),
+            (CborValue::Text("id".into()), CborValue::Text(receipt_id)),
+            (
+                CborValue::Text("payload_blake3".into()),
+                CborValue::Bytes(rspec.payload_blake3.to_vec()),
+            ),
+            (CborValue::Text("sequence".into()), CborValue::Uint(seq)),
+            (
+                CborValue::Text("signature".into()),
+                CborValue::Bytes(sig.to_vec()),
+            ),
+        ]));
+
+        if receipt_cbor.len() > MAX_OVB_ENTRY_BYTES {
+            return Err(VerifyError::InvalidOvb(format!(
+                "recibo #{seq} excede o limite de {MAX_OVB_ENTRY_BYTES} bytes"
+            )));
+        }
+
+        let path = format!("receipts/{seq:0seq_width$}.cbor");
+        let digest = blake3_bytes(&receipt_cbor);
+        leaf_digests.push(digest);
+        files_digests.insert(path.clone(), digest);
+        files_bytes.insert(path, receipt_cbor);
+    }
+
+    let total_entries = files_bytes.len().saturating_add(2); // + manifest.cbor + manifest.sig
+    if total_entries > MAX_OVB_ENTRIES {
+        return Err(VerifyError::InvalidOvb(format!(
+            "número de entradas ({total_entries}) excede o limite de {MAX_OVB_ENTRIES}"
+        )));
+    }
+
+    let mmr_peaks = compute_mmr_peaks(&leaf_digests);
+    let mmr_root = compute_mmr_root(&leaf_digests);
+
+    let bundle_id = compute_bundle_id(
+        OVB_FORMAT_VERSION,
+        "ML-DSA-65",
+        &pk_bytes,
+        &files_digests,
+        &wasm_digest,
+        &policy_digest,
+        &mmr_root,
+        receipt_count as u64,
+    );
+
+    let files_cbor_entries: Vec<(CborValue, CborValue)> = files_digests
+        .iter()
+        .map(|(k, d)| (CborValue::Text(k.clone()), CborValue::Text(encode_hex(d))))
+        .collect();
+    let peaks_cbor: Vec<CborValue> = mmr_peaks
+        .iter()
+        .map(|p| CborValue::Text(encode_hex(p)))
+        .collect();
+
+    let manifest_cbor = encode_canonical(&CborValue::Map(vec![
+        (
+            CborValue::Text("algorithm".into()),
+            CborValue::Text("ML-DSA-65".into()),
+        ),
+        (
+            CborValue::Text("bundle_id".into()),
+            CborValue::Text(encode_hex(&bundle_id)),
+        ),
+        (
+            CborValue::Text("files".into()),
+            CborValue::Map(files_cbor_entries),
+        ),
+        (
+            CborValue::Text("mmr_peaks".into()),
+            CborValue::Array(peaks_cbor),
+        ),
+        (
+            CborValue::Text("mmr_root".into()),
+            CborValue::Text(encode_hex(&mmr_root)),
+        ),
+        (
+            CborValue::Text("policy_digest".into()),
+            CborValue::Text(encode_hex(&policy_digest)),
+        ),
+        (
+            CborValue::Text("receipt_count".into()),
+            CborValue::Uint(receipt_count as u64),
+        ),
+        (
+            CborValue::Text("signer_public_key".into()),
+            CborValue::Bytes(pk_bytes.to_vec()),
+        ),
+        (
+            CborValue::Text("version".into()),
+            CborValue::Uint(OVB_FORMAT_VERSION),
+        ),
+        (
+            CborValue::Text("wasm_digest".into()),
+            CborValue::Text(encode_hex(&wasm_digest)),
+        ),
+    ]));
+
+    if manifest_cbor.len() > MAX_CBOR_PAYLOAD_BYTES || manifest_cbor.len() > MAX_OVB_ENTRY_BYTES {
+        return Err(VerifyError::InvalidOvb(
+            "manifest.cbor excede o limite máximo permitido".to_string(),
+        ));
+    }
+
+    let manifest_sig =
+        sign_mldsa65_with_private_key(&sk, &manifest_signing_message(&manifest_cbor))?;
+
+    let mut total_uncompressed = manifest_cbor.len().saturating_add(manifest_sig.len());
+    for content in files_bytes.values() {
+        total_uncompressed = total_uncompressed.saturating_add(content.len());
+        if total_uncompressed > MAX_OVB_TOTAL_UNCOMPRESSED_BYTES {
+            return Err(VerifyError::InvalidOvb(format!(
+                "tamanho total descomprimido excede {MAX_OVB_TOTAL_UNCOMPRESSED_BYTES} bytes"
+            )));
+        }
+    }
+
+    let mut cursor = Cursor::new(Vec::new());
+    {
+        let mut writer = ZipWriter::new(&mut cursor);
+        let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+
+        writer
+            .start_file("manifest.cbor", options)
+            .map_err(|e| VerifyError::InvalidOvb(e.to_string()))?;
+        writer
+            .write_all(&manifest_cbor)
+            .map_err(|e| VerifyError::InvalidOvb(e.to_string()))?;
+
+        writer
+            .start_file("manifest.sig", options)
+            .map_err(|e| VerifyError::InvalidOvb(e.to_string()))?;
+        writer
+            .write_all(&manifest_sig)
+            .map_err(|e| VerifyError::InvalidOvb(e.to_string()))?;
+
+        for (path, content) in &files_bytes {
+            writer
+                .start_file(path, options)
+                .map_err(|e| VerifyError::InvalidOvb(e.to_string()))?;
+            writer
+                .write_all(content)
+                .map_err(|e| VerifyError::InvalidOvb(e.to_string()))?;
+        }
+
+        writer
+            .finish()
+            .map_err(|e| VerifyError::InvalidOvb(e.to_string()))?;
+    }
+
+    let archive_bytes = cursor.into_inner();
+    if archive_bytes.len() > MAX_OVB_ARCHIVE_BYTES {
+        return Err(VerifyError::InvalidOvb(format!(
+            "tamanho final do pacote ({} bytes) excede {MAX_OVB_ARCHIVE_BYTES} bytes",
+            archive_bytes.len()
+        )));
+    }
+
+    Ok(archive_bytes)
+}
+
 /// Builds a real, ML-DSA-65 signed, BLAKE3-hashed, deterministic CBOR,
 /// MMR-backed `.ovb` v2 ZIP bundle with `receipt_count` receipts.
 pub fn build_demo_ovb_bundle(receipt_count: usize, seed: u64) -> Result<Vec<u8>, VerifyError> {
@@ -1648,5 +2086,194 @@ mod tests {
         assert_eq!(report.total_phases, 10);
         assert!(!report.phases[0].ok);
         assert!(report.error.is_some());
+    }
+
+    #[test]
+    fn custom_ovb_bundle_with_real_artifacts_and_embedded_files_passes_all_10_phases() {
+        let (_pk, sk_bytes) = crate::pqc::generate_mldsa65_keypair().expect("keygen");
+        let artifact_a = b"release binary payload alpha v1.2.3".to_vec();
+        let artifact_b = b"sbom cyclonedx json payload beta".to_vec();
+        let custom_policy = encode_canonical(&CborValue::Map(vec![
+            (CborValue::Text("max_receipts".into()), CborValue::Uint(16)),
+            (
+                CborValue::Text("offline_only".into()),
+                CborValue::Bool(true),
+            ),
+            (
+                CborValue::Text("require_blake3".into()),
+                CborValue::Bool(true),
+            ),
+            (
+                CborValue::Text("require_mldsa65".into()),
+                CborValue::Bool(true),
+            ),
+            (CborValue::Text("require_mmr".into()), CborValue::Bool(true)),
+            (CborValue::Text("version".into()), CborValue::Uint(2)),
+        ]));
+        let custom_wasm = vec![0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x00];
+
+        let spec = OvbBundleSpec {
+            signing_key_bytes: sk_bytes.to_vec(),
+            artifacts: vec![
+                OvbArtifactInput {
+                    name: "app.bin".to_string(),
+                    bytes: artifact_a.clone(),
+                },
+                OvbArtifactInput {
+                    name: "sbom.json".to_string(),
+                    bytes: artifact_b.clone(),
+                },
+            ],
+            receipts: Vec::new(),
+            embed_artifacts: true,
+            policy_cbor: Some(custom_policy),
+            wasm_bytes: Some(custom_wasm),
+        };
+
+        let bundle = build_ovb_bundle(&spec).expect("build custom bundle");
+        let report = verify_ovb_bundle_inner(&bundle);
+        assert!(report.ok, "unexpected failure: {:?}", report.error);
+        assert_eq!(report.passed_phases, 10);
+        assert_eq!(report.total_phases, 10);
+        assert_eq!(report.receipts.len(), 2);
+
+        // Verify receipts carry the exact BLAKE3 digests of the real artifacts
+        let mut archive = ZipArchive::new(Cursor::new(&bundle)).expect("open zip");
+        let mut r1_bytes = Vec::new();
+        archive
+            .by_name("receipts/01.cbor")
+            .expect("receipt 1")
+            .read_to_end(&mut r1_bytes)
+            .expect("read r1");
+        let r1 = decode_canonical(&r1_bytes).expect("decode r1");
+        assert_eq!(
+            r1.map_get("payload_blake3").and_then(CborValue::as_bytes),
+            Some(blake3_bytes(&artifact_a).as_slice())
+        );
+
+        let mut r2_bytes = Vec::new();
+        archive
+            .by_name("receipts/02.cbor")
+            .expect("receipt 2")
+            .read_to_end(&mut r2_bytes)
+            .expect("read r2");
+        let r2 = decode_canonical(&r2_bytes).expect("decode r2");
+        assert_eq!(
+            r2.map_get("payload_blake3").and_then(CborValue::as_bytes),
+            Some(blake3_bytes(&artifact_b).as_slice())
+        );
+    }
+
+    #[test]
+    fn tampering_embedded_artifact_fails_phase_5_integrity() {
+        let (_pk, sk_bytes) = crate::pqc::generate_mldsa65_keypair().expect("keygen");
+        let spec = OvbBundleSpec {
+            signing_key_bytes: sk_bytes.to_vec(),
+            artifacts: vec![OvbArtifactInput {
+                name: "release.tar.gz".to_string(),
+                bytes: b"authentic artifact bytes".to_vec(),
+            }],
+            receipts: Vec::new(),
+            embed_artifacts: true,
+            policy_cbor: None,
+            wasm_bytes: None,
+        };
+        let bundle = build_ovb_bundle(&spec).expect("build custom bundle");
+        assert!(verify_ovb_bundle_inner(&bundle).ok);
+
+        // Repack archive flipping 1 byte inside artifacts/release.tar.gz
+        let mut archive = ZipArchive::new(Cursor::new(&bundle)).expect("open zip");
+        let mut entries = BTreeMap::new();
+        for i in 0..archive.len() {
+            let mut f = archive.by_index(i).expect("entry");
+            let mut buf = Vec::new();
+            f.read_to_end(&mut buf).expect("read");
+            entries.insert(f.name().to_string(), buf);
+        }
+        entries
+            .get_mut("artifacts/release.tar.gz")
+            .expect("embedded artifact")[0] ^= 0xFF;
+
+        let mut cursor = Cursor::new(Vec::new());
+        {
+            let mut writer = ZipWriter::new(&mut cursor);
+            let options =
+                SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+            for (name, content) in &entries {
+                writer.start_file(name, options).expect("start file");
+                writer.write_all(content).expect("write");
+            }
+            writer.finish().expect("finish");
+        }
+
+        let tampered_report = verify_ovb_bundle_inner(&cursor.into_inner());
+        assert!(!tampered_report.ok);
+        assert!(
+            !tampered_report.phases[4].ok,
+            "Phase 5 must fail on tampered embedded artifact"
+        );
+        assert!(tampered_report.phases[4]
+            .error
+            .as_deref()
+            .unwrap_or("")
+            .contains("artifacts/release.tar.gz"));
+    }
+
+    #[test]
+    fn build_ovb_bundle_enforces_limits_and_rejects_invalid_inputs() {
+        let (_pk, sk_bytes) = crate::pqc::generate_mldsa65_keypair().expect("keygen");
+
+        // Empty artifacts and receipts
+        let empty = OvbBundleSpec {
+            signing_key_bytes: sk_bytes.to_vec(),
+            artifacts: Vec::new(),
+            receipts: Vec::new(),
+            embed_artifacts: false,
+            policy_cbor: None,
+            wasm_bytes: None,
+        };
+        assert!(build_ovb_bundle(&empty).is_err());
+
+        // Invalid signing key
+        let bad_key = OvbBundleSpec {
+            signing_key_bytes: b"too-short".to_vec(),
+            artifacts: vec![OvbArtifactInput {
+                name: "a.bin".to_string(),
+                bytes: b"data".to_vec(),
+            }],
+            receipts: Vec::new(),
+            embed_artifacts: false,
+            policy_cbor: None,
+            wasm_bytes: None,
+        };
+        assert!(build_ovb_bundle(&bad_key).is_err());
+
+        // Unsafe artifact filename when embedding
+        let bad_name = OvbBundleSpec {
+            signing_key_bytes: sk_bytes.to_vec(),
+            artifacts: vec![OvbArtifactInput {
+                name: "../escape.bin".to_string(),
+                bytes: b"data".to_vec(),
+            }],
+            receipts: Vec::new(),
+            embed_artifacts: true,
+            policy_cbor: None,
+            wasm_bytes: None,
+        };
+        assert!(build_ovb_bundle(&bad_name).is_err());
+
+        // Oversized single embedded artifact (> MAX_OVB_ENTRY_BYTES)
+        let oversized = OvbBundleSpec {
+            signing_key_bytes: sk_bytes.to_vec(),
+            artifacts: vec![OvbArtifactInput {
+                name: "huge.bin".to_string(),
+                bytes: vec![0u8; MAX_OVB_ENTRY_BYTES + 1],
+            }],
+            receipts: Vec::new(),
+            embed_artifacts: true,
+            policy_cbor: None,
+            wasm_bytes: None,
+        };
+        assert!(build_ovb_bundle(&oversized).is_err());
     }
 }

@@ -80,10 +80,14 @@ pub use mmr::{
     verify_mmr_consistency_inner, verify_mmr_inclusion_inner, MmrConsistencyProof,
 };
 pub use ovb::{
-    build_demo_ovb_bundle, tamper_ovb_receipt_byte_inner, verify_ovb_bundle_inner, OvbCheckReport,
-    OvbMetadata, OvbPhaseReport, OvbReceiptSummary, OvbVerificationReport,
+    build_demo_ovb_bundle, build_ovb_bundle, tamper_ovb_receipt_byte_inner,
+    verify_ovb_bundle_inner, OvbArtifactInput, OvbBundleSpec, OvbCheckReport, OvbMetadata,
+    OvbPhaseReport, OvbReceiptSpec, OvbReceiptSummary, OvbVerificationReport,
 };
-pub use pqc::{verify_mldsa65_inner, ML_DSA_65_SIG_LEN};
+pub use pqc::{
+    generate_mldsa65_keypair, parse_mldsa65_private_key, parse_mldsa65_private_key_bytes_or_hex,
+    verify_mldsa65_inner, ML_DSA_65_SIG_LEN, ML_DSA_65_SK_LEN,
+};
 pub use quorum::{
     check_witness_quorum_count, count_valid_witnesses, count_valid_witnesses_for_suite,
     verify_witness_quorum_for_suite_inner, verify_witness_quorum_inner, QUORUM_MIN,

@@ -175,6 +175,7 @@ pub use arkhe_verify_wasm::merkle_root_from_leaves;
 /// Relatório estruturado e auxiliares de verificação de pacotes `.ovb` v2,
 /// reexportados diretamente do core unificado.
 pub use arkhe_verify_wasm::{
-    blake3_bytes, blake3_hex, build_demo_ovb_bundle, verify_blake3_inner, OvbCheckReport,
-    OvbMetadata, OvbPhaseReport, OvbReceiptSummary, OvbVerificationReport,
+    blake3_bytes, blake3_hex, build_demo_ovb_bundle, build_ovb_bundle, generate_mldsa65_keypair,
+    verify_blake3_inner, OvbArtifactInput, OvbBundleSpec, OvbCheckReport, OvbMetadata,
+    OvbPhaseReport, OvbReceiptSpec, OvbReceiptSummary, OvbVerificationReport, ML_DSA_65_SK_LEN,
 };

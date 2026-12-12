@@ -19,8 +19,9 @@ use arkhe_verify::gguf::{
 };
 use arkhe_verify::sanitize::{sanitize_gguf_reader_with_limits, SanitizeLimits};
 use arkhe_verify::{
-    blake3_hex, build_demo_ovb_bundle, tamper_ovb_receipt_byte, verify_attestation,
-    verify_ovb_bundle, verify_witness_quorum, OvbVerificationReport, TrustRoot, WitnessJson,
+    blake3_hex, build_demo_ovb_bundle, build_ovb_bundle, tamper_ovb_receipt_byte,
+    verify_attestation, verify_ovb_bundle, verify_witness_quorum, OvbArtifactInput, OvbBundleSpec,
+    OvbVerificationReport, TrustRoot, WitnessJson,
 };
 
 const EXIT_OK: u8 = 0;
@@ -40,16 +41,20 @@ struct Cli {
 
 #[derive(Subcommand, Debug)]
 enum Commands {
-    /// Verifica um pacote OfflineVerificationBundle (.ovb) nas 10 fases canónicas
+    /// Verifica um ou mais pacotes OfflineVerificationBundle (.ovb) nas 10 fases canônicas
     VerifyOvb {
-        /// Caminho do ficheiro .ovb
-        bundle: PathBuf,
+        /// Caminhos dos arquivos .ovb a verificar
+        #[arg(required = true)]
+        bundles: Vec<PathBuf>,
         /// Emite o relatório completo em JSON
         #[arg(long)]
         json: bool,
         /// Mostra o detalhe de cada passo individual
         #[arg(long)]
         verbose: bool,
+        /// Interrompe a verificação em lote imediatamente após a primeira falha
+        #[arg(long = "fail-fast")]
+        fail_fast: bool,
     },
     /// Inspecciona os metadados criptográficos de um pacote .ovb
     InspectOvb {
@@ -61,13 +66,31 @@ enum Commands {
     },
     /// Exporta um pacote .ovb v2 assinado com ML-DSA-65, BLAKE3, CBOR determinístico e MMR
     ExportOvb {
-        /// Caminho de saída do ficheiro .ovb
+        /// Caminho de saída do arquivo .ovb
         #[arg(short, long)]
         output: PathBuf,
-        /// Número de recibos AFiR a incluir (1..=128)
+        /// Arquivos de artefato reais para selar no pacote (pode ser repetido)
+        #[arg(long = "artifact")]
+        artifacts: Vec<PathBuf>,
+        /// Caminho da chave privada ML-DSA-65 (bytes crus ou hex) para assinar artefatos reais
+        #[arg(long = "signing-key")]
+        signing_key: Option<PathBuf>,
+        /// Caminho opcional para arquivo policy.cbor personalizado
+        #[arg(long)]
+        policy: Option<PathBuf>,
+        /// Caminho opcional para binário WebAssembly personalizado (wasm/verify.wasm)
+        #[arg(long)]
+        wasm: Option<PathBuf>,
+        /// Embute os bytes dos artefatos em artifacts/<nome> dentro do arquivo .ovb
+        #[arg(long = "embed-artifacts")]
+        embed_artifacts: bool,
+        /// Força a geração de pacote de demonstração determinístico
+        #[arg(long)]
+        demo: bool,
+        /// Número de recibos AFiR a incluir no modo de demonstração (1..=128)
         #[arg(long, default_value_t = 12)]
         receipts: usize,
-        /// Semente determinística para geração das chaves e recibos
+        /// Semente determinística para geração das chaves e recibos no modo de demonstração
         #[arg(long, default_value_t = 2026)]
         seed: u64,
     },
@@ -82,21 +105,29 @@ enum Commands {
         #[arg(long, default_value_t = 3)]
         receipt: usize,
     },
-    /// Verifica um pacote de release (.ovb) — alias operacional de verify-ovb
+    /// Verifica um ou mais pacotes de release (.ovb) — alias operacional de verify-ovb
     VerifyRelease {
-        /// Caminho do ficheiro .ovb
-        bundle: PathBuf,
+        /// Caminhos dos arquivos .ovb a verificar
+        #[arg(required = true)]
+        bundles: Vec<PathBuf>,
         /// Emite o relatório completo em JSON
         #[arg(long)]
         json: bool,
+        /// Interrompe a verificação em lote imediatamente após a primeira falha
+        #[arg(long = "fail-fast")]
+        fail_fast: bool,
     },
-    /// Verifica a cadeia de custódia e os recibos AFiR de um pacote .ovb
+    /// Verifica a cadeia de custódia e os recibos AFiR de um ou mais pacotes .ovb
     VerifyCustody {
-        /// Caminho do ficheiro .ovb
-        bundle: PathBuf,
+        /// Caminhos dos arquivos .ovb a verificar
+        #[arg(required = true)]
+        bundles: Vec<PathBuf>,
         /// Emite o relatório completo em JSON
         #[arg(long)]
         json: bool,
+        /// Interrompe a verificação em lote imediatamente após a primeira falha
+        #[arg(long = "fail-fast")]
+        fail_fast: bool,
     },
     /// Verifica uma atestação JSON legada (SHA-256 + Ed25519 + Merkle RFC 6962 + Quórum)
     VerifyAttestation {
@@ -187,40 +218,43 @@ fn main() -> ExitCode {
 fn run(command: Commands) -> Result<ExitCode> {
     match command {
         Commands::VerifyOvb {
-            bundle,
+            bundles,
             json,
             verbose,
-        } => run_verify_ovb(&bundle, json, verbose),
-        Commands::VerifyRelease { bundle, json } => run_verify_ovb(&bundle, json, false),
-        Commands::VerifyCustody { bundle, json } => run_verify_ovb(&bundle, json, true),
+            fail_fast,
+        } => run_verify_ovb_batch(&bundles, json, verbose, fail_fast),
+        Commands::VerifyRelease {
+            bundles,
+            json,
+            fail_fast,
+        } => run_verify_ovb_batch(&bundles, json, false, fail_fast),
+        Commands::VerifyCustody {
+            bundles,
+            json,
+            fail_fast,
+        } => run_verify_ovb_batch(&bundles, json, true, fail_fast),
         Commands::InspectOvb { bundle, json } => run_inspect_ovb(&bundle, json),
         Commands::ExportOvb {
             output,
+            artifacts,
+            signing_key,
+            policy,
+            wasm,
+            embed_artifacts,
+            demo,
             receipts,
             seed,
-        } => {
-            let bytes = build_demo_ovb_bundle(receipts, seed)
-                .map_err(|e| anyhow::anyhow!("falha ao construir pacote .ovb: {e}"))?;
-            fs::write(&output, &bytes).with_context(|| {
-                format!("não foi possível escrever o pacote `{}`", output.display())
-            })?;
-            let report = verify_ovb_bundle(&bytes);
-            println!(
-                "Pacote .ovb exportado: {} ({} bytes, {} recibos, {}/{} passos verificados)",
-                output.display(),
-                bytes.len(),
-                report.metadata.receipt_count,
-                report.passed_checks,
-                report.total_checks
-            );
-            if let Some(id) = &report.metadata.bundle_id {
-                println!("Bundle ID: blake3:{id}");
-            }
-            if let Some(root) = &report.metadata.mmr_root {
-                println!("Raiz MMR:  mmr:{root}");
-            }
-            Ok(ExitCode::from(if report.ok { EXIT_OK } else { EXIT_FAIL }))
-        }
+        } => run_export_ovb(
+            &output,
+            &artifacts,
+            signing_key.as_deref(),
+            policy.as_deref(),
+            wasm.as_deref(),
+            embed_artifacts,
+            demo,
+            receipts,
+            seed,
+        ),
         Commands::TamperOvb {
             input,
             output,
@@ -319,6 +353,205 @@ fn run(command: Commands) -> Result<ExitCode> {
             Ok(ExitCode::from(EXIT_OK))
         }
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_export_ovb(
+    output: &Path,
+    artifacts: &[PathBuf],
+    signing_key: Option<&Path>,
+    policy: Option<&Path>,
+    wasm: Option<&Path>,
+    embed_artifacts: bool,
+    demo: bool,
+    receipts: usize,
+    seed: u64,
+) -> Result<ExitCode> {
+    let has_custom_flags = !artifacts.is_empty()
+        || signing_key.is_some()
+        || policy.is_some()
+        || wasm.is_some()
+        || embed_artifacts;
+
+    if demo && has_custom_flags {
+        anyhow::bail!(
+            "--demo não pode ser combinado com --artifact, --signing-key, --policy, --wasm ou --embed-artifacts"
+        );
+    }
+
+    let bytes = if has_custom_flags {
+        if artifacts.is_empty() {
+            anyhow::bail!(
+                "pelo menos um --artifact é obrigatório ao exportar um pacote personalizado"
+            );
+        }
+        let key_path = signing_key.ok_or_else(|| {
+            anyhow::anyhow!(
+                "--signing-key é obrigatório quando --artifact é informado (chaves de demonstração não são aceitas)"
+            )
+        })?;
+        let signing_key_bytes = fs::read(key_path).with_context(|| {
+            format!(
+                "não foi possível ler a chave de assinatura `{}`",
+                key_path.display()
+            )
+        })?;
+
+        let mut artifact_inputs = Vec::with_capacity(artifacts.len());
+        for path in artifacts {
+            let name = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .ok_or_else(|| {
+                    anyhow::anyhow!(
+                        "nome de arquivo inválido para artefato `{}`",
+                        path.display()
+                    )
+                })?
+                .to_string();
+            let artifact_bytes = fs::read(path)
+                .with_context(|| format!("não foi possível ler o artefato `{}`", path.display()))?;
+            artifact_inputs.push(OvbArtifactInput {
+                name,
+                bytes: artifact_bytes,
+            });
+        }
+
+        let policy_cbor =
+            match policy {
+                Some(p) => Some(fs::read(p).with_context(|| {
+                    format!("não foi possível ler a política `{}`", p.display())
+                })?),
+                None => None,
+            };
+
+        let wasm_bytes = match wasm {
+            Some(w) => Some(fs::read(w).with_context(|| {
+                format!("não foi possível ler o binário WASM `{}`", w.display())
+            })?),
+            None => None,
+        };
+
+        let spec = OvbBundleSpec {
+            signing_key_bytes,
+            artifacts: artifact_inputs,
+            receipts: Vec::new(),
+            embed_artifacts,
+            policy_cbor,
+            wasm_bytes,
+        };
+        build_ovb_bundle(&spec)
+            .map_err(|e| anyhow::anyhow!("falha ao construir pacote .ovb: {e}"))?
+    } else {
+        build_demo_ovb_bundle(receipts, seed)
+            .map_err(|e| anyhow::anyhow!("falha ao construir pacote .ovb: {e}"))?
+    };
+
+    fs::write(output, &bytes)
+        .with_context(|| format!("não foi possível escrever o pacote `{}`", output.display()))?;
+    let report = verify_ovb_bundle(&bytes);
+    println!(
+        "Pacote .ovb exportado: {} ({} bytes, {} recibos, {}/{} passos verificados)",
+        output.display(),
+        bytes.len(),
+        report.metadata.receipt_count,
+        report.passed_checks,
+        report.total_checks
+    );
+    if let Some(id) = &report.metadata.bundle_id {
+        println!("Bundle ID: blake3:{id}");
+    }
+    if let Some(root) = &report.metadata.mmr_root {
+        println!("Raiz MMR:  mmr:{root}");
+    }
+    Ok(ExitCode::from(if report.ok { EXIT_OK } else { EXIT_FAIL }))
+}
+
+fn run_verify_ovb_batch(
+    bundles: &[PathBuf],
+    json: bool,
+    verbose: bool,
+    fail_fast: bool,
+) -> Result<ExitCode> {
+    if bundles.len() == 1 {
+        return run_verify_ovb(&bundles[0], json, verbose);
+    }
+
+    let mut passed = 0usize;
+    let mut failed = 0usize;
+    let mut results = Vec::with_capacity(bundles.len());
+
+    for bundle in bundles {
+        match fs::read(bundle) {
+            Ok(bytes) => {
+                let report = verify_ovb_bundle(&bytes);
+                let item_ok = report.ok;
+                let item_error = report.error.clone();
+                if item_ok {
+                    passed += 1;
+                } else {
+                    failed += 1;
+                }
+                if !json {
+                    print_ovb_report(bundle, &report, verbose);
+                    println!();
+                }
+                results.push(serde_json::json!({
+                    "path": bundle.display().to_string(),
+                    "ok": item_ok,
+                    "report": report,
+                    "error": item_error,
+                }));
+                if !item_ok && fail_fast {
+                    break;
+                }
+            }
+            Err(err) => {
+                failed += 1;
+                let msg = format!(
+                    "não foi possível ler o pacote `{}`: {err}",
+                    bundle.display()
+                );
+                if !json {
+                    eprintln!("arkhe: {msg}");
+                }
+                results.push(serde_json::json!({
+                    "path": bundle.display().to_string(),
+                    "ok": false,
+                    "report": serde_json::Value::Null,
+                    "error": msg,
+                }));
+                if fail_fast {
+                    break;
+                }
+            }
+        }
+    }
+
+    let total = results.len();
+    let all_ok = failed == 0 && passed == bundles.len();
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "ok": all_ok,
+                "total": total,
+                "passed": passed,
+                "failed": failed,
+                "results": results,
+            }))?
+        );
+    } else {
+        println!(
+            "Resumo em lote: {} · {}/{} pacotes válidos ({} falhas)",
+            if all_ok { "PASS" } else { "FAIL" },
+            passed,
+            total,
+            failed
+        );
+    }
+
+    Ok(ExitCode::from(if all_ok { EXIT_OK } else { EXIT_FAIL }))
 }
 
 fn run_verify_ovb(bundle: &Path, json: bool, verbose: bool) -> Result<ExitCode> {
