@@ -1,4 +1,4 @@
-import { useLocale } from '@arkhe/ui';
+import { HiddenFileTrigger, useLocale } from '@arkhe/ui';
 import {
   AlertCircle,
   AlertTriangle,
@@ -72,7 +72,6 @@ export function OvbVerifierPanel({ wasm }: OvbVerifierPanelProps) {
   const [isDraggingOvb, setIsDraggingOvb] = useState(false);
 
   const mountedRef = useRef(true);
-  const ovbFileInputRef = useRef<HTMLInputElement | null>(null);
   const ovbVerifySeqRef = useRef(0);
 
   useEffect(() => {
@@ -259,7 +258,9 @@ export function OvbVerifierPanel({ wasm }: OvbVerifierPanelProps) {
               ref={ovbFileInputRef}
               type="file"
               accept=".ovb,.zip,application/zip"
-              className="app__sr-only"
+              tabIndex={-1}
+              aria-hidden="true"
+              className="hidden"
               aria-label={catalog.app.ovb.loadAnotherButton}
               onChange={onOvbInputChange}
             />
