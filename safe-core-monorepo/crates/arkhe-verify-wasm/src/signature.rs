@@ -63,8 +63,8 @@ pub fn verify_ml_dsa_65_with_key(
         .try_into()
         .map_err(|_| VerifyError::InvalidSignature)?;
 
-    let pk = ml_dsa_65::PublicKey::try_from_bytes(pk_arr)
-        .map_err(|_| VerifyError::InvalidPublicKey)?;
+    let pk =
+        ml_dsa_65::PublicKey::try_from_bytes(pk_arr).map_err(|_| VerifyError::InvalidPublicKey)?;
     if pk.verify(message, &sig_arr, &[]) {
         Ok(())
     } else {

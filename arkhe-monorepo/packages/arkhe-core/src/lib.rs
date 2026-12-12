@@ -19,7 +19,10 @@ pub struct State {
 
 impl State {
     pub fn genesis() -> Self {
-        Self { tick: 0, phi_milli: 0 }
+        Self {
+            tick: 0,
+            phi_milli: 0,
+        }
     }
 
     pub fn phi(&self) -> f64 {

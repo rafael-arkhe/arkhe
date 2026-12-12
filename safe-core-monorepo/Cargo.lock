@@ -327,6 +327,7 @@ name = "arkhe-evidence"
 version = "0.1.0"
 dependencies = [
  "arkhe-core",
+ "arkhe-mmr",
  "async-trait",
  "blake3",
  "fips204",
@@ -685,14 +686,13 @@ dependencies = [
  "arkhe-verify-primitives",
  "base64 0.22.1",
  "blake3",
- "ct-merkle",
  "ed25519-dalek",
  "fips204",
  "getrandom 0.2.17",
  "hex",
  "serde",
  "serde_json",
- "sha2 0.11.0",
+ "sha2 0.10.9",
  "subtle",
  "thiserror 1.0.69",
  "wasm-bindgen",

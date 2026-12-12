@@ -94,17 +94,20 @@ impl TrustRoot {
         for entry in raw {
             let bytes = decode_hex(&entry)
                 .map_err(|err| VerifyError::InvalidTrustRoot(format!("chave `{entry}`: {err}")))?;
-            if bytes.len() == PUBLIC_KEY_HEX_LEN {
-                let mut fixed = [0u8; PUBLIC_KEY_HEX_LEN];
-                fixed.copy_from_slice(&bytes);
-                ed25519_keys.insert(fixed);
-            } else if bytes.len() == ML_DSA_65_PK_LEN {
-                ml_dsa_65_keys.insert(bytes);
-            } else {
-                return Err(VerifyError::InvalidTrustRoot(format!(
-                    "chave `{entry}`: esperava {PUBLIC_KEY_HEX_LEN} bytes (Ed25519) ou {ML_DSA_65_PK_LEN} bytes (ML-DSA-65), recebeu {}",
-                    bytes.len()
-                )));
+            match bytes.len() {
+                PUBLIC_KEY_HEX_LEN => {
+                    let mut fixed = [0u8; PUBLIC_KEY_HEX_LEN];
+                    fixed.copy_from_slice(&bytes);
+                    ed25519_keys.insert(fixed);
+                }
+                ML_DSA_65_PK_LEN => {
+                    ml_dsa_65_keys.insert(bytes);
+                }
+                actual => {
+                    return Err(VerifyError::InvalidTrustRoot(format!(
+                        "chave `{entry}`: tamanho inválido ({actual} bytes; esperava {PUBLIC_KEY_HEX_LEN} bytes para Ed25519 ou {ML_DSA_65_PK_LEN} bytes para ML-DSA-65)"
+                    )));
+                }
             }
         }
         Ok(Self {

@@ -86,7 +86,8 @@ impl TrustRoot {
 
     /// Fixa uma [`ml_dsa_65::PublicKey`] no trust root.
     pub fn with_ml_dsa_65_public_key(mut self, key: &ml_dsa_65::PublicKey) -> Self {
-        self.ml_dsa_65_keys.insert(key.clone().into_bytes().to_vec());
+        self.ml_dsa_65_keys
+            .insert(key.clone().into_bytes().to_vec());
         self
     }
 
@@ -271,8 +272,8 @@ impl Node {
             return Err("key_id vazio no envelope de assinatura".to_string());
         }
         let msg = self.canonical_signing_bytes()?;
-        let pk_bytes =
-            hex::decode(&env.public_key_hex).map_err(|e| format!("public_key_hex inválido: {e}"))?;
+        let pk_bytes = hex::decode(&env.public_key_hex)
+            .map_err(|e| format!("public_key_hex inválido: {e}"))?;
         let sig_bytes =
             hex::decode(&env.signature_hex).map_err(|e| format!("signature_hex inválido: {e}"))?;
 

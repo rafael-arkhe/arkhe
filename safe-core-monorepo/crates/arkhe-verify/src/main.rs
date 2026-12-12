@@ -251,13 +251,7 @@ fn main() -> ExitCode {
 
 fn run(args: &Args, locale: Locale) -> Result<ExitCode> {
     let file_display = args.file.display().to_string();
-    let read_file_err = || {
-        t_fmt_for(
-            locale,
-            "verify.err.read_file",
-            &[("path", &file_display)],
-        )
-    };
+    let read_file_err = || t_fmt_for(locale, "verify.err.read_file", &[("path", &file_display)]);
 
     let mut file = fs::File::open(&args.file).with_context(read_file_err)?;
     let file_len = file.metadata().with_context(read_file_err)?.len();
@@ -313,11 +307,10 @@ fn run(args: &Args, locale: Locale) -> Result<ExitCode> {
             .with_context(read_file_err)?;
 
             if report.link.is_none() {
-                let cause = report
-                    .attestation
-                    .error
-                    .clone()
-                    .unwrap_or_else(|| t_for(locale, "verify.err.no_pipeline_cause").to_string());
+                let cause =
+                    report.attestation.error.clone().unwrap_or_else(|| {
+                        t_for(locale, "verify.err.no_pipeline_cause").to_string()
+                    });
                 let path = args
                     .manifest
                     .as_ref()

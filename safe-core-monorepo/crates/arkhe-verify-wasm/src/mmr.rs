@@ -70,7 +70,9 @@ mod tests {
         )
         .is_err());
 
-        let cons = mmr.generate_consistency_proof(3).expect("consistency proof");
+        let cons = mmr
+            .generate_consistency_proof(3)
+            .expect("consistency proof");
         let cons_json = serde_json::to_string(&cons).expect("serialize");
         assert!(verify_mmr_consistency_v2_inner(
             &hex::encode(root_3),
@@ -80,7 +82,17 @@ mod tests {
         .is_ok());
 
         // Malformed JSON and forged bounds never panic
-        assert!(verify_mmr_inclusion_v2_inner(&hex::encode(leaves[2]), "not json", &hex::encode(root_7)).is_err());
-        assert!(verify_mmr_consistency_v2_inner(&hex::encode(root_3), &hex::encode(root_7), "not json").is_err());
+        assert!(verify_mmr_inclusion_v2_inner(
+            &hex::encode(leaves[2]),
+            "not json",
+            &hex::encode(root_7)
+        )
+        .is_err());
+        assert!(verify_mmr_consistency_v2_inner(
+            &hex::encode(root_3),
+            &hex::encode(root_7),
+            "not json"
+        )
+        .is_err());
     }
 }

@@ -709,7 +709,9 @@ mod tests {
             .expect("assina ml-dsa-65");
 
         graph.append_node(ed_node).expect("aceita Ed25519 fixado");
-        graph.append_node(pqc_node).expect("aceita ML-DSA-65 fixado");
+        graph
+            .append_node(pqc_node)
+            .expect("aceita ML-DSA-65 fixado");
         assert_eq!(graph.verify_chain(), Ok(()));
 
         // Mesmo grafo verificado contra trust root vazio falha
@@ -1129,10 +1131,7 @@ mod tests {
         for (idx, h) in [h0, h1, h2, h3, h4].iter().enumerate() {
             let proof = graph.mmr_inclusion_proof(idx).expect("prova");
             assert_eq!(proof.profile, arkhe_mmr::PROFILE_ID);
-            assert_eq!(
-                WormGraph::verify_mmr_inclusion(h, &proof, &root_5),
-                Ok(())
-            );
+            assert_eq!(WormGraph::verify_mmr_inclusion(h, &proof, &root_5), Ok(()));
         }
 
         let cons = graph.mmr_consistency_proof(3).expect("consistência");

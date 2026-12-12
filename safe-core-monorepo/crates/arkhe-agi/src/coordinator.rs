@@ -24,7 +24,7 @@ use arkhe_inference::{ChatMessage, ChatRole, FinishReason, InferenceEngine, Infe
 use arkhe_orcid::{OrcidClient, OrcidError, OrcidId, OrcidVerification};
 use arkhe_session_evaluator::{SessionEvaluator, SessionTrajectory};
 use std::sync::Arc;
-use tracing::{info, warn};
+use tracing::{error, info, warn};
 
 /// Coordenador AGI — ponto central de orquestração.
 ///
@@ -254,7 +254,7 @@ where
             .append(artifact.canonical_bytes, now.timestamp() as u64)
             .await
             .map_err(|e| {
-                warn!(session = %session_id, error = %e, "Evidential log append failed (fail-closed)");
+                error!(session = %session_id, error = %e, "Evidential log append failed (fail-closed)");
                 arkhe_core::ArkheError::Internal(format!("evidential log failed closed: {e}"))
             })?;
         let geometric_ms = phase_start.elapsed().as_millis() as u64;
@@ -407,13 +407,13 @@ where
     pub async fn provenance_graph(
         &self,
     ) -> Result<TypedGraph<ProvenanceNode, ProvenanceEdge>, ProvenanceError> {
-        let records = self
-            .evidence
-            .all_records()
-            .await
-            .map_err(|e| ProvenanceError::BrokenChain {
-                reason: e.to_string(),
-            })?;
+        let records =
+            self.evidence
+                .all_records()
+                .await
+                .map_err(|e| ProvenanceError::BrokenChain {
+                    reason: e.to_string(),
+                })?;
         provenance_graph::build_from_records(&records)
     }
 
