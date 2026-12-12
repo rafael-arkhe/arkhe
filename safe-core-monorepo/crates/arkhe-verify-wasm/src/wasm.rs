@@ -18,17 +18,16 @@ use wasm_bindgen::prelude::*;
 use crate::attestation::{
     attestation_subject_hex as subject_hex_inner, verify_attestation_inner, AttestationReport,
 };
-use crate::encoding::{decode_hex, TrustRoot, WitnessJson};
+use crate::encoding::{decode_fixed_hex, decode_hex, TrustRoot, WitnessJson};
 use crate::hash::{
     blake3_hex as blake3_hex_inner, sha256_hex as sha256_hex_inner, verify_blake3_inner,
     verify_sha256_inner,
 };
 use crate::merkle::{merkle_root_from_leaves, verify_consistency_inner, verify_inclusion_inner};
-use crate::mmr::{
-    mmr_root_from_leaves, verify_mmr_consistency_inner, verify_mmr_inclusion_inner,
-    MmrConsistencyProof,
+use crate::ovb::{
+    tamper_ovb_receipt_byte_inner, verify_ovb_bundle_inner,
+    verify_ovb_bundle_with_trust_root_inner, OvbVerificationReport,
 };
-use crate::ovb::{tamper_ovb_receipt_byte_inner, verify_ovb_bundle_inner, OvbVerificationReport};
 use crate::quorum::verify_witness_quorum_inner;
 use crate::set::{verify_rekor_set_inner, RekorSetInput};
 use crate::signature::{
@@ -67,7 +66,7 @@ pub fn verify_consistency(
     .is_ok()
 }
 
-/// Confere uma prova de inclusão MMR BLAKE3.
+/// Confere uma prova de inclusão MMR BLAKE3 (`AKG-MMR-v2`, JSON em `proof`).
 #[wasm_bindgen]
 pub fn verify_mmr_inclusion(
     leaf: &[u8],
@@ -76,10 +75,19 @@ pub fn verify_mmr_inclusion(
     proof: &[u8],
     root_hex: &str,
 ) -> bool {
-    verify_mmr_inclusion_inner(leaf, leaf_index, tree_size, proof, root_hex).is_ok()
+    let Ok(expected_root) = decode_fixed_hex::<32>(root_hex) else {
+        return false;
+    };
+    let Ok(parsed) = serde_json::from_slice::<arkhe_mmr::InclusionProof>(proof) else {
+        return false;
+    };
+    if parsed.leaf_index != leaf_index || parsed.total_leaves != tree_size {
+        return false;
+    }
+    arkhe_mmr::verify_inclusion_proof_bytes_checked(leaf, &parsed, &expected_root).is_ok()
 }
 
-/// Confere uma prova de consistência MMR BLAKE3 (JSON de `MmrConsistencyProof`).
+/// Confere uma prova de consistência MMR BLAKE3 (`AKG-MMR-v2`, JSON de `arkhe_mmr::ConsistencyProof`).
 #[wasm_bindgen]
 pub fn verify_mmr_consistency(
     first_size: u64,
@@ -88,20 +96,16 @@ pub fn verify_mmr_consistency(
     second_root_hex: &str,
     proof_json: &str,
 ) -> bool {
-    let Ok(proof) = serde_json::from_str::<MmrConsistencyProof>(proof_json) else {
+    let Ok(proof) = serde_json::from_str::<arkhe_mmr::ConsistencyProof>(proof_json) else {
         return false;
     };
-    verify_mmr_consistency_inner(
-        first_size,
-        second_size,
-        first_root_hex,
-        second_root_hex,
-        &proof,
-    )
-    .is_ok()
+    if proof.old_size != first_size || proof.new_size != second_size {
+        return false;
+    }
+    crate::mmr::verify_mmr_consistency_v2_inner(first_root_hex, second_root_hex, proof_json).is_ok()
 }
 
-/// A raiz MMR BLAKE3 de uma lista de folhas (JSON de strings hex).
+/// A raiz MMR BLAKE3 (`AKG-MMR-v2`) de uma lista de folhas (JSON de strings hex).
 #[wasm_bindgen]
 pub fn mmr_root_hex(leaves_hex_json: &str) -> String {
     let Ok(leaves_hex) = serde_json::from_str::<Vec<String>>(leaves_hex_json) else {
@@ -114,7 +118,8 @@ pub fn mmr_root_hex(leaves_hex_json: &str) -> String {
         };
         leaves.push(leaf);
     }
-    crate::encoding::encode_hex(&mmr_root_from_leaves(&leaves))
+    let mmr = arkhe_mmr::Mmr::from_raw_leaves(&leaves);
+    crate::encoding::encode_hex(&mmr.root())
 }
 
 /// Confere um Rekor `signedEntryTimestamp` (SET) contra um trust root.
@@ -415,6 +420,29 @@ pub fn attestation_subject_hex(attestation_json: &str) -> String {
 #[wasm_bindgen]
 pub fn verify_ovb_bundle(bundle_bytes: &[u8]) -> String {
     render_ovb_report(&verify_ovb_bundle_inner(bundle_bytes))
+}
+
+/// Verifica um pacote `.ovb` (ZIP offline v2) exigindo que a chave pública
+/// ML-DSA-65 do signatário esteja autorizada no `trust_root_json`.
+///
+/// Nunca lança nem entra em pânico: trust root malformado ou chave ausente
+/// devolvem relatório JSON com `ok: false`.
+#[wasm_bindgen]
+pub fn verify_ovb_bundle_with_trust_root(bundle_bytes: &[u8], trust_root_json: &str) -> String {
+    let trust_root = match TrustRoot::parse(trust_root_json) {
+        Ok(tr) => tr,
+        Err(err) => {
+            return format!(
+                "{{\"ok\":false,\"passed_phases\":0,\"total_phases\":10,\"passed_checks\":0,\"total_checks\":0,\"phases\":[],\"metadata\":{{\"format_version\":null,\"bundle_id\":null,\"algorithm\":null,\"mmr_root\":null,\"computed_mmr_root\":null,\"wasm_digest\":null,\"policy_digest\":null,\"receipt_count\":0,\"archive_bytes\":{}}},\"receipts\":[],\"error\":\"trust root inválido: {}\"}}",
+                bundle_bytes.len(),
+                err.to_string().replace('"', "'")
+            );
+        }
+    };
+    render_ovb_report(&verify_ovb_bundle_with_trust_root_inner(
+        bundle_bytes,
+        Some(&trust_root),
+    ))
 }
 
 /// Altera deterministicamente 1 byte no recibo `receipt_index` (0-based) de um

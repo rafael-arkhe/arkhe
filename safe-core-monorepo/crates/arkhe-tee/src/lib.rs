@@ -49,6 +49,7 @@ pub use binding::ProvenanceBinding;
 pub use collateral_cache::{
     load_newest, CachedCollateral, CollateralSource, CollateralValidity, DEFAULT_COLLATERAL_TTL,
 };
+pub use dcap_qvl::QuoteCollateralV3;
 pub use error::{TeeError, TeeResult};
 pub use quote_meta::{parse_tdx_quote, TdReportKind, TdxQuoteMetadata, TEE_TYPE_SGX, TEE_TYPE_TDX};
 pub use report_data::{
@@ -60,8 +61,8 @@ pub use rtmr::{
 };
 pub use types::{Digest32, Digest48, ReportData64};
 pub use verifier::{
-    enforce_strict_collateral, select_collateral, CollateralDecision, QuoteVerification,
-    TdxVerifier,
+    enforce_strict_collateral, select_collateral, select_collateral_with_policy,
+    CollateralDecision, CollateralPolicy, QuoteVerification, TdxVerifier,
 };
 
 /// Microseconds since the Unix epoch, or `0` if the system clock is set before

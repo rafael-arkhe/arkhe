@@ -23,6 +23,7 @@ export interface ErrorMessageEntry {
 }
 
 export interface MessageCatalog {
+  readonly documentTitle: string;
   readonly shell: {
     readonly brand: string;
     readonly modeToggle: {
@@ -83,6 +84,11 @@ export interface MessageCatalog {
     };
   };
   readonly app: {
+    readonly documentTitles: {
+      readonly ovb: string;
+      readonly legacy: string;
+      readonly error: string;
+    };
     readonly shell: {
       readonly runtimeBrowser: string;
       readonly runtimeDesktop: string;
@@ -261,9 +267,12 @@ export interface MessageCatalog {
       readonly reloadButton: string;
     };
     readonly ovb: {
+      readonly skipToMain: string;
       readonly navAriaLabel: string;
       readonly topbarShieldTitle: string;
       readonly navVerifier: string;
+      readonly navTamperLab: string;
+      readonly navLegacyJson: string;
       readonly navSwitchMode: string;
       readonly title: string;
       readonly subtitle: string;
@@ -275,12 +284,18 @@ export interface MessageCatalog {
       readonly switchToOvb: string;
       readonly bundleCardTitle: string;
       readonly bundleFormatTag: string;
+      readonly sampleBadge: string;
+      readonly sampleNotice: (bundleName: string) => string;
+      readonly sampleUploadButton: string;
       readonly dropHint: string;
       readonly receiptsUnit: string;
       readonly reverifyButton: string;
       readonly loadAnotherButton: string;
       readonly resultsTitle: string;
       readonly verifyingLabel: string;
+      readonly verificationFailedBadge: string;
+      readonly checklistUnavailableTitle: string;
+      readonly checklistUnavailableDescription: string;
       readonly verdictPassed: (
         passedPhases: number,
         totalPhases: number,
@@ -293,12 +308,39 @@ export interface MessageCatalog {
         passedChecks: number,
         totalChecks: number,
       ) => string;
+      readonly verdictInvalidFormat: (
+        passedPhases: number,
+        totalPhases: number,
+        passedChecks: number,
+        totalChecks: number,
+      ) => string;
+      readonly verdictPolicyFailed: (
+        passedPhases: number,
+        totalPhases: number,
+        passedChecks: number,
+        totalChecks: number,
+      ) => string;
+      readonly phases: {
+        readonly zip_parse: string;
+        readonly manifest_cbor: string;
+        readonly mldsa65_signature: string;
+        readonly bundle_id: string;
+        readonly file_integrity: string;
+        readonly wasm_digest: string;
+        readonly execution_policy: string;
+        readonly afir_receipts: string;
+        readonly mmr_consistency: string;
+        readonly final_verdict: string;
+      };
       readonly phasePassed: string;
       readonly phaseFailed: string;
       readonly phaseRejected: string;
       readonly phaseAfirReceipts: (receiptCount: number) => string;
       readonly tamperTitle: string;
-      readonly tamperDescription: string;
+      readonly tamperDescription: (receiptNumber: string) => string;
+      readonly tamperReceiptSelectLabel: string;
+      readonly tamperEmptyReceipts: string;
+      readonly tamperLabBundleSummaryLabel: string;
       readonly tamperReceiptLabel: (receiptNumber: string) => string;
       readonly tamperByteAltered: string;
       readonly tamperFailedError: string;
@@ -308,6 +350,36 @@ export interface MessageCatalog {
       readonly metadataBundleId: string;
       readonly metadataAlgorithm: string;
       readonly metadataMmrRoot: string;
+      readonly metadataComputedMmrRoot: string;
+      readonly metadataComputedMmrMismatch: string;
+      readonly metadataWasmDigest: string;
+      readonly metadataPolicyDigest: string;
+      readonly metadataFormatVersion: string;
+      readonly metadataReceiptCount: string;
+      readonly metadataArchiveBytes: string;
+      readonly metadataReceipts: string;
+      readonly metadataReceiptsVerified: (count: number) => string;
+      readonly openTamperLabLink: string;
+      readonly expandAllButton: string;
+      readonly collapseAllButton: string;
+      readonly copyJsonButton: string;
+      readonly copyJsonCopied: string;
+      readonly exportJsonButton: string;
+      readonly jsonCopiedAnnouncement: string;
+      readonly jsonExportedAnnouncement: (filename: string) => string;
+      readonly copyFailedAnnouncement: string;
+      readonly checkPassed: string;
+      readonly checkFailed: string;
+      readonly noChecksInPhase: string;
+      readonly receiptsSectionSummary: (shown: number, total: number) => string;
+      readonly receiptsFailedOnlyLabel: string;
+      readonly receiptsAllPassedEmpty: string;
+      readonly receiptExpectedLabel: string;
+      readonly receiptActualLabel: string;
+      readonly copyDigestAriaLabel: (label: string) => string;
+      readonly copiedAnnouncement: (label: string) => string;
+      readonly revealFullValueAriaLabel: (label: string) => string;
+      readonly hideFullValueAriaLabel: (label: string) => string;
       readonly invalidFileError: string;
       readonly legacySubtitle: string;
     };
@@ -346,6 +418,27 @@ export interface MessageCatalog {
     readonly importErrors: {
       readonly fileTooLarge: (fileName: string) => string;
       readonly readFailed: (fileName: string) => string;
+    };
+    readonly picker: {
+      readonly profileLabel: string;
+      readonly builtInBadge: string;
+      readonly customBadge: string;
+      readonly importButton: string;
+      readonly exportButton: string;
+      readonly renameButton: string;
+      readonly deleteButton: string;
+      readonly saveAsProfileButton: string;
+      readonly updateProfileButton: string;
+      readonly saveButton: string;
+      readonly cancelButton: string;
+      readonly profileNameLabel: string;
+      readonly profileNamePlaceholder: string;
+      readonly validatingKeys: string;
+      readonly validKeysCount: (count: number) => string;
+      readonly invalidTrustRoot: string;
+      readonly importValidationFailed: string;
+      readonly emptyNameError: string;
+      readonly dropzoneSavePrompt: (suggestedName: string) => string;
     };
   };
   readonly errors: {

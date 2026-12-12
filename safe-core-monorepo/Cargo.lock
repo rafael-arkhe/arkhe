@@ -274,6 +274,7 @@ dependencies = [
  "anyhow",
  "arkhe-verify",
  "clap",
+ "serde",
  "serde_json",
  "tempfile",
 ]
@@ -295,6 +296,7 @@ dependencies = [
 name = "arkhe-crypto-pqc"
 version = "0.1.0"
 dependencies = [
+ "arkhe-verify-primitives",
  "blake3",
  "ed25519-dalek",
  "fips203",
@@ -324,6 +326,7 @@ version = "0.1.0"
 dependencies = [
  "arkhe-core",
  "arkhe-mmr",
+ "arkhe-verify-primitives",
  "async-trait",
  "blake3",
  "fips204",
@@ -437,6 +440,7 @@ dependencies = [
  "base64 0.22.1",
  "ct-merkle",
  "ed25519-dalek",
+ "fips204",
  "rmcp",
  "schemars 1.2.1",
  "serde",
@@ -615,20 +619,25 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "arkhe-core",
+ "arkhe-crypto-pqc",
  "arkhe-l10n",
+ "arkhe-tee",
  "arkhe-verify-primitives",
  "arkhe-verify-wasm",
  "base64 0.22.1",
  "clap",
  "ed25519-dalek",
+ "fips204",
  "mockito",
  "reqwest 0.13.4",
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "tempfile",
  "thiserror 1.0.69",
  "tokio",
  "tracing",
+ "zeroize",
 ]
 
 [[package]]
@@ -636,6 +645,7 @@ name = "arkhe-verify-primitives"
 version = "0.1.0"
 dependencies = [
  "ed25519-dalek",
+ "fips204",
  "hex",
  "sha2 0.10.9",
 ]
@@ -683,6 +693,7 @@ dependencies = [
  "arkhe-core",
  "arkhe-evidence",
  "arkhe-mmr",
+ "arkhe-verify-primitives",
  "ed25519-dalek",
  "fips204",
  "hex",
