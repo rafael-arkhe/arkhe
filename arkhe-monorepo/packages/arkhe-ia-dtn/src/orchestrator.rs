@@ -116,8 +116,18 @@ impl Orchestrator {
 
         // Inicializa o banco de evidências com algumas entradas padrão
         let mut aud = auditor;
-        aud.add_evidence("Sistema operacional validado", EvidenceStatus::Compiled, Some("kernel.bin"), 0);
-        aud.add_evidence("CGR implementado", EvidenceStatus::Compiled, Some("cgr.rs"), 0);
+        aud.add_evidence(
+            "Sistema operacional validado",
+            EvidenceStatus::Compiled,
+            Some("kernel.bin"),
+            0,
+        );
+        aud.add_evidence(
+            "CGR implementado",
+            EvidenceStatus::Compiled,
+            Some("cgr.rs"),
+            0,
+        );
 
         Self {
             config,
@@ -149,7 +159,10 @@ impl Orchestrator {
         self.contact_plan.update_edge_states(sim_time);
 
         // 3. Auditoria epistémica (baseada em eventos, P18)
-        if self.event_counter % self.config.audit_interval_events == 0 {
+        if self
+            .event_counter
+            .is_multiple_of(self.config.audit_interval_events)
+        {
             self.run_epistemic_audit();
         }
 
@@ -210,7 +223,8 @@ impl Orchestrator {
                 self.reconnect_attempt = attempt;
                 // Tenta reconectar com backoff adaptativo (P17)
                 let backoff = self.calculate_reconnect_backoff(attempt);
-                self.history.push_back(format!("Reconnect scheduled in {}s", backoff));
+                self.history
+                    .push_back(format!("Reconnect scheduled in {}s", backoff));
                 self.discovery.scan_frequencies.clear();
                 // Inicia nova varredura
                 self.discovery.add_frequency(2_400_000_000);
@@ -251,7 +265,12 @@ impl Orchestrator {
     /// **P16 FIX**: Se integridade baixa, ativa SafeCgr (não aumenta exploração).
     fn run_epistemic_audit(&mut self) {
         // Coleta histórico recente
-        let history_text = self.history.iter().map(|s| s.as_str()).collect::<Vec<_>>().join("\n");
+        let history_text = self
+            .history
+            .iter()
+            .map(|s| s.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
         if let Some(result) = self.auditor.audit_text(&history_text) {
             // Adiciona evidência
             self.auditor.add_evidence(
@@ -266,9 +285,13 @@ impl Orchestrator {
                 self.activate_fail_closed();
             } else {
                 // Se estava em SafeCgr e integridade melhorou, reativa modo normal
-                if self.mode == OrchestratorMode::SafeCgr && result.integrity > self.auditor.integrity_threshold + 0.1 {
+                if self.mode == OrchestratorMode::SafeCgr
+                    && result.integrity > self.auditor.integrity_threshold + 0.1
+                {
                     self.mode = OrchestratorMode::Normal;
-                    self.history.push_back("Epistemic integrity restored, returning to Normal mode".to_string());
+                    self.history.push_back(
+                        "Epistemic integrity restored, returning to Normal mode".to_string(),
+                    );
                 }
             }
         }
@@ -277,7 +300,8 @@ impl Orchestrator {
     /// Ativa fail‑closed.
     fn activate_fail_closed(&mut self) {
         self.mode = OrchestratorMode::SafeCgr;
-        self.history.push_back("EPISTEMIC FAIL-CLOSED ACTIVATED — reverting to CGR".to_string());
+        self.history
+            .push_back("EPISTEMIC FAIL-CLOSED ACTIVATED — reverting to CGR".to_string());
         // Isola bundles críticos (não os envia)
         self.buffer.retain(|_| false);
     }
@@ -298,7 +322,10 @@ impl Orchestrator {
             }
             OrchestratorMode::SafeCgr => {
                 // Fallback para CGR
-                if let Some(path) = self.contact_plan.find_path(self.current_node, self.destination, sim_time, 1024) {
+                if let Some(path) =
+                    self.contact_plan
+                        .find_path(self.current_node, self.destination, sim_time, 1024)
+                {
                     if path.len() > 1 {
                         OrchestratorAction::Forward(path[1])
                     } else {
@@ -311,9 +338,7 @@ impl Orchestrator {
                     OrchestratorAction::Reconnect(backoff)
                 }
             }
-            OrchestratorMode::Isolated => {
-                OrchestratorAction::NoOp
-            }
+            OrchestratorMode::Isolated => OrchestratorAction::NoOp,
             OrchestratorMode::Optical => {
                 // Modo óptico: prioriza FEC + QR quando há enlace de luz.
                 // Se não houver payload para transmitir, cai em NoOp.
@@ -354,7 +379,8 @@ impl Orchestrator {
                 self.q_agent.update(state, *node, reward, next_state, &[0]);
             }
             OrchestratorAction::Reconnect(backoff_sec) => {
-                self.history.push_back(format!("Reconnect attempt in {}s", backoff_sec));
+                self.history
+                    .push_back(format!("Reconnect attempt in {}s", backoff_sec));
             }
             OrchestratorAction::NoOp => {}
         }
@@ -407,7 +433,8 @@ impl Orchestrator {
     /// Ativa o modo isolado (não envia bundles críticos).
     pub fn activate_isolation(&mut self) {
         self.mode = OrchestratorMode::Isolated;
-        self.history.push_back("ISOLATION MODE ACTIVATED".to_string());
+        self.history
+            .push_back("ISOLATION MODE ACTIVATED".to_string());
     }
 
     /// Retorna estatísticas do orquestrador.
@@ -482,7 +509,11 @@ mod tests {
             distance_ly: 0.5,
             data_rate_bps: 1_000_000.0,
             packet_loss: 0.01,
-            contacts: vec![crate::cgr::ContactWindow { start: 0.0, end: 1e9, period: 0.0 }],
+            contacts: vec![crate::cgr::ContactWindow {
+                start: 0.0,
+                end: 1e9,
+                period: 0.0,
+            }],
             active: false,
         });
         plan.update_edge_states(0.0);
@@ -500,17 +531,17 @@ mod tests {
         let action = orch.step(None, 0.0);
         // Deve retornar Forward para o nó 1 (vizinho ativo)
         // ou NoOp se não houver contato ativo
-        match action {
-            OrchestratorAction::Forward(node) => {
-                assert!(node == 1 || node == 0);
-            }
-            _ => {}
+        if let OrchestratorAction::Forward(node) = action {
+            assert!(node == 1 || node == 0);
         }
 
         // Simula recebimento de bundle
         let bundle_data = b"test data";
         orch.step(
-            Some(OrchestratorEvent::BundleReceived(bundle_data.to_vec(), "dtn://src.dsn/".to_string())),
+            Some(OrchestratorEvent::BundleReceived(
+                bundle_data.to_vec(),
+                "dtn://src.dsn/".to_string(),
+            )),
             0.0,
         );
         assert!(!orch.buffer.is_empty());

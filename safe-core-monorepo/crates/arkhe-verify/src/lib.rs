@@ -105,8 +105,9 @@ pub use calibration::{CalibratedDecision, CalibrationError, CalibrationMetadata,
 pub use error::RekorError;
 pub use facade::{
     attestation_subject, tamper_ovb_receipt_byte, verify_attestation, verify_blake3,
-    verify_consistency, verify_inclusion, verify_mmr_consistency, verify_mmr_inclusion,
-    verify_ovb_bundle, verify_rekor_set, verify_sha256, verify_signature, verify_witness_quorum,
+    verify_consistency, verify_inclusion, verify_ml_dsa_65, verify_ml_dsa_65_with_context,
+    verify_mmr_consistency, verify_mmr_inclusion, verify_ovb_bundle, verify_rekor_set,
+    verify_sha256, verify_signature, verify_signature_for_suite, verify_witness_quorum,
 };
 pub use gguf::{
     model_digest, model_digest_reader, parse_header, verify_model_attestation,
@@ -163,6 +164,9 @@ pub use arkhe_verify_wasm::VerifyError;
 /// reexporta os tipos, e os codificadores vêm com eles. É a mesma convenção da
 /// casca wasm; ver o módulo `encoding` do core.
 pub use arkhe_verify_wasm::encoding;
+
+/// Auxiliares pós-quânticos ML-DSA-65 (FIPS 204), reexportados do core.
+pub use arkhe_verify_wasm::pqc;
 
 /// A raiz Merkle RFC 6962 de uma lista de folhas, do core.
 ///
