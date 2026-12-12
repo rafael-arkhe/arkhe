@@ -9,6 +9,7 @@
 import type { MessageCatalog } from './types';
 
 export const PT_PT: MessageCatalog = {
+  documentTitle: 'Arkhe — Verificação de atestações',
   shell: {
     brand: 'ARKHE // OS',
     modeToggle: {
@@ -31,6 +32,7 @@ export const PT_PT: MessageCatalog = {
       },
     },
     topNav: {
+      skipToMain: 'Ir para o conteúdo principal',
       searchAriaLabel: 'Pesquisar no registo',
       mobileSearchAriaLabel: 'Pesquisar no sistema',
       searchPlaceholder: 'Pesquisar no registo…',
@@ -69,6 +71,11 @@ export const PT_PT: MessageCatalog = {
     },
   },
   app: {
+    documentTitles: {
+      ovb: 'Verificação Local (.ovb) — Arkhe',
+      legacy: 'Atestação JSON legada — Arkhe',
+      error: 'Erro inesperado — Arkhe',
+    },
     shell: {
       runtimeBrowser: 'Motor WebAssembly',
       runtimeDesktop: 'Ambiente de trabalho',
@@ -248,10 +255,31 @@ export const PT_PT: MessageCatalog = {
       installedBadge: 'Instalada',
       installedRestartNotice: (version: string) =>
         `Actualização para a versão ${version} instalada. Reinicie a aplicação manualmente para executar a nova versão.`,
+      restartNowButton: 'Reiniciar agora',
+      restartingLabel: 'A reiniciar…',
+      restartFailedNotice:
+        'Não foi possível reiniciar automaticamente. Reinicie a aplicação manualmente para executar a nova versão.',
       installFailedTitle: 'Não foi possível instalar a actualização',
       installFailedDetailsAriaLabel: 'Detalhes técnicos — instalação da actualização',
       installUnavailable:
         'A instalação de actualizações só está disponível na aplicação de ambiente de trabalho.',
+    },
+    updatesDrawer: {
+      topbarLabel: (version: string) => `v${version}`,
+      topbarAvailableLabel: (version: string) => `v${version} · Actualização disponível`,
+      topbarAriaLabel: (version: string, available: boolean) =>
+        available
+          ? `Versão ${version}, actualização disponível. Abrir painel de actualizações`
+          : `Versão ${version}. Abrir painel de actualizações`,
+      subtitleDesktop: (version: string) => `Aplicação de ambiente de trabalho · v${version}`,
+      subtitleBrowser: (version: string) => `Navegador · v${version}`,
+      closeAriaLabel: 'Fechar painel de actualizações',
+      checkOnStartupLabel: 'Procurar actualizações ao iniciar',
+      checkNowButton: 'Verificar agora',
+      idleTitle: 'Verificação manual sob pedido',
+      idleDescription:
+        'Nenhuma ligação de rede é feita automaticamente. Prima Verificar agora ou active a opção ao iniciar para consultar novas versões.',
+      releaseNotesLabel: 'Notas da versão',
     },
     technicalDetails: {
       toggleLabel: 'Detalhes técnicos',
@@ -266,26 +294,42 @@ export const PT_PT: MessageCatalog = {
       reloadButton: 'Recarregar aplicação',
     },
     ovb: {
+      skipToMain: 'Saltar para o conteúdo principal',
       navAriaLabel: 'Modos de verificação',
       topbarShieldTitle: 'Verificação criptográfica local',
       navVerifier: 'Verificador Local',
+      navTamperLab: 'Laboratório de Adulteração',
+      navLegacyJson: 'JSON Legado',
       navSwitchMode: 'Alternar Modo',
       title: 'Verificação Local Arkhe',
-      subtitle: 'Verificação criptográfica local em WebAssembly sem chamadas a servidores.',
-      wasmReady: 'verificador WASM: pronto',
-      wasmLoading: 'verificador WASM: a carregar',
-      wasmFailed: 'verificador WASM: indisponível',
+      subtitle: 'Verificação criptográfica local no seu dispositivo sem chamadas a servidores.',
+      wasmReady: 'Verificador local: pronto',
+      wasmLoading: 'Verificador local: a carregar',
+      wasmFailed: 'Verificador local: indisponível',
       pqcBadge: 'ML-DSA-65 + MMR',
       switchToLegacy: 'Atestação JSON legada',
       switchToOvb: 'Voltar ao verificador .ovb',
       bundleCardTitle: 'Pacote de Verificação Local (.ovb)',
       bundleFormatTag: 'formato v2 · execução local',
+      emptyTitle: 'Arraste um pacote .ovb aqui para verificar',
+      emptyHint:
+        'Seleccione um ficheiro .ovb local ou carregue o pacote de exemplo para testar a verificação local.',
+      selectBundleButton: 'Seleccionar ficheiro .ovb',
+      trySampleButton: 'Testar pacote de exemplo',
+      sampleBadge: 'Pacote de exemplo',
+      sampleNotice: (bundleName: string) =>
+        `A apresentar pacote de exemplo pré-carregado (${bundleName}). Carregue o seu próprio ficheiro .ovb para auditar dados de produção.`,
+      sampleUploadButton: 'Carregar o seu .ovb',
       dropHint: 'Arraste outro ficheiro .ovb para esta área ou utilize os controlos ao lado',
       receiptsUnit: 'recibos',
       reverifyButton: 'Re-verificar pacote',
       loadAnotherButton: 'Carregar outro .ovb',
       resultsTitle: 'Resultado da Verificação',
-      verifyingLabel: 'A verificar pacote em segundo plano…',
+      verifyingLabel: 'A verificar pacote localmente…',
+      verificationFailedBadge: 'Verificação falhou',
+      checklistUnavailableTitle: 'Lista de verificação indisponível para este pacote',
+      checklistUnavailableDescription:
+        'Corrija o erro do pacote acima ou carregue outro ficheiro .ovb para executar todas as 10 fases de verificação.',
       verdictPassed: (
         passedPhases: number,
         totalPhases: number,
@@ -300,24 +344,167 @@ export const PT_PT: MessageCatalog = {
         totalChecks: number,
       ) =>
         `Adulteração detetada · ${passedPhases}/${totalPhases} fases (${passedChecks}/${totalChecks} passos)`,
+      verdictInvalidFormat: (
+        passedPhases: number,
+        totalPhases: number,
+        passedChecks: number,
+        totalChecks: number,
+      ) =>
+        `Formato de ficheiro inválido · ${passedPhases}/${totalPhases} fases (${passedChecks}/${totalChecks} passos)`,
+      verdictPolicyViolation: (
+        passedPhases: number,
+        totalPhases: number,
+        passedChecks: number,
+        totalChecks: number,
+      ) =>
+        `Violação de política · ${passedPhases}/${totalPhases} fases (${passedChecks}/${totalChecks} passos)`,
+      verdicts: {
+        verified: {
+          title: 'Pacote verificado',
+          description:
+            'Todas as 10 fases de verificação foram aprovadas. Assinaturas criptográficas, resumos de ficheiros e a prova de consistência MMR estão íntegros.',
+        },
+        invalid_format: {
+          title: 'Formato de ficheiro inválido (não é adulteração)',
+          description:
+            'Este ficheiro não pôde ser lido como um pacote .ovb válido. Verifique se o ficheiro está completo e tente carregá-lo novamente.',
+        },
+        policy_violation: {
+          title: 'Violação de política de execução',
+          description:
+            'O ficheiro pôde ser lido, mas não cumpre as regras obrigatórias de política de execução ou o resumo fixado do verificador.',
+        },
+        integrity_violation: {
+          title: 'Adulteração detetada',
+          description:
+            'Uma ou mais verificações criptográficas falharam. O conteúdo do pacote, as assinaturas ou a prova de consistência MMR não conferem com o manifesto selado.',
+        },
+      },
+      phases: {
+        zip_parse: '1. Leitura do ficheiro ZIP',
+        manifest_cbor: '2. Manifesto CBOR',
+        mldsa65_signature: '3. Assinatura ML-DSA-65',
+        bundle_id: '4. Identificador do pacote (BLAKE3)',
+        file_integrity: '5. Integridade de ficheiros',
+        wasm_digest: '6. Resumo fixado do verificador',
+        execution_policy: '7. Política de execução',
+        afir_receipts: '8. Recibos AFiR',
+        mmr_consistency: '9. Prova de consistência MMR',
+        final_verdict: '10. Veredito final',
+      },
       phasePassed: 'confere',
       phaseFailed: 'falhou',
       phaseRejected: 'rejeitado',
       phaseAfirReceipts: (receiptCount: number) => `8. Recibos AFiR (${receiptCount})`,
       tamperTitle: 'Teste de Adulteração',
-      tamperDescription:
-        'Injecta uma modificação determinística de 1 byte no conteúdo do recibo #04 em memória para demonstrar a detecção imediata de adulteração pelo verificador WASM.',
+      tamperCollapsedHint: 'Sandbox opcional · recolhido',
+      tamperExpandedHint: 'Sandbox opcional · expandido',
+      tamperDescription: (receiptNumber: string) =>
+        `Injecta uma modificação determinística de 1 byte no conteúdo do recibo #${receiptNumber} em memória para demonstrar a detecção imediata de adulteração pelo verificador local.`,
+      tamperReceiptSelectLabel: 'Recibo alvo',
+      tamperNoReceiptsNotice:
+        'Este pacote não contém recibos AFiR; a simulação de adulteração de 1 byte está desactivada.',
+      tamperEmptyReceipts:
+        'Este pacote não contém recibos AFiR para adulteração. Carregue um pacote com pelo menos um recibo para executar a simulação de 1 byte.',
+      tamperLabBundleSummaryLabel: 'Pacote ativo em memória',
       tamperReceiptLabel: (receiptNumber: string) => `recibo #${receiptNumber}`,
       tamperByteAltered: ' (1 byte alterado)',
       tamperFailedError: 'Não foi possível adulterar o recibo alvo neste pacote.',
       tamperButton: 'Simular alteração de 1 byte',
       restoreButton: 'Restaurar pacote original',
+      restoreDemoButton: 'Restaurar pacote de demonstração',
+      multiFileNotice: (loadedName: string, ignoredCount: number) =>
+        `${loadedName} carregado. ${
+          ignoredCount === 1
+            ? '1 ficheiro extra foi ignorado'
+            : `${ignoredCount} ficheiros extras foram ignorados`
+        } porque apenas um pacote .ovb pode ser verificado de cada vez.`,
+      errorDetailsAriaLabel: 'Detalhes técnicos — verificação .ovb',
       metadataTitle: 'Metadados Criptográficos',
       metadataBundleId: 'Identificador do pacote',
       metadataAlgorithm: 'Algoritmo',
       metadataMmrRoot: 'Raiz MMR',
+      metadataComputedMmrRoot: 'Raiz MMR calculada',
+      metadataComputedMmrMismatch: 'divergente',
+      metadataWasmDigest: 'Resumo do módulo',
+      metadataPolicyDigest: 'Resumo da política',
+      metadataFormatVersion: 'Versão do formato',
+      metadataReceiptCount: 'Número de recibos',
+      metadataArchiveBytes: 'Tamanho do pacote',
+      metadataReceipts: 'Recibos',
+      metadataReceiptsVerified: (count: number) => `${count} verificados`,
+      openTamperLabLink: 'Testar detecção no Laboratório de Adulteração →',
+      expandAllButton: 'Expandir tudo',
+      collapseAllButton: 'Recolher tudo',
+      copyJsonButton: 'Copiar JSON',
+      copyJsonCopied: 'Copiado',
+      exportJsonButton: 'Exportar JSON',
+      jsonCopiedAnnouncement: 'Relatório JSON de verificação copiado para a área de transferência.',
+      jsonExportedAnnouncement: (filename: string) =>
+        `Relatório de verificação exportado como ${filename}.`,
+      copyFailedAnnouncement: 'Não foi possível copiar o valor para a área de transferência.',
+      checkPassed: 'confere',
+      checkFailed: 'falhou',
+      noChecksInPhase: 'Nenhum passo individual registado nesta fase.',
+      receiptsSectionSummary: (shown: number, total: number) =>
+        `A mostrar ${shown} de ${total} recibos`,
+      receiptsFailedOnlyLabel: 'Apenas falhas',
+      receiptsAllPassedEmpty: 'Todos os recibos passaram na verificação.',
+      receiptExpectedLabel: 'Esperado',
+      receiptActualLabel: 'Obtido',
+      copyDigestAriaLabel: (label: string) => `Copiar ${label}`,
+      copiedAnnouncement: (label: string) => `${label} copiado para a área de transferência.`,
+      revealFullValueAriaLabel: (label: string) => `Mostrar valor completo de ${label}`,
+      hideFullValueAriaLabel: (label: string) => `Ocultar valor completo de ${label}`,
       invalidFileError: 'Seleccione um ficheiro .ovb ou .zip válido (máx. 32 MB).',
       legacySubtitle: 'SHA-256 · Ed25519 · RFC 6962 · Quórum',
+      tabsAriaLabel: 'Secções da consola de auditoria',
+      tabPhases: (passedPhases: number, totalPhases: number) =>
+        `Fases (${passedPhases}/${totalPhases})`,
+      tabReceipts: (receiptCount: number) => `Recibos (${receiptCount})`,
+      tabMetadata: 'Metadados',
+      tabRawJson: 'JSON Bruto',
+      exportJsonButton: 'Exportar JSON',
+      exportCsvButton: 'Exportar CSV',
+      printSummaryButton: 'Imprimir resumo',
+      copyButton: 'Copiar',
+      copiedLabel: 'Copiado',
+      copyDigestAriaLabel: (receiptId: string) => `Copiar resumo BLAKE3 de ${receiptId}`,
+      copyFieldAriaLabel: (fieldLabel: string) => `Copiar ${fieldLabel}`,
+      copyJsonButton: 'Copiar JSON',
+      downloadJsonButton: 'Transferir JSON',
+      filterAll: (count: number) => `Todos (${count})`,
+      filterPassed: (count: number) => `Conformes (${count})`,
+      filterFailed: (count: number) => `Com falha (${count})`,
+      phaseFilterAriaLabel: 'Filtrar fases por estado',
+      phaseExpandAriaLabel: (phaseLabel: string) => `Mostrar ou ocultar passos de ${phaseLabel}`,
+      phaseNoChecks: 'Sem passos individuais registados para esta fase.',
+      phaseEmptyFailed: 'Todas as fases passaram. Não existem falhas para apresentar.',
+      checkPassed: 'confere',
+      checkFailed: 'falhou',
+      receiptsSearchPlaceholder: 'Filtrar por identificador ou caminho do recibo...',
+      receiptsSearchAriaLabel: 'Pesquisar recibos por identificador ou caminho',
+      receiptsFilterAriaLabel: 'Filtrar recibos por estado',
+      receiptsMmrMismatchWarning: 'Divergência na Raiz MMR detetada',
+      receiptsEmpty: 'Nenhum recibo corresponde ao filtro actual.',
+      receiptsTableAriaLabel: 'Tabela de recibos AFiR',
+      receiptsColIndex: '#',
+      receiptsColPath: 'Caminho do Recibo',
+      receiptsColId: 'ID do Recibo',
+      receiptsColActualDigest: 'Resumo BLAKE3 Actual',
+      receiptsColExpectedDigest: 'Resumo BLAKE3 Esperado',
+      receiptsColStatus: 'Estado',
+      receiptsColActions: 'Acções',
+      receiptStatusPassed: 'confere',
+      receiptStatusFailed: 'falhou',
+      receiptTamperAction: 'Adulterar',
+      receiptTamperedBadge: 'Adulterado',
+      receiptTamperAriaLabel: (receiptPath: string) =>
+        `Simular adulteração de 1 byte em ${receiptPath}`,
+      rawJsonTitle: 'Relatório JSON compatível com o CLI',
+      rawJsonDescription:
+        'Relatório canónico em snake_case equivalente à saída JSON da linha de comandos local.',
+      noReportPlaceholder: 'A aguardar relatório de verificação local…',
     },
   },
   intake: {
@@ -365,6 +552,97 @@ export const PT_PT: MessageCatalog = {
     importErrors: {
       fileTooLarge: (fileName: string) => `O ficheiro "${fileName}" excede o limite de 5 MB.`,
       readFailed: (fileName: string) => `Não foi possível ler o ficheiro "${fileName}".`,
+    },
+    topbar: {
+      pillLabel: (profileName: string) => `Raiz de confiança: ${profileName}`,
+      pillAriaLabel: (profileName: string) =>
+        `Gerir perfis de raiz de confiança (activo: ${profileName})`,
+    },
+    summaryBar: {
+      label: 'Raiz de confiança activa:',
+      validKeys: (keyCount: number) =>
+        keyCount === 1 ? '1 chave Ed25519 válida' : `${keyCount} chaves Ed25519 válidas`,
+      invalidProfile: 'JSON de raiz de confiança inválido',
+      validating: 'A validar chaves…',
+      manageButton: 'Gerir perfis',
+    },
+    drawer: {
+      title: 'Perfis de Raiz de Confiança',
+      subtitle: 'Guardados localmente no seu navegador sem qualquer pedido de rede.',
+      closeAriaLabel: 'Fechar painel de perfis de raiz de confiança',
+      ovbScopeNote:
+        'Pacotes .ovb offline verificam contra raízes incorporadas no próprio pacote. O perfil activo abaixo aplica-se à verificação de atestações JSON legadas.',
+      importButton: 'Importar .json',
+      importInputAriaLabel: 'Importar ficheiro JSON de raiz de confiança',
+      newProfileButton: 'Novo perfil',
+      builtInSectionTitle: 'Predefinições integradas',
+      readOnlyBadge: 'Só de leitura',
+      customSectionTitle: 'Perfis personalizados',
+      savedCount: (count: number) => (count === 1 ? '1 guardado' : `${count} guardados`),
+      emptyCustomMessage:
+        'Ainda não existem perfis personalizados guardados. Importe um ficheiro .json ou crie um novo perfil.',
+      keyCount: (count: number) => (count === 1 ? '1 chave' : `${count} chaves`),
+      activeWithKeys: (keyCount: number) =>
+        keyCount === 1
+          ? 'Activo · 1 chave Ed25519 válida'
+          : `Activo · ${keyCount} chaves Ed25519 válidas`,
+      activeInvalid: 'Activo · JSON inválido',
+      activeValidating: 'Activo · A validar…',
+      useProfileButton: 'Usar perfil',
+      editJsonButton: 'Editar JSON',
+      renameButton: 'Renomear',
+      exportButton: 'Exportar .json',
+      deleteButton: 'Eliminar',
+      fingerprintsLabel: 'Impressões digitais das chaves Ed25519',
+      noFingerprints: 'Nenhuma chave nesta raiz de confiança.',
+      editor: {
+        createTitle: 'Novo perfil personalizado',
+        importTitle: 'Rever perfil importado',
+        editTitle: (profileName: string) => `Editar JSON · ${profileName}`,
+        nameLabel: 'Nome do perfil',
+        namePlaceholder: 'Ex.: Chaves da Equipa de Auditoria',
+        descriptionLabel: 'Descrição (opcional)',
+        descriptionPlaceholder: 'Nota breve sobre estas chaves de testemunhas',
+        jsonLabel: 'JSON da raiz de confiança (chaves públicas Ed25519 em hex)',
+        jsonPlaceholder: '["<chave pública Ed25519 de 64 caracteres hex>"]',
+        validationPending: 'A validar com o verificador WASM local…',
+        validationUnavailable: 'O verificador WASM local ainda não está pronto.',
+        validationValid: (keyCount: number) =>
+          keyCount === 1 ? 'Válido · 1 chave Ed25519' : `Válido · ${keyCount} chaves Ed25519`,
+        validationInvalidPrefix: 'Erro de validação:',
+        nameRequiredError: 'Indique um nome para o perfil antes de guardar.',
+        saveButton: 'Guardar alterações',
+        saveAndActivateButton: 'Guardar e usar perfil',
+        cancelButton: 'Cancelar',
+      },
+      rename: {
+        inputAriaLabel: 'Novo nome do perfil',
+        saveButton: 'Guardar',
+        cancelButton: 'Cancelar',
+      },
+    },
+    picker: {
+      profileLabel: 'Perfil de raiz de confiança',
+      builtInBadge: 'Predefinido · Só de leitura',
+      customBadge: 'Personalizado',
+      importButton: 'Importar .json',
+      exportButton: 'Exportar .json',
+      renameButton: 'Renomear',
+      deleteButton: 'Eliminar',
+      saveAsProfileButton: 'Guardar como perfil',
+      updateProfileButton: 'Actualizar perfil',
+      saveButton: 'Guardar',
+      cancelButton: 'Cancelar',
+      profileNameLabel: 'Nome do perfil',
+      profileNamePlaceholder: 'Ex.: Chaves da Equipa de Auditoria',
+      validatingKeys: 'A validar chaves…',
+      validKeysCount: (count: number) =>
+        count === 1 ? '1 chave Ed25519 válida' : `${count} chaves Ed25519 válidas`,
+      invalidTrustRoot: 'Raiz de confiança inválida',
+      importValidationFailed: 'O ficheiro importado não é uma raiz de confiança Ed25519 válida.',
+      emptyNameError: 'Indique um nome para o perfil.',
+      dropzoneSavePrompt: (suggestedName: string) =>
+        `Raiz de confiança carregada de "${suggestedName}". Guarde localmente para reutilizar entre sessões.`,
     },
   },
   errors: {
@@ -420,6 +698,32 @@ export const PT_PT: MessageCatalog = {
       unknown: {
         summary: 'A verificação da atestação não pôde ser concluída.',
         hint: 'Verifique os dados introduzidos ou consulte os detalhes técnicos abaixo.',
+      },
+    },
+    ovb: {
+      fileEmpty: {
+        summary: 'O ficheiro .ovb seleccionado está vazio.',
+        hint: 'Seleccione um ficheiro .ovb ou .zip não vazio (máx. 32 MB) ou restaure o pacote de demonstração para testar a verificação.',
+      },
+      fileTooLarge: {
+        summary: 'O ficheiro .ovb seleccionado excede o limite de 32 MB.',
+        hint: 'Escolha um ficheiro .ovb ou .zip mais pequeno (até 32 MB) ou restaure o pacote de demonstração para testar a verificação.',
+      },
+      invalidArchive: {
+        summary: 'O ficheiro enviado não é um pacote .ovb válido.',
+        hint: 'Confirme que o ficheiro é um pacote .ovb ou .zip não modificado (máx. 32 MB) ou restaure o pacote de demonstração para testar a verificação.',
+      },
+      readFailed: {
+        summary: 'Não foi possível ler o ficheiro .ovb seleccionado.',
+        hint: 'Verifique as permissões de leitura do ficheiro e tente carregá-lo novamente, ou restaure o pacote de demonstração.',
+      },
+      tamperFailed: {
+        summary: 'Não foi possível simular a adulteração neste pacote .ovb.',
+        hint: 'Verifique se o pacote contém recibos AFiR válidos ou restaure o pacote de demonstração para testar a detecção de adulteração.',
+      },
+      unknown: {
+        summary: 'Não foi possível verificar o pacote .ovb.',
+        hint: 'Consulte os detalhes técnicos abaixo, carregue outro ficheiro .ovb ou restaure o pacote de demonstração.',
       },
     },
     gguf: {

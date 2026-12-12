@@ -39,5 +39,7 @@ pub use error::RecurrencyError;
 pub use geometry::LateralGeometry;
 pub use network::smartad::{HuaweiSmartADDetector, NetworkAnomalyDetector, SmartADEvent};
 pub use perception::{ActionId, Perception};
-pub use safety::iguard::{IguardAlert, IguardResponse, IguardWebhookListener, MissionSafetyKernel};
+pub use safety::iguard::{
+    IguardAlert, IguardResponse, IguardWebhookConfig, IguardWebhookListener, MissionSafetyKernel,
+};
 pub use spatial::csi::{CsiLateralField, CsiMatrix};

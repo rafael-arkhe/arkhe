@@ -1,0 +1,12 @@
+# Configuração do cargo-nextest para o workspace arkhe-monorepo.
+# Usado pelo workflow .github/workflows/arkhe-monorepo-tests.yml (--profile ci).
+
+[profile.ci]
+fail-fast = false
+slow-timeout = { period = "60s", terminate-after = 2 }
+
+[profile.ci.junit]
+path = "junit.xml"
+report-name = "arkhe-monorepo"
+store-success-output = false
+store-failure-output = true

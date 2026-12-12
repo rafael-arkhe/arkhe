@@ -1,7 +1,9 @@
 """Tests for Substrate 954 — Axiarchy (Formal Ethics Kernel)."""
+
 import sys
+
 sys.path.insert(0, "substrates/954-axiarchy")
-from axiarchy import AxiarchyVerifier, ALL_PRINCIPLES
+from axiarchy import ALL_PRINCIPLES, AxiarchyVerifier
 
 
 def test_verify_valid():

@@ -1,16 +1,20 @@
 """Tests for Post-Cathedral Internet Architecture (genesis)."""
 
-import pytest
+import sys
 from pathlib import Path
-import sys, os
+
+import pytest
 
 _engine_dir = str(Path(__file__).parent)
 if _engine_dir not in sys.path:
     sys.path.insert(0, _engine_dir)
 
-from post_cathedral_internet import (
-    PostCathedralInternet, SubstrateRef, Layer,
-    LAYER_NAMES, ARCHITECTURE
+from post_cathedral_internet import (  # noqa: E402
+    ARCHITECTURE,
+    LAYER_NAMES,
+    Layer,
+    PostCathedralInternet,
+    SubstrateRef,
 )
 
 
@@ -20,6 +24,7 @@ def internet():
 
 
 # === Layer Enum ===
+
 
 class TestLayer:
     def test_seven_layers(self):
@@ -32,6 +37,7 @@ class TestLayer:
 
 # === SubstrateRef ===
 
+
 class TestSubstrateRef:
     def test_create(self):
         s = SubstrateRef("1042.5", "Identity-Bound Trade", Layer.COMMERCE, "ACTIVE")
@@ -43,6 +49,7 @@ class TestSubstrateRef:
 
 
 # === Architecture Constants ===
+
 
 class TestArchitecture:
     def test_architecture_is_list(self):
@@ -91,6 +98,7 @@ class TestArchitecture:
 
 # === PostCathedralInternet ===
 
+
 class TestPostCathedralInternet:
     def test_init(self, internet):
         assert internet.total_substrates == 32
@@ -109,7 +117,9 @@ class TestPostCathedralInternet:
         assert internet.active_count > 0
 
     def test_missing_count(self, internet):
-        assert internet.missing_count == 0  # All 3 MISSING substrates (1021, 1029, 1028.3) now ACTIVE
+        assert (
+            internet.missing_count == 0
+        )  # All 3 MISSING substrates (1021, 1029, 1028.3) now ACTIVE
 
     def test_partial_count(self, internet):
         assert internet.partial_count == 0
@@ -172,13 +182,13 @@ class TestPostCathedralInternet:
     def test_print_architecture_complete(self, internet):
         output = internet.print_architecture()
         assert chr(0x2713) in output  # ✓ for ACTIVE substrates
-        assert "✓ 1021:" in output    # Trinity Mining now active
-        assert "✓ 1029:" in output    # Cross-Domain Preservation now active
+        assert "✓ 1021:" in output  # Trinity Mining now active
+        assert "✓ 1029:" in output  # Cross-Domain Preservation now active
         assert "✓ 1028.3:" in output  # Cathedral FUSE now active
         assert "✓ 1076.2:" in output  # AGI OS-Wide Extension now active
-        assert "✓ 1079:" in output    # Fork Discovery now active
-        assert "✓ 1080:" in output    # Auto-Canonization now active
-        assert "✓ 1081:" in output    # Official Bridge now active
+        assert "✓ 1079:" in output  # Fork Discovery now active
+        assert "✓ 1080:" in output  # Auto-Canonization now active
+        assert "✓ 1081:" in output  # Official Bridge now active
         assert "PARTIAL" not in output  # Zero partial
         assert "MISSING SUBSTRATES" not in output  # Zero missing
 
@@ -188,6 +198,7 @@ class TestPostCathedralInternet:
 
 
 # === Integration Validation ===
+
 
 class TestIntegration:
     def test_diamond_cathedral_in_physical(self, internet):
@@ -254,16 +265,13 @@ class TestIntegration:
         assert s.name == "Official Bridge"
 
     def test_all_former_partial_now_active(self, internet):
-        assert internet.substrates["972"].status == "ACTIVE"   # Global Mesh
+        assert internet.substrates["972"].status == "ACTIVE"  # Global Mesh
         assert internet.substrates["1022"].status == "ACTIVE"  # Octrael FHPC
         assert internet.substrates["1028.x"].status == "ACTIVE"  # Coreutils CLI
 
     def test_theosis_ascends_with_layer(self, internet):
         """Higher layers tend to have higher theosis (more abstract = more coherent)."""
-        theosis_by_layer = [
-            internet.layer_theosis(Layer(l))
-            for l in range(1, 8)
-        ]
+        theosis_by_layer = [internet.layer_theosis(Layer(layer)) for layer in range(1, 8)]
         # At minimum, interface layer should have comparable theosis to physical
         assert theosis_by_layer[-1] > 0
 
@@ -276,6 +284,7 @@ class TestIntegration:
     def test_genesis(self):
         """Run the genesis procedure."""
         from post_cathedral_internet import genesis
+
         internet = genesis()
         assert isinstance(internet, PostCathedralInternet)
         assert internet.seal is not None

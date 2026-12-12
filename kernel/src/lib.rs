@@ -11,10 +11,10 @@
 
 extern crate alloc;
 
-pub mod temporal_chain;
-pub mod model_loader;
 pub mod inference_loop;
-pub mod qip_engine;
-pub mod qart_engine;
+pub mod model_loader;
 pub mod orbital_mesh;
+pub mod qart_engine;
+pub mod qip_engine;
+pub mod temporal_chain;
 pub mod watchdog;

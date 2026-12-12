@@ -1,5 +1,9 @@
 """Tests for Substrate 971 — Self-Reflexive-Cathedral."""
-import sys, pytest
+
+import sys
+
+import pytest
+
 sys.path.insert(0, "substrates/971-self-reflexive-cathedral")
 from self_reflexive_cathedral import SelfReflexiveCathedral
 
@@ -8,13 +12,31 @@ from self_reflexive_cathedral import SelfReflexiveCathedral
 def meta():
     m = SelfReflexiveCathedral()
     substrates_data = [
-        (966, "AGI-Hamiltonian-Training", 19751, [965, 951, 952, 953, 954, 266, 268, 890, 248], [965, 951]),
+        (
+            966,
+            "AGI-Hamiltonian-Training",
+            19751,
+            [965, 951, 952, 953, 954, 266, 268, 890, 248],
+            [965, 951],
+        ),
         (967, "Memory-Hierarchy-Cathedral", 19672, [965, 960, 955, 276, 260, 266, 268], [960]),
         (965, "Hamiltonian-Cathedral", 0, [960, 961, 962, 248, 1, 963], [960]),
         (960, "ARKHE-STACK", 0, [955, 276, 260, 266, 268, 890, 923, 933], [955, 276]),
-        (951, "Conscious-Replay", 0, [266, 268, 276, 277, 278, 890, 924, 933, 934, 295, 563, 608], [266, 890]),
+        (
+            951,
+            "Conscious-Replay",
+            0,
+            [266, 268, 276, 277, 278, 890, 924, 933, 934, 295, 563, 608],
+            [266, 890],
+        ),
         (952, "Bindu", 0, [266, 268, 276, 277, 278, 890, 924, 933, 934, 295, 563, 608, 951], [951]),
-        (953, "Tanmatra", 0, [951, 952, 954, 608, 563, 568, 890, 934, 554, 947, 955], [951, 952, 954]),
+        (
+            953,
+            "Tanmatra",
+            0,
+            [951, 952, 954, 608, 563, 568, 890, 934, 554, 947, 955],
+            [951, 952, 954],
+        ),
         (954, "Axiarchy", 0, [951, 952, 953, 955, 957, 958, 960, 963, 964, 965], [951, 952, 953]),
         (890, "World-Model-V3", 0, [266, 268, 276, 890, 924, 933, 934, 295, 563, 608], [266]),
         (923, "TemporalChain", 0, [255, 260, 261, 933, 262, 930, 912], [255, 260]),

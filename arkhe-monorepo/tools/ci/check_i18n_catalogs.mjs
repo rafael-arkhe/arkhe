@@ -39,6 +39,7 @@ const PT_PT_FORBIDDEN = [
 ];
 
 const SOURCE_SCAN_DIRS = [
+  path.join(REPO_ROOT, "safe-core-monorepo", "crates", "arkhe-cli", "src"),
   path.join(REPO_ROOT, "safe-core-monorepo", "crates", "arkhe-verify-wasm", "src"),
   path.join(REPO_ROOT, "safe-core-monorepo", "crates", "arkhe-verify", "src"),
   path.join(REPO_ROOT, "safe-core-monorepo", "crates", "arkhe-mcp", "src"),

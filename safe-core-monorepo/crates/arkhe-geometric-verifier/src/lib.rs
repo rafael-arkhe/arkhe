@@ -12,9 +12,9 @@
 //!   to hide behind an async state machine.
 //! - [`memory_graph`] — FI-124: a [`TypedGraph`] of stored memory entries and
 //!   the working/episodic links between them.
-//! - [`provenance_graph`] — FI-122: a [`TypedGraph`] over an
-//!   [`EvidenceChain`](arkhe_evidence::EvidenceChain), one node per record,
-//!   validating that the hash links still hold.
+//! - [`provenance_graph`] — FI-122: a [`TypedGraph`] over records fetched from
+//!   an [`EvidentialClient`](arkhe_evidence_client::EvidentialClient), one node
+//!   per record, validating that the hash links still hold.
 //!
 //! The types in [`graph`] are the shared substrate; they carry no policy.
 //!

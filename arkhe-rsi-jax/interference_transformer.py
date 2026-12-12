@@ -32,20 +32,33 @@ Run:  python interference_transformer.py [--suite {stress,order-trend,all}]
 """
 
 import argparse
+import datetime
 from functools import partial
+from importlib import metadata as importlib_metadata
 import json
 import math
+import os
 from pathlib import Path
+import platform
+import subprocess
 import sys
+from functools import partial
+from pathlib import Path
 
-import jax
-import jax.numpy as jnp
-from jax import random, jit, value_and_grad, vmap
-import numpy as np
+_SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
+
+import jax  # noqa: E402
+import jax.numpy as jnp  # noqa: E402
+import numpy as np  # noqa: E402
+import rsi_evidence  # noqa: E402
+from jax import jit, random, value_and_grad, vmap  # noqa: E402
 
 # ---------------------------------------------------------------------------
 # hyperparams
 # ---------------------------------------------------------------------------
+SCRIPT_VERSION = "interference-transformer-v1"
 D_MODEL = 32
 SEQ_LEN = 10
 N_MARK = 2
@@ -449,12 +462,18 @@ def summarize_paired(
     alpha=DEFAULT_ALPHA,
     n_resamples=DEFAULT_BOOTSTRAP_RESAMPLES,
     bootstrap_seed=DEFAULT_BOOTSTRAP_SEED,
+    n_comparisons=1,
 ):
     """Computes paired per-seed statistics and statistical verdict.
 
     Delta is defined as (baseline_mse - interference_mse), so positive delta
     means interference achieved lower (better) MSE than baseline.
+    When n_comparisons > 1, applies Bonferroni adjustment (alpha / n_comparisons).
     """
+    if n_comparisons < 1:
+        raise ValueError("n_comparisons must be >= 1")
+    alpha_adjusted = float(alpha) / int(n_comparisons)
+
     b = np.asarray(baseline_mses, dtype=np.float64)
     i = np.asarray(interference_mses, dtype=np.float64)
     if b.shape != i.shape:
@@ -466,8 +485,9 @@ def summarize_paired(
     base_mean = float(np.mean(b)) if n > 0 else 0.0
     rel_reduction_pct = 100.0 * mean_delta / (base_mean + 1e-12)
     t_stat, p_value = paired_t_test(deltas)
+    p_value_adjusted = float(min(1.0, p_value * int(n_comparisons)))
     ci_low, ci_high = bootstrap_ci(
-        deltas, n_resamples=n_resamples, alpha=alpha, seed=bootstrap_seed
+        deltas, n_resamples=n_resamples, alpha=alpha_adjusted, seed=bootstrap_seed
     )
     interference_wins = int(np.sum(deltas > 0.0))
     baseline_wins = int(np.sum(deltas < 0.0))
@@ -476,10 +496,10 @@ def summarize_paired(
     if n < 2:
         verdict = "TIE (insufficient seeds)"
         separated = False
-    elif p_value < alpha and ci_low > 0.0:
+    elif p_value < alpha_adjusted and ci_low > 0.0:
         verdict = "interference BETTER"
         separated = True
-    elif p_value < alpha and ci_high < 0.0:
+    elif p_value < alpha_adjusted and ci_high < 0.0:
         verdict = "baseline BETTER"
         separated = True
     else:
@@ -494,15 +514,98 @@ def summarize_paired(
         "rel_reduction_pct": float(rel_reduction_pct),
         "t_stat": float(t_stat),
         "p_value": float(p_value),
+        "p_value_adjusted": p_value_adjusted,
         "ci_95_low": float(ci_low),
         "ci_95_high": float(ci_high),
         "interference_wins": interference_wins,
         "baseline_wins": baseline_wins,
         "ties": ties,
         "alpha": float(alpha),
+        "alpha_adjusted": float(alpha_adjusted),
+        "n_comparisons": int(n_comparisons),
         "verdict": verdict,
         "separated": separated,
+        "significant_holm": separated,
+        "significant_bh": separated,
+        "verdict_holm": verdict,
+        "verdict_bh": verdict,
     }
+
+
+def holm_bonferroni_adjust(p_values):
+    """Step-down Holm-Bonferroni adjusted p-values preserving input order."""
+    p = [float(x) for x in p_values]
+    m = len(p)
+    if m == 0:
+        return []
+    for val in p:
+        if not math.isfinite(val) or val < 0.0 or val > 1.0:
+            raise ValueError(f"p-values must be finite numbers in [0, 1], got {val!r}")
+    order = sorted(range(m), key=lambda idx: p[idx])
+    adjusted = [0.0] * m
+    running_max = 0.0
+    for rank, idx in enumerate(order):
+        scaled = (m - rank) * p[idx]
+        running_max = min(1.0, max(running_max, scaled))
+        adjusted[idx] = running_max
+    return adjusted
+
+
+def benjamini_hochberg_adjust(p_values):
+    """Step-up Benjamini-Hochberg FDR adjusted p-values (q-values) preserving input order."""
+    p = [float(x) for x in p_values]
+    m = len(p)
+    if m == 0:
+        return []
+    for val in p:
+        if not math.isfinite(val) or val < 0.0 or val > 1.0:
+            raise ValueError(f"p-values must be finite numbers in [0, 1], got {val!r}")
+    order = sorted(range(m), key=lambda idx: p[idx])
+    adjusted = [0.0] * m
+    running_min = 1.0
+    for rank in range(m - 1, -1, -1):
+        idx = order[rank]
+        scaled = (m / (rank + 1)) * p[idx]
+        running_min = min(running_min, min(1.0, scaled))
+        adjusted[idx] = running_min
+    return adjusted
+
+
+def _verdict_for_p_value(n_seeds, p_val, ci_low, ci_high, alpha):
+    if n_seeds < 2:
+        return "TIE (insufficient seeds)", False
+    if p_val < alpha and ci_low > 0.0:
+        return "interference BETTER", True
+    if p_val < alpha and ci_high < 0.0:
+        return "baseline BETTER", True
+    return "TIE (not significant)", False
+
+
+def apply_multiple_testing_corrections(regimes, alpha=DEFAULT_ALPHA):
+    """Apply Holm-Bonferroni and Benjamini-Hochberg FDR adjustments across regime summaries."""
+    if not regimes:
+        return regimes
+    raw_p = [float(r["paired"]["p_value"]) for r in regimes]
+    holm_p = holm_bonferroni_adjust(raw_p)
+    bh_p = benjamini_hochberg_adjust(raw_p)
+    n_tests = len(regimes)
+
+    for res, p_raw, p_holm, p_bh in zip(regimes, raw_p, holm_p, bh_p):
+        p = res["paired"]
+        n_seeds = int(p["n_seeds"])
+        ci_low = float(p["ci_95_low"])
+        ci_high = float(p["ci_95_high"])
+        verdict_holm, sig_holm = _verdict_for_p_value(n_seeds, p_holm, ci_low, ci_high, alpha)
+        verdict_bh, sig_bh = _verdict_for_p_value(n_seeds, p_bh, ci_low, ci_high, alpha)
+        p["p_value_raw"] = p_raw
+        p["p_value_holm"] = p_holm
+        p["p_value_bh"] = p_bh
+        p["n_tests"] = n_tests
+        p["significant_holm"] = sig_holm
+        p["significant_bh"] = sig_bh
+        p["verdict_holm"] = verdict_holm
+        p["verdict_bh"] = verdict_bh
+    return regimes
 
 
 # ---------------------------------------------------------------------------
@@ -649,7 +752,56 @@ def parse_seeds(seed_tokens=None, num_seeds=None):
                 seeds.append(int(part))
     if not seeds:
         raise ValueError("At least one seed must be specified")
+    seen = set()
+    duplicates = []
+    for s in seeds:
+        if s in seen:
+            duplicates.append(s)
+        seen.add(s)
+    if duplicates:
+        raise ValueError(
+            f"Duplicate seeds are not allowed: {sorted(set(duplicates))}"
+        )
     return seeds
+
+
+def _get_git_commit(repo_dir=None):
+    cwd = repo_dir or os.path.dirname(os.path.abspath(__file__))
+    try:
+        res = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            cwd=cwd,
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=5,
+        )
+        sha = res.stdout.strip()
+        return sha if sha else "unknown"
+    except Exception:
+        return "unknown"
+
+
+def _pkg_version(name, fallback="unknown"):
+    try:
+        return importlib_metadata.version(name)
+    except Exception:
+        return fallback
+
+
+def _build_provenance():
+    return {
+        "git_commit": _get_git_commit(),
+        "timestamp_utc": datetime.datetime.now(datetime.timezone.utc)
+        .isoformat()
+        .replace("+00:00", "Z"),
+        "versions": {
+            "python": platform.python_version(),
+            "jax": _pkg_version("jax", getattr(jax, "__version__", "unknown")),
+            "jaxlib": _pkg_version("jaxlib"),
+            "numpy": _pkg_version("numpy", getattr(np, "__version__", "unknown")),
+        },
+    }
 
 
 def _run_regime(
@@ -662,6 +814,7 @@ def _run_regime(
     alpha=DEFAULT_ALPHA,
     bootstrap_resamples=DEFAULT_BOOTSTRAP_RESAMPLES,
     bootstrap_seed=DEFAULT_BOOTSTRAP_SEED,
+    n_comparisons=1,
 ):
     dim = spec["dim"]
     seq_len = spec["seq_len"]
@@ -717,6 +870,7 @@ def _run_regime(
         alpha=alpha,
         n_resamples=bootstrap_resamples,
         bootstrap_seed=bootstrap_seed,
+        n_comparisons=n_comparisons,
     )
 
     return {
@@ -759,7 +913,7 @@ def format_stress_regime(res):
             f"    => paired delta (base - interf): {p['mean_delta']:+.4f} "
             f"({p['rel_reduction_pct']:+.1f}%) | "
             f"95% CI [{p['ci_95_low']:+.4f}, {p['ci_95_high']:+.4f}] | "
-            f"p={p['p_value']:.4g} | "
+            f"p_raw={p['p_value']:.4g} p_holm={p['p_value_holm']:.4g} p_bh={p['p_value_bh']:.4g} | "
             f"wins(interf/base/tie)={p['interference_wins']}/{p['baseline_wins']}/{p['ties']} | "
             f"[{p['verdict']}]"
         ),
@@ -771,7 +925,7 @@ def format_stress_regime(res):
 def format_order_trend_table(results):
     header = (
         "order | baseline MSE       | interference MSE   | reduction | "
-        "paired delta (95% CI)          | p-value  | wins  | separated?"
+        "paired delta (95% CI)          | p_raw    | p_holm   | p_bh     | wins  | separated?"
     )
     sep = "-" * len(header)
     lines = [header, sep]
@@ -793,6 +947,8 @@ def format_order_trend_table(results):
             f"{p['rel_reduction_pct']:+8.1f}% | "
             f"{delta_ci:<30} | "
             f"{p['p_value']:<8.4g} | "
+            f"{p['p_value_holm']:<8.4g} | "
+            f"{p['p_value_bh']:<8.4g} | "
             f"{wins_str:<5} | "
             f"{sep_str}"
         )
@@ -875,6 +1031,12 @@ def main(argv=None):
     except ValueError as exc:
         ap.error(str(exc))
 
+    n_comparisons = (
+        (len(STRESS_REGIMES) if args.suite in ("stress", "all") else 0)
+        + (len(ORDER_TREND_REGIMES) if args.suite in ("order-trend", "all") else 0)
+    )
+    alpha_adjusted = DEFAULT_ALPHA / n_comparisons
+
     hyperparams = {
         "steps": args.steps,
         "batch_size": BATCH,
@@ -883,6 +1045,8 @@ def main(argv=None):
         "max_grad_norm": args.max_grad_norm,
         "seq_len": SEQ_LEN,
         "alpha": DEFAULT_ALPHA,
+        "alpha_adjusted": alpha_adjusted,
+        "n_comparisons": n_comparisons,
         "bootstrap_resamples": DEFAULT_BOOTSTRAP_RESAMPLES,
         "bootstrap_seed": DEFAULT_BOOTSTRAP_SEED,
     }
@@ -897,7 +1061,8 @@ def main(argv=None):
     emit("PAIRED ABLATION HARNESS: interference term vs param-matched baseline")
     emit(
         f"suite={args.suite} | steps={args.steps} | lr={args.lr:g} | "
-        f"max_grad_norm={args.max_grad_norm:g} | seeds={seeds}"
+        f"max_grad_norm={args.max_grad_norm:g} | seeds={seeds} | "
+        f"alpha={DEFAULT_ALPHA:g} (Bonferroni alpha/{n_comparisons}={alpha_adjusted:.4g})"
     )
     emit("=" * 72)
     emit()
@@ -918,9 +1083,12 @@ def main(argv=None):
                     args.steps,
                     lr=args.lr,
                     max_grad_norm=args.max_grad_norm,
+                    n_comparisons=n_comparisons,
                 )
                 stress_results.append(res)
                 all_regimes.append(res)
+            apply_multiple_testing_corrections(stress_results, alpha=DEFAULT_ALPHA)
+            for res in stress_results:
                 emit(format_stress_regime(res))
             suites_out["stress"] = stress_results
 
@@ -936,9 +1104,11 @@ def main(argv=None):
                     args.steps,
                     lr=args.lr,
                     max_grad_norm=args.max_grad_norm,
+                    n_comparisons=n_comparisons,
                 )
                 order_results.append(res)
                 all_regimes.append(res)
+            apply_multiple_testing_corrections(order_results, alpha=DEFAULT_ALPHA)
             emit(format_order_trend_table(order_results))
             suites_out["order-trend"] = order_results
 
@@ -946,19 +1116,23 @@ def main(argv=None):
         err_msg = f"ERROR: {exc}"
         print(err_msg, file=sys.stderr)
         if args.json_out:
-            _write_json(
-                args.json_out,
-                {
+            fail_envelope = rsi_evidence.build_provenance_envelope(
+                artifact_kind="interference_ablation_report",
+                script_version=SCRIPT_VERSION,
+                hyperparams=hyperparams,
+                payload_fields={
                     "status": "failed",
                     "suite": args.suite,
-                    "hyperparams": hyperparams,
                     "seeds": seeds,
                     "non_finite_count": 1,
                     "error": exc.to_dict(),
                     "suites": suites_out,
                     "regimes": all_regimes,
+                    **_build_provenance(),
                 },
+                versions=rsi_evidence.collect_runtime_versions(jax_module=jax, numpy_module=np),
             )
+            rsi_evidence.write_provenance_envelope(args.json_out, fail_envelope)
         if args.text_out:
             text_chunks.append(err_msg)
             _write_text(args.text_out, "\n".join(text_chunks) + "\n")
@@ -981,6 +1155,7 @@ def main(argv=None):
             "non_finite_count": sum(r["non_finite_count"] for r in all_regimes),
             "suites": suites_out,
             "regimes": all_regimes,
+            **_build_provenance(),
         }
         _write_json(args.json_out, report)
 

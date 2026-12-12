@@ -19,7 +19,7 @@
    se repete em posições distintas — Loopseal-2.
 
    Os teoremas são GERAIS (quantificados), provados no kernel com `omega`,
-   `rfl` e `native_decide`. Nenhum `sorry` — sem dívida formal.
+   `rfl` e `decide`. Nenhum `sorry` — sem dívida formal.
    ============================================================================ -/
 
 namespace ArkheFieldStability.Loopseal
@@ -74,26 +74,40 @@ theorem I533D_acyclic_iff_no_repeat_in_tail {x : Nat} {xs : List Nat} :
    ========================================================================== -/
 theorem I533E_e1_chain_acyclic :
     Acyclic [1, 2, 3] := by
-  native_decide
+  simp [Acyclic]
 
 /- I533-E2 — o primeiro LOOP possível no e1 (janela repetida) é rejeitado:
    `[1, 2, 1]` (janela 1 reaparece) NÃO é aelíclica. Espelha o teste
    `repeated_hash_is_loop_and_state_unchanged` (loopseal.rs:163). -/
 theorem I533E2_dup_chain_rejected :
     ¬ Acyclic [1, 2, 1] := by
-  native_decide
+  simp [Acyclic]
 
 /- I533-F — DETECTOR DE PRIMEIRO LOOP (loopseal.rs:107-118): uma cadeia é
-   inteiramente aelíclica sse o detector retorna o primeiro índice duplicado
-   apenas no ponto da repetição. Modelo: se a cadeia é aelíclica, o detector
-   nunca sinaliza falha (nenhum `Loop`). -/
+   inteiramente aelíclica sse nenhum elemento aparece em dois índices distintos.
+   Se a cadeia é aelíclica, o detector nunca sinaliza falha (nenhum `Loop`). -/
 theorem I533F_acyclic_chain_no_loop (xs : List Nat) (ha : Acyclic xs) :
-    (∃ p : Nat, ∃ q : Nat, p < q ∧ xs[p]? = Some xs[q]?) = False := by
-  -- Recorrer à definição: aelíclica implicita nenhum par repetido. A prova
-  -- por indução estrutural sobre `xs` cobre a definição de `Acyclic`.
+    ¬ ∃ (p q x : Nat), p < q ∧ xs[p]? = some x ∧ xs[q]? = some x := by
   induction xs with
-  | nil => native_decide
+  | nil =>
+    rintro ⟨p, q, x, _, hp, _⟩
+    simp at hp
   | cons h t ih =>
-      omega
+    rcases ha with ⟨hnotmem, hat⟩
+    rintro ⟨p, q, x, hpq, hp, hq⟩
+    cases p with
+    | zero =>
+      cases q with
+      | zero => omega
+      | succ q' =>
+        simp at hp hq
+        subst hp
+        exact hnotmem (List.mem_of_getElem? hq)
+    | succ p' =>
+      cases q with
+      | zero => omega
+      | succ q' =>
+        simp at hp hq
+        exact ih hat ⟨p', q', x, by omega, hp, hq⟩
 
 end ArkheFieldStability.Loopseal

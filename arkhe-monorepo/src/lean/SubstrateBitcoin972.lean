@@ -38,12 +38,12 @@ def compressed_flag_odd  : Nat := 0x03
 /- I505-A: 1 + 32 = 33 bytes. -/
 theorem I505_compressed_len :
     compressed_public_key_len = 33 := by
-  native_decide
+  decide
 
 /- I505-B: o prefixo de compressão é sempre 0x02 ou 0x03 (flag de paridade). -/
 theorem I505_flag_is_compression_byte :
     compressed_flag_even = 2 ∧ compressed_flag_odd = 3 := by
-  constructor <;> rfl <;> native_decide
+  constructor <;> rfl <;> decide
 
 /- ==========================================================================
    I506 — WIF (Base58Check)
@@ -61,7 +61,7 @@ def wif_payload_len_compressed : Nat :=
 /- I506-A: payload WIF comprimido (antes do checksum) = 34 bytes. -/
 theorem I506_payload_len_compressed :
     wif_payload_len_compressed = 34 := by
-  native_decide
+  decide
 
 /- I506-B: checksum sha256d = 4 bytes. -/
 theorem I506_checksum_len : wif_checksum_len = 4 := by
@@ -81,7 +81,7 @@ def schnorr_signature_len : Nat := schnorr_scalar_r_len + schnorr_scalar_s_len
 /- I507-A: assinatura Schnorr = 32 + 32 = 64 bytes. -/
 theorem I507_signature_len :
     schnorr_signature_len = 64 := by
-  native_decide
+  decide
 
 /- I507-B: r e s têm o mesmo tamanho (32 bytes) — sem truncamento. -/
 theorem I507_r_s_equal_len :
@@ -108,7 +108,7 @@ theorem I508_window_nonempty (tin : Nat) :
 /- I508-B: janela é estritamente positiva na prática (60 > 0). -/
 theorem I508_window_positive :
     0 < pott_transit_window_seconds := by
-  native_decide
+  decide
 
 /- I508-C: nonce ν tem exatamente 16 bytes. -/
 theorem I508_nonce_len : pott_nonce_len = 16 := by
@@ -154,6 +154,6 @@ theorem I510_payload_digest_len :
    recebimento também é de tamanho fixo (64 bytes). -/
 theorem I510_digest_and_nodeid_len :
     pott_payload_digest_len + x_only_pubkey_len = 64 := by
-  native_decide
+  decide
 
 end ArkheBitcoin

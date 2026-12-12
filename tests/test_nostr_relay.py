@@ -1,5 +1,9 @@
 """Tests for Substrate 973 — Nostr-Relay."""
-import sys, json, hashlib, asyncio, pytest
+
+import asyncio
+import hashlib
+import json
+import sys
 
 sys.path.insert(0, "substrates/973-nostr-relay")
 from nostr_relay import CathedralNostrRelay, NostrEvent
@@ -11,7 +15,15 @@ def _make_event(pubkey="abc123", kind=30078, content="ARKHE-SEAL", tags=None) ->
     created_at = 1700000000
     payload = json.dumps([0, pubkey, created_at, kind, tags, content])
     eid = hashlib.sha256(payload.encode()).hexdigest()
-    return NostrEvent(id=eid, pubkey=pubkey, created_at=created_at, kind=kind, tags=tags, content=content, sig="deadbeef")
+    return NostrEvent(
+        id=eid,
+        pubkey=pubkey,
+        created_at=created_at,
+        kind=kind,
+        tags=tags,
+        content=content,
+        sig="deadbeef",
+    )
 
 
 class TestNostrRelay:

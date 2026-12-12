@@ -12,11 +12,11 @@ import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from typing import Tuple, Optional, Dict, List
 
 # =============================================================================
 # 1. NTT ENGINE (FFT-based)
 # =============================================================================
+
 
 class NTTEngine:
     """NTT Engine using FFT as mathematical basis."""
@@ -57,12 +57,14 @@ class NTTEngine:
                     result[i, j] += conv[0]
         return result
 
+
 # =============================================================================
 # 2. DKES_NTT - Deep Kernel Ensemble Solver
 # =============================================================================
 
+
 class RKHSKernel(nn.Module):
-    def __init__(self, kernel_type='rbf', gamma=1.0, degree=3, coef0=1.0):
+    def __init__(self, kernel_type="rbf", gamma=1.0, degree=3, coef0=1.0):
         super().__init__()
         self.kernel_type = kernel_type
         self.gamma = nn.Parameter(torch.tensor(gamma))
@@ -70,15 +72,16 @@ class RKHSKernel(nn.Module):
         self.coef0 = coef0
 
     def forward(self, x1, x2):
-        if self.kernel_type == 'rbf':
+        if self.kernel_type == "rbf":
             dist = torch.cdist(x1, x2, p=2) ** 2
             return torch.exp(-self.gamma * dist)
-        elif self.kernel_type == 'polynomial':
+        elif self.kernel_type == "polynomial":
             return (self.gamma * (x1 @ x2.T) + self.coef0) ** self.degree
-        elif self.kernel_type == 'linear':
+        elif self.kernel_type == "linear":
             return x1 @ x2.T
         else:
             raise ValueError(f"Unknown kernel: {self.kernel_type}")
+
 
 class MKELDualSolver(nn.Module):
     def __init__(self, C=300.0, max_iter=50, lr=0.1):
@@ -90,8 +93,8 @@ class MKELDualSolver(nn.Module):
     def forward(self, K_stack, y, w, eps=1e-4):
         L, N, _ = K_stack.shape
         device = K_stack.device
-        w2 = w ** 2
-        Q = torch.einsum('l,lnm->nm', w2, K_stack)
+        w2 = w**2
+        Q = torch.einsum("l,lnm->nm", w2, K_stack)
         Y = torch.diag(y).to(device)
         QY = Q @ Y
         beta = torch.zeros(N, device=device, requires_grad=True)
@@ -116,14 +119,14 @@ class MKELDualSolver(nn.Module):
             alpha_dict[i] = alpha_i
         return beta, alpha_dict
 
+
 class DKES_NTT(nn.Module):
     """
     Deep Kernel Ensemble Solver with NTT-acceleration.
     Replaces moe_gate + moe_experts in WormGraph 5.1.
     """
 
-    def __init__(self, dim, num_experts=8, num_prototypes=128,
-                 ntt_threshold=64, use_ntt=True):
+    def __init__(self, dim, num_experts=8, num_prototypes=128, ntt_threshold=64, use_ntt=True):
         super().__init__()
         self.dim = dim
         self.num_experts = num_experts
@@ -132,19 +135,26 @@ class DKES_NTT(nn.Module):
         self.use_ntt = use_ntt
         self.ntt = NTTEngine(n=256)
         kernel_configs = [
-            {'type': 'rbf', 'gamma': 0.01}, {'type': 'rbf', 'gamma': 0.1},
-            {'type': 'rbf', 'gamma': 1.0}, {'type': 'polynomial', 'degree': 2},
-            {'type': 'polynomial', 'degree': 3}, {'type': 'linear'}
+            {"type": "rbf", "gamma": 0.01},
+            {"type": "rbf", "gamma": 0.1},
+            {"type": "rbf", "gamma": 1.0},
+            {"type": "polynomial", "degree": 2},
+            {"type": "polynomial", "degree": 3},
+            {"type": "linear"},
         ] * ((num_experts // 6) + 1)
         kernel_configs = kernel_configs[:num_experts]
-        self.kernels = nn.ModuleList([
-            RKHSKernel(kc.get('type', 'rbf'), kc.get('gamma', 1.0), kc.get('degree', 3))
-            for kc in kernel_configs
-        ])
+        self.kernels = nn.ModuleList(
+            [
+                RKHSKernel(kc.get("type", "rbf"), kc.get("gamma", 1.0), kc.get("degree", 3))
+                for kc in kernel_configs
+            ]
+        )
         self.w_raw = nn.Parameter(torch.ones(num_experts))
         self.biases = nn.Parameter(torch.zeros(num_experts))
-        self.register_buffer('prototypes', torch.randn(num_prototypes, dim) * 0.01)
-        self.register_buffer('prototype_labels', 2.0 * (torch.rand(num_prototypes) > 0.5).float() - 1.0)
+        self.register_buffer("prototypes", torch.randn(num_prototypes, dim) * 0.01)
+        self.register_buffer(
+            "prototype_labels", 2.0 * (torch.rand(num_prototypes) > 0.5).float() - 1.0
+        )
         self.dual_solver = MKELDualSolver(C=300.0, max_iter=20, lr=0.05)
         self.domain_projectors = nn.ModuleList([nn.Linear(dim, dim) for _ in range(num_experts)])
 
@@ -159,7 +169,7 @@ class DKES_NTT(nn.Module):
             dist = torch.cdist(X, X, p=2) ** 2
             return torch.exp(-gamma * dist)
         X_np = X.detach().cpu().numpy()
-        norms = np.sum(X_np ** 2, axis=1)
+        norms = np.sum(X_np**2, axis=1)
         ips = X_np @ X_np.T
         dist = norms[:, None] + norms[None, :] - 2 * ips
         K = np.exp(-gamma * dist)
@@ -175,7 +185,7 @@ class DKES_NTT(nn.Module):
         K_list = []
         for i, kernel in enumerate(self.kernels):
             X_proj = self.domain_projectors[i](X)
-            if kernel.kernel_type == 'rbf':
+            if kernel.kernel_type == "rbf":
                 K = self.compute_gram_ntt(X_proj, kernel.gamma.item())
             else:
                 K = kernel(X_proj, X_proj)
@@ -197,9 +207,11 @@ class DKES_NTT(nn.Module):
             term = K_query[i] @ alpha_i
             f += w_norm[i] * (w_norm[i] * term + self.biases[i])
         info = {
-            'beta': beta, 'w': w_norm, 'alphas': alpha_dict,
-            'theosis_diversity': self._compute_diversity(K_stack, w_norm),
-            'kernel_alignment': self._compute_alignment(K_stack)
+            "beta": beta,
+            "w": w_norm,
+            "alphas": alpha_dict,
+            "theosis_diversity": self._compute_diversity(K_stack, w_norm),
+            "kernel_alignment": self._compute_alignment(K_stack),
         }
         return f, info
 
@@ -208,9 +220,9 @@ class DKES_NTT(nn.Module):
         diversity = 0.0
         count = 0
         for i in range(L):
-            for j in range(i+1, L):
+            for j in range(i + 1, L):
                 diff = K_stack[i] - K_stack[j]
-                hs_norm = (diff ** 2).sum().sqrt()
+                hs_norm = (diff**2).sum().sqrt()
                 diversity += hs_norm
                 count += 1
         return diversity / (count + 1e-8)
@@ -219,16 +231,18 @@ class DKES_NTT(nn.Module):
         L = K_stack.shape[0]
         alignments = []
         for i in range(L):
-            for j in range(i+1, L):
+            for j in range(i + 1, L):
                 inner = (K_stack[i] * K_stack[j]).sum()
                 norm_i = (K_stack[i] ** 2).sum().sqrt()
                 norm_j = (K_stack[j] ** 2).sum().sqrt()
                 alignments.append(inner / (norm_i * norm_j + 1e-8))
         return torch.stack(alignments).mean()
 
+
 # =============================================================================
 # 3. ARKHE-RTL WRAPPER (Substrato 276.2)
 # =============================================================================
+
 
 class ARKHE_RTL_Wrapper(nn.Module):
     """Wrapper for RTL simulation of DKES_NTT."""
@@ -238,12 +252,13 @@ class ARKHE_RTL_Wrapper(nn.Module):
         self.dkes = dkes_ntt
         self.bit_width = bit_width
         self.fractional_bits = fractional_bits
-        self.scale = 2 ** fractional_bits
+        self.scale = 2**fractional_bits
 
     def _quantize(self, x):
         x_scaled = x * self.scale
-        x_clipped = torch.clamp(x_scaled, -(2 ** (self.bit_width - 1)),
-                                 2 ** (self.bit_width - 1) - 1)
+        x_clipped = torch.clamp(
+            x_scaled, -(2 ** (self.bit_width - 1)), 2 ** (self.bit_width - 1) - 1
+        )
         return torch.round(x_clipped) / self.scale
 
     def forward(self, query_emb):
@@ -252,25 +267,27 @@ class ARKHE_RTL_Wrapper(nn.Module):
         q_score = self._quantize(f_score)
         return q_score, info
 
+
 # =============================================================================
 # 4. 100T MODEL BRIDGE (Substrato 989.y.2)
 # =============================================================================
+
 
 class ModelBridge100T:
     """Interface with 100T+ models."""
 
     SUPPORTED_MODELS = {
-        'deepseek-v4-pro': {'params': 1.6e12, 'dim': 8192, 'layers': 128},
-        'mimo-v2.5-pro': {'params': 1.02e12, 'dim': 7168, 'layers': 96},
-        'kimi-k2.5': {'params': 1.04e12, 'dim': 8192, 'layers': 112},
-        'llama-4-behemoth': {'params': 2.0e12, 'dim': 8192, 'layers': 144},
+        "deepseek-v4-pro": {"params": 1.6e12, "dim": 8192, "layers": 128},
+        "mimo-v2.5-pro": {"params": 1.02e12, "dim": 7168, "layers": 96},
+        "kimi-k2.5": {"params": 1.04e12, "dim": 8192, "layers": 112},
+        "llama-4-behemoth": {"params": 2.0e12, "dim": 8192, "layers": 144},
     }
 
     def __init__(self, model_name, dkes_ntt):
         self.model_name = model_name
-        self.config = self.SUPPORTED_MODELS.get(model_name, {'dim': 2048, 'layers': 48})
+        self.config = self.SUPPORTED_MODELS.get(model_name, {"dim": 2048, "layers": 48})
         self.dkes = dkes_ntt
-        self.adapter = nn.Linear(self.config['dim'], dkes_ntt.dim)
+        self.adapter = nn.Linear(self.config["dim"], dkes_ntt.dim)
 
     def forward(self, hidden_states, layer_idx=0):
         B, S, D = hidden_states.shape
@@ -280,12 +297,15 @@ class ModelBridge100T:
             for s in range(S):
                 emb = adapted[b, s]
                 score, info = self.dkes(emb.unsqueeze(0))
-                ensemble_scores.append({
-                    'score': score.item(),
-                    'w': info['w'].detach(),
-                    'diversity': info['theosis_diversity'].item()
-                })
+                ensemble_scores.append(
+                    {
+                        "score": score.item(),
+                        "w": info["w"].detach(),
+                        "diversity": info["theosis_diversity"].item(),
+                    }
+                )
         return ensemble_scores
+
 
 def main():
     print("=" * 70)
@@ -312,7 +332,7 @@ def main():
 
     # Demo: 100T Bridge
     print("\n[3] ModelBridge100T -- DeepSeek-V4-Pro interface")
-    bridge = ModelBridge100T('deepseek-v4-pro', dkes)
+    bridge = ModelBridge100T("deepseek-v4-pro", dkes)
     dummy_hidden = torch.randn(1, 4, 8192)
     results = bridge.forward(dummy_hidden)
     print(f"  Ensemble scores: {len(results)} tokens")
@@ -322,6 +342,7 @@ def main():
     print("\n" + "=" * 70)
     print("Seal: DKES-NTT-989.y.6.1-RTL-100T-2026-06-02")
     print("=" * 70)
+
 
 if __name__ == "__main__":
     main()

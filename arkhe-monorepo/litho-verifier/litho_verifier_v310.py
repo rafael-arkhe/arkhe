@@ -289,7 +289,7 @@ def load_equipment_db(path: Optional[Path] = None) -> Dict[str, Dict[str, Any]]:
                 return data
             else:
                 logger.warning(f"JSON de equipamentos inválido (schema). Usando defaults.")
-        except (json.JSONDecodeError, IOError) as e:
+        except (json.JSONDecodeError, IOError, UnicodeDecodeError) as e:
             logger.warning(f"Erro ao carregar {path}: {e}. Usando defaults.")
     return DEFAULT_EQUIPMENT_DB
 
@@ -302,7 +302,7 @@ def load_tolerances(path: Optional[Path] = None) -> Dict[str, Dict[str, Any]]:
             if isinstance(data, dict):
                 logger.info(f"Tolerâncias carregadas de {path}")
                 return data
-        except (json.JSONDecodeError, IOError) as e:
+        except (json.JSONDecodeError, IOError, UnicodeDecodeError) as e:
             logger.warning(f"Erro ao carregar tolerâncias: {e}. Usando defaults.")
     return {}
 
@@ -844,6 +844,16 @@ class TestLithoVerifier(unittest.TestCase):
         self.assertIn("Raith EBPG 5200 Plus", DEFAULT_EQUIPMENT_DB)
         self.assertEqual(DEFAULT_EQUIPMENT_DB["Raith EBPG 5200 Plus"]["parameters"]["beam_current_max"]["value"], 350e-9)
         self.assertEqual(DEFAULT_EQUIPMENT_DB["Heidelberg MLA150"]["parameters"]["min_feature_size"]["value"], 0.45e-6)
+
+    def test_loaders_handle_non_utf8_files(self):
+        with tempfile.NamedTemporaryFile(mode="wb", suffix=".json", delete=False) as f:
+            f.write(b"\xff\xfe")
+            bad_path = Path(f.name)
+        try:
+            self.assertEqual(load_equipment_db(bad_path), DEFAULT_EQUIPMENT_DB)
+            self.assertEqual(load_tolerances(bad_path), {})
+        finally:
+            bad_path.unlink(missing_ok=True)
 
 
 def run_tests():

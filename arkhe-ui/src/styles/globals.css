@@ -55,7 +55,12 @@
 @layer base {
   html {
     color-scheme: dark;
-    scroll-padding-top: 4rem;
+  }
+
+  @media (min-width: 1024px) {
+    html {
+      scroll-padding-top: 4rem;
+    }
   }
 
   [data-theme="dark"] {
@@ -85,16 +90,16 @@
     outline: 2px solid var(--focus-ring);
     outline-offset: 2px;
   }
+}
 
-  /* Respeita quem pediu menos movimento (WCAG 2.2 — 2.3.3). */
-  @media (prefers-reduced-motion: reduce) {
-    *,
-    *::before,
-    *::after {
-      animation-duration: 0.01ms !important;
-      animation-iteration-count: 1 !important;
-      transition-duration: 0.01ms !important;
-      scroll-behavior: auto !important;
-    }
+/* Respeita quem pediu menos movimento (WCAG 2.2 — 2.3.3). Fora de @layer para prevalecer sobre utilitários sem !important. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms;
+    animation-iteration-count: 1;
+    transition-duration: 0.01ms;
+    scroll-behavior: auto;
   }
 }

@@ -60,6 +60,7 @@ GLOSSARY_SELF_FILES = {
     "docs/i18n/ptbr-glossary.json",
     "governance/ptbr-glossary.schema.json",
     "governance/ptbr-glossary.v1.json",
+    "i18n/glossary/ptbr-glossary.json",
 }
 
 PT_PT_LOCALE_FILE_RE = re.compile(r"^pt[-_]pt\.(ts|tsx|js|mjs|cjs|json)$", re.IGNORECASE)
@@ -246,6 +247,10 @@ def _mask_preserved_terms(text: str, preserved_terms: list[str]) -> str:
     return pattern.sub(" ", text)
 
 
+def _is_template_fragment(rel: str) -> bool:
+    return rel.startswith("i18n/templates/") and rel.lower().endswith(".tpl.html")
+
+
 def check_html_lang(files: list[Path], repo_root: Path) -> tuple[list[Finding], dict[str, Any]]:
     html_files = [f for f in files if f.suffix.lower() == ".html"]
     findings: list[Finding] = []
@@ -258,6 +263,9 @@ def check_html_lang(files: list[Path], repo_root: Path) -> tuple[list[Finding], 
         rel = _rel_posix(fpath, repo_root)
         match = HTML_TAG_RE.search(text)
         if not match:
+            if _is_template_fragment(rel):
+                compliant += 1
+                continue
             findings.append(
                 Finding(
                     rule="html-lang",
@@ -271,7 +279,9 @@ def check_html_lang(files: list[Path], repo_root: Path) -> tuple[list[Finding], 
 
         line_no = text[: match.start()].count("\n") + 1
         lang_match = LANG_ATTR_RE.search(match.group(0))
-        if not lang_match or lang_match.group(1) != "pt-BR":
+        lang_val = lang_match.group(1).strip() if lang_match else ""
+        is_template_placeholder = lang_val.startswith("{{") and lang_val.endswith("}}")
+        if not lang_match or (lang_val != "pt-BR" and not is_template_placeholder):
             found = f'lang="{lang_match.group(1)}"' if lang_match else "sem atributo lang"
             findings.append(
                 Finding(
@@ -348,6 +358,7 @@ def check_pt_pt_lexicon(
         in_docs = (
             suffix == ".md"
             and (rel.count("/") == 0 or rel.startswith("docs/"))
+            and not rel.startswith("docs/en/")
             and fpath.name not in DEFAULT_EXCLUDED_DOC_NAMES
         )
         in_html = suffix == ".html"
@@ -573,6 +584,7 @@ def check_docs_language(
         if f.suffix.lower() == ".md"
         and f.name not in DEFAULT_EXCLUDED_DOC_NAMES
         and _rel_posix(f, repo_root) not in GLOSSARY_SELF_FILES
+        and not _rel_posix(f, repo_root).startswith("docs/en/")
         and (
             _rel_posix(f, repo_root).count("/") == 0 or _rel_posix(f, repo_root).startswith("docs/")
         )

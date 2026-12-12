@@ -1,11 +1,15 @@
-from pathlib import Path
+import hashlib
+import json
 import sys
+import time
+from pathlib import Path
+from typing import List
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from substrate_255 import (
+from substrate_255 import (  # noqa: E402
     ArkheCoreImageBuilder,
     BuildArtifact,
     BuildConfiguration,
@@ -13,12 +17,6 @@ from substrate_255 import (
     ModelAssertion,
     TPMSeal,
 )
-
-import hashlib
-import json
-import time
-from typing import List
-
 
 TESTS_PASSED = 0
 TESTS_FAILED = 0
@@ -38,9 +36,11 @@ def test(name: str):
                 TESTS_FAILED += 1
                 TEST_RESULTS.append((name, "FAIL", str(e)))
                 print(f"  FAIL {name}: {e}")
+
         wrapper.__name__ = func.__name__
         wrapper()
         return wrapper
+
     return decorator
 
 
@@ -151,7 +151,11 @@ def t09_edit_model():
     assert model.base == "core26"
     assert model.grade == "dangerous"
     assert len(model.snaps) == 8
-    arkhe_names = [s.name for s in model.snaps if s.name.startswith("arkhe") or s.name in ["temporal-anchor", "pqc-revocation"]]
+    arkhe_names = [
+        s.name
+        for s in model.snaps
+        if s.name.startswith("arkhe") or s.name in ["temporal-anchor", "pqc-revocation"]
+    ]
     assert len(arkhe_names) == 3
     assert len(model.canonical_seal) == 64
     assert builder._stage_log[-1]["stage"] == "MODEL_EDIT"
@@ -240,7 +244,9 @@ def t16_compile_default():
 @test("T17: Image compilation with local snaps")
 def t17_compile_with_snaps():
     builder = prepared_builder()
-    config = BuildConfiguration(local_snaps=["/path/to/snap1.snap", "/path/to/snap2.snap"], output_filename="custom.img")
+    config = BuildConfiguration(
+        local_snaps=["/path/to/snap1.snap", "/path/to/snap2.snap"], output_filename="custom.img"
+    )
     artifacts = builder.compile_image(config)
     assert len(artifacts) == 3
     assert artifacts[0].path == "custom.img"
@@ -297,7 +303,9 @@ def t22_verify_success():
     assert result["snaps_installed"] == 3
     assert result["expected_snaps"] == 3
     assert result["tpm_sealed"] is True
-    assert all(result["constitutional_compliance"][p] is True for p in ["P1", "P3", "P6", "P7", "P8"])
+    assert all(
+        result["constitutional_compliance"][p] is True for p in ["P1", "P3", "P6", "P7", "P8"]
+    )
     assert builder.image.constitutional_principles == result["constitutional_compliance"]
     assert BuildStage.VERIFICATION in builder.image.build_stages_completed
 
@@ -366,7 +374,13 @@ def t29_full_pipeline():
     builder.download_reference_model()
     builder.edit_model_for_arkhe(grade="dangerous")
     builder.sign_model_assertion()
-    builder.compile_image(BuildConfiguration(target_device="raspberry-pi-5", output_filename="arkhe-pi5.img", local_snaps=["/opt/snaps/arkhe-mesh.snap"]))
+    builder.compile_image(
+        BuildConfiguration(
+            target_device="raspberry-pi-5",
+            output_filename="arkhe-pi5.img",
+            local_snaps=["/opt/snaps/arkhe-mesh.snap"],
+        )
+    )
     builder.configure_tpm_seal()
     result = builder.verify_post_boot()
     report = builder.get_build_report()
@@ -376,7 +390,14 @@ def t29_full_pipeline():
     assert result["tpm_sealed"] is True
     assert len(builder._stage_log) >= 8
     stages = [log["stage"] for log in builder._stage_log]
-    for stage in ["PREREQUISITES", "MODEL_DOWNLOAD", "MODEL_EDIT", "MODEL_SIGN", "IMAGE_COMPILE", "VERIFICATION"]:
+    for stage in [
+        "PREREQUISITES",
+        "MODEL_DOWNLOAD",
+        "MODEL_EDIT",
+        "MODEL_SIGN",
+        "IMAGE_COMPILE",
+        "VERIFICATION",
+    ]:
         assert stage in stages
 
 
@@ -453,7 +474,14 @@ def t36_config_defaults():
 
 @test("T37: BuildConfiguration custom values")
 def t37_config_custom():
-    config = BuildConfiguration(target_device="raspberry-pi-5", image_format="iso", allow_kernel_mismatch=False, validation_mode="strict", local_snaps=["a.snap", "b.snap"], output_filename="custom.img")
+    config = BuildConfiguration(
+        target_device="raspberry-pi-5",
+        image_format="iso",
+        allow_kernel_mismatch=False,
+        validation_mode="strict",
+        local_snaps=["a.snap", "b.snap"],
+        output_filename="custom.img",
+    )
     assert config.target_device == "raspberry-pi-5"
     assert config.image_format == "iso"
     assert config.allow_kernel_mismatch is False
@@ -512,14 +540,17 @@ def main() -> bool:
         for name, status, error in TEST_RESULTS:
             if status != "PASS":
                 print(f"  - {name}: {error}")
-    seal_payload = json.dumps({
-        "substrate": 255,
-        "tests_total": total,
-        "tests_passed": TESTS_PASSED,
-        "tests_failed": TESTS_FAILED,
-        "uc26_release_date": "2026-05-14",
-        "timestamp": int(time.time()),
-    }, sort_keys=True)
+    seal_payload = json.dumps(
+        {
+            "substrate": 255,
+            "tests_total": total,
+            "tests_passed": TESTS_PASSED,
+            "tests_failed": TESTS_FAILED,
+            "uc26_release_date": "2026-05-14",
+            "timestamp": int(time.time()),
+        },
+        sort_keys=True,
+    )
     print(f"  Canonical seal: {hashlib.sha3_256(seal_payload.encode()).hexdigest()}")
     print("=" * 70)
     return TESTS_FAILED == 0
