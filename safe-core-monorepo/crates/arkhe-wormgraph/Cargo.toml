@@ -11,6 +11,7 @@ repository.workspace = true
 arkhe-core = { path = "../arkhe-core" }
 arkhe-mmr = { path = "../arkhe-mmr" }
 arkhe-evidence-client = { path = "../arkhe-evidence-client" }
+arkhe-verify-primitives = { path = "../arkhe-verify-primitives" }
 ed25519-dalek = { workspace = true }
 fips204 = "0.4"
 hex = { workspace = true }

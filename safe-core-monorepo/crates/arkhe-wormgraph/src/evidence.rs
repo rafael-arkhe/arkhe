@@ -243,19 +243,33 @@ pub enum EvidenceBridgeError {
 /// use arkhe_evidence_client::EvidenceChain;
 /// let _ = EvidenceChain::new();
 /// ```
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EvidentialWormGraph {
+    #[serde(deserialize_with = "deserialize_evidential_inner")]
     inner: WormGraph,
     last_record_hash: Option<ArkheHash>,
     last_timestamp: u64,
     count: u64,
 }
 
+fn deserialize_evidential_inner<'de, D>(deserializer: D) -> Result<WormGraph, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(WormGraph::deserialize(deserializer)?.allow_unsigned_legacy())
+}
+
+impl Default for EvidentialWormGraph {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl EvidentialWormGraph {
     /// Cria um grafo evidencial vazio.
     pub fn new() -> Self {
         Self {
-            inner: WormGraph::new(),
+            inner: WormGraph::new().allow_unsigned_legacy(),
             last_record_hash: None,
             last_timestamp: 0,
             count: 0,
@@ -615,7 +629,7 @@ mod tests {
 
         // Simula contaminação via desserialização com nó não evidencial.
         let mut raw = serde_json::to_value(&graph).expect("serialize");
-        let mut polluted_inner = WormGraph::new();
+        let mut polluted_inner = WormGraph::new().allow_unsigned_legacy();
         polluted_inner
             .append_node(Node {
                 id: "ops/99".to_string(),
