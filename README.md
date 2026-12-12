@@ -1,3 +1,12 @@
+> [!WARNING]
+> **Repositório consolidado e em processo de arquivamento (somente leitura):**
+> Este repositório foi consolidado no monorepo Cargo unificado [**`rafael-arkhe/arkhe-chain`**](https://github.com/rafael-arkhe/arkhe-chain) preservando o histórico Git. Todo desenvolvimento ativo continua lá:
+> - Provas formais Lean 4 (`lean-llm-agi/`) → [`formal/lean-llm-agi/`](https://github.com/rafael-arkhe/arkhe-chain/tree/main/formal/lean-llm-agi)
+> - Modo bare-metal `no_std + alloc` (`kernel/`) → [`kernel/arkhe-kernel/`](https://github.com/rafael-arkhe/arkhe-chain/tree/main/kernel/arkhe-kernel) (`--no-default-features --features baremetal`)
+> - Verificação criptográfica e crates centrais → [`kernel/`](https://github.com/rafael-arkhe/arkhe-chain/tree/main/kernel), [`verification/`](https://github.com/rafael-arkhe/arkhe-chain/tree/main/verification) e [`evidence/`](https://github.com/rafael-arkhe/arkhe-chain/tree/main/evidence)
+>
+> Após o merge da consolidação, este repositório deve ser arquivado em modo somente leitura.
+
 # Arkhe — Documentação Técnica Completa
 
 **Versão:** 1.0 (canônica)
