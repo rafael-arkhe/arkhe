@@ -186,9 +186,11 @@ static int arpa_rpc(ARPAState *state, const char *body, char **out) {
 
 #else /* ARPA_UNIT_TEST (fake determinístico, 0 rede) */
 
+static const char *g_arpa_fake_log_override = NULL;
+
 static int arpa_rpc(ARPAState *state, const char *body, char **out) {
     (void)state; (void)body;
-    *out = (char *)ARPA_FAKE_LOG; /* estática — não liberar */
+    *out = (char *)(g_arpa_fake_log_override ? g_arpa_fake_log_override : ARPA_FAKE_LOG); /* estática — não liberar */
     return 1;
 }
 

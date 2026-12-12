@@ -89,7 +89,7 @@
                 <div><span class="label">α:</span> <span class="value" id="m-alpha">0.00</span></div>
                 <div><span class="label">Estado:</span> <span class="value" id="m-state">COERENTE</span></div>
                 <div><span class="label">Veto:</span> <span class="value" id="m-veto">ARMADO</span></div>
-                <div><span class="label">Fidelidade Q:</span> <span class="value" id="m-quantum">--</span></div>
+                <div><span class="label">Fidelidade Quântica:</span> <span class="value" id="m-quantum">--</span></div>
             </div>
         </section>
 
@@ -245,11 +245,11 @@
                 ClareiraFractal.setAlpha(systemAlpha);
                 document.getElementById('m-alpha').textContent = systemAlpha.toFixed(3);
                 document.getElementById('m-state').textContent =
-                    systemAlpha > 0.95 ? '🛑 VETO' :
-                    systemAlpha > 0.85 ? '⚠️ ESCALAR' :
-                    systemAlpha > 0.70 ? '⚠️ CRÍTICO' : '✅ COERENTE';
+                    systemAlpha > 0.95 ? I18N.stateVeto :
+                    systemAlpha > 0.85 ? I18N.stateEscalate :
+                    systemAlpha > 0.70 ? I18N.stateCritical : I18N.stateCoherentIcon;
                 document.getElementById('m-veto').textContent =
-                    systemAlpha > 0.95 ? '🛑 INTERRUPTOR DE EMERGÊNCIA' : 'ARMADO';
+                    systemAlpha > 0.95 ? I18N.vetoKillswitch : I18N.vetoArmed;
                 ClareiraFractal.announceThresholdAlert(systemAlpha);
 
                 if (data.network && data.network.quantum) {

@@ -5,12 +5,6 @@
 # Não adicione novas entradas sem justificativa. Ao corrigir um arquivo listado,
 # remova a linha correspondente deste baseline para manter o CI verde.
 
-html-lang:i18n/templates/base/stitch-shell.html
-html-lang:i18n/templates/catedral/catedral_dashboard.tpl.html
-html-lang:i18n/templates/catedral/catedral_v280_dashboard.tpl.html
-html-lang:i18n/templates/catedral/catedral_v87_clareira.tpl.html
-html-lang:i18n/templates/catedral/catedral_v98_clareira.tpl.html
-html-lang:i18n/templates/catedral/sophia_v5_dashboard.tpl.html
 pt-pt-file:arkhe-ui/src/i18n/pt-PT.ts
 pt-pt-term:arkhe-monorepo/bloco_1009/README.md
 pt-pt-term:arkhe-monorepo/bloco_1010/evidencia/execucao_gate_orquestracao_i534_i535.md
