@@ -5,6 +5,7 @@ pub use crate::blake3_hash::{
 };
 pub use arkhe_verify_primitives::hash::{sha256_bytes, sha256_hex, Sha256Hasher, SHA256_LEN};
 
+pub use crate::blake3_hash::{blake3_bytes, blake3_hex, verify_blake3_inner, BLAKE3_LEN};
 use crate::encoding::decode_fixed_hex;
 use crate::error::VerifyError;
 
