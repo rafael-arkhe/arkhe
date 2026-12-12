@@ -104,7 +104,11 @@ async fn the_canonical_bytes_of_a_turn_can_be_chained_and_verified() {
 
     assert!(chain.verify_chain().await.is_ok());
 
-    let graph = provenance_graph::build_from_chain(&chain).await.unwrap();
+    let mut records = Vec::new();
+    for i in 0..chain.len().await {
+        records.push(chain.record_at(i as u64).await.unwrap());
+    }
+    let graph = provenance_graph::build_from_records(&records).unwrap();
     assert_eq!(graph.node_count(), 2);
     assert_eq!(graph.edges().len(), 1);
 
@@ -179,7 +183,11 @@ async fn a_chain_of_two_turns_is_the_two_node_graph_the_coordinator_expects() {
     chain.append(b"turn one".to_vec(), 1_700_000_000).await;
     chain.append(b"turn two".to_vec(), 1_700_000_060).await;
 
-    let graph = provenance_graph::build_from_chain(&chain).await.unwrap();
+    let mut records = Vec::new();
+    for i in 0..chain.len().await {
+        records.push(chain.record_at(i as u64).await.unwrap());
+    }
+    let graph = provenance_graph::build_from_records(&records).unwrap();
 
     assert_eq!(graph.node_count(), 2);
     assert_eq!(graph.node(0).unwrap().index, 0);
