@@ -45,7 +45,7 @@ export function CardHeader({ className, ...props }: React.ComponentPropsWithRef<
   return <div data-slot="card-header" className={cn('mb-3 space-y-1', className)} {...props} />;
 }
 
-export type HeadingTag = 'h2' | 'h3' | 'h4' | 'h5' | 'h6';
+export type HeadingTag = 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6';
 
 export type CardTitleProps = React.ComponentPropsWithRef<'h3'> & {
   as?: HeadingTag;
