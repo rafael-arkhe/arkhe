@@ -133,7 +133,7 @@ pub fn c2pa_claim_signing_payload(
     Ok(hex::encode(payload))
 }
 
-/// Verify an Arkhe C2PA claim signature against pinned Ed25519 trust roots.
+/// Verify an Arkhe C2PA claim signature against pinned Ed25519 or ML-DSA-65 trust roots.
 /// Standard C2PA/COSE validation, trust-root provenance and signer intent are
 /// explicitly not performed by this profile.
 #[wasm_bindgen]
@@ -144,6 +144,26 @@ pub fn verify_c2pa_claim_signature(
     let result = arkhe_verify_core::c2pa::signature::verify(envelope_json, trust_roots_json)
         .map_err(|e| JsValue::from_str(&e.to_string()))?;
     serde_json::to_string(&result).map_err(|e| JsValue::from_str(&e.to_string()))
+}
+
+/// Verify an ML-DSA-65 (FIPS 204) signature locally using `arkhe-verify-core`'s
+/// local adapter, with an explicit hex-encoded FIPS 204 context (`""` for `&[]`).
+#[wasm_bindgen]
+pub fn verify_ml_dsa_65(
+    message: &[u8],
+    signature_hex: &str,
+    public_key_hex: &str,
+    fips204_context_hex: &str,
+) -> Result<bool, JsValue> {
+    let ctx = hex::decode(fips204_context_hex)
+        .map_err(|_| JsValue::from_str("invalid fips204_context_hex"))?;
+    arkhe_verify_core::c2pa::mldsa65::verify_with_context(
+        message,
+        signature_hex,
+        public_key_hex,
+        &ctx,
+    )
+    .map_err(|e| JsValue::from_str(&e.to_string()))
 }
 
 /// Verify a BLAKE3 MMR proof offline; anchoring transport is not an authority.

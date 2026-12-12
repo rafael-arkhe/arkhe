@@ -10,9 +10,7 @@ repository = "https://github.com/arkhe-os/arkhe-identity"
 default = ["std"]
 std = [
     "dep:bip39",
-    "dep:hex",
     "dep:serde",
-    "dep:serde_json",
     "dep:bs58",
     "serde?/derive",
     "bip39?/std",
@@ -20,12 +18,10 @@ std = [
     "sha3/std",
     "zeroize/std",
     "serde?/std",
-    "serde_json?/std",
-    "hex?/std",
     "bs58?/std",
 ]
 no_std = []
-flock = ["std", "dep:serde", "dep:serde_json"]
+flock = ["std", "dep:hex", "hex?/std", "dep:serde", "dep:serde_json", "serde_json?/std"]
 qdrant-resolver = [
     "std",
     "dep:qdrant-client",
@@ -33,6 +29,7 @@ qdrant-resolver = [
     "dep:prost",
     "dep:serde",
     "dep:serde_json",
+    "serde_json?/std",
 ]
 
 [dependencies]
@@ -43,7 +40,6 @@ zeroize = { version = "1.7", default-features = false, features = ["derive"] }
 hex = { version = "0.4", default-features = false, optional = true }
 serde = { version = "1.0", default-features = false, features = ["derive"], optional = true }
 serde_json = { version = "1.0", default-features = false, optional = true }
-thiserror = "1.0"
 rand = "0.8"
 bs58 = { version = "0.5", default-features = false, optional = true }
 libcrux-ml-dsa = "0.0.10"
@@ -52,11 +48,9 @@ tonic = { version = "0.11", default-features = false, optional = true }
 prost = { version = "0.12", default-features = false, optional = true }
 
 [dev-dependencies]
-serde_json = "1.0"
 bip39 = { version = "2.0", features = ["rand"] }
 libcrux-ml-dsa = "0.0.10"
 bs58 = "0.5"
-hex = "0.4"
 rand = "0.8"
 
 [lints]

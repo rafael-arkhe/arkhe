@@ -4,7 +4,7 @@
      `packages/arkhe-safe-manifold/src/frontier.rs` (dominant_invariant)
      `packages/arkhe-safe-manifold/src/escape_region.rs` (EscapeRegion).
    Núcleo Lean 4 core (SEM Mathlib, SEM sorry) — convenção do repositório
-   (blocos 966/971/972/996/1009: kernel real, `decide`/`native_decide`).
+   (blocos 966/971/972/996/1009: kernel real, `decide`/`decide`).
 
    HONESTIDADE: o Rust é a realização de sanidade (como nos blocos 1009-1011,
    I534/I535); este núcleo prova a SEMÂNTICA MODAL sobre um modelo Lean do
@@ -60,22 +60,22 @@ def dominant (hist : List EscapeRegion) : Option EscapeRegion :=
     none
 
 /- I647: monotonia estrita da severidade. -/
-theorem severity_safe_lt_warning : severity safe < severity warning := by native_decide
-theorem severity_warning_lt_boundary : severity warning < severity boundary := by native_decide
-theorem severity_boundary_lt_continuum : severity boundary < severity continuum := by native_decide
-theorem severity_continuum_lt_outside : severity continuum < severity outside := by native_decide
+theorem severity_safe_lt_warning : severity safe < severity warning := by decide
+theorem severity_warning_lt_boundary : severity warning < severity boundary := by decide
+theorem severity_boundary_lt_continuum : severity boundary < severity continuum := by decide
+theorem severity_continuum_lt_outside : severity continuum < severity outside := by decide
 
 /- I648: domínio da moda. -/
-theorem dominant_empty : dominant [] = none := by native_decide
-theorem dominant_singleton_safe : dominant [safe] = some safe := by native_decide
-theorem dominant_singleton_outside : dominant [outside] = some outside := by native_decide
+theorem dominant_empty : dominant [] = none := by decide
+theorem dominant_singleton_safe : dominant [safe] = some safe := by decide
+theorem dominant_singleton_outside : dominant [outside] = some outside := by decide
 
 /- I649: tie-break conservador (empate → mais severo). -/
-theorem dominant_tie_safe_warning : dominant [safe, warning] = some warning := by native_decide
-theorem dominant_tie_three_way : dominant [safe, warning, boundary] = some boundary := by native_decide
+theorem dominant_tie_safe_warning : dominant [safe, warning] = some warning := by decide
+theorem dominant_tie_three_way : dominant [safe, warning, boundary] = some boundary := by decide
 
 /- Homogeneidade: janela uniforme → moda = a própria região. -/
-theorem dominant_uniform_safe : dominant [safe, safe, safe] = some safe := by native_decide
-theorem dominant_uniform_outside : dominant [outside, outside] = some outside := by native_decide
+theorem dominant_uniform_safe : dominant [safe, safe, safe] = some safe := by decide
+theorem dominant_uniform_outside : dominant [outside, outside] = some outside := by decide
 
 end SafeManifoldNucleus

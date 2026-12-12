@@ -4,6 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Catedral OS v9.8 — A Tela Infinita + ICCID</title>
+    <link rel="stylesheet" href="/web/shared/dashboard-reflow.css">
     <link rel="stylesheet" href="/shared/dashboard_a11y_controls.css">
     <script src="https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.9.0/p5.min.js"></script>
     <script src="/shared/dashboard_a11y_controls.js"></script>
@@ -12,7 +13,7 @@
                font-family: 'Courier New', monospace; font-size: 0.875rem; }
         main { position: relative; z-index: 1; min-height: 100vh; width: 100%; padding: 1rem;
                display: grid;
-               grid-template-columns: minmax(0, 24rem) minmax(0, 1fr);
+               grid-template-columns: minmax(0, min(24rem, 55%)) minmax(0, 1fr);
                grid-template-rows: auto 1fr auto;
                grid-template-areas:
                    "info controls"
@@ -23,44 +24,48 @@
         #canvas-container { position: fixed; inset: 0; display: flex; align-items: center;
                             justify-content: center; z-index: 0; pointer-events: none; }
         #canvas-container canvas { display: block; max-width: 100%; height: auto !important; }
-        #info { position: absolute; top: 64px; left: 16px; z-index: 100;
-                background: rgba(12,14,18,0.88); padding: 16px; border-radius: 10px;
-                border: 1px solid rgba(100,255,218,0.45); font-size: 12px; line-height: 1.8;
-                max-width: 380px; }
-        h1 { margin: 0 0 10px 0; color: #64ffda; font-size: 14px;
-             letter-spacing: 1.5px; text-transform: uppercase; line-height: 1.4; }
-        h2 { margin: 0 0 10px 0; color: #64ffda; font-size: 13px;
-             letter-spacing: 1.5px; text-transform: uppercase; line-height: 1.4; }
+        #a11y-control-bar { grid-area: controls; min-width: 0; width: 100%; max-width: 100%;
+                            border-radius: 0.5rem; border: 1px solid #1c2541; }
+        #info { grid-area: info; min-width: 0; width: 100%; max-width: 100%;
+                background: rgba(12,14,18,0.88); padding: 1rem; border-radius: 0.625rem;
+                border: 1px solid rgba(100,255,218,0.45); font-size: 0.75rem; line-height: 1.8;
+                overflow-wrap: anywhere; }
+        h1 { margin: 0 0 0.625rem 0; color: #64ffda; font-size: 0.875rem;
+             letter-spacing: 0.09em; text-transform: uppercase; line-height: 1.4; overflow-wrap: anywhere; }
+        h2 { margin: 0 0 0.625rem 0; color: #64ffda; font-size: 0.8125rem;
+             letter-spacing: 0.09em; text-transform: uppercase; line-height: 1.4; overflow-wrap: anywhere; }
         .axiom { color: #64ffda; font-weight: bold; }
         .label { color: #bac9cc; }
         .value { color: #64ffda; }
-        #netinfo { position: absolute; bottom: 16px; right: 16px; z-index: 100;
-                   background: rgba(12,14,18,0.88); padding: 12px 14px; border-radius: 10px;
-                   border: 1px solid rgba(100,255,218,0.45); font-size: 12px; line-height: 1.7; }
-        #iccid-panel { position: absolute; bottom: 16px; left: 16px; z-index: 100;
-                       background: rgba(12,14,18,0.92); padding: 16px; border-radius: 10px;
-                       border: 1px solid rgba(100,255,218,0.45); width: 340px; max-width: calc(100vw - 32px); }
-        label[for="iccid-input"] { display: block; font-size: 12px; color: #bac9cc;
-                                   margin-bottom: 6px; font-weight: bold; }
-        #iccid-panel input { width: 100%; padding: 8px 10px; margin-bottom: 10px; background: #111111;
-                border: 1px solid #849396; border-radius: 6px; color: #ffffff;
-                font-family: inherit; font-size: 13px; }
-        #iccid-panel button { width: 100%; padding: 9px 12px; background: #64ffda; border: 1px solid #64ffda;
-                 border-radius: 6px; color: #001f24; font-family: inherit; font-weight: bold;
+        #netinfo { grid-area: netinfo; justify-self: end; align-self: end; min-width: 0; max-width: 100%;
+                   background: rgba(12,14,18,0.88); padding: 0.75rem 0.875rem; border-radius: 0.625rem;
+                   border: 1px solid rgba(100,255,218,0.45); font-size: 0.75rem; line-height: 1.7;
+                   overflow-wrap: anywhere; }
+        #iccid-panel { grid-area: iccid; align-self: end; min-width: 0; width: 100%; max-width: 100%;
+                       background: rgba(12,14,18,0.92); padding: 1rem; border-radius: 0.625rem;
+                       border: 1px solid rgba(100,255,218,0.45); font-size: 0.75rem;
+                       overflow-wrap: anywhere; }
+        label[for="iccid-input"] { display: block; font-size: 0.75rem; color: #bac9cc;
+                                   margin-bottom: 0.375rem; font-weight: bold; }
+        #iccid-panel input { width: 100%; padding: 0.5rem 0.625rem; margin-bottom: 0.625rem; background: #111111;
+                border: 1px solid #849396; border-radius: 0.375rem; color: #ffffff;
+                font-family: inherit; font-size: 0.8125rem; }
+        #iccid-panel button { width: 100%; padding: 0.5625rem 0.75rem; background: #64ffda; border: 1px solid #64ffda;
+                 border-radius: 0.375rem; color: #001f24; font-family: inherit; font-size: 0.8125rem; font-weight: bold;
                  cursor: pointer; }
         #iccid-panel button:hover { background: #c3f5ff; border-color: #c3f5ff; }
         #iccid-panel input:focus-visible, #iccid-panel button:focus-visible { outline: 2px solid #64ffda; outline-offset: 2px; }
         #iccid-panel input:focus-visible { border-color: #64ffda; }
-        #luhn-status { font-size: 12px; margin-bottom: 10px; color: #bac9cc; }
-        #manifest-result { font-size: 12px; margin-top: 10px; color: #64ffda; word-break: break-word; }
+        #luhn-status { font-size: 0.75rem; margin-bottom: 0.625rem; color: #bac9cc; overflow-wrap: anywhere; }
+        #manifest-result { font-size: 0.75rem; margin-top: 0.625rem; color: #64ffda; overflow-wrap: anywhere; word-break: break-word; }
 
         @media (max-width: 768px) {
-            main { display: flex; flex-direction: column; gap: 12px; padding: 12px; }
+            main { display: flex; flex-direction: column; gap: 0.75rem; padding: 0.75rem; }
             #canvas-container { position: relative; inset: auto; width: 100%; order: 4; }
-            #a11y-control-bar { order: 0; border-radius: 8px; border: 1px solid #1c2541; }
-            #info { position: static; max-width: 100%; width: 100%; order: 1; }
-            #iccid-panel { position: static; width: 100%; max-width: 100%; order: 2; }
-            #netinfo { position: static; width: 100%; order: 3; }
+            #a11y-control-bar { order: 0; }
+            #info { order: 1; }
+            #iccid-panel { order: 2; align-self: stretch; }
+            #netinfo { order: 3; width: 100%; justify-self: stretch; align-self: stretch; }
         }
     </style>
 </head>
