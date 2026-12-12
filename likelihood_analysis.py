@@ -144,6 +144,7 @@ def analyze(events: list[Event], phi_c: float, toy_seed: int = 0xCACA) -> Result
     p_local = chi2_pvalue_1dof(chi2)
     z_local = norm_ppf(1.0 - p_local)
     p_global = look_elsewhere_toy(events, phi_c, chi2, toy_seed)
+    p_global = min(1.0, max(p_global, p_local))
     z_global = norm_ppf(1.0 - p_global)
     if p_local > 0.5:
         z_local = 0.0
@@ -186,6 +187,12 @@ def _selftest() -> int:
     assert r_sig2 == r_sig or (
         r_sig2.mu_hat == r_sig.mu_hat and r_sig2.p_global == r_sig.p_global
     )
+
+    for test_seed in (0x1, 0x42, 0xCACA, 0xF00D, 0xDEAD, 0xBEEF):
+        r_s = analyze(_fill(True), 0.85, toy_seed=test_seed)
+        assert r_s.p_global >= r_s.p_value_local
+        assert r_s.p_global <= 1.0
+        assert r_s.significance_global <= r_s.significance_local + 1e-9
 
     print(
         f"[LIK] bg:  Z_g={r_bg.significance_global:.2f}σ ts=0.00  "

@@ -29,7 +29,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Block axiom, sorry, and admit outside comments
+      - name: Block axiom, sorry, admit, and : True theorems outside comments
         run: |
           python3 - <<'PY'
           import pathlib
@@ -83,6 +83,8 @@ jobs:
               return "".join(out)
 
           forbidden = re.compile(r"\b(axiom|sorry|admit)\b")
+          decl_re = re.compile(r"\b(theorem|lemma)\s+([A-Za-z0-9_'.]+)(.*?):=", re.DOTALL)
+          true_ret_re = re.compile(r":\s*True\s*$")
           failures = []
           root = pathlib.Path("src/Governance")
           for path in sorted(root.rglob("*.lean")):
@@ -93,13 +95,17 @@ jobs:
                   m = forbidden.search(line)
                   if m:
                       failures.append(f"{path}:{lineno}: forbidden keyword '{m.group(1)}'")
+              for m in decl_re.finditer(cleaned):
+                  if true_ret_re.search(m.group(3)):
+                      lineno = cleaned[:m.start()].count("\n") + 1
+                      failures.append(f"{path}:{lineno}: tautological ': True' declaration '{m.group(1)} {m.group(2)}'")
 
           if failures:
-              print("ERROR: Forbidden Lean keywords detected in src/Governance/:")
+              print("ERROR: Forbidden Lean declarations detected in src/Governance/:")
               for item in failures:
                   print(f"  {item}")
               sys.exit(1)
-          print("OK: Zero axiom, sorry, or admit declarations in src/Governance/.")
+          print("OK: Zero axiom, sorry, admit, or ': True' theorem declarations in src/Governance/.")
           PY
 
       - uses: leanprover/lean-action@ba3fdfe5c4476c925da13bf11a005ddb47e47aee # v1.7.1

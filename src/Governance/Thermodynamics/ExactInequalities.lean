@@ -22,13 +22,10 @@ structure Workbench where
 def cumulativeCuts (steps : List Nat) : Nat := steps.sum
 
 /- ---------------------------------------------------------------------------
-   2. RELAÇÕES FÍSICAS (provadas a partir do invariante embutido em Workbench)
+   2. TESTEMUNHA CONSTRUTIVA
+   Nota: o limite físico de Landauer (kT ln 2) é registrado como premissa
+   externa em `src/Governance/ASSUMPTIONS.md`.
 ---------------------------------------------------------------------------- -/
-
-/-- 2ª lei (irreversibilidade): apagar bits exige energia ≥ Landauer (kT ln 2);
-    escalado para unidades do ledger: energyCut ≥ bitsErased. -/
-theorem landauer_erasure_cost (w : Workbench) : w.energyCut ≥ w.bitsErased :=
-  w.landauer_bound
 
 /-- Testemunha construtiva garantindo que `Workbench` é habitado. -/
 def sampleWorkbench : Workbench where
@@ -42,7 +39,7 @@ def sampleWorkbench : Workbench where
 
 /-- Corolário exato: energia de um único corte é não-negativa. -/
 theorem energy_cut_nonneg (w : Workbench) : 0 ≤ w.energyCut := by
-  exact Nat.le_trans (Nat.zero_le w.bitsErased) (landauer_erasure_cost w)
+  exact Nat.le_trans (Nat.zero_le w.bitsErased) w.landauer_bound
 
 /-- Corolário exato: bits apagados são não-negativos (Nat). -/
 theorem bits_erased_nonneg (w : Workbench) : 0 ≤ w.bitsErased := by

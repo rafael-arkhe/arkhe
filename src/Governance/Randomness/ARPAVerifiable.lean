@@ -22,36 +22,15 @@ structure FulfillmentLog where
   randomness_le_uint256 : randomness ≤ 2 ^ 256 - 1
   request_id_le_bytes32 : requestId ≤ 2 ^ 256 - 1
 
-/-- Semente de 53 bits derivada deterministicamente da aleatoriedade on-chain
-    (fração [0,1) p/ Zeno/QSP/Tardos, tal como no ARPARandomnessProvider). -/
-def seedBits (r : Nat) : Nat := r % (2 ^ 53)
+/-- Semente de 53 bits derivada deterministicamente dos 53 bits mais significativos
+    da aleatoriedade uint256 on-chain (espelhando `top >> 11` em `arpa_randcast.c`). -/
+def seedBits (r : Nat) : Nat := r / (2 ^ 203)
 
 /- ---------------------------------------------------------------------------
-   2. GARANTIAS DO CONTRATO (provadas a partir dos invariantes embutidos)
+   2. TESTEMUNHA CONSTRUTIVA E TEOREMAS ARITMÉTICOS
+   Nota: garantias externas de protocolo BLS-TSS são documentadas em
+   `src/Governance/ASSUMPTIONS.md`.
 ---------------------------------------------------------------------------- -/
-
-/-- BLS-TSS: toda requisição atendida (requestId > 0) entrega aleatoriedade
-    não-nula assinada por ≥ f+1 partícipes (threshold BLS). -/
-theorem bls_tss_delivers_nonzero (l : FulfillmentLog) (h : l.requestId > 0) :
-    l.randomness > 0 :=
-  l.nonzero_when_served h
-
-/-- Aleatoriedade on-chain é uint256: valor limitado por 2^256-1. -/
-theorem randomness_fits_uint256 (l : FulfillmentLog) :
-    l.randomness ≤ 2 ^ 256 - 1 :=
-  l.randomness_le_uint256
-
-/-- requestId é bytes32: limitado por 2^256-1. -/
-theorem request_id_fits_bytes32 (l : FulfillmentLog) :
-    l.requestId ≤ 2 ^ 256 - 1 :=
-  l.request_id_le_bytes32
-
-/-- Gap-1: a semente alimenta Zeno/QSP/Tardos e cabe em 53 bits (`≤ 2^53 - 1`),
-    provado diretamente pela definição de `seedBits`. -/
-theorem seed_feeds_zeno_not_phi_c (l : FulfillmentLog) :
-    seedBits l.randomness ≤ 2 ^ 53 - 1 := by
-  unfold seedBits
-  exact Nat.le_sub_one_of_lt (Nat.mod_lt l.randomness (by decide))
 
 /-- Testemunha construtiva garantindo que `FulfillmentLog` é habitado. -/
 def sampleFulfillmentLog : FulfillmentLog where
@@ -61,41 +40,37 @@ def sampleFulfillmentLog : FulfillmentLog where
   randomness_le_uint256 := by decide
   request_id_le_bytes32 := by decide
 
-/- ---------------------------------------------------------------------------
-   3. TEOREMAS DERIVADOS (provados a partir dos axiomas do contrato)
----------------------------------------------------------------------------- -/
+/-- Consequência: semente derivada dos 53 bits altos cabe estritamente em 53 bits. -/
+theorem seed_fits_53_bits (l : FulfillmentLog) :
+    seedBits l.randomness < 2 ^ 53 := by
+  unfold seedBits
+  apply Nat.div_lt_of_lt_mul
+  have hpow : 2 ^ 203 * 2 ^ 53 = 2 ^ 256 := by
+    rw [← Nat.pow_add]
+  rw [hpow]
+  have hpos : 0 < 2 ^ 256 := Nat.pow_pos (by decide)
+  exact Nat.lt_of_le_of_lt l.randomness_le_uint256 (Nat.sub_lt hpos (by decide))
 
-/-- Consequência: requisição atendida entrega aleatoriedade utilizável (> 0). -/
-theorem served_request_has_randomness (l : FulfillmentLog) (h : l.requestId > 0) :
-  l.randomness > 0 := by
-  exact bls_tss_delivers_nonzero l h
+/-- Gap-1: a semente alimenta Zeno/QSP/Tardos e cabe em 53 bits (`≤ 2^53 - 1`),
+    provado diretamente pela definição de `seedBits` e pelo limite `uint256`. -/
+theorem seed_feeds_zeno_not_phi_c (l : FulfillmentLog) :
+    seedBits l.randomness ≤ 2 ^ 53 - 1 :=
+  Nat.le_sub_one_of_lt (seed_fits_53_bits l)
 
 /-- Consequência: aleatoriedade não é negativa (Nat — não-negativo por construção). -/
 theorem randomness_nonneg (l : FulfillmentLog) : 0 ≤ l.randomness := by
   exact Nat.zero_le l.randomness
 
-/-- Consequência: semente derivada cabe em 53 bits (segurança do corte). -/
-theorem seed_fits_53_bits (l : FulfillmentLog) :
-  seedBits l.randomness < 2 ^ 53 := by
-  unfold seedBits
-  exact Nat.mod_lt l.randomness (by decide)
-
 /-- Consequência: a semente nunca é negativa. -/
 theorem seed_nonneg (l : FulfillmentLog) : 0 ≤ seedBits l.randomness := by
   exact Nat.zero_le (seedBits l.randomness)
-
-/-- Consequência: aleatoriedade em bytes32 cabe no registro (ledger on-chain) —
-    Loopseal-2: todo fulfillment deixa rastro imutável na chain. -/
-theorem randomness_recorded_onchain (l : FulfillmentLog) :
-  l.randomness ≤ 2 ^ 256 - 1 := by
-  exact randomness_fits_uint256 l
 
 /-- Corolário composto: requisição servida (requestId > 0) ⇒ aleatoriedade
     positiva e semente derivável em 53 bits. -/
 theorem served_request_validates (l : FulfillmentLog) (h : l.requestId > 0) :
   l.randomness > 0 ∧ seedBits l.randomness < 2 ^ 53 := by
   constructor
-  · exact served_request_has_randomness l h
+  · exact l.nonzero_when_served h
   · exact seed_fits_53_bits l
 
 end ARPAVerifiable

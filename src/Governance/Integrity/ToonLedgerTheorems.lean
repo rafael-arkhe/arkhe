@@ -33,10 +33,16 @@ def ChainVerified : List ToonBlock → Prop
   | a :: b :: rest => Linked a b ∧ ChainVerified (b :: rest)
 
 def appendBlock (l : ToonLedger) (b : ToonBlock) : ToonLedger :=
-  { blocks := b :: l.blocks }
+  { blocks := l.blocks ++ [b] }
+
+def CanAppend (blocks : List ToonBlock) (b : ToonBlock) : Prop :=
+  match blocks.getLast? with
+  | none => True
+  | some last => Linked last b
 
 /- Determinismo do hash (definido, provado — sem axioma). A pré-imagem
-   criptográfica do SHA-256 real está fora do escopo de Init. -/
+   criptográfica do SHA-256 real está fora do escopo de Init e documentada
+   em `src/Governance/ASSUMPTIONS.md`. -/
 
 theorem block_hash_deterministic (c1 c2 : String) (p1 p2 : Nat) (h1 h2 : Nat)
     (hc : c1 = c2) (hp : p1 = p2) (hh : h1 = h2) :
@@ -51,8 +57,27 @@ theorem block_hash_deterministic (c1 c2 : String) (p1 p2 : Nat) (h1 h2 : Nat)
 theorem append_increases_height (l : ToonLedger) (b : ToonBlock) :
     l.blocks.length < (appendBlock l b).blocks.length := by
   unfold appendBlock
-  rw [List.length_cons]
+  rw [List.length_append, List.length_singleton]
   exact Nat.lt_succ_self l.blocks.length
+
+theorem chain_verified_append_list :
+    ∀ (xs : List ToonBlock) (b : ToonBlock),
+      ChainVerified xs → CanAppend xs b → ChainVerified (xs ++ [b])
+  | [], _, _, _ => trivial
+  | [a], b, _, hcan => by
+      unfold CanAppend at hcan
+      simp [List.getLast?] at hcan
+      exact ⟨hcan, trivial⟩
+  | a :: c :: rest, b, hv, hcan => by
+      unfold ChainVerified at hv
+      refine ⟨hv.1, chain_verified_append_list (c :: rest) b hv.2 ?_⟩
+      unfold CanAppend at hcan ⊢
+      simpa [List.getLast?_cons_cons] using hcan
+
+theorem appendBlock_preserves_chain_verified (l : ToonLedger) (b : ToonBlock)
+    (hv : ChainVerified l.blocks) (hcan : CanAppend l.blocks b) :
+    ChainVerified (appendBlock l b).blocks :=
+  chain_verified_append_list l.blocks b hv hcan
 
 theorem linked_height_contiguous {a b : ToonBlock} (h : Linked a b) :
     a.height < b.height := by

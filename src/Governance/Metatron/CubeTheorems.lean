@@ -20,19 +20,9 @@ structure MetatronCube where
 def Evolves (c c' : MetatronCube) (k : Nat) : Prop :=
   c'.norm_millionths = c.norm_millionths ∧ c'.steps = c.steps + k
 
-/- Invariantes do domínio (provados a partir dos campos refinados e de Evolves). -/
-
-theorem psi0_probability_domain (c : MetatronCube) : c.handover_millionths ≤ 1_000_000 :=
-  c.handover_le_unity
-
-theorem norm_unit_scaled (c : MetatronCube) : c.norm_millionths = 1_000_000 :=
-  c.norm_eq_unity
-
-theorem unitary_norm_conservation (c c' : MetatronCube) (k : Nat)
-    (h : Evolves c c' k) : c'.norm_millionths = c.norm_millionths :=
-  h.1
-
-/- Testemunha construtiva garantindo que MetatronCube é habitado. -/
+/- Testemunha construtiva garantindo que MetatronCube é habitado.
+   Nota: premissas físicas de unitariedade do kernel em ponto flutuante estão
+   registradas em `src/Governance/ASSUMPTIONS.md`. -/
 
 def sampleMetatronCube : MetatronCube where
   handover_millionths := 500_000
@@ -46,12 +36,9 @@ def sampleMetatronCube : MetatronCube where
 theorem handover_is_nonnegative (c : MetatronCube) : 0 ≤ c.handover_millionths :=
   Nat.zero_le _
 
-theorem handover_at_most_unity (c : MetatronCube) : c.handover_millionths ≤ 1_000_000 :=
-  psi0_probability_domain c
-
 theorem handover_at_most_norm (c : MetatronCube) : c.handover_millionths ≤ c.norm_millionths := by
-  rw [norm_unit_scaled c]
-  exact psi0_probability_domain c
+  rw [c.norm_eq_unity]
+  exact c.handover_le_unity
 
 theorem steps_monotone_under_evolution (c c' : MetatronCube) (k : Nat) (h : Evolves c c' k) :
     c.steps ≤ c'.steps := by
@@ -62,8 +49,8 @@ theorem steps_monotone_under_evolution (c c' : MetatronCube) (k : Nat) (h : Evol
 theorem conserved_norm_is_unit (c c' : MetatronCube) (k : Nat) (h : Evolves c c' k) :
     c'.norm_millionths = 1_000_000 := by
   calc
-    c'.norm_millionths = c.norm_millionths := unitary_norm_conservation c c' k h
-    _ = 1_000_000 := norm_unit_scaled c
+    c'.norm_millionths = c.norm_millionths := h.1
+    _ = 1_000_000 := c.norm_eq_unity
 
 -- Corolário: handover nunca ultrapassa a norma conservada pós-evolução.
 theorem handover_bounded_after_evolution (c c' : MetatronCube) (k : Nat) (h : Evolves c c' k) :

@@ -61,33 +61,10 @@ def groqProvider (req : ChatRequest) : Bool :=
 def pricePerChat_mills : Nat := 3  -- US$ 0,003
 
 /- ---------------------------------------------------------------------------
-   3. GARANTIAS DO CONTRATO (provadas a partir das estruturas e hipóteses)
+   3. TESTEMUNHAS CONSTRUTIVAS (habitabilidade de ChatResponse e ValidResponseFor)
+   Nota: garantias externas não prováveis em Init (Venice E2EE, Phala TEE,
+   liquidação x402 em USDC/Base) são documentadas em `src/Governance/ASSUMPTIONS.md`.
 ---------------------------------------------------------------------------- -/
-
-/- A resposta válida da API para `req` é limitada em tamanho: total_tokens ≤ max_tokens + 100. -/
-theorem api_response_bounded (req : ChatRequest) (resp : ChatResponse)
-    (h : ValidResponseFor req resp) :
-    resp.total_tokens ≤ req.max_tokens + 100 :=
-  h
-
-/- Tokens de completamento nunca excedem o total (invariante embutido em ChatResponse). -/
-theorem completion_le_total (resp : ChatResponse) :
-    resp.completion_tokens ≤ resp.total_tokens :=
-  resp.completion_le_total_inv
-
-/- Venice (E2EE): prompts e respostas não são logados nem usados p/ treino. -/
-theorem venice_privacy_guarantee (_req : ChatRequest) (_h : veniceProvider _req) : True :=
-  trivial
-
-/- Phala (TEE): inferência executada em enclave TDX, sem exposição em memória clara. -/
-theorem phala_tee_guarantee (_req : ChatRequest) (_h : phalaProvider _req) : True :=
-  trivial
-
-/- x402: uma chamada paga tem custo fixo e é liquidada em USDC na Base. -/
-theorem x402_settlement_fixed_price (_ : Nat) : pricePerChat_mills = 3 :=
-  rfl
-
-/- Testemunhas construtivas garantindo habitabilidade de ChatResponse e ValidResponseFor. -/
 
 def sampleChatRequest : ChatRequest where
   model := "llama-3.3-70b"
@@ -111,14 +88,14 @@ theorem sample_response_valid : ValidResponseFor sampleChatRequest sampleChatRes
   decide
 
 /- ---------------------------------------------------------------------------
-   4. TEOREMAS DERIVADOS (provados a partir das garantias do contrato)
+   4. TEOREMAS DERIVADOS (aritmética e estrutura provadas em Init)
 ---------------------------------------------------------------------------- -/
 
 /- Consequência direta: completamento também é limitado pelo teto da resposta. -/
 theorem completion_bounded_by_response (req : ChatRequest) (resp : ChatResponse)
     (h : ValidResponseFor req resp) :
   resp.completion_tokens ≤ req.max_tokens + 100 := by
-  exact Nat.le_trans (completion_le_total resp) (api_response_bounded req resp h)
+  exact Nat.le_trans resp.completion_le_total_inv h
 
 /- Consequência: tokens não são negativos (Nat é não-negativo por construção). -/
 theorem tokens_nonneg (resp : ChatResponse) :
@@ -137,8 +114,8 @@ theorem venice_not_phala (req : ChatRequest)
   simp [decide_eq_true_eq] at hv
   simp [phalaProvider, hv]
 
-/- Custo da chamada é igual a $0.003 (idempotente pelo axioma de liquidação). -/
-theorem chat_cost_three_mills : pricePerChat_mills = 3 := by
-  exact x402_settlement_fixed_price 1
+/- Custo nominal da chamada na constante do contrato é 3 milésimos de USDC. -/
+theorem chat_cost_three_mills : pricePerChat_mills = 3 :=
+  rfl
 
 end ClusterProtocol

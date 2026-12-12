@@ -160,9 +160,11 @@ static int arpa_rpc(ARPAState *state, const char *body, char **out) {
 
 #else /* ARPA_UNIT_TEST (fake determinístico, 0 rede) */
 
+static const char *g_arpa_fake_log_override = NULL;
+
 static int arpa_rpc(ARPAState *state, const char *body, char **out) {
     (void)state; (void)body;
-    *out = (char *)ARPA_FAKE_LOG; /* estática — não liberar */
+    *out = (char *)(g_arpa_fake_log_override ? g_arpa_fake_log_override : ARPA_FAKE_LOG); /* estática — não liberar */
     return 1;
 }
 
@@ -201,8 +203,20 @@ int arpa_poll_randomness(ARPAState *state, const char *request_id_hex) {
     char data[600];
     state->has_randomness = false;
     if (json_scan_string(resp, "data", data, sizeof(data))) {
-        state->has_randomness =
-            arpa_hex_to_bytes(data, 32, state->randomness, sizeof(state->randomness)) == 32;
+        if (arpa_hex_to_bytes(data, 32, state->randomness, sizeof(state->randomness)) == 32) {
+            bool nonzero = false;
+            for (size_t i = 0; i < sizeof(state->randomness); i++) {
+                if (state->randomness[i] != 0) {
+                    nonzero = true;
+                    break;
+                }
+            }
+            if (nonzero) {
+                state->has_randomness = true;
+            } else {
+                memset(state->randomness, 0, sizeof(state->randomness));
+            }
+        }
     }
 #ifdef ARPA_REAL_API
     if (resp) free(resp);
@@ -276,6 +290,24 @@ int main(void) {
     assert(seed == seed2);
     double f2 = arpa_random_float(&st);
     assert(f == f2);
+
+    /* payload de aleatoriedade todo zerado (32 bytes == 0) deve ser rejeitado */
+    static const char *ARPA_ZERO_LOG =
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":["
+        "{\"address\":\"0x4242424242424242424242424242424242424242\","
+        "\"topics\":[\"0x43bb0ea8184311848533a3793417198bab8a0c056ae1842abe24397adfc03b44\","
+        "\"0xcacacacacacacacacacacacacacacacacacacacacacacacacacacacacacacaca\"],"
+        "\"data\":\"0x0000000000000000000000000000000000000000000000000000000000000000"
+        "000000000000000000000000000000000000000000000000000000006875a360\","
+        "\"removed\":false}]}";
+    ARPAState st_zero;
+    ARPA_Init(&st_zero);
+    g_arpa_fake_log_override = ARPA_ZERO_LOG;
+    int ok_zero = arpa_poll_randomness(&st_zero, req);
+    g_arpa_fake_log_override = NULL;
+    assert(ok_zero == 0);
+    assert(st_zero.has_randomness == false);
+    assert(arpa_random_float(&st_zero) < 0.0);
 
     printf("float=%.6f int=%llu bytes=%02x%02x%02x…\n",
            f, (unsigned long long)seed, st.randomness[0], st.randomness[1], st.randomness[2]);

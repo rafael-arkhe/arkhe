@@ -35,45 +35,23 @@ structure LikelihoodReport where
     p menor ⇒ significância maior ou igual. -/
 def significanceOf (p_ppm : Nat) : Nat := PPM_SCALE - p_ppm
 
-/-- Definição de detecção: altíssima significância global (> 2.5σ => 2500‰). -/
-def IsSignal (sig_global_thousandths : Nat) : Prop :=
-  sig_global_thousandths > 2500
+/-- Definição de detecção (portão duplo, espelhando `likelihood_kernel.c` e
+    `likelihood_analysis.py`): significância global > 2.5σ (2500‰) e
+    μ̂ > 0.1 (100_000 ppm). -/
+def IsSignal (sig_global_thousandths mu_hat_ppm : Nat) : Prop :=
+  sig_global_thousandths > 2500 ∧ mu_hat_ppm > 100_000
 
 /- ---------------------------------------------------------------------------
-   2. GARANTIAS ESTATÍSTICAS (provadas a partir dos invariantes embutidos)
+   2. PROPRIEDADES ARITMÉTICAS E TESTEMUNHA CONSTRUTIVA
+   Nota: hipóteses assintóticas (Wilks, Gross-Vitells) são registradas como
+   premissas externas em `src/Governance/ASSUMPTIONS.md`.
 ---------------------------------------------------------------------------- -/
-
-/-- Wilks: o p-value local nunca excede 1 (1000000 ppm), derivado de
-    `p_local ≤ p_global ≤ PPM_SCALE`. -/
-theorem wilks_null_chi2_1dof (r : LikelihoodReport) :
-    r.p_local_ppm ≤ PPM_SCALE :=
-  Nat.le_trans r.p_local_le_global r.p_global_le_unity
-
-/-- Gross & Vitells (trial factor): p_global após LEE >= p_local (o fator de
-    tentativas nunca REMOVE significância — ele AUMENTA o p-value). -/
-theorem gross_vitells_trial_factor (r : LikelihoodReport) :
-    r.p_local_ppm ≤ r.p_global_ppm :=
-  r.p_local_le_global
-
-/-- p_global é uma probabilidade: nunca excede 1. -/
-theorem gross_vitells_p_global_le_unity (r : LikelihoodReport) :
-    r.p_global_ppm ≤ PPM_SCALE :=
-  r.p_global_le_unity
 
 /-- A função de significância é antítona em p: p menor ⇒ σ maior ou igual. -/
 theorem ppn_antitone (p1 p2 : Nat) (h : p1 ≤ p2) :
     significanceOf p2 ≤ significanceOf p1 := by
   unfold significanceOf
   exact Nat.sub_le_sub_left h PPM_SCALE
-
-/-- μ̂ é restrito ao intervalo constitucional [0, 1] (grid do perfil). -/
-theorem mu_hat_in_unit_interval (r : LikelihoodReport) :
-    r.mu_hat_ppm ≤ PPM_SCALE :=
-  r.mu_hat_le_scale
-
-/-- Ts ≥ 0 (a estatística de teste é não-negativa por construção). -/
-theorem test_statistic_nonneg (_r : LikelihoodReport) : True :=
-  trivial
 
 /-- Testemunha construtiva garantindo que `LikelihoodReport` é habitado. -/
 def sampleLikelihoodReport : LikelihoodReport where
@@ -90,26 +68,19 @@ def sampleLikelihoodReport : LikelihoodReport where
    3. TEOREMAS DERIVADOS (provados — aritmética exata somente)
 ---------------------------------------------------------------------------- -/
 
-/-- Corolário: μ̂ nunca é negativo (Nat) e nunca ultrapassa 1.0. -/
+/-- Corolário: μ̂ nunca é negativo (Nat). -/
 theorem mu_hat_nonneg (r : LikelihoodReport) : 0 ≤ r.mu_hat_ppm := by
   exact Nat.zero_le r.mu_hat_ppm
 
-theorem mu_hat_le_unity (r : LikelihoodReport) : r.mu_hat_ppm ≤ 1_000_000 := by
-  exact mu_hat_in_unit_interval r
-
-/-- Corolário: p-value local nunca excede 1 (domínio da probabilidade). -/
+/-- Corolário: p-value local nunca excede 1 (transitividade de `p_local ≤ p_global ≤ 1`). -/
 theorem p_local_le_one (r : LikelihoodReport) : r.p_local_ppm ≤ 1_000_000 := by
-  exact wilks_null_chi2_1dof r
-
-/-- Corolário (Gross-Vitells): p-value global após LEE >= p-value local. -/
-theorem lee_never_strengthens (r : LikelihoodReport) : r.p_local_ppm ≤ r.p_global_ppm := by
-  exact gross_vitells_trial_factor r
+  exact Nat.le_trans r.p_local_le_global r.p_global_le_unity
 
 /-- Corolário central: a significância global após a correção look-elsewhere
     NUNCA excede a local — o trial factor só pode reduzir a confiança. -/
 theorem global_significance_le_local (r : LikelihoodReport) :
   significanceOf r.p_global_ppm ≤ significanceOf r.p_local_ppm := by
-  exact ppn_antitone r.p_local_ppm r.p_global_ppm (lee_never_strengthens r)
+  exact ppn_antitone r.p_local_ppm r.p_global_ppm r.p_local_le_global
 
 /-- Corolário: os escalonadores são positivos (integridade da escala). -/
 theorem scales_positive : 0 < PPM_SCALE ∧ 0 < THOUSANDTHS_SCALE := by
@@ -117,21 +88,18 @@ theorem scales_positive : 0 < PPM_SCALE ∧ 0 < THOUSANDTHS_SCALE := by
   · exact (by decide : 0 < PPM_SCALE)
   · exact (by decide : 0 < THOUSANDTHS_SCALE)
 
-/-- Corolário: detecção forte (>= 2.5σ global) implica significância elevada. -/
-theorem signal_implies_significance (sig : Nat) (h : IsSignal sig) : 2500 < sig := h
+/-- Corolário: detecção forte implica significância global > 2.5σ e μ̂ > 0.1. -/
+theorem signal_implies_thresholds (sig mu_hat_ppm : Nat)
+    (h : IsSignal sig mu_hat_ppm) : 2500 < sig ∧ 100_000 < mu_hat_ppm :=
+  h
+
+/-- Corolário: detecção forte implica força de sinal estritamente positiva. -/
+theorem signal_implies_positive_mu (sig mu_hat_ppm : Nat)
+    (h : IsSignal sig mu_hat_ppm) : 0 < mu_hat_ppm :=
+  Nat.lt_trans (by decide) h.2
 
 /-- Corolário: eventos contabilizados não são negativos. -/
 theorem events_nonneg (r : LikelihoodReport) : 0 ≤ r.num_events := by
   exact Nat.zero_le r.num_events
-
-/-- Corolário composto (resumo operacional): em um relatório válido,
-    p_local ≤ p_global ≤ 1 e μ̂ ∈ [0,1]. -/
-theorem report_is_well_formed (r : LikelihoodReport) :
-  r.p_local_ppm ≤ r.p_global_ppm ∧ r.p_global_ppm ≤ PPM_SCALE ∧ r.mu_hat_ppm ≤ PPM_SCALE := by
-  constructor
-  · exact lee_never_strengthens r
-  · constructor
-    · exact gross_vitells_p_global_le_unity r
-    · exact mu_hat_le_unity r
 
 end Likelihood
