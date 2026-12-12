@@ -48,14 +48,13 @@ impl AuditReport {
     }
 }
 
-#[derive(Default)]
 pub struct AuditPipeline {
     evidence_bus: EvidenceBus,
 }
 
 impl AuditPipeline {
-    pub fn new() -> Self {
-        Self::default()
+    pub fn new(evidence_bus: EvidenceBus) -> Self {
+        Self::with_evidence_bus(evidence_bus)
     }
 
     pub fn with_evidence_bus(evidence_bus: EvidenceBus) -> Self {
@@ -92,13 +91,19 @@ impl AuditPipeline {
         Ok(AuditReport { verdicts, gaps })
     }
 
-    async fn record(&self, invariant_id: InvariantId, verdict: InvariantVerdict) {
+    async fn record(
+        &self,
+        invariant_id: InvariantId,
+        verdict: InvariantVerdict,
+    ) -> Result<(), AuditError> {
         self.evidence_bus
             .store(AuditEvidence {
                 invariant_id,
                 verdict,
             })
-            .await;
+            .await
+            .map(|_| ())
+            .map_err(|e| AuditError::EvidentialLogFailed(e.to_string()))
     }
 
     pub async fn evidence(&self) -> Vec<AuditEvidence> {
@@ -134,14 +139,16 @@ mod tests {
 
     #[tokio::test]
     async fn empty_input_is_rejected() {
-        let pipeline = AuditPipeline::new();
+        let bus = EvidenceBus::new(arkhe_evidence_client::LocalDevSimulatorClient::new_arc());
+        let pipeline = AuditPipeline::new(bus);
         let result = pipeline.run(&AuditInput::default()).await;
         assert!(matches!(result, Err(AuditError::EmptyInput)));
     }
 
     #[tokio::test]
     async fn clean_input_produces_holding_verdicts_and_records_evidence() {
-        let pipeline = AuditPipeline::new();
+        let bus = EvidenceBus::new(arkhe_evidence_client::LocalDevSimulatorClient::new_arc());
+        let pipeline = AuditPipeline::new(bus);
         let report = pipeline.run(&sample_input()).await.unwrap();
 
         assert!(report.all_hold());
@@ -170,7 +177,8 @@ mod tests {
             },
         ];
 
-        let pipeline = AuditPipeline::new();
+        let bus = EvidenceBus::new(arkhe_evidence_client::LocalDevSimulatorClient::new_arc());
+        let pipeline = AuditPipeline::new(bus);
         let report = pipeline.run(&input).await.unwrap();
         assert!(!report.all_hold());
     }
@@ -178,7 +186,7 @@ mod tests {
     #[tokio::test]
     async fn pipeline_fails_closed_when_evidential_daemon_is_unavailable() {
         let bus = EvidenceBus::with_client(std::sync::Arc::new(
-            arkhe_evidence::FailClosedClient::new("daemon unreachable"),
+            arkhe_evidence_client::FailClosedClient::new("daemon unreachable"),
         ));
         let pipeline = AuditPipeline::with_evidence_bus(bus);
         let res = pipeline.run(&sample_input()).await;

@@ -14,10 +14,11 @@ import hashlib
 import json
 import os
 import re
-from typing import Dict, Optional, List, Any
-from dataclasses import dataclass, field, asdict
+from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
+from typing import Any, Dict, List, Optional
+from urllib.parse import quote
 
 import aiohttp
 
@@ -30,11 +31,44 @@ except ImportError:
         ProofOfCleanHands = None  # type: ignore[assignment]
 
 _ORCID_PATTERN = re.compile(r"^\d{4}-\d{4}-\d{4}-\d{3}[\dX]$")
+_EVM_ADDRESS_PATTERN = re.compile(r"^0x[0-9a-fA-F]{40}$")
+_SCORER_ID_PATTERN = re.compile(r"^[0-9]+$")
 
 
 def _is_valid_orcid(orcid_id: str) -> bool:
     """Valida formato canônico ORCID (XXXX-XXXX-XXXX-XXX[0-9X])."""
-    return isinstance(orcid_id, str) and bool(_ORCID_PATTERN.match(orcid_id.strip()))
+    return isinstance(orcid_id, str) and bool(_ORCID_PATTERN.fullmatch(orcid_id.strip()))
+
+
+def _is_valid_evm_address(address: str) -> bool:
+    """Valida endereço EVM canônico (0x seguido de 40 dígitos hexadecimais)."""
+    return isinstance(address, str) and bool(_EVM_ADDRESS_PATTERN.fullmatch(address.strip()))
+
+
+def _is_valid_scorer_id(scorer_id: str) -> bool:
+    """Valida identificador numérico de scorer do Gitcoin Passport."""
+    return isinstance(scorer_id, str) and bool(_SCORER_ID_PATTERN.fullmatch(scorer_id.strip()))
+
+
+def _validate_evm_address(address: str) -> str:
+    """Normaliza e valida endereço EVM canônico, lançando ValueError se inválido."""
+    if not _is_valid_evm_address(address):
+        raise ValueError("Endereço EVM inválido")
+    return address.strip()
+
+
+def _validate_scorer_id(scorer_id: str) -> str:
+    """Normaliza e valida scorer_id canônico, lançando ValueError se inválido."""
+    if not _is_valid_scorer_id(scorer_id):
+        raise ValueError("Scorer ID inválido")
+    return scorer_id.strip()
+
+
+def _validate_orcid(orcid_id: str) -> str:
+    """Normaliza e valida ORCID ID canônico, lançando ValueError se inválido."""
+    if not _is_valid_orcid(orcid_id):
+        raise ValueError("ORCID ID inválido")
+    return orcid_id.strip()
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -62,6 +96,7 @@ class VerificationStatus(Enum):
 @dataclass
 class StampCredential:
     """Credential verificada do Passport."""
+
     provider: str
     issuance_date: Optional[str] = None
     expiration_date: Optional[str] = None
@@ -71,14 +106,15 @@ class StampCredential:
 @dataclass
 class HumanityProof:
     """Prova de humanidade canônica da Catedral."""
+
     address: str
     is_human: bool
-    score: float                    # 0.0 – 1.0
-    raw_passport_score: float       # Score bruto do Passport
+    score: float  # 0.0 – 1.0
+    raw_passport_score: float  # Score bruto do Passport
     stamps: List[StampCredential]
     orcid_verified: bool
     orcid_id: Optional[str] = None
-    sanctions_clear: bool = False   # Proof of Clean Hands (fail-closed)
+    sanctions_clear: bool = False  # Proof of Clean Hands (fail-closed)
     status: VerificationStatus = VerificationStatus.PENDING
     timestamp: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
     seal: str = ""
@@ -107,6 +143,7 @@ class HumanityProof:
 
 class PassportGatewayError(Exception):
     """Erro canônico do Passport Gateway."""
+
     pass
 
 
@@ -133,7 +170,9 @@ class PassportGateway:
         self.api_key = api_key if api_key is not None else PASSPORT_API_KEY
         self.scorer_id = scorer_id if scorer_id is not None else PASSPORT_SCORER_ID
         self.orcid_client_id = orcid_client_id if orcid_client_id is not None else ORCID_CLIENT_ID
-        self.orcid_client_secret = orcid_client_secret if orcid_client_secret is not None else ORCID_CLIENT_SECRET
+        self.orcid_client_secret = (
+            orcid_client_secret if orcid_client_secret is not None else ORCID_CLIENT_SECRET
+        )
         self._session = session
         self._owned_session = session is None
         self._orcid_bindings: Dict[str, str] = {}
@@ -158,11 +197,7 @@ class PassportGateway:
     @property
     def session(self) -> aiohttp.ClientSession:
         if self._session is None or self._session.closed:
-            headers = {}
-            if self.api_key:
-                headers["X-API-Key"] = self.api_key
             self._session = aiohttp.ClientSession(
-                headers=headers,
                 timeout=aiohttp.ClientTimeout(total=30),
             )
         return self._session
@@ -182,25 +217,34 @@ class PassportGateway:
     # ───────────────────────────────────────────────────────────────
     async def get_passport_score(self, address: str) -> Dict[str, Any]:
         """Obtém score de humanidade via Passport Scorer API."""
+        clean_address = _validate_evm_address(address)
+        clean_scorer_id = _validate_scorer_id(self.scorer_id)
         if not self.api_key:
             raise PassportGatewayError("PASSPORT_API_KEY não configurada")
-        url = f"{PASSPORT_BASE_URL}/registry/score/{self.scorer_id}/{address}"
-        async with self.session.get(url) as resp:
+        encoded_scorer_id = quote(clean_scorer_id, safe="")
+        encoded_address = quote(clean_address, safe="")
+        url = f"{PASSPORT_BASE_URL}/registry/score/{encoded_scorer_id}/{encoded_address}"
+        headers = {"X-API-Key": self.api_key}
+        async with self.session.get(url, headers=headers) as resp:
             if resp.status == 200:
                 return await resp.json()
             if resp.status == 401:
                 raise PassportGatewayError("API Key inválida")
             if resp.status == 404:
-                return {"score": 0, "status": "NOT_FOUND", "address": address}
+                return {"score": 0, "status": "NOT_FOUND", "address": clean_address}
             text = await resp.text()
             raise PassportGatewayError(f"Passport API HTTP {resp.status}: {text}")
 
     async def get_passport_stamps(self, address: str) -> List[StampCredential]:
         """Retorna stamps verificados de um endereço EVM."""
+        clean_address = _validate_evm_address(address)
+        _validate_scorer_id(self.scorer_id)
         if not self.api_key:
             raise PassportGatewayError("PASSPORT_API_KEY não configurada")
-        url = f"{PASSPORT_BASE_URL}/registry/stamps/{address}"
-        async with self.session.get(url) as resp:
+        encoded_address = quote(clean_address, safe="")
+        url = f"{PASSPORT_BASE_URL}/registry/stamps/{encoded_address}"
+        headers = {"X-API-Key": self.api_key}
+        async with self.session.get(url, headers=headers) as resp:
             if resp.status == 200:
                 data = await resp.json()
                 items = data.get("items", [])
@@ -208,12 +252,14 @@ class PassportGateway:
                 for item in items:
                     cred = item.get("credential", {})
                     subj = cred.get("credentialSubject", {})
-                    stamps.append(StampCredential(
-                        provider=subj.get("provider", "unknown"),
-                        issuance_date=cred.get("issuanceDate"),
-                        expiration_date=cred.get("expirationDate"),
-                        metadata=item,
-                    ))
+                    stamps.append(
+                        StampCredential(
+                            provider=subj.get("provider", "unknown"),
+                            issuance_date=cred.get("issuanceDate"),
+                            expiration_date=cred.get("expirationDate"),
+                            metadata=item,
+                        )
+                    )
                 return stamps
             if resp.status == 404:
                 return []
@@ -222,16 +268,19 @@ class PassportGateway:
 
     async def submit_passport(self, address: str) -> Dict[str, Any]:
         """Submete endereço para scoring (caso ainda não tenha score)."""
+        clean_address = _validate_evm_address(address)
+        clean_scorer_id = _validate_scorer_id(self.scorer_id)
         if not self.api_key:
             raise PassportGatewayError("PASSPORT_API_KEY não configurada")
         url = f"{PASSPORT_BASE_URL}/registry/submit-passport"
         payload = {
-            "address": address,
-            "scorer_id": self.scorer_id,
-            "signature": "",   # preenchido se necessário
+            "address": clean_address,
+            "scorer_id": clean_scorer_id,
+            "signature": "",  # preenchido se necessário
             "nonce": "",
         }
-        async with self.session.post(url, json=payload) as resp:
+        headers = {"X-API-Key": self.api_key}
+        async with self.session.post(url, json=payload, headers=headers) as resp:
             if resp.status in (200, 201):
                 return await resp.json()
             text = await resp.text()
@@ -242,7 +291,9 @@ class PassportGateway:
     # ───────────────────────────────────────────────────────────────
     async def get_orcid_record(self, orcid_id: str) -> Dict[str, Any]:
         """Consulta registro público ORCID v3.0."""
-        url = f"{ORCID_BASE_URL}/{orcid_id}/record"
+        clean_orcid_id = _validate_orcid(orcid_id)
+        encoded_orcid_id = quote(clean_orcid_id, safe="")
+        url = f"{ORCID_BASE_URL}/{encoded_orcid_id}/record"
         headers = {"Accept": "application/json"}
         async with self.session.get(url, headers=headers) as resp:
             if resp.status == 200:
@@ -322,13 +373,23 @@ class PassportGateway:
             stamps = await self.get_passport_stamps(address)
             passport_ok = True
             status = VerificationStatus.VERIFIED
-        except (PassportGatewayError, aiohttp.ClientError, asyncio.TimeoutError, TypeError, ValueError):
+        except (
+            PassportGatewayError,
+            aiohttp.ClientError,
+            asyncio.TimeoutError,
+            TypeError,
+            ValueError,
+        ):
             raw_score = 0.0
             stamps = []
             passport_ok = False
             status = VerificationStatus.ERROR
 
-        normalized = min(raw_score / MIN_PASSPORT_SCORE, 1.0) if (passport_ok and MIN_PASSPORT_SCORE > 0) else 0.0
+        normalized = (
+            min(raw_score / MIN_PASSPORT_SCORE, 1.0)
+            if (passport_ok and MIN_PASSPORT_SCORE > 0)
+            else 0.0
+        )
         passport_verified = passport_ok and (normalized >= threshold)
         orcid_ok = await self.verify_orcid_link(address, orcid_id)
         if not passport_ok and orcid_ok:

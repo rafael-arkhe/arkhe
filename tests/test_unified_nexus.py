@@ -1,8 +1,11 @@
 """Tests for Substrate 989 — Unified-Nexus."""
-import sys, pytest
+
+import sys
+
+import pytest
 
 sys.path.insert(0, "substrates/989-cathedral-unified-nexus")
-from unified_nexus import CathedralUnifiedNexus, CathedralState, UnifiedCycle, NexusPhase
+from unified_nexus import CathedralUnifiedNexus, NexusPhase, UnifiedCycle
 
 
 class TestUnifiedNexus:

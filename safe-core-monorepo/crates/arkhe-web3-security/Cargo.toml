@@ -12,7 +12,7 @@ categories = ["cryptography", "development-tools"]
 [dependencies]
 arkhe-core = { path = "../arkhe-core", version = "0.1.0" }
 arkhe-crypto-pqc = { path = "../arkhe-crypto-pqc", version = "0.1.0" }
-arkhe-evidence = { path = "../arkhe-evidence", version = "0.1.0" }
+arkhe-evidence-client = { path = "../arkhe-evidence-client", version = "0.1.0" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
@@ -39,6 +39,7 @@ tokio = { workspace = true, features = ["sync"] }
 # src/verify/kani_harness.rs for the exact nightly toolchain pin required.
 
 [dev-dependencies]
+arkhe-evidence-client = { path = "../arkhe-evidence-client", version = "0.1.0", features = ["local-dev-simulator"] }
 tokio = { workspace = true, features = ["full"] }
 
 [lints]

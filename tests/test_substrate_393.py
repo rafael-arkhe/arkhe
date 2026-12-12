@@ -1,12 +1,19 @@
 """Tests for Substrate 393: CALIB-REAL Radioactive Calibration."""
-import sys, math
+
+import sys
+
 sys.path.insert(0, "substrates/substrate_393")
 from substrate_393_calib_real import (
-    RadioactiveSource, ReferenceScintillator, CalibrationProtocol,
-    ExperimentalData, Substrate393CalibVerifier, Severity, ConstitutionalProof,
-    GHOST, LOOPSEAL, GAP_SOVEREIGN,
+    GAP_SOVEREIGN,
+    GHOST,
+    LOOPSEAL,
+    CalibrationProtocol,
+    ConstitutionalProof,
+    ExperimentalData,
+    RadioactiveSource,
+    ReferenceScintillator,
+    Substrate393CalibVerifier,
 )
-import pytest
 
 
 class TestRadioactiveSource:

@@ -1,10 +1,6 @@
 # .github/workflows/ledger-golden.yml — v0.3.3 (corrigendum 3)
 # Realocado para .github/workflows/ raiz do repo (GitHub Actions só descobre workflows no root).
 # Relativo a arkhe-monorepo/, paths incluem prefixo arkhe-monorepo/.
-# arkhe-core agora é workspace standalone (erratum bloco 1077): o workspace
-# arkhe-monorepo commitado referencia 22 crates não commitados e não resolve em
-# CI; os testes rodam via --manifest-path packages/arkhe-core/Cargo.toml com
-# Cargo.lock próprio do crate (--locked).
 # Golden vectors cross-platform do ledger (Ghost-1 determinismo).
 # Se qualquer target divergir dos valores fixados em golden_vectors,
 # o PR é bloqueado antes do merge.
@@ -19,10 +15,12 @@ on:
   push:
     paths:
       - "arkhe-monorepo/packages/arkhe-core/**"
+      - "arkhe-monorepo/Cargo.lock"
       - ".github/workflows/ledger-golden.yml"
   pull_request:
     paths:
       - "arkhe-monorepo/packages/arkhe-core/**"
+      - "arkhe-monorepo/Cargo.lock"
       - ".github/workflows/ledger-golden.yml"
 
 concurrency:
@@ -42,7 +40,7 @@ jobs:
       run:
         working-directory: arkhe-monorepo
     strategy:
-      fail-fast: true
+      fail-fast: false
       matrix:
         include:
           - os: ubuntu-latest
@@ -63,28 +61,32 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - name: Setup Rust CI (toolchain + prebuilt cross + cache)
+        uses: ./.github/actions/setup-rust-ci
         with:
+          toolchain: stable
           targets: ${{ matrix.target }}
 
       - name: Install cross (aarch64-linux only)
         if: matrix.use_cross
-        run: cargo install cross --version 0.2.5 --locked
+        uses: taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579 # v2.91.0
+        with:
+          tool: cross@0.2.5
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: arkhe-monorepo/packages/arkhe-core
-          key: ${{ matrix.target }}
+          workspaces: arkhe-monorepo
+          cache-key: ${{ matrix.target }}
+          enable-sccache: ${{ !matrix.use_cross }}
 
       - name: Run golden vector tests (native)
         if: ${{ !matrix.use_cross }}
-        run: cargo test --locked --manifest-path packages/arkhe-core/Cargo.toml golden_vector -- --test-threads=1
+        run: cargo test --locked -p arkhe-core golden_vector -- --test-threads=1
 
       - name: Run golden vector tests (cross)
         if: matrix.use_cross
-        run: cross test --locked --manifest-path packages/arkhe-core/Cargo.toml --target ${{ matrix.target }} golden_vector -- --test-threads=1
+        run: cross test --locked -p arkhe-core --target ${{ matrix.target }} golden_vector -- --test-threads=1
 
       - name: Capture platform metadata
         if: always()
@@ -95,7 +97,7 @@ jobs:
 
       - name: Upload platform metadata
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: platform-meta-${{ matrix.target }}
           path: arkhe-monorepo/platform_meta.txt

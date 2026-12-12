@@ -55,7 +55,12 @@ pub enum WormGraphError {
         index: u64,
     },
 
-    /// Falha ao gerar ou verificar uma prova `AKG-MMR-v2`.
-    #[error("erro na Merkle Mountain Range (AKG-MMR-v2): {0}")]
-    Mmr(#[from] arkhe_mmr::MmrError),
+    /// A assinatura criptográfica de um nó está ausente, é inválida ou não pertence ao trust root fixado.
+    #[error("assinatura inválida no nó `{id}`: {reason}")]
+    InvalidNodeSignature {
+        /// Identificador do nó cuja assinatura foi rejeitada.
+        id: String,
+        /// Motivo detalhado da rejeição.
+        reason: String,
+    },
 }

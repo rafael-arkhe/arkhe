@@ -6,17 +6,17 @@
 //! transition posture recommended while classical schemes are phased out —
 //! see NIST SP 800-208 and the CNSA 2.0 migration guidance.
 
+use arkhe_verify_primitives::ml_dsa_65::verify_ml_dsa_65_with_public_key;
 use ed25519_dalek::{
     Signature as Ed25519Signature, Signer as _, SigningKey, Verifier as _, VerifyingKey,
 };
 use fips204::ml_dsa_65;
-use fips204::traits::{SerDes, Signer as MlDsaSigner, Verifier as MlDsaVerifier};
+use fips204::traits::{SerDes, Signer as MlDsaSigner};
 use rand::rngs::OsRng;
 
-/// Empty domain-separation context appended to every ML-DSA signature. Kept
-/// as a named constant (rather than an inline `&[]`) so a future revision
-/// can bind a real context string without touching call sites.
-const ML_DSA_CONTEXT: &[u8] = &[];
+/// Empty domain-separation context imported from the canonical FIPS 204
+/// registry in `arkhe-verify-primitives` for transition compatibility.
+const ML_DSA_CONTEXT: &[u8] = arkhe_verify_primitives::signature::FIPS204_CTX_LEGACY_EMPTY;
 
 #[derive(Debug, thiserror::Error)]
 pub enum PqcSignatureError {
@@ -139,10 +139,8 @@ impl HybridVerifyingKey {
             .verify(msg, &ed_sig)
             .map_err(|_| PqcSignatureError::Ed25519Invalid)?;
 
-        let ml_valid = self.ml_dsa.verify(msg, &sig.ml_sig, ML_DSA_CONTEXT);
-        if !ml_valid {
-            return Err(PqcSignatureError::MlDsaInvalid);
-        }
+        verify_ml_dsa_65_with_public_key(&self.ml_dsa, msg, &sig.ml_sig, ML_DSA_CONTEXT)
+            .map_err(|_| PqcSignatureError::MlDsaInvalid)?;
 
         Ok(())
     }
@@ -160,7 +158,7 @@ impl HybridVerifyingKey {
     /// classical signature to also be present/valid — see
     /// `arkhe-web3-security`'s `WalletPolicy::PqcOnly`.
     pub fn verify_ml_dsa_only(&self, msg: &[u8], sig: &HybridSignature) -> bool {
-        self.ml_dsa.verify(msg, &sig.ml_sig, ML_DSA_CONTEXT)
+        verify_ml_dsa_65_with_public_key(&self.ml_dsa, msg, &sig.ml_sig, ML_DSA_CONTEXT).is_ok()
     }
 }
 

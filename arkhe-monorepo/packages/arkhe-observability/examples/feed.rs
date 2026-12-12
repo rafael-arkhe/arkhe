@@ -13,8 +13,8 @@
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use arkhe_recurrency_daemon::proto::recurrency_service_client::RecurrencyServiceClient;
 use arkhe_recurrency_daemon::proto::{ArousalRegime as ProtoRegime, ProcessRequest};
+use arkhe_recurrency_daemon::{connect_client, ClientSecurityConfig};
 
 fn arg(name: &str) -> Option<String> {
     let args: Vec<String> = std::env::args().collect();
@@ -53,7 +53,9 @@ async fn main() -> Result<()> {
         .with_max_level(tracing::Level::INFO)
         .init();
 
-    let mut client = RecurrencyServiceClient::connect(grpc.clone())
+    let security =
+        ClientSecurityConfig::from_env_with_token_fallback(Some("RECURRENCY_STIMULUS_TOKEN"))?;
+    let mut client = connect_client(grpc.clone(), &security)
         .await
         .with_context(|| format!("connect daemon at {grpc}"))?;
 

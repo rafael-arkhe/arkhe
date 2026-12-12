@@ -1,7 +1,9 @@
 """Tests for Substrate 958 — Clarity Gate."""
+
 import sys
+
 sys.path.insert(0, "substrates/958-clarity-gate")
-from clarity_gate import ClarityGate, HeroSection, TERMOS_PROIBIDOS
+from clarity_gate import TERMOS_PROIBIDOS, ClarityGate, HeroSection
 
 
 def test_passa_headline_clara():
