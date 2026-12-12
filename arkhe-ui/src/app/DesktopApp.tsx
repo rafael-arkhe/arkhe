@@ -1,6 +1,7 @@
 import {
   Badge,
   Button,
+  HiddenFileTrigger,
   Input,
   SideNav,
   type SideNavItem,
@@ -193,7 +194,6 @@ function TrustRootProfilesBar({
   const { catalog } = useLocale();
   const [inlineMode, setInlineMode] = useState<'none' | 'save' | 'rename'>('none');
   const [nameDraft, setNameDraft] = useState('');
-  const importInputRef = useRef<HTMLInputElement | null>(null);
 
   const fingerprints = useMemo(() => parseTrustRootFingerprints(trustRootJson), [trustRootJson]);
   const isCustomActive = activeProfile !== undefined && !activeProfile.readonly;
@@ -293,17 +293,13 @@ function TrustRootProfilesBar({
               </Button>
             </>
           )}
-          <Button type="button" variant="secondary" onClick={() => importInputRef.current?.click()}>
-            {catalog.app.desktop.trustRootUi.importButton}
-          </Button>
-          <input
-            ref={importInputRef}
-            type="file"
-            accept=".json,application/json"
-            className="app-trust-root__file-input"
-            aria-label={catalog.app.desktop.trustRootUi.importInputAriaLabel}
-            onChange={onFileChange}
-          />
+          <HiddenFileTrigger accept=".json,application/json" onChange={onFileChange}>
+            {({ open }) => (
+              <Button type="button" variant="secondary" onClick={open}>
+                {catalog.app.desktop.trustRootUi.importButton}
+              </Button>
+            )}
+          </HiddenFileTrigger>
           <Button type="button" variant="secondary" onClick={onExportProfile}>
             {catalog.app.desktop.trustRootUi.exportButton}
           </Button>

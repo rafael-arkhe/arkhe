@@ -1,4 +1,4 @@
-import { LangText, useLocale } from '@arkhe/ui';
+import { HiddenFileTrigger, LangText, useLocale } from '@arkhe/ui';
 import {
   AlertCircle,
   AlertTriangle,
@@ -108,7 +108,6 @@ export function OvbVerifierPanel({ wasm, onAnnounceResult }: OvbVerifierPanelPro
   const [isDraggingOvb, setIsDraggingOvb] = useState(false);
 
   const mountedRef = useRef(true);
-  const ovbFileInputRef = useRef<HTMLInputElement | null>(null);
   const ovbVerifySeqRef = useRef(0);
 
   useEffect(() => {
@@ -287,23 +286,19 @@ export function OvbVerifierPanel({ wasm, onAnnounceResult }: OvbVerifierPanelPro
               <RefreshCw size={16} strokeWidth={1.75} aria-hidden="true" />
               <span>{catalog.app.ovb.reverifyButton}</span>
             </button>
-            <button
-              type="button"
-              className="ovb-btn ovb-btn--secondary"
-              data-testid="btn-upload-ovb"
-              onClick={() => ovbFileInputRef.current?.click()}
-            >
-              <Upload size={16} strokeWidth={1.75} aria-hidden="true" />
-              <span>{catalog.app.ovb.loadAnotherButton}</span>
-            </button>
-            <input
-              ref={ovbFileInputRef}
-              type="file"
-              accept=".ovb,.zip,application/zip"
-              className="app__sr-only"
-              aria-label={catalog.app.ovb.loadAnotherButton}
-              onChange={onOvbInputChange}
-            />
+            <HiddenFileTrigger accept=".ovb,.zip,application/zip" onChange={onOvbInputChange}>
+              {({ open }) => (
+                <button
+                  type="button"
+                  className="ovb-btn ovb-btn--secondary"
+                  data-testid="btn-upload-ovb"
+                  onClick={open}
+                >
+                  <Upload size={16} strokeWidth={1.75} aria-hidden="true" />
+                  <span>{catalog.app.ovb.loadAnotherButton}</span>
+                </button>
+              )}
+            </HiddenFileTrigger>
           </div>
         </section>
 
