@@ -1,0 +1,113 @@
+//! Deterministic ML-DSA-65 (FIPS 204) demo keypair and signing helpers
+//! compatible with `wasm32-unknown-unknown`, backed by `arkhe-pqc-core`.
+//!
+//! Signature verification and public key parsing live in
+//! `arkhe_verify_primitives::signature` (delegating to `arkhe-pqc-core`) and
+//! are exposed via [`crate::signature`].
+
+use arkhe_pqc_core::{
+    keygen_ml_dsa_65_from_seed, MlDsa65PrivateKey, MlDsa65PublicKey, PqcError,
+    ML_DSA_65_PK_LEN as CORE_ML_DSA_65_PK_LEN, ML_DSA_65_SIG_LEN as CORE_ML_DSA_65_SIG_LEN,
+    ML_DSA_65_SK_LEN as CORE_ML_DSA_65_SK_LEN,
+};
+use arkhe_verify_primitives::signature::FIPS204_CTX_LEGACY_EMPTY;
+
+use crate::error::VerifyError;
+use crate::hash::blake3_domain;
+use crate::signature::verify_ml_dsa_65_with_key;
+
+/// ML-DSA-65 public key length in bytes (FIPS 204).
+pub const ML_DSA_65_PK_LEN: usize = CORE_ML_DSA_65_PK_LEN;
+
+/// ML-DSA-65 private key length in bytes (FIPS 204).
+pub const ML_DSA_65_SK_LEN: usize = CORE_ML_DSA_65_SK_LEN;
+
+/// ML-DSA-65 signature length in bytes (FIPS 204).
+pub const ML_DSA_65_SIG_LEN: usize = CORE_ML_DSA_65_SIG_LEN;
+
+/// Empty domain-separation context imported from the canonical FIPS 204
+/// registry in `arkhe-verify-primitives`.
+pub const ML_DSA_CONTEXT: &[u8] = FIPS204_CTX_LEGACY_EMPTY;
+
+/// Decodes and validates an ML-DSA-65 public key from raw bytes.
+pub fn parse_mldsa65_public_key(bytes: &[u8]) -> Result<MlDsa65PublicKey, VerifyError> {
+    MlDsa65PublicKey::from_bytes(bytes).map_err(|err| match err {
+        PqcError::InvalidPublicKeyLength { expected, actual } => {
+            VerifyError::WrongLength { expected, actual }
+        }
+        _ => VerifyError::InvalidPublicKey,
+    })
+}
+
+/// Decodes and validates an ML-DSA-65 private key from raw bytes (FIPS 204).
+pub fn parse_mldsa65_private_key(bytes: &[u8]) -> Result<MlDsa65PrivateKey, VerifyError> {
+    MlDsa65PrivateKey::from_bytes(bytes).map_err(|err| match err {
+        PqcError::InvalidSecretKeyLength { expected, actual } => {
+            VerifyError::WrongLength { expected, actual }
+        }
+        _ => VerifyError::InvalidOvb("chave privada ML-DSA-65 inválida".to_string()),
+    })
+}
+
+/// Derives the raw ML-DSA-65 public key bytes from a parsed private key.
+#[must_use]
+pub fn mldsa65_public_key_bytes(sk: &MlDsa65PrivateKey) -> [u8; ML_DSA_65_PK_LEN] {
+    sk.public_key().to_bytes()
+}
+
+/// Verifies an ML-DSA-65 signature over `message` against `public_key_bytes`.
+pub fn verify_mldsa65_inner(
+    message: &[u8],
+    signature_bytes: &[u8],
+    public_key_bytes: &[u8],
+) -> Result<(), VerifyError> {
+    verify_ml_dsa_65_with_key(message, signature_bytes, public_key_bytes)
+}
+
+/// Deterministically derives an ML-DSA-65 keypair `(pk_bytes, sk)` from a
+/// 64-bit seed. Useful for reproducible demo `.ovb` bundles and tests.
+pub fn deterministic_mldsa65_keypair(seed: u64) -> ([u8; ML_DSA_65_PK_LEN], MlDsa65PrivateKey) {
+    let xi = blake3_domain(b"arkhe-mldsa65-keygen/v2", &seed.to_le_bytes());
+    let (pk, sk) = keygen_ml_dsa_65_from_seed(&xi);
+    (pk.to_bytes(), sk)
+}
+
+/// Deterministically derives raw ML-DSA-65 private key bytes from a 64-bit seed.
+#[must_use]
+pub fn deterministic_mldsa65_secret_key_bytes(seed: u64) -> [u8; ML_DSA_65_SK_LEN] {
+    let (_, sk) = deterministic_mldsa65_keypair(seed);
+    sk.to_bytes()
+}
+
+/// Deterministically signs `message` with an ML-DSA-65 private key using
+/// hedged-free FIPS 204 signing (`rnd = [0u8; 32]`).
+pub fn deterministic_mldsa65_sign(
+    sk: &MlDsa65PrivateKey,
+    message: &[u8],
+) -> Result<[u8; ML_DSA_65_SIG_LEN], VerifyError> {
+    sk.sign_deterministic(message, ML_DSA_CONTEXT)
+        .map_err(|_| VerifyError::InvalidSignature)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::signature::verify_ml_dsa_65_with_key;
+
+    #[test]
+    fn mldsa65_roundtrip_and_tamper_rejection() {
+        assert_eq!(ML_DSA_65_PK_LEN, 1952);
+        assert_eq!(ML_DSA_65_SIG_LEN, 3309);
+
+        let (pk, sk) = deterministic_mldsa65_keypair(42);
+        let msg = b"arkhe-ovb-manifest/v2";
+        let sig = deterministic_mldsa65_sign(&sk, msg).expect("sign");
+
+        assert!(verify_ml_dsa_65_with_key(msg, &sig, &pk).is_ok());
+
+        let mut bad_sig = sig;
+        bad_sig[0] ^= 0x01;
+        assert!(verify_ml_dsa_65_with_key(msg, &bad_sig, &pk).is_err());
+        assert!(verify_ml_dsa_65_with_key(b"tampered", &sig, &pk).is_err());
+    }
+}

@@ -1,0 +1,25 @@
+{
+  "name": "@arkhe/verify-wasm",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Pacote local do workspace com os bindings WebAssembly gerados por wasm-bindgen a partir de arkhe-verify-wasm",
+  "type": "module",
+  "sideEffects": false,
+  "main": "./dist/arkhe_verify_wasm.js",
+  "module": "./dist/arkhe_verify_wasm.js",
+  "types": "./dist/arkhe_verify_wasm.d.ts",
+  "files": [
+    "dist"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/arkhe_verify_wasm.d.ts",
+      "import": "./dist/arkhe_verify_wasm.js",
+      "default": "./dist/arkhe_verify_wasm.js"
+    },
+    "./arkhe_verify_wasm_bg.wasm": "./dist/arkhe_verify_wasm_bg.wasm"
+  },
+  "scripts": {
+    "build": "node ../../scripts/ensure-wasm.mjs"
+  }
+}

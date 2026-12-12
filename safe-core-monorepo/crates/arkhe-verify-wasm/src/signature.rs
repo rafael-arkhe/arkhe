@@ -1,8 +1,9 @@
 //! §2.1 — `verify_signature`: Ed25519 e ML-DSA-65 conferidos contra um trust root.
 
-use arkhe_pqc_core::{verify_ml_dsa_65, PqcError};
 use arkhe_verify_primitives::signature::{
-    verify_ed25519_strict, SignatureError, ED25519_SIGNATURE_LEN as PRIMITIVE_SIGNATURE_LEN,
+    verify_ed25519_strict, verify_ml_dsa_65_with_context_bytes, SignatureError,
+    ED25519_SIGNATURE_LEN as PRIMITIVE_SIGNATURE_LEN,
+    ML_DSA_65_SIGNATURE_LEN as PRIMITIVE_ML_DSA_65_SIGNATURE_LEN,
 };
 use serde::{Deserialize, Serialize};
 
@@ -13,7 +14,7 @@ use crate::error::VerifyError;
 pub const ED25519_SIGNATURE_LEN: usize = PRIMITIVE_SIGNATURE_LEN;
 
 /// Tamanho de uma assinatura ML-DSA-65 (NIST FIPS 204), em bytes.
-pub const ML_DSA_65_SIGNATURE_LEN: usize = arkhe_pqc_core::ML_DSA_65_SIG_LEN;
+pub const ML_DSA_65_SIGNATURE_LEN: usize = PRIMITIVE_ML_DSA_65_SIGNATURE_LEN;
 
 /// Discriminador de suíte criptográfica versionada.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -39,15 +40,13 @@ impl CryptoSuite {
 
 fn map_signature_error(err: SignatureError) -> VerifyError {
     match err {
-        SignatureError::InvalidPublicKey | SignatureError::WeakPublicKey => {
-            VerifyError::InvalidPublicKey
-        }
+        SignatureError::InvalidPublicKey => VerifyError::InvalidPublicKey,
+        SignatureError::WeakPublicKey
+        | SignatureError::UnregisteredContext
+        | SignatureError::InvalidSignature => VerifyError::InvalidSignature,
         SignatureError::WrongPublicKeyLength { expected, actual }
         | SignatureError::WrongSignatureLength { expected, actual } => {
             VerifyError::WrongLength { expected, actual }
-        }
-        SignatureError::UnregisteredContext | SignatureError::InvalidSignature => {
-            VerifyError::InvalidSignature
         }
     }
 }
@@ -60,14 +59,8 @@ pub fn verify_ml_dsa_65_with_context(
     key_bytes: &[u8],
     context: &[u8],
 ) -> Result<(), VerifyError> {
-    verify_ml_dsa_65(key_bytes, message, signature, context).map_err(|err| match err {
-        PqcError::InvalidPublicKeyLength { expected, actual }
-        | PqcError::InvalidSignatureLength { expected, actual } => {
-            VerifyError::WrongLength { expected, actual }
-        }
-        PqcError::InvalidPublicKey => VerifyError::InvalidPublicKey,
-        _ => VerifyError::InvalidSignature,
-    })
+    verify_ml_dsa_65_with_context_bytes(message, signature, key_bytes, context)
+        .map_err(map_signature_error)
 }
 
 /// Confere uma assinatura ML-DSA-65 (FIPS 204) com chave pública já decodificada

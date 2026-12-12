@@ -10,13 +10,13 @@ repository.workspace = true
 [dependencies]
 arkhe-core = { path = "../arkhe-core" }
 arkhe-mmr = { path = "../arkhe-mmr" }
-arkhe-verify-primitives = { path = "../arkhe-verify-primitives" }
 # A ponte de `crate::evidence` lê uma `EvidenceChain`. O grafo em si continua
 # síncrono: `arkhe-evidence` é assíncrono (tokio), e é a ponte — não o
 # `WormGraph` — que carrega essa assincronia. Ver a nota de modelo em
 # `src/evidence.rs`.
 arkhe-evidence = { path = "../arkhe-evidence" }
 arkhe-pqc-core = { path = "../arkhe-pqc-core", default-features = false, features = ["sign", "ml-dsa-65"] }
+arkhe-verify-primitives = { path = "../arkhe-verify-primitives" }
 ed25519-dalek = { workspace = true }
 hex = { workspace = true }
 serde = { workspace = true }

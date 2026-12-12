@@ -22,9 +22,9 @@ path = "src/bin/arkhe-evidential-daemon.rs"
 
 [dependencies]
 arkhe-core = { path = "../arkhe-core", version = "0.1.0" }
-arkhe-verify-primitives = { path = "../arkhe-verify-primitives" }
 arkhe-mmr = { path = "../arkhe-mmr", version = "0.2.0" }
 arkhe-pqc-core = { path = "../arkhe-pqc-core", default-features = false, features = ["sign", "ml-dsa-65"] }
+arkhe-verify-primitives = { path = "../arkhe-verify-primitives" }
 async-trait = { workspace = true }
 blake3 = { workspace = true }
 hex = { workspace = true }
