@@ -19,6 +19,18 @@ python3 tools/scripts/check_ptbr_hygiene.py
 
 Workflows de CI: `.github/workflows/docs-hygiene.yml` e hook local `ptbr-hygiene` em `.pre-commit-config.yaml`.
 
+## Guarda de Permissões Mínimas em Workflows (`.github/workflows/`)
+
+Todos os workflows do GitHub Actions devem declarar `permissions: { contents: read }` no nível superior e restringir escopos de escrita (`contents: write`, `packages: write`, `pages: write`, `id-token: write`, etc.) apenas a jobs dedicados que não executam em `pull_request`.
+
+Execute o validador localmente após editar qualquer arquivo em `.github/workflows/`:
+
+```bash
+python3 tools/scripts/workflow_permissions_guard.py
+```
+
+Workflows de CI: `.github/workflows/workflow-permissions-guard.yml` (chamador) e `.github/workflows/reusable-workflow-permissions-guard.yml` (reutilizável centralizado).
+
 ## Workspaces Rust (`safe-core-monorepo` e `arkhe-monorepo`)
 
 Ambos os workspaces Rust definem regras compartilhadas de formatação em `rustfmt.toml` e políticas de lint via `[workspace.lints]` no `Cargo.toml` raiz (herdadas por todos os membros via `[lints] workspace = true`).
@@ -316,7 +328,9 @@ python -m pytest
 
 ### 9. Testes Python Raiz (`root-python`)
 
-Workflow de CI: `.github/workflows/root-python-tests.yml` (dependências centrais de `pyproject.toml`; suítes opcionais de ML e suítes estendidas rodam em jobs isolados não bloqueantes).
+Workflow de CI: `.github/workflows/root-python-tests.yml` (dependências centrais de `pyproject.toml`).
+
+Verificação rápida bloqueante em pull requests (`core-tests`):
 
 ```bash
 pip install "numpy>=1.24" "pyyaml>=6.0" pytest
@@ -337,7 +351,7 @@ python -m pytest \
   tests/test_vector_theosis_1091_1.py
 ```
 
-Suítes opcionais de ML (não bloqueantes):
+Verificação completa agendada / `main` (`optional-ml-tests`, bloqueante em `push` para `main`, `schedule` noturno e `workflow_dispatch`; código de saída `5` indica pulo via `pytest.importorskip`):
 
 ```bash
 python -m pytest \
@@ -349,40 +363,27 @@ python -m pytest \
   tests/test_zkagi_pipeline.py
 ```
 
-Suítes estendidas de nível superior em `tests/test_*.py` (não bloqueantes, excluindo os 14 arquivos de `core-tests` e os 6 arquivos de `optional-ml-tests`):
+### 10. Interface Web (`arkhe-ui`)
+
+Workflow de CI: `.github/workflows/arkhe-ui-ci.yml`.
+
+Verificação rápida bloqueante em pull requests (`verify`):
 
 ```bash
-python3 - <<'PY'
-import subprocess, sys
-from pathlib import Path
+cd arkhe-ui
+npm ci
+npm run lint
+npm run format:check
+npm run build:wasm
+npm run typecheck
+npx vitest run --coverage
+npm run build-storybook
+npx playwright test
+```
 
-excluded = {
-    "tests/test_arkhe_stack.py",
-    "tests/test_cathedral_auto_canon.py",
-    "tests/test_cathedral_universal_arch_1093.py",
-    "tests/test_cathedral_windows.py",
-    "tests/test_memory_hierarchy_cathedral.py",
-    "tests/test_noetic_resonance.py",
-    "tests/test_orchestrator_v5.py",
-    "tests/test_orchestrator_v5_1.py",
-    "tests/test_post_cathedral_internet.py",
-    "tests/test_rsi_autonomous_1092.py",
-    "tests/test_substrate_1077_goose_mcp.py",
-    "tests/test_substrate_1078_antigravity_mcp.py",
-    "tests/test_universal_mind.py",
-    "tests/test_vector_theosis_1091_1.py",
-    "tests/test_arkhe_rsi_jax.py",
-    "tests/test_cathedral_integration_full.py",
-    "tests/test_dkes_ntt.py",
-    "tests/test_plastic_zkagi_v5.py",
-    "tests/test_wormgraph_50.py",
-    "tests/test_zkagi_pipeline.py",
-}
-extended = sorted(
-    p.as_posix()
-    for p in Path("tests").glob("test_*.py")
-    if p.is_file() and p.as_posix() not in excluded
-)
-sys.exit(subprocess.run([sys.executable, "-m", "pytest", *extended]).returncode)
-PY
+Verificação visual dedicada (`chromatic`, executada após `verify`, pula sem erro quando `CHROMATIC_TOKEN` não está definido e falha fechado quando presente):
+
+```bash
+cd arkhe-ui
+CHROMATIC_PROJECT_TOKEN="$CHROMATIC_TOKEN" npx chromatic
 ```

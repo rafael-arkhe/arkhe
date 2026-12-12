@@ -5,10 +5,19 @@
 //! `sha2 = "0.10"`.
 
 use arkhe_verify_primitives::merkle::{self, MerkleError};
+use sha2::{Digest, Sha256};
 
 use crate::encoding::decode_fixed_hex;
 use crate::error::VerifyError;
 use crate::hash::SHA256_LEN;
+
+fn rfc6962_node_hash(left: &[u8; SHA256_LEN], right: &[u8; SHA256_LEN]) -> [u8; SHA256_LEN] {
+    let mut hasher = Sha256::new();
+    hasher.update([0x01]);
+    hasher.update(left);
+    hasher.update(right);
+    hasher.finalize().into()
+}
 
 /// Confere uma prova de consistência Merkle RFC 6962 (§2.1.2) entre uma raiz
 /// anterior (`first_size`, `first_root_hex`) e uma raiz posterior
@@ -58,14 +67,53 @@ pub fn verify_consistency_inner(
         ));
     }
 
-    let ct_proof = CtConsistencyProof::<Sha256>::try_from_bytes(proof.to_vec())
-        .map_err(|err| VerifyError::InvalidConsistencyProof(err.to_string()))?;
-    let first_root = RootHash::<Sha256>::new(first_bytes.into(), first_size);
-    let second_root = RootHash::<Sha256>::new(second_bytes.into(), second_size);
+    let (proof_nodes, _) = proof.as_chunks::<SHA256_LEN>();
+    if proof_nodes.is_empty() || proof_nodes.len() > merkle::MAX_INCLUSION_PROOF_NODES {
+        return Err(VerifyError::InvalidConsistencyProof(
+            "prova de consistência vazia ou excede profundidade máxima".to_string(),
+        ));
+    }
 
-    second_root
-        .verify_consistency(&first_root, &ct_proof)
-        .map_err(|err| VerifyError::InvalidConsistencyProof(err.to_string()))
+    let mut node = first_size - 1;
+    let mut last_node = second_size - 1;
+    while node & 1 == 1 {
+        node >>= 1;
+        last_node >>= 1;
+    }
+
+    let (mut fn_hash, mut sn_hash, start_idx) = if first_size.is_power_of_two() {
+        (first_bytes, first_bytes, 0usize)
+    } else {
+        (proof_nodes[0], proof_nodes[0], 1usize)
+    };
+
+    for sibling in &proof_nodes[start_idx..] {
+        if last_node == 0 {
+            return Err(VerifyError::InvalidConsistencyProof(
+                "nós excedentes na prova de consistência".to_string(),
+            ));
+        }
+        if node & 1 == 1 || node == last_node {
+            fn_hash = merkle::node_hash(sibling, &fn_hash);
+            sn_hash = merkle::node_hash(sibling, &sn_hash);
+            while node != 0 && node & 1 == 0 {
+                node >>= 1;
+                last_node >>= 1;
+            }
+        } else {
+            sn_hash = merkle::node_hash(&sn_hash, sibling);
+        }
+        node >>= 1;
+        last_node >>= 1;
+    }
+
+    if last_node == 0 && fn_hash == first_bytes && sn_hash == second_bytes {
+        Ok(())
+    } else {
+        Err(VerifyError::InvalidConsistencyProof(
+            "a prova de consistência não reconstrói as raízes declaradas".to_string(),
+        ))
+    }
 }
 
 /// Confere uma prova de inclusão contra uma raiz conhecida.

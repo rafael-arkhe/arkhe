@@ -6,6 +6,7 @@ segurança em tempo real, tudo lido localmente.
 from __future__ import annotations
 
 import json
+import secrets
 import threading
 import time
 import webbrowser
@@ -13,7 +14,7 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 
 import yaml
-from flask import Flask, abort, jsonify, render_template, send_from_directory
+from flask import Flask, Response, abort, g, jsonify, render_template, send_from_directory
 
 from sophia_local.orchestrator import LocalOrchestrator
 from sophia_local.edge_vision import EdgeVisionClient
@@ -74,9 +75,33 @@ def _start_background() -> None:
     (_run_dir / "edge_detections.json").write_text(json.dumps(demo), encoding="utf-8")
 
 
+@app.before_request
+def _generate_csp_nonce() -> None:
+    g.csp_nonce = secrets.token_urlsafe(16)
+
+
+@app.after_request
+def _set_security_headers(response: Response) -> Response:
+    nonce = getattr(g, "csp_nonce", "")
+    script_src = f"'self' 'nonce-{nonce}'" if nonce else "'self'"
+    csp = (
+        "default-src 'self'; "
+        f"script-src {script_src}; "
+        "style-src 'self' 'unsafe-inline'; "
+        "img-src 'self' data:; "
+        "connect-src 'self'; "
+        "object-src 'none'; "
+        "base-uri 'self'; "
+        "frame-ancestors 'none'"
+    )
+    response.headers.setdefault("Content-Security-Policy", csp)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    return response
+
+
 @app.route("/")
 def index() -> str:
-    return render_template("dashboard.html")
+    return render_template("dashboard.html", csp_nonce=getattr(g, "csp_nonce", ""))
 
 
 @app.route("/shared/<path:filename>", methods=["GET"])

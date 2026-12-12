@@ -21,6 +21,10 @@
 #define _POSIX_C_SOURCE 200809L
 #endif
 
+#ifndef ARKHE_BARE_METAL
+#include "src/Governance/governance_validators.h"
+#endif
+
 #define THERMO_MAX_STEPS 64
 
 typedef struct {
@@ -48,7 +52,12 @@ static void thermo_add(ThermoLedger *l, const char *label,
     }
     l->total_energy += energy_cut;
     l->total_bits += bits_erased;
-    if (!l->landauer_breach && energy_cut < bits_erased) {
+#ifndef ARKHE_BARE_METAL
+    bool landauer_ok = arkhe_thermo_validate_landauer(energy_cut, bits_erased) != 0;
+#else
+    bool landauer_ok = (energy_cut >= bits_erased);
+#endif
+    if (!l->landauer_breach && !landauer_ok) {
         l->landauer_breach = true;
         l->breach_index = l->n;   /* índice que violou */
     }
@@ -59,8 +68,15 @@ static void thermo_add(ThermoLedger *l, const char *label,
 static bool thermo_ledger_monotonic(const ThermoLedger *l) {
     uint64_t cum = 0;
     for (size_t i = 0; i < l->n; i++) {
+#ifndef ARKHE_BARE_METAL
+        if (!arkhe_thermo_validate_monotonic_step(cum, l->steps[i].energy_cut)) {
+            return false; /* overflow */
+        }
+        cum += l->steps[i].energy_cut;
+#else
         cum += l->steps[i].energy_cut;
         if (cum < l->steps[i].energy_cut && i > 0) return false; /* overflow */
+#endif
     }
     return l->n > 0 && !l->landauer_breach;
 }
@@ -74,8 +90,12 @@ static bool thermo_phi_c_untouched(const ThermoLedger *l) {
 /* Corolário aritmético exato (espelha ExactInequalities.mean_div_le_self):
  * (a + b) / 2 <= a + b  na aritmética truncada. */
 static bool thermo_mean_div_le_self(uint64_t a, uint64_t b) {
+#ifndef ARKHE_BARE_METAL
+    return arkhe_thermo_mean_div_le_self(a, b) != 0;
+#else
     uint64_t sum = a + b;
     return sum / 2 <= sum;
+#endif
 }
 
 #ifdef THERMO_UNIT_TEST
