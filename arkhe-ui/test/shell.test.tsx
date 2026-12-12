@@ -154,13 +154,14 @@ describe('TopNav', () => {
     expect(desktopWrapper.className).not.toContain('focus-within:ring-');
   });
 
-  it('renderiza ModeToggle com contorno de controlo opaco em mobile e propaga alterações de modo', () => {
+  it('renderiza ModeToggle com contorno de controle opaco no mobile e propaga alterações de modo', () => {
     const onModeChange = vi.fn();
     const { container } = render(<TopNav mode="expert" onModeChange={onModeChange} />);
     const modeToggle = q(container, '[data-slot="mode-toggle"]');
     expect(modeToggle.className).toContain('border-border-control');
     expect(modeToggle.className).toContain('hover:border-border-control-strong');
     expect(modeToggle.className).not.toContain('border-border-default');
+    expect(modeToggle.className).not.toContain('border-border-strong');
     expect(q(container, '[data-testid="mode-expert"]').getAttribute('aria-pressed')).toBe('true');
     expect(q(container, '[data-testid="mode-basic"]').getAttribute('aria-pressed')).toBe('false');
 
