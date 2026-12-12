@@ -18,7 +18,9 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"log"
@@ -35,8 +37,20 @@ import (
 	"arkhe-lcs/internal/diamserver"
 	"arkhe-lcs/internal/hss"
 	"arkhe-lcs/internal/ring"
+	"arkhe-lcs/internal/sbi"
 	"arkhe-lcs/internal/udm"
 )
+
+type bridgeConfig struct {
+	listen       string
+	gmlcAddr     string
+	certFile     string
+	keyFile      string
+	caFile       string
+	authToken    string
+	allowedPeers []string
+	insecureDev  bool
+}
 
 func main() {
 	listen := flag.String("listen", "127.0.0.1:3868", "Diameter listen address (TCP, loopback only by default)")
@@ -47,6 +61,15 @@ func main() {
 	hssFile := flag.String("hss", "", "JSON file seeding the local HSS store (fallback)")
 	capacity := flag.Float64("capacity", 1000, "pipeline capacity in TPS for throttling")
 	ringSize := flag.Int("ring", 4096, "event ring buffer capacity")
+
+	// mTLS and authentication flags.
+	certFile := flag.String("cert", "", "path to TLS server certificate PEM (required unless -insecure-dev)")
+	keyFile := flag.String("key", "", "path to TLS server private key PEM (required unless -insecure-dev)")
+	caFile := flag.String("ca", "", "path to CA bundle PEM for mTLS client verification (required unless -insecure-dev)")
+	authTokenFlag := flag.String("auth-token", "", "expected Bearer token for GMLC API (or set -auth-token-file / UDM_BRIDGE_AUTH_TOKEN)")
+	authTokenFile := flag.String("auth-token-file", "", "path to file containing expected Bearer token for GMLC API")
+	allowedPeersFlag := flag.String("allowed-peers", "", "comma-separated allowlist of Diameter peer identities (Origin-Host / cert CN or SAN)")
+	insecureDev := flag.Bool("insecure-dev", false, "allow running without TLS or auth on loopback addresses only (local development)")
 	flag.Parse()
 
 	if err := validateBindAddr(*listen, *allowNonLoopback); err != nil {
@@ -88,13 +111,22 @@ func main() {
 
 	// Diameter server for the DRA/AMF leg.
 	handler := diamserver.NewHandler(client, rb, *capacity, "arkhe-lcs.udm", "arkhe")
-	ln, err := net.Listen("tcp", *listen)
+	handler.SetPeerAuth(cfg.allowedPeers, !cfg.insecureDev)
+
+	var ln net.Listener
+	if !cfg.insecureDev {
+		diamTLS := serverTLS.Clone()
+		diamTLS.NextProtos = nil
+		ln, err = tls.Listen("tcp", cfg.listen, diamTLS)
+	} else {
+		ln, err = net.Listen("tcp", cfg.listen)
+	}
 	if err != nil {
 		log.Fatalf("listen: %v", err)
 	}
 	defer ln.Close()
 	go func() {
-		log.Printf("udm-bridge: Diameter server on %s", ln.Addr())
+		log.Printf("udm-bridge: Diameter server on %s (mTLS=%v)", ln.Addr(), !cfg.insecureDev)
 		for {
 			conn, err := ln.Accept()
 			if err != nil {
@@ -108,9 +140,15 @@ func main() {
 	mux := newGMLCMux(client, *authToken)
 	srv := &http.Server{Addr: *gmlcAddr, Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 	go func() {
-		log.Printf("udm-bridge: GMLC API on %s", *gmlcAddr)
-		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			log.Fatalf("gmlc: %v", err)
+		log.Printf("udm-bridge: GMLC API on %s (mTLS=%v)", cfg.gmlcAddr, !cfg.insecureDev)
+		var serveErr error
+		if !cfg.insecureDev {
+			serveErr = srv.ListenAndServeTLS(cfg.certFile, cfg.keyFile)
+		} else {
+			serveErr = srv.ListenAndServe()
+		}
+		if serveErr != nil && serveErr != http.ErrServerClosed {
+			log.Fatalf("gmlc: %v", serveErr)
 		}
 	}()
 

@@ -97,6 +97,12 @@ func (s *GMLCServer) SubscriberHandler(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// Bounds for the n query parameter on GET /v1/vectors/{imsi}.
+const (
+	MinAuthVectors = 1
+	MaxAuthVectors = 5
+)
+
 // VectorHandler handles GET /v1/vectors/{imsi}?snName=...&n=...
 func (s *GMLCServer) VectorHandler(w http.ResponseWriter, r *http.Request) {
 	imsi := r.PathValue("imsi")
@@ -110,15 +116,15 @@ func (s *GMLCServer) VectorHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	snName := r.URL.Query().Get("snName")
-	n := 1
+	n := MinAuthVectors
 	if q := r.URL.Query().Get("n"); q != "" {
 		v, err := strconv.Atoi(q)
 		if err != nil {
 			writeErr(w, http.StatusBadRequest, "invalid n")
 			return
 		}
-		if v < 1 || v > udm.MaxAuthVectors {
-			writeErr(w, http.StatusBadRequest, fmt.Sprintf("n must be between 1 and %d", udm.MaxAuthVectors))
+		if v < MinAuthVectors || v > MaxAuthVectors {
+			writeErr(w, http.StatusBadRequest, fmt.Sprintf("n must be between %d and %d", MinAuthVectors, MaxAuthVectors))
 			return
 		}
 		n = v

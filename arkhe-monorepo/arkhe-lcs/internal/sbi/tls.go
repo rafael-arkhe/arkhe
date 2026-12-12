@@ -85,3 +85,10 @@ func ServerTLSConfig() (*tls.Config, error) {
 		MinVersion:   tls.VersionTLS12,
 	}, nil
 }
+
+// resetTLS resets the process-wide TLS state for isolated unit tests.
+func resetTLS() {
+	tlsOnce = sync.Once{}
+	tlsConf = nil
+	tlsErr = nil
+}
