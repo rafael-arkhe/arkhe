@@ -20,7 +20,20 @@
 - **Alvo WASM + `wasm-bindgen-cli`:** `wasm32-unknown-unknown` (`rustup target add wasm32-unknown-unknown`) e `wasm-bindgen-cli` **`0.2.126`** (`cargo install wasm-bindgen-cli --version 0.2.126 --locked`, versão exata de [`safe-core-monorepo/Cargo.lock`](safe-core-monorepo/Cargo.lock)).
 - **Node.js e Python:** Node `>=22.22.2` (CI usa `24.21.0`, npm `11.x`) e Python `3.10+` (scripts de higiene).
 
-### 1. CLI nativo (`arkhe-cli`) e testes da biblioteca (`arkhe-verify-core`)
+### 0. Preflight e bootstrap do ambiente (raiz do repositório)
+
+Antes do primeiro build, valide as toolchains locais (`cargo`, `wasm32-unknown-unknown`, `wasm-bindgen-cli`, `node` e `python3`) e prepare o artefato WASM (`pkg-web/`) via [`tools/scripts/dev_bootstrap.py`](tools/scripts/dev_bootstrap.py):
+
+```bash
+# Somente verificação de pré-requisitos (imprime comandos exatos de instalação se faltar algo)
+python3 tools/scripts/dev_bootstrap.py --check-only
+
+# Preflight completo + build/validação do pacote WASM via arkhe-ui/scripts/ensure-wasm.mjs
+python3 tools/scripts/dev_bootstrap.py
+# Equivalente via Makefile: make bootstrap
+```
+
+### 1. CLIs nativos (`arkhe-cli` e `arkhe-verify`) e testes da biblioteca (`arkhe-verify-core`)
 
 ```bash
 # CLI nativo `arkhe` (safe-core-monorepo/crates/arkhe-cli)
@@ -28,6 +41,9 @@ cd safe-core-monorepo
 cargo test -p arkhe-cli
 cargo run -p arkhe-cli --bin arkhe -- export-ovb --output /tmp/demo.ovb
 cargo run -p arkhe-cli --bin arkhe -- verify-ovb /tmp/demo.ovb
+
+# CLI nativo `arkhe-verify` para verificação de modelos GGUF e atestações (safe-core-monorepo/crates/arkhe-verify)
+cargo run -p arkhe-verify -- --help
 
 # Testes da biblioteca de produção `arkhe-verify-core` (crate somente biblioteca, sem binário)
 cd ../verification/arkhe-proof-release
@@ -471,12 +487,13 @@ Arkhe oferece cinco serviços, cada um ancorado em primitiva madura. Para cada: 
 
 ## 5. Implementação de referência
 
-### 5.1 Crate biblioteca de produção (`arkhe-verify-core`) e CLI nativo (`arkhe-cli`)
+### 5.1 Crate biblioteca de produção (`arkhe-verify-core`) e CLIs nativos (`arkhe-cli` e `arkhe-verify`)
 
 | Campo | Valor |
 |---|---|
 | Biblioteca de produção | `verification/arkhe-proof-release/verification/crates/arkhe-verify-core/` (somente biblioteca `lib.rs`, sem alvo binário `[[bin]]`) |
-| CLI nativo no repositório | `safe-core-monorepo/crates/arkhe-cli/` (`[[bin]] name = "arkhe"`, 15 subcomandos delegando em `arkhe-verify`) |
+| CLI unificado no repositório | `safe-core-monorepo/crates/arkhe-cli/` (`[[bin]] name = "arkhe"`, 15 subcomandos delegando em `arkhe-verify`) |
+| CLI de verificação GGUF/atestações | `safe-core-monorepo/crates/arkhe-verify/` (binário `arkhe-verify` via `safe-core-monorepo/crates/arkhe-verify/src/main.rs` + fachada nativa `lib.rs`) |
 | Testes (`arkhe-verify-core`) | 161 (0 falhas) |
 | Crypto | ML-DSA-65 real (fips204 v0.4.6), Ed25519 (ed25519-dalek), BLAKE3 |
 | WASM | ✅ Compilado (`wasm32-unknown-unknown` via `arkhe-policy-verify-wasm` e `arkhe-verify-wasm`) |

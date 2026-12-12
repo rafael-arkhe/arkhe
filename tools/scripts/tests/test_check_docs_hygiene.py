@@ -12,10 +12,15 @@ import check_docs_hygiene as cdh  # noqa: E402
 
 
 class TestCheckDocsHygiene(unittest.TestCase):
-    def test_discovers_arkhe_binary_from_repo(self) -> None:
-        binaries = cdh.discover_cargo_binaries(cdh.ROOT)
+    def test_discovers_arkhe_binaries_and_packages_from_repo(self) -> None:
+        packages, binaries = cdh.discover_cargo_manifests(cdh.ROOT)
         self.assertIn("arkhe", binaries)
+        self.assertIn("arkhe-verify", binaries)
+        self.assertNotIn("arkhe-verify-core", binaries)
         self.assertNotIn("evidence-cli", binaries)
+        self.assertIn("arkhe-cli", packages)
+        self.assertIn("arkhe-verify", packages)
+        self.assertIn("arkhe-verify-core", packages)
 
     def test_rejects_nonexistent_cli_binary_in_fenced_prompt(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -30,15 +35,16 @@ class TestCheckDocsHygiene(unittest.TestCase):
                 root,
                 {"README.md"},
                 cargo_binaries={"arkhe"},
+                cargo_packages={"arkhe-cli"},
             )
             self.assertEqual(errors, [(4, "missing-cli-binary", "evidence-cli")])
 
-    def test_allows_real_cargo_and_allowed_external_cli(self) -> None:
+    def test_rejects_nonexistent_inline_cli_token(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             doc = root / "README.md"
             doc.write_text(
-                "# Demo\n\n```bash\n$ cargo run -p arkhe-cli --bin arkhe -- info\n$ stone-cli verify\n```\n",
+                "# Demo\n\nExecute `fake-demo-cli` para testar.\n",
                 encoding="utf-8",
             )
             errors = cdh.check_document(
@@ -46,6 +52,57 @@ class TestCheckDocsHygiene(unittest.TestCase):
                 root,
                 {"README.md"},
                 cargo_binaries={"arkhe"},
+                cargo_packages={"arkhe-cli"},
+            )
+            self.assertEqual(errors, [(3, "missing-cli-binary", "fake-demo-cli")])
+
+    def test_rejects_nonexistent_cargo_package_and_bin_flags(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            doc = root / "README.md"
+            doc.write_text(
+                "# Demo\n\n```bash\n"
+                "cargo run -p nonexistent-pkg --bin fake-bin -- info\n"
+                "cargo run -p arkhe-verify-core --bin arkhe-verify-core\n"
+                "```\n",
+                encoding="utf-8",
+            )
+            errors = cdh.check_document(
+                "README.md",
+                root,
+                {"README.md"},
+                cargo_binaries={"arkhe", "arkhe-verify"},
+                cargo_packages={"arkhe-cli", "arkhe-verify", "arkhe-verify-core"},
+            )
+            self.assertEqual(
+                errors,
+                [
+                    (4, "missing-cargo-package", "nonexistent-pkg"),
+                    (4, "missing-cargo-bin", "fake-bin"),
+                    (5, "missing-cargo-bin", "arkhe-verify-core"),
+                ],
+            )
+
+    def test_allows_real_cargo_and_allowed_external_cli(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            doc = root / "README.md"
+            doc.write_text(
+                "# Demo\n\nUse `arkhe-cli` ou `wasm-bindgen-cli`.\n\n"
+                "```bash\n"
+                "$ cargo run -p arkhe-cli --bin arkhe -- info\n"
+                "cargo test -p arkhe-verify-core\n"
+                "cargo run -p arkhe-verify -- --help\n"
+                "$ stone-cli verify\n"
+                "```\n",
+                encoding="utf-8",
+            )
+            errors = cdh.check_document(
+                "README.md",
+                root,
+                {"README.md"},
+                cargo_binaries={"arkhe", "arkhe-verify"},
+                cargo_packages={"arkhe-cli", "arkhe-verify", "arkhe-verify-core"},
             )
             self.assertEqual(errors, [])
 
