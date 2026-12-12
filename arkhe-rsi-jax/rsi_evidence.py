@@ -270,7 +270,15 @@ def scale_metric(value: float) -> int:
     fval = float(value)
     if not math.isfinite(fval):
         raise SchemaValidationError(f"Non-finite metric value cannot be serialized: {value!r}")
-    return int(round(fval * METRIC_SCALE))
+    scaled_float = fval * METRIC_SCALE
+    if not math.isfinite(scaled_float):
+        raise SchemaValidationError(f"Scaled metric value overflows finite float range: {value!r}")
+    scaled = int(round(scaled_float))
+    if scaled < I64_MIN or scaled > I64_MAX:
+        raise SchemaValidationError(
+            f"Scaled metric value exceeds signed 64-bit integer range: {value!r} -> {scaled}"
+        )
+    return scaled
 
 
 def canonical_json_bytes(obj: Any) -> bytes:
