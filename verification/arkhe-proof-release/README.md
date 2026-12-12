@@ -1,5 +1,10 @@
 # Arkhe verifier and authenticated policy release
 
+> **Aviso de consolidação do runtime canônico**: o snapshot órfão
+> `runtime-reference/` foi descontinuado e removido deste diretório. O binário
+> canônico de produção da AGI está consolidado em
+> `arkhe-chain/orchestration/arkhe-runtime`.
+
 Isolated, reviewable snapshot of the actual D:/arkhe production verifier source,
 not the loader demo's answer-42 fixture. This does not replace the repository's
 existing root Cargo workspace.
