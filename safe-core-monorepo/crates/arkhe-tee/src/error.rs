@@ -51,6 +51,22 @@ pub enum TeeError {
         reason: String,
     },
 
+    /// Live PCCS failed and the only available cached collateral is past its TTL
+    /// (`CollateralValidity::StaleCache`), which is rejected by default
+    /// (`CollateralPolicy::FailClosedOnStale`).
+    #[error(
+        "stale TCB collateral rejected (age={age_secs}s > ttl={ttl_secs}s, pccs_error={network_error}); \
+         opt in explicitly with CollateralPolicy::AllowStaleDegraded for offline degraded mode"
+    )]
+    StaleCollateralRejected {
+        /// Observed age of the cached collateral in seconds.
+        age_secs: u64,
+        /// Configured freshness TTL in seconds.
+        ttl_secs: u64,
+        /// Error reported by the live PCCS fetch.
+        network_error: String,
+    },
+
     /// Strict verification rejected degraded or stale collateral (`degraded == true`
     /// or `CollateralValidity::StaleCache`).
     #[error("strict collateral policy rejected quote verification: {reason} (degraded={degraded}, validity={validity})")]

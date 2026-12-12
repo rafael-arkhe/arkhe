@@ -6,7 +6,7 @@
 **Status:** `τ: PROPOSAL` consolidado; núcleo criptográfico `τ: LEMMA`
 **Classificação epistêmica:** framework τ(א) — toda afirmação classificada
 
-> **Aviso de escopo:** Este documento é o ponto de entrada canônico para o Arkhe. Substitui múltiplas peças fragmentadas (proposta de hackathon, análises de parceria, análise geopolítica, errata do conceito Arkhe Cloud) por uma narrativa única e auto-contida. Para navegação pela documentação commitada em `docs/` e pelo status das especificações detalhadas de componentes ainda externas/planejadas (WormGraph, OVB, Vault, Recovery, Genesis, Situated Agency, ZK Identity), ver [`docs/INDEX.md`](docs/INDEX.md).
+> **Aviso de escopo:** Este documento é o ponto de entrada canônico para o Arkhe. Substitui múltiplas peças fragmentadas (proposta de hackathon, análises de parceria, análise geopolítica, errata do conceito Arkhe Cloud) por uma narrativa única e auto-contida. Para navegação pela documentação commitada em `docs/` e pelos stubs das especificações de protocolo em `docs/specs/` (WormGraph, OVB, Vault, Recovery, Genesis, Situated Agency, Tor e ZK Identity), ver [`docs/INDEX.md`](docs/INDEX.md).
 
 > **Aviso epistêmico:** Cada afirmação técnica carrega classificação τ: `LEMMA` (segue de fonte primária verificada, P>0.95), `PROOF` (estabelecido por argumento, P>0.90), `PROPOSAL` (decisão normativa, P variável), `CONJECTURE` (hipótese, P 0.50-0.80), `REFUTED` (explicitamente não garantido), `PENDING` (aguardando validação). A regra do corpus: "Ausência de veredito é tratada como recusa, nunca aprovação."
 
@@ -52,11 +52,58 @@
 - Bitcoin OP_RETURN — ancoragem independente verificável
 - WASM — verificação no navegador, offline
 
-**Implementação:** 213 testes (161 produção + 52 sandbox), 0 falhas. Crypto real, não mock. WASM compilado. CLI com 15 subcomandos. AFiR slash proof em RISC Zero zkVM verificado na Base Sepolia.
+**Implementação:** 213 testes (161 produção + 52 sandbox), 0 falhas. Crypto real, não mock. WASM compilado (`arkhe-verify-wasm`). CLI nativo `arkhe` em `safe-core-monorepo/crates/arkhe-cli/` com 14 subcomandos (`export-ovb`, `verify-ovb`, `inspect-ovb`, `tamper-ovb`, etc.). AFiR slash proof em RISC Zero zkVM verificado na Base Sepolia.
 
 **Posicionamento:** Padrão técnico aberto. A soberania é consequência do design (offline, sem provedor, padrões abertos), não de marketing. Não é projeto de soberania; é projeto de verificação cuja soberania emerge como propriedade.
 
 **Roadmap imediato:** Hack Brasil 2026 (5-7 dias, Track 1 — Evidence Platform com `PaymentEventSource` trait + `SimulatorSource` adapter + Ingestion API + WASM verifier + React UI). Quatro tracks paralelos: ValidaPix, Mt Pelerin + Alchemy ARC Credits, Picnic, GuaraCloud (design-partner).
+
+### 0.1 Início rápido (instalação e execução)
+
+Escolha o fluxo de entrada adequado ao seu perfil:
+
+1. **Devcontainer (ambiente completo sem configuração manual):**
+   - Abra o repositório em um ambiente compatível com Dev Containers (VS Code ou GitHub Codespaces) usando [`.devcontainer/devcontainer.json`](.devcontainer/devcontainer.json).
+   - A imagem pré-instala Rust fixado, alvo `wasm32-unknown-unknown`, `wasm-bindgen-cli` na versão exata de `safe-core-monorepo/Cargo.lock`, Node 24 e Python 3, e executa automaticamente `npm run build:wasm` no `postCreateCommand`.
+   - Em seguida, valide o ambiente:
+
+```bash
+cd safe-core-monorepo && cargo test -p arkhe-cli
+cd ../arkhe-ui && npm test
+```
+
+2. **Interface web (`arkhe-ui`) sem instalar Rust (fallback WASM pré-compilado):**
+   - Se `cargo` não estiver instalado localmente, [`arkhe-ui/scripts/ensure-wasm.mjs`](arkhe-ui/scripts/ensure-wasm.mjs) entra automaticamente em modo de fallback, baixa o pacote `pkg-web/` fixado no manifesto [`arkhe-ui/scripts/wasm-prebuilt.json`](arkhe-ui/scripts/wasm-prebuilt.json), valida o digest SHA-256 antes da extração (falhando fechado em caso de divergência) e inicia o Vite:
+
+```bash
+cd arkhe-ui
+npm install
+npm run dev:app
+```
+
+3. **Instalação local completa (CLI `arkhe` + WASM + testes de higiene):**
+   - Pré-requisitos: Rust (`rustup target add wasm32-unknown-unknown`), `wasm-bindgen-cli` na mesma versão de `safe-core-monorepo/Cargo.lock`, Node `>=22.22.2` (CI usa `24.21.0`) e Python 3.10+.
+
+```bash
+# Compilar e testar o CLI nativo `arkhe` (safe-core-monorepo/crates/arkhe-cli)
+cd safe-core-monorepo
+cargo test -p arkhe-cli
+cargo run -p arkhe-cli --bin arkhe -- export-ovb --output /tmp/demo.ovb
+cargo run -p arkhe-cli --bin arkhe -- verify-ovb /tmp/demo.ovb
+
+# Compilar o verificador WASM e iniciar a aplicação web
+cd ../arkhe-ui
+npm install
+npm run build:wasm
+npm run dev:app
+
+# Verificadores locais de higiene de documentação e idioma pt-BR (na raiz)
+cd ..
+python3 tools/scripts/check_docs_hygiene.py
+python3 tools/scripts/check_ptbr_hygiene.py
+```
+
+Para detalhes completos de CI e lint por workspace, consulte [`AGENTS.md`](AGENTS.md) e [`arkhe-ui/README.md`](arkhe-ui/README.md).
 
 ---
 
@@ -434,18 +481,18 @@ Arkhe oferece cinco serviços, cada um ancorado em primitiva madura. Para cada: 
 
 ## 5. Implementação de referência
 
-### 5.1 Crate de produção — `arkhe-verify-core`
+### 5.1 Crate biblioteca de produção (`arkhe-verify-core`) e CLI nativo (`arkhe-cli`)
 
 | Campo | Valor |
 |---|---|
-| Local | `verification/arkhe-proof-release/verification/crates/arkhe-verify-core/` |
-| Testes | 161 (0 falhas) |
+| Biblioteca de produção | `verification/arkhe-proof-release/verification/crates/arkhe-verify-core/` (somente biblioteca `lib.rs`, sem alvo binário `[[bin]]`) |
+| CLI nativo no repositório | `safe-core-monorepo/crates/arkhe-cli/` (`[[bin]] name = "arkhe"`, 14 subcomandos delegando em `arkhe-verify`) |
+| Testes (`arkhe-verify-core`) | 161 (0 falhas) |
 | Crypto | ML-DSA-65 real (fips204 v0.4.6), Ed25519 (ed25519-dalek), BLAKE3 |
-| WASM | ✅ Compilado (wasm32-unknown-unknown) |
-| CLI | 15 subcomandos |
-| CI | Podman isolado, sem rede, Rust 1.96.0 pinned |
+| WASM | ✅ Compilado (`wasm32-unknown-unknown` via `arkhe-policy-verify-wasm` e `arkhe-verify-wasm`) |
+| CI | Podman isolado, sem rede, Rust 1.96.0 pinned (`arkhe-proof-release`) |
 
-**Suítes de teste (resumo):**
+**Suítes de teste de `arkhe-verify-core` (resumo):**
 
 | Suite | Testes | O que verifica |
 |---|---|---|
@@ -475,7 +522,7 @@ Arkhe oferece cinco serviços, cada um ancorado em primitiva madura. Para cada: 
 | rbb_protocol.rs | 7 | Python ABI, keccak match |
 | absence.rs | 4 | Window, auditor record |
 
-**CLI subcomandos:** verify-release, verify-custody, verify-absence, inspect-gguf, blake3, verify-gguf, verify-gguf-artifact, verify-c2pa, verify-hive, verify-vaol, cosign-vaol, verify-cosignatures, license, + 2 internos.
+**Subcomandos do CLI `arkhe` (`safe-core-monorepo/crates/arkhe-cli/`):** `verify-ovb`, `inspect-ovb`, `export-ovb`, `tamper-ovb`, `verify-release`, `verify-custody`, `verify-attestation`, `verify-absence`, `verify-cosignatures`, `verify-gguf`, `inspect-gguf`, `blake3`, `sha256`, `info`. O crate `arkhe-verify-core` é estritamente biblioteca (`lib.rs`) e não expõe executável próprio.
 
 ### 5.2 Sandbox de referência — `arkhe-verification`
 
@@ -1041,13 +1088,14 @@ Esta seção registra as 6 refutações adotadas como canônicas após análise 
 "O problema: lojista que recebe via Pix não tem prova criptográfica de pagamento.
 Solução: Arkhe — recibo pós-quântico, MMR append-only, verificação offline."
 
-[Minuto 1-2] Demo pagamento
-$ evidence-cli emit --amount 100000 --pix
-→ Receipt gerado, MMR atualizado
+[Minuto 1-2] Exportar pacote .ovb assinado (ML-DSA-65 + BLAKE3 + MMR)
+$ cargo run --manifest-path safe-core-monorepo/Cargo.toml -p arkhe-cli --bin arkhe -- export-ovb --output demo.ovb
+→ Pacote demo.ovb gerado com recibos AFiR assinados e MMR atualizado
 
-[Minuto 2-3] Split + export bundle
-$ evidence-cli emit --amount 50000 --pix --split percent:10
-$ evidence-cli export --out demo.ovb
+[Minuto 2-3] Inspecionar e verificar no terminal
+$ cargo run --manifest-path safe-core-monorepo/Cargo.toml -p arkhe-cli --bin arkhe -- inspect-ovb demo.ovb
+$ cargo run --manifest-path safe-core-monorepo/Cargo.toml -p arkhe-cli --bin arkhe -- verify-ovb demo.ovb
+→ 10 fases canônicas, PASS
 
 [Minuto 3-4] Verificação no navegador
 [Arrasta demo.ovb para localhost:5173]
@@ -1120,23 +1168,23 @@ a IA acertou; provamos que você pode auditar exatamente o que ela fez."
 |---|---|---|---|
 | I-01..I-10 | Stack L1-L4 | Whitepaper §3.5 | Parcial (crypto + binding + MMR) |
 | I-PC1..I-PC7 | Composição confidencial | Whitepaper §16.7 | ❌ |
-| I-WG-01..I-08 | WormGraph | wormgraph-spec.md *(externo — não commitado em `docs/`)* | Parcial (MMR no crate) |
-| I-TV-01..I-08 | Vault timelocked | arkhe-vault.md *(externo — não commitado em `docs/`)* | ❌ (commitment é PLACEHOLDER) |
-| I-AR-01..I-09 | Account recovery | arkhe-recovery.md *(externo — não commitado em `docs/`)* | ❌ |
-| I-GB-01..I-05b | Genesis | arkhe-genesis.md *(externo — não commitado em `docs/`)* | ❌ |
-| I-GB-AGI-01..I-12 | AGI evidence | arkhe-situated-agency.md *(externo — não commitado em `docs/`)* | ❌ |
-| I-OVB-01..I-14 | Offline bundle | ovb-spec.md *(externo — não commitado em `docs/`)* | Parcial (afir_bundle.rs) |
+| I-WG-01..I-08 | WormGraph | [`docs/specs/wormgraph-spec.md`](docs/specs/wormgraph-spec.md) *(`τ: PENDING`)* | Parcial (MMR no crate) |
+| I-TV-01..I-08 | Vault timelocked | [`docs/specs/arkhe-vault.md`](docs/specs/arkhe-vault.md) *(`τ: PENDING`)* | ❌ (commitment é PLACEHOLDER) |
+| I-AR-01..I-09 | Account recovery | [`docs/specs/arkhe-recovery.md`](docs/specs/arkhe-recovery.md) *(`τ: PENDING`)* | ❌ |
+| I-GB-01..I-05b | Genesis | [`docs/specs/arkhe-genesis.md`](docs/specs/arkhe-genesis.md) *(`τ: PENDING`)* | ❌ |
+| I-GB-AGI-01..I-12 | AGI evidence | [`docs/specs/arkhe-situated-agency.md`](docs/specs/arkhe-situated-agency.md) *(`τ: PENDING`)* | ❌ |
+| I-OVB-01..I-14 | Offline bundle | [`docs/specs/ovb-spec.md`](docs/specs/ovb-spec.md) *(`τ: PENDING`)* | Parcial (afir_bundle.rs) |
 | I-VR-B1..B7 | Binding byte-exact | RFC-0002 §3 | ✅ (52 + 161 testes) |
 | I-VR-I1..I5 | Independência | RFC-0002 §4 | ✅ |
 | I-VR-C1..C9 | Contestação | RFC-0002 §6 | ✅ |
 | I-VR-E1..E5 | Expiração | RFC-0002 §7 | ✅ |
 | I-BIS-01..07 | Branch state | RFC-0002 §8 | ✅ |
 | I-TAP-01..A23 | Transporte | RFC-0003 | Parcial (attestations no crate) |
-| I-TOR-01..10 | Tor | tor-arkhe.md *(externo — não commitado em `docs/`)* | ❌ |
-| I-SAA-01..49 | Agência situada | arkhe-situated-agency.md *(externo — não commitado em `docs/`)* | ❌ |
-| I-ZID-01..10 | ZK identity | arkhe-verify-wasm-zk-identity.md *(externo — não commitado em `docs/`)* | ❌ |
+| I-TOR-01..10 | Tor | [`docs/specs/tor-arkhe.md`](docs/specs/tor-arkhe.md) *(`τ: PENDING`)* | ❌ |
+| I-SAA-01..49 | Agência situada | [`docs/specs/arkhe-situated-agency.md`](docs/specs/arkhe-situated-agency.md) *(`τ: PENDING`)* | ❌ |
+| I-ZID-01..10 | ZK identity | [`docs/specs/arkhe-verify-wasm-zk-identity.md`](docs/specs/arkhe-verify-wasm-zk-identity.md) *(`τ: PENDING`)* | ❌ |
 
-> **Nota de localização:** Os documentos marcados acima como *(externo — não commitado em `docs/`)* ainda não fazem parte da árvore commitada deste repositório. Consulte [`docs/INDEX.md`](docs/INDEX.md) para a lista completa de documentos disponíveis em `docs/`.
+> **Nota de localização:** Os documentos com link para `docs/specs/` estão commitados como stubs normativos (`τ: PENDING`) contendo catálogo de invariantes e mapeamento para crates do repositório. Consulte [`docs/INDEX.md`](docs/INDEX.md) para o índice completo da documentação disponível em `docs/`.
 
 **Total:** 13 fontes de invariantes, ~150 invariantes individuais. **Cobertura executável:** ~45% dos invariantes têm pelo menos um teste que os exercita.
 

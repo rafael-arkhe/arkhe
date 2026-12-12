@@ -660,6 +660,7 @@ mod tests {
             .map(|i| blake3_bytes(format!("receipt-{i}").as_bytes()))
             .collect();
         let peaks = compute_mmr_peaks(&leaves);
+        assert_eq!(peaks.len(), 2);
         let root = compute_mmr_root(&leaves);
         assert_eq!(verify_mmr_consistency(&leaves, &peaks, &root), Ok(root));
 

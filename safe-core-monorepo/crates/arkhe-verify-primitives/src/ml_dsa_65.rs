@@ -1,13 +1,12 @@
 //! RNG-free ML-DSA-65 (NIST FIPS 204) public key parsing and context-aware
 //! signature verification.
-//!
-//! Enabled via the `ml-dsa-65` Cargo feature so size-constrained WASM
-//! consumers that only need Ed25519/SHA-256 do not pay for FIPS 204 code size.
 
 use std::fmt;
 
 use fips204::ml_dsa_65;
-use fips204::traits::{SerDes, Verifier as _};
+use fips204::traits::Verifier as _;
+
+use crate::signature::SignatureError;
 
 /// Length of an ML-DSA-65 (NIST FIPS 204) public key in bytes.
 pub const ML_DSA_65_PUBLIC_KEY_LEN: usize = ml_dsa_65::PK_LEN;
@@ -66,15 +65,12 @@ impl std::error::Error for MlDsa65Error {}
 
 /// Parses and validates an ML-DSA-65 public key from raw bytes.
 pub fn parse_ml_dsa_65_public_key(key_bytes: &[u8]) -> Result<MlDsa65PublicKey, MlDsa65Error> {
-    let actual = key_bytes.len();
-    let arr: [u8; ML_DSA_65_PUBLIC_KEY_LEN] =
-        key_bytes
-            .try_into()
-            .map_err(|_| MlDsa65Error::WrongPublicKeyLength {
-                expected: ML_DSA_65_PUBLIC_KEY_LEN,
-                actual,
-            })?;
-    ml_dsa_65::PublicKey::try_from_bytes(arr).map_err(|_| MlDsa65Error::InvalidPublicKey)
+    crate::signature::parse_ml_dsa_65_public_key(key_bytes).map_err(|err| match err {
+        SignatureError::WrongPublicKeyLength { expected, actual } => {
+            MlDsa65Error::WrongPublicKeyLength { expected, actual }
+        }
+        _ => MlDsa65Error::InvalidPublicKey,
+    })
 }
 
 /// Verifies an ML-DSA-65 signature over `message` with an explicit FIPS 204
@@ -115,7 +111,7 @@ pub fn verify_ml_dsa_65(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fips204::traits::{KeyGen as _, Signer as _};
+    use fips204::traits::{KeyGen as _, SerDes as _, Signer as _};
 
     fn deterministic_keypair(seed: u8) -> ([u8; ML_DSA_65_PUBLIC_KEY_LEN], ml_dsa_65::PrivateKey) {
         let (pk, sk) = ml_dsa_65::KG::keygen_from_seed(&[seed; 32]);

@@ -15,7 +15,7 @@ use crate::hash::SHA256_LEN;
 /// (`second_size`, `second_root_hex`).
 ///
 /// `proof` é a concatenação crua dos digests da prova (n × 32 bytes), conforme
-/// `ct_merkle::ConsistencyProof::as_bytes()`.
+/// o algoritmo normativo RFC 6962 §2.1.2 / RFC 9162 §2.1.4.2.
 pub fn verify_consistency_inner(
     first_size: u64,
     second_size: u64,
@@ -38,8 +38,6 @@ pub fn verify_consistency_inner(
     let second_bytes = decode_fixed_hex::<SHA256_LEN>(second_root_hex)?;
 
     if first_size == 0 {
-        // Árvore vazia é prefixo trivial de qualquer árvore válida se `first_root`
-        // for SHA-256("") e a prova for vazia.
         let empty_root = merkle_root_from_leaves(&[]);
         if first_bytes == empty_root && proof.is_empty() {
             return Ok(());

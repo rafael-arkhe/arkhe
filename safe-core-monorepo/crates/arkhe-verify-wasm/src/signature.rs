@@ -39,6 +39,21 @@ impl CryptoSuite {
     }
 }
 
+fn map_signature_error(err: SignatureError) -> VerifyError {
+    match err {
+        SignatureError::InvalidPublicKey | SignatureError::WeakPublicKey => {
+            VerifyError::InvalidPublicKey
+        }
+        SignatureError::WrongPublicKeyLength { expected, actual }
+        | SignatureError::WrongSignatureLength { expected, actual } => {
+            VerifyError::WrongLength { expected, actual }
+        }
+        SignatureError::UnregisteredContext | SignatureError::InvalidSignature => {
+            VerifyError::InvalidSignature
+        }
+    }
+}
+
 /// Confere uma assinatura ML-DSA-65 (FIPS 204) com chave pública já decodificada
 /// e contexto FIPS 204 explícito.
 pub fn verify_ml_dsa_65_with_context(
@@ -128,15 +143,7 @@ pub fn verify_with_key(
     signature: &[u8],
     key_bytes: &[u8; PUBLIC_KEY_HEX_LEN],
 ) -> Result<(), VerifyError> {
-    verify_ed25519_strict(message, signature, key_bytes).map_err(|err| match err {
-        SignatureError::InvalidPublicKey => VerifyError::InvalidPublicKey,
-        SignatureError::WeakPublicKey | SignatureError::InvalidSignature => {
-            VerifyError::InvalidSignature
-        }
-        SignatureError::WrongSignatureLength { expected, actual } => {
-            VerifyError::WrongLength { expected, actual }
-        }
-    })
+    verify_ed25519_strict(message, signature, key_bytes).map_err(map_signature_error)
 }
 
 /// Confere uma assinatura Ed25519 **e** que a chave está no trust root.

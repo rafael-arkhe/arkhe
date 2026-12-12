@@ -33,14 +33,16 @@
 //! Nenhuma função daqui falha de forma abrupta: entrada malformada vira um
 //! relatório com `ok: false` e a causa, exatamente como na casca wasm.
 
-use arkhe_verify_wasm::encoding::{decode_fixed_hex, decode_hex, encode_hex, PUBLIC_KEY_HEX_LEN};
+use arkhe_verify_wasm::encoding::{
+    decode_fixed_hex, decode_hex, encode_hex, ML_DSA_65_PK_LEN, PUBLIC_KEY_HEX_LEN,
+};
 use arkhe_verify_wasm::{
     attestation, blake3_bytes, check_witness_quorum_count, count_valid_witnesses, sha256_bytes,
     verify_blake3_digest, verify_consistency_inner, verify_inclusion_inner, verify_ml_dsa_65_inner,
-    verify_ml_dsa_65_inner_with_context, verify_mmr_consistency_inner, verify_mmr_inclusion_inner,
-    verify_rekor_set_inner, verify_sha256_digest, verify_signature_for_suite_inner,
-    verify_signature_inner, AttestationReport, CryptoSuite, MmrConsistencyProof, RekorSetInput,
-    TrustRoot, VerifyError, WitnessJson,
+    verify_ml_dsa_65_inner_with_context, verify_mmr_consistency_v2_inner,
+    verify_mmr_inclusion_v2_inner, verify_rekor_set_inner, verify_sha256_digest,
+    verify_signature_for_suite_inner, AttestationReport, CryptoSuite, MmrConsistencyProof,
+    MmrInclusionProof, RekorSetInput, TrustRoot, VerifyError, WitnessJson,
 };
 
 use crate::report::{
@@ -85,43 +87,39 @@ pub fn verify_consistency(
     }
 }
 
-/// Confere uma prova de inclusão MMR BLAKE3 via core.
+/// Confere uma prova de inclusão `AKG-MMR-v2` (BLAKE3) via core.
 pub fn verify_mmr_inclusion(
-    leaf: &[u8],
-    leaf_index: u64,
-    tree_size: u64,
-    proof: &[u8],
+    leaf_hex: &str,
+    proof: &MmrInclusionProof,
     root_hex: &str,
 ) -> InclusionReport {
-    let outcome = verify_mmr_inclusion_inner(leaf, leaf_index, tree_size, proof, root_hex);
+    let outcome = serde_json::to_string(proof)
+        .map_err(|err| VerifyError::InvalidJson(err.to_string()))
+        .and_then(|proof_json| verify_mmr_inclusion_v2_inner(leaf_hex, &proof_json, root_hex));
     InclusionReport {
         ok: outcome.is_ok(),
-        leaf_index,
-        tree_size,
+        leaf_index: proof.leaf_index,
+        tree_size: proof.total_leaves,
         root_hex: root_hex.to_string(),
         error: outcome.err().map(|err| err.to_string()),
     }
 }
 
-/// Confere uma prova de consistência MMR BLAKE3 via core.
+/// Confere uma prova de consistência `AKG-MMR-v2` (BLAKE3) via core.
 pub fn verify_mmr_consistency(
-    first_size: u64,
-    second_size: u64,
     first_root_hex: &str,
     second_root_hex: &str,
     proof: &MmrConsistencyProof,
 ) -> ConsistencyReport {
-    let outcome = verify_mmr_consistency_inner(
-        first_size,
-        second_size,
-        first_root_hex,
-        second_root_hex,
-        proof,
-    );
+    let outcome = serde_json::to_string(proof)
+        .map_err(|err| VerifyError::InvalidJson(err.to_string()))
+        .and_then(|proof_json| {
+            verify_mmr_consistency_v2_inner(first_root_hex, second_root_hex, &proof_json)
+        });
     ConsistencyReport {
         ok: outcome.is_ok(),
-        first_size,
-        second_size,
+        first_size: proof.old_size,
+        second_size: proof.new_size,
         first_root_hex: first_root_hex.to_string(),
         second_root_hex: second_root_hex.to_string(),
         error: outcome.err().map(|err| err.to_string()),
@@ -156,7 +154,12 @@ pub fn verify_sha256(data: &[u8], expected_hex: &str) -> Sha256Report {
     }
 }
 
-/// Confere uma assinatura Ed25519 **e** que a chave está no trust root.
+/// Confere uma assinatura Ed25519 ou ML-DSA-65 **e** que a chave está no trust root.
+///
+/// Quando `public_key_hex` decodifica para 1952 bytes (`ML_DSA_65_PK_LEN`),
+/// despacha para [`CryptoSuite::V2Pqc`]; caso contrário, despacha para
+/// [`CryptoSuite::V1Classic`] (Ed25519). Para controle explícito da suíte, use
+/// [`verify_signature_for_suite`].
 ///
 /// Os dois fatos são reportados em campos separados
 /// ([`SignatureReport::ok`] e [`SignatureReport::trusted`]): uma assinatura
@@ -168,14 +171,33 @@ pub fn verify_signature(
     public_key_hex: &str,
     trust_root: &TrustRoot,
 ) -> SignatureReport {
-    // A checagem de confiança é feita aqui *também* para poder reportá-la; o
-    // veredito continua vindo do core, que faz a mesma checagem antes de
-    // qualquer trabalho criptográfico.
-    let trusted = decode_fixed_hex::<PUBLIC_KEY_HEX_LEN>(public_key_hex)
-        .map(|key| trust_root.contains(&key))
-        .unwrap_or(false);
+    let suite = match decode_hex(public_key_hex) {
+        Ok(bytes) if bytes.len() == ML_DSA_65_PK_LEN => CryptoSuite::V2Pqc,
+        _ => CryptoSuite::V1Classic,
+    };
+    verify_signature_for_suite(suite, message, signature, public_key_hex, trust_root)
+}
 
-    let outcome = verify_signature_inner(message, signature, public_key_hex, trust_root);
+/// Confere uma assinatura despachando explicitamente pela [`CryptoSuite`]
+/// (`v1-classic` para Ed25519 ou `v2-pqc` para ML-DSA-65) contra o `trust_root`.
+pub fn verify_signature_for_suite(
+    suite: CryptoSuite,
+    message: &[u8],
+    signature: &[u8],
+    public_key_hex: &str,
+    trust_root: &TrustRoot,
+) -> SignatureReport {
+    let trusted = match suite {
+        CryptoSuite::V1Classic => decode_fixed_hex::<PUBLIC_KEY_HEX_LEN>(public_key_hex)
+            .map(|key| trust_root.contains(&key))
+            .unwrap_or(false),
+        CryptoSuite::V2Pqc => decode_hex(public_key_hex)
+            .map(|key| trust_root.contains_ml_dsa_65(&key))
+            .unwrap_or(false),
+    };
+
+    let outcome =
+        verify_signature_for_suite_inner(suite, message, signature, public_key_hex, trust_root);
     SignatureReport {
         ok: outcome.is_ok(),
         public_key_hex: public_key_hex.to_string(),
@@ -184,9 +206,8 @@ pub fn verify_signature(
     }
 }
 
-/// Confere uma assinatura ML-DSA-65 (FIPS 204) com contexto vazio (`&[]`) **e**
-/// que a chave pública (1952 bytes) está no trust root, delegando ao core
-/// `arkhe-verify-wasm`.
+/// Confere uma assinatura ML-DSA-65 (FIPS 204) contra o `trust_root` usando o
+/// contexto legado vazio (`Fips204Context::LegacyEmpty`).
 pub fn verify_ml_dsa_65(
     message: &[u8],
     signature: &[u8],
@@ -207,14 +228,13 @@ pub fn verify_ml_dsa_65(
 }
 
 /// Confere uma assinatura ML-DSA-65 (FIPS 204) com contexto FIPS 204 explícito
-/// **e** que a chave pública está no trust root, delegando ao core
-/// `arkhe-verify-wasm`.
+/// (por exemplo `Fips204Context` ou `&[u8]`) contra o `trust_root`.
 pub fn verify_ml_dsa_65_with_context(
     message: &[u8],
     signature: &[u8],
     public_key_hex: &str,
     trust_root: &TrustRoot,
-    context: &[u8],
+    context: impl AsRef<[u8]>,
 ) -> SignatureReport {
     let trusted = decode_hex(public_key_hex)
         .map(|key| trust_root.contains_ml_dsa_65(&key))
@@ -225,37 +245,8 @@ pub fn verify_ml_dsa_65_with_context(
         signature,
         public_key_hex,
         trust_root,
-        context,
+        context.as_ref(),
     );
-    SignatureReport {
-        ok: outcome.is_ok(),
-        public_key_hex: public_key_hex.to_string(),
-        trusted,
-        error: outcome.err().map(|err| err.to_string()),
-    }
-}
-
-/// Confere uma assinatura despachando pela [`CryptoSuite`] declarada
-/// (`v1-classic` → Ed25519; `v2-pqc` → ML-DSA-65), delegando diretamente a
-/// `arkhe_verify_wasm::verify_signature_for_suite_inner`.
-pub fn verify_signature_for_suite(
-    suite: CryptoSuite,
-    message: &[u8],
-    signature: &[u8],
-    public_key_hex: &str,
-    trust_root: &TrustRoot,
-) -> SignatureReport {
-    let trusted = match suite {
-        CryptoSuite::V1Classic => decode_fixed_hex::<PUBLIC_KEY_HEX_LEN>(public_key_hex)
-            .map(|key| trust_root.contains(&key))
-            .unwrap_or(false),
-        CryptoSuite::V2Pqc => decode_hex(public_key_hex)
-            .map(|key| trust_root.contains_ml_dsa_65(&key))
-            .unwrap_or(false),
-    };
-
-    let outcome =
-        verify_signature_for_suite_inner(suite, message, signature, public_key_hex, trust_root);
     SignatureReport {
         ok: outcome.is_ok(),
         public_key_hex: public_key_hex.to_string(),

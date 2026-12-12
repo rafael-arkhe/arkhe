@@ -5,16 +5,17 @@
 //! `arkhe_verify_primitives::ml_dsa_65` and are exposed via [`crate::signature`].
 
 use arkhe_verify_primitives::ml_dsa_65::{ML_DSA_65_PUBLIC_KEY_LEN, ML_DSA_65_SIGNATURE_LEN};
+use arkhe_verify_primitives::signature::FIPS204_CTX_LEGACY_EMPTY;
 use fips204::ml_dsa_65;
 use fips204::traits::{KeyGen, SerDes, Signer as MlDsaSigner};
 
 use crate::error::VerifyError;
 use crate::hash::blake3_domain;
 
-/// Empty domain-separation context passed to FIPS 204 sign/verify, matching
+/// Empty domain-separation context imported from the canonical FIPS 204
+/// registry in `arkhe-verify-primitives`, matching
 /// `arkhe-crypto-pqc::signature::ML_DSA_CONTEXT`.
-pub const ML_DSA_CONTEXT: &[u8] = &[];
-
+pub const ML_DSA_CONTEXT: &[u8] = FIPS204_CTX_LEGACY_EMPTY;
 /// Deterministically derives an ML-DSA-65 keypair `(pk_bytes, sk)` from a
 /// 64-bit seed. Useful for reproducible demo `.ovb` bundles and tests.
 pub fn deterministic_mldsa65_keypair(

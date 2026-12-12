@@ -62,6 +62,7 @@ function writeStoredLocale(storageKey: string, locale: SupportedLocale): void {
 export function applyDocumentLocale(locale: SupportedLocale): void {
   if (typeof document === 'undefined') return;
   document.documentElement.lang = locale;
+  document.title = getCatalog(locale).documentTitle;
 }
 
 export interface LocaleProviderProps {

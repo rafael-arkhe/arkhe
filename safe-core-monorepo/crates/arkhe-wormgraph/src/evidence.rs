@@ -394,7 +394,7 @@ pub async fn build_from_evidence_chain<C: EvidentialClient + ?Sized>(
         reason: err.to_string(),
     })?;
 
-    let mut graph = WormGraph::new();
+    let mut graph = WormGraph::new().allow_unsigned_legacy();
 
     for (position, record) in records.iter().enumerate() {
         let index = position as u64;
@@ -608,7 +608,7 @@ mod tests {
 
     /// Monta um grafo à mão a partir de entradas, sem passar pelo construtor.
     fn hand_built(entries: Vec<WormEntry>) -> WormGraph {
-        WormGraph::from_entries(entries)
+        WormGraph::from_entries(entries).allow_unsigned_legacy()
     }
 
     /// Reencadeia as entradas do wormgraph (recalculando `sequence`,
@@ -751,7 +751,9 @@ mod tests {
             .expect("constrói");
 
         let json = serde_json::to_string(&graph).expect("serializa");
-        let restored: WormGraph = serde_json::from_str(&json).expect("desserializa");
+        let restored: WormGraph = serde_json::from_str::<WormGraph>(&json)
+            .expect("desserializa")
+            .allow_unsigned_legacy();
 
         assert_eq!(restored, graph);
         assert_eq!(
