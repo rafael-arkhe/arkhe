@@ -486,10 +486,33 @@ fn a_stale_cache_entry_is_still_usable_but_reported_as_stale() {
     let cached = collateral_cache::load_newest(scratch.path())
         .unwrap()
         .unwrap();
-    let decision = select_collateral(Err("timeout".into()), Some(cached), TTL, now).unwrap();
+
+    // Fail-closed by default when cached collateral exceeds TTL.
+    match select_collateral(Err("timeout".into()), Some(cached.clone()), TTL, now) {
+        Err(TeeError::StaleCollateralRejected {
+            ttl_secs,
+            network_error,
+            ..
+        }) => {
+            assert_eq!(ttl_secs, TTL.as_secs());
+            assert_eq!(network_error, "timeout");
+        }
+        other => panic!("expected StaleCollateralRejected, got {other:?}"),
+    }
+
+    // Explicit opt-in returns degraded StaleCache.
+    let decision = arkhe_tee::select_collateral_with_policy(
+        Err("timeout".into()),
+        Some(cached),
+        TTL,
+        now,
+        arkhe_tee::CollateralPolicy::AllowStaleDegraded,
+    )
+    .unwrap();
 
     assert_eq!(decision.validity, CollateralValidity::StaleCache);
     assert!(decision.degraded);
+    assert!(!decision.source().is_pccs());
 }
 
 #[test]

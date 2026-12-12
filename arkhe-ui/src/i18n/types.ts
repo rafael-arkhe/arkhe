@@ -23,6 +23,7 @@ export interface ErrorMessageEntry {
 }
 
 export interface MessageCatalog {
+  readonly documentTitle: string;
   readonly shell: {
     readonly brand: string;
     readonly modeToggle: {
@@ -261,6 +262,7 @@ export interface MessageCatalog {
       readonly reloadButton: string;
     };
     readonly ovb: {
+      readonly skipToMain: string;
       readonly navAriaLabel: string;
       readonly topbarShieldTitle: string;
       readonly navVerifier: string;
