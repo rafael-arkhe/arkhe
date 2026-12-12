@@ -18,20 +18,19 @@ use wasm_bindgen::prelude::*;
 use crate::attestation::{
     attestation_subject_hex as subject_hex_inner, verify_attestation_inner, AttestationReport,
 };
-use crate::encoding::{TrustRoot, WitnessJson};
+use crate::encoding::{decode_hex, TrustRoot, WitnessJson};
 use crate::hash::{
     blake3_hex as blake3_hex_inner, sha256_hex as sha256_hex_inner, verify_blake3_inner,
     verify_sha256_inner,
 };
 use crate::merkle::{merkle_root_from_leaves, verify_consistency_inner, verify_inclusion_inner};
-use crate::mmr::{
-    mmr_root_from_leaves, verify_mmr_consistency_inner, verify_mmr_inclusion_inner,
-    MmrConsistencyProof,
-};
 use crate::ovb::{tamper_ovb_receipt_byte_inner, verify_ovb_bundle_inner, OvbVerificationReport};
 use crate::quorum::verify_witness_quorum_inner;
 use crate::set::{verify_rekor_set_inner, RekorSetInput};
-use crate::signature::{verify_signature_for_suite_inner, verify_signature_inner, CryptoSuite};
+use crate::signature::{
+    verify_ml_dsa_65_inner, verify_ml_dsa_65_inner_with_context, verify_signature_for_suite_inner,
+    verify_signature_inner, CryptoSuite,
+};
 
 /// Confere que `BLAKE3(data)` é igual a `expected_hex`.
 #[wasm_bindgen]
@@ -64,7 +63,7 @@ pub fn verify_consistency(
     .is_ok()
 }
 
-/// Confere uma prova de inclusão MMR BLAKE3.
+/// Confere uma prova de inclusão MMR BLAKE3 (`AKG-MMR-v2`, JSON em `proof`).
 #[wasm_bindgen]
 pub fn verify_mmr_inclusion(
     leaf: &[u8],
@@ -73,10 +72,19 @@ pub fn verify_mmr_inclusion(
     proof: &[u8],
     root_hex: &str,
 ) -> bool {
-    verify_mmr_inclusion_inner(leaf, leaf_index, tree_size, proof, root_hex).is_ok()
+    let Ok(expected_root) = decode_fixed_hex::<32>(root_hex) else {
+        return false;
+    };
+    let Ok(parsed) = serde_json::from_slice::<arkhe_mmr::InclusionProof>(proof) else {
+        return false;
+    };
+    if parsed.leaf_index != leaf_index || parsed.total_leaves != tree_size {
+        return false;
+    }
+    arkhe_mmr::verify_inclusion_proof_bytes_checked(leaf, &parsed, &expected_root).is_ok()
 }
 
-/// Confere uma prova de consistência MMR BLAKE3 (JSON de `MmrConsistencyProof`).
+/// Confere uma prova de consistência MMR BLAKE3 (`AKG-MMR-v2`, JSON de `arkhe_mmr::ConsistencyProof`).
 #[wasm_bindgen]
 pub fn verify_mmr_consistency(
     first_size: u64,
@@ -85,20 +93,16 @@ pub fn verify_mmr_consistency(
     second_root_hex: &str,
     proof_json: &str,
 ) -> bool {
-    let Ok(proof) = serde_json::from_str::<MmrConsistencyProof>(proof_json) else {
+    let Ok(proof) = serde_json::from_str::<arkhe_mmr::ConsistencyProof>(proof_json) else {
         return false;
     };
-    verify_mmr_consistency_inner(
-        first_size,
-        second_size,
-        first_root_hex,
-        second_root_hex,
-        &proof,
-    )
-    .is_ok()
+    if proof.old_size != first_size || proof.new_size != second_size {
+        return false;
+    }
+    crate::mmr::verify_mmr_consistency_v2_inner(first_root_hex, second_root_hex, proof_json).is_ok()
 }
 
-/// A raiz MMR BLAKE3 de uma lista de folhas (JSON de strings hex).
+/// A raiz MMR BLAKE3 (`AKG-MMR-v2`) de uma lista de folhas (JSON de strings hex).
 #[wasm_bindgen]
 pub fn mmr_root_hex(leaves_hex_json: &str) -> String {
     let Ok(leaves_hex) = serde_json::from_str::<Vec<String>>(leaves_hex_json) else {
@@ -111,7 +115,8 @@ pub fn mmr_root_hex(leaves_hex_json: &str) -> String {
         };
         leaves.push(leaf);
     }
-    crate::encoding::encode_hex(&mmr_root_from_leaves(&leaves))
+    let mmr = arkhe_mmr::Mmr::from_raw_leaves(&leaves);
+    crate::encoding::encode_hex(&mmr.root())
 }
 
 /// Confere um Rekor `signedEntryTimestamp` (SET) contra um trust root.
@@ -170,7 +175,40 @@ pub fn verify_signature(
     verify_signature_inner(message, signature, public_key_hex, &trust_root).is_ok()
 }
 
-/// Confere uma assinatura despachando pela suíte (`"v1-classic"` ou `"v2-pqc"`).
+/// Confere uma assinatura ML-DSA-65 (FIPS 204) contra o trust root com contexto vazio (`&[]`).
+#[wasm_bindgen]
+pub fn verify_ml_dsa_65(
+    message: &[u8],
+    signature: &[u8],
+    public_key_hex: &str,
+    trust_root_json: &str,
+) -> bool {
+    let Ok(trust_root) = TrustRoot::parse(trust_root_json) else {
+        return false;
+    };
+    verify_ml_dsa_65_inner(message, signature, public_key_hex, &trust_root).is_ok()
+}
+
+/// Confere uma assinatura ML-DSA-65 (FIPS 204) com contexto FIPS 204 explícito em hex.
+#[wasm_bindgen]
+pub fn verify_ml_dsa_65_with_context(
+    message: &[u8],
+    signature: &[u8],
+    public_key_hex: &str,
+    trust_root_json: &str,
+    fips204_context_hex: &str,
+) -> bool {
+    let Ok(trust_root) = TrustRoot::parse(trust_root_json) else {
+        return false;
+    };
+    let Ok(context) = decode_hex(fips204_context_hex) else {
+        return false;
+    };
+    verify_ml_dsa_65_inner_with_context(message, signature, public_key_hex, &trust_root, &context)
+        .is_ok()
+}
+
+/// Confere uma assinatura despachando pela suíte declarada (`"v1-classic"` ou `"v2-pqc"`).
 #[wasm_bindgen]
 pub fn verify_signature_for_suite(
     suite: &str,

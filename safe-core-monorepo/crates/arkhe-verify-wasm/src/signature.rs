@@ -5,6 +5,8 @@ use arkhe_verify_primitives::signature::{
     ED25519_SIGNATURE_LEN as PRIMITIVE_SIGNATURE_LEN,
     ML_DSA_65_SIGNATURE_LEN as PRIMITIVE_ML_DSA_65_SIGNATURE_LEN,
 };
+use fips204::ml_dsa_65;
+use fips204::traits::{SerDes, Verifier as _};
 use serde::{Deserialize, Serialize};
 
 use crate::encoding::{decode_fixed_hex, decode_hex, ML_DSA_65_PK_LEN, PUBLIC_KEY_HEX_LEN};
@@ -38,53 +40,44 @@ impl CryptoSuite {
     }
 }
 
-fn map_signature_error(err: SignatureError) -> VerifyError {
-    match err {
-        SignatureError::InvalidPublicKey => VerifyError::InvalidPublicKey,
-        SignatureError::WeakPublicKey
-        | SignatureError::UnregisteredContext
-        | SignatureError::InvalidSignature => VerifyError::InvalidSignature,
-        SignatureError::WrongPublicKeyLength { expected, actual }
-        | SignatureError::WrongSignatureLength { expected, actual } => {
-            VerifyError::WrongLength { expected, actual }
-        }
-    }
-}
-
 /// Confere uma assinatura ML-DSA-65 (FIPS 204) com chave pública já decodificada
-/// sob um [`Fips204Context`] registrado.
-pub fn verify_ml_dsa_65_with_key_and_context(
+/// e contexto FIPS 204 explícito.
+pub fn verify_ml_dsa_65_with_context(
     message: &[u8],
     signature: &[u8],
     key_bytes: &[u8],
-    context: Fips204Context,
+    context: &[u8],
 ) -> Result<(), VerifyError> {
     verify_ml_dsa_65(message, signature, key_bytes, context).map_err(map_signature_error)
 }
 
+    let pk =
+        ml_dsa_65::PublicKey::try_from_bytes(pk_arr).map_err(|_| VerifyError::InvalidPublicKey)?;
+    if pk.verify(message, &sig_arr, context) {
+        Ok(())
+    } else {
+        Err(VerifyError::InvalidSignature)
+    }
+}
+
 /// Confere uma assinatura ML-DSA-65 (FIPS 204) com chave pública já decodificada
-/// usando o contexto legado vazio (`Fips204Context::LegacyEmpty`).
+/// usando o contexto vazio padrão (`&[]`).
 pub fn verify_ml_dsa_65_with_key(
     message: &[u8],
     signature: &[u8],
     key_bytes: &[u8],
 ) -> Result<(), VerifyError> {
-    verify_ml_dsa_65_with_key_and_context(
-        message,
-        signature,
-        key_bytes,
-        Fips204Context::LegacyEmpty,
-    )
+    verify_ml_dsa_65_with_context(message, signature, key_bytes, &[])
 }
 
-/// Confere uma assinatura ML-DSA-65 sob um [`Fips204Context`] registrado **e**
-/// verifica que a chave está no trust root.
-pub fn verify_ml_dsa_65_with_context_inner(
+/// Confere uma assinatura ML-DSA-65 com contexto FIPS 204 explícito **e** que a
+/// chave está no trust root.
+pub fn verify_ml_dsa_65_inner_with_context(
     message: &[u8],
     signature: &[u8],
     public_key_hex: &str,
     trust_root: &crate::encoding::TrustRoot,
-    context: Fips204Context,
+    context: &[u8],
 ) -> Result<(), VerifyError> {
     let key_bytes = decode_hex(public_key_hex)?;
     if key_bytes.len() != ML_DSA_65_PK_LEN {
@@ -96,7 +89,7 @@ pub fn verify_ml_dsa_65_with_context_inner(
     if !trust_root.contains_ml_dsa_65(&key_bytes) {
         return Err(VerifyError::UntrustedKey);
     }
-    verify_ml_dsa_65_with_key_and_context(message, signature, &key_bytes, context)
+    verify_ml_dsa_65_with_context(message, signature, &key_bytes, context)
 }
 
 /// Confere uma assinatura ML-DSA-65 **e** que a chave está no trust root.
@@ -106,13 +99,7 @@ pub fn verify_ml_dsa_65_inner(
     public_key_hex: &str,
     trust_root: &crate::encoding::TrustRoot,
 ) -> Result<(), VerifyError> {
-    verify_ml_dsa_65_with_context_inner(
-        message,
-        signature,
-        public_key_hex,
-        trust_root,
-        Fips204Context::LegacyEmpty,
-    )
+    verify_ml_dsa_65_inner_with_context(message, signature, public_key_hex, trust_root, &[])
 }
 
 /// Confere uma assinatura despachando pela [`CryptoSuite`] declarada.

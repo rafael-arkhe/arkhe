@@ -1,23 +1,13 @@
 //! §2.1 — `verify_sha256`: SHA-256 e a conferência contra um digest declarado.
 
+pub use crate::blake3_hash::{
+    blake3_bytes, blake3_hex, verify_blake3_digest, verify_blake3_inner, BLAKE3_LEN,
+};
 pub use arkhe_verify_primitives::hash::{sha256_bytes, sha256_hex, Sha256Hasher, SHA256_LEN};
 
 pub use crate::blake3_hash::{blake3_bytes, blake3_hex, verify_blake3_inner, BLAKE3_LEN};
 use crate::encoding::decode_fixed_hex;
 use crate::error::VerifyError;
-
-/// Confere `BLAKE3(data)` contra `expected_hex` a partir de um digest já calculado.
-pub fn verify_blake3_digest(
-    digest: &[u8; BLAKE3_LEN],
-    expected_hex: &str,
-) -> Result<(), VerifyError> {
-    let expected = decode_fixed_hex::<BLAKE3_LEN>(expected_hex)?;
-    if digest == &expected {
-        Ok(())
-    } else {
-        Err(VerifyError::DigestMismatch)
-    }
-}
 
 /// Confere `SHA-256(data)` contra `expected_hex`.
 ///

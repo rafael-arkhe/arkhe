@@ -24,6 +24,7 @@ serde_json = { workspace = true }
 thiserror = { workspace = true }
 
 [dev-dependencies]
+arkhe-evidence = { path = "../arkhe-evidence", features = ["ephemeral-dev"] }
 # Só os testes precisam de um executor: a biblioteca apenas devolve e aguarda
 # futures de `arkhe-evidence`, sem chamar nenhuma API do tokio.
 tokio = { workspace = true, features = ["full"] }

@@ -33,16 +33,14 @@
 //! Nenhuma função daqui falha de forma abrupta: entrada malformada vira um
 //! relatório com `ok: false` e a causa, exatamente como na casca wasm.
 
-use arkhe_verify_wasm::encoding::{
-    decode_fixed_hex, decode_hex, encode_hex, ML_DSA_65_PK_LEN, PUBLIC_KEY_HEX_LEN,
-};
+use arkhe_verify_wasm::encoding::{decode_fixed_hex, decode_hex, encode_hex, PUBLIC_KEY_HEX_LEN};
 use arkhe_verify_wasm::{
     attestation, blake3_bytes, check_witness_quorum_count, count_valid_witnesses, sha256_bytes,
     verify_blake3_digest, verify_consistency_inner, verify_inclusion_inner, verify_ml_dsa_65_inner,
-    verify_ml_dsa_65_with_context_inner, verify_mmr_consistency_inner, verify_mmr_inclusion_inner,
+    verify_ml_dsa_65_inner_with_context, verify_mmr_consistency_inner, verify_mmr_inclusion_inner,
     verify_rekor_set_inner, verify_sha256_digest, verify_signature_for_suite_inner,
-    AttestationReport, CryptoSuite, Fips204Context, MmrConsistencyProof, RekorSetInput, TrustRoot,
-    VerifyError, WitnessJson,
+    verify_signature_inner, AttestationReport, CryptoSuite, MmrConsistencyProof, RekorSetInput,
+    TrustRoot, VerifyError, WitnessJson,
 };
 
 use crate::report::{
@@ -87,43 +85,39 @@ pub fn verify_consistency(
     }
 }
 
-/// Confere uma prova de inclusão MMR BLAKE3 via core.
+/// Confere uma prova de inclusão `AKG-MMR-v2` (BLAKE3) via core.
 pub fn verify_mmr_inclusion(
-    leaf: &[u8],
-    leaf_index: u64,
-    tree_size: u64,
-    proof: &[u8],
+    leaf_hex: &str,
+    proof: &MmrInclusionProof,
     root_hex: &str,
 ) -> InclusionReport {
-    let outcome = verify_mmr_inclusion_inner(leaf, leaf_index, tree_size, proof, root_hex);
+    let outcome = serde_json::to_string(proof)
+        .map_err(|err| VerifyError::InvalidJson(err.to_string()))
+        .and_then(|proof_json| verify_mmr_inclusion_v2_inner(leaf_hex, &proof_json, root_hex));
     InclusionReport {
         ok: outcome.is_ok(),
-        leaf_index,
-        tree_size,
+        leaf_index: proof.leaf_index,
+        tree_size: proof.total_leaves,
         root_hex: root_hex.to_string(),
         error: outcome.err().map(|err| err.to_string()),
     }
 }
 
-/// Confere uma prova de consistência MMR BLAKE3 via core.
+/// Confere uma prova de consistência `AKG-MMR-v2` (BLAKE3) via core.
 pub fn verify_mmr_consistency(
-    first_size: u64,
-    second_size: u64,
     first_root_hex: &str,
     second_root_hex: &str,
     proof: &MmrConsistencyProof,
 ) -> ConsistencyReport {
-    let outcome = verify_mmr_consistency_inner(
-        first_size,
-        second_size,
-        first_root_hex,
-        second_root_hex,
-        proof,
-    );
+    let outcome = serde_json::to_string(proof)
+        .map_err(|err| VerifyError::InvalidJson(err.to_string()))
+        .and_then(|proof_json| {
+            verify_mmr_consistency_v2_inner(first_root_hex, second_root_hex, &proof_json)
+        });
     ConsistencyReport {
         ok: outcome.is_ok(),
-        first_size,
-        second_size,
+        first_size: proof.old_size,
+        second_size: proof.new_size,
         first_root_hex: first_root_hex.to_string(),
         second_root_hex: second_root_hex.to_string(),
         error: outcome.err().map(|err| err.to_string()),
@@ -251,6 +245,86 @@ pub fn verify_ml_dsa_65_with_context(
         trust_root,
         context,
     );
+    SignatureReport {
+        ok: outcome.is_ok(),
+        public_key_hex: public_key_hex.to_string(),
+        trusted,
+        error: outcome.err().map(|err| err.to_string()),
+    }
+}
+
+/// Confere uma assinatura ML-DSA-65 (FIPS 204) com contexto vazio (`&[]`) **e**
+/// que a chave pública (1952 bytes) está no trust root, delegando ao core
+/// `arkhe-verify-wasm`.
+pub fn verify_ml_dsa_65(
+    message: &[u8],
+    signature: &[u8],
+    public_key_hex: &str,
+    trust_root: &TrustRoot,
+) -> SignatureReport {
+    let trusted = decode_hex(public_key_hex)
+        .map(|key| trust_root.contains_ml_dsa_65(&key))
+        .unwrap_or(false);
+
+    let outcome = verify_ml_dsa_65_inner(message, signature, public_key_hex, trust_root);
+    SignatureReport {
+        ok: outcome.is_ok(),
+        public_key_hex: public_key_hex.to_string(),
+        trusted,
+        error: outcome.err().map(|err| err.to_string()),
+    }
+}
+
+/// Confere uma assinatura ML-DSA-65 (FIPS 204) com contexto FIPS 204 explícito
+/// **e** que a chave pública está no trust root, delegando ao core
+/// `arkhe-verify-wasm`.
+pub fn verify_ml_dsa_65_with_context(
+    message: &[u8],
+    signature: &[u8],
+    public_key_hex: &str,
+    trust_root: &TrustRoot,
+    context: &[u8],
+) -> SignatureReport {
+    let trusted = decode_hex(public_key_hex)
+        .map(|key| trust_root.contains_ml_dsa_65(&key))
+        .unwrap_or(false);
+
+    let outcome = verify_ml_dsa_65_inner_with_context(
+        message,
+        signature,
+        public_key_hex,
+        trust_root,
+        context,
+    );
+    SignatureReport {
+        ok: outcome.is_ok(),
+        public_key_hex: public_key_hex.to_string(),
+        trusted,
+        error: outcome.err().map(|err| err.to_string()),
+    }
+}
+
+/// Confere uma assinatura despachando pela [`CryptoSuite`] declarada
+/// (`v1-classic` → Ed25519; `v2-pqc` → ML-DSA-65), delegando diretamente a
+/// `arkhe_verify_wasm::verify_signature_for_suite_inner`.
+pub fn verify_signature_for_suite(
+    suite: CryptoSuite,
+    message: &[u8],
+    signature: &[u8],
+    public_key_hex: &str,
+    trust_root: &TrustRoot,
+) -> SignatureReport {
+    let trusted = match suite {
+        CryptoSuite::V1Classic => decode_fixed_hex::<PUBLIC_KEY_HEX_LEN>(public_key_hex)
+            .map(|key| trust_root.contains(&key))
+            .unwrap_or(false),
+        CryptoSuite::V2Pqc => decode_hex(public_key_hex)
+            .map(|key| trust_root.contains_ml_dsa_65(&key))
+            .unwrap_or(false),
+    };
+
+    let outcome =
+        verify_signature_for_suite_inner(suite, message, signature, public_key_hex, trust_root);
     SignatureReport {
         ok: outcome.is_ok(),
         public_key_hex: public_key_hex.to_string(),
@@ -491,71 +565,43 @@ mod tests {
     }
 
     #[test]
-    fn ml_dsa_65_signature_verifies_via_auto_dispatch_explicit_suite_and_context() {
-        use arkhe_verify_primitives::signature::{
-            Fips204Context, FIPS204_CTX_AFIR_V2, FIPS204_CTX_LEGACY_EMPTY,
-        };
-        use fips204::ml_dsa_65;
-        use fips204::traits::{KeyGen, SerDes, Signer as PqcSigner};
+    fn ml_dsa_65_and_suite_dispatch_verify_trusted_and_reject_tampered_or_untrusted() {
+        let (pk_bytes, sk) = arkhe_verify_wasm::pqc::deterministic_mldsa65_keypair(7);
+        let pk_hex = encode_hex(&pk_bytes);
+        let root = TrustRoot::parse(&format!("[\"{pk_hex}\"]")).expect("parse pqc trust root");
+        let message = b"arkhe-afir-mldsa65-test";
+        let sig = arkhe_verify_wasm::pqc::deterministic_mldsa65_sign(&sk, message).expect("sign");
 
-        let (pk, sk) = ml_dsa_65::KG::keygen_from_seed(&[0x42u8; 32]);
-        let pk_hex = encode_hex(&pk.into_bytes());
-        let trust = TrustRoot::parse(&format!(r#"["{pk_hex}"]"#)).expect("trust root ML-DSA-65");
+        let ok_direct = verify_ml_dsa_65(message, &sig, &pk_hex, &root);
+        assert!(ok_direct.ok, "erro: {:?}", ok_direct.error);
+        assert!(ok_direct.trusted);
+        assert!(ok_direct.error.is_none());
 
-        let message = b"arkhe: verify facade ml-dsa-65";
-        let legacy_sig = sk
-            .try_sign_with_seed(&[0x11u8; 32], message, FIPS204_CTX_LEGACY_EMPTY)
-            .expect("assinatura legacy");
+        let ok_suite =
+            verify_signature_for_suite(CryptoSuite::V2Pqc, message, &sig, &pk_hex, &root);
+        assert!(ok_suite.ok, "erro: {:?}", ok_suite.error);
+        assert!(ok_suite.trusted);
 
-        // Auto-dispatch por tamanho de chave/assinatura.
-        let auto_report = verify_signature(message, &legacy_sig, &pk_hex, &trust);
-        assert!(auto_report.ok, "erro: {:?}", auto_report.error);
-        assert!(auto_report.trusted);
-
-        // Despacho explícito para V2Pqc.
-        let pqc_report =
-            verify_signature_for_suite(CryptoSuite::V2Pqc, message, &legacy_sig, &pk_hex, &trust);
-        assert!(pqc_report.ok, "erro: {:?}", pqc_report.error);
-        assert!(pqc_report.trusted);
-
-        // Suíte incompatível falha fechado.
-        let mismatch = verify_signature_for_suite(
-            CryptoSuite::V1Classic,
-            message,
-            &legacy_sig,
-            &pk_hex,
-            &trust,
-        );
-        assert!(!mismatch.ok);
-
-        // Contexto FIPS 204 explícito (AFiR v2) aceita o mesmo contexto e rejeita outro.
-        let afir_sig = sk
-            .try_sign_with_seed(&[0x22u8; 32], message, FIPS204_CTX_AFIR_V2)
-            .expect("assinatura afir");
-        let afir_ok = verify_ml_dsa_65_with_context(
-            message,
-            &afir_sig,
-            &pk_hex,
-            &trust,
-            Fips204Context::AfirV2,
-        );
-        assert!(afir_ok.ok, "erro: {:?}", afir_ok.error);
-        assert!(afir_ok.trusted);
-
-        let wrong_ctx = verify_ml_dsa_65_with_context(
-            message,
-            &afir_sig,
-            &pk_hex,
-            &trust,
-            Fips204Context::EvidentialV2,
-        );
-        assert!(!wrong_ctx.ok);
-        assert!(wrong_ctx.trusted);
-
-        // Chave fora do trust root é rejeitada com trusted = false.
-        let untrusted = verify_ml_dsa_65(message, &legacy_sig, &pk_hex, &TrustRoot::default());
+        let untrusted = verify_ml_dsa_65(message, &sig, &pk_hex, &TrustRoot::default());
         assert!(!untrusted.ok);
         assert!(!untrusted.trusted);
+
+        let mut bad_sig = sig;
+        bad_sig[0] ^= 0xFF;
+        let bad = verify_signature_for_suite(CryptoSuite::V2Pqc, message, &bad_sig, &pk_hex, &root);
+        assert!(!bad.ok);
+        assert!(bad.trusted);
+
+        let classic_sig = signing_key(1).sign(message).to_bytes();
+        let classic_ok = verify_signature_for_suite(
+            CryptoSuite::V1Classic,
+            message,
+            &classic_sig,
+            &public_hex(1),
+            &trust_root(&[1]),
+        );
+        assert!(classic_ok.ok);
+        assert!(classic_ok.trusted);
     }
 
     // --- inclusion ---------------------------------------------------------

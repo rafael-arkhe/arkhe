@@ -146,25 +146,24 @@ pub fn verify_c2pa_claim_signature(
     serde_json::to_string(&result).map_err(|e| JsValue::from_str(&e.to_string()))
 }
 
-/// Offline ML-DSA-65 (NIST FIPS 204) signature verification using the canonical
-/// `arkhe-verify-primitives` engine and explicit domain-separation context.
+/// Verify an ML-DSA-65 (FIPS 204) signature locally using `arkhe-verify-core`'s
+/// local adapter, with an explicit hex-encoded FIPS 204 context (`""` for `&[]`).
 #[wasm_bindgen]
-pub fn verify_ml_dsa_65_signature(
+pub fn verify_ml_dsa_65(
     message: &[u8],
     signature_hex: &str,
     public_key_hex: &str,
-    context: &str,
+    fips204_context_hex: &str,
 ) -> Result<bool, JsValue> {
-    use arkhe_verify_primitives::hex::decode_fixed_hex;
-    use arkhe_verify_primitives::signature::{
-        verify_ml_dsa_65_with_context_bytes, ML_DSA_65_PUBLIC_KEY_LEN, ML_DSA_65_SIGNATURE_LEN,
-    };
-
-    let pk = decode_fixed_hex::<ML_DSA_65_PUBLIC_KEY_LEN>(public_key_hex)
-        .map_err(|_| JsValue::from_str("invalid ML-DSA-65 public key"))?;
-    let sig = decode_fixed_hex::<ML_DSA_65_SIGNATURE_LEN>(signature_hex)
-        .map_err(|_| JsValue::from_str("invalid ML-DSA-65 signature"))?;
-    Ok(verify_ml_dsa_65_with_context_bytes(message, &sig, &pk, context.as_bytes()).is_ok())
+    let ctx = hex::decode(fips204_context_hex)
+        .map_err(|_| JsValue::from_str("invalid fips204_context_hex"))?;
+    arkhe_verify_core::c2pa::mldsa65::verify_with_context(
+        message,
+        signature_hex,
+        public_key_hex,
+        &ctx,
+    )
+    .map_err(|e| JsValue::from_str(&e.to_string()))
 }
 
 /// Verify a BLAKE3 MMR proof offline; anchoring transport is not an authority.
