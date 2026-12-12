@@ -352,6 +352,12 @@ export const EN: MessageCatalog = {
       tamperFailedError: 'Could not tamper with the target receipt in this bundle.',
       tamperButton: 'Simulate 1-byte change',
       restoreButton: 'Restore original bundle',
+      restoreDemoButton: 'Restore demo bundle',
+      multiFileNotice: (loadedName: string, ignoredCount: number) =>
+        `Loaded ${loadedName}. ${ignoredCount} ${
+          ignoredCount === 1 ? 'extra file was' : 'extra files were'
+        } ignored because only one .ovb bundle can be verified at a time.`,
+      errorDetailsAriaLabel: 'Technical details — .ovb verification',
       metadataTitle: 'Cryptographic Metadata',
       metadataBundleId: 'Bundle ID',
       metadataAlgorithm: 'Algorithm',
@@ -576,6 +582,32 @@ export const EN: MessageCatalog = {
       unknown: {
         summary: 'Attestation verification could not be completed.',
         hint: 'Check the entered data or inspect the technical details below.',
+      },
+    },
+    ovb: {
+      fileEmpty: {
+        summary: 'The selected .ovb file is empty.',
+        hint: 'Select a non-empty .ovb or .zip archive (max 32 MB), or restore the demo bundle to test verification.',
+      },
+      fileTooLarge: {
+        summary: 'The selected .ovb file exceeds the 32 MB size limit.',
+        hint: 'Choose a smaller .ovb or .zip archive (up to 32 MB), or restore the demo bundle to test verification.',
+      },
+      invalidArchive: {
+        summary: 'The uploaded file is not a valid .ovb bundle.',
+        hint: 'Confirm the file is an unmodified .ovb or .zip archive (max 32 MB), or restore the demo bundle to test verification.',
+      },
+      readFailed: {
+        summary: 'Could not read the selected .ovb file.',
+        hint: 'Check file read permissions and try loading the file again, or restore the demo bundle.',
+      },
+      tamperFailed: {
+        summary: 'Could not simulate tampering on this .ovb bundle.',
+        hint: 'Ensure the bundle contains valid AFiR receipts, or restore the demo bundle to test tamper detection.',
+      },
+      unknown: {
+        summary: 'Could not verify the .ovb bundle.',
+        hint: 'Inspect the technical details below, load another .ovb file, or restore the demo bundle.',
       },
     },
     gguf: {

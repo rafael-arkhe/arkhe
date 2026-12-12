@@ -20,6 +20,11 @@ from pathlib import Path
 from typing import Any, Collection, Mapping, Sequence
 
 import blake3
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives.asymmetric.ed25519 import (
+    Ed25519PrivateKey,
+    Ed25519PublicKey,
+)
 import numpy as np
 
 SCHEMA_VERSION = "arkhe.rsi.step_delta.v2"
@@ -78,6 +83,13 @@ INTERFERENCE_REQUIRED_HYPERPARAM_KEYS = (
     "steps",
     "warmup_steps",
     "weight_decay",
+)
+
+ENVELOPE_KEYS_ORDERED = (
+    "attestation",
+    "bundle",
+    "envelope_digest",
+    "schema_version",
 )
 
 PAYLOAD_KEYS_ORDERED = (
@@ -902,6 +914,9 @@ def validate_nostr_event(
             f"Unsupported nostr_event schema_version: {content['schema_version']!r}"
         )
 
+    if not isinstance(content["timestamp"], str) or not content["timestamp"].strip():
+        raise SchemaValidationError("nostr_event.content.timestamp must be a non-empty string")
+
     expected_state_digest = compute_nostr_state_digest(
         dim=content["dim"],
         effective_rank=content["effective_rank"],
@@ -1012,6 +1027,19 @@ def validate_evidence_bundle(
             raise SchemaValidationError(
                 f"Step {idx} payload keys do not match canonical schema",
                 step_index=idx,
+            )
+        if payload["mode"] != bundle["mode"]:
+            raise SchemaValidationError(
+                f"Step {idx} payload mode ({payload['mode']!r}) != bundle mode ({bundle['mode']!r})"
+            )
+        if payload["optimizer"] != bundle["optimizer"]:
+            raise SchemaValidationError(
+                f"Step {idx} payload optimizer ({payload['optimizer']!r}) != bundle optimizer ({bundle['optimizer']!r})"
+            )
+        if payload["script_version"] != bundle["script_version"]:
+            raise SchemaValidationError(
+                f"Step {idx} payload script_version ({payload['script_version']!r}) != "
+                f"bundle script_version ({bundle['script_version']!r})"
             )
         if not _is_hex_digest(payload["param_delta_hash"]):
             raise SchemaValidationError(f"Step {idx} invalid param_delta_hash")
@@ -1410,6 +1438,18 @@ def load_and_validate_provenance_file(path: str | Path) -> dict[str, Any]:
     raw_text = Path(path).read_text(encoding="utf-8")
     data = json.loads(raw_text)
     validate_provenance_envelope(data)
+    return data
+
+
+def load_and_verify_envelope_file(
+    path: str | Path,
+    *,
+    trusted_ed25519_pubkeys: Sequence[str | bytes],
+) -> dict[str, Any]:
+    """Load and verify a ``SignedRsiEvidenceEnvelope`` JSON file against pinned trust roots."""
+    raw_text = Path(path).read_text(encoding="utf-8")
+    data = json.loads(raw_text)
+    verify_evidence_envelope(data, trusted_ed25519_pubkeys=trusted_ed25519_pubkeys)
     return data
 
 
