@@ -14,6 +14,7 @@ local-dev-simulator = []
 
 [dependencies]
 arkhe-core = { path = "../arkhe-core", version = "0.1.0" }
+arkhe-mmr = { path = "../arkhe-mmr", version = "0.2.0" }
 async-trait = { workspace = true }
 blake3 = { workspace = true }
 ed25519-dalek = { workspace = true }

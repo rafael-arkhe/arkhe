@@ -323,7 +323,7 @@ impl EvidentialClient for MtlsEvidentialClient {
                         "enclave retornou carimbo de tempo nulo".to_string(),
                     ));
                 }
-                Ok(receipt)
+                Ok(*receipt)
             }
             DaemonResponse::Err(e) => Err(EvidenceClientError::Rejected(e)),
             _ => Err(EvidenceClientError::Rejected(

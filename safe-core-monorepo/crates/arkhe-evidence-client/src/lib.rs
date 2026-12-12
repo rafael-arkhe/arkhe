@@ -19,7 +19,11 @@ pub mod types;
 pub mod simulator;
 
 pub use client::{EvidentialClient, FailClosedClient, MtlsClientConfig, MtlsEvidentialClient};
-pub use mmr::{verify_mmr_consistency, Blake3Mmr, MmrConsistencyProof, BLAKE3_LEN};
+pub use mmr::{
+    record_leaf_digest, verify_consistency_proof_checked, verify_inclusion_proof_checked,
+    verify_mmr_consistency, verify_mmr_inclusion, Blake3Mmr, ConsistencyProof, InclusionProof,
+    MmrConsistencyProof, MmrError, MmrInclusionProof, BLAKE3_LEN, PROFILE_ID,
+};
 pub use spiffe::{extract_spiffe_ids_from_cert_der, SpiffeIdentity};
 pub use types::{
     decode_32, derive_enclave_report_data, verify_records_against_anchor, ChainError,

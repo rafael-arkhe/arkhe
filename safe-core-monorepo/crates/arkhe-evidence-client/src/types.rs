@@ -10,7 +10,9 @@ use fips204::ml_dsa_65;
 use fips204::traits::{SerDes, Verifier as MlDsaVerifier};
 use serde::{Deserialize, Serialize};
 
-use crate::mmr::{verify_mmr_consistency, Blake3Mmr, MmrConsistencyProof, BLAKE3_LEN};
+use crate::mmr::{
+    verify_consistency_proof_checked, Blake3Mmr, InclusionProof, MmrConsistencyProof, BLAKE3_LEN,
+};
 
 /// Sentinela de zeros usada como `prev_hash` do primeiro registro da cadeia.
 pub const GENESIS_HASH: ArkheHash = [0u8; 32];
@@ -540,10 +542,14 @@ pub struct EvidentialReceipt {
     pub record: EvidenceRecord,
     /// Tamanho do MMR após a inserção.
     pub tree_size: u64,
+    /// Perfil normativo do acumulador MMR (`AKG-MMR-v2`).
+    pub mmr_profile: String,
     /// Raiz MMR BLAKE3 em hexadecimal.
     pub mmr_root_hex: String,
-    /// Prova de inclusão MMR em hexadecimal.
-    pub inclusion_proof_hex: String,
+    /// Digest canônico de 32 bytes da folha inserida no MMR, em hexadecimal.
+    pub leaf_digest_hex: String,
+    /// Prova estruturada de inclusão `AKG-MMR-v2`.
+    pub inclusion_proof: InclusionProof,
     /// Checkpoint assinado pelo enclave e coassinado pelo quórum de testemunhas.
     pub checkpoint: SignedCheckpoint,
 }
@@ -584,7 +590,7 @@ pub enum DaemonRequest {
 #[derive(Debug, Serialize, Deserialize)]
 pub enum DaemonResponse {
     /// Recibo de anexação confirmado pelo enclave e pelo quórum de testemunhas.
-    Receipt(EvidentialReceipt),
+    Receipt(Box<EvidentialReceipt>),
     /// Quantidade de registros.
     Len(usize),
     /// Registro opcional por índice.
@@ -646,18 +652,17 @@ pub fn verify_records_against_anchor(
     }
 
     if let Some(proof) = consistency_proof {
+        if proof.old_size != anchored.tree_size || proof.new_size != current_size {
+            return Err(EvidenceClientError::AnchorMismatch(format!(
+                "intervalo da prova de consistência MMR ({} -> {}) diverge dos tamanhos ancorado/atual ({} -> {})",
+                proof.old_size, proof.new_size, anchored.tree_size, current_size
+            )));
+        }
         let current_root = mmr.root();
-        if !verify_mmr_consistency(
-            anchored.tree_size,
-            current_size,
-            &anchored_root,
-            &current_root,
-            proof,
-        ) {
-            return Err(EvidenceClientError::AnchorMismatch(
-                "prova de consistência MMR falhou entre o checkpoint ancorado e a raiz atual"
-                    .to_string(),
-            ));
+        if let Err(e) = verify_consistency_proof_checked(&anchored_root, &current_root, proof) {
+            return Err(EvidenceClientError::AnchorMismatch(format!(
+                "prova de consistência MMR falhou entre o checkpoint ancorado e a raiz atual: {e}"
+            )));
         }
     }
 

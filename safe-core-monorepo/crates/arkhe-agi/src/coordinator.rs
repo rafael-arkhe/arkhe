@@ -24,7 +24,7 @@ use arkhe_inference::{ChatMessage, ChatRole, FinishReason, InferenceEngine, Infe
 use arkhe_orcid::{OrcidClient, OrcidError, OrcidId, OrcidVerification};
 use arkhe_session_evaluator::{SessionEvaluator, SessionTrajectory};
 use std::sync::Arc;
-use tracing::{info, warn};
+use tracing::{error, info, warn};
 
 /// Coordenador AGI — ponto central de orquestração.
 ///
@@ -268,6 +268,7 @@ where
             .append(artifact.canonical_bytes)
             .await
             .map_err(|e| {
+                error!(session = %session_id, error = %e, "Evidential log append failed (fail-closed)");
                 arkhe_core::ArkheError::Internal(format!(
                     "evidential log failed closed (enclave TEE): {e}"
                 ))

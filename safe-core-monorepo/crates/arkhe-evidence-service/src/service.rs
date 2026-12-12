@@ -11,9 +11,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use arkhe_evidence_client::{
-    extract_spiffe_ids_from_cert_der, Blake3Mmr, DaemonRequest, DaemonResponse,
+    extract_spiffe_ids_from_cert_der, record_leaf_digest, Blake3Mmr, DaemonRequest, DaemonResponse,
     EvidenceClientError, EvidenceRecord, EvidentialReceipt, SignedCheckpoint, SpiffeIdentity,
-    GENESIS_HASH,
+    GENESIS_HASH, PROFILE_ID,
 };
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use rustls::server::WebPkiClientVerifier;
@@ -195,7 +195,7 @@ impl TeeEvidentialService {
     pub async fn handle_request(&self, req: DaemonRequest) -> DaemonResponse {
         match req {
             DaemonRequest::Append { payload } => match self.append_internal(payload).await {
-                Ok(receipt) => DaemonResponse::Receipt(receipt),
+                Ok(receipt) => DaemonResponse::Receipt(Box::new(receipt)),
                 Err(e) => DaemonResponse::Err(e.to_string()),
             },
             DaemonRequest::Len => {
@@ -225,9 +225,9 @@ impl TeeEvidentialService {
             } => {
                 let guard = self.state.lock().await;
                 match guard.mmr.consistency_proof(first_size, second_size) {
-                    Some(proof) => DaemonResponse::ConsistencyProof(proof),
-                    None => DaemonResponse::Err(format!(
-                        "prova de consistência indisponível para ({first_size}, {second_size})"
+                    Ok(proof) => DaemonResponse::ConsistencyProof(proof),
+                    Err(e) => DaemonResponse::Err(format!(
+                        "prova de consistência indisponível para ({first_size}, {second_size}): {e}"
                     )),
                 }
             }
@@ -251,10 +251,13 @@ impl TeeEvidentialService {
 
         // 2. Atualiza cópia especulativa do MMR para gerar checkpoint antes de confirmar.
         let mut speculative_mmr = guard.mmr.clone();
-        speculative_mmr.push(&record.mmr_leaf_bytes());
+        let leaf_digest = record_leaf_digest(&record.mmr_leaf_bytes());
+        speculative_mmr.push_leaf(leaf_digest);
         let mmr_root = speculative_mmr.root();
         let tree_size = speculative_mmr.len();
-        let inclusion_proof_bytes = speculative_mmr.inclusion_proof(index).unwrap_or_default();
+        let inclusion_proof = speculative_mmr.inclusion_proof(index).map_err(|e| {
+            EvidenceClientError::Crypto(format!("erro ao gerar prova de inclusão AKG-MMR-v2: {e}"))
+        })?;
 
         // 3. Assina o checkpoint com a chave ML-DSA-65 selada dentro do enclave.
         let msg = SignedCheckpoint::signing_bytes(tree_size, &mmr_root, &record.hash, enclave_ts);
@@ -307,8 +310,10 @@ impl TeeEvidentialService {
         Ok(EvidentialReceipt {
             record,
             tree_size,
+            mmr_profile: PROFILE_ID.to_string(),
             mmr_root_hex: hex::encode(mmr_root),
-            inclusion_proof_hex: hex::encode(inclusion_proof_bytes),
+            leaf_digest_hex: hex::encode(leaf_digest),
+            inclusion_proof,
             checkpoint: anchored_checkpoint,
         })
     }

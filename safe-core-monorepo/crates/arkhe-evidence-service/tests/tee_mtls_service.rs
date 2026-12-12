@@ -11,8 +11,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use arkhe_evidence_client::{
-    verify_records_against_anchor, EvidenceClientError, EvidentialClient, MtlsClientConfig,
-    MtlsEvidentialClient, PinnedEnclaveTrust, SpiffeIdentity, TeePlatform,
+    verify_consistency_proof_checked, verify_inclusion_proof_checked,
+    verify_records_against_anchor, ConsistencyProof, EvidenceClientError, EvidentialClient,
+    InclusionProof, MtlsClientConfig, MtlsEvidentialClient, PinnedEnclaveTrust, SpiffeIdentity,
+    TeePlatform, PROFILE_ID,
 };
 use arkhe_evidence_service::{
     spawn_mtls_service, InMemoryWitness, MtlsServerConfig, RemoteWitness, SealedEnclaveSigner,
@@ -148,6 +150,10 @@ async fn mtls_spiffe_tee_quorum_end_to_end_and_fail_closed() {
 
     assert_eq!(r1.record.index, 0);
     assert_eq!(r2.record.index, 1);
+    assert_eq!(r1.mmr_profile, PROFILE_ID);
+    assert_eq!(r2.mmr_profile, PROFILE_ID);
+    assert_eq!(r1.inclusion_proof.profile, PROFILE_ID);
+    assert_eq!(r2.inclusion_proof.profile, PROFILE_ID);
     assert!(
         r2.record.timestamp > r1.record.timestamp,
         "carimbos do enclave devem ser estritamente monotônicos"
@@ -155,10 +161,56 @@ async fn mtls_spiffe_tee_quorum_end_to_end_and_fail_closed() {
     assert!(r2.checkpoint.witness_cosignatures.len() >= 2);
     r2.checkpoint.verify_pinned(&trust).expect("pinned verify");
 
-    // 2. Verifica todos os registros contra o checkpoint ancorado.
+    // 1b. Verifica provas de inclusão AKG-MMR-v2 após round-trip JSON.
+    for receipt in [&r1, &r2] {
+        let leaf: [u8; 32] = hex::decode(&receipt.leaf_digest_hex)
+            .expect("leaf hex")
+            .try_into()
+            .expect("32-byte leaf");
+        let root: [u8; 32] = hex::decode(&receipt.mmr_root_hex)
+            .expect("root hex")
+            .try_into()
+            .expect("32-byte root");
+        let proof_json = serde_json::to_string(&receipt.inclusion_proof).expect("serialize proof");
+        let decoded_proof: InclusionProof =
+            serde_json::from_str(&proof_json).expect("deserialize AKG-MMR-v2 inclusion proof");
+        verify_inclusion_proof_checked(&leaf, &decoded_proof, &root)
+            .expect("prova de inclusão do serviço TEE deve verificar como AKG-MMR-v2");
+    }
+
+    // 2. Verifica todos os registros e prova de consistência AKG-MMR-v2 contra checkpoint ancorado.
     let all = client.all_records().await.expect("all records");
     assert_eq!(all.len(), 2);
+    let consistency = client
+        .consistency_proof(r1.tree_size, r2.tree_size)
+        .await
+        .expect("consistency proof");
+    assert_eq!(consistency.profile, PROFILE_ID);
+    let old_root: [u8; 32] = hex::decode(&r1.mmr_root_hex)
+        .expect("old root hex")
+        .try_into()
+        .expect("32-byte old root");
+    let new_root: [u8; 32] = hex::decode(&r2.mmr_root_hex)
+        .expect("new root hex")
+        .try_into()
+        .expect("32-byte new root");
+    let cons_json = serde_json::to_string(&consistency).expect("serialize consistency");
+    let decoded_cons: ConsistencyProof =
+        serde_json::from_str(&cons_json).expect("deserialize AKG-MMR-v2 consistency proof");
+    verify_consistency_proof_checked(&old_root, &new_root, &decoded_cons)
+        .expect("prova de consistência do serviço TEE deve verificar como AKG-MMR-v2");
+
+    verify_records_against_anchor(&all, &r1.checkpoint, &trust, Some(&consistency))
+        .expect("anchor verify with consistency proof");
     verify_records_against_anchor(&all, &r2.checkpoint, &trust, None).expect("anchor verify");
+
+    // 2b. Prova de consistência legada AKG-MMR-v1 deve ser rejeitada deterministicamente.
+    let mut legacy_consistency = consistency.clone();
+    legacy_consistency.profile = "AKG-MMR-v1".to_string();
+    let legacy_err =
+        verify_records_against_anchor(&all, &r1.checkpoint, &trust, Some(&legacy_consistency))
+            .expect_err("prova de consistência AKG-MMR-v1 deve ser rejeitada");
+    assert!(matches!(legacy_err, EvidenceClientError::AnchorMismatch(_)));
 
     // 3. Cliente com identidade SPIFFE não autorizada é rejeitado pelo servidor mTLS.
     let rogue_cfg = MtlsClientConfig {

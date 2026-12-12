@@ -575,7 +575,7 @@ mod tests {
         let r1 = sim.append(b"evidencia-1".to_vec()).await.expect("append 1");
         let r2 = sim.append(b"evidencia-2".to_vec()).await.expect("append 2");
 
-        let graph = EvidentialWormGraph::from_verified_receipts(&[r0, r1, r2], &trust)
+        let graph = EvidentialWormGraph::from_verified_receipts(&[r0, r1, r2], trust)
             .expect("construir grafo evidencial");
 
         assert_eq!(graph.len(), 3);
@@ -599,7 +599,7 @@ mod tests {
 
         let mut graph = EvidentialWormGraph::new();
         let err = graph
-            .append_verified_receipt(&receipt, &trust)
+            .append_verified_receipt(&receipt, trust)
             .expect_err("recibo sem quórum deve ser rejeitado");
         assert!(matches!(err, EvidenceBridgeError::UnverifiedReceipt { .. }));
         assert!(graph.is_empty());

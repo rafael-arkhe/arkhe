@@ -335,6 +335,7 @@ name = "arkhe-evidence-client"
 version = "0.1.0"
 dependencies = [
  "arkhe-core",
+ "arkhe-mmr",
  "async-trait",
  "blake3",
  "ed25519-dalek",

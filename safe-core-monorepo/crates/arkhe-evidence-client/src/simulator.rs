@@ -14,7 +14,7 @@ use fips204::traits::{SerDes, Signer as MlDsaSigner};
 use tokio::sync::Mutex;
 
 use crate::client::EvidentialClient;
-use crate::mmr::{Blake3Mmr, MmrConsistencyProof};
+use crate::mmr::{record_leaf_digest, Blake3Mmr, MmrConsistencyProof, PROFILE_ID};
 use crate::types::{
     derive_enclave_report_data, EvidenceClientError, EvidenceRecord, EvidentialReceipt,
     PinnedEnclaveTrust, SignedCheckpoint, TeeAttestationEvidence, TeePlatform, TrustedWitness,
@@ -148,7 +148,8 @@ impl EvidentialClient for LocalDevSimulatorClient {
         let timestamp = state.next_timestamp;
         let record = EvidenceRecord::build(index, payload, timestamp, prev_hash);
 
-        state.mmr.push(&record.mmr_leaf_bytes());
+        let leaf_digest = record_leaf_digest(&record.mmr_leaf_bytes());
+        state.mmr.push_leaf(leaf_digest);
         state.records.push(record.clone());
 
         let tree_size = state.mmr.len();
@@ -156,7 +157,7 @@ impl EvidentialClient for LocalDevSimulatorClient {
         let inclusion_proof = state
             .mmr
             .inclusion_proof(index)
-            .ok_or_else(|| EvidenceClientError::Crypto("erro na prova de inclusão".to_string()))?;
+            .map_err(|e| EvidenceClientError::Crypto(format!("erro na prova de inclusão: {e}")))?;
 
         let msg = SignedCheckpoint::signing_bytes(tree_size, &mmr_root, &record.hash, timestamp);
         let sig = self
@@ -192,8 +193,10 @@ impl EvidentialClient for LocalDevSimulatorClient {
         Ok(EvidentialReceipt {
             record,
             tree_size,
+            mmr_profile: PROFILE_ID.to_string(),
             mmr_root_hex: hex::encode(mmr_root),
-            inclusion_proof_hex: hex::encode(inclusion_proof),
+            leaf_digest_hex: hex::encode(leaf_digest),
+            inclusion_proof,
             checkpoint,
         })
     }
@@ -241,9 +244,9 @@ impl EvidentialClient for LocalDevSimulatorClient {
             .await
             .mmr
             .consistency_proof(first_size, second_size)
-            .ok_or_else(|| {
+            .map_err(|e| {
                 EvidenceClientError::Rejected(format!(
-                    "não foi possível provar consistência {first_size} -> {second_size}"
+                    "não foi possível provar consistência {first_size} -> {second_size}: {e}"
                 ))
             })
     }
