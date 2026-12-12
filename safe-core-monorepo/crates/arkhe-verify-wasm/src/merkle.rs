@@ -5,10 +5,19 @@
 //! `sha2 = "0.10"`.
 
 use arkhe_verify_primitives::merkle::{self, MerkleError};
+use sha2::{Digest, Sha256};
 
 use crate::encoding::decode_fixed_hex;
 use crate::error::VerifyError;
 use crate::hash::SHA256_LEN;
+
+fn rfc6962_node_hash(left: &[u8; SHA256_LEN], right: &[u8; SHA256_LEN]) -> [u8; SHA256_LEN] {
+    let mut hasher = Sha256::new();
+    hasher.update([0x01]);
+    hasher.update(left);
+    hasher.update(right);
+    hasher.finalize().into()
+}
 
 /// Confere uma prova de consistência Merkle RFC 6962 (§2.1.2) entre uma raiz
 /// anterior (`first_size`, `first_root_hex`) e uma raiz posterior

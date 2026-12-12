@@ -13,15 +13,15 @@ test-v5_1:
 	python -m pytest tests/test_orchestrator_v5_1.py -v --tb=short
 
 lint:
-	python -m py_compile cathedral_orchestrator_v5.py
-	python -m py_compile cathedral_v5_1.py
+	python -m py_compile lib/cathedral_orchestrator_v5.py
+	python -m py_compile lib/cathedral_v5_1.py
 
 clean:
 	rm -rf __pycache__ .pytest_cache
 	rm -f *.pyc *.jsonl
 
 demo:
-	python cathedral_orchestrator_v5.py
+	python lib/cathedral_orchestrator_v5.py
 
 demo-v5_1:
-	python cathedral_v5_1.py
+	python lib/cathedral_v5_1.py
