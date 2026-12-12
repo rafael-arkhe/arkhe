@@ -7,19 +7,23 @@
 ╚══════════════════════════════════════════════════════════════════════════════╝
 """
 
-import os, sys, json, hashlib, argparse, logging
-from pathlib import Path
-from typing import Dict, List, Optional
+import argparse
+import hashlib
+import json
+import logging
+import os
+import sys
+from typing import Dict, Optional
 
 import torch
-
-from arkhe_zkagi_model import ZkAGI, ZkAGIConfig, create_zkagi, create_validation_model
+from arkhe_zkagi_model import ZkAGI, ZkAGIConfig, create_validation_model, create_zkagi
 
 logger = logging.getLogger(__name__)
 
 # =============================================================================
 # 1. ZK Commitment Engine
 # =============================================================================
+
 
 class TensorCommitmentVerifier:
     def __init__(self, model: ZkAGI, expected_commitments: Optional[Dict[str, str]] = None):
@@ -55,8 +59,12 @@ class TensorCommitmentVerifier:
             out2 = self.model(input_ids, pantheon_active=False, retrocausal=False)
 
         return {
-            "theosis_active": out["theosis_score"].item() if out["theosis_score"] is not None else None,
-            "theosis_passive": out2["theosis_score"].item() if out2["theosis_score"] is not None else None,
+            "theosis_active": out["theosis_score"].item()
+            if out["theosis_score"] is not None
+            else None,
+            "theosis_passive": out2["theosis_score"].item()
+            if out2["theosis_score"] is not None
+            else None,
             "pantheon_active": out["pantheon_active"],
             "logits_shape": list(out["logits"].shape),
         }
@@ -80,8 +88,13 @@ class TensorCommitmentVerifier:
 # 2. Full Verification Pipeline
 # =============================================================================
 
-def verify_model(model_path: Optional[str] = None, metadata_path: Optional[str] = None,
-                 validation_mode: bool = True, check_theosis: bool = True) -> Dict:
+
+def verify_model(
+    model_path: Optional[str] = None,
+    metadata_path: Optional[str] = None,
+    validation_mode: bool = True,
+    check_theosis: bool = True,
+) -> Dict:
     results = {"passed": 0, "failed": 0, "checks": []}
 
     if validation_mode:
@@ -98,9 +111,10 @@ def verify_model(model_path: Optional[str] = None, metadata_path: Optional[str] 
 
     verifier = TensorCommitmentVerifier(model)
 
-    _check = lambda name, ok: results["checks"].append({"name": name, "passed": ok}) or (
-        results["passed"] + 1 if ok else results["failed"] + 1
-    )
+    def _check(name, ok):
+        return results["checks"].append({"name": name, "passed": ok}) or (
+            results["passed"] + 1 if ok else results["failed"] + 1
+        )
 
     commitments = verifier.compute_commitments()
     ok = len(commitments) > 0
@@ -115,7 +129,9 @@ def verify_model(model_path: Optional[str] = None, metadata_path: Optional[str] 
         verify_results = verifier.verify_all()
         all_ok = all(verify_results.values())
         _check("Metadata commitment verification", all_ok)
-        logger.info(f"  Metadata verification: {sum(verify_results.values())}/{len(verify_results)} ok")
+        logger.info(
+            f"  Metadata verification: {sum(verify_results.values())}/{len(verify_results)} ok"
+        )
     else:
         _check("Metadata file (skipped)", True)
         logger.info("  No metadata for comparison")
@@ -140,7 +156,9 @@ def verify_model(model_path: Optional[str] = None, metadata_path: Optional[str] 
     x = torch.randint(0, 100, (1, 64))
     with torch.no_grad():
         out = model(x, pantheon_active=True)
-    _check("Forward pass OK", "logits" in out and out["logits"].shape[-1] == model.config.vocab_size)
+    _check(
+        "Forward pass OK", "logits" in out and out["logits"].shape[-1] == model.config.vocab_size
+    )
     logger.info(f"  Logits shape: {out['logits'].shape}")
 
     results["passed"] = sum(1 for c in results["checks"] if c["passed"])
@@ -157,7 +175,7 @@ def interactive_verify():
 
     results = verify_model(validation_mode=True, check_theosis=True)
 
-    print(f"\n  Verification Results:")
+    print("\n  Verification Results:")
     print(f"    Passed: {results['passed']}")
     print(f"    Failed: {results['failed']}")
     print(f"    Status: {'✅ VERIFIED' if results['verified'] else '❌ FAILED'}")
@@ -167,7 +185,7 @@ def interactive_verify():
         print(f"    {status}  {check['name']}")
 
     if results.get("proof"):
-        print(f"\n  PLONK Proof:")
+        print("\n  PLONK Proof:")
         print(f"    Circuit hash : {results['proof']['circuit_hash'][:16]}...")
         print(f"    Merkle root : {results['proof']['merkle_root'][:16]}...")
         print(f"    Tensors     : {results['proof']['num_tensors']}")
@@ -186,10 +204,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="zkAGI Verification Engine")
     parser.add_argument("--model", type=str, help="Path to model weights (.pt)")
     parser.add_argument("--metadata", type=str, help="Path to metadata JSON")
-    parser.add_argument("--validation", action="store_true", default=True,
-                        help="Use validation model (dim=128)")
-    parser.add_argument("--production", action="store_true",
-                        help="Use production model (dim=2048)")
+    parser.add_argument(
+        "--validation", action="store_true", default=True, help="Use validation model (dim=128)"
+    )
+    parser.add_argument("--production", action="store_true", help="Use production model (dim=2048)")
     parser.add_argument("--json", action="store_true", help="Output JSON")
     args = parser.parse_args()
 

@@ -8,7 +8,14 @@ import { Chamber } from '../src/components/shell/Chamber';
 import { ModeToggle } from '../src/components/shell/ModeToggle';
 import { NAV_TABS, SideNav } from '../src/components/shell/SideNav';
 import { TopNav } from '../src/components/shell/TopNav';
-import { click, render } from './render';
+import { cleanupAll, click, render } from './render';
+
+function must<T>(value: T | null | undefined): T {
+  if (value == null) {
+    throw new Error('Expected non-null value in test');
+  }
+  return value;
+}
 
 /**
  * Testes da fundação do blueprint: os componentes que aparecem em todos os
@@ -130,14 +137,14 @@ describe('TopNav', () => {
     const { container } = render(<TopNav onSearch={onSearch} />);
     const campo = q(container, '[data-testid="topnav-search"]') as HTMLInputElement;
     campo.value = 'leaf_hash=abc';
-    campo.closest('form')!.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
+    campo.closest('form')?.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
     expect(onSearch).toHaveBeenCalledWith('leaf_hash=abc');
   });
 
   it('usa contorno de controlo opaco e contorno de foco nativo na pesquisa, mantendo o divisor decorativo no header', () => {
     const { container } = render(<TopNav />);
     const header = q(container, '[data-slot="top-nav"]');
-    const desktopWrapper = q(container, '[data-testid="topnav-search"]').parentElement!;
+    const desktopWrapper = must(q(container, '[data-testid="topnav-search"]').parentElement);
     expect(header.className).toContain('border-border-default');
     expect(desktopWrapper.className).toContain('border-border-control');
     expect(desktopWrapper.className).toContain('focus-within-ring');
@@ -147,9 +154,14 @@ describe('TopNav', () => {
     expect(desktopWrapper.className).not.toContain('focus-within:ring-');
   });
 
-  it('renderiza ModeToggle e propaga alterações de modo', () => {
+  it('renderiza ModeToggle com contorno de controle opaco no mobile e propaga alterações de modo', () => {
     const onModeChange = vi.fn();
     const { container } = render(<TopNav mode="expert" onModeChange={onModeChange} />);
+    const modeToggle = q(container, '[data-slot="mode-toggle"]');
+    expect(modeToggle.className).toContain('border-border-control');
+    expect(modeToggle.className).toContain('hover:border-border-control-strong');
+    expect(modeToggle.className).not.toContain('border-border-default');
+    expect(modeToggle.className).not.toContain('border-border-strong');
     expect(q(container, '[data-testid="mode-expert"]').getAttribute('aria-pressed')).toBe('true');
     expect(q(container, '[data-testid="mode-basic"]').getAttribute('aria-pressed')).toBe('false');
 
@@ -168,7 +180,7 @@ describe('TopNav', () => {
     const mobileInput = q(container, '[data-testid="topnav-mobile-search"]');
     expect(document.activeElement).toBe(mobileInput);
 
-    const mobileForm = mobileInput.closest('form')!;
+    const mobileForm = must(mobileInput.closest('form'));
     expect(mobileForm.className).toContain('border-border-control');
     expect(mobileForm.className).toContain('focus-within-ring');
     expect(mobileForm.className).not.toContain('border-border-default');
@@ -433,8 +445,8 @@ describe('Chamber', () => {
     expect(id1).toBeTruthy();
     expect(id2).toBeTruthy();
     expect(id1).not.toBe(id2);
-    expect(sections[0].querySelector('h2')!.id).toBe(id1);
-    expect(sections[1].querySelector('h2')!.id).toBe(id2);
+    expect(sections[0].querySelector('h2')?.id).toBe(id1);
+    expect(sections[1].querySelector('h2')?.id).toBe(id2);
   });
 
   it('respeita aria-label explícito sem adicionar aria-labelledby', () => {

@@ -18,10 +18,10 @@ const REPO_ROOT = path.resolve(__dirname, "..", "..", "..");
 const GLOSSARY_PATH = path.join(REPO_ROOT, "docs", "i18n", "ptbr-glossary.json");
 
 const DEFAULT_TARGETS = [
-  "arkhe-monorepo/catedral_os_v280/dashboard.html",
+  "arkhe-monorepo/packages/catedral_os/catedral_os/assets/dashboards/v280/dashboard.html",
   "arkhe-monorepo/sophia-v5/dashboard/templates/dashboard.html",
-  "arkhe-monorepo/catedral_os_v98/clareira_fractal.html",
-  "arkhe-monorepo/catedral_os_v87/clareira_fractal.html",
+  "arkhe-monorepo/packages/catedral_os/catedral_os/assets/dashboards/v98/clareira_fractal.html",
+  "arkhe-monorepo/packages/catedral_os/catedral_os/assets/dashboards/v87/clareira_fractal.html",
   "arkhe-monorepo/web/catedral_dashboard.html",
   "arkhe-ui/index.html",
 ];

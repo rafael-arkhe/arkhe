@@ -74,7 +74,7 @@ func selfCompleteRun(cmd *cobra.Command, args []string) error {
 	}
 
 	if err := runSelfComplete(); err != nil {
-		return fmt.Errorf("self-complete failed (engine %q): %w — verify that the engine binary is installed and check the --engine-bin flag", engineBin, err)
+		return fmt.Errorf("self-complete failed: %w", err)
 	}
 	return nil
 }

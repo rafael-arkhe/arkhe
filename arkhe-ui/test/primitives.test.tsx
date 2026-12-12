@@ -32,6 +32,13 @@ import {
 import { cn } from '../src/lib/cn';
 import { click, render } from './render';
 
+function must<T>(value: T | null | undefined): T {
+  if (value == null) {
+    throw new Error('Expected non-null value in test');
+  }
+  return value;
+}
+
 describe('cn()', () => {
   it('junta classes e resolve conflitos do Tailwind (a última vence)', () => {
     expect(cn('p-2', 'p-4')).toBe('p-4');
@@ -42,7 +49,7 @@ describe('cn()', () => {
 describe('Button', () => {
   it('renderiza com data-slot e defaults (type=button evita submit acidental)', () => {
     const { container } = render(<Button>Guardar</Button>);
-    const el = container.querySelector('[data-slot="button"]')!;
+    const el = must(container.querySelector('[data-slot="button"]'));
     expect(el.tagName).toBe('BUTTON');
     expect(el.getAttribute('type')).toBe('button');
     expect(el.getAttribute('data-variant')).toBe('primary');
@@ -53,7 +60,7 @@ describe('Button', () => {
     const seen = new Set<string>();
     for (const variant of ['primary', 'secondary', 'ghost', 'destructive'] as const) {
       const { container } = render(<Button variant={variant}>x</Button>);
-      const cls = container.querySelector('[data-slot="button"]')!.className;
+      const cls = container.querySelector('[data-slot="button"]')?.className;
       seen.add(cls);
       expect(cls).toBe(buttonVariants({ variant }));
     }
@@ -63,7 +70,7 @@ describe('Button', () => {
   it('expõe os quatro tamanhos', () => {
     for (const size of ['sm', 'md', 'lg', 'icon'] as const) {
       const { container } = render(<Button size={size}>x</Button>);
-      expect(container.querySelector('[data-slot="button"]')!.getAttribute('data-size')).toBe(size);
+      expect(container.querySelector('[data-slot="button"]')?.getAttribute('data-size')).toBe(size);
     }
   });
 
@@ -80,7 +87,7 @@ describe('Button', () => {
 
   it('permite override de className (tailwind-merge) sem perder o anel de foco', () => {
     const { container } = render(<Button className="px-8">x</Button>);
-    const cls = container.querySelector('[data-slot="button"]')!.className;
+    const cls = container.querySelector('[data-slot="button"]')?.className;
     expect(cls).toContain('px-8');
     expect(cls).not.toContain('px-4');
     expect(cls).toContain('focus-ring');
@@ -95,7 +102,7 @@ describe('Button', () => {
   it('dispara onClick quando activo e NÃO dispara quando disabled', () => {
     const onClick = vi.fn();
     const first = render(<Button onClick={onClick}>x</Button>);
-    click(first.container.querySelector('[data-slot="button"]')!);
+    click(must(first.container.querySelector('[data-slot="button"]')));
     expect(onClick).toHaveBeenCalledTimes(1);
 
     const onClickDisabled = vi.fn();
@@ -112,7 +119,7 @@ describe('Button', () => {
 
   it('respeita type explícito', () => {
     const { container } = render(<Button type="submit">x</Button>);
-    expect(container.querySelector('[data-slot="button"]')!.getAttribute('type')).toBe('submit');
+    expect(container.querySelector('[data-slot="button"]')?.getAttribute('type')).toBe('submit');
   });
 });
 
@@ -132,7 +139,7 @@ describe('Input', () => {
     for (const variant of ['default', 'strong'] as const) {
       for (const size of ['sm', 'md', 'lg'] as const) {
         const { container } = render(<Input variant={variant} size={size} aria-label="x" />);
-        const el = container.querySelector('[data-slot="input"]')!;
+        const el = must(container.querySelector('[data-slot="input"]'));
 
         expect(el.getAttribute('data-variant')).toBe(variant);
         expect(el.getAttribute('data-size')).toBe(size);
@@ -151,14 +158,14 @@ describe('Input', () => {
   it('cada tamanho produz exactamente uma padding horizontal (sem merges ambíguos)', () => {
     for (const size of ['sm', 'md', 'lg'] as const) {
       const { container } = render(<Input size={size} aria-label="x" />);
-      const cls = container.querySelector('[data-slot="input"]')!.className;
+      const cls = container.querySelector('[data-slot="input"]')?.className;
       expect(cls.match(/\bpx-\d/g) ?? []).toHaveLength(1);
     }
   });
 
   it('comunica o estado inválido por aria-invalid (não só por cor)', () => {
     const { container } = render(<Input aria-label="x" aria-invalid="true" />);
-    const el = container.querySelector('[data-slot="input"]')!;
+    const el = must(container.querySelector('[data-slot="input"]'));
     expect(el.getAttribute('aria-invalid')).toBe('true');
     expect(el.className).toContain('focus-ring');
     expect(el.className).not.toContain('outline-none');
@@ -191,7 +198,7 @@ describe('Textarea', () => {
     for (const variant of ['default', 'strong'] as const) {
       for (const size of ['sm', 'md', 'lg'] as const) {
         const { container } = render(<Textarea variant={variant} size={size} aria-label="x" />);
-        const el = container.querySelector('[data-slot="textarea"]')!;
+        const el = must(container.querySelector('[data-slot="textarea"]'));
         expect(el.getAttribute('data-variant')).toBe(variant);
         expect(el.getAttribute('data-size')).toBe(size);
         expect(el.className).toBe(cn(textareaVariants({ variant, size })));
@@ -205,7 +212,7 @@ describe('Textarea', () => {
 
   it('comunica o estado inválido por aria-invalid e mantém focus-ring sem outline-none', () => {
     const { container } = render(<Textarea aria-label="x" aria-invalid="true" />);
-    const el = container.querySelector('[data-slot="textarea"]')!;
+    const el = must(container.querySelector('[data-slot="textarea"]'));
     expect(el.getAttribute('aria-invalid')).toBe('true');
     expect(el.className).toContain('focus-ring');
     expect(el.className).not.toContain('outline-none');
@@ -228,7 +235,7 @@ describe('Textarea', () => {
 describe('IconButton', () => {
   it('exige e aplica aria-label como nome acessível', () => {
     const { container } = render(<IconButton aria-label="Fechar">×</IconButton>);
-    const el = container.querySelector('[data-slot="icon-button"]')!;
+    const el = must(container.querySelector('[data-slot="icon-button"]'));
     expect(el.getAttribute('aria-label')).toBe('Fechar');
     expect(el.getAttribute('type')).toBe('button');
     expect(el.getAttribute('data-variant')).toBe('ghost');
@@ -237,7 +244,7 @@ describe('IconButton', () => {
   it('garante alvo mínimo de 24px em todos os tamanhos (SC 2.5.8)', () => {
     for (const size of ['sm', 'md', 'lg'] as const) {
       const { container } = render(<IconButton aria-label="x" size={size} />);
-      const el = container.querySelector('[data-slot="icon-button"]')!;
+      const el = must(container.querySelector('[data-slot="icon-button"]'));
       expect(el.className).toBe(iconButtonVariants({ variant: 'ghost', size }));
       expect(el.className).toMatch(/size-(6|8|10)/);
     }
@@ -246,7 +253,7 @@ describe('IconButton', () => {
   it('expõe as variantes', () => {
     for (const variant of ['primary', 'secondary', 'ghost', 'destructive'] as const) {
       const { container } = render(<IconButton aria-label="x" variant={variant} />);
-      const el = container.querySelector('[data-slot="icon-button"]')!;
+      const el = must(container.querySelector('[data-slot="icon-button"]'));
       expect(el.getAttribute('data-variant')).toBe(variant);
       expect(el.className).toContain('focus-ring');
       expect(el.className).not.toContain('outline-none');
@@ -259,7 +266,7 @@ describe('Badge', () => {
   it('renderiza os quatro estados de verificação', () => {
     for (const status of ['verified', 'partial', 'pending', 'error'] as const) {
       const { container } = render(<Badge status={status}>{status}</Badge>);
-      const el = container.querySelector('[data-slot="badge"]')!;
+      const el = must(container.querySelector('[data-slot="badge"]'));
       expect(el.tagName).toBe('SPAN');
       expect(el.getAttribute('data-status')).toBe(status);
       expect(el.textContent).toBe(status);
@@ -269,7 +276,7 @@ describe('Badge', () => {
 
   it('default é pending', () => {
     const { container } = render(<Badge>—</Badge>);
-    expect(container.querySelector('[data-slot="badge"]')!.getAttribute('data-status')).toBe(
+    expect(container.querySelector('[data-slot="badge"]')?.getAttribute('data-status')).toBe(
       'pending',
     );
   });
@@ -302,8 +309,8 @@ describe('Card', () => {
 
     expect(container.querySelector('[data-slot="card"]')).not.toBeNull();
     expect(container.querySelector('[data-slot="card-header"]')).not.toBeNull();
-    expect(container.querySelector('[data-slot="card-title"]')!.tagName).toBe('H3');
-    expect(container.querySelector('[data-slot="card-description"]')!.tagName).toBe('P');
+    expect(container.querySelector('[data-slot="card-title"]')?.tagName).toBe('H3');
+    expect(container.querySelector('[data-slot="card-description"]')?.tagName).toBe('P');
     expect(container.querySelector('[data-slot="card-content"]')).not.toBeNull();
     expect(container.querySelector('[data-slot="card-footer"]')).not.toBeNull();
   });
@@ -312,14 +319,18 @@ describe('Card', () => {
     for (const variant of ['panel', 'surface', 'interactive'] as const) {
       for (const padding of ['none', 'sm', 'md', 'lg'] as const) {
         const { container } = render(<Card variant={variant} padding={padding} />);
-        const el = container.querySelector('[data-slot="card"]')!;
+        const el = must(container.querySelector('[data-slot="card"]'));
         expect(el.className).toBe(cardVariants({ variant, padding }));
       }
     }
   });
 
-  it('a variante interactive mostra foco nativo para uso por teclado', () => {
+  it('a variante interactive mostra foco nativo e contorno de controlo opaco (SC 1.4.11)', () => {
     const cls = cardVariants({ variant: 'interactive' });
+    expect(cls).toContain('border-border-control');
+    expect(cls).toContain('hover:border-border-control-strong');
+    expect(cls).not.toContain('border-border-default');
+    expect(cls).not.toContain('border-border-strong');
     expect(cls).toContain('focus-within:outline-2');
     expect(cls).toContain('focus-within:outline-offset-2');
     expect(cls).toContain('focus-within:outline-focus-ring');
@@ -337,7 +348,7 @@ describe('Card', () => {
           </CardHeader>
         </Card>,
       );
-      const title = container.querySelector('[data-slot="card-title"]')!;
+      const title = must(container.querySelector('[data-slot="card-title"]'));
       expect(title.tagName).toBe(tag.toUpperCase());
       expect(title.className).toContain('text-base');
       expect(title.className).toContain('leading-tight');
@@ -402,7 +413,7 @@ describe('Card', () => {
   });
 });
 
-describe('Textarea', () => {
+describe('Textarea (extras)', () => {
   it('renderiza com data-slot, variantes, tamanhos e paridade de foco/erro com Input', () => {
     for (const variant of ['default', 'strong'] as const) {
       for (const size of ['sm', 'md', 'lg'] as const) {
@@ -423,7 +434,7 @@ describe('Textarea', () => {
     const { container } = render(
       <Textarea ref={ref} monospace aria-invalid="true" aria-label="json" />,
     );
-    const el = container.querySelector('[data-slot="textarea"]')!;
+    const el = must(container.querySelector('[data-slot="textarea"]'));
     expect(ref.current).toBeInstanceOf(HTMLTextAreaElement);
     expect(el.className).toContain('font-mono');
     expect(el.className).toContain('aria-invalid:border-danger');
@@ -471,7 +482,7 @@ describe('FileDropzone', () => {
       />,
     );
 
-    const zone = container.querySelector('[data-slot="file-dropzone"]')!;
+    const zone = must(container.querySelector('[data-slot="file-dropzone"]'));
     const file = new File(['{}'], 'attestation.json', { type: 'application/json' });
 
     const enterEvent = new Event('dragenter', { bubbles: true, cancelable: true });
@@ -505,7 +516,9 @@ describe('FileDropzone', () => {
     const disabledRender = render(
       <FileDropzone label="Desactivado" disabled onFilesSelected={disabledCallback} />,
     );
-    const disabledZone = disabledRender.container.querySelector('[data-slot="file-dropzone"]')!;
+    const disabledZone = must(
+      disabledRender.container.querySelector('[data-slot="file-dropzone"]'),
+    );
     expect(disabledZone.getAttribute('data-state')).toBe('disabled');
     expect(disabledZone.getAttribute('tabindex')).toBe('-1');
     disabledZone.dispatchEvent(dropEvent);
@@ -550,10 +563,67 @@ describe('FileDropzone', () => {
     const { container } = render(
       <FileDropzone
         label="Arraste os arquivos (.json)"
+        labelTestId="dropzone-label"
         description="Máx. 5 MB por arquivo"
+        buttonLabel={null}
         onFilesSelected={() => {}}
+        actions={({ openPicker }) => (
+          <Button
+            type="button"
+            variant="secondary"
+            data-testid="dropzone-upload"
+            onClick={openPicker}
+          >
+            Selecionar
+          </Button>
+        )}
       />,
     );
+    const zone = container.querySelector('[data-slot="file-dropzone"]')!;
+    const actionsSlot = container.querySelector('[data-slot="file-dropzone-actions"]')!;
+    const uploadBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="dropzone-upload"]',
+    )!;
+    const input = container.querySelector<HTMLInputElement>('[data-slot="file-dropzone-input"]')!;
+    const clickSpy = vi.spyOn(input, 'click');
+
+    expect(container.querySelector('[data-testid="dropzone-label"]')?.textContent).toBe(
+      'Arraste os arquivos (.json)',
+    );
+    expect(zone.contains(actionsSlot)).toBe(false);
+    click(uploadBtn);
+    expect(clickSpy).toHaveBeenCalledTimes(1);
+
+    const results = await axe.run(container);
+    expect(results.violations).toEqual([]);
+  });
+
+  it('suporta a variante horizontal compact mantendo o input nativo fora da ordem de Tab e passando axe', async () => {
+    const onFilesSelected = vi.fn();
+    const { container } = render(
+      <FileDropzone
+        size="compact"
+        accept=".ovb,.zip,application/zip"
+        multiple={false}
+        label="Arraste outro arquivo .ovb"
+        description="demo.ovb (142 KB · 12 recibos)"
+        buttonLabel="Carregar outro .ovb"
+        onFilesSelected={onFilesSelected}
+      />,
+    );
+
+    const zone = container.querySelector('[data-slot="file-dropzone"]') as HTMLDivElement;
+    const input = container.querySelector('[data-slot="file-dropzone-input"]') as HTMLInputElement;
+
+    expect(zone.getAttribute('data-size')).toBe('compact');
+    expect(zone.className).toContain('sm:flex-row');
+    expect(zone.getAttribute('role')).toBe('button');
+    expect(zone.getAttribute('tabindex')).toBe('0');
+
+    expect(input.getAttribute('tabindex')).toBe('-1');
+    expect(input.getAttribute('aria-hidden')).toBe('true');
+    expect(input.className).toContain('hidden');
+
     const results = await axe.run(container);
     expect(results.violations).toEqual([]);
   });
@@ -562,7 +632,7 @@ describe('FileDropzone', () => {
 describe('LangText', () => {
   it('renderiza um <span> inline com data-slot="lang-text" e atributo lang BCP 47', () => {
     const { container } = render(<LangText lang="en">ROOT VALIDATED</LangText>);
-    const el = container.querySelector('[data-slot="lang-text"]')!;
+    const el = must(container.querySelector('[data-slot="lang-text"]'));
     expect(el.tagName).toBe('SPAN');
     expect(el.getAttribute('lang')).toBe('en');
     expect(el.textContent).toBe('ROOT VALIDATED');
@@ -575,7 +645,7 @@ describe('LangText', () => {
         Constitutional Container Runtime
       </LangText>,
     );
-    const el = container.querySelector('[data-testid="en-phrase"]')!;
+    const el = must(container.querySelector('[data-testid="en-phrase"]'));
     expect(ref.current).toBe(el);
     expect(el.getAttribute('lang')).toBe('en-US');
     expect(el.className).toBe('font-mono');

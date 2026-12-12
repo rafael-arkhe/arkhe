@@ -3,10 +3,13 @@ Distributed Cache — Substrato 989.x.3
 Cache TTL 300s via Memory -> IPFS -> Nostr para reduzir latencia na verificacao.
 Deities: Hermes, Mnemosyne, Iris
 """
-import hashlib, json, time
-from typing import Dict, Optional, Any
-from dataclasses import dataclass, field
+
+import hashlib
+import json
+import time
+from dataclasses import dataclass
 from enum import Enum
+from typing import Any, Dict, Optional
 
 
 class CacheLayer(Enum):
@@ -34,7 +37,14 @@ class CacheEntry:
         return time.time() - self.timestamp
 
     def compute_seal(self) -> str:
-        p = {"key": self.key, "timestamp": self.timestamp, "ttl": self.ttl_seconds, "value_hash": hashlib.sha3_256(json.dumps(self.value, sort_keys=True).encode()).hexdigest()[:16]}
+        p = {
+            "key": self.key,
+            "timestamp": self.timestamp,
+            "ttl": self.ttl_seconds,
+            "value_hash": hashlib.sha3_256(
+                json.dumps(self.value, sort_keys=True).encode()
+            ).hexdigest()[:16],
+        }
         self.seal = f"CACHE-{hashlib.sha3_256(json.dumps(p, sort_keys=True).encode()).hexdigest()[:16].upper()}"
         return self.seal
 
@@ -70,9 +80,16 @@ class DistributedCache:
         self.misses += 1
         return None
 
-    async def set(self, address: str, value: Any, check_type: str = "humanity", ttl: int = None) -> CacheEntry:
+    async def set(
+        self, address: str, value: Any, check_type: str = "humanity", ttl: int = None
+    ) -> CacheEntry:
         key = self._make_key(address, check_type)
-        entry = CacheEntry(key=key, value=value, timestamp=time.time(), ttl_seconds=ttl if ttl is not None else self.DEFAULT_TTL)
+        entry = CacheEntry(
+            key=key,
+            value=value,
+            timestamp=time.time(),
+            ttl_seconds=ttl if ttl is not None else self.DEFAULT_TTL,
+        )
         entry.compute_seal()
         self.memory_cache[key] = entry
         if len(self.memory_cache) > self.MAX_MEMORY_ENTRIES:
@@ -85,7 +102,15 @@ class DistributedCache:
 
     def get_stats(self) -> Dict[str, Any]:
         t = self.hits + self.misses
-        return {"memory_entries": len(self.memory_cache), "memory_max": self.MAX_MEMORY_ENTRIES, "hits": self.hits, "misses": self.misses, "hit_rate": round(self.hits / t, 4) if t > 0 else 0.0, "ipfs_pins": self.ipfs_pins, "nostr_publishes": self.nostr_publishes}
+        return {
+            "memory_entries": len(self.memory_cache),
+            "memory_max": self.MAX_MEMORY_ENTRIES,
+            "hits": self.hits,
+            "misses": self.misses,
+            "hit_rate": round(self.hits / t, 4) if t > 0 else 0.0,
+            "ipfs_pins": self.ipfs_pins,
+            "nostr_publishes": self.nostr_publishes,
+        }
 
     def generate_report(self) -> str:
         s = self.get_stats()

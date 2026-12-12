@@ -1,9 +1,11 @@
 """Tests for Substrate 967 — Memory Hierarchy Cathedral."""
-import sys, pytest
+
+import sys
+
+import pytest
+
 sys.path.insert(0, "substrates/967-memory-hierarchy-cathedral")
-from memory_hierarchy_cathedral import (
-    MemoryHierarchyCathedral, MemoryAccessPattern, CacheLevel, AccessPattern
-)
+from memory_hierarchy_cathedral import MemoryAccessPattern, MemoryHierarchyCathedral
 
 
 @pytest.fixture
@@ -49,7 +51,6 @@ def registered_substrates(cathedral):
 
 
 class TestMemoryHierarchyCathedral:
-
     def test_cache_levels(self, cathedral):
         assert len(cathedral.cache_hierarchy) == 4
         assert cathedral.cache_hierarchy[0].name == "L1d"
@@ -81,11 +82,14 @@ class TestMemoryHierarchyCathedral:
         fp = cathedral.cache_footprint(999)
         assert "error" in fp
 
-    @pytest.mark.parametrize("pattern,expected_min_hit", [
-        ("sequential", 0.50),
-        ("strided", 0.35),
-        ("random", 0.20),
-    ])
+    @pytest.mark.parametrize(
+        "pattern,expected_min_hit",
+        [
+            ("sequential", 0.50),
+            ("strided", 0.35),
+            ("random", 0.20),
+        ],
+    )
     def test_estimate_hit_rate_patterns(self, cathedral, pattern, expected_min_hit):
         p = MemoryAccessPattern(1, 16, pattern, 0.8, 0.8, 0.5)
         hr = cathedral._estimate_hit_rate(p, cathedral.cache_hierarchy[0])

@@ -49,9 +49,19 @@ func shardCreateRun(cmd *cobra.Command, args []string) error {
 		Labels:      map[string]string{"name": name},
 	})
 	if err != nil {
-		return wrapOracleError(cmd, "CreateShard", err)
+		return fmt.Errorf("CreateShard: %w", err)
 	}
 	out := cmd.OutOrStdout()
+	if isJSON(cmd) {
+		return writeJSON(out, map[string]any{
+			"ok":           true,
+			"shard_id":     resp.ShardId,
+			"substrate_id": resp.SubstrateId,
+			"motor":        resp.Motor,
+			"status":       resp.Status,
+			"endpoint":     resp.Endpoint,
+		})
+	}
 	fmt.Fprintf(out, "Shard %s created\n", resp.ShardId)
 	fmt.Fprintf(out, "  Substrate: %s\n", resp.SubstrateId)
 	fmt.Fprintf(out, "  Motor:     %s\n", resp.Motor)
@@ -70,7 +80,31 @@ func shardListCmd() *cobra.Command {
 
 			resp, err := ShardClient.ListShards(ctx, &pb.ListShardsRequest{})
 			if err != nil {
-				return wrapOracleError(cmd, "ListShards", err)
+				return fmt.Errorf("ListShards: %w", err)
+			}
+			out := cmd.OutOrStdout()
+			if isJSON(cmd) {
+				type shardItem struct {
+					ShardID     string `json:"shard_id"`
+					SubstrateID string `json:"substrate_id"`
+					Motor       string `json:"motor"`
+					Status      string `json:"status"`
+					Endpoint    string `json:"endpoint"`
+				}
+				items := make([]shardItem, 0, len(resp.Shards))
+				for _, s := range resp.Shards {
+					items = append(items, shardItem{
+						ShardID:     s.ShardId,
+						SubstrateID: s.SubstrateId,
+						Motor:       s.Motor,
+						Status:      s.Status,
+						Endpoint:    s.Endpoint,
+					})
+				}
+				return writeJSON(out, map[string]any{
+					"ok":     true,
+					"shards": items,
+				})
 			}
 			out := cmd.OutOrStdout()
 			if len(resp.Shards) == 0 {
@@ -97,9 +131,17 @@ func shardDestroyCmd() *cobra.Command {
 
 			_, err := ShardClient.DestroyShard(ctx, &pb.DestroyShardRequest{ShardId: args[0]})
 			if err != nil {
-				return wrapOracleError(cmd, "DestroyShard", err)
+				return fmt.Errorf("DestroyShard: %w", err)
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "Shard %s destroyed\n", args[0])
+			out := cmd.OutOrStdout()
+			if isJSON(cmd) {
+				return writeJSON(out, map[string]any{
+					"ok":       true,
+					"shard_id": args[0],
+					"status":   "destroyed",
+				})
+			}
+			fmt.Fprintf(out, "Shard %s destroyed\n", args[0])
 			return nil
 		},
 	}
@@ -116,9 +158,18 @@ func shardStatusCmd() *cobra.Command {
 
 			resp, err := ShardClient.GetShardStatus(ctx, &pb.GetShardStatusRequest{ShardId: args[0]})
 			if err != nil {
-				return wrapOracleError(cmd, "GetShardStatus", err)
+				return fmt.Errorf("GetShardStatus: %w", err)
 			}
 			out := cmd.OutOrStdout()
+			if isJSON(cmd) {
+				return writeJSON(out, map[string]any{
+					"ok":             true,
+					"shard_id":       resp.ShardId,
+					"status":         resp.Status,
+					"uptime_seconds": resp.UptimeSeconds,
+					"coherence":      resp.Coherence,
+				})
+			}
 			fmt.Fprintf(out, "Shard:    %s\n", resp.ShardId)
 			fmt.Fprintf(out, "Status:   %s\n", resp.Status)
 			fmt.Fprintf(out, "Uptime:   %ds\n", resp.UptimeSeconds)

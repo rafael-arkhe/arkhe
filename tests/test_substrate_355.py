@@ -1,9 +1,9 @@
 """Tests for Substrate 355: Polycentric Governance."""
-import sys
-sys.path.insert(0, "substrates/substrate_355")
-from polycentric_governance import PolycentricGovernance, create_default_gates, GHOST
 
-import pytest
+import sys
+
+sys.path.insert(0, "substrates/substrate_355")
+from polycentric_governance import GHOST, PolycentricGovernance, create_default_gates
 
 
 class TestPolycentricGovernance:

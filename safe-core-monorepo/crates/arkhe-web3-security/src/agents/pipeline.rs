@@ -48,14 +48,13 @@ impl AuditReport {
     }
 }
 
-#[derive(Default)]
 pub struct AuditPipeline {
     evidence_bus: EvidenceBus,
 }
 
 impl AuditPipeline {
-    pub fn new() -> Self {
-        Self::default()
+    pub fn new(evidence_bus: EvidenceBus) -> Self {
+        Self::with_evidence_bus(evidence_bus)
     }
 
     pub fn with_evidence_bus(evidence_bus: EvidenceBus) -> Self {
@@ -140,15 +139,16 @@ mod tests {
 
     #[tokio::test]
     async fn empty_input_is_rejected() {
-        let pipeline = AuditPipeline::new();
+        let bus = EvidenceBus::new(arkhe_evidence_client::LocalDevSimulatorClient::new_arc());
+        let pipeline = AuditPipeline::new(bus);
         let result = pipeline.run(&AuditInput::default()).await;
         assert!(matches!(result, Err(AuditError::EmptyInput)));
     }
 
     #[tokio::test]
     async fn clean_input_produces_holding_verdicts_and_records_evidence() {
-        let client = arkhe_evidence::spawn_ephemeral_isolated_client().expect("ephemeral client");
-        let pipeline = AuditPipeline::with_evidence_bus(EvidenceBus::with_client(client));
+        let bus = EvidenceBus::new(arkhe_evidence_client::LocalDevSimulatorClient::new_arc());
+        let pipeline = AuditPipeline::new(bus);
         let report = pipeline.run(&sample_input()).await.unwrap();
 
         assert!(report.all_hold());
@@ -177,8 +177,8 @@ mod tests {
             },
         ];
 
-        let client = arkhe_evidence::spawn_ephemeral_isolated_client().expect("ephemeral client");
-        let pipeline = AuditPipeline::with_evidence_bus(EvidenceBus::with_client(client));
+        let bus = EvidenceBus::new(arkhe_evidence_client::LocalDevSimulatorClient::new_arc());
+        let pipeline = AuditPipeline::new(bus);
         let report = pipeline.run(&input).await.unwrap();
         assert!(!report.all_hold());
     }
@@ -186,7 +186,7 @@ mod tests {
     #[tokio::test]
     async fn pipeline_fails_closed_when_evidential_daemon_is_unavailable() {
         let bus = EvidenceBus::with_client(std::sync::Arc::new(
-            arkhe_evidence::FailClosedClient::new("daemon unreachable"),
+            arkhe_evidence_client::FailClosedClient::new("daemon unreachable"),
         ));
         let pipeline = AuditPipeline::with_evidence_bus(bus);
         let res = pipeline.run(&sample_input()).await;

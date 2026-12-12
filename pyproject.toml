@@ -29,6 +29,26 @@ filterwarnings = ["ignore"]
 [tool.ruff]
 target-version = "py310"
 line-length = 100
+include = [
+    # Baseline (Wave 0)
+    "arkhe-test/**/*.py",
+    "tools/scripts/**/*.py",
+    # Wave 1: root tests, shared library, and root scripts
+    "tests/**/*.py",
+    "lib/**/*.py",
+    "*.py",
+]
+# Tracked future onboarding waves (remove directories here as each wave is cleaned up):
+extend-exclude = [
+    # Wave 2: standalone packages and auxiliary tools
+    "causal-topological-blockchain",
+    "arkhe-rsi-jax",
+    "arkhe-soc-rtl",
+    "tools/arkhe-gguf",
+    "tools/onchain-memory",
+    # Wave 3: arkhe-monorepo Python subsystems
+    "arkhe-monorepo",
+]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "W"]

@@ -1,18 +1,30 @@
 """Tests for PlasticZkAGI v5.0 — UNIVERSAL STANDALONE KERNEL."""
 
-import os, sys, pytest, json, tempfile, math
-import pytest as _pt; _pt.importorskip("torch")  # dep pesada opcional
-import torch
+import os
+import sys
+
+import pytest as _pt
+
+_pt.importorskip("torch")  # dep pesada opcional
 import numpy as np
+import torch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from plastic_zkagi_v5_universal import (
-    PlasticZkAGI_v5, UniversalConfig, PlasticMemoryLayer,
-    TheosisAwareAttention, EthicalConstraintLayer, EthicalStatus,
-    RecursiveReasoningEngine, DNAMemoryStore, HolographicMemory,
-    SelfModifyEngine, MultiAgentSwarm, CathedralSubstrates,
-    PHI, LAMBDA_THESIS, CANONICAL_DOMAINS, MAX_WEIGHT, MIN_WEIGHT,
+    CANONICAL_DOMAINS,
+    MAX_WEIGHT,
+    CathedralSubstrates,
+    DNAMemoryStore,
+    EthicalConstraintLayer,
+    EthicalStatus,
+    HolographicMemory,
+    PlasticMemoryLayer,
+    PlasticZkAGI_v5,
+    RecursiveReasoningEngine,
+    SelfModifyEngine,
+    TheosisAwareAttention,
+    UniversalConfig,
 )
 
 
@@ -50,57 +62,57 @@ class TestPlasticZkAGI_v5Forward:
         model.eval()
         dummy = torch.randint(0, 1000, (2, 16))
         out = model(dummy)
-        assert 'logits' in out
-        assert out['logits'].shape == (2, 16, 64000)
-        assert 'theosis' in out
-        assert out['ethical_status'] in ['aligned', 'warning', 'blocked', 'emergency']
-        assert 'plasticity_stats' in out
+        assert "logits" in out
+        assert out["logits"].shape == (2, 16, 64000)
+        assert "theosis" in out
+        assert out["ethical_status"] in ["aligned", "warning", "blocked", "emergency"]
+        assert "plasticity_stats" in out
 
     def test_forward_return_all(self):
         model = PlasticZkAGI_v5.create(dim=128, num_layers=2)
         model.eval()
         dummy = torch.randint(0, 1000, (2, 16))
         out = model(dummy, return_all=True)
-        assert 'substrates' in out
-        assert out['substrates']['active_count'] == 16
+        assert "substrates" in out
+        assert out["substrates"]["active_count"] == 16
 
     def test_forward_enable_swarm(self):
         model = PlasticZkAGI_v5.create(dim=128, num_layers=2)
         model.eval()
         dummy = torch.randint(0, 1000, (2, 16))
         out = model(dummy, enable_swarm=True)
-        assert 'swarm' in out
-        assert 'agents_used' in out['swarm']
-        assert 'best_confidence' in out['swarm']
+        assert "swarm" in out
+        assert "agents_used" in out["swarm"]
+        assert "best_confidence" in out["swarm"]
 
     def test_forward_reasoning(self):
         model = PlasticZkAGI_v5.create(dim=128, num_layers=2)
         model.eval()
         dummy = torch.randint(0, 1000, (2, 16))
         out = model(dummy, enable_reasoning=True)
-        assert 'reasoning' in out
-        assert out['reasoning']['steps'] >= 1
+        assert "reasoning" in out
+        assert out["reasoning"]["steps"] >= 1
 
     def test_forward_no_reasoning(self):
         model = PlasticZkAGI_v5.create(dim=128, num_layers=2)
         model.eval()
         dummy = torch.randint(0, 1000, (2, 16))
         out = model(dummy, enable_reasoning=False)
-        assert 'reasoning' not in out
+        assert "reasoning" not in out
 
     def test_forward_disables_ethical_check(self):
         model = PlasticZkAGI_v5.create(dim=128, num_layers=2)
         model.eval()
         dummy = torch.randint(0, 1000, (2, 16))
         out = model(dummy, ethical_check=False)
-        assert 'ethical_status' in out
+        assert "ethical_status" in out
 
     def test_theosis_in_range(self):
         model = PlasticZkAGI_v5.create(dim=128, num_layers=2)
         model.eval()
         dummy = torch.randint(0, 1000, (2, 16))
         out = model(dummy)
-        t = float(out['theosis'].detach().mean())
+        t = float(out["theosis"].detach().mean())
         assert 0.0 <= t <= 1.0
 
     def test_generation_increments(self):
@@ -120,14 +132,14 @@ class TestPlasticZkAGI_v5Forward:
         out1 = model(dummy)
         model.generation = 0
         out2 = model(dummy)
-        assert out1['logits'].shape == out2['logits'].shape
+        assert out1["logits"].shape == out2["logits"].shape
 
 
 class TestPlasticZkAGI_v5Metrics:
     def test_get_dashboard_no_data(self):
         model = PlasticZkAGI_v5.create(dim=128, num_layers=2)
         dash = model.get_dashboard()
-        assert dash['status'] == 'no_data'
+        assert dash["status"] == "no_data"
 
     def test_get_dashboard_after_forward(self):
         model = PlasticZkAGI_v5.create(dim=128, num_layers=2)
@@ -137,10 +149,10 @@ class TestPlasticZkAGI_v5Metrics:
         model(dummy)
         model(dummy)
         dash = model.get_dashboard()
-        assert dash['substrate'] == 'PlasticZkAGI_v5'
-        assert dash['generation'] == 3
-        assert len(dash['theosis_trend']) == 3
-        assert len(dash['ethical_trend']) == 3
+        assert dash["substrate"] == "PlasticZkAGI_v5"
+        assert dash["generation"] == 3
+        assert len(dash["theosis_trend"]) == 3
+        assert len(dash["ethical_trend"]) == 3
 
     def test_dashboard_contains_seal(self):
         model = PlasticZkAGI_v5.create(dim=128, num_layers=2)
@@ -148,8 +160,8 @@ class TestPlasticZkAGI_v5Metrics:
         dummy = torch.randint(0, 1000, (2, 16))
         model(dummy)
         dash = model.get_dashboard()
-        assert 'seal' in dash
-        assert 'PLASTIC-ZKAGI' in dash['seal']
+        assert "seal" in dash
+        assert "PLASTIC-ZKAGI" in dash["seal"]
 
     def test_dashboard_timestamp(self):
         model = PlasticZkAGI_v5.create(dim=128, num_layers=2)
@@ -157,7 +169,7 @@ class TestPlasticZkAGI_v5Metrics:
         dummy = torch.randint(0, 1000, (2, 16))
         model(dummy)
         dash = model.get_dashboard()
-        assert 'timestamp' in dash
+        assert "timestamp" in dash
 
 
 class TestPlasticMemoryLayer:
@@ -177,15 +189,15 @@ class TestPlasticMemoryLayer:
         pml = PlasticMemoryLayer(CANONICAL_DOMAINS, 128)
         matrix = np.random.rand(12, 12) * 3.0
         stats = pml.initialize_from_matrix(matrix)
-        assert 'mean' in stats
-        assert 'max' in stats
-        assert 0 <= stats['mean'] <= MAX_WEIGHT
+        assert "mean" in stats
+        assert "max" in stats
+        assert 0 <= stats["mean"] <= MAX_WEIGHT
 
     def test_initialize_from_tensor(self):
         pml = PlasticMemoryLayer(CANONICAL_DOMAINS, 128)
         matrix = torch.rand(12, 12) * 3.0
         stats = pml.initialize_from_matrix(matrix)
-        assert stats['max'] <= MAX_WEIGHT
+        assert stats["max"] <= MAX_WEIGHT
 
     def test_symmetry_enforced(self):
         pml = PlasticMemoryLayer(CANONICAL_DOMAINS, 128)
@@ -230,15 +242,15 @@ class TestReasoningEngine:
         rre = RecursiveReasoningEngine(128, max_steps=5)
         hidden = torch.randn(2, 16, 128)
         out = rre(hidden)
-        assert out['total_steps'] <= 5
-        assert out['total_steps'] >= 1
-        assert out['hidden'].shape == (2, 16, 128)
+        assert out["total_steps"] <= 5
+        assert out["total_steps"] >= 1
+        assert out["hidden"].shape == (2, 16, 128)
 
     def test_reasoning_ponder_loss(self):
         rre = RecursiveReasoningEngine(128, max_steps=3)
         hidden = torch.randn(2, 16, 128)
         out = rre(hidden)
-        assert out['ponder_loss'] > 0
+        assert out["ponder_loss"] > 0
 
 
 class TestLongTermMemory:
@@ -246,7 +258,7 @@ class TestLongTermMemory:
         dna = DNAMemoryStore(128, slots=32)
         k = torch.randn(2, 128)
         v = torch.randn(2, 128)
-        write_out = dna.write(k, v)
+        dna.write(k, v)
         retrieved, weights = dna.read(k)
         assert retrieved.shape == (2, 128)
         assert weights.shape == (2, 32)
@@ -254,7 +266,7 @@ class TestLongTermMemory:
     def test_holographic_record_reconstruct(self):
         holo = HolographicMemory(128, resolution=32)
         data = torch.randn(2, 128)
-        interference = holo.record(data)
+        holo.record(data)
         reconstructed = holo.reconstruct(data)
         assert reconstructed.shape == (2, 128)
 
@@ -282,7 +294,7 @@ class TestSelfModify:
         linear = torch.nn.Linear(128, 128)
         sme.generate_patch(hidden, linear)
         assert len(sme.log) == 1
-        assert 'safety_score' in sme.log[0]
+        assert "safety_score" in sme.log[0]
 
 
 class TestSubstrates:
@@ -291,9 +303,9 @@ class TestSubstrates:
         h_pooled = torch.randn(2, 128)
         x = torch.randn(2, 16, 128)
         out = sub(h_pooled, x)
-        assert out['active_count'] == 16
-        assert '1042_rbb' in out
-        assert '1073_cog' in out
+        assert out["active_count"] == 16
+        assert "1042_rbb" in out
+        assert "1073_cog" in out
 
     def test_substrate_names(self):
         sub = CathedralSubstrates(128, CANONICAL_DOMAINS)
@@ -309,22 +321,22 @@ class TestEdgeCases:
         model.eval()
         dummy = torch.randint(0, 16, (1, 4))
         out = model(dummy)
-        assert out['logits'].shape == (1, 4, 16)
+        assert out["logits"].shape == (1, 4, 16)
 
     def test_forward_very_long_sequence(self):
         model = PlasticZkAGI_v5.create(dim=128, num_layers=2, max_seq_len=512)
         model.eval()
         dummy = torch.randint(0, 1000, (1, 500))
         out = model(dummy)
-        assert out['logits'].shape == (1, 500, 64000)
+        assert out["logits"].shape == (1, 500, 64000)
 
     def test_forward_nan_check(self):
         model = PlasticZkAGI_v5.create(dim=128, num_layers=2)
         model.eval()
         dummy = torch.randint(0, 1000, (2, 16))
         out = model(dummy)
-        assert not torch.isnan(out['logits']).any()
-        assert not torch.isnan(out['theosis']).any()
+        assert not torch.isnan(out["logits"]).any()
+        assert not torch.isnan(out["theosis"]).any()
 
     def test_multiple_swarm_agents(self):
         model = PlasticZkAGI_v5.create(dim=128, num_layers=2, max_swarm_agents=3)
@@ -343,5 +355,5 @@ class TestEdgeCases:
         model.eval()
         dummy = torch.randint(0, 1000, (2, 16))
         out = model(dummy)
-        probs_sum = out['domain_probs'].sum(dim=-1)
+        probs_sum = out["domain_probs"].sum(dim=-1)
         assert torch.allclose(probs_sum, torch.ones_like(probs_sum))

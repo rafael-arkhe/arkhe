@@ -9,7 +9,7 @@ repository = "https://github.com/arkhe-os/arkhe"
 
 [features]
 default = []
-ml-dsa-65 = ["dep:fips204"]
+ml-dsa-65 = []
 
 [dependencies]
 ed25519-dalek = "2.2"

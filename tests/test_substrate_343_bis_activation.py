@@ -1,6 +1,5 @@
 import pytest
-
-from substrates.substrate_342.orkut_labs_dev import GHOST, LOOPSEAL, GAP_MAX
+from substrates.substrate_342.orkut_labs_dev import GAP_MAX, GHOST, LOOPSEAL
 from substrates.substrate_343_bis import (
     PTT343_ACTIVATION_SEAL,
     PTT343_PORTAL_GATES,
@@ -65,7 +64,13 @@ def test_activation_phi_c_matches_decree_and_invariants():
 
 def test_portal_gates_and_vendor_configs_are_complete():
     assert len(PTT343_PORTAL_GATES) == 5
-    assert {gate["gate"] for gate in PTT343_PORTAL_GATES} == {"PG-NA", "PG-SA", "PG-EU", "PG-AS", "PG-AF"}
+    assert {gate["gate"] for gate in PTT343_PORTAL_GATES} == {
+        "PG-NA",
+        "PG-SA",
+        "PG-EU",
+        "PG-AS",
+        "PG-AF",
+    }
     assert len(PTT343_PORTAL_GATES) * 2 == 10
 
 
