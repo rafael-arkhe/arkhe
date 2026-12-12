@@ -46,6 +46,7 @@ export interface MessageCatalog {
       };
     };
     readonly topNav: {
+      readonly skipToMain: string;
       readonly searchAriaLabel: string;
       readonly mobileSearchAriaLabel: string;
       readonly searchPlaceholder: string;

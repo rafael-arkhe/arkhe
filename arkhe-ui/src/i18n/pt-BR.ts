@@ -32,6 +32,7 @@ export const PT_BR: MessageCatalog = {
       },
     },
     topNav: {
+      skipToMain: 'Ir para o conteúdo principal',
       searchAriaLabel: 'Pesquisar no registro',
       mobileSearchAriaLabel: 'Pesquisar no sistema',
       searchPlaceholder: 'Pesquisar no registro…',

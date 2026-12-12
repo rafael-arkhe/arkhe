@@ -8,7 +8,7 @@ import { Chamber } from '../src/components/shell/Chamber';
 import { ModeToggle } from '../src/components/shell/ModeToggle';
 import { NAV_TABS, SideNav } from '../src/components/shell/SideNav';
 import { TopNav } from '../src/components/shell/TopNav';
-import { click, render } from './render';
+import { cleanupAll, click, render } from './render';
 
 /**
  * Testes da fundação do blueprint: os componentes que aparecem em todos os

@@ -31,6 +31,7 @@ export const EN: MessageCatalog = {
       },
     },
     topNav: {
+      skipToMain: 'Skip to main content',
       searchAriaLabel: 'Search ledger',
       mobileSearchAriaLabel: 'Search system',
       searchPlaceholder: 'Search ledger…',

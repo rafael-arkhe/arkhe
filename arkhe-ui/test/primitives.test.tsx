@@ -588,6 +588,36 @@ describe('FileDropzone', () => {
     const results = await axe.run(container);
     expect(results.violations).toEqual([]);
   });
+
+  it('suporta a variante horizontal compact mantendo o input nativo fora da ordem de Tab e passando axe', async () => {
+    const onFilesSelected = vi.fn();
+    const { container } = render(
+      <FileDropzone
+        size="compact"
+        accept=".ovb,.zip,application/zip"
+        multiple={false}
+        label="Arraste outro arquivo .ovb"
+        description="demo.ovb (142 KB · 12 recibos)"
+        buttonLabel="Carregar outro .ovb"
+        onFilesSelected={onFilesSelected}
+      />,
+    );
+
+    const zone = container.querySelector('[data-slot="file-dropzone"]') as HTMLDivElement;
+    const input = container.querySelector('[data-slot="file-dropzone-input"]') as HTMLInputElement;
+
+    expect(zone.getAttribute('data-size')).toBe('compact');
+    expect(zone.className).toContain('sm:flex-row');
+    expect(zone.getAttribute('role')).toBe('button');
+    expect(zone.getAttribute('tabindex')).toBe('0');
+
+    expect(input.getAttribute('tabindex')).toBe('-1');
+    expect(input.getAttribute('aria-hidden')).toBe('true');
+    expect(input.className).toContain('hidden');
+
+    const results = await axe.run(container);
+    expect(results.violations).toEqual([]);
+  });
 });
 
 describe('LangText', () => {
