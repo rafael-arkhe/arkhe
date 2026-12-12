@@ -629,6 +629,11 @@ def build_metadata(args):
         "mode": args.mode,
         "optimizer": args.optimizer,
         "clip_norm": float(DEFAULT_CLIP_NORM),
+        "weight_decay": float(getattr(args, "weight_decay", DEFAULT_WEIGHT_DECAY)),
+        "max_weight_norm": float(
+            getattr(args, "max_weight_norm", DEFAULT_MAX_WEIGHT_NORM)
+        ),
+        "warmup_steps": int(getattr(args, "warmup_steps", DEFAULT_WARMUP_STEPS)),
         "eig_jitter": float(args.eig_jitter),
         "train_key_mode": args.train_key_mode,
         "script_version": SCRIPT_VERSION,
