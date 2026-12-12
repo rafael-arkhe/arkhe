@@ -14,6 +14,9 @@ import {
   Bug,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Info,
   Package,
   RefreshCw,
   RotateCcw,
@@ -34,7 +37,12 @@ import {
 } from 'react';
 
 import type { MessageCatalog } from '../i18n/types';
-import { type MappedError, mapVerificationError, mapWasmLoadError } from './error-mapper';
+import {
+  type MappedError,
+  mapOvbError,
+  mapVerificationError,
+  mapWasmLoadError,
+} from './error-mapper';
 import {
   type AttachedFileMeta,
   formatFileSize,
@@ -96,6 +104,59 @@ function phaseDisplayLabel(
   return phase.label;
 }
 
+function TechnicalDetails({
+  label,
+  ariaLabel,
+  detail,
+  testId,
+}: {
+  label: string;
+  ariaLabel: string;
+  detail: string;
+  testId: string;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const panelId = useId();
+  return (
+    <div className="app-tech-details" data-testid={testId}>
+      <button
+        type="button"
+        className="app-tech-details__trigger"
+        aria-expanded={expanded}
+        aria-controls={panelId}
+        data-testid={`${testId}-toggle`}
+        onClick={() => setExpanded((prev) => !prev)}
+      >
+        <span>{label}</span>
+        {expanded ? (
+          <ChevronUp
+            size={16}
+            strokeWidth={1.75}
+            aria-hidden="true"
+            className="app-tech-details__chevron"
+          />
+        ) : (
+          <ChevronDown
+            size={16}
+            strokeWidth={1.75}
+            aria-hidden="true"
+            className="app-tech-details__chevron"
+          />
+        )}
+      </button>
+      <section
+        id={panelId}
+        aria-label={ariaLabel}
+        className="app-tech-details__panel"
+        hidden={!expanded}
+        data-testid={`${testId}-panel`}
+      >
+        <pre className="app-failure__detail">{detail}</pre>
+      </section>
+    </div>
+  );
+}
+
 export function App() {
   const { catalog } = useLocale();
   const catalogRef = useRef(catalog);
@@ -114,7 +175,8 @@ export function App() {
   const [isTampered, setIsTampered] = useState(false);
   const [ovbVerifying, setOvbVerifying] = useState(false);
   const [ovbReport, setOvbReport] = useState<OvbVerificationReport | null>(null);
-  const [ovbError, setOvbError] = useState<string | null>(null);
+  const [ovbError, setOvbError] = useState<MappedError | null>(null);
+  const [ovbMultiFileNotice, setOvbMultiFileNotice] = useState<string | null>(null);
   const [isDraggingOvb, setIsDraggingOvb] = useState(false);
 
   const ovbFileInputRef = useRef<HTMLInputElement | null>(null);
@@ -192,7 +254,7 @@ export function App() {
       (error: unknown) => {
         if (!mountedRef.current || ovbVerifySeqRef.current !== seq) return;
         setOvbReport(null);
-        setOvbError(error instanceof Error ? error.message : String(error));
+        setOvbError(mapOvbError(error, catalogRef.current));
         setOvbVerifying(false);
       },
     );
@@ -213,8 +275,19 @@ export function App() {
 
   const loadOvbFile = useCallback(
     async (file: File) => {
-      if (file.size === 0 || file.size > MAX_UPLOAD_BYTES) {
-        setOvbError(catalogRef.current.app.ovb.invalidFileError);
+      if (file.size === 0) {
+        setOvbError(
+          mapOvbError(new Error(`Empty file: ${file.name} (0 bytes)`), catalogRef.current),
+        );
+        return;
+      }
+      if (file.size > MAX_UPLOAD_BYTES) {
+        setOvbError(
+          mapOvbError(
+            new Error(`File too large: ${file.name} (${formatBundleSize(file.size)}, max 32 MB)`),
+            catalogRef.current,
+          ),
+        );
         return;
       }
       try {
@@ -231,9 +304,7 @@ export function App() {
         }
       } catch (error: unknown) {
         if (!mountedRef.current) return;
-        setOvbError(
-          error instanceof Error ? error.message : catalogRef.current.app.ovb.invalidFileError,
-        );
+        setOvbError(mapOvbError(error, catalogRef.current));
       }
     },
     [wasm, runOvbVerification],
@@ -241,11 +312,18 @@ export function App() {
 
   const onOvbInputChange = useCallback(
     (event: ChangeEvent<HTMLInputElement>) => {
-      const file = event.target.files?.[0];
+      const files = event.target.files ? Array.from(event.target.files) : [];
       event.target.value = '';
-      if (file) {
-        void loadOvbFile(file);
+      if (files.length === 0) return;
+      const primaryFile = files[0];
+      if (files.length > 1) {
+        setOvbMultiFileNotice(
+          catalogRef.current.app.ovb.multiFileNotice(primaryFile.name, files.length - 1),
+        );
+      } else {
+        setOvbMultiFileNotice(null);
       }
+      void loadOvbFile(primaryFile);
     },
     [loadOvbFile],
   );
@@ -254,13 +332,35 @@ export function App() {
     (event: DragEvent<HTMLDivElement>) => {
       event.preventDefault();
       setIsDraggingOvb(false);
-      const file = event.dataTransfer.files?.[0];
-      if (file) {
-        void loadOvbFile(file);
+      const files = event.dataTransfer.files ? Array.from(event.dataTransfer.files) : [];
+      if (files.length === 0) return;
+      const primaryFile = files[0];
+      if (files.length > 1) {
+        setOvbMultiFileNotice(
+          catalogRef.current.app.ovb.multiFileNotice(primaryFile.name, files.length - 1),
+        );
+      } else {
+        setOvbMultiFileNotice(null);
       }
+      void loadOvbFile(primaryFile);
     },
     [loadOvbFile],
   );
+
+  const onRestoreDemoBundle = useCallback(() => {
+    const demoBytes = getDemoOvbBytes();
+    setBundleName(DEMO_OVB_FILENAME);
+    setOriginalBundleBytes(demoBytes);
+    setActiveBundleBytes(demoBytes);
+    setIsTampered(false);
+    setOvbError(null);
+    setOvbMultiFileNotice(null);
+    if (wasm.kind === 'ready') {
+      runOvbVerification(wasm.api, demoBytes);
+    } else {
+      setOvbReport(null);
+    }
+  }, [wasm, runOvbVerification]);
 
   const onReverifyBundle = useCallback(() => {
     if (wasm.kind !== 'ready' || ovbVerifying) return;
@@ -279,7 +379,9 @@ export function App() {
       .then((tamperedBytes) => {
         if (!mountedRef.current || ovbVerifySeqRef.current !== seq) return;
         if (tamperedBytes.length === 0) {
-          setOvbError(catalogRef.current.app.ovb.tamperFailedError);
+          setOvbError(
+            mapOvbError(catalogRef.current.app.ovb.tamperFailedError, catalogRef.current),
+          );
           setOvbVerifying(false);
           return;
         }
@@ -293,7 +395,7 @@ export function App() {
       })
       .catch((error: unknown) => {
         if (!mountedRef.current || ovbVerifySeqRef.current !== seq) return;
-        setOvbError(error instanceof Error ? error.message : String(error));
+        setOvbError(mapOvbError(error, catalogRef.current));
         setOvbVerifying(false);
       });
   }, [wasm, ovbVerifying, originalBundleBytes]);
@@ -361,6 +463,9 @@ export function App() {
   const onLoadLegacySample = useCallback(() => {
     setAttestationJson(VALID_SAMPLE_ATTESTATION_JSON);
     setTrustRootJson(VALID_SAMPLE_TRUST_ROOT_JSON);
+    setIntakeErrors([]);
+    setIntakeAnnouncement('');
+    setLegacyFailure(null);
     if (wasm.kind === 'ready' && !legacyVerifying) {
       runLegacyVerification(wasm.api, VALID_SAMPLE_ATTESTATION_JSON, VALID_SAMPLE_TRUST_ROOT_JSON);
     }
@@ -379,7 +484,7 @@ export function App() {
 
   const targetReceipt =
     ovbReport?.receipts[TARGET_TAMPER_RECEIPT_INDEX] ?? ovbReport?.receipts[0] ?? null;
-  const receiptCount = ovbReport?.metadata.receiptCount ?? 12;
+  const receiptCount = ovbReport?.metadata.receiptCount ?? (ovbError ? 0 : 12);
   const targetReceiptNumber = String((targetReceipt?.index ?? 3) + 1).padStart(2, '0');
 
   return (
@@ -544,11 +649,52 @@ export function App() {
                 </div>
               </section>
 
+              {ovbMultiFileNotice !== null && (
+                <div className="ovb-notice" role="status" data-testid="ovb-multifile-notice">
+                  <Info
+                    size={16}
+                    strokeWidth={1.75}
+                    aria-hidden="true"
+                    className="ovb-notice__icon"
+                  />
+                  <span>{ovbMultiFileNotice}</span>
+                </div>
+              )}
+
               {ovbError !== null && (
-                <p className="ovb-error-banner" role="alert">
-                  <AlertCircle size={16} strokeWidth={1.75} aria-hidden="true" />
-                  <span>{ovbError}</span>
-                </p>
+                <div className="ovb-error-card" role="alert" data-testid="ovb-error-card">
+                  <div className="ovb-error-card__header">
+                    <div className="ovb-error-card__summary-group">
+                      <AlertCircle
+                        size={18}
+                        strokeWidth={1.75}
+                        aria-hidden="true"
+                        className="ovb-error-card__icon"
+                      />
+                      <div className="ovb-error-card__copy">
+                        <p className="ovb-error-card__summary">{ovbError.summary}</p>
+                        <p className="app-error-hint ovb-error-card__hint">{ovbError.hint}</p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className="ovb-btn ovb-btn--secondary ovb-error-card__action"
+                      data-testid="btn-restore-demo-ovb"
+                      disabled={ovbVerifying}
+                      onClick={onRestoreDemoBundle}
+                    >
+                      <RotateCcw size={15} strokeWidth={1.75} aria-hidden="true" />
+                      <span>{catalog.app.ovb.restoreDemoButton}</span>
+                    </button>
+                  </div>
+                  <TechnicalDetails
+                    key={ovbError.rawDetail}
+                    label={catalog.app.technicalDetails.toggleLabel}
+                    ariaLabel={catalog.app.ovb.errorDetailsAriaLabel}
+                    detail={ovbError.rawDetail}
+                    testId="ovb-error-details"
+                  />
+                </div>
               )}
             </section>
 
@@ -742,8 +888,19 @@ export function App() {
                   buttonLabel={catalog.app.attestationForm.dropzoneButton}
                   invalid={intakeErrors.length > 0}
                   statusAnnouncement={intakeAnnouncement}
+                  errorAnnouncement={intakeErrors.join(' ')}
                   onFilesSelected={onLegacyFilesSelected}
                 />
+
+                {intakeErrors.length > 0 && (
+                  <div className="app-intake__errors" data-testid="legacy-intake-errors">
+                    {intakeErrors.map((err) => (
+                      <p key={err} className="app-intake__error-item">
+                        {err}
+                      </p>
+                    ))}
+                  </div>
+                )}
 
                 {attachedFiles.length > 0 && (
                   <ul
@@ -812,9 +969,34 @@ export function App() {
             </div>
 
             {legacyFailure && (
-              <div className="ovb-card ovb-card--error" role="alert">
-                <h3 className="ovb-card__title">{catalog.app.verificationFailureCard.title}</h3>
-                <p className="ovb-text-muted">{legacyFailure.summary}</p>
+              <div
+                className="ovb-card ovb-card--error app-failure-card"
+                role="alert"
+                data-testid="legacy-failure-card"
+              >
+                <div className="ovb-card__header">
+                  <h3 className="ovb-card__title">{catalog.app.verificationFailureCard.title}</h3>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    data-testid="btn-legacy-failure-load-sample"
+                    disabled={wasm.kind !== 'ready' || legacyVerifying}
+                    onClick={onLoadLegacySample}
+                  >
+                    {catalog.app.attestationForm.loadSampleButton}
+                  </Button>
+                </div>
+                <div className="app-failure__body">
+                  <p className="ovb-text-muted">{legacyFailure.summary}</p>
+                  <p className="app-error-hint">{legacyFailure.hint}</p>
+                  <TechnicalDetails
+                    key={legacyFailure.rawDetail}
+                    label={catalog.app.technicalDetails.toggleLabel}
+                    ariaLabel={catalog.app.verificationFailureCard.detailsAriaLabel}
+                    detail={legacyFailure.rawDetail}
+                    testId="legacy-failure-details"
+                  />
+                </div>
               </div>
             )}
 
