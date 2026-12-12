@@ -121,6 +121,8 @@
   "mcp.tool.verify_attestation.description": "Run Arkhe's full attestation pipeline over an attestation document: SHA-256 of the payload, the signer's Ed25519 signature against the trust root, Merkle RFC 6962 inclusion, and the witness quorum. The four stages are evaluated independently and reported separately.",
   "mcp.tool.verify_consistency.description": "Verify a Merkle RFC 6962 consistency proof between two tree sizes and roots using Arkhe's core verification.",
   "mcp.tool.verify_rekor_set.description": "Verify a Rekor signedEntryTimestamp (SET) over canonical log entry metadata against the Arkhe trust root (supports v1-classic Ed25519 and v2-pqc ML-DSA-65).",
+  "mcp.tool.verify_ml_dsa_65.description": "Verify a post-quantum ML-DSA-65 (FIPS 204) signature over a message and that the signing key is in the Arkhe trust root, accepting an optional FIPS 204 context in hex.",
+  "mcp.tool.verify_signature_for_suite.description": "Verify a signature dispatched by declared cryptographic suite (v1-classic Ed25519 or v2-pqc ML-DSA-65) against the Arkhe trust root.",
 
   "release.err.cosign_init_failed": "[RELEASE_COSIGN_INIT_FAILED] Cosign TUF initialization failed; no fallback",
   "release.err.home_unavailable": "[RELEASE_HOME_UNAVAILABLE] Home directory unavailable in environment",

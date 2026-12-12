@@ -119,35 +119,32 @@ export function TopNav({
     <header
       data-slot="top-nav"
       className={cn(
-        'sticky top-0 z-40 w-full border-b border-border-default bg-surface',
+        'relative z-40 w-full border-b border-border-default bg-surface lg:sticky lg:top-0',
         className,
       )}
       {...props}
     >
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-3 py-2 lg:h-12 lg:flex-nowrap lg:gap-4 lg:px-5 lg:py-0">
-        <div className="order-1 flex shrink-0 items-center gap-1.5 whitespace-nowrap">
+        <div className="flex shrink-0 items-center gap-1.5 whitespace-nowrap">
           <Hexagon className="size-4 shrink-0 text-brand" strokeWidth={2} aria-hidden="true" />
           <span className={cn(TEXT.label, 'font-bold tracking-[0.2em] text-brand')}>
             {catalog.shell.brand}
           </span>
         </div>
 
-        <div
-          className="hidden h-4 w-px shrink-0 bg-border-default lg:order-2 lg:block"
-          aria-hidden="true"
-        />
+        <div className="hidden h-4 w-px shrink-0 bg-border-default lg:block" aria-hidden="true" />
 
         <ModeToggle
           mode={mode}
           onModeChange={onModeChange}
-          className="order-3 w-full rounded-control border border-border-control bg-panel p-0.5 transition-colors hover:border-border-control-strong lg:order-3 lg:w-auto lg:shrink-0 lg:border-0 lg:bg-transparent lg:p-0"
+          className="w-full rounded-control border border-border-default bg-panel p-0.5 lg:w-auto lg:shrink-0 lg:border-0 lg:bg-transparent lg:p-0"
         />
 
         {/* biome-ignore lint/a11y/useSemanticElements: intentional form with search landmark role */}
         <form
           role="search"
           aria-label={catalog.shell.topNav.searchAriaLabel}
-          className="hidden min-w-0 flex-1 items-center gap-2 lg:order-4 lg:flex"
+          className="hidden min-w-0 flex-1 items-center gap-2 lg:flex"
           onSubmit={handleSearchSubmit}
         >
           <div className="flex w-full max-w-md items-center gap-2 rounded-control border border-border-control bg-panel px-2 py-1 focus-within-ring">
@@ -180,7 +177,7 @@ export function TopNav({
           </div>
         </form>
 
-        <div className="order-4 flex w-full flex-wrap items-center gap-1.5 lg:order-5 lg:w-auto lg:shrink-0 lg:flex-nowrap lg:gap-3">
+        <div className="flex w-full flex-wrap items-center gap-1.5 lg:w-auto lg:shrink-0 lg:flex-nowrap lg:gap-3">
           <StatusBadge status={rootStatus} data-testid="topnav-root-status">
             {rotuloRaiz}
           </StatusBadge>
@@ -192,7 +189,7 @@ export function TopNav({
           </StatusBadge>
         </div>
 
-        <div className="order-2 flex shrink-0 items-center gap-1 lg:order-6">
+        <div className="flex flex-wrap items-center gap-1 lg:shrink-0 lg:flex-nowrap">
           <IconButton
             ref={mobileSearchTriggerRef}
             data-testid="topnav-search-toggle"

@@ -304,6 +304,38 @@ describe('TopNav', () => {
       });
     }
   });
+
+  it('usa posicionamento relative abaixo de lg e sticky apenas em lg+ sem classes CSS order-* (SC 2.4.3 / SC 2.4.11)', () => {
+    const { container } = render(<TopNav />);
+    const header = q(container, '[data-slot="top-nav"]');
+    const headerTokens = header.className.split(/\s+/);
+    expect(headerTokens).toContain('relative');
+    expect(headerTokens).toContain('lg:sticky');
+    expect(headerTokens).toContain('lg:top-0');
+    expect(headerTokens).not.toContain('sticky');
+    expect(headerTokens).not.toContain('top-0');
+
+    // Nenhum filho usa utilitários CSS order-* que divirjam da ordem DOM.
+    for (const el of [header, ...header.querySelectorAll('*')]) {
+      const cls = el.getAttribute('class') ?? '';
+      expect(cls).not.toMatch(/(?:^|\s)(?:[a-z]+:)?order-\d+(?:\s|$)/);
+    }
+
+    // Ordem DOM: ModeToggle precede pesquisa, badges e ações à direita.
+    const modeBasic = q(container, '[data-testid="mode-basic"]');
+    const desktopSearch = q(container, '[data-testid="topnav-search"]');
+    const rootStatus = q(container, '[data-testid="topnav-root-status"]');
+    const searchToggle = q(container, '[data-testid="topnav-search-toggle"]');
+    expect(
+      modeBasic.compareDocumentPosition(desktopSearch) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      desktopSearch.compareDocumentPosition(rootStatus) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      rootStatus.compareDocumentPosition(searchToggle) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
 });
 
 describe('SideNav', () => {
