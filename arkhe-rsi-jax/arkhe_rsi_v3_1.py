@@ -559,7 +559,9 @@ def interactive_plot(hist, out_path=None, n_samples=DEFAULT_ENSEMBLE_N,
 
 def prepare_nostr_event(state, key, n_samples=DEFAULT_ENSEMBLE_N,
                         pert=DEFAULT_PERT, mode="trained",
-                        accumulator_hash=None, delta_bundle_digest=None):
+                        accumulator_hash=None, delta_bundle_digest=None,
+                        bundle_header_digest=None, private_key_hex=None,
+                        created_at=None, tags=None):
     rho = density_matrix(state.Lambda, state.B, state.W1, state.b1,
                          state.W2, state.b2, key, n_samples, pert)
     M = membrane(state.I, state.J, state.B, state.W1, state.b1, state.W2, state.b2)
@@ -568,12 +570,17 @@ def prepare_nostr_event(state, key, n_samples=DEFAULT_ENSEMBLE_N,
     v_val = float(visibility(M))
     lr_val = float(eigenvalue_ratio(rho))
     er_val = float(effective_rank(rho))
+    now_dt = datetime.datetime.now(datetime.timezone.utc)
+    ts_iso = now_dt.isoformat().replace("+00:00", "Z")
+    ts_unix = int(now_dt.timestamp()) if created_at is None else int(created_at)
     state_digest = rsi_evidence.compute_nostr_state_digest(
         dim=int(state.dim),
         effective_rank=er_val,
+        lambda_ratio=lr_val,
         mode=mode,
         purity=p_val,
         s_measure=s_val,
+        timestamp=ts_iso,
         version=SCRIPT_VERSION,
         visibility=v_val,
     )
@@ -583,8 +590,7 @@ def prepare_nostr_event(state, key, n_samples=DEFAULT_ENSEMBLE_N,
         "visibility": v_val,
         "lambda_ratio": lr_val,
         "effective_rank": er_val,
-        "timestamp": datetime.datetime.now(datetime.timezone.utc)
-                     .isoformat().replace("+00:00", "Z"),
+        "timestamp": ts_iso,
         "version": SCRIPT_VERSION,
         "dim": int(state.dim),
         "mode": mode,
@@ -595,10 +601,25 @@ def prepare_nostr_event(state, key, n_samples=DEFAULT_ENSEMBLE_N,
         content["accumulator_hash"] = accumulator_hash
     if delta_bundle_digest is not None:
         content["delta_bundle_digest"] = delta_bundle_digest
-    return {
-        "kind": 39000,
-        "content": content,
-    }
+    if bundle_header_digest is not None:
+        content["bundle_header_digest"] = bundle_header_digest
+    privkey = (
+        private_key_hex
+        or os.environ.get("ARKHE_NOSTR_PRIVKEY_HEX")
+        or rsi_evidence.generate_nostr_private_key_hex()
+    )
+    event_tags = (
+        tags
+        if tags is not None
+        else [["d", f"arkhe-rsi:{SCRIPT_VERSION}:{mode}"], ["schema", rsi_evidence.SCHEMA_VERSION]]
+    )
+    return rsi_evidence.sign_nostr_event(
+        content,
+        privkey,
+        created_at=ts_unix,
+        kind=rsi_evidence.NOSTR_KIND_RSI_EVIDENCE,
+        tags=event_tags,
+    )
 
 # ==============================================================================
 # PROVENIENCIA / METADADOS SIDECAR
@@ -759,13 +780,15 @@ def main():
         print(f"     final_accumulator_hash = {bundle['final_accumulator_hash']}")
 
     if args.nostr:
-        c = nostr_ev["content"]
-        print("\n[3] Evento Nostr (kind 39000) [montado localmente, NAO publicado]:")
+        c = rsi_evidence.parse_nostr_content(nostr_ev)
+        print("\n[3] Evento Nostr (kind 39000, NIP-01/BIP-340) [montado localmente, NAO publicado]:")
         for kk in ("s_measure", "purity", "visibility", "lambda_ratio",
                    "effective_rank"):
             print(f"    {kk:14s}= {c[kk]:.6f}")
         print(f"    state_digest  = {c['state_digest']}")
         print(f"    timestamp     = {c['timestamp']}")
+        print(f"    pubkey        = {nostr_ev['pubkey']}")
+        print(f"    event_id      = {nostr_ev['id']}")
 
     if not args.no_plot:
         out_png = os.path.join(args.output, f"arkhe_rsi_v3_1_{args.mode}.png")
