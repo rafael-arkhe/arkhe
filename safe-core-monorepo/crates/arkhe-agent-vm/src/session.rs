@@ -65,12 +65,16 @@ impl PolicyVerifier {
                 SafetyVerdict::Rejected(reason.clone())
             }
         };
-        self.evidence_bus
+        if let Err(err) = self
+            .evidence_bus
             .store(AuditEvidence {
                 invariant_id: FI_A04,
                 verdict,
             })
-            .await;
+            .await
+        {
+            tracing::warn!(aavm_id = %self.aavm_id, error = %err, "failed to record AAVM evidence");
+        }
         safety_verdict
     }
 }

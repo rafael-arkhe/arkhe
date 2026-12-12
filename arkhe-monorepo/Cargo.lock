@@ -616,6 +616,7 @@ dependencies = [
  "nalgebra",
  "reqwest 0.12.28",
  "serde",
+ "subtle",
  "thiserror 1.0.69",
  "tokio",
  "tracing",
