@@ -12,10 +12,9 @@
     let W = w * 2;
     let systemAlpha = 0.3;
 
-    const reducedMotionQuery = global.matchMedia('(prefers-reduced-motion: reduce)');
-    let isPaused = reducedMotionQuery.matches;
+    let isPaused = false;
     let controlsInitialized = false;
-    let pollTimer = null;
+    let a11yController = null;
 
     const config = {
         onInit: null,
@@ -24,16 +23,17 @@
         pollIntervalMs: 2000,
     };
 
-    function updateMotionButton() {
-        const btn = document.getElementById('motion-toggle-btn');
-        if (!btn) return;
-        btn.setAttribute('aria-pressed', String(isPaused));
-        btn.textContent = isPaused ? '▶ Retomar Animação' : '⏸ Pausar Animação';
-    }
-
     function setAnimationPaused(paused) {
-        isPaused = paused;
-        updateMotionButton();
+        const targetPaused = Boolean(paused);
+        if (a11yController) {
+            if (targetPaused) {
+                a11yController.pause('api');
+            } else {
+                a11yController.resume('api');
+            }
+            return;
+        }
+        isPaused = targetPaused;
         if (isPaused) {
             if (typeof global.noLoop === 'function') global.noLoop();
         } else {
@@ -41,20 +41,33 @@
         }
     }
 
-    function initMotionControls() {
+    function initA11yControls() {
         if (controlsInitialized) return;
         controlsInitialized = true;
 
-        updateMotionButton();
-        const motionBtn = document.getElementById('motion-toggle-btn');
-        if (motionBtn) {
-            motionBtn.addEventListener('click', () => setAnimationPaused(!isPaused));
-        }
-        if (typeof reducedMotionQuery.addEventListener === 'function') {
-            reducedMotionQuery.addEventListener('change', (e) => {
-                if (e.matches) setAnimationPaused(true);
+        if (global.ArkheDashboardA11y && typeof global.ArkheDashboardA11y.bootstrap === 'function') {
+            const controllers = global.ArkheDashboardA11y.bootstrap({
+                defaultIntervalMs: config.pollIntervalMs,
+                manageP5: true,
+                onPoll: function () {
+                    if (typeof config.fetchMetrics === 'function') {
+                        config.fetchMetrics();
+                    }
+                },
+                onPauseChange: function (paused) {
+                    isPaused = Boolean(paused);
+                },
             });
+            a11yController = controllers[0] || (
+                typeof global.ArkheDashboardA11y.getController === 'function'
+                    ? global.ArkheDashboardA11y.getController('#a11y-control-bar')
+                    : null
+            );
+            if (a11yController && typeof a11yController.isPaused === 'function') {
+                isPaused = a11yController.isPaused();
+            }
         }
+
         if (typeof config.onInit === 'function') {
             config.onInit();
         }
@@ -62,9 +75,9 @@
 
     function bindDomInit() {
         if (document.readyState === 'loading') {
-            document.addEventListener('DOMContentLoaded', initMotionControls);
+            document.addEventListener('DOMContentLoaded', initA11yControls);
         } else {
-            initMotionControls();
+            initA11yControls();
         }
     }
 
@@ -74,19 +87,27 @@
         if (container) cnv.parent(container);
         global.colorMode(global.HSB);
 
-        if (pollTimer) {
-            clearInterval(pollTimer);
-            pollTimer = null;
+        if (a11yController && typeof a11yController.attachP5 === 'function') {
+            a11yController.attachP5({
+                pause: function () {
+                    isPaused = true;
+                    if (typeof global.noLoop === 'function') global.noLoop();
+                },
+                resume: function () {
+                    isPaused = false;
+                    if (typeof global.loop === 'function') global.loop();
+                },
+                redraw: function () {
+                    if (typeof global.redraw === 'function') global.redraw();
+                },
+            });
+        } else if (isPaused) {
+            if (typeof global.noLoop === 'function') global.noLoop();
+            if (typeof global.redraw === 'function') global.redraw();
         }
-        if (typeof config.fetchMetrics === 'function') {
-            pollTimer = setInterval(config.fetchMetrics, config.pollIntervalMs);
-        }
+
         if (typeof config.onSetup === 'function') {
             config.onSetup();
-        }
-        if (isPaused) {
-            global.noLoop();
-            global.redraw();
         }
     };
 
@@ -114,7 +135,8 @@
                 }
             }
         }
-        if (!isPaused) {
+        const paused = controller ? controller.isPaused() : isPaused;
+        if (!paused) {
             t++;
         }
     };
@@ -139,8 +161,25 @@
             return t;
         },
         isPaused() {
-            return isPaused;
+            return controller ? controller.isPaused() : isPaused;
         },
         setAnimationPaused,
+        getController() {
+            return a11yController;
+        },
+        announceThresholdAlert(value, rules) {
+            const ctrl = a11yController || (
+                global.ArkheDashboardA11y && typeof global.ArkheDashboardA11y.getController === 'function'
+                    ? global.ArkheDashboardA11y.getController('#a11y-control-bar')
+                    : null
+            );
+            if (!ctrl || typeof ctrl.announceThresholdAlert !== 'function') {
+                return false;
+            }
+            const activeRules = Array.isArray(rules) && rules.length
+                ? rules
+                : (global.ArkheDashboardA11y && global.ArkheDashboardA11y.ALERT_PRESETS && global.ArkheDashboardA11y.ALERT_PRESETS.alphaCritical) || [];
+            return ctrl.announceThresholdAlert(value, activeRules);
+        },
     };
 })(window);

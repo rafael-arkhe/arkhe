@@ -61,8 +61,8 @@ pub use rtmr::{
 };
 pub use types::{Digest32, Digest48, ReportData64};
 pub use verifier::{
-    enforce_strict_collateral, select_collateral, CollateralDecision, QuoteVerification,
-    TdxVerifier,
+    enforce_strict_collateral, select_collateral, select_collateral_with_policy,
+    CollateralDecision, CollateralPolicy, QuoteVerification, TdxVerifier,
 };
 
 /// Microseconds since the Unix epoch, or `0` if the system clock is set before

@@ -496,4 +496,67 @@ mod tests {
         // o produtor da prova publica — confere o round-trip.
         assert_eq!(decode_hex(&encode_hex(&proof)).expect("decodifica"), proof);
     }
+
+    // --- verify_consistency: RFC 6962 §2.1.2 -------------------------------
+
+    fn subproof(m: usize, batch: &[Vec<u8>], b: bool) -> Vec<[u8; 32]> {
+        let n = batch.len();
+        if m == n {
+            if b {
+                return Vec::new();
+            }
+            return vec![rfc6962::mth(batch)];
+        }
+        let k = n.next_power_of_two() / 2;
+        if m <= k {
+            let mut p = subproof(m, &batch[..k], b);
+            p.push(rfc6962::mth(&batch[k..]));
+            p
+        } else {
+            let mut p = subproof(m - k, &batch[k..], false);
+            p.push(rfc6962::mth(&batch[..k]));
+            p
+        }
+    }
+
+    fn consistency_proof_bytes(batch: &[Vec<u8>], first_size: usize) -> Vec<u8> {
+        if first_size == 0 || first_size == batch.len() {
+            return Vec::new();
+        }
+        subproof(first_size, batch, true)
+            .into_iter()
+            .flatten()
+            .collect()
+    }
+
+    #[test]
+    fn consistency_proofs_verify_across_all_size_pairs_and_reject_tampering() {
+        let batch = leaves(10);
+        for first in 0..=10usize {
+            let first_root = encode_hex(&merkle_root_from_leaves(&batch[..first]));
+            for second in first..=10usize {
+                let second_root = encode_hex(&merkle_root_from_leaves(&batch[..second]));
+                let proof = consistency_proof_bytes(&batch[..second], first);
+                assert_eq!(
+                    verify_consistency_inner(
+                        first as u64,
+                        second as u64,
+                        &first_root,
+                        &second_root,
+                        &proof
+                    ),
+                    Ok(()),
+                    "consistência RFC 6962 falhou para {first} -> {second}"
+                );
+            }
+        }
+
+        // Tampered root and tampered proof are rejected.
+        let first_root = encode_hex(&merkle_root_from_leaves(&batch[..3]));
+        let second_root = encode_hex(&merkle_root_from_leaves(&batch[..7]));
+        let mut proof = consistency_proof_bytes(&batch[..7], 3);
+        assert!(verify_consistency_inner(3, 7, &first_root, &first_root, &proof).is_err());
+        proof[0] ^= 0x01;
+        assert!(verify_consistency_inner(3, 7, &first_root, &second_root, &proof).is_err());
+    }
 }

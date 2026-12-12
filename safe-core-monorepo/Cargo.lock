@@ -275,6 +275,7 @@ dependencies = [
  "arkhe-l10n",
  "arkhe-verify",
  "clap",
+ "serde",
  "serde_json",
  "tempfile",
 ]
@@ -619,6 +620,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "arkhe-core",
+ "arkhe-crypto-pqc",
  "arkhe-l10n",
  "arkhe-tee",
  "arkhe-verify-primitives",
@@ -632,9 +634,11 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "tempfile",
  "thiserror 1.0.69",
  "tokio",
  "tracing",
+ "zeroize",
 ]
 
 [[package]]

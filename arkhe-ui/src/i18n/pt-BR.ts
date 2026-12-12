@@ -354,13 +354,50 @@ export const PT_BR: MessageCatalog = {
       tamperFailedError: 'Não foi possível adulterar o recibo alvo neste pacote.',
       tamperButton: 'Simular alteração de 1 byte',
       restoreButton: 'Restaurar pacote original',
+      restoreDemoButton: 'Restaurar pacote de demonstração',
+      multiFileNotice: (loadedName: string, ignoredCount: number) =>
+        `${loadedName} carregado. ${
+          ignoredCount === 1
+            ? '1 arquivo extra foi ignorado'
+            : `${ignoredCount} arquivos extras foram ignorados`
+        } porque apenas um pacote .ovb pode ser verificado por vez.`,
+      errorDetailsAriaLabel: 'Detalhes técnicos — verificação .ovb',
       metadataTitle: 'Metadados Criptográficos',
       metadataBundleId: 'Identificador do pacote',
       metadataAlgorithm: 'Algoritmo',
       metadataMmrRoot: 'Raiz MMR',
+      metadataComputedMmrRoot: 'Raiz MMR calculada',
+      metadataComputedMmrMismatch: 'divergente',
+      metadataWasmDigest: 'Resumo WASM',
+      metadataPolicyDigest: 'Resumo da política',
+      metadataFormatVersion: 'Versão do formato',
+      metadataReceiptCount: 'Quantidade de recibos',
+      metadataArchiveBytes: 'Tamanho do pacote',
       metadataReceipts: 'Recibos',
       metadataReceiptsVerified: (count: number) => `${count} verificados`,
       openTamperLabLink: 'Testar detecção no Laboratório de Adulteração →',
+      expandAllButton: 'Expandir tudo',
+      collapseAllButton: 'Recolher tudo',
+      copyJsonButton: 'Copiar JSON',
+      copyJsonCopied: 'Copiado',
+      exportJsonButton: 'Exportar JSON',
+      jsonCopiedAnnouncement: 'Relatório JSON de verificação copiado para a área de transferência.',
+      jsonExportedAnnouncement: (filename: string) =>
+        `Relatório de verificação exportado como ${filename}.`,
+      copyFailedAnnouncement: 'Não foi possível copiar o valor para a área de transferência.',
+      checkPassed: 'confere',
+      checkFailed: 'falhou',
+      noChecksInPhase: 'Nenhum passo individual registrado nesta fase.',
+      receiptsSectionSummary: (shown: number, total: number) =>
+        `Exibindo ${shown} de ${total} recibos`,
+      receiptsFailedOnlyLabel: 'Somente falhas',
+      receiptsAllPassedEmpty: 'Todos os recibos passaram na verificação.',
+      receiptExpectedLabel: 'Esperado',
+      receiptActualLabel: 'Obtido',
+      copyDigestAriaLabel: (label: string) => `Copiar ${label}`,
+      copiedAnnouncement: (label: string) => `${label} copiado para a área de transferência.`,
+      revealFullValueAriaLabel: (label: string) => `Exibir valor completo de ${label}`,
+      hideFullValueAriaLabel: (label: string) => `Ocultar valor completo de ${label}`,
       invalidFileError: 'Selecione um arquivo .ovb ou .zip válido (máx. 32 MB).',
       legacySubtitle: 'SHA-256 · Ed25519 · RFC 6962 · Quórum',
     },
@@ -410,6 +447,29 @@ export const PT_BR: MessageCatalog = {
     importErrors: {
       fileTooLarge: (fileName: string) => `O arquivo "${fileName}" excede o limite de 5 MB.`,
       readFailed: (fileName: string) => `Não foi possível ler o arquivo "${fileName}".`,
+    },
+    picker: {
+      profileLabel: 'Perfil de raiz de confiança',
+      builtInBadge: 'Predefinido · Somente leitura',
+      customBadge: 'Personalizado',
+      importButton: 'Importar .json',
+      exportButton: 'Exportar .json',
+      renameButton: 'Renomear',
+      deleteButton: 'Excluir',
+      saveAsProfileButton: 'Salvar como perfil',
+      updateProfileButton: 'Atualizar perfil',
+      saveButton: 'Salvar',
+      cancelButton: 'Cancelar',
+      profileNameLabel: 'Nome do perfil',
+      profileNamePlaceholder: 'Ex.: Chaves da Equipe de Auditoria',
+      validatingKeys: 'Validando chaves…',
+      validKeysCount: (count: number) =>
+        count === 1 ? '1 chave Ed25519 válida' : `${count} chaves Ed25519 válidas`,
+      invalidTrustRoot: 'Raiz de confiança inválida',
+      importValidationFailed: 'O arquivo importado não é uma raiz de confiança Ed25519 válida.',
+      emptyNameError: 'Informe um nome para o perfil.',
+      dropzoneSavePrompt: (suggestedName: string) =>
+        `Raiz de confiança carregada de "${suggestedName}". Salve localmente para reutilizar entre sessões.`,
     },
   },
   errors: {
@@ -465,6 +525,32 @@ export const PT_BR: MessageCatalog = {
       unknown: {
         summary: 'A verificação da atestação não pôde ser concluída.',
         hint: 'Verifique os dados inseridos ou consulte os detalhes técnicos abaixo.',
+      },
+    },
+    ovb: {
+      fileEmpty: {
+        summary: 'O arquivo .ovb selecionado está vazio.',
+        hint: 'Selecione um arquivo .ovb ou .zip não vazio (máx. 32 MB) ou restaure o pacote de demonstração para testar a verificação.',
+      },
+      fileTooLarge: {
+        summary: 'O arquivo .ovb selecionado excede o limite de 32 MB.',
+        hint: 'Escolha um arquivo .ovb ou .zip menor (até 32 MB) ou restaure o pacote de demonstração para testar a verificação.',
+      },
+      invalidArchive: {
+        summary: 'O arquivo enviado não é um pacote .ovb válido.',
+        hint: 'Confirme que o arquivo é um pacote .ovb ou .zip não modificado (máx. 32 MB) ou restaure o pacote de demonstração para testar a verificação.',
+      },
+      readFailed: {
+        summary: 'Não foi possível ler o arquivo .ovb selecionado.',
+        hint: 'Verifique as permissões de leitura do arquivo e tente carregá-lo novamente, ou restaure o pacote de demonstração.',
+      },
+      tamperFailed: {
+        summary: 'Não foi possível simular a adulteração neste pacote .ovb.',
+        hint: 'Verifique se o pacote contém recibos AFiR válidos ou restaure o pacote de demonstração para testar a detecção de adulteração.',
+      },
+      unknown: {
+        summary: 'Não foi possível verificar o pacote .ovb.',
+        hint: 'Consulte os detalhes técnicos abaixo, carregue outro arquivo .ovb ou restaure o pacote de demonstração.',
       },
     },
     gguf: {

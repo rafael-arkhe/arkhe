@@ -12,7 +12,7 @@ import initVerifyGlue, {
   validate_trust_root,
   verify_attestation,
   verify_ovb_bundle,
-} from '../../../safe-core-monorepo/crates/arkhe-verify-wasm/pkg-web/arkhe_verify_wasm.js';
+} from '@arkhe/verify-wasm';
 import {
   formatWorkerError,
   parseOvbReport,

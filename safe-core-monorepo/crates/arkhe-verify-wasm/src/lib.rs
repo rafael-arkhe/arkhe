@@ -48,7 +48,6 @@
 #![warn(missing_docs)]
 
 pub mod attestation;
-pub mod blake3_hash;
 pub mod cbor;
 pub mod encoding;
 pub mod error;
@@ -84,10 +83,11 @@ pub use mmr::{
     verify_mmr_inclusion_v2_inner,
 };
 pub use ovb::{
-    build_demo_ovb_bundle, tamper_ovb_receipt_byte_inner, verify_ovb_bundle_inner, OvbCheckReport,
-    OvbMetadata, OvbPhaseReport, OvbReceiptSummary, OvbVerificationReport,
+    build_demo_ovb_bundle, build_ovb_bundle_with_signer, tamper_ovb_receipt_byte_inner,
+    verify_ovb_bundle_inner, verify_ovb_bundle_with_trust_root_inner, OvbArtifactSpec,
+    OvbBundleSpec, OvbCheckReport, OvbMetadata, OvbPhaseReport, OvbPolicySpec, OvbReceiptSpec,
+    OvbReceiptSummary, OvbVerificationReport,
 };
-pub use pqc::{verify_mldsa65_inner, ML_DSA_65_SIG_LEN};
 pub use quorum::{
     check_witness_quorum_count, count_valid_witnesses, count_valid_witnesses_for_suite,
     verify_witness_quorum_for_suite_inner, verify_witness_quorum_inner, QUORUM_MIN,

@@ -14,6 +14,7 @@ anyhow = "1.0"
 arkhe-l10n = { path = "../arkhe-l10n" }
 arkhe-verify = { path = "../arkhe-verify" }
 clap = { workspace = true, features = ["derive"] }
+serde = { workspace = true }
 serde_json = { workspace = true }
 
 [dev-dependencies]
