@@ -485,6 +485,7 @@ export function UpdatesPanel() {
             type="button"
             variant="primary"
             data-testid="btn-check-updates"
+            aria-busy={isChecking ? 'true' : 'false'}
             disabled={isChecking || isInstalling}
             onClick={() => {
               void handleCheckForUpdates();
@@ -509,7 +510,11 @@ export function UpdatesPanel() {
         </div>
 
         {isChecking && (
-          <div className="app-progress-bar" aria-hidden="true">
+          <div
+            className="app-progress-bar"
+            role="progressbar"
+            aria-label={updatesCard.checkingHint}
+          >
             <div className="app-progress-bar__indicator" />
           </div>
         )}
@@ -519,11 +524,13 @@ export function UpdatesPanel() {
       {effectiveResult !== null && effectiveResult.kind === 'available' && (
         <section
           className={`ovb-card app-result-card ${isChecking ? 'app-result-card--stale' : ''}`}
+          data-stale={isChecking ? 'true' : undefined}
           data-testid="update-result-available"
         >
           <div className="ovb-card__header">
             <h2 className="ovb-card__title">{updateResultCard.availableTitle}</h2>
             <div className="app-result__badges">
+              {isChecking && <Badge status="pending">{updatesCard.staleBadge}</Badge>}
               <span
                 className="ovb-pill ovb-pill--brand"
                 data-testid="update-available-version-badge"

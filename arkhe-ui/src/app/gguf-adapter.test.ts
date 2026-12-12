@@ -429,5 +429,74 @@ describe('parseModelAttestationReport', () => {
     expect(
       parseModelAttestationReport({ ...RELATORIO_LIGADO_VALIDO, attestation: null }),
     ).toBeNull();
+    expect(
+      parseModelAttestationReport({ ...RELATORIO_LIGADO_VALIDO, binding_mode: 'invalid_mode' }),
+    ).toBeNull();
+  });
+
+  it('valida binding_mode full_payload e streaming_digest', () => {
+    const full = parseModelAttestationReport({
+      ...RELATORIO_LIGADO_VALIDO,
+      binding_mode: 'full_payload',
+    });
+    expect(full?.binding_mode).toBe('full_payload');
+
+    const streaming = parseModelAttestationReport({
+      ...RELATORIO_LIGADO_VALIDO,
+      payload_is_model: false,
+      binding_mode: 'streaming_digest',
+    });
+    expect(streaming?.binding_mode).toBe('streaming_digest');
+    expect(streaming?.payload_is_model).toBe(false);
+  });
+});
+
+describe('parseInspection metadata fields', () => {
+  it('aceita metadata_entries, metadata_truncated e metadata_error válidos', () => {
+    const parsed = parseInspection({
+      path: CAMINHO,
+      bytes: 4096,
+      digest_hex: 'aa'.repeat(32),
+      header: {
+        ok: true,
+        magic_ok: true,
+        available_bytes: 4096,
+        version: 3,
+        tensor_count: 10,
+        metadata_kv_count: 2,
+        error: null,
+      },
+      metadata_entries: [
+        { key: 'general.architecture', value_type: 'string', value: 'llama', truncated: false },
+        { key: 'llama.context_length', value_type: 'uint32', value: '8192', truncated: false },
+      ],
+      metadata_truncated: true,
+      metadata_error: null,
+    });
+    expect(parsed).not.toBeNull();
+    expect(parsed?.metadata_entries).toHaveLength(2);
+    expect(parsed?.metadata_truncated).toBe(true);
+    expect(parsed?.metadata_error).toBeNull();
+  });
+
+  it('recusa metadata_entries ou metadata_truncated malformados', () => {
+    const base = {
+      path: CAMINHO,
+      bytes: 28,
+      digest_hex: 'aa'.repeat(32),
+      header: {
+        ok: true,
+        magic_ok: true,
+        available_bytes: 28,
+        version: 3,
+        tensor_count: 1,
+        metadata_kv_count: 1,
+        error: null,
+      },
+    };
+    expect(parseInspection({ ...base, metadata_entries: 'not-array' })).toBeNull();
+    expect(parseInspection({ ...base, metadata_entries: [{ key: 123 }] })).toBeNull();
+    expect(parseInspection({ ...base, metadata_truncated: 'yes' })).toBeNull();
+    expect(parseInspection({ ...base, metadata_error: 42 })).toBeNull();
   });
 });
