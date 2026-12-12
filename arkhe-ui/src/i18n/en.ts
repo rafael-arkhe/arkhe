@@ -365,6 +365,12 @@ export const EN: MessageCatalog = {
       tamperFailedError: 'Could not tamper with the target receipt in this bundle.',
       tamperButton: 'Simulate 1-byte change',
       restoreButton: 'Restore original bundle',
+      restoreDemoButton: 'Restore demo bundle',
+      multiFileNotice: (loadedName: string, ignoredCount: number) =>
+        `Loaded ${loadedName}. ${ignoredCount} ${
+          ignoredCount === 1 ? 'extra file was' : 'extra files were'
+        } ignored because only one .ovb bundle can be verified at a time.`,
+      errorDetailsAriaLabel: 'Technical details — .ovb verification',
       metadataTitle: 'Cryptographic Metadata',
       metadataBundleId: 'Bundle ID',
       metadataAlgorithm: 'Algorithm',
@@ -450,6 +456,71 @@ export const EN: MessageCatalog = {
       fileTooLarge: (fileName: string) => `File "${fileName}" exceeds the 5 MB limit.`,
       readFailed: (fileName: string) => `Could not read file "${fileName}".`,
     },
+    topbar: {
+      pillLabel: (profileName: string) => `Trust root: ${profileName}`,
+      pillAriaLabel: (profileName: string) => `Manage trust root profiles (active: ${profileName})`,
+    },
+    summaryBar: {
+      label: 'Active trust root:',
+      validKeys: (keyCount: number) =>
+        keyCount === 1 ? '1 valid Ed25519 key' : `${keyCount} valid Ed25519 keys`,
+      invalidProfile: 'Invalid trust root JSON',
+      validating: 'Validating keys…',
+      manageButton: 'Manage profiles',
+    },
+    drawer: {
+      title: 'Trust Root Profiles',
+      subtitle: 'Stored locally in your browser with zero network calls.',
+      closeAriaLabel: 'Close trust root profiles drawer',
+      ovbScopeNote:
+        'Offline .ovb bundles verify against embedded bundle roots. The active profile below applies to legacy JSON attestation verification.',
+      importButton: 'Import .json',
+      importInputAriaLabel: 'Import trust root JSON file',
+      newProfileButton: 'New profile',
+      builtInSectionTitle: 'Built-in presets',
+      readOnlyBadge: 'Read-only',
+      customSectionTitle: 'Custom profiles',
+      savedCount: (count: number) => `${count} saved`,
+      emptyCustomMessage:
+        'No custom profiles saved yet. Import a .json file or create a new profile.',
+      keyCount: (count: number) => (count === 1 ? '1 key' : `${count} keys`),
+      activeWithKeys: (keyCount: number) =>
+        keyCount === 1 ? 'Active · 1 valid Ed25519 key' : `Active · ${keyCount} valid Ed25519 keys`,
+      activeInvalid: 'Active · Invalid JSON',
+      activeValidating: 'Active · Validating…',
+      useProfileButton: 'Use profile',
+      editJsonButton: 'Edit JSON',
+      renameButton: 'Rename',
+      exportButton: 'Export .json',
+      deleteButton: 'Delete',
+      fingerprintsLabel: 'Ed25519 key fingerprints',
+      noFingerprints: 'No keys in this trust root.',
+      editor: {
+        createTitle: 'New custom profile',
+        importTitle: 'Review imported profile',
+        editTitle: (profileName: string) => `Edit JSON · ${profileName}`,
+        nameLabel: 'Profile name',
+        namePlaceholder: 'e.g. Audit Team Keys',
+        descriptionLabel: 'Description (optional)',
+        descriptionPlaceholder: 'Short note about these witness keys',
+        jsonLabel: 'Trust root JSON (Ed25519 hex public keys)',
+        jsonPlaceholder: '["<64-char hex Ed25519 public key>"]',
+        validationPending: 'Validating with local WASM verifier…',
+        validationUnavailable: 'Local WASM verifier is not ready yet.',
+        validationValid: (keyCount: number) =>
+          keyCount === 1 ? 'Valid · 1 Ed25519 key' : `Valid · ${keyCount} Ed25519 keys`,
+        validationInvalidPrefix: 'Validation error:',
+        nameRequiredError: 'Enter a profile name before saving.',
+        saveButton: 'Save changes',
+        saveAndActivateButton: 'Save and use profile',
+        cancelButton: 'Cancel',
+      },
+      rename: {
+        inputAriaLabel: 'New profile name',
+        saveButton: 'Save',
+        cancelButton: 'Cancel',
+      },
+    },
     picker: {
       profileLabel: 'Trust root profile',
       builtInBadge: 'Built-in · Read-only',
@@ -524,6 +595,32 @@ export const EN: MessageCatalog = {
       unknown: {
         summary: 'Attestation verification could not be completed.',
         hint: 'Check the entered data or inspect the technical details below.',
+      },
+    },
+    ovb: {
+      fileEmpty: {
+        summary: 'The selected .ovb file is empty.',
+        hint: 'Select a non-empty .ovb or .zip archive (max 32 MB), or restore the demo bundle to test verification.',
+      },
+      fileTooLarge: {
+        summary: 'The selected .ovb file exceeds the 32 MB size limit.',
+        hint: 'Choose a smaller .ovb or .zip archive (up to 32 MB), or restore the demo bundle to test verification.',
+      },
+      invalidArchive: {
+        summary: 'The uploaded file is not a valid .ovb bundle.',
+        hint: 'Confirm the file is an unmodified .ovb or .zip archive (max 32 MB), or restore the demo bundle to test verification.',
+      },
+      readFailed: {
+        summary: 'Could not read the selected .ovb file.',
+        hint: 'Check file read permissions and try loading the file again, or restore the demo bundle.',
+      },
+      tamperFailed: {
+        summary: 'Could not simulate tampering on this .ovb bundle.',
+        hint: 'Ensure the bundle contains valid AFiR receipts, or restore the demo bundle to test tamper detection.',
+      },
+      unknown: {
+        summary: 'Could not verify the .ovb bundle.',
+        hint: 'Inspect the technical details below, load another .ovb file, or restore the demo bundle.',
       },
     },
     gguf: {

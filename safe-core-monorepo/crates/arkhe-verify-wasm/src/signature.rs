@@ -1,8 +1,5 @@
 //! §2.1 — `verify_signature`: Ed25519 e ML-DSA-65 conferidos contra um trust root.
 
-use arkhe_verify_primitives::ml_dsa_65::{
-    verify_ml_dsa_65, MlDsa65Error, ML_DSA_65_SIGNATURE_LEN as PRIMITIVE_ML_DSA_65_SIGNATURE_LEN,
-};
 use arkhe_verify_primitives::signature::{
     verify_ed25519_strict, verify_ml_dsa_65_with_context_bytes, SignatureError,
     ED25519_SIGNATURE_LEN as PRIMITIVE_SIGNATURE_LEN,
@@ -52,6 +49,19 @@ impl CryptoSuite {
         match self {
             Self::V1Classic => "v1-classic",
             Self::V2Pqc => "v2-pqc",
+        }
+    }
+}
+
+fn map_signature_error(err: SignatureError) -> VerifyError {
+    match err {
+        SignatureError::InvalidPublicKey => VerifyError::InvalidPublicKey,
+        SignatureError::WeakPublicKey
+        | SignatureError::UnregisteredContext
+        | SignatureError::InvalidSignature => VerifyError::InvalidSignature,
+        SignatureError::WrongPublicKeyLength { expected, actual }
+        | SignatureError::WrongSignatureLength { expected, actual } => {
+            VerifyError::WrongLength { expected, actual }
         }
     }
 }

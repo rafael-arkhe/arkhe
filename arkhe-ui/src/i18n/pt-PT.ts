@@ -368,6 +368,14 @@ export const PT_PT: MessageCatalog = {
       tamperFailedError: 'Não foi possível adulterar o recibo alvo neste pacote.',
       tamperButton: 'Simular alteração de 1 byte',
       restoreButton: 'Restaurar pacote original',
+      restoreDemoButton: 'Restaurar pacote de demonstração',
+      multiFileNotice: (loadedName: string, ignoredCount: number) =>
+        `${loadedName} carregado. ${
+          ignoredCount === 1
+            ? '1 ficheiro extra foi ignorado'
+            : `${ignoredCount} ficheiros extras foram ignorados`
+        } porque apenas um pacote .ovb pode ser verificado de cada vez.`,
+      errorDetailsAriaLabel: 'Detalhes técnicos — verificação .ovb',
       metadataTitle: 'Metadados Criptográficos',
       metadataBundleId: 'Identificador do pacote',
       metadataAlgorithm: 'Algoritmo',
@@ -454,6 +462,74 @@ export const PT_PT: MessageCatalog = {
       fileTooLarge: (fileName: string) => `O ficheiro "${fileName}" excede o limite de 5 MB.`,
       readFailed: (fileName: string) => `Não foi possível ler o ficheiro "${fileName}".`,
     },
+    topbar: {
+      pillLabel: (profileName: string) => `Raiz de confiança: ${profileName}`,
+      pillAriaLabel: (profileName: string) =>
+        `Gerir perfis de raiz de confiança (activo: ${profileName})`,
+    },
+    summaryBar: {
+      label: 'Raiz de confiança activa:',
+      validKeys: (keyCount: number) =>
+        keyCount === 1 ? '1 chave Ed25519 válida' : `${keyCount} chaves Ed25519 válidas`,
+      invalidProfile: 'JSON de raiz de confiança inválido',
+      validating: 'A validar chaves…',
+      manageButton: 'Gerir perfis',
+    },
+    drawer: {
+      title: 'Perfis de Raiz de Confiança',
+      subtitle: 'Guardados localmente no seu navegador sem qualquer pedido de rede.',
+      closeAriaLabel: 'Fechar painel de perfis de raiz de confiança',
+      ovbScopeNote:
+        'Pacotes .ovb offline verificam contra raízes incorporadas no próprio pacote. O perfil activo abaixo aplica-se à verificação de atestações JSON legadas.',
+      importButton: 'Importar .json',
+      importInputAriaLabel: 'Importar ficheiro JSON de raiz de confiança',
+      newProfileButton: 'Novo perfil',
+      builtInSectionTitle: 'Predefinições integradas',
+      readOnlyBadge: 'Só de leitura',
+      customSectionTitle: 'Perfis personalizados',
+      savedCount: (count: number) => (count === 1 ? '1 guardado' : `${count} guardados`),
+      emptyCustomMessage:
+        'Ainda não existem perfis personalizados guardados. Importe um ficheiro .json ou crie um novo perfil.',
+      keyCount: (count: number) => (count === 1 ? '1 chave' : `${count} chaves`),
+      activeWithKeys: (keyCount: number) =>
+        keyCount === 1
+          ? 'Activo · 1 chave Ed25519 válida'
+          : `Activo · ${keyCount} chaves Ed25519 válidas`,
+      activeInvalid: 'Activo · JSON inválido',
+      activeValidating: 'Activo · A validar…',
+      useProfileButton: 'Usar perfil',
+      editJsonButton: 'Editar JSON',
+      renameButton: 'Renomear',
+      exportButton: 'Exportar .json',
+      deleteButton: 'Eliminar',
+      fingerprintsLabel: 'Impressões digitais das chaves Ed25519',
+      noFingerprints: 'Nenhuma chave nesta raiz de confiança.',
+      editor: {
+        createTitle: 'Novo perfil personalizado',
+        importTitle: 'Rever perfil importado',
+        editTitle: (profileName: string) => `Editar JSON · ${profileName}`,
+        nameLabel: 'Nome do perfil',
+        namePlaceholder: 'Ex.: Chaves da Equipa de Auditoria',
+        descriptionLabel: 'Descrição (opcional)',
+        descriptionPlaceholder: 'Nota breve sobre estas chaves de testemunhas',
+        jsonLabel: 'JSON da raiz de confiança (chaves públicas Ed25519 em hex)',
+        jsonPlaceholder: '["<chave pública Ed25519 de 64 caracteres hex>"]',
+        validationPending: 'A validar com o verificador WASM local…',
+        validationUnavailable: 'O verificador WASM local ainda não está pronto.',
+        validationValid: (keyCount: number) =>
+          keyCount === 1 ? 'Válido · 1 chave Ed25519' : `Válido · ${keyCount} chaves Ed25519`,
+        validationInvalidPrefix: 'Erro de validação:',
+        nameRequiredError: 'Indique um nome para o perfil antes de guardar.',
+        saveButton: 'Guardar alterações',
+        saveAndActivateButton: 'Guardar e usar perfil',
+        cancelButton: 'Cancelar',
+      },
+      rename: {
+        inputAriaLabel: 'Novo nome do perfil',
+        saveButton: 'Guardar',
+        cancelButton: 'Cancelar',
+      },
+    },
     picker: {
       profileLabel: 'Perfil de raiz de confiança',
       builtInBadge: 'Predefinido · Só de leitura',
@@ -531,6 +607,32 @@ export const PT_PT: MessageCatalog = {
       unknown: {
         summary: 'A verificação da atestação não pôde ser concluída.',
         hint: 'Verifique os dados introduzidos ou consulte os detalhes técnicos abaixo.',
+      },
+    },
+    ovb: {
+      fileEmpty: {
+        summary: 'O ficheiro .ovb seleccionado está vazio.',
+        hint: 'Seleccione um ficheiro .ovb ou .zip não vazio (máx. 32 MB) ou restaure o pacote de demonstração para testar a verificação.',
+      },
+      fileTooLarge: {
+        summary: 'O ficheiro .ovb seleccionado excede o limite de 32 MB.',
+        hint: 'Escolha um ficheiro .ovb ou .zip mais pequeno (até 32 MB) ou restaure o pacote de demonstração para testar a verificação.',
+      },
+      invalidArchive: {
+        summary: 'O ficheiro enviado não é um pacote .ovb válido.',
+        hint: 'Confirme que o ficheiro é um pacote .ovb ou .zip não modificado (máx. 32 MB) ou restaure o pacote de demonstração para testar a verificação.',
+      },
+      readFailed: {
+        summary: 'Não foi possível ler o ficheiro .ovb seleccionado.',
+        hint: 'Verifique as permissões de leitura do ficheiro e tente carregá-lo novamente, ou restaure o pacote de demonstração.',
+      },
+      tamperFailed: {
+        summary: 'Não foi possível simular a adulteração neste pacote .ovb.',
+        hint: 'Verifique se o pacote contém recibos AFiR válidos ou restaure o pacote de demonstração para testar a detecção de adulteração.',
+      },
+      unknown: {
+        summary: 'Não foi possível verificar o pacote .ovb.',
+        hint: 'Consulte os detalhes técnicos abaixo, carregue outro ficheiro .ovb ou restaure o pacote de demonstração.',
       },
     },
     gguf: {

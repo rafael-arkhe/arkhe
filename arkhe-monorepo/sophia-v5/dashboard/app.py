@@ -25,6 +25,7 @@ app = Flask(__name__)
 # --- Assets compartilhados de acessibilidade (read-only allowlist) ---
 SHARED_WEB_DIR = Path(__file__).resolve().parents[2] / "web" / "shared"
 ALLOWED_SHARED_ASSETS = frozenset({
+    "dashboard_tokens.css",
     "dashboard_a11y_controls.js",
     "dashboard_a11y_controls.css",
 })
