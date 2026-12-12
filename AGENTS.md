@@ -102,6 +102,7 @@ cd arkhe-ui
 npm ci
 npm run lint
 npm run format:check
+npm run build:wasm
 npm run typecheck
 npx vitest run --coverage
 npm run build-storybook
@@ -115,7 +116,7 @@ cd arkhe-ui
 npm run format
 ```
 
-Nota: `npm run typecheck` valida tanto `arkhe-ui/tsconfig.json` quanto `arkhe-ui/tsconfig.node.json`. A verificação de `tsconfig.json` exige o artefato `pkg-web` de `arkhe-verify-wasm` compilado a partir de `safe-core-monorepo` (veja `.github/workflows/arkhe-ui-ci.yml`).
+Nota: `npm run typecheck` valida tanto `arkhe-ui/tsconfig.json` quanto `arkhe-ui/tsconfig.node.json`. A verificação de `tsconfig.json` exige o artefato `pkg-web` de `arkhe-verify-wasm` compilado a partir de `safe-core-monorepo` via `npm run build:wasm` (veja `.github/workflows/arkhe-ui-ci.yml`).
 
 ### Testes Rust do Tauri (`arkhe-ui/src-tauri`)
 
@@ -361,16 +362,22 @@ python -m pytest \
   tests/test_vector_theosis_1091_1.py
 ```
 
-Verificação completa agendada / `main` (`optional-ml-tests`, bloqueante em `push` para `main`, `schedule` noturno e `workflow_dispatch`; código de saída `5` indica pulo via `pytest.importorskip`):
+Verificação completa agendada / `main` (`optional-ml-tests`, em modo *fail-closed* em `push` para `main`, `schedule` noturno e `workflow_dispatch`; código de saída `5` indica que todos os testes da suíte foram pulados via `pytest.importorskip`):
 
 ```bash
-python -m pytest \
+for suite in \
   tests/test_arkhe_rsi_jax.py \
   tests/test_cathedral_integration_full.py \
   tests/test_dkes_ntt.py \
   tests/test_plastic_zkagi_v5.py \
   tests/test_wormgraph_50.py \
-  tests/test_zkagi_pipeline.py
+  tests/test_zkagi_pipeline.py; do
+  python -m pytest "$suite"
+  rc=$?
+  if [[ "$rc" -ne 0 && "$rc" -ne 5 ]]; then
+    exit "$rc"
+  fi
+done
 ```
 
 ### 10. Interface Web (`arkhe-ui`)
