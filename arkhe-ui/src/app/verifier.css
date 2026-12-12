@@ -500,7 +500,7 @@
 }
 
 .ovb-dropzone {
-  border: 1px dashed var(--border-strong);
+  border: 1px dashed var(--border-control);
   background-color: var(--surface);
   border-radius: 0.625rem;
   padding: 1.25rem;
