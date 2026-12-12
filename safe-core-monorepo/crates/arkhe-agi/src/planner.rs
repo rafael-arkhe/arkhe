@@ -1,29 +1,19 @@
-//! Deterministic sentence splitting — **not** an LLM planner.
+//! Task planning and deterministic sentence splitting.
 //!
-//! [`decompose`] turns one input into an ordered [`Plan`] of steps, and
-//! `AgiCoordinator::process_planned` runs each step through the full
-//! `process()` cycle. The number of steps decides how many safety checks,
-//! inference calls, evidence records, and memory entries an input produces,
-//! so it is a decision worth being explicit about.
+//! [`TaskPlanner`] abstracts how `AgiCoordinator::process_planned` decomposes
+//! one input into an ordered [`Plan`] of [`PlanStep`] items before executing
+//! each step through `process()`.
 //!
-//! # Why this is not the model's job
+//! Two implementations ship out of the box:
 //!
-//! The coordinator *has* an inference engine and could ask it to decompose
-//! the input. It deliberately does not:
+//! - [`SentencePlanner`] (the default): wraps [`decompose`], a synchronous,
+//!   total, deterministic sentence-boundary splitter. A single sentence
+//!   produces one step, and the same input always yields the same plan.
+//! - [`LlmTaskPlanner`]: prompts an [`InferenceEngine`](arkhe_inference::InferenceEngine)
+//!   for a JSON array of structured steps (with optional `rationale`) and falls
+//!   back to a single step on inference or parse failure.
 //!
-//! - **The plan exists before any inference happens.** `process_planned`
-//!   decomposes first, then processes each step; there is no turn to ask
-//!   about yet, and asking would consume a turn of its own.
-//! - **The plan decides how many records get written.** Handing that to a
-//!   sampling engine would make the shape of the evidence chain depend on a
-//!   non-deterministic call: the same input could produce one provenance
-//!   record today and four tomorrow, and nothing in the chain would say
-//!   which run it was.
-//! - **A wrong plan is cheap to see and cheap to fix.** Every step is its
-//!   own fully-attested turn with its own hash, so a bad split is visible in
-//!   the provenance graph instead of being buried inside one opaque record.
-//!
-//! # What it actually does
+//! # How [`decompose`] works
 //!
 //! A step ends after a run of `.`, `!`, or `?` that is followed by
 //! whitespace or by the end of the input. The punctuation stays attached to
@@ -33,21 +23,10 @@
 //! indistinguishable from calling `process` directly — which is what makes
 //! `"hello arkhe"` decompose to exactly one step.
 //!
-//! Two consequences of there being no abbreviation list and no corpus:
-//!
-//! - a `.` inside a token is not a boundary (it is not followed by
-//!   whitespace), so `"1.0 is out"` and `"pi is 3.14"` are single steps;
-//! - an abbreviation that ends a token *is* a boundary, so
-//!   `"Dr. Smith arrived."` splits into `"Dr."` and `"Smith arrived."`. The
-//!   fix for that is more steps, not a bigger abbreviation list: `decompose`
-//!   is total and deterministic, and never fails.
-//!
 //! Empty input, and input that is nothing but whitespace, decompose to a
 //! plan with **no steps**: there is nothing to ask, and `process_planned`
 //! therefore returns `Ok(vec![])` having recorded no turn — rather than
-//! fabricating a turn from an empty question. Punctuation by itself (`"..."`)
-//! is not blank, so it does become a step; the rule is "no words, no step"
-//! only for input that trims away completely.
+//! fabricating a turn from an empty question.
 //!
 //! ```
 //! use arkhe_agi::planner::decompose;
@@ -63,6 +42,14 @@
 //! assert!(decompose("   \n ").steps.is_empty());
 //! ```
 
+use arkhe_inference::{InferenceEngine, InferenceRequest};
+use serde::Deserialize;
+use std::sync::Arc;
+use tracing::warn;
+
+/// Default system prompt used by [`LlmTaskPlanner`] to request a structured JSON plan.
+const DEFAULT_PLANNER_PROMPT: &str = "You are a task planner. Decompose the user request into an ordered JSON array of executable steps. Respond ONLY with a JSON array of strings or objects of the form {\"text\": \"...\", \"rationale\": \"...\"}. Do not split sentences on abbreviations such as \"Dr.\".";
+
 /// One step of a [`Plan`]: the text handed to `AgiCoordinator::process`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlanStep {
@@ -70,6 +57,26 @@ pub struct PlanStep {
     /// sentence-ending punctuation kept — the coordinator passes this
     /// verbatim as a `process()` input.
     pub text: String,
+    /// Optional rationale explaining why this step is included in the plan.
+    pub rationale: Option<String>,
+}
+
+impl PlanStep {
+    /// Creates a [`PlanStep`] with no rationale.
+    pub fn new(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            rationale: None,
+        }
+    }
+
+    /// Creates a [`PlanStep`] with an explicit rationale.
+    pub fn with_rationale(text: impl Into<String>, rationale: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            rationale: Some(rationale.into()),
+        }
+    }
 }
 
 /// An ordered decomposition of one input.
@@ -81,6 +88,165 @@ pub struct PlanStep {
 pub struct Plan {
     /// The steps, in the order they must run.
     pub steps: Vec<PlanStep>,
+}
+
+/// Trait for decomposing a user request into an ordered [`Plan`] of [`PlanStep`] items.
+#[async_trait::async_trait]
+pub trait TaskPlanner: Send + Sync {
+    /// Produces an ordered [`Plan`] for `user_input`.
+    async fn plan(&self, user_input: &str) -> Plan;
+}
+
+/// Deterministic [`TaskPlanner`] wrapper around [`decompose`].
+///
+/// Used as the default planner in `AgiCoordinator::new` so existing callers
+/// preserve exact sentence-boundary decomposition.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct SentencePlanner;
+
+#[async_trait::async_trait]
+impl TaskPlanner for SentencePlanner {
+    async fn plan(&self, user_input: &str) -> Plan {
+        decompose(user_input)
+    }
+}
+
+/// LLM-backed [`TaskPlanner`] that prompts an [`InferenceEngine`] for a JSON array of steps.
+///
+/// Accepts either a JSON array of strings (`["step 1", "step 2"]`) or a JSON array
+/// of objects (`[{"text": "step 1", "rationale": "why"}]`). On inference failure,
+/// malformed JSON, or an empty step list, it falls back safely to a single step
+/// containing the trimmed `user_input`.
+pub struct LlmTaskPlanner<I: InferenceEngine> {
+    engine: Arc<I>,
+    system_prompt: String,
+}
+
+impl<I: InferenceEngine> LlmTaskPlanner<I> {
+    /// Creates an [`LlmTaskPlanner`] backed by `engine` with the default planning prompt.
+    pub fn new(engine: Arc<I>) -> Self {
+        Self {
+            engine,
+            system_prompt: DEFAULT_PLANNER_PROMPT.to_string(),
+        }
+    }
+
+    /// Creates an [`LlmTaskPlanner`] with a custom system prompt.
+    pub fn with_system_prompt(engine: Arc<I>, system_prompt: impl Into<String>) -> Self {
+        Self {
+            engine,
+            system_prompt: system_prompt.into(),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum RawPlanStep {
+    Text(String),
+    Detailed {
+        text: String,
+        #[serde(default)]
+        rationale: Option<String>,
+    },
+}
+
+fn parse_plan_json(raw: &str) -> Option<Vec<PlanStep>> {
+    let trimmed = raw.trim();
+    let candidate = strip_code_fences(trimmed);
+
+    let parsed: Vec<RawPlanStep> = serde_json::from_str(candidate).ok().or_else(|| {
+        let start = candidate.find('[')?;
+        let end = candidate.rfind(']')?;
+        if end < start {
+            return None;
+        }
+        serde_json::from_str(&candidate[start..=end]).ok()
+    })?;
+
+    let steps: Vec<PlanStep> = parsed
+        .into_iter()
+        .filter_map(|item| match item {
+            RawPlanStep::Text(t) => {
+                let text = t.trim().to_string();
+                if text.is_empty() {
+                    None
+                } else {
+                    Some(PlanStep {
+                        text,
+                        rationale: None,
+                    })
+                }
+            }
+            RawPlanStep::Detailed { text, rationale } => {
+                let text = text.trim().to_string();
+                if text.is_empty() {
+                    None
+                } else {
+                    let rationale = rationale.and_then(|r| {
+                        let trimmed = r.trim();
+                        if trimmed.is_empty() {
+                            None
+                        } else {
+                            Some(trimmed.to_string())
+                        }
+                    });
+                    Some(PlanStep { text, rationale })
+                }
+            }
+        })
+        .collect();
+
+    if steps.is_empty() {
+        None
+    } else {
+        Some(steps)
+    }
+}
+
+fn strip_code_fences(input: &str) -> &str {
+    let trimmed = input.trim();
+    if let Some(rest) = trimmed.strip_prefix("```") {
+        let rest = match rest.find('\n') {
+            Some(idx) => &rest[idx + 1..],
+            None => rest,
+        };
+        if let Some(inner) = rest.strip_suffix("```") {
+            return inner.trim();
+        }
+    }
+    trimmed
+}
+
+#[async_trait::async_trait]
+impl<I: InferenceEngine> TaskPlanner for LlmTaskPlanner<I> {
+    async fn plan(&self, user_input: &str) -> Plan {
+        let trimmed = user_input.trim();
+        if trimmed.is_empty() {
+            return Plan { steps: Vec::new() };
+        }
+
+        let mut request = InferenceRequest::with_system(&self.system_prompt, trimmed);
+        request.params.temperature = 0.0;
+
+        match self.engine.complete(request).await {
+            Ok(response) => match parse_plan_json(&response.content) {
+                Some(steps) => Plan { steps },
+                None => {
+                    warn!("LlmTaskPlanner failed to parse JSON plan; falling back to single step");
+                    Plan {
+                        steps: vec![PlanStep::new(trimmed)],
+                    }
+                }
+            },
+            Err(err) => {
+                warn!(error = %err, "LlmTaskPlanner inference failed; falling back to single step");
+                Plan {
+                    steps: vec![PlanStep::new(trimmed)],
+                }
+            }
+        }
+    }
 }
 
 /// Splits `input` into steps at sentence boundaries.
@@ -133,6 +299,7 @@ fn push_step(steps: &mut Vec<PlanStep>, slice: &[char]) {
     if !text.is_empty() {
         steps.push(PlanStep {
             text: text.to_string(),
+            rationale: None,
         });
     }
 }
@@ -140,6 +307,30 @@ fn push_step(steps: &mut Vec<PlanStep>, slice: &[char]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use arkhe_inference::{FinishReason, InferenceResponse, InferenceResult, ModelId, TokenUsage};
+
+    struct StaticPlannerEngine {
+        model_id: ModelId,
+        reply: String,
+    }
+
+    #[async_trait::async_trait]
+    impl InferenceEngine for StaticPlannerEngine {
+        fn model_id(&self) -> &ModelId {
+            &self.model_id
+        }
+
+        async fn complete(&self, _request: InferenceRequest) -> InferenceResult<InferenceResponse> {
+            Ok(InferenceResponse {
+                content: self.reply.clone(),
+                tool_calls: Vec::new(),
+                usage: TokenUsage::new(10, 10),
+                finish_reason: FinishReason::Stop,
+                timestamp: chrono::Utc::now(),
+                metadata: Default::default(),
+            })
+        }
+    }
 
     fn texts(input: &str) -> Vec<String> {
         decompose(input).steps.into_iter().map(|s| s.text).collect()
@@ -208,5 +399,67 @@ mod tests {
     fn the_same_input_always_gives_the_same_plan() {
         let input = "Alpha beta. Gamma?! Delta";
         assert_eq!(decompose(input), decompose(input));
+    }
+
+    #[tokio::test]
+    async fn sentence_planner_delegates_to_decompose() {
+        let planner = SentencePlanner;
+        let plan = planner.plan("What is X? What is Y?").await;
+        assert_eq!(plan, decompose("What is X? What is Y?"));
+    }
+
+    #[tokio::test]
+    async fn llm_planner_parses_structured_steps_with_rationale() {
+        let engine = Arc::new(StaticPlannerEngine {
+            model_id: ModelId::new("test", "planner"),
+            reply: r#"```json
+[
+  {"text": "Fetch weather for Lisbon", "rationale": "Need current temperature"},
+  {"text": "Summarize findings", "rationale": "Present concise answer"}
+]
+```"#
+                .to_string(),
+        });
+        let planner = LlmTaskPlanner::new(engine);
+        let plan = planner.plan("Check Lisbon weather and summarize").await;
+        assert_eq!(plan.steps.len(), 2);
+        assert_eq!(plan.steps[0].text, "Fetch weather for Lisbon");
+        assert_eq!(
+            plan.steps[0].rationale.as_deref(),
+            Some("Need current temperature")
+        );
+        assert_eq!(plan.steps[1].text, "Summarize findings");
+    }
+
+    #[tokio::test]
+    async fn llm_planner_preserves_abbreviation_without_splitting() {
+        let engine = Arc::new(StaticPlannerEngine {
+            model_id: ModelId::new("test", "planner"),
+            reply: r#"["Dr. Smith arrived."]"#.to_string(),
+        });
+        let planner = LlmTaskPlanner::new(engine);
+        let plan = planner.plan("Dr. Smith arrived.").await;
+        assert_eq!(plan.steps, vec![PlanStep::new("Dr. Smith arrived.")]);
+    }
+
+    #[tokio::test]
+    async fn llm_planner_falls_back_to_single_step_on_parse_error() {
+        let engine = Arc::new(StaticPlannerEngine {
+            model_id: ModelId::new("test", "planner"),
+            reply: "not valid json at all".to_string(),
+        });
+        let planner = LlmTaskPlanner::new(engine);
+        let plan = planner.plan("Dr. Smith arrived.").await;
+        assert_eq!(plan.steps, vec![PlanStep::new("Dr. Smith arrived.")]);
+    }
+
+    #[tokio::test]
+    async fn llm_planner_returns_empty_plan_for_blank_input() {
+        let engine = Arc::new(StaticPlannerEngine {
+            model_id: ModelId::new("test", "planner"),
+            reply: r#"["should not be used"]"#.to_string(),
+        });
+        let planner = LlmTaskPlanner::new(engine);
+        assert!(planner.plan("   \n\t ").await.steps.is_empty());
     }
 }
