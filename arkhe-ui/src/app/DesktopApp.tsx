@@ -963,6 +963,7 @@ export function DesktopApp() {
   return (
     <div className="app-shell" data-slot="desktop-app">
       <TopNav
+        skipToMainHref="#desktop-main"
         rootStatus={wasmBadgeStatus}
         rootLabel={wasmBadgeLabel}
         showLocaleSelector
@@ -985,7 +986,7 @@ export function DesktopApp() {
           }
         />
 
-        <main className="app__main">
+        <main id="desktop-main" tabIndex={-1} className="app__main">
           {/* Three pre-mounted polite live regions for screen readers */}
           <div
             className="app__sr-only"
