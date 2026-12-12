@@ -9,6 +9,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strconv"
 	"time"
@@ -78,8 +79,12 @@ func (s *GMLCServer) VectorHandler(w http.ResponseWriter, r *http.Request) {
 	n := MinAuthVectors
 	if q := r.URL.Query().Get("n"); q != "" {
 		v, err := strconv.Atoi(q)
-		if err != nil || v < MinAuthVectors || v > MaxAuthVectors {
-			writeErr(w, http.StatusBadRequest, "invalid n: must be between 1 and 5")
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, "invalid n")
+			return
+		}
+		if v < MinAuthVectors || v > MaxAuthVectors {
+			writeErr(w, http.StatusBadRequest, fmt.Sprintf("n must be between %d and %d", MinAuthVectors, MaxAuthVectors))
 			return
 		}
 		n = v

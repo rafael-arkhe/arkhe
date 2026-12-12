@@ -119,6 +119,64 @@ func TestUdmGetAMDataPathEscape(t *testing.T) {
 	}
 }
 
+func TestUdmGetAMDataNonOKStatus(t *testing.T) {
+	nrf := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "t", "expires_in": 3600})
+	}))
+	defer nrf.Close()
+
+	cases := []struct {
+		name   string
+		status int
+		body   string
+	}{
+		{
+			name:   "403 Forbidden ProblemDetails",
+			status: http.StatusForbidden,
+			body:   `{"title":"FORBIDDEN","status":403,"cause":"SUBSCRIPTION_DENIED"}`,
+		},
+		{
+			name:   "404 Not Found ProblemDetails",
+			status: http.StatusNotFound,
+			body:   `{"title":"USER_NOT_FOUND","status":404,"cause":"USER_NOT_FOUND"}`,
+		},
+		{
+			name:   "500 Internal Server Error ProblemDetails",
+			status: http.StatusInternalServerError,
+			body:   `{"title":"SYSTEM_FAILURE","status":500,"cause":"SYSTEM_FAILURE"}`,
+		},
+		{
+			name:   "204 No Content",
+			status: http.StatusNoContent,
+			body:   "",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if tc.body != "" {
+					w.Header().Set("Content-Type", "application/problem+json")
+				}
+				w.WriteHeader(tc.status)
+				if tc.body != "" {
+					_, _ = w.Write([]byte(tc.body))
+				}
+			}))
+			defer ts.Close()
+
+			c := NewNudmSDMClient(ts.URL, NewNrfClient(nrf.URL, "nf-1", "gmlc", ""))
+			am, err := c.GetAMData(context.Background(), "imsi-999999999999999", nil)
+			if err == nil {
+				t.Fatalf("expected error for HTTP %d, got nil (amData=%+v)", tc.status, am)
+			}
+			if am != nil {
+				t.Fatalf("expected nil amData for HTTP %d, got %+v", tc.status, am)
+			}
+		})
+	}
+}
+
 func TestAmfProvidePositioningInfo(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
