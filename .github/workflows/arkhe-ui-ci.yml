@@ -10,9 +10,9 @@ on:
     paths:
       - 'arkhe-ui/**'
       - 'safe-core-monorepo/crates/arkhe-verify-wasm/**'
-      - 'safe-core-monorepo/crates/arkhe-verify-primitives/**'
-      - 'safe-core-monorepo/crates/arkhe-mmr/**'
       - 'safe-core-monorepo/crates/arkhe-l10n/**'
+      - 'safe-core-monorepo/crates/arkhe-mmr/**'
+      - 'safe-core-monorepo/crates/arkhe-verify-primitives/**'
       - 'safe-core-monorepo/Cargo.toml'
       - 'safe-core-monorepo/Cargo.lock'
       - '.github/workflows/arkhe-ui-ci.yml'
@@ -20,9 +20,9 @@ on:
     paths:
       - 'arkhe-ui/**'
       - 'safe-core-monorepo/crates/arkhe-verify-wasm/**'
-      - 'safe-core-monorepo/crates/arkhe-verify-primitives/**'
-      - 'safe-core-monorepo/crates/arkhe-mmr/**'
       - 'safe-core-monorepo/crates/arkhe-l10n/**'
+      - 'safe-core-monorepo/crates/arkhe-mmr/**'
+      - 'safe-core-monorepo/crates/arkhe-verify-primitives/**'
       - 'safe-core-monorepo/Cargo.toml'
       - 'safe-core-monorepo/Cargo.lock'
       - '.github/workflows/arkhe-ui-ci.yml'
