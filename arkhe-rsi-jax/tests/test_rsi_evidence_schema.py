@@ -127,3 +127,81 @@ def test_validate_evidence_bundle_rejects_tampering():
     empty_steps["steps"] = []
     with pytest.raises(rsi_evidence.SchemaValidationError):
         rsi_evidence.validate_evidence_bundle(empty_steps)
+
+
+def _rehash_bundle(bundle: dict) -> dict:
+    """Recompute valid BLAKE3 digests for a synthetic bundle without bypassing verification."""
+    import blake3 as _blake3
+
+    acc_hash = bytes(32)
+    winding_index = 0
+    modulus = int(bundle["quasi_periodic_modulus"])
+    delta_digests: list[str] = []
+
+    for rec in bundle["steps"]:
+        p = rec["payload"]
+        p["metric_delta_hash"] = rsi_evidence.compute_metric_delta_hash(
+            entropy_e6=p["entropy_e6"],
+            purity_e6=p["purity_e6"],
+            visibility_e6=p["visibility_e6"],
+            effective_rank_e6=p["effective_rank_e6"],
+            loss_e6=p["loss_e6"],
+            grad_norm_e6=p["grad_norm_e6"],
+        )
+        canonical_delta = rsi_evidence.canonical_json_bytes(p)
+        delta_digest = rsi_evidence.blake3_hex(canonical_delta)
+        rec["delta_digest"] = delta_digest
+        delta_digests.append(delta_digest)
+
+        rec["previous_accumulator_hash"] = acc_hash.hex()
+        winding_index = (winding_index + 1) % modulus
+        rec["winding_index"] = winding_index
+        acc_hash = _blake3.blake3(
+            acc_hash + winding_index.to_bytes(8, "big") + canonical_delta
+        ).digest()
+        rec["accumulator_hash"] = acc_hash.hex()
+
+    bundle["final_accumulator_hash"] = acc_hash.hex()
+    bundle["nostr_event"]["content"]["accumulator_hash"] = acc_hash.hex()
+    bundle["nostr_event"]["content"]["delta_bundle_digest"] = (
+        rsi_evidence.compute_delta_bundle_digest(delta_digests)
+    )
+    return bundle
+
+
+def test_validate_evidence_bundle_enforces_convergence_bounds_via_rust():
+    """Synthetic diverging runs must fail identically via Rust arkhe_ann_py convergence checks."""
+    import arkhe_ann_py
+
+    bundle = _generate_sample_bundle()
+
+    # 1. Diverging loss spike (delta > +0.100000) with cryptographically valid hashes
+    diverging_loss = copy.deepcopy(bundle)
+    diverging_loss["steps"][2]["payload"]["loss_e6"] = (
+        diverging_loss["steps"][1]["payload"]["loss_e6"] + 500_000
+    )
+    _rehash_bundle(diverging_loss)
+
+    with pytest.raises(rsi_evidence.SchemaValidationError) as py_exc:
+        rsi_evidence.validate_evidence_bundle(diverging_loss)
+    assert py_exc.value.step_index == 3
+    assert "loss_delta_e6" in (py_exc.value.reason or "")
+
+    # Verify exact parity with direct Rust PyO3 call
+    bundle_json = rsi_evidence.canonical_json_bytes(diverging_loss).decode("utf-8")
+    with pytest.raises(arkhe_ann_py.ConvergenceViolationError) as rust_exc:
+        arkhe_ann_py.verify_rsi_evidence_bundle_with_bounds(bundle_json)
+    assert str(py_exc.value) == str(rust_exc.value)
+
+    # 2. Custom stricter ConvergenceBounds reject step 1 grad_norm
+    strict_bounds = rsi_evidence.ConvergenceBounds(
+        max_weight_norm_fp=100 * rsi_evidence.METRIC_SCALE,
+        max_loss_delta_fp=100_000,
+        min_entropy_fp=0,
+        max_entropy_fp=100 * rsi_evidence.METRIC_SCALE,
+    )
+    with pytest.raises(rsi_evidence.SchemaValidationError) as strict_exc:
+        rsi_evidence.validate_evidence_bundle(bundle, bounds=strict_bounds)
+    assert strict_exc.value.step_index == 1
+    assert "grad_norm_e6" in (strict_exc.value.reason or "")
+

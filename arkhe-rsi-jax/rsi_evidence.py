@@ -10,12 +10,26 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import re
 import sys
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
 import blake3
 import numpy as np
+
+try:
+    import arkhe_ann_py
+except ImportError as exc:
+    raise ImportError(
+        "Native Rust verifier module 'arkhe_ann_py' is required for RSI evidence "
+        "verification (fail-closed; no pure-Python fallback is permitted). "
+        "Build or install it from arkhe-agi-p2p/crates/l4-governance/arkhe-ann-py "
+        "via maturin."
+    ) from exc
+
+ConvergenceBounds = arkhe_ann_py.ConvergenceBounds
+StepMetrics = arkhe_ann_py.StepMetrics
 
 SCHEMA_VERSION = "arkhe.rsi.step_delta.v1"
 DEFAULT_QUASI_PERIODIC_MODULUS = 1000
@@ -61,8 +75,35 @@ BUNDLE_KEYS_ORDERED = (
 )
 
 
+_RUST_STEP_REASON_RE = re.compile(r"^\[[^\]]+\]\s+step=(\d+):\s*(.+)$")
+
+
 class SchemaValidationError(ValueError):
     """Raised when an RSI evidence bundle or Nostr event violates the canonical contract."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        step_index: int | None = None,
+        reason: str | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.step_index = step_index
+        self.reason = reason if reason is not None else message
+
+
+def _schema_error_from_rust(exc: Exception) -> SchemaValidationError:
+    """Convert an ``arkhe_ann_py`` error into ``SchemaValidationError`` preserving step and reason."""
+    msg = str(exc)
+    match = _RUST_STEP_REASON_RE.match(msg)
+    if match:
+        return SchemaValidationError(
+            msg,
+            step_index=int(match.group(1)),
+            reason=match.group(2),
+        )
+    return SchemaValidationError(msg, reason=msg)
 
 
 def _is_hex_digest(value: Any) -> bool:
@@ -165,47 +206,71 @@ def compute_delta_bundle_digest(delta_digests: Sequence[str]) -> str:
 
 
 class WindingAccumulator:
-    """Python mirror of ``arkhe_ann_spec::WindingAccumulatorState``."""
+    """Python wrapper delegating directly to ``arkhe_ann_spec::WindingAccumulatorState``."""
 
-    def __init__(self, modulus: int = DEFAULT_QUASI_PERIODIC_MODULUS) -> None:
-        if modulus <= 0:
+    def __init__(
+        self,
+        modulus: int = DEFAULT_QUASI_PERIODIC_MODULUS,
+        *,
+        max_history: int = 1024,
+        bounds: Any | None = None,
+    ) -> None:
+        if not isinstance(modulus, int) or isinstance(modulus, bool) or modulus <= 0:
             raise ValueError("quasi_periodic_modulus must be positive")
-        self.winding_index: int = 0
-        self.accumulator_hash: bytes = bytes(32)
-        self.quasi_periodic_modulus: int = int(modulus)
-        self.invariant_roots: list[str] = []
+        if not isinstance(max_history, int) or isinstance(max_history, bool) or max_history <= 0:
+            raise ValueError("max_history must be positive")
+        try:
+            self._state = arkhe_ann_py.WindingAccumulatorState(modulus, max_history, bounds)
+        except arkhe_ann_py.AnnVerificationError as exc:
+            raise _schema_error_from_rust(exc) from exc
+
+    @property
+    def winding_index(self) -> int:
+        return self._state.winding_index
+
+    @property
+    def accumulator_hash(self) -> bytes:
+        return self._state.accumulator_hash
 
     @property
     def accumulator_hash_hex(self) -> str:
-        return self.accumulator_hash.hex()
+        return self._state.accumulator_hash_hex
 
-    def wind_step(self, state_delta: bytes) -> str:
-        self.winding_index = (self.winding_index + 1) % self.quasi_periodic_modulus
-        data = (
-            self.accumulator_hash
-            + self.winding_index.to_bytes(8, byteorder="big", signed=False)
-            + state_delta
-        )
-        self.accumulator_hash = blake3.blake3(data).digest()
-        hex_digest = self.accumulator_hash.hex()
-        self.invariant_roots.append(hex_digest)
-        return hex_digest
+    @property
+    def quasi_periodic_modulus(self) -> int:
+        return self._state.quasi_periodic_modulus
 
-    @staticmethod
+    @property
+    def invariant_roots(self) -> list[str]:
+        return self._state.invariant_roots
+
+    def wind_step(self, state_delta: bytes, metrics: Any | None = None) -> str:
+        try:
+            return self._state.wind_step(state_delta, metrics)
+        except arkhe_ann_py.AnnVerificationError as exc:
+            raise _schema_error_from_rust(exc) from exc
+
     def verify_state_transition(
+        self,
         previous_hash_hex: str,
         delta: bytes,
         expected_hash_hex: str,
         step: int,
     ) -> bool:
+        if not isinstance(step, int) or isinstance(step, bool) or step < 0:
+            return False
         if not (_is_hex_digest(previous_hash_hex) and _is_hex_digest(expected_hash_hex)):
             return False
-        data = (
-            bytes.fromhex(previous_hash_hex)
-            + int(step).to_bytes(8, byteorder="big", signed=False)
-            + delta
-        )
-        return blake3.blake3(data).hexdigest() == expected_hash_hex
+        try:
+            self._state.verify_state_transition(
+                previous_hash_hex,
+                delta,
+                expected_hash_hex,
+                step,
+            )
+            return True
+        except (arkhe_ann_py.AnnVerificationError, OverflowError):
+            return False
 
 
 def build_step_delta_payload(
@@ -270,6 +335,7 @@ def build_evidence_bundle(
     seed: int,
     nostr_event: Mapping[str, Any],
     quasi_periodic_modulus: int = DEFAULT_QUASI_PERIODIC_MODULUS,
+    bounds: Any | None = None,
 ) -> dict[str, Any]:
     """Build a complete canonical RSI step-delta evidence bundle from a training run."""
     n_steps = len(hist.get("S", []))
@@ -277,11 +343,16 @@ def build_evidence_bundle(
         raise SchemaValidationError("Cannot build evidence bundle from zero completed steps")
 
     grad_key = "grad_norm" if "grad_norm" in hist else "global_norm"
-    acc = WindingAccumulator(modulus=quasi_periodic_modulus)
+    acc = WindingAccumulator(
+        modulus=quasi_periodic_modulus,
+        max_history=max(n_steps, 1),
+        bounds=bounds,
+    )
     records: list[dict[str, Any]] = []
     delta_digests: list[str] = []
 
     prev_state = initial_state
+    prev_loss_e6: int | None = None
     for idx in range(n_steps):
         next_state = hist["states"][idx]
         param_delta_hash = compute_param_delta_hash(prev_state, next_state)
@@ -301,7 +372,26 @@ def build_evidence_bundle(
         canonical_delta = canonical_json_bytes(payload)
         delta_digest = blake3_hex(canonical_delta)
         prev_hash_hex = acc.accumulator_hash_hex
-        next_hash_hex = acc.wind_step(canonical_delta)
+        loss_delta_e6 = 0 if prev_loss_e6 is None else payload["loss_e6"] - prev_loss_e6
+        if payload["grad_norm_e6"] < 0:
+            raise SchemaValidationError(
+                f"[ConvergenceViolation] step={idx + 1}: grad_norm_e6 negativo ({payload['grad_norm_e6']})",
+                step_index=idx + 1,
+                reason=f"grad_norm_e6 negativo ({payload['grad_norm_e6']})",
+            )
+        if payload["entropy_e6"] < 0:
+            raise SchemaValidationError(
+                f"[ConvergenceViolation] step={idx + 1}: entropy_e6 negativo ({payload['entropy_e6']})",
+                step_index=idx + 1,
+                reason=f"entropy_e6 negativo ({payload['entropy_e6']})",
+            )
+        step_metrics = StepMetrics(
+            payload["grad_norm_e6"],
+            loss_delta_e6,
+            payload["entropy_e6"],
+        )
+        next_hash_hex = acc.wind_step(canonical_delta, step_metrics)
+        prev_loss_e6 = payload["loss_e6"]
         delta_digests.append(delta_digest)
         records.append(
             {
@@ -340,7 +430,7 @@ def build_evidence_bundle(
         "seed": int(seed),
         "steps": records,
     }
-    validate_evidence_bundle(bundle)
+    validate_evidence_bundle(bundle, bounds=bounds)
     return bundle
 
 
@@ -402,8 +492,16 @@ def validate_nostr_event(
             raise SchemaValidationError("Missing or invalid nostr_event.content.delta_bundle_digest")
 
 
-def validate_evidence_bundle(bundle: Mapping[str, Any]) -> str:
-    """Validate a canonical RSI evidence bundle and replay its BLAKE3 accumulator chain.
+def validate_evidence_bundle(
+    bundle: Mapping[str, Any],
+    *,
+    bounds: Any | None = None,
+) -> str:
+    """Validate a canonical RSI evidence bundle via the authoritative Rust ``arkhe_ann_py`` verifier.
+
+    Checks canonical JSON key sets and delegates all BLAKE3 digest verification,
+    winding accumulator replay, convergence bounds enforcement, and ``kind:39000``
+    Nostr telemetry binding to ``arkhe_ann_spec::verify_rsi_evidence_bundle_with_bounds``.
 
     Returns the verified ``final_accumulator_hash``.
     """
@@ -416,85 +514,47 @@ def validate_evidence_bundle(bundle: Mapping[str, Any]) -> str:
             f"got {tuple(sorted(bundle.keys()))}"
         )
 
-    if bundle["schema_version"] != SCHEMA_VERSION:
-        raise SchemaValidationError(f"Unsupported schema_version: {bundle['schema_version']!r}")
-
-    modulus = bundle["quasi_periodic_modulus"]
-    if not isinstance(modulus, int) or modulus <= 0:
-        raise SchemaValidationError(f"Invalid quasi_periodic_modulus: {modulus!r}")
-
     steps = bundle["steps"]
-    if not isinstance(steps, list) or len(steps) == 0:
-        raise SchemaValidationError("Evidence bundle must contain at least one step record")
-
-    acc = WindingAccumulator(modulus=modulus)
-    delta_digests: list[str] = []
+    if not isinstance(steps, list):
+        raise SchemaValidationError("Evidence bundle 'steps' must be a JSON array")
 
     for idx, record in enumerate(steps, start=1):
         if not isinstance(record, Mapping):
-            raise SchemaValidationError(f"Step {idx} record must be a JSON object")
+            raise SchemaValidationError(
+                f"Step {idx} record must be a JSON object",
+                step_index=idx,
+            )
         if tuple(sorted(record.keys())) != RECORD_KEYS_ORDERED:
-            raise SchemaValidationError(f"Step {idx} record keys do not match canonical schema")
-
+            raise SchemaValidationError(
+                f"Step {idx} record keys do not match canonical schema",
+                step_index=idx,
+            )
         payload = record["payload"]
         if not isinstance(payload, Mapping):
-            raise SchemaValidationError(f"Step {idx} payload must be a JSON object")
-        if tuple(sorted(payload.keys())) != PAYLOAD_KEYS_ORDERED:
-            raise SchemaValidationError(f"Step {idx} payload keys do not match canonical schema")
-
-        if payload["schema_version"] != SCHEMA_VERSION:
-            raise SchemaValidationError(f"Step {idx} payload schema_version mismatch")
-        if payload["step_index"] != idx:
             raise SchemaValidationError(
-                f"Step {idx} expected step_index={idx}, got {payload['step_index']!r}"
+                f"Step {idx} payload must be a JSON object",
+                step_index=idx,
             )
-        if not _is_hex_digest(payload["param_delta_hash"]):
-            raise SchemaValidationError(f"Step {idx} invalid param_delta_hash")
+        if tuple(sorted(payload.keys())) != PAYLOAD_KEYS_ORDERED:
+            raise SchemaValidationError(
+                f"Step {idx} payload keys do not match canonical schema",
+                step_index=idx,
+            )
 
-        expected_metric_hash = compute_metric_delta_hash(
-            entropy_e6=payload["entropy_e6"],
-            purity_e6=payload["purity_e6"],
-            visibility_e6=payload["visibility_e6"],
-            effective_rank_e6=payload["effective_rank_e6"],
-            loss_e6=payload["loss_e6"],
-            grad_norm_e6=payload["grad_norm_e6"],
+    try:
+        bundle_json = canonical_json_bytes(bundle).decode("utf-8")
+    except (TypeError, ValueError) as exc:
+        raise SchemaValidationError(f"Failed to serialize evidence bundle: {exc}") from exc
+
+    try:
+        verified_state = arkhe_ann_py.verify_rsi_evidence_bundle_with_bounds(
+            bundle_json,
+            bounds,
         )
-        if payload["metric_delta_hash"] != expected_metric_hash:
-            raise SchemaValidationError(f"Step {idx} metric_delta_hash mismatch")
+    except arkhe_ann_py.AnnVerificationError as exc:
+        raise _schema_error_from_rust(exc) from exc
 
-        canonical_delta = canonical_json_bytes(payload)
-        computed_delta_digest = blake3_hex(canonical_delta)
-        if record["delta_digest"] != computed_delta_digest:
-            raise SchemaValidationError(f"Step {idx} delta_digest mismatch")
-        delta_digests.append(computed_delta_digest)
-
-        prev_hash_hex = acc.accumulator_hash_hex
-        if record["previous_accumulator_hash"] != prev_hash_hex:
-            raise SchemaValidationError(f"Step {idx} previous_accumulator_hash mismatch")
-
-        next_hash_hex = acc.wind_step(canonical_delta)
-        if record["winding_index"] != acc.winding_index:
-            raise SchemaValidationError(f"Step {idx} winding_index mismatch")
-        if record["accumulator_hash"] != next_hash_hex:
-            raise SchemaValidationError(f"Step {idx} accumulator_hash mismatch")
-        if not acc.verify_state_transition(
-            prev_hash_hex, canonical_delta, next_hash_hex, record["winding_index"]
-        ):
-            raise SchemaValidationError(f"Step {idx} verify_state_transition failed")
-
-    final_hash_hex = acc.accumulator_hash_hex
-    if bundle["final_accumulator_hash"] != final_hash_hex:
-        raise SchemaValidationError("Bundle final_accumulator_hash mismatch")
-
-    validate_nostr_event(bundle["nostr_event"], require_accumulator_binding=True)
-    nostr_content = bundle["nostr_event"]["content"]
-    if nostr_content["accumulator_hash"] != final_hash_hex:
-        raise SchemaValidationError("nostr_event accumulator_hash does not match bundle final hash")
-    expected_bundle_digest = compute_delta_bundle_digest(delta_digests)
-    if nostr_content["delta_bundle_digest"] != expected_bundle_digest:
-        raise SchemaValidationError("nostr_event delta_bundle_digest mismatch")
-
-    return final_hash_hex
+    return verified_state.accumulator_hash_hex
 
 
 def write_evidence_bundle(path: str | Path, bundle: Mapping[str, Any]) -> Path:
