@@ -48,6 +48,7 @@ EXCLUDED_DIR_PARTS = {
 SELF_EXEMPT_SUFFIXES = (
     "docs/GLOSSARIO-PT-BR.md",
     "docs/i18n/ptbr-glossary.json",
+    "i18n/glossary/ptbr-glossary.json",
     "tools/scripts/check_ptbr_hygiene.py",
     "scripts/check_ptbr_localization.mjs",
     "scripts/ci/check_ptbr_localization.mjs",
@@ -528,7 +529,8 @@ def check_html_lang(rel: str, text: str) -> list[Violation]:
         ]
 
     lang_val = next((g for g in lang_match.groups() if g is not None), "")
-    if lang_val != "pt-BR":
+    is_template_placeholder = lang_val.startswith("{{") and lang_val.endswith("}}")
+    if lang_val != "pt-BR" and not is_template_placeholder:
         return [
             Violation(
                 rule="html-lang",
