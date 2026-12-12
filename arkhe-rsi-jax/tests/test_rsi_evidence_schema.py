@@ -127,3 +127,86 @@ def test_validate_evidence_bundle_rejects_tampering():
     empty_steps["steps"] = []
     with pytest.raises(rsi_evidence.SchemaValidationError):
         rsi_evidence.validate_evidence_bundle(empty_steps)
+
+    # 7. Cross-layer metadata mismatch rejected (mode / dim / optimizer)
+    bad_mode = copy.deepcopy(bundle)
+    bad_mode["mode"] = "explore"
+    with pytest.raises(rsi_evidence.SchemaValidationError):
+        rsi_evidence.validate_evidence_bundle(bad_mode)
+
+    bad_dim = copy.deepcopy(bundle)
+    bad_dim["dim"] = 32
+    with pytest.raises(rsi_evidence.SchemaValidationError):
+        rsi_evidence.validate_evidence_bundle(bad_dim)
+
+    # 8. Tampering with nostr timestamp or lambda_ratio invalidates state_digest
+    bad_ts = copy.deepcopy(bundle)
+    bad_ts["nostr_event"]["content"]["timestamp"] = "2026-01-01T00:00:00Z"
+    with pytest.raises(rsi_evidence.SchemaValidationError):
+        rsi_evidence.validate_evidence_bundle(bad_ts)
+
+    bad_lr = copy.deepcopy(bundle)
+    bad_lr["nostr_event"]["content"]["lambda_ratio"] = 0.123456
+    with pytest.raises(rsi_evidence.SchemaValidationError):
+        rsi_evidence.validate_evidence_bundle(bad_lr)
+
+
+def test_signed_evidence_envelope_verification_and_fail_closed():
+    bundle = _generate_sample_bundle()
+    seed = bytes([7]) * 32
+    other_seed = bytes([9]) * 32
+
+    envelope = rsi_evidence.sign_evidence_envelope(bundle, seed)
+    assert envelope["schema_version"] == rsi_evidence.ENVELOPE_SCHEMA_VERSION
+    assert tuple(sorted(envelope.keys())) == rsi_evidence.ENVELOPE_KEYS_ORDERED
+    pub_hex = envelope["attestation"]["public_key_hex"]
+
+    verified_hash = rsi_evidence.verify_evidence_envelope(
+        envelope, trusted_ed25519_pubkeys=[pub_hex]
+    )
+    assert verified_hash == bundle["final_accumulator_hash"]
+
+    # Empty trusted key list fails closed
+    with pytest.raises(rsi_evidence.SchemaValidationError):
+        rsi_evidence.verify_evidence_envelope(envelope, trusted_ed25519_pubkeys=[])
+
+    # Untrusted key fails closed
+    other_env = rsi_evidence.sign_evidence_envelope(bundle, other_seed)
+    with pytest.raises(rsi_evidence.SchemaValidationError):
+        rsi_evidence.verify_evidence_envelope(
+            other_env, trusted_ed25519_pubkeys=[pub_hex]
+        )
+
+    # Tampering top-level seed invalidates envelope digest
+    tampered_seed = copy.deepcopy(envelope)
+    tampered_seed["bundle"]["seed"] = 9999
+    with pytest.raises(rsi_evidence.SchemaValidationError):
+        rsi_evidence.verify_evidence_envelope(
+            tampered_seed, trusted_ed25519_pubkeys=[pub_hex]
+        )
+
+    # Tampering top-level n_samples invalidates envelope digest
+    tampered_samples = copy.deepcopy(envelope)
+    tampered_samples["bundle"]["n_samples"] = 128
+    with pytest.raises(rsi_evidence.SchemaValidationError):
+        rsi_evidence.verify_evidence_envelope(
+            tampered_samples, trusted_ed25519_pubkeys=[pub_hex]
+        )
+
+    # Tampering nostr timestamp invalidates envelope digest
+    tampered_ts = copy.deepcopy(envelope)
+    tampered_ts["bundle"]["nostr_event"]["content"]["timestamp"] = "2026-01-01T00:00:00Z"
+    with pytest.raises(rsi_evidence.SchemaValidationError):
+        rsi_evidence.verify_evidence_envelope(
+            tampered_ts, trusted_ed25519_pubkeys=[pub_hex]
+        )
+
+    # Tampering signature bytes fails Ed25519 verification
+    tampered_sig = copy.deepcopy(envelope)
+    sig_bytes = bytearray.fromhex(tampered_sig["attestation"]["signature_hex"])
+    sig_bytes[0] ^= 0xFF
+    tampered_sig["attestation"]["signature_hex"] = sig_bytes.hex()
+    with pytest.raises(rsi_evidence.SchemaValidationError):
+        rsi_evidence.verify_evidence_envelope(
+            tampered_sig, trusted_ed25519_pubkeys=[pub_hex]
+        )

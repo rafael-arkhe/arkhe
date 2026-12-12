@@ -568,12 +568,15 @@ def prepare_nostr_event(state, key, n_samples=DEFAULT_ENSEMBLE_N,
     v_val = float(visibility(M))
     lr_val = float(eigenvalue_ratio(rho))
     er_val = float(effective_rank(rho))
+    timestamp = datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z")
     state_digest = rsi_evidence.compute_nostr_state_digest(
         dim=int(state.dim),
         effective_rank=er_val,
+        lambda_ratio=lr_val,
         mode=mode,
         purity=p_val,
         s_measure=s_val,
+        timestamp=timestamp,
         version=SCRIPT_VERSION,
         visibility=v_val,
     )
@@ -583,8 +586,7 @@ def prepare_nostr_event(state, key, n_samples=DEFAULT_ENSEMBLE_N,
         "visibility": v_val,
         "lambda_ratio": lr_val,
         "effective_rank": er_val,
-        "timestamp": datetime.datetime.now(datetime.timezone.utc)
-                     .isoformat().replace("+00:00", "Z"),
+        "timestamp": timestamp,
         "version": SCRIPT_VERSION,
         "dim": int(state.dim),
         "mode": mode,

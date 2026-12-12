@@ -125,3 +125,59 @@ def test_cli_emits_valid_canonical_evidence_bundle(tmp_path, script, expected_ve
         bundle["nostr_event"]["content"]["accumulator_hash"]
         == bundle["final_accumulator_hash"]
     )
+
+
+def test_cli_emits_valid_signed_evidence_envelope(tmp_path):
+    """CLI --envelope-out --signing-key-hex emits a verified SignedRsiEvidenceEnvelope."""
+    envelope_path = tmp_path / "arkhe_rsi_v3_3_envelope.json"
+    seed_hex = "07" * 32
+    cmd = [
+        sys.executable,
+        str(RSI_DIR / "arkhe_rsi_v3_3.py"),
+        "--mode",
+        "sharp",
+        "--steps",
+        "4",
+        "--dim",
+        "16",
+        "--ensemble",
+        "8",
+        "--seed",
+        "42",
+        "--no-plot",
+        "--nostr",
+        "--output",
+        str(tmp_path),
+        "--envelope-out",
+        str(envelope_path),
+        "--signing-key-hex",
+        seed_hex,
+    ]
+    res = subprocess.run(cmd, capture_output=True, text=True, check=True)
+    assert "COMPLETO" in res.stdout
+    assert envelope_path.exists()
+
+    raw = json.loads(envelope_path.read_text(encoding="utf-8"))
+    pub_hex = raw["attestation"]["public_key_hex"]
+    verified = rsi_evidence.load_and_verify_envelope_file(
+        envelope_path, trusted_ed25519_pubkeys=[pub_hex]
+    )
+    assert verified["schema_version"] == rsi_evidence.ENVELOPE_SCHEMA_VERSION
+    assert len(verified["bundle"]["steps"]) == 4
+
+    cli_verify = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "rsi_evidence",
+            "verify-envelope",
+            "--trusted-pubkey",
+            pub_hex,
+            str(envelope_path),
+        ],
+        cwd=str(RSI_DIR),
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert "OK:" in cli_verify.stdout
