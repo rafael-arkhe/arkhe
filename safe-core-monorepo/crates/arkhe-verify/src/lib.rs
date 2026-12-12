@@ -111,8 +111,13 @@ pub use facade::{
     attestation_subject, build_ovb_bundle, pack_ovb_bundle, tamper_ovb_receipt_byte,
     verify_attestation, verify_blake3, verify_consistency, verify_inclusion, verify_ml_dsa_65,
     verify_ml_dsa_65_with_context, verify_mmr_consistency, verify_mmr_inclusion,
-    verify_ovb_bundle_with_trust_root, verify_rekor_set, verify_sha256, verify_signature,
-    verify_signature_for_suite, verify_witness_quorum,
+    verify_ovb_bundle_with_trust_root, verify_receipt_envelope_with_policy, verify_rekor_set,
+    verify_sha256, verify_signature, verify_signature_for_suite, verify_witness_quorum,
+};
+pub use arkhe_verify_primitives::{
+    decode_and_verify_receipt_envelope, verify_receipt_envelope, EnvelopeError, Fips204Context,
+    MmrProofRef, ReceiptEnvelope, SuiteId, SuitePolicy, AKG_CBOR_V1_DOMAIN,
+    RECEIPT_ENVELOPE_VERSION_V1,
 };
 pub use gguf::{
     inspect_gguf_reader, inspect_gguf_reader_with_limits, model_digest, model_digest_reader,

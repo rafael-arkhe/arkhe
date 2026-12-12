@@ -3,8 +3,12 @@
 
 use std::fmt;
 
+#[cfg(feature = "ml-dsa-44")]
+use arkhe_pqc_core::{MlDsa44PublicKey, ML_DSA_44_PK_LEN, ML_DSA_44_SIG_LEN};
 #[cfg(feature = "ml-dsa-65")]
-use arkhe_pqc_core::{MlDsa65PublicKey, PqcError, ML_DSA_65_PK_LEN, ML_DSA_65_SIG_LEN};
+use arkhe_pqc_core::{MlDsa65PublicKey, ML_DSA_65_PK_LEN, ML_DSA_65_SIG_LEN};
+#[cfg(any(feature = "ml-dsa-44", feature = "ml-dsa-65"))]
+use arkhe_pqc_core::PqcError;
 use ed25519_dalek::{Signature, VerifyingKey};
 
 /// Length of an Ed25519 public key in bytes.
@@ -12,6 +16,14 @@ pub const ED25519_PUBLIC_KEY_LEN: usize = 32;
 
 /// Length of an Ed25519 signature in bytes.
 pub const ED25519_SIGNATURE_LEN: usize = 64;
+
+/// Length of an ML-DSA-44 (NIST FIPS 204) public key in bytes.
+#[cfg(feature = "ml-dsa-44")]
+pub const ML_DSA_44_PUBLIC_KEY_LEN: usize = ML_DSA_44_PK_LEN;
+
+/// Length of an ML-DSA-44 (NIST FIPS 204) signature in bytes.
+#[cfg(feature = "ml-dsa-44")]
+pub const ML_DSA_44_SIGNATURE_LEN: usize = ML_DSA_44_SIG_LEN;
 
 /// Length of an ML-DSA-65 (NIST FIPS 204) public key in bytes.
 #[cfg(feature = "ml-dsa-65")]
@@ -40,6 +52,18 @@ pub const FIPS204_CTX_RFC0002_V1: &[u8] = b"arkhe-rfc0002-v1";
 /// Canonical FIPS 204 context for Arkhe C2PA claim signatures.
 pub const FIPS204_CTX_C2PA_CLAIM_V1: &[u8] = b"arkhe-c2pa-claim-v1";
 
+/// Canonical FIPS 204 context for RBB v3 checkpoint evidence signatures.
+pub const FIPS204_CTX_RBB_EVIDENCE_V3: &[u8] = b"ARKHE_RBB_EVIDENCE_V3";
+
+/// Canonical FIPS 204 context for RBB v1 witness attestation votes.
+pub const FIPS204_CTX_RBB_ATTEST_V1: &[u8] = b"ARKHE_RBB_ATTEST_V1";
+
+/// Canonical FIPS 204 context for `arkhe-chain` kernel ML-DSA-65 transactions.
+pub const FIPS204_CTX_CHAIN_MLDSA65_V1: &[u8] = b"AKG:CHAIN:MLDSA65:v1";
+
+/// Canonical FIPS 204 context for versioned cross-repository receipt envelopes.
+pub const FIPS204_CTX_RECEIPT_ENVELOPE_V1: &[u8] = b"arkhe-receipt-envelope-v1";
+
 /// Canonical registry of NIST FIPS 204 domain-separation contexts accepted
 /// across Arkhe verification and signing crates.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -56,6 +80,14 @@ pub enum Fips204Context {
     Rfc0002V1,
     /// `b"arkhe-c2pa-claim-v1"` — Arkhe C2PA claim signatures.
     C2paClaimV1,
+    /// `b"ARKHE_RBB_EVIDENCE_V3"` — RBB v3 checkpoint evidence.
+    RbbEvidenceV3,
+    /// `b"ARKHE_RBB_ATTEST_V1"` — RBB v1 witness attestation votes.
+    RbbAttestV1,
+    /// `b"AKG:CHAIN:MLDSA65:v1"` — `arkhe-chain` kernel transactions.
+    ChainMldsa65V1,
+    /// `b"arkhe-receipt-envelope-v1"` — Versioned multi-suite receipt envelopes.
+    ReceiptEnvelopeV1,
 }
 
 impl Fips204Context {
@@ -67,6 +99,10 @@ impl Fips204Context {
         Self::AfirV2,
         Self::Rfc0002V1,
         Self::C2paClaimV1,
+        Self::RbbEvidenceV3,
+        Self::RbbAttestV1,
+        Self::ChainMldsa65V1,
+        Self::ReceiptEnvelopeV1,
     ];
 
     /// Raw context bytes passed to FIPS 204 `ML-DSA.Sign` / `ML-DSA.Verify`.
@@ -78,6 +114,10 @@ impl Fips204Context {
             Self::AfirV2 => FIPS204_CTX_AFIR_V2,
             Self::Rfc0002V1 => FIPS204_CTX_RFC0002_V1,
             Self::C2paClaimV1 => FIPS204_CTX_C2PA_CLAIM_V1,
+            Self::RbbEvidenceV3 => FIPS204_CTX_RBB_EVIDENCE_V3,
+            Self::RbbAttestV1 => FIPS204_CTX_RBB_ATTEST_V1,
+            Self::ChainMldsa65V1 => FIPS204_CTX_CHAIN_MLDSA65_V1,
+            Self::ReceiptEnvelopeV1 => FIPS204_CTX_RECEIPT_ENVELOPE_V1,
         }
     }
 
@@ -90,6 +130,10 @@ impl Fips204Context {
             Self::AfirV2 => "arkhe-afir-v2",
             Self::Rfc0002V1 => "arkhe-rfc0002-v1",
             Self::C2paClaimV1 => "arkhe-c2pa-claim-v1",
+            Self::RbbEvidenceV3 => "ARKHE_RBB_EVIDENCE_V3",
+            Self::RbbAttestV1 => "ARKHE_RBB_ATTEST_V1",
+            Self::ChainMldsa65V1 => "AKG:CHAIN:MLDSA65:v1",
+            Self::ReceiptEnvelopeV1 => "arkhe-receipt-envelope-v1",
         }
     }
 
@@ -102,6 +146,10 @@ impl Fips204Context {
             FIPS204_CTX_AFIR_V2 => Some(Self::AfirV2),
             FIPS204_CTX_RFC0002_V1 => Some(Self::Rfc0002V1),
             FIPS204_CTX_C2PA_CLAIM_V1 => Some(Self::C2paClaimV1),
+            FIPS204_CTX_RBB_EVIDENCE_V3 => Some(Self::RbbEvidenceV3),
+            FIPS204_CTX_RBB_ATTEST_V1 => Some(Self::RbbAttestV1),
+            FIPS204_CTX_CHAIN_MLDSA65_V1 => Some(Self::ChainMldsa65V1),
+            FIPS204_CTX_RECEIPT_ENVELOPE_V1 => Some(Self::ReceiptEnvelopeV1),
             _ => None,
         }
     }
@@ -196,6 +244,50 @@ pub fn verify_ed25519_strict(
     verifying_key
         .verify_strict(message, &signature)
         .map_err(|_| SignatureError::InvalidSignature)
+}
+
+/// Parses an ML-DSA-44 (NIST FIPS 204) public key from raw bytes.
+#[cfg(feature = "ml-dsa-44")]
+pub fn parse_ml_dsa_44_public_key(key_bytes: &[u8]) -> Result<MlDsa44PublicKey, SignatureError> {
+    MlDsa44PublicKey::from_bytes(key_bytes).map_err(|err| match err {
+        PqcError::InvalidPublicKeyLength { expected, actual } => {
+            SignatureError::WrongPublicKeyLength { expected, actual }
+        }
+        _ => SignatureError::InvalidPublicKey,
+    })
+}
+
+/// Verifies an ML-DSA-44 (NIST FIPS 204) signature using a registered
+/// [`Fips204Context`].
+#[cfg(feature = "ml-dsa-44")]
+pub fn verify_ml_dsa_44(
+    message: &[u8],
+    signature: &[u8],
+    key_bytes: &[u8],
+    context: Fips204Context,
+) -> Result<(), SignatureError> {
+    let pk = parse_ml_dsa_44_public_key(key_bytes)?;
+    pk.verify(message, signature, context.as_bytes())
+        .map_err(|err| match err {
+            PqcError::InvalidSignatureLength { expected, actual } => {
+                SignatureError::WrongSignatureLength { expected, actual }
+            }
+            _ => SignatureError::InvalidSignature,
+        })
+}
+
+/// Verifies an ML-DSA-44 (NIST FIPS 204) signature after checking that
+/// `context_bytes` is present in [`Fips204Context`].
+#[cfg(feature = "ml-dsa-44")]
+pub fn verify_ml_dsa_44_with_context_bytes(
+    message: &[u8],
+    signature: &[u8],
+    key_bytes: &[u8],
+    context_bytes: &[u8],
+) -> Result<(), SignatureError> {
+    let context =
+        Fips204Context::from_bytes(context_bytes).ok_or(SignatureError::UnregisteredContext)?;
+    verify_ml_dsa_44(message, signature, key_bytes, context)
 }
 
 /// Parses an ML-DSA-65 (NIST FIPS 204) public key from raw bytes.
