@@ -329,3 +329,26 @@ python -m pytest \
   tests/test_wormgraph_50.py \
   tests/test_zkagi_pipeline.py
 ```
+
+## Validação de Workflows do GitHub Actions (`.github/workflows/**`)
+
+Workflow de CI: `.github/workflows/workflow-lint.yml` (chamando `.github/workflows/reusable-workflow-guard.yml`). Valida arquivos YAML não vazios, chaves duplicadas, diretórios `working-directory`, caminhos de scripts locais e diagnósticos de `actionlint` + `shellcheck`.
+
+Antes de abrir um pull request que altere `.github/workflows/**`, execute na raiz do repositório (com `actionlint`, `shellcheck` e `pyyaml` instalados):
+
+```bash
+python3 tools/scripts/validate_workflows.py \
+  --repo-root . \
+  --baseline .github/workflow-lint-baseline.json \
+  --require-actionlint \
+  --strict-files .github/workflows/<arquivo-modificado>.yml
+```
+
+Para validar todos os workflows sem exceções de baseline em arquivos modificados ou atualizar o baseline de avisos legados não relacionados:
+
+```bash
+python3 tools/scripts/validate_workflows.py \
+  --repo-root . \
+  --baseline .github/workflow-lint-baseline.json \
+  --require-actionlint
+```
