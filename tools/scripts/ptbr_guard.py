@@ -60,6 +60,7 @@ GLOSSARY_SELF_FILES = {
     "docs/i18n/ptbr-glossary.json",
     "governance/ptbr-glossary.schema.json",
     "governance/ptbr-glossary.v1.json",
+    "i18n/glossary/ptbr-glossary.json",
 }
 
 PT_PT_LOCALE_FILE_RE = re.compile(r"^pt[-_]pt\.(ts|tsx|js|mjs|cjs|json)$", re.IGNORECASE)
@@ -271,7 +272,9 @@ def check_html_lang(files: list[Path], repo_root: Path) -> tuple[list[Finding], 
 
         line_no = text[: match.start()].count("\n") + 1
         lang_match = LANG_ATTR_RE.search(match.group(0))
-        if not lang_match or lang_match.group(1) != "pt-BR":
+        lang_val = lang_match.group(1) if lang_match else ""
+        is_template_placeholder = lang_val.startswith("{{") and lang_val.endswith("}}")
+        if not lang_match or (lang_val != "pt-BR" and not is_template_placeholder):
             found = f'lang="{lang_match.group(1)}"' if lang_match else "sem atributo lang"
             findings.append(
                 Finding(

@@ -32,23 +32,22 @@ Run:  python interference_transformer.py [--suite {stress,order-trend,all}]
 """
 
 import argparse
-from functools import partial
 import json
 import math
 import os
-from pathlib import Path
 import sys
+from functools import partial
+from pathlib import Path
 
 _SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 if _SCRIPT_DIR not in sys.path:
     sys.path.insert(0, _SCRIPT_DIR)
 
-import rsi_evidence
-
-import jax
-import jax.numpy as jnp
-from jax import random, jit, value_and_grad, vmap
-import numpy as np
+import jax  # noqa: E402
+import jax.numpy as jnp  # noqa: E402
+import numpy as np  # noqa: E402
+import rsi_evidence  # noqa: E402
+from jax import jit, random, value_and_grad, vmap  # noqa: E402
 
 # ---------------------------------------------------------------------------
 # hyperparams
@@ -1067,9 +1066,7 @@ def main(argv=None):
                     "suites": suites_out,
                     "regimes": all_regimes,
                 },
-                versions=rsi_evidence.collect_runtime_versions(
-                    jax_module=jax, numpy_module=np
-                ),
+                versions=rsi_evidence.collect_runtime_versions(jax_module=jax, numpy_module=np),
             )
             rsi_evidence.write_provenance_envelope(args.json_out, fail_envelope)
         if args.text_out:
@@ -1098,9 +1095,7 @@ def main(argv=None):
                 "suites": suites_out,
                 "regimes": all_regimes,
             },
-            versions=rsi_evidence.collect_runtime_versions(
-                jax_module=jax, numpy_module=np
-            ),
+            versions=rsi_evidence.collect_runtime_versions(jax_module=jax, numpy_module=np),
         )
         rsi_evidence.write_provenance_envelope(args.json_out, report)
 

@@ -8,16 +8,15 @@ import sys
 
 import jax
 import jax.numpy as jnp
-from jax import random
 import numpy as np
 import pytest
+from jax import random
 from scipy import stats as scipy_stats
 
 sys.path.insert(0, os.path.dirname(__file__))
 
 import interference_transformer as it
 import rsi_evidence
-
 
 # ==============================================================================
 # 1. Seed parsing and defaults

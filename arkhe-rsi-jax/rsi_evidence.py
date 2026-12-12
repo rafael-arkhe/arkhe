@@ -9,13 +9,13 @@ from __future__ import annotations
 
 import argparse
 import datetime
-from importlib import metadata as importlib_metadata
 import json
 import math
 import os
 import platform
 import subprocess
 import sys
+from importlib import metadata as importlib_metadata
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
@@ -581,7 +581,11 @@ def _is_int(value: Any) -> bool:
 
 
 def _is_finite_number(value: Any) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(float(value))
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(float(value))
+    )
 
 
 def get_git_commit(repo_dir: str | Path | None = None) -> str:
@@ -620,7 +624,9 @@ def collect_runtime_versions(
         "blake3": _pkg_version("blake3", getattr(blake3, "__version__", "unknown")),
         "jax": _pkg_version("jax", getattr(jax_module, "__version__", "unknown")),
         "jaxlib": _pkg_version("jaxlib"),
-        "numpy": _pkg_version("numpy", getattr(numpy_module, "__version__", getattr(np, "__version__", "unknown"))),
+        "numpy": _pkg_version(
+            "numpy", getattr(numpy_module, "__version__", getattr(np, "__version__", "unknown"))
+        ),
         "python": platform.python_version(),
     }
     for pkg in extra_packages:
@@ -655,7 +661,9 @@ def build_provenance_envelope(
     if payload_fields:
         for key, value in payload_fields.items():
             if key in ("schema_version", "artifact_kind", "provenance_digest"):
-                raise SchemaValidationError(f"Reserved provenance key cannot be passed in payload_fields: {key!r}")
+                raise SchemaValidationError(
+                    f"Reserved provenance key cannot be passed in payload_fields: {key!r}"
+                )
             envelope[key] = value
 
     envelope["schema_version"] = PROVENANCE_SCHEMA_VERSION
@@ -682,7 +690,9 @@ def build_provenance_envelope(
 
 def _validate_iso_utc_timestamp(ts: Any) -> None:
     if not _is_nonempty_str(ts) or not ts.endswith("Z"):
-        raise SchemaValidationError(f"timestamp_utc must be an ISO-8601 UTC string ending in 'Z', got {ts!r}")
+        raise SchemaValidationError(
+            f"timestamp_utc must be an ISO-8601 UTC string ending in 'Z', got {ts!r}"
+        )
     try:
         datetime.datetime.fromisoformat(ts[:-1] + "+00:00")
     except ValueError as exc:
@@ -698,12 +708,24 @@ def _validate_common_hyperparams(hyperparams: Mapping[str, Any]) -> None:
         raise SchemaValidationError(f"Invalid hyperparameter lr: {hyperparams['lr']!r}")
     if not _is_int(hyperparams["steps"]) or hyperparams["steps"] < 1:
         raise SchemaValidationError(f"Invalid hyperparameter steps: {hyperparams['steps']!r}")
-    if not _is_finite_number(hyperparams["weight_decay"]) or float(hyperparams["weight_decay"]) < 0.0:
-        raise SchemaValidationError(f"Invalid hyperparameter weight_decay: {hyperparams['weight_decay']!r}")
-    if not _is_finite_number(hyperparams["max_weight_norm"]) or float(hyperparams["max_weight_norm"]) < 0.0:
-        raise SchemaValidationError(f"Invalid hyperparameter max_weight_norm: {hyperparams['max_weight_norm']!r}")
+    if (
+        not _is_finite_number(hyperparams["weight_decay"])
+        or float(hyperparams["weight_decay"]) < 0.0
+    ):
+        raise SchemaValidationError(
+            f"Invalid hyperparameter weight_decay: {hyperparams['weight_decay']!r}"
+        )
+    if (
+        not _is_finite_number(hyperparams["max_weight_norm"])
+        or float(hyperparams["max_weight_norm"]) < 0.0
+    ):
+        raise SchemaValidationError(
+            f"Invalid hyperparameter max_weight_norm: {hyperparams['max_weight_norm']!r}"
+        )
     if not _is_int(hyperparams["warmup_steps"]) or hyperparams["warmup_steps"] < 0:
-        raise SchemaValidationError(f"Invalid hyperparameter warmup_steps: {hyperparams['warmup_steps']!r}")
+        raise SchemaValidationError(
+            f"Invalid hyperparameter warmup_steps: {hyperparams['warmup_steps']!r}"
+        )
 
 
 def validate_provenance_envelope(envelope: Mapping[str, Any]) -> str:
@@ -748,9 +770,13 @@ def validate_provenance_envelope(envelope: Mapping[str, Any]) -> str:
     if artifact_kind == "rsi_training_metadata":
         for key in RSI_TRAINING_REQUIRED_HYPERPARAM_KEYS:
             if key not in hyperparams:
-                raise SchemaValidationError(f"Missing required rsi_training_metadata hyperparams.{key}")
+                raise SchemaValidationError(
+                    f"Missing required rsi_training_metadata hyperparams.{key}"
+                )
             if key not in envelope:
-                raise SchemaValidationError(f"Missing required rsi_training_metadata top-level key: {key}")
+                raise SchemaValidationError(
+                    f"Missing required rsi_training_metadata top-level key: {key}"
+                )
             if envelope[key] != hyperparams[key]:
                 raise SchemaValidationError(
                     f"Mismatch between top-level {key!r} and hyperparams.{key!r}"
@@ -763,16 +789,24 @@ def validate_provenance_envelope(envelope: Mapping[str, Any]) -> str:
             raise SchemaValidationError(f"Invalid n_samples: {hyperparams['n_samples']!r}")
         if not _is_finite_number(hyperparams["pert"]) or float(hyperparams["pert"]) < 0.0:
             raise SchemaValidationError(f"Invalid pert: {hyperparams['pert']!r}")
-        if not _is_finite_number(hyperparams["clip_norm"]) or float(hyperparams["clip_norm"]) <= 0.0:
+        if (
+            not _is_finite_number(hyperparams["clip_norm"])
+            or float(hyperparams["clip_norm"]) <= 0.0
+        ):
             raise SchemaValidationError(f"Invalid clip_norm: {hyperparams['clip_norm']!r}")
-        if not _is_finite_number(hyperparams["eig_jitter"]) or float(hyperparams["eig_jitter"]) < 0.0:
+        if (
+            not _is_finite_number(hyperparams["eig_jitter"])
+            or float(hyperparams["eig_jitter"]) < 0.0
+        ):
             raise SchemaValidationError(f"Invalid eig_jitter: {hyperparams['eig_jitter']!r}")
         if not _is_nonempty_str(hyperparams["mode"]):
             raise SchemaValidationError(f"Invalid mode: {hyperparams['mode']!r}")
         if not _is_nonempty_str(hyperparams["optimizer"]):
             raise SchemaValidationError(f"Invalid optimizer: {hyperparams['optimizer']!r}")
         if not _is_nonempty_str(hyperparams["train_key_mode"]):
-            raise SchemaValidationError(f"Invalid train_key_mode: {hyperparams['train_key_mode']!r}")
+            raise SchemaValidationError(
+                f"Invalid train_key_mode: {hyperparams['train_key_mode']!r}"
+            )
 
     elif artifact_kind == "interference_ablation_report":
         for key in INTERFERENCE_REQUIRED_HYPERPARAM_KEYS:
@@ -788,9 +822,13 @@ def validate_provenance_envelope(envelope: Mapping[str, Any]) -> str:
         if not isinstance(seeds, list) or len(seeds) == 0 or not all(_is_int(s) for s in seeds):
             raise SchemaValidationError(f"Invalid report seeds: {seeds!r}")
         if len(set(seeds)) != len(seeds):
-            raise SchemaValidationError(f"Duplicate seeds are not allowed in provenance report: {seeds!r}")
+            raise SchemaValidationError(
+                f"Duplicate seeds are not allowed in provenance report: {seeds!r}"
+            )
         if not _is_int(envelope.get("non_finite_count")) or envelope["non_finite_count"] < 0:
-            raise SchemaValidationError(f"Invalid non_finite_count: {envelope.get('non_finite_count')!r}")
+            raise SchemaValidationError(
+                f"Invalid non_finite_count: {envelope.get('non_finite_count')!r}"
+            )
         if not isinstance(envelope.get("suites"), Mapping):
             raise SchemaValidationError("report.suites must be a JSON object")
         if not isinstance(envelope.get("regimes"), list):

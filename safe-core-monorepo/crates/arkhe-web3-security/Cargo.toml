@@ -39,6 +39,7 @@ tokio = { workspace = true, features = ["sync"] }
 # src/verify/kani_harness.rs for the exact nightly toolchain pin required.
 
 [dev-dependencies]
+arkhe-evidence = { path = "../arkhe-evidence", version = "0.1.0", features = ["ephemeral-dev"] }
 tokio = { workspace = true, features = ["full"] }
 
 [lints]

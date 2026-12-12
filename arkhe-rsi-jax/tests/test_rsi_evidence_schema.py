@@ -9,8 +9,8 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 
-from jax import random
 import pytest
+from jax import random
 
 pytestmark = pytest.mark.fast
 

@@ -10,12 +10,11 @@ arkhe-core = { path = "../arkhe-core" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
-tracing = { workspace = true }
+tracing = { workspace = true, optional = true }
 tokio = { workspace = true }
 async-trait = { workspace = true }
 chrono = { workspace = true }
-uuid = { workspace = true }
-futures = "0.3"
+futures = { version = "0.3", optional = true }
 
 # Backends opcionais
 mistralrs = { workspace = true, optional = true }
@@ -30,9 +29,9 @@ tokio = { workspace = true, features = ["full"] }
 
 [features]
 default = []
-mistralrs-backend = ["dep:mistralrs"]
-candle-backend = ["dep:candle-core", "dep:candle-nn", "dep:candle-transformers"]
-gguf-backend = ["dep:llama-cpp-2"]
+mistralrs-backend = ["dep:mistralrs", "dep:futures", "dep:tracing"]
+candle-backend = ["dep:candle-core", "dep:candle-nn", "dep:candle-transformers", "dep:tracing"]
+gguf-backend = ["dep:llama-cpp-2", "dep:tracing"]
 full = ["mistralrs-backend", "candle-backend", "gguf-backend"]
 
 [lints]

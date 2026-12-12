@@ -44,6 +44,10 @@ impl Web3Adapter {
         Self::default()
     }
 
+    pub fn with_pipeline(pipeline: AuditPipeline) -> Self {
+        Self { pipeline }
+    }
+
     /// Runs before a transaction is admitted. No pre-execution invariant is
     /// implemented in this crate yet (everything here is checked
     /// post-execution against a recorded trace) — kept as an explicit,
@@ -107,9 +111,16 @@ mod tests {
         }
     }
 
+    fn test_adapter() -> Web3Adapter {
+        let client = arkhe_evidence::spawn_ephemeral_isolated_client().expect("ephemeral client");
+        Web3Adapter::with_pipeline(AuditPipeline::with_evidence_bus(
+            crate::agents::EvidenceBus::with_client(client),
+        ))
+    }
+
     #[tokio::test]
     async fn clean_transaction_produces_clean_evidence() {
-        let adapter = Web3Adapter::new();
+        let adapter = test_adapter();
         adapter.before_transaction("tx-1").await;
         let evidence = adapter
             .after_execution("tx-1", &clean_input(), None)
@@ -121,7 +132,7 @@ mod tests {
 
     #[tokio::test]
     async fn same_input_produces_the_same_content_hash() {
-        let adapter = Web3Adapter::new();
+        let adapter = test_adapter();
         let a = adapter
             .after_execution("tx-1", &clean_input(), None)
             .await
@@ -135,7 +146,7 @@ mod tests {
 
     #[tokio::test]
     async fn different_transaction_ids_produce_different_content_hashes() {
-        let adapter = Web3Adapter::new();
+        let adapter = test_adapter();
         let a = adapter
             .after_execution("tx-1", &clean_input(), None)
             .await
@@ -149,7 +160,7 @@ mod tests {
 
     #[tokio::test]
     async fn failed_domain_check_marks_evidence_unclean() {
-        let adapter = Web3Adapter::new();
+        let adapter = test_adapter();
         let domain = Eip712Domain {
             name: "ArkheDApp".into(),
             version: "1".into(),

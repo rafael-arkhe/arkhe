@@ -21,7 +21,7 @@ class Settings:
     SQC_API_URL: str = "http://localhost:8083"
 
     # Autenticação
-    ARKHE_API_KEY: str = "arkhe-sim-963"
+    ARKHE_API_KEY: str = ""
 
     # Banco / infraestrutura
     POSTGRES_HOST: str = "localhost"

@@ -620,9 +620,7 @@ def build_metadata(args):
         script_version=SCRIPT_VERSION,
         hyperparams=hyperparams,
         git_commit=_get_git_commit(),
-        versions=rsi_evidence.collect_runtime_versions(
-            jax_module=jax, numpy_module=np
-        ),
+        versions=rsi_evidence.collect_runtime_versions(jax_module=jax, numpy_module=np),
     )
 
 

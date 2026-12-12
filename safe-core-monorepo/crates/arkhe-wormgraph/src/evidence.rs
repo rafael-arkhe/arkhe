@@ -76,7 +76,7 @@
 //! detectar truncamento e confere a própria construção antes de devolver.
 
 use arkhe_core::hash::hash_to_hex;
-use arkhe_evidence::{EvidenceChain, EvidenceRecord};
+use arkhe_evidence::{EvidenceRecord, EvidentialClient};
 use serde::Deserialize;
 use thiserror::Error;
 
@@ -295,6 +295,17 @@ pub enum EvidenceBridgeError {
         found_to: u64,
     },
 
+    /// O grafo contém um nó cujo `node_type` não é [`EVIDENCE_NODE_TYPE`]
+    /// (`"evidence.record"`). Um grafo evidencial não pode misturar nós
+    /// arbitrários fora da cadeia de evidências.
+    #[error("nó não-evidencial `{id}` com tipo `{node_type}` rejeitado (esperado `{EVIDENCE_NODE_TYPE}`)")]
+    NonEvidentialNode {
+        /// `id` do nó estranho.
+        id: String,
+        /// `node_type` efetivamente encontrado.
+        node_type: String,
+    },
+
     /// Uma aresta de evidência tem uma ponta que não é um nó de registro.
     ///
     /// [`WormGraph::append_edge`] rejeita uma aresta com ponta desconhecida,
@@ -361,42 +372,40 @@ pub fn evidence_nodes(graph: &WormGraph) -> impl Iterator<Item = &Node> + '_ {
 /// signatário tornaria essa distinção impossível de recuperar.
 ///
 /// ```no_run
-/// # async fn exemplo() {
-/// use arkhe_evidence::EvidenceChain;
+/// # async fn exemplo(client: &dyn arkhe_evidence::EvidentialClient) {
 /// use arkhe_wormgraph::evidence::build_from_evidence_chain;
 ///
-/// let chain = EvidenceChain::new();
-/// chain.append(b"turno um".to_vec(), 1_700_000_000).await;
-/// chain.append(b"turno dois".to_vec(), 1_700_000_060).await;
-///
-/// let graph = build_from_evidence_chain(&chain).await.unwrap();
-/// assert_eq!(graph.len(), 3); // 2 nós + 1 aresta
+/// let graph = build_from_evidence_chain(client).await.unwrap();
+/// assert!(graph.verify_chain().is_ok());
 /// # }
 /// ```
-pub async fn build_from_evidence_chain(
-    chain: &EvidenceChain,
+pub async fn build_from_evidence_chain<C: EvidentialClient + ?Sized>(
+    client: &C,
 ) -> Result<WormGraph, EvidenceBridgeError> {
-    chain
-        .verify_chain()
-        .await
-        .map_err(|err| EvidenceBridgeError::ChainNotIntact {
-            reason: err.to_string(),
-        })?;
+    let records =
+        client
+            .all_records()
+            .await
+            .map_err(|err| EvidenceBridgeError::ChainNotIntact {
+                reason: err.to_string(),
+            })?;
 
-    let count = chain.len().await;
+    EvidenceRecord::verify_slice(&records).map_err(|err| EvidenceBridgeError::ChainNotIntact {
+        reason: err.to_string(),
+    })?;
+
     let mut graph = WormGraph::new();
 
-    for position in 0..count {
+    for (position, record) in records.iter().enumerate() {
         let index = position as u64;
-        let record =
-            chain
-                .record_at(index)
-                .await
-                .ok_or_else(|| EvidenceBridgeError::ChainNotIntact {
-                    reason: format!("o registro {index} desapareceu durante a construção do grafo"),
-                })?;
+        if record.index != index {
+            return Err(EvidenceBridgeError::RecordIndexMismatch {
+                position,
+                index: record.index,
+            });
+        }
 
-        graph.append_node(node_for(&record))?;
+        graph.append_node(node_for(record))?;
 
         if position > 0 {
             let from = position as u64 - 1;
@@ -410,7 +419,7 @@ pub async fn build_from_evidence_chain(
         }
     }
 
-    // Mesma postura do precedente (`provenance_graph::build_from_chain`
+    // Mesma postura do precedente (`provenance_graph::build_from_records`
     // termina em `validate(&graph)?`): a construção confere a si mesma antes de
     // devolver, em vez de prometer na documentação uma propriedade que não
     // testou.
@@ -423,43 +432,44 @@ pub async fn build_from_evidence_chain(
     Ok(graph)
 }
 
-/// Cruza as duas verificações: a do wormgraph, a da cadeia de evidências, e a
-/// concordância entre elas.
+/// Cruza as duas verificações: a do wormgraph, a da cadeia de evidências
+/// obtida via [`EvidentialClient`], e a concordância entre elas.
 ///
-/// A ordem é deliberada. Primeiro cada lado verifica **nos próprios termos**
-/// ([`WormGraph::verify_chain`], [`EvidenceChain::verify_chain`]) — se um dos
-/// dois está quebrado, o diagnóstico é o dele, não uma divergência de
-/// cruzamento. Só então o grafo é conferido contra a cadeia, nó a nó: contagem,
-/// índice, carimbo, `hash`, `prev_hash`, comprimento de payload, e depois as
-/// arestas.
-///
-/// Um grafo pode verificar consigo mesmo e ainda assim não representar esta
-/// cadeia — foi construído a partir de outra, ou montado à mão com
-/// [`WormGraph::from_entries`] e hashes coerentes. É esse caso que o cruzamento
-/// existe para pegar, e é o único que os dois `verify_chain` isolados não pegam.
-///
-/// O escopo é o **subgrafo de evidências**: nós com [`EVIDENCE_NODE_TYPE`] e
-/// arestas com [`EVIDENCE_EDGE_TYPE`]. Entradas de outros tipos são ignoradas,
-/// já que o wormgraph admite um único log para nós e arestas de todos os tipos;
-/// o que se exige é que o subgrafo de evidências seja exatamente o retrato da
-/// cadeia.
-pub async fn verify_against_chain(
+/// Rejeita explicitamente qualquer nó cujo `node_type` não seja
+/// [`EVIDENCE_NODE_TYPE`] com [`EvidenceBridgeError::NonEvidentialNode`].
+pub async fn verify_against_chain<C: EvidentialClient + ?Sized>(
     graph: &WormGraph,
-    chain: &EvidenceChain,
+    client: &C,
 ) -> Result<(), EvidenceBridgeError> {
     graph
         .verify_chain()
         .map_err(|err| EvidenceBridgeError::GraphNotIntact {
             reason: err.to_string(),
         })?;
-    chain
-        .verify_chain()
-        .await
-        .map_err(|err| EvidenceBridgeError::ChainNotIntact {
-            reason: err.to_string(),
-        })?;
 
-    let chain_len = chain.len().await;
+    // Rejeita qualquer nó que não seja `evidence.record` antes de cruzar
+    // com os registros do daemon evidencial.
+    for node in graph.nodes() {
+        if node.node_type != EVIDENCE_NODE_TYPE {
+            return Err(EvidenceBridgeError::NonEvidentialNode {
+                id: node.id.clone(),
+                node_type: node.node_type.clone(),
+            });
+        }
+    }
+
+    let records =
+        client
+            .all_records()
+            .await
+            .map_err(|err| EvidenceBridgeError::ChainNotIntact {
+                reason: err.to_string(),
+            })?;
+    EvidenceRecord::verify_slice(&records).map_err(|err| EvidenceBridgeError::ChainNotIntact {
+        reason: err.to_string(),
+    })?;
+
+    let chain_len = records.len();
     let node_count = evidence_nodes(graph).count();
     if node_count != chain_len {
         return Err(EvidenceBridgeError::RecordCountMismatch {
@@ -470,9 +480,8 @@ pub async fn verify_against_chain(
 
     for (position, node) in evidence_nodes(graph).enumerate() {
         let index = position as u64;
-        let record = chain
-            .record_at(index)
-            .await
+        let record = records
+            .get(position)
             .ok_or(EvidenceBridgeError::MissingRecord { index })?;
 
         let payload: RecordPayload =
@@ -569,35 +578,32 @@ pub async fn verify_against_chain(
 mod tests {
     use super::*;
     use crate::types::{Entry, WormEntry};
-    use arkhe_evidence::GENESIS_HASH;
+    use arkhe_evidence::{spawn_ephemeral_isolated_client, GENESIS_HASH};
+    use std::sync::Arc;
 
-    /// Uma cadeia com `n` registros, payload `registro-{i}` e carimbo `i + 1`.
-    async fn chain_of(n: usize) -> EvidenceChain {
-        let chain = EvidenceChain::new();
+    /// Uma cadeia isolada com `n` registros, payload `registro-{i}` e carimbo `i + 1`.
+    async fn chain_of(n: usize) -> Arc<dyn EvidentialClient> {
+        let client = spawn_ephemeral_isolated_client().expect("spawn ephemeral client");
         for index in 0..n {
-            chain
+            client
                 .append(format!("registro-{index}").into_bytes(), index as u64 + 1)
-                .await;
+                .await
+                .expect("append");
         }
-        chain
+        client
     }
 
-    /// Uma cadeia equivalente a `chain_of(3)`, mas com os carimbos deslocados
+    /// Uma cadeia isolada equivalente a `chain_of(3)`, mas com os carimbos deslocados
     /// — uma cadeia **legítima**, que verifica por conta própria.
-    ///
-    /// O `hash` do catálogo **não** cobre `timestamp`, então esta cadeia tem
-    /// exatamente os mesmos `hash`/`prev_hash` da original; o `record_hash`
-    /// aditivo, esse sim, diverge (ele cobre o carimbo). É essa diferença que
-    /// o cruzamento precisa flagrar quando compara o grafo da original com
-    /// esta cadeia.
-    async fn chain_with_shifted_timestamps() -> EvidenceChain {
-        let chain = EvidenceChain::new();
+    async fn chain_with_shifted_timestamps() -> Arc<dyn EvidentialClient> {
+        let client = spawn_ephemeral_isolated_client().expect("spawn ephemeral client");
         for index in 0..3 {
-            chain
+            client
                 .append(format!("registro-{index}").into_bytes(), index as u64 + 100)
-                .await;
+                .await
+                .expect("append");
         }
-        chain
+        client
     }
 
     /// Monta um grafo à mão a partir de entradas, sem passar pelo construtor.
@@ -631,19 +637,23 @@ mod tests {
 
     #[tokio::test]
     async fn an_empty_chain_builds_an_empty_graph() {
-        let chain = EvidenceChain::new();
-        let graph = build_from_evidence_chain(&chain).await.expect("constrói");
+        let chain = chain_of(0).await;
+        let graph = build_from_evidence_chain(chain.as_ref())
+            .await
+            .expect("constrói");
 
         assert!(graph.is_empty());
         assert_eq!(graph.len(), 0);
         assert_eq!(evidence_nodes(&graph).count(), 0);
-        assert_eq!(verify_against_chain(&graph, &chain).await, Ok(()));
+        assert_eq!(verify_against_chain(&graph, chain.as_ref()).await, Ok(()));
     }
 
     #[tokio::test]
     async fn a_single_record_yields_one_node_and_no_edges() {
         let chain = chain_of(1).await;
-        let graph = build_from_evidence_chain(&chain).await.expect("constrói");
+        let graph = build_from_evidence_chain(chain.as_ref())
+            .await
+            .expect("constrói");
 
         assert_eq!(graph.len(), 1);
         assert_eq!(evidence_nodes(&graph).count(), 1);
@@ -657,13 +667,15 @@ mod tests {
         assert!(node.signer.is_none());
         assert!(node.invariants.is_empty());
 
-        assert_eq!(verify_against_chain(&graph, &chain).await, Ok(()));
+        assert_eq!(verify_against_chain(&graph, chain.as_ref()).await, Ok(()));
     }
 
     #[tokio::test]
     async fn n_records_yield_n_nodes_and_n_minus_one_edges() {
         let chain = chain_of(5).await;
-        let graph = build_from_evidence_chain(&chain).await.expect("constrói");
+        let graph = build_from_evidence_chain(chain.as_ref())
+            .await
+            .expect("constrói");
 
         assert_eq!(evidence_nodes(&graph).count(), 5);
         assert_eq!(graph.edges().count(), 4);
@@ -671,16 +683,19 @@ mod tests {
 
         // A cadeia wormgraph em si é íntegra, independentemente da ponte.
         assert_eq!(graph.verify_chain(), Ok(()));
-        assert_eq!(verify_against_chain(&graph, &chain).await, Ok(()));
+        assert_eq!(verify_against_chain(&graph, chain.as_ref()).await, Ok(()));
     }
 
     #[tokio::test]
     async fn every_node_carries_the_record_hashes_and_timestamp() {
         let chain = chain_of(3).await;
-        let graph = build_from_evidence_chain(&chain).await.expect("constrói");
+        let graph = build_from_evidence_chain(chain.as_ref())
+            .await
+            .expect("constrói");
+        let records = chain.all_records().await.expect("all_records");
 
         for index in 0..3u64 {
-            let record = chain.record_at(index).await.expect("o registro existe");
+            let record = &records[index as usize];
             let node = graph.node(&node_id_for(index)).expect("o nó existe");
 
             assert_eq!(node.timestamp, record.timestamp);
@@ -712,7 +727,9 @@ mod tests {
     #[tokio::test]
     async fn the_edges_are_chained_between_consecutive_records() {
         let chain = chain_of(4).await;
-        let graph = build_from_evidence_chain(&chain).await.expect("constrói");
+        let graph = build_from_evidence_chain(chain.as_ref())
+            .await
+            .expect("constrói");
 
         let edges: Vec<&Edge> = graph.edges().collect();
         assert_eq!(edges.len(), 3);
@@ -729,30 +746,38 @@ mod tests {
     #[tokio::test]
     async fn the_graph_survives_a_json_round_trip_and_still_crosses() {
         let chain = chain_of(3).await;
-        let graph = build_from_evidence_chain(&chain).await.expect("constrói");
+        let graph = build_from_evidence_chain(chain.as_ref())
+            .await
+            .expect("constrói");
 
         let json = serde_json::to_string(&graph).expect("serializa");
         let restored: WormGraph = serde_json::from_str(&json).expect("desserializa");
 
         assert_eq!(restored, graph);
-        assert_eq!(verify_against_chain(&restored, &chain).await, Ok(()));
+        assert_eq!(
+            verify_against_chain(&restored, chain.as_ref()).await,
+            Ok(())
+        );
     }
 
     #[tokio::test]
     async fn a_graph_does_not_cross_against_a_chain_of_a_different_length() {
-        let graph = build_from_evidence_chain(&chain_of(3).await)
+        let c3 = chain_of(3).await;
+        let graph = build_from_evidence_chain(c3.as_ref())
             .await
             .expect("constrói");
 
+        let c1 = chain_of(1).await;
+        let c0 = chain_of(0).await;
         assert_eq!(
-            verify_against_chain(&graph, &chain_of(1).await).await,
+            verify_against_chain(&graph, c1.as_ref()).await,
             Err(EvidenceBridgeError::RecordCountMismatch {
                 graph_nodes: 3,
                 chain_records: 1
             })
         );
         assert_eq!(
-            verify_against_chain(&graph, &EvidenceChain::new()).await,
+            verify_against_chain(&graph, c0.as_ref()).await,
             Err(EvidenceBridgeError::RecordCountMismatch {
                 graph_nodes: 3,
                 chain_records: 0
@@ -765,7 +790,9 @@ mod tests {
     #[tokio::test]
     async fn tampering_a_graph_entry_fails_the_crossing() {
         let chain = chain_of(3).await;
-        let graph = build_from_evidence_chain(&chain).await.expect("constrói");
+        let graph = build_from_evidence_chain(chain.as_ref())
+            .await
+            .expect("constrói");
 
         // Reescreve o `hash` preservado no nó do índice 1, sem tocar no
         // restante da entrada.
@@ -777,7 +804,7 @@ mod tests {
         let tampered = hand_built(entries);
 
         assert!(matches!(
-            verify_against_chain(&tampered, &chain).await,
+            verify_against_chain(&tampered, chain.as_ref()).await,
             Err(EvidenceBridgeError::GraphNotIntact { .. })
         ));
     }
@@ -785,7 +812,9 @@ mod tests {
     #[tokio::test]
     async fn tampering_a_graph_timestamp_fails_the_crossing() {
         let chain = chain_of(2).await;
-        let graph = build_from_evidence_chain(&chain).await.expect("constrói");
+        let graph = build_from_evidence_chain(chain.as_ref())
+            .await
+            .expect("constrói");
 
         let mut entries = graph.entries().to_vec();
         if let Entry::Node(node) = &mut entries[1].entry {
@@ -794,7 +823,7 @@ mod tests {
         let tampered = hand_built(entries);
 
         assert!(matches!(
-            verify_against_chain(&tampered, &chain).await,
+            verify_against_chain(&tampered, chain.as_ref()).await,
             Err(EvidenceBridgeError::GraphNotIntact { .. })
         ));
     }
@@ -802,38 +831,36 @@ mod tests {
     #[tokio::test]
     async fn removing_a_graph_entry_fails_the_crossing() {
         let chain = chain_of(3).await;
-        let graph = build_from_evidence_chain(&chain).await.expect("constrói");
+        let graph = build_from_evidence_chain(chain.as_ref())
+            .await
+            .expect("constrói");
 
         let mut entries = graph.entries().to_vec();
         entries.remove(1);
         let tampered = hand_built(entries);
 
         assert!(matches!(
-            verify_against_chain(&tampered, &chain).await,
+            verify_against_chain(&tampered, chain.as_ref()).await,
             Err(EvidenceBridgeError::GraphNotIntact { .. })
         ));
     }
 
     #[tokio::test]
     async fn a_graph_that_is_intact_but_represents_another_chain_fails_the_crossing() {
-        // O caso que só o cruzamento pega: o grafo verifica consigo mesmo, a
-        // cadeia verifica consigo mesma, e ainda assim o grafo é de outra
-        // cadeia. Aqui os hashes do `arkhe-evidence` coincidem (o hash não
-        // cobre `timestamp`), então a divergência que sobra é o carimbo.
         let original = chain_of(3).await;
-        let graph = build_from_evidence_chain(&original)
+        let graph = build_from_evidence_chain(original.as_ref())
             .await
             .expect("constrói");
         let other = chain_with_shifted_timestamps().await;
 
         assert_eq!(graph.verify_chain(), Ok(()), "o grafo está íntegro");
         assert!(
-            other.verify_chain().await.is_ok(),
+            EvidenceRecord::verify_slice(&other.all_records().await.unwrap()).is_ok(),
             "a outra cadeia está íntegra"
         );
 
         assert_eq!(
-            verify_against_chain(&graph, &other).await,
+            verify_against_chain(&graph, other.as_ref()).await,
             Err(EvidenceBridgeError::TimestampMismatch { index: 0 }),
             "carimbo divergente é detectado mesmo com os hashes coincidindo"
         );
@@ -841,16 +868,23 @@ mod tests {
 
     #[tokio::test]
     async fn a_graph_of_another_payload_set_fails_on_the_hash() {
-        let graph = build_from_evidence_chain(&chain_of(2).await)
+        let c2 = chain_of(2).await;
+        let graph = build_from_evidence_chain(c2.as_ref())
             .await
             .expect("constrói");
 
-        let other = EvidenceChain::new();
-        other.append(b"payload-diferente".to_vec(), 1).await;
-        other.append(b"registro-1".to_vec(), 2).await;
+        let other = spawn_ephemeral_isolated_client().expect("spawn ephemeral client");
+        other
+            .append(b"payload-diferente".to_vec(), 1)
+            .await
+            .expect("append");
+        other
+            .append(b"registro-1".to_vec(), 2)
+            .await
+            .expect("append");
 
         assert_eq!(
-            verify_against_chain(&graph, &other).await,
+            verify_against_chain(&graph, other.as_ref()).await,
             Err(EvidenceBridgeError::HashMismatch { index: 0 })
         );
     }
@@ -858,11 +892,10 @@ mod tests {
     #[tokio::test]
     async fn a_node_preserving_the_wrong_record_hash_is_caught() {
         let chain = chain_of(2).await;
-        let graph = build_from_evidence_chain(&chain).await.expect("constrói");
+        let graph = build_from_evidence_chain(chain.as_ref())
+            .await
+            .expect("constrói");
 
-        // Reescreve só o `record_hash` preservado no nó 0 e reencadeia o
-        // wormgraph a partir daí, para que o grafo continue íntegro consigo
-        // mesmo — quem tem de pegar é o cruzamento.
         let mut entries = graph.entries().to_vec();
         if let Entry::Node(node) = &mut entries[0].entry {
             node.payload["record_hash"] = serde_json::Value::String(hash_to_hex(&[0xCD; 32]));
@@ -871,18 +904,13 @@ mod tests {
 
         assert_eq!(tampered.verify_chain(), Ok(()));
         assert_eq!(
-            verify_against_chain(&tampered, &chain).await,
+            verify_against_chain(&tampered, chain.as_ref()).await,
             Err(EvidenceBridgeError::RecordHashMismatch { index: 0 })
         );
     }
 
     #[tokio::test]
     async fn a_hand_built_graph_whose_node_is_not_a_record_is_caught() {
-        // Monta entradas com hashes wormgraph **coerentes** (via o
-        // `chain_hash` público) mas com um `node_type` que não é o de um
-        // registro. O `verify_chain` do grafo passa — é o cruzamento que
-        // distingue, e ele o faz pela contagem: o nó estranho não conta como
-        // nó de evidência, então o subgrafo fica com zero nós para um registro.
         let chain = chain_of(1).await;
         let node = Node::new(node_id_for(0), "artifact", 1).with_payload(
             serde_json::json!({ "index": 0, "hash": "00", "prev_hash": "00", "payload_len": 0 }),
@@ -900,28 +928,35 @@ mod tests {
 
         assert_eq!(graph.verify_chain(), Ok(()));
         assert_eq!(
-            verify_against_chain(&graph, &chain).await,
-            Err(EvidenceBridgeError::RecordCountMismatch {
-                graph_nodes: 0,
-                chain_records: 1
+            verify_against_chain(&graph, chain.as_ref()).await,
+            Err(EvidenceBridgeError::NonEvidentialNode {
+                id: node_id_for(0),
+                node_type: "artifact".to_string(),
             })
         );
     }
 
     #[tokio::test]
-    async fn a_foreign_entry_beside_the_evidence_subgraph_is_ignored() {
-        // Um grafo misto — o subgrafo de evidências íntegro e um nó de outro
-        // tipo anexado depois. O wormgraph admite isso, então o cruzamento não
-        // deve recusar o grafo por causa do que não é evidência.
+    async fn a_foreign_entry_beside_the_evidence_subgraph_is_rejected() {
+        // Requisito de integridade evidencial: nós que não são `evidence.record`
+        // devem ser rejeitados com erro tipado `NonEvidentialNode`.
         let chain = chain_of(2).await;
-        let mut graph = build_from_evidence_chain(&chain).await.expect("constrói");
+        let mut graph = build_from_evidence_chain(chain.as_ref())
+            .await
+            .expect("constrói");
         graph
             .append_node(Node::new("nota/interna", "artifact", 5))
             .expect("o wormgraph aceita um nó de outro tipo");
 
         assert_eq!(graph.verify_chain(), Ok(()));
         assert_eq!(evidence_nodes(&graph).count(), 2);
-        assert_eq!(verify_against_chain(&graph, &chain).await, Ok(()));
+        assert_eq!(
+            verify_against_chain(&graph, chain.as_ref()).await,
+            Err(EvidenceBridgeError::NonEvidentialNode {
+                id: "nota/interna".to_string(),
+                node_type: "artifact".to_string(),
+            })
+        );
     }
 
     #[tokio::test]
@@ -942,7 +977,7 @@ mod tests {
 
         assert_eq!(graph.verify_chain(), Ok(()));
         assert!(matches!(
-            verify_against_chain(&graph, &chain).await,
+            verify_against_chain(&graph, chain.as_ref()).await,
             Err(EvidenceBridgeError::MalformedPayload { index: 0, .. })
         ));
     }
@@ -965,7 +1000,7 @@ mod tests {
         }]);
 
         assert_eq!(
-            verify_against_chain(&graph, &chain).await,
+            verify_against_chain(&graph, chain.as_ref()).await,
             Err(EvidenceBridgeError::MisplacedIndex {
                 position: 0,
                 index: 7
@@ -976,7 +1011,9 @@ mod tests {
     #[tokio::test]
     async fn a_graph_missing_an_edge_is_caught() {
         let chain = chain_of(3).await;
-        let graph = build_from_evidence_chain(&chain).await.expect("constrói");
+        let graph = build_from_evidence_chain(chain.as_ref())
+            .await
+            .expect("constrói");
 
         // Remove a última aresta e reencadeia o wormgraph a partir dela, para
         // que o grafo continue internamente íntegro.
@@ -1004,7 +1041,7 @@ mod tests {
             "o grafo está internamente íntegro"
         );
         assert_eq!(
-            verify_against_chain(&tampered, &chain).await,
+            verify_against_chain(&tampered, chain.as_ref()).await,
             Err(EvidenceBridgeError::EdgeCountMismatch {
                 graph_edges: 1,
                 expected_edges: 2
@@ -1015,7 +1052,9 @@ mod tests {
     #[tokio::test]
     async fn a_graph_with_a_rewired_edge_is_caught() {
         let chain = chain_of(3).await;
-        let graph = build_from_evidence_chain(&chain).await.expect("constrói");
+        let graph = build_from_evidence_chain(chain.as_ref())
+            .await
+            .expect("constrói");
 
         // Troca a última aresta por uma que salta do 0 para o 2.
         let mut entries = graph.entries().to_vec();
@@ -1040,7 +1079,7 @@ mod tests {
 
         assert_eq!(tampered.verify_chain(), Ok(()));
         assert_eq!(
-            verify_against_chain(&tampered, &chain).await,
+            verify_against_chain(&tampered, chain.as_ref()).await,
             Err(EvidenceBridgeError::EdgeMismatch {
                 position: 1,
                 from: 1,
@@ -1054,12 +1093,13 @@ mod tests {
     #[tokio::test]
     async fn the_original_chain_is_untouched_by_the_bridge() {
         let chain = chain_of(3).await;
-        let before = chain.latest_hash().await;
-        let _graph = build_from_evidence_chain(&chain).await.expect("constrói");
+        let before = chain.all_records().await.expect("all_records");
+        let _graph = build_from_evidence_chain(chain.as_ref())
+            .await
+            .expect("constrói");
 
-        assert_eq!(chain.len().await, 3);
-        assert_eq!(chain.latest_hash().await, before);
-        assert!(chain.verify_chain().await.is_ok());
+        assert_eq!(chain.len().await.expect("len"), 3);
+        assert_eq!(chain.all_records().await.expect("all_records"), before);
     }
 
     #[test]
@@ -1075,7 +1115,9 @@ mod tests {
     #[tokio::test]
     async fn an_edge_pointing_outside_the_evidence_subgraph_is_caught() {
         let chain = chain_of(2).await;
-        let graph = build_from_evidence_chain(&chain).await.expect("constrói");
+        let graph = build_from_evidence_chain(chain.as_ref())
+            .await
+            .expect("constrói");
 
         // Reescreve a aresta para apontar a um nó que não é um registro,
         // recalculando o hash para o grafo continuar íntegro consigo mesmo.
@@ -1101,7 +1143,7 @@ mod tests {
 
         assert_eq!(tampered.verify_chain(), Ok(()));
         assert_eq!(
-            verify_against_chain(&tampered, &chain).await,
+            verify_against_chain(&tampered, chain.as_ref()).await,
             Err(EvidenceBridgeError::EdgeEndpointNotARecord {
                 position: 0,
                 endpoint: "artifact/x".to_string()

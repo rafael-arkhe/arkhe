@@ -58,14 +58,22 @@ def test_short_step_smoke_finite_metrics_and_trends(mod, grad_key, mode):
 
     # Expected directional trends
     if mode == "sharp":
-        assert S[-1] < S[0], f"Expected entropy S to decrease in sharp mode: {S[0]:.4f} -> {S[-1]:.4f}"
-        assert P[-1] > P[0], f"Expected purity P to increase in sharp mode: {P[0]:.4f} -> {P[-1]:.4f}"
+        assert S[-1] < S[0], (
+            f"Expected entropy S to decrease in sharp mode: {S[0]:.4f} -> {S[-1]:.4f}"
+        )
+        assert P[-1] > P[0], (
+            f"Expected purity P to increase in sharp mode: {P[0]:.4f} -> {P[-1]:.4f}"
+        )
     else:
         if mod is v33:
-            assert P[-1] < P[0], f"Expected purity P to decrease in v3.3 explore mode: {P[0]:.4f} -> {P[-1]:.4f}"
+            assert P[-1] < P[0], (
+                f"Expected purity P to decrease in v3.3 explore mode: {P[0]:.4f} -> {P[-1]:.4f}"
+            )
             assert hist["eff_rank"][-1] > hist["eff_rank"][0]
         else:
-            assert S[-1] > S[0], f"Expected entropy S to increase in v3.1 explore mode: {S[0]:.4f} -> {S[-1]:.4f}"
+            assert S[-1] > S[0], (
+                f"Expected entropy S to increase in v3.1 explore mode: {S[0]:.4f} -> {S[-1]:.4f}"
+            )
 
 
 @pytest.mark.fast
