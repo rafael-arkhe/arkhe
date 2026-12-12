@@ -47,7 +47,10 @@ impl EvidenceBus {
     /// Appends `evidence` to the isolated evidential daemon in fail-closed mode.
     /// If the daemon is unreachable or rejects the write, returns `Err` without
     /// caching the unlogged verdict.
-    pub async fn store(&self, evidence: AuditEvidence) -> Result<EvidentialReceipt, EvidenceClientError> {
+    pub async fn store(
+        &self,
+        evidence: AuditEvidence,
+    ) -> Result<EvidentialReceipt, EvidenceClientError> {
         let payload = serde_json::to_vec(&evidence)
             .map_err(|e| EvidenceClientError::Serialization(e.to_string()))?;
         let ts = chrono::Utc::now().timestamp() as u64;
@@ -76,7 +79,8 @@ mod tests {
             invariant_id: "FI-W03",
             verdict: InvariantVerdict::Holds,
         })
-        .await;
+        .await
+        .unwrap();
         bus.store(AuditEvidence {
             invariant_id: "FI-W04",
             verdict: InvariantVerdict::violated("reentrant call detected"),
@@ -95,7 +99,10 @@ mod tests {
     async fn fails_closed_when_evidential_client_is_unavailable() {
         let bus = EvidenceBus::with_client(Arc::new(FailClosedClient::new("daemon down")));
         let res = bus
-            .store(AuditEvidence { invariant_id: "FI-W03", verdict: InvariantVerdict::Holds })
+            .store(AuditEvidence {
+                invariant_id: "FI-W03",
+                verdict: InvariantVerdict::Holds,
+            })
             .await;
         assert!(res.is_err());
         assert!(bus.all().await.is_empty());

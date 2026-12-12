@@ -153,24 +153,32 @@ impl AAVMManager {
                 Err(e) => InvariantVerdict::violated(e.to_string()),
             }
         };
-        self.evidence_bus
+        if let Err(err) = self
+            .evidence_bus
             .store(AuditEvidence {
                 invariant_id: "FI-A01",
                 verdict: identity_verdict.clone(),
             })
-            .await;
+            .await
+        {
+            tracing::warn!(error = %err, invariant_id = "FI-A01", "failed to record AAVM evidence");
+        }
 
         let policy_verdict = if policy.max_lifetime_secs > 0 {
             InvariantVerdict::Holds
         } else {
             InvariantVerdict::violated("policy.max_lifetime_secs must be greater than zero")
         };
-        self.evidence_bus
+        if let Err(err) = self
+            .evidence_bus
             .store(AuditEvidence {
                 invariant_id: "FI-A02",
                 verdict: policy_verdict.clone(),
             })
-            .await;
+            .await
+        {
+            tracing::warn!(error = %err, invariant_id = "FI-A02", "failed to record AAVM evidence");
+        }
 
         if let InvariantVerdict::Violated { reason } = &identity_verdict {
             tracing::warn!(id = %gdid.to_base58(), reason, "AAVM creation rejected: identity self-attestation failed");
@@ -197,12 +205,16 @@ impl AAVMManager {
             Ok(()) => InvariantVerdict::Holds,
             Err(e) => InvariantVerdict::violated(e.to_string()),
         };
-        self.evidence_bus
+        if let Err(err) = self
+            .evidence_bus
             .store(AuditEvidence {
                 invariant_id: "FI-A08",
                 verdict: cert_verdict.clone(),
             })
-            .await;
+            .await
+        {
+            tracing::warn!(error = %err, invariant_id = "FI-A08", "failed to record AAVM evidence");
+        }
         if let InvariantVerdict::Violated { reason } = &cert_verdict {
             tracing::warn!(id = %gdid.to_base58(), reason, "AAVM creation rejected: capability certificate invalid");
             return Err(AavmError::CapabilityCertificateInvalid(reason.clone()));
@@ -241,12 +253,16 @@ impl AAVMManager {
             Ok(()) => InvariantVerdict::Holds,
             Err(e) => InvariantVerdict::violated(format!("{label}: {e}")),
         };
-        self.evidence_bus
+        if let Err(err) = self
+            .evidence_bus
             .store(AuditEvidence {
                 invariant_id: "FI-A07",
                 verdict,
             })
-            .await;
+            .await
+        {
+            tracing::warn!(error = %err, invariant_id = "FI-A07", "failed to record AAVM evidence");
+        }
     }
 
     /// Destroys the AAVM identified by `id`, then removes it from the
@@ -276,12 +292,16 @@ impl AAVMManager {
             self.record_transition("Running->Terminating", &begin_result)
                 .await;
             if let Err(e) = begin_result {
-                self.evidence_bus
+                if let Err(err) = self
+                    .evidence_bus
                     .store(AuditEvidence {
                         invariant_id: "FI-A03",
                         verdict: InvariantVerdict::violated(e.to_string()),
                     })
-                    .await;
+                    .await
+                {
+                    tracing::warn!(error = %err, invariant_id = "FI-A03", "failed to record AAVM evidence");
+                }
                 tracing::warn!(id, error = %e, "AAVM destroy failed");
                 return Err(e.into());
             }
@@ -298,12 +318,16 @@ impl AAVMManager {
             Ok(()) => InvariantVerdict::Holds,
             Err(e) => InvariantVerdict::violated(e.to_string()),
         };
-        self.evidence_bus
+        if let Err(err) = self
+            .evidence_bus
             .store(AuditEvidence {
                 invariant_id: "FI-A03",
                 verdict,
             })
-            .await;
+            .await
+        {
+            tracing::warn!(error = %err, invariant_id = "FI-A03", "failed to record AAVM evidence");
+        }
 
         if let Err(e) = &destroy_result {
             tracing::warn!(id, error = %e, "AAVM destroy failed");
@@ -340,12 +364,16 @@ impl AAVMManager {
             Ok(()) => InvariantVerdict::Holds,
             Err(e) => InvariantVerdict::violated(e.to_string()),
         };
-        self.evidence_bus
+        if let Err(err) = self
+            .evidence_bus
             .store(AuditEvidence {
                 invariant_id: "FI-A09",
                 verdict,
             })
-            .await;
+            .await
+        {
+            tracing::warn!(error = %err, invariant_id = "FI-A09", "failed to record AAVM evidence");
+        }
 
         if let Err(e) = &result {
             tracing::warn!(id, error = %e, "AAVM fault_vm failed");
@@ -433,12 +461,16 @@ impl AAVMManager {
                 Ok(()) => InvariantVerdict::Holds,
                 Err(e) => InvariantVerdict::violated(e.to_string()),
             };
-            self.evidence_bus
+            if let Err(err) = self
+                .evidence_bus
                 .store(AuditEvidence {
                     invariant_id: "FI-A10",
                     verdict,
                 })
-                .await;
+                .await
+            {
+                tracing::warn!(error = %err, invariant_id = "FI-A10", "failed to record AAVM evidence");
+            }
             if result.is_ok() {
                 tracing::warn!(id, "AAVM timed out (FI-055) — faulted via FI-023");
                 faulted.push(id);
@@ -489,12 +521,16 @@ impl AAVMManager {
                 "snapshot failed its own integrity check immediately after capture",
             )
         };
-        self.evidence_bus
+        if let Err(err) = self
+            .evidence_bus
             .store(AuditEvidence {
                 invariant_id: "FI-A05",
                 verdict: verdict.clone(),
             })
-            .await;
+            .await
+        {
+            tracing::warn!(error = %err, invariant_id = "FI-A05", "failed to record AAVM evidence");
+        }
         tracing::info!(id, holds = verdict.holds(), "AAVM snapshot captured");
 
         Ok(snapshot)
