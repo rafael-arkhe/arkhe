@@ -121,7 +121,9 @@ def test_cli_emits_valid_canonical_evidence_bundle(tmp_path, script, expected_ve
     assert bundle["script_version"] == expected_version
     assert len(bundle["steps"]) == 5
     assert bundle["nostr_event"]["kind"] == 39000
-    assert (
-        bundle["nostr_event"]["content"]["accumulator_hash"]
-        == bundle["final_accumulator_hash"]
-    )
+    assert len(bundle["nostr_event"]["pubkey"]) == 64
+    assert len(bundle["nostr_event"]["id"]) == 64
+    assert len(bundle["nostr_event"]["sig"]) == 128
+    nostr_content = rsi_evidence.parse_nostr_content(bundle["nostr_event"])
+    assert nostr_content["accumulator_hash"] == bundle["final_accumulator_hash"]
+    assert len(nostr_content["bundle_header_digest"]) == 64

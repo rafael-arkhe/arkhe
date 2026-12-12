@@ -9,6 +9,7 @@
 import type { MessageCatalog } from './types';
 
 export const PT_PT: MessageCatalog = {
+  documentTitle: 'Arkhe — Verificação de atestações',
   shell: {
     brand: 'ARKHE // OS',
     modeToggle: {
@@ -266,26 +267,33 @@ export const PT_PT: MessageCatalog = {
       reloadButton: 'Recarregar aplicação',
     },
     ovb: {
+      skipToMain: 'Saltar para o conteúdo principal',
       navAriaLabel: 'Modos de verificação',
       topbarShieldTitle: 'Verificação criptográfica local',
       navVerifier: 'Verificador Local',
+      navTamperLab: 'Laboratório de Adulteração',
+      navLegacyJson: 'JSON Legado',
       navSwitchMode: 'Alternar Modo',
       title: 'Verificação Local Arkhe',
-      subtitle: 'Verificação criptográfica local em WebAssembly sem chamadas a servidores.',
-      wasmReady: 'verificador WASM: pronto',
-      wasmLoading: 'verificador WASM: a carregar',
-      wasmFailed: 'verificador WASM: indisponível',
+      subtitle: 'Verificação criptográfica local no seu dispositivo sem chamadas a servidores.',
+      wasmReady: 'Verificador local: pronto',
+      wasmLoading: 'Verificador local: a carregar',
+      wasmFailed: 'Verificador local: indisponível',
       pqcBadge: 'ML-DSA-65 + MMR',
       switchToLegacy: 'Atestação JSON legada',
       switchToOvb: 'Voltar ao verificador .ovb',
       bundleCardTitle: 'Pacote de Verificação Local (.ovb)',
       bundleFormatTag: 'formato v2 · execução local',
+      sampleBadge: 'Pacote de exemplo',
+      sampleNotice: (bundleName: string) =>
+        `A apresentar pacote de exemplo pré-carregado (${bundleName}). Carregue o seu próprio ficheiro .ovb para auditar dados de produção.`,
+      sampleUploadButton: 'Carregar o seu .ovb',
       dropHint: 'Arraste outro ficheiro .ovb para esta área ou utilize os controlos ao lado',
       receiptsUnit: 'recibos',
       reverifyButton: 'Re-verificar pacote',
       loadAnotherButton: 'Carregar outro .ovb',
       resultsTitle: 'Resultado da Verificação',
-      verifyingLabel: 'A verificar pacote em segundo plano…',
+      verifyingLabel: 'A verificar pacote localmente…',
       verdictPassed: (
         passedPhases: number,
         totalPhases: number,
@@ -300,13 +308,43 @@ export const PT_PT: MessageCatalog = {
         totalChecks: number,
       ) =>
         `Adulteração detetada · ${passedPhases}/${totalPhases} fases (${passedChecks}/${totalChecks} passos)`,
+      verdictInvalidFormat: (
+        passedPhases: number,
+        totalPhases: number,
+        passedChecks: number,
+        totalChecks: number,
+      ) =>
+        `Formato inválido · ${passedPhases}/${totalPhases} fases (${passedChecks}/${totalChecks} passos)`,
+      verdictPolicyFailed: (
+        passedPhases: number,
+        totalPhases: number,
+        passedChecks: number,
+        totalChecks: number,
+      ) =>
+        `Falha de política · ${passedPhases}/${totalPhases} fases (${passedChecks}/${totalChecks} passos)`,
+      phases: {
+        zip_parse: '1. Leitura do ficheiro ZIP',
+        manifest_cbor: '2. Manifesto CBOR',
+        mldsa65_signature: '3. Assinatura ML-DSA-65',
+        bundle_id: '4. Identificador do pacote (BLAKE3)',
+        file_integrity: '5. Integridade de ficheiros',
+        wasm_digest: '6. Resumo do módulo fixado',
+        execution_policy: '7. Política de execução',
+        afir_receipts: '8. Recibos AFiR',
+        mmr_consistency: '9. Prova de consistência MMR',
+        final_verdict: '10. Veredito final',
+      },
       phasePassed: 'confere',
       phaseFailed: 'falhou',
       phaseRejected: 'rejeitado',
       phaseAfirReceipts: (receiptCount: number) => `8. Recibos AFiR (${receiptCount})`,
-      tamperTitle: 'Teste de Adulteração',
-      tamperDescription:
-        'Injecta uma modificação determinística de 1 byte no conteúdo do recibo #04 em memória para demonstrar a detecção imediata de adulteração pelo verificador WASM.',
+      tamperTitle: 'Laboratório de Adulteração',
+      tamperDescription: (receiptNumber: string) =>
+        `Injecta uma modificação determinística de 1 byte no conteúdo do recibo #${receiptNumber} em memória para demonstrar a detecção imediata de adulteração pelo verificador WASM.`,
+      tamperReceiptSelectLabel: 'Recibo alvo',
+      tamperEmptyReceipts:
+        'Este pacote não contém recibos AFiR para adulteração. Carregue um pacote com pelo menos um recibo para executar a simulação de 1 byte.',
+      tamperLabBundleSummaryLabel: 'Pacote ativo em memória',
       tamperReceiptLabel: (receiptNumber: string) => `recibo #${receiptNumber}`,
       tamperByteAltered: ' (1 byte alterado)',
       tamperFailedError: 'Não foi possível adulterar o recibo alvo neste pacote.',
@@ -316,6 +354,9 @@ export const PT_PT: MessageCatalog = {
       metadataBundleId: 'Identificador do pacote',
       metadataAlgorithm: 'Algoritmo',
       metadataMmrRoot: 'Raiz MMR',
+      metadataReceipts: 'Recibos',
+      metadataReceiptsVerified: (count: number) => `${count} verificados`,
+      openTamperLabLink: 'Testar detecção no Laboratório de Adulteração →',
       invalidFileError: 'Seleccione um ficheiro .ovb ou .zip válido (máx. 32 MB).',
       legacySubtitle: 'SHA-256 · Ed25519 · RFC 6962 · Quórum',
     },
