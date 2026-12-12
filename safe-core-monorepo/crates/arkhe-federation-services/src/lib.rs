@@ -1,0 +1,17 @@
+//! Servidores gRPC mTLS para federação das camadas do `safe-core-monorepo`:
+//! - [`cognition::CognitionGrpcService`] sobre `arkhe-agi`
+//! - [`verifier::FormalVerificationGrpcService`] sobre `arkhe-agi-lean-bridge`
+//! - [`evidence_anchor::EvidenceAnchorGrpcService`] sobre `arkhe-evidence-client`
+
+#![deny(unsafe_code)]
+#![warn(missing_docs)]
+
+pub mod cognition;
+pub mod config;
+pub mod evidence_anchor;
+pub mod verifier;
+
+pub use cognition::CognitionGrpcService;
+pub use config::ServiceRuntimeConfig;
+pub use evidence_anchor::EvidenceAnchorGrpcService;
+pub use verifier::{FormalVerificationGrpcService, LeanVerifierBackend};

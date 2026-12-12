@@ -42,6 +42,9 @@
 //! assert!(decompose("   \n ").steps.is_empty());
 //! ```
 
+pub use crate::graph_planner::{
+    GraphPlanner, PlanGraph, PlanNode, PlanNodeKind, DEFAULT_MAX_PLAN_NODES,
+};
 use arkhe_inference::{InferenceEngine, InferenceRequest};
 use serde::Deserialize;
 use std::sync::Arc;
