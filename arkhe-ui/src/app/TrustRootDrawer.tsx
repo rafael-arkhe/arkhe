@@ -40,6 +40,7 @@ export interface TrustRootDrawerProps {
   onEnsureValidated: (trustRootJson: string) => void;
   onClose: () => void;
   returnFocusRef: RefObject<HTMLElement | null>;
+  restoreFocus?: boolean;
 }
 
 type EditorState =
@@ -91,6 +92,7 @@ export function TrustRootDrawer({
   onEnsureValidated,
   onClose,
   returnFocusRef,
+  restoreFocus = true,
 }: TrustRootDrawerProps) {
   const { catalog } = useLocale();
   const {
@@ -150,9 +152,11 @@ export function TrustRootDrawer({
       setImportError(null);
       setRenamingId(null);
       setRenameDraft('');
-      returnFocusRef.current?.focus();
+      if (restoreFocus) {
+        returnFocusRef.current?.focus();
+      }
     }
-  }, [open, returnFocusRef]);
+  }, [open, restoreFocus, returnFocusRef]);
 
   // Teclado: Escape fecha o painel e Tab/Shift+Tab mantém o foco preso dentro do diálogo.
   useEffect(() => {

@@ -2,6 +2,7 @@ import { act } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { InspectionResult } from '../src/app/gguf-adapter';
+import { OFFICIAL_RELEASE_TRUST_ROOT_JSON } from '../src/app/trust-root-store';
 import type { UpdateCheck } from '../src/app/updater-adapter';
 import type { AttestationReport, VerifyApi } from '../src/app/verify-adapter';
 import { click, render } from './render';
@@ -18,12 +19,17 @@ vi.mock('../src/app/gguf-adapter', () => ({
   inspectGgufModel: vi.fn<() => Promise<InspectionResult>>(),
   pickGgufModelFile: () => Promise.resolve({ kind: 'unavailable' }),
   subscribeGgufFileDrop: () => () => {},
+  verifyModelAttestation: vi.fn(),
 }));
 
-vi.mock('../src/app/updater-adapter', () => ({
-  updaterRuntimeAvailable: () => false,
-  checkForUpdate: vi.fn<() => Promise<UpdateCheck>>(),
-}));
+vi.mock('../src/app/updater-adapter', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/app/updater-adapter')>();
+  return {
+    ...actual,
+    updaterRuntimeAvailable: () => false,
+    checkForUpdate: vi.fn<() => Promise<UpdateCheck>>(),
+  };
+});
 
 import { App } from '../src/app/App';
 
@@ -76,8 +82,9 @@ function setTextareaValue(textarea: HTMLTextAreaElement, value: string): void {
   });
 }
 
-describe('App — FileDropzone, auto-classificação e editor manual de JSON', () => {
+describe('App — FileDropzone, auto-classificação e verificação JSON legada', () => {
   beforeEach(() => {
+    window.localStorage.clear();
     verifyAttestationMock.mockReset();
     verifyAttestationMock.mockResolvedValue({
       ok: true,
@@ -92,16 +99,37 @@ describe('App — FileDropzone, auto-classificação e editor manual de JSON', (
     loadVerifyMock.mockReset();
     loadVerifyMock.mockResolvedValue({
       verifyAttestation: (a, t) => verifyAttestationMock(a, t),
+      validateTrustRoot: async () => ({
+        ok: true,
+        keyCount: 2,
+        fingerprints: ['1111…1111', '2222…2222'],
+        error: null,
+      }),
+      verifyOvbBundle: async () => ({
+        ok: true,
+        passedPhases: 10,
+        totalPhases: 10,
+        passedChecks: 10,
+        totalChecks: 10,
+        metadata: {
+          bundleId: 'sample',
+          algorithm: 'ML-DSA-65',
+          mmrRoot: 'abcd',
+          receiptCount: 1,
+        },
+        phases: [],
+        receipts: [],
+      }),
+      tamperOvbReceiptByte: async (bytes: Uint8Array) => bytes,
       dispose: vi.fn(),
     });
   });
 
-  it('soltar atestação e trust root preenche o estado, mostra chips e produz ReportCard ao submeter', async () => {
+  it('soltar atestação e raiz de confiança no modo JSON Legado preenche o estado, mostra arquivos e produz resultado ao submeter', async () => {
     const { container } = render(<App />);
     await flushAsync();
 
-    const submitButton = container.querySelector('main button[type="submit"]') as HTMLButtonElement;
-    expect(submitButton.disabled).toBe(true);
+    click(container.querySelector('[data-testid="toggle-legacy-mode"]') as HTMLElement);
 
     const dropzone = must(container.querySelector('[data-slot="file-dropzone"]'));
     dropFiles(dropzone, [
@@ -114,7 +142,6 @@ describe('App — FileDropzone, auto-classificação e editor manual de JSON', (
     expect(container.textContent).toContain('trust-root.json');
     expect(container.textContent).toContain('Atestação');
     expect(container.textContent).toContain('Raiz de confiança');
-    expect(submitButton.disabled).toBe(false);
 
     const form = must(container.querySelector('main form'));
     act(() => {
@@ -126,7 +153,7 @@ describe('App — FileDropzone, auto-classificação e editor manual de JSON', (
     expect(container.textContent).toContain('Verificada');
   });
 
-  it('remover o chip da atestação limpa o JSON correspondente e volta a desactivar Verificar', async () => {
+  it('editar manualmente o Textarea de atestação submete com a raiz de confiança ativa', async () => {
     const { container } = render(<App />);
     await flushAsync();
 
@@ -177,8 +204,9 @@ describe('App — FileDropzone, auto-classificação e editor manual de JSON', (
     expect(attestationTextarea.tagName).toBe('TEXTAREA');
     expect(trustRootTextarea.tagName).toBe('TEXTAREA');
 
+    const attestationTextarea = container.querySelector('main textarea') as HTMLTextAreaElement;
+    expect(attestationTextarea).not.toBeNull();
     setTextareaValue(attestationTextarea, '{"edited":true}');
-    setTextareaValue(trustRootTextarea, '["abcd"]');
 
     const form = must(container.querySelector('main form'));
     act(() => {
@@ -186,10 +214,13 @@ describe('App — FileDropzone, auto-classificação e editor manual de JSON', (
     });
     await flushAsync();
 
-    expect(verifyAttestationMock).toHaveBeenCalledWith('{"edited":true}', '["abcd"]');
+    expect(verifyAttestationMock).toHaveBeenCalledWith(
+      '{"edited":true}',
+      OFFICIAL_RELEASE_TRUST_ROOT_JSON,
+    );
   });
 
-  it('mostra erro inline em português europeu ao soltar ficheiro .ovb ou JSON malformado', async () => {
+  it('mostra erro inline ao soltar arquivo .ovb no dropzone de JSON Legado', async () => {
     const { container } = render(<App />);
     await flushAsync();
 

@@ -242,6 +242,9 @@ export interface MessageCatalog {
       readonly checkButton: string;
       readonly checkingHint: string;
       readonly installingHint: string;
+      readonly closeDrawerAriaLabel: string;
+      readonly topbarTriggerAriaLabel: string;
+      readonly staleBadge: string;
     };
     readonly updateResultCard: {
       readonly failedTitle: string;

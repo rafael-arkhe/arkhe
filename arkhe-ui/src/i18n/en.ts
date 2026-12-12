@@ -239,6 +239,9 @@ export const EN: MessageCatalog = {
       checkButton: 'Check for updates',
       checkingHint: 'Checking for updates…',
       installingHint: 'installation in progress…',
+      closeDrawerAriaLabel: 'Close updates drawer',
+      topbarTriggerAriaLabel: 'Open application updates drawer',
+      staleBadge: 'stale',
     },
     updateResultCard: {
       failedTitle: 'Could not check for updates',

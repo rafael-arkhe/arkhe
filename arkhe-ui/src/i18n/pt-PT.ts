@@ -241,6 +241,9 @@ export const PT_PT: MessageCatalog = {
       checkButton: 'Procurar actualizações',
       checkingHint: 'A verificar actualizações…',
       installingHint: 'instalação em curso…',
+      closeDrawerAriaLabel: 'Fechar painel de actualizações',
+      topbarTriggerAriaLabel: 'Abrir painel de actualizações da aplicação',
+      staleBadge: 'desactualizado',
     },
     updateResultCard: {
       failedTitle: 'Não foi possível verificar actualizações',

@@ -173,9 +173,13 @@ function AppWorkspace() {
   catalogRef.current = catalog;
   const { activeProfile, notice, selectProfile, createProfile } = useTrustRoots();
 
+  const nativeGgufAvailable = nativeInspectionAvailable();
+  const updatesAvailable = updaterRuntimeAvailable();
+
   const [mode, setMode] = useState<VerifierMode>('ovb');
+  const effectiveMode: VerifierMode = mode === 'gguf' && !nativeGgufAvailable ? 'ovb' : mode;
   useDocumentTitle(
-    mode === 'ovb' || mode === 'tamper-lab'
+    effectiveMode === 'ovb' || effectiveMode === 'tamper-lab'
       ? 'ovb'
       : mode === 'gguf'
         ? (c) => `${c.app.workflows.gguf.title} — ${c.shell.brand}`
@@ -221,6 +225,20 @@ function AppWorkspace() {
       }
       return [model, ...prev];
     });
+  }, []);
+
+  const openTrustRootDrawer = useCallback((trigger: HTMLElement | null) => {
+    trustRootTriggerRef.current = trigger;
+    setActiveDrawer('trust-roots');
+  }, []);
+
+  const openUpdatesDrawer = useCallback((trigger: HTMLElement | null) => {
+    updatesTriggerRef.current = trigger;
+    setActiveDrawer('updates');
+  }, []);
+
+  const closeDrawer = useCallback(() => {
+    setActiveDrawer(null);
   }, []);
 
   // --- Primary workflow: Offline Verification Bundle (.ovb) ---
@@ -324,7 +342,7 @@ function AppWorkspace() {
     );
     return () => {
       cancelled = true;
-      activeApi?.dispose();
+      activeApi?.dispose?.();
     };
   }, [wasmAttempt]);
 
@@ -951,8 +969,8 @@ function AppWorkspace() {
             <nav className="ovb-nav" aria-label={catalog.app.ovb.navAriaLabel}>
               <button
                 type="button"
-                className={`ovb-nav__item ${mode === 'ovb' ? 'ovb-nav__item--active' : ''}`}
-                aria-current={mode === 'ovb' ? 'page' : undefined}
+                className={`ovb-nav__item ${effectiveMode === 'ovb' ? 'ovb-nav__item--active' : ''}`}
+                aria-current={effectiveMode === 'ovb' ? 'page' : undefined}
                 data-testid="nav-tab-ovb"
                 onClick={() => handleModeChange('ovb')}
               >
@@ -978,22 +996,24 @@ function AppWorkspace() {
               </button>
               <button
                 type="button"
-                className={`ovb-nav__item ${mode === 'legacy-json' ? 'ovb-nav__item--active' : ''}`}
-                aria-current={mode === 'legacy-json' ? 'page' : undefined}
+                className={`ovb-nav__item ${effectiveMode === 'legacy-json' ? 'ovb-nav__item--active' : ''}`}
+                aria-current={effectiveMode === 'legacy-json' ? 'page' : undefined}
                 data-testid="toggle-legacy-mode"
                 onClick={() => handleModeChange('legacy-json')}
               >
                 {catalog.app.ovb.navLegacyJson}
               </button>
-              <button
-                type="button"
-                className={`ovb-nav__item ${mode === 'updates' ? 'ovb-nav__item--active' : ''}`}
-                aria-current={mode === 'updates' ? 'page' : undefined}
-                data-testid="nav-updates"
-                onClick={() => handleModeChange('updates')}
-              >
-                {catalog.app.workflows.updates.navLabel}
-              </button>
+              {nativeGgufAvailable && (
+                <button
+                  type="button"
+                  className={`ovb-nav__item ${effectiveMode === 'gguf' ? 'ovb-nav__item--active' : ''}`}
+                  aria-current={effectiveMode === 'gguf' ? 'page' : undefined}
+                  data-testid="nav-gguf"
+                  onClick={() => handleModeChange('gguf')}
+                >
+                  {catalog.app.workflows.gguf.navLabel}
+                </button>
+              )}
             </nav>
           </div>
           <div className="ovb-topbar__right">
@@ -1027,7 +1047,7 @@ function AppWorkspace() {
               className="ovb-trust-pill"
               data-testid="trust-root-topbar-trigger"
               aria-haspopup="dialog"
-              aria-expanded={drawerOpen}
+              aria-expanded={activeDrawer === 'trust-roots'}
               aria-label={catalog.trustRoots.topbar.pillAriaLabel(activeProfile.name)}
               onClick={(event) => openTrustRootDrawer(event.currentTarget)}
             >
@@ -1041,6 +1061,20 @@ function AppWorkspace() {
                 {catalog.trustRoots.topbar.pillLabel(activeProfile.name)}
               </span>
             </button>
+            {updatesAvailable && (
+              <button
+                type="button"
+                className={`ovb-utility-btn ${activeDrawer === 'updates' ? 'ovb-utility-btn--active' : ''}`}
+                data-testid="updates-topbar-trigger"
+                aria-haspopup="dialog"
+                aria-expanded={activeDrawer === 'updates'}
+                aria-label={catalog.app.updatesCard.topbarTriggerAriaLabel}
+                onClick={(event) => openUpdatesDrawer(event.currentTarget)}
+              >
+                <RefreshCw size={15} strokeWidth={1.75} aria-hidden="true" />
+                <span>{catalog.app.workflows.updates.navLabel}</span>
+              </button>
+            )}
             <div className={`ovb-shield${shieldTooltipDismissed ? ' ovb-shield--dismissed' : ''}`}>
               <IconButton
                 variant="secondary"
@@ -1117,7 +1151,7 @@ function AppWorkspace() {
           </Card>
         )}
 
-        {mode === 'ovb' ? (
+        {effectiveMode === 'ovb' ? (
           <>
             {/* Top Card: Empty-First .ovb Drag-and-Drop Dropzone */}
             <Card padding="lg" className="ovb-panel">
@@ -1608,18 +1642,8 @@ function AppWorkspace() {
               {ovbErrorBanner}
             </section>
 
-            {wasm.kind === 'failed' && (
-              <section className="ovb-card ovb-card--error" role="alert">
-                <div className="ovb-card__header">
-                  <h2 className="ovb-card__title">{catalog.app.wasmFailedCard.title}</h2>
-                  <Button type="button" variant="secondary" onClick={onRetryWasm}>
-                    {catalog.app.wasmFailedCard.retryButton}
-                  </Button>
-                </div>
-                <p className="ovb-text-muted">{wasm.error.summary}</p>
-                <p className="ovb-text-muted">{wasm.error.hint}</p>
-              </section>
-            )}
+            <section className="ovb-grid">
+              {verificationResultCard}
 
             <section className="ovb-grid">
               {/* Left Column: 10-Phase Verification Checklist */}
@@ -1915,13 +1939,21 @@ function AppWorkspace() {
       </main>
 
       <TrustRootDrawer
-        open={drawerOpen}
-        mode={mode === 'legacy-json' ? 'legacy-json' : 'ovb'}
+        open={activeDrawer === 'trust-roots'}
+        mode={effectiveMode === 'legacy-json' ? 'legacy-json' : 'ovb'}
         verifyApi={wasm.kind === 'ready' ? wasm.api : null}
         validations={trustRootValidations}
         onEnsureValidated={ensureTrustRootValidated}
-        onClose={() => setDrawerOpen(false)}
-        returnFocusRef={drawerTriggerRef}
+        onClose={closeDrawer}
+        returnFocusRef={trustRootTriggerRef}
+        restoreFocus={activeDrawer === null}
+      />
+
+      <UpdatesDrawer
+        open={activeDrawer === 'updates'}
+        onClose={closeDrawer}
+        returnFocusRef={updatesTriggerRef}
+        restoreFocus={activeDrawer === null}
       />
 
       <UpdatesDrawer
