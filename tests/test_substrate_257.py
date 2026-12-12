@@ -3,7 +3,6 @@ import subprocess
 from pathlib import Path
 
 import pytest
-
 from substrate_257 import (
     CryptoExpressAdapter,
     HardwarePlatform,
@@ -13,7 +12,6 @@ from substrate_257 import (
     PhysicalRunner,
     PhysicalRunnerLab,
 )
-
 
 WORKSPACE = Path(__file__).resolve().parents[1]
 
@@ -97,7 +95,9 @@ class TestHardwareValidationFramework:
 
     def test_report_to_dict_serializes_platform_value(self):
         report = asyncio.run(
-            HardwareValidationFramework(HardwarePlatform.INTEL_NUC_VTPM, "Intel NUC vTPM").run_full_validation()
+            HardwareValidationFramework(
+                HardwarePlatform.INTEL_NUC_VTPM, "Intel NUC vTPM"
+            ).run_full_validation()
         )
         payload = report.to_dict()
         assert payload["platform"] == "intel-nuc-vtpm"
@@ -105,7 +105,9 @@ class TestHardwareValidationFramework:
 
     def test_loongson_hardware_platform_profile_exists(self):
         report = asyncio.run(
-            HardwareValidationFramework(HardwarePlatform.LOONGSON_3A5000, "Loongson 3A5000").run_full_validation()
+            HardwareValidationFramework(
+                HardwarePlatform.LOONGSON_3A5000, "Loongson 3A5000"
+            ).run_full_validation()
         )
         assert report.performance_metrics["cpu_cores"] == 4.0
         assert report.overall_success
@@ -202,13 +204,17 @@ class TestSubstrate257Artifacts:
         assert "crypto_express: true" in text
 
     def test_workflow_has_hardware_validation_job(self):
-        workflow = (WORKSPACE / ".github" / "workflows" / "arkhe-build.yml").read_text(encoding="utf-8")
+        workflow = (WORKSPACE / ".github" / "workflows" / "arkhe-build.yml").read_text(
+            encoding="utf-8"
+        )
         assert "hardware-validation:" in workflow
         assert "self-hosted, linux, arm64, rpi4, tpm2" in workflow
         assert "X86_64_DISCRETE_TPM" in workflow
 
     def test_workflow_keeps_enterprise_architectures(self):
-        workflow = (WORKSPACE / ".github" / "workflows" / "arkhe-build.yml").read_text(encoding="utf-8")
+        workflow = (WORKSPACE / ".github" / "workflows" / "arkhe-build.yml").read_text(
+            encoding="utf-8"
+        )
         assert "loongarch64" in workflow
         assert "s390x" in workflow
         assert "hardware_validation" in workflow

@@ -54,8 +54,8 @@ describe('intake-parser', () => {
     const result = await parseIntakeFiles([file]);
 
     expect(result.errors).toEqual([]);
-    expect(JSON.parse(result.attestationJson!)).toEqual(SAMPLE_ATTESTATION);
-    expect(JSON.parse(result.trustRootJson!)).toEqual(SAMPLE_TRUST_ROOT);
+    expect(JSON.parse(result.attestationJson ?? '')).toEqual(SAMPLE_ATTESTATION);
+    expect(JSON.parse(result.trustRootJson ?? '')).toEqual(SAMPLE_TRUST_ROOT);
     expect(result.attached).toHaveLength(1);
     expect(result.attached[0].role).toBe('bundle');
   });

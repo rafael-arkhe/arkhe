@@ -1,13 +1,12 @@
 import math
 
 import pytest
-
 from substrates.substrate_343_bis import (
     PORTAL_FRACTION,
-    PTT343_EXPANSION_SEAL,
     PTT343_EXP_HANDSHAKE,
     PTT343_EXP_MASTER_ROOT,
     PTT343_EXP_PORTALS,
+    PTT343_EXPANSION_SEAL,
     build_expansion_report,
     expansion_master_leaves,
     expansion_master_root,

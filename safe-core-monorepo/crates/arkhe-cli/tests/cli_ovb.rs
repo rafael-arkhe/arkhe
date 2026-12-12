@@ -427,7 +427,7 @@ fn cli_help_and_errors_support_pt_br_and_en_us_locales() {
     assert_eq!(help_pt.status.code(), Some(0));
     let pt_stdout = String::from_utf8_lossy(&help_pt.stdout);
     assert!(
-        pt_stdout.contains("Verificação offline de pacotes .ovb"),
+        pt_stdout.contains("CLI unificado"),
         "expected pt-BR help, got:\n{pt_stdout}"
     );
 
@@ -439,7 +439,7 @@ fn cli_help_and_errors_support_pt_br_and_en_us_locales() {
     assert_eq!(help_en.status.code(), Some(0));
     let en_stdout = String::from_utf8_lossy(&help_en.stdout);
     assert!(
-        en_stdout.contains("Offline verification for .ovb bundles"),
+        en_stdout.contains("Unified CLI"),
         "expected en-US help, got:\n{en_stdout}"
     );
 
@@ -451,7 +451,7 @@ fn cli_help_and_errors_support_pt_br_and_en_us_locales() {
     assert_eq!(err_pt.status.code(), Some(2));
     let pt_stderr = String::from_utf8_lossy(&err_pt.stderr);
     assert!(
-        pt_stderr.contains("não foi possível ler o pacote"),
+        pt_stderr.contains("não foi possível ler"),
         "expected pt-BR error, got:\n{pt_stderr}"
     );
 
@@ -463,7 +463,7 @@ fn cli_help_and_errors_support_pt_br_and_en_us_locales() {
     assert_eq!(err_en.status.code(), Some(2));
     let en_stderr = String::from_utf8_lossy(&err_en.stderr);
     assert!(
-        en_stderr.contains("could not read bundle"),
+        en_stderr.contains("could not read"),
         "expected en-US error, got:\n{en_stderr}"
     );
 }

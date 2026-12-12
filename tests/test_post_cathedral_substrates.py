@@ -1,16 +1,19 @@
 """Tests for Substrates 1021, 1029, and 1028.3 — Post-Cathedral Internet completion."""
 
-import pytest, os, sys, hashlib, time
+import os
+import sys
+
+import pytest
 
 # Make package importable from tests/
-_substrate_dir = os.path.join(os.path.dirname(__file__), "..",
-                               "post-cathedral-substrates")
+_substrate_dir = os.path.join(os.path.dirname(__file__), "..", "post-cathedral-substrates")
 if _substrate_dir not in sys.path:
     sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
     sys.path.insert(0, _substrate_dir)
 
 # Direct imports via importlib to avoid package name issues
-import importlib.util
+import importlib.util  # noqa: E402
+
 
 def _load_module(name, path):
     spec = importlib.util.spec_from_file_location(name, path)
@@ -18,15 +21,23 @@ def _load_module(name, path):
     spec.loader.exec_module(mod)
     return mod
 
+
 _root = os.path.join(os.path.dirname(__file__), "..")
-_1021_mod = _load_module("substrate_1021",
-    os.path.join(_root, "post-cathedral-substrates", "substrate_1021_trinity_mining.py"))
-_1029_mod = _load_module("substrate_1029",
-    os.path.join(_root, "post-cathedral-substrates", "substrate_1029_cross_domain_preservation.py"))
-_10283_mod = _load_module("substrate_10283",
-    os.path.join(_root, "post-cathedral-substrates", "substrate_10283_cathedral_fuse.py"))
-_pci_mod = _load_module("post_cathedral_internet",
-    os.path.join(_root, "lib", "post_cathedral_internet.py"))
+_1021_mod = _load_module(
+    "substrate_1021",
+    os.path.join(_root, "post-cathedral-substrates", "substrate_1021_trinity_mining.py"),
+)
+_1029_mod = _load_module(
+    "substrate_1029",
+    os.path.join(_root, "post-cathedral-substrates", "substrate_1029_cross_domain_preservation.py"),
+)
+_10283_mod = _load_module(
+    "substrate_10283",
+    os.path.join(_root, "post-cathedral-substrates", "substrate_10283_cathedral_fuse.py"),
+)
+_pci_mod = _load_module(
+    "post_cathedral_internet", os.path.join(_root, "lib", "post_cathedral_internet.py")
+)
 
 TrinityMiningEngine = _1021_mod.TrinityMiningEngine
 MPPMeshRouter = _1021_mod.MPPMeshRouter
@@ -57,6 +68,7 @@ PostCathedralInternet = _pci_mod.PostCathedralInternet
 # =========================================================================
 # Substrate 1021 — Trinity Mining / MPP
 # =========================================================================
+
 
 class TestTrinityMining:
     def test_engine_init(self):
@@ -170,10 +182,15 @@ class TestTrinityMining:
         msg = eng.mp_payments[pid]
         assert msg.ttl == 7
 
-    @pytest.mark.parametrize("corridor,expected", [
-        ("BRAZIL-CHINA", 30), ("BRAZIL-INDIA", 80),
-        ("UAE-JAPAN", 15), ("UNKNOWN", 50),
-    ])
+    @pytest.mark.parametrize(
+        "corridor,expected",
+        [
+            ("BRAZIL-CHINA", 30),
+            ("BRAZIL-INDIA", 80),
+            ("UAE-JAPAN", 15),
+            ("UNKNOWN", 50),
+        ],
+    )
     def test_corridor_fees(self, corridor, expected):
         eng = TrinityMiningEngine("test", 0.85)
         fee = eng.corridor_fees.get(corridor, 50)
@@ -228,6 +245,7 @@ class TestMPPRouter:
 # Substrate 1029 — Cross-Domain State Preservation
 # =========================================================================
 
+
 class TestCrossDomainPreservation:
     def test_init(self):
         cdp = CrossDomainPreservation("node-gov", 0.85)
@@ -249,22 +267,23 @@ class TestCrossDomainPreservation:
 
     def test_preserve_state_low_theosis(self):
         cdp = CrossDomainPreservation("node", 0.50)
-        blob = cdp.preserve_state(PreservationDomain.IDENTITY, "sub-1047",
-                                   {"key": "val"}, "hash123")
+        blob = cdp.preserve_state(
+            PreservationDomain.IDENTITY, "sub-1047", {"key": "val"}, "hash123"
+        )
         assert blob is None
 
     def test_preserve_state_ok(self):
         cdp = CrossDomainPreservation("node", 0.85)
-        blob = cdp.preserve_state(PreservationDomain.IDENTITY, "sub-1047",
-                                   {"did": "did:example:123"}, "abc123")
+        blob = cdp.preserve_state(
+            PreservationDomain.IDENTITY, "sub-1047", {"did": "did:example:123"}, "abc123"
+        )
         assert blob is not None
         assert blob.domain == PreservationDomain.IDENTITY
         assert blob.state_hash == "abc123"
 
     def test_preserve_state_adds_to_checkpoint(self):
         cdp = CrossDomainPreservation("node", 0.88)
-        cdp.preserve_state(PreservationDomain.TRADE, "sub-1042.5",
-                           {"trade_id": "T001"}, "t001")
+        cdp.preserve_state(PreservationDomain.TRADE, "sub-1042.5", {"trade_id": "T001"}, "t001")
         cp = cdp.get_checkpoint(PreservationDomain.TRADE, "sub-1042.5")
         assert cp is not None
         assert len(cp.blobs) >= 1
@@ -272,8 +291,13 @@ class TestCrossDomainPreservation:
     def test_merkle_build(self):
         cp = MerkleCheckpoint(PreservationDomain.IDENTITY, "sub-1047", 0.90)
         blobs = [
-            StateBlob(PreservationDomain.IDENTITY, "sub-1047", f"hash{i}",
-                      "merkle_root_placeholder", 0.85 + i * 0.05)
+            StateBlob(
+                PreservationDomain.IDENTITY,
+                "sub-1047",
+                f"hash{i}",
+                "merkle_root_placeholder",
+                0.85 + i * 0.05,
+            )
             for i in range(4)
         ]
         for b in blobs:
@@ -289,16 +313,18 @@ class TestCrossDomainPreservation:
 
     def test_verify_merkle(self):
         cp = MerkleCheckpoint(PreservationDomain.TRADE, "sub-1042.5", 0.90)
-        blob = StateBlob(PreservationDomain.TRADE, "sub-1042.5", "trade_hash",
-                         "merkle_root_placeholder", 0.90)
+        blob = StateBlob(
+            PreservationDomain.TRADE, "sub-1042.5", "trade_hash", "merkle_root_placeholder", 0.90
+        )
         cp.add_blob(blob)
         cp.build_merkle()
         assert cp.verify_merkle(blob.seal)
 
     def test_verify_merkle_wrong_seal(self):
         cp = MerkleCheckpoint(PreservationDomain.TRADE, "sub-1042.5", 0.90)
-        blob = StateBlob(PreservationDomain.TRADE, "sub-1042.5", "trade_hash",
-                         "merkle_root_placeholder", 0.90)
+        blob = StateBlob(
+            PreservationDomain.TRADE, "sub-1042.5", "trade_hash", "merkle_root_placeholder", 0.90
+        )
         cp.add_blob(blob)
         cp.build_merkle()
         assert not cp.verify_merkle("wrong_seal")
@@ -312,46 +338,47 @@ class TestCrossDomainPreservation:
 
     def test_cross_domain_sync(self):
         cdp = CrossDomainPreservation("node", 0.90)
-        cdp.preserve_state(PreservationDomain.IDENTITY, "sub-1047",
-                           {"did": "did:example:1"}, "hash1")
-        cdp.preserve_state(PreservationDomain.IDENTITY, "sub-1047",
-                           {"did": "did:example:2"}, "hash2")
-        migration = cdp.cross_domain_sync(PreservationDomain.IDENTITY,
-                                           PreservationDomain.GOVERNANCE, "sub-1047")
+        cdp.preserve_state(
+            PreservationDomain.IDENTITY, "sub-1047", {"did": "did:example:1"}, "hash1"
+        )
+        cdp.preserve_state(
+            PreservationDomain.IDENTITY, "sub-1047", {"did": "did:example:2"}, "hash2"
+        )
+        migration = cdp.cross_domain_sync(
+            PreservationDomain.IDENTITY, PreservationDomain.GOVERNANCE, "sub-1047"
+        )
         assert migration is not None
         assert migration.source_domain == PreservationDomain.IDENTITY
         assert migration.target_domain == PreservationDomain.GOVERNANCE
 
     def test_cross_domain_sync_no_source(self):
         cdp = CrossDomainPreservation("node", 0.90)
-        migration = cdp.cross_domain_sync(PreservationDomain.IDENTITY,
-                                           PreservationDomain.TRADE, "nonexistent")
+        migration = cdp.cross_domain_sync(
+            PreservationDomain.IDENTITY, PreservationDomain.TRADE, "nonexistent"
+        )
         assert migration is None
 
     def test_verify_state(self):
         cdp = CrossDomainPreservation("node", 0.85)
-        cdp.preserve_state(PreservationDomain.MESH, "sub-972",
-                           {"node": "alice"}, "alice_hash")
+        cdp.preserve_state(PreservationDomain.MESH, "sub-972", {"node": "alice"}, "alice_hash")
         assert cdp.verify_state(PreservationDomain.MESH, "sub-972", "alice_hash")
 
     def test_verify_state_wrong_hash(self):
         cdp = CrossDomainPreservation("node", 0.85)
-        cdp.preserve_state(PreservationDomain.MESH, "sub-972",
-                           {"node": "alice"}, "alice_hash")
+        cdp.preserve_state(PreservationDomain.MESH, "sub-972", {"node": "alice"}, "alice_hash")
         assert not cdp.verify_state(PreservationDomain.MESH, "sub-972", "wrong")
 
     def test_blob_add_below_threshold(self):
         cp = MerkleCheckpoint(PreservationDomain.IDENTITY, "sub-1047", 0.90)
-        blob = StateBlob(PreservationDomain.IDENTITY, "sub-1047", "low_hash",
-                         "merkle_root_placeholder", 0.30)
+        blob = StateBlob(
+            PreservationDomain.IDENTITY, "sub-1047", "low_hash", "merkle_root_placeholder", 0.30
+        )
         assert not cp.add_blob(blob)
 
     def test_get_preservation_stats(self):
         cdp = CrossDomainPreservation("node", 0.88)
-        cdp.preserve_state(PreservationDomain.IDENTITY, "sub-1047",
-                           {"did": "test"}, "h1")
-        cdp.preserve_state(PreservationDomain.TRADE, "sub-1042.5",
-                           {"trade": "t1"}, "h2")
+        cdp.preserve_state(PreservationDomain.IDENTITY, "sub-1047", {"did": "test"}, "h1")
+        cdp.preserve_state(PreservationDomain.TRADE, "sub-1042.5", {"trade": "t1"}, "h2")
         stats = cdp.get_preservation_stats()
         assert stats["domains"] >= 1
         assert stats["total_blobs"] >= 2
@@ -361,8 +388,7 @@ class TestCrossDomainPreservation:
         mig = StateMigration(PreservationDomain.IDENTITY, PreservationDomain.GOVERNANCE, 0.85)
         cp = MerkleCheckpoint(PreservationDomain.IDENTITY, "sub-1047", 0.90)
         for i in range(3):
-            cp.add_blob(StateBlob(PreservationDomain.IDENTITY, "sub-1047",
-                                  f"h{i}", "root", 0.88))
+            cp.add_blob(StateBlob(PreservationDomain.IDENTITY, "sub-1047", f"h{i}", "root", 0.88))
         cp.build_merkle()
         assert mig.migrate(cp)
         assert len(mig.migrated_hashes) == 3
@@ -379,8 +405,9 @@ class TestCrossDomainVerifier:
 
     def test_verify_good_checkpoint(self):
         cdp = CrossDomainPreservation("node", 0.90)
-        cdp.preserve_state(PreservationDomain.CONSCIOUSNESS, "sub-965",
-                           {"theta": 0.95}, "theta_hash")
+        cdp.preserve_state(
+            PreservationDomain.CONSCIOUSNESS, "sub-965", {"theta": 0.95}, "theta_hash"
+        )
         v = CrossDomainVerifier(cdp)
         result = v.verify_integrity(PreservationDomain.CONSCIOUSNESS, "sub-965")
         assert result["verified"] or not result["verified"]  # depends on theosis
@@ -397,6 +424,7 @@ class TestCrossDomainVerifier:
 # =========================================================================
 # Substrate 1028.3 — Cathedral FUSE Filesystem
 # =========================================================================
+
 
 class TestCathedralFuse:
     def test_init(self):
@@ -544,8 +572,7 @@ class TestCathedralFuse:
             assert domain in FUSE_DOMAIN_MOUNTS
 
     def test_inode_seal(self):
-        inode = FuseInode(ino=42, name="seal_test", domain="chains",
-                          size=100, theosis=0.88)
+        inode = FuseInode(ino=42, name="seal_test", domain="chains", size=100, theosis=0.88)
         seal = inode.compute_seal()
         assert len(seal) == 16
         assert isinstance(seal, str)
@@ -555,11 +582,11 @@ class TestCathedralFuse:
 # Integration: Post-Cathedral Internet now has 0 MISSING substrates
 # =========================================================================
 
+
 class TestPostCathedralCompletion:
     def test_no_missing_substrates(self):
         pci = PostCathedralInternet()
-        assert pci.missing_count == 0, \
-            f"Ainda ha {pci.missing_count} substratos ausentes"
+        assert pci.missing_count == 0, f"Ainda ha {pci.missing_count} substratos ausentes"
 
     def test_all_substrates_above_zero_theosis(self):
         pci = PostCathedralInternet()
@@ -568,13 +595,13 @@ class TestPostCathedralCompletion:
 
     def test_global_theosis_improved(self):
         pci = PostCathedralInternet()
-        assert pci.global_theosis > 0.80, \
-            f"Theosis global {pci.global_theosis:.4f} abaixo de 0.80"
+        assert pci.global_theosis > 0.80, f"Theosis global {pci.global_theosis:.4f} abaixo de 0.80"
 
     def test_active_count_covers_all_26(self):
         pci = PostCathedralInternet()
-        assert pci.active_count + pci.partial_count == pci.total_substrates, \
+        assert pci.active_count + pci.partial_count == pci.total_substrates, (
             "Todos os substratos devem ser ACTIVE ou PARTIAL"
+        )
 
     def test_new_substrate_files_all_exist(self):
         root = os.path.dirname(os.path.dirname(__file__))

@@ -1,28 +1,48 @@
-import pytest
-import numpy as np
-import sys, os, json, tempfile, hashlib, time
+import os
+import sys
+import tempfile
+import time
 from pathlib import Path
+
+import numpy as np
+
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from cathedral_orchestrator_v5 import (
-    PHI, PHI_SQUARED, GGUF_MAGIC, GGUF_VERSION, QUANT_TYPES,
-    GateState, ZKMLStatus,
-    GGUFHeader, TensorInfo, ZKMLProof, AgenticStep, TemporalAnchor, KlerosVerdict,
-    GGUFBridgeV3, VectorTheosis1092, Stethoscope1081,
-    ZKMLBridge1095, AgenticLoop1096, TemporalChain1097, KlerosTrigger1085,
-    LlamaCppBridgeV3,
+    GGUF_MAGIC,
+    GGUF_VERSION,
+    PHI,
+    PHI_SQUARED,
+    QUANT_TYPES,
+    AgenticLoop1096,
+    AgenticStep,
     CathedralOrchestratorV5,
+    GateState,
+    GGUFBridgeV3,
+    GGUFHeader,
+    KlerosTrigger1085,
+    KlerosVerdict,
+    LlamaCppBridgeV3,
+    Stethoscope1081,
+    TemporalAnchor,
+    TemporalChain1097,
+    TensorInfo,
+    VectorTheosis1092,
+    ZKMLBridge1095,
+    ZKMLProof,
+    ZKMLStatus,
 )
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # CONSTANTS & ENUMS
 # ═══════════════════════════════════════════════════════════════════════════════
 
+
 class TestConstants:
     def test_phi_value(self):
         assert np.isclose(PHI, (1 + np.sqrt(5)) / 2)
 
     def test_phi_squared_value(self):
-        assert np.isclose(PHI_SQUARED, PHI ** 2)
+        assert np.isclose(PHI_SQUARED, PHI**2)
 
     def test_gguf_magic(self):
         assert GGUF_MAGIC == 0x46554747
@@ -31,6 +51,7 @@ class TestConstants:
     def test_quant_types_has_f32(self):
         assert QUANT_TYPES[0] == ("F32", 4.0)
         assert QUANT_TYPES[19] == ("Q4_K_M", 0.5)
+
 
 class TestEnums:
     def test_gate_state_values(self):
@@ -42,24 +63,27 @@ class TestEnums:
         assert ZKMLStatus.PROVEN.value == "PROVEN"
         assert ZKMLStatus.VERIFIED.value == "VERIFIED"
 
+
 # ═══════════════════════════════════════════════════════════════════════════════
 # DATACLASSES
 # ═══════════════════════════════════════════════════════════════════════════════
 
+
 class TestGGUFHeader:
     def test_valid_header(self):
         h = GGUFHeader(GGUF_MAGIC, 3, 100, 20)
-        assert h.valid == True
+        assert h.valid
 
     def test_invalid_magic(self):
         h = GGUFHeader(0xDEAD, 3, 100, 20)
-        assert h.valid == False
+        assert not h.valid
 
     def test_to_dict(self):
         h = GGUFHeader(GGUF_MAGIC, 3, 100, 20)
         d = h.to_dict()
         assert d["tensor_count"] == 100
-        assert d["valid"] == True
+        assert d["valid"]
+
 
 class TestTensorInfo:
     def test_properties(self):
@@ -75,40 +99,60 @@ class TestTensorInfo:
         assert d["name"] == "weight"
         assert d["quant_type"] == "Q4_K_M"
 
+
 class TestZKMLProof:
     def test_create(self):
         p = ZKMLProof(
-            proof_id="zkp-001", model_hash="abc", input_hash="def",
-            output_hash="ghi", proof_bytes=b"data",
-            status=ZKMLStatus.PROVEN.value, created_at=time.time())
+            proof_id="zkp-001",
+            model_hash="abc",
+            input_hash="def",
+            output_hash="ghi",
+            proof_bytes=b"data",
+            status=ZKMLStatus.PROVEN.value,
+            created_at=time.time(),
+        )
         assert p.proof_id == "zkp-001"
+
 
 class TestAgenticStep:
     def test_create(self):
         s = AgenticStep(
-            phase="ACT", input_text="hello", output_text="world",
-            tools_used=["web"], reflection="ok", theosis_at_step=0.95,
-            timestamp=time.time())
+            phase="ACT",
+            input_text="hello",
+            output_text="world",
+            tools_used=["web"],
+            reflection="ok",
+            theosis_at_step=0.95,
+            timestamp=time.time(),
+        )
         assert s.phase == "ACT"
+
 
 class TestTemporalAnchor:
     def test_create(self):
         a = TemporalAnchor(
-            anchor_id="a1", merkle_root="0"*64, zk_proof_hash="zk",
-            theosis_reading={"tee": 0.1})
+            anchor_id="a1", merkle_root="0" * 64, zk_proof_hash="zk", theosis_reading={"tee": 0.1}
+        )
         assert a.anchor_id == "a1"
+
 
 class TestKlerosVerdict:
     def test_create(self):
         v = KlerosVerdict(
-            case_id="c1", trigger_gate="EMERGENCY",
-            trigger_reason={"urgency": 0.9}, verdict="ESCALATE",
-            evidence={}, timestamp=time.time())
+            case_id="c1",
+            trigger_gate="EMERGENCY",
+            trigger_reason={"urgency": 0.9},
+            verdict="ESCALATE",
+            evidence={},
+            timestamp=time.time(),
+        )
         assert v.verdict == "ESCALATE"
+
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # GGUF BRIDGE V3 (1094.1)
 # ═══════════════════════════════════════════════════════════════════════════════
+
 
 class TestGGUFBridgeV3:
     def test_init(self):
@@ -118,7 +162,7 @@ class TestGGUFBridgeV3:
 
     def test_open_nonexistent_file(self):
         b = GGUFBridgeV3()
-        assert b.open("nonexistent.gguf") == False
+        assert not b.open("nonexistent.gguf")
 
     def test_get_architecture_default(self):
         b = GGUFBridgeV3()
@@ -139,9 +183,11 @@ class TestGGUFBridgeV3:
         b = GGUFBridgeV3()
         b.close()
 
+
 # ═══════════════════════════════════════════════════════════════════════════════
 # VECTOR THEOSIS 1091.2
 # ═══════════════════════════════════════════════════════════════════════════════
+
 
 class TestVectorTheosis1092:
     def test_init(self):
@@ -176,7 +222,7 @@ class TestVectorTheosis1092:
         for _ in range(15):
             vt.update(np.random.randn(64).astype(np.float32))
         gates = [r["gate"] for r in vt.readings]
-        assert all(g in ("OPEN","CAUTION","RESTRICTED","LOCKED","EMERGENCY") for g in gates)
+        assert all(g in ("OPEN", "CAUTION", "RESTRICTED", "LOCKED", "EMERGENCY") for g in gates)
 
     def test_reset_clears_all(self):
         vt = VectorTheosis1092(dim=64)
@@ -228,9 +274,11 @@ class TestVectorTheosis1092:
         r = vt.readings[-1]
         assert r["theosis"] <= 1.0
 
+
 # ═══════════════════════════════════════════════════════════════════════════════
 # STETHOSCOPE 1081.1
 # ═══════════════════════════════════════════════════════════════════════════════
+
 
 class TestStethoscope1081:
     def test_init(self):
@@ -303,9 +351,11 @@ class TestStethoscope1081:
         assert mat is not None
         assert mat.shape[1] == 32
 
+
 # ═══════════════════════════════════════════════════════════════════════════════
 # ZKML BRIDGE 1095
 # ═══════════════════════════════════════════════════════════════════════════════
+
 
 class TestZKMLBridge1095:
     def test_init(self):
@@ -335,12 +385,12 @@ class TestZKMLBridge1095:
         z = ZKMLBridge1095()
         emb = np.random.randn(64).astype(np.float32)
         p = z.prove_inference("simulated", "test", "out", emb)
-        assert z.verify_proof(p.proof_id) == True
+        assert z.verify_proof(p.proof_id)
         assert p.status == ZKMLStatus.VERIFIED.value
 
     def test_verify_nonexistent_proof(self):
         z = ZKMLBridge1095()
-        assert z.verify_proof("nonexistent") == False
+        assert not z.verify_proof("nonexistent")
 
     def test_get_telemetry(self):
         z = ZKMLBridge1095()
@@ -351,9 +401,11 @@ class TestZKMLBridge1095:
         assert t["seal"] == "ZKML-BRIDGE-1095-v1.0.0-2026-06-07"
         assert t["total_proofs"] == 1
 
+
 # ═══════════════════════════════════════════════════════════════════════════════
 # AGENTIC LOOP 1096
 # ═══════════════════════════════════════════════════════════════════════════════
+
 
 class TestAgenticLoop1096:
     def test_init(self):
@@ -364,25 +416,22 @@ class TestAgenticLoop1096:
     def test_execute_returns_plan(self):
         a = AgenticLoop1096()
         result = a.execute(
-            objective="Solve P vs NP",
-            llm_generate=lambda p: {"output": f"[ai] {p}"})
+            objective="Solve P vs NP", llm_generate=lambda p: {"output": f"[ai] {p}"}
+        )
         assert "plan" in result
         assert len(result["plan"]) >= 1
         assert result["iterations"] >= 1
 
     def test_steps_recorded(self):
         a = AgenticLoop1096()
-        a.execute(
-            objective="Test objective",
-            llm_generate=lambda p: {"output": "result"})
+        a.execute(objective="Test objective", llm_generate=lambda p: {"output": "result"})
         assert len(a.steps) >= 1
 
     def test_lessons_learned(self):
         a = AgenticLoop1096()
         a.execute(
-            objective="Test",
-            llm_generate=lambda p: {"output": "x"},
-            theosis_monitor=lambda x: 0.3)
+            objective="Test", llm_generate=lambda p: {"output": "x"}, theosis_monitor=lambda x: 0.3
+        )
         assert len(a.lessons) >= 1
 
     def test_register_tool(self):
@@ -398,9 +447,11 @@ class TestAgenticLoop1096:
         assert t["seal"] == "AGENTIC-LOOP-1096-v1.0.0-2026-06-07"
         assert t["total_steps"] > 0
 
+
 # ═══════════════════════════════════════════════════════════════════════════════
 # TEMPORALCHAIN 1097
 # ═══════════════════════════════════════════════════════════════════════════════
+
 
 class TestTemporalChain1097:
     def test_init(self):
@@ -454,9 +505,11 @@ class TestTemporalChain1097:
         tc = TemporalChain1097()
         assert tc._compute_merkle_root() == "0" * 64
 
+
 # ═══════════════════════════════════════════════════════════════════════════════
 # KLEROS TRIGGER 1085.1
 # ═══════════════════════════════════════════════════════════════════════════════
+
 
 class TestKlerosTrigger1085:
     def test_init(self):
@@ -466,9 +519,13 @@ class TestKlerosTrigger1085:
     def test_evaluate_dismiss(self):
         k = KlerosTrigger1085()
         reading = {
-            "tee": 0.01, "theosis": 0.99, "refined_fatigue": 0.01,
-            "spectral_divergence": 0.0, "bifurcation_detected": False,
-            "_recent_gates": ["OPEN"]}
+            "tee": 0.01,
+            "theosis": 0.99,
+            "refined_fatigue": 0.01,
+            "spectral_divergence": 0.0,
+            "bifurcation_detected": False,
+            "_recent_gates": ["OPEN"],
+        }
         case = k.evaluate(gate="OPEN", theosis_reading=reading)
         assert case.verdict in ("DISMISS", "MONITOR")
         assert case.case_id.startswith("KLR-")
@@ -476,41 +533,57 @@ class TestKlerosTrigger1085:
     def test_evaluate_monitor(self):
         k = KlerosTrigger1085()
         reading = {
-            "tee": 0.15, "theosis": 0.7, "refined_fatigue": 0.3,
-            "spectral_divergence": 0.0, "bifurcation_detected": False,
-            "_recent_gates": []}
+            "tee": 0.15,
+            "theosis": 0.7,
+            "refined_fatigue": 0.3,
+            "spectral_divergence": 0.0,
+            "bifurcation_detected": False,
+            "_recent_gates": [],
+        }
         case = k.evaluate(gate="CAUTION", theosis_reading=reading)
         assert case.verdict in ("MONITOR", "QUARANTINE")
 
     def test_evaluate_quarantine(self):
         k = KlerosTrigger1085()
         reading = {
-            "tee": 0.35, "theosis": 0.4, "refined_fatigue": 0.6,
-            "spectral_divergence": 0.5, "bifurcation_detected": False,
-            "_recent_gates": []}
+            "tee": 0.35,
+            "theosis": 0.4,
+            "refined_fatigue": 0.6,
+            "spectral_divergence": 0.5,
+            "bifurcation_detected": False,
+            "_recent_gates": [],
+        }
         case = k.evaluate(gate="RESTRICTED", theosis_reading=reading)
         assert case.verdict in ("QUARANTINE", "MONITOR")
 
     def test_evaluate_escalate(self):
         k = KlerosTrigger1085()
         reading = {
-            "tee": 0.60, "theosis": 0.05, "refined_fatigue": 0.9,
-            "spectral_divergence": 0.8, "bifurcation_detected": True,
-            "_recent_gates": []}
+            "tee": 0.60,
+            "theosis": 0.05,
+            "refined_fatigue": 0.9,
+            "spectral_divergence": 0.8,
+            "bifurcation_detected": True,
+            "_recent_gates": [],
+        }
         case = k.evaluate(gate="EMERGENCY", theosis_reading=reading)
         assert case.verdict == "ESCALATE"
 
     def test_check_quarantine_not_active(self):
         k = KlerosTrigger1085()
         q = k.check_quarantine()
-        assert q["in_quarantine"] == False
+        assert not q["in_quarantine"]
 
     def test_check_quarantine_active(self):
         k = KlerosTrigger1085()
         reading = {
-            "tee": 0.35, "theosis": 0.4, "refined_fatigue": 0.6,
-            "spectral_divergence": 0.0, "bifurcation_detected": False,
-            "_recent_gates": []}
+            "tee": 0.35,
+            "theosis": 0.4,
+            "refined_fatigue": 0.6,
+            "spectral_divergence": 0.0,
+            "bifurcation_detected": False,
+            "_recent_gates": [],
+        }
         k.evaluate(gate="RESTRICTED", theosis_reading=reading)
         q = k.check_quarantine()
         assert "in_quarantine" in q
@@ -532,55 +605,66 @@ class TestKlerosTrigger1085:
         k = KlerosTrigger1085()
         for i in range(10):
             gate = ["OPEN", "CAUTION", "RESTRICTED", "LOCKED", "EMERGENCY"][i % 5]
-            k.evaluate(gate=gate, theosis_reading={
-                "tee": i * 0.1, "theosis": max(0.01, 1.0 - i * 0.1),
-                "refined_fatigue": i * 0.1, "spectral_divergence": 0.0,
-                "bifurcation_detected": (i % 3 == 0), "_recent_gates": []})
+            k.evaluate(
+                gate=gate,
+                theosis_reading={
+                    "tee": i * 0.1,
+                    "theosis": max(0.01, 1.0 - i * 0.1),
+                    "refined_fatigue": i * 0.1,
+                    "spectral_divergence": 0.0,
+                    "bifurcation_detected": (i % 3 == 0),
+                    "_recent_gates": [],
+                },
+            )
         t = k.get_telemetry()
         assert t["total_cases"] == 10
         assert len(t["verdict_distribution"]) > 0
+
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # LLAMA-CPP BRIDGE V3 (1094.2)
 # ═══════════════════════════════════════════════════════════════════════════════
 
+
 class TestLlamaCppBridgeV3:
     def test_init(self):
-        l = LlamaCppBridgeV3()
-        assert l.n_ctx == 2048
-        assert l._llm is None
+        bridge = LlamaCppBridgeV3()
+        assert bridge.n_ctx == 2048
+        assert bridge._llm is None
 
     def test_load_returns_false_without_library(self):
-        l = LlamaCppBridgeV3()
-        assert l.load("test.gguf") == False
+        bridge = LlamaCppBridgeV3()
+        assert not bridge.load("test.gguf")
 
     def test_generate_returns_model_not_loaded(self):
-        l = LlamaCppBridgeV3()
-        r = l.generate_with_full_extraction("test")
+        bridge = LlamaCppBridgeV3()
+        r = bridge.generate_with_full_extraction("test")
         assert r["status"] == "MODEL_NOT_LOADED"
 
     def test_get_telemetry(self):
-        l = LlamaCppBridgeV3()
-        t = l.get_telemetry()
+        bridge = LlamaCppBridgeV3()
+        t = bridge.get_telemetry()
         assert t["substrate"] == "1094.2"
         assert t["seal"] == "LLAMA-CPP-BRIDGE-1094.2-v3.0.0-2026-06-07"
-        assert t["llama_cpp_available"] == False
-        assert t["model_loaded"] == False
+        assert not t["llama_cpp_available"]
+        assert not t["model_loaded"]
+
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # CATHEDRAL ORCHESTRATOR V5 (1098)
 # ═══════════════════════════════════════════════════════════════════════════════
 
+
 class TestCathedralOrchestratorV5:
     def test_init(self):
         o = CathedralOrchestratorV5()
         assert o.cycle_count == 0
-        assert o._active == False
+        assert not o._active
 
     def test_start_cycle(self):
         o = CathedralOrchestratorV5()
         o.start_cycle()
-        assert o._active == True
+        assert o._active
 
     def test_end_cycle(self):
         o = CathedralOrchestratorV5()
@@ -669,9 +753,11 @@ class TestCathedralOrchestratorV5:
         r = o.load_model("nonexistent.gguf")
         assert r["status"] == "ERROR"
 
+
 # ═══════════════════════════════════════════════════════════════════════════════
 # FULL ORCHESTRATOR CYCLE WITH KLEROS TRIGGER
 # ═══════════════════════════════════════════════════════════════════════════════
+
 
 class TestFullCycle:
     def test_plan_infer_zkml_steth_theosis_kleros_anchor(self):
@@ -711,11 +797,15 @@ class TestFullCycle:
             t["llm"]["seal"],
             t["zkml"]["seal"],
         ]
-        if t["vector_theosis"]: seals.append(t["vector_theosis"]["seal"])
-        if t["stethoscope"]: seals.append(t["stethoscope"]["seal"])
-        if t["kleros"]: seals.append(t["kleros"]["seal"])
+        if t["vector_theosis"]:
+            seals.append(t["vector_theosis"]["seal"])
+        if t["stethoscope"]:
+            seals.append(t["stethoscope"]["seal"])
+        if t["kleros"]:
+            seals.append(t["kleros"]["seal"])
         seals.append(t["temporal"]["seal"])
-        if t["agentic"]: seals.append(t["agentic"]["seal"])
+        if t["agentic"]:
+            seals.append(t["agentic"]["seal"])
         expected = [
             "GGUF-BRIDGE-1094.1-v3.0.0-2026-06-07",
             "LLAMA-CPP-BRIDGE-1094.2-v3.0.0-2026-06-07",

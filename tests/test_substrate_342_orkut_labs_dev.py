@@ -2,7 +2,6 @@ import math
 from pathlib import Path
 
 import pytest
-
 from substrates.substrate_342 import (
     BountyStatus,
     CodePlagiarismEngine,
@@ -19,14 +18,15 @@ from substrates.substrate_342 import (
 )
 from substrates.substrate_342.orkut_labs_dev import GAP_MAX, GHOST, LOOPSEAL, PHI
 
-
 ORCID = "orcid:0009-0005-2697-4668"
 OTHER_ORCID = "orcid:0000-0002-1825-0097"
 
 
 def test_orcid_identity_and_invariants():
     labs = OrkutLabsDev()
-    profile = labs.register_developer(ORCID, "Arkhe Dev", "0x1111111111111111111111111111111111111111")
+    profile = labs.register_developer(
+        ORCID, "Arkhe Dev", "0x1111111111111111111111111111111111111111"
+    )
 
     assert is_valid_orcid(profile.orcid)
     assert len(profile.identity_seal) == 64
@@ -50,7 +50,9 @@ def test_repository_commit_generates_ipfs_cids_and_append_only_history():
 
     assert commit.nonce == 0
     assert commit.ipfs_cid.startswith("bafyarkhe342")
-    assert commit.file_cids["BountyRegistry.sol"] == canonical_cid("contract BountyRegistry { event Paid(uint256 id); }")
+    assert commit.file_cids["BountyRegistry.sol"] == canonical_cid(
+        "contract BountyRegistry { event Paid(uint256 id); }"
+    )
     assert repo.head == commit
     assert len(repo.commits) == 1
     assert commit.hashtree_anchor is not None
@@ -122,11 +124,19 @@ def test_bounty_lifecycle_settles_with_x402_receipt():
     labs.register_developer(ORCID, "Sponsor", "0x1111111111111111111111111111111111111111")
     labs.register_developer(OTHER_ORCID, "Builder", "0x2222222222222222222222222222222222222222")
 
-    bounty = labs.create_bounty(ORCID, "Implement CodeCommitRegistry", "Ship Solidity event registry", 25_000_000, 4_102_444_800)
+    bounty = labs.create_bounty(
+        ORCID,
+        "Implement CodeCommitRegistry",
+        "Ship Solidity event registry",
+        25_000_000,
+        4_102_444_800,
+    )
     assert bounty.status == BountyStatus.OPEN
 
     labs.assign_bounty(bounty.bounty_id, OTHER_ORCID)
-    labs.submit_solution(bounty.bounty_id, OTHER_ORCID, {"CodeCommitRegistry.sol": "contract CodeCommitRegistry {}"})
+    labs.submit_solution(
+        bounty.bounty_id, OTHER_ORCID, {"CodeCommitRegistry.sol": "contract CodeCommitRegistry {}"}
+    )
     paid = labs.approve_bounty(bounty.bounty_id, ORCID)
 
     assert paid.status == BountyStatus.PAID
@@ -160,7 +170,9 @@ contract Treasury {
 """
     submission = reference.replace("Treasury", "Vault").replace("credit", "balance")
 
-    reference_id = index.add_reference("github", "https://github.com/example/repo", "Treasury.sol", reference)
+    reference_id = index.add_reference(
+        "github", "https://github.com/example/repo", "Treasury.sol", reference
+    )
     matches = index.compare_submission(submission)
 
     assert matches[0]["reference_id"] == reference_id
@@ -171,10 +183,16 @@ contract Treasury {
 def test_solidity_contracts_contain_required_substrate_342_controls():
     root = Path(__file__).resolve().parents[1]
     code_commit = (root / "contracts/orkut_2/CodeCommitRegistry.sol").read_text(encoding="utf-8")
-    code_commit_hashtree = (root / "contracts/orkut_2/CodeCommitRegistryHashtree.sol").read_text(encoding="utf-8")
-    hashtree_verifier = (root / "contracts/orkut_2/HashtreeVerifier.sol").read_text(encoding="utf-8")
+    code_commit_hashtree = (root / "contracts/orkut_2/CodeCommitRegistryHashtree.sol").read_text(
+        encoding="utf-8"
+    )
+    hashtree_verifier = (root / "contracts/orkut_2/HashtreeVerifier.sol").read_text(
+        encoding="utf-8"
+    )
     bounty = (root / "contracts/orkut_2/BountyRegistry.sol").read_text(encoding="utf-8")
-    facilitator = (root / "contracts/orkut_2/BountyPaymentFacilitator.sol").read_text(encoding="utf-8")
+    facilitator = (root / "contracts/orkut_2/BountyPaymentFacilitator.sol").read_text(
+        encoding="utf-8"
+    )
 
     assert "contract CodeCommitRegistry" in code_commit
     assert "event CodeCommitted" in code_commit

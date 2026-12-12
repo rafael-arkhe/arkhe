@@ -1,0 +1,22 @@
+/* Shared Dashboard Semantic Control Border Tokens
+ * Zero-dependency vanilla CSS for WCAG 2.2 SC 1.4.11 Non-text Contrast (>= 3.0:1).
+ *
+ * Dark theme (default, dark-first):
+ *   --arkhe-border-control        #64748b  (>= 3.98:1 vs #0b1021, >= 4.04:1 vs #090e1c)
+ *   --arkhe-border-control-strong #94a3b8  (>= 6.75:1 vs #131c36)
+ *
+ * Light theme ([data-theme="light"]):
+ *   --arkhe-border-control        #737686  (>= 4.53:1 vs #ffffff, >= 4.08:1 vs #eef4fc)
+ *   --arkhe-border-control-strong #52525b  (>= 6.93:1 vs #eef4fc)
+ */
+
+:root,
+[data-theme="dark"] {
+    --arkhe-border-control: #64748b;
+    --arkhe-border-control-strong: #94a3b8;
+}
+
+[data-theme="light"] {
+    --arkhe-border-control: #737686;
+    --arkhe-border-control-strong: #52525b;
+}

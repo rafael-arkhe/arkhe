@@ -1,8 +1,11 @@
 """Tests for Substrate 975 — IPFS-Core."""
-import sys, asyncio, pytest
+
+import sys
+
+import pytest
 
 sys.path.insert(0, "substrates/975-ipfs-core")
-from ipfs_core import IPFSBackbone, ArkheArtifact
+from ipfs_core import ArkheArtifact, IPFSBackbone
 
 
 class TestIPFSBackbone:

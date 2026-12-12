@@ -52,6 +52,16 @@ func shardCreateRun(cmd *cobra.Command, args []string) error {
 		return wrapOracleError(cmd, "CreateShard", err)
 	}
 	out := cmd.OutOrStdout()
+	if isJSON(cmd) {
+		return writeJSON(out, map[string]any{
+			"ok":           true,
+			"shard_id":     resp.ShardId,
+			"substrate_id": resp.SubstrateId,
+			"motor":        resp.Motor,
+			"status":       resp.Status,
+			"endpoint":     resp.Endpoint,
+		})
+	}
 	fmt.Fprintf(out, "Shard %s created\n", resp.ShardId)
 	fmt.Fprintf(out, "  Substrate: %s\n", resp.SubstrateId)
 	fmt.Fprintf(out, "  Motor:     %s\n", resp.Motor)
@@ -73,6 +83,29 @@ func shardListCmd() *cobra.Command {
 				return wrapOracleError(cmd, "ListShards", err)
 			}
 			out := cmd.OutOrStdout()
+			if isJSON(cmd) {
+				type shardItem struct {
+					ShardID     string `json:"shard_id"`
+					SubstrateID string `json:"substrate_id"`
+					Motor       string `json:"motor"`
+					Status      string `json:"status"`
+					Endpoint    string `json:"endpoint"`
+				}
+				items := make([]shardItem, 0, len(resp.Shards))
+				for _, s := range resp.Shards {
+					items = append(items, shardItem{
+						ShardID:     s.ShardId,
+						SubstrateID: s.SubstrateId,
+						Motor:       s.Motor,
+						Status:      s.Status,
+						Endpoint:    s.Endpoint,
+					})
+				}
+				return writeJSON(out, map[string]any{
+					"ok":     true,
+					"shards": items,
+				})
+			}
 			if len(resp.Shards) == 0 {
 				fmt.Fprintln(out, "No shards.")
 				return nil
@@ -99,7 +132,15 @@ func shardDestroyCmd() *cobra.Command {
 			if err != nil {
 				return wrapOracleError(cmd, "DestroyShard", err)
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "Shard %s destroyed\n", args[0])
+			out := cmd.OutOrStdout()
+			if isJSON(cmd) {
+				return writeJSON(out, map[string]any{
+					"ok":       true,
+					"shard_id": args[0],
+					"status":   "destroyed",
+				})
+			}
+			fmt.Fprintf(out, "Shard %s destroyed\n", args[0])
 			return nil
 		},
 	}
@@ -119,6 +160,15 @@ func shardStatusCmd() *cobra.Command {
 				return wrapOracleError(cmd, "GetShardStatus", err)
 			}
 			out := cmd.OutOrStdout()
+			if isJSON(cmd) {
+				return writeJSON(out, map[string]any{
+					"ok":             true,
+					"shard_id":       resp.ShardId,
+					"status":         resp.Status,
+					"uptime_seconds": resp.UptimeSeconds,
+					"coherence":      resp.Coherence,
+				})
+			}
 			fmt.Fprintf(out, "Shard:    %s\n", resp.ShardId)
 			fmt.Fprintf(out, "Status:   %s\n", resp.Status)
 			fmt.Fprintf(out, "Uptime:   %ds\n", resp.UptimeSeconds)

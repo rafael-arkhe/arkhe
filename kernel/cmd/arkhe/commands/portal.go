@@ -50,6 +50,31 @@ func portalFinancialDashboard(cmd *cobra.Command, args []string) error {
 		return wrapOracleError(cmd, "QueryRoyalties", err)
 	}
 	out := cmd.OutOrStdout()
+	if isJSON(cmd) {
+		type royaltyItem struct {
+			TargetBlockID string  `json:"target_block_id"`
+			SourceOrcid   string  `json:"source_orcid"`
+			Amount        float64 `json:"amount"`
+			PixKey        string  `json:"pix_key,omitempty"`
+			Status        string  `json:"status"`
+			Timestamp     uint64  `json:"timestamp"`
+		}
+		items := make([]royaltyItem, 0, len(resp.Royalties))
+		for _, r := range resp.Royalties {
+			items = append(items, royaltyItem{
+				TargetBlockID: r.TargetBlockId,
+				SourceOrcid:   r.SourceOrcid,
+				Amount:        r.Amount,
+				PixKey:        r.PixKey,
+				Status:        r.Status,
+				Timestamp:     r.Timestamp,
+			})
+		}
+		return writeJSON(out, map[string]any{
+			"ok":        true,
+			"royalties": items,
+		})
+	}
 	fmt.Fprintln(out, "\u250c\u2500\u2500 ARKHE FINANCIAL PORTAL \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2510")
 	if len(resp.Royalties) == 0 {
 		fmt.Fprintln(out, "\u2502  No recent royalties.                             \u2502")
@@ -75,6 +100,17 @@ func portalFinancialStatus(cmd *cobra.Command, args []string) error {
 		return wrapOracleError(cmd, "GetPortalStatus", err)
 	}
 	out := cmd.OutOrStdout()
+	if isJSON(cmd) {
+		return writeJSON(out, map[string]any{
+			"ok":               true,
+			"portal":           "FinancialPortal",
+			"status":           resp.Status,
+			"total_royalties":  resp.TotalRoyalties,
+			"total_amount_brl": resp.TotalAmountBrl,
+			"bridge_status":    resp.BridgeStatus,
+			"coherence":        resp.Coherence,
+		})
+	}
 	fmt.Fprintln(out, "\u250c\u2500\u2500 PORTAL FINANCIAL STATUS \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2510")
 	fmt.Fprintf(out, "\u2502  Portal status:    %-20s           \u2502\n", resp.Status)
 	fmt.Fprintf(out, "\u2502  Total royalties:  %-20d           \u2502\n", resp.TotalRoyalties)
@@ -88,7 +124,7 @@ func portalFinancialStatus(cmd *cobra.Command, args []string) error {
 func portalStatusCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "status",
-		Short: "Show all portal statuses",
+		Short: "Show live portal status",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx, cancel := contextTimeout(10 * time.Second)
 			defer cancel()
@@ -98,12 +134,24 @@ func portalStatusCmd() *cobra.Command {
 				return wrapOracleError(cmd, "GetPortalStatus", err)
 			}
 			out := cmd.OutOrStdout()
-			fmt.Fprintln(out, "Portals:")
-			fmt.Fprintf(out, "  FinancialPortal  | Status: %s | Royalties: %d | Total (BRL): R$%.2f | Bridge: %s | \u03bb\u2082: %.4f\n",
-				resp.Status, resp.TotalRoyalties, resp.TotalAmountBrl, resp.BridgeStatus, resp.Coherence)
-			fmt.Fprintln(out, "  TemporalPortal   | Status: UNAVAILABLE (not wired to oracle gRPC API)")
-			fmt.Fprintln(out, "  QuantumPortal    | Status: UNAVAILABLE (not wired to oracle gRPC API)")
-			fmt.Fprintln(out, "  GovernancePortal | Status: UNAVAILABLE (not wired to oracle gRPC API)")
+			if isJSON(cmd) {
+				return writeJSON(out, map[string]any{
+					"ok": true,
+					"portals": []map[string]any{
+						{
+							"name":             "FinancialPortal",
+							"status":           resp.Status,
+							"total_royalties":  resp.TotalRoyalties,
+							"total_amount_brl": resp.TotalAmountBrl,
+							"bridge_status":    resp.BridgeStatus,
+							"coherence":        resp.Coherence,
+						},
+					},
+				})
+			}
+			fmt.Fprintln(out, "Active Portals:")
+			fmt.Fprintf(out, "  FinancialPortal  | Status: %s | Royalties: %d | Bridge: %s\n",
+				resp.Status, resp.TotalRoyalties, resp.BridgeStatus)
 			return nil
 		},
 	}

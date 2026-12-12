@@ -1,15 +1,24 @@
-import pytest
 import numpy as np
-import pytest as _pt; _pt.importorskip("torch")  # dep pesada opcional
+import pytest as _pt
+
+_pt.importorskip("torch")  # dep pesada opcional
+import os
+import sys
+
 import torch
-import sys, os
+
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from dkes_ntt_arkhe_rtl_100t import (
-    NTTEngine, RKHSKernel, MKELDualSolver, DKES_NTT,
-    ARKHE_RTL_Wrapper, ModelBridge100T
+    DKES_NTT,
+    ARKHE_RTL_Wrapper,
+    MKELDualSolver,
+    ModelBridge100T,
+    NTTEngine,
+    RKHSKernel,
 )
 
 DIM = 64
+
 
 # --- NTT ---
 def test_ntt_multiply_identity():
@@ -22,7 +31,6 @@ def test_ntt_multiply_identity():
     assert np.allclose(c, a, atol=1e-5)
 
 
-
 def test_ntt_batch_inner():
     ntt = NTTEngine(n=32)
     X = np.random.randn(4, 16)
@@ -32,6 +40,7 @@ def test_ntt_batch_inner():
     expected = X @ Y.T
     assert np.allclose(result, expected, atol=1e-5)
 
+
 def test_ntt_batch_inner_large():
     ntt = NTTEngine(n=64)
     X = np.random.randn(3, 512)
@@ -40,9 +49,10 @@ def test_ntt_batch_inner_large():
     expected = X @ Y.T
     assert np.allclose(result, expected, atol=1e-4)
 
+
 # --- KERNEL ---
 def test_kernel_rbf():
-    k = RKHSKernel(kernel_type='rbf', gamma=1.0)
+    k = RKHSKernel(kernel_type="rbf", gamma=1.0)
     x1 = torch.randn(4, DIM)
     x2 = torch.randn(3, DIM)
     out = k(x1, x2)
@@ -50,19 +60,22 @@ def test_kernel_rbf():
     assert out.min() >= 0.0
     assert out.max() <= 1.0
 
+
 def test_kernel_polynomial():
-    k = RKHSKernel(kernel_type='polynomial', gamma=0.1, degree=3)
+    k = RKHSKernel(kernel_type="polynomial", gamma=0.1, degree=3)
     x1 = torch.randn(4, DIM)
     x2 = torch.randn(3, DIM)
     out = k(x1, x2)
     assert out.shape == (4, 3)
 
+
 def test_kernel_linear():
-    k = RKHSKernel(kernel_type='linear')
+    k = RKHSKernel(kernel_type="linear")
     x1 = torch.randn(4, DIM)
     x2 = torch.randn(3, DIM)
     out = k(x1, x2)
     assert out.shape == (4, 3)
+
 
 # --- DUAL SOLVER ---
 def test_dual_solver():
@@ -77,6 +90,7 @@ def test_dual_solver():
     assert beta.min() >= 0.0
     assert len(alphas) == 3
 
+
 # --- DKES_NTT ---
 def test_dkes_init():
     dkes = DKES_NTT(dim=DIM, num_experts=6, num_prototypes=32)
@@ -84,15 +98,17 @@ def test_dkes_init():
     assert dkes.num_experts == 6
     assert len(dkes.kernels) == 6
 
+
 def test_dkes_forward():
     dkes = DKES_NTT(dim=DIM, num_experts=6, num_prototypes=32)
     query = torch.randn(2, DIM)
     score, info = dkes(query)
     assert score.shape == (2,)
-    assert 'beta' in info
-    assert 'w' in info
-    assert 'theosis_diversity' in info
-    assert info['w'].shape == (6,)
+    assert "beta" in info
+    assert "w" in info
+    assert "theosis_diversity" in info
+    assert info["w"].shape == (6,)
+
 
 def test_dkes_forward_custom_data():
     dkes = DKES_NTT(dim=DIM, num_experts=6, num_prototypes=0, use_ntt=False)
@@ -102,6 +118,7 @@ def test_dkes_forward_custom_data():
     score, info = dkes(query, prototype_override=prototypes, labels_override=labels)
     assert score.shape == (1,)
 
+
 def test_dkes_diversity():
     dkes = DKES_NTT(dim=DIM, num_experts=6, num_prototypes=16)
     K = torch.randn(6, 16, 16)
@@ -110,11 +127,13 @@ def test_dkes_diversity():
     div = dkes._compute_diversity(K, w)
     assert div >= 0.0
 
+
 # --- ARKHE-RTL ---
 def test_rtl_init():
     dkes = DKES_NTT(dim=DIM, num_experts=4, num_prototypes=16)
     rtl = ARKHE_RTL_Wrapper(dkes, bit_width=16, fractional_bits=8)
     assert rtl.bit_width == 16
+
 
 def test_rtl_quantize():
     dkes = DKES_NTT(dim=DIM, num_experts=4, num_prototypes=8, use_ntt=False)
@@ -127,21 +146,24 @@ def test_rtl_quantize():
     score, info = rtl(query)
     assert score.shape == (1,)
 
+
 # --- 100T BRIDGE ---
 def test_bridge_init():
     dkes = DKES_NTT(dim=DIM, num_experts=4, num_prototypes=8)
-    bridge = ModelBridge100T('deepseek-v4-pro', dkes)
-    assert bridge.model_name == 'deepseek-v4-pro'
-    assert bridge.config['params'] == 1.6e12
+    bridge = ModelBridge100T("deepseek-v4-pro", dkes)
+    assert bridge.model_name == "deepseek-v4-pro"
+    assert bridge.config["params"] == 1.6e12
+
 
 def test_bridge_forward():
     dkes = DKES_NTT(dim=DIM, num_experts=4, num_prototypes=8, use_ntt=False)
-    bridge = ModelBridge100T('deepseek-v4-pro', dkes)
+    bridge = ModelBridge100T("deepseek-v4-pro", dkes)
     hidden = torch.randn(1, 2, 8192)
     results = bridge.forward(hidden)
     assert len(results) == 2
 
+
 def test_bridge_unknown_model():
     dkes = DKES_NTT(dim=DIM, num_experts=4, num_prototypes=8)
-    bridge = ModelBridge100T('unknown-model', dkes)
-    assert bridge.config['dim'] == 2048
+    bridge = ModelBridge100T("unknown-model", dkes)
+    assert bridge.config["dim"] == 2048

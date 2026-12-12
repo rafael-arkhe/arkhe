@@ -101,4 +101,25 @@ describe('PT_BR message catalog', () => {
       ).toBe(false);
     }
   });
+
+  it('localiza todas as 10 fases OVB em pt-BR sem jargão de runtime (WASM, WebAssembly, Web Worker)', () => {
+    const ovbEntries = collectStrings(PT_BR.app.ovb, 'PT_BR.app.ovb');
+    const jargonRules = [
+      { name: 'jargão WASM', pattern: /\bWASM\b/i },
+      { name: 'jargão WebAssembly', pattern: /\bWebAssembly\b/i },
+      { name: 'jargão Web Worker', pattern: /\bWeb Worker\b/i },
+    ];
+    for (const entry of ovbEntries) {
+      for (const rule of jargonRules) {
+        expect(
+          rule.pattern.test(entry.value),
+          `${entry.path} ("${entry.value}") não pode conter ${rule.name}`,
+        ).toBe(false);
+      }
+    }
+
+    expect(Object.keys(PT_BR.app.ovb.phases)).toHaveLength(10);
+    expect(PT_BR.app.ovb.phases.file_integrity).toBe('5. Integridade de arquivos');
+    expect(PT_BR.app.ovb.wasmReady).toBe('Verificador local: pronto');
+  });
 });

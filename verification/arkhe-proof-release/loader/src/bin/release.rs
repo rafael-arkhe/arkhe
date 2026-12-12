@@ -11,14 +11,10 @@ use std::{
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let a: Vec<_> = std::env::args().collect();
-    if a.get(1)
-        .map(String::as_str)
-        .is_some_and(|arg| matches!(arg, "-h" | "--help" | "help"))
-        || a.get(2)
-            .map(String::as_str)
-            .is_some_and(|arg| matches!(arg, "-h" | "--help"))
+    if a.iter().skip(1).any(|arg| arg == "-h" || arg == "--help")
+        || matches!(a.get(1).map(String::as_str), Some("help"))
     {
-        println!("{}", arkhe_l10n::t("release.help"));
+        println!("{}", arkhe_l10n::t("release.help.text"));
         return Ok(());
     }
     match a.get(1).map(String::as_str) {

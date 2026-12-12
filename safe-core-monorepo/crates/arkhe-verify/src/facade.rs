@@ -346,6 +346,23 @@ pub fn verify_ovb_bundle(bundle_bytes: &[u8]) -> arkhe_verify_wasm::OvbVerificat
     arkhe_verify_wasm::verify_ovb_bundle_inner(bundle_bytes)
 }
 
+/// Monta e assina um pacote `.ovb` v2 em formato ZIP a partir de uma chave
+/// privada ML-DSA-65 bruta, recibos canônicos, política CBOR e bytes WASM,
+/// delegando diretamente no core unificado (`arkhe-verify-wasm`).
+pub fn pack_ovb_bundle(
+    signing_key_bytes: &[u8],
+    receipt_payloads: &[(&str, &str, u64, &str, [u8; arkhe_verify_wasm::BLAKE3_LEN])],
+    policy_cbor: &[u8],
+    wasm_bytes: &[u8],
+) -> Result<Vec<u8>, VerifyError> {
+    arkhe_verify_wasm::pack_ovb_bundle_inner(
+        signing_key_bytes,
+        receipt_payloads,
+        policy_cbor,
+        wasm_bytes,
+    )
+}
+
 /// Verifica um pacote `.ovb` (ZIP offline v2) aplicando opcionalmente a
 /// verificação de autorização da chave pública ML-DSA-65 contra `trust_root`
 /// (fail-closed).
