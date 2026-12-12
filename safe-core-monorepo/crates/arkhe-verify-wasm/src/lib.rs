@@ -80,11 +80,13 @@ pub use mmr::{
     bag_mmr_peaks, compute_mmr_peaks, compute_mmr_root, mmr_consistency_proof_from_leaves,
     mmr_inclusion_proof_from_leaves, mmr_root_from_leaves, verify_mmr_consistency,
     verify_mmr_consistency_inner, verify_mmr_consistency_v2_inner, verify_mmr_inclusion_inner,
-    verify_mmr_inclusion_v2_inner, MmrConsistencyProof,
+    verify_mmr_inclusion_v2_inner,
 };
 pub use ovb::{
-    build_demo_ovb_bundle, tamper_ovb_receipt_byte_inner, verify_ovb_bundle_inner, OvbCheckReport,
-    OvbMetadata, OvbPhaseReport, OvbReceiptSummary, OvbVerificationReport,
+    build_demo_ovb_bundle, build_ovb_bundle_with_signer, tamper_ovb_receipt_byte_inner,
+    verify_ovb_bundle_inner, verify_ovb_bundle_with_trust_root_inner, OvbArtifactSpec,
+    OvbBundleSpec, OvbCheckReport, OvbMetadata, OvbPhaseReport, OvbPolicySpec, OvbReceiptSpec,
+    OvbReceiptSummary, OvbVerificationReport,
 };
 pub use quorum::{
     check_witness_quorum_count, count_valid_witnesses, count_valid_witnesses_for_suite,

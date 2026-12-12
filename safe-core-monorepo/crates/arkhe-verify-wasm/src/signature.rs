@@ -4,16 +4,29 @@ use arkhe_verify_primitives::ml_dsa_65::{
     verify_ml_dsa_65, MlDsa65Error, ML_DSA_65_SIGNATURE_LEN as PRIMITIVE_ML_DSA_65_SIGNATURE_LEN,
 };
 use arkhe_verify_primitives::signature::{
-    verify_ed25519_strict, verify_ml_dsa_65, Fips204Context, SignatureError,
+    verify_ed25519_strict, verify_ml_dsa_65_with_context_bytes, SignatureError,
     ED25519_SIGNATURE_LEN as PRIMITIVE_SIGNATURE_LEN,
     ML_DSA_65_SIGNATURE_LEN as PRIMITIVE_ML_DSA_65_SIGNATURE_LEN,
 };
-use fips204::ml_dsa_65;
-use fips204::traits::{SerDes, Verifier as _};
 use serde::{Deserialize, Serialize};
 
 use crate::encoding::{decode_fixed_hex, decode_hex, ML_DSA_65_PK_LEN, PUBLIC_KEY_HEX_LEN};
 use crate::error::VerifyError;
+
+fn map_signature_error(err: SignatureError) -> VerifyError {
+    match err {
+        SignatureError::InvalidPublicKey | SignatureError::WeakPublicKey => {
+            VerifyError::InvalidPublicKey
+        }
+        SignatureError::WrongPublicKeyLength { expected, actual }
+        | SignatureError::WrongSignatureLength { expected, actual } => {
+            VerifyError::WrongLength { expected, actual }
+        }
+        SignatureError::UnregisteredContext | SignatureError::InvalidSignature => {
+            VerifyError::InvalidSignature
+        }
+    }
+}
 
 /// Tamanho de uma assinatura Ed25519, em bytes.
 pub const ED25519_SIGNATURE_LEN: usize = PRIMITIVE_SIGNATURE_LEN;
@@ -51,16 +64,8 @@ pub fn verify_ml_dsa_65_with_context(
     key_bytes: &[u8],
     context: &[u8],
 ) -> Result<(), VerifyError> {
-    verify_ml_dsa_65(message, signature, key_bytes, context).map_err(map_signature_error)
-}
-
-    let pk =
-        ml_dsa_65::PublicKey::try_from_bytes(pk_arr).map_err(|_| VerifyError::InvalidPublicKey)?;
-    if pk.verify(message, &sig_arr, context) {
-        Ok(())
-    } else {
-        Err(VerifyError::InvalidSignature)
-    }
+    verify_ml_dsa_65_with_context_bytes(message, signature, key_bytes, context)
+        .map_err(map_signature_error)
 }
 
 /// Confere uma assinatura ML-DSA-65 (FIPS 204) com chave pública já decodificada
