@@ -6,8 +6,10 @@
 //! comparado e transportado sem arrastar consigo a posição que ocupava numa
 //! cadeia específica.
 
+use std::collections::BTreeSet;
+
 use arkhe_core::ArkheHash;
-use ed25519_dalek::{Signature as Ed25519Signature, Signer as _, SigningKey, Verifier as _, VerifyingKey};
+use ed25519_dalek::{Signature as Ed25519Signature, Signer as _, SigningKey, VerifyingKey};
 use fips204::ml_dsa_65;
 use fips204::traits::{SerDes, Signer as _, Verifier as _};
 use serde::{Deserialize, Serialize};
@@ -32,6 +34,94 @@ impl SignerAlgorithm {
             SignerAlgorithm::MlDsa65 => "ml-dsa-65",
             SignerAlgorithm::Ed25519 => "ed25519",
         }
+    }
+}
+
+/// Conjunto de chaves públicas confiáveis (trust root fixado) aceitas pelo
+/// [`crate::WormGraph`] ao verificar assinaturas de [`Node`].
+///
+/// Um [`TrustRoot`] vazio rejeita **todas** as assinaturas de forma determinística
+/// (fail-closed): nenhuma chave auto-declarada em `public_key_hex` é aceita sem
+/// estar explicitamente fixada aqui.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TrustRoot {
+    ed25519_keys: BTreeSet<[u8; 32]>,
+    ml_dsa_65_keys: BTreeSet<Vec<u8>>,
+}
+
+impl TrustRoot {
+    /// Cria um trust root vazio (rejeita todas as assinaturas).
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Fixa uma chave pública Ed25519 (32 bytes) no trust root.
+    pub fn with_ed25519_key(mut self, key: [u8; 32]) -> Self {
+        self.ed25519_keys.insert(key);
+        self
+    }
+
+    /// Fixa uma [`VerifyingKey`] Ed25519 no trust root.
+    pub fn with_ed25519_verifying_key(self, key: &VerifyingKey) -> Self {
+        self.with_ed25519_key(key.to_bytes())
+    }
+
+    /// Insere uma chave pública Ed25519 (32 bytes) no trust root.
+    pub fn insert_ed25519_key(&mut self, key: [u8; 32]) {
+        self.ed25519_keys.insert(key);
+    }
+
+    /// Fixa uma chave pública ML-DSA-65 (1952 bytes) no trust root.
+    pub fn with_ml_dsa_65_key(mut self, key: &[u8]) -> Result<Self, String> {
+        if key.len() != ml_dsa_65::PK_LEN {
+            return Err(format!(
+                "chave pública ML-DSA-65 deve ter {} bytes, recebeu {}",
+                ml_dsa_65::PK_LEN,
+                key.len()
+            ));
+        }
+        self.ml_dsa_65_keys.insert(key.to_vec());
+        Ok(self)
+    }
+
+    /// Fixa uma [`ml_dsa_65::PublicKey`] no trust root.
+    pub fn with_ml_dsa_65_public_key(mut self, key: &ml_dsa_65::PublicKey) -> Self {
+        self.ml_dsa_65_keys
+            .insert(key.clone().into_bytes().to_vec());
+        self
+    }
+
+    /// Insere uma chave pública ML-DSA-65 (1952 bytes) no trust root.
+    pub fn insert_ml_dsa_65_key(&mut self, key: &[u8]) -> Result<(), String> {
+        if key.len() != ml_dsa_65::PK_LEN {
+            return Err(format!(
+                "chave pública ML-DSA-65 deve ter {} bytes, recebeu {}",
+                ml_dsa_65::PK_LEN,
+                key.len()
+            ));
+        }
+        self.ml_dsa_65_keys.insert(key.to_vec());
+        Ok(())
+    }
+
+    /// `true` se a chave Ed25519 está fixada neste trust root.
+    pub fn contains_ed25519(&self, key: &[u8; 32]) -> bool {
+        self.ed25519_keys.contains(key)
+    }
+
+    /// `true` se a chave ML-DSA-65 está fixada neste trust root.
+    pub fn contains_ml_dsa_65(&self, key: &[u8]) -> bool {
+        key.len() == ml_dsa_65::PK_LEN && self.ml_dsa_65_keys.contains(key)
+    }
+
+    /// Número total de chaves fixadas (Ed25519 + ML-DSA-65).
+    pub fn len(&self) -> usize {
+        self.ed25519_keys.len() + self.ml_dsa_65_keys.len()
+    }
+
+    /// `true` se nenhuma chave está fixada neste trust root.
+    pub fn is_empty(&self) -> bool {
+        self.ed25519_keys.is_empty() && self.ml_dsa_65_keys.is_empty()
     }
 }
 
@@ -169,17 +259,21 @@ impl Node {
         Ok(self)
     }
 
-    /// Verifica criptograficamente `self.signer`, se presente.
-    pub fn verify_signer(&self) -> Result<(), String> {
+    /// Verifica criptograficamente `self.signer` em modo fail-closed contra um
+    /// [`TrustRoot`] fixado.
+    ///
+    /// Rejeita nós sem assinatura (`signer: None`) e chaves públicas ausentes do
+    /// `trust_root` antes de realizar a verificação criptográfica.
+    pub fn verify_signer(&self, trust_root: &TrustRoot) -> Result<(), String> {
         let Some(env) = &self.signer else {
-            return Ok(());
+            return Err("nó sem assinatura: campo `signer` ausente".to_string());
         };
         if env.key_id.trim().is_empty() {
             return Err("key_id vazio no envelope de assinatura".to_string());
         }
         let msg = self.canonical_signing_bytes()?;
-        let pk_bytes =
-            hex::decode(&env.public_key_hex).map_err(|e| format!("public_key_hex inválido: {e}"))?;
+        let pk_bytes = hex::decode(&env.public_key_hex)
+            .map_err(|e| format!("public_key_hex inválido: {e}"))?;
         let sig_bytes =
             hex::decode(&env.signature_hex).map_err(|e| format!("signature_hex inválido: {e}"))?;
 
@@ -188,19 +282,25 @@ impl Node {
                 let pk_arr: [u8; 32] = pk_bytes
                     .try_into()
                     .map_err(|_| "chave pública Ed25519 deve ter 32 bytes".to_string())?;
+                if !trust_root.contains_ed25519(&pk_arr) {
+                    return Err("chave pública Ed25519 fora do trust root fixado".to_string());
+                }
                 let sig_arr: [u8; 64] = sig_bytes
                     .try_into()
                     .map_err(|_| "assinatura Ed25519 deve ter 64 bytes".to_string())?;
                 let vk = VerifyingKey::from_bytes(&pk_arr)
                     .map_err(|e| format!("chave pública Ed25519 inválida: {e}"))?;
                 let sig = Ed25519Signature::from_bytes(&sig_arr);
-                vk.verify(&msg, &sig)
+                vk.verify_strict(&msg, &sig)
                     .map_err(|e| format!("assinatura Ed25519 inválida: {e}"))
             }
             SignerAlgorithm::MlDsa65 => {
                 let pk_arr: [u8; ml_dsa_65::PK_LEN] = pk_bytes
                     .try_into()
                     .map_err(|_| "chave pública ML-DSA-65 com comprimento inválido".to_string())?;
+                if !trust_root.contains_ml_dsa_65(&pk_arr) {
+                    return Err("chave pública ML-DSA-65 fora do trust root fixado".to_string());
+                }
                 let sig_arr: [u8; ml_dsa_65::SIG_LEN] = sig_bytes
                     .try_into()
                     .map_err(|_| "assinatura ML-DSA-65 com comprimento inválido".to_string())?;
@@ -362,12 +462,14 @@ mod tests {
         let json = serde_json::to_string(&node).expect("serializa");
         let restored: Node = serde_json::from_str(&json).expect("desserializa");
 
+        let trust_root = TrustRoot::new().with_ed25519_verifying_key(&sk.verifying_key());
         assert_eq!(restored, node);
         assert_eq!(restored.id, "alpha");
         assert_eq!(restored.node_type, "invariant.check");
         assert_eq!(restored.timestamp, 1_700_000_000_000);
         assert_eq!(restored.signer_id(), Some("witness-a"));
-        assert!(restored.verify_signer().is_ok());
+        assert!(restored.verify_signer(&trust_root).is_ok());
+        assert!(restored.verify_signer(&TrustRoot::new()).is_err());
         assert_eq!(restored.invariants, vec!["INV-009", "INV-011"]);
         assert_eq!(restored.payload["verdict"], "pass");
     }
@@ -375,14 +477,22 @@ mod tests {
     #[test]
     fn node_ml_dsa_65_signer_verifies_and_rejects_tampering() {
         let (pk, sk) = ml_dsa_65::try_keygen().expect("keygen");
+        let trust_root = TrustRoot::new().with_ml_dsa_65_public_key(&pk);
         let mut node = Node::new("pqc-1", "attestation", 1_700_000_000_000)
             .with_payload(serde_json::json!({ "ok": true }))
             .sign_ml_dsa_65("did:arkhe:pqc-witness", &pk, &sk)
             .expect("sign ml-dsa-65");
 
-        assert!(node.verify_signer().is_ok());
+        assert!(node.verify_signer(&trust_root).is_ok());
+        assert!(node.verify_signer(&TrustRoot::new()).is_err());
         node.payload = serde_json::json!({ "ok": false });
-        assert!(node.verify_signer().is_err());
+        assert!(node.verify_signer(&trust_root).is_err());
+    }
+
+    #[test]
+    fn unsigned_node_is_rejected_by_verify_signer() {
+        let node = Node::new("unsigned", "artifact", 1);
+        assert!(node.verify_signer(&TrustRoot::new()).is_err());
     }
 
     #[test]

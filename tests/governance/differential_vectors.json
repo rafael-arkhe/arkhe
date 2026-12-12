@@ -1,0 +1,238 @@
+{
+  "arpa": [
+    {
+      "name": "all_zero_rejected",
+      "randomness_hex": "0x0000000000000000000000000000000000000000000000000000000000000000",
+      "request_id": 1,
+      "expected_valid": false,
+      "expected_seed_bits": 0
+    },
+    {
+      "name": "lsb_only_nonzero",
+      "randomness_hex": "0x0000000000000000000000000000000000000000000000000000000000000001",
+      "request_id": 1,
+      "expected_valid": true,
+      "expected_seed_bits": 0
+    },
+    {
+      "name": "bit_203_boundary",
+      "randomness_hex": "0x0000000000000800000000000000000000000000000000000000000000000000",
+      "request_id": 7,
+      "expected_valid": true,
+      "expected_seed_bits": 1
+    },
+    {
+      "name": "fake_log_payload",
+      "randomness_hex": "0x00000104d814a6765bb19d2433869cb9346aa48762dff4a1b83e189382aa84f0",
+      "request_id": 42,
+      "expected_valid": true,
+      "expected_seed_bits": 547029652
+    },
+    {
+      "name": "high_pattern",
+      "randomness_hex": "0xabcdef0123456789fedcba98765432100123456789abcdef1122334455667788",
+      "request_id": 99,
+      "expected_valid": true,
+      "expected_seed_bits": 6044830927186092
+    },
+    {
+      "name": "max_uint256",
+      "randomness_hex": "0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "request_id": 100,
+      "expected_valid": true,
+      "expected_seed_bits": 9007199254740991
+    }
+  ],
+  "cluster": [
+    {
+      "name": "valid_stop",
+      "max_tokens": 64,
+      "content": "pong",
+      "finish_reason": "stop",
+      "prompt_tokens": 10,
+      "completion_tokens": 5,
+      "total_tokens": 15,
+      "expected_ok": true
+    },
+    {
+      "name": "exact_bound",
+      "max_tokens": 64,
+      "content": "ok",
+      "finish_reason": "length",
+      "prompt_tokens": 100,
+      "completion_tokens": 64,
+      "total_tokens": 164,
+      "expected_ok": true
+    },
+    {
+      "name": "over_bound",
+      "max_tokens": 64,
+      "content": "ok",
+      "finish_reason": "stop",
+      "prompt_tokens": 100,
+      "completion_tokens": 65,
+      "total_tokens": 165,
+      "expected_ok": false
+    },
+    {
+      "name": "completion_gt_total",
+      "max_tokens": 64,
+      "content": "ok",
+      "finish_reason": "stop",
+      "prompt_tokens": 10,
+      "completion_tokens": 20,
+      "total_tokens": 15,
+      "expected_ok": false
+    },
+    {
+      "name": "empty_content",
+      "max_tokens": 64,
+      "content": "",
+      "finish_reason": "stop",
+      "prompt_tokens": 10,
+      "completion_tokens": 5,
+      "total_tokens": 15,
+      "expected_ok": false
+    }
+  ],
+  "cluster_negative_json": [
+    {
+      "name": "negative_completion_tokens",
+      "max_tokens": 64,
+      "json": "{\"choices\":[{\"finish_reason\":\"stop\",\"message\":{\"content\":\"ok\"}}],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":-5,\"total_tokens\":15}}",
+      "expected_ok": false
+    },
+    {
+      "name": "negative_total_tokens",
+      "max_tokens": 64,
+      "json": "{\"choices\":[{\"finish_reason\":\"stop\",\"message\":{\"content\":\"ok\"}}],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":5,\"total_tokens\":-1}}",
+      "expected_ok": false
+    }
+  ],
+  "likelihood": {
+    "signal_gate": [
+      {
+        "name": "both_above",
+        "sig_global_thousandths": 2501,
+        "mu_hat_ppm": 100001,
+        "expected_is_signal": true
+      },
+      {
+        "name": "sig_at_threshold",
+        "sig_global_thousandths": 2500,
+        "mu_hat_ppm": 250000,
+        "expected_is_signal": false
+      },
+      {
+        "name": "mu_at_threshold",
+        "sig_global_thousandths": 4000,
+        "mu_hat_ppm": 100000,
+        "expected_is_signal": false
+      },
+      {
+        "name": "both_below",
+        "sig_global_thousandths": 1200,
+        "mu_hat_ppm": 50000,
+        "expected_is_signal": false
+      }
+    ],
+    "clamp_p_global": [
+      {
+        "name": "toy_below_local",
+        "p_local_ppm": 5000,
+        "p_toy_ppm": 1000,
+        "expected_p_global_ppm": 5000
+      },
+      {
+        "name": "toy_above_local",
+        "p_local_ppm": 1000,
+        "p_toy_ppm": 3891,
+        "expected_p_global_ppm": 3891
+      },
+      {
+        "name": "toy_above_unity",
+        "p_local_ppm": 500000,
+        "p_toy_ppm": 1500000,
+        "expected_p_global_ppm": 1000000
+      }
+    ],
+    "test_statistic": [
+      {
+        "name": "positive_delta",
+        "ll_0_thousandths": -120500,
+        "ll_max_thousandths": -90195,
+        "expected_ts": 60610
+      },
+      {
+        "name": "negative_delta_clamped",
+        "ll_0_thousandths": -100000,
+        "ll_max_thousandths": -100500,
+        "expected_ts": 0
+      },
+      {
+        "name": "zero_delta",
+        "ll_0_thousandths": -50000,
+        "ll_max_thousandths": -50000,
+        "expected_ts": 0
+      }
+    ]
+  },
+  "toon_ledger": {
+    "records": [
+      {"type": "change", "target": "algorithm", "phi_c": 0.9},
+      {"type": "change", "target": "ontology", "phi_c": 0.84},
+      {"type": "rollback", "target": "algorithm", "phi_c": 0.77}
+    ]
+  },
+  "thermodynamics": [
+    {
+      "name": "valid_ledger",
+      "steps": [
+        {"label": "measure_correlation", "energy_cut": 64, "bits_erased": 32},
+        {"label": "erase_working_mem", "energy_cut": 128, "bits_erased": 64},
+        {"label": "seal_step_to_chain", "energy_cut": 256, "bits_erased": 128}
+      ],
+      "expected_total_energy": 448,
+      "expected_total_bits": 224,
+      "expected_breach": false,
+      "expected_valid": true
+    },
+    {
+      "name": "breach_ledger",
+      "steps": [
+        {"label": "ok_step", "energy_cut": 100, "bits_erased": 50},
+        {"label": "impossible_erasure", "energy_cut": 1, "bits_erased": 999}
+      ],
+      "expected_total_energy": 101,
+      "expected_total_bits": 1049,
+      "expected_breach": true,
+      "expected_valid": false
+    }
+  ],
+  "metatron": [
+    {
+      "name": "valid_evolve",
+      "handover_millionths": 1000000,
+      "norm_millionths": 1000000,
+      "steps": 0,
+      "k": 1000,
+      "next_handover": 926693,
+      "expected_valid": true,
+      "expected_evolved_ok": true,
+      "expected_phi_c": 926693,
+      "expected_phi_delta": 73307
+    },
+    {
+      "name": "invalid_norm",
+      "handover_millionths": 500000,
+      "norm_millionths": 999000,
+      "steps": 0,
+      "k": 1,
+      "next_handover": 500000,
+      "expected_valid": false,
+      "expected_evolved_ok": false,
+      "expected_phi_c": 500000,
+      "expected_phi_delta": 500000
+    }
+  ]
+}
