@@ -64,6 +64,12 @@ def ValidResponseFor (req : ChatRequest) (resp : ChatResponse) : Prop :=
    2. ROTEAMENTO E POLÍTICA DE PROVEDORES (executáveis)
 ---------------------------------------------------------------------------- -/
 
+/-- Custo unitário da chamada /v1/chat/completions (em milésimos de USDC). -/
+def pricePerChat_mills : Nat := 3  -- US$ 0,003
+
+/-- Margem máxima de sobrecarga de tokens acima de `max_tokens`. -/
+def tokenOverheadMargin : Nat := 100
+
 def veniceProvider (req : ChatRequest) : Bool :=
   decide (req.provider = "venice")
 
