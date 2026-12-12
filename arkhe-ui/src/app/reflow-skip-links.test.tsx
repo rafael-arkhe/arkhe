@@ -1,0 +1,108 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { LocaleProvider, ThemeProvider } from '@arkhe/ui';
+import { act } from 'react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { render } from '../../test/render';
+import { DEFAULT_LOCALE, LOCALE_STORAGE_KEY } from '../i18n/types';
+import type { VerifyApi } from './verify-adapter';
+
+const mockVerifyApi: VerifyApi = {
+  verifyAttestation: vi.fn(async () => ({
+    ok: true,
+    sha256: true,
+    signature: true,
+    inclusion: true,
+    quorum: true,
+    error: null,
+  })),
+  validateTrustRoot: vi.fn(async () => ({ ok: true, keyCount: 1, error: null })),
+  verifyOvbBundle: vi.fn(async () => ({
+    ok: true,
+    passedPhases: 10,
+    totalPhases: 10,
+    passedChecks: 44,
+    totalChecks: 44,
+    phases: [],
+    receipts: [],
+    metadata: null,
+  })),
+  tamperOvbReceiptByte: vi.fn(async (bytes: Uint8Array) => bytes),
+  dispose: vi.fn(),
+};
+
+vi.mock('./verify-adapter', () => ({
+  loadVerify: vi.fn(async () => mockVerifyApi),
+}));
+
+import { DesktopApp } from './DesktopApp';
+
+async function flushMicrotasks(): Promise<void> {
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+}
+
+describe('Reflow CSS, skip links e navegação empilhada (DesktopApp e App)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    window.localStorage.removeItem(LOCALE_STORAGE_KEY);
+    document.documentElement.lang = DEFAULT_LOCALE;
+  });
+
+  it('renderiza o skip link do TopNav apontando para <main id="desktop-main" tabIndex={-1}> no DesktopApp', async () => {
+    const { container } = render(
+      <LocaleProvider>
+        <ThemeProvider>
+          <DesktopApp />
+        </ThemeProvider>
+      </LocaleProvider>,
+    );
+    await flushMicrotasks();
+
+    const skipLink = container.querySelector<HTMLAnchorElement>('[data-testid="topnav-skip-link"]');
+    const main = container.querySelector<HTMLElement>('main#desktop-main');
+
+    expect(skipLink).not.toBeNull();
+    expect(main).not.toBeNull();
+    expect(skipLink?.getAttribute('href')).toBe('#desktop-main');
+    expect(main?.getAttribute('tabindex')).toBe('-1');
+
+    // O skip link aparece antes de <main> na ordem do DOM
+    expect(
+      (skipLink as HTMLElement).compareDocumentPosition(main as HTMLElement) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+
+    // Primeiro elemento focável do shell desktop é o skip link
+    const focusables = container.querySelectorAll<HTMLElement>(
+      'a[href], button:not([disabled]), select:not([disabled]), input:not([disabled]):not([tabindex="-1"]), [tabindex="0"]',
+    );
+    expect(focusables[0]).toBe(skipLink);
+  });
+
+  it('define regras de flex-wrap, skip link e media query estreita em verifier.css', () => {
+    const css = readFileSync(resolve(import.meta.dirname, 'verifier.css'), 'utf8');
+
+    expect(css).toContain('.ovb-skip-link');
+    expect(css).toContain('.ovb-skip-link:focus-visible');
+    expect(css).toMatch(/\.ovb-topbar__inner\s*\{[^}]*flex-wrap:\s*wrap/s);
+    expect(css).toMatch(/\.ovb-topbar__left\s*\{[^}]*flex-wrap:\s*wrap/s);
+    expect(css).toMatch(/\.ovb-nav\s*\{[^}]*flex-wrap:\s*wrap/s);
+    expect(css).toMatch(/\.ovb-topbar__right\s*\{[^}]*flex-wrap:\s*wrap/s);
+    expect(css).toContain('@media (max-width: 639px)');
+  });
+
+  it('define grade de coluna única por padrão e barra lateral de 12.5rem a partir de 768px em desktop.css', () => {
+    const css = readFileSync(resolve(import.meta.dirname, 'desktop.css'), 'utf8');
+
+    expect(css).toMatch(/\.app-shell__body\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)/s);
+    expect(css).toMatch(/\.app-shell__sidenav\s*\{[^}]*width:\s*100%/s);
+    expect(css).toContain('@media (min-width: 768px)');
+    expect(css).toMatch(
+      /@media\s*\(min-width:\s*768px\)\s*\{[\s\S]*grid-template-columns:\s*12\.5rem\s+minmax\(0,\s*1fr\)/,
+    );
+  });
+});

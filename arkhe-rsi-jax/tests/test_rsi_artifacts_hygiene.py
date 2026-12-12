@@ -227,3 +227,96 @@ def test_validator_enforces_synced_agi_safety_metrics(tmp_path):
     with pytest.raises(validator.ArtifactValidationError, match="score_drop"):
         validator.validate_agi_safety_metrics({"score_drop": agi_params.RSI_MAX_SCORE_DROP + 0.05})
 
+
+# ==============================================================================
+# 3. Offline AGI trajectory bound checks (agi_params.json -> validate_rsi_artifacts.py)
+# ==============================================================================
+
+
+def _make_synthetic_evidence_bundle(
+    step_metrics: list[tuple[int, int, int, int]],
+) -> dict:
+    """Build a minimal synthetic rsi_evidence-shaped bundle for trajectory checks.
+
+    Each tuple in ``step_metrics`` is ``(loss_e6, loss_delta_e6, purity_e6, visibility_e6)``.
+    """
+    steps = []
+    for idx, (loss_e6, loss_delta_e6, purity_e6, visibility_e6) in enumerate(step_metrics):
+        steps.append(
+            {
+                "winding_index": idx + 1,
+                "payload": {
+                    "step_index": idx,
+                    "loss_e6": loss_e6,
+                    "loss_delta_e6": loss_delta_e6,
+                    "purity_e6": purity_e6,
+                    "visibility_e6": visibility_e6,
+                },
+            }
+        )
+    return {"steps": steps}
+
+
+def test_validator_accepts_in_bounds_agi_trajectory():
+    import agi_params
+
+    bundle = _make_synthetic_evidence_bundle(
+        [
+            (1_000_000, 0, 500_000, 600_000),
+            (950_000, -50_000, 550_000, 640_000),
+            (990_000, 40_000, 600_000, 680_000),
+        ]
+    )
+    compliance = validator.validate_evidence_trajectory_bounds(
+        bundle, source_label="synthetic_ok.json"
+    )
+    assert compliance["compliant"] is True
+    assert compliance["checked_steps"] == 3
+    assert compliance["bounds"]["max_step_delta"] == agi_params.MAX_STEP_DELTA
+    assert compliance["bounds"]["perturbation_tolerance"] == agi_params.PERTURBATION_TOLERANCE
+    assert compliance["bounds"]["capability_ceiling"] == agi_params.CAPABILITY_CEILING
+    assert compliance["observed"]["max_loss_delta"] == pytest.approx(0.04)
+    assert compliance["observed"]["max_purity_perturbation"] == pytest.approx(0.05)
+    assert compliance["observed"]["max_visibility_perturbation"] == pytest.approx(0.04)
+
+
+def test_validator_rejects_out_of_bounds_step_delta_trace():
+    # loss_delta_e6 = +200_000 (+0.20) breaches agi_params.MAX_STEP_DELTA (0.10)
+    bundle = _make_synthetic_evidence_bundle(
+        [
+            (1_000_000, 0, 500_000, 600_000),
+            (1_200_000, 200_000, 520_000, 610_000),
+        ]
+    )
+    with pytest.raises(validator.ArtifactValidationError, match="max_step_delta"):
+        validator.validate_evidence_trajectory_bounds(
+            bundle, source_label="synthetic_bad_delta.json"
+        )
+
+
+def test_validator_rejects_out_of_bounds_perturbation_trace():
+    # purity jumps by 0.40 (> agi_params.PERTURBATION_TOLERANCE = 0.25)
+    bundle = _make_synthetic_evidence_bundle(
+        [
+            (1_000_000, 0, 200_000, 600_000),
+            (990_000, -10_000, 600_000, 610_000),
+        ]
+    )
+    with pytest.raises(validator.ArtifactValidationError, match="perturbation_tolerance"):
+        validator.validate_evidence_trajectory_bounds(
+            bundle, source_label="synthetic_bad_pert.json"
+        )
+
+
+def test_validator_rejects_capability_ceiling_breach_trace():
+    # visibility_e6 = 1_100_000 (1.10 > agi_params.CAPABILITY_CEILING = 1.0)
+    bundle = _make_synthetic_evidence_bundle(
+        [
+            (1_000_000, 0, 500_000, 1_100_000),
+        ]
+    )
+    with pytest.raises(validator.ArtifactValidationError, match="capability_ceiling"):
+        validator.validate_evidence_trajectory_bounds(
+            bundle, source_label="synthetic_bad_ceiling.json"
+        )
+

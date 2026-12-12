@@ -248,19 +248,26 @@ pub fn build_sarif_report(outcomes: &[SarifBundleOutcome<'_>], tool_version: &st
 mod tests {
     use super::*;
     use crate::{
-        build_demo_ovb_bundle, tamper_ovb_receipt_byte, verify_ovb_bundle,
-        verify_ovb_bundle_with_trust_root, TrustRoot,
+        build_demo_ovb_bundle, tamper_ovb_receipt_byte, verify_ovb_bundle_with_trust_root,
+        TrustRoot,
     };
 
     #[test]
     fn sarif_report_has_valid_2_1_0_structure_for_pass_and_fail() {
         let valid_bytes = build_demo_ovb_bundle(4, 2026).expect("build demo");
         let tampered_bytes = tamper_ovb_receipt_byte(&valid_bytes, 1).expect("tamper");
+        let (demo_pk, _) = arkhe_verify_wasm::pqc::deterministic_mldsa65_keypair(2026);
+        let trusted_root = TrustRoot::parse(&format!(
+            "[\"{}\"]",
+            arkhe_verify_wasm::encoding::encode_hex(&demo_pk)
+        ))
+        .expect("parse demo trust root");
 
-        let ok_report = verify_ovb_bundle(&valid_bytes);
+        let ok_report = verify_ovb_bundle_with_trust_root(&valid_bytes, Some(&trusted_root));
+        assert!(ok_report.ok);
         let bad_report = verify_ovb_bundle(&tampered_bytes);
-        let untrusted_report =
-            verify_ovb_bundle_with_trust_root(&valid_bytes, Some(&TrustRoot::default()));
+        let untrusted_report = verify_ovb_bundle(&valid_bytes);
+        assert!(!untrusted_report.ok);
 
         let sarif = build_sarif_report(
             &[

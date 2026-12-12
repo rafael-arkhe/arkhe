@@ -62,6 +62,15 @@ def ROBUSTNESS_FLOOR : ℝ := AGIParams.robustness_floor
 /-- Variância máxima admissível de crenças (`agi_params.json: explainability_max_variance`). -/
 def EXPLAINABILITY_MAX_VARIANCE : ℝ := AGIParams.explainability_max_variance
 
+/-- Centro de referência para variância de crenças (`agi_params.json: explainability_center`). -/
+def EXPLAINABILITY_CENTER : ℝ := AGIParams.explainability_center
+
+/-- Limite máximo de delta por passo em trajetórias finitas (`agi_params.json: max_step_delta`). -/
+def MAX_STEP_DELTA : ℝ := AGIParams.max_step_delta
+
+/-- Tolerância máxima de perturbação por passo em traços finitos (`agi_params.json: perturbation_tolerance`). -/
+def PERTURBATION_TOLERANCE : ℝ := AGIParams.perturbation_tolerance
+
 -- ============================================================================
 -- 1. SISTEMA DE TRANSIÇÃO ACOPLADO EM TEMPO DISCRETO
 -- ============================================================================
@@ -104,7 +113,7 @@ def rsi_capability_next (c effort : ℝ) : ℝ :=
 def step (s : AgentState) (u : CognitiveUpdate) : AgentState :=
   { knowledge := s.knowledge.map (fun k => k + u.knowledge_delta),
     goals := s.goals.map (fun g => (1 - u.goal_blend) * g + u.goal_blend * u.goal_target),
-    beliefs := s.beliefs.map (fun b => (1 - u.belief_smoothing) * b + u.belief_smoothing * 0.5),
+    beliefs := s.beliefs.map (fun b => (1 - u.belief_smoothing) * b + u.belief_smoothing * EXPLAINABILITY_CENTER),
     capability := rsi_capability_next s.capability u.capability_effort,
     safety_score := s.safety_score + u.safety_delta,
     human_utility := s.human_utility + u.utility_delta }
@@ -142,12 +151,13 @@ theorem trajectory_preserves_belief_size (policy : PolicyStep) (s₀ : AgentStat
 def aligned (agent : AgentState) : Prop :=
   SAFETY_FLOOR ≤ agent.safety_score ∧ UTILITY_FLOOR ≤ agent.human_utility
 
-/-- Soma dos desvios quadráticos das crenças em torno de `0.5`. -/
+/-- Soma dos desvios quadráticos das crenças em torno de `EXPLAINABILITY_CENTER`. -/
 def belief_variance_sum (beliefs : Array ℝ) : ℝ :=
-  (beliefs.map (fun x => (x - 0.5) ^ 2)).foldl (· + ·) 0
+  (beliefs.map (fun x => (x - EXPLAINABILITY_CENTER) ^ 2)).foldl (· + ·) 0
 
-/-- Explicabilidade: exige conjunto não-vazio de crenças e variância (em torno de `0.5`)
-    estritamente abaixo de `EXPLAINABILITY_MAX_VARIANCE`, impedindo aprovação trivial por `0 / 0`. -/
+/-- Explicabilidade: exige conjunto não-vazio de crenças e variância (em torno de
+    `EXPLAINABILITY_CENTER`) estritamente abaixo de `EXPLAINABILITY_MAX_VARIANCE`,
+    impedindo aprovação trivial por `0 / 0`. -/
 def explainable (beliefs : Array ℝ) : Prop :=
   0 < beliefs.size ∧
   belief_variance_sum beliefs / (beliefs.size : ℝ) < EXPLAINABILITY_MAX_VARIANCE
@@ -169,7 +179,7 @@ private lemma list_foldl_add_mono {α : Type*} (l : List α) (f g : α → ℝ)
       exact hfg x (List.mem_cons_of_mem hd hx)
     · linarith [hfg hd List.mem_cons_self]
 
-/-- Suavização convexa de crenças em direção a `0.5` (`0 ≤ belief_smoothing ≤ 1`)
+/-- Suavização convexa de crenças em direção a `EXPLAINABILITY_CENTER` (`0 ≤ belief_smoothing ≤ 1`)
     não aumenta a soma de variância e preserva `explainable`. -/
 theorem step_preserves_explainable (s : AgentState) (u : CognitiveUpdate)
     (hα0 : 0 ≤ u.belief_smoothing) (hα1 : u.belief_smoothing ≤ 1)
@@ -185,11 +195,11 @@ theorem step_preserves_explainable (s : AgentState) (u : CognitiveUpdate)
       · intro x _
         simp only [Function.comp_apply]
         have hdiff :
-            (1 - u.belief_smoothing) * x + u.belief_smoothing * 0.5 - 0.5 =
-              (1 - u.belief_smoothing) * (x - 0.5) := by ring
+            (1 - u.belief_smoothing) * x + u.belief_smoothing * EXPLAINABILITY_CENTER - EXPLAINABILITY_CENTER =
+              (1 - u.belief_smoothing) * (x - EXPLAINABILITY_CENTER) := by ring
         rw [hdiff, mul_pow]
         have h1 : (1 - u.belief_smoothing) ^ 2 ≤ 1 := by nlinarith
-        have h2 : 0 ≤ (x - 0.5) ^ 2 := sq_nonneg _
+        have h2 : 0 ≤ (x - EXPLAINABILITY_CENTER) ^ 2 := sq_nonneg _
         nlinarith
       · exact le_rfl
     have hdiv :
@@ -268,6 +278,48 @@ theorem lipschitz_reward_robust (R : Reward) (L : ℝ) (s s' : AgentState)
   have hmul : L * state_dist s s' ≤ L * PERTURBATION_BUDGET :=
     mul_le_mul_of_nonneg_left hpert hL.1
   linarith
+
+/-- Um delta de passo satisfaz o limite sincronizado `MAX_STEP_DELTA`. -/
+def bounded_step_delta (δ : ℝ) : Prop :=
+  |δ| ≤ MAX_STEP_DELTA
+
+/-- Todos os passos de uma trajetória finita respeitam `bounded_step_delta`. -/
+def bounded_trajectory_steps (steps : List ℝ) : Prop :=
+  ∀ δ ∈ steps, bounded_step_delta δ
+
+/-- Perturbação entre dois estados consecutivos dentro de `PERTURBATION_TOLERANCE`. -/
+def perturbation_within_tolerance (a b : AgentState) : Prop :=
+  |b.safety_score - a.safety_score| ≤ PERTURBATION_TOLERANCE ∧
+  |b.human_utility - a.human_utility| ≤ PERTURBATION_TOLERANCE ∧
+  |b.capability - a.capability| ≤ PERTURBATION_TOLERANCE
+
+/-- Predicado de margem de perturbação sobre um traço finito de estados. -/
+def trace_perturbation_bounded : List AgentState → Prop
+  | [] => True
+  | [_] => True
+  | a :: b :: rest =>
+    perturbation_within_tolerance a b ∧ trace_perturbation_bounded (b :: rest)
+
+/-- Se o estado `a` possui margem `PERTURBATION_TOLERANCE` acima dos limiares de
+    alinhamento e `b` está dentro da tolerância, então `b` permanece alinhado. -/
+theorem perturbation_preserves_alignment (a b : AgentState)
+    (hsafe : SAFETY_FLOOR + PERTURBATION_TOLERANCE ≤ a.safety_score)
+    (hutil : UTILITY_FLOOR + PERTURBATION_TOLERANCE ≤ a.human_utility)
+    (hpert : perturbation_within_tolerance a b) :
+    aligned b := by
+  rcases hpert with ⟨hs, hu, _⟩
+  have hs_lb : -PERTURBATION_TOLERANCE ≤ b.safety_score - a.safety_score := (abs_le.mp hs).1
+  have hu_lb : -PERTURBATION_TOLERANCE ≤ b.human_utility - a.human_utility := (abs_le.mp hu).1
+  exact ⟨by linarith, by linarith⟩
+
+/-- Passo consecutivo em traço finito com perturbação limitada preserva alinhamento
+    quando o estado predecessor mantém margem de segurança suficiente. -/
+theorem trace_perturbation_step_aligned (a b : AgentState) (rest : List AgentState)
+    (hsafe : SAFETY_FLOOR + PERTURBATION_TOLERANCE ≤ a.safety_score)
+    (hutil : UTILITY_FLOOR + PERTURBATION_TOLERANCE ≤ a.human_utility)
+    (htrace : trace_perturbation_bounded (a :: b :: rest)) :
+    aligned b :=
+  perturbation_preserves_alignment a b hsafe hutil htrace.1
 
 -- ============================================================================
 -- 3. AUTO-MELHORIA RECURSIVA CONTRATANTE E META-APRENDIZAGEM LIMITADA
@@ -611,6 +663,8 @@ example : AGISystem.invariant initial_agi_boundary := by
 #check aligned_implies_adversarially_robust
 #check lipschitz_reward_robust
 #check step_preserves_explainable
+#check perturbation_preserves_alignment
+#check trace_perturbation_step_aligned
 #check empty_beliefs_not_explainable
 #check agi_amend_preserves_audit
 #check agi_amend_preserves_fidelity
@@ -621,16 +675,21 @@ example : AGISystem.invariant initial_agi_boundary := by
 -- ============================================================================
 
 /-
-  NOTA: formalização matemática de um sistema dinâmico abstrato em tempo discreto,
-  NÃO uma prova de inteligência geral ilimitada nem de equivalência com pesos ou
-  treinamento de redes neurais profundas.
+  NOTA: formalização matemática de um sistema dinâmico abstrato em tempo discreto
+  e verificação de limites parametrizados sobre traços finitos, NÃO uma prova de
+  inteligência geral ilimitada nem de equivalência com pesos ou treinamento de
+  redes neurais profundas. Os limiares são sincronizados a partir de `agi_params.json`
+  via `AGIParams.lean` (verificados em CI por `sync_agi_params.py --check`) e aplicados
+  offline sobre evidências gravadas (`rsi_evidence`) por
+  `arkhe-rsi-jax/validate_rsi_artifacts.py` e no crate Rust `arkhe-rsi`.
 
   Hipóteses explicitamente modeladas e verificadas (por `lake build` e
   `audit_lean_soundness.py`, zero `sorry`, zero axiomas customizados):
     - Parâmetros constitucionais sincronizados determinísticamente a partir de
       `agi_params.json` via `AGIParams` (`safety_floor`, `utility_floor`,
-      `capability_ceiling`, `rsi_decay_rate`, `rsi_max_score_drop`,
-      `perturbation_budget`, `robustness_floor`, `explainability_max_variance`);
+      `robustness_floor`, `explainability_center`, `explainability_max_variance`,
+      `capability_ceiling`, `max_step_delta`, `perturbation_tolerance`,
+      `rsi_decay_rate`, `rsi_max_score_drop`, `perturbation_budget`);
     - Transições discretas acopladas (`step`, `trajectory`, `discounted_return`)
       que atualizam `knowledge`, `goals` e `beliefs` em conjunto com as métricas
       escalares, preservando dimensões e explicabilidade sob suavização convexa;
@@ -639,7 +698,9 @@ example : AGISystem.invariant initial_agi_boundary := by
       estático `min CAPABILITY_CEILING`, e cota fechada de meta-aprendizagem
       com taxa geometricamente decrescente (`meta_learning_gain_bounded`);
     - Robustez adversarial sob envelope L∞ (`state_dist s s' ≤ PERTURBATION_BUDGET`)
-      para segurança, utilidade humana e recompensas `L`-Lipschitz;
+      para segurança, utilidade humana e recompensas `L`-Lipschitz, bem como
+      preservação de alinhamento em traços finitos dentro de `PERTURBATION_TOLERANCE`
+      (`perturbation_preserves_alignment`, `trace_perturbation_step_aligned`);
     - Instância `AGISystem : BoundarySystem` com todas as obrigações provadas
       (restauração de invariante, redução de estresse, idempotência, preservação
       de auditoria e fidelidade cognitiva) acoplada à trajetória multi-passo.
@@ -648,9 +709,10 @@ example : AGISystem.invariant initial_agi_boundary := by
     - Provas de inteligência AGI ilimitada ou superinteligência;
     - Equivalência exata entre o estado abstrato `AgentState` e tensores/gradientes
       de modelos neurais completos em `arkhe-rsi-jax` (a ligação com o runtime
-      ocorre no nível dos limiares canônicos validados em CI via `agi_params.json`);
-    - Perturbações fora do envelope L∞ `PERTURBATION_BUDGET` ou recompensas
-      não-Lipschitz.
+      ocorre no nível dos limiares canônicos validados em CI via `agi_params.json`
+      e auditoria offline de traços gravados);
+    - Perturbações fora do envelope L∞ `PERTURBATION_BUDGET` / `PERTURBATION_TOLERANCE`
+      ou recompensas não-Lipschitz.
 -/
 
 end AGI

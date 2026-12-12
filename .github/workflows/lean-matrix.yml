@@ -141,6 +141,11 @@ jobs:
             --manifest tools/scripts/lean_standalone_manifest.json \
             --status migrate
 
+      - name: Verify AGI manifest parity (Lean, Python, Rust)
+        run: |
+          set -euo pipefail
+          python3 tools/scripts/sync_agi_params.py --check
+
   build:
     name: Build & Audit (${{ matrix.path }})
     needs: discover

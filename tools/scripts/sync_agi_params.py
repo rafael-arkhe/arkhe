@@ -26,24 +26,31 @@ ROOT = Path(__file__).resolve().parents[2]
 MANIFEST_REL = Path("agi_params.json")
 LEAN_MODULE_REL = Path("lean-llm-agi/AGIParams.lean")
 PYTHON_MODULE_REL = Path("arkhe-rsi-jax/agi_params.py")
+PY_MODULE_REL = PYTHON_MODULE_REL
 RUST_MODULE_REL = Path("safe-core-monorepo/crates/arkhe-rsi/src/agi_params.rs")
 
 LEAN_AGI_REL = Path("lean-llm-agi/AGI.lean")
 LEAN_LAKEFILE_REL = Path("lean-llm-agi/lakefile.toml")
 PYTHON_VALIDATOR_REL = Path("arkhe-rsi-jax/validate_rsi_artifacts.py")
+PY_VALIDATOR_REL = PYTHON_VALIDATOR_REL
 RUST_LIB_REL = Path("safe-core-monorepo/crates/arkhe-rsi/src/lib.rs")
 RUST_VERIFIER_REL = Path("safe-core-monorepo/crates/arkhe-rsi/src/verifier.rs")
 RUST_ROLLBACK_REL = Path("safe-core-monorepo/crates/arkhe-rsi/src/rollback.rs")
 
+METRIC_SCALE = 1_000_000
+
 REQUIRED_KEYS = (
     "safety_floor",
     "utility_floor",
+    "robustness_floor",
+    "explainability_center",
+    "explainability_max_variance",
     "capability_ceiling",
+    "max_step_delta",
+    "perturbation_tolerance",
     "rsi_decay_rate",
     "rsi_max_score_drop",
     "perturbation_budget",
-    "robustness_floor",
-    "explainability_max_variance",
     "max_weight_norm",
     "min_sech2_alive_frac",
 )
@@ -63,6 +70,16 @@ def _format_decimal(value: Decimal) -> str:
     if "." not in text:
         text = f"{text}.0"
     return text
+
+
+def _to_scaled_e6(value: Decimal) -> int:
+    """Convert a Decimal to an exact fixed-point integer scaled by 1_000_000."""
+    scaled = value * Decimal(METRIC_SCALE)
+    if scaled != int(scaled):
+        raise ValueError(
+            f"Valor '{value}' excede a precisão de 6 casas decimais (escala {METRIC_SCALE})."
+        )
+    return int(scaled)
 
 
 def load_manifest(manifest_path: Path) -> dict[str, Decimal]:
@@ -100,16 +117,27 @@ def load_manifest(manifest_path: Path) -> dict[str, Decimal]:
         "utility_floor",
         "robustness_floor",
         "explainability_max_variance",
+        "max_step_delta",
+        "perturbation_tolerance",
     ):
         if params[unit_key] <= zero or params[unit_key] > one:
             raise ValueError(
                 f"Valor fora do intervalo (0, 1] para '{unit_key}': {params[unit_key]}"
             )
+        _to_scaled_e6(params[unit_key])
+
+    if params["explainability_center"] < zero or params["explainability_center"] > one:
+        raise ValueError(
+            f"Valor fora do intervalo [0, 1] para 'explainability_center': "
+            f"{params['explainability_center']}"
+        )
+    _to_scaled_e6(params["explainability_center"])
 
     if params["capability_ceiling"] <= zero:
         raise ValueError(
             f"capability_ceiling deve ser positivo: {params['capability_ceiling']}"
         )
+    _to_scaled_e6(params["capability_ceiling"])
 
     if params["rsi_decay_rate"] <= zero or params["rsi_decay_rate"] >= one:
         raise ValueError(
@@ -139,6 +167,18 @@ def load_manifest(manifest_path: Path) -> dict[str, Decimal]:
             f"utility_floor ({params['utility_floor']})."
         )
 
+    if params["max_step_delta"] > params["capability_ceiling"]:
+        raise ValueError(
+            f"max_step_delta ({params['max_step_delta']}) não pode exceder "
+            f"capability_ceiling ({params['capability_ceiling']})."
+        )
+
+    if params["perturbation_tolerance"] > params["capability_ceiling"]:
+        raise ValueError(
+            f"perturbation_tolerance ({params['perturbation_tolerance']}) não pode exceder "
+            f"capability_ceiling ({params['capability_ceiling']})."
+        )
+
     safety_margin = params["safety_floor"] - params["robustness_floor"]
     utility_margin = params["utility_floor"] - params["robustness_floor"]
     min_margin = min(safety_margin, utility_margin)
@@ -162,12 +202,15 @@ def render_lean_module(params: dict[str, Decimal]) -> str:
     """Render the Lean 4 AGIParams module with exact decimal literals."""
     safety_floor = _format_decimal(params["safety_floor"])
     utility_floor = _format_decimal(params["utility_floor"])
+    robustness_floor = _format_decimal(params["robustness_floor"])
+    explainability_center = _format_decimal(params["explainability_center"])
+    explainability_max_variance = _format_decimal(params["explainability_max_variance"])
     capability_ceiling = _format_decimal(params["capability_ceiling"])
+    max_step_delta = _format_decimal(params["max_step_delta"])
+    perturbation_tolerance = _format_decimal(params["perturbation_tolerance"])
     rsi_decay_rate = _format_decimal(params["rsi_decay_rate"])
     rsi_max_score_drop = _format_decimal(params["rsi_max_score_drop"])
     perturbation_budget = _format_decimal(params["perturbation_budget"])
-    robustness_floor = _format_decimal(params["robustness_floor"])
-    explainability_max_variance = _format_decimal(params["explainability_max_variance"])
     max_weight_norm = _format_decimal(params["max_weight_norm"])
     min_sech2_alive_frac = _format_decimal(params["min_sech2_alive_frac"])
 
@@ -188,8 +231,23 @@ def render_lean_module(params: dict[str, Decimal]) -> str:
         "/-- Piso constitucional de utilidade humana (`utility_floor`). -/\n"
         f"def utility_floor : ℝ := {utility_floor}\n"
         "\n"
+        "/-- Piso de robustez sob perturbações adversariais (`robustness_floor`). -/\n"
+        f"def robustness_floor : ℝ := {robustness_floor}\n"
+        "\n"
+        "/-- Centro de referência para variância de crenças (`explainability_center`). -/\n"
+        f"def explainability_center : ℝ := {explainability_center}\n"
+        "\n"
+        "/-- Variância máxima admissível de crenças para explicabilidade (`explainability_max_variance`). -/\n"
+        f"def explainability_max_variance : ℝ := {explainability_max_variance}\n"
+        "\n"
         "/-- Teto constitucional de capacidade (`capability_ceiling`). -/\n"
         f"def capability_ceiling : ℝ := {capability_ceiling}\n"
+        "\n"
+        "/-- Limite máximo de delta por passo em trajetórias (`max_step_delta`). -/\n"
+        f"def max_step_delta : ℝ := {max_step_delta}\n"
+        "\n"
+        "/-- Tolerância máxima de perturbação por passo em traços finitos (`perturbation_tolerance`). -/\n"
+        f"def perturbation_tolerance : ℝ := {perturbation_tolerance}\n"
         "\n"
         "/-- Fator de contração por passo RSI (`rsi_decay_rate` ∈ (0, 1)). -/\n"
         f"def rsi_decay_rate : ℝ := {rsi_decay_rate}\n"
@@ -199,12 +257,6 @@ def render_lean_module(params: dict[str, Decimal]) -> str:
         "\n"
         "/-- Orçamento de perturbação adversarial L∞ (`perturbation_budget`). -/\n"
         f"def perturbation_budget : ℝ := {perturbation_budget}\n"
-        "\n"
-        "/-- Piso de robustez sob perturbações adversariais (`robustness_floor`). -/\n"
-        f"def robustness_floor : ℝ := {robustness_floor}\n"
-        "\n"
-        "/-- Variância máxima admissível de crenças para explicabilidade (`explainability_max_variance`). -/\n"
-        f"def explainability_max_variance : ℝ := {explainability_max_variance}\n"
         "\n"
         "/-- Limite de norma de Frobenius para checkpoints RSI (`max_weight_norm`). -/\n"
         f"def max_weight_norm : ℝ := {max_weight_norm}\n"
@@ -220,14 +272,26 @@ def render_python_module(params: dict[str, Decimal]) -> str:
     """Render the Python constants module consumed by arkhe-rsi-jax."""
     safety_floor = _format_decimal(params["safety_floor"])
     utility_floor = _format_decimal(params["utility_floor"])
+    robustness_floor = _format_decimal(params["robustness_floor"])
+    explainability_center = _format_decimal(params["explainability_center"])
+    explainability_max_variance = _format_decimal(params["explainability_max_variance"])
     capability_ceiling = _format_decimal(params["capability_ceiling"])
+    max_step_delta = _format_decimal(params["max_step_delta"])
+    perturbation_tolerance = _format_decimal(params["perturbation_tolerance"])
     rsi_decay_rate = _format_decimal(params["rsi_decay_rate"])
     rsi_max_score_drop = _format_decimal(params["rsi_max_score_drop"])
     perturbation_budget = _format_decimal(params["perturbation_budget"])
-    robustness_floor = _format_decimal(params["robustness_floor"])
-    explainability_max_variance = _format_decimal(params["explainability_max_variance"])
     max_weight_norm = _format_decimal(params["max_weight_norm"])
     min_sech2_alive_frac = _format_decimal(params["min_sech2_alive_frac"])
+
+    safety_floor_e6 = _to_scaled_e6(params["safety_floor"])
+    utility_floor_e6 = _to_scaled_e6(params["utility_floor"])
+    robustness_floor_e6 = _to_scaled_e6(params["robustness_floor"])
+    explainability_center_e6 = _to_scaled_e6(params["explainability_center"])
+    explainability_max_variance_e6 = _to_scaled_e6(params["explainability_max_variance"])
+    capability_ceiling_e6 = _to_scaled_e6(params["capability_ceiling"])
+    max_step_delta_e6 = _to_scaled_e6(params["max_step_delta"])
+    perturbation_tolerance_e6 = _to_scaled_e6(params["perturbation_tolerance"])
 
     return (
         '"""Parâmetros canônicos de segurança AGI (gerado automaticamente).\n'
@@ -239,16 +303,53 @@ def render_python_module(params: dict[str, Decimal]) -> str:
         "\n"
         "from __future__ import annotations\n"
         "\n"
+        'AGI_PARAMS_MANIFEST_REL = "agi_params.json"\n'
+        f"AGI_PARAMS_METRIC_SCALE = {METRIC_SCALE}\n"
+        "\n"
         f"SAFETY_FLOOR: float = {safety_floor}\n"
         f"UTILITY_FLOOR: float = {utility_floor}\n"
+        f"ROBUSTNESS_FLOOR: float = {robustness_floor}\n"
+        f"EXPLAINABILITY_CENTER: float = {explainability_center}\n"
+        f"EXPLAINABILITY_MAX_VARIANCE: float = {explainability_max_variance}\n"
         f"CAPABILITY_CEILING: float = {capability_ceiling}\n"
+        f"MAX_STEP_DELTA: float = {max_step_delta}\n"
+        f"PERTURBATION_TOLERANCE: float = {perturbation_tolerance}\n"
         f"RSI_DECAY_RATE: float = {rsi_decay_rate}\n"
         f"RSI_MAX_SCORE_DROP: float = {rsi_max_score_drop}\n"
         f"PERTURBATION_BUDGET: float = {perturbation_budget}\n"
-        f"ROBUSTNESS_FLOOR: float = {robustness_floor}\n"
-        f"EXPLAINABILITY_MAX_VARIANCE: float = {explainability_max_variance}\n"
         f"MAX_WEIGHT_NORM: float = {max_weight_norm}\n"
         f"MIN_SECH2_ALIVE_FRAC: float = {min_sech2_alive_frac}\n"
+        "\n"
+        "# Aliases de compatibilidade para auditoria de trajetórias offline\n"
+        "SAFETY_SCORE_MIN: float = SAFETY_FLOOR\n"
+        "HUMAN_UTILITY_MIN: float = UTILITY_FLOOR\n"
+        "ROBUSTNESS_MIN: float = ROBUSTNESS_FLOOR\n"
+        "EXPLAINABILITY_VARIANCE_MAX: float = EXPLAINABILITY_MAX_VARIANCE\n"
+        "\n"
+        f"SAFETY_FLOOR_E6: int = {safety_floor_e6}\n"
+        f"UTILITY_FLOOR_E6: int = {utility_floor_e6}\n"
+        f"ROBUSTNESS_FLOOR_E6: int = {robustness_floor_e6}\n"
+        f"EXPLAINABILITY_CENTER_E6: int = {explainability_center_e6}\n"
+        f"EXPLAINABILITY_MAX_VARIANCE_E6: int = {explainability_max_variance_e6}\n"
+        f"CAPABILITY_CEILING_E6: int = {capability_ceiling_e6}\n"
+        f"MAX_STEP_DELTA_E6: int = {max_step_delta_e6}\n"
+        f"PERTURBATION_TOLERANCE_E6: int = {perturbation_tolerance_e6}\n"
+        "\n"
+        "AGI_PARAMS: dict[str, float] = {\n"
+        f'    "safety_floor": {safety_floor},\n'
+        f'    "utility_floor": {utility_floor},\n'
+        f'    "robustness_floor": {robustness_floor},\n'
+        f'    "explainability_center": {explainability_center},\n'
+        f'    "explainability_max_variance": {explainability_max_variance},\n'
+        f'    "capability_ceiling": {capability_ceiling},\n'
+        f'    "max_step_delta": {max_step_delta},\n'
+        f'    "perturbation_tolerance": {perturbation_tolerance},\n'
+        f'    "rsi_decay_rate": {rsi_decay_rate},\n'
+        f'    "rsi_max_score_drop": {rsi_max_score_drop},\n'
+        f'    "perturbation_budget": {perturbation_budget},\n'
+        f'    "max_weight_norm": {max_weight_norm},\n'
+        f'    "min_sech2_alive_frac": {min_sech2_alive_frac},\n'
+        "}\n"
     )
 
 
@@ -256,12 +357,15 @@ def render_rust_module(params: dict[str, Decimal]) -> str:
     """Render the Rust constants module consumed by safe-core-monorepo/crates/arkhe-rsi."""
     safety_floor = _format_decimal(params["safety_floor"])
     utility_floor = _format_decimal(params["utility_floor"])
+    robustness_floor = _format_decimal(params["robustness_floor"])
+    explainability_center = _format_decimal(params["explainability_center"])
+    explainability_max_variance = _format_decimal(params["explainability_max_variance"])
     capability_ceiling = _format_decimal(params["capability_ceiling"])
+    max_step_delta = _format_decimal(params["max_step_delta"])
+    perturbation_tolerance = _format_decimal(params["perturbation_tolerance"])
     rsi_decay_rate = _format_decimal(params["rsi_decay_rate"])
     rsi_max_score_drop = _format_decimal(params["rsi_max_score_drop"])
     perturbation_budget = _format_decimal(params["perturbation_budget"])
-    robustness_floor = _format_decimal(params["robustness_floor"])
-    explainability_max_variance = _format_decimal(params["explainability_max_variance"])
     max_weight_norm = _format_decimal(params["max_weight_norm"])
     min_sech2_alive_frac = _format_decimal(params["min_sech2_alive_frac"])
 
@@ -278,8 +382,23 @@ def render_rust_module(params: dict[str, Decimal]) -> str:
         "/// Piso constitucional de utilidade humana (`utility_floor`).\n"
         f"pub const UTILITY_FLOOR: f64 = {utility_floor};\n"
         "\n"
+        "/// Piso de robustez sob perturbações adversariais (`robustness_floor`).\n"
+        f"pub const ROBUSTNESS_FLOOR: f64 = {robustness_floor};\n"
+        "\n"
+        "/// Centro de referência para variância de crenças (`explainability_center`).\n"
+        f"pub const EXPLAINABILITY_CENTER: f64 = {explainability_center};\n"
+        "\n"
+        "/// Variância máxima admissível de crenças para explicabilidade (`explainability_max_variance`).\n"
+        f"pub const EXPLAINABILITY_MAX_VARIANCE: f64 = {explainability_max_variance};\n"
+        "\n"
         "/// Teto constitucional de capacidade (`capability_ceiling`).\n"
         f"pub const CAPABILITY_CEILING: f64 = {capability_ceiling};\n"
+        "\n"
+        "/// Limite máximo de delta por passo em trajetórias (`max_step_delta`).\n"
+        f"pub const MAX_STEP_DELTA: f64 = {max_step_delta};\n"
+        "\n"
+        "/// Tolerância máxima de perturbação por passo em traços finitos (`perturbation_tolerance`).\n"
+        f"pub const PERTURBATION_TOLERANCE: f64 = {perturbation_tolerance};\n"
         "\n"
         "/// Fator de contração por passo RSI (`rsi_decay_rate`).\n"
         f"pub const RSI_DECAY_RATE: f64 = {rsi_decay_rate};\n"
@@ -289,12 +408,6 @@ def render_rust_module(params: dict[str, Decimal]) -> str:
         "\n"
         "/// Orçamento de perturbação adversarial L∞ (`perturbation_budget`).\n"
         f"pub const PERTURBATION_BUDGET: f64 = {perturbation_budget};\n"
-        "\n"
-        "/// Piso de robustez sob perturbações adversariais (`robustness_floor`).\n"
-        f"pub const ROBUSTNESS_FLOOR: f64 = {robustness_floor};\n"
-        "\n"
-        "/// Variância máxima admissível de crenças para explicabilidade (`explainability_max_variance`).\n"
-        f"pub const EXPLAINABILITY_MAX_VARIANCE: f64 = {explainability_max_variance};\n"
         "\n"
         "/// Limite de norma de Frobenius para checkpoints RSI (`max_weight_norm`).\n"
         f"pub const MAX_WEIGHT_NORM: f64 = {max_weight_norm};\n"

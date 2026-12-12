@@ -29,12 +29,13 @@ import { createRequire } from 'node:module';
 
 import { describe, expect, it } from 'vitest';
 
-import { getDemoOvbBytes } from './ovb-demo-fixture';
+import { DEMO_OVB_TRUST_ROOT_JSON, getDemoOvbBytes } from './ovb-demo-fixture';
 import {
   tamperAttestationJson,
   VALID_SAMPLE_ATTESTATION_JSON,
   VALID_SAMPLE_TRUST_ROOT_JSON,
 } from './sample-fixtures';
+import { OFFICIAL_RELEASE_TRUST_ROOT_JSON } from './trust-root-store';
 import { initVerifyFromBytes } from './verify-adapter';
 
 // ---------------------------------------------------------------------------
@@ -303,15 +304,17 @@ describe('verify-adapter sobre o alvo `web` do arkhe-verify-wasm', () => {
     expect(wrongLength.error).toContain('esperava 32 bytes');
   });
 
-  it('POSITIVO (.ovb): demo.ovb passa todas as 10 fases e 44 passos com ML-DSA-65 e MMR', () => {
+  it('POSITIVO (.ovb): demo.ovb passa todas as 10 fases e 45 passos com ML-DSA-65, trust root e MMR', () => {
     const demoBytes = getDemoOvbBytes();
-    const report = verify.verifyOvbBundle(demoBytes);
+    const report = verify.verifyOvbBundle(demoBytes, OFFICIAL_RELEASE_TRUST_ROOT_JSON);
 
     expect(report.ok).toBe(true);
     expect(report.passedPhases).toBe(10);
     expect(report.totalPhases).toBe(10);
-    expect(report.passedChecks).toBe(44);
-    expect(report.totalChecks).toBe(44);
+    expect(report.passedChecks).toBe(45);
+    expect(report.totalChecks).toBe(45);
+    expect(report.phases[2].ok).toBe(true);
+    expect(report.phases[2].checks.find((c) => c.id === '3.6')?.ok).toBe(true);
     expect(report.metadata.algorithm).toBe('ML-DSA-65 / BLAKE3');
     expect(report.metadata.receiptCount).toBe(12);
     expect(report.receipts).toHaveLength(12);
@@ -319,12 +322,29 @@ describe('verify-adapter sobre o alvo `web` do arkhe-verify-wasm', () => {
     expect(report.error).toBeNull();
   });
 
+  it('NEGATIVO (.ovb trust root): pacote assinado por chave ML-DSA-65 fora do trust root falha na Fase 3 (passo 3.6)', () => {
+    const demoBytes = getDemoOvbBytes();
+    const report = verify.verifyOvbBundle(demoBytes, VALID_SAMPLE_TRUST_ROOT_JSON);
+
+    expect(report.ok).toBe(false);
+    expect(report.phases[2].ok).toBe(false); // 3. Assinatura ML-DSA-65
+    const check36 = report.phases[2].checks.find((c) => c.id === '3.6');
+    expect(check36).toBeDefined();
+    expect(check36?.ok).toBe(false);
+    expect(report.error).toContain('trust root');
+
+    // Trust root vazio também deve falhar de forma fechada
+    const emptyRootReport = verify.verifyOvbBundle(demoBytes, '[]');
+    expect(emptyRootReport.ok).toBe(false);
+    expect(emptyRootReport.phases[2].ok).toBe(false);
+  });
+
   it('NEGATIVO (.ovb tamper): alterar 1 byte no recibo #04 falha Integridade de ficheiros, Recibos AFiR e MMR', () => {
     const demoBytes = getDemoOvbBytes();
     const tampered = verify.tamperOvbReceiptByte(demoBytes, 3);
     expect(tampered.length).toBeGreaterThan(0);
 
-    const report = verify.verifyOvbBundle(tampered);
+    const report = verify.verifyOvbBundle(tampered, DEMO_OVB_TRUST_ROOT_JSON);
     expect(report.ok).toBe(false);
     expect(report.phases[0].ok).toBe(true); // 1. Parse ZIP
     expect(report.phases[2].ok).toBe(true); // 3. Assinatura ML-DSA-65
@@ -339,8 +359,8 @@ describe('verify-adapter sobre o alvo `web` do arkhe-verify-wasm', () => {
 
   it('entrada .ovb malformada devolve relatório estruturado sem lançar exceção', () => {
     const malformed = new TextEncoder().encode('não é um pacote zip');
-    expect(() => verify.verifyOvbBundle(malformed)).not.toThrow();
-    const report = verify.verifyOvbBundle(malformed);
+    expect(() => verify.verifyOvbBundle(malformed, DEMO_OVB_TRUST_ROOT_JSON)).not.toThrow();
+    const report = verify.verifyOvbBundle(malformed, DEMO_OVB_TRUST_ROOT_JSON);
     expect(report.ok).toBe(false);
     expect(report.totalPhases).toBe(10);
     expect(report.phases[0].ok).toBe(false);

@@ -181,6 +181,7 @@
   "cli.tui.flag.args": "Argumentos extras encaminhados ao arkhe-tui",
 
   "cli.err.read_file": "não foi possível ler `{path}`",
+  "cli.err.read_bundle": "não foi possível ler o pacote `{path}`",
   "cli.err.open_file": "não foi possível abrir `{path}`",
   "cli.err.write_file": "não foi possível escrever `{path}`",
   "cli.err.read_metadata": "não foi possível ler metadados de `{path}`",

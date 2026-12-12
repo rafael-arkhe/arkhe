@@ -1,60 +1,87 @@
-import { Button, LocaleSelector, ThemeToggle, useLocale } from '@arkhe/ui';
-import { ArrowLeftRight, ShieldCheck } from 'lucide-react';
-import { useState } from 'react';
+import { Button, LocaleSelector, ThemeToggle, useLiveAnnouncer, useLocale } from '@arkhe/ui';
+import { ArrowLeftRight, KeyRound, ShieldCheck } from 'lucide-react';
+import { useCallback, useRef, useState } from 'react';
 
-import { VALID_SAMPLE_ATTESTATION_JSON, VALID_SAMPLE_TRUST_ROOT_JSON } from './sample-fixtures';
+import { VALID_SAMPLE_ATTESTATION_JSON } from './sample-fixtures';
+import { TrustRootDrawer } from './TrustRootDrawer';
+import { TrustRootProvider, useOptionalTrustRoots, useTrustRoots } from './TrustRootProvider';
 import { LegacyAttestationPanel } from './verification/LegacyAttestationPanel';
 import { OvbVerifierPanel } from './verification/OvbVerifierPanel';
 import { TechnicalDetails, useWasmVerifier } from './verification/shared-ui';
+import type { TrustRootValidation } from './verify-adapter';
 
 type VerifierMode = 'ovb' | 'legacy-json';
 
-export function App() {
+function AppShell() {
   const { catalog } = useLocale();
+  const { activeProfile } = useTrustRoots();
+  const { announce } = useLiveAnnouncer();
   const [mode, setMode] = useState<VerifierMode>('ovb');
   const { wasm, onRetryWasm } = useWasmVerifier();
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [validations, setValidations] = useState<Record<string, TrustRootValidation>>({});
+  const topbarTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const inFlightValidationsRef = useRef<Set<string>>(new Set());
+
+  const onEnsureValidated = useCallback(
+    (trustRootJson: string) => {
+      if (wasm.kind !== 'ready' || typeof wasm.api.validateTrustRoot !== 'function') return;
+      if (inFlightValidationsRef.current.has(trustRootJson)) return;
+      inFlightValidationsRef.current.add(trustRootJson);
+      void wasm.api
+        .validateTrustRoot(trustRootJson)
+        .then((result) => {
+          setValidations((prev) =>
+            prev[trustRootJson] ? prev : { ...prev, [trustRootJson]: result },
+          );
+        })
+        .catch(() => undefined)
+        .finally(() => {
+          inFlightValidationsRef.current.delete(trustRootJson);
+        });
+    },
+    [wasm],
+  );
 
   return (
     <div className="ovb-app">
+      <a className="ovb-skip-link" href="#ovb-main">
+        {catalog.app.ovb.skipToMain}
+      </a>
+
       {/* Top Navigation Bar */}
-      <header className="ovb-topbar">
-        <div className="ovb-topbar__inner">
-          <div className="ovb-topbar__left">
-            <div className="ovb-brand">
-              <span className="ovb-brand__dot" aria-hidden="true" />
-              <span className="ovb-brand__name">{catalog.shell.brand}</span>
-            </div>
-            <nav className="ovb-nav" aria-label={catalog.app.ovb.navAriaLabel}>
-              <button
-                type="button"
-                className={`ovb-nav__item ${mode === 'ovb' ? 'ovb-nav__item--active' : ''}`}
-                aria-current={mode === 'ovb' ? 'page' : undefined}
-                onClick={() => setMode('ovb')}
-              >
-                {catalog.app.ovb.navVerifier}
-              </button>
-              <button
-                type="button"
-                className={`ovb-nav__item ${mode === 'legacy-json' ? 'ovb-nav__item--active' : ''}`}
-                aria-current={mode === 'legacy-json' ? 'page' : undefined}
-                onClick={() => setMode(mode === 'ovb' ? 'legacy-json' : 'ovb')}
-              >
-                {catalog.app.ovb.navSwitchMode}
-              </button>
-            </nav>
-          </div>
-          <div className="ovb-topbar__right">
-            <span className="ovb-topbar__icon" title={catalog.app.ovb.topbarShieldTitle}>
-              <ShieldCheck size={18} strokeWidth={1.75} aria-hidden="true" />
-            </span>
-            <LocaleSelector />
-            <ThemeToggle />
-          </div>
-        </div>
-      </header>
+      <TopNav
+        skipToMainHref="#ovb-main"
+        skipToMainLabel={catalog.app.ovb.skipToMain}
+        showModeToggle={false}
+        showSearch={false}
+        statusSlot={null}
+        navigation={
+          <nav className="ovb-nav" aria-label={catalog.app.ovb.navAriaLabel}>
+            <button
+              type="button"
+              data-testid="nav-tab-ovb"
+              className={`ovb-nav__item ${mode === 'ovb' ? 'ovb-nav__item--active' : ''}`}
+              aria-current={mode === 'ovb' ? 'page' : undefined}
+              onClick={() => setMode('ovb')}
+            >
+              {catalog.app.ovb.navVerifier}
+            </button>
+            <button
+              type="button"
+              className={`ovb-nav__item ${mode === 'legacy-json' ? 'ovb-nav__item--active' : ''}`}
+              aria-current={mode === 'legacy-json' ? 'page' : undefined}
+              onClick={() => setMode(mode === 'ovb' ? 'legacy-json' : 'ovb')}
+            >
+              {catalog.app.ovb.navSwitchMode}
+            </button>
+          </nav>
+        }
+        actions={<ThemeToggle />}
+      />
 
       {/* Main Workspace */}
-      <main className="ovb-main">
+      <main id="ovb-main" tabIndex={-1} className="ovb-main">
         {/* Page Header */}
         <section className="ovb-header">
           <div className="ovb-header__row">
@@ -117,16 +144,43 @@ export function App() {
         )}
 
         {mode === 'ovb' ? (
-          <OvbVerifierPanel wasm={wasm} />
+          <OvbVerifierPanel wasm={wasm} onAnnounceResult={announce} />
         ) : (
           <LegacyAttestationPanel
             wasm={wasm}
             initialAttestationJson={VALID_SAMPLE_ATTESTATION_JSON}
-            initialTrustRootJson={VALID_SAMPLE_TRUST_ROOT_JSON}
+            trustRootJson={activeProfile.trustRootJson}
             defaultManualEditorOpen
+            onAnnounceResult={(message) => {
+              if (message) {
+                announce(message, 'polite');
+              }
+            }}
           />
         )}
       </main>
+
+      <TrustRootDrawer
+        open={drawerOpen}
+        mode={mode}
+        verifyApi={wasm.kind === 'ready' ? wasm.api : null}
+        validations={validations}
+        onEnsureValidated={onEnsureValidated}
+        onClose={() => setDrawerOpen(false)}
+        returnFocusRef={topbarTriggerRef}
+      />
     </div>
+  );
+}
+
+export function App() {
+  const existingContext = useOptionalTrustRoots();
+  if (existingContext !== null) {
+    return <AppShell />;
+  }
+  return (
+    <TrustRootProvider>
+      <AppShell />
+    </TrustRootProvider>
   );
 }

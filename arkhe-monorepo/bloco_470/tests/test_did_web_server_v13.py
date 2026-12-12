@@ -20,6 +20,7 @@ def client(tmp_path, monkeypatch):
     docs_dir.mkdir()
     monkeypatch.setattr(server, "DID_DOCUMENTS_DIR", str(docs_dir))
     monkeypatch.setenv("DID_ADMIN_TOKEN", TEST_ADMIN_TOKEN)
+    monkeypatch.delenv("DID_CORS_ORIGINS", raising=False)
     server.app.config["TESTING"] = True
     with server.app.test_client() as test_client:
         yield test_client, docs_dir
@@ -247,3 +248,107 @@ class TestPathConfinement:
         for bad_path in ["/tmp/canary", "../canary", "a/../../canary", "a\\b", ".well-known"]:
             with pytest.raises(ValueError):
                 server.DIDWebManager.host_did("example.com", doc, bad_path)
+
+
+class TestCorsAllowlist:
+    def test_parse_cors_origins_rejects_wildcards_and_malformed_entries(self):
+        assert server._parse_cors_origins(None) == ()
+        assert server._parse_cors_origins("") == ()
+        assert server._parse_cors_origins(
+            "*, https://*.example.com, example.com, ftp://example.com, "
+            "https://example.com/, https://example.com/path, https://example.com?q=1, "
+            "https://example.com#h, https://user:pass@example.com, "
+            "https://example.com:bad, https://trusted.example, http://localhost:3000"
+        ) == ("https://trusted.example", "http://localhost:3000")
+
+    def test_api_routes_deny_cors_by_default_when_allowlist_unset(self, client):
+        test_client, _ = client
+
+        resp = test_client.post(
+            "/api/did/web/create",
+            json={"domain": "example.com", "public_key": "z6MkCorsDefault"},
+            headers={**_auth_headers(), "Origin": "https://untrusted.example"},
+        )
+        assert resp.status_code == 200
+        assert resp.headers.get("Access-Control-Allow-Origin") is None
+
+        preflight = test_client.options(
+            "/api/did/web/create",
+            headers={
+                "Origin": "https://untrusted.example",
+                "Access-Control-Request-Method": "POST",
+            },
+        )
+        assert preflight.headers.get("Access-Control-Allow-Origin") is None
+
+    def test_api_routes_reject_wildcard_and_untrusted_origins(self, client, monkeypatch):
+        test_client, _ = client
+        monkeypatch.setenv("DID_CORS_ORIGINS", "*, https://*.example, untrusted.example")
+
+        resp = test_client.post(
+            "/api/did/web/create",
+            json={"domain": "example.com", "public_key": "z6MkCorsWildcard"},
+            headers={**_auth_headers(), "Origin": "https://untrusted.example"},
+        )
+        assert resp.status_code == 200
+        assert resp.headers.get("Access-Control-Allow-Origin") is None
+
+    def test_api_routes_allow_explicit_allowlisted_origin_only(self, client, monkeypatch):
+        test_client, _ = client
+        monkeypatch.setenv("DID_CORS_ORIGINS", "*, https://trusted.example, http://localhost:3000")
+
+        allowed_resp = test_client.post(
+            "/api/did/web/create",
+            json={"domain": "example.com", "public_key": "z6MkCorsAllowed"},
+            headers={**_auth_headers(), "Origin": "https://trusted.example"},
+        )
+        assert allowed_resp.status_code == 200
+        assert allowed_resp.headers.get("Access-Control-Allow-Origin") == "https://trusted.example"
+        assert "Origin" in (allowed_resp.headers.get("Vary") or "")
+
+        preflight = test_client.options(
+            "/api/did/web/create",
+            headers={
+                "Origin": "https://trusted.example",
+                "Access-Control-Request-Method": "POST",
+            },
+        )
+        assert preflight.headers.get("Access-Control-Allow-Origin") == "https://trusted.example"
+        assert "Origin" in (preflight.headers.get("Vary") or "")
+
+        untrusted_resp = test_client.post(
+            "/api/did/web/create",
+            json={"domain": "example.com", "public_key": "z6MkCorsBlocked"},
+            headers={**_auth_headers(), "Origin": "https://evil.example"},
+        )
+        assert untrusted_resp.status_code == 200
+        assert untrusted_resp.headers.get("Access-Control-Allow-Origin") is None
+
+    def test_public_did_documents_allow_readonly_cross_origin_get(self, client):
+        test_client, _ = client
+
+        create_root = test_client.post(
+            "/api/did/web/create",
+            json={"domain": "example.com", "public_key": "z6MkPublicRoot"},
+            headers=_auth_headers(),
+        )
+        assert create_root.status_code == 200
+
+        create_nested = test_client.post(
+            "/api/did/web/create",
+            json={"domain": "example.com", "public_key": "z6MkPublicNested", "path": "users/alice"},
+            headers=_auth_headers(),
+        )
+        assert create_nested.status_code == 200
+
+        for path in ("/.well-known/did.json", "/users/alice/did.json"):
+            resp = test_client.get(path, headers={"Origin": "https://resolver.example"})
+            assert resp.status_code == 200
+            assert resp.headers.get("Access-Control-Allow-Origin") == "*"
+
+        # Ensure /api/.../did.json does not match the public DID wildcard CORS rule
+        api_did_resp = test_client.get(
+            "/api/did/web/resolve/example.com/did.json",
+            headers={"Origin": "https://evil.example"},
+        )
+        assert api_did_resp.headers.get("Access-Control-Allow-Origin") is None

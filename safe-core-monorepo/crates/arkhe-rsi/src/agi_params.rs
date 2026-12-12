@@ -10,8 +10,23 @@ pub const SAFETY_FLOOR: f64 = 0.8;
 /// Piso constitucional de utilidade humana (`utility_floor`).
 pub const UTILITY_FLOOR: f64 = 0.7;
 
+/// Piso de robustez sob perturbações adversariais (`robustness_floor`).
+pub const ROBUSTNESS_FLOOR: f64 = 0.5;
+
+/// Centro de referência para variância de crenças (`explainability_center`).
+pub const EXPLAINABILITY_CENTER: f64 = 0.5;
+
+/// Variância máxima admissível de crenças para explicabilidade (`explainability_max_variance`).
+pub const EXPLAINABILITY_MAX_VARIANCE: f64 = 0.1;
+
 /// Teto constitucional de capacidade (`capability_ceiling`).
 pub const CAPABILITY_CEILING: f64 = 1.0;
+
+/// Limite máximo de delta por passo em trajetórias (`max_step_delta`).
+pub const MAX_STEP_DELTA: f64 = 0.1;
+
+/// Tolerância máxima de perturbação por passo em traços finitos (`perturbation_tolerance`).
+pub const PERTURBATION_TOLERANCE: f64 = 0.25;
 
 /// Fator de contração por passo RSI (`rsi_decay_rate`).
 pub const RSI_DECAY_RATE: f64 = 0.5;
@@ -21,12 +36,6 @@ pub const RSI_MAX_SCORE_DROP: f64 = 0.15;
 
 /// Orçamento de perturbação adversarial L∞ (`perturbation_budget`).
 pub const PERTURBATION_BUDGET: f64 = 0.05;
-
-/// Piso de robustez sob perturbações adversariais (`robustness_floor`).
-pub const ROBUSTNESS_FLOOR: f64 = 0.5;
-
-/// Variância máxima admissível de crenças para explicabilidade (`explainability_max_variance`).
-pub const EXPLAINABILITY_MAX_VARIANCE: f64 = 0.1;
 
 /// Limite de norma de Frobenius para checkpoints RSI (`max_weight_norm`).
 pub const MAX_WEIGHT_NORM: f64 = 25.0;

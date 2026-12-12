@@ -362,3 +362,35 @@ async fn an_empty_chain_yields_an_empty_provenance_graph() {
     assert_eq!(graph.node_count(), 0);
     assert_eq!(graph.edges().len(), 0);
 }
+
+#[tokio::test]
+async fn per_node_dag_execution_preserves_acyclic_hash_linked_provenance_chain() {
+    // Models a 3-node DAG (two independent tool fetches + one synthesis node)
+    // where each node emits its own TurnRecord into GeometricVerifier and
+    // appends to the EvidentialClient.
+    let coord = coordinator();
+    coord
+        .process_turn("fetch source A", "[tool:fetch_url] alpha=42")
+        .await
+        .unwrap();
+    coord
+        .process_turn("fetch source B", "[tool:fetch_url] beta=58")
+        .await
+        .unwrap();
+    coord
+        .process_turn("synthesize A and B", "Combined total is 100.")
+        .await
+        .unwrap();
+
+    let graph = coord.provenance_graph().await.unwrap();
+    assert_eq!(graph.node_count(), 3);
+    assert_eq!(graph.edges().len(), 2);
+
+    // Every node's hash must be distinct and chained in sequence.
+    let h0 = graph.node(0).unwrap().hash;
+    let h1 = graph.node(1).unwrap().hash;
+    let h2 = graph.node(2).unwrap().hash;
+    assert_ne!(h0, h1);
+    assert_ne!(h1, h2);
+    assert_ne!(h0, h2);
+}

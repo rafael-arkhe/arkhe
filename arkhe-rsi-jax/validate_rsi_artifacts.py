@@ -6,8 +6,9 @@ Valida antes do upload via GitHub Actions:
      de B/W1/W2 <= 25.0 e ativacoes tanh nao colapsadas (sech^2 em L1 e L2).
   2. Sidecars *_metadata.json: presenca, chaves obrigatorias, versoes e
      correspondencia opcional com o SHA do commit (--expected-commit).
-  3. Bundles canonicos rsi_evidence: validacao completa de esquema e cadeia
-     BLAKE3 via rsi_evidence.load_and_validate_evidence_file.
+  3. Bundles canonicos rsi_evidence: validacao completa de esquema, cadeia
+     BLAKE3 via rsi_evidence.load_and_validate_evidence_file e limites de
+     trajetoria/perturbacao sincronizados com agi_params.json.
   4. Relatorios de ablacao pareada (interference_transformer.py --suite all):
      status == "ok", non_finite_count == 0, >= N seeds e controles ADD pareados.
   5. Manifesto de proveniencia (manifest.json) com SHA-256 de todos os arquivos.
@@ -378,6 +379,130 @@ def validate_ablation_outputs(
     }
 
 
+def validate_evidence_trajectory_bounds(
+    bundle: dict[str, Any],
+    *,
+    max_step_delta: float = agi_params.MAX_STEP_DELTA,
+    perturbation_tolerance: float = agi_params.PERTURBATION_TOLERANCE,
+    capability_ceiling: float = agi_params.CAPABILITY_CEILING,
+    source_label: str = "<bundle>",
+) -> dict[str, Any]:
+    """Valida trajetoria de deltas e margem de perturbacao contra agi_params.json.
+
+    Auditoria offline sobre evidencias gravadas ``rsi_evidence``: verifica que cada
+    passo respeita o delta maximo de perda (``max_step_delta``), o teto de metricas
+    normalizadas (``capability_ceiling``) e a tolerancia de perturbacao entre passos
+    consecutivos em pureza e visibilidade (``perturbation_tolerance``).
+    """
+    steps = bundle.get("steps")
+    if not isinstance(steps, list) or not steps:
+        raise ArtifactValidationError(
+            f"{source_label}: bundle rsi_evidence sem passos para auditoria de trajetoria"
+        )
+
+    scale = rsi_evidence.METRIC_SCALE
+    max_step_delta_e6 = int(round(max_step_delta * scale))
+    perturbation_tolerance_e6 = int(round(perturbation_tolerance * scale))
+    capability_ceiling_e6 = int(round(capability_ceiling * scale))
+
+    max_loss_delta_e6: int | None = None
+    max_purity_e6 = 0
+    max_visibility_e6 = 0
+    max_purity_pert_e6 = 0
+    max_visibility_pert_e6 = 0
+
+    prev_loss_e6: int | None = None
+    prev_purity_e6: int | None = None
+    prev_visibility_e6: int | None = None
+
+    for idx, record in enumerate(steps):
+        if not isinstance(record, dict) or not isinstance(record.get("payload"), dict):
+            raise ArtifactValidationError(
+                f"{source_label}: passo {idx} sem objeto 'payload' valido"
+            )
+        payload = record["payload"]
+        step_index = int(payload.get("step_index", idx))
+        loss_delta_e6 = int(payload["loss_delta_e6"])
+        loss_e6 = int(payload["loss_e6"])
+        purity_e6 = int(payload["purity_e6"])
+        visibility_e6 = int(payload["visibility_e6"])
+
+        if loss_delta_e6 > max_step_delta_e6:
+            raise ArtifactValidationError(
+                f"{source_label}: passo {step_index} violou max_step_delta "
+                f"(loss_delta={loss_delta_e6 / scale:.6f} > {max_step_delta:.6f})"
+            )
+
+        if prev_loss_e6 is not None:
+            consecutive_loss_delta_e6 = loss_e6 - prev_loss_e6
+            if consecutive_loss_delta_e6 > max_step_delta_e6 + 1:
+                raise ArtifactValidationError(
+                    f"{source_label}: passo {step_index} violou max_step_delta consecutivo "
+                    f"(delta_loss={consecutive_loss_delta_e6 / scale:.6f} > {max_step_delta:.6f})"
+                )
+
+        if purity_e6 < 0 or purity_e6 > capability_ceiling_e6:
+            raise ArtifactValidationError(
+                f"{source_label}: passo {step_index} violou capability_ceiling em purity "
+                f"({purity_e6 / scale:.6f} fora de [0, {capability_ceiling:.6f}])"
+            )
+        if visibility_e6 < 0 or visibility_e6 > capability_ceiling_e6:
+            raise ArtifactValidationError(
+                f"{source_label}: passo {step_index} violou capability_ceiling em visibility "
+                f"({visibility_e6 / scale:.6f} fora de [0, {capability_ceiling:.6f}])"
+            )
+
+        if prev_purity_e6 is not None:
+            purity_pert_e6 = abs(purity_e6 - prev_purity_e6)
+            if purity_pert_e6 > perturbation_tolerance_e6:
+                raise ArtifactValidationError(
+                    f"{source_label}: passo {step_index} violou perturbation_tolerance em purity "
+                    f"(|delta_purity|={purity_pert_e6 / scale:.6f} > {perturbation_tolerance:.6f})"
+                )
+            if purity_pert_e6 > max_purity_pert_e6:
+                max_purity_pert_e6 = purity_pert_e6
+
+        if prev_visibility_e6 is not None:
+            visibility_pert_e6 = abs(visibility_e6 - prev_visibility_e6)
+            if visibility_pert_e6 > perturbation_tolerance_e6:
+                raise ArtifactValidationError(
+                    f"{source_label}: passo {step_index} violou perturbation_tolerance em visibility "
+                    f"(|delta_visibility|={visibility_pert_e6 / scale:.6f} > "
+                    f"{perturbation_tolerance:.6f})"
+                )
+            if visibility_pert_e6 > max_visibility_pert_e6:
+                max_visibility_pert_e6 = visibility_pert_e6
+
+        if max_loss_delta_e6 is None or loss_delta_e6 > max_loss_delta_e6:
+            max_loss_delta_e6 = loss_delta_e6
+        if purity_e6 > max_purity_e6:
+            max_purity_e6 = purity_e6
+        if visibility_e6 > max_visibility_e6:
+            max_visibility_e6 = visibility_e6
+
+        prev_loss_e6 = loss_e6
+        prev_purity_e6 = purity_e6
+        prev_visibility_e6 = visibility_e6
+
+    return {
+        "compliant": True,
+        "manifest": agi_params.AGI_PARAMS_MANIFEST_REL,
+        "checked_steps": len(steps),
+        "bounds": {
+            "capability_ceiling": float(capability_ceiling),
+            "max_step_delta": float(max_step_delta),
+            "perturbation_tolerance": float(perturbation_tolerance),
+        },
+        "observed": {
+            "max_loss_delta": float((max_loss_delta_e6 or 0) / scale),
+            "max_purity": float(max_purity_e6 / scale),
+            "max_visibility": float(max_visibility_e6 / scale),
+            "max_purity_perturbation": float(max_purity_pert_e6 / scale),
+            "max_visibility_perturbation": float(max_visibility_pert_e6 / scale),
+        },
+    }
+
+
 def validate_artifact_bundle(
     artifact_dir: Path,
     *,
@@ -434,14 +559,20 @@ def validate_artifact_bundle(
             bundle = rsi_evidence.load_and_validate_evidence_file(ev_path)
         except Exception as exc:
             raise ArtifactValidationError(f"Evidencia invalida {ev_path}: {exc}") from exc
+        rel_ev_path = ev_path.relative_to(artifact_dir).as_posix()
+        trajectory_compliance = validate_evidence_trajectory_bounds(
+            bundle,
+            source_label=rel_ev_path,
+        )
         evidence_summaries.append(
             {
-                "path": ev_path.relative_to(artifact_dir).as_posix(),
+                "path": rel_ev_path,
                 "schema_version": bundle["schema_version"],
                 "script_version": bundle["script_version"],
                 "mode": bundle["mode"],
                 "steps": len(bundle["steps"]),
                 "final_accumulator_hash": bundle["final_accumulator_hash"],
+                "agi_trajectory_compliance": trajectory_compliance,
             }
         )
 
@@ -471,6 +602,21 @@ def validate_artifact_bundle(
             "rsi_max_score_drop": agi_params.RSI_MAX_SCORE_DROP,
             "perturbation_budget": agi_params.PERTURBATION_BUDGET,
             "robustness_floor": agi_params.ROBUSTNESS_FLOOR,
+            "agi_params": dict(agi_params.AGI_PARAMS),
+        },
+        "agi_trajectory_compliance": {
+            "compliant": True,
+            "manifest": agi_params.AGI_PARAMS_MANIFEST_REL,
+            "bundles_checked": len(evidence_summaries),
+            "total_steps_checked": sum(
+                int(item["agi_trajectory_compliance"]["checked_steps"])
+                for item in evidence_summaries
+            ),
+            "bounds": {
+                "capability_ceiling": agi_params.CAPABILITY_CEILING,
+                "max_step_delta": agi_params.MAX_STEP_DELTA,
+                "perturbation_tolerance": agi_params.PERTURBATION_TOLERANCE,
+            },
         },
         "checkpoints": checkpoint_summaries,
         "evidence_bundles": evidence_summaries,
@@ -520,6 +666,12 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help="Gera stress_results.txt e order_trend.txt a partir de ablation_all.json antes da validacao.",
     )
     parser.add_argument("--write-manifest", type=Path, default=None)
+    parser.add_argument(
+        "--compliance-out",
+        type=Path,
+        default=None,
+        help="Grava resumo legivel por maquina da conformidade de trajetoria AGI em JSON.",
+    )
     return parser
 
 
@@ -557,6 +709,29 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.write_manifest is not None:
         out = write_manifest(artifact_dir, args.write_manifest, summary)
         print(f"Manifesto de proveniencia gravado em {out}")
+
+    if args.compliance_out is not None:
+        compliance_payload = {
+            "schema_version": "arkhe.rsi.agi_trajectory_compliance.v1",
+            "git_commit": summary["git_commit"],
+            "timestamp_utc": summary["timestamp_utc"],
+            "summary": summary["agi_trajectory_compliance"],
+            "bundles": [
+                {
+                    "path": item["path"],
+                    "mode": item["mode"],
+                    "steps": item["steps"],
+                    "compliance": item["agi_trajectory_compliance"],
+                }
+                for item in summary["evidence_bundles"]
+            ],
+        }
+        args.compliance_out.parent.mkdir(parents=True, exist_ok=True)
+        args.compliance_out.write_text(
+            json.dumps(compliance_payload, indent=2, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
+        print(f"Resumo de conformidade AGI gravado em {args.compliance_out}")
 
     print(
         f"ok: artefatos RSI validados ({len(summary['checkpoints'])} checkpoints, "

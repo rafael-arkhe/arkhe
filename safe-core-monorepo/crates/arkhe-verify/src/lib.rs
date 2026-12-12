@@ -105,10 +105,12 @@ pub mod signer;
 
 pub use calibration::{CalibratedDecision, CalibrationError, CalibrationMetadata, EvaluationType};
 pub use error::RekorError;
+#[allow(deprecated)]
+pub use facade::verify_ovb_bundle;
 pub use facade::{
     attestation_subject, build_ovb_bundle, pack_ovb_bundle, tamper_ovb_receipt_byte,
     verify_attestation, verify_blake3, verify_consistency, verify_inclusion, verify_ml_dsa_65,
-    verify_ml_dsa_65_with_context, verify_mmr_consistency, verify_mmr_inclusion, verify_ovb_bundle,
+    verify_ml_dsa_65_with_context, verify_mmr_consistency, verify_mmr_inclusion,
     verify_ovb_bundle_with_trust_root, verify_rekor_set, verify_sha256, verify_signature,
     verify_signature_for_suite, verify_witness_quorum,
 };

@@ -476,6 +476,13 @@ export const PT_PT: MessageCatalog = {
         totalChecks: number,
       ) =>
         `Violação de política · ${passedPhases}/${totalPhases} fases (${passedChecks}/${totalChecks} passos)`,
+      verdictUntrustedSigner: (
+        passedPhases: number,
+        totalPhases: number,
+        passedChecks: number,
+        totalChecks: number,
+      ) =>
+        `Signatário não confiável · ${passedPhases}/${totalPhases} fases (${passedChecks}/${totalChecks} passos)`,
       verdicts: {
         verified: {
           title: 'Pacote verificado',
@@ -486,6 +493,11 @@ export const PT_PT: MessageCatalog = {
           title: 'Formato de ficheiro inválido (não é adulteração)',
           description:
             'Este ficheiro não pôde ser lido como um pacote .ovb válido. Verifique se o ficheiro está completo e tente carregá-lo novamente.',
+        },
+        untrusted_signer: {
+          title: 'Signatário não confiável (sem raiz de confiança autorizada)',
+          description:
+            'A integridade interna do pacote foi verificada, mas a chave pública ML-DSA-65 do signatário não está autorizada por nenhuma raiz de confiança ativa. Configure uma raiz de confiança antes de confiar neste pacote.',
         },
         policy_violation: {
           title: 'Violação de política de execução',

@@ -1,4 +1,4 @@
-import { Hexagon, Lock, Search, Shield, Terminal } from 'lucide-react';
+import { Hexagon, Lock, Menu, Search, Shield, Terminal } from 'lucide-react';
 import * as React from 'react';
 import { useLocale } from '../../i18n';
 import { cn } from '../../lib/cn';
@@ -55,6 +55,18 @@ export type TopNavProps = Omit<React.ComponentPropsWithRef<'header'>, 'onChange'
   skipToMainHref?: string;
   /** Rótulo localizado do link de salto para o conteúdo principal. */
   skipToMainLabel?: string;
+  /** Botão personalizado para abrir a navegação lateral em telas estreitas. */
+  menuTrigger?: React.ReactNode;
+  /** Indica se a gaveta de navegação lateral está aberta (`aria-expanded`). */
+  menuExpanded?: boolean;
+  /** ID da gaveta de navegação controlada pelo botão de menu (`aria-controls`). */
+  menuControlsId?: string;
+  /** Rótulo acessível opcional para o botão de menu em telas estreitas. */
+  menuAriaLabel?: string;
+  /** Referência ao botão de menu para restauração de foco ao fechar a gaveta. */
+  menuTriggerRef?: React.Ref<HTMLButtonElement>;
+  /** Callback acionado ao clicar no botão de menu em telas estreitas. */
+  onMenuClick?: () => void;
   /** Chamado quando a pesquisa é submetida. */
   onSearch?: (query: string) => void;
 };
@@ -79,6 +91,12 @@ export function TopNav({
   showLocaleSelector = true,
   skipToMainHref,
   skipToMainLabel,
+  menuTrigger,
+  menuExpanded = false,
+  menuControlsId,
+  menuAriaLabel,
+  menuTriggerRef,
+  onMenuClick,
   onSearch,
   ...props
 }: TopNavProps) {
@@ -210,8 +228,9 @@ export function TopNav({
           data-testid="topnav-skip-link"
           className={cn(
             TEXT.label,
-            'sr-only focus-visible:not-sr-only focus-visible:absolute focus-visible:left-3 focus-visible:top-2 focus-visible:z-50',
-            'inline-flex items-center rounded-control border border-border-control bg-panel px-3 py-1.5 text-fg shadow-md',
+            'sr-only focus:not-sr-only focus:fixed focus:left-2 focus:top-2 focus:z-50',
+            'focus-visible:not-sr-only focus-visible:fixed focus-visible:left-2 focus-visible:top-2 focus-visible:z-50',
+            'inline-flex max-w-[calc(100vw-1rem)] items-center rounded-full border border-brand bg-panel px-3.5 py-1.5 whitespace-normal text-brand shadow-md',
             'focus-ring',
           )}
         >
@@ -219,14 +238,40 @@ export function TopNav({
         </a>
       )}
 
-      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-3 py-2 lg:min-h-12 lg:flex-nowrap lg:gap-4 lg:px-5 lg:py-1.5">
-        <div className="flex min-w-0 shrink-0 items-center gap-1.5 whitespace-nowrap">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-3 py-2 lg:min-h-12 lg:gap-x-4 lg:gap-y-2 lg:px-5 lg:py-1.5">
+        <div className="flex max-w-full min-w-0 shrink-0 items-center gap-1.5">
+          {menuTrigger ? (
+            <div className="inline-flex shrink-0 items-center lg:hidden">{menuTrigger}</div>
+          ) : onMenuClick ? (
+            <IconButton
+              ref={menuTriggerRef}
+              data-testid="topnav-menu-trigger"
+              aria-label={
+                menuAriaLabel ??
+                (menuExpanded
+                  ? catalog.shell.sideNav.closeDrawerAriaLabel
+                  : catalog.shell.sideNav.openDrawerAriaLabel)
+              }
+              aria-expanded={menuExpanded}
+              aria-controls={menuControlsId}
+              title={
+                menuAriaLabel ??
+                (menuExpanded
+                  ? catalog.shell.sideNav.closeDrawerAriaLabel
+                  : catalog.shell.sideNav.openDrawerAriaLabel)
+              }
+              className="lg:hidden"
+              onClick={onMenuClick}
+            >
+              <Menu strokeWidth={1.75} aria-hidden="true" />
+            </IconButton>
+          ) : null}
           <span className="inline-flex shrink-0 text-brand" aria-hidden="true">
             {brandIcon ?? (
               <Hexagon className="size-4 shrink-0 text-brand" strokeWidth={2} aria-hidden="true" />
             )}
           </span>
-          <span className={cn(TEXT.label, 'font-bold tracking-[0.2em] text-brand')}>
+          <span className={cn(TEXT.label, 'truncate font-bold tracking-[0.2em] text-brand')}>
             {catalog.shell.brand}
           </span>
         </div>
@@ -286,23 +331,27 @@ export function TopNav({
           </form>
         )}
 
-        <div className="flex w-full flex-wrap items-center gap-1.5 lg:w-auto lg:shrink-0 lg:flex-nowrap lg:gap-3">
-          {statusSlot ?? (
-            <>
-              <StatusBadge status={rootStatus} data-testid="topnav-root-status">
-                {rotuloRaiz}
-              </StatusBadge>
-              <StatusBadge
-                status={hitlStatus === 'error' ? 'error' : 'pending'}
-                data-testid="topnav-hitl"
-              >
-                {catalog.shell.topNav.hitlOverride}
-              </StatusBadge>
-            </>
-          )}
-        </div>
+        {statusSlot !== null && (
+          <div className="flex w-full flex-wrap items-center gap-1.5 lg:w-auto lg:gap-3">
+            {statusSlot !== undefined ? (
+              statusSlot
+            ) : (
+              <>
+                <StatusBadge status={rootStatus} data-testid="topnav-root-status">
+                  {rotuloRaiz}
+                </StatusBadge>
+                <StatusBadge
+                  status={hitlStatus === 'error' ? 'error' : 'pending'}
+                  data-testid="topnav-hitl"
+                >
+                  {catalog.shell.topNav.hitlOverride}
+                </StatusBadge>
+              </>
+            )}
+          </div>
+        )}
 
-        <div className="flex flex-wrap items-center gap-1 lg:shrink-0 lg:flex-nowrap">
+        <div className="flex max-w-full flex-wrap items-center gap-1">
           {showSearch && (
             <IconButton
               ref={mobileSearchTriggerRef}

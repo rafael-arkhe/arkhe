@@ -454,3 +454,239 @@ def test_validate_evidence_bundle_rejects_signed_diverging_and_unphysical_payloa
     _rehash_and_resign_v2_bundle(bad_vis)
     with pytest.raises(rsi_evidence.SchemaValidationError, match="visibility_e6"):
         rsi_evidence.validate_evidence_bundle(bad_vis)
+
+
+@pytest.mark.parametrize("mod", [v31, v33])
+def test_prepare_nostr_event_header_digest_fallback_and_explicit(mod):
+    """prepare_nostr_event must use ZERO_DIGEST_HEX fallback and accept explicit header digest."""
+    root = random.PRNGKey(123)
+    k_init, k_nostr = random.split(root, 2)
+    state = mod.RSIState(dim=16, key=k_init)
+
+    ev_default = mod.prepare_nostr_event(
+        state,
+        k_nostr,
+        n_samples=8,
+        mode="sharp",
+        private_key_hex=TEST_NOSTR_PRIVKEY_HEX,
+        created_at=1770000100,
+    )
+    c_default = rsi_evidence.validate_nostr_event(ev_default)
+    assert c_default["bundle_header_digest"] == rsi_evidence.ZERO_DIGEST_HEX
+
+    explicit_digest = "ab" * 32
+    ev_explicit = mod.prepare_nostr_event(
+        state,
+        k_nostr,
+        n_samples=8,
+        mode="sharp",
+        bundle_header_digest=explicit_digest,
+        private_key_hex=TEST_NOSTR_PRIVKEY_HEX,
+        created_at=1770000100,
+    )
+    c_explicit = rsi_evidence.validate_nostr_event(ev_explicit)
+    assert c_explicit["bundle_header_digest"] == explicit_digest
+
+
+@pytest.mark.parametrize("script_name", ["arkhe_rsi_v3_1.py", "arkhe_rsi_v3_3.py"])
+def test_cli_nostr_and_evidence_out_roundtrip(script_name, tmp_path):
+    """CLI --nostr --evidence-out must complete without NameError and emit a valid v2 bundle."""
+    import os
+    import subprocess
+
+    evidence_path = tmp_path / f"{script_name}.json"
+    out_dir = tmp_path / "out"
+    env = dict(os.environ)
+    env["JAX_PLATFORMS"] = "cpu"
+    env["ARKHE_NOSTR_PRIVKEY_HEX"] = TEST_NOSTR_PRIVKEY_HEX
+    proc = subprocess.run(
+        [
+            sys.executable,
+            str(RSI_DIR / script_name),
+            "--mode",
+            "sharp",
+            "--steps",
+            "3",
+            "--dim",
+            "16",
+            "--ensemble",
+            "8",
+            "--seed",
+            "42",
+            "--no-plot",
+            "--nostr",
+            "--output",
+            str(out_dir),
+            "--evidence-out",
+            str(evidence_path),
+        ],
+        cwd=str(RSI_DIR),
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=120,
+    )
+    assert proc.returncode == 0, f"{script_name} failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
+    bundle = rsi_evidence.load_and_validate_evidence_file(
+        evidence_path,
+        trusted_pubkeys={TEST_NOSTR_PUBKEY_HEX},
+    )
+    assert bundle["schema_version"] == rsi_evidence.SCHEMA_VERSION
+    assert len(bundle["steps"]) == 3
+
+
+def test_pure_python_fallback_when_rust_unavailable(monkeypatch):
+    """Pure-Python verifier must continue working locally when arkhe_ann_py is absent."""
+    bundle = _generate_sample_bundle(mod=v33, steps=3)
+    monkeypatch.setattr(rsi_evidence, "_arkhe_ann_py", None)
+    monkeypatch.delenv("ARKHE_REQUIRE_RUST_VERIFIER", raising=False)
+    assert not rsi_evidence.has_rust_verifier()
+    assert rsi_evidence.validate_evidence_bundle(bundle) == bundle["final_accumulator_hash"]
+
+    monkeypatch.setenv("ARKHE_REQUIRE_RUST_VERIFIER", "1")
+    with pytest.raises(rsi_evidence.SchemaValidationError) as exc_info:
+        rsi_evidence.validate_evidence_bundle(bundle)
+    assert exc_info.value.reason == "rust_verifier_unavailable"
+
+
+@pytest.mark.parametrize("mod", [v31, v33])
+def test_rust_and_python_verifiers_agree_byte_for_byte(mod):
+    """Both v3.1 and v3.3 v2 bundles must verify identically in Python and Rust arkhe_ann_py."""
+    if not rsi_evidence.has_rust_verifier():
+        if rsi_evidence.require_rust_verifier_enabled():
+            pytest.fail("ARKHE_REQUIRE_RUST_VERIFIER=1 is set but arkhe_ann_py is not installed")
+        pytest.skip("arkhe_ann_py not installed in local environment")
+
+    bundle = _generate_sample_bundle(mod=mod, steps=4)
+    py_hash = rsi_evidence.validate_evidence_bundle(
+        bundle,
+        trusted_pubkeys={TEST_NOSTR_PUBKEY_HEX},
+        verify_with_rust=False,
+    )
+    rs_hash = rsi_evidence.validate_evidence_bundle_rust(
+        bundle,
+        trusted_pubkeys={TEST_NOSTR_PUBKEY_HEX},
+    )
+    assert py_hash == rs_hash == bundle["final_accumulator_hash"]
+
+
+def _tamper_metric(b):
+    b["steps"][1]["payload"]["entropy_e6"] += 1
+    return 2, "metric_delta_hash_mismatch"
+
+
+def _tamper_param_hash(b):
+    b["steps"][0]["payload"]["param_delta_hash"] = "ff" * 32
+    return 1, "delta_digest_mismatch"
+
+
+def _tamper_prev_acc(b):
+    b["steps"][1]["previous_accumulator_hash"] = "aa" * 32
+    return 2, "previous_accumulator_hash_mismatch"
+
+
+def _tamper_winding_idx(b):
+    b["steps"][0]["winding_index"] = 99
+    return 1, "winding_index_mismatch"
+
+
+def _tamper_acc_hash(b):
+    b["steps"][2]["accumulator_hash"] = "bb" * 32
+    return 3, "accumulator_hash_mismatch"
+
+
+def _tamper_final_acc(b):
+    b["final_accumulator_hash"] = "cc" * 32
+    return None, "final_accumulator_hash_mismatch"
+
+
+def _tamper_nostr_sig(b):
+    b["nostr_event"]["sig"] = "00" * 64
+    return None, "invalid_nostr_signature"
+
+
+def _tamper_nostr_event_id(b):
+    b["nostr_event"]["id"] = "00" * 32
+    return None, "nostr_event_id_mismatch"
+
+
+def _tamper_nostr_state_digest(b):
+    c = rsi_evidence.parse_nostr_content(b["nostr_event"])
+    c["state_digest"] = "dd" * 32
+    b["nostr_event"] = rsi_evidence.sign_nostr_event(
+        c, TEST_NOSTR_PRIVKEY_HEX, created_at=1770000100, tags=b["nostr_event"]["tags"], aux_rand=bytes(32)
+    )
+    return None, "nostr_state_digest_mismatch"
+
+
+def _tamper_nostr_acc_hash(b):
+    c = rsi_evidence.parse_nostr_content(b["nostr_event"])
+    c["accumulator_hash"] = "ee" * 32
+    b["nostr_event"] = rsi_evidence.sign_nostr_event(
+        c, TEST_NOSTR_PRIVKEY_HEX, created_at=1770000100, tags=b["nostr_event"]["tags"], aux_rand=bytes(32)
+    )
+    return None, "nostr_accumulator_hash_mismatch"
+
+
+def _tamper_nostr_delta_bundle_digest(b):
+    c = rsi_evidence.parse_nostr_content(b["nostr_event"])
+    c["delta_bundle_digest"] = "ab" * 32
+    b["nostr_event"] = rsi_evidence.sign_nostr_event(
+        c, TEST_NOSTR_PRIVKEY_HEX, created_at=1770000100, tags=b["nostr_event"]["tags"], aux_rand=bytes(32)
+    )
+    return None, "nostr_delta_bundle_digest_mismatch"
+
+
+def _tamper_nostr_policy_digest(b):
+    c = rsi_evidence.parse_nostr_content(b["nostr_event"])
+    c["policy_digest"] = "cd" * 32
+    b["nostr_event"] = rsi_evidence.sign_nostr_event(
+        c, TEST_NOSTR_PRIVKEY_HEX, created_at=1770000100, tags=b["nostr_event"]["tags"], aux_rand=bytes(32)
+    )
+    return None, "nostr_policy_digest_mismatch"
+
+
+def _tamper_nostr_header_digest(b):
+    b["seed"] = 9999
+    return None, "nostr_bundle_header_digest_mismatch"
+
+
+@pytest.mark.parametrize(
+    "tamper_fn",
+    [
+        _tamper_metric,
+        _tamper_param_hash,
+        _tamper_prev_acc,
+        _tamper_winding_idx,
+        _tamper_acc_hash,
+        _tamper_final_acc,
+        _tamper_nostr_sig,
+        _tamper_nostr_event_id,
+        _tamper_nostr_state_digest,
+        _tamper_nostr_acc_hash,
+        _tamper_nostr_delta_bundle_digest,
+        _tamper_nostr_policy_digest,
+        _tamper_nostr_header_digest,
+    ],
+)
+def test_rust_and_python_tamper_errors_match_step_index_and_reason(tamper_fn):
+    """Tampering with any metric, accumulator hash, or Nostr digest must raise matching errors."""
+    if not rsi_evidence.has_rust_verifier():
+        if rsi_evidence.require_rust_verifier_enabled():
+            pytest.fail("ARKHE_REQUIRE_RUST_VERIFIER=1 is set but arkhe_ann_py is not installed")
+        pytest.skip("arkhe_ann_py not installed in local environment")
+
+    bundle = _generate_sample_bundle(mod=v33, steps=4)
+    expected_step, expected_reason = tamper_fn(bundle)
+
+    with pytest.raises(rsi_evidence.SchemaValidationError) as py_exc:
+        rsi_evidence.validate_evidence_bundle(bundle, verify_with_rust=False)
+    with pytest.raises(rsi_evidence.SchemaValidationError) as rs_exc:
+        rsi_evidence.validate_evidence_bundle_rust(bundle)
+
+    assert py_exc.value.step_index == expected_step
+    assert rs_exc.value.step_index == expected_step
+    assert py_exc.value.reason == expected_reason
+    assert rs_exc.value.reason == expected_reason
+
