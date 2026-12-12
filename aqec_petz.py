@@ -29,7 +29,7 @@ def hermitian_inverse_sqrt(M: np.ndarray, eps: float = 1e-12) -> np.ndarray:
     """M^{-1/2} para M Hermitiana PSD, por eigendecomposicao (sem scippy)."""
     w, V = np.linalg.eigh(M)
     wc = np.maximum(w.real, eps)
-    return (V @ np.diag(1.0 / np.sqrt(wc)) @ V.conj().T)
+    return V @ np.diag(1.0 / np.sqrt(wc)) @ V.conj().T
 
 
 class PetzRecovery:

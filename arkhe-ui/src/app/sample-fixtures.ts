@@ -16,7 +16,12 @@ export const VALID_SAMPLE_ATTESTATION_JSON =
 const HEX_RE = /^[0-9a-fA-F]+$/;
 
 function flipFirstHexByte(value: unknown): string | null {
-  if (typeof value !== 'string' || value.length < 2 || value.length % 2 !== 0 || !HEX_RE.test(value)) {
+  if (
+    typeof value !== 'string' ||
+    value.length < 2 ||
+    value.length % 2 !== 0 ||
+    !HEX_RE.test(value)
+  ) {
     return null;
   }
   const firstByte = Number.parseInt(value.slice(0, 2), 16) ^ 0x01;

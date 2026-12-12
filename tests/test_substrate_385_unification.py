@@ -2,11 +2,11 @@ import hashlib
 import math
 
 from substrates.substrate_385_unification.theory_experiment_unifier import (
-    C,
     EXPERIMENT_384,
     PHI,
-    Severity,
     THEORY_382,
+    C,
+    Severity,
     TheoryExperimentUnifier,
     main,
     write_markdown_report,
@@ -33,8 +33,18 @@ def test_unification_accounting_matches_decree_shape():
     assert report.passed_checks == 19
     assert report.warnings == 1
     assert report.phi_c == 0.95
-    assert report.modules["385-STRANGELET-UNIFICATION"] == {"checks": 4, "pass": 3, "warn": 1, "phi_c": 0.75}
-    assert report.modules["385-CONSTITUTIONAL-INVARIANTS"] == {"checks": 4, "pass": 4, "warn": 0, "phi_c": 1.0}
+    assert report.modules["385-STRANGELET-UNIFICATION"] == {
+        "checks": 4,
+        "pass": 3,
+        "warn": 1,
+        "phi_c": 0.75,
+    }
+    assert report.modules["385-CONSTITUTIONAL-INVARIANTS"] == {
+        "checks": 4,
+        "pass": 4,
+        "warn": 0,
+        "phi_c": 1.0,
+    }
 
 
 def test_scoop_unification_adjustments_and_energy_recalc():
@@ -62,7 +72,9 @@ def test_wormhole_detector_and_invariant_bridges():
     invariants = _module(unifier, "385-CONSTITUTIONAL-INVARIANTS")
 
     rate = next(det for inv, _, _, det in wormhole.checks if inv == "U5_SIGNATURE_RATE")
-    sensitivity = next(det for inv, _, _, det in detector.checks if inv == "U9_SENSITIVITY_ACCURACY")
+    sensitivity = next(
+        det for inv, _, _, det in detector.checks if inv == "U9_SENSITIVITY_ACCURACY"
+    )
     features = next(det for inv, _, _, det in detector.checks if inv == "U11_FEATURE_MATCH")
     golden = next(det for inv, _, _, det in invariants.checks if inv == "I4_GOLDEN_RATIO")
 
@@ -79,7 +91,9 @@ def test_strangelet_warn_and_relativistic_isp_cap():
     strangelet = _module(unifier, "385-STRANGELET-UNIFICATION")
 
     isp = next(det for inv, _, _, det in strangelet.checks if inv == "U14_ISP_ENERGY")
-    yield_check = next((sev, det) for inv, sev, _, det in strangelet.checks if inv == "U15_YIELD_STATISTICS")
+    yield_check = next(
+        (sev, det) for inv, sev, _, det in strangelet.checks if inv == "U15_YIELD_STATISTICS"
+    )
 
     assert math.isclose(isp["velocity_m_s"], 0.999 * C)
     assert isp["calculated_isp"] < 31_000_000

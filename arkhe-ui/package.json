@@ -3,6 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "description": "Arkhe UI — design system (tokens, primitivos, verificação de contraste), aplicação web de verificação (WASM) e casco desktop Tauri",
+  "workspaces": [
+    "packages/*"
+  ],
   "type": "module",
   "sideEffects": [
     "**/*.css"
@@ -23,6 +26,8 @@
     "build": "vite build",
     "preview": "vite preview",
     "build:wasm": "node scripts/ensure-wasm.mjs",
+    "build:wasm:local": "node scripts/ensure-wasm.mjs --local",
+    "package:wasm": "node scripts/package-wasm-artifact.mjs",
     "dev:app": "npm run build:wasm && npm run build && vite --config vite.config.app.ts",
     "build:app": "npm run build:wasm && npm run build && vite build --config vite.config.app.ts",
     "preview:app": "vite preview --config vite.config.app.ts",
@@ -41,6 +46,7 @@
     "chromatic": "chromatic --project-token=$CHROMATIC_TOKEN"
   },
   "dependencies": {
+    "@arkhe/verify-wasm": "0.1.0",
     "@fontsource-variable/inter": "^5.3.1",
     "@tauri-apps/api": "2.11.1",
     "@tauri-apps/plugin-dialog": "2.9.0",

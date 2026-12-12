@@ -4,11 +4,9 @@ Tests the full three-plane architecture:
   - Plane 2 (Research): schema validation, cross-plane references
   - Plane 3 (Light): MythOS engine integrity, constitution mapping
 """
+
 import hashlib
-import json
-import os
 import sys
-import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -20,8 +18,10 @@ TESTS_DIR = ROOT / "tests"
 # Plane 1 — Code Cathedral: Protobuf Contract Integrity
 # ==============================================================================
 
+
 def _list_protos():
     return sorted(PROTOS_DIR.rglob("*.proto"))
+
 
 def test_p1_protobuf_directory_structure():
     protos = _list_protos()
@@ -29,6 +29,7 @@ def test_p1_protobuf_directory_structure():
     names = [p.name for p in protos]
     assert "header.proto" in names
     assert "temporalchain.proto" in names
+
 
 def test_p1_header_proto_exists():
     header = PROTOS_DIR / "arkhe" / "common" / "v1" / "header.proto"
@@ -38,14 +39,27 @@ def test_p1_header_proto_exists():
     assert "message ArkheSeal" in content
     assert "trace_id" in content
 
+
 def test_p1_each_service_has_proto():
-    service_ids = ["temporalchain", "epistemic", "hermeszk", "quicmesh",
-                   "brasilfinance", "glasswing", "fluxmem", "worldmodel",
-                   "agency", "mcp", "androidhal", "webgrounding"]
+    service_ids = [
+        "temporalchain",
+        "epistemic",
+        "hermeszk",
+        "quicmesh",
+        "brasilfinance",
+        "glasswing",
+        "fluxmem",
+        "worldmodel",
+        "agency",
+        "mcp",
+        "androidhal",
+        "webgrounding",
+    ]
     for sid in service_ids:
         proto_dir = PROTOS_DIR / "arkhe" / sid / "v1"
         protos = list(proto_dir.glob("*.proto"))
         assert len(protos) >= 1, f"Missing proto for service {sid}"
+
 
 def test_p1_each_service_defines_rpc():
     for proto_file in _list_protos():
@@ -55,13 +69,16 @@ def test_p1_each_service_defines_rpc():
         assert "service " in content, f"{proto_file.name} has no service"
         assert "rpc " in content, f"{proto_file.name} has no RPCs"
 
+
 def test_p1_each_proto_imports_header():
     for proto_file in _list_protos():
         if proto_file.name == "header.proto":
             continue
         content = proto_file.read_text(encoding="utf-8")
-        assert 'import "arkhe/common/v1/header.proto"' in content, \
+        assert 'import "arkhe/common/v1/header.proto"' in content, (
             f"{proto_file.name} does not import common header"
+        )
+
 
 def test_p1_service_schema_valid():
     schema = PROTOS_DIR / "schema_protos.yaml"
@@ -71,31 +88,40 @@ def test_p1_service_schema_valid():
     assert "sla_p99_ms" in content
     assert "CANONIZED_PROVISIONAL" in content
 
+
 # ==============================================================================
 # Plane 1 — REST API Contract Validation
 # ==============================================================================
 
+
 def test_p1_rest_endpoints_mapped():
     schema = PROTOS_DIR / "schema_protos.yaml"
     lines = schema.read_text(encoding="utf-8").splitlines()
-    rest_lines = [l for l in lines if l.strip().startswith("- \"") and "/api/" in l]
+    rest_lines = [line for line in lines if line.strip().startswith('- "') and "/api/" in line]
     assert len(rest_lines) >= 12, f"Expected >= 12 REST endpoints, found {len(rest_lines)}"
-    assert any("POST /api/v1/temporalchain/events" in l for l in rest_lines)
-    assert any("POST /api/v1/zk/proofs" in l for l in rest_lines)
-    assert any("POST /api/v1/finance/pix" in l for l in rest_lines)
+    assert any("POST /api/v1/temporalchain/events" in line for line in rest_lines)
+    assert any("POST /api/v1/zk/proofs" in line for line in rest_lines)
+    assert any("POST /api/v1/finance/pix" in line for line in rest_lines)
+
 
 # ==============================================================================
 # Plane 2 — Research Cathedral: Schema Validation
 # ==============================================================================
+
 
 def test_p2_each_substrate_has_schema():
     schema_count = 0
     for d in SUBSTRATES_DIR.iterdir():
         if not d.is_dir():
             continue
-        schemas = list(d.glob("schema_*.yaml")) + list(d.glob("schema_*.json")) + list(d.glob("schema_*.jsonld"))
+        schemas = (
+            list(d.glob("schema_*.yaml"))
+            + list(d.glob("schema_*.json"))
+            + list(d.glob("schema_*.jsonld"))
+        )
         schema_count += len(schemas)
     assert schema_count >= 10, f"Expected >= 10 schema files, found {schema_count}"
+
 
 def test_p2_schema_has_ghost_threshold():
     ghost_found = 0
@@ -105,15 +131,18 @@ def test_p2_schema_has_ghost_threshold():
             ghost_found += 1
     assert ghost_found >= 3, f"Ghost threshold found in only {ghost_found} schemas"
 
+
 # ==============================================================================
 # Plane 3 — Light Cathedral: MythOS Engine Integrity
 # ==============================================================================
+
 
 def test_p3_mythos_engine_exists():
     mythos_dir = SUBSTRATES_DIR / "938-arkhe-mythos-merge"
     assert mythos_dir.exists(), "MythOS substrate missing"
     engine = mythos_dir / "mythos_engine.py"
     assert engine.exists(), "mythos_engine.py missing"
+
 
 def test_p3_mythos_has_deities():
     mythos_dir = SUBSTRATES_DIR / "938-arkhe-mythos-merge"
@@ -123,9 +152,11 @@ def test_p3_mythos_has_deities():
     content = engine.read_text(encoding="utf-8")
     assert "Hermes Trismegistus" in content or "Prometheus" in content
 
+
 # ==============================================================================
 # Cross-Plane Integration
 # ==============================================================================
+
 
 def _find_substrate_implementation(substrate_id):
     """Check for implementation in substrates/, src/arkhe/, or contracts/."""
@@ -139,11 +170,15 @@ def _find_substrate_implementation(substrate_id):
         for py_file in src_dir.rglob("*.py"):
             try:
                 content = py_file.read_text(encoding="utf-8", errors="ignore")
-                if f"substrate {substrate_id}" in content.lower() or f"substrate_{substrate_id}" in content.lower():
+                if (
+                    f"substrate {substrate_id}" in content.lower()
+                    or f"substrate_{substrate_id}" in content.lower()
+                ):
                     return str(py_file)
             except Exception:
                 pass
     return None
+
 
 def test_cross_plane_proto_to_substrate():
     """Every gRPC service proto maps to at least one materialized artifact."""
@@ -168,6 +203,7 @@ def test_cross_plane_proto_to_substrate():
             missing.append(f"{service_name} ({substrate_id})")
     assert not missing, f"Missing substrate implementations for: {', '.join(missing)}"
 
+
 def test_cross_plane_pix_flow():
     """End-to-end: Pix payment flow through the architecture."""
     schema = PROTOS_DIR / "schema_protos.yaml"
@@ -177,9 +213,11 @@ def test_cross_plane_pix_flow():
     assert "temporalchain" in content
     assert "glasswing" in content
 
+
 # ==============================================================================
 # Build System Integration
 # ==============================================================================
+
 
 def test_build_system_exists():
     scripts = [
@@ -191,17 +229,21 @@ def test_build_system_exists():
     for s in scripts:
         assert s.exists(), f"Missing build script: {s.name}"
 
+
 # ==============================================================================
 # AGENTS.md Integrity
 # ==============================================================================
+
 
 def test_agents_md_exists():
     agents = ROOT / "AGENTS.md"
     assert agents.exists()
 
+
 # ==============================================================================
 # Canonical Seal
 # ==============================================================================
+
 
 def test_canonical_seal():
     """Compute SHA-256 of the entire protos directory as canonical seal."""
@@ -215,17 +257,32 @@ def test_canonical_seal():
     assert len(seal) == 64
     assert seal.isalnum()
 
+
 # ==============================================================================
 # SLA Coverage
 # ==============================================================================
+
 
 def test_sla_coverage():
     """Every service in protos schema has SLA defined."""
     schema = PROTOS_DIR / "schema_protos.yaml"
     content = schema.read_text(encoding="utf-8")
-    for service_id in ["923", "912", "255", "262.2", "261.1", "944",
-                       "933", "890", "891", "940", "929", "917"]:
+    for service_id in [
+        "923",
+        "912",
+        "255",
+        "262.2",
+        "261.1",
+        "944",
+        "933",
+        "890",
+        "891",
+        "940",
+        "929",
+        "917",
+    ]:
         assert service_id in content, f"Service {service_id} missing from schema"
+
 
 # ==============================================================================
 # Run Count
@@ -244,11 +301,11 @@ if __name__ == "__main__":
             print(f"  ❌ {test.__name__}: {e}")
             failed += 1
     total = passed + failed
-    print(f"\n{'='*50}")
+    print(f"\n{'=' * 50}")
     print(f"  v3.3 Integration Tests: {passed}/{total} passed")
     if failed:
         print(f"  ❌ {failed} failed")
     else:
-        print(f"  ✅ ALL PASSED")
-    print(f"{'='*50}")
+        print("  ✅ ALL PASSED")
+    print(f"{'=' * 50}")
     sys.exit(1 if failed else 0)

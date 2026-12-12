@@ -1,7 +1,11 @@
 from pathlib import Path
 
 from substrate_249.common import ConfigValue
-from substrate_249.gpo.gpo_integration import GpoIntegrationEngine, GpoPolicyValue, PolicyEnforcement
+from substrate_249.gpo.gpo_integration import (
+    GpoIntegrationEngine,
+    GpoPolicyValue,
+    PolicyEnforcement,
+)
 from substrate_249.gpo.multi_domain import DomainTarget, MultiDomainGpoPlanner
 from substrate_249.ml.config_optimizer import ConfigOptimizer, PhiCObservation
 from substrate_249.msi.upgrade_engine import MsiUpgradeEngine
@@ -19,11 +23,19 @@ def test_cross_platform_sync_resolves_by_phi_c(tmp_path: Path):
     linux = tmp_path / "linux.json"
     seed_store(
         windows,
-        {"Network/BusPort": ConfigValue("Network/BusPort", 8080, phi_c_score=0.91, last_modified=1)},
+        {
+            "Network/BusPort": ConfigValue(
+                "Network/BusPort", 8080, phi_c_score=0.91, last_modified=1
+            )
+        },
     )
     seed_store(
         linux,
-        {"Network/BusPort": ConfigValue("Network/BusPort", 8081, phi_c_score=0.98, last_modified=2)},
+        {
+            "Network/BusPort": ConfigValue(
+                "Network/BusPort", 8081, phi_c_score=0.98, last_modified=2
+            )
+        },
     )
     engine = CrossPlatformSyncEngine(
         windows,

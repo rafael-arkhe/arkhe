@@ -14,6 +14,7 @@ pub mod gguf;
 pub mod hash;
 pub mod hex;
 pub mod merkle;
+pub mod ml_dsa_65;
 pub mod signature;
 
 pub use gguf::{
@@ -29,6 +30,8 @@ pub use merkle::{
     inclusion_proof, leaf_hash, merkle_root_from_leaves, node_hash, verify_inclusion,
     verify_inclusion_bytes, MerkleError,
 };
+#[cfg(feature = "ml-dsa-65")]
+pub use ml_dsa_65::{verify_ml_dsa_65_with_public_key, MlDsa65Error, MlDsa65PublicKey};
 pub use signature::{
     parse_ml_dsa_65_public_key, parse_verifying_key, verify_ed25519_strict, verify_ml_dsa_65,
     verify_ml_dsa_65_with_context_bytes, Fips204Context, SignatureError, ED25519_PUBLIC_KEY_LEN,

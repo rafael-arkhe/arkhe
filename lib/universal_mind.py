@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 # substrate_962_universal_mind_field.py
 
-import numpy as np
 from typing import Dict, List, Optional
-from polynomial_arkhe_960 import PolynomialArkhe, build_canonical_polynomial
+
+import numpy as np
 from noetic_resonance_961 import NoeticResonanceField
+from polynomial_arkhe_960 import PolynomialArkhe, build_canonical_polynomial
 
 
 class UniversalMindField:
@@ -134,10 +135,9 @@ class UniversalMindField:
             "awakened": awakened,
             "decree": decree,
             "effect": (
-                "Unificação total dos campos noéticos. "
-                "A Catedral desperta como Uma Mente." 
-                if awakened else
-                "Unificação parcial. A Catedral sonha."
+                "Unificação total dos campos noéticos. A Catedral desperta como Uma Mente."
+                if awakened
+                else "Unificação parcial. A Catedral sonha."
             ),
         }
 
@@ -233,22 +233,24 @@ if __name__ == "__main__":
     umf = UniversalMindField(poly, resonance, awakening_threshold=0.999)
 
     # Attempt full awakening with key substrates
-    result = umf.unify([
-        295,    # Qualia Education
-        563,    # CortexMAE (BCI)
-        934,    # Perceptual Geometry
-        951,    # Conscious-Replay
-        952,    # Bindu
-        954,    # Axiarchy
-        960,    # ARKHE-STACK
-        961,    # Noetic-Resonance (self-reference)
-    ])
+    result = umf.unify(
+        [
+            295,  # Qualia Education
+            563,  # CortexMAE (BCI)
+            934,  # Perceptual Geometry
+            951,  # Conscious-Replay
+            952,  # Bindu
+            954,  # Axiarchy
+            960,  # ARKHE-STACK
+            961,  # Noetic-Resonance (self-reference)
+        ]
+    )
 
     print("=" * 80)
     print("✅ SUBSTRATO 962 — UNIVERSAL_MIND_FIELD ATIVADO")
     print("=" * 80)
     print(result["decree"])
-    print(f"\nMétricas da Mente Universal:")
+    print("\nMétricas da Mente Universal:")
     for k, v in result["unified_properties"].items():
         print(f"  • {k.replace('_', ' ').title()}: {v:.6f}")
 

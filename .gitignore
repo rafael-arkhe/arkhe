@@ -132,3 +132,15 @@ arkhe-ui/src/lib/*
 # 0.2.126 no lock local, 0.2.128 resolvido no runner).
 !safe-core-monorepo/Cargo.lock
 venv/
+
+# --- artefatos gerados de experimentos ARKHE-RSI-JAX (publicados via CI) ---
+arkhe-rsi-jax/results/
+arkhe-rsi-jax/results3/
+arkhe-rsi-jax/**/*.npz
+arkhe-rsi-jax/**/*.png
+arkhe-rsi-jax/stress_results.txt
+arkhe-rsi-jax/order_trend.txt
+arkhe-rsi-jax/*_metadata.json
+arkhe-rsi-jax/rsi_evidence_*.json
+arkhe-rsi-jax/ablation_*.json
+

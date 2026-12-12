@@ -12,9 +12,14 @@ const mocks = vi.hoisted(() => ({
   verifyAttestation: vi.fn<(a: string, t: string) => AttestationReport>(),
   nativeAvailable: true,
   inspectGgufModel: vi.fn<(path: string) => Promise<InspectionResult>>(),
-  verifyGgufAttestation: vi.fn<
-    (path: string, attestationJson: string, trustRootJson: string) => Promise<ModelAttestationResult>
-  >(),
+  verifyGgufAttestation:
+    vi.fn<
+      (
+        path: string,
+        attestationJson: string,
+        trustRootJson: string,
+      ) => Promise<ModelAttestationResult>
+    >(),
   updaterAvailable: true,
   checkForUpdate: vi.fn<() => Promise<UpdateCheck>>(),
 }));
@@ -216,7 +221,10 @@ describe('App — fluxo unificado Modelo GGUF + Atestação e cópia de digest',
           error: 'link: o modelo não tem o digest que a atestação declara',
         },
       })
-      .mockResolvedValueOnce({ kind: 'failed', message: 'ficheiro acima do limite de 67108864 bytes' })
+      .mockResolvedValueOnce({
+        kind: 'failed',
+        message: 'ficheiro acima do limite de 67108864 bytes',
+      })
       .mockResolvedValueOnce({ kind: 'unavailable' });
 
     const { container } = render(<App />);
@@ -230,7 +238,7 @@ describe('App — fluxo unificado Modelo GGUF + Atestação e cópia de digest',
     setInputValue(container.querySelector('#attestation') as HTMLInputElement, '{}');
     setInputValue(container.querySelector('#trust-root') as HTMLInputElement, '[]');
 
-    const form = container.querySelector('#attestation')!.closest('form') as HTMLFormElement;
+    const form = container.querySelector('#attestation')?.closest('form') as HTMLFormElement;
     await act(async () => {
       form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
       await Promise.resolve();
@@ -330,7 +338,7 @@ describe('App — fluxo unificado Modelo GGUF + Atestação e cópia de digest',
 
     // Fluxo WASM continua a funcionar normalmente
     setInputValue(container.querySelector('#attestation') as HTMLInputElement, '{"ok":true}');
-    const form = container.querySelector('#attestation')!.closest('form') as HTMLFormElement;
+    const form = container.querySelector('#attestation')?.closest('form') as HTMLFormElement;
     act(() => {
       form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     });

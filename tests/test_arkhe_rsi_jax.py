@@ -2,8 +2,6 @@
 and deterministic reproducibility in arkhe-rsi-jax scripts."""
 
 import importlib.util
-import json
-import os
 import subprocess
 import sys
 import tempfile
@@ -33,7 +31,14 @@ REQUIRED_META_KEYS = {
     "warmup_steps",
     "eig_jitter",
     "train_key_mode",
+    "weight_decay",
+    "max_weight_norm",
+    "warmup_steps",
     "script_version",
+    "schema_version",
+    "artifact_kind",
+    "provenance_digest",
+    "hyperparams",
     "git_commit",
     "timestamp_utc",
     "versions",
@@ -57,6 +62,7 @@ def _is_tracer(x) -> bool:
     return isinstance(x, jax.core.Tracer)
 
 
+@pytest.mark.fast
 def test_v3_1_train_splits_loss_pair_and_eval_keys(monkeypatch):
     mod = _load_module("arkhe_rsi_v3_1_test", "arkhe_rsi_v3_1.py")
 
@@ -83,8 +89,9 @@ def test_v3_1_train_splits_loss_pair_and_eval_keys(monkeypatch):
             pair_keys.append(_key_id(key))
         return orig_sample_pair(Lambda, key, pert)
 
-    def wrapped_density_matrix(Lambda, B, W1, b1, W2, b2, key,
-                               n_samples=mod.DEFAULT_ENSEMBLE_N, pert=mod.DEFAULT_PERT):
+    def wrapped_density_matrix(
+        Lambda, B, W1, b1, W2, b2, key, n_samples=mod.DEFAULT_ENSEMBLE_N, pert=mod.DEFAULT_PERT
+    ):
         if not _is_tracer(key) and not in_loss["active"]:
             eval_keys.append(_key_id(key))
         return orig_density_matrix(Lambda, B, W1, b1, W2, b2, key, n_samples, pert)
@@ -112,6 +119,7 @@ def test_v3_1_train_splits_loss_pair_and_eval_keys(monkeypatch):
     assert set(eval_keys) == {eval_key_id}
 
 
+@pytest.mark.fast
 @pytest.mark.parametrize(
     "mode,train_key_mode",
     [
@@ -147,8 +155,9 @@ def test_v3_3_train_never_overlaps_loss_and_eval_keys(monkeypatch, mode, train_k
             pair_keys.append(_key_id(key))
         return orig_sample_pair(Lambda, key, pert)
 
-    def wrapped_density_matrix(Lambda, B, W1, b1, W2, b2, key,
-                               n_samples=mod.DEFAULT_ENSEMBLE_N, pert=mod.DEFAULT_PERT):
+    def wrapped_density_matrix(
+        Lambda, B, W1, b1, W2, b2, key, n_samples=mod.DEFAULT_ENSEMBLE_N, pert=mod.DEFAULT_PERT
+    ):
         if not _is_tracer(key) and not in_loss["active"]:
             traj_eval_keys.append(_key_id(key))
         return orig_density_matrix(Lambda, B, W1, b1, W2, b2, key, n_samples, pert)
@@ -187,6 +196,7 @@ def test_v3_3_train_never_overlaps_loss_and_eval_keys(monkeypatch, mode, train_k
         assert len(set(loss_keys)) == 1
 
 
+@pytest.mark.fast
 def test_v3_0_main_uses_distinct_split_keys(monkeypatch):
     mod = _load_module("arkhe_rsi_v3_0_test", "arkhe_rsi_v3_0.py")
     monkeypatch.setattr(mod, "_HAVE_MPL", False)
@@ -205,12 +215,14 @@ def test_v3_0_main_uses_distinct_split_keys(monkeypatch):
         recorded["init"].append(_key_id(key))
         return orig_init(self, dim, key)
 
-    def wrapped_train(state, ens_key, eta=0.5, steps=80,
-                      n_samples=mod.ENSEMBLE_N, clip=10.0, eval_key=None):
+    def wrapped_train(
+        state, ens_key, eta=0.5, steps=80, n_samples=mod.ENSEMBLE_N, clip=10.0, eval_key=None
+    ):
         recorded["train_ens"].append(_key_id(ens_key))
         recorded["train_eval"].append(_key_id(eval_key) if eval_key is not None else None)
-        return orig_train(state, ens_key, eta=eta, steps=3,
-                          n_samples=n_samples, clip=clip, eval_key=eval_key)
+        return orig_train(
+            state, ens_key, eta=eta, steps=3, n_samples=n_samples, clip=clip, eval_key=eval_key
+        )
 
     monkeypatch.setattr(mod.RSIState, "__init__", wrapped_init)
     monkeypatch.setattr(mod, "train_min_entropy", wrapped_train)
@@ -225,6 +237,7 @@ def test_v3_0_main_uses_distinct_split_keys(monkeypatch):
     assert len({recorded["init"][0], recorded["train_ens"][0], recorded["train_eval"][0]}) == 3
 
 
+@pytest.mark.fast
 def test_git_commit_degrades_gracefully_outside_repo():
     mod_31 = _load_module("arkhe_rsi_v3_1_git", "arkhe_rsi_v3_1.py")
     mod_33 = _load_module("arkhe_rsi_v3_3_git", "arkhe_rsi_v3_3.py")
@@ -233,6 +246,7 @@ def test_git_commit_degrades_gracefully_outside_repo():
         assert mod_33._get_git_commit(tmpdir) == "unknown"
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize(
     "script,extra_args,expected_npz,expected_version,expected_train_key_mode",
     [
@@ -289,9 +303,11 @@ def test_checkpoints_and_metadata_sidecars(
 
     meta_path = tmp_path / f"{npz_path.stem}_metadata.json"
     assert meta_path.exists()
-    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    rsi_evidence = _load_module("rsi_evidence_check", "rsi_evidence.py")
+    meta = rsi_evidence.load_and_validate_provenance_file(meta_path)
     assert REQUIRED_META_KEYS.issubset(meta.keys())
     assert REQUIRED_VERSION_KEYS.issubset(meta["versions"].keys())
+    assert meta["schema_version"] == rsi_evidence.PROVENANCE_SCHEMA_VERSION
     assert meta["seed"] == 77
     assert meta["dim"] == 12
     assert meta["n_samples"] == 6
@@ -302,6 +318,7 @@ def test_checkpoints_and_metadata_sidecars(
     assert meta["timestamp_utc"].endswith("Z")
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("mode", ["sharp", "explore"])
 def test_v3_3_deterministic_reproducibility(tmp_path, mode):
     out_a = tmp_path / "run_a"
@@ -321,18 +338,22 @@ def test_v3_3_deterministic_reproducibility(tmp_path, mode):
         "31415",
         "--no-plot",
     ]
-    res_a = subprocess.run([*base_cmd, "--output", str(out_a)],
-                           capture_output=True, text=True, check=True)
-    res_b = subprocess.run([*base_cmd, "--output", str(out_b)],
-                           capture_output=True, text=True, check=True)
+    res_a = subprocess.run(
+        [*base_cmd, "--output", str(out_a)], capture_output=True, text=True, check=True
+    )
+    res_b = subprocess.run(
+        [*base_cmd, "--output", str(out_b)], capture_output=True, text=True, check=True
+    )
 
     # Metric lines in stdout must match identically
     metric_lines_a = [
-        ln for ln in res_a.stdout.splitlines()
+        ln
+        for ln in res_a.stdout.splitlines()
         if any(tok in ln for tok in ("S(rho):", "P:", "eff_rank:", "||grad||:", "Piso de ruido"))
     ]
     metric_lines_b = [
-        ln for ln in res_b.stdout.splitlines()
+        ln
+        for ln in res_b.stdout.splitlines()
         if any(tok in ln for tok in ("S(rho):", "P:", "eff_rank:", "||grad||:", "Piso de ruido"))
     ]
     assert metric_lines_a and metric_lines_a == metric_lines_b

@@ -14,7 +14,9 @@ from eth_account.messages import encode_defunct
 
 
 def _load_agent_module():
-    module_path = Path(__file__).resolve().parent.parent / "arkhe-monorepo" / "catedral_os_agent_v84.py"
+    module_path = (
+        Path(__file__).resolve().parent.parent / "arkhe-monorepo" / "catedral_os_agent_v84.py"
+    )
     spec = importlib.util.spec_from_file_location("catedral_os_agent_v84", module_path)
     assert spec is not None and spec.loader is not None
     mod = importlib.util.module_from_spec(spec)
@@ -305,11 +307,13 @@ class TestSIWEVerifierEIP4361:
 class TestCatedralOSAgentAndFlaskSIWE:
     def test_agent_config_and_env_propagation(self, tmp_path, monkeypatch):
         state_file = str(tmp_path / "tgn_state.json")
-        agent_cfg = CatedralOSAgent({
-            "state_file": state_file,
-            "siwe_domain": "app.catedral.local",
-            "siwe_nonce_ttl": 120,
-        })
+        agent_cfg = CatedralOSAgent(
+            {
+                "state_file": state_file,
+                "siwe_domain": "app.catedral.local",
+                "siwe_nonce_ttl": 120,
+            }
+        )
         assert agent_cfg.siwe.expected_domain == "app.catedral.local"
         assert agent_cfg.siwe.nonce_store.ttl == 120
 
@@ -319,11 +323,13 @@ class TestCatedralOSAgentAndFlaskSIWE:
 
     def test_flask_siwe_nonce_and_verify_endpoints(self, tmp_path, monkeypatch):
         assert agent_mod.HAS_FLASK is True
-        test_agent = CatedralOSAgent({
-            "state_file": str(tmp_path / "flask_state.json"),
-            "siwe_domain": "catedral.arkhe",
-            "siwe_nonce_ttl": 300,
-        })
+        test_agent = CatedralOSAgent(
+            {
+                "state_file": str(tmp_path / "flask_state.json"),
+                "siwe_domain": "catedral.arkhe",
+                "siwe_nonce_ttl": 300,
+            }
+        )
         monkeypatch.setattr(agent_mod, "agent", test_agent)
 
         client = agent_mod.app.test_client()
@@ -346,12 +352,16 @@ class TestCatedralOSAgentAndFlaskSIWE:
             nonce=nonce,
         )
         sig = _sign(acct, msg)
-        ok_resp = client.post("/siwe/verify", json={"message": msg, "signature": sig}, headers=headers)
+        ok_resp = client.post(
+            "/siwe/verify", json={"message": msg, "signature": sig}, headers=headers
+        )
         assert ok_resp.status_code == 200
         assert ok_resp.get_json()["valid"] is True
 
         # 3. Replay returns 401
-        replay_resp = client.post("/siwe/verify", json={"message": msg, "signature": sig}, headers=headers)
+        replay_resp = client.post(
+            "/siwe/verify", json={"message": msg, "signature": sig}, headers=headers
+        )
         assert replay_resp.status_code == 401
         assert replay_resp.get_json()["valid"] is False
 

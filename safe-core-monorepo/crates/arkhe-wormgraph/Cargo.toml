@@ -3,19 +3,15 @@ name = "arkhe-wormgraph"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
-description = "Plano Arkhe OS §1.5 — grafo causal (wormgraph): nós e arestas tipados, append-only com hash encadeado BLAKE3, consultas por tipo/signatário/invariante"
+description = "Plano Arkhe OS §1.5 — grafo causal (wormgraph) e EvidentialWormGraph estritamente separado para registros de evidência verificados"
 license.workspace = true
 repository.workspace = true
 
 [dependencies]
 arkhe-core = { path = "../arkhe-core" }
 arkhe-mmr = { path = "../arkhe-mmr" }
-arkhe-verify-primitives = { path = "../arkhe-verify-primitives" }
-# A ponte de `crate::evidence` lê uma `EvidenceChain`. O grafo em si continua
-# síncrono: `arkhe-evidence` é assíncrono (tokio), e é a ponte — não o
-# `WormGraph` — que carrega essa assincronia. Ver a nota de modelo em
-# `src/evidence.rs`.
-arkhe-evidence = { path = "../arkhe-evidence" }
+arkhe-evidence-client = { path = "../arkhe-evidence-client" }
+arkhe-verify-primitives = { path = "../arkhe-verify-primitives", features = ["ml-dsa-65"] }
 ed25519-dalek = { workspace = true }
 fips204 = "0.4"
 hex = { workspace = true }
@@ -24,9 +20,7 @@ serde_json = { workspace = true }
 thiserror = { workspace = true }
 
 [dev-dependencies]
-arkhe-evidence = { path = "../arkhe-evidence", features = ["ephemeral-dev"] }
-# Só os testes precisam de um executor: a biblioteca apenas devolve e aguarda
-# futures de `arkhe-evidence`, sem chamar nenhuma API do tokio.
+arkhe-evidence-client = { path = "../arkhe-evidence-client", features = ["local-dev-simulator"] }
 tokio = { workspace = true, features = ["full"] }
 
 [lints]
