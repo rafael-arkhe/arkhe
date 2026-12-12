@@ -28,7 +28,7 @@ edge_vision:
   inference_hz: 2
 
 dashboard:
-  host: 0.0.0.0
+  host: 127.0.0.1
   port: 8080
   debug: false
   refresh_ms: 1000
@@ -40,7 +40,7 @@ security:
   integrity_interval_s: 60
   audit_interval_s: 3600
   firewall_input_policy: DROP
-  allowed_ports: [8080, 22]
+  allowed_ports: [22]
   critical_files:
     - /usr/local/bin/sophia_orchestrator
     - /opt/sophia/bin/linguistic_agent

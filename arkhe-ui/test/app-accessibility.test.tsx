@@ -1,13 +1,21 @@
+import { LiveAnnouncerProvider } from '@arkhe/ui';
 import { act } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type {
   FilePickResult,
+  GgufFileDropHandlers,
   InspectGgufOptions,
   InspectionResult,
   ModelAttestationResult,
 } from '../src/app/gguf-adapter';
-import type { CheckForUpdateOptions, UpdateCheck } from '../src/app/updater-adapter';
+import type {
+  CheckForUpdateOptions,
+  InstallUpdateResult,
+  UpdateCheck,
+  UpdateDownloadProgress,
+  UpdateInfo,
+} from '../src/app/updater-adapter';
 import type { AttestationReport, VerifyApi } from '../src/app/verify-adapter';
 import { cleanupAll, click, render } from './render';
 
@@ -21,6 +29,13 @@ const verifyModelAttestationMock =
   vi.fn<(path: string, att: string, tr: string) => Promise<ModelAttestationResult>>();
 const updaterRuntimeAvailableMock = vi.fn<() => boolean>();
 const checkForUpdateMock = vi.fn<(options?: CheckForUpdateOptions) => Promise<UpdateCheck>>();
+const installUpdateMock =
+  vi.fn<
+    (
+      info: UpdateInfo,
+      onProgress?: (progress: UpdateDownloadProgress) => void,
+    ) => Promise<InstallUpdateResult>
+  >();
 
 vi.mock('../src/app/verify-adapter', () => ({
   loadVerify: () => loadVerifyMock(),
@@ -39,6 +54,8 @@ vi.mock('../src/app/gguf-adapter', () => ({
 vi.mock('../src/app/updater-adapter', () => ({
   updaterRuntimeAvailable: () => updaterRuntimeAvailableMock(),
   checkForUpdate: (options?: CheckForUpdateOptions) => checkForUpdateMock(options),
+  installUpdate: (info: UpdateInfo, onProgress?: (progress: UpdateDownloadProgress) => void) =>
+    installUpdateMock(info, onProgress),
 }));
 
 import {
@@ -1397,5 +1414,294 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
 
     expect(container.querySelector('h1')?.textContent).toBe('Verificação de atestações');
     consoleErrorSpy.mockRestore();
+  });
+
+  it('usa o primitivo Tabs nas abas de verificação com roving tabIndex e setas pulando a aba desabilitada', async () => {
+    nativeInspectionAvailableMock.mockReturnValue(false);
+    updaterRuntimeAvailableMock.mockReturnValue(false);
+    loadVerifyMock.mockResolvedValue({
+      verifyAttestation: async () => ({
+        ok: true,
+        sha256: true,
+        signature: true,
+        inclusion: true,
+        quorum: true,
+        error: null,
+      }),
+      validateTrustRoot: async () => ({ ok: true, keyCount: 1, fingerprints: ['aa'], error: null }),
+      dispose: vi.fn(),
+    });
+
+    const { container } = render(
+      <LiveAnnouncerProvider>
+        <DesktopApp />
+      </LiveAnnouncerProvider>,
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    const tabAttestation = container.querySelector<HTMLButtonElement>('#tab-attestation')!;
+    const tabModel = container.querySelector<HTMLButtonElement>('#tab-model-attestation')!;
+    const tabOvb = container.querySelector<HTMLButtonElement>('#tab-ovb')!;
+
+    expect(tabAttestation.getAttribute('aria-controls')).toBe('panel-attestation');
+    expect(tabAttestation.tabIndex).toBe(0);
+    expect(tabModel.disabled).toBe(true);
+    expect(tabModel.tabIndex).toBe(-1);
+    expect(tabOvb.tabIndex).toBe(-1);
+
+    // ArrowRight pula #tab-model-attestation (desabilitada) e ativa #tab-ovb
+    tabAttestation.focus();
+    act(() => {
+      tabAttestation.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }),
+      );
+    });
+    expect(document.activeElement).toBe(tabOvb);
+    expect(tabOvb.getAttribute('aria-selected')).toBe('true');
+    expect(tabOvb.tabIndex).toBe(0);
+    expect(tabAttestation.tabIndex).toBe(-1);
+    const panelOvb = container.querySelector<HTMLDivElement>('#panel-ovb');
+    expect(panelOvb?.getAttribute('aria-labelledby')).toBe('tab-ovb');
+
+    // ArrowLeft volta para #tab-attestation pulando a aba desabilitada
+    act(() => {
+      tabOvb.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true }),
+      );
+    });
+    expect(document.activeElement).toBe(tabAttestation);
+    expect(tabAttestation.getAttribute('aria-selected')).toBe('true');
+  });
+
+  it('associa #trust-root-manager-json ao alerta de erro via aria-invalid e aria-describedby', async () => {
+    nativeInspectionAvailableMock.mockReturnValue(true);
+    updaterRuntimeAvailableMock.mockReturnValue(true);
+    loadVerifyMock.mockResolvedValue({
+      verifyAttestation: async () => ({
+        ok: true,
+        sha256: true,
+        signature: true,
+        inclusion: true,
+        quorum: true,
+        error: null,
+      }),
+      validateTrustRoot: async (json: string) =>
+        json.includes('invalid')
+          ? { ok: false, keyCount: 0, fingerprints: [], error: 'JSON inválido' }
+          : { ok: true, keyCount: 1, fingerprints: ['aa'], error: null },
+      dispose: vi.fn(),
+    });
+
+    const { container } = render(
+      <LiveAnnouncerProvider>
+        <DesktopApp />
+      </LiveAnnouncerProvider>,
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    click(container.querySelector('[data-testid="nav-trust-roots"]')!);
+    const textarea = container.querySelector<HTMLTextAreaElement>('#trust-root-manager-json')!;
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
+    act(() => {
+      setter?.call(textarea, '{invalid');
+      textarea.dispatchEvent(new Event('input', { bubbles: true }));
+      textarea.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const errorEl = container.querySelector<HTMLElement>('#trust-root-manager-json-error');
+    expect(errorEl).not.toBeNull();
+    expect(errorEl?.getAttribute('role')).toBe('alert');
+    expect(textarea.getAttribute('aria-invalid')).toBe('true');
+    expect(textarea.getAttribute('aria-describedby')).toBe('trust-root-manager-json-error');
+  });
+
+  it('anuncia veredito de atestação vinculada via LiveAnnouncerProvider e transições de fase do UpdateResultCard sem spam de bytes', async () => {
+    nativeInspectionAvailableMock.mockReturnValue(true);
+    updaterRuntimeAvailableMock.mockReturnValue(true);
+    loadVerifyMock.mockResolvedValue({
+      verifyAttestation: async () => ({
+        ok: true,
+        sha256: true,
+        signature: true,
+        inclusion: true,
+        quorum: true,
+        error: null,
+      }),
+      validateTrustRoot: async () => ({ ok: true, keyCount: 1, fingerprints: ['aa'], error: null }),
+      dispose: vi.fn(),
+    });
+
+    const inspectionResult: InspectionResult = {
+      kind: 'inspected',
+      inspection: {
+        path: '/modelos/arkhe.gguf',
+        bytes: 1024,
+        digest_hex: 'a'.repeat(64),
+        header: {
+          ok: true,
+          magic_ok: true,
+          available_bytes: 1024,
+          version: 3,
+          tensor_count: 10,
+          metadata_kv_count: 4,
+          error: null,
+        },
+      },
+    };
+    inspectGgufModelMock.mockResolvedValueOnce(inspectionResult);
+    verifyModelAttestationMock.mockResolvedValueOnce({
+      kind: 'verified',
+      report: {
+        ok: true,
+        header: inspectionResult.inspection.header,
+        model_digest_hex: 'a'.repeat(64),
+        declared_payload_digest_hex: 'a'.repeat(64),
+        link: {
+          ok: true,
+          expected_hex: 'a'.repeat(64),
+          computed_hex: 'a'.repeat(64),
+          error: null,
+        },
+        payload_is_model: true,
+        attestation: {
+          ok: true,
+          sha256: true,
+          signature: true,
+          inclusion: true,
+          quorum: true,
+          error: null,
+        },
+        error: null,
+      },
+    });
+
+    const updateInfo: UpdateInfo = {
+      version: '2.0.0',
+      currentVersion: '1.0.0',
+      notes: 'Notas de lançamento',
+      publishedAt: '2026-12-12T00:00:00Z',
+    };
+    checkForUpdateMock.mockResolvedValueOnce({ kind: 'available', update: updateInfo });
+
+    let emitProgress: ((progress: UpdateDownloadProgress) => void) | undefined;
+    const installDeferred = createDeferred<InstallUpdateResult>();
+    installUpdateMock.mockImplementationOnce((_info, onProgress) => {
+      emitProgress = onProgress;
+      return installDeferred.promise;
+    });
+
+    const { container } = render(
+      <LiveAnnouncerProvider>
+        <DesktopApp />
+      </LiveAnnouncerProvider>,
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    // Preenche atestação compartilhada para habilitar a verificação vinculada no fluxo GGUF
+    const attestationInput = container.querySelector<HTMLTextAreaElement>('#attestation')!;
+    const textareaSetter = Object.getOwnPropertyDescriptor(
+      HTMLTextAreaElement.prototype,
+      'value',
+    )?.set;
+    act(() => {
+      textareaSetter?.call(attestationInput, '{"ok":true}');
+      attestationInput.dispatchEvent(new Event('input', { bubbles: true }));
+      attestationInput.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+
+    // 1) Verifica anúncio de atestação vinculada no fluxo GGUF sem mover foco
+    click(container.querySelector('[data-testid="nav-gguf"]')!);
+    const modelInput = container.querySelector<HTMLInputElement>('#model-path')!;
+    const inputSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+    act(() => {
+      inputSetter?.call(modelInput, '/modelos/arkhe.gguf');
+      modelInput.dispatchEvent(new Event('input', { bubbles: true }));
+      modelInput.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    const ggufForm = container.querySelector<HTMLFormElement>('main form')!;
+    act(() => {
+      ggufForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const verifyLinkedBtn = Array.from(container.querySelectorAll('main button')).find((b) =>
+      b.textContent?.includes('Verificar atestação'),
+    ) as HTMLButtonElement;
+    expect(verifyLinkedBtn).toBeDefined();
+    verifyLinkedBtn.focus();
+    click(verifyLinkedBtn);
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(document.activeElement).toBe(verifyLinkedBtn);
+    const polite = container.querySelector('[data-slot="live-announcer-polite"]');
+    expect(polite?.textContent).toContain('Verificada');
+
+    // 2) Verifica UpdateResultCard anunciando apenas transições de fase (started -> downloading -> finished)
+    click(container.querySelector('[data-testid="nav-updates"]')!);
+    const checkBtn = Array.from(container.querySelectorAll('main button')).find((b) =>
+      b.textContent?.includes('Procurar atualizações'),
+    ) as HTMLButtonElement;
+    click(checkBtn);
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const installBtn = Array.from(container.querySelectorAll('main button')).find((b) =>
+      b.textContent?.includes('Baixar e instalar'),
+    ) as HTMLButtonElement;
+    click(installBtn);
+    const confirmBtn = Array.from(container.querySelectorAll('main button')).find((b) =>
+      b.textContent?.includes('Confirmar instalação'),
+    ) as HTMLButtonElement;
+    click(confirmBtn);
+
+    const phaseStatus = container.querySelector<HTMLElement>(
+      '.app-update__progress-label[role="status"][aria-live="polite"]',
+    );
+    const byteStats = container.querySelector<HTMLElement>('.app-update__progress-stats');
+    expect(phaseStatus).not.toBeNull();
+    expect(byteStats?.closest('[role="status"], [aria-live]')).toBeNull();
+    expect(phaseStatus?.textContent).toContain('Iniciando transferência');
+
+    // Múltiplos ticks de bytes na fase downloading não alteram o texto da região live
+    act(() => {
+      emitProgress?.({ phase: 'downloading', downloaded: 512, total: 2048 });
+    });
+    const downloadingLabel = phaseStatus?.textContent;
+    expect(downloadingLabel).toContain('Baixando atualização');
+    expect(byteStats?.textContent).toContain('512');
+
+    act(() => {
+      emitProgress?.({ phase: 'downloading', downloaded: 1024, total: 2048 });
+    });
+    expect(phaseStatus?.textContent).toBe(downloadingLabel);
+    expect(byteStats?.textContent).toContain('1,0');
+
+    act(() => {
+      emitProgress?.({ phase: 'finished', downloaded: 2048, total: 2048 });
+    });
+    expect(phaseStatus?.textContent).toContain('Concluindo instalação');
+
+    await act(async () => {
+      installDeferred.resolve({ kind: 'installed', update: updateInfo });
+      await installDeferred.promise;
+    });
   });
 });

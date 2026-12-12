@@ -1,9 +1,13 @@
+import axe from 'axe-core';
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { cleanupAll, click, render } from '../../test/render';
+import { LocaleProvider } from '../i18n';
 import { PT_BR } from '../i18n/pt-BR';
+import { TrustRootSelector } from './TrustRootSelector';
 import {
+  BUILT_IN_TRUST_ROOT_PRESETS,
   DEFAULT_PRESET_ID,
   DEV_LOCAL_PRESET_ID,
   OFFICIAL_RELEASE_TRUST_ROOT_JSON,
@@ -422,5 +426,44 @@ describe('Inline TrustRootSelector in legacy verifier form', () => {
       container.querySelector<HTMLSelectElement>('[data-testid="trust-root-profile-select"]')
         ?.value,
     ).toBe(DEFAULT_PRESET_ID);
+  });
+});
+
+describe('TrustRootSelector hidden file input focus exclusion', () => {
+  it('excludes the hidden JSON import input from the keyboard tab order and passes axe-core', async () => {
+    const activeProfile = BUILT_IN_TRUST_ROOT_PRESETS[0];
+    const { container } = render(
+      <LocaleProvider defaultLocale="pt-BR">
+        <TrustRootSelector
+          builtInPresets={BUILT_IN_TRUST_ROOT_PRESETS}
+          customProfiles={[]}
+          activeProfile={activeProfile}
+          trustRootJson={activeProfile.trustRootJson}
+          trustRootInputId="test-trust-root-input"
+          validation={{ ok: true, keyCount: 1, fingerprints: ['abcd…1234'], error: null }}
+          validating={false}
+          storageNotice={null}
+          pendingDropzoneProfile={null}
+          onSelectProfile={vi.fn()}
+          onTrustRootJsonChange={vi.fn()}
+          onCreateProfile={vi.fn()}
+          onRenameProfile={vi.fn()}
+          onUpdateProfileJson={vi.fn()}
+          onDeleteProfile={vi.fn()}
+          onSaveDropzoneProfile={vi.fn()}
+        />
+      </LocaleProvider>,
+    );
+
+    const fileInput = container.querySelector<HTMLInputElement>(
+      '[data-testid="trust-root-import-input"]',
+    );
+    expect(fileInput).not.toBeNull();
+    expect(fileInput?.tabIndex).toBe(-1);
+    expect(fileInput?.getAttribute('aria-hidden')).toBe('true');
+    expect(fileInput?.className).toContain('hidden');
+
+    const results = await axe.run(container);
+    expect(results.violations).toEqual([]);
   });
 });

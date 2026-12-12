@@ -80,6 +80,47 @@ pub trait AgentMemory: Send + Sync {
 
     /// Busca entradas por relevância.
     async fn search(&self, query: &str, limit: usize) -> Vec<MemoryEntry>;
+
+    /// Busca entradas filtradas por uma ou mais [`MemoryLayer`]s, ordenadas por
+    /// relevância descendente.
+    ///
+    /// Se `layers` for vazio, equivale a [`Self::search`]. A implementação
+    /// padrão filtra em memória o resultado de [`Self::search`] para preservar
+    /// compatibilidade com implementadores existentes.
+    async fn search_by_layer(
+        &self,
+        query: &str,
+        layers: &[MemoryLayer],
+        limit: usize,
+    ) -> Vec<MemoryEntry> {
+        if layers.is_empty() {
+            return self.search(query, limit).await;
+        }
+        let expanded_limit = limit.saturating_mul(4).max(limit);
+        self.search(query, expanded_limit)
+            .await
+            .into_iter()
+            .filter(|entry| layers.contains(&entry.layer))
+            .take(limit)
+            .collect()
+    }
+
+    /// Atualiza o `score` de relevância de uma entrada existente, limitado ao
+    /// intervalo `[0.0, 1.0]`.
+    ///
+    /// A implementação padrão busca a entrada via [`Self::get`] e a regrava via
+    /// [`Self::store`], retornando erro se a chave não existir.
+    async fn update_score(&self, key: &str, new_score: f32) -> Result<(), String> {
+        let Some(mut entry) = self.get(key).await else {
+            return Err(format!("memory entry not found: {key}"));
+        };
+        entry.score = if new_score.is_nan() {
+            0.0
+        } else {
+            new_score.clamp(0.0, 1.0)
+        };
+        self.store(entry).await
+    }
 }
 
 /// Memória em memória — útil para testes e desenvolvimento.
@@ -118,15 +159,53 @@ impl AgentMemory for InMemoryAgentMemory {
         let query_lower = query.to_lowercase();
         let mut results: Vec<&MemoryEntry> = store
             .values()
-            .filter(|e| e.value.to_lowercase().contains(&query_lower))
-            .take(limit)
+            .filter(|e| query_lower.is_empty() || e.value.to_lowercase().contains(&query_lower))
             .collect();
         results.sort_by(|a, b| {
             b.score
                 .partial_cmp(&a.score)
                 .unwrap_or(std::cmp::Ordering::Equal)
         });
-        results.into_iter().cloned().collect()
+        results.into_iter().take(limit).cloned().collect()
+    }
+
+    async fn search_by_layer(
+        &self,
+        query: &str,
+        layers: &[MemoryLayer],
+        limit: usize,
+    ) -> Vec<MemoryEntry> {
+        if layers.is_empty() {
+            return self.search(query, limit).await;
+        }
+        let store = self.store.read().await;
+        let query_lower = query.to_lowercase();
+        let mut results: Vec<&MemoryEntry> = store
+            .values()
+            .filter(|e| {
+                layers.contains(&e.layer)
+                    && (query_lower.is_empty() || e.value.to_lowercase().contains(&query_lower))
+            })
+            .collect();
+        results.sort_by(|a, b| {
+            b.score
+                .partial_cmp(&a.score)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+        results.into_iter().take(limit).cloned().collect()
+    }
+
+    async fn update_score(&self, key: &str, new_score: f32) -> Result<(), String> {
+        let mut store = self.store.write().await;
+        let Some(entry) = store.get_mut(key) else {
+            return Err(format!("memory entry not found: {key}"));
+        };
+        entry.score = if new_score.is_nan() {
+            0.0
+        } else {
+            new_score.clamp(0.0, 1.0)
+        };
+        Ok(())
     }
 }
 
@@ -135,11 +214,15 @@ mod tests {
     use super::*;
 
     fn entry(key: &str, value: &str, score: f32) -> MemoryEntry {
+        entry_in_layer(key, value, score, MemoryLayer::Working)
+    }
+
+    fn entry_in_layer(key: &str, value: &str, score: f32, layer: MemoryLayer) -> MemoryEntry {
         MemoryEntry {
             key: key.to_string(),
             value: value.to_string(),
             score,
-            layer: MemoryLayer::Working,
+            layer,
             timestamp: Utc::now(),
         }
     }
@@ -167,5 +250,70 @@ mod tests {
         assert_eq!(hits.len(), 2);
         assert!(hits[0].score >= hits[1].score);
         assert_eq!(mem.search("climate", 1).await.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn search_by_layer_filters_and_orders_descending() {
+        let mem = InMemoryAgentMemory::new();
+        mem.store(entry_in_layer(
+            "w1",
+            "arkhe protocol notes",
+            0.95,
+            MemoryLayer::Working,
+        ))
+        .await
+        .unwrap();
+        mem.store(entry_in_layer(
+            "s1",
+            "arkhe protocol fact",
+            0.7,
+            MemoryLayer::Semantic,
+        ))
+        .await
+        .unwrap();
+        mem.store(entry_in_layer(
+            "p1",
+            "arkhe protocol procedure",
+            0.9,
+            MemoryLayer::Procedural,
+        ))
+        .await
+        .unwrap();
+
+        let semantic_only = mem
+            .search_by_layer("arkhe", &[MemoryLayer::Semantic], 10)
+            .await;
+        assert_eq!(semantic_only.len(), 1);
+        assert_eq!(semantic_only[0].key, "s1");
+
+        let distilled = mem
+            .search_by_layer(
+                "arkhe",
+                &[MemoryLayer::Semantic, MemoryLayer::Procedural],
+                10,
+            )
+            .await;
+        assert_eq!(distilled.len(), 2);
+        assert_eq!(distilled[0].key, "p1");
+        assert_eq!(distilled[1].key, "s1");
+    }
+
+    #[tokio::test]
+    async fn update_score_clamps_and_errors_on_missing_key() {
+        let mem = InMemoryAgentMemory::new();
+        mem.store(entry_in_layer("s1", "fact", 0.8, MemoryLayer::Semantic))
+            .await
+            .unwrap();
+
+        mem.update_score("s1", 0.35).await.unwrap();
+        assert!((mem.get("s1").await.unwrap().score - 0.35).abs() < f32::EPSILON);
+
+        mem.update_score("s1", -5.0).await.unwrap();
+        assert_eq!(mem.get("s1").await.unwrap().score, 0.0);
+
+        mem.update_score("s1", 3.0).await.unwrap();
+        assert_eq!(mem.get("s1").await.unwrap().score, 1.0);
+
+        assert!(mem.update_score("missing", 0.5).await.is_err());
     }
 }

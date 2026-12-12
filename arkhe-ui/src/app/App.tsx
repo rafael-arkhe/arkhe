@@ -1,4 +1,4 @@
-import { Button, LocaleSelector, ThemeToggle, useLocale } from '@arkhe/ui';
+import { Button, LocaleSelector, ThemeToggle, useLiveAnnouncer, useLocale } from '@arkhe/ui';
 import { ArrowLeftRight, KeyRound, ShieldCheck } from 'lucide-react';
 import { useCallback, useRef, useState } from 'react';
 
@@ -15,6 +15,7 @@ type VerifierMode = 'ovb' | 'legacy-json';
 function AppShell() {
   const { catalog } = useLocale();
   const { activeProfile } = useTrustRoots();
+  const { announce } = useLiveAnnouncer();
   const [mode, setMode] = useState<VerifierMode>('ovb');
   const { wasm, onRetryWasm } = useWasmVerifier();
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -44,6 +45,10 @@ function AppShell() {
 
   return (
     <div className="ovb-app">
+      <a className="ovb-skip-link" href="#ovb-main">
+        {catalog.app.ovb.skipToMain}
+      </a>
+
       {/* Top Navigation Bar */}
       <header className="ovb-topbar">
         <div className="ovb-topbar__inner">
@@ -82,7 +87,7 @@ function AppShell() {
               onClick={() => setDrawerOpen(true)}
             >
               <KeyRound size={14} strokeWidth={1.75} aria-hidden="true" />
-              <span>{activeProfile.name}</span>
+              <span>{catalog.trustRoots.topbar.pillLabel(activeProfile.name)}</span>
             </button>
             <span className="ovb-topbar__icon" title={catalog.app.ovb.topbarShieldTitle}>
               <ShieldCheck size={18} strokeWidth={1.75} aria-hidden="true" />
@@ -94,7 +99,7 @@ function AppShell() {
       </header>
 
       {/* Main Workspace */}
-      <main className="ovb-main">
+      <main id="ovb-main" tabIndex={-1} className="ovb-main">
         {/* Page Header */}
         <section className="ovb-header">
           <div className="ovb-header__row">
@@ -164,6 +169,11 @@ function AppShell() {
             initialAttestationJson={VALID_SAMPLE_ATTESTATION_JSON}
             trustRootJson={activeProfile.trustRootJson}
             defaultManualEditorOpen
+            onAnnounceResult={(message) => {
+              if (message) {
+                announce(message, 'polite');
+              }
+            }}
           />
         )}
       </main>

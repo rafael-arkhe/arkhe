@@ -1,4 +1,5 @@
 """Testes do dashboard (Flask) e da segurança (integridade)."""
+
 import sys
 from pathlib import Path
 
@@ -47,22 +48,29 @@ def test_dashboard_status_endpoint(tmp_path, monkeypatch) -> None:
 
     import app as dashboard_app
 
+    token = "test-dashboard-token-status"
+    monkeypatch.setenv("SOPHIA_DASHBOARD_TOKEN", token)
     monkeypatch.chdir(tmp_path)
-    dashboard_app._run_dir = tmp_path
-    dashboard_app.orchestrator = dashboard_app.LocalOrchestrator(
-        state_path=tmp_path / "state.json",
-        ledger_path=tmp_path / "ledger.jsonl",
+    monkeypatch.setattr(dashboard_app, "_run_dir", tmp_path)
+    monkeypatch.setattr(
+        dashboard_app,
+        "orchestrator",
+        dashboard_app.LocalOrchestrator(
+            state_path=tmp_path / "state.json",
+            ledger_path=tmp_path / "ledger.jsonl",
+        ),
     )
     dashboard_app.orchestrator.run_full_cycle()
 
     client = dashboard_app.app.test_client()
-    resp = client.get("/api/status")
+    headers = {"Authorization": f"Bearer {token}"}
+    resp = client.get("/api/status", headers=headers)
     assert resp.status_code == 200
     body = json.loads(resp.data)
     assert "orchestrator" in body
     assert body["orchestrator"]["psi_C"] > 0
 
-    health = client.get("/api/health")
+    health = client.get("/api/health", headers=headers)
     assert health.status_code == 200
     assert json.loads(health.data)["ledger_entries"] >= 1
 
@@ -276,7 +284,9 @@ def test_dashboard_security_headers_and_csp_nonce(tmp_path, monkeypatch) -> None
     assert f'<script nonce="{nonce1.group(1)}">' in resp1.get_data(as_text=True)
     assert f'<script nonce="{nonce2.group(1)}">' in resp2.get_data(as_text=True)
 
-    status_resp = client.get("/api/status")
+    token = "test-dashboard-token-headers"
+    monkeypatch.setenv("SOPHIA_DASHBOARD_TOKEN", token)
+    status_resp = client.get("/api/status", headers={"Authorization": f"Bearer {token}"})
     assert status_resp.status_code == 200
     assert status_resp.headers.get("Content-Security-Policy")
     assert status_resp.headers.get("X-Content-Type-Options") == "nosniff"
@@ -334,9 +344,11 @@ def test_dashboard_xss_payloads_rendered_as_text(tmp_path, monkeypatch) -> None:
     )
     monkeypatch.setattr(dashboard_app, "integrity", mon)
 
+    token = "test-dashboard-token-xss"
+    monkeypatch.setenv("SOPHIA_DASHBOARD_TOKEN", token)
     client = dashboard_app.app.test_client()
     index_resp = client.get("/")
-    status_resp = client.get("/api/status")
+    status_resp = client.get("/api/status", headers={"Authorization": f"Bearer {token}"})
     assert index_resp.status_code == 200
     assert status_resp.status_code == 200
     assert index_resp.headers.get("Content-Security-Policy")
@@ -404,3 +416,189 @@ def test_dashboard_xss_payloads_rendered_as_text(tmp_path, monkeypatch) -> None:
     assert "0" in rendered["edge"]["temporal"]["text"]
     assert "-" in rendered["edge"]["temporal"]["text"]
     assert "-" in rendered["edge"]["security"]["text"]
+
+
+def test_dashboard_defaults_loopback_and_closed_firewall_port(monkeypatch) -> None:
+    import app as dashboard_app
+    import yaml
+    from sophia_local.security.hardening import HardeningRules
+
+    monkeypatch.delenv("SOPHIA_DASHBOARD_HOST", raising=False)
+    monkeypatch.delenv("SOPHIA_DASHBOARD_TOKEN", raising=False)
+    monkeypatch.delenv("SOPHIA_SECRETS_FILE", raising=False)
+    monkeypatch.setattr(dashboard_app, "CONFIG", {})
+
+    assert dashboard_app.DEFAULT_BIND_HOST == "127.0.0.1"
+    assert dashboard_app._resolve_bind_host() == "127.0.0.1"
+
+    config_path = Path(__file__).resolve().parents[1] / "config" / "sophia.yaml"
+    cfg = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+    assert cfg["dashboard"]["host"] == "127.0.0.1"
+    assert 8080 not in cfg["security"]["allowed_ports"]
+
+    rules = HardeningRules()
+    assert 8080 not in rules.allowed_ports
+
+
+def test_dashboard_api_requires_bearer_token_and_redacts_paths(tmp_path, monkeypatch) -> None:
+    import json
+
+    import app as dashboard_app
+    from sophia_local.edge_vision import EdgeVisionClient
+
+    detections_path = tmp_path / "nested" / "edge_detections.json"
+    detections_path.parent.mkdir(parents=True, exist_ok=True)
+    detections_path.write_text(json.dumps({"detections": []}), encoding="utf-8")
+    baseline_path = tmp_path / "nested" / "file_hashes.json"
+
+    monkeypatch.setattr(dashboard_app, "_run_dir", tmp_path)
+    monkeypatch.setattr(dashboard_app, "CONFIG", {})
+    monkeypatch.setattr(
+        dashboard_app,
+        "orchestrator",
+        dashboard_app.LocalOrchestrator(
+            state_path=tmp_path / "state.json",
+            ledger_path=tmp_path / "ledger.jsonl",
+        ),
+    )
+    monkeypatch.setattr(
+        dashboard_app,
+        "vision",
+        EdgeVisionClient(detections_path=detections_path, ttl_s=0.0),
+    )
+    monkeypatch.setattr(
+        dashboard_app,
+        "integrity",
+        IntegrityMonitor(watch_dir=tmp_path, baseline_path=baseline_path),
+    )
+
+    client = dashboard_app.app.test_client()
+
+    # Fail closed when no token is configured at all.
+    monkeypatch.delenv("SOPHIA_DASHBOARD_TOKEN", raising=False)
+    monkeypatch.delenv("SOPHIA_SECRETS_FILE", raising=False)
+    assert client.get("/api/status").status_code == 401
+    assert client.get("/api/health").status_code == 401
+    assert client.get("/api/status", headers={"Authorization": "Bearer anything"}).status_code == 401
+
+    # Configure token via environment variable.
+    secret = "s3cr3t-loopback-token"
+    monkeypatch.setenv("SOPHIA_DASHBOARD_TOKEN", secret)
+
+    unauth_status = client.get("/api/status")
+    assert unauth_status.status_code == 401
+    assert "Bearer" in unauth_status.headers.get("WWW-Authenticate", "")
+    assert client.get("/api/health").status_code == 401
+    assert client.get("/api/status", headers={"Authorization": "Bearer wrong"}).status_code == 401
+    assert client.get("/api/status", headers={"Authorization": f"Basic {secret}"}).status_code == 401
+
+    auth_headers = {"Authorization": f"Bearer {secret}"}
+    ok_status = client.get("/api/status", headers=auth_headers)
+    assert ok_status.status_code == 200
+    payload = json.loads(ok_status.data)
+
+    camera_path = payload["vision"]["camera_path"]
+    baseline = payload["security"]["baseline"]
+    assert camera_path == "edge_detections.json"
+    assert baseline == "file_hashes.json"
+    assert not Path(camera_path).is_absolute()
+    assert not Path(baseline).is_absolute()
+    assert "/" not in camera_path and "\\" not in camera_path
+    assert "/" not in baseline and "\\" not in baseline
+
+    ok_health = client.get("/api/health", headers=auth_headers)
+    assert ok_health.status_code == 200
+
+
+def test_dashboard_token_from_secrets_file(tmp_path, monkeypatch) -> None:
+    import app as dashboard_app
+
+    secrets_file = tmp_path / "secrets.conf"
+    secrets_file.write_text(
+        '# Comentário\nexport SOPHIA_DASHBOARD_TOKEN="file-secret-token"\n',
+        encoding="utf-8",
+    )
+
+    monkeypatch.delenv("SOPHIA_DASHBOARD_TOKEN", raising=False)
+    monkeypatch.setenv("SOPHIA_SECRETS_FILE", str(secrets_file))
+    monkeypatch.setattr(dashboard_app, "CONFIG", {})
+
+    client = dashboard_app.app.test_client()
+    assert client.get("/api/status").status_code == 401
+    resp = client.get("/api/status", headers={"Authorization": "Bearer file-secret-token"})
+    assert resp.status_code == 200
+
+
+def test_dashboard_refuses_non_loopback_bind_without_token(monkeypatch) -> None:
+    import app as dashboard_app
+    import pytest
+
+    monkeypatch.delenv("SOPHIA_DASHBOARD_TOKEN", raising=False)
+    monkeypatch.delenv("SOPHIA_SECRETS_FILE", raising=False)
+    monkeypatch.delenv("SOPHIA_DASHBOARD_HOST", raising=False)
+    monkeypatch.setattr(dashboard_app, "CONFIG", {"dashboard": {"host": "0.0.0.0"}})
+
+    with pytest.raises(RuntimeError, match="SOPHIA_DASHBOARD_TOKEN"):
+        dashboard_app._resolve_bind_host()
+
+    monkeypatch.setenv("SOPHIA_DASHBOARD_TOKEN", "explicit-lan-token")
+    assert dashboard_app._resolve_bind_host() == "0.0.0.0"
+
+
+def test_dashboard_live_http_loopback_auth_proof(tmp_path, monkeypatch) -> None:
+    import json
+    import threading
+    import urllib.error
+    import urllib.request
+
+    import app as dashboard_app
+    from sophia_local.edge_vision import EdgeVisionClient
+    from werkzeug.serving import make_server
+
+    token = "live-proof-token"
+    monkeypatch.setenv("SOPHIA_DASHBOARD_TOKEN", token)
+    monkeypatch.setattr(dashboard_app, "_run_dir", tmp_path)
+    monkeypatch.setattr(
+        dashboard_app,
+        "orchestrator",
+        dashboard_app.LocalOrchestrator(
+            state_path=tmp_path / "state.json",
+            ledger_path=tmp_path / "ledger.jsonl",
+        ),
+    )
+    monkeypatch.setattr(
+        dashboard_app,
+        "vision",
+        EdgeVisionClient(detections_path=tmp_path / "edge_detections.json", ttl_s=0.0),
+    )
+    monkeypatch.setattr(
+        dashboard_app,
+        "integrity",
+        IntegrityMonitor(watch_dir=tmp_path, baseline_path=tmp_path / "file_hashes.json"),
+    )
+
+    server = make_server("127.0.0.1", 0, dashboard_app.app)
+    port = server.server_port
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        req = urllib.request.Request(f"http://127.0.0.1:{port}/api/status", method="GET")
+        try:
+            urllib.request.urlopen(req, timeout=5)
+            raise AssertionError("Expected HTTP 401 Unauthorized without Bearer token")
+        except urllib.error.HTTPError as exc:
+            assert exc.code == 401
+
+        auth_req = urllib.request.Request(
+            f"http://127.0.0.1:{port}/api/status",
+            method="GET",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        with urllib.request.urlopen(auth_req, timeout=5) as resp:
+            assert resp.status == 200
+            data = json.loads(resp.read().decode("utf-8"))
+            assert data["vision"]["camera_path"] == "edge_detections.json"
+            assert data["security"]["baseline"] == "file_hashes.json"
+    finally:
+        server.shutdown()
+        thread.join(timeout=2)
