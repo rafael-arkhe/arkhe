@@ -327,21 +327,43 @@ export const PT_BR: MessageCatalog = {
         passedChecks: number,
         totalChecks: number,
       ) =>
-        `Formato inválido · ${passedPhases}/${totalPhases} fases (${passedChecks}/${totalChecks} passos)`,
-      verdictPolicyFailed: (
+        `Formato de arquivo inválido · ${passedPhases}/${totalPhases} fases (${passedChecks}/${totalChecks} passos)`,
+      verdictPolicyViolation: (
         passedPhases: number,
         totalPhases: number,
         passedChecks: number,
         totalChecks: number,
       ) =>
-        `Falha de política · ${passedPhases}/${totalPhases} fases (${passedChecks}/${totalChecks} passos)`,
+        `Violação de política · ${passedPhases}/${totalPhases} fases (${passedChecks}/${totalChecks} passos)`,
+      verdicts: {
+        verified: {
+          title: 'Pacote verificado',
+          description:
+            'Todas as 10 fases de verificação foram aprovadas. Assinaturas criptográficas, resumos de arquivos e a prova de consistência MMR estão íntegros.',
+        },
+        invalid_format: {
+          title: 'Formato de arquivo inválido (não é adulteração)',
+          description:
+            'Este arquivo não pôde ser lido como um pacote .ovb válido. Verifique se o arquivo está completo e tente carregá-lo novamente.',
+        },
+        policy_violation: {
+          title: 'Violação de política de execução',
+          description:
+            'O arquivo pôde ser lido, mas não atende às regras obrigatórias de política de execução ou ao resumo fixado do verificador.',
+        },
+        integrity_violation: {
+          title: 'Adulteração detectada',
+          description:
+            'Uma ou mais verificações criptográficas falharam. O conteúdo do pacote, as assinaturas ou a prova de consistência MMR não conferem com o manifesto selado.',
+        },
+      },
       phases: {
         zip_parse: '1. Leitura do arquivo ZIP',
         manifest_cbor: '2. Manifesto CBOR',
         mldsa65_signature: '3. Assinatura ML-DSA-65',
         bundle_id: '4. Identificador do pacote (BLAKE3)',
         file_integrity: '5. Integridade de arquivos',
-        wasm_digest: '6. Resumo do módulo fixado',
+        wasm_digest: '6. Resumo fixado do verificador',
         execution_policy: '7. Política de execução',
         afir_receipts: '8. Recibos AFiR',
         mmr_consistency: '9. Prova de consistência MMR',

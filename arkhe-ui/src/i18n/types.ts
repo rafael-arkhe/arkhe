@@ -318,12 +318,30 @@ export interface MessageCatalog {
         passedChecks: number,
         totalChecks: number,
       ) => string;
-      readonly verdictPolicyFailed: (
+      readonly verdictPolicyViolation: (
         passedPhases: number,
         totalPhases: number,
         passedChecks: number,
         totalChecks: number,
       ) => string;
+      readonly verdicts: {
+        readonly verified: {
+          readonly title: string;
+          readonly description: string;
+        };
+        readonly invalid_format: {
+          readonly title: string;
+          readonly description: string;
+        };
+        readonly policy_violation: {
+          readonly title: string;
+          readonly description: string;
+        };
+        readonly integrity_violation: {
+          readonly title: string;
+          readonly description: string;
+        };
+      };
       readonly phases: {
         readonly zip_parse: string;
         readonly manifest_cbor: string;

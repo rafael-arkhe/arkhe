@@ -70,6 +70,7 @@ import { DEV_LOCAL_PRESET_ID, suggestProfileNameFromFilename } from './trust-roo
 import {
   type AttestationReport,
   loadVerify,
+  type OvbVerdictKind,
   type OvbVerificationReport,
   type TrustRootValidation,
   type VerifyApi,
@@ -341,7 +342,6 @@ function AppWorkspace() {
           hint: activeCatalog.errors.verification.unknown.hint,
           rawDetail: '',
         });
-        setOvbDetailsOpen(false);
         return;
       }
       try {
@@ -358,14 +358,12 @@ function AppWorkspace() {
         setIsTamperExpanded(false);
         setOvbReport(null);
         setOvbError(null);
-        setOvbDetailsOpen(false);
         if (wasm.kind === 'ready') {
           runOvbVerification(wasm.api, bytes);
         }
       } catch (error: unknown) {
         if (!mountedRef.current) return;
         setOvbError(mapVerificationError(error, catalogRef.current));
-        setOvbDetailsOpen(false);
       }
     },
     [wasm, runOvbVerification],
@@ -390,7 +388,6 @@ function AppWorkspace() {
       if (file) {
         void loadOvbFile(file);
       }
-      void loadOvbFile(primaryFile);
     },
     [loadOvbFile],
   );
@@ -1402,16 +1399,17 @@ function AppWorkspace() {
                     />
                   </div>
 
+                  {isTampered && (
                     <Button
                       type="button"
-                      variant="destructive"
+                      variant="secondary"
                       className="ovb-btn-full"
                       data-testid="btn-tamper-ovb"
                       disabled={wasm.kind !== 'ready' || ovbVerifying || !hasReceipts}
                       onClick={onSimulateTamper}
                     >
-                      <AlertTriangle size={16} strokeWidth={1.75} aria-hidden="true" />
-                      <span>{catalog.app.ovb.tamperButton}</span>
+                      <RotateCcw size={15} strokeWidth={1.75} aria-hidden="true" />
+                      <span>{catalog.app.ovb.restoreButton}</span>
                     </Button>
 
                     <div className="ovb-disclosure__actions">

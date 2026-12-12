@@ -46,6 +46,7 @@ const REQUIRED_OUTPUTS = [
 const SHA256_HEX_RE = /^[a-f0-9]{64}$/;
 
 const SCRIPT_DIR = import.meta.dirname;
+const UI_ROOT = path.resolve(SCRIPT_DIR, '..');
 const DEFAULT_MANIFEST_PATH = path.join(SCRIPT_DIR, 'wasm-prebuilt.json');
 const REPO_ROOT = path.resolve(SCRIPT_DIR, '..', '..');
 const MONOREPO_DIR = path.join(REPO_ROOT, 'safe-core-monorepo');

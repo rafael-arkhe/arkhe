@@ -325,21 +325,43 @@ export const EN: MessageCatalog = {
         passedChecks: number,
         totalChecks: number,
       ) =>
-        `Invalid format · ${passedPhases}/${totalPhases} phases (${passedChecks}/${totalChecks} checks)`,
-      verdictPolicyFailed: (
+        `Invalid file format · ${passedPhases}/${totalPhases} phases (${passedChecks}/${totalChecks} checks)`,
+      verdictPolicyViolation: (
         passedPhases: number,
         totalPhases: number,
         passedChecks: number,
         totalChecks: number,
       ) =>
         `Policy violation · ${passedPhases}/${totalPhases} phases (${passedChecks}/${totalChecks} checks)`,
+      verdicts: {
+        verified: {
+          title: 'Bundle verified',
+          description:
+            'All 10 verification phases passed. Cryptographic signatures, file digests, and the MMR consistency proof are intact.',
+        },
+        invalid_format: {
+          title: 'Invalid file format (not tampering)',
+          description:
+            'This file could not be read as a valid .ovb archive. Check that the download completed and try loading the file again.',
+        },
+        policy_violation: {
+          title: 'Execution policy violation',
+          description:
+            'This archive was parsed successfully, but it does not satisfy the required runtime digest or execution policy rules.',
+        },
+        integrity_violation: {
+          title: 'Tampering detected',
+          description:
+            'One or more cryptographic checks failed. The bundle contents, signatures, or MMR consistency proof do not match the sealed manifest.',
+        },
+      },
       phases: {
         zip_parse: '1. ZIP archive parsing',
         manifest_cbor: '2. CBOR manifest',
         mldsa65_signature: '3. ML-DSA-65 signature',
         bundle_id: '4. Bundle ID (BLAKE3)',
         file_integrity: '5. File integrity',
-        wasm_digest: '6. Pinned module digest',
+        wasm_digest: '6. Pinned runtime digest',
         execution_policy: '7. Execution policy',
         afir_receipts: '8. AFiR Receipts',
         mmr_consistency: '9. MMR consistency proof',

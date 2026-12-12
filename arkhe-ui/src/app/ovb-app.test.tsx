@@ -14,6 +14,7 @@ import { PT_BR } from '../i18n/pt-BR';
 import { getDemoOvbBytes } from './ovb-demo-fixture';
 import { classifyOvbFailure, loadVerify, type VerifyApi } from './verify-adapter';
 import {
+  classifyOvbFailure,
   type OvbVerificationReport,
   parseOvbReport,
   parseReport,
@@ -76,6 +77,8 @@ vi.mock('./verify-adapter', async (importOriginal) => {
   };
 });
 
+import { LocaleProvider } from '../i18n/LocaleProvider';
+import { LOCALE_STORAGE_KEY } from '../i18n/types';
 import { App } from './App';
 
 function selectFilesOnInput(input: HTMLInputElement, files: File[]): void {
@@ -186,6 +189,7 @@ function makeSyntheticReport(receiptCount: number, ok = true): OvbVerificationRe
 describe('App .ovb verifier workflow (real WASM)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    window.localStorage.removeItem(LOCALE_STORAGE_KEY);
     overrideVerifyOvbBundle = null;
     overrideTamperOvbReceiptByte = null;
   });
@@ -268,6 +272,11 @@ describe('App .ovb verifier workflow (real WASM)', () => {
       return badge?.textContent?.includes('Adulteração detectada · 6/10 fases') ?? false;
     });
 
+    const tamperBanner = container.querySelector('[data-testid="ovb-verdict-banner"]');
+    expect(tamperBanner?.getAttribute('data-verdict-kind')).toBe('integrity_violation');
+    expect(tamperBanner?.className).toContain('ovb-verdict-banner--error');
+    expect(tamperBanner?.textContent).toContain('Adulteração detectada');
+
     const tamperVerdict = container.querySelector('[data-testid="ovb-overall-verdict"]');
     expect(tamperVerdict?.className).toContain('ovb-pill--error');
     expect(tamperVerdict?.getAttribute('data-verdict')).toBe('tampering');
@@ -344,7 +353,11 @@ describe('App .ovb verifier workflow (real WASM)', () => {
     };
     overrideTamperOvbReceiptByte = tamperSpy;
 
-    const { container } = render(<App />);
+    const { container } = render(
+      <LocaleProvider>
+        <App />
+      </LocaleProvider>,
+    );
 
     await waitForCondition(() => {
       const status = container.querySelector('[data-testid="wasm-status-badge"]');
@@ -410,7 +423,11 @@ describe('App .ovb verifier workflow (real WASM)', () => {
     overrideVerifyOvbBundle = async () => makeSyntheticReport(0, true);
     overrideTamperOvbReceiptByte = tamperSpy;
 
-    const { container } = render(<App />);
+    const { container } = render(
+      <LocaleProvider>
+        <App />
+      </LocaleProvider>,
+    );
 
     await waitForCondition(() => {
       const status = container.querySelector('[data-testid="wasm-status-badge"]');
@@ -445,7 +462,11 @@ describe('App .ovb verifier workflow (real WASM)', () => {
   });
 
   it('preserves secondary legacy JSON attestation tab', async () => {
-    const { container } = render(<App />);
+    const { container } = render(
+      <LocaleProvider>
+        <App />
+      </LocaleProvider>,
+    );
 
     await waitForCondition(() => {
       const status = container.querySelector('[data-testid="wasm-status-badge"]');
