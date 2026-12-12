@@ -151,7 +151,10 @@ jobs:
         run: npm run typecheck
 
       - name: Testes unitários + cobertura
-        run: npx vitest run --coverage
+        run: npm run test:coverage
+
+      - name: Build de produção da aplicação
+        run: npm run build:app
 
       # Testes de stories via @storybook/addon-vitest — BLOQUEADO.
       # `@storybook/addon-vitest@10.6.0` declara peer `vitest: ^3.0.0 || ^4.0.0`,

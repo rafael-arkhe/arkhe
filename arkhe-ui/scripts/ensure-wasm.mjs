@@ -47,6 +47,8 @@ const SCRIPT_DIR = import.meta.dirname;
 const DEFAULT_MANIFEST_PATH = path.join(SCRIPT_DIR, 'wasm-prebuilt.json');
 const REPO_ROOT = path.resolve(SCRIPT_DIR, '..', '..');
 const MONOREPO_DIR = path.join(REPO_ROOT, 'safe-core-monorepo');
+const WORKSPACE_CARGO_TOML_PATH = path.join(MONOREPO_DIR, 'Cargo.toml');
+const WORKSPACE_CARGO_LOCK_PATH = path.join(MONOREPO_DIR, 'Cargo.lock');
 const CRATE_DIR = path.join(MONOREPO_DIR, 'crates', CRATE_NAME);
 const CARGO_TOML_PATH = path.join(CRATE_DIR, 'Cargo.toml');
 const CRATE_SRC_DIR = path.join(CRATE_DIR, 'src');
@@ -88,10 +90,27 @@ export function isPkgWebUpToDate(pkgWebDir = PKG_WEB_DIR) {
     return false;
   }
 
-  const newestInput = Math.max(
-    statSync(CARGO_TOML_PATH).mtimeMs,
-    newestMtimeInDir(CRATE_SRC_DIR),
-  );
+  let newestInput = 0;
+  for (const workspaceFile of [WORKSPACE_CARGO_TOML_PATH, WORKSPACE_CARGO_LOCK_PATH]) {
+    if (existsSync(workspaceFile)) {
+      newestInput = Math.max(newestInput, statSync(workspaceFile).mtimeMs);
+    }
+  }
+
+  for (const crateDir of collectWorkspaceCrateDirs(CRATE_DIR)) {
+    const manifestPath = path.join(crateDir, 'Cargo.toml');
+    if (existsSync(manifestPath)) {
+      newestInput = Math.max(newestInput, statSync(manifestPath).mtimeMs);
+    }
+    const buildScriptPath = path.join(crateDir, 'build.rs');
+    if (existsSync(buildScriptPath)) {
+      newestInput = Math.max(newestInput, statSync(buildScriptPath).mtimeMs);
+    }
+    const srcDir = path.join(crateDir, 'src');
+    if (existsSync(srcDir)) {
+      newestInput = Math.max(newestInput, newestMtimeInDir(srcDir));
+    }
+  }
 
   return oldestOutput >= newestInput;
 }

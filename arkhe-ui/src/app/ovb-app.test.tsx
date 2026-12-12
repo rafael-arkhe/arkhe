@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import initWasm, {
   tamper_ovb_receipt_byte,
-  validate_trust_root_json,
+  validate_trust_root,
   verify_attestation,
   verify_ovb_bundle,
 } from '../../../safe-core-monorepo/crates/arkhe-verify-wasm/pkg-web/arkhe_verify_wasm';
@@ -49,7 +49,7 @@ vi.mock('./verify-adapter', async (importOriginal) => {
         verifyAttestation: async (attestationJson: string, trustRootJson: string) =>
           parseReport(verify_attestation(attestationJson, trustRootJson)),
         validateTrustRoot: async (trustRootJson: string) =>
-          parseTrustRootValidation(validate_trust_root_json(trustRootJson)),
+          parseTrustRootValidation(validate_trust_root(trustRootJson)),
         verifyOvbBundle: async (bundleBytes: Uint8Array) =>
           overrideVerifyOvbBundle
             ? overrideVerifyOvbBundle(bundleBytes)
