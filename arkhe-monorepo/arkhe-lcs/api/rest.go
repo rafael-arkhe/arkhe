@@ -9,6 +9,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strconv"
 	"time"
@@ -85,6 +86,10 @@ func (s *GMLCServer) VectorHandler(w http.ResponseWriter, r *http.Request) {
 		v, err := strconv.Atoi(q)
 		if err != nil {
 			writeErr(w, http.StatusBadRequest, "invalid n")
+			return
+		}
+		if v < 1 || v > udm.MaxAuthVectors {
+			writeErr(w, http.StatusBadRequest, fmt.Sprintf("n must be between 1 and %d", udm.MaxAuthVectors))
 			return
 		}
 		n = v

@@ -120,6 +120,10 @@ func (c *NudmSDMClient) GetAMData(ctx context.Context, supi string, plmnId *Plmn
 	}
 	defer resp.Body.Close()
 
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("UDM GetAMData returned %d", resp.StatusCode)
+	}
+
 	var amData AccessAndMobilitySubscriptionData
 	if err := json.NewDecoder(resp.Body).Decode(&amData); err != nil {
 		return nil, err

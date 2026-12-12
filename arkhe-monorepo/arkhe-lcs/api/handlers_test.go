@@ -14,24 +14,24 @@ import (
 	"arkhe-lcs/internal/udm"
 )
 
-type spyUDMClient struct {
+type validationSpyUDMClient struct {
 	calls atomic.Int32
 }
 
-func (s *spyUDMClient) GetSubscriberData(ctx context.Context, imsi string) (udm.SubscriberData, error) {
+func (s *validationSpyUDMClient) GetSubscriberData(ctx context.Context, imsi string) (udm.SubscriberData, error) {
 	s.calls.Add(1)
 	return udm.SubscriberData{IMSI: imsi, Source: "spy"}, nil
 }
 
-func (s *spyUDMClient) AuthenticationInformation(ctx context.Context, imsi, snName string, numVectors int) ([]udm.AuthVector, error) {
+func (s *validationSpyUDMClient) AuthenticationInformation(ctx context.Context, imsi, snName string, numVectors int) ([]udm.AuthVector, error) {
 	s.calls.Add(1)
 	return []udm.AuthVector{{Rand: "r1", Source: "spy"}}, nil
 }
 
-func (s *spyUDMClient) Name() string { return "spy" }
+func (s *validationSpyUDMClient) Name() string { return "spy" }
 
 func TestGMLCServerSubscriberAndVectorHandlerValidation(t *testing.T) {
-	spy := &spyUDMClient{}
+	spy := &validationSpyUDMClient{}
 	srv := NewGMLCServer(spy)
 
 	// Valid numeric IMSI and imsi- prefixed IMSI succeed.

@@ -191,3 +191,49 @@ func TestHTTP2ClientAuthenticationInformationValidation(t *testing.T) {
 		t.Errorf("expected 0 outbound HTTP requests for malformed IMSIs, got %d", calls.Load()-callsBefore)
 	}
 }
+
+func TestLocalAuthVectorsClamped(t *testing.T) {
+	store := hss.NewStore()
+	store.Seed(hss.Subscriber{IMSI: "001010000000001"})
+	c := NewLocal(store)
+
+	tests := []struct {
+		name       string
+		numVectors int
+		wantLen    int
+	}{
+		{name: "zero clamped to 1", numVectors: 0, wantLen: 1},
+		{name: "negative clamped to 1", numVectors: -5, wantLen: 1},
+		{name: "at max allowed", numVectors: MaxAuthVectors, wantLen: MaxAuthVectors},
+		{name: "above max clamped", numVectors: 10000, wantLen: MaxAuthVectors},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			vecs, err := c.AuthenticationInformation(context.Background(), "001010000000001", "5g:mnc001.mcc001", tc.numVectors)
+			if err != nil {
+				t.Fatalf("AuthenticationInformation(%d): %v", tc.numVectors, err)
+			}
+			if len(vecs) != tc.wantLen {
+				t.Fatalf("AuthenticationInformation(%d): got %d vectors, want %d", tc.numVectors, len(vecs), tc.wantLen)
+			}
+		})
+	}
+}
+
+func TestBridgeFallbackClampsAuthVectors(t *testing.T) {
+	store := hss.NewStore()
+	store.Seed(hss.Subscriber{IMSI: "001010000000001"})
+	b := NewBridge(failingClient{}, NewLocal(store))
+
+	vecs, err := b.AuthenticationInformation(context.Background(), "001010000000001", "5g:mnc001.mcc001", 10000)
+	if err != nil {
+		t.Fatalf("AuthenticationInformation: %v", err)
+	}
+	if len(vecs) != MaxAuthVectors {
+		t.Fatalf("got %d vectors, want %d", len(vecs), MaxAuthVectors)
+	}
+	if vecs[0].Source != "local-fallback" {
+		t.Errorf("source: got %q, want %q", vecs[0].Source, "local-fallback")
+	}
+}
