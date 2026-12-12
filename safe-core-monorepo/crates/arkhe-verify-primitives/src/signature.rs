@@ -40,6 +40,12 @@ pub const FIPS204_CTX_RFC0002_V1: &[u8] = b"arkhe-rfc0002-v1";
 /// Canonical FIPS 204 context for Arkhe C2PA claim signatures.
 pub const FIPS204_CTX_C2PA_CLAIM_V1: &[u8] = b"arkhe-c2pa-claim-v1";
 
+/// Canonical FIPS 204 context for Arkhe RBB v3 evidence checkpoint envelopes.
+pub const FIPS204_CTX_RBB_EVIDENCE_V3: &[u8] = b"ARKHE_RBB_EVIDENCE_V3";
+
+/// Canonical FIPS 204 context for Arkhe RBB v1 witness attestation votes.
+pub const FIPS204_CTX_RBB_ATTEST_V1: &[u8] = b"ARKHE_RBB_ATTEST_V1";
+
 /// Canonical registry of NIST FIPS 204 domain-separation contexts accepted
 /// across Arkhe verification and signing crates.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -56,6 +62,10 @@ pub enum Fips204Context {
     Rfc0002V1,
     /// `b"arkhe-c2pa-claim-v1"` — Arkhe C2PA claim signatures.
     C2paClaimV1,
+    /// `b"ARKHE_RBB_EVIDENCE_V3"` — Arkhe RBB v3 checkpoint envelopes.
+    RbbEvidenceV3,
+    /// `b"ARKHE_RBB_ATTEST_V1"` — Arkhe RBB v1 witness attestation votes.
+    RbbAttestV1,
 }
 
 impl Fips204Context {
@@ -67,6 +77,8 @@ impl Fips204Context {
         Self::AfirV2,
         Self::Rfc0002V1,
         Self::C2paClaimV1,
+        Self::RbbEvidenceV3,
+        Self::RbbAttestV1,
     ];
 
     /// Raw context bytes passed to FIPS 204 `ML-DSA.Sign` / `ML-DSA.Verify`.
@@ -78,6 +90,8 @@ impl Fips204Context {
             Self::AfirV2 => FIPS204_CTX_AFIR_V2,
             Self::Rfc0002V1 => FIPS204_CTX_RFC0002_V1,
             Self::C2paClaimV1 => FIPS204_CTX_C2PA_CLAIM_V1,
+            Self::RbbEvidenceV3 => FIPS204_CTX_RBB_EVIDENCE_V3,
+            Self::RbbAttestV1 => FIPS204_CTX_RBB_ATTEST_V1,
         }
     }
 
@@ -90,6 +104,8 @@ impl Fips204Context {
             Self::AfirV2 => "arkhe-afir-v2",
             Self::Rfc0002V1 => "arkhe-rfc0002-v1",
             Self::C2paClaimV1 => "arkhe-c2pa-claim-v1",
+            Self::RbbEvidenceV3 => "ARKHE_RBB_EVIDENCE_V3",
+            Self::RbbAttestV1 => "ARKHE_RBB_ATTEST_V1",
         }
     }
 
@@ -102,6 +118,8 @@ impl Fips204Context {
             FIPS204_CTX_AFIR_V2 => Some(Self::AfirV2),
             FIPS204_CTX_RFC0002_V1 => Some(Self::Rfc0002V1),
             FIPS204_CTX_C2PA_CLAIM_V1 => Some(Self::C2paClaimV1),
+            FIPS204_CTX_RBB_EVIDENCE_V3 => Some(Self::RbbEvidenceV3),
+            FIPS204_CTX_RBB_ATTEST_V1 => Some(Self::RbbAttestV1),
             _ => None,
         }
     }
