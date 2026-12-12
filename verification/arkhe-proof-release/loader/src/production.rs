@@ -30,7 +30,9 @@ impl ReleaseTrust {
         identity: String,
         expected_hash: String,
     ) -> Result<Self, VerifyError> {
-        if sha256_hex(root_json.as_bytes()) != capture.root_sha256 || identity.contains('*') || !identity.starts_with("https://github.com/rafael-arkhe/arkhe/.github/workflows/build-verify-wasm.yml@refs/heads/") {
+        let valid_identity = identity.starts_with("https://github.com/rafael-arkhe/arkhe/.github/workflows/build-verify-wasm.yml@refs/heads/")
+            || identity.starts_with("https://github.com/rafael-arkhe/arkhe/.github/workflows/build-verify-wasm.yml@refs/tags/");
+        if sha256_hex(root_json.as_bytes()) != capture.root_sha256 || identity.contains('*') || !valid_identity {
             return Err(VerifyError::Configuration("mismatched trusted capture or unexpected exact workflow identity".into()));
         }
         let root = TrustedRoot::from_json(root_json)

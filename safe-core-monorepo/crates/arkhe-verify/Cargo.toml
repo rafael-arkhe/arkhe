@@ -49,6 +49,8 @@ ed25519-dalek = { workspace = true }
 # core. O `base64` entra só aqui, para os testes montarem fixtures — o core
 # expõe o decodificador, não o codificador.
 base64 = "0.22"
+fips204 = { version = "0.4", default-features = false, features = ["ml-dsa-65"] }
+arkhe-tee = { path = "../arkhe-tee" }
 
 [lints]
 workspace = true

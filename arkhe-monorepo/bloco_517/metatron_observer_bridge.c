@@ -59,7 +59,7 @@ void ObservadorPrimordial_Observe(ObservadorPrimordial *obs,
 /*
  * Converte o estado do cubo no CoherenceState REAL e observa.
  * phi_c  = handover (|psi[0]|^2 / ||psi||^2) — alimenta Gap-1 (0.577350..0.999900);
- * phi_delta = 1 - phi_c (fronteira de coerencia);
+ * phi_delta = 1.0 (denominador canonico de coherence.h);
  * ratio = handover (escala [0,1]);
  * entropy = 1 - ratio.
  * time_ms: carimbo fornecido pelo chamador (nao derivado de clock interno).
@@ -70,11 +70,11 @@ bool ObservadorPrimordial_UpdateFromMetatron(ObservadorPrimordial *obs,
                                              unsigned long long time_ms) {
     if (!obs || !psi) return false;
     double phi_c = metatron_handover(psi);
-    if (phi_c < 0.0) phi_c = 0.0;
+    if (!isfinite(phi_c) || phi_c < 0.0) phi_c = 0.0;
     if (phi_c > 1.0) phi_c = 1.0;
     CoherenceState coh;
     coh.phi_c = phi_c;
-    coh.phi_delta = 1.0 - phi_c;
+    coh.phi_delta = 1.0;
     coh.ratio = phi_c;
     coh.entropy = 1.0 - phi_c;
     ObservadorPrimordial_Observe(obs, &coh, time_ms);
@@ -97,8 +97,8 @@ int main(void) {
     for (int i = 0; i < METATRON_N; i++) psi[i] = ((double)((i * 11) % 7) - 3.0) / 21.0;
     if (!ObservadorPrimordial_UpdateFromMetatron(&obs, psi, 255.0, 2000ull)) return 1;
     printf("[MBR] phi_c     = %.6f  (estado misto esperado em [0,1])\n", obs.last_phi_c);
-    printf("[MBR] phi_delta = %.6f  phi_delta+phi_c = %.6f (contrato [0,1])\n",
-           obs.last_phi_c, 1.0 - obs.last_phi_c, 1.0);
+    printf("[MBR] phi_delta = %.6f  ratio = %.6f (contrato coherence.h)\n",
+           1.0, obs.last_phi_c);
 
     int fail = (obs.last_phi_c < 0.0 || obs.last_phi_c > 1.0) ? 1 : 0;
     printf("[MBR] %s\n", fail ? "FAIL" : "ALL CHECKS PASS");
