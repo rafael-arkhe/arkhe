@@ -7,6 +7,10 @@ on:
     branches: [main]
   workflow_dispatch:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 
@@ -32,7 +36,7 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
 
   arkhe-monorepo-lint-format:
-    name: arkhe-monorepo (fmt + clippy)
+    name: arkhe-monorepo (fmt + clippy + test)
     runs-on: ubuntu-latest
     timeout-minutes: 45
     defaults:
@@ -46,7 +50,13 @@ jobs:
         uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           components: rustfmt, clippy
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: arkhe-monorepo -> target
       - name: Check formatting
         run: cargo fmt --all -- --check
       - name: Run Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Run workspace tests
+        run: cargo test --workspace --no-fail-fast

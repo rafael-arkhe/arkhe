@@ -23,7 +23,7 @@ Workflows de CI: `.github/workflows/docs-hygiene.yml` e hook local `ptbr-hygiene
 
 Ambos os workspaces Rust definem regras compartilhadas de formatação em `rustfmt.toml` e políticas de lint via `[workspace.lints]` no `Cargo.toml` raiz (herdadas por todos os membros via `[lints] workspace = true`).
 
-O workflow do GitHub Actions `.github/workflows/rust-lint-format.yml` exige formatação e verificações do Clippy em todo pull request e push para `main`. O workflow `.github/workflows/safe-core-monorepo.yml` compila e testa com avisos estritos do compilador (`RUSTFLAGS="-D warnings"`).
+O workflow do GitHub Actions `.github/workflows/rust-lint-format.yml` exige formatação e verificações do Clippy em todo pull request e push para `main`, além de executar `cargo test --workspace --no-fail-fast` em `arkhe-monorepo`. O workflow `.github/workflows/safe-core-monorepo.yml` compila e testa com avisos estritos do compilador (`RUSTFLAGS="-D warnings"`).
 
 ### Comandos Locais de Lint, Formatação e Testes
 
@@ -43,7 +43,7 @@ RUSTFLAGS="-D warnings" cargo test --workspace --no-fail-fast
 cd arkhe-monorepo
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
-cargo test -p arkhe-vss -p arkhe-pacts -p arkhe-stark -p arkhe-crypto
+cargo test --workspace --no-fail-fast
 ```
 
 ### `git blame` para Commits de Formatação de Baseline
@@ -95,6 +95,25 @@ npm run format
 ```
 
 Nota: `npm run typecheck` valida tanto `arkhe-ui/tsconfig.json` quanto `arkhe-ui/tsconfig.node.json`. A verificação de `tsconfig.json` exige o artefato `pkg-web` de `arkhe-verify-wasm` compilado a partir de `safe-core-monorepo` (veja `.github/workflows/arkhe-ui-ci.yml`).
+
+### Testes Rust do Tauri (`arkhe-ui/src-tauri`)
+
+O job `tauri-tests` em `.github/workflows/arkhe-ui-ci.yml` executa a suíte de testes Rust do casco Tauri. No Linux, instale primeiro as dependências nativas do Tauri (`libwebkit2gtk-4.1-dev`, `libgtk-3-dev`, `libayatana-appindicator3-dev`, `librsvg2-dev` e `patchelf`):
+
+```bash
+cd arkhe-ui/src-tauri
+cargo test
+```
+
+## Contratos Solidity (`arkhe-allo`)
+
+Workflow de CI: `.github/workflows/arkhe-allo.yml` (acionado em alterações de `arkhe-allo/**`). Requer Foundry (`forge`) e os contratos OpenZeppelin 5.x em `arkhe-allo/lib/@openzeppelin/contracts` (mapeados em `arkhe-allo/foundry.toml`):
+
+```bash
+cd arkhe-allo
+forge build
+forge test -vvv
+```
 
 ## Guardrails de Python (`arkhe-test/`, `tools/scripts/`)
 
@@ -297,7 +316,7 @@ python -m pytest
 
 ### 9. Testes Python Raiz (`root-python`)
 
-Workflow de CI: `.github/workflows/root-python-tests.yml` (dependências centrais de `pyproject.toml`; suítes opcionais de ML rodam em um job de matriz isolado não bloqueante).
+Workflow de CI: `.github/workflows/root-python-tests.yml` (dependências centrais de `pyproject.toml`; suítes opcionais de ML e suítes estendidas rodam em jobs isolados não bloqueantes).
 
 ```bash
 pip install "numpy>=1.24" "pyyaml>=6.0" pytest
@@ -328,4 +347,42 @@ python -m pytest \
   tests/test_plastic_zkagi_v5.py \
   tests/test_wormgraph_50.py \
   tests/test_zkagi_pipeline.py
+```
+
+Suítes estendidas de nível superior em `tests/test_*.py` (não bloqueantes, excluindo os 14 arquivos de `core-tests` e os 6 arquivos de `optional-ml-tests`):
+
+```bash
+python3 - <<'PY'
+import subprocess, sys
+from pathlib import Path
+
+excluded = {
+    "tests/test_arkhe_stack.py",
+    "tests/test_cathedral_auto_canon.py",
+    "tests/test_cathedral_universal_arch_1093.py",
+    "tests/test_cathedral_windows.py",
+    "tests/test_memory_hierarchy_cathedral.py",
+    "tests/test_noetic_resonance.py",
+    "tests/test_orchestrator_v5.py",
+    "tests/test_orchestrator_v5_1.py",
+    "tests/test_post_cathedral_internet.py",
+    "tests/test_rsi_autonomous_1092.py",
+    "tests/test_substrate_1077_goose_mcp.py",
+    "tests/test_substrate_1078_antigravity_mcp.py",
+    "tests/test_universal_mind.py",
+    "tests/test_vector_theosis_1091_1.py",
+    "tests/test_arkhe_rsi_jax.py",
+    "tests/test_cathedral_integration_full.py",
+    "tests/test_dkes_ntt.py",
+    "tests/test_plastic_zkagi_v5.py",
+    "tests/test_wormgraph_50.py",
+    "tests/test_zkagi_pipeline.py",
+}
+extended = sorted(
+    p.as_posix()
+    for p in Path("tests").glob("test_*.py")
+    if p.is_file() and p.as_posix() not in excluded
+)
+sys.exit(subprocess.run([sys.executable, "-m", "pytest", *extended]).returncode)
+PY
 ```
