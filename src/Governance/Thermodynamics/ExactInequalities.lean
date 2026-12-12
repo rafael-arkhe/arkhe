@@ -1,11 +1,8 @@
 -- =============================================================================
--- ExactInequalities.lean — Núcleo formal da Termodinâmica de Informação (BLOCO 485)
+-- ExactInequalities.lean — Núcleo formal executável de Termodinâmica (BLOCO 485)
 -- Catedral OS (invariantes: Gap-1, Loopseal-3)
--- Status: VERIFIED (`import Init` apenas, zero `sorry`, zero axiomas customizados).
---
--- Sem campos `Prop` embutidos: o limite de Landauer e a monotonicidade do ledger
--- são verificados por funções executáveis que espelham `thermodynamics_kernel.c`
--- e `thermodynamics_simulator.py`, com teoremas de solidez provados.
+-- Status: VERIFIED (`import Init` apenas, zero `sorry`, zero axiomas customizados,
+--   zero campos `Prop` embutidos).
 -- =============================================================================
 
 import Init
@@ -13,132 +10,97 @@ import Init
 namespace Thermodynamics
 
 /- ---------------------------------------------------------------------------
-   1. TIPOS E FUNÇÕES EXECUTÁVEIS (espelham thermodynamics_kernel.c / _simulator.py)
+   1. TIPOS DO CONTRATO (dados puros, sem campos Prop embutidos)
 ---------------------------------------------------------------------------- -/
 
-structure WorkStep where
-  energyCut : Nat        -- corte de energia dedicado à etapa
-  bitsErased : Nat       -- bits apagados na etapa (unidades do ledger Landauer)
-deriving Repr, BEq
+structure Workbench where
+  energyCut : Nat   -- corte de energia dedicado à etapa
+  bitsErased : Nat  -- bits apagados na etapa (Landauer: energyCut ≥ bitsErased)
+deriving DecidableEq, Repr
 
-structure ThermoLedger where
-  steps : List WorkStep
-  totalEnergy : Nat
-  totalBits : Nat
-  landauerBreach : Bool
-deriving Repr, BEq
+/-- Predicado formal do limite de Landauer (2ª lei). -/
+def ValidWorkbench (w : Workbench) : Prop :=
+  w.energyCut ≥ w.bitsErased
 
-/-- Validador executável da 2ª lei (Landauer) para uma etapa individual:
-    `energyCut ≥ bitsErased`. -/
-def validateStep (s : WorkStep) : Bool :=
-  decide (s.bitsErased ≤ s.energyCut)
-
-/-- Ledger vazio inicial. -/
-def emptyLedger : ThermoLedger :=
-  { steps := [], totalEnergy := 0, totalBits := 0, landauerBreach := false }
-
-/-- Acumula uma etapa no ledger (espelho de `thermo_add` em `thermodynamics_kernel.c`). -/
-def addStep (l : ThermoLedger) (s : WorkStep) : ThermoLedger :=
-  { steps := l.steps ++ [s]
-    totalEnergy := l.totalEnergy + s.energyCut
-    totalBits := l.totalBits + s.bitsErased
-    landauerBreach := l.landauerBreach || !validateStep s }
-
-/-- Soma acumulada dos cortes de energia (Loopseal-3). -/
-def cumulativeCuts (steps : List WorkStep) : Nat :=
-  (steps.map WorkStep.energyCut).sum
-
-/-- Soma acumulada dos bits apagados. -/
-def cumulativeBits (steps : List WorkStep) : Nat :=
-  (steps.map WorkStep.bitsErased).sum
-
-/-- Validador executável do ledger completo: sem violação de Landauer, totais
-    consistentes com a lista de etapas e `totalBits ≤ totalEnergy`. -/
-def validateLedger (l : ThermoLedger) : Bool :=
-  !l.landauerBreach &&
-  decide (l.totalEnergy = cumulativeCuts l.steps) &&
-  decide (l.totalBits = cumulativeBits l.steps) &&
-  decide (l.totalBits ≤ l.totalEnergy)
+/-- Ledger acumulado dos cortes (Loopseal-3: rastro completo por etapa). -/
+def cumulativeCuts (steps : List Nat) : Nat := steps.sum
 
 /- ---------------------------------------------------------------------------
-   2. TEOREMAS DE SOLIDEZ E CONSERVAÇÃO
+   2. VALIDADORES EXECUTÁVEIS E PONTOS DE ENTRADA C (`@[export]`)
 ---------------------------------------------------------------------------- -/
 
-/-- Solidez do validador de etapa: `validateStep s = true` implica `s.energyCut ≥ s.bitsErased`. -/
-theorem landauer_erasure_cost (s : WorkStep) (hv : validateStep s = true) :
-    s.energyCut ≥ s.bitsErased := by
-  unfold validateStep at hv
-  simp only [decide_eq_true_eq] at hv
-  exact hv
+def validateLandauer (w : Workbench) : Bool :=
+  decide (w.bitsErased ≤ w.energyCut)
 
-/-- Toda violação de Landauer (`energyCut < bitsErased`) é sinalizada por `addStep`. -/
-theorem addStep_detects_breach (l : ThermoLedger) (s : WorkStep)
-    (hb : s.energyCut < s.bitsErased) :
-    (addStep l s).landauerBreach = true := by
-  unfold addStep validateStep
-  have hfalse : decide (s.bitsErased ≤ s.energyCut) = false := by
-    simp only [decide_eq_false_iff_not]
-    omega
-  simp [hfalse]
+/-- Verifica 2ª lei (Landauer): `energy_cut ≥ bits_erased`. -/
+@[export arkhe_thermo_validate_landauer]
+def validateLandauerC (energy_cut bits_erased : UInt64) : Bool :=
+  bits_erased ≤ energy_cut
 
-/-- Lema auxiliar: `cumulativeCuts` é aditiva ao anexar uma etapa na cauda. -/
-theorem cumulativeCuts_append_singleton (steps : List WorkStep) (s : WorkStep) :
-    cumulativeCuts (steps ++ [s]) = cumulativeCuts steps + s.energyCut := by
-  unfold cumulativeCuts
-  simp [List.map_append, List.sum_append]
+/-- Verifica acumulação monotônica sem overflow em `uint64_t`:
+    `prev_total + energy_cut ≥ prev_total`. -/
+@[export arkhe_thermo_validate_monotonic_step]
+def validateMonotonicStepC (prev_total energy_cut : UInt64) : Bool :=
+  prev_total ≤ prev_total + energy_cut
 
-/-- Lema auxiliar: `cumulativeBits` é aditiva ao anexar uma etapa na cauda. -/
-theorem cumulativeBits_append_singleton (steps : List WorkStep) (s : WorkStep) :
-    cumulativeBits (steps ++ [s]) = cumulativeBits steps + s.bitsErased := by
-  unfold cumulativeBits
-  simp [List.map_append, List.sum_append]
+/-- Corolário aritmético em `uint64_t`: sem overflow na soma e `(a + b) / 2 ≤ a + b`. -/
+@[export arkhe_thermo_mean_div_le_self]
+def meanDivLeSelfC (a b : UInt64) : Bool :=
+  let sum := a + b
+  (a ≤ sum) && (sum / 2 ≤ sum)
 
-/-- Teorema central: anexar uma etapa válida a um ledger válido preserva `validateLedger = true`. -/
-theorem addStep_preserves_valid (l : ThermoLedger) (s : WorkStep)
-    (hl : validateLedger l = true)
-    (hs : validateStep s = true) :
-    validateLedger (addStep l s) = true := by
-  unfold validateLedger at hl
-  simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at hl
-  rcases hl with ⟨⟨⟨hnoBreach, hE⟩, hB⟩, hLE⟩
-  have hStep : s.bitsErased ≤ s.energyCut := landauer_erasure_cost s hs
-  unfold validateLedger addStep
-  simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq]
-  refine ⟨⟨⟨?_, ?_⟩, ?_⟩, ?_⟩
-  · simp [hnoBreach, hs]
-  · rw [cumulativeCuts_append_singleton, hE]
-  · rw [cumulativeBits_append_singleton, hB]
-  · exact Nat.add_le_add hLE hStep
+/- ---------------------------------------------------------------------------
+   3. TEOREMAS DE CORREÇÃO (SOUNDNESS) E DESIGUALDADES EXATAS
+---------------------------------------------------------------------------- -/
 
-/-- Monotonicidade do ledger: adicionar uma etapa nunca diminui a energia acumulada. -/
-theorem addStep_energy_monotone (l : ThermoLedger) (s : WorkStep) :
-    l.totalEnergy ≤ (addStep l s).totalEnergy := by
-  unfold addStep
-  exact Nat.le_add_right l.totalEnergy s.energyCut
+theorem validateLandauer_sound (w : Workbench) :
+    validateLandauer w = true ↔ ValidWorkbench w := by
+  unfold validateLandauer ValidWorkbench
+  simp [decide_eq_true_eq]
 
-/-- Monotonicidade da soma ao concatenar listas de cortes. -/
+theorem validateLandauerC_sound (energy_cut bits_erased : UInt64) :
+    validateLandauerC energy_cut bits_erased = true ↔
+      bits_erased.toNat ≤ energy_cut.toNat := by
+  unfold validateLandauerC
+  simp [UInt64.le_iff_toNat_le]
+
+theorem validateMonotonicStepC_sound (prev_total energy_cut : UInt64) :
+    validateMonotonicStepC prev_total energy_cut = true ↔
+      prev_total.toNat + energy_cut.toNat < UInt64.size := by
+  unfold validateMonotonicStepC
+  simp only [decide_eq_true_eq, UInt64.le_iff_toNat_le, UInt64.toNat_add]
+  have hp : prev_total.toNat < 2 ^ 64 := prev_total.toBitVec.isLt
+  have he : energy_cut.toNat < 2 ^ 64 := energy_cut.toBitVec.isLt
+  have hsize : UInt64.size = 2 ^ 64 := rfl
+  rw [hsize]
+  omega
+
+theorem landauer_erasure_cost (w : Workbench) (hv : validateLandauer w = true) :
+    w.energyCut ≥ w.bitsErased :=
+  (validateLandauer_sound w).mp hv
+
+theorem energy_cut_nonneg (w : Workbench) : 0 ≤ w.energyCut :=
+  Nat.zero_le w.energyCut
+
+theorem bits_erased_nonneg (w : Workbench) : 0 ≤ w.bitsErased :=
+  Nat.zero_le w.bitsErased
+
+theorem cumulative_cuts_nonneg (steps : List Nat) : 0 ≤ cumulativeCuts steps :=
+  Nat.zero_le (cumulativeCuts steps)
+
 theorem ledger_monotone (xs ys : List Nat) :
-    xs.sum ≤ (xs ++ ys).sum := by
+    cumulativeCuts xs ≤ cumulativeCuts (xs ++ ys) := by
+  unfold cumulativeCuts
   rw [List.sum_append]
   exact Nat.le_add_right xs.sum ys.sum
 
-/-- Corolário aritmético exato (espelha `thermo_mean_div_le_self` em `thermodynamics_kernel.c`):
-    `(a + b) / 2 ≤ a + b`. -/
-theorem mean_div_le_self (a b : Nat) : (a + b) / 2 ≤ a + b := by
-  exact Nat.div_le_self (a + b) 2
+theorem mean_div_le_self (a b : Nat) : (a + b) / 2 ≤ a + b :=
+  Nat.div_le_self (a + b) 2
 
-/- ---------------------------------------------------------------------------
-   3. TESTEMUNHAS CONSTRUTIVAS
----------------------------------------------------------------------------- -/
+def sampleWorkbench : Workbench :=
+  { energyCut := 8, bitsErased := 4 }
 
-def sampleWorkStep : WorkStep where
-  energyCut := 64
-  bitsErased := 32
-
-theorem empty_ledger_valid : validateLedger emptyLedger = true := by
-  decide
-
-theorem sample_step_valid : validateStep sampleWorkStep = true := by
+theorem sample_workbench_valid : validateLandauer sampleWorkbench = true := by
   decide
 
 end Thermodynamics

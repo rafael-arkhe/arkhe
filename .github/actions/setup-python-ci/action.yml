@@ -1,0 +1,56 @@
+name: Setup Python CI
+description: >-
+  Installs Python and optionally uv with built-in dependency caching
+  (actions/setup-python pip cache or astral-sh/setup-uv enable-cache).
+
+inputs:
+  python-version:
+    description: "Python version to install (e.g. '3.11', '3.12')"
+    required: false
+    default: "3.11"
+  use-uv:
+    description: "Install uv via astral-sh/setup-uv with built-in caching"
+    required: false
+    default: "false"
+  uv-version:
+    description: "Optional uv version passed to astral-sh/setup-uv"
+    required: false
+    default: ""
+  cache:
+    description: >-
+      Package manager cache for actions/setup-python ('pip', 'pipenv', 'poetry', or '' to disable).
+      Ignored when use-uv is 'true'.
+    required: false
+    default: "pip"
+  cache-dependency-path:
+    description: >-
+      Dependency manifest or lockfile path/glob used as cache key for
+      actions/setup-python (cache-dependency-path) or astral-sh/setup-uv (cache-dependency-glob).
+    required: false
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - name: Setup Python (with pip/package cache)
+      if: ${{ inputs.use-uv != 'true' }}
+      uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+      with:
+        python-version: ${{ inputs.python-version }}
+        cache: ${{ inputs.cache }}
+        cache-dependency-path: ${{ inputs.cache-dependency-path }}
+
+    - name: Setup Python (without pip cache when using uv)
+      if: ${{ inputs.use-uv == 'true' }}
+      uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+      with:
+        python-version: ${{ inputs.python-version }}
+
+    - name: Setup uv with built-in cache
+      if: ${{ inputs.use-uv == 'true' }}
+      uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+      with:
+        version: ${{ inputs.uv-version }}
+        python-version: ${{ inputs.python-version }}
+        enable-cache: true
+        cache-dependency-glob: ${{ inputs.cache-dependency-path || '**/uv.lock' }}

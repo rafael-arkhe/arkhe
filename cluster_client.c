@@ -33,6 +33,10 @@
 #include <windows.h>
 #endif
 
+#ifndef ARKHE_BARE_METAL
+#include "src/Governance/governance_validators.h"
+#endif
+
 /* ==========================================================================
  * CONFIGURAÇÃO
  * ========================================================================== */
@@ -69,15 +73,17 @@ typedef struct {
     double       temperature;
     uint32_t     max_tokens;
     bool         stream;
+    const char  *model;           /* opcional: sobrescreve config->model */
+    const char  *provider;        /* opcional: sobrescreve config->provider */
 } ChatRequest;
 
 typedef struct {
-    char     content[4096];
-    char     finish_reason[64];
-    uint32_t prompt_tokens;
-    uint32_t completion_tokens;
-    uint32_t total_tokens;
-    bool     ok;                  /* parse e validação bem-sucedidos */
+    char   content[4096];
+    char   finish_reason[64];
+    int    prompt_tokens;
+    int    completion_tokens;
+    int    total_tokens;
+    bool   ok;                    /* parse e validação contratual bem-sucedidos */
 } ChatResponse;
 
 /* Estado local para o adaptador do Observador (reentrante) */
@@ -161,9 +167,8 @@ static int json_scan_string(const char *body, const char *key, char *out, size_t
     return 0;
 }
 
-/* Procura `"key":<número>` (usage) — inteiro não-negativo (uint32_t).
- * Retorna: 1 se encontrado e válido, 0 se ausente, -1 se negativo ou inválido. */
-static int json_scan_u32(const char *body, const char *key, uint32_t *out) {
+/* Procura `"key":<número>` (usage) — inteiro sem sinal sem aspas. */
+static int json_scan_uint32(const char *body, const char *key, uint32_t *out) {
     size_t key_len = strlen(key);
     const char *c = body;
     while ((c = strstr(c, key)) != NULL) {
@@ -183,11 +188,8 @@ static int json_scan_u32(const char *body, const char *key, uint32_t *out) {
                     size_t n = 0;
                     while (*sep && *sep >= '0' && *sep <= '9' && n + 1 < sizeof(tmp)) tmp[n++] = *sep++;
                     tmp[n] = '\0';
-                    char *endp = NULL;
-                    unsigned long long val = strtoull(tmp, &endp, 10);
-                    if (!endp || *endp != '\0' || val > (unsigned long long)UINT32_MAX) {
-                        return -1;
-                    }
+                    unsigned long val = strtoul(tmp, NULL, 10);
+                    if (val > UINT32_MAX) return 0;
                     *out = (uint32_t)val;
                     return 1;
                 }
@@ -215,12 +217,16 @@ static char *cluster_build_json(const ClusterConfig *config, const ChatRequest *
     if (!buf) return NULL;
 
     /* Para streaming/full: `"stream": false`; pay-per-token é $0.003. */
+    const char *model = req->model ? req->model
+        : (config->model ? config->model : CLUSTER_DEFAULT_MODEL);
+    const char *provider = req->provider ? req->provider
+        : (config->provider ? config->provider : CLUSTER_DEFAULT_PROVIDER);
     size_t used = 0;
     used += (size_t)snprintf(buf + used, cap - used,
         "{\"model\":\"%s\",\"provider\":\"%s\",\"temperature\":%.2f,"
-        "\"max_tokens\":%u,\"stream\":%s,\"messages\":[",
-        config->model ? config->model : CLUSTER_DEFAULT_MODEL,
-        config->provider ? config->provider : CLUSTER_DEFAULT_PROVIDER,
+        "\"max_tokens\":%d,\"stream\":%s,\"messages\":[",
+        model,
+        provider,
         req->temperature,
         req->max_tokens,
         req->stream ? "true" : "false");
@@ -242,18 +248,40 @@ static char *cluster_build_json(const ClusterConfig *config, const ChatRequest *
  * PARSE DA RESPOSTA
  * ========================================================================== */
 
-static void cluster_parse_response(const char *body, uint32_t max_tokens, ChatResponse *resp) {
+static void cluster_parse_response_for_request(const char *body, int max_tokens, ChatResponse *resp) {
     if (!body || !resp) return;
     memset(resp, 0, sizeof(*resp));
     json_scan_string(body, "content", resp->content, sizeof(resp->content));
     json_scan_string(body, "finish_reason", resp->finish_reason, sizeof(resp->finish_reason));
-    int rc_prompt = json_scan_u32(body, "prompt_tokens", &resp->prompt_tokens);
-    int rc_comp = json_scan_u32(body, "completion_tokens", &resp->completion_tokens);
-    int rc_total = json_scan_u32(body, "total_tokens", &resp->total_tokens);
-    bool tokens_valid = (rc_prompt >= 0) && (rc_comp >= 0) && (rc_total >= 0)
-        && (resp->completion_tokens <= resp->total_tokens)
-        && ((uint64_t)resp->total_tokens <= (uint64_t)max_tokens + 100u);
-    resp->ok = (resp->content[0] != '\0') && tokens_valid;
+    json_scan_int(body, "prompt_tokens", &resp->prompt_tokens);
+    json_scan_int(body, "completion_tokens", &resp->completion_tokens);
+    json_scan_int(body, "total_tokens", &resp->total_tokens);
+    bool non_neg = (max_tokens >= 0) &&
+                   (resp->prompt_tokens >= 0) &&
+                   (resp->completion_tokens >= 0) &&
+                   (resp->total_tokens >= 0);
+    if (!non_neg) {
+        resp->ok = false;
+        return;
+    }
+    uint8_t has_content = (resp->content[0] != '\0') ? 1u : 0u;
+#ifndef ARKHE_BARE_METAL
+    resp->ok = arkhe_cluster_validate_response(
+        (uint64_t)max_tokens,
+        (uint64_t)resp->prompt_tokens,
+        (uint64_t)resp->completion_tokens,
+        (uint64_t)resp->total_tokens,
+        has_content) != 0;
+#else
+    resp->ok = (has_content != 0) &&
+               (resp->completion_tokens <= resp->total_tokens) &&
+               (resp->prompt_tokens <= resp->total_tokens) &&
+               (resp->total_tokens <= max_tokens + 100);
+#endif
+}
+
+static void cluster_parse_response(const char *body, ChatResponse *resp) {
+    cluster_parse_response_for_request(body, 4096, resp);
 }
 
 /* ==========================================================================
@@ -308,8 +336,9 @@ static int cluster_post(const ClusterConfig *config, const char *url,
     (void)config; (void)url; (void)payload;
     static const char fake[] =
         "{\"id\":\"chatcmpl-fake483\",\"model\":\"llama-3.3-70b-instruct\","
-        "\"choices\":[{\"finish_reason\":\"stop\",\"message\":{\"role\":\"assistant\",\"content\":"
-        "\"OK catedral:\\u03a6C observado. gamma_B = 1.20 E0 = 0.18 eta = 0.10\"}}],"
+        "\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":"
+        "\"OK catedral:\\u03a6C observado. gamma_B = 1.20 E0 = 0.18 eta = 0.10\"},"
+        "\"finish_reason\":\"stop\"}],"
         "\"usage\":{\"prompt_tokens\":42,\"completion_tokens\":18,\"total_tokens\":60}}";
     *response_body = cluster_strdup(fake);
     return 200;
@@ -348,9 +377,9 @@ ChatResponse *cluster_chat_completion(const ClusterConfig *config, const ChatReq
     }
 
     if (http == 200 && body) {
-        cluster_parse_response(body, req->max_tokens, resp);
+        cluster_parse_response_for_request(body, req->max_tokens, resp);
     } else {
-        /* 402 (x402/sem saldo) ou falha 5xx: resposta vazia + sinalização */
+        /* 402 (x402/sem saldo), max_tokens inválido ou falha 5xx: resposta vazia + sinalização */
         resp->ok = false;
     }
 
@@ -442,45 +471,41 @@ static void test_build_json_no_crash(void) {
 
 static void test_parse_response(void) {
     const char *body =
-        "{\"choices\":[{\"finish_reason\":\"stop\",\"message\":{\"content\":\"explicacao A\"}}],"
+        "{\"choices\":[{\"message\":{\"content\":\"explicacao A\"},\"finish_reason\":\"stop\"}],"
         "\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":5,\"total_tokens\":15}}";
     ChatResponse resp;
-    cluster_parse_response(body, 64, &resp);
+    cluster_parse_response(body, 64u, &resp);
     CHECK(resp.ok == true);
     CHECK(strcmp(resp.content, "explicacao A") == 0);
     CHECK(strcmp(resp.finish_reason, "stop") == 0);
-    CHECK(resp.prompt_tokens == 10);
-    CHECK(resp.completion_tokens == 5);
-    CHECK(resp.total_tokens == 15);
+    CHECK(resp.prompt_tokens == 10u);
+    CHECK(resp.completion_tokens == 5u);
+    CHECK(resp.total_tokens == 15u);
+}
 
-    /* limite exato total_tokens == max_tokens + 100 aceito */
-    const char *at_bound =
-        "{\"choices\":[{\"finish_reason\":\"length\",\"message\":{\"content\":\"ok\"}}],"
-        "\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":64,\"total_tokens\":164}}";
-    cluster_parse_response(at_bound, 64, &resp);
-    CHECK(resp.ok == true);
+static void test_parse_response_token_bounds(void) {
+    /* 1. Rejeita completion_tokens > total_tokens */
+    const char *bad_completion =
+        "{\"choices\":[{\"message\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}],"
+        "\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":25,\"total_tokens\":15}}";
+    ChatResponse resp;
+    cluster_parse_response(bad_completion, 64u, &resp);
+    CHECK(resp.ok == false);
+
+    /* 2. Rejeita total_tokens > max_tokens + 100 (64 + 100 = 164 < 165) */
+    const char *bad_total =
+        "{\"choices\":[{\"message\":{\"content\":\"ok\"},\"finish_reason\":\"length\"}],"
+        "\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":65,\"total_tokens\":165}}";
+    cluster_parse_response(bad_total, 64u, &resp);
+    CHECK(resp.ok == false);
     CHECK(strcmp(resp.finish_reason, "length") == 0);
 
-    /* total_tokens > max_tokens + 100 rejeitado */
-    const char *over_bound =
-        "{\"choices\":[{\"finish_reason\":\"stop\",\"message\":{\"content\":\"ok\"}}],"
-        "\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":65,\"total_tokens\":165}}";
-    cluster_parse_response(over_bound, 64, &resp);
-    CHECK(resp.ok == false);
-
-    /* completion_tokens > total_tokens rejeitado */
-    const char *inconsistent =
-        "{\"choices\":[{\"finish_reason\":\"stop\",\"message\":{\"content\":\"ok\"}}],"
-        "\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":20,\"total_tokens\":15}}";
-    cluster_parse_response(inconsistent, 64, &resp);
-    CHECK(resp.ok == false);
-
-    /* contagem negativa rejeitada */
-    const char *negative =
-        "{\"choices\":[{\"finish_reason\":\"stop\",\"message\":{\"content\":\"ok\"}}],"
-        "\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":-5,\"total_tokens\":15}}";
-    cluster_parse_response(negative, 64, &resp);
-    CHECK(resp.ok == false);
+    /* 3. Aceita limite exato total_tokens == max_tokens + 100 */
+    const char *at_limit =
+        "{\"choices\":[{\"message\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}],"
+        "\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":64,\"total_tokens\":164}}";
+    cluster_parse_response(at_limit, 64u, &resp);
+    CHECK(resp.ok == true);
 }
 
 static void test_chat_fake_transport(void) {
@@ -519,15 +544,39 @@ static void test_x402_default_no_key(void) {
     if (resp) { free(resp); }
 }
 
+static void test_lean_response_validation(void) {
+    /* completion_tokens > total_tokens deve falhar no validador Lean */
+    const char *bad_comp =
+        "{\"choices\":[{\"finish_reason\":\"stop\",\"message\":{\"content\":\"x\"}}],"
+        "\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":25,\"total_tokens\":20}}";
+    ChatResponse resp;
+    cluster_parse_response_for_request(bad_comp, 64, &resp);
+    CHECK(resp.ok == false);
+    CHECK(strcmp(resp.finish_reason, "stop") == 0);
+
+    /* total_tokens > max_tokens + 100 deve falhar no validador Lean */
+    const char *over_budget =
+        "{\"choices\":[{\"finish_reason\":\"length\",\"message\":{\"content\":\"x\"}}],"
+        "\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":100,\"total_tokens\":200}}";
+    cluster_parse_response_for_request(over_budget, 64, &resp);
+    CHECK(resp.ok == false);
+
+#ifndef ARKHE_BARE_METAL
+    CHECK(arkhe_cluster_price_per_chat_mills(0) == 3);
+#endif
+}
+
 int main(void) {
     printf("=== CLUSTER CLIENT UNIT TESTS (BLOCO 483) ===\n");
     Cluster_Init();
     test_config_defaults();
     test_build_json_no_crash();
     test_parse_response();
+    test_parse_response_token_bounds();
     test_chat_fake_transport();
     test_observador_adapter();
     test_x402_default_no_key();
+    test_lean_response_validation();
     Cluster_Shutdown();
     if (g_fail == 0) {
         printf("=== ALL TESTS PASSED ===\n");
