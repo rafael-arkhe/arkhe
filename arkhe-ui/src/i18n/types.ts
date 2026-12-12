@@ -118,6 +118,71 @@ export interface MessageCatalog {
         readonly lede: string;
       };
     };
+    readonly desktop: {
+      readonly brandTitle: string;
+      readonly versionLabel: string;
+      readonly railFooter: string;
+      readonly activeTrustRootEyebrow: string;
+      readonly switchProfileButton: string;
+      readonly clearButton: string;
+      readonly cancelButton: string;
+      readonly staleBadge: string;
+      readonly copyButton: string;
+      readonly copiedButton: string;
+      readonly copyAriaLabel: (label: string) => string;
+      readonly copiedAnnouncement: (label: string) => string;
+      readonly inspectionCancelled: string;
+      readonly updateCancelled: string;
+      readonly verificationTabs: {
+        readonly attestation: string;
+        readonly modelAttestation: string;
+        readonly ovb: string;
+        readonly modelAttestationUnavailableNote: string;
+      };
+      readonly modelAttestation: {
+        readonly pathLabel: string;
+        readonly pathPlaceholder: string;
+        readonly reportTitle: string;
+        readonly headerCheck: string;
+        readonly linkCheck: string;
+        readonly pipelineCheck: string;
+        readonly declaredDigest: string;
+        readonly failedTitle: string;
+        readonly unavailableTitle: string;
+        readonly unavailableDescription: string;
+        readonly verifyLinkedButton: string;
+        readonly linkedSummaryPrefix: string;
+        readonly pipelineStagesCount: (passed: number, total: number) => string;
+      };
+      readonly ggufPicker: {
+        readonly browseButton: string;
+        readonly dropTitle: string;
+        readonly dropSubtitle: string;
+        readonly dropActive: string;
+        readonly selectedBadge: string;
+      };
+      readonly trustRootUi: {
+        readonly sectionLabel: string;
+        readonly validKeysCount: (count: number) => string;
+        readonly emptyError: string;
+        readonly invalidError: (detail: string | null) => string;
+        readonly saveProfileButton: string;
+        readonly renameButton: string;
+        readonly deleteButton: string;
+        readonly importButton: string;
+        readonly importInputAriaLabel: string;
+        readonly exportButton: string;
+        readonly profileNamePlaceholder: string;
+        readonly saveConfirmButton: string;
+        readonly renameConfirmButton: string;
+      };
+      readonly validation: {
+        readonly attestationEmpty: string;
+        readonly attestationInvalidJson: string;
+        readonly trustRootEmpty: string;
+        readonly trustRootInvalidJson: string;
+      };
+    };
     readonly header: {
       readonly title: string;
       readonly lede: string;
@@ -193,8 +258,6 @@ export interface MessageCatalog {
       readonly submitButton: string;
       readonly inspectingHint: string;
       readonly chooseFileButton: string;
-      readonly dropzoneTitle: string;
-      readonly dropzoneSubtitle: string;
       readonly copyDigestLabel: string;
       readonly copiedDigestLabel: string;
       readonly copyDigestAnnouncement: string;

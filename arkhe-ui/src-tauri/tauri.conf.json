@@ -4,10 +4,10 @@
   "version": "0.2.3",
   "identifier": "org.arkhe-os.arkhe",
   "build": {
-    "beforeDevCommand": "npm run dev:app",
+    "beforeDevCommand": "npm run dev:desktop",
     "devUrl": "http://localhost:5173",
-    "beforeBuildCommand": "npm run build:app",
-    "frontendDist": "../dist-app"
+    "beforeBuildCommand": "npm run build:desktop",
+    "frontendDist": "../dist-desktop"
   },
   "app": {
     "windows": [

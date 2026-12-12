@@ -1,0 +1,582 @@
+import { Badge, Button, FileDropzone, IconButton, Textarea, useLocale } from '@arkhe/ui';
+import { ChevronDown, ChevronRight, X } from 'lucide-react';
+import {
+  type FormEvent,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+
+import { type MappedError, mapVerificationError } from '../error-mapper';
+import {
+  type AttachedFileMeta,
+  formatFileSize,
+  parseIntakeFiles,
+  roleLabel,
+} from '../intake-parser';
+import {
+  canTamperAttestationJson,
+  tamperAttestationJson,
+  VALID_SAMPLE_ATTESTATION_JSON,
+  VALID_SAMPLE_TRUST_ROOT_JSON,
+} from '../sample-fixtures';
+import type { AttestationReport, VerifyApi } from '../verify-adapter';
+import { IndeterminateProgress, Spinner, TechnicalDetails, type WasmState } from './shared-ui';
+
+export interface LegacyAttestationPanelProps {
+  wasm: WasmState;
+  /** Initial value for attestation JSON when uncontrolled (defaults to empty string). */
+  initialAttestationJson?: string;
+  /** Initial value for trust root JSON when uncontrolled (defaults to empty string). */
+  initialTrustRootJson?: string;
+  /** Optional controlled attestation JSON (used by DesktopApp to preserve state across tabs). */
+  attestationJson?: string;
+  onAttestationJsonChange?: (value: string) => void;
+  /** Optional controlled trust root JSON (used by DesktopApp with TrustRootStore). */
+  trustRootJson?: string;
+  onTrustRootJsonChange?: (value: string) => void;
+  /** External trust root validation error (e.g., from WASM validateTrustRoot in DesktopApp). */
+  externalTrustRootError?: string | null;
+  /** Optional slot rendered above the manual editor (e.g., DesktopApp Trust Root profile bar). */
+  trustRootProfilesSlot?: ReactNode;
+  /** Optional slot rendered at the top of the card (e.g., DesktopApp verification mode tabs). */
+  headerSlot?: ReactNode;
+  /** Whether the manual JSON editor starts expanded (default: false). */
+  defaultManualEditorOpen?: boolean;
+  /** Callback to announce verification results in a polite live region. */
+  onAnnounceResult?: (announcement: string) => void;
+}
+
+export function LegacyAttestationPanel({
+  wasm,
+  initialAttestationJson = '',
+  initialTrustRootJson = '',
+  attestationJson: controlledAttestation,
+  onAttestationJsonChange,
+  trustRootJson: controlledTrustRoot,
+  onTrustRootJsonChange,
+  externalTrustRootError = null,
+  trustRootProfilesSlot,
+  headerSlot,
+  defaultManualEditorOpen = false,
+  onAnnounceResult,
+}: LegacyAttestationPanelProps) {
+  const { catalog } = useLocale();
+  const catalogRef = useRef(catalog);
+  catalogRef.current = catalog;
+
+  const [uncontrolledAttestation, setUncontrolledAttestation] = useState(initialAttestationJson);
+  const [uncontrolledTrustRoot, setUncontrolledTrustRoot] = useState(initialTrustRootJson);
+
+  const attestationJson = controlledAttestation ?? uncontrolledAttestation;
+  const trustRootJson = controlledTrustRoot ?? uncontrolledTrustRoot;
+
+  const setAttestationJson = useCallback(
+    (next: string) => {
+      if (onAttestationJsonChange) {
+        onAttestationJsonChange(next);
+      } else {
+        setUncontrolledAttestation(next);
+      }
+    },
+    [onAttestationJsonChange],
+  );
+
+  const setTrustRootJson = useCallback(
+    (next: string) => {
+      if (onTrustRootJsonChange) {
+        onTrustRootJsonChange(next);
+      } else {
+        setUncontrolledTrustRoot(next);
+      }
+    },
+    [onTrustRootJsonChange],
+  );
+
+  const [manualEditorOpen, setManualEditorOpen] = useState(defaultManualEditorOpen);
+  const [attachedFiles, setAttachedFiles] = useState<AttachedFileMeta[]>([]);
+  const [intakeErrors, setIntakeErrors] = useState<string[]>([]);
+  const [intakeAnnouncement, setIntakeAnnouncement] = useState('');
+  const [verifying, setVerifying] = useState(false);
+  const [report, setReport] = useState<AttestationReport | null>(null);
+  const [reportInputsSnapshot, setReportInputsSnapshot] = useState<{
+    attestation: string;
+    trustRoot: string;
+  } | null>(null);
+  const [failure, setFailure] = useState<MappedError | null>(null);
+
+  const [attestationTouched, setAttestationTouched] = useState(false);
+  const [trustRootTouched, setTrustRootTouched] = useState(false);
+
+  const mountedRef = useRef(true);
+  const seqRef = useRef(0);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const legacyStages = useMemo(
+    () =>
+      [
+        { key: 'sha256', label: catalog.app.reportCard.stages.sha256 },
+        { key: 'signature', label: catalog.app.reportCard.stages.signature },
+        { key: 'inclusion', label: catalog.app.reportCard.stages.inclusion },
+        { key: 'quorum', label: catalog.app.reportCard.stages.quorum },
+      ] as const,
+    [catalog],
+  );
+
+  const attestationValidationError = useMemo(() => {
+    if (attestationJson.trim() === '') {
+      return catalog.app.desktop.validation.attestationEmpty;
+    }
+    try {
+      JSON.parse(attestationJson);
+      return null;
+    } catch {
+      return catalog.app.desktop.validation.attestationInvalidJson;
+    }
+  }, [attestationJson, catalog]);
+
+  const trustRootValidationError = useMemo(() => {
+    if (externalTrustRootError) return externalTrustRootError;
+    if (trustRootJson.trim() === '') {
+      return catalog.app.desktop.validation.trustRootEmpty;
+    }
+    try {
+      JSON.parse(trustRootJson);
+      return null;
+    } catch {
+      return catalog.app.desktop.validation.trustRootInvalidJson;
+    }
+  }, [trustRootJson, externalTrustRootError, catalog]);
+
+  const showAttestationError = attestationTouched && attestationValidationError !== null;
+  const showTrustRootError =
+    (trustRootTouched || externalTrustRootError !== null) && trustRootValidationError !== null;
+
+  const isReportStale =
+    report !== null &&
+    reportInputsSnapshot !== null &&
+    (reportInputsSnapshot.attestation !== attestationJson ||
+      reportInputsSnapshot.trustRoot !== trustRootJson);
+
+  const canSubmit =
+    wasm.kind === 'ready' &&
+    !verifying &&
+    attestationJson.trim() !== '' &&
+    trustRootJson.trim() !== '' &&
+    externalTrustRootError === null &&
+    trustRootValidationError === null;
+
+  const runVerification = useCallback(
+    (api: VerifyApi, nextAttestation: string, nextTrustRoot: string) => {
+      const seq = ++seqRef.current;
+      const handleSuccess = (nextReport: AttestationReport) => {
+        if (!mountedRef.current || seqRef.current !== seq) return;
+        setReport(nextReport);
+        setReportInputsSnapshot({
+          attestation: nextAttestation,
+          trustRoot: nextTrustRoot,
+        });
+        setFailure(null);
+        setVerifying(false);
+
+        if (onAnnounceResult) {
+          const c = catalogRef.current;
+          const stageValues = [
+            nextReport.sha256,
+            nextReport.signature,
+            nextReport.inclusion,
+            nextReport.quorum,
+          ];
+          const failedCount = stageValues.filter((v) => !v).length;
+          const verdict = nextReport.ok
+            ? c.app.reportCard.verdicts.verified
+            : failedCount === stageValues.length
+              ? c.app.reportCard.verdicts.error
+              : c.app.reportCard.verdicts.partial;
+          const detail = nextReport.ok
+            ? c.app.reportCard.allStagesPassed
+            : c.app.reportCard.stagesFailed(failedCount, stageValues.length);
+          onAnnounceResult(`${c.app.reportCard.title}: ${verdict}. ${detail}`);
+        }
+      };
+
+      const handleError = (error: unknown) => {
+        if (!mountedRef.current || seqRef.current !== seq) return;
+        setReport(null);
+        setReportInputsSnapshot(null);
+        setFailure(mapVerificationError(error, catalogRef.current));
+        setVerifying(false);
+        onAnnounceResult?.('');
+      };
+
+      setVerifying(true);
+      setFailure(null);
+      try {
+        const result = api.verifyAttestation(nextAttestation, nextTrustRoot) as
+          | AttestationReport
+          | Promise<AttestationReport>;
+        if (result && typeof (result as Promise<AttestationReport>).then === 'function') {
+          void (result as Promise<AttestationReport>).then(handleSuccess, handleError);
+        } else {
+          handleSuccess(result as AttestationReport);
+        }
+      } catch (error: unknown) {
+        handleError(error);
+      }
+    },
+    [onAnnounceResult],
+  );
+
+  const onFilesSelected = useCallback(
+    (files: File[]) => {
+      const activeCatalog = catalogRef.current;
+      void parseIntakeFiles(files, activeCatalog).then((result) => {
+        if (!mountedRef.current) return;
+        if (result.attestationJson !== undefined) {
+          setAttestationJson(result.attestationJson);
+        }
+        if (result.trustRootJson !== undefined) {
+          setTrustRootJson(result.trustRootJson);
+        }
+        if (result.attached.length > 0) {
+          setAttachedFiles(result.attached);
+          const summary = result.attached
+            .map((item) =>
+              activeCatalog.app.attestationForm.fileLoadedAnnouncement(
+                item.name,
+                roleLabel(item.role, activeCatalog),
+              ),
+            )
+            .join('; ');
+          setIntakeAnnouncement(`${summary}.`);
+        } else if (result.errors.length > 0) {
+          setIntakeAnnouncement(activeCatalog.app.attestationForm.noValidFileAnnouncement);
+        }
+        setIntakeErrors(result.errors);
+      });
+    },
+    [setAttestationJson, setTrustRootJson],
+  );
+
+  const onRemoveFile = useCallback(
+    (file: AttachedFileMeta) => {
+      setAttachedFiles((prev) => prev.filter((item) => item.id !== file.id));
+      if (file.role === 'attestation' || file.role === 'bundle') {
+        setAttestationJson('');
+      }
+      if (file.role === 'trust-root' || file.role === 'bundle') {
+        setTrustRootJson('');
+      }
+      setIntakeAnnouncement(
+        catalogRef.current.app.attestationForm.fileRemovedAnnouncement(file.name),
+      );
+    },
+    [setAttestationJson, setTrustRootJson],
+  );
+
+  const onSubmit = useCallback(
+    (event: FormEvent<HTMLFormElement>) => {
+      event.preventDefault();
+      if (!canSubmit || wasm.kind !== 'ready') return;
+      runVerification(wasm.api, attestationJson, trustRootJson);
+    },
+    [canSubmit, wasm, attestationJson, trustRootJson, runVerification],
+  );
+
+  const onLoadSample = useCallback(() => {
+    setAttestationJson(VALID_SAMPLE_ATTESTATION_JSON);
+    setTrustRootJson(VALID_SAMPLE_TRUST_ROOT_JSON);
+    setFailure(null);
+    if (wasm.kind === 'ready' && !verifying) {
+      runVerification(wasm.api, VALID_SAMPLE_ATTESTATION_JSON, VALID_SAMPLE_TRUST_ROOT_JSON);
+    }
+  }, [wasm, verifying, setAttestationJson, setTrustRootJson, runVerification]);
+
+  const onTamperSample = useCallback(() => {
+    if (wasm.kind !== 'ready' || verifying) return;
+    const base =
+      attestationJson.trim() !== '' && canTamperAttestationJson(attestationJson)
+        ? attestationJson
+        : VALID_SAMPLE_ATTESTATION_JSON;
+    const nextTrustRoot =
+      trustRootJson.trim() !== '' &&
+      attestationJson.trim() !== '' &&
+      canTamperAttestationJson(attestationJson)
+        ? trustRootJson
+        : VALID_SAMPLE_TRUST_ROOT_JSON;
+    const tampered = tamperAttestationJson(base);
+    setAttestationJson(tampered);
+    setTrustRootJson(nextTrustRoot);
+    setFailure(null);
+    runVerification(wasm.api, tampered, nextTrustRoot);
+  }, [
+    wasm,
+    verifying,
+    attestationJson,
+    trustRootJson,
+    setAttestationJson,
+    setTrustRootJson,
+    runVerification,
+  ]);
+
+  const onRetryVerification = useCallback(() => {
+    if (wasm.kind !== 'ready' || verifying) return;
+    runVerification(wasm.api, attestationJson, trustRootJson);
+  }, [wasm, verifying, attestationJson, trustRootJson, runVerification]);
+
+  const isBusy = wasm.kind === 'loading' || verifying;
+  const busyHint =
+    wasm.kind === 'loading'
+      ? catalog.app.attestationForm.loadingHint
+      : verifying
+        ? catalog.app.attestationForm.verifyingHint
+        : '';
+
+  const reportVerdict = useMemo(() => {
+    if (!report) return null;
+    if (report.ok) {
+      return { status: 'verified' as const, label: catalog.app.reportCard.verdicts.verified };
+    }
+    const stageValues = [report.sha256, report.signature, report.inclusion, report.quorum];
+    const allFailed = stageValues.every((v) => !v);
+    return allFailed
+      ? { status: 'error' as const, label: catalog.app.reportCard.verdicts.error }
+      : { status: 'partial' as const, label: catalog.app.reportCard.verdicts.partial };
+  }, [report, catalog]);
+
+  return (
+    <section className="ovb-legacy">
+      <div className={`ovb-card ${isBusy ? 'app-card--busy' : ''}`}>
+        {headerSlot}
+        <div className="ovb-card__header">
+          <h2 className="ovb-card__title">{catalog.app.attestationForm.title}</h2>
+          <span className="ovb-mono-muted">{catalog.app.ovb.legacySubtitle}</span>
+        </div>
+
+        <form
+          className="app-chamber__form"
+          aria-busy={isBusy ? 'true' : 'false'}
+          onSubmit={onSubmit}
+        >
+          <FileDropzone
+            accept=".json,application/json"
+            multiple
+            label={catalog.app.attestationForm.dropzoneLabel}
+            description={catalog.app.attestationForm.dropzoneDescription}
+            buttonLabel={catalog.app.attestationForm.dropzoneButton}
+            invalid={intakeErrors.length > 0}
+            statusAnnouncement={intakeAnnouncement}
+            onFilesSelected={onFilesSelected}
+          />
+
+          {attachedFiles.length > 0 && (
+            <ul
+              className="app-intake__files"
+              aria-label={catalog.app.attestationForm.loadedFilesAriaLabel}
+            >
+              {attachedFiles.map((file) => (
+                <li key={file.id} className="app-intake__file-row">
+                  <div className="app-intake__file-info">
+                    <span className="app-intake__file-name">{file.name}</span>
+                    <span className="app-intake__file-size">{formatFileSize(file.size)}</span>
+                    <Badge status="verified">{roleLabel(file.role, catalog)}</Badge>
+                  </div>
+                  <IconButton
+                    type="button"
+                    aria-label={catalog.app.attestationForm.removeFileAriaLabel(file.name)}
+                    onClick={() => onRemoveFile(file)}
+                  >
+                    <X size={14} aria-hidden="true" />
+                  </IconButton>
+                </li>
+              ))}
+            </ul>
+          )}
+
+          {intakeErrors.length > 0 && (
+            <div className="app-intake__errors" role="alert">
+              {intakeErrors.map((err) => (
+                <p key={err} className="app-intake__error-item">
+                  {err}
+                </p>
+              ))}
+            </div>
+          )}
+
+          {trustRootProfilesSlot}
+
+          <div className="app-disclosure">
+            <button
+              type="button"
+              className="app-disclosure__trigger"
+              aria-expanded={manualEditorOpen}
+              aria-controls="manual-json-editor"
+              onClick={() => setManualEditorOpen((prev) => !prev)}
+            >
+              <span>{catalog.app.attestationForm.manualEditorToggle}</span>
+              {manualEditorOpen ? (
+                <ChevronDown size={16} className="app-disclosure__chevron" aria-hidden="true" />
+              ) : (
+                <ChevronRight size={16} className="app-disclosure__chevron" aria-hidden="true" />
+              )}
+            </button>
+
+            <div
+              id="manual-json-editor"
+              className="app-disclosure__panel"
+              hidden={!manualEditorOpen}
+            >
+              <div className="app-form__field">
+                <label htmlFor="attestation" className="app-form__label">
+                  {catalog.app.attestationForm.attestationLabel}
+                </label>
+                <Textarea
+                  id="attestation"
+                  rows={5}
+                  value={attestationJson}
+                  aria-invalid={showAttestationError ? 'true' : undefined}
+                  aria-describedby={showAttestationError ? 'attestation-error' : undefined}
+                  onChange={(e) => setAttestationJson(e.target.value)}
+                  onBlur={() => setAttestationTouched(true)}
+                  placeholder={catalog.app.attestationForm.attestationPlaceholder}
+                />
+                {showAttestationError && (
+                  <p id="attestation-error" className="app-form__error" role="alert">
+                    {attestationValidationError}
+                  </p>
+                )}
+              </div>
+
+              <div className="app-form__field">
+                <label htmlFor="trust-root" className="app-form__label">
+                  {catalog.app.attestationForm.trustRootLabel}
+                </label>
+                <Textarea
+                  id="trust-root"
+                  rows={3}
+                  value={trustRootJson}
+                  aria-invalid={showTrustRootError ? 'true' : undefined}
+                  aria-describedby={showTrustRootError ? 'trust-root-error' : undefined}
+                  onChange={(e) => setTrustRootJson(e.target.value)}
+                  onBlur={() => setTrustRootTouched(true)}
+                  placeholder={catalog.app.attestationForm.trustRootPlaceholder}
+                />
+                {showTrustRootError && (
+                  <p id="trust-root-error" className="app-form__error" role="alert">
+                    {trustRootValidationError}
+                  </p>
+                )}
+              </div>
+            </div>
+          </div>
+
+          <div className="app-chamber__footer-actions">
+            <Button type="submit" disabled={!canSubmit} aria-busy={isBusy ? 'true' : 'false'}>
+              {isBusy && <Spinner />}
+              <span>{catalog.app.attestationForm.submitButton}</span>
+            </Button>
+            <Button type="button" variant="secondary" disabled={verifying} onClick={onLoadSample}>
+              {catalog.app.attestationForm.loadSampleButton}
+            </Button>
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={wasm.kind !== 'ready' || verifying}
+              onClick={onTamperSample}
+            >
+              {catalog.app.attestationForm.tamperDemoButton}
+            </Button>
+            <span className="app__hint" role="status" aria-live="polite">
+              {busyHint}
+            </span>
+          </div>
+        </form>
+
+        {isBusy && (
+          <IndeterminateProgress label={busyHint || catalog.app.attestationForm.loadingHint} />
+        )}
+      </div>
+
+      {failure && (
+        <div className="ovb-card ovb-card--error app-failure-card" role="alert">
+          <div className="ovb-card__header">
+            <h2 className="ovb-card__title">{catalog.app.verificationFailureCard.title}</h2>
+            <div className="app-failure__actions">
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={wasm.kind !== 'ready' || verifying}
+                onClick={onRetryVerification}
+              >
+                {catalog.app.wasmFailedCard.retryButton}
+              </Button>
+              <Button type="button" variant="secondary" onClick={() => setFailure(null)}>
+                {catalog.app.desktop.clearButton}
+              </Button>
+            </div>
+          </div>
+          <p className="app-result__cause">{failure.summary}</p>
+          <p className="app-error-hint">{failure.hint}</p>
+          <TechnicalDetails
+            detail={failure.rawDetail}
+            ariaLabel={catalog.app.verificationFailureCard.detailsAriaLabel}
+          />
+        </div>
+      )}
+
+      {report && reportVerdict && (
+        <div
+          className={`ovb-card app-result-card ${isReportStale ? 'app-result-card--stale' : ''}`}
+          data-testid="legacy-attestation-report"
+          data-stale={isReportStale ? 'true' : undefined}
+        >
+          <div className="ovb-card__header ovb-card__header--bordered">
+            <h2 className="ovb-card__title">{catalog.app.reportCard.title}</h2>
+            <div className="app-result__badges">
+              {isReportStale && <Badge status="pending">{catalog.app.desktop.staleBadge}</Badge>}
+              <Badge status={reportVerdict.status}>{reportVerdict.label}</Badge>
+            </div>
+          </div>
+          <ol className="ovb-phases">
+            {legacyStages.map((stage) => {
+              const passed = report[stage.key];
+              return (
+                <li key={stage.key} className="ovb-phase">
+                  <div className="ovb-phase__row">
+                    <span className="ovb-phase__label">{stage.label}</span>
+                    <Badge status={passed ? 'verified' : 'error'}>
+                      {passed
+                        ? catalog.app.reportCard.stagePassed
+                        : catalog.app.reportCard.stageFailed}
+                    </Badge>
+                  </div>
+                </li>
+              );
+            })}
+          </ol>
+          {report.error && (
+            <>
+              <p className="app-result__cause">
+                <span className="app-result__cause-term">{catalog.app.reportCard.causeLabel}</span>{' '}
+                {report.error}
+              </p>
+              <TechnicalDetails
+                detail={report.error}
+                ariaLabel={catalog.app.reportCard.detailsAriaLabel}
+              />
+            </>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
