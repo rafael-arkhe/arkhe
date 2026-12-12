@@ -88,5 +88,17 @@ describe('PT_BR message catalog', () => {
     expect(PT_BR.app.ggufForm.submitButton).toBe('Inspecionar');
     expect(PT_BR.app.ggufForm.pathLabel).toBe('Caminho do arquivo');
     expect(PT_BR.app.updatesCard.title).toBe('Atualizações do aplicativo');
+    expect(PT_BR.app.ovb.wasmReady).toBe('Verificador local: pronto');
+    expect(PT_BR.app.ovb.phases.file_integrity).toBe('5. Integridade de arquivos');
+  });
+
+  it('não expõe jargão de runtime (WASM, WebAssembly, Web Worker) no catálogo OVB', () => {
+    const ovbEntries = collectStrings(PT_BR.app.ovb, 'PT_BR.app.ovb');
+    for (const entry of ovbEntries) {
+      expect(
+        /\b(?:wasm|webassembly|web worker)\b/i.test(entry.value),
+        `${entry.path} ("${entry.value}") não deve mencionar WASM, WebAssembly ou Web Worker`,
+      ).toBe(false);
+    }
   });
 });

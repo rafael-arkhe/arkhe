@@ -107,6 +107,7 @@ version = "0.1.0"
 dependencies = [
  "arkhe-auth-md",
  "arkhe-verify-core",
+ "arkhe-verify-primitives",
  "ed25519-dalek",
  "hex",
  "serde_json",
@@ -138,6 +139,7 @@ name = "arkhe-verify-primitives"
 version = "0.1.0"
 dependencies = [
  "ed25519-dalek",
+ "fips204",
  "hex",
  "sha2",
 ]

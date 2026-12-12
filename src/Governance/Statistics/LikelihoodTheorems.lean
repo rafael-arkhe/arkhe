@@ -90,6 +90,8 @@ theorem validateReportC_sound
         mu_hat_ppm := mu_hat_ppm.toNat
         p_local_ppm := p_local_ppm.toNat
         p_global_ppm := p_global_ppm.toNat
+        sig_local_thousandths := 0
+        sig_global_thousandths := 0
         chi2_thousandths := chi2_thousandths.toNat
         num_events := num_events.toNat
       } := by
@@ -155,6 +157,8 @@ def sampleLikelihoodReport : LikelihoodReport :=
   { mu_hat_ppm := 250_000
     p_local_ppm := 1_000
     p_global_ppm := 5_000
+    sig_local_thousandths := 0
+    sig_global_thousandths := 0
     chi2_thousandths := 6_250
     num_events := 42 }
 
