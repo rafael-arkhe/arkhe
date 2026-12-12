@@ -110,6 +110,7 @@ cd arkhe-ui
 npm ci
 npm run lint
 npm run format:check
+npm run build:wasm
 npm run typecheck
 npx vitest run --coverage
 npm run build-storybook
@@ -123,7 +124,7 @@ cd arkhe-ui
 npm run format
 ```
 
-Nota: `npm run typecheck` valida tanto `arkhe-ui/tsconfig.json` quanto `arkhe-ui/tsconfig.node.json`. A verificação de `tsconfig.json` exige o artefato `pkg-web` de `arkhe-verify-wasm` compilado a partir de `safe-core-monorepo` (veja `.github/workflows/arkhe-ui-ci.yml`).
+Nota: `npm run typecheck` valida tanto `arkhe-ui/tsconfig.json` quanto `arkhe-ui/tsconfig.node.json`. A verificação de `tsconfig.json` exige o artefato `pkg-web` de `arkhe-verify-wasm` compilado a partir de `safe-core-monorepo` via `npm run build:wasm` (veja `.github/workflows/arkhe-ui-ci.yml`).
 
 ### Testes Rust do Casco Tauri (`arkhe-ui/src-tauri`)
 
@@ -329,55 +330,9 @@ for program in governance_consensus policy_evaluation; do
 done
 ```
 
-### 7. Workspace Rust Raiz (`root-rust`)
+### 7. Workspace Completo `arkhe-monorepo` com `cargo-nextest` (`arkhe-monorepo-tests`)
 
-Workflow de CI: `.github/workflows/root-rust-tests.yml` (6 membros de workspace no `Cargo.toml` raiz).
-
-```bash
-cargo test --workspace --no-fail-fast
-```
-
-### 8. Suíte de Testes ARKHE (`arkhe-test`)
-
-Workflow de CI: `.github/workflows/arkhe-test.yml` (`working-directory: arkhe-test`, configurado por `arkhe-test/pytest.ini`).
-
-```bash
-cd arkhe-test
-pip install pytest
-python -m pytest
-```
-
-### 9. Testes Python Raiz (`root-python`)
-
-Workflow de CI: `.github/workflows/root-python-tests.yml` (dependências centrais de `pyproject.toml`, descoberta automática de `tests/test_*.py` em paralelo com `pytest-xdist`).
-
-Verificação rápida bloqueante em pull requests (`core-tests`):
-
-```bash
-pip install "numpy>=1.24" "pyyaml>=6.0" pytest pytest-xdist
-python -m pytest -n auto
-```
-
-Classificação dos 103 arquivos `tests/test_*.py` na Fase 1 (observar e triar antes de bloquear integralmente):
-
-- **Suítes centrais bloqueantes (`core-tests`)**: descoberta automática via `pyproject.toml`, ignorando apenas os 6 arquivos de ML opcionais e as entradas de `.github/root-python-phase1-triage.txt`. Qualquer novo `tests/test_*.py` entra automaticamente como bloqueante.
-- **Suítes opcionais de ML (`optional-ml-tests`, bloqueante em `push` para `main`, `schedule` noturno e `workflow_dispatch`; código de saída `5` indica pulo via `pytest.importorskip`)**:
-
-```bash
-python -m pytest -n auto \
-  tests/test_arkhe_rsi_jax.py \
-  tests/test_cathedral_integration_full.py \
-  tests/test_dkes_ntt.py \
-  tests/test_plastic_zkagi_v5.py \
-  tests/test_wormgraph_50.py \
-  tests/test_zkagi_pipeline.py
-```
-
-- **Triagem de legado da Fase 1 (`legacy-triage`)**: executa em paralelo os arquivos listados em `.github/root-python-phase1-triage.txt` e publica JUnit XML. Ao corrigir um arquivo, remova-o de `.github/root-python-phase1-triage.txt`; ao colocá-lo em quarentena, mova-o para `tests/quarantine/` e remova a entrada correspondente. Critério de saída da Fase 1: zerar `.github/root-python-phase1-triage.txt` em até 14 dias / 2 sprints e promover para a Fase 2.
-
-### 10. Workspace Completo `arkhe-monorepo` com `cargo-nextest` (`arkhe-monorepo-tests`)
-
-Workflow de CI: `.github/workflows/arkhe-monorepo-tests.yml` (configuração JUnit em `arkhe-monorepo/.config/nextest.toml`). Executa os crates ativos do workspace em 4 shards paralelos (`--partition hash:i/4`) com artefatos JUnit XML distintos por shard (`nextest-junit-shard-1..4`).
+Workflow de CI: `.github/workflows/arkhe-monorepo-tests.yml` (configuração JUnit em `arkhe-monorepo/.config/nextest.toml`). Executa todos os 56 crates ativos do workspace (mantendo `packages/arkhe-ia-dtn` e `packages/arkhe-core` excluídos conforme `arkhe-monorepo/Cargo.toml`) em 4 shards paralelos (`--partition hash:i/4`) com artefatos JUnit XML distintos por shard (`nextest-junit-shard-1..4`).
 
 ```bash
 cd arkhe-monorepo
@@ -392,7 +347,7 @@ cargo nextest run --workspace \
 
 Na Fase 1, os crates saudáveis bloqueiam imediatamente em `ci-gate`, enquanto os 5 crates com falhas pré-existentes (`arkhe-epistemic`, `arkhe-gpu`, `arkhe-lean-bridge`, `arkhe-orchestrator-gate`, `arkhe-safe-manifold`) rodam no job de triagem `nextest-phase1-triage` com artefato `nextest-junit-phase1-triage`. Critério de saída da Fase 1: 0 falhas por 5 execuções noturnas consecutivas (ou isolamento explícito dos testes Lean) em até 14 dias / 2 sprints para ativar `enforce_triage: true` (Fase 2).
 
-### 11. Contratos Foundry (`arkhe-allo-foundry`)
+### 8. Contratos Foundry (`arkhe-allo-foundry`)
 
 Workflow de CI: `.github/workflows/arkhe-allo-foundry.yml` (`working-directory: arkhe-allo`). Executa todas as 8 suítes Foundry (42 testes) e valida regressões de gás contra `arkhe-allo/.gas-snapshot`, mantendo `solc = "0.8.24"` e `auto_detect_solc = false` em `arkhe-allo/foundry.toml`.
 
@@ -402,6 +357,58 @@ forge build
 forge test -vvv
 forge snapshot --check
 ```
+
+### 9. Workspace Rust Raiz (`root-rust`)
+
+Workflow de CI: `.github/workflows/root-rust-tests.yml` (6 membros de workspace no `Cargo.toml` raiz).
+
+```bash
+cargo test --workspace --no-fail-fast
+```
+
+### 10. Suíte de Testes ARKHE (`arkhe-test`)
+
+Workflow de CI: `.github/workflows/arkhe-test.yml` (`working-directory: arkhe-test`, configurado por `arkhe-test/pytest.ini`).
+
+```bash
+cd arkhe-test
+pip install pytest
+python -m pytest
+```
+
+### 11. Testes Python Raiz (`root-python`)
+
+Workflow de CI: `.github/workflows/root-python-tests.yml` (dependências centrais de `pyproject.toml`, descoberta automática de `tests/test_*.py` em paralelo com `pytest-xdist`).
+
+Verificação rápida bloqueante em pull requests (`core-tests`):
+
+```bash
+pip install "numpy>=1.24" "pyyaml>=6.0" pytest pytest-xdist
+python -m pytest -n auto
+```
+
+Classificação dos 103 arquivos `tests/test_*.py` na Fase 1 (observar e triar antes de bloquear integralmente):
+
+- **Suítes centrais bloqueantes (`core-tests`)**: descoberta automática via `pyproject.toml`, ignorando apenas os 6 arquivos de ML opcionais, `tests/test_governance_validators.py` (coberto por `governance-lean.yml`) e as entradas de `.github/root-python-phase1-triage.txt`. Qualquer novo `tests/test_*.py` entra automaticamente como bloqueante.
+- **Suítes opcionais de ML (`optional-ml-tests`, em modo *fail-closed* em `push` para `main`, `schedule` noturno e `workflow_dispatch`; código de saída `5` indica que todos os testes da suíte foram pulados via `pytest.importorskip`)**:
+
+```bash
+for suite in \
+  tests/test_arkhe_rsi_jax.py \
+  tests/test_cathedral_integration_full.py \
+  tests/test_dkes_ntt.py \
+  tests/test_plastic_zkagi_v5.py \
+  tests/test_wormgraph_50.py \
+  tests/test_zkagi_pipeline.py; do
+  python -m pytest -n auto "$suite"
+  rc=$?
+  if [[ "$rc" -ne 0 && "$rc" -ne 5 ]]; then
+    exit "$rc"
+  fi
+done
+```
+
+- **Triagem de legado da Fase 1 (`legacy-triage`)**: executa em paralelo os arquivos listados em `.github/root-python-phase1-triage.txt` e publica JUnit XML. Ao corrigir um arquivo, remova-o de `.github/root-python-phase1-triage.txt`; ao colocá-lo em quarentena, mova-o para `tests/quarantine/` e remova a entrada correspondente. Critério de saída da Fase 1: zerar `.github/root-python-phase1-triage.txt` em até 14 dias / 2 sprints e promover para a Fase 2.
 
 ### 12. Interface Web (`arkhe-ui`)
 
@@ -426,4 +433,17 @@ Verificação visual dedicada (`chromatic`, executada após `verify`, pula sem e
 ```bash
 cd arkhe-ui
 CHROMATIC_PROJECT_TOKEN="$CHROMATIC_TOKEN" npx chromatic
+```
+
+## Auditoria de Cadeia de Suprimentos de CI (`.github/workflows/**`)
+
+Todas as referências externas `uses:` em `.github/workflows/**` devem estar fixadas em SHAs de commit de 40 caracteres hexadecimais (com comentário da versão), sem pipes remotos não verificados (`curl | sh`) nem `git clone` não fixado em etapas shell.
+
+Workflows de CI: `.github/workflows/ci-supply-chain-guard.yml` e `.github/workflows/reusable-ci-supply-chain-guard.yml`.
+
+Execute a verificação localmente na raiz do repositório:
+
+```bash
+python3 tools/scripts/ci_supply_chain_guard.py --repo-root .
+zizmor --offline .github/workflows
 ```

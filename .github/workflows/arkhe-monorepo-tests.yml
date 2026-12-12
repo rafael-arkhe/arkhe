@@ -79,7 +79,7 @@ jobs:
       - name: Cache Cargo dependencies
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: arkhe-monorepo
+          workspaces: arkhe-monorepo -> target
           shared-key: arkhe-monorepo-nextest
 
       - name: Run sharded cargo-nextest (51 healthy crates + new crates)
@@ -129,7 +129,7 @@ jobs:
       - name: Cache Cargo dependencies
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: arkhe-monorepo
+          workspaces: arkhe-monorepo -> target
           shared-key: arkhe-monorepo-nextest
 
       - name: Run cargo-nextest on Phase 1 triage crates
