@@ -5,21 +5,12 @@ import {
   CardContent,
   CardHeader,
   CardTitle,
+  TechnicalDetails,
   Textarea,
   useLocale,
 } from '@arkhe/ui';
-import {
-  AlertCircle,
-  Check,
-  ChevronDown,
-  ChevronRight,
-  Copy,
-  FileCode2,
-  FolderOpen,
-  ShieldCheck,
-  Upload,
-} from 'lucide-react';
-import { type FormEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { AlertCircle, Check, Copy, FileCode2, FolderOpen, ShieldCheck, Upload } from 'lucide-react';
+import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { mapGgufError } from './error-mapper';
 import { formatByteCount, formatLocaleCount } from './formatters';
@@ -80,9 +71,6 @@ export function GgufWorkspace({ onOpenTrustRoots }: GgufWorkspaceProps) {
   const mountedRef = useRef(true);
   const inspectSeqRef = useRef(0);
   const attestSeqRef = useRef(0);
-
-  const inspectDetailsId = useId();
-  const headerDetailsId = useId();
 
   useEffect(() => {
     mountedRef.current = true;
@@ -439,7 +427,7 @@ export function GgufWorkspace({ onOpenTrustRoots }: GgufWorkspaceProps) {
           </dl>
 
           {inspectionResult.inspection.header.error && (
-            <div className="app-tech-details">
+            <div className="app-failure__body">
               <p className="app-result__cause">
                 <strong className="app-result__cause-term">
                   {inspectionCard.headerCauseLabel}
@@ -460,16 +448,22 @@ export function GgufWorkspace({ onOpenTrustRoots }: GgufWorkspaceProps) {
                 )}
                 <span>{technicalDetails.toggleLabel}</span>
               </button>
-              <section
+              <div
                 id={headerDetailsId}
                 className="app-tech-details__panel"
-                aria-label={inspectionCard.headerDetailsAriaLabel}
                 hidden={!headerDetailsOpen}
               >
-                <pre className="app-failure__detail">
+                {/* biome-ignore lint/a11y/useSemanticElements: scrollable <pre> keeps region role for axe scrollable-region-focusable */}
+                <pre
+                  className="app-failure__detail"
+                  // biome-ignore lint/a11y/noNoninteractiveTabindex: scrollable <pre> must be keyboard-focusable
+                  tabIndex={0}
+                  role="region"
+                  aria-label={inspectionCard.headerDetailsAriaLabel}
+                >
                   {inspectionResult.inspection.header.error}
                 </pre>
-              </section>
+              </div>
             </div>
           )}
         </section>
@@ -519,14 +513,22 @@ export function GgufWorkspace({ onOpenTrustRoots }: GgufWorkspaceProps) {
                     )}
                     <span>{technicalDetails.toggleLabel}</span>
                   </button>
-                  <section
+                  <div
                     id={inspectDetailsId}
                     className="app-tech-details__panel"
-                    aria-label={inspectionCard.failedDetailsAriaLabel}
                     hidden={!inspectDetailsOpen}
                   >
-                    <pre className="app-failure__detail">{mapped.rawDetail}</pre>
-                  </section>
+                    {/* biome-ignore lint/a11y/useSemanticElements: scrollable <pre> keeps region role for axe scrollable-region-focusable */}
+                    <pre
+                      className="app-failure__detail"
+                      // biome-ignore lint/a11y/noNoninteractiveTabindex: scrollable <pre> must be keyboard-focusable
+                      tabIndex={0}
+                      role="region"
+                      aria-label={inspectionCard.failedDetailsAriaLabel}
+                    >
+                      {mapped.rawDetail}
+                    </pre>
+                  </div>
                 </div>
               </div>
             </section>

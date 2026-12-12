@@ -12,9 +12,9 @@ pub mod planner;
 pub mod session;
 
 pub use compliance::NoUnredactedCpf;
-pub use coordinator::AgiCoordinator;
+pub use coordinator::{AgiConfig, AgiCoordinator};
 pub use executor::{FetchUrlTool, Tool, ToolError, ToolRegistry};
 pub use geometry::{NonEmptyResponse, TurnRecord};
 pub use metrics::{LatencyStats, MetricsRecorder, PhaseTimings};
-pub use planner::{decompose, Plan, PlanStep};
-pub use session::SessionHistory;
+pub use planner::{decompose, LlmTaskPlanner, Plan, PlanStep, SentencePlanner, TaskPlanner};
+pub use session::{RecordedToolTurn, RecordedTurn, SessionHistory, TurnMetadata};

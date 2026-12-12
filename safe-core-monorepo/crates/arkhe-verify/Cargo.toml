@@ -14,7 +14,7 @@ repository.workspace = true
 # reimplementado aqui.
 [dependencies]
 arkhe-l10n = { path = "../arkhe-l10n" }
-arkhe-verify-primitives = { path = "../arkhe-verify-primitives" }
+arkhe-verify-primitives = { path = "../arkhe-verify-primitives", features = ["ml-dsa-65"] }
 arkhe-verify-wasm = { path = "../arkhe-verify-wasm" }
 # O `calibration` transporta o `TypedValue` do core como carga da decisão. É o
 # tipo que o `arkhe-core` define para "valor de domínio tipado"; redefini-lo

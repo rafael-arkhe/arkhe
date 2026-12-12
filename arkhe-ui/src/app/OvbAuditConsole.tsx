@@ -1,3 +1,4 @@
+import { ScrollableRegion } from '@arkhe/ui';
 import {
   AlertCircle,
   AlertTriangle,
@@ -727,7 +728,14 @@ export function OvbAuditConsole({
           )}
         </div>
 
-        <div className="ovb-table-wrap">
+        {/* biome-ignore lint/a11y/useSemanticElements: scrollable table wrapper keeps region role for axe scrollable-region-focusable */}
+        <div
+          className="ovb-table-wrap"
+          // biome-ignore lint/a11y/noNoninteractiveTabindex: scrollable table wrapper must be keyboard-focusable
+          tabIndex={0}
+          role="region"
+          aria-label={catalog.app.ovb.receiptsTableAriaLabel}
+        >
           {!report ? (
             <p className="ovb-empty-state">{catalog.app.ovb.noReportPlaceholder}</p>
           ) : filteredReceipts.length === 0 ? (
@@ -852,7 +860,7 @@ export function OvbAuditConsole({
               </tbody>
             </table>
           )}
-        </div>
+        </ScrollableRegion>
       </div>
 
       {/* Panel 3: Cryptographic Metadata */}
@@ -993,9 +1001,16 @@ export function OvbAuditConsole({
           {!report ? (
             <p className="ovb-empty-state">{catalog.app.ovb.noReportPlaceholder}</p>
           ) : (
-            <pre className="ovb-json-pre">
+            // biome-ignore lint/a11y/useSemanticElements: scrollable <pre> keeps region role for axe scrollable-region-focusable
+            <pre
+              className="ovb-json-pre"
+              // biome-ignore lint/a11y/noNoninteractiveTabindex: scrollable <pre> must be keyboard-focusable
+              tabIndex={0}
+              role="region"
+              aria-label={catalog.app.ovb.rawJsonTitle}
+            >
               <code data-testid="ovb-raw-json-code">{rawJson}</code>
-            </pre>
+            </ScrollableRegion>
           )}
         </div>
       </div>

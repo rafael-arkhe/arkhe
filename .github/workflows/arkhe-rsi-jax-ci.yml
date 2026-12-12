@@ -162,9 +162,20 @@ jobs:
             --steps 2 \
             --seeds 0..1 \
             --json-out /tmp/rsi-ci-evidence/interference_order_trend.json
+          python dream_rsi_eval.py \
+            --seed 42 \
+            --dim 16 \
+            --base-steps 20 \
+            --adapt-steps 12 \
+            --dream-steps 6 \
+            --evidence-out /tmp/rsi-ci-evidence/dream_rsi_step_delta.json \
+            --handoff-out /tmp/rsi-ci-evidence/dream_rsi_worker_record.json \
+            --report-out /tmp/rsi-ci-evidence/dream_rsi_report.json
           python -m rsi_evidence validate \
             /tmp/rsi-ci-evidence/rsi_step_delta_v3_1_sharp.json \
-            /tmp/rsi-ci-evidence/rsi_step_delta_v3_3_sharp.json
+            /tmp/rsi-ci-evidence/rsi_step_delta_v3_3_sharp.json \
+            /tmp/rsi-ci-evidence/dream_rsi_step_delta.json
+          python -c "import arkhe_chain_handoff; arkhe_chain_handoff.load_and_validate_worker_execution_record('/tmp/rsi-ci-evidence/dream_rsi_worker_record.json')"
           python -m rsi_evidence validate-provenance \
             /tmp/rsi-ci-evidence/arkhe_rsi_v3_1_sharp_state_metadata.json \
             /tmp/rsi-ci-evidence/arkhe_rsi_v3_3_sharp_adam_state_metadata.json \
@@ -177,6 +188,9 @@ jobs:
           path: |
             /tmp/rsi-ci-evidence/rsi_step_delta_v3_1_sharp.json
             /tmp/rsi-ci-evidence/rsi_step_delta_v3_3_sharp.json
+            /tmp/rsi-ci-evidence/dream_rsi_step_delta.json
+            /tmp/rsi-ci-evidence/dream_rsi_worker_record.json
+            /tmp/rsi-ci-evidence/dream_rsi_report.json
             /tmp/rsi-ci-evidence/arkhe_rsi_v3_1_sharp_state_metadata.json
             /tmp/rsi-ci-evidence/arkhe_rsi_v3_3_sharp_adam_state_metadata.json
             /tmp/rsi-ci-evidence/interference_order_trend.json

@@ -129,8 +129,10 @@ class TestCathedralHTTPServer(unittest.TestCase):
     def setUp(self):
         self._saved_admin = os.environ.get("CATHEDRAL_ADMIN")
         self._saved_pass = os.environ.get("CATHEDRAL_PASS")
+        self._saved_cors = os.environ.get("CATHEDRAL_CORS_ORIGINS")
         os.environ.pop("CATHEDRAL_ADMIN", None)
         os.environ.pop("CATHEDRAL_PASS", None)
+        os.environ.pop("CATHEDRAL_CORS_ORIGINS", None)
 
     def tearDown(self):
         if self._saved_admin is None:
@@ -141,6 +143,10 @@ class TestCathedralHTTPServer(unittest.TestCase):
             os.environ.pop("CATHEDRAL_PASS", None)
         else:
             os.environ["CATHEDRAL_PASS"] = self._saved_pass
+        if self._saved_cors is None:
+            os.environ.pop("CATHEDRAL_CORS_ORIGINS", None)
+        else:
+            os.environ["CATHEDRAL_CORS_ORIGINS"] = self._saved_cors
 
     def _request(self, method, path, body=None, headers=None):
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
@@ -362,6 +368,75 @@ class TestCathedralHTTPServer(unittest.TestCase):
     def test_handler_does_not_inherit_simple_http_handler(self):
         self.assertFalse(issubclass(co.CathedralV98Handler, http.server.SimpleHTTPRequestHandler))
         self.assertTrue(issubclass(co.CathedralV98Handler, http.server.BaseHTTPRequestHandler))
+
+    def test_parse_cors_origins_rejects_wildcards_and_malformed_entries(self):
+        self.assertEqual(co._parse_cors_origins(None), ())
+        self.assertEqual(co._parse_cors_origins(""), ())
+        self.assertEqual(
+            co._parse_cors_origins(
+                "*, https://*.example.com, example.com, ftp://example.com, "
+                "https://example.com/, https://example.com/path, https://example.com?a=1, "
+                "https://example.com?, https://example.com#frag, https://user:pass@example.com, "
+                "https://example.com:badport, https://example.com:, "
+                "https://trusted.example, http://localhost:3000, https://trusted.example"
+            ),
+            ("https://trusted.example", "http://localhost:3000"),
+        )
+
+    def test_cors_omits_header_when_allowlist_unset_or_untrusted_origin(self):
+        valid_token = co.JWTManager.create_token({"user": "architect", "exp": time.time() + 300})
+        auth_headers = {
+            "Authorization": f"Bearer {valid_token}",
+            "Origin": "https://untrusted.example",
+        }
+
+        # Missing CATHEDRAL_CORS_ORIGINS -> no ACAO header on authenticated or unauthenticated routes
+        st, _, headers = self._request("GET", "/api/health", headers=auth_headers)
+        self.assertEqual(st, 200)
+        self.assertIsNone(headers.get("Access-Control-Allow-Origin"))
+
+        st_unauth, _, headers_unauth = self._request(
+            "GET", "/api/health", headers={"Origin": "https://untrusted.example"}
+        )
+        self.assertEqual(st_unauth, 401)
+        self.assertIsNone(headers_unauth.get("Access-Control-Allow-Origin"))
+
+        # Wildcard and malformed entries in CATHEDRAL_CORS_ORIGINS are rejected
+        os.environ["CATHEDRAL_CORS_ORIGINS"] = "*, https://*.example, untrusted.example"
+        st_wc, _, headers_wc = self._request("GET", "/api/health", headers=auth_headers)
+        self.assertEqual(st_wc, 200)
+        self.assertIsNone(headers_wc.get("Access-Control-Allow-Origin"))
+
+        # Explicit allowlist configured, but request Origin is untrusted
+        os.environ["CATHEDRAL_CORS_ORIGINS"] = "https://trusted.example, http://localhost:3000"
+        st_untrusted, _, headers_untrusted = self._request(
+            "GET", "/api/health", headers=auth_headers
+        )
+        self.assertEqual(st_untrusted, 200)
+        self.assertIsNone(headers_untrusted.get("Access-Control-Allow-Origin"))
+
+    def test_cors_echoes_allowlisted_origin_with_vary_origin(self):
+        os.environ["CATHEDRAL_CORS_ORIGINS"] = "*, https://trusted.example, http://localhost:3000"
+        valid_token = co.JWTManager.create_token({"user": "architect", "exp": time.time() + 300})
+
+        st, _, headers = self._request(
+            "GET",
+            "/api/health",
+            headers={
+                "Authorization": f"Bearer {valid_token}",
+                "Origin": "https://trusted.example",
+            },
+        )
+        self.assertEqual(st, 200)
+        self.assertEqual(headers.get("Access-Control-Allow-Origin"), "https://trusted.example")
+        self.assertEqual(headers.get("Vary"), "Origin")
+
+        # Same-origin or non-browser request without Origin header emits no ACAO
+        st_no_origin, _, headers_no_origin = self._request(
+            "GET", "/api/health", headers={"Authorization": f"Bearer {valid_token}"}
+        )
+        self.assertEqual(st_no_origin, 200)
+        self.assertIsNone(headers_no_origin.get("Access-Control-Allow-Origin"))
 
 
 class TestTLSCertificateStorage(unittest.TestCase):
