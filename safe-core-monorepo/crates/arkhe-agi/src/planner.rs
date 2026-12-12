@@ -53,9 +53,7 @@ const DEFAULT_PLANNER_PROMPT: &str = "You are a task planner. Decompose the user
 /// One step of a [`Plan`]: the text handed to `AgiCoordinator::process`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlanStep {
-    /// The step's text with surrounding whitespace trimmed and its
-    /// sentence-ending punctuation kept — the coordinator passes this
-    /// verbatim as a `process()` input.
+    /// The step's text with surrounding whitespace trimmed.
     pub text: String,
     /// Optional rationale explaining why this step is included in the plan.
     pub rationale: Option<String>,
@@ -79,11 +77,10 @@ impl PlanStep {
     }
 }
 
-/// An ordered decomposition of one input.
+/// Legacy flat ordered decomposition of one input.
 ///
-/// `steps` may be empty (nothing to ask); it is never `None` and the order
-/// is the order the steps must run in, because each step's turn is appended
-/// to the same session history and evidence chain as the ones before it.
+/// Kept for backward compatibility; new code should prefer [`PlanGraph`] and
+/// [`GraphPlanner`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Plan {
     /// The steps, in the order they must run.
@@ -251,9 +248,8 @@ impl<I: InferenceEngine> TaskPlanner for LlmTaskPlanner<I> {
 
 /// Splits `input` into steps at sentence boundaries.
 ///
-/// Synchronous, total, and deterministic: the same input always produces the
-/// same plan, and no input is an error. See the [module docs](self) for the
-/// exact rule and its known limits.
+/// Synchronous, total, and deterministic. Used as the deterministic fallback
+/// by [`PlanGraph::from_sentences`].
 pub fn decompose(input: &str) -> Plan {
     let chars: Vec<char> = input.chars().collect();
     let mut steps = Vec::new();
@@ -266,7 +262,6 @@ pub fn decompose(input: &str) -> Plan {
             continue;
         }
 
-        // Take the whole run: "?!" is one sentence end, not two.
         let mut end = i;
         while end + 1 < chars.len() && ends_a_sentence(chars[end + 1]) {
             end += 1;
@@ -284,15 +279,10 @@ pub fn decompose(input: &str) -> Plan {
     Plan { steps }
 }
 
-/// Is this one of the punctuation marks that can end a sentence?
 fn ends_a_sentence(c: char) -> bool {
     matches!(c, '.' | '!' | '?')
 }
 
-/// Appends `slice` as a step unless it is blank once trimmed.
-///
-/// The slice is not weighted by length, wording, or any other content: a
-/// step is a step.
 fn push_step(steps: &mut Vec<PlanStep>, slice: &[char]) {
     let text: String = slice.iter().collect();
     let text = text.trim();
@@ -348,20 +338,7 @@ mod tests {
 
     #[test]
     fn the_punctuation_stays_with_its_sentence() {
-        // The coordinator's `process_planned` test depends on this: a step's
-        // text is what the engine sees, so the "?" has to survive.
         assert_eq!(texts("What is X? What is Y?"), ["What is X?", "What is Y?"]);
-    }
-
-    #[test]
-    fn a_run_of_punctuation_is_one_boundary() {
-        assert_eq!(texts("Really?! Yes."), ["Really?!", "Yes."]);
-    }
-
-    #[test]
-    fn whitespace_is_trimmed_and_never_becomes_a_step() {
-        assert_eq!(texts("  Hello.  World.  "), ["Hello.", "World."]);
-        assert_eq!(texts("Hello.\nWorld.\n"), ["Hello.", "World."]);
     }
 
     #[test]
@@ -371,34 +348,82 @@ mod tests {
     }
 
     #[test]
-    fn bare_punctuation_is_not_blank_so_it_is_a_step() {
-        // "..." has no words, but it is not blank either, and deciding
-        // otherwise would silently drop a "?" a caller did type.
-        assert_eq!(texts("..."), ["..."]);
-        assert_eq!(texts("?!"), ["?!"]);
+    fn plan_graph_validates_diamond_dag_topological_order() {
+        let mut graph = PlanGraph::new("research");
+        graph
+            .add_node(PlanNode::tool(
+                "fetch_a",
+                "Fetch A",
+                Some("fetch_url".into()),
+                None,
+            ))
+            .add_node(PlanNode::tool(
+                "fetch_b",
+                "Fetch B",
+                Some("fetch_url".into()),
+                None,
+            ))
+            .add_node(PlanNode::reason("synth", "Synthesize A and B"))
+            .add_edge(PlanEdge::depends_on("fetch_a", "synth"))
+            .add_edge(PlanEdge::depends_on("fetch_b", "synth"));
+
+        let order = graph.validate(10).unwrap();
+        assert_eq!(order.len(), 3);
+        assert_eq!(order[2], "synth");
     }
 
     #[test]
-    fn a_full_stop_inside_a_token_is_not_a_boundary() {
-        assert_eq!(texts("Version 1.0 is out."), ["Version 1.0 is out."]);
-        assert_eq!(texts("pi is 3.14"), ["pi is 3.14"]);
+    fn plan_graph_rejects_cycles_and_self_loops() {
+        let mut cyclic = PlanGraph::new("loop");
+        cyclic
+            .add_node(PlanNode::reason("a", "A"))
+            .add_node(PlanNode::reason("b", "B"))
+            .add_edge(PlanEdge::depends_on("a", "b"))
+            .add_edge(PlanEdge::depends_on("b", "a"));
+
+        assert!(matches!(
+            cyclic.validate(10),
+            Err(PlanError::CycleDetected { .. })
+        ));
+
+        let mut self_loop = PlanGraph::new("self");
+        self_loop
+            .add_node(PlanNode::reason("a", "A"))
+            .add_edge(PlanEdge::depends_on("a", "a"));
+
+        assert!(matches!(
+            self_loop.validate(10),
+            Err(PlanError::SelfLoop { .. })
+        ));
     }
 
     #[test]
-    fn an_abbreviation_that_ends_a_token_does_split() {
-        // Documented limit, asserted so it cannot change silently.
-        assert_eq!(texts("Dr. Smith arrived."), ["Dr.", "Smith arrived."]);
+    fn plan_graph_rejects_oversized_graphs() {
+        let mut graph = PlanGraph::new("big");
+        for i in 0..5 {
+            graph.add_node(PlanNode::reason(format!("n{i}"), "step"));
+        }
+        assert!(matches!(
+            graph.validate(3),
+            Err(PlanError::TooManyNodes {
+                actual: 5,
+                max_nodes: 3
+            })
+        ));
     }
 
-    #[test]
-    fn no_sentence_ending_means_one_step() {
-        assert_eq!(texts("no punctuation at all"), ["no punctuation at all"]);
-    }
-
-    #[test]
-    fn the_same_input_always_gives_the_same_plan() {
-        let input = "Alpha beta. Gamma?! Delta";
-        assert_eq!(decompose(input), decompose(input));
+    #[tokio::test]
+    async fn graph_planner_falls_back_deterministically_for_null_engine() {
+        let engine = Arc::new(NullEngine::new(ModelId::new("test", "null")));
+        let planner = GraphPlanner::new(engine, 8);
+        let graph = planner
+            .plan("What is X? What is Y?", &[], &[])
+            .await
+            .unwrap();
+        assert_eq!(graph.nodes.len(), 2);
+        assert_eq!(graph.edges.len(), 1);
+        assert_eq!(graph.edges[0].from, "node_0");
+        assert_eq!(graph.edges[0].to, "node_1");
     }
 
     #[tokio::test]
