@@ -8,7 +8,6 @@ on:
       - "safe-core-monorepo/crates/arkhe-pqc-core/**"
       - "safe-core-monorepo/crates/arkhe-mmr/**"
       - "safe-core-monorepo/crates/arkhe-verify-primitives/**"
-      - "verification/arkhe-proof-release/verification/crates/arkhe-verify-core/**"
       - ".github/workflows/unified-golden-vectors.yml"
   pull_request:
     paths:
@@ -16,7 +15,6 @@ on:
       - "safe-core-monorepo/crates/arkhe-pqc-core/**"
       - "safe-core-monorepo/crates/arkhe-mmr/**"
       - "safe-core-monorepo/crates/arkhe-verify-primitives/**"
-      - "verification/arkhe-proof-release/verification/crates/arkhe-verify-core/**"
       - ".github/workflows/unified-golden-vectors.yml"
 
 concurrency:
@@ -46,7 +44,3 @@ jobs:
         run: |
           cargo test -p arkhe-pqc-core -p arkhe-mmr
           cargo test -p arkhe-verify-primitives --features ml-dsa-65 --test unified_golden_vectors
-
-      - name: Verify arkhe-proof-release arkhe-verify-core golden vectors
-        working-directory: verification/arkhe-proof-release
-        run: cargo test -p arkhe-verify-core --test unified_golden_vectors

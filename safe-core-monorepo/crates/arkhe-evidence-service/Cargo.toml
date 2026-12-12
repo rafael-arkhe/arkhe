@@ -8,7 +8,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-arkhe-core = { path = "../arkhe-core", version = "0.1.0" }
+arkhe-core = { package = "arkhe-safe-core", path = "../arkhe-safe-core", version = "0.1.0" }
 arkhe-evidence-client = { path = "../arkhe-evidence-client", version = "0.1.0" }
 arkhe-pqc-core = { path = "../arkhe-pqc-core", default-features = false, features = ["sign", "ml-dsa-65"] }
 arkhe-tee = { path = "../arkhe-tee", version = "0.1.0" }
@@ -22,7 +22,7 @@ rustls-pki-types = "1"
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
-tokio = { workspace = true, features = ["sync", "net", "io-util", "fs", "rt", "macros", "time"] }
+tokio = { workspace = true, features = ["sync", "net", "io-util", "fs", "rt", "rt-multi-thread", "macros", "time", "signal"] }
 tokio-rustls = "0.26"
 
 [dev-dependencies]

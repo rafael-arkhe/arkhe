@@ -1,9 +1,24 @@
-//! SHA-256 one-shot and streaming hashing primitives.
+//! SHA-256 and BLAKE3 one-shot and streaming hashing primitives.
 
 use sha2::{Digest, Sha256};
 
 /// Length of a SHA-256 digest in bytes.
 pub const SHA256_LEN: usize = 32;
+
+/// Length of a BLAKE3 digest in bytes.
+pub const BLAKE3_LEN: usize = 32;
+
+/// Computes the BLAKE3 digest of `data` as raw bytes.
+#[must_use]
+pub fn blake3_bytes(data: &[u8]) -> [u8; BLAKE3_LEN] {
+    *blake3::hash(data).as_bytes()
+}
+
+/// Computes the BLAKE3 digest of `data` as lowercase hex.
+#[must_use]
+pub fn blake3_hex(data: &[u8]) -> String {
+    crate::hex::encode_hex(&blake3_bytes(data))
+}
 
 /// Computes the SHA-256 digest of `data` as raw bytes.
 #[must_use]

@@ -8,6 +8,8 @@ pub mod compliance;
 pub mod coordinator;
 pub mod executor;
 pub mod geometry;
+pub mod graph_planner;
+pub mod invariant_gate;
 pub mod memory;
 pub mod metrics;
 pub mod planner;
@@ -20,9 +22,16 @@ pub use compliance::NoUnredactedCpf;
 pub use coordinator::{AgiConfig, AgiCoordinator};
 pub use executor::{FetchUrlTool, Tool, ToolError, ToolRegistry};
 pub use geometry::{NonEmptyResponse, TurnRecord};
+pub use invariant_gate::{AgiInvariantGate, GateError};
 pub use memory::{
     ConsolidationCandidate, ConsolidationReport, MemoryOrchestrator, RetrievedMemory,
 };
 pub use metrics::{LatencyStats, MetricsRecorder, PhaseTimings};
-pub use planner::{decompose, LlmTaskPlanner, Plan, PlanStep, SentencePlanner, TaskPlanner};
+pub use planner::{
+    decompose, GraphPlanner, LlmTaskPlanner, Plan, PlanEdge, PlanError, PlanGraph, PlanNode,
+    PlanNodeKind, PlanStep, SentencePlanner, TaskPlanner, DEFAULT_MAX_PLAN_NODES,
+};
+pub use reflection::{ReflectionAction, ReflectionConfig, ReflectionController, ReflectionReport};
 pub use session::{RecordedToolTurn, RecordedTurn, SessionHistory, TurnMetadata};
+pub use trajectory::{build_node_artifact, NodeTurnRecord, TrajectoryStore};
+pub use workflow::{NodeExecutionRecord, WorkflowConfig, WorkflowOutput, WorkflowRuntime};

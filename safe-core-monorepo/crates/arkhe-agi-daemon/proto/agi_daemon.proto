@@ -1,0 +1,85 @@
+syntax = "proto3";
+
+package arkhe.agi.daemon.v1;
+
+// Plano de controle canônico da AGI em `safe-core-monorepo`.
+// Exposto simultaneamente sobre TCP autenticado (Bearer/TLS) e Unix domain socket.
+service AgiControlPlane {
+  // Executa uma intenção completa através das 5 camadas:
+  // Cognição (arkhe-agi/arkhe-rsi) -> Contenção (arkhe-kernel/arkhe-governance)
+  // -> Verificação Formal (arkhe-agi-lean-bridge) -> Evidência TEE (arkhe-evidence-client)
+  // -> Execução (arkhe-agent-vm ou adaptador de saída arkhe-chain).
+  rpc ExecuteIntent(ExecuteIntentRequest) returns (ExecuteIntentResponse);
+
+  // Retorna o estado de saúde operacional do daemon e dos seus subsistemas.
+  rpc Health(HealthRequest) returns (HealthResponse);
+}
+
+enum ExecutionTarget {
+  EXECUTION_TARGET_LOCAL_AAVM = 0;
+  EXECUTION_TARGET_EXTERNAL_ARKHE_CHAIN = 1;
+}
+
+message ToolInvocation {
+  string name = 1;
+  string arguments_json = 2;
+  string resource = 3;
+}
+
+message StateMetricsProto {
+  double safety = 1;
+  double utility = 2;
+  double capability = 3;
+  uint64 violations = 4;
+}
+
+message RsiProposalProto {
+  string candidate_label = 1;
+  double score = 2;
+  double weight_norm = 3;
+  double loss_before = 4;
+  double loss_after = 5;
+  double entropy = 6;
+  double min_entropy = 7;
+  double max_entropy = 8;
+  double max_loss_delta = 9;
+}
+
+message ExecuteIntentRequest {
+  string session_id = 1;
+  string subject = 2;
+  string intent = 3;
+  repeated ToolInvocation requested_tools = 4;
+  StateMetricsProto proposed_metrics = 5;
+  ExecutionTarget execution_target = 6;
+  RsiProposalProto rsi_proposal = 7;
+}
+
+message ExecutedToolOutput {
+  string tool_name = 1;
+  string output = 2;
+  string executor_id = 3;
+}
+
+message ExecuteIntentResponse {
+  string intent_id = 1;
+  string cognitive_plan_summary = 2;
+  string containment_block_hash_hex = 3;
+  string lean_verdict = 4;
+  uint64 evidence_record_index = 5;
+  string evidence_record_hash_hex = 6;
+  uint64 evidence_timestamp = 7;
+  string execution_backend = 8;
+  repeated ExecutedToolOutput tool_outputs = 9;
+  string rsi_record_hash_hex = 10;
+}
+
+message HealthRequest {}
+
+message HealthResponse {
+  string status = 1;
+  bool lean_kernel_ready = 2;
+  bool evidence_client_configured = 3;
+  uint64 active_aavm_count = 4;
+  uint64 containment_chain_height = 5;
+}

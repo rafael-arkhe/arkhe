@@ -1,0 +1,45 @@
+[package]
+name = "arkhe-federation-services"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Servidores gRPC mTLS das camadas de cognição (arkhe-agi), verificação formal (arkhe-agi-lean-bridge) e ancoragem evidencial (arkhe-evidence-client)"
+
+[dependencies]
+arkhe-agi = { path = "../arkhe-agi" }
+arkhe-agi-lean-bridge = { path = "../arkhe-agi-lean-bridge" }
+arkhe-evidence-client = { path = "../arkhe-evidence-client" }
+arkhe-federation-proto = { path = "../arkhe-federation-proto" }
+blake3 = { workspace = true }
+chrono = { workspace = true }
+ed25519-dalek = { workspace = true }
+hex = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true, features = ["full"] }
+tonic = { version = "0.12", features = ["transport", "tls"] }
+tracing = { workspace = true }
+uuid = { workspace = true }
+
+[dev-dependencies]
+arkhe-evidence-client = { path = "../arkhe-evidence-client", features = ["local-dev-simulator"] }
+rcgen = "0.13"
+tokio-stream = { version = "0.1", features = ["net"] }
+
+[features]
+default = []
+local-dev-simulator = ["arkhe-evidence-client/local-dev-simulator"]
+
+[[bin]]
+name = "arkhe-cognition-server"
+path = "src/bin/arkhe-cognition-server.rs"
+
+[[bin]]
+name = "arkhe-lean-verifier-server"
+path = "src/bin/arkhe-lean-verifier-server.rs"
+
+[[bin]]
+name = "arkhe-evidence-anchor-server"
+path = "src/bin/arkhe-evidence-anchor-server.rs"
+
+[lints]
+workspace = true

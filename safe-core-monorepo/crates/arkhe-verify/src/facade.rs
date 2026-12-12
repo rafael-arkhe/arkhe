@@ -257,6 +257,67 @@ pub fn verify_ml_dsa_65_with_context(
     }
 }
 
+/// Verifica um [`arkhe_verify_primitives::ReceiptEnvelope`] versionado contra
+/// uma chave pública em hexadecimal, [`TrustRoot`] e política explícita
+/// [`arkhe_verify_primitives::SuitePolicy`].
+///
+/// Em produção, utilize [`arkhe_verify_primitives::SuitePolicy::mldsa65_only`]
+/// para rejeitar downgrades silenciosos de forma *fail-closed*.
+pub fn verify_receipt_envelope_with_policy(
+    envelope: &arkhe_verify_primitives::ReceiptEnvelope,
+    public_key_hex: &str,
+    trust_root: &TrustRoot,
+    policy: &arkhe_verify_primitives::SuitePolicy,
+) -> SignatureReport {
+    let key_bytes = match decode_hex(public_key_hex) {
+        Ok(bytes) => bytes,
+        Err(err) => {
+            return SignatureReport {
+                ok: false,
+                public_key_hex: public_key_hex.to_string(),
+                trusted: false,
+                error: Some(err.to_string()),
+            };
+        }
+    };
+
+    let trusted = match envelope.suite {
+        arkhe_verify_primitives::SuiteId::MlDsa65 => trust_root.contains_ml_dsa_65(&key_bytes),
+        arkhe_verify_primitives::SuiteId::Ed25519 => key_bytes
+            .as_slice()
+            .try_into()
+            .map(|key: [u8; 32]| trust_root.contains(&key))
+            .unwrap_or(false),
+        arkhe_verify_primitives::SuiteId::MlDsa44 => false,
+    };
+
+    if let Err(err) = policy.require_allowed(envelope.suite) {
+        return SignatureReport {
+            ok: false,
+            public_key_hex: public_key_hex.to_string(),
+            trusted,
+            error: Some(err.to_string()),
+        };
+    }
+
+    if !trusted {
+        return SignatureReport {
+            ok: false,
+            public_key_hex: public_key_hex.to_string(),
+            trusted: false,
+            error: Some("public key is not present in trust root".to_string()),
+        };
+    }
+
+    let outcome = arkhe_verify_primitives::verify_receipt_envelope(envelope, &key_bytes, policy);
+    SignatureReport {
+        ok: outcome.is_ok(),
+        public_key_hex: public_key_hex.to_string(),
+        trusted,
+        error: outcome.err().map(|err| err.to_string()),
+    }
+}
+
 /// Confere uma prova de inclusão Merkle RFC 6962 contra uma raiz conhecida.
 ///
 /// `proof` é a concatenação crua dos digests irmãos (n × 32 bytes); `leaf` são

@@ -7,7 +7,7 @@ description = "AGI coordinator with safety, inference, memory, and reflection"
 
 [dependencies]
 arkhe-agi-lean-bridge = { path = "../arkhe-agi-lean-bridge" }
-arkhe-core = { path = "../arkhe-core" }
+arkhe-core = { package = "arkhe-safe-core", path = "../arkhe-safe-core" }
 arkhe-inference = { path = "../arkhe-inference" }
 arkhe-session-evaluator = { path = "../arkhe-session-evaluator" }
 arkhe-geometric-verifier = { path = "../arkhe-geometric-verifier" }
@@ -31,6 +31,9 @@ tokio = { workspace = true, features = ["full"] }
 
 [features]
 default = []
+candle-backend = ["arkhe-inference/candle-backend"]
+mistralrs-backend = ["arkhe-inference/mistralrs-backend"]
+gguf-backend = ["arkhe-inference/gguf-backend"]
 real-inference-smoke = ["arkhe-inference/mistralrs-backend"]
 
 [lints]
