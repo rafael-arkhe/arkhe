@@ -9,8 +9,11 @@ from dashboard.dash_app import (
     CAMERA_PRESET_ORDER,
     CURRENT_STATE,
     DASH_AVAILABLE,
+    EXPORT_PNG_ACTION,
     LEDGER_ALERT_MESSAGE,
     MODEBAR_STYLE,
+    MOMENTARY_CAMERA_ACTIONS,
+    STATEFUL_CAMERA_PRESETS,
     build_app,
     compute_camera_eye,
     compute_ledger_alert_state,
@@ -121,6 +124,19 @@ def test_compute_camera_eye_presets_and_rotation():
     assert label_reset == "Vista Padrão"
     assert eye_reset["z"] == pytest.approx(0.95)
 
+    # Zoom in / Zoom out scale scene.camera.eye distance and clamp safely
+    base_eye = {"x": 1.45, "y": 1.45, "z": 0.95}
+    base_dist = (base_eye["x"] ** 2 + base_eye["y"] ** 2 + base_eye["z"] ** 2) ** 0.5
+    eye_in, label_in = compute_camera_eye("Ampliar", base_eye)
+    in_dist = (eye_in["x"] ** 2 + eye_in["y"] ** 2 + eye_in["z"] ** 2) ** 0.5
+    assert label_in == "Ampliar"
+    assert in_dist < base_dist
+
+    eye_out, label_out = compute_camera_eye("Reduzir", base_eye)
+    out_dist = (eye_out["x"] ** 2 + eye_out["y"] ** 2 + eye_out["z"] ** 2) ** 0.5
+    assert label_out == "Reduzir"
+    assert out_dist > base_dist
+
 
 def test_dash_available_constant():
     # dash é opcional; a constante espelha o ambiente real.
@@ -167,7 +183,22 @@ def test_export_static_html_accessibility(tmp_path):
     assert ":focus-visible" in html
     assert 'aria-live="polite"' in html
     assert "Plotly.relayout" in html
-    # SC 1.4.11 & SC 1.4.10: high-contrast modebar and heading with Phi_total
+    assert "Plotly.downloadImage" in html
+    # SC 4.1.2 & G108: Plotly ModeBar disabled in favor of native toolbar buttons
+    assert '"displayModeBar": false' in html
+    assert '"displayModeBar": true' not in html
+    # Native zoom & PNG export buttons and stateful vs momentary aria-pressed semantics
+    assert 'data-preset="Ampliar"' in html
+    assert 'data-preset="Reduzir"' in html
+    assert f'data-action="export-png">{EXPORT_PNG_ACTION}</button>' in html
+    for preset in STATEFUL_CAMERA_PRESETS:
+        expected_pressed = "true" if preset == "Vista Padrão" else "false"
+        assert f'data-preset="{preset}" aria-pressed="{expected_pressed}"' in html
+    for action in MOMENTARY_CAMERA_ACTIONS:
+        assert f'data-preset="{action}">{action}</button>' in html
+        assert f'data-preset="{action}" aria-pressed=' not in html
+    assert 'data-action="export-png" aria-pressed=' not in html
+    # SC 1.4.11 & SC 1.4.10: high-contrast palette and heading with Phi_total
     assert "#1a2433" in html
     assert "#0b57d0" in html
     assert "Phi_total = 0.769" in html
@@ -210,11 +241,23 @@ def test_build_app_accessibility_structure():
     assert any(isinstance(c, html.Table) for c in components)
     assert any(isinstance(c, html.Caption) for c in components)
 
-    # SC 2.1.1: camera toolbar buttons + dcc.Store for preserving camera angle
+    # SC 2.1.1 & SC 4.1.2: native toolbar buttons, displayModeBar=False, stateful vs momentary ARIA
+    graphs = [c for c in components if isinstance(c, dcc.Graph) and c.id == "tunnel-3d"]
+    assert len(graphs) == 1
+    assert graphs[0].config["displayModeBar"] is False
+
     buttons = [c for c in components if isinstance(c, html.Button)]
-    button_labels = {b.children for b in buttons}
+    buttons_by_label = {b.children: b for b in buttons}
     for preset in CAMERA_PRESET_ORDER:
-        assert preset in button_labels
+        assert preset in buttons_by_label
+        assert buttons_by_label[preset].type == "button"
+    assert EXPORT_PNG_ACTION in buttons_by_label
+    assert buttons_by_label[EXPORT_PNG_ACTION].type == "button"
+    for preset in STATEFUL_CAMERA_PRESETS:
+        expected_pressed = "true" if preset == "Vista Padrão" else "false"
+        assert getattr(buttons_by_label[preset], "aria-pressed", None) == expected_pressed
+    for action in (*MOMENTARY_CAMERA_ACTIONS, EXPORT_PNG_ACTION):
+        assert getattr(buttons_by_label[action], "aria-pressed", None) is None
     assert any(isinstance(c, dcc.Store) and c.id == "camera-state" for c in components)
 
     # SC 2.2.2 & SC 4.1.3: pause toggle, interval dropdown, polite status, assertive alert

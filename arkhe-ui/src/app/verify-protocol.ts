@@ -88,9 +88,17 @@ export interface OvbMetadata {
   archiveBytes: number;
 }
 
+/** Categoria semântica do veredito de verificação de um pacote `.ovb`. */
+export type OvbVerdictKind =
+  | 'verified'
+  | 'invalid_format'
+  | 'integrity_violation'
+  | 'policy_violation';
+
 /** Relatório estruturado completo de `verify_ovb_bundle`. */
 export interface OvbVerificationReport {
   ok: boolean;
+  verdictKind: OvbVerdictKind;
   passedPhases: number;
   totalPhases: number;
   passedChecks: number;
@@ -173,6 +181,40 @@ export function parseTrustRootValidation(reportJson: string): TrustRootValidatio
   };
 }
 
+function parseVerdictKind(rawKind: unknown, ok: boolean, phases: OvbPhaseReport[]): OvbVerdictKind {
+  if (
+    rawKind === 'verified' ||
+    rawKind === 'invalid_format' ||
+    rawKind === 'integrity_violation' ||
+    rawKind === 'policy_violation'
+  ) {
+    return rawKind;
+  }
+
+  if (ok) {
+    return 'verified';
+  }
+
+  const hasFailed = (keys: readonly string[], numbers: readonly number[]) =>
+    phases.some((p) => !p.ok && (keys.includes(p.key) || numbers.includes(p.number)));
+
+  if (hasFailed(['zip_parse', 'manifest_cbor'], [1, 2])) {
+    return 'invalid_format';
+  }
+  if (
+    hasFailed(
+      ['mldsa65_signature', 'bundle_id', 'file_integrity', 'afir_receipts', 'mmr_consistency'],
+      [3, 4, 5, 8, 9],
+    )
+  ) {
+    return 'integrity_violation';
+  }
+  if (hasFailed(['wasm_digest', 'execution_policy'], [6, 7])) {
+    return 'policy_violation';
+  }
+  return 'integrity_violation';
+}
+
 /**
  * Interpreta o relatório JSON estruturado de `verify_ovb_bundle`.
  */
@@ -232,8 +274,12 @@ export function parseOvbReport(reportJson: string): OvbVerificationReport {
     archiveBytes: typeof rawMeta.archive_bytes === 'number' ? rawMeta.archive_bytes : 0,
   };
 
+  const ok = raw.ok === true;
+  const verdictKind = parseVerdictKind(raw.verdict_kind, ok, phases);
+
   return {
-    ok: raw.ok === true,
+    ok,
+    verdictKind,
     passedPhases: typeof raw.passed_phases === 'number' ? raw.passed_phases : 0,
     totalPhases: typeof raw.total_phases === 'number' ? raw.total_phases : 10,
     passedChecks: typeof raw.passed_checks === 'number' ? raw.passed_checks : 0,

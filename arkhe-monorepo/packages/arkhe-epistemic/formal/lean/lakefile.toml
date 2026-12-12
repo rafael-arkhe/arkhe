@@ -1,0 +1,5 @@
+name = "arkhe_epistemic_formal"
+defaultTargets = ["ArkheEpistemic"]
+
+[[lean_lib]]
+name = "ArkheEpistemic"

@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
- * Ensures the `arkhe-verify-wasm` WebAssembly bundle (`pkg-web/`) exists and is
- * newer than the Rust crate sources before running `arkhe-ui` dev, build,
- * typecheck, or test commands.
+ * Ensures the `@arkhe/verify-wasm` workspace package (`packages/verify-wasm/dist/`)
+ * exists, is valid, and is newer than the Rust crate sources before running
+ * `arkhe-ui` dev, build, typecheck, or test commands.
  *
  * When `cargo` is unavailable (or `--prebuilt` / `ARKHE_WASM_FORCE_PREBUILT=1`
  * is passed), falls back to downloading the pinned prebuilt `pkg-web/` tarball
@@ -36,14 +36,17 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const TARGET_TRIPLE = 'wasm32-unknown-unknown';
 const CRATE_NAME = 'arkhe-verify-wasm';
+const WORKSPACE_PACKAGE_NAME = '@arkhe/verify-wasm';
 const REQUIRED_OUTPUTS = [
   'arkhe_verify_wasm.js',
   'arkhe_verify_wasm.d.ts',
   'arkhe_verify_wasm_bg.wasm',
+  'arkhe_verify_wasm_bg.wasm.d.ts',
 ];
 const SHA256_HEX_RE = /^[a-f0-9]{64}$/;
 
 const SCRIPT_DIR = import.meta.dirname;
+const UI_ROOT = path.resolve(SCRIPT_DIR, '..');
 const DEFAULT_MANIFEST_PATH = path.join(SCRIPT_DIR, 'wasm-prebuilt.json');
 const REPO_ROOT = path.resolve(SCRIPT_DIR, '..', '..');
 const MONOREPO_DIR = path.join(REPO_ROOT, 'safe-core-monorepo');
@@ -52,11 +55,40 @@ const WORKSPACE_CARGO_LOCK_PATH = path.join(MONOREPO_DIR, 'Cargo.lock');
 const CRATE_DIR = path.join(MONOREPO_DIR, 'crates', CRATE_NAME);
 const CARGO_TOML_PATH = path.join(CRATE_DIR, 'Cargo.toml');
 const CRATE_SRC_DIR = path.join(CRATE_DIR, 'src');
-const PKG_WEB_DIR = path.join(CRATE_DIR, 'pkg-web');
+const WORKSPACE_PKG_DIR = path.join(UI_ROOT, 'packages', 'verify-wasm');
+const WORKSPACE_PKG_JSON_PATH = path.join(WORKSPACE_PKG_DIR, 'package.json');
+const WORKSPACE_DIST_DIR = path.join(WORKSPACE_PKG_DIR, 'dist');
 
 function fail(message) {
   console.error(`[build:wasm] ${message}`);
   process.exit(1);
+}
+
+function validateWorkspacePackageManifest() {
+  if (!existsSync(WORKSPACE_PKG_JSON_PATH)) {
+    fail(`Missing workspace package manifest: ${WORKSPACE_PKG_JSON_PATH}`);
+  }
+
+  let manifest;
+  try {
+    manifest = JSON.parse(readFileSync(WORKSPACE_PKG_JSON_PATH, 'utf8'));
+  } catch (error) {
+    fail(
+      `Invalid JSON in ${WORKSPACE_PKG_JSON_PATH}: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+
+  if (manifest.name !== WORKSPACE_PACKAGE_NAME) {
+    fail(
+      `Expected workspace package name \`${WORKSPACE_PACKAGE_NAME}\` in ${WORKSPACE_PKG_JSON_PATH}, found \`${manifest.name ?? ''}\`.`,
+    );
+  }
+  if (manifest.private !== true) {
+    fail(`Workspace package \`${WORKSPACE_PACKAGE_NAME}\` must declare \`"private": true\`.`);
+  }
+  if (!manifest.exports || typeof manifest.exports !== 'object' || !manifest.exports['.']) {
+    fail(`Workspace package \`${WORKSPACE_PACKAGE_NAME}\` must declare explicit \`exports\`.`);
+  }
 }
 
 function newestMtimeInDir(dirPath) {
@@ -435,8 +467,10 @@ async function main() {
     fail(`Could not locate \`${CRATE_NAME}\` crate at ${CRATE_DIR}.`);
   }
 
-  if (!force && isPkgWebUpToDate()) {
-    console.log('[build:wasm] pkg-web/ is up to date — skipping Cargo build.');
+  if (!force && isWorkspaceDistUpToDate()) {
+    console.log(
+      `[build:wasm] ${WORKSPACE_PACKAGE_NAME} dist/ is up to date — skipping Cargo build.`,
+    );
     return;
   }
 
@@ -463,14 +497,14 @@ async function main() {
   checkWasmBindgen(expectedVersion);
 
   console.log(
-    `[build:wasm] Building ${CRATE_NAME} (${TARGET_TRIPLE}, wasm-bindgen ${expectedVersion})...`,
+    `[build:wasm] Building ${CRATE_NAME} for ${WORKSPACE_PACKAGE_NAME} (${TARGET_TRIPLE}, wasm-bindgen ${expectedVersion})...`,
   );
 
   runInherited('cargo', ['build', '--release', '--target', TARGET_TRIPLE, '-p', CRATE_NAME], {
     cwd: MONOREPO_DIR,
   });
 
-  mkdirSync(PKG_WEB_DIR, { recursive: true });
+  mkdirSync(WORKSPACE_DIST_DIR, { recursive: true });
 
   runInherited(
     'wasm-bindgen',
@@ -478,20 +512,22 @@ async function main() {
       '--target',
       'web',
       '--out-dir',
-      path.join('crates', CRATE_NAME, 'pkg-web'),
+      WORKSPACE_DIST_DIR,
       path.join('target', TARGET_TRIPLE, 'release', 'arkhe_verify_wasm.wasm'),
     ],
     { cwd: MONOREPO_DIR },
   );
 
   for (const fileName of REQUIRED_OUTPUTS) {
-    const filePath = path.join(PKG_WEB_DIR, fileName);
+    const filePath = path.join(WORKSPACE_DIST_DIR, fileName);
     if (!existsSync(filePath)) {
       fail(`Expected build artifact was not generated: ${filePath}`);
     }
   }
 
-  console.log('[build:wasm] Generated pkg-web/ successfully.');
+  console.log(
+    `[build:wasm] Built and validated ${WORKSPACE_PACKAGE_NAME} in ${WORKSPACE_DIST_DIR}.`,
+  );
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

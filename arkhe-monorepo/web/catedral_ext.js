@@ -27,19 +27,19 @@ const PHI_ARC_LENGTH = Math.PI * 84; // semicircle radius = 84 in viewBox 0 0 24
 // técnicos (TemporalChain, TLSNotary, etc.) permanecem sem etiqueta.
 const CATEDRAL_INVARIANTS = [
     ['Ghost-1',       'Integridade de substrato',    'manifest.sha3 bate com hashes'],
-    ['Ghost-2',       'Selo de manifesto',           'container sealed'],
-    ['Ghost-3',       'Verificação cross-substrate', 'dependências resolvem'],
+    ['Ghost-2',       'Selo de manifesto',           [{ text: 'container sealed', lang: 'en' }]],
+    ['Ghost-3',       ['Verificação ', { text: 'cross-substrate', lang: 'en' }], 'dependências resolvem'],
     ['Loopseal-1',    'Âncora TemporalChain',        'toda ação ancorada'],
-    ['Loopseal-2',    'Imutabilidade do proof log',  'append-only, tamper-evident'],
-    ['Loopseal-3',    'Audit trail completo',        'rastro integral'],
+    ['Loopseal-2',    ['Imutabilidade do ', { text: 'proof log', lang: 'en' }], [{ text: 'append-only, tamper-evident', lang: 'en' }]],
+    ['Loopseal-3',    [{ text: 'Audit trail', lang: 'en' }, ' completo'], 'rastro integral'],
     ['Gap-1',         'Bound Φ_C',                   '0.577350 < Φ ≤ 0.999900'],
-    ['Gap-2',         'Entropy budget',              'entropia criptográfica'],
+    ['Gap-2',         [{ text: 'Entropy budget', lang: 'en' }], 'entropia criptográfica'],
     ['Gap-3',         'Consistência dimensional',    'invariantes × pesos'],
     ['Runtime-1',     'Isolamento de container',     'runtime isolado'],
     ['Runtime-2',     'Integridade venv',            '/arkhe/venv isolado'],
     ['Runtime-3',     'Healthcheck',                 'passa a cada 60s'],
     ['Ethics-1',      'Alinhamento 227-F',           'constitucional'],
-    ['Ethics-2',      'Data minimization',           'só o necessário'],
+    ['Ethics-2',      [{ text: 'Data minimization', lang: 'en' }], 'só o necessário'],
     ['Simplicity-1',  'Complexidade ciclomática',    'abaixo do limiar'],
     ['Simplicity-2',  'Superfície de dependências',  'árvore mínima auditada'],
     ['Correlation-1', 'Referências cruzadas',        'verificadas'],
@@ -56,6 +56,13 @@ const CATEDRAL_INVARIANTS = [
  * tooltips `title` varia entre navegadores e tecnologias de apoio.
  */
 function renderLangSegments(el, segments) {
+    if (typeof window !== 'undefined' &&
+        window.ArkheDashboardA11y &&
+        typeof window.ArkheDashboardA11y.renderLangSegments === 'function') {
+        window.ArkheDashboardA11y.renderLangSegments(el, segments);
+        return;
+    }
+    if (!el) return;
     el.textContent = '';
     for (let i = 0; i < segments.length; i++) {
         const seg = segments[i];
@@ -156,13 +163,34 @@ function renderPhiGauge(phi) {
     }
 }
 
+function buildInvariantDescSegments(inv) {
+    const segments = [];
+    if (Array.isArray(inv[1])) {
+        for (let i = 0; i < inv[1].length; i++) segments.push(inv[1][i]);
+    } else {
+        segments.push(inv[1]);
+    }
+    segments.push(' — ');
+    if (Array.isArray(inv[2])) {
+        for (let i = 0; i < inv[2].length; i++) segments.push(inv[2][i]);
+    } else {
+        segments.push(inv[2]);
+    }
+    return segments;
+}
+
 // ─── Camada dos 19 invariantes em CSS Grid nativo ───────────────────────────
 function renderInvariantsGrid() {
     const gridEl = document.getElementById('invariants-grid');
-    if (!gridEl) return;
-
     const invCount = CATEDRAL_INVARIANTS.length;
     let okCount = 0;
+
+    if (!gridEl) {
+        for (let i = 0; i < invCount; i++) {
+            if (state.invariantes[CATEDRAL_INVARIANTS[i][0]] !== false) okCount++;
+        }
+        return { okCount: okCount, invCount: invCount };
+    }
 
     if (gridEl.childElementCount !== invCount) {
         gridEl.textContent = '';
@@ -170,9 +198,11 @@ function renderInvariantsGrid() {
             const ok = state.invariantes[inv[0]] !== false;
             if (ok) okCount++;
 
+            const descSegments = buildInvariantDescSegments(inv);
+
             const li = document.createElement('li');
             li.className = 'invariant-item' + (ok ? '' : ' is-bad');
-            li.title = inv[1] + ' — ' + inv[2];
+            li.title = segmentsToText(descSegments);
 
             const nameWrap = document.createElement('span');
             nameWrap.className = 'invariant-name-wrap';
@@ -187,11 +217,16 @@ function renderInvariantsGrid() {
             name.textContent = inv[0];
             nameWrap.appendChild(name);
 
+            const desc = document.createElement('span');
+            desc.className = 'arkhe-a11y-sr-only';
+            renderLangSegments(desc, [' ('].concat(descSegments, [') ']));
+
             const badge = document.createElement('span');
             badge.className = 'invariant-status ' + (ok ? 'is-ok' : 'is-bad');
-            badge.textContent = ok ? 'PASS' : 'VIOLADO';
+            renderLangSegments(badge, ok ? [{ text: 'PASS', lang: 'en' }] : ['VIOLADO']);
 
             li.appendChild(nameWrap);
+            li.appendChild(desc);
             li.appendChild(badge);
             gridEl.appendChild(li);
         });
@@ -211,7 +246,7 @@ function renderInvariantsGrid() {
                 const badge = li.querySelector('.invariant-status');
                 if (badge) {
                     badge.className = 'invariant-status ' + (ok ? 'is-ok' : 'is-bad');
-                    badge.textContent = ok ? 'PASS' : 'VIOLADO';
+                    renderLangSegments(badge, ok ? [{ text: 'PASS', lang: 'en' }] : ['VIOLADO']);
                 }
             }
         }
@@ -262,35 +297,35 @@ function renderLedgerMini() {
 
 // ─── Camada de healthcheck (Runtime-3) em DOM nativo ────────────────────────
 function renderHealth() {
+    const healthy = Boolean(state.health && state.health.runtime && state.health.audit === null);
     const listEl = document.getElementById('health-list');
-    if (!listEl) return;
+    if (!listEl) return healthy;
 
-    const healthy = state.health.runtime && state.health.audit === null;
     const rows = [
         {
             ok: healthy,
             primary: true,
-            text: 'Healthcheck: ' + (healthy ? 'OK' : 'FALHA') + ' · proc. (Runtime-3)',
+            segments: [{ text: 'Healthcheck', lang: 'en' }, ': ' + (healthy ? 'OK' : 'FALHA') + ' · proc. (Runtime-3)'],
         },
         {
             ok: Boolean(state.health.runtime),
             primary: false,
-            text: 'venv /arkhe/venv (Runtime-2): ' + (state.health.runtime ? 'ISOLADO' : 'VIOLADO'),
+            segments: ['venv /arkhe/venv (Runtime-2): ' + (state.health.runtime ? 'ISOLADO' : 'VIOLADO')],
         },
         {
             ok: state.health.audit === null,
             primary: false,
-            text: 'loopseal-2 proof log: ' + (state.health.audit === null ? 'IMUTÁVEL' : 'ALTERADO'),
+            segments: ['loopseal-2 ', { text: 'proof log', lang: 'en' }, ': ' + (state.health.audit === null ? 'IMUTÁVEL' : 'ALTERADO')],
         },
         {
             ok: Boolean(state.health.pg),
             primary: false,
-            text: 'provenance-1 tlsnotary: ' + (state.health.pg ? 'NOTARIZADO' : 'PENDENTE'),
+            segments: ['provenance-1 tlsnotary: ' + (state.health.pg ? 'NOTARIZADO' : 'PENDENTE')],
         },
     ];
 
-    const key = rows.map(function (r) { return (r.ok ? '1' : '0') + r.text; }).join('|');
-    if (listEl.dataset.rendered === key) return;
+    const key = rows.map(function (r) { return (r.ok ? '1' : '0') + segmentsToText(r.segments); }).join('|');
+    if (listEl.dataset.rendered === key) return healthy;
     listEl.dataset.rendered = key;
 
     listEl.textContent = '';
@@ -301,17 +336,25 @@ function renderHealth() {
         dot.className = 'pill ' + (r.ok ? 'ok' : 'bad');
         dot.setAttribute('aria-hidden', 'true');
         li.appendChild(dot);
-        li.appendChild(document.createTextNode(r.text));
+        const label = document.createElement('span');
+        renderLangSegments(label, r.segments);
+        li.appendChild(label);
         listEl.appendChild(li);
     });
+    return healthy;
 }
 
 // ─── Camada de rótulo de origem (honestidade) ───────────────────────────────
 function renderDataOrigin() {
     const bannerEl = document.getElementById('data-origin-banner');
     const expected = 'FONTE: ' + CATEDRAL_DATA_ORIGIN;
-    if (bannerEl && bannerEl.textContent !== expected) {
-        bannerEl.textContent = expected;
+    if (bannerEl && bannerEl.dataset.rendered !== expected) {
+        bannerEl.dataset.rendered = expected;
+        renderLangSegments(bannerEl, [
+            'FONTE: ',
+            { text: 'MOCK', lang: 'en' },
+            ' · dados estáticos · sem /api/v1',
+        ]);
     }
 }
 
@@ -323,31 +366,31 @@ function _clampPhi(val, min, max) {
     return Math.max(min, Math.min(max, val));
 }
 
+let _initializingCatedralA11yController = false;
+
 function initCatedralA11yController() {
     if (window.catedralA11yController) {
         return window.catedralA11yController;
     }
-    if (!window.ArkheDashboardA11y || typeof window.ArkheDashboardA11y.createController !== 'function') {
+    if (!window.ArkheDashboardA11y) {
         return null;
     }
     const barEl = document.getElementById('a11y-control-bar');
     if (!barEl) {
         return null;
     }
-    window.catedralA11yController = window.ArkheDashboardA11y.createController({
+    const controllerOpts = {
         container: barEl,
         statusLiveEl: '#a11y-status-live',
         alertLiveEl: '#a11y-alert-live',
         defaultIntervalMs: 1000,
-        manageP5: true,
-        runInitialPoll: false,
+        manageP5: false,
+        runInitialPoll: true,
         onPoll: function () {
             if (typeof state === 'undefined' || !state) {
                 window.state = {};
             }
-            if (typeof draw !== 'function' || typeof createCanvas !== 'function') {
-                updateCatedralState({ manualRefresh: true, skipCanvas: true });
-            }
+            updateCatedralState();
         },
         onManualRefresh: function () {
             if (typeof state === 'undefined' || !state) {
@@ -357,11 +400,19 @@ function initCatedralA11yController() {
                 state._catedral = { phi: 0.9792, chain: null, lastTickAt: 0 };
             }
             state._catedral.pendingManualTick = true;
-            if (typeof draw !== 'function' || typeof createCanvas !== 'function') {
-                updateCatedralState({ manualRefresh: true, skipCanvas: true });
-            }
+            updateCatedralState({ manualRefresh: true });
         },
-    });
+    };
+    if (typeof window.ArkheDashboardA11y.bootstrap === 'function') {
+        const controllers = window.ArkheDashboardA11y.bootstrap(controllerOpts);
+        window.catedralA11yController = controllers[0] || (
+            typeof window.ArkheDashboardA11y.getController === 'function'
+                ? window.ArkheDashboardA11y.getController(barEl)
+                : null
+        );
+    } else if (typeof window.ArkheDashboardA11y.createController === 'function') {
+        window.catedralA11yController = window.ArkheDashboardA11y.createController(controllerOpts);
+    }
     return window.catedralA11yController;
 }
 
@@ -385,14 +436,18 @@ function updateCatedralState(options) {
     }
 
     const ctrl = window.catedralA11yController || initCatedralA11yController();
-    const isPaused = Boolean(ctrl && typeof ctrl.isPaused === 'function' && ctrl.isPaused());
-    const intervalMs = ctrl && typeof ctrl.getIntervalMs === 'function' ? ctrl.getIntervalMs() : 1000;
+    const isPaused = typeof opts.paused === 'boolean'
+        ? opts.paused
+        : Boolean(ctrl && typeof ctrl.isPaused === 'function' && ctrl.isPaused());
+    const intervalMs = typeof opts.intervalMs === 'number'
+        ? opts.intervalMs
+        : (ctrl && typeof ctrl.getIntervalMs === 'function' ? ctrl.getIntervalMs() : 1000);
     const isInitial = !state._catedral.chain;
     const isManual = Boolean(opts.manualRefresh || state._catedral.pendingManualTick);
     state._catedral.pendingManualTick = false;
 
     const now = Date.now();
-    const dueForTick = !isPaused && (now - (state._catedral.lastTickAt || 0) >= intervalMs);
+    const dueForTick = !isPaused && (Boolean(opts.fromPoll) || (now - (state._catedral.lastTickAt || 0) >= intervalMs));
     const shouldMutateTelemetry = isManual || dueForTick;
 
     // Φ_C com leve ruído na banda constitucional (jitter < 10%, faixa operacional)
@@ -422,36 +477,28 @@ function updateCatedralState(options) {
         state.chain = ledger.concat(state.chain);
     }
 
-    if (!opts.skipCanvas && typeof drawPhiGauge === 'function' && typeof fill === 'function') {
-        drawPhiGauge(state._catedral.phi);
-        drawInvariantsGrid();
-        drawLedgerMini();
-        drawHealth();
-        drawDataOrigin();
-    }
-    hydrateDom(isInitial || shouldMutateTelemetry);
+    renderPhiGauge(state._catedral.phi);
+    const invSummary = renderInvariantsGrid() || { okCount: 0, invCount: CATEDRAL_INVARIANTS.length };
+    renderLedgerMini();
+    const healthy = Boolean(renderHealth());
+    renderDataOrigin();
+    hydrateDom(isInitial || shouldMutateTelemetry, invSummary, healthy);
 }
 
-// ─── Hidratação do DOM lateral e resumo acessível (fora do canvas p5) ───────
-function hydrateDom(updateClock) {
-    const cache = state._catedral._domCache || (state._catedral._domCache = {
-        invTexts: [],
-        healthTexts: [],
-        ariaLabel: null,
-        phiText: null,
-        invHeading: null,
-        ledgerText: null,
-        originText: null,
-    });
-
+// ─── Hidratação do DOM lateral e resumo acessível ───────────────────────────
+function hydrateDom(updateClock, invSummary, healthy) {
+    const resolvedInvSummary = invSummary || { okCount: CATEDRAL_INVARIANTS.length, invCount: CATEDRAL_INVARIANTS.length };
+    const resolvedHealthy = typeof healthy === 'boolean'
+        ? healthy
+        : Boolean(state.health && state.health.runtime && state.health.audit === null);
     const setText = function (id, val) {
         const el = document.getElementById(id);
         if (el && el.textContent !== val) el.textContent = val;
     };
 
     const phiStr = state._catedral.phi.toFixed(4);
-    const okCount = invSummary.okCount;
-    const invCount = invSummary.invCount;
+    const okCount = resolvedInvSummary.okCount;
+    const invCount = resolvedInvSummary.invCount;
 
     setText('stat-phi', phiStr);
     setText('stat-bloco', String(state.chain[state.chain.length - 1].bloco));
@@ -512,10 +559,10 @@ function hydrateDom(updateClock) {
 
     const ctrl = window.catedralA11yController;
     if (ctrl && typeof ctrl.announceAlert === 'function') {
-        if (!healthy || okCount < invCount) {
-            const alertKey = 'catedral:' + (healthy ? 'ok' : 'fail') + ':' + okCount + '/' + invCount;
+        if (!resolvedHealthy || okCount < invCount) {
+            const alertKey = 'catedral:' + (resolvedHealthy ? 'ok' : 'fail') + ':' + okCount + '/' + invCount;
             ctrl.announceAlert(
-                'Alerta constitucional: healthcheck ' + (healthy ? 'OK' : 'FALHA') +
+                'Alerta constitucional: healthcheck ' + (resolvedHealthy ? 'OK' : 'FALHA') +
                 ', invariantes ' + okCount + '/' + invCount + '.',
                 alertKey
             );

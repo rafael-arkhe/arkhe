@@ -48,6 +48,7 @@ def _rms_norm(vec):
 # ==============================================================================
 
 
+@pytest.mark.fast
 @pytest.mark.parametrize("mod", MODULES)
 def test_abort_on_nan_loss_step0_preserves_initial_state(mod, monkeypatch, tmp_path):
     key = random.PRNGKey(0)
@@ -75,6 +76,7 @@ def test_abort_on_nan_loss_step0_preserves_initial_state(mod, monkeypatch, tmp_p
     assert not os.path.exists(out_png)
 
 
+@pytest.mark.fast
 @pytest.mark.parametrize("mod", MODULES)
 def test_abort_on_nan_grads_mid_run_preserves_last_valid_state(mod, monkeypatch):
     key = random.PRNGKey(1)
@@ -124,6 +126,7 @@ def test_abort_on_nan_grads_mid_run_preserves_last_valid_state(mod, monkeypatch)
 # ==============================================================================
 
 
+@pytest.mark.fast
 @pytest.mark.parametrize("mod", MODULES)
 @pytest.mark.parametrize("optimizer", ["adam", "sgd"])
 def test_weight_decay_and_norm_caps_for_2d_and_1d_params(mod, optimizer):
@@ -218,6 +221,7 @@ def test_disabled_caps_do_not_divide_by_zero_or_nan(mod, disabled_val):
 # ==============================================================================
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("mod", MODULES)
 @pytest.mark.parametrize("mode", ["sharp", "explore"])
 @pytest.mark.parametrize("optimizer", ["adam", "sgd"])
@@ -310,6 +314,7 @@ def test_dim32_high_lr_bounded_norms_and_active_tanh(mod, mode, optimizer):
         assert float(np.mean(sech2 > 0.05)) > 0.25
 
 
+@pytest.mark.fast
 @pytest.mark.parametrize("mod", MODULES)
 def test_lr_warmup_scales_initial_step(mod):
     key = random.PRNGKey(3)
@@ -330,6 +335,7 @@ def test_lr_warmup_scales_initial_step(mod):
 # ==============================================================================
 
 
+@pytest.mark.fast
 @pytest.mark.parametrize("mod", MODULES)
 def test_gram_matrix_eigenvalue_parity_and_finite_grads(mod):
     key = random.PRNGKey(42)
@@ -382,6 +388,7 @@ def test_gram_matrix_eigenvalue_parity_and_finite_grads(mod):
     assert mod._all_finite(grads_z)
 
 
+@pytest.mark.fast
 @pytest.mark.parametrize("mod", MODULES)
 def test_entropy_fallback_when_n_samples_ge_dim(mod):
     key = random.PRNGKey(7)
