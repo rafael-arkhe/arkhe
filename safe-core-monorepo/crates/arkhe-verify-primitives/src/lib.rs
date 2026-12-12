@@ -14,6 +14,8 @@ pub mod gguf;
 pub mod hash;
 pub mod hex;
 pub mod merkle;
+#[cfg(feature = "ml-dsa-65")]
+pub mod ml_dsa_65;
 pub mod signature;
 
 pub use gguf::{
@@ -29,7 +31,12 @@ pub use merkle::{
     inclusion_proof, leaf_hash, merkle_root_from_leaves, node_hash, verify_inclusion,
     verify_inclusion_bytes, MerkleError,
 };
+#[cfg(feature = "ml-dsa-65")]
+pub use ml_dsa_65::{verify_ml_dsa_65_with_public_key, MlDsa65Error, MlDsa65PublicKey};
 pub use signature::{
-    parse_verifying_key, verify_ed25519_strict, SignatureError, ED25519_PUBLIC_KEY_LEN,
-    ED25519_SIGNATURE_LEN,
+    parse_ml_dsa_65_public_key, parse_verifying_key, verify_ed25519_strict, verify_ml_dsa_65,
+    verify_ml_dsa_65_with_context_bytes, Fips204Context, SignatureError, ED25519_PUBLIC_KEY_LEN,
+    ED25519_SIGNATURE_LEN, FIPS204_CTX_AFIR_V2, FIPS204_CTX_C2PA_CLAIM_V1,
+    FIPS204_CTX_EVIDENTIAL_V2, FIPS204_CTX_LEGACY_EMPTY, FIPS204_CTX_RFC0002_V1,
+    FIPS204_CTX_WORMGRAPH_V1, ML_DSA_65_PUBLIC_KEY_LEN, ML_DSA_65_SIGNATURE_LEN,
 };

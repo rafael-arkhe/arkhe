@@ -1,0 +1,29 @@
+{
+  "name": "Arkhe Full-Stack (Rust + WASM + Node 24 + Python 3)",
+  "build": {
+    "dockerfile": "Dockerfile",
+    "context": ".."
+  },
+  "remoteUser": "vscode",
+  "forwardPorts": [5173, 6006],
+  "portsAttributes": {
+    "5173": {
+      "label": "Arkhe UI (Vite)",
+      "onAutoForward": "notify"
+    },
+    "6006": {
+      "label": "Arkhe UI (Storybook)",
+      "onAutoForward": "notify"
+    }
+  },
+  "postCreateCommand": "cd arkhe-ui && npm ci && npm run build:wasm",
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "rust-lang.rust-analyzer",
+        "tamasfe.even-better-toml",
+        "biomejs.biome"
+      ]
+    }
+  }
+}

@@ -198,7 +198,7 @@ export function TopNav({
       ref={setHeaderRef}
       data-slot="top-nav"
       className={cn(
-        'sticky top-0 z-40 w-full border-b border-border-default bg-surface',
+        'relative z-40 w-full border-b border-border-default bg-surface lg:sticky lg:top-0',
         className,
       )}
       {...props}
@@ -243,7 +243,7 @@ export function TopNav({
           <ModeToggle
             mode={mode}
             onModeChange={onModeChange}
-            className="w-full rounded-control border border-border-default bg-panel p-0.5 lg:w-auto lg:shrink-0 lg:border-0 lg:bg-transparent lg:p-0"
+            className="w-full rounded-control border border-border-control bg-panel p-0.5 transition-colors hover:border-border-control-strong lg:w-auto lg:shrink-0 lg:border-0 lg:bg-transparent lg:p-0"
           />
         )}
 

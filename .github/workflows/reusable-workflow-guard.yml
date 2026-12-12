@@ -21,6 +21,10 @@ on:
         default: true
   workflow_dispatch:
 
+concurrency:
+  group: reusable-workflow-guard-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 
