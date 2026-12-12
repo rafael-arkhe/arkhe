@@ -67,8 +67,13 @@ pub fn verify_consistency(
     second_root_hex: &str,
     proof: &[u8],
 ) -> ConsistencyReport {
-    let outcome =
-        verify_consistency_inner(first_size, second_size, first_root_hex, second_root_hex, proof);
+    let outcome = verify_consistency_inner(
+        first_size,
+        second_size,
+        first_root_hex,
+        second_root_hex,
+        proof,
+    );
     ConsistencyReport {
         ok: outcome.is_ok(),
         first_size,
@@ -261,11 +266,32 @@ pub fn attestation_subject(attestation_json: &str) -> Result<Vec<u8>, VerifyErro
     attestation::attestation_subject_of(attestation_json).map(|(subject, _)| subject)
 }
 
-/// Verifica um pacote `.ovb` (ZIP offline v2) através das 10 fases canónicas
-/// delegando directamente no core unificado (`arkhe-verify-wasm`).
+/// Verifica um pacote `.ovb` (ZIP offline v2) através das 10 fases canônicas
+/// delegando diretamente no core unificado (`arkhe-verify-wasm`).
 #[must_use]
 pub fn verify_ovb_bundle(bundle_bytes: &[u8]) -> arkhe_verify_wasm::OvbVerificationReport {
     arkhe_verify_wasm::verify_ovb_bundle_inner(bundle_bytes)
+}
+
+/// Verifica um pacote `.ovb` (ZIP offline v2) aplicando opcionalmente a
+/// verificação de autorização da chave pública ML-DSA-65 contra `trust_root`
+/// (fail-closed).
+#[must_use]
+pub fn verify_ovb_bundle_with_trust_root(
+    bundle_bytes: &[u8],
+    trust_root: Option<&TrustRoot>,
+) -> arkhe_verify_wasm::OvbVerificationReport {
+    arkhe_verify_wasm::verify_ovb_bundle_with_trust_root_inner(bundle_bytes, trust_root)
+}
+
+/// Constrói e assina um pacote `.ovb` v2 a partir de [`arkhe_verify_wasm::OvbBundleSpec`]
+/// usando qualquer implementação de [`crate::signer::OvbSigner`].
+pub fn build_ovb_bundle(
+    spec: &arkhe_verify_wasm::OvbBundleSpec,
+    signer: &dyn crate::signer::OvbSigner,
+) -> Result<Vec<u8>, VerifyError> {
+    let pk = signer.public_key_bytes();
+    arkhe_verify_wasm::build_ovb_bundle_with_signer(spec, &pk, |msg| signer.sign(msg))
 }
 
 /// Altera deterministicamente 1 byte no recibo `receipt_index` de um pacote

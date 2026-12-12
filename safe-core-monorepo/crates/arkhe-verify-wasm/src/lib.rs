@@ -80,8 +80,10 @@ pub use mmr::{
     verify_mmr_consistency_inner, verify_mmr_inclusion_inner, MmrConsistencyProof,
 };
 pub use ovb::{
-    build_demo_ovb_bundle, tamper_ovb_receipt_byte_inner, verify_ovb_bundle_inner, OvbCheckReport,
-    OvbMetadata, OvbPhaseReport, OvbReceiptSummary, OvbVerificationReport,
+    build_demo_ovb_bundle, build_ovb_bundle_with_signer, tamper_ovb_receipt_byte_inner,
+    verify_ovb_bundle_inner, verify_ovb_bundle_with_trust_root_inner, OvbArtifactSpec,
+    OvbBundleSpec, OvbCheckReport, OvbMetadata, OvbPhaseReport, OvbPolicySpec, OvbReceiptSpec,
+    OvbReceiptSummary, OvbVerificationReport,
 };
 pub use pqc::{verify_mldsa65_inner, ML_DSA_65_SIG_LEN};
 pub use quorum::{

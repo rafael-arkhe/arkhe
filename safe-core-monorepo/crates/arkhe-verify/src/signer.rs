@@ -1,0 +1,416 @@
+//! Assinadores plugáveis (`OvbSigner`) para pacotes `.ovb` v2 (ML-DSA-65).
+//!
+//! Fornece:
+//! - A trait [`OvbSigner`] como ponto de extensão para qualquer backend de
+//!   assinatura ML-DSA-65 (FIPS 204).
+//! - [`LocalMlDsa65Signer`]: chave privada ML-DSA-65 local com geração via
+//!   CSPRNG do sistema, persistência em PEM e zeroização automática em memória
+//!   herdada de `fips204::ml_dsa_65::PrivateKey`.
+//! - Implementação direta de [`OvbSigner`] para
+//!   [`arkhe_crypto_pqc::HybridSigningKey`] e `fips204::ml_dsa_65::PrivateKey`.
+//! - [`ExternalOvbSigner`]: ponto de extensão baseado em callback para
+//!   provedores KMS ou HSM externos.
+
+use std::fs;
+use std::path::Path;
+
+use arkhe_crypto_pqc::HybridSigningKey;
+use arkhe_verify_wasm::encoding::{decode_hex, encode_hex};
+use arkhe_verify_wasm::{VerifyError, ML_DSA_65_PK_LEN, ML_DSA_65_SIG_LEN};
+use base64::engine::general_purpose::STANDARD as BASE64;
+use base64::Engine;
+use fips204::ml_dsa_65;
+use fips204::traits::{SerDes, Signer as MlDsaSigner};
+use zeroize::Zeroize;
+
+/// Rótulo PEM canônico para chaves privadas ML-DSA-65 do Arkhe.
+pub const ML_DSA_65_PEM_LABEL: &str = "ARKHE ML-DSA-65 PRIVATE KEY";
+
+/// Tamanho da chave privada ML-DSA-65 (FIPS 204), em bytes.
+pub const ML_DSA_65_SK_LEN: usize = ml_dsa_65::SK_LEN;
+
+/// Contexto vazio de separação de domínio FIPS 204, alinhado com
+/// `arkhe-crypto-pqc::signature::ML_DSA_CONTEXT` e
+/// `arkhe-verify-wasm::pqc::ML_DSA_CONTEXT`.
+const ML_DSA_CONTEXT: &[u8] = &[];
+
+/// Assinador criptográfico plugável para construção de pacotes `.ovb` v2.
+///
+/// Qualquer backend que produza assinaturas ML-DSA-65 (FIPS 204) sobre os
+/// bytes canônicos do manifesto e dos recibos AFiR — seja chave local,
+/// chave híbrida pós-quântica ou serviço KMS/HSM externo — pode implementar
+/// esta trait.
+pub trait OvbSigner: Send + Sync {
+    /// Nome do algoritmo declarado no manifesto `.ovb` (padrão: `"ML-DSA-65"`).
+    fn algorithm(&self) -> &str {
+        "ML-DSA-65"
+    }
+
+    /// Chave pública ML-DSA-65 (1952 bytes, FIPS 204) gravada no manifesto.
+    fn public_key_bytes(&self) -> Vec<u8>;
+
+    /// Assina `message` usando ML-DSA-65 (FIPS 204) e devolve 3309 bytes.
+    fn sign(&self, message: &[u8]) -> Result<[u8; ML_DSA_65_SIG_LEN], VerifyError>;
+}
+
+/// Assinador local baseado em uma chave privada ML-DSA-65 (`fips204`).
+///
+/// Não implementa `Drop` manualmente: `fips204::ml_dsa_65::PrivateKey` já
+/// deriva `Zeroize` e `ZeroizeOnDrop` internamente, garantindo a limpeza do
+/// material secreto em memória ao sair de escopo (ver
+/// `arkhe-crypto-pqc/src/signature.rs`).
+pub struct LocalMlDsa65Signer {
+    private_key: ml_dsa_65::PrivateKey,
+    public_key: [u8; ML_DSA_65_PK_LEN],
+}
+
+impl LocalMlDsa65Signer {
+    /// Gera um novo par de chaves ML-DSA-65 usando o CSPRNG do sistema operacional.
+    pub fn generate() -> Result<Self, VerifyError> {
+        let (pk, sk) = ml_dsa_65::try_keygen().map_err(|_| {
+            VerifyError::InvalidOvb("falha ao gerar par de chaves ML-DSA-65".into())
+        })?;
+        Ok(Self {
+            private_key: sk,
+            public_key: pk.into_bytes(),
+        })
+    }
+
+    /// Deriva deterministicamente um assinador ML-DSA-65 a partir de uma semente
+    /// numérica (uso exclusivo para testes e demonstrações reproduzíveis).
+    pub fn from_demo_seed(seed: u64) -> Self {
+        let (public_key, private_key) = arkhe_verify_wasm::pqc::deterministic_mldsa65_keypair(seed);
+        Self {
+            private_key,
+            public_key,
+        }
+    }
+
+    /// Constrói um assinador a partir de uma chave privada `fips204` já carregada.
+    pub fn from_private_key(private_key: ml_dsa_65::PrivateKey) -> Self {
+        let public_key = private_key.get_public_key().into_bytes();
+        Self {
+            private_key,
+            public_key,
+        }
+    }
+
+    /// Constrói um assinador a partir dos bytes brutos da chave privada (4032 bytes).
+    pub fn from_private_key_bytes(mut bytes: [u8; ML_DSA_65_SK_LEN]) -> Result<Self, VerifyError> {
+        let sk_res = ml_dsa_65::PrivateKey::try_from_bytes(bytes);
+        bytes.zeroize();
+        let sk = sk_res.map_err(|_| {
+            VerifyError::InvalidOvb("bytes inválidos para chave privada ML-DSA-65".into())
+        })?;
+        Ok(Self::from_private_key(sk))
+    }
+
+    /// Interpreta uma chave privada ML-DSA-65 a partir de PEM, hex ou bytes brutos.
+    pub fn from_pem_or_bytes(raw: &[u8]) -> Result<Self, VerifyError> {
+        if raw.len() == ML_DSA_65_SK_LEN {
+            let mut arr = [0u8; ML_DSA_65_SK_LEN];
+            arr.copy_from_slice(raw);
+            return Self::from_private_key_bytes(arr);
+        }
+
+        let text = std::str::from_utf8(raw).map_err(|_| {
+            VerifyError::InvalidOvb(format!(
+                "arquivo de chave não é PEM/hex UTF-8 nem chave bruta de {ML_DSA_65_SK_LEN} bytes"
+            ))
+        })?;
+        Self::from_pem_or_hex(text)
+    }
+
+    /// Interpreta uma chave privada ML-DSA-65 em formato PEM ou hexadecimal.
+    pub fn from_pem_or_hex(text: &str) -> Result<Self, VerifyError> {
+        let trimmed = text.trim();
+        let mut decoded = if trimmed.contains("-----BEGIN ") {
+            let mut b64_body = String::new();
+            let mut in_body = false;
+            for line in trimmed.lines() {
+                let line = line.trim();
+                if line.starts_with("-----BEGIN ") {
+                    in_body = true;
+                    continue;
+                }
+                if line.starts_with("-----END ") {
+                    break;
+                }
+                if in_body && !line.is_empty() {
+                    b64_body.push_str(line);
+                }
+            }
+            BASE64
+                .decode(b64_body.as_bytes())
+                .map_err(|e| VerifyError::InvalidBase64(e.to_string()))?
+        } else {
+            let compact: String = trimmed.chars().filter(|c| !c.is_whitespace()).collect();
+            decode_hex(&compact)?
+        };
+
+        if decoded.len() != ML_DSA_65_SK_LEN {
+            let actual = decoded.len();
+            decoded.zeroize();
+            return Err(VerifyError::WrongLength {
+                expected: ML_DSA_65_SK_LEN,
+                actual,
+            });
+        }
+
+        let mut arr = [0u8; ML_DSA_65_SK_LEN];
+        arr.copy_from_slice(&decoded);
+        decoded.zeroize();
+        Self::from_private_key_bytes(arr)
+    }
+
+    /// Carrega um assinador ML-DSA-65 a partir de um arquivo local (PEM, hex ou binário).
+    pub fn load_from_file(path: &Path) -> Result<Self, VerifyError> {
+        let mut raw = fs::read(path).map_err(|e| {
+            VerifyError::InvalidOvb(format!(
+                "não foi possível ler a chave em '{}': {e}",
+                path.display()
+            ))
+        })?;
+        let res = Self::from_pem_or_bytes(&raw);
+        raw.zeroize();
+        res
+    }
+
+    /// Serializa a chave privada no formato PEM canônico do Arkhe.
+    pub fn to_pem(&self) -> String {
+        let mut raw = self.private_key.clone().into_bytes();
+        let b64 = BASE64.encode(raw);
+        raw.zeroize();
+
+        let mut pem = String::new();
+        pem.push_str(&format!("-----BEGIN {ML_DSA_65_PEM_LABEL}-----\n"));
+        for chunk in b64.as_bytes().chunks(64) {
+            if let Ok(line) = std::str::from_utf8(chunk) {
+                pem.push_str(line);
+                pem.push('\n');
+            }
+        }
+        pem.push_str(&format!("-----END {ML_DSA_65_PEM_LABEL}-----\n"));
+        pem
+    }
+
+    /// Retorna a chave pública ML-DSA-65 codificada em hexadecimal minúsculo.
+    pub fn public_key_hex(&self) -> String {
+        encode_hex(&self.public_key)
+    }
+
+    /// Grava o par de chaves em disco: chave privada em PEM (`0600` em Unix) e
+    /// chave pública em hexadecimal minúsculo.
+    pub fn save_keypair_files(&self, key_path: &Path, pub_path: &Path) -> Result<(), VerifyError> {
+        let mut pem = self.to_pem();
+        write_secret_file(key_path, pem.as_bytes())?;
+        pem.zeroize();
+
+        let pub_hex = format!("{}\n", self.public_key_hex());
+        fs::write(pub_path, pub_hex.as_bytes()).map_err(|e| {
+            VerifyError::InvalidOvb(format!(
+                "não foi possível gravar a chave pública em '{}': {e}",
+                pub_path.display()
+            ))
+        })?;
+        Ok(())
+    }
+}
+
+fn write_secret_file(path: &Path, data: &[u8]) -> Result<(), VerifyError> {
+    #[cfg(unix)]
+    {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+
+        let mut file = fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(path)
+            .map_err(|e| {
+                VerifyError::InvalidOvb(format!(
+                    "não foi possível criar o arquivo de chave '{}': {e}",
+                    path.display()
+                ))
+            })?;
+        file.write_all(data).map_err(|e| {
+            VerifyError::InvalidOvb(format!(
+                "não foi possível gravar a chave privada em '{}': {e}",
+                path.display()
+            ))
+        })?;
+        Ok(())
+    }
+    #[cfg(not(unix))]
+    {
+        fs::write(path, data).map_err(|e| {
+            VerifyError::InvalidOvb(format!(
+                "não foi possível gravar a chave privada em '{}': {e}",
+                path.display()
+            ))
+        })
+    }
+}
+
+impl OvbSigner for LocalMlDsa65Signer {
+    fn public_key_bytes(&self) -> Vec<u8> {
+        self.public_key.to_vec()
+    }
+
+    fn sign(&self, message: &[u8]) -> Result<[u8; ML_DSA_65_SIG_LEN], VerifyError> {
+        self.private_key
+            .try_sign(message, ML_DSA_CONTEXT)
+            .map_err(|_| VerifyError::InvalidSignature)
+    }
+}
+
+impl OvbSigner for ml_dsa_65::PrivateKey {
+    fn public_key_bytes(&self) -> Vec<u8> {
+        self.get_public_key().into_bytes().to_vec()
+    }
+
+    fn sign(&self, message: &[u8]) -> Result<[u8; ML_DSA_65_SIG_LEN], VerifyError> {
+        self.try_sign(message, ML_DSA_CONTEXT)
+            .map_err(|_| VerifyError::InvalidSignature)
+    }
+}
+
+impl OvbSigner for HybridSigningKey {
+    fn public_key_bytes(&self) -> Vec<u8> {
+        self.verifying_key().ml_dsa_bytes().to_vec()
+    }
+
+    fn sign(&self, message: &[u8]) -> Result<[u8; ML_DSA_65_SIG_LEN], VerifyError> {
+        let hybrid_sig = self
+            .sign(message)
+            .map_err(|_| VerifyError::InvalidSignature)?;
+        Ok(hybrid_sig.ml_sig)
+    }
+}
+
+type SignCallback =
+    Box<dyn Fn(&[u8]) -> Result<[u8; ML_DSA_65_SIG_LEN], VerifyError> + Send + Sync>;
+
+/// Ponto de extensão para assinadores externos (KMS, HSM, PKCS#11 ou RPC).
+///
+/// Permite conectar um provedor remoto de assinatura ML-DSA-65 fornecendo a
+/// chave pública previamente exportada e um callback thread-safe que executa a
+/// assinatura remota.
+pub struct ExternalOvbSigner {
+    provider_name: String,
+    public_key: [u8; ML_DSA_65_PK_LEN],
+    callback: SignCallback,
+}
+
+impl ExternalOvbSigner {
+    /// Cria um assinador externo validando o tamanho da chave pública ML-DSA-65.
+    pub fn new<F>(
+        provider_name: impl Into<String>,
+        public_key_bytes: &[u8],
+        callback: F,
+    ) -> Result<Self, VerifyError>
+    where
+        F: Fn(&[u8]) -> Result<[u8; ML_DSA_65_SIG_LEN], VerifyError> + Send + Sync + 'static,
+    {
+        let public_key: [u8; ML_DSA_65_PK_LEN] =
+            public_key_bytes
+                .try_into()
+                .map_err(|_| VerifyError::WrongLength {
+                    expected: ML_DSA_65_PK_LEN,
+                    actual: public_key_bytes.len(),
+                })?;
+        Ok(Self {
+            provider_name: provider_name.into(),
+            public_key,
+            callback: Box::new(callback),
+        })
+    }
+
+    /// Nome descritivo do provedor KMS/HSM configurado.
+    pub fn provider_name(&self) -> &str {
+        &self.provider_name
+    }
+}
+
+impl OvbSigner for ExternalOvbSigner {
+    fn public_key_bytes(&self) -> Vec<u8> {
+        self.public_key.to_vec()
+    }
+
+    fn sign(&self, message: &[u8]) -> Result<[u8; ML_DSA_65_SIG_LEN], VerifyError> {
+        (self.callback)(message)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        blake3_bytes, build_ovb_bundle, verify_ovb_bundle_with_trust_root, OvbBundleSpec,
+        OvbPolicySpec, OvbReceiptSpec, TrustRoot,
+    };
+    use arkhe_crypto_pqc::generate_hybrid_keypair;
+
+    fn sample_spec() -> OvbBundleSpec {
+        OvbBundleSpec {
+            wasm_bytes: None,
+            policy: OvbPolicySpec::default(),
+            receipts: vec![OvbReceiptSpec {
+                id: "AFIR-01".to_string(),
+                sequence: 1,
+                event_type: "release.artifact".to_string(),
+                amount_minor: 0,
+                currency: "N/A".to_string(),
+                payload_blake3: blake3_bytes(b"sample-artifact"),
+            }],
+            artifacts: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn local_mldsa65_signer_pem_roundtrip_and_ovb_verification() {
+        let signer = LocalMlDsa65Signer::generate().expect("keygen");
+        let dir = tempfile::tempdir().expect("tempdir");
+        let key_path = dir.path().join("signer.key");
+        let pub_path = dir.path().join("signer.pub");
+
+        signer
+            .save_keypair_files(&key_path, &pub_path)
+            .expect("save keypair");
+        let loaded = LocalMlDsa65Signer::load_from_file(&key_path).expect("load key");
+        assert_eq!(loaded.public_key_hex(), signer.public_key_hex());
+
+        let bundle = build_ovb_bundle(&sample_spec(), &loaded).expect("build bundle");
+        let tr = TrustRoot::parse(&format!("[\"{}\"]", loaded.public_key_hex())).expect("tr");
+        let report = verify_ovb_bundle_with_trust_root(&bundle, Some(&tr));
+        assert!(report.ok, "unexpected failure: {:?}", report.error);
+        assert_eq!(report.passed_phases, 10);
+    }
+
+    #[test]
+    fn hybrid_signing_key_signs_valid_ovb_bundle() {
+        let kp = generate_hybrid_keypair().expect("hybrid keygen");
+        let bundle = build_ovb_bundle(&sample_spec(), &kp.signing_key).expect("build bundle");
+        let pk_hex = encode_hex(&kp.verifying_key.ml_dsa_bytes());
+        let tr = TrustRoot::parse(&format!("[\"{pk_hex}\"]")).expect("tr");
+        let report = verify_ovb_bundle_with_trust_root(&bundle, Some(&tr));
+        assert!(report.ok, "unexpected failure: {:?}", report.error);
+        assert_eq!(report.passed_phases, 10);
+    }
+
+    #[test]
+    fn external_ovb_signer_delegates_to_callback() {
+        let inner = LocalMlDsa65Signer::generate().expect("keygen");
+        let pk = inner.public_key_bytes();
+        let external = ExternalOvbSigner::new("mock-hsm", &pk, move |msg| inner.sign(msg))
+            .expect("external signer");
+        assert_eq!(external.provider_name(), "mock-hsm");
+
+        let bundle = build_ovb_bundle(&sample_spec(), &external).expect("build bundle");
+        let tr = TrustRoot::parse(&format!("[\"{}\"]", encode_hex(&pk))).expect("tr");
+        let report = verify_ovb_bundle_with_trust_root(&bundle, Some(&tr));
+        assert!(report.ok, "unexpected failure: {:?}", report.error);
+    }
+}
