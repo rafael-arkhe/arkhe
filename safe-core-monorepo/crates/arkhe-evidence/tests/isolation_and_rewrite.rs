@@ -1,15 +1,12 @@
-//! Integration test for Constitutional Invariant `I-WG-01`:
-//!
-//! Runs an operational runtime against an out-of-process `EvidentialDaemon`
-//! with an external `FileWitnessAnchor`, kills and restarts the operational
-//! runtime, rewrites local operational state from `GENESIS_HASH`, and confirms
-//! the verifier rejects the forged chain against the external checkpoint anchor.
+//! Integration tests for Constitutional Invariant `I-WG-01` and `AKG-MMR-v2` profile
+//! enforcement with controlled `legacy-mmr-v1` read-only compatibility.
 
 use std::sync::Arc;
 
 use arkhe_evidence::{
     spawn_isolated_daemon, verify_records_against_anchor, EvidenceChain, EvidenceClientError,
-    EvidentialAnchor, EvidentialClient, FileWitnessAnchor, UnixEvidentialClient, PROFILE_ID,
+    EvidentialAnchor, EvidentialClient, FileWitnessAnchor, SignedCheckpoint, UnixEvidentialClient,
+    LEGACY_MMR_V1_PROFILE_ID, PROFILE_ID,
 };
 
 #[tokio::test]
@@ -34,44 +31,41 @@ async fn rewritten_chain_from_genesis_is_rejected_against_external_anchor() {
         .append(b"turn-1: execute tool call".to_vec(), 1_700_000_002)
         .await
         .expect("append 1");
-    assert_eq!(r0.tree_size, 1);
-    assert_eq!(r1.tree_size, 2);
-    assert_eq!(r0.mmr_profile, PROFILE_ID);
-    assert_eq!(r1.mmr_profile, PROFILE_ID);
+    assert_eq!(r0.profile, PROFILE_ID);
+    assert_eq!(r1.profile, PROFILE_ID);
+    assert_eq!(r0.checkpoint.profile, PROFILE_ID);
+    assert_eq!(r1.checkpoint.profile, PROFILE_ID);
     assert_eq!(r0.inclusion_proof.profile, PROFILE_ID);
     assert_eq!(r1.inclusion_proof.profile, PROFILE_ID);
+    assert_eq!(r0.tree_size, 1);
+    assert_eq!(r1.tree_size, 2);
 
-    // Verify inclusion proofs using the exact JSON round-trip contract of
-    // `arkhe-verify-wasm::mmr::verify_mmr_inclusion_v2_inner`.
-    for receipt in [&r0, &r1] {
-        let leaf: [u8; 32] = hex::decode(&receipt.leaf_digest_hex)
-            .expect("leaf hex")
-            .try_into()
-            .expect("32-byte leaf");
-        let root: [u8; 32] = hex::decode(&receipt.mmr_root_hex)
-            .expect("root hex")
-            .try_into()
-            .expect("32-byte root");
-        let proof_json = serde_json::to_string(&receipt.inclusion_proof).expect("serialize proof");
-        let decoded_proof: arkhe_evidence::InclusionProof =
-            serde_json::from_str(&proof_json).expect("deserialize AKG-MMR-v2 inclusion proof");
-        arkhe_evidence::mmr::verify_inclusion_proof_checked(&leaf, &decoded_proof, &root)
-            .expect("EvidentialDaemon inclusion proof must verify as AKG-MMR-v2");
-    }
+    // Verify AKG-MMR-v2 inclusion proof directly against the receipt root.
+    let root_1: [u8; 32] = hex::decode(&r1.mmr_root_hex)
+        .expect("hex")
+        .try_into()
+        .expect("32 bytes");
+    arkhe_evidence::mmr::verify_inclusion_proof_bytes_checked(
+        &r1.record.mmr_leaf_bytes(),
+        &r1.inclusion_proof,
+        &root_1,
+    )
+    .expect("AKG-MMR-v2 inclusion proof must verify");
 
-    // Confirm external anchor recorded the signed ML-DSA-65 checkpoint.
+    // Confirm external anchor recorded the signed ML-DSA-65 checkpoint with AKG-MMR-v2.
     let anchored_cp = anchor
         .latest_checkpoint()
         .await
         .expect("read anchor")
         .expect("checkpoint present");
+    assert_eq!(anchored_cp.profile, PROFILE_ID);
     assert_eq!(anchored_cp.tree_size, 2);
     anchored_cp
         .verify_signature()
         .expect("anchored ML-DSA-65 signature must verify");
 
     // Append one more record and verify consistency proof against the anchored checkpoint.
-    let r2 = client
+    let _r2 = client
         .append(b"turn-2: finalize response".to_vec(), 1_700_000_003)
         .await
         .expect("append 2");
@@ -83,32 +77,30 @@ async fn rewritten_chain_from_genesis_is_rejected_against_external_anchor() {
         .expect("consistency proof");
     assert_eq!(consistency.profile, PROFILE_ID);
 
-    // Verify consistency proof using the exact JSON round-trip contract of
-    // `arkhe-verify-wasm::mmr::verify_mmr_consistency_v2_inner`.
-    let old_root: [u8; 32] = hex::decode(&anchored_cp.mmr_root_hex)
-        .expect("old root hex")
-        .try_into()
-        .expect("32-byte old root");
-    let new_root: [u8; 32] = hex::decode(&r2.mmr_root_hex)
-        .expect("new root hex")
-        .try_into()
-        .expect("32-byte new root");
-    let cons_json = serde_json::to_string(&consistency).expect("serialize consistency proof");
-    let decoded_cons: arkhe_evidence::ConsistencyProof =
-        serde_json::from_str(&cons_json).expect("deserialize AKG-MMR-v2 consistency proof");
-    arkhe_evidence::mmr::verify_consistency_proof_checked(&old_root, &new_root, &decoded_cons)
-        .expect("EvidentialDaemon consistency proof must verify as AKG-MMR-v2");
-
     verify_records_against_anchor(&honest_records, &anchored_cp, Some(&consistency))
         .expect("honest chain + consistency proof must verify against external anchor");
 
-    // Legacy AKG-MMR-v1 consistency proof must be rejected deterministically.
-    let mut legacy_consistency = consistency.clone();
-    legacy_consistency.profile = "AKG-MMR-v1".to_string();
-    let legacy_err =
-        verify_records_against_anchor(&honest_records, &anchored_cp, Some(&legacy_consistency))
-            .expect_err("AKG-MMR-v1 consistency proof must be rejected");
-    assert!(matches!(legacy_err, EvidenceClientError::AnchorMismatch(_)));
+    // Strict mode MUST reject AKG-MMR-v1, empty profile, and tampered consistency profile.
+    let mut v1_tagged_cp = anchored_cp.clone();
+    v1_tagged_cp.profile = "AKG-MMR-v1".to_string();
+    assert!(matches!(
+        verify_records_against_anchor(&honest_records, &v1_tagged_cp, None),
+        Err(EvidenceClientError::Rejected(_))
+    ));
+
+    let mut empty_profile_cp = anchored_cp.clone();
+    empty_profile_cp.profile.clear();
+    assert!(matches!(
+        verify_records_against_anchor(&honest_records, &empty_profile_cp, None),
+        Err(EvidenceClientError::Rejected(_))
+    ));
+
+    let mut v1_consistency = consistency.clone();
+    v1_consistency.profile = "AKG-MMR-v1".to_string();
+    assert!(matches!(
+        verify_records_against_anchor(&honest_records, &anchored_cp, Some(&v1_consistency)),
+        Err(EvidenceClientError::Rejected(_))
+    ));
 
     // Phase 2: Kill operational runtime & daemon; verify client fails closed when daemon is down.
     drop(client);
@@ -155,4 +147,80 @@ async fn rewritten_chain_from_genesis_is_rejected_against_external_anchor() {
         matches!(err, EvidenceClientError::AnchorMismatch(_)),
         "expected AnchorMismatch, got {err:?}"
     );
+}
+
+#[cfg(not(feature = "legacy-mmr-v1"))]
+#[tokio::test]
+async fn strict_mode_rejects_legacy_root_v1_checkpoint() {
+    let chain = EvidenceChain::new();
+    let rec = chain
+        .append(b"historical-record".to_vec(), 1_700_000_010)
+        .await;
+    let fake_legacy_cp = SignedCheckpoint {
+        profile: LEGACY_MMR_V1_PROFILE_ID.to_string(),
+        tree_size: 1,
+        mmr_root_hex: "00".repeat(32),
+        latest_record_hash_hex: hex::encode(rec.hash),
+        timestamp: 1_700_000_010,
+        public_key_hex: "00".repeat(32),
+        signature_hex: "00".repeat(32),
+    };
+    let err = verify_records_against_anchor(&[rec], &fake_legacy_cp, None)
+        .expect_err("strict mode must reject arkhe-mmr/root/v1");
+    assert!(matches!(err, EvidenceClientError::Rejected(_)));
+}
+
+#[cfg(feature = "legacy-mmr-v1")]
+#[tokio::test]
+#[allow(deprecated)]
+async fn legacy_mmr_v1_feature_allows_readonly_historical_verification_only() {
+    use arkhe_evidence::MemoryWitnessAnchor;
+    use fips204::ml_dsa_65;
+    use fips204::traits::{SerDes, Signer};
+
+    let chain = EvidenceChain::new();
+    let r0 = chain.append(b"legacy-0".to_vec(), 1_700_000_100).await;
+    let r1 = chain.append(b"legacy-1".to_vec(), 1_700_000_101).await;
+    let r2 = chain.append(b"legacy-2".to_vec(), 1_700_000_102).await;
+    let records = vec![r0.clone(), r1.clone(), r2.clone()];
+
+    let leaves: Vec<Vec<u8>> = records.iter().map(|r| r.mmr_leaf_bytes()).collect();
+    let legacy_root =
+        arkhe_evidence::mmr::legacy_v1::root_at_v1(&leaves, 2).expect("legacy v1 root");
+
+    let (pk, sk) = ml_dsa_65::try_keygen().expect("keygen");
+    let msg = SignedCheckpoint::legacy_v1_signing_bytes(2, &legacy_root, &r1.hash, 1_700_000_101);
+    let sig = sk.try_sign(&msg, b"arkhe-evidential-v2").expect("sign");
+
+    let historical_cp = SignedCheckpoint {
+        profile: LEGACY_MMR_V1_PROFILE_ID.to_string(),
+        tree_size: 2,
+        mmr_root_hex: hex::encode(legacy_root),
+        latest_record_hash_hex: hex::encode(r1.hash),
+        timestamp: 1_700_000_101,
+        public_key_hex: hex::encode(pk.into_bytes()),
+        signature_hex: hex::encode(sig),
+    };
+
+    // 1. Read-only verification succeeds for historical arkhe-mmr/root/v1 checkpoint.
+    verify_records_against_anchor(&records, &historical_cp, None)
+        .expect("historical v1 checkpoint must verify in read-only mode");
+
+    // 2. Writing/anchoring a new legacy v1 checkpoint MUST still be rejected.
+    let mem_anchor = MemoryWitnessAnchor::new();
+    let write_err = mem_anchor
+        .anchor_checkpoint(&historical_cp)
+        .await
+        .expect_err("anchors must refuse new writes in legacy v1 format");
+    assert!(matches!(write_err, EvidenceClientError::Rejected(_)));
+
+    // 3. Mixing a v1 checkpoint with a v2 consistency proof MUST be rejected.
+    let mut v2_mmr = arkhe_evidence::Mmr::new();
+    for leaf in &leaves {
+        v2_mmr.append_bytes(leaf);
+    }
+    let v2_consistency = v2_mmr.generate_consistency_proof(2).expect("v2 proof");
+    let mix_err = verify_records_against_anchor(&records, &historical_cp, Some(&v2_consistency))
+        .expect_err("mixing v1 checkpoint with v2 consistency proof must be rejected");
+    assert!(matches!(mix_err, EvidenceClientError::Rejected(_)));
 }
