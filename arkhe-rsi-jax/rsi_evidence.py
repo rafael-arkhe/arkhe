@@ -9,13 +9,19 @@ BLAKE3 digests and NIP-01 BIP-340 Schnorr signatures match ``arkhe_core::hash_bl
 from __future__ import annotations
 
 import argparse
+import datetime
 import hashlib
 import json
 import math
 import os
+import platform
+import re
 import secrets
+import subprocess
 import sys
 import time
+from dataclasses import dataclass
+from importlib import metadata as importlib_metadata
 from pathlib import Path
 from typing import Any, Collection, Mapping, Sequence
 
@@ -28,10 +34,22 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import (
 import numpy as np
 
 SCHEMA_VERSION = "arkhe.rsi.step_delta.v2"
+PROVENANCE_SCHEMA_VERSION = "arkhe.rsi.provenance.v1"
 DEFAULT_QUASI_PERIODIC_MODULUS = 1000
 ZERO_DIGEST_HEX = "00" * 32
 METRIC_SCALE = 1_000_000
+U64_MAX = (1 << 64) - 1
+I64_MIN = -(1 << 63)
+I64_MAX = (1 << 63) - 1
+DEFAULT_MAX_GRAD_NORM_FP = 10_000 * METRIC_SCALE
 NOSTR_KIND_RSI_EVIDENCE = 39000
+
+CONVERGENCE_BOUNDS_KEYS_ORDERED = (
+    "max_entropy_fp",
+    "max_loss_delta_fp",
+    "max_weight_norm_fp",
+    "min_entropy_fp",
+)
 
 PROVENANCE_ARTIFACT_KINDS = (
     "interference_ablation_report",
@@ -199,6 +217,10 @@ def _schema_error_from_rust(exc: Exception) -> SchemaValidationError:
     return SchemaValidationError(msg, reason=msg)
 
 
+def _is_strict_int(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
 def _is_hex_len(value: Any, length: int) -> bool:
     if not isinstance(value, str) or len(value) != length:
         return False
@@ -211,6 +233,223 @@ def _is_hex_digest(value: Any) -> bool:
 
 def _is_hex_sig(value: Any) -> bool:
     return _is_hex_len(value, 128)
+
+
+@dataclass(frozen=True)
+class StepMetrics:
+    """Fixed-point per-step convergence metrics mirroring ``arkhe_ann_spec::StepMetrics``."""
+
+    weight_norm_fp: int
+    loss_delta_fp: int
+    entropy_fp: int
+
+    def validate(self) -> None:
+        if not _is_strict_int(self.weight_norm_fp) or not (0 <= self.weight_norm_fp <= U64_MAX):
+            raise SchemaValidationError(
+                f"Invalid weight_norm_fp (must be u64 >= 0): {self.weight_norm_fp!r}"
+            )
+        if not _is_strict_int(self.loss_delta_fp) or not (I64_MIN <= self.loss_delta_fp <= I64_MAX):
+            raise SchemaValidationError(
+                f"Invalid loss_delta_fp (must be i64): {self.loss_delta_fp!r}"
+            )
+        if not _is_strict_int(self.entropy_fp) or not (0 <= self.entropy_fp <= U64_MAX):
+            raise SchemaValidationError(
+                f"Invalid entropy_fp (must be u64 >= 0): {self.entropy_fp!r}"
+            )
+
+
+@dataclass(frozen=True)
+class ConvergenceBounds:
+    """Fixed-point convergence bounds mirroring ``arkhe_ann_spec::ConvergenceBounds``."""
+
+    max_weight_norm_fp: int = 100 * METRIC_SCALE
+    max_loss_delta_fp: int = 100_000  # +0.100000
+    min_entropy_fp: int = 0
+    max_entropy_fp: int = 100 * METRIC_SCALE
+
+    @classmethod
+    def default(cls) -> ConvergenceBounds:
+        return cls()
+
+    @classmethod
+    def from_mapping(cls, raw: Mapping[str, Any]) -> ConvergenceBounds:
+        if not isinstance(raw, Mapping):
+            raise SchemaValidationError("convergence_bounds must be a JSON object")
+        if tuple(sorted(raw.keys())) != CONVERGENCE_BOUNDS_KEYS_ORDERED:
+            raise SchemaValidationError(
+                f"convergence_bounds keys mismatch: expected {CONVERGENCE_BOUNDS_KEYS_ORDERED}, "
+                f"got {tuple(sorted(raw.keys()))}"
+            )
+        bounds = cls(
+            max_weight_norm_fp=raw["max_weight_norm_fp"],
+            max_loss_delta_fp=raw["max_loss_delta_fp"],
+            min_entropy_fp=raw["min_entropy_fp"],
+            max_entropy_fp=raw["max_entropy_fp"],
+        )
+        bounds.validate()
+        return bounds
+
+    @classmethod
+    def coerce(
+        cls,
+        value: ConvergenceBounds | Mapping[str, Any] | None,
+    ) -> ConvergenceBounds:
+        if value is None:
+            return cls.default()
+        if isinstance(value, cls):
+            value.validate()
+            return value
+        if isinstance(value, Mapping):
+            return cls.from_mapping(value)
+        raise SchemaValidationError(f"Unsupported convergence_bounds type: {type(value)!r}")
+
+    def validate(self) -> None:
+        if not _is_strict_int(self.max_weight_norm_fp) or not (
+            0 <= self.max_weight_norm_fp <= U64_MAX
+        ):
+            raise SchemaValidationError(f"Invalid max_weight_norm_fp: {self.max_weight_norm_fp!r}")
+        if not _is_strict_int(self.max_loss_delta_fp) or not (
+            I64_MIN <= self.max_loss_delta_fp <= I64_MAX
+        ):
+            raise SchemaValidationError(f"Invalid max_loss_delta_fp: {self.max_loss_delta_fp!r}")
+        if not _is_strict_int(self.min_entropy_fp) or not (0 <= self.min_entropy_fp <= U64_MAX):
+            raise SchemaValidationError(f"Invalid min_entropy_fp: {self.min_entropy_fp!r}")
+        if not _is_strict_int(self.max_entropy_fp) or not (0 <= self.max_entropy_fp <= U64_MAX):
+            raise SchemaValidationError(f"Invalid max_entropy_fp: {self.max_entropy_fp!r}")
+        if self.min_entropy_fp > self.max_entropy_fp:
+            raise SchemaValidationError(
+                f"Invalid convergence_bounds: min_entropy_fp ({self.min_entropy_fp}) > "
+                f"max_entropy_fp ({self.max_entropy_fp})"
+            )
+
+    def to_dict(self) -> dict[str, int]:
+        """Serialize to canonical dict with strictly sorted keys."""
+        self.validate()
+        return {
+            "max_entropy_fp": int(self.max_entropy_fp),
+            "max_loss_delta_fp": int(self.max_loss_delta_fp),
+            "max_weight_norm_fp": int(self.max_weight_norm_fp),
+            "min_entropy_fp": int(self.min_entropy_fp),
+        }
+
+    def validate_metrics(self, metrics: StepMetrics) -> None:
+        self.validate()
+        metrics.validate()
+        if metrics.weight_norm_fp > self.max_weight_norm_fp:
+            raise SchemaValidationError(
+                f"Convergence violation: weight_norm_fp ({metrics.weight_norm_fp}) > "
+                f"max_weight_norm_fp ({self.max_weight_norm_fp})"
+            )
+        if metrics.loss_delta_fp > self.max_loss_delta_fp:
+            raise SchemaValidationError(
+                f"Convergence violation: loss_delta_fp ({metrics.loss_delta_fp}) > "
+                f"max_loss_delta_fp ({self.max_loss_delta_fp})"
+            )
+        if metrics.entropy_fp < self.min_entropy_fp or metrics.entropy_fp > self.max_entropy_fp:
+            raise SchemaValidationError(
+                f"Convergence violation: entropy_fp ({metrics.entropy_fp}) outside "
+                f"[{self.min_entropy_fp}, {self.max_entropy_fp}]"
+            )
+
+    def check_within_policy(self, policy_ceiling: ConvergenceBounds) -> None:
+        """Ensure these committed bounds are at least as strict as ``policy_ceiling``."""
+        self.validate()
+        policy_ceiling.validate()
+        if self.max_weight_norm_fp > policy_ceiling.max_weight_norm_fp:
+            raise SchemaValidationError(
+                f"Policy ceiling exceeded: max_weight_norm_fp ({self.max_weight_norm_fp}) > "
+                f"policy ({policy_ceiling.max_weight_norm_fp})"
+            )
+        if self.max_loss_delta_fp > policy_ceiling.max_loss_delta_fp:
+            raise SchemaValidationError(
+                f"Policy ceiling exceeded: max_loss_delta_fp ({self.max_loss_delta_fp}) > "
+                f"policy ({policy_ceiling.max_loss_delta_fp})"
+            )
+        if self.min_entropy_fp < policy_ceiling.min_entropy_fp:
+            raise SchemaValidationError(
+                f"Policy ceiling exceeded: min_entropy_fp ({self.min_entropy_fp}) < "
+                f"policy ({policy_ceiling.min_entropy_fp})"
+            )
+        if self.max_entropy_fp > policy_ceiling.max_entropy_fp:
+            raise SchemaValidationError(
+                f"Policy ceiling exceeded: max_entropy_fp ({self.max_entropy_fp}) > "
+                f"policy ({policy_ceiling.max_entropy_fp})"
+            )
+
+
+DEFAULT_CONVERGENCE_BOUNDS = ConvergenceBounds.default()
+
+
+def _validate_step_physical_bounds(
+    payload: Mapping[str, Any],
+    *,
+    dim: int,
+    step_index: int,
+    max_grad_norm_fp: int,
+    prev_loss_e6: int | None,
+    bounds: ConvergenceBounds,
+) -> None:
+    """Validate integer-only physical ranges and gradient-norm bounds on a step payload."""
+    for field in (
+        "effective_rank_e6",
+        "entropy_e6",
+        "grad_norm_e6",
+        "loss_delta_e6",
+        "loss_e6",
+        "purity_e6",
+        "visibility_e6",
+        "weight_norm_e6",
+    ):
+        val = payload.get(field)
+        if not _is_strict_int(val) or not (I64_MIN <= val <= I64_MAX):
+            raise SchemaValidationError(
+                f"Step {step_index} invalid fixed-point metric {field}: {val!r}",
+                step_index=step_index,
+            )
+
+    if payload["entropy_e6"] < 0:
+        raise SchemaValidationError(
+            f"Step {step_index} convergence violation: negative entropy_e6 ({payload['entropy_e6']})",
+            step_index=step_index,
+        )
+    if payload["grad_norm_e6"] < 0:
+        raise SchemaValidationError(
+            f"Step {step_index} convergence violation: negative grad_norm_e6 ({payload['grad_norm_e6']})",
+            step_index=step_index,
+        )
+    if payload["grad_norm_e6"] > max_grad_norm_fp:
+        raise SchemaValidationError(
+            f"Step {step_index} convergence violation: grad_norm_e6 ({payload['grad_norm_e6']}) > "
+            f"max_grad_norm_fp ({max_grad_norm_fp})",
+            step_index=step_index,
+        )
+    if not (0 <= payload["purity_e6"] <= METRIC_SCALE):
+        raise SchemaValidationError(
+            f"Step {step_index} convergence violation: purity_e6 ({payload['purity_e6']}) "
+            f"outside physical bounds [0, {METRIC_SCALE}]",
+            step_index=step_index,
+        )
+    if not (0 <= payload["visibility_e6"] <= METRIC_SCALE):
+        raise SchemaValidationError(
+            f"Step {step_index} convergence violation: visibility_e6 ({payload['visibility_e6']}) "
+            f"outside physical bounds [0, {METRIC_SCALE}]",
+            step_index=step_index,
+        )
+    max_rank_e6 = dim * METRIC_SCALE
+    if not (1 <= payload["effective_rank_e6"] <= max_rank_e6):
+        raise SchemaValidationError(
+            f"Step {step_index} convergence violation: effective_rank_e6 "
+            f"({payload['effective_rank_e6']}) outside physical bounds [1, {max_rank_e6}]",
+            step_index=step_index,
+        )
+    if prev_loss_e6 is not None:
+        computed_loss_delta = payload["loss_e6"] - prev_loss_e6
+        if computed_loss_delta > bounds.max_loss_delta_fp + 1:
+            raise SchemaValidationError(
+                f"Step {step_index} convergence violation: consecutive loss delta "
+                f"({computed_loss_delta}) exceeds max_loss_delta_fp ({bounds.max_loss_delta_fp})",
+                step_index=step_index,
+            )
 
 
 # ==============================================================================
@@ -318,7 +557,10 @@ def bip340_sign(msg32: bytes, seckey_hex: str, aux_rand: bytes | None = None) ->
         raise SchemaValidationError("Invalid BIP-340 nonce point")
     k = k0 if r_pt[1] % 2 == 0 else _SECP256K1_N - k0
     r_bytes = r_pt[0].to_bytes(32, "big")
-    e = int.from_bytes(_tagged_hash("BIP0340/challenge", r_bytes + pk_bytes + msg32), "big") % _SECP256K1_N
+    e = (
+        int.from_bytes(_tagged_hash("BIP0340/challenge", r_bytes + pk_bytes + msg32), "big")
+        % _SECP256K1_N
+    )
     sig_s = (k + e * d) % _SECP256K1_N
     return (r_bytes + sig_s.to_bytes(32, "big")).hex()
 
@@ -336,7 +578,10 @@ def bip340_verify(msg32: bytes, pubkey_hex: str, sig_hex: str) -> bool:
     s = int.from_bytes(sig_bytes[32:], "big")
     if r >= _SECP256K1_P or s >= _SECP256K1_N:
         return False
-    e = int.from_bytes(_tagged_hash("BIP0340/challenge", sig_bytes[:32] + pk_bytes + msg32), "big") % _SECP256K1_N
+    e = (
+        int.from_bytes(_tagged_hash("BIP0340/challenge", sig_bytes[:32] + pk_bytes + msg32), "big")
+        % _SECP256K1_N
+    )
     s_g = _point_mul(_SECP256K1_G, s)
     neg_e_p = _point_mul(pt, (_SECP256K1_N - e) % _SECP256K1_N)
     r_pt = _point_add(s_g, neg_e_p)
@@ -570,9 +815,7 @@ def sign_nostr_event(
         raise SchemaValidationError("nostr_event.created_at must be non-negative")
     tag_list = [[str(item) for item in tag] for tag in (tags or [])]
     content_str = (
-        content
-        if isinstance(content, str)
-        else canonical_json_bytes(dict(content)).decode("utf-8")
+        content if isinstance(content, str) else canonical_json_bytes(dict(content)).decode("utf-8")
     )
     event_id = compute_nip01_event_id(
         pubkey=pubkey,
@@ -738,6 +981,8 @@ def build_evidence_bundle(
     seed: int,
     nostr_event: Mapping[str, Any],
     quasi_periodic_modulus: int = DEFAULT_QUASI_PERIODIC_MODULUS,
+    convergence_bounds: ConvergenceBounds | Mapping[str, Any] | None = None,
+    max_grad_norm_fp: int = DEFAULT_MAX_GRAD_NORM_FP,
     nostr_private_key_hex: str | None = None,
     created_at: int | None = None,
     aux_rand: bytes | None = None,
@@ -748,6 +993,7 @@ def build_evidence_bundle(
         raise SchemaValidationError("Cannot build evidence bundle from zero completed steps")
 
     bounds = ConvergenceBounds.coerce(convergence_bounds)
+    policy_digest = compute_policy_digest(bounds)
     grad_key = "grad_norm" if "grad_norm" in hist else "global_norm"
     has_weight_norm = "weight_norm" in hist and len(hist["weight_norm"]) == n_steps
     has_loss_delta = "loss_delta" in hist and len(hist["loss_delta"]) == n_steps
@@ -756,14 +1002,11 @@ def build_evidence_bundle(
     delta_digests: list[str] = []
 
     prev_state = initial_state
-    prev_loss_e6: int | None = None
     for idx in range(n_steps):
         next_state = hist["states"][idx]
         param_delta_hash = compute_param_delta_hash(prev_state, next_state)
         weight_norm = (
-            float(hist["weight_norm"][idx])
-            if has_weight_norm
-            else compute_weight_norm(next_state)
+            float(hist["weight_norm"][idx]) if has_weight_norm else compute_weight_norm(next_state)
         )
         if has_loss_delta:
             loss_delta = float(hist["loss_delta"][idx])
@@ -889,7 +1132,11 @@ def build_evidence_bundle(
         "seed": int(seed),
         "steps": records,
     }
-    validate_evidence_bundle(bundle, policy_ceiling=bounds)
+    validate_evidence_bundle(
+        bundle,
+        policy_ceiling=bounds,
+        max_grad_norm_fp=max_grad_norm_fp,
+    )
     return bundle
 
 
@@ -1039,9 +1286,15 @@ def validate_nostr_event(
         if not _is_hex_digest(content.get("accumulator_hash")):
             raise SchemaValidationError("Missing or invalid nostr_event.content.accumulator_hash")
         if not _is_hex_digest(content.get("delta_bundle_digest")):
-            raise SchemaValidationError("Missing or invalid nostr_event.content.delta_bundle_digest")
+            raise SchemaValidationError(
+                "Missing or invalid nostr_event.content.delta_bundle_digest"
+            )
         if not _is_hex_digest(content.get("bundle_header_digest")):
-            raise SchemaValidationError("Missing or invalid nostr_event.content.bundle_header_digest")
+            raise SchemaValidationError(
+                "Missing or invalid nostr_event.content.bundle_header_digest"
+            )
+        if not _is_hex_digest(content.get("policy_digest")):
+            raise SchemaValidationError("Missing or invalid nostr_event.content.policy_digest")
 
     return content
 
@@ -1050,12 +1303,15 @@ def validate_evidence_bundle(
     bundle: Mapping[str, Any],
     *,
     trusted_pubkeys: Collection[str] | None = None,
+    policy_ceiling: ConvergenceBounds | Mapping[str, Any] | None = None,
+    max_grad_norm_fp: int = DEFAULT_MAX_GRAD_NORM_FP,
 ) -> str:
     """Validate a signed v2 canonical RSI evidence bundle and replay its BLAKE3 accumulator chain.
 
     Enforces committed ``convergence_bounds`` against ``policy_ceiling`` (defaults to
-    ``ConvergenceBounds.default()``) and validates every step's ``StepMetrics`` against the
-    committed bounds. Returns the verified ``final_accumulator_hash``.
+    ``ConvergenceBounds.default()``), validates every step's ``StepMetrics`` against the
+    committed bounds, and checks integer-only physical and gradient-norm bounds.
+    Returns the verified ``final_accumulator_hash``.
     """
     allowed_pubkeys = _validate_trusted_pubkeys(trusted_pubkeys)
 
@@ -1094,6 +1350,9 @@ def validate_evidence_bundle(
     if not isinstance(modulus, int) or isinstance(modulus, bool) or modulus <= 0:
         raise SchemaValidationError(f"Invalid quasi_periodic_modulus: {modulus!r}")
 
+    if not _is_strict_int(max_grad_norm_fp) or not (0 <= max_grad_norm_fp <= U64_MAX):
+        raise SchemaValidationError(f"Invalid max_grad_norm_fp: {max_grad_norm_fp!r}")
+
     bundle_bounds = ConvergenceBounds.from_mapping(bundle["convergence_bounds"])
     ceiling = ConvergenceBounds.coerce(policy_ceiling)
     bundle_bounds.check_within_policy(ceiling)
@@ -1104,6 +1363,7 @@ def validate_evidence_bundle(
 
     acc = WindingAccumulator(modulus=modulus, convergence_bounds=bundle_bounds)
     delta_digests: list[str] = []
+    prev_loss_e6: int | None = None
 
     for idx, record in enumerate(steps, start=1):
         if not isinstance(record, Mapping):
@@ -1140,7 +1400,7 @@ def validate_evidence_bundle(
             )
         if payload["step_index"] != idx:
             raise SchemaValidationError(
-                f"Step {idx} payload keys do not match canonical schema",
+                f"Step {idx} step_index mismatch: expected {idx}, got {payload['step_index']!r}",
                 step_index=idx,
             )
         if payload["mode"] != bundle["mode"]:
@@ -1159,6 +1419,15 @@ def validate_evidence_bundle(
         if not _is_hex_digest(payload["param_delta_hash"]):
             raise SchemaValidationError(f"Step {idx} invalid param_delta_hash")
 
+        _validate_step_physical_bounds(
+            payload,
+            dim=dim,
+            step_index=idx,
+            max_grad_norm_fp=max_grad_norm_fp,
+            prev_loss_e6=prev_loss_e6,
+            bounds=bundle_bounds,
+        )
+
         expected_metric_hash = compute_metric_delta_hash(
             entropy_e6=payload["entropy_e6"],
             purity_e6=payload["purity_e6"],
@@ -1172,10 +1441,11 @@ def validate_evidence_bundle(
         if payload["metric_delta_hash"] != expected_metric_hash:
             raise SchemaValidationError(f"Step {idx} metric_delta_hash mismatch")
 
-    try:
-        bundle_json = canonical_json_bytes(bundle).decode("utf-8")
-    except (TypeError, ValueError) as exc:
-        raise SchemaValidationError(f"Failed to serialize evidence bundle: {exc}") from exc
+        canonical_delta = canonical_json_bytes(payload)
+        computed_delta_digest = blake3_hex(canonical_delta)
+        if record["delta_digest"] != computed_delta_digest:
+            raise SchemaValidationError(f"Step {idx} delta_digest mismatch", step_index=idx)
+        delta_digests.append(computed_delta_digest)
 
         prev_hash_hex = acc.accumulator_hash_hex
         if record["previous_accumulator_hash"] != prev_hash_hex:
@@ -1195,6 +1465,7 @@ def validate_evidence_bundle(
             prev_hash_hex, canonical_delta, next_hash_hex, record["winding_index"], metrics
         ):
             raise SchemaValidationError(f"Step {idx} verify_state_transition failed")
+        prev_loss_e6 = payload["loss_e6"]
 
     final_hash_hex = acc.accumulator_hash_hex
     if bundle["final_accumulator_hash"] != final_hash_hex:
@@ -1581,6 +1852,11 @@ def _cli(argv: Sequence[str] | None = None) -> int:
         default=None,
         help="Allowlisted 64-char hex x-only secp256k1 publisher pubkey (repeatable)",
     )
+    prov_p = sub.add_parser(
+        "validate-provenance",
+        help="Validate one or more arkhe.rsi.provenance.v1 JSON files",
+    )
+    prov_p.add_argument("files", nargs="+", help="Paths to provenance JSON files")
     args = parser.parse_args(argv)
 
     if args.command == "validate":

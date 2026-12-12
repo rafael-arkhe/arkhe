@@ -1,8 +1,9 @@
 """Tests for Substrate 387: PRIMAKOFF-REAL Axion Search."""
-import sys, math
+
+import sys
+
 sys.path.insert(0, "substrates/substrate_387")
-from substrate_387_primakoff_real import PrimakoffReal, PHI
-import pytest
+from substrate_387_primakoff_real import PHI, PrimakoffReal
 
 
 class TestPrimakoffReal:

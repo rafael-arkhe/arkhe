@@ -1,7 +1,7 @@
 import math
 
 import pytest
-
+from substrates.substrate_342 import compute_merkle_root, verify_merkle_proof
 from substrates.substrate_343_bis import (
     CANONICAL_PORTAL_ENERGY_TEV,
     PORTAL_DIMENSIONS,
@@ -13,7 +13,6 @@ from substrates.substrate_343_bis import (
     portal_fraction,
     verify_ptt343_merkle_proof,
 )
-from substrates.substrate_342 import compute_merkle_root, verify_merkle_proof
 
 
 def test_portal_fraction_matches_phi_17_formula():
@@ -88,7 +87,9 @@ def test_ptt343_reference_vector_matches_decree():
     assert vector["qudit_dimension"] == 17
     assert vector["qudit_outcomes"] == [15, 13, 14, 8, 11, 11, 2, 6, 10, 11, 1, 11, 10, 5, 12, 6, 1]
     assert vector["constant_phi_portal"] == pytest.approx(PORTAL_FRACTION)
-    assert vector["merkle_root"] == "7a56573dd974a18bf8771d8b7ad5f318e72d71eef0dcf5294d4c09c5a2c931f5"
+    assert (
+        vector["merkle_root"] == "7a56573dd974a18bf8771d8b7ad5f318e72d71eef0dcf5294d4c09c5a2c931f5"
+    )
 
 
 def test_ptt343_reference_merkle_proof_verifies_qudit_zero():

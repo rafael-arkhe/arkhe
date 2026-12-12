@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from substrate_252.common_criteria import CommonCriteriaKit, DELIVERABLES
+from substrate_252.common_criteria import DELIVERABLES, CommonCriteriaKit
 from substrate_252.global_deploy import GlobalAggregatorPlanner
 
 

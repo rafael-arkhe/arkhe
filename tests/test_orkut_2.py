@@ -1,4 +1,3 @@
-import pytest
 import math
 import sys
 from pathlib import Path
@@ -6,15 +5,26 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src" / "arkhe"))
 
 from l_m.orkut_2 import (
-    Orkut2, Pesquisador, Comunidade, Scrap, Depoimento, Evento,
-    FeedOrkut, AssistenteAGI,
-    GHOST, LOOPSEAL, GAP_MAX, PHI, ALPHA_INV,
-    extract_latex, phi_c_weight, sha3_seal,
+    ALPHA_INV,
+    GAP_MAX,
+    GHOST,
+    LOOPSEAL,
+    PHI,
+    AssistenteAGI,
+    Comunidade,
+    Depoimento,
+    Evento,
+    FeedOrkut,
+    Orkut2,
+    Pesquisador,
+    Scrap,
+    extract_latex,
+    phi_c_weight,
+    sha3_seal,
 )
 
 
 class TestInvariants:
-
     def test_ghost(self):
         assert math.isclose(GHOST, math.sqrt(3) / 3)
 
@@ -32,7 +42,6 @@ class TestInvariants:
 
 
 class TestUtils:
-
     def test_extract_latex_single(self):
         r = extract_latex("Phi_C=$0.344$")
         assert len(r) == 1
@@ -64,7 +73,6 @@ class TestUtils:
 
 
 class TestPesquisador:
-
     def test_create_with_orcid(self):
         p = Pesquisador("orcid:0000-0002-1234-5678", "Maria", "USP", "Física")
         assert p.orcid == "orcid:0000-0002-1234-5678"
@@ -112,36 +120,31 @@ class TestPesquisador:
 
 
 class TestScrap:
-
     def test_create_basic(self):
-        s = Scrap(scrap_id="S-001", author_orcid="orcid:test",
-                   content="Meu primeiro scrap!")
+        s = Scrap(scrap_id="S-001", author_orcid="orcid:test", content="Meu primeiro scrap!")
         assert s.scrap_id == "S-001"
         assert len(s.seal) == 64
 
     def test_latex_detection(self):
-        s = Scrap(scrap_id="S-002", author_orcid="orcid:test",
-                   content="Phi_C=$0.344$")
+        s = Scrap(scrap_id="S-002", author_orcid="orcid:test", content="Phi_C=$0.344$")
         assert s.has_latex() is True
 
     def test_no_latex(self):
-        s = Scrap(scrap_id="S-003", author_orcid="orcid:test",
-                   content="Sem fórmulas aqui")
+        s = Scrap(scrap_id="S-003", author_orcid="orcid:test", content="Sem fórmulas aqui")
         assert s.has_latex() is False
 
     def test_double_latex(self):
-        s = Scrap(scrap_id="S-004", author_orcid="orcid:test",
-                   content="$$E=mc^2$$ and $\\lambda_2$")
+        s = Scrap(
+            scrap_id="S-004", author_orcid="orcid:test", content="$$E=mc^2$$ and $\\lambda_2$"
+        )
         assert s.has_latex()
 
     def test_explicit_seal(self):
-        s = Scrap(scrap_id="S-005", author_orcid="orcid:test",
-                   content="teste", seal="custom-seal")
+        s = Scrap(scrap_id="S-005", author_orcid="orcid:test", content="teste", seal="custom-seal")
         assert s.seal == "custom-seal"
 
 
 class TestDepoimento:
-
     def test_create(self):
         d = Depoimento("D-001", "orcid:a", "orcid:b", "Ótimo trabalho!")
         assert d.from_orcid == "orcid:a"
@@ -154,26 +157,23 @@ class TestDepoimento:
 
 
 class TestEvento:
-
     def test_create(self):
-        e = Evento("E-001", "Defesa de Mestrado", "defesa",
-                    "biofotonica", "2026-06-15", "orcid:test")
+        e = Evento(
+            "E-001", "Defesa de Mestrado", "defesa", "biofotonica", "2026-06-15", "orcid:test"
+        )
         assert e.title == "Defesa de Mestrado"
         assert len(e.seal) == 64
 
     def test_confirm_presenca(self):
-        e = Evento("E-002", "Seminário", "seminario",
-                    "geral", "2026-07-01", "orcid:test")
+        e = Evento("E-002", "Seminário", "seminario", "geral", "2026-07-01", "orcid:test")
         seal = e.confirm_presenca("orcid:conv")
         assert "orcid:conv" in e.confirmed_orcids
         assert len(seal) == 64
 
 
 class TestComunidade:
-
     def test_create(self):
-        c = Comunidade("biofotonica", "Biofotônica", "Pesquisa em biofotônica",
-                        "orcid:founder")
+        c = Comunidade("biofotonica", "Biofotônica", "Pesquisa em biofotônica", "orcid:founder")
         assert c.community_id == "biofotonica"
         assert len(c.constitution_seal) == 64
 
@@ -214,7 +214,9 @@ class TestComunidade:
         c = Comunidade("test", "Test", "Desc", "orcid:f")
         c.add_member("orcid:m1", 0.6)
         c.post_scrap("orcid:m1", "Primeiro")
-        import time; time.sleep(0.01)
+        import time
+
+        time.sleep(0.01)
         c.post_scrap("orcid:m1", "Segundo")
         feed = c.get_feed()
         assert feed[0].content == "Segundo"
@@ -235,7 +237,6 @@ class TestComunidade:
 
 
 class TestFeed:
-
     def test_empty_feed(self):
         f = FeedOrkut()
         assert f.global_feed() == []
@@ -275,7 +276,6 @@ class TestFeed:
 
 
 class TestAssistenteAGI:
-
     def test_initial_state(self):
         agi = AssistenteAGI()
         assert agi.total_interactions == 0
@@ -319,7 +319,6 @@ class TestAssistenteAGI:
 
 
 class TestOrkut2:
-
     def test_create(self):
         o = Orkut2()
         assert o.feed.total_pesquisadores == 0
@@ -365,7 +364,7 @@ class TestOrkut2:
     def test_create_evento(self):
         o = Orkut2()
         o.register_researcher("orcid:f", "F", "Inst")
-        c = o.create_comunidade("test", "Test", "Desc", "orcid:f")
+        o.create_comunidade("test", "Test", "Desc", "orcid:f")
         e = o.create_evento("test", "Defesa", "defesa", "2026-06-15", "orcid:f")
         assert e is not None
 
@@ -391,9 +390,9 @@ class TestOrkut2:
 
 
 class TestDemonstration:
-
     def test_run_returns_keys(self):
         from l_m.orkut_2 import run_demonstration
+
         r = run_demonstration()
         assert "researchers" in r
         assert "communities" in r
@@ -405,6 +404,7 @@ class TestDemonstration:
 
     def test_demo_has_at_least_one_of_each(self):
         from l_m.orkut_2 import run_demonstration
+
         r = run_demonstration()
         assert r["researchers"] >= 3
         assert r["communities"] >= 2

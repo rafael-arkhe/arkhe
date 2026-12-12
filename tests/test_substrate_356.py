@@ -1,9 +1,9 @@
 """Tests for Substrate 356: Epistemic Humility Engine."""
-import sys
-sys.path.insert(0, "substrates/substrate_356")
-from epistemic_humility import EpistemicHumilityEngine, evaluate_discovery, GHOST
 
-import pytest
+import sys
+
+sys.path.insert(0, "substrates/substrate_356")
+from epistemic_humility import EpistemicHumilityEngine, evaluate_discovery
 
 
 class TestEpistemicHumility:
@@ -18,32 +18,39 @@ class TestEpistemicHumility:
 
     def test_high_humility_discovery(self):
         ehe = EpistemicHumilityEngine()
-        r = ehe.measure({
-            "id": "high", "confidence": 0.7,
-            "evidence": ["sim", "theory", "exp", "peer"],
-            "confidence_interval": (0.6, 0.8),
-            "revision_plan": "Revisar após 6 meses",
-            "limitations": ["Small sample", "Single lab"],
-            "falsification_tests": ["Test A", "Test B"],
-        })
+        r = ehe.measure(
+            {
+                "id": "high",
+                "confidence": 0.7,
+                "evidence": ["sim", "theory", "exp", "peer"],
+                "confidence_interval": (0.6, 0.8),
+                "revision_plan": "Revisar após 6 meses",
+                "limitations": ["Small sample", "Single lab"],
+                "falsification_tests": ["Test A", "Test B"],
+            }
+        )
         assert r["level"] == "high"
         assert r["humility"] > 0.5
 
     def test_moderate_humility(self):
         ehe = EpistemicHumilityEngine()
-        r = ehe.measure({
-            "id": "mod", "confidence": 0.6,
-            "evidence": ["sim", "theory", "exp"],
-            "confidence_interval": (0.4, 0.8),
-            "limitations": ["one"],
-            "falsification_tests": ["t1"],
-        })
+        r = ehe.measure(
+            {
+                "id": "mod",
+                "confidence": 0.6,
+                "evidence": ["sim", "theory", "exp"],
+                "confidence_interval": (0.4, 0.8),
+                "limitations": ["one"],
+                "falsification_tests": ["t1"],
+            }
+        )
         assert r["level"] in ("moderate", "high")
 
     def test_preserve_already_high(self):
         ehe = EpistemicHumilityEngine()
         d = {
-            "id": "p1", "confidence": 0.5,
+            "id": "p1",
+            "confidence": 0.5,
             "evidence": ["sim", "exp"],
             "confidence_interval": (0.3, 0.7),
             "revision_plan": "revise",
@@ -63,9 +70,17 @@ class TestEpistemicHumility:
     def test_stats(self):
         ehe = EpistemicHumilityEngine()
         ehe.measure({"id": "s1", "confidence": 0.5, "evidence": ["e"]})
-        ehe.measure({"id": "s2", "confidence": 0.7, "evidence": ["e"],
-                     "confidence_interval": (0.1, 0.9), "revision_plan": "r",
-                     "limitations": ["l"], "falsification_tests": ["f"]})
+        ehe.measure(
+            {
+                "id": "s2",
+                "confidence": 0.7,
+                "evidence": ["e"],
+                "confidence_interval": (0.1, 0.9),
+                "revision_plan": "r",
+                "limitations": ["l"],
+                "falsification_tests": ["f"],
+            }
+        )
         s = ehe.stats
         assert s["count"] == 2
         assert s["mean"] > 0
@@ -80,8 +95,13 @@ class TestEpistemicHumility:
         assert len(ehe.canonical_seal()) == 64
 
     def test_evaluate_discovery_fn(self):
-        r = evaluate_discovery(confidence=0.7, evidence_count=4, has_ci=True, has_revision=True,
-                               limitations=["Small sample"])
+        r = evaluate_discovery(
+            confidence=0.7,
+            evidence_count=4,
+            has_ci=True,
+            has_revision=True,
+            limitations=["Small sample"],
+        )
         assert r["level"] in ("high", "moderate")
 
     def test_evaluate_discovery_low(self):

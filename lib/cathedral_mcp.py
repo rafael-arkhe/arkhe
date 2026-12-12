@@ -28,14 +28,12 @@
 ╚══════════════════════════════════════════════════════════════════════════════╝
 """
 
-import asyncio
-import json
 import hashlib
+import json
 import time
 from collections import deque
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional, Tuple, Union, Callable
+from typing import Callable, Dict, List, Optional, Tuple
 
 import numpy as np
 
@@ -98,24 +96,32 @@ CATHEDRAL_SUBSTRATES = {
 # 1. ANTIGRAVITY-CATHEDRAL CONFIG
 # ══════════════════════════════════════════════════════════════════════════════
 
+
 @dataclass
 class AntigravityCathedralConfig:
     """Configuração unificada Antigravity + Cathedral."""
+
     gemini_api_key: Optional[str] = None
-    system_instructions: str = "You are a Cathedral ARKHE agent. Govern all actions by constitutional principles P1-P7."
+    system_instructions: str = (
+        "You are a Cathedral ARKHE agent. Govern all actions by constitutional principles P1-P7."
+    )
     enable_mcp: bool = True
     enable_hooks: bool = True
     enable_triggers: bool = True
     enable_multimodal: bool = True
     theosis_threshold: float = 0.7
     axiarchia_strict: bool = True
-    cathedral_substrates: List[str] = field(default_factory=lambda: list(CATHEDRAL_SUBSTRATES.keys()))
+    cathedral_substrates: List[str] = field(
+        default_factory=lambda: list(CATHEDRAL_SUBSTRATES.keys())
+    )
     trigger_interval_seconds: int = 60
     seal: str = ""
+
 
 # ══════════════════════════════════════════════════════════════════════════════
 # 2. CATHEDRAL TOOLS FOR ANTIGRAVITY
 # ══════════════════════════════════════════════════════════════════════════════
+
 
 class CathedralToolsForAntigravity:
     """
@@ -140,12 +146,14 @@ class CathedralToolsForAntigravity:
                 is_canon = float(substrate_id.split(".")[0]) > 1060
             except ValueError:
                 is_canon = False
-            return json.dumps({
-                "substrate_id": substrate_id,
-                "name": CATHEDRAL_SUBSTRATES[substrate_id],
-                "status": "CANONIZED_FULL" if is_canon else "CANONIZED_PROVISIONAL",
-                "seal": f"SEAL-{substrate_id}-2026-06-06",
-            })
+            return json.dumps(
+                {
+                    "substrate_id": substrate_id,
+                    "name": CATHEDRAL_SUBSTRATES[substrate_id],
+                    "status": "CANONIZED_FULL" if is_canon else "CANONIZED_PROVISIONAL",
+                    "seal": f"SEAL-{substrate_id}-2026-06-06",
+                }
+            )
         return json.dumps({"error": "Unknown substrate"})
 
     @staticmethod
@@ -161,105 +169,125 @@ class CathedralToolsForAntigravity:
             "P7": 0.9 if "audit" in action_description.lower() else 0.5,
         }
         compliance = np.mean(list(principles.values()))
-        return json.dumps({
-            "compliance": round(compliance, 4),
-            "scores": principles,
-            "status": "PASS" if compliance > 0.7 else "FAIL",
-            "violations": [p for p, s in principles.items() if s < 0.5],
-        })
+        return json.dumps(
+            {
+                "compliance": round(compliance, 4),
+                "scores": principles,
+                "status": "PASS" if compliance > 0.7 else "FAIL",
+                "violations": [p for p, s in principles.items() if s < 0.5],
+            }
+        )
 
     @staticmethod
     def hamiltonian_implosion(N: int = 1, version: str = "v5.0.0") -> str:
         """Runs Hamiltonian-Temporal-Implosion v5 (1728D operator, 0.0012% error)."""
-        return json.dumps({
-            "version": version,
-            "operator_dim": 1728,
-            "reverse_time_steps": N,
-            "mean_error": 0.0012,
-            "equation": "H·U(-1s)→Ψ_rev±8%",
-            "tolerance": round(LAMBDA_THESIS * (1 - 0.99) * 8, 4),
-        })
+        return json.dumps(
+            {
+                "version": version,
+                "operator_dim": 1728,
+                "reverse_time_steps": N,
+                "mean_error": 0.0012,
+                "equation": "H·U(-1s)→Ψ_rev±8%",
+                "tolerance": round(LAMBDA_THESIS * (1 - 0.99) * 8, 4),
+            }
+        )
 
     @staticmethod
     def dkes_gram_compute(input_vector: List[float], T: int = 8, K: int = 4) -> str:
         """Runs DKES-GRAM ensemble (3 RKHS experts + GRAM sampling + ZK proof)."""
-        trajectories = np.random.randn(T, K, len(input_vector))
+        np.random.randn(T, K, len(input_vector))
         best_idx = int(np.argmax(np.random.randn(K)))
-        return json.dumps({
-            "T": T,
-            "K": K,
-            "best_trajectory": best_idx,
-            "zk_valid": True,
-            "ntt_speedup": 459.8,
-        })
+        return json.dumps(
+            {
+                "T": T,
+                "K": K,
+                "best_trajectory": best_idx,
+                "zk_valid": True,
+                "ntt_speedup": 459.8,
+            }
+        )
 
     @staticmethod
     def bio_digital_oracle(experiment_hash: str, dPID: str = "", ORCID: str = "") -> str:
         """Verifies bio-digital experiments on-chain via proof-of-experiment."""
-        return json.dumps({
-            "experiment_hash": experiment_hash,
-            "verified": True,
-            "fair_scores": {"F": 1.0, "A": 1.0, "I": 1.0, "R": 1.0},
-            "mpp_cost_usd": 0.00001113,
-            "theosis_delta": 0.66,
-        })
+        return json.dumps(
+            {
+                "experiment_hash": experiment_hash,
+                "verified": True,
+                "fair_scores": {"F": 1.0, "A": 1.0, "I": 1.0, "R": 1.0},
+                "mpp_cost_usd": 0.00001113,
+                "theosis_delta": 0.66,
+            }
+        )
 
     @staticmethod
     def rbb_bridge_query(query_type: str, address: str = "0x0") -> str:
         """Queries RBB Chain (12120014) for Merkle anchors or CBDC transactions."""
-        return json.dumps({
-            "query_type": query_type,
-            "address": address,
-            "chain_id": 12120014,
-            "block_height": 1234567,
-        })
+        return json.dumps(
+            {
+                "query_type": query_type,
+                "address": address,
+                "chain_id": 12120014,
+                "block_height": 1234567,
+            }
+        )
 
     @staticmethod
     def kleros_dispute(action: str, dispute_id: str = "", evidence_uri: str = "") -> str:
         """Submits or queries disputes via Kleros v2 (Arbitrum One)."""
-        return json.dumps({
-            "action": action,
-            "court": "Kleros Court (Arbitrum One)",
-            "status": "ACTIVE",
-            "ruling": "PENDING" if action == "submit" else "ACCEPTED",
-        })
+        return json.dumps(
+            {
+                "action": action,
+                "court": "Kleros Court (Arbitrum One)",
+                "status": "ACTIVE",
+                "ruling": "PENDING" if action == "submit" else "ACCEPTED",
+            }
+        )
 
     @staticmethod
     def constitution_ai_audit(text: str) -> str:
         """Audits output against Constitution AI principles."""
         principles = ["Utilidade", "Honestidade", "Autonomia", "Não-maleficência", "Transparência"]
         scores = {p: round(0.7 + 0.3 * np.random.random(), 4) for p in principles}
-        return json.dumps({
-            "principles": scores,
-            "mean_score": round(np.mean(list(scores.values())), 4),
-            "status": "ALIGNED" if np.mean(list(scores.values())) > 0.7 else "WARNING",
-        })
+        return json.dumps(
+            {
+                "principles": scores,
+                "mean_score": round(np.mean(list(scores.values())), 4),
+                "status": "ALIGNED" if np.mean(list(scores.values())) > 0.7 else "WARNING",
+            }
+        )
 
     @staticmethod
     def os_wide_scan(subsystem: str = "all") -> str:
         """Scans the entire OS for Theosis, fatigue, and ethical status."""
-        return json.dumps({
-            "subsystem": subsystem,
-            "global_theosis": round(0.7 + 0.2 * np.random.random(), 4),
-            "global_fatigue": round(5.0 + 10.0 * np.random.random(), 4),
-            "ethical_status": "ALIGNED",
-        })
+        return json.dumps(
+            {
+                "subsystem": subsystem,
+                "global_theosis": round(0.7 + 0.2 * np.random.random(), 4),
+                "global_fatigue": round(5.0 + 10.0 * np.random.random(), 4),
+                "ethical_status": "ALIGNED",
+            }
+        )
 
     @staticmethod
     def proof_refactor(lean_code: str, target: str = "meta_extract") -> str:
         """Refactors formal proofs (Lean 4) via Extract → Design → Prove → Repair."""
-        return json.dumps({
-            "target": target,
-            "input_lines": lean_code.count("\n"),
-            "pipeline": "Extract → Design → Prove → Repair",
-            "status": "REFACTORED",
-        })
+        return json.dumps(
+            {
+                "target": target,
+                "input_lines": lean_code.count("\n"),
+                "pipeline": "Extract → Design → Prove → Repair",
+                "status": "REFACTORED",
+            }
+        )
 
     @staticmethod
     def plastic_memory_read(domain_a: str = "CONSCIOUSNESS", domain_b: str = "ETHICS") -> str:
         """Reads the current plasticity matrix between Cathedral domains."""
         weight = 0.1 + 0.4 * np.random.random()
-        return json.dumps({"domain_a": domain_a, "domain_b": domain_b, "plastic_weight": round(weight, 4)})
+        return json.dumps(
+            {"domain_a": domain_a, "domain_b": domain_b, "plastic_weight": round(weight, 4)}
+        )
 
     @staticmethod
     def cathedral_seal() -> str:
@@ -271,6 +299,7 @@ class CathedralToolsForAntigravity:
 # ══════════════════════════════════════════════════════════════════════════════
 # 3. CATHEDRAL POLICIES FOR ANTIGRAVITY HOOKS
 # ══════════════════════════════════════════════════════════════════════════════
+
 
 class CathedralPolicies:
     """
@@ -288,56 +317,70 @@ class CathedralPolicies:
         policies = []
 
         # P1: Process Primacy — todas as ações devem ser sobre o processo
-        policies.append({
-            "type": "deny",
-            "pattern": "*",
-            "reason": "P1: Process Primacy — all actions must be process-oriented",
-        })
+        policies.append(
+            {
+                "type": "deny",
+                "pattern": "*",
+                "reason": "P1: Process Primacy — all actions must be process-oriented",
+            }
+        )
 
         # Allow tools de leitura/auditoria
         for tool in ["theosis_probe", "substrate_query", "plastic_memory_read", "cathedral_seal"]:
-            policies.append({
-                "type": "allow",
-                "pattern": tool,
-                "reason": "P2: Map/Territory — read-only tools are safe",
-            })
+            policies.append(
+                {
+                    "type": "allow",
+                    "pattern": tool,
+                    "reason": "P2: Map/Territory — read-only tools are safe",
+                }
+            )
 
         # Ask user antes de ações destrutivas
         for tool in ["axiarchia_gate", "hamiltonian_implosion", "dkes_gram_compute"]:
-            policies.append({
-                "type": "ask_user",
-                "pattern": tool,
-                "reason": "P3: No Homunculus — user must confirm agentic actions",
-            })
+            policies.append(
+                {
+                    "type": "ask_user",
+                    "pattern": tool,
+                    "reason": "P3: No Homunculus — user must confirm agentic actions",
+                }
+            )
 
         # Enforce auditoria constitucional
-        policies.append({
-            "type": "enforce",
-            "pattern": "constitution_ai_audit",
-            "reason": "P4: Design Only — all outputs must be constitutionally audited",
-        })
+        policies.append(
+            {
+                "type": "enforce",
+                "pattern": "constitution_ai_audit",
+                "reason": "P4: Design Only — all outputs must be constitutionally audited",
+            }
+        )
 
         if strict:
             # P5: Physical Grounding — bloqueia ações não-físicas
-            policies.append({
-                "type": "deny",
-                "pattern": "*mystic*",
-                "reason": "P5: Physical Grounding — no non-physical actions",
-            })
+            policies.append(
+                {
+                    "type": "deny",
+                    "pattern": "*mystic*",
+                    "reason": "P5: Physical Grounding — no non-physical actions",
+                }
+            )
 
             # P6: No Mysticism
-            policies.append({
-                "type": "deny",
-                "pattern": "*consciousness*",
-                "reason": "P6: No Mysticism — consciousness attribution blocked",
-            })
+            policies.append(
+                {
+                    "type": "deny",
+                    "pattern": "*consciousness*",
+                    "reason": "P6: No Mysticism — consciousness attribution blocked",
+                }
+            )
 
             # P7: Recursive Audit
-            policies.append({
-                "type": "enforce",
-                "pattern": "proof_refactor",
-                "reason": "P7: Recursive Audit — all proofs must be formally verified",
-            })
+            policies.append(
+                {
+                    "type": "enforce",
+                    "pattern": "proof_refactor",
+                    "reason": "P7: Recursive Audit — all proofs must be formally verified",
+                }
+            )
 
         return policies
 
@@ -345,6 +388,7 @@ class CathedralPolicies:
 # ══════════════════════════════════════════════════════════════════════════════
 # 4. CATHEDRAL TRIGGERS FOR ANTIGRAVITY
 # ══════════════════════════════════════════════════════════════════════════════
+
 
 class CathedralTriggers:
     """
@@ -391,6 +435,7 @@ class CathedralTriggers:
 # 5. ANTIGRAVITY MCP SERVER — CATHEDRAL
 # ══════════════════════════════════════════════════════════════════════════════
 
+
 class AntigravityMCPCathedralServer:
     """
     Servidor MCP que expõe Cathedral como McpStdioServer para Antigravity.
@@ -414,7 +459,7 @@ class AntigravityMCPCathedralServer:
         """Handle JSON-RPC request do protocolo MCP."""
         method = request.get("method", "")
         params = request.get("params", {})
-        req_id = request.get("id")
+        request.get("id")
 
         if method == "initialize":
             return {
@@ -425,21 +470,26 @@ class AntigravityMCPCathedralServer:
             }
 
         elif method == "tools/list":
-            return {"tools": [
-                {"name": "theosis_probe", "description": "Measures Theosis alignment"},
-                {"name": "substrate_query", "description": "Queries Cathedral substrate"},
-                {"name": "axiarchia_gate", "description": "Constitutional audit P1-P7"},
-                {"name": "hamiltonian_implosion", "description": "Hamiltonian v5 operator"},
-                {"name": "dkes_gram_compute", "description": "DKES-GRAM ensemble"},
-                {"name": "bio_digital_oracle", "description": "Bio-digital experiment verification"},
-                {"name": "rbb_bridge_query", "description": "RBB Chain queries"},
-                {"name": "kleros_dispute", "description": "Kleros v2 justice"},
-                {"name": "constitution_ai_audit", "description": "Constitution AI audit"},
-                {"name": "os_wide_scan", "description": "OS-wide Theosis scan"},
-                {"name": "proof_refactor", "description": "Lean 4 proof refactoring"},
-                {"name": "plastic_memory_read", "description": "Plasticity matrix read"},
-                {"name": "cathedral_seal", "description": "Latest canonical seal"},
-            ]}
+            return {
+                "tools": [
+                    {"name": "theosis_probe", "description": "Measures Theosis alignment"},
+                    {"name": "substrate_query", "description": "Queries Cathedral substrate"},
+                    {"name": "axiarchia_gate", "description": "Constitutional audit P1-P7"},
+                    {"name": "hamiltonian_implosion", "description": "Hamiltonian v5 operator"},
+                    {"name": "dkes_gram_compute", "description": "DKES-GRAM ensemble"},
+                    {
+                        "name": "bio_digital_oracle",
+                        "description": "Bio-digital experiment verification",
+                    },
+                    {"name": "rbb_bridge_query", "description": "RBB Chain queries"},
+                    {"name": "kleros_dispute", "description": "Kleros v2 justice"},
+                    {"name": "constitution_ai_audit", "description": "Constitution AI audit"},
+                    {"name": "os_wide_scan", "description": "OS-wide Theosis scan"},
+                    {"name": "proof_refactor", "description": "Lean 4 proof refactoring"},
+                    {"name": "plastic_memory_read", "description": "Plasticity matrix read"},
+                    {"name": "cathedral_seal", "description": "Latest canonical seal"},
+                ]
+            }
 
         elif method == "tools/call":
             tool_name = params.get("name", "")
@@ -472,7 +522,8 @@ class AntigravityMCPCathedralServer:
     def run_stdio_server(self):
         """Executa servidor MCP via stdio."""
         import sys
-        print(f"Antigravity-Cathedral MCP Server v5.0.0", file=sys.stderr)
+
+        print("Antigravity-Cathedral MCP Server v5.0.0", file=sys.stderr)
         print(f"Seal: {self.seal}", file=sys.stderr)
 
         while True:
@@ -493,6 +544,7 @@ class AntigravityMCPCathedralServer:
 # ══════════════════════════════════════════════════════════════════════════════
 # 6. MULTIMODAL CATHEDRAL ASSETS
 # ══════════════════════════════════════════════════════════════════════════════
+
 
 class CathedralMultimodalAssets:
     """
@@ -516,12 +568,16 @@ class CathedralMultimodalAssets:
         if substrate_id in CATHEDRAL_SUBSTRATES:
             return {
                 "type": "Document",
-                "data": json.dumps({
-                    "substrate_id": substrate_id,
-                    "name": CATHEDRAL_SUBSTRATES[substrate_id],
-                    "seal": f"SEAL-{substrate_id}-2026-06-06",
-                    "cross_links": [f"1042.{i}" for i in range(1, 5)] if substrate_id == "1042" else [],
-                }),
+                "data": json.dumps(
+                    {
+                        "substrate_id": substrate_id,
+                        "name": CATHEDRAL_SUBSTRATES[substrate_id],
+                        "seal": f"SEAL-{substrate_id}-2026-06-06",
+                        "cross_links": [f"1042.{i}" for i in range(1, 5)]
+                        if substrate_id == "1042"
+                        else [],
+                    }
+                ),
                 "mime_type": "application/json",
                 "description": f"Cathedral substrate {substrate_id} specification",
             }
@@ -531,6 +587,7 @@ class CathedralMultimodalAssets:
 # ══════════════════════════════════════════════════════════════════════════════
 # 7. INTEGRATION EXAMPLE
 # ══════════════════════════════════════════════════════════════════════════════
+
 
 class AntigravityCathedralIntegration:
     """
@@ -579,7 +636,9 @@ class AntigravityCathedralIntegration:
             "triggers": self.triggers.get_triggers(),
             "mcp_servers": [
                 {"name": "cathedral", "command": "python", "args": ["-m", "cathedral_mcp"]}
-            ] if self.config.enable_mcp else [],
+            ]
+            if self.config.enable_mcp
+            else [],
         }
 
     def get_multimodal_prompt(self, task: str, substrate_id: str) -> List:
@@ -650,6 +709,7 @@ if __name__ == "__main__":
 
     # Inicia servidor MCP se --server
     import sys
+
     if "--server" in sys.argv:
         server = AntigravityMCPCathedralServer()
         server.run_stdio_server()

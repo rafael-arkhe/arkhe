@@ -1,14 +1,18 @@
 """Tests for Substrate 965 — Hamiltonian Cathedral."""
-import sys, pytest
+
+import sys
+
+import pytest
+
 sys.path.insert(0, "substrates/960-arkhe-stack")
 sys.path.insert(0, "substrates/961-noetic-resonance")
 sys.path.insert(0, "substrates/962-universal-mind")
 sys.path.insert(0, "substrates/965-hamiltonian-cathedral")
 import numpy as np
-from polynomial_arkhe import build_canonical_polynomial
-from noetic_resonance import NoeticResonanceField
-from universal_mind import UniversalMindField
 from hamiltonian_cathedral import HamiltonianCathedral
+from noetic_resonance import NoeticResonanceField
+from polynomial_arkhe import build_canonical_polynomial
+from universal_mind import UniversalMindField
 
 
 @pytest.fixture

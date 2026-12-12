@@ -1,5 +1,6 @@
 """Tests for Substrate 987 — Omniscient-Interface."""
-import sys, pytest
+
+import sys
 
 sys.path.insert(0, "substrates/987-cathedral-omniscient-interface")
 from omniscient_interface import CathedralOmniscientInterface, Query, QueryType
@@ -49,7 +50,7 @@ class TestOmniscientInterface:
     def test_generate_response_auto_classifies(self):
         inte = CathedralOmniscientInterface()
         q = Query(query_id="q4", text="Qual o preco do BTC hoje?")
-        resp = inte.generate_response(q)
+        inte.generate_response(q)
         assert q.query_type == QueryType.ORACLE
 
     def test_response_signature(self):
