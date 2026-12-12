@@ -34,7 +34,7 @@ permissions:
 
 jobs:
   verify:
-    name: lint · format · typecheck · unit · a11y · e2e · visual
+    name: lint · format · typecheck · unit · a11y · e2e
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -135,11 +135,48 @@ jobs:
       - name: Testes e2e
         run: npx playwright test
 
-      # Não-bloqueante: requer uma conta Chromatic e o segredo CHROMATIC_TOKEN.
-      # Sem conta este passo falha, e o job nasceria vermelho por uma razão que
-      # nada tem a ver com o código. Quando a conta existir, retirar a linha abaixo.
+  chromatic:
+    name: visual (Chromatic)
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      # Pula com sucesso quando CHROMATIC_TOKEN não está configurado e falha
+      # fechado em regressões visuais quando o segredo está presente.
+      - name: Verificar segredo CHROMATIC_TOKEN
+        id: chromatic-secret
+        working-directory: .
+        env:
+          CHROMATIC_PROJECT_TOKEN: ${{ secrets.CHROMATIC_TOKEN }}
+        run: |
+          if [ -n "$CHROMATIC_PROJECT_TOKEN" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::CHROMATIC_TOKEN não configurado; pulando publicação visual no Chromatic."
+          fi
+
+      - name: Checkout repository
+        if: steps.chromatic-secret.outputs.configured == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup Node
+        if: steps.chromatic-secret.outputs.configured == 'true'
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24.21.0
+          cache: 'npm'
+          cache-dependency-path: arkhe-ui/package-lock.json
+
+      - name: Instalar dependências
+        if: steps.chromatic-secret.outputs.configured == 'true'
+        run: npm ci
+
       - name: Chromatic
+        if: steps.chromatic-secret.outputs.configured == 'true'
         env:
           CHROMATIC_PROJECT_TOKEN: ${{ secrets.CHROMATIC_TOKEN }}
         run: npx chromatic
-        continue-on-error: true
