@@ -10,11 +10,12 @@ license = "MIT OR Apache-2.0"
 serde = { workspace = true }
 # Erros tipados dos quatro padrões (NoSuitableAgent, MigrationFailed, ...).
 thiserror = { workspace = true }
-# Sincronização sem lock do DecagonalField (AtomicU64) e seam async do
-# orquestrador (mesma convenção do resto do workspace).
-tokio = { workspace = true }
 # Instrumentação das quatro camadas.
 tracing = { workspace = true }
+
+[dev-dependencies]
+# Seam async usado nos testes do lunar_swarm.
+tokio = { workspace = true }
 
 [lints]
 workspace = true
