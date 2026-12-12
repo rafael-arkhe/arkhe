@@ -31,7 +31,7 @@ use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::tool::ToolCallContext;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{
-    CallToolRequestParams, CallToolResult, Implementation, ListToolsResult,
+    CallToolRequestParams, CallToolResponse, CallToolResult, Implementation, ListToolsResult,
     PaginatedRequestParams, ServerCapabilities, ServerInfo, Tool,
 };
 use rmcp::service::RequestContext;
@@ -193,23 +193,44 @@ impl ArkheMcp {
         description = "Verifica um signedEntryTimestamp (SET) do Rekor sobre metadados canônicos de entrada \
                        de log contra a raiz de confiança do Arkhe (suporta v1-classic Ed25519 e v2-pqc ML-DSA-65)."
     )]
-    fn arkhe_verify_rekor_set(
-        &self,
-        Parameters(args): Parameters<RekorSetArgs>,
-    ) -> CallToolResult {
+    fn arkhe_verify_rekor_set(&self, Parameters(args): Parameters<RekorSetArgs>) -> CallToolResult {
         into_response(tools::verify_rekor_set(args))
     }
 }
 
-#[tool_handler(
-    name = "arkhe-mcp",
-    instructions = "Servidor de verificação Arkhe. Cada ferramenta delega à verificação central do Arkhe \
-                    (casca nativa do arkhe-verify) e retorna o relatório da função sem alterações. \
-                    Um relatório com ok=false significa que a verificação foi executada e rejeitada; \
-                    um resultado com stage=\"input\" significa que os argumentos não puderam ser \
-                    interpretados e nenhuma verificação ocorreu."
-)]
-impl ServerHandler for ArkheMcp {}
+impl ServerHandler for ArkheMcp {
+    fn get_info(&self) -> ServerInfo {
+        Self::server_info_for(Locale::from_env())
+    }
+
+    async fn list_tools(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<ListToolsResult, McpError> {
+        let router = Self::localized_tool_router(Locale::from_env());
+        Ok(ListToolsResult {
+            tools: router.list_all(),
+            ..Default::default()
+        })
+    }
+
+    fn get_tool(&self, name: &str) -> Option<Tool> {
+        let router = Self::localized_tool_router(Locale::from_env());
+        router.get(name).cloned()
+    }
+
+    async fn call_tool(
+        &self,
+        request: CallToolRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResponse, McpError> {
+        let router = Self::localized_tool_router(Locale::from_env());
+        router
+            .call(ToolCallContext::new(self, request, context))
+            .await
+    }
+}
 
 /// Traduz o resultado de uma ferramenta na resposta MCP.
 ///
@@ -380,7 +401,10 @@ mod tests {
                 .unwrap_or_default();
             assert!(!pt_desc.is_empty());
             assert!(!en_desc.is_empty());
-            assert_ne!(pt_desc, en_desc, "expected distinct pt-BR and en-US descriptions for {name}");
+            assert_ne!(
+                pt_desc, en_desc,
+                "expected distinct pt-BR and en-US descriptions for {name}"
+            );
         }
     }
 }

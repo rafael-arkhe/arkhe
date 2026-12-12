@@ -228,8 +228,9 @@ pub fn mmr_inclusion_proof_from_leaves(
     let mut level =
         leaf_hashes[mountain_start as usize..mountain_start as usize + mountain_size].to_vec();
     let mut pos = (leaf_index - mountain_start) as usize;
-    let mut proof =
-        Vec::with_capacity(((mountain_height as usize) + peaks.len().saturating_sub(1)) * BLAKE3_LEN);
+    let mut proof = Vec::with_capacity(
+        ((mountain_height as usize) + peaks.len().saturating_sub(1)) * BLAKE3_LEN,
+    );
 
     for _ in 0..mountain_height {
         let sibling_pos = pos ^ 1;
@@ -298,9 +299,9 @@ pub fn verify_mmr_inclusion_inner(
     let mut chunks = proof.chunks_exact(BLAKE3_LEN);
 
     for _ in 0..mountain_height {
-        let sibling_slice = chunks.next().ok_or_else(|| {
-            VerifyError::InvalidInclusionProof("prova MMR truncada".to_string())
-        })?;
+        let sibling_slice = chunks
+            .next()
+            .ok_or_else(|| VerifyError::InvalidInclusionProof("prova MMR truncada".to_string()))?;
         let mut sibling = [0u8; BLAKE3_LEN];
         sibling.copy_from_slice(sibling_slice);
         if (pos & 1) == 0 {
@@ -543,7 +544,9 @@ mod tests {
         )
         .is_err());
 
-        let cons = mmr.generate_consistency_proof(3).expect("consistency proof");
+        let cons = mmr
+            .generate_consistency_proof(3)
+            .expect("consistency proof");
         let cons_json = serde_json::to_string(&cons).expect("serialize");
         assert!(verify_mmr_consistency_v2_inner(
             &hex::encode(root_3),

@@ -38,11 +38,11 @@ use arkhe_verify_wasm::encoding::{
 };
 use arkhe_verify_wasm::{
     attestation, blake3_bytes, check_witness_quorum_count, count_valid_witnesses, sha256_bytes,
-    verify_blake3_digest, verify_consistency_inner, verify_inclusion_inner,
-    verify_ml_dsa_65_inner, verify_ml_dsa_65_with_context_inner, verify_mmr_consistency_inner,
-    verify_mmr_inclusion_inner, verify_rekor_set_inner, verify_sha256_digest,
-    verify_signature_for_suite_inner, AttestationReport, CryptoSuite,
-    Fips204Context, MmrConsistencyProof, RekorSetInput, TrustRoot, VerifyError, WitnessJson,
+    verify_blake3_digest, verify_consistency_inner, verify_inclusion_inner, verify_ml_dsa_65_inner,
+    verify_ml_dsa_65_with_context_inner, verify_mmr_consistency_inner, verify_mmr_inclusion_inner,
+    verify_rekor_set_inner, verify_sha256_digest, verify_signature_for_suite_inner,
+    AttestationReport, CryptoSuite, Fips204Context, MmrConsistencyProof, RekorSetInput, TrustRoot,
+    VerifyError, WitnessJson,
 };
 
 use crate::report::{
@@ -70,8 +70,13 @@ pub fn verify_consistency(
     second_root_hex: &str,
     proof: &[u8],
 ) -> ConsistencyReport {
-    let outcome =
-        verify_consistency_inner(first_size, second_size, first_root_hex, second_root_hex, proof);
+    let outcome = verify_consistency_inner(
+        first_size,
+        second_size,
+        first_root_hex,
+        second_root_hex,
+        proof,
+    );
     ConsistencyReport {
         ok: outcome.is_ok(),
         first_size,
@@ -508,13 +513,8 @@ mod tests {
         assert!(auto_report.trusted);
 
         // Despacho explícito para V2Pqc.
-        let pqc_report = verify_signature_for_suite(
-            CryptoSuite::V2Pqc,
-            message,
-            &legacy_sig,
-            &pk_hex,
-            &trust,
-        );
+        let pqc_report =
+            verify_signature_for_suite(CryptoSuite::V2Pqc, message, &legacy_sig, &pk_hex, &trust);
         assert!(pqc_report.ok, "erro: {:?}", pqc_report.error);
         assert!(pqc_report.trusted);
 
@@ -532,8 +532,13 @@ mod tests {
         let afir_sig = sk
             .try_sign_with_seed(&[0x22u8; 32], message, FIPS204_CTX_AFIR_V2)
             .expect("assinatura afir");
-        let afir_ok =
-            verify_ml_dsa_65_with_context(message, &afir_sig, &pk_hex, &trust, Fips204Context::AfirV2);
+        let afir_ok = verify_ml_dsa_65_with_context(
+            message,
+            &afir_sig,
+            &pk_hex,
+            &trust,
+            Fips204Context::AfirV2,
+        );
         assert!(afir_ok.ok, "erro: {:?}", afir_ok.error);
         assert!(afir_ok.trusted);
 

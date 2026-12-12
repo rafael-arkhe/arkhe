@@ -55,10 +55,10 @@ pub enum WormGraphError {
         index: u64,
     },
 
-    /// A assinatura criptográfica do nó é inválida.
-    #[error("assinatura inválida no nó `{id}`: {reason}")]
+    /// Assinatura do signatário de um nó é inválida ou foi adulterada.
+    #[error("assinatura inválida para o nó `{id}`: {reason}")]
     InvalidNodeSignature {
-        /// Identificador do nó cuja assinatura falhou.
+        /// Identificador do nó cuja assinatura falhou na verificação.
         id: String,
         /// Causa da falha de verificação da assinatura.
         reason: String,

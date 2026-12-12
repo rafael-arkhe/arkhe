@@ -27,7 +27,10 @@ use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::{oneshot, Mutex};
 
 use crate::chain::{ChainError, EvidenceRecord, GENESIS_HASH};
-use crate::mmr::{verify_mmr_consistency, Blake3Mmr, MmrConsistencyProof, BLAKE3_LEN};
+use crate::mmr::{
+    record_leaf_digest, verify_consistency_proof_checked, Blake3Mmr, InclusionProof,
+    MmrConsistencyProof, BLAKE3_LEN, PROFILE_ID,
+};
 
 const CHECKPOINT_DOMAIN: &[u8] = b"arkhe-evidential/checkpoint/v2-pqc";
 const ML_DSA_65_CTX: &[u8] = arkhe_verify_primitives::signature::FIPS204_CTX_EVIDENTIAL_V2;
@@ -86,8 +89,9 @@ impl SignedCheckpoint {
         let pk_arr: [u8; ml_dsa_65::PK_LEN] = pk_bytes.try_into().map_err(|_| {
             EvidenceClientError::Crypto("invalid ML-DSA-65 public key length".to_string())
         })?;
-        let pk = ml_dsa_65::PublicKey::try_from_bytes(pk_arr)
-            .map_err(|e| EvidenceClientError::Crypto(format!("invalid ML-DSA-65 public key: {e}")))?;
+        let pk = ml_dsa_65::PublicKey::try_from_bytes(pk_arr).map_err(|e| {
+            EvidenceClientError::Crypto(format!("invalid ML-DSA-65 public key: {e}"))
+        })?;
 
         let sig_bytes = hex::decode(&self.signature_hex)
             .map_err(|e| EvidenceClientError::Crypto(format!("invalid signature hex: {e}")))?;
@@ -115,8 +119,10 @@ impl SignedCheckpoint {
 pub struct EvidentialReceipt {
     pub record: EvidenceRecord,
     pub tree_size: u64,
+    pub mmr_profile: String,
     pub mmr_root_hex: String,
-    pub inclusion_proof_hex: String,
+    pub leaf_digest_hex: String,
+    pub inclusion_proof: InclusionProof,
     pub checkpoint: SignedCheckpoint,
 }
 
@@ -158,7 +164,8 @@ impl EvidentialAnchor for MemoryWitnessAnchor {
                     checkpoint.tree_size, prev.tree_size
                 )));
             }
-            if checkpoint.tree_size == prev.tree_size && checkpoint.mmr_root_hex != prev.mmr_root_hex
+            if checkpoint.tree_size == prev.tree_size
+                && checkpoint.mmr_root_hex != prev.mmr_root_hex
             {
                 return Err(EvidenceClientError::AnchorMismatch(
                     "equivocation detected: different MMR root for same tree_size".to_string(),
@@ -228,7 +235,8 @@ impl EvidentialAnchor for FileWitnessAnchor {
                     checkpoint.tree_size, prev.tree_size
                 )));
             }
-            if checkpoint.tree_size == prev.tree_size && checkpoint.mmr_root_hex != prev.mmr_root_hex
+            if checkpoint.tree_size == prev.tree_size
+                && checkpoint.mmr_root_hex != prev.mmr_root_hex
             {
                 return Err(EvidenceClientError::AnchorMismatch(
                     "equivocation detected in external anchor".to_string(),
@@ -260,6 +268,7 @@ impl EvidentialAnchor for FileWitnessAnchor {
 }
 
 /// Append-only client interface used by operational runtimes (`I-WG-01`).
+#[allow(clippy::len_without_is_empty)]
 #[async_trait]
 pub trait EvidentialClient: Send + Sync {
     async fn append(
@@ -410,15 +419,18 @@ impl EvidentialDaemon {
                     return DaemonResponse::Err(format!("wal write failed: {e}"));
                 }
 
-                state.mmr.push(&record.mmr_leaf_bytes());
+                let leaf_digest = record_leaf_digest(&record.mmr_leaf_bytes());
+                state.mmr.push_leaf(leaf_digest);
                 state.records.push(record.clone());
 
                 let tree_size = state.mmr.len();
                 let mmr_root = state.mmr.root();
                 let inclusion_proof = match state.mmr.inclusion_proof(index) {
-                    Some(p) => p,
-                    None => {
-                        return DaemonResponse::Err("failed to compute inclusion proof".to_string())
+                    Ok(p) => p,
+                    Err(e) => {
+                        return DaemonResponse::Err(format!(
+                            "failed to compute inclusion proof: {e}"
+                        ))
                     }
                 };
 
@@ -448,13 +460,15 @@ impl EvidentialDaemon {
                     }
                 }
 
-                DaemonResponse::Receipt(EvidentialReceipt {
+                DaemonResponse::Receipt(Box::new(EvidentialReceipt {
                     record,
                     tree_size,
+                    mmr_profile: PROFILE_ID.to_string(),
                     mmr_root_hex: hex::encode(mmr_root),
-                    inclusion_proof_hex: hex::encode(inclusion_proof),
+                    leaf_digest_hex: hex::encode(leaf_digest),
+                    inclusion_proof,
                     checkpoint,
-                })
+                }))
             }
             DaemonRequest::Len => {
                 let state = self.state.lock().await;
@@ -483,9 +497,9 @@ impl EvidentialDaemon {
             } => {
                 let state = self.state.lock().await;
                 match state.mmr.consistency_proof(first_size, second_size) {
-                    Some(proof) => DaemonResponse::ConsistencyProof(proof),
-                    None => DaemonResponse::Err(format!(
-                        "cannot build consistency proof for {first_size} -> {second_size}"
+                    Ok(proof) => DaemonResponse::ConsistencyProof(proof),
+                    Err(e) => DaemonResponse::Err(format!(
+                        "cannot build consistency proof for {first_size} -> {second_size}: {e}"
                     )),
                 }
             }
@@ -538,7 +552,10 @@ fn append_wal_line(path: &Path, line: &str) -> Result<(), std::io::Error> {
     Ok(())
 }
 
-async fn handle_connection(daemon: Arc<EvidentialDaemon>, stream: UnixStream) -> std::io::Result<()> {
+async fn handle_connection(
+    daemon: Arc<EvidentialDaemon>,
+    stream: UnixStream,
+) -> std::io::Result<()> {
     let (read_half, mut write_half) = stream.into_split();
     let mut reader = TokioBufReader::new(read_half);
     let mut line = String::new();
@@ -571,7 +588,7 @@ enum DaemonRequest {
 
 #[derive(Debug, Serialize, Deserialize)]
 enum DaemonResponse {
-    Receipt(EvidentialReceipt),
+    Receipt(Box<EvidentialReceipt>),
     Len(usize),
     Record(Option<EvidenceRecord>),
     Records(Vec<EvidenceRecord>),
@@ -644,8 +661,11 @@ impl EvidentialClient for UnixEvidentialClient {
         payload: Vec<u8>,
         timestamp: u64,
     ) -> Result<EvidentialReceipt, EvidenceClientError> {
-        match self.rpc(DaemonRequest::Append { payload, timestamp }).await? {
-            DaemonResponse::Receipt(r) => Ok(r),
+        match self
+            .rpc(DaemonRequest::Append { payload, timestamp })
+            .await?
+        {
+            DaemonResponse::Receipt(r) => Ok(*r),
             DaemonResponse::Err(e) => Err(EvidenceClientError::Rejected(e)),
             _ => Err(EvidenceClientError::Rejected(
                 "unexpected response to Append".to_string(),
@@ -942,17 +962,17 @@ pub fn verify_records_against_anchor(
     }
 
     if let Some(proof) = consistency_proof {
+        if proof.old_size != anchored.tree_size || proof.new_size != current_size {
+            return Err(EvidenceClientError::AnchorMismatch(format!(
+                "MMR consistency proof range ({} -> {}) does not match anchored/current sizes ({} -> {})",
+                proof.old_size, proof.new_size, anchored.tree_size, current_size
+            )));
+        }
         let current_root = mmr.root();
-        if !verify_mmr_consistency(
-            anchored.tree_size,
-            current_size,
-            &anchored_root,
-            &current_root,
-            proof,
-        ) {
-            return Err(EvidenceClientError::AnchorMismatch(
-                "MMR consistency proof from anchored checkpoint to current root failed".to_string(),
-            ));
+        if let Err(e) = verify_consistency_proof_checked(&anchored_root, &current_root, proof) {
+            return Err(EvidenceClientError::AnchorMismatch(format!(
+                "MMR consistency proof from anchored checkpoint to current root failed: {e}"
+            )));
         }
     }
 

@@ -7,7 +7,9 @@
 //! cadeia específica.
 
 use arkhe_core::ArkheHash;
-use ed25519_dalek::{Signature as Ed25519Signature, Signer as _, SigningKey, Verifier as _, VerifyingKey};
+use ed25519_dalek::{
+    Signature as Ed25519Signature, Signer as _, SigningKey, Verifier as _, VerifyingKey,
+};
 use fips204::ml_dsa_65;
 use fips204::traits::{SerDes, Signer as _, Verifier as _};
 use serde::{Deserialize, Serialize};
@@ -178,8 +180,8 @@ impl Node {
             return Err("key_id vazio no envelope de assinatura".to_string());
         }
         let msg = self.canonical_signing_bytes()?;
-        let pk_bytes =
-            hex::decode(&env.public_key_hex).map_err(|e| format!("public_key_hex inválido: {e}"))?;
+        let pk_bytes = hex::decode(&env.public_key_hex)
+            .map_err(|e| format!("public_key_hex inválido: {e}"))?;
         let sig_bytes =
             hex::decode(&env.signature_hex).map_err(|e| format!("signature_hex inválido: {e}"))?;
 
