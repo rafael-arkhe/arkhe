@@ -836,6 +836,14 @@
   line-height: 1.5;
 }
 
+.ovb-pill--sample {
+  border-radius: 9999px;
+  font-family: var(--font-sans);
+  background-color: var(--status-partial-bg);
+  color: var(--status-partial-fg);
+  border-color: var(--status-partial-fg);
+}
+
 .ovb-pill__dot {
   width: 0.4375rem;
   height: 0.4375rem;
@@ -966,6 +974,18 @@
   overflow-wrap: anywhere;
 }
 
+.ovb-dropzone__summary-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.ovb-dropzone--empty {
+  padding: 1.75rem 1.5rem;
+}
+
+.ovb-dropzone__actions,
 .ovb-bundle-actions {
   display: flex;
   flex-wrap: wrap;
@@ -1020,19 +1040,85 @@
   background-color: var(--control-strong);
 }
 
-.ovb-btn--danger {
-  width: 100%;
-  background-color: var(--status-error-bg);
+.ovb-btn--outline-subtle {
+  background-color: transparent;
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+
+.ovb-btn--outline-subtle:hover:not(:disabled) {
+  background-color: var(--control);
   border-color: var(--status-error-fg);
   color: var(--status-error-fg);
 }
 
-.ovb-btn--danger:hover:not(:disabled) {
-  opacity: 0.9;
-}
-
 .ovb-btn--full {
   width: 100%;
+}
+
+.ovb-disclosure-card {
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+}
+
+.ovb-disclosure__trigger {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 1.25rem 1.5rem;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 150ms ease;
+}
+
+.ovb-disclosure__trigger:hover {
+  background-color: var(--control);
+}
+
+.ovb-disclosure__trigger:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.ovb-disclosure__titles {
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+}
+
+.ovb-disclosure__chevron {
+  color: var(--text-secondary);
+  flex-shrink: 0;
+  transition: transform 150ms ease;
+}
+
+.ovb-disclosure__chevron--open {
+  transform: rotate(180deg);
+}
+
+.ovb-disclosure__panel {
+  padding: 1rem 1.5rem 1.5rem;
+  border-top: 1px solid var(--border-default);
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.ovb-disclosure__panel[hidden] {
+  display: none;
+}
+
+.ovb-disclosure__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.625rem;
 }
 
 .ovb-btn--compact {
@@ -1050,11 +1136,6 @@
 
 .ovb-btn--outline-brand:hover:not(:disabled) {
   background-color: var(--control);
-}
-
-.ovb-btn:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 2px;
 }
 
 .ovb-icon-btn {
@@ -1105,6 +1186,29 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 0.625rem;
+}
+
+.ovb-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+}
+
+.ovb-field__label {
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+.ovb-notice {
+  margin: 0;
+  padding: 0.625rem 0.875rem;
+  border-radius: 0.5rem;
+  border: 1px solid var(--border-strong);
+  background-color: var(--surface);
+  color: var(--text-secondary);
+  font-size: 0.8125rem;
+  line-height: 1.5;
 }
 
 .ovb-results-header__actions {

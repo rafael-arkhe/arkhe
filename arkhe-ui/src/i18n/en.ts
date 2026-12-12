@@ -286,16 +286,25 @@ export const EN: MessageCatalog = {
       switchToOvb: 'Back to .ovb verifier',
       bundleCardTitle: 'Offline Verification Bundle (.ovb)',
       bundleFormatTag: 'v2 format · local-first',
+      emptyTitle: 'Drop an .ovb bundle here to verify',
+      emptyHint:
+        'Select a local .ovb file or load the sample bundle to inspect offline verification.',
+      selectBundleButton: 'Select .ovb file',
+      trySampleButton: 'Try sample bundle',
       sampleBadge: 'Sample bundle',
       sampleNotice: (bundleName: string) =>
         `Viewing preloaded sample bundle (${bundleName}). Upload your own .ovb file to audit production data.`,
       sampleUploadButton: 'Upload your .ovb',
-      dropHint: 'Drag another .ovb file here or use the controls on the side',
+      dropHint: 'Drag another .ovb file here or upload your own',
       receiptsUnit: 'receipts',
       reverifyButton: 'Re-verify bundle',
       loadAnotherButton: 'Load another .ovb',
       resultsTitle: 'Verification Result',
       verifyingLabel: 'Verifying bundle locally…',
+      verificationFailedBadge: 'Verification failed',
+      checklistUnavailableTitle: 'Checklist unavailable for this bundle',
+      checklistUnavailableDescription:
+        'Fix the bundle error above or load another .ovb file to run all 10 verification phases.',
       verdictPassed: (
         passedPhases: number,
         totalPhases: number,
@@ -340,10 +349,14 @@ export const EN: MessageCatalog = {
       phaseFailed: 'failed',
       phaseRejected: 'rejected',
       phaseAfirReceipts: (receiptCount: number) => `8. AFiR Receipts (${receiptCount})`,
-      tamperTitle: 'Tamper Lab',
+      tamperTitle: 'Tamper Test',
+      tamperCollapsedHint: 'Optional sandbox · collapsed',
+      tamperExpandedHint: 'Optional sandbox · expanded',
       tamperDescription: (receiptNumber: string) =>
-        `Injects a deterministic 1-byte modification into receipt #${receiptNumber} in memory to demonstrate immediate tamper detection by the WASM verifier.`,
+        `Injects a deterministic 1-byte modification into receipt #${receiptNumber} in memory to demonstrate immediate tamper detection by the local verifier.`,
       tamperReceiptSelectLabel: 'Target receipt',
+      tamperNoReceiptsNotice:
+        'This bundle contains no AFiR receipts, so 1-byte receipt tamper simulation is disabled.',
       tamperEmptyReceipts:
         'This bundle contains no AFiR receipts to tamper with. Load a bundle with at least one receipt to run a 1-byte tamper simulation.',
       tamperLabBundleSummaryLabel: 'Active bundle in memory',
@@ -364,7 +377,7 @@ export const EN: MessageCatalog = {
       metadataMmrRoot: 'MMR Root',
       metadataComputedMmrRoot: 'Computed MMR Root',
       metadataComputedMmrMismatch: 'mismatch',
-      metadataWasmDigest: 'WASM Digest',
+      metadataWasmDigest: 'Module Digest',
       metadataPolicyDigest: 'Policy Digest',
       metadataFormatVersion: 'Format Version',
       metadataReceiptCount: 'Receipt Count',
