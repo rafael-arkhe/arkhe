@@ -10,10 +10,10 @@ import {
 import {
   AlertCircle,
   AlertTriangle,
-  ArrowLeftRight,
   Bug,
   Check,
   CheckCircle2,
+  ExternalLink,
   Package,
   RefreshCw,
   RotateCcw,
@@ -397,6 +397,7 @@ export function App() {
                 type="button"
                 className={`ovb-nav__item ${mode === 'ovb' ? 'ovb-nav__item--active' : ''}`}
                 aria-current={mode === 'ovb' ? 'page' : undefined}
+                data-testid="nav-tab-ovb"
                 onClick={() => setMode('ovb')}
               >
                 {catalog.app.ovb.navVerifier}
@@ -405,9 +406,10 @@ export function App() {
                 type="button"
                 className={`ovb-nav__item ${mode === 'legacy-json' ? 'ovb-nav__item--active' : ''}`}
                 aria-current={mode === 'legacy-json' ? 'page' : undefined}
-                onClick={() => setMode(mode === 'ovb' ? 'legacy-json' : 'ovb')}
+                data-testid="nav-tab-legacy-json"
+                onClick={() => setMode('legacy-json')}
               >
-                {catalog.app.ovb.navSwitchMode}
+                {catalog.app.ovb.navLegacyJson}
               </button>
             </nav>
           </div>
@@ -415,6 +417,28 @@ export function App() {
             <span className="ovb-topbar__icon" title={catalog.app.ovb.topbarShieldTitle}>
               <ShieldCheck size={18} strokeWidth={1.75} aria-hidden="true" />
             </span>
+            <div className="ovb-topbar__links">
+              <a
+                className="ovb-topbar__link"
+                href="https://github.com/rafael-arkhe/arkhe/blob/HEAD/docs/INDEX.md"
+                target="_blank"
+                rel="noopener noreferrer"
+                data-testid="topbar-docs-link"
+              >
+                <span>{catalog.app.ovb.docsLink}</span>
+                <ExternalLink size={13} strokeWidth={1.75} aria-hidden="true" />
+              </a>
+              <a
+                className="ovb-topbar__link"
+                href="https://github.com/rafael-arkhe/arkhe/blob/HEAD/arkhe-ui/README.md"
+                target="_blank"
+                rel="noopener noreferrer"
+                data-testid="topbar-cli-link"
+              >
+                <span>{catalog.app.ovb.cliLink}</span>
+                <ExternalLink size={13} strokeWidth={1.75} aria-hidden="true" />
+              </a>
+            </div>
             <LocaleSelector />
             <ThemeToggle />
           </div>
@@ -450,20 +474,6 @@ export function App() {
               </span>
               <span className="ovb-pill ovb-pill--brand">{catalog.app.ovb.pqcBadge}</span>
             </div>
-          </div>
-
-          <div>
-            <button
-              type="button"
-              className="ovb-mode-link"
-              data-testid="toggle-legacy-mode"
-              onClick={() => setMode(mode === 'ovb' ? 'legacy-json' : 'ovb')}
-            >
-              <ArrowLeftRight size={14} strokeWidth={1.75} aria-hidden="true" />
-              <span>
-                {mode === 'ovb' ? catalog.app.ovb.switchToLegacy : catalog.app.ovb.switchToOvb}
-              </span>
-            </button>
           </div>
         </section>
 

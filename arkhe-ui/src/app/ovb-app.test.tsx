@@ -120,18 +120,60 @@ describe('App .ovb verifier workflow (real WASM)', () => {
     });
   });
 
-  it('preserves secondary legacy JSON attestation tab', async () => {
+  it('provides deterministic top navigation tabs, removes duplicate toggle, and exposes Docs/CLI links', async () => {
     const { container } = render(<App />);
 
     await waitForCondition(() => {
       return container.querySelector('[data-testid="ovb-overall-verdict"]') !== null;
     });
 
-    const tab = container.querySelector<HTMLElement>('[data-testid="toggle-legacy-mode"]');
-    expect(tab).not.toBeNull();
-    click(tab as HTMLElement);
+    // No duplicate mode toggle below the page header
+    expect(container.querySelector('[data-testid="toggle-legacy-mode"]')).toBeNull();
 
+    // Top bar external documentation and CLI links
+    const docsLink = container.querySelector<HTMLAnchorElement>('[data-testid="topbar-docs-link"]');
+    const cliLink = container.querySelector<HTMLAnchorElement>('[data-testid="topbar-cli-link"]');
+    expect(docsLink).not.toBeNull();
+    expect(docsLink?.getAttribute('href')).toBe(
+      'https://github.com/rafael-arkhe/arkhe/blob/HEAD/docs/INDEX.md',
+    );
+    expect(docsLink?.getAttribute('target')).toBe('_blank');
+    expect(docsLink?.getAttribute('rel')).toBe('noopener noreferrer');
+
+    expect(cliLink).not.toBeNull();
+    expect(cliLink?.getAttribute('href')).toBe(
+      'https://github.com/rafael-arkhe/arkhe/blob/HEAD/arkhe-ui/README.md',
+    );
+    expect(cliLink?.getAttribute('target')).toBe('_blank');
+    expect(cliLink?.getAttribute('rel')).toBe('noopener noreferrer');
+
+    const ovbTab = container.querySelector<HTMLButtonElement>('[data-testid="nav-tab-ovb"]');
+    const legacyTab = container.querySelector<HTMLButtonElement>(
+      '[data-testid="nav-tab-legacy-json"]',
+    );
+    expect(ovbTab).not.toBeNull();
+    expect(legacyTab).not.toBeNull();
+    expect(ovbTab?.getAttribute('aria-current')).toBe('page');
+    expect(legacyTab?.getAttribute('aria-current')).toBeNull();
+
+    // Clicking the legacy tab switches to legacy-json mode
+    click(legacyTab as HTMLElement);
+    expect(legacyTab?.getAttribute('aria-current')).toBe('page');
+    expect(ovbTab?.getAttribute('aria-current')).toBeNull();
     expect(container.textContent).toContain('Atestação');
     expect(container.textContent).toContain('Raiz de confiança');
+
+    // Repeated clicks on the already-active legacy tab stay in legacy-json mode
+    click(legacyTab as HTMLElement);
+    expect(legacyTab?.getAttribute('aria-current')).toBe('page');
+    expect(ovbTab?.getAttribute('aria-current')).toBeNull();
+    expect(container.textContent).toContain('Atestação');
+    expect(container.textContent).toContain('Raiz de confiança');
+
+    // Clicking the OVB tab switches back to ovb mode
+    click(ovbTab as HTMLElement);
+    expect(ovbTab?.getAttribute('aria-current')).toBe('page');
+    expect(legacyTab?.getAttribute('aria-current')).toBeNull();
+    expect(container.querySelector('[data-testid="ovb-overall-verdict"]')).not.toBeNull();
   });
 });
