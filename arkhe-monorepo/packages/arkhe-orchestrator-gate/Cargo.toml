@@ -6,11 +6,13 @@ description = "Gate mínimo real de orquestração (bloco 1010, v390.1): invaria
 license = "MIT OR Apache-2.0"
 
 [dependencies]
-# Âncora real 1 — Ponte FFI ao kernel Lean (LeanKernel → KernelVerdict::is_sound).
-arkhe-lean-bridge = { path = "../arkhe-lean-bridge" }
 # Âncora real 2 — Φ canônico quadrático (gap1_satisfied/phi_default), ledger
 # CoherenceLedger (SHA3-256/Gravity-1) e modelo de decaimento I530 (decay_scaled).
 arkhe-field-stability = { path = "../arkhe-field-stability" }
+
+[dev-dependencies]
+# Âncora real 1 — Ponte FFI ao kernel Lean (LeanKernel → KernelVerdict::is_sound).
+arkhe-lean-bridge = { path = "../arkhe-lean-bridge" }
 
 [lints]
 workspace = true

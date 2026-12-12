@@ -8,8 +8,9 @@ Rota externa esperada pelo ArkheBridge:
 import json
 import os
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from urllib.parse import urlsplit
 
-HOST = "0.0.0.0"
+HOST = os.environ.get("HOST", "127.0.0.1")
 PORT = int(os.environ.get("PORT", "8080"))
 BACKENDS = os.environ.get("QUANTUM_BACKENDS", "reimei,ibm_kobe").split(",")
 
@@ -24,17 +25,8 @@ class SQCHandler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self) -> None:
-        if self.path == "/health":
-            return self._send(
-                200,
-                {
-                    "status": "ok",
-                    "service": "sqc-sim",
-                    "platform": "NVIDIA CUDA-Q",
-                    "backends": BACKENDS,
-                    "connected_systems": ["Fugaku", "ibm_kobe", "Reimei"],
-                },
-            )
+        if urlsplit(self.path).path == "/health":
+            return self._send(200, {"status": "ok"})
         self._send(404, {"error": "not found"})
 
     def log_message(self, fmt, *args) -> None:

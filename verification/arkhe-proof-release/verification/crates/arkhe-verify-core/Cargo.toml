@@ -15,6 +15,7 @@ arkhe-mmr = { path = "../../../../../safe-core-monorepo/crates/arkhe-mmr" }
 arkhe-verify-primitives = { path = "../../../../../safe-core-monorepo/crates/arkhe-verify-primitives" }
 blake3.workspace = true
 ed25519-dalek = "2.2.0"
+fips204 = { version = "0.4", default-features = false, features = ["ml-dsa-65"] }
 hex.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -25,3 +26,4 @@ spdx = { version = "=0.13.5", default-features = false, optional = true }
 
 [dev-dependencies]
 proptest = "=1.9.0"
+fips204 = { version = "0.4", default-features = false, features = ["ml-dsa-65"] }

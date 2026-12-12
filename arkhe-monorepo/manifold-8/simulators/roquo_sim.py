@@ -12,33 +12,67 @@ import os
 import time
 import uuid
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from typing import Optional
+from urllib.parse import urlsplit
 
-HOST = "0.0.0.0"
+try:
+    from .http_security import (
+        InvalidContentLengthError,
+        PayloadTooLargeError,
+        parse_content_length,
+        verify_bearer_token,
+    )
+except ImportError:
+    from http_security import (
+        InvalidContentLengthError,
+        PayloadTooLargeError,
+        parse_content_length,
+        verify_bearer_token,
+    )
+
+HOST = os.environ.get("HOST", "127.0.0.1")
 PORT = int(os.environ.get("PORT", "8080"))
 JOBS: dict = {}
 
 
 class RoquoHandler(BaseHTTPRequestHandler):
-    def _send(self, code: int, payload: dict) -> None:
+    def _send(self, code: int, payload: dict, extra_headers: Optional[dict] = None) -> None:
         body = json.dumps(payload).encode("utf-8")
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
+        if extra_headers:
+            for key, value in extra_headers.items():
+                self.send_header(key, value)
         self.end_headers()
         self.wfile.write(body)
 
+    def _require_auth(self) -> bool:
+        if not verify_bearer_token(self.headers.get("Authorization")):
+            self._send(401, {"error": "unauthorized"}, {"WWW-Authenticate": "Bearer"})
+            return False
+        return True
+
     def _read_body(self) -> dict:
-        length = int(self.headers.get("Content-Length", 0))
+        length = parse_content_length(self.headers.get("Content-Length"))
         if length == 0:
             return {}
-        return json.loads(self.rfile.read(length) or b"{}")
+        raw = self.rfile.read(length)
+        data = json.loads(raw or b"{}")
+        if not isinstance(data, dict):
+            raise ValueError("JSON body must be an object")
+        return data
 
     def do_GET(self) -> None:
-        if self.path == "/health":
-            return self._send(200, {"status": "ok", "service": "roquo-sim"})
+        path = urlsplit(self.path).path
+        if path == "/health":
+            return self._send(200, {"status": "ok"})
 
-        if self.path.startswith("/jobs/"):
-            job_id = self.path.split("/")[2]
+        if not self._require_auth():
+            return
+
+        if path.startswith("/jobs/"):
+            job_id = path.split("/")[2]
             job = JOBS.get(job_id)
             if not job:
                 return self._send(404, {"error": "job not found"})
@@ -48,8 +82,22 @@ class RoquoHandler(BaseHTTPRequestHandler):
         self._send(404, {"error": "not found"})
 
     def do_POST(self) -> None:
-        if self.path == "/jobs":
-            body = self._read_body()
+        if not self._require_auth():
+            return
+
+        path = urlsplit(self.path).path
+        if path == "/jobs":
+            try:
+                body = self._read_body()
+            except PayloadTooLargeError:
+                self.close_connection = True
+                return self._send(413, {"error": "request body too large"})
+            except InvalidContentLengthError:
+                self.close_connection = True
+                return self._send(400, {"error": "invalid Content-Length header"})
+            except (json.JSONDecodeError, ValueError):
+                return self._send(400, {"error": "invalid JSON body"})
+
             job_id = f"roquo-sim-{uuid.uuid4().hex[:8]}"
             JOBS[job_id] = {
                 "job_id": job_id,

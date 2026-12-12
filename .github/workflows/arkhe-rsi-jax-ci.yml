@@ -4,10 +4,12 @@ on:
   push:
     paths:
       - 'arkhe-rsi-jax/**'
+      - 'tests/test_arkhe_rsi_jax.py'
       - '.github/workflows/arkhe-rsi-jax-ci.yml'
   pull_request:
     paths:
       - 'arkhe-rsi-jax/**'
+      - 'tests/test_arkhe_rsi_jax.py'
       - '.github/workflows/arkhe-rsi-jax-ci.yml'
   workflow_dispatch:
 
@@ -55,11 +57,12 @@ jobs:
 
       - name: Install pinned arkhe-rsi-jax CPU dependencies
         run: |
-          python -m pip install --no-cache-dir ./arkhe-rsi-jax
+          python -m pip install --upgrade pip
+          python -m pip install --no-cache-dir "./arkhe-rsi-jax[dev]"
 
       - name: Run arkhe-rsi-jax pytest suite
         working-directory: arkhe-rsi-jax
-        run: pytest -v tests test_rsi_stability.py
+        run: pytest -v tests test_rsi_stability.py test_interference_transformer.py ../tests/test_arkhe_rsi_jax.py
 
       - name: Generate and validate canonical RSI step-delta evidence
         working-directory: arkhe-rsi-jax
