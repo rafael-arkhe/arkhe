@@ -37,6 +37,7 @@ on:
       - "tools/scripts/sync_zeno_params.py"
       - "agi_params.json"
       - "agi_validators.py"
+      - "arkhe-rsi-jax/agi_params.py"
       - "tools/scripts/sync_agi_params.py"
       - "tests/test_agi_validators.py"
       - "arkhe-rsi-jax/validate_rsi_artifacts.py"
@@ -62,6 +63,7 @@ on:
       - "tools/scripts/sync_zeno_params.py"
       - "agi_params.json"
       - "agi_validators.py"
+      - "arkhe-rsi-jax/agi_params.py"
       - "tools/scripts/sync_agi_params.py"
       - "tests/test_agi_validators.py"
       - "arkhe-rsi-jax/validate_rsi_artifacts.py"
@@ -148,6 +150,11 @@ jobs:
             --keywords-only \
             --manifest tools/scripts/lean_standalone_manifest.json \
             --status migrate
+
+      - name: Verify AGI manifest parity (Lean & Python)
+        run: |
+          set -euo pipefail
+          python3 tools/scripts/sync_agi_params.py --check
 
   build:
     name: Build & Audit (${{ matrix.path }})

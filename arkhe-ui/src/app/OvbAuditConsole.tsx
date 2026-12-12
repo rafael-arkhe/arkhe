@@ -1,3 +1,4 @@
+import { LangText, ScrollableRegion } from '@arkhe/ui';
 import {
   AlertCircle,
   AlertTriangle,
@@ -13,7 +14,7 @@ import {
   Search,
   X,
 } from 'lucide-react';
-import { type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { MessageCatalog } from '../i18n/types';
 import {
@@ -23,14 +24,13 @@ import {
   formatReceiptsCsv,
   shortenReceiptDigest,
 } from './ovb-export';
-import type { OvbPhaseReport, OvbVerificationReport } from './verify-protocol';
+import { resolveOvbPhaseLabel } from './ovb-phase-label';
+import type { OvbVerificationReport } from './verify-protocol';
 
 export type AuditTab = 'phases' | 'receipts' | 'metadata' | 'raw-json';
 type PhaseFilter = 'all' | 'failed';
 type ReceiptStatusFilter = 'all' | 'passed' | 'failed';
 type MmrMatchStatus = 'matched' | 'mismatch' | 'unavailable';
-
-const AUDIT_TABS: readonly AuditTab[] = ['phases', 'receipts', 'metadata', 'raw-json'];
 
 export interface OvbAuditConsoleProps {
   bundleName: string;
@@ -48,17 +48,6 @@ function formatBundleSize(bytes: number): string {
   const kb = Math.round(bytes / 1024);
   if (kb < 1024) return `${kb} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
-function phaseDisplayLabel(
-  phase: OvbPhaseReport,
-  receiptCount: number,
-  catalog: MessageCatalog,
-): string {
-  if (phase.key === 'afir_receipts' && receiptCount > 0) {
-    return catalog.app.ovb.phaseAfirReceipts(receiptCount);
-  }
-  return phase.label;
 }
 
 function computeMmrMatchStatus(report: OvbVerificationReport | null): MmrMatchStatus {
@@ -86,12 +75,6 @@ export function OvbAuditConsole({
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const tabRefs = useRef<Record<AuditTab, HTMLButtonElement | null>>({
-    phases: null,
-    receipts: null,
-    metadata: null,
-    'raw-json': null,
-  });
 
   useEffect(() => {
     return () => {
@@ -130,25 +113,6 @@ export function OvbAuditConsole({
     copyTimerRef.current = setTimeout(() => {
       setCopiedKey((current) => (current === key ? null : current));
     }, 1500);
-  }, []);
-
-  const handleTabKeyDown = useCallback((event: KeyboardEvent<HTMLButtonElement>, tab: AuditTab) => {
-    const idx = AUDIT_TABS.indexOf(tab);
-    let nextTab: AuditTab | null = null;
-    if (event.key === 'ArrowRight') {
-      nextTab = AUDIT_TABS[(idx + 1) % AUDIT_TABS.length] ?? null;
-    } else if (event.key === 'ArrowLeft') {
-      nextTab = AUDIT_TABS[(idx - 1 + AUDIT_TABS.length) % AUDIT_TABS.length] ?? null;
-    } else if (event.key === 'Home') {
-      nextTab = AUDIT_TABS[0] ?? null;
-    } else if (event.key === 'End') {
-      nextTab = AUDIT_TABS[AUDIT_TABS.length - 1] ?? null;
-    }
-    if (nextTab !== null) {
-      event.preventDefault();
-      setActiveTab(nextTab);
-      tabRefs.current[nextTab]?.focus();
-    }
   }, []);
 
   const togglePhase = useCallback((phaseKey: string) => {
@@ -313,7 +277,12 @@ export function OvbAuditConsole({
     <section className="ovb-console" data-testid="ovb-audit-console">
       {/* Unified Top Verdict Bar + Local Export Actions */}
       <div className="ovb-verdict-bar">
-        <div className="ovb-verdict-bar__status">
+        <div
+          className="ovb-verdict-bar__status"
+          role="status"
+          aria-live="polite"
+          aria-atomic="true"
+        >
           {verifying ? (
             <span className="ovb-pill ovb-pill--pending" data-testid="ovb-verifying-badge">
               {catalog.app.ovb.verifyingLabel}
@@ -425,577 +394,503 @@ export function OvbAuditConsole({
       </div>
 
       {/* WAI-ARIA 4-Tab Bar */}
-      <div className="ovb-tabs" role="tablist" aria-label={catalog.app.ovb.tabsAriaLabel}>
-        <button
-          ref={(el) => {
-            tabRefs.current.phases = el;
-          }}
-          id="ovb-tab-phases"
-          type="button"
-          role="tab"
-          className="ovb-tabs__tab"
-          data-testid="tab-phases"
-          aria-selected={activeTab === 'phases'}
-          aria-controls="ovb-panel-phases"
-          tabIndex={activeTab === 'phases' ? 0 : -1}
-          onClick={() => setActiveTab('phases')}
-          onKeyDown={(e) => handleTabKeyDown(e, 'phases')}
+      <Tabs value={activeTab} onValueChange={setActiveTab} idPrefix="ovb">
+        <TabList className="ovb-tabs" aria-label={catalog.app.ovb.tabsAriaLabel}>
+          <Tab value="phases" className="ovb-tabs__tab" data-testid="tab-phases">
+            {catalog.app.ovb.tabPhases(report?.passedPhases ?? 0, report?.totalPhases ?? 10)}
+          </Tab>
+
+          <Tab value="receipts" className="ovb-tabs__tab" data-testid="tab-receipts">
+            {catalog.app.ovb.tabReceipts(receiptCount)}
+          </Tab>
+
+          <Tab value="metadata" className="ovb-tabs__tab" data-testid="tab-metadata">
+            {catalog.app.ovb.tabMetadata}
+          </Tab>
+
+          <Tab value="raw-json" className="ovb-tabs__tab" data-testid="tab-raw-json">
+            {catalog.app.ovb.tabRawJson}
+          </Tab>
+        </TabList>
+
+        {/* Panel 1: Phases */}
+        <TabPanel
+          value="phases"
+          keepMounted
+          className="ovb-console__panel ovb-console__panel--printable"
+          data-testid="panel-phases"
         >
-          {catalog.app.ovb.tabPhases(report?.passedPhases ?? 0, report?.totalPhases ?? 10)}
-        </button>
-
-        <button
-          ref={(el) => {
-            tabRefs.current.receipts = el;
-          }}
-          id="ovb-tab-receipts"
-          type="button"
-          role="tab"
-          className="ovb-tabs__tab"
-          data-testid="tab-receipts"
-          aria-selected={activeTab === 'receipts'}
-          aria-controls="ovb-panel-receipts"
-          tabIndex={activeTab === 'receipts' ? 0 : -1}
-          onClick={() => setActiveTab('receipts')}
-          onKeyDown={(e) => handleTabKeyDown(e, 'receipts')}
-        >
-          {catalog.app.ovb.tabReceipts(receiptCount)}
-        </button>
-
-        <button
-          ref={(el) => {
-            tabRefs.current.metadata = el;
-          }}
-          id="ovb-tab-metadata"
-          type="button"
-          role="tab"
-          className="ovb-tabs__tab"
-          data-testid="tab-metadata"
-          aria-selected={activeTab === 'metadata'}
-          aria-controls="ovb-panel-metadata"
-          tabIndex={activeTab === 'metadata' ? 0 : -1}
-          onClick={() => setActiveTab('metadata')}
-          onKeyDown={(e) => handleTabKeyDown(e, 'metadata')}
-        >
-          {catalog.app.ovb.tabMetadata}
-        </button>
-
-        <button
-          ref={(el) => {
-            tabRefs.current['raw-json'] = el;
-          }}
-          id="ovb-tab-raw-json"
-          type="button"
-          role="tab"
-          className="ovb-tabs__tab"
-          data-testid="tab-raw-json"
-          aria-selected={activeTab === 'raw-json'}
-          aria-controls="ovb-panel-raw-json"
-          tabIndex={activeTab === 'raw-json' ? 0 : -1}
-          onClick={() => setActiveTab('raw-json')}
-          onKeyDown={(e) => handleTabKeyDown(e, 'raw-json')}
-        >
-          {catalog.app.ovb.tabRawJson}
-        </button>
-      </div>
-
-      {/* Panel 1: Phases */}
-      <div
-        id="ovb-panel-phases"
-        role="tabpanel"
-        aria-labelledby="ovb-tab-phases"
-        className="ovb-console__panel ovb-console__panel--printable"
-        data-testid="panel-phases"
-        hidden={activeTab !== 'phases'}
-      >
-        <div className="ovb-toolbar">
-          <fieldset className="ovb-segmented" aria-label={catalog.app.ovb.phaseFilterAriaLabel}>
-            <button
-              type="button"
-              className={`ovb-segmented__btn ${phaseFilter === 'all' ? 'ovb-segmented__btn--active' : ''}`}
-              data-testid="phase-filter-all"
-              aria-pressed={phaseFilter === 'all'}
-              onClick={() => setPhaseFilter('all')}
-            >
-              {catalog.app.ovb.filterAll(phases.length)}
-            </button>
-            <button
-              type="button"
-              className={`ovb-segmented__btn ${phaseFilter === 'failed' ? 'ovb-segmented__btn--active' : ''}`}
-              data-testid="phase-filter-failed"
-              aria-pressed={phaseFilter === 'failed'}
-              onClick={() => setPhaseFilter('failed')}
-            >
-              {catalog.app.ovb.filterFailed(failedPhasesCount)}
-            </button>
-          </fieldset>
-        </div>
-
-        <div className="ovb-panel-body">
-          {!report ? (
-            <p className="ovb-empty-state">{catalog.app.ovb.noReportPlaceholder}</p>
-          ) : visiblePhases.length === 0 ? (
-            <p className="ovb-empty-state" data-testid="phases-empty-state">
-              {catalog.app.ovb.phaseEmptyFailed}
-            </p>
-          ) : (
-            <ol className="ovb-phases" data-testid="ovb-phases-list">
-              {visiblePhases.map((phase) => {
-                const failText =
-                  phase.key === 'final_verdict'
-                    ? catalog.app.ovb.phaseRejected
-                    : catalog.app.ovb.phaseFailed;
-                const displayLabel = phaseDisplayLabel(phase, receiptCount, catalog);
-                const isExpanded = expandedPhases.has(phase.key);
-                const checksPanelId = `ovb-phase-checks-${phase.number}`;
-                return (
-                  <li
-                    key={phase.key}
-                    className={`ovb-phase ${!phase.ok ? 'ovb-phase--failed' : ''}`}
-                    data-testid={`ovb-phase-${phase.number}`}
-                    data-ok={String(phase.ok)}
-                  >
-                    <button
-                      type="button"
-                      className="ovb-phase__toggle"
-                      data-testid={`ovb-phase-toggle-${phase.number}`}
-                      aria-expanded={isExpanded}
-                      aria-controls={checksPanelId}
-                      aria-label={catalog.app.ovb.phaseExpandAriaLabel(displayLabel)}
-                      onClick={() => togglePhase(phase.key)}
-                    >
-                      <span className="ovb-phase__title-group">
-                        <span className="ovb-phase__chevron" aria-hidden="true">
-                          {isExpanded ? (
-                            <ChevronDown size={16} strokeWidth={1.75} />
-                          ) : (
-                            <ChevronRight size={16} strokeWidth={1.75} />
-                          )}
-                        </span>
-                        <span
-                          className={`ovb-phase__label ${
-                            phase.key === 'final_verdict' ? 'ovb-phase__label--strong' : ''
-                          }`}
-                        >
-                          {displayLabel}
-                        </span>
-                      </span>
-                      <span className="ovb-phase__status">
-                        <span className="ovb-mono-muted">
-                          {phase.passedChecks}/{phase.totalChecks}
-                        </span>
-                        <span
-                          className={`ovb-pill ovb-pill--compact ${
-                            phase.ok ? 'ovb-pill--verified' : 'ovb-pill--error'
-                          }`}
-                        >
-                          {phase.ok ? (
-                            <Check size={12} strokeWidth={2.25} aria-hidden="true" />
-                          ) : (
-                            <X size={12} strokeWidth={2.25} aria-hidden="true" />
-                          )}
-                          <span>{phase.ok ? catalog.app.ovb.phasePassed : failText}</span>
-                        </span>
-                      </span>
-                    </button>
-
-                    {!phase.ok && phase.error && (
-                      <p className="ovb-phase__error" role="status">
-                        {phase.error}
-                      </p>
-                    )}
-
-                    {isExpanded && (
-                      <ul
-                        id={checksPanelId}
-                        className="ovb-checks"
-                        data-testid={`ovb-phase-checks-${phase.number}`}
-                      >
-                        {phase.checks.length === 0 ? (
-                          <li className="ovb-checks__empty">{catalog.app.ovb.phaseNoChecks}</li>
-                        ) : (
-                          phase.checks.map((check) => (
-                            <li
-                              key={check.id}
-                              className={`ovb-check ${!check.ok ? 'ovb-check--failed' : ''}`}
-                              data-testid={`ovb-check-${check.id}`}
-                              data-ok={String(check.ok)}
-                            >
-                              <div className="ovb-check__header">
-                                <span
-                                  role="img"
-                                  className={`ovb-check__icon ${
-                                    check.ok ? 'ovb-check__icon--ok' : 'ovb-check__icon--fail'
-                                  }`}
-                                  aria-label={
-                                    check.ok
-                                      ? catalog.app.ovb.checkPassed
-                                      : catalog.app.ovb.checkFailed
-                                  }
-                                >
-                                  {check.ok ? (
-                                    <Check size={13} strokeWidth={2.25} aria-hidden="true" />
-                                  ) : (
-                                    <X size={13} strokeWidth={2.25} aria-hidden="true" />
-                                  )}
-                                </span>
-                                <code className="ovb-check__id">{check.id}</code>
-                                <span className="ovb-check__label">{check.label}</span>
-                              </div>
-                              {check.detail && <p className="ovb-check__detail">{check.detail}</p>}
-                            </li>
-                          ))
-                        )}
-                      </ul>
-                    )}
-                  </li>
-                );
-              })}
-            </ol>
-          )}
-        </div>
-      </div>
-
-      {/* Panel 2: Receipts */}
-      <div
-        id="ovb-panel-receipts"
-        role="tabpanel"
-        aria-labelledby="ovb-tab-receipts"
-        className="ovb-console__panel ovb-console__panel--printable"
-        data-testid="panel-receipts"
-        hidden={activeTab !== 'receipts'}
-      >
-        <div className="ovb-toolbar">
-          <div className="ovb-toolbar__controls">
-            <div className="ovb-search">
-              <Search
-                size={15}
-                strokeWidth={1.75}
-                className="ovb-search__icon"
-                aria-hidden="true"
-              />
-              <input
-                type="search"
-                className="ovb-search__input"
-                data-testid="receipt-search-input"
-                value={receiptSearch}
-                onChange={(e) => setReceiptSearch(e.target.value)}
-                placeholder={catalog.app.ovb.receiptsSearchPlaceholder}
-                aria-label={catalog.app.ovb.receiptsSearchAriaLabel}
-              />
-            </div>
-
-            <fieldset
-              className="ovb-segmented"
-              aria-label={catalog.app.ovb.receiptsFilterAriaLabel}
-            >
+          <div className="ovb-toolbar">
+            <fieldset className="ovb-segmented" aria-label={catalog.app.ovb.phaseFilterAriaLabel}>
               <button
                 type="button"
-                className={`ovb-segmented__btn ${receiptStatusFilter === 'all' ? 'ovb-segmented__btn--active' : ''}`}
-                data-testid="receipt-filter-all"
-                aria-pressed={receiptStatusFilter === 'all'}
-                onClick={() => setReceiptStatusFilter('all')}
+                className={`ovb-segmented__btn ${phaseFilter === 'all' ? 'ovb-segmented__btn--active' : ''}`}
+                data-testid="phase-filter-all"
+                aria-pressed={phaseFilter === 'all'}
+                onClick={() => setPhaseFilter('all')}
               >
-                {catalog.app.ovb.filterAll(receipts.length)}
+                {catalog.app.ovb.filterAll(phases.length)}
               </button>
               <button
                 type="button"
-                className={`ovb-segmented__btn ${receiptStatusFilter === 'passed' ? 'ovb-segmented__btn--active' : ''}`}
-                data-testid="receipt-filter-passed"
-                aria-pressed={receiptStatusFilter === 'passed'}
-                onClick={() => setReceiptStatusFilter('passed')}
+                className={`ovb-segmented__btn ${phaseFilter === 'failed' ? 'ovb-segmented__btn--active' : ''}`}
+                data-testid="phase-filter-failed"
+                aria-pressed={phaseFilter === 'failed'}
+                onClick={() => setPhaseFilter('failed')}
               >
-                {catalog.app.ovb.filterPassed(passedReceiptsCount)}
-              </button>
-              <button
-                type="button"
-                className={`ovb-segmented__btn ${receiptStatusFilter === 'failed' ? 'ovb-segmented__btn--active' : ''}`}
-                data-testid="receipt-filter-failed"
-                aria-pressed={receiptStatusFilter === 'failed'}
-                onClick={() => setReceiptStatusFilter('failed')}
-              >
-                {catalog.app.ovb.filterFailed(failedReceiptsCount)}
+                {catalog.app.ovb.filterFailed(failedPhasesCount)}
               </button>
             </fieldset>
           </div>
 
-          {mmrStatus === 'mismatch' && (
-            <div className="ovb-mmr-warning" data-testid="receipts-mmr-mismatch" role="status">
-              <AlertTriangle size={15} strokeWidth={1.75} aria-hidden="true" />
-              <span>{catalog.app.ovb.receiptsMmrMismatchWarning}</span>
-            </div>
-          )}
-        </div>
-
-        <div className="ovb-table-wrap">
-          {!report ? (
-            <p className="ovb-empty-state">{catalog.app.ovb.noReportPlaceholder}</p>
-          ) : filteredReceipts.length === 0 ? (
-            <p className="ovb-empty-state" data-testid="receipts-empty-state">
-              {catalog.app.ovb.receiptsEmpty}
-            </p>
-          ) : (
-            <table className="ovb-table" aria-label={catalog.app.ovb.receiptsTableAriaLabel}>
-              <thead>
-                <tr>
-                  <th scope="col" className="ovb-table__col-index">
-                    {catalog.app.ovb.receiptsColIndex}
-                  </th>
-                  <th scope="col">{catalog.app.ovb.receiptsColPath}</th>
-                  <th scope="col">{catalog.app.ovb.receiptsColId}</th>
-                  <th scope="col">{catalog.app.ovb.receiptsColActualDigest}</th>
-                  <th scope="col">{catalog.app.ovb.receiptsColExpectedDigest}</th>
-                  <th scope="col">{catalog.app.ovb.receiptsColStatus}</th>
-                  <th scope="col" className="ovb-table__col-actions">
-                    {catalog.app.ovb.receiptsColActions}
-                  </th>
-                </tr>
-              </thead>
-              <tbody data-testid="ovb-receipts-tbody">
-                {filteredReceipts.map((receipt) => {
-                  const rowNum = String(receipt.index + 1).padStart(2, '0');
-                  const isRowTampered = tamperedReceiptIndex === receipt.index;
-                  const digestMismatch =
-                    receipt.expectedBlake3Hex !== null &&
-                    receipt.blake3Hex !== receipt.expectedBlake3Hex;
-                  const rowFailed = !receipt.ok || isRowTampered;
-                  const copyId = `receipt-${receipt.index}`;
-                  const isCopied = copiedKey === copyId;
-
+          <div className="ovb-panel-body">
+            {!report ? (
+              <p className="ovb-empty-state">{catalog.app.ovb.noReportPlaceholder}</p>
+            ) : visiblePhases.length === 0 ? (
+              <p className="ovb-empty-state" data-testid="phases-empty-state">
+                {catalog.app.ovb.phaseEmptyFailed}
+              </p>
+            ) : (
+              <ol className="ovb-phases" data-testid="ovb-phases-list">
+                {visiblePhases.map((phase) => {
+                  const failText =
+                    phase.key === 'final_verdict'
+                      ? catalog.app.ovb.phaseRejected
+                      : catalog.app.ovb.phaseFailed;
+                  const resolvedLabel = resolveOvbPhaseLabel(phase, receiptCount, catalog);
+                  const isExpanded = expandedPhases.has(phase.key);
+                  const checksPanelId = `ovb-phase-checks-${phase.number}`;
                   return (
-                    <tr
-                      key={receipt.path || receipt.index}
-                      className={`ovb-table__row ${rowFailed ? 'ovb-table__row--failed' : ''}`}
-                      data-testid={`ovb-receipt-row-${receipt.index}`}
-                      data-status={receipt.ok ? 'passed' : 'failed'}
+                    <li
+                      key={phase.key}
+                      className={`ovb-phase ${!phase.ok ? 'ovb-phase--failed' : ''}`}
+                      data-testid={`ovb-phase-${phase.number}`}
+                      data-ok={String(phase.ok)}
                     >
-                      <td className={`ovb-table__num ${rowFailed ? 'ovb-mono-code--danger' : ''}`}>
-                        {rowNum}
-                      </td>
-                      <td className="ovb-table__path">
-                        <span>{receipt.path}</span>
-                        {receipt.error && (
-                          <span className="ovb-table__row-error">{receipt.error}</span>
-                        )}
-                      </td>
-                      <td className="ovb-table__muted">{receipt.receiptId}</td>
-                      <td
-                        className={digestMismatch ? 'ovb-mono-code--danger' : 'ovb-table__muted'}
-                        title={receipt.blake3Hex}
-                        data-testid={`ovb-receipt-actual-${receipt.index}`}
+                      <button
+                        type="button"
+                        className="ovb-phase__toggle"
+                        data-testid={`ovb-phase-toggle-${phase.number}`}
+                        aria-expanded={isExpanded}
+                        aria-controls={checksPanelId}
+                        aria-label={catalog.app.ovb.phaseExpandAriaLabel(resolvedLabel.text)}
+                        onClick={() => togglePhase(phase.key)}
                       >
-                        {shortenReceiptDigest(receipt.blake3Hex)}
-                      </td>
-                      <td
-                        className={digestMismatch ? 'ovb-mono-code--danger' : 'ovb-table__muted'}
-                        title={receipt.expectedBlake3Hex ?? undefined}
-                        data-testid={`ovb-receipt-expected-${receipt.index}`}
-                      >
-                        {shortenReceiptDigest(receipt.expectedBlake3Hex)}
-                      </td>
-                      <td>
-                        <span
-                          className={`ovb-pill ovb-pill--compact ${
-                            receipt.ok ? 'ovb-pill--verified' : 'ovb-pill--error'
-                          }`}
-                        >
-                          {receipt.ok
-                            ? catalog.app.ovb.receiptStatusPassed
-                            : catalog.app.ovb.receiptStatusFailed}
-                        </span>
-                      </td>
-                      <td className="ovb-table__col-actions">
-                        <div className="ovb-table__actions">
-                          <button
-                            type="button"
-                            className="ovb-icon-btn"
-                            data-testid={`btn-copy-receipt-${receipt.index}`}
-                            aria-label={catalog.app.ovb.copyDigestAriaLabel(
-                              receipt.receiptId || receipt.path,
-                            )}
-                            title={
-                              isCopied ? catalog.app.ovb.copiedLabel : catalog.app.ovb.copyButton
-                            }
-                            onClick={() => copyToClipboard(copyId, receipt.blake3Hex)}
-                          >
-                            {isCopied ? (
-                              <Check size={14} strokeWidth={2} aria-hidden="true" />
+                        <span className="ovb-phase__title-group">
+                          <span className="ovb-phase__chevron" aria-hidden="true">
+                            {isExpanded ? (
+                              <ChevronDown size={16} strokeWidth={1.75} />
                             ) : (
-                              <Copy size={14} strokeWidth={1.75} aria-hidden="true" />
+                              <ChevronRight size={16} strokeWidth={1.75} />
                             )}
-                          </button>
+                          </span>
+                          <span
+                            className={`ovb-phase__label ${
+                              phase.key === 'final_verdict' ? 'ovb-phase__label--strong' : ''
+                            }`}
+                          >
+                            {resolvedLabel.node}
+                          </span>
+                        </span>
+                        <span className="ovb-phase__status">
+                          <span className="ovb-mono-muted">
+                            {phase.passedChecks}/{phase.totalChecks}
+                          </span>
+                          <span
+                            className={`ovb-pill ovb-pill--compact ${
+                              phase.ok ? 'ovb-pill--verified' : 'ovb-pill--error'
+                            }`}
+                          >
+                            {phase.ok ? (
+                              <Check size={12} strokeWidth={2.25} aria-hidden="true" />
+                            ) : (
+                              <X size={12} strokeWidth={2.25} aria-hidden="true" />
+                            )}
+                            <span>{phase.ok ? catalog.app.ovb.phasePassed : failText}</span>
+                          </span>
+                        </span>
+                      </button>
 
-                          {isRowTampered ? (
-                            <span
-                              className="ovb-pill ovb-pill--compact ovb-pill--error"
-                              data-testid={`badge-tampered-receipt-${receipt.index}`}
-                            >
-                              {catalog.app.ovb.receiptTamperedBadge}
-                            </span>
+                      {!phase.ok && phase.error && (
+                        <p className="ovb-phase__error" role="status">
+                          {phase.error}
+                        </p>
+                      )}
+
+                      {isExpanded && (
+                        <ul
+                          id={checksPanelId}
+                          className="ovb-checks"
+                          data-testid={`ovb-phase-checks-${phase.number}`}
+                        >
+                          {phase.checks.length === 0 ? (
+                            <li className="ovb-checks__empty">{catalog.app.ovb.phaseNoChecks}</li>
                           ) : (
-                            <button
-                              type="button"
-                              className="ovb-btn-sm"
-                              data-testid={`btn-tamper-receipt-${receipt.index}`}
-                              disabled={disabled || verifying}
-                              aria-label={catalog.app.ovb.receiptTamperAriaLabel(receipt.path)}
-                              onClick={() => onSimulateTamper(receipt.index)}
-                            >
-                              {catalog.app.ovb.receiptTamperAction}
-                            </button>
+                            phase.checks.map((check) => (
+                              <li
+                                key={check.id}
+                                className={`ovb-check ${!check.ok ? 'ovb-check--failed' : ''}`}
+                                data-testid={`ovb-check-${check.id}`}
+                                data-ok={String(check.ok)}
+                              >
+                                <div className="ovb-check__header">
+                                  <span
+                                    role="img"
+                                    className={`ovb-check__icon ${
+                                      check.ok ? 'ovb-check__icon--ok' : 'ovb-check__icon--fail'
+                                    }`}
+                                    aria-label={
+                                      check.ok
+                                        ? catalog.app.ovb.checkPassed
+                                        : catalog.app.ovb.checkFailed
+                                    }
+                                  >
+                                    {check.ok ? (
+                                      <Check size={13} strokeWidth={2.25} aria-hidden="true" />
+                                    ) : (
+                                      <X size={13} strokeWidth={2.25} aria-hidden="true" />
+                                    )}
+                                  </span>
+                                  <code className="ovb-check__id">{check.id}</code>
+                                  <span className="ovb-check__label">{check.label}</span>
+                                </div>
+                                {check.detail && (
+                                  <p className="ovb-check__detail">{check.detail}</p>
+                                )}
+                              </li>
+                            ))
                           )}
-                        </div>
-                      </td>
-                    </tr>
+                        </ul>
+                      )}
+                    </li>
                   );
                 })}
               </tbody>
             </table>
           )}
-        </div>
+        </ScrollableRegion>
       </div>
 
-      {/* Panel 3: Cryptographic Metadata */}
-      <div
-        id="ovb-panel-metadata"
-        role="tabpanel"
-        aria-labelledby="ovb-tab-metadata"
-        className="ovb-console__panel ovb-console__panel--printable"
-        data-testid="panel-metadata"
-        hidden={activeTab !== 'metadata'}
-      >
-        <div className="ovb-panel-body">
-          {!report ? (
-            <p className="ovb-empty-state">{catalog.app.ovb.noReportPlaceholder}</p>
-          ) : (
-            <>
-              <div className="ovb-meta-banner">
-                <span className="ovb-card__eyebrow">{catalog.app.ovb.metadataMmrMatchLabel}</span>
-                <span
-                  className={`ovb-pill ${
-                    mmrStatus === 'matched'
-                      ? 'ovb-pill--verified'
-                      : mmrStatus === 'mismatch'
-                        ? 'ovb-pill--error'
-                        : 'ovb-pill--pending'
-                  }`}
-                  data-testid="ovb-mmr-match-status"
-                  data-status={mmrStatus}
+              <fieldset
+                className="ovb-segmented"
+                aria-label={catalog.app.ovb.receiptsFilterAriaLabel}
+              >
+                <button
+                  type="button"
+                  className={`ovb-segmented__btn ${receiptStatusFilter === 'all' ? 'ovb-segmented__btn--active' : ''}`}
+                  data-testid="receipt-filter-all"
+                  aria-pressed={receiptStatusFilter === 'all'}
+                  onClick={() => setReceiptStatusFilter('all')}
                 >
-                  {mmrStatus === 'matched' ? (
-                    <CheckCircle2 size={14} strokeWidth={2} aria-hidden="true" />
-                  ) : mmrStatus === 'mismatch' ? (
-                    <AlertTriangle size={14} strokeWidth={2} aria-hidden="true" />
-                  ) : null}
-                  <span>
-                    {mmrStatus === 'matched'
-                      ? catalog.app.ovb.metadataMmrMatched
-                      : mmrStatus === 'mismatch'
-                        ? catalog.app.ovb.metadataMmrMismatch
-                        : catalog.app.ovb.metadataMmrUnavailable}
-                  </span>
-                </span>
+                  {catalog.app.ovb.filterAll(receipts.length)}
+                </button>
+                <button
+                  type="button"
+                  className={`ovb-segmented__btn ${receiptStatusFilter === 'passed' ? 'ovb-segmented__btn--active' : ''}`}
+                  data-testid="receipt-filter-passed"
+                  aria-pressed={receiptStatusFilter === 'passed'}
+                  onClick={() => setReceiptStatusFilter('passed')}
+                >
+                  {catalog.app.ovb.filterPassed(passedReceiptsCount)}
+                </button>
+                <button
+                  type="button"
+                  className={`ovb-segmented__btn ${receiptStatusFilter === 'failed' ? 'ovb-segmented__btn--active' : ''}`}
+                  data-testid="receipt-filter-failed"
+                  aria-pressed={receiptStatusFilter === 'failed'}
+                  onClick={() => setReceiptStatusFilter('failed')}
+                >
+                  {catalog.app.ovb.filterFailed(failedReceiptsCount)}
+                </button>
+              </fieldset>
+            </div>
+
+            {mmrStatus === 'mismatch' && (
+              <div className="ovb-mmr-warning" data-testid="receipts-mmr-mismatch" role="status">
+                <AlertTriangle size={15} strokeWidth={1.75} aria-hidden="true" />
+                <span>{catalog.app.ovb.receiptsMmrMismatchWarning}</span>
               </div>
+            )}
+          </div>
 
-              <dl className="ovb-meta-grid">
-                {metadataRows.map((row) => {
-                  const copyId = `meta-${row.key}`;
-                  const isCopied = copiedKey === copyId;
-                  const copyValue = row.copyValue;
-                  return (
-                    <div key={row.key} className="ovb-meta-grid__row">
-                      <dt className="ovb-meta-grid__label">{row.label}</dt>
-                      <dd className="ovb-meta-grid__value-wrap">
-                        <code
-                          className={`ovb-mono-code ovb-meta-grid__value ${
-                            row.danger ? 'ovb-mono-code--danger' : ''
-                          }`}
-                          data-testid={row.testId}
+          {/* biome-ignore lint/a11y/useSemanticElements: scrollable table wrapper keeps region role for axe scrollable-region-focusable */}
+          <div
+            className="ovb-table-wrap"
+            // biome-ignore lint/a11y/noNoninteractiveTabindex: scrollable table wrapper must be keyboard-focusable
+            tabIndex={0}
+            role="region"
+            aria-label={catalog.app.ovb.receiptsTableAriaLabel}
+          >
+            {!report ? (
+              <p className="ovb-empty-state">{catalog.app.ovb.noReportPlaceholder}</p>
+            ) : filteredReceipts.length === 0 ? (
+              <p className="ovb-empty-state" data-testid="receipts-empty-state">
+                {catalog.app.ovb.receiptsEmpty}
+              </p>
+            ) : (
+              <table className="ovb-table" aria-label={catalog.app.ovb.receiptsTableAriaLabel}>
+                <thead>
+                  <tr>
+                    <th scope="col" className="ovb-table__col-index">
+                      {catalog.app.ovb.receiptsColIndex}
+                    </th>
+                    <th scope="col">{catalog.app.ovb.receiptsColPath}</th>
+                    <th scope="col">{catalog.app.ovb.receiptsColId}</th>
+                    <th scope="col">{catalog.app.ovb.receiptsColActualDigest}</th>
+                    <th scope="col">{catalog.app.ovb.receiptsColExpectedDigest}</th>
+                    <th scope="col">{catalog.app.ovb.receiptsColStatus}</th>
+                    <th scope="col" className="ovb-table__col-actions">
+                      {catalog.app.ovb.receiptsColActions}
+                    </th>
+                  </tr>
+                </thead>
+                <tbody data-testid="ovb-receipts-tbody">
+                  {filteredReceipts.map((receipt) => {
+                    const rowNum = String(receipt.index + 1).padStart(2, '0');
+                    const isRowTampered = tamperedReceiptIndex === receipt.index;
+                    const digestMismatch =
+                      receipt.expectedBlake3Hex !== null &&
+                      receipt.blake3Hex !== receipt.expectedBlake3Hex;
+                    const rowFailed = !receipt.ok || isRowTampered;
+                    const copyId = `receipt-${receipt.index}`;
+                    const isCopied = copiedKey === copyId;
+
+                    return (
+                      <tr
+                        key={receipt.path || receipt.index}
+                        className={`ovb-table__row ${rowFailed ? 'ovb-table__row--failed' : ''}`}
+                        data-testid={`ovb-receipt-row-${receipt.index}`}
+                        data-status={receipt.ok ? 'passed' : 'failed'}
+                      >
+                        <td
+                          className={`ovb-table__num ${rowFailed ? 'ovb-mono-code--danger' : ''}`}
                         >
-                          {row.value ?? catalog.app.ovb.metadataUnavailable}
-                        </code>
-                        {copyValue !== null && (
-                          <button
-                            type="button"
-                            className="ovb-icon-btn"
-                            data-testid={`btn-copy-meta-${row.key}`}
-                            aria-label={catalog.app.ovb.copyFieldAriaLabel(row.label)}
-                            title={
-                              isCopied ? catalog.app.ovb.copiedLabel : catalog.app.ovb.copyButton
-                            }
-                            onClick={() => copyToClipboard(copyId, copyValue)}
+                          {rowNum}
+                        </td>
+                        <td className="ovb-table__path">
+                          <span>{receipt.path}</span>
+                          {receipt.error && (
+                            <span className="ovb-table__row-error">{receipt.error}</span>
+                          )}
+                        </td>
+                        <td className="ovb-table__muted">{receipt.receiptId}</td>
+                        <td
+                          className={digestMismatch ? 'ovb-mono-code--danger' : 'ovb-table__muted'}
+                          title={receipt.blake3Hex}
+                          data-testid={`ovb-receipt-actual-${receipt.index}`}
+                        >
+                          {shortenReceiptDigest(receipt.blake3Hex)}
+                        </td>
+                        <td
+                          className={digestMismatch ? 'ovb-mono-code--danger' : 'ovb-table__muted'}
+                          title={receipt.expectedBlake3Hex ?? undefined}
+                          data-testid={`ovb-receipt-expected-${receipt.index}`}
+                        >
+                          {shortenReceiptDigest(receipt.expectedBlake3Hex)}
+                        </td>
+                        <td>
+                          <span
+                            className={`ovb-pill ovb-pill--compact ${
+                              receipt.ok ? 'ovb-pill--verified' : 'ovb-pill--error'
+                            }`}
                           >
-                            {isCopied ? (
-                              <Check size={14} strokeWidth={2} aria-hidden="true" />
+                            {receipt.ok
+                              ? catalog.app.ovb.receiptStatusPassed
+                              : catalog.app.ovb.receiptStatusFailed}
+                          </span>
+                        </td>
+                        <td className="ovb-table__col-actions">
+                          <div className="ovb-table__actions">
+                            <button
+                              type="button"
+                              className="ovb-icon-btn"
+                              data-testid={`btn-copy-receipt-${receipt.index}`}
+                              aria-label={catalog.app.ovb.copyDigestAriaLabel(
+                                receipt.receiptId || receipt.path,
+                              )}
+                              title={
+                                isCopied ? catalog.app.ovb.copiedLabel : catalog.app.ovb.copyButton
+                              }
+                              onClick={() => copyToClipboard(copyId, receipt.blake3Hex)}
+                            >
+                              {isCopied ? (
+                                <Check size={14} strokeWidth={2} aria-hidden="true" />
+                              ) : (
+                                <Copy size={14} strokeWidth={1.75} aria-hidden="true" />
+                              )}
+                            </button>
+
+                            {isRowTampered ? (
+                              <span
+                                className="ovb-pill ovb-pill--compact ovb-pill--error"
+                                data-testid={`badge-tampered-receipt-${receipt.index}`}
+                              >
+                                {catalog.app.ovb.receiptTamperedBadge}
+                              </span>
                             ) : (
-                              <Copy size={14} strokeWidth={1.75} aria-hidden="true" />
+                              <button
+                                type="button"
+                                className="ovb-btn-sm"
+                                data-testid={`btn-tamper-receipt-${receipt.index}`}
+                                disabled={disabled || verifying}
+                                aria-label={catalog.app.ovb.receiptTamperAriaLabel(receipt.path)}
+                                onClick={() => onSimulateTamper(receipt.index)}
+                              >
+                                {catalog.app.ovb.receiptTamperAction}
+                              </button>
                             )}
-                          </button>
-                        )}
-                      </dd>
-                    </div>
-                  );
-                })}
-              </dl>
-            </>
-          )}
-        </div>
-      </div>
-
-      {/* Panel 4: Raw JSON */}
-      <div
-        id="ovb-panel-raw-json"
-        role="tabpanel"
-        aria-labelledby="ovb-tab-raw-json"
-        className="ovb-console__panel"
-        data-testid="panel-raw-json"
-        hidden={activeTab !== 'raw-json'}
-      >
-        <div className="ovb-toolbar">
-          <div className="ovb-raw-json__heading">
-            <h3 className="ovb-card__eyebrow">{catalog.app.ovb.rawJsonTitle}</h3>
-            <p className="ovb-text-muted">{catalog.app.ovb.rawJsonDescription}</p>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            )}
           </div>
-          <div className="ovb-raw-json__actions">
-            <button
-              type="button"
-              className="ovb-btn ovb-btn--secondary ovb-btn--compact"
-              data-testid="btn-copy-raw-json"
-              disabled={!report}
-              onClick={() => copyToClipboard('raw-json', rawJson)}
-            >
-              {copiedKey === 'raw-json' ? (
-                <Check size={14} strokeWidth={2} aria-hidden="true" />
-              ) : (
-                <Copy size={14} strokeWidth={1.75} aria-hidden="true" />
-              )}
-              <span>
-                {copiedKey === 'raw-json'
-                  ? catalog.app.ovb.copiedLabel
-                  : catalog.app.ovb.copyJsonButton}
-              </span>
-            </button>
+        </TabPanel>
 
-            <button
-              type="button"
-              className="ovb-btn ovb-btn--primary ovb-btn--compact"
-              data-testid="btn-download-raw-json"
-              disabled={!report}
-              onClick={onExportJson}
-            >
-              <Download size={14} strokeWidth={1.75} aria-hidden="true" />
-              <span>{catalog.app.ovb.downloadJsonButton}</span>
-            </button>
+        {/* Panel 3: Cryptographic Metadata */}
+        <TabPanel
+          value="metadata"
+          keepMounted
+          className="ovb-console__panel ovb-console__panel--printable"
+          data-testid="panel-metadata"
+        >
+          <div className="ovb-panel-body">
+            {!report ? (
+              <p className="ovb-empty-state">{catalog.app.ovb.noReportPlaceholder}</p>
+            ) : (
+              <>
+                <div className="ovb-meta-banner">
+                  <span className="ovb-card__eyebrow">{catalog.app.ovb.metadataMmrMatchLabel}</span>
+                  <span
+                    className={`ovb-pill ${
+                      mmrStatus === 'matched'
+                        ? 'ovb-pill--verified'
+                        : mmrStatus === 'mismatch'
+                          ? 'ovb-pill--error'
+                          : 'ovb-pill--pending'
+                    }`}
+                    data-testid="ovb-mmr-match-status"
+                    data-status={mmrStatus}
+                  >
+                    {mmrStatus === 'matched' ? (
+                      <CheckCircle2 size={14} strokeWidth={2} aria-hidden="true" />
+                    ) : mmrStatus === 'mismatch' ? (
+                      <AlertTriangle size={14} strokeWidth={2} aria-hidden="true" />
+                    ) : null}
+                    <span>
+                      {mmrStatus === 'matched'
+                        ? catalog.app.ovb.metadataMmrMatched
+                        : mmrStatus === 'mismatch'
+                          ? catalog.app.ovb.metadataMmrMismatch
+                          : catalog.app.ovb.metadataMmrUnavailable}
+                    </span>
+                  </span>
+                </div>
+
+                <dl className="ovb-meta-grid">
+                  {metadataRows.map((row) => {
+                    const copyId = `meta-${row.key}`;
+                    const isCopied = copiedKey === copyId;
+                    const copyValue = row.copyValue;
+                    return (
+                      <div key={row.key} className="ovb-meta-grid__row">
+                        <dt className="ovb-meta-grid__label">{row.label}</dt>
+                        <dd className="ovb-meta-grid__value-wrap">
+                          <code
+                            className={`ovb-mono-code ovb-meta-grid__value ${
+                              row.danger ? 'ovb-mono-code--danger' : ''
+                            }`}
+                            data-testid={row.testId}
+                          >
+                            {row.value ?? catalog.app.ovb.metadataUnavailable}
+                          </code>
+                          {copyValue !== null && (
+                            <button
+                              type="button"
+                              className="ovb-icon-btn"
+                              data-testid={`btn-copy-meta-${row.key}`}
+                              aria-label={catalog.app.ovb.copyFieldAriaLabel(row.label)}
+                              title={
+                                isCopied ? catalog.app.ovb.copiedLabel : catalog.app.ovb.copyButton
+                              }
+                              onClick={() => copyToClipboard(copyId, copyValue)}
+                            >
+                              {isCopied ? (
+                                <Check size={14} strokeWidth={2} aria-hidden="true" />
+                              ) : (
+                                <Copy size={14} strokeWidth={1.75} aria-hidden="true" />
+                              )}
+                            </button>
+                          )}
+                        </dd>
+                      </div>
+                    );
+                  })}
+                </dl>
+              </>
+            )}
           </div>
-        </div>
+        </TabPanel>
+
+        {/* Panel 4: Raw JSON */}
+        <TabPanel
+          value="raw-json"
+          keepMounted
+          className="ovb-console__panel"
+          data-testid="panel-raw-json"
+        >
+          <div className="ovb-toolbar">
+            <div className="ovb-raw-json__heading">
+              <h3 className="ovb-card__eyebrow">{catalog.app.ovb.rawJsonTitle}</h3>
+              <p className="ovb-text-muted">{catalog.app.ovb.rawJsonDescription}</p>
+            </div>
+            <div className="ovb-raw-json__actions">
+              <button
+                type="button"
+                className="ovb-btn ovb-btn--secondary ovb-btn--compact"
+                data-testid="btn-copy-raw-json"
+                disabled={!report}
+                onClick={() => copyToClipboard('raw-json', rawJson)}
+              >
+                {copiedKey === 'raw-json' ? (
+                  <Check size={14} strokeWidth={2} aria-hidden="true" />
+                ) : (
+                  <Copy size={14} strokeWidth={1.75} aria-hidden="true" />
+                )}
+                <span>
+                  {copiedKey === 'raw-json'
+                    ? catalog.app.ovb.copiedLabel
+                    : catalog.app.ovb.copyJsonButton}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                className="ovb-btn ovb-btn--primary ovb-btn--compact"
+                data-testid="btn-download-raw-json"
+                disabled={!report}
+                onClick={onExportJson}
+              >
+                <Download size={14} strokeWidth={1.75} aria-hidden="true" />
+                <span>{catalog.app.ovb.downloadJsonButton}</span>
+              </button>
+            </div>
+          </div>
 
         <div className="ovb-panel-body">
           {!report ? (
             <p className="ovb-empty-state">{catalog.app.ovb.noReportPlaceholder}</p>
           ) : (
-            <pre className="ovb-json-pre">
+            <ScrollableRegion
+              as="pre"
+              className="ovb-json-pre"
+              ariaLabel={catalog.app.ovb.rawJsonTitle}
+            >
               <code data-testid="ovb-raw-json-code">{rawJson}</code>
-            </pre>
+            </ScrollableRegion>
           )}
         </div>
       </div>

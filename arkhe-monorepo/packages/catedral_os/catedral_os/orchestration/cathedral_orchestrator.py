@@ -103,6 +103,59 @@ def _is_valid_admin_pass(password: Optional[str]) -> bool:
     )
 
 
+def _parse_cors_origins(raw: Optional[str]) -> Tuple[str, ...]:
+    """Parse comma-separated explicit HTTP(S) CORS origins, rejecting wildcards and malformed entries."""
+    if not raw:
+        return ()
+    origins: List[str] = []
+    seen = set()
+    for entry in raw.split(","):
+        trimmed = entry.strip()
+        if not trimmed:
+            continue
+        if "*" in trimmed:
+            logger.warning(
+                "Ignoring wildcard CORS origin entry in CATHEDRAL_CORS_ORIGINS: %s", trimmed
+            )
+            continue
+        if any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in trimmed):
+            logger.warning(
+                "Ignoring invalid CORS origin entry in CATHEDRAL_CORS_ORIGINS: %s", trimmed
+            )
+            continue
+        if "?" in trimmed or "#" in trimmed:
+            logger.warning(
+                "Ignoring invalid CORS origin entry in CATHEDRAL_CORS_ORIGINS: %s", trimmed
+            )
+            continue
+        parsed = urllib.parse.urlsplit(trimmed)
+        try:
+            _ = parsed.port
+        except ValueError:
+            logger.warning(
+                "Ignoring invalid CORS origin entry in CATHEDRAL_CORS_ORIGINS: %s", trimmed
+            )
+            continue
+        valid_scheme = parsed.scheme in ("http", "https")
+        has_host = bool(parsed.hostname) and not parsed.netloc.endswith(":")
+        has_userinfo = parsed.username is not None or parsed.password is not None
+        has_no_path_or_query = parsed.path == "" and parsed.query == "" and parsed.fragment == ""
+        if not valid_scheme or not has_host or has_userinfo or not has_no_path_or_query:
+            logger.warning(
+                "Ignoring invalid CORS origin entry in CATHEDRAL_CORS_ORIGINS: %s", trimmed
+            )
+            continue
+        if trimmed not in seen:
+            seen.add(trimmed)
+            origins.append(trimmed)
+    return tuple(origins)
+
+
+def _get_allowed_cors_origins() -> Tuple[str, ...]:
+    """Return configured explicit CORS allowlist from CATHEDRAL_CORS_ORIGINS."""
+    return _parse_cors_origins(os.environ.get("CATHEDRAL_CORS_ORIGINS"))
+
+
 def _find_web_shared_dir() -> str:
     """Locate arkhe-monorepo/web/shared if present in ancestors."""
     for parent in Path(__file__).resolve().parents:
@@ -970,6 +1023,14 @@ class CathedralV98Handler(http.server.BaseHTTPRequestHandler):
         else:
             self._json_response({"error": "Not found"}, 404)
 
+    def _resolve_cors_origin(self) -> Optional[str]:
+        origin = self.headers.get("Origin") if self.headers else None
+        if not origin:
+            return None
+        if origin in _get_allowed_cors_origins():
+            return origin
+        return None
+
     def _json_response(
         self,
         data: Any,
@@ -977,13 +1038,26 @@ class CathedralV98Handler(http.server.BaseHTTPRequestHandler):
         extra_headers: Optional[Dict[str, str]] = None,
     ):
         body = json.dumps(data, default=str).encode("utf-8")
+        allowed_origin = self._resolve_cors_origin()
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Access-Control-Allow-Origin", "*")
+        has_vary_header = False
         if extra_headers:
             for header_name, header_value in extra_headers.items():
+                if header_name.lower() == "vary" and allowed_origin is not None:
+                    has_vary_header = True
+                    vary_tokens = [
+                        token.strip() for token in header_value.split(",") if token.strip()
+                    ]
+                    if not any(token.lower() == "origin" for token in vary_tokens):
+                        vary_tokens.append("Origin")
+                    header_value = ", ".join(vary_tokens)
                 self.send_header(header_name, header_value)
+        if allowed_origin is not None:
+            self.send_header("Access-Control-Allow-Origin", allowed_origin)
+            if not has_vary_header:
+                self.send_header("Vary", "Origin")
         self.end_headers()
         self.wfile.write(body)
 

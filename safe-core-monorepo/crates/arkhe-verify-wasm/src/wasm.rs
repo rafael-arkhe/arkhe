@@ -433,7 +433,7 @@ pub fn verify_ovb_bundle_with_trust_root(bundle_bytes: &[u8], trust_root_json: &
         Ok(tr) => tr,
         Err(err) => {
             return format!(
-                "{{\"ok\":false,\"passed_phases\":0,\"total_phases\":10,\"passed_checks\":0,\"total_checks\":0,\"phases\":[],\"metadata\":{{\"format_version\":null,\"bundle_id\":null,\"algorithm\":null,\"mmr_root\":null,\"computed_mmr_root\":null,\"wasm_digest\":null,\"policy_digest\":null,\"receipt_count\":0,\"archive_bytes\":{}}},\"receipts\":[],\"error\":\"trust root inválido: {}\"}}",
+                "{{\"ok\":false,\"verdict_kind\":\"untrusted_signer\",\"passed_phases\":0,\"total_phases\":10,\"passed_checks\":0,\"total_checks\":0,\"phases\":[],\"metadata\":{{\"format_version\":null,\"bundle_id\":null,\"algorithm\":null,\"mmr_root\":null,\"computed_mmr_root\":null,\"wasm_digest\":null,\"policy_digest\":null,\"receipt_count\":0,\"archive_bytes\":{}}},\"receipts\":[],\"error\":\"trust root inválido: {}\"}}",
                 bundle_bytes.len(),
                 err.to_string().replace('"', "'")
             );
@@ -684,5 +684,31 @@ mod tests {
             .as_str()
             .expect("string")
             .contains("esperava 32 bytes"));
+    }
+
+    #[test]
+    fn ovb_wasm_wrapper_rejects_unanchored_and_accepts_trusted_root() {
+        let bundle = crate::ovb::build_demo_ovb_bundle(2, 4242).expect("build demo bundle");
+        let (pk, _) = crate::pqc::deterministic_mldsa65_keypair(4242);
+        let trust_root_json = format!("[\"{}\"]", encode_hex(&pk));
+
+        let unanchored: serde_json::Value =
+            serde_json::from_str(&verify_ovb_bundle(&bundle)).expect("JSON válido");
+        assert_eq!(unanchored["ok"], false);
+        assert_eq!(unanchored["verdict_kind"], "untrusted_signer");
+
+        let trusted: serde_json::Value = serde_json::from_str(&verify_ovb_bundle_with_trust_root(
+            &bundle,
+            &trust_root_json,
+        ))
+        .expect("JSON válido");
+        assert_eq!(trusted["ok"], true);
+        assert_eq!(trusted["verdict_kind"], "verified");
+
+        let malformed_tr: serde_json::Value =
+            serde_json::from_str(&verify_ovb_bundle_with_trust_root(&bundle, "not-json"))
+                .expect("JSON válido");
+        assert_eq!(malformed_tr["ok"], false);
+        assert_eq!(malformed_tr["verdict_kind"], "untrusted_signer");
     }
 }

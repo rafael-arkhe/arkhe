@@ -488,5 +488,150 @@ describe('verify-worker protocol', () => {
       }),
     );
     expect(legacyTamper.verdictKind).toBe('integrity_violation');
+
+    const explicitUntrusted = parseOvbReport(
+      JSON.stringify({
+        ok: false,
+        verdict_kind: 'untrusted_signer',
+        passed_phases: 8,
+        total_phases: 10,
+        passed_checks: 42,
+        total_checks: 45,
+        phases: [],
+        metadata: {},
+        receipts: [],
+        error: 'signatário não confiável',
+      }),
+    );
+    expect(explicitUntrusted.verdictKind).toBe('untrusted_signer');
+
+    const legacyUntrusted = parseOvbReport(
+      JSON.stringify({
+        ok: false,
+        passed_phases: 8,
+        total_phases: 10,
+        passed_checks: 42,
+        total_checks: 45,
+        phases: [
+          { number: 1, key: 'zip_parse', label: '1', ok: true, checks: [] },
+          {
+            number: 3,
+            key: 'mldsa65_signature',
+            label: '3',
+            ok: false,
+            checks: [
+              { id: '3.5', label: 'ML-DSA-65', ok: true, detail: null },
+              { id: '3.6', label: 'Trust root', ok: false, detail: 'missing trust root' },
+            ],
+          },
+          { number: 10, key: 'final_verdict', label: '10', ok: false, checks: [] },
+        ],
+        metadata: {},
+        receipts: [],
+        error: 'missing trust root',
+      }),
+    );
+    expect(legacyUntrusted.verdictKind).toBe('untrusted_signer');
+  });
+
+  it('forwards trustRootJson through worker adapter and dispatches to verifyOvbBundleWithTrustRoot', async () => {
+    const fake = createFakeWorker();
+    const apiPromise = createWorkerVerifyApi(fake.worker);
+    fake.emitMessage({ type: 'ready' });
+    const api = await apiPromise;
+
+    const bytes = new Uint8Array([1, 2, 3]);
+    const trustRoot = '["aabbcc"]';
+    const verifyPromise = api.verifyOvbBundle(bytes, trustRoot);
+
+    expect(fake.posted[1]).toEqual({
+      type: 'verify-ovb',
+      id: 1,
+      bundleBytes: bytes,
+      trustRootJson: trustRoot,
+    });
+
+    fake.emitMessage({
+      type: 'ovb-result',
+      id: 1,
+      report: {
+        ok: true,
+        verdictKind: 'verified',
+        passedPhases: 10,
+        totalPhases: 10,
+        passedChecks: 45,
+        totalChecks: 45,
+        phases: [],
+        metadata: {
+          formatVersion: 2,
+          bundleId: 'b1',
+          algorithm: 'ML-DSA-65 / BLAKE3',
+          mmrRoot: 'm1',
+          computedMmrRoot: 'm1',
+          wasmDigest: 'w1',
+          policyDigest: 'p1',
+          receiptCount: 2,
+          archiveBytes: 3,
+        },
+        receipts: [],
+        error: null,
+      },
+    });
+    await expect(verifyPromise).resolves.toMatchObject({ ok: true, verdictKind: 'verified' });
+
+    const verifyWithoutTrustRoot = vi.fn(() =>
+      JSON.stringify({
+        ok: false,
+        verdict_kind: 'untrusted_signer',
+        passed_phases: 8,
+        total_phases: 10,
+        passed_checks: 42,
+        total_checks: 45,
+        phases: [],
+        metadata: {},
+        receipts: [],
+        error: 'missing trust root',
+      }),
+    );
+    const verifyWithTrustRoot = vi.fn(() =>
+      JSON.stringify({
+        ok: true,
+        verdict_kind: 'verified',
+        passed_phases: 10,
+        total_phases: 10,
+        passed_checks: 45,
+        total_checks: 45,
+        phases: [],
+        metadata: {},
+        receipts: [],
+        error: null,
+      }),
+    );
+
+    const responses: VerifyWorkerResponse[] = [];
+    const handler = createVerifyWorkerHandler({
+      initWasm: async () => undefined,
+      verifyAttestation: () => '{}',
+      verifyOvbBundle: verifyWithoutTrustRoot,
+      verifyOvbBundleWithTrustRoot: verifyWithTrustRoot,
+      postMessage: (msg) => responses.push(msg),
+    });
+
+    await handler({ type: 'init' });
+    await handler({ type: 'verify-ovb', id: 10, bundleBytes: bytes });
+    await handler({ type: 'verify-ovb', id: 11, bundleBytes: bytes, trustRootJson: trustRoot });
+
+    expect(verifyWithoutTrustRoot).toHaveBeenCalledTimes(1);
+    expect(verifyWithTrustRoot).toHaveBeenCalledWith(bytes, trustRoot);
+    expect(responses[1]).toMatchObject({
+      type: 'ovb-result',
+      id: 10,
+      report: { ok: false, verdictKind: 'untrusted_signer' },
+    });
+    expect(responses[2]).toMatchObject({
+      type: 'ovb-result',
+      id: 11,
+      report: { ok: true, verdictKind: 'verified' },
+    });
   });
 });
