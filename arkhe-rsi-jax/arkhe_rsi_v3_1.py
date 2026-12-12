@@ -576,6 +576,7 @@ def prepare_nostr_event(state, key, n_samples=DEFAULT_ENSEMBLE_N,
     ts_iso = now_dt.isoformat().replace("+00:00", "Z")
     ts_unix = int(now_dt.timestamp()) if created_at is None else int(created_at)
     state_digest = rsi_evidence.compute_nostr_state_digest(
+        bundle_header_digest=header_digest,
         dim=int(state.dim),
         effective_rank=er_val,
         lambda_ratio=lr_val,
@@ -587,6 +588,7 @@ def prepare_nostr_event(state, key, n_samples=DEFAULT_ENSEMBLE_N,
         visibility=v_val,
     )
     content = {
+        "bundle_header_digest": header_digest,
         "s_measure": s_val,
         "purity": p_val,
         "visibility": v_val,
@@ -690,6 +692,10 @@ def main():
     p.add_argument("--interactive", action="store_true")
     p.add_argument("--no-plot", action="store_true")
     p.add_argument("--nostr", action="store_true")
+    p.add_argument("--nostr-privkey-env", default="ARKHE_NOSTR_PRIVKEY_HEX",
+                   help="variavel de ambiente contendo chave privada secp256k1 (hex, nunca registrada)")
+    p.add_argument("--nostr-privkey-file", default=None,
+                   help="caminho para arquivo contendo chave privada secp256k1 (hex, nunca registrada)")
     p.add_argument("--evidence-out", default=None,
                    help="caminho para gravar bundle canonico de evidencias step-delta (JSON)")
     args = p.parse_args()
@@ -742,8 +748,18 @@ def main():
               f"o ruido (3*std = {3 * nstd:.4f})")
 
     nostr_ev = None
+    signing_key_hex = None
     if args.nostr or args.evidence_out:
-        nostr_ev = prepare_nostr_event(final, k_nostr, args.ensemble, mode=args.mode)
+        signing_key_hex = _resolve_nostr_signing_key(args)
+        nostr_ev = prepare_nostr_event(
+            final,
+            k_nostr,
+            args.ensemble,
+            mode=args.mode,
+            optimizer=args.optimizer,
+            seed=args.seed,
+            signing_key_hex=signing_key_hex,
+        )
 
     if args.evidence_out:
         bundle = rsi_evidence.build_evidence_bundle(
@@ -756,6 +772,7 @@ def main():
             n_samples=args.ensemble,
             seed=args.seed,
             nostr_event=nostr_ev,
+            signing_key_hex=signing_key_hex,
         )
         ev_path = rsi_evidence.write_evidence_bundle(args.evidence_out, bundle)
         nostr_ev = bundle["nostr_event"]

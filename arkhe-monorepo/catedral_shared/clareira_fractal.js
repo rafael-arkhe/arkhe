@@ -135,7 +135,8 @@
                 }
             }
         }
-        if (!isPaused) {
+        const paused = controller ? controller.isPaused() : isPaused;
+        if (!paused) {
             t++;
         }
     };
@@ -160,7 +161,7 @@
             return t;
         },
         isPaused() {
-            return isPaused;
+            return controller ? controller.isPaused() : isPaused;
         },
         setAnimationPaused,
         getController() {
