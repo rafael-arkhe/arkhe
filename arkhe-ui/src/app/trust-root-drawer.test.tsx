@@ -622,3 +622,40 @@ describe('TrustRootDrawer form error ARIA associations', () => {
     expect(nameInput.getAttribute('aria-describedby')).toBe(nameErrorId);
   });
 });
+
+describe('TrustRootDrawer hidden file input focus exclusion', () => {
+  it('excludes the hidden JSON import input from the keyboard tab order and passes axe-core', async () => {
+    const returnFocusRef = { current: null };
+    const { container } = render(
+      <LocaleProvider defaultLocale="pt-BR">
+        <TrustRootProvider>
+          <TrustRootDrawer
+            open={true}
+            mode="ovb"
+            verifyApi={null}
+            validations={{}}
+            onEnsureValidated={vi.fn()}
+            onClose={vi.fn()}
+            returnFocusRef={returnFocusRef}
+          />
+        </TrustRootProvider>
+      </LocaleProvider>,
+    );
+
+    const fileInput = container.querySelector<HTMLInputElement>(
+      '[data-testid="trust-root-import-input"]',
+    );
+    expect(fileInput).not.toBeNull();
+    expect(fileInput?.tabIndex).toBe(-1);
+    expect(fileInput?.getAttribute('aria-hidden')).toBe('true');
+    expect(fileInput?.className).toContain('hidden');
+
+    const results = await axe.run(container, {
+      runOnly: {
+        type: 'tag',
+        values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'],
+      },
+    });
+    expect(results.violations).toEqual([]);
+  });
+});

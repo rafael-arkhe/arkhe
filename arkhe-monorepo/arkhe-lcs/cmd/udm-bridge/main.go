@@ -3,22 +3,30 @@
 // store only when the UDM is unreachable.
 //
 // It exposes:
-//   - a Diameter server (S6a ULR/AIR, SLg PLR) on :3868 for the DRA/AMF leg
-//   - a GMLC northbound HTTP API on :8080
+//   - a Diameter server (S6a ULR/AIR, SLg PLR) on 127.0.0.1:3868 for the DRA/AMF leg
+//   - a GMLC northbound HTTP API on 127.0.0.1:8080 (protected by Bearer token)
+//
+// Both listeners bind to loopback by default and are intended to run behind an
+// mTLS sidecar proxy (see deploy/mtls-sidecar/envoy.yaml).
 //
 // Usage:
 //
-//	udm-bridge -listen :3868 -gmlc :8080 -udm http2://udm.example.net \
+//	UDM_BRIDGE_AUTH_TOKEN=... udm-bridge -listen 127.0.0.1:3868 \
+//	           -gmlc 127.0.0.1:8080 -udm http2://udm.example.net \
 //	           -hss subscribers.json
 package main
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"flag"
+	"fmt"
 	"log"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/signal"
 	"strings"
@@ -29,17 +37,53 @@ import (
 	"arkhe-lcs/internal/diamserver"
 	"arkhe-lcs/internal/hss"
 	"arkhe-lcs/internal/ring"
+	"arkhe-lcs/internal/sbi"
 	"arkhe-lcs/internal/udm"
 )
 
+type bridgeConfig struct {
+	listen       string
+	gmlcAddr     string
+	certFile     string
+	keyFile      string
+	caFile       string
+	authToken    string
+	allowedPeers []string
+	insecureDev  bool
+}
+
 func main() {
-	listen := flag.String("listen", ":3868", "Diameter listen address (TCP)")
-	gmlcAddr := flag.String("gmlc", ":8080", "GMLC HTTP API listen address")
+	listen := flag.String("listen", "127.0.0.1:3868", "Diameter listen address (TCP, loopback only by default)")
+	gmlcAddr := flag.String("gmlc", "127.0.0.1:8080", "GMLC HTTP API listen address (loopback only by default)")
+	allowNonLoopback := flag.Bool("allow-non-loopback", false, "explicitly allow binding listeners to non-loopback addresses (UNSAFE without external mTLS)")
+	authToken := flag.String("auth-token", os.Getenv("UDM_BRIDGE_AUTH_TOKEN"), "Bearer token required for GMLC HTTP endpoints (or set UDM_BRIDGE_AUTH_TOKEN)")
 	udmURL := flag.String("udm", "", "real UDM SBI base URL, e.g. https://udm.example.net or diameter://hss.example.net:3868")
 	hssFile := flag.String("hss", "", "JSON file seeding the local HSS store (fallback)")
 	capacity := flag.Float64("capacity", 1000, "pipeline capacity in TPS for throttling")
 	ringSize := flag.Int("ring", 4096, "event ring buffer capacity")
+
+	// mTLS and authentication flags.
+	certFile := flag.String("cert", "", "path to TLS server certificate PEM (required unless -insecure-dev)")
+	keyFile := flag.String("key", "", "path to TLS server private key PEM (required unless -insecure-dev)")
+	caFile := flag.String("ca", "", "path to CA bundle PEM for mTLS client verification (required unless -insecure-dev)")
+	authTokenFlag := flag.String("auth-token", "", "expected Bearer token for GMLC API (or set -auth-token-file / UDM_BRIDGE_AUTH_TOKEN)")
+	authTokenFile := flag.String("auth-token-file", "", "path to file containing expected Bearer token for GMLC API")
+	allowedPeersFlag := flag.String("allowed-peers", "", "comma-separated allowlist of Diameter peer identities (Origin-Host / cert CN or SAN)")
+	insecureDev := flag.Bool("insecure-dev", false, "allow running without TLS or auth on loopback addresses only (local development)")
 	flag.Parse()
+
+	if err := validateBindAddr(*listen, *allowNonLoopback); err != nil {
+		log.Fatalf("invalid -listen address: %v", err)
+	}
+	if err := validateBindAddr(*gmlcAddr, *allowNonLoopback); err != nil {
+		log.Fatalf("invalid -gmlc address: %v", err)
+	}
+	if *allowNonLoopback {
+		log.Printf("udm-bridge: WARNING -allow-non-loopback is enabled; ensure an mTLS proxy protects all exposed ports")
+	}
+	if *authToken == "" {
+		log.Printf("udm-bridge: WARNING no auth token configured (-auth-token or UDM_BRIDGE_AUTH_TOKEN); all GMLC HTTP requests will fail closed with 401")
+	}
 
 	store := hss.NewStore()
 	if *hssFile != "" {
@@ -67,13 +111,22 @@ func main() {
 
 	// Diameter server for the DRA/AMF leg.
 	handler := diamserver.NewHandler(client, rb, *capacity, "arkhe-lcs.udm", "arkhe")
-	ln, err := net.Listen("tcp", *listen)
+	handler.SetPeerAuth(cfg.allowedPeers, !cfg.insecureDev)
+
+	var ln net.Listener
+	if !cfg.insecureDev {
+		diamTLS := serverTLS.Clone()
+		diamTLS.NextProtos = nil
+		ln, err = tls.Listen("tcp", cfg.listen, diamTLS)
+	} else {
+		ln, err = net.Listen("tcp", cfg.listen)
+	}
 	if err != nil {
 		log.Fatalf("listen: %v", err)
 	}
 	defer ln.Close()
 	go func() {
-		log.Printf("udm-bridge: Diameter server on %s", ln.Addr())
+		log.Printf("udm-bridge: Diameter server on %s (mTLS=%v)", ln.Addr(), !cfg.insecureDev)
 		for {
 			conn, err := ln.Accept()
 			if err != nil {
@@ -83,16 +136,19 @@ func main() {
 		}
 	}()
 
-	// GMLC northbound.
-	gm := api.NewGMLCServer(client)
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /v1/subscriber/{imsi}", gm.SubscriberHandler)
-	mux.HandleFunc("GET /v1/vectors/{imsi}", gm.VectorHandler)
+	// GMLC northbound (authenticated with constant-time Bearer token middleware).
+	mux := newGMLCMux(client, *authToken)
 	srv := &http.Server{Addr: *gmlcAddr, Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 	go func() {
-		log.Printf("udm-bridge: GMLC API on %s", *gmlcAddr)
-		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			log.Fatalf("gmlc: %v", err)
+		log.Printf("udm-bridge: GMLC API on %s (mTLS=%v)", cfg.gmlcAddr, !cfg.insecureDev)
+		var serveErr error
+		if !cfg.insecureDev {
+			serveErr = srv.ListenAndServeTLS(cfg.certFile, cfg.keyFile)
+		} else {
+			serveErr = srv.ListenAndServe()
+		}
+		if serveErr != nil && serveErr != http.ErrServerClosed {
+			log.Fatalf("gmlc: %v", serveErr)
 		}
 	}()
 
@@ -109,6 +165,42 @@ func main() {
 	<-ctx.Done()
 	_ = srv.Shutdown(context.Background())
 	log.Printf("udm-bridge: stopped")
+}
+
+// validateBindAddr ensures addr is a valid host:port and resolves to a loopback
+// interface unless allowNonLoopback is explicitly enabled.
+func validateBindAddr(addr string, allowNonLoopback bool) error {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return fmt.Errorf("malformed bind address %q: %w", addr, err)
+	}
+	if port == "" {
+		return fmt.Errorf("missing port in bind address %q", addr)
+	}
+	if allowNonLoopback {
+		return nil
+	}
+	if host == "" {
+		return fmt.Errorf("refusing wildcard bind address %q without -allow-non-loopback", addr)
+	}
+	if strings.EqualFold(host, "localhost") {
+		return nil
+	}
+	ip, err := netip.ParseAddr(host)
+	if err != nil || !ip.IsLoopback() {
+		return fmt.Errorf("refusing non-loopback bind address %q without -allow-non-loopback", addr)
+	}
+	return nil
+}
+
+// newGMLCMux builds the GMLC HTTP router with constant-time Bearer token
+// authentication around SubscriberHandler and VectorHandler.
+func newGMLCMux(client udm.Client, authToken string) http.Handler {
+	gm := api.NewGMLCServer(client)
+	mux := http.NewServeMux()
+	mux.Handle("GET /v1/subscriber/{imsi}", api.RequireBearerToken(authToken, http.HandlerFunc(gm.SubscriberHandler)))
+	mux.Handle("GET /v1/vectors/{imsi}", api.RequireBearerToken(authToken, http.HandlerFunc(gm.VectorHandler)))
+	return mux
 }
 
 // newPrimary builds the real-UDM transport from the -udm flag, or nil.

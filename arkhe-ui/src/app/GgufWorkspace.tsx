@@ -460,16 +460,22 @@ export function GgufWorkspace({ onOpenTrustRoots }: GgufWorkspaceProps) {
                 )}
                 <span>{technicalDetails.toggleLabel}</span>
               </button>
-              <section
+              <div
                 id={headerDetailsId}
                 className="app-tech-details__panel"
-                aria-label={inspectionCard.headerDetailsAriaLabel}
                 hidden={!headerDetailsOpen}
               >
-                <pre className="app-failure__detail">
+                {/* biome-ignore lint/a11y/useSemanticElements: scrollable <pre> keeps region role for axe scrollable-region-focusable */}
+                <pre
+                  className="app-failure__detail"
+                  // biome-ignore lint/a11y/noNoninteractiveTabindex: scrollable <pre> must be keyboard-focusable
+                  tabIndex={0}
+                  role="region"
+                  aria-label={inspectionCard.headerDetailsAriaLabel}
+                >
                   {inspectionResult.inspection.header.error}
                 </pre>
-              </section>
+              </div>
             </div>
           )}
         </section>
@@ -519,14 +525,22 @@ export function GgufWorkspace({ onOpenTrustRoots }: GgufWorkspaceProps) {
                     )}
                     <span>{technicalDetails.toggleLabel}</span>
                   </button>
-                  <section
+                  <div
                     id={inspectDetailsId}
                     className="app-tech-details__panel"
-                    aria-label={inspectionCard.failedDetailsAriaLabel}
                     hidden={!inspectDetailsOpen}
                   >
-                    <pre className="app-failure__detail">{mapped.rawDetail}</pre>
-                  </section>
+                    {/* biome-ignore lint/a11y/useSemanticElements: scrollable <pre> keeps region role for axe scrollable-region-focusable */}
+                    <pre
+                      className="app-failure__detail"
+                      // biome-ignore lint/a11y/noNoninteractiveTabindex: scrollable <pre> must be keyboard-focusable
+                      tabIndex={0}
+                      role="region"
+                      aria-label={inspectionCard.failedDetailsAriaLabel}
+                    >
+                      {mapped.rawDetail}
+                    </pre>
+                  </div>
                 </div>
               </div>
             </section>

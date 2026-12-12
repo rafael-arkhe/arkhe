@@ -304,7 +304,9 @@ function TrustRootProfilesBar({
             ref={importInputRef}
             type="file"
             accept=".json,application/json"
-            className="app-trust-root__file-input"
+            tabIndex={-1}
+            aria-hidden="true"
+            className="hidden"
             aria-label={catalog.app.desktop.trustRootUi.importInputAriaLabel}
             onChange={onFileChange}
           />

@@ -284,7 +284,9 @@ export function OvbVerifierPanel({ wasm }: OvbVerifierPanelProps) {
               ref={ovbFileInputRef}
               type="file"
               accept=".ovb,.zip,application/zip"
-              className="app__sr-only"
+              tabIndex={-1}
+              aria-hidden="true"
+              className="hidden"
               aria-label={catalog.app.ovb.loadAnotherButton}
               onChange={onOvbInputChange}
             />
