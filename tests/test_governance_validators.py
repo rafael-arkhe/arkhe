@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 """Testes de integração Python `ctypes` para validadores compilados em Lean 4."""
+
 from __future__ import annotations
 
 import pathlib
@@ -10,10 +11,10 @@ REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-import cluster_client
-import governance_validators
-import likelihood_analysis
-import toon_ledger
+import cluster_client  # noqa: E402
+import governance_validators  # noqa: E402
+import likelihood_analysis  # noqa: E402
+import toon_ledger  # noqa: E402
 
 
 class TestLeanGovernanceValidators(unittest.TestCase):
@@ -47,13 +48,23 @@ class TestLeanGovernanceValidators(unittest.TestCase):
             governance_validators.arpa_seed_bits(0xFFFFFFFFFFFFFFFF),
             (1 << 53) - 1,
         )
-        self.assertEqual(governance_validators.arpa_seed_bits(0x00000104D814A676), 0x00000104D814A676 >> 11)
+        self.assertEqual(
+            governance_validators.arpa_seed_bits(0x00000104D814A676), 0x00000104D814A676 >> 11
+        )
 
     def test_likelihood_validators_and_analysis(self) -> None:
-        self.assertTrue(governance_validators.validate_likelihood_report(250_000, 1_000, 5_000, 6_250, 42))
-        self.assertFalse(governance_validators.validate_likelihood_report(250_000, 9_000, 5_000, 6_250, 42))
-        self.assertFalse(governance_validators.validate_likelihood_report(250_000, 1_000, 1_000_001, 6_250, 42))
-        self.assertFalse(governance_validators.validate_likelihood_report(1_000_001, 1_000, 5_000, 6_250, 42))
+        self.assertTrue(
+            governance_validators.validate_likelihood_report(250_000, 1_000, 5_000, 6_250, 42)
+        )
+        self.assertFalse(
+            governance_validators.validate_likelihood_report(250_000, 9_000, 5_000, 6_250, 42)
+        )
+        self.assertFalse(
+            governance_validators.validate_likelihood_report(250_000, 1_000, 1_000_001, 6_250, 42)
+        )
+        self.assertFalse(
+            governance_validators.validate_likelihood_report(1_000_001, 1_000, 5_000, 6_250, 42)
+        )
 
         # Porta dupla IsSignal: sig > 2500 (2.5σ) E mu_hat > 100_000 (0.1)
         self.assertTrue(governance_validators.likelihood_is_signal(2_501, 100_001))
@@ -94,7 +105,9 @@ class TestLeanGovernanceValidators(unittest.TestCase):
             "choices": [{"finish_reason": "stop", "message": {"content": ""}}],
             "usage": {"prompt_tokens": 10, "completion_tokens": 0, "total_tokens": 10},
         }
-        self.assertFalse(cluster_client.ClusterClient.validate_response(empty_content, max_tokens=64))
+        self.assertFalse(
+            cluster_client.ClusterClient.validate_response(empty_content, max_tokens=64)
+        )
 
         client = cluster_client.ClusterClient(cluster_client.ClusterConfig(use_x402=True))
         client._record_cost(valid_resp)
@@ -115,15 +128,23 @@ class TestLeanGovernanceValidators(unittest.TestCase):
 
         self.assertTrue(
             governance_validators.validate_metatron_evolution(
-                500_000, 1_000_000, 1,
-                400_000, 1_000_000, 4,
+                500_000,
+                1_000_000,
+                1,
+                400_000,
+                1_000_000,
+                4,
                 3,
             )
         )
         self.assertFalse(
             governance_validators.validate_metatron_evolution(
-                500_000, 1_000_000, 1,
-                400_000, 1_000_000, 5,
+                500_000,
+                1_000_000,
+                1,
+                400_000,
+                1_000_000,
+                5,
                 3,
             )
         )

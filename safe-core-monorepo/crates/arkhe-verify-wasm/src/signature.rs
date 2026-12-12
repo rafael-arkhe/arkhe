@@ -40,14 +40,13 @@ impl CryptoSuite {
 
 fn map_signature_error(err: SignatureError) -> VerifyError {
     match err {
-        SignatureError::InvalidPublicKey
-        | SignatureError::WeakPublicKey
-        | SignatureError::WrongPublicKeyLength { .. } => VerifyError::InvalidPublicKey,
-        SignatureError::WrongSignatureLength { expected, actual } => {
+        SignatureError::InvalidPublicKey => VerifyError::InvalidPublicKey,
+        SignatureError::WeakPublicKey
+        | SignatureError::UnregisteredContext
+        | SignatureError::InvalidSignature => VerifyError::InvalidSignature,
+        SignatureError::WrongPublicKeyLength { expected, actual }
+        | SignatureError::WrongSignatureLength { expected, actual } => {
             VerifyError::WrongLength { expected, actual }
-        }
-        SignatureError::UnregisteredContext | SignatureError::InvalidSignature => {
-            VerifyError::InvalidSignature
         }
     }
 }

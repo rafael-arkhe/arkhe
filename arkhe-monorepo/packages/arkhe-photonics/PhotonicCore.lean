@@ -2,8 +2,8 @@
 PhotonicCore.lean  v3.0
 (continued from v2.0)
 
-PHOTONICS -- ARKHE / HONEST CONSTRUCTIVE CORE
-=============================================
+PHOTONICS -- ARKHE / AXIOM-FREE CONSTRUCTIVE CORE
+=================================================
 
 v3.0 changelog:
   * Zero custom `axiom` declarations, zero `sorry`/`admit`, zero `: True` stubs.

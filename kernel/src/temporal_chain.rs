@@ -2,9 +2,8 @@
 // ARKHE TemporalHashChain — Kernel Implementation
 // ============================================================================
 
-
-use core::sync::atomic::{AtomicU64, Ordering};
 use alloc::vec::Vec;
+use core::sync::atomic::{AtomicU64, Ordering};
 use sha3::{Digest, Sha3_256};
 
 const VERIFY_CACHE_SIZE: usize = 10_000;
@@ -81,6 +80,12 @@ impl VerifyCache {
     }
 }
 
+impl Default for VerifyCache {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 pub struct TemporalHashChain {
     pub header: ChainHeader,
     verify_cache: VerifyCache,
@@ -139,7 +144,7 @@ impl TemporalHashChain {
             previous_hash: prev_hash,
             merkle_root: Self::calculate_merkle_root(data),
             timestamp_ns: Self::atomic_timestamp(),
-            active_shards: self.header.version as u32,
+            active_shards: self.header.version,
             block_hash: [0u8; 32],
             signature: [0u8; 64],
         };
@@ -157,11 +162,11 @@ impl TemporalHashChain {
 
     fn calculate_block_hash(&self, block: &TemporalBlock) -> [u8; 32] {
         let mut hasher = Sha3_256::new();
-        hasher.update(&block.previous_hash);
-        hasher.update(&block.merkle_root);
-        hasher.update(&block.timestamp_ns.to_le_bytes());
-        hasher.update(&block.active_shards.to_le_bytes());
-        hasher.update(&block.block_number.to_le_bytes());
+        hasher.update(block.previous_hash);
+        hasher.update(block.merkle_root);
+        hasher.update(block.timestamp_ns.to_le_bytes());
+        hasher.update(block.active_shards.to_le_bytes());
+        hasher.update(block.block_number.to_le_bytes());
         hasher.finalize().into()
     }
 
@@ -182,11 +187,11 @@ impl TemporalHashChain {
             let mut next_level = Vec::new();
             for pair in hashes.chunks(2) {
                 let mut hasher = Sha3_256::new();
-                hasher.update(&pair[0]);
+                hasher.update(pair[0]);
                 if pair.len() > 1 {
-                    hasher.update(&pair[1]);
+                    hasher.update(pair[1]);
                 } else {
-                    hasher.update(&pair[0]);
+                    hasher.update(pair[0]);
                 }
                 next_level.push(hasher.finalize().into());
             }
@@ -199,11 +204,11 @@ impl TemporalHashChain {
         let count = self.header.block_count.load(Ordering::SeqCst);
         let start = count.saturating_sub(VERIFY_CACHE_SIZE as u64);
         for i in start..count {
-            if let Some(entry) = self.verify_cache.get(i) {
-                if !entry.is_valid {
-                    self.integrity_ok = false;
-                    return false;
-                }
+            if let Some(entry) = self.verify_cache.get(i)
+                && !entry.is_valid
+            {
+                self.integrity_ok = false;
+                return false;
             }
         }
         true
@@ -215,11 +220,8 @@ impl TemporalHashChain {
     }
 
     pub fn get_block(&self, number: u64) -> Option<TemporalBlock> {
-        if number < self.header.block_count.load(Ordering::SeqCst) {
-            None
-        } else {
-            None
-        }
+        let _ = (number, self.header.block_count.load(Ordering::SeqCst));
+        None
     }
 
     pub fn verify_causal_link(&self, cause: u64, effect: u64) -> bool {
@@ -245,7 +247,11 @@ mod tests {
     #[test]
     fn verify_cache_insert_and_get() {
         let mut c = VerifyCache::new();
-        c.insert(VerifyEntry { block_number: 7, block_hash: [1u8; 32], is_valid: true });
+        c.insert(VerifyEntry {
+            block_number: 7,
+            block_hash: [1u8; 32],
+            is_valid: true,
+        });
         let got = c.get(7).expect("entry present");
         assert_eq!(got.block_number, 7);
         assert!(got.is_valid);
@@ -413,7 +419,10 @@ mod tests {
                 is_valid: true,
             });
         }
-        chain.header.block_count.store(TOTAL_BLOCKS, Ordering::SeqCst);
+        chain
+            .header
+            .block_count
+            .store(TOTAL_BLOCKS, Ordering::SeqCst);
 
         let start = std::time::Instant::now();
         let ok = chain.verify_integrity();

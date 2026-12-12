@@ -1,8 +1,9 @@
 """Tests for Substrate 390-ARRAY."""
+
 import sys
+
 sys.path.insert(0, "substrates/substrate_390_array")
-from substrate_390_array import DetectorArray, ArrayChannel
-import pytest
+from substrate_390_array import ArrayChannel, DetectorArray
 
 
 class TestArrayChannel:

@@ -1,8 +1,14 @@
 """Tests for Substrate 988 — Immortality-Protocol."""
-import sys, pytest
+
+import sys
 
 sys.path.insert(0, "substrates/988-cathedral-immortality-protocol")
-from immortality_protocol import CathedralImmortalityProtocol, BackupLayer, BackupSnapshot, ResurrectionPlan
+from immortality_protocol import (
+    BackupLayer,
+    BackupSnapshot,
+    CathedralImmortalityProtocol,
+    ResurrectionPlan,
+)
 
 
 class TestImmortalityProtocol:

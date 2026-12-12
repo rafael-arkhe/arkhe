@@ -1,0 +1,196 @@
+"""Tests for arkhe-rsi-jax repository hygiene and CI artifact validation."""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+RSI_DIR = Path(__file__).resolve().parents[1]
+if str(RSI_DIR) not in sys.path:
+    sys.path.insert(0, str(RSI_DIR))
+
+import check_rsi_hygiene as hygiene
+import validate_rsi_artifacts as validator
+
+
+# ==============================================================================
+# 1. Repository hygiene checks (check_rsi_hygiene.py)
+# ==============================================================================
+
+
+def test_hygiene_passes_on_current_repo():
+    assert hygiene.main([]) == 0
+
+
+def test_hygiene_flags_forbidden_tracked_artifacts():
+    tracked = [
+        "arkhe-rsi-jax/arkhe_rsi_v3_1.py",
+        "arkhe-rsi-jax/results/arkhe_rsi_v3_1_sharp_state.npz",
+        "arkhe-rsi-jax/results3/arkhe_rsi_v3_3_sharp_adam.png",
+        "arkhe-rsi-jax/stress_results.txt",
+        "arkhe-rsi-jax/order_trend.txt",
+        "arkhe-rsi-jax/foo_state_metadata.json",
+    ]
+    violations = hygiene.find_violations(tracked)
+    offending_paths = {p for p, _ in violations}
+    assert offending_paths == {
+        "arkhe-rsi-jax/results/arkhe_rsi_v3_1_sharp_state.npz",
+        "arkhe-rsi-jax/results3/arkhe_rsi_v3_3_sharp_adam.png",
+        "arkhe-rsi-jax/stress_results.txt",
+        "arkhe-rsi-jax/order_trend.txt",
+        "arkhe-rsi-jax/foo_state_metadata.json",
+    }
+
+
+def test_hygiene_respects_explicit_exemption(tmp_path):
+    exempt_file = tmp_path / ".rsi-artifact-exemptions.txt"
+    exempt_file.write_text(
+        "# explicit exemption\narkhe-rsi-jax/results/allowed_fixture.npz\n",
+        encoding="utf-8",
+    )
+    exemptions = hygiene.load_exemptions(exempt_file)
+    tracked = [
+        "arkhe-rsi-jax/results/allowed_fixture.npz",
+        "arkhe-rsi-jax/results/unapproved.npz",
+    ]
+    violations = hygiene.find_violations(tracked, exemptions=exemptions)
+    assert [p for p, _ in violations] == ["arkhe-rsi-jax/results/unapproved.npz"]
+
+
+# ==============================================================================
+# 2. CI artifact validator (validate_rsi_artifacts.py)
+# ==============================================================================
+
+
+def _write_synthetic_checkpoint(
+    npz_path: Path,
+    *,
+    dim: int = 8,
+    scale: float = 0.1,
+    git_commit: str = "a" * 40,
+    write_sidecar: bool = True,
+) -> None:
+    rng = np.random.default_rng(42)
+    npz_path.parent.mkdir(parents=True, exist_ok=True)
+    np.savez(
+        npz_path,
+        B=(rng.standard_normal((dim, dim)) * scale).astype(np.float32),
+        W1=(rng.standard_normal((dim, dim)) * scale).astype(np.float32),
+        b1=np.zeros((dim,), dtype=np.float32),
+        W2=(rng.standard_normal((dim, dim)) * scale).astype(np.float32),
+        b2=np.zeros((dim,), dtype=np.float32),
+        Lambda=(rng.standard_normal((dim,)) * 0.1).astype(np.float32),
+        I=(rng.standard_normal((dim,)) * 0.5).astype(np.float32),
+        J=(rng.standard_normal((dim,)) * 0.5).astype(np.float32),
+        dim=np.asarray(dim),
+    )
+    if write_sidecar:
+        meta = {
+            "seed": 42,
+            "dim": dim,
+            "n_samples": 8,
+            "pert": 0.5,
+            "steps": 80,
+            "lr": 0.02,
+            "mode": "sharp",
+            "optimizer": "adam",
+            "clip_norm": 10.0,
+            "eig_jitter": 0.0,
+            "train_key_mode": "stochastic",
+            "script_version": "RSI-v3.3",
+            "git_commit": git_commit,
+            "timestamp_utc": "2026-12-12T00:00:00Z",
+            "versions": {
+                "python": "3.12.0",
+                "jax": "0.12.0",
+                "jaxlib": "0.12.0",
+                "numpy": "2.2.0",
+            },
+        }
+        meta_path = npz_path.with_name(f"{npz_path.stem}_metadata.json")
+        meta_path.write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
+
+
+def test_validator_accepts_healthy_checkpoint_and_sidecar(tmp_path):
+    commit = "b" * 40
+    npz_path = tmp_path / "results3" / "arkhe_rsi_v3_3_sharp_adam_state.npz"
+    _write_synthetic_checkpoint(npz_path, git_commit=commit)
+
+    summary = validator.validate_checkpoint_and_sidecar(
+        npz_path, expected_commit=commit
+    )
+    assert summary["git_commit"] == commit
+    assert all(v <= 25.0 for v in summary["norms"].values())
+    assert summary["sech2"]["layer1"]["mean"] > 1e-3
+    assert summary["sech2"]["layer2"]["mean"] > 1e-3
+
+
+def test_validator_rejects_oversized_frobenius_norm(tmp_path):
+    npz_path = tmp_path / "results" / "bad_norm_state.npz"
+    _write_synthetic_checkpoint(npz_path, dim=16, scale=3.0)  # norm ~ 48 > 25.0
+    with pytest.raises(validator.ArtifactValidationError, match="norma de Frobenius"):
+        validator.validate_checkpoint_and_sidecar(npz_path)
+
+
+def test_validator_rejects_collapsed_tanh_sech2(tmp_path):
+    npz_path = tmp_path / "results3" / "dead_tanh_state.npz"
+    _write_synthetic_checkpoint(npz_path, dim=8, scale=0.1)
+    # Overwrite b2 with huge constant so Layer 2 tanh saturates to +/-1 (sech^2 == 0)
+    with np.load(npz_path) as data:
+        arrays = {k: np.asarray(data[k]) for k in data.files}
+    arrays["b2"] = np.full((8,), 50.0, dtype=np.float32)
+    np.savez(npz_path, **arrays)
+
+    with pytest.raises(validator.ArtifactValidationError, match="sech\\^2 colapsou"):
+        validator.validate_checkpoint_and_sidecar(npz_path)
+
+
+def test_validator_rejects_missing_sidecar(tmp_path):
+    npz_path = tmp_path / "results" / "no_sidecar_state.npz"
+    _write_synthetic_checkpoint(npz_path, write_sidecar=False)
+    with pytest.raises(validator.ArtifactValidationError, match="sidecar obrigatorio ausente"):
+        validator.validate_checkpoint_and_sidecar(npz_path)
+
+
+def test_validator_rejects_commit_mismatch(tmp_path):
+    npz_path = tmp_path / "results" / "wrong_commit_state.npz"
+    _write_synthetic_checkpoint(npz_path, git_commit="1" * 40)
+    with pytest.raises(validator.ArtifactValidationError, match="diverge do commit esperado"):
+        validator.validate_checkpoint_and_sidecar(npz_path, expected_commit="2" * 40)
+
+
+def test_validator_rejects_ablation_without_add_control_or_insufficient_seeds(tmp_path):
+    (tmp_path / "stress_results.txt").write_text("dummy\n", encoding="utf-8")
+    (tmp_path / "order_trend.txt").write_text("dummy\n", encoding="utf-8")
+
+    # 1. Insufficient seeds (4 < 10)
+    bad_seeds = {
+        "status": "ok",
+        "non_finite_count": 0,
+        "seeds": [0, 1, 2, 3],
+        "suites": {
+            "stress": [{"task": "mul"}, {"task": "add"}],
+            "order-trend": [{"task": "mul"}],
+        },
+    }
+    (tmp_path / "ablation_all.json").write_text(json.dumps(bad_seeds), encoding="utf-8")
+    with pytest.raises(validator.ArtifactValidationError, match="insuficiente de seeds"):
+        validator.validate_ablation_outputs(tmp_path, min_seeds=10)
+
+    # 2. Missing ADD control
+    no_add = {
+        "status": "ok",
+        "non_finite_count": 0,
+        "seeds": list(range(10)),
+        "suites": {
+            "stress": [{"task": "mul"}],
+            "order-trend": [{"task": "mul"}],
+        },
+    }
+    (tmp_path / "ablation_all.json").write_text(json.dumps(no_add), encoding="utf-8")
+    with pytest.raises(validator.ArtifactValidationError, match="controles pareados 'add'"):
+        validator.validate_ablation_outputs(tmp_path, min_seeds=10)

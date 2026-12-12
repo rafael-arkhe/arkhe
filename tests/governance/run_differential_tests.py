@@ -65,7 +65,18 @@ def run_c_unit_tests(tmpdir: pathlib.Path) -> None:
     for src, defs, libs in units:
         out = tmpdir / src.replace(".c", "_unit")
         run_cmd(
-            ["gcc", "-std=c99", "-Wall", "-Wextra", "-Werror", *defs, "-o", str(out), str(ROOT / src), *libs],
+            [
+                "gcc",
+                "-std=c99",
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                *defs,
+                "-o",
+                str(out),
+                str(ROOT / src),
+                *libs,
+            ],
             cwd=ROOT,
         )
         run_cmd([str(out)], cwd=ROOT)
@@ -121,8 +132,8 @@ def check_arpa_vectors(vectors: list[dict], c_bin: pathlib.Path) -> None:
         r_int = int(v["randomness_hex"], 16)
         req_id = v["request_id"]
         lean_cmds.append(
-            f'#eval (ARPAVerifiable.validateFulfillment {{ requestId := {req_id}, randomness := {r_int} }}, '
-            f'ARPAVerifiable.seedBits {r_int})'
+            f"#eval (ARPAVerifiable.validateFulfillment {{ requestId := {req_id}, randomness := {r_int} }}, "
+            f"ARPAVerifiable.seedBits {r_int})"
         )
         c_out = run_cmd([str(c_bin), v["randomness_hex"]]).strip().split()
         c_ok = c_out[0] == "1"
@@ -131,12 +142,18 @@ def check_arpa_vectors(vectors: list[dict], c_bin: pathlib.Path) -> None:
         c_results.append((v, c_ok, c_bits, c_float))
 
     lean_out = eval_lean_lines(lean_cmds)
-    assert len(lean_out) == len(vectors), f"ARPA: esperado {len(vectors)} linhas Lean, obtido {len(lean_out)}"
+    assert len(lean_out) == len(vectors), (
+        f"ARPA: esperado {len(vectors)} linhas Lean, obtido {len(lean_out)}"
+    )
 
     for (v, c_ok, c_bits, c_float), l_line in zip(c_results, lean_out):
         expected_lean = f"({str(v['expected_valid']).lower()}, {v['expected_seed_bits']})"
-        assert l_line == expected_lean, f"ARPA Lean divergiu em {v['name']}: {l_line} != {expected_lean}"
-        assert c_ok == v["expected_valid"], f"ARPA C valid divergiu em {v['name']}: {c_ok} != {v['expected_valid']}"
+        assert l_line == expected_lean, (
+            f"ARPA Lean divergiu em {v['name']}: {l_line} != {expected_lean}"
+        )
+        assert c_ok == v["expected_valid"], (
+            f"ARPA C valid divergiu em {v['name']}: {c_ok} != {v['expected_valid']}"
+        )
         if v["expected_valid"]:
             assert c_bits == v["expected_seed_bits"], (
                 f"ARPA C seedBits divergiu em {v['name']}: {c_bits} != {v['expected_seed_bits']}"
@@ -148,7 +165,9 @@ def check_arpa_vectors(vectors: list[dict], c_bin: pathlib.Path) -> None:
     print(f"OK: ARPA diferencial ({len(vectors)} vetores 256-bit) idêntico entre Lean e C.")
 
 
-def check_cluster_vectors(vectors: list[dict], neg_vectors: list[dict], c_bin: pathlib.Path) -> None:
+def check_cluster_vectors(
+    vectors: list[dict], neg_vectors: list[dict], c_bin: pathlib.Path
+) -> None:
     lean_cmds = []
     c_results = []
     for v in vectors:
@@ -189,9 +208,15 @@ def check_cluster_vectors(vectors: list[dict], neg_vectors: list[dict], c_bin: p
 
     for (v, c_ok, c_fr), l_line in zip(c_results, lean_out):
         expected_lean = str(v["expected_ok"]).lower()
-        assert l_line == expected_lean, f"Cluster Lean divergiu em {v['name']}: {l_line} != {expected_lean}"
-        assert c_ok == v["expected_ok"], f"Cluster C divergiu em {v['name']}: {c_ok} != {v['expected_ok']}"
-        assert c_fr == v["finish_reason"], f"Cluster C finish_reason divergiu em {v['name']}: {c_fr!r}"
+        assert l_line == expected_lean, (
+            f"Cluster Lean divergiu em {v['name']}: {l_line} != {expected_lean}"
+        )
+        assert c_ok == v["expected_ok"], (
+            f"Cluster C divergiu em {v['name']}: {c_ok} != {v['expected_ok']}"
+        )
+        assert c_fr == v["finish_reason"], (
+            f"Cluster C finish_reason divergiu em {v['name']}: {c_fr!r}"
+        )
 
     for nv in neg_vectors:
         c_out = run_cmd([str(c_bin), str(nv["max_tokens"]), nv["json"]]).strip().split()
@@ -214,13 +239,13 @@ def check_likelihood_vectors(lik_cfg: dict, c_bin: pathlib.Path) -> None:
         )
         expected.append(str(v["expected_is_signal"]).lower())
         # Verifica equivalência com a regra de runtime em Python/C
-        py_gate = (v["sig_global_thousandths"] / 1000.0 > 2.5) and (v["mu_hat_ppm"] / 1_000_000.0 > 0.1)
+        py_gate = (v["sig_global_thousandths"] / 1000.0 > 2.5) and (
+            v["mu_hat_ppm"] / 1_000_000.0 > 0.1
+        )
         assert py_gate == v["expected_is_signal"], f"Likelihood gate Python divergiu em {v['name']}"
 
     for v in lik_cfg["clamp_p_global"]:
-        lean_cmds.append(
-            f"#eval Likelihood.clampPGlobal {v['p_local_ppm']} {v['p_toy_ppm']}"
-        )
+        lean_cmds.append(f"#eval Likelihood.clampPGlobal {v['p_local_ppm']} {v['p_toy_ppm']}")
         expected.append(str(v["expected_p_global_ppm"]))
 
     for v in lik_cfg["test_statistic"]:
@@ -267,9 +292,13 @@ def check_likelihood_vectors(lik_cfg: dict, c_bin: pathlib.Path) -> None:
     rep_out = eval_lean_lines(report_lean_cmds)
     for i in range(0, len(rep_out), 2):
         expected_sig = rep_out[i + 1].strip('"')
-        assert rep_out[i] == f"(true, {expected_sig})", f"Relatório C divergiu do Lean: {rep_out[i]}"
+        assert rep_out[i] == f"(true, {expected_sig})", (
+            f"Relatório C divergiu do Lean: {rep_out[i]}"
+        )
 
-    print("OK: Likelihood diferencial (gate duplo, clamp p_global, testStatistic e relatório C/Python) validado.")
+    print(
+        "OK: Likelihood diferencial (gate duplo, clamp p_global, testStatistic e relatório C/Python) validado."
+    )
 
 
 def check_toon_ledger_vectors(cfg: dict) -> None:
@@ -310,7 +339,7 @@ def check_toon_ledger_vectors(cfg: dict) -> None:
             payload = payload.replace("0.84", "0.99")
         tampered_blocks.append(
             "{ "
-            f'height := {blk["index"]}, '
+            f"height := {blk['index']}, "
             f'prev_hash := "{blk["prev_hash"]}", '
             f'block_hash := "{blk["block_hash"]}", '
             f'record_content := "{lean_escape(payload)}" '
@@ -321,12 +350,18 @@ def check_toon_ledger_vectors(cfg: dict) -> None:
     out = eval_lean_lines(lean_lines)
     assert out[0] == "true", f"ToonLedger Lean verifyChain falhou: {out[0]}"
     expected_heights = str(list(range(len(ledger.chain))))
-    assert out[1] == expected_heights, f"ToonLedger ordem de alturas divergiu: {out[1]} != {expected_heights}"
+    assert out[1] == expected_heights, (
+        f"ToonLedger ordem de alturas divergiu: {out[1]} != {expected_heights}"
+    )
     expected_hashes = '"' + ",".join(b["block_hash"] for b in ledger.chain) + '"'
-    assert out[2] == expected_hashes, f"ToonLedger hashes de tail-append divergiram entre Lean e Python: {out[2]} != {expected_hashes}"
+    assert out[2] == expected_hashes, (
+        f"ToonLedger hashes de tail-append divergiram entre Lean e Python: {out[2]} != {expected_hashes}"
+    )
     assert out[3] == "false", f"ToonLedger Lean não detectou adulteração: {out[3]}"
 
-    print(f"OK: ToonLedger diferencial ({len(ledger.chain)} blocos tail-append + adulteração) idêntico entre Lean e Python.")
+    print(
+        f"OK: ToonLedger diferencial ({len(ledger.chain)} blocos tail-append + adulteração) idêntico entre Lean e Python."
+    )
 
 
 def check_thermo_vectors(vectors: list[dict], c_bin: pathlib.Path) -> None:
@@ -376,7 +411,9 @@ def check_thermo_vectors(vectors: list[dict], c_bin: pathlib.Path) -> None:
             f"{str(v['expected_breach']).lower()}, {str(v['expected_valid']).lower()})"
         )
         assert line == want, f"Thermodynamics Lean divergiu em {v['name']}: {line} != {want}"
-    print(f"OK: Thermodynamics diferencial ({len(vectors)} ledgers) idêntico entre Lean, C e Python.")
+    print(
+        f"OK: Thermodynamics diferencial ({len(vectors)} ledgers) idêntico entre Lean, C e Python."
+    )
 
 
 def check_metatron_vectors(vectors: list[dict]) -> None:
@@ -413,7 +450,9 @@ def main() -> int:
         run_python_selftests()
         harnesses = compile_c_harnesses(tmpdir)
         check_arpa_vectors(vectors["arpa"], harnesses["arpa"])
-        check_cluster_vectors(vectors["cluster"], vectors["cluster_negative_json"], harnesses["cluster"])
+        check_cluster_vectors(
+            vectors["cluster"], vectors["cluster_negative_json"], harnesses["cluster"]
+        )
         check_likelihood_vectors(vectors["likelihood"], harnesses["likelihood"])
         check_toon_ledger_vectors(vectors["toon_ledger"])
         check_thermo_vectors(vectors["thermodynamics"], harnesses["thermo"])

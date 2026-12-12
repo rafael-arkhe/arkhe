@@ -33,6 +33,7 @@
 //! Nenhuma função daqui falha de forma abrupta: entrada malformada vira um
 //! relatório com `ok: false` e a causa, exatamente como na casca wasm.
 
+use arkhe_verify_primitives::signature::Fips204Context;
 use arkhe_verify_wasm::encoding::{
     decode_fixed_hex, decode_hex, encode_hex, ML_DSA_65_PK_LEN, PUBLIC_KEY_HEX_LEN,
 };
@@ -178,9 +179,36 @@ pub fn verify_signature(
     verify_signature_for_suite(suite, message, signature, public_key_hex, trust_root)
 }
 
-/// Confere uma assinatura ML-DSA-65 (FIPS 204) com contexto vazio (`&[]`) **e**
-/// que a chave pública (1952 bytes) está no trust root, delegando ao core
-/// `arkhe-verify-wasm`.
+/// Confere uma assinatura despachando explicitamente pela [`CryptoSuite`]
+/// (`v1-classic` para Ed25519 ou `v2-pqc` para ML-DSA-65) contra o `trust_root`.
+pub fn verify_signature_for_suite(
+    suite: CryptoSuite,
+    message: &[u8],
+    signature: &[u8],
+    public_key_hex: &str,
+    trust_root: &TrustRoot,
+) -> SignatureReport {
+    let trusted = match suite {
+        CryptoSuite::V1Classic => decode_fixed_hex::<PUBLIC_KEY_HEX_LEN>(public_key_hex)
+            .map(|key| trust_root.contains(&key))
+            .unwrap_or(false),
+        CryptoSuite::V2Pqc => decode_hex(public_key_hex)
+            .map(|key| trust_root.contains_ml_dsa_65(&key))
+            .unwrap_or(false),
+    };
+
+    let outcome =
+        verify_signature_for_suite_inner(suite, message, signature, public_key_hex, trust_root);
+    SignatureReport {
+        ok: outcome.is_ok(),
+        public_key_hex: public_key_hex.to_string(),
+        trusted,
+        error: outcome.err().map(|err| err.to_string()),
+    }
+}
+
+/// Confere uma assinatura ML-DSA-65 (FIPS 204) contra o `trust_root` usando o
+/// contexto legado vazio (`Fips204Context::LegacyEmpty`).
 pub fn verify_ml_dsa_65(
     message: &[u8],
     signature: &[u8],
@@ -200,15 +228,14 @@ pub fn verify_ml_dsa_65(
     }
 }
 
-/// Confere uma assinatura ML-DSA-65 (FIPS 204) com contexto FIPS 204 explícito
-/// **e** que a chave pública está no trust root, delegando ao core
-/// `arkhe-verify-wasm`.
+/// Confere uma assinatura ML-DSA-65 (FIPS 204) sob um [`Fips204Context`]
+/// registrado contra o `trust_root`.
 pub fn verify_ml_dsa_65_with_context(
     message: &[u8],
     signature: &[u8],
     public_key_hex: &str,
     trust_root: &TrustRoot,
-    context: &[u8],
+    context: Fips204Context,
 ) -> SignatureReport {
     let trusted = decode_hex(public_key_hex)
         .map(|key| trust_root.contains_ml_dsa_65(&key))
@@ -219,37 +246,8 @@ pub fn verify_ml_dsa_65_with_context(
         signature,
         public_key_hex,
         trust_root,
-        context,
+        context.as_bytes(),
     );
-    SignatureReport {
-        ok: outcome.is_ok(),
-        public_key_hex: public_key_hex.to_string(),
-        trusted,
-        error: outcome.err().map(|err| err.to_string()),
-    }
-}
-
-/// Confere uma assinatura despachando pela [`CryptoSuite`] declarada
-/// (`v1-classic` → Ed25519; `v2-pqc` → ML-DSA-65), delegando diretamente a
-/// `arkhe_verify_wasm::verify_signature_for_suite_inner`.
-pub fn verify_signature_for_suite(
-    suite: CryptoSuite,
-    message: &[u8],
-    signature: &[u8],
-    public_key_hex: &str,
-    trust_root: &TrustRoot,
-) -> SignatureReport {
-    let trusted = match suite {
-        CryptoSuite::V1Classic => decode_fixed_hex::<PUBLIC_KEY_HEX_LEN>(public_key_hex)
-            .map(|key| trust_root.contains(&key))
-            .unwrap_or(false),
-        CryptoSuite::V2Pqc => decode_hex(public_key_hex)
-            .map(|key| trust_root.contains_ml_dsa_65(&key))
-            .unwrap_or(false),
-    };
-
-    let outcome =
-        verify_signature_for_suite_inner(suite, message, signature, public_key_hex, trust_root);
     SignatureReport {
         ok: outcome.is_ok(),
         public_key_hex: public_key_hex.to_string(),
@@ -341,11 +339,49 @@ pub fn attestation_subject(attestation_json: &str) -> Result<Vec<u8>, VerifyErro
     attestation::attestation_subject_of(attestation_json).map(|(subject, _)| subject)
 }
 
-/// Verifica um pacote `.ovb` (ZIP offline v2) através das 10 fases canónicas
-/// delegando directamente no core unificado (`arkhe-verify-wasm`).
+/// Verifica um pacote `.ovb` (ZIP offline v2) através das 10 fases canônicas
+/// delegando diretamente no core unificado (`arkhe-verify-wasm`).
 #[must_use]
 pub fn verify_ovb_bundle(bundle_bytes: &[u8]) -> arkhe_verify_wasm::OvbVerificationReport {
     arkhe_verify_wasm::verify_ovb_bundle_inner(bundle_bytes)
+}
+
+/// Monta e assina um pacote `.ovb` v2 em formato ZIP a partir de uma chave
+/// privada ML-DSA-65 bruta, recibos canônicos, política CBOR e bytes WASM,
+/// delegando diretamente no core unificado (`arkhe-verify-wasm`).
+pub fn pack_ovb_bundle(
+    signing_key_bytes: &[u8],
+    receipt_payloads: &[(&str, &str, u64, &str, [u8; arkhe_verify_wasm::BLAKE3_LEN])],
+    policy_cbor: &[u8],
+    wasm_bytes: &[u8],
+) -> Result<Vec<u8>, VerifyError> {
+    arkhe_verify_wasm::pack_ovb_bundle_inner(
+        signing_key_bytes,
+        receipt_payloads,
+        policy_cbor,
+        wasm_bytes,
+    )
+}
+
+/// Verifica um pacote `.ovb` (ZIP offline v2) aplicando opcionalmente a
+/// verificação de autorização da chave pública ML-DSA-65 contra `trust_root`
+/// (fail-closed).
+#[must_use]
+pub fn verify_ovb_bundle_with_trust_root(
+    bundle_bytes: &[u8],
+    trust_root: Option<&TrustRoot>,
+) -> arkhe_verify_wasm::OvbVerificationReport {
+    arkhe_verify_wasm::verify_ovb_bundle_with_trust_root_inner(bundle_bytes, trust_root)
+}
+
+/// Constrói e assina um pacote `.ovb` v2 a partir de [`arkhe_verify_wasm::OvbBundleSpec`]
+/// usando qualquer implementação de [`crate::signer::OvbSigner`].
+pub fn build_ovb_bundle(
+    spec: &arkhe_verify_wasm::OvbBundleSpec,
+    signer: &dyn crate::signer::OvbSigner,
+) -> Result<Vec<u8>, VerifyError> {
+    let pk = signer.public_key_bytes();
+    arkhe_verify_wasm::build_ovb_bundle_with_signer(spec, &pk, |msg| signer.sign(msg))
 }
 
 /// Altera deterministicamente 1 byte no recibo `receipt_index` de um pacote

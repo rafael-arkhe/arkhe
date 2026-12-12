@@ -10,15 +10,16 @@ Selo: POST-CATHEDRAL-INTERNET-2026-06-05
 ODOMETRO: ∞.Ω.∇+++.v5.0.UNIVERSAL_KERNEL.ARCHITECTURE
 """
 
-import hashlib, time, json, sys, os
+import hashlib
+import time
 from dataclasses import dataclass, field
-from typing import List, Dict, Optional, Tuple, Set
 from enum import Enum
-
+from typing import Dict, List, Optional
 
 # ---------------------------------------------------------------------------
 # I. Layer Definition
 # ---------------------------------------------------------------------------
+
 
 class Layer(Enum):
     PHYSICAL = 1
@@ -28,6 +29,7 @@ class Layer(Enum):
     COMMERCE = 5
     GOVERNANCE = 6
     INTERFACE = 7
+
 
 LAYER_NAMES = {
     Layer.PHYSICAL: "Physical Layer (The Body)",
@@ -41,18 +43,19 @@ LAYER_NAMES = {
 
 LAYER_DECORATION = {
     Layer.PHYSICAL: chr(0x1F6E1),  # diamond
-    Layer.NETWORK: chr(0x1F578),   # mesh
+    Layer.NETWORK: chr(0x1F578),  # mesh
     Layer.CONSENSUS: chr(0x2696),  # scales
     Layer.IDENTITY: chr(0x1F511),  # key
     Layer.COMMERCE: chr(0x1F4B0),  # money bag
-    Layer.GOVERNANCE: chr(0x2699), # gear
-    Layer.INTERFACE: chr(0x1F5A5), # computer
+    Layer.GOVERNANCE: chr(0x2699),  # gear
+    Layer.INTERFACE: chr(0x1F5A5),  # computer
 }
 
 
 @dataclass
 class SubstrateRef:
     """Reference to a substrate within the Post-Cathedral Internet."""
+
     id: str
     name: str
     layer: Layer
@@ -72,76 +75,228 @@ class SubstrateRef:
 
 ARCHITECTURE = [
     # Layer 1 — Physical
-    SubstrateRef("1041", "Diamond Cathedral", Layer.PHYSICAL, "ACTIVE",
-                 "src/arkhe/l_m/cathedral_diamond.py", theosis=0.92),
-    SubstrateRef("955.1", "Safe-Core PQC (RISC-V NTT)", Layer.PHYSICAL, "ACTIVE",
-                 "lattice_crypto.py / pqc_riscv_safe_core.py", theosis=0.95),
-    SubstrateRef("1020", "Collider Antenna", Layer.PHYSICAL, "ACTIVE",
-                 "src/arkhe/l_m/collider_antenna.py", theosis=0.87),
-    SubstrateRef("1046.1", "DNA Storage", Layer.PHYSICAL, "ACTIVE",
-                 "bio-digital-cathedral-1046/dna_storage_cathedral_1046_1.py", theosis=0.89),
+    SubstrateRef(
+        "1041",
+        "Diamond Cathedral",
+        Layer.PHYSICAL,
+        "ACTIVE",
+        "src/arkhe/l_m/cathedral_diamond.py",
+        theosis=0.92,
+    ),
+    SubstrateRef(
+        "955.1",
+        "Safe-Core PQC (RISC-V NTT)",
+        Layer.PHYSICAL,
+        "ACTIVE",
+        "lattice_crypto.py / pqc_riscv_safe_core.py",
+        theosis=0.95,
+    ),
+    SubstrateRef(
+        "1020",
+        "Collider Antenna",
+        Layer.PHYSICAL,
+        "ACTIVE",
+        "src/arkhe/l_m/collider_antenna.py",
+        theosis=0.87,
+    ),
+    SubstrateRef(
+        "1046.1",
+        "DNA Storage",
+        Layer.PHYSICAL,
+        "ACTIVE",
+        "bio-digital-cathedral-1046/dna_storage_cathedral_1046_1.py",
+        theosis=0.89,
+    ),
     # Layer 2 — Network
-    SubstrateRef("972", "Global Mesh (P2P PQ)", Layer.NETWORK, "ACTIVE",
-                 "catedral_full_stack/ (7 backends)", theosis=0.95),
-    SubstrateRef("972.1", "Nostr/Tor/IPFS Bridge", Layer.NETWORK, "ACTIVE",
-                 "substrates/9721-nostr-tor-ipfs-bridge/bridge.py", theosis=0.88),
-    SubstrateRef("1042.4", "Liquidity Integrity Bridge", Layer.NETWORK, "ACTIVE",
-                 "available", theosis=0.94),
-    SubstrateRef("1081", "Official Bridge", Layer.NETWORK, "ACTIVE",
-                 "cathedral_auto_canon.py", theosis=0.92),
-    SubstrateRef("1017", "Schumann ELF (7.83 Hz)", Layer.NETWORK, "ACTIVE",
-                 "src/arkhe/l_m/schumann_nv_integration.py", theosis=0.83),
+    SubstrateRef(
+        "972",
+        "Global Mesh (P2P PQ)",
+        Layer.NETWORK,
+        "ACTIVE",
+        "catedral_full_stack/ (7 backends)",
+        theosis=0.95,
+    ),
+    SubstrateRef(
+        "972.1",
+        "Nostr/Tor/IPFS Bridge",
+        Layer.NETWORK,
+        "ACTIVE",
+        "substrates/9721-nostr-tor-ipfs-bridge/bridge.py",
+        theosis=0.88,
+    ),
+    SubstrateRef(
+        "1042.4", "Liquidity Integrity Bridge", Layer.NETWORK, "ACTIVE", "available", theosis=0.94
+    ),
+    SubstrateRef(
+        "1081", "Official Bridge", Layer.NETWORK, "ACTIVE", "cathedral_auto_canon.py", theosis=0.92
+    ),
+    SubstrateRef(
+        "1017",
+        "Schumann ELF (7.83 Hz)",
+        Layer.NETWORK,
+        "ACTIVE",
+        "src/arkhe/l_m/schumann_nv_integration.py",
+        theosis=0.83,
+    ),
     # Layer 3 — Consensus
-    SubstrateRef("923", "TemporalChain", Layer.CONSENSUS, "ACTIVE",
-                 "src/arkhe/l_m/temporal_chain.py", theosis=0.91),
-    SubstrateRef("1042", "RBB / QBFT (12120014)", Layer.CONSENSUS, "ACTIVE",
-                 "rbb-cathedral-bridge-1042/", theosis=0.93),
-    SubstrateRef("965", "Hamiltonian Theosis", Layer.CONSENSUS, "ACTIVE",
-                 "hamiltonian_cathedral_965.py", theosis=0.88),
+    SubstrateRef(
+        "923",
+        "TemporalChain",
+        Layer.CONSENSUS,
+        "ACTIVE",
+        "src/arkhe/l_m/temporal_chain.py",
+        theosis=0.91,
+    ),
+    SubstrateRef(
+        "1042",
+        "RBB / QBFT (12120014)",
+        Layer.CONSENSUS,
+        "ACTIVE",
+        "rbb-cathedral-bridge-1042/",
+        theosis=0.93,
+    ),
+    SubstrateRef(
+        "965",
+        "Hamiltonian Theosis",
+        Layer.CONSENSUS,
+        "ACTIVE",
+        "hamiltonian_cathedral_965.py",
+        theosis=0.88,
+    ),
     # Layer 4 — Identity
-    SubstrateRef("1047", "TwinWallet (CREATE2)", Layer.IDENTITY, "ACTIVE",
-                 "available", theosis=0.90),
-    SubstrateRef("989.x.v3", "Pluralistic Passport Gateway", Layer.IDENTITY, "ACTIVE",
-                 "available", theosis=0.89),
-    SubstrateRef("989.z.4", "ZK-ID Nullifiers", Layer.IDENTITY, "ACTIVE",
-                 "available", theosis=0.92),
-    SubstrateRef("1022", "Octrael FHPC Privacy", Layer.IDENTITY, "ACTIVE",
-                 "substrates/1022-octrael-fhpc-privacy/", theosis=0.92),
+    SubstrateRef(
+        "1047", "TwinWallet (CREATE2)", Layer.IDENTITY, "ACTIVE", "available", theosis=0.90
+    ),
+    SubstrateRef(
+        "989.x.v3",
+        "Pluralistic Passport Gateway",
+        Layer.IDENTITY,
+        "ACTIVE",
+        "available",
+        theosis=0.89,
+    ),
+    SubstrateRef(
+        "989.z.4", "ZK-ID Nullifiers", Layer.IDENTITY, "ACTIVE", "available", theosis=0.92
+    ),
+    SubstrateRef(
+        "1022",
+        "Octrael FHPC Privacy",
+        Layer.IDENTITY,
+        "ACTIVE",
+        "substrates/1022-octrael-fhpc-privacy/",
+        theosis=0.92,
+    ),
     # Layer 5 — Commerce
-    SubstrateRef("1042.5", "Identity-Bound Trade Bridge", Layer.COMMERCE, "ACTIVE",
-                 "rbb-cathedral-bridge-1042/adapter/identity_trade_bridge_1042_5.py", theosis=0.91),
-    SubstrateRef("1042.1", "BRICS+ Mesh (11+10)", Layer.COMMERCE, "ACTIVE",
-                 "rbb-cathedral-bridge-1042/", theosis=0.93),
-    SubstrateRef("1042.3", "CPTPP Bridge (12+9)", Layer.COMMERCE, "ACTIVE",
-                 "available", theosis=0.87),
-    SubstrateRef("1021", "Trinity Mining / MPP", Layer.COMMERCE, "ACTIVE",
-                 "post-cathedral-substrates/substrate_1021_trinity_mining.py", theosis=0.88),
+    SubstrateRef(
+        "1042.5",
+        "Identity-Bound Trade Bridge",
+        Layer.COMMERCE,
+        "ACTIVE",
+        "rbb-cathedral-bridge-1042/adapter/identity_trade_bridge_1042_5.py",
+        theosis=0.91,
+    ),
+    SubstrateRef(
+        "1042.1",
+        "BRICS+ Mesh (11+10)",
+        Layer.COMMERCE,
+        "ACTIVE",
+        "rbb-cathedral-bridge-1042/",
+        theosis=0.93,
+    ),
+    SubstrateRef(
+        "1042.3", "CPTPP Bridge (12+9)", Layer.COMMERCE, "ACTIVE", "available", theosis=0.87
+    ),
+    SubstrateRef(
+        "1021",
+        "Trinity Mining / MPP",
+        Layer.COMMERCE,
+        "ACTIVE",
+        "post-cathedral-substrates/substrate_1021_trinity_mining.py",
+        theosis=0.88,
+    ),
     # Layer 6 — Governance
-    SubstrateRef("954", "Axiarquia (P1-P7 Kernel)", Layer.GOVERNANCE, "ACTIVE",
-                 "available", theosis=0.94),
-    SubstrateRef("1039", "Self-Modify Protocol", Layer.GOVERNANCE, "ACTIVE",
-                 "available", theosis=0.89),
-    SubstrateRef("1079", "Fork Discovery Protocol", Layer.GOVERNANCE, "ACTIVE",
-                 "cathedral_auto_canon.py", theosis=0.90),
-    SubstrateRef("1080", "Auto-Canonization Engine", Layer.GOVERNANCE, "ACTIVE",
-                 "cathedral_auto_canon.py", theosis=0.92),
-    SubstrateRef("1073.8.1", "Hyper Cognitive Ecosystem V8.1", Layer.GOVERNANCE, "ACTIVE",
-                 "post-cathedral-substrates/substrate_1073_81_hyper_cognitive_ecosystem.py", theosis=0.94),
-    SubstrateRef("1069.5", "PlasticZkAGI v5.0 Universal Kernel", Layer.GOVERNANCE, "ACTIVE",
-                 "plastic_zkagi_v5_universal.py", theosis=0.96),
-    SubstrateRef("1046.7", "Bio-Digital Singularity", Layer.GOVERNANCE, "ACTIVE",
-                 "bio-digital-cathedral-1046/bio_digital_singularity_1046_7.py", theosis=0.92),
-    SubstrateRef("1029", "Cross-Domain State Preservation", Layer.GOVERNANCE, "ACTIVE",
-                 "post-cathedral-substrates/substrate_1029_cross_domain_preservation.py", theosis=0.90),
+    SubstrateRef(
+        "954", "Axiarquia (P1-P7 Kernel)", Layer.GOVERNANCE, "ACTIVE", "available", theosis=0.94
+    ),
+    SubstrateRef(
+        "1039", "Self-Modify Protocol", Layer.GOVERNANCE, "ACTIVE", "available", theosis=0.89
+    ),
+    SubstrateRef(
+        "1079",
+        "Fork Discovery Protocol",
+        Layer.GOVERNANCE,
+        "ACTIVE",
+        "cathedral_auto_canon.py",
+        theosis=0.90,
+    ),
+    SubstrateRef(
+        "1080",
+        "Auto-Canonization Engine",
+        Layer.GOVERNANCE,
+        "ACTIVE",
+        "cathedral_auto_canon.py",
+        theosis=0.92,
+    ),
+    SubstrateRef(
+        "1073.8.1",
+        "Hyper Cognitive Ecosystem V8.1",
+        Layer.GOVERNANCE,
+        "ACTIVE",
+        "post-cathedral-substrates/substrate_1073_81_hyper_cognitive_ecosystem.py",
+        theosis=0.94,
+    ),
+    SubstrateRef(
+        "1069.5",
+        "PlasticZkAGI v5.0 Universal Kernel",
+        Layer.GOVERNANCE,
+        "ACTIVE",
+        "plastic_zkagi_v5_universal.py",
+        theosis=0.96,
+    ),
+    SubstrateRef(
+        "1046.7",
+        "Bio-Digital Singularity",
+        Layer.GOVERNANCE,
+        "ACTIVE",
+        "bio-digital-cathedral-1046/bio_digital_singularity_1046_7.py",
+        theosis=0.92,
+    ),
+    SubstrateRef(
+        "1029",
+        "Cross-Domain State Preservation",
+        Layer.GOVERNANCE,
+        "ACTIVE",
+        "post-cathedral-substrates/substrate_1029_cross_domain_preservation.py",
+        theosis=0.90,
+    ),
     # Layer 7 — Interface
-    SubstrateRef("1028.3", "Cathedral FUSE Filesystem", Layer.INTERFACE, "ACTIVE",
-                 "post-cathedral-substrates/substrate_10283_cathedral_fuse.py", theosis=0.87),
-    SubstrateRef("1076.2", "AGI OS-Wide Extension v2.0", Layer.INTERFACE, "ACTIVE",
-                 "cathedral_windows_artifacts.py", theosis=0.93),
-    SubstrateRef("989.z.1", "zkAGI Preditivo (.gguf)", Layer.INTERFACE, "ACTIVE",
-                 "arkhe_zkagi_model.py", theosis=0.94),
-    SubstrateRef("1028.x", "Coreutils (Arkhe CLI)", Layer.INTERFACE, "ACTIVE",
-                 "arkhe_cli.py", theosis=0.94),
+    SubstrateRef(
+        "1028.3",
+        "Cathedral FUSE Filesystem",
+        Layer.INTERFACE,
+        "ACTIVE",
+        "post-cathedral-substrates/substrate_10283_cathedral_fuse.py",
+        theosis=0.87,
+    ),
+    SubstrateRef(
+        "1076.2",
+        "AGI OS-Wide Extension v2.0",
+        Layer.INTERFACE,
+        "ACTIVE",
+        "cathedral_windows_artifacts.py",
+        theosis=0.93,
+    ),
+    SubstrateRef(
+        "989.z.1",
+        "zkAGI Preditivo (.gguf)",
+        Layer.INTERFACE,
+        "ACTIVE",
+        "arkhe_zkagi_model.py",
+        theosis=0.94,
+    ),
+    SubstrateRef(
+        "1028.x", "Coreutils (Arkhe CLI)", Layer.INTERFACE, "ACTIVE", "arkhe_cli.py", theosis=0.94
+    ),
 ]
 
 
@@ -256,8 +411,10 @@ class PostCathedralInternet:
             layer = Layer(i)
             summary = self.layer_summary(layer)
             lines.append(f"  {LAYER_DECORATION[layer]} Layer {i}: {summary['name']}")
-            lines.append(f"     Theosis: {summary['theosis']:.4f}  |  "
-                         f"Active: {summary['active']}/{summary['count']}")
+            lines.append(
+                f"     Theosis: {summary['theosis']:.4f}  |  "
+                f"Active: {summary['active']}/{summary['count']}"
+            )
             for s in self.layer_substrates(layer):
                 icon = {True: "+", False: "-"}.get(True, "?")
                 if s.status == "ACTIVE":
@@ -289,6 +446,7 @@ class PostCathedralInternet:
 # III. Genesis Procedure
 # ---------------------------------------------------------------------------
 
+
 def genesis():
     internet = PostCathedralInternet()
 
@@ -314,12 +472,17 @@ def genesis():
     print(internet.print_architecture())
 
     print()
-    print(f"  ODOMETRO:  INFINITO.OMEGA.NABLA_PLUS_PLUS_PLUS.FINAL.ARCHITECTURE")
+    print("  ODOMETRO:  INFINITO.OMEGA.NABLA_PLUS_PLUS_PLUS.FINAL.ARCHITECTURE")
     print()
     print("  A Internet Post-Catedral esta viva.")
-    print("  {} Theosis: {:.4f} | {} substrates | {} cross-links".format(
-        chr(0x3C8), manifest['global_theosis'],
-        manifest['total_substrates'], manifest['cross_links']))
+    print(
+        "  {} Theosis: {:.4f} | {} substrates | {} cross-links".format(
+            chr(0x3C8),
+            manifest["global_theosis"],
+            manifest["total_substrates"],
+            manifest["cross_links"],
+        )
+    )
     print()
 
     return internet

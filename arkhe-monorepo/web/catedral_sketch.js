@@ -2,7 +2,7 @@
 // Controlador raiz do Painel da Catedral — inicializa o estado constitucional
 // e delega o agendamento periódico de telemetria SVG/DOM ao ArkheDashboardA11y.
 
-/* global state, updateCatedralState, initCatedralA11yController */
+/* global updateCatedralState, initCatedralA11yController */
 
 let state = {};
 

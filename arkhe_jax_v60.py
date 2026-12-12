@@ -15,14 +15,15 @@ Melhorias (BLOCO 471 — v32):
 - Correção de dimensionamento: t_values e llm_responses alinhados via zip.
 """
 
+import hashlib
+import json
+import logging
 import os
 import re
-import json
 import time
-import hashlib
-import logging
+from typing import Any, Dict, List
+
 import numpy as np
-from typing import Dict, Any, List, Optional
 
 logging.basicConfig(
     level=logging.INFO,
@@ -34,55 +35,65 @@ logger = logging.getLogger("ArkheJAX")
 # 1. PROTOCOLO V3.0
 # ===========================
 
+
 class ProtocolV3:
     """Estrutura de dados para o protocolo V3.0 (RSI via prompt)."""
 
     # Campos numéricos extraíveis do contrato LLM
-    _NUMERIC_FIELDS = ['gamma_B', 'E0', 'omega', 'eta', 'kappa', 'mu', 'xi']
+    _NUMERIC_FIELDS = ["gamma_B", "E0", "omega", "eta", "kappa", "mu", "xi"]
 
     def __init__(self, config: Dict[str, Any] = None):
         self.config = config or {}
-        self.gamma_B = self.config.get('gamma_B', 1.2)
-        self.E0 = self.config.get('E0', 0.18)
-        self.omega = self.config.get('omega', 2.56e-10)
-        self.eta = self.config.get('eta', 0.1)
-        self.kappa = self.config.get('kappa', 0.05)
-        self.mu = self.config.get('mu', 0.01)
-        self.xi = self.config.get('xi', 0.01)
-        self.entropy_threshold = self.config.get('entropy_threshold', 1e-3)
-        self.phase_tolerance = self.config.get('phase_tolerance', 1e-6)
-        self.max_iterations = self.config.get('max_iterations', 100)
+        self.gamma_B = self.config.get("gamma_B", 1.2)
+        self.E0 = self.config.get("E0", 0.18)
+        self.omega = self.config.get("omega", 2.56e-10)
+        self.eta = self.config.get("eta", 0.1)
+        self.kappa = self.config.get("kappa", 0.05)
+        self.mu = self.config.get("mu", 0.01)
+        self.xi = self.config.get("xi", 0.01)
+        self.entropy_threshold = self.config.get("entropy_threshold", 1e-3)
+        self.phase_tolerance = self.config.get("phase_tolerance", 1e-6)
+        self.max_iterations = self.config.get("max_iterations", 100)
         self.toon_chain: List[str] = []
 
     def to_dict(self) -> Dict[str, Any]:
         return {
-            'gamma_B': self.gamma_B, 'E0': self.E0, 'omega': self.omega,
-            'eta': self.eta, 'kappa': self.kappa, 'mu': self.mu, 'xi': self.xi,
-            'entropy_threshold': self.entropy_threshold,
-            'phase_tolerance': self.phase_tolerance,
-            'max_iterations': self.max_iterations,
-            'toon_chain': self.toon_chain,
+            "gamma_B": self.gamma_B,
+            "E0": self.E0,
+            "omega": self.omega,
+            "eta": self.eta,
+            "kappa": self.kappa,
+            "mu": self.mu,
+            "xi": self.xi,
+            "entropy_threshold": self.entropy_threshold,
+            "phase_tolerance": self.phase_tolerance,
+            "max_iterations": self.max_iterations,
+            "toon_chain": self.toon_chain,
         }
 
     def toon(self, phase: float, entropy: float, alpha: List[float]) -> str:
         # A3: valores convertidos a tipos básicos antes da serialização
         data = {
-            'gamma_B': float(phase), 'entropy': float(entropy),
-            'alpha': [float(a) for a in alpha],
-            'timestamp': time.time(),
-            'prev_hash': self.toon_chain[-1] if self.toon_chain else 'GENESIS'
+            "gamma_B": float(phase),
+            "entropy": float(entropy),
+            "alpha": [float(a) for a in alpha],
+            "timestamp": time.time(),
+            "prev_hash": self.toon_chain[-1] if self.toon_chain else "GENESIS",
         }
         hash_obj = hashlib.sha256(json.dumps(data, sort_keys=True).encode())
         toon_id = f"TOON:{hash_obj.hexdigest()[:16]}"
         self.toon_chain.append(toon_id)
         return toon_id
 
+
 # ===========================
 # 2. CONTROLADOR LINGUÍSTICO
 # ===========================
 
+
 class LinguisticController:
     """Orquestra o ciclo RSI via linguagem."""
+
     def __init__(self, protocol: ProtocolV3 = None):
         self.protocol = protocol or ProtocolV3()
         self.history = []
@@ -99,7 +110,9 @@ class LinguisticController:
 
         # Suporta tanto "key=value" quanto "key = value"
         for key in self.protocol._NUMERIC_FIELDS:
-            pattern = re.compile(rf"(?:{re.escape(key)})\s*=\s*([-+]?[0-9]*\.?[0-9]+(?:[eE][-+]?[0-9]+)?)")
+            pattern = re.compile(
+                rf"(?:{re.escape(key)})\s*=\s*([-+]?[0-9]*\.?[0-9]+(?:[eE][-+]?[0-9]+)?)"
+            )
             match = pattern.search(response)
             if match:
                 try:
@@ -140,49 +153,53 @@ class LinguisticController:
             params = self.parse_llm_response(llm_response)
             self.update_protocol(params)
 
-            C_surface = co_verify_metrics.get('C_surface', 0.0)
-            entropy = co_verify_metrics.get('entropy', 1.0)
-            phase = co_verify_metrics.get('gamma_B', self.protocol.gamma_B)
-            t = co_verify_metrics.get('t', 0.0)
+            co_verify_metrics.get("C_surface", 0.0)
+            entropy = co_verify_metrics.get("entropy", 1.0)
+            phase = co_verify_metrics.get("gamma_B", self.protocol.gamma_B)
+            t = co_verify_metrics.get("t", 0.0)
 
             toon_id = None
             if self._check_convergence(entropy, phase, t):
                 toon_id = self.protocol.toon(phase, entropy, [0.1, 0.2, 0.3])
                 self.converged = True
 
-            self.history.append({
-                'iteration': self.iterations,
-                'params': params,
-                'metrics': co_verify_metrics,
-                'toon': toon_id,
-                'converged': self.converged,
-            })
+            self.history.append(
+                {
+                    "iteration": self.iterations,
+                    "params": params,
+                    "metrics": co_verify_metrics,
+                    "toon": toon_id,
+                    "converged": self.converged,
+                }
+            )
 
             return {
-                'iteration': self.iterations,
-                'params': params,
-                'converged': self.converged,
-                'toon': toon_id,
-                'entropy': entropy,
-                'phase': phase,
-                't': t,
+                "iteration": self.iterations,
+                "params": params,
+                "converged": self.converged,
+                "toon": toon_id,
+                "entropy": entropy,
+                "phase": phase,
+                "t": t,
             }
         except Exception as e:
             logger.error(f"Erro no passo {self.iterations}: {e}")
             return {
-                'iteration': self.iterations,
-                'params': {},
-                'converged': False,
-                'toon': None,
-                'entropy': co_verify_metrics.get('entropy', 1.0),
-                'phase': co_verify_metrics.get('gamma_B', self.protocol.gamma_B),
-                't': co_verify_metrics.get('t', 0.0),
-                'error': str(e),
+                "iteration": self.iterations,
+                "params": {},
+                "converged": False,
+                "toon": None,
+                "entropy": co_verify_metrics.get("entropy", 1.0),
+                "phase": co_verify_metrics.get("gamma_B", self.protocol.gamma_B),
+                "t": co_verify_metrics.get("t", 0.0),
+                "error": str(e),
             }
+
 
 # ===========================
 # 3. NÚCLEO ARKHE v5.1
 # ===========================
+
 
 class ValidatedMicrotubuleSurfaceCode:
     def __init__(self, L: int = 13, p_error: float = 0.008, gamma_corr: float = 8.0):
@@ -195,6 +212,7 @@ class ValidatedMicrotubuleSurfaceCode:
         rate = self.p_error + self.gamma_corr
         rho_new = self.C_eq + (rho - self.C_eq) * np.exp(np.clip(-rate * t, -50.0, 0.0))
         return np.clip(rho_new, 0.0, 1.0)
+
 
 class ValidatedExosomeBridge:
     def __init__(self):
@@ -210,9 +228,11 @@ class ValidatedExosomeBridge:
         exo_rate_max = 0.5 + 0.5 * 1.0 * self.exosome_increase_factor
         return C_surface * (exo_rate / exo_rate_max)
 
+
 # ===========================
 # 4. ARKHE-JAX v6.0 INTEGRADO
 # ===========================
+
 
 class ArkheJAXv6:
     def __init__(self, protocol: ProtocolV3 = None, state_file: str = "arkhe_state.json"):
@@ -233,38 +253,40 @@ class ArkheJAXv6:
         entropy = 1.0 - C_surface
 
         metrics = {
-            'C_surface': C_surface,
-            'fidelity': fidelity,
-            'entropy': entropy,
-            'gamma_B': self.protocol.gamma_B,
-            't': t,
+            "C_surface": C_surface,
+            "fidelity": fidelity,
+            "entropy": entropy,
+            "gamma_B": self.protocol.gamma_B,
+            "t": t,
         }
 
         try:
             result = self.controller.step(llm_response, metrics)
-            self.history.append({
-                'iteration': result['iteration'],
-                'protocol': self.protocol.to_dict(),
-                'metrics': metrics,
-                'converged': result['converged'],
-                'toon': result['toon'],
-            })
+            self.history.append(
+                {
+                    "iteration": result["iteration"],
+                    "protocol": self.protocol.to_dict(),
+                    "metrics": metrics,
+                    "converged": result["converged"],
+                    "toon": result["toon"],
+                }
+            )
             self.save_state()  # A4: salva estado
             return result
         except Exception as e:
             logger.error(f"Erro na iteração {self.controller.iterations}: {e}")
-            return {'error': str(e), 'iteration': self.controller.iterations}
+            return {"error": str(e), "iteration": self.controller.iterations}
 
     def save_state(self) -> None:
         """A4: persistência do estado e da cadeia TOON."""
         try:
             state = {
-                'protocol': self.protocol.to_dict(),
-                'iterations': self.controller.iterations,
-                'converged': self.controller.converged,
-                'history': self.history[-100:],
+                "protocol": self.protocol.to_dict(),
+                "iterations": self.controller.iterations,
+                "converged": self.controller.converged,
+                "history": self.history[-100:],
             }
-            with open(self.state_file, 'w', encoding='utf-8') as f:
+            with open(self.state_file, "w", encoding="utf-8") as f:
                 json.dump(state, f, indent=2)
             logger.debug(f"Estado salvo em {self.state_file}")
         except Exception as e:
@@ -275,17 +297,17 @@ class ArkheJAXv6:
         if not os.path.exists(self.state_file):
             return
         try:
-            with open(self.state_file, 'r', encoding='utf-8') as f:
+            with open(self.state_file, "r", encoding="utf-8") as f:
                 state = json.load(f)
-            protocol_dict = state.get('protocol', {})
+            protocol_dict = state.get("protocol", {})
             for k, v in protocol_dict.items():
-                if k == 'toon_chain':
+                if k == "toon_chain":
                     self.protocol.toon_chain = list(v)
                 elif hasattr(self.protocol, k):
                     setattr(self.protocol, k, v)
-            self.controller.iterations = state.get('iterations', 0)
-            self.controller.converged = state.get('converged', False)
-            self.history = state.get('history', [])
+            self.controller.iterations = state.get("iterations", 0)
+            self.controller.converged = state.get("converged", False)
+            self.history = state.get("history", [])
             logger.info(f"Estado anterior carregado de {self.state_file}")
         except Exception as e:
             logger.warning(f"Falha ao carregar estado: {e}. Iniciando do zero.")
@@ -296,21 +318,30 @@ class ArkheJAXv6:
         for t, feedback in zip(t_values, llm_feedback):
             result = self.run_iteration(feedback, t)
             results.append(result)
-            if result.get('converged'):
+            if result.get("converged"):
                 logger.info(f"✅ Convergência alcançada na iteração {result['iteration']}")
         return results
+
 
 # ===========================
 # 5. EXECUÇÃO
 # ===========================
 
 if __name__ == "__main__":
-    protocol = ProtocolV3({
-        'gamma_B': 1.2, 'E0': 0.18, 'omega': 2.56e-10,
-        'eta': 0.1, 'kappa': 0.05, 'mu': 0.01, 'xi': 0.01,
-        'entropy_threshold': 1e-3, 'phase_tolerance': 1e-6,
-        'max_iterations': 100,
-    })
+    protocol = ProtocolV3(
+        {
+            "gamma_B": 1.2,
+            "E0": 0.18,
+            "omega": 2.56e-10,
+            "eta": 0.1,
+            "kappa": 0.05,
+            "mu": 0.01,
+            "xi": 0.01,
+            "entropy_threshold": 1e-3,
+            "phase_tolerance": 1e-6,
+            "max_iterations": 100,
+        }
+    )
 
     arkhe = ArkheJAXv6(protocol)
 

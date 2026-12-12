@@ -51,14 +51,15 @@ pub enum TeeError {
         reason: String,
     },
 
-    /// Cached collateral is stale and the configured policy fails closed on stale cache.
-    #[error("cached collateral is stale (age={age_secs}s, ttl={ttl_secs}s): {network_error}")]
+    /// Cached collateral exceeded its TTL while live PCCS fetch failed under
+    /// `CollateralPolicy::FailClosedOnStale`.
+    #[error("stale collateral rejected (age={age_secs}s > ttl={ttl_secs}s; PCCS error: {network_error})")]
     StaleCollateralRejected {
         /// Age of the cached collateral in seconds.
         age_secs: u64,
         /// Configured TTL in seconds.
         ttl_secs: u64,
-        /// Underlying network fetch error.
+        /// Underlying PCCS network error that forced the cache lookup.
         network_error: String,
     },
 

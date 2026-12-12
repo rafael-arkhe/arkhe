@@ -40,7 +40,8 @@ O índice completo das 5 fases (Conceituação, Design, Fabricação, Operação
 | [`../AGENTS.md`](../AGENTS.md) | Comandos de paridade de CI, guardrails de lint/formatação e testes locais por workspace |
 | [`../arkhe-ui/README.md`](../arkhe-ui/README.md) | Guia da interface Arkhe UI (Fases 1–5: design system, aplicação web WASM, casco desktop Tauri e CI) |
 | [`../arkhe-ui/src-tauri/README.md`](../arkhe-ui/src-tauri/README.md) | Documentação do casco desktop Tauri v2 (Fase 5: `inspect_gguf_model`, ícones e updater) |
-| [`../verification/arkhe-proof-release/verification/crates/arkhe-verify-core/`](../verification/arkhe-proof-release/verification/crates/arkhe-verify-core/) | Crate de verificação de produção (`arkhe-verify-core`) |
+| [`../verification/arkhe-proof-release/verification/crates/arkhe-verify-core/`](../verification/arkhe-proof-release/verification/crates/arkhe-verify-core/) | Crate biblioteca de verificação de produção (`arkhe-verify-core`, somente `lib.rs`, sem alvo binário) |
+| [`../safe-core-monorepo/crates/arkhe-cli/`](../safe-core-monorepo/crates/arkhe-cli/) | CLI nativo `arkhe` (15 subcomandos de geração de chaves, exportação, inspeção e verificação offline) |
 | [`../safe-core-monorepo/crates/arkhe-verify-wasm/`](../safe-core-monorepo/crates/arkhe-verify-wasm/) | Crate WebAssembly consumido pela aplicação web `arkhe-ui` |
 
 ---

@@ -403,7 +403,7 @@ describe('contraste WCAG', () => {
       }
 
       // Auditoria sob pedido: ARKHE_CONTRAST_REPORT=1 npx vitest run test/contrast.test.ts
-      if (process.env['ARKHE_CONTRAST_REPORT']) {
+      if (process.env.ARKHE_CONTRAST_REPORT) {
         console.log(`\n[${theme.name}] ${ALL_PAIRS.length} pares medidos\n${measured.join('\n')}`);
       }
 
@@ -473,5 +473,79 @@ describe('contornos de controlo em repouso (SC 1.4.11)', () => {
         contrastRatio(rgbFor(theme, '--focus-ring'), rgbFor(theme, '--surface')),
       ).toBeGreaterThanOrEqual(UI_MIN);
     }
+  });
+
+  it('impede que componentes interativos referenciem tokens decorativos --border-default ou --border-strong', () => {
+    const readRel = (relPath: string) =>
+      readFileSync(fileURLToPath(new URL(relPath, import.meta.url)), 'utf8');
+
+    const decorativeTokenRe =
+      /\b(?:hover:)?border-border-(?:default|strong)\b|var\(--border-(?:default|strong)\)/;
+
+    // Primitivos e controles de shell cuja borda inteira é de controle interativo
+    const interactiveComponentFiles = [
+      '../src/components/primitives/Button.tsx',
+      '../src/components/primitives/IconButton.tsx',
+      '../src/components/primitives/Input.tsx',
+      '../src/components/primitives/Textarea.tsx',
+      '../src/components/shell/ThemeToggle.tsx',
+      '../src/components/shell/LocaleSelector.tsx',
+    ];
+
+    for (const relPath of interactiveComponentFiles) {
+      const source = readRel(relPath);
+      expect(source, `${relPath} deve usar border-border-control`).toContain(
+        'border-border-control',
+      );
+      expect(
+        source,
+        `${relPath} não deve usar tokens decorativos --border-default/--border-strong`,
+      ).not.toMatch(decorativeTokenRe);
+    }
+
+    // Card variant="interactive"
+    const cardSource = readRel('../src/components/primitives/Card.tsx');
+    const cardInteractiveMatch = cardSource.match(/interactive:\s*\[([\s\S]*?)\]/);
+    expect(cardInteractiveMatch, 'Card.tsx deve definir a variante interactive').not.toBeNull();
+    const cardInteractiveBlock = cardInteractiveMatch?.[1] ?? '';
+    expect(cardInteractiveBlock).toContain('border-border-control');
+    expect(cardInteractiveBlock).toContain('hover:border-border-control-strong');
+    expect(cardInteractiveBlock).not.toMatch(decorativeTokenRe);
+
+    // FileDropzone state="idle"
+    const dropzoneSource = readRel('../src/components/primitives/FileDropzone.tsx');
+    const dropzoneIdleMatch = dropzoneSource.match(/idle:\s*([^\n,]+)/);
+    expect(dropzoneIdleMatch, 'FileDropzone.tsx deve definir o estado idle').not.toBeNull();
+    const dropzoneIdleLine = dropzoneIdleMatch?.[1] ?? '';
+    expect(dropzoneIdleLine).toContain('border-border-control');
+    expect(dropzoneIdleLine).not.toMatch(decorativeTokenRe);
+
+    // TopNav ModeToggle wrapper mobile
+    const topNavSource = readRel('../src/components/shell/TopNav.tsx');
+    const modeToggleMatch = topNavSource.match(/<ModeToggle[\s\S]*?\/>/);
+    expect(modeToggleMatch, 'TopNav.tsx deve renderizar <ModeToggle />').not.toBeNull();
+    const modeToggleBlock = modeToggleMatch?.[0] ?? '';
+    expect(modeToggleBlock).toContain('border-border-control');
+    expect(modeToggleBlock).not.toMatch(decorativeTokenRe);
+
+    // Regras CSS de controles interativos em app.css
+    const appCss = readRel('../src/app/app.css');
+    const extractRule = (selector: string) => {
+      const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const match = appCss.match(new RegExp(`${escaped}\\s*\\{([^}]*)\\}`, 'm'));
+      return match?.[1] ?? '';
+    };
+
+    const secondaryBtnRest = extractRule('.ovb-btn--secondary');
+    expect(secondaryBtnRest).toContain('var(--border-control)');
+    expect(secondaryBtnRest).not.toMatch(decorativeTokenRe);
+
+    const secondaryBtnHover = extractRule('.ovb-btn--secondary:hover:not(:disabled)');
+    expect(secondaryBtnHover).toContain('var(--border-control-strong)');
+    expect(secondaryBtnHover).not.toMatch(decorativeTokenRe);
+
+    const ggufDropzone = extractRule('.app-gguf-dropzone');
+    expect(ggufDropzone).toContain('var(--border-control)');
+    expect(ggufDropzone).not.toMatch(decorativeTokenRe);
   });
 });
