@@ -283,6 +283,10 @@ export const EN: MessageCatalog = {
       loadAnotherButton: 'Load another .ovb',
       resultsTitle: 'Verification Result',
       verifyingLabel: 'Verifying bundle in Web Worker…',
+      verificationFailedBadge: 'Verification failed',
+      checklistUnavailableTitle: 'Checklist unavailable for this bundle',
+      checklistUnavailableDescription:
+        'Fix the bundle error above or load another .ovb file to run all 10 verification phases.',
       verdictPassed: (
         passedPhases: number,
         totalPhases: number,

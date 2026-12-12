@@ -285,6 +285,10 @@ export const PT_BR: MessageCatalog = {
       loadAnotherButton: 'Carregar outro .ovb',
       resultsTitle: 'Resultado da Verificação',
       verifyingLabel: 'Verificando pacote em Web Worker…',
+      verificationFailedBadge: 'Verificação falhou',
+      checklistUnavailableTitle: 'Lista de verificação indisponível para este pacote',
+      checklistUnavailableDescription:
+        'Corrija o erro do pacote acima ou carregue outro arquivo .ovb para executar todas as 10 fases de verificação.',
       verdictPassed: (
         passedPhases: number,
         totalPhases: number,

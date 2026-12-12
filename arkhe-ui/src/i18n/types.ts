@@ -281,6 +281,9 @@ export interface MessageCatalog {
       readonly loadAnotherButton: string;
       readonly resultsTitle: string;
       readonly verifyingLabel: string;
+      readonly verificationFailedBadge: string;
+      readonly checklistUnavailableTitle: string;
+      readonly checklistUnavailableDescription: string;
       readonly verdictPassed: (
         passedPhases: number,
         totalPhases: number,
