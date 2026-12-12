@@ -54,6 +54,10 @@ ALLOWED_STATIC_FILES: Dict[str, Tuple[str, str]] = {
 }
 
 ALLOWED_SHARED_STATIC_FILES: Dict[str, Tuple[str, str]] = {
+    "/shared/dashboard_tokens.css": (
+        "dashboard_tokens.css",
+        "text/css; charset=utf-8",
+    ),
     "/shared/dashboard_a11y_controls.css": (
         "dashboard_a11y_controls.css",
         "text/css; charset=utf-8",

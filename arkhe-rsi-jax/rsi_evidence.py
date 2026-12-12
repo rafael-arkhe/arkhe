@@ -20,6 +20,11 @@ from pathlib import Path
 from typing import Any, Collection, Mapping, Sequence
 
 import blake3
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives.asymmetric.ed25519 import (
+    Ed25519PrivateKey,
+    Ed25519PublicKey,
+)
 import numpy as np
 
 SCHEMA_VERSION = "arkhe.rsi.step_delta.v2"
@@ -78,6 +83,29 @@ INTERFERENCE_REQUIRED_HYPERPARAM_KEYS = (
     "steps",
     "warmup_steps",
     "weight_decay",
+)
+
+ENVELOPE_KEYS_ORDERED = (
+    "attestation",
+    "bundle",
+    "envelope_digest",
+    "schema_version",
+)
+
+PAYLOAD_KEYS_ORDERED_V1 = (
+    "effective_rank_e6",
+    "entropy_e6",
+    "grad_norm_e6",
+    "loss_e6",
+    "metric_delta_hash",
+    "mode",
+    "optimizer",
+    "param_delta_hash",
+    "purity_e6",
+    "schema_version",
+    "script_version",
+    "step_index",
+    "visibility_e6",
 )
 
 PAYLOAD_KEYS_ORDERED = (
@@ -393,7 +421,7 @@ def compute_metric_delta_hash(
     weight_norm_e6: int,
 ) -> str:
     """Compute BLAKE3 digest of the canonical scaled metric dictionary."""
-    canonical_metrics = {
+    canonical_metrics: dict[str, int] = {
         "effective_rank_e6": int(effective_rank_e6),
         "entropy_e6": int(entropy_e6),
         "grad_norm_e6": int(grad_norm_e6),
@@ -403,10 +431,46 @@ def compute_metric_delta_hash(
         "visibility_e6": int(visibility_e6),
         "weight_norm_e6": int(weight_norm_e6),
     }
+    if weight_norm_e6 is not None:
+        canonical_metrics["weight_norm_e6"] = int(weight_norm_e6)
     return blake3_hex(canonical_json_bytes(canonical_metrics))
 
 
 def compute_nostr_state_digest(
+    *,
+    bundle_header_digest: str,
+    dim: int,
+    effective_rank: float,
+    mode: str,
+    purity: float,
+    s_measure: float,
+    timestamp: str,
+    version: str,
+    visibility: float,
+    lambda_ratio: float | None = None,
+) -> str:
+    """Compute deterministic BLAKE3 digest over canonical kind:39000 telemetry state."""
+    if not _is_hex_digest(bundle_header_digest):
+        raise SchemaValidationError(f"Invalid bundle_header_digest: {bundle_header_digest!r}")
+    if not isinstance(timestamp, str) or not timestamp.strip():
+        raise SchemaValidationError("nostr_event.content.timestamp must be a non-empty string")
+    canonical: dict[str, Any] = {
+        "bundle_header_digest": str(bundle_header_digest),
+        "dim": int(dim),
+        "effective_rank_e6": scale_metric(effective_rank),
+        "mode": str(mode),
+        "purity_e6": scale_metric(purity),
+        "s_measure_e6": scale_metric(s_measure),
+        "timestamp": str(timestamp),
+        "version": str(version),
+        "visibility_e6": scale_metric(visibility),
+    }
+    if lambda_ratio is not None:
+        canonical["lambda_ratio_e6"] = scale_metric(lambda_ratio)
+    return blake3_hex(canonical_json_bytes(canonical))
+
+
+def _compute_nostr_state_digest_v1(
     *,
     dim: int,
     effective_rank: float,
@@ -764,6 +828,19 @@ def build_evidence_bundle(
     bound_nostr_content["delta_bundle_digest"] = bundle_digest
     bound_nostr_content["policy_digest"] = policy_digest
     bound_nostr_content["schema_version"] = SCHEMA_VERSION
+    bound_nostr_content["version"] = str(script_version)
+    bound_nostr_content["state_digest"] = compute_nostr_state_digest(
+        bundle_header_digest=header_digest,
+        dim=bound_nostr_content["dim"],
+        effective_rank=bound_nostr_content["effective_rank"],
+        lambda_ratio=bound_nostr_content.get("lambda_ratio"),
+        mode=bound_nostr_content["mode"],
+        purity=bound_nostr_content["purity"],
+        s_measure=bound_nostr_content["s_measure"],
+        timestamp=bound_nostr_content["timestamp"],
+        version=bound_nostr_content["version"],
+        visibility=bound_nostr_content["visibility"],
+    )
 
     privkey = (
         nostr_private_key_hex
@@ -816,9 +893,21 @@ def build_evidence_bundle(
     return bundle
 
 
+def _validate_trusted_pubkeys(trusted_pubkeys: Collection[str] | None) -> set[str]:
+    if not trusted_pubkeys:
+        raise SchemaValidationError("trusted_pubkeys allowlist cannot be empty (fail closed)")
+    normalized: set[str] = set()
+    for pk in trusted_pubkeys:
+        if not _is_hex_digest(pk):
+            raise SchemaValidationError(f"Invalid trusted publisher pubkey: {pk!r}")
+        normalized.add(pk)
+    return normalized
+
+
 def validate_nostr_event(
     event: Mapping[str, Any],
     *,
+    trusted_pubkeys: Collection[str] | None = None,
     require_accumulator_binding: bool = False,
     trusted_pubkeys: Collection[str] | None = None,
 ) -> dict[str, Any]:
@@ -892,15 +981,42 @@ def validate_nostr_event(
         "timestamp",
         "version",
         "visibility",
-    )
+    ]
+    if not is_v1:
+        required_fields.append("bundle_header_digest")
     for field in required_fields:
         if field not in content:
             raise SchemaValidationError(f"Missing required nostr_event.content field: {field}")
 
-    if content["schema_version"] != SCHEMA_VERSION:
-        raise SchemaValidationError(
-            f"Unsupported nostr_event schema_version: {content['schema_version']!r}"
+    if not isinstance(content["timestamp"], str) or not content["timestamp"].strip():
+        raise SchemaValidationError("nostr_event.content.timestamp must be a non-empty string")
+
+    if is_v1:
+        expected_state_digest = _compute_nostr_state_digest_v1(
+            dim=content["dim"],
+            effective_rank=content["effective_rank"],
+            mode=content["mode"],
+            purity=content["purity"],
+            s_measure=content["s_measure"],
+            version=content["version"],
+            visibility=content["visibility"],
         )
+    else:
+        expected_state_digest = compute_nostr_state_digest(
+            bundle_header_digest=content["bundle_header_digest"],
+            dim=content["dim"],
+            effective_rank=content["effective_rank"],
+            lambda_ratio=content.get("lambda_ratio"),
+            mode=content["mode"],
+            purity=content["purity"],
+            s_measure=content["s_measure"],
+            timestamp=content["timestamp"],
+            version=content["version"],
+            visibility=content["visibility"],
+        )
+
+    if not isinstance(content["timestamp"], str) or not content["timestamp"].strip():
+        raise SchemaValidationError("nostr_event.content.timestamp must be a non-empty string")
 
     expected_state_digest = compute_nostr_state_digest(
         dim=content["dim"],
@@ -941,12 +1057,25 @@ def validate_evidence_bundle(
     ``ConvergenceBounds.default()``) and validates every step's ``StepMetrics`` against the
     committed bounds. Returns the verified ``final_accumulator_hash``.
     """
+    allowed_pubkeys = _validate_trusted_pubkeys(trusted_pubkeys)
+
     if not isinstance(bundle, Mapping):
         raise SchemaValidationError("Evidence bundle must be a JSON object")
 
-    if tuple(sorted(bundle.keys())) != BUNDLE_KEYS_ORDERED:
+    schema_version = bundle.get("schema_version")
+    is_v1 = schema_version == SCHEMA_VERSION_V1
+    if schema_version == SCHEMA_VERSION:
+        expected_bundle_keys = BUNDLE_KEYS_ORDERED
+        expected_payload_keys = PAYLOAD_KEYS_ORDERED
+    elif is_v1 and allow_legacy_v1_migration:
+        expected_bundle_keys = BUNDLE_KEYS_ORDERED_V1
+        expected_payload_keys = PAYLOAD_KEYS_ORDERED_V1
+    else:
+        raise SchemaValidationError(f"Unsupported schema_version: {schema_version!r}")
+
+    if tuple(sorted(bundle.keys())) != expected_bundle_keys:
         raise SchemaValidationError(
-            f"Bundle keys mismatch: expected {BUNDLE_KEYS_ORDERED}, "
+            f"Bundle keys mismatch: expected {expected_bundle_keys}, "
             f"got {tuple(sorted(bundle.keys()))}"
         )
 
@@ -996,7 +1125,8 @@ def validate_evidence_bundle(
         if tuple(sorted(payload.keys())) != PAYLOAD_KEYS_ORDERED:
             raise SchemaValidationError(f"Step {idx} payload keys do not match canonical schema")
 
-        if payload["schema_version"] != SCHEMA_VERSION:
+        # Cross-layer metadata checks: bundle <-> step payload
+        if payload["schema_version"] != schema_version:
             raise SchemaValidationError(f"Step {idx} payload schema_version mismatch")
         if payload["mode"] != bundle["mode"]:
             raise SchemaValidationError(f"Step {idx} payload mode does not match bundle mode")
@@ -1012,6 +1142,19 @@ def validate_evidence_bundle(
             raise SchemaValidationError(
                 f"Step {idx} payload keys do not match canonical schema",
                 step_index=idx,
+            )
+        if payload["mode"] != bundle["mode"]:
+            raise SchemaValidationError(
+                f"Step {idx} payload mode ({payload['mode']!r}) != bundle mode ({bundle['mode']!r})"
+            )
+        if payload["optimizer"] != bundle["optimizer"]:
+            raise SchemaValidationError(
+                f"Step {idx} payload optimizer ({payload['optimizer']!r}) != bundle optimizer ({bundle['optimizer']!r})"
+            )
+        if payload["script_version"] != bundle["script_version"]:
+            raise SchemaValidationError(
+                f"Step {idx} payload script_version ({payload['script_version']!r}) != "
+                f"bundle script_version ({bundle['script_version']!r})"
             )
         if not _is_hex_digest(payload["param_delta_hash"]):
             raise SchemaValidationError(f"Step {idx} invalid param_delta_hash")
@@ -1410,6 +1553,18 @@ def load_and_validate_provenance_file(path: str | Path) -> dict[str, Any]:
     raw_text = Path(path).read_text(encoding="utf-8")
     data = json.loads(raw_text)
     validate_provenance_envelope(data)
+    return data
+
+
+def load_and_verify_envelope_file(
+    path: str | Path,
+    *,
+    trusted_ed25519_pubkeys: Sequence[str | bytes],
+) -> dict[str, Any]:
+    """Load and verify a ``SignedRsiEvidenceEnvelope`` JSON file against pinned trust roots."""
+    raw_text = Path(path).read_text(encoding="utf-8")
+    data = json.loads(raw_text)
+    verify_evidence_envelope(data, trusted_ed25519_pubkeys=trusted_ed25519_pubkeys)
     return data
 
 

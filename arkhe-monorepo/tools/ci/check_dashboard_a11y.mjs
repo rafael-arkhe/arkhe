@@ -72,6 +72,7 @@ function contrastRatio(rgb1, rgb2) {
 
 function startStaticServer(rootDir) {
   const sharedAssetMap = {
+    'shared/dashboard_tokens.css': path.resolve(rootDir, 'web/shared/dashboard_tokens.css'),
     'shared/dashboard_a11y_controls.js': path.resolve(rootDir, 'web/shared/dashboard_a11y_controls.js'),
     'shared/dashboard_a11y_controls.css': path.resolve(rootDir, 'web/shared/dashboard_a11y_controls.css'),
   };
@@ -235,6 +236,82 @@ async function run() {
             const ratio = contrastRatio(borderRgb, bgRgb);
             if (ratio < 3.0) {
               pageErrors.push(`#iccid-input border contrast ${ratio.toFixed(2)}:1 is below 3.0:1`);
+            }
+          }
+        }
+      }
+
+      // 4b. Check >= 3.0:1 resting border contrast on .arkhe-a11y-btn, .arkhe-a11y-select, and .data-disclosure (SC 1.4.11)
+      const controlBorderChecks = await page.evaluate(() => {
+        const isTransparent = (colorStr) => {
+          if (!colorStr || colorStr === 'transparent') return true;
+          const m = colorStr.match(/rgba\(\s*\d+,\s*\d+,\s*\d+,\s*([\d.]+)\s*\)/i);
+          return m ? Number(m[1]) === 0 : false;
+        };
+        const findEffectiveBg = (startEl) => {
+          let cur = startEl;
+          while (cur) {
+            const bg = getComputedStyle(cur).backgroundColor;
+            if (!isTransparent(bg)) return bg;
+            cur = cur.parentElement;
+          }
+          return 'rgb(255, 255, 255)';
+        };
+
+        const selectors = ['.arkhe-a11y-btn', '.arkhe-a11y-select', '.data-disclosure'];
+        const results = [];
+        for (const selector of selectors) {
+          const nodes = Array.from(document.querySelectorAll(selector));
+          for (let i = 0; i < nodes.length; i += 1) {
+            const el = nodes[i];
+            const style = getComputedStyle(el);
+            const borderColor = style.borderTopColor;
+            const innerBg = findEffectiveBg(el);
+            const outerBg = findEffectiveBg(el.parentElement);
+            const comparisons = [
+              { label: 'inner background', bgColor: innerBg },
+              { label: 'adjacent parent background', bgColor: outerBg },
+            ];
+            if (selector === '.data-disclosure') {
+              const summary = el.querySelector('summary');
+              if (summary) {
+                comparisons.push({
+                  label: 'summary background',
+                  bgColor: findEffectiveBg(summary),
+                });
+              }
+            }
+            results.push({
+              selector,
+              index: i,
+              borderColor,
+              comparisons,
+            });
+          }
+        }
+        return results;
+      });
+
+      if (controlBorderChecks.length === 0) {
+        pageErrors.push('Expected at least one control matching .arkhe-a11y-btn, .arkhe-a11y-select, or .data-disclosure');
+      } else {
+        for (const item of controlBorderChecks) {
+          const borderRgb = parseRgb(item.borderColor);
+          if (!borderRgb) {
+            pageErrors.push(`Could not parse ${item.selector}[${item.index}] border color: ${item.borderColor}`);
+            continue;
+          }
+          for (const cmp of item.comparisons) {
+            const bgRgb = parseRgb(cmp.bgColor);
+            if (!bgRgb) {
+              pageErrors.push(`Could not parse ${item.selector}[${item.index}] ${cmp.label}: ${cmp.bgColor}`);
+              continue;
+            }
+            const ratio = contrastRatio(borderRgb, bgRgb);
+            if (ratio < 3.0) {
+              pageErrors.push(
+                `${item.selector}[${item.index}] resting border contrast ${ratio.toFixed(2)}:1 against ${cmp.label} (${item.borderColor} vs ${cmp.bgColor}) is below 3.0:1`,
+              );
             }
           }
         }

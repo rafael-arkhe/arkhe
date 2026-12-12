@@ -10,21 +10,6 @@ use serde::{Deserialize, Serialize};
 use crate::encoding::{decode_fixed_hex, decode_hex, ML_DSA_65_PK_LEN, PUBLIC_KEY_HEX_LEN};
 use crate::error::VerifyError;
 
-fn map_signature_error(err: SignatureError) -> VerifyError {
-    match err {
-        SignatureError::InvalidPublicKey | SignatureError::WeakPublicKey => {
-            VerifyError::InvalidPublicKey
-        }
-        SignatureError::WrongPublicKeyLength { expected, actual }
-        | SignatureError::WrongSignatureLength { expected, actual } => {
-            VerifyError::WrongLength { expected, actual }
-        }
-        SignatureError::UnregisteredContext | SignatureError::InvalidSignature => {
-            VerifyError::InvalidSignature
-        }
-    }
-}
-
 /// Tamanho de uma assinatura Ed25519, em bytes.
 pub const ED25519_SIGNATURE_LEN: usize = PRIMITIVE_SIGNATURE_LEN;
 
@@ -49,6 +34,19 @@ impl CryptoSuite {
         match self {
             Self::V1Classic => "v1-classic",
             Self::V2Pqc => "v2-pqc",
+        }
+    }
+}
+
+fn map_signature_error(err: SignatureError) -> VerifyError {
+    match err {
+        SignatureError::InvalidPublicKey => VerifyError::InvalidPublicKey,
+        SignatureError::WeakPublicKey
+        | SignatureError::UnregisteredContext
+        | SignatureError::InvalidSignature => VerifyError::InvalidSignature,
+        SignatureError::WrongPublicKeyLength { expected, actual }
+        | SignatureError::WrongSignatureLength { expected, actual } => {
+            VerifyError::WrongLength { expected, actual }
         }
     }
 }

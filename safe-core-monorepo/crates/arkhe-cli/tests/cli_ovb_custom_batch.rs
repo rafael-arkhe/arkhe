@@ -212,7 +212,8 @@ fn cli_batch_verify_ovb_release_custody_and_fail_fast() {
             "verify-ovb",
             a_ovb.to_str().unwrap(),
             b_ovb.to_str().unwrap(),
-            "--json",
+            "--format",
+            "json",
         ])
         .output()
         .expect("batch verify ok");
@@ -232,7 +233,8 @@ fn cli_batch_verify_ovb_release_custody_and_fail_fast() {
             a_ovb.to_str().unwrap(),
             bad_ovb.to_str().unwrap(),
             c_ovb.to_str().unwrap(),
-            "--json",
+            "--format",
+            "json",
         ])
         .output()
         .expect("batch verify mixed");
@@ -255,7 +257,8 @@ fn cli_batch_verify_ovb_release_custody_and_fail_fast() {
             bad_ovb.to_str().unwrap(),
             c_ovb.to_str().unwrap(),
             "--fail-fast",
-            "--json",
+            "--format",
+            "json",
         ])
         .output()
         .expect("batch verify fail-fast");
@@ -274,7 +277,8 @@ fn cli_batch_verify_ovb_release_custody_and_fail_fast() {
             "verify-release",
             a_ovb.to_str().unwrap(),
             c_ovb.to_str().unwrap(),
-            "--json",
+            "--format",
+            "json",
         ])
         .output()
         .expect("verify-release batch");
@@ -291,7 +295,8 @@ fn cli_batch_verify_ovb_release_custody_and_fail_fast() {
             bad_ovb.to_str().unwrap(),
             c_ovb.to_str().unwrap(),
             "--fail-fast",
-            "--json",
+            "--format",
+            "json",
         ])
         .output()
         .expect("verify-custody batch fail-fast");

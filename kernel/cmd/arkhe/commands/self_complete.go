@@ -19,7 +19,7 @@ func SelfCompleteCmd() *cobra.Command {
 prove correctness via ZK, integrate proofs, and hot-reload firmware.
 
 With --loop the cycle runs every 24h, keeping the cathedral self-consistent.`,
-		Run: selfCompleteRun,
+		RunE: selfCompleteRun,
 	}
 	cmd.Flags().Bool("dry-run", false, "Analyze and generate proofs without applying changes")
 	cmd.Flags().Bool("loop", false, "Run continuously in background (24h interval)")
@@ -27,7 +27,7 @@ With --loop the cycle runs every 24h, keeping the cathedral self-consistent.`,
 	return cmd
 }
 
-func selfCompleteRun(cmd *cobra.Command, args []string) {
+func selfCompleteRun(cmd *cobra.Command, args []string) error {
 	dryRun, _ := cmd.Flags().GetBool("dry-run")
 	loop, _ := cmd.Flags().GetBool("loop")
 	engineBin, _ := cmd.Flags().GetString("engine-bin")
@@ -74,6 +74,7 @@ func selfCompleteRun(cmd *cobra.Command, args []string) {
 	}
 
 	if err := runSelfComplete(); err != nil {
-		log.Fatalf("self-complete failed: %v", err)
+		return fmt.Errorf("self-complete failed: %w", err)
 	}
+	return nil
 }

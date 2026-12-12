@@ -82,7 +82,7 @@ pub use mmr::{
 };
 pub use ovb::{
     build_custom_ovb_bundle, build_demo_ovb_bundle, build_ovb_bundle_with_signer,
-    tamper_ovb_receipt_byte_inner, verify_ovb_bundle_inner,
+    pack_ovb_bundle_inner, tamper_ovb_receipt_byte_inner, verify_ovb_bundle_inner,
     verify_ovb_bundle_with_trust_root_inner, OvbArtifactInput, OvbArtifactSpec, OvbBundleSpec,
     OvbCheckReport, OvbCustomBundleSpec, OvbMetadata, OvbPhaseReport, OvbPolicySpec,
     OvbReceiptSpec, OvbReceiptSummary, OvbVerificationReport,
