@@ -22,6 +22,7 @@ import arkhe_rsi_v3_3 as v33
 import rsi_evidence
 
 
+@pytest.mark.fast
 @pytest.mark.parametrize("mod,grad_key", [(v31, "global_norm"), (v33, "grad_norm")])
 @pytest.mark.parametrize("mode", ["sharp", "explore"])
 def test_short_step_smoke_finite_metrics_and_trends(mod, grad_key, mode):
@@ -67,6 +68,7 @@ def test_short_step_smoke_finite_metrics_and_trends(mod, grad_key, mode):
             assert S[-1] > S[0], f"Expected entropy S to increase in v3.1 explore mode: {S[0]:.4f} -> {S[-1]:.4f}"
 
 
+@pytest.mark.fast
 @pytest.mark.parametrize("mode", ["sharp", "explore"])
 def test_v3_3_deterministic_replay(mode):
     """Repeated runs with the same seed must produce bit-identical trajectories."""
@@ -82,6 +84,7 @@ def test_v3_3_deterministic_replay(mode):
         assert np.array_equal(np.asarray(h1[key]), np.asarray(h2[key]))
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize(
     "script,expected_version",
     [

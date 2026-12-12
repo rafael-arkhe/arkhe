@@ -33,6 +33,7 @@ jobs:
       root-rust: ${{ steps.filter.outputs.root-rust }}
       arkhe-test: ${{ steps.filter.outputs.arkhe-test }}
       root-python: ${{ steps.filter.outputs.root-python }}
+      arkhe-rsi-jax: ${{ steps.filter.outputs.arkhe-rsi-jax }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -59,6 +60,7 @@ jobs:
           root_rust=false
           arkhe_test=false
           root_python=false
+          arkhe_rsi_jax=false
 
           if [[ "$EVENT_NAME" == "workflow_dispatch" && "${RUN_ALL:-true}" == "true" ]]; then
             arkhe_crypto=true
@@ -69,6 +71,7 @@ jobs:
             root_rust=true
             arkhe_test=true
             root_python=true
+            arkhe_rsi_jax=true
           else
             if [[ "$EVENT_NAME" == "pull_request" ]]; then
               git fetch --no-tags --depth=1 origin "$BASE_REF" 2>/dev/null || true
@@ -150,6 +153,14 @@ jobs:
               esac
 
               case "$file" in
+                arkhe-rsi-jax/*|\
+                tests/test_arkhe_rsi_jax.py|\
+                .github/workflows/arkhe-rsi-jax-ci.yml)
+                  arkhe_rsi_jax=true
+                  ;;
+              esac
+
+              case "$file" in
                 pyproject.toml|\
                 tests/*|\
                 lib/*|\
@@ -172,6 +183,7 @@ jobs:
             echo "root-rust=${root_rust}"
             echo "arkhe-test=${arkhe_test}"
             echo "root-python=${root_python}"
+            echo "arkhe-rsi-jax=${arkhe_rsi_jax}"
           } >> "$GITHUB_OUTPUT"
 
           echo "Component flags:"
@@ -183,6 +195,7 @@ jobs:
           echo "  root-rust=${root_rust}"
           echo "  arkhe-test=${arkhe_test}"
           echo "  root-python=${root_python}"
+          echo "  arkhe-rsi-jax=${arkhe_rsi_jax}"
 
   workspace-hygiene:
     name: Workspace hygiene & root-only workflows
@@ -245,6 +258,12 @@ jobs:
     if: needs.changes.outputs.root-python == 'true'
     uses: ./.github/workflows/root-python-tests.yml
 
+  arkhe-rsi-jax:
+    name: ARKHE RSI JAX CI
+    needs: changes
+    if: needs.changes.outputs.arkhe-rsi-jax == 'true'
+    uses: ./.github/workflows/arkhe-rsi-jax-ci.yml
+
   ptbr-governance:
     name: pt-BR Governance & i18n Audit
     uses: ./.github/workflows/reusable-ptbr-guard.yml
@@ -269,6 +288,7 @@ jobs:
       - root-rust
       - arkhe-test
       - root-python
+      - arkhe-rsi-jax
     env:
       RES_CHANGES: ${{ needs.changes.result }}
       RES_WORKSPACE_HYGIENE: ${{ needs.workspace-hygiene.result }}
@@ -281,6 +301,7 @@ jobs:
       RES_ROOT_RUST: ${{ needs.root-rust.result }}
       RES_ARKHE_TEST: ${{ needs.arkhe-test.result }}
       RES_ROOT_PYTHON: ${{ needs.root-python.result }}
+      RES_ARKHE_RSI_JAX: ${{ needs.arkhe-rsi-jax.result }}
     steps:
       - name: Evaluate aggregated CI status
         run: |
@@ -320,6 +341,7 @@ jobs:
           check_optional "root-rust" "$RES_ROOT_RUST"
           check_optional "arkhe-test" "$RES_ARKHE_TEST"
           check_optional "root-python" "$RES_ROOT_PYTHON"
+          check_optional "arkhe-rsi-jax" "$RES_ARKHE_RSI_JAX"
 
           if [[ "$failed" -ne 0 ]]; then
             echo "CI Gate FAILED."

@@ -3,11 +3,16 @@
 from __future__ import annotations
 
 import copy
+import json
+import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 from jax import random
 import pytest
+
+pytestmark = pytest.mark.fast
 
 RSI_DIR = Path(__file__).resolve().parents[1]
 if str(RSI_DIR) not in sys.path:
@@ -127,3 +132,83 @@ def test_validate_evidence_bundle_rejects_tampering():
     empty_steps["steps"] = []
     with pytest.raises(rsi_evidence.SchemaValidationError):
         rsi_evidence.validate_evidence_bundle(empty_steps)
+
+
+def _sample_args(mod):
+    ns = SimpleNamespace(
+        seed=42,
+        dim=16,
+        ensemble=8,
+        steps=6,
+        lr=0.02,
+        mode="sharp",
+        optimizer="adam",
+        weight_decay=1e-4,
+        max_weight_norm=20.0,
+        warmup_steps=5,
+    )
+    if mod is v33:
+        ns.eig_jitter = 0.0
+        ns.train_key_mode = "stochastic"
+    return ns
+
+
+@pytest.mark.parametrize("mod", [v31, v33])
+def test_provenance_envelope_valid_and_rejects_missing_or_tampered_fields(mod, tmp_path):
+    env = mod.build_metadata(_sample_args(mod))
+    assert env["schema_version"] == rsi_evidence.PROVENANCE_SCHEMA_VERSION
+    assert env["artifact_kind"] == "rsi_training_metadata"
+    assert env["weight_decay"] == pytest.approx(1e-4)
+    assert env["max_weight_norm"] == pytest.approx(20.0)
+    assert env["warmup_steps"] == 5
+
+    verified_digest = rsi_evidence.validate_provenance_envelope(env)
+    assert verified_digest == env["provenance_digest"]
+
+    # CLI validate-provenance succeeds
+    out_path = tmp_path / f"{mod.__name__}_meta.json"
+    rsi_evidence.write_provenance_envelope(out_path, env)
+    res = subprocess.run(
+        [sys.executable, "-m", "rsi_evidence", "validate-provenance", str(out_path)],
+        cwd=str(RSI_DIR),
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert "OK:" in res.stdout
+    assert rsi_evidence.PROVENANCE_SCHEMA_VERSION in res.stdout
+
+    # Missing required regularization hyperparameter fails
+    for missing_key in ("weight_decay", "max_weight_norm", "warmup_steps"):
+        bad = copy.deepcopy(env)
+        del bad["hyperparams"][missing_key]
+        del bad[missing_key]
+        bad["provenance_digest"] = rsi_evidence.compute_provenance_digest(bad)
+        with pytest.raises(rsi_evidence.SchemaValidationError, match=missing_key):
+            rsi_evidence.validate_provenance_envelope(bad)
+
+    # Missing required software version key fails
+    for vkey in ("python", "jax", "jaxlib", "numpy"):
+        bad_ver = copy.deepcopy(env)
+        del bad_ver["versions"][vkey]
+        bad_ver["provenance_digest"] = rsi_evidence.compute_provenance_digest(bad_ver)
+        with pytest.raises(rsi_evidence.SchemaValidationError, match=vkey):
+            rsi_evidence.validate_provenance_envelope(bad_ver)
+
+    # Tampered hyperparameter without updating digest fails
+    tampered = copy.deepcopy(env)
+    tampered["lr"] = 0.99
+    tampered["hyperparams"]["lr"] = 0.99
+    with pytest.raises(rsi_evidence.SchemaValidationError, match="provenance_digest mismatch"):
+        rsi_evidence.validate_provenance_envelope(tampered)
+
+    # CLI exits non-zero on tampered file
+    bad_path = tmp_path / "tampered.json"
+    bad_path.write_text(json.dumps(tampered), encoding="utf-8")
+    bad_res = subprocess.run(
+        [sys.executable, "-m", "rsi_evidence", "validate-provenance", str(bad_path)],
+        cwd=str(RSI_DIR),
+        capture_output=True,
+        text=True,
+    )
+    assert bad_res.returncode != 0

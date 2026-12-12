@@ -8,8 +8,13 @@ BLAKE3 digests match ``arkhe_core::hash_blake3`` and ``WindingAccumulatorState``
 from __future__ import annotations
 
 import argparse
+import datetime
+from importlib import metadata as importlib_metadata
 import json
 import math
+import os
+import platform
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any, Mapping, Sequence
@@ -18,9 +23,62 @@ import blake3
 import numpy as np
 
 SCHEMA_VERSION = "arkhe.rsi.step_delta.v1"
+PROVENANCE_SCHEMA_VERSION = "arkhe.rsi.provenance.v1"
 DEFAULT_QUASI_PERIODIC_MODULUS = 1000
 ZERO_DIGEST_HEX = "00" * 32
 METRIC_SCALE = 1_000_000
+
+PROVENANCE_ARTIFACT_KINDS = (
+    "interference_ablation_report",
+    "rsi_training_metadata",
+)
+
+REQUIRED_PROVENANCE_VERSION_KEYS = (
+    "jax",
+    "jaxlib",
+    "numpy",
+    "python",
+)
+
+REQUIRED_COMMON_HYPERPARAM_KEYS = (
+    "lr",
+    "max_weight_norm",
+    "steps",
+    "warmup_steps",
+    "weight_decay",
+)
+
+RSI_TRAINING_REQUIRED_HYPERPARAM_KEYS = (
+    "clip_norm",
+    "dim",
+    "eig_jitter",
+    "lr",
+    "max_weight_norm",
+    "mode",
+    "n_samples",
+    "optimizer",
+    "pert",
+    "seed",
+    "steps",
+    "train_key_mode",
+    "warmup_steps",
+    "weight_decay",
+)
+
+INTERFERENCE_REQUIRED_HYPERPARAM_KEYS = (
+    "alpha",
+    "batch_size",
+    "bootstrap_resamples",
+    "bootstrap_seed",
+    "eval_n",
+    "lr",
+    "max_grad_norm",
+    "max_weight_norm",
+    "seq_len",
+    "steps",
+    "warmup_steps",
+    "weight_decay",
+)
 
 PAYLOAD_KEYS_ORDERED = (
     "effective_rank_e6",
@@ -514,11 +572,270 @@ def load_and_validate_evidence_file(path: str | Path) -> dict[str, Any]:
     return data
 
 
+def _is_nonempty_str(value: Any) -> bool:
+    return isinstance(value, str) and len(value.strip()) > 0
+
+
+def _is_int(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _is_finite_number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(float(value))
+
+
+def get_git_commit(repo_dir: str | Path | None = None) -> str:
+    """Resolve current git HEAD commit SHA, degrading gracefully to 'unknown'."""
+    cwd = str(repo_dir) if repo_dir is not None else os.path.dirname(os.path.abspath(__file__))
+    try:
+        res = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            cwd=cwd,
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=5,
+        )
+        sha = res.stdout.strip()
+        return sha if sha else "unknown"
+    except Exception:
+        return "unknown"
+
+
+def _pkg_version(name: str, fallback: str = "unknown") -> str:
+    try:
+        return importlib_metadata.version(name)
+    except Exception:
+        return fallback
+
+
+def collect_runtime_versions(
+    *,
+    jax_module: Any = None,
+    numpy_module: Any = None,
+    extra_packages: Sequence[str] = (),
+) -> dict[str, str]:
+    """Collect runtime software versions for provenance envelopes."""
+    versions: dict[str, str] = {
+        "blake3": _pkg_version("blake3", getattr(blake3, "__version__", "unknown")),
+        "jax": _pkg_version("jax", getattr(jax_module, "__version__", "unknown")),
+        "jaxlib": _pkg_version("jaxlib"),
+        "numpy": _pkg_version("numpy", getattr(numpy_module, "__version__", getattr(np, "__version__", "unknown"))),
+        "python": platform.python_version(),
+    }
+    for pkg in extra_packages:
+        versions[str(pkg)] = _pkg_version(str(pkg))
+    return dict(sorted(versions.items()))
+
+
+def utc_timestamp_now() -> str:
+    """Return current UTC ISO-8601 timestamp with trailing 'Z'."""
+    return datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def compute_provenance_digest(envelope: Mapping[str, Any]) -> str:
+    """Compute BLAKE3 digest over canonical JSON of all provenance envelope fields except provenance_digest."""
+    unsigned = {k: v for k, v in envelope.items() if k != "provenance_digest"}
+    return blake3_hex(canonical_json_bytes(unsigned))
+
+
+def build_provenance_envelope(
+    *,
+    artifact_kind: str,
+    script_version: str,
+    hyperparams: Mapping[str, Any],
+    payload_fields: Mapping[str, Any] | None = None,
+    git_commit: str | None = None,
+    timestamp_utc: str | None = None,
+    versions: Mapping[str, Any] | None = None,
+    repo_dir: str | Path | None = None,
+) -> dict[str, Any]:
+    """Construct, digest, and strictly validate an ``arkhe.rsi.provenance.v1`` envelope."""
+    envelope: dict[str, Any] = {}
+    if payload_fields:
+        for key, value in payload_fields.items():
+            if key in ("schema_version", "artifact_kind", "provenance_digest"):
+                raise SchemaValidationError(f"Reserved provenance key cannot be passed in payload_fields: {key!r}")
+            envelope[key] = value
+
+    envelope["schema_version"] = PROVENANCE_SCHEMA_VERSION
+    envelope["artifact_kind"] = str(artifact_kind)
+    envelope["script_version"] = str(script_version)
+    envelope["git_commit"] = get_git_commit(repo_dir) if git_commit is None else str(git_commit)
+    envelope["timestamp_utc"] = utc_timestamp_now() if timestamp_utc is None else str(timestamp_utc)
+    envelope["versions"] = (
+        collect_runtime_versions()
+        if versions is None
+        else {str(k): str(v) for k, v in sorted(versions.items())}
+    )
+    envelope["hyperparams"] = dict(sorted(hyperparams.items()))
+
+    if artifact_kind == "rsi_training_metadata":
+        for key, value in envelope["hyperparams"].items():
+            envelope[key] = value
+
+    envelope["provenance_digest"] = compute_provenance_digest(envelope)
+    ordered = {k: envelope[k] for k in sorted(envelope.keys())}
+    validate_provenance_envelope(ordered)
+    return ordered
+
+
+def _validate_iso_utc_timestamp(ts: Any) -> None:
+    if not _is_nonempty_str(ts) or not ts.endswith("Z"):
+        raise SchemaValidationError(f"timestamp_utc must be an ISO-8601 UTC string ending in 'Z', got {ts!r}")
+    try:
+        datetime.datetime.fromisoformat(ts[:-1] + "+00:00")
+    except ValueError as exc:
+        raise SchemaValidationError(f"Invalid timestamp_utc format: {ts!r}") from exc
+
+
+def _validate_common_hyperparams(hyperparams: Mapping[str, Any]) -> None:
+    for key in REQUIRED_COMMON_HYPERPARAM_KEYS:
+        if key not in hyperparams:
+            raise SchemaValidationError(f"Missing required hyperparameter key: {key}")
+
+    if not _is_finite_number(hyperparams["lr"]) or float(hyperparams["lr"]) <= 0.0:
+        raise SchemaValidationError(f"Invalid hyperparameter lr: {hyperparams['lr']!r}")
+    if not _is_int(hyperparams["steps"]) or hyperparams["steps"] < 1:
+        raise SchemaValidationError(f"Invalid hyperparameter steps: {hyperparams['steps']!r}")
+    if not _is_finite_number(hyperparams["weight_decay"]) or float(hyperparams["weight_decay"]) < 0.0:
+        raise SchemaValidationError(f"Invalid hyperparameter weight_decay: {hyperparams['weight_decay']!r}")
+    if not _is_finite_number(hyperparams["max_weight_norm"]) or float(hyperparams["max_weight_norm"]) < 0.0:
+        raise SchemaValidationError(f"Invalid hyperparameter max_weight_norm: {hyperparams['max_weight_norm']!r}")
+    if not _is_int(hyperparams["warmup_steps"]) or hyperparams["warmup_steps"] < 0:
+        raise SchemaValidationError(f"Invalid hyperparameter warmup_steps: {hyperparams['warmup_steps']!r}")
+
+
+def validate_provenance_envelope(envelope: Mapping[str, Any]) -> str:
+    """Validate an ``arkhe.rsi.provenance.v1`` envelope and verify its BLAKE3 provenance digest.
+
+    Returns the verified ``provenance_digest``.
+    """
+    if not isinstance(envelope, Mapping):
+        raise SchemaValidationError("Provenance envelope must be a JSON object")
+
+    if envelope.get("schema_version") != PROVENANCE_SCHEMA_VERSION:
+        raise SchemaValidationError(
+            f"Unsupported provenance schema_version: {envelope.get('schema_version')!r} "
+            f"(expected {PROVENANCE_SCHEMA_VERSION!r})"
+        )
+
+    artifact_kind = envelope.get("artifact_kind")
+    if artifact_kind not in PROVENANCE_ARTIFACT_KINDS:
+        raise SchemaValidationError(
+            f"Unsupported provenance artifact_kind: {artifact_kind!r} "
+            f"(expected one of {PROVENANCE_ARTIFACT_KINDS})"
+        )
+
+    if not _is_nonempty_str(envelope.get("script_version")):
+        raise SchemaValidationError("Missing or empty script_version")
+    if not _is_nonempty_str(envelope.get("git_commit")):
+        raise SchemaValidationError("Missing or empty git_commit")
+    _validate_iso_utc_timestamp(envelope.get("timestamp_utc"))
+
+    versions = envelope.get("versions")
+    if not isinstance(versions, Mapping):
+        raise SchemaValidationError("versions must be a JSON object")
+    for vkey in REQUIRED_PROVENANCE_VERSION_KEYS:
+        if vkey not in versions or not _is_nonempty_str(versions[vkey]):
+            raise SchemaValidationError(f"Missing or invalid versions.{vkey}")
+
+    hyperparams = envelope.get("hyperparams")
+    if not isinstance(hyperparams, Mapping):
+        raise SchemaValidationError("hyperparams must be a JSON object")
+    _validate_common_hyperparams(hyperparams)
+
+    if artifact_kind == "rsi_training_metadata":
+        for key in RSI_TRAINING_REQUIRED_HYPERPARAM_KEYS:
+            if key not in hyperparams:
+                raise SchemaValidationError(f"Missing required rsi_training_metadata hyperparams.{key}")
+            if key not in envelope:
+                raise SchemaValidationError(f"Missing required rsi_training_metadata top-level key: {key}")
+            if envelope[key] != hyperparams[key]:
+                raise SchemaValidationError(
+                    f"Mismatch between top-level {key!r} and hyperparams.{key!r}"
+                )
+        if not _is_int(hyperparams["seed"]):
+            raise SchemaValidationError(f"Invalid seed: {hyperparams['seed']!r}")
+        if not _is_int(hyperparams["dim"]) or hyperparams["dim"] < 1:
+            raise SchemaValidationError(f"Invalid dim: {hyperparams['dim']!r}")
+        if not _is_int(hyperparams["n_samples"]) or hyperparams["n_samples"] < 1:
+            raise SchemaValidationError(f"Invalid n_samples: {hyperparams['n_samples']!r}")
+        if not _is_finite_number(hyperparams["pert"]) or float(hyperparams["pert"]) < 0.0:
+            raise SchemaValidationError(f"Invalid pert: {hyperparams['pert']!r}")
+        if not _is_finite_number(hyperparams["clip_norm"]) or float(hyperparams["clip_norm"]) <= 0.0:
+            raise SchemaValidationError(f"Invalid clip_norm: {hyperparams['clip_norm']!r}")
+        if not _is_finite_number(hyperparams["eig_jitter"]) or float(hyperparams["eig_jitter"]) < 0.0:
+            raise SchemaValidationError(f"Invalid eig_jitter: {hyperparams['eig_jitter']!r}")
+        if not _is_nonempty_str(hyperparams["mode"]):
+            raise SchemaValidationError(f"Invalid mode: {hyperparams['mode']!r}")
+        if not _is_nonempty_str(hyperparams["optimizer"]):
+            raise SchemaValidationError(f"Invalid optimizer: {hyperparams['optimizer']!r}")
+        if not _is_nonempty_str(hyperparams["train_key_mode"]):
+            raise SchemaValidationError(f"Invalid train_key_mode: {hyperparams['train_key_mode']!r}")
+
+    elif artifact_kind == "interference_ablation_report":
+        for key in INTERFERENCE_REQUIRED_HYPERPARAM_KEYS:
+            if key not in hyperparams:
+                raise SchemaValidationError(
+                    f"Missing required interference_ablation_report hyperparams.{key}"
+                )
+        if envelope.get("status") not in ("ok", "failed"):
+            raise SchemaValidationError(f"Invalid report status: {envelope.get('status')!r}")
+        if not _is_nonempty_str(envelope.get("suite")):
+            raise SchemaValidationError(f"Invalid report suite: {envelope.get('suite')!r}")
+        seeds = envelope.get("seeds")
+        if not isinstance(seeds, list) or len(seeds) == 0 or not all(_is_int(s) for s in seeds):
+            raise SchemaValidationError(f"Invalid report seeds: {seeds!r}")
+        if len(set(seeds)) != len(seeds):
+            raise SchemaValidationError(f"Duplicate seeds are not allowed in provenance report: {seeds!r}")
+        if not _is_int(envelope.get("non_finite_count")) or envelope["non_finite_count"] < 0:
+            raise SchemaValidationError(f"Invalid non_finite_count: {envelope.get('non_finite_count')!r}")
+        if not isinstance(envelope.get("suites"), Mapping):
+            raise SchemaValidationError("report.suites must be a JSON object")
+        if not isinstance(envelope.get("regimes"), list):
+            raise SchemaValidationError("report.regimes must be a JSON list")
+
+    digest = envelope.get("provenance_digest")
+    if not _is_hex_digest(digest):
+        raise SchemaValidationError(f"Missing or invalid provenance_digest: {digest!r}")
+    expected_digest = compute_provenance_digest(envelope)
+    if digest != expected_digest:
+        raise SchemaValidationError(
+            f"provenance_digest mismatch: expected {expected_digest}, got {digest!r}"
+        )
+    return digest
+
+
+def write_provenance_envelope(path: str | Path, envelope: Mapping[str, Any]) -> Path:
+    """Validate and write a canonical JSON provenance envelope to disk."""
+    validate_provenance_envelope(envelope)
+    out_path = Path(path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_bytes(canonical_json_bytes(envelope) + b"\n")
+    return out_path
+
+
+def load_and_validate_provenance_file(path: str | Path) -> dict[str, Any]:
+    """Load a provenance envelope JSON file and verify its schema and BLAKE3 digest."""
+    raw_text = Path(path).read_text(encoding="utf-8")
+    data = json.loads(raw_text)
+    validate_provenance_envelope(data)
+    return data
+
+
 def _cli(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Validate canonical RSI step-delta evidence files")
+    parser = argparse.ArgumentParser(
+        description="Validate canonical RSI step-delta evidence and provenance files"
+    )
     sub = parser.add_subparsers(dest="command", required=True)
-    val_p = sub.add_parser("validate", help="Validate one or more evidence JSON files")
+    val_p = sub.add_parser("validate", help="Validate one or more step-delta evidence JSON files")
     val_p.add_argument("files", nargs="+", help="Paths to evidence JSON files")
+    prov_p = sub.add_parser(
+        "validate-provenance",
+        help="Validate one or more arkhe.rsi.provenance.v1 JSON files",
+    )
+    prov_p.add_argument("files", nargs="+", help="Paths to provenance JSON files")
     args = parser.parse_args(argv)
 
     if args.command == "validate":
@@ -528,6 +845,14 @@ def _cli(argv: Sequence[str] | None = None) -> int:
                 f"OK: {file_path} "
                 f"(schema={bundle['schema_version']}, steps={len(bundle['steps'])}, "
                 f"final_hash={bundle['final_accumulator_hash'][:16]}...)"
+            )
+    elif args.command == "validate-provenance":
+        for file_path in args.files:
+            env = load_and_validate_provenance_file(file_path)
+            print(
+                f"OK: {file_path} "
+                f"(schema={env['schema_version']}, kind={env['artifact_kind']}, "
+                f"digest={env['provenance_digest'][:16]}...)"
             )
     return 0
 

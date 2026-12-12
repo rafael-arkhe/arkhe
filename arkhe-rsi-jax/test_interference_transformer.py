@@ -16,6 +16,7 @@ from scipy import stats as scipy_stats
 sys.path.insert(0, os.path.dirname(__file__))
 
 import interference_transformer as it
+import rsi_evidence
 
 
 # ==============================================================================
@@ -23,11 +24,13 @@ import interference_transformer as it
 # ==============================================================================
 
 
+@pytest.mark.fast
 def test_default_seeds_are_0_through_9():
     assert it.DEFAULT_SEEDS == tuple(range(10))
     assert it.parse_seeds() == list(range(10))
 
 
+@pytest.mark.fast
 def test_parse_seeds_formats():
     assert it.parse_seeds(["0", "2", "4"]) == [0, 2, 4]
     assert it.parse_seeds(["0..4"]) == [0, 1, 2, 3, 4]
@@ -35,6 +38,7 @@ def test_parse_seeds_formats():
     assert it.parse_seeds(num_seeds=5) == [0, 1, 2, 3, 4]
 
 
+@pytest.mark.fast
 def test_parse_seeds_validation():
     with pytest.raises(ValueError, match="mutually exclusive"):
         it.parse_seeds(seed_tokens=["0", "1"], num_seeds=2)
@@ -42,6 +46,12 @@ def test_parse_seeds_validation():
         it.parse_seeds(num_seeds=0)
     with pytest.raises(ValueError, match="descending"):
         it.parse_seeds(["5..2"])
+    with pytest.raises(ValueError, match="Duplicate seeds"):
+        it.parse_seeds(["0", "1", "0"])
+    with pytest.raises(ValueError, match="Duplicate seeds"):
+        it.parse_seeds(["0..2", "2..4"])
+    with pytest.raises(ValueError, match="Duplicate seeds"):
+        it.parse_seeds(["3,5,3"])
 
 
 # ==============================================================================
@@ -49,6 +59,7 @@ def test_parse_seeds_validation():
 # ==============================================================================
 
 
+@pytest.mark.fast
 @pytest.mark.parametrize(
     "deltas",
     [
@@ -66,6 +77,7 @@ def test_paired_t_test_matches_scipy(deltas):
     assert np.isclose(p_val, float(ref.pvalue), rtol=1e-8, atol=1e-12)
 
 
+@pytest.mark.fast
 def test_paired_t_test_edge_cases():
     assert it.paired_t_test([0.1]) == (0.0, 1.0)
     assert it.paired_t_test([0.0, 0.0, 0.0]) == (0.0, 1.0)
@@ -75,6 +87,7 @@ def test_paired_t_test_edge_cases():
     assert math.isinf(t_neg) and t_neg < 0 and p_neg == 0.0
 
 
+@pytest.mark.fast
 def test_bootstrap_ci_is_deterministic_and_brackets_mean():
     deltas = [0.02, 0.03, 0.025, 0.018, 0.027, 0.022, 0.029, 0.021, 0.024, 0.026]
     lo1, hi1 = it.bootstrap_ci(deltas)
@@ -85,6 +98,7 @@ def test_bootstrap_ci_is_deterministic_and_brackets_mean():
     assert lo1 > 0.0
 
 
+@pytest.mark.fast
 def test_summarize_paired_detects_consistent_per_seed_gain_despite_seed_variance():
     # Large between-seed variance (baseline spans 0.05..0.50), but interference
     # beats baseline by a consistent ~0.015 on every seed. Legacy unpaired half-SD
@@ -114,11 +128,40 @@ def test_summarize_paired_detects_consistent_per_seed_gain_despite_seed_variance
     assert summary_tie["separated"] is False
 
 
+@pytest.mark.fast
+def test_multiple_testing_holm_and_bh_adjustments():
+    raw_p = [0.001, 0.04, 0.03, 0.20]
+    holm = it.holm_bonferroni_adjust(raw_p)
+    # Sorted: 0.001*4=0.004, 0.03*3=0.09, 0.04*2=0.08->max(0.09,0.08)=0.09, 0.20*1=0.20
+    assert np.allclose(holm, [0.004, 0.09, 0.09, 0.20], atol=1e-12)
+
+    bh = it.benjamini_hochberg_adjust(raw_p)
+    ref_bh = scipy_stats.false_discovery_control(raw_p, method="bh")
+    assert np.allclose(bh, ref_bh, atol=1e-12)
+
+    # Apply to synthetic multi-regime payload
+    regimes = [
+        {"paired": {"n_seeds": 10, "p_value": 0.001, "ci_95_low": 0.01, "ci_95_high": 0.03}},
+        {"paired": {"n_seeds": 10, "p_value": 0.03, "ci_95_low": 0.005, "ci_95_high": 0.02}},
+        {"paired": {"n_seeds": 10, "p_value": 0.04, "ci_95_low": 0.002, "ci_95_high": 0.015}},
+        {"paired": {"n_seeds": 10, "p_value": 0.20, "ci_95_low": -0.01, "ci_95_high": 0.02}},
+    ]
+    it.apply_multiple_testing_corrections(regimes, alpha=0.05)
+    assert regimes[0]["paired"]["p_value_holm"] == pytest.approx(0.004)
+    assert regimes[0]["paired"]["significant_holm"] is True
+    assert regimes[0]["paired"]["verdict_holm"] == "interference BETTER"
+    assert regimes[1]["paired"]["p_value_holm"] == pytest.approx(0.09)
+    assert regimes[1]["paired"]["significant_holm"] is False
+    assert regimes[1]["paired"]["p_value_bh"] == pytest.approx(float(ref_bh[2]))
+    assert regimes[1]["paired"]["n_tests"] == 4
+
+
 # ==============================================================================
 # 3. Model parity, gradient clipping, and finiteness guards
 # ==============================================================================
 
 
+@pytest.mark.fast
 def test_clip_grads_by_global_norm_caps_large_gradients():
     grads = {
         "W1": jnp.ones((8, 8), dtype=jnp.float32) * 3.0,
@@ -136,6 +179,7 @@ def test_clip_grads_by_global_norm_caps_large_gradients():
     assert float(raw_s) == pytest.approx(float(clipped_s_norm), rel=1e-6)
 
 
+@pytest.mark.fast
 @pytest.mark.parametrize("interference", [False, True])
 @pytest.mark.parametrize("freeze_attn", [False, True])
 def test_train_step_enforces_max_grad_norm(interference, freeze_attn):
@@ -159,6 +203,7 @@ def test_train_step_enforces_max_grad_norm(interference, freeze_attn):
             assert np.allclose(np.asarray(p_new[k]), np.asarray(p[k]))
 
 
+@pytest.mark.fast
 def test_run_aborts_on_nan_loss_with_structured_diagnostic(monkeypatch):
     real_train_step = it.train_step
 
@@ -188,6 +233,7 @@ def test_run_aborts_on_nan_loss_with_structured_diagnostic(monkeypatch):
     assert "Rc" in msg and "interference" in msg and "seed=7" in msg and "step=2" in msg
 
 
+@pytest.mark.fast
 def test_run_aborts_on_nan_grad_norm(monkeypatch):
     real_train_step = it.train_step
 
@@ -206,6 +252,7 @@ def test_run_aborts_on_nan_grad_norm(monkeypatch):
     assert err.metric == "grad_norm"
 
 
+@pytest.mark.fast
 def test_run_aborts_on_nan_eval_mse(monkeypatch):
     def _nan_mse(*args, **kwargs):
         return jnp.asarray(jnp.nan)
@@ -222,6 +269,7 @@ def test_run_aborts_on_nan_eval_mse(monkeypatch):
     assert err.metric == "eval_mse"
 
 
+@pytest.mark.fast
 def test_run_aborts_on_extreme_lr():
     with pytest.raises(it.NonFiniteError) as exc_info:
         it.run(
@@ -245,6 +293,7 @@ def test_run_aborts_on_extreme_lr():
 # ==============================================================================
 
 
+@pytest.mark.fast
 def test_suite_definitions_cover_mul_add_and_order_trend():
     stress_ids = [r["id"] for r in it.STRESS_REGIMES]
     assert "R0" in stress_ids and "R0_ADD" in stress_ids
@@ -256,6 +305,7 @@ def test_suite_definitions_cover_mul_add_and_order_trend():
     assert order_marks == [2, 3, 4]
 
 
+@pytest.mark.slow
 def test_cli_all_suite_json_and_text_outputs(tmp_path):
     json_path = tmp_path / "report.json"
     text_path = tmp_path / "report.txt"
@@ -292,11 +342,18 @@ def test_cli_all_suite_json_and_text_outputs(tmp_path):
     assert text_out.strip() == proc.stdout.strip()
 
     report = json.loads(json_path.read_text(encoding="utf-8"))
+    rsi_evidence.validate_provenance_envelope(report)
+    assert report["schema_version"] == rsi_evidence.PROVENANCE_SCHEMA_VERSION
+    assert report["artifact_kind"] == "interference_ablation_report"
     assert report["status"] == "ok"
     assert report["suite"] == "all"
     assert report["seeds"] == [0, 1]
     assert report["non_finite_count"] == 0
     assert report["hyperparams"]["max_grad_norm"] == 0.5
+    assert "weight_decay" in report["hyperparams"]
+    assert "max_weight_norm" in report["hyperparams"]
+    assert "warmup_steps" in report["hyperparams"]
+    assert "suites" in report
     assert "stress" in report["suites"]
     assert "order-trend" in report["suites"]
     assert len(report["suites"]["stress"]) == 8
@@ -312,10 +369,13 @@ def test_cli_all_suite_json_and_text_outputs(tmp_path):
         p = reg["paired"]
         assert len(p["deltas"]) == 2
         assert "p_value" in p and "ci_95_low" in p and "ci_95_high" in p
+        assert "p_value_raw" in p and "p_value_holm" in p and "p_value_bh" in p
+        assert "verdict_holm" in p and "verdict_bh" in p
         assert "interference_wins" in p and "verdict" in p
         assert reg["non_finite_count"] == 0
 
 
+@pytest.mark.slow
 def test_cli_exits_nonzero_with_diagnostic_on_extreme_lr(tmp_path):
     json_path = tmp_path / "fail.json"
     script = os.path.join(os.path.dirname(__file__), "interference_transformer.py")
@@ -346,6 +406,7 @@ def test_cli_exits_nonzero_with_diagnostic_on_extreme_lr(tmp_path):
     assert "step=" in proc.stderr
 
     fail_report = json.loads(json_path.read_text(encoding="utf-8"))
+    rsi_evidence.validate_provenance_envelope(fail_report)
     assert fail_report["status"] == "failed"
     assert fail_report["non_finite_count"] == 1
     assert fail_report["error"]["regime"] == "R0"
