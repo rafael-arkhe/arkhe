@@ -1,8 +1,8 @@
 # Blocking CI for formal governance proofs and compiled C/Python validators in src/Governance/
-# Verifies zero custom axioms / sorry / admit / `: True` theorem stubs outside comments,
+# Verifies zero custom axioms / sorry / admit / vacuous ': True' theorems,
 # builds all six Lean modules + static/shared C libraries with Lake (Init-only, no Mathlib),
-# audits `#print axioms` on every theorem, links and runs C unit tests against Lean,
-# and executes Python `ctypes` integration tests.
+# audits kernel axioms via the shared tools/scripts/audit_lean_soundness.py gate,
+# links and runs C unit tests against Lean, and executes Python `ctypes` integration tests.
 name: Governance Lean Proofs CI
 
 on:
@@ -10,52 +10,24 @@ on:
     branches: [main, develop]
     paths:
       - "src/Governance/**"
-      - "toon_ledger.py"
-      - "arpa_randcast.c"
-      - "likelihood_kernel.c"
-      - "likelihood_analysis.py"
-      - "cluster_client.c"
-      - "thermodynamics_kernel.c"
-      - "thermodynamics_simulator.py"
-      - "metatron_unitary_kernel.c"
-      - "tests/governance/**"
       - ".github/workflows/governance-lean.yml"
+      - "tools/scripts/audit_lean_soundness.py"
       - "governance_validators.py"
-      - "arpa_randcast.c"
-      - "likelihood_kernel.c"
-      - "cluster_client.c"
-      - "thermodynamics_kernel.c"
-      - "toon_ledger.py"
-      - "likelihood_analysis.py"
       - "cluster_client.py"
+      - "tests/governance/**"
       - "tests/test_governance_validators.py"
+      - "tools/scripts/audit_lean_soundness.py"
   pull_request:
     branches: [main]
     paths:
       - "src/Governance/**"
-      - "toon_ledger.py"
-      - "arpa_randcast.c"
-      - "likelihood_kernel.c"
-      - "likelihood_analysis.py"
-      - "cluster_client.c"
-      - "thermodynamics_kernel.c"
-      - "thermodynamics_simulator.py"
-      - "metatron_unitary_kernel.c"
-      - "tests/governance/**"
       - ".github/workflows/governance-lean.yml"
+      - "tools/scripts/audit_lean_soundness.py"
       - "governance_validators.py"
-      - "arpa_randcast.c"
-      - "likelihood_kernel.c"
-      - "cluster_client.c"
-      - "thermodynamics_kernel.c"
-      - "toon_ledger.py"
-      - "likelihood_analysis.py"
       - "cluster_client.py"
+      - "tests/governance/**"
       - "tests/test_governance_validators.py"
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+      - "tools/scripts/audit_lean_soundness.py"
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -74,101 +46,10 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Block axiom, sorry, admit, and trivial `: True` theorem stubs outside comments
+      - name: Block axiom, sorry, admit, and vacuous True theorems
         run: |
-          python3 - <<'PY'
-          import pathlib
-          import re
-          import sys
-
-          def strip_lean_comments_and_strings(src: str) -> str:
-              out = []
-              i = 0
-              n = len(src)
-              block_depth = 0
-              in_string = False
-              while i < n:
-                  if in_string:
-                      if src[i] == "\\" and i + 1 < n:
-                          i += 2
-                          continue
-                      if src[i] == '"':
-                          in_string = False
-                          out.append(" ")
-                      i += 1
-                      continue
-                  if block_depth > 0:
-                      if src[i:i+2] == "/-":
-                          block_depth += 1
-                          i += 2
-                          continue
-                      if src[i:i+2] == "-/":
-                          block_depth -= 1
-                          i += 2
-                          continue
-                      if src[i] == "\n":
-                          out.append("\n")
-                      i += 1
-                      continue
-                  if src[i:i+2] == "--":
-                      while i < n and src[i] != "\n":
-                          i += 1
-                      continue
-                  if src[i:i+2] == "/-":
-                      block_depth = 1
-                      i += 2
-                      continue
-                  if src[i] == '"':
-                      in_string = True
-                      out.append(" ")
-                      i += 1
-                      continue
-                  out.append(src[i])
-                  i += 1
-              return "".join(out)
-
-          forbidden = re.compile(r"\b(axiom|sorry|admit)\b")
-          true_stub = re.compile(r"^\s*theorem\b[^\n]*:\s*True\b")
-          failures = []
-          root = pathlib.Path("src/Governance")
-          for path in sorted(root.rglob("*.lean")):
-              if ".lake" in path.parts:
-                  continue
-              cleaned = strip_lean_comments_and_strings(path.read_text(encoding="utf-8"))
-              for lineno, line in enumerate(cleaned.splitlines(), start=1):
-                  m = forbidden.search(line)
-                  if m:
-                      failures.append(f"{path}:{lineno}: forbidden keyword '{m.group(1)}'")
-                  if true_stub.search(line):
-                      failures.append(f"{path}:{lineno}: forbidden ': True' theorem stub")
-
-              matches = list(decl_start.finditer(cleaned))
-              for idx, m in enumerate(matches):
-                  if not cleaned[m.start():].startswith("theorem "):
-                      continue
-                  end = matches[idx + 1].start() if idx + 1 < len(matches) else len(cleaned)
-                  block = cleaned[m.start():end].strip()
-                  lineno = cleaned[:m.start()].count("\n") + 1
-                  name_m = re.match(r"theorem\s+([A-Za-z0-9_']+)", block)
-                  name = name_m.group(1) if name_m else "<unknown>"
-
-                  if true_target_re.search(block):
-                      failures.append(f"{path}:{lineno}: theorem '{name}' has forbidden ': True' target")
-
-                  if ":=" in block:
-                      body = block.split(":=", 1)[1].strip()
-                      if not re.match(r"^by\b", body) and pure_projection_re.match(body):
-                          failures.append(
-                              f"{path}:{lineno}: theorem '{name}' is a pure projection or trivial stub (':= {body}')"
-                          )
-
-          if failures:
-              print("ERROR: Forbidden Lean declarations detected in src/Governance/:")
-              for item in failures:
-                  print(f"  {item}")
-              sys.exit(1)
-          print("OK: Zero axiom, sorry, admit, or ': True' theorem stubs in src/Governance/.")
-          PY
+          set -euo pipefail
+          python3 tools/scripts/audit_lean_soundness.py --keywords-only --package src/Governance
 
       - uses: leanprover/lean-action@ba3fdfe5c4476c925da13bf11a005ddb47e47aee # v1.7.1
         with:
@@ -180,69 +61,10 @@ jobs:
           test -f src/Governance/.lake/build/lib/libgovernance__proofs_Governance.so
           echo "OK: Static and shared Lean validator libraries built."
 
-      - name: Audit theorem axioms via #print axioms
-        working-directory: src/Governance
+      - name: Audit theorem axioms via kernel check
         run: |
-          python3 - <<'PY'
-          import pathlib
-          import re
-          import subprocess
-          import sys
-
-          modules = [
-              ("External.ClusterProtocol", "ClusterProtocol"),
-              ("Integrity.ToonLedgerTheorems", ""),
-              ("Metatron.CubeTheorems", ""),
-              ("Randomness.ARPAVerifiable", "ARPAVerifiable"),
-              ("Statistics.LikelihoodTheorems", "Likelihood"),
-              ("Thermodynamics.ExactInequalities", "Thermodynamics"),
-          ]
-
-          allowed_axioms = {"propext", "Classical.choice", "Quot.sound"}
-          theorem_re = re.compile(r"^\s*theorem\s+([A-Za-z0-9_'.]+)", re.MULTILINE)
-
-          lines = [f"import {mod}" for mod, _ in modules]
-          thm_names = []
-          for mod, ns in modules:
-              path = pathlib.Path(*mod.split(".")).with_suffix(".lean")
-              src = path.read_text(encoding="utf-8")
-              for m in theorem_re.finditer(src):
-                  full = f"{ns}.{m.group(1)}" if ns else m.group(1)
-                  thm_names.append(full)
-                  lines.append(f"#print axioms {full}")
-
-          script = "\n".join(lines) + "\n"
-          proc = subprocess.run(
-              ["lake", "env", "lean", "--stdin"],
-              input=script,
-              text=True,
-              capture_output=True,
-              check=False,
-          )
-          if proc.returncode != 0:
-              print(proc.stdout)
-              print(proc.stderr, file=sys.stderr)
-              sys.exit(proc.returncode)
-
-          bad = []
-          for line in proc.stdout.splitlines():
-              print(line)
-              if "depends on axioms:" in line:
-                  m = re.search(r"\[([^\]]*)\]", line)
-                  if m:
-                      used = {a.strip() for a in m.group(1).split(",") if a.strip()}
-                      extra = used - allowed_axioms
-                      if extra:
-                          bad.append((line, sorted(extra)))
-
-          if bad:
-              print("ERROR: Non-standard axioms detected:", file=sys.stderr)
-              for line, extra in bad:
-                  print(f"  {line} -> disallowed: {extra}", file=sys.stderr)
-              sys.exit(1)
-
-          print(f"OK: Audited {len(thm_names)} theorems; only standard Lean kernel axioms used.")
-          PY
+          set -euo pipefail
+          python3 tools/scripts/audit_lean_soundness.py --package src/Governance
 
       - name: Compile and run C unit tests linked against Lean validators
         run: |

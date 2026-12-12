@@ -9,7 +9,6 @@ description = "AI Bill of Materials — CycloneDX ML-BOM generation"
 serde = { workspace = true }
 serde_json = { workspace = true }
 chrono = { workspace = true }
-tracing = { workspace = true }
 uuid = { workspace = true }
 
 [lints]

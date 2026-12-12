@@ -8,6 +8,7 @@ on:
       - '.github/workflows/build-verify-wasm.yml'
     tags:
       - 'v*'
+      - 'wasm-v*'
   pull_request:
     branches: ['main']
     paths:
@@ -148,22 +149,6 @@ jobs:
           files={p.relative_to(root).as_posix():hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(root.rglob('*')) if p.is_file()}
           (root/'release-manifest.json').write_text(json.dumps({'repository':os.environ['GITHUB_REPOSITORY'],'commit':os.environ['GITHUB_SHA'],'workflow_ref':os.environ['GITHUB_WORKFLOW_REF'],'run_id':os.environ['GITHUB_RUN_ID'],'files':files},indent=2)+'\n')
           PY
-      - name: Generate release SHA256SUMS
-        if: github.event_name != 'pull_request'
-        run: |
-          set -euo pipefail
-          cd artifacts
-          sha256sum arkhe-verify.wasm arkhe-verify.wasm.bundle.json wasm.sha256 release-manifest.json trust/trusted_root.json > SHA256SUMS
-          sha256sum --check --strict SHA256SUMS
-      - name: Attest signed WASM and manifest build provenance
-        if: github.event_name != 'pull_request'
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          subject-path: |
-            verification/arkhe-proof-release/artifacts/arkhe-verify.wasm
-            verification/arkhe-proof-release/artifacts/wasm.sha256
-            verification/arkhe-proof-release/artifacts/release-manifest.json
-            verification/arkhe-proof-release/artifacts/SHA256SUMS
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
@@ -173,26 +158,14 @@ jobs:
           retention-days: 30
 
   publish-release:
-    needs: [build-sign-verify-execute]
+    name: Publish verified WASM GitHub Release
+    needs: [sign-and-verify]
     if: github.event_name != 'pull_request' && startsWith(github.ref, 'refs/tags/')
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
     permissions:
       contents: write
-    steps:
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: arkhe-production-verified-wasm-${{ github.sha }}
-          path: release-wasm
-      - name: Publish signed WASM artifacts to GitHub Release
-        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
-        with:
-          generate_release_notes: true
-          fail_on_unmatched_files: true
-          files: |
-            release-wasm/arkhe-verify.wasm
-            release-wasm/arkhe-verify.wasm.bundle.json
-            release-wasm/wasm.sha256
-            release-wasm/release-manifest.json
-            release-wasm/SHA256SUMS
-            release-wasm/trust/trusted_root.json
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/reusable-release-publish.yml
+    with:
+      artifact_pattern: arkhe-production-verified-wasm-${{ github.sha }}
+      release_tag: ${{ github.ref_name }}
