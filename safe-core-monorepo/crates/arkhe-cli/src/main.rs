@@ -17,7 +17,8 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 use anyhow::{bail, Context, Result};
-use clap::{Args, Parser, Subcommand, ValueEnum};
+use arkhe_l10n::{t_fmt_for, t_for, Locale};
+use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
 use serde::{Deserialize, Serialize};
 
 use arkhe_verify::encoding::decode_fixed_hex;
@@ -598,14 +599,14 @@ fn main() -> ExitCode {
 
 fn run(command: Commands, locale: Locale) -> Result<ExitCode> {
     match command {
-        Commands::VerifyOvb(args) => run_verify_ovb_batch(&args, false),
-        Commands::VerifyRelease(args) => run_verify_ovb_batch(&args, false),
-        Commands::VerifyCustody(args) => run_verify_ovb_batch(&args, true),
-        Commands::InspectOvb { bundle, json } => run_inspect_ovb(&bundle, json),
+        Commands::VerifyOvb(args) => run_verify_ovb_batch(&args, false, locale),
+        Commands::VerifyRelease(args) => run_verify_ovb_batch(&args, false, locale),
+        Commands::VerifyCustody(args) => run_verify_ovb_batch(&args, true, locale),
+        Commands::InspectOvb { bundle, json } => run_inspect_ovb(&bundle, json, locale),
         Commands::Keygen {
             output_key,
             output_pub,
-        } => run_keygen(&output_key, &output_pub),
+        } => run_keygen(&output_key, &output_pub, locale),
         Commands::ExportOvb {
             output,
             manifest,
@@ -630,6 +631,7 @@ fn run(command: Commands, locale: Locale) -> Result<ExitCode> {
             demo,
             receipts,
             seed,
+            locale,
         ),
         Commands::PackOvb {
             artifacts,
@@ -662,6 +664,7 @@ fn run(command: Commands, locale: Locale) -> Result<ExitCode> {
                     &[("path", &output.display().to_string())],
                 )
             })?;
+            let receipt_num = format!("{:02}", receipt + 1);
             println!(
                 "{}",
                 t_fmt_for(
@@ -692,6 +695,7 @@ fn run(command: Commands, locale: Locale) -> Result<ExitCode> {
             threshold,
             json,
         } => {
+            let subject_disp = subject.display().to_string();
             let subject_bytes = fs::read(&subject).with_context(|| {
                 t_fmt_for(
                     locale,
@@ -735,6 +739,9 @@ fn run(command: Commands, locale: Locale) -> Result<ExitCode> {
             if json {
                 println!("{}", serde_json::to_string_pretty(&report)?);
             } else {
+                let status = if report.ok { "PASS" } else { "FAIL" };
+                let valid = report.valid_witnesses.to_string();
+                let required = report.required.to_string();
                 println!(
                     "{}",
                     t_fmt_for(
@@ -912,51 +919,89 @@ struct OvbBuildManifest {
     receipts: Vec<ManifestReceiptEntry>,
 }
 
-fn run_keygen(output_key: &Path, output_pub: &Path) -> Result<ExitCode> {
-    let signer = LocalMlDsa65Signer::generate()
-        .map_err(|e| anyhow::anyhow!("falha ao gerar par de chaves ML-DSA-65: {e}"))?;
+fn run_keygen(output_key: &Path, output_pub: &Path, locale: Locale) -> Result<ExitCode> {
+    let signer = LocalMlDsa65Signer::generate().map_err(|e| {
+        let err = e.to_string();
+        anyhow::anyhow!(t_fmt_for(
+            locale,
+            "cli.err.keygen_generate",
+            &[("error", &err)]
+        ))
+    })?;
     signer
         .save_keypair_files(output_key, output_pub)
-        .map_err(|e| anyhow::anyhow!("falha ao gravar par de chaves: {e}"))?;
+        .map_err(|e| {
+            let err = e.to_string();
+            anyhow::anyhow!(t_fmt_for(locale, "cli.err.keygen_save", &[("error", &err)]))
+        })?;
     let pub_hex = signer.public_key_hex();
     let fingerprint = format!("{}…{}", &pub_hex[..8], &pub_hex[pub_hex.len() - 8..]);
-    println!("Par de chaves ML-DSA-65 (FIPS 204) gerado com sucesso:");
-    println!("  Chave privada: {}", output_key.display());
-    println!("  Chave pública: {}", output_pub.display());
-    println!("  Fingerprint:   {fingerprint}");
+    let key_disp = output_key.display().to_string();
+    let pub_disp = output_pub.display().to_string();
+    println!("{}", t_for(locale, "cli.out.keygen_title"));
+    println!(
+        "{}",
+        t_fmt_for(locale, "cli.out.keygen_priv", &[("path", &key_disp)])
+    );
+    println!(
+        "{}",
+        t_fmt_for(locale, "cli.out.keygen_pub", &[("path", &pub_disp)])
+    );
+    println!(
+        "{}",
+        t_fmt_for(locale, "cli.out.keygen_fp", &[("fp", &fingerprint)])
+    );
     Ok(ExitCode::from(EXIT_OK))
 }
 
-fn resolve_signer(spec: &str) -> Result<Box<dyn OvbSigner>> {
+fn resolve_signer(spec: &str, locale: Locale) -> Result<Box<dyn OvbSigner>> {
     if let Some(path_str) = spec.strip_prefix("file:") {
-        let signer = LocalMlDsa65Signer::load_from_file(Path::new(path_str))
-            .map_err(|e| anyhow::anyhow!("falha ao carregar assinador `{spec}`: {e}"))?;
+        let signer = LocalMlDsa65Signer::load_from_file(Path::new(path_str)).map_err(|e| {
+            let err = e.to_string();
+            anyhow::anyhow!(t_fmt_for(
+                locale,
+                "cli.err.signer_load",
+                &[("spec", spec), ("error", &err)]
+            ))
+        })?;
         return Ok(Box::new(signer));
     }
     if let Some(var_name) = spec.strip_prefix("env:") {
         let val = std::env::var(var_name).with_context(|| {
-            format!("variável de ambiente `{var_name}` não definida para --signer")
+            t_fmt_for(locale, "cli.err.signer_env_missing", &[("var", var_name)])
         })?;
         let signer = LocalMlDsa65Signer::from_pem_or_hex(&val).map_err(|e| {
-            anyhow::anyhow!("chave ML-DSA-65 inválida na variável `{var_name}`: {e}")
+            let err = e.to_string();
+            anyhow::anyhow!(t_fmt_for(
+                locale,
+                "cli.err.signer_env_invalid",
+                &[("var", var_name), ("error", &err)]
+            ))
         })?;
         return Ok(Box::new(signer));
     }
     if let Some(seed_str) = spec.strip_prefix("demo:") {
         let seed: u64 = seed_str
             .parse()
-            .with_context(|| format!("semente numérica inválida em `--signer {spec}`"))?;
+            .with_context(|| t_fmt_for(locale, "cli.err.signer_seed_invalid", &[("spec", spec)]))?;
         return Ok(Box::new(LocalMlDsa65Signer::from_demo_seed(seed)));
     }
     if spec.starts_with("kms:") || spec.starts_with("hsm:") {
         bail!(
-            "assinador externo `{spec}` requer integração via biblioteca (`arkhe_verify::ExternalOvbSigner` ou trait `OvbSigner`); use `file:<caminho>` ou `env:<VAR>` na CLI"
+            "{}",
+            t_fmt_for(locale, "cli.err.signer_external", &[("spec", spec)])
         );
     }
 
     // Caminho direto para arquivo de chave local (ex.: --signer signer.key).
-    let signer = LocalMlDsa65Signer::load_from_file(Path::new(spec))
-        .map_err(|e| anyhow::anyhow!("falha ao carregar chave em `{spec}`: {e}"))?;
+    let signer = LocalMlDsa65Signer::load_from_file(Path::new(spec)).map_err(|e| {
+        let err = e.to_string();
+        anyhow::anyhow!(t_fmt_for(
+            locale,
+            "cli.err.signer_key_file",
+            &[("spec", spec), ("error", &err)]
+        ))
+    })?;
     Ok(Box::new(signer))
 }
 
@@ -968,17 +1013,22 @@ fn resolve_relative(base_dir: &Path, path: &Path) -> PathBuf {
     }
 }
 
-fn default_archive_path_for(path: &Path) -> Result<String> {
-    let file_name = path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .ok_or_else(|| anyhow::anyhow!("nome de arquivo inválido para `{}`", path.display()))?;
+fn default_archive_path_for(path: &Path, locale: Locale) -> Result<String> {
+    let path_disp = path.display().to_string();
+    let file_name = path.file_name().and_then(|n| n.to_str()).ok_or_else(|| {
+        anyhow::anyhow!(t_fmt_for(
+            locale,
+            "cli.err.invalid_filename",
+            &[("path", &path_disp)]
+        ))
+    })?;
     Ok(format!("artifacts/{file_name}"))
 }
 
 fn build_spec_from_cli(
     manifest_path: Option<&Path>,
     cli_artifacts: &[PathBuf],
+    locale: Locale,
 ) -> Result<OvbBundleSpec> {
     let mut wasm_bytes: Option<Vec<u8>> = None;
     let mut policy = OvbPolicySpec::default();
@@ -987,21 +1037,19 @@ fn build_spec_from_cli(
 
     if let Some(m_path) = manifest_path {
         let base_dir = m_path.parent().unwrap_or_else(|| Path::new("."));
+        let m_disp = m_path.display().to_string();
         let raw = fs::read_to_string(m_path)
-            .with_context(|| format!("não foi possível ler o manifesto `{}`", m_path.display()))?;
+            .with_context(|| t_fmt_for(locale, "cli.err.read_manifest", &[("path", &m_disp)]))?;
         let parsed: OvbBuildManifest = serde_json::from_str(&raw)
-            .with_context(|| format!("manifesto JSON inválido em `{}`", m_path.display()))?;
+            .with_context(|| t_fmt_for(locale, "cli.err.invalid_manifest", &[("path", &m_disp)]))?;
 
         policy = parsed.policy;
 
         if let Some(wasm_rel) = parsed.wasm {
             let wasm_full = resolve_relative(base_dir, &wasm_rel);
-            let bytes = fs::read(&wasm_full).with_context(|| {
-                format!(
-                    "não foi possível ler o WASM fixado `{}`",
-                    wasm_full.display()
-                )
-            })?;
+            let wasm_disp = wasm_full.display().to_string();
+            let bytes = fs::read(&wasm_full)
+                .with_context(|| t_fmt_for(locale, "cli.err.read_wasm", &[("path", &wasm_disp)]))?;
             wasm_bytes = Some(bytes);
         }
 
@@ -1011,12 +1059,13 @@ fn build_spec_from_cli(
                 ManifestArtifactEntry::Detailed { path, archive_path } => (path, archive_path),
             };
             let full_path = resolve_relative(base_dir, &rel_path);
+            let full_disp = full_path.display().to_string();
             let bytes = fs::read(&full_path).with_context(|| {
-                format!("não foi possível ler o artefato `{}`", full_path.display())
+                t_fmt_for(locale, "cli.err.read_artifact", &[("path", &full_disp)])
             })?;
             let archive_path = match archive_path_opt {
                 Some(ap) => ap,
-                None => default_archive_path_for(&full_path)?,
+                None => default_archive_path_for(&full_path, locale)?,
             };
             artifacts.push(OvbArtifactSpec {
                 archive_path,
@@ -1033,14 +1082,22 @@ fn build_spec_from_cli(
             let currency = r.currency.unwrap_or_else(|| "N/A".to_string());
 
             let payload_blake3 = if let Some(hex_digest) = r.payload_blake3 {
-                decode_fixed_hex::<32>(&hex_digest)
-                    .map_err(|e| anyhow::anyhow!("payload_blake3 inválido no recibo `{id}`: {e}"))?
+                decode_fixed_hex::<32>(&hex_digest).map_err(|e| {
+                    let err = e.to_string();
+                    anyhow::anyhow!(t_fmt_for(
+                        locale,
+                        "cli.err.invalid_receipt_blake3",
+                        &[("id", &id), ("error", &err)]
+                    ))
+                })?
             } else if let Some(art_rel) = r.artifact {
                 let art_full = resolve_relative(base_dir, &art_rel);
+                let art_disp = art_full.display().to_string();
                 let art_bytes = fs::read(&art_full).with_context(|| {
-                    format!(
-                        "não foi possível ler o artefato `{}` referenciado pelo recibo `{id}`",
-                        art_full.display()
+                    t_fmt_for(
+                        locale,
+                        "cli.err.read_receipt_artifact",
+                        &[("path", &art_disp), ("id", &id)],
                     )
                 })?;
                 blake3_bytes(&art_bytes)
@@ -1062,9 +1119,10 @@ fn build_spec_from_cli(
     }
 
     for art_path in cli_artifacts {
+        let art_disp = art_path.display().to_string();
         let bytes = fs::read(art_path)
-            .with_context(|| format!("não foi possível ler o artefato `{}`", art_path.display()))?;
-        let archive_path = default_archive_path_for(art_path)?;
+            .with_context(|| t_fmt_for(locale, "cli.err.read_artifact", &[("path", &art_disp)]))?;
+        let archive_path = default_archive_path_for(art_path, locale)?;
         artifacts.push(OvbArtifactSpec {
             archive_path,
             bytes,
@@ -1086,7 +1144,7 @@ fn build_spec_from_cli(
     }
 
     if receipts.is_empty() {
-        bail!("nenhum recibo ou artefato definido no manifesto ou via --artifact");
+        bail!("{}", t_for(locale, "cli.err.no_receipts_or_artifacts"));
     }
 
     Ok(OvbBundleSpec {
@@ -1110,6 +1168,7 @@ fn run_export_ovb(
     demo: bool,
     receipts: usize,
     seed: u64,
+    locale: Locale,
 ) -> Result<ExitCode> {
     let has_custom_flags = manifest.is_some()
         || !cli_artifacts.is_empty()
@@ -1213,35 +1272,50 @@ fn run_export_ovb(
             .map_err(|e| anyhow::anyhow!("falha ao construir pacote .ovb: {e}"))?
     };
 
+    let output_disp = output.display().to_string();
     fs::write(output, &bytes)
-        .with_context(|| format!("não foi possível escrever o pacote `{}`", output.display()))?;
+        .with_context(|| t_fmt_for(locale, "cli.err.write_bundle", &[("path", &output_disp)]))?;
     let report = verify_ovb_bundle(&bytes);
+    let len_str = bytes.len().to_string();
+    let rec_str = report.metadata.receipt_count.to_string();
+    let passed_str = report.passed_checks.to_string();
+    let total_str = report.total_checks.to_string();
     println!(
-        "Pacote .ovb exportado: {} ({} bytes, {} recibos, {}/{} passos verificados)",
-        output.display(),
-        bytes.len(),
-        report.metadata.receipt_count,
-        report.passed_checks,
-        report.total_checks
+        "{}",
+        t_fmt_for(
+            locale,
+            "cli.out.export_summary",
+            &[
+                ("path", &output_disp),
+                ("bytes", &len_str),
+                ("receipts", &rec_str),
+                ("passed", &passed_str),
+                ("total", &total_str),
+            ],
+        )
     );
     if let Some(id) = &report.metadata.bundle_id {
         println!("Bundle ID: blake3:{id}");
     }
     if let Some(root) = &report.metadata.mmr_root {
-        println!("Raiz MMR:  mmr:{root}");
+        println!(
+            "{}",
+            t_fmt_for(locale, "cli.out.mmr_root", &[("root", root)])
+        );
     }
     Ok(ExitCode::from(if report.ok { EXIT_OK } else { EXIT_FAIL }))
 }
 
-fn collect_ovb_paths(inputs: &[PathBuf]) -> Result<(Vec<PathBuf>, bool)> {
+fn collect_ovb_paths(inputs: &[PathBuf], locale: Locale) -> Result<(Vec<PathBuf>, bool)> {
     let mut found = BTreeSet::new();
     let mut any_dir = false;
 
-    fn walk_dir(dir: &Path, found: &mut BTreeSet<PathBuf>) -> Result<()> {
+    fn walk_dir(dir: &Path, found: &mut BTreeSet<PathBuf>, locale: Locale) -> Result<()> {
+        let dir_disp = dir.display().to_string();
         let mut entries: Vec<PathBuf> = fs::read_dir(dir)
-            .with_context(|| format!("não foi possível listar o diretório `{}`", dir.display()))?
+            .with_context(|| t_fmt_for(locale, "cli.err.list_dir", &[("path", &dir_disp)]))?
             .collect::<std::result::Result<Vec<_>, _>>()
-            .with_context(|| format!("erro ao ler entradas de `{}`", dir.display()))?
+            .with_context(|| t_fmt_for(locale, "cli.err.read_dir_entries", &[("path", &dir_disp)]))?
             .into_iter()
             .map(|e| e.path())
             .collect();
@@ -1249,7 +1323,7 @@ fn collect_ovb_paths(inputs: &[PathBuf]) -> Result<(Vec<PathBuf>, bool)> {
 
         for path in entries {
             if path.is_dir() {
-                walk_dir(&path, found)?;
+                walk_dir(&path, found, locale)?;
             } else if path.extension().and_then(|e| e.to_str()) == Some("ovb") {
                 found.insert(path);
             }
@@ -1260,14 +1334,14 @@ fn collect_ovb_paths(inputs: &[PathBuf]) -> Result<(Vec<PathBuf>, bool)> {
     for input in inputs {
         if input.is_dir() {
             any_dir = true;
-            walk_dir(input, &mut found)?;
+            walk_dir(input, &mut found, locale)?;
         } else {
             found.insert(input.clone());
         }
     }
 
     if found.is_empty() {
-        bail!("nenhum arquivo .ovb encontrado nos caminhos informados");
+        bail!("{}", t_for(locale, "cli.err.no_ovb_found"));
     }
 
     let is_batch = any_dir || inputs.len() > 1 || found.len() > 1;
@@ -1300,7 +1374,11 @@ struct VerifiedEntry {
     io_error: Option<String>,
 }
 
-fn run_verify_ovb_batch(args: &VerifyOvbArgs, default_verbose: bool) -> Result<ExitCode> {
+fn run_verify_ovb_batch(
+    args: &VerifyOvbArgs,
+    default_verbose: bool,
+    locale: Locale,
+) -> Result<ExitCode> {
     let format = if args.json {
         OutputFormat::Json
     } else {
@@ -1310,23 +1388,31 @@ fn run_verify_ovb_batch(args: &VerifyOvbArgs, default_verbose: bool) -> Result<E
 
     let trust_root = match &args.trust_root {
         Some(tr_path) => {
+            let tr_disp = tr_path.display().to_string();
             let tr_str = fs::read_to_string(tr_path).with_context(|| {
-                format!("não foi possível ler o trust root `{}`", tr_path.display())
+                t_fmt_for(locale, "cli.err.read_trust_root", &[("path", &tr_disp)])
             })?;
-            let tr = TrustRoot::parse(&tr_str)
-                .map_err(|e| anyhow::anyhow!("trust root inválido: {e}"))?;
+            let tr = TrustRoot::parse(&tr_str).map_err(|e| {
+                let err = e.to_string();
+                anyhow::anyhow!(t_fmt_for(
+                    locale,
+                    "cli.err.invalid_trust_root",
+                    &[("error", &err)]
+                ))
+            })?;
             Some(tr)
         }
         None => None,
     };
 
-    let (targets, is_batch) = collect_ovb_paths(&args.bundles)?;
+    let (targets, is_batch) = collect_ovb_paths(&args.bundles, locale)?;
 
     // Preserva erro de entrada (EXIT_INPUT) quando um único arquivo inexistente é informado.
     if !is_batch && targets.len() == 1 {
         let bundle = &targets[0];
+        let bundle_disp = bundle.display().to_string();
         let bytes = fs::read(bundle)
-            .with_context(|| format!("não foi possível ler o pacote `{}`", bundle.display()))?;
+            .with_context(|| t_fmt_for(locale, "cli.err.read_bundle", &[("path", &bundle_disp)]))?;
         let report = verify_ovb_bundle_with_trust_root(&bytes, trust_root.as_ref());
         match format {
             OutputFormat::Json => {
@@ -1345,7 +1431,7 @@ fn run_verify_ovb_batch(args: &VerifyOvbArgs, default_verbose: bool) -> Result<E
                 println!("{}", serde_json::to_string_pretty(&sarif)?);
             }
             OutputFormat::Text => {
-                print_ovb_report(bundle, &report, verbose);
+                print_ovb_report(bundle, &report, verbose, locale);
             }
         }
         return Ok(ExitCode::from(if report.ok { EXIT_OK } else { EXIT_FAIL }));
@@ -1392,14 +1478,13 @@ fn run_verify_ovb_batch(args: &VerifyOvbArgs, default_verbose: bool) -> Result<E
                         if args.fail_fast {
                             stop_flag.store(true, Ordering::Release);
                         }
+                        let path_disp = path.display().to_string();
+                        let msg = t_fmt_for(locale, "cli.err.read_bundle", &[("path", &path_disp)]);
                         VerifiedEntry {
                             index: idx,
                             path: path.clone(),
                             report: None,
-                            io_error: Some(format!(
-                                "não foi possível ler o pacote `{}`: {err}",
-                                path.display()
-                            )),
+                            io_error: Some(format!("{msg}: {err}")),
                         }
                     }
                 };
@@ -1412,7 +1497,7 @@ fn run_verify_ovb_batch(args: &VerifyOvbArgs, default_verbose: bool) -> Result<E
 
     let mut entries = collected
         .into_inner()
-        .map_err(|_| anyhow::anyhow!("falha interna ao coletar resultados paralelos"))?;
+        .map_err(|_| anyhow::anyhow!("{}", t_for(locale, "cli.err.parallel_collect")))?;
     entries.sort_by_key(|e| e.index);
 
     let passed = entries
@@ -1475,17 +1560,37 @@ fn run_verify_ovb_batch(args: &VerifyOvbArgs, default_verbose: bool) -> Result<E
                     println!("------------------------------------------------------------");
                 }
                 if let Some(report) = &entry.report {
-                    print_ovb_report(&entry.path, report, verbose);
+                    print_ovb_report(&entry.path, report, verbose, locale);
                 } else if let Some(io_err) = &entry.io_error {
-                    println!("Arkhe — Verificação Offline (.ovb)");
-                    println!("Arquivo:   {}", entry.path.display());
-                    println!("Veredito:  FAIL · {io_err}");
+                    let path_disp = entry.path.display().to_string();
+                    println!("{}", t_for(locale, "cli.out.ovb_title"));
+                    println!(
+                        "{}",
+                        t_fmt_for(locale, "cli.out.file_label", &[("path", &path_disp)])
+                    );
+                    println!(
+                        "{}",
+                        t_fmt_for(locale, "cli.out.verdict_fail_io", &[("error", io_err)])
+                    );
                 }
             }
             println!();
+            let status = if all_ok { "PASS" } else { "FAIL" };
+            let passed_s = passed.to_string();
+            let total_s = total.to_string();
+            let failed_s = failed.to_string();
             println!(
-                "Resumo em lote: {} · {passed}/{total} pacotes aprovados ({failed} falhas)",
-                if all_ok { "PASS" } else { "FAIL" }
+                "{}",
+                t_fmt_for(
+                    locale,
+                    "cli.out.batch_summary",
+                    &[
+                        ("status", status),
+                        ("passed", &passed_s),
+                        ("total", &total_s),
+                        ("failed", &failed_s),
+                    ],
+                )
             );
         }
     }
@@ -1500,9 +1605,10 @@ fn run_verify_ovb_batch(args: &VerifyOvbArgs, default_verbose: bool) -> Result<E
     Ok(ExitCode::from(exit_code))
 }
 
-fn run_inspect_ovb(bundle: &Path, json: bool) -> Result<ExitCode> {
+fn run_inspect_ovb(bundle: &Path, json: bool, locale: Locale) -> Result<ExitCode> {
+    let bundle_disp = bundle.display().to_string();
     let bytes = fs::read(bundle)
-        .with_context(|| format!("não foi possível ler o pacote `{}`", bundle.display()))?;
+        .with_context(|| t_fmt_for(locale, "cli.err.read_bundle", &[("path", &bundle_disp)]))?;
     let report = verify_ovb_bundle(&bytes);
     if json {
         println!("{}", serde_json::to_string_pretty(&report.metadata)?);
@@ -1550,6 +1656,7 @@ fn run_inspect_ovb(bundle: &Path, json: bool) -> Result<ExitCode> {
                 )],
             )
         );
+        println!("Bundle ID:   {bid_s}");
         println!(
             "{}",
             t_fmt_for(
@@ -1635,6 +1742,11 @@ fn print_ovb_report(bundle: &Path, report: &OvbVerificationReport, verbose: bool
         }
     }
     println!();
+    let status = if report.ok { "PASS" } else { "FAIL" };
+    let pp = report.passed_phases.to_string();
+    let tp = report.total_phases.to_string();
+    let pc = report.passed_checks.to_string();
+    let tc = report.total_checks.to_string();
     println!(
         "{}",
         t_fmt_for(
@@ -1685,6 +1797,11 @@ fn run_verify_attestation(
     if json {
         println!("{}", serde_json::to_string_pretty(&report)?);
     } else {
+        let status = if report.ok { "PASS" } else { "FAIL" };
+        let sha256_s = report.sha256.to_string();
+        let sig_s = report.signature.to_string();
+        let inc_s = report.inclusion.to_string();
+        let quo_s = report.quorum.to_string();
         println!(
             "{}",
             t_fmt_for(
@@ -1769,6 +1886,7 @@ fn run_verify_gguf(
         })?;
         let tr = match trust_root {
             Some(p) => {
+                let p_disp = p.display().to_string();
                 let s = fs::read_to_string(p).with_context(|| {
                     t_fmt_for(
                         locale,
@@ -1794,6 +1912,10 @@ fn run_verify_gguf(
         if json {
             println!("{}", serde_json::to_string_pretty(&report)?);
         } else {
+            let status = if report.ok { "PASS" } else { "FAIL" };
+            let header_s = report.header.ok.to_string();
+            let digest_s = report.link.as_ref().is_some_and(|l| l.ok).to_string();
+            let att_s = report.attestation.ok.to_string();
             println!(
                 "{}",
                 t_fmt_for(
