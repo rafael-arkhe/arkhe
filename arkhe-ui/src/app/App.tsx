@@ -460,7 +460,7 @@ function AppWorkspace() {
         setTamperedReceiptIndex(receiptIdx);
         return wasm.api.verifyOvbBundle(tamperedBytes).then((report) => {
           if (!mountedRef.current || ovbVerifySeqRef.current !== seq) return;
-          setOvbReport(report);
+          setOvbError(error instanceof Error ? error.message : String(error));
           setOvbVerifying(false);
           announce(formatOvbVerdictAnnouncement(report, catalogRef.current), 'polite');
         });
