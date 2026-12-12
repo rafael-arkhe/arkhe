@@ -30,9 +30,7 @@ tokio = { workspace = true, features = ["full"] }
 
 [features]
 default = []
-candle-backend = ["arkhe-inference/candle-backend"]
-mistralrs-backend = ["arkhe-inference/mistralrs-backend"]
-gguf-backend = ["arkhe-inference/gguf-backend"]
+real-inference-smoke = ["arkhe-inference/mistralrs-backend"]
 
 [lints]
 workspace = true

@@ -6,6 +6,7 @@ import {
   CardFooter,
   CardHeader,
   CardTitle,
+  ScrollableRegion,
   useDocumentTitle,
 } from '@arkhe/ui';
 import { Component, type ContextType, type ErrorInfo, type ReactNode } from 'react';
@@ -84,16 +85,13 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
               <CardDescription>{copy.description}</CardDescription>
             </CardHeader>
             <CardContent className="app-failure__body">
-              {/* biome-ignore lint/a11y/useSemanticElements: scrollable <pre> keeps region role for axe scrollable-region-focusable */}
-              <pre
+              <ScrollableRegion
+                as="pre"
                 className="app-failure__detail"
-                // biome-ignore lint/a11y/noNoninteractiveTabindex: scrollable <pre> must be keyboard-focusable
-                tabIndex={0}
-                role="region"
-                aria-label={copy.detailsAriaLabel}
+                ariaLabel={copy.detailsAriaLabel}
               >
                 {detail}
-              </pre>
+              </ScrollableRegion>
             </CardContent>
             <CardFooter className="app-failure__actions">
               <Button type="button" variant="secondary" onClick={this.handleReset}>

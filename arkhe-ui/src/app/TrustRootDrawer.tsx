@@ -1,4 +1,4 @@
-import { Textarea, useLocale } from '@arkhe/ui';
+import { HiddenFileTrigger, Textarea, useLocale } from '@arkhe/ui';
 import {
   AlertCircle,
   AlertTriangle,
@@ -109,7 +109,6 @@ export function TrustRootDrawer({
 
   const drawerRef = useRef<HTMLElement | null>(null);
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
-  const importInputRef = useRef<HTMLInputElement | null>(null);
   const wasOpenRef = useRef(false);
   const editorValidationSeqRef = useRef(0);
 
@@ -403,24 +402,27 @@ export function TrustRootDrawer({
 
         {/* Barra de ações principais: Importar .json e Novo perfil */}
         <div className="ovb-drawer__toolbar">
-          <button
-            type="button"
-            className="ovb-btn ovb-btn--primary ovb-drawer__toolbar-btn"
-            data-testid="trust-root-import-btn"
-            onClick={() => importInputRef.current?.click()}
-          >
-            <Upload size={15} strokeWidth={1.75} aria-hidden="true" />
-            <span>{drawerText.importButton}</span>
-          </button>
-          <input
-            ref={importInputRef}
-            type="file"
+          <HiddenFileTrigger
             accept=".json,application/json"
-            className="app__sr-only"
+            tabIndex={-1}
+            aria-hidden="true"
+            className="hidden"
             aria-label={drawerText.importInputAriaLabel}
             data-testid="trust-root-import-input"
             onChange={onImportFileChange}
-          />
+          >
+            {({ open }) => (
+              <button
+                type="button"
+                className="ovb-btn ovb-btn--primary ovb-drawer__toolbar-btn"
+                data-testid="trust-root-import-btn"
+                onClick={open}
+              >
+                <Upload size={15} strokeWidth={1.75} aria-hidden="true" />
+                <span>{drawerText.importButton}</span>
+              </button>
+            )}
+          </HiddenFileTrigger>
           <button
             type="button"
             className="ovb-btn ovb-btn--secondary ovb-drawer__toolbar-btn"
