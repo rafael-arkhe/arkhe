@@ -1,14 +1,13 @@
-//! Async evidence bus bound to an isolated append-only [`EvidentialClient`]
-//! (`I-WG-01`) in fail-closed mode. Every verdict the pipeline produces is
-//! persisted through the isolated evidential daemon before being cached for
-//! local inspection.
+//! Barramento de evidências assíncrono vinculado a um [`EvidentialClient`]
+//! remoto append-only (mTLS/SPIFFE) em modo fail-closed.
+//!
+//! Todo veredito produzido pelo pipeline é registrado no serviço evidencial em
+//! enclave TEE (que emite carimbos estritamente monotônicos internos) antes de
+//! ser armazenado no cache local de inspeção.
 
 use std::sync::Arc;
 
-use arkhe_evidence::{
-    spawn_ephemeral_isolated_client, EvidenceClientError, EvidentialClient, EvidentialReceipt,
-    FailClosedClient,
-};
+use arkhe_evidence_client::{EvidenceClientError, EvidentialClient, EvidentialReceipt};
 use serde::Serialize;
 
 use crate::{InvariantId, InvariantVerdict};
@@ -19,24 +18,27 @@ pub struct AuditEvidence {
     pub verdict: InvariantVerdict,
 }
 
+/// Barramento evidencial fail-closed.
+///
+/// Requer explicitamente um [`EvidentialClient`] remoto compartilhado em [`Self::new`];
+/// não gera daemons locais efêmeros nem possui acesso a `EvidenceChain`.
+///
+/// ```compile_fail
+/// use arkhe_evidence_client::EvidenceChain;
+/// let _ = EvidenceChain::new();
+/// ```
 pub struct EvidenceBus {
     records: tokio::sync::Mutex<Vec<AuditEvidence>>,
     client: Arc<dyn EvidentialClient>,
 }
 
-impl Default for EvidenceBus {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl EvidenceBus {
-    pub fn new() -> Self {
-        let client = spawn_ephemeral_isolated_client()
-            .unwrap_or_else(|e| Arc::new(FailClosedClient::new(e.to_string())));
+    /// Cria um [`EvidenceBus`] conectado ao [`EvidentialClient`] remoto compartilhado.
+    pub fn new(client: Arc<dyn EvidentialClient>) -> Self {
         Self::with_client(client)
     }
 
+    /// Alias explícito para [`Self::new`].
     pub fn with_client(client: Arc<dyn EvidentialClient>) -> Self {
         Self {
             records: tokio::sync::Mutex::new(Vec::new()),
@@ -44,14 +46,17 @@ impl EvidenceBus {
         }
     }
 
-    /// Appends `evidence` to the isolated evidential daemon in fail-closed mode.
-    /// If the daemon is unreachable or rejects the write, returns `Err` without
-    /// caching the unlogged verdict.
-    pub async fn store(&self, evidence: AuditEvidence) -> Result<EvidentialReceipt, EvidenceClientError> {
+    /// Anexa `evidence` no serviço evidencial remoto em modo fail-closed.
+    ///
+    /// Nenhum carimbo de tempo do host operacional é enviado: o enclave TEE emite
+    /// carimbo estritamente monotônico no momento do recebimento.
+    pub async fn store(
+        &self,
+        evidence: AuditEvidence,
+    ) -> Result<EvidentialReceipt, EvidenceClientError> {
         let payload = serde_json::to_vec(&evidence)
             .map_err(|e| EvidenceClientError::Serialization(e.to_string()))?;
-        let ts = chrono::Utc::now().timestamp() as u64;
-        let receipt = self.client.append(payload, ts).await?;
+        let receipt = self.client.append(payload).await?;
         self.records.lock().await.push(evidence);
         Ok(receipt)
     }
@@ -68,15 +73,17 @@ impl EvidenceBus {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use arkhe_evidence_client::{FailClosedClient, LocalDevSimulatorClient};
 
     #[tokio::test]
     async fn stores_and_returns_evidence_in_order() {
-        let bus = EvidenceBus::new();
+        let bus = EvidenceBus::new(LocalDevSimulatorClient::new_arc());
         bus.store(AuditEvidence {
             invariant_id: "FI-W03",
             verdict: InvariantVerdict::Holds,
         })
-        .await;
+        .await
+        .unwrap();
         bus.store(AuditEvidence {
             invariant_id: "FI-W04",
             verdict: InvariantVerdict::violated("reentrant call detected"),
@@ -93,9 +100,12 @@ mod tests {
 
     #[tokio::test]
     async fn fails_closed_when_evidential_client_is_unavailable() {
-        let bus = EvidenceBus::with_client(Arc::new(FailClosedClient::new("daemon down")));
+        let bus = EvidenceBus::new(Arc::new(FailClosedClient::new("daemon down")));
         let res = bus
-            .store(AuditEvidence { invariant_id: "FI-W03", verdict: InvariantVerdict::Holds })
+            .store(AuditEvidence {
+                invariant_id: "FI-W03",
+                verdict: InvariantVerdict::Holds,
+            })
             .await;
         assert!(res.is_err());
         assert!(bus.all().await.is_empty());

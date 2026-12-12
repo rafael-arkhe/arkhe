@@ -2,7 +2,13 @@ from pathlib import Path
 
 from substrate_250.gpo.multi_domain_engine import MultiDomainGPOEngine
 from substrate_250.ml.config_optimizer import MLConfigOptimizer, PhiCRecord
-from substrate_250.siem.siem_forwarder import ArkheEvent, EventSeverity, SIEMConfig, SIEMForwarder, SIEMTarget
+from substrate_250.siem.siem_forwarder import (
+    ArkheEvent,
+    EventSeverity,
+    SIEMConfig,
+    SIEMForwarder,
+    SIEMTarget,
+)
 
 
 def test_siem_forwarder_writes_splunk_and_qradar_payloads(tmp_path: Path):
@@ -71,7 +77,10 @@ def test_multi_domain_gpo_policy_applies_with_partner_rejection():
     results = engine.apply_policy_dry_run(policy)
 
     assert policy.temporal_chain_seal
-    assert any(result["target_domain"] == "partner.arkhe.org" and result["values_rejected"] == 1 for result in results)
+    assert any(
+        result["target_domain"] == "partner.arkhe.org" and result["values_rejected"] == 1
+        for result in results
+    )
     assert engine.status()["applications"] == 4
 
 

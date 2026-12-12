@@ -23,29 +23,29 @@ O workflow de CI activo vive na raiz do repositório em
 
 ## 1. Escopo entregue (Fases 1–5)
 
-| Fase / Área | O que está entregue | Onde vive |
-| --- | --- | --- |
-| Fase 1 · Tokens | Arquitetura em duas camadas (primitivos + semânticos), dark-first, tema claro opt-in | `src/tokens/arkhe-tokens.css` |
-| Fase 1 · Tema Tailwind | Ligação via `@theme inline` (Tailwind v4, sem `tailwind.config.js`) | `src/tokens/arkhe-tokens.css` |
-| Fase 1 · Primitivos | `Button`, `Input`, `Badge`, `Card`, `IconButton` com variantes `cva` + `data-slot` e `cn()` | `src/components/primitives/`, `src/lib/cn.ts` |
-| Fase 1 · Storybook | Catálogo interactivo com `@storybook/addon-a11y` (`test: 'error'`) | `.storybook/` |
-| Fases 2–3 · Shell | `TopNav`, `SideNav`, `Chamber` e layout responsivo | `src/components/shell/` |
-| Fase 4 · App Web + WASM | Aplicação React + Vite (`index.html`, `vite.config.app.ts`), gestão de trust roots, verificação offline via `arkhe-verify-wasm` em Web Worker | `index.html`, `vite.config.app.ts`, `src/app/` |
-| Fase 5 · Casco Desktop | Aplicação Tauri v2 (`arkhe-ui-app`), comando nativo `inspect_gguf_model` sobre `arkhe-verify` e updater | [`src-tauri/README.md`](./src-tauri/README.md), `src-tauri/Cargo.toml` |
-| Testes & Lint | Vitest + jsdom (contraste WCAG, primitivos, shell, app e worker), Playwright e2e e Biome (`lint` / `format:check`) | `test/`, `src/app/`, `e2e/`, `biome.json` |
-| CI | Workflow na raiz com pins exactos de actions, build WASM, typecheck, unit+coverage e e2e | [`.github/workflows/arkhe-ui-ci.yml`](../.github/workflows/arkhe-ui-ci.yml) |
+| Fase / Área             | O que está entregue                                                                                                                           | Onde vive                                                                   |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| Fase 1 · Tokens         | Arquitetura em duas camadas (primitivos + semânticos), dark-first, tema claro opt-in                                                          | `src/tokens/arkhe-tokens.css`                                               |
+| Fase 1 · Tema Tailwind  | Ligação via `@theme inline` (Tailwind v4, sem `tailwind.config.js`)                                                                           | `src/tokens/arkhe-tokens.css`                                               |
+| Fase 1 · Primitivos     | `Button`, `Input`, `Badge`, `Card`, `IconButton` com variantes `cva` + `data-slot` e `cn()`                                                   | `src/components/primitives/`, `src/lib/cn.ts`                               |
+| Fase 1 · Storybook      | Catálogo interactivo com `@storybook/addon-a11y` (`test: 'error'`)                                                                            | `.storybook/`                                                               |
+| Fases 2–3 · Shell       | `TopNav`, `SideNav`, `Chamber` e layout responsivo                                                                                            | `src/components/shell/`                                                     |
+| Fase 4 · App Web + WASM | Aplicação React + Vite (`index.html`, `vite.config.app.ts`), gestão de trust roots, verificação offline via `arkhe-verify-wasm` em Web Worker | `index.html`, `vite.config.app.ts`, `src/app/`                              |
+| Fase 5 · Casco Desktop  | Aplicação Tauri v2 (`arkhe-ui-app`), comando nativo `inspect_gguf_model` sobre `arkhe-verify` e updater                                       | [`src-tauri/README.md`](./src-tauri/README.md), `src-tauri/Cargo.toml`      |
+| Testes & Lint           | Vitest + jsdom (contraste WCAG, primitivos, shell, app e worker), Playwright e2e e Biome (`lint` / `format:check`)                            | `test/`, `src/app/`, `e2e/`, `biome.json`                                   |
+| CI                      | Workflow na raiz com pins exactos de actions, build WASM, typecheck, unit+coverage e e2e                                                      | [`.github/workflows/arkhe-ui-ci.yml`](../.github/workflows/arkhe-ui-ci.yml) |
 
 ---
 
 ## 2. Requisitos
 
-| Ferramenta | Versão / Requisito |
-| --- | --- |
-| Node (CI) | `24.21.0` (LTS Krypton) |
-| Node (mínimo em `package.json`) | `>=22.22.2` (exigido por `jsdom@30.0.1`) |
-| npm | `11.x` |
-| Rust toolchain | `cargo` + alvo `wasm32-unknown-unknown` + `wasm-bindgen-cli` na mesma versão resolvida por `safe-core-monorepo/crates/arkhe-verify-wasm` |
-| Tauri v2 (apenas Fase 5 desktop) | Dependências nativas de desktop Tauri (ver [`src-tauri/README.md`](./src-tauri/README.md)) |
+| Ferramenta                       | Versão / Requisito                                                                                                                       |
+| -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| Node (CI)                        | `24.21.0` (LTS Krypton)                                                                                                                  |
+| Node (mínimo em `package.json`)  | `>=22.22.2` (exigido por `jsdom@30.0.1`)                                                                                                 |
+| npm                              | `11.x`                                                                                                                                   |
+| Rust toolchain                   | `cargo` + alvo `wasm32-unknown-unknown` + `wasm-bindgen-cli` na mesma versão resolvida por `safe-core-monorepo/crates/arkhe-verify-wasm` |
+| Tauri v2 (apenas Fase 5 desktop) | Dependências nativas de desktop Tauri (ver [`src-tauri/README.md`](./src-tauri/README.md))                                               |
 
 ---
 
@@ -73,7 +73,12 @@ e **não entra no git**, é obrigatório gerá-lo antes de correr `npm run dev:a
 ```bash
 npm run build:wasm           # salta o Cargo se pkg-web/ estiver actualizado
 npm run build:wasm -- --force # força recompilação limpa
+npm run build:wasm -- --prebuilt # força o uso do pacote pré-compilado verificado por SHA-256
 ```
+
+**Modo fallback sem Rust instalado:**
+
+Quando `cargo` não está presente no `PATH` (ou ao usar `--prebuilt` / `ARKHE_WASM_FORCE_PREBUILT=1`), [`scripts/ensure-wasm.mjs`](./scripts/ensure-wasm.mjs) baixa o tarball `pkg-web/` fixado em [`scripts/wasm-prebuilt.json`](./scripts/wasm-prebuilt.json), valida o digest SHA-256 (e o `SHA256SUMS` do release quando configurado) em modo fail-closed e só então extrai os arquivos em `safe-core-monorepo/crates/arkhe-verify-wasm/pkg-web/`. Qualquer divergência de checksum ou entrada de arquivo insegura aborta a extração com erro explícito.
 
 **Ou manualmente a partir da raiz de `safe-core-monorepo/` (conforme `src/app/verify-adapter.ts`):**
 

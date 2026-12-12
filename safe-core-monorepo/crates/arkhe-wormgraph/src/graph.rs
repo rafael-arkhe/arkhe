@@ -7,7 +7,7 @@ use arkhe_core::ArkheHash;
 use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::error::WormGraphError;
-use crate::types::{Edge, Entry, Node, WormEntry};
+use crate::types::{Edge, Entry, Node, TrustRoot, WormEntry};
 
 /// O `prev_hash` da primeira entrada de uma cadeia — sentinela de zeros.
 ///
@@ -118,6 +118,10 @@ pub struct WormGraph {
     node_index: HashMap<String, usize>,
     #[serde(skip)]
     mmr: arkhe_mmr::Mmr,
+    #[serde(skip)]
+    trust_root: TrustRoot,
+    #[serde(skip)]
+    allow_unsigned_legacy: bool,
 }
 
 impl PartialEq for WormGraph {
@@ -142,16 +146,59 @@ impl<'de> Deserialize<'de> for WormGraph {
 }
 
 impl WormGraph {
-    /// Cria um grafo vazio.
+    /// Cria um grafo vazio com trust root vazio (fail-closed: rejeita nós sem
+    /// assinatura e qualquer chave não fixada).
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// Cria um grafo vazio configurado com um [`TrustRoot`] fixado.
+    pub fn with_trust_root(trust_root: TrustRoot) -> Self {
+        Self {
+            trust_root,
+            ..Self::default()
+        }
+    }
+
+    /// Configura o [`TrustRoot`] fixado deste grafo (útil após desserialização
+    /// ou [`WormGraph::from_entries`]).
+    pub fn with_pinned_trust_root(mut self, trust_root: TrustRoot) -> Self {
+        self.trust_root = trust_root;
+        self
+    }
+
+    /// Atualiza o [`TrustRoot`] fixado deste grafo.
+    pub fn set_trust_root(&mut self, trust_root: TrustRoot) {
+        self.trust_root = trust_root;
+    }
+
+    /// Retorna o [`TrustRoot`] fixado configurado neste grafo.
+    pub fn trust_root(&self) -> &TrustRoot {
+        &self.trust_root
+    }
+
+    /// Modo explícito de compatibilidade apenas para fixtures/pontes legadas
+    /// que produzem nós sem assinatura (`signer: None`).
+    ///
+    /// Mesmo com este modo ativo, qualquer nó que carregue `signer: Some(...)`
+    /// continua sendo validado contra [`WormGraph::trust_root`].
+    pub fn allow_unsigned_legacy(mut self) -> Self {
+        self.allow_unsigned_legacy = true;
+        self
+    }
+
     /// Reconstroi um grafo a partir de entradas já existentes.
     ///
-    /// Não valida nada — chame [`WormGraph::verify_chain`] em seguida. Ver a
-    /// nota de integridade em [`WormGraph`].
+    /// Não valida nada — configure o trust root (se aplicável) e chame
+    /// [`WormGraph::verify_chain`] em seguida. Ver a nota de integridade em
+    /// [`WormGraph`].
     pub fn from_entries(entries: Vec<WormEntry>) -> Self {
+        Self::from_entries_with_trust_root(entries, TrustRoot::default())
+    }
+
+    /// Reconstroi um grafo a partir de entradas já existentes com um
+    /// [`TrustRoot`] fixado.
+    pub fn from_entries_with_trust_root(entries: Vec<WormEntry>, trust_root: TrustRoot) -> Self {
         let mut node_index = HashMap::new();
         let mut mmr = arkhe_mmr::Mmr::new();
         for (index, entry) in entries.iter().enumerate() {
@@ -164,7 +211,22 @@ impl WormGraph {
             entries,
             node_index,
             mmr,
+            trust_root,
+            allow_unsigned_legacy: false,
         }
+    }
+
+    fn verify_node_signer(&self, node: &Node) -> Result<(), WormGraphError> {
+        if node.signer.is_none() && self.allow_unsigned_legacy {
+            return Ok(());
+        }
+        if let Err(reason) = node.verify_signer(&self.trust_root) {
+            return Err(WormGraphError::InvalidNodeSignature {
+                id: node.id.clone(),
+                reason,
+            });
+        }
+        Ok(())
     }
 
     /// Anexa um nó e devolve o hash da nova entrada.
@@ -175,12 +237,7 @@ impl WormGraph {
         if self.has_node(&node.id) {
             return Err(WormGraphError::DuplicateNode(node.id));
         }
-        if let Err(reason) = node.verify_signer() {
-            return Err(WormGraphError::InvalidNodeSignature {
-                id: node.id,
-                reason,
-            });
-        }
+        self.verify_node_signer(&node)?;
         self.append(Entry::Node(node))
     }
 
@@ -308,12 +365,7 @@ impl WormGraph {
                 return Err(WormGraphError::HashMismatch { index: position });
             }
             if let Entry::Node(node) = &entry.entry {
-                if let Err(reason) = node.verify_signer() {
-                    return Err(WormGraphError::InvalidNodeSignature {
-                        id: node.id.clone(),
-                        reason,
-                    });
-                }
+                self.verify_node_signer(node)?;
             }
             expected_prev = entry.hash;
         }
@@ -471,10 +523,23 @@ mod tests {
         ed25519_dalek::SigningKey::from_bytes(&[seed; 32])
     }
 
+    fn sample_trust_root() -> TrustRoot {
+        TrustRoot::new()
+            .with_ed25519_verifying_key(&test_signing_key(1).verifying_key())
+            .with_ed25519_verifying_key(&test_signing_key(2).verifying_key())
+    }
+
+    fn signed_test_node(id: &str, node_type: &str, timestamp: u64) -> Node {
+        let sk = test_signing_key(1);
+        Node::new(id, node_type, timestamp)
+            .sign_ed25519("witness-a", &sk)
+            .expect("assina nó de teste")
+    }
+
     /// Grafo com dois nós e uma aresta entre eles — base da maioria dos
     /// testes de consulta e de cadeia.
     fn sample_graph() -> WormGraph {
-        let mut graph = WormGraph::new();
+        let mut graph = WormGraph::with_trust_root(sample_trust_root());
         let sk_a = test_signing_key(1);
         let sk_b = test_signing_key(2);
         let alpha = Node::new("alpha", "invariant.check", 1_000)
@@ -504,9 +569,9 @@ mod tests {
 
     #[test]
     fn first_entry_links_to_genesis() {
-        let mut graph = WormGraph::new();
+        let mut graph = WormGraph::with_trust_root(sample_trust_root());
         graph
-            .append_node(Node::new("alpha", "artifact", 1))
+            .append_node(signed_test_node("alpha", "artifact", 1))
             .expect("anexável");
         let first = &graph.entries()[0];
         assert_eq!(first.sequence, 0);
@@ -525,9 +590,9 @@ mod tests {
 
     #[test]
     fn append_returns_the_hash_of_the_stored_entry() {
-        let mut graph = WormGraph::new();
+        let mut graph = WormGraph::with_trust_root(sample_trust_root());
         let returned = graph
-            .append_node(Node::new("alpha", "artifact", 1))
+            .append_node(signed_test_node("alpha", "artifact", 1))
             .expect("anexável");
         assert_eq!(returned, graph.entries()[0].hash);
     }
@@ -568,12 +633,15 @@ mod tests {
 
     #[test]
     fn ingesting_node_with_forged_signature_is_rejected() {
-        let mut graph = WormGraph::new();
+        let sk_attacker = test_signing_key(3);
+        let mut graph = WormGraph::with_trust_root(
+            TrustRoot::new().with_ed25519_verifying_key(&sk_attacker.verifying_key()),
+        );
         let forged = Node::new("forged", "artifact", 1_000).with_signer_envelope(
             crate::types::SignerEnvelope {
                 key_id: "attacker".to_string(),
                 algorithm: crate::types::SignerAlgorithm::Ed25519,
-                public_key_hex: hex::encode(test_signing_key(3).verifying_key().to_bytes()),
+                public_key_hex: hex::encode(sk_attacker.verifying_key().to_bytes()),
                 signature_hex: "00".repeat(64),
             },
         );
@@ -581,6 +649,84 @@ mod tests {
             .append_node(forged)
             .expect_err("assinatura forjada deve ser rejeitada na ingestão");
         assert!(matches!(err, WormGraphError::InvalidNodeSignature { id, .. } if id == "forged"));
+    }
+
+    #[test]
+    fn unsigned_node_is_rejected_by_default() {
+        let mut graph = WormGraph::with_trust_root(sample_trust_root());
+        let err = graph
+            .append_node(Node::new("unsigned-default", "artifact", 1_000))
+            .expect_err("nó sem assinatura deve ser rejeitado por padrão");
+        assert!(matches!(
+            err,
+            WormGraphError::InvalidNodeSignature { id, .. } if id == "unsigned-default"
+        ));
+        assert!(graph.is_empty());
+    }
+
+    #[test]
+    fn node_signed_by_unpinned_key_or_empty_trust_root_is_rejected() {
+        let sk_untrusted = test_signing_key(99);
+        let node = Node::new("unpinned", "artifact", 1_000)
+            .sign_ed25519("rogue-witness", &sk_untrusted)
+            .expect("assina");
+
+        // Trust root vazio rejeita deterministicamente
+        let mut empty_graph = WormGraph::new();
+        let err_empty = empty_graph
+            .append_node(node.clone())
+            .expect_err("trust root vazio deve rejeitar toda assinatura");
+        assert!(matches!(
+            err_empty,
+            WormGraphError::InvalidNodeSignature { id, .. } if id == "unpinned"
+        ));
+
+        // Trust root populado sem a chave do signatário também rejeita
+        let mut pinned_graph = WormGraph::with_trust_root(sample_trust_root());
+        let err_unpinned = pinned_graph
+            .append_node(node)
+            .expect_err("chave fora do trust root deve ser rejeitada");
+        assert!(matches!(
+            err_unpinned,
+            WormGraphError::InvalidNodeSignature { id, .. } if id == "unpinned"
+        ));
+    }
+
+    #[test]
+    fn pinned_ed25519_and_ml_dsa_65_nodes_are_accepted_and_verified() {
+        let sk_ed = test_signing_key(42);
+        let (pk_pqc, sk_pqc) = fips204::ml_dsa_65::try_keygen().expect("keygen ml-dsa-65");
+        let trust_root = TrustRoot::new()
+            .with_ed25519_verifying_key(&sk_ed.verifying_key())
+            .with_ml_dsa_65_public_key(&pk_pqc);
+
+        let mut graph = WormGraph::with_trust_root(trust_root.clone());
+        let ed_node = Node::new("ed-1", "artifact", 1_000)
+            .sign_ed25519("ed-witness", &sk_ed)
+            .expect("assina ed25519");
+        let pqc_node = Node::new("pqc-1", "attestation", 2_000)
+            .sign_ml_dsa_65("pqc-witness", &pk_pqc, &sk_pqc)
+            .expect("assina ml-dsa-65");
+
+        graph.append_node(ed_node).expect("aceita Ed25519 fixado");
+        graph
+            .append_node(pqc_node)
+            .expect("aceita ML-DSA-65 fixado");
+        assert_eq!(graph.verify_chain(), Ok(()));
+
+        // Mesmo grafo verificado contra trust root vazio falha
+        let untrusted_rebuilt = WormGraph::from_entries(graph.entries().to_vec());
+        assert!(matches!(
+            untrusted_rebuilt.verify_chain(),
+            Err(WormGraphError::InvalidNodeSignature { .. })
+        ));
+        // E passa quando o trust root fixado é restaurado
+        assert_eq!(
+            untrusted_rebuilt
+                .with_pinned_trust_root(trust_root)
+                .verify_chain(),
+            Ok(())
+        );
     }
 
     #[test]
@@ -682,10 +828,10 @@ mod tests {
 
     #[test]
     fn query_by_signer_does_not_match_unsigned_nodes() {
-        let mut graph = WormGraph::new();
+        let mut graph = WormGraph::new().allow_unsigned_legacy();
         graph
             .append_node(Node::new("unsigned", "artifact", 1))
-            .expect("anexável");
+            .expect("anexável em modo legado explícito");
         assert_eq!(graph.nodes_by_signer("").count(), 0);
         assert!(graph.node("unsigned").expect("existe").signer.is_none());
     }
@@ -742,12 +888,12 @@ mod tests {
 
     #[test]
     fn duplicate_node_id_is_rejected() {
-        let mut graph = WormGraph::new();
+        let mut graph = WormGraph::with_trust_root(sample_trust_root());
         graph
-            .append_node(Node::new("alpha", "artifact", 1))
+            .append_node(signed_test_node("alpha", "artifact", 1))
             .expect("primeira inserção");
         assert_eq!(
-            graph.append_node(Node::new("alpha", "artifact", 2)),
+            graph.append_node(signed_test_node("alpha", "artifact", 2)),
             Err(WormGraphError::DuplicateNode("alpha".to_string()))
         );
         assert_eq!(graph.len(), 1);
@@ -755,9 +901,9 @@ mod tests {
 
     #[test]
     fn edge_with_unknown_endpoint_is_rejected() {
-        let mut graph = WormGraph::new();
+        let mut graph = WormGraph::with_trust_root(sample_trust_root());
         graph
-            .append_node(Node::new("alpha", "artifact", 1))
+            .append_node(signed_test_node("alpha", "artifact", 1))
             .expect("anexável");
 
         assert_eq!(
@@ -845,7 +991,9 @@ mod tests {
     fn graph_round_trips_through_json_and_still_verifies() {
         let graph = sample_graph();
         let json = serde_json::to_string(&graph).expect("serializa");
-        let restored: WormGraph = serde_json::from_str(&json).expect("desserializa");
+        let restored: WormGraph = serde_json::from_str::<WormGraph>(&json)
+            .expect("desserializa")
+            .with_pinned_trust_root(sample_trust_root());
         assert_eq!(restored, graph);
         assert_eq!(restored.verify_chain(), Ok(()));
     }
@@ -958,14 +1106,14 @@ mod tests {
 
     #[test]
     fn mmr_inclusion_and_consistency_proofs_work_and_survive_json_roundtrip() {
-        let mut graph = WormGraph::new();
+        let mut graph = WormGraph::with_trust_root(sample_trust_root());
         assert_eq!(graph.mmr_root(), arkhe_mmr::empty_root());
 
         let h0 = graph
-            .append_node(Node::new("n0", "artifact", 10))
+            .append_node(signed_test_node("n0", "artifact", 10))
             .expect("n0");
         let h1 = graph
-            .append_node(Node::new("n1", "artifact", 20))
+            .append_node(signed_test_node("n1", "artifact", 20))
             .expect("n1");
         let h2 = graph
             .append_edge(Edge::new("n0", "n1", "depends_on", 30))
@@ -973,20 +1121,17 @@ mod tests {
         let root_3 = graph.mmr_root();
 
         let h3 = graph
-            .append_node(Node::new("n2", "artifact", 40))
+            .append_node(signed_test_node("n2", "artifact", 40))
             .expect("n2");
         let h4 = graph
-            .append_node(Node::new("n3", "artifact", 50))
+            .append_node(signed_test_node("n3", "artifact", 50))
             .expect("n3");
         let root_5 = graph.mmr_root();
 
         for (idx, h) in [h0, h1, h2, h3, h4].iter().enumerate() {
             let proof = graph.mmr_inclusion_proof(idx).expect("prova");
             assert_eq!(proof.profile, arkhe_mmr::PROFILE_ID);
-            assert_eq!(
-                WormGraph::verify_mmr_inclusion(h, &proof, &root_5),
-                Ok(())
-            );
+            assert_eq!(WormGraph::verify_mmr_inclusion(h, &proof, &root_5), Ok(()));
         }
 
         let cons = graph.mmr_consistency_proof(3).expect("consistência");

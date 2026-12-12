@@ -1,7 +1,9 @@
 """Tests for Substrate 968 — Memory-Cathedral-Optimized."""
-import sys, pytest
+
+import sys
+
 sys.path.insert(0, "substrates/968-memory-cathedral-optimized")
-from memory_cathedral_optimized import MemoryCathedralOptimized, CacheAwareScheduler, PrefetchPlan, SchedulePolicy
+from memory_cathedral_optimized import CacheAwareScheduler, MemoryCathedralOptimized, SchedulePolicy
 
 
 class TestCacheAwareScheduler:
@@ -23,7 +25,8 @@ class TestCacheAwareScheduler:
 
     def test_schedule_round_robin(self):
         s = CacheAwareScheduler()
-        s.register_agent(1, 32); s.register_agent(2, 256)
+        s.register_agent(1, 32)
+        s.register_agent(2, 256)
         res = s.schedule(SchedulePolicy.ROUND_ROBIN)
         assert len(res) == 2
 
@@ -50,7 +53,9 @@ class TestMemoryCathedralOptimized:
 
     def test_generate_report(self):
         mco = MemoryCathedralOptimized()
-        r = mco.generate_report([{"id": 966, "working_set_kb": 2048, "access_pattern": "sequential"}])
+        r = mco.generate_report(
+            [{"id": 966, "working_set_kb": 2048, "access_pattern": "sequential"}]
+        )
         assert "Substrato 968" in r
         assert "966" in r
 

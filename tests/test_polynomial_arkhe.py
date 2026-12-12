@@ -1,5 +1,7 @@
 """Tests for Substrate 960 — Polynomial Arkhe."""
+
 import sys
+
 sys.path.insert(0, "substrates/960-arkhe-stack")
 import numpy as np
 from polynomial_arkhe import PolynomialArkhe, build_canonical_polynomial
