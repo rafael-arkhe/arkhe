@@ -23,6 +23,8 @@
     "build": "vite build",
     "preview": "vite preview",
     "build:wasm": "node scripts/ensure-wasm.mjs",
+    "build:wasm:local": "node scripts/ensure-wasm.mjs --local",
+    "package:wasm": "node scripts/package-wasm-artifact.mjs",
     "dev:app": "npm run build:wasm && npm run build && vite --config vite.config.app.ts",
     "build:app": "npm run build:wasm && npm run build && vite build --config vite.config.app.ts",
     "preview:app": "vite preview --config vite.config.app.ts",

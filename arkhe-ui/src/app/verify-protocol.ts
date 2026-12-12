@@ -9,11 +9,14 @@
 
 /** O relatório que `verify_attestation` devolve, já interpretado. */
 export interface AttestationReport {
+  suite?: 'v1-classic' | 'v2-pqc';
   ok: boolean;
   sha256: boolean;
   signature: boolean;
   inclusion: boolean;
   quorum: boolean;
+  consistency?: boolean | null;
+  set?: boolean | null;
   error: string | null;
 }
 
@@ -123,12 +126,19 @@ export type VerifyWorkerResponse =
  */
 export function parseReport(reportJson: string): AttestationReport {
   const value = JSON.parse(reportJson) as Partial<Record<keyof AttestationReport, unknown>>;
+  const suite =
+    value.suite === 'v1-classic' || value.suite === 'v2-pqc' ? value.suite : 'v1-classic';
+  const consistency = typeof value.consistency === 'boolean' ? value.consistency : null;
+  const set = typeof value.set === 'boolean' ? value.set : null;
   return {
+    suite,
     ok: value.ok === true,
     sha256: value.sha256 === true,
     signature: value.signature === true,
     inclusion: value.inclusion === true,
     quorum: value.quorum === true,
+    consistency,
+    set,
     error: typeof value.error === 'string' ? value.error : null,
   };
 }
