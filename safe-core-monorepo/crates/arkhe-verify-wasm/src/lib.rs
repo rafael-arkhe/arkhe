@@ -67,13 +67,11 @@ pub use attestation::{
     Attestation, AttestationConsistencyProof, AttestationReport, ATTESTATION_DOMAIN,
     ATTESTATION_DOMAIN_V2_PQC,
 };
-pub use blake3_hash::{
-    blake3_bytes, blake3_hex, verify_blake3_digest, verify_blake3_inner, BLAKE3_LEN,
-};
 pub use encoding::{TrustRoot, WitnessJson};
 pub use error::VerifyError;
 pub use hash::{
-    sha256_bytes, sha256_hex, verify_sha256_digest, verify_sha256_inner, Sha256Hasher, SHA256_LEN,
+    blake3_bytes, blake3_hex, sha256_bytes, sha256_hex, verify_blake3_digest, verify_blake3_inner,
+    verify_sha256_digest, verify_sha256_inner, Sha256Hasher, BLAKE3_LEN, SHA256_LEN,
 };
 pub use merkle::{merkle_root_from_leaves, verify_consistency_inner, verify_inclusion_inner};
 pub use mmr::{
@@ -88,6 +86,7 @@ pub use ovb::{
     OvbBundleSpec, OvbCheckReport, OvbMetadata, OvbPhaseReport, OvbPolicySpec, OvbReceiptSpec,
     OvbReceiptSummary, OvbVerificationReport,
 };
+pub use pqc::ML_DSA_65_SIG_LEN;
 pub use quorum::{
     check_witness_quorum_count, count_valid_witnesses, count_valid_witnesses_for_suite,
     verify_witness_quorum_for_suite_inner, verify_witness_quorum_inner, QUORUM_MIN,

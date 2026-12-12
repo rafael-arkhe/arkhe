@@ -14,18 +14,19 @@ var oracleAddr string
 
 func main() {
 	rootCmd := &cobra.Command{
-		Use:   "arkhe",
-		Short: "ARKHE Multiversal Orchestrator",
+		Use:          "arkhe-oracle",
+		Short:        "ARKHE Oracle gRPC orchestrator CLI",
+		Long:         "ARKHE Oracle gRPC orchestrator CLI for managing compute shards, reality portals, and ontological self-completion.",
+		SilenceUsage: true,
 		PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
-			if cmd.Name() == "help" || cmd.Name() == "completion" {
+			if cmd.Name() == "help" || cmd.Name() == "completion" || cmd.Name() == "self-complete" {
 				return nil
 			}
 			conn, err := grpc.Dial(oracleAddr,
 				grpc.WithTransportCredentials(insecure.NewCredentials()),
-				grpc.WithDefaultCallOptions(grpc.WaitForReady(true)),
 			)
 			if err != nil {
-				return fmt.Errorf("connect to oracle: %w", err)
+				return fmt.Errorf("connect to oracle (%s): %w — verify the oracle daemon is running and check --oracle", oracleAddr, err)
 			}
 			commands.InitClients(conn)
 			return nil

@@ -15,12 +15,14 @@ use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 use crate::cbor::{decode_canonical, encode_canonical, CborValue, MAX_CBOR_PAYLOAD_BYTES};
-use crate::encoding::{decode_fixed_hex, encode_hex, ML_DSA_65_PK_LEN};
+use crate::encoding::{decode_fixed_hex, encode_hex, TrustRoot};
 use crate::error::VerifyError;
+use crate::hash::{blake3_bytes, blake3_domain, blake3_hex, ct_eq_digest, BLAKE3_LEN};
 use crate::pqc::{
     deterministic_mldsa65_keypair, deterministic_mldsa65_sign, parse_mldsa65_public_key,
-    verify_mldsa65_inner, ML_DSA_65_PK_LEN, ML_DSA_65_SIG_LEN,
+    ML_DSA_65_PK_LEN, ML_DSA_65_SIG_LEN,
 };
+use crate::{verify_ml_dsa_65_with_key, ML_DSA_65_SIGNATURE_LEN};
 
 const OVB_MMR_LEAF_PREFIX: &[u8] = &[0x00];
 const OVB_MMR_NODE_PREFIX: &[u8] = &[0x01];

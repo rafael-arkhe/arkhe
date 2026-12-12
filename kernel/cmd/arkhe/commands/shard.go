@@ -2,7 +2,6 @@ package commands
 
 import (
 	"fmt"
-	"log"
 	"time"
 
 	pb "github.com/arkhe-os/arkhe/cmd/arkhe/api"
@@ -26,7 +25,7 @@ func shardCreateCmd() *cobra.Command {
 		Use:   "create <name>",
 		Short: "Create a new shard",
 		Args:  cobra.ExactArgs(1),
-		Run:   shardCreateRun,
+		RunE:  shardCreateRun,
 	}
 	cmd.Flags().String("motor", "continental-mind", "motor type")
 	cmd.Flags().String("substrate", "9001", "substrate ID")
@@ -34,7 +33,7 @@ func shardCreateCmd() *cobra.Command {
 	return cmd
 }
 
-func shardCreateRun(cmd *cobra.Command, args []string) {
+func shardCreateRun(cmd *cobra.Command, args []string) error {
 	name := args[0]
 	motor, _ := cmd.Flags().GetString("motor")
 	substrate, _ := cmd.Flags().GetString("substrate")
@@ -50,35 +49,39 @@ func shardCreateRun(cmd *cobra.Command, args []string) {
 		Labels:      map[string]string{"name": name},
 	})
 	if err != nil {
-		log.Fatalf("CreateShard: %v", err)
+		return wrapOracleError(cmd, "CreateShard", err)
 	}
-	fmt.Printf("Shard %s created\n", resp.ShardId)
-	fmt.Printf("  Substrate: %s\n", resp.SubstrateId)
-	fmt.Printf("  Motor:     %s\n", resp.Motor)
-	fmt.Printf("  Status:    %s\n", resp.Status)
-	fmt.Printf("  Endpoint:  %s\n", resp.Endpoint)
+	out := cmd.OutOrStdout()
+	fmt.Fprintf(out, "Shard %s created\n", resp.ShardId)
+	fmt.Fprintf(out, "  Substrate: %s\n", resp.SubstrateId)
+	fmt.Fprintf(out, "  Motor:     %s\n", resp.Motor)
+	fmt.Fprintf(out, "  Status:    %s\n", resp.Status)
+	fmt.Fprintf(out, "  Endpoint:  %s\n", resp.Endpoint)
+	return nil
 }
 
 func shardListCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "list",
 		Short: "List all shards",
-		Run: func(cmd *cobra.Command, args []string) {
+		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx, cancel := contextTimeout(10 * time.Second)
 			defer cancel()
 
 			resp, err := ShardClient.ListShards(ctx, &pb.ListShardsRequest{})
 			if err != nil {
-				log.Fatalf("ListShards: %v", err)
+				return wrapOracleError(cmd, "ListShards", err)
 			}
+			out := cmd.OutOrStdout()
 			if len(resp.Shards) == 0 {
-				fmt.Println("No shards.")
-				return
+				fmt.Fprintln(out, "No shards.")
+				return nil
 			}
-			fmt.Printf("%-36s %-12s %-20s %-12s %s\n", "SHARD ID", "STATUS", "MOTOR", "SUBSTRATE", "ENDPOINT")
+			fmt.Fprintf(out, "%-36s %-12s %-20s %-12s %s\n", "SHARD ID", "STATUS", "MOTOR", "SUBSTRATE", "ENDPOINT")
 			for _, s := range resp.Shards {
-				fmt.Printf("%-36s %-12s %-20s %-12s %s\n", s.ShardId, s.Status, s.Motor, s.SubstrateId, s.Endpoint)
+				fmt.Fprintf(out, "%-36s %-12s %-20s %-12s %s\n", s.ShardId, s.Status, s.Motor, s.SubstrateId, s.Endpoint)
 			}
+			return nil
 		},
 	}
 }
@@ -88,15 +91,16 @@ func shardDestroyCmd() *cobra.Command {
 		Use:   "destroy <shard-id>",
 		Short: "Destroy a shard",
 		Args:  cobra.ExactArgs(1),
-		Run: func(cmd *cobra.Command, args []string) {
+		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx, cancel := contextTimeout(30 * time.Second)
 			defer cancel()
 
 			_, err := ShardClient.DestroyShard(ctx, &pb.DestroyShardRequest{ShardId: args[0]})
 			if err != nil {
-				log.Fatalf("DestroyShard: %v", err)
+				return wrapOracleError(cmd, "DestroyShard", err)
 			}
-			fmt.Printf("Shard %s destroyed\n", args[0])
+			fmt.Fprintf(cmd.OutOrStdout(), "Shard %s destroyed\n", args[0])
+			return nil
 		},
 	}
 }
@@ -106,18 +110,20 @@ func shardStatusCmd() *cobra.Command {
 		Use:   "status <shard-id>",
 		Short: "Get shard health and coherence",
 		Args:  cobra.ExactArgs(1),
-		Run: func(cmd *cobra.Command, args []string) {
+		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx, cancel := contextTimeout(10 * time.Second)
 			defer cancel()
 
 			resp, err := ShardClient.GetShardStatus(ctx, &pb.GetShardStatusRequest{ShardId: args[0]})
 			if err != nil {
-				log.Fatalf("GetShardStatus: %v", err)
+				return wrapOracleError(cmd, "GetShardStatus", err)
 			}
-			fmt.Printf("Shard:    %s\n", resp.ShardId)
-			fmt.Printf("Status:   %s\n", resp.Status)
-			fmt.Printf("Uptime:   %ds\n", resp.UptimeSeconds)
-			fmt.Printf("\u03bb\u2082:     %.4f\n", resp.Coherence)
+			out := cmd.OutOrStdout()
+			fmt.Fprintf(out, "Shard:    %s\n", resp.ShardId)
+			fmt.Fprintf(out, "Status:   %s\n", resp.Status)
+			fmt.Fprintf(out, "Uptime:   %ds\n", resp.UptimeSeconds)
+			fmt.Fprintf(out, "\u03bb\u2082:     %.4f\n", resp.Coherence)
+			return nil
 		},
 	}
 }

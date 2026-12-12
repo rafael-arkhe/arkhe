@@ -57,9 +57,9 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::blake3_hash::{blake3_bytes, blake3_hex, verify_blake3_digest};
 use crate::encoding::{decode_base64, decode_fixed_hex, decode_hex, TrustRoot, WitnessJson};
 use crate::error::VerifyError;
+use crate::hash::{blake3_bytes, blake3_hex, verify_blake3_digest};
 use crate::hash::{sha256_bytes, sha256_hex, verify_sha256_digest, SHA256_LEN};
 use crate::merkle::{verify_consistency_inner, verify_inclusion_inner};
 use crate::quorum::{count_valid_witnesses_for_suite, verify_witness_quorum_for_suite_inner};
