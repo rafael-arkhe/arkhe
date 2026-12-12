@@ -2,9 +2,7 @@
 //! `arkhe-verify-primitives` versioned multi-suite envelopes.
 
 use arkhe_verify_primitives::{
-    blake3_bytes, decode_and_verify_receipt_envelope, verify_receipt_envelope, EnvelopeError,
-    Fips204Context, MmrProofRef, ReceiptEnvelope, SuiteId, SuitePolicy,
-    RECEIPT_ENVELOPE_VERSION_V1,
+    blake3_bytes, Fips204Context, MmrProofRef, ReceiptEnvelope, SuiteId,
 };
 
 const GOLDEN_PAYLOAD: &[u8] = b"arkhe-cross-repo-golden-receipt-v1";
@@ -39,9 +37,17 @@ fn golden_canonical_digest_binds_suite_id_deterministically() {
     assert_ne!(env44.canonical_digest(), env_ed.canonical_digest());
 }
 
-#[cfg(all(feature = "ml-dsa-65", feature = "ml-dsa-44", feature = "ed25519-legacy"))]
+#[cfg(all(
+    feature = "ml-dsa-65",
+    feature = "ml-dsa-44",
+    feature = "ed25519-legacy"
+))]
 #[test]
 fn golden_matrix_verifies_all_suites_and_blocks_downgrade() {
+    use arkhe_verify_primitives::{
+        decode_and_verify_receipt_envelope, verify_receipt_envelope, EnvelopeError, SuitePolicy,
+        RECEIPT_ENVELOPE_VERSION_V1,
+    };
     use ed25519_dalek::{Signer, SigningKey};
 
     let payload_digest = blake3_bytes(GOLDEN_PAYLOAD);

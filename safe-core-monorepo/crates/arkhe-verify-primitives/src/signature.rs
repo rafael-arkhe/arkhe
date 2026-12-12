@@ -3,12 +3,12 @@
 
 use std::fmt;
 
+#[cfg(any(feature = "ml-dsa-44", feature = "ml-dsa-65"))]
+use arkhe_pqc_core::PqcError;
 #[cfg(feature = "ml-dsa-44")]
 use arkhe_pqc_core::{MlDsa44PublicKey, ML_DSA_44_PK_LEN, ML_DSA_44_SIG_LEN};
 #[cfg(feature = "ml-dsa-65")]
 use arkhe_pqc_core::{MlDsa65PublicKey, ML_DSA_65_PK_LEN, ML_DSA_65_SIG_LEN};
-#[cfg(any(feature = "ml-dsa-44", feature = "ml-dsa-65"))]
-use arkhe_pqc_core::PqcError;
 use ed25519_dalek::{Signature, VerifyingKey};
 
 /// Length of an Ed25519 public key in bytes.
