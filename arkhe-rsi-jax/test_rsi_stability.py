@@ -107,10 +107,16 @@ def test_abort_on_nan_grads_mid_run_preserves_last_valid_state(mod, monkeypatch)
     assert len(hist["S"]) == 2
     assert len(hist["states"]) == 2
     last_state = hist["states"][-1]
-    assert mod._all_finite((
-        last_state.B, last_state.W1, last_state.b1,
-        last_state.W2, last_state.b2, last_state.Lambda,
-    ))
+    assert mod._all_finite(
+        (
+            last_state.B,
+            last_state.W1,
+            last_state.b1,
+            last_state.W2,
+            last_state.b2,
+            last_state.Lambda,
+        )
+    )
 
 
 # ==============================================================================
@@ -138,13 +144,27 @@ def test_weight_decay_and_norm_caps_for_2d_and_1d_params(mod, optimizer):
     if optimizer == "adam":
         st = mod.adam_init(params)
         new_params, _ = mod.adam_update(
-            params, zero_grads, st, lr=0.1, weight_decay=0.1,
-            max_weight_norm=5.0, max_spectral_norm=2.5, max_1d_rms=1.0)
+            params,
+            zero_grads,
+            st,
+            lr=0.1,
+            weight_decay=0.1,
+            max_weight_norm=5.0,
+            max_spectral_norm=2.5,
+            max_1d_rms=1.0,
+        )
     else:
         st = mod.sgd_init(params)
         new_params, _ = mod.sgd_update(
-            params, zero_grads, st, lr=0.1, weight_decay=0.1,
-            max_weight_norm=5.0, max_spectral_norm=2.5, max_1d_rms=1.0)
+            params,
+            zero_grads,
+            st,
+            lr=0.1,
+            weight_decay=0.1,
+            max_weight_norm=5.0,
+            max_spectral_norm=2.5,
+            max_1d_rms=1.0,
+        )
 
     nB, nW1, nb1, nW2, nb2, nLambda = new_params
     # All 2D matrices respect both spectral cap (2.5) and Frobenius cap (5.0)
@@ -178,7 +198,11 @@ def test_disabled_caps_do_not_divide_by_zero_or_nan(mod, disabled_val):
     zero_grads = jax.tree_util.tree_map(jnp.zeros_like, zeros)
     st = mod.adam_init(zeros)
     new_params, _ = mod.adam_update(
-        zeros, zero_grads, st, lr=0.1, weight_decay=0.0,
+        zeros,
+        zero_grads,
+        st,
+        lr=0.1,
+        weight_decay=0.0,
         max_weight_norm=disabled_val,
         max_spectral_norm=disabled_val,
         max_1d_rms=disabled_val,
@@ -238,8 +262,7 @@ def test_80_steps_bounded_norms_and_nonzero_sech2(mod, mode, optimizer):
         )
 
     l1_sech2, l2_sech2 = _layer_sech2(final)
-    for layer_name, sech2 in (("Layer 1", np.asarray(l1_sech2)),
-                              ("Layer 2", np.asarray(l2_sech2))):
+    for layer_name, sech2 in (("Layer 1", np.asarray(l1_sech2)), ("Layer 2", np.asarray(l2_sech2))):
         assert np.all(np.isfinite(sech2))
         assert float(np.mean(sech2)) > 0.05, (
             f"{layer_name} sech^2 collapsed to {float(np.mean(sech2)):.3e}"
@@ -279,8 +302,7 @@ def test_dim32_high_lr_bounded_norms_and_active_tanh(mod, mode, optimizer):
         assert _rms_norm(vec) <= mod.DEFAULT_MAX_1D_RMS + 1e-4
 
     l1_sech2, l2_sech2 = _layer_sech2(final)
-    for layer_name, sech2 in (("Layer 1", np.asarray(l1_sech2)),
-                              ("Layer 2", np.asarray(l2_sech2))):
+    for layer_name, sech2 in (("Layer 1", np.asarray(l1_sech2)), ("Layer 2", np.asarray(l2_sech2))):
         assert np.all(np.isfinite(sech2))
         assert float(np.mean(sech2)) > 0.05, (
             f"{layer_name} sech^2 collapsed at dim=32 lr=0.1: {float(np.mean(sech2)):.3e}"
@@ -369,18 +391,35 @@ def test_entropy_fallback_when_n_samples_ge_dim(mod):
     params = (state.B, state.W1, state.b1, state.W2, state.b2, state.Lambda)
 
     rho = mod.density_matrix(
-        state.Lambda, state.B, state.W1, state.b1, state.W2, state.b2,
-        mod.FIXED_ENSEMBLE_KEY, n_samples=n_samples)
+        state.Lambda,
+        state.B,
+        state.W1,
+        state.b1,
+        state.W2,
+        state.b2,
+        mod.FIXED_ENSEMBLE_KEY,
+        n_samples=n_samples,
+    )
     S_rho = float(mod.von_neumann_entropy(rho))
-    S_ens = float(mod.entropy_from_ensemble(
-        state.Lambda, state.B, state.W1, state.b1, state.W2, state.b2,
-        mod.FIXED_ENSEMBLE_KEY, n_samples=n_samples))
+    S_ens = float(
+        mod.entropy_from_ensemble(
+            state.Lambda,
+            state.B,
+            state.W1,
+            state.b1,
+            state.W2,
+            state.b2,
+            mod.FIXED_ENSEMBLE_KEY,
+            n_samples=n_samples,
+        )
+    )
     assert np.isclose(S_ens, S_rho, atol=1e-6)
 
     def _ent(p):
         B, W1, b1, W2, b2, Lambda = p
         return mod.entropy_from_ensemble(
-            Lambda, B, W1, b1, W2, b2, mod.FIXED_ENSEMBLE_KEY, n_samples=n_samples)
+            Lambda, B, W1, b1, W2, b2, mod.FIXED_ENSEMBLE_KEY, n_samples=n_samples
+        )
 
     val, grads = value_and_grad(_ent)(params)
     assert bool(jnp.isfinite(val))
@@ -401,11 +440,11 @@ def test_v3_0_dual_gram_parity_and_finite_rank_deficient_grads():
     params = (state.B, state.W1, state.b1, state.W2, state.b2, state.Lambda)
 
     rho = v30.density_matrix(
-        state.Lambda, state.B, state.W1, state.b1, state.W2, state.b2,
-        ens_key, n_samples=n_samples)
+        state.Lambda, state.B, state.W1, state.b1, state.W2, state.b2, ens_key, n_samples=n_samples
+    )
     G = v30.gram_matrix(
-        state.Lambda, state.B, state.W1, state.b1, state.W2, state.b2,
-        ens_key, n_samples=n_samples)
+        state.Lambda, state.B, state.W1, state.b1, state.W2, state.b2, ens_key, n_samples=n_samples
+    )
 
     assert rho.shape == (dim, dim)
     assert G.shape == (n_samples, n_samples)
@@ -417,9 +456,18 @@ def test_v3_0_dual_gram_parity_and_finite_rank_deficient_grads():
 
     S_rho = float(v30.von_neumann_entropy(rho))
     S_G = float(v30.von_neumann_entropy(G))
-    S_ens = float(v30.entropy_from_ensemble(
-        state.Lambda, state.B, state.W1, state.b1, state.W2, state.b2,
-        ens_key, n_samples=n_samples))
+    S_ens = float(
+        v30.entropy_from_ensemble(
+            state.Lambda,
+            state.B,
+            state.W1,
+            state.b1,
+            state.W2,
+            state.b2,
+            ens_key,
+            n_samples=n_samples,
+        )
+    )
     S_sharp = float(v30.sharpness(state, ens_key, n_samples=n_samples))
     assert np.isclose(S_rho, S_G, atol=1e-5)
     assert np.isclose(S_ens, S_G, atol=1e-6)
@@ -438,12 +486,28 @@ def test_v3_0_dual_gram_parity_and_finite_rank_deficient_grads():
     # Fallback when n_samples >= dim uses d x d density matrix
     state_small = v30.RSIState(dim=12, key=key)
     rho_small = v30.density_matrix(
-        state_small.Lambda, state_small.B, state_small.W1, state_small.b1,
-        state_small.W2, state_small.b2, ens_key, n_samples=20)
+        state_small.Lambda,
+        state_small.B,
+        state_small.W1,
+        state_small.b1,
+        state_small.W2,
+        state_small.b2,
+        ens_key,
+        n_samples=20,
+    )
     S_rho_small = float(v30.von_neumann_entropy(rho_small))
-    S_ens_small = float(v30.entropy_from_ensemble(
-        state_small.Lambda, state_small.B, state_small.W1, state_small.b1,
-        state_small.W2, state_small.b2, ens_key, n_samples=20))
+    S_ens_small = float(
+        v30.entropy_from_ensemble(
+            state_small.Lambda,
+            state_small.B,
+            state_small.W1,
+            state_small.b1,
+            state_small.W2,
+            state_small.b2,
+            ens_key,
+            n_samples=20,
+        )
+    )
     assert np.isclose(S_ens_small, S_rho_small, atol=1e-6)
 
 
@@ -453,14 +517,21 @@ def test_v3_0_nan_rollback_at_extreme_eta_preserves_initial_state():
     state = v30.RSIState(dim=16, key=k_init)
 
     new_state, S_hist, g_hist = v30.train_min_entropy(
-        state, k_train, eta=1e38, steps=5, n_samples=8, eval_key=k_eval)
+        state, k_train, eta=1e38, steps=5, n_samples=8, eval_key=k_eval
+    )
 
     assert len(S_hist) == 0
     assert len(g_hist) == 0
-    assert v30._all_finite((
-        new_state.B, new_state.W1, new_state.b1,
-        new_state.W2, new_state.b2, new_state.Lambda,
-    ))
+    assert v30._all_finite(
+        (
+            new_state.B,
+            new_state.W1,
+            new_state.b1,
+            new_state.W2,
+            new_state.b2,
+            new_state.Lambda,
+        )
+    )
     assert np.allclose(np.asarray(new_state.B), np.asarray(state.B))
     assert np.allclose(np.asarray(new_state.W1), np.asarray(state.W1))
     assert np.allclose(np.asarray(new_state.Lambda), np.asarray(state.Lambda))
@@ -484,15 +555,22 @@ def test_v3_0_nan_rollback_mid_run_preserves_last_valid_state(monkeypatch):
 
     monkeypatch.setattr(v30, "_train_step", _patched_step)
     new_state, S_hist, g_hist = v30.train_min_entropy(
-        state, k_train, eta=0.5, steps=6, n_samples=8, eval_key=k_eval)
+        state, k_train, eta=0.5, steps=6, n_samples=8, eval_key=k_eval
+    )
 
     assert len(S_hist) == 2
     assert len(g_hist) == 2
     assert np.all(np.isfinite(np.asarray(S_hist)))
     assert np.all(np.isfinite(np.asarray(g_hist)))
-    assert v30._all_finite((
-        new_state.B, new_state.W1, new_state.b1,
-        new_state.W2, new_state.b2, new_state.Lambda,
-    ))
+    assert v30._all_finite(
+        (
+            new_state.B,
+            new_state.W1,
+            new_state.b1,
+            new_state.W2,
+            new_state.b2,
+            new_state.Lambda,
+        )
+    )
     # Must have progressed past initial state before rolling back step 3
     assert not np.allclose(np.asarray(new_state.W1), np.asarray(state.W1))

@@ -53,10 +53,10 @@ except Exception as _e:  # pragma: no cover - ambiente sem matplotlib
 # ==============================================================================
 # CONFIGURACAO
 # ==============================================================================
-DIM = 127          # dimensao do espaco de Hilbert
-ENSEMBLE_N = 64    # tamanho do ensemble (controla o rank maximo de rho)
+DIM = 127  # dimensao do espaco de Hilbert
+ENSEMBLE_N = 64  # tamanho do ensemble (controla o rank maximo de rho)
 SEED = 42
-PERT = 0.5         # escala da perturbacao de (I,J) em torno de Lambda
+PERT = 0.5  # escala da perturbacao de (I,J) em torno de Lambda
 DEFAULT_WEIGHT_DECAY = 1e-2
 DEFAULT_MAX_WEIGHT_NORM = 25.0
 DEFAULT_MAX_SPECTRAL_NORM = 2.5
@@ -173,8 +173,7 @@ def _normalized_membrane(Lambda, B, W1, b1, W2, b2, key):
     return M / jnp.sqrt(jnp.dot(M, M) + 1e-10)
 
 
-def _normalized_membrane_batch(Lambda, B, W1, b1, W2, b2, key,
-                               n_samples=ENSEMBLE_N):
+def _normalized_membrane_batch(Lambda, B, W1, b1, W2, b2, key, n_samples=ENSEMBLE_N):
     """Constroi matriz U de forma (N, d) com linhas M_k / sqrt(||M_k||^2 + 1e-10)."""
     keys = random.split(key, n_samples)
     return vmap(lambda k: _normalized_membrane(Lambda, B, W1, b1, W2, b2, k))(keys)
@@ -187,22 +186,21 @@ def density_matrix(Lambda, B, W1, b1, W2, b2, key, n_samples=ENSEMBLE_N):
     Mistura de ensemble -> estado misto genuino (rank <= N), permitindo
     S(rho) > 0 sem hacks. Deterministica dada `key` (fix #3).
     """
-    U = _normalized_membrane_batch(Lambda, B, W1, b1, W2, b2, key,
-                                   n_samples=n_samples)
+    U = _normalized_membrane_batch(Lambda, B, W1, b1, W2, b2, key, n_samples=n_samples)
     rho = U.T @ U
-    rho = (rho + rho.T) / 2                     # simetrizacao numerica
-    rho = rho / (jnp.trace(rho) + 1e-10)        # normalizacao do traco
+    rho = (rho + rho.T) / 2  # simetrizacao numerica
+    rho = rho / (jnp.trace(rho) + 1e-10)  # normalizacao do traco
     return rho
 
 
 @partial(jax.jit, static_argnames=("n_samples",))
 def gram_matrix(Lambda, B, W1, b1, W2, b2, key, n_samples=ENSEMBLE_N):
     """Matriz de Gram dual G = (U @ U.T) / (Tr(U @ U.T) + 1e-10) de forma (N, N)."""
-    U = _normalized_membrane_batch(Lambda, B, W1, b1, W2, b2, key,
-                                   n_samples=n_samples)
+    U = _normalized_membrane_batch(Lambda, B, W1, b1, W2, b2, key, n_samples=n_samples)
     G = U @ U.T
     G = (G + G.T) / 2
     return G / (jnp.trace(G) + 1e-10)
+
 
 # ==============================================================================
 # METRICAS QUANTICAS
@@ -217,8 +215,7 @@ def von_neumann_entropy(rho):
     return -jnp.sum(jnp.where(mask, ev_safe * jnp.log(ev_safe), 0.0))
 
 
-def entropy_from_ensemble(Lambda, B, W1, b1, W2, b2, key,
-                          n_samples=ENSEMBLE_N):
+def entropy_from_ensemble(Lambda, B, W1, b1, W2, b2, key, n_samples=ENSEMBLE_N):
     """Calcula S(rho) via matriz de Gram dual (N x N) quando N < dim."""
     dim = Lambda.shape[0]
     if n_samples < dim:
@@ -247,8 +244,9 @@ def sharpness(state, key, n_samples=ENSEMBLE_N):
 
     Diferenciavel em relacao a todos os parametros via JAX autodiff.
     """
-    return entropy_from_ensemble(state.Lambda, state.B, state.W1, state.b1,
-                                 state.W2, state.b2, key, n_samples=n_samples)
+    return entropy_from_ensemble(
+        state.Lambda, state.B, state.W1, state.b1, state.W2, state.b2, key, n_samples=n_samples
+    )
 
 
 def sharpness_of_W1(W1_flat, state, key):
@@ -298,19 +296,16 @@ _PARAM_NAMES = ("B", "W1", "b1", "W2", "b2", "Lambda")
 @partial(jax.jit, static_argnames=("n_samples",))
 def _entropy_loss(params, ens_key, n_samples):
     B, W1, b1, W2, b2, Lambda = params
-    return entropy_from_ensemble(Lambda, B, W1, b1, W2, b2, ens_key,
-                                 n_samples=n_samples)
+    return entropy_from_ensemble(Lambda, B, W1, b1, W2, b2, ens_key, n_samples=n_samples)
 
 
 # value_and_grad diferencia em relacao ao PRIMEIRO argumento (o tuple params).
-_entropy_vg = jax.jit(jax.value_and_grad(_entropy_loss),
-                      static_argnames=("n_samples",))
+_entropy_vg = jax.jit(jax.value_and_grad(_entropy_loss), static_argnames=("n_samples",))
 
 
 def _all_finite(pytree):
     """Retorna True se todos os elementos de todas as folhas forem finitos."""
-    return all(bool(jnp.all(jnp.isfinite(x)))
-               for x in jax.tree_util.tree_leaves(pytree))
+    return all(bool(jnp.all(jnp.isfinite(x))) for x in jax.tree_util.tree_leaves(pytree))
 
 
 def _cap_param_norm(p, max_weight_norm, max_spectral_norm, max_1d_rms):
@@ -349,14 +344,29 @@ def _global_norm(pytree):
     return jnp.sqrt(sum(jnp.vdot(x, x).real for x in leaves))
 
 
-@partial(jax.jit, static_argnames=("n_samples", "eta", "clip",
-                                   "weight_decay", "max_weight_norm",
-                                   "max_spectral_norm", "max_1d_rms"))
-def _train_step(params, ens_key, eta, n_samples, clip,
-                weight_decay=DEFAULT_WEIGHT_DECAY,
-                max_weight_norm=DEFAULT_MAX_WEIGHT_NORM,
-                max_spectral_norm=DEFAULT_MAX_SPECTRAL_NORM,
-                max_1d_rms=DEFAULT_MAX_1D_RMS):
+@partial(
+    jax.jit,
+    static_argnames=(
+        "n_samples",
+        "eta",
+        "clip",
+        "weight_decay",
+        "max_weight_norm",
+        "max_spectral_norm",
+        "max_1d_rms",
+    ),
+)
+def _train_step(
+    params,
+    ens_key,
+    eta,
+    n_samples,
+    clip,
+    weight_decay=DEFAULT_WEIGHT_DECAY,
+    max_weight_norm=DEFAULT_MAX_WEIGHT_NORM,
+    max_spectral_norm=DEFAULT_MAX_SPECTRAL_NORM,
+    max_1d_rms=DEFAULT_MAX_1D_RMS,
+):
     """Um passo de SGD com clipping de norma global, weight decay e tetos de norma."""
     S, grads = _entropy_vg(params, ens_key, n_samples)
     gnorm = _global_norm(grads)
@@ -364,19 +374,28 @@ def _train_step(params, ens_key, eta, n_samples, clip,
     cand_params = tuple(
         _cap_param_norm(
             p - eta * (scale * g + weight_decay * p),
-            max_weight_norm, max_spectral_norm, max_1d_rms,
+            max_weight_norm,
+            max_spectral_norm,
+            max_1d_rms,
         )
         for p, g in zip(params, grads)
     )
     return cand_params, S, grads, gnorm
 
 
-def train_min_entropy(state, ens_key, eta=0.5, steps=80,
-                      n_samples=ENSEMBLE_N, clip=10.0, eval_key=None,
-                      weight_decay=DEFAULT_WEIGHT_DECAY,
-                      max_weight_norm=DEFAULT_MAX_WEIGHT_NORM,
-                      max_spectral_norm=DEFAULT_MAX_SPECTRAL_NORM,
-                      max_1d_rms=DEFAULT_MAX_1D_RMS):
+def train_min_entropy(
+    state,
+    ens_key,
+    eta=0.5,
+    steps=80,
+    n_samples=ENSEMBLE_N,
+    clip=10.0,
+    eval_key=None,
+    weight_decay=DEFAULT_WEIGHT_DECAY,
+    max_weight_norm=DEFAULT_MAX_WEIGHT_NORM,
+    max_spectral_norm=DEFAULT_MAX_SPECTRAL_NORM,
+    max_1d_rms=DEFAULT_MAX_1D_RMS,
+):
     """Minimiza S(rho) por SGD em TODOS os parametros, com chave de ensemble
     FIXA de treino. Se `eval_key` for fornecido (disjunto de `ens_key`),
     registra o historico de S(rho) avaliado na chave held-out.
@@ -386,20 +405,21 @@ def train_min_entropy(state, ens_key, eta=0.5, steps=80,
     S_hist, g_hist = [], []
     for _ in range(steps):
         cand_params, S, grads, gnorm = _train_step(
-            params, ens_key, eta, n_samples, clip,
+            params,
+            ens_key,
+            eta,
+            n_samples,
+            clip,
             weight_decay=weight_decay,
             max_weight_norm=max_weight_norm,
             max_spectral_norm=max_spectral_norm,
             max_1d_rms=max_1d_rms,
         )
-        if not (bool(jnp.isfinite(S))
-                and _all_finite(grads)
-                and _all_finite(cand_params)):
+        if not (bool(jnp.isfinite(S)) and _all_finite(grads) and _all_finite(cand_params)):
             break
         if eval_key is not None:
             B, W1, b1, W2, b2, Lambda = cand_params
-            S_eval = entropy_from_ensemble(Lambda, B, W1, b1, W2, b2, eval_key,
-                                           n_samples=n_samples)
+            S_eval = entropy_from_ensemble(Lambda, B, W1, b1, W2, b2, eval_key, n_samples=n_samples)
             if not bool(jnp.isfinite(S_eval)):
                 break
             S_logged = S_eval

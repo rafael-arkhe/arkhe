@@ -307,18 +307,28 @@ def _cap_param_norm(p, max_weight_norm, max_spectral_norm, max_1d_rms):
     return p
 
 
-@partial(jit, static_argnames=("beta1", "beta2", "eps", "max_weight_norm",
-                               "max_spectral_norm", "max_1d_rms"))
-def adam_update(params, grads, st, lr, beta1=0.9, beta2=0.999, eps=1e-8,
-                weight_decay=DEFAULT_WEIGHT_DECAY,
-                max_weight_norm=DEFAULT_MAX_WEIGHT_NORM,
-                max_spectral_norm=DEFAULT_MAX_SPECTRAL_NORM,
-                max_1d_rms=DEFAULT_MAX_1D_RMS):
+@partial(
+    jit,
+    static_argnames=("beta1", "beta2", "eps", "max_weight_norm", "max_spectral_norm", "max_1d_rms"),
+)
+def adam_update(
+    params,
+    grads,
+    st,
+    lr,
+    beta1=0.9,
+    beta2=0.999,
+    eps=1e-8,
+    weight_decay=DEFAULT_WEIGHT_DECAY,
+    max_weight_norm=DEFAULT_MAX_WEIGHT_NORM,
+    max_spectral_norm=DEFAULT_MAX_SPECTRAL_NORM,
+    max_1d_rms=DEFAULT_MAX_1D_RMS,
+):
     """AdamW com weight decay desacoplado e tetos de norma espectral, Frobenius e RMS 1D."""
     t = st.t + 1
     m = jax.tree_util.tree_map(lambda m, g: beta1 * m + (1 - beta1) * g, st.m, grads)
     v = jax.tree_util.tree_map(lambda v, g: beta2 * v + (1 - beta2) * g * g, st.v, grads)
-    bc1, bc2 = 1 - beta1 ** t, 1 - beta2 ** t
+    bc1, bc2 = 1 - beta1**t, 1 - beta2**t
 
     def _step_param(p, mm, vv):
         decay = lr * weight_decay * p
@@ -329,34 +339,36 @@ def adam_update(params, grads, st, lr, beta1=0.9, beta2=0.999, eps=1e-8,
     return new, AdamState(m=m, v=v, t=t)
 
 
-@partial(jit, static_argnames=("mu", "max_weight_norm",
-                               "max_spectral_norm", "max_1d_rms"))
-def sgd_update(params, grads, st, lr, mu=0.9,
-               weight_decay=DEFAULT_WEIGHT_DECAY,
-               max_weight_norm=DEFAULT_MAX_WEIGHT_NORM,
-               max_spectral_norm=DEFAULT_MAX_SPECTRAL_NORM,
-               max_1d_rms=DEFAULT_MAX_1D_RMS):
+@partial(jit, static_argnames=("mu", "max_weight_norm", "max_spectral_norm", "max_1d_rms"))
+def sgd_update(
+    params,
+    grads,
+    st,
+    lr,
+    mu=0.9,
+    weight_decay=DEFAULT_WEIGHT_DECAY,
+    max_weight_norm=DEFAULT_MAX_WEIGHT_NORM,
+    max_spectral_norm=DEFAULT_MAX_SPECTRAL_NORM,
+    max_1d_rms=DEFAULT_MAX_1D_RMS,
+):
     """SGD com momentum, decay L2 e tetos de norma espectral, Frobenius e RMS 1D."""
-    eff_grads = jax.tree_util.tree_map(
-        lambda p, g: g + weight_decay * p,
-        params, grads)
+    eff_grads = jax.tree_util.tree_map(lambda p, g: g + weight_decay * p, params, grads)
     v = jax.tree_util.tree_map(lambda v, g: mu * v - lr * g, st.v, eff_grads)
     new = jax.tree_util.tree_map(
-        lambda p, vv: _cap_param_norm(
-            p + vv, max_weight_norm, max_spectral_norm, max_1d_rms),
-        params, v)
+        lambda p, vv: _cap_param_norm(p + vv, max_weight_norm, max_spectral_norm, max_1d_rms),
+        params,
+        v,
+    )
     return new, SgdState(v=v)
 
 
 def _all_finite(pytree):
     """Retorna True se todos os elementos de todas as folhas forem finitos."""
-    return all(bool(jnp.all(jnp.isfinite(x)))
-               for x in jax.tree_util.tree_leaves(pytree))
+    return all(bool(jnp.all(jnp.isfinite(x))) for x in jax.tree_util.tree_leaves(pytree))
 
 
 def _global_norm(grads):
-    return jnp.sqrt(sum(jnp.sum(g * g)
-                        for g in jax.tree_util.tree_leaves(grads)))
+    return jnp.sqrt(sum(jnp.sum(g * g) for g in jax.tree_util.tree_leaves(grads)))
 
 
 def _clip(grads, clip_norm):
@@ -364,22 +376,31 @@ def _clip(grads, clip_norm):
     coeff = jnp.minimum(1.0, clip_norm / (gnorm + 1e-10))
     return jax.tree_util.tree_map(lambda g: g * coeff, grads), gnorm
 
+
 # ==============================================================================
 # TREINO
 # ==============================================================================
 
 
-def train(state, key, steps=DEFAULT_STEPS, lr=DEFAULT_LR, mode=DEFAULT_MODE,
-          optimizer=DEFAULT_OPTIMIZER, n_samples=DEFAULT_ENSEMBLE_N,
-          pert=DEFAULT_PERT, clip_norm=DEFAULT_CLIP_NORM,
-          eig_jitter=DEFAULT_EIG_JITTER,
-          weight_decay=DEFAULT_WEIGHT_DECAY,
-          max_weight_norm=DEFAULT_MAX_WEIGHT_NORM,
-          max_spectral_norm=DEFAULT_MAX_SPECTRAL_NORM,
-          max_1d_rms=DEFAULT_MAX_1D_RMS,
-          warmup_steps=DEFAULT_WARMUP_STEPS,
-          eval_key=None,
-          train_key_mode=None):
+def train(
+    state,
+    key,
+    steps=DEFAULT_STEPS,
+    lr=DEFAULT_LR,
+    mode=DEFAULT_MODE,
+    optimizer=DEFAULT_OPTIMIZER,
+    n_samples=DEFAULT_ENSEMBLE_N,
+    pert=DEFAULT_PERT,
+    clip_norm=DEFAULT_CLIP_NORM,
+    eig_jitter=DEFAULT_EIG_JITTER,
+    weight_decay=DEFAULT_WEIGHT_DECAY,
+    max_weight_norm=DEFAULT_MAX_WEIGHT_NORM,
+    max_spectral_norm=DEFAULT_MAX_SPECTRAL_NORM,
+    max_1d_rms=DEFAULT_MAX_1D_RMS,
+    warmup_steps=DEFAULT_WARMUP_STEPS,
+    eval_key=None,
+    train_key_mode=None,
+):
     params = (state.B, state.W1, state.b1, state.W2, state.b2, state.Lambda)
     if eval_key is None:
         key, eval_key = random.split(key)
@@ -390,12 +411,13 @@ def train(state, key, steps=DEFAULT_STEPS, lr=DEFAULT_LR, mode=DEFAULT_MODE,
     else:
         train_ensemble_key = None
 
-    opt_state, opt_update = ((adam_init(params), adam_update)
-                             if optimizer == "adam"
-                             else (sgd_init(params), sgd_update))
+    opt_state, opt_update = (
+        (adam_init(params), adam_update) if optimizer == "adam" else (sgd_init(params), sgd_update)
+    )
 
-    hist = {k: [] for k in ("S", "P", "eff_rank", "F", "V", "M_norm",
-                            "loss", "grad_norm", "states")}
+    hist = {
+        k: [] for k in ("S", "P", "eff_rank", "F", "V", "M_norm", "loss", "grad_norm", "states")
+    }
     hist["aborted"] = False
     hist["abort_reason"] = None
 
@@ -409,8 +431,7 @@ def train(state, key, steps=DEFAULT_STEPS, lr=DEFAULT_LR, mode=DEFAULT_MODE,
 
         # Gradiente com loss_key (estocastica por passo ou fixa de treino),
         # sempre disjunta da eval_key held-out usada na avaliacao da trajetoria.
-        loss, grads = value_and_grad(_loss)(
-            params, loss_key, n_samples, pert, mode, eig_jitter)
+        loss, grads = value_and_grad(_loss)(params, loss_key, n_samples, pert, mode, eig_jitter)
 
         if not bool(jnp.isfinite(loss)):
             hist["aborted"] = True
@@ -423,13 +444,18 @@ def train(state, key, steps=DEFAULT_STEPS, lr=DEFAULT_LR, mode=DEFAULT_MODE,
             print(f"    [!] Abortando treino: {hist['abort_reason']}")
             break
 
-        grads, gnorm = _clip(grads, clip_norm)      # gnorm = norma REAL do grad
-        step_lr = (lr * (step + 1) / warmup_steps
-                   if warmup_steps > 0 and step < warmup_steps else lr)
+        grads, gnorm = _clip(grads, clip_norm)  # gnorm = norma REAL do grad
+        step_lr = lr * (step + 1) / warmup_steps if warmup_steps > 0 and step < warmup_steps else lr
         cand_params, cand_opt_state = opt_update(
-            params, grads, opt_state, step_lr,
-            weight_decay=weight_decay, max_weight_norm=max_weight_norm,
-            max_spectral_norm=max_spectral_norm, max_1d_rms=max_1d_rms)
+            params,
+            grads,
+            opt_state,
+            step_lr,
+            weight_decay=weight_decay,
+            max_weight_norm=max_weight_norm,
+            max_spectral_norm=max_spectral_norm,
+            max_1d_rms=max_1d_rms,
+        )
 
         if not _all_finite(cand_params):
             hist["aborted"] = True
@@ -709,12 +735,19 @@ def main():
     p.add_argument("--max-spectral-norm", type=float, default=DEFAULT_MAX_SPECTRAL_NORM)
     p.add_argument("--max-1d-rms", type=float, default=DEFAULT_MAX_1D_RMS)
     p.add_argument("--warmup-steps", type=int, default=DEFAULT_WARMUP_STEPS)
-    p.add_argument("--eig-jitter", type=float, default=DEFAULT_EIG_JITTER,
-                   help="[depreciado] eps p/ rho<-(1-eps)rho+eps I/dim (default=0.0)")
-    p.add_argument("--train-key-mode", default=None,
-                   choices=["stochastic", "fixed"],
-                   help="chave de ensemble no treino: stochastic (default em sharp) "
-                        "ou fixed (chave fixa disjunta de eval_key; default em explore)")
+    p.add_argument(
+        "--eig-jitter",
+        type=float,
+        default=DEFAULT_EIG_JITTER,
+        help="[depreciado] eps p/ rho<-(1-eps)rho+eps I/dim (default=0.0)",
+    )
+    p.add_argument(
+        "--train-key-mode",
+        default=None,
+        choices=["stochastic", "fixed"],
+        help="chave de ensemble no treino: stochastic (default em sharp) "
+        "ou fixed (chave fixa disjunta de eval_key; default em explore)",
+    )
     p.add_argument("--output", default=DEFAULT_OUTPUT_DIR)
     p.add_argument("--interactive", action="store_true")
     p.add_argument("--no-plot", action="store_true")
@@ -738,20 +771,29 @@ def main():
     state = RSIState(args.dim, k_init)
 
     obj = "S(rho)" if args.mode == "sharp" else "rank efetivo (via pureza)"
-    print(f"\n[1] Treinando ({args.mode}: {obj}, {args.steps} passos, "
-          f"lr={args.lr}, wd={args.weight_decay}, max_norm={args.max_weight_norm}, "
-          f"max_spec={args.max_spectral_norm}, max_1d_rms={args.max_1d_rms}, "
-          f"warmup={args.warmup_steps}, train_key_mode={args.train_key_mode})...")
-    hist = train(state, k_train, steps=args.steps, lr=args.lr, mode=args.mode,
-                 optimizer=args.optimizer, n_samples=args.ensemble,
-                 eig_jitter=args.eig_jitter,
-                 weight_decay=args.weight_decay,
-                 max_weight_norm=args.max_weight_norm,
-                 max_spectral_norm=args.max_spectral_norm,
-                 max_1d_rms=args.max_1d_rms,
-                 warmup_steps=args.warmup_steps,
-                 eval_key=k_eval,
-                 train_key_mode=args.train_key_mode)
+    print(
+        f"\n[1] Treinando ({args.mode}: {obj}, {args.steps} passos, "
+        f"lr={args.lr}, wd={args.weight_decay}, max_norm={args.max_weight_norm}, "
+        f"max_spec={args.max_spectral_norm}, max_1d_rms={args.max_1d_rms}, "
+        f"warmup={args.warmup_steps}, train_key_mode={args.train_key_mode})..."
+    )
+    hist = train(
+        state,
+        k_train,
+        steps=args.steps,
+        lr=args.lr,
+        mode=args.mode,
+        optimizer=args.optimizer,
+        n_samples=args.ensemble,
+        eig_jitter=args.eig_jitter,
+        weight_decay=args.weight_decay,
+        max_weight_norm=args.max_weight_norm,
+        max_spectral_norm=args.max_spectral_norm,
+        max_1d_rms=args.max_1d_rms,
+        warmup_steps=args.warmup_steps,
+        eval_key=k_eval,
+        train_key_mode=args.train_key_mode,
+    )
 
     if hist["aborted"]:
         print(f"    [!] Treino abortado: {hist['abort_reason']}")
