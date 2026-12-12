@@ -29,7 +29,7 @@
 use arkhe_core::{
     AgentMemory, ArkheError, ArkheResult, InMemoryAgentMemory, MemoryEntry, MemoryLayer,
 };
-use arkhe_evidence::EvidenceChain;
+use arkhe_evidence_client::{EvidentialClient, LocalDevSimulatorClient};
 use arkhe_geometric_verifier::{
     memory_graph::{self, MemoryEdge, MemoryGraphError, MemoryNode},
     provenance_graph::{self, ProvenanceEdge, ProvenanceError, ProvenanceNode},
@@ -110,7 +110,7 @@ fn looks_like_a_document_number(token: &str) -> bool {
 /// the ORCID attestation pair, `:195-211` for the geometric/evidence step,
 /// `:240-242` for the memory link, and `:344-357` for the two graph builders.
 struct MirroredCoordinator<M: AgentMemory> {
-    evidence: EvidenceChain,
+    evidence: Arc<dyn EvidentialClient>,
     geometric: GeometricVerifier,
     memory_links: tokio::sync::RwLock<Vec<(String, String, f32)>>,
     memory: Arc<M>,
@@ -118,12 +118,12 @@ struct MirroredCoordinator<M: AgentMemory> {
 }
 
 impl<M: AgentMemory> MirroredCoordinator<M> {
-    fn new(memory: Arc<M>) -> Self {
+    fn new(memory: Arc<M>, evidence: Arc<dyn EvidentialClient>) -> Self {
         let mut geometric = GeometricVerifier::new();
         geometric.register(NonEmptyResponse);
         geometric.register(NoUnredactedCpf);
         Self {
-            evidence: EvidenceChain::new(),
+            evidence,
             geometric,
             memory_links: tokio::sync::RwLock::new(Vec::new()),
             memory,
@@ -171,8 +171,9 @@ impl<M: AgentMemory> MirroredCoordinator<M> {
             .map_err(|e| ArkheError::Internal(e.to_string()))?;
 
         self.evidence
-            .append(artifact.canonical_bytes, now.timestamp() as u64)
-            .await;
+            .append(artifact.canonical_bytes)
+            .await
+            .map_err(|e| ArkheError::Internal(e.to_string()))?;
 
         let turn_key = format!("{}-turn", now.timestamp_millis());
         let episode_key = format!("{}-ep", now.timestamp_millis());
@@ -210,11 +211,7 @@ impl<M: AgentMemory> MirroredCoordinator<M> {
     async fn provenance_graph(
         &self,
     ) -> Result<TypedGraph<ProvenanceNode, ProvenanceEdge>, ProvenanceError> {
-        let mut records = Vec::new();
-        for i in 0..self.evidence.len().await {
-            records.push(self.evidence.record_at(i as u64).await.unwrap());
-        }
-        provenance_graph::build_from_records(&records)
+        provenance_graph::build_from_client(self.evidence.as_ref()).await
     }
 
     async fn memory_graph(&self) -> Result<TypedGraph<MemoryNode, MemoryEdge>, MemoryGraphError> {
@@ -224,7 +221,10 @@ impl<M: AgentMemory> MirroredCoordinator<M> {
 }
 
 fn coordinator() -> MirroredCoordinator<InMemoryAgentMemory> {
-    MirroredCoordinator::new(Arc::new(InMemoryAgentMemory::new()))
+    MirroredCoordinator::new(
+        Arc::new(InMemoryAgentMemory::new()),
+        LocalDevSimulatorClient::new_arc(),
+    )
 }
 
 #[tokio::test]
