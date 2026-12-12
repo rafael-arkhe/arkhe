@@ -116,12 +116,23 @@ def test_cli_emits_valid_canonical_evidence_bundle(tmp_path, script, expected_ve
     assert "COMPLETO" in res.stdout
     assert evidence_path.exists()
 
-    bundle = rsi_evidence.load_and_validate_evidence_file(evidence_path)
+    raw = json.loads(evidence_path.read_text(encoding="utf-8"))
+    pubkey = raw["nostr_event"]["pubkey"]
+    bundle = rsi_evidence.load_and_validate_evidence_file(
+        evidence_path,
+        trusted_pubkeys={pubkey},
+    )
     assert bundle["schema_version"] == rsi_evidence.SCHEMA_VERSION
     assert bundle["script_version"] == expected_version
     assert len(bundle["steps"]) == 5
     assert bundle["nostr_event"]["kind"] == 39000
+    assert len(bundle["nostr_event"]["id"]) == 64
+    assert len(bundle["nostr_event"]["sig"]) == 128
     assert (
         bundle["nostr_event"]["content"]["accumulator_hash"]
         == bundle["final_accumulator_hash"]
+    )
+    assert (
+        bundle["nostr_event"]["content"]["bundle_header_digest"]
+        == bundle["bundle_header_digest"]
     )

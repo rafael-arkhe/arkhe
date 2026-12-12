@@ -557,9 +557,34 @@ def interactive_plot(hist, out_path=None, n_samples=DEFAULT_ENSEMBLE_N,
 # ==============================================================================
 
 
-def prepare_nostr_event(state, key, n_samples=DEFAULT_ENSEMBLE_N,
-                        pert=DEFAULT_PERT, mode="trained",
-                        accumulator_hash=None, delta_bundle_digest=None):
+def _resolve_nostr_signing_key(args):
+    if getattr(args, "nostr_privkey_file", None):
+        with open(args.nostr_privkey_file, "r", encoding="utf-8") as fh:
+            return fh.read().strip()
+    env_name = getattr(args, "nostr_privkey_env", "ARKHE_NOSTR_PRIVKEY_HEX")
+    env_val = os.environ.get(env_name, "").strip()
+    if env_val:
+        return env_val
+    return rsi_evidence.generate_secp256k1_privkey_hex()
+
+
+def prepare_nostr_event(
+    state,
+    key,
+    n_samples=DEFAULT_ENSEMBLE_N,
+    pert=DEFAULT_PERT,
+    mode="trained",
+    accumulator_hash=None,
+    delta_bundle_digest=None,
+    bundle_header_digest=None,
+    optimizer=DEFAULT_OPTIMIZER,
+    seed=DEFAULT_SEED,
+    quasi_periodic_modulus=rsi_evidence.DEFAULT_QUASI_PERIODIC_MODULUS,
+    signing_key_hex=None,
+    created_at=None,
+    tags=None,
+    aux_rand=None,
+):
     rho = density_matrix(state.Lambda, state.B, state.W1, state.b1,
                          state.W2, state.b2, key, n_samples, pert)
     M = membrane(state.I, state.J, state.B, state.W1, state.b1, state.W2, state.b2)
@@ -568,23 +593,42 @@ def prepare_nostr_event(state, key, n_samples=DEFAULT_ENSEMBLE_N,
     v_val = float(visibility(M))
     lr_val = float(eigenvalue_ratio(rho))
     er_val = float(effective_rank(rho))
+    now_dt = datetime.datetime.now(datetime.timezone.utc)
+    ts_str = now_dt.isoformat().replace("+00:00", "Z")
+    ts_unix = int(now_dt.timestamp()) if created_at is None else int(created_at)
+    header_digest = (
+        bundle_header_digest
+        if bundle_header_digest is not None
+        else rsi_evidence.compute_bundle_header_digest(
+            dim=int(state.dim),
+            mode=mode,
+            n_samples=int(n_samples),
+            optimizer=optimizer,
+            quasi_periodic_modulus=int(quasi_periodic_modulus),
+            script_version=SCRIPT_VERSION,
+            seed=int(seed),
+        )
+    )
     state_digest = rsi_evidence.compute_nostr_state_digest(
+        bundle_header_digest=header_digest,
         dim=int(state.dim),
         effective_rank=er_val,
+        lambda_ratio=lr_val,
         mode=mode,
         purity=p_val,
         s_measure=s_val,
+        timestamp=ts_str,
         version=SCRIPT_VERSION,
         visibility=v_val,
     )
     content = {
+        "bundle_header_digest": header_digest,
         "s_measure": s_val,
         "purity": p_val,
         "visibility": v_val,
         "lambda_ratio": lr_val,
         "effective_rank": er_val,
-        "timestamp": datetime.datetime.now(datetime.timezone.utc)
-                     .isoformat().replace("+00:00", "Z"),
+        "timestamp": ts_str,
         "version": SCRIPT_VERSION,
         "dim": int(state.dim),
         "mode": mode,
@@ -595,10 +639,28 @@ def prepare_nostr_event(state, key, n_samples=DEFAULT_ENSEMBLE_N,
         content["accumulator_hash"] = accumulator_hash
     if delta_bundle_digest is not None:
         content["delta_bundle_digest"] = delta_bundle_digest
-    return {
-        "kind": 39000,
-        "content": content,
-    }
+    key_hex = (
+        signing_key_hex
+        if signing_key_hex is not None
+        else rsi_evidence.generate_secp256k1_privkey_hex()
+    )
+    event_tags = (
+        tags
+        if tags is not None
+        else [
+            ["d", "arkhe-rsi"],
+            ["schema", rsi_evidence.SCHEMA_VERSION],
+            ["header", header_digest],
+        ]
+    )
+    return rsi_evidence.sign_nostr_event(
+        content=content,
+        signing_key_hex=key_hex,
+        kind=39000,
+        created_at=ts_unix,
+        tags=event_tags,
+        aux_rand=aux_rand,
+    )
 
 # ==============================================================================
 # PROVENIENCIA / METADADOS SIDECAR
@@ -686,6 +748,10 @@ def main():
     p.add_argument("--interactive", action="store_true")
     p.add_argument("--no-plot", action="store_true")
     p.add_argument("--nostr", action="store_true")
+    p.add_argument("--nostr-privkey-env", default="ARKHE_NOSTR_PRIVKEY_HEX",
+                   help="variavel de ambiente contendo chave privada secp256k1 (hex, nunca registrada)")
+    p.add_argument("--nostr-privkey-file", default=None,
+                   help="caminho para arquivo contendo chave privada secp256k1 (hex, nunca registrada)")
     p.add_argument("--evidence-out", default=None,
                    help="caminho para gravar bundle canonico de evidencias step-delta (JSON)")
     args = p.parse_args()
@@ -738,8 +804,18 @@ def main():
               f"o ruido (3*std = {3 * nstd:.4f})")
 
     nostr_ev = None
+    signing_key_hex = None
     if args.nostr or args.evidence_out:
-        nostr_ev = prepare_nostr_event(final, k_nostr, args.ensemble, mode=args.mode)
+        signing_key_hex = _resolve_nostr_signing_key(args)
+        nostr_ev = prepare_nostr_event(
+            final,
+            k_nostr,
+            args.ensemble,
+            mode=args.mode,
+            optimizer=args.optimizer,
+            seed=args.seed,
+            signing_key_hex=signing_key_hex,
+        )
 
     if args.evidence_out:
         bundle = rsi_evidence.build_evidence_bundle(
@@ -752,6 +828,7 @@ def main():
             n_samples=args.ensemble,
             seed=args.seed,
             nostr_event=nostr_ev,
+            signing_key_hex=signing_key_hex,
         )
         ev_path = rsi_evidence.write_evidence_bundle(args.evidence_out, bundle)
         nostr_ev = bundle["nostr_event"]
@@ -766,6 +843,8 @@ def main():
             print(f"    {kk:14s}= {c[kk]:.6f}")
         print(f"    state_digest  = {c['state_digest']}")
         print(f"    timestamp     = {c['timestamp']}")
+        print(f"    event_id      = {nostr_ev['id']}")
+        print(f"    pubkey        = {nostr_ev['pubkey']}")
 
     if not args.no_plot:
         out_png = os.path.join(args.output, f"arkhe_rsi_v3_1_{args.mode}.png")
