@@ -57,11 +57,16 @@ async def test_gateway_start_stop():
     await g.stop()
 
 
+VALID_ADDR_ALICE = "0x1111111111111111111111111111111111111111"
+VALID_ADDR_UNKNOWN = "0x2222222222222222222222222222222222222222"
+VALID_ADDR_EMPTY = "0x3333333333333333333333333333333333333333"
+
+
 @pytest.mark.asyncio
 async def test_gateway_no_api_key():
     g = PassportGateway(api_key="")
     with pytest.raises(PassportGatewayError, match="PASSPORT_API_KEY"):
-        await g.get_passport_score("0xAlice")
+        await g.get_passport_score(VALID_ADDR_ALICE)
 
 
 # ── Passport API (mocked via _session) ────────────────────────────
@@ -80,8 +85,10 @@ async def test_get_passport_score_success(gateway):
     sess.get = MagicMock(return_value=_mock_resp(200, {"score": "25.5", "status": "done"}))
     gateway._session = sess
     gateway._owned_session = False
-    r = await gateway.get_passport_score("0xAlice")
+    r = await gateway.get_passport_score(VALID_ADDR_ALICE)
     assert r["score"] == "25.5"
+    _, kwargs = sess.get.call_args
+    assert kwargs["headers"] == {"X-API-Key": "test-key"}
 
 
 @pytest.mark.asyncio
@@ -91,9 +98,10 @@ async def test_get_passport_score_not_found(gateway):
     sess.get = MagicMock(return_value=_mock_resp(404, {}))
     gateway._session = sess
     gateway._owned_session = False
-    r = await gateway.get_passport_score("0xUnknown")
+    r = await gateway.get_passport_score(VALID_ADDR_UNKNOWN)
     assert r["score"] == 0
     assert r["status"] == "NOT_FOUND"
+    assert r["address"] == VALID_ADDR_UNKNOWN
 
 
 @pytest.mark.asyncio
@@ -106,7 +114,7 @@ async def test_get_passport_score_401(gateway):
     gateway._session = sess
     gateway._owned_session = False
     with pytest.raises(PassportGatewayError, match="API Key inv.lida"):
-        await gateway.get_passport_score("0xAlice")
+        await gateway.get_passport_score(VALID_ADDR_ALICE)
 
 
 @pytest.mark.asyncio
@@ -122,10 +130,12 @@ async def test_get_passport_stamps(gateway):
     sess.get = MagicMock(return_value=_mock_resp(200, data))
     gateway._session = sess
     gateway._owned_session = False
-    stamps = await gateway.get_passport_stamps("0xAlice")
+    stamps = await gateway.get_passport_stamps(VALID_ADDR_ALICE)
     assert len(stamps) == 2
     assert stamps[0].provider == "Google"
     assert stamps[1].provider == "GitHub"
+    _, kwargs = sess.get.call_args
+    assert kwargs["headers"] == {"X-API-Key": "test-key"}
 
 
 @pytest.mark.asyncio
@@ -135,7 +145,7 @@ async def test_get_passport_stamps_empty(gateway):
     sess.get = MagicMock(return_value=_mock_resp(200, {"items": []}))
     gateway._session = sess
     gateway._owned_session = False
-    stamps = await gateway.get_passport_stamps("0xEmpty")
+    stamps = await gateway.get_passport_stamps(VALID_ADDR_EMPTY)
     assert stamps == []
 
 
@@ -337,6 +347,192 @@ def test_generate_report():
     assert "Themis" in r
     assert "Athena" in r
     assert "Hermes" in r
+
+
+# ── Identifier validation, URL encoding & header scoping ───────────
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("bad_address", [
+    "../../../probe-score?injected=1#",
+    "../../probe-stamps?injected=2#",
+    "../probe",
+    "0xAlice",
+    "0x1234",
+    "1111111111111111111111111111111111111111",
+    "0x" + "g" * 40,
+    "",
+    "   ",
+])
+async def test_invalid_evm_address_rejected_before_http(gateway, bad_address):
+    sess = AsyncMock()
+    sess.closed = False
+    sess.get = MagicMock()
+    sess.post = MagicMock()
+    gateway._session = sess
+    gateway._owned_session = False
+
+    with pytest.raises(ValueError):
+        await gateway.get_passport_score(bad_address)
+    with pytest.raises(ValueError):
+        await gateway.get_passport_stamps(bad_address)
+    with pytest.raises(ValueError):
+        await gateway.submit_passport(bad_address)
+
+    sess.get.assert_not_called()
+    sess.post.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("bad_scorer_id", [
+    "../probe",
+    "1?injected=1#",
+    "42/extra",
+    "abc",
+    "",
+    "   ",
+])
+async def test_invalid_scorer_id_rejected_before_http(bad_scorer_id):
+    sess = AsyncMock()
+    sess.closed = False
+    sess.get = MagicMock()
+    sess.post = MagicMock()
+    gw = PassportGateway(api_key="test-key", scorer_id=bad_scorer_id, session=sess)
+
+    with pytest.raises(ValueError):
+        await gw.get_passport_score(VALID_ADDR_ALICE)
+    with pytest.raises(ValueError):
+        await gw.get_passport_stamps(VALID_ADDR_ALICE)
+    with pytest.raises(ValueError):
+        await gw.submit_passport(VALID_ADDR_ALICE)
+
+    sess.get.assert_not_called()
+    sess.post.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("bad_orcid", [
+    "../probe-orcid?injected=3#",
+    "../../../etc/passwd",
+    "0009-0005-2697-4668?x=1",
+    "0009-0005-2697-4668/extra",
+    "not-an-orcid",
+    "",
+    "   ",
+])
+async def test_invalid_orcid_rejected_before_http(gateway, bad_orcid):
+    sess = AsyncMock()
+    sess.closed = False
+    sess.get = MagicMock()
+    gateway._session = sess
+    gateway._owned_session = False
+
+    with pytest.raises(ValueError):
+        await gateway.get_orcid_record(bad_orcid)
+
+    sess.get.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_whitespace_stripped_on_valid_identifiers():
+    sess = AsyncMock()
+    sess.closed = False
+    sess.get = MagicMock(side_effect=[
+        _mock_resp(200, {"score": "21.0"}),
+        _mock_resp(200, {"items": []}),
+        _mock_resp(200, {"orcid-identifier": {"path": "0009-0005-2697-4668"}}),
+    ])
+    sess.post = MagicMock(return_value=_mock_resp(200, {"status": "SUBMITTED"}))
+
+    gw = PassportGateway(api_key="test-key", scorer_id="  42  ", session=sess)
+    padded_addr = f"  {VALID_ADDR_ALICE}  "
+    padded_orcid = "  0009-0005-2697-4668  "
+
+    await gw.get_passport_score(padded_addr)
+    await gw.get_passport_stamps(padded_addr)
+    await gw.get_orcid_record(padded_orcid)
+    await gw.submit_passport(padded_addr)
+
+    score_url = sess.get.call_args_list[0].args[0]
+    stamps_url = sess.get.call_args_list[1].args[0]
+    orcid_url = sess.get.call_args_list[2].args[0]
+    assert score_url.endswith(f"/registry/score/42/{VALID_ADDR_ALICE}")
+    assert stamps_url.endswith(f"/registry/stamps/{VALID_ADDR_ALICE}")
+    assert orcid_url.endswith("/0009-0005-2697-4668/record")
+    assert sess.post.call_args.kwargs["json"]["address"] == VALID_ADDR_ALICE
+    assert sess.post.call_args.kwargs["json"]["scorer_id"] == "42"
+    assert sess.post.call_args.kwargs["headers"] == {"X-API-Key": "test-key"}
+
+
+@pytest.mark.asyncio
+async def test_session_does_not_attach_api_key_globally():
+    gw = PassportGateway(api_key="secret-passport-key", scorer_id="1")
+    try:
+        sess = gw.session
+        assert "X-API-Key" not in sess.headers
+    finally:
+        await gw.stop()
+
+
+@pytest.mark.asyncio
+async def test_loopback_traversal_blocked_and_api_key_scoped(monkeypatch):
+    from aiohttp import web
+    import passport_gateway as pg_mod
+
+    received = []
+
+    async def handler(request):
+        received.append((request.method, request.path_qs, dict(request.headers)))
+        if request.path.startswith("/registry/score/"):
+            return web.json_response({"score": "25.0", "status": "DONE"})
+        if request.path.startswith("/registry/stamps/"):
+            return web.json_response({"items": []})
+        if request.path.endswith("/record"):
+            return web.json_response({"orcid-identifier": {"path": "0009-0005-2697-4668"}})
+        return web.json_response({}, status=404)
+
+    app = web.Application()
+    app.router.add_route("*", "/{tail:.*}", handler)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, "127.0.0.1", 0)
+    await site.start()
+    port = site._server.sockets[0].getsockname()[1]
+    base_url = f"http://127.0.0.1:{port}"
+
+    monkeypatch.setattr(pg_mod, "PASSPORT_BASE_URL", base_url)
+    monkeypatch.setattr(pg_mod, "ORCID_BASE_URL", base_url)
+
+    gw = PassportGateway(api_key="inert-test-key", scorer_id="1")
+    try:
+        # Traversal / injection inputs must raise ValueError and send 0 requests
+        with pytest.raises(ValueError):
+            await gw.get_passport_score("../../../probe-score?injected=1#")
+        with pytest.raises(ValueError):
+            await gw.get_passport_stamps("../../probe-stamps?injected=2#")
+        with pytest.raises(ValueError):
+            await gw.get_orcid_record("../probe-orcid?injected=3#")
+        assert received == []
+
+        # Valid Passport requests include X-API-Key
+        score = await gw.get_passport_score(VALID_ADDR_ALICE)
+        assert score["score"] == "25.0"
+        stamps = await gw.get_passport_stamps(VALID_ADDR_ALICE)
+        assert stamps == []
+
+        # Valid ORCID request must NOT include X-API-Key
+        rec = await gw.get_orcid_record("0009-0005-2697-4668")
+        assert rec["orcid-identifier"]["path"] == "0009-0005-2697-4668"
+
+        assert len(received) == 3
+        assert received[0][1] == f"/registry/score/1/{VALID_ADDR_ALICE}"
+        assert received[0][2].get("X-API-Key") == "inert-test-key"
+        assert received[1][1] == f"/registry/stamps/{VALID_ADDR_ALICE}"
+        assert received[1][2].get("X-API-Key") == "inert-test-key"
+        assert received[2][1] == "/0009-0005-2697-4668/record"
+        assert "X-API-Key" not in received[2][2]
+    finally:
+        await gw.stop()
+        await runner.cleanup()
 
 
 # ═══════════════════════════════════════════════════════════════════

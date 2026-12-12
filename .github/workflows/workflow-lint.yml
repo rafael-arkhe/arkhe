@@ -1,0 +1,31 @@
+name: Workflow Lint
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/**"
+      - ".github/workflow-lint-baseline.json"
+      - "tools/scripts/validate_workflows.py"
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/**"
+      - ".github/workflow-lint-baseline.json"
+      - "tools/scripts/validate_workflows.py"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  workflow-lint:
+    name: Validate GitHub Actions Workflows
+    uses: ./.github/workflows/reusable-workflow-guard.yml
+    with:
+      baseline_path: .github/workflow-lint-baseline.json
+      artifact_name: workflow-lint-report-arkhe
