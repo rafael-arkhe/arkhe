@@ -323,8 +323,8 @@ describe('Card', () => {
     expect(cls).not.toContain('focus-within:ring-');
   });
 
-  it('CardTitle renderiza a tag pedida em `as` (h2–h6) mantendo data-slot e tipografia', () => {
-    const tags: readonly HeadingTag[] = ['h2', 'h3', 'h4', 'h5', 'h6'];
+  it('CardTitle renderiza a tag pedida em `as` (h1–h6) mantendo data-slot e tipografia', () => {
+    const tags: readonly HeadingTag[] = ['h1', 'h2', 'h3', 'h4', 'h5', 'h6'];
     for (const tag of tags) {
       const props: CardTitleProps = { as: tag, children: `Título ${tag}` };
       const { container } = render(
@@ -475,6 +475,40 @@ describe('FileDropzone', () => {
     expect(disabledZone.getAttribute('tabindex')).toBe('-1');
     disabledZone.dispatchEvent(dropEvent);
     expect(disabledCallback).not.toHaveBeenCalled();
+  });
+
+  it('associa o erro de validação ao dropzone via aria-describedby junto com a descrição', () => {
+    const { container } = render(
+      <FileDropzone
+        id="upload-json"
+        label="Arraste os arquivos (.json)"
+        description="Máx. 5 MB por arquivo"
+        invalid
+        errorAnnouncement="Arquivo inválido."
+        onFilesSelected={() => {}}
+      />,
+    );
+
+    const zone = container.querySelector('[data-slot="file-dropzone"]');
+    const errorEl = container.querySelector('[data-slot="file-dropzone-error"]');
+    expect(errorEl?.getAttribute('role')).toBe('alert');
+    expect(errorEl?.id).toBe('upload-json-error');
+    expect(zone?.getAttribute('aria-invalid')).toBe('true');
+    expect(zone?.getAttribute('aria-describedby')).toBe('upload-json-desc upload-json-error');
+
+    const onlyError = render(
+      <FileDropzone
+        id="upload-only-err"
+        label="Arraste os arquivos"
+        invalid
+        errorAnnouncement="Formato não suportado."
+        onFilesSelected={() => {}}
+      />,
+    );
+    const onlyErrorZone = onlyError.container.querySelector('[data-slot="file-dropzone"]');
+    const onlyErrorEl = onlyError.container.querySelector('[data-slot="file-dropzone-error"]');
+    expect(onlyErrorEl?.id).toBe('upload-only-err-error');
+    expect(onlyErrorZone?.getAttribute('aria-describedby')).toBe('upload-only-err-error');
   });
 
   it('passa na auditoria axe-core sem elementos interativos aninhados', async () => {

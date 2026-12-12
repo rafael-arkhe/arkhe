@@ -381,6 +381,21 @@ export function App() {
     ovbReport?.receipts[TARGET_TAMPER_RECEIPT_INDEX] ?? ovbReport?.receipts[0] ?? null;
   const receiptCount = ovbReport?.metadata.receiptCount ?? 12;
   const targetReceiptNumber = String((targetReceipt?.index ?? 3) + 1).padStart(2, '0');
+  const legacyStatusMessage = useMemo(() => {
+    if (legacyVerifying) {
+      return catalog.app.attestationForm.verifyingHint;
+    }
+    if (!legacyReport) {
+      return '';
+    }
+    if (legacyReport.ok) {
+      return `${catalog.app.reportCard.verdicts.verified}. ${catalog.app.reportCard.allStagesPassed}`;
+    }
+    const failedCount = legacyStages.filter((stage) => !legacyReport[stage.key]).length;
+    return failedCount > 0
+      ? `${catalog.app.reportCard.verdicts.error}. ${catalog.app.reportCard.stagesFailed(failedCount, legacyStages.length)}`
+      : catalog.app.reportCard.verdicts.error;
+  }, [legacyVerifying, legacyReport, legacyStages, catalog]);
 
   return (
     <div className="ovb-app">
@@ -558,37 +573,39 @@ export function App() {
               <div className="ovb-card ovb-grid__main">
                 <div className="ovb-card__header ovb-card__header--bordered">
                   <h2 className="ovb-card__title">{catalog.app.ovb.resultsTitle}</h2>
-                  {ovbVerifying ? (
-                    <span className="ovb-pill ovb-pill--pending">
-                      {catalog.app.ovb.verifyingLabel}
-                    </span>
-                  ) : ovbReport ? (
-                    <span
-                      className={`ovb-pill ${ovbReport.ok ? 'ovb-pill--verified' : 'ovb-pill--error'}`}
-                      data-testid="ovb-overall-verdict"
-                    >
-                      {ovbReport.ok ? (
-                        <CheckCircle2 size={14} strokeWidth={2} aria-hidden="true" />
-                      ) : (
-                        <AlertCircle size={14} strokeWidth={2} aria-hidden="true" />
-                      )}
-                      <span>
-                        {ovbReport.ok
-                          ? catalog.app.ovb.verdictPassed(
-                              ovbReport.passedPhases,
-                              ovbReport.totalPhases,
-                              ovbReport.passedChecks,
-                              ovbReport.totalChecks,
-                            )
-                          : catalog.app.ovb.verdictFailed(
-                              ovbReport.passedPhases,
-                              ovbReport.totalPhases,
-                              ovbReport.passedChecks,
-                              ovbReport.totalChecks,
-                            )}
+                  <div role="status" aria-live="polite" aria-atomic="true">
+                    {ovbVerifying ? (
+                      <span className="ovb-pill ovb-pill--pending">
+                        {catalog.app.ovb.verifyingLabel}
                       </span>
-                    </span>
-                  ) : null}
+                    ) : ovbReport ? (
+                      <span
+                        className={`ovb-pill ${ovbReport.ok ? 'ovb-pill--verified' : 'ovb-pill--error'}`}
+                        data-testid="ovb-overall-verdict"
+                      >
+                        {ovbReport.ok ? (
+                          <CheckCircle2 size={14} strokeWidth={2} aria-hidden="true" />
+                        ) : (
+                          <AlertCircle size={14} strokeWidth={2} aria-hidden="true" />
+                        )}
+                        <span>
+                          {ovbReport.ok
+                            ? catalog.app.ovb.verdictPassed(
+                                ovbReport.passedPhases,
+                                ovbReport.totalPhases,
+                                ovbReport.passedChecks,
+                                ovbReport.totalChecks,
+                              )
+                            : catalog.app.ovb.verdictFailed(
+                                ovbReport.passedPhases,
+                                ovbReport.totalPhases,
+                                ovbReport.passedChecks,
+                                ovbReport.totalChecks,
+                              )}
+                        </span>
+                      </span>
+                    ) : null}
+                  </div>
                 </div>
 
                 <ol className="ovb-phases" data-testid="ovb-phases-list">
@@ -700,7 +717,7 @@ export function App() {
 
                 {/* Cryptographic Metadata Card */}
                 <div className="ovb-card">
-                  <h3 className="ovb-card__eyebrow">{catalog.app.ovb.metadataTitle}</h3>
+                  <h2 className="ovb-card__eyebrow">{catalog.app.ovb.metadataTitle}</h2>
                   <dl className="ovb-meta-list">
                     <div className="ovb-meta-list__row">
                       <dt className="ovb-text-muted">{catalog.app.ovb.metadataBundleId}</dt>
@@ -742,6 +759,7 @@ export function App() {
                   buttonLabel={catalog.app.attestationForm.dropzoneButton}
                   invalid={intakeErrors.length > 0}
                   statusAnnouncement={intakeAnnouncement}
+                  errorAnnouncement={intakeErrors.length > 0 ? intakeErrors.join(' ') : undefined}
                   onFilesSelected={onLegacyFilesSelected}
                 />
 
@@ -813,10 +831,20 @@ export function App() {
 
             {legacyFailure && (
               <div className="ovb-card ovb-card--error" role="alert">
-                <h3 className="ovb-card__title">{catalog.app.verificationFailureCard.title}</h3>
+                <h2 className="ovb-card__title">{catalog.app.verificationFailureCard.title}</h2>
                 <p className="ovb-text-muted">{legacyFailure.summary}</p>
               </div>
             )}
+
+            <p
+              className="app__sr-only"
+              role="status"
+              aria-live="polite"
+              aria-atomic="true"
+              data-testid="legacy-verification-status"
+            >
+              {legacyStatusMessage}
+            </p>
 
             {legacyReport && (
               <div className="ovb-card" data-testid="legacy-attestation-report">

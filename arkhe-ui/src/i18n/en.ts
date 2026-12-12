@@ -8,6 +8,7 @@
 import type { MessageCatalog } from './types';
 
 export const EN: MessageCatalog = {
+  documentTitle: 'Arkhe — Attestation verification',
   shell: {
     brand: 'ARKHE // OS',
     modeToggle: {
