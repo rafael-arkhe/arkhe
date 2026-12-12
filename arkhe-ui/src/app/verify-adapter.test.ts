@@ -25,7 +25,7 @@ import {
   sign as signEd25519,
 } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
 
 import { describe, expect, it } from 'vitest';
 
@@ -38,14 +38,10 @@ import {
 import { initVerifyFromBytes } from './verify-adapter';
 
 // ---------------------------------------------------------------------------
-// O artefacto: `pkg-web` (wasm-bindgen --target web), gerado a partir do crate
+// O artefato: `@arkhe/verify-wasm` (wasm-bindgen --target web), gerado a partir do crate
 // ---------------------------------------------------------------------------
-const WASM_PATH = fileURLToPath(
-  new URL(
-    '../../../safe-core-monorepo/crates/arkhe-verify-wasm/pkg-web/arkhe_verify_wasm_bg.wasm',
-    import.meta.url,
-  ),
-);
+const require = createRequire(import.meta.url);
+const WASM_PATH = require.resolve('@arkhe/verify-wasm/arkhe_verify_wasm_bg.wasm');
 const wasmBytes = readFileSync(WASM_PATH);
 
 /** A app e o teste usam a mesma instância: `initSync` é idempotente. */

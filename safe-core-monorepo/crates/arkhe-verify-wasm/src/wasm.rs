@@ -18,13 +18,16 @@ use wasm_bindgen::prelude::*;
 use crate::attestation::{
     attestation_subject_hex as subject_hex_inner, verify_attestation_inner, AttestationReport,
 };
-use crate::encoding::{decode_hex, TrustRoot, WitnessJson};
+use crate::encoding::{decode_fixed_hex, decode_hex, TrustRoot, WitnessJson};
 use crate::hash::{
     blake3_hex as blake3_hex_inner, sha256_hex as sha256_hex_inner, verify_blake3_inner,
     verify_sha256_inner,
 };
 use crate::merkle::{merkle_root_from_leaves, verify_consistency_inner, verify_inclusion_inner};
-use crate::ovb::{tamper_ovb_receipt_byte_inner, verify_ovb_bundle_inner, OvbVerificationReport};
+use crate::ovb::{
+    tamper_ovb_receipt_byte_inner, verify_ovb_bundle_inner,
+    verify_ovb_bundle_with_trust_root_inner, OvbVerificationReport,
+};
 use crate::quorum::verify_witness_quorum_inner;
 use crate::set::{verify_rekor_set_inner, RekorSetInput};
 use crate::signature::{
@@ -417,6 +420,29 @@ pub fn attestation_subject_hex(attestation_json: &str) -> String {
 #[wasm_bindgen]
 pub fn verify_ovb_bundle(bundle_bytes: &[u8]) -> String {
     render_ovb_report(&verify_ovb_bundle_inner(bundle_bytes))
+}
+
+/// Verifica um pacote `.ovb` (ZIP offline v2) exigindo que a chave pública
+/// ML-DSA-65 do signatário esteja autorizada no `trust_root_json`.
+///
+/// Nunca lança nem entra em pânico: trust root malformado ou chave ausente
+/// devolvem relatório JSON com `ok: false`.
+#[wasm_bindgen]
+pub fn verify_ovb_bundle_with_trust_root(bundle_bytes: &[u8], trust_root_json: &str) -> String {
+    let trust_root = match TrustRoot::parse(trust_root_json) {
+        Ok(tr) => tr,
+        Err(err) => {
+            return format!(
+                "{{\"ok\":false,\"passed_phases\":0,\"total_phases\":10,\"passed_checks\":0,\"total_checks\":0,\"phases\":[],\"metadata\":{{\"format_version\":null,\"bundle_id\":null,\"algorithm\":null,\"mmr_root\":null,\"computed_mmr_root\":null,\"wasm_digest\":null,\"policy_digest\":null,\"receipt_count\":0,\"archive_bytes\":{}}},\"receipts\":[],\"error\":\"trust root inválido: {}\"}}",
+                bundle_bytes.len(),
+                err.to_string().replace('"', "'")
+            );
+        }
+    };
+    render_ovb_report(&verify_ovb_bundle_with_trust_root_inner(
+        bundle_bytes,
+        Some(&trust_root),
+    ))
 }
 
 /// Altera deterministicamente 1 byte no recibo `receipt_index` (0-based) de um

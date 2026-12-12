@@ -621,31 +621,11 @@ def prepare_nostr_event(state, key, n_samples=DEFAULT_ENSEMBLE_N, pert=DEFAULT_P
 
 
 def _get_git_commit(repo_dir=None):
-    cwd = repo_dir or os.path.dirname(os.path.abspath(__file__))
-    try:
-        res = subprocess.run(
-            ["git", "rev-parse", "HEAD"],
-            cwd=cwd,
-            capture_output=True,
-            text=True,
-            check=True,
-            timeout=5,
-        )
-        sha = res.stdout.strip()
-        return sha if sha else "unknown"
-    except Exception:
-        return "unknown"
-
-
-def _pkg_version(name, fallback="unknown"):
-    try:
-        return importlib_metadata.version(name)
-    except Exception:
-        return fallback
+    return rsi_evidence.get_git_commit(repo_dir)
 
 
 def build_metadata(args):
-    return {
+    hyperparams = {
         "seed": int(args.seed),
         "dim": int(args.dim),
         "n_samples": int(args.ensemble),
@@ -662,27 +642,23 @@ def build_metadata(args):
         "warmup_steps": int(getattr(args, "warmup_steps", DEFAULT_WARMUP_STEPS)),
         "eig_jitter": float(args.eig_jitter),
         "train_key_mode": args.train_key_mode,
-        "script_version": SCRIPT_VERSION,
-        "git_commit": _get_git_commit(),
-        "timestamp_utc": datetime.datetime.now(datetime.timezone.utc)
-        .isoformat()
-        .replace("+00:00", "Z"),
-        "versions": {
-            "python": platform.python_version(),
-            "jax": _pkg_version("jax", getattr(jax, "__version__", "unknown")),
-            "jaxlib": _pkg_version("jaxlib"),
-            "numpy": _pkg_version("numpy", getattr(np, "__version__", "unknown")),
-        },
+        "weight_decay": float(args.weight_decay),
+        "max_weight_norm": float(args.max_weight_norm),
+        "warmup_steps": int(args.warmup_steps),
     }
+    return rsi_evidence.build_provenance_envelope(
+        artifact_kind="rsi_training_metadata",
+        script_version=SCRIPT_VERSION,
+        hyperparams=hyperparams,
+        git_commit=_get_git_commit(),
+        versions=rsi_evidence.collect_runtime_versions(jax_module=jax, numpy_module=np),
+    )
 
 
 def write_metadata_sidecar(state_path, metadata):
     stem, _ = os.path.splitext(state_path)
     meta_path = f"{stem}_metadata.json"
-    with open(meta_path, "w", encoding="utf-8") as fh:
-        json.dump(metadata, fh, indent=2, sort_keys=True)
-        fh.write("\n")
-    return meta_path
+    return str(rsi_evidence.write_provenance_envelope(meta_path, metadata))
 
 
 # ==============================================================================
@@ -717,6 +693,12 @@ def main():
                    help="variavel de ambiente contendo a chave privada secp256k1 (64 hex) para assinatura NIP-01/BIP-340")
     p.add_argument("--evidence-out", default=None,
                    help="caminho para gravar bundle canonico de evidencias step-delta (JSON)")
+    p.add_argument("--envelope-out", default=None,
+                   help="caminho para gravar SignedRsiEvidenceEnvelope assinado com Ed25519 (JSON)")
+    p.add_argument("--signing-key-hex", default=None,
+                   help="semente privada Ed25519 de 32 bytes em hex (64 chars) para assinar o envelope")
+    p.add_argument("--signing-key-file", default=None,
+                   help="arquivo contendo semente privada Ed25519 (32 bytes raw ou 64 chars hex)")
     args = p.parse_args()
     if args.lr is None:
         args.lr = DEFAULT_LR
@@ -803,7 +785,8 @@ def main():
             private_key_hex=nostr_privkey,
         )
 
-    if args.evidence_out:
+    bundle = None
+    if args.evidence_out or args.envelope_out:
         bundle = rsi_evidence.build_evidence_bundle(
             initial_state=state,
             hist=hist,
@@ -816,10 +799,28 @@ def main():
             nostr_event=nostr_ev,
             nostr_private_key_hex=nostr_privkey,
         )
-        ev_path = rsi_evidence.write_evidence_bundle(args.evidence_out, bundle)
         nostr_ev = bundle["nostr_event"]
+
+    if args.evidence_out:
+        ev_path = rsi_evidence.write_evidence_bundle(args.evidence_out, bundle)
         print(f"\n[3b] Evidencia canonica step-delta salva em {ev_path}")
         print(f"     final_accumulator_hash = {bundle['final_accumulator_hash']}")
+
+    if args.envelope_out:
+        key_seed = args.signing_key_hex or os.environ.get("ARKHE_RSI_ED25519_SEED_HEX")
+        if key_seed is None and args.signing_key_file:
+            raw_key = open(args.signing_key_file, "rb").read()
+            key_seed = raw_key if len(raw_key) == 32 else raw_key.decode("utf-8").strip()
+        if not key_seed:
+            raise SystemExit(
+                "Erro: --envelope-out requer --signing-key-hex, --signing-key-file "
+                "ou ARKHE_RSI_ED25519_SEED_HEX"
+            )
+        envelope = rsi_evidence.sign_evidence_envelope(bundle, key_seed)
+        env_path = rsi_evidence.write_signed_envelope(args.envelope_out, envelope)
+        print(f"\n[3c] Envelope assinado (Ed25519) salvo em {env_path}")
+        print(f"     envelope_digest = {envelope['envelope_digest']}")
+        print(f"     public_key_hex  = {envelope['attestation']['public_key_hex']}")
 
     if args.nostr:
         c = rsi_evidence.parse_nostr_content(nostr_ev)

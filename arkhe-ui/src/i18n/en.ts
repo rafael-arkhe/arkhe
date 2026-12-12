@@ -352,13 +352,48 @@ export const EN: MessageCatalog = {
       tamperFailedError: 'Could not tamper with the target receipt in this bundle.',
       tamperButton: 'Simulate 1-byte change',
       restoreButton: 'Restore original bundle',
+      restoreDemoButton: 'Restore demo bundle',
+      multiFileNotice: (loadedName: string, ignoredCount: number) =>
+        `Loaded ${loadedName}. ${ignoredCount} ${
+          ignoredCount === 1 ? 'extra file was' : 'extra files were'
+        } ignored because only one .ovb bundle can be verified at a time.`,
+      errorDetailsAriaLabel: 'Technical details — .ovb verification',
       metadataTitle: 'Cryptographic Metadata',
       metadataBundleId: 'Bundle ID',
       metadataAlgorithm: 'Algorithm',
       metadataMmrRoot: 'MMR Root',
+      metadataComputedMmrRoot: 'Computed MMR Root',
+      metadataComputedMmrMismatch: 'mismatch',
+      metadataWasmDigest: 'WASM Digest',
+      metadataPolicyDigest: 'Policy Digest',
+      metadataFormatVersion: 'Format Version',
+      metadataReceiptCount: 'Receipt Count',
+      metadataArchiveBytes: 'Archive Size',
       metadataReceipts: 'Receipts',
       metadataReceiptsVerified: (count: number) => `${count} verified`,
       openTamperLabLink: 'Test tamper detection in Tamper Lab →',
+      expandAllButton: 'Expand all',
+      collapseAllButton: 'Collapse all',
+      copyJsonButton: 'Copy JSON',
+      copyJsonCopied: 'Copied',
+      exportJsonButton: 'Export JSON',
+      jsonCopiedAnnouncement: 'Verification report JSON copied to clipboard.',
+      jsonExportedAnnouncement: (filename: string) =>
+        `Exported verification report as ${filename}.`,
+      copyFailedAnnouncement: 'Could not copy value to clipboard.',
+      checkPassed: 'passed',
+      checkFailed: 'failed',
+      noChecksInPhase: 'No individual checks reported for this phase.',
+      receiptsSectionSummary: (shown: number, total: number) =>
+        `Showing ${shown} of ${total} receipts`,
+      receiptsFailedOnlyLabel: 'Failed only',
+      receiptsAllPassedEmpty: 'All receipts passed verification.',
+      receiptExpectedLabel: 'Expected',
+      receiptActualLabel: 'Actual',
+      copyDigestAriaLabel: (label: string) => `Copy ${label}`,
+      copiedAnnouncement: (label: string) => `${label} copied to clipboard.`,
+      revealFullValueAriaLabel: (label: string) => `Reveal full ${label}`,
+      hideFullValueAriaLabel: (label: string) => `Hide full ${label}`,
       invalidFileError: 'Select a valid .ovb or .zip file (max 32 MB).',
       legacySubtitle: 'SHA-256 · Ed25519 · RFC 6962 · Quorum',
     },
@@ -407,6 +442,29 @@ export const EN: MessageCatalog = {
     importErrors: {
       fileTooLarge: (fileName: string) => `File "${fileName}" exceeds the 5 MB limit.`,
       readFailed: (fileName: string) => `Could not read file "${fileName}".`,
+    },
+    picker: {
+      profileLabel: 'Trust root profile',
+      builtInBadge: 'Built-in · Read-only',
+      customBadge: 'Custom',
+      importButton: 'Import .json',
+      exportButton: 'Export .json',
+      renameButton: 'Rename',
+      deleteButton: 'Delete',
+      saveAsProfileButton: 'Save as profile',
+      updateProfileButton: 'Update profile',
+      saveButton: 'Save',
+      cancelButton: 'Cancel',
+      profileNameLabel: 'Profile name',
+      profileNamePlaceholder: 'e.g. Audit Team Keys',
+      validatingKeys: 'Validating keys…',
+      validKeysCount: (count: number) =>
+        count === 1 ? '1 valid Ed25519 key' : `${count} valid Ed25519 keys`,
+      invalidTrustRoot: 'Invalid trust root',
+      importValidationFailed: 'The imported file is not a valid Ed25519 trust root.',
+      emptyNameError: 'Enter a name for the profile.',
+      dropzoneSavePrompt: (suggestedName: string) =>
+        `Trust root loaded from "${suggestedName}". Save it locally to reuse across sessions.`,
     },
   },
   errors: {
@@ -459,6 +517,32 @@ export const EN: MessageCatalog = {
       unknown: {
         summary: 'Attestation verification could not be completed.',
         hint: 'Check the entered data or inspect the technical details below.',
+      },
+    },
+    ovb: {
+      fileEmpty: {
+        summary: 'The selected .ovb file is empty.',
+        hint: 'Select a non-empty .ovb or .zip archive (max 32 MB), or restore the demo bundle to test verification.',
+      },
+      fileTooLarge: {
+        summary: 'The selected .ovb file exceeds the 32 MB size limit.',
+        hint: 'Choose a smaller .ovb or .zip archive (up to 32 MB), or restore the demo bundle to test verification.',
+      },
+      invalidArchive: {
+        summary: 'The uploaded file is not a valid .ovb bundle.',
+        hint: 'Confirm the file is an unmodified .ovb or .zip archive (max 32 MB), or restore the demo bundle to test verification.',
+      },
+      readFailed: {
+        summary: 'Could not read the selected .ovb file.',
+        hint: 'Check file read permissions and try loading the file again, or restore the demo bundle.',
+      },
+      tamperFailed: {
+        summary: 'Could not simulate tampering on this .ovb bundle.',
+        hint: 'Ensure the bundle contains valid AFiR receipts, or restore the demo bundle to test tamper detection.',
+      },
+      unknown: {
+        summary: 'Could not verify the .ovb bundle.',
+        hint: 'Inspect the technical details below, load another .ovb file, or restore the demo bundle.',
       },
     },
     gguf: {

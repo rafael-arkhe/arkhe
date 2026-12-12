@@ -73,18 +73,18 @@ theorem a_neq_p3_minus_p2_for_prime {p : Nat} (hp : IsPrime p) (h2 : p ≠ 2) :
     a p ≠ p^3 - p^2 := by
   exact a_neq_p3_minus_p2 p (prime_odd_ge_three hp h2)
 
-/-! ## Instantiações computacionais (fecho de `native_decide`) -/
+/-! ## Instantiações computacionais (fecho de `decide`) -/
 
 /-- p=3: 10 ≠ 18. -/
 example : a 3 ≠ 3^3 - 3^2 := by
-  native_decide
+  decide
 
 /-- p=5: 26 ≠ 100. -/
 example : a 5 ≠ 5^3 - 5^2 := by
-  native_decide
+  decide
 
 /-- p=7: 50 ≠ 294. -/
 example : a 7 ≠ 7^3 - 7^2 := by
-  native_decide
+  decide
 
 end ArkheEpistemic

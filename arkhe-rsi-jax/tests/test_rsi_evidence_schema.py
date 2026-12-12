@@ -6,9 +6,12 @@ import copy
 import json
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
-from jax import random
 import pytest
+from jax import random
+
+pytestmark = pytest.mark.fast
 
 RSI_DIR = Path(__file__).resolve().parents[1]
 if str(RSI_DIR) not in sys.path:
