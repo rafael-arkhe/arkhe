@@ -209,10 +209,16 @@ pub use telemetry::{Fanout, NoopSink, PolicyObservation, TelemetryRecorder, Tele
 ///
 /// Shared by the `safe_core` binary and the integration tests so the
 /// two-process loop is tested exactly as it runs in production.
-pub async fn run_watchdog(
-    client: &mut RecurrencyServiceClient<tonic::transport::Channel>,
+pub async fn run_watchdog<T>(
+    client: &mut RecurrencyServiceClient<T>,
     policy: &mut RecurrencyPolicy,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<()>
+where
+    T: tonic::client::GrpcService<tonic::body::BoxBody>,
+    T::Error: Into<tonic::codegen::StdError>,
+    T::ResponseBody: tonic::codegen::Body<Data = tonic::codegen::Bytes> + Send + 'static,
+    <T::ResponseBody as tonic::codegen::Body>::Error: Into<tonic::codegen::StdError> + Send,
+{
     run_watchdog_with_recorder(client, policy, &mut telemetry::NoopSink).await
 }
 
@@ -222,11 +228,17 @@ pub async fn run_watchdog(
 /// into `recorder` *after* enforcement — telemetry can never delay or veto a
 /// constitutional demand. Use [`telemetry::Fanout`] to record into several
 /// sinks at once (JSONL log + [`MetricsRegistry`], typically).
-pub async fn run_watchdog_with_recorder<R: telemetry::TelemetryRecorder>(
-    client: &mut RecurrencyServiceClient<tonic::transport::Channel>,
+pub async fn run_watchdog_with_recorder<T, R: telemetry::TelemetryRecorder>(
+    client: &mut RecurrencyServiceClient<T>,
     policy: &mut RecurrencyPolicy,
     recorder: &mut R,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<()>
+where
+    T: tonic::client::GrpcService<tonic::body::BoxBody>,
+    T::Error: Into<tonic::codegen::StdError>,
+    T::ResponseBody: tonic::codegen::Body<Data = tonic::codegen::Bytes> + Send + 'static,
+    <T::ResponseBody as tonic::codegen::Body>::Error: Into<tonic::codegen::StdError> + Send,
+{
     let mut stream = client
         .watch_tickets(WatchRequest { since_tick: 0 })
         .await?

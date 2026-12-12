@@ -66,21 +66,17 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      - name: Find specification files
-        id: find-specs
-        run: |
-          spec_files="$(find . -type f \( -name '*.md' -o -name '*.txt' -o -name '*.spec' \) -not -path './reports/*' -not -path './data/*' -not -path './.git/*' -not -name 'requirements.txt' | tr '\n' ' ')"
-          echo "spec_files=${spec_files}" >> "$GITHUB_OUTPUT"
-
       - name: Validate each specification file
         id: validate
+        shell: bash
         run: |
           mkdir -p reports
           EXIT_CODE=0
-          for file in ${{ steps.find-specs.outputs.spec_files }}; do
+          while IFS= read -r -d '' file; do
             echo "Validando: $file"
-            python litho_verifier_v310.py "$file" --md-out "reports/$(basename "$file").md" --json-out "reports/$(basename "$file").json" || EXIT_CODE=1
-          done
+            base="$(basename -- "$file")"
+            python litho_verifier_v310.py "$file" --md-out "reports/${base}.md" --json-out "reports/${base}.json" || EXIT_CODE=1
+          done < <(find . -type f \( -name '*.md' -o -name '*.txt' -o -name '*.spec' \) -not -path './reports/*' -not -path './data/*' -not -path './.git/*' -not -name 'requirements.txt' -print0)
           echo "exit_code=${EXIT_CODE}" >> "$GITHUB_OUTPUT"
 
       - name: Upload reports
