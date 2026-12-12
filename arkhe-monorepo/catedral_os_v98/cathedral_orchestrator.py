@@ -77,6 +77,8 @@ ALLOWED_STATIC_FILES: Dict[str, str] = {
     "/index.html": "clareira_fractal.html",
     "/clareira_fractal.html": "clareira_fractal.html",
     "/catedral_shared/clareira_fractal.js": "catedral_shared/clareira_fractal.js",
+    "/shared/dashboard_a11y_controls.js": "web/shared/dashboard_a11y_controls.js",
+    "/shared/dashboard_a11y_controls.css": "web/shared/dashboard_a11y_controls.css",
     "/web/shared/dashboard-reflow.css": "web/shared/dashboard-reflow.css",
 }
 TLS_DIR = os.environ.get("CATHEDRAL_TLS_DIR") or os.path.join(
@@ -285,6 +287,7 @@ class SIMHarvester:
 _MONOREPO_ROOT = os.path.dirname(STATIC_DIR)
 if _MONOREPO_ROOT not in sys.path:
     sys.path.insert(0, _MONOREPO_ROOT)
+from catedral_shared.orchestrator_base import WormGraph, query_prolog_think
 from catedral_shared.prolog_utils import _escape_prolog_atom
 
 
@@ -302,18 +305,10 @@ class CathedralCore:
             logger.warning("PySWIP não disponível — modo simulação")
 
     def think(self, context: str) -> Dict[str, Any]:
-        safe = _escape_prolog_atom(context)
-        if self.prolog:
-            try:
-                results = list(self.prolog.query(f"think('{safe}', Output, Status)"))
-                if results:
-                    return {
-                        "output": str(results[0].get("Output", "")),
-                        "status": str(results[0].get("Status", "error"))
-                    }
-            except Exception as e:
-                logger.error(f"Erro no Prolog: {e}")
-        
+        prolog_result = query_prolog_think(self.prolog, context, error_logger=logger)
+        if prolog_result is not None:
+            return prolog_result
+
         alpha = min(1.0, len(context) / 200.0 + 0.3)
         if alpha > 0.95:
             return {"output": "🛑 Veto ATIVADO (α≥0.95)", "status": "blocked"}
@@ -369,24 +364,6 @@ class CathedralCore:
                 return {"status": "executed"}
             except: pass
         return {"status": "simulated", "alpha": 0.96, "veto": "ACTIVADO"}
-
-
-class WormGraph:
-    def __init__(self):
-        self.ledger: List[Dict] = []
-        self._lock = threading.Lock()
-
-    def commit(self, block: Dict) -> bool:
-        with self._lock:
-            block['index'] = len(self.ledger)
-            block['timestamp'] = time.time()
-            block['hash'] = hashlib.sha256(json.dumps(block, sort_keys=True).encode()).hexdigest()
-            self.ledger.append(block)
-            return True
-
-    def get_ledger(self) -> List[Dict]:
-        with self._lock:
-            return self.ledger.copy()
 
 
 class CathedralHandler(http.server.BaseHTTPRequestHandler):

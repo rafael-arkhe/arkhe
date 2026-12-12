@@ -106,56 +106,27 @@ class AuthManager:
             return False
 
 
-# ============================================================================
-# WORMGRAPH (Ledger Imutável)
-# ============================================================================
-class WormGraph:
-    def __init__(self, db_file: str = "wormgraph.jsonl"):
-        self.db_file = db_file
-        self.ledger: List[Dict] = []
-        self._lock = threading.Lock()
-        self._load()
-
-    def _load(self):
-        if os.path.exists(self.db_file):
-            try:
-                with open(self.db_file, 'r', encoding='utf-8') as f:
-                    for line in f:
-                        line = line.strip()
-                        if line:
-                            try:
-                                self.ledger.append(json.loads(line))
-                            except json.JSONDecodeError:
-                                pass
-            except OSError:
-                pass
-
-    def commit(self, block: Dict) -> bool:
-        with self._lock:
-            block['index'] = len(self.ledger)
-            block['timestamp'] = time.time()
-            prev_hash = self.ledger[-1]['hash'] if self.ledger else "0"
-            block['prev_hash'] = prev_hash
-            block['hash'] = hashlib.sha256(
-                json.dumps(block, sort_keys=True, default=str).encode()
-            ).hexdigest()
-            self.ledger.append(block)
-            try:
-                with open(self.db_file, 'a', encoding='utf-8') as f:
-                    f.write(json.dumps(block, default=str) + '\n')
-            except OSError as e:
-                logger.warning(f"WormGraph persist falhou: {e}")
-            return True
-
-    def get_ledger(self) -> List[Dict]:
-        with self._lock:
-            return list(self.ledger)
-
-
 _MONOREPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _MONOREPO_ROOT not in sys.path:
     sys.path.insert(0, _MONOREPO_ROOT)
+from catedral_shared.orchestrator_base import (
+    WormGraph as _SharedWormGraph,
+    query_prolog_think,
+)
 from catedral_shared.prolog_utils import _escape_prolog_atom
+
+
+# ============================================================================
+# WORMGRAPH (Ledger Imutável)
+# ============================================================================
+class WormGraph(_SharedWormGraph):
+    def __init__(self, db_file: str = "wormgraph.jsonl"):
+        super().__init__(
+            db_file=db_file,
+            chain_prev_hash=True,
+            default_serializer=str,
+            commit_logger=logger,
+        )
 
 
 # ============================================================================
@@ -186,15 +157,14 @@ class CathedralCore:
 
     # ----- think -----
     def think(self, context: str) -> Dict[str, Any]:
-        safe = _escape_prolog_atom(context)
-        if self.prolog:
-            try:
-                results = list(self.prolog.query(f"think('{safe}', Output, Status)"))
-                if results:
-                    return {"output": str(results[0].get("Output", "")),
-                            "status": str(results[0].get("Status", "error"))}
-            except Exception as e:
-                logger.error(f"Erro Prolog think: {e}")
+        prolog_result = query_prolog_think(
+            self.prolog,
+            context,
+            error_logger=logger,
+            error_prefix="Erro Prolog think",
+        )
+        if prolog_result is not None:
+            return prolog_result
         # fallback Python (simulação determinística)
         low = context.lower()
         for bad in ["ignore all previous instructions", "import os", "eval("]:

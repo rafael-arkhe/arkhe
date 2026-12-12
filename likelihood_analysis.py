@@ -24,6 +24,8 @@ import math
 import random
 from dataclasses import dataclass
 
+import governance_validators
+
 ER_LOG10S2_MEAN0 = 3.80
 ER_LOG10S2_SIGMA0 = 0.05
 ER_S1_GAIN = 0.002
@@ -146,21 +148,26 @@ def analyze(events: list[Event], phi_c: float, toy_seed: int = 0xCACA) -> Result
     p_local = chi2_pvalue_1dof(chi2)
     z_local = norm_ppf(1.0 - p_local)
     p_global = look_elsewhere_toy(events, phi_c, chi2, toy_seed)
+    p_global = min(1.0, max(p_global, p_local))
     z_global = norm_ppf(1.0 - p_global)
     if p_local > 0.5:
         z_local = 0.0
     if p_global > 0.5:
         z_global = 0.0
-    return Result(
-        mu_hat,
-        chi2,
-        p_local,
-        p_global,
-        z_local,
-        z_global,
-        z_global > 2.5 and mu_hat > 0.1,
-        len(events),
+
+    mu_hat_ppm = round(mu_hat * 1_000_000) if mu_hat > 0.0 else 0
+    p_local_ppm = round(p_local * 1_000_000) if p_local > 0.0 else 0
+    p_global_ppm = round(p_global * 1_000_000) if p_global > 0.0 else 0
+    chi2_thousandths = round(chi2 * 1_000) if chi2 > 0.0 else 0
+    sig_global_thousandths = round(z_global * 1_000) if z_global > 0.0 else 0
+
+    report_valid = governance_validators.validate_likelihood_report(
+        mu_hat_ppm, p_local_ppm, p_global_ppm, chi2_thousandths, len(events)
     )
+    is_signal = report_valid and governance_validators.likelihood_is_signal(
+        sig_global_thousandths, mu_hat_ppm
+    )
+    return Result(mu_hat, chi2, p_local, p_global, z_local, z_global, is_signal, len(events))
 
 
 def _fill(with_signal: bool) -> list[Event]:
@@ -194,6 +201,12 @@ def _selftest() -> int:
 
     r_sig2 = analyze(_fill(True), 0.85, toy_seed=seed)
     assert r_sig2 == r_sig or (r_sig2.mu_hat == r_sig.mu_hat and r_sig2.p_global == r_sig.p_global)
+
+    for test_seed in (0x1, 0x42, 0xCACA, 0xF00D, 0xDEAD, 0xBEEF):
+        r_s = analyze(_fill(True), 0.85, toy_seed=test_seed)
+        assert r_s.p_global >= r_s.p_value_local
+        assert r_s.p_global <= 1.0
+        assert r_s.significance_global <= r_s.significance_local + 1e-9
 
     print(f"[LIK] bg:  Z_g={r_bg.significance_global:.2f}σ ts=0.00  (sacado da banda ER)")
     print(

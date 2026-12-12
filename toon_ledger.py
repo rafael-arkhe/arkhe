@@ -16,6 +16,8 @@ import os
 import time
 from typing import Dict, List
 
+import governance_validators
+
 
 def sha256text(s: str) -> str:
     return hashlib.sha256(s.encode("utf-8")).hexdigest()
@@ -60,10 +62,22 @@ class ToonLedger:
         for i, block in enumerate(self.chain):
             payload = json.dumps(block["record"], sort_keys=True)
             expected = sha256text(f"{i}|{block['prev_hash']}|{payload}")
-            if block["block_hash"] != expected:
-                return False
-            if i > 0 and block["prev_hash"] != self.chain[i - 1]["block_hash"]:
-                return False
+            if i == 0:
+                if not governance_validators.validate_toon_genesis(
+                    block["index"], block["prev_hash"], block["block_hash"], expected
+                ):
+                    return False
+            else:
+                prev = self.chain[i - 1]
+                if not governance_validators.validate_toon_link(
+                    prev["index"],
+                    block["index"],
+                    prev["block_hash"],
+                    block["prev_hash"],
+                    block["block_hash"],
+                    expected,
+                ):
+                    return False
         return True
 
     def verify_block(self, i: int) -> bool:
@@ -71,7 +85,8 @@ class ToonLedger:
             return False
         block = self.chain[i]
         payload = json.dumps(block["record"], sort_keys=True)
-        return block["block_hash"] == sha256text(f"{i}|{block['prev_hash']}|{payload}")
+        expected = sha256text(f"{i}|{block['prev_hash']}|{payload}")
+        return governance_validators.validate_toon_block_hash(block["block_hash"], expected)
 
     def save(self, path: str) -> None:
         with open(path, "w", encoding="utf-8") as f:

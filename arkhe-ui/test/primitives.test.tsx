@@ -17,14 +17,17 @@ import {
   cardVariants,
   FileDropzone,
   fileDropzoneVariants,
+  HeadingLevelProvider,
   type HeadingTag,
   IconButton,
   Input,
   iconButtonVariants,
   inputVariants,
   LangText,
+  LiveAnnouncerProvider,
   Textarea,
   textareaVariants,
+  useLiveAnnouncer,
 } from '../src/components/primitives';
 import { cn } from '../src/lib/cn';
 import { click, render } from './render';
@@ -330,8 +333,8 @@ describe('Card', () => {
     expect(cls).not.toContain('focus-within:ring-');
   });
 
-  it('CardTitle renderiza a tag pedida em `as` (h2–h6) mantendo data-slot e tipografia', () => {
-    const tags: readonly HeadingTag[] = ['h2', 'h3', 'h4', 'h5', 'h6'];
+  it('CardTitle renderiza a tag pedida em `as` (h1–h6) mantendo data-slot e tipografia', () => {
+    const tags: readonly HeadingTag[] = ['h1', 'h2', 'h3', 'h4', 'h5', 'h6'];
     for (const tag of tags) {
       const props: CardTitleProps = { as: tag, children: `Título ${tag}` };
       const { container } = render(
@@ -348,6 +351,38 @@ describe('Card', () => {
       expect(title.className).toContain('font-semibold');
       expect(title.className).toContain('text-fg');
     }
+  });
+
+  it('CardTitle consome HeadingLevelProvider com suporte a aninhamento e override explícito via as', () => {
+    const { container } = render(
+      <HeadingLevelProvider level={2}>
+        <Card>
+          <CardHeader>
+            <CardTitle data-testid="root-card-title">Nível 2</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <HeadingLevelProvider>
+              <Card>
+                <CardHeader>
+                  <CardTitle data-testid="nested-card-title">Nível 3</CardTitle>
+                </CardHeader>
+              </Card>
+            </HeadingLevelProvider>
+            <Card>
+              <CardHeader>
+                <CardTitle as="h1" data-testid="override-card-title">
+                  Override H1
+                </CardTitle>
+              </CardHeader>
+            </Card>
+          </CardContent>
+        </Card>
+      </HeadingLevelProvider>,
+    );
+
+    expect(container.querySelector('[data-testid="root-card-title"]')?.tagName).toBe('H2');
+    expect(container.querySelector('[data-testid="nested-card-title"]')?.tagName).toBe('H3');
+    expect(container.querySelector('[data-testid="override-card-title"]')?.tagName).toBe('H1');
   });
 
   it('passa nas regras axe-core de cabeçalhos quando usado com hierarquia válida', async () => {
@@ -486,6 +521,40 @@ describe('FileDropzone', () => {
     expect(disabledCallback).not.toHaveBeenCalled();
   });
 
+  it('associa o erro de validação ao dropzone via aria-describedby junto com a descrição', () => {
+    const { container } = render(
+      <FileDropzone
+        id="upload-json"
+        label="Arraste os arquivos (.json)"
+        description="Máx. 5 MB por arquivo"
+        invalid
+        errorAnnouncement="Arquivo inválido."
+        onFilesSelected={() => {}}
+      />,
+    );
+
+    const zone = container.querySelector('[data-slot="file-dropzone"]');
+    const errorEl = container.querySelector('[data-slot="file-dropzone-error"]');
+    expect(errorEl?.getAttribute('role')).toBe('alert');
+    expect(errorEl?.id).toBe('upload-json-error');
+    expect(zone?.getAttribute('aria-invalid')).toBe('true');
+    expect(zone?.getAttribute('aria-describedby')).toBe('upload-json-desc upload-json-error');
+
+    const onlyError = render(
+      <FileDropzone
+        id="upload-only-err"
+        label="Arraste os arquivos"
+        invalid
+        errorAnnouncement="Formato não suportado."
+        onFilesSelected={() => {}}
+      />,
+    );
+    const onlyErrorZone = onlyError.container.querySelector('[data-slot="file-dropzone"]');
+    const onlyErrorEl = onlyError.container.querySelector('[data-slot="file-dropzone-error"]');
+    expect(onlyErrorEl?.id).toBe('upload-only-err-error');
+    expect(onlyErrorZone?.getAttribute('aria-describedby')).toBe('upload-only-err-error');
+  });
+
   it('passa na auditoria axe-core sem elementos interativos aninhados', async () => {
     const { container } = render(
       <FileDropzone
@@ -531,5 +600,83 @@ describe('LangText', () => {
       runOnly: { type: 'rule', values: ['valid-lang'] },
     });
     expect(results.violations).toEqual([]);
+  });
+});
+
+function AnnouncerProbe() {
+  const { announce, clear } = useLiveAnnouncer();
+  return (
+    <div>
+      <button
+        type="button"
+        data-testid="announce-polite"
+        onClick={() => announce('Verificação concluída', 'polite')}
+      >
+        Polite
+      </button>
+      <button
+        type="button"
+        data-testid="announce-assertive"
+        onClick={() => announce('Falha crítica', 'assertive')}
+      >
+        Assertive
+      </button>
+      <button type="button" data-testid="clear-all" onClick={() => clear()}>
+        Clear
+      </button>
+    </div>
+  );
+}
+
+describe('LiveAnnouncerProvider', () => {
+  it('monta regiões live persistentes, recria nó interno em anúncios repetidos e limpa sob demanda', () => {
+    const { container } = render(
+      <LiveAnnouncerProvider>
+        <AnnouncerProbe />
+      </LiveAnnouncerProvider>,
+    );
+
+    const polite = container.querySelector('[data-slot="live-announcer-polite"]');
+    const assertive = container.querySelector('[data-slot="live-announcer-assertive"]');
+    expect(polite?.getAttribute('role')).toBe('status');
+    expect(polite?.getAttribute('aria-live')).toBe('polite');
+    expect(polite?.getAttribute('aria-atomic')).toBe('true');
+    expect(assertive?.getAttribute('role')).toBe('alert');
+    expect(assertive?.getAttribute('aria-live')).toBe('assertive');
+    expect(assertive?.getAttribute('aria-atomic')).toBe('true');
+
+    const politeBtn = container.querySelector('[data-testid="announce-polite"]');
+    const assertiveBtn = container.querySelector('[data-testid="announce-assertive"]');
+    const clearBtn = container.querySelector('[data-testid="clear-all"]');
+    expect(politeBtn).not.toBeNull();
+    expect(assertiveBtn).not.toBeNull();
+    expect(clearBtn).not.toBeNull();
+
+    if (politeBtn) click(politeBtn);
+    expect(polite?.textContent).toBe('Verificação concluída');
+    const firstSpan = polite?.firstElementChild;
+    expect(firstSpan).not.toBeNull();
+
+    // Repetição idêntica substitui o <span> interno preservando o contêiner live
+    if (politeBtn) click(politeBtn);
+    expect(container.querySelector('[data-slot="live-announcer-polite"]')).toBe(polite);
+    expect(polite?.firstElementChild).not.toBe(firstSpan);
+    expect(polite?.textContent).toBe('Verificação concluída');
+
+    if (assertiveBtn) click(assertiveBtn);
+    expect(assertive?.textContent).toBe('Falha crítica');
+
+    if (clearBtn) click(clearBtn);
+    expect(polite?.textContent).toBe('');
+    expect(assertive?.textContent).toBe('');
+  });
+
+  it('degrada com segurança fora de LiveAnnouncerProvider sem lançar exceções', () => {
+    const { container } = render(<AnnouncerProbe />);
+    const politeBtn = container.querySelector('[data-testid="announce-polite"]');
+    expect(politeBtn).not.toBeNull();
+    expect(() => {
+      if (politeBtn) click(politeBtn);
+    }).not.toThrow();
   });
 });

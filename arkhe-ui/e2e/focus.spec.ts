@@ -223,6 +223,51 @@ test.describe('Acessibilidade de foco e scroll-padding', () => {
     await expect(toggle).toBeFocused();
   });
 
+  test('abaixo de 1024px o TopNav é estático (relative), segue a ordem visual no Tab e não encobre foco no Shift+Tab', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(SHELL_STORY_URL);
+
+    const topNavPosition = await page
+      .locator('[data-slot="top-nav"]')
+      .evaluate((el) => getComputedStyle(el).position);
+    expect(topNavPosition).toBe('relative');
+
+    const scrollPaddingTop = await page.evaluate(
+      () => getComputedStyle(document.documentElement).scrollPaddingTop,
+    );
+    expect(scrollPaddingTop).not.toBe('64px');
+
+    // Visual order matches DOM Tab order: ModeToggle sits above/before search toggle
+    const modeBasic = page.getByTestId('mode-basic');
+    const searchToggle = page.getByTestId('topnav-search-toggle');
+    const modeBox = await modeBasic.boundingBox();
+    const toggleBox = await searchToggle.boundingBox();
+    expect(modeBox).not.toBeNull();
+    expect(toggleBox).not.toBeNull();
+    expect(modeBox!.y).toBeLessThanOrEqual(toggleBox!.y);
+
+    await tabUntilFocused(page, modeBasic);
+    await tabUntilFocused(page, searchToggle);
+
+    // Shift+Tab from bottom button never gets occluded by a sticky header
+    const bottomBtn = page.getByTestId('shell-btn-bottom');
+    await bottomBtn.scrollIntoViewIfNeeded();
+    await bottomBtn.focus();
+    await expect(bottomBtn).toBeFocused();
+
+    await page.keyboard.press('Shift+Tab');
+    const prevFocused = await page.evaluate(() => {
+      const el = document.activeElement as HTMLElement | null;
+      if (!el) return null;
+      const rect = el.getBoundingClientRect();
+      return { top: rect.top, bottom: rect.bottom };
+    });
+    expect(prevFocused).not.toBeNull();
+    expect(prevFocused!.top).toBeGreaterThanOrEqual(0);
+  });
+
   test('auditoria axe-core no Shell passa sem violações', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto(SHELL_STORY_URL);

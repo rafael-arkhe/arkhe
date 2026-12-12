@@ -6,17 +6,31 @@
 name: arkhe-ui CI
 
 on:
+  workflow_call:
+  workflow_dispatch:
   push:
+    branches:
+      - main
     paths:
       - 'arkhe-ui/**'
       - 'safe-core-monorepo/crates/arkhe-verify-wasm/**'
+      - 'safe-core-monorepo/crates/arkhe-l10n/**'
+      - 'safe-core-monorepo/crates/arkhe-mmr/**'
+      - 'safe-core-monorepo/crates/arkhe-verify-primitives/**'
+      - 'safe-core-monorepo/crates/arkhe-verify/**'
       - 'safe-core-monorepo/Cargo.toml'
       - 'safe-core-monorepo/Cargo.lock'
       - '.github/workflows/arkhe-ui-ci.yml'
+    tags:
+      - 'v*'
   pull_request:
     paths:
       - 'arkhe-ui/**'
       - 'safe-core-monorepo/crates/arkhe-verify-wasm/**'
+      - 'safe-core-monorepo/crates/arkhe-l10n/**'
+      - 'safe-core-monorepo/crates/arkhe-mmr/**'
+      - 'safe-core-monorepo/crates/arkhe-verify-primitives/**'
+      - 'safe-core-monorepo/crates/arkhe-verify/**'
       - 'safe-core-monorepo/Cargo.toml'
       - 'safe-core-monorepo/Cargo.lock'
       - '.github/workflows/arkhe-ui-ci.yml'
@@ -34,7 +48,7 @@ permissions:
 
 jobs:
   verify:
-    name: lint · format · typecheck · unit · a11y · e2e · visual
+    name: lint · format · typecheck · unit · a11y · e2e
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -56,10 +70,10 @@ jobs:
       - name: Format check (Biome)
         run: npm run format:check
 
-      # O arkhe-ui importa o artefacto wasm-bindgen de
-      # safe-core-monorepo/crates/arkhe-verify-wasm/pkg-web, que e saida de
-      # build e nao entra no git. Sem o construir primeiro, o typecheck
-      # falha com TS2307. Comando conforme src/app/verify-adapter.ts:14.
+      # O arkhe-ui importa os bindings tipados do pacote local do workspace
+      # `@arkhe/verify-wasm` (`packages/verify-wasm/dist`), que é saída de build
+      # e não entra no git. Sem construí-lo e validá-lo primeiro, o typecheck
+      # falha na fronteira do pacote.
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           targets: wasm32-unknown-unknown
@@ -91,7 +105,7 @@ jobs:
 
       - name: Cache wasm-bindgen-cli
         id: wb-cache
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ~/.cargo/bin/wasm-bindgen
           key: ${{ runner.os }}-wasm-bindgen-${{ steps.wb.outputs.version }}
@@ -101,14 +115,49 @@ jobs:
         working-directory: safe-core-monorepo
         run: cargo install wasm-bindgen-cli --version "${{ steps.wb.outputs.version }}" --locked
 
-      - name: Construir o artefacto WASM que o arkhe-ui importa
-        run: npm run build:wasm
+      - name: Construir e validar o pacote @arkhe/verify-wasm
+        run: npm run build:wasm -- --force
+
+      - name: Empacotar pkg-web/ versionado e gerar SHA256SUMS
+        working-directory: .
+        env:
+          WASM_BINDGEN_VERSION: ${{ steps.wb.outputs.version }}
+        run: |
+          set -euo pipefail
+          CRATE_VERSION="$(python3 -c 'import tomllib; print(tomllib.load(open("safe-core-monorepo/Cargo.toml", "rb"))["workspace"]["package"]["version"])')"
+          ARTIFACT_NAME="arkhe-verify-wasm-pkg-web-${CRATE_VERSION}-wb${WASM_BINDGEN_VERSION}.tar.gz"
+          OUT_DIR="arkhe-ui/dist-wasm-release"
+          rm -rf "${OUT_DIR}"
+          mkdir -p "${OUT_DIR}"
+          tar -czf "${OUT_DIR}/${ARTIFACT_NAME}" \
+            -C safe-core-monorepo/crates/arkhe-verify-wasm \
+            pkg-web
+          (
+            cd "${OUT_DIR}"
+            sha256sum "${ARTIFACT_NAME}" > "${ARTIFACT_NAME}.sha256"
+            sha256sum "${ARTIFACT_NAME}" > SHA256SUMS
+            sha256sum --check --strict SHA256SUMS
+          )
+
+      - name: Enviar artefato pkg-web/ versionado
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: arkhe-verify-wasm-pkg-web-${{ github.sha }}
+          path: arkhe-ui/dist-wasm-release/
+          if-no-files-found: error
+          retention-days: 30
 
       - name: Typecheck
         run: npm run typecheck
 
       - name: Testes unitários + cobertura
-        run: npx vitest run --coverage
+        run: npm run test:coverage
+
+      - name: Build de produção da aplicação
+        run: npm run build:app
+
+      - name: Construir a aplicação web (build:app)
+        run: npm run build:app
 
       # Testes de stories via @storybook/addon-vitest — BLOQUEADO.
       # `@storybook/addon-vitest@10.6.0` declara peer `vitest: ^3.0.0 || ^4.0.0`,
@@ -135,11 +184,127 @@ jobs:
       - name: Testes e2e
         run: npx playwright test
 
-      # Não-bloqueante: requer uma conta Chromatic e o segredo CHROMATIC_TOKEN.
-      # Sem conta este passo falha, e o job nasceria vermelho por uma razão que
-      # nada tem a ver com o código. Quando a conta existir, retirar a linha abaixo.
+  chromatic:
+    name: visual (Chromatic)
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      # Pula com sucesso quando CHROMATIC_TOKEN não está configurado e falha
+      # fechado em regressões visuais quando o segredo está presente.
+      - name: Verificar segredo CHROMATIC_TOKEN
+        id: chromatic-secret
+        working-directory: .
+        env:
+          CHROMATIC_PROJECT_TOKEN: ${{ secrets.CHROMATIC_TOKEN }}
+        run: |
+          if [ -n "$CHROMATIC_PROJECT_TOKEN" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::CHROMATIC_TOKEN não configurado; pulando publicação visual no Chromatic."
+          fi
+
+      - name: Checkout repository
+        if: steps.chromatic-secret.outputs.configured == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup Node
+        if: steps.chromatic-secret.outputs.configured == 'true'
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24.21.0
+          cache: 'npm'
+          cache-dependency-path: arkhe-ui/package-lock.json
+
+      - name: Instalar dependências
+        if: steps.chromatic-secret.outputs.configured == 'true'
+        run: npm ci
+
       - name: Chromatic
+        if: steps.chromatic-secret.outputs.configured == 'true'
         env:
           CHROMATIC_PROJECT_TOKEN: ${{ secrets.CHROMATIC_TOKEN }}
         run: npx chromatic
-        continue-on-error: true
+
+  publish-wasm-prebuilt:
+    name: publish prebuilt pkg-web (tarball + SHA256SUMS)
+    needs: verify
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Baixar artefato pkg-web/ versionado
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: arkhe-verify-wasm-pkg-web-${{ github.sha }}
+          path: release-pkg-web
+
+      - name: Verificar integridade SHA256SUMS antes da publicação
+        working-directory: release-pkg-web
+        run: sha256sum --check --strict SHA256SUMS
+
+      - name: Resolver tag de release
+        id: release-meta
+        working-directory: .
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+            echo "name=Release ${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=arkhe-verify-wasm-main" >> "$GITHUB_OUTPUT"
+            echo "name=Arkhe Verify WASM Prebuilt (main)" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Publicar tarball pkg-web/ e SHA256SUMS no GitHub Release
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
+        with:
+          tag_name: ${{ steps.release-meta.outputs.tag }}
+          name: ${{ steps.release-meta.outputs.name }}
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          files: |
+            release-pkg-web/arkhe-verify-wasm-pkg-web-*.tar.gz
+            release-pkg-web/arkhe-verify-wasm-pkg-web-*.tar.gz.sha256
+            release-pkg-web/SHA256SUMS
+
+  tauri-tests:
+    name: Tauri Rust tests (arkhe-ui/src-tauri)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: arkhe-ui/src-tauri
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Instalar bibliotecas de sistema do Tauri (Linux)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev \
+            libgtk-3-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            libssl-dev \
+            pkg-config
+
+      - name: Toolchain Rust (stable)
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: arkhe-ui/src-tauri -> target
+          shared-key: arkhe-ui-tauri
+
+      - name: Executar testes Rust do casco Tauri
+        run: cargo test --no-fail-fast

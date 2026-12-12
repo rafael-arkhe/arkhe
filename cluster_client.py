@@ -33,7 +33,12 @@ import re
 import time
 from typing import Any, Dict, Generator, List, Optional
 
-import requests
+try:
+    import requests
+except ImportError:  # pragma: no cover - permite validação offline sem requests
+    requests = None  # type: ignore[assignment]
+
+import governance_validators
 
 logger = logging.getLogger("ClusterClient")
 
@@ -112,12 +117,12 @@ class ClusterClient:
 
     def __init__(self, config: Optional[ClusterConfig] = None) -> None:
         self.config = config or ClusterConfig.from_env()
-        self.session = requests.Session()
+        self.session = requests.Session() if requests is not None else None
         self._cost_accumulator = {"requests": 0, "tokens": 0}
 
-        if self.config.api_key:
+        if self.config.api_key and self.session is not None:
             self.session.headers.update({"Authorization": f"Bearer {self.config.api_key}"})
-        elif not self.config.use_x402:
+        elif not self.config.api_key and not self.config.use_x402:
             logger.warning(
                 "Nenhuma autenticação configurada: defina CLUSTER_API_KEY "
                 "ou habilite use_x402=True."
@@ -147,6 +152,19 @@ class ClusterClient:
             "total_tokens": int(usage.get("total_tokens", 0)),
         }
 
+    @classmethod
+    def validate_response(cls, response: Dict[str, Any], max_tokens: int) -> bool:
+        """Valida o contrato da resposta (conteúdo e limites de tokens) via Lean 4."""
+        content = cls._extract_content(response)
+        usage = cls._extract_usage(response)
+        return governance_validators.validate_cluster_response(
+            max_tokens,
+            usage["prompt_tokens"],
+            usage["completion_tokens"],
+            usage["total_tokens"],
+            bool(content),
+        )
+
     def _record_cost(self, response: Dict[str, Any]) -> None:
         usage = self._extract_usage(response)
         self._cost_accumulator["requests"] += 1
@@ -154,10 +172,11 @@ class ClusterClient:
 
     @property
     def estimated_cost_usdc(self) -> float:
-        """Custo acumulado (USDC) das chamadas de chat desta sessão."""
-        return self._cost_accumulator["requests"] * DEFAULT_PRICE_USDC
+        """Custo acumulado (USDC) das chamadas de chat desta sessão (preço verificado em Lean 4)."""
+        price_usdc = governance_validators.cluster_price_per_chat_mills() / 1000.0
+        return self._cost_accumulator["requests"] * price_usdc
 
-    def _sleep_backoff(self, attempt: int, response: requests.Response = None) -> None:
+    def _sleep_backoff(self, attempt: int, response: Any = None) -> None:
         wait = self.config.retry_delay * (2**attempt)
         if response is not None:
             reset = response.headers.get("X-RateLimit-Reset") or response.headers.get("Retry-After")
@@ -206,6 +225,13 @@ class ClusterClient:
                 response = self._chat_with_api_key(payload, url, stream)
         except ClusterError as exc:
             return {"error": f"HTTP_{exc.status_code}", "details": str(exc)}
+
+        if not self.validate_response(response, max_tokens):
+            return {
+                "error": "CONTRACT_VIOLATION",
+                "details": "Resposta violou o contrato formal ClusterProtocol (Lean 4).",
+                "raw_response": response,
+            }
 
         self._record_cost(response)
         return response
@@ -319,7 +345,7 @@ class ClusterClient:
         return None
 
     @staticmethod
-    def _parse_json(response: requests.Response) -> Dict[str, Any]:
+    def _parse_json(response: Any) -> Dict[str, Any]:
         try:
             return response.json()
         except ValueError:

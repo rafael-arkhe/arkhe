@@ -73,7 +73,12 @@ e **não entra no git**, é obrigatório gerá-lo antes de correr `npm run dev:a
 ```bash
 npm run build:wasm           # salta o Cargo se pkg-web/ estiver actualizado
 npm run build:wasm -- --force # força recompilação limpa
+npm run build:wasm -- --prebuilt # força o uso do pacote pré-compilado verificado por SHA-256
 ```
+
+**Modo fallback sem Rust instalado:**
+
+Quando `cargo` não está presente no `PATH` (ou ao usar `--prebuilt` / `ARKHE_WASM_FORCE_PREBUILT=1`), [`scripts/ensure-wasm.mjs`](./scripts/ensure-wasm.mjs) baixa o tarball `pkg-web/` fixado em [`scripts/wasm-prebuilt.json`](./scripts/wasm-prebuilt.json), valida o digest SHA-256 (e o `SHA256SUMS` do release quando configurado) em modo fail-closed e só então extrai os arquivos em `safe-core-monorepo/crates/arkhe-verify-wasm/pkg-web/`. Qualquer divergência de checksum ou entrada de arquivo insegura aborta a extração com erro explícito.
 
 **Ou manualmente a partir da raiz de `safe-core-monorepo/` (conforme `src/app/verify-adapter.ts`):**
 

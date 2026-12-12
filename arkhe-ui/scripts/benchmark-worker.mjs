@@ -26,14 +26,7 @@ const SCRIPT_DIR = import.meta.dirname;
 const UI_ROOT = path.resolve(SCRIPT_DIR, '..');
 const DIST_APP_DIR = path.join(UI_ROOT, 'dist-app');
 const DIST_ASSETS_DIR = path.join(DIST_APP_DIR, 'assets');
-const PKG_WEB_DIR = path.resolve(
-  UI_ROOT,
-  '..',
-  'safe-core-monorepo',
-  'crates',
-  'arkhe-verify-wasm',
-  'pkg-web',
-);
+const PKG_WEB_DIR = path.resolve(UI_ROOT, 'packages', 'verify-wasm', 'dist');
 
 const BENCH_PAYLOAD_BYTES = 4 * 1024 * 1024; // 4 MB
 const UI_PAYLOAD_BYTES = 3 * 1024 * 1024; // 3 MB (~4.0 MB JSON, within 5 MB FileDropzone limit)
