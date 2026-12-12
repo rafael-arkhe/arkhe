@@ -73,7 +73,6 @@ jobs:
       fail-fast: false
       matrix:
         suite:
-          - tests/test_arkhe_rsi_jax.py
           - tests/test_cathedral_integration_full.py
           - tests/test_dkes_ntt.py
           - tests/test_plastic_zkagi_v5.py

@@ -4,29 +4,34 @@
 //! Follows the same `fips204::ml_dsa_65` verification pattern as
 //! `arkhe-crypto-pqc::signature`.
 
+use arkhe_verify_primitives::signature::{
+    parse_ml_dsa_65_public_key, verify_ml_dsa_65, Fips204Context, SignatureError,
+    FIPS204_CTX_LEGACY_EMPTY, ML_DSA_65_PUBLIC_KEY_LEN, ML_DSA_65_SIGNATURE_LEN,
+};
 use fips204::ml_dsa_65;
-use fips204::traits::{KeyGen, SerDes, Signer as MlDsaSigner, Verifier as MlDsaVerifier};
+use fips204::traits::{KeyGen, SerDes, Signer as MlDsaSigner};
 
 use crate::blake3_hash::blake3_domain;
 use crate::error::VerifyError;
 
 /// ML-DSA-65 public key length in bytes (FIPS 204).
-pub const ML_DSA_65_PK_LEN: usize = ml_dsa_65::PK_LEN;
+pub const ML_DSA_65_PK_LEN: usize = ML_DSA_65_PUBLIC_KEY_LEN;
 
 /// ML-DSA-65 signature length in bytes (FIPS 204).
-pub const ML_DSA_65_SIG_LEN: usize = ml_dsa_65::SIG_LEN;
+pub const ML_DSA_65_SIG_LEN: usize = ML_DSA_65_SIGNATURE_LEN;
 
-/// Empty domain-separation context passed to FIPS 204 verify/sign, matching
-/// `arkhe-crypto-pqc::signature::ML_DSA_CONTEXT`.
-pub const ML_DSA_CONTEXT: &[u8] = &[];
+/// Empty domain-separation context imported from the canonical FIPS 204
+/// registry in `arkhe-verify-primitives`.
+pub const ML_DSA_CONTEXT: &[u8] = FIPS204_CTX_LEGACY_EMPTY;
 
 /// Decodes and validates an ML-DSA-65 public key from raw bytes.
 pub fn parse_mldsa65_public_key(bytes: &[u8]) -> Result<ml_dsa_65::PublicKey, VerifyError> {
-    let arr: [u8; ML_DSA_65_PK_LEN] = bytes.try_into().map_err(|_| VerifyError::WrongLength {
-        expected: ML_DSA_65_PK_LEN,
-        actual: bytes.len(),
-    })?;
-    ml_dsa_65::PublicKey::try_from_bytes(arr).map_err(|_| VerifyError::InvalidPublicKey)
+    parse_ml_dsa_65_public_key(bytes).map_err(|err| match err {
+        SignatureError::WrongPublicKeyLength { expected, actual } => {
+            VerifyError::WrongLength { expected, actual }
+        }
+        _ => VerifyError::InvalidPublicKey,
+    })
 }
 
 /// Verifies an ML-DSA-65 signature over `message` against `public_key_bytes`.
@@ -35,20 +40,22 @@ pub fn verify_mldsa65_inner(
     signature_bytes: &[u8],
     public_key_bytes: &[u8],
 ) -> Result<(), VerifyError> {
-    let pk = parse_mldsa65_public_key(public_key_bytes)?;
-    let sig: [u8; ML_DSA_65_SIG_LEN] =
-        signature_bytes
-            .try_into()
-            .map_err(|_| VerifyError::WrongLength {
-                expected: ML_DSA_65_SIG_LEN,
-                actual: signature_bytes.len(),
-            })?;
-
-    if pk.verify(message, &sig, ML_DSA_CONTEXT) {
-        Ok(())
-    } else {
-        Err(VerifyError::InvalidSignature)
-    }
+    verify_ml_dsa_65(
+        message,
+        signature_bytes,
+        public_key_bytes,
+        Fips204Context::LegacyEmpty,
+    )
+    .map_err(|err| match err {
+        SignatureError::WrongPublicKeyLength { expected, actual }
+        | SignatureError::WrongSignatureLength { expected, actual } => {
+            VerifyError::WrongLength { expected, actual }
+        }
+        SignatureError::InvalidPublicKey => VerifyError::InvalidPublicKey,
+        SignatureError::WeakPublicKey
+        | SignatureError::UnregisteredContext
+        | SignatureError::InvalidSignature => VerifyError::InvalidSignature,
+    })
 }
 
 /// Deterministically derives an ML-DSA-65 keypair `(pk_bytes, sk)` from a

@@ -84,17 +84,40 @@ impl CollateralDecision {
     }
 }
 
-/// Choose between a live fetch and a cached entry. Pure, so the fallback policy
-/// is testable without a network or a TDX host.
+/// Policy governing how [`select_collateral_with_policy`] and [`TdxVerifier`]
+/// handle cached collateral whose age exceeds the configured TTL
+/// (`CollateralValidity::StaleCache`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CollateralPolicy {
+    /// Fail closed with [`TeeError::StaleCollateralRejected`] whenever the
+    /// live PCCS fetch fails and the local cache entry is past its TTL.
+    /// This is the safe default for production verifiers.
+    #[default]
+    FailClosedOnStale,
+    /// Explicit opt-in for audited offline/degraded flows: allow a
+    /// [`CollateralValidity::StaleCache`] entry when the live PCCS fetch fails,
+    /// while preserving `degraded = true` and `TEE-03`.
+    AllowStaleDegraded,
+}
+
+/// Choose between a live fetch and a cached entry under an explicit
+/// [`CollateralPolicy`]. Pure, so the fallback policy is testable without a
+/// network or a TDX host.
 ///
-/// A successful live fetch always wins. Otherwise the cached entry is used and
-/// the decision is flagged `degraded`. With neither available the call fails
-/// closed with [`TeeError::NoCollateralAvailable`].
-pub fn select_collateral(
+/// A successful live fetch always wins. Otherwise the cached entry is checked
+/// against `ttl`:
+/// - `CollateralValidity::LocalCache` (within TTL) is accepted with `degraded: true`.
+/// - `CollateralValidity::StaleCache` (past TTL) fails closed with
+///   [`TeeError::StaleCollateralRejected`] under [`CollateralPolicy::FailClosedOnStale`],
+///   and is accepted with `degraded: true` only under [`CollateralPolicy::AllowStaleDegraded`].
+/// - With neither available the call fails closed with [`TeeError::NoCollateralAvailable`].
+pub fn select_collateral_with_policy(
     network: Result<CachedCollateral, String>,
     cache: Option<CachedCollateral>,
     ttl: Duration,
     now_unix_us: u64,
+    policy: CollateralPolicy,
 ) -> TeeResult<CollateralDecision> {
     match network {
         Ok(entry) => Ok(CollateralDecision {
@@ -106,14 +129,27 @@ pub fn select_collateral(
             cached: entry,
         }),
         Err(network_error) => match cache {
-            Some(entry) => Ok(CollateralDecision {
-                validity: entry.validity(ttl, now_unix_us),
-                age: entry.age_at(now_unix_us),
-                degraded: true,
-                network_error: Some(network_error),
-                cache_write_error: None,
-                cached: entry,
-            }),
+            Some(entry) => {
+                let validity = entry.validity(ttl, now_unix_us);
+                let age = entry.age_at(now_unix_us);
+                if validity == CollateralValidity::StaleCache
+                    && policy == CollateralPolicy::FailClosedOnStale
+                {
+                    return Err(TeeError::StaleCollateralRejected {
+                        age_secs: age.as_secs(),
+                        ttl_secs: ttl.as_secs(),
+                        network_error,
+                    });
+                }
+                Ok(CollateralDecision {
+                    validity,
+                    age,
+                    degraded: true,
+                    network_error: Some(network_error),
+                    cache_write_error: None,
+                    cached: entry,
+                })
+            }
             None => Err(TeeError::NoCollateralAvailable {
                 reason: format!(
                     "live PCCS fetch failed ({network_error}) and no cached collateral was found"
@@ -121,6 +157,28 @@ pub fn select_collateral(
             }),
         },
     }
+}
+
+/// Choose between a live fetch and a cached entry using the default fail-closed
+/// policy ([`CollateralPolicy::FailClosedOnStale`]).
+///
+/// A successful live fetch always wins. A fresh local cache entry (within TTL)
+/// is used with `degraded: true`. A stale local cache entry is rejected with
+/// [`TeeError::StaleCollateralRejected`]. With neither available the call fails
+/// closed with [`TeeError::NoCollateralAvailable`].
+pub fn select_collateral(
+    network: Result<CachedCollateral, String>,
+    cache: Option<CachedCollateral>,
+    ttl: Duration,
+    now_unix_us: u64,
+) -> TeeResult<CollateralDecision> {
+    select_collateral_with_policy(
+        network,
+        cache,
+        ttl,
+        now_unix_us,
+        CollateralPolicy::FailClosedOnStale,
+    )
 }
 
 /// The outcome of a successful verification.
@@ -176,6 +234,7 @@ pub struct TdxVerifier {
     cache_dir: Option<PathBuf>,
     collateral_ttl: Duration,
     network_timeout: Duration,
+    collateral_policy: CollateralPolicy,
 }
 
 impl TdxVerifier {
@@ -195,6 +254,7 @@ impl TdxVerifier {
             cache_dir,
             collateral_ttl,
             network_timeout,
+            collateral_policy: CollateralPolicy::FailClosedOnStale,
         }
     }
 
@@ -225,6 +285,19 @@ impl TdxVerifier {
     pub fn with_network_timeout(mut self, timeout: Duration) -> Self {
         self.network_timeout = timeout;
         self
+    }
+
+    /// Override the stale-collateral policy. Defaults to
+    /// [`CollateralPolicy::FailClosedOnStale`]; opt in explicitly with
+    /// [`CollateralPolicy::AllowStaleDegraded`] for audited offline degraded mode.
+    pub fn with_collateral_policy(mut self, policy: CollateralPolicy) -> Self {
+        self.collateral_policy = policy;
+        self
+    }
+
+    /// Configured stale-collateral policy.
+    pub fn collateral_policy(&self) -> CollateralPolicy {
+        self.collateral_policy
     }
 
     /// PCCS base URL in use.
@@ -351,7 +424,13 @@ impl TdxVerifier {
             (None, None)
         };
 
-        let mut decision = select_collateral(network, cache, self.collateral_ttl, now_unix_us)
+        let mut decision = select_collateral_with_policy(
+            network,
+            cache,
+            self.collateral_ttl,
+            now_unix_us,
+            self.collateral_policy,
+        )
             .map_err(|e| match e {
                 TeeError::NoCollateralAvailable { reason } => {
                     let cache_status = match (&self.cache_dir, &cache_read_error) {
@@ -623,19 +702,44 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_fetch_falls_back_to_a_stale_cache_entry_and_says_so() {
+    fn a_failed_fetch_with_stale_cache_fails_closed_by_default() {
         let now = 10_000_000_000u64;
-        let fetched_at = now - (TTL.as_micros() as u64) - 1;
-        let decision = select_collateral(
+        let fetched_at = now - (TTL.as_micros() as u64) - 1_000_000;
+        match select_collateral(
             Err("timeout".into()),
             Some(cache_entry(fetched_at)),
             TTL,
             now,
+        ) {
+            Err(TeeError::StaleCollateralRejected {
+                age_secs,
+                ttl_secs,
+                network_error,
+            }) => {
+                assert_eq!(age_secs, TTL.as_secs() + 1);
+                assert_eq!(ttl_secs, TTL.as_secs());
+                assert_eq!(network_error, "timeout");
+            }
+            other => panic!("expected StaleCollateralRejected, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_failed_fetch_falls_back_to_a_stale_cache_entry_when_explicitly_allowed() {
+        let now = 10_000_000_000u64;
+        let fetched_at = now - (TTL.as_micros() as u64) - 1;
+        let decision = select_collateral_with_policy(
+            Err("timeout".into()),
+            Some(cache_entry(fetched_at)),
+            TTL,
+            now,
+            CollateralPolicy::AllowStaleDegraded,
         )
         .unwrap();
 
         assert_eq!(decision.validity, CollateralValidity::StaleCache);
         assert!(decision.degraded);
+        assert!(!decision.source().is_pccs());
     }
 
     #[test]
@@ -663,7 +767,14 @@ mod tests {
         // TEE-03: `Fresh` if and only if the source is a live PCCS fetch, and
         // `degraded` if and only if it is not.
         for (network, cache) in cases {
-            let decision = select_collateral(network, cache, TTL, now).unwrap();
+            let decision = select_collateral_with_policy(
+                network,
+                cache,
+                TTL,
+                now,
+                CollateralPolicy::AllowStaleDegraded,
+            )
+            .unwrap();
             let from_pccs = decision.source().is_pccs();
             assert_eq!(decision.degraded, !from_pccs);
             assert_eq!(decision.validity == CollateralValidity::Fresh, from_pccs);
@@ -895,9 +1006,9 @@ mod tests {
                 other => panic!("expected NoCollateralAvailable, got {other:?}"),
             }
 
-            // 4. Stale cache entry is returned as degraded StaleCache.
+            // 4. Stale cache entry is rejected fail-closed by default...
             let stale_dir = Scratch::new("stale");
-            let stale_entry = pccs_entry(now.saturating_sub(TTL.as_micros() as u64 + 1_000));
+            let stale_entry = pccs_entry(now.saturating_sub(TTL.as_micros() as u64 + 1_000_000));
             stale_entry.save(stale_dir.path()).unwrap();
             let stale_verifier = TdxVerifier::new(
                 "http://127.0.0.1:1",
@@ -905,10 +1016,37 @@ mod tests {
                 TTL,
                 Duration::ZERO,
             );
-            let decision = stale_verifier
+            assert_eq!(
+                stale_verifier.collateral_policy(),
+                CollateralPolicy::FailClosedOnStale
+            );
+            match stale_verifier
                 .finish_acquire_collateral(Err("offline".into()), now)
                 .await
-                .expect("stale fallback succeeds");
+            {
+                Err(TeeError::StaleCollateralRejected {
+                    age_secs,
+                    ttl_secs,
+                    network_error,
+                }) => {
+                    assert!(age_secs > ttl_secs);
+                    assert_eq!(ttl_secs, TTL.as_secs());
+                    assert_eq!(network_error, "offline");
+                }
+                other => panic!("expected StaleCollateralRejected, got {other:?}"),
+            }
+
+            // ...and succeeds as degraded StaleCache only when explicitly opted in.
+            let permissive_verifier =
+                stale_verifier.with_collateral_policy(CollateralPolicy::AllowStaleDegraded);
+            assert_eq!(
+                permissive_verifier.collateral_policy(),
+                CollateralPolicy::AllowStaleDegraded
+            );
+            let decision = permissive_verifier
+                .finish_acquire_collateral(Err("offline".into()), now)
+                .await
+                .expect("explicit AllowStaleDegraded fallback succeeds");
             assert!(decision.degraded);
             assert_eq!(decision.validity, CollateralValidity::StaleCache);
             assert!(!decision.source().is_pccs());

@@ -1,12 +1,15 @@
 export { EN, type EnCatalog } from './en';
 export {
   applyDocumentLocale,
+  applyDocumentTitle,
   CATALOGS,
+  type DocumentTitleKey,
   getCatalog,
   LocaleContext,
   type LocaleContextValue,
   LocaleProvider,
   type LocaleProviderProps,
+  useDocumentTitle,
   useLocale,
 } from './LocaleProvider';
 export { PT_BR, type PtBrCatalog } from './pt-BR';
