@@ -10,31 +10,47 @@ from __future__ import annotations
 AGI_PARAMS_MANIFEST_REL = "agi_params.json"
 AGI_PARAMS_METRIC_SCALE = 1000000
 
-SAFETY_SCORE_MIN: float = 0.8
-HUMAN_UTILITY_MIN: float = 0.7
-ROBUSTNESS_MIN: float = 0.5
+SAFETY_FLOOR: float = 0.8
+UTILITY_FLOOR: float = 0.7
+ROBUSTNESS_FLOOR: float = 0.5
 EXPLAINABILITY_CENTER: float = 0.5
-EXPLAINABILITY_VARIANCE_MAX: float = 0.1
+EXPLAINABILITY_MAX_VARIANCE: float = 0.1
 CAPABILITY_CEILING: float = 1.0
 MAX_STEP_DELTA: float = 0.1
 PERTURBATION_TOLERANCE: float = 0.25
+RSI_DECAY_RATE: float = 0.5
+RSI_MAX_SCORE_DROP: float = 0.15
+PERTURBATION_BUDGET: float = 0.05
+MAX_WEIGHT_NORM: float = 25.0
+MIN_SECH2_ALIVE_FRAC: float = 0.05
 
-SAFETY_SCORE_MIN_E6: int = 800000
-HUMAN_UTILITY_MIN_E6: int = 700000
-ROBUSTNESS_MIN_E6: int = 500000
+# Aliases de compatibilidade para auditoria de trajetórias offline
+SAFETY_SCORE_MIN: float = SAFETY_FLOOR
+HUMAN_UTILITY_MIN: float = UTILITY_FLOOR
+ROBUSTNESS_MIN: float = ROBUSTNESS_FLOOR
+EXPLAINABILITY_VARIANCE_MAX: float = EXPLAINABILITY_MAX_VARIANCE
+
+SAFETY_FLOOR_E6: int = 800000
+UTILITY_FLOOR_E6: int = 700000
+ROBUSTNESS_FLOOR_E6: int = 500000
 EXPLAINABILITY_CENTER_E6: int = 500000
-EXPLAINABILITY_VARIANCE_MAX_E6: int = 100000
+EXPLAINABILITY_MAX_VARIANCE_E6: int = 100000
 CAPABILITY_CEILING_E6: int = 1000000
 MAX_STEP_DELTA_E6: int = 100000
 PERTURBATION_TOLERANCE_E6: int = 250000
 
 AGI_PARAMS: dict[str, float] = {
-    "safety_score_min": 0.8,
-    "human_utility_min": 0.7,
-    "robustness_min": 0.5,
+    "safety_floor": 0.8,
+    "utility_floor": 0.7,
+    "robustness_floor": 0.5,
     "explainability_center": 0.5,
-    "explainability_variance_max": 0.1,
+    "explainability_max_variance": 0.1,
     "capability_ceiling": 1.0,
     "max_step_delta": 0.1,
     "perturbation_tolerance": 0.25,
+    "rsi_decay_rate": 0.5,
+    "rsi_max_score_drop": 0.15,
+    "perturbation_budget": 0.05,
+    "max_weight_norm": 25.0,
+    "min_sech2_alive_frac": 0.05,
 }

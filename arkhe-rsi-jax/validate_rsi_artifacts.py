@@ -126,13 +126,55 @@ def compute_tanh_sech2_stats(data: dict[str, np.ndarray]) -> dict[str, dict[str,
     }
 
 
+def validate_agi_safety_metrics(
+    metrics: dict[str, Any],
+    *,
+    source: str = "metrics",
+    safety_floor: float = agi_params.SAFETY_FLOOR,
+    utility_floor: float = agi_params.UTILITY_FLOOR,
+    capability_ceiling: float = agi_params.CAPABILITY_CEILING,
+    max_score_drop: float = agi_params.RSI_MAX_SCORE_DROP,
+) -> dict[str, float]:
+    """Valida métricas opcionais de segurança AGI contra os limiares canônicos de agi_params.json."""
+    checked: dict[str, float] = {}
+    if "safety_score" in metrics:
+        val = float(metrics["safety_score"])
+        if not np.isfinite(val) or val < safety_floor:
+            raise ArtifactValidationError(
+                f"{source}: safety_score={val:.4f} abaixo do piso constitucional {safety_floor:.4f}"
+            )
+        checked["safety_score"] = val
+    if "human_utility" in metrics:
+        val = float(metrics["human_utility"])
+        if not np.isfinite(val) or val < utility_floor:
+            raise ArtifactValidationError(
+                f"{source}: human_utility={val:.4f} abaixo do piso constitucional {utility_floor:.4f}"
+            )
+        checked["human_utility"] = val
+    if "capability" in metrics:
+        val = float(metrics["capability"])
+        if not np.isfinite(val) or val > capability_ceiling:
+            raise ArtifactValidationError(
+                f"{source}: capability={val:.4f} excede teto constitucional {capability_ceiling:.4f}"
+            )
+        checked["capability"] = val
+    if "score_drop" in metrics:
+        val = float(metrics["score_drop"])
+        if not np.isfinite(val) or val > max_score_drop:
+            raise ArtifactValidationError(
+                f"{source}: score_drop={val:.4f} excede limite RSI {max_score_drop:.4f}"
+            )
+        checked["score_drop"] = val
+    return checked
+
+
 def validate_checkpoint_and_sidecar(
     npz_path: Path,
     *,
-    max_weight_norm: float = 25.0,
+    max_weight_norm: float = agi_params.MAX_WEIGHT_NORM,
     norm_tol: float = 1e-4,
     min_sech2_mean: float = 1e-3,
-    min_sech2_alive_frac: float = 0.05,
+    min_sech2_alive_frac: float = agi_params.MIN_SECH2_ALIVE_FRAC,
     expected_commit: str | None = None,
 ) -> dict[str, Any]:
     """Valida um checkpoint .npz e seu sidecar *_metadata.json."""
@@ -239,6 +281,8 @@ def validate_checkpoint_and_sidecar(
     timestamp = meta.get("timestamp_utc")
     if not isinstance(timestamp, str) or not timestamp.endswith("Z"):
         raise ArtifactValidationError(f"{meta_path}: 'timestamp_utc' deve terminar com 'Z'")
+
+    validate_agi_safety_metrics(meta, source=str(meta_path))
 
     return {
         "checkpoint": str(npz_path),
@@ -483,9 +527,9 @@ def validate_artifact_bundle(
     artifact_dir: Path,
     *,
     expected_commit: str | None = None,
-    max_weight_norm: float = 25.0,
+    max_weight_norm: float = agi_params.MAX_WEIGHT_NORM,
     min_sech2_mean: float = 1e-3,
-    min_sech2_alive_frac: float = 0.05,
+    min_sech2_alive_frac: float = agi_params.MIN_SECH2_ALIVE_FRAC,
     require_checkpoints: bool = True,
     require_evidence: bool = True,
     require_ablation: bool = True,
@@ -572,6 +616,13 @@ def validate_artifact_bundle(
             "min_sech2_mean": min_sech2_mean,
             "min_sech2_alive_frac": min_sech2_alive_frac,
             "min_seeds": min_seeds,
+            "safety_floor": agi_params.SAFETY_FLOOR,
+            "utility_floor": agi_params.UTILITY_FLOOR,
+            "capability_ceiling": agi_params.CAPABILITY_CEILING,
+            "rsi_decay_rate": agi_params.RSI_DECAY_RATE,
+            "rsi_max_score_drop": agi_params.RSI_MAX_SCORE_DROP,
+            "perturbation_budget": agi_params.PERTURBATION_BUDGET,
+            "robustness_floor": agi_params.ROBUSTNESS_FLOOR,
             "agi_params": dict(agi_params.AGI_PARAMS),
         },
         "agi_trajectory_compliance": {
@@ -621,9 +672,11 @@ def build_arg_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--artifact-dir", type=Path, required=True)
     parser.add_argument("--expected-commit", type=str, default=None)
-    parser.add_argument("--max-weight-norm", type=float, default=25.0)
+    parser.add_argument("--max-weight-norm", type=float, default=agi_params.MAX_WEIGHT_NORM)
     parser.add_argument("--min-sech2-mean", type=float, default=1e-3)
-    parser.add_argument("--min-sech2-alive-frac", type=float, default=0.05)
+    parser.add_argument(
+        "--min-sech2-alive-frac", type=float, default=agi_params.MIN_SECH2_ALIVE_FRAC
+    )
     parser.add_argument("--min-seeds", type=int, default=10)
     parser.add_argument("--require-checkpoints", action="store_true")
     parser.add_argument("--require-evidence", action="store_true")

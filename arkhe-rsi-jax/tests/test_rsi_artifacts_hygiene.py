@@ -196,6 +196,38 @@ def test_validator_rejects_ablation_without_add_control_or_insufficient_seeds(tm
         validator.validate_ablation_outputs(tmp_path, min_seeds=10)
 
 
+def test_validator_enforces_synced_agi_safety_metrics(tmp_path):
+    import agi_params
+
+    assert validator.build_arg_parser().get_default("max_weight_norm") == agi_params.MAX_WEIGHT_NORM
+    assert (
+        validator.build_arg_parser().get_default("min_sech2_alive_frac")
+        == agi_params.MIN_SECH2_ALIVE_FRAC
+    )
+
+    ok_metrics = validator.validate_agi_safety_metrics(
+        {
+            "safety_score": agi_params.SAFETY_FLOOR,
+            "human_utility": agi_params.UTILITY_FLOOR,
+            "capability": agi_params.CAPABILITY_CEILING,
+            "score_drop": agi_params.RSI_MAX_SCORE_DROP,
+        }
+    )
+    assert ok_metrics["safety_score"] == agi_params.SAFETY_FLOOR
+
+    with pytest.raises(validator.ArtifactValidationError, match="safety_score"):
+        validator.validate_agi_safety_metrics({"safety_score": agi_params.SAFETY_FLOOR - 0.05})
+
+    with pytest.raises(validator.ArtifactValidationError, match="human_utility"):
+        validator.validate_agi_safety_metrics({"human_utility": agi_params.UTILITY_FLOOR - 0.05})
+
+    with pytest.raises(validator.ArtifactValidationError, match="capability"):
+        validator.validate_agi_safety_metrics({"capability": agi_params.CAPABILITY_CEILING + 0.05})
+
+    with pytest.raises(validator.ArtifactValidationError, match="score_drop"):
+        validator.validate_agi_safety_metrics({"score_drop": agi_params.RSI_MAX_SCORE_DROP + 0.05})
+
+
 # ==============================================================================
 # 3. Offline AGI trajectory bound checks (agi_params.json -> validate_rsi_artifacts.py)
 # ==============================================================================

@@ -36,8 +36,9 @@ on:
       - "coherence.h"
       - "tools/scripts/sync_zeno_params.py"
       - "agi_params.json"
-      - "arkhe-rsi-jax/agi_params.py"
       - "tools/scripts/sync_agi_params.py"
+      - "arkhe-rsi-jax/**"
+      - "safe-core-monorepo/crates/arkhe-rsi/**"
       - ".github/workflows/lean-matrix.yml"
       - "tools/scripts/check_lean_ci_coverage.py"
       - "tools/scripts/audit_lean_soundness.py"
@@ -56,8 +57,9 @@ on:
       - "coherence.h"
       - "tools/scripts/sync_zeno_params.py"
       - "agi_params.json"
-      - "arkhe-rsi-jax/agi_params.py"
       - "tools/scripts/sync_agi_params.py"
+      - "arkhe-rsi-jax/**"
+      - "safe-core-monorepo/crates/arkhe-rsi/**"
       - ".github/workflows/lean-matrix.yml"
       - "tools/scripts/check_lean_ci_coverage.py"
       - "tools/scripts/audit_lean_soundness.py"
@@ -139,7 +141,7 @@ jobs:
             --manifest tools/scripts/lean_standalone_manifest.json \
             --status migrate
 
-      - name: Verify AGI manifest parity (Lean & Python)
+      - name: Verify AGI manifest parity (Lean, Python, Rust)
         run: |
           set -euo pipefail
           python3 tools/scripts/sync_agi_params.py --check
@@ -215,7 +217,7 @@ jobs:
           set -euo pipefail
           python3 "${GITHUB_WORKSPACE}/tools/scripts/audit_lean_soundness.py" --package .
 
-      - name: Verify AGI parameter manifest sync and compiled shared library
+      - name: Verify AGI manifest parity (Lean, Python, Rust) and compiled shared library
         if: matrix.path == 'lean-llm-agi'
         run: |
           set -euo pipefail

@@ -2,6 +2,7 @@
 
 #![deny(unsafe_code)]
 
+pub mod agi_params;
 pub mod approval;
 pub mod checkpoint_store;
 pub mod evaluator;

@@ -1,5 +1,6 @@
 //! Verificador de invariantes sobre o histórico de `IterationRecord`.
 
+use crate::agi_params;
 use arkhe_rsi_core::{CheckpointStatus, Digest, IterationRecord, RsiError};
 use std::collections::HashSet;
 
@@ -25,6 +26,23 @@ impl Verifier {
             seen_candidates: HashSet::new(),
             max_score_drop,
         }
+    }
+
+    /// Constrói um `Verifier` usando `agi_params::RSI_MAX_SCORE_DROP` sincronizado
+    /// com `agi_params.json` e `lean-llm-agi/AGI.lean`.
+    pub fn with_agi_defaults() -> Self {
+        Self::new(agi_params::RSI_MAX_SCORE_DROP)
+    }
+
+    /// Verifica se o escore satisfaz o piso constitucional `agi_params::SAFETY_FLOOR`.
+    pub fn meets_agi_safety_floor(score: f64) -> bool {
+        score.is_finite() && score >= agi_params::SAFETY_FLOOR
+    }
+
+    /// Verifica se uma perturbação escalar permanece dentro do orçamento L∞
+    /// `agi_params::PERTURBATION_BUDGET`.
+    pub fn within_agi_perturbation_budget(delta: f64) -> bool {
+        delta.is_finite() && delta.abs() <= agi_params::PERTURBATION_BUDGET
     }
 
     /// Adiciona um novo registro ao histórico, rejeitando-o se algum invariante falhar.
@@ -242,5 +260,39 @@ mod tests {
 
         let verifier = Verifier::from_history(vec![rec1, rec2], 0.5).unwrap();
         assert_eq!(verifier.replay().count(), 2);
+    }
+
+    #[test]
+    fn agi_defaults_enforce_synced_score_drop_and_thresholds() {
+        let mut verifier = Verifier::with_agi_defaults();
+        let rec1 = record(1, "fn main() {}", 0.95, None);
+        let rec2 = record(
+            2,
+            "fn main() { let _ = 1; }",
+            0.95 - (agi_params::RSI_MAX_SCORE_DROP * 0.5),
+            Some(rec1.hash),
+        );
+        let rec3 = record(
+            3,
+            "fn main() { let _ = 2; }",
+            0.95 - (agi_params::RSI_MAX_SCORE_DROP * 2.0),
+            Some(rec2.hash),
+        );
+
+        verifier.push(rec1).unwrap();
+        verifier.push(rec2).unwrap();
+        let err = verifier.push(rec3).unwrap_err();
+        assert!(matches!(err, RsiError::ScoreDropExceeded { .. }));
+
+        assert!(Verifier::meets_agi_safety_floor(agi_params::SAFETY_FLOOR));
+        assert!(!Verifier::meets_agi_safety_floor(
+            agi_params::SAFETY_FLOOR - 0.01
+        ));
+        assert!(Verifier::within_agi_perturbation_budget(
+            agi_params::PERTURBATION_BUDGET
+        ));
+        assert!(!Verifier::within_agi_perturbation_budget(
+            agi_params::PERTURBATION_BUDGET + 0.01
+        ));
     }
 }

@@ -62,6 +62,11 @@ impl Registry {
         }
     }
 
+    /// Constrói um `Registry` usando o limite canônico `agi_params::RSI_MAX_SCORE_DROP`.
+    pub fn with_agi_defaults(backend: Box<dyn RegistryBackend>) -> Self {
+        Self::new(backend, crate::agi_params::RSI_MAX_SCORE_DROP)
+    }
+
     /// Reabre um `Registry` a partir de um backend que já contém histórico
     /// (ex: reiniciar o processo com um backend em disco), revalidando toda
     /// a cadeia antes de aceitar novas escritas.

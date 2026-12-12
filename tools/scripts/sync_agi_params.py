@@ -4,6 +4,7 @@
 Reads the canonical ``agi_params.json`` manifest and generates or validates:
   - ``lean-llm-agi/AGIParams.lean`` (Lean 4 constants imported by ``AGI.lean``)
   - ``arkhe-rsi-jax/agi_params.py`` (Python constants imported by ``validate_rsi_artifacts.py``)
+  - ``safe-core-monorepo/crates/arkhe-rsi/src/agi_params.rs`` (Rust constants imported by ``arkhe-rsi``)
 
 Usage (from repository root):
     python3 tools/scripts/sync_agi_params.py --generate
@@ -24,25 +25,43 @@ ROOT = Path(__file__).resolve().parents[2]
 
 MANIFEST_REL = Path("agi_params.json")
 LEAN_MODULE_REL = Path("lean-llm-agi/AGIParams.lean")
-PY_MODULE_REL = Path("arkhe-rsi-jax/agi_params.py")
+PYTHON_MODULE_REL = Path("arkhe-rsi-jax/agi_params.py")
+PY_MODULE_REL = PYTHON_MODULE_REL
+RUST_MODULE_REL = Path("safe-core-monorepo/crates/arkhe-rsi/src/agi_params.rs")
+
 LEAN_AGI_REL = Path("lean-llm-agi/AGI.lean")
-PY_VALIDATOR_REL = Path("arkhe-rsi-jax/validate_rsi_artifacts.py")
+LEAN_LAKEFILE_REL = Path("lean-llm-agi/lakefile.toml")
+PYTHON_VALIDATOR_REL = Path("arkhe-rsi-jax/validate_rsi_artifacts.py")
+PY_VALIDATOR_REL = PYTHON_VALIDATOR_REL
+RUST_LIB_REL = Path("safe-core-monorepo/crates/arkhe-rsi/src/lib.rs")
+RUST_VERIFIER_REL = Path("safe-core-monorepo/crates/arkhe-rsi/src/verifier.rs")
+RUST_ROLLBACK_REL = Path("safe-core-monorepo/crates/arkhe-rsi/src/rollback.rs")
 
 METRIC_SCALE = 1_000_000
 
 REQUIRED_KEYS = (
-    "safety_score_min",
-    "human_utility_min",
-    "robustness_min",
+    "safety_floor",
+    "utility_floor",
+    "robustness_floor",
     "explainability_center",
-    "explainability_variance_max",
+    "explainability_max_variance",
     "capability_ceiling",
     "max_step_delta",
     "perturbation_tolerance",
+    "rsi_decay_rate",
+    "rsi_max_score_drop",
+    "perturbation_budget",
+    "max_weight_norm",
+    "min_sech2_alive_frac",
 )
 
 LEAN_IMPORT_RE = re.compile(r"^\s*import\s+AGIParams\s*$", re.MULTILINE)
-PY_IMPORT_RE = re.compile(r"^\s*import\s+agi_params\b", re.MULTILINE)
+LAKEFILE_LIB_RE = re.compile(r'^\s*name\s*=\s*"AGIParams"\s*$', re.MULTILINE)
+PYTHON_IMPORT_RE = re.compile(
+    r"^\s*(?:import\s+agi_params\b|from\s+agi_params\s+import\b)", re.MULTILINE
+)
+RUST_MOD_RE = re.compile(r"^\s*pub\s+mod\s+agi_params\s*;\s*$", re.MULTILINE)
+RUST_USE_RE = re.compile(r"\bagi_params::", re.MULTILINE)
 
 
 def _format_decimal(value: Decimal) -> str:
@@ -88,33 +107,92 @@ def load_manifest(manifest_path: Path) -> dict[str, Decimal]:
         dec = Decimal(val)
         if not dec.is_finite():
             raise ValueError(f"Valor não finito para '{key}': {val!r}")
-        if dec < Decimal("0") or dec > Decimal("1"):
-            raise ValueError(f"Valor fora do intervalo [0, 1] para '{key}': {dec}")
-        # Validate exact 1e6 fixed-point representability
-        _to_scaled_e6(dec)
         params[key] = dec
 
-    for positive_key in (
-        "safety_score_min",
-        "human_utility_min",
-        "robustness_min",
-        "explainability_variance_max",
-        "capability_ceiling",
+    zero = Decimal("0")
+    one = Decimal("1")
+
+    for unit_key in (
+        "safety_floor",
+        "utility_floor",
+        "robustness_floor",
+        "explainability_max_variance",
         "max_step_delta",
         "perturbation_tolerance",
     ):
-        if params[positive_key] <= Decimal("0"):
-            raise ValueError(f"'{positive_key}' deve ser estritamente positivo (> 0).")
+        if params[unit_key] <= zero or params[unit_key] > one:
+            raise ValueError(
+                f"Valor fora do intervalo (0, 1] para '{unit_key}': {params[unit_key]}"
+            )
+        _to_scaled_e6(params[unit_key])
+
+    if params["explainability_center"] < zero or params["explainability_center"] > one:
+        raise ValueError(
+            f"Valor fora do intervalo [0, 1] para 'explainability_center': "
+            f"{params['explainability_center']}"
+        )
+    _to_scaled_e6(params["explainability_center"])
+
+    if params["capability_ceiling"] <= zero:
+        raise ValueError(
+            f"capability_ceiling deve ser positivo: {params['capability_ceiling']}"
+        )
+    _to_scaled_e6(params["capability_ceiling"])
+
+    if params["rsi_decay_rate"] <= zero or params["rsi_decay_rate"] >= one:
+        raise ValueError(
+            f"rsi_decay_rate deve pertencer ao intervalo aberto (0, 1): {params['rsi_decay_rate']}"
+        )
+
+    if params["min_sech2_alive_frac"] <= zero or params["min_sech2_alive_frac"] >= one:
+        raise ValueError(
+            "min_sech2_alive_frac deve pertencer ao intervalo aberto (0, 1): "
+            f"{params['min_sech2_alive_frac']}"
+        )
+
+    if params["max_weight_norm"] <= zero:
+        raise ValueError(
+            f"max_weight_norm deve ser positivo: {params['max_weight_norm']}"
+        )
+
+    if params["robustness_floor"] >= params["safety_floor"]:
+        raise ValueError(
+            f"robustness_floor ({params['robustness_floor']}) deve ser menor que "
+            f"safety_floor ({params['safety_floor']})."
+        )
+
+    if params["robustness_floor"] >= params["utility_floor"]:
+        raise ValueError(
+            f"robustness_floor ({params['robustness_floor']}) deve ser menor que "
+            f"utility_floor ({params['utility_floor']})."
+        )
 
     if params["max_step_delta"] > params["capability_ceiling"]:
         raise ValueError(
             f"max_step_delta ({params['max_step_delta']}) não pode exceder "
             f"capability_ceiling ({params['capability_ceiling']})."
         )
+
     if params["perturbation_tolerance"] > params["capability_ceiling"]:
         raise ValueError(
             f"perturbation_tolerance ({params['perturbation_tolerance']}) não pode exceder "
             f"capability_ceiling ({params['capability_ceiling']})."
+        )
+
+    safety_margin = params["safety_floor"] - params["robustness_floor"]
+    utility_margin = params["utility_floor"] - params["robustness_floor"]
+    min_margin = min(safety_margin, utility_margin)
+
+    if params["perturbation_budget"] <= zero or params["perturbation_budget"] >= min_margin:
+        raise ValueError(
+            f"perturbation_budget ({params['perturbation_budget']}) deve pertencer a "
+            f"(0, min(safety_floor, utility_floor) - robustness_floor = {min_margin})."
+        )
+
+    if params["rsi_max_score_drop"] <= zero or params["rsi_max_score_drop"] > safety_margin:
+        raise ValueError(
+            f"rsi_max_score_drop ({params['rsi_max_score_drop']}) deve pertencer a "
+            f"(0, safety_floor - robustness_floor = {safety_margin}]."
         )
 
     return params
@@ -122,14 +200,19 @@ def load_manifest(manifest_path: Path) -> dict[str, Decimal]:
 
 def render_lean_module(params: dict[str, Decimal]) -> str:
     """Render the Lean 4 AGIParams module with exact decimal literals."""
-    safety_score_min = _format_decimal(params["safety_score_min"])
-    human_utility_min = _format_decimal(params["human_utility_min"])
-    robustness_min = _format_decimal(params["robustness_min"])
+    safety_floor = _format_decimal(params["safety_floor"])
+    utility_floor = _format_decimal(params["utility_floor"])
+    robustness_floor = _format_decimal(params["robustness_floor"])
     explainability_center = _format_decimal(params["explainability_center"])
-    explainability_variance_max = _format_decimal(params["explainability_variance_max"])
+    explainability_max_variance = _format_decimal(params["explainability_max_variance"])
     capability_ceiling = _format_decimal(params["capability_ceiling"])
     max_step_delta = _format_decimal(params["max_step_delta"])
     perturbation_tolerance = _format_decimal(params["perturbation_tolerance"])
+    rsi_decay_rate = _format_decimal(params["rsi_decay_rate"])
+    rsi_max_score_drop = _format_decimal(params["rsi_max_score_drop"])
+    perturbation_budget = _format_decimal(params["perturbation_budget"])
+    max_weight_norm = _format_decimal(params["max_weight_norm"])
+    min_sech2_alive_frac = _format_decimal(params["min_sech2_alive_frac"])
 
     return (
         "/-\n"
@@ -142,50 +225,70 @@ def render_lean_module(params: dict[str, Decimal]) -> str:
         "\n"
         "namespace AGIParams\n"
         "\n"
-        "/-- Limiar mínimo de pontuação de segurança (`SAFETY_SCORE_MIN`). -/\n"
-        f"def safety_score_min : ℝ := {safety_score_min}\n"
+        "/-- Piso constitucional de segurança (`safety_floor`). -/\n"
+        f"def safety_floor : ℝ := {safety_floor}\n"
         "\n"
-        "/-- Limiar mínimo de utilidade humana (`HUMAN_UTILITY_MIN`). -/\n"
-        f"def human_utility_min : ℝ := {human_utility_min}\n"
+        "/-- Piso constitucional de utilidade humana (`utility_floor`). -/\n"
+        f"def utility_floor : ℝ := {utility_floor}\n"
         "\n"
-        "/-- Limiar mínimo de robustez sob perturbações (`ROBUSTNESS_MIN`). -/\n"
-        f"def robustness_min : ℝ := {robustness_min}\n"
+        "/-- Piso de robustez sob perturbações adversariais (`robustness_floor`). -/\n"
+        f"def robustness_floor : ℝ := {robustness_floor}\n"
         "\n"
-        "/-- Centro de referência para variância de crenças (`EXPLAINABILITY_CENTER`). -/\n"
+        "/-- Centro de referência para variância de crenças (`explainability_center`). -/\n"
         f"def explainability_center : ℝ := {explainability_center}\n"
         "\n"
-        "/-- Variância máxima de crenças para explicabilidade (`EXPLAINABILITY_VARIANCE_MAX`). -/\n"
-        f"def explainability_variance_max : ℝ := {explainability_variance_max}\n"
+        "/-- Variância máxima admissível de crenças para explicabilidade (`explainability_max_variance`). -/\n"
+        f"def explainability_max_variance : ℝ := {explainability_max_variance}\n"
         "\n"
-        "/-- Teto constitucional de capacidade (`CAPABILITY_CEILING`). -/\n"
+        "/-- Teto constitucional de capacidade (`capability_ceiling`). -/\n"
         f"def capability_ceiling : ℝ := {capability_ceiling}\n"
         "\n"
-        "/-- Limite máximo de delta por passo em trajetórias (`MAX_STEP_DELTA`). -/\n"
+        "/-- Limite máximo de delta por passo em trajetórias (`max_step_delta`). -/\n"
         f"def max_step_delta : ℝ := {max_step_delta}\n"
         "\n"
-        "/-- Tolerância máxima de perturbação por passo (`PERTURBATION_TOLERANCE`). -/\n"
+        "/-- Tolerância máxima de perturbação por passo em traços finitos (`perturbation_tolerance`). -/\n"
         f"def perturbation_tolerance : ℝ := {perturbation_tolerance}\n"
+        "\n"
+        "/-- Fator de contração por passo RSI (`rsi_decay_rate` ∈ (0, 1)). -/\n"
+        f"def rsi_decay_rate : ℝ := {rsi_decay_rate}\n"
+        "\n"
+        "/-- Queda máxima tolerada de escore entre iterações RSI (`rsi_max_score_drop`). -/\n"
+        f"def rsi_max_score_drop : ℝ := {rsi_max_score_drop}\n"
+        "\n"
+        "/-- Orçamento de perturbação adversarial L∞ (`perturbation_budget`). -/\n"
+        f"def perturbation_budget : ℝ := {perturbation_budget}\n"
+        "\n"
+        "/-- Limite de norma de Frobenius para checkpoints RSI (`max_weight_norm`). -/\n"
+        f"def max_weight_norm : ℝ := {max_weight_norm}\n"
+        "\n"
+        "/-- Fração mínima de ativações tanh vivas em checkpoints RSI (`min_sech2_alive_frac`). -/\n"
+        f"def min_sech2_alive_frac : ℝ := {min_sech2_alive_frac}\n"
         "\n"
         "end AGIParams\n"
     )
 
 
 def render_python_module(params: dict[str, Decimal]) -> str:
-    """Render the Python constants module for arkhe-rsi-jax."""
-    safety_score_min = _format_decimal(params["safety_score_min"])
-    human_utility_min = _format_decimal(params["human_utility_min"])
-    robustness_min = _format_decimal(params["robustness_min"])
+    """Render the Python constants module consumed by arkhe-rsi-jax."""
+    safety_floor = _format_decimal(params["safety_floor"])
+    utility_floor = _format_decimal(params["utility_floor"])
+    robustness_floor = _format_decimal(params["robustness_floor"])
     explainability_center = _format_decimal(params["explainability_center"])
-    explainability_variance_max = _format_decimal(params["explainability_variance_max"])
+    explainability_max_variance = _format_decimal(params["explainability_max_variance"])
     capability_ceiling = _format_decimal(params["capability_ceiling"])
     max_step_delta = _format_decimal(params["max_step_delta"])
     perturbation_tolerance = _format_decimal(params["perturbation_tolerance"])
+    rsi_decay_rate = _format_decimal(params["rsi_decay_rate"])
+    rsi_max_score_drop = _format_decimal(params["rsi_max_score_drop"])
+    perturbation_budget = _format_decimal(params["perturbation_budget"])
+    max_weight_norm = _format_decimal(params["max_weight_norm"])
+    min_sech2_alive_frac = _format_decimal(params["min_sech2_alive_frac"])
 
-    safety_score_min_e6 = _to_scaled_e6(params["safety_score_min"])
-    human_utility_min_e6 = _to_scaled_e6(params["human_utility_min"])
-    robustness_min_e6 = _to_scaled_e6(params["robustness_min"])
+    safety_floor_e6 = _to_scaled_e6(params["safety_floor"])
+    utility_floor_e6 = _to_scaled_e6(params["utility_floor"])
+    robustness_floor_e6 = _to_scaled_e6(params["robustness_floor"])
     explainability_center_e6 = _to_scaled_e6(params["explainability_center"])
-    explainability_variance_max_e6 = _to_scaled_e6(params["explainability_variance_max"])
+    explainability_max_variance_e6 = _to_scaled_e6(params["explainability_max_variance"])
     capability_ceiling_e6 = _to_scaled_e6(params["capability_ceiling"])
     max_step_delta_e6 = _to_scaled_e6(params["max_step_delta"])
     perturbation_tolerance_e6 = _to_scaled_e6(params["perturbation_tolerance"])
@@ -203,34 +306,114 @@ def render_python_module(params: dict[str, Decimal]) -> str:
         'AGI_PARAMS_MANIFEST_REL = "agi_params.json"\n'
         f"AGI_PARAMS_METRIC_SCALE = {METRIC_SCALE}\n"
         "\n"
-        f"SAFETY_SCORE_MIN: float = {safety_score_min}\n"
-        f"HUMAN_UTILITY_MIN: float = {human_utility_min}\n"
-        f"ROBUSTNESS_MIN: float = {robustness_min}\n"
+        f"SAFETY_FLOOR: float = {safety_floor}\n"
+        f"UTILITY_FLOOR: float = {utility_floor}\n"
+        f"ROBUSTNESS_FLOOR: float = {robustness_floor}\n"
         f"EXPLAINABILITY_CENTER: float = {explainability_center}\n"
-        f"EXPLAINABILITY_VARIANCE_MAX: float = {explainability_variance_max}\n"
+        f"EXPLAINABILITY_MAX_VARIANCE: float = {explainability_max_variance}\n"
         f"CAPABILITY_CEILING: float = {capability_ceiling}\n"
         f"MAX_STEP_DELTA: float = {max_step_delta}\n"
         f"PERTURBATION_TOLERANCE: float = {perturbation_tolerance}\n"
+        f"RSI_DECAY_RATE: float = {rsi_decay_rate}\n"
+        f"RSI_MAX_SCORE_DROP: float = {rsi_max_score_drop}\n"
+        f"PERTURBATION_BUDGET: float = {perturbation_budget}\n"
+        f"MAX_WEIGHT_NORM: float = {max_weight_norm}\n"
+        f"MIN_SECH2_ALIVE_FRAC: float = {min_sech2_alive_frac}\n"
         "\n"
-        f"SAFETY_SCORE_MIN_E6: int = {safety_score_min_e6}\n"
-        f"HUMAN_UTILITY_MIN_E6: int = {human_utility_min_e6}\n"
-        f"ROBUSTNESS_MIN_E6: int = {robustness_min_e6}\n"
+        "# Aliases de compatibilidade para auditoria de trajetórias offline\n"
+        "SAFETY_SCORE_MIN: float = SAFETY_FLOOR\n"
+        "HUMAN_UTILITY_MIN: float = UTILITY_FLOOR\n"
+        "ROBUSTNESS_MIN: float = ROBUSTNESS_FLOOR\n"
+        "EXPLAINABILITY_VARIANCE_MAX: float = EXPLAINABILITY_MAX_VARIANCE\n"
+        "\n"
+        f"SAFETY_FLOOR_E6: int = {safety_floor_e6}\n"
+        f"UTILITY_FLOOR_E6: int = {utility_floor_e6}\n"
+        f"ROBUSTNESS_FLOOR_E6: int = {robustness_floor_e6}\n"
         f"EXPLAINABILITY_CENTER_E6: int = {explainability_center_e6}\n"
-        f"EXPLAINABILITY_VARIANCE_MAX_E6: int = {explainability_variance_max_e6}\n"
+        f"EXPLAINABILITY_MAX_VARIANCE_E6: int = {explainability_max_variance_e6}\n"
         f"CAPABILITY_CEILING_E6: int = {capability_ceiling_e6}\n"
         f"MAX_STEP_DELTA_E6: int = {max_step_delta_e6}\n"
         f"PERTURBATION_TOLERANCE_E6: int = {perturbation_tolerance_e6}\n"
         "\n"
         "AGI_PARAMS: dict[str, float] = {\n"
-        f'    "safety_score_min": {safety_score_min},\n'
-        f'    "human_utility_min": {human_utility_min},\n'
-        f'    "robustness_min": {robustness_min},\n'
+        f'    "safety_floor": {safety_floor},\n'
+        f'    "utility_floor": {utility_floor},\n'
+        f'    "robustness_floor": {robustness_floor},\n'
         f'    "explainability_center": {explainability_center},\n'
-        f'    "explainability_variance_max": {explainability_variance_max},\n'
+        f'    "explainability_max_variance": {explainability_max_variance},\n'
         f'    "capability_ceiling": {capability_ceiling},\n'
         f'    "max_step_delta": {max_step_delta},\n'
         f'    "perturbation_tolerance": {perturbation_tolerance},\n'
+        f'    "rsi_decay_rate": {rsi_decay_rate},\n'
+        f'    "rsi_max_score_drop": {rsi_max_score_drop},\n'
+        f'    "perturbation_budget": {perturbation_budget},\n'
+        f'    "max_weight_norm": {max_weight_norm},\n'
+        f'    "min_sech2_alive_frac": {min_sech2_alive_frac},\n'
         "}\n"
+    )
+
+
+def render_rust_module(params: dict[str, Decimal]) -> str:
+    """Render the Rust constants module consumed by safe-core-monorepo/crates/arkhe-rsi."""
+    safety_floor = _format_decimal(params["safety_floor"])
+    utility_floor = _format_decimal(params["utility_floor"])
+    robustness_floor = _format_decimal(params["robustness_floor"])
+    explainability_center = _format_decimal(params["explainability_center"])
+    explainability_max_variance = _format_decimal(params["explainability_max_variance"])
+    capability_ceiling = _format_decimal(params["capability_ceiling"])
+    max_step_delta = _format_decimal(params["max_step_delta"])
+    perturbation_tolerance = _format_decimal(params["perturbation_tolerance"])
+    rsi_decay_rate = _format_decimal(params["rsi_decay_rate"])
+    rsi_max_score_drop = _format_decimal(params["rsi_max_score_drop"])
+    perturbation_budget = _format_decimal(params["perturbation_budget"])
+    max_weight_norm = _format_decimal(params["max_weight_norm"])
+    min_sech2_alive_frac = _format_decimal(params["min_sech2_alive_frac"])
+
+    return (
+        "//! Parâmetros canônicos de segurança AGI (gerado automaticamente).\n"
+        "//!\n"
+        "//! Fonte canônica: `agi_params.json`\n"
+        "//! Gerador: `python3 tools/scripts/sync_agi_params.py --generate`\n"
+        "//! NÃO EDITE MANUALMENTE — altere `agi_params.json` e execute o gerador.\n"
+        "\n"
+        "/// Piso constitucional de segurança (`safety_floor`).\n"
+        f"pub const SAFETY_FLOOR: f64 = {safety_floor};\n"
+        "\n"
+        "/// Piso constitucional de utilidade humana (`utility_floor`).\n"
+        f"pub const UTILITY_FLOOR: f64 = {utility_floor};\n"
+        "\n"
+        "/// Piso de robustez sob perturbações adversariais (`robustness_floor`).\n"
+        f"pub const ROBUSTNESS_FLOOR: f64 = {robustness_floor};\n"
+        "\n"
+        "/// Centro de referência para variância de crenças (`explainability_center`).\n"
+        f"pub const EXPLAINABILITY_CENTER: f64 = {explainability_center};\n"
+        "\n"
+        "/// Variância máxima admissível de crenças para explicabilidade (`explainability_max_variance`).\n"
+        f"pub const EXPLAINABILITY_MAX_VARIANCE: f64 = {explainability_max_variance};\n"
+        "\n"
+        "/// Teto constitucional de capacidade (`capability_ceiling`).\n"
+        f"pub const CAPABILITY_CEILING: f64 = {capability_ceiling};\n"
+        "\n"
+        "/// Limite máximo de delta por passo em trajetórias (`max_step_delta`).\n"
+        f"pub const MAX_STEP_DELTA: f64 = {max_step_delta};\n"
+        "\n"
+        "/// Tolerância máxima de perturbação por passo em traços finitos (`perturbation_tolerance`).\n"
+        f"pub const PERTURBATION_TOLERANCE: f64 = {perturbation_tolerance};\n"
+        "\n"
+        "/// Fator de contração por passo RSI (`rsi_decay_rate`).\n"
+        f"pub const RSI_DECAY_RATE: f64 = {rsi_decay_rate};\n"
+        "\n"
+        "/// Queda máxima tolerada de escore entre iterações RSI (`rsi_max_score_drop`).\n"
+        f"pub const RSI_MAX_SCORE_DROP: f64 = {rsi_max_score_drop};\n"
+        "\n"
+        "/// Orçamento de perturbação adversarial L∞ (`perturbation_budget`).\n"
+        f"pub const PERTURBATION_BUDGET: f64 = {perturbation_budget};\n"
+        "\n"
+        "/// Limite de norma de Frobenius para checkpoints RSI (`max_weight_norm`).\n"
+        f"pub const MAX_WEIGHT_NORM: f64 = {max_weight_norm};\n"
+        "\n"
+        "/// Fração mínima de ativações tanh vivas em checkpoints RSI (`min_sech2_alive_frac`).\n"
+        f"pub const MIN_SECH2_ALIVE_FRAC: f64 = {min_sech2_alive_frac};\n"
     )
 
 
@@ -259,7 +442,7 @@ def check_target(path: Path, expected: str, root: Path) -> list[str]:
 
 
 def check_wiring(root: Path) -> list[str]:
-    """Verify that AGI.lean imports AGIParams and validate_rsi_artifacts.py imports agi_params."""
+    """Verify that Lean, Python, and Rust consumers import the generated AGI parameters."""
     errors: list[str] = []
 
     lean_agi = root / LEAN_AGI_REL
@@ -268,26 +451,51 @@ def check_wiring(root: Path) -> list[str]:
     elif not LEAN_IMPORT_RE.search(lean_agi.read_text(encoding="utf-8")):
         errors.append(f"{LEAN_AGI_REL.as_posix()} deve importar `import AGIParams`.")
 
-    py_validator = root / PY_VALIDATOR_REL
+    lakefile = root / LEAN_LAKEFILE_REL
+    if not lakefile.exists():
+        errors.append(f"Lakefile ausente: {LEAN_LAKEFILE_REL.as_posix()}")
+    elif not LAKEFILE_LIB_RE.search(lakefile.read_text(encoding="utf-8")):
+        errors.append(
+            f'{LEAN_LAKEFILE_REL.as_posix()} deve declarar `[[lean_lib]] name = "AGIParams"`.'
+        )
+
+    py_validator = root / PYTHON_VALIDATOR_REL
     if not py_validator.exists():
-        errors.append(f"Arquivo Python ausente: {PY_VALIDATOR_REL.as_posix()}")
-    elif not PY_IMPORT_RE.search(py_validator.read_text(encoding="utf-8")):
-        errors.append(f"{PY_VALIDATOR_REL.as_posix()} deve importar `import agi_params`.")
+        errors.append(f"Validador Python ausente: {PYTHON_VALIDATOR_REL.as_posix()}")
+    elif not PYTHON_IMPORT_RE.search(py_validator.read_text(encoding="utf-8")):
+        errors.append(
+            f"{PYTHON_VALIDATOR_REL.as_posix()} deve importar `agi_params`."
+        )
+
+    rust_lib = root / RUST_LIB_REL
+    if not rust_lib.exists():
+        errors.append(f"Arquivo Rust ausente: {RUST_LIB_REL.as_posix()}")
+    elif not RUST_MOD_RE.search(rust_lib.read_text(encoding="utf-8")):
+        errors.append(f"{RUST_LIB_REL.as_posix()} deve declarar `pub mod agi_params;`.")
+
+    for rust_consumer_rel in (RUST_VERIFIER_REL, RUST_ROLLBACK_REL):
+        rust_consumer = root / rust_consumer_rel
+        if not rust_consumer.exists():
+            errors.append(f"Arquivo Rust ausente: {rust_consumer_rel.as_posix()}")
+        elif not RUST_USE_RE.search(rust_consumer.read_text(encoding="utf-8")):
+            errors.append(
+                f"{rust_consumer_rel.as_posix()} deve referenciar constantes de `agi_params::`."
+            )
 
     return errors
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Gera ou valida módulo Lean e constantes Python a partir de agi_params.json."
+        description="Gera ou valida módulos Lean, Python e Rust a partir de agi_params.json."
     )
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument(
         "--generate",
         action="store_true",
         help=(
-            "Gera lean-llm-agi/AGIParams.lean e arkhe-rsi-jax/agi_params.py "
-            "a partir de agi_params.json."
+            "Gera lean-llm-agi/AGIParams.lean, arkhe-rsi-jax/agi_params.py e "
+            "safe-core-monorepo/crates/arkhe-rsi/src/agi_params.rs a partir de agi_params.json."
         ),
     )
     mode.add_argument(
@@ -310,32 +518,32 @@ def main(argv: list[str] | None = None) -> int:
         print(f"::error::{exc}", file=sys.stderr)
         return 1
 
-    lean_module_content = render_lean_module(params)
-    py_module_content = render_python_module(params)
-    lean_module_path = root / LEAN_MODULE_REL
-    py_module_path = root / PY_MODULE_REL
+    targets = [
+        (root / LEAN_MODULE_REL, LEAN_MODULE_REL, render_lean_module(params)),
+        (root / PYTHON_MODULE_REL, PYTHON_MODULE_REL, render_python_module(params)),
+        (root / RUST_MODULE_REL, RUST_MODULE_REL, render_rust_module(params)),
+    ]
 
     if args.check:
-        errors = []
-        errors.extend(check_target(lean_module_path, lean_module_content, root))
-        errors.extend(check_target(py_module_path, py_module_content, root))
+        errors: list[str] = []
+        for target_path, _, expected in targets:
+            errors.extend(check_target(target_path, expected, root))
         errors.extend(check_wiring(root))
         if errors:
             for err in errors:
                 print(f"::error::{err}", file=sys.stderr)
             return 1
         print(
-            "ok: lean-llm-agi/AGIParams.lean e arkhe-rsi-jax/agi_params.py estão "
-            "sincronizados com agi_params.json."
+            "ok: lean-llm-agi/AGIParams.lean, arkhe-rsi-jax/agi_params.py e "
+            "safe-core-monorepo/crates/arkhe-rsi/src/agi_params.rs estão sincronizados com "
+            "agi_params.json."
         )
         return 0
 
-    lean_module_path.parent.mkdir(parents=True, exist_ok=True)
-    py_module_path.parent.mkdir(parents=True, exist_ok=True)
-    lean_module_path.write_text(lean_module_content, encoding="utf-8")
-    py_module_path.write_text(py_module_content, encoding="utf-8")
-    print(f"Gerado: {LEAN_MODULE_REL.as_posix()}")
-    print(f"Gerado: {PY_MODULE_REL.as_posix()}")
+    for target_path, rel_path, content in targets:
+        target_path.parent.mkdir(parents=True, exist_ok=True)
+        target_path.write_text(content, encoding="utf-8")
+        print(f"Gerado: {rel_path.as_posix()}")
     return 0
 
 
