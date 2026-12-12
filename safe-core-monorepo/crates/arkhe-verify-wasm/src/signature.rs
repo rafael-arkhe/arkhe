@@ -1,5 +1,8 @@
 //! §2.1 — `verify_signature`: Ed25519 e ML-DSA-65 conferidos contra um trust root.
 
+use arkhe_verify_primitives::ml_dsa_65::{
+    verify_ml_dsa_65, MlDsa65Error, ML_DSA_65_SIGNATURE_LEN as PRIMITIVE_ML_DSA_65_SIGNATURE_LEN,
+};
 use arkhe_verify_primitives::signature::{
     verify_ed25519_strict, verify_ml_dsa_65_with_context_bytes, SignatureError,
     ED25519_SIGNATURE_LEN as PRIMITIVE_SIGNATURE_LEN,

@@ -293,6 +293,9 @@ export interface MessageCatalog {
       readonly loadAnotherButton: string;
       readonly resultsTitle: string;
       readonly verifyingLabel: string;
+      readonly verificationFailedBadge: string;
+      readonly checklistUnavailableTitle: string;
+      readonly checklistUnavailableDescription: string;
       readonly verdictPassed: (
         passedPhases: number,
         totalPhases: number,
@@ -347,9 +350,36 @@ export interface MessageCatalog {
       readonly metadataBundleId: string;
       readonly metadataAlgorithm: string;
       readonly metadataMmrRoot: string;
+      readonly metadataComputedMmrRoot: string;
+      readonly metadataComputedMmrMismatch: string;
+      readonly metadataWasmDigest: string;
+      readonly metadataPolicyDigest: string;
+      readonly metadataFormatVersion: string;
+      readonly metadataReceiptCount: string;
+      readonly metadataArchiveBytes: string;
       readonly metadataReceipts: string;
       readonly metadataReceiptsVerified: (count: number) => string;
       readonly openTamperLabLink: string;
+      readonly expandAllButton: string;
+      readonly collapseAllButton: string;
+      readonly copyJsonButton: string;
+      readonly copyJsonCopied: string;
+      readonly exportJsonButton: string;
+      readonly jsonCopiedAnnouncement: string;
+      readonly jsonExportedAnnouncement: (filename: string) => string;
+      readonly copyFailedAnnouncement: string;
+      readonly checkPassed: string;
+      readonly checkFailed: string;
+      readonly noChecksInPhase: string;
+      readonly receiptsSectionSummary: (shown: number, total: number) => string;
+      readonly receiptsFailedOnlyLabel: string;
+      readonly receiptsAllPassedEmpty: string;
+      readonly receiptExpectedLabel: string;
+      readonly receiptActualLabel: string;
+      readonly copyDigestAriaLabel: (label: string) => string;
+      readonly copiedAnnouncement: (label: string) => string;
+      readonly revealFullValueAriaLabel: (label: string) => string;
+      readonly hideFullValueAriaLabel: (label: string) => string;
       readonly invalidFileError: string;
       readonly legacySubtitle: string;
     };
@@ -388,6 +418,27 @@ export interface MessageCatalog {
     readonly importErrors: {
       readonly fileTooLarge: (fileName: string) => string;
       readonly readFailed: (fileName: string) => string;
+    };
+    readonly picker: {
+      readonly profileLabel: string;
+      readonly builtInBadge: string;
+      readonly customBadge: string;
+      readonly importButton: string;
+      readonly exportButton: string;
+      readonly renameButton: string;
+      readonly deleteButton: string;
+      readonly saveAsProfileButton: string;
+      readonly updateProfileButton: string;
+      readonly saveButton: string;
+      readonly cancelButton: string;
+      readonly profileNameLabel: string;
+      readonly profileNamePlaceholder: string;
+      readonly validatingKeys: string;
+      readonly validKeysCount: (count: number) => string;
+      readonly invalidTrustRoot: string;
+      readonly importValidationFailed: string;
+      readonly emptyNameError: string;
+      readonly dropzoneSavePrompt: (suggestedName: string) => string;
     };
   };
   readonly errors: {

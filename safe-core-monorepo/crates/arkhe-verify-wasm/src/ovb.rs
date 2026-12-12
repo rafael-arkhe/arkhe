@@ -9,13 +9,13 @@
 use std::collections::BTreeMap;
 use std::io::{Cursor, Read, Write};
 
+use arkhe_verify_primitives::ml_dsa_65::parse_ml_dsa_65_public_key;
 use serde::{Deserialize, Serialize};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
-use crate::blake3_hash::{blake3_bytes, blake3_domain, blake3_hex, ct_eq_digest, BLAKE3_LEN};
 use crate::cbor::{decode_canonical, encode_canonical, CborValue, MAX_CBOR_PAYLOAD_BYTES};
-use crate::encoding::{decode_fixed_hex, encode_hex, TrustRoot};
+use crate::encoding::{decode_fixed_hex, encode_hex, ML_DSA_65_PK_LEN};
 use crate::error::VerifyError;
 use crate::pqc::{
     deterministic_mldsa65_keypair, deterministic_mldsa65_sign, parse_mldsa65_public_key,
@@ -860,7 +860,7 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
 
     let pk_ok = parsed_manifest
         .as_ref()
-        .is_some_and(|m| parse_mldsa65_public_key(&m.signer_public_key).is_ok());
+        .is_some_and(|m| parse_ml_dsa_65_public_key(&m.signer_public_key).is_ok());
     p3.push(
         "3.2",
         "Chave pública ML-DSA-65 válida (1952 bytes)",
@@ -874,7 +874,7 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
         },
     );
 
-    let sig_len_ok = sig_bytes.is_some_and(|s| s.len() == ML_DSA_65_SIG_LEN);
+    let sig_len_ok = sig_bytes.is_some_and(|s| s.len() == ML_DSA_65_SIGNATURE_LEN);
     p3.push(
         "3.3",
         "Assinatura manifest.sig válida (3309 bytes)",
@@ -883,7 +883,7 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
             None
         } else {
             Some(format!(
-                "tamanho inválido em manifest.sig (esperados {ML_DSA_65_SIG_LEN} bytes)"
+                "tamanho inválido em manifest.sig (esperados {ML_DSA_65_SIGNATURE_LEN} bytes)"
             ))
         },
     );
@@ -902,7 +902,7 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
 
     let sig_verified = match (&parsed_manifest, sig_bytes, &manifest_msg) {
         (Some(m), Some(sig), Some(msg)) => {
-            verify_mldsa65_inner(msg, sig, &m.signer_public_key).is_ok()
+            verify_ml_dsa_65_with_key(msg, sig, &m.signer_public_key).is_ok()
         }
         _ => false,
     };
@@ -1321,7 +1321,7 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
                             currency,
                             payload_blake3,
                         );
-                        verify_mldsa65_inner(&msg, sig, pk).map_err(|_| {
+                        verify_ml_dsa_65_with_key(&msg, sig, pk).map_err(|_| {
                             format!("assinatura ML-DSA-65 inválida no recibo {id} ({path})")
                         })?;
 

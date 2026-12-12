@@ -76,8 +76,7 @@ def contractive_step
 
 -- Teorema CONDICIONAL: sob contratilidade, a distância entre passos
 -- sucessivos cai por fator c a cada iteração.
--- Prova completa requer a série geométrica e a completude do espaço
--- métrico (formalização futura). Nada aqui afirma Φ → 1.
+-- Nada aqui afirma Φ → 1 nem completude do espaço métrico sobre ℝ.
 theorem I490_conditional_convergence
     (F : PromptState → PromptState)
     (d : PromptState → PromptState → Rat)
@@ -86,8 +85,27 @@ theorem I490_conditional_convergence
       ∀ init : PromptState, ∀ n : Nat,
         d (refine_sequence init F n) (refine_sequence init F (n + 1))
           ≤ rat_pow c n * d init (F init) := by
-  intro h_contr init n
-  sorry  -- Dívida explícita: formalizar métrica + espaço métrico completo.
+  intro ⟨hc0, _, hcontr⟩ init n
+  induction n with
+  | zero =>
+    change d init (F init) ≤ 1 * d init (F init)
+    rw [Rat.one_mul]
+    exact Rat.le_refl
+  | succ k ih =>
+    have hstep :
+        d (refine_sequence init F (k + 1)) (refine_sequence init F (k + 2))
+          ≤ c * d (refine_sequence init F k) (refine_sequence init F (k + 1)) :=
+      hcontr (refine_sequence init F k) (refine_sequence init F (k + 1))
+    have hmul :
+        c * d (refine_sequence init F k) (refine_sequence init F (k + 1))
+          ≤ c * (rat_pow c k * d init (F init)) :=
+      Rat.mul_le_mul_of_nonneg_left ih hc0
+    have hassoc :
+        c * (rat_pow c k * d init (F init)) = rat_pow c (k + 1) * d init (F init) := by
+      simp only [rat_pow]
+      rw [← Rat.mul_assoc, Rat.mul_comm c (rat_pow c k)]
+    rw [hassoc] at hmul
+    exact Rat.le_trans hstep hmul
 
 /- ============================================================================
    I491 — DIVERGÊNCIA É POSSÍVEL
@@ -98,13 +116,46 @@ theorem I490_conditional_convergence
    (ex.: alterna prompt A / prompt B a cada iteração).
    ============================================================================ -/
 
+private def oscStep (s : PromptState) : PromptState :=
+  if s.prompt == "A" then
+    { prompt := "B", response := s.response, iteration := s.iteration + 1 }
+  else
+    { prompt := "A", response := s.response, iteration := s.iteration + 1 }
+
+private def oscInit : PromptState :=
+  { prompt := "A", response := "", iteration := 0 }
+
+private theorem osc_prompt_parity (n : Nat) :
+    (refine_sequence oscInit oscStep n).prompt = if n % 2 = 0 then "A" else "B" := by
+  induction n with
+  | zero => rfl
+  | succ k ih =>
+    simp only [refine_sequence, oscStep, ih]
+    by_cases hk : k % 2 = 0
+    · have hk1 : (k + 1) % 2 ≠ 0 := by omega
+      simp [hk, hk1]
+    · have hk1 : (k + 1) % 2 = 0 := by omega
+      simp [hk, hk1]
+
 theorem I491_divergence_possible :
     ∃ (F : PromptState → PromptState) (init : PromptState),
       ∀ L : PromptState, ¬
         (∀ ε : Rat, ε > 0 →
           ∃ N : Nat, ∀ n : Nat, n ≥ N →
             (refine_sequence init F n).prompt = L.prompt) := by
-  sorry  -- Dívida explícita: falso construtivo com paridade / oscilação.
+  refine ⟨oscStep, oscInit, fun L hconv => ?_⟩
+  have h1pos : (1 : Rat) > 0 := by decide
+  obtain ⟨N, hN⟩ := hconv 1 h1pos
+  have heven_ge : 2 * N ≥ N := by omega
+  have hodd_ge : 2 * N + 1 ≥ N := by omega
+  have hA : (refine_sequence oscInit oscStep (2 * N)).prompt = L.prompt := hN (2 * N) heven_ge
+  have hB : (refine_sequence oscInit oscStep (2 * N + 1)).prompt = L.prompt := hN (2 * N + 1) hodd_ge
+  rw [osc_prompt_parity] at hA hB
+  have he : (2 * N) % 2 = 0 := by omega
+  simp [he] at hA
+  simp at hB
+  rw [← hA] at hB
+  exact absurd hB (by decide)
 
 /- ============================================================================
    OBSERVAÇÃO EPISTÊMICA
