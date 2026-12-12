@@ -90,8 +90,16 @@ impl RemoteWitness for InMemoryWitness {
             )));
         }
 
-        // Verifica atestação de hardware + assinatura ML-DSA-65 fixada antes de coassinar.
-        let _ = checkpoint.verify_enclave_signature_pinned(trust)?;
+        // Verifica atestação de hardware + assinatura ML-DSA-65 fixada fora da thread Tokio antes de coassinar.
+        let cp_clone = checkpoint.clone();
+        let trust_clone = trust.clone();
+        tokio::task::spawn_blocking(move || cp_clone.verify_enclave_signature_pinned(&trust_clone))
+            .await
+            .map_err(|e| {
+                EvidenceClientError::Unavailable(format!(
+                    "falha na tarefa bloqueante de verificação da testemunha: {e}"
+                ))
+            })??;
 
         let mut last = self.last_tree_size.write().await;
         if checkpoint.tree_size < *last {
@@ -188,7 +196,15 @@ impl WitnessQuorumAnchor {
 
         let mut anchored = checkpoint.clone();
         anchored.witness_cosignatures = cosigs;
-        anchored.verify_pinned(&self.trust)?;
+        let anchored_for_verify = anchored.clone();
+        let trust_for_verify = self.trust.clone();
+        tokio::task::spawn_blocking(move || anchored_for_verify.verify_pinned(&trust_for_verify))
+            .await
+            .map_err(|e| {
+                EvidenceClientError::Unavailable(format!(
+                    "falha na tarefa bloqueante de verificação do quórum: {e}"
+                ))
+            })??;
 
         *self.latest.write().await = Some(anchored.clone());
         Ok(anchored)

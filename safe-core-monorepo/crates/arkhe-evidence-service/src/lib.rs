@@ -14,5 +14,8 @@ pub mod witness;
 
 pub use chain::EvidenceChain;
 pub use enclave::{EnclaveSigner, MonotonicEnclaveClock, SealedEnclaveSigner};
-pub use service::{spawn_mtls_service, MtlsServerConfig, MtlsServerHandle, TeeEvidentialService};
+pub use service::{
+    spawn_mtls_service, MtlsServerConfig, MtlsServerHandle, PersistWorkerConfig,
+    TeeEvidentialService, DEFAULT_MAX_BATCH_SIZE, DEFAULT_PERSIST_QUEUE_CAPACITY,
+};
 pub use witness::{InMemoryWitness, RemoteWitness, WitnessQuorumAnchor};

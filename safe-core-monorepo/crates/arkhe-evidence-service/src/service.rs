@@ -5,9 +5,13 @@
 //! não exportável e exige ancoragem em [`WitnessQuorumAnchor`] antes de confirmar
 //! qualquer registro no WAL ou ao cliente.
 
-use std::io::Cursor;
+use std::fs::{File, OpenOptions as StdOpenOptions};
+use std::io::{Cursor, Write};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
+#[cfg(test)]
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use arkhe_evidence_client::{
@@ -18,14 +22,37 @@ use arkhe_evidence_client::{
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use rustls::server::WebPkiClientVerifier;
 use rustls::{RootCertStore, ServerConfig};
-use tokio::fs::{self, OpenOptions};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
-use tokio::sync::{oneshot, Mutex};
+use tokio::sync::{mpsc, oneshot, Mutex, RwLock};
 use tokio_rustls::TlsAcceptor;
 
 use crate::enclave::{EnclaveSigner, MonotonicEnclaveClock};
 use crate::witness::WitnessQuorumAnchor;
+
+/// Capacidade padrão da fila limitada de comandos de persistência.
+pub const DEFAULT_PERSIST_QUEUE_CAPACITY: usize = 256;
+
+/// Tamanho máximo padrão de lote para group-commit no worker de persistência.
+pub const DEFAULT_MAX_BATCH_SIZE: usize = 64;
+
+/// Configuração do pipeline de persistência com group-commit de [`TeeEvidentialService`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PersistWorkerConfig {
+    /// Capacidade do canal limitado `mpsc` entre handlers RPC e o worker de persistência.
+    pub queue_capacity: usize,
+    /// Número máximo de anexações drenadas e confirmadas em um único lote (`write_all` + `sync_all`).
+    pub max_batch_size: usize,
+}
+
+impl Default for PersistWorkerConfig {
+    fn default() -> Self {
+        Self {
+            queue_capacity: DEFAULT_PERSIST_QUEUE_CAPACITY,
+            max_batch_size: DEFAULT_MAX_BATCH_SIZE,
+        }
+    }
+}
 
 /// Configuração mTLS + lista de identidades SPIFFE/SPIRE autorizadas para o servidor.
 #[derive(Debug, Clone)]
@@ -124,52 +151,401 @@ impl MtlsServerConfig {
     }
 }
 
-struct ServiceState {
+struct ReadState {
     records: Vec<EvidenceRecord>,
     mmr: Blake3Mmr,
     latest_checkpoint: Option<SignedCheckpoint>,
 }
 
-/// Serviço evidencial append-only executado dentro do enclave TEE.
-///
-/// Mantém o WAL privado, o relógio monotônico do enclave, o [`EnclaveSigner`]
-/// não exportável e a âncora distribuída [`WitnessQuorumAnchor`].
-pub struct TeeEvidentialService {
+struct PendingAppend {
+    payload: Vec<u8>,
+    reply_tx: oneshot::Sender<DaemonResponse>,
+}
+
+enum PersistCommand {
+    Append(PendingAppend),
+}
+
+struct AnchorBatchRequest {
+    checkpoint: SignedCheckpoint,
+    done_tx: oneshot::Sender<Result<SignedCheckpoint, EvidenceClientError>>,
+}
+
+struct PersistenceWorker {
     wal_path: PathBuf,
+    wal_file: Option<File>,
     signer: Arc<dyn EnclaveSigner>,
     clock: MonotonicEnclaveClock,
+    records: Vec<EvidenceRecord>,
+    mmr: Blake3Mmr,
+    latest_checkpoint: Option<SignedCheckpoint>,
+    read_state: Arc<RwLock<ReadState>>,
+    cmd_rx: mpsc::Receiver<PersistCommand>,
+    anchor_req_tx: mpsc::UnboundedSender<AnchorBatchRequest>,
+    max_batch_size: usize,
+    wal_fsync_count: Arc<AtomicU64>,
+    wal_batch_count: Arc<AtomicU64>,
+    #[cfg(test)]
+    fail_next_wal_write: Arc<AtomicBool>,
+}
+
+impl PersistenceWorker {
+    fn run(mut self) {
+        while let Some(first) = self.cmd_rx.blocking_recv() {
+            let mut batch = Vec::with_capacity(self.max_batch_size);
+            match first {
+                PersistCommand::Append(item) => batch.push(item),
+            }
+
+            while batch.len() < self.max_batch_size {
+                match self.cmd_rx.try_recv() {
+                    Ok(PersistCommand::Append(item)) => batch.push(item),
+                    Err(mpsc::error::TryRecvError::Empty)
+                    | Err(mpsc::error::TryRecvError::Disconnected) => break,
+                }
+            }
+
+            self.process_batch(batch);
+        }
+    }
+
+    fn process_batch(&mut self, batch: Vec<PendingAppend>) {
+        if batch.is_empty() {
+            return;
+        }
+
+        // 1. Constrói todos os registros do lote em ordem estrita de cadeia de hashes
+        //    e carimbos monotônicos internos do enclave.
+        let mut speculative_mmr = self.mmr.clone();
+        let mut prev_hash = self.records.last().map(|r| r.hash).unwrap_or(GENESIS_HASH);
+        let base_index = self.records.len() as u64;
+
+        let mut built_records = Vec::with_capacity(batch.len());
+        let mut leaf_digests = Vec::with_capacity(batch.len());
+        let mut reply_senders = Vec::with_capacity(batch.len());
+
+        for (offset, item) in batch.into_iter().enumerate() {
+            let enclave_ts = self.clock.next_timestamp();
+            let index = base_index + offset as u64;
+            let record = EvidenceRecord::build(index, item.payload, enclave_ts, prev_hash);
+            prev_hash = record.hash;
+
+            let leaf_digest = record_leaf_digest(&record.mmr_leaf_bytes());
+            speculative_mmr.push_leaf(leaf_digest);
+
+            built_records.push(record);
+            leaf_digests.push(leaf_digest);
+            reply_senders.push(item.reply_tx);
+        }
+
+        let mmr_root = speculative_mmr.root();
+        let tree_size = speculative_mmr.len();
+        let mmr_root_hex = hex::encode(mmr_root);
+
+        let mut inclusion_proofs = Vec::with_capacity(built_records.len());
+        for record in &built_records {
+            match speculative_mmr.inclusion_proof(record.index) {
+                Ok(proof) => inclusion_proofs.push(proof),
+                Err(e) => {
+                    let msg = format!("erro ao gerar prova de inclusão AKG-MMR-v2: {e}");
+                    reply_err_all(reply_senders, &msg);
+                    return;
+                }
+            }
+        }
+
+        // 2. Assina o checkpoint do lote com ML-DSA-65 fora do executor Tokio.
+        let last_record = match built_records.last() {
+            Some(rec) => rec,
+            None => return,
+        };
+        let signing_msg = SignedCheckpoint::signing_bytes(
+            tree_size,
+            &mmr_root,
+            &last_record.hash,
+            last_record.timestamp,
+        );
+        let signature_hex = match self.signer.sign_checkpoint_bytes(&signing_msg) {
+            Ok(sig) => sig,
+            Err(e) => {
+                reply_err_all(reply_senders, &e.to_string());
+                return;
+            }
+        };
+
+        let pre_quorum_checkpoint = SignedCheckpoint {
+            tree_size,
+            mmr_root_hex: mmr_root_hex.clone(),
+            latest_record_hash_hex: hex::encode(last_record.hash),
+            timestamp: last_record.timestamp,
+            public_key_hex: self.signer.public_key_hex().to_string(),
+            signature_hex,
+            attestation: self.signer.attestation(),
+            witness_cosignatures: Vec::new(),
+        };
+
+        // 3. Serializa o lote inteiro em um único buffer contíguo e realiza uma única
+        //    escrita + fsync no handle WAL aberto (group-commit), guardando o tamanho
+        //    anterior para rollback atômico caso o quórum falhe.
+        let mut wal_buf = Vec::with_capacity(built_records.len() * 256);
+        for record in &built_records {
+            match serde_json::to_writer(&mut wal_buf, record) {
+                Ok(()) => wal_buf.push(b'\n'),
+                Err(e) => {
+                    reply_err_all(
+                        reply_senders,
+                        &EvidenceClientError::Serialization(e.to_string()).to_string(),
+                    );
+                    return;
+                }
+            }
+        }
+
+        let pre_batch_wal_len = match self.write_wal_batch(&wal_buf) {
+            Ok(len) => len,
+            Err(e) => {
+                reply_err_all(reply_senders, &e.to_string());
+                return;
+            }
+        };
+
+        // 4. Ancora no quórum distribuído de testemunhas ANTES de confirmar em memória
+        //    ou publicar em ReadState. Em caso de falha, desfaz o lote no WAL (fail-closed).
+        let (done_tx, done_rx) = oneshot::channel();
+        if self
+            .anchor_req_tx
+            .send(AnchorBatchRequest {
+                checkpoint: pre_quorum_checkpoint,
+                done_tx,
+            })
+            .is_err()
+        {
+            self.rollback_wal(pre_batch_wal_len);
+            reply_err_all(
+                reply_senders,
+                &EvidenceClientError::Unavailable(
+                    "coordenador de ancoragem do serviço evidencial encerrado".to_string(),
+                )
+                .to_string(),
+            );
+            return;
+        }
+
+        let anchored_checkpoint = match done_rx.blocking_recv() {
+            Ok(Ok(cp)) => cp,
+            Ok(Err(e)) => {
+                self.rollback_wal(pre_batch_wal_len);
+                reply_err_all(reply_senders, &e.to_string());
+                return;
+            }
+            Err(_) => {
+                self.rollback_wal(pre_batch_wal_len);
+                reply_err_all(
+                    reply_senders,
+                    &EvidenceClientError::Unavailable(
+                        "coordenador de ancoragem encerrou antes de confirmar o lote".to_string(),
+                    )
+                    .to_string(),
+                );
+                return;
+            }
+        };
+
+        // 5. Confirma em memória e publica snapshot em ReadState apenas após WAL sync_all + quórum.
+        self.records.extend(built_records.iter().cloned());
+        self.mmr = speculative_mmr;
+        self.latest_checkpoint = Some(anchored_checkpoint.clone());
+
+        {
+            let mut guard = self.read_state.blocking_write();
+            guard.records.extend(built_records.iter().cloned());
+            guard.mmr = self.mmr.clone();
+            guard.latest_checkpoint = Some(anchored_checkpoint.clone());
+        }
+
+        // 6. Entrega recibos individuais verificáveis a todos os chamadores do lote.
+        for (((record, leaf_digest), inclusion_proof), reply_tx) in built_records
+            .into_iter()
+            .zip(leaf_digests)
+            .zip(inclusion_proofs)
+            .zip(reply_senders)
+        {
+            let receipt = EvidentialReceipt {
+                record,
+                tree_size,
+                mmr_profile: PROFILE_ID.to_string(),
+                mmr_root_hex: mmr_root_hex.clone(),
+                leaf_digest_hex: hex::encode(leaf_digest),
+                inclusion_proof,
+                checkpoint: anchored_checkpoint.clone(),
+            };
+            let _ = reply_tx.send(DaemonResponse::Receipt(Box::new(receipt)));
+        }
+    }
+
+    fn ensure_wal_open(&mut self) -> Result<&mut File, EvidenceClientError> {
+        if self.wal_file.is_none() {
+            if let Some(parent) = self.wal_path.parent() {
+                if !parent.as_os_str().is_empty() {
+                    std::fs::create_dir_all(parent)
+                        .map_err(|e| EvidenceClientError::Io(e.to_string()))?;
+                }
+            }
+            let file = open_wal_append_file(&self.wal_path)
+                .map_err(|e| EvidenceClientError::Io(e.to_string()))?;
+            self.wal_file = Some(file);
+        }
+        self.wal_file
+            .as_mut()
+            .ok_or_else(|| EvidenceClientError::Io("handle WAL indisponível".to_string()))
+    }
+
+    fn write_wal_batch(&mut self, buf: &[u8]) -> Result<u64, EvidenceClientError> {
+        #[cfg(test)]
+        if self.fail_next_wal_write.swap(false, Ordering::SeqCst) {
+            return Err(EvidenceClientError::Io(
+                "falha injetada de escrita no WAL".to_string(),
+            ));
+        }
+
+        let file = self.ensure_wal_open()?;
+        let pre_batch_len = file
+            .metadata()
+            .map_err(|e| EvidenceClientError::Io(e.to_string()))?
+            .len();
+
+        let write_res = file
+            .write_all(buf)
+            .and_then(|()| file.flush())
+            .and_then(|()| file.sync_all());
+
+        if let Err(e) = write_res {
+            let _ = file.set_len(pre_batch_len);
+            let _ = file.sync_all();
+            return Err(EvidenceClientError::Io(e.to_string()));
+        }
+
+        self.wal_fsync_count.fetch_add(1, Ordering::Relaxed);
+        self.wal_batch_count.fetch_add(1, Ordering::Relaxed);
+        Ok(pre_batch_len)
+    }
+
+    fn rollback_wal(&mut self, pre_batch_len: u64) {
+        if let Some(file) = self.wal_file.as_mut() {
+            let _ = file.set_len(pre_batch_len);
+            let _ = file.sync_all();
+        }
+    }
+}
+
+fn reply_err_all(senders: Vec<oneshot::Sender<DaemonResponse>>, msg: &str) {
+    for tx in senders {
+        let _ = tx.send(DaemonResponse::Err(msg.to_string()));
+    }
+}
+
+fn open_wal_append_file(path: &Path) -> std::io::Result<File> {
+    let mut opts = StdOpenOptions::new();
+    opts.create(true).append(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    opts.open(path)
+}
+
+fn load_wal_records_sync(
+    wal_path: &Path,
+) -> Result<(Vec<EvidenceRecord>, Blake3Mmr, u64), EvidenceClientError> {
+    let mut records = Vec::new();
+    let mut mmr = Blake3Mmr::new();
+    let mut max_ts: u64 = 0;
+
+    if wal_path.exists() {
+        let content = std::fs::read_to_string(wal_path)
+            .map_err(|e| EvidenceClientError::Io(e.to_string()))?;
+        for line in content.lines() {
+            if line.trim().is_empty() {
+                continue;
+            }
+            let rec: EvidenceRecord = serde_json::from_str(line)
+                .map_err(|e| EvidenceClientError::Serialization(e.to_string()))?;
+            max_ts = max_ts.max(rec.timestamp);
+            mmr.push(&rec.mmr_leaf_bytes());
+            records.push(rec);
+        }
+        EvidenceRecord::verify_slice(&records)?;
+    }
+
+    Ok((records, mmr, max_ts))
+}
+
+async fn run_anchor_worker(
+    mut rx: mpsc::UnboundedReceiver<AnchorBatchRequest>,
     quorum_anchor: Arc<WitnessQuorumAnchor>,
-    state: Mutex<ServiceState>,
+) {
+    while let Some(req) = rx.recv().await {
+        let res = quorum_anchor.anchor(&req.checkpoint).await;
+        let _ = req.done_tx.send(res);
+    }
+}
+
+/// Serviço evidencial append-only executado dentro do enclave TEE.
+///
+/// Mantém o WAL privado via worker dedicado de persistência com group-commit,
+/// o relógio monotônico do enclave, o [`EnclaveSigner`] não exportável,
+/// snapshot de leitura em `RwLock` sem contenção com E/S em disco e a âncora
+/// distribuída [`WitnessQuorumAnchor`].
+pub struct TeeEvidentialService {
+    signer: Arc<dyn EnclaveSigner>,
+    read_state: Arc<RwLock<ReadState>>,
+    cmd_tx: std::sync::Mutex<Option<mpsc::Sender<PersistCommand>>>,
+    quorum_anchor: Arc<WitnessQuorumAnchor>,
+    anchor_req_rx: std::sync::Mutex<Option<mpsc::UnboundedReceiver<AnchorBatchRequest>>>,
+    anchor_worker_handle: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    worker_join: std::sync::Mutex<Option<std::thread::JoinHandle<()>>>,
+    wal_fsync_count: Arc<AtomicU64>,
+    wal_batch_count: Arc<AtomicU64>,
+    #[cfg(test)]
+    fail_next_wal_write: Arc<AtomicBool>,
 }
 
 impl TeeEvidentialService {
-    /// Abre ou inicializa o serviço evidencial sobre o WAL privado informado.
+    /// Abre ou inicializa o serviço evidencial sobre o WAL privado informado
+    /// usando a configuração padrão de group-commit ([`PersistWorkerConfig::default`]).
     pub async fn open(
         wal_path: impl AsRef<Path>,
         signer: Arc<dyn EnclaveSigner>,
         quorum_anchor: Arc<WitnessQuorumAnchor>,
     ) -> Result<Self, EvidenceClientError> {
-        let wal_path = wal_path.as_ref().to_path_buf();
-        let mut records = Vec::new();
-        let mut mmr = Blake3Mmr::new();
-        let mut max_ts: u64 = 0;
+        Self::open_with_config(
+            wal_path,
+            signer,
+            quorum_anchor,
+            PersistWorkerConfig::default(),
+        )
+        .await
+    }
 
-        if wal_path.exists() {
-            let content = fs::read_to_string(&wal_path)
+    /// Abre ou inicializa o serviço evidencial com configuração explícita do worker
+    /// de persistência (`queue_capacity`, `max_batch_size`).
+    pub async fn open_with_config(
+        wal_path: impl AsRef<Path>,
+        signer: Arc<dyn EnclaveSigner>,
+        quorum_anchor: Arc<WitnessQuorumAnchor>,
+        config: PersistWorkerConfig,
+    ) -> Result<Self, EvidenceClientError> {
+        let wal_path = wal_path.as_ref().to_path_buf();
+        let wal_path_for_load = wal_path.clone();
+        let (records, mmr, max_ts) =
+            tokio::task::spawn_blocking(move || load_wal_records_sync(&wal_path_for_load))
                 .await
-                .map_err(|e| EvidenceClientError::Io(e.to_string()))?;
-            for line in content.lines() {
-                if line.trim().is_empty() {
-                    continue;
-                }
-                let rec: EvidenceRecord = serde_json::from_str(line)
-                    .map_err(|e| EvidenceClientError::Serialization(e.to_string()))?;
-                max_ts = max_ts.max(rec.timestamp);
-                mmr.push(&rec.mmr_leaf_bytes());
-                records.push(rec);
-            }
-            EvidenceRecord::verify_slice(&records)?;
-        }
+                .map_err(|e| {
+                    EvidenceClientError::Io(format!(
+                        "falha na tarefa bloqueante de leitura do WAL: {e}"
+                    ))
+                })??;
 
         let latest_checkpoint = quorum_anchor.latest_checkpoint().await?;
         let clock = if max_ts > 0 {
@@ -178,52 +554,152 @@ impl TeeEvidentialService {
             MonotonicEnclaveClock::new()
         };
 
-        Ok(Self {
+        let read_state = Arc::new(RwLock::new(ReadState {
+            records: records.clone(),
+            mmr: mmr.clone(),
+            latest_checkpoint: latest_checkpoint.clone(),
+        }));
+
+        let queue_capacity = config.queue_capacity.max(1);
+        let max_batch_size = config.max_batch_size.max(1);
+        let (cmd_tx, cmd_rx) = mpsc::channel(queue_capacity);
+        let (anchor_req_tx, anchor_req_rx) = mpsc::unbounded_channel();
+
+        let wal_fsync_count = Arc::new(AtomicU64::new(0));
+        let wal_batch_count = Arc::new(AtomicU64::new(0));
+        #[cfg(test)]
+        let fail_next_wal_write = Arc::new(AtomicBool::new(false));
+
+        let worker = PersistenceWorker {
             wal_path,
-            signer,
+            wal_file: None,
+            signer: Arc::clone(&signer),
             clock,
+            records,
+            mmr,
+            latest_checkpoint,
+            read_state: Arc::clone(&read_state),
+            cmd_rx,
+            anchor_req_tx,
+            max_batch_size,
+            wal_fsync_count: Arc::clone(&wal_fsync_count),
+            wal_batch_count: Arc::clone(&wal_batch_count),
+            #[cfg(test)]
+            fail_next_wal_write: Arc::clone(&fail_next_wal_write),
+        };
+
+        let worker_join = std::thread::Builder::new()
+            .name("arkhe-evidence-persist".to_string())
+            .spawn(move || worker.run())
+            .map_err(|e| {
+                EvidenceClientError::Io(format!(
+                    "falha ao iniciar thread do worker de persistência: {e}"
+                ))
+            })?;
+
+        Ok(Self {
+            signer,
+            read_state,
+            cmd_tx: std::sync::Mutex::new(Some(cmd_tx)),
             quorum_anchor,
-            state: Mutex::new(ServiceState {
-                records,
-                mmr,
-                latest_checkpoint,
-            }),
+            anchor_req_rx: std::sync::Mutex::new(Some(anchor_req_rx)),
+            anchor_worker_handle: Mutex::new(None),
+            worker_join: std::sync::Mutex::new(Some(worker_join)),
+            wal_fsync_count,
+            wal_batch_count,
+            #[cfg(test)]
+            fail_next_wal_write,
         })
+    }
+
+    /// Retorna o total acumulado de chamadas `sync_all()` no WAL executadas pelo worker.
+    pub fn wal_fsync_count(&self) -> u64 {
+        self.wal_fsync_count.load(Ordering::Relaxed)
+    }
+
+    /// Retorna o total acumulado de lotes confirmados em group-commit no WAL.
+    pub fn wal_batch_count(&self) -> u64 {
+        self.wal_batch_count.load(Ordering::Relaxed)
+    }
+
+    async fn ensure_anchor_worker_started(&self) {
+        let mut handle_guard = self.anchor_worker_handle.lock().await;
+        if handle_guard.is_some() {
+            return;
+        }
+        let rx_opt = self
+            .anchor_req_rx
+            .lock()
+            .ok()
+            .and_then(|mut guard| guard.take());
+        if let Some(rx) = rx_opt {
+            let quorum = Arc::clone(&self.quorum_anchor);
+            *handle_guard = Some(tokio::spawn(run_anchor_worker(rx, quorum)));
+        }
+    }
+
+    /// Encerra graciosamente o pipeline de persistência: fecha o canal de comandos,
+    /// drena lotes em voo, aguarda o coordenador de ancoragem e junta a thread do worker.
+    pub async fn shutdown_pipeline(&self) {
+        // Fecha o canal de comandos para que o worker drene a fila e finalize.
+        if let Ok(mut tx_guard) = self.cmd_tx.lock() {
+            tx_guard.take();
+        }
+        // Descarta o receptor caso o coordenador nunca tenha sido iniciado.
+        if let Ok(mut rx_guard) = self.anchor_req_rx.lock() {
+            rx_guard.take();
+        }
+
+        // Aguarda o worker de persistência encerrar e soltar `anchor_req_tx`.
+        let join_handle = self
+            .worker_join
+            .lock()
+            .ok()
+            .and_then(|mut guard| guard.take());
+        if let Some(handle) = join_handle {
+            let _ = tokio::task::spawn_blocking(move || {
+                let _ = handle.join();
+            })
+            .await;
+        }
+
+        // Aguarda o coordenador de ancoragem finalizar.
+        let anchor_handle = self.anchor_worker_handle.lock().await.take();
+        if let Some(handle) = anchor_handle {
+            let _ = handle.await;
+        }
     }
 
     /// Processa uma requisição RPC autenticada via mTLS/SPIFFE.
     pub async fn handle_request(&self, req: DaemonRequest) -> DaemonResponse {
         match req {
-            DaemonRequest::Append { payload } => match self.append_internal(payload).await {
-                Ok(receipt) => DaemonResponse::Receipt(Box::new(receipt)),
-                Err(e) => DaemonResponse::Err(e.to_string()),
-            },
+            DaemonRequest::Append { payload } => self.append_internal(payload).await,
             DaemonRequest::Len => {
-                let guard = self.state.lock().await;
+                let guard = self.read_state.read().await;
                 DaemonResponse::Len(guard.records.len())
             }
             DaemonRequest::RecordAt { index } => {
-                let guard = self.state.lock().await;
+                let guard = self.read_state.read().await;
                 DaemonResponse::Record(guard.records.get(index as usize).cloned())
             }
             DaemonRequest::AllRecords => {
-                let guard = self.state.lock().await;
+                let guard = self.read_state.read().await;
                 DaemonResponse::Records(guard.records.clone())
             }
             DaemonRequest::LatestHash => {
-                let guard = self.state.lock().await;
+                let guard = self.read_state.read().await;
                 let latest = guard.records.last().map(|r| r.hash).unwrap_or(GENESIS_HASH);
                 DaemonResponse::Hash(hex::encode(latest))
             }
             DaemonRequest::LatestCheckpoint => {
-                let guard = self.state.lock().await;
+                let guard = self.read_state.read().await;
                 DaemonResponse::Checkpoint(guard.latest_checkpoint.clone())
             }
             DaemonRequest::ConsistencyProof {
                 first_size,
                 second_size,
             } => {
-                let guard = self.state.lock().await;
+                let guard = self.read_state.read().await;
                 match guard.mmr.consistency_proof(first_size, second_size) {
                     Ok(proof) => DaemonResponse::ConsistencyProof(proof),
                     Err(e) => DaemonResponse::Err(format!(
@@ -237,85 +713,68 @@ impl TeeEvidentialService {
         }
     }
 
-    async fn append_internal(
-        &self,
-        payload: Vec<u8>,
-    ) -> Result<EvidentialReceipt, EvidenceClientError> {
-        let mut guard = self.state.lock().await;
+    async fn append_internal(&self, payload: Vec<u8>) -> DaemonResponse {
+        self.ensure_anchor_worker_started().await;
 
-        // 1. Emite carimbo estritamente monotônico interno do enclave TEE.
-        let enclave_ts = self.clock.next_timestamp();
-        let index = guard.records.len() as u64;
-        let prev_hash = guard.records.last().map(|r| r.hash).unwrap_or(GENESIS_HASH);
-        let record = EvidenceRecord::build(index, payload, enclave_ts, prev_hash);
-
-        // 2. Atualiza cópia especulativa do MMR para gerar checkpoint antes de confirmar.
-        let mut speculative_mmr = guard.mmr.clone();
-        let leaf_digest = record_leaf_digest(&record.mmr_leaf_bytes());
-        speculative_mmr.push_leaf(leaf_digest);
-        let mmr_root = speculative_mmr.root();
-        let tree_size = speculative_mmr.len();
-        let inclusion_proof = speculative_mmr.inclusion_proof(index).map_err(|e| {
-            EvidenceClientError::Crypto(format!("erro ao gerar prova de inclusão AKG-MMR-v2: {e}"))
-        })?;
-
-        // 3. Assina o checkpoint com a chave ML-DSA-65 selada dentro do enclave.
-        let msg = SignedCheckpoint::signing_bytes(tree_size, &mmr_root, &record.hash, enclave_ts);
-        let signature_hex = self.signer.sign_checkpoint_bytes(&msg)?;
-        let pre_quorum_checkpoint = SignedCheckpoint {
-            tree_size,
-            mmr_root_hex: hex::encode(mmr_root),
-            latest_record_hash_hex: hex::encode(record.hash),
-            timestamp: enclave_ts,
-            public_key_hex: self.signer.public_key_hex().to_string(),
-            signature_hex,
-            attestation: self.signer.attestation(),
-            witness_cosignatures: Vec::new(),
+        let tx = {
+            let guard = match self.cmd_tx.lock() {
+                Ok(g) => g,
+                Err(_) => {
+                    return DaemonResponse::Err(
+                        "fila do worker de persistência indisponível".to_string(),
+                    );
+                }
+            };
+            match guard.as_ref() {
+                Some(tx) => tx.clone(),
+                None => {
+                    return DaemonResponse::Err(
+                        EvidenceClientError::Unavailable(
+                            "serviço evidencial em encerramento".to_string(),
+                        )
+                        .to_string(),
+                    );
+                }
+            }
         };
 
-        // 4. Ancora no quórum distribuído de testemunhas ANTES de gravar no WAL ou confirmar.
-        //    Se o quórum falhar, nada é persistido no WAL nem no estado em memória (fail-closed).
-        let anchored_checkpoint = self.quorum_anchor.anchor(&pre_quorum_checkpoint).await?;
-
-        // 5. Persiste no WAL append-only com flush + sync_all.
-        if let Some(parent) = self.wal_path.parent() {
-            fs::create_dir_all(parent)
-                .await
-                .map_err(|e| EvidenceClientError::Io(e.to_string()))?;
+        let (reply_tx, reply_rx) = oneshot::channel();
+        if tx
+            .send(PersistCommand::Append(PendingAppend { payload, reply_tx }))
+            .await
+            .is_err()
+        {
+            return DaemonResponse::Err(
+                EvidenceClientError::Unavailable("worker de persistência desconectado".to_string())
+                    .to_string(),
+            );
         }
-        let mut line = serde_json::to_string(&record)
-            .map_err(|e| EvidenceClientError::Serialization(e.to_string()))?;
-        line.push('\n');
-        let mut file = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&self.wal_path)
-            .await
-            .map_err(|e| EvidenceClientError::Io(e.to_string()))?;
-        file.write_all(line.as_bytes())
-            .await
-            .map_err(|e| EvidenceClientError::Io(e.to_string()))?;
-        file.flush()
-            .await
-            .map_err(|e| EvidenceClientError::Io(e.to_string()))?;
-        file.sync_all()
-            .await
-            .map_err(|e| EvidenceClientError::Io(e.to_string()))?;
 
-        // 6. Confirma em memória apenas após quórum + persistência durável.
-        guard.records.push(record.clone());
-        guard.mmr = speculative_mmr;
-        guard.latest_checkpoint = Some(anchored_checkpoint.clone());
+        match reply_rx.await {
+            Ok(resp) => resp,
+            Err(_) => DaemonResponse::Err(
+                EvidenceClientError::Unavailable(
+                    "worker de persistência encerrou antes de responder".to_string(),
+                )
+                .to_string(),
+            ),
+        }
+    }
+}
 
-        Ok(EvidentialReceipt {
-            record,
-            tree_size,
-            mmr_profile: PROFILE_ID.to_string(),
-            mmr_root_hex: hex::encode(mmr_root),
-            leaf_digest_hex: hex::encode(leaf_digest),
-            inclusion_proof,
-            checkpoint: anchored_checkpoint,
-        })
+impl Drop for TeeEvidentialService {
+    fn drop(&mut self) {
+        if let Ok(mut tx_guard) = self.cmd_tx.lock() {
+            tx_guard.take();
+        }
+        if let Ok(mut rx_guard) = self.anchor_req_rx.lock() {
+            rx_guard.take();
+        }
+        if let Ok(mut join_guard) = self.worker_join.lock() {
+            if let Some(handle) = join_guard.take() {
+                let _ = handle.join();
+            }
+        }
     }
 }
 
@@ -429,6 +888,7 @@ pub async fn spawn_mtls_service(
                 }
             }
         }
+        service.shutdown_pipeline().await;
     });
 
     Ok(MtlsServerHandle {
@@ -436,4 +896,127 @@ pub async fn spawn_mtls_service(
         shutdown_tx: Some(shutdown_tx),
         task: Some(task),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::enclave::SealedEnclaveSigner;
+    use crate::witness::{InMemoryWitness, RemoteWitness};
+    use arkhe_evidence_client::TeePlatform;
+    use ed25519_dalek::SigningKey;
+    use tempfile::TempDir;
+
+    async fn build_test_service(wal_path: &Path) -> Arc<TeeEvidentialService> {
+        let att_root_key = SigningKey::from_bytes(&[0x55u8; 32]);
+        let signer = Arc::new(
+            SealedEnclaveSigner::generate(
+                TeePlatform::Simulated,
+                "sim-mrtd-unit-test",
+                &att_root_key,
+            )
+            .expect("signer"),
+        );
+        let w1 = Arc::new(InMemoryWitness::from_seed("w1", [11u8; 32]));
+        let w2 = Arc::new(InMemoryWitness::from_seed("w2", [12u8; 32]));
+        let trust = signer.pinned_trust(vec![w1.trusted_descriptor(), w2.trusted_descriptor()], 2);
+        let witnesses: Vec<Arc<dyn RemoteWitness>> = vec![w1, w2];
+        let quorum =
+            Arc::new(WitnessQuorumAnchor::new(witnesses, 2, trust).expect("quorum anchor"));
+        Arc::new(
+            TeeEvidentialService::open(wal_path, signer, quorum)
+                .await
+                .expect("open service"),
+        )
+    }
+
+    #[tokio::test]
+    async fn wal_write_failure_in_batch_does_not_mutate_read_state_and_errors_all_callers() {
+        let tmp = TempDir::new().expect("tempdir");
+        let wal_path = tmp.path().join("fault.wal");
+        let service = build_test_service(&wal_path).await;
+
+        // Injeta falha de escrita no próximo lote do WAL.
+        service.fail_next_wal_write.store(true, Ordering::SeqCst);
+
+        let mut handles = Vec::new();
+        for i in 0..8usize {
+            let svc = Arc::clone(&service);
+            handles.push(tokio::spawn(async move {
+                svc.handle_request(DaemonRequest::Append {
+                    payload: format!("fault-payload-{i}").into_bytes(),
+                })
+                .await
+            }));
+        }
+
+        let mut err_count = 0usize;
+        let mut ok_count = 0usize;
+        for h in handles {
+            match h.await.expect("join") {
+                DaemonResponse::Err(_) => err_count += 1,
+                DaemonResponse::Receipt(_) => ok_count += 1,
+                other => panic!("resposta inesperada: {other:?}"),
+            }
+        }
+        assert!(
+            err_count >= 1,
+            "ao menos um lote deve falhar com erro de WAL"
+        );
+
+        // O estado de leitura (ReadState) deve refletir exatamente os registros confirmados.
+        let len_resp = service.handle_request(DaemonRequest::Len).await;
+        assert!(matches!(len_resp, DaemonResponse::Len(n) if n == ok_count));
+
+        // Após a falha transitória, novas anexações devem funcionar normalmente.
+        let rec_resp = service
+            .handle_request(DaemonRequest::Append {
+                payload: b"recovery-payload".to_vec(),
+            })
+            .await;
+        assert!(matches!(rec_resp, DaemonResponse::Receipt(_)));
+
+        let len_after = service.handle_request(DaemonRequest::Len).await;
+        assert!(matches!(len_after, DaemonResponse::Len(n) if n == ok_count + 1));
+
+        service.shutdown_pipeline().await;
+    }
+
+    #[tokio::test]
+    async fn shutdown_pipeline_drains_and_joins_cleanly() {
+        let tmp = TempDir::new().expect("tempdir");
+        let wal_path = tmp.path().join("shutdown.wal");
+        let service = build_test_service(&wal_path).await;
+
+        let mut handles = Vec::new();
+        for i in 0..12usize {
+            let svc = Arc::clone(&service);
+            handles.push(tokio::spawn(async move {
+                svc.handle_request(DaemonRequest::Append {
+                    payload: format!("inflight-{i}").into_bytes(),
+                })
+                .await
+            }));
+        }
+
+        // Aguarda um instante para que anexações entrem na fila e encerra o pipeline.
+        tokio::task::yield_now().await;
+        service.shutdown_pipeline().await;
+
+        for h in handles {
+            let resp = h.await.expect("join inflight");
+            assert!(matches!(
+                resp,
+                DaemonResponse::Receipt(_) | DaemonResponse::Err(_)
+            ));
+        }
+
+        // Após shutdown_pipeline, novas anexações devem falhar fechado.
+        let after = service
+            .handle_request(DaemonRequest::Append {
+                payload: b"post-shutdown".to_vec(),
+            })
+            .await;
+        assert!(matches!(after, DaemonResponse::Err(_)));
+    }
 }
