@@ -1,0 +1,123 @@
+name: Reusable CI Supply Chain Guard
+
+on:
+  workflow_call:
+    inputs:
+      guard_ref:
+        description: "Commit SHA opcional de rafael-arkhe/arkhe para o validador centralizado"
+        type: string
+        default: ""
+      artifact_name:
+        description: "Nome do artefato JSON de auditoria publicado pelo workflow"
+        type: string
+        default: "ci-supply-chain-report"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  ZIZMOR_VERSION: v1.33.1
+  ZIZMOR_SHA256: 3e6a301c7a820a2501915f5a9de8c0486da82bdec7965f068477538a98743d43
+
+jobs:
+  supply-chain-guard:
+    name: CI Supply Chain Audit (SHA Pinning & Shell Steps)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout target repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Resolve centralized guard ref
+        id: guard
+        env:
+          INPUT_GUARD_REF: ${{ inputs.guard_ref }}
+          WORKFLOW_REF: ${{ github.workflow_ref }}
+          CURRENT_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$INPUT_GUARD_REF" ]]; then
+            echo "use_local=false" >> "$GITHUB_OUTPUT"
+            echo "ref=${INPUT_GUARD_REF}" >> "$GITHUB_OUTPUT"
+          elif [[ "$CURRENT_REPO" == "rafael-arkhe/arkhe" && -f "tools/scripts/ci_supply_chain_guard.py" ]]; then
+            echo "use_local=true" >> "$GITHUB_OUTPUT"
+            echo "ref=" >> "$GITHUB_OUTPUT"
+          else
+            extracted="${WORKFLOW_REF##*@}"
+            echo "use_local=false" >> "$GITHUB_OUTPUT"
+            echo "ref=${extracted}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout centralized supply chain tools (rafael-arkhe/arkhe)
+        if: steps.guard.outputs.use_local != 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: rafael-arkhe/arkhe
+          ref: ${{ steps.guard.outputs.ref }}
+          path: .ci-supply-chain-tools
+          sparse-checkout: |
+            tools/scripts
+          persist-credentials: false
+
+      - name: Install pinned zizmor (SHA-256 verified)
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.local/bin"
+          curl -sSfL -o /tmp/zizmor.tar.gz \
+            "https://github.com/zizmorcore/zizmor/releases/download/${ZIZMOR_VERSION}/zizmor-x86_64-unknown-linux-gnu.tar.gz"
+          echo "${ZIZMOR_SHA256}  /tmp/zizmor.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/zizmor.tar.gz -C "$HOME/.local/bin" zizmor
+          chmod 0755 "$HOME/.local/bin/zizmor"
+          rm -f /tmp/zizmor.tar.gz
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/zizmor" --version
+
+      - name: Run zizmor unpinned-uses audit (hash-pin policy)
+        run: |
+          set -euo pipefail
+          cat > /tmp/zizmor-supply-chain.yml <<'EOF'
+          rules:
+            unpinned-uses:
+              config:
+                policies:
+                  "*": hash-pin
+          EOF
+          zizmor --offline --no-progress --config /tmp/zizmor-supply-chain.yml \
+            --format json .github/workflows > /tmp/zizmor-report.json || true
+          rm -f /tmp/zizmor-supply-chain.yml
+          unpinned_count="$(jq '[.[] | select(.ident == "unpinned-uses")] | length' /tmp/zizmor-report.json)"
+          echo "zizmor unpinned-uses findings: ${unpinned_count}"
+          if [[ "$unpinned_count" -ne 0 ]]; then
+            jq -r '.[] | select(.ident == "unpinned-uses") | "::error::[zizmor/unpinned-uses] \(.desc) (\(.locations[0].symbolic.given_path // "workflow"))"' /tmp/zizmor-report.json
+            exit 1
+          fi
+
+      - name: Run CI supply chain guard (SHA pinning & shell steps)
+        env:
+          USE_LOCAL: ${{ steps.guard.outputs.use_local }}
+          REPO_NAME: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if [[ "$USE_LOCAL" == "true" ]]; then
+            TOOL_ROOT="."
+          else
+            TOOL_ROOT=".ci-supply-chain-tools"
+          fi
+          python3 "${TOOL_ROOT}/tools/scripts/ci_supply_chain_guard.py" \
+            --repo-root . \
+            --repository-name "${REPO_NAME}" \
+            --report-out ci-supply-chain-audit-report.json
+
+      - name: Upload standardized supply chain audit artifact
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ${{ inputs.artifact_name || 'ci-supply-chain-report' }}
+          path: ci-supply-chain-audit-report.json
+          if-no-files-found: warn
+          retention-days: 30
