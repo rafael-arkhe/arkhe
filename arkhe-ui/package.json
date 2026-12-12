@@ -30,7 +30,7 @@
     "preview:app": "vite preview --config vite.config.app.ts",
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
-    "lint": "biome lint .",
+    "lint": "biome lint --error-on-warnings .",
     "format": "biome format --write .",
     "format:check": "biome format .",
     "typecheck": "npm run build:wasm && tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.node.json",
