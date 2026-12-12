@@ -389,6 +389,27 @@ export interface MessageCatalog {
       readonly fileTooLarge: (fileName: string) => string;
       readonly readFailed: (fileName: string) => string;
     };
+    readonly picker: {
+      readonly profileLabel: string;
+      readonly builtInBadge: string;
+      readonly customBadge: string;
+      readonly importButton: string;
+      readonly exportButton: string;
+      readonly renameButton: string;
+      readonly deleteButton: string;
+      readonly saveAsProfileButton: string;
+      readonly updateProfileButton: string;
+      readonly saveButton: string;
+      readonly cancelButton: string;
+      readonly profileNameLabel: string;
+      readonly profileNamePlaceholder: string;
+      readonly validatingKeys: string;
+      readonly validKeysCount: (count: number) => string;
+      readonly invalidTrustRoot: string;
+      readonly importValidationFailed: string;
+      readonly emptyNameError: string;
+      readonly dropzoneSavePrompt: (suggestedName: string) => string;
+    };
   };
   readonly errors: {
     readonly adapter: {
