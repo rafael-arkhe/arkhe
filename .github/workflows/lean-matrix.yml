@@ -33,6 +33,7 @@ on:
       - ".github/workflows/lean-matrix.yml"
       - "tools/scripts/check_lean_ci_coverage.py"
       - "tools/scripts/audit_lean_soundness.py"
+      - "tools/scripts/lean_standalone_manifest.json"
   pull_request:
     branches: [main]
     paths:
@@ -44,6 +45,7 @@ on:
       - ".github/workflows/lean-matrix.yml"
       - "tools/scripts/check_lean_ci_coverage.py"
       - "tools/scripts/audit_lean_soundness.py"
+      - "tools/scripts/lean_standalone_manifest.json"
   workflow_dispatch:
     inputs:
       package:
@@ -113,6 +115,14 @@ jobs:
           matrix_json="$(python3 tools/scripts/check_lean_ci_coverage.py --emit-matrix --package "${TARGET_PACKAGE}")"
           echo "matrix=${matrix_json}" >> "$GITHUB_OUTPUT"
 
+      - name: Audit active standalone Lean files (keyword & vacuous-True gate)
+        run: |
+          set -euo pipefail
+          python3 tools/scripts/audit_lean_soundness.py \
+            --keywords-only \
+            --manifest tools/scripts/lean_standalone_manifest.json \
+            --status migrate
+
   build:
     name: Build & Audit (${{ matrix.path }})
     needs: discover
@@ -179,7 +189,7 @@ jobs:
           set -euo pipefail
           lake build
 
-      - name: Audit soundness (keywords, placeholders, and kernel axioms)
+      - name: Audit Lean soundness (keywords, vacuous True, kernel axioms)
         run: |
           set -euo pipefail
-          python3 "${GITHUB_WORKSPACE}/tools/scripts/audit_lean_soundness.py" --package-dir .
+          python3 "${GITHUB_WORKSPACE}/tools/scripts/audit_lean_soundness.py" --package .

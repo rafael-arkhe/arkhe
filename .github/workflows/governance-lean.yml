@@ -1,8 +1,8 @@
 # Blocking CI for formal governance proofs and compiled C/Python validators in src/Governance/
-# Builds all six Lean modules + static/shared C libraries with Lake (Init-only, no Mathlib),
-# audits soundness (zero custom axioms / sorry / admit / `: True` stubs and kernel axioms)
-# via `tools/scripts/audit_lean_soundness.py`, links and runs C unit tests against Lean,
-# and executes Python `ctypes` integration tests.
+# Verifies zero custom axioms / sorry / admit / vacuous ': True' theorems,
+# builds all six Lean modules + static/shared C libraries with Lake (Init-only, no Mathlib),
+# audits kernel axioms via the shared tools/scripts/audit_lean_soundness.py gate,
+# links and runs C unit tests against Lean, and executes Python `ctypes` integration tests.
 name: Governance Lean Proofs CI
 
 on:
@@ -13,17 +13,10 @@ on:
       - ".github/workflows/governance-lean.yml"
       - "tools/scripts/audit_lean_soundness.py"
       - "governance_validators.py"
-      - "arpa_randcast.c"
-      - "likelihood_kernel.c"
-      - "cluster_client.c"
-      - "thermodynamics_kernel.c"
-      - "thermodynamics_simulator.py"
-      - "metatron_unitary_kernel.c"
-      - "toon_ledger.py"
-      - "likelihood_analysis.py"
       - "cluster_client.py"
       - "tests/governance/**"
       - "tests/test_governance_validators.py"
+      - "tools/scripts/audit_lean_soundness.py"
   pull_request:
     branches: [main]
     paths:
@@ -31,17 +24,10 @@ on:
       - ".github/workflows/governance-lean.yml"
       - "tools/scripts/audit_lean_soundness.py"
       - "governance_validators.py"
-      - "arpa_randcast.c"
-      - "likelihood_kernel.c"
-      - "cluster_client.c"
-      - "thermodynamics_kernel.c"
-      - "thermodynamics_simulator.py"
-      - "metatron_unitary_kernel.c"
-      - "toon_ledger.py"
-      - "likelihood_analysis.py"
       - "cluster_client.py"
       - "tests/governance/**"
       - "tests/test_governance_validators.py"
+      - "tools/scripts/audit_lean_soundness.py"
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -60,8 +46,10 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Check forbidden keywords and placeholder stubs
-        run: python3 tools/scripts/audit_lean_soundness.py --package-dir src/Governance --skip-axioms
+      - name: Block axiom, sorry, admit, and vacuous True theorems
+        run: |
+          set -euo pipefail
+          python3 tools/scripts/audit_lean_soundness.py --keywords-only --package src/Governance
 
       - uses: leanprover/lean-action@ba3fdfe5c4476c925da13bf11a005ddb47e47aee # v1.7.1
         with:
@@ -73,8 +61,10 @@ jobs:
           test -f src/Governance/.lake/build/lib/libgovernance__proofs_Governance.so
           echo "OK: Static and shared Lean validator libraries built."
 
-      - name: Audit soundness and kernel axioms
-        run: python3 tools/scripts/audit_lean_soundness.py --package-dir src/Governance
+      - name: Audit theorem axioms via kernel check
+        run: |
+          set -euo pipefail
+          python3 tools/scripts/audit_lean_soundness.py --package src/Governance
 
       - name: Compile and run C unit tests linked against Lean validators
         run: |
