@@ -67,8 +67,13 @@ pub fn verify_consistency(
     second_root_hex: &str,
     proof: &[u8],
 ) -> ConsistencyReport {
-    let outcome =
-        verify_consistency_inner(first_size, second_size, first_root_hex, second_root_hex, proof);
+    let outcome = verify_consistency_inner(
+        first_size,
+        second_size,
+        first_root_hex,
+        second_root_hex,
+        proof,
+    );
     ConsistencyReport {
         ok: outcome.is_ok(),
         first_size,

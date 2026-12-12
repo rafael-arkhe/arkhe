@@ -92,13 +92,19 @@ impl AuditPipeline {
         Ok(AuditReport { verdicts, gaps })
     }
 
-    async fn record(&self, invariant_id: InvariantId, verdict: InvariantVerdict) {
+    async fn record(
+        &self,
+        invariant_id: InvariantId,
+        verdict: InvariantVerdict,
+    ) -> Result<(), AuditError> {
         self.evidence_bus
             .store(AuditEvidence {
                 invariant_id,
                 verdict,
             })
-            .await;
+            .await
+            .map(|_| ())
+            .map_err(|e| AuditError::EvidentialLogFailed(e.to_string()))
     }
 
     pub async fn evidence(&self) -> Vec<AuditEvidence> {
