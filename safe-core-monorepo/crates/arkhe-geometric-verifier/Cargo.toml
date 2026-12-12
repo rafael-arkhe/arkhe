@@ -15,6 +15,7 @@ thiserror = { workspace = true }
 tracing = { workspace = true }
 
 [dev-dependencies]
+arkhe-evidence = { path = "../arkhe-evidence", features = ["test-in-process-chain"] }
 arkhe-orcid = { path = "../arkhe-orcid" }
 chrono = { workspace = true }
 mockito = "1.7.2"

@@ -30,7 +30,10 @@ axioma de totalidade `classical` para a raiz quadrada real. Compilação:
 `lean NHSEInvariants.lean` (dentro deste diretório).
 -/
 
-import Mathlib
+import Mathlib.Analysis.SpecialFunctions.ExpDeriv
+import Mathlib.Analysis.Real.Sqrt
+import Mathlib.Tactic.Linarith
+import Mathlib.Tactic.NormNum
 
 namespace NHSEOS
 
@@ -88,21 +91,16 @@ theorem I320_cramer_rao (F sigma : ℝ) :
 /-- Se σ ≥ 1 e F ≥ 1, então σ ≥ 1/√F (instância concreta verificável). -/
 theorem I320_cr_sufficiency (F sigma : ℝ) (hF : F ≥ 1) (hs : sigma ≥ 1) :
     cramerRaoCoherenceBound F sigma := by
-  unfold cramerRaoCoherenceBound
-  constructor
-  -- Provas por decisão sobre a raiz
-  simp [sqrtReal]
-  -- Caso 0 ≤ F
-  constructor
-  · intro h
-    by_cases h0 : 0 ≤ F
-    · have hsF : 1 ≤ Real.sqrt F := by
-        exact Real.le_sqrt (by norm_num) (by linarith)
-      linarith [hs, hsF]
-    · exfalso
-      linarith
-  · intro h
-    exact h
+  unfold cramerRaoCoherenceBound sqrtReal
+  have hF0 : 0 ≤ F := by linarith
+  rw [dif_pos hF0]
+  have hsF : 1 ≤ Real.sqrt F := by
+    rw [Real.le_sqrt (by norm_num) hF0]
+    linarith
+  have hinv : 1 / Real.sqrt F ≤ 1 := by
+    rw [div_le_one (by linarith)]
+    exact hsF
+  linarith
 
 -- ============================================================
 -- §3  I321 — Robustez Topológica contra Desordem
@@ -122,8 +120,8 @@ theorem I321_nhse_robustness (disorder phi phi0 : ℝ) :
 /-- Instância concreta: desordem 0.05, Φ=0.8, Φ₀=0.9 => Φ > 0.8Φ₀. -/
 theorem I321_concrete : topologicalRobustness 0.05 0.8 0.9 := by
   unfold topologicalRobustness
-  intro h
-  norm_num [Real.mul_lt_mul_left (show (0:ℝ) < 0.8 by norm_num)]
+  intro _
+  norm_num
 
 -- ============================================================
 -- §4  I322 — Aprimoramento Multi-Parâmetros
