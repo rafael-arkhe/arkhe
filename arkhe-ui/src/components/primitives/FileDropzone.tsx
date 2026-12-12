@@ -93,12 +93,11 @@ export function FileDropzone({
   const [isDragOver, setIsDragOver] = React.useState(false);
 
   const generatedId = React.useId();
-  const baseId = id ?? generatedId;
-  const labelId = `${baseId}-label`;
-  const descriptionId = description ? `${baseId}-desc` : undefined;
-  const errorId = errorAnnouncement ? `${baseId}-error` : undefined;
+  const labelId = `${id ?? generatedId}-label`;
+  const descriptionId = description ? `${id ?? generatedId}-desc` : undefined;
+  const errorId = errorAnnouncement ? `${id ?? generatedId}-error` : undefined;
   const describedBy =
-    [ariaDescribedBy, descriptionId, errorId].filter(Boolean).join(' ') || undefined;
+    [descriptionId, errorId, ariaDescribedBy].filter(Boolean).join(' ') || undefined;
 
   const visualState = disabled ? 'disabled' : isDragOver ? 'dragOver' : invalid ? 'error' : 'idle';
 

@@ -512,26 +512,38 @@ describe('FileDropzone', () => {
     expect(disabledCallback).not.toHaveBeenCalled();
   });
 
-  it('vincula errorId e descriptionId em aria-describedby quando errorAnnouncement está presente', () => {
+  it('associa o erro de validação ao dropzone via aria-describedby junto com a descrição', () => {
     const { container } = render(
       <FileDropzone
-        id="legacy-upload"
+        id="upload-json"
         label="Arraste os arquivos (.json)"
         description="Máx. 5 MB por arquivo"
-        errorAnnouncement="Arquivo inválido."
         invalid
+        errorAnnouncement="Arquivo inválido."
         onFilesSelected={() => {}}
       />,
     );
 
     const zone = container.querySelector('[data-slot="file-dropzone"]');
     const errorEl = container.querySelector('[data-slot="file-dropzone-error"]');
-    expect(zone).not.toBeNull();
-    expect(errorEl).not.toBeNull();
-    expect(errorEl?.id).toBe('legacy-upload-error');
     expect(errorEl?.getAttribute('role')).toBe('alert');
+    expect(errorEl?.id).toBe('upload-json-error');
     expect(zone?.getAttribute('aria-invalid')).toBe('true');
-    expect(zone?.getAttribute('aria-describedby')).toBe('legacy-upload-desc legacy-upload-error');
+    expect(zone?.getAttribute('aria-describedby')).toBe('upload-json-desc upload-json-error');
+
+    const onlyError = render(
+      <FileDropzone
+        id="upload-only-err"
+        label="Arraste os arquivos"
+        invalid
+        errorAnnouncement="Formato não suportado."
+        onFilesSelected={() => {}}
+      />,
+    );
+    const onlyErrorZone = onlyError.container.querySelector('[data-slot="file-dropzone"]');
+    const onlyErrorEl = onlyError.container.querySelector('[data-slot="file-dropzone-error"]');
+    expect(onlyErrorEl?.id).toBe('upload-only-err-error');
+    expect(onlyErrorZone?.getAttribute('aria-describedby')).toBe('upload-only-err-error');
   });
 
   it('passa na auditoria axe-core sem elementos interativos aninhados', async () => {

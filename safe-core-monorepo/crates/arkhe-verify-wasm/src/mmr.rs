@@ -497,6 +497,7 @@ pub fn verify_mmr_consistency_v2_inner(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::blake3_hash::blake3_bytes;
 
     #[test]
     fn verifies_akg_mmr_v2_inclusion_and_consistency_proofs() {
@@ -557,5 +558,20 @@ mod tests {
             "not json"
         )
         .is_err());
+    }
+
+    #[test]
+    fn mmr_peaks_and_root_detect_single_leaf_tamper() {
+        let leaves: Vec<[u8; 32]> = (0..12u32)
+            .map(|i| blake3_bytes(format!("receipt-{i}").as_bytes()))
+            .collect();
+        let peaks = compute_mmr_peaks(&leaves);
+        assert_eq!(peaks.len(), 2);
+        let root = bag_mmr_peaks(&peaks);
+        assert!(verify_mmr_consistency(&leaves, &peaks, &root).is_ok());
+
+        let mut tampered = leaves.clone();
+        tampered[3][0] ^= 0x01;
+        assert!(verify_mmr_consistency(&tampered, &peaks, &root).is_err());
     }
 }

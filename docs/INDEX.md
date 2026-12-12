@@ -45,17 +45,17 @@ O índice completo das 5 fases (Conceituação, Design, Fabricação, Operação
 
 ---
 
-## 3. Especificações planejadas / externas (não commitadas em `docs/`)
+## 3. Especificações de protocolo em `docs/specs/` (`τ: PENDING`)
 
-As especificações abaixo são referenciadas no [`../README.md`](../README.md) (aviso de escopo e Apêndice A), mas **ainda não foram portadas nem commitadas em `docs/`** neste repositório. Conforme a regra epistêmica do corpus, são registradas explicitamente como externas / pendentes (`τ: PENDING`):
+As oito especificações abaixo são referenciadas no [`../README.md`](../README.md) (aviso de escopo e Apêndice A) e estão commitadas como **stubs normativos** em `docs/specs/` com catálogo de invariantes, status epistêmico `τ: PENDING` e mapeamento para os crates do repositório (aguardando autoria formal completa):
 
 | Especificação | Família de invariantes | Status neste repositório |
 |---|---|---|
-| WormGraph (`wormgraph-spec.md`) | `I-WG-01..I-WG-08` | Externo / ainda não commitado em `docs/` (`τ: PENDING`) |
-| Offline Verification Bundle (`ovb-spec.md`) | `I-OVB-01..I-OVB-14` | Externo / ainda não commitado em `docs/` (`τ: PENDING`) |
-| Vault timelocked (`arkhe-vault.md`) | `I-TV-01..I-TV-08` | Externo / ainda não commitado em `docs/` (`τ: PENDING`) |
-| Account Recovery (`arkhe-recovery.md`) | `I-AR-01..I-AR-09` | Externo / ainda não commitado em `docs/` (`τ: PENDING`) |
-| Genesis (`arkhe-genesis.md`) | `I-GB-01..I-GB-05b` | Externo / ainda não commitado em `docs/` (`τ: PENDING`) |
-| Situated Agency & AGI Evidence (`arkhe-situated-agency.md`) | `I-GB-AGI-01..I-12`, `I-SAA-01..49` | Externo / ainda não commitado em `docs/` (`τ: PENDING`) |
-| Transporte Tor (`tor-arkhe.md`) | `I-TOR-01..10` | Externo / ainda não commitado em `docs/` (`τ: PENDING`) |
-| ZK Identity (`arkhe-verify-wasm-zk-identity.md`) | `I-ZID-01..10` | Externo / ainda não commitado em `docs/` (`τ: PENDING`) |
+| [WormGraph (`specs/wormgraph-spec.md`)](./specs/wormgraph-spec.md) | `I-WG-01..I-WG-08` | Stub commitado em `docs/specs/` (`τ: PENDING`) |
+| [Offline Verification Bundle (`specs/ovb-spec.md`)](./specs/ovb-spec.md) | `I-OVB-01..I-OVB-14` | Stub commitado em `docs/specs/` (`τ: PENDING`) |
+| [Vault timelocked (`specs/arkhe-vault.md`)](./specs/arkhe-vault.md) | `I-TV-01..I-TV-08` | Stub commitado em `docs/specs/` (`τ: PENDING`) |
+| [Account Recovery (`specs/arkhe-recovery.md`)](./specs/arkhe-recovery.md) | `I-AR-01..I-AR-09` | Stub commitado em `docs/specs/` (`τ: PENDING`) |
+| [Genesis (`specs/arkhe-genesis.md`)](./specs/arkhe-genesis.md) | `I-GB-01..I-GB-05b` | Stub commitado em `docs/specs/` (`τ: PENDING`) |
+| [Situated Agency & AGI Evidence (`specs/arkhe-situated-agency.md`)](./specs/arkhe-situated-agency.md) | `I-GB-AGI-01..I-12`, `I-SAA-01..49` | Stub commitado em `docs/specs/` (`τ: PENDING`) |
+| [Transporte Tor (`specs/tor-arkhe.md`)](./specs/tor-arkhe.md) | `I-TOR-01..10` | Stub commitado em `docs/specs/` (`τ: PENDING`) |
+| [ZK Identity (`specs/arkhe-verify-wasm-zk-identity.md`)](./specs/arkhe-verify-wasm-zk-identity.md) | `I-ZID-01..10` | Stub commitado em `docs/specs/` (`τ: PENDING`) |

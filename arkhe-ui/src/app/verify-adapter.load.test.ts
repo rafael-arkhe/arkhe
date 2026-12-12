@@ -111,6 +111,8 @@ describe('loadVerify memoization and worker lifecycle', () => {
         signature: true,
         inclusion: true,
         quorum: true,
+        consistency: null,
+        set: null,
         error: null,
       },
     });

@@ -197,12 +197,28 @@ describe('i18n catalogs parity and purity', () => {
       }
     }
   });
+
+  it('não expõe jargão de runtime (WASM, WebAssembly, Web Worker) na seção app.ovb em nenhum idioma', () => {
+    for (const [name, catalog] of [
+      ['PT_BR', PT_BR],
+      ['PT_PT', PT_PT],
+      ['EN', EN],
+    ] as const) {
+      for (const entry of collectStrings(catalog.app.ovb, `${name}.app.ovb`)) {
+        expect(
+          /\b(?:wasm|webassembly|web worker)\b/i.test(entry.value),
+          `${entry.path} ("${entry.value}") não deve mencionar WASM, WebAssembly ou Web Worker`,
+        ).toBe(false);
+      }
+    }
+  });
 });
 
 describe('LocaleProvider and useLocale', () => {
   afterEach(() => {
     window.localStorage.removeItem(LOCALE_STORAGE_KEY);
     document.documentElement.lang = DEFAULT_LOCALE;
+    document.title = PT_BR.documentTitle;
   });
 
   it('faz fallback seguro para pt-BR fora de <LocaleProvider> sem lançar', () => {
@@ -222,6 +238,7 @@ describe('LocaleProvider and useLocale', () => {
 
     expect(container.querySelector('[data-testid="probe-locale"]')?.textContent).toBe('pt-BR');
     expect(document.documentElement.lang).toBe('pt-BR');
+    expect(document.title).toBe(PT_BR.documentTitle);
 
     const switchEn = container.querySelector<HTMLElement>('[data-testid="switch-en"]');
     expect(switchEn).not.toBeNull();
@@ -232,6 +249,7 @@ describe('LocaleProvider and useLocale', () => {
     );
     expect(window.localStorage.getItem(LOCALE_STORAGE_KEY)).toBe('en');
     expect(document.documentElement.lang).toBe('en');
+    expect(document.title).toBe(EN.documentTitle);
 
     const switchPtPt = container.querySelector<HTMLElement>('[data-testid="switch-pt-pt"]');
     expect(switchPtPt).not.toBeNull();
@@ -239,6 +257,7 @@ describe('LocaleProvider and useLocale', () => {
     expect(container.querySelector('[data-testid="probe-locale"]')?.textContent).toBe('pt-PT');
     expect(window.localStorage.getItem(LOCALE_STORAGE_KEY)).toBe('pt-PT');
     expect(document.documentElement.lang).toBe('pt-PT');
+    expect(document.title).toBe(PT_PT.documentTitle);
   });
 
   it('restaura idioma salvo no localStorage e degrada para pt-BR com valor inválido ou storage bloqueado', () => {
@@ -308,6 +327,15 @@ describe('LocaleProvider and useLocale', () => {
       SUPPORTED_LOCALES.map((code) => [code, code]),
     );
     expect(select.value).toBe('pt-BR');
+    const optionLangs = Array.from(select.querySelectorAll('option')).map((opt) => ({
+      value: opt.value,
+      lang: opt.getAttribute('lang'),
+    }));
+    expect(optionLangs).toEqual([
+      { value: 'pt-BR', lang: 'pt-BR' },
+      { value: 'pt-PT', lang: 'pt-PT' },
+      { value: 'en', lang: 'en' },
+    ]);
     expect(container.querySelector('[data-testid="nav-artifacts"]')?.textContent).toBe('Artefatos');
     expect(container.querySelector('[data-testid="nav-ledger"]')?.textContent).toBe('Registro');
 

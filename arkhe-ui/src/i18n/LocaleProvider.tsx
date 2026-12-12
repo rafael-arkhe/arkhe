@@ -64,6 +64,7 @@ export type DocumentTitleKey = keyof MessageCatalog['app']['documentTitles'];
 export function applyDocumentLocale(locale: SupportedLocale): void {
   if (typeof document === 'undefined') return;
   document.documentElement.lang = locale;
+  document.title = getCatalog(locale).documentTitle;
 }
 
 export function applyDocumentTitle(title: string): void {

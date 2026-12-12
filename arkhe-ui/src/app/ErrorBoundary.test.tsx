@@ -155,4 +155,25 @@ describe('ErrorBoundary', () => {
 
     consoleErrorSpy.mockRestore();
   });
+
+  it('renderiza <h1 data-slot="card-title"> dentro de <main> sem violações de hierarquia de cabeçalhos', async () => {
+    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    const { container } = render(
+      <ErrorBoundary>
+        <ExplodingChild shouldThrow message="render crash" />
+      </ErrorBoundary>,
+    );
+
+    const heading = container.querySelector('main h1[data-slot="card-title"]');
+    expect(heading).not.toBeNull();
+    expect(heading?.textContent).toContain('Ocorreu um erro inesperado');
+
+    const results = await axe.run(container, {
+      runOnly: { type: 'rule', values: ['heading-order', 'page-has-heading-one', 'empty-heading'] },
+    });
+    expect(results.violations).toEqual([]);
+
+    consoleErrorSpy.mockRestore();
+  });
 });
