@@ -6,9 +6,12 @@ import copy
 import json
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
-from jax import random
 import pytest
+from jax import random
+
+pytestmark = pytest.mark.fast
 
 RSI_DIR = Path(__file__).resolve().parents[1]
 if str(RSI_DIR) not in sys.path:
@@ -24,7 +27,7 @@ OTHER_NOSTR_PRIVKEY_HEX = "22" * 32
 OTHER_NOSTR_PUBKEY_HEX = rsi_evidence.bip340_pubkey_from_seckey(OTHER_NOSTR_PRIVKEY_HEX)
 
 
-def _generate_sample_bundle(mod=v33, mode="sharp", steps=4):
+def _generate_sample_bundle(mod=v33, mode="sharp", steps=4, convergence_bounds=None):
     root = random.PRNGKey(42)
     k_init, k_train, k_eval, k_nostr = random.split(root, 4)
     state = mod.RSIState(dim=16, key=k_init)
@@ -52,6 +55,13 @@ def _generate_sample_bundle(mod=v33, mode="sharp", steps=4):
         created_at=1770000100,
         aux_rand=bytes(32),
     )
+    assert rsi_evidence.derive_xonly_pubkey_hex(sk) == expected_pk
+    sig = rsi_evidence.bip340_sign(msg, sk, aux_rand=aux)
+    assert sig == expected_sig
+    assert rsi_evidence.bip340_verify(msg, expected_pk, sig)
+    # Flipping one byte invalidates the signature
+    bad_sig = ("00" if sig[:2] != "00" else "ff") + sig[2:]
+    assert not rsi_evidence.bip340_verify(msg, expected_pk, bad_sig)
 
 
 def test_bip340_reference_vector():
@@ -77,12 +87,30 @@ def test_winding_accumulator_matches_arkhe_ann_spec_vector():
     h0 = acc.accumulator_hash_hex
     assert h0 == "00" * 32
 
-    h1 = acc.wind_step(b"delta1")
+    metrics = rsi_evidence.StepMetrics(
+        weight_norm_fp=10 * rsi_evidence.METRIC_SCALE,
+        loss_delta_fp=-50_000,
+        entropy_fp=2 * rsi_evidence.METRIC_SCALE,
+    )
+    h1 = acc.wind_step(b"delta1", metrics)
     assert h1 != h0
     assert acc.winding_index == 1
-    assert acc.verify_state_transition(h0, b"delta1", h1, 1)
-    assert not acc.verify_state_transition(h0, b"delta2", h1, 1)
-    assert not acc.verify_state_transition(h0, b"delta1", h1, 2)
+    assert acc.verify_state_transition(h0, b"delta1", h1, 1, metrics)
+    assert not acc.verify_state_transition(h0, b"delta2", h1, 1, metrics)
+    assert not acc.verify_state_transition(h0, b"delta1", h1, 2, metrics)
+
+    # Violating convergence bounds must fail both wind_step (leaving state unchanged)
+    # and verify_state_transition.
+    bad_metrics = rsi_evidence.StepMetrics(
+        weight_norm_fp=101 * rsi_evidence.METRIC_SCALE,
+        loss_delta_fp=0,
+        entropy_fp=rsi_evidence.METRIC_SCALE,
+    )
+    with pytest.raises(rsi_evidence.SchemaValidationError):
+        acc.wind_step(b"delta2", bad_metrics)
+    assert acc.winding_index == 1
+    assert acc.accumulator_hash_hex == h1
+    assert not acc.verify_state_transition(h0, b"delta1", h1, 1, bad_metrics)
 
 
 def test_canonical_json_key_ordering_is_strictly_sorted():
@@ -93,12 +121,16 @@ def test_canonical_json_key_ordering_is_strictly_sorted():
     for rec in bundle["steps"]:
         assert tuple(rec.keys()) == rsi_evidence.RECORD_KEYS_ORDERED
         assert tuple(rec["payload"].keys()) == rsi_evidence.PAYLOAD_KEYS_ORDERED
+        assert rec["payload"]["weight_norm_e6"] > 0
 
     canonical = rsi_evidence.canonical_json_bytes(bundle["steps"][0]["payload"]).decode("utf-8")
     assert ": " not in canonical
     assert ", " not in canonical
     positions = [canonical.index(f'"{k}":') for k in rsi_evidence.PAYLOAD_KEYS_ORDERED]
     assert positions == sorted(positions)
+
+    # Private signing key must never be serialized in the bundle
+    assert TEST_PRIVKEY_HEX not in json.dumps(bundle)
 
 
 @pytest.mark.parametrize("mod", [v31, v33])
@@ -161,23 +193,42 @@ def test_validate_evidence_bundle_rejects_tampering_and_metadata_drift():
     )
     assert verified_hash == bundle["final_accumulator_hash"]
 
+    # 0. Empty trusted pubkeys fails closed
+    with pytest.raises(rsi_evidence.SchemaValidationError):
+        rsi_evidence.validate_evidence_bundle(bundle, trusted_pubkeys=[])
+
+    # 0b. Untrusted publisher pubkey fails closed
+    with pytest.raises(rsi_evidence.SchemaValidationError):
+        rsi_evidence.validate_evidence_bundle(bundle, trusted_pubkeys=[OTHER_PUBKEY_HEX])
+
     # 1. Tampered metric value
     bad_metric = copy.deepcopy(bundle)
     bad_metric["steps"][1]["payload"]["entropy_e6"] += 1
     with pytest.raises(rsi_evidence.SchemaValidationError):
-        rsi_evidence.validate_evidence_bundle(bad_metric)
+        rsi_evidence.validate_evidence_bundle(bad_metric, trusted_pubkeys=[TEST_PUBKEY_HEX])
 
-    # 2. Tampered accumulator_hash
+    # 2. Tampered weight_norm_e6 or loss_delta_e6
+    bad_weight = copy.deepcopy(bundle)
+    bad_weight["steps"][0]["payload"]["weight_norm_e6"] += 1
+    with pytest.raises(rsi_evidence.SchemaValidationError):
+        rsi_evidence.validate_evidence_bundle(bad_weight)
+
+    bad_loss_delta = copy.deepcopy(bundle)
+    bad_loss_delta["steps"][1]["payload"]["loss_delta_e6"] += 1
+    with pytest.raises(rsi_evidence.SchemaValidationError):
+        rsi_evidence.validate_evidence_bundle(bad_loss_delta)
+
+    # 3. Tampered accumulator_hash
     bad_acc = copy.deepcopy(bundle)
     bad_acc["steps"][0]["accumulator_hash"] = "ff" * 32
     with pytest.raises(rsi_evidence.SchemaValidationError):
-        rsi_evidence.validate_evidence_bundle(bad_acc)
+        rsi_evidence.validate_evidence_bundle(bad_acc, trusted_pubkeys=[TEST_PUBKEY_HEX])
 
-    # 3. Tampered winding_index
+    # 4. Tampered winding_index
     bad_idx = copy.deepcopy(bundle)
     bad_idx["steps"][0]["winding_index"] = 99
     with pytest.raises(rsi_evidence.SchemaValidationError):
-        rsi_evidence.validate_evidence_bundle(bad_idx)
+        rsi_evidence.validate_evidence_bundle(bad_idx, trusted_pubkeys=[TEST_PUBKEY_HEX])
 
     # 4. Tampered top-level bundle metadata (seed, n_samples, dim) breaks bundle_header_digest
     bad_seed = copy.deepcopy(bundle)
@@ -212,10 +263,96 @@ def test_validate_evidence_bundle_rejects_tampering_and_metadata_drift():
     bad_schema = copy.deepcopy(bundle)
     bad_schema["schema_version"] = "arkhe.rsi.step_delta.v1"
     with pytest.raises(rsi_evidence.SchemaValidationError):
-        rsi_evidence.validate_evidence_bundle(bad_schema)
+        rsi_evidence.validate_evidence_bundle(legacy_v1, trusted_pubkeys=[TEST_PUBKEY_HEX])
 
     # 8. Empty steps rejected
     empty_steps = copy.deepcopy(bundle)
     empty_steps["steps"] = []
     with pytest.raises(rsi_evidence.SchemaValidationError):
         rsi_evidence.validate_evidence_bundle(empty_steps)
+
+
+def test_convergence_bounds_and_policy_ceiling_enforcement():
+    # Bundle with stricter bounds than default policy passes default verifier
+    strict_bounds = rsi_evidence.ConvergenceBounds(
+        max_weight_norm_fp=50 * rsi_evidence.METRIC_SCALE,
+        max_loss_delta_fp=50_000,
+        min_entropy_fp=0,
+        max_entropy_fp=50 * rsi_evidence.METRIC_SCALE,
+    )
+    bundle = _generate_sample_bundle(convergence_bounds=strict_bounds)
+    assert rsi_evidence.validate_evidence_bundle(bundle) == bundle["final_accumulator_hash"]
+
+    # Verifier with an even stricter policy ceiling rejects the bundle
+    tighter_policy = rsi_evidence.ConvergenceBounds(
+        max_weight_norm_fp=10 * rsi_evidence.METRIC_SCALE,
+        max_loss_delta_fp=50_000,
+        min_entropy_fp=0,
+        max_entropy_fp=50 * rsi_evidence.METRIC_SCALE,
+    )
+    with pytest.raises(rsi_evidence.SchemaValidationError, match="Policy ceiling exceeded"):
+        rsi_evidence.validate_evidence_bundle(bundle, policy_ceiling=tighter_policy)
+
+    # Weakened committed bounds exceeding default policy ceiling fail closed
+    weak_bounds = rsi_evidence.ConvergenceBounds(
+        max_weight_norm_fp=500 * rsi_evidence.METRIC_SCALE,
+        max_loss_delta_fp=100_000,
+        min_entropy_fp=0,
+        max_entropy_fp=100 * rsi_evidence.METRIC_SCALE,
+    )
+    weak_bundle = _generate_sample_bundle(convergence_bounds=weak_bounds)
+    with pytest.raises(rsi_evidence.SchemaValidationError, match="Policy ceiling exceeded"):
+        rsi_evidence.validate_evidence_bundle(weak_bundle)
+
+
+def test_diverging_synthetic_metrics_fail_construction_and_validation():
+    """Diverging metrics (entropy=-999, loss=999999, grad_norm=1e9) must fail closed."""
+    root = random.PRNGKey(7)
+    k_init, k_nostr = random.split(root, 2)
+    state = v33.RSIState(dim=16, key=k_init)
+    nostr_ev = v33.prepare_nostr_event(state, k_nostr, n_samples=8, mode="sharp")
+
+    diverging_hist = {
+        "S": [-999.0, -999.0],
+        "P": [0.5, 0.5],
+        "V": [0.5, 0.5],
+        "eff_rank": [2.0, 2.0],
+        "loss": [1.0, 999999.0],
+        "grad_norm": [1e9, 1e9],
+        "weight_norm": [200.0, 200.0],
+        "states": [state, state],
+    }
+    with pytest.raises(rsi_evidence.SchemaValidationError):
+        rsi_evidence.build_evidence_bundle(
+            initial_state=state,
+            hist=diverging_hist,
+            script_version=v33.SCRIPT_VERSION,
+            mode="sharp",
+            optimizer="adam",
+            dim=16,
+            n_samples=8,
+            seed=7,
+            nostr_event=nostr_ev,
+        )
+
+    # Even if an attacker hand-crafts a cryptographically consistent v2 bundle with
+    # diverging metrics under default bounds, validate_evidence_bundle must reject it.
+    bundle = _generate_sample_bundle(steps=2)
+    forged = copy.deepcopy(bundle)
+    payload0 = forged["steps"][0]["payload"]
+    payload0["entropy_e6"] = -999 * rsi_evidence.METRIC_SCALE
+    payload0["weight_norm_e6"] = 200 * rsi_evidence.METRIC_SCALE
+    payload0["metric_delta_hash"] = rsi_evidence.compute_metric_delta_hash(
+        entropy_e6=payload0["entropy_e6"],
+        purity_e6=payload0["purity_e6"],
+        visibility_e6=payload0["visibility_e6"],
+        effective_rank_e6=payload0["effective_rank_e6"],
+        loss_delta_e6=payload0["loss_delta_e6"],
+        loss_e6=payload0["loss_e6"],
+        grad_norm_e6=payload0["grad_norm_e6"],
+        weight_norm_e6=payload0["weight_norm_e6"],
+    )
+    delta0 = rsi_evidence.canonical_json_bytes(payload0)
+    forged["steps"][0]["delta_digest"] = rsi_evidence.blake3_hex(delta0)
+    with pytest.raises(rsi_evidence.SchemaValidationError):
+        rsi_evidence.validate_evidence_bundle(forged)

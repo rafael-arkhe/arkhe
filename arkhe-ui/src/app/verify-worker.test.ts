@@ -317,6 +317,7 @@ describe('verify-worker protocol', () => {
 
     const parsedOvbReport = {
       ok: true,
+      verdictKind: 'verified',
       passedPhases: 10,
       totalPhases: 10,
       passedChecks: 44,
@@ -405,9 +406,87 @@ describe('verify-worker protocol', () => {
 
     await expect(verifyPromise).resolves.toMatchObject({
       ok: true,
+      verdictKind: 'verified',
       passedPhases: 10,
       passedChecks: 44,
     });
     await expect(tamperPromise).resolves.toEqual(new Uint8Array([1, 8, 7]));
+  });
+
+  it('parses explicit verdict_kind and safely derives fallback verdictKind when omitted', async () => {
+    const { parseOvbReport } = await import('./verify-protocol');
+
+    const explicitPolicy = parseOvbReport(
+      JSON.stringify({
+        ok: false,
+        verdict_kind: 'policy_violation',
+        passed_phases: 8,
+        total_phases: 10,
+        passed_checks: 40,
+        total_checks: 44,
+        phases: [],
+        metadata: {},
+        receipts: [],
+        error: 'policy failed',
+      }),
+    );
+    expect(explicitPolicy.verdictKind).toBe('policy_violation');
+
+    const legacyInvalidFormat = parseOvbReport(
+      JSON.stringify({
+        ok: false,
+        passed_phases: 0,
+        total_phases: 10,
+        passed_checks: 0,
+        total_checks: 44,
+        phases: [
+          { number: 1, key: 'zip_parse', label: '1. Parse ZIP', ok: false, checks: [] },
+          { number: 5, key: 'file_integrity', label: '5. Integridade', ok: false, checks: [] },
+        ],
+        metadata: {},
+        receipts: [],
+        error: 'invalid zip',
+      }),
+    );
+    expect(legacyInvalidFormat.verdictKind).toBe('invalid_format');
+
+    const legacyPolicy = parseOvbReport(
+      JSON.stringify({
+        ok: false,
+        passed_phases: 8,
+        total_phases: 10,
+        passed_checks: 40,
+        total_checks: 44,
+        phases: [
+          { number: 1, key: 'zip_parse', label: '1', ok: true, checks: [] },
+          { number: 2, key: 'manifest_cbor', label: '2', ok: true, checks: [] },
+          { number: 7, key: 'execution_policy', label: '7', ok: false, checks: [] },
+          { number: 10, key: 'final_verdict', label: '10', ok: false, checks: [] },
+        ],
+        metadata: {},
+        receipts: [],
+        error: 'policy mismatch',
+      }),
+    );
+    expect(legacyPolicy.verdictKind).toBe('policy_violation');
+
+    const legacyTamper = parseOvbReport(
+      JSON.stringify({
+        ok: false,
+        passed_phases: 6,
+        total_phases: 10,
+        passed_checks: 35,
+        total_checks: 44,
+        phases: [
+          { number: 1, key: 'zip_parse', label: '1', ok: true, checks: [] },
+          { number: 5, key: 'file_integrity', label: '5', ok: false, checks: [] },
+          { number: 8, key: 'afir_receipts', label: '8', ok: false, checks: [] },
+        ],
+        metadata: {},
+        receipts: [],
+        error: 'digest mismatch',
+      }),
+    );
+    expect(legacyTamper.verdictKind).toBe('integrity_violation');
   });
 });

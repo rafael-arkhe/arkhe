@@ -6,6 +6,7 @@ import {
   CardFooter,
   CardHeader,
   CardTitle,
+  useDocumentTitle,
 } from '@arkhe/ui';
 import { Component, type ContextType, type ErrorInfo, type ReactNode } from 'react';
 import { LocaleContext } from '../i18n/LocaleProvider';
@@ -19,6 +20,11 @@ export interface ErrorBoundaryProps {
 
 interface ErrorBoundaryState {
   error: Error | null;
+}
+
+function ErrorBoundaryDocumentTitle() {
+  useDocumentTitle('error');
+  return null;
 }
 
 /**
@@ -70,6 +76,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
 
     return (
       <div className="app">
+        <ErrorBoundaryDocumentTitle />
         <main className="app__main">
           <Card variant="surface" role="alert" className="app-failure-card">
             <CardHeader>

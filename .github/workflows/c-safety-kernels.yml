@@ -1,0 +1,59 @@
+name: C Safety Kernels CI
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  c-safety-kernels:
+    name: Build and test C safety kernels (ASan/UBSan + NDEBUG + embedded fallback)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Build and run unit tests with ASan and UBSan
+        run: |
+          set -euo pipefail
+          CFLAGS="-std=c11 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer"
+          gcc $CFLAGS -DZENO_UNIT_TEST zeno_veto.c -o /tmp/test_zeno_asan -lm
+          gcc $CFLAGS -DOBSERVADOR_UNIT_TEST observador_primordial.c -o /tmp/test_obs_asan -lm
+          gcc $CFLAGS -DMETATRON_UNIT_TEST metatron_unitary_kernel.c -o /tmp/test_metatron_asan -lm
+          /tmp/test_zeno_asan
+          /tmp/test_obs_asan
+          /tmp/test_metatron_asan
+
+      - name: Build and run unit tests under -DNDEBUG
+        run: |
+          set -euo pipefail
+          CFLAGS="-std=c11 -Wall -Wextra -Werror -O2 -DNDEBUG"
+          gcc $CFLAGS -DZENO_UNIT_TEST zeno_veto.c -o /tmp/test_zeno_ndebug -lm
+          gcc $CFLAGS -DOBSERVADOR_UNIT_TEST observador_primordial.c -o /tmp/test_obs_ndebug -lm
+          gcc $CFLAGS -DMETATRON_UNIT_TEST metatron_unitary_kernel.c -o /tmp/test_metatron_ndebug -lm
+          /tmp/test_zeno_ndebug
+          /tmp/test_obs_ndebug
+          /tmp/test_metatron_ndebug
+
+      - name: Build and run embedded non-C11-atomics fallback and bridge check
+        run: |
+          set -euo pipefail
+          CFLAGS="-std=c99 -D__STDC_NO_ATOMICS__ -Wall -Wextra -Werror -O2 -DNDEBUG"
+          gcc $CFLAGS -DZENO_UNIT_TEST zeno_veto.c -o /tmp/test_zeno_c99 -lm
+          gcc $CFLAGS -DOBSERVADOR_UNIT_TEST observador_primordial.c -o /tmp/test_obs_c99 -lm
+          gcc $CFLAGS -DMETATRON_UNIT_TEST metatron_unitary_kernel.c -o /tmp/test_metatron_c99 -lm
+          /tmp/test_zeno_c99
+          /tmp/test_obs_c99
+          /tmp/test_metatron_c99
+          gcc -std=c99 -Wall -Wextra -Werror -DMETATRON_BRIDGE_SHIM -c \
+            arkhe-monorepo/bloco_517/metatron_observer_bridge.c \
+            -o /tmp/metatron_observer_bridge.o

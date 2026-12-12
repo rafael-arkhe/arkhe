@@ -1,0 +1,524 @@
+import { LocaleProvider } from '@arkhe/ui';
+import axe from 'axe-core';
+import { act } from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { cleanupAll, click, render } from '../../test/render';
+import { EN } from '../i18n/en';
+import { PT_BR } from '../i18n/pt-BR';
+import { PT_PT } from '../i18n/pt-PT';
+import { LOCALE_STORAGE_KEY } from '../i18n/types';
+import { TrustRootProvider } from './TrustRootProvider';
+import { DEFAULT_PRESET_ID, DEV_LOCAL_PRESET_ID, TRUST_ROOT_STORAGE_KEY } from './trust-root-store';
+import type { TrustRootValidation, VerifyApi } from './verify-adapter';
+
+const { mockValidateTrustRoot, mockVerifyAttestation, mockVerifyOvbBundle } = vi.hoisted(() => ({
+  mockValidateTrustRoot: vi.fn(async (trustRootJson: string): Promise<TrustRootValidation> => {
+    try {
+      const parsed: unknown = JSON.parse(trustRootJson);
+      if (!Array.isArray(parsed)) {
+        return {
+          ok: false,
+          keyCount: 0,
+          fingerprints: [],
+          error: 'trust root inválido: esperado array JSON de chaves hex Ed25519',
+        };
+      }
+      const fingerprints: string[] = [];
+      for (const item of parsed) {
+        if (typeof item !== 'string' || !/^[0-9a-fA-F]{64}$/.test(item)) {
+          return {
+            ok: false,
+            keyCount: 0,
+            fingerprints: [],
+            error: 'trust root inválido: chave Ed25519 deve ter 64 caracteres hexadecimais',
+          };
+        }
+        fingerprints.push(`${item.slice(0, 4)}…${item.slice(-4)}`);
+      }
+      return {
+        ok: true,
+        keyCount: fingerprints.length,
+        fingerprints,
+        error: null,
+      };
+    } catch {
+      return {
+        ok: false,
+        keyCount: 0,
+        fingerprints: [],
+        error: 'trust root inválido: JSON malformado',
+      };
+    }
+  }),
+  mockVerifyAttestation: vi.fn(async () => ({
+    ok: true,
+    sha256: true,
+    signature: true,
+    inclusion: true,
+    quorum: true,
+    error: null,
+  })),
+  mockVerifyOvbBundle: vi.fn(async () => ({
+    ok: true,
+    passedPhases: 10,
+    totalPhases: 10,
+    passedChecks: 44,
+    totalChecks: 44,
+    phases: [],
+    metadata: {
+      formatVersion: 2,
+      bundleId: 'a'.repeat(64),
+      algorithm: 'ML-DSA-65 / BLAKE3',
+      mmrRoot: 'b'.repeat(64),
+      computedMmrRoot: 'b'.repeat(64),
+      wasmDigest: null,
+      policyDigest: null,
+      receiptCount: 12,
+      archiveBytes: 2048,
+    },
+    receipts: [],
+    error: null,
+  })),
+}));
+
+vi.mock('./verify-adapter', () => ({
+  loadVerify: vi.fn(
+    async (): Promise<VerifyApi> => ({
+      verifyAttestation: mockVerifyAttestation,
+      validateTrustRoot: mockValidateTrustRoot,
+      verifyOvbBundle: mockVerifyOvbBundle,
+      tamperOvbReceiptByte: async (bytes: Uint8Array) => bytes,
+      dispose: () => undefined,
+    }),
+  ),
+}));
+
+import { App } from './App';
+
+function createMemoryStorage(initial: Record<string, string> = {}): Storage {
+  const map = new Map<string, string>(Object.entries(initial));
+  return {
+    get length() {
+      return map.size;
+    },
+    clear() {
+      map.clear();
+    },
+    getItem(key: string) {
+      return map.get(key) ?? null;
+    },
+    key(index: number) {
+      return Array.from(map.keys())[index] ?? null;
+    },
+    removeItem(key: string) {
+      map.delete(key);
+    },
+    setItem(key: string, value: string) {
+      map.set(key, value);
+    },
+  };
+}
+
+function setInputValue(el: HTMLInputElement | HTMLTextAreaElement, value: string): void {
+  const proto =
+    el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+  const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+  act(() => {
+    setter?.call(el, value);
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+}
+
+async function waitForCondition(predicate: () => boolean, timeoutMs = 3000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (predicate()) return;
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 15));
+    });
+  }
+  throw new Error('Timed out waiting for condition');
+}
+
+const VALID_CUSTOM_KEY_1 = '1'.repeat(64);
+const VALID_CUSTOM_KEY_2 = '2'.repeat(64);
+const VALID_CUSTOM_JSON = JSON.stringify([VALID_CUSTOM_KEY_1, VALID_CUSTOM_KEY_2]);
+
+describe('TrustRootProvider e TrustRootDrawer', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    window.localStorage.clear();
+  });
+
+  afterEach(() => {
+    cleanupAll();
+    window.localStorage.clear();
+  });
+
+  it('abre o painel pela pill do cabeçalho e pelo botão Gerenciar perfis do formulário legado, atualizando seleção e localStorage', async () => {
+    const storage = createMemoryStorage();
+    const { container } = render(
+      <LocaleProvider>
+        <TrustRootProvider storage={storage}>
+          <App />
+        </TrustRootProvider>
+      </LocaleProvider>,
+    );
+
+    await waitForCondition(
+      () =>
+        container
+          .querySelector('[data-testid="wasm-status-badge"]')
+          ?.textContent?.includes('pronto') ?? false,
+    );
+
+    // No modo .ovb, a pill exibe o perfil oficial padrão
+    const topbarTrigger = container.querySelector<HTMLButtonElement>(
+      '[data-testid="trust-root-topbar-trigger"]',
+    );
+    expect(topbarTrigger).not.toBeNull();
+    expect(topbarTrigger?.textContent).toContain(PT_BR.trustRoots.presets.officialName);
+
+    // Clicar na pill abre o painel com aviso de escopo .ovb
+    click(topbarTrigger as HTMLElement);
+    const drawer = container.querySelector('[data-testid="trust-root-drawer"]');
+    expect(drawer).not.toBeNull();
+    expect(drawer?.getAttribute('role')).toBe('dialog');
+    expect(drawer?.getAttribute('aria-modal')).toBe('true');
+    expect(container.querySelector('[data-testid="trust-root-ovb-scope-note"]')).not.toBeNull();
+
+    // Selecionar o preset de desenvolvimento local persiste no storage
+    const useDevLocal = container.querySelector<HTMLElement>(
+      `[data-testid="trust-root-use-${DEV_LOCAL_PRESET_ID}"]`,
+    );
+    expect(useDevLocal).not.toBeNull();
+    click(useDevLocal as HTMLElement);
+
+    expect(topbarTrigger?.textContent).toContain(PT_BR.trustRoots.presets.devLocalName);
+    const persisted = JSON.parse(storage.getItem(TRUST_ROOT_STORAGE_KEY) ?? '{}') as {
+      activeProfileId?: string;
+    };
+    expect(persisted.activeProfileId).toBe(DEV_LOCAL_PRESET_ID);
+
+    // Predefinições integradas permanecem somente leitura (sem editar/renomear/excluir)
+    const officialCard = container.querySelector(
+      `[data-testid="trust-root-preset-${DEFAULT_PRESET_ID}"]`,
+    );
+    expect(officialCard?.querySelector('[data-testid^="trust-root-edit-"]')).toBeNull();
+    expect(officialCard?.querySelector('[data-testid^="trust-root-rename-"]')).toBeNull();
+    expect(officialCard?.querySelector('[data-testid^="trust-root-delete-"]')).toBeNull();
+
+    // Fechar com Escape restaura o foco para a pill do cabeçalho
+    act(() => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(container.querySelector('[data-testid="trust-root-drawer"]')).toBeNull();
+    expect(document.activeElement).toBe(topbarTrigger);
+
+    // Alternar para o modo legado exibe a barra de resumo sem Textarea de raiz de confiança
+    const toggleLegacy = container.querySelector<HTMLElement>('[data-testid="toggle-legacy-mode"]');
+    click(toggleLegacy as HTMLElement);
+
+    await waitForCondition(() =>
+      (
+        container.querySelector('[data-testid="legacy-trust-root-value"]')?.textContent ?? ''
+      ).includes('3 chaves Ed25519 válidas'),
+    );
+    expect(
+      container.querySelector('[data-testid="legacy-trust-root-value"]')?.textContent,
+    ).toContain(PT_BR.trustRoots.presets.devLocalName);
+    // Apenas o textarea da atestação deve existir no formulário legado
+    expect(container.querySelectorAll('form textarea').length).toBe(1);
+
+    // Abrir pelo botão "Gerenciar perfis" e fechar pelo backdrop restaura foco ao botão
+    const manageBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="manage-trust-roots-btn"]',
+    );
+    expect(manageBtn).not.toBeNull();
+    click(manageBtn as HTMLElement);
+    expect(container.querySelector('[data-testid="trust-root-drawer"]')).not.toBeNull();
+    // No modo legado, o aviso de escopo .ovb não deve aparecer
+    expect(container.querySelector('[data-testid="trust-root-ovb-scope-note"]')).toBeNull();
+
+    const backdrop = container.querySelector<HTMLElement>(
+      '[data-testid="trust-root-drawer-backdrop"]',
+    );
+    click(backdrop as HTMLElement);
+    expect(container.querySelector('[data-testid="trust-root-drawer"]')).toBeNull();
+    expect(document.activeElement).toBe(manageBtn);
+  });
+
+  it('suporta ciclo completo de perfis personalizados (criar, validar erro WASM, editar, renomear, exportar, importar e excluir)', async () => {
+    const storage = createMemoryStorage();
+    const createObjectURLSpy = vi
+      .spyOn(URL, 'createObjectURL')
+      .mockReturnValue('blob:trust-root-export');
+    const revokeObjectURLSpy = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
+
+    try {
+      const { container } = render(
+        <LocaleProvider>
+          <TrustRootProvider storage={storage}>
+            <App />
+          </TrustRootProvider>
+        </LocaleProvider>,
+      );
+
+      await waitForCondition(
+        () =>
+          container
+            .querySelector('[data-testid="wasm-status-badge"]')
+            ?.textContent?.includes('pronto') ?? false,
+      );
+
+      click(container.querySelector('[data-testid="trust-root-topbar-trigger"]') as HTMLElement);
+      click(container.querySelector('[data-testid="trust-root-new-btn"]') as HTMLElement);
+
+      const nameInput = container.querySelector<HTMLInputElement>(
+        '[data-testid="trust-root-editor-name"]',
+      );
+      const jsonInput = container.querySelector<HTMLTextAreaElement>(
+        '[data-testid="trust-root-editor-json"]',
+      );
+      const saveBtn = container.querySelector<HTMLButtonElement>(
+        '[data-testid="trust-root-editor-save"]',
+      );
+
+      expect(nameInput).not.toBeNull();
+      expect(jsonInput).not.toBeNull();
+      expect(saveBtn).not.toBeNull();
+
+      // JSON inválido exibe erro de validação WASM antes de salvar/verificar
+      setInputValue(nameInput as HTMLInputElement, 'Equipe Auditoria');
+      setInputValue(jsonInput as HTMLTextAreaElement, '["chave-invalida"]');
+
+      await waitForCondition(
+        () => container.querySelector('[data-testid="trust-root-editor-error"]') !== null,
+      );
+      expect(
+        container.querySelector('[data-testid="trust-root-editor-error"]')?.textContent,
+      ).toContain('64 caracteres hexadecimais');
+      expect(saveBtn?.disabled).toBe(true);
+
+      // JSON válido exibe contagem de chaves e impressões digitais truncadas
+      setInputValue(jsonInput as HTMLTextAreaElement, VALID_CUSTOM_JSON);
+      await waitForCondition(
+        () => container.querySelector('[data-testid="trust-root-editor-valid"]') !== null,
+      );
+      expect(
+        container.querySelector('[data-testid="trust-root-editor-valid"]')?.textContent,
+      ).toContain('1111…1111 · 2222…2222');
+      expect(saveBtn?.disabled).toBe(false);
+
+      // Salvar e ativar perfil
+      click(saveBtn as HTMLElement);
+      expect(container.querySelector('[data-testid="trust-root-editor"]')).toBeNull();
+      expect(
+        container.querySelector('[data-testid="trust-root-topbar-trigger"]')?.textContent,
+      ).toContain('Equipe Auditoria');
+
+      // Encontrar o cartão criado
+      const customCard = container.querySelector<HTMLElement>(
+        '[data-testid^="trust-root-custom-custom-"]',
+      );
+      expect(customCard).not.toBeNull();
+      const customId = (customCard?.getAttribute('data-testid') ?? '').replace(
+        'trust-root-custom-',
+        '',
+      );
+
+      // Renomear
+      click(
+        container.querySelector(`[data-testid="trust-root-rename-${customId}"]`) as HTMLElement,
+      );
+      const renameInput = container.querySelector<HTMLInputElement>(
+        `[data-testid="trust-root-rename-input-${customId}"]`,
+      );
+      setInputValue(renameInput as HTMLInputElement, 'Auditoria Externa');
+      click(
+        container.querySelector(
+          `[data-testid="trust-root-rename-save-${customId}"]`,
+        ) as HTMLElement,
+      );
+      expect(
+        container.querySelector('[data-testid="trust-root-topbar-trigger"]')?.textContent,
+      ).toContain('Auditoria Externa');
+
+      // Editar JSON
+      click(container.querySelector(`[data-testid="trust-root-edit-${customId}"]`) as HTMLElement);
+      const editJsonInput = container.querySelector<HTMLTextAreaElement>(
+        '[data-testid="trust-root-editor-json"]',
+      );
+      const singleKeyJson = JSON.stringify([VALID_CUSTOM_KEY_1]);
+      setInputValue(editJsonInput as HTMLTextAreaElement, singleKeyJson);
+      await waitForCondition(
+        () =>
+          container
+            .querySelector('[data-testid="trust-root-editor-valid"]')
+            ?.textContent?.includes('1 chave Ed25519') ?? false,
+      );
+      click(container.querySelector('[data-testid="trust-root-editor-save"]') as HTMLElement);
+      expect(container.querySelector('[data-testid="trust-root-editor"]')).toBeNull();
+
+      // Exportar .json localmente
+      click(
+        container.querySelector(`[data-testid="trust-root-export-${customId}"]`) as HTMLElement,
+      );
+      expect(createObjectURLSpy).toHaveBeenCalledTimes(1);
+      expect(revokeObjectURLSpy).toHaveBeenCalledWith('blob:trust-root-export');
+
+      // Importar .json
+      const importInput = container.querySelector<HTMLInputElement>(
+        '[data-testid="trust-root-import-input"]',
+      );
+      expect(importInput).not.toBeNull();
+      const importFile = new File([VALID_CUSTOM_JSON], 'parceiro-homologacao.json', {
+        type: 'application/json',
+      });
+      act(() => {
+        Object.defineProperty(importInput, 'files', {
+          value: [importFile],
+          configurable: true,
+        });
+        importInput?.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+
+      await waitForCondition(
+        () =>
+          container.querySelector<HTMLInputElement>('[data-testid="trust-root-editor-name"]')
+            ?.value === 'parceiro-homologacao',
+      );
+      await waitForCondition(
+        () => container.querySelector('[data-testid="trust-root-editor-valid"]') !== null,
+      );
+      click(container.querySelector('[data-testid="trust-root-editor-save"]') as HTMLElement);
+      expect(
+        container.querySelector('[data-testid="trust-root-topbar-trigger"]')?.textContent,
+      ).toContain('parceiro-homologacao');
+
+      // Excluir o perfil ativo restaura o perfil oficial padrão
+      const importedCard = Array.from(
+        container.querySelectorAll<HTMLElement>('[data-testid^="trust-root-custom-custom-"]'),
+      ).find((el) => el.textContent?.includes('parceiro-homologacao'));
+      expect(importedCard).not.toBeNull();
+      const importedId = (importedCard?.getAttribute('data-testid') ?? '').replace(
+        'trust-root-custom-',
+        '',
+      );
+      click(
+        container.querySelector(`[data-testid="trust-root-delete-${importedId}"]`) as HTMLElement,
+      );
+      expect(
+        container.querySelector('[data-testid="trust-root-topbar-trigger"]')?.textContent,
+      ).toContain(PT_BR.trustRoots.presets.officialName);
+    } finally {
+      createObjectURLSpy.mockRestore();
+      revokeObjectURLSpy.mockRestore();
+    }
+  });
+
+  it('exibe avisos de localStorage indisponível tanto no painel quanto na barra de resumo do formulário legado', async () => {
+    const { container } = render(
+      <LocaleProvider>
+        <TrustRootProvider storage={null}>
+          <App />
+        </TrustRootProvider>
+      </LocaleProvider>,
+    );
+
+    await waitForCondition(
+      () =>
+        container
+          .querySelector('[data-testid="wasm-status-badge"]')
+          ?.textContent?.includes('pronto') ?? false,
+    );
+
+    // Alterna para o modo legado e verifica o aviso na barra de resumo
+    click(container.querySelector('[data-testid="toggle-legacy-mode"]') as HTMLElement);
+    const legacyNotice = container.querySelector('[data-testid="legacy-trust-root-notice"]');
+    expect(legacyNotice).not.toBeNull();
+    expect(legacyNotice?.textContent).toContain(PT_BR.trustRoots.notices.storageUnavailable);
+
+    // Abre o painel e verifica o aviso no banner do painel
+    click(container.querySelector('[data-testid="manage-trust-roots-btn"]') as HTMLElement);
+    const drawerNotice = container.querySelector('[data-testid="trust-root-drawer-notice"]');
+    expect(drawerNotice).not.toBeNull();
+    expect(drawerNotice?.textContent).toContain(PT_BR.trustRoots.notices.storageUnavailable);
+  });
+
+  it('prende o foco por teclado (Tab/Shift+Tab) dentro do diálogo, passa no axe e suporta pt-BR, pt-PT e en', async () => {
+    for (const [locale, expectedCatalog] of [
+      ['pt-BR', PT_BR],
+      ['pt-PT', PT_PT],
+      ['en', EN],
+    ] as const) {
+      cleanupAll();
+      window.localStorage.setItem(LOCALE_STORAGE_KEY, locale);
+      const storage = createMemoryStorage();
+
+      const { container } = render(
+        <LocaleProvider>
+          <TrustRootProvider storage={storage}>
+            <App />
+          </TrustRootProvider>
+        </LocaleProvider>,
+      );
+
+      await waitForCondition(
+        () =>
+          container
+            .querySelector('[data-testid="wasm-status-badge"]')
+            ?.textContent?.includes(expectedCatalog.app.ovb.wasmReady) ?? false,
+      );
+
+      const trigger = container.querySelector<HTMLButtonElement>(
+        '[data-testid="trust-root-topbar-trigger"]',
+      );
+      expect(trigger).not.toBeNull();
+      expect(trigger?.textContent).toBe(
+        expectedCatalog.trustRoots.topbar.pillLabel(
+          expectedCatalog.trustRoots.presets.officialName,
+        ),
+      );
+
+      click(trigger as HTMLElement);
+      const drawer = container.querySelector<HTMLElement>('[data-testid="trust-root-drawer"]');
+      expect(drawer).not.toBeNull();
+      expect(drawer?.textContent).toContain(expectedCatalog.trustRoots.drawer.title);
+      expect(drawer?.textContent).toContain(expectedCatalog.trustRoots.drawer.builtInSectionTitle);
+      expect(drawer?.textContent).toContain(expectedCatalog.trustRoots.drawer.customSectionTitle);
+
+      // Foco inicial dentro do diálogo (botão fechar)
+      const closeBtn = container.querySelector<HTMLButtonElement>(
+        '[data-testid="trust-root-drawer-close"]',
+      );
+      expect(document.activeElement).toBe(closeBtn);
+
+      // Shift+Tab no primeiro elemento cicla para o último elemento focável do diálogo
+      act(() => {
+        document.dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true }),
+        );
+      });
+      expect(drawer?.contains(document.activeElement)).toBe(true);
+      expect(document.activeElement).not.toBe(closeBtn);
+
+      // Tab no último elemento cicla de volta para o primeiro (botão fechar)
+      act(() => {
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
+      });
+      expect(document.activeElement).toBe(closeBtn);
+
+      // Auditoria axe no diálogo aberto
+      const results = await axe.run(drawer as HTMLElement, {
+        runOnly: {
+          type: 'rule',
+          values: ['aria-dialog-name', 'button-name', 'label', 'aria-valid-attr-value'],
+        },
+      });
+      expect(results.violations).toEqual([]);
+    }
+  });
+});

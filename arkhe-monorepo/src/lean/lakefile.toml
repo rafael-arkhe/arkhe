@@ -1,0 +1,39 @@
+name = "arkhe_src_lean"
+defaultTargets = [
+  "AgentIdentityNucleus",
+  "GpuInvariantsNucleus",
+  "I530_CoherenceDecay",
+  "LeanBridgeNucleus",
+  "OrchestratorGateNucleus",
+  "SafeManifoldNucleus",
+  "Substrate924",
+  "SubstrateBitcoin972",
+  "SubstrateFieldStabilityCoherence",
+]
+
+[[lean_lib]]
+name = "AgentIdentityNucleus"
+
+[[lean_lib]]
+name = "GpuInvariantsNucleus"
+
+[[lean_lib]]
+name = "I530_CoherenceDecay"
+
+[[lean_lib]]
+name = "LeanBridgeNucleus"
+
+[[lean_lib]]
+name = "OrchestratorGateNucleus"
+
+[[lean_lib]]
+name = "SafeManifoldNucleus"
+
+[[lean_lib]]
+name = "Substrate924"
+
+[[lean_lib]]
+name = "SubstrateBitcoin972"
+
+[[lean_lib]]
+name = "SubstrateFieldStabilityCoherence"

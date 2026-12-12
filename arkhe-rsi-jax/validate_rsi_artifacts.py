@@ -1,0 +1,521 @@
+#!/usr/bin/env python3
+"""Validador de artefatos verificados do pipeline CI ARKHE-RSI-JAX.
+
+Valida antes do upload via GitHub Actions:
+  1. Checkpoints .npz: chaves obrigatorias, finitude, normas de Frobenius
+     de B/W1/W2 <= 25.0 e ativacoes tanh nao colapsadas (sech^2 em L1 e L2).
+  2. Sidecars *_metadata.json: presenca, chaves obrigatorias, versoes e
+     correspondencia opcional com o SHA do commit (--expected-commit).
+  3. Bundles canonicos rsi_evidence: validacao completa de esquema e cadeia
+     BLAKE3 via rsi_evidence.load_and_validate_evidence_file.
+  4. Relatorios de ablacao pareada (interference_transformer.py --suite all):
+     status == "ok", non_finite_count == 0, >= N seeds e controles ADD pareados.
+  5. Manifesto de proveniencia (manifest.json) com SHA-256 de todos os arquivos.
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime
+import hashlib
+import json
+import os
+import sys
+from pathlib import Path
+from typing import Any, Sequence
+
+import numpy as np
+
+_SCRIPT_DIR = Path(__file__).resolve().parent
+if str(_SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(_SCRIPT_DIR))
+
+import interference_transformer  # noqa: E402
+import rsi_evidence  # noqa: E402
+
+EXPECTED_NPZ_KEYS = frozenset({"B", "W1", "b1", "W2", "b2", "Lambda", "I", "J", "dim"})
+MATRIX_KEYS = ("B", "W1", "W2")
+REQUIRED_META_KEYS = frozenset(
+    {
+        "seed",
+        "dim",
+        "n_samples",
+        "pert",
+        "steps",
+        "lr",
+        "mode",
+        "optimizer",
+        "clip_norm",
+        "eig_jitter",
+        "train_key_mode",
+        "script_version",
+        "git_commit",
+        "timestamp_utc",
+        "versions",
+    }
+)
+REQUIRED_VERSION_KEYS = frozenset({"python", "jax", "jaxlib", "numpy"})
+
+EXPECTED_CHECKPOINTS = (
+    "results/arkhe_rsi_v3_1_sharp_state.npz",
+    "results/arkhe_rsi_v3_1_explore_state.npz",
+    "results3/arkhe_rsi_v3_3_sharp_adam_state.npz",
+    "results3/arkhe_rsi_v3_3_explore_adam_state.npz",
+)
+EXPECTED_EVIDENCE_BUNDLES = (
+    "evidence/rsi_step_delta_v3_1_sharp.json",
+    "evidence/rsi_step_delta_v3_1_explore.json",
+    "evidence/rsi_step_delta_v3_3_sharp_adam.json",
+    "evidence/rsi_step_delta_v3_3_explore_adam.json",
+)
+
+
+class ArtifactValidationError(ValueError):
+    """Erro levantado quando um artefato RSI viola os invariantes de publicacao."""
+
+
+def _sha256_file(path: Path) -> str:
+    hasher = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(65536), b""):
+            hasher.update(chunk)
+    return hasher.hexdigest()
+
+
+def compute_tanh_sech2_stats(data: dict[str, np.ndarray]) -> dict[str, dict[str, float]]:
+    """Calcula estatisticas de sech^2 = 1 - tanh^2 para Camada 1 e Camada 2 em BI, BJ, BI+BJ."""
+    B = np.asarray(data["B"], dtype=np.float64)
+    W1 = np.asarray(data["W1"], dtype=np.float64)
+    b1 = np.asarray(data["b1"], dtype=np.float64)
+    W2 = np.asarray(data["W2"], dtype=np.float64)
+    b2 = np.asarray(data["b2"], dtype=np.float64)
+    I_vec = np.asarray(data["I"], dtype=np.float64)
+    J_vec = np.asarray(data["J"], dtype=np.float64)
+
+    BI = B @ I_vec
+    BJ = B @ J_vec
+    l1_vals: list[np.ndarray] = []
+    l2_vals: list[np.ndarray] = []
+    for x in (BI, BJ, BI + BJ):
+        h1 = np.tanh(W1 @ x + b1)
+        s1 = 1.0 - h1 * h1
+        h2 = np.tanh(W2 @ h1 + b2)
+        s2 = 1.0 - h2 * h2
+        l1_vals.append(s1)
+        l2_vals.append(s2)
+
+    l1 = np.concatenate(l1_vals)
+    l2 = np.concatenate(l2_vals)
+    return {
+        "layer1": {
+            "mean": float(np.mean(l1)),
+            "alive_frac": float(np.mean(l1 > 0.0)),
+            "dead_frac": float(np.mean(l1 <= 0.0)),
+        },
+        "layer2": {
+            "mean": float(np.mean(l2)),
+            "alive_frac": float(np.mean(l2 > 0.0)),
+            "dead_frac": float(np.mean(l2 <= 0.0)),
+        },
+    }
+
+
+def validate_checkpoint_and_sidecar(
+    npz_path: Path,
+    *,
+    max_weight_norm: float = 25.0,
+    norm_tol: float = 1e-4,
+    min_sech2_mean: float = 1e-3,
+    min_sech2_alive_frac: float = 0.05,
+    expected_commit: str | None = None,
+) -> dict[str, Any]:
+    """Valida um checkpoint .npz e seu sidecar *_metadata.json."""
+    if not npz_path.exists():
+        raise ArtifactValidationError(f"Checkpoint ausente: {npz_path}")
+
+    with np.load(npz_path) as raw:
+        keys = set(raw.files)
+        if keys != EXPECTED_NPZ_KEYS:
+            missing = sorted(EXPECTED_NPZ_KEYS - keys)
+            extra = sorted(keys - EXPECTED_NPZ_KEYS)
+            raise ArtifactValidationError(
+                f"{npz_path}: chaves .npz invalidas (faltando={missing}, extras={extra})"
+            )
+        arrays = {k: np.asarray(raw[k]) for k in raw.files}
+
+    for k, arr in arrays.items():
+        if not np.all(np.isfinite(arr)):
+            raise ArtifactValidationError(f"{npz_path}: valores nao-finitos encontrados em '{k}'")
+
+    norms: dict[str, float] = {}
+    for mat_name in MATRIX_KEYS:
+        norm = float(np.linalg.norm(arrays[mat_name].astype(np.float64)))
+        norms[mat_name] = norm
+        if not np.isfinite(norm) or norm > max_weight_norm + norm_tol:
+            raise ArtifactValidationError(
+                f"{npz_path}: norma de Frobenius de {mat_name}={norm:.4f} "
+                f"excede limite {max_weight_norm:.4f}"
+            )
+
+    sech2 = compute_tanh_sech2_stats(arrays)
+    l1_stats = sech2["layer1"]
+    if not np.isfinite(l1_stats["mean"]) or l1_stats["mean"] <= min_sech2_mean:
+        raise ArtifactValidationError(
+            f"{npz_path}: layer1 tanh sech^2 colapsou "
+            f"(mean={l1_stats['mean']:.3e} <= {min_sech2_mean:.3e})"
+        )
+    if l1_stats["alive_frac"] <= min_sech2_alive_frac:
+        raise ArtifactValidationError(
+            f"{npz_path}: layer1 tanh unidades ativas insuficientes "
+            f"(alive_frac={l1_stats['alive_frac']:.4f} <= {min_sech2_alive_frac:.4f})"
+        )
+
+    l2_stats = sech2["layer2"]
+    l2_min_mean = min(min_sech2_mean, 1e-6)
+    if not np.isfinite(l2_stats["mean"]) or l2_stats["mean"] <= l2_min_mean:
+        raise ArtifactValidationError(
+            f"{npz_path}: layer2 tanh sech^2 colapsou "
+            f"(mean={l2_stats['mean']:.3e} <= {l2_min_mean:.3e})"
+        )
+    if l2_stats["alive_frac"] <= min_sech2_alive_frac:
+        raise ArtifactValidationError(
+            f"{npz_path}: layer2 tanh unidades ativas insuficientes "
+            f"(alive_frac={l2_stats['alive_frac']:.4f} <= {min_sech2_alive_frac:.4f})"
+        )
+
+    meta_path = npz_path.with_name(f"{npz_path.stem}_metadata.json")
+    if not meta_path.exists():
+        raise ArtifactValidationError(f"{npz_path}: sidecar obrigatorio ausente: {meta_path}")
+
+    try:
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise ArtifactValidationError(f"{meta_path}: JSON invalido: {exc}") from exc
+
+    if not isinstance(meta, dict):
+        raise ArtifactValidationError(f"{meta_path}: objeto JSON de metadados esperado")
+
+    missing_meta = sorted(REQUIRED_META_KEYS - set(meta.keys()))
+    if missing_meta:
+        raise ArtifactValidationError(f"{meta_path}: chaves de metadados ausentes: {missing_meta}")
+
+    versions = meta.get("versions")
+    if not isinstance(versions, dict):
+        raise ArtifactValidationError(f"{meta_path}: campo 'versions' deve ser um objeto")
+    missing_ver = sorted(REQUIRED_VERSION_KEYS - set(versions.keys()))
+    if missing_ver:
+        raise ArtifactValidationError(f"{meta_path}: chaves de 'versions' ausentes: {missing_ver}")
+
+    git_commit = meta.get("git_commit")
+    if not isinstance(git_commit, str) or not git_commit.strip():
+        raise ArtifactValidationError(f"{meta_path}: 'git_commit' invalido ou vazio")
+    if expected_commit is not None and git_commit != expected_commit:
+        raise ArtifactValidationError(
+            f"{meta_path}: git_commit={git_commit!r} diverge do commit esperado {expected_commit!r}"
+        )
+
+    timestamp = meta.get("timestamp_utc")
+    if not isinstance(timestamp, str) or not timestamp.endswith("Z"):
+        raise ArtifactValidationError(f"{meta_path}: 'timestamp_utc' deve terminar com 'Z'")
+
+    return {
+        "checkpoint": str(npz_path),
+        "metadata": str(meta_path),
+        "script_version": meta["script_version"],
+        "mode": meta["mode"],
+        "optimizer": meta["optimizer"],
+        "steps": meta["steps"],
+        "git_commit": git_commit,
+        "norms": norms,
+        "sech2": sech2,
+    }
+
+
+def emit_split_ablation_reports(
+    ablation_json_path: Path,
+    stress_text_out: Path,
+    order_trend_text_out: Path,
+) -> None:
+    """Gera stress_results.txt e order_trend.txt a partir de ablation_all.json."""
+    report = json.loads(ablation_json_path.read_text(encoding="utf-8"))
+    suites = report.get("suites", {})
+    hp = report.get("hyperparams", {})
+    seeds = report.get("seeds", [])
+
+    header_meta = (
+        f"steps={hp.get('steps')} | lr={hp.get('lr')} | "
+        f"max_grad_norm={hp.get('max_grad_norm')} | seeds={seeds}"
+    )
+
+    if "stress" in suites:
+        lines = [
+            "=" * 72,
+            "PAIRED ABLATION HARNESS — SUITE: stress (MUL + paired ADD controls)",
+            header_meta,
+            "=" * 72,
+            "",
+        ]
+        for res in suites["stress"]:
+            lines.append(interference_transformer.format_stress_regime(res))
+        stress_text_out.parent.mkdir(parents=True, exist_ok=True)
+        stress_text_out.write_text("\n".join(lines).rstrip() + "\n", encoding="utf-8")
+
+    if "order-trend" in suites:
+        lines = [
+            "=" * 72,
+            "PAIRED ABLATION HARNESS — SUITE: order-trend (2-way, 3-way, 4-way MUL)",
+            header_meta,
+            "=" * 72,
+            "",
+            interference_transformer.format_order_trend_table(suites["order-trend"]),
+        ]
+        order_trend_text_out.parent.mkdir(parents=True, exist_ok=True)
+        order_trend_text_out.write_text("\n".join(lines).rstrip() + "\n", encoding="utf-8")
+
+
+def validate_ablation_outputs(
+    artifact_dir: Path,
+    *,
+    min_seeds: int = 10,
+) -> dict[str, Any]:
+    """Valida relatorios JSON e texto da ablacao pareada."""
+    json_path = artifact_dir / "ablation_all.json"
+    stress_txt = artifact_dir / "stress_results.txt"
+    order_txt = artifact_dir / "order_trend.txt"
+
+    for required_file in (json_path, stress_txt, order_txt):
+        if not required_file.exists() or required_file.stat().st_size == 0:
+            raise ArtifactValidationError(
+                f"Relatorio de ablacao obrigatorio ausente ou vazio: {required_file}"
+            )
+
+    try:
+        report = json.loads(json_path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise ArtifactValidationError(f"{json_path}: JSON invalido: {exc}") from exc
+
+    if report.get("status") != "ok":
+        raise ArtifactValidationError(f"{json_path}: status={report.get('status')!r} != 'ok'")
+
+    non_finite = int(report.get("non_finite_count", -1))
+    if non_finite != 0:
+        raise ArtifactValidationError(f"{json_path}: non_finite_count={non_finite} != 0")
+
+    seeds = report.get("seeds")
+    if not isinstance(seeds, list) or len(seeds) < min_seeds:
+        raise ArtifactValidationError(
+            f"{json_path}: numero insuficiente de seeds ({len(seeds) if isinstance(seeds, list) else 0} < {min_seeds})"
+        )
+
+    suites = report.get("suites")
+    if not isinstance(suites, dict):
+        raise ArtifactValidationError(f"{json_path}: campo 'suites' ausente ou invalido")
+
+    for required_suite in ("stress", "order-trend"):
+        if required_suite not in suites or not suites[required_suite]:
+            raise ArtifactValidationError(f"{json_path}: suite '{required_suite}' ausente ou vazia")
+
+    stress_tasks = {r.get("task") for r in suites["stress"]}
+    if "mul" not in stress_tasks or "add" not in stress_tasks:
+        raise ArtifactValidationError(
+            f"{json_path}: suite 'stress' deve conter regimes 'mul' e controles pareados 'add' "
+            f"(encontrado: {sorted(str(t) for t in stress_tasks)})"
+        )
+
+    return {
+        "json_report": str(json_path),
+        "stress_text": str(stress_txt),
+        "order_trend_text": str(order_txt),
+        "n_seeds": len(seeds),
+        "stress_regimes": len(suites["stress"]),
+        "order_trend_regimes": len(suites["order-trend"]),
+        "non_finite_count": non_finite,
+    }
+
+
+def validate_artifact_bundle(
+    artifact_dir: Path,
+    *,
+    expected_commit: str | None = None,
+    max_weight_norm: float = 25.0,
+    min_sech2_mean: float = 1e-3,
+    min_sech2_alive_frac: float = 0.05,
+    require_checkpoints: bool = True,
+    require_evidence: bool = True,
+    require_ablation: bool = True,
+    min_seeds: int = 10,
+) -> dict[str, Any]:
+    """Valida todos os artefatos presentes em ``artifact_dir`` e retorna resumo estruturado."""
+    if not artifact_dir.is_dir():
+        raise ArtifactValidationError(f"Diretorio de artefatos inexistente: {artifact_dir}")
+
+    npz_files = sorted(artifact_dir.rglob("*.npz"))
+    if require_checkpoints:
+        for rel in EXPECTED_CHECKPOINTS:
+            expected_path = artifact_dir / rel
+            if not expected_path.exists():
+                raise ArtifactValidationError(f"Checkpoint esperado ausente: {expected_path}")
+    if not npz_files and require_checkpoints:
+        raise ArtifactValidationError(f"Nenhum checkpoint .npz encontrado em {artifact_dir}")
+
+    checkpoint_summaries: list[dict[str, Any]] = []
+    for npz_path in npz_files:
+        summary = validate_checkpoint_and_sidecar(
+            npz_path,
+            max_weight_norm=max_weight_norm,
+            min_sech2_mean=min_sech2_mean,
+            min_sech2_alive_frac=min_sech2_alive_frac,
+            expected_commit=expected_commit,
+        )
+        summary["checkpoint"] = npz_path.relative_to(artifact_dir).as_posix()
+        summary["metadata"] = (
+            Path(summary["metadata"]).relative_to(artifact_dir).as_posix()
+        )
+        checkpoint_summaries.append(summary)
+
+    evidence_dir = artifact_dir / "evidence"
+    evidence_files = sorted(evidence_dir.glob("*.json")) if evidence_dir.is_dir() else []
+    if require_evidence:
+        for rel in EXPECTED_EVIDENCE_BUNDLES:
+            expected_path = artifact_dir / rel
+            if not expected_path.exists():
+                raise ArtifactValidationError(
+                    f"Bundle canonico rsi_evidence esperado ausente: {expected_path}"
+                )
+
+    evidence_summaries: list[dict[str, Any]] = []
+    for ev_path in evidence_files:
+        try:
+            bundle = rsi_evidence.load_and_validate_evidence_file(ev_path)
+        except Exception as exc:
+            raise ArtifactValidationError(f"Evidencia invalida {ev_path}: {exc}") from exc
+        evidence_summaries.append(
+            {
+                "path": ev_path.relative_to(artifact_dir).as_posix(),
+                "schema_version": bundle["schema_version"],
+                "script_version": bundle["script_version"],
+                "mode": bundle["mode"],
+                "steps": len(bundle["steps"]),
+                "final_accumulator_hash": bundle["final_accumulator_hash"],
+            }
+        )
+
+    ablation_summary: dict[str, Any] | None = None
+    if require_ablation or (artifact_dir / "ablation_all.json").exists():
+        ablation_summary = validate_ablation_outputs(artifact_dir, min_seeds=min_seeds)
+        for key in ("json_report", "stress_text", "order_trend_text"):
+            ablation_summary[key] = Path(ablation_summary[key]).relative_to(artifact_dir).as_posix()
+
+    return {
+        "schema_version": "arkhe.rsi.artifact_manifest.v1",
+        "git_commit": expected_commit or os.environ.get("GITHUB_SHA", "local"),
+        "git_ref": os.environ.get("GITHUB_REF", "local"),
+        "workflow_run_id": os.environ.get("GITHUB_RUN_ID", "local"),
+        "timestamp_utc": datetime.datetime.now(datetime.timezone.utc)
+        .isoformat()
+        .replace("+00:00", "Z"),
+        "validation_thresholds": {
+            "max_weight_norm": max_weight_norm,
+            "min_sech2_mean": min_sech2_mean,
+            "min_sech2_alive_frac": min_sech2_alive_frac,
+            "min_seeds": min_seeds,
+        },
+        "checkpoints": checkpoint_summaries,
+        "evidence_bundles": evidence_summaries,
+        "ablation": ablation_summary,
+    }
+
+
+def write_manifest(artifact_dir: Path, manifest_path: Path, summary: dict[str, Any]) -> Path:
+    """Grava manifest.json com somas SHA-256 de todos os arquivos no pacote."""
+    resolved_manifest = manifest_path.resolve()
+    files_sha256: dict[str, str] = {}
+    for file_path in sorted(artifact_dir.rglob("*")):
+        if not file_path.is_file():
+            continue
+        if file_path.resolve() == resolved_manifest:
+            continue
+        rel = file_path.relative_to(artifact_dir).as_posix()
+        files_sha256[rel] = _sha256_file(file_path)
+
+    payload = dict(summary)
+    payload["files_sha256"] = files_sha256
+    manifest_path.parent.mkdir(parents=True, exist_ok=True)
+    manifest_path.write_text(
+        json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
+    return manifest_path
+
+
+def build_arg_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description="Valida checkpoints, sidecars, evidencias e ablacoes de ARKHE-RSI-JAX."
+    )
+    parser.add_argument("--artifact-dir", type=Path, required=True)
+    parser.add_argument("--expected-commit", type=str, default=None)
+    parser.add_argument("--max-weight-norm", type=float, default=25.0)
+    parser.add_argument("--min-sech2-mean", type=float, default=1e-3)
+    parser.add_argument("--min-sech2-alive-frac", type=float, default=0.05)
+    parser.add_argument("--min-seeds", type=int, default=10)
+    parser.add_argument("--require-checkpoints", action="store_true")
+    parser.add_argument("--require-evidence", action="store_true")
+    parser.add_argument("--require-ablation", action="store_true")
+    parser.add_argument(
+        "--split-ablation-reports",
+        action="store_true",
+        help="Gera stress_results.txt e order_trend.txt a partir de ablation_all.json antes da validacao.",
+    )
+    parser.add_argument("--write-manifest", type=Path, default=None)
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args = build_arg_parser().parse_args(argv)
+    artifact_dir = args.artifact_dir.resolve()
+
+    if args.split_ablation_reports:
+        ablation_json = artifact_dir / "ablation_all.json"
+        if not ablation_json.exists():
+            print(f"::error::ablation_all.json ausente para split: {ablation_json}", file=sys.stderr)
+            return 1
+        emit_split_ablation_reports(
+            ablation_json,
+            artifact_dir / "stress_results.txt",
+            artifact_dir / "order_trend.txt",
+        )
+
+    try:
+        summary = validate_artifact_bundle(
+            artifact_dir,
+            expected_commit=args.expected_commit,
+            max_weight_norm=args.max_weight_norm,
+            min_sech2_mean=args.min_sech2_mean,
+            min_sech2_alive_frac=args.min_sech2_alive_frac,
+            require_checkpoints=args.require_checkpoints,
+            require_evidence=args.require_evidence,
+            require_ablation=args.require_ablation,
+            min_seeds=args.min_seeds,
+        )
+    except ArtifactValidationError as exc:
+        print(f"::error::validacao de artefatos RSI falhou: {exc}", file=sys.stderr)
+        return 1
+
+    if args.write_manifest is not None:
+        out = write_manifest(artifact_dir, args.write_manifest, summary)
+        print(f"Manifesto de proveniencia gravado em {out}")
+
+    print(
+        f"ok: artefatos RSI validados ({len(summary['checkpoints'])} checkpoints, "
+        f"{len(summary['evidence_bundles'])} evidencias"
+        + (
+            f", ablacao {summary['ablation']['n_seeds']} seeds"
+            if summary["ablation"] is not None
+            else ""
+        )
+        + ")."
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

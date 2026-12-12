@@ -1,0 +1,292 @@
+import { LiveAnnouncerProvider, LocaleProvider } from '@arkhe/ui';
+import axe from 'axe-core';
+import { act } from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { click, render } from '../../test/render';
+import { EN } from '../i18n/en';
+import { PT_BR } from '../i18n/pt-BR';
+import { DEFAULT_LOCALE, LOCALE_STORAGE_KEY } from '../i18n/types';
+import type { AttestationReport, OvbVerificationReport, VerifyApi } from './verify-adapter';
+
+const loadVerifyMock = vi.fn<() => Promise<VerifyApi>>();
+
+vi.mock('./verify-adapter', () => ({
+  loadVerify: () => loadVerifyMock(),
+}));
+
+import { App } from './App';
+
+function createOvbReport(ok: boolean): OvbVerificationReport {
+  return {
+    ok,
+    passedPhases: ok ? 10 : 6,
+    totalPhases: 10,
+    passedChecks: ok ? 44 : 40,
+    totalChecks: 44,
+    phases: [
+      {
+        number: 1,
+        key: 'final_verdict',
+        label: '10. Veredito final',
+        ok,
+        passedChecks: ok ? 1 : 0,
+        totalChecks: 1,
+        checks: [],
+        error: ok ? null : 'Adulteração detectada no recibo #04',
+      },
+    ],
+    receipts: [
+      {
+        index: 3,
+        path: 'receipts/04.cbor',
+        receiptId: 'receipt-04',
+        blake3Hex: 'a'.repeat(64),
+        expectedBlake3Hex: 'a'.repeat(64),
+        ok,
+        error: ok ? null : 'hash mismatch',
+      },
+    ],
+    metadata: {
+      formatVersion: 2,
+      bundleId: 'b'.repeat(64),
+      algorithm: 'ML-DSA-65 / BLAKE3',
+      mmrRoot: 'c'.repeat(64),
+      computedMmrRoot: 'c'.repeat(64),
+      wasmDigest: null,
+      policyDigest: null,
+      receiptCount: 12,
+      archiveBytes: 4096,
+    },
+    error: ok ? null : 'Adulteração detectada',
+  };
+}
+
+function createLegacyReport(ok: boolean): AttestationReport {
+  return {
+    ok,
+    sha256: true,
+    signature: ok,
+    inclusion: true,
+    quorum: true,
+    error: ok ? null : 'Assinatura inválida',
+  };
+}
+
+const VALID_TRUST_ROOT_RESULT = {
+  ok: true,
+  keyCount: 2,
+  fingerprints: ['aa', 'bb'],
+  error: null,
+};
+
+async function flushMicrotasks(): Promise<void> {
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+}
+
+describe('App accessibility — announcer, headings, dropzone errors, and document title', () => {
+  beforeEach(() => {
+    loadVerifyMock.mockReset();
+    window.localStorage.removeItem(LOCALE_STORAGE_KEY);
+    document.documentElement.lang = DEFAULT_LOCALE;
+  });
+
+  afterEach(() => {
+    window.localStorage.removeItem(LOCALE_STORAGE_KEY);
+    document.documentElement.lang = DEFAULT_LOCALE;
+  });
+
+  it('anuncia verificação OVB, simulação de adulteração e verificação legada via LiveAnnouncerProvider sem mover foco', async () => {
+    const verifyOvbBundle = vi
+      .fn<(bytes: Uint8Array) => Promise<OvbVerificationReport>>()
+      .mockResolvedValueOnce(createOvbReport(true))
+      .mockResolvedValueOnce(createOvbReport(false));
+    const tamperOvbReceiptByte = vi.fn(async () => new Uint8Array([1, 2, 3, 4]));
+    const verifyAttestation = vi
+      .fn<(a: string, t: string) => Promise<AttestationReport>>()
+      .mockResolvedValueOnce(createLegacyReport(true));
+
+    loadVerifyMock.mockResolvedValue({
+      verifyOvbBundle,
+      tamperOvbReceiptByte,
+      verifyAttestation,
+      validateTrustRoot: async () => VALID_TRUST_ROOT_RESULT,
+      dispose: vi.fn(),
+    });
+
+    const { container } = render(
+      <LocaleProvider>
+        <LiveAnnouncerProvider>
+          <App />
+        </LiveAnnouncerProvider>
+      </LocaleProvider>,
+    );
+
+    const polite = container.querySelector('[data-slot="live-announcer-polite"]');
+    expect(polite).not.toBeNull();
+    expect(polite?.getAttribute('role')).toBe('status');
+    expect(polite?.getAttribute('aria-live')).toBe('polite');
+
+    await flushMicrotasks();
+    expect(polite?.textContent).toContain('Verificada · 10/10 fases (44/44 passos)');
+
+    // Simular adulteração mantém o foco no botão acionado
+    const tamperBtn = container.querySelector<HTMLButtonElement>('[data-testid="btn-tamper-ovb"]');
+    expect(tamperBtn).not.toBeNull();
+    tamperBtn?.focus();
+    expect(document.activeElement).toBe(tamperBtn);
+    if (tamperBtn) click(tamperBtn);
+    await flushMicrotasks();
+
+    expect(document.activeElement).toBe(tamperBtn);
+    expect(polite?.textContent).toContain('Adulteração detectada · 6/10 fases (40/44 passos)');
+
+    // Alternar para modo legado e executar verificação
+    const toggleBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="toggle-legacy-mode"]',
+    );
+    expect(toggleBtn).not.toBeNull();
+    if (toggleBtn) click(toggleBtn);
+
+    const submitBtn = container.querySelector<HTMLButtonElement>('form button[type="submit"]');
+    expect(submitBtn).not.toBeNull();
+    submitBtn?.focus();
+    const form = container.querySelector<HTMLFormElement>('form');
+    act(() => {
+      form?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    await flushMicrotasks();
+
+    expect(document.activeElement).toBe(submitBtn);
+    expect(polite?.textContent).toContain(
+      `${PT_BR.app.reportCard.title}: ${PT_BR.app.reportCard.verdicts.verified}.`,
+    );
+  });
+
+  it('vincula erros de upload no FileDropzone via aria-describedby com role="alert" no modo legado', async () => {
+    loadVerifyMock.mockResolvedValue({
+      verifyOvbBundle: async () => createOvbReport(true),
+      tamperOvbReceiptByte: async () => new Uint8Array([1]),
+      verifyAttestation: async () => createLegacyReport(true),
+      validateTrustRoot: async () => VALID_TRUST_ROOT_RESULT,
+      dispose: vi.fn(),
+    });
+
+    const { container } = render(
+      <LocaleProvider>
+        <LiveAnnouncerProvider>
+          <App />
+        </LiveAnnouncerProvider>
+      </LocaleProvider>,
+    );
+    await flushMicrotasks();
+
+    const toggleBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="toggle-legacy-mode"]',
+    );
+    if (toggleBtn) click(toggleBtn);
+
+    const dropzone = container.querySelector<HTMLDivElement>('[data-slot="file-dropzone"]');
+    expect(dropzone).not.toBeNull();
+
+    const badFile = new File(['not-json'], 'invalid.json', { type: 'application/json' });
+    Object.defineProperty(badFile, 'text', { value: async () => 'not-json' });
+    const dropEvent = new Event('drop', { bubbles: true, cancelable: true }) as DragEvent;
+    Object.defineProperty(dropEvent, 'dataTransfer', { value: { files: [badFile] } });
+
+    act(() => {
+      dropzone?.dispatchEvent(dropEvent);
+    });
+    await flushMicrotasks();
+
+    const errorEl = container.querySelector('[data-slot="file-dropzone-error"]');
+    expect(errorEl).not.toBeNull();
+    expect(errorEl?.getAttribute('role')).toBe('alert');
+    expect(errorEl?.id).toBeTruthy();
+    expect(errorEl?.textContent).toContain('invalid.json');
+    expect(dropzone?.getAttribute('aria-invalid')).toBe('true');
+    const describedBy = dropzone?.getAttribute('aria-describedby') ?? '';
+    expect(describedBy.split(' ')).toContain(errorEl?.id);
+  });
+
+  it('mantém hierarquia sequencial de cabeçalhos (h1 único e h2 nos cartões) e sincroniza lang e document.title', async () => {
+    loadVerifyMock.mockResolvedValue({
+      verifyOvbBundle: async () => createOvbReport(true),
+      tamperOvbReceiptByte: async () => new Uint8Array([1]),
+      verifyAttestation: async () => {
+        throw new Error('json inválido');
+      },
+      validateTrustRoot: async () => VALID_TRUST_ROOT_RESULT,
+      dispose: vi.fn(),
+    });
+
+    const { container } = render(
+      <LocaleProvider>
+        <LiveAnnouncerProvider>
+          <App />
+        </LiveAnnouncerProvider>
+      </LocaleProvider>,
+    );
+    await flushMicrotasks();
+
+    // Modo OVB: um único h1 e todos os cartões em h2 (nenhum h3 órfão)
+    expect(container.querySelectorAll('h1')).toHaveLength(1);
+    expect(container.querySelectorAll('h3')).toHaveLength(0);
+    expect(document.documentElement.lang).toBe('pt-BR');
+    expect(document.title).toBe(PT_BR.app.documentTitles.ovb);
+
+    const ovbAxe = await axe.run(container, {
+      runOnly: {
+        type: 'rule',
+        values: ['heading-order', 'empty-heading', 'page-has-heading-one', 'valid-lang'],
+      },
+    });
+    expect(ovbAxe.violations).toEqual([]);
+
+    // Troca idioma via LocaleSelector e confirma lang nas options + document.title
+    const localeSelect = container.querySelector<HTMLSelectElement>(
+      '[data-testid="locale-selector"]',
+    );
+    expect(localeSelect).not.toBeNull();
+    if (localeSelect) {
+      const optionLangs = Array.from(localeSelect.querySelectorAll('option')).map((o) =>
+        o.getAttribute('lang'),
+      );
+      expect(optionLangs).toEqual(['pt-BR', 'pt-PT', 'en']);
+
+      act(() => {
+        localeSelect.value = 'en';
+        localeSelect.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+    }
+    expect(document.documentElement.lang).toBe('en');
+    expect(document.title).toBe(EN.app.documentTitles.ovb);
+
+    // Alterna para modo legado e dispara erro de verificação para checar heading do cartão de falha
+    const toggleBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="toggle-legacy-mode"]',
+    );
+    if (toggleBtn) click(toggleBtn);
+    expect(document.title).toBe(EN.app.documentTitles.legacy);
+
+    const form = container.querySelector<HTMLFormElement>('form');
+    act(() => {
+      form?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    await flushMicrotasks();
+
+    expect(container.querySelectorAll('h1')).toHaveLength(1);
+    expect(container.querySelectorAll('h3')).toHaveLength(0);
+    const legacyAxe = await axe.run(container, {
+      runOnly: {
+        type: 'rule',
+        values: ['heading-order', 'empty-heading', 'page-has-heading-one', 'valid-lang'],
+      },
+    });
+    expect(legacyAxe.violations).toEqual([]);
+  });
+});

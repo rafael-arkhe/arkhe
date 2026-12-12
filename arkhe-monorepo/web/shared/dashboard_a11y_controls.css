@@ -43,7 +43,7 @@
     margin: 0;
     padding: 5px 12px;
     border-radius: 4px;
-    border: 1px solid #2b3a67;
+    border: 1px solid var(--arkhe-border-control, #64748b);
     background: #0b1021;
     color: #e2e8f0;
     font-family: inherit;
@@ -58,7 +58,7 @@
 
 .arkhe-a11y-bar .arkhe-a11y-btn:hover {
     background: #131c36;
-    border-color: #64748b;
+    border-color: var(--arkhe-border-control-strong, #94a3b8);
     color: #ffffff;
 }
 
@@ -89,7 +89,7 @@
     margin: 0;
     padding: 5px 28px 5px 10px;
     border-radius: 4px;
-    border: 1px solid #2b3a67;
+    border: 1px solid var(--arkhe-border-control, #64748b);
     background: #0b1021;
     color: #c7d2fe;
     font-family: inherit;
@@ -100,7 +100,7 @@
 }
 
 .arkhe-a11y-bar .arkhe-a11y-select:hover {
-    border-color: #64748b;
+    border-color: var(--arkhe-border-control-strong, #94a3b8);
     color: #ffffff;
 }
 
@@ -139,7 +139,8 @@
     color: #fbbf24;
 }
 
-.arkhe-a11y-sr-only {
+.arkhe-a11y-sr-only,
+.sr-only {
     position: absolute;
     width: 1px;
     height: 1px;

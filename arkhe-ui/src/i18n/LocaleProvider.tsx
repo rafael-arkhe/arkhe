@@ -59,10 +59,20 @@ function writeStoredLocale(storageKey: string, locale: SupportedLocale): void {
   }
 }
 
+export type DocumentTitleKey = keyof MessageCatalog['app']['documentTitles'];
+
 export function applyDocumentLocale(locale: SupportedLocale): void {
   if (typeof document === 'undefined') return;
   document.documentElement.lang = locale;
   document.title = getCatalog(locale).documentTitle;
+}
+
+export function applyDocumentTitle(title: string): void {
+  if (typeof document === 'undefined') return;
+  const trimmed = title.trim();
+  if (trimmed !== '') {
+    document.title = trimmed;
+  }
 }
 
 export interface LocaleProviderProps {
@@ -119,4 +129,25 @@ export function LocaleProvider({
 export function useLocale(): LocaleContextValue {
   const context = React.useContext(LocaleContext);
   return context ?? FALLBACK_LOCALE_CONTEXT;
+}
+
+/**
+ * Sincroniza `document.title` com a visualização e o idioma ativos (WCAG 2.4.2).
+ *
+ * Aceita uma chave de `catalog.app.documentTitles` (`'ovb'`, `'legacy'` ou
+ * `'error'`) ou uma função que recebe o catálogo ativo e devolve o título final.
+ * Funciona com fallback seguro para `pt-BR` mesmo fora de `<LocaleProvider>`.
+ */
+export function useDocumentTitle(
+  titleOrSelector: DocumentTitleKey | ((catalog: MessageCatalog) => string),
+): void {
+  const { catalog } = useLocale();
+  const resolvedTitle =
+    typeof titleOrSelector === 'function'
+      ? titleOrSelector(catalog)
+      : catalog.app.documentTitles[titleOrSelector];
+
+  React.useEffect(() => {
+    applyDocumentTitle(resolvedTitle);
+  }, [resolvedTitle]);
 }
