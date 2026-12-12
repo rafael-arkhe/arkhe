@@ -4,24 +4,24 @@
 
 /* global updateCatedralState, initCatedralA11yController */
 
-var state = (typeof window !== 'undefined' && window.state) ? window.state : {};
-if (typeof window !== 'undefined') {
-    window.state = state;
-}
+let state = {};
 
-function bootstrapCatedral() {
+function bootCatedralDashboard() {
+    if (typeof window !== 'undefined' && !window.state) {
+        window.state = state;
+    }
     if (typeof initCatedralA11yController === 'function') {
         initCatedralA11yController();
     }
-    if (typeof updateCatedralState === 'function') {
+    if (typeof updateCatedralState === 'function' && (!state._catedral || !state._catedral.chain)) {
         updateCatedralState();
     }
 }
 
 if (typeof document !== 'undefined') {
     if (document.readyState === 'loading') {
-        document.addEventListener('DOMContentLoaded', bootstrapCatedral);
+        document.addEventListener('DOMContentLoaded', bootCatedralDashboard);
     } else {
-        bootstrapCatedral();
+        bootCatedralDashboard();
     }
 }

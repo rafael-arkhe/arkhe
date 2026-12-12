@@ -1,8 +1,8 @@
-//! Post-quantum ML-DSA-65 (FIPS 204) signature verification and deterministic
-//! keypair/signing helpers compatible with `wasm32-unknown-unknown`.
+//! Deterministic ML-DSA-65 (FIPS 204) demo keypair and signing helpers
+//! compatible with `wasm32-unknown-unknown`.
 //!
-//! Follows the same `fips204::ml_dsa_65` verification pattern as
-//! `arkhe-crypto-pqc::signature`.
+//! Signature verification and public key parsing live in
+//! `arkhe_verify_primitives::ml_dsa_65` and are exposed via [`crate::signature`].
 
 use arkhe_verify_primitives::signature::{
     parse_ml_dsa_65_public_key, verify_ml_dsa_65, Fips204Context, SignatureError,
@@ -11,8 +11,8 @@ use arkhe_verify_primitives::signature::{
 use fips204::ml_dsa_65;
 use fips204::traits::{KeyGen, SerDes, Signer as MlDsaSigner};
 
-use crate::blake3_hash::blake3_domain;
 use crate::error::VerifyError;
+use crate::hash::blake3_domain;
 
 /// ML-DSA-65 public key length in bytes (FIPS 204).
 pub const ML_DSA_65_PK_LEN: usize = ML_DSA_65_PUBLIC_KEY_LEN;
@@ -60,7 +60,9 @@ pub fn verify_mldsa65_inner(
 
 /// Deterministically derives an ML-DSA-65 keypair `(pk_bytes, sk)` from a
 /// 64-bit seed. Useful for reproducible demo `.ovb` bundles and tests.
-pub fn deterministic_mldsa65_keypair(seed: u64) -> ([u8; ML_DSA_65_PK_LEN], ml_dsa_65::PrivateKey) {
+pub fn deterministic_mldsa65_keypair(
+    seed: u64,
+) -> ([u8; ML_DSA_65_PUBLIC_KEY_LEN], ml_dsa_65::PrivateKey) {
     let xi = blake3_domain(b"arkhe-mldsa65-keygen/v2", &seed.to_le_bytes());
     let (pk, sk) = ml_dsa_65::KG::keygen_from_seed(&xi);
     (pk.into_bytes(), sk)
@@ -71,7 +73,7 @@ pub fn deterministic_mldsa65_keypair(seed: u64) -> ([u8; ML_DSA_65_PK_LEN], ml_d
 pub fn deterministic_mldsa65_sign(
     sk: &ml_dsa_65::PrivateKey,
     message: &[u8],
-) -> Result<[u8; ML_DSA_65_SIG_LEN], VerifyError> {
+) -> Result<[u8; ML_DSA_65_SIGNATURE_LEN], VerifyError> {
     sk.try_sign_with_seed(&[0u8; 32], message, ML_DSA_CONTEXT)
         .map_err(|_| VerifyError::InvalidSignature)
 }
@@ -79,21 +81,22 @@ pub fn deterministic_mldsa65_sign(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::signature::verify_ml_dsa_65_with_key;
 
     #[test]
     fn mldsa65_roundtrip_and_tamper_rejection() {
-        assert_eq!(ML_DSA_65_PK_LEN, 1952);
-        assert_eq!(ML_DSA_65_SIG_LEN, 3309);
+        assert_eq!(ML_DSA_65_PUBLIC_KEY_LEN, 1952);
+        assert_eq!(ML_DSA_65_SIGNATURE_LEN, 3309);
 
         let (pk, sk) = deterministic_mldsa65_keypair(42);
         let msg = b"arkhe-ovb-manifest/v2";
         let sig = deterministic_mldsa65_sign(&sk, msg).expect("sign");
 
-        assert!(verify_mldsa65_inner(msg, &sig, &pk).is_ok());
+        assert!(verify_ml_dsa_65_with_key(msg, &sig, &pk).is_ok());
 
         let mut bad_sig = sig;
         bad_sig[0] ^= 0x01;
-        assert!(verify_mldsa65_inner(msg, &bad_sig, &pk).is_err());
-        assert!(verify_mldsa65_inner(b"tampered", &sig, &pk).is_err());
+        assert!(verify_ml_dsa_65_with_key(msg, &bad_sig, &pk).is_err());
+        assert!(verify_ml_dsa_65_with_key(b"tampered", &sig, &pk).is_err());
     }
 }

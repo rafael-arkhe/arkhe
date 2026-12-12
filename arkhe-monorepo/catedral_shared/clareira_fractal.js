@@ -12,11 +12,9 @@
     let W = w * 2;
     let systemAlpha = 0.3;
 
-    let isPaused = typeof global.matchMedia === 'function'
-        ? global.matchMedia('(prefers-reduced-motion: reduce)').matches
-        : false;
+    let isPaused = false;
     let controlsInitialized = false;
-    let controller = null;
+    let a11yController = null;
 
     const config = {
         onInit: null,
@@ -26,16 +24,16 @@
     };
 
     function setAnimationPaused(paused) {
-        if (controller) {
-            if (paused) {
-                controller.pause('api');
+        const targetPaused = Boolean(paused);
+        if (a11yController) {
+            if (targetPaused) {
+                a11yController.pause('api');
             } else {
-                controller.resume('api');
+                a11yController.resume('api');
             }
-            isPaused = controller.isPaused();
             return;
         }
-        isPaused = Boolean(paused);
+        isPaused = targetPaused;
         if (isPaused) {
             if (typeof global.noLoop === 'function') global.noLoop();
         } else {
@@ -43,53 +41,31 @@
         }
     }
 
-    function announceCriticalState(alpha) {
-        if (!controller) return;
-        const value = Number(alpha);
-        if (!Number.isFinite(value)) return;
-        if (value > 0.95) {
-            controller.announceAlert(
-                `Alerta crítico: VETO ATIVADO e INTERRUPTOR DE PARADA (α = ${value.toFixed(3)}).`,
-                'clareira:veto-killswitch'
-            );
-        } else if (value > 0.85) {
-            controller.announceAlert(
-                `Alerta crítico: estado ESCALONAR (α = ${value.toFixed(3)}).`,
-                'clareira:escalonar'
-            );
-        } else if (value > 0.70) {
-            controller.announceAlert(
-                `Alerta crítico: estado CRÍTICO (α = ${value.toFixed(3)}).`,
-                'clareira:critico'
-            );
-        } else {
-            controller.clearAlert();
-        }
-    }
-
-    function initControls() {
+    function initA11yControls() {
         if (controlsInitialized) return;
         controlsInitialized = true;
 
-        if (global.ArkheDashboardA11y && typeof global.ArkheDashboardA11y.createController === 'function') {
-            controller = global.ArkheDashboardA11y.createController({
-                container: '#a11y-control-bar',
-                statusLiveEl: '#a11y-status-live',
-                alertLiveEl: '#a11y-alert-live',
-                toggleButtonId: 'motion-toggle-btn',
+        if (global.ArkheDashboardA11y && typeof global.ArkheDashboardA11y.bootstrap === 'function') {
+            const controllers = global.ArkheDashboardA11y.bootstrap({
                 defaultIntervalMs: config.pollIntervalMs,
                 manageP5: true,
-                runInitialPoll: false,
-                onPoll: () => {
+                onPoll: function () {
                     if (typeof config.fetchMetrics === 'function') {
                         config.fetchMetrics();
                     }
                 },
-                onPauseChange: (paused) => {
+                onPauseChange: function (paused) {
                     isPaused = Boolean(paused);
                 },
             });
-            isPaused = controller.isPaused();
+            a11yController = controllers[0] || (
+                typeof global.ArkheDashboardA11y.getController === 'function'
+                    ? global.ArkheDashboardA11y.getController('#a11y-control-bar')
+                    : null
+            );
+            if (a11yController && typeof a11yController.isPaused === 'function') {
+                isPaused = a11yController.isPaused();
+            }
         }
 
         if (typeof config.onInit === 'function') {
@@ -99,9 +75,9 @@
 
     function bindDomInit() {
         if (document.readyState === 'loading') {
-            document.addEventListener('DOMContentLoaded', initControls);
+            document.addEventListener('DOMContentLoaded', initA11yControls);
         } else {
-            initControls();
+            initA11yControls();
         }
     }
 
@@ -111,19 +87,17 @@
         if (container) cnv.parent(container);
         global.colorMode(global.HSB);
 
-        if (!controlsInitialized) {
-            initControls();
-        }
-
-        if (controller && typeof controller.attachP5 === 'function') {
-            controller.attachP5({
-                pause: () => {
+        if (a11yController && typeof a11yController.attachP5 === 'function') {
+            a11yController.attachP5({
+                pause: function () {
+                    isPaused = true;
                     if (typeof global.noLoop === 'function') global.noLoop();
                 },
-                resume: () => {
+                resume: function () {
+                    isPaused = false;
                     if (typeof global.loop === 'function') global.loop();
                 },
-                redraw: () => {
+                redraw: function () {
                     if (typeof global.redraw === 'function') global.redraw();
                 },
             });
@@ -190,9 +164,22 @@
             return controller ? controller.isPaused() : isPaused;
         },
         setAnimationPaused,
-        announceCriticalState,
         getController() {
-            return controller;
+            return a11yController;
+        },
+        announceThresholdAlert(value, rules) {
+            const ctrl = a11yController || (
+                global.ArkheDashboardA11y && typeof global.ArkheDashboardA11y.getController === 'function'
+                    ? global.ArkheDashboardA11y.getController('#a11y-control-bar')
+                    : null
+            );
+            if (!ctrl || typeof ctrl.announceThresholdAlert !== 'function') {
+                return false;
+            }
+            const activeRules = Array.isArray(rules) && rules.length
+                ? rules
+                : (global.ArkheDashboardA11y && global.ArkheDashboardA11y.ALERT_PRESETS && global.ArkheDashboardA11y.ALERT_PRESETS.alphaCritical) || [];
+            return ctrl.announceThresholdAlert(value, activeRules);
         },
     };
 })(window);

@@ -56,6 +56,13 @@ const CATEDRAL_INVARIANTS = [
  * tooltips `title` varia entre navegadores e tecnologias de apoio.
  */
 function renderLangSegments(el, segments) {
+    if (typeof window !== 'undefined' &&
+        window.ArkheDashboardA11y &&
+        typeof window.ArkheDashboardA11y.renderLangSegments === 'function') {
+        window.ArkheDashboardA11y.renderLangSegments(el, segments);
+        return;
+    }
+    if (!el) return;
     el.textContent = '';
     for (let i = 0; i < segments.length; i++) {
         const seg = segments[i];
@@ -216,7 +223,7 @@ function renderInvariantsGrid() {
 
             const badge = document.createElement('span');
             badge.className = 'invariant-status ' + (ok ? 'is-ok' : 'is-bad');
-            renderLangSegments(badge, [ok ? { text: 'PASS', lang: 'en' } : 'VIOLADO']);
+            renderLangSegments(badge, ok ? [{ text: 'PASS', lang: 'en' }] : ['VIOLADO']);
 
             li.appendChild(nameWrap);
             li.appendChild(desc);
@@ -239,7 +246,7 @@ function renderInvariantsGrid() {
                 const badge = li.querySelector('.invariant-status');
                 if (badge) {
                     badge.className = 'invariant-status ' + (ok ? 'is-ok' : 'is-bad');
-                    renderLangSegments(badge, [ok ? { text: 'PASS', lang: 'en' } : 'VIOLADO']);
+                    renderLangSegments(badge, ok ? [{ text: 'PASS', lang: 'en' }] : ['VIOLADO']);
                 }
             }
         }
@@ -290,7 +297,7 @@ function renderLedgerMini() {
 
 // ─── Camada de healthcheck (Runtime-3) em DOM nativo ────────────────────────
 function renderHealth() {
-    const healthy = Boolean(state.health.runtime && state.health.audit === null);
+    const healthy = Boolean(state.health && state.health.runtime && state.health.audit === null);
     const listEl = document.getElementById('health-list');
     if (!listEl) return healthy;
 
@@ -298,33 +305,22 @@ function renderHealth() {
         {
             ok: healthy,
             primary: true,
-            segments: [
-                { text: 'Healthcheck', lang: 'en' },
-                ': ' + (healthy ? 'OK' : 'FALHA') + ' · proc. (Runtime-3)',
-            ],
+            segments: [{ text: 'Healthcheck', lang: 'en' }, ': ' + (healthy ? 'OK' : 'FALHA') + ' · proc. (Runtime-3)'],
         },
         {
             ok: Boolean(state.health.runtime),
             primary: false,
-            segments: [
-                'venv /arkhe/venv (Runtime-2): ' + (state.health.runtime ? 'ISOLADO' : 'VIOLADO'),
-            ],
+            segments: ['venv /arkhe/venv (Runtime-2): ' + (state.health.runtime ? 'ISOLADO' : 'VIOLADO')],
         },
         {
             ok: state.health.audit === null,
             primary: false,
-            segments: [
-                'loopseal-2 ',
-                { text: 'proof log', lang: 'en' },
-                ': ' + (state.health.audit === null ? 'IMUTÁVEL' : 'ALTERADO'),
-            ],
+            segments: ['loopseal-2 ', { text: 'proof log', lang: 'en' }, ': ' + (state.health.audit === null ? 'IMUTÁVEL' : 'ALTERADO')],
         },
         {
             ok: Boolean(state.health.pg),
             primary: false,
-            segments: [
-                'provenance-1 tlsnotary: ' + (state.health.pg ? 'NOTARIZADO' : 'PENDENTE'),
-            ],
+            segments: ['provenance-1 tlsnotary: ' + (state.health.pg ? 'NOTARIZADO' : 'PENDENTE')],
         },
     ];
 
@@ -340,12 +336,11 @@ function renderHealth() {
         dot.className = 'pill ' + (r.ok ? 'ok' : 'bad');
         dot.setAttribute('aria-hidden', 'true');
         li.appendChild(dot);
-        const textSpan = document.createElement('span');
-        renderLangSegments(textSpan, r.segments);
-        li.appendChild(textSpan);
+        const label = document.createElement('span');
+        renderLangSegments(label, r.segments);
+        li.appendChild(label);
         listEl.appendChild(li);
     });
-
     return healthy;
 }
 
@@ -353,8 +348,13 @@ function renderHealth() {
 function renderDataOrigin() {
     const bannerEl = document.getElementById('data-origin-banner');
     const expected = 'FONTE: ' + CATEDRAL_DATA_ORIGIN;
-    if (bannerEl && bannerEl.textContent !== expected) {
-        bannerEl.textContent = expected;
+    if (bannerEl && bannerEl.dataset.rendered !== expected) {
+        bannerEl.dataset.rendered = expected;
+        renderLangSegments(bannerEl, [
+            'FONTE: ',
+            { text: 'MOCK', lang: 'en' },
+            ' · dados estáticos · sem /api/v1',
+        ]);
     }
 }
 
@@ -372,48 +372,46 @@ function initCatedralA11yController() {
     if (window.catedralA11yController) {
         return window.catedralA11yController;
     }
-    if (_initializingCatedralA11yController) {
-        return null;
-    }
-    if (!window.ArkheDashboardA11y || typeof window.ArkheDashboardA11y.createController !== 'function') {
+    if (!window.ArkheDashboardA11y) {
         return null;
     }
     const barEl = document.getElementById('a11y-control-bar');
     if (!barEl) {
         return null;
     }
-    _initializingCatedralA11yController = true;
-    try {
-        window.catedralA11yController = window.ArkheDashboardA11y.createController({
-            container: barEl,
-            statusLiveEl: '#a11y-status-live',
-            alertLiveEl: '#a11y-alert-live',
-            defaultIntervalMs: 1000,
-            manageP5: false,
-            runInitialPoll: true,
-            onPoll: function (ctx) {
-                if (typeof state === 'undefined' || !state) {
-                    window.state = {};
-                }
-                updateCatedralState({
-                    fromPoll: true,
-                    paused: Boolean(ctx && ctx.paused),
-                    intervalMs: ctx && ctx.intervalMs,
-                });
-            },
-            onManualRefresh: function () {
-                if (typeof state === 'undefined' || !state) {
-                    window.state = {};
-                }
-                if (!state._catedral) {
-                    state._catedral = { phi: 0.9792, chain: null, lastTickAt: 0, pendingManualTick: false };
-                }
-                state._catedral.pendingManualTick = true;
-                updateCatedralState({ manualRefresh: true });
-            },
-        });
-    } finally {
-        _initializingCatedralA11yController = false;
+    const controllerOpts = {
+        container: barEl,
+        statusLiveEl: '#a11y-status-live',
+        alertLiveEl: '#a11y-alert-live',
+        defaultIntervalMs: 1000,
+        manageP5: false,
+        runInitialPoll: true,
+        onPoll: function () {
+            if (typeof state === 'undefined' || !state) {
+                window.state = {};
+            }
+            updateCatedralState();
+        },
+        onManualRefresh: function () {
+            if (typeof state === 'undefined' || !state) {
+                window.state = {};
+            }
+            if (!state._catedral) {
+                state._catedral = { phi: 0.9792, chain: null, lastTickAt: 0 };
+            }
+            state._catedral.pendingManualTick = true;
+            updateCatedralState({ manualRefresh: true });
+        },
+    };
+    if (typeof window.ArkheDashboardA11y.bootstrap === 'function') {
+        const controllers = window.ArkheDashboardA11y.bootstrap(controllerOpts);
+        window.catedralA11yController = controllers[0] || (
+            typeof window.ArkheDashboardA11y.getController === 'function'
+                ? window.ArkheDashboardA11y.getController(barEl)
+                : null
+        );
+    } else if (typeof window.ArkheDashboardA11y.createController === 'function') {
+        window.catedralA11yController = window.ArkheDashboardA11y.createController(controllerOpts);
     }
     return window.catedralA11yController;
 }
@@ -480,28 +478,27 @@ function updateCatedralState(options) {
     }
 
     renderPhiGauge(state._catedral.phi);
-    const invSummary = renderInvariantsGrid();
+    const invSummary = renderInvariantsGrid() || { okCount: 0, invCount: CATEDRAL_INVARIANTS.length };
     renderLedgerMini();
-    const healthy = renderHealth();
+    const healthy = Boolean(renderHealth());
     renderDataOrigin();
     hydrateDom(isInitial || shouldMutateTelemetry, invSummary, healthy);
 }
 
 // ─── Hidratação do DOM lateral e resumo acessível ───────────────────────────
 function hydrateDom(updateClock, invSummary, healthy) {
-    const summary = invSummary || { okCount: 0, invCount: CATEDRAL_INVARIANTS.length };
-    const isHealthy = typeof healthy === 'boolean'
+    const resolvedInvSummary = invSummary || { okCount: CATEDRAL_INVARIANTS.length, invCount: CATEDRAL_INVARIANTS.length };
+    const resolvedHealthy = typeof healthy === 'boolean'
         ? healthy
         : Boolean(state.health && state.health.runtime && state.health.audit === null);
-
     const setText = function (id, val) {
         const el = document.getElementById(id);
         if (el && el.textContent !== val) el.textContent = val;
     };
 
     const phiStr = state._catedral.phi.toFixed(4);
-    const okCount = summary.okCount;
-    const invCount = summary.invCount;
+    const okCount = resolvedInvSummary.okCount;
+    const invCount = resolvedInvSummary.invCount;
 
     setText('stat-phi', phiStr);
     setText('stat-bloco', String(state.chain[state.chain.length - 1].bloco));
@@ -562,10 +559,10 @@ function hydrateDom(updateClock, invSummary, healthy) {
 
     const ctrl = window.catedralA11yController;
     if (ctrl && typeof ctrl.announceAlert === 'function') {
-        if (!isHealthy || okCount < invCount) {
-            const alertKey = 'catedral:' + (isHealthy ? 'ok' : 'fail') + ':' + okCount + '/' + invCount;
+        if (!resolvedHealthy || okCount < invCount) {
+            const alertKey = 'catedral:' + (resolvedHealthy ? 'ok' : 'fail') + ':' + okCount + '/' + invCount;
             ctrl.announceAlert(
-                'Alerta constitucional: healthcheck ' + (isHealthy ? 'OK' : 'FALHA') +
+                'Alerta constitucional: healthcheck ' + (resolvedHealthy ? 'OK' : 'FALHA') +
                 ', invariantes ' + okCount + '/' + invCount + '.',
                 alertKey
             );

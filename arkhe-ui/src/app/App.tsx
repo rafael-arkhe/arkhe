@@ -21,16 +21,18 @@ import {
   Bug,
   Check,
   CheckCircle2,
+  Copy,
+  Download,
   Info,
   Package,
   RefreshCw,
   RotateCcw,
+  ShieldAlert,
   ShieldCheck,
-  X,
+  Upload,
 } from 'lucide-react';
 import { type FormEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 
-import type { MessageCatalog } from '../i18n/types';
 import { type MappedError, mapVerificationError, mapWasmLoadError } from './error-mapper';
 import {
   type AttachedFileMeta,
@@ -38,19 +40,42 @@ import {
   parseIntakeFiles,
   roleLabel,
 } from './intake-parser';
+import { OvbMetadataCard } from './OvbMetadataCard';
+import { OvbPhaseAccordion } from './OvbPhaseAccordion';
 import { DEMO_OVB_FILENAME, getDemoOvbBytes } from './ovb-demo-fixture';
+import {
+  copyTextToClipboard,
+  downloadOvbReportJson,
+  serializeOvbReportToCliJson,
+} from './ovb-report-export';
 import {
   canTamperAttestationJson,
   tamperAttestationJson,
   VALID_SAMPLE_ATTESTATION_JSON,
   VALID_SAMPLE_TRUST_ROOT_JSON,
 } from './sample-fixtures';
+import { type PendingDropzoneTrustRoot, TrustRootSelector } from './TrustRootSelector';
+import {
+  createCustomProfile,
+  DEFAULT_PRESET_ID,
+  DEV_LOCAL_PRESET_ID,
+  deleteCustomProfile,
+  findProfileById,
+  getBuiltInTrustRootPresets,
+  getDefaultPreset,
+  loadTrustRootStore,
+  renameCustomProfile,
+  saveTrustRootStore,
+  suggestProfileNameFromFilename,
+  type TrustRootProfile,
+  updateCustomProfileJson,
+} from './trust-root-store';
 import {
   type AttestationReport,
   classifyOvbFailure,
   loadVerify,
-  type OvbPhaseReport,
   type OvbVerificationReport,
+  type TrustRootValidation,
   type VerifyApi,
 } from './verify-adapter';
 
@@ -62,12 +87,7 @@ type WasmState =
   | { kind: 'failed'; error: MappedError };
 
 const MAX_UPLOAD_BYTES = 32 * 1024 * 1024;
-
-function shortenDigest(hex: string | null, prefix: string): string {
-  if (!hex) return '—';
-  if (hex.length <= 12) return `${prefix}:${hex}`;
-  return `${prefix}:${hex.slice(0, 4)}…${hex.slice(-4)}`;
-}
+const COPY_FEEDBACK_MS = 1600;
 
 function shortenReceiptDigest(hex: string | null): string {
   if (!hex) return 'blake3:—';
@@ -158,14 +178,44 @@ export function App() {
   const [ovbVerifying, setOvbVerifying] = useState(false);
   const [ovbReport, setOvbReport] = useState<OvbVerificationReport | null>(null);
   const [ovbError, setOvbError] = useState<string | null>(null);
+  const [expandedPhases, setExpandedPhases] = useState<ReadonlySet<number>>(() => new Set());
+  const [failedOnlyReceipts, setFailedOnlyReceipts] = useState(false);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [ovbAnnouncement, setOvbAnnouncement] = useState('');
   const [shieldTooltipDismissed, setShieldTooltipDismissed] = useState(false);
 
   const ovbVerifySeqRef = useRef(0);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const ovbDropzoneCardRef = useRef<HTMLElement | null>(null);
+  const tamperFileInputRef = useRef<HTMLInputElement | null>(null);
   const shieldTooltipId = useId();
+  const tamperReceiptSelectId = useId();
 
   // --- Secondary workflow: Legacy 4-stage JSON Attestation ---
+  const [initialTrustRootStore] = useState(() => loadTrustRootStore(undefined, catalog));
+  const [customProfiles, setCustomProfiles] = useState<TrustRootProfile[]>(
+    () => initialTrustRootStore.customProfiles,
+  );
+  const [activeProfileId, setActiveProfileId] = useState<string>(
+    () => initialTrustRootStore.activeProfileId,
+  );
+  const [trustRootStorageNotice, setTrustRootStorageNotice] = useState<string | null>(
+    () => initialTrustRootStore.notice,
+  );
   const [attestationJson, setAttestationJson] = useState(VALID_SAMPLE_ATTESTATION_JSON);
-  const [trustRootJson, setTrustRootJson] = useState(VALID_SAMPLE_TRUST_ROOT_JSON);
+  const [trustRootJson, setTrustRootJson] = useState<string>(() => {
+    const active =
+      findProfileById(
+        initialTrustRootStore.customProfiles,
+        initialTrustRootStore.activeProfileId,
+        catalog,
+      ) ?? getDefaultPreset(catalog);
+    return active.trustRootJson;
+  });
+  const [trustRootValidation, setTrustRootValidation] = useState<TrustRootValidation | null>(null);
+  const [validatingTrustRoot, setValidatingTrustRoot] = useState(false);
+  const [pendingDropzoneTrustRoot, setPendingDropzoneTrustRoot] =
+    useState<PendingDropzoneTrustRoot | null>(null);
   const [attachedFiles, setAttachedFiles] = useState<AttachedFileMeta[]>([]);
   const [intakeErrors, setIntakeErrors] = useState<string[]>([]);
   const [intakeAnnouncement, setIntakeAnnouncement] = useState('');
@@ -175,8 +225,16 @@ export function App() {
 
   const mountedRef = useRef(true);
   const legacySeqRef = useRef(0);
+  const trustRootValidateSeqRef = useRef(0);
   const attestationInputId = useId();
   const trustRootInputId = useId();
+  const ovbDetailsId = useId();
+
+  const builtInPresets = useMemo(() => getBuiltInTrustRootPresets(catalog), [catalog]);
+  const activeTrustRootProfile = useMemo(
+    () => findProfileById(customProfiles, activeProfileId, catalog) ?? builtInPresets[0],
+    [customProfiles, activeProfileId, catalog, builtInPresets],
+  );
 
   const legacyStages = useMemo(
     () =>
@@ -193,8 +251,27 @@ export function App() {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      if (copyTimerRef.current !== null) {
+        clearTimeout(copyTimerRef.current);
+      }
     };
   }, []);
+
+  // Auto-expand failing phases whenever a new verification report arrives
+  useEffect(() => {
+    if (!ovbReport) {
+      setExpandedPhases(new Set());
+      return;
+    }
+    const failing = new Set<number>();
+    for (const phase of ovbReport.phases) {
+      if (!phase.ok) {
+        failing.add(phase.number);
+      }
+    }
+    setExpandedPhases(failing);
+    setFailedOnlyReceipts(false);
+  }, [ovbReport]);
 
   // Load unified WASM verifier in dedicated Web Worker
   // biome-ignore lint/correctness/useExhaustiveDependencies: wasmAttempt intentionally retriggers worker initialization
@@ -263,7 +340,14 @@ export function App() {
   const loadOvbFile = useCallback(
     async (file: File) => {
       if (file.size === 0 || file.size > MAX_UPLOAD_BYTES) {
-        setOvbError(catalogRef.current.app.ovb.invalidFileError);
+        const activeCatalog = catalogRef.current;
+        setOvbError({
+          category: 'verify-unknown',
+          summary: activeCatalog.app.ovb.invalidFileError,
+          hint: activeCatalog.errors.verification.unknown.hint,
+          rawDetail: '',
+        });
+        setOvbDetailsOpen(false);
         return;
       }
       try {
@@ -278,14 +362,14 @@ export function App() {
         setTamperedReceiptIndex(null);
         setSelectedReceiptIndex(0);
         setOvbError(null);
+        setOvbDetailsOpen(false);
         if (wasm.kind === 'ready') {
           runOvbVerification(wasm.api, bytes);
         }
       } catch (error: unknown) {
         if (!mountedRef.current) return;
-        setOvbError(
-          error instanceof Error ? error.message : catalogRef.current.app.ovb.invalidFileError,
-        );
+        setOvbError(mapVerificationError(error, catalogRef.current));
+        setOvbDetailsOpen(false);
       }
     },
     [wasm, runOvbVerification],
@@ -297,9 +381,25 @@ export function App() {
       if (file) {
         void loadOvbFile(file);
       }
+      void loadOvbFile(primaryFile);
     },
     [loadOvbFile],
   );
+
+  const onRestoreDemoBundle = useCallback(() => {
+    const demoBytes = getDemoOvbBytes();
+    setBundleName(DEMO_OVB_FILENAME);
+    setOriginalBundleBytes(demoBytes);
+    setActiveBundleBytes(demoBytes);
+    setIsTampered(false);
+    setOvbError(null);
+    setOvbMultiFileNotice(null);
+    if (wasm.kind === 'ready') {
+      runOvbVerification(wasm.api, demoBytes);
+    } else {
+      setOvbReport(null);
+    }
+  }, [wasm, runOvbVerification]);
 
   const onReverifyBundle = useCallback(() => {
     if (wasm.kind !== 'ready' || ovbVerifying) return;
@@ -331,7 +431,6 @@ export function App() {
     : 0;
   const selectedReceipt = hasReceipts ? (receipts[effectiveReceiptIndex] ?? null) : null;
   const receiptCount = ovbReport?.metadata.receiptCount ?? receipts.length;
-  const verifiedReceiptCount = ovbReport ? ovbReport.receipts.filter((r) => r.ok).length : 0;
   const selectedReceiptNumber = selectedReceipt
     ? String(selectedReceipt.index + 1).padStart(2, '0')
     : '01';
@@ -349,7 +448,14 @@ export function App() {
       .then((tamperedBytes) => {
         if (!mountedRef.current || ovbVerifySeqRef.current !== seq) return;
         if (tamperedBytes.length === 0) {
-          setOvbError(catalogRef.current.app.ovb.tamperFailedError);
+          const activeCatalog = catalogRef.current;
+          setOvbError({
+            category: 'verify-unknown',
+            summary: activeCatalog.app.ovb.tamperFailedError,
+            hint: activeCatalog.errors.verification.unknown.hint,
+            rawDetail: '',
+          });
+          setOvbDetailsOpen(false);
           setOvbVerifying(false);
           clear('polite');
           return;
@@ -366,11 +472,114 @@ export function App() {
       })
       .catch((error: unknown) => {
         if (!mountedRef.current || ovbVerifySeqRef.current !== seq) return;
-        setOvbError(error instanceof Error ? error.message : String(error));
+        setOvbError(mapVerificationError(error, catalogRef.current));
+        setOvbDetailsOpen(false);
         setOvbVerifying(false);
         clear('polite');
       });
   }, [wasm, ovbVerifying, hasReceipts, effectiveReceiptIndex, originalBundleBytes]);
+
+  // Validate active trust root JSON via WASM whenever it changes
+  useEffect(() => {
+    if (wasm.kind !== 'ready') return;
+    const seq = ++trustRootValidateSeqRef.current;
+    setValidatingTrustRoot(true);
+    void wasm.api.validateTrustRoot(trustRootJson).then(
+      (result) => {
+        if (!mountedRef.current || trustRootValidateSeqRef.current !== seq) return;
+        setTrustRootValidation(result);
+        setValidatingTrustRoot(false);
+      },
+      (error: unknown) => {
+        if (!mountedRef.current || trustRootValidateSeqRef.current !== seq) return;
+        setTrustRootValidation({
+          ok: false,
+          keyCount: 0,
+          fingerprints: [],
+          error: error instanceof Error ? error.message : String(error),
+        });
+        setValidatingTrustRoot(false);
+      },
+    );
+  }, [wasm, trustRootJson]);
+
+  const persistTrustRootState = useCallback(
+    (nextProfiles: readonly TrustRootProfile[], nextActiveId: string) => {
+      const result = saveTrustRootStore(
+        { customProfiles: nextProfiles, activeProfileId: nextActiveId },
+        undefined,
+        catalogRef.current,
+      );
+      setTrustRootStorageNotice(result.notice);
+    },
+    [],
+  );
+
+  const onSelectTrustRootProfile = useCallback(
+    (profileId: string) => {
+      const target = findProfileById(customProfiles, profileId, catalogRef.current);
+      if (!target) return;
+      setActiveProfileId(target.id);
+      setTrustRootJson(target.trustRootJson);
+      setPendingDropzoneTrustRoot(null);
+      persistTrustRootState(customProfiles, target.id);
+    },
+    [customProfiles, persistTrustRootState],
+  );
+
+  const onCreateTrustRootProfile = useCallback(
+    (name: string, json: string) => {
+      const created = createCustomProfile(name, json, undefined, catalogRef.current);
+      const nextProfiles = [...customProfiles, created];
+      setCustomProfiles(nextProfiles);
+      setActiveProfileId(created.id);
+      setTrustRootJson(created.trustRootJson);
+      setPendingDropzoneTrustRoot(null);
+      persistTrustRootState(nextProfiles, created.id);
+    },
+    [customProfiles, persistTrustRootState],
+  );
+
+  const onRenameTrustRootProfile = useCallback(
+    (profileId: string, nextName: string) => {
+      const nextProfiles = renameCustomProfile(customProfiles, profileId, nextName);
+      setCustomProfiles(nextProfiles);
+      persistTrustRootState(nextProfiles, activeProfileId);
+    },
+    [customProfiles, activeProfileId, persistTrustRootState],
+  );
+
+  const onUpdateTrustRootProfileJson = useCallback(
+    (profileId: string, nextJson: string) => {
+      const nextProfiles = updateCustomProfileJson(customProfiles, profileId, nextJson);
+      setCustomProfiles(nextProfiles);
+      persistTrustRootState(nextProfiles, activeProfileId);
+    },
+    [customProfiles, activeProfileId, persistTrustRootState],
+  );
+
+  const onDeleteTrustRootProfile = useCallback(
+    (profileId: string) => {
+      const nextProfiles = deleteCustomProfile(customProfiles, profileId);
+      const fallback = getDefaultPreset(catalogRef.current);
+      setCustomProfiles(nextProfiles);
+      setActiveProfileId(DEFAULT_PRESET_ID);
+      setTrustRootJson(fallback.trustRootJson);
+      setPendingDropzoneTrustRoot(null);
+      persistTrustRootState(nextProfiles, DEFAULT_PRESET_ID);
+    },
+    [customProfiles, persistTrustRootState],
+  );
+
+  const onSaveDropzoneProfile = useCallback(() => {
+    if (!pendingDropzoneTrustRoot) return;
+    onCreateTrustRootProfile(pendingDropzoneTrustRoot.suggestedName, pendingDropzoneTrustRoot.json);
+  }, [pendingDropzoneTrustRoot, onCreateTrustRootProfile]);
+
+  const onValidateImportJson = useMemo(
+    () => (wasm.kind === 'ready' ? (json: string) => wasm.api.validateTrustRoot(json) : undefined),
+    [wasm],
+  );
 
   // --- Legacy JSON attestation handlers ---
   const runLegacyVerification = useCallback(
@@ -407,6 +616,13 @@ export function App() {
       }
       if (result.trustRootJson !== undefined) {
         setTrustRootJson(result.trustRootJson);
+        const trustRootFile = [...result.attached]
+          .reverse()
+          .find((item) => item.role === 'trust-root' || item.role === 'bundle');
+        setPendingDropzoneTrustRoot({
+          json: result.trustRootJson,
+          suggestedName: suggestProfileNameFromFilename(trustRootFile?.name ?? '', activeCatalog),
+        });
       }
       if (result.attached.length > 0) {
         setAttachedFiles(result.attached);
@@ -426,6 +642,13 @@ export function App() {
     });
   }, []);
 
+  const onRemoveAttachedFile = useCallback((file: AttachedFileMeta) => {
+    setAttachedFiles((prev) => prev.filter((item) => item.id !== file.id));
+    setIntakeAnnouncement(
+      catalogRef.current.app.attestationForm.fileRemovedAnnouncement(file.name),
+    );
+  }, []);
+
   const onLegacySubmit = useCallback(
     (event: FormEvent<HTMLFormElement>) => {
       event.preventDefault();
@@ -437,11 +660,14 @@ export function App() {
 
   const onLoadLegacySample = useCallback(() => {
     setAttestationJson(VALID_SAMPLE_ATTESTATION_JSON);
+    setActiveProfileId(DEV_LOCAL_PRESET_ID);
     setTrustRootJson(VALID_SAMPLE_TRUST_ROOT_JSON);
+    setPendingDropzoneTrustRoot(null);
+    persistTrustRootState(customProfiles, DEV_LOCAL_PRESET_ID);
     if (wasm.kind === 'ready' && !legacyVerifying) {
       runLegacyVerification(wasm.api, VALID_SAMPLE_ATTESTATION_JSON, VALID_SAMPLE_TRUST_ROOT_JSON);
     }
-  }, [wasm, legacyVerifying, runLegacyVerification]);
+  }, [wasm, legacyVerifying, customProfiles, persistTrustRootState, runLegacyVerification]);
 
   const onTamperLegacySample = useCallback(() => {
     if (wasm.kind !== 'ready' || legacyVerifying) return;
@@ -454,10 +680,78 @@ export function App() {
     runLegacyVerification(wasm.api, tampered, trustRootJson);
   }, [wasm, legacyVerifying, attestationJson, trustRootJson, runLegacyVerification]);
 
-  const targetReceipt =
-    ovbReport?.receipts[TARGET_TAMPER_RECEIPT_INDEX] ?? ovbReport?.receipts[0] ?? null;
-  const receiptCount = ovbReport?.metadata.receiptCount ?? 12;
-  const targetReceiptNumber = String((targetReceipt?.index ?? 3) + 1).padStart(2, '0');
+  const allPhasesExpanded = useMemo(() => {
+    const phases = ovbReport?.phases ?? [];
+    return phases.length > 0 && phases.every((phase) => expandedPhases.has(phase.number));
+  }, [ovbReport, expandedPhases]);
+
+  const onTogglePhase = useCallback((phaseNumber: number) => {
+    setExpandedPhases((prev) => {
+      const next = new Set(prev);
+      if (next.has(phaseNumber)) {
+        next.delete(phaseNumber);
+      } else {
+        next.add(phaseNumber);
+      }
+      return next;
+    });
+  }, []);
+
+  const onToggleExpandAll = useCallback(() => {
+    if (!ovbReport) return;
+    if (allPhasesExpanded) {
+      setExpandedPhases(new Set());
+    } else {
+      setExpandedPhases(new Set(ovbReport.phases.map((phase) => phase.number)));
+    }
+  }, [ovbReport, allPhasesExpanded]);
+
+  const triggerCopiedFeedback = useCallback((key: string, announcement: string) => {
+    setCopiedKey(key);
+    setOvbAnnouncement(announcement);
+    if (copyTimerRef.current !== null) {
+      clearTimeout(copyTimerRef.current);
+    }
+    copyTimerRef.current = setTimeout(() => {
+      if (mountedRef.current) {
+        setCopiedKey((current) => (current === key ? null : current));
+      }
+    }, COPY_FEEDBACK_MS);
+  }, []);
+
+  const onCopyValue = useCallback(
+    (key: string, value: string, label: string) => {
+      void copyTextToClipboard(value).then((ok) => {
+        if (!mountedRef.current) return;
+        if (ok) {
+          triggerCopiedFeedback(key, catalogRef.current.app.ovb.copiedAnnouncement(label));
+        } else {
+          setOvbAnnouncement(catalogRef.current.app.ovb.copyFailedAnnouncement);
+        }
+      });
+    },
+    [triggerCopiedFeedback],
+  );
+
+  const onCopyJson = useCallback(() => {
+    if (!ovbReport) return;
+    const json = serializeOvbReportToCliJson(ovbReport);
+    void copyTextToClipboard(json).then((ok) => {
+      if (!mountedRef.current) return;
+      if (ok) {
+        triggerCopiedFeedback('report-json', catalogRef.current.app.ovb.jsonCopiedAnnouncement);
+      } else {
+        setOvbAnnouncement(catalogRef.current.app.ovb.copyFailedAnnouncement);
+      }
+    });
+  }, [ovbReport, triggerCopiedFeedback]);
+
+  const onExportJson = useCallback(() => {
+    if (!ovbReport) return;
+    const { filename } = downloadOvbReportJson(ovbReport, bundleName);
+    setOvbAnnouncement(catalogRef.current.app.ovb.jsonExportedAnnouncement(filename));
+  }, [ovbReport, bundleName]);
+
   const legacyStatusMessage = useMemo(() => {
     if (legacyVerifying) {
       return catalog.app.attestationForm.verifyingHint;
@@ -473,6 +767,108 @@ export function App() {
       ? `${catalog.app.reportCard.verdicts.error}. ${catalog.app.reportCard.stagesFailed(failedCount, legacyStages.length)}`
       : catalog.app.reportCard.verdicts.error;
   }, [legacyVerifying, legacyReport, legacyStages, catalog]);
+
+  const verificationResultCard = (
+    <div className="ovb-card ovb-grid__main">
+      <div className="ovb-card__header ovb-card__header--bordered ovb-results-header">
+        <div className="ovb-results-header__title-group">
+          <h2 className="ovb-card__title">{catalog.app.ovb.resultsTitle}</h2>
+          <div role="status" aria-live="polite" aria-atomic="true">
+            {ovbVerifying ? (
+              <span className="ovb-pill ovb-pill--pending">{catalog.app.ovb.verifyingLabel}</span>
+            ) : ovbReport ? (
+              <span
+                className={`ovb-pill ${ovbReport.ok ? 'ovb-pill--verified' : 'ovb-pill--error'}`}
+                data-testid="ovb-overall-verdict"
+              >
+                {ovbReport.ok ? (
+                  <CheckCircle2 size={14} strokeWidth={2} aria-hidden="true" />
+                ) : (
+                  <AlertCircle size={14} strokeWidth={2} aria-hidden="true" />
+                )}
+                <span>
+                  {ovbReport.ok
+                    ? catalog.app.ovb.verdictPassed(
+                        ovbReport.passedPhases,
+                        ovbReport.totalPhases,
+                        ovbReport.passedChecks,
+                        ovbReport.totalChecks,
+                      )
+                    : catalog.app.ovb.verdictFailed(
+                        ovbReport.passedPhases,
+                        ovbReport.totalPhases,
+                        ovbReport.passedChecks,
+                        ovbReport.totalChecks,
+                      )}
+                </span>
+              </span>
+            ) : null}
+          </div>
+        </div>
+
+        <div className="ovb-results-header__actions">
+          <button
+            type="button"
+            className="ovb-btn ovb-btn--compact ovb-btn--secondary"
+            data-testid="btn-toggle-expand-all"
+            disabled={!ovbReport || ovbVerifying}
+            onClick={onToggleExpandAll}
+          >
+            <span>
+              {allPhasesExpanded
+                ? catalog.app.ovb.collapseAllButton
+                : catalog.app.ovb.expandAllButton}
+            </span>
+          </button>
+          <button
+            type="button"
+            className="ovb-btn ovb-btn--compact ovb-btn--secondary"
+            data-testid="btn-copy-json"
+            disabled={!ovbReport || ovbVerifying}
+            onClick={onCopyJson}
+          >
+            {copiedKey === 'report-json' ? (
+              <Check size={14} strokeWidth={2} aria-hidden="true" />
+            ) : (
+              <Copy size={14} strokeWidth={1.75} aria-hidden="true" />
+            )}
+            <span>
+              {copiedKey === 'report-json'
+                ? catalog.app.ovb.copyJsonCopied
+                : catalog.app.ovb.copyJsonButton}
+            </span>
+          </button>
+          <button
+            type="button"
+            className="ovb-btn ovb-btn--compact ovb-btn--outline-brand"
+            data-testid="btn-export-json"
+            disabled={!ovbReport || ovbVerifying}
+            onClick={onExportJson}
+          >
+            <Download size={14} strokeWidth={1.75} aria-hidden="true" />
+            <span>{catalog.app.ovb.exportJsonButton}</span>
+          </button>
+        </div>
+      </div>
+
+      <output className="app__sr-only" aria-live="polite" data-testid="ovb-live-announcement">
+        {ovbAnnouncement}
+      </output>
+
+      <OvbPhaseAccordion
+        phases={ovbReport?.phases ?? []}
+        receipts={ovbReport?.receipts ?? []}
+        receiptCount={receiptCount}
+        expandedPhases={expandedPhases}
+        failedOnlyReceipts={failedOnlyReceipts}
+        copiedKey={copiedKey}
+        catalog={catalog}
+        onTogglePhase={onTogglePhase}
+        onToggleFailedOnly={setFailedOnlyReceipts}
+        onCopy={onCopyValue}
+      />
+    </div>
+  );
 
   return (
     <div className="ovb-app">
@@ -620,6 +1016,27 @@ export function App() {
                 <span className="ovb-mono-muted">{catalog.app.ovb.bundleFormatTag}</span>
               </CardHeader>
 
+              {isSampleBundle && (
+                <div className="ovb-sample-banner" data-testid="ovb-sample-banner" role="status">
+                  <div className="ovb-sample-banner__content">
+                    <Info size={16} strokeWidth={1.75} aria-hidden="true" />
+                    <span>{catalog.app.ovb.sampleNotice(bundleName)}</span>
+                  </div>
+                  <button
+                    type="button"
+                    className="ovb-sample-banner__btn"
+                    data-testid="btn-upload-sample-banner"
+                    onClick={() =>
+                      ovbDropzoneCardRef.current
+                        ?.querySelector<HTMLInputElement>('input[type="file"]')
+                        ?.click()
+                    }
+                  >
+                    {catalog.app.ovb.sampleUploadButton}
+                  </button>
+                </div>
+              )}
+
               <div className="ovb-bundle-meta">
                 <div className="ovb-bundle-meta__icon" aria-hidden="true">
                   <Package size={20} strokeWidth={1.75} />
@@ -628,6 +1045,14 @@ export function App() {
                   {bundleName} ({formatBundleSize(activeBundleBytes.length)} · {receiptCount}{' '}
                   {catalog.app.ovb.receiptsUnit})
                 </span>
+                {isSampleBundle && (
+                  <span
+                    className="ovb-pill ovb-pill--compact ovb-pill--sample"
+                    data-testid="ovb-sample-badge"
+                  >
+                    {catalog.app.ovb.sampleBadge}
+                  </span>
+                )}
               </div>
 
               <FileDropzone
@@ -665,49 +1090,118 @@ export function App() {
             {/* Two-Column Results Area (8/4 Split) */}
             <section className="ovb-grid">
               {/* Left Column: 10-Phase Verification Checklist */}
-              <div className="ovb-card ovb-grid__main">
-                <div className="ovb-card__header ovb-card__header--bordered">
-                  <h2 className="ovb-card__title">{catalog.app.ovb.resultsTitle}</h2>
-                  <div role="status" aria-live="polite" aria-atomic="true">
-                    {ovbVerifying ? (
-                      <span className="ovb-pill ovb-pill--pending">
-                        {catalog.app.ovb.verifyingLabel}
-                      </span>
-                    ) : ovbReport ? (
-                      <span
-                        className={`ovb-pill ${ovbReport.ok ? 'ovb-pill--verified' : 'ovb-pill--error'}`}
-                        data-testid="ovb-overall-verdict"
-                      >
-                        {ovbReport.ok ? (
-                          <CheckCircle2 size={14} strokeWidth={2} aria-hidden="true" />
-                        ) : (
-                          <AlertCircle size={14} strokeWidth={2} aria-hidden="true" />
-                        )}
-                        <span>
-                          {ovbReport.ok
-                            ? catalog.app.ovb.verdictPassed(
-                                ovbReport.passedPhases,
-                                ovbReport.totalPhases,
-                                ovbReport.passedChecks,
-                                ovbReport.totalChecks,
-                              )
-                            : catalog.app.ovb.verdictFailed(
-                                ovbReport.passedPhases,
-                                ovbReport.totalPhases,
-                                ovbReport.passedChecks,
-                                ovbReport.totalChecks,
-                              )}
-                        </span>
-                      </span>
-                    ) : null}
+              {verificationResultCard}
+
+              {/* Right Column: Cryptographic Metadata */}
+              <aside className="ovb-grid__side">
+                <OvbMetadataCard
+                  metadata={ovbReport?.metadata ?? null}
+                  copiedKey={copiedKey}
+                  catalog={catalog}
+                  formatBundleSize={formatBundleSize}
+                  onCopy={onCopyValue}
+                  onOpenTamperLab={() => handleModeChange('tamper-lab')}
+                />
+              </aside>
+            </section>
+          </>
+        ) : mode === 'tamper-lab' ? (
+          /* Dedicated Tamper Lab Mode (shares active bundle bytes in memory) */
+          <>
+            <input
+              ref={tamperFileInputRef}
+              type="file"
+              accept=".ovb,.zip,application/zip"
+              className="app__sr-only"
+              data-testid="ovb-file-input"
+              aria-label={catalog.app.ovb.loadAnotherButton}
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                if (file) {
+                  void loadOvbFile(file);
+                }
+                event.target.value = '';
+              }}
+            />
+
+            <section className="ovb-card">
+              <div className="ovb-dropzone__info ovb-tamper-strip">
+                <div className="ovb-dropzone__info">
+                  <div className="ovb-dropzone__icon" aria-hidden="true">
+                    <Package size={20} strokeWidth={1.75} />
                   </div>
+                  <div className="ovb-dropzone__meta">
+                    <span className="ovb-card__eyebrow">
+                      {catalog.app.ovb.tamperLabBundleSummaryLabel}
+                    </span>
+                    <div className="ovb-dropzone__summary-row">
+                      <span className="ovb-mono-strong" data-testid="tamper-bundle-summary">
+                        {bundleName} ({formatBundleSize(activeBundleBytes.length)} · {receiptCount}{' '}
+                        {catalog.app.ovb.receiptsUnit})
+                      </span>
+                      {isSampleBundle && (
+                        <span
+                          className="ovb-pill ovb-pill--compact ovb-pill--sample"
+                          data-testid="tamper-sample-badge"
+                        >
+                          {catalog.app.ovb.sampleBadge}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </div>
+                <div className="ovb-dropzone__actions">
+                  <button
+                    type="button"
+                    className="ovb-btn ovb-btn--secondary"
+                    data-testid="btn-upload-ovb-tamper"
+                    onClick={() => tamperFileInputRef.current?.click()}
+                  >
+                    <Upload size={16} strokeWidth={1.75} aria-hidden="true" />
+                    <span>{catalog.app.ovb.loadAnotherButton}</span>
+                  </button>
                 </div>
               </div>
               {ovbError !== null && (
-                <p className="ovb-error-banner" role="alert">
-                  <AlertCircle size={16} strokeWidth={1.75} aria-hidden="true" />
-                  <span>{ovbError}</span>
-                </p>
+                <div className="ovb-error-banner" role="alert" data-testid="ovb-error-banner">
+                  <AlertCircle
+                    size={18}
+                    strokeWidth={1.75}
+                    className="ovb-error-banner__icon"
+                    aria-hidden="true"
+                  />
+                  <div className="ovb-error-banner__body">
+                    <p className="ovb-error-banner__summary">{ovbError.summary}</p>
+                    <p className="ovb-error-banner__hint">{ovbError.hint}</p>
+                    {ovbError.rawDetail.trim() !== '' && (
+                      <div className="ovb-error-banner__disclosure">
+                        <button
+                          type="button"
+                          className="ovb-error-banner__toggle"
+                          data-testid="ovb-error-details-toggle"
+                          aria-expanded={ovbDetailsOpen}
+                          aria-controls={ovbDetailsId}
+                          onClick={() => setOvbDetailsOpen((open) => !open)}
+                        >
+                          <span>{catalog.app.technicalDetails.toggleLabel}</span>
+                          {ovbDetailsOpen ? (
+                            <ChevronUp size={14} strokeWidth={2} aria-hidden="true" />
+                          ) : (
+                            <ChevronDown size={14} strokeWidth={2} aria-hidden="true" />
+                          )}
+                        </button>
+                        <pre
+                          id={ovbDetailsId}
+                          className="ovb-error-banner__detail"
+                          data-testid="ovb-error-details-panel"
+                          hidden={!ovbDetailsOpen}
+                        >
+                          <code>{ovbError.rawDetail}</code>
+                        </pre>
+                      </div>
+                    )}
+                  </div>
+                </div>
               )}
             </section>
 
@@ -715,7 +1209,7 @@ export function App() {
               {/* Left Column: 10-Phase Verification Checklist */}
               {verificationResultCard}
 
-              {/* Right Column: Tamper Controls */}
+              {/* Right Column: Tamper Controls + Cryptographic Metadata */}
               <aside className="ovb-grid__side">
                 <div className="ovb-card" data-testid="tamper-lab-card">
                   <div className="ovb-card__header">
@@ -833,30 +1327,14 @@ export function App() {
                 </Card>
 
                 {/* Cryptographic Metadata Card */}
-                <div className="ovb-card">
-                  <h2 className="ovb-card__eyebrow">{catalog.app.ovb.metadataTitle}</h2>
-                  <dl className="ovb-meta-list">
-                    <div className="ovb-meta-list__row">
-                      <dt className="ovb-text-muted">{catalog.app.ovb.metadataBundleId}</dt>
-                      <dd className="ovb-mono-code" data-testid="ovb-meta-bundle-id">
-                        {shortenDigest(ovbReport?.metadata.bundleId ?? null, 'blake3')}
-                      </dd>
-                    </div>
-                    <div className="ovb-meta-list__row">
-                      <dt className="ovb-text-muted">{catalog.app.ovb.metadataAlgorithm}</dt>
-                      <dd className="ovb-mono-code" data-testid="ovb-meta-algorithm">
-                        {ovbReport?.metadata.algorithm ?? 'ML-DSA-65 / BLAKE3'}
-                      </dd>
-                    </div>
-                    <div className="ovb-meta-list__row">
-                      <dt className="ovb-text-muted">{catalog.app.ovb.metadataMmrRoot}</dt>
-                      <dd className="ovb-mono-code" data-testid="ovb-meta-mmr-root">
-                        {shortenDigest(ovbReport?.metadata.mmrRoot ?? null, 'mmr')}
-                      </dd>
-                    </div>
-                  </dl>
-                </div>
-              </div>
+                <OvbMetadataCard
+                  metadata={ovbReport?.metadata ?? null}
+                  copiedKey={copiedKey}
+                  catalog={catalog}
+                  formatBundleSize={formatBundleSize}
+                  onCopy={onCopyValue}
+                />
+              </aside>
             </section>
           </>
         ) : (
@@ -951,6 +1429,7 @@ export function App() {
               <div className="ovb-card ovb-card--error" role="alert">
                 <h2 className="ovb-card__title">{catalog.app.verificationFailureCard.title}</h2>
                 <p className="ovb-text-muted">{legacyFailure.summary}</p>
+                <p className="ovb-text-muted">{legacyFailure.hint}</p>
               </div>
             )}
 

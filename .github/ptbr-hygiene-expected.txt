@@ -29,7 +29,6 @@ pt-pt-term:arkhe-monorepo/packages/arkhe-safe-manifold/CONSCIOUSNESS.md
 pt-pt-term:arkhe-monorepo/packages/arkhe-sft-orchestrator/NOTES.md
 pt-pt-term:arkhe-monorepo/web/README.md
 pt-pt-term:arkhe-monorepo/web/catedral_ext.js
-pt-pt-term:arkhe-monorepo/web/catedral_sketch.js
 pt-pt-term:arkhe-ui/.storybook/main.ts
 pt-pt-term:arkhe-ui/README.md
 pt-pt-term:arkhe-ui/e2e/focus.spec.ts
