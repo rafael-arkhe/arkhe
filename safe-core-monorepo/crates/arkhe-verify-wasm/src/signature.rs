@@ -53,6 +53,19 @@ impl CryptoSuite {
     }
 }
 
+fn map_signature_error(err: SignatureError) -> VerifyError {
+    match err {
+        SignatureError::InvalidPublicKey => VerifyError::InvalidPublicKey,
+        SignatureError::WeakPublicKey
+        | SignatureError::UnregisteredContext
+        | SignatureError::InvalidSignature => VerifyError::InvalidSignature,
+        SignatureError::WrongPublicKeyLength { expected, actual }
+        | SignatureError::WrongSignatureLength { expected, actual } => {
+            VerifyError::WrongLength { expected, actual }
+        }
+    }
+}
+
 /// Confere uma assinatura ML-DSA-65 (FIPS 204) com chave pública já decodificada
 /// e contexto FIPS 204 explícito.
 pub fn verify_ml_dsa_65_with_context(
