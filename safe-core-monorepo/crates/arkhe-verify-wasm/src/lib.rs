@@ -55,23 +55,31 @@ pub mod error;
 pub mod hash;
 pub mod merkle;
 pub mod mmr;
+pub mod ovb;
+pub mod pqc;
 pub mod quorum;
 pub mod set;
 pub mod signature;
 pub mod wasm;
 
+pub use arkhe_mmr::{
+    ConsistencyProof as MmrConsistencyProof, InclusionProof as MmrInclusionProof,
+};
 pub use attestation::{
     attestation_subject, attestation_subject_for_suite, verify_parsed_attestation_inner,
     Attestation, AttestationConsistencyProof, AttestationReport, ATTESTATION_DOMAIN,
     ATTESTATION_DOMAIN_V2_PQC,
 };
-pub use encoding::{TrustRoot, WitnessJson, ML_DSA_65_PK_LEN};
+pub use blake3_hash::{
+    blake3_bytes, blake3_hex, verify_blake3_digest, verify_blake3_inner, BLAKE3_LEN,
+};
+pub use encoding::{TrustRoot, WitnessJson};
 pub use error::VerifyError;
 pub use hash::{
     sha256_bytes, sha256_hex, verify_sha256_digest, verify_sha256_inner, Sha256Hasher, SHA256_LEN,
 };
-pub use merkle::{merkle_root_from_leaves, verify_inclusion_inner};
-pub use mmr::{bag_mmr_peaks, compute_mmr_peaks, compute_mmr_root, verify_mmr_consistency};
+pub use merkle::{merkle_root_from_leaves, verify_consistency_inner, verify_inclusion_inner};
+pub use mmr::{verify_mmr_consistency_v2_inner, verify_mmr_inclusion_v2_inner};
 pub use ovb::{
     build_demo_ovb_bundle, tamper_ovb_receipt_byte_inner, verify_ovb_bundle_inner, OvbCheckReport,
     OvbMetadata, OvbPhaseReport, OvbReceiptSummary, OvbVerificationReport,

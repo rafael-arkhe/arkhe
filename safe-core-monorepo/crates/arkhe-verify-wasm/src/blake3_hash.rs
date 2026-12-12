@@ -35,15 +35,22 @@ pub fn ct_eq_digest(a: &[u8; BLAKE3_LEN], b: &[u8; BLAKE3_LEN]) -> bool {
     bool::from(a.ct_eq(b))
 }
 
-/// Verifies that `BLAKE3(data)` matches `expected_hex` in constant time.
-pub fn verify_blake3_inner(data: &[u8], expected_hex: &str) -> Result<(), VerifyError> {
+/// Verifies that a precomputed 32-byte BLAKE3 `digest` matches `expected_hex` in constant time.
+pub fn verify_blake3_digest(
+    digest: &[u8; BLAKE3_LEN],
+    expected_hex: &str,
+) -> Result<(), VerifyError> {
     let expected = decode_fixed_hex::<BLAKE3_LEN>(expected_hex)?;
-    let actual = blake3_bytes(data);
-    if ct_eq_digest(&actual, &expected) {
+    if ct_eq_digest(digest, &expected) {
         Ok(())
     } else {
         Err(VerifyError::DigestMismatch)
     }
+}
+
+/// Verifies that `BLAKE3(data)` matches `expected_hex` in constant time.
+pub fn verify_blake3_inner(data: &[u8], expected_hex: &str) -> Result<(), VerifyError> {
+    verify_blake3_digest(&blake3_bytes(data), expected_hex)
 }
 
 #[cfg(test)]

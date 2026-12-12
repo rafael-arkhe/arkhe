@@ -19,6 +19,7 @@
 name: Safe Core Monorepo CI
 
 on:
+  workflow_call:
   push:
     branches: [main, develop]
     paths:

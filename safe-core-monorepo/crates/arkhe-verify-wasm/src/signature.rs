@@ -3,6 +3,9 @@
 use arkhe_verify_primitives::signature::{
     verify_ed25519_strict, SignatureError, ED25519_SIGNATURE_LEN as PRIMITIVE_SIGNATURE_LEN,
 };
+use fips204::ml_dsa_65;
+use fips204::traits::{SerDes, Verifier as _};
+use serde::{Deserialize, Serialize};
 
 use crate::encoding::{decode_fixed_hex, decode_hex, ML_DSA_65_PK_LEN, PUBLIC_KEY_HEX_LEN};
 use crate::error::VerifyError;

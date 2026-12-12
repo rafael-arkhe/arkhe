@@ -5,6 +5,8 @@
 //! `sha2 = "0.10"`.
 
 use arkhe_verify_primitives::merkle::{self, MerkleError};
+use ct_merkle::{ConsistencyProof as CtConsistencyProof, RootHash};
+use sha2::Sha256;
 
 use crate::encoding::decode_fixed_hex;
 use crate::error::VerifyError;

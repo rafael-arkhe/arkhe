@@ -14,7 +14,7 @@ use crate::session::SessionHistory;
 use arkhe_core::{
     AgentMemory, ArkheResult, MemoryEntry, MemoryLayer, SafetyVerdict, SafetyVerifier,
 };
-use arkhe_evidence::EvidenceChain;
+use arkhe_evidence::{spawn_ephemeral_isolated_client, EvidentialClient, FailClosedClient};
 use arkhe_geometric_verifier::{
     memory_graph::{self, MemoryEdge, MemoryGraphError, MemoryNode},
     provenance_graph::{self, ProvenanceEdge, ProvenanceError, ProvenanceNode},
@@ -252,7 +252,11 @@ where
             .map_err(|e| arkhe_core::ArkheError::Internal(e.to_string()))?;
         self.evidence
             .append(artifact.canonical_bytes, now.timestamp() as u64)
-            .await;
+            .await
+            .map_err(|e| {
+                warn!(session = %session_id, error = %e, "Evidential log append failed (fail-closed)");
+                arkhe_core::ArkheError::Internal(format!("evidential log failed closed: {e}"))
+            })?;
         let geometric_ms = phase_start.elapsed().as_millis() as u64;
 
         // 4. Armazenar na memória
@@ -403,7 +407,14 @@ where
     pub async fn provenance_graph(
         &self,
     ) -> Result<TypedGraph<ProvenanceNode, ProvenanceEdge>, ProvenanceError> {
-        provenance_graph::build_from_chain(&self.evidence).await
+        let records = self
+            .evidence
+            .all_records()
+            .await
+            .map_err(|e| ProvenanceError::BrokenChain {
+                reason: e.to_string(),
+            })?;
+        provenance_graph::build_from_records(&records)
     }
 
     /// Builds the memory graph (FI-124) over the working/episodic key

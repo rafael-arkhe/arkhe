@@ -37,9 +37,9 @@ use arkhe_verify_wasm::encoding::{decode_fixed_hex, encode_hex, PUBLIC_KEY_HEX_L
 use arkhe_verify_wasm::{
     attestation, blake3_bytes, check_witness_quorum_count, count_valid_witnesses, sha256_bytes,
     verify_blake3_digest, verify_consistency_inner, verify_inclusion_inner,
-    verify_mmr_consistency_inner, verify_mmr_inclusion_inner, verify_rekor_set_inner,
+    verify_mmr_consistency_v2_inner, verify_mmr_inclusion_v2_inner, verify_rekor_set_inner,
     verify_sha256_digest, verify_signature_inner, AttestationReport, MmrConsistencyProof,
-    RekorSetInput, TrustRoot, VerifyError, WitnessJson,
+    MmrInclusionProof, RekorSetInput, TrustRoot, VerifyError, WitnessJson,
 };
 
 use crate::report::{
@@ -79,43 +79,39 @@ pub fn verify_consistency(
     }
 }
 
-/// Confere uma prova de inclusão MMR BLAKE3 via core.
+/// Confere uma prova de inclusão `AKG-MMR-v2` (BLAKE3) via core.
 pub fn verify_mmr_inclusion(
-    leaf: &[u8],
-    leaf_index: u64,
-    tree_size: u64,
-    proof: &[u8],
+    leaf_hex: &str,
+    proof: &MmrInclusionProof,
     root_hex: &str,
 ) -> InclusionReport {
-    let outcome = verify_mmr_inclusion_inner(leaf, leaf_index, tree_size, proof, root_hex);
+    let outcome = serde_json::to_string(proof)
+        .map_err(|err| VerifyError::InvalidJson(err.to_string()))
+        .and_then(|proof_json| verify_mmr_inclusion_v2_inner(leaf_hex, &proof_json, root_hex));
     InclusionReport {
         ok: outcome.is_ok(),
-        leaf_index,
-        tree_size,
+        leaf_index: proof.leaf_index,
+        tree_size: proof.total_leaves,
         root_hex: root_hex.to_string(),
         error: outcome.err().map(|err| err.to_string()),
     }
 }
 
-/// Confere uma prova de consistência MMR BLAKE3 via core.
+/// Confere uma prova de consistência `AKG-MMR-v2` (BLAKE3) via core.
 pub fn verify_mmr_consistency(
-    first_size: u64,
-    second_size: u64,
     first_root_hex: &str,
     second_root_hex: &str,
     proof: &MmrConsistencyProof,
 ) -> ConsistencyReport {
-    let outcome = verify_mmr_consistency_inner(
-        first_size,
-        second_size,
-        first_root_hex,
-        second_root_hex,
-        proof,
-    );
+    let outcome = serde_json::to_string(proof)
+        .map_err(|err| VerifyError::InvalidJson(err.to_string()))
+        .and_then(|proof_json| {
+            verify_mmr_consistency_v2_inner(first_root_hex, second_root_hex, &proof_json)
+        });
     ConsistencyReport {
         ok: outcome.is_ok(),
-        first_size,
-        second_size,
+        first_size: proof.old_size,
+        second_size: proof.new_size,
         first_root_hex: first_root_hex.to_string(),
         second_root_hex: second_root_hex.to_string(),
         error: outcome.err().map(|err| err.to_string()),
