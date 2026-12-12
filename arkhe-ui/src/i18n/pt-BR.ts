@@ -32,6 +32,7 @@ export const PT_BR: MessageCatalog = {
       },
     },
     topNav: {
+      skipToMain: 'Ir para o conteúdo principal',
       searchAriaLabel: 'Pesquisar no registro',
       mobileSearchAriaLabel: 'Pesquisar no sistema',
       searchPlaceholder: 'Pesquisar no registro…',
@@ -309,6 +310,11 @@ export const PT_BR: MessageCatalog = {
       switchToOvb: 'Voltar ao verificador .ovb',
       bundleCardTitle: 'Pacote de Verificação Offline (.ovb)',
       bundleFormatTag: 'formato v2 · execução local',
+      emptyTitle: 'Arraste um pacote .ovb aqui para verificar',
+      emptyHint:
+        'Selecione um arquivo .ovb local ou carregue o pacote de exemplo para testar a verificação offline.',
+      selectBundleButton: 'Selecionar arquivo .ovb',
+      trySampleButton: 'Testar pacote de exemplo',
       sampleBadge: 'Pacote de exemplo',
       sampleNotice: (bundleName: string) =>
         `Exibindo pacote de exemplo pré-carregado (${bundleName}). Envie seu próprio arquivo .ovb para auditar dados de produção.`,
@@ -319,6 +325,10 @@ export const PT_BR: MessageCatalog = {
       loadAnotherButton: 'Carregar outro .ovb',
       resultsTitle: 'Resultado da Verificação',
       verifyingLabel: 'Verificando pacote localmente…',
+      verificationFailedBadge: 'Verificação falhou',
+      checklistUnavailableTitle: 'Lista de verificação indisponível para este pacote',
+      checklistUnavailableDescription:
+        'Corrija o erro do pacote acima ou carregue outro arquivo .ovb para executar todas as 10 fases de verificação.',
       verdictPassed: (
         passedPhases: number,
         totalPhases: number,
@@ -339,21 +349,43 @@ export const PT_BR: MessageCatalog = {
         passedChecks: number,
         totalChecks: number,
       ) =>
-        `Formato inválido · ${passedPhases}/${totalPhases} fases (${passedChecks}/${totalChecks} passos)`,
-      verdictPolicyFailed: (
+        `Formato de arquivo inválido · ${passedPhases}/${totalPhases} fases (${passedChecks}/${totalChecks} passos)`,
+      verdictPolicyViolation: (
         passedPhases: number,
         totalPhases: number,
         passedChecks: number,
         totalChecks: number,
       ) =>
-        `Falha de política · ${passedPhases}/${totalPhases} fases (${passedChecks}/${totalChecks} passos)`,
+        `Violação de política · ${passedPhases}/${totalPhases} fases (${passedChecks}/${totalChecks} passos)`,
+      verdicts: {
+        verified: {
+          title: 'Pacote verificado',
+          description:
+            'Todas as 10 fases de verificação foram aprovadas. Assinaturas criptográficas, resumos de arquivos e a prova de consistência MMR estão íntegros.',
+        },
+        invalid_format: {
+          title: 'Formato de arquivo inválido (não é adulteração)',
+          description:
+            'Este arquivo não pôde ser lido como um pacote .ovb válido. Verifique se o arquivo está completo e tente carregá-lo novamente.',
+        },
+        policy_violation: {
+          title: 'Violação de política de execução',
+          description:
+            'O arquivo pôde ser lido, mas não atende às regras obrigatórias de política de execução ou ao resumo fixado do verificador.',
+        },
+        integrity_violation: {
+          title: 'Adulteração detectada',
+          description:
+            'Uma ou mais verificações criptográficas falharam. O conteúdo do pacote, as assinaturas ou a prova de consistência MMR não conferem com o manifesto selado.',
+        },
+      },
       phases: {
         zip_parse: '1. Leitura do arquivo ZIP',
         manifest_cbor: '2. Manifesto CBOR',
         mldsa65_signature: '3. Assinatura ML-DSA-65',
         bundle_id: '4. Identificador do pacote (BLAKE3)',
         file_integrity: '5. Integridade de arquivos',
-        wasm_digest: '6. Resumo do módulo fixado',
+        wasm_digest: '6. Resumo fixado do verificador',
         execution_policy: '7. Política de execução',
         afir_receipts: '8. Recibos AFiR',
         mmr_consistency: '9. Prova de consistência MMR',
@@ -363,10 +395,14 @@ export const PT_BR: MessageCatalog = {
       phaseFailed: 'falhou',
       phaseRejected: 'rejeitado',
       phaseAfirReceipts: (receiptCount: number) => `8. Recibos AFiR (${receiptCount})`,
-      tamperTitle: 'Laboratório de Adulteração',
+      tamperTitle: 'Teste de Adulteração',
+      tamperCollapsedHint: 'Sandbox opcional · recolhido',
+      tamperExpandedHint: 'Sandbox opcional · expandido',
       tamperDescription: (receiptNumber: string) =>
-        `Injeta uma modificação determinística de 1 byte no conteúdo do recibo #${receiptNumber} em memória para demonstrar a detecção imediata de adulteração pelo verificador WASM.`,
+        `Injeta uma modificação determinística de 1 byte no conteúdo do recibo #${receiptNumber} em memória para demonstrar a detecção imediata de adulteração pelo verificador local.`,
       tamperReceiptSelectLabel: 'Recibo alvo',
+      tamperNoReceiptsNotice:
+        'Este pacote não contém recibos AFiR; a simulação de adulteração de 1 byte está desabilitada.',
       tamperEmptyReceipts:
         'Este pacote não contém recibos AFiR para adulteração. Carregue um pacote com pelo menos um recibo para executar a simulação de 1 byte.',
       tamperLabBundleSummaryLabel: 'Pacote ativo em memória',
@@ -389,7 +425,7 @@ export const PT_BR: MessageCatalog = {
       metadataMmrRoot: 'Raiz MMR',
       metadataComputedMmrRoot: 'Raiz MMR calculada',
       metadataComputedMmrMismatch: 'divergente',
-      metadataWasmDigest: 'Resumo WASM',
+      metadataWasmDigest: 'Resumo do módulo',
       metadataPolicyDigest: 'Resumo da política',
       metadataFormatVersion: 'Versão do formato',
       metadataReceiptCount: 'Quantidade de recibos',
@@ -421,6 +457,53 @@ export const PT_BR: MessageCatalog = {
       hideFullValueAriaLabel: (label: string) => `Ocultar valor completo de ${label}`,
       invalidFileError: 'Selecione um arquivo .ovb ou .zip válido (máx. 32 MB).',
       legacySubtitle: 'SHA-256 · Ed25519 · RFC 6962 · Quórum',
+      tabsAriaLabel: 'Seções do console de auditoria',
+      tabPhases: (passedPhases: number, totalPhases: number) =>
+        `Fases (${passedPhases}/${totalPhases})`,
+      tabReceipts: (receiptCount: number) => `Recibos (${receiptCount})`,
+      tabMetadata: 'Metadados',
+      tabRawJson: 'JSON Bruto',
+      exportJsonButton: 'Exportar JSON',
+      exportCsvButton: 'Exportar CSV',
+      printSummaryButton: 'Imprimir resumo',
+      copyButton: 'Copiar',
+      copiedLabel: 'Copiado',
+      copyDigestAriaLabel: (receiptId: string) => `Copiar resumo BLAKE3 de ${receiptId}`,
+      copyFieldAriaLabel: (fieldLabel: string) => `Copiar ${fieldLabel}`,
+      copyJsonButton: 'Copiar JSON',
+      downloadJsonButton: 'Baixar JSON',
+      filterAll: (count: number) => `Todos (${count})`,
+      filterPassed: (count: number) => `Conformes (${count})`,
+      filterFailed: (count: number) => `Com falha (${count})`,
+      phaseFilterAriaLabel: 'Filtrar fases por estado',
+      phaseExpandAriaLabel: (phaseLabel: string) => `Alternar passos de ${phaseLabel}`,
+      phaseNoChecks: 'Nenhum passo individual registrado para esta fase.',
+      phaseEmptyFailed: 'Todas as fases passaram. Não há falhas para exibir.',
+      checkPassed: 'confere',
+      checkFailed: 'falhou',
+      receiptsSearchPlaceholder: 'Filtrar por identificador ou caminho do recibo...',
+      receiptsSearchAriaLabel: 'Pesquisar recibos por identificador ou caminho',
+      receiptsFilterAriaLabel: 'Filtrar recibos por estado',
+      receiptsMmrMismatchWarning: 'Divergência na Raiz MMR detectada',
+      receiptsEmpty: 'Nenhum recibo corresponde ao filtro atual.',
+      receiptsTableAriaLabel: 'Tabela de recibos AFiR',
+      receiptsColIndex: '#',
+      receiptsColPath: 'Caminho do Recibo',
+      receiptsColId: 'ID do Recibo',
+      receiptsColActualDigest: 'Resumo BLAKE3 Atual',
+      receiptsColExpectedDigest: 'Resumo BLAKE3 Esperado',
+      receiptsColStatus: 'Estado',
+      receiptsColActions: 'Ações',
+      receiptStatusPassed: 'confere',
+      receiptStatusFailed: 'falhou',
+      receiptTamperAction: 'Adulterar',
+      receiptTamperedBadge: 'Adulterado',
+      receiptTamperAriaLabel: (receiptPath: string) =>
+        `Simular adulteração de 1 byte em ${receiptPath}`,
+      rawJsonTitle: 'Relatório JSON compatível com o CLI',
+      rawJsonDescription:
+        'Relatório canônico em snake_case equivalente à saída JSON da linha de comando local.',
+      noReportPlaceholder: 'Aguardando relatório de verificação local…',
     },
   },
   intake: {

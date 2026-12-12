@@ -2,8 +2,7 @@
 // ARKHE Model Loader — Kernel Module
 // ============================================================================
 
-
-use core::sync::atomic::{AtomicU64, AtomicU8, Ordering};
+use core::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 
 #[repr(u8)]
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -54,6 +53,7 @@ pub enum QuantizationType {
     FP16 = 1,
     BF16 = 2,
     INT8 = 3,
+    #[allow(non_camel_case_types)]
     FP8_E4M3 = 4,
     FP4 = 5,
     NF4 = 6,
@@ -136,7 +136,9 @@ impl ModelLoader {
         let layers_per_stream = self.state.total_layers / (self.config.parallel_streams as u64);
         let time_per_layer = self.config.timeout_per_layer_ns;
         let total_time = layers_per_stream * time_per_layer;
-        self.state.estimated_time_ns.fetch_add(total_time, Ordering::Relaxed);
+        self.state
+            .estimated_time_ns
+            .fetch_add(total_time, Ordering::Relaxed);
     }
 
     fn calculate_layers(&self, param_count: u64) -> u64 {
@@ -149,11 +151,16 @@ impl ModelLoader {
         if current + layer_size > self.config.max_memory_bytes {
             self.evict_oldest_layer();
         }
-        self.state.loaded_parameters.fetch_add(layer_size / 4, Ordering::SeqCst);
+        self.state
+            .loaded_parameters
+            .fetch_add(layer_size / 4, Ordering::SeqCst);
         self.state.current_layer.store(layer_idx, Ordering::SeqCst);
         let progress = self.state.loaded_parameters.load(Ordering::SeqCst) as f64
-            / self.state.total_parameters as f64 * 100.0;
-        self.state.progress_percent.store(progress as u64, Ordering::SeqCst);
+            / self.state.total_parameters as f64
+            * 100.0;
+        self.state
+            .progress_percent
+            .store(progress as u64, Ordering::SeqCst);
         if self.config.verify_on_load {
             self.verify_layer_integrity(layer_idx);
         }
@@ -163,10 +170,10 @@ impl ModelLoader {
     fn estimate_layer_size(&self, layer_idx: u64) -> u64 {
         match layer_idx % 8 {
             0 | 1 => 38 * 1024 * 1024,
-            2 | 3 | 4 => 76 * 1024 * 1024,
+            2..=4 => 76 * 1024 * 1024,
             5 => 2 * 1024 * 1024,
             6 => 4 * 1024 * 1024,
-            7 => 1 * 1024 * 1024,
+            7 => 1024 * 1024,
             _ => 0,
         }
     }
@@ -176,7 +183,9 @@ impl ModelLoader {
     }
 
     fn evict_oldest_layer(&mut self) {
-        self.state.memory_used_bytes.fetch_sub(38 * 1024 * 1024, Ordering::Release);
+        self.state
+            .memory_used_bytes
+            .fetch_sub(38 * 1024 * 1024, Ordering::Release);
     }
 
     pub fn get_state(&self) -> &ModelState {
@@ -189,6 +198,12 @@ impl ModelLoader {
 
     pub fn get_progress(&self) -> u64 {
         self.state.progress_percent.load(Ordering::SeqCst)
+    }
+}
+
+impl Default for ModelLoader {
+    fn default() -> Self {
+        Self::new()
     }
 }
 

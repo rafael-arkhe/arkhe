@@ -1,5 +1,6 @@
 use arkhe_agi::{AgiCoordinator, FetchUrlTool, SessionHistory};
 use arkhe_core::{AlwaysAllowVerifier, InMemoryAgentMemory};
+use arkhe_evidence_client::{FailClosedClient, LocalDevSimulatorClient};
 use arkhe_inference::{
     FinishReason, InferenceEngine, InferenceRequest, InferenceResponse, InferenceResult, ModelId,
     NullEngine, TokenUsage, ToolCall,
@@ -42,32 +43,6 @@ impl InferenceEngine for ToolCallingEngine {
     }
 }
 
-fn test_coordinator<V, M, I>(
-    safety: Arc<V>,
-    memory: Arc<M>,
-    inference: Arc<I>,
-    evaluator: Arc<SessionEvaluator>,
-    session_id: &str,
-    system_prompt: &str,
-) -> AgiCoordinator<V, M, I>
-where
-    V: arkhe_core::SafetyVerifier,
-    M: arkhe_core::AgentMemory,
-    I: InferenceEngine,
-{
-    let client = arkhe_evidence::spawn_ephemeral_isolated_client()
-        .expect("spawn ephemeral evidential client");
-    AgiCoordinator::with_evidential_client(
-        safety,
-        memory,
-        inference,
-        evaluator,
-        session_id,
-        system_prompt,
-        client,
-    )
-}
-
 #[tokio::test]
 async fn coordinator_process_works() {
     let safety = Arc::new(AlwaysAllowVerifier);
@@ -75,13 +50,14 @@ async fn coordinator_process_works() {
     let inference = Arc::new(NullEngine::new(ModelId::new("test", "null")));
     let evaluator = Arc::new(SessionEvaluator::new());
 
-    let coord = test_coordinator(
+    let coord = AgiCoordinator::new(
         safety,
         memory,
         inference,
         evaluator,
         "test-session",
         "You are helpful.",
+        LocalDevSimulatorClient::new_arc(),
     );
 
     let resp = coord.process("O que é soberania digital?").await.unwrap();
@@ -116,6 +92,7 @@ async fn coordinator_safety_blocks() {
         evaluator,
         "blocked-session",
         "sys",
+        LocalDevSimulatorClient::new_arc(),
     );
 
     let result = coord.process("test").await;
@@ -129,7 +106,15 @@ async fn coordinator_evaluate_session() {
     let inference = Arc::new(NullEngine::new(ModelId::new("test", "null")));
     let evaluator = Arc::new(SessionEvaluator::new());
 
-    let coord = test_coordinator(safety, memory, inference, evaluator, "eval-session", "sys");
+    let coord = AgiCoordinator::new(
+        safety,
+        memory,
+        inference,
+        evaluator,
+        "eval-session",
+        "sys",
+        LocalDevSimulatorClient::new_arc(),
+    );
 
     coord.process("X porque Y. Portanto, Z.").await.unwrap();
     coord
@@ -149,7 +134,15 @@ async fn coordinator_builds_provenance_graph_after_turns() {
     let inference = Arc::new(NullEngine::new(ModelId::new("test", "null")));
     let evaluator = Arc::new(SessionEvaluator::new());
 
-    let coord = test_coordinator(safety, memory, inference, evaluator, "prov-session", "sys");
+    let coord = AgiCoordinator::new(
+        safety,
+        memory,
+        inference,
+        evaluator,
+        "prov-session",
+        "sys",
+        LocalDevSimulatorClient::new_arc(),
+    );
     coord.process("first turn").await.unwrap();
     coord.process("second turn").await.unwrap();
 
@@ -163,7 +156,7 @@ async fn coordinator_fails_closed_when_evidential_daemon_is_unreachable() {
     let memory = Arc::new(InMemoryAgentMemory::new());
     let inference = Arc::new(NullEngine::new(ModelId::new("test", "null")));
     let evaluator = Arc::new(SessionEvaluator::new());
-    let broken_client = Arc::new(arkhe_evidence::FailClosedClient::new("daemon offline"));
+    let broken_client = Arc::new(FailClosedClient::new("daemon offline"));
 
     let coord = AgiCoordinator::with_evidential_client(
         safety,
@@ -194,7 +187,15 @@ async fn coordinator_builds_memory_graph_after_turns() {
     let inference = Arc::new(NullEngine::new(ModelId::new("test", "null")));
     let evaluator = Arc::new(SessionEvaluator::new());
 
-    let coord = test_coordinator(safety, memory, inference, evaluator, "mem-session", "sys");
+    let coord = AgiCoordinator::new(
+        safety,
+        memory,
+        inference,
+        evaluator,
+        "mem-session",
+        "sys",
+        LocalDevSimulatorClient::new_arc(),
+    );
     coord.process("hello").await.unwrap();
 
     let graph = coord.memory_graph().await.unwrap();
@@ -209,13 +210,14 @@ async fn coordinator_tracks_latency_stats_across_turns() {
     let inference = Arc::new(NullEngine::new(ModelId::new("test", "null")));
     let evaluator = Arc::new(SessionEvaluator::new());
 
-    let coord = test_coordinator(
+    let coord = AgiCoordinator::new(
         safety,
         memory,
         inference,
         evaluator,
         "latency-session",
         "sys",
+        LocalDevSimulatorClient::new_arc(),
     );
 
     let empty_stats = coord.latency_stats().await;
@@ -249,13 +251,14 @@ async fn coordinator_attests_turns_after_attest_with_orcid() {
     let memory = Arc::new(InMemoryAgentMemory::new());
     let inference = Arc::new(NullEngine::new(ModelId::new("test", "null")));
     let evaluator = Arc::new(SessionEvaluator::new());
-    let coord = test_coordinator(
+    let coord = AgiCoordinator::new(
         safety,
         memory,
         inference,
         evaluator,
         "attested-session",
         "sys",
+        LocalDevSimulatorClient::new_arc(),
     );
 
     assert!(coord.attestor().await.is_none());
@@ -291,25 +294,27 @@ async fn attested_and_unattested_turns_produce_different_provenance_hashes() {
         .create_async()
         .await;
 
-    let unattested = test_coordinator(
+    let unattested = AgiCoordinator::new(
         Arc::new(AlwaysAllowVerifier),
         Arc::new(InMemoryAgentMemory::new()),
         Arc::new(NullEngine::new(ModelId::new("test", "null"))),
         Arc::new(SessionEvaluator::new()),
         "unattested-session",
         "sys",
+        LocalDevSimulatorClient::new_arc(),
     );
     unattested.process("same input").await.unwrap();
     let unattested_graph = unattested.provenance_graph().await.unwrap();
     let unattested_hash = unattested_graph.node(0).unwrap().hash;
 
-    let attested = test_coordinator(
+    let attested = AgiCoordinator::new(
         Arc::new(AlwaysAllowVerifier),
         Arc::new(InMemoryAgentMemory::new()),
         Arc::new(NullEngine::new(ModelId::new("test", "null"))),
         Arc::new(SessionEvaluator::new()),
         "attested-session-2",
         "sys",
+        LocalDevSimulatorClient::new_arc(),
     );
     attested
         .attest_with_orcid(
@@ -327,13 +332,14 @@ async fn attested_and_unattested_turns_produce_different_provenance_hashes() {
 
 #[tokio::test]
 async fn process_planned_splits_multi_sentence_input_into_multiple_attested_turns() {
-    let coord = test_coordinator(
+    let coord = AgiCoordinator::new(
         Arc::new(AlwaysAllowVerifier),
         Arc::new(InMemoryAgentMemory::new()),
         Arc::new(NullEngine::new(ModelId::new("test", "null"))),
         Arc::new(SessionEvaluator::new()),
         "planned-session",
         "sys",
+        LocalDevSimulatorClient::new_arc(),
     );
 
     let responses = coord
@@ -353,13 +359,14 @@ async fn process_planned_splits_multi_sentence_input_into_multiple_attested_turn
 
 #[tokio::test]
 async fn process_planned_on_a_single_sentence_behaves_like_one_process_call() {
-    let coord = test_coordinator(
+    let coord = AgiCoordinator::new(
         Arc::new(AlwaysAllowVerifier),
         Arc::new(InMemoryAgentMemory::new()),
         Arc::new(NullEngine::new(ModelId::new("test", "null"))),
         Arc::new(SessionEvaluator::new()),
         "planned-single-session",
         "sys",
+        LocalDevSimulatorClient::new_arc(),
     );
 
     let responses = coord.process_planned("hello arkhe").await.unwrap();
@@ -380,6 +387,7 @@ async fn process_planned_stops_at_the_first_safety_rejection() {
         Arc::new(SessionEvaluator::new()),
         "planned-rejected-session",
         "sys",
+        LocalDevSimulatorClient::new_arc(),
     );
 
     let result = coord.process_planned("Step one? Step two?").await;
@@ -396,7 +404,7 @@ async fn process_dispatches_a_tool_call_and_surfaces_its_result() {
         .create_async()
         .await;
 
-    let coord = test_coordinator(
+    let coord = AgiCoordinator::new(
         Arc::new(AlwaysAllowVerifier),
         Arc::new(InMemoryAgentMemory::new()),
         Arc::new(ToolCallingEngine {
@@ -407,6 +415,7 @@ async fn process_dispatches_a_tool_call_and_surfaces_its_result() {
         Arc::new(SessionEvaluator::new()),
         "tool-session",
         "sys",
+        LocalDevSimulatorClient::new_arc(),
     );
     coord
         .register_tool(FetchUrlTool::with_base_url(server.url()))
@@ -420,7 +429,7 @@ async fn process_dispatches_a_tool_call_and_surfaces_its_result() {
 
 #[tokio::test]
 async fn process_surfaces_a_failed_tool_call_without_erroring_the_turn() {
-    let coord = test_coordinator(
+    let coord = AgiCoordinator::new(
         Arc::new(AlwaysAllowVerifier),
         Arc::new(InMemoryAgentMemory::new()),
         Arc::new(ToolCallingEngine {
@@ -431,6 +440,7 @@ async fn process_surfaces_a_failed_tool_call_without_erroring_the_turn() {
         Arc::new(SessionEvaluator::new()),
         "tool-fail-session",
         "sys",
+        LocalDevSimulatorClient::new_arc(),
     );
 
     let response = coord.process("hello").await.unwrap();
@@ -453,4 +463,27 @@ fn session_history_works() {
     h.clear();
     assert_eq!(h.turn_count(), 0);
     assert!(h.total_usage().is_zero());
+}
+
+#[tokio::test]
+async fn coordinator_fails_closed_when_evidential_client_is_unavailable() {
+    let safety = Arc::new(AlwaysAllowVerifier);
+    let memory = Arc::new(InMemoryAgentMemory::new());
+    let inference = Arc::new(NullEngine::new(ModelId::new("test", "null")));
+    let evaluator = Arc::new(SessionEvaluator::new());
+    let coord = AgiCoordinator::new(
+        safety,
+        memory,
+        inference,
+        evaluator,
+        "fail-closed-session",
+        "sys",
+        Arc::new(FailClosedClient::new("enclave TEE indisponível")),
+    );
+
+    let err = coord
+        .process("Esta ação não pode prosseguir sem log evidencial")
+        .await
+        .expect_err("process() deve falhar fechado quando o serviço evidencial estiver fora do ar");
+    assert!(err.to_string().contains("evidential log failed closed"));
 }

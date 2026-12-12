@@ -1,20 +1,16 @@
 """Cathedral ARKHE v11.x test suite — v11.3, v11.3.1, v11.4."""
 
 import asyncio
-import hashlib
 import importlib.util
-import json
 import logging
-import os
 import sys
-import tempfile
 from pathlib import Path
+
+import pytest
 
 logging.basicConfig(level=logging.ERROR)
 ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(ROOT))
-
-import pytest
 
 
 def _load_module(path, name=None):
@@ -28,17 +24,25 @@ def _load_module(path, name=None):
     spec.loader.exec_module(mod)
     return mod
 
+
 # ═══════════════════════════════════════════════════════════════════════════════
 # v11.3 — REAL CRYPTO FOUNDATION
 # ═══════════════════════════════════════════════════════════════════════════════
 
+
 @pytest.fixture
 def v11_3():
     from cathedral_v11_3_real_crypto import (
-        BLSCrypto, G1Point, G2Point, Polynomial,
-        make_shamir_polynomial, lagrange_interpolate,
-        PVSS, PartialADKG
+        PVSS,
+        BLSCrypto,
+        G1Point,
+        G2Point,
+        PartialADKG,
+        Polynomial,
+        lagrange_interpolate,
+        make_shamir_polynomial,
     )
+
     return {
         "BLSCrypto": BLSCrypto,
         "G1Point": G1Point,
@@ -49,6 +53,7 @@ def v11_3():
         "PVSS": PVSS,
         "PartialADKG": PartialADKG,
     }
+
 
 class TestV11_3:
     def test_crypto_initialization(self, v11_3):
@@ -120,7 +125,6 @@ class TestV11_3:
 
     def test_lagrange_interpolate(self, v11_3):
         li = v11_3["lagrange_interpolate"]
-        points = [(1, 2), (2, 5), (3, 10)]
         p = 21888242871839275222246405745257275088548364400416034343698204186575808495617
         result = li([(1, 2), (3, 10)], p)
         known = (2 * 3 - 10 * 1) * pow(3 - 1, -1, p) % p
@@ -165,8 +169,11 @@ class TestV11_3:
         assert result["transcripts"] == 10
 
     def test_demo_v11_3(self, v11_3):
-        import io, contextlib
+        import contextlib
+        import io
+
         from cathedral_v11_3_real_crypto import demo_v11_3
+
         f = io.StringIO()
         with contextlib.redirect_stdout(f):
             demo_v11_3()
@@ -178,6 +185,7 @@ class TestV11_3:
 # ═══════════════════════════════════════════════════════════════════════════════
 # v11.3.1 — INTEGRATED (Simulation-Aware)
 # ═══════════════════════════════════════════════════════════════════════════════
+
 
 @pytest.fixture
 def v11_3_1():
@@ -199,6 +207,7 @@ def v11_3_1():
         "FIELD_MODULUS": mod.FIELD_MODULUS,
     }
 
+
 class TestV11_3_1:
     def test_bls_ops(self, v11_3_1):
         ops = v11_3_1["BLS12_381_Ops"]()
@@ -207,7 +216,7 @@ class TestV11_3_1:
     def test_g1_point_313(self, v11_3_1):
         G1Point = v11_3_1["G1Point"]
         p = G1Point(1, 2)
-        assert p.to_bytes() == (1).to_bytes(32, 'big') + (2).to_bytes(32, 'big')
+        assert p.to_bytes() == (1).to_bytes(32, "big") + (2).to_bytes(32, "big")
 
     def test_config(self, v11_3_1):
         CathedralConfig = v11_3_1["CathedralConfig"]
@@ -290,9 +299,7 @@ class TestV11_3_1:
         assert "theosis_current" in status
 
     def test_crypto_status_constant(self, v11_3_1):
-        assert v11_3_1["CRYPTO_STATUS"] in (
-            "REAL (py_ecc bn128)", "SIMULATION (NO SECURITY)"
-        )
+        assert v11_3_1["CRYPTO_STATUS"] in ("REAL (py_ecc bn128)", "SIMULATION (NO SECURITY)")
 
     def test_field_modulus(self, v11_3_1):
         assert v11_3_1["FIELD_MODULUS"] > 0
@@ -302,23 +309,37 @@ class TestV11_3_1:
 # v11.4 — PRODUCTION ARCHITECTURE
 # ═══════════════════════════════════════════════════════════════════════════════
 
+
 @pytest.fixture
 def v11_4():
     mod = _load_module("Cathedral_ARKHE_v11.4_Production.py", "v11_4")
     return {
-        "BLSCrypto": mod.BLSCrypto, "G1Point": mod.G1Point, "G2Point": mod.G2Point, "Fp2": mod.Fp2,
-        "ReedSolomon": mod.ReedSolomon, "ProvableAVID": mod.ProvableAVID, "AVIDDispersal": mod.AVIDDispersal,
-        "NonEquivProtocol": mod.NonEquivProtocol, "NonEquivProof": mod.NonEquivProof,
-        "KeyEscrow": mod.KeyEscrow, "EscrowedKey": mod.EscrowedKey,
-        "WeakLeaderElection": mod.WeakLeaderElection, "RankProof": mod.RankProof,
-        "DiscourseDetector": mod.DiscourseDetector, "DiscourseType": mod.DiscourseType,
+        "BLSCrypto": mod.BLSCrypto,
+        "G1Point": mod.G1Point,
+        "G2Point": mod.G2Point,
+        "Fp2": mod.Fp2,
+        "ReedSolomon": mod.ReedSolomon,
+        "ProvableAVID": mod.ProvableAVID,
+        "AVIDDispersal": mod.AVIDDispersal,
+        "NonEquivProtocol": mod.NonEquivProtocol,
+        "NonEquivProof": mod.NonEquivProof,
+        "KeyEscrow": mod.KeyEscrow,
+        "EscrowedKey": mod.EscrowedKey,
+        "WeakLeaderElection": mod.WeakLeaderElection,
+        "RankProof": mod.RankProof,
+        "DiscourseDetector": mod.DiscourseDetector,
+        "DiscourseType": mod.DiscourseType,
         "DiscourseThresholds": mod.DiscourseThresholds,
-        "DockerSandbox": mod.DockerSandbox, "SandboxResult": mod.SandboxResult,
+        "DockerSandbox": mod.DockerSandbox,
+        "SandboxResult": mod.SandboxResult,
         "Lean4Interface": mod.Lean4Interface,
         "TemporalChainAnchor": mod.TemporalChainAnchor,
         "RBBChain": mod.RBBChain,
-        "FullADKG": mod.FullADKG, "ADKGConfig": mod.ADKGConfig, "ADKGOutput": mod.ADKGOutput,
+        "FullADKG": mod.FullADKG,
+        "ADKGConfig": mod.ADKGConfig,
+        "ADKGOutput": mod.ADKGOutput,
     }
+
 
 class TestV11_4:
     # ── G1Point ──
@@ -402,7 +423,7 @@ class TestV11_4:
     def test_rs_not_enough_shares(self, v11_4):
         rs = v11_4["ReedSolomon"]()
         with pytest.raises(ValueError):
-            rs.decode([b'\x00\x01'], 5)
+            rs.decode([b"\x00\x01"], 5)
 
     def test_rs_empty_data(self, v11_4):
         rs = v11_4["ReedSolomon"]()
@@ -517,7 +538,7 @@ class TestV11_4:
         c = v11_4["BLSCrypto"]()
         escrow = v11_4["KeyEscrow"](c, 5, 2)
         pks = [c.key_gen()[1] for _ in range(5)]
-        ek = escrow.create_escrowed_key(1, pks)
+        escrow.create_escrowed_key(1, pks)
         revealed = {1: 10, 2: 20}
         dk = escrow.retrieve_key(1, revealed)
         assert dk is not None
@@ -526,7 +547,7 @@ class TestV11_4:
         c = v11_4["BLSCrypto"]()
         escrow = v11_4["KeyEscrow"](c, 5, 3)
         pks = [c.key_gen()[1] for _ in range(5)]
-        ek = escrow.create_escrowed_key(1, pks)
+        escrow.create_escrowed_key(1, pks)
         dk = escrow.retrieve_key(1, {1: 10})
         assert dk is None
 
@@ -558,6 +579,7 @@ class TestV11_4:
     # ── DiscourseDetector ──
     def test_dd_classify_analyst(self, v11_4):
         import numpy as np
+
         dd = v11_4["DiscourseDetector"]()
         result = dd.classify(
             np.array([0.0, 0.5, 1.0]),
@@ -569,6 +591,7 @@ class TestV11_4:
 
     def test_dd_classify_capitalist(self, v11_4):
         import numpy as np
+
         dd = v11_4["DiscourseDetector"]()
         result = dd.classify(
             np.array([0.01, 0.02, 0.01]),
@@ -580,6 +603,7 @@ class TestV11_4:
 
     def test_dd_classify_master(self, v11_4):
         import numpy as np
+
         dd = v11_4["DiscourseDetector"]()
         result = dd.classify(
             np.array([0.05, 0.03, 0.04]),
@@ -591,6 +615,7 @@ class TestV11_4:
 
     def test_dd_should_intervene(self, v11_4):
         import numpy as np
+
         dd = v11_4["DiscourseDetector"]()
         dd.classify(
             np.array([0.01, 0.02]),
@@ -604,6 +629,7 @@ class TestV11_4:
 
     def test_dd_should_not_intervene(self, v11_4):
         import numpy as np
+
         dd = v11_4["DiscourseDetector"]()
         dd.classify(
             np.array([0.0, 0.5, 1.0]),
@@ -721,7 +747,9 @@ class TestV11_4:
 
     # ── Demo ──
     def test_demo_v11_4(self, v11_4):
-        import io, contextlib
+        import contextlib
+        import io
+
         mod = _load_module("Cathedral_ARKHE_v11.4_Production.py", "v11_4_demo")
         f = io.StringIO()
         with contextlib.redirect_stdout(f):

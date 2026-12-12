@@ -1,19 +1,23 @@
 """
 Testes canônicos do Substrato 336-BIS: ORCID × Propriedade Intelectual Soberana
 """
+
 import hashlib
 import math
+
 import pytest
 from src.arkhe.l_m.orkut_2_ip_soberana import (
-    ORCIDIntellectualPropertyAnchor,
-    ScientistIPProfile,
+    GAP_MAX,
+    GHOST,
+    LOOPSEAL,
     ArtistIPProfile,
     BrandIdentityRegistry,
-    GHOST, LOOPSEAL, GAP_MAX,
+    ORCIDIntellectualPropertyAnchor,
+    ScientistIPProfile,
 )
 
-
 # ── Fixtures ──
+
 
 @pytest.fixture
 def anchor():
@@ -37,6 +41,7 @@ def brand_reg():
 
 # ── Test 1: ORCIDIntellectualPropertyAnchor ──
 
+
 class TestORCIDAnchor:
     def test_initialization(self, anchor):
         assert anchor.orcid == "orcid:test-001"
@@ -46,8 +51,9 @@ class TestORCIDAnchor:
         assert anchor.total_licenses == 0
 
     def test_register_work(self, anchor):
-        work = anchor.register_work("paper", "Test Paper", "hash123", "2026-01-01",
-                                     collaborators=["orcid:other"])
+        work = anchor.register_work(
+            "paper", "Test Paper", "hash123", "2026-01-01", collaborators=["orcid:other"]
+        )
         assert work["work_type"] == "paper"
         assert work["title"] == "Test Paper"
         assert work["owner"] == "Test Owner"
@@ -63,8 +69,9 @@ class TestORCIDAnchor:
 
     def test_issue_license(self, anchor):
         work = anchor.register_work("paper", "Licensed Work", "hash", "2026-01-01")
-        lic = anchor.issue_license(work["work_id"], "orcid:licensee", "cc_by",
-                                     {"exclusive": False}, 500)
+        lic = anchor.issue_license(
+            work["work_id"], "orcid:licensee", "cc_by", {"exclusive": False}, 500
+        )
         assert lic["licensor_orcid"] == "orcid:test-001"
         assert lic["licensee_orcid"] == "orcid:licensee"
         assert lic["license_type"] == "cc_by"
@@ -125,6 +132,7 @@ class TestORCIDAnchor:
 
 # ── Test 2: ScientistIPProfile ──
 
+
 class TestScientistIP:
     def test_initialization(self, scientist):
         assert scientist.anchor.orcid == "orcid:sci-001"
@@ -151,25 +159,31 @@ class TestScientistIP:
     def test_publish_multiple_papers(self, scientist):
         for i in range(3):
             scientist.publish_paper(
-                title=f"Paper {i}", abstract_hash=f"hash{i}",
-                doi=f"10.{i}/test", journal="Science",
+                title=f"Paper {i}",
+                abstract_hash=f"hash{i}",
+                doi=f"10.{i}/test",
+                journal="Science",
             )
         assert scientist.anchor.total_works == 3
         assert scientist.h_index == int(math.sqrt(scientist.citation_count))
 
     def test_deposit_dataset(self, scientist):
         ds = scientist.deposit_dataset(
-            title="Experimental Data", dataset_hash="ipfs:QmData...",
-            size_gb=1.5, license_type="cc0",
+            title="Experimental Data",
+            dataset_hash="ipfs:QmData...",
+            size_gb=1.5,
+            license_type="cc0",
         )
         assert ds["work_type"] == "dataset"
         assert ds["metadata"]["file_size_bytes"] == int(1.5 * 1e9)
         assert scientist.anchor.total_licenses == 1  # auto-licensed CC0
 
     def test_deposit_dataset_no_license(self, scientist):
-        ds = scientist.deposit_dataset(
-            title="Restricted Data", dataset_hash="ipfs:QmRestricted...",
-            size_gb=0.5, license_type="proprietary",
+        scientist.deposit_dataset(
+            title="Restricted Data",
+            dataset_hash="ipfs:QmRestricted...",
+            size_gb=0.5,
+            license_type="proprietary",
         )
         assert scientist.anchor.total_licenses == 0  # no auto-license
 
@@ -200,6 +214,7 @@ class TestScientistIP:
 
 # ── Test 3: ArtistIPProfile ──
 
+
 class TestArtistIP:
     def test_initialization(self, artist):
         assert artist.anchor.orcid == "orcid:art-001"
@@ -212,7 +227,8 @@ class TestArtistIP:
             artwork_hash="ipfs:QmArt...",
             dimensions={"width_cm": 100, "height_cm": 80},
             medium="pintura digital em tela",
-            year=2026, edition="1/1",
+            year=2026,
+            edition="1/1",
         )
         assert art["work_type"] == "artwork"
         assert art["metadata"]["edition"] == "1/1"
@@ -276,10 +292,12 @@ class TestArtistIP:
 
 # ── Test 4: BrandIdentityRegistry ──
 
+
 class TestBrandRegistry:
     def test_register_brand(self, brand_reg):
         b = brand_reg.register_brand(
-            orcid="orcid:test", brand_name="Test Brand",
+            orcid="orcid:test",
+            brand_name="Test Brand",
             logo_hash="ipfs:QmLogo...",
             color_palette=["#FF0000", "#00FF00"],
             typography={"primary": "Arial"},
@@ -313,6 +331,7 @@ class TestBrandRegistry:
 
 # ── Test 5: Invariants ──
 
+
 class TestInvariants:
     def test_ghost_value(self):
         assert GHOST == 0.577553
@@ -344,6 +363,7 @@ class TestInvariants:
 
 
 # ── Test 6: Edge Cases ──
+
 
 class TestEdgeCases:
     def test_orcid_large_portfolio(self):

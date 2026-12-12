@@ -76,8 +76,8 @@ test.describe('Reflow responsivo e gaveta modal SideNav (WCAG 2.2 SC 1.4.10)', (
       const topNav = document.querySelector('[data-slot="top-nav"]');
       const drawerEl = document.querySelector('[data-testid="sidenav-drawer"]');
       return {
-        topNavZ: Number(getComputedStyle(topNav!).zIndex || 0),
-        drawerZ: Number(getComputedStyle(drawerEl!).zIndex || 0),
+        topNavZ: topNav ? Number(getComputedStyle(topNav).zIndex || 0) : 0,
+        drawerZ: drawerEl ? Number(getComputedStyle(drawerEl).zIndex || 0) : 0,
       };
     });
     expect(zLayers.drawerZ).toBeGreaterThan(zLayers.topNavZ);
@@ -139,6 +139,6 @@ test.describe('Reflow responsivo e gaveta modal SideNav (WCAG 2.2 SC 1.4.10)', (
     await expect(desktopNav).toBeVisible();
     const box = await desktopNav.boundingBox();
     expect(box).not.toBeNull();
-    expect(Math.round(box!.width)).toBe(208);
+    expect(Math.round(box?.width)).toBe(208);
   });
 });

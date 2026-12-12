@@ -18,7 +18,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
     match a.get(1).map(String::as_str) {
-        Some("capture-trust-cosign") if a.len()==4 => {
+        Some("capture-trust-cosign") if a.len() == 4 => {
             // Acquisition is online and authenticated by Cosign's TUF client.
             // The subsequent verify-run phase performs no network operations.
             let status=std::process::Command::new(&a[2]).arg("initialize").status()?;

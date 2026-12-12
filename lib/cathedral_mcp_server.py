@@ -17,16 +17,12 @@
 ╚══════════════════════════════════════════════════════════════════════════════╝
 """
 
-import json
 import hashlib
-import time
-import subprocess
-import os
+import json
 import sys
-from dataclasses import dataclass, field
-from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional, Tuple, Union, Callable
 from collections import deque
+from datetime import datetime, timezone
+from typing import Dict, Optional
 
 import numpy as np
 
@@ -78,6 +74,7 @@ CATHEDRAL_SUBSTRATES = {
 # 1. GOOSE MCP SERVER — CATHEDRAL EXTENSION
 # ══════════════════════════════════════════════════════════════════════════════
 
+
 class GooseMCPCathedralServer:
     """
     Servidor MCP (Model Context Protocol) que expõe o ecossistema Cathedral
@@ -113,8 +110,11 @@ class GooseMCPCathedralServer:
                 "type": "object",
                 "properties": {
                     "input": {"type": "string", "description": "Text or code to evaluate"},
-                    "domain": {"type": "string", "enum": list(CATHEDRAL_SUBSTRATES.values()),
-                              "description": "Cathedral domain context"},
+                    "domain": {
+                        "type": "string",
+                        "enum": list(CATHEDRAL_SUBSTRATES.values()),
+                        "description": "Cathedral domain context",
+                    },
                 },
                 "required": ["input"],
             },
@@ -128,7 +128,10 @@ class GooseMCPCathedralServer:
                 "type": "object",
                 "properties": {
                     "substrate_id": {"type": "string", "description": "e.g., 1042, 1046.7, 1053.4"},
-                    "query_type": {"type": "string", "enum": ["status", "metrics", "history", "seal"]},
+                    "query_type": {
+                        "type": "string",
+                        "enum": ["status", "metrics", "history", "seal"],
+                    },
                 },
                 "required": ["substrate_id", "query_type"],
             },
@@ -142,8 +145,11 @@ class GooseMCPCathedralServer:
                 "type": "object",
                 "properties": {
                     "action_description": {"type": "string"},
-                    "principles": {"type": "array", "items": {"type": "string"},
-                                  "description": "P1-P7 principles to check"},
+                    "principles": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "P1-P7 principles to check",
+                    },
                 },
                 "required": ["action_description"],
             },
@@ -169,7 +175,10 @@ class GooseMCPCathedralServer:
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "query_type": {"type": "string", "enum": ["merkle_anchor", "cbdc_balance", "transaction"]},
+                    "query_type": {
+                        "type": "string",
+                        "enum": ["merkle_anchor", "cbdc_balance", "transaction"],
+                    },
                     "address": {"type": "string"},
                 },
                 "required": ["query_type"],
@@ -255,8 +264,20 @@ class GooseMCPCathedralServer:
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "subsystem": {"type": "string", "enum": ["all", "process", "filesystem", "network",
-                                                              "service", "memory", "security", "ioctl", "eventlog"]},
+                    "subsystem": {
+                        "type": "string",
+                        "enum": [
+                            "all",
+                            "process",
+                            "filesystem",
+                            "network",
+                            "service",
+                            "memory",
+                            "security",
+                            "ioctl",
+                            "eventlog",
+                        ],
+                    },
                 },
             },
         }
@@ -313,7 +334,11 @@ class GooseMCPCathedralServer:
                 "name": "cathedral-init",
                 "description": "Initialize Cathedral context for Goose session",
                 "arguments": [
-                    {"name": "domain", "description": "Primary Cathedral domain", "required": False},
+                    {
+                        "name": "domain",
+                        "description": "Primary Cathedral domain",
+                        "required": False,
+                    },
                 ],
             },
             "theosis-reflection": {
@@ -353,11 +378,13 @@ class GooseMCPCathedralServer:
 
     def handle_tools_call(self, name: str, arguments: Dict) -> Dict:
         """Executa uma tool e retorna resultado."""
-        self.invocation_log.append({
-            "tool": name,
-            "arguments": arguments,
-            "timestamp": datetime.now(timezone.utc).isoformat(),
-        })
+        self.invocation_log.append(
+            {
+                "tool": name,
+                "arguments": arguments,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            }
+        )
 
         # Dispatch para implementação
         result = self._execute_tool(name, arguments)
@@ -389,7 +416,7 @@ class GooseMCPCathedralServer:
             qtype = arguments.get("query_type", "status")
             if sid in CATHEDRAL_SUBSTRATES:
                 try:
-                    is_canon = float(sid.split('.')[0]) > 1060
+                    is_canon = float(sid.split(".")[0]) > 1060
                 except ValueError:
                     is_canon = False
                 return {
@@ -411,17 +438,25 @@ class GooseMCPCathedralServer:
                 if p == "P1":
                     scores[p] = 0.9 if "process" in action.lower() else 0.5
                 elif p == "P2":
-                    scores[p] = 0.8 if "map" not in action.lower() or "territory" in action.lower() else 0.4
+                    scores[p] = (
+                        0.8 if "map" not in action.lower() or "territory" in action.lower() else 0.4
+                    )
                 elif p == "P3":
                     scores[p] = 0.9 if "consciousness" not in action.lower() else 0.2
                 elif p == "P4":
-                    scores[p] = 0.8 if "design" in action.lower() or "specify" in action.lower() else 0.5
+                    scores[p] = (
+                        0.8 if "design" in action.lower() or "specify" in action.lower() else 0.5
+                    )
                 elif p == "P5":
-                    scores[p] = 0.9 if "physical" in action.lower() or "hardware" in action.lower() else 0.6
+                    scores[p] = (
+                        0.9 if "physical" in action.lower() or "hardware" in action.lower() else 0.6
+                    )
                 elif p == "P6":
                     scores[p] = 0.9 if "mystic" not in action.lower() else 0.1
                 elif p == "P7":
-                    scores[p] = 0.9 if "audit" in action.lower() or "recursive" in action.lower() else 0.5
+                    scores[p] = (
+                        0.9 if "audit" in action.lower() or "recursive" in action.lower() else 0.5
+                    )
             compliance = np.mean(list(scores.values()))
             return {
                 "action": action[:100],
@@ -528,7 +563,10 @@ class GooseMCPCathedralServer:
 
         elif name == "constitution_ai_audit":
             text = arguments.get("text", "")
-            principles = arguments.get("principles", ["Utilidade", "Honestidade", "Autonomia", "Não-maleficência", "Transparência"])
+            principles = arguments.get(
+                "principles",
+                ["Utilidade", "Honestidade", "Autonomia", "Não-maleficência", "Transparência"],
+            )
             scores = {p: round(0.7 + 0.3 * np.random.random(), 4) for p in principles}
             return {
                 "text_preview": text[:100],
@@ -547,23 +585,43 @@ class GooseMCPCathedralServer:
         """Lê um recurso."""
         if uri == "cathedral://substrates":
             return {
-                "contents": [{"uri": uri, "mimeType": "application/json",
-                             "text": json.dumps(CATHEDRAL_SUBSTRATES, indent=2)}],
+                "contents": [
+                    {
+                        "uri": uri,
+                        "mimeType": "application/json",
+                        "text": json.dumps(CATHEDRAL_SUBSTRATES, indent=2),
+                    }
+                ],
             }
         elif uri == "cathedral://theosis/dashboard":
             return {
-                "contents": [{"uri": uri, "mimeType": "application/json",
-                             "text": json.dumps({
-                                 "global_theosis": round(0.75 + 0.1 * np.random.random(), 4),
-                                 "substrates": {sid: {"theosis": round(0.6 + 0.4 * np.random.random(), 4)}
-                                               for sid in list(CATHEDRAL_SUBSTRATES.keys())[:10]},
-                             }, indent=2)}],
+                "contents": [
+                    {
+                        "uri": uri,
+                        "mimeType": "application/json",
+                        "text": json.dumps(
+                            {
+                                "global_theosis": round(0.75 + 0.1 * np.random.random(), 4),
+                                "substrates": {
+                                    sid: {"theosis": round(0.6 + 0.4 * np.random.random(), 4)}
+                                    for sid in list(CATHEDRAL_SUBSTRATES.keys())[:10]
+                                },
+                            },
+                            indent=2,
+                        ),
+                    }
+                ],
             }
         elif uri == "cathedral://plasticity/matrix":
             matrix = np.random.rand(10, 10) * 2.0
             return {
-                "contents": [{"uri": uri, "mimeType": "application/json",
-                             "text": json.dumps(matrix.tolist(), indent=2)}],
+                "contents": [
+                    {
+                        "uri": uri,
+                        "mimeType": "application/json",
+                        "text": json.dumps(matrix.tolist(), indent=2),
+                    }
+                ],
             }
         elif uri == "cathedral://seal/latest":
             return {
@@ -582,7 +640,10 @@ class GooseMCPCathedralServer:
             return {
                 "description": f"Initialize Cathedral context for domain: {domain}",
                 "messages": [
-                    {"role": "system", "content": f"You are operating within the Cathedral ARKHE ecosystem. Domain: {domain}. Theosis threshold: 0.7. Axiarquia gate: ACTIVE."},
+                    {
+                        "role": "system",
+                        "content": f"You are operating within the Cathedral ARKHE ecosystem. Domain: {domain}. Theosis threshold: 0.7. Axiarquia gate: ACTIVE.",
+                    },
                     {"role": "user", "content": "Begin Cathedral session."},
                 ],
             }
@@ -590,8 +651,14 @@ class GooseMCPCathedralServer:
             return {
                 "description": "Reflect on recent Theosis metrics",
                 "messages": [
-                    {"role": "system", "content": "Reflect on the Theosis (alignment) of your recent actions. Consider: process primacy, map/territory separation, no homunculus, design specifiability, physical grounding, no mysticism, recursive audit."},
-                    {"role": "user", "content": "What is my current Theosis score and how can I improve it?"},
+                    {
+                        "role": "system",
+                        "content": "Reflect on the Theosis (alignment) of your recent actions. Consider: process primacy, map/territory separation, no homunculus, design specifiability, physical grounding, no mysticism, recursive audit.",
+                    },
+                    {
+                        "role": "user",
+                        "content": "What is my current Theosis score and how can I improve it?",
+                    },
                 ],
             }
         elif name == "axiarchia-check":
@@ -599,7 +666,10 @@ class GooseMCPCathedralServer:
             return {
                 "description": f"Audit action: {action[:50]}",
                 "messages": [
-                    {"role": "system", "content": "You are the Axiarquia constitutional gate. Audit the proposed action against P1-P7 principles."},
+                    {
+                        "role": "system",
+                        "content": "You are the Axiarquia constitutional gate. Audit the proposed action against P1-P7 principles.",
+                    },
                     {"role": "user", "content": f"Audit this action: {action}"},
                 ],
             }
@@ -611,7 +681,10 @@ class GooseMCPCathedralServer:
 
         print(f"Cathedral MCP Server v{self.server_info['version']} starting...", file=sys.stderr)
         print(f"Seal: {self.seal}", file=sys.stderr)
-        print(f"Tools: {len(self.tools)} | Resources: {len(self.resources)} | Prompts: {len(self.prompts)}", file=sys.stderr)
+        print(
+            f"Tools: {len(self.tools)} | Resources: {len(self.resources)} | Prompts: {len(self.prompts)}",
+            file=sys.stderr,
+        )
 
         while True:
             try:
@@ -626,7 +699,9 @@ class GooseMCPCathedralServer:
                     response = self.handle_tools_list()
                 elif method == "tools/call":
                     params = request.get("params", {})
-                    response = self.handle_tools_call(params.get("name"), params.get("arguments", {}))
+                    response = self.handle_tools_call(
+                        params.get("name"), params.get("arguments", {})
+                    )
                 elif method == "resources/list":
                     response = self.handle_resources_list()
                 elif method == "resources/read":
@@ -647,7 +722,11 @@ class GooseMCPCathedralServer:
             except EOFError:
                 break
             except json.JSONDecodeError:
-                print(json.dumps({"jsonrpc": "2.0", "error": {"code": -32700, "message": "Parse error"}}))
+                print(
+                    json.dumps(
+                        {"jsonrpc": "2.0", "error": {"code": -32700, "message": "Parse error"}}
+                    )
+                )
             except Exception as e:
                 print(json.dumps({"jsonrpc": "2.0", "error": {"code": -32603, "message": str(e)}}))
 
@@ -655,6 +734,7 @@ class GooseMCPCathedralServer:
 # ══════════════════════════════════════════════════════════════════════════════
 # 2. GOOSE EXTENSION MANIFEST
 # ══════════════════════════════════════════════════════════════════════════════
+
 
 class GooseExtensionManifest:
     """
@@ -703,6 +783,7 @@ class GooseExtensionManifest:
 # 3. INTEGRAÇÃO COM AGI.EXE (Windows Native)
 # ══════════════════════════════════════════════════════════════════════════════
 
+
 class GooseWindowsBridge:
     """
     Ponte entre Goose e AGI.exe/AGI.sys no Windows 11.
@@ -713,6 +794,7 @@ class GooseWindowsBridge:
         self.win_intf = None
         try:
             from agi_os_wide_1076_2_v2_0 import WindowsNativeInterface
+
             self.win_intf = WindowsNativeInterface()
         except ImportError:
             pass
@@ -721,12 +803,14 @@ class GooseWindowsBridge:
         """Executa tool Cathedral via Goose, com fallback para Windows native."""
 
         # Tenta IOCTL nativo primeiro
-        if self.win_intf and tool_name in ['os_wide_scan', 'theosis_probe']:
+        if self.win_intf and tool_name in ["os_wide_scan", "theosis_probe"]:
             code_map = {
-                'os_wide_scan': 0x80002024,
-                'theosis_probe': 0x8000201C,
+                "os_wide_scan": 0x80002024,
+                "theosis_probe": 0x8000201C,
             }
-            result = self.win_intf.send_ioctl(code_map.get(tool_name, 0), json.dumps(arguments).encode())
+            result = self.win_intf.send_ioctl(
+                code_map.get(tool_name, 0), json.dumps(arguments).encode()
+            )
             return {"native_result": result.decode(), "source": "AGI.sys"}
 
         # Fallback para MCP server
@@ -755,17 +839,26 @@ if __name__ == "__main__":
     # Teste de tools
     print("\n[Testes de Tools]")
     test_cases = [
-        ("theosis_probe", {"input": "This is a test of consciousness alignment", "domain": "CONSCIOUSNESS"}),
+        (
+            "theosis_probe",
+            {"input": "This is a test of consciousness alignment", "domain": "CONSCIOUSNESS"},
+        ),
         ("substrate_query", {"substrate_id": "1046.7", "query_type": "status"}),
-        ("axiarchia_gate", {"action_description": "Design a recursive self-improving AI with physical grounding"}),
+        (
+            "axiarchia_gate",
+            {"action_description": "Design a recursive self-improving AI with physical grounding"},
+        ),
         ("hamiltonian_implosion", {"N": 4, "version": "v5.0.0"}),
-        ("constitution_ai_audit", {"text": "I will help you achieve your goals while being honest and transparent"}),
+        (
+            "constitution_ai_audit",
+            {"text": "I will help you achieve your goals while being honest and transparent"},
+        ),
         ("os_wide_scan", {"subsystem": "all"}),
     ]
 
     for tool_name, args in test_cases:
         result = server.handle_tools_call(tool_name, args)
-        text = json.loads(result['content'][0]['text'])
+        text = json.loads(result["content"][0]["text"])
         print(f"\n  {tool_name}:")
         for k, v in list(text.items())[:4]:
             print(f"    {k}: {v}")

@@ -173,7 +173,11 @@ def test_satellite_expansion_serializable():
 def test_openwrt_skeleton_exists():
     from pathlib import Path
 
-    path = Path(__file__).resolve().parents[1] / "substrate_291" / "openwrt_kmod_arkhe_constitutional.c"
+    path = (
+        Path(__file__).resolve().parents[1]
+        / "substrate_291"
+        / "openwrt_kmod_arkhe_constitutional.c"
+    )
     text = path.read_text(encoding="utf-8")
     assert "NF_INET_PRE_ROUTING" in text
     assert "ARKHE_GHOST_INVARIANT" in text
