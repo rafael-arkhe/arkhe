@@ -26,6 +26,11 @@ on:
       - "**/lean-toolchain"
       - "**/lake-manifest.json"
       - "**/*.lean"
+      - "zeno_params.json"
+      - "zeno_params.h"
+      - "zeno_veto.c"
+      - "coherence.h"
+      - "tools/scripts/sync_zeno_params.py"
       - ".github/workflows/lean-matrix.yml"
       - "tools/scripts/check_lean_ci_coverage.py"
   pull_request:
@@ -36,6 +41,11 @@ on:
       - "**/lean-toolchain"
       - "**/lake-manifest.json"
       - "**/*.lean"
+      - "zeno_params.json"
+      - "zeno_params.h"
+      - "zeno_veto.c"
+      - "coherence.h"
+      - "tools/scripts/sync_zeno_params.py"
       - ".github/workflows/lean-matrix.yml"
       - "tools/scripts/check_lean_ci_coverage.py"
   workflow_dispatch:
@@ -152,3 +162,24 @@ jobs:
         run: |
           set -euo pipefail
           lake build
+
+  zeno-drift-gate:
+    name: Zeno manifest drift gate & C unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Verify C and Lean Zeno parameter parity against zeno_params.json
+        run: |
+          set -euo pipefail
+          python3 tools/scripts/sync_zeno_params.py --check
+
+      - name: Compile and run zeno_veto.c unit tests
+        run: |
+          set -euo pipefail
+          gcc -std=c99 -Wall -Wextra -Werror -DZENO_UNIT_TEST zeno_veto.c -lm -o /tmp/zeno_veto_test
+          /tmp/zeno_veto_test

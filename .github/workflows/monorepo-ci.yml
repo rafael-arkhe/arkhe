@@ -33,6 +33,7 @@ jobs:
       root-rust: ${{ steps.filter.outputs.root-rust }}
       arkhe-test: ${{ steps.filter.outputs.arkhe-test }}
       root-python: ${{ steps.filter.outputs.root-python }}
+      zeno-c-tests: ${{ steps.filter.outputs.zeno-c-tests }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -59,6 +60,7 @@ jobs:
           root_rust=false
           arkhe_test=false
           root_python=false
+          zeno_c_tests=false
 
           if [[ "$EVENT_NAME" == "workflow_dispatch" && "${RUN_ALL:-true}" == "true" ]]; then
             arkhe_crypto=true
@@ -69,6 +71,7 @@ jobs:
             root_rust=true
             arkhe_test=true
             root_python=true
+            zeno_c_tests=true
           else
             if [[ "$EVENT_NAME" == "pull_request" ]]; then
               git fetch --no-tags --depth=1 origin "$BASE_REF" 2>/dev/null || true
@@ -160,6 +163,19 @@ jobs:
               if [[ "$file" != */* && "$file" == *.py ]]; then
                 root_python=true
               fi
+
+              case "$file" in
+                zeno_params.json|\
+                zeno_params.h|\
+                zeno_veto.c|\
+                coherence.h|\
+                lean-llm-agi/ZenoParams.lean|\
+                lean-llm-agi/Percolation.lean|\
+                tools/scripts/sync_zeno_params.py|\
+                .github/workflows/zeno-c-tests.yml)
+                  zeno_c_tests=true
+                  ;;
+              esac
             done <<< "$changed_files"
           fi
 
@@ -172,6 +188,7 @@ jobs:
             echo "root-rust=${root_rust}"
             echo "arkhe-test=${arkhe_test}"
             echo "root-python=${root_python}"
+            echo "zeno-c-tests=${zeno_c_tests}"
           } >> "$GITHUB_OUTPUT"
 
           echo "Component flags:"
@@ -183,6 +200,7 @@ jobs:
           echo "  root-rust=${root_rust}"
           echo "  arkhe-test=${arkhe_test}"
           echo "  root-python=${root_python}"
+          echo "  zeno-c-tests=${zeno_c_tests}"
 
   workspace-hygiene:
     name: Workspace hygiene & root-only workflows
@@ -245,6 +263,12 @@ jobs:
     if: needs.changes.outputs.root-python == 'true'
     uses: ./.github/workflows/root-python-tests.yml
 
+  zeno-c-tests:
+    name: Zeno C Unit Tests & Drift Gate
+    needs: changes
+    if: needs.changes.outputs.zeno-c-tests == 'true'
+    uses: ./.github/workflows/zeno-c-tests.yml
+
   ptbr-governance:
     name: pt-BR Governance & i18n Audit
     uses: ./.github/workflows/reusable-ptbr-guard.yml
@@ -269,6 +293,7 @@ jobs:
       - root-rust
       - arkhe-test
       - root-python
+      - zeno-c-tests
     env:
       RES_CHANGES: ${{ needs.changes.result }}
       RES_WORKSPACE_HYGIENE: ${{ needs.workspace-hygiene.result }}
@@ -281,6 +306,7 @@ jobs:
       RES_ROOT_RUST: ${{ needs.root-rust.result }}
       RES_ARKHE_TEST: ${{ needs.arkhe-test.result }}
       RES_ROOT_PYTHON: ${{ needs.root-python.result }}
+      RES_ZENO_C_TESTS: ${{ needs.zeno-c-tests.result }}
     steps:
       - name: Evaluate aggregated CI status
         run: |
@@ -320,6 +346,7 @@ jobs:
           check_optional "root-rust" "$RES_ROOT_RUST"
           check_optional "arkhe-test" "$RES_ARKHE_TEST"
           check_optional "root-python" "$RES_ROOT_PYTHON"
+          check_optional "zeno-c-tests" "$RES_ZENO_C_TESTS"
 
           if [[ "$failed" -ne 0 ]]; then
             echo "CI Gate FAILED."
