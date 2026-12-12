@@ -27,15 +27,36 @@ use arkhe_verify::gguf::{
 use arkhe_verify::sanitize::{sanitize_gguf_reader_with_limits, SanitizeLimits};
 use arkhe_verify::{
     blake3_bytes, blake3_hex, build_demo_ovb_bundle, build_ovb_bundle, build_sarif_report,
-    tamper_ovb_receipt_byte, verify_attestation, verify_ovb_bundle,
+    pack_ovb_bundle, tamper_ovb_receipt_byte, verify_attestation, verify_ovb_bundle,
     verify_ovb_bundle_with_trust_root, verify_witness_quorum, LocalMlDsa65Signer, OvbArtifactSpec,
     OvbBundleSpec, OvbPolicySpec, OvbReceiptSpec, OvbSigner, OvbVerificationReport,
-    SarifBundleOutcome, TrustRoot, WitnessJson,
+    SarifBundleOutcome, TrustRoot, WitnessJson, BLAKE3_LEN,
 };
 
 const EXIT_OK: u8 = 0;
 const EXIT_FAIL: u8 = 1;
 const EXIT_INPUT: u8 = 2;
+
+/// Cabeçalho mínimo válido de módulo WebAssembly (`\0asm` v1) usado quando
+/// nenhum módulo WASM customizado é fornecido ao empacotar `.ovb`.
+const DEFAULT_OVB_WASM_HEADER: &[u8] = &[0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00];
+
+/// Política CBOR canônica padrão (RFC 8949 §4.2) equivalente a:
+/// `{ "version": 2, "require_mmr": true, "max_receipts": 256, "offline_only": true, "require_blake3": true, "require_mldsa65": true }`.
+const DEFAULT_OVB_POLICY_CBOR: &[u8] = &[
+    0xa6, // map(6)
+    0x67, b'v', b'e', b'r', b's', b'i', b'o', b'n', 0x02, // "version": 2
+    0x6b, b'r', b'e', b'q', b'u', b'i', b'r', b'e', b'_', b'm', b'm', b'r',
+    0xf5, // "require_mmr": true
+    0x6c, b'm', b'a', b'x', b'_', b'r', b'e', b'c', b'e', b'i', b'p', b't', b's', 0x19, 0x01,
+    0x00, // "max_receipts": 256
+    0x6c, b'o', b'f', b'f', b'l', b'i', b'n', b'e', b'_', b'o', b'n', b'l', b'y',
+    0xf5, // "offline_only": true
+    0x6e, b'r', b'e', b'q', b'u', b'i', b'r', b'e', b'_', b'b', b'l', b'a', b'k', b'e', b'3',
+    0xf5, // "require_blake3": true
+    0x6f, b'r', b'e', b'q', b'u', b'i', b'r', b'e', b'_', b'm', b'l', b'd', b's', b'a', b'6', b'5',
+    0xf5, // "require_mldsa65": true
+];
 
 #[derive(Parser, Debug)]
 #[command(name = "arkhe", version)]
@@ -590,6 +611,12 @@ fn run(command: Commands, locale: Locale) -> Result<ExitCode> {
             receipts,
             seed,
         ),
+        Commands::PackOvb {
+            artifacts,
+            signing_key,
+            policy,
+            output,
+        } => run_pack_ovb(&artifacts, &signing_key, policy.as_deref(), &output),
         Commands::TamperOvb {
             input,
             output,
@@ -762,6 +789,73 @@ fn run(command: Commands, locale: Locale) -> Result<ExitCode> {
             Ok(ExitCode::from(EXIT_OK))
         }
     }
+}
+
+fn run_pack_ovb(
+    artifacts: &[PathBuf],
+    signing_key: &Path,
+    policy: Option<&Path>,
+    output: &Path,
+) -> Result<ExitCode> {
+    let sk_bytes = fs::read(signing_key).with_context(|| {
+        format!(
+            "não foi possível ler a chave de assinatura `{}`",
+            signing_key.display()
+        )
+    })?;
+
+    let policy_owned: Vec<u8> = match policy {
+        Some(path) => fs::read(path)
+            .with_context(|| format!("não foi possível ler a política `{}`", path.display()))?,
+        None => DEFAULT_OVB_POLICY_CBOR.to_vec(),
+    };
+
+    let mut receipt_storage: Vec<(String, u64, [u8; BLAKE3_LEN])> =
+        Vec::with_capacity(artifacts.len());
+    for (idx, artifact_path) in artifacts.iter().enumerate() {
+        let data = fs::read(artifact_path).with_context(|| {
+            format!(
+                "não foi possível ler o artefato `{}`",
+                artifact_path.display()
+            )
+        })?;
+        let digest = blake3_bytes(&data);
+        let receipt_id = format!("AFIR-{:02}", idx + 1);
+        receipt_storage.push((receipt_id, data.len() as u64, digest));
+    }
+
+    let receipt_refs: Vec<(&str, &str, u64, &str, [u8; BLAKE3_LEN])> = receipt_storage
+        .iter()
+        .map(|(id, size, digest)| (id.as_str(), "artifact.attestation", *size, "BYTES", *digest))
+        .collect();
+
+    let bytes = pack_ovb_bundle(
+        &sk_bytes,
+        &receipt_refs,
+        &policy_owned,
+        DEFAULT_OVB_WASM_HEADER,
+    )
+    .map_err(|e| anyhow::anyhow!("falha ao empacotar .ovb: {e}"))?;
+
+    fs::write(output, &bytes)
+        .with_context(|| format!("não foi possível gravar o pacote `{}`", output.display()))?;
+
+    let report = verify_ovb_bundle(&bytes);
+    println!(
+        "Pacote .ovb empacotado: {} ({} bytes, {} recibos, {}/{} passos verificados)",
+        output.display(),
+        bytes.len(),
+        report.metadata.receipt_count,
+        report.passed_checks,
+        report.total_checks
+    );
+    if let Some(id) = &report.metadata.bundle_id {
+        println!("Bundle ID: blake3:{id}");
+    }
+    if let Some(root) = &report.metadata.mmr_root {
+        println!("Raiz MMR:  mmr:{root}");
+    }
+    Ok(ExitCode::from(if report.ok { EXIT_OK } else { EXIT_FAIL }))
 }
 
 #[derive(Debug, Deserialize)]
@@ -1218,11 +1312,21 @@ fn run_verify_ovb_batch(args: &VerifyOvbArgs, default_verbose: bool) -> Result<E
         .iter()
         .filter(|e| e.report.as_ref().is_some_and(|r| r.ok))
         .count();
+    let any_io_error = entries.iter().any(|e| e.io_error.is_some());
     let total = entries.len();
     let failed = total - passed;
     let all_ok = failed == 0 && total > 0;
 
     match format {
+        OutputFormat::Json if args.json && args.format != OutputFormat::Json => {
+            for entry in entries {
+                if let Some(report) = entry.report {
+                    println!("{}", serde_json::to_string(&report)?);
+                } else if let Some(io_err) = entry.io_error {
+                    eprintln!("arkhe: {io_err}");
+                }
+            }
+        }
         OutputFormat::Json => {
             let batch = BatchReportJson {
                 ok: all_ok,
@@ -1278,7 +1382,14 @@ fn run_verify_ovb_batch(args: &VerifyOvbArgs, default_verbose: bool) -> Result<E
         }
     }
 
-    Ok(ExitCode::from(if all_ok { EXIT_OK } else { EXIT_FAIL }))
+    let exit_code = if any_io_error {
+        EXIT_INPUT
+    } else if all_ok {
+        EXIT_OK
+    } else {
+        EXIT_FAIL
+    };
+    Ok(ExitCode::from(exit_code))
 }
 
 fn run_inspect_ovb(bundle: &Path, json: bool) -> Result<ExitCode> {
