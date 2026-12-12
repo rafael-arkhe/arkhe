@@ -1,5 +1,5 @@
 import { cva, type VariantProps } from 'class-variance-authority';
-import type * as React from 'react';
+import * as React from 'react';
 
 import { cn } from '../../lib/cn';
 
@@ -45,13 +45,55 @@ export function CardHeader({ className, ...props }: React.ComponentPropsWithRef<
   return <div data-slot="card-header" className={cn('mb-3 space-y-1', className)} {...props} />;
 }
 
-export type HeadingTag = 'h2' | 'h3' | 'h4' | 'h5' | 'h6';
+export type HeadingLevel = 1 | 2 | 3 | 4 | 5 | 6;
+
+export type HeadingTag = 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6';
+
+const HEADING_TAGS: Record<HeadingLevel, HeadingTag> = {
+  1: 'h1',
+  2: 'h2',
+  3: 'h3',
+  4: 'h4',
+  5: 'h5',
+  6: 'h6',
+};
+
+export const HeadingLevelContext = React.createContext<HeadingLevel | null>(null);
+
+export interface HeadingLevelProviderProps {
+  children: React.ReactNode;
+  /**
+   * Nível de cabeçalho explícito para cartões descendentes (`1`–`6`).
+   * Quando omitido, incrementa o nível pai (limitado a `6`) ou usa `2` na raiz.
+   */
+  level?: HeadingLevel;
+}
+
+export function HeadingLevelProvider({ children, level }: HeadingLevelProviderProps) {
+  const parentLevel = React.useContext(HeadingLevelContext);
+  const resolvedLevel: HeadingLevel =
+    level ?? (parentLevel === null ? 2 : (Math.min(6, parentLevel + 1) as HeadingLevel));
+
+  return (
+    <HeadingLevelContext.Provider value={resolvedLevel}>{children}</HeadingLevelContext.Provider>
+  );
+}
+
+/**
+ * Retorna o nível de cabeçalho ativo do `HeadingLevelProvider` mais próximo, ou
+ * `null` quando usado fora de um provedor (fallback seguro para testes isolados).
+ */
+export function useHeadingLevel(): HeadingLevel | null {
+  return React.useContext(HeadingLevelContext);
+}
 
 export type CardTitleProps = React.ComponentPropsWithRef<'h3'> & {
   as?: HeadingTag;
 };
 
-export function CardTitle({ as: Tag = 'h3', className, ...props }: CardTitleProps) {
+export function CardTitle({ as, className, ...props }: CardTitleProps) {
+  const contextLevel = useHeadingLevel();
+  const Tag: HeadingTag = as ?? (contextLevel ? HEADING_TAGS[contextLevel] : 'h3');
   return (
     <Tag
       data-slot="card-title"

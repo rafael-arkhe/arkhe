@@ -20,6 +20,14 @@ export type VerificationErrorCategory =
   | 'verify-insufficient-quorum'
   | 'verify-unknown';
 
+export type OvbErrorCategory =
+  | 'ovb-file-empty'
+  | 'ovb-file-too-large'
+  | 'ovb-invalid-archive'
+  | 'ovb-read-failed'
+  | 'ovb-tamper-failed'
+  | 'ovb-unknown';
+
 export type GgufErrorCategory =
   | 'gguf-file-not-found'
   | 'gguf-permission-denied'
@@ -40,6 +48,7 @@ export type UpdateErrorCategory =
 export type ErrorCategory =
   | WasmErrorCategory
   | VerificationErrorCategory
+  | OvbErrorCategory
   | GgufErrorCategory
   | UpdateErrorCategory;
 
@@ -185,6 +194,95 @@ export function mapVerificationError(
     category: 'verify-unknown',
     summary: catalog.errors.verification.unknown.summary,
     hint: catalog.errors.verification.unknown.hint,
+    rawDetail,
+  };
+}
+
+export function mapOvbError(
+  error: unknown,
+  catalog: MessageCatalog = PT_BR,
+): MappedError<OvbErrorCategory> {
+  const rawDetail = normalizeRawError(error, catalog);
+  const lower = rawDetail.toLowerCase();
+
+  if (
+    lower.includes('empty file') ||
+    lower.includes('0 bytes') ||
+    lower.includes('arquivo vazio') ||
+    lower.includes('ficheiro vazio') ||
+    lower.includes('está vazio')
+  ) {
+    return {
+      category: 'ovb-file-empty',
+      summary: catalog.errors.ovb.fileEmpty.summary,
+      hint: catalog.errors.ovb.fileEmpty.hint,
+      rawDetail,
+    };
+  }
+
+  if (
+    lower.includes('file too large') ||
+    lower.includes('32 mb') ||
+    lower.includes('exceeds') ||
+    lower.includes('excede o limite')
+  ) {
+    return {
+      category: 'ovb-file-too-large',
+      summary: catalog.errors.ovb.fileTooLarge.summary,
+      hint: catalog.errors.ovb.fileTooLarge.hint,
+      rawDetail,
+    };
+  }
+
+  if (lower.includes('tamper') || lower.includes('adulterar')) {
+    return {
+      category: 'ovb-tamper-failed',
+      summary: catalog.errors.ovb.tamperFailed.summary,
+      hint: catalog.errors.ovb.tamperFailed.hint,
+      rawDetail,
+    };
+  }
+
+  if (
+    lower.includes('zip') ||
+    lower.includes('central directory') ||
+    lower.includes('archive') ||
+    lower.includes('cbor') ||
+    lower.includes('manifest') ||
+    lower.includes('corrupt') ||
+    lower.includes('corrompid') ||
+    lower.includes('invalid .ovb') ||
+    lower.includes('not a valid .ovb') ||
+    lower.includes('magic')
+  ) {
+    return {
+      category: 'ovb-invalid-archive',
+      summary: catalog.errors.ovb.invalidArchive.summary,
+      hint: catalog.errors.ovb.invalidArchive.hint,
+      rawDetail,
+    };
+  }
+
+  if (
+    lower.includes('notreadable') ||
+    lower.includes('failed to read') ||
+    lower.includes('could not read') ||
+    lower.includes('não foi possível ler') ||
+    lower.includes('arraybuffer') ||
+    lower.includes('permission denied')
+  ) {
+    return {
+      category: 'ovb-read-failed',
+      summary: catalog.errors.ovb.readFailed.summary,
+      hint: catalog.errors.ovb.readFailed.hint,
+      rawDetail,
+    };
+  }
+
+  return {
+    category: 'ovb-unknown',
+    summary: catalog.errors.ovb.unknown.summary,
+    hint: catalog.errors.ovb.unknown.hint,
     rawDetail,
   };
 }

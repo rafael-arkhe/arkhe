@@ -13,6 +13,57 @@
     ];
 
     let instanceCounter = 0;
+    const controllerRegistry = new WeakMap();
+    const registeredControllers = [];
+
+    const ALERT_PRESETS = {
+        alphaCritical: [
+            {
+                gt: 0.95,
+                key: 'alpha:veto',
+                message: function (val) {
+                    return 'Alerta crítico: α em ' + Number(val).toFixed(3) + ' — VETO ativado (interruptor de emergência).';
+                },
+            },
+            {
+                gt: 0.85,
+                key: 'alpha:escalate',
+                message: function (val) {
+                    return 'Alerta crítico: α em ' + Number(val).toFixed(3) + ' — estado ESCALAR.';
+                },
+            },
+            {
+                gt: 0.70,
+                key: 'alpha:critical',
+                message: function (val) {
+                    return 'Alerta crítico: α em ' + Number(val).toFixed(3) + ' — estado CRÍTICO.';
+                },
+            },
+        ],
+    };
+
+    /**
+     * Populates a DOM element with text nodes and <span lang="..."> elements
+     * without using innerHTML (WCAG 2.2 SC 3.1.2 / Technique H58).
+     */
+    function renderLangSegments(el, segments) {
+        if (!el) return;
+        el.textContent = '';
+        if (!Array.isArray(segments)) return;
+        for (let i = 0; i < segments.length; i++) {
+            const seg = segments[i];
+            if (typeof seg === 'string') {
+                el.appendChild(document.createTextNode(seg));
+            } else if (seg && typeof seg.text === 'string') {
+                const span = document.createElement('span');
+                if (seg.lang) {
+                    span.setAttribute('lang', seg.lang);
+                }
+                span.textContent = seg.text;
+                el.appendChild(span);
+            }
+        }
+    }
 
     function resolveElement(target) {
         if (!target) return null;
@@ -152,17 +203,26 @@
      * - Polite status & assertive alert live-region announcements
      */
     function createController(options) {
-        const opts = options || {};
+        const opts = Object.assign({}, options || {});
+        const container = resolveElement(opts.container);
+
+        if (container && controllerRegistry.has(container)) {
+            const existing = controllerRegistry.get(container);
+            if (options && typeof existing.configure === 'function') {
+                existing.configure(options);
+            }
+            return existing;
+        }
+
         instanceCounter += 1;
         const uid = 'arkhe-a11y-' + instanceCounter;
 
-        const container = resolveElement(opts.container);
         const intervals = Array.isArray(opts.intervals) && opts.intervals.length
             ? opts.intervals
             : DEFAULT_INTERVALS;
 
         const defaultIntervalMs = Number(opts.defaultIntervalMs) || 2000;
-        const manageP5 = Boolean(opts.manageP5);
+        let manageP5 = Boolean(opts.manageP5);
         const runInitialPoll = opts.runInitialPoll !== false;
 
         let activeIntervalMs = defaultIntervalMs;
@@ -170,6 +230,7 @@
         let p5Adapter = opts.p5Adapter || null;
         let lastUpdateTime = formatClock();
         let destroyed = false;
+        let initialPollExecuted = false;
 
         const reducedMotion = watchReducedMotion(function (matches) {
             if (matches) {
@@ -507,10 +568,80 @@
         }
 
         if (runInitialPoll && typeof opts.onPoll === 'function') {
+            initialPollExecuted = true;
             executePoll(false);
         }
 
-        return {
+        function evaluateThresholdRule(value, rule) {
+            if (!rule || typeof rule !== 'object') return false;
+            if (typeof rule.test === 'function') {
+                return Boolean(rule.test(value));
+            }
+            const num = Number(value);
+            if (!Number.isFinite(num)) return false;
+            if (typeof rule.gt === 'number' && !(num > rule.gt)) return false;
+            if (typeof rule.gte === 'number' && !(num >= rule.gte)) return false;
+            if (typeof rule.lt === 'number' && !(num < rule.lt)) return false;
+            if (typeof rule.lte === 'number' && !(num <= rule.lte)) return false;
+            return (
+                typeof rule.gt === 'number' ||
+                typeof rule.gte === 'number' ||
+                typeof rule.lt === 'number' ||
+                typeof rule.lte === 'number'
+            );
+        }
+
+        function announceThresholdAlert(value, rules) {
+            if (!Array.isArray(rules) || rules.length === 0) {
+                return false;
+            }
+            for (let i = 0; i < rules.length; i++) {
+                const rule = rules[i];
+                if (evaluateThresholdRule(value, rule)) {
+                    const msg = typeof rule.message === 'function'
+                        ? rule.message(value, rule)
+                        : rule.message;
+                    return announcer.announceAlert(msg, rule.key);
+                }
+            }
+            announcer.clearAlert();
+            return false;
+        }
+
+        function configure(nextOpts) {
+            if (!nextOpts || typeof nextOpts !== 'object' || destroyed) return;
+            let pollAttached = false;
+            if (typeof nextOpts.onPoll === 'function') {
+                opts.onPoll = nextOpts.onPoll;
+                pollAttached = true;
+            }
+            if (typeof nextOpts.onManualRefresh === 'function') {
+                opts.onManualRefresh = nextOpts.onManualRefresh;
+            }
+            if (typeof nextOpts.onPauseChange === 'function') {
+                opts.onPauseChange = nextOpts.onPauseChange;
+            }
+            if (typeof nextOpts.manageP5 === 'boolean') {
+                manageP5 = nextOpts.manageP5;
+            }
+            if (nextOpts.p5Adapter) {
+                attachP5(nextOpts.p5Adapter);
+            }
+            if (typeof nextOpts.defaultIntervalMs === 'number' && Number.isFinite(nextOpts.defaultIntervalMs) && nextOpts.defaultIntervalMs > 0) {
+                activeIntervalMs = nextOpts.defaultIntervalMs;
+                syncUI();
+            }
+            if (!paused && pollAttached) {
+                startPollTimer();
+            }
+            const shouldRunInitial = nextOpts.runInitialPoll !== false;
+            if (pollAttached && shouldRunInitial && !initialPollExecuted) {
+                initialPollExecuted = true;
+                executePoll(false);
+            }
+        }
+
+        const controller = {
             pause: function (reason) { setPaused(true, reason || 'api', true); },
             resume: function (reason) { setPaused(false, reason || 'api', true); },
             toggle: function () { setPaused(!paused, 'toggle', true); },
@@ -519,21 +650,139 @@
             isPaused: function () { return paused; },
             getIntervalMs: function () { return activeIntervalMs; },
             attachP5: attachP5,
+            configure: configure,
             announceStatus: announcer.announceStatus,
             announceAlert: announcer.announceAlert,
+            announceThresholdAlert: announceThresholdAlert,
             clearAlert: announcer.clearAlert,
             destroy: function () {
                 destroyed = true;
                 clearPollTimer();
                 reducedMotion.unwatch();
+                if (container) {
+                    controllerRegistry.delete(container);
+                    delete container.dataset.a11yInitialized;
+                }
+                const idx = registeredControllers.indexOf(controller);
+                if (idx !== -1) {
+                    registeredControllers.splice(idx, 1);
+                }
             },
         };
+
+        if (container) {
+            container.dataset.a11yInitialized = 'true';
+            controllerRegistry.set(container, controller);
+        }
+        registeredControllers.push(controller);
+
+        return controller;
+    }
+
+    function readDatasetOptions(el) {
+        const ds = el && el.dataset ? el.dataset : {};
+        const parsed = {};
+        if (ds.a11yStatus) {
+            parsed.statusLiveEl = ds.a11yStatus;
+        } else if (el) {
+            parsed.statusLiveEl = el.querySelector('[role="status"]') || document.getElementById('a11y-status-live');
+        }
+        if (ds.a11yAlert) {
+            parsed.alertLiveEl = ds.a11yAlert;
+        } else if (el) {
+            parsed.alertLiveEl = el.querySelector('[role="alert"]') || document.getElementById('a11y-alert-live');
+        }
+        if (ds.a11yInterval) {
+            const ms = Number(ds.a11yInterval);
+            if (Number.isFinite(ms) && ms > 0) {
+                parsed.defaultIntervalMs = ms;
+            }
+        }
+        if (ds.a11yManageP5 === 'true') {
+            parsed.manageP5 = true;
+        }
+        if (ds.a11yStartPaused === 'true') {
+            parsed.startPaused = true;
+        }
+        if (ds.a11yToggleId) {
+            parsed.toggleButtonId = ds.a11yToggleId;
+        }
+        if (ds.a11ySelectId) {
+            parsed.selectId = ds.a11ySelectId;
+        }
+        if (ds.a11yRefreshId) {
+            parsed.refreshButtonId = ds.a11yRefreshId;
+        }
+        return parsed;
+    }
+
+    /**
+     * Scans [data-a11y-bar] containers and initializes controllers once per element.
+     * Safe to call multiple times; subsequent calls with options configure existing instances.
+     */
+    function bootstrap(options) {
+        if (typeof document === 'undefined') return [];
+        const opts = options && typeof options === 'object' ? options : null;
+        const root = (opts && opts.root) || document;
+        let elements = [];
+
+        if (opts && opts.container) {
+            const target = resolveElement(opts.container);
+            if (target) elements = [target];
+        } else if (root && typeof root.querySelectorAll === 'function') {
+            elements = Array.prototype.slice.call(root.querySelectorAll('[data-a11y-bar]'));
+        }
+
+        const results = [];
+        for (let i = 0; i < elements.length; i++) {
+            const el = elements[i];
+            if (controllerRegistry.has(el)) {
+                const existing = controllerRegistry.get(el);
+                if (opts) {
+                    existing.configure(opts);
+                }
+                results.push(existing);
+            } else {
+                const merged = Object.assign(
+                    readDatasetOptions(el),
+                    opts || {},
+                    { container: el }
+                );
+                results.push(createController(merged));
+            }
+        }
+        return results;
+    }
+
+    function getController(target) {
+        if (target) {
+            const el = resolveElement(target);
+            if (el && controllerRegistry.has(el)) {
+                return controllerRegistry.get(el);
+            }
+            return null;
+        }
+        return registeredControllers.length > 0 ? registeredControllers[0] : null;
     }
 
     global.ArkheDashboardA11y = {
         createController: createController,
         createLiveAnnouncer: createLiveAnnouncer,
         watchReducedMotion: watchReducedMotion,
+        renderLangSegments: renderLangSegments,
+        bootstrap: bootstrap,
+        getController: getController,
+        ALERT_PRESETS: ALERT_PRESETS,
         DEFAULT_INTERVALS: DEFAULT_INTERVALS,
     };
+
+    if (typeof document !== 'undefined') {
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', function () {
+                bootstrap();
+            });
+        } else {
+            bootstrap();
+        }
+    }
 })(typeof window !== 'undefined' ? window : globalThis);

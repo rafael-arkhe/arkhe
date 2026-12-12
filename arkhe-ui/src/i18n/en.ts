@@ -8,6 +8,7 @@
 import type { MessageCatalog } from './types';
 
 export const EN: MessageCatalog = {
+  documentTitle: 'Arkhe — Attestation verification',
   shell: {
     brand: 'ARKHE // OS',
     modeToggle: {
@@ -68,6 +69,11 @@ export const EN: MessageCatalog = {
     },
   },
   app: {
+    documentTitles: {
+      ovb: 'Offline Verification (.ovb) — Arkhe',
+      legacy: 'Legacy JSON attestation — Arkhe',
+      error: 'Unexpected error — Arkhe',
+    },
     shell: {
       runtimeBrowser: 'WebAssembly Engine',
       runtimeDesktop: 'Desktop app',
@@ -263,9 +269,12 @@ export const EN: MessageCatalog = {
       reloadButton: 'Reload application',
     },
     ovb: {
+      skipToMain: 'Skip to main content',
       navAriaLabel: 'Verification modes',
       topbarShieldTitle: 'Offline cryptographic verification',
       navVerifier: 'Offline Verifier',
+      navTamperLab: 'Tamper Lab',
+      navLegacyJson: 'Legacy JSON',
       navSwitchMode: 'Switch Mode',
       title: 'Arkhe Offline Verification',
       subtitle: 'Local cryptographic verification on your device with zero server calls.',
@@ -277,6 +286,10 @@ export const EN: MessageCatalog = {
       switchToOvb: 'Back to .ovb verifier',
       bundleCardTitle: 'Offline Verification Bundle (.ovb)',
       bundleFormatTag: 'v2 format · local-first',
+      sampleBadge: 'Sample bundle',
+      sampleNotice: (bundleName: string) =>
+        `Viewing preloaded sample bundle (${bundleName}). Upload your own .ovb file to audit production data.`,
+      sampleUploadButton: 'Upload your .ovb',
       dropHint: 'Drag another .ovb file here or use the controls on the side',
       receiptsUnit: 'receipts',
       reverifyButton: 'Re-verify bundle',
@@ -349,18 +362,60 @@ export const EN: MessageCatalog = {
       phaseFailed: 'failed',
       phaseRejected: 'rejected',
       phaseAfirReceipts: (receiptCount: number) => `8. AFiR Receipts (${receiptCount})`,
-      tamperTitle: 'Tamper Test',
-      tamperDescription:
-        'Modifies 1 byte in receipt #04 in memory to verify immediate local tamper detection.',
+      tamperTitle: 'Tamper Lab',
+      tamperDescription: (receiptNumber: string) =>
+        `Injects a deterministic 1-byte modification into receipt #${receiptNumber} in memory to demonstrate immediate tamper detection by the local verifier.`,
+      tamperReceiptSelectLabel: 'Target receipt',
+      tamperEmptyReceipts:
+        'This bundle contains no AFiR receipts to tamper with. Load a bundle with at least one receipt to run a 1-byte tamper simulation.',
+      tamperLabBundleSummaryLabel: 'Active bundle in memory',
       tamperReceiptLabel: (receiptNumber: string) => `receipt #${receiptNumber}`,
       tamperByteAltered: ' (1 byte modified)',
       tamperFailedError: 'Could not tamper with the target receipt in this bundle.',
       tamperButton: 'Simulate 1-byte change',
       restoreButton: 'Restore original bundle',
+      restoreDemoButton: 'Restore demo bundle',
+      multiFileNotice: (loadedName: string, ignoredCount: number) =>
+        `Loaded ${loadedName}. ${ignoredCount} ${
+          ignoredCount === 1 ? 'extra file was' : 'extra files were'
+        } ignored because only one .ovb bundle can be verified at a time.`,
+      errorDetailsAriaLabel: 'Technical details — .ovb verification',
       metadataTitle: 'Cryptographic Metadata',
       metadataBundleId: 'Bundle ID',
       metadataAlgorithm: 'Algorithm',
       metadataMmrRoot: 'MMR Root',
+      metadataComputedMmrRoot: 'Computed MMR Root',
+      metadataComputedMmrMismatch: 'mismatch',
+      metadataWasmDigest: 'Runtime Digest',
+      metadataPolicyDigest: 'Policy Digest',
+      metadataFormatVersion: 'Format Version',
+      metadataReceiptCount: 'Receipt Count',
+      metadataArchiveBytes: 'Archive Size',
+      metadataReceipts: 'Receipts',
+      metadataReceiptsVerified: (count: number) => `${count} verified`,
+      openTamperLabLink: 'Test tamper detection in Tamper Lab →',
+      expandAllButton: 'Expand all',
+      collapseAllButton: 'Collapse all',
+      copyJsonButton: 'Copy JSON',
+      copyJsonCopied: 'Copied',
+      exportJsonButton: 'Export JSON',
+      jsonCopiedAnnouncement: 'Verification report JSON copied to clipboard.',
+      jsonExportedAnnouncement: (filename: string) =>
+        `Exported verification report as ${filename}.`,
+      copyFailedAnnouncement: 'Could not copy value to clipboard.',
+      checkPassed: 'passed',
+      checkFailed: 'failed',
+      noChecksInPhase: 'No individual checks reported for this phase.',
+      receiptsSectionSummary: (shown: number, total: number) =>
+        `Showing ${shown} of ${total} receipts`,
+      receiptsFailedOnlyLabel: 'Failed only',
+      receiptsAllPassedEmpty: 'All receipts passed verification.',
+      receiptExpectedLabel: 'Expected',
+      receiptActualLabel: 'Actual',
+      copyDigestAriaLabel: (label: string) => `Copy ${label}`,
+      copiedAnnouncement: (label: string) => `${label} copied to clipboard.`,
+      revealFullValueAriaLabel: (label: string) => `Reveal full ${label}`,
+      hideFullValueAriaLabel: (label: string) => `Hide full ${label}`,
       invalidFileError: 'Select a valid .ovb or .zip file (max 32 MB).',
       legacySubtitle: 'SHA-256 · Ed25519 · RFC 6962 · Quorum',
     },
@@ -409,6 +464,29 @@ export const EN: MessageCatalog = {
     importErrors: {
       fileTooLarge: (fileName: string) => `File "${fileName}" exceeds the 5 MB limit.`,
       readFailed: (fileName: string) => `Could not read file "${fileName}".`,
+    },
+    picker: {
+      profileLabel: 'Trust root profile',
+      builtInBadge: 'Built-in · Read-only',
+      customBadge: 'Custom',
+      importButton: 'Import .json',
+      exportButton: 'Export .json',
+      renameButton: 'Rename',
+      deleteButton: 'Delete',
+      saveAsProfileButton: 'Save as profile',
+      updateProfileButton: 'Update profile',
+      saveButton: 'Save',
+      cancelButton: 'Cancel',
+      profileNameLabel: 'Profile name',
+      profileNamePlaceholder: 'e.g. Audit Team Keys',
+      validatingKeys: 'Validating keys…',
+      validKeysCount: (count: number) =>
+        count === 1 ? '1 valid Ed25519 key' : `${count} valid Ed25519 keys`,
+      invalidTrustRoot: 'Invalid trust root',
+      importValidationFailed: 'The imported file is not a valid Ed25519 trust root.',
+      emptyNameError: 'Enter a name for the profile.',
+      dropzoneSavePrompt: (suggestedName: string) =>
+        `Trust root loaded from "${suggestedName}". Save it locally to reuse across sessions.`,
     },
   },
   errors: {
@@ -461,6 +539,32 @@ export const EN: MessageCatalog = {
       unknown: {
         summary: 'Attestation verification could not be completed.',
         hint: 'Check the entered data or inspect the technical details below.',
+      },
+    },
+    ovb: {
+      fileEmpty: {
+        summary: 'The selected .ovb file is empty.',
+        hint: 'Select a non-empty .ovb or .zip archive (max 32 MB), or restore the demo bundle to test verification.',
+      },
+      fileTooLarge: {
+        summary: 'The selected .ovb file exceeds the 32 MB size limit.',
+        hint: 'Choose a smaller .ovb or .zip archive (up to 32 MB), or restore the demo bundle to test verification.',
+      },
+      invalidArchive: {
+        summary: 'The uploaded file is not a valid .ovb bundle.',
+        hint: 'Confirm the file is an unmodified .ovb or .zip archive (max 32 MB), or restore the demo bundle to test verification.',
+      },
+      readFailed: {
+        summary: 'Could not read the selected .ovb file.',
+        hint: 'Check file read permissions and try loading the file again, or restore the demo bundle.',
+      },
+      tamperFailed: {
+        summary: 'Could not simulate tampering on this .ovb bundle.',
+        hint: 'Ensure the bundle contains valid AFiR receipts, or restore the demo bundle to test tamper detection.',
+      },
+      unknown: {
+        summary: 'Could not verify the .ovb bundle.',
+        hint: 'Inspect the technical details below, load another .ovb file, or restore the demo bundle.',
       },
     },
     gguf: {

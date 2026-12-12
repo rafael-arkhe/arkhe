@@ -1,13 +1,58 @@
-//! §2.1 — `verify_sha256`: SHA-256 e a conferência contra um digest declarado.
+//! §2.1 — `verify_sha256` e `verify_blake3`: SHA-256, BLAKE3 e conferência contra digests declarados.
 
-pub use crate::blake3_hash::{
-    blake3_bytes, blake3_hex, verify_blake3_digest, verify_blake3_inner, BLAKE3_LEN,
-};
 pub use arkhe_verify_primitives::hash::{sha256_bytes, sha256_hex, Sha256Hasher, SHA256_LEN};
+use subtle::ConstantTimeEq;
 
-use crate::encoding::decode_fixed_hex;
+use crate::encoding::{decode_fixed_hex, encode_hex};
 use crate::error::VerifyError;
 
+/// Tamanho do digest BLAKE3, em bytes.
+pub const BLAKE3_LEN: usize = 32;
+
+/// Calcula o digest BLAKE3 de 32 bytes de `data`.
+#[must_use]
+pub fn blake3_bytes(data: &[u8]) -> [u8; BLAKE3_LEN] {
+    *blake3::hash(data).as_bytes()
+}
+
+/// Calcula o digest BLAKE3 de `data` em hex minúsculo.
+#[must_use]
+pub fn blake3_hex(data: &[u8]) -> String {
+    encode_hex(&blake3_bytes(data))
+}
+
+/// Calcula um digest BLAKE3 com separação de domínio sobre `domain || data`.
+#[must_use]
+pub fn blake3_domain(domain: &[u8], data: &[u8]) -> [u8; BLAKE3_LEN] {
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(domain);
+    hasher.update(data);
+    *hasher.finalize().as_bytes()
+}
+
+/// Compara dois digests de 32 bytes em tempo constante.
+#[must_use]
+pub fn ct_eq_digest(a: &[u8; BLAKE3_LEN], b: &[u8; BLAKE3_LEN]) -> bool {
+    bool::from(a.ct_eq(b))
+}
+
+/// Confere um digest BLAKE3 já calculado contra `expected_hex` em tempo constante.
+pub fn verify_blake3_digest(
+    digest: &[u8; BLAKE3_LEN],
+    expected_hex: &str,
+) -> Result<(), VerifyError> {
+    let expected = decode_fixed_hex::<BLAKE3_LEN>(expected_hex)?;
+    if ct_eq_digest(digest, &expected) {
+        Ok(())
+    } else {
+        Err(VerifyError::DigestMismatch)
+    }
+}
+
+/// Confere `BLAKE3(data)` contra `expected_hex` em tempo constante.
+pub fn verify_blake3_inner(data: &[u8], expected_hex: &str) -> Result<(), VerifyError> {
+    verify_blake3_digest(&blake3_bytes(data), expected_hex)
+}
 /// Confere `SHA-256(data)` contra `expected_hex`.
 ///
 /// A comparação dos digests é feita com `==`, que **não** é tempo constante.
@@ -133,5 +178,20 @@ mod tests {
             }
             assert_eq!(hasher.finalize_hex(), expected, "chunk_size={chunk_size}");
         }
+    }
+
+    #[test]
+    fn blake3_empty_known_answer() {
+        assert_eq!(
+            blake3_hex(b""),
+            "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262"
+        );
+    }
+
+    #[test]
+    fn blake3_verify_accepts_matching_and_rejects_mismatch() {
+        let digest = blake3_hex(b"arkhe-ovb-v2");
+        assert!(verify_blake3_inner(b"arkhe-ovb-v2", &digest).is_ok());
+        assert!(verify_blake3_inner(b"arkhe-ovb-v3", &digest).is_err());
     }
 }
