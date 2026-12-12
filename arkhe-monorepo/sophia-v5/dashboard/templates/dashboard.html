@@ -90,7 +90,7 @@
   </main>
 
   <script src="/shared/dashboard_a11y_controls.js"></script>
-  <script>
+  <script nonce="{{ csp_nonce }}">
     const I18N = {
       globalCoherence: "Coerência global",
       decoherence: "τ decoerência",
@@ -113,11 +113,37 @@
       updatedPrefix: "atualizado "
     };
     const $ = (id) => document.getElementById(id);
-    const fmt = (x) => (Number(x).toFixed ? Number(x).toFixed(4) : x);
+    const safeText = (val, fallback = "-") => {
+      if (val === null || val === undefined || val === "") return fallback;
+      return String(val);
+    };
+    const fmt = (x) => {
+      if (x === null || x === undefined) return "-";
+      const n = Number(x);
+      return Number.isFinite(n) ? n.toFixed(4) : String(x);
+    };
     const TS_ANNOUNCE_INTERVAL_MS = 30000;
     let lastHealthState = null;
     let lastTsAnnounceAt = 0;
     let sophiaA11yController = null;
+
+    function createMetricRow(label, value, valueClassName) {
+      const row = document.createElement("div");
+      row.className = "metric";
+      const span = document.createElement("span");
+      span.textContent = safeText(label);
+      const b = document.createElement("b");
+      if (valueClassName) b.className = valueClassName;
+      b.textContent = safeText(value);
+      row.append(span, b);
+      return row;
+    }
+
+    function createEmptyNote(text) {
+      const em = document.createElement("em");
+      em.textContent = safeText(text, "");
+      return em;
+    }
 
     function setHealthState(state, className) {
       if (state === lastHealthState) return;
@@ -143,21 +169,32 @@
         `<em>${I18N.noData}</em>`;
     }
     function renderVision(v) {
-      let nodes = "";
-      if (v && v.detections && v.detections.length) {
+      const nodes = [createMetricRow(I18N.source, safeText(v && v.camera_path))];
+      if (v && Array.isArray(v.detections) && v.detections.length) {
         for (const d of v.detections) {
-          nodes += `<div class="metric"><span>${d.label}</span>` +
-                   `<b>${(d.confidence*100).toFixed(0)}%</b></div>`;
+          const conf = Number(d && d.confidence);
+          const pct = Number.isFinite(conf) ? `${(conf * 100).toFixed(0)}%` : "-";
+          nodes.push(createMetricRow(safeText(d && d.label), pct));
         }
-      } else { nodes = `<em>${I18N.noDetections}</em>`; }
-      $("vision").innerHTML = `<div class="metric"><span>${I18N.source}</span><b>${v?.camera_path||"-"}</b></div>` + nodes;
+      } else {
+        nodes.push(createEmptyNote(I18N.noDetections));
+      }
+      $("vision").replaceChildren(...nodes);
     }
     function renderSecurity(s) {
-      let alerts = "";
-      if (s && s.alerts && s.alerts.length) {
-        for (const a of s.alerts.slice(-5)) alerts += `<li><b>!</b> ${a}</li>`;
-        const latestAlert = String(s.alerts[s.alerts.length - 1]);
-        const alertSignature = s.alerts.slice(-5).map(String).join("|");
+      const ul = document.createElement("ul");
+      ul.className = "log";
+      if (s && Array.isArray(s.alerts) && s.alerts.length) {
+        const recent = s.alerts.slice(-5);
+        for (const a of recent) {
+          const li = document.createElement("li");
+          const bang = document.createElement("b");
+          bang.textContent = "!";
+          li.append(bang, document.createTextNode(" " + safeText(a)));
+          ul.appendChild(li);
+        }
+        const latestAlert = safeText(s.alerts[s.alerts.length - 1]);
+        const alertSignature = recent.map((a) => safeText(a)).join("|");
         if (sophiaA11yController) {
           sophiaA11yController.announceAlert(
             `${I18N.alertPrefix} ${latestAlert}`,
@@ -168,7 +205,9 @@
           if (alertEl) alertEl.textContent = `${I18N.alertPrefix} ${latestAlert}`;
         }
       } else {
-        alerts = `<li>${I18N.noAlerts}</li>`;
+        const li = document.createElement("li");
+        li.textContent = I18N.noAlerts;
+        ul.appendChild(li);
         if (sophiaA11yController) {
           sophiaA11yController.clearAlert();
         }
