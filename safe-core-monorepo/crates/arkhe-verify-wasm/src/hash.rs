@@ -179,4 +179,19 @@ mod tests {
             assert_eq!(hasher.finalize_hex(), expected, "chunk_size={chunk_size}");
         }
     }
+
+    #[test]
+    fn blake3_empty_known_answer() {
+        assert_eq!(
+            blake3_hex(b""),
+            "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262"
+        );
+    }
+
+    #[test]
+    fn blake3_verify_accepts_matching_and_rejects_mismatch() {
+        let digest = blake3_hex(b"arkhe-ovb-v2");
+        assert!(verify_blake3_inner(b"arkhe-ovb-v2", &digest).is_ok());
+        assert!(verify_blake3_inner(b"arkhe-ovb-v3", &digest).is_err());
+    }
 }

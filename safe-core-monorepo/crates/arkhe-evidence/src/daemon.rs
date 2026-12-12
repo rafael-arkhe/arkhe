@@ -27,7 +27,7 @@ use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader as TokioBufReader};
 use tokio::net::{UnixListener, UnixStream};
-use tokio::sync::{oneshot, Mutex};
+use tokio::sync::{oneshot, Mutex, RwLock};
 
 use crate::chain::{ChainError, EvidenceRecord, GENESIS_HASH};
 use crate::mmr::{
@@ -277,11 +277,17 @@ impl EvidentialAnchor for MemoryWitnessAnchor {
     }
 }
 
+struct FileAnchorState {
+    initialized: bool,
+    latest: Option<SignedCheckpoint>,
+    file: Option<File>,
+}
+
 /// Persistent file-backed external witness anchor (append-only JSON-lines).
 pub struct FileWitnessAnchor {
     path: PathBuf,
     pinned_public_key_hex: String,
-    lock: Mutex<()>,
+    state: Mutex<FileAnchorState>,
 }
 
 impl FileWitnessAnchor {
@@ -289,28 +295,48 @@ impl FileWitnessAnchor {
         Self {
             path: path.into(),
             pinned_public_key_hex: pinned_public_key_hex.into(),
-            lock: Mutex::new(()),
+            state: Mutex::new(FileAnchorState {
+                initialized: false,
+                latest: None,
+                file: None,
+            }),
         }
     }
 
-    fn read_all_sync(&self) -> Result<Vec<SignedCheckpoint>, EvidenceClientError> {
-        if !self.path.exists() {
-            return Ok(Vec::new());
+    async fn ensure_initialized(
+        &self,
+        state: &mut FileAnchorState,
+    ) -> Result<(), EvidenceClientError> {
+        if state.initialized {
+            return Ok(());
         }
-        let file = File::open(&self.path).map_err(|e| EvidenceClientError::Io(e.to_string()))?;
-        let reader = BufReader::new(file);
-        let mut out = Vec::new();
-        for line in reader.lines() {
-            let line = line.map_err(|e| EvidenceClientError::Io(e.to_string()))?;
-            if line.trim().is_empty() {
-                continue;
-            }
-            let cp: SignedCheckpoint = serde_json::from_str(&line)
-                .map_err(|e| EvidenceClientError::Serialization(e.to_string()))?;
-            out.push(cp);
-        }
-        Ok(out)
+        let path = self.path.clone();
+        let mut existing = tokio::task::spawn_blocking(move || read_all_checkpoints_sync(&path))
+            .await
+            .map_err(|e| EvidenceClientError::Io(format!("anchor init task failed: {e}")))??;
+        state.latest = existing.pop();
+        state.initialized = true;
+        Ok(())
     }
+}
+
+fn read_all_checkpoints_sync(path: &Path) -> Result<Vec<SignedCheckpoint>, EvidenceClientError> {
+    if !path.exists() {
+        return Ok(Vec::new());
+    }
+    let file = File::open(path).map_err(|e| EvidenceClientError::Io(e.to_string()))?;
+    let reader = BufReader::new(file);
+    let mut out = Vec::new();
+    for line in reader.lines() {
+        let line = line.map_err(|e| EvidenceClientError::Io(e.to_string()))?;
+        if line.trim().is_empty() {
+            continue;
+        }
+        let cp: SignedCheckpoint = serde_json::from_str(&line)
+            .map_err(|e| EvidenceClientError::Serialization(e.to_string()))?;
+        out.push(cp);
+    }
+    Ok(out)
 }
 
 #[async_trait]
@@ -325,10 +351,18 @@ impl EvidentialAnchor for FileWitnessAnchor {
                 PROFILE_ID, checkpoint.profile
             )));
         }
-        checkpoint.verify_signature(&self.pinned_public_key_hex)?;
-        let _guard = self.lock.lock().await;
-        let existing = self.read_all_sync()?;
-        if let Some(prev) = existing.last() {
+        let cp_for_verify = checkpoint.clone();
+        let pinned_pk = self.pinned_public_key_hex.clone();
+        tokio::task::spawn_blocking(move || cp_for_verify.verify_signature(&pinned_pk))
+            .await
+            .map_err(|e| {
+                EvidenceClientError::Io(format!("signature verification task failed: {e}"))
+            })??;
+
+        let mut state = self.state.lock().await;
+        self.ensure_initialized(&mut state).await?;
+
+        if let Some(prev) = state.latest.as_ref() {
             if checkpoint.tree_size < prev.tree_size {
                 return Err(EvidenceClientError::AnchorMismatch(format!(
                     "checkpoint tree_size regressed ({} < {})",
@@ -343,34 +377,34 @@ impl EvidentialAnchor for FileWitnessAnchor {
                 ));
             }
         }
-        if let Some(parent) = self.path.parent() {
-            if !parent.as_os_str().is_empty() {
-                std::fs::create_dir_all(parent)
-                    .map_err(|e| EvidenceClientError::Io(e.to_string()))?;
-            }
-        }
-        let mut file = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .mode(0o600)
-            .open(&self.path)
-            .map_err(|e| EvidenceClientError::Io(e.to_string()))?;
         let line = serde_json::to_string(checkpoint)
             .map_err(|e| EvidenceClientError::Serialization(e.to_string()))?;
-        writeln!(file, "{line}").map_err(|e| EvidenceClientError::Io(e.to_string()))?;
-        file.sync_all()
-            .map_err(|e| EvidenceClientError::Io(e.to_string()))?;
+        let path = self.path.clone();
+        let existing_file = state.file.take();
+        let (file_opt, write_res) = tokio::task::spawn_blocking(move || {
+            append_line_with_handle(&path, existing_file, &line)
+        })
+        .await
+        .map_err(|e| EvidenceClientError::Io(format!("anchor write task failed: {e}")))?;
+        state.file = file_opt;
+        write_res.map_err(|e| EvidenceClientError::Io(e.to_string()))?;
+
+        state.latest = Some(checkpoint.clone());
         Ok(())
     }
 
     async fn latest_checkpoint(&self) -> Result<Option<SignedCheckpoint>, EvidenceClientError> {
-        let _guard = self.lock.lock().await;
-        Ok(self.read_all_sync()?.pop())
+        let mut state = self.state.lock().await;
+        self.ensure_initialized(&mut state).await?;
+        Ok(state.latest.clone())
     }
 
     async fn all_checkpoints(&self) -> Result<Vec<SignedCheckpoint>, EvidenceClientError> {
-        let _guard = self.lock.lock().await;
-        self.read_all_sync()
+        let _state = self.state.lock().await;
+        let path = self.path.clone();
+        tokio::task::spawn_blocking(move || read_all_checkpoints_sync(&path))
+            .await
+            .map_err(|e| EvidenceClientError::Io(format!("anchor read task failed: {e}")))?
     }
 }
 
@@ -595,20 +629,25 @@ fn prepare_socket_dir(socket_path: &Path) -> Result<(), EvidenceClientError> {
     Ok(())
 }
 
-struct DaemonState {
-    wal_path: PathBuf,
+struct DaemonReadState {
     records: Vec<EvidenceRecord>,
     mmr: Mmr,
     public_key_hex: String,
-    signing_key: MlDsa65PrivateKey,
     latest_checkpoint: Option<SignedCheckpoint>,
     anchor_every: u64,
+}
+
+struct WalWriter {
+    wal_path: PathBuf,
+    file: Option<File>,
 }
 
 /// Isolated evidential daemon owning the persistent WAL, `AKG-MMR-v2` MMR, and
 /// `ML-DSA-65` signing key.
 pub struct EvidentialDaemon {
-    state: Arc<Mutex<DaemonState>>,
+    state: Arc<RwLock<DaemonReadState>>,
+    write_lock: Arc<Mutex<WalWriter>>,
+    signing_key: Arc<MlDsa65PrivateKey>,
     anchor: Arc<dyn EvidentialAnchor>,
 }
 
@@ -644,22 +683,25 @@ impl EvidentialDaemon {
         let (public_key_hex, sk) = load_signing_keypair(key_path.as_ref())?;
 
         Ok(Self {
-            state: Arc::new(Mutex::new(DaemonState {
-                wal_path,
+            state: Arc::new(RwLock::new(DaemonReadState {
                 records,
                 mmr,
                 public_key_hex,
-                signing_key: sk,
                 latest_checkpoint: None,
                 anchor_every: anchor_every.max(1),
             })),
+            write_lock: Arc::new(Mutex::new(WalWriter {
+                wal_path,
+                file: None,
+            })),
+            signing_key: Arc::new(sk),
             anchor,
         })
     }
 
     async fn hydrate_latest_checkpoint(&self) -> Result<(), EvidenceClientError> {
         if let Some(cp) = self.anchor.latest_checkpoint().await? {
-            let mut state = self.state.lock().await;
+            let mut state = self.state.write().await;
             cp.verify_signature(&state.public_key_hex)?;
             state.latest_checkpoint = Some(cp);
         }
@@ -669,9 +711,22 @@ impl EvidentialDaemon {
     async fn handle_request(&self, req: DaemonRequest) -> DaemonResponse {
         match req {
             DaemonRequest::Append { payload, timestamp } => {
-                let mut state = self.state.lock().await;
-                let index = state.records.len() as u64;
-                let prev_hash = state.records.last().map(|r| r.hash).unwrap_or(GENESIS_HASH);
+                // Serialize writes and anchoring without blocking concurrent read RPCs.
+                let mut writer = self.write_lock.lock().await;
+
+                let (index, prev_hash, mut next_mmr, public_key_hex, anchor_every) = {
+                    let state = self.state.read().await;
+                    let idx = state.records.len() as u64;
+                    let prev = state.records.last().map(|r| r.hash).unwrap_or(GENESIS_HASH);
+                    (
+                        idx,
+                        prev,
+                        state.mmr.clone(),
+                        state.public_key_hex.clone(),
+                        state.anchor_every,
+                    )
+                };
+
                 let record = EvidenceRecord::build(index, payload, timestamp, prev_hash);
 
                 let line = match serde_json::to_string(&record) {
@@ -679,9 +734,7 @@ impl EvidentialDaemon {
                     Err(e) => return DaemonResponse::Err(format!("serialize error: {e}")),
                 };
 
-                let mut next_mmr = state.mmr.clone();
                 next_mmr.append_bytes(&record.mmr_leaf_bytes());
-
                 let tree_size = next_mmr.leaf_count();
                 let mmr_root = next_mmr.root();
                 let inclusion_proof = match next_mmr.generate_proof(index as usize) {
@@ -709,10 +762,18 @@ impl EvidentialDaemon {
                     &record.hash,
                     timestamp,
                 );
-                let sig = match state.signing_key.sign(&msg, ML_DSA_65_CTX) {
-                    Ok(s) => s,
-                    Err(e) => {
+                let signing_key = Arc::clone(&self.signing_key);
+                let sig = match tokio::task::spawn_blocking(move || {
+                    signing_key.sign(&msg, ML_DSA_65_CTX)
+                })
+                .await
+                {
+                    Ok(Ok(s)) => s,
+                    Ok(Err(e)) => {
                         return DaemonResponse::Err(format!("ML-DSA-65 sign failed: {e}"));
+                    }
+                    Err(e) => {
+                        return DaemonResponse::Err(format!("ML-DSA-65 sign task failed: {e}"));
                     }
                 };
 
@@ -722,24 +783,43 @@ impl EvidentialDaemon {
                     mmr_root_hex: hex::encode(mmr_root),
                     latest_record_hash_hex: hex::encode(record.hash),
                     timestamp,
-                    public_key_hex: state.public_key_hex.clone(),
+                    public_key_hex,
                     signature_hex: hex::encode(sig),
                 };
 
-                let should_anchor = tree_size % state.anchor_every == 0;
+                let should_anchor = tree_size % anchor_every == 0;
                 if should_anchor {
                     if let Err(e) = self.anchor.anchor_checkpoint(&checkpoint).await {
                         return DaemonResponse::Err(format!("anchor failed: {e}"));
                     }
                 }
 
-                if let Err(e) = append_wal_line(&state.wal_path, &line) {
-                    return DaemonResponse::Err(format!("wal write failed: {e}"));
+                // Persist to WAL (append + fsync) on a blocking thread before mutating memory.
+                let wal_path = writer.wal_path.clone();
+                let existing_file = writer.file.take();
+                let wal_res = tokio::task::spawn_blocking(move || {
+                    append_line_with_handle(&wal_path, existing_file, &line)
+                })
+                .await;
+                match wal_res {
+                    Ok((file_opt, Ok(()))) => {
+                        writer.file = file_opt;
+                    }
+                    Ok((file_opt, Err(e))) => {
+                        writer.file = file_opt;
+                        return DaemonResponse::Err(format!("wal write failed: {e}"));
+                    }
+                    Err(e) => {
+                        return DaemonResponse::Err(format!("wal write task failed: {e}"));
+                    }
                 }
 
-                state.mmr = next_mmr;
-                state.records.push(record.clone());
-                state.latest_checkpoint = Some(checkpoint.clone());
+                {
+                    let mut state = self.state.write().await;
+                    state.mmr = next_mmr;
+                    state.records.push(record.clone());
+                    state.latest_checkpoint = Some(checkpoint.clone());
+                }
 
                 DaemonResponse::Receipt(Box::new(EvidentialReceipt {
                     profile,
@@ -752,31 +832,31 @@ impl EvidentialDaemon {
                 }))
             }
             DaemonRequest::Len => {
-                let state = self.state.lock().await;
+                let state = self.state.read().await;
                 DaemonResponse::Len(state.records.len())
             }
             DaemonRequest::RecordAt { index } => {
-                let state = self.state.lock().await;
+                let state = self.state.read().await;
                 DaemonResponse::Record(state.records.get(index as usize).cloned())
             }
             DaemonRequest::AllRecords => {
-                let state = self.state.lock().await;
+                let state = self.state.read().await;
                 DaemonResponse::Records(state.records.clone())
             }
             DaemonRequest::LatestHash => {
-                let state = self.state.lock().await;
+                let state = self.state.read().await;
                 let h = state.records.last().map(|r| r.hash).unwrap_or(GENESIS_HASH);
                 DaemonResponse::Hash(hex::encode(h))
             }
             DaemonRequest::LatestCheckpoint => {
-                let state = self.state.lock().await;
+                let state = self.state.read().await;
                 DaemonResponse::Checkpoint(state.latest_checkpoint.clone())
             }
             DaemonRequest::ConsistencyProof {
                 first_size,
                 second_size,
             } => {
-                let state = self.state.lock().await;
+                let state = self.state.read().await;
                 let total = state.mmr.leaf_count();
                 if first_size > second_size || second_size > total {
                     return DaemonResponse::Err(format!(
@@ -800,7 +880,7 @@ impl EvidentialDaemon {
                 }
             }
             DaemonRequest::PublicKeyHex => {
-                let state = self.state.lock().await;
+                let state = self.state.read().await;
                 DaemonResponse::PublicKeyHex(state.public_key_hex.clone())
             }
         }
@@ -857,20 +937,39 @@ impl EvidentialDaemon {
     }
 }
 
-fn append_wal_line(path: &Path, line: &str) -> Result<(), std::io::Error> {
-    if let Some(parent) = path.parent() {
-        if !parent.as_os_str().is_empty() {
-            std::fs::create_dir_all(parent)?;
+fn append_line_with_handle(
+    path: &Path,
+    file: Option<File>,
+    line: &str,
+) -> (Option<File>, Result<(), std::io::Error>) {
+    let mut file = match file {
+        Some(f) => f,
+        None => {
+            if let Some(parent) = path.parent() {
+                if !parent.as_os_str().is_empty() {
+                    if let Err(e) = std::fs::create_dir_all(parent) {
+                        return (None, Err(e));
+                    }
+                }
+            }
+            match OpenOptions::new()
+                .create(true)
+                .append(true)
+                .mode(0o600)
+                .open(path)
+            {
+                Ok(f) => f,
+                Err(e) => return (None, Err(e)),
+            }
         }
+    };
+    if let Err(e) = writeln!(file, "{line}") {
+        return (Some(file), Err(e));
     }
-    let mut file = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .mode(0o600)
-        .open(path)?;
-    writeln!(file, "{line}")?;
-    file.sync_all()?;
-    Ok(())
+    if let Err(e) = file.sync_all() {
+        return (Some(file), Err(e));
+    }
+    (Some(file), Ok(()))
 }
 
 async fn handle_connection(

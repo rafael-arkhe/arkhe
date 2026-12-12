@@ -639,7 +639,7 @@ end Fx
 
 /-- The ERC-20-NoInflation spec always carries a non-empty check list. -/
 theorem erc20_spec_nonempty : 0 < ERC20_SPEC.checks.size := by
-  native_decide
+  decide
 
 /-- STOP halts the executing frame. -/
 theorem step_stop_halts (ctx : TxContext) (st : ExecutionState)

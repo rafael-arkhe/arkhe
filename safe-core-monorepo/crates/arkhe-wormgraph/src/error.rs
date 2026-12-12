@@ -64,7 +64,7 @@ pub enum WormGraphError {
         reason: String,
     },
 
-    /// Falha ao gerar ou verificar uma prova `AKG-MMR-v2`.
-    #[error("erro na Merkle Mountain Range (AKG-MMR-v2): {0}")]
+    /// Falha ao gerar ou verificar uma prova MMR (`AKG-MMR-v2`).
+    #[error("erro de prova MMR: {0}")]
     Mmr(#[from] arkhe_mmr::MmrError),
 }

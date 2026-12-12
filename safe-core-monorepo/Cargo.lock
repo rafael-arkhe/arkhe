@@ -647,8 +647,8 @@ dependencies = [
 name = "arkhe-verify-primitives"
 version = "0.1.0"
 dependencies = [
+ "arkhe-pqc-core",
  "ed25519-dalek",
- "fips204",
  "hex",
  "sha2 0.10.9",
 ]

@@ -44,7 +44,7 @@ def test_short_step_smoke_finite_metrics_and_trends(mod, grad_key, mode):
     assert hist["aborted"] is False, f"Unexpected abort: {hist['abort_reason']}"
     assert len(hist["S"]) == 18
 
-    for metric_name in ("S", "P", "V", "F", "eff_rank", "loss", grad_key):
+    for metric_name in ("S", "P", "V", "F", "eff_rank", "loss", grad_key, "weight_norm"):
         arr = np.asarray(hist[metric_name], dtype=np.float64)
         assert arr.shape == (18,), f"Unexpected length for {metric_name}"
         assert np.all(np.isfinite(arr)), f"Non-finite values in {metric_name}"
@@ -121,7 +121,9 @@ def test_cli_emits_valid_canonical_evidence_bundle(tmp_path, script, expected_ve
     assert bundle["script_version"] == expected_version
     assert len(bundle["steps"]) == 5
     assert bundle["nostr_event"]["kind"] == 39000
-    assert (
-        bundle["nostr_event"]["content"]["accumulator_hash"]
-        == bundle["final_accumulator_hash"]
-    )
+    assert len(bundle["nostr_event"]["pubkey"]) == 64
+    assert len(bundle["nostr_event"]["id"]) == 64
+    assert len(bundle["nostr_event"]["sig"]) == 128
+    nostr_content = rsi_evidence.parse_nostr_content(bundle["nostr_event"])
+    assert nostr_content["accumulator_hash"] == bundle["final_accumulator_hash"]
+    assert len(nostr_content["bundle_header_digest"]) == 64
