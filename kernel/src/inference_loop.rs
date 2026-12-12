@@ -2,9 +2,8 @@
 // ARKHE Inference Loop — Kernel Module
 // ============================================================================
 
-
-use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use alloc::vec::Vec;
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 pub type BlockCallback = fn(block_data: &[u8], block_number: u64);
 
@@ -61,12 +60,26 @@ impl FpsCounter {
     }
 
     pub fn average_ns(&self) -> u64 {
-        if self.count == 0 { 0 } else { self.total / self.count as u64 }
+        if self.count == 0 {
+            0
+        } else {
+            self.total / self.count as u64
+        }
     }
 
     pub fn current_fps(&self) -> f64 {
         let avg = self.average_ns() as f64;
-        if avg > 0.0 { 1_000_000_000.0 / avg } else { 0.0 }
+        if avg > 0.0 {
+            1_000_000_000.0 / avg
+        } else {
+            0.0
+        }
+    }
+}
+
+impl Default for FpsCounter {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -90,7 +103,11 @@ pub struct InferenceStats {
 impl InferenceLoop {
     pub fn new(target_fps: u32, inference_mode: u8) -> Self {
         Self {
-            config: InferenceConfig { target_fps, inference_mode, ..InferenceConfig::default() },
+            config: InferenceConfig {
+                target_fps,
+                inference_mode,
+                ..InferenceConfig::default()
+            },
             running: AtomicBool::new(false),
             block_counter: AtomicU64::new(0),
             fps_counter: FpsCounter::new(),

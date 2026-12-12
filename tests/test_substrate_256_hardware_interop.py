@@ -1,8 +1,12 @@
 from pathlib import Path
 
-from substrate_256 import HardwareDevice, HardwareValidationLab, Substrate255ImageBuilder, SubstrateRegistry
-from substrate_266 import ArkheMultiArchBuilder, SUPPORTED_TARGETS, build_all_arch
-
+from substrate_256 import (
+    HardwareDevice,
+    HardwareValidationLab,
+    Substrate255ImageBuilder,
+    SubstrateRegistry,
+)
+from substrate_266 import SUPPORTED_TARGETS, ArkheMultiArchBuilder, build_all_arch
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -15,7 +19,9 @@ def test_hardware_validation_plan_defaults_and_results():
     assert len(plan["canonical_seal"]) == 64
 
     compliance = {"P1": True, "P3": True, "P6": True, "P7": True, "P8": True}
-    result = lab.record_result("rpi5-lab-01", "arkhe-core-26-arm64.img", True, True, True, compliance, duration_ms=45000)
+    result = lab.record_result(
+        "rpi5-lab-01", "arkhe-core-26-arm64.img", True, True, True, compliance, duration_ms=45000
+    )
     assert result.boot_verified is True
     assert len(result.canonical_seal) == 64
 
@@ -27,8 +33,12 @@ def test_hardware_validation_plan_defaults_and_results():
 
 def test_hardware_validation_registers_enterprise_devices():
     lab = HardwareValidationLab(devices=[])
-    lab.register_device(HardwareDevice("loong-lab-01", "generic-loongarch64", "loongarch64", "none", False))
-    lab.register_device(HardwareDevice("z-lab-01", "ibm-z-mainframe", "s390x", "2.0", True, secure_boot=True))
+    lab.register_device(
+        HardwareDevice("loong-lab-01", "generic-loongarch64", "loongarch64", "none", False)
+    )
+    lab.register_device(
+        HardwareDevice("z-lab-01", "ibm-z-mainframe", "s390x", "2.0", True, secure_boot=True)
+    )
     plan = lab.generate_validation_plan()
     architectures = {device["architecture"] for device in plan["required_devices"]}
     assert architectures == {"loongarch64", "s390x"}
@@ -65,8 +75,13 @@ def test_enterprise_architectures_in_multi_arch_and_manifest(tmp_path):
 
     manifest = build_all_arch(["loongarch64", "s390x"], tmp_path)
     assert manifest["targets"] == ["loongarch64", "s390x"]
-    assert manifest["reports"]["loongarch64"]["architecture_profile"]["target_device"] == "generic-loongarch64"
-    assert manifest["reports"]["s390x"]["architecture_profile"]["target_device"] == "ibm-z-mainframe"
+    assert (
+        manifest["reports"]["loongarch64"]["architecture_profile"]["target_device"]
+        == "generic-loongarch64"
+    )
+    assert (
+        manifest["reports"]["s390x"]["architecture_profile"]["target_device"] == "ibm-z-mainframe"
+    )
 
     multi = ArkheMultiArchBuilder.__new__(ArkheMultiArchBuilder)
     assert "loongarch64" in multi.ARCHITECTURE_PROFILES

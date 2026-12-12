@@ -1,15 +1,13 @@
-import pytest
 import math
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src" / "arkhe"))
 
-from l_m.luciferase_node import LuciferaseNode, LuciferaseMesh
+from l_m.luciferase_node import LuciferaseMesh, LuciferaseNode
 
 
 class TestLuciferaseNode:
-
     def test_rate_zero_without_atp(self):
         node = LuciferaseNode("test", atp_conc_mM=0.0)
         assert node.rate() == 0.0
@@ -86,9 +84,16 @@ class TestLuciferaseNode:
         node = LuciferaseNode("test")
         status = node.get_status()
         required = [
-            "node_id", "phi_c", "photon_flux", "rate_uM_s",
-            "quantum_yield", "total_photons_emitted", "flash_count",
-            "atp_mM", "luciferin_mM", "canonical_invariants",
+            "node_id",
+            "phi_c",
+            "photon_flux",
+            "rate_uM_s",
+            "quantum_yield",
+            "total_photons_emitted",
+            "flash_count",
+            "atp_mM",
+            "luciferin_mM",
+            "canonical_invariants",
         ]
         for field in required:
             assert field in status
@@ -116,7 +121,6 @@ class TestLuciferaseNode:
 
 
 class TestLuciferaseMesh:
-
     def test_register_node(self):
         mesh = LuciferaseMesh()
         node = LuciferaseNode("N1")
@@ -143,7 +147,9 @@ class TestLuciferaseMesh:
     def test_broadcast_skips_weak_nodes(self):
         mesh = LuciferaseMesh()
         mesh.register_node(LuciferaseNode("N1", atp_conc_mM=5.0))
-        mesh.register_node(LuciferaseNode("N2", quantum_yield=0.3, luciferin_conc_mM=0.01, atp_conc_mM=0.01))
+        mesh.register_node(
+            LuciferaseNode("N2", quantum_yield=0.3, luciferin_conc_mM=0.01, atp_conc_mM=0.01)
+        )
         mesh.connect_nodes("N1", "N2")
         detections = mesh.broadcast_pulse("N1")
         assert len(detections) == 0
@@ -159,7 +165,6 @@ class TestLuciferaseMesh:
 
 
 class TestCanonicalInvariants327:
-
     def test_ghost_value(self):
         node = LuciferaseNode("test")
         assert abs(node.GHOST - math.sqrt(3) / 3) < 1e-9

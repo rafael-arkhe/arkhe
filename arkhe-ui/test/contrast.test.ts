@@ -403,7 +403,7 @@ describe('contraste WCAG', () => {
       }
 
       // Auditoria sob pedido: ARKHE_CONTRAST_REPORT=1 npx vitest run test/contrast.test.ts
-      if (process.env['ARKHE_CONTRAST_REPORT']) {
+      if (process.env.ARKHE_CONTRAST_REPORT) {
         console.log(`\n[${theme.name}] ${ALL_PAIRS.length} pares medidos\n${measured.join('\n')}`);
       }
 

@@ -1,15 +1,18 @@
-import pytest
+import os
+import sys
+
 import numpy as np
-import sys, os
+
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from rsi_autonomous_1092 import (
-    Lean4CompilerSandbox, DockerSandbox, TemporalChainAnchor,
+    DockerSandbox,
+    Lean4CompilerSandbox,
     RSIAutonomousCycle,
+    TemporalChainAnchor,
 )
 
 
 class TestLean4CompilerSandbox:
-
     def test_init(self):
         sbox = Lean4CompilerSandbox()
         assert sbox.lean_cmd == "lean"
@@ -24,7 +27,7 @@ class TestLean4CompilerSandbox:
 
     def test_compile_returns_lean_not_found_when_unavailable(self, monkeypatch):
         sbox = Lean4CompilerSandbox(lean_cmd="nonexistent_lean_xyz")
-        monkeypatch.setattr(sbox, '_check_lean_available', lambda: False)
+        monkeypatch.setattr(sbox, "_check_lean_available", lambda: False)
         result = sbox.compile("theorem t : True := by trivial")
         assert result["status"] == "LEAN_NOT_FOUND"
         assert result["success"] is False
@@ -51,7 +54,6 @@ class TestLean4CompilerSandbox:
 
 
 class TestDockerSandbox:
-
     def test_init(self):
         ds = DockerSandbox()
         assert ds.image == "python:3.12-slim"
@@ -67,7 +69,7 @@ class TestDockerSandbox:
 
     def test_execute_returns_docker_not_available_when_no_docker(self, monkeypatch):
         ds = DockerSandbox()
-        monkeypatch.setattr(ds, '_docker_available', lambda: False)
+        monkeypatch.setattr(ds, "_docker_available", lambda: False)
         result = ds.execute("print('hello')", language="python")
         assert result["status"] == "DOCKER_NOT_AVAILABLE"
         assert result["success"] is False
@@ -92,7 +94,6 @@ class TestDockerSandbox:
 
 
 class TestTemporalChainAnchor:
-
     def test_init(self):
         tca = TemporalChainAnchor()
         assert tca.chain_id == "12120014"
@@ -164,7 +165,6 @@ class TestTemporalChainAnchor:
 
 
 class TestRSIAutonomousCycle:
-
     def test_init_with_default_sandboxes(self):
         rsi = RSIAutonomousCycle()
         assert isinstance(rsi.lean, Lean4CompilerSandbox)
@@ -174,9 +174,7 @@ class TestRSIAutonomousCycle:
 
     def test_trigger_sindy_lean4_anchor_deploy_phases(self):
         rsi = RSIAutonomousCycle()
-        result = rsi.trigger({"hidden_states": [
-            np.random.randn(4) for _ in range(4)
-        ]})
+        result = rsi.trigger({"hidden_states": [np.random.randn(4) for _ in range(4)]})
         assert result["cycle_id"] == "RSI-CYCLE-0001"
         assert "phases" in result
         assert "sindy" in result["phases"]
@@ -220,7 +218,6 @@ class TestRSIAutonomousCycle:
 
 
 class TestConstantsAndSeals:
-
     def test_seal_present_in_lean_telemetry(self):
         sbox = Lean4CompilerSandbox()
         t = sbox.get_telemetry()
@@ -243,7 +240,6 @@ class TestConstantsAndSeals:
 
 
 class TestEdgeCases:
-
     def test_anchor_without_metadata(self):
         tca = TemporalChainAnchor()
         r = tca.anchor("data", "NO-META")

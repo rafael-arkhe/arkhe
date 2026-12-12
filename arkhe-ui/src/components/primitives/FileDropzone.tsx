@@ -190,6 +190,7 @@ export function FileDropzone({
         onChange={handleInputChange}
       />
 
+      {/* biome-ignore lint/a11y/useSemanticElements: dropzone container handles drag-and-drop and keyboard activation */}
       <div
         id={id}
         data-slot="file-dropzone"

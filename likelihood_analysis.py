@@ -1,27 +1,27 @@
-""" ============================================================================
-    likelihood_analysis.py — BLOCO 501 v61 — Catedral OS
-    Espelho Python (lado host) do likelihood_kernel.c (AURIX/TriCore):
-      perfil de verossimilhança -> chi2 (Wilks, SPEC) -> p-value local ->
-      correção look-elsewhere (Gross-Vitells) via toy MC determinístico.
+"""============================================================================
+likelihood_analysis.py — BLOCO 501 v61 — Catedral OS
+Espelho Python (lado host) do likelihood_kernel.c (AURIX/TriCore):
+  perfil de verossimilhança -> chi2 (Wilks, SPEC) -> p-value local ->
+  correção look-elsewhere (Gross-Vitells) via toy MC determinístico.
 
-    REVISÃO VETADA (vs. proposta v61):
-      * Sem dependência de tpr_kernel/aqec_kernel/TrustGraphs (não existem no
-        repositório — ground-truth verificado). A coerência entra como escalar.
-      * Toy MC SORTEIA da hipótese nula (banda ER) — corrige o vazamento de
-        sinal para os toys presente na proposta (que somava ruído ao observado).
-      * PRNG determinístico (xorshift64*), não srand(time(NULL)).
-      * Mistura normalizada mu + (1-mu) = 1 (a proposta somava +0.01 e não
-        normalizava).
-      * Wilks/Gross-Vitells: assintóticos -> SPEC (axiomas no contrato Lean).
+REVISÃO VETADA (vs. proposta v61):
+  * Sem dependência de tpr_kernel/aqec_kernel/TrustGraphs (não existem no
+    repositório — ground-truth verificado). A coerência entra como escalar.
+  * Toy MC SORTEIA da hipótese nula (banda ER) — corrige o vazamento de
+    sinal para os toys presente na proposta (que somava ruído ao observado).
+  * PRNG determinístico (xorshift64*), não srand(time(NULL)).
+  * Mistura normalizada mu + (1-mu) = 1 (a proposta somava +0.01 e não
+    normalizava).
+  * Wilks/Gross-Vitells: assintóticos -> SPEC (axiomas no contrato Lean).
 
-    Hermético: stdlib apenas. Selftest default.
-    ============================================================================
+Hermético: stdlib apenas. Selftest default.
+============================================================================
 """
+
 from __future__ import annotations
 
 import math
 import random
-import sys
 from dataclasses import dataclass
 
 import governance_validators
@@ -108,8 +108,10 @@ def norm_ppf(p: float) -> float:
     q = p - 0.5
     if abs(q) < 0.42:
         r = q * q
-        return q * (((a[3] * r + a[2]) * r + a[1]) * r + a[0]) / (
-            (((b[3] * r + b[2]) * r + b[1]) * r + b[0]) * r + 1.0
+        return (
+            q
+            * (((a[3] * r + a[2]) * r + a[1]) * r + a[0])
+            / ((((b[3] * r + b[2]) * r + b[1]) * r + b[0]) * r + 1.0)
         )
     rv = (1.0 - p) if p > 0.5 else p
     if rv < 1e-300:
@@ -165,8 +167,7 @@ def analyze(events: list[Event], phi_c: float, toy_seed: int = 0xCACA) -> Result
     is_signal = report_valid and governance_validators.likelihood_is_signal(
         sig_global_thousandths, mu_hat_ppm
     )
-    return Result(mu_hat, chi2, p_local, p_global, z_local, z_global,
-                  is_signal, len(events))
+    return Result(mu_hat, chi2, p_local, p_global, z_local, z_global, is_signal, len(events))
 
 
 def _fill(with_signal: bool) -> list[Event]:
@@ -199,9 +200,7 @@ def _selftest() -> int:
     assert r_sig.chi2 > r_bg.chi2
 
     r_sig2 = analyze(_fill(True), 0.85, toy_seed=seed)
-    assert r_sig2 == r_sig or (
-        r_sig2.mu_hat == r_sig.mu_hat and r_sig2.p_global == r_sig.p_global
-    )
+    assert r_sig2 == r_sig or (r_sig2.mu_hat == r_sig.mu_hat and r_sig2.p_global == r_sig.p_global)
 
     for test_seed in (0x1, 0x42, 0xCACA, 0xF00D, 0xDEAD, 0xBEEF):
         r_s = analyze(_fill(True), 0.85, toy_seed=test_seed)
@@ -209,10 +208,7 @@ def _selftest() -> int:
         assert r_s.p_global <= 1.0
         assert r_s.significance_global <= r_s.significance_local + 1e-9
 
-    print(
-        f"[LIK] bg:  Z_g={r_bg.significance_global:.2f}σ ts=0.00  "
-        f"(sacado da banda ER)"
-    )
+    print(f"[LIK] bg:  Z_g={r_bg.significance_global:.2f}σ ts=0.00  (sacado da banda ER)")
     print(
         f"[LIK] sig: mu_hat={r_sig.mu_hat:.3f} chi2={r_sig.chi2:.2f} "
         f"p_local={r_sig.p_value_local:.3e} p_global={r_sig.p_global:.3e} "

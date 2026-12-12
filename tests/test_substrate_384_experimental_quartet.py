@@ -78,10 +78,22 @@ def test_substrate_384_values_inside_checks():
     verifier = Substrate384Verifier()
     verifier.run_verification()
 
-    scoop_field = next(det for inv, _, _, det in _module(verifier, "384-SCOOP-LAB").checks if inv == "SL2_FIELD")
-    wormhole_anomaly = next(det for inv, _, _, det in _module(verifier, "384-WORMHOLE-OBS").checks if inv == "WO3_ANOMALIES")
-    agi_fpr = next(det for inv, _, _, det in _module(verifier, "384-AGI-TRAIN").checks if inv == "AT3_FPR")
-    strangelet_yield = next((sev, det) for inv, sev, _, det in _module(verifier, "384-STRANGELET-SYNTH").checks if inv == "SS4_YIELD")
+    scoop_field = next(
+        det for inv, _, _, det in _module(verifier, "384-SCOOP-LAB").checks if inv == "SL2_FIELD"
+    )
+    wormhole_anomaly = next(
+        det
+        for inv, _, _, det in _module(verifier, "384-WORMHOLE-OBS").checks
+        if inv == "WO3_ANOMALIES"
+    )
+    agi_fpr = next(
+        det for inv, _, _, det in _module(verifier, "384-AGI-TRAIN").checks if inv == "AT3_FPR"
+    )
+    strangelet_yield = next(
+        (sev, det)
+        for inv, sev, _, det in _module(verifier, "384-STRANGELET-SYNTH").checks
+        if inv == "SS4_YIELD"
+    )
 
     assert scoop_field["field_mT"] == 12.566
     assert scoop_field["expected_mT"] == 12.57

@@ -1,8 +1,9 @@
 """Tests for Substrate 394: RUN-COMBINADO Combined Detector."""
+
 import sys
+
 sys.path.insert(0, "substrates/substrate_394")
-from substrate_394_run_combinado import CombinedDetector, GHOST
-import pytest
+from substrate_394_run_combinado import GHOST, CombinedDetector
 
 
 class TestCombinedDetector:

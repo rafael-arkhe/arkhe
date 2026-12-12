@@ -6,7 +6,6 @@ from substrates.substrate_229 import (
     HFHEModule,
     OctraOSPlatform,
     OctraOSVerifier,
-    Severity,
     main,
 )
 
