@@ -3,7 +3,7 @@ name = "arkhe-cli"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Command-line interface for Arkhe OS — offline .ovb, ML-DSA-65, BLAKE3, MMR, attestation, and GGUF verification"
+description = "Unified command-line interface for Arkhe OS — offline verification, oracle orchestration, release loading, and TUI"
 
 [[bin]]
 name = "arkhe"
@@ -11,6 +11,7 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow = "1.0"
+arkhe-l10n = { path = "../arkhe-l10n" }
 arkhe-verify = { path = "../arkhe-verify" }
 clap = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
