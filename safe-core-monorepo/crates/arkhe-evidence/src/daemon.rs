@@ -14,6 +14,7 @@
 
 use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -28,12 +29,15 @@ use tokio::sync::{oneshot, Mutex};
 
 use crate::chain::{ChainError, EvidenceRecord, GENESIS_HASH};
 use crate::mmr::{
-    record_leaf_digest, verify_consistency_proof_checked, Blake3Mmr, InclusionProof,
-    MmrConsistencyProof, BLAKE3_LEN, PROFILE_ID,
+    empty_root, verify_consistency_proof_checked, InclusionProof, Mmr, MmrConsistencyProof,
+    BLAKE3_LEN, LEGACY_MMR_V1_PROFILE_ID, PROFILE_ID,
 };
 
+pub const ARKHE_EVIDENTIAL_SOCKET_ENV: &str = "ARKHE_EVIDENTIAL_SOCKET";
 const CHECKPOINT_DOMAIN: &[u8] = b"arkhe-evidential/checkpoint/v2-pqc";
 const ML_DSA_65_CTX: &[u8] = b"arkhe-evidential-v2";
+const KEY_FILE_ALGORITHM: &str = "ML-DSA-65";
+const KEY_PROBE_MSG: &[u8] = b"arkhe-evidential/key-self-check/v1";
 
 /// Errors returned by [`EvidentialClient`], [`EvidentialDaemon`], and anchor verification.
 #[derive(Debug, thiserror::Error)]
@@ -57,6 +61,8 @@ pub enum EvidenceClientError {
 /// Signed MMR checkpoint emitted by [`EvidentialDaemon`] using `ML-DSA-65`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SignedCheckpoint {
+    /// Explicit MMR profile identifier (always `"AKG-MMR-v2"` for newly emitted checkpoints).
+    pub profile: String,
     pub tree_size: u64,
     pub mmr_root_hex: String,
     pub latest_record_hash_hex: String,
@@ -66,8 +72,33 @@ pub struct SignedCheckpoint {
 }
 
 impl SignedCheckpoint {
-    /// Canonical message signed by `ML-DSA-65`.
+    /// Canonical `AKG-MMR-v2` message signed by `ML-DSA-65`, explicitly binding `profile`.
     pub fn signing_bytes(
+        profile: &str,
+        tree_size: u64,
+        mmr_root: &[u8; BLAKE3_LEN],
+        latest_record_hash: &ArkheHash,
+        timestamp: u64,
+    ) -> Vec<u8> {
+        let mut buf =
+            Vec::with_capacity(CHECKPOINT_DOMAIN.len() + 8 + profile.len() + 8 + 32 + 32 + 8);
+        buf.extend_from_slice(CHECKPOINT_DOMAIN);
+        buf.extend_from_slice(&(profile.len() as u64).to_be_bytes());
+        buf.extend_from_slice(profile.as_bytes());
+        buf.extend_from_slice(&tree_size.to_be_bytes());
+        buf.extend_from_slice(mmr_root);
+        buf.extend_from_slice(latest_record_hash);
+        buf.extend_from_slice(&timestamp.to_be_bytes());
+        buf
+    }
+
+    /// Legacy pre-migration signing payload for historical `arkhe-mmr/root/v1` checkpoints.
+    #[cfg(feature = "legacy-mmr-v1")]
+    #[deprecated(
+        since = "0.2.0",
+        note = "Legacy signing payload for historical arkhe-mmr/root/v1 checkpoints; scheduled for removal on 2027-06-30."
+    )]
+    pub fn legacy_v1_signing_bytes(
         tree_size: u64,
         mmr_root: &[u8; BLAKE3_LEN],
         latest_record_hash: &ArkheHash,
@@ -83,13 +114,21 @@ impl SignedCheckpoint {
     }
 
     /// Verifies the `ML-DSA-65` signature over this checkpoint.
+    ///
+    /// Rejects missing, empty, or unsupported MMR profiles to prevent downgrade attacks.
     pub fn verify_signature(&self) -> Result<(), EvidenceClientError> {
         let pk_bytes = hex::decode(&self.public_key_hex)
             .map_err(|e| EvidenceClientError::Crypto(format!("invalid public key hex: {e}")))?;
         let pk_arr: [u8; ml_dsa_65::PK_LEN] = pk_bytes.try_into().map_err(|_| {
             EvidenceClientError::Crypto("invalid ML-DSA-65 public key length".to_string())
         })?;
-        let pk = ml_dsa_65::PublicKey::try_from_bytes(pk_arr).map_err(|e| {
+        if pk_arr != pinned_arr {
+            return Err(EvidenceClientError::Crypto(
+                "checkpoint public key does not match pinned ML-DSA-65 public key".to_string(),
+            ));
+        }
+
+        let pk = ml_dsa_65::PublicKey::try_from_bytes(pinned_arr).map_err(|e| {
             EvidenceClientError::Crypto(format!("invalid ML-DSA-65 public key: {e}"))
         })?;
 
@@ -101,7 +140,39 @@ impl SignedCheckpoint {
 
         let mmr_root = decode_32(&self.mmr_root_hex)?;
         let latest_hash = decode_32(&self.latest_record_hash_hex)?;
-        let msg = Self::signing_bytes(self.tree_size, &mmr_root, &latest_hash, self.timestamp);
+
+        let msg = if self.profile == PROFILE_ID {
+            Self::signing_bytes(
+                &self.profile,
+                self.tree_size,
+                &mmr_root,
+                &latest_hash,
+                self.timestamp,
+            )
+        } else if self.profile == LEGACY_MMR_V1_PROFILE_ID {
+            #[cfg(feature = "legacy-mmr-v1")]
+            {
+                #[allow(deprecated)]
+                Self::legacy_v1_signing_bytes(
+                    self.tree_size,
+                    &mmr_root,
+                    &latest_hash,
+                    self.timestamp,
+                )
+            }
+            #[cfg(not(feature = "legacy-mmr-v1"))]
+            {
+                return Err(EvidenceClientError::Rejected(format!(
+                    "legacy MMR profile '{}' is rejected in strict mode; expected '{}'",
+                    self.profile, PROFILE_ID
+                )));
+            }
+        } else {
+            return Err(EvidenceClientError::Rejected(format!(
+                "unsupported MMR profile '{}'; expected '{}'",
+                self.profile, PROFILE_ID
+            )));
+        };
 
         if pk.verify(&msg, &sig_arr, ML_DSA_65_CTX) {
             Ok(())
@@ -117,12 +188,13 @@ impl SignedCheckpoint {
 /// signs an appended record.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EvidentialReceipt {
+    /// Explicit MMR profile identifier (always `"AKG-MMR-v2"`).
+    pub profile: String,
     pub record: EvidenceRecord,
     pub tree_size: u64,
-    pub mmr_profile: String,
     pub mmr_root_hex: String,
-    pub leaf_digest_hex: String,
     pub inclusion_proof: InclusionProof,
+    pub inclusion_proof_hex: String,
     pub checkpoint: SignedCheckpoint,
 }
 
@@ -137,15 +209,18 @@ pub trait EvidentialAnchor: Send + Sync {
     async fn all_checkpoints(&self) -> Result<Vec<SignedCheckpoint>, EvidenceClientError>;
 }
 
-/// In-memory witness anchor enforcing monotonic checkpoint growth and valid ML-DSA-65 signatures.
-#[derive(Default)]
+/// In-memory witness anchor enforcing monotonic checkpoint growth and pinned ML-DSA-65 signatures.
 pub struct MemoryWitnessAnchor {
+    pinned_public_key_hex: String,
     checkpoints: Mutex<Vec<SignedCheckpoint>>,
 }
 
 impl MemoryWitnessAnchor {
-    pub fn new() -> Self {
-        Self::default()
+    pub fn new(pinned_public_key_hex: impl Into<String>) -> Self {
+        Self {
+            pinned_public_key_hex: pinned_public_key_hex.into(),
+            checkpoints: Mutex::new(Vec::new()),
+        }
     }
 }
 
@@ -155,6 +230,12 @@ impl EvidentialAnchor for MemoryWitnessAnchor {
         &self,
         checkpoint: &SignedCheckpoint,
     ) -> Result<(), EvidenceClientError> {
+        if checkpoint.profile != PROFILE_ID {
+            return Err(EvidenceClientError::Rejected(format!(
+                "refusing to anchor non-{} checkpoint (got '{}')",
+                PROFILE_ID, checkpoint.profile
+            )));
+        }
         checkpoint.verify_signature()?;
         let mut guard = self.checkpoints.lock().await;
         if let Some(prev) = guard.last() {
@@ -188,13 +269,15 @@ impl EvidentialAnchor for MemoryWitnessAnchor {
 /// Persistent file-backed external witness anchor (append-only JSON-lines).
 pub struct FileWitnessAnchor {
     path: PathBuf,
+    pinned_public_key_hex: String,
     lock: Mutex<()>,
 }
 
 impl FileWitnessAnchor {
-    pub fn new(path: impl Into<PathBuf>) -> Self {
+    pub fn new(path: impl Into<PathBuf>, pinned_public_key_hex: impl Into<String>) -> Self {
         Self {
             path: path.into(),
+            pinned_public_key_hex: pinned_public_key_hex.into(),
             lock: Mutex::new(()),
         }
     }
@@ -225,6 +308,12 @@ impl EvidentialAnchor for FileWitnessAnchor {
         &self,
         checkpoint: &SignedCheckpoint,
     ) -> Result<(), EvidenceClientError> {
+        if checkpoint.profile != PROFILE_ID {
+            return Err(EvidenceClientError::Rejected(format!(
+                "refusing to anchor non-{} checkpoint (got '{}')",
+                PROFILE_ID, checkpoint.profile
+            )));
+        }
         checkpoint.verify_signature()?;
         let _guard = self.lock.lock().await;
         let existing = self.read_all_sync()?;
@@ -243,9 +332,16 @@ impl EvidentialAnchor for FileWitnessAnchor {
                 ));
             }
         }
+        if let Some(parent) = self.path.parent() {
+            if !parent.as_os_str().is_empty() {
+                std::fs::create_dir_all(parent)
+                    .map_err(|e| EvidenceClientError::Io(e.to_string()))?;
+            }
+        }
         let mut file = OpenOptions::new()
             .create(true)
             .append(true)
+            .mode(0o600)
             .open(&self.path)
             .map_err(|e| EvidenceClientError::Io(e.to_string()))?;
         let line = serde_json::to_string(checkpoint)
@@ -339,17 +435,162 @@ impl EvidentialClient for FailClosedClient {
     }
 }
 
+/// `SO_PEERCRED` peer UID authorization policy (fail-closed when empty).
+#[derive(Debug, Clone)]
+pub struct PeerCredPolicy {
+    allowed_uids: Vec<u32>,
+}
+
+impl PeerCredPolicy {
+    pub fn allow_uids(uids: impl IntoIterator<Item = u32>) -> Self {
+        Self {
+            allowed_uids: uids.into_iter().collect(),
+        }
+    }
+
+    pub fn current_uid() -> Result<Self, EvidenceClientError> {
+        let uid = std::fs::metadata("/proc/self")
+            .map_err(|e| EvidenceClientError::Io(format!("stat /proc/self: {e}")))?
+            .uid();
+        Ok(Self::allow_uids([uid]))
+    }
+
+    pub fn allows(&self, uid: u32) -> bool {
+        self.allowed_uids.contains(&uid)
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct PersistentSigningKey {
+    algorithm: String,
+    public_key_hex: String,
+    private_key_hex: String,
+}
+
+/// Generates a persistent `ML-DSA-65` keypair at `key_path` with `0600` POSIX
+/// permissions and returns the pinned public key in hex.
+pub fn generate_and_save_keypair(key_path: &Path) -> Result<String, EvidenceClientError> {
+    if let Some(parent) = key_path.parent() {
+        if !parent.as_os_str().is_empty() && !parent.exists() {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| EvidenceClientError::Io(format!("create key dir: {e}")))?;
+            std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700))
+                .map_err(|e| EvidenceClientError::Io(format!("chmod key dir 0700: {e}")))?;
+        }
+    }
+
+    let (pk, sk) = ml_dsa_65::try_keygen()
+        .map_err(|e| EvidenceClientError::Crypto(format!("ML-DSA-65 keygen failed: {e}")))?;
+    let public_key_hex = hex::encode(pk.into_bytes());
+    let private_key_hex = hex::encode(sk.into_bytes());
+
+    let encoded = serde_json::to_string_pretty(&PersistentSigningKey {
+        algorithm: KEY_FILE_ALGORITHM.to_string(),
+        public_key_hex: public_key_hex.clone(),
+        private_key_hex,
+    })
+    .map_err(|e| EvidenceClientError::Serialization(e.to_string()))?;
+
+    let mut file = OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .mode(0o600)
+        .open(key_path)
+        .map_err(|e| EvidenceClientError::Io(format!("create key {}: {e}", key_path.display())))?;
+    file.write_all(encoded.as_bytes())
+        .map_err(|e| EvidenceClientError::Io(e.to_string()))?;
+    file.sync_all()
+        .map_err(|e| EvidenceClientError::Io(e.to_string()))?;
+    std::fs::set_permissions(key_path, std::fs::Permissions::from_mode(0o600))
+        .map_err(|e| EvidenceClientError::Io(format!("chmod key 0600: {e}")))?;
+
+    Ok(public_key_hex)
+}
+
+/// Loads a persistent `ML-DSA-65` keypair from `key_path`, enforcing `0600`
+/// POSIX permissions in fail-closed mode.
+pub fn load_signing_keypair(
+    key_path: &Path,
+) -> Result<(String, ml_dsa_65::PrivateKey), EvidenceClientError> {
+    let meta = std::fs::metadata(key_path)
+        .map_err(|e| EvidenceClientError::Io(format!("stat key {}: {e}", key_path.display())))?;
+    let mode = meta.permissions().mode() & 0o777;
+    if mode != 0o600 {
+        return Err(EvidenceClientError::Crypto(format!(
+            "signing key {} must have mode 0600, found {:04o}",
+            key_path.display(),
+            mode
+        )));
+    }
+
+    let raw = std::fs::read_to_string(key_path)
+        .map_err(|e| EvidenceClientError::Io(format!("read key {}: {e}", key_path.display())))?;
+    let parsed: PersistentSigningKey = serde_json::from_str(&raw)
+        .map_err(|e| EvidenceClientError::Serialization(format!("parse key file: {e}")))?;
+    if parsed.algorithm != KEY_FILE_ALGORITHM {
+        return Err(EvidenceClientError::Crypto(format!(
+            "unsupported signing key algorithm: {}",
+            parsed.algorithm
+        )));
+    }
+
+    let pk_bytes = hex::decode(&parsed.public_key_hex)
+        .map_err(|e| EvidenceClientError::Crypto(format!("invalid public key hex: {e}")))?;
+    let pk_arr: [u8; ml_dsa_65::PK_LEN] = pk_bytes.try_into().map_err(|_| {
+        EvidenceClientError::Crypto("invalid ML-DSA-65 public key length".to_string())
+    })?;
+    let pk = ml_dsa_65::PublicKey::try_from_bytes(pk_arr)
+        .map_err(|e| EvidenceClientError::Crypto(format!("invalid ML-DSA-65 public key: {e}")))?;
+
+    let sk_bytes = hex::decode(&parsed.private_key_hex)
+        .map_err(|e| EvidenceClientError::Crypto(format!("invalid private key hex: {e}")))?;
+    let sk_arr: [u8; ml_dsa_65::SK_LEN] = sk_bytes.try_into().map_err(|_| {
+        EvidenceClientError::Crypto("invalid ML-DSA-65 private key length".to_string())
+    })?;
+    let sk = ml_dsa_65::PrivateKey::try_from_bytes(sk_arr)
+        .map_err(|e| EvidenceClientError::Crypto(format!("invalid ML-DSA-65 private key: {e}")))?;
+
+    let probe_sig = sk
+        .try_sign(KEY_PROBE_MSG, ML_DSA_65_CTX)
+        .map_err(|e| EvidenceClientError::Crypto(format!("key self-check sign failed: {e}")))?;
+    if !pk.verify(KEY_PROBE_MSG, &probe_sig, ML_DSA_65_CTX) {
+        return Err(EvidenceClientError::Crypto(
+            "ML-DSA-65 keypair mismatch between public and private keys".to_string(),
+        ));
+    }
+
+    Ok((parsed.public_key_hex, sk))
+}
+
+fn prepare_socket_dir(socket_path: &Path) -> Result<(), EvidenceClientError> {
+    let parent = socket_path.parent().ok_or_else(|| {
+        EvidenceClientError::Io(format!(
+            "socket path {} must have a parent directory",
+            socket_path.display()
+        ))
+    })?;
+    if !parent.as_os_str().is_empty() {
+        std::fs::create_dir_all(parent).map_err(|e| {
+            EvidenceClientError::Io(format!("create socket dir {}: {e}", parent.display()))
+        })?;
+        std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o750)).map_err(|e| {
+            EvidenceClientError::Io(format!("chmod socket dir {} 0750: {e}", parent.display()))
+        })?;
+    }
+    Ok(())
+}
+
 struct DaemonState {
     wal_path: PathBuf,
     records: Vec<EvidenceRecord>,
-    mmr: Blake3Mmr,
+    mmr: Mmr,
     public_key_hex: String,
     signing_key: ml_dsa_65::PrivateKey,
     latest_checkpoint: Option<SignedCheckpoint>,
     anchor_every: u64,
 }
 
-/// Isolated evidential daemon owning the persistent WAL, BLAKE3 MMR, and
+/// Isolated evidential daemon owning the persistent WAL, `AKG-MMR-v2` MMR, and
 /// `ML-DSA-65` signing key.
 pub struct EvidentialDaemon {
     state: Arc<Mutex<DaemonState>>,
@@ -357,16 +598,17 @@ pub struct EvidentialDaemon {
 }
 
 impl EvidentialDaemon {
-    /// Opens or creates an append-only WAL at `wal_path` and generates an isolated
-    /// `ML-DSA-65` keypair inside the daemon boundary.
+    /// Opens or creates an append-only WAL at `wal_path` and loads the persistent
+    /// `0600`-protected `ML-DSA-65` keypair from `key_path`.
     pub fn open(
         wal_path: impl Into<PathBuf>,
+        key_path: impl AsRef<Path>,
         anchor: Arc<dyn EvidentialAnchor>,
         anchor_every: u64,
     ) -> Result<Self, EvidenceClientError> {
         let wal_path = wal_path.into();
         let mut records = Vec::new();
-        let mut mmr = Blake3Mmr::new();
+        let mut mmr = Mmr::new();
 
         if wal_path.exists() {
             let file = File::open(&wal_path).map_err(|e| EvidenceClientError::Io(e.to_string()))?;
@@ -378,15 +620,13 @@ impl EvidentialDaemon {
                 }
                 let rec: EvidenceRecord = serde_json::from_str(&line)
                     .map_err(|e| EvidenceClientError::Serialization(e.to_string()))?;
-                mmr.push(&rec.mmr_leaf_bytes());
+                mmr.append_bytes(&rec.mmr_leaf_bytes());
                 records.push(rec);
             }
             EvidenceRecord::verify_slice(&records)?;
         }
 
-        let (pk, sk) = ml_dsa_65::try_keygen()
-            .map_err(|e| EvidenceClientError::Crypto(format!("ML-DSA-65 keygen failed: {e}")))?;
-        let public_key_hex = hex::encode(pk.into_bytes());
+        let (public_key_hex, sk) = load_signing_keypair(key_path.as_ref())?;
 
         Ok(Self {
             state: Arc::new(Mutex::new(DaemonState {
@@ -402,6 +642,15 @@ impl EvidentialDaemon {
         })
     }
 
+    async fn hydrate_latest_checkpoint(&self) -> Result<(), EvidenceClientError> {
+        if let Some(cp) = self.anchor.latest_checkpoint().await? {
+            let mut state = self.state.lock().await;
+            cp.verify_signature(&state.public_key_hex)?;
+            state.latest_checkpoint = Some(cp);
+        }
+        Ok(())
+    }
+
     async fn handle_request(&self, req: DaemonRequest) -> DaemonResponse {
         match req {
             DaemonRequest::Append { payload, timestamp } => {
@@ -410,38 +659,52 @@ impl EvidentialDaemon {
                 let prev_hash = state.records.last().map(|r| r.hash).unwrap_or(GENESIS_HASH);
                 let record = EvidenceRecord::build(index, payload, timestamp, prev_hash);
 
-                // Persist to WAL (append + fsync) before updating in-memory state.
                 let line = match serde_json::to_string(&record) {
                     Ok(l) => l,
                     Err(e) => return DaemonResponse::Err(format!("serialize error: {e}")),
                 };
-                if let Err(e) = append_wal_line(&state.wal_path, &line) {
-                    return DaemonResponse::Err(format!("wal write failed: {e}"));
-                }
 
-                let leaf_digest = record_leaf_digest(&record.mmr_leaf_bytes());
-                state.mmr.push_leaf(leaf_digest);
+                state.mmr.append_bytes(&record.mmr_leaf_bytes());
                 state.records.push(record.clone());
 
-                let tree_size = state.mmr.len();
+                let tree_size = state.mmr.leaf_count();
                 let mmr_root = state.mmr.root();
-                let inclusion_proof = match state.mmr.inclusion_proof(index) {
+                let inclusion_proof = match state.mmr.generate_proof(index as usize) {
                     Ok(p) => p,
                     Err(e) => {
+                        state.mmr.pop();
                         return DaemonResponse::Err(format!(
-                            "failed to compute inclusion proof: {e}"
+                            "failed to compute AKG-MMR-v2 inclusion proof: {e}"
+                        ))
+                    }
+                };
+                let inclusion_proof_bytes = match serde_json::to_vec(&inclusion_proof) {
+                    Ok(b) => b,
+                    Err(e) => {
+                        return DaemonResponse::Err(format!(
+                            "failed to serialize AKG-MMR-v2 inclusion proof: {e}"
                         ))
                     }
                 };
 
-                let msg =
-                    SignedCheckpoint::signing_bytes(tree_size, &mmr_root, &record.hash, timestamp);
+                let profile = PROFILE_ID.to_string();
+                let msg = SignedCheckpoint::signing_bytes(
+                    &profile,
+                    tree_size,
+                    &mmr_root,
+                    &record.hash,
+                    timestamp,
+                );
                 let sig = match state.signing_key.try_sign(&msg, ML_DSA_65_CTX) {
                     Ok(s) => s,
-                    Err(e) => return DaemonResponse::Err(format!("ML-DSA-65 sign failed: {e}")),
+                    Err(e) => {
+                        state.mmr.pop();
+                        return DaemonResponse::Err(format!("ML-DSA-65 sign failed: {e}"));
+                    }
                 };
 
                 let checkpoint = SignedCheckpoint {
+                    profile: profile.clone(),
                     tree_size,
                     mmr_root_hex: hex::encode(mmr_root),
                     latest_record_hash_hex: hex::encode(record.hash),
@@ -451,22 +714,28 @@ impl EvidentialDaemon {
                 };
 
                 let should_anchor = tree_size % state.anchor_every == 0;
-                state.latest_checkpoint = Some(checkpoint.clone());
-                drop(state);
-
                 if should_anchor {
                     if let Err(e) = self.anchor.anchor_checkpoint(&checkpoint).await {
+                        state.mmr.pop();
                         return DaemonResponse::Err(format!("anchor failed: {e}"));
                     }
                 }
 
+                if let Err(e) = append_wal_line(&state.wal_path, &line) {
+                    state.mmr.pop();
+                    return DaemonResponse::Err(format!("wal write failed: {e}"));
+                }
+
+                state.records.push(record.clone());
+                state.latest_checkpoint = Some(checkpoint.clone());
+
                 DaemonResponse::Receipt(Box::new(EvidentialReceipt {
+                    profile,
                     record,
                     tree_size,
-                    mmr_profile: PROFILE_ID.to_string(),
                     mmr_root_hex: hex::encode(mmr_root),
-                    leaf_digest_hex: hex::encode(leaf_digest),
                     inclusion_proof,
+                    inclusion_proof_hex: hex::encode(inclusion_proof_bytes),
                     checkpoint,
                 }))
             }
@@ -496,7 +765,22 @@ impl EvidentialDaemon {
                 second_size,
             } => {
                 let state = self.state.lock().await;
-                match state.mmr.consistency_proof(first_size, second_size) {
+                let total = state.mmr.leaf_count();
+                if first_size > second_size || second_size > total {
+                    return DaemonResponse::Err(format!(
+                        "cannot build consistency proof for {first_size} -> {second_size}"
+                    ));
+                }
+                let proof_res = if second_size == total {
+                    state.mmr.generate_consistency_proof(first_size as usize)
+                } else {
+                    let mut prefix_mmr = Mmr::new();
+                    for rec in &state.records[..second_size as usize] {
+                        prefix_mmr.append_bytes(&rec.mmr_leaf_bytes());
+                    }
+                    prefix_mmr.generate_consistency_proof(first_size as usize)
+                };
+                match proof_res {
                     Ok(proof) => DaemonResponse::ConsistencyProof(proof),
                     Err(e) => DaemonResponse::Err(format!(
                         "cannot build consistency proof for {first_size} -> {second_size}: {e}"
@@ -510,17 +794,26 @@ impl EvidentialDaemon {
         }
     }
 
-    /// Serves JSON-lines RPC on `socket_path` until `shutdown_rx` resolves.
+    /// Serves JSON-lines RPC on `socket_path` with `0750` directory, `0660`
+    /// socket permissions, and `SO_PEERCRED` enforcement until `shutdown_rx` resolves.
     pub async fn serve_unix(
         self: Arc<Self>,
         socket_path: PathBuf,
+        policy: PeerCredPolicy,
         mut shutdown_rx: oneshot::Receiver<()>,
     ) -> Result<(), EvidenceClientError> {
+        self.hydrate_latest_checkpoint().await?;
+        prepare_socket_dir(&socket_path)?;
         if socket_path.exists() {
             let _ = std::fs::remove_file(&socket_path);
         }
         let listener = UnixListener::bind(&socket_path)
             .map_err(|e| EvidenceClientError::Io(format!("bind {}: {e}", socket_path.display())))?;
+        std::fs::set_permissions(&socket_path, std::fs::Permissions::from_mode(0o660)).map_err(
+            |e| {
+                EvidenceClientError::Io(format!("chmod socket {} 0660: {e}", socket_path.display()))
+            },
+        )?;
 
         loop {
             tokio::select! {
@@ -530,6 +823,13 @@ impl EvidentialDaemon {
                 accept_res = listener.accept() => {
                     match accept_res {
                         Ok((stream, _)) => {
+                            let peer_uid = match stream.peer_cred() {
+                                Ok(cred) => cred.uid(),
+                                Err(_) => continue,
+                            };
+                            if !policy.allows(peer_uid) {
+                                continue;
+                            }
                             let daemon = Arc::clone(&self);
                             tokio::spawn(async move {
                                 let _ = handle_connection(daemon, stream).await;
@@ -546,7 +846,16 @@ impl EvidentialDaemon {
 }
 
 fn append_wal_line(path: &Path, line: &str) -> Result<(), std::io::Error> {
-    let mut file = OpenOptions::new().create(true).append(true).open(path)?;
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)?;
+        }
+    }
+    let mut file = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .mode(0o600)
+        .open(path)?;
     writeln!(file, "{line}")?;
     file.sync_all()?;
     Ok(())
@@ -610,6 +919,17 @@ impl UnixEvidentialClient {
     pub fn new(socket_path: impl Into<PathBuf>) -> Self {
         Self {
             socket_path: socket_path.into(),
+        }
+    }
+
+    /// Connects to the out-of-process `arkhe-evidential-daemon` configured via
+    /// `ARKHE_EVIDENTIAL_SOCKET`, returning a fail-closed client if unset.
+    pub fn from_env() -> Arc<dyn EvidentialClient> {
+        match std::env::var(ARKHE_EVIDENTIAL_SOCKET_ENV) {
+            Ok(path) if !path.trim().is_empty() => Arc::new(Self::new(path)),
+            _ => Arc::new(FailClosedClient::new(format!(
+                "{ARKHE_EVIDENTIAL_SOCKET_ENV} not set; configure out-of-process arkhe-evidential-daemon or use ::with_evidential_client"
+            ))),
         }
     }
 
@@ -759,6 +1079,7 @@ impl EvidentialClient for UnixEvidentialClient {
 pub struct IsolatedDaemonHandle {
     socket_path: PathBuf,
     shutdown_tx: Option<oneshot::Sender<()>>,
+    #[cfg(any(test, feature = "ephemeral-dev"))]
     _temp_dir: Option<tempfile::TempDir>,
 }
 
@@ -791,11 +1112,19 @@ impl Drop for IsolatedDaemonHandle {
 /// and async callers, ensuring operational structs hold only a socket client.
 pub fn spawn_isolated_daemon(
     wal_path: PathBuf,
+    key_path: PathBuf,
     socket_path: PathBuf,
     anchor: Arc<dyn EvidentialAnchor>,
     anchor_every: u64,
+    policy: PeerCredPolicy,
 ) -> Result<IsolatedDaemonHandle, EvidenceClientError> {
-    let daemon = Arc::new(EvidentialDaemon::open(wal_path, anchor, anchor_every)?);
+    let daemon = Arc::new(EvidentialDaemon::open(
+        wal_path,
+        &key_path,
+        anchor,
+        anchor_every,
+    )?);
+    prepare_socket_dir(&socket_path)?;
     let (shutdown_tx, shutdown_rx) = oneshot::channel();
     let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<(), String>>();
     let sock_for_thread = socket_path.clone();
@@ -814,6 +1143,10 @@ pub fn spawn_isolated_daemon(
                 }
             };
             rt.block_on(async move {
+                if let Err(e) = daemon.hydrate_latest_checkpoint().await {
+                    let _ = ready_tx.send(Err(e.to_string()));
+                    return;
+                }
                 if sock_for_thread.exists() {
                     let _ = std::fs::remove_file(&sock_for_thread);
                 }
@@ -824,6 +1157,13 @@ pub fn spawn_isolated_daemon(
                         return;
                     }
                 };
+                if let Err(e) = std::fs::set_permissions(
+                    &sock_for_thread,
+                    std::fs::Permissions::from_mode(0o660),
+                ) {
+                    let _ = ready_tx.send(Err(e.to_string()));
+                    return;
+                }
                 let _ = ready_tx.send(Ok(()));
 
                 let mut shutdown_rx = shutdown_rx;
@@ -833,6 +1173,13 @@ pub fn spawn_isolated_daemon(
                         accept_res = listener.accept() => {
                             match accept_res {
                                 Ok((stream, _)) => {
+                                    let peer_uid = match stream.peer_cred() {
+                                        Ok(cred) => cred.uid(),
+                                        Err(_) => continue,
+                                    };
+                                    if !policy.allows(peer_uid) {
+                                        continue;
+                                    }
                                     let d = Arc::clone(&daemon);
                                     tokio::spawn(async move {
                                         let _ = handle_connection(d, stream).await;
@@ -852,6 +1199,7 @@ pub fn spawn_isolated_daemon(
         Ok(Ok(())) => Ok(IsolatedDaemonHandle {
             socket_path,
             shutdown_tx: Some(shutdown_tx),
+            #[cfg(any(test, feature = "ephemeral-dev"))]
             _temp_dir: None,
         }),
         Ok(Err(e)) => Err(EvidenceClientError::Io(e)),
@@ -862,13 +1210,24 @@ pub fn spawn_isolated_daemon(
 /// Spawns an ephemeral isolated [`EvidentialDaemon`] backed by a temporary directory
 /// and an external [`FileWitnessAnchor`], returning an [`Arc<dyn EvidentialClient>`]
 /// that keeps the daemon alive for as long as the client is held.
+#[cfg(any(test, feature = "ephemeral-dev"))]
 pub fn spawn_ephemeral_isolated_client() -> Result<Arc<dyn EvidentialClient>, EvidenceClientError> {
     let dir = tempfile::tempdir().map_err(|e| EvidenceClientError::Io(e.to_string()))?;
     let wal_path = dir.path().join("evidential.wal.jsonl");
+    let key_path = dir.path().join("ml-dsa-65.key.json");
     let anchor_path = dir.path().join("anchor.jsonl");
-    let socket_path = dir.path().join("evidential.sock");
-    let anchor: Arc<dyn EvidentialAnchor> = Arc::new(FileWitnessAnchor::new(anchor_path));
-    let mut handle = spawn_isolated_daemon(wal_path, socket_path, anchor, 1)?;
+    let socket_path = dir.path().join("run").join("evidential.sock");
+    let pinned_pk = generate_and_save_keypair(&key_path)?;
+    let anchor: Arc<dyn EvidentialAnchor> =
+        Arc::new(FileWitnessAnchor::new(anchor_path, pinned_pk));
+    let mut handle = spawn_isolated_daemon(
+        wal_path,
+        key_path,
+        socket_path,
+        anchor,
+        1,
+        PeerCredPolicy::current_uid()?,
+    )?;
     handle._temp_dir = Some(dir);
     let inner = handle.client();
     Ok(Arc::new(ManagedUnixEvidentialClient {
@@ -877,11 +1236,13 @@ pub fn spawn_ephemeral_isolated_client() -> Result<Arc<dyn EvidentialClient>, Ev
     }))
 }
 
+#[cfg(any(test, feature = "ephemeral-dev"))]
 struct ManagedUnixEvidentialClient {
     inner: UnixEvidentialClient,
     _handle: IsolatedDaemonHandle,
 }
 
+#[cfg(any(test, feature = "ephemeral-dev"))]
 #[async_trait]
 impl EvidentialClient for ManagedUnixEvidentialClient {
     async fn append(
@@ -921,62 +1282,152 @@ impl EvidentialClient for ManagedUnixEvidentialClient {
 /// Verifies a local sequence of [`EvidenceRecord`]s against an externally anchored
 /// [`SignedCheckpoint`]. Rejects any chain that was truncated, modified, or
 /// rewritten from [`GENESIS_HASH`].
+///
+/// By default, only `AKG-MMR-v2` checkpoints and consistency proofs are accepted.
+/// When compiled with the deprecated `legacy-mmr-v1` Cargo feature, historical
+/// `arkhe-mmr/root/v1` checkpoints may be verified in read-only mode (without
+/// mixing `v1` checkpoints with `v2` consistency proofs).
 pub fn verify_records_against_anchor(
     records: &[EvidenceRecord],
     anchored: &SignedCheckpoint,
     consistency_proof: Option<&MmrConsistencyProof>,
+    pinned_public_key_hex: &str,
 ) -> Result<(), EvidenceClientError> {
-    anchored.verify_signature()?;
-    EvidenceRecord::verify_slice(records)?;
-
-    let current_size = records.len() as u64;
-    if current_size < anchored.tree_size {
-        return Err(EvidenceClientError::AnchorMismatch(format!(
-            "log truncated: current size {} < anchored tree_size {}",
-            current_size, anchored.tree_size
-        )));
-    }
-
-    let mut mmr = Blake3Mmr::new();
-    for rec in records {
-        mmr.push(&rec.mmr_leaf_bytes());
-    }
-
-    let anchored_root = decode_32(&anchored.mmr_root_hex)?;
-    let prefix_root = mmr.root_at(anchored.tree_size);
-    if prefix_root != anchored_root {
-        return Err(EvidenceClientError::AnchorMismatch(
-            "prefix MMR root disagrees with externally anchored checkpoint (chain rewrite detected)"
-                .to_string(),
+    if anchored.profile.is_empty() {
+        return Err(EvidenceClientError::Rejected(
+            "checkpoint missing required MMR profile".to_string(),
         ));
     }
 
-    if anchored.tree_size > 0 {
-        let anchored_record = &records[(anchored.tree_size - 1) as usize];
-        let expected_hash = decode_32(&anchored.latest_record_hash_hex)?;
-        if anchored_record.hash != expected_hash {
+    if anchored.profile == PROFILE_ID {
+        anchored.verify_signature()?;
+        EvidenceRecord::verify_slice(records)?;
+
+        let current_size = records.len() as u64;
+        if current_size < anchored.tree_size {
+            return Err(EvidenceClientError::AnchorMismatch(format!(
+                "log truncated: current size {} < anchored tree_size {}",
+                current_size, anchored.tree_size
+            )));
+        }
+
+        let mut mmr = Mmr::new();
+        let mut prefix_root = empty_root();
+        for (idx, rec) in records.iter().enumerate() {
+            mmr.append_bytes(&rec.mmr_leaf_bytes());
+            if (idx as u64) + 1 == anchored.tree_size {
+                prefix_root = mmr.root();
+            }
+        }
+
+        let anchored_root = decode_32(&anchored.mmr_root_hex)?;
+        if prefix_root != anchored_root {
             return Err(EvidenceClientError::AnchorMismatch(
-                "record hash at anchored tree_size disagrees with checkpoint".to_string(),
+                "prefix MMR root disagrees with externally anchored checkpoint (chain rewrite detected)"
+                    .to_string(),
             ));
         }
+
+        if anchored.tree_size > 0 {
+            let anchored_record = &records[(anchored.tree_size - 1) as usize];
+            let expected_hash = decode_32(&anchored.latest_record_hash_hex)?;
+            if anchored_record.hash != expected_hash {
+                return Err(EvidenceClientError::AnchorMismatch(
+                    "record hash at anchored tree_size disagrees with checkpoint".to_string(),
+                ));
+            }
+        }
+
+        if let Some(proof) = consistency_proof {
+            if proof.profile != PROFILE_ID {
+                return Err(EvidenceClientError::Rejected(format!(
+                    "consistency proof profile '{}' does not match checkpoint profile '{}'",
+                    proof.profile, anchored.profile
+                )));
+            }
+            if proof.old_size != anchored.tree_size || proof.new_size != current_size {
+                return Err(EvidenceClientError::AnchorMismatch(format!(
+                    "consistency proof range ({} -> {}) does not match ({} -> {})",
+                    proof.old_size, proof.new_size, anchored.tree_size, current_size
+                )));
+            }
+            let current_root = mmr.root();
+            verify_consistency_proof_checked(&anchored_root, &current_root, proof).map_err(
+                |e| {
+                    EvidenceClientError::AnchorMismatch(format!(
+                        "MMR consistency proof from anchored checkpoint to current root failed: {e}"
+                    ))
+                },
+            )?;
+        }
+
+        return Ok(());
     }
 
-    if let Some(proof) = consistency_proof {
-        if proof.old_size != anchored.tree_size || proof.new_size != current_size {
-            return Err(EvidenceClientError::AnchorMismatch(format!(
-                "MMR consistency proof range ({} -> {}) does not match anchored/current sizes ({} -> {})",
-                proof.old_size, proof.new_size, anchored.tree_size, current_size
-            )));
+    if anchored.profile == LEGACY_MMR_V1_PROFILE_ID {
+        #[cfg(feature = "legacy-mmr-v1")]
+        {
+            // Prevent mixing legacy v1 checkpoints with v2 consistency proofs.
+            if consistency_proof.is_some() {
+                return Err(EvidenceClientError::Rejected(
+                    "cannot mix legacy arkhe-mmr/root/v1 checkpoint with AKG-MMR-v2 consistency proof"
+                        .to_string(),
+                ));
+            }
+
+            anchored.verify_signature()?;
+            EvidenceRecord::verify_slice(records)?;
+
+            let current_size = records.len() as u64;
+            if current_size < anchored.tree_size {
+                return Err(EvidenceClientError::AnchorMismatch(format!(
+                    "log truncated: current size {} < anchored tree_size {}",
+                    current_size, anchored.tree_size
+                )));
+            }
+
+            let leaves: Vec<Vec<u8>> = records.iter().map(|r| r.mmr_leaf_bytes()).collect();
+            #[allow(deprecated)]
+            let prefix_root = crate::mmr::legacy_v1::root_at_v1(&leaves, anchored.tree_size)
+                .ok_or_else(|| {
+                    EvidenceClientError::AnchorMismatch(
+                        "failed to compute legacy arkhe-mmr/root/v1 prefix root".to_string(),
+                    )
+                })?;
+
+            let anchored_root = decode_32(&anchored.mmr_root_hex)?;
+            if prefix_root != anchored_root {
+                return Err(EvidenceClientError::AnchorMismatch(
+                    "prefix legacy MMR root disagrees with externally anchored checkpoint (chain rewrite detected)"
+                        .to_string(),
+                ));
+            }
+
+            if anchored.tree_size > 0 {
+                let anchored_record = &records[(anchored.tree_size - 1) as usize];
+                let expected_hash = decode_32(&anchored.latest_record_hash_hex)?;
+                if anchored_record.hash != expected_hash {
+                    return Err(EvidenceClientError::AnchorMismatch(
+                        "record hash at anchored tree_size disagrees with checkpoint".to_string(),
+                    ));
+                }
+            }
+
+            return Ok(());
         }
-        let current_root = mmr.root();
-        if let Err(e) = verify_consistency_proof_checked(&anchored_root, &current_root, proof) {
-            return Err(EvidenceClientError::AnchorMismatch(format!(
-                "MMR consistency proof from anchored checkpoint to current root failed: {e}"
+        #[cfg(not(feature = "legacy-mmr-v1"))]
+        {
+            return Err(EvidenceClientError::Rejected(format!(
+                "legacy MMR profile '{}' is rejected in strict mode; expected '{}'",
+                anchored.profile, PROFILE_ID
             )));
         }
     }
 
-    Ok(())
+    Err(EvidenceClientError::Rejected(format!(
+        "unsupported MMR profile '{}'; expected '{}'",
+        anchored.profile, PROFILE_ID
+    )))
 }
 
 fn decode_32(hex_str: &str) -> Result<[u8; 32], EvidenceClientError> {

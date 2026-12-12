@@ -1,0 +1,33 @@
+# Template canônico de `.pre-commit-config.yaml` para os repositórios Arkhe.
+# Fonte única: rafael-arkhe/arkhe/tools/scripts/pre-commit-config.template.yaml
+#
+# Regras obrigatórias validadas por `.github/workflows/reusable-guardrail-audit.yml`:
+# - Todos os repositórios remotos devem fixar `rev:` em um commit SHA de 40 caracteres.
+# - Cada repositório deve adaptar os caminhos dos hooks locais às suas verificações de CI.
+repos:
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: 9026c9127e153371d7a78dfcb0c45ae2046a3d10 # v0.17.6
+    hooks:
+      - id: ruff-check
+        files: ^(arkhe-test|tools/scripts|scripts)/.*\.py$
+      - id: ruff-format
+        args: [--check]
+        files: ^(arkhe-test|tools/scripts|scripts)/.*\.py$
+
+  - repo: local
+    hooks:
+      - id: ptbr-hygiene
+        name: Verificador de higiene linguística pt-BR
+        entry: python3 tools/scripts/check_ptbr_hygiene.py
+        language: system
+        pass_filenames: false
+      - id: pt-br-locale
+        name: Guarda de regressão de locale pt-BR
+        entry: python3 tools/scripts/check_pt_br_locale.py
+        language: system
+        pass_filenames: false
+      - id: docs-hygiene
+        name: Verificador de higiene de documentação
+        entry: python3 tools/scripts/check_docs_hygiene.py
+        language: system
+        pass_filenames: false
