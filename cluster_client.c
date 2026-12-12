@@ -71,7 +71,7 @@ typedef struct {
     ChatMessage *messages;
     size_t       count;
     double       temperature;
-    int          max_tokens;
+    uint32_t     max_tokens;
     bool         stream;
     const char  *model;           /* opcional: sobrescreve config->model */
     const char  *provider;        /* opcional: sobrescreve config->provider */
@@ -180,6 +180,9 @@ static int json_scan_uint32(const char *body, const char *key, uint32_t *out) {
             if (*sep == ':') {
                 sep++;
                 while (*sep && (*sep == ' ' || *sep == '\t')) sep++;
+                if (*sep == '-') {
+                    return -1;
+                }
                 if (*sep >= '0' && *sep <= '9') {
                     char tmp[64];
                     size_t n = 0;
@@ -190,6 +193,7 @@ static int json_scan_uint32(const char *body, const char *key, uint32_t *out) {
                     *out = (uint32_t)val;
                     return 1;
                 }
+                return -1;
             }
         }
         c = after;
