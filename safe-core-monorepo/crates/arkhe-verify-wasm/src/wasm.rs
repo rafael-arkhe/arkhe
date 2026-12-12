@@ -411,12 +411,20 @@ pub fn attestation_subject_hex(attestation_json: &str) -> String {
 }
 
 /// Verifica um pacote `.ovb` (ZIP offline v2) através das 10 fases canônicas
-/// (Parse ZIP, Manifesto CBOR, ML-DSA-65, Bundle ID BLAKE3, Integridade de
-/// ficheiros, Digest WASM fixado, Política de execução, Recibos AFiR,
-/// Consistência MMR e Veredito final).
+/// **sem validar o signatário contra um trust root**.
+///
+/// # Aviso de segurança (descontinuada)
+///
+/// Esta função verifica apenas a integridade interna do pacote e **não**
+/// autentica a identidade do signatário ML-DSA-65. Prefira sempre
+/// [`verify_ovb_bundle_with_trust_root`] com um `trust_root_json` não vazio.
 ///
 /// Nunca lança nem entra em pânico: entradas inválidas devolvem um relatório
 /// JSON estruturado com `ok: false`.
+#[deprecated(
+    note = "use verify_ovb_bundle_with_trust_root; unanchored verification does not authenticate the signer"
+)]
+#[allow(deprecated)]
 #[wasm_bindgen]
 pub fn verify_ovb_bundle(bundle_bytes: &[u8]) -> String {
     render_ovb_report(&verify_ovb_bundle_inner(bundle_bytes))
@@ -425,8 +433,8 @@ pub fn verify_ovb_bundle(bundle_bytes: &[u8]) -> String {
 /// Verifica um pacote `.ovb` (ZIP offline v2) exigindo que a chave pública
 /// ML-DSA-65 do signatário esteja autorizada no `trust_root_json`.
 ///
-/// Nunca lança nem entra em pânico: trust root malformado ou chave ausente
-/// devolvem relatório JSON com `ok: false`.
+/// Nunca lança nem entra em pânico: trust root vazio, malformado ou chave
+/// ausente devolvem relatório JSON com `ok: false` (fail-closed).
 #[wasm_bindgen]
 pub fn verify_ovb_bundle_with_trust_root(bundle_bytes: &[u8], trust_root_json: &str) -> String {
     let trust_root = match TrustRoot::parse(trust_root_json) {

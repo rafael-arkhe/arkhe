@@ -102,7 +102,13 @@ fn cli_export_verify_tamper_and_inspect_ovb_end_to_end() {
     assert!(tamper.status.success());
 
     let verify_bad = Command::new(arkhe_bin())
-        .args(["verify-ovb", tampered_ovb.to_str().unwrap(), "--json"])
+        .args([
+            "verify-ovb",
+            tampered_ovb.to_str().unwrap(),
+            "--trust-root",
+            trust_root_path.to_str().unwrap(),
+            "--json",
+        ])
         .output()
         .expect("run verify-ovb on tampered");
     assert_eq!(verify_bad.status.code(), Some(1));
@@ -469,13 +475,17 @@ fn cli_help_and_errors_support_pt_br_and_en_us_locales() {
     assert_eq!(help_en.status.code(), Some(0));
     let en_stdout = String::from_utf8_lossy(&help_en.stdout);
     assert!(
-        en_stdout.contains("Offline verification for .ovb bundles"),
+        en_stdout.contains("Offline verification of .ovb bundles"),
         "expected en-US help, got:\n{en_stdout}"
     );
 
     let err_pt = Command::new(arkhe_bin())
         .env("ARKHE_LANG", "pt-BR")
-        .args(["verify-ovb", "/nonexistent/missing.ovb"])
+        .args([
+            "verify-ovb",
+            "--allow-untrusted-signer",
+            "/nonexistent/missing.ovb",
+        ])
         .output()
         .expect("run missing verify-ovb pt-BR");
     assert_eq!(err_pt.status.code(), Some(2));
@@ -487,7 +497,11 @@ fn cli_help_and_errors_support_pt_br_and_en_us_locales() {
 
     let err_en = Command::new(arkhe_bin())
         .env("ARKHE_LANG", "en-US")
-        .args(["verify-ovb", "/nonexistent/missing.ovb"])
+        .args([
+            "verify-ovb",
+            "--allow-untrusted-signer",
+            "/nonexistent/missing.ovb",
+        ])
         .output()
         .expect("run missing verify-ovb en-US");
     assert_eq!(err_en.status.code(), Some(2));
@@ -496,4 +510,116 @@ fn cli_help_and_errors_support_pt_br_and_en_us_locales() {
         en_stderr.contains("could not read bundle"),
         "expected en-US error, got:\n{en_stderr}"
     );
+}
+
+#[test]
+fn cli_verify_ovb_requires_trust_root_by_default_across_all_aliases() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let bundle = dir.path().join("forged.ovb");
+
+    let export = Command::new(arkhe_bin())
+        .args([
+            "export-ovb",
+            "--output",
+            bundle.to_str().unwrap(),
+            "--seed",
+            "4242",
+        ])
+        .output()
+        .expect("export forged.ovb");
+    assert!(export.status.success());
+
+    let bundle_str = bundle.to_str().unwrap();
+    let commands: &[&[&str]] = &[
+        &["verify-ovb", bundle_str],
+        &["verify-release", bundle_str],
+        &["verify-custody", bundle_str],
+        &["verify", "ovb", bundle_str],
+        &["verify", "release", bundle_str],
+        &["verify", "custody", bundle_str],
+    ];
+
+    for args in commands {
+        let out = Command::new(arkhe_bin())
+            .args(*args)
+            .output()
+            .expect("run verify without trust-root");
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "command {:?} should fail closed with exit 2 without --trust-root",
+            args
+        );
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains("--trust-root"),
+            "command {:?} stderr should mention --trust-root, got:\n{stderr}",
+            args
+        );
+    }
+}
+
+#[test]
+fn cli_verify_ovb_allow_untrusted_signer_emits_warning_and_rejects_tampering() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let bundle = dir.path().join("untrusted.ovb");
+    let tampered = dir.path().join("untrusted-tampered.ovb");
+
+    let export = Command::new(arkhe_bin())
+        .args([
+            "export-ovb",
+            "--output",
+            bundle.to_str().unwrap(),
+            "--seed",
+            "4242",
+        ])
+        .output()
+        .expect("export untrusted.ovb");
+    assert!(export.status.success());
+
+    // Opt-in structural verification warns loudly on stderr and succeeds structurally
+    let structural = Command::new(arkhe_bin())
+        .args([
+            "verify-ovb",
+            "--allow-untrusted-signer",
+            bundle.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run verify-ovb --allow-untrusted-signer");
+    assert_eq!(structural.status.code(), Some(0));
+    let stderr = String::from_utf8_lossy(&structural.stderr);
+    assert!(
+        stderr.contains("--allow-untrusted-signer"),
+        "expected prominent warning on stderr, got:\n{stderr}"
+    );
+    let stdout = String::from_utf8_lossy(&structural.stdout);
+    assert!(
+        stdout.contains("signatário NÃO autenticado"),
+        "expected unanchored notice in text output, got:\n{stdout}"
+    );
+
+    // Tampered bundle still fails structural verification even with --allow-untrusted-signer
+    let tamper = Command::new(arkhe_bin())
+        .args([
+            "tamper-ovb",
+            bundle.to_str().unwrap(),
+            "--output",
+            tampered.to_str().unwrap(),
+            "--receipt",
+            "0",
+        ])
+        .output()
+        .expect("tamper bundle");
+    assert!(tamper.status.success());
+
+    let tampered_verify = Command::new(arkhe_bin())
+        .args([
+            "verify-ovb",
+            "--allow-untrusted-signer",
+            tampered.to_str().unwrap(),
+            "--json",
+        ])
+        .output()
+        .expect("verify tampered bundle");
+    assert_eq!(tampered_verify.status.code(), Some(1));
 }

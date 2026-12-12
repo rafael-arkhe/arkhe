@@ -181,6 +181,7 @@
   "cli.tui.flag.args": "Extra arguments forwarded to arkhe-tui",
 
   "cli.err.read_file": "could not read `{path}`",
+  "cli.err.read_bundle": "could not read bundle `{path}`",
   "cli.err.open_file": "could not open `{path}`",
   "cli.err.write_file": "could not write `{path}`",
   "cli.err.read_metadata": "could not read metadata for `{path}`",

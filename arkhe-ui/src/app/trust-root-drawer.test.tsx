@@ -26,12 +26,13 @@ const { mockValidateTrustRoot, mockVerifyAttestation, mockVerifyOvbBundle } = vi
       }
       const fingerprints: string[] = [];
       for (const item of parsed) {
-        if (typeof item !== 'string' || !/^[0-9a-fA-F]{64}$/.test(item)) {
+        if (typeof item !== 'string' || !/^([0-9a-fA-F]{64}|[0-9a-fA-F]{3904})$/.test(item)) {
           return {
             ok: false,
             keyCount: 0,
             fingerprints: [],
-            error: 'trust root inválido: chave Ed25519 deve ter 64 caracteres hexadecimais',
+            error:
+              'trust root inválido: chave deve ter 64 caracteres hexadecimais (Ed25519) ou 3904 caracteres hexadecimais (ML-DSA-65)',
           };
         }
         fingerprints.push(`${item.slice(0, 4)}…${item.slice(-4)}`);

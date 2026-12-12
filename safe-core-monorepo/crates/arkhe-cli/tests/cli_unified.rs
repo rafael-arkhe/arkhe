@@ -100,6 +100,9 @@ fn verify_namespace_works_offline_and_localizes_info() {
 
     let dir = tempfile::tempdir().expect("tempdir");
     let ovb = dir.path().join("unified.ovb");
+    let trust_root = dir.path().join("unified-trust-root.json");
+    let pub_hex = LocalMlDsa65Signer::from_demo_seed(2026).public_key_hex();
+    fs::write(&trust_root, format!("[\"{pub_hex}\"]")).expect("write trust root");
     let export = Command::new(arkhe_bin())
         .args(["verify", "export-ovb", "--output", ovb.to_str().unwrap()])
         .env("ARKHE_LANG", "en-US")

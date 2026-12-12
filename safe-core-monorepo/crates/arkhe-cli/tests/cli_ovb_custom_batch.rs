@@ -122,7 +122,13 @@ fn cli_export_real_artifacts_verify_and_tamper_end_to_end() {
     assert_eq!(tamper.status.code(), Some(0));
 
     let verify_bad = Command::new(arkhe_bin())
-        .args(["verify-ovb", tampered_ovb.to_str().unwrap(), "--json"])
+        .args([
+            "verify-ovb",
+            tampered_ovb.to_str().unwrap(),
+            "--trust-root",
+            trust_root_path.to_str().unwrap(),
+            "--json",
+        ])
         .output()
         .expect("run verify-ovb on tampered custom bundle");
     assert_eq!(verify_bad.status.code(), Some(1));
@@ -196,6 +202,16 @@ fn cli_batch_verify_ovb_release_custody_and_fail_fast() {
     let b_ovb = dir.path().join("b.ovb");
     let c_ovb = dir.path().join("c.ovb");
     let bad_ovb = dir.path().join("bad.ovb");
+    let trust_root_path = dir.path().join("batch-trust-root.json");
+    let batch_keys: Vec<String> = [101u64, 102, 103]
+        .into_iter()
+        .map(|s| LocalMlDsa65Signer::from_demo_seed(s).public_key_hex())
+        .collect();
+    fs::write(
+        &trust_root_path,
+        serde_json::to_string(&batch_keys).expect("serialize batch keys"),
+    )
+    .expect("write batch trust root");
 
     for (path, seed) in [(&a_ovb, "101"), (&b_ovb, "102"), (&c_ovb, "103")] {
         let out = Command::new(arkhe_bin())
@@ -293,7 +309,8 @@ fn cli_batch_verify_ovb_release_custody_and_fail_fast() {
             "--trust-root",
             trust_root_path.to_str().unwrap(),
             "--fail-fast",
-            "--json",
+            "--format",
+            "json",
         ])
         .output()
         .expect("batch verify fail-fast");
@@ -333,7 +350,8 @@ fn cli_batch_verify_ovb_release_custody_and_fail_fast() {
             "--trust-root",
             trust_root_path.to_str().unwrap(),
             "--fail-fast",
-            "--json",
+            "--format",
+            "json",
         ])
         .output()
         .expect("verify-custody batch fail-fast");

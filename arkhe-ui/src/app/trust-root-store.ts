@@ -16,6 +16,7 @@
 
 import { PT_BR } from '../i18n/pt-BR';
 import type { MessageCatalog } from '../i18n/types';
+import { DEMO_OVB_SIGNER_PUBLIC_KEY_HEX } from './ovb-demo-fixture';
 import { VALID_SAMPLE_TRUST_ROOT_JSON } from './sample-fixtures';
 
 export const TRUST_ROOT_STORAGE_KEY = 'arkhe.trust-root-profiles.v1';
@@ -51,13 +52,14 @@ interface PersistedPayloadV1 {
 }
 
 /**
- * Chaves públicas Ed25519 (32 bytes em hex) do perfil predefinido oficial de
- * lançamento da Arkhe.
+ * Chaves públicas Ed25519 (32 bytes em hex) e chave pública ML-DSA-65 (1952
+ * bytes em hex) do signatário de demonstração embutido no perfil padrão.
  */
 export const OFFICIAL_RELEASE_TRUST_ROOT_JSON = JSON.stringify([
   '43a72e714401762df66b68c26dfbdf2682aaec9f2474eca4613e424a0fbafd3c',
   '66be7e332c7a453332bd9d0a7f7db055f5c5ef1a06ada66d98b39fb6810c473a',
   '0b513ad9b4924015ca0902ed079044d3ac5dbec2306f06948c10da8eb6e39f2d',
+  DEMO_OVB_SIGNER_PUBLIC_KEY_HEX,
 ]);
 
 export const DEFAULT_PRESET_ID = 'arkhe-official';

@@ -4,7 +4,7 @@ import initWasm, {
   tamper_ovb_receipt_byte,
   validate_trust_root,
   verify_attestation,
-  verify_ovb_bundle,
+  verify_ovb_bundle_with_trust_root,
 } from '@arkhe/verify-wasm';
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -12,7 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanupAll, click, render } from '../../test/render';
 import { PT_BR } from '../i18n/pt-BR';
 import { getDemoOvbBytes } from './ovb-demo-fixture';
-import { classifyOvbFailure, loadVerify, type VerifyApi } from './verify-adapter';
+import { loadVerify, type VerifyApi } from './verify-adapter';
 import {
   classifyOvbFailure,
   type OvbVerificationReport,
@@ -23,8 +23,9 @@ import {
 
 const require = createRequire(import.meta.url);
 let wasmInitPromise: Promise<unknown> | null = null;
-let overrideVerifyOvbBundle: ((bundleBytes: Uint8Array) => Promise<OvbVerificationReport>) | null =
-  null;
+let overrideVerifyOvbBundle:
+  | ((bundleBytes: Uint8Array, trustRootJson: string) => Promise<OvbVerificationReport>)
+  | null = null;
 let overrideTamperOvbReceiptByte:
   | ((bundleBytes: Uint8Array, receiptIndex: number) => Promise<Uint8Array>)
   | null = null;
@@ -44,8 +45,8 @@ async function createRealVerifyApi(): Promise<VerifyApi> {
       parseReport(verify_attestation(attestationJson, trustRootJson)),
     validateTrustRoot: async (trustRootJson: string) =>
       parseTrustRootValidation(validate_trust_root(trustRootJson)),
-    verifyOvbBundle: async (bundleBytes: Uint8Array) =>
-      parseOvbReport(verify_ovb_bundle(bundleBytes)),
+    verifyOvbBundle: async (bundleBytes: Uint8Array, trustRootJson: string) =>
+      parseOvbReport(verify_ovb_bundle_with_trust_root(bundleBytes, trustRootJson)),
     tamperOvbReceiptByte: async (bundleBytes: Uint8Array, receiptIndex: number) =>
       tamper_ovb_receipt_byte(bundleBytes, receiptIndex),
     dispose: () => undefined,
@@ -63,10 +64,10 @@ vi.mock('./verify-adapter', async (importOriginal) => {
           parseReport(verify_attestation(attestationJson, trustRootJson)),
         validateTrustRoot: async (trustRootJson: string) =>
           parseTrustRootValidation(validate_trust_root(trustRootJson)),
-        verifyOvbBundle: async (bundleBytes: Uint8Array) =>
+        verifyOvbBundle: async (bundleBytes: Uint8Array, trustRootJson: string) =>
           overrideVerifyOvbBundle
-            ? overrideVerifyOvbBundle(bundleBytes)
-            : parseOvbReport(verify_ovb_bundle(bundleBytes)),
+            ? overrideVerifyOvbBundle(bundleBytes, trustRootJson)
+            : parseOvbReport(verify_ovb_bundle_with_trust_root(bundleBytes, trustRootJson)),
         tamperOvbReceiptByte: async (bundleBytes: Uint8Array, receiptIndex: number) =>
           overrideTamperOvbReceiptByte
             ? overrideTamperOvbReceiptByte(bundleBytes, receiptIndex)
@@ -537,12 +538,12 @@ describe('App .ovb verifier workflow (real WASM)', () => {
     const rawError = 'ERR_OVB_SIGNATURE_MISMATCH: signature verification failed at receipt[4]';
     vi.mocked(loadVerify).mockImplementationOnce(async () => ({
       ...realApi,
-      verifyOvbBundle: async (bundleBytes: Uint8Array) => {
+      verifyOvbBundle: async (bundleBytes: Uint8Array, trustRootJson: string) => {
         callCount += 1;
         if (callCount === 1) {
           throw new Error(rawError);
         }
-        return realApi.verifyOvbBundle(bundleBytes);
+        return realApi.verifyOvbBundle(bundleBytes, trustRootJson);
       },
     }));
 

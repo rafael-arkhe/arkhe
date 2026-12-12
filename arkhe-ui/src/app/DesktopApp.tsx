@@ -1392,7 +1392,7 @@ export function DesktopApp() {
                   </TabPanel>
 
                   <TabPanel value="ovb">
-                    <OvbVerifierPanel wasm={wasm} />
+                    <OvbVerifierPanel wasm={wasm} trustRootJson={trustRootJson} />
                   </TabPanel>
                 </Tabs>
               </>

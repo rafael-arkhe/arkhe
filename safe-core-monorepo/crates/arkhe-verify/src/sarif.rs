@@ -248,8 +248,8 @@ pub fn build_sarif_report(outcomes: &[SarifBundleOutcome<'_>], tool_version: &st
 mod tests {
     use super::*;
     use crate::{
-        build_demo_ovb_bundle, tamper_ovb_receipt_byte, verify_ovb_bundle,
-        verify_ovb_bundle_with_trust_root, TrustRoot,
+        build_demo_ovb_bundle, tamper_ovb_receipt_byte, verify_ovb_bundle_with_trust_root,
+        TrustRoot,
     };
 
     #[test]

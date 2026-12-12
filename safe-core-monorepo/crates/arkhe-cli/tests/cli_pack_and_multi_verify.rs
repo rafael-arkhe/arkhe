@@ -20,12 +20,15 @@ fn cli_pack_ovb_real_artifacts_and_verify_passes_all_10_phases() {
     let artifact_a = dir.path().join("app.bin");
     let artifact_b = dir.path().join("config.bin");
     let key_path = dir.path().join("signing.key");
+    let trust_root_path = dir.path().join("trust-root.json");
     let out_ovb = dir.path().join("packed.ovb");
 
     fs::write(&artifact_a, b"real binary payload v1").expect("write artifact_a");
     fs::write(&artifact_b, b"real config payload v1").expect("write artifact_b");
     let sk_bytes = deterministic_mldsa65_secret_key_bytes(2026);
     fs::write(&key_path, sk_bytes).expect("write signing key");
+    let pub_hex = LocalMlDsa65Signer::from_demo_seed(2026).public_key_hex();
+    fs::write(&trust_root_path, format!("[\"{pub_hex}\"]")).expect("write trust root");
 
     // 1. Empacota 2 artefatos reais via `arkhe pack-ovb`
     let pack = Command::new(arkhe_bin())
@@ -91,12 +94,15 @@ fn cli_pack_ovb_with_custom_policy_and_error_exit_codes() {
     let dir = tempfile::tempdir().expect("tempdir");
     let artifact = dir.path().join("release.tar");
     let key_path = dir.path().join("signing.key");
+    let trust_root_path = dir.path().join("trust-root.json");
     let bad_key_path = dir.path().join("bad.key");
     let policy_path = dir.path().join("policy.cbor");
     let out_ovb = dir.path().join("custom-policy.ovb");
 
     fs::write(&artifact, b"release archive bytes").expect("write artifact");
     fs::write(&key_path, deterministic_mldsa65_secret_key_bytes(77)).expect("write key");
+    let pub_hex = LocalMlDsa65Signer::from_demo_seed(77).public_key_hex();
+    fs::write(&trust_root_path, format!("[\"{pub_hex}\"]")).expect("write trust root");
     fs::write(&bad_key_path, [0u8; 32]).expect("write bad key");
 
     let custom_policy = encode_canonical(&CborValue::Map(vec![
@@ -177,6 +183,16 @@ fn cli_sequential_multi_bundle_verify_ndjson_and_exit_codes() {
     let two_ovb = dir.path().join("two.ovb");
     let tampered_ovb = dir.path().join("tampered.ovb");
     let missing_ovb = dir.path().join("missing.ovb");
+    let trust_root_path = dir.path().join("multi-trust-root.json");
+    let keys: Vec<String> = [2026u64, 2027]
+        .into_iter()
+        .map(|s| LocalMlDsa65Signer::from_demo_seed(s).public_key_hex())
+        .collect();
+    fs::write(
+        &trust_root_path,
+        serde_json::to_string(&keys).expect("serialize keys"),
+    )
+    .expect("write trust root");
 
     // Cria dois pacotes válidos e um adulterado
     for (path, seed) in [(&one_ovb, "2026"), (&two_ovb, "2027")] {
@@ -288,6 +304,8 @@ fn cli_sequential_multi_bundle_verify_ndjson_and_exit_codes() {
             "verify-ovb",
             one_ovb.to_str().unwrap(),
             missing_ovb.to_str().unwrap(),
+            "--trust-root",
+            trust_root_path.to_str().unwrap(),
         ])
         .output()
         .expect("verify-ovb missing");
@@ -300,6 +318,8 @@ fn cli_sequential_multi_bundle_verify_ndjson_and_exit_codes() {
                 subcmd,
                 one_ovb.to_str().unwrap(),
                 tampered_ovb.to_str().unwrap(),
+                "--trust-root",
+                trust_root_path.to_str().unwrap(),
                 "--json",
             ])
             .output()
