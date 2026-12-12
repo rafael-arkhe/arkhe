@@ -5,12 +5,13 @@
 //! `arkhe_verify_primitives::ml_dsa_65` and are exposed via [`crate::signature`].
 
 use arkhe_verify_primitives::signature::{
-    parse_ml_dsa_65_public_key, verify_ml_dsa_65, Fips204Context, SignatureError,
-    FIPS204_CTX_LEGACY_EMPTY, ML_DSA_65_PUBLIC_KEY_LEN, ML_DSA_65_SIGNATURE_LEN,
+    parse_ml_dsa_65_public_key, SignatureError, FIPS204_CTX_LEGACY_EMPTY, ML_DSA_65_PUBLIC_KEY_LEN,
+    ML_DSA_65_SIGNATURE_LEN,
 };
 use fips204::ml_dsa_65;
-use fips204::traits::{KeyGen, SerDes, Signer as MlDsaSigner};
+use fips204::traits::{KeyGen, SerDes, Signer as MlDsaSigner, Verifier as MlDsaVerifier};
 
+use crate::encoding::decode_fixed_hex;
 use crate::error::VerifyError;
 use crate::hash::blake3_domain;
 
@@ -59,22 +60,8 @@ pub fn verify_mldsa65_inner(
     signature_bytes: &[u8],
     public_key_bytes: &[u8],
 ) -> Result<(), VerifyError> {
-    verify_ml_dsa_65(
-        message,
-        signature_bytes,
-        public_key_bytes,
-        Fips204Context::LegacyEmpty,
-    )
-    .map_err(|err| match err {
-        SignatureError::WrongPublicKeyLength { expected, actual }
-        | SignatureError::WrongSignatureLength { expected, actual } => {
-            VerifyError::WrongLength { expected, actual }
-        }
-        SignatureError::InvalidPublicKey => VerifyError::InvalidPublicKey,
-        SignatureError::WeakPublicKey
-        | SignatureError::UnregisteredContext
-        | SignatureError::InvalidSignature => VerifyError::InvalidSignature,
-    })
+    let pk = parse_mldsa65_public_key(public_key_bytes)?;
+    verify_mldsa65_with_parsed_key(message, signature_bytes, &pk)
 }
 
 /// Deterministically derives an ML-DSA-65 keypair `(pk_bytes, sk)` from a
@@ -104,25 +91,102 @@ pub fn deterministic_mldsa65_sign(
         .map_err(|_| VerifyError::InvalidSignature)
 }
 
+/// Deterministically signs `message` with an ML-DSA-65 private key using
+/// hedged-free FIPS 204 signing (`rnd = [0u8; 32]`).
+pub fn deterministic_mldsa65_sign(
+    sk: &ml_dsa_65::PrivateKey,
+    message: &[u8],
+) -> Result<[u8; ML_DSA_65_SIG_LEN], VerifyError> {
+    sign_mldsa65_with_private_key(sk, message)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::encoding::encode_hex;
     use crate::signature::verify_ml_dsa_65_with_key;
 
     #[test]
     fn mldsa65_roundtrip_and_tamper_rejection() {
-        assert_eq!(ML_DSA_65_PUBLIC_KEY_LEN, 1952);
-        assert_eq!(ML_DSA_65_SIGNATURE_LEN, 3309);
+        assert_eq!(ML_DSA_65_PK_LEN, 1952);
+        assert_eq!(ML_DSA_65_SK_LEN, 4032);
+        assert_eq!(ML_DSA_65_SIG_LEN, 3309);
 
         let (pk, sk) = deterministic_mldsa65_keypair(42);
         let msg = b"arkhe-ovb-manifest/v2";
         let sig = deterministic_mldsa65_sign(&sk, msg).expect("sign");
 
         assert!(verify_ml_dsa_65_with_key(msg, &sig, &pk).is_ok());
+        assert!(verify_mldsa65_inner(msg, &sig, &pk).is_ok());
 
         let mut bad_sig = sig;
         bad_sig[0] ^= 0x01;
         assert!(verify_ml_dsa_65_with_key(msg, &bad_sig, &pk).is_err());
         assert!(verify_ml_dsa_65_with_key(b"tampered", &sig, &pk).is_err());
+        assert_eq!(
+            verify_mldsa65_inner(msg, &bad_sig, &pk),
+            Err(VerifyError::InvalidSignature)
+        );
+        assert_eq!(
+            verify_mldsa65_inner(msg, &sig, &pk[..10]),
+            Err(VerifyError::WrongLength {
+                expected: ML_DSA_65_PK_LEN,
+                actual: 10,
+            })
+        );
+    }
+
+    #[test]
+    fn verify_mldsa65_with_parsed_key_accepts_valid_and_rejects_invalid() {
+        let (pk_bytes, sk) = deterministic_mldsa65_keypair(99);
+        let pk = parse_mldsa65_public_key(&pk_bytes).expect("parse public key");
+        let msg = b"arkhe-afirm-receipt/v2";
+        let sig = deterministic_mldsa65_sign(&sk, msg).expect("sign");
+
+        assert_eq!(verify_mldsa65_with_parsed_key(msg, &sig, &pk), Ok(()));
+
+        let mut bad_sig = sig;
+        bad_sig[0] ^= 0x80;
+        assert_eq!(
+            verify_mldsa65_with_parsed_key(msg, &bad_sig, &pk),
+            Err(VerifyError::InvalidSignature)
+        );
+        assert_eq!(
+            verify_mldsa65_with_parsed_key(b"different-message", &sig, &pk),
+            Err(VerifyError::InvalidSignature)
+        );
+        assert_eq!(
+            verify_mldsa65_with_parsed_key(msg, &sig[..ML_DSA_65_SIG_LEN - 1], &pk),
+            Err(VerifyError::WrongLength {
+                expected: ML_DSA_65_SIG_LEN,
+                actual: ML_DSA_65_SIG_LEN - 1,
+            })
+        );
+    }
+
+    #[test]
+    fn mldsa65_keygen_and_private_key_parsing_raw_and_hex() {
+        let (pk_bytes, sk_bytes) = generate_mldsa65_keypair().expect("keygen");
+
+        // Raw bytes
+        let (derived_pk, sk) =
+            parse_mldsa65_private_key_bytes_or_hex(&sk_bytes).expect("parse raw sk");
+        assert_eq!(derived_pk, pk_bytes);
+
+        let msg = b"arkhe-real-artifact-sign/v2";
+        let sig = sign_mldsa65_with_private_key(&sk, msg).expect("sign");
+        assert!(verify_mldsa65_inner(msg, &sig, &derived_pk).is_ok());
+
+        // Hex string with 0x prefix and trailing newline
+        let hex_input = format!("  0x{}\n", encode_hex(&sk_bytes));
+        let (derived_pk_hex, sk_hex) =
+            parse_mldsa65_private_key_bytes_or_hex(hex_input.as_bytes()).expect("parse hex sk");
+        assert_eq!(derived_pk_hex, pk_bytes);
+        let sig_hex = sign_mldsa65_with_private_key(&sk_hex, msg).expect("sign hex");
+        assert_eq!(sig_hex, sig);
+
+        // Reject invalid lengths and non-hex garbage
+        assert!(parse_mldsa65_private_key(&[0u8; 32]).is_err());
+        assert!(parse_mldsa65_private_key_bytes_or_hex(b"not-a-valid-key").is_err());
     }
 }

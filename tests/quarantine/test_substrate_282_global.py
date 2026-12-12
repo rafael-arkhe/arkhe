@@ -9,7 +9,6 @@ from arkhe_global import (
     TFQKDDeploymentPlanner,
 )
 
-
 WORKSPACE = Path(__file__).resolve().parents[1]
 
 
@@ -113,7 +112,11 @@ class TestTFQKDPlanner:
     def test_planner_targets_three_planned_regions(self):
         plan = TFQKDDeploymentPlanner(RegionRegistry()).generate_deployment_plan()
         assert plan["planned_region_count"] == 3
-        assert [r["region_id"] for r in plan["regions"]] == ["af-south-1", "me-south-1", "ap-south-1"]
+        assert [r["region_id"] for r in plan["regions"]] == [
+            "af-south-1",
+            "me-south-1",
+            "ap-south-1",
+        ]
 
     def test_planner_marks_pilot_region(self):
         plan = TFQKDDeploymentPlanner(RegionRegistry()).generate_deployment_plan()
@@ -129,7 +132,9 @@ class TestTFQKDPlanner:
 
 class TestGlobalArtifacts:
     def test_region_yaml_exists_with_eight_regions(self):
-        text = (WORKSPACE / "arkhe-global" / "regions" / "global_region_config.yaml").read_text(encoding="utf-8")
+        text = (WORKSPACE / "arkhe-global" / "regions" / "global_region_config.yaml").read_text(
+            encoding="utf-8"
+        )
         assert 'canonical_seal: "global282-8regions-canonical-seal-a1b2c3d4e5f6"' in text
         assert "city: São Paulo" in text
         assert "af-south-1:" in text
@@ -137,13 +142,17 @@ class TestGlobalArtifacts:
         assert "tf_qkd_backbone: planned_2027" in text
 
     def test_routing_yaml_exists_with_consensus_policy(self):
-        text = (WORKSPACE / "arkhe-global" / "routing" / "global_routing_policy.yaml").read_text(encoding="utf-8")
+        text = (WORKSPACE / "arkhe-global" / "routing" / "global_routing_policy.yaml").read_text(
+            encoding="utf-8"
+        )
         assert "weighted_geodesic_phi_c" in text
         assert "threshold_ratio: 0.67" in text
         assert "partition_aware_anchoring" in text
 
     def test_yaml_loader_uses_config_path_when_available(self):
-        registry = RegionRegistry(str(WORKSPACE / "arkhe-global" / "regions" / "global_region_config.yaml"))
+        registry = RegionRegistry(
+            str(WORKSPACE / "arkhe-global" / "regions" / "global_region_config.yaml")
+        )
         assert len(registry.regions) == 8
         assert registry.get_region("me-south-1").location["country"] == "Bahrain"
 

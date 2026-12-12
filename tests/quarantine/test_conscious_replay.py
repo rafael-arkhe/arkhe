@@ -1,5 +1,7 @@
 """Tests for Substrate 951 — Conscious-Replay."""
+
 import sys
+
 sys.path.insert(0, "substrates/951-conscious-replay")
 from conscious_replay import ConsciousReplay
 

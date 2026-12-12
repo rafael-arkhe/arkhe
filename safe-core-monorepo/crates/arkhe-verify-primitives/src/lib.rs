@@ -14,7 +14,6 @@ pub mod gguf;
 pub mod hash;
 pub mod hex;
 pub mod merkle;
-#[cfg(feature = "ml-dsa-65")]
 pub mod ml_dsa_65;
 pub mod signature;
 

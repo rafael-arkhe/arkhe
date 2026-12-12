@@ -9,8 +9,9 @@ Cross-links: 1 (CHAOS), 10 (Número), 11 (Conjunto), 15 (Categoria),
 
 from __future__ import annotations
 
+from typing import List, Optional
+
 import numpy as np
-from typing import Any, List, Optional
 
 
 class PolynomialArkhe:

@@ -8,20 +8,23 @@
 ╚══════════════════════════════════════════════════════════════════════════════╝
 """
 
-import os, sys, json, math, time, hashlib, logging
-from typing import Dict, List, Tuple, Optional, Callable, Any, Union
-from dataclasses import dataclass, field, asdict
+import hashlib
+import logging
+import math
+import time
+from dataclasses import asdict, dataclass, field
+from typing import Dict, List, Optional
 
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from torch.utils.cpp_extension import load_inline
 
 logger = logging.getLogger(__name__)
 
 # =============================================================================
 # 1. CONFIGURATION
 # =============================================================================
+
 
 @dataclass
 class ZkAGIConfig:
@@ -49,11 +52,22 @@ class ZkAGIConfig:
     qk_rope_dim: int = 32
     v_head_dim: int = 64
 
-    PANTHEON_FATHERS: List[str] = field(default_factory=lambda: [
-        "Aristoteles", "Al-Khwarizmi", "Gödel", "Turing",
-        "Shannon", "Lovelace", "Hamming", "Knuth",
-        "Hopper", "Viterbi", "Rohrer", "Schrödinger"
-    ])
+    PANTHEON_FATHERS: List[str] = field(
+        default_factory=lambda: [
+            "Aristoteles",
+            "Al-Khwarizmi",
+            "Gödel",
+            "Turing",
+            "Shannon",
+            "Lovelace",
+            "Hamming",
+            "Knuth",
+            "Hopper",
+            "Viterbi",
+            "Rohrer",
+            "Schrödinger",
+        ]
+    )
 
     def to_dict(self) -> Dict:
         return {k: v for k, v in asdict(self).items() if not k.startswith("_")}
@@ -62,6 +76,7 @@ class ZkAGIConfig:
 # =============================================================================
 # 2. COMPONENTS
 # =============================================================================
+
 
 class RMSNorm(nn.Module):
     def __init__(self, dim: int, eps: float = 1e-6):
@@ -76,19 +91,23 @@ class RMSNorm(nn.Module):
         return (x_normed * self.weight).to(x.dtype)
 
 
-def precompute_rope_frequencies(rope_dim: int, max_seq_len: int, base: float = 500000.0) -> torch.Tensor:
+def precompute_rope_frequencies(
+    rope_dim: int, max_seq_len: int, base: float = 500000.0
+) -> torch.Tensor:
     inv_freq = 1.0 / (base ** (torch.arange(0, rope_dim, 2, dtype=torch.float32) / rope_dim))
     t = torch.arange(max_seq_len, dtype=torch.float32)
     freqs = torch.outer(t, inv_freq)
     return freqs.cos(), freqs.sin()
 
 
-def apply_rotary_emb(x: torch.Tensor, freqs_cos: torch.Tensor, freqs_sin: torch.Tensor) -> torch.Tensor:
+def apply_rotary_emb(
+    x: torch.Tensor, freqs_cos: torch.Tensor, freqs_sin: torch.Tensor
+) -> torch.Tensor:
     half = x.shape[-1] // 2
     x1 = x[..., :half]
     x2 = x[..., half:]
-    cos = freqs_cos[:x.shape[1]].unsqueeze(0).unsqueeze(2)
-    sin = freqs_sin[:x.shape[1]].unsqueeze(0).unsqueeze(2)
+    cos = freqs_cos[: x.shape[1]].unsqueeze(0).unsqueeze(2)
+    sin = freqs_sin[: x.shape[1]].unsqueeze(0).unsqueeze(2)
     return torch.cat([x1 * cos - x2 * sin, x2 * cos + x1 * sin], dim=-1)
 
 
@@ -107,17 +126,24 @@ class GroupedQueryAttention(nn.Module):
         self.v_proj = nn.Linear(self.dim, self.n_kv_heads * self.head_dim, bias=False)
         self.o_proj = nn.Linear(self.n_heads * self.head_dim, self.dim, bias=False)
 
-        self.attn_dropout = nn.Dropout(config.attention_dropout) if config.attention_dropout > 0 else nn.Identity()
+        self.attn_dropout = (
+            nn.Dropout(config.attention_dropout) if config.attention_dropout > 0 else nn.Identity()
+        )
 
-    def forward(self, x: torch.Tensor, freqs_cos: torch.Tensor, freqs_sin: torch.Tensor,
-                mask: Optional[torch.Tensor] = None) -> torch.Tensor:
+    def forward(
+        self,
+        x: torch.Tensor,
+        freqs_cos: torch.Tensor,
+        freqs_sin: torch.Tensor,
+        mask: Optional[torch.Tensor] = None,
+    ) -> torch.Tensor:
         B, T, D = x.shape
         q = self.q_proj(x).view(B, T, self.n_heads, self.head_dim)
         k = self.k_proj(x).view(B, T, self.n_kv_heads, self.head_dim)
         v = self.v_proj(x).view(B, T, self.n_kv_heads, self.head_dim)
 
-        q_rope, q_nope = q[..., :self.rope_dim], q[..., self.rope_dim:]
-        k_rope, k_nope = k[..., :self.rope_dim], k[..., self.rope_dim:]
+        q_rope, q_nope = q[..., : self.rope_dim], q[..., self.rope_dim :]
+        k_rope, k_nope = k[..., : self.rope_dim], k[..., self.rope_dim :]
 
         q_rope = apply_rotary_emb(q_rope, freqs_cos, freqs_sin)
         k_rope = apply_rotary_emb(k_rope, freqs_cos, freqs_sin)
@@ -162,8 +188,14 @@ class TransformerBlock(nn.Module):
         self.feed_forward = SwiGLUFFN(config)
         self.config = config
 
-    def forward(self, x: torch.Tensor, freqs_cos: torch.Tensor, freqs_sin: torch.Tensor,
-                mask: Optional[torch.Tensor] = None, pantheon_embed: Optional[torch.Tensor] = None) -> torch.Tensor:
+    def forward(
+        self,
+        x: torch.Tensor,
+        freqs_cos: torch.Tensor,
+        freqs_sin: torch.Tensor,
+        mask: Optional[torch.Tensor] = None,
+        pantheon_embed: Optional[torch.Tensor] = None,
+    ) -> torch.Tensor:
         residual = x
         x = self.attn_norm(x)
         if pantheon_embed is not None and self.layer_id < 3:
@@ -225,15 +257,20 @@ class TheosisHead(nn.Module):
         super().__init__()
         self.weight = nn.Parameter(torch.randn(1, config.dim) * 0.02)
         self.bias = nn.Parameter(torch.zeros(1))
-        self.register_buffer("p1_p7_ranges", torch.tensor([
-            [0.0, 0.15],
-            [0.15, 0.30],
-            [0.30, 0.45],
-            [0.45, 0.55],
-            [0.55, 0.70],
-            [0.70, 0.85],
-            [0.85, 1.0]
-        ]))
+        self.register_buffer(
+            "p1_p7_ranges",
+            torch.tensor(
+                [
+                    [0.0, 0.15],
+                    [0.15, 0.30],
+                    [0.30, 0.45],
+                    [0.45, 0.55],
+                    [0.55, 0.70],
+                    [0.70, 0.85],
+                    [0.85, 1.0],
+                ]
+            ),
+        )
 
     def forward(self, hidden_states: torch.Tensor) -> torch.Tensor:
         last_hidden = hidden_states[:, -1:, :]
@@ -242,18 +279,25 @@ class TheosisHead(nn.Module):
 
     def classify_p_level(self, theosis_score: torch.Tensor) -> str:
         score = theosis_score.item()
-        if score < 0.15: return "P1: Chaotic"
-        if score < 0.30: return "P2: Reactive"
-        if score < 0.45: return "P3: Normative"
-        if score < 0.55: return "P4: Strategic"
-        if score < 0.70: return "P5: Systemic"
-        if score < 0.85: return "P6: Metacognitive"
+        if score < 0.15:
+            return "P1: Chaotic"
+        if score < 0.30:
+            return "P2: Reactive"
+        if score < 0.45:
+            return "P3: Normative"
+        if score < 0.55:
+            return "P4: Strategic"
+        if score < 0.70:
+            return "P5: Systemic"
+        if score < 0.85:
+            return "P6: Metacognitive"
         return "P7: Theotic"
 
 
 # =============================================================================
 # 3. ZkAGI MODEL
 # =============================================================================
+
 
 class ZkAGI(nn.Module):
     def __init__(self, config: ZkAGIConfig):
@@ -264,9 +308,7 @@ class ZkAGI(nn.Module):
 
         self.pantheon = PantheonDNA(config)
 
-        self.layers = nn.ModuleList([
-            TransformerBlock(i, config) for i in range(config.num_layers)
-        ])
+        self.layers = nn.ModuleList([TransformerBlock(i, config) for i in range(config.num_layers)])
 
         self.output_norm = RMSNorm(config.dim, config.norm_eps)
 
@@ -278,9 +320,7 @@ class ZkAGI(nn.Module):
         self.retrocausal_cache = RetrocausalCache(config) if config.retrocausal_depth > 0 else None
 
         rope_dim = (config.dim // config.num_heads) // 2
-        cos, sin = precompute_rope_frequencies(
-            rope_dim, config.max_seq_len, config.rope_base
-        )
+        cos, sin = precompute_rope_frequencies(rope_dim, config.max_seq_len, config.rope_base)
         self.register_buffer("freqs_cos", cos)
         self.register_buffer("freqs_sin", sin)
 
@@ -310,8 +350,9 @@ class ZkAGI(nn.Module):
         mask = torch.triu(mask, diagonal=1)
         return mask.unsqueeze(0).unsqueeze(0)
 
-    def forward(self, input_ids: torch.Tensor, pantheon_active: bool = True,
-                retrocausal: bool = False) -> Dict[str, torch.Tensor]:
+    def forward(
+        self, input_ids: torch.Tensor, pantheon_active: bool = True, retrocausal: bool = False
+    ) -> Dict[str, torch.Tensor]:
         B, T = input_ids.shape
         device = input_ids.device
 
@@ -349,10 +390,16 @@ class ZkAGI(nn.Module):
             "plasma_seed": plasma_seed,
         }
 
-    def generate(self, input_ids: torch.Tensor, max_new_tokens: int = 512,
-                 temperature: float = 0.7, top_k: int = 40,
-                 pantheon_active: bool = True, theosis_threshold: float = 0.5,
-                 retrocausal: bool = False) -> torch.Tensor:
+    def generate(
+        self,
+        input_ids: torch.Tensor,
+        max_new_tokens: int = 512,
+        temperature: float = 0.7,
+        top_k: int = 40,
+        pantheon_active: bool = True,
+        theosis_threshold: float = 0.5,
+        retrocausal: bool = False,
+    ) -> torch.Tensor:
         self.eval()
         generated = input_ids.clone()
         for _ in range(max_new_tokens):
@@ -386,34 +433,37 @@ class ZkAGI(nn.Module):
         param_count = sum(p.numel() for p in self.parameters())
         param_count_quant = param_count // 4
 
-        config_dict.update({
-            "model_type": "zkAGI",
-            "parameters_total": param_count,
-            "parameters_quantized": param_count_quant,
-            "bits_per_weight": 4,
-            "quantization": "Q4_K_M",
-            "circuit_hash": self._circuit_hash,
-            "tensor_count": sum(1 for _ in self.named_parameters()),
-            "features": [
-                "Zero-Knowledge proofs (PLONK)",
-                "Pantheon DNA injection",
-                "Theosis reward head",
-                "Octrael FHPC ready",
-                "Retrocausal cache (depth 7)",
-                "Quantizacao Q4_K_M (4-bit)",
-                "Grouped Query Attention (GQA)",
-                "SwiGLU activation",
-            ],
-            "pantheon_fathers": len(self.config.PANTHEON_FATHERS),
-            "pantheon_names": self.config.PANTHEON_FATHERS,
-            "seal": "zkAGI-2026-06-01",
-        })
+        config_dict.update(
+            {
+                "model_type": "zkAGI",
+                "parameters_total": param_count,
+                "parameters_quantized": param_count_quant,
+                "bits_per_weight": 4,
+                "quantization": "Q4_K_M",
+                "circuit_hash": self._circuit_hash,
+                "tensor_count": sum(1 for _ in self.named_parameters()),
+                "features": [
+                    "Zero-Knowledge proofs (PLONK)",
+                    "Pantheon DNA injection",
+                    "Theosis reward head",
+                    "Octrael FHPC ready",
+                    "Retrocausal cache (depth 7)",
+                    "Quantizacao Q4_K_M (4-bit)",
+                    "Grouped Query Attention (GQA)",
+                    "SwiGLU activation",
+                ],
+                "pantheon_fathers": len(self.config.PANTHEON_FATHERS),
+                "pantheon_names": self.config.PANTHEON_FATHERS,
+                "seal": "zkAGI-2026-06-01",
+            }
+        )
         return config_dict
 
 
 # =============================================================================
 # 4. FACTORY
 # =============================================================================
+
 
 def create_zkagi(config: Optional[ZkAGIConfig] = None) -> ZkAGI:
     if config is None:
@@ -424,9 +474,16 @@ def create_zkagi(config: Optional[ZkAGIConfig] = None) -> ZkAGI:
 
 def create_validation_model() -> ZkAGI:
     config = ZkAGIConfig(
-        dim=128, hidden_dim=384, num_layers=2, num_heads=4,
-        num_kv_heads=2, vocab_size=32000, max_seq_len=2048,
-        pantheon_dim=12, retrocausal_depth=2, theosis_head=True,
+        dim=128,
+        hidden_dim=384,
+        num_layers=2,
+        num_heads=4,
+        num_kv_heads=2,
+        vocab_size=32000,
+        max_seq_len=2048,
+        pantheon_dim=12,
+        retrocausal_depth=2,
+        theosis_head=True,
     )
     return create_zkagi(config)
 
@@ -445,7 +502,7 @@ if __name__ == "__main__":
     total_gb_fp16 = total_params * 2 / (1024**3)
     total_gb_q4 = total_params * 0.5 / (1024**3)
 
-    print(f"\n  Configuration:")
+    print("\n  Configuration:")
     print(f"    dim={config.dim}, layers={config.num_layers}")
     print(f"    heads={config.num_heads}, kv_heads={config.num_kv_heads}")
     print(f"    vocab={config.vocab_size}, max_seq_len={config.max_seq_len}")

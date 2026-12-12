@@ -1,8 +1,8 @@
 import hashlib
 
 from substrates.substrate_230 import (
-    Arkhe230Verifier,
     CANONICAL_PHI_C,
+    Arkhe230Verifier,
     MCPClient,
     MCPDocsSnapshot,
     MCPRequest,

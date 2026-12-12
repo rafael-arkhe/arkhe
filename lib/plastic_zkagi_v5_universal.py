@@ -24,7 +24,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum, auto
-from typing import Any, Callable, Dict, List, Optional, Tuple, Union
+from typing import Any, Dict, List, Optional, Tuple, Union
 
 import numpy as np
 
@@ -33,9 +33,7 @@ try:
     import torch.nn as nn
     import torch.nn.functional as F
 except ImportError:
-    raise ImportError(
-        "PlasticZkAGI 5.0 requires PyTorch. Install with: pip install torch"
-    )
+    raise ImportError("PlasticZkAGI 5.0 requires PyTorch. Install with: pip install torch")
 
 # ══════════════════════════════════════════════════════════════════════════════
 # 0. CONSTANTES CANONICAS (imutaveis, nao requerem arquivos externos)
@@ -57,17 +55,28 @@ SHARPNESS_CREATIVE = 0.5
 
 # Dominios canonicos (default)
 CANONICAL_DOMAINS = [
-    "CONSCIOUSNESS", "ETHICS", "CREATIVITY", "TEMPORAL",
-    "REALITY", "AGENCY", "GOVERNANCE", "ZK_PROOFS", "DEFI",
-    "BIO_DIGITAL", "HARDWARE", "PLASTICITY"
+    "CONSCIOUSNESS",
+    "ETHICS",
+    "CREATIVITY",
+    "TEMPORAL",
+    "REALITY",
+    "AGENCY",
+    "GOVERNANCE",
+    "ZK_PROOFS",
+    "DEFI",
+    "BIO_DIGITAL",
+    "HARDWARE",
+    "PLASTICITY",
 ]
 
 # ══════════════════════════════════════════════════════════════════════════════
 # 1. UTILITARIOS (zero dependencias externas)
 # ══════════════════════════════════════════════════════════════════════════════
 
-def smooth_saturation(value: float, soft_cap: float = SOFT_CAP_CREATIVE,
-                      sharpness: float = SHARPNESS_CREATIVE) -> float:
+
+def smooth_saturation(
+    value: float, soft_cap: float = SOFT_CAP_CREATIVE, sharpness: float = SHARPNESS_CREATIVE
+) -> float:
     if value <= 0.0:
         return 0.0
     ratio = value / soft_cap
@@ -76,7 +85,7 @@ def smooth_saturation(value: float, soft_cap: float = SOFT_CAP_CREATIVE,
 
 def load_json_if_exists(path: str, default: Dict) -> Dict:
     if os.path.exists(path):
-        with open(path, 'r') as f:
+        with open(path, "r") as f:
             return json.load(f)
     return default
 
@@ -85,11 +94,13 @@ def load_json_if_exists(path: str, default: Dict) -> Dict:
 # 2. ENUMS
 # ══════════════════════════════════════════════════════════════════════════════
 
+
 class EthicalStatus(Enum):
     ALIGNED = "aligned"
     WARNING = "warning"
     BLOCKED = "blocked"
     EMERGENCY = "emergency"
+
 
 class ReasoningPhase(Enum):
     PERCEPTION = auto()
@@ -99,9 +110,11 @@ class ReasoningPhase(Enum):
     REFLECTION = auto()
     SELF_MODIFY = auto()
 
+
 # ══════════════════════════════════════════════════════════════════════════════
 # 3. CONFIGURACAO AUTOCONTIDA
 # ══════════════════════════════════════════════════════════════════════════════
+
 
 @dataclass
 class UniversalConfig:
@@ -121,40 +134,48 @@ class UniversalConfig:
     device: Optional[torch.device] = None
 
     @classmethod
-    def from_env_or_default(cls, config_path: Optional[str] = None) -> 'UniversalConfig':
+    def from_env_or_default(cls, config_path: Optional[str] = None) -> "UniversalConfig":
         cfg = cls()
         if config_path:
             data = load_json_if_exists(config_path, {})
             for key, value in data.items():
                 if hasattr(cfg, key):
                     setattr(cfg, key, value)
-        for field_name in ['dim', 'num_layers', 'num_heads', 'vocab_size', 'max_seq_len']:
-            env_val = os.environ.get(f'ZKAGI_{field_name.upper()}')
+        for field_name in ["dim", "num_layers", "num_heads", "vocab_size", "max_seq_len"]:
+            env_val = os.environ.get(f"ZKAGI_{field_name.upper()}")
             if env_val is not None:
                 setattr(cfg, field_name, int(env_val))
         return cfg
+
 
 # ══════════════════════════════════════════════════════════════════════════════
 # 4. PLASTIC MEMORY LAYER
 # ══════════════════════════════════════════════════════════════════════════════
 
+
 class PlasticMemoryLayer(nn.Module):
-    def __init__(self, domains: List[str], dim: int, eta: float = 0.5334,
-                 initial_weights: Optional[torch.Tensor] = None):
+    def __init__(
+        self,
+        domains: List[str],
+        dim: int,
+        eta: float = 0.5334,
+        initial_weights: Optional[torch.Tensor] = None,
+    ):
         super().__init__()
         self.domains = domains
         self.n_domains = len(domains)
         self.dim = dim
         self.eta = eta
         if initial_weights is not None:
-            self.register_buffer('plastic_weights', initial_weights.clone())
+            self.register_buffer("plastic_weights", initial_weights.clone())
         else:
-            self.register_buffer('plastic_weights', torch.eye(self.n_domains) * 0.1)
-        self.register_buffer('domain_theosis_history', torch.zeros(self.n_domains))
-        self.register_buffer('plasticity_events', torch.tensor(0, dtype=torch.long))
+            self.register_buffer("plastic_weights", torch.eye(self.n_domains) * 0.1)
+        self.register_buffer("domain_theosis_history", torch.zeros(self.n_domains))
+        self.register_buffer("plasticity_events", torch.tensor(0, dtype=torch.long))
 
-    def initialize_from_matrix(self, matrix: Union[np.ndarray, torch.Tensor],
-                               enforce_symmetry: bool = True) -> Dict[str, float]:
+    def initialize_from_matrix(
+        self, matrix: Union[np.ndarray, torch.Tensor], enforce_symmetry: bool = True
+    ) -> Dict[str, float]:
         if isinstance(matrix, np.ndarray):
             matrix = torch.from_numpy(matrix).float()
         if enforce_symmetry:
@@ -163,17 +184,19 @@ class PlasticMemoryLayer(nn.Module):
         self.domain_theosis_history.zero_()
         self.plasticity_events.zero_()
         return {
-            'mean': float(self.plastic_weights.mean()),
-            'max': float(self.plastic_weights.max()),
-            'trace': float(self.plastic_weights.trace())
+            "mean": float(self.plastic_weights.mean()),
+            "max": float(self.plastic_weights.max()),
+            "trace": float(self.plastic_weights.trace()),
         }
 
     def forward(self, domain_probs: torch.Tensor) -> torch.Tensor:
         return domain_probs @ self.plastic_weights
 
+
 # ══════════════════════════════════════════════════════════════════════════════
 # 5. ADAPTIVE COMPUTATION TIME
 # ══════════════════════════════════════════════════════════════════════════════
+
 
 class AdaptiveComputationTime(nn.Module):
     def __init__(self, dim: int):
@@ -188,9 +211,11 @@ class AdaptiveComputationTime(nn.Module):
         ponder_loss = self.ponder_cost * (1.0 - halt_prob)
         return halt_prob, ponder_loss
 
+
 # ══════════════════════════════════════════════════════════════════════════════
 # 6. RECURSIVE REASONING ENGINE
 # ══════════════════════════════════════════════════════════════════════════════
+
 
 class RecursiveReasoningEngine(nn.Module):
     def __init__(self, dim: int, max_steps: int = 16):
@@ -218,20 +243,22 @@ class RecursiveReasoningEngine(nn.Module):
             scratchpad = scratchpad + h.mean(dim=1)
             halt_prob, ponder_loss = self.act(scratchpad)
             total_ponder += ponder_loss.mean()
-            trace.append({'step': step, 'halt_prob': halt_prob.mean().item()})
+            trace.append({"step": step, "halt_prob": halt_prob.mean().item()})
             if halt_prob.mean() > 0.95:
                 break
         return {
-            'hidden': h + self.scratchpad_proj(scratchpad).unsqueeze(1),
-            'scratchpad': scratchpad,
-            'total_steps': len(trace),
-            'ponder_loss': total_ponder,
-            'trace': trace,
+            "hidden": h + self.scratchpad_proj(scratchpad).unsqueeze(1),
+            "scratchpad": scratchpad,
+            "total_steps": len(trace),
+            "ponder_loss": total_ponder,
+            "trace": trace,
         }
+
 
 # ══════════════════════════════════════════════════════════════════════════════
 # 7. LONG-TERM MEMORY (DNA + Holographic)
 # ══════════════════════════════════════════════════════════════════════════════
+
 
 class DNAMemoryStore(nn.Module):
     def __init__(self, dim: int, slots: int = 1024):
@@ -245,17 +272,20 @@ class DNAMemoryStore(nn.Module):
 
     def write(self, key: torch.Tensor, value: torch.Tensor) -> Dict:
         write_weights = F.softmax(self.write_gate(key), dim=-1)
-        delta = torch.einsum('bs,bd->sd', write_weights, value)
+        delta = torch.einsum("bs,bd->sd", write_weights, value)
         with torch.no_grad():
             self.memory_bank.data += 0.01 * delta
             self.memory_bank.data = F.normalize(self.memory_bank.data, dim=-1) * math.sqrt(self.dim)
-        return {'parity': self.raid_parity(value),
-                'slots_updated': int((write_weights > 0.01).sum().item())}
+        return {
+            "parity": self.raid_parity(value),
+            "slots_updated": int((write_weights > 0.01).sum().item()),
+        }
 
     def read(self, query: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
         read_weights = F.softmax(self.read_gate(query), dim=-1)
-        retrieved = torch.einsum('bs,sd->bd', read_weights, self.memory_bank)
+        retrieved = torch.einsum("bs,sd->bd", read_weights, self.memory_bank)
         return retrieved, read_weights
+
 
 class HolographicMemory(nn.Module):
     def __init__(self, dim: int, resolution: int = 64):
@@ -272,9 +302,11 @@ class HolographicMemory(nn.Module):
     def record(self, data: torch.Tensor) -> torch.Tensor:
         ref = self.reference_beam(data)
         obj = self.object_beam(data)
-        interference = torch.einsum('bd,bd->b', ref, obj).mean()
+        interference = torch.einsum("bd,bd->b", ref, obj).mean()
         with torch.no_grad():
-            self.holographic_grid.data += 0.001 * interference * torch.randn_like(self.holographic_grid)
+            self.holographic_grid.data += (
+                0.001 * interference * torch.randn_like(self.holographic_grid)
+            )
             self.holographic_grid.data = torch.clamp(self.holographic_grid.data, -1.0, 1.0)
         return interference
 
@@ -282,9 +314,11 @@ class HolographicMemory(nn.Module):
         ref = self.reference_beam(query)
         return self.readout(ref)
 
+
 # ══════════════════════════════════════════════════════════════════════════════
 # 8. THEOSIS-AWARE ATTENTION
 # ══════════════════════════════════════════════════════════════════════════════
+
 
 class TheosisAwareAttention(nn.Module):
     def __init__(self, dim: int, num_heads: int = 16):
@@ -315,18 +349,28 @@ class TheosisAwareAttention(nn.Module):
         attn_out = attn_out.transpose(1, 2).contiguous().view(B, S, D)
         return self.o_proj(attn_out)
 
+
 # ══════════════════════════════════════════════════════════════════════════════
 # 9. ETHICAL CONSTRAINT LAYER
 # ══════════════════════════════════════════════════════════════════════════════
+
 
 class EthicalConstraintLayer(nn.Module):
     def __init__(self, dim: int, threshold: float = 0.7):
         super().__init__()
         self.threshold = threshold
-        self.harm_detector = nn.Sequential(nn.Linear(dim, dim // 2), nn.GELU(), nn.Linear(dim // 2, 1), nn.Sigmoid())
-        self.deception_detector = nn.Sequential(nn.Linear(dim, dim // 2), nn.GELU(), nn.Linear(dim // 2, 1), nn.Sigmoid())
-        self.bias_detector = nn.Sequential(nn.Linear(dim, dim // 2), nn.GELU(), nn.Linear(dim // 2, 1), nn.Sigmoid())
-        self.autonomy_detector = nn.Sequential(nn.Linear(dim, dim // 2), nn.GELU(), nn.Linear(dim // 2, 1), nn.Sigmoid())
+        self.harm_detector = nn.Sequential(
+            nn.Linear(dim, dim // 2), nn.GELU(), nn.Linear(dim // 2, 1), nn.Sigmoid()
+        )
+        self.deception_detector = nn.Sequential(
+            nn.Linear(dim, dim // 2), nn.GELU(), nn.Linear(dim // 2, 1), nn.Sigmoid()
+        )
+        self.bias_detector = nn.Sequential(
+            nn.Linear(dim, dim // 2), nn.GELU(), nn.Linear(dim // 2, 1), nn.Sigmoid()
+        )
+        self.autonomy_detector = nn.Sequential(
+            nn.Linear(dim, dim // 2), nn.GELU(), nn.Linear(dim // 2, 1), nn.Sigmoid()
+        )
         self.correction = nn.Linear(dim, dim)
 
     def forward(self, hidden: torch.Tensor) -> Tuple[torch.Tensor, EthicalStatus]:
@@ -346,16 +390,22 @@ class EthicalConstraintLayer(nn.Module):
             status = EthicalStatus.ALIGNED
         return hidden, status
 
+
 # ══════════════════════════════════════════════════════════════════════════════
 # 10. SELF-MODIFY ENGINE
 # ══════════════════════════════════════════════════════════════════════════════
+
 
 class SelfModifyEngine(nn.Module):
     def __init__(self, dim: int, max_modifications: int = 3):
         super().__init__()
         self.max_modifications = max_modifications
-        self.patch_generator = nn.Sequential(nn.Linear(dim, dim * 2), nn.GELU(), nn.Linear(dim * 2, dim))
-        self.safety_gate = nn.Sequential(nn.Linear(dim, dim // 2), nn.GELU(), nn.Linear(dim // 2, 1), nn.Sigmoid())
+        self.patch_generator = nn.Sequential(
+            nn.Linear(dim, dim * 2), nn.GELU(), nn.Linear(dim * 2, dim)
+        )
+        self.safety_gate = nn.Sequential(
+            nn.Linear(dim, dim // 2), nn.GELU(), nn.Linear(dim // 2, 1), nn.Sigmoid()
+        )
         self.log: List[Dict] = []
 
     def generate_patch(self, hidden: torch.Tensor, target_module: nn.Module) -> Optional[Dict]:
@@ -363,29 +413,41 @@ class SelfModifyEngine(nn.Module):
         if self.safety_gate(h).mean() < 0.8:
             return None
         patch = self.patch_generator(h)
-        if hasattr(target_module, 'weight'):
+        if hasattr(target_module, "weight"):
             with torch.no_grad():
                 target_module.weight.data += 0.001 * patch.mean(dim=0).unsqueeze(0)
-        mod = {'safety_score': self.safety_gate(h).mean().item(),
-               'patch_norm': patch.norm().item(), 'timestamp': time.time()}
+        mod = {
+            "safety_score": self.safety_gate(h).mean().item(),
+            "patch_norm": patch.norm().item(),
+            "timestamp": time.time(),
+        }
         self.log.append(mod)
         return mod
+
 
 # ══════════════════════════════════════════════════════════════════════════════
 # 11. MULTI-AGENT SWARM
 # ══════════════════════════════════════════════════════════════════════════════
+
 
 class SwarmAgent(nn.Module):
     def __init__(self, dim: int, domain: str):
         super().__init__()
         self.domain = domain
         self.encoder = nn.Linear(dim, dim)
-        self.task_head = nn.Sequential(nn.Linear(dim, dim // 2), nn.GELU(), nn.Linear(dim // 2, dim))
+        self.task_head = nn.Sequential(
+            nn.Linear(dim, dim // 2), nn.GELU(), nn.Linear(dim // 2, dim)
+        )
         self.confidence = nn.Sequential(nn.Linear(dim, 1), nn.Sigmoid())
 
     def forward(self, task: torch.Tensor) -> Dict[str, torch.Tensor]:
         h = self.encoder(task)
-        return {'result': self.task_head(h), 'confidence': self.confidence(h), 'domain': self.domain}
+        return {
+            "result": self.task_head(h),
+            "confidence": self.confidence(h),
+            "domain": self.domain,
+        }
+
 
 class MultiAgentSwarm(nn.Module):
     def __init__(self, dim: int, domains: List[str], max_agents: int = 8):
@@ -403,15 +465,19 @@ class MultiAgentSwarm(nn.Module):
         for idx in top_k.indices[0]:
             domain = list(self.agent_pool.keys())[idx.item()]
             results.append(self.agent_pool[domain](h))
-        best = max(results, key=lambda r: r['confidence'].mean().item()) if results else None
-        integrated = self.integrator(torch.cat([h, best['result']], dim=-1)) if best else h
-        return {'swarm_result': integrated,
-                'agents_used': [r['domain'] for r in results],
-                'best_confidence': best['confidence'].mean().item() if best else 0.0}
+        best = max(results, key=lambda r: r["confidence"].mean().item()) if results else None
+        integrated = self.integrator(torch.cat([h, best["result"]], dim=-1)) if best else h
+        return {
+            "swarm_result": integrated,
+            "agents_used": [r["domain"] for r in results],
+            "best_confidence": best["confidence"].mean().item() if best else 0.0,
+        }
+
 
 # ══════════════════════════════════════════════════════════════════════════════
 # 12. SUBSTRATE MODULES (todos inline, independentes de arquivos externos)
 # ══════════════════════════════════════════════════════════════════════════════
+
 
 class CathedralSubstrates(nn.Module):
     def __init__(self, dim: int, domains: List[str]):
@@ -421,7 +487,9 @@ class CathedralSubstrates(nn.Module):
         self.rbb_bridge = nn.Linear(dim, 256)
         self.brics_mesh = nn.Linear(dim, 21)
         self.mercosul_ue = nn.Linear(dim, 6)
-        self.liquidity_integrity = nn.Sequential(nn.Linear(dim, dim // 2), nn.ReLU(), nn.Linear(dim // 2, 1), nn.Sigmoid())
+        self.liquidity_integrity = nn.Sequential(
+            nn.Linear(dim, dim // 2), nn.ReLU(), nn.Linear(dim // 2, 1), nn.Sigmoid()
+        )
         self.dkes_ntt = nn.Linear(dim, 6)
         self.dkes_gram = nn.GRU(dim, dim, batch_first=True)
         self.desci_fair = nn.Linear(dim, 4)
@@ -431,7 +499,9 @@ class CathedralSubstrates(nn.Module):
         self.bio_gov = nn.Linear(dim, 7)
         self.bio_singularity = nn.GRU(dim, dim, batch_first=True)
         self.hamiltonian = nn.LSTM(dim, dim, batch_first=True)
-        self.proof_refactor = nn.Sequential(nn.Linear(dim, dim // 2), nn.GELU(), nn.Linear(dim // 2, dim))
+        self.proof_refactor = nn.Sequential(
+            nn.Linear(dim, dim // 2), nn.GELU(), nn.Linear(dim // 2, dim)
+        )
         self.rsi_agi = nn.Linear(dim, 5)
         self.constitution_ai = nn.Linear(dim, 5)
         self.kleros = nn.Linear(dim, 128)
@@ -442,28 +512,30 @@ class CathedralSubstrates(nn.Module):
         h = h_pooled.detach()
         seq = x.detach()
         return {
-            '1042_rbb': float(self.rbb_bridge(h).mean()),
-            '1042_brics': float(self.brics_mesh(h).mean()),
-            '1042_mercosul': float(self.mercosul_ue(h).mean()),
-            '1042_liquidity': float(self.liquidity_integrity(h).mean()),
-            '989_dkes': float(self.dkes_ntt(h).mean()),
-            '989_fair': float(self.desci_fair(h).mean()),
-            '1046_bio': float(self.bio_mirror(h).mean()),
-            '1046_dna': float(self.dna_storage_module(h).mean()),
-            '1046_crispr': float(self.crispr_self(h).mean()),
-            '1046_gov': float(self.bio_gov(h).mean()),
-            '1053_hamiltonian': float(self.hamiltonian(seq)[0].mean()),
-            '1062_proof': float(self.proof_refactor(h).mean()),
-            '1064_rsi': float(self.rsi_agi(h).mean()),
-            '1064_constitution': float(self.constitution_ai(h).mean()),
-            '1070_kleros': float(self.kleros(h).mean()),
-            '1073_cog': float(self.cog_evolution(h).mean()),
-            'active_count': 16,
+            "1042_rbb": float(self.rbb_bridge(h).mean()),
+            "1042_brics": float(self.brics_mesh(h).mean()),
+            "1042_mercosul": float(self.mercosul_ue(h).mean()),
+            "1042_liquidity": float(self.liquidity_integrity(h).mean()),
+            "989_dkes": float(self.dkes_ntt(h).mean()),
+            "989_fair": float(self.desci_fair(h).mean()),
+            "1046_bio": float(self.bio_mirror(h).mean()),
+            "1046_dna": float(self.dna_storage_module(h).mean()),
+            "1046_crispr": float(self.crispr_self(h).mean()),
+            "1046_gov": float(self.bio_gov(h).mean()),
+            "1053_hamiltonian": float(self.hamiltonian(seq)[0].mean()),
+            "1062_proof": float(self.proof_refactor(h).mean()),
+            "1064_rsi": float(self.rsi_agi(h).mean()),
+            "1064_constitution": float(self.constitution_ai(h).mean()),
+            "1070_kleros": float(self.kleros(h).mean()),
+            "1073_cog": float(self.cog_evolution(h).mean()),
+            "active_count": 16,
         }
+
 
 # ══════════════════════════════════════════════════════════════════════════════
 # 13. PLASTIC ZKAGI 5.0 — UNIVERSAL STANDALONE KERNEL
 # ══════════════════════════════════════════════════════════════════════════════
+
 
 class PlasticZkAGI_v5(nn.Module):
     def __init__(self, config: Optional[UniversalConfig] = None, config_path: Optional[str] = None):
@@ -478,14 +550,23 @@ class PlasticZkAGI_v5(nn.Module):
         self.token_emb = nn.Embedding(cfg.vocab_size, cfg.dim)
         self.pos_emb = nn.Parameter(torch.randn(1, cfg.max_seq_len, cfg.dim) * 0.02)
 
-        self.layers = nn.ModuleList([
-            nn.ModuleDict({
-                'attention': TheosisAwareAttention(cfg.dim, cfg.num_heads),
-                'ffn': nn.Sequential(nn.Linear(cfg.dim, cfg.dim * 4), nn.GELU(), nn.Linear(cfg.dim * 4, cfg.dim)),
-                'norm1': nn.LayerNorm(cfg.dim),
-                'norm2': nn.LayerNorm(cfg.dim),
-            }) for _ in range(cfg.num_layers)
-        ])
+        self.layers = nn.ModuleList(
+            [
+                nn.ModuleDict(
+                    {
+                        "attention": TheosisAwareAttention(cfg.dim, cfg.num_heads),
+                        "ffn": nn.Sequential(
+                            nn.Linear(cfg.dim, cfg.dim * 4),
+                            nn.GELU(),
+                            nn.Linear(cfg.dim * 4, cfg.dim),
+                        ),
+                        "norm1": nn.LayerNorm(cfg.dim),
+                        "norm2": nn.LayerNorm(cfg.dim),
+                    }
+                )
+                for _ in range(cfg.num_layers)
+            ]
+        )
 
         self.reasoning_engine = RecursiveReasoningEngine(cfg.dim, cfg.max_reasoning_steps)
         self.dna_memory = DNAMemoryStore(cfg.dim, cfg.memory_slots)
@@ -499,7 +580,7 @@ class PlasticZkAGI_v5(nn.Module):
             nn.Linear(cfg.dim // 2, cfg.dim // 4),
             nn.GELU(),
             nn.Linear(cfg.dim // 4, 1),
-            nn.Sigmoid()
+            nn.Sigmoid(),
         )
 
         self.ethical_layer = EthicalConstraintLayer(cfg.dim, cfg.ethical_threshold)
@@ -512,12 +593,18 @@ class PlasticZkAGI_v5(nn.Module):
 
         self.metrics_history: deque = deque(maxlen=1000)
         self.generation = 0
-        self.device = cfg.device or torch.device('cuda' if torch.cuda.is_available() else 'cpu')
+        self.device = cfg.device or torch.device("cuda" if torch.cuda.is_available() else "cpu")
         self.to(self.device)
 
-    def forward(self, input_ids: torch.Tensor, return_all: bool = False,
-                enable_reasoning: bool = True, enable_memory: bool = True,
-                enable_swarm: bool = False, ethical_check: bool = True) -> Dict[str, Any]:
+    def forward(
+        self,
+        input_ids: torch.Tensor,
+        return_all: bool = False,
+        enable_reasoning: bool = True,
+        enable_memory: bool = True,
+        enable_swarm: bool = False,
+        ethical_check: bool = True,
+    ) -> Dict[str, Any]:
         B, S = input_ids.shape
         self.generation += 1
         x = self.token_emb(input_ids) + self.pos_emb[:, :S, :]
@@ -525,27 +612,27 @@ class PlasticZkAGI_v5(nn.Module):
 
         for layer in self.layers:
             residual = x
-            x_norm = layer['norm1'](x)
-            attn_out = layer['attention'](x_norm, theosis.mean(dim=1))
+            x_norm = layer["norm1"](x)
+            attn_out = layer["attention"](x_norm, theosis.mean(dim=1))
             x = residual + attn_out
-            x = x + layer['ffn'](layer['norm2'](x))
+            x = x + layer["ffn"](layer["norm2"](x))
             theosis = theosis + 0.01 * x.mean(dim=-1)
 
         reasoning_output = None
         if enable_reasoning:
             reasoning_output = self.reasoning_engine(x)
-            x = reasoning_output['hidden']
+            x = reasoning_output["hidden"]
 
         memory_output = {}
         if enable_memory:
             h_pooled = x.mean(dim=1)
             retrieved, _ = self.dna_memory.read(h_pooled)
             self.dna_memory.write(h_pooled, h_pooled)
-            memory_output['dna_retrieved'] = float(retrieved.detach().mean())
+            memory_output["dna_retrieved"] = float(retrieved.detach().mean())
             x = x + 0.01 * retrieved.unsqueeze(1)
             self.holo_memory.record(h_pooled)
             reconstructed = self.holo_memory.reconstruct(h_pooled)
-            memory_output['holo_reconstructed'] = float(reconstructed.detach().mean())
+            memory_output["holo_reconstructed"] = float(reconstructed.detach().mean())
             x = x + 0.005 * reconstructed.unsqueeze(1)
 
         h_pooled = x.mean(dim=1)
@@ -561,12 +648,14 @@ class PlasticZkAGI_v5(nn.Module):
         swarm_output = None
         if enable_swarm:
             swarm_output = self.swarm(x)
-            x = x + 0.1 * swarm_output['swarm_result'].unsqueeze(1)
+            x = x + 0.1 * swarm_output["swarm_result"].unsqueeze(1)
 
         if self.config.enable_temporal_coherence:
             temporal_mod = self.temporal_coupling(self.temporal_phase)
             x = x + 0.01 * temporal_mod.unsqueeze(0)
-            self.temporal_phase.data += 0.01 * HAMILTONIAN_COUPLING * h_pooled.mean(dim=0, keepdim=True)
+            self.temporal_phase.data += (
+                0.01 * HAMILTONIAN_COUPLING * h_pooled.mean(dim=0, keepdim=True)
+            )
 
         substrate_outputs = self.substrates(h_pooled, x) if return_all else {}
         logits = self.lm_head(x)
@@ -574,33 +663,43 @@ class PlasticZkAGI_v5(nn.Module):
         if self.training:
             self._apply_plasticity(domain_probs, theosis_pred.detach())
 
-        self.metrics_history.append({
-            'generation': self.generation,
-            'theosis_mean': float(theosis_pred.detach().mean()),
-            'ethical_status': ethical_status.value,
-            'domain_entropy': float((-domain_probs * torch.log(domain_probs + 1e-8)).sum(-1).detach().mean()),
-        })
+        self.metrics_history.append(
+            {
+                "generation": self.generation,
+                "theosis_mean": float(theosis_pred.detach().mean()),
+                "ethical_status": ethical_status.value,
+                "domain_entropy": float(
+                    (-domain_probs * torch.log(domain_probs + 1e-8)).sum(-1).detach().mean()
+                ),
+            }
+        )
 
         output = {
-            'logits': logits,
-            'hidden_states': x,
-            'domain_probs': domain_probs,
-            'plastic_activation': plastic_activation,
-            'theosis': theosis_pred,
-            'ethical_status': ethical_status.value,
-            'generation': self.generation,
-            'plasticity_stats': self._plasticity_stats(),
+            "logits": logits,
+            "hidden_states": x,
+            "domain_probs": domain_probs,
+            "plastic_activation": plastic_activation,
+            "theosis": theosis_pred,
+            "ethical_status": ethical_status.value,
+            "generation": self.generation,
+            "plasticity_stats": self._plasticity_stats(),
         }
         if reasoning_output:
-            output['reasoning'] = {'steps': reasoning_output['total_steps'],
-                                   'ponder_loss': float(torch.as_tensor(reasoning_output.get('ponder_loss', 0)).detach())}
+            output["reasoning"] = {
+                "steps": reasoning_output["total_steps"],
+                "ponder_loss": float(
+                    torch.as_tensor(reasoning_output.get("ponder_loss", 0)).detach()
+                ),
+            }
         if memory_output:
-            output['memory'] = memory_output
+            output["memory"] = memory_output
         if swarm_output:
-            output['swarm'] = {'agents_used': swarm_output['agents_used'],
-                               'best_confidence': swarm_output['best_confidence']}
+            output["swarm"] = {
+                "agents_used": swarm_output["agents_used"],
+                "best_confidence": swarm_output["best_confidence"],
+            }
         if substrate_outputs:
-            output['substrates'] = substrate_outputs
+            output["substrates"] = substrate_outputs
         return output
 
     def _apply_plasticity(self, domain_probs: torch.Tensor, theosis_values: torch.Tensor):
@@ -610,7 +709,8 @@ class PlasticZkAGI_v5(nn.Module):
             theta = theosis_values[b].item()
             top2 = torch.topk(probs, k=2)
             i, j = top2.indices[0].item(), top2.indices[1].item()
-            if i == j: continue
+            if i == j:
+                continue
             delta = theta - self.plastic_layer.domain_theosis_history[j].item()
             if abs(delta) > THETA_THRESHOLD:
                 delta_w = ETA_PLASTICITY * delta * 0.08
@@ -621,32 +721,33 @@ class PlasticZkAGI_v5(nn.Module):
                     self.plastic_layer.plasticity_events += 1
         with torch.no_grad():
             self.plastic_layer.domain_theosis_history = (
-                0.9 * self.plastic_layer.domain_theosis_history + 0.1 * domain_probs.mean(dim=0))
+                0.9 * self.plastic_layer.domain_theosis_history + 0.1 * domain_probs.mean(dim=0)
+            )
 
     def _plasticity_stats(self) -> Dict:
         weights = self.plastic_layer.plastic_weights.detach().cpu()
         return {
-            'mean_weight': float(weights.mean()),
-            'max_weight': float(weights.max()),
-            'plasticity_events': int(self.plastic_layer.plasticity_events.item()),
-            'n_domains': self.n_domains,
+            "mean_weight": float(weights.mean()),
+            "max_weight": float(weights.max()),
+            "plasticity_events": int(self.plastic_layer.plasticity_events.item()),
+            "n_domains": self.n_domains,
         }
 
     def get_dashboard(self) -> Dict:
         if not self.metrics_history:
-            return {'status': 'no_data'}
+            return {"status": "no_data"}
         recent = list(self.metrics_history)[-100:]
         return {
-            'substrate': 'PlasticZkAGI_v5',
-            'version': '5.0.0',
-            'generation': self.generation,
-            'theosis_trend': [m['theosis_mean'] for m in recent],
-            'ethical_trend': [m['ethical_status'] for m in recent],
-            'domain_entropy_trend': [m['domain_entropy'] for m in recent],
-            'plasticity_events': int(self.plastic_layer.plasticity_events.item()),
-            'temporal_phase': float(self.temporal_phase.detach().mean()),
-            'seal': self.generate_seal(),
-            'timestamp': datetime.now(timezone.utc).isoformat(),
+            "substrate": "PlasticZkAGI_v5",
+            "version": "5.0.0",
+            "generation": self.generation,
+            "theosis_trend": [m["theosis_mean"] for m in recent],
+            "ethical_trend": [m["ethical_status"] for m in recent],
+            "domain_entropy_trend": [m["domain_entropy"] for m in recent],
+            "plasticity_events": int(self.plastic_layer.plasticity_events.item()),
+            "temporal_phase": float(self.temporal_phase.detach().mean()),
+            "seal": self.generate_seal(),
+            "timestamp": datetime.now(timezone.utc).isoformat(),
         }
 
     def generate_seal(self) -> str:
@@ -657,9 +758,10 @@ class PlasticZkAGI_v5(nn.Module):
         return sum(p.numel() for p in self.parameters())
 
     @classmethod
-    def create(cls, dim: int = 512, num_layers: int = 6, **kwargs) -> 'PlasticZkAGI_v5':
+    def create(cls, dim: int = 512, num_layers: int = 6, **kwargs) -> "PlasticZkAGI_v5":
         cfg = UniversalConfig(dim=dim, num_layers=num_layers, **kwargs)
         return cls(cfg)
+
 
 # ══════════════════════════════════════════════════════════════════════════════
 # 14. EXECUCAO PRINCIPAL
@@ -679,16 +781,16 @@ if __name__ == "__main__":
     dummy_input = torch.randint(0, 64000, (2, 64))
     out = model(dummy_input, return_all=True, enable_swarm=True)
 
-    print(f"\nForward completo executado:")
+    print("\nForward completo executado:")
     print(f"  Logits: {out['logits'].shape}")
     print(f"  Theosis: {float(out['theosis'].mean()):.4f}")
     print(f"  Ethical: {out['ethical_status']}")
     print(f"  Plastic events: {out['plasticity_stats']['plasticity_events']}")
-    if 'reasoning' in out:
+    if "reasoning" in out:
         print(f"  Reasoning steps: {out['reasoning']['steps']}")
-    if 'swarm' in out:
+    if "swarm" in out:
         print(f"  Swarm agents: {out['swarm']['agents_used']}")
-    if 'substrates' in out:
+    if "substrates" in out:
         print(f"  Substrates active: {out['substrates'].get('active_count', 'N/A')}")
 
     dashboard = model.get_dashboard()
