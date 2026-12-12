@@ -112,7 +112,10 @@ mod tests {
     fn locale_resolution_precedence() {
         assert_eq!(Locale::resolve_from(None, None), Locale::PtBr);
         assert_eq!(Locale::resolve_from(None, Some("C.UTF-8")), Locale::PtBr);
-        assert_eq!(Locale::resolve_from(None, Some("en_US.UTF-8")), Locale::EnUs);
+        assert_eq!(
+            Locale::resolve_from(None, Some("en_US.UTF-8")),
+            Locale::EnUs
+        );
         assert_eq!(
             Locale::resolve_from(Some("pt-BR"), Some("en_US.UTF-8")),
             Locale::PtBr

@@ -22,7 +22,7 @@
 
 use std::net::SocketAddr;
 
-use arkhe_recurrency_daemon::proto::recurrency_service_client::RecurrencyServiceClient;
+use arkhe_recurrency_daemon::{connect_client, ClientSecurityConfig};
 use arkhe_safe_core::{
     run_watchdog_with_recorder, Fanout, MetricsRegistry, MetricsServer, RecurrencyPolicy,
     TelemetrySink,
@@ -44,7 +44,9 @@ async fn main() -> anyhow::Result<()> {
         .unwrap_or_else(|_| "127.0.0.1:8080".to_string())
         .parse()?;
 
-    let mut client = RecurrencyServiceClient::connect(addr.clone()).await?;
+    let security =
+        ClientSecurityConfig::from_env_with_token_fallback(Some("RECURRENCY_SAFE_CORE_TOKEN"))?;
+    let mut client = connect_client(addr.clone(), &security).await?;
     tracing::info!("safe-core watching {addr}");
 
     let policy = RecurrencyPolicy::new(VIBE_THRESHOLD, VIBE_WINDOW, CLAMP_COOLDOWN);
