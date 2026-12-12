@@ -2,10 +2,15 @@ package udm
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 
 	"arkhe-lcs/internal/hss"
+	"arkhe-lcs/internal/subid"
 )
 
 type failingClient struct{}
@@ -71,6 +76,119 @@ func TestLocalAuthVectorsDeterministic(t *testing.T) {
 	}
 	if _, err := c.GetSubscriberData(context.Background(), "missing"); !errors.Is(err, ErrSubscriberNotFound) {
 		t.Errorf("expected ErrSubscriberNotFound, got %v", err)
+	}
+}
+
+func TestHTTP2ClientGetSubscriberDataValidation(t *testing.T) {
+	var calls atomic.Int32
+	var lastPath string
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		lastPath = r.URL.Path
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"nssai": map[string]any{
+				"defaultSliceList": []map[string]any{
+					{"snssai": map[string]string{"sst": "1", "sd": "010203"}},
+				},
+			},
+		})
+	}))
+	defer ts.Close()
+
+	c := NewHTTP2(ts.URL)
+
+	// Valid numeric IMSI without prefix.
+	sd, err := c.GetSubscriberData(context.Background(), "001010000000001")
+	if err != nil {
+		t.Fatalf("GetSubscriberData valid IMSI: %v", err)
+	}
+	if sd.IMSI != "001010000000001" || sd.Slice.SST != "1" {
+		t.Errorf("unexpected subscriber data: %+v", sd)
+	}
+	if lastPath != "/nudm-sdm/v1/imsi-001010000000001/am-data" {
+		t.Errorf("unexpected path: %q", lastPath)
+	}
+
+	// Valid numeric IMSI with imsi- prefix.
+	sd, err = c.GetSubscriberData(context.Background(), "imsi-001010000000001")
+	if err != nil {
+		t.Fatalf("GetSubscriberData prefixed IMSI: %v", err)
+	}
+	if sd.IMSI != "001010000000001" {
+		t.Errorf("unexpected IMSI: %q", sd.IMSI)
+	}
+	if lastPath != "/nudm-sdm/v1/imsi-001010000000001/am-data" {
+		t.Errorf("unexpected prefixed path: %q", lastPath)
+	}
+
+	callsBefore := calls.Load()
+	adversarial := []string{
+		"001010000000001/../../../internal/marker-am?probe=1#",
+		"imsi-001010000000001/../../../internal/marker-am?probe=1#",
+		"001010000000001?probe=1",
+		"001010000000001#frag",
+		"001010000000001..2",
+		"001010000000001 ",
+		"not-digits",
+	}
+	for _, bad := range adversarial {
+		_, err := c.GetSubscriberData(context.Background(), bad)
+		if !errors.Is(err, subid.ErrInvalidSubscriberID) {
+			t.Errorf("GetSubscriberData(%q) expected ErrInvalidSubscriberID, got %v", bad, err)
+		}
+	}
+	if calls.Load() != callsBefore {
+		t.Errorf("expected 0 outbound HTTP requests for malformed IMSIs, got %d", calls.Load()-callsBefore)
+	}
+}
+
+func TestHTTP2ClientAuthenticationInformationValidation(t *testing.T) {
+	var calls atomic.Int32
+	var lastPath string
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		lastPath = r.URL.Path
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer ts.Close()
+
+	c := NewHTTP2(ts.URL)
+
+	vecs, err := c.AuthenticationInformation(context.Background(), "001010000000001", "5g:mnc001.mcc001", 1)
+	if err != nil {
+		t.Fatalf("AuthenticationInformation valid IMSI: %v", err)
+	}
+	if len(vecs) != 1 {
+		t.Fatalf("expected 1 vector, got %d", len(vecs))
+	}
+	if lastPath != "/nudm-ueau/v1/imsi-001010000000001/security-information/generate-auth-data" {
+		t.Errorf("unexpected path: %q", lastPath)
+	}
+
+	if _, err := c.AuthenticationInformation(context.Background(), "imsi-001010000000001", "5g:mnc001.mcc001", 1); err != nil {
+		t.Fatalf("AuthenticationInformation prefixed IMSI: %v", err)
+	}
+	if lastPath != "/nudm-ueau/v1/imsi-001010000000001/security-information/generate-auth-data" {
+		t.Errorf("unexpected prefixed path: %q", lastPath)
+	}
+
+	callsBefore := calls.Load()
+	adversarial := []string{
+		"001010000000001/../../../internal/marker-auth?probe=1#",
+		"imsi-001010000000001/../../../internal/marker-auth?probe=1#",
+		"001010000000001?probe=1",
+		"001010000000001#frag",
+		"001010000000001 ",
+		"abcde",
+	}
+	for _, bad := range adversarial {
+		_, err := c.AuthenticationInformation(context.Background(), bad, "5g:mnc001.mcc001", 1)
+		if !errors.Is(err, subid.ErrInvalidSubscriberID) {
+			t.Errorf("AuthenticationInformation(%q) expected ErrInvalidSubscriberID, got %v", bad, err)
+		}
+	}
+	if calls.Load() != callsBefore {
+		t.Errorf("expected 0 outbound HTTP requests for malformed IMSIs, got %d", calls.Load()-callsBefore)
 	}
 }
 

@@ -6,75 +6,77 @@ import (
 )
 
 func TestEncodeDecodeRoundTrip(t *testing.T) {
-	cer := NewCER("dra-1.arkhe", "arkhe", 101, 202)
-	frame, err := cer.Encode()
+	req := NewUpdateLocationRequest("001010000000001", "dra.arkhe", "arkhe", "arkhe", 42, 99)
+	frame, err := req.Encode()
+	if err != nil {
+		t.Fatalf("Encode: %v", err)
+	}
+	decoded, err := Decode(frame)
+	if err != nil {
+		t.Fatalf("Decode: %v", err)
+	}
+	if decoded.Header.CommandCode != CmdUpdateLocation {
+		t.Errorf("command code: got %d, want %d", decoded.Header.CommandCode, CmdUpdateLocation)
+	}
+	if !decoded.Header.IsRequest() {
+		t.Error("expected request flag to be set")
+	}
+	if decoded.Header.HopByHop != 42 || decoded.Header.EndToEnd != 99 {
+		t.Errorf("IDs mismatch: hbh=%d ete=%d", decoded.Header.HopByHop, decoded.Header.EndToEnd)
+	}
+	if got := decoded.GetString(AVPUserIdentity); got != "001010000000001" {
+		t.Errorf("IMSI: got %q, want 001010000000001", got)
+	}
+	imsi, err := ParseIMSI(frame)
+	if err != nil || imsi != "001010000000001" {
+		t.Errorf("ParseIMSI: got (%q, %v)", imsi, err)
+	}
+}
+
+func TestResultCodeUint32Compat(t *testing.T) {
+	binAVP := NewUint32AVP(AVPResultCode, 2001)
+	if got := binAVP.Uint32(); got != 2001 {
+		t.Errorf("binary Uint32: got %d, want 2001", got)
+	}
+	strAVP := NewAVP(AVPResultCode, "2001")
+	if got := strAVP.Uint32(); got != 2001 {
+		t.Errorf("string Uint32: got %d, want 2001", got)
+	}
+}
+
+func TestFrameParserStreamChunked(t *testing.T) {
+	cer := NewCER("dra.arkhe", "arkhe", 1, 2)
+	cea := NewCEA(cer, 2001, "udm.arkhe", "arkhe")
+	f1, err := cer.Encode()
 	if err != nil {
 		t.Fatalf("Encode CER: %v", err)
 	}
-	got, err := Decode(frame)
+	f2, err := cea.Encode()
 	if err != nil {
-		t.Fatalf("Decode CER: %v", err)
+		t.Fatalf("Encode CEA: %v", err)
 	}
-	if got.Header.CommandCode != CmdCapabilitiesExchange || !got.Header.IsRequest() {
-		t.Fatalf("unexpected header: %+v", got.Header)
-	}
-	if got.Header.HopByHop != 101 || got.Header.EndToEnd != 202 {
-		t.Fatalf("unexpected IDs: hbh=%d ete=%d", got.Header.HopByHop, got.Header.EndToEnd)
-	}
-	if got.GetString(AVPOriginHost) != "dra-1.arkhe" {
-		t.Errorf("origin host: got %q", got.GetString(AVPOriginHost))
-	}
-	if got.GetString(AVPOriginRealm) != "arkhe" {
-		t.Errorf("origin realm: got %q", got.GetString(AVPOriginRealm))
-	}
-}
+	combined := append(append([]byte{}, f1...), f2...)
 
-func TestAVPUint32BinaryAndASCII(t *testing.T) {
-	binAVP := NewAVPUint32(AVPResultCode, 2001)
-	if binAVP.Uint32() != 2001 {
-		t.Errorf("binary Uint32: got %d, want 2001", binAVP.Uint32())
-	}
-	asciiAVP := NewAVP(AVPResultCode, "2001")
-	if asciiAVP.Uint32() != 2001 {
-		t.Errorf("ascii Uint32: got %d, want 2001", asciiAVP.Uint32())
-	}
-	errAVP := NewAVPUint32(AVPResultCode, 5010)
-	if errAVP.Uint32() != 5010 {
-		t.Errorf("5010 Uint32: got %d, want 5010", errAVP.Uint32())
-	}
-}
-
-func TestFrameParserSplitChunksAndParseIMSI(t *testing.T) {
-	ulr := NewUpdateLocationRequest("001010000000001", "dra.arkhe", "arkhe", "arkhe", 7, 8)
-	frame, err := ulr.Encode()
-	if err != nil {
-		t.Fatalf("Encode ULR: %v", err)
-	}
-
-	imsi, err := ParseIMSI(frame)
-	if err != nil {
-		t.Fatalf("ParseIMSI: %v", err)
-	}
-	if imsi != "001010000000001" {
-		t.Errorf("ParseIMSI: got %q", imsi)
-	}
-
-	p := NewFrameParser()
-	msgs, err := p.Feed(frame[:10])
+	parser := NewFrameParser()
+	msgs, err := parser.Feed(combined[:10])
 	if err != nil || len(msgs) != 0 {
-		t.Fatalf("Feed partial: msgs=%d err=%v", len(msgs), err)
+		t.Fatalf("partial feed: msgs=%d err=%v", len(msgs), err)
 	}
-	msgs, err = p.Feed(frame[10:])
-	if err != nil || len(msgs) != 1 {
-		t.Fatalf("Feed remainder: msgs=%d err=%v", len(msgs), err)
+	msgs, err = parser.Feed(combined[10:])
+	if err != nil {
+		t.Fatalf("remainder feed: %v", err)
 	}
-	if msgs[0].GetString(AVPUserIdentity) != "001010000000001" {
-		t.Errorf("IMSI mismatch: %q", msgs[0].GetString(AVPUserIdentity))
+	if len(msgs) != 2 {
+		t.Fatalf("expected 2 messages, got %d", len(msgs))
+	}
+	if msgs[1].Get(AVPResultCode).Uint32() != 2001 {
+		t.Errorf("CEA result code: got %d, want 2001", msgs[1].Get(AVPResultCode).Uint32())
 	}
 
+	// Verify Read via io.Reader.
 	p2 := NewFrameParser()
-	msgs, err = p2.Read(bytes.NewReader(frame))
-	if err != nil || len(msgs) != 1 {
-		t.Fatalf("Read: msgs=%d err=%v", len(msgs), err)
+	readMsgs, err := p2.Read(bytes.NewReader(f1))
+	if err != nil || len(readMsgs) != 1 {
+		t.Fatalf("Read: msgs=%d err=%v", len(readMsgs), err)
 	}
 }

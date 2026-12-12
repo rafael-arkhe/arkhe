@@ -2,11 +2,23 @@ package sbi
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/json"
+	"encoding/pem"
+	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 )
 
 func TestNrfTokenCached(t *testing.T) {
@@ -94,9 +106,15 @@ func TestUdmDeconcealSUCI(t *testing.T) {
 }
 
 func TestUdmGetAMDataPathEscape(t *testing.T) {
+	var udmCalls atomic.Int32
+	var lastPath string
+	var lastPlmnQuery string
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !strings.HasPrefix(r.URL.Path, "/nudm-sdm/v2/imsi-001010000000001/am-data") {
-			t.Errorf("path: %v", r.URL.Path)
+		udmCalls.Add(1)
+		lastPath = r.URL.Path
+		lastPlmnQuery = r.URL.Query().Get("plmn-id")
+		if r.URL.Query().Get("probe") != "" {
+			t.Errorf("unexpected injected query param probe=%q", r.URL.Query().Get("probe"))
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"gpsis": []string{"msisdn-5511999990001"},
@@ -110,12 +128,61 @@ func TestUdmGetAMDataPathEscape(t *testing.T) {
 	defer nrf.Close()
 
 	c := NewNudmSDMClient(ts.URL, NewNrfClient(nrf.URL, "nf-1", "gmlc", ""))
+
+	// Valid bare numeric IMSI with plmn-id query parameter.
 	am, err := c.GetAMData(context.Background(), "001010000000001", &PlmnId{Mcc: "310", Mnc: "150"})
 	if err != nil {
-		t.Fatalf("GetAMData: %v", err)
+		t.Fatalf("GetAMData bare IMSI: %v", err)
 	}
 	if am == nil || len(am.Gpsis) != 1 {
 		t.Fatalf("amData: %+v", am)
+	}
+	if lastPath != "/nudm-sdm/v2/imsi-001010000000001/am-data" {
+		t.Errorf("unexpected path: %q", lastPath)
+	}
+	if lastPlmnQuery == "" {
+		t.Errorf("expected plmn-id query parameter to be preserved")
+	}
+
+	// Valid imsi- prefixed SUPI.
+	if _, err := c.GetAMData(context.Background(), "imsi-001010000000001", nil); err != nil {
+		t.Fatalf("GetAMData prefixed SUPI: %v", err)
+	}
+	if lastPath != "/nudm-sdm/v2/imsi-001010000000001/am-data" {
+		t.Errorf("unexpected prefixed path: %q", lastPath)
+	}
+
+	// Valid NAI SUPI.
+	if _, err := c.GetAMData(context.Background(), "nai-ue1@3gppnetwork.org", nil); err != nil {
+		t.Fatalf("GetAMData NAI SUPI: %v", err)
+	}
+	if lastPath != "/nudm-sdm/v2/nai-ue1@3gppnetwork.org/am-data" {
+		t.Errorf("unexpected NAI path: %q", lastPath)
+	}
+
+	// Adversarial path traversal, query injection, and fragment injection markers must be rejected before any outbound request.
+	callsBefore := udmCalls.Load()
+	adversarial := []string{
+		"imsi-001010000000001/../../../internal/marker-am?probe=1#",
+		"001010000000001/../../../internal/marker-am?probe=1#",
+		"imsi-001010000000001?probe=1",
+		"imsi-001010000000001#frag",
+		"imsi-001010000000001..extra",
+		"imsi-001010000000001 ",
+		"imsi-abc",
+		"nai-user/../../internal@3gppnetwork.org",
+	}
+	for _, markerSupi := range adversarial {
+		_, err := c.GetAMData(context.Background(), markerSupi, nil)
+		if err == nil {
+			t.Errorf("GetAMData(%q) expected error, got nil", markerSupi)
+		}
+		if !errors.Is(err, subid.ErrInvalidSubscriberID) {
+			t.Errorf("GetAMData(%q) expected ErrInvalidSubscriberID, got %v", markerSupi, err)
+		}
+	}
+	if udmCalls.Load() != callsBefore {
+		t.Errorf("expected 0 outbound UDM requests for malformed SUPIs, got %d", udmCalls.Load()-callsBefore)
 	}
 }
 
@@ -193,9 +260,9 @@ func TestAmfProvidePositioningInfo(t *testing.T) {
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"locationInfo": map[string]any{
-				"cellId": "460-00-1234",
-				"tac":    "1a2b",
-				"plmnId": map[string]string{"mcc": "310", "mnc": "150"},
+				"cellId":            "460-00-1234",
+				"tac":               "1a2b",
+				"plmnId":            map[string]string{"mcc": "310", "mnc": "150"},
 				"ageOfLocationInfo": 12,
 			},
 		})
@@ -213,5 +280,148 @@ func TestAmfProvidePositioningInfo(t *testing.T) {
 	}
 	if loc.LocationInfo.CellId != "460-00-1234" {
 		t.Errorf("cellId: %v", loc.LocationInfo.CellId)
+	}
+}
+
+func resetTLSState(t *testing.T) {
+	t.Helper()
+	prevConf := tlsConf
+	prevErr := tlsErr
+	tlsOnce = sync.Once{}
+	tlsConf = nil
+	tlsErr = nil
+	t.Cleanup(func() {
+		tlsOnce = sync.Once{}
+		tlsConf = prevConf
+		tlsErr = prevErr
+		if prevConf != nil || prevErr != nil {
+			tlsOnce.Do(func() {})
+		}
+	})
+}
+
+func writeTestMTLSFiles(t *testing.T) (certPath, keyPath, caPath string) {
+	t.Helper()
+	dir := t.TempDir()
+	now := time.Now()
+
+	caKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatalf("generate CA key: %v", err)
+	}
+	caTmpl := &x509.Certificate{
+		SerialNumber:          big.NewInt(1),
+		Subject:               pkix.Name{CommonName: "Test-5G-CA"},
+		NotBefore:             now.Add(-time.Hour),
+		NotAfter:              now.Add(24 * time.Hour),
+		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
+		BasicConstraintsValid: true,
+		IsCA:                  true,
+	}
+	caDER, err := x509.CreateCertificate(rand.Reader, caTmpl, caTmpl, &caKey.PublicKey, caKey)
+	if err != nil {
+		t.Fatalf("create CA cert: %v", err)
+	}
+	caCert, err := x509.ParseCertificate(caDER)
+	if err != nil {
+		t.Fatalf("parse CA cert: %v", err)
+	}
+	caPath = filepath.Join(dir, "ca.crt")
+	if err := os.WriteFile(caPath, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: caDER}), 0o600); err != nil {
+		t.Fatalf("write CA cert: %v", err)
+	}
+
+	leafKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatalf("generate leaf key: %v", err)
+	}
+	leafTmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(2),
+		Subject:      pkix.Name{CommonName: "gmlc.5gcore.local"},
+		NotBefore:    now.Add(-time.Hour),
+		NotAfter:     now.Add(24 * time.Hour),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth},
+	}
+	leafDER, err := x509.CreateCertificate(rand.Reader, leafTmpl, caCert, &leafKey.PublicKey, caKey)
+	if err != nil {
+		t.Fatalf("create leaf cert: %v", err)
+	}
+	leafKeyDER, err := x509.MarshalECPrivateKey(leafKey)
+	if err != nil {
+		t.Fatalf("marshal leaf key: %v", err)
+	}
+
+	certPath = filepath.Join(dir, "gmlc.crt")
+	keyPath = filepath.Join(dir, "gmlc.key")
+	if err := os.WriteFile(certPath, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: leafDER}), 0o600); err != nil {
+		t.Fatalf("write leaf cert: %v", err)
+	}
+	if err := os.WriteFile(keyPath, pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: leafKeyDER}), 0o600); err != nil {
+		t.Fatalf("write leaf key: %v", err)
+	}
+	return certPath, keyPath, caPath
+}
+
+func TestServerTLSConfigFailsClosedWhenUninitialized(t *testing.T) {
+	resetTLSState(t)
+
+	cfg, err := ServerTLSConfig()
+	if err == nil {
+		t.Fatalf("expected error before InitMTLS, got config: %+v", cfg)
+	}
+}
+
+func TestServerTLSConfigFailsClosedWithoutRootCAs(t *testing.T) {
+	resetTLSState(t)
+
+	certPath, keyPath, _ := writeTestMTLSFiles(t)
+	cert, err := tls.LoadX509KeyPair(certPath, keyPath)
+	if err != nil {
+		t.Fatalf("LoadX509KeyPair: %v", err)
+	}
+	tlsOnce.Do(func() {
+		tlsConf = &tls.Config{
+			MinVersion:   tls.VersionTLS12,
+			Certificates: []tls.Certificate{cert},
+			RootCAs:      nil,
+		}
+	})
+
+	cfg, err := ServerTLSConfig()
+	if err == nil {
+		t.Fatalf("expected error when RootCAs is nil, got config: %+v", cfg)
+	}
+}
+
+func TestServerTLSConfigEnforcesMTLS(t *testing.T) {
+	resetTLSState(t)
+
+	certPath, keyPath, caPath := writeTestMTLSFiles(t)
+	if err := InitMTLS(certPath, keyPath, caPath); err != nil {
+		t.Fatalf("InitMTLS: %v", err)
+	}
+
+	cfg, err := ServerTLSConfig()
+	if err != nil {
+		t.Fatalf("ServerTLSConfig: %v", err)
+	}
+	if cfg.ClientAuth != tls.RequireAndVerifyClientCert {
+		t.Errorf("ClientAuth = %v, want %v", cfg.ClientAuth, tls.RequireAndVerifyClientCert)
+	}
+	if cfg.ClientCAs == nil {
+		t.Fatal("ClientCAs must be populated")
+	}
+	if cfg.ClientCAs != GetTLSConfig().RootCAs {
+		t.Error("ClientCAs must match the initialized CA bundle")
+	}
+	if len(cfg.Certificates) != 1 {
+		t.Errorf("len(Certificates) = %d, want 1", len(cfg.Certificates))
+	}
+	if cfg.MinVersion != tls.VersionTLS12 {
+		t.Errorf("MinVersion = %#x, want %#x", cfg.MinVersion, tls.VersionTLS12)
+	}
+	if len(cfg.NextProtos) != 1 || cfg.NextProtos[0] != "h2" {
+		t.Errorf("NextProtos = %v, want [h2]", cfg.NextProtos)
 	}
 }

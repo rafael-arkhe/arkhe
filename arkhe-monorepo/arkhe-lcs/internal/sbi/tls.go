@@ -66,21 +66,22 @@ func InitMTLS(certFile, keyFile, caFile string) error {
 	return initErr
 }
 
-// ServerTLSConfig builds the server-side TLS config enforcing mutual TLS and
-// advertising HTTP/2 via ALPN.
+// ServerTLSConfig builds the server-side TLS config forcing HTTP/2 via ALPN
+// and requiring mutual TLS client certificate verification against the
+// configured 5G Core CA bundle.
 func ServerTLSConfig() (*tls.Config, error) {
 	client := GetTLSConfig()
 	if client == nil || len(client.Certificates) == 0 {
 		return nil, errors.New("sbi: mTLS not initialized (no server certificate)")
 	}
 	if client.RootCAs == nil {
-		return nil, errors.New("sbi: mTLS not initialized (no CA pool)")
+		return nil, errors.New("sbi: mTLS not initialized (no CA bundle)")
 	}
 	return &tls.Config{
 		Certificates: client.Certificates,
 		ClientAuth:   tls.RequireAndVerifyClientCert,
 		ClientCAs:    client.RootCAs,
-		NextProtos:   []string{"h2", "http/1.1"},
+		NextProtos:   []string{"h2"},
 		MinVersion:   tls.VersionTLS12,
 	}, nil
 }

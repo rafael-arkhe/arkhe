@@ -1,15 +1,19 @@
-// Package throttle provides pipeline load-to-capacity throttling calculations.
+// Package throttle computes pipeline load-shedding factors from observed
+// transaction rates and configured capacity.
 package throttle
 
-// Factor returns a throttling factor in [0, 1] for the given current rate and
-// pipeline capacity. Non-positive rate or capacity returns 0.
+// Factor returns the normalized throttle factor in [0, 1] for the observed
+// transaction rate relative to the configured capacity.
 func Factor(rate, capacity float64) float64 {
-	if capacity <= 0 || rate <= 0 {
-		return 0
+	if capacity <= 0 {
+		return 1.0
+	}
+	if rate <= 0 {
+		return 0.0
 	}
 	f := rate / capacity
-	if f > 1 {
-		return 1
+	if f > 1.0 {
+		return 1.0
 	}
 	return f
 }
