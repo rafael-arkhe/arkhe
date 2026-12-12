@@ -5,10 +5,19 @@
 //! `sha2 = "0.10"`.
 
 use arkhe_verify_primitives::merkle::{self, MerkleError};
+use sha2::{Digest, Sha256};
 
 use crate::encoding::decode_fixed_hex;
 use crate::error::VerifyError;
 use crate::hash::SHA256_LEN;
+
+fn rfc6962_node_hash(left: &[u8; SHA256_LEN], right: &[u8; SHA256_LEN]) -> [u8; SHA256_LEN] {
+    let mut hasher = Sha256::new();
+    hasher.update([0x01]);
+    hasher.update(left);
+    hasher.update(right);
+    hasher.finalize().into()
+}
 
 /// Confere uma prova de consistência Merkle RFC 6962 (§2.1.2) entre uma raiz
 /// anterior (`first_size`, `first_root_hex`) e uma raiz posterior
@@ -58,14 +67,58 @@ pub fn verify_consistency_inner(
         ));
     }
 
-    let ct_proof = CtConsistencyProof::<Sha256>::try_from_bytes(proof.to_vec())
-        .map_err(|err| VerifyError::InvalidConsistencyProof(err.to_string()))?;
-    let first_root = RootHash::<Sha256>::new(first_bytes.into(), first_size);
-    let second_root = RootHash::<Sha256>::new(second_bytes.into(), second_size);
+    if proof.is_empty() {
+        return Err(VerifyError::InvalidConsistencyProof(
+            "prova de consistência vazia para tamanhos distintos".to_string(),
+        ));
+    }
 
-    second_root
-        .verify_consistency(&first_root, &ct_proof)
-        .map_err(|err| VerifyError::InvalidConsistencyProof(err.to_string()))
+    let (proof_hashes, _) = proof.as_chunks::<SHA256_LEN>();
+
+    let mut fn_idx = first_size - 1;
+    let mut sn_idx = second_size - 1;
+    while (fn_idx & 1) == 1 {
+        fn_idx >>= 1;
+        sn_idx >>= 1;
+    }
+
+    let (mut fr, mut sr, start_idx) = if first_size.is_power_of_two() {
+        (first_bytes, first_bytes, 0usize)
+    } else {
+        (proof_hashes[0], proof_hashes[0], 1usize)
+    };
+
+    for &c in &proof_hashes[start_idx..] {
+        if sn_idx == 0 {
+            return Err(VerifyError::InvalidConsistencyProof(
+                "prova de consistência contém hashes excedentes".to_string(),
+            ));
+        }
+        if (fn_idx & 1) == 1 || fn_idx == sn_idx {
+            fr = rfc6962_node_hash(&c, &fr);
+            sr = rfc6962_node_hash(&c, &sr);
+            while fn_idx != 0 && (fn_idx & 1) == 0 {
+                fn_idx >>= 1;
+                sn_idx >>= 1;
+            }
+        } else {
+            sr = rfc6962_node_hash(&sr, &c);
+        }
+        fn_idx >>= 1;
+        sn_idx >>= 1;
+    }
+
+    if sn_idx != 0 {
+        return Err(VerifyError::InvalidConsistencyProof(
+            "prova de consistência incompleta".to_string(),
+        ));
+    }
+    if fr != first_bytes || sr != second_bytes {
+        return Err(VerifyError::InvalidConsistencyProof(
+            "prova de consistência não reconstrói as raízes declaradas".to_string(),
+        ));
+    }
+    Ok(())
 }
 
 /// Confere uma prova de inclusão contra uma raiz conhecida.

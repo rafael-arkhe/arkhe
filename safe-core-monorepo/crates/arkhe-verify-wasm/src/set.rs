@@ -144,7 +144,9 @@ mod tests {
         let trust_root = TrustRoot::parse(&format!("[\"{pk_hex}\"]")).expect("trust root");
 
         let payload = canonical_rekor_set_payload("aGVsbG8=", 1_700_000_001, "pqc1", 9).expect("c");
-        let sig = sk.try_sign_with_seed(&[3u8; 32], &payload, &[]).expect("sign");
+        let sig = sk
+            .try_sign_with_seed(&[3u8; 32], &payload, &[])
+            .expect("sign");
 
         let input = RekorSetInput {
             body: "aGVsbG8=".to_string(),

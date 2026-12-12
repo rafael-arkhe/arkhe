@@ -400,32 +400,35 @@ pub fn verify_parsed_attestation_inner(
     let quorum_ok = matches!(quorum_outcome, Some(Ok(())));
 
     // --- Estágio 5 (opcional): consistência -------------------------------
-    let consistency_ok = attestation.consistency_proof.as_ref().map(|cp| match suite {
-        CryptoSuite::V1Classic => cp
-            .proof_hex
-            .as_deref()
-            .and_then(|hex_str| decode_hex(hex_str).ok())
-            .is_some_and(|proof_bytes| {
-                verify_consistency_inner(
+    let consistency_ok = attestation
+        .consistency_proof
+        .as_ref()
+        .map(|cp| match suite {
+            CryptoSuite::V1Classic => cp
+                .proof_hex
+                .as_deref()
+                .and_then(|hex_str| decode_hex(hex_str).ok())
+                .is_some_and(|proof_bytes| {
+                    verify_consistency_inner(
+                        cp.previous_tree_size,
+                        attestation.merkle_tree_size,
+                        &cp.previous_root_hex,
+                        &attestation.merkle_root_hex,
+                        &proof_bytes,
+                    )
+                    .is_ok()
+                }),
+            CryptoSuite::V2Pqc => cp.mmr_proof.as_ref().is_some_and(|mmr_proof| {
+                verify_mmr_consistency_inner(
                     cp.previous_tree_size,
                     attestation.merkle_tree_size,
                     &cp.previous_root_hex,
                     &attestation.merkle_root_hex,
-                    &proof_bytes,
+                    mmr_proof,
                 )
                 .is_ok()
             }),
-        CryptoSuite::V2Pqc => cp.mmr_proof.as_ref().is_some_and(|mmr_proof| {
-            verify_mmr_consistency_inner(
-                cp.previous_tree_size,
-                attestation.merkle_tree_size,
-                &cp.previous_root_hex,
-                &attestation.merkle_root_hex,
-                mmr_proof,
-            )
-            .is_ok()
-        }),
-    });
+        });
 
     // --- Estágio 6 (opcional): Rekor SET ----------------------------------
     let set_ok = attestation
@@ -490,7 +493,10 @@ pub fn verify_parsed_attestation_inner(
             crate::quorum::QUORUM_MIN
         ))
     } else if consistency_ok == Some(false) {
-        Some("consistency: prova de consistência inválida entre a raiz anterior e a atual".to_string())
+        Some(
+            "consistency: prova de consistência inválida entre a raiz anterior e a atual"
+                .to_string(),
+        )
     } else {
         Some("set: assinatura Rekor signedEntryTimestamp (SET) inválida ou chave do log fora do trust root".to_string())
     };
@@ -637,7 +643,8 @@ mod tests {
     #[test]
     fn v2_pqc_attestation_with_consistency_and_set_passes_and_detects_tampering() {
         use crate::mmr::{
-            mmr_consistency_proof_from_leaves, mmr_inclusion_proof_from_leaves, mmr_root_from_leaves,
+            mmr_consistency_proof_from_leaves, mmr_inclusion_proof_from_leaves,
+            mmr_root_from_leaves,
         };
         use crate::set::canonical_rekor_set_payload;
         use fips204::ml_dsa_65;
@@ -669,9 +676,15 @@ mod tests {
         let (pk3, sk3) = ml_dsa_65::KG::keygen_from_seed(&[13u8; 32]);
         let (pk_log, sk_log) = ml_dsa_65::KG::keygen_from_seed(&[14u8; 32]);
 
-        let sig1 = sk1.try_sign_with_seed(&[1u8; 32], &subject, &[]).expect("sig1");
-        let sig2 = sk2.try_sign_with_seed(&[2u8; 32], &subject, &[]).expect("sig2");
-        let sig3 = sk3.try_sign_with_seed(&[3u8; 32], &subject, &[]).expect("sig3");
+        let sig1 = sk1
+            .try_sign_with_seed(&[1u8; 32], &subject, &[])
+            .expect("sig1");
+        let sig2 = sk2
+            .try_sign_with_seed(&[2u8; 32], &subject, &[])
+            .expect("sig2");
+        let sig3 = sk3
+            .try_sign_with_seed(&[3u8; 32], &subject, &[])
+            .expect("sig3");
 
         let payload_b64 = base64_encode(&payload);
         let set_payload =
@@ -686,13 +699,8 @@ mod tests {
         let pk3_hex = encode_hex(&pk3.into_bytes());
         let pk_log_hex = encode_hex(&pk_log.into_bytes());
 
-        let trust_root_json = serde_json::json!([
-            pk1_hex,
-            pk2_hex,
-            pk3_hex,
-            pk_log_hex,
-        ])
-        .to_string();
+        let trust_root_json =
+            serde_json::json!([pk1_hex, pk2_hex, pk3_hex, pk_log_hex,]).to_string();
         let trust_root = TrustRoot::parse(&trust_root_json).expect("trust root");
 
         let doc = serde_json::json!({
