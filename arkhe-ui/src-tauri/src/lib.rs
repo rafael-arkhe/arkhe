@@ -44,17 +44,14 @@
 //!   em tempo de build-script no Windows. Não é um recurso de marca e tem de ser
 //!   substituído; ver `icons/PROVISORIO.md`.
 
-use std::io::{BufReader, Read};
+use std::io::BufReader;
 
 use arkhe_verify::gguf::{
-    parse_header, verify_model_attestation_reader, GgufAttestationReport, GgufHeaderReport,
-    Sha256Hasher, HEADER_LEN,
+    inspect_gguf_reader, verify_model_attestation_reader, GgufAttestationReport, GgufHeaderReport,
+    GgufMetadataEntry,
 };
 use arkhe_verify::TrustRoot;
 use serde::Serialize;
-
-/// Tamanho fixo do buffer de leitura em streaming (64 KiB).
-const INSPECT_CHUNK_BYTES: usize = 64 * 1024;
 
 /// O que a app recebe ao inspeccionar um modelo.
 ///
@@ -74,11 +71,20 @@ pub struct ModelInspection {
     /// Quantos bytes foram lidos. É o mesmo número que
     /// [`GgufHeaderReport::available_bytes`] — repetido no topo porque a
     /// aritmética do truncamento é a primeira coisa que se quer ver.
-    pub bytes: usize,
-    /// `SHA-256(model)`, em hex minúsculo — [`Sha256Hasher`].
+    pub bytes: u64,
+    /// `SHA-256(model)`, em hex minúsculo.
     pub digest_hex: String,
-    /// O cabeçalho lido dos **mesmos** bytes — [`parse_header`].
+    /// O cabeçalho lido dos **mesmos** bytes.
     pub header: GgufHeaderReport,
+    /// Pares chave-valor de metadados GGUF extraídos na mesma passagem em
+    /// streaming (limitados por teto de entradas e orçamento de bytes).
+    pub metadata_entries: Vec<GgufMetadataEntry>,
+    /// `true` quando a leitura de metadados atingiu algum limite de memória ou
+    /// entradas e omitiu/abreviou dados para manter o uso de RAM controlado.
+    pub metadata_truncated: bool,
+    /// Causa de erro caso o bloco de metadados seja malformado ou truncado
+    /// durante a leitura; não invalida o digest nem o cabeçalho já validado.
+    pub metadata_error: Option<String>,
 }
 
 fn classify_io_error_code(err: &std::io::Error) -> &'static str {
@@ -90,10 +96,10 @@ fn classify_io_error_code(err: &std::io::Error) -> &'static str {
 }
 
 /// Abre o arquivo uma única vez e lê-o em blocos fixos de 64 KiB, acumulando
-/// o digest SHA-256 incrementalmente e copiando apenas os primeiros
-/// [`HEADER_LEN`] (24) bytes para o parser do cabeçalho.
+/// o digest SHA-256 incrementalmente, validando o cabeçalho e extraindo os
+/// metadados KV com orçamento limitado de memória.
 fn inspect_gguf_file(path: String) -> Result<ModelInspection, String> {
-    let mut file = std::fs::File::open(&path).map_err(|err| {
+    let file = std::fs::File::open(&path).map_err(|err| {
         format!(
             "[{}] não foi possível ler {path}: {err}",
             classify_io_error_code(&err)
@@ -110,49 +116,28 @@ fn inspect_gguf_file(path: String) -> Result<ModelInspection, String> {
             "[ARKHE_GGUF_NOT_REGULAR_FILE] não foi possível ler {path}: o caminho não é um arquivo regular"
         ));
     }
-    let mut buf = vec![0u8; INSPECT_CHUNK_BYTES];
-    let mut header_buf = [0u8; HEADER_LEN];
-    let mut header_len: usize = 0;
-    let mut total_bytes: usize = 0;
-    let mut hasher = Sha256Hasher::new();
 
-    loop {
-        let read = match file.read(&mut buf) {
-            Ok(0) => break,
-            Ok(n) => n,
-            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
-            Err(err) => {
-                return Err(format!(
-                    "[{}] não foi possível ler {path}: {err}",
-                    classify_io_error_code(&err)
-                ));
-            }
-        };
-
-        let chunk = &buf[..read];
-        if header_len < HEADER_LEN {
-            let needed = HEADER_LEN - header_len;
-            let take = needed.min(read);
-            header_buf[header_len..header_len + take].copy_from_slice(&chunk[..take]);
-            header_len += take;
-        }
-
-        hasher.update(chunk);
-        total_bytes = total_bytes.checked_add(read).ok_or_else(|| {
+    let report = inspect_gguf_reader(BufReader::new(file)).map_err(|err| {
+        if err.kind() == std::io::ErrorKind::FileTooLarge {
             format!(
                 "[ARKHE_GGUF_FILE_TOO_LARGE] não foi possível ler {path}: tamanho do arquivo excede o limite suportado"
             )
-        })?;
-    }
-
-    let mut header = parse_header(&header_buf[..header_len]);
-    header.available_bytes = total_bytes;
+        } else {
+            format!(
+                "[{}] não foi possível ler {path}: {err}",
+                classify_io_error_code(&err)
+            )
+        }
+    })?;
 
     Ok(ModelInspection {
-        digest_hex: hasher.finalize_hex(),
-        header,
-        bytes: total_bytes,
         path,
+        bytes: report.bytes,
+        digest_hex: report.digest_hex,
+        header: report.header,
+        metadata_entries: report.metadata_entries,
+        metadata_truncated: report.metadata_truncated,
+        metadata_error: report.metadata_error,
     })
 }
 
@@ -632,7 +617,7 @@ mod tests {
 
     #[test]
     fn verifica_atestacao_em_streaming_multi_bloco() {
-        let total_len = INSPECT_CHUNK_BYTES * 2 + 123;
+        let total_len = 64 * 1024 * 2 + 123;
         let mut model = synthetic_gguf_bytes();
         model.resize(total_len, 0x5Au8);
         let (attestation_json, trust_root_json) = build_signed_attestation(&model);
@@ -652,6 +637,10 @@ mod tests {
         assert_eq!(report.header.available_bytes, total_len);
         assert!(report.link.as_ref().is_some_and(|link| link.ok));
         assert!(report.payload_is_model);
+        assert_eq!(
+            report.binding_mode,
+            arkhe_verify::gguf::GgufBindingMode::FullPayload
+        );
         assert!(report.attestation.ok);
         assert!(report.error.is_none());
 
@@ -676,6 +665,50 @@ mod tests {
         assert!(report_divergente.error.is_some());
 
         std::fs::remove_file(&caminho).expect("remover fixture multi-bloco");
+    }
+
+    #[test]
+    fn inspeciona_metadados_kv_em_streaming_no_disco() {
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(&arkhe_verify::gguf::GGUF_MAGIC);
+        bytes.extend_from_slice(&3u32.to_le_bytes());
+        bytes.extend_from_slice(&4i64.to_le_bytes());
+        bytes.extend_from_slice(&2i64.to_le_bytes());
+        // general.architecture = "llama"
+        let key1 = "general.architecture";
+        let val1 = "llama";
+        bytes.extend_from_slice(&(key1.len() as u64).to_le_bytes());
+        bytes.extend_from_slice(key1.as_bytes());
+        bytes.extend_from_slice(&8u32.to_le_bytes());
+        bytes.extend_from_slice(&(val1.len() as u64).to_le_bytes());
+        bytes.extend_from_slice(val1.as_bytes());
+        // llama.context_length = 8192
+        let key2 = "llama.context_length";
+        bytes.extend_from_slice(&(key2.len() as u64).to_le_bytes());
+        bytes.extend_from_slice(key2.as_bytes());
+        bytes.extend_from_slice(&4u32.to_le_bytes());
+        bytes.extend_from_slice(&8192u32.to_le_bytes());
+        bytes.extend_from_slice(&[0xDE, 0xAD, 0xBE, 0xEF]);
+
+        let caminho = caminho_temporario("gguf-com-kv.gguf");
+        std::fs::write(&caminho, &bytes).expect("escrever fixture kv");
+
+        let inspection = tauri::async_runtime::block_on(inspect_gguf_model(
+            caminho.to_string_lossy().into_owned(),
+        ))
+        .expect("inspecionar gguf com metadados");
+
+        assert!(inspection.header.ok);
+        assert_eq!(inspection.bytes, bytes.len() as u64);
+        assert!(!inspection.metadata_truncated);
+        assert!(inspection.metadata_error.is_none());
+        assert_eq!(inspection.metadata_entries.len(), 2);
+        assert_eq!(inspection.metadata_entries[0].key, "general.architecture");
+        assert_eq!(inspection.metadata_entries[0].value, "llama");
+        assert_eq!(inspection.metadata_entries[1].key, "llama.context_length");
+        assert_eq!(inspection.metadata_entries[1].value, "8192");
+
+        std::fs::remove_file(&caminho).expect("remover fixture kv");
     }
 
     #[test]

@@ -33,7 +33,9 @@ import {
 } from 'lucide-react';
 import { type FormEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 
+import type { MessageCatalog } from '../i18n/types';
 import { type MappedError, mapVerificationError, mapWasmLoadError } from './error-mapper';
+import { type GgufSessionModel, GgufWorkbenchView } from './GgufWorkbenchView';
 import {
   type AttachedFileMeta,
   formatFileSize,
@@ -65,7 +67,6 @@ import {
   loadVerify,
   type OvbVerdictKind,
   type OvbVerificationReport,
-  type TrustRootValidation,
   type VerifyApi,
 } from './verify-adapter';
 
@@ -168,6 +169,22 @@ function AppWorkspace() {
     updatesDrawerTriggerRef.current = trigger;
     setDrawerOpen(false);
     setUpdatesDrawerOpen(true);
+  }, []);
+
+  // --- GGUF Model Workbench (session-only in-memory history) ---
+  const [ggufModels, setGgufModels] = useState<GgufSessionModel[]>([]);
+  const [selectedGgufModelId, setSelectedGgufModelId] = useState<string | null>(null);
+
+  const onAddOrUpdateGgufModel = useCallback((model: GgufSessionModel) => {
+    setGgufModels((prev) => {
+      const idx = prev.findIndex((item) => item.id === model.id);
+      if (idx >= 0) {
+        const next = [...prev];
+        next[idx] = model;
+        return next;
+      }
+      return [model, ...prev];
+    });
   }, []);
 
   // --- Primary workflow: Offline Verification Bundle (.ovb) ---
@@ -891,6 +908,15 @@ function AppWorkspace() {
               </button>
               <button
                 type="button"
+                className={`ovb-nav__item ${mode === 'gguf' ? 'ovb-nav__item--active' : ''}`}
+                aria-current={mode === 'gguf' ? 'page' : undefined}
+                data-testid="nav-tab-gguf"
+                onClick={() => handleModeChange('gguf')}
+              >
+                {catalog.app.ovb.navGgufModel}
+              </button>
+              <button
+                type="button"
                 className={`ovb-nav__item ${mode === 'tamper-lab' ? 'ovb-nav__item--active' : ''}`}
                 aria-current={mode === 'tamper-lab' ? 'page' : undefined}
                 data-testid="nav-tab-tamper-lab"
@@ -1253,6 +1279,14 @@ function AppWorkspace() {
               </section>
             )}
           </>
+        ) : mode === 'gguf' ? (
+          <GgufWorkbenchView
+            models={ggufModels}
+            selectedModelId={selectedGgufModelId}
+            onAddOrUpdateModel={onAddOrUpdateGgufModel}
+            onSelectModel={setSelectedGgufModelId}
+            defaultTrustRootJson={trustRootJson}
+          />
         ) : mode === 'tamper-lab' ? (
           /* Dedicated Tamper Lab Mode (shares active bundle bytes in memory) */
           <>

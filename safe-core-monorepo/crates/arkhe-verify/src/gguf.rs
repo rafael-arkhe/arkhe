@@ -181,6 +181,9 @@ pub struct GgufAttestationReport {
     /// modelo. É a checagem sem digest: identidade de bytes, não concordância
     /// de hashes.
     pub payload_is_model: bool,
+    /// Modo de vinculação utilizado (`full_payload` até 256 MiB ou
+    /// `streaming_digest` para modelos maiores).
+    pub binding_mode: GgufBindingMode,
     /// O relatório do core, sem tradução — o mesmo que
     /// [`crate::facade::verify_attestation`] devolve.
     pub attestation: AttestationReport,
@@ -333,6 +336,84 @@ pub use arkhe_verify_wasm::Sha256Hasher;
 /// Tamanho dos blocos lidos por iteração nas funções em streaming (64 KiB).
 const STREAM_CHUNK_SIZE: usize = 64 * 1024;
 
+/// Limite máximo de tamanho de modelo para verificação de identidade byte a byte
+/// do `payload_b64` em memória (256 MiB). Modelos acima deste limite usam
+/// vinculação em streaming por digest SHA-256 ([`GgufBindingMode::StreamingDigest`]).
+pub const MAX_FULL_PAYLOAD_BINDING_BYTES: u64 = 256 * 1024 * 1024;
+
+/// Modo de vinculação utilizado ao verificar uma atestação contra um modelo GGUF.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GgufBindingMode {
+    /// Verificação de identidade completa de bytes (`payload_is_model: true`),
+    /// usada para modelos até [`MAX_FULL_PAYLOAD_BINDING_BYTES`] (256 MiB).
+    FullPayload,
+    /// Verificação em streaming apenas por digest SHA-256 (`payload_is_model: false`),
+    /// usada para modelos acima de 256 MiB sem carregar o modelo inteiro em RAM.
+    StreamingDigest,
+}
+
+/// Uma entrada de metadados chave-valor (KV) extraída de um modelo GGUF.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct GgufMetadataEntry {
+    /// Chave GGUF (por exemplo, `general.architecture`, `llama.context_length`).
+    pub key: String,
+    /// Tipo GGUF legível (por exemplo, `string`, `uint32`, `float32`, `array<string>`).
+    pub value_type: String,
+    /// Representação textual segura e limitada do valor.
+    pub value: String,
+    /// `true` se o valor (string longa ou array grande) foi truncado para
+    /// respeitar o orçamento de memória.
+    pub truncated: bool,
+}
+
+/// Limites explícitos de memória para o leitor limitado de metadados KV GGUF.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GgufMetadataLimits {
+    /// Número máximo de pares chave-valor armazenados no relatório.
+    pub max_entries: usize,
+    /// Comprimento máximo, em bytes, de cada chave mantida em memória.
+    pub max_key_bytes: usize,
+    /// Comprimento máximo, em bytes, de cada valor string mantido em memória.
+    pub max_string_value_bytes: usize,
+    /// Número máximo de elementos exibidos numa prévia de array escalar/string.
+    pub max_array_preview_elements: usize,
+    /// Orçamento máximo de bytes escaneados na seção KV antes de encerrar a
+    /// extração de metadados e drenar o restante do fluxo para o SHA-256.
+    pub max_metadata_bytes: u64,
+}
+
+impl Default for GgufMetadataLimits {
+    fn default() -> Self {
+        Self {
+            max_entries: 512,
+            max_key_bytes: 256,
+            max_string_value_bytes: 512,
+            max_array_preview_elements: 8,
+            max_metadata_bytes: 16 * 1024 * 1024,
+        }
+    }
+}
+
+/// Resultado da inspeção em passagem única (streaming 64 KiB) de um modelo GGUF:
+/// digest SHA-256, cabeçalho de 24 bytes e metadados KV limitados em memória.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct GgufStreamInspection {
+    /// Número total de bytes lidos do fluxo.
+    pub bytes: u64,
+    /// `SHA-256` sobre todos os bytes lidos, em hex minúsculo.
+    pub digest_hex: String,
+    /// Veredito do cabeçalho GGUF de 24 bytes.
+    pub header: GgufHeaderReport,
+    /// Entradas KV extraídas dentro dos limites configurados.
+    pub metadata_entries: Vec<GgufMetadataEntry>,
+    /// `true` se a lista de metadados foi interrompida por limite de entradas,
+    /// orçamento de bytes ou truncamento de valor.
+    pub metadata_truncated: bool,
+    /// Causa legível caso a seção KV esteja truncada ou malformada.
+    pub metadata_error: Option<String>,
+}
+
 /// O digest SHA-256 dos bytes do modelo, em hex minúsculo.
 ///
 /// É a metade de [`verify_model_digest`] que **expõe** o digest, para quem
@@ -456,6 +537,7 @@ pub fn verify_model_attestation(
         parsed,
         decoded_payload,
         payload_is_model,
+        GgufBindingMode::FullPayload,
         trust_root,
     )
 }
@@ -463,21 +545,42 @@ pub fn verify_model_attestation(
 /// Verifica se `attestation_json` é uma atestação **deste** modelo em **uma
 /// única passagem em streaming** sobre `reader`.
 ///
-/// Durante a leitura em blocos de 64 KiB, captura os primeiros [`HEADER_LEN`]
-/// bytes para [`parse_header`], alimenta [`Sha256Hasher`] e compara os bytes
-/// directamente contra `payload_b64` descodificado (apenas quando o comprimento
-/// do payload coincide com `file_len`). Delega a conferência do digest e o
-/// pipeline a `verify_sha256_digest` e `verify_parsed_attestation_inner`.
-///
-/// Devolve `Err(io::Error)` em erros de I/O ou se o número de bytes lidos
-/// divergir de `file_len` (por exemplo, se o ficheiro mudar de tamanho entre
-/// `metadata()` e a leitura).
+/// Para modelos até [`MAX_FULL_PAYLOAD_BINDING_BYTES`] (256 MiB), executa a
+/// vinculação completa por identidade de bytes (`payload_is_model: true`,
+/// [`GgufBindingMode::FullPayload`]). Para modelos acima de 256 MiB, executa a
+/// vinculação em streaming apenas por digest SHA-256
+/// ([`GgufBindingMode::StreamingDigest`]) sem carregar o modelo em RAM.
 pub fn verify_model_attestation_reader<R: Read>(
-    mut reader: R,
+    reader: R,
     file_len: u64,
     attestation_json: &str,
     trust_root: &TrustRoot,
 ) -> io::Result<GgufAttestationReport> {
+    verify_model_attestation_reader_with_threshold(
+        reader,
+        file_len,
+        attestation_json,
+        trust_root,
+        MAX_FULL_PAYLOAD_BINDING_BYTES,
+    )
+}
+
+/// Variante configurável de [`verify_model_attestation_reader`] que permite
+/// definir o limiar `max_full_payload_bytes` entre [`GgufBindingMode::FullPayload`]
+/// e [`GgufBindingMode::StreamingDigest`].
+pub fn verify_model_attestation_reader_with_threshold<R: Read>(
+    mut reader: R,
+    file_len: u64,
+    attestation_json: &str,
+    trust_root: &TrustRoot,
+    max_full_payload_bytes: u64,
+) -> io::Result<GgufAttestationReport> {
+    let binding_mode = if file_len > max_full_payload_bytes {
+        GgufBindingMode::StreamingDigest
+    } else {
+        GgufBindingMode::FullPayload
+    };
+
     let parsed: Result<Attestation, _> = serde_json::from_str(attestation_json);
     let decoded_payload = parsed
         .as_ref()
@@ -488,7 +591,8 @@ pub fn verify_model_attestation_reader<R: Read>(
         .as_ref()
         .and_then(|res| res.as_ref().ok())
         .map(Vec::as_slice);
-    let mut payload_matches = payload_slice.is_some_and(|payload| payload.len() as u64 == file_len);
+    let mut payload_matches = binding_mode == GgufBindingMode::FullPayload
+        && payload_slice.is_some_and(|payload| payload.len() as u64 == file_len);
     let mut compared: usize = 0;
 
     let mut header_buf = [0u8; HEADER_LEN];
@@ -548,9 +652,11 @@ pub fn verify_model_attestation_reader<R: Read>(
         ));
     }
 
-    if let Some(payload) = payload_slice {
-        if total_read != payload.len() as u64 {
-            payload_matches = false;
+    if binding_mode == GgufBindingMode::FullPayload {
+        if let Some(payload) = payload_slice {
+            if total_read != payload.len() as u64 {
+                payload_matches = false;
+            }
         }
     }
 
@@ -566,6 +672,7 @@ pub fn verify_model_attestation_reader<R: Read>(
         parsed,
         decoded_payload,
         payload_matches,
+        binding_mode,
         trust_root,
     ))
 }
@@ -579,6 +686,7 @@ fn assemble_attestation_report(
     parsed: Result<Attestation, serde_json::Error>,
     decoded_payload: Option<Result<Vec<u8>, VerifyError>>,
     payload_is_model: bool,
+    binding_mode: GgufBindingMode,
     trust_root: &TrustRoot,
 ) -> GgufAttestationReport {
     let model_digest_hex = encode_hex(&model_digest);
@@ -600,9 +708,13 @@ fn assemble_attestation_report(
             let decoded_payload =
                 decoded_payload.unwrap_or_else(|| decode_base64(&parsed_attestation.payload_b64));
 
-            // O pipeline inteiro do core, reusando o JSON interpretado, o
-            // payload decodificado e (quando os bytes coincidem) o digest do modelo.
-            let precomputed_digest = payload_is_model.then_some(model_digest);
+            // Em modo `FullPayload`, reutiliza o digest do modelo quando os bytes
+            // coincidem; em modo `StreamingDigest` (>256 MiB), vincula o digest
+            // calculado em streaming ao subject do pipeline de 4 estágios.
+            let precomputed_digest = match binding_mode {
+                GgufBindingMode::FullPayload => payload_is_model.then_some(model_digest),
+                GgufBindingMode::StreamingDigest => Some(model_digest),
+            };
             let attestation = verify_parsed_attestation_inner(
                 &parsed_attestation,
                 decoded_payload.as_deref(),
@@ -621,7 +733,11 @@ fn assemble_attestation_report(
     };
 
     let link_ok = link.as_ref().is_some_and(|link| link.ok);
-    let ok = header.ok && link_ok && payload_is_model && attestation.ok;
+    let binding_ok = match binding_mode {
+        GgufBindingMode::FullPayload => payload_is_model,
+        GgufBindingMode::StreamingDigest => true,
+    };
+    let ok = header.ok && link_ok && binding_ok && attestation.ok;
 
     let error = if ok {
         None
@@ -646,7 +762,7 @@ fn assemble_attestation_report(
                 .unwrap_or("<atestação não interpretou>"),
             model_digest_hex
         ))
-    } else if !payload_is_model {
+    } else if !binding_ok {
         Some(
             "link: o digest declarado confere, mas os bytes do payload da atestação não são os do \
              modelo — a atestação não atesta estes bytes"
@@ -666,8 +782,549 @@ fn assemble_attestation_report(
         declared_payload_digest_hex,
         link,
         payload_is_model,
+        binding_mode,
         attestation,
         error,
+    }
+}
+
+/// Inspeciona um modelo GGUF em **uma única passagem em streaming** (blocos de
+/// 64 KiB): valida o cabeçalho de 24 bytes, extrai metadados chave-valor (KV)
+/// com limites estritos de memória e calcula o digest SHA-256 sobre todos os
+/// bytes do fluxo.
+pub fn inspect_gguf_reader<R: Read>(reader: R) -> io::Result<GgufStreamInspection> {
+    inspect_gguf_reader_with_limits(reader, GgufMetadataLimits::default())
+}
+
+/// Variante de [`inspect_gguf_reader`] com limites explícitos em
+/// [`GgufMetadataLimits`].
+pub fn inspect_gguf_reader_with_limits<R: Read>(
+    reader: R,
+    limits: GgufMetadataLimits,
+) -> io::Result<GgufStreamInspection> {
+    let mut stream = HashingReader::new(reader);
+
+    let mut header_buf = [0u8; HEADER_LEN];
+    let header_len = stream.read_up_to(&mut header_buf)?;
+    let mut header = parse_header(&header_buf[..header_len]);
+
+    let mut metadata_entries = Vec::new();
+    let mut metadata_truncated = false;
+    let mut metadata_error = None;
+
+    if header.ok {
+        let declared_kv_count = header.metadata_kv_count.unwrap_or(0);
+        let mut budget = limits.max_metadata_bytes;
+
+        for idx in 0..declared_kv_count {
+            if metadata_entries.len() >= limits.max_entries {
+                metadata_truncated = true;
+                break;
+            }
+            if budget == 0 {
+                metadata_truncated = true;
+                break;
+            }
+
+            match read_kv_entry(&mut stream, &limits, &mut budget)? {
+                KvStep::Entry(entry) => {
+                    if entry.truncated {
+                        metadata_truncated = true;
+                    }
+                    metadata_entries.push(entry);
+                }
+                KvStep::BudgetExceeded => {
+                    metadata_truncated = true;
+                    break;
+                }
+                KvStep::Malformed(reason) => {
+                    metadata_error = Some(format!("metadados KV #{idx}: {reason}"));
+                    break;
+                }
+            }
+        }
+    }
+
+    // Drena o restante do fluxo em blocos de 64 KiB para fechar o SHA-256 completo.
+    stream.drain_all()?;
+
+    let total_bytes = stream.total_bytes;
+    header.available_bytes = usize::try_from(total_bytes).unwrap_or(usize::MAX);
+
+    Ok(GgufStreamInspection {
+        bytes: total_bytes,
+        digest_hex: stream.finalize_hex(),
+        header,
+        metadata_entries,
+        metadata_truncated,
+        metadata_error,
+    })
+}
+
+/// Leitor interno que alimenta [`Sha256Hasher`] em todos os bytes consumidos
+/// para garantir passagem única sem reler o fluxo.
+struct HashingReader<R> {
+    inner: R,
+    hasher: Sha256Hasher,
+    total_bytes: u64,
+}
+
+impl<R: Read> HashingReader<R> {
+    fn new(inner: R) -> Self {
+        Self {
+            inner,
+            hasher: Sha256Hasher::new(),
+            total_bytes: 0,
+        }
+    }
+
+    fn read_chunk(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        loop {
+            match self.inner.read(buf) {
+                Ok(n) => {
+                    if n > 0 {
+                        self.hasher.update(&buf[..n]);
+                        self.total_bytes = self.total_bytes.saturating_add(n as u64);
+                    }
+                    return Ok(n);
+                }
+                Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+                Err(err) => return Err(err),
+            }
+        }
+    }
+
+    fn read_up_to(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let mut filled = 0;
+        while filled < buf.len() {
+            let n = self.read_chunk(&mut buf[filled..])?;
+            if n == 0 {
+                break;
+            }
+            filled += n;
+        }
+        Ok(filled)
+    }
+
+    fn read_exact_opt(&mut self, buf: &mut [u8]) -> io::Result<bool> {
+        Ok(self.read_up_to(buf)? == buf.len())
+    }
+
+    fn skip_exact(&mut self, mut remaining: u64) -> io::Result<bool> {
+        let mut scratch = [0u8; 4096];
+        while remaining > 0 {
+            let take = usize::try_from(remaining.min(scratch.len() as u64)).unwrap_or(4096);
+            let n = self.read_chunk(&mut scratch[..take])?;
+            if n == 0 {
+                return Ok(false);
+            }
+            remaining -= n as u64;
+        }
+        Ok(true)
+    }
+
+    fn drain_all(&mut self) -> io::Result<()> {
+        let mut buf = vec![0u8; STREAM_CHUNK_SIZE];
+        loop {
+            if self.read_chunk(&mut buf)? == 0 {
+                return Ok(());
+            }
+        }
+    }
+
+    fn finalize_hex(self) -> String {
+        self.hasher.finalize_hex()
+    }
+}
+
+enum KvStep {
+    Entry(GgufMetadataEntry),
+    BudgetExceeded,
+    Malformed(String),
+}
+
+enum RawValue {
+    Parsed {
+        value_type: String,
+        value: String,
+        truncated: bool,
+    },
+    BudgetExceeded,
+    Malformed(String),
+}
+
+const MAX_GGUF_ARRAY_DEPTH: u8 = 4;
+
+fn consume_budget(budget: &mut u64, needed: u64) -> bool {
+    if needed > *budget {
+        *budget = 0;
+        return false;
+    }
+    *budget -= needed;
+    true
+}
+
+fn read_u32_le_budget<R: Read>(
+    stream: &mut HashingReader<R>,
+    budget: &mut u64,
+) -> io::Result<Result<u32, KvStep>> {
+    if !consume_budget(budget, 4) {
+        return Ok(Err(KvStep::BudgetExceeded));
+    }
+    let mut b = [0u8; 4];
+    if !stream.read_exact_opt(&mut b)? {
+        return Ok(Err(KvStep::Malformed("fim inesperado ao ler u32".into())));
+    }
+    Ok(Ok(u32::from_le_bytes(b)))
+}
+
+fn read_u64_le_budget<R: Read>(
+    stream: &mut HashingReader<R>,
+    budget: &mut u64,
+) -> io::Result<Result<u64, KvStep>> {
+    if !consume_budget(budget, 8) {
+        return Ok(Err(KvStep::BudgetExceeded));
+    }
+    let mut b = [0u8; 8];
+    if !stream.read_exact_opt(&mut b)? {
+        return Ok(Err(KvStep::Malformed("fim inesperado ao ler u64".into())));
+    }
+    Ok(Ok(u64::from_le_bytes(b)))
+}
+
+fn read_bounded_gguf_string<R: Read>(
+    stream: &mut HashingReader<R>,
+    max_keep: usize,
+    budget: &mut u64,
+) -> io::Result<Result<(String, bool), KvStep>> {
+    let len = match read_u64_le_budget(stream, budget)? {
+        Ok(v) => v,
+        Err(step) => return Ok(Err(step)),
+    };
+    if !consume_budget(budget, len) {
+        return Ok(Err(KvStep::BudgetExceeded));
+    }
+    let keep = usize::try_from(len.min(max_keep as u64)).unwrap_or(max_keep);
+    let mut kept_bytes = vec![0u8; keep];
+    if keep > 0 && !stream.read_exact_opt(&mut kept_bytes)? {
+        return Ok(Err(KvStep::Malformed(
+            "fim inesperado durante leitura de string GGUF".into(),
+        )));
+    }
+    let skipped = len.saturating_sub(keep as u64);
+    if skipped > 0 && !stream.skip_exact(skipped)? {
+        return Ok(Err(KvStep::Malformed(
+            "fim inesperado ao ignorar cauda de string GGUF".into(),
+        )));
+    }
+    let mut text = String::from_utf8_lossy(&kept_bytes).into_owned();
+    let truncated = len > max_keep as u64;
+    if truncated {
+        text.push('…');
+    }
+    Ok(Ok((text, truncated)))
+}
+
+fn gguf_type_name(tag: u32) -> Option<&'static str> {
+    match tag {
+        0 => Some("uint8"),
+        1 => Some("int8"),
+        2 => Some("uint16"),
+        3 => Some("int16"),
+        4 => Some("uint32"),
+        5 => Some("int32"),
+        6 => Some("float32"),
+        7 => Some("bool"),
+        8 => Some("string"),
+        9 => Some("array"),
+        10 => Some("uint64"),
+        11 => Some("int64"),
+        12 => Some("float64"),
+        _ => None,
+    }
+}
+
+fn read_gguf_value<R: Read>(
+    stream: &mut HashingReader<R>,
+    tag: u32,
+    limits: &GgufMetadataLimits,
+    budget: &mut u64,
+    depth: u8,
+) -> io::Result<RawValue> {
+    match tag {
+        0 => {
+            if !consume_budget(budget, 1) {
+                return Ok(RawValue::BudgetExceeded);
+            }
+            let mut b = [0u8; 1];
+            if !stream.read_exact_opt(&mut b)? {
+                return Ok(RawValue::Malformed("fim inesperado ao ler uint8".into()));
+            }
+            Ok(RawValue::Parsed {
+                value_type: "uint8".into(),
+                value: b[0].to_string(),
+                truncated: false,
+            })
+        }
+        1 => {
+            if !consume_budget(budget, 1) {
+                return Ok(RawValue::BudgetExceeded);
+            }
+            let mut b = [0u8; 1];
+            if !stream.read_exact_opt(&mut b)? {
+                return Ok(RawValue::Malformed("fim inesperado ao ler int8".into()));
+            }
+            Ok(RawValue::Parsed {
+                value_type: "int8".into(),
+                value: (b[0] as i8).to_string(),
+                truncated: false,
+            })
+        }
+        2 => {
+            if !consume_budget(budget, 2) {
+                return Ok(RawValue::BudgetExceeded);
+            }
+            let mut b = [0u8; 2];
+            if !stream.read_exact_opt(&mut b)? {
+                return Ok(RawValue::Malformed("fim inesperado ao ler uint16".into()));
+            }
+            Ok(RawValue::Parsed {
+                value_type: "uint16".into(),
+                value: u16::from_le_bytes(b).to_string(),
+                truncated: false,
+            })
+        }
+        3 => {
+            if !consume_budget(budget, 2) {
+                return Ok(RawValue::BudgetExceeded);
+            }
+            let mut b = [0u8; 2];
+            if !stream.read_exact_opt(&mut b)? {
+                return Ok(RawValue::Malformed("fim inesperado ao ler int16".into()));
+            }
+            Ok(RawValue::Parsed {
+                value_type: "int16".into(),
+                value: i16::from_le_bytes(b).to_string(),
+                truncated: false,
+            })
+        }
+        4 => match read_u32_le_budget(stream, budget)? {
+            Ok(v) => Ok(RawValue::Parsed {
+                value_type: "uint32".into(),
+                value: v.to_string(),
+                truncated: false,
+            }),
+            Err(KvStep::BudgetExceeded) => Ok(RawValue::BudgetExceeded),
+            Err(KvStep::Malformed(msg)) => Ok(RawValue::Malformed(msg)),
+            Err(KvStep::Entry(_)) => unreachable!(),
+        },
+        5 => match read_u32_le_budget(stream, budget)? {
+            Ok(v) => Ok(RawValue::Parsed {
+                value_type: "int32".into(),
+                value: (v as i32).to_string(),
+                truncated: false,
+            }),
+            Err(KvStep::BudgetExceeded) => Ok(RawValue::BudgetExceeded),
+            Err(KvStep::Malformed(msg)) => Ok(RawValue::Malformed(msg)),
+            Err(KvStep::Entry(_)) => unreachable!(),
+        },
+        6 => match read_u32_le_budget(stream, budget)? {
+            Ok(v) => Ok(RawValue::Parsed {
+                value_type: "float32".into(),
+                value: f32::from_bits(v).to_string(),
+                truncated: false,
+            }),
+            Err(KvStep::BudgetExceeded) => Ok(RawValue::BudgetExceeded),
+            Err(KvStep::Malformed(msg)) => Ok(RawValue::Malformed(msg)),
+            Err(KvStep::Entry(_)) => unreachable!(),
+        },
+        7 => {
+            if !consume_budget(budget, 1) {
+                return Ok(RawValue::BudgetExceeded);
+            }
+            let mut b = [0u8; 1];
+            if !stream.read_exact_opt(&mut b)? {
+                return Ok(RawValue::Malformed("fim inesperado ao ler bool".into()));
+            }
+            let text = match b[0] {
+                0 => "false",
+                1 => "true",
+                other => {
+                    return Ok(RawValue::Malformed(format!(
+                        "valor booleano inválido: {other}"
+                    )))
+                }
+            };
+            Ok(RawValue::Parsed {
+                value_type: "bool".into(),
+                value: text.into(),
+                truncated: false,
+            })
+        }
+        8 => match read_bounded_gguf_string(stream, limits.max_string_value_bytes, budget)? {
+            Ok((text, truncated)) => Ok(RawValue::Parsed {
+                value_type: "string".into(),
+                value: text,
+                truncated,
+            }),
+            Err(KvStep::BudgetExceeded) => Ok(RawValue::BudgetExceeded),
+            Err(KvStep::Malformed(msg)) => Ok(RawValue::Malformed(msg)),
+            Err(KvStep::Entry(_)) => unreachable!(),
+        },
+        9 => {
+            if depth >= MAX_GGUF_ARRAY_DEPTH {
+                return Ok(RawValue::Malformed(
+                    "profundidade de array GGUF excede o limite suportado".into(),
+                ));
+            }
+            let elem_tag = match read_u32_le_budget(stream, budget)? {
+                Ok(v) => v,
+                Err(KvStep::BudgetExceeded) => return Ok(RawValue::BudgetExceeded),
+                Err(KvStep::Malformed(msg)) => return Ok(RawValue::Malformed(msg)),
+                Err(KvStep::Entry(_)) => unreachable!(),
+            };
+            let Some(elem_name) = gguf_type_name(elem_tag) else {
+                return Ok(RawValue::Malformed(format!(
+                    "tipo de elemento de array desconhecido: {elem_tag}"
+                )));
+            };
+            let count = match read_u64_le_budget(stream, budget)? {
+                Ok(v) => v,
+                Err(KvStep::BudgetExceeded) => return Ok(RawValue::BudgetExceeded),
+                Err(KvStep::Malformed(msg)) => return Ok(RawValue::Malformed(msg)),
+                Err(KvStep::Entry(_)) => unreachable!(),
+            };
+
+            let preview_limit = limits.max_array_preview_elements as u64;
+            let mut preview = Vec::new();
+            let mut truncated = count > preview_limit;
+
+            // Para arrays de escalares de largura fixa, pula rapidamente após a prévia.
+            let fixed_elem_width: Option<u64> = match elem_tag {
+                0 | 1 | 7 => Some(1),
+                2 | 3 => Some(2),
+                4..=6 => Some(4),
+                10..=12 => Some(8),
+                _ => None,
+            };
+
+            let read_count = if fixed_elem_width.is_some() {
+                count.min(preview_limit)
+            } else {
+                count
+            };
+
+            for idx in 0..read_count {
+                match read_gguf_value(stream, elem_tag, limits, budget, depth + 1)? {
+                    RawValue::Parsed {
+                        value,
+                        truncated: item_trunc,
+                        ..
+                    } => {
+                        if item_trunc {
+                            truncated = true;
+                        }
+                        if idx < preview_limit {
+                            preview.push(value);
+                        }
+                    }
+                    RawValue::BudgetExceeded => return Ok(RawValue::BudgetExceeded),
+                    RawValue::Malformed(msg) => return Ok(RawValue::Malformed(msg)),
+                }
+            }
+
+            if let Some(width) = fixed_elem_width {
+                let remaining = count.saturating_sub(read_count);
+                if remaining > 0 {
+                    let Some(skip_bytes) = remaining.checked_mul(width) else {
+                        return Ok(RawValue::BudgetExceeded);
+                    };
+                    if !consume_budget(budget, skip_bytes) {
+                        return Ok(RawValue::BudgetExceeded);
+                    }
+                    if !stream.skip_exact(skip_bytes)? {
+                        return Ok(RawValue::Malformed(
+                            "fim inesperado ao ignorar elementos de array GGUF".into(),
+                        ));
+                    }
+                }
+            }
+
+            let summary = if truncated {
+                format!("[{}, … ({count} items)]", preview.join(", "))
+            } else {
+                format!("[{}]", preview.join(", "))
+            };
+            Ok(RawValue::Parsed {
+                value_type: format!("array<{elem_name}>"),
+                value: summary,
+                truncated,
+            })
+        }
+        10 => match read_u64_le_budget(stream, budget)? {
+            Ok(v) => Ok(RawValue::Parsed {
+                value_type: "uint64".into(),
+                value: v.to_string(),
+                truncated: false,
+            }),
+            Err(KvStep::BudgetExceeded) => Ok(RawValue::BudgetExceeded),
+            Err(KvStep::Malformed(msg)) => Ok(RawValue::Malformed(msg)),
+            Err(KvStep::Entry(_)) => unreachable!(),
+        },
+        11 => match read_u64_le_budget(stream, budget)? {
+            Ok(v) => Ok(RawValue::Parsed {
+                value_type: "int64".into(),
+                value: (v as i64).to_string(),
+                truncated: false,
+            }),
+            Err(KvStep::BudgetExceeded) => Ok(RawValue::BudgetExceeded),
+            Err(KvStep::Malformed(msg)) => Ok(RawValue::Malformed(msg)),
+            Err(KvStep::Entry(_)) => unreachable!(),
+        },
+        12 => match read_u64_le_budget(stream, budget)? {
+            Ok(v) => Ok(RawValue::Parsed {
+                value_type: "float64".into(),
+                value: f64::from_bits(v).to_string(),
+                truncated: false,
+            }),
+            Err(KvStep::BudgetExceeded) => Ok(RawValue::BudgetExceeded),
+            Err(KvStep::Malformed(msg)) => Ok(RawValue::Malformed(msg)),
+            Err(KvStep::Entry(_)) => unreachable!(),
+        },
+        other => Ok(RawValue::Malformed(format!(
+            "tipo de metadado GGUF desconhecido: {other}"
+        ))),
+    }
+}
+
+fn read_kv_entry<R: Read>(
+    stream: &mut HashingReader<R>,
+    limits: &GgufMetadataLimits,
+    budget: &mut u64,
+) -> io::Result<KvStep> {
+    let (key, key_truncated) = match read_bounded_gguf_string(stream, limits.max_key_bytes, budget)?
+    {
+        Ok(v) => v,
+        Err(step) => return Ok(step),
+    };
+    let value_tag = match read_u32_le_budget(stream, budget)? {
+        Ok(v) => v,
+        Err(step) => return Ok(step),
+    };
+
+    match read_gguf_value(stream, value_tag, limits, budget, 0)? {
+        RawValue::Parsed {
+            value_type,
+            value,
+            truncated,
+        } => Ok(KvStep::Entry(GgufMetadataEntry {
+            key,
+            value_type,
+            value,
+            truncated: key_truncated || truncated,
+        })),
+        RawValue::BudgetExceeded => Ok(KvStep::BudgetExceeded),
+        RawValue::Malformed(msg) => Ok(KvStep::Malformed(msg)),
     }
 }
 
@@ -1423,5 +2080,352 @@ mod tests {
         )
         .expect_err("arquivo crescido deve devolver erro de I/O");
         assert_eq!(grown.kind(), io::ErrorKind::InvalidData);
+    }
+
+    // --- metadados KV em streaming limitado --------------------------------
+
+    fn push_gguf_str(out: &mut Vec<u8>, text: &str) {
+        out.extend_from_slice(&(text.len() as u64).to_le_bytes());
+        out.extend_from_slice(text.as_bytes());
+    }
+
+    fn push_kv_string(out: &mut Vec<u8>, key: &str, value: &str) {
+        push_gguf_str(out, key);
+        out.extend_from_slice(&8u32.to_le_bytes());
+        push_gguf_str(out, value);
+    }
+
+    fn push_kv_u32(out: &mut Vec<u8>, key: &str, value: u32) {
+        push_gguf_str(out, key);
+        out.extend_from_slice(&4u32.to_le_bytes());
+        out.extend_from_slice(&value.to_le_bytes());
+    }
+
+    fn push_kv_i32(out: &mut Vec<u8>, key: &str, value: i32) {
+        push_gguf_str(out, key);
+        out.extend_from_slice(&5u32.to_le_bytes());
+        out.extend_from_slice(&value.to_le_bytes());
+    }
+
+    fn push_kv_f32(out: &mut Vec<u8>, key: &str, value: f32) {
+        push_gguf_str(out, key);
+        out.extend_from_slice(&6u32.to_le_bytes());
+        out.extend_from_slice(&value.to_bits().to_le_bytes());
+    }
+
+    fn push_kv_bool(out: &mut Vec<u8>, key: &str, value: bool) {
+        push_gguf_str(out, key);
+        out.extend_from_slice(&7u32.to_le_bytes());
+        out.push(u8::from(value));
+    }
+
+    fn push_kv_u64(out: &mut Vec<u8>, key: &str, value: u64) {
+        push_gguf_str(out, key);
+        out.extend_from_slice(&10u32.to_le_bytes());
+        out.extend_from_slice(&value.to_le_bytes());
+    }
+
+    fn push_kv_u32_array(out: &mut Vec<u8>, key: &str, values: &[u32]) {
+        push_gguf_str(out, key);
+        out.extend_from_slice(&9u32.to_le_bytes());
+        out.extend_from_slice(&4u32.to_le_bytes());
+        out.extend_from_slice(&(values.len() as u64).to_le_bytes());
+        for &v in values {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+    }
+
+    #[test]
+    fn inspect_gguf_reader_extracts_metadata_and_matches_exact_digest() {
+        let mut bytes = header(3, 12, 7);
+        push_kv_string(&mut bytes, "general.architecture", "llama");
+        push_kv_string(&mut bytes, "general.name", "Arkhe-7B-Q4");
+        push_kv_u32(&mut bytes, "llama.context_length", 8192);
+        push_kv_i32(&mut bytes, "llama.embedding_length", -16);
+        push_kv_f32(&mut bytes, "llama.rope.freq_base", 500_000.0);
+        push_kv_bool(&mut bytes, "tokenizer.ggml.add_bos_token", true);
+        push_kv_u32_array(&mut bytes, "tokenizer.ggml.token_type", &[1, 2, 3, 4]);
+        // Simula dados de tensores depois dos metadados
+        bytes.extend(std::iter::repeat_n(0xABu8, 128));
+
+        let inspection = inspect_gguf_reader(ChunkedReader::new(&bytes, 11))
+            .expect("leitura em memória não falha");
+
+        assert_eq!(inspection.bytes, bytes.len() as u64);
+        assert_eq!(inspection.digest_hex, model_digest(&bytes));
+        assert!(inspection.header.ok);
+        assert_eq!(inspection.header.available_bytes, bytes.len());
+        assert!(!inspection.metadata_truncated);
+        assert!(inspection.metadata_error.is_none());
+        assert_eq!(inspection.metadata_entries.len(), 7);
+        assert_eq!(inspection.metadata_entries[0].key, "general.architecture");
+        assert_eq!(inspection.metadata_entries[0].value_type, "string");
+        assert_eq!(inspection.metadata_entries[0].value, "llama");
+        assert!(!inspection.metadata_entries[0].truncated);
+        assert_eq!(inspection.metadata_entries[2].key, "llama.context_length");
+        assert_eq!(inspection.metadata_entries[2].value_type, "uint32");
+        assert_eq!(inspection.metadata_entries[2].value, "8192");
+        assert_eq!(inspection.metadata_entries[5].value_type, "bool");
+        assert_eq!(inspection.metadata_entries[5].value, "true");
+        assert_eq!(inspection.metadata_entries[6].value_type, "array<uint32>");
+        assert_eq!(inspection.metadata_entries[6].value, "[1, 2, 3, 4]");
+    }
+
+    #[test]
+    fn inspect_gguf_reader_truncates_long_strings_and_large_arrays_safely() {
+        let mut bytes = header(3, 1, 3);
+        let long_text = "x".repeat(4096);
+        push_kv_string(&mut bytes, "general.description", &long_text);
+        push_kv_u32_array(
+            &mut bytes,
+            "tokenizer.scores",
+            &(0u32..32).collect::<Vec<_>>(),
+        );
+        push_kv_u64(&mut bytes, "general.parameter_count", 7_000_000_000);
+        bytes.extend_from_slice(&[0x11; 64]);
+
+        let limits = GgufMetadataLimits {
+            max_entries: 10,
+            max_key_bytes: 128,
+            max_string_value_bytes: 32,
+            max_array_preview_elements: 4,
+            max_metadata_bytes: 16 * 1024,
+        };
+        let inspection = inspect_gguf_reader_with_limits(ChunkedReader::new(&bytes, 19), limits)
+            .expect("leitura não falha");
+
+        assert_eq!(inspection.digest_hex, model_digest(&bytes));
+        assert!(inspection.header.ok);
+        assert!(inspection.metadata_error.is_none());
+        assert!(inspection.metadata_truncated);
+        assert_eq!(inspection.metadata_entries.len(), 3);
+        assert!(inspection.metadata_entries[0].truncated);
+        assert!(inspection.metadata_entries[0].value.ends_with('…'));
+        assert!(inspection.metadata_entries[1].truncated);
+        assert!(inspection.metadata_entries[1].value.contains("32 items"));
+        assert_eq!(inspection.metadata_entries[2].value, "7000000000");
+        assert!(!inspection.metadata_entries[2].truncated);
+    }
+
+    #[test]
+    fn inspect_gguf_reader_handles_hostile_kv_count_and_string_length_without_oom() {
+        // Caso 1: kv_count hostil (2^40) em um arquivo pequeno
+        let mut hostile_count = header(3, 0, 1i64 << 40);
+        push_kv_string(&mut hostile_count, "general.architecture", "llama");
+        push_kv_u32(&mut hostile_count, "llama.block_count", 32);
+
+        let limits = GgufMetadataLimits {
+            max_entries: 2,
+            ..GgufMetadataLimits::default()
+        };
+        let report_count =
+            inspect_gguf_reader_with_limits(&hostile_count[..], limits).expect("leitura não falha");
+        assert_eq!(report_count.digest_hex, model_digest(&hostile_count));
+        assert!(report_count.header.ok);
+        assert!(report_count.metadata_truncated);
+        assert_eq!(report_count.metadata_entries.len(), 2);
+
+        // Caso 2: string com comprimento declarado de 1 TiB
+        let mut hostile_str = header(3, 0, 1);
+        push_gguf_str(&mut hostile_str, "general.name");
+        hostile_str.extend_from_slice(&8u32.to_le_bytes());
+        hostile_str.extend_from_slice(&(1u64 << 40).to_le_bytes());
+        hostile_str.extend_from_slice(b"tail");
+
+        let report_str = inspect_gguf_reader(&hostile_str[..])
+            .expect("leitura não falha mesmo com tamanho hostil");
+        assert_eq!(report_str.digest_hex, model_digest(&hostile_str));
+        assert!(report_str.header.ok);
+        assert!(report_str.metadata_truncated);
+        assert!(report_str.metadata_entries.is_empty());
+    }
+
+    #[test]
+    fn inspect_gguf_reader_reports_malformed_kv_without_failing_header_or_digest() {
+        let mut bytes = header(3, 1, 2);
+        push_kv_string(&mut bytes, "general.architecture", "mistral");
+        // Segundo par tem tag de tipo inválida (99)
+        push_gguf_str(&mut bytes, "broken.key");
+        bytes.extend_from_slice(&99u32.to_le_bytes());
+        bytes.extend_from_slice(&[0xFF; 16]);
+
+        let inspection = inspect_gguf_reader(&bytes[..]).expect("leitura não falha");
+        assert_eq!(inspection.digest_hex, model_digest(&bytes));
+        assert!(inspection.header.ok);
+        assert_eq!(inspection.metadata_entries.len(), 1);
+        assert_eq!(inspection.metadata_entries[0].key, "general.architecture");
+        assert!(inspection.metadata_error.is_some());
+    }
+
+    // --- atestação em streaming digest (>256 MiB / limiar customizado) -----
+
+    /// Reader sintético sem alocação do corpo: emite um cabeçalho GGUF válido
+    /// seguido de bytes repetidos até `total_len`.
+    struct SyntheticLargeGgufReader {
+        header: Vec<u8>,
+        total_len: u64,
+        pos: u64,
+        fill_byte: u8,
+    }
+
+    impl SyntheticLargeGgufReader {
+        fn new(total_len: u64, fill_byte: u8) -> Self {
+            Self {
+                header: header(3, 4, 0),
+                total_len,
+                pos: 0,
+                fill_byte,
+            }
+        }
+    }
+
+    impl Read for SyntheticLargeGgufReader {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            if self.pos >= self.total_len {
+                return Ok(0);
+            }
+            let remaining = self.total_len - self.pos;
+            let to_write = usize::try_from(remaining.min(buf.len() as u64)).unwrap_or(buf.len());
+            let mut written = 0;
+
+            let header_len = self.header.len() as u64;
+            if self.pos < header_len {
+                let start = self.pos as usize;
+                let header_take = (self.header.len() - start).min(to_write);
+                buf[..header_take].copy_from_slice(&self.header[start..start + header_take]);
+                written += header_take;
+                self.pos += header_take as u64;
+            }
+            if written < to_write {
+                buf[written..to_write].fill(self.fill_byte);
+                self.pos += (to_write - written) as u64;
+                written = to_write;
+            }
+            Ok(written)
+        }
+    }
+
+    /// Constrói uma atestação em modo digest-binding (onde o payload da folha
+    /// Merkle é um manifesto leve, mas `payload_sha256_hex` é o digest SHA-256
+    /// do modelo grande).
+    fn digest_bound_attestation(model_digest_hex: &str) -> (String, TrustRoot) {
+        let digest_bytes =
+            arkhe_verify_primitives::hex::decode_hex(model_digest_hex).expect("hex válido");
+        let digest: [u8; 32] = digest_bytes.try_into().expect("32 bytes");
+        // Em modo digest-binding, a folha Merkle é um manifesto leve com o digest.
+        let manifest = format!("{{\"model_sha256\":\"{model_digest_hex}\"}}");
+        let leaves = vec![
+            b"other-leaf".to_vec(),
+            manifest.as_bytes().to_vec(),
+            b"third-leaf".to_vec(),
+        ];
+        let leaf_index = 1u64;
+        let tree_size = leaves.len() as u64;
+        let root = merkle_root_from_leaves(&leaves);
+        let proof: Vec<u8> =
+            arkhe_verify_primitives::merkle::inclusion_proof(&leaves, leaf_index as usize)
+                .expect("valid leaf index")
+                .into_iter()
+                .flatten()
+                .collect();
+
+        let subject = arkhe_verify_wasm::attestation::attestation_subject(
+            &digest, &root, leaf_index, tree_size,
+        );
+        let signature = signing_key(1).sign(&subject).to_bytes();
+        let witnesses: Vec<serde_json::Value> = [2u8, 3]
+            .iter()
+            .map(|&seed| {
+                serde_json::json!({
+                    "public_key_hex": public_hex(seed),
+                    "signature_hex": encode_hex(&signing_key(seed).sign(&subject).to_bytes()),
+                })
+            })
+            .collect();
+
+        let json = serde_json::json!({
+            "payload_b64": base64_encode(manifest.as_bytes()),
+            "payload_sha256_hex": model_digest_hex,
+            "merkle_leaf_index": leaf_index,
+            "merkle_tree_size": tree_size,
+            "merkle_proof_hex": encode_hex(&proof),
+            "merkle_root_hex": encode_hex(&root),
+            "signer_public_key_hex": public_hex(1),
+            "signature_hex": encode_hex(&signature),
+            "witnesses": witnesses,
+            "quorum_threshold": 2,
+        })
+        .to_string();
+
+        let trust_root = TrustRoot::parse(
+            &serde_json::json!([public_hex(1), public_hex(2), public_hex(3)]).to_string(),
+        )
+        .expect("parse");
+        (json, trust_root)
+    }
+
+    #[test]
+    fn streaming_digest_binding_verifies_model_above_threshold_without_full_payload() {
+        let model_bytes = model();
+        let model_hash = model_digest(&model_bytes);
+        let (json, trust_root) = digest_bound_attestation(&model_hash);
+
+        let report = verify_model_attestation_reader_with_threshold(
+            ChunkedReader::new(&model_bytes, 19),
+            model_bytes.len() as u64,
+            &json,
+            &trust_root,
+            (model_bytes.len() - 1) as u64,
+        )
+        .expect("leitura não falha");
+
+        assert!(report.ok, "erro: {:?}", report.error);
+        assert_eq!(report.binding_mode, GgufBindingMode::StreamingDigest);
+        assert!(!report.payload_is_model);
+        assert!(report.header.ok);
+        assert!(report.link.as_ref().is_some_and(|l| l.ok));
+        assert!(report.attestation.ok);
+        assert!(report.error.is_none());
+
+        // Agora altera o último byte do modelo — o digest diverge e a verificação falha.
+        let mut tampered = model_bytes.clone();
+        *tampered.last_mut().expect("non-empty") ^= 0xFF;
+        let failed = verify_model_attestation_reader_with_threshold(
+            ChunkedReader::new(&tampered, 19),
+            tampered.len() as u64,
+            &json,
+            &trust_root,
+            (tampered.len() - 1) as u64,
+        )
+        .expect("leitura não falha");
+
+        assert!(!failed.ok);
+        assert_eq!(failed.binding_mode, GgufBindingMode::StreamingDigest);
+        assert!(!failed.payload_is_model);
+        assert!(failed.link.as_ref().is_some_and(|l| !l.ok));
+        assert!(failed.error.is_some());
+    }
+
+    #[test]
+    fn streaming_digest_binding_verifies_over_256_mib_synthetic_reader() {
+        let large_len = MAX_FULL_PAYLOAD_BINDING_BYTES + 4096;
+        let digest = model_digest_reader(SyntheticLargeGgufReader::new(large_len, 0x42))
+            .expect("digest de leitor sintético >256 MiB");
+        let (json, trust_root) = digest_bound_attestation(&digest);
+
+        let report = verify_model_attestation_reader(
+            SyntheticLargeGgufReader::new(large_len, 0x42),
+            large_len,
+            &json,
+            &trust_root,
+        )
+        .expect("verificação em streaming >256 MiB não falha");
+
+        assert!(report.ok, "erro: {:?}", report.error);
+        assert_eq!(report.binding_mode, GgufBindingMode::StreamingDigest);
+        assert!(!report.payload_is_model);
+        assert!(report.header.ok);
+        assert!(report.link.as_ref().is_some_and(|l| l.ok));
+        assert!(report.attestation.ok);
     }
 }
