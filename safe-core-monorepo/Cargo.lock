@@ -275,6 +275,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "arkhe-verify",
+ "arkhe-verify-wasm",
  "clap",
  "serde_json",
  "tempfile",

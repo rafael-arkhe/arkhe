@@ -104,9 +104,10 @@ pub mod sanitize;
 pub use calibration::{CalibratedDecision, CalibrationError, CalibrationMetadata, EvaluationType};
 pub use error::RekorError;
 pub use facade::{
-    attestation_subject, tamper_ovb_receipt_byte, verify_attestation, verify_blake3,
-    verify_consistency, verify_inclusion, verify_mmr_consistency, verify_mmr_inclusion,
-    verify_ovb_bundle, verify_rekor_set, verify_sha256, verify_signature, verify_witness_quorum,
+    attestation_subject, pack_ovb_bundle, tamper_ovb_receipt_byte, verify_attestation,
+    verify_blake3, verify_consistency, verify_inclusion, verify_mmr_consistency,
+    verify_mmr_inclusion, verify_ovb_bundle, verify_rekor_set, verify_sha256, verify_signature,
+    verify_witness_quorum,
 };
 pub use gguf::{
     model_digest, model_digest_reader, parse_header, verify_model_attestation,
@@ -176,5 +177,6 @@ pub use arkhe_verify_wasm::merkle_root_from_leaves;
 /// reexportados diretamente do core unificado.
 pub use arkhe_verify_wasm::{
     blake3_bytes, blake3_hex, build_demo_ovb_bundle, verify_blake3_inner, OvbCheckReport,
-    OvbMetadata, OvbPhaseReport, OvbReceiptSummary, OvbVerificationReport,
+    OvbMetadata, OvbPhaseReport, OvbReceiptSummary, OvbVerificationReport, BLAKE3_LEN,
+    ML_DSA_65_SK_LEN,
 };

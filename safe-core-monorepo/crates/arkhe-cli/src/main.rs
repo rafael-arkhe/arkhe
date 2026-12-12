@@ -19,13 +19,35 @@ use arkhe_verify::gguf::{
 };
 use arkhe_verify::sanitize::{sanitize_gguf_reader_with_limits, SanitizeLimits};
 use arkhe_verify::{
-    blake3_hex, build_demo_ovb_bundle, tamper_ovb_receipt_byte, verify_attestation,
-    verify_ovb_bundle, verify_witness_quorum, OvbVerificationReport, TrustRoot, WitnessJson,
+    blake3_bytes, blake3_hex, build_demo_ovb_bundle, pack_ovb_bundle, tamper_ovb_receipt_byte,
+    verify_attestation, verify_ovb_bundle, verify_witness_quorum, OvbVerificationReport, TrustRoot,
+    WitnessJson, BLAKE3_LEN,
 };
 
 const EXIT_OK: u8 = 0;
 const EXIT_FAIL: u8 = 1;
 const EXIT_INPUT: u8 = 2;
+
+/// Cabeçalho mínimo válido de módulo WebAssembly (`\0asm` v1) usado quando
+/// nenhum módulo WASM customizado é fornecido ao empacotar `.ovb`.
+const DEFAULT_OVB_WASM_HEADER: &[u8] = &[0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00];
+
+/// Política CBOR canônica padrão (RFC 8949 §4.2) equivalente a:
+/// `{ "version": 2, "require_mmr": true, "max_receipts": 256, "offline_only": true, "require_blake3": true, "require_mldsa65": true }`.
+const DEFAULT_OVB_POLICY_CBOR: &[u8] = &[
+    0xa6, // map(6)
+    0x67, b'v', b'e', b'r', b's', b'i', b'o', b'n', 0x02, // "version": 2
+    0x6b, b'r', b'e', b'q', b'u', b'i', b'r', b'e', b'_', b'm', b'm', b'r',
+    0xf5, // "require_mmr": true
+    0x6c, b'm', b'a', b'x', b'_', b'r', b'e', b'c', b'e', b'i', b'p', b't', b's', 0x19, 0x01,
+    0x00, // "max_receipts": 256
+    0x6c, b'o', b'f', b'f', b'l', b'i', b'n', b'e', b'_', b'o', b'n', b'l', b'y',
+    0xf5, // "offline_only": true
+    0x6e, b'r', b'e', b'q', b'u', b'i', b'r', b'e', b'_', b'b', b'l', b'a', b'k', b'e', b'3',
+    0xf5, // "require_blake3": true
+    0x6f, b'r', b'e', b'q', b'u', b'i', b'r', b'e', b'_', b'm', b'l', b'd', b's', b'a', b'6', b'5',
+    0xf5, // "require_mldsa65": true
+];
 
 #[derive(Parser, Debug)]
 #[command(
@@ -40,11 +62,12 @@ struct Cli {
 
 #[derive(Subcommand, Debug)]
 enum Commands {
-    /// Verifica um pacote OfflineVerificationBundle (.ovb) nas 10 fases canónicas
+    /// Verifica um ou mais pacotes OfflineVerificationBundle (.ovb) nas 10 fases canônicas
     VerifyOvb {
-        /// Caminho do ficheiro .ovb
-        bundle: PathBuf,
-        /// Emite o relatório completo em JSON
+        /// Caminho(s) do(s) arquivo(s) .ovb
+        #[arg(required = true, num_args = 1..)]
+        bundles: Vec<PathBuf>,
+        /// Emite o relatório completo em JSON (objeto único para 1 pacote, NDJSON para vários)
         #[arg(long)]
         json: bool,
         /// Mostra o detalhe de cada passo individual
@@ -71,6 +94,21 @@ enum Commands {
         #[arg(long, default_value_t = 2026)]
         seed: u64,
     },
+    /// Empacota artefatos locais reais em um pacote .ovb v2 assinado com ML-DSA-65
+    PackOvb {
+        /// Caminho(s) do(s) artefato(s) local(is) a atestar
+        #[arg(long = "artifact", required = true, num_args = 1..)]
+        artifacts: Vec<PathBuf>,
+        /// Caminho da chave privada ML-DSA-65 bruta (4032 bytes)
+        #[arg(long = "signing-key")]
+        signing_key: PathBuf,
+        /// Caminho opcional do arquivo de política CBOR canônica
+        #[arg(long = "policy")]
+        policy: Option<PathBuf>,
+        /// Caminho de saída do arquivo .ovb
+        #[arg(short, long)]
+        output: PathBuf,
+    },
     /// Altera deterministicamente 1 byte num recibo de um pacote .ovb (para testes de adulteração)
     TamperOvb {
         /// Pacote .ovb de entrada
@@ -82,19 +120,21 @@ enum Commands {
         #[arg(long, default_value_t = 3)]
         receipt: usize,
     },
-    /// Verifica um pacote de release (.ovb) — alias operacional de verify-ovb
+    /// Verifica um ou mais pacotes de release (.ovb) — alias operacional de verify-ovb
     VerifyRelease {
-        /// Caminho do ficheiro .ovb
-        bundle: PathBuf,
-        /// Emite o relatório completo em JSON
+        /// Caminho(s) do(s) arquivo(s) .ovb
+        #[arg(required = true, num_args = 1..)]
+        bundles: Vec<PathBuf>,
+        /// Emite o relatório completo em JSON (objeto único para 1 pacote, NDJSON para vários)
         #[arg(long)]
         json: bool,
     },
-    /// Verifica a cadeia de custódia e os recibos AFiR de um pacote .ovb
+    /// Verifica a cadeia de custódia e os recibos AFiR de um ou mais pacotes .ovb
     VerifyCustody {
-        /// Caminho do ficheiro .ovb
-        bundle: PathBuf,
-        /// Emite o relatório completo em JSON
+        /// Caminho(s) do(s) arquivo(s) .ovb
+        #[arg(required = true, num_args = 1..)]
+        bundles: Vec<PathBuf>,
+        /// Emite o relatório completo em JSON (objeto único para 1 pacote, NDJSON para vários)
         #[arg(long)]
         json: bool,
     },
@@ -187,12 +227,12 @@ fn main() -> ExitCode {
 fn run(command: Commands) -> Result<ExitCode> {
     match command {
         Commands::VerifyOvb {
-            bundle,
+            bundles,
             json,
             verbose,
-        } => run_verify_ovb(&bundle, json, verbose),
-        Commands::VerifyRelease { bundle, json } => run_verify_ovb(&bundle, json, false),
-        Commands::VerifyCustody { bundle, json } => run_verify_ovb(&bundle, json, true),
+        } => run_verify_ovb_many(&bundles, json, verbose),
+        Commands::VerifyRelease { bundles, json } => run_verify_ovb_many(&bundles, json, false),
+        Commands::VerifyCustody { bundles, json } => run_verify_ovb_many(&bundles, json, true),
         Commands::InspectOvb { bundle, json } => run_inspect_ovb(&bundle, json),
         Commands::ExportOvb {
             output,
@@ -221,6 +261,12 @@ fn run(command: Commands) -> Result<ExitCode> {
             }
             Ok(ExitCode::from(if report.ok { EXIT_OK } else { EXIT_FAIL }))
         }
+        Commands::PackOvb {
+            artifacts,
+            signing_key,
+            policy,
+            output,
+        } => run_pack_ovb(&artifacts, &signing_key, policy.as_deref(), &output),
         Commands::TamperOvb {
             input,
             output,
@@ -321,12 +367,100 @@ fn run(command: Commands) -> Result<ExitCode> {
     }
 }
 
-fn run_verify_ovb(bundle: &Path, json: bool, verbose: bool) -> Result<ExitCode> {
+fn run_pack_ovb(
+    artifacts: &[PathBuf],
+    signing_key: &Path,
+    policy: Option<&Path>,
+    output: &Path,
+) -> Result<ExitCode> {
+    let sk_bytes = fs::read(signing_key).with_context(|| {
+        format!(
+            "não foi possível ler a chave de assinatura `{}`",
+            signing_key.display()
+        )
+    })?;
+
+    let policy_owned: Vec<u8> = match policy {
+        Some(path) => fs::read(path)
+            .with_context(|| format!("não foi possível ler a política `{}`", path.display()))?,
+        None => DEFAULT_OVB_POLICY_CBOR.to_vec(),
+    };
+
+    let mut receipt_storage: Vec<(String, u64, [u8; BLAKE3_LEN])> =
+        Vec::with_capacity(artifacts.len());
+    for (idx, artifact_path) in artifacts.iter().enumerate() {
+        let data = fs::read(artifact_path).with_context(|| {
+            format!(
+                "não foi possível ler o artefato `{}`",
+                artifact_path.display()
+            )
+        })?;
+        let digest = blake3_bytes(&data);
+        let receipt_id = format!("AFIR-{:02}", idx + 1);
+        receipt_storage.push((receipt_id, data.len() as u64, digest));
+    }
+
+    let receipt_refs: Vec<(&str, &str, u64, &str, [u8; BLAKE3_LEN])> = receipt_storage
+        .iter()
+        .map(|(id, size, digest)| (id.as_str(), "artifact.attestation", *size, "BYTES", *digest))
+        .collect();
+
+    let bytes = pack_ovb_bundle(
+        &sk_bytes,
+        &receipt_refs,
+        &policy_owned,
+        DEFAULT_OVB_WASM_HEADER,
+    )
+    .map_err(|e| anyhow::anyhow!("falha ao empacotar .ovb: {e}"))?;
+
+    fs::write(output, &bytes)
+        .with_context(|| format!("não foi possível gravar o pacote `{}`", output.display()))?;
+
+    let report = verify_ovb_bundle(&bytes);
+    println!(
+        "Pacote .ovb empacotado: {} ({} bytes, {} recibos, {}/{} passos verificados)",
+        output.display(),
+        bytes.len(),
+        report.metadata.receipt_count,
+        report.passed_checks,
+        report.total_checks
+    );
+    if let Some(id) = &report.metadata.bundle_id {
+        println!("Bundle ID: blake3:{id}");
+    }
+    if let Some(root) = &report.metadata.mmr_root {
+        println!("Raiz MMR:  mmr:{root}");
+    }
+    Ok(ExitCode::from(if report.ok { EXIT_OK } else { EXIT_FAIL }))
+}
+
+fn run_verify_ovb_many(bundles: &[PathBuf], json: bool, verbose: bool) -> Result<ExitCode> {
+    let multi = bundles.len() > 1;
+    let mut any_failed = false;
+
+    for (idx, bundle) in bundles.iter().enumerate() {
+        if !json && idx > 0 {
+            println!();
+        }
+        let code = run_verify_ovb(bundle, json, verbose, multi)?;
+        if code != ExitCode::from(EXIT_OK) {
+            any_failed = true;
+        }
+    }
+
+    Ok(ExitCode::from(if any_failed { EXIT_FAIL } else { EXIT_OK }))
+}
+
+fn run_verify_ovb(bundle: &Path, json: bool, verbose: bool, ndjson: bool) -> Result<ExitCode> {
     let bytes = fs::read(bundle)
         .with_context(|| format!("não foi possível ler o pacote `{}`", bundle.display()))?;
     let report = verify_ovb_bundle(&bytes);
     if json {
-        println!("{}", serde_json::to_string_pretty(&report)?);
+        if ndjson {
+            println!("{}", serde_json::to_string(&report)?);
+        } else {
+            println!("{}", serde_json::to_string_pretty(&report)?);
+        }
     } else {
         print_ovb_report(bundle, &report, verbose);
     }
