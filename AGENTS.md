@@ -23,7 +23,7 @@ Workflows de CI: `.github/workflows/docs-hygiene.yml` e hook local `ptbr-hygiene
 
 Ambos os workspaces Rust definem regras compartilhadas de formatação em `rustfmt.toml` e políticas de lint via `[workspace.lints]` no `Cargo.toml` raiz (herdadas por todos os membros via `[lints] workspace = true`).
 
-O workflow do GitHub Actions `.github/workflows/rust-lint-format.yml` exige formatação e verificações do Clippy em todo pull request e push para `main`. O workflow `.github/workflows/safe-core-monorepo.yml` compila e testa com avisos estritos do compilador (`RUSTFLAGS="-D warnings"`).
+O workflow do GitHub Actions `.github/workflows/rust-lint-format.yml` exige formatação e verificações do Clippy em todo pull request e push para `main` nos cinco manifestos Rust do repositório (`safe-core-monorepo/Cargo.toml`, `arkhe-monorepo/Cargo.toml`, `Cargo.toml` raiz, `verification/arkhe-proof-release/Cargo.toml` e `arkhe-ui/src-tauri/Cargo.toml`). O workflow `.github/workflows/safe-core-monorepo.yml` compila e testa com avisos estritos do compilador (`RUSTFLAGS="-D warnings"`).
 
 ### Comandos Locais de Lint, Formatação e Testes
 
@@ -56,7 +56,13 @@ git config blame.ignoreRevsFile .git-blame-ignore-revs
 
 ## Guardrails de `pre-commit`
 
-Este repositório utiliza o framework [`pre-commit`](https://pre-commit.com/) configurado em `.pre-commit-config.yaml` para executar verificações locais de higiene `pt-BR`, Ruff, Biome, invariantes do `arkhe-monorepo` e `rustfmt`/`clippy` antes do commit.
+Este repositório utiliza o framework [`pre-commit`](https://pre-commit.com/) configurado em `.pre-commit-config.yaml` (baseado no template canônico em `tools/scripts/pre-commit-config.template.yaml`) para executar verificações locais de higiene `pt-BR`, guarda de locale `pt-BR`, higiene de documentação, Ruff, Biome, invariantes do `arkhe-monorepo` e `rustfmt`/`clippy` antes do commit.
+
+Workflow de CI: job `guardrail-audit` em `.github/workflows/guardrail-audit.yml` (que reutiliza `.github/workflows/reusable-guardrail-audit.yml` e `tools/scripts/audit_guardrails.py` para validar `.pre-commit-config.yaml`, fixação por SHA de 40 caracteres e referências de jobs em `AGENTS.md`).
+
+```bash
+python3 tools/scripts/audit_guardrails.py --repo-root .
+```
 
 ```bash
 pip install pre-commit
@@ -77,7 +83,7 @@ pre-commit validate-config
 
 ## Guardrails de Frontend (`arkhe-ui`)
 
-Workflow de CI: `.github/workflows/arkhe-ui-ci.yml`. Todas as etapas de lint, formatação e verificação de tipos rodam em modo estrito.
+Workflow de CI: job `verify` em `.github/workflows/arkhe-ui-ci.yml`. Todas as etapas de lint (`biome lint --error-on-warnings .`), formatação, verificação de tipos, testes unitários (Vitest), build estático do Storybook e testes ponta a ponta (Playwright) rodam em modo estrito.
 
 ```bash
 cd arkhe-ui
@@ -85,6 +91,9 @@ npm ci
 npm run lint
 npm run format:check
 npm run typecheck
+npx vitest run --coverage
+npm run build-storybook
+npx playwright test
 ```
 
 Para formatar automaticamente arquivos em `arkhe-ui/` com Biome:
@@ -96,14 +105,15 @@ npm run format
 
 Nota: `npm run typecheck` valida tanto `arkhe-ui/tsconfig.json` quanto `arkhe-ui/tsconfig.node.json`. A verificação de `tsconfig.json` exige o artefato `pkg-web` de `arkhe-verify-wasm` compilado a partir de `safe-core-monorepo` (veja `.github/workflows/arkhe-ui-ci.yml`).
 
-## Guardrails de Python (`arkhe-test/`, `tools/scripts/`)
+## Guardrails de Python (`arkhe-test/`, `tools/scripts/` e Diff em Arquivos Legados)
 
-Workflow de CI: `.github/workflows/lint-guardrails.yml`. A configuração do Ruff fica no `pyproject.toml` raiz (`[tool.ruff]` e `[tool.ruff.lint]`, mirando Python 3.10).
+Workflow de CI: job `python-ruff` em `.github/workflows/lint-guardrails.yml`. A configuração do Ruff fica no `pyproject.toml` raiz (`[tool.ruff]` e `[tool.ruff.lint]`, mirando Python 3.10 em todo o repositório). Além da verificação completa em `arkhe-test/` e `tools/scripts/`, todo pull request executa Ruff com escopo de diff nas linhas modificadas de qualquer arquivo `.py` do repositório.
 
 ```bash
 pip install ruff==0.17.6
 ruff check arkhe-test tools/scripts
 ruff format --check arkhe-test tools/scripts
+python3 tools/scripts/ruff_diff_check.py --base origin/main --head HEAD
 ```
 
 Para formatar automaticamente os arquivos Python no escopo:
