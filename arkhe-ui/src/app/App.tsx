@@ -27,6 +27,7 @@ import {
   Package,
   RefreshCw,
   RotateCcw,
+  ShieldAlert,
   ShieldCheck,
   Upload,
 } from 'lucide-react';
@@ -227,6 +228,7 @@ export function App() {
   const trustRootValidateSeqRef = useRef(0);
   const attestationInputId = useId();
   const trustRootInputId = useId();
+  const ovbDetailsId = useId();
 
   const builtInPresets = useMemo(() => getBuiltInTrustRootPresets(catalog), [catalog]);
   const activeTrustRootProfile = useMemo(
@@ -338,7 +340,14 @@ export function App() {
   const loadOvbFile = useCallback(
     async (file: File) => {
       if (file.size === 0 || file.size > MAX_UPLOAD_BYTES) {
-        setOvbError(catalogRef.current.app.ovb.invalidFileError);
+        const activeCatalog = catalogRef.current;
+        setOvbError({
+          category: 'verify-unknown',
+          summary: activeCatalog.app.ovb.invalidFileError,
+          hint: activeCatalog.errors.verification.unknown.hint,
+          rawDetail: '',
+        });
+        setOvbDetailsOpen(false);
         return;
       }
       try {
@@ -353,14 +362,14 @@ export function App() {
         setTamperedReceiptIndex(null);
         setSelectedReceiptIndex(0);
         setOvbError(null);
+        setOvbDetailsOpen(false);
         if (wasm.kind === 'ready') {
           runOvbVerification(wasm.api, bytes);
         }
       } catch (error: unknown) {
         if (!mountedRef.current) return;
-        setOvbError(
-          error instanceof Error ? error.message : catalogRef.current.app.ovb.invalidFileError,
-        );
+        setOvbError(mapVerificationError(error, catalogRef.current));
+        setOvbDetailsOpen(false);
       }
     },
     [wasm, runOvbVerification],
@@ -423,7 +432,14 @@ export function App() {
       .then((tamperedBytes) => {
         if (!mountedRef.current || ovbVerifySeqRef.current !== seq) return;
         if (tamperedBytes.length === 0) {
-          setOvbError(catalogRef.current.app.ovb.tamperFailedError);
+          const activeCatalog = catalogRef.current;
+          setOvbError({
+            category: 'verify-unknown',
+            summary: activeCatalog.app.ovb.tamperFailedError,
+            hint: activeCatalog.errors.verification.unknown.hint,
+            rawDetail: '',
+          });
+          setOvbDetailsOpen(false);
           setOvbVerifying(false);
           clear('polite');
           return;
@@ -440,7 +456,8 @@ export function App() {
       })
       .catch((error: unknown) => {
         if (!mountedRef.current || ovbVerifySeqRef.current !== seq) return;
-        setOvbError(error instanceof Error ? error.message : String(error));
+        setOvbError(mapVerificationError(error, catalogRef.current));
+        setOvbDetailsOpen(false);
         setOvbVerifying(false);
         clear('polite');
       });
@@ -607,6 +624,13 @@ export function App() {
       }
       setIntakeErrors(result.errors);
     });
+  }, []);
+
+  const onRemoveAttachedFile = useCallback((file: AttachedFileMeta) => {
+    setAttachedFiles((prev) => prev.filter((item) => item.id !== file.id));
+    setIntakeAnnouncement(
+      catalogRef.current.app.attestationForm.fileRemovedAnnouncement(file.name),
+    );
   }, []);
 
   const onLegacySubmit = useCallback(
@@ -1123,10 +1147,45 @@ export function App() {
                 </div>
               </div>
               {ovbError !== null && (
-                <p className="ovb-error-banner" role="alert">
-                  <AlertCircle size={16} strokeWidth={1.75} aria-hidden="true" />
-                  <span>{ovbError}</span>
-                </p>
+                <div className="ovb-error-banner" role="alert" data-testid="ovb-error-banner">
+                  <AlertCircle
+                    size={18}
+                    strokeWidth={1.75}
+                    className="ovb-error-banner__icon"
+                    aria-hidden="true"
+                  />
+                  <div className="ovb-error-banner__body">
+                    <p className="ovb-error-banner__summary">{ovbError.summary}</p>
+                    <p className="ovb-error-banner__hint">{ovbError.hint}</p>
+                    {ovbError.rawDetail.trim() !== '' && (
+                      <div className="ovb-error-banner__disclosure">
+                        <button
+                          type="button"
+                          className="ovb-error-banner__toggle"
+                          data-testid="ovb-error-details-toggle"
+                          aria-expanded={ovbDetailsOpen}
+                          aria-controls={ovbDetailsId}
+                          onClick={() => setOvbDetailsOpen((open) => !open)}
+                        >
+                          <span>{catalog.app.technicalDetails.toggleLabel}</span>
+                          {ovbDetailsOpen ? (
+                            <ChevronUp size={14} strokeWidth={2} aria-hidden="true" />
+                          ) : (
+                            <ChevronDown size={14} strokeWidth={2} aria-hidden="true" />
+                          )}
+                        </button>
+                        <pre
+                          id={ovbDetailsId}
+                          className="ovb-error-banner__detail"
+                          data-testid="ovb-error-details-panel"
+                          hidden={!ovbDetailsOpen}
+                        >
+                          <code>{ovbError.rawDetail}</code>
+                        </pre>
+                      </div>
+                    )}
+                  </div>
+                </div>
               )}
             </section>
 
@@ -1354,6 +1413,7 @@ export function App() {
               <div className="ovb-card ovb-card--error" role="alert">
                 <h2 className="ovb-card__title">{catalog.app.verificationFailureCard.title}</h2>
                 <p className="ovb-text-muted">{legacyFailure.summary}</p>
+                <p className="ovb-text-muted">{legacyFailure.hint}</p>
               </div>
             )}
 
