@@ -48,11 +48,15 @@ import {
   VALID_SAMPLE_ATTESTATION_JSON,
   VALID_SAMPLE_TRUST_ROOT_JSON,
 } from './sample-fixtures';
+import { TrustRootDrawer } from './TrustRootDrawer';
+import { TrustRootProvider, useOptionalTrustRoots, useTrustRoots } from './TrustRootProvider';
+import { DEV_LOCAL_PRESET_ID, suggestProfileNameFromFilename } from './trust-root-store';
 import {
   type AttestationReport,
   loadVerify,
   type OvbPhaseReport,
   type OvbVerificationReport,
+  type TrustRootValidation,
   type VerifyApi,
 } from './verify-adapter';
 
@@ -97,13 +101,32 @@ function phaseDisplayLabel(
 }
 
 export function App() {
+  const existingTrustRoots = useOptionalTrustRoots();
+  if (existingTrustRoots === null) {
+    return (
+      <TrustRootProvider>
+        <AppWorkspace />
+      </TrustRootProvider>
+    );
+  }
+  return <AppWorkspace />;
+}
+
+function AppWorkspace() {
   const { catalog } = useLocale();
   const catalogRef = useRef(catalog);
   catalogRef.current = catalog;
+  const { activeProfile, notice, selectProfile, createProfile } = useTrustRoots();
 
   const [mode, setMode] = useState<VerifierMode>('ovb');
   const [wasm, setWasm] = useState<WasmState>({ kind: 'loading' });
   const [wasmAttempt, setWasmAttempt] = useState(0);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [trustRootValidations, setTrustRootValidations] = useState<
+    Record<string, TrustRootValidation>
+  >({});
+  const drawerTriggerRef = useRef<HTMLElement | null>(null);
+  const inFlightValidationsRef = useRef<Set<string>>(new Set());
 
   // --- Primary workflow: Offline Verification Bundle (.ovb) ---
   const [bundleName, setBundleName] = useState<string>(DEMO_OVB_FILENAME);
@@ -122,7 +145,6 @@ export function App() {
 
   // --- Secondary workflow: Legacy 4-stage JSON Attestation ---
   const [attestationJson, setAttestationJson] = useState(VALID_SAMPLE_ATTESTATION_JSON);
-  const [trustRootJson, setTrustRootJson] = useState(VALID_SAMPLE_TRUST_ROOT_JSON);
   const [attachedFiles, setAttachedFiles] = useState<AttachedFileMeta[]>([]);
   const [intakeErrors, setIntakeErrors] = useState<string[]>([]);
   const [intakeAnnouncement, setIntakeAnnouncement] = useState('');
@@ -133,7 +155,6 @@ export function App() {
   const mountedRef = useRef(true);
   const legacySeqRef = useRef(0);
   const attestationInputId = useId();
-  const trustRootInputId = useId();
 
   const legacyStages = useMemo(
     () =>
@@ -298,6 +319,44 @@ export function App() {
       });
   }, [wasm, ovbVerifying, originalBundleBytes]);
 
+  const openTrustRootDrawer = useCallback((trigger: HTMLElement | null) => {
+    drawerTriggerRef.current = trigger;
+    setDrawerOpen(true);
+  }, []);
+
+  const ensureTrustRootValidated = useCallback(
+    (rawTrustRootJson: string) => {
+      if (wasm.kind !== 'ready') return;
+      if (inFlightValidationsRef.current.has(rawTrustRootJson)) return;
+      inFlightValidationsRef.current.add(rawTrustRootJson);
+      void wasm.api.validateTrustRoot(rawTrustRootJson).then(
+        (validation) => {
+          if (!mountedRef.current) return;
+          setTrustRootValidations((prev) => ({ ...prev, [rawTrustRootJson]: validation }));
+        },
+        (error: unknown) => {
+          inFlightValidationsRef.current.delete(rawTrustRootJson);
+          if (!mountedRef.current) return;
+          setTrustRootValidations((prev) => ({
+            ...prev,
+            [rawTrustRootJson]: {
+              ok: false,
+              keyCount: 0,
+              fingerprints: [],
+              error: error instanceof Error ? error.message : String(error),
+            },
+          }));
+        },
+      );
+    },
+    [wasm],
+  );
+
+  useEffect(() => {
+    if (wasm.kind !== 'ready') return;
+    ensureTrustRootValidated(activeProfile.trustRootJson);
+  }, [wasm, activeProfile.trustRootJson, ensureTrustRootValidated]);
+
   // --- Legacy JSON attestation handlers ---
   const runLegacyVerification = useCallback(
     (api: VerifyApi, nextAttestation: string, nextTrustRoot: string) => {
@@ -321,50 +380,59 @@ export function App() {
     [],
   );
 
-  const onLegacyFilesSelected = useCallback((files: File[]) => {
-    const activeCatalog = catalogRef.current;
-    void parseIntakeFiles(files, activeCatalog).then((result) => {
-      if (!mountedRef.current) return;
-      if (result.attestationJson !== undefined) {
-        setAttestationJson(result.attestationJson);
-      }
-      if (result.trustRootJson !== undefined) {
-        setTrustRootJson(result.trustRootJson);
-      }
-      if (result.attached.length > 0) {
-        setAttachedFiles(result.attached);
-        const summary = result.attached
-          .map((item) =>
-            activeCatalog.app.attestationForm.fileLoadedAnnouncement(
-              item.name,
-              roleLabel(item.role, activeCatalog),
-            ),
-          )
-          .join('; ');
-        setIntakeAnnouncement(`${summary}.`);
-      } else if (result.errors.length > 0) {
-        setIntakeAnnouncement(activeCatalog.app.attestationForm.noValidFileAnnouncement);
-      }
-      setIntakeErrors(result.errors);
-    });
-  }, []);
+  const onLegacyFilesSelected = useCallback(
+    (files: File[]) => {
+      const activeCatalog = catalogRef.current;
+      void parseIntakeFiles(files, activeCatalog).then((result) => {
+        if (!mountedRef.current) return;
+        if (result.attestationJson !== undefined) {
+          setAttestationJson(result.attestationJson);
+        }
+        if (result.trustRootJson !== undefined) {
+          const trustRootFile = result.attached.find(
+            (item) => item.role === 'trust-root' || item.role === 'bundle',
+          );
+          const profileName = trustRootFile
+            ? suggestProfileNameFromFilename(trustRootFile.name, activeCatalog)
+            : activeCatalog.trustRoots.defaultImportedName;
+          createProfile(profileName, result.trustRootJson, undefined, true);
+        }
+        if (result.attached.length > 0) {
+          setAttachedFiles(result.attached);
+          const summary = result.attached
+            .map((item) =>
+              activeCatalog.app.attestationForm.fileLoadedAnnouncement(
+                item.name,
+                roleLabel(item.role, activeCatalog),
+              ),
+            )
+            .join('; ');
+          setIntakeAnnouncement(`${summary}.`);
+        } else if (result.errors.length > 0) {
+          setIntakeAnnouncement(activeCatalog.app.attestationForm.noValidFileAnnouncement);
+        }
+        setIntakeErrors(result.errors);
+      });
+    },
+    [createProfile],
+  );
 
   const onLegacySubmit = useCallback(
     (event: FormEvent<HTMLFormElement>) => {
       event.preventDefault();
       if (wasm.kind !== 'ready' || legacyVerifying) return;
-      runLegacyVerification(wasm.api, attestationJson, trustRootJson);
+      runLegacyVerification(wasm.api, attestationJson, activeProfile.trustRootJson);
     },
-    [wasm, legacyVerifying, attestationJson, trustRootJson, runLegacyVerification],
+    [wasm, legacyVerifying, attestationJson, activeProfile.trustRootJson, runLegacyVerification],
   );
 
   const onLoadLegacySample = useCallback(() => {
     setAttestationJson(VALID_SAMPLE_ATTESTATION_JSON);
-    setTrustRootJson(VALID_SAMPLE_TRUST_ROOT_JSON);
+    selectProfile(DEV_LOCAL_PRESET_ID);
     if (wasm.kind === 'ready' && !legacyVerifying) {
       runLegacyVerification(wasm.api, VALID_SAMPLE_ATTESTATION_JSON, VALID_SAMPLE_TRUST_ROOT_JSON);
     }
-  }, [wasm, legacyVerifying, runLegacyVerification]);
+  }, [wasm, legacyVerifying, selectProfile, runLegacyVerification]);
 
   const onTamperLegacySample = useCallback(() => {
     if (wasm.kind !== 'ready' || legacyVerifying) return;
@@ -374,8 +442,10 @@ export function App() {
         : VALID_SAMPLE_ATTESTATION_JSON;
     const tampered = tamperAttestationJson(base);
     setAttestationJson(tampered);
-    runLegacyVerification(wasm.api, tampered, trustRootJson);
-  }, [wasm, legacyVerifying, attestationJson, trustRootJson, runLegacyVerification]);
+    runLegacyVerification(wasm.api, tampered, activeProfile.trustRootJson);
+  }, [wasm, legacyVerifying, attestationJson, activeProfile.trustRootJson, runLegacyVerification]);
+
+  const activeValidation = trustRootValidations[activeProfile.trustRootJson];
 
   const targetReceipt =
     ovbReport?.receipts[TARGET_TAMPER_RECEIPT_INDEX] ?? ovbReport?.receipts[0] ?? null;
@@ -412,9 +482,25 @@ export function App() {
             </nav>
           </div>
           <div className="ovb-topbar__right">
-            <span className="ovb-topbar__icon" title={catalog.app.ovb.topbarShieldTitle}>
-              <ShieldCheck size={18} strokeWidth={1.75} aria-hidden="true" />
-            </span>
+            <button
+              type="button"
+              className="ovb-trust-pill"
+              data-testid="trust-root-topbar-trigger"
+              aria-haspopup="dialog"
+              aria-expanded={drawerOpen}
+              aria-label={catalog.trustRoots.topbar.pillAriaLabel(activeProfile.name)}
+              onClick={(event) => openTrustRootDrawer(event.currentTarget)}
+            >
+              <ShieldCheck
+                size={16}
+                strokeWidth={1.75}
+                className="ovb-trust-pill__icon"
+                aria-hidden="true"
+              />
+              <span className="ovb-trust-pill__text">
+                {catalog.trustRoots.topbar.pillLabel(activeProfile.name)}
+              </span>
+            </button>
             <LocaleSelector />
             <ThemeToggle />
           </div>
@@ -774,17 +860,59 @@ export function App() {
                   />
                 </div>
 
-                <div className="app-form__field">
-                  <label htmlFor={trustRootInputId} className="ovb-text-muted">
-                    {catalog.app.attestationForm.trustRootLabel}
-                  </label>
-                  <Textarea
-                    id={trustRootInputId}
-                    rows={3}
-                    value={trustRootJson}
-                    onChange={(e) => setTrustRootJson(e.target.value)}
-                    placeholder={catalog.app.attestationForm.trustRootPlaceholder}
-                  />
+                <div className="ovb-trust-summary-wrap">
+                  <div className="ovb-trust-summary" data-testid="legacy-trust-root-summary">
+                    <div className="ovb-trust-summary__info">
+                      <ShieldCheck
+                        size={18}
+                        strokeWidth={1.75}
+                        className={
+                          activeValidation && !activeValidation.ok
+                            ? 'ovb-icon-danger'
+                            : 'ovb-trust-summary__icon'
+                        }
+                        aria-hidden="true"
+                      />
+                      <div className="ovb-trust-summary__text">
+                        <span className="ovb-trust-summary__label">
+                          {catalog.trustRoots.summaryBar.label}
+                        </span>
+                        <span
+                          className="ovb-trust-summary__value"
+                          data-testid="legacy-trust-root-value"
+                        >
+                          {activeProfile.name}
+                          {' · '}
+                          {activeValidation?.ok
+                            ? catalog.trustRoots.summaryBar.validKeys(activeValidation.keyCount)
+                            : activeValidation
+                              ? catalog.trustRoots.summaryBar.invalidProfile
+                              : catalog.trustRoots.summaryBar.validating}
+                        </span>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className="ovb-btn ovb-btn--secondary ovb-btn--compact"
+                      data-testid="manage-trust-roots-btn"
+                      aria-haspopup="dialog"
+                      aria-expanded={drawerOpen}
+                      onClick={(event) => openTrustRootDrawer(event.currentTarget)}
+                    >
+                      {catalog.trustRoots.summaryBar.manageButton}
+                    </button>
+                  </div>
+
+                  {notice !== null && (
+                    <p
+                      className="ovb-drawer__banner ovb-drawer__banner--warning"
+                      role="status"
+                      data-testid="legacy-trust-root-notice"
+                    >
+                      <AlertTriangle size={15} strokeWidth={1.75} aria-hidden="true" />
+                      <span>{notice}</span>
+                    </p>
+                  )}
                 </div>
 
                 <div className="app-chamber__footer-actions">
@@ -851,6 +979,16 @@ export function App() {
           </section>
         )}
       </main>
+
+      <TrustRootDrawer
+        open={drawerOpen}
+        mode={mode}
+        verifyApi={wasm.kind === 'ready' ? wasm.api : null}
+        validations={trustRootValidations}
+        onEnsureValidated={ensureTrustRootValidated}
+        onClose={() => setDrawerOpen(false)}
+        returnFocusRef={drawerTriggerRef}
+      />
     </div>
   );
 }

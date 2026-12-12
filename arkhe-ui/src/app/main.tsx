@@ -14,6 +14,7 @@ import './app.css';
 
 import { App } from './App';
 import { ErrorBoundary } from './ErrorBoundary';
+import { TrustRootProvider } from './TrustRootProvider';
 import { loadVerify } from './verify-adapter';
 
 const container = document.getElementById('root');
@@ -31,7 +32,9 @@ createRoot(container).render(
     <LocaleProvider>
       <ThemeProvider>
         <ErrorBoundary>
-          <App />
+          <TrustRootProvider>
+            <App />
+          </TrustRootProvider>
         </ErrorBoundary>
       </ThemeProvider>
     </LocaleProvider>

@@ -365,6 +365,74 @@ export const PT_BR: MessageCatalog = {
       fileTooLarge: (fileName: string) => `O arquivo "${fileName}" excede o limite de 5 MB.`,
       readFailed: (fileName: string) => `Não foi possível ler o arquivo "${fileName}".`,
     },
+    topbar: {
+      pillLabel: (profileName: string) => `Raiz de confiança: ${profileName}`,
+      pillAriaLabel: (profileName: string) =>
+        `Gerenciar perfis de raiz de confiança (ativo: ${profileName})`,
+    },
+    summaryBar: {
+      label: 'Raiz de confiança ativa:',
+      validKeys: (keyCount: number) =>
+        keyCount === 1 ? '1 chave Ed25519 válida' : `${keyCount} chaves Ed25519 válidas`,
+      invalidProfile: 'JSON de raiz de confiança inválido',
+      validating: 'Validando chaves…',
+      manageButton: 'Gerenciar perfis',
+    },
+    drawer: {
+      title: 'Perfis de Raiz de Confiança',
+      subtitle: 'Salvos localmente no seu navegador sem nenhuma chamada de rede.',
+      closeAriaLabel: 'Fechar painel de perfis de raiz de confiança',
+      ovbScopeNote:
+        'Pacotes .ovb offline usam raízes incorporadas ao próprio pacote. O perfil ativo abaixo aplica-se à verificação de atestações JSON legadas.',
+      importButton: 'Importar .json',
+      importInputAriaLabel: 'Importar arquivo JSON de raiz de confiança',
+      newProfileButton: 'Novo perfil',
+      builtInSectionTitle: 'Predefinições integradas',
+      readOnlyBadge: 'Somente leitura',
+      customSectionTitle: 'Perfis personalizados',
+      savedCount: (count: number) => (count === 1 ? '1 salvo' : `${count} salvos`),
+      emptyCustomMessage:
+        'Nenhum perfil personalizado salvo ainda. Importe um arquivo .json ou crie um novo perfil.',
+      keyCount: (count: number) => (count === 1 ? '1 chave' : `${count} chaves`),
+      activeWithKeys: (keyCount: number) =>
+        keyCount === 1
+          ? 'Ativo · 1 chave Ed25519 válida'
+          : `Ativo · ${keyCount} chaves Ed25519 válidas`,
+      activeInvalid: 'Ativo · JSON inválido',
+      activeValidating: 'Ativo · Validando…',
+      useProfileButton: 'Usar perfil',
+      editJsonButton: 'Editar JSON',
+      renameButton: 'Renomear',
+      exportButton: 'Exportar .json',
+      deleteButton: 'Excluir',
+      fingerprintsLabel: 'Impressões digitais das chaves Ed25519',
+      noFingerprints: 'Nenhuma chave nesta raiz de confiança.',
+      editor: {
+        createTitle: 'Novo perfil personalizado',
+        importTitle: 'Revisar perfil importado',
+        editTitle: (profileName: string) => `Editar JSON · ${profileName}`,
+        nameLabel: 'Nome do perfil',
+        namePlaceholder: 'Ex.: Chaves da Equipe de Auditoria',
+        descriptionLabel: 'Descrição (opcional)',
+        descriptionPlaceholder: 'Nota breve sobre estas chaves de testemunhas',
+        jsonLabel: 'JSON da raiz de confiança (chaves públicas Ed25519 em hex)',
+        jsonPlaceholder: '["<chave pública Ed25519 de 64 caracteres hex>"]',
+        validationPending: 'Validando com o verificador WASM local…',
+        validationUnavailable: 'O verificador WASM local ainda não está pronto.',
+        validationValid: (keyCount: number) =>
+          keyCount === 1 ? 'Válido · 1 chave Ed25519' : `Válido · ${keyCount} chaves Ed25519`,
+        validationInvalidPrefix: 'Erro de validação:',
+        nameRequiredError: 'Informe um nome para o perfil antes de salvar.',
+        saveButton: 'Salvar alterações',
+        saveAndActivateButton: 'Salvar e usar perfil',
+        cancelButton: 'Cancelar',
+      },
+      rename: {
+        inputAriaLabel: 'Novo nome do perfil',
+        saveButton: 'Salvar',
+        cancelButton: 'Cancelar',
+      },
+    },
   },
   errors: {
     adapter: {

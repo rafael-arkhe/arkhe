@@ -347,6 +347,66 @@ export interface MessageCatalog {
       readonly fileTooLarge: (fileName: string) => string;
       readonly readFailed: (fileName: string) => string;
     };
+    readonly topbar: {
+      readonly pillLabel: (profileName: string) => string;
+      readonly pillAriaLabel: (profileName: string) => string;
+    };
+    readonly summaryBar: {
+      readonly label: string;
+      readonly validKeys: (keyCount: number) => string;
+      readonly invalidProfile: string;
+      readonly validating: string;
+      readonly manageButton: string;
+    };
+    readonly drawer: {
+      readonly title: string;
+      readonly subtitle: string;
+      readonly closeAriaLabel: string;
+      readonly ovbScopeNote: string;
+      readonly importButton: string;
+      readonly importInputAriaLabel: string;
+      readonly newProfileButton: string;
+      readonly builtInSectionTitle: string;
+      readonly readOnlyBadge: string;
+      readonly customSectionTitle: string;
+      readonly savedCount: (count: number) => string;
+      readonly emptyCustomMessage: string;
+      readonly keyCount: (count: number) => string;
+      readonly activeWithKeys: (keyCount: number) => string;
+      readonly activeInvalid: string;
+      readonly activeValidating: string;
+      readonly useProfileButton: string;
+      readonly editJsonButton: string;
+      readonly renameButton: string;
+      readonly exportButton: string;
+      readonly deleteButton: string;
+      readonly fingerprintsLabel: string;
+      readonly noFingerprints: string;
+      readonly editor: {
+        readonly createTitle: string;
+        readonly importTitle: string;
+        readonly editTitle: (profileName: string) => string;
+        readonly nameLabel: string;
+        readonly namePlaceholder: string;
+        readonly descriptionLabel: string;
+        readonly descriptionPlaceholder: string;
+        readonly jsonLabel: string;
+        readonly jsonPlaceholder: string;
+        readonly validationPending: string;
+        readonly validationUnavailable: string;
+        readonly validationValid: (keyCount: number) => string;
+        readonly validationInvalidPrefix: string;
+        readonly nameRequiredError: string;
+        readonly saveButton: string;
+        readonly saveAndActivateButton: string;
+        readonly cancelButton: string;
+      };
+      readonly rename: {
+        readonly inputAriaLabel: string;
+        readonly saveButton: string;
+        readonly cancelButton: string;
+      };
+    };
   };
   readonly errors: {
     readonly adapter: {
