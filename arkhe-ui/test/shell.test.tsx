@@ -152,6 +152,7 @@ describe('TopNav', () => {
     const { container } = render(<TopNav mode="expert" onModeChange={onModeChange} />);
     const modeToggle = q(container, '[data-slot="mode-toggle"]');
     expect(modeToggle.className).toContain('border-border-control');
+    expect(modeToggle.className).toContain('hover:border-border-control-strong');
     expect(modeToggle.className).not.toContain('border-border-default');
     expect(modeToggle.className).not.toContain('border-border-strong');
     expect(q(container, '[data-testid="mode-expert"]').getAttribute('aria-pressed')).toBe('true');

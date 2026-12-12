@@ -272,6 +272,7 @@ name = "arkhe-cli"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "arkhe-l10n",
  "arkhe-verify",
  "clap",
  "serde",

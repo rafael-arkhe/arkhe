@@ -80,6 +80,7 @@ function contrastRatio(rgb1, rgb2) {
 
 function startStaticServer(rootDir) {
   const sharedAssetMap = {
+    'shared/dashboard_tokens.css': path.resolve(rootDir, 'web/shared/dashboard_tokens.css'),
     'shared/dashboard_a11y_controls.js': path.resolve(rootDir, 'web/shared/dashboard_a11y_controls.js'),
     'shared/dashboard_a11y_controls.css': path.resolve(rootDir, 'web/shared/dashboard_a11y_controls.css'),
   };
@@ -248,7 +249,7 @@ async function run() {
         }
       }
 
-      // 4b. Check >= 3:1 resting border contrast for .arkhe-a11y-btn, .arkhe-a11y-select, and .data-disclosure (SC 1.4.11)
+      // 4b. Check >= 3.0:1 resting border contrast for .arkhe-a11y-btn, .arkhe-a11y-select, and .data-disclosure (SC 1.4.11)
       const controlBorderChecks = await page.evaluate(() => {
         function isTransparent(colorStr) {
           if (!colorStr || colorStr === 'transparent') return true;

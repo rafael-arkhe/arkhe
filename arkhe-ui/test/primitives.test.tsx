@@ -318,7 +318,7 @@ describe('Card', () => {
     }
   });
 
-  it('a variante interactive mostra foco nativo para uso por teclado', () => {
+  it('a variante interactive mostra foco nativo e contorno de controlo opaco (SC 1.4.11)', () => {
     const cls = cardVariants({ variant: 'interactive' });
     expect(cls).toContain('border-border-control');
     expect(cls).toContain('hover:border-border-control-strong');
@@ -554,10 +554,37 @@ describe('FileDropzone', () => {
     const { container } = render(
       <FileDropzone
         label="Arraste os arquivos (.json)"
+        labelTestId="dropzone-label"
         description="Máx. 5 MB por arquivo"
+        buttonLabel={null}
         onFilesSelected={() => {}}
+        actions={({ openPicker }) => (
+          <Button
+            type="button"
+            variant="secondary"
+            data-testid="dropzone-upload"
+            onClick={openPicker}
+          >
+            Selecionar
+          </Button>
+        )}
       />,
     );
+    const zone = container.querySelector('[data-slot="file-dropzone"]')!;
+    const actionsSlot = container.querySelector('[data-slot="file-dropzone-actions"]')!;
+    const uploadBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="dropzone-upload"]',
+    )!;
+    const input = container.querySelector<HTMLInputElement>('[data-slot="file-dropzone-input"]')!;
+    const clickSpy = vi.spyOn(input, 'click');
+
+    expect(container.querySelector('[data-testid="dropzone-label"]')?.textContent).toBe(
+      'Arraste os arquivos (.json)',
+    );
+    expect(zone.contains(actionsSlot)).toBe(false);
+    click(uploadBtn);
+    expect(clickSpy).toHaveBeenCalledTimes(1);
+
     const results = await axe.run(container);
     expect(results.violations).toEqual([]);
   });
