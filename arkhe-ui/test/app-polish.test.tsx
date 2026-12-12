@@ -33,12 +33,15 @@ vi.mock('../src/app/gguf-adapter', () => ({
   verifyModelAttestation: vi.fn(),
 }));
 
-vi.mock('../src/app/updater-adapter', () => ({
-  DEFAULT_APP_VERSION: '0.1.0',
-  updaterRuntimeAvailable: () => updaterState.updaterAvailable,
-  checkForUpdate: () => updaterState.checkForUpdate(),
-  installUpdate: vi.fn(),
-}));
+vi.mock('../src/app/updater-adapter', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/app/updater-adapter')>();
+  return {
+    ...actual,
+    updaterRuntimeAvailable: () => updaterState.updaterAvailable,
+    checkForUpdate: () => updaterState.checkForUpdate(),
+    installUpdate: vi.fn(),
+  };
+});
 
 import { App } from '../src/app/App';
 
@@ -66,14 +69,41 @@ function normalizeSpaces(value: string | null | undefined): string {
   return (value ?? '').replace(/\u00a0|\u202f/g, ' ');
 }
 
-describe('App polish — transições de estado, progresso, formatação pt-BR e marca', () => {
+function makeMockApi(): VerifyApi {
+  return {
+    verifyAttestation: (a, t) => verifyState.verifyAttestation(a, t),
+    validateTrustRoot: async () => ({
+      ok: true,
+      keyCount: 3,
+      fingerprints: ['43a7…fd3c'],
+      error: null,
+    }),
+    verifyOvbBundle: async () => ({
+      ok: true,
+      passedPhases: 10,
+      totalPhases: 10,
+      passedChecks: 10,
+      totalChecks: 10,
+      metadata: {
+        bundleId: 'sample',
+        algorithm: 'ML-DSA-65',
+        mmrRoot: 'abcd',
+        receiptCount: 1,
+      },
+      phases: [],
+      receipts: [],
+    }),
+    tamperOvbReceiptByte: async (bytes: Uint8Array) => bytes,
+    dispose: vi.fn(),
+  };
+}
+
+describe('App polish — transições de estado, progresso, formatação pt-BR e gavetas', () => {
   beforeEach(() => {
+    window.localStorage.clear();
     verifyState.verifyAttestation.mockReset();
     verifyState.loadVerify.mockReset();
-    verifyState.loadVerify.mockResolvedValue({
-      verifyAttestation: (a: string, t: string) => verifyState.verifyAttestation(a, t),
-      dispose: vi.fn(),
-    } as unknown as VerifyApi);
+    verifyState.loadVerify.mockResolvedValue(makeMockApi());
 
     ggufState.nativeAvailable = true;
     ggufState.inspectGgufModel.mockReset();
@@ -82,7 +112,7 @@ describe('App polish — transições de estado, progresso, formatação pt-BR e
     updaterState.checkForUpdate.mockReset();
   });
 
-  it('mostra spinner e barra indeterminada enquanto o verificador WASM carrega', async () => {
+  it('mostra status carregando e habilita submissão quando o verificador local fica pronto', async () => {
     let resolveWasm!: (api: VerifyApi) => void;
     verifyState.loadVerify.mockReturnValueOnce(
       new Promise<VerifyApi>((resolve) => {
@@ -92,87 +122,25 @@ describe('App polish — transições de estado, progresso, formatação pt-BR e
 
     const { container } = render(<App />);
 
-    click(container.querySelector('[data-testid="toggle-legacy-mode"]')!);
-
+    click(container.querySelector('[data-testid="toggle-legacy-mode"]') as HTMLElement);
     const submitButton = container.querySelector('main button[type="submit"]') as HTMLButtonElement;
-    expect(submitButton.getAttribute('aria-busy')).toBe('true');
-    expect(submitButton.querySelector('.app-spinner')).not.toBeNull();
-    expect(container.querySelector('[role="progressbar"]')).not.toBeNull();
+    expect(submitButton.disabled).toBe(true);
+    expect(container.querySelector('[data-testid="wasm-status-badge"]')?.textContent).toContain(
+      'carregando',
+    );
 
     await act(async () => {
-      resolveWasm({
-        verifyAttestation: (a: string, t: string) => verifyState.verifyAttestation(a, t),
-        dispose: vi.fn(),
-      } as unknown as VerifyApi);
+      resolveWasm(makeMockApi());
       await Promise.resolve();
     });
 
-    expect(submitButton.getAttribute('aria-busy')).toBe('false');
-    expect(submitButton.querySelector('.app-spinner')).toBeNull();
-    expect(container.querySelector('[role="progressbar"]')).toBeNull();
+    expect(submitButton.disabled).toBe(false);
+    expect(container.querySelector('[data-testid="wasm-status-badge"]')?.textContent).toContain(
+      'pronto',
+    );
   });
 
-  it('marca ReportCard como desatualizado ao editar attestationJson ou trustRootJson', async () => {
-    verifyState.verifyAttestation.mockResolvedValue({
-      ok: true,
-      sha256: true,
-      signature: true,
-      inclusion: true,
-      quorum: true,
-      error: null,
-    });
-
-    const { container } = render(<App />);
-    await flushMicrotasks();
-
-    click(container.querySelector('[data-testid="toggle-legacy-mode"]')!);
-
-    const manualToggle = Array.from(container.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('Editar JSON manualmente'),
-    );
-    if (manualToggle) click(manualToggle);
-    const trustRootToggle = container.querySelector<HTMLButtonElement>(
-      '[data-testid="trust-root-manual-toggle"]',
-    );
-    if (trustRootToggle) click(trustRootToggle);
-
-    const attestationInput = container.querySelector('#attestation') as HTMLTextAreaElement;
-    const trustRootInput = container.querySelector('#trust-root') as HTMLTextAreaElement;
-    const verifyForm = attestationInput.closest('form');
-    expect(verifyForm).not.toBeNull();
-
-    setInputValue(attestationInput, '{"v":1}');
-    setInputValue(trustRootInput, '["aa"]');
-    act(() => {
-      verifyForm?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-    });
-    await flushMicrotasks();
-
-    const reportCard = container.querySelector('.app-result-card');
-    expect(reportCard).not.toBeNull();
-    expect(reportCard?.getAttribute('data-stale')).toBeNull();
-    expect(reportCard?.textContent).not.toContain('desatualizado');
-
-    // Editar attestationJson marca imediatamente como desatualizado
-    setInputValue(attestationInput, '{"v":2}');
-    expect(reportCard?.getAttribute('data-stale')).toBe('true');
-    expect(reportCard?.classList.contains('app-result-card--stale')).toBe(true);
-    expect(reportCard?.textContent).toContain('desatualizado');
-
-    // Nova verificação limpa o estado desatualizado
-    act(() => {
-      verifyForm?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-    });
-    await flushMicrotasks();
-    expect(reportCard?.getAttribute('data-stale')).toBeNull();
-
-    // Editar trustRootJson também marca como desatualizado
-    setInputValue(trustRootInput, '["bb"]');
-    expect(reportCard?.getAttribute('data-stale')).toBe('true');
-    expect(reportCard?.textContent).toContain('desatualizado');
-  });
-
-  it('formata bytes, contagens GGUF e mostra progresso + cartão desatualizado durante re-inspecção', async () => {
+  it('formata bytes, contagens GGUF e mostra progresso + cartão desatualizado durante re-inspeção na aba GGUF', async () => {
     let resolveSecond!: (result: InspectionResult) => void;
     ggufState.inspectGgufModel
       .mockResolvedValueOnce({
@@ -201,7 +169,7 @@ describe('App polish — transições de estado, progresso, formatação pt-BR e
     const { container } = render(<App />);
     await flushMicrotasks();
 
-    click(container.querySelector('[data-testid="nav-gguf"]')!);
+    click(container.querySelector('[data-testid="nav-gguf"]') as HTMLElement);
 
     const modelInput = container.querySelector('#model-path') as HTMLInputElement;
     const inspectForm = modelInput.closest('form');
@@ -213,7 +181,7 @@ describe('App polish — transições de estado, progresso, formatação pt-BR e
     });
     await flushMicrotasks();
 
-    const card = container.querySelector('.app-result-card');
+    const card = container.querySelector('[data-testid="gguf-inspection-report"]');
     expect(card).not.toBeNull();
     expect(card?.getAttribute('data-stale')).toBeNull();
 
@@ -227,7 +195,7 @@ describe('App polish — transições de estado, progresso, formatação pt-BR e
     expect(card?.getAttribute('data-stale')).toBe('true');
     expect(card?.textContent).toContain('desatualizado');
 
-    // Iniciar nova inspecção mostra spinner no botão, progressbar e mantém cartão dimmed
+    // Iniciar nova inspeção mostra spinner no botão, progressbar e mantém cartão dimmed
     act(() => {
       inspectForm?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     });
@@ -265,7 +233,7 @@ describe('App polish — transições de estado, progresso, formatação pt-BR e
     expect(normalizeSpaces(card?.textContent)).toContain('2,00 KiB (2.048 bytes)');
   });
 
-  it('formata publishedAt em pt-BR com fallbacks e mostra estado desatualizado durante verificação de atualizações', async () => {
+  it('formata publishedAt em pt-BR com fallbacks e mostra estado desatualizado na gaveta de Atualizações', async () => {
     let resolveSecondCheck!: (result: UpdateCheck) => void;
     updaterState.checkForUpdate
       .mockResolvedValueOnce({
@@ -289,23 +257,28 @@ describe('App polish — transições de estado, progresso, formatação pt-BR e
     const { container } = render(<App />);
     await flushMicrotasks();
 
-    click(container.querySelector('[data-testid="nav-updates"]')!);
+    // Abrir gaveta de Atualizações pelo botão na barra superior
+    const updatesTrigger = container.querySelector<HTMLButtonElement>(
+      '[data-testid="updates-topbar-trigger"]',
+    );
+    expect(updatesTrigger).not.toBeNull();
+    click(updatesTrigger as HTMLButtonElement);
 
-    const updateButton = [...container.querySelectorAll('button')].find((btn) =>
-      btn.textContent?.includes('Procurar atualizações'),
+    const updateButton = container.querySelector<HTMLButtonElement>(
+      '[data-testid="btn-check-updates"]',
     ) as HTMLButtonElement;
-    expect(updateButton).toBeDefined();
+    expect(updateButton).not.toBeNull();
 
     click(updateButton);
     await flushMicrotasks();
 
-    const updateCard = container.querySelector('.app-result-card');
+    const updateCard = container.querySelector('[data-testid="update-result-available"]');
     expect(updateCard).not.toBeNull();
     expect(updateCard?.textContent).not.toContain('2026-12-10T14:30:00Z');
     expect(updateCard?.textContent).toContain('2026');
     expect(updateCard?.getAttribute('data-stale')).toBeNull();
 
-    // Segunda consulta mostra spinner, progressbar e marca UpdateResultCard como desatualizado
+    // Segunda consulta mostra spinner, progressbar e marca resultado como desatualizado
     click(updateButton);
     expect(updateButton.getAttribute('aria-busy')).toBe('true');
     expect(updateButton.querySelector('.app-spinner')).not.toBeNull();
@@ -332,8 +305,8 @@ describe('App polish — transições de estado, progresso, formatação pt-BR e
 
     expect(updateButton.querySelector('.app-spinner')).toBeNull();
     expect(container.querySelector('[role="progressbar"]')).toBeNull();
-    const updatedCard = container.querySelector('.app-result-card');
-    expect(updatedCard?.getAttribute('data-stale')).toBeNull();
-    expect(updatedCard?.textContent).toContain('não declarado');
+    const currentCard = container.querySelector('[data-testid="update-result-current"]');
+    expect(currentCard?.getAttribute('data-stale')).toBeNull();
+    expect(currentCard?.textContent).toContain('não declarado');
   });
 });

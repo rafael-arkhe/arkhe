@@ -489,7 +489,7 @@ export function UpdatesPanel() {
             type="button"
             variant="primary"
             data-testid="btn-check-updates"
-            aria-busy={isChecking}
+            aria-busy={isChecking ? 'true' : 'false'}
             disabled={isChecking || isInstalling}
             onClick={() => {
               void handleCheckForUpdates();
@@ -534,9 +534,7 @@ export function UpdatesPanel() {
           <div className="ovb-card__header">
             <h2 className="ovb-card__title">{updateResultCard.availableTitle}</h2>
             <div className="app-result__badges">
-              {isChecking && (
-                <Badge status="pending">{catalog.app.inspectionCard.staleBadge}</Badge>
-              )}
+              {isChecking && <Badge status="pending">{updatesCard.staleBadge}</Badge>}
               <span
                 className="ovb-pill ovb-pill--brand"
                 data-testid="update-available-version-badge"

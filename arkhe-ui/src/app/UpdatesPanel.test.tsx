@@ -102,25 +102,106 @@ describe('App Updates navigation mode & UpdatesPanel', () => {
     cleanupAll();
   });
 
-  it('opens Updates mode from top nav, sets aria-current="page", and makes zero auto network calls', () => {
+  it('opens Updates slide-over drawer from topbar trigger, traps focus, restores focus on Escape, and makes zero auto network calls', () => {
     const { container } = render(
       <LocaleProvider defaultLocale="en">
         <App />
       </LocaleProvider>,
     );
 
-    const updatesNav = container.querySelector<HTMLButtonElement>('[data-testid="nav-updates"]');
-    expect(updatesNav).not.toBeNull();
-    expect(updatesNav?.textContent).toBe(EN.app.workflows.updates.navLabel);
-    expect(updatesNav?.getAttribute('aria-current')).toBeNull();
+    const updatesTrigger = container.querySelector<HTMLButtonElement>(
+      '[data-testid="updates-topbar-trigger"]',
+    );
+    expect(updatesTrigger).not.toBeNull();
+    expect(updatesTrigger?.textContent).toContain(EN.app.workflows.updates.navLabel);
+    expect(updatesTrigger?.getAttribute('aria-expanded')).toBe('false');
+    expect(container.querySelector('[data-testid="updates-drawer"]')).toBeNull();
     expect(mocks.checkForUpdate).not.toHaveBeenCalled();
 
-    click(updatesNav as HTMLButtonElement);
+    click(updatesTrigger as HTMLButtonElement);
 
-    expect(updatesNav?.getAttribute('aria-current')).toBe('page');
-    expect(container.querySelector('h1')?.textContent).toBe(EN.app.workflows.updates.title);
+    expect(updatesTrigger?.getAttribute('aria-expanded')).toBe('true');
+    const drawer = container.querySelector<HTMLElement>('[data-testid="updates-drawer"]');
+    expect(drawer).not.toBeNull();
+    expect(drawer?.getAttribute('role')).toBe('dialog');
+    expect(drawer?.getAttribute('aria-modal')).toBe('true');
     expect(container.querySelector('[data-testid="updates-panel"]')).not.toBeNull();
     expect(mocks.checkForUpdate).not.toHaveBeenCalled();
+
+    // Focus trap cycles Tab/Shift+Tab inside the drawer
+    const closeBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="updates-drawer-close"]',
+    );
+    const checkBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="btn-check-updates"]',
+    );
+    expect(closeBtn).not.toBeNull();
+    expect(checkBtn).not.toBeNull();
+
+    act(() => {
+      checkBtn?.focus();
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
+    });
+    expect(document.activeElement).toBe(closeBtn);
+
+    act(() => {
+      closeBtn?.focus();
+      document.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true }),
+      );
+    });
+    expect(document.activeElement).toBe(checkBtn);
+
+    // Escape closes drawer and restores focus to trigger
+    act(() => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(container.querySelector('[data-testid="updates-drawer"]')).toBeNull();
+    expect(updatesTrigger?.getAttribute('aria-expanded')).toBe('false');
+    expect(document.activeElement).toBe(updatesTrigger);
+  });
+
+  it('hides the Updates topbar trigger in browser runtime and enforces mutual exclusion with Trust Roots drawer', () => {
+    mocks.updaterRuntimeAvailable.mockReturnValue(false);
+    const browserRender = render(
+      <LocaleProvider defaultLocale="en">
+        <App />
+      </LocaleProvider>,
+    );
+    expect(
+      browserRender.container.querySelector('[data-testid="updates-topbar-trigger"]'),
+    ).toBeNull();
+    expect(
+      browserRender.container.querySelector('[data-testid="trust-root-topbar-trigger"]'),
+    ).not.toBeNull();
+    cleanupAll();
+
+    mocks.updaterRuntimeAvailable.mockReturnValue(true);
+    const { container } = render(
+      <LocaleProvider defaultLocale="en">
+        <App />
+      </LocaleProvider>,
+    );
+    const trustTrigger = container.querySelector<HTMLButtonElement>(
+      '[data-testid="trust-root-topbar-trigger"]',
+    );
+    const updatesTrigger = container.querySelector<HTMLButtonElement>(
+      '[data-testid="updates-topbar-trigger"]',
+    );
+    expect(trustTrigger).not.toBeNull();
+    expect(updatesTrigger).not.toBeNull();
+
+    click(trustTrigger as HTMLButtonElement);
+    expect(container.querySelector('[data-testid="trust-root-drawer"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="updates-drawer"]')).toBeNull();
+
+    click(updatesTrigger as HTMLButtonElement);
+    expect(container.querySelector('[data-testid="trust-root-drawer"]')).toBeNull();
+    expect(container.querySelector('[data-testid="updates-drawer"]')).not.toBeNull();
+
+    click(trustTrigger as HTMLButtonElement);
+    expect(container.querySelector('[data-testid="trust-root-drawer"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="updates-drawer"]')).toBeNull();
   });
 
   it('shows desktop-required state immediately in browser runtime and never invokes Tauri IPC', async () => {
@@ -485,11 +566,15 @@ describe('App Updates navigation mode & UpdatesPanel', () => {
         </LocaleProvider>,
       );
 
-      const updatesNav = container.querySelector<HTMLButtonElement>('[data-testid="nav-updates"]');
-      expect(updatesNav?.textContent).toBe(catalog.app.workflows.updates.navLabel);
-      click(updatesNav as HTMLButtonElement);
+      const updatesTrigger = container.querySelector<HTMLButtonElement>(
+        '[data-testid="updates-topbar-trigger"]',
+      );
+      expect(updatesTrigger?.textContent).toContain(catalog.app.workflows.updates.navLabel);
+      click(updatesTrigger as HTMLButtonElement);
 
-      expect(container.querySelector('h1')?.textContent).toBe(catalog.app.workflows.updates.title);
+      expect(container.querySelector('[data-testid="updates-drawer"] h2')?.textContent).toBe(
+        catalog.app.workflows.updates.title,
+      );
       expect(
         container.querySelector('[data-testid="updates-control-card"]')?.textContent,
       ).toContain(catalog.app.updatesCard.title);

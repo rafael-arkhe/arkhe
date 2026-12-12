@@ -24,25 +24,24 @@ vi.mock('../src/app/gguf-adapter', () => ({
   verifyModelAttestation: vi.fn(),
 }));
 
-vi.mock('../src/app/updater-adapter', () => ({
-  DEFAULT_APP_VERSION: '0.1.0',
-  updaterRuntimeAvailable: () => false,
-  checkForUpdate: vi.fn<() => Promise<UpdateCheck>>(),
-  installUpdate: vi.fn(),
-}));
+vi.mock('../src/app/updater-adapter', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/app/updater-adapter')>();
+  return {
+    ...actual,
+    updaterRuntimeAvailable: () => false,
+    checkForUpdate: vi.fn<() => Promise<UpdateCheck>>(),
+  };
+});
 
 import { App } from '../src/app/App';
-import {
-  VALID_SAMPLE_ATTESTATION_JSON,
-  VALID_SAMPLE_TRUST_ROOT_JSON,
-} from '../src/app/sample-fixtures';
+import { VALID_SAMPLE_ATTESTATION_JSON } from '../src/app/sample-fixtures';
 import {
   DEV_LOCAL_PRESET_ID,
   OFFICIAL_RELEASE_TRUST_ROOT_JSON,
   TRUST_ROOT_STORAGE_KEY,
 } from '../src/app/trust-root-store';
 
-function realisticMockValidate(trustRootJson: string): TrustRootValidation {
+async function realisticMockValidate(trustRootJson: string): Promise<TrustRootValidation> {
   try {
     const parsed: unknown = JSON.parse(trustRootJson);
     if (!Array.isArray(parsed) || !parsed.every((item) => typeof item === 'string')) {
@@ -120,7 +119,7 @@ async function flushAsync(): Promise<void> {
   });
 }
 
-describe('App — perfis locais de trust root, validação WASM e persistência', () => {
+describe('App — gaveta de Raízes de Confiança, validação e persistência', () => {
   beforeEach(() => {
     window.localStorage.clear();
     verifyState.verifyAttestation.mockReset();
@@ -130,37 +129,66 @@ describe('App — perfis locais de trust root, validação WASM e persistência'
       signature: true,
       inclusion: true,
       quorum: true,
+      consistency: null,
+      set: null,
       error: null,
     });
     verifyState.validateTrustRoot.mockReset();
     verifyState.validateTrustRoot.mockImplementation(async (t) => realisticMockValidate(t));
     verifyState.loadVerify.mockReset();
     verifyState.loadVerify.mockResolvedValue({
-      verifyAttestation: (a: string, t: string) => verifyState.verifyAttestation(a, t),
-      validateTrustRoot: (t: string) => verifyState.validateTrustRoot(t),
+      verifyAttestation: (a, t) => verifyState.verifyAttestation(a, t),
+      validateTrustRoot: (t) => verifyState.validateTrustRoot(t),
+      verifyOvbBundle: async () => ({
+        ok: true,
+        passedPhases: 10,
+        totalPhases: 10,
+        passedChecks: 10,
+        totalChecks: 10,
+        metadata: {
+          bundleId: 'sample',
+          algorithm: 'ML-DSA-65',
+          mmrRoot: 'abcd',
+          receiptCount: 1,
+        },
+        phases: [],
+        receipts: [],
+      }),
+      tamperOvbReceiptByte: async (bytes: Uint8Array) => bytes,
       dispose: vi.fn(),
-    } as unknown as VerifyApi);
+    });
   });
 
-  it('pré-selecciona o perfil oficial com armazenamento vazio e permite verificar sem colar chaves hex', async () => {
+  it('pré-seleciona o perfil oficial na pill do cabeçalho e permite verificar no modo JSON Legado sem colar chaves', async () => {
     const { container } = render(<App />);
     await flushAsync();
 
-    click(container.querySelector('[data-testid="toggle-legacy-mode"]')!);
+    const trigger = container.querySelector<HTMLButtonElement>(
+      '[data-testid="trust-root-topbar-trigger"]',
+    ) as HTMLButtonElement;
+    expect(trigger).not.toBeNull();
+    expect(trigger.textContent).toContain('Arkhe Oficial (Lançamento)');
+
+    // Abrir gaveta e confirmar contagem de chaves + impressões digitais
+    click(trigger);
     await flushAsync();
+    const drawer = container.querySelector('[data-testid="trust-root-drawer"]') as HTMLElement;
+    expect(drawer).not.toBeNull();
+    expect(drawer.textContent).toContain('43a7…fd3c');
 
-    const select = container.querySelector<HTMLSelectElement>(
-      '[data-testid="trust-root-profile-select"]',
-    )!;
-    expect(select.selectedOptions[0]?.textContent).toBe('Arkhe Oficial (Lançamento)');
+    // Fechar gaveta com Escape e confirmar foco restaurado
+    act(() => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(container.querySelector('[data-testid="trust-root-drawer"]')).toBeNull();
+    expect(document.activeElement).toBe(trigger);
 
-    expect(container.textContent).toContain('3 chaves Ed25519 válidas');
-    expect(container.textContent).toContain('43a7…fd3c');
+    // Verificar no modo JSON Legado usando o perfil oficial ativo
+    click(container.querySelector('[data-testid="toggle-legacy-mode"]') as HTMLElement);
+    const attestationField = container.querySelector('main textarea') as HTMLTextAreaElement;
+    setFieldValue(attestationField, VALID_SAMPLE_ATTESTATION_JSON);
 
-    const submitBtn = container.querySelector('main button[type="submit"]') as HTMLButtonElement;
-    expect(submitBtn.disabled).toBe(false);
-
-    const form = container.querySelector('main form')!;
+    const form = container.querySelector('main form') as HTMLElement;
     act(() => {
       form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     });
@@ -173,131 +201,62 @@ describe('App — perfis locais de trust root, validação WASM e persistência'
     expect(container.textContent).toContain('Verificada');
   });
 
-  it('cria um perfil personalizado em Raízes de Confiança, persiste em localStorage, restaura após reload e permite renomear/eliminar', async () => {
+  it('cria um perfil personalizado na gaveta, persiste em localStorage, restaura após reload e permite excluir', async () => {
     const first = render(<App />);
     await flushAsync();
 
-    click(first.container.querySelector('[data-testid="nav-trust-roots"]')!);
-    await flushAsync();
-
-    const select = first.container.querySelector<HTMLSelectElement>(
-      '[data-testid="trust-root-profile-select"]',
-    )!;
-    setSelectValue(select, DEV_LOCAL_PRESET_ID);
-    await flushAsync();
-
-    // Abrir editor manual, alterar JSON para habilitar Salvar como perfil e criar perfil personalizado
-    click(first.container.querySelector('[data-testid="trust-root-manual-toggle"]')!);
-    setFieldValue(
-      first.container.querySelector('#trust-root') as HTMLTextAreaElement,
-      `[\n  "${'1'.repeat(64)}"\n]`,
+    click(
+      first.container.querySelector('[data-testid="trust-root-topbar-trigger"]') as HTMLElement,
     );
-    click(first.container.querySelector('[data-testid="trust-root-save-manual-btn"]')!);
-
-    const nameInput = first.container.querySelector<HTMLInputElement>(
-      '[data-testid="trust-root-name-input"]',
-    )!;
-    setFieldValue(nameInput, 'Equipe Auditoria');
-    click(first.container.querySelector('[data-testid="trust-root-confirm-save-btn"]')!);
     await flushAsync();
 
-    expect(select.selectedOptions[0]?.textContent).toBe('Equipe Auditoria');
+    click(first.container.querySelector('[data-testid="trust-root-new-btn"]') as HTMLElement);
+    setFieldValue(
+      first.container.querySelector('[data-testid="trust-root-editor-name"]') as HTMLInputElement,
+      'Equipe Auditoria',
+    );
+    setFieldValue(
+      first.container.querySelector(
+        '[data-testid="trust-root-editor-json"]',
+      ) as HTMLTextAreaElement,
+      JSON.stringify(['a'.repeat(64)]),
+    );
+    await flushAsync();
+
+    click(first.container.querySelector('[data-testid="trust-root-editor-save"]') as HTMLElement);
+    await flushAsync();
+
+    expect(
+      first.container.querySelector('[data-testid="trust-root-topbar-trigger"]')?.textContent,
+    ).toContain('Equipe Auditoria');
     cleanupAll();
 
-    // Simular reload da página: novo render restaura lista e seleção ativa
+    // Simular reload: seleção e lista restauradas do localStorage
     const reloaded = render(<App />);
     await flushAsync();
     click(reloaded.container.querySelector('[data-testid="nav-trust-roots"]')!);
     await flushAsync();
 
-    const reloadedSelect = reloaded.container.querySelector<HTMLSelectElement>(
-      '[data-testid="trust-root-profile-select"]',
-    )!;
-    expect(reloadedSelect.selectedOptions[0]?.textContent).toBe('Equipe Auditoria');
+    expect(
+      reloaded.container.querySelector('[data-testid="trust-root-topbar-trigger"]')?.textContent,
+    ).toContain('Equipe Auditoria');
 
-    // Renomear o perfil personalizado
-    click(reloaded.container.querySelector('[data-testid="trust-root-rename-btn"]')!);
-    const renameInput = reloaded.container.querySelector<HTMLInputElement>(
-      '[data-testid="trust-root-name-input"]',
-    )!;
-    setFieldValue(renameInput, 'Auditoria BR');
-    click(reloaded.container.querySelector('[data-testid="trust-root-confirm-rename-btn"]')!);
+    // Abrir gaveta e excluir o perfil personalizado -> volta para o perfil oficial
+    click(
+      reloaded.container.querySelector('[data-testid="trust-root-topbar-trigger"]') as HTMLElement,
+    );
     await flushAsync();
 
-    expect(reloadedSelect.selectedOptions[0]?.textContent).toBe('Auditoria BR');
-
-    // Eliminar o perfil personalizado volta ao perfil oficial
-    click(reloaded.container.querySelector('[data-testid="trust-root-delete-btn"]')!);
+    const deleteBtn = reloaded.container.querySelector<HTMLButtonElement>(
+      '[data-testid^="trust-root-delete-"]',
+    ) as HTMLButtonElement;
+    expect(deleteBtn).not.toBeNull();
+    click(deleteBtn);
     await flushAsync();
 
-    expect(reloadedSelect.selectedOptions[0]?.textContent).toBe('Arkhe Oficial (Lançamento)');
-  });
-
-  it('importa ficheiro JSON válido como novo perfil e bloqueia importação com chaves curtas', async () => {
-    const { container } = render(<App />);
-    await flushAsync();
-
-    click(container.querySelector('[data-testid="toggle-legacy-mode"]')!);
-    await flushAsync();
-
-    const fileInput = container.querySelector<HTMLInputElement>(
-      '[data-testid="trust-root-import-input"]',
-    )!;
-    const select = container.querySelector<HTMLSelectElement>(
-      '[data-testid="trust-root-profile-select"]',
-    )!;
-
-    // 1. Importar arquivo válido -> confirma e seleciona novo perfil
-    const validFile = new File([VALID_SAMPLE_TRUST_ROOT_JSON], 'chaves-organizacao.json', {
-      type: 'application/json',
-    });
-    Object.defineProperty(fileInput, 'files', { value: [validFile], configurable: true });
-    act(() => {
-      fileInput.dispatchEvent(new Event('change', { bubbles: true }));
-    });
-    await flushAsync();
-
-    click(container.querySelector('[data-testid="trust-root-confirm-save-btn"]')!);
-    await flushAsync();
-
-    expect(select.selectedOptions[0]?.textContent).toBe('chaves-organizacao');
-
-    // 2. Importar arquivo com chave curta -> mostra erro inline e preserva perfil anterior
-    const badKeyFile = new File(['["abcd"]'], 'curta.json', { type: 'application/json' });
-    Object.defineProperty(fileInput, 'files', { value: [badKeyFile], configurable: true });
-    act(() => {
-      fileInput.dispatchEvent(new Event('change', { bubbles: true }));
-    });
-    await flushAsync();
-
-    const inlineError = container.querySelector('[data-testid="trust-root-inline-error"]');
-    expect(inlineError).not.toBeNull();
-    expect(inlineError?.textContent).toContain('32 bytes');
-  });
-
-  it('desactiva Verificar quando o trust root fica vazio e mostra erro em português', async () => {
-    const { container } = render(<App />);
-    await flushAsync();
-
-    click(container.querySelector('[data-testid="toggle-legacy-mode"]')!);
-    await flushAsync();
-
-    click(container.querySelector('[data-testid="trust-root-manual-toggle"]')!);
-    const trustRootField = container.querySelector('#trust-root') as HTMLTextAreaElement;
-    const submitBtn = container.querySelector('main button[type="submit"]') as HTMLButtonElement;
-    expect(submitBtn.disabled).toBe(false);
-
-    setFieldValue(trustRootField, '[]');
-    await flushAsync();
-
-    expect(submitBtn.disabled).toBe(true);
-    expect(container.textContent).toContain('O trust root está vazio');
-
-    const form = container.querySelector('main form')!;
-    act(() => {
-      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-    });
-    expect(verifyState.verifyAttestation).not.toHaveBeenCalled();
+    expect(
+      reloaded.container.querySelector('[data-testid="trust-root-topbar-trigger"]')?.textContent,
+    ).toContain('Arkhe Oficial (Lançamento)');
   });
 
   it('degrada de forma limpa quando localStorage contém dados corrompidos', async () => {
@@ -306,13 +265,14 @@ describe('App — perfis locais de trust root, validação WASM e persistência'
     const { container } = render(<App />);
     await flushAsync();
 
-    click(container.querySelector('[data-testid="nav-trust-roots"]')!);
+    expect(
+      container.querySelector('[data-testid="trust-root-topbar-trigger"]')?.textContent,
+    ).toContain('Arkhe Oficial (Lançamento)');
+
+    click(container.querySelector('[data-testid="trust-root-topbar-trigger"]') as HTMLElement);
     await flushAsync();
 
-    expect(container.textContent).toContain('corrompidos');
-    const select = container.querySelector<HTMLSelectElement>(
-      '[data-testid="trust-root-profile-select"]',
-    )!;
-    expect(select.selectedOptions[0]?.textContent).toBe('Arkhe Oficial (Lançamento)');
+    const drawer = container.querySelector('[data-testid="trust-root-drawer"]') as HTMLElement;
+    expect(drawer.textContent).toContain('corrompidos');
   });
 });
