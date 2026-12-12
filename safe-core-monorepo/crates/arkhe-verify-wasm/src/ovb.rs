@@ -9,101 +9,19 @@
 use std::collections::BTreeMap;
 use std::io::{Cursor, Read, Write};
 
-use arkhe_verify_primitives::ml_dsa_65::parse_ml_dsa_65_public_key;
 use serde::{Deserialize, Serialize};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 use crate::cbor::{decode_canonical, encode_canonical, CborValue, MAX_CBOR_PAYLOAD_BYTES};
-use crate::encoding::{decode_fixed_hex, encode_hex, ML_DSA_65_PK_LEN};
+use crate::encoding::{decode_fixed_hex, encode_hex, TrustRoot};
 use crate::error::VerifyError;
+use crate::hash::{blake3_bytes, blake3_domain, blake3_hex, ct_eq_digest, BLAKE3_LEN};
+use crate::mmr::{bag_mmr_peaks, compute_mmr_peaks};
 use crate::pqc::{
     deterministic_mldsa65_keypair, deterministic_mldsa65_sign, parse_mldsa65_public_key,
-    verify_mldsa65_inner, ML_DSA_65_PK_LEN, ML_DSA_65_SIG_LEN,
+    verify_mldsa65_with_parsed_key, ML_DSA_65_PK_LEN, ML_DSA_65_SIG_LEN,
 };
-
-const OVB_MMR_LEAF_PREFIX: &[u8] = &[0x00];
-const OVB_MMR_NODE_PREFIX: &[u8] = &[0x01];
-const OVB_MMR_BAG_PREFIX: &[u8] = &[0x02];
-
-fn ovb_mmr_leaf_hash(leaf_digest: &[u8; BLAKE3_LEN]) -> [u8; BLAKE3_LEN] {
-    blake3_domain(OVB_MMR_LEAF_PREFIX, leaf_digest)
-}
-
-fn ovb_mmr_node_hash(left: &[u8; BLAKE3_LEN], right: &[u8; BLAKE3_LEN]) -> [u8; BLAKE3_LEN] {
-    let mut buf = [0u8; BLAKE3_LEN * 2];
-    buf[..BLAKE3_LEN].copy_from_slice(left);
-    buf[BLAKE3_LEN..].copy_from_slice(right);
-    blake3_domain(OVB_MMR_NODE_PREFIX, &buf)
-}
-
-fn compute_mmr_peaks(leaf_digests: &[[u8; BLAKE3_LEN]]) -> Vec<[u8; BLAKE3_LEN]> {
-    let mut stack: Vec<(u32, [u8; BLAKE3_LEN])> = Vec::new();
-    for leaf in leaf_digests {
-        let mut cur_height = 0u32;
-        let mut cur_hash = ovb_mmr_leaf_hash(leaf);
-        while let Some(&(top_height, top_hash)) = stack.last() {
-            if top_height == cur_height {
-                stack.pop();
-                cur_hash = ovb_mmr_node_hash(&top_hash, &cur_hash);
-                cur_height += 1;
-            } else {
-                break;
-            }
-        }
-        stack.push((cur_height, cur_hash));
-    }
-    stack.into_iter().map(|(_, h)| h).collect()
-}
-
-fn bag_mmr_peaks(peaks: &[[u8; BLAKE3_LEN]]) -> [u8; BLAKE3_LEN] {
-    let Some((&last, init)) = peaks.split_last() else {
-        return blake3_domain(b"arkhe-mmr-empty/v2", &[]);
-    };
-    let mut acc = last;
-    for peak in init.iter().rev() {
-        let mut buf = [0u8; BLAKE3_LEN * 2];
-        buf[..BLAKE3_LEN].copy_from_slice(peak);
-        buf[BLAKE3_LEN..].copy_from_slice(&acc);
-        acc = blake3_domain(OVB_MMR_BAG_PREFIX, &buf);
-    }
-    acc
-}
-
-fn compute_mmr_root(leaf_digests: &[[u8; BLAKE3_LEN]]) -> [u8; BLAKE3_LEN] {
-    let peaks = compute_mmr_peaks(leaf_digests);
-    bag_mmr_peaks(&peaks)
-}
-
-fn verify_mmr_consistency(
-    leaf_digests: &[[u8; BLAKE3_LEN]],
-    expected_peaks: &[[u8; BLAKE3_LEN]],
-    expected_root: &[u8; BLAKE3_LEN],
-) -> Result<[u8; BLAKE3_LEN], VerifyError> {
-    let computed_peaks = compute_mmr_peaks(leaf_digests);
-    if computed_peaks.len() != expected_peaks.len() {
-        return Err(VerifyError::InvalidMmr(format!(
-            "contagem de picos MMR não confere (esperado {}, calculado {})",
-            expected_peaks.len(),
-            computed_peaks.len()
-        )));
-    }
-    for (idx, (computed, expected)) in computed_peaks.iter().zip(expected_peaks.iter()).enumerate()
-    {
-        if !ct_eq_digest(computed, expected) {
-            return Err(VerifyError::InvalidMmr(format!(
-                "pico MMR #{idx} não confere com o histórico declarado"
-            )));
-        }
-    }
-    let computed_root = bag_mmr_peaks(&computed_peaks);
-    if !ct_eq_digest(&computed_root, expected_root) {
-        return Err(VerifyError::InvalidMmr(
-            "raiz MMR recalculada não confere com o manifesto".to_string(),
-        ));
-    }
-    Ok(computed_root)
-}
 
 /// Maximum total `.ovb` ZIP archive size accepted (32 MiB).
 pub const MAX_OVB_ARCHIVE_BYTES: usize = 32 * 1024 * 1024;
@@ -858,9 +776,10 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
         },
     );
 
-    let pk_ok = parsed_manifest
+    let parsed_pk = parsed_manifest
         .as_ref()
-        .is_some_and(|m| parse_ml_dsa_65_public_key(&m.signer_public_key).is_ok());
+        .and_then(|m| parse_mldsa65_public_key(&m.signer_public_key).ok());
+    let pk_ok = parsed_pk.is_some();
     p3.push(
         "3.2",
         "Chave pública ML-DSA-65 válida (1952 bytes)",
@@ -874,7 +793,7 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
         },
     );
 
-    let sig_len_ok = sig_bytes.is_some_and(|s| s.len() == ML_DSA_65_SIGNATURE_LEN);
+    let sig_len_ok = sig_bytes.is_some_and(|s| s.len() == ML_DSA_65_SIG_LEN);
     p3.push(
         "3.3",
         "Assinatura manifest.sig válida (3309 bytes)",
@@ -883,7 +802,7 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
             None
         } else {
             Some(format!(
-                "tamanho inválido em manifest.sig (esperados {ML_DSA_65_SIGNATURE_LEN} bytes)"
+                "tamanho inválido em manifest.sig (esperados {ML_DSA_65_SIG_LEN} bytes)"
             ))
         },
     );
@@ -900,10 +819,8 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
         },
     );
 
-    let sig_verified = match (&parsed_manifest, sig_bytes, &manifest_msg) {
-        (Some(m), Some(sig), Some(msg)) => {
-            verify_ml_dsa_65_with_key(msg, sig, &m.signer_public_key).is_ok()
-        }
+    let sig_verified = match (&parsed_pk, sig_bytes, &manifest_msg) {
+        (Some(pk), Some(sig), Some(msg)) => verify_mldsa65_with_parsed_key(msg, sig, pk).is_ok(),
         _ => false,
     };
     p3.push(
@@ -984,17 +901,20 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
     // Phase 5: Integridade de ficheiros (6 checks)
     // -----------------------------------------------------------------------
     let mut p5 = PhaseBuilder::new(5, "file_integrity", "5. Integridade de ficheiros");
-    let check_file_digest = |path: &str| -> Result<(), String> {
+    let mut digest_cache: BTreeMap<&str, [u8; BLAKE3_LEN]> = BTreeMap::new();
+    let mut check_file_digest = |path: &str| -> Result<(), String> {
         let Some(m) = parsed_manifest.as_ref() else {
             return Err("manifesto indisponível".to_string());
         };
         let Some(expected) = m.files.get(path) else {
             return Err(format!("'{path}' não declarado na tabela de ficheiros"));
         };
-        let Some(bytes) = entries.get(path) else {
+        let Some((entry_key, bytes)) = entries.get_key_value(path) else {
             return Err(format!("'{path}' ausente no arquivo ZIP"));
         };
-        let actual = blake3_bytes(bytes);
+        let actual = *digest_cache
+            .entry(entry_key.as_str())
+            .or_insert_with(|| blake3_bytes(bytes));
         if ct_eq_digest(&actual, expected) {
             Ok(())
         } else {
@@ -1128,7 +1048,13 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
     );
 
     let wasm_pinned_ok = match (&parsed_manifest, wasm_bytes) {
-        (Some(m), Some(bytes)) => ct_eq_digest(&blake3_bytes(bytes), &m.wasm_digest),
+        (Some(m), Some(bytes)) => {
+            let actual = digest_cache
+                .get("wasm/verify.wasm")
+                .copied()
+                .unwrap_or_else(|| blake3_bytes(bytes));
+            ct_eq_digest(&actual, &m.wasm_digest)
+        }
         _ => false,
     };
     p6.push(
@@ -1205,7 +1131,13 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
     );
 
     let policy_digest_ok = match (&parsed_manifest, policy_bytes) {
-        (Some(m), Some(bytes)) => ct_eq_digest(&blake3_bytes(bytes), &m.policy_digest),
+        (Some(m), Some(bytes)) => {
+            let actual = digest_cache
+                .get("policy.cbor")
+                .copied()
+                .unwrap_or_else(|| blake3_bytes(bytes));
+            ct_eq_digest(&actual, &m.policy_digest)
+        }
         _ => false,
     };
     p7.push(
@@ -1261,7 +1193,10 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
     } else {
         for (idx, path) in receipt_paths.iter().enumerate() {
             let bytes = &entries[path];
-            let actual_digest = blake3_bytes(bytes);
+            let actual_digest = digest_cache
+                .get(path.as_str())
+                .copied()
+                .unwrap_or_else(|| blake3_bytes(bytes));
             let actual_hex = encode_hex(&actual_digest);
             leaf_digests.push(actual_digest);
 
@@ -1308,10 +1243,12 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
                             .map_get("signature")
                             .and_then(CborValue::as_bytes)
                             .ok_or_else(|| "campo 'signature' ausente".to_string())?;
-                        let pk = parsed_manifest
-                            .as_ref()
-                            .map(|m| m.signer_public_key.as_slice())
-                            .ok_or_else(|| "chave pública do manifesto indisponível".to_string())?;
+                        if parsed_manifest.is_none() {
+                            return Err("chave pública do manifesto indisponível".to_string());
+                        }
+                        let pk = parsed_pk.as_ref().ok_or_else(|| {
+                            format!("assinatura ML-DSA-65 inválida no recibo {id} ({path})")
+                        })?;
 
                         let msg = receipt_signing_message(
                             id,
@@ -1321,7 +1258,7 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
                             currency,
                             payload_blake3,
                         );
-                        verify_ml_dsa_65_with_key(&msg, sig, pk).map_err(|_| {
+                        verify_mldsa65_with_parsed_key(&msg, sig, pk).map_err(|_| {
                             format!("assinatura ML-DSA-65 inválida no recibo {id} ({path})")
                         })?;
 
@@ -1383,7 +1320,7 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
     );
 
     let computed_peaks = compute_mmr_peaks(&leaf_digests);
-    let computed_root = compute_mmr_root(&leaf_digests);
+    let computed_root = bag_mmr_peaks(&computed_peaks);
     metadata.computed_mmr_root = Some(encode_hex(&computed_root));
     p9.push(
         "9.2",
@@ -1415,13 +1352,17 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
     );
 
     let mmr_root_res = match parsed_manifest.as_ref() {
-        Some(m) => verify_mmr_consistency(&leaf_digests, &m.mmr_peaks, &m.mmr_root).map_err(|_| {
-            format!(
-                "raiz MMR divergente: esperada {}, calculada {}",
-                encode_hex(&m.mmr_root),
-                encode_hex(&computed_root)
-            )
-        }),
+        Some(m) => {
+            if peaks_ok && ct_eq_digest(&computed_root, &m.mmr_root) {
+                Ok(())
+            } else {
+                Err(format!(
+                    "raiz MMR divergente: esperada {}, calculada {}",
+                    encode_hex(&m.mmr_root),
+                    encode_hex(&computed_root)
+                ))
+            }
+        }
         None => Err("manifesto indisponível para verificar raiz MMR".to_string()),
     };
     p9.push(
@@ -1683,7 +1624,7 @@ where
     }
 
     let mmr_peaks = compute_mmr_peaks(&leaf_digests);
-    let mmr_root = compute_mmr_root(&leaf_digests);
+    let mmr_root = bag_mmr_peaks(&mmr_peaks);
 
     let bundle_id = compute_bundle_id(
         OVB_FORMAT_VERSION,
@@ -2129,5 +2070,221 @@ mod tests {
             deterministic_mldsa65_sign(&sk, m)
         })
         .is_err());
+    }
+
+    fn rewrite_ovb_manifest(
+        bundle_bytes: &[u8],
+        mutate: impl FnOnce(&mut Vec<(CborValue, CborValue)>),
+    ) -> Vec<u8> {
+        let mut archive = ZipArchive::new(Cursor::new(bundle_bytes)).expect("open zip");
+        let mut entries: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+        for i in 0..archive.len() {
+            let mut file = archive.by_index(i).expect("read entry");
+            if file.is_dir() {
+                continue;
+            }
+            let name = file.name().to_string();
+            let mut buf = Vec::new();
+            file.read_to_end(&mut buf).expect("read bytes");
+            entries.insert(name, buf);
+        }
+
+        let manifest_bytes = entries.get("manifest.cbor").expect("manifest.cbor");
+        let CborValue::Map(mut map) = decode_canonical(manifest_bytes).expect("decode manifest")
+        else {
+            panic!("manifest.cbor is not a CBOR map");
+        };
+        mutate(&mut map);
+        entries.insert(
+            "manifest.cbor".to_string(),
+            encode_canonical(&CborValue::Map(map)),
+        );
+
+        let mut cursor = Cursor::new(Vec::new());
+        {
+            let mut writer = ZipWriter::new(&mut cursor);
+            let options =
+                SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+            for (path, content) in &entries {
+                writer.start_file(path, options).expect("start file");
+                writer.write_all(content).expect("write file");
+            }
+            writer.finish().expect("finish zip");
+        }
+        cursor.into_inner()
+    }
+
+    #[test]
+    fn invalid_signer_key_fails_phase3_and_preserves_phase8_receipt_error() {
+        let bundle = build_demo_ovb_bundle(4, 2026).expect("build demo bundle");
+        let broken = rewrite_ovb_manifest(&bundle, |map| {
+            for (k, v) in map.iter_mut() {
+                if k.as_text() == Some("signer_public_key") {
+                    *v = CborValue::Bytes(vec![0xAA; 16]);
+                }
+            }
+        });
+
+        let report = verify_ovb_bundle_inner(&broken);
+        assert!(!report.ok);
+        // Phase 2 still parses the manifest schema cleanly.
+        assert!(report.phases[1].ok);
+        // Phase 3 checks 3.2 (key) and 3.5 (signature) fail.
+        assert!(!report.phases[2].ok);
+        assert!(!report.phases[2].checks[1].ok);
+        assert!(!report.phases[2].checks[4].ok);
+        // Phase 8 must emit the per-receipt invalid-signature error, NOT "chave pública do manifesto indisponível".
+        assert!(!report.phases[7].ok);
+        assert_eq!(report.receipts.len(), 4);
+        for receipt in &report.receipts {
+            assert!(!receipt.ok);
+            let err = receipt.error.as_deref().unwrap_or("");
+            assert!(
+                err.contains("assinatura ML-DSA-65 inválida no recibo"),
+                "unexpected receipt error: {err}"
+            );
+            assert!(
+                !err.contains("chave pública do manifesto indisponível"),
+                "wrong error for invalid signer key: {err}"
+            );
+        }
+    }
+
+    #[test]
+    fn missing_manifest_file_entry_still_hashes_receipt_on_demand_in_phase8() {
+        let bundle = build_demo_ovb_bundle(3, 2026).expect("build demo bundle");
+        let baseline = verify_ovb_bundle_inner(&bundle);
+        assert!(baseline.ok);
+        let expected_receipt_02_hex = baseline.receipts[1].blake3_hex.clone();
+
+        let broken = rewrite_ovb_manifest(&bundle, |map| {
+            for (k, v) in map.iter_mut() {
+                if k.as_text() == Some("files") {
+                    if let CborValue::Map(ref mut file_entries) = v {
+                        file_entries.retain(|(fk, _)| fk.as_text() != Some("receipts/02.cbor"));
+                    }
+                }
+            }
+        });
+
+        let report = verify_ovb_bundle_inner(&broken);
+        assert!(!report.ok);
+        // Phase 5 fails because receipts/02.cbor is missing from manifest.files.
+        assert!(!report.phases[4].ok);
+        // Phase 8 still hashes receipts/02.cbor on cache miss to populate blake3_hex and leaf_digests.
+        assert_eq!(report.receipts[1].blake3_hex, expected_receipt_02_hex);
+        assert!(report.receipts[1].expected_blake3_hex.is_none());
+        // Phase 9 recomputes the exact same MMR root from leaf_digests.
+        assert_eq!(
+            report.metadata.computed_mmr_root,
+            baseline.metadata.computed_mmr_root
+        );
+    }
+
+    #[test]
+    fn forged_mmr_peaks_with_matching_root_fail_closed_in_phase9() {
+        let bundle = build_demo_ovb_bundle(6, 2026).expect("build demo bundle");
+        let forged = rewrite_ovb_manifest(&bundle, |map| {
+            for (k, v) in map.iter_mut() {
+                if k.as_text() == Some("mmr_peaks") {
+                    if let CborValue::Array(ref mut peaks) = v {
+                        if let Some(CborValue::Text(ref mut first_peak)) = peaks.first_mut() {
+                            let mut bytes =
+                                decode_fixed_hex::<BLAKE3_LEN>(first_peak).expect("peak hex");
+                            bytes[0] ^= 0xFF;
+                            *first_peak = encode_hex(&bytes);
+                        }
+                    }
+                }
+            }
+        });
+
+        let report = verify_ovb_bundle_inner(&forged);
+        assert!(!report.ok);
+        // mmr_root in manifest still matches computed_mmr_root, yet both 9.3 and 9.4 must fail closed.
+        assert_eq!(report.metadata.mmr_root, report.metadata.computed_mmr_root);
+        assert!(!report.phases[8].ok);
+        assert!(!report.phases[8].checks[2].ok); // 9.3 peaks
+        assert!(!report.phases[8].checks[3].ok); // 9.4 root consistency with peaks
+        assert!(!report.phases[9].ok);
+    }
+
+    #[test]
+    #[ignore = "manual performance benchmark; run with --release -- --ignored --nocapture"]
+    fn bench_verify_ovb_bundle_inner() {
+        use std::time::Instant;
+
+        let bundle_128 = build_demo_ovb_bundle(128, 2026).expect("build 128-receipt demo bundle");
+        let warm = verify_ovb_bundle_inner(&bundle_128);
+        assert!(warm.ok, "128-receipt bundle failed: {:?}", warm.error);
+
+        let iters_128 = 20u32;
+        let t0 = Instant::now();
+        for _ in 0..iters_128 {
+            let r = verify_ovb_bundle_inner(&bundle_128);
+            assert!(r.ok);
+        }
+        let elapsed_128 = t0.elapsed();
+
+        // Multi-megabyte archive near MAX_OVB_TOTAL_UNCOMPRESSED_BYTES (32 MiB):
+        // 8 MiB wasm/verify.wasm + 3 x 7.5 MiB artifacts (~30.5 MiB uncompressed) + 16 receipts.
+        let (pk, sk) = deterministic_mldsa65_keypair(2026);
+        let mut wasm_bytes = vec![0xA5u8; MAX_OVB_ENTRY_BYTES];
+        wasm_bytes[0..8].copy_from_slice(&[0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]);
+        let artifact_size = 7 * 1024 * 1024 + 512 * 1024;
+        let artifacts: Vec<OvbArtifactSpec> = (0..3)
+            .map(|i| OvbArtifactSpec {
+                archive_path: format!("artifacts/blob-{i}.bin"),
+                bytes: vec![(0x11u8).wrapping_add(i as u8); artifact_size],
+            })
+            .collect();
+        let receipts: Vec<OvbReceiptSpec> = (0..16)
+            .map(|i| {
+                let seq = (i + 1) as u64;
+                OvbReceiptSpec {
+                    id: format!("AFIR-{seq:02}"),
+                    sequence: seq,
+                    event_type: "release.artifact".to_string(),
+                    amount_minor: 0,
+                    currency: "N/A".to_string(),
+                    payload_blake3: blake3_domain(b"arkhe-bench-payload/v2", &seq.to_le_bytes()),
+                }
+            })
+            .collect();
+        let large_spec = OvbBundleSpec {
+            wasm_bytes: Some(wasm_bytes),
+            policy: OvbPolicySpec::default(),
+            receipts,
+            artifacts,
+        };
+        let large_bundle = build_ovb_bundle_with_signer(&large_spec, &pk, |msg| {
+            deterministic_mldsa65_sign(&sk, msg)
+        })
+        .expect("build multi-megabyte bundle");
+        let warm_large = verify_ovb_bundle_inner(&large_bundle);
+        assert!(warm_large.ok, "large bundle failed: {:?}", warm_large.error);
+
+        let iters_large = 10u32;
+        let t1 = Instant::now();
+        for _ in 0..iters_large {
+            let r = verify_ovb_bundle_inner(&large_bundle);
+            assert!(r.ok);
+        }
+        let elapsed_large = t1.elapsed();
+
+        println!(
+            "BENCH 128-receipt ({} bytes zip): {:.3} ms/iter ({} iters, total {:.1} ms)",
+            bundle_128.len(),
+            elapsed_128.as_secs_f64() * 1000.0 / f64::from(iters_128),
+            iters_128,
+            elapsed_128.as_secs_f64() * 1000.0,
+        );
+        println!(
+            "BENCH multi-MiB ({} bytes zip, ~30.5 MiB uncompressed): {:.3} ms/iter ({} iters, total {:.1} ms)",
+            large_bundle.len(),
+            elapsed_large.as_secs_f64() * 1000.0 / f64::from(iters_large),
+            iters_large,
+            elapsed_large.as_secs_f64() * 1000.0,
+        );
     }
 }

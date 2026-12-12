@@ -517,7 +517,7 @@ pub fn verify_mmr_consistency(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::blake3_hash::blake3_bytes;
+    use crate::hash::blake3_bytes;
 
     #[test]
     fn verifies_akg_mmr_v2_inclusion_and_consistency_proofs() {
