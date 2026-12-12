@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Painel da Catedral — ARKHE OS</title>
+<link rel="stylesheet" href="shared/dashboard-reflow.css">
 <link rel="stylesheet" href="shared/dashboard_a11y_controls.css">
 <style>
   :root {
@@ -246,13 +247,7 @@
     align-items: center;
     gap: 0.5rem;
   }
-  header h1 { font-size: 15px; font-weight: 600; color: var(--gold); letter-spacing: 1px; }
-  header .sub { color: var(--dim); font-size: 11px; }
-  header .stats { margin-left: auto; display: flex; flex-wrap: wrap; gap: 10px 18px; font-size: 11px; color: var(--dim); }
-  header .stats b { color: var(--txt); }
-  main { flex: 1; display: flex; min-height: 0; }
-  #canvas-wrap { flex: 1; min-width: 0; position: relative; }
-  #canvas-wrap canvas { display: block; margin: 0 auto; max-width: 100%; height: auto !important; }
+
   aside {
     display: flex;
     flex-direction: column;
