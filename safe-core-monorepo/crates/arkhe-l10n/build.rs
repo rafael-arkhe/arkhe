@@ -36,7 +36,8 @@ fn main() {
     }
     generated.push_str("];\n\n");
 
-    generated.push_str("pub fn lookup_generated(locale: Locale, key: &str) -> Option<&'static str> {\n");
+    generated
+        .push_str("pub fn lookup_generated(locale: Locale, key: &str) -> Option<&'static str> {\n");
     generated.push_str("    match (locale, key) {\n");
     for (key, value) in &pt_br {
         generated.push_str(&format!(
@@ -134,8 +135,7 @@ fn parse_json_string<I: Iterator<Item = char>>(
                     let hex: String = (0..4)
                         .map(|_| chars.next().expect("incomplete \\u escape"))
                         .collect();
-                    let code = u32::from_str_radix(&hex, 16)
-                        .expect("invalid hex in \\u escape");
+                    let code = u32::from_str_radix(&hex, 16).expect("invalid hex in \\u escape");
                     out.push(char::from_u32(code).expect("invalid unicode scalar"));
                 }
                 other => panic!("arkhe-l10n: unsupported escape '\\{other:?}' in {filename}"),

@@ -512,9 +512,7 @@ impl TdxVerifier {
 /// Enforces the strict production collateral policy on a [`QuoteVerification`],
 /// failing closed whenever `degraded == true` or
 /// `collateral_validity == CollateralValidity::StaleCache`.
-pub fn enforce_strict_collateral(
-    verification: QuoteVerification,
-) -> TeeResult<QuoteVerification> {
+pub fn enforce_strict_collateral(verification: QuoteVerification) -> TeeResult<QuoteVerification> {
     if verification.degraded || verification.collateral_validity == CollateralValidity::StaleCache {
         let validity = match verification.collateral_validity {
             CollateralValidity::Fresh => "fresh",

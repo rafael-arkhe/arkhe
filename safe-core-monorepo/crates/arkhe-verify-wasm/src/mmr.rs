@@ -134,7 +134,7 @@ fn perfect_tree_root(leaf_hashes: &[[u8; BLAKE3_LEN]]) -> [u8; BLAKE3_LEN] {
     let mut level = leaf_hashes.to_vec();
     while level.len() > 1 {
         let mut next = Vec::with_capacity(level.len() / 2);
-        for pair in level.chunks_exact(2) {
+        for pair in level.as_chunks::<2>().0 {
             next.push(mmr_node_hash(&pair[0], &pair[1]));
         }
         level = next;
@@ -194,14 +194,15 @@ pub fn mmr_inclusion_proof_from_leaves(
     let mut level =
         leaf_hashes[mountain_start as usize..mountain_start as usize + mountain_size].to_vec();
     let mut pos = (leaf_index - mountain_start) as usize;
-    let mut proof =
-        Vec::with_capacity(((mountain_height as usize) + peaks.len().saturating_sub(1)) * BLAKE3_LEN);
+    let mut proof = Vec::with_capacity(
+        ((mountain_height as usize) + peaks.len().saturating_sub(1)) * BLAKE3_LEN,
+    );
 
     for _ in 0..mountain_height {
         let sibling_pos = pos ^ 1;
         proof.extend_from_slice(&level[sibling_pos]);
         let mut next = Vec::with_capacity(level.len() / 2);
-        for pair in level.chunks_exact(2) {
+        for pair in level.as_chunks::<2>().0 {
             next.push(mmr_node_hash(&pair[0], &pair[1]));
         }
         level = next;
@@ -241,7 +242,10 @@ pub fn mmr_consistency_proof_from_leaves(
 
     if first_size == second_size {
         return Ok(MmrConsistencyProof {
-            old_peaks_hex: old_peaks.iter().map(|p| crate::encoding::encode_hex(p)).collect(),
+            old_peaks_hex: old_peaks
+                .iter()
+                .map(|p| crate::encoding::encode_hex(p))
+                .collect(),
             right_hashes_hex: Vec::new(),
         });
     }
@@ -263,7 +267,10 @@ pub fn mmr_consistency_proof_from_leaves(
     }
 
     Ok(MmrConsistencyProof {
-        old_peaks_hex: old_peaks.iter().map(|p| crate::encoding::encode_hex(p)).collect(),
+        old_peaks_hex: old_peaks
+            .iter()
+            .map(|p| crate::encoding::encode_hex(p))
+            .collect(),
         right_hashes_hex: right_hashes
             .iter()
             .map(|h| crate::encoding::encode_hex(h))
@@ -314,18 +321,16 @@ pub fn verify_mmr_inclusion_inner(
 
     let mut current = mmr_leaf_hash(leaf);
     let mut pos = leaf_index - mountain_start;
-    let mut chunks = proof.chunks_exact(BLAKE3_LEN);
+    let mut chunks = proof.as_chunks::<BLAKE3_LEN>().0.iter();
 
     for _ in 0..mountain_height {
-        let sibling_slice = chunks.next().ok_or_else(|| {
-            VerifyError::InvalidInclusionProof("prova MMR truncada".to_string())
-        })?;
-        let mut sibling = [0u8; BLAKE3_LEN];
-        sibling.copy_from_slice(sibling_slice);
+        let sibling = chunks
+            .next()
+            .ok_or_else(|| VerifyError::InvalidInclusionProof("prova MMR truncada".to_string()))?;
         if (pos & 1) == 0 {
-            current = mmr_node_hash(&current, &sibling);
+            current = mmr_node_hash(&current, sibling);
         } else {
-            current = mmr_node_hash(&sibling, &current);
+            current = mmr_node_hash(sibling, &current);
         }
         pos >>= 1;
     }
@@ -335,12 +340,10 @@ pub fn verify_mmr_inclusion_inner(
         if i == mountain_idx {
             peaks.push(current);
         } else {
-            let peak_slice = chunks.next().ok_or_else(|| {
+            let peak = chunks.next().ok_or_else(|| {
                 VerifyError::InvalidInclusionProof("prova MMR truncada nos picos".to_string())
             })?;
-            let mut peak = [0u8; BLAKE3_LEN];
-            peak.copy_from_slice(peak_slice);
-            peaks.push(peak);
+            peaks.push(*peak);
         }
     }
 
@@ -530,7 +533,9 @@ mod tests {
         )
         .is_err());
 
-        let cons = mmr.generate_consistency_proof(3).expect("consistency proof");
+        let cons = mmr
+            .generate_consistency_proof(3)
+            .expect("consistency proof");
         let cons_json = serde_json::to_string(&cons).expect("serialize");
         assert!(verify_mmr_consistency_v2_inner(
             &hex::encode(root_3),
@@ -540,7 +545,17 @@ mod tests {
         .is_ok());
 
         // Malformed JSON and forged bounds never panic
-        assert!(verify_mmr_inclusion_v2_inner(&hex::encode(leaves[2]), "not json", &hex::encode(root_7)).is_err());
-        assert!(verify_mmr_consistency_v2_inner(&hex::encode(root_3), &hex::encode(root_7), "not json").is_err());
+        assert!(verify_mmr_inclusion_v2_inner(
+            &hex::encode(leaves[2]),
+            "not json",
+            &hex::encode(root_7)
+        )
+        .is_err());
+        assert!(verify_mmr_consistency_v2_inner(
+            &hex::encode(root_3),
+            &hex::encode(root_7),
+            "not json"
+        )
+        .is_err());
     }
 }

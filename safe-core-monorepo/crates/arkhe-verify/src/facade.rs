@@ -36,11 +36,11 @@
 use arkhe_verify_wasm::encoding::{decode_fixed_hex, decode_hex, encode_hex, PUBLIC_KEY_HEX_LEN};
 use arkhe_verify_wasm::{
     attestation, blake3_bytes, check_witness_quorum_count, count_valid_witnesses, sha256_bytes,
-    verify_blake3_digest, verify_consistency_inner, verify_inclusion_inner,
-    verify_ml_dsa_65_inner, verify_ml_dsa_65_inner_with_context, verify_mmr_consistency_inner,
-    verify_mmr_inclusion_inner, verify_rekor_set_inner, verify_sha256_digest,
-    verify_signature_for_suite_inner, verify_signature_inner, AttestationReport, CryptoSuite,
-    MmrConsistencyProof, RekorSetInput, TrustRoot, VerifyError, WitnessJson,
+    verify_blake3_digest, verify_consistency_inner, verify_inclusion_inner, verify_ml_dsa_65_inner,
+    verify_ml_dsa_65_inner_with_context, verify_mmr_consistency_inner, verify_mmr_inclusion_inner,
+    verify_rekor_set_inner, verify_sha256_digest, verify_signature_for_suite_inner,
+    verify_signature_inner, AttestationReport, CryptoSuite, MmrConsistencyProof, RekorSetInput,
+    TrustRoot, VerifyError, WitnessJson,
 };
 
 use crate::report::{
@@ -68,8 +68,13 @@ pub fn verify_consistency(
     second_root_hex: &str,
     proof: &[u8],
 ) -> ConsistencyReport {
-    let outcome =
-        verify_consistency_inner(first_size, second_size, first_root_hex, second_root_hex, proof);
+    let outcome = verify_consistency_inner(
+        first_size,
+        second_size,
+        first_root_hex,
+        second_root_hex,
+        proof,
+    );
     ConsistencyReport {
         ok: outcome.is_ok(),
         first_size,
@@ -249,13 +254,8 @@ pub fn verify_signature_for_suite(
             .unwrap_or(false),
     };
 
-    let outcome = verify_signature_for_suite_inner(
-        suite,
-        message,
-        signature,
-        public_key_hex,
-        trust_root,
-    );
+    let outcome =
+        verify_signature_for_suite_inner(suite, message, signature, public_key_hex, trust_root);
     SignatureReport {
         ok: outcome.is_ok(),
         public_key_hex: public_key_hex.to_string(),

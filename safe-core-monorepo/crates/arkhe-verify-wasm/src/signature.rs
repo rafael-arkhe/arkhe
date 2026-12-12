@@ -4,7 +4,7 @@ use arkhe_verify_primitives::signature::{
     verify_ed25519_strict, SignatureError, ED25519_SIGNATURE_LEN as PRIMITIVE_SIGNATURE_LEN,
 };
 use fips204::ml_dsa_65;
-use fips204::traits::{SerDes, Verifier as MlDsaVerifier};
+use fips204::traits::{SerDes, Verifier};
 use serde::{Deserialize, Serialize};
 
 use crate::encoding::{decode_fixed_hex, decode_hex, ML_DSA_65_PK_LEN, PUBLIC_KEY_HEX_LEN};
@@ -65,8 +65,8 @@ pub fn verify_ml_dsa_65_with_context(
         .try_into()
         .map_err(|_| VerifyError::InvalidSignature)?;
 
-    let pk = ml_dsa_65::PublicKey::try_from_bytes(pk_arr)
-        .map_err(|_| VerifyError::InvalidPublicKey)?;
+    let pk =
+        ml_dsa_65::PublicKey::try_from_bytes(pk_arr).map_err(|_| VerifyError::InvalidPublicKey)?;
     if pk.verify(message, &sig_arr, context) {
         Ok(())
     } else {

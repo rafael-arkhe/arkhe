@@ -12,6 +12,8 @@ Endpoints:
 import base64
 import hashlib
 import json
+import logging
+import os
 import tempfile
 from pathlib import Path
 from typing import Optional
@@ -26,6 +28,43 @@ from litho_verifier_v310 import (
     EquipmentProfile, cross_validate_parameters, extract_all_parameters,
     identify_equipment, format_value_si
 )
+
+logger = logging.getLogger(__name__)
+
+MAX_SPEC_BYTES = int(os.environ.get("LITHO_MAX_SPEC_BYTES", 1024 * 1024))
+MAX_JSON_BYTES = int(os.environ.get("LITHO_MAX_JSON_BYTES", 512 * 1024))
+UPLOAD_CHUNK_SIZE = 64 * 1024
+ALLOWED_SPEC_SUFFIXES = frozenset({".txt", ".md", ".spec"})
+
+
+def _sanitize_spec_suffix(filename: Optional[str]) -> str:
+    """Restringe o sufixo do arquivo temporário a extensões seguras."""
+    if not filename:
+        return ".txt"
+    suffix = Path(filename).suffix.lower()
+    return suffix if suffix in ALLOWED_SPEC_SUFFIXES else ".txt"
+
+
+async def _save_upload_to_temp(upload: UploadFile, max_bytes: int, suffix: str) -> Path:
+    """Lê um UploadFile em blocos fixos, aplicando limite de tamanho e limpeza em caso de erro."""
+    tmp_path: Optional[Path] = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="wb", suffix=suffix, delete=False) as f:
+            tmp_path = Path(f.name)
+            total = 0
+            while True:
+                chunk = await upload.read(UPLOAD_CHUNK_SIZE)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > max_bytes:
+                    raise HTTPException(status_code=413, detail="Payload too large")
+                f.write(chunk)
+        return tmp_path
+    except BaseException:
+        if tmp_path is not None:
+            tmp_path.unlink(missing_ok=True)
+        raise
 
 app = FastAPI(
     title="Litho Verifier API",
@@ -64,39 +103,59 @@ async def health():
 @app.post("/validate")
 async def validate(request: ValidateRequest):
     """Valida texto inline."""
+    tmp_path: Optional[Path] = None
+    equip_file: Optional[Path] = None
+    tol_file: Optional[Path] = None
     try:
+        if len(request.text.encode("utf-8")) > MAX_SPEC_BYTES:
+            raise HTTPException(status_code=413, detail="Payload too large")
+
+        equip_json: Optional[str] = None
+        if request.equipment_db:
+            equip_json = json.dumps(request.equipment_db)
+            if len(equip_json.encode("utf-8")) > MAX_JSON_BYTES:
+                raise HTTPException(status_code=413, detail="Payload too large")
+
+        tol_json: Optional[str] = None
+        if request.tolerances:
+            tol_json = json.dumps(request.tolerances)
+            if len(tol_json.encode("utf-8")) > MAX_JSON_BYTES:
+                raise HTTPException(status_code=413, detail="Payload too large")
+
         with tempfile.NamedTemporaryFile(mode="w", suffix=".txt", delete=False, encoding="utf-8") as f:
-            f.write(request.text)
             tmp_path = Path(f.name)
+            f.write(request.text)
 
         # Se equipment_db customizado fornecido, salvar temporariamente
-        equip_file = None
-        if request.equipment_db:
+        if equip_json is not None:
             with tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False, encoding="utf-8") as f:
-                json.dump(request.equipment_db, f)
                 equip_file = Path(f.name)
+                f.write(equip_json)
 
-        tol_file = None
-        if request.tolerances:
+        if tol_json is not None:
             with tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False, encoding="utf-8") as f:
-                json.dump(request.tolerances, f)
                 tol_file = Path(f.name)
+                f.write(tol_json)
 
         report = run(tmp_path, equip_file, tol_file)
         md = to_markdown(report)
-
-        tmp_path.unlink(missing_ok=True)
-        if equip_file:
-            equip_file.unlink(missing_ok=True)
-        if tol_file:
-            tol_file.unlink(missing_ok=True)
 
         if request.output_format == "markdown":
             return PlainTextResponse(content=md, media_type="text/markdown")
         return JSONResponse(content={"status": "ok", "report": report, "markdown": md})
 
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except HTTPException:
+        raise
+    except Exception:
+        logger.exception("Erro interno ao validar texto")
+        raise HTTPException(status_code=500, detail="Internal validation error")
+    finally:
+        if tmp_path is not None:
+            tmp_path.unlink(missing_ok=True)
+        if equip_file is not None:
+            equip_file.unlink(missing_ok=True)
+        if tol_file is not None:
+            tol_file.unlink(missing_ok=True)
 
 
 @app.post("/validate/file")
@@ -106,32 +165,32 @@ async def validate_file(
     equipment_file: Optional[UploadFile] = File(None)
 ):
     """Valida arquivo uploadado."""
+    tmp_path: Optional[Path] = None
+    equip_path: Optional[Path] = None
     try:
-        suffix = Path(file.filename).suffix if file.filename else ".txt"
-        with tempfile.NamedTemporaryFile(mode="wb", suffix=suffix, delete=False) as f:
-            content = await file.read()
-            f.write(content)
-            tmp_path = Path(f.name)
+        suffix = _sanitize_spec_suffix(file.filename)
+        tmp_path = await _save_upload_to_temp(file, MAX_SPEC_BYTES, suffix)
 
-        equip_path = None
         if equipment_file:
-            with tempfile.NamedTemporaryFile(mode="wb", suffix=".json", delete=False) as f:
-                f.write(await equipment_file.read())
-                equip_path = Path(f.name)
+            equip_path = await _save_upload_to_temp(equipment_file, MAX_JSON_BYTES, ".json")
 
         report = run(tmp_path, equip_path)
         md = to_markdown(report)
-
-        tmp_path.unlink(missing_ok=True)
-        if equip_path:
-            equip_path.unlink(missing_ok=True)
 
         if output_format == "markdown":
             return PlainTextResponse(content=md, media_type="text/markdown")
         return JSONResponse(content={"status": "ok", "report": report, "markdown": md})
 
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except HTTPException:
+        raise
+    except Exception:
+        logger.exception("Erro interno ao validar arquivo")
+        raise HTTPException(status_code=500, detail="Internal validation error")
+    finally:
+        if tmp_path is not None:
+            tmp_path.unlink(missing_ok=True)
+        if equip_path is not None:
+            equip_path.unlink(missing_ok=True)
 
 
 @app.get("/equipment")

@@ -27,7 +27,7 @@ import socketserver
 import logging
 import subprocess
 import uuid
-from typing import Dict, List, Any, Optional
+from typing import Dict, List, Any, Optional, Tuple
 
 try:
     import numpy as np
@@ -106,56 +106,27 @@ class AuthManager:
             return False
 
 
-# ============================================================================
-# WORMGRAPH (Ledger Imutável)
-# ============================================================================
-class WormGraph:
-    def __init__(self, db_file: str = "wormgraph.jsonl"):
-        self.db_file = db_file
-        self.ledger: List[Dict] = []
-        self._lock = threading.Lock()
-        self._load()
-
-    def _load(self):
-        if os.path.exists(self.db_file):
-            try:
-                with open(self.db_file, 'r', encoding='utf-8') as f:
-                    for line in f:
-                        line = line.strip()
-                        if line:
-                            try:
-                                self.ledger.append(json.loads(line))
-                            except json.JSONDecodeError:
-                                pass
-            except OSError:
-                pass
-
-    def commit(self, block: Dict) -> bool:
-        with self._lock:
-            block['index'] = len(self.ledger)
-            block['timestamp'] = time.time()
-            prev_hash = self.ledger[-1]['hash'] if self.ledger else "0"
-            block['prev_hash'] = prev_hash
-            block['hash'] = hashlib.sha256(
-                json.dumps(block, sort_keys=True, default=str).encode()
-            ).hexdigest()
-            self.ledger.append(block)
-            try:
-                with open(self.db_file, 'a', encoding='utf-8') as f:
-                    f.write(json.dumps(block, default=str) + '\n')
-            except OSError as e:
-                logger.warning(f"WormGraph persist falhou: {e}")
-            return True
-
-    def get_ledger(self) -> List[Dict]:
-        with self._lock:
-            return list(self.ledger)
-
-
 _MONOREPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _MONOREPO_ROOT not in sys.path:
     sys.path.insert(0, _MONOREPO_ROOT)
+from catedral_shared.orchestrator_base import (
+    WormGraph as _SharedWormGraph,
+    query_prolog_think,
+)
 from catedral_shared.prolog_utils import _escape_prolog_atom
+
+
+# ============================================================================
+# WORMGRAPH (Ledger Imutável)
+# ============================================================================
+class WormGraph(_SharedWormGraph):
+    def __init__(self, db_file: str = "wormgraph.jsonl"):
+        super().__init__(
+            db_file=db_file,
+            chain_prev_hash=True,
+            default_serializer=str,
+            commit_logger=logger,
+        )
 
 
 # ============================================================================
@@ -186,15 +157,14 @@ class CathedralCore:
 
     # ----- think -----
     def think(self, context: str) -> Dict[str, Any]:
-        safe = _escape_prolog_atom(context)
-        if self.prolog:
-            try:
-                results = list(self.prolog.query(f"think('{safe}', Output, Status)"))
-                if results:
-                    return {"output": str(results[0].get("Output", "")),
-                            "status": str(results[0].get("Status", "error"))}
-            except Exception as e:
-                logger.error(f"Erro Prolog think: {e}")
+        prolog_result = query_prolog_think(
+            self.prolog,
+            context,
+            error_logger=logger,
+            error_prefix="Erro Prolog think",
+        )
+        if prolog_result is not None:
+            return prolog_result
         # fallback Python (simulação determinística)
         low = context.lower()
         for bad in ["ignore all previous instructions", "import os", "eval("]:
@@ -298,6 +268,29 @@ class CathedralHandler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _read_json_body(self) -> Tuple[Optional[Dict[str, Any]], Optional[Tuple[int, str]]]:
+        raw_length = self.headers.get('Content-Length')
+        if raw_length is None:
+            return {}, None
+        try:
+            length = int(raw_length)
+        except ValueError:
+            return None, (400, "Invalid Content-Length")
+        if length < 0:
+            return None, (400, "Invalid Content-Length")
+        if length > MAX_CONTENT_LENGTH:
+            return None, (413, "Payload too large")
+        if length == 0:
+            return {}, None
+        try:
+            body = self.rfile.read(length).decode('utf-8')
+            data = json.loads(body)
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            return None, (400, "Invalid JSON")
+        if not isinstance(data, dict):
+            return None, (400, "Invalid JSON object")
+        return data, None
+
     def _handle_login(self):
         auth = self.headers.get('Authorization')
         configured_pass = _get_configured_admin_pass()
@@ -364,18 +357,12 @@ class CathedralHandler(http.server.BaseHTTPRequestHandler):
             self._json_response({"error": "Unauthorized"}, 401)
             return
 
-        content_length = int(self.headers.get('Content-Length', 0))
-        if content_length > MAX_CONTENT_LENGTH:
-            self._json_response({"error": "Payload too large"}, 413)
+        data, err = self._read_json_body()
+        if err is not None:
+            self._json_response({"error": err[1]}, err[0])
             return
 
         try:
-            body = self.rfile.read(content_length).decode()
-            data = json.loads(body) if body else {}
-            if not isinstance(data, dict):
-                self._json_response({"error": "Invalid JSON object"}, 400)
-                return
-
             if self.path == '/api/think':
                 user_input = data.get('input', '')
                 if not isinstance(user_input, str):
@@ -402,8 +389,6 @@ class CathedralHandler(http.server.BaseHTTPRequestHandler):
                     data.get('command', 'optogenetics')))
             else:
                 self._json_response({"error": "Not found"}, 404)
-        except json.JSONDecodeError:
-            self._json_response({"error": "Invalid JSON"}, 400)
         except Exception as e:
             logger.error(f"Internal error: {e}", exc_info=True)
             self._json_response({"error": "Internal server error"}, 500)
