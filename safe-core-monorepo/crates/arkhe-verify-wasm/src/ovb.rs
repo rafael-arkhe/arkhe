@@ -13,15 +13,16 @@ use serde::{Deserialize, Serialize};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
-use crate::blake3_hash::{blake3_bytes, blake3_domain, blake3_hex, ct_eq_digest, BLAKE3_LEN};
+use arkhe_pqc_core::{
+    keygen_ml_dsa_65_from_seed, verify_ml_dsa_65, MlDsa65PublicKey, ML_DSA_65_PK_LEN,
+    ML_DSA_65_SIG_LEN,
+};
+
 use crate::cbor::{decode_canonical, encode_canonical, CborValue, MAX_CBOR_PAYLOAD_BYTES};
 use crate::encoding::{decode_fixed_hex, encode_hex};
 use crate::error::VerifyError;
+use crate::hash::{blake3_bytes, blake3_domain, blake3_hex, ct_eq_digest, BLAKE3_LEN};
 use crate::mmr::{compute_mmr_peaks, compute_mmr_root, verify_mmr_consistency};
-use crate::pqc::{
-    deterministic_mldsa65_keypair, deterministic_mldsa65_sign, parse_mldsa65_public_key,
-    verify_mldsa65_inner, ML_DSA_65_PK_LEN, ML_DSA_65_SIG_LEN,
-};
 
 /// Maximum total `.ovb` ZIP archive size accepted (32 MiB).
 pub const MAX_OVB_ARCHIVE_BYTES: usize = 32 * 1024 * 1024;
@@ -679,7 +680,7 @@ pub fn verify_ovb_bundle_inner(bundle_bytes: &[u8]) -> OvbVerificationReport {
 
     let pk_ok = parsed_manifest
         .as_ref()
-        .is_some_and(|m| parse_mldsa65_public_key(&m.signer_public_key).is_ok());
+        .is_some_and(|m| MlDsa65PublicKey::from_bytes(&m.signer_public_key).is_ok());
     p3.push(
         "3.2",
         "Chave pública ML-DSA-65 válida (1952 bytes)",
@@ -721,7 +722,7 @@ pub fn verify_ovb_bundle_inner(bundle_bytes: &[u8]) -> OvbVerificationReport {
 
     let sig_verified = match (&parsed_manifest, sig_bytes, &manifest_msg) {
         (Some(m), Some(sig), Some(msg)) => {
-            verify_mldsa65_inner(msg, sig, &m.signer_public_key).is_ok()
+            verify_ml_dsa_65(&m.signer_public_key, msg, sig, &[]).is_ok()
         }
         _ => false,
     };
@@ -1105,7 +1106,7 @@ pub fn verify_ovb_bundle_inner(bundle_bytes: &[u8]) -> OvbVerificationReport {
                             currency,
                             payload_blake3,
                         );
-                        verify_mldsa65_inner(&msg, sig, pk).map_err(|_| {
+                        verify_ml_dsa_65(pk, &msg, sig, &[]).map_err(|_| {
                             format!("assinatura ML-DSA-65 inválida no recibo {id} ({path})")
                         })?;
 
@@ -1278,7 +1279,9 @@ pub fn build_demo_ovb_bundle(receipt_count: usize, seed: u64) -> Result<Vec<u8>,
         ));
     }
 
-    let (pk_bytes, sk) = deterministic_mldsa65_keypair(seed);
+    let xi = blake3_domain(b"arkhe-mldsa65-keygen/v2", &seed.to_le_bytes());
+    let (pk, sk) = keygen_ml_dsa_65_from_seed(&xi);
+    let pk_bytes = pk.to_bytes();
 
     // Pinned minimal valid WebAssembly module header (\0asm v1) + custom section tag
     let wasm_artifact: Vec<u8> = vec![
@@ -1336,7 +1339,9 @@ pub fn build_demo_ovb_bundle(receipt_count: usize, seed: u64) -> Result<Vec<u8>,
             currency,
             &payload_blake3,
         );
-        let sig = deterministic_mldsa65_sign(&sk, &msg)?;
+        let sig = sk
+            .sign_deterministic(&msg, &[])
+            .map_err(|_| VerifyError::InvalidSignature)?;
 
         let receipt_cbor = encode_canonical(&CborValue::Map(vec![
             (
@@ -1439,7 +1444,9 @@ pub fn build_demo_ovb_bundle(receipt_count: usize, seed: u64) -> Result<Vec<u8>,
         ),
     ]));
 
-    let manifest_sig = deterministic_mldsa65_sign(&sk, &manifest_signing_message(&manifest_cbor))?;
+    let manifest_sig = sk
+        .sign_deterministic(&manifest_signing_message(&manifest_cbor), &[])
+        .map_err(|_| VerifyError::InvalidSignature)?;
 
     let mut cursor = Cursor::new(Vec::new());
     {

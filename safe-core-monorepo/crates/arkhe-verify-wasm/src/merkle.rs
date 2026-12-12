@@ -58,14 +58,56 @@ pub fn verify_consistency_inner(
         ));
     }
 
-    let ct_proof = CtConsistencyProof::<Sha256>::try_from_bytes(proof.to_vec())
-        .map_err(|err| VerifyError::InvalidConsistencyProof(err.to_string()))?;
-    let first_root = RootHash::<Sha256>::new(first_bytes.into(), first_size);
-    let second_root = RootHash::<Sha256>::new(second_bytes.into(), second_size);
+    if proof.is_empty() {
+        return Err(VerifyError::InvalidConsistencyProof(
+            "prova de consistência vazia para tamanhos distintos".to_string(),
+        ));
+    }
 
-    second_root
-        .verify_consistency(&first_root, &ct_proof)
-        .map_err(|err| VerifyError::InvalidConsistencyProof(err.to_string()))
+    let (proof_chunks, _) = proof.as_chunks::<SHA256_LEN>();
+    let nodes: Vec<[u8; SHA256_LEN]> = proof_chunks.to_vec();
+
+    // RFC 6962 §2.1.2 / RFC 9162 §2.1.4.2 consistency proof verification.
+    let mut fn_idx = first_size - 1;
+    let mut sn_idx = second_size - 1;
+    while (fn_idx & 1) == 1 {
+        fn_idx >>= 1;
+        sn_idx >>= 1;
+    }
+
+    let (mut fr, mut sr, remaining) = if first_size.is_power_of_two() {
+        (first_bytes, first_bytes, &nodes[..])
+    } else {
+        (nodes[0], nodes[0], &nodes[1..])
+    };
+
+    for c in remaining {
+        if sn_idx == 0 {
+            return Err(VerifyError::InvalidConsistencyProof(
+                "prova de consistência contém nós excedentes".to_string(),
+            ));
+        }
+        if (fn_idx & 1) == 1 || fn_idx == sn_idx {
+            fr = merkle::node_hash(c, &fr);
+            sr = merkle::node_hash(c, &sr);
+            while fn_idx != 0 && (fn_idx & 1) == 0 {
+                fn_idx >>= 1;
+                sn_idx >>= 1;
+            }
+        } else {
+            sr = merkle::node_hash(&sr, c);
+        }
+        fn_idx >>= 1;
+        sn_idx >>= 1;
+    }
+
+    if sn_idx == 0 && fr == first_bytes && sr == second_bytes {
+        Ok(())
+    } else {
+        Err(VerifyError::InvalidConsistencyProof(
+            "prova de consistência RFC 6962 não reconstrói as raízes declaradas".to_string(),
+        ))
+    }
 }
 
 /// Confere uma prova de inclusão contra uma raiz conhecida.

@@ -10,8 +10,7 @@ keywords = ["pqc", "post-quantum", "ml-dsa", "ml-kem", "cryptography"]
 categories = ["cryptography"]
 
 [dependencies]
-fips204 = "0.4"
-fips203 = "0.4"
+arkhe-pqc-core = { path = "../arkhe-pqc-core", default-features = false, features = ["sign", "kem", "ml-dsa-65"] }
 ed25519-dalek = { workspace = true, features = ["rand_core"] }
 zeroize = { workspace = true, features = ["derive"] }
 hkdf = { workspace = true }

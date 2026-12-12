@@ -249,7 +249,7 @@ fn main() -> ExitCode {
     }
 }
 
-fn run(args: &Args) -> Result<ExitCode> {
+fn run(args: &Args, locale: Locale) -> Result<ExitCode> {
     // O I/O vive aqui, e só aqui: o ficheiro é aberto em streaming para que o
     // pico de memória permaneça constante (`O(1)`) independentemente do tamanho
     // do modelo.
@@ -272,10 +272,9 @@ fn run(args: &Args) -> Result<ExitCode> {
     // fato executaram. Um CLI que imprimisse uma cópia deles poderia divergir da
     // cópia que aplica.
     let limits = SanitizeLimits::default();
-    let sanitize = sanitize_gguf_reader_with_limits(BufReader::new(&mut file), file_len, &limits)
-        .with_context(|| {
-        format!("não foi possível ler o arquivo `{}`", args.file.display())
-    })?;
+    let sanitize =
+        sanitize_gguf_reader_with_limits(BufReader::new(&mut file), file_len, &limits)
+            .with_context(|| format!("não foi possível ler o arquivo `{}`", args.file.display()))?;
     if !sanitize.ok {
         let gates = gate_0_refused_gates(locale);
         print_report(
@@ -326,16 +325,13 @@ fn run(args: &Args) -> Result<ExitCode> {
                 json,
                 &trust_root,
             )
-            .with_context(|| {
-                format!("não foi possível ler o arquivo `{}`", args.file.display())
-            })?;
+            .with_context(|| format!("não foi possível ler o arquivo `{}`", args.file.display()))?;
 
             if report.link.is_none() {
-                let cause = report
-                    .attestation
-                    .error
-                    .clone()
-                    .unwrap_or_else(|| t_for(locale, "verify.err.no_pipeline_cause").to_string());
+                let cause =
+                    report.attestation.error.clone().unwrap_or_else(|| {
+                        t_for(locale, "verify.err.no_pipeline_cause").to_string()
+                    });
                 let path = args
                     .manifest
                     .as_ref()
@@ -641,9 +637,15 @@ const NOT_RUN_AFTER_GATE_0_REASON: &str =
 /// Nenhuma função dos seis é invocada — não é só a ordem da lista, é a ausência
 /// da chamada. Construído aqui em vez de no `run` para que a decisão fique num só
 /// sítio, com o motivo escrito uma vez.
-fn gate_0_refused_gates() -> Vec<Gate> {
-    let not_run =
-        |name: &'static str| Gate::skipped(name, NOT_RUN_AFTER_GATE_0, NOT_RUN_AFTER_GATE_0_REASON);
+fn gate_0_refused_gates(locale: Locale) -> Vec<Gate> {
+    let not_run = |name: &'static str| {
+        Gate::skipped(
+            locale,
+            name,
+            NOT_RUN_AFTER_GATE_0,
+            NOT_RUN_AFTER_GATE_0_REASON,
+        )
+    };
     vec![
         not_run("verify.gate.header"),
         not_run("verify.gate.digest"),

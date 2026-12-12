@@ -299,10 +299,9 @@ dependencies = [
 name = "arkhe-crypto-pqc"
 version = "0.1.0"
 dependencies = [
+ "arkhe-pqc-core",
  "blake3",
  "ed25519-dalek",
- "fips203",
- "fips204",
  "hkdf",
  "rand 0.8.6",
  "sha2 0.10.9",
@@ -327,9 +326,9 @@ name = "arkhe-evidence"
 version = "0.1.0"
 dependencies = [
  "arkhe-core",
+ "arkhe-pqc-core",
  "async-trait",
  "blake3",
- "fips204",
  "hex",
  "serde",
  "serde_json",
@@ -535,6 +534,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "arkhe-pqc-core"
+version = "0.1.0"
+dependencies = [
+ "fips203",
+ "fips204",
+ "thiserror 1.0.69",
+]
+
+[[package]]
 name = "arkhe-prompt-detector"
 version = "0.1.0"
 dependencies = [
@@ -623,7 +631,6 @@ version = "0.1.0"
 dependencies = [
  "arkhe-crypto-pqc",
  "chacha20poly1305",
- "fips203",
  "sha2 0.10.9",
  "thiserror 1.0.69",
 ]
@@ -682,12 +689,11 @@ version = "0.1.0"
 dependencies = [
  "arkhe-l10n",
  "arkhe-mmr",
+ "arkhe-pqc-core",
  "arkhe-verify-primitives",
  "base64 0.22.1",
  "blake3",
  "ed25519-dalek",
- "fips204",
- "getrandom 0.2.17",
  "hex",
  "serde",
  "serde_json",
@@ -719,8 +725,8 @@ dependencies = [
  "arkhe-core",
  "arkhe-evidence",
  "arkhe-mmr",
+ "arkhe-pqc-core",
  "ed25519-dalek",
- "fips204",
  "hex",
  "serde",
  "serde_json",

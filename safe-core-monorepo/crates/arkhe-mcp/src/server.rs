@@ -31,11 +31,11 @@ use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::tool::ToolCallContext;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{
-    CallToolRequestParams, CallToolResult, Implementation, ListToolsResult,
-    PaginatedRequestParams, ServerCapabilities, ServerInfo, Tool,
+    CallToolRequestParams, CallToolResult, Implementation, ListToolsResult, PaginatedRequestParams,
+    ServerCapabilities, ServerInfo, Tool,
 };
 use rmcp::service::RequestContext;
-use rmcp::{tool, tool_router, ErrorData as McpError, RoleServer, ServerHandler};
+use rmcp::{tool, tool_handler, tool_router, ErrorData as McpError, RoleServer, ServerHandler};
 
 use crate::tools::{
     self, AttestationArgs, ConsistencyArgs, InclusionArgs, RekorSetArgs, Sha256Args, SignatureArgs,
@@ -193,10 +193,7 @@ impl ArkheMcp {
         description = "Verifica um signedEntryTimestamp (SET) do Rekor sobre metadados canônicos de entrada \
                        de log contra a raiz de confiança do Arkhe (suporta v1-classic Ed25519 e v2-pqc ML-DSA-65)."
     )]
-    fn arkhe_verify_rekor_set(
-        &self,
-        Parameters(args): Parameters<RekorSetArgs>,
-    ) -> CallToolResult {
+    fn arkhe_verify_rekor_set(&self, Parameters(args): Parameters<RekorSetArgs>) -> CallToolResult {
         into_response(tools::verify_rekor_set(args))
     }
 }
@@ -379,7 +376,10 @@ mod tests {
                 .unwrap_or_default();
             assert!(!pt_desc.is_empty());
             assert!(!en_desc.is_empty());
-            assert_ne!(pt_desc, en_desc, "expected distinct pt-BR and en-US descriptions for {name}");
+            assert_ne!(
+                pt_desc, en_desc,
+                "expected distinct pt-BR and en-US descriptions for {name}"
+            );
         }
     }
 }

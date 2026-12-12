@@ -199,6 +199,9 @@ thiserror = "1"
 tracing = "0.1"
 tracing-subscriber = "0.3"
 
+# Núcleo PQC compartilhado entre safe-core-monorepo e arkhe-monorepo (FIPS 203/204).
+arkhe-pqc-core = { path = "../safe-core-monorepo/crates/arkhe-pqc-core", version = "0.1.0", default-features = false }
+
 # Criptografia PQC verificada formalmente (libcrux).
 # 0.0.10 fecha os adivisórios RUSTSEC-2026-0076/0077/0125 (ml-dsa),
 # RUSTSEC-2026-0074/0207/0208 (sha3) e RUSTSEC-2026-0212 (secrets).

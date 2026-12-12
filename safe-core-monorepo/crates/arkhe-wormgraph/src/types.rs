@@ -7,9 +7,10 @@
 //! cadeia específica.
 
 use arkhe_core::ArkheHash;
-use ed25519_dalek::{Signature as Ed25519Signature, Signer as _, SigningKey, Verifier as _, VerifyingKey};
-use fips204::ml_dsa_65;
-use fips204::traits::{SerDes, Signer as _, Verifier as _};
+use arkhe_pqc_core::{verify_ml_dsa_65, MlDsa65PrivateKey, MlDsa65PublicKey};
+use ed25519_dalek::{
+    Signature as Ed25519Signature, Signer as _, SigningKey, Verifier as _, VerifyingKey,
+};
 use serde::{Deserialize, Serialize};
 
 const NODE_SIGNING_DOMAIN: &[u8] = b"arkhe-wormgraph/node-sign/v1";
@@ -149,8 +150,8 @@ impl Node {
     pub fn sign_ml_dsa_65(
         mut self,
         key_id: impl Into<String>,
-        public_key: &ml_dsa_65::PublicKey,
-        secret_key: &ml_dsa_65::PrivateKey,
+        public_key: &MlDsa65PublicKey,
+        secret_key: &MlDsa65PrivateKey,
     ) -> Result<Self, String> {
         let key_id = key_id.into();
         if key_id.trim().is_empty() {
@@ -158,12 +159,12 @@ impl Node {
         }
         let msg = self.canonical_signing_bytes()?;
         let sig = secret_key
-            .try_sign(&msg, ML_DSA_65_CTX)
+            .sign(&msg, ML_DSA_65_CTX)
             .map_err(|e| format!("falha ao assinar com ML-DSA-65: {e}"))?;
         self.signer = Some(SignerEnvelope {
             key_id,
             algorithm: SignerAlgorithm::MlDsa65,
-            public_key_hex: hex::encode(public_key.clone().into_bytes()),
+            public_key_hex: hex::encode(public_key.to_bytes()),
             signature_hex: hex::encode(sig),
         });
         Ok(self)
@@ -178,8 +179,8 @@ impl Node {
             return Err("key_id vazio no envelope de assinatura".to_string());
         }
         let msg = self.canonical_signing_bytes()?;
-        let pk_bytes =
-            hex::decode(&env.public_key_hex).map_err(|e| format!("public_key_hex inválido: {e}"))?;
+        let pk_bytes = hex::decode(&env.public_key_hex)
+            .map_err(|e| format!("public_key_hex inválido: {e}"))?;
         let sig_bytes =
             hex::decode(&env.signature_hex).map_err(|e| format!("signature_hex inválido: {e}"))?;
 
@@ -198,19 +199,8 @@ impl Node {
                     .map_err(|e| format!("assinatura Ed25519 inválida: {e}"))
             }
             SignerAlgorithm::MlDsa65 => {
-                let pk_arr: [u8; ml_dsa_65::PK_LEN] = pk_bytes
-                    .try_into()
-                    .map_err(|_| "chave pública ML-DSA-65 com comprimento inválido".to_string())?;
-                let sig_arr: [u8; ml_dsa_65::SIG_LEN] = sig_bytes
-                    .try_into()
-                    .map_err(|_| "assinatura ML-DSA-65 com comprimento inválido".to_string())?;
-                let pk = ml_dsa_65::PublicKey::try_from_bytes(pk_arr)
-                    .map_err(|e| format!("chave pública ML-DSA-65 inválida: {e}"))?;
-                if pk.verify(&msg, &sig_arr, ML_DSA_65_CTX) {
-                    Ok(())
-                } else {
-                    Err("assinatura ML-DSA-65 inválida".to_string())
-                }
+                verify_ml_dsa_65(&pk_bytes, &msg, &sig_bytes, ML_DSA_65_CTX)
+                    .map_err(|e| format!("assinatura ML-DSA-65 inválida: {e}"))
             }
         }
     }
@@ -374,7 +364,7 @@ mod tests {
 
     #[test]
     fn node_ml_dsa_65_signer_verifies_and_rejects_tampering() {
-        let (pk, sk) = ml_dsa_65::try_keygen().expect("keygen");
+        let (pk, sk) = arkhe_pqc_core::generate_ml_dsa_65_keypair().expect("keygen");
         let mut node = Node::new("pqc-1", "attestation", 1_700_000_000_000)
             .with_payload(serde_json::json!({ "ok": true }))
             .sign_ml_dsa_65("did:arkhe:pqc-witness", &pk, &sk)

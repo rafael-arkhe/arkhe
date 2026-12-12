@@ -18,9 +18,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use arkhe_core::ArkheHash;
+use arkhe_pqc_core::{generate_ml_dsa_65_keypair, verify_ml_dsa_65, MlDsa65PrivateKey};
 use async_trait::async_trait;
-use fips204::ml_dsa_65;
-use fips204::traits::{SerDes, Signer, Verifier};
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader as TokioBufReader};
 use tokio::net::{UnixListener, UnixStream};
@@ -83,29 +82,18 @@ impl SignedCheckpoint {
     pub fn verify_signature(&self) -> Result<(), EvidenceClientError> {
         let pk_bytes = hex::decode(&self.public_key_hex)
             .map_err(|e| EvidenceClientError::Crypto(format!("invalid public key hex: {e}")))?;
-        let pk_arr: [u8; ml_dsa_65::PK_LEN] = pk_bytes.try_into().map_err(|_| {
-            EvidenceClientError::Crypto("invalid ML-DSA-65 public key length".to_string())
-        })?;
-        let pk = ml_dsa_65::PublicKey::try_from_bytes(pk_arr)
-            .map_err(|e| EvidenceClientError::Crypto(format!("invalid ML-DSA-65 public key: {e}")))?;
-
         let sig_bytes = hex::decode(&self.signature_hex)
             .map_err(|e| EvidenceClientError::Crypto(format!("invalid signature hex: {e}")))?;
-        let sig_arr: [u8; ml_dsa_65::SIG_LEN] = sig_bytes.try_into().map_err(|_| {
-            EvidenceClientError::Crypto("invalid ML-DSA-65 signature length".to_string())
-        })?;
 
         let mmr_root = decode_32(&self.mmr_root_hex)?;
         let latest_hash = decode_32(&self.latest_record_hash_hex)?;
         let msg = Self::signing_bytes(self.tree_size, &mmr_root, &latest_hash, self.timestamp);
 
-        if pk.verify(&msg, &sig_arr, ML_DSA_65_CTX) {
-            Ok(())
-        } else {
-            Err(EvidenceClientError::Crypto(
-                "ML-DSA-65 checkpoint signature verification failed".to_string(),
+        verify_ml_dsa_65(&pk_bytes, &msg, &sig_bytes, ML_DSA_65_CTX).map_err(|e| {
+            EvidenceClientError::Crypto(format!(
+                "ML-DSA-65 checkpoint signature verification failed: {e}"
             ))
-        }
+        })
     }
 }
 
@@ -158,7 +146,8 @@ impl EvidentialAnchor for MemoryWitnessAnchor {
                     checkpoint.tree_size, prev.tree_size
                 )));
             }
-            if checkpoint.tree_size == prev.tree_size && checkpoint.mmr_root_hex != prev.mmr_root_hex
+            if checkpoint.tree_size == prev.tree_size
+                && checkpoint.mmr_root_hex != prev.mmr_root_hex
             {
                 return Err(EvidenceClientError::AnchorMismatch(
                     "equivocation detected: different MMR root for same tree_size".to_string(),
@@ -228,7 +217,8 @@ impl EvidentialAnchor for FileWitnessAnchor {
                     checkpoint.tree_size, prev.tree_size
                 )));
             }
-            if checkpoint.tree_size == prev.tree_size && checkpoint.mmr_root_hex != prev.mmr_root_hex
+            if checkpoint.tree_size == prev.tree_size
+                && checkpoint.mmr_root_hex != prev.mmr_root_hex
             {
                 return Err(EvidenceClientError::AnchorMismatch(
                     "equivocation detected in external anchor".to_string(),
@@ -335,7 +325,7 @@ struct DaemonState {
     records: Vec<EvidenceRecord>,
     mmr: Blake3Mmr,
     public_key_hex: String,
-    signing_key: ml_dsa_65::PrivateKey,
+    signing_key: MlDsa65PrivateKey,
     latest_checkpoint: Option<SignedCheckpoint>,
     anchor_every: u64,
 }
@@ -375,9 +365,9 @@ impl EvidentialDaemon {
             EvidenceRecord::verify_slice(&records)?;
         }
 
-        let (pk, sk) = ml_dsa_65::try_keygen()
+        let (pk, sk) = generate_ml_dsa_65_keypair()
             .map_err(|e| EvidenceClientError::Crypto(format!("ML-DSA-65 keygen failed: {e}")))?;
-        let public_key_hex = hex::encode(pk.into_bytes());
+        let public_key_hex = hex::encode(pk.to_bytes());
 
         Ok(Self {
             state: Arc::new(Mutex::new(DaemonState {
@@ -424,7 +414,7 @@ impl EvidentialDaemon {
 
                 let msg =
                     SignedCheckpoint::signing_bytes(tree_size, &mmr_root, &record.hash, timestamp);
-                let sig = match state.signing_key.try_sign(&msg, ML_DSA_65_CTX) {
+                let sig = match state.signing_key.sign(&msg, ML_DSA_65_CTX) {
                     Ok(s) => s,
                     Err(e) => return DaemonResponse::Err(format!("ML-DSA-65 sign failed: {e}")),
                 };
@@ -538,7 +528,10 @@ fn append_wal_line(path: &Path, line: &str) -> Result<(), std::io::Error> {
     Ok(())
 }
 
-async fn handle_connection(daemon: Arc<EvidentialDaemon>, stream: UnixStream) -> std::io::Result<()> {
+async fn handle_connection(
+    daemon: Arc<EvidentialDaemon>,
+    stream: UnixStream,
+) -> std::io::Result<()> {
     let (read_half, mut write_half) = stream.into_split();
     let mut reader = TokioBufReader::new(read_half);
     let mut line = String::new();
@@ -644,7 +637,10 @@ impl EvidentialClient for UnixEvidentialClient {
         payload: Vec<u8>,
         timestamp: u64,
     ) -> Result<EvidentialReceipt, EvidenceClientError> {
-        match self.rpc(DaemonRequest::Append { payload, timestamp }).await? {
+        match self
+            .rpc(DaemonRequest::Append { payload, timestamp })
+            .await?
+        {
             DaemonResponse::Receipt(r) => Ok(r),
             DaemonResponse::Err(e) => Err(EvidenceClientError::Rejected(e)),
             _ => Err(EvidenceClientError::Rejected(

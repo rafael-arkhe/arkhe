@@ -15,8 +15,8 @@ arkhe-mmr = { path = "../arkhe-mmr" }
 # `WormGraph` — que carrega essa assincronia. Ver a nota de modelo em
 # `src/evidence.rs`.
 arkhe-evidence = { path = "../arkhe-evidence" }
+arkhe-pqc-core = { path = "../arkhe-pqc-core", default-features = false, features = ["sign", "ml-dsa-65"] }
 ed25519-dalek = { workspace = true }
-fips204 = "0.4"
 hex = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

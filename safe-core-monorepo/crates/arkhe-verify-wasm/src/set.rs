@@ -96,11 +96,10 @@ pub fn verify_rekor_set_inner(
 mod tests {
     use super::*;
     use crate::encoding::encode_hex;
+    use arkhe_pqc_core::keygen_ml_dsa_65_from_seed;
     use base64::engine::general_purpose::STANDARD;
     use base64::Engine;
     use ed25519_dalek::{Signer, SigningKey};
-    use fips204::ml_dsa_65;
-    use fips204::traits::{KeyGen, SerDes, Signer as PqcSigner};
 
     #[test]
     fn canonical_payload_has_exact_sorted_keys() {
@@ -139,12 +138,12 @@ mod tests {
 
     #[test]
     fn verifies_valid_v2_pqc_rekor_set() {
-        let (pk, sk) = ml_dsa_65::KG::keygen_from_seed(&[9u8; 32]);
-        let pk_hex = encode_hex(&pk.into_bytes());
+        let (pk, sk) = keygen_ml_dsa_65_from_seed(&[9u8; 32]);
+        let pk_hex = encode_hex(&pk.to_bytes());
         let trust_root = TrustRoot::parse(&format!("[\"{pk_hex}\"]")).expect("trust root");
 
         let payload = canonical_rekor_set_payload("aGVsbG8=", 1_700_000_001, "pqc1", 9).expect("c");
-        let sig = sk.try_sign_with_seed(&[3u8; 32], &payload, &[]).expect("sign");
+        let sig = sk.sign_deterministic(&payload, &[]).expect("sign");
 
         let input = RekorSetInput {
             body: "aGVsbG8=".to_string(),
