@@ -9,6 +9,9 @@ repository.workspace = true
 
 [features]
 default = []
+# Deprecated read-only compatibility verifier for historical `arkhe-mmr/root/v1` checkpoints.
+# Scheduled for removal on 2027-06-30.
+legacy-mmr-v1 = []
 # Simulador explícito apenas para desenvolvimento local e testes — proibido em builds de produção.
 local-dev-simulator = []
 

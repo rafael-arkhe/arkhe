@@ -55,8 +55,16 @@ RUSTFLAGS="-D warnings" cargo test --workspace --no-fail-fast
 cd arkhe-monorepo
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
+cargo nextest run --workspace --profile ci --no-fail-fast
+# Execução fatiada (paridade com os 4 shards do CI):
+cargo nextest run --workspace --profile ci --partition hash:1/4 --no-fail-fast
+# Alternativa padrão via cargo test:
 cargo test --workspace --no-fail-fast
+# Crates criptográficos auditados (também cobertos por arkhe-crypto-tests.yml):
+cargo test -p arkhe-vss -p arkhe-pacts -p arkhe-stark -p arkhe-crypto
 ```
+
+Nota: `packages/arkhe-ia-dtn` e `packages/arkhe-core` permanecem excluídos de `arkhe-monorepo/Cargo.toml` e não entram nos testes de workspace.
 
 ### `git blame` para Commits de Formatação de Baseline
 
@@ -102,6 +110,7 @@ cd arkhe-ui
 npm ci
 npm run lint
 npm run format:check
+npm run build:wasm
 npm run typecheck
 npx vitest run --coverage
 npm run build-storybook
@@ -115,25 +124,42 @@ cd arkhe-ui
 npm run format
 ```
 
-Nota: `npm run typecheck` valida tanto `arkhe-ui/tsconfig.json` quanto `arkhe-ui/tsconfig.node.json`. A verificação de `tsconfig.json` exige o artefato `pkg-web` de `arkhe-verify-wasm` compilado a partir de `safe-core-monorepo` (veja `.github/workflows/arkhe-ui-ci.yml`).
+Nota: `npm run typecheck` valida tanto `arkhe-ui/tsconfig.json` quanto `arkhe-ui/tsconfig.node.json`. A verificação de `tsconfig.json` exige o artefato `pkg-web` de `arkhe-verify-wasm` compilado a partir de `safe-core-monorepo` via `npm run build:wasm` (veja `.github/workflows/arkhe-ui-ci.yml`).
 
-### Testes Rust do Tauri (`arkhe-ui/src-tauri`)
+### Testes Rust do Casco Tauri (`arkhe-ui/src-tauri`)
 
-O job `tauri-tests` em `.github/workflows/arkhe-ui-ci.yml` executa a suíte de testes Rust do casco Tauri. No Linux, instale primeiro as dependências nativas do Tauri (`libwebkit2gtk-4.1-dev`, `libgtk-3-dev`, `libayatana-appindicator3-dev`, `librsvg2-dev` e `patchelf`):
+O job paralelo `tauri-tests` em `.github/workflows/arkhe-ui-ci.yml` executa todos os 19 testes Rust do casco desktop (despacho IPC e configuração de relays). No Linux, instale antes as bibliotecas de desenvolvimento do GTK/WebKit2GTK:
 
 ```bash
+sudo apt-get update && sudo apt-get install -y \
+  libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev pkg-config
 cd arkhe-ui/src-tauri
-cargo test
+cargo test --no-fail-fast
 ```
 
 ## Contratos Solidity (`arkhe-allo`)
 
-Workflow de CI: `.github/workflows/arkhe-allo.yml` (acionado em alterações de `arkhe-allo/**`). Requer Foundry (`forge`) e os contratos OpenZeppelin 5.x em `arkhe-allo/lib/@openzeppelin/contracts` (mapeados em `arkhe-allo/foundry.toml`):
+Workflows de CI: `.github/workflows/arkhe-allo.yml` (acionado diretamente em alterações de `arkhe-allo/**`) e `.github/workflows/arkhe-allo-foundry.yml` (despachado por `.github/workflows/monorepo-ci.yml`, incluindo verificação de `.gas-snapshot`). Requer Foundry (`forge`) e os contratos OpenZeppelin 5.x em `arkhe-allo/lib/@openzeppelin/contracts` (mapeados em `arkhe-allo/foundry.toml`):
 
 ```bash
 cd arkhe-allo
 forge build
 forge test -vvv
+forge snapshot --check
+```
+
+### Testes Rust do Tauri (`arkhe-ui/src-tauri`)
+
+O job paralelo `tauri-tests` em `.github/workflows/arkhe-ui-ci.yml` executa os testes Rust do aplicativo desktop Tauri v2. No Linux, instale as bibliotecas de sistema antes de executar `cargo test`:
+
+```bash
+sudo apt-get update && sudo apt-get install -y \
+  libwebkit2gtk-4.1-dev \
+  libgtk-3-dev \
+  libayatana-appindicator3-dev \
+  librsvg2-dev
+cd arkhe-ui/src-tauri
+cargo test
 ```
 
 ## Guardrails de Python (`arkhe-test/`, `tools/scripts/`)
@@ -222,7 +248,7 @@ cargo build --locked --manifest-path loader/Cargo.toml --bin release
 
 ## Despachante Unificado de CI do Monorepo (`.github/workflows/monorepo-ci.yml`)
 
-Todos os pull requests e pushes para `main` são roteados por `.github/workflows/monorepo-ci.yml` para workflows reutilizáveis de componentes sob `.github/workflows/` e agregados pelo único job obrigatório `ci-gate`. Não coloque arquivos de workflow fora da pasta raiz `.github/workflows/`.
+Todos os pull requests e pushes para `main` são roteados por `.github/workflows/monorepo-ci.yml` para workflows reutilizáveis de componentes sob `.github/workflows/` e agregados pelo único job obrigatório `ci-gate`. Além disso, um gatilho noturno (`schedule` diário às `03:00 UTC`) executa todos os componentes com todas as flags ativas para detectar regressões entre subsistemas. Não coloque arquivos de workflow fora da pasta raiz `.github/workflows/`.
 
 ### 1. Higiene do Workspace e Workflows Somente na Raiz (`workspace-hygiene`)
 
@@ -318,7 +344,26 @@ for program in governance_consensus policy_evaluation; do
 done
 ```
 
-### 7. Workspace Rust Raiz (`root-rust`)
+### 7. Testes Completos do Workspace `arkhe-monorepo` (`arkhe-monorepo-tests`)
+
+Workflow de CI: `.github/workflows/arkhe-monorepo-tests.yml` (`working-directory: arkhe-monorepo`). Executa todos os 56 crates ativos do workspace (mantendo `packages/arkhe-ia-dtn` e `packages/arkhe-core` excluídos conforme `arkhe-monorepo/Cargo.toml`).
+
+```bash
+cd arkhe-monorepo
+cargo test --workspace --no-fail-fast
+```
+
+### 8. Contratos Solidity `arkhe-allo` com Foundry (`arkhe-allo`)
+
+Workflow de CI: `.github/workflows/arkhe-allo-foundry.yml` (`working-directory: arkhe-allo`, `solc 0.8.24` configurado em `arkhe-allo/foundry.toml`).
+
+```bash
+cd arkhe-allo
+forge build
+forge test -vvv
+```
+
+### 9. Workspace Rust Raiz (`root-rust`)
 
 Workflow de CI: `.github/workflows/root-rust-tests.yml` (6 membros de workspace no `Cargo.toml` raiz).
 
@@ -326,7 +371,7 @@ Workflow de CI: `.github/workflows/root-rust-tests.yml` (6 membros de workspace 
 cargo test --workspace --no-fail-fast
 ```
 
-### 8. Suíte de Testes ARKHE (`arkhe-test`)
+### 10. Suíte de Testes ARKHE (`arkhe-test`)
 
 Workflow de CI: `.github/workflows/arkhe-test.yml` (`working-directory: arkhe-test`, configurado por `arkhe-test/pytest.ini`).
 
@@ -336,44 +381,72 @@ pip install pytest
 python -m pytest
 ```
 
-### 9. Testes Python Raiz (`root-python`)
+### 11. Testes Python Raiz (`root-python`)
 
-Workflow de CI: `.github/workflows/root-python-tests.yml` (dependências centrais de `pyproject.toml`).
+Workflow de CI: `.github/workflows/root-python-tests.yml` (dependências centrais de `pyproject.toml`, descoberta automática de `tests/test_*.py` em paralelo com `pytest-xdist`).
 
 Verificação rápida bloqueante em pull requests (`core-tests`):
 
 ```bash
 pip install "numpy>=1.24" "pyyaml>=6.0" pytest
 python -m pytest \
-  tests/test_arkhe_stack.py \
-  tests/test_cathedral_auto_canon.py \
-  tests/test_cathedral_universal_arch_1093.py \
-  tests/test_cathedral_windows.py \
-  tests/test_memory_hierarchy_cathedral.py \
-  tests/test_noetic_resonance.py \
-  tests/test_orchestrator_v5.py \
-  tests/test_orchestrator_v5_1.py \
-  tests/test_post_cathedral_internet.py \
-  tests/test_rsi_autonomous_1092.py \
-  tests/test_substrate_1077_goose_mcp.py \
-  tests/test_substrate_1078_antigravity_mcp.py \
-  tests/test_universal_mind.py \
-  tests/test_vector_theosis_1091_1.py
+  --ignore=tests/test_arkhe_rsi_jax.py \
+  --ignore=tests/test_cathedral_integration_full.py \
+  --ignore=tests/test_dkes_ntt.py \
+  --ignore=tests/test_plastic_zkagi_v5.py \
+  --ignore=tests/test_wormgraph_50.py \
+  --ignore=tests/test_zkagi_pipeline.py
 ```
 
-Verificação completa agendada / `main` (`optional-ml-tests`, bloqueante em `push` para `main`, `schedule` noturno e `workflow_dispatch`; código de saída `5` indica pulo via `pytest.importorskip`):
+Verificação completa agendada / `main` (`optional-ml-tests`, em modo *fail-closed* em `push` para `main`, `schedule` noturno e `workflow_dispatch`; código de saída `5` indica que todos os testes da suíte foram pulados via `pytest.importorskip`):
 
 ```bash
-python -m pytest \
+for suite in \
   tests/test_arkhe_rsi_jax.py \
   tests/test_cathedral_integration_full.py \
   tests/test_dkes_ntt.py \
   tests/test_plastic_zkagi_v5.py \
   tests/test_wormgraph_50.py \
-  tests/test_zkagi_pipeline.py
+  tests/test_zkagi_pipeline.py; do
+  python -m pytest "$suite"
+  rc=$?
+  if [[ "$rc" -ne 0 && "$rc" -ne 5 ]]; then
+    exit "$rc"
+  fi
+done
 ```
 
-### 10. Interface Web (`arkhe-ui`)
+- **Triagem de legado da Fase 1 (`legacy-triage`)**: executa em paralelo os arquivos listados em `.github/root-python-phase1-triage.txt` e publica JUnit XML. Ao corrigir um arquivo, remova-o de `.github/root-python-phase1-triage.txt`; ao colocá-lo em quarentena, mova-o para `tests/quarantine/` e remova a entrada correspondente. Critério de saída da Fase 1: zerar `.github/root-python-phase1-triage.txt` em até 14 dias / 2 sprints e promover para a Fase 2.
+
+### 10. Workspace Completo `arkhe-monorepo` com `cargo-nextest` (`arkhe-monorepo-tests`)
+
+Workflow de CI: `.github/workflows/arkhe-monorepo-tests.yml` (configuração JUnit em `arkhe-monorepo/.config/nextest.toml`). Executa os crates ativos do workspace em 4 shards paralelos (`--partition hash:i/4`) com artefatos JUnit XML distintos por shard (`nextest-junit-shard-1..4`).
+
+```bash
+cd arkhe-monorepo
+cargo nextest run --workspace \
+  --exclude arkhe-epistemic \
+  --exclude arkhe-gpu \
+  --exclude arkhe-lean-bridge \
+  --exclude arkhe-orchestrator-gate \
+  --exclude arkhe-safe-manifold \
+  --profile ci --no-fail-fast
+```
+
+Na Fase 1, os crates saudáveis bloqueiam imediatamente em `ci-gate`, enquanto os 5 crates com falhas pré-existentes (`arkhe-epistemic`, `arkhe-gpu`, `arkhe-lean-bridge`, `arkhe-orchestrator-gate`, `arkhe-safe-manifold`) rodam no job de triagem `nextest-phase1-triage` com artefato `nextest-junit-phase1-triage`. Critério de saída da Fase 1: 0 falhas por 5 execuções noturnas consecutivas (ou isolamento explícito dos testes Lean) em até 14 dias / 2 sprints para ativar `enforce_triage: true` (Fase 2).
+
+### 11. Contratos Foundry (`arkhe-allo-foundry`)
+
+Workflow de CI: `.github/workflows/arkhe-allo-foundry.yml` (`working-directory: arkhe-allo`). Executa todas as 8 suítes Foundry (42 testes) e valida regressões de gás contra `arkhe-allo/.gas-snapshot`, mantendo `solc = "0.8.24"` e `auto_detect_solc = false` em `arkhe-allo/foundry.toml`.
+
+```bash
+cd arkhe-allo
+forge build
+forge test -vvv
+forge snapshot --check
+```
+
+### 12. Interface Web (`arkhe-ui`)
 
 Workflow de CI: `.github/workflows/arkhe-ui-ci.yml`.
 
@@ -396,4 +469,17 @@ Verificação visual dedicada (`chromatic`, executada após `verify`, pula sem e
 ```bash
 cd arkhe-ui
 CHROMATIC_PROJECT_TOKEN="$CHROMATIC_TOKEN" npx chromatic
+```
+
+## Auditoria de Cadeia de Suprimentos de CI (`.github/workflows/**`)
+
+Todas as referências externas `uses:` em `.github/workflows/**` devem estar fixadas em SHAs de commit de 40 caracteres hexadecimais (com comentário da versão), sem pipes remotos não verificados (`curl | sh`) nem `git clone` não fixado em etapas shell.
+
+Workflows de CI: `.github/workflows/ci-supply-chain-guard.yml` e `.github/workflows/reusable-ci-supply-chain-guard.yml`.
+
+Execute a verificação localmente na raiz do repositório:
+
+```bash
+python3 tools/scripts/ci_supply_chain_guard.py --repo-root .
+zizmor --offline .github/workflows
 ```

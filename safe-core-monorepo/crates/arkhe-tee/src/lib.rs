@@ -59,7 +59,10 @@ pub use rtmr::{
     agent_artifact_digest, extend_digest, RtmrBackend, RtmrExtension, RTMR_COUNT, RTMR_DIGEST_LEN,
 };
 pub use types::{Digest32, Digest48, ReportData64};
-pub use verifier::{select_collateral, CollateralDecision, QuoteVerification, TdxVerifier};
+pub use verifier::{
+    enforce_strict_collateral, select_collateral, CollateralDecision, QuoteVerification,
+    TdxVerifier,
+};
 
 /// Microseconds since the Unix epoch, or `0` if the system clock is set before
 /// 1970.

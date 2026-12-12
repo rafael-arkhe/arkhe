@@ -235,7 +235,6 @@ dependencies = [
  "arkhe-geometric-verifier",
  "arkhe-inference",
  "arkhe-orcid",
- "arkhe-reflector-agent",
  "arkhe-session-evaluator",
  "async-trait",
  "chrono",
@@ -266,7 +265,6 @@ dependencies = [
  "chrono",
  "serde",
  "serde_json",
- "tracing",
  "uuid 1.23.4",
 ]
 
@@ -290,10 +288,8 @@ dependencies = [
  "chrono",
  "hex",
  "serde",
- "serde_json",
  "thiserror 1.0.69",
  "tokio",
- "tracing",
 ]
 
 [[package]]
@@ -395,7 +391,6 @@ name = "arkhe-governance"
 version = "0.1.0"
 dependencies = [
  "arkhe-core",
- "arkhe-identity",
  "chrono",
  "serde",
  "serde_json",
@@ -406,33 +401,27 @@ dependencies = [
 name = "arkhe-hallucination"
 version = "0.1.0"
 dependencies = [
- "arkhe-core",
  "serde",
- "tracing",
 ]
 
 [[package]]
 name = "arkhe-health-check"
 version = "0.1.0"
 dependencies = [
- "arkhe-core",
  "chrono",
  "serde",
  "serde_json",
  "thiserror 1.0.69",
  "tokio",
- "tracing",
 ]
 
 [[package]]
 name = "arkhe-identity"
 version = "0.1.0"
 dependencies = [
- "arkhe-core",
  "blake3",
  "bs58",
  "ed25519-dalek",
- "hex",
  "postcard",
  "serde",
  "serde-big-array",
@@ -460,7 +449,6 @@ dependencies = [
  "thiserror 1.0.69",
  "tokio",
  "tracing",
- "uuid 1.23.4",
 ]
 
 [[package]]
@@ -497,16 +485,8 @@ dependencies = [
 name = "arkhe-memory"
 version = "0.1.0"
 dependencies = [
- "arkhe-core",
- "chrono",
- "dashmap",
  "rmp-serde",
- "serde",
- "serde_json",
  "sled",
- "thiserror 1.0.69",
- "tracing",
- "uuid 1.23.4",
 ]
 
 [[package]]
@@ -560,36 +540,22 @@ dependencies = [
 [[package]]
 name = "arkhe-pea"
 version = "0.1.0"
-dependencies = [
- "arkhe-core",
- "arkhe-governance",
- "arkhe-identity",
- "async-trait",
- "serde",
- "thiserror 1.0.69",
- "tokio",
- "tracing",
-]
 
 [[package]]
 name = "arkhe-prompt-detector"
 version = "0.1.0"
 dependencies = [
- "arkhe-core",
  "regex",
  "serde",
- "tracing",
 ]
 
 [[package]]
 name = "arkhe-rate-limit"
 version = "0.1.0"
 dependencies = [
- "arkhe-core",
  "chrono",
  "dashmap",
  "serde",
- "thiserror 1.0.69",
  "tokio",
 ]
 
@@ -642,16 +608,13 @@ dependencies = [
 name = "arkhe-session-evaluator"
 version = "0.1.0"
 dependencies = [
- "arkhe-core",
  "chrono",
  "regex",
  "serde",
  "serde_json",
  "strsim 0.11.1",
- "thiserror 1.0.69",
  "tokio",
  "tracing",
- "uuid 1.23.4",
 ]
 
 [[package]]

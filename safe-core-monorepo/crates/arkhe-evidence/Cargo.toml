@@ -7,12 +7,15 @@ description = "Fachada operacional compatível reexportando exclusivamente arkhe
 license.workspace = true
 repository.workspace = true
 
-[dependencies]
-arkhe-evidence-client = { path = "../arkhe-evidence-client", version = "0.1.0" }
-
 [features]
 default = []
+# Deprecated read-only compatibility verifier for historical `arkhe-mmr/root/v1` checkpoints.
+# Scheduled for removal on 2027-06-30.
+legacy-mmr-v1 = ["arkhe-evidence-client/legacy-mmr-v1"]
 local-dev-simulator = ["arkhe-evidence-client/local-dev-simulator"]
+
+[dependencies]
+arkhe-evidence-client = { path = "../arkhe-evidence-client", version = "0.1.0" }
 
 [lints]
 workspace = true
