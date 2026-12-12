@@ -2,6 +2,8 @@ name: Root Python Tests
 
 on:
   workflow_call:
+  schedule:
+    - cron: "0 3 * * *"
   workflow_dispatch:
 
 concurrency:
@@ -57,9 +59,12 @@ jobs:
 
   optional-ml-tests:
     name: Optional ML suites (${{ matrix.suite }})
+    if: >-
+      github.event_name == 'schedule' ||
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    continue-on-error: true
     strategy:
       fail-fast: false
       matrix:
@@ -91,7 +96,7 @@ jobs:
           python -m pip install --upgrade pip
           pip install "numpy>=1.24" "pyyaml>=6.0" pytest
 
-      - name: Run optional ML suite (non-blocking)
+      - name: Run optional ML suite
         run: |
           set +e
           python -m pytest "${{ matrix.suite }}"
