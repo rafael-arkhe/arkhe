@@ -40,6 +40,7 @@ import {
 } from './sample-fixtures';
 import {
   type AttestationReport,
+  classifyOvbFailure,
   loadVerify,
   type OvbPhaseReport,
   type OvbVerificationReport,
@@ -81,6 +82,10 @@ function phaseDisplayLabel(
 ): string {
   if (phase.key === 'afir_receipts' && receiptCount > 0) {
     return catalog.app.ovb.phaseAfirReceipts(receiptCount);
+  }
+  const phases = catalog.app.ovb.phases as Record<string, string>;
+  if (Object.hasOwn(phases, phase.key)) {
+    return phases[phase.key];
   }
   return phase.label;
 }
