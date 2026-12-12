@@ -8,6 +8,7 @@
 import type { MessageCatalog } from './types';
 
 export const EN: MessageCatalog = {
+  documentTitle: 'Arkhe — Attestation verification',
   shell: {
     brand: 'ARKHE // OS',
     modeToggle: {
@@ -68,6 +69,11 @@ export const EN: MessageCatalog = {
     },
   },
   app: {
+    documentTitles: {
+      ovb: 'Offline Verification (.ovb) — Arkhe',
+      legacy: 'Legacy JSON attestation — Arkhe',
+      error: 'Unexpected error — Arkhe',
+    },
     shell: {
       runtimeBrowser: 'WebAssembly Engine',
       runtimeDesktop: 'Desktop app',
@@ -263,15 +269,18 @@ export const EN: MessageCatalog = {
       reloadButton: 'Reload application',
     },
     ovb: {
+      skipToMain: 'Skip to main content',
       navAriaLabel: 'Verification modes',
       topbarShieldTitle: 'Offline cryptographic verification',
       navVerifier: 'Offline Verifier',
+      navTamperLab: 'Tamper Lab',
+      navLegacyJson: 'Legacy JSON',
       navSwitchMode: 'Switch Mode',
       title: 'Arkhe Offline Verification',
-      subtitle: 'Local cryptographic verification in WebAssembly with zero server calls.',
-      wasmReady: 'WASM verifier: ready',
-      wasmLoading: 'WASM verifier: loading',
-      wasmFailed: 'WASM verifier: unavailable',
+      subtitle: 'Local cryptographic verification on your device with zero server calls.',
+      wasmReady: 'Local verifier: ready',
+      wasmLoading: 'Local verifier: loading',
+      wasmFailed: 'Local verifier: unavailable',
       pqcBadge: 'ML-DSA-65 + MMR',
       switchToLegacy: 'Legacy JSON attestation',
       switchToOvb: 'Back to .ovb verifier',
@@ -283,12 +292,19 @@ export const EN: MessageCatalog = {
       selectBundleButton: 'Select .ovb file',
       trySampleButton: 'Try sample bundle',
       sampleBadge: 'Sample bundle',
+      sampleNotice: (bundleName: string) =>
+        `Viewing preloaded sample bundle (${bundleName}). Upload your own .ovb file to audit production data.`,
+      sampleUploadButton: 'Upload your .ovb',
       dropHint: 'Drag another .ovb file here or upload your own',
       receiptsUnit: 'receipts',
       reverifyButton: 'Re-verify bundle',
       loadAnotherButton: 'Load another .ovb',
       resultsTitle: 'Verification Result',
-      verifyingLabel: 'Verifying bundle in Web Worker…',
+      verifyingLabel: 'Verifying bundle locally…',
+      verificationFailedBadge: 'Verification failed',
+      checklistUnavailableTitle: 'Checklist unavailable for this bundle',
+      checklistUnavailableDescription:
+        'Fix the bundle error above or load another .ovb file to run all 10 verification phases.',
       verdictPassed: (
         passedPhases: number,
         totalPhases: number,
@@ -303,6 +319,32 @@ export const EN: MessageCatalog = {
         totalChecks: number,
       ) =>
         `Tampering detected · ${passedPhases}/${totalPhases} phases (${passedChecks}/${totalChecks} checks)`,
+      verdictInvalidFormat: (
+        passedPhases: number,
+        totalPhases: number,
+        passedChecks: number,
+        totalChecks: number,
+      ) =>
+        `Invalid format · ${passedPhases}/${totalPhases} phases (${passedChecks}/${totalChecks} checks)`,
+      verdictPolicyFailed: (
+        passedPhases: number,
+        totalPhases: number,
+        passedChecks: number,
+        totalChecks: number,
+      ) =>
+        `Policy violation · ${passedPhases}/${totalPhases} phases (${passedChecks}/${totalChecks} checks)`,
+      phases: {
+        zip_parse: '1. ZIP archive parsing',
+        manifest_cbor: '2. CBOR manifest',
+        mldsa65_signature: '3. ML-DSA-65 signature',
+        bundle_id: '4. Bundle ID (BLAKE3)',
+        file_integrity: '5. File integrity',
+        wasm_digest: '6. Pinned module digest',
+        execution_policy: '7. Execution policy',
+        afir_receipts: '8. AFiR Receipts',
+        mmr_consistency: '9. MMR consistency proof',
+        final_verdict: '10. Final verdict',
+      },
       phasePassed: 'passed',
       phaseFailed: 'failed',
       phaseRejected: 'rejected',
@@ -311,10 +353,13 @@ export const EN: MessageCatalog = {
       tamperCollapsedHint: 'Optional sandbox · collapsed',
       tamperExpandedHint: 'Optional sandbox · expanded',
       tamperDescription: (receiptNumber: string) =>
-        `Injects a deterministic 1-byte modification into receipt #${receiptNumber} in memory to demonstrate immediate tamper detection by the WASM verifier.`,
+        `Injects a deterministic 1-byte modification into receipt #${receiptNumber} in memory to demonstrate immediate tamper detection by the local verifier.`,
       tamperReceiptSelectLabel: 'Target receipt',
       tamperNoReceiptsNotice:
         'This bundle contains no AFiR receipts, so 1-byte receipt tamper simulation is disabled.',
+      tamperEmptyReceipts:
+        'This bundle contains no AFiR receipts to tamper with. Load a bundle with at least one receipt to run a 1-byte tamper simulation.',
+      tamperLabBundleSummaryLabel: 'Active bundle in memory',
       tamperReceiptLabel: (receiptNumber: string) => `receipt #${receiptNumber}`,
       tamperByteAltered: ' (1 byte modified)',
       tamperFailedError: 'Could not tamper with the target receipt in this bundle.',
@@ -324,6 +369,38 @@ export const EN: MessageCatalog = {
       metadataBundleId: 'Bundle ID',
       metadataAlgorithm: 'Algorithm',
       metadataMmrRoot: 'MMR Root',
+      metadataComputedMmrRoot: 'Computed MMR Root',
+      metadataComputedMmrMismatch: 'mismatch',
+      metadataWasmDigest: 'Module Digest',
+      metadataPolicyDigest: 'Policy Digest',
+      metadataFormatVersion: 'Format Version',
+      metadataReceiptCount: 'Receipt Count',
+      metadataArchiveBytes: 'Archive Size',
+      metadataReceipts: 'Receipts',
+      metadataReceiptsVerified: (count: number) => `${count} verified`,
+      openTamperLabLink: 'Test tamper detection in Tamper Lab →',
+      expandAllButton: 'Expand all',
+      collapseAllButton: 'Collapse all',
+      copyJsonButton: 'Copy JSON',
+      copyJsonCopied: 'Copied',
+      exportJsonButton: 'Export JSON',
+      jsonCopiedAnnouncement: 'Verification report JSON copied to clipboard.',
+      jsonExportedAnnouncement: (filename: string) =>
+        `Exported verification report as ${filename}.`,
+      copyFailedAnnouncement: 'Could not copy value to clipboard.',
+      checkPassed: 'passed',
+      checkFailed: 'failed',
+      noChecksInPhase: 'No individual checks reported for this phase.',
+      receiptsSectionSummary: (shown: number, total: number) =>
+        `Showing ${shown} of ${total} receipts`,
+      receiptsFailedOnlyLabel: 'Failed only',
+      receiptsAllPassedEmpty: 'All receipts passed verification.',
+      receiptExpectedLabel: 'Expected',
+      receiptActualLabel: 'Actual',
+      copyDigestAriaLabel: (label: string) => `Copy ${label}`,
+      copiedAnnouncement: (label: string) => `${label} copied to clipboard.`,
+      revealFullValueAriaLabel: (label: string) => `Reveal full ${label}`,
+      hideFullValueAriaLabel: (label: string) => `Hide full ${label}`,
       invalidFileError: 'Select a valid .ovb or .zip file (max 32 MB).',
       legacySubtitle: 'SHA-256 · Ed25519 · RFC 6962 · Quorum',
     },
@@ -372,6 +449,29 @@ export const EN: MessageCatalog = {
     importErrors: {
       fileTooLarge: (fileName: string) => `File "${fileName}" exceeds the 5 MB limit.`,
       readFailed: (fileName: string) => `Could not read file "${fileName}".`,
+    },
+    picker: {
+      profileLabel: 'Trust root profile',
+      builtInBadge: 'Built-in · Read-only',
+      customBadge: 'Custom',
+      importButton: 'Import .json',
+      exportButton: 'Export .json',
+      renameButton: 'Rename',
+      deleteButton: 'Delete',
+      saveAsProfileButton: 'Save as profile',
+      updateProfileButton: 'Update profile',
+      saveButton: 'Save',
+      cancelButton: 'Cancel',
+      profileNameLabel: 'Profile name',
+      profileNamePlaceholder: 'e.g. Audit Team Keys',
+      validatingKeys: 'Validating keys…',
+      validKeysCount: (count: number) =>
+        count === 1 ? '1 valid Ed25519 key' : `${count} valid Ed25519 keys`,
+      invalidTrustRoot: 'Invalid trust root',
+      importValidationFailed: 'The imported file is not a valid Ed25519 trust root.',
+      emptyNameError: 'Enter a name for the profile.',
+      dropzoneSavePrompt: (suggestedName: string) =>
+        `Trust root loaded from "${suggestedName}". Save it locally to reuse across sessions.`,
     },
   },
   errors: {

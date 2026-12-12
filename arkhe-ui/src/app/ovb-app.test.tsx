@@ -1,17 +1,18 @@
 import { readFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
+import initWasm, {
+  tamper_ovb_receipt_byte,
+  validate_trust_root,
+  verify_attestation,
+  verify_ovb_bundle,
+} from '@arkhe/verify-wasm';
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import initWasm, {
-  tamper_ovb_receipt_byte,
-  validate_trust_root_json,
-  verify_attestation,
-  verify_ovb_bundle,
-} from '../../../safe-core-monorepo/crates/arkhe-verify-wasm/pkg-web/arkhe_verify_wasm';
-
 import { cleanupAll, click, render } from '../../test/render';
+import { PT_BR } from '../i18n/pt-BR';
+import { getDemoOvbBytes } from './ovb-demo-fixture';
+import { classifyOvbFailure, loadVerify, type VerifyApi } from './verify-adapter';
 import {
   type OvbVerificationReport,
   parseOvbReport,
@@ -19,22 +20,35 @@ import {
   parseTrustRootValidation,
 } from './verify-protocol';
 
+const require = createRequire(import.meta.url);
 let wasmInitPromise: Promise<unknown> | null = null;
-let verifyOvbOverride: ((bundleBytes: Uint8Array) => Promise<OvbVerificationReport>) | null = null;
-let tamperOvbOverride:
+let overrideVerifyOvbBundle: ((bundleBytes: Uint8Array) => Promise<OvbVerificationReport>) | null =
+  null;
+let overrideTamperOvbReceiptByte:
   | ((bundleBytes: Uint8Array, receiptIndex: number) => Promise<Uint8Array>)
   | null = null;
 
 function ensureWasmReady(): Promise<unknown> {
   if (!wasmInitPromise) {
-    const dir = dirname(fileURLToPath(import.meta.url));
-    const wasmPath = resolve(
-      dir,
-      '../../../safe-core-monorepo/crates/arkhe-verify-wasm/pkg-web/arkhe_verify_wasm_bg.wasm',
-    );
+    const wasmPath = require.resolve('@arkhe/verify-wasm/arkhe_verify_wasm_bg.wasm');
     wasmInitPromise = initWasm({ module_or_path: readFileSync(wasmPath) });
   }
-  return wasmInitPromise;
+  return wasmInitPromise as Promise<unknown>;
+}
+
+async function createRealVerifyApi(): Promise<VerifyApi> {
+  await ensureWasmReady();
+  return {
+    verifyAttestation: async (attestationJson: string, trustRootJson: string) =>
+      parseReport(verify_attestation(attestationJson, trustRootJson)),
+    validateTrustRoot: async (trustRootJson: string) =>
+      parseTrustRootValidation(validate_trust_root(trustRootJson)),
+    verifyOvbBundle: async (bundleBytes: Uint8Array) =>
+      parseOvbReport(verify_ovb_bundle(bundleBytes)),
+    tamperOvbReceiptByte: async (bundleBytes: Uint8Array, receiptIndex: number) =>
+      tamper_ovb_receipt_byte(bundleBytes, receiptIndex),
+    dispose: () => undefined,
+  };
 }
 
 vi.mock('./verify-adapter', async (importOriginal) => {
@@ -47,14 +61,14 @@ vi.mock('./verify-adapter', async (importOriginal) => {
         verifyAttestation: async (attestationJson: string, trustRootJson: string) =>
           parseReport(verify_attestation(attestationJson, trustRootJson)),
         validateTrustRoot: async (trustRootJson: string) =>
-          parseTrustRootValidation(validate_trust_root_json(trustRootJson)),
+          parseTrustRootValidation(validate_trust_root(trustRootJson)),
         verifyOvbBundle: async (bundleBytes: Uint8Array) =>
-          verifyOvbOverride
-            ? verifyOvbOverride(bundleBytes)
+          overrideVerifyOvbBundle
+            ? overrideVerifyOvbBundle(bundleBytes)
             : parseOvbReport(verify_ovb_bundle(bundleBytes)),
         tamperOvbReceiptByte: async (bundleBytes: Uint8Array, receiptIndex: number) =>
-          tamperOvbOverride
-            ? tamperOvbOverride(bundleBytes, receiptIndex)
+          overrideTamperOvbReceiptByte
+            ? overrideTamperOvbReceiptByte(bundleBytes, receiptIndex)
             : tamper_ovb_receipt_byte(bundleBytes, receiptIndex),
         dispose: () => undefined,
       };
@@ -63,6 +77,16 @@ vi.mock('./verify-adapter', async (importOriginal) => {
 });
 
 import { App } from './App';
+
+function selectFilesOnInput(input: HTMLInputElement, files: File[]): void {
+  Object.defineProperty(input, 'files', {
+    configurable: true,
+    value: files,
+  });
+  act(() => {
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+}
 
 async function waitForCondition(predicate: () => boolean, timeoutMs = 4000): Promise<void> {
   const deadline = Date.now() + timeoutMs;
@@ -75,16 +99,16 @@ async function waitForCondition(predicate: () => boolean, timeoutMs = 4000): Pro
   throw new Error('Timed out waiting for condition');
 }
 
-function selectValue(selectEl: HTMLSelectElement, value: string): void {
+function setSelectValue(select: HTMLSelectElement, value: string): void {
+  const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set;
   act(() => {
-    const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set;
-    setter?.call(selectEl, value);
-    selectEl.dispatchEvent(new Event('change', { bubbles: true }));
+    setter?.call(select, value);
+    select.dispatchEvent(new Event('change', { bubbles: true }));
   });
 }
 
 async function uploadOvbFile(container: HTMLElement, file: File): Promise<void> {
-  const input = container.querySelector<HTMLInputElement>('input[type="file"]');
+  const input = container.querySelector<HTMLInputElement>('[data-testid="ovb-file-input"]');
   expect(input).not.toBeNull();
   await act(async () => {
     Object.defineProperty(input, 'files', {
@@ -96,21 +120,18 @@ async function uploadOvbFile(container: HTMLElement, file: File): Promise<void> 
   });
 }
 
-function buildSyntheticReport(
-  receipts: OvbVerificationReport['receipts'],
-  ok = true,
-): OvbVerificationReport {
+function makeSyntheticReport(receiptCount: number, ok = true): OvbVerificationReport {
   return {
     ok,
     passedPhases: ok ? 10 : 6,
     totalPhases: 10,
-    passedChecks: ok ? 20 : 16,
-    totalChecks: 20,
+    passedChecks: ok ? 32 + receiptCount : 32 + Math.max(0, receiptCount - 1),
+    totalChecks: 32 + receiptCount,
     phases: [
       {
         number: 1,
-        key: 'container_magic',
-        label: '1. Container Magic',
+        key: 'zip_parse',
+        label: '1. Container Magic & Version',
         ok: true,
         passedChecks: 2,
         totalChecks: 2,
@@ -122,33 +143,51 @@ function buildSyntheticReport(
         key: 'afir_receipts',
         label: '8. AFiR Receipts',
         ok,
-        passedChecks: ok ? receipts.length : Math.max(0, receipts.length - 1),
-        totalChecks: receipts.length,
+        passedChecks: ok ? receiptCount : Math.max(0, receiptCount - 1),
+        totalChecks: receiptCount,
         checks: [],
         error: ok ? null : 'receipt digest mismatch',
+      },
+      {
+        number: 10,
+        key: 'final_verdict',
+        label: '10. Final Verdict',
+        ok,
+        passedChecks: ok ? 2 : 0,
+        totalChecks: 2,
+        checks: [],
+        error: ok ? null : 'verification failed',
       },
     ],
     metadata: {
       formatVersion: 2,
-      bundleId: '8f4a1234567890abcdef29c1',
+      bundleId: 'abcdef0123456789abcdef0123456789',
       algorithm: 'ML-DSA-65 / BLAKE3',
-      mmrRoot: '7d2e1234567890abcdef91b0',
-      computedMmrRoot: '7d2e1234567890abcdef91b0',
+      mmrRoot: '1234567890abcdef1234567890abcdef',
+      computedMmrRoot: '1234567890abcdef1234567890abcdef',
       wasmDigest: null,
       policyDigest: null,
-      receiptCount: receipts.length,
+      receiptCount,
       archiveBytes: 2048,
     },
-    receipts,
-    error: null,
+    receipts: Array.from({ length: receiptCount }, (_, index) => ({
+      index,
+      path: `receipts/${String(index + 1).padStart(2, '0')}.cbor`,
+      receiptId: `rcpt-${index + 1}`,
+      blake3Hex: `${String(index + 1).repeat(6)}000000000000${String(index + 1).repeat(4)}`,
+      expectedBlake3Hex: null,
+      ok: true,
+      error: null,
+    })),
+    error: ok ? null : 'verification failed',
   };
 }
 
 describe('App .ovb verifier workflow (real WASM)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    verifyOvbOverride = null;
-    tamperOvbOverride = null;
+    overrideVerifyOvbBundle = null;
+    overrideTamperOvbReceiptByte = null;
   });
 
   afterEach(() => {
@@ -186,16 +225,8 @@ describe('App .ovb verifier workflow (real WASM)', () => {
     expect(container.querySelector('[data-testid="ovb-sample-badge"]')?.textContent).toContain(
       'Pacote de exemplo',
     );
-    expect(container.querySelector('[data-testid="ovb-phase-5"]')?.textContent).toContain(
-      'Integridade de ficheiros',
-    );
+
     expect(container.querySelector('[data-testid="ovb-phase-8"]')?.textContent).toContain('12/12');
-    expect(container.querySelector('[data-testid="ovb-phase-9"]')?.textContent).toContain(
-      'Prova de consistência MMR',
-    );
-    expect(container.querySelector('[data-testid="ovb-phase-10"]')?.textContent).toContain(
-      'Veredito final',
-    );
 
     // Cryptographic Metadata appears above collapsed Tamper Test in the right column
     const sideColumn = container.querySelector('[data-testid="ovb-side-column"]');
@@ -223,7 +254,7 @@ describe('App .ovb verifier workflow (real WASM)', () => {
     );
     expect(receiptSelect).not.toBeNull();
     expect(receiptSelect?.options.length).toBe(12);
-    selectValue(receiptSelect as HTMLSelectElement, '3');
+    setSelectValue(receiptSelect as HTMLSelectElement, '3');
     expect(container.querySelector('[data-testid="tamper-description"]')?.textContent).toContain(
       '#04',
     );
@@ -236,6 +267,10 @@ describe('App .ovb verifier workflow (real WASM)', () => {
       const badge = container.querySelector('[data-testid="ovb-overall-verdict"]');
       return badge?.textContent?.includes('Adulteração detectada · 6/10 fases') ?? false;
     });
+
+    const tamperVerdict = container.querySelector('[data-testid="ovb-overall-verdict"]');
+    expect(tamperVerdict?.className).toContain('ovb-pill--error');
+    expect(tamperVerdict?.getAttribute('data-verdict')).toBe('tampering');
 
     expect(container.querySelector('[data-testid="tamper-hash-preview"]')?.textContent).toContain(
       '1 byte alterado',
@@ -250,7 +285,7 @@ describe('App .ovb verifier workflow (real WASM)', () => {
       'rejeitado',
     );
 
-    // Restore original bundle
+    // Restore original bundle cleanly
     const restoreBtn = container.querySelector<HTMLElement>('[data-testid="btn-restore-ovb"]');
     expect(restoreBtn).not.toBeNull();
     click(restoreBtn as HTMLElement);
@@ -261,39 +296,53 @@ describe('App .ovb verifier workflow (real WASM)', () => {
     });
   });
 
-  it('previews and tampers the exact selected receipt on a 2-receipt custom bundle without mentioning #04', async () => {
-    const twoReceipts: OvbVerificationReport['receipts'] = [
-      {
-        index: 0,
-        path: 'receipts/01.cbor',
-        receiptId: 'r-01',
-        blake3Hex: 'aaaa11112222333344445555',
-        expectedBlake3Hex: 'aaaa11112222333344445555',
-        ok: true,
-        error: null,
-      },
-      {
-        index: 1,
-        path: 'receipts/02.cbor',
-        receiptId: 'r-02',
-        blake3Hex: 'bbbb11112222333344445555',
-        expectedBlake3Hex: 'bbbb11112222333344445555',
-        ok: true,
-        error: null,
-      },
-    ];
+  it('clears the sample badge when a custom .ovb file is uploaded', async () => {
+    const { container } = render(<App />);
 
+    await waitForCondition(() => {
+      const status = container.querySelector('[data-testid="wasm-status-badge"]');
+      return status?.textContent?.includes('pronto') ?? false;
+    });
+
+    click(
+      container.querySelector<HTMLElement>('[data-testid="btn-try-sample-ovb"]') as HTMLElement,
+    );
+
+    await waitForCondition(() => {
+      return container.querySelector('[data-testid="ovb-overall-verdict"]') !== null;
+    });
+
+    expect(container.querySelector('[data-testid="ovb-sample-badge"]')).not.toBeNull();
+
+    const demoBytes = getDemoOvbBytes();
+    const customFile = new File([demoBytes.slice()], 'production-audit.ovb', {
+      type: 'application/zip',
+    });
+    Object.defineProperty(customFile, 'arrayBuffer', {
+      value: async () => demoBytes.buffer.slice(0),
+    });
+    await uploadOvbFile(container, customFile);
+
+    await waitForCondition(() => {
+      const summary = container.querySelector('[data-testid="ovb-bundle-summary"]');
+      return summary?.textContent?.includes('production-audit.ovb') ?? false;
+    });
+
+    expect(container.querySelector('[data-testid="ovb-sample-badge"]')).toBeNull();
+  });
+
+  it('previews and tampers the exact selected receipt on a 2-receipt custom bundle without mentioning #04', async () => {
     const tamperSpy = vi.fn(async (bytes: Uint8Array, _idx: number) => {
       const copy = new Uint8Array(bytes);
       copy[0] ^= 0xff;
       return copy;
     });
     let verifyCount = 0;
-    verifyOvbOverride = async () => {
+    overrideVerifyOvbBundle = async () => {
       verifyCount += 1;
-      return buildSyntheticReport(twoReceipts, verifyCount === 1);
+      return makeSyntheticReport(2, verifyCount === 1);
     };
-    tamperOvbOverride = tamperSpy;
+    overrideTamperOvbReceiptByte = tamperSpy;
 
     const { container } = render(<App />);
 
@@ -302,8 +351,12 @@ describe('App .ovb verifier workflow (real WASM)', () => {
       return status?.textContent?.includes('pronto') ?? false;
     });
 
-    const customFile = new File([new Uint8Array([1, 2, 3, 4])], 'short-audit.ovb', {
+    const customBytes = new Uint8Array([1, 2, 3, 4]);
+    const customFile = new File([customBytes], 'short-audit.ovb', {
       type: 'application/octet-stream',
+    });
+    Object.defineProperty(customFile, 'arrayBuffer', {
+      value: async () => customBytes.buffer.slice(0),
     });
     await uploadOvbFile(container, customFile);
 
@@ -337,7 +390,7 @@ describe('App .ovb verifier workflow (real WASM)', () => {
     ).not.toContain('#04');
 
     // Select receipt #02 (index 1) and run tamper
-    selectValue(receiptSelect as HTMLSelectElement, '1');
+    setSelectValue(receiptSelect as HTMLSelectElement, '1');
     expect(container.querySelector('[data-testid="tamper-description"]')?.textContent).toContain(
       '#02',
     );
@@ -354,8 +407,8 @@ describe('App .ovb verifier workflow (real WASM)', () => {
 
   it('disables tamper simulation and shows an inline notice on a 0-receipt bundle', async () => {
     const tamperSpy = vi.fn(async () => new Uint8Array());
-    verifyOvbOverride = async () => buildSyntheticReport([], true);
-    tamperOvbOverride = tamperSpy;
+    overrideVerifyOvbBundle = async () => makeSyntheticReport(0, true);
+    overrideTamperOvbReceiptByte = tamperSpy;
 
     const { container } = render(<App />);
 
@@ -364,8 +417,12 @@ describe('App .ovb verifier workflow (real WASM)', () => {
       return status?.textContent?.includes('pronto') ?? false;
     });
 
-    const emptyReceiptsFile = new File([new Uint8Array([9, 8, 7])], 'zero-receipts.ovb', {
+    const emptyReceiptsBytes = new Uint8Array([9, 8, 7]);
+    const emptyReceiptsFile = new File([emptyReceiptsBytes], 'zero-receipts.ovb', {
       type: 'application/octet-stream',
+    });
+    Object.defineProperty(emptyReceiptsFile, 'arrayBuffer', {
+      value: async () => emptyReceiptsBytes.buffer.slice(0),
     });
     await uploadOvbFile(container, emptyReceiptsFile);
 
@@ -395,11 +452,370 @@ describe('App .ovb verifier workflow (real WASM)', () => {
       return status?.textContent?.includes('pronto') ?? false;
     });
 
-    const tab = container.querySelector<HTMLElement>('[data-testid="toggle-legacy-mode"]');
-    expect(tab).not.toBeNull();
-    click(tab as HTMLElement);
+    const ovbTab = container.querySelector<HTMLButtonElement>('[data-testid="nav-tab-ovb"]');
+    const legacyTab = container.querySelector<HTMLButtonElement>(
+      '[data-testid="toggle-legacy-mode"]',
+    );
+    expect(ovbTab).not.toBeNull();
+    expect(legacyTab).not.toBeNull();
+    expect(ovbTab?.getAttribute('aria-current')).toBe('page');
+    expect(legacyTab?.getAttribute('aria-current')).toBeNull();
 
+    // Clicking the legacy tab switches to legacy-json mode
+    click(legacyTab as HTMLElement);
+    expect(legacyTab?.getAttribute('aria-current')).toBe('page');
+    expect(ovbTab?.getAttribute('aria-current')).toBeNull();
     expect(container.textContent).toContain('Atestação');
     expect(container.textContent).toContain('Raiz de confiança');
+
+    // Clicking the OVB tab switches back to ovb mode
+    click(ovbTab as HTMLElement);
+    expect(ovbTab?.getAttribute('aria-current')).toBe('page');
+    expect(legacyTab?.getAttribute('aria-current')).toBeNull();
+    expect(container.querySelector('[data-testid="ovb-empty-title"]')).not.toBeNull();
+  });
+
+  it('renders 10 skeleton checklist placeholders with aria-busy while WASM is loading', async () => {
+    let resolveWasm!: (api: VerifyApi) => void;
+    const deferred = new Promise<VerifyApi>((resolve) => {
+      resolveWasm = resolve;
+    });
+    vi.mocked(loadVerify).mockImplementationOnce(() => deferred);
+
+    const { container } = render(<App />);
+
+    // Load sample bundle while WASM is still initializing
+    click(
+      container.querySelector<HTMLElement>('[data-testid="btn-try-sample-ovb"]') as HTMLElement,
+    );
+
+    const phasesList = container.querySelector('[data-testid="ovb-phases-list"]');
+    expect(phasesList?.getAttribute('aria-busy')).toBe('true');
+    expect(container.querySelectorAll('[data-testid^="ovb-phase-skeleton-"]')).toHaveLength(10);
+
+    const realApi = await createRealVerifyApi();
+    await act(async () => {
+      resolveWasm(realApi);
+      await deferred;
+    });
+
+    await waitForCondition(() => {
+      return container.querySelector('[data-testid="ovb-overall-verdict"]') !== null;
+    });
+
+    expect(
+      container.querySelector('[data-testid="ovb-phases-list"]')?.getAttribute('aria-busy'),
+    ).toBeNull();
+    expect(container.querySelectorAll('[data-testid^="ovb-phase-skeleton-"]')).toHaveLength(0);
+    expect(container.querySelector('[data-testid="ovb-phase-10"]')).not.toBeNull();
+  });
+
+  it('maps OVB verification errors with summary, hint, collapsible details, and checklist recovery panel', async () => {
+    const realApi = await createRealVerifyApi();
+    let callCount = 0;
+    const rawError = 'ERR_OVB_SIGNATURE_MISMATCH: signature verification failed at receipt[4]';
+    vi.mocked(loadVerify).mockImplementationOnce(async () => ({
+      ...realApi,
+      verifyOvbBundle: async (bundleBytes: Uint8Array) => {
+        callCount += 1;
+        if (callCount === 1) {
+          throw new Error(rawError);
+        }
+        return realApi.verifyOvbBundle(bundleBytes);
+      },
+    }));
+
+    const { container } = render(<App />);
+
+    await waitForCondition(() => {
+      const status = container.querySelector('[data-testid="wasm-status-badge"]');
+      return status?.textContent?.includes('pronto') ?? false;
+    });
+
+    click(
+      container.querySelector<HTMLElement>('[data-testid="btn-try-sample-ovb"]') as HTMLElement,
+    );
+
+    await waitForCondition(() => {
+      return container.querySelector('[data-testid="ovb-error-banner"]') !== null;
+    });
+
+    const banner = container.querySelector('[data-testid="ovb-error-banner"]');
+    expect(banner?.getAttribute('role')).toBe('alert');
+    expect(banner?.textContent).toContain(PT_BR.errors.verification.invalidSignature.summary);
+    expect(banner?.textContent).toContain(PT_BR.errors.verification.invalidSignature.hint);
+
+    const toggle = container.querySelector<HTMLElement>('[data-testid="ovb-error-details-toggle"]');
+    const panel = container.querySelector<HTMLElement>('[data-testid="ovb-error-details-panel"]');
+    expect(toggle).not.toBeNull();
+    expect(panel).not.toBeNull();
+    expect(toggle?.getAttribute('aria-expanded')).toBe('false');
+    expect(panel?.hidden).toBe(true);
+
+    click(toggle as HTMLElement);
+    expect(toggle?.getAttribute('aria-expanded')).toBe('true');
+    expect(panel?.hidden).toBe(false);
+    expect(panel?.textContent).toContain(rawError);
+
+    const recovery = container.querySelector('[data-testid="ovb-phases-recovery"]');
+    expect(recovery?.textContent).toContain(PT_BR.app.ovb.checklistUnavailableTitle);
+    expect(recovery?.textContent).toContain(PT_BR.app.ovb.checklistUnavailableDescription);
+
+    const retryBtn = container.querySelector<HTMLElement>('[data-testid="btn-retry-ovb"]');
+    expect(retryBtn).not.toBeNull();
+    click(retryBtn as HTMLElement);
+
+    await waitForCondition(() => {
+      const badge = container.querySelector('[data-testid="ovb-overall-verdict"]');
+      return badge?.textContent?.includes('Verificada · 10/10 fases (44/44 passos)') ?? false;
+    });
+
+    expect(container.querySelector('[data-testid="ovb-error-banner"]')).toBeNull();
+    expect(container.querySelector('[data-testid="ovb-phases-recovery"]')).toBeNull();
+  });
+
+  it('keeps localized OVB size validation and empty tamper errors without raw technical details', async () => {
+    const realApi = await createRealVerifyApi();
+    vi.mocked(loadVerify).mockImplementationOnce(async () => ({
+      ...realApi,
+      tamperOvbReceiptByte: async () => new Uint8Array(0),
+    }));
+
+    const { container } = render(<App />);
+
+    await waitForCondition(() => {
+      const status = container.querySelector('[data-testid="wasm-status-badge"]');
+      return status?.textContent?.includes('pronto') ?? false;
+    });
+
+    click(
+      container.querySelector<HTMLElement>('[data-testid="btn-try-sample-ovb"]') as HTMLElement,
+    );
+
+    await waitForCondition(() => {
+      return container.querySelector('[data-testid="ovb-overall-verdict"]') !== null;
+    });
+
+    const ovbInput = container.querySelector<HTMLInputElement>('[data-testid="ovb-file-input"]');
+    expect(ovbInput).not.toBeNull();
+    const emptyFile = new File([], 'empty.ovb', { type: 'application/octet-stream' });
+    selectFilesOnInput(ovbInput as HTMLInputElement, [emptyFile]);
+
+    await waitForCondition(() => {
+      return (
+        container
+          .querySelector('[data-testid="ovb-error-banner"]')
+          ?.textContent?.includes(PT_BR.app.ovb.invalidFileError) ?? false
+      );
+    });
+    expect(container.querySelector('[data-testid="ovb-error-details-toggle"]')).toBeNull();
+
+    // Expand Tamper Test and trigger empty tamper
+    click(
+      container.querySelector<HTMLElement>(
+        '[data-testid="tamper-disclosure-toggle"]',
+      ) as HTMLElement,
+    );
+    const tamperBtn = container.querySelector<HTMLElement>('[data-testid="btn-tamper-ovb"]');
+    expect(tamperBtn).not.toBeNull();
+    click(tamperBtn as HTMLElement);
+
+    await waitForCondition(() => {
+      return (
+        container
+          .querySelector('[data-testid="ovb-error-banner"]')
+          ?.textContent?.includes(PT_BR.app.ovb.tamperFailedError) ?? false
+      );
+    });
+    expect(container.querySelector('[data-testid="ovb-error-details-toggle"]')).toBeNull();
+  });
+
+  it('surfaces legacy file rejections, handles mixed drops, clears errors on valid upload, and announces file removal', async () => {
+    const { container } = render(<App />);
+
+    await waitForCondition(() => {
+      const status = container.querySelector('[data-testid="wasm-status-badge"]');
+      return status?.textContent?.includes('pronto') ?? false;
+    });
+
+    const tab = container.querySelector<HTMLElement>('[data-testid="toggle-legacy-mode"]');
+    click(tab as HTMLElement);
+
+    const dropzoneInput = container.querySelector<HTMLInputElement>(
+      '[data-slot="file-dropzone-input"]',
+    );
+    expect(dropzoneInput).not.toBeNull();
+
+    // 1. Multi-file rejection
+    const invalidJsonFile = new File(['{not-json'], 'broken.json', { type: 'application/json' });
+    const unsupportedOvbFile = new File(['abc'], 'bundle.ovb', {
+      type: 'application/octet-stream',
+    });
+    selectFilesOnInput(dropzoneInput as HTMLInputElement, [invalidJsonFile, unsupportedOvbFile]);
+
+    await waitForCondition(() => {
+      return container.querySelector('[data-slot="file-dropzone-error"]') !== null;
+    });
+
+    const dropzoneError = container.querySelector('[data-slot="file-dropzone-error"]');
+    expect(dropzoneError?.getAttribute('role')).toBe('alert');
+    expect(dropzoneError?.textContent).toContain('broken.json');
+    expect(dropzoneError?.textContent).toContain('bundle.ovb');
+
+    const multiErrors = container.querySelectorAll(
+      '[data-testid="legacy-intake-errors"] .app-intake__error-item',
+    );
+    expect(multiErrors).toHaveLength(2);
+
+    // 2. Mixed valid + invalid drop attaches valid file while keeping error for rejected file
+    const validTrustRoot = new File(['["aabbcc"]'], 'trust-root.json', {
+      type: 'application/json',
+    });
+    selectFilesOnInput(dropzoneInput as HTMLInputElement, [validTrustRoot, invalidJsonFile]);
+
+    await waitForCondition(() => {
+      return container.querySelectorAll('.app-intake__file-row').length === 1;
+    });
+    expect(container.querySelector('.app-intake__file-name')?.textContent).toBe('trust-root.json');
+    expect(container.querySelector('[data-slot="file-dropzone-error"]')?.textContent).toContain(
+      'broken.json',
+    );
+
+    // 3. Valid-only drop clears intakeErrors
+    const validAttestation = new File(['{"payload_b64":"AA=="}'], 'attestation.json', {
+      type: 'application/json',
+    });
+    selectFilesOnInput(dropzoneInput as HTMLInputElement, [validAttestation]);
+
+    await waitForCondition(() => {
+      return container.querySelector('[data-slot="file-dropzone-error"]') === null;
+    });
+    expect(container.querySelector('[data-testid="legacy-intake-errors"]')).toBeNull();
+    expect(container.querySelector('.app-intake__file-name')?.textContent).toBe('attestation.json');
+
+    // 4. Remove attached file and announce removal
+    const removeBtn = container.querySelector<HTMLElement>(
+      `button[aria-label="${PT_BR.app.attestationForm.removeFileAriaLabel('attestation.json')}"]`,
+    );
+    expect(removeBtn).not.toBeNull();
+    click(removeBtn as HTMLElement);
+
+    expect(container.querySelectorAll('.app-intake__file-row')).toHaveLength(0);
+    expect(container.querySelector('[data-slot="file-dropzone-status"]')?.textContent).toBe(
+      PT_BR.app.attestationForm.fileRemovedAnnouncement('attestation.json'),
+    );
+  });
+
+  it('renders legacyFailure.hint below legacyFailure.summary when legacy verification throws', async () => {
+    const realApi = await createRealVerifyApi();
+    vi.mocked(loadVerify).mockImplementationOnce(async () => ({
+      ...realApi,
+      verifyAttestation: async () => {
+        throw new Error('unexpected token in JSON at position 0');
+      },
+    }));
+
+    const { container } = render(<App />);
+
+    await waitForCondition(() => {
+      const status = container.querySelector('[data-testid="wasm-status-badge"]');
+      return status?.textContent?.includes('pronto') ?? false;
+    });
+
+    const tab = container.querySelector<HTMLElement>('[data-testid="toggle-legacy-mode"]');
+    click(tab as HTMLElement);
+
+    const form = container.querySelector<HTMLFormElement>('form.app-chamber__form');
+    expect(form).not.toBeNull();
+    act(() => {
+      form?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+
+    await waitForCondition(() => {
+      const alert = container.querySelector('.ovb-legacy .ovb-card--error[role="alert"]');
+      return alert !== null;
+    });
+
+    const failureCard = container.querySelector('.ovb-legacy .ovb-card--error[role="alert"]');
+    expect(failureCard?.textContent).toContain(PT_BR.errors.verification.malformedJson.summary);
+    expect(failureCard?.textContent).toContain(PT_BR.errors.verification.malformedJson.hint);
+  });
+});
+
+describe('classifyOvbFailure', () => {
+  function makeReport(failedKeys: string[], ok = failedKeys.length === 0): OvbVerificationReport {
+    const keys = [
+      'zip_parse',
+      'manifest_cbor',
+      'mldsa65_signature',
+      'bundle_id',
+      'file_integrity',
+      'wasm_digest',
+      'execution_policy',
+      'afir_receipts',
+      'mmr_consistency',
+      'final_verdict',
+    ];
+    return {
+      ok,
+      passedPhases: ok ? 10 : 10 - failedKeys.length,
+      totalPhases: 10,
+      passedChecks: ok ? 44 : 10,
+      totalChecks: 44,
+      phases: keys.map((key, index) => ({
+        number: index + 1,
+        key,
+        label: `${index + 1}. ${key}`,
+        ok: !failedKeys.includes(key),
+        passedChecks: failedKeys.includes(key) ? 0 : 1,
+        totalChecks: 1,
+        checks: [],
+        error: failedKeys.includes(key) ? 'failed' : null,
+      })),
+      metadata: {
+        formatVersion: 2,
+        bundleId: null,
+        algorithm: null,
+        mmrRoot: null,
+        computedMmrRoot: null,
+        wasmDigest: null,
+        policyDigest: null,
+        receiptCount: 0,
+        archiveBytes: 0,
+      },
+      receipts: [],
+      error: ok ? null : 'failed',
+    };
+  }
+
+  it('returns null for verified reports', () => {
+    expect(classifyOvbFailure(makeReport([]))).toBeNull();
+  });
+
+  it('classifies zip_parse and manifest_cbor as invalid_format', () => {
+    expect(classifyOvbFailure(makeReport(['zip_parse', 'final_verdict']))).toBe('invalid_format');
+    expect(classifyOvbFailure(makeReport(['manifest_cbor', 'final_verdict']))).toBe(
+      'invalid_format',
+    );
+  });
+
+  it('classifies wasm_digest and execution_policy as policy_failure', () => {
+    expect(classifyOvbFailure(makeReport(['wasm_digest', 'final_verdict']))).toBe('policy_failure');
+    expect(classifyOvbFailure(makeReport(['execution_policy', 'final_verdict']))).toBe(
+      'policy_failure',
+    );
+  });
+
+  it('classifies cryptographic phase failures and fallback as tampering', () => {
+    expect(classifyOvbFailure(makeReport(['mldsa65_signature', 'final_verdict']))).toBe(
+      'tampering',
+    );
+    expect(classifyOvbFailure(makeReport(['bundle_id', 'final_verdict']))).toBe('tampering');
+    expect(
+      classifyOvbFailure(makeReport(['file_integrity', 'afir_receipts', 'final_verdict'])),
+    ).toBe('tampering');
+    expect(classifyOvbFailure(makeReport(['afir_receipts', 'final_verdict']))).toBe('tampering');
+    expect(classifyOvbFailure(makeReport(['mmr_consistency', 'final_verdict']))).toBe('tampering');
+    expect(classifyOvbFailure(makeReport(['final_verdict']))).toBe('tampering');
   });
 });

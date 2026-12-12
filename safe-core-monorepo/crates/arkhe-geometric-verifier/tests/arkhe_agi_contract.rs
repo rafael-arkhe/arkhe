@@ -210,7 +210,11 @@ impl<M: AgentMemory> MirroredCoordinator<M> {
     async fn provenance_graph(
         &self,
     ) -> Result<TypedGraph<ProvenanceNode, ProvenanceEdge>, ProvenanceError> {
-        provenance_graph::build_from_chain(&self.evidence).await
+        let mut records = Vec::new();
+        for i in 0..self.evidence.len().await {
+            records.push(self.evidence.record_at(i as u64).await.unwrap());
+        }
+        provenance_graph::build_from_records(&records)
     }
 
     async fn memory_graph(&self) -> Result<TypedGraph<MemoryNode, MemoryEdge>, MemoryGraphError> {
