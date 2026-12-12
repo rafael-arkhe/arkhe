@@ -130,7 +130,7 @@ jobs:
 
       - name: Cache wasm-bindgen-cli
         id: wb-cache
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cargo/bin/wasm-bindgen
           key: ${{ runner.os }}-wasm-bindgen-${{ needs.toolchain.outputs.wasm-bindgen-version }}
@@ -183,7 +183,7 @@ jobs:
           )
 
       - name: Enviar artefato pkg-web/ versionado
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: arkhe-verify-wasm-pkg-web-${{ github.sha }}
           path: arkhe-ui/dist-wasm-release/
@@ -245,7 +245,7 @@ jobs:
       attestations: write
     steps:
       - name: Baixar artefato WASM versionado
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: arkhe-verify-wasm-web-${{ needs.toolchain.outputs.artifact-version }}-${{ github.sha }}
           path: wasm-release
@@ -254,7 +254,7 @@ jobs:
         working-directory: wasm-release
         run: sha256sum --check --strict SHA256SUMS
 
-      - uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab
         with:
           cosign-release: 'v2.6.1'
 
@@ -279,7 +279,7 @@ jobs:
             wasm-release/SHA256SUMS
 
       - name: Enviar artefato WASM assinado
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: arkhe-verify-wasm-signed-${{ needs.toolchain.outputs.artifact-version }}-${{ github.sha }}
           path: wasm-release/
@@ -295,7 +295,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: arkhe-verify-wasm-signed-${{ needs.toolchain.outputs.artifact-version }}-${{ github.sha }}
           path: release-wasm
@@ -346,7 +346,7 @@ jobs:
 
       - name: Setup Node
         if: steps.chromatic-secret.outputs.configured == 'true'
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ needs.toolchain.outputs.node-version }}
           cache: 'npm'
@@ -372,7 +372,7 @@ jobs:
       contents: write
     steps:
       - name: Baixar artefato pkg-web/ versionado
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: arkhe-verify-wasm-pkg-web-${{ github.sha }}
           path: release-pkg-web
