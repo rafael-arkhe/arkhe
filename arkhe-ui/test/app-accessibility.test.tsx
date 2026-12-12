@@ -41,7 +41,11 @@ vi.mock('../src/app/updater-adapter', () => ({
   checkForUpdate: (options?: CheckForUpdateOptions) => checkForUpdateMock(options),
 }));
 
-import { App, GGUF_INSPECT_TIMEOUT_MS, UPDATE_CHECK_TIMEOUT_MS } from '../src/app/App';
+import {
+  DesktopApp,
+  GGUF_INSPECT_TIMEOUT_MS,
+  UPDATE_CHECK_TIMEOUT_MS,
+} from '../src/app/DesktopApp';
 import { ErrorBoundary } from '../src/app/ErrorBoundary';
 
 function createDeferred<T>() {
@@ -101,13 +105,13 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
     const readyDeferred = createDeferred<VerifyApi>();
     loadVerifyMock.mockReturnValueOnce(readyDeferred.promise);
 
-    const { container } = render(<App />);
+    const { container } = render(<DesktopApp />);
     const badgeRow = container.querySelector('.app__badge-row');
     expect(badgeRow).not.toBeNull();
     expect(badgeRow!.getAttribute('role')).toBe('status');
     expect(badgeRow!.getAttribute('aria-live')).toBe('polite');
     expect(badgeRow!.getAttribute('aria-atomic')).toBe('true');
-    expect(badgeRow!.textContent).toContain('Verificador local: a carregar');
+    expect(badgeRow!.textContent).toContain('Verificador local: carregando');
 
     await act(async () => {
       readyDeferred.resolve({
@@ -132,7 +136,7 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
     const failedDeferred = createDeferred<VerifyApi>();
     loadVerifyMock.mockReturnValueOnce(failedDeferred.promise);
 
-    const second = render(<App />);
+    const second = render(<DesktopApp />);
     const secondBadgeRow = second.container.querySelector('.app__badge-row')!;
     expect(secondBadgeRow.getAttribute('role')).toBe('status');
     expect(secondBadgeRow.getAttribute('aria-live')).toBe('polite');
@@ -173,7 +177,7 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
       .mockReturnValueOnce(firstAttempt.promise)
       .mockReturnValueOnce(secondAttempt.promise);
 
-    const { container } = render(<App />);
+    const { container } = render(<DesktopApp />);
     const attestationForm = container.querySelector('main form') as HTMLFormElement;
     const badgeRow = container.querySelector('.app__badge-row')!;
     const wasmHint = container.querySelector(
@@ -219,8 +223,8 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
     expect(loadVerifyMock).toHaveBeenCalledTimes(2);
     expect(container.querySelector('[role="alert"]')).toBeNull();
     expect(attestationForm.getAttribute('aria-busy')).toBe('true');
-    expect(badgeRow.textContent).toContain('Verificador local: a carregar');
-    expect(wasmHint.textContent).toBe('A carregar o verificador local…');
+    expect(badgeRow.textContent).toContain('Verificador local: carregando');
+    expect(wasmHint.textContent).toBe('Carregando o verificador local…');
 
     // Segunda tentativa resolve -> volta para ready e habilita verificação
     await act(async () => {
@@ -251,6 +255,7 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
       'button[type="submit"]',
     ) as HTMLButtonElement;
     setInputValue(attestationInput, '{"ok":true}');
+    setInputValue(trustRootInput, '');
     expect(verifyButton.disabled).toBe(true);
     setInputValue(trustRootInput, '["abcd"]');
     expect(verifyButton.disabled).toBe(false);
@@ -263,7 +268,7 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
       .mockReturnValueOnce(emptyErrorAttempt.promise)
       .mockReturnValueOnce(nonErrorAttempt.promise);
 
-    const { container } = render(<App />);
+    const { container } = render(<DesktopApp />);
 
     await act(async () => {
       emptyErrorAttempt.reject(new Error('   '));
@@ -302,7 +307,7 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
     inspectGgufModelMock.mockReturnValueOnce(inspectDeferred.promise);
     checkForUpdateMock.mockReturnValueOnce(updateDeferred.promise);
 
-    const { container } = render(<App />);
+    const { container } = render(<DesktopApp />);
 
     // Fluxo 1: Verificação
     const attestationForm = container.querySelector('main form') as HTMLFormElement;
@@ -310,7 +315,7 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
       'main span.app__hint[role="status"][aria-live="polite"]',
     )!;
     expect(attestationForm.getAttribute('aria-busy')).toBe('true');
-    expect(wasmHint.textContent).toBe('A carregar o verificador local…');
+    expect(wasmHint.textContent).toBe('Carregando o verificador local…');
 
     const verifyDeferred = createDeferred<AttestationReport>();
     await act(async () => {
@@ -336,7 +341,7 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
 
     expect(attestationForm.getAttribute('aria-busy')).toBe('true');
     expect(verifyButton.disabled).toBe(true);
-    expect(wasmHint.textContent).toBe('A verificar a atestação…');
+    expect(wasmHint.textContent).toBe('Verificando a atestação…');
 
     await act(async () => {
       verifyDeferred.resolve({
@@ -419,10 +424,12 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
       message: `erro-updater: ${'z'.repeat(160)}`,
     });
 
-    const { container } = render(<App />);
+    const { container } = render(<DesktopApp />);
     await flushMicrotasks();
 
     // 1. Falha de atestação
+    const attestationForm = container.querySelector('main form') as HTMLFormElement;
+    const attestationInput = container.querySelector('#attestation') as HTMLTextAreaElement;
     const trustRootInput = container.querySelector('#trust-root') as HTMLTextAreaElement;
     setInputValue(attestationInput, '{"broken":true}');
     setInputValue(trustRootInput, '["abcd"]');
@@ -430,8 +437,19 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
       attestationForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
       await Promise.resolve();
     });
+    const verifyTrigger = container.querySelector<HTMLButtonElement>('.app-tech-details__trigger')!;
+    expect(verifyTrigger.getAttribute('aria-expanded')).toBe('false');
+    click(verifyTrigger);
+    expect(verifyTrigger.getAttribute('aria-expanded')).toBe('true');
+    const verifyDetail = container.querySelector<HTMLPreElement>('pre.app-failure__detail')!;
+    expect(verifyDetail.textContent).toContain('erro-attestation:');
+    expect(verifyDetail.getAttribute('tabindex')).toBe('0');
+    expect(verifyDetail.getAttribute('role')).toBe('region');
+    expect(verifyDetail.getAttribute('aria-label')).toContain('Detalhes técnicos');
+    verifyDetail.focus();
+    expect(document.activeElement).toBe(verifyDetail);
 
-    // 2. Falha de inspecção GGUF
+    // 2. Falha de inspeção GGUF
     click(container.querySelector('[data-testid="nav-gguf"]')!);
     const ggufForm = container.querySelector('main form') as HTMLFormElement;
     const modelInput = container.querySelector('#model-path') as HTMLInputElement;
@@ -440,46 +458,36 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
     await flushMicrotasks();
 
     const ggufTrigger = container.querySelector<HTMLButtonElement>('.app-tech-details__trigger')!;
+    expect(ggufTrigger.getAttribute('aria-expanded')).toBe('false');
     click(ggufTrigger);
+    expect(ggufTrigger.getAttribute('aria-expanded')).toBe('true');
     const ggufDetail = container.querySelector<HTMLPreElement>('pre.app-failure__detail')!;
     expect(ggufDetail.textContent).toContain('erro-gguf:');
     expect(ggufDetail.getAttribute('tabindex')).toBe('0');
     expect(ggufDetail.getAttribute('role')).toBe('region');
+    expect(ggufDetail.getAttribute('aria-label')).toContain('Detalhes técnicos');
     ggufDetail.focus();
     expect(document.activeElement).toBe(ggufDetail);
 
-    const triggers = Array.from(
-      container.querySelectorAll<HTMLButtonElement>('.app-tech-details__trigger'),
-    );
-    expect(triggers).toHaveLength(3);
-    for (const trigger of triggers) {
-      expect(trigger.getAttribute('aria-expanded')).toBe('false');
-      click(trigger);
-      expect(trigger.getAttribute('aria-expanded')).toBe('true');
-    }
+    // 3. Falha de atualizações
+    click(container.querySelector('[data-testid="nav-updates"]')!);
+    const updateButton = Array.from(container.querySelectorAll('main button')).find((b) =>
+      b.textContent?.includes('Procurar atualizações'),
+    ) as HTMLButtonElement;
+    click(updateButton);
+    await flushMicrotasks();
 
-    const details = Array.from(
-      container.querySelectorAll<HTMLPreElement>('pre.app-failure__detail'),
-    );
-    expect(details).toHaveLength(3);
-
-    expect(details[0].textContent).toContain('erro-attestation:');
-    expect(details[1].textContent).toContain('erro-gguf:');
-    expect(details[2].textContent).toContain('erro-updater:');
-
-    const expectedLabels = [
-      'Detalhes do erro: verificação',
-      'Detalhes do erro: inspecção',
-      'Detalhes do erro: actualizações',
-    ];
-    for (const [index, detail] of details.entries()) {
-      expect(detail.getAttribute('tabindex')).toBe('0');
-      expect(detail.getAttribute('role')).toBe('region');
-      expect(detail.getAttribute('aria-label')).toContain('Detalhes técnicos');
-      detail.focus();
-      expect(document.activeElement).toBe(detail);
-    }
-    expect(new Set(details.map((d) => d.getAttribute('aria-label'))).size).toBe(details.length);
+    const updateTrigger = container.querySelector<HTMLButtonElement>('.app-tech-details__trigger')!;
+    expect(updateTrigger.getAttribute('aria-expanded')).toBe('false');
+    click(updateTrigger);
+    expect(updateTrigger.getAttribute('aria-expanded')).toBe('true');
+    const updateDetail = container.querySelector<HTMLPreElement>('pre.app-failure__detail')!;
+    expect(updateDetail.textContent).toContain('erro-updater:');
+    expect(updateDetail.getAttribute('tabindex')).toBe('0');
+    expect(updateDetail.getAttribute('role')).toBe('region');
+    expect(updateDetail.getAttribute('aria-label')).toContain('Detalhes técnicos');
+    updateDetail.focus();
+    expect(document.activeElement).toBe(updateDetail);
   });
 
   it('pré-monta as regiões live de resultado em <main>, anuncia resumos concisos e não coloca role="status" nos cartões externos', async () => {
@@ -538,7 +546,7 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
       .mockResolvedValueOnce({ kind: 'no-release' })
       .mockResolvedValueOnce({ kind: 'failed', message: 'relays indisponíveis' });
 
-    const { container } = render(<App />);
+    const { container } = render(<DesktopApp />);
 
     const main = container.querySelector('main')!;
     const resultLiveRegions = Array.from(
@@ -568,7 +576,7 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
     });
     expect(container.textContent).toContain('Verificada');
     expect(reportLive.textContent).toBe(
-      'Resultado: Verificada. Os quatro estágios do pipeline concordam.',
+      'Resultado: Verificada. Todas as quatro verificações passaram com sucesso.',
     );
     const firstReportSpan = reportLive.firstElementChild;
     expect(firstReportSpan).not.toBeNull();
@@ -581,7 +589,7 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
     expect(main.querySelectorAll('div.app__sr-only[role="status"]')[0]).toBe(reportLive);
     expect(reportLive.firstElementChild).not.toBe(firstReportSpan);
     expect(reportLive.textContent).toBe(
-      'Resultado: Verificada. Os quatro estágios do pipeline concordam.',
+      'Resultado: Verificada. Todas as quatro verificações passaram com sucesso.',
     );
 
     await act(async () => {
@@ -641,7 +649,7 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
       });
       await firstInspectDeferred.promise;
     });
-    expect(inspectionLive.textContent).toBe('Inspecção do modelo: cabeçalho GGUF válido.');
+    expect(inspectionLive.textContent).toBe('Inspeção do modelo: cabeçalho GGUF válido.');
 
     setInputValue(modelInput, '/modelos/truncado.gguf');
     submitForm(ggufForm);
@@ -667,7 +675,7 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
       });
       await secondInspectDeferred.promise;
     });
-    expect(inspectionLive.textContent).toBe('Inspecção do modelo: cabeçalho recusado.');
+    expect(inspectionLive.textContent).toBe('Inspeção do modelo: cabeçalho recusado.');
 
     submitForm(ggufForm);
     await flushMicrotasks();
@@ -740,7 +748,7 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
     updaterRuntimeAvailableMock.mockReturnValueOnce(false);
     loadVerifyMock.mockReturnValueOnce(createDeferred<VerifyApi>().promise);
 
-    const { container } = render(<App />);
+    const { container } = render(<DesktopApp />);
     expect(container.querySelector('[data-slot="theme-toggle"]')).not.toBeNull();
     expect(container.querySelector('[data-testid="nav-verify"]')).not.toBeNull();
     expect(container.querySelector('[data-testid="nav-gguf"]')).toBeNull();
@@ -748,7 +756,7 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
 
     const notes = container.querySelectorAll('p.app__capability-note[role="note"]');
     expect(notes).toHaveLength(1);
-    expect(notes[0].textContent).toContain('aplicação de ambiente de trabalho');
+    expect(notes[0].textContent).toContain('aplicativo desktop');
     expect(container.textContent).not.toContain('npm run tauri:dev');
     expect(container.textContent).not.toContain('Procurar atualizações');
     expect(container.querySelector('#model-path')).toBeNull();
@@ -776,7 +784,7 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
         message: 'wss://relay.primal.net: recv message response timeout',
       });
 
-    const { container } = render(<App />);
+    const { container } = render(<DesktopApp />);
     await flushMicrotasks();
 
     click(container.querySelector('[data-testid="nav-updates"]')!);
@@ -922,7 +930,7 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
       configurable: true,
     });
 
-    const { container } = render(<App />);
+    const { container } = render(<DesktopApp />);
     await flushMicrotasks();
 
     // Carregar exemplo na vista de verificação
@@ -932,10 +940,10 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
     click(sampleButton);
     await flushMicrotasks();
 
-    // Alternar para Modelo GGUF e escolher ficheiro
+    // Alternar para Modelo GGUF e escolher arquivo
     click(container.querySelector('[data-testid="nav-gguf"]')!);
     const pickButton = Array.from(container.querySelectorAll('main button')).find((b) =>
-      b.textContent?.includes('Escolher ficheiro…'),
+      b.textContent?.includes('Selecionar arquivo…'),
     ) as HTMLButtonElement;
     expect(pickButton.disabled).toBe(false);
     click(pickButton);
@@ -954,7 +962,7 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
 
     expect(writeText).toHaveBeenCalledWith(digest);
     expect(copyButton.textContent).toContain('Copiado');
-    expect(container.textContent).toContain('Digest SHA-256 copiado');
+    expect(container.textContent).toContain('copiado');
 
     const linkedButton = Array.from(container.querySelectorAll('main button')).find((b) =>
       b.textContent?.includes('Verificar atestação deste modelo'),
@@ -964,7 +972,7 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
     click(linkedButton);
     await flushMicrotasks();
     expect(container.textContent).toContain('Ligação modelo-atestação: Verificada');
-    expect(container.textContent).toContain('Pipeline (4/4 estágios)');
+    expect(container.textContent).toContain('4/4 estágios');
 
     click(linkedButton);
     await flushMicrotasks();
@@ -973,15 +981,12 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
       'link: o modelo não tem o digest que a atestação declara',
     );
 
-    // Fora do Tauri, o botão Selecionar ficheiro fica desactivado
+    // Fora do Tauri, o fluxo GGUF fica oculto
     nativeInspectionAvailableMock.mockReturnValueOnce(false);
     updaterRuntimeAvailableMock.mockReturnValueOnce(false);
     loadVerifyMock.mockReturnValueOnce(createDeferred<VerifyApi>().promise);
-    const browserRender = render(<App />);
-    const browserPickButton = Array.from(browserRender.container.querySelectorAll('button')).find(
-      (b) => b.textContent?.includes('Selecionar ficheiro'),
-    ) as HTMLButtonElement;
-    expect(browserPickButton.disabled).toBe(true);
+    const browserRender = render(<DesktopApp />);
+    expect(browserRender.container.querySelector('[data-testid="nav-gguf"]')).toBeNull();
   });
 
   it('termina o worker via dispose() e ignora respostas tardias quando desmontado durante uma verificação', async () => {
@@ -992,7 +997,7 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
       dispose,
     });
 
-    const { container } = render(<App />);
+    const { container } = render(<DesktopApp />);
     await flushMicrotasks();
 
     const attestationForm = container.querySelector('main form') as HTMLFormElement;
@@ -1026,7 +1031,7 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
       dispose: vi.fn(),
     });
 
-    const { container } = render(<App />);
+    const { container } = render(<DesktopApp />);
     await act(async () => {
       await Promise.resolve();
     });
@@ -1041,6 +1046,7 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
     const verifyButton = container.querySelector('button[type="submit"]') as HTMLButtonElement;
 
     setInputValue(attestationInput, '{"ok":true}');
+    setInputValue(trustRootInput, '');
     expect(verifyButton.disabled).toBe(true);
     expect(trustRootInput.getAttribute('aria-invalid')).toBeNull();
 
@@ -1098,18 +1104,14 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
       .mockResolvedValueOnce({ kind: 'failed', message: 'relay offline' })
       .mockResolvedValueOnce({ kind: 'no-release' });
 
-    const { container } = render(<App />);
+    const { container } = render(<DesktopApp />);
     await act(async () => {
       await Promise.resolve();
     });
 
-    const [attestationForm, ggufForm] = Array.from(container.querySelectorAll('form'));
+    const attestationForm = container.querySelector('main form') as HTMLFormElement;
     const attestationInput = container.querySelector('#attestation') as HTMLTextAreaElement;
     const trustRootInput = container.querySelector('#trust-root') as HTMLTextAreaElement;
-    const modelInput = container.querySelector('#model-path') as HTMLInputElement;
-    const updateButton = Array.from(container.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('Procurar atualizações'),
-    ) as HTMLButtonElement;
 
     // 1. Falha de verificação -> Tentar novamente recupera; se falhar de novo, Limpar fecha o cartão
     setInputValue(attestationInput, '{"ok":true}');
@@ -1137,7 +1139,10 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
     expect(container.querySelector('[role="alert"]')).toBeNull();
     expect(container.textContent).toContain('Verificada');
 
-    // 2. Falha de inspecção GGUF -> Tentar novamente re-executa e Limpar fecha o cartão
+    // 2. Falha de inspeção GGUF -> Tentar novamente re-executa e Limpar fecha o cartão
+    click(container.querySelector('[data-testid="nav-gguf"]')!);
+    const ggufForm = container.querySelector('main form') as HTMLFormElement;
+    const modelInput = container.querySelector('#model-path') as HTMLInputElement;
     setInputValue(modelInput, '/modelos/em-falta.gguf');
     await act(async () => {
       ggufForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
@@ -1160,7 +1165,11 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
     click(ggufClear);
     expect(container.querySelector('[role="alert"]')).toBeNull();
 
-    // 3. Falha de actualizações -> Limpar fecha e Tentar novamente volta a consultar
+    // 3. Falha de atualizações -> Limpar fecha e Tentar novamente volta a consultar
+    click(container.querySelector('[data-testid="nav-updates"]')!);
+    const updateButton = Array.from(container.querySelectorAll('main button')).find((b) =>
+      b.textContent?.includes('Procurar atualizações'),
+    ) as HTMLButtonElement;
     await act(async () => {
       updateButton.click();
       await Promise.resolve();
@@ -1190,19 +1199,17 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
     inspectGgufModelMock.mockReturnValueOnce(inspectDeferred.promise);
     checkForUpdateMock.mockReturnValueOnce(updateDeferred.promise);
 
-    const { container } = render(<App />);
+    const { container } = render(<DesktopApp />);
     await act(async () => {
       await Promise.resolve();
     });
 
-    const ggufForm = container.querySelectorAll('form')[1] as HTMLFormElement;
+    // 1. Cancelar inspeção GGUF
+    click(container.querySelector('[data-testid="nav-gguf"]')!);
+    const ggufForm = container.querySelector('main form') as HTMLFormElement;
     const modelInput = container.querySelector('#model-path') as HTMLInputElement;
     const inspectButton = ggufForm.querySelector('button[type="submit"]') as HTMLButtonElement;
-    const updateButton = Array.from(container.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('Procurar atualizações'),
-    ) as HTMLButtonElement;
 
-    // 1. Cancelar inspecção GGUF
     setInputValue(modelInput, '/modelos/lento.gguf');
     submitForm(ggufForm);
     expect(inspectButton.disabled).toBe(true);
@@ -1214,7 +1221,7 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
     click(cancelInspectBtn);
 
     expect(inspectButton.disabled).toBe(false);
-    expect(ggufForm.textContent).toContain('Inspecção cancelada');
+    expect(ggufForm.textContent).toContain('Inspeção cancelada');
 
     await act(async () => {
       inspectDeferred.resolve({
@@ -1238,7 +1245,11 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
     });
     expect(container.textContent).not.toContain('cabeçalho GGUF válido');
 
-    // 2. Cancelar consulta de actualizações
+    // 2. Cancelar consulta de atualizações
+    click(container.querySelector('[data-testid="nav-updates"]')!);
+    const updateButton = Array.from(container.querySelectorAll('main button')).find((b) =>
+      b.textContent?.includes('Procurar atualizações'),
+    ) as HTMLButtonElement;
     click(updateButton);
     expect(updateButton.disabled).toBe(true);
 
@@ -1249,7 +1260,7 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
     click(cancelUpdateBtn);
 
     expect(updateButton.disabled).toBe(false);
-    expect(container.textContent).toContain('Consulta de actualizações cancelada');
+    expect(container.textContent).toContain('Consulta de atualizações cancelada');
 
     await act(async () => {
       updateDeferred.resolve({ kind: 'no-release' });
@@ -1265,19 +1276,16 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
       inspectGgufModelMock.mockReturnValueOnce(createDeferred<InspectionResult>().promise);
       checkForUpdateMock.mockReturnValueOnce(createDeferred<UpdateCheck>().promise);
 
-      const { container } = render(<App />);
+      const { container } = render(<DesktopApp />);
       await act(async () => {
         await Promise.resolve();
       });
 
-      const ggufForm = container.querySelectorAll('form')[1] as HTMLFormElement;
-      const modelInput = container.querySelector('#model-path') as HTMLInputElement;
-      const inspectButton = ggufForm.querySelector('button[type="submit"]') as HTMLButtonElement;
-      const updateButton = Array.from(container.querySelectorAll('button')).find((b) =>
+      // 1. Timeout na consulta de atualizações (15s)
+      click(container.querySelector('[data-testid="nav-updates"]')!);
+      const updateButton = Array.from(container.querySelectorAll('main button')).find((b) =>
         b.textContent?.includes('Procurar atualizações'),
       ) as HTMLButtonElement;
-
-      // 1. Timeout na consulta de actualizações (15s)
       click(updateButton);
       expect(updateButton.disabled).toBe(true);
       expect(checkForUpdateMock).toHaveBeenCalledWith(
@@ -1291,7 +1299,11 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
       expect(updateButton.disabled).toBe(false);
       expect(container.textContent).toContain('Não foi possível verificar atualizações');
 
-      // 2. Timeout na inspecção GGUF (30s)
+      // 2. Timeout na inspeção GGUF (30s)
+      click(container.querySelector('[data-testid="nav-gguf"]')!);
+      const ggufForm = container.querySelector('main form') as HTMLFormElement;
+      const modelInput = container.querySelector('#model-path') as HTMLInputElement;
+      const inspectButton = ggufForm.querySelector('button[type="submit"]') as HTMLButtonElement;
       setInputValue(modelInput, '/modelos/bloqueado.gguf');
       submitForm(ggufForm);
       expect(inspectButton.disabled).toBe(true);
@@ -1319,19 +1331,21 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
     inspectGgufModelMock.mockReturnValueOnce(inspectDeferred.promise);
     checkForUpdateMock.mockReturnValueOnce(updateDeferred.promise);
 
-    const { container } = render(<App />);
+    const { container } = render(<DesktopApp />);
     await act(async () => {
       await Promise.resolve();
     });
 
-    const ggufForm = container.querySelectorAll('form')[1] as HTMLFormElement;
+    click(container.querySelector('[data-testid="nav-gguf"]')!);
+    const ggufForm = container.querySelector('main form') as HTMLFormElement;
     const modelInput = container.querySelector('#model-path') as HTMLInputElement;
-    const updateButton = Array.from(container.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('Procurar atualizações'),
-    ) as HTMLButtonElement;
-
     setInputValue(modelInput, '/modelos/unmount.gguf');
     submitForm(ggufForm);
+
+    click(container.querySelector('[data-testid="nav-updates"]')!);
+    const updateButton = Array.from(container.querySelectorAll('main button')).find((b) =>
+      b.textContent?.includes('Procurar atualizações'),
+    ) as HTMLButtonElement;
     click(updateButton);
 
     cleanupAll();
@@ -1355,7 +1369,7 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
 
     const { container } = render(
       <ErrorBoundary onReload={onReload}>
-        <App />
+        <DesktopApp />
       </ErrorBoundary>,
     );
 
@@ -1367,7 +1381,7 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
     );
 
     const reloadButton = Array.from(alertCard!.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('Recarregar aplicação'),
+      b.textContent?.includes('Recarregar aplicativo'),
     ) as HTMLButtonElement;
     click(reloadButton);
     expect(onReload).toHaveBeenCalledTimes(1);

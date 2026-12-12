@@ -86,10 +86,88 @@ export const PT_BR: MessageCatalog = {
         title: 'Modelo GGUF',
         lede: 'Inspecione localmente o resumo SHA-256 e o cabeçalho GGUF de um arquivo de modelo sem enviar bytes pela rede.',
       },
+      trustRoots: {
+        navLabel: 'Raízes de confiança',
+        title: 'Raízes de confiança',
+        lede: 'Gerencie perfis locais de chaves públicas Ed25519 sem enviar dados para servidores externos.',
+      },
       updates: {
         navLabel: 'Atualizações',
         title: 'Atualizações',
         lede: 'Verifique se existem novas versões publicadas para o seu aplicativo desktop.',
+      },
+    },
+    desktop: {
+      brandTitle: 'Arkhe Desktop',
+      versionLabel: 'v0.2.3',
+      railFooter: 'Ed25519 · Offline',
+      activeTrustRootEyebrow: 'Raiz de confiança ativa',
+      switchProfileButton: 'Trocar perfil',
+      clearButton: 'Limpar',
+      cancelButton: 'Cancelar',
+      staleBadge: 'desatualizado',
+      copyButton: 'Copiar',
+      copiedButton: 'Copiado',
+      copyAriaLabel: (label: string) => `Copiar ${label}`,
+      copiedAnnouncement: (label: string) => `${label} copiado para a área de transferência.`,
+      inspectionCancelled: 'Inspeção cancelada.',
+      updateCancelled: 'Consulta de atualizações cancelada.',
+      verificationTabs: {
+        attestation: 'Atestação JSON',
+        modelAttestation: 'Modelo + Atestação',
+        ovb: 'Pacote .ovb',
+        modelAttestationUnavailableNote:
+          'A verificação integrada de modelo GGUF com atestação está indisponível fora do aplicativo desktop.',
+      },
+      modelAttestation: {
+        pathLabel: 'Caminho do modelo GGUF',
+        pathPlaceholder: 'Informe o caminho local do arquivo .gguf…',
+        reportTitle: 'Verificação do modelo e atestação',
+        headerCheck: 'Cabeçalho GGUF',
+        linkCheck: 'Ligação modelo ↔ atestação',
+        pipelineCheck: 'Pipeline da atestação',
+        declaredDigest: 'Resumo declarado na atestação',
+        failedTitle: 'Verificação não produziu resultado',
+        unavailableTitle: 'Verificação de modelo indisponível',
+        unavailableDescription:
+          'A verificação integrada do modelo exige o aplicativo desktop com acesso ao sistema de arquivos local.',
+        verifyLinkedButton: 'Verificar atestação deste modelo',
+        linkedSummaryPrefix: 'Ligação modelo-atestação:',
+        pipelineStagesCount: (passed: number, total: number) =>
+          `Pipeline (${passed}/${total} estágios)`,
+      },
+      ggufPicker: {
+        browseButton: 'Selecionar arquivo…',
+        dropTitle: 'Arraste um arquivo .gguf para esta área ou selecione do computador',
+        dropSubtitle: 'A leitura ocorre localmente; os bytes do modelo não saem do dispositivo.',
+        dropActive: 'Solte o arquivo .gguf para inspecionar',
+        selectedBadge: 'Selecionado',
+      },
+      trustRootUi: {
+        sectionLabel: 'Perfis de raiz de confiança',
+        validKeysCount: (count: number) =>
+          count === 1 ? '1 chave Ed25519 válida' : `${count} chaves Ed25519 válidas`,
+        emptyError: 'A raiz de confiança está vazia. Informe ao menos uma chave pública Ed25519.',
+        invalidError: (detail: string | null) =>
+          detail
+            ? `Raiz de confiança inválida (${detail}). Forneça um array JSON de chaves públicas Ed25519 de 32 bytes em hexadecimal.`
+            : 'Raiz de confiança inválida. Forneça um array JSON de chaves públicas Ed25519 de 32 bytes em hexadecimal.',
+        saveProfileButton: 'Salvar perfil',
+        renameButton: 'Renomear',
+        deleteButton: 'Excluir',
+        importButton: 'Importar JSON',
+        importInputAriaLabel: 'Importar raiz de confiança JSON',
+        exportButton: 'Exportar JSON',
+        profileNamePlaceholder: 'Nome do perfil…',
+        saveConfirmButton: 'Salvar',
+        renameConfirmButton: 'Confirmar',
+      },
+      validation: {
+        attestationEmpty: 'Informe a atestação em JSON.',
+        attestationInvalidJson: 'JSON inválido na atestação.',
+        trustRootEmpty: 'Informe a raiz de confiança em JSON (array de chaves públicas em hex).',
+        trustRootInvalidJson:
+          'JSON inválido na raiz de confiança. Informe um array de chaves públicas em hex.',
       },
     },
     header: {

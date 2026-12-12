@@ -50,7 +50,7 @@ vi.mock('../src/app/updater-adapter', () => ({
   checkForUpdate: () => updaterState.checkForUpdate(),
 }));
 
-import { App } from '../src/app/App';
+import { DesktopApp } from '../src/app/DesktopApp';
 import {
   tamperAttestationJson,
   VALID_SAMPLE_ATTESTATION_JSON,
@@ -110,7 +110,7 @@ describe('App semantics — landmarks, navegação shell e hierarquia de cabeça
   });
 
   it('expõe TopNav (banner), SideNav (navigation) e <main> único dentro de .app-shell', async () => {
-    const { container } = render(<App />);
+    const { container } = render(<DesktopApp />);
     await flushMicrotasks();
 
     const shell = container.querySelector('div.app-shell');
@@ -133,7 +133,7 @@ describe('App semantics — landmarks, navegação shell e hierarquia de cabeça
   });
 
   it('em modo navegador mostra apenas o fluxo de verificação, sem cartões nativos nem npm run tauri:dev', async () => {
-    const { container } = render(<App />);
+    const { container } = render(<DesktopApp />);
     await flushMicrotasks();
 
     expect(container.querySelector('[data-testid="nav-verify"]')).not.toBeNull();
@@ -203,8 +203,12 @@ describe('App semantics — landmarks, navegação shell e hierarquia de cabeça
       },
     });
 
-    const { container } = render(<App />);
+    const { container } = render(<DesktopApp />);
     await flushMicrotasks();
+
+    const navVerify = container.querySelector('[data-testid="nav-verify"]') as HTMLButtonElement;
+    const navGguf = container.querySelector('[data-testid="nav-gguf"]') as HTMLButtonElement;
+    const navUpdates = container.querySelector('[data-testid="nav-updates"]') as HTMLButtonElement;
 
     // 1. Trigger ReportCard
     setInputValue(container.querySelector('#attestation') as HTMLTextAreaElement, '{}');
@@ -251,8 +255,8 @@ describe('App semantics — landmarks, navegação shell e hierarquia de cabeça
     await flushMicrotasks();
 
     expect([...container.querySelectorAll('h2')].map((el) => el.textContent)).toEqual([
-      'Inspecção de modelo GGUF',
-      'Inspecção do modelo',
+      'Inspeção de modelo GGUF',
+      'Inspeção do modelo',
     ]);
 
     for (const [result, expectedHeading] of [
@@ -282,7 +286,7 @@ describe('App semantics — landmarks, navegação shell e hierarquia de cabeça
     expect(navUpdates.getAttribute('aria-current')).toBe('page');
     expect(container.querySelector('#model-path')).toBeNull();
     expect([...container.querySelectorAll('h1')].map((el) => el.textContent)).toEqual([
-      'Actualizações',
+      'Atualizações',
     ]);
 
     const updateButton = [...container.querySelectorAll('button')].find(
@@ -292,7 +296,7 @@ describe('App semantics — landmarks, navegação shell e hierarquia de cabeça
     await flushMicrotasks();
 
     expect([...container.querySelectorAll('h2')].map((el) => el.textContent)).toEqual([
-      'Actualizações da aplicação',
+      'Atualizações do aplicativo',
       'Atualização disponível',
     ]);
 
@@ -347,7 +351,7 @@ describe('App semantics — landmarks, navegação shell e hierarquia de cabeça
         error: 'merkle inclusion proof invalid',
       });
 
-    const { container } = render(<App />);
+    const { container } = render(<DesktopApp />);
     await flushMicrotasks();
 
     const attestationInput = container.querySelector('#attestation') as HTMLTextAreaElement;
@@ -408,7 +412,7 @@ describe('App semantics — landmarks, navegação shell e hierarquia de cabeça
       }),
     );
 
-    const { container } = render(<App />);
+    const { container } = render(<DesktopApp />);
 
     const attestationInput = container.querySelector('#attestation') as HTMLTextAreaElement;
     const trustRootInput = container.querySelector('#trust-root') as HTMLTextAreaElement;

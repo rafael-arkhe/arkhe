@@ -12,9 +12,14 @@ const mocks = vi.hoisted(() => ({
   verifyAttestation: vi.fn<(a: string, t: string) => AttestationReport>(),
   nativeAvailable: true,
   inspectGgufModel: vi.fn<(path: string) => Promise<InspectionResult>>(),
-  verifyGgufAttestation: vi.fn<
-    (path: string, attestationJson: string, trustRootJson: string) => Promise<ModelAttestationResult>
-  >(),
+  verifyGgufAttestation:
+    vi.fn<
+      (
+        path: string,
+        attestationJson: string,
+        trustRootJson: string,
+      ) => Promise<ModelAttestationResult>
+    >(),
   updaterAvailable: true,
   checkForUpdate: vi.fn<() => Promise<UpdateCheck>>(),
 }));
@@ -26,8 +31,10 @@ vi.mock('../src/app/verify-adapter', () => ({
 vi.mock('../src/app/gguf-adapter', () => ({
   nativeInspectionAvailable: () => mocks.nativeAvailable,
   inspectGgufModel: (path: string) => mocks.inspectGgufModel(path),
-  verifyGgufAttestation: (path: string, attestationJson: string, trustRootJson: string) =>
+  verifyModelAttestation: (path: string, attestationJson: string, trustRootJson: string) =>
     mocks.verifyGgufAttestation(path, attestationJson, trustRootJson),
+  pickGgufModelFile: () => Promise.resolve({ kind: 'cancelled' }),
+  subscribeGgufFileDrop: () => () => {},
 }));
 
 vi.mock('../src/app/updater-adapter', () => ({
@@ -35,13 +42,17 @@ vi.mock('../src/app/updater-adapter', () => ({
   checkForUpdate: () => mocks.checkForUpdate(),
 }));
 
-import { App } from '../src/app/App';
+import { DesktopApp } from '../src/app/DesktopApp';
 
 const MODEL_DIGEST = '8f4e2c1a9b7d6e5f4a3c2b1d0e9f8a7b6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e1f';
 const OTHER_DIGEST = '3b9d7e4f1a2c8d6e5b4a3c2d1e0f9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f';
 
-function setInputValue(input: HTMLInputElement, value: string): void {
-  const descriptor = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+function setInputValue(input: HTMLInputElement | HTMLTextAreaElement, value: string): void {
+  const proto =
+    input instanceof HTMLTextAreaElement
+      ? HTMLTextAreaElement.prototype
+      : HTMLInputElement.prototype;
+  const descriptor = Object.getOwnPropertyDescriptor(proto, 'value');
   act(() => {
     descriptor?.set?.call(input, value);
     input.dispatchEvent(new Event('input', { bubbles: true }));
@@ -117,7 +128,7 @@ describe('App — fluxo unificado Modelo GGUF + Atestação e cópia de digest',
       },
     });
 
-    const { container } = render(<App />);
+    const { container } = render(<DesktopApp />);
     await flushMicrotasks();
 
     const modelTab = container.querySelector('#tab-model-attestation') as HTMLButtonElement;
@@ -153,7 +164,7 @@ describe('App — fluxo unificado Modelo GGUF + Atestação e cópia de digest',
 
     // Clicar em Copiar copia o digest exacto de 64 hex e anuncia na região de estado
     const copyButton = container.querySelector(
-      'button[aria-label="Copiar Digest SHA-256 do modelo"]',
+      'button[aria-label="Copiar Resumo SHA-256 do modelo"]',
     ) as HTMLButtonElement;
     expect(copyButton).not.toBeNull();
 
@@ -216,10 +227,13 @@ describe('App — fluxo unificado Modelo GGUF + Atestação e cópia de digest',
           error: 'link: o modelo não tem o digest que a atestação declara',
         },
       })
-      .mockResolvedValueOnce({ kind: 'failed', message: 'ficheiro acima do limite de 67108864 bytes' })
+      .mockResolvedValueOnce({
+        kind: 'failed',
+        message: 'ficheiro acima do limite de 67108864 bytes',
+      })
       .mockResolvedValueOnce({ kind: 'unavailable' });
 
-    const { container } = render(<App />);
+    const { container } = render(<DesktopApp />);
     await flushMicrotasks();
 
     click(container.querySelector('#tab-model-attestation') as HTMLButtonElement);
@@ -239,7 +253,7 @@ describe('App — fluxo unificado Modelo GGUF + Atestação e cópia de digest',
     expect(container.textContent).toContain('Parcial');
     expect(container.textContent).toContain(OTHER_DIGEST);
     const copyDeclared = container.querySelector(
-      'button[aria-label="Copiar Digest declarado na atestação"]',
+      'button[aria-label="Copiar Resumo declarado na atestação"]',
     ) as HTMLButtonElement;
     expect(copyDeclared).not.toBeNull();
     await act(async () => {
@@ -283,9 +297,10 @@ describe('App — fluxo unificado Modelo GGUF + Atestação e cópia de digest',
       },
     });
 
-    const { container } = render(<App />);
+    const { container } = render(<DesktopApp />);
     await flushMicrotasks();
 
+    click(container.querySelector('[data-testid="nav-gguf"]') as HTMLButtonElement);
     const inspectInput = container.querySelector('#model-path') as HTMLInputElement;
     setInputValue(inspectInput, '/modelos/grande.gguf');
     const inspectForm = inspectInput.closest('form') as HTMLFormElement;
@@ -295,7 +310,7 @@ describe('App — fluxo unificado Modelo GGUF + Atestação e cópia de digest',
     });
 
     const copyButton = container.querySelector(
-      'button[aria-label="Copiar Digest SHA-256 do modelo"]',
+      'button[aria-label="Copiar Resumo SHA-256 do modelo"]',
     ) as HTMLButtonElement;
     expect(copyButton).not.toBeNull();
     await act(async () => {
@@ -316,7 +331,7 @@ describe('App — fluxo unificado Modelo GGUF + Atestação e cópia de digest',
       error: null,
     });
 
-    const { container } = render(<App />);
+    const { container } = render(<DesktopApp />);
     await flushMicrotasks();
 
     const attestationTab = container.querySelector('#tab-attestation') as HTMLButtonElement;
@@ -325,7 +340,7 @@ describe('App — fluxo unificado Modelo GGUF + Atestação e cópia de digest',
     expect(attestationTab.getAttribute('aria-selected')).toBe('true');
     expect(modelTab.disabled).toBe(true);
     expect(container.querySelector('#model-attestation-unavailable-note')?.textContent).toContain(
-      'indisponível fora do Tauri',
+      'indisponível fora do aplicativo desktop',
     );
 
     // Fluxo WASM continua a funcionar normalmente

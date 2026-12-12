@@ -50,7 +50,7 @@ vi.mock('../src/app/updater-adapter', () => ({
   checkForUpdate: vi.fn<() => Promise<UpdateCheck>>(),
 }));
 
-import { App } from '../src/app/App';
+import { DesktopApp } from '../src/app/DesktopApp';
 
 const VALID_INSPECTION: InspectionResult = {
   kind: 'inspected',
@@ -93,13 +93,13 @@ describe('App — diálogo nativo GGUF e zona de drag-and-drop', () => {
     ggufMocks.pickGgufModelFile.mockResolvedValueOnce({ kind: 'selected', path: pickedPath });
     ggufMocks.inspectGgufModel.mockResolvedValueOnce(VALID_INSPECTION);
 
-    const { container } = render(<App />);
+    const { container } = render(<DesktopApp />);
     await flushAsync();
 
     click(container.querySelector('[data-testid="nav-gguf"]')!);
 
     const browseButton = Array.from(container.querySelectorAll('button')).find((btn) =>
-      btn.textContent?.includes('Escolher ficheiro…'),
+      btn.textContent?.includes('Selecionar arquivo…'),
     ) as HTMLButtonElement;
     expect(browseButton).toBeDefined();
     expect(browseButton.disabled).toBe(false);
@@ -110,7 +110,7 @@ describe('App — diálogo nativo GGUF e zona de drag-and-drop', () => {
     const modelInput = container.querySelector('#model-path') as HTMLInputElement;
     expect(modelInput.value).toBe(pickedPath);
     expect(ggufMocks.inspectGgufModel).toHaveBeenCalledTimes(1);
-    expect(ggufMocks.inspectGgufModel).toHaveBeenCalledWith(pickedPath);
+    expect(ggufMocks.inspectGgufModel.mock.calls[0]?.[0]).toBe(pickedPath);
 
     const selectedStrip = container.querySelector('[data-slot="gguf-selected-file"]');
     expect(selectedStrip).not.toBeNull();
@@ -125,13 +125,13 @@ describe('App — diálogo nativo GGUF e zona de drag-and-drop', () => {
       .mockResolvedValueOnce({ kind: 'cancelled' });
     ggufMocks.inspectGgufModel.mockResolvedValueOnce(VALID_INSPECTION);
 
-    const { container } = render(<App />);
+    const { container } = render(<DesktopApp />);
     await flushAsync();
 
     click(container.querySelector('[data-testid="nav-gguf"]')!);
 
     const browseButton = Array.from(container.querySelectorAll('button')).find((btn) =>
-      btn.textContent?.includes('Escolher ficheiro…'),
+      btn.textContent?.includes('Selecionar arquivo…'),
     ) as HTMLButtonElement;
 
     click(browseButton);
@@ -157,7 +157,7 @@ describe('App — diálogo nativo GGUF e zona de drag-and-drop', () => {
       },
     });
 
-    const { container } = render(<App />);
+    const { container } = render(<DesktopApp />);
     await flushAsync();
 
     click(container.querySelector('[data-testid="nav-gguf"]')!);
@@ -170,7 +170,7 @@ describe('App — diálogo nativo GGUF e zona de drag-and-drop', () => {
       ggufMocks.lastDropHandlers!.onEnter?.();
     });
     expect(dropzone.getAttribute('data-dragging')).toBe('true');
-    expect(dropzone.textContent).toContain('Largue o ficheiro .gguf');
+    expect(dropzone.textContent).toContain('Solte o arquivo .gguf');
 
     act(() => {
       ggufMocks.lastDropHandlers!.onLeave?.();
@@ -181,13 +181,13 @@ describe('App — diálogo nativo GGUF e zona de drag-and-drop', () => {
     expect(dropzone.getAttribute('data-dragging')).toBe('false');
     const modelInput = container.querySelector('#model-path') as HTMLInputElement;
     expect(modelInput.value).toBe(droppedPath);
-    expect(ggufMocks.inspectGgufModel).toHaveBeenCalledWith(droppedPath);
+    expect(ggufMocks.inspectGgufModel.mock.calls[0]?.[0]).toBe(droppedPath);
   });
 
   it('fora do Tauri oculta o fluxo GGUF sem subscrever eventos nativos e mostra nota concisa', async () => {
     ggufMocks.nativeAvailable = false;
 
-    const { container } = render(<App />);
+    const { container } = render(<DesktopApp />);
     await flushAsync();
 
     expect(container.querySelector('[data-testid="nav-gguf"]')).toBeNull();

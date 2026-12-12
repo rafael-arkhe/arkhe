@@ -26,7 +26,7 @@ vi.mock('../src/app/updater-adapter', () => ({
   checkForUpdate: vi.fn<() => Promise<UpdateCheck>>(),
 }));
 
-import { App } from '../src/app/App';
+import { DesktopApp } from '../src/app/DesktopApp';
 import {
   VALID_SAMPLE_ATTESTATION_JSON,
   VALID_SAMPLE_TRUST_ROOT_JSON,
@@ -120,11 +120,11 @@ describe('App — perfis locais de trust root, validação WASM e persistência'
   });
 
   it('pré-selecciona o perfil oficial com armazenamento vazio e permite verificar sem colar chaves hex', async () => {
-    const { container } = render(<App />);
+    const { container } = render(<DesktopApp />);
     await flushAsync();
 
     const officialBtn = Array.from(container.querySelectorAll('button')).find(
-      (b) => b.textContent === 'Arkhe Oficial (Release)',
+      (b) => b.textContent === 'Arkhe Oficial (Lançamento)',
     ) as HTMLButtonElement;
     expect(officialBtn).toBeDefined();
     expect(officialBtn.getAttribute('aria-pressed')).toBe('true');
@@ -140,7 +140,7 @@ describe('App — perfis locais de trust root, validação WASM e persistência'
     const submitBtn = container.querySelector('button[type="submit"]') as HTMLButtonElement;
     expect(submitBtn.disabled).toBe(false);
 
-    const form = container.querySelector('form');
+    const form = container.querySelector('main form');
     expect(form).not.toBeNull();
     act(() => {
       form?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
@@ -154,7 +154,7 @@ describe('App — perfis locais de trust root, validação WASM e persistência'
   });
 
   it('cria um perfil personalizado, persiste em localStorage, restaura após reload e permite renomear/eliminar', async () => {
-    const first = render(<App />);
+    const first = render(<DesktopApp />);
     await flushAsync();
 
     // Mudar para Desenvolvimento local
@@ -164,9 +164,9 @@ describe('App — perfis locais de trust root, validação WASM e persistência'
     click(devBtn);
     expect(devBtn.getAttribute('aria-pressed')).toBe('true');
 
-    // Guardar como novo perfil personalizado
+    // Salvar como novo perfil personalizado
     const saveBtn = Array.from(first.container.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('Guardar perfil'),
+      b.textContent?.includes('Salvar perfil'),
     ) as HTMLButtonElement;
     click(saveBtn);
 
@@ -174,7 +174,7 @@ describe('App — perfis locais de trust root, validação WASM e persistência'
     setFieldValue(nameInput, 'Equipa Auditoria');
 
     const confirmSaveBtn = Array.from(first.container.querySelectorAll('button')).find(
-      (b) => b.textContent === 'Guardar',
+      (b) => b.textContent === 'Salvar',
     ) as HTMLButtonElement;
     click(confirmSaveBtn);
 
@@ -182,7 +182,7 @@ describe('App — perfis locais de trust root, validação WASM e persistência'
     cleanupAll();
 
     // Simular reload da página: novo render restaura lista e selecção activa
-    const reloaded = render(<App />);
+    const reloaded = render(<DesktopApp />);
     await flushAsync();
 
     const customBtn = Array.from(reloaded.container.querySelectorAll('button')).find(
@@ -209,28 +209,28 @@ describe('App — perfis locais de trust root, validação WASM e persistência'
 
     expect(reloaded.container.textContent).toContain('Auditoria PT');
 
-    // Eliminar o perfil personalizado volta em segurança ao perfil predefinido oficial
+    // Excluir o perfil personalizado volta em segurança ao perfil predefinido oficial
     const deleteBtn = Array.from(reloaded.container.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('Eliminar'),
+      b.textContent?.includes('Excluir'),
     ) as HTMLButtonElement;
     click(deleteBtn);
 
     expect(reloaded.container.textContent).not.toContain('Auditoria PT');
     const officialAfterDelete = Array.from(reloaded.container.querySelectorAll('button')).find(
-      (b) => b.textContent === 'Arkhe Oficial (Release)',
+      (b) => b.textContent === 'Arkhe Oficial (Lançamento)',
     ) as HTMLButtonElement;
     expect(officialAfterDelete.getAttribute('aria-pressed')).toBe('true');
   });
 
   it('importa ficheiro JSON válido como novo perfil e bloqueia Verificar em JSON malformado ou chaves curtas', async () => {
-    const { container } = render(<App />);
+    const { container } = render(<DesktopApp />);
     await flushAsync();
 
     const attestationField = container.querySelector('#attestation') as HTMLTextAreaElement;
     setFieldValue(attestationField, VALID_SAMPLE_ATTESTATION_JSON);
 
     const fileInput = container.querySelector(
-      'input[aria-label="Importar trust root JSON"]',
+      'input[aria-label="Importar raiz de confiança JSON"]',
     ) as HTMLInputElement;
     const submitBtn = container.querySelector('button[type="submit"]') as HTMLButtonElement;
 
@@ -263,12 +263,12 @@ describe('App — perfis locais de trust root, validação WASM e persistência'
     const alert = container.querySelector('.app-intake__errors[role="alert"]');
     expect(alert).not.toBeNull();
     expect(alert?.textContent).toContain('curta.json');
-    expect(alert?.textContent).toContain('Trust root inválido');
+    expect(alert?.textContent).toContain('Raiz de confiança inválida');
     expect(verifyState.verifyAttestation).not.toHaveBeenCalled();
   });
 
   it('desactiva Verificar quando o trust root fica vazio e mostra erro em português', async () => {
-    const { container } = render(<App />);
+    const { container } = render(<DesktopApp />);
     await flushAsync();
 
     const attestationField = container.querySelector('#attestation') as HTMLTextAreaElement;
@@ -279,8 +279,9 @@ describe('App — perfis locais de trust root, validação WASM e persistência'
     expect(submitBtn.disabled).toBe(false);
 
     setFieldValue(trustRootField, '[]');
+    await flushAsync();
     expect(submitBtn.disabled).toBe(true);
-    expect(container.textContent).toContain('O trust root está vazio');
+    expect(container.textContent).toContain('A raiz de confiança está vazia');
 
     const form = container.querySelector('form');
     expect(form).not.toBeNull();
@@ -293,12 +294,12 @@ describe('App — perfis locais de trust root, validação WASM e persistência'
   it('degrada de forma limpa quando localStorage contém dados corrompidos', async () => {
     window.localStorage.setItem(TRUST_ROOT_STORAGE_KEY, '{corrompido');
 
-    const { container } = render(<App />);
+    const { container } = render(<DesktopApp />);
     await flushAsync();
 
     expect(container.textContent).toContain('corrompidos');
     const officialBtn = Array.from(container.querySelectorAll('button')).find(
-      (b) => b.textContent === 'Arkhe Oficial (Release)',
+      (b) => b.textContent === 'Arkhe Oficial (Lançamento)',
     ) as HTMLButtonElement;
     expect(officialBtn.getAttribute('aria-pressed')).toBe('true');
   });

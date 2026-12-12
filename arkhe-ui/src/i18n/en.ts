@@ -85,10 +85,87 @@ export const EN: MessageCatalog = {
         title: 'GGUF Model',
         lede: 'Locally inspect the SHA-256 digest and GGUF header of a model file without sending bytes over the network.',
       },
+      trustRoots: {
+        navLabel: 'Trust Roots',
+        title: 'Trust Roots',
+        lede: 'Manage local Ed25519 public key profiles without sending data to external servers.',
+      },
       updates: {
         navLabel: 'Updates',
         title: 'Updates',
         lede: 'Check if newer versions have been published for your desktop application.',
+      },
+    },
+    desktop: {
+      brandTitle: 'Arkhe Desktop',
+      versionLabel: 'v0.2.3',
+      railFooter: 'Ed25519 · Offline',
+      activeTrustRootEyebrow: 'Active Trust Root',
+      switchProfileButton: 'Switch profile',
+      clearButton: 'Clear',
+      cancelButton: 'Cancel',
+      staleBadge: 'stale',
+      copyButton: 'Copy',
+      copiedButton: 'Copied',
+      copyAriaLabel: (label: string) => `Copy ${label}`,
+      copiedAnnouncement: (label: string) => `${label} copied to clipboard.`,
+      inspectionCancelled: 'Inspection cancelled.',
+      updateCancelled: 'Update check cancelled.',
+      verificationTabs: {
+        attestation: 'JSON Attestation',
+        modelAttestation: 'Model + Attestation',
+        ovb: '.ovb Bundle',
+        modelAttestationUnavailableNote:
+          'Unified GGUF model + attestation verification is unavailable outside the desktop application.',
+      },
+      modelAttestation: {
+        pathLabel: 'GGUF model path',
+        pathPlaceholder: 'Enter the local path of the .gguf file…',
+        reportTitle: 'Model and attestation verification',
+        headerCheck: 'GGUF Header',
+        linkCheck: 'Model ↔ attestation link',
+        pipelineCheck: 'Attestation pipeline',
+        declaredDigest: 'Digest declared in attestation',
+        failedTitle: 'Verification produced no result',
+        unavailableTitle: 'Model verification unavailable',
+        unavailableDescription:
+          'Unified model verification requires the desktop application with local filesystem access.',
+        verifyLinkedButton: 'Verify this model attestation',
+        linkedSummaryPrefix: 'Model-attestation link:',
+        pipelineStagesCount: (passed: number, total: number) =>
+          `Pipeline (${passed}/${total} stages)`,
+      },
+      ggufPicker: {
+        browseButton: 'Select file…',
+        dropTitle: 'Drag a .gguf file here or select from your computer',
+        dropSubtitle: 'Reading runs locally; model bytes never leave your device.',
+        dropActive: 'Drop the .gguf file to inspect',
+        selectedBadge: 'Selected',
+      },
+      trustRootUi: {
+        sectionLabel: 'Trust root profiles',
+        validKeysCount: (count: number) =>
+          count === 1 ? '1 Ed25519 key verified' : `${count} Ed25519 keys verified`,
+        emptyError: 'Trust root is empty. Provide at least one Ed25519 public key.',
+        invalidError: (detail: string | null) =>
+          detail
+            ? `Invalid trust root (${detail}). Provide a JSON array of 32-byte hex Ed25519 public keys.`
+            : 'Invalid trust root. Provide a JSON array of 32-byte hex Ed25519 public keys.',
+        saveProfileButton: 'Save profile',
+        renameButton: 'Rename',
+        deleteButton: 'Delete',
+        importButton: 'Import JSON',
+        importInputAriaLabel: 'Import trust root JSON',
+        exportButton: 'Export JSON',
+        profileNamePlaceholder: 'Profile name…',
+        saveConfirmButton: 'Save',
+        renameConfirmButton: 'Confirm',
+      },
+      validation: {
+        attestationEmpty: 'Enter the attestation JSON.',
+        attestationInvalidJson: 'Invalid JSON in attestation.',
+        trustRootEmpty: 'Enter the trust root JSON (array of hex public keys).',
+        trustRootInvalidJson: 'Invalid JSON in trust root. Enter an array of hex public keys.',
       },
     },
     header: {

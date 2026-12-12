@@ -25,7 +25,7 @@ vi.mock('../src/app/updater-adapter', () => ({
   checkForUpdate: vi.fn<() => Promise<UpdateCheck>>(),
 }));
 
-import { App } from '../src/app/App';
+import { DesktopApp } from '../src/app/DesktopApp';
 
 const ATTESTATION_PAYLOAD = JSON.stringify({
   payload_b64: 'YXJ0aWZhY3QtMg==',
@@ -90,7 +90,7 @@ describe('App — FileDropzone, auto-classificação e editor manual de JSON', (
   });
 
   it('soltar atestação e trust root preenche o estado, mostra chips e produz ReportCard ao submeter', async () => {
-    const { container } = render(<App />);
+    const { container } = render(<DesktopApp />);
     await flushAsync();
 
     const submitButton = container.querySelector('main button[type="submit"]') as HTMLButtonElement;
@@ -120,7 +120,7 @@ describe('App — FileDropzone, auto-classificação e editor manual de JSON', (
   });
 
   it('remover o chip da atestação limpa o JSON correspondente e volta a desactivar Verificar', async () => {
-    const { container } = render(<App />);
+    const { container } = render(<DesktopApp />);
     await flushAsync();
 
     const dropzone = container.querySelector('[data-slot="file-dropzone"]')!;
@@ -148,7 +148,7 @@ describe('App — FileDropzone, auto-classificação e editor manual de JSON', (
   });
 
   it('expandir "Editar JSON manualmente" revela os dois Textarea sincronizados com verifyAttestation', async () => {
-    const { container } = render(<App />);
+    const { container } = render(<DesktopApp />);
     await flushAsync();
 
     const disclosureBtn = Array.from(container.querySelectorAll('button')).find((b) =>
@@ -181,7 +181,7 @@ describe('App — FileDropzone, auto-classificação e editor manual de JSON', (
   });
 
   it('mostra erro inline em português europeu ao soltar ficheiro .ovb ou JSON malformado', async () => {
-    const { container } = render(<App />);
+    const { container } = render(<DesktopApp />);
     await flushAsync();
 
     const dropzone = container.querySelector('[data-slot="file-dropzone"]')!;

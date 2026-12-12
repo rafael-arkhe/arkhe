@@ -28,6 +28,8 @@ vi.mock('../src/app/verify-adapter', () => ({
 vi.mock('../src/app/gguf-adapter', () => ({
   nativeInspectionAvailable: () => ggufState.nativeAvailable,
   inspectGgufModel: (path: string) => ggufState.inspectGgufModel(path),
+  pickGgufModelFile: () => Promise.resolve({ kind: 'cancelled' }),
+  subscribeGgufFileDrop: () => () => {},
 }));
 
 vi.mock('../src/app/updater-adapter', () => ({
@@ -36,7 +38,7 @@ vi.mock('../src/app/updater-adapter', () => ({
   installUpdate: vi.fn(),
 }));
 
-import { App } from '../src/app/App';
+import { DesktopApp } from '../src/app/DesktopApp';
 
 function setInputValue(input: HTMLInputElement | HTMLTextAreaElement, value: string): void {
   const proto =
@@ -86,7 +88,7 @@ describe('App polish — transições de estado, progresso, formatação pt-BR e
       }),
     );
 
-    const { container } = render(<App />);
+    const { container } = render(<DesktopApp />);
 
     const submitButton = container.querySelector('button[type="submit"]') as HTMLButtonElement;
     expect(submitButton.getAttribute('aria-busy')).toBe('true');
@@ -116,7 +118,7 @@ describe('App polish — transições de estado, progresso, formatação pt-BR e
       error: null,
     });
 
-    const { container } = render(<App />);
+    const { container } = render(<DesktopApp />);
     await flushMicrotasks();
 
     const attestationInput = container.querySelector('#attestation') as HTMLTextAreaElement;
@@ -181,9 +183,10 @@ describe('App polish — transições de estado, progresso, formatação pt-BR e
         }),
       );
 
-    const { container } = render(<App />);
+    const { container } = render(<DesktopApp />);
     await flushMicrotasks();
 
+    click(container.querySelector('[data-testid="nav-gguf"]') as HTMLButtonElement);
     const modelInput = container.querySelector('#model-path') as HTMLInputElement;
     const inspectForm = modelInput.closest('form');
     expect(inspectForm).not.toBeNull();
@@ -267,9 +270,10 @@ describe('App polish — transições de estado, progresso, formatação pt-BR e
         }),
       );
 
-    const { container } = render(<App />);
+    const { container } = render(<DesktopApp />);
     await flushMicrotasks();
 
+    click(container.querySelector('[data-testid="nav-updates"]') as HTMLButtonElement);
     const updateButton = [...container.querySelectorAll('button')].find(
       (btn) => btn.textContent === 'Procurar atualizações',
     ) as HTMLButtonElement;
