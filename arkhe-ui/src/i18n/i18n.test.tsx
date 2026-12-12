@@ -198,6 +198,7 @@ describe('LocaleProvider and useLocale', () => {
   afterEach(() => {
     window.localStorage.removeItem(LOCALE_STORAGE_KEY);
     document.documentElement.lang = DEFAULT_LOCALE;
+    document.title = PT_BR.documentTitle;
   });
 
   it('faz fallback seguro para pt-BR fora de <LocaleProvider> sem lançar', () => {
@@ -217,6 +218,7 @@ describe('LocaleProvider and useLocale', () => {
 
     expect(container.querySelector('[data-testid="probe-locale"]')?.textContent).toBe('pt-BR');
     expect(document.documentElement.lang).toBe('pt-BR');
+    expect(document.title).toBe(PT_BR.documentTitle);
 
     const switchEn = container.querySelector<HTMLElement>('[data-testid="switch-en"]');
     expect(switchEn).not.toBeNull();
@@ -227,6 +229,7 @@ describe('LocaleProvider and useLocale', () => {
     );
     expect(window.localStorage.getItem(LOCALE_STORAGE_KEY)).toBe('en');
     expect(document.documentElement.lang).toBe('en');
+    expect(document.title).toBe(EN.documentTitle);
 
     const switchPtPt = container.querySelector<HTMLElement>('[data-testid="switch-pt-pt"]');
     expect(switchPtPt).not.toBeNull();
@@ -234,6 +237,7 @@ describe('LocaleProvider and useLocale', () => {
     expect(container.querySelector('[data-testid="probe-locale"]')?.textContent).toBe('pt-PT');
     expect(window.localStorage.getItem(LOCALE_STORAGE_KEY)).toBe('pt-PT');
     expect(document.documentElement.lang).toBe('pt-PT');
+    expect(document.title).toBe(PT_PT.documentTitle);
   });
 
   it('restaura idioma salvo no localStorage e degrada para pt-BR com valor inválido ou storage bloqueado', () => {
@@ -299,6 +303,15 @@ describe('LocaleProvider and useLocale', () => {
     expect(select).not.toBeNull();
     if (!select) return;
     expect(select.value).toBe('pt-BR');
+    const optionLangs = Array.from(select.querySelectorAll('option')).map((opt) => ({
+      value: opt.value,
+      lang: opt.getAttribute('lang'),
+    }));
+    expect(optionLangs).toEqual([
+      { value: 'pt-BR', lang: 'pt-BR' },
+      { value: 'pt-PT', lang: 'pt-PT' },
+      { value: 'en', lang: 'en' },
+    ]);
     expect(container.querySelector('[data-testid="nav-artifacts"]')?.textContent).toBe('Artefatos');
     expect(container.querySelector('[data-testid="nav-ledger"]')?.textContent).toBe('Registro');
 

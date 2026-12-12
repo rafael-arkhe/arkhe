@@ -1,19 +1,53 @@
 //! End-to-end Safe-Core test: a *sick* engine (feedforward-like loop that
-//! broadcasts without reality-clamp) is served over gRPC, the watchdog
-//! subscribes to the ticket stream and forces `DeepSleep` when the vibe
-//! exceeds the threshold, and the clamp is verified on the wire: subsequent
-//! frames are still processed but never broadcast.
+//! broadcasts without reality-clamp) is served over gRPC with authentication
+//! and RBAC, the `safe-core` watchdog subscribes to the ticket stream and
+//! forces `DeepSleep` when the vibe exceeds the threshold, and the clamp is
+//! verified on the wire: subsequent frames are still processed but never
+//! broadcast.
 
 use arkhe_recurrency::{
     ArousalRegime, GlobalWorkspace, PerceptionLoop, RecurrencyEngine, StateDaemon,
 };
 use arkhe_recurrency_daemon::proto::recurrency_service_client::RecurrencyServiceClient;
-use arkhe_recurrency_daemon::proto::recurrency_service_server::RecurrencyServiceServer;
-use arkhe_recurrency_daemon::proto::{ArousalRegime as ProtoRegime, ProcessRequest};
-use arkhe_recurrency_daemon::RecurrencyGrpcService;
+use arkhe_recurrency_daemon::proto::{ArousalRegime as ProtoRegime, ProcessRequest, RegimeRequest};
+use arkhe_recurrency_daemon::{
+    connect_client, AuthPolicy, ClientSecurityConfig, PrincipalRole, RecurrencyGrpcService,
+};
 use arkhe_safe_core::{run_watchdog, RecurrencyPolicy};
 
 const N: usize = 8;
+const SAFE_CORE_TOKEN: &str = "watchdog-safe-core-token";
+const STIMULUS_TOKEN: &str = "watchdog-stimulus-token";
+
+fn test_auth_policy() -> AuthPolicy {
+    AuthPolicy::new()
+        .with_bearer_token(PrincipalRole::SafeCore, SAFE_CORE_TOKEN)
+        .unwrap()
+        .with_bearer_token(PrincipalRole::Stimulus, STIMULUS_TOKEN)
+        .unwrap()
+}
+
+fn client_config(token: &str) -> ClientSecurityConfig {
+    ClientSecurityConfig {
+        bearer_token: Some(token.to_string()),
+        ..Default::default()
+    }
+}
+
+async fn spawn_daemon(engine: RecurrencyEngine) -> String {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let mut server = tonic::transport::Server::builder();
+    let router =
+        server.add_service(RecurrencyGrpcService::new(engine).into_server(test_auth_policy()));
+    tokio::spawn(async move {
+        router
+            .serve_with_incoming(tokio_stream::wrappers::TcpListenerStream::new(listener))
+            .await
+            .unwrap();
+    });
+    format!("http://{addr}")
+}
 
 async fn spawn_sick_daemon() -> String {
     // Sick loop: corrective feedback is zero, so the two-pass loop never
@@ -27,19 +61,7 @@ async fn spawn_sick_daemon() -> String {
         StateDaemon::new(ArousalRegime::Alert),
         GlobalWorkspace::new(0.3),
     );
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    let mut server = tonic::transport::Server::builder();
-    let router = server.add_service(RecurrencyServiceServer::new(RecurrencyGrpcService::new(
-        engine,
-    )));
-    tokio::spawn(async move {
-        router
-            .serve_with_incoming(tokio_stream::wrappers::TcpListenerStream::new(listener))
-            .await
-            .unwrap();
-    });
-    format!("http://{addr}")
+    spawn_daemon(engine).await
 }
 
 fn smooth_frame() -> Vec<f64> {
@@ -49,9 +71,9 @@ fn smooth_frame() -> Vec<f64> {
 #[tokio::test]
 async fn watchdog_clamps_a_confabulating_engine() {
     let endpoint = spawn_sick_daemon().await;
-    let mut client = RecurrencyServiceClient::connect(endpoint.clone())
+    let mut client = connect_client(endpoint.clone(), &client_config(STIMULUS_TOKEN))
         .await
-        .expect("connect");
+        .expect("stimulus connect");
 
     // The sick engine broadcasts content with zero reality-clamp.
     let probe = client
@@ -72,9 +94,9 @@ async fn watchdog_clamps_a_confabulating_engine() {
         "sick loop must not reduce error"
     );
 
-    // Bring the watchdog online against the same daemon.
+    // Bring the watchdog online against the same daemon with Safe-Core credentials.
     let mut policy = RecurrencyPolicy::new(0.8, 4, 8);
-    let mut watchdog = RecurrencyServiceClient::connect(endpoint.clone())
+    let mut watchdog = connect_client(endpoint.clone(), &client_config(SAFE_CORE_TOKEN))
         .await
         .expect("watchdog connect");
     let watcher = tokio::spawn(async move {
@@ -120,25 +142,13 @@ async fn healthy_engine_never_triggers_the_watchdog() {
         StateDaemon::new(ArousalRegime::Alert),
         GlobalWorkspace::new(0.3),
     );
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    let mut server = tonic::transport::Server::builder();
-    let router = server.add_service(RecurrencyServiceServer::new(RecurrencyGrpcService::new(
-        engine,
-    )));
-    tokio::spawn(async move {
-        router
-            .serve_with_incoming(tokio_stream::wrappers::TcpListenerStream::new(listener))
-            .await
-            .unwrap();
-    });
-    let endpoint = format!("http://{addr}");
+    let endpoint = spawn_daemon(engine).await;
 
-    let mut client = RecurrencyServiceClient::connect(endpoint.clone())
+    let mut client = connect_client(endpoint.clone(), &client_config(STIMULUS_TOKEN))
         .await
         .unwrap();
     let mut policy = RecurrencyPolicy::new(0.8, 4, 8);
-    let mut watchdog = RecurrencyServiceClient::connect(endpoint.clone())
+    let mut watchdog = connect_client(endpoint.clone(), &client_config(SAFE_CORE_TOKEN))
         .await
         .unwrap();
     let watcher = tokio::spawn(async move {
@@ -167,4 +177,42 @@ async fn healthy_engine_never_triggers_the_watchdog() {
         !clamped,
         "a healthy loop must never be silenced by Safe-Core"
     );
+}
+
+#[tokio::test]
+async fn unauthenticated_and_stimulus_clients_cannot_run_watchdog_or_clamp() {
+    let endpoint = spawn_sick_daemon().await;
+
+    // Unauthenticated watchdog fails with UNAUTHENTICATED.
+    let mut unauth = RecurrencyServiceClient::connect(endpoint.clone())
+        .await
+        .expect("connect");
+    let mut policy = RecurrencyPolicy::new(0.8, 4, 8);
+    let err = run_watchdog(&mut unauth, &mut policy)
+        .await
+        .expect_err("unauthenticated watchdog must fail");
+    let status = err
+        .downcast_ref::<tonic::Status>()
+        .expect("error should be tonic::Status");
+    assert_eq!(status.code(), tonic::Code::Unauthenticated);
+
+    // Stimulus-only client fails with PERMISSION_DENIED on WatchTickets & SetRegime.
+    let mut stim = connect_client(endpoint, &client_config(STIMULUS_TOKEN))
+        .await
+        .expect("stimulus connect");
+    let err = run_watchdog(&mut stim, &mut policy)
+        .await
+        .expect_err("stimulus watchdog must be denied");
+    let status = err
+        .downcast_ref::<tonic::Status>()
+        .expect("error should be tonic::Status");
+    assert_eq!(status.code(), tonic::Code::PermissionDenied);
+
+    let err = stim
+        .set_regime(RegimeRequest {
+            regime: ProtoRegime::ArousalDeepSleep.into(),
+        })
+        .await
+        .expect_err("stimulus SetRegime must be denied");
+    assert_eq!(err.code(), tonic::Code::PermissionDenied);
 }
