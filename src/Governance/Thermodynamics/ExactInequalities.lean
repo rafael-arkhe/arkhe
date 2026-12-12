@@ -1,8 +1,8 @@
 -- =============================================================================
--- ExactInequalities.lean — Núcleo formal da Termodinâmica de Informação (BLOCO 485)
+-- ExactInequalities.lean — Núcleo formal executável de Termodinâmica (BLOCO 485)
 -- Catedral OS (invariantes: Gap-1, Loopseal-3)
--- Status: VERIFIED (`import Init` apenas, zero `sorry`, zero axiomas customizados).
---   O limite de Landauer é embutido como campo `Prop` na estrutura `Workbench`.
+-- Status: VERIFIED (`import Init` apenas, zero `sorry`, zero axiomas customizados,
+--   zero campos `Prop` embutidos).
 -- =============================================================================
 
 import Init
@@ -10,58 +10,97 @@ import Init
 namespace Thermodynamics
 
 /- ---------------------------------------------------------------------------
-   1. TIPOS DO CONTRATO (corte de energia explícito por etapa)
+   1. TIPOS DO CONTRATO (dados puros, sem campos Prop embutidos)
 ---------------------------------------------------------------------------- -/
 
 structure Workbench where
-  energyCut : Nat        -- evo de energia dedicado à etapa
-  bitsErased : Nat       -- bits apagados na etapa (Landauer multiplies kT ln2)
-  landauer_bound : energyCut ≥ bitsErased
+  energyCut : Nat   -- corte de energia dedicado à etapa
+  bitsErased : Nat  -- bits apagados na etapa (Landauer: energyCut ≥ bitsErased)
+deriving DecidableEq, Repr
+
+/-- Predicado formal do limite de Landauer (2ª lei). -/
+def ValidWorkbench (w : Workbench) : Prop :=
+  w.energyCut ≥ w.bitsErased
 
 /-- Ledger acumulado dos cortes (Loopseal-3: rastro completo por etapa). -/
 def cumulativeCuts (steps : List Nat) : Nat := steps.sum
 
 /- ---------------------------------------------------------------------------
-   2. TESTEMUNHA CONSTRUTIVA
-   Nota: o limite físico de Landauer (kT ln 2) é registrado como premissa
-   externa em `src/Governance/ASSUMPTIONS.md`.
+   2. VALIDADORES EXECUTÁVEIS E PONTOS DE ENTRADA C (`@[export]`)
 ---------------------------------------------------------------------------- -/
 
-/-- Testemunha construtiva garantindo que `Workbench` é habitado. -/
-def sampleWorkbench : Workbench where
-  energyCut := 8
-  bitsErased := 4
-  landauer_bound := by decide
+def validateLandauer (w : Workbench) : Bool :=
+  decide (w.bitsErased ≤ w.energyCut)
+
+/-- Verifica 2ª lei (Landauer): `energy_cut ≥ bits_erased`. -/
+@[export arkhe_thermo_validate_landauer]
+def validateLandauerC (energy_cut bits_erased : UInt64) : Bool :=
+  bits_erased ≤ energy_cut
+
+/-- Verifica acumulação monotônica sem overflow em `uint64_t`:
+    `prev_total + energy_cut ≥ prev_total`. -/
+@[export arkhe_thermo_validate_monotonic_step]
+def validateMonotonicStepC (prev_total energy_cut : UInt64) : Bool :=
+  prev_total ≤ prev_total + energy_cut
+
+/-- Corolário aritmético em `uint64_t`: sem overflow na soma e `(a + b) / 2 ≤ a + b`. -/
+@[export arkhe_thermo_mean_div_le_self]
+def meanDivLeSelfC (a b : UInt64) : Bool :=
+  let sum := a + b
+  (a ≤ sum) && (sum / 2 ≤ sum)
 
 /- ---------------------------------------------------------------------------
-   3. TEOREMAS DERIVADOS (aritmética exata provada)
+   3. TEOREMAS DE CORREÇÃO (SOUNDNESS) E DESIGUALDADES EXATAS
 ---------------------------------------------------------------------------- -/
 
-/-- Corolário exato: energia de um único corte é não-negativa. -/
-theorem energy_cut_nonneg (w : Workbench) : 0 ≤ w.energyCut := by
-  exact Nat.le_trans (Nat.zero_le w.bitsErased) w.landauer_bound
+theorem validateLandauer_sound (w : Workbench) :
+    validateLandauer w = true ↔ ValidWorkbench w := by
+  unfold validateLandauer ValidWorkbench
+  simp [decide_eq_true_eq]
 
-/-- Corolário exato: bits apagados são não-negativos (Nat). -/
-theorem bits_erased_nonneg (w : Workbench) : 0 ≤ w.bitsErased := by
-  exact Nat.zero_le w.bitsErased
+theorem validateLandauerC_sound (energy_cut bits_erased : UInt64) :
+    validateLandauerC energy_cut bits_erased = true ↔
+      bits_erased.toNat ≤ energy_cut.toNat := by
+  unfold validateLandauerC
+  simp [UInt64.le_iff_toNat_le]
 
-/-- Conservação (corolário da definição): o ledger acumulado nunca é negativo. -/
-theorem cumulative_cuts_nonneg (steps : List Nat) : 0 ≤ cumulativeCuts steps := by
-  exact Nat.zero_le (cumulativeCuts steps)
+theorem validateMonotonicStepC_sound (prev_total energy_cut : UInt64) :
+    validateMonotonicStepC prev_total energy_cut = true ↔
+      prev_total.toNat + energy_cut.toNat < UInt64.size := by
+  unfold validateMonotonicStepC
+  simp only [decide_eq_true_eq, UInt64.le_iff_toNat_le, UInt64.toNat_add]
+  have hp : prev_total.toNat < 2 ^ 64 := prev_total.toBitVec.isLt
+  have he : energy_cut.toNat < 2 ^ 64 := energy_cut.toBitVec.isLt
+  have hsize : UInt64.size = 2 ^ 64 := rfl
+  rw [hsize]
+  omega
 
-/-- Conservação: cortes são não-decrescentes (soma de Nats). -/
-theorem cuts_monotone_over_steps (steps : List Nat) : 0 ≤ steps.sum := by
-  exact Nat.zero_le steps.sum
+theorem landauer_erasure_cost (w : Workbench) (hv : validateLandauer w = true) :
+    w.energyCut ≥ w.bitsErased :=
+  (validateLandauer_sound w).mp hv
 
-/-- Corolário exato: acrescentar etapas nunca diminui o total do ledger
-    (monotonicidade da soma: sum xs ≤ sum xs + sum ys). -/
+theorem energy_cut_nonneg (w : Workbench) : 0 ≤ w.energyCut :=
+  Nat.zero_le w.energyCut
+
+theorem bits_erased_nonneg (w : Workbench) : 0 ≤ w.bitsErased :=
+  Nat.zero_le w.bitsErased
+
+theorem cumulative_cuts_nonneg (steps : List Nat) : 0 ≤ cumulativeCuts steps :=
+  Nat.zero_le (cumulativeCuts steps)
+
 theorem ledger_monotone (xs ys : List Nat) :
-  xs.sum ≤ xs.sum + ys.sum := by
+    cumulativeCuts xs ≤ cumulativeCuts (xs ++ ys) := by
+  unfold cumulativeCuts
+  rw [List.sum_append]
   exact Nat.le_add_right xs.sum ys.sum
 
-/-- Corolário exato: a média trivial de dois valores não excede seu dobro
-    (aritmética Nat truncada — div nunca excede o numerador). -/
-theorem mean_div_le_self (a b : Nat) : (a + b) / 2 ≤ a + b := by
-  exact Nat.div_le_self (a + b) 2
+theorem mean_div_le_self (a b : Nat) : (a + b) / 2 ≤ a + b :=
+  Nat.div_le_self (a + b) 2
+
+def sampleWorkbench : Workbench :=
+  { energyCut := 8, bitsErased := 4 }
+
+theorem sample_workbench_valid : validateLandauer sampleWorkbench = true := by
+  decide
 
 end Thermodynamics

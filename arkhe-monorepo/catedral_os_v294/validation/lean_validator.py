@@ -19,51 +19,33 @@ nunca falso-verde.
 from __future__ import annotations
 
 import logging
-import os
-import subprocess
-from dataclasses import dataclass, field
-from enum import Enum
-from typing import Dict, List, Optional, Tuple
+import sys
+from pathlib import Path
+
+_MONOREPO_ROOT = str(Path(__file__).resolve().parents[2])
+if _MONOREPO_ROOT not in sys.path:
+    sys.path.insert(0, _MONOREPO_ROOT)
+
+from catedral_shared.validation.lean_base import (  # noqa: E402
+    BaseLeanValidator,
+    InvariantStatus,
+    VerificationReport,
+)
 
 logger = logging.getLogger(__name__)
 
 
-class InvariantStatus(Enum):
-    VERIFIED = "verified"
-    VIOLATED = "violated"
-    PENDING = "pending"
-    UNAVAILABLE = "unavailable"
-
-
-@dataclass
-class VerificationReport:
-    checks: List[Tuple[str, InvariantStatus, str]] = field(default_factory=list)
-
-    @property
-    def all_verified(self) -> bool:
-        return all(s == InvariantStatus.VERIFIED for _, s, _ in self.checks)
-
-    @property
-    def any_violated(self) -> bool:
-        return any(s == InvariantStatus.VIOLATED for _, s, _ in self.checks)
-
-    def to_dict(self) -> Dict:
-        return {
-            label: {"status": status.value, "detail": detail}
-            for label, status, detail in self.checks
-        }
-
-
-class MiniLeanValidator:
+class MiniLeanValidator(BaseLeanValidator):
     """Checador de invariantes em tempo real (L3) — v294.0."""
 
     DISORDER_THRESHOLD = 0.1
     ROBUSTNESS_FACTOR = 0.8
     CRAMER_RAO_LIMIT = 0.1
     MULTI_PARAMETER_THRESHOLD = 1.0
+    _COMPILED_LABEL = "NHSEInvariants.lean"
 
     def __init__(self, theorem_file: str = "invariants/NHSEInvariants.lean"):
-        self.theorem_file = theorem_file
+        super().__init__(theorem_file=theorem_file)
 
     # ------------------------------------------------------------------ #
     # I319 — Amplificação topológica
@@ -147,26 +129,3 @@ class MiniLeanValidator:
         if ratio > 0.0:
             return InvariantStatus.VIOLATED
         return InvariantStatus.PENDING
-
-    # ------------------------------------------------------------------ #
-    def verify_with_lean(self, timeout: int = 60, lean_bin: str = "lean") -> Tuple[InvariantStatus, str]:
-        """Checa o arquivo formal com o verificador Lean 4 (se instalado)."""
-        path = self.theorem_file
-        if not os.path.exists(path):
-            return InvariantStatus.UNAVAILABLE, f"teorema ausente: {path}"
-        try:
-            proc = subprocess.run(
-                [lean_bin, path],
-                capture_output=True,
-                text=True,
-                timeout=timeout,
-                cwd=os.path.dirname(path) or ".",
-            )
-        except FileNotFoundError:
-            return InvariantStatus.UNAVAILABLE, "lean não instalado no PATH"
-        except subprocess.TimeoutExpired:
-            return InvariantStatus.UNAVAILABLE, "timeout na verificação"
-        if proc.returncode == 0:
-            return InvariantStatus.VERIFIED, "NHSEInvariants.lean compilado"
-        summary = (proc.stderr or proc.stdout or "").strip().splitlines()
-        return InvariantStatus.VIOLATED, "; ".join(summary[-3:])

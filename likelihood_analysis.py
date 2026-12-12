@@ -24,6 +24,8 @@ import random
 import sys
 from dataclasses import dataclass
 
+import governance_validators
+
 ER_LOG10S2_MEAN0 = 3.80
 ER_LOG10S2_SIGMA0 = 0.05
 ER_S1_GAIN = 0.002
@@ -150,8 +152,21 @@ def analyze(events: list[Event], phi_c: float, toy_seed: int = 0xCACA) -> Result
         z_local = 0.0
     if p_global > 0.5:
         z_global = 0.0
+
+    mu_hat_ppm = round(mu_hat * 1_000_000) if mu_hat > 0.0 else 0
+    p_local_ppm = round(p_local * 1_000_000) if p_local > 0.0 else 0
+    p_global_ppm = round(p_global * 1_000_000) if p_global > 0.0 else 0
+    chi2_thousandths = round(chi2 * 1_000) if chi2 > 0.0 else 0
+    sig_global_thousandths = round(z_global * 1_000) if z_global > 0.0 else 0
+
+    report_valid = governance_validators.validate_likelihood_report(
+        mu_hat_ppm, p_local_ppm, p_global_ppm, chi2_thousandths, len(events)
+    )
+    is_signal = report_valid and governance_validators.likelihood_is_signal(
+        sig_global_thousandths, mu_hat_ppm
+    )
     return Result(mu_hat, chi2, p_local, p_global, z_local, z_global,
-                  z_global > 2.5 and mu_hat > 0.1, len(events))
+                  is_signal, len(events))
 
 
 def _fill(with_signal: bool) -> list[Event]:
