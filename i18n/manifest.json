@@ -7,21 +7,21 @@
       "id": "catedral:v280",
       "shell": "standalone",
       "template": "templates/catedral/catedral_v280_dashboard.tpl.html",
-      "output": "arkhe-monorepo/catedral_os_v280/dashboard.html",
+      "output": "arkhe-monorepo/packages/catedral_os/catedral_os/assets/dashboards/v280/dashboard.html",
       "catalogs": ["common", "catedral"]
     },
     {
       "id": "catedral:v87",
       "shell": "standalone",
       "template": "templates/catedral/catedral_v87_clareira.tpl.html",
-      "output": "arkhe-monorepo/catedral_os_v87/clareira_fractal.html",
+      "output": "arkhe-monorepo/packages/catedral_os/catedral_os/assets/dashboards/v87/clareira_fractal.html",
       "catalogs": ["common", "catedral"]
     },
     {
       "id": "catedral:v98",
       "shell": "standalone",
       "template": "templates/catedral/catedral_v98_clareira.tpl.html",
-      "output": "arkhe-monorepo/catedral_os_v98/clareira_fractal.html",
+      "output": "arkhe-monorepo/packages/catedral_os/catedral_os/assets/dashboards/v98/clareira_fractal.html",
       "catalogs": ["common", "catedral"]
     },
     {

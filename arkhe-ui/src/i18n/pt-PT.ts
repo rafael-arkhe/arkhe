@@ -32,6 +32,7 @@ export const PT_PT: MessageCatalog = {
       },
     },
     topNav: {
+      skipToMain: 'Ir para o conteúdo principal',
       searchAriaLabel: 'Pesquisar no registo',
       mobileSearchAriaLabel: 'Pesquisar no sistema',
       searchPlaceholder: 'Pesquisar no registo…',
@@ -72,6 +73,7 @@ export const PT_PT: MessageCatalog = {
   app: {
     documentTitles: {
       ovb: 'Verificação Local (.ovb) — Arkhe',
+      gguf: 'Modelo GGUF — Arkhe',
       legacy: 'Atestação JSON legada — Arkhe',
       error: 'Erro inesperado — Arkhe',
     },
@@ -175,6 +177,34 @@ export const PT_PT: MessageCatalog = {
         'A inspecção local de modelos está disponível na aplicação de ambiente de trabalho. A verificação de atestações acima continua a funcionar no navegador.',
       submitButton: 'Inspeccionar',
       inspectingHint: 'A ler o ficheiro…',
+      chooseFileButton: 'Escolher ficheiro .gguf',
+      dropzoneTitle: 'Arraste um ficheiro .gguf para esta janela ou seleccione do computador',
+      dropzoneSubtitle:
+        'Apenas o caminho local é enviado ao motor nativo — nenhum byte passa pela vista web.',
+      copyDigestLabel: 'Copiar resumo SHA-256',
+      copiedDigestLabel: 'Resumo SHA-256 copiado',
+      copyDigestAnnouncement: 'Resumo SHA-256 copiado para a área de transferência.',
+      copyFailedAnnouncement: 'Não foi possível copiar o resumo SHA-256.',
+    },
+    ggufAttestation: {
+      title: 'Atestação vinculada do modelo',
+      sizeCapNote: 'Suporta verificação de carga vinculada até 256 MiB',
+      sizeCapExceededBanner:
+        'Este modelo excede o limite de 256 MiB para verificação de atestação vinculada. A inspecção de cabeçalho e SHA-256 acima continua disponível em fluxo contínuo.',
+      verifyButton: 'Verificar atestação vinculada',
+      verifyingHint: 'A verificar atestação vinculada…',
+      verifyAnotherButton: 'Verificar outra atestação',
+      manualJsonToggle: 'Editar JSON manualmente',
+      headerLabel: 'Cabeçalho GGUF:',
+      linkLabel: 'Ligação do resumo do modelo:',
+      linkMatches: 'confere',
+      linkMismatch: 'não confere',
+      linkAbsent: 'ausente',
+      payloadIsModelLabel: 'Carga corresponde ao modelo:',
+      yesLabel: 'sim',
+      noLabel: 'não',
+      failedTitle: 'Não foi possível verificar a atestação do modelo',
+      failedDetailsAriaLabel: 'Detalhes técnicos — atestação do modelo',
     },
     inspectionCard: {
       unavailableTitle: 'Inspecção indisponível no navegador',
@@ -254,10 +284,31 @@ export const PT_PT: MessageCatalog = {
       installedBadge: 'Instalada',
       installedRestartNotice: (version: string) =>
         `Actualização para a versão ${version} instalada. Reinicie a aplicação manualmente para executar a nova versão.`,
+      restartNowButton: 'Reiniciar agora',
+      restartingLabel: 'A reiniciar…',
+      restartFailedNotice:
+        'Não foi possível reiniciar automaticamente. Reinicie a aplicação manualmente para executar a nova versão.',
       installFailedTitle: 'Não foi possível instalar a actualização',
       installFailedDetailsAriaLabel: 'Detalhes técnicos — instalação da actualização',
       installUnavailable:
         'A instalação de actualizações só está disponível na aplicação de ambiente de trabalho.',
+    },
+    updatesDrawer: {
+      topbarLabel: (version: string) => `v${version}`,
+      topbarAvailableLabel: (version: string) => `v${version} · Actualização disponível`,
+      topbarAriaLabel: (version: string, available: boolean) =>
+        available
+          ? `Versão ${version}, actualização disponível. Abrir painel de actualizações`
+          : `Versão ${version}. Abrir painel de actualizações`,
+      subtitleDesktop: (version: string) => `Aplicação de ambiente de trabalho · v${version}`,
+      subtitleBrowser: (version: string) => `Navegador · v${version}`,
+      closeAriaLabel: 'Fechar painel de actualizações',
+      checkOnStartupLabel: 'Procurar actualizações ao iniciar',
+      checkNowButton: 'Verificar agora',
+      idleTitle: 'Verificação manual sob pedido',
+      idleDescription:
+        'Nenhuma ligação de rede é feita automaticamente. Prima Verificar agora ou active a opção ao iniciar para consultar novas versões.',
+      releaseNotesLabel: 'Notas da versão',
     },
     technicalDetails: {
       toggleLabel: 'Detalhes técnicos',
@@ -276,6 +327,7 @@ export const PT_PT: MessageCatalog = {
       navAriaLabel: 'Modos de verificação',
       topbarShieldTitle: 'Verificação criptográfica local',
       navVerifier: 'Verificador Local',
+      navGgufModel: 'Modelo GGUF',
       navTamperLab: 'Laboratório de Adulteração',
       navLegacyJson: 'JSON Legado',
       navSwitchMode: 'Alternar Modo',
@@ -483,6 +535,87 @@ export const PT_PT: MessageCatalog = {
       rawJsonDescription:
         'Relatório canónico em snake_case equivalente à saída JSON da linha de comandos local.',
       noReportPlaceholder: 'A aguardar relatório de verificação local…',
+    },
+    ggufWorkbench: {
+      sidebarTitle: 'Modelos da sessão',
+      sidebarEmpty: 'Nenhum modelo inspeccionado nesta sessão.',
+      inspectFileButton: 'Inspeccionar ficheiro .gguf',
+      inspectingButton: 'A inspeccionar…',
+      dropzoneHint: 'Ou arraste um ficheiro .gguf para esta janela',
+      dropzoneActive: 'Largue o ficheiro .gguf para iniciar a inspecção',
+      emptyStateTitle: 'Inspeccione um modelo GGUF localmente',
+      emptyStateDescription:
+        'Seleccione ou arraste um ficheiro .gguf para ler o cabeçalho, extrair metadados chave-valor em streaming e validar a atestação criptográfica sem carregar o modelo inteiro em memória.',
+      browserFallbackTitle:
+        'A inspecção nativa de ficheiros GGUF requer a aplicação de ambiente de trabalho',
+      browserFallbackDescription:
+        'No navegador não existe acesso directo em streaming ao sistema de ficheiros para modelos de vários gigabytes. Abra a aplicação de ambiente de trabalho do Arkhe para inspeccionar ficheiros .gguf localmente.',
+      browserFallbackBadge: 'Apenas na aplicação de ambiente de trabalho',
+      statusVerified: 'Verificado',
+      statusHeaderValid: 'Cabeçalho válido',
+      statusAttention: 'Atenção',
+      statusFailed: 'Falhou',
+      copyDigestButton: 'Copiar',
+      copiedDigestButton: 'Copiado',
+      headerVersionBadge: (version: number, tensors: number) =>
+        `GGUF v${version} · ${tensors} tensores`,
+      headerInvalidBadge: 'Cabeçalho inválido',
+      bindingFullPayloadBadge: 'Vínculo completo',
+      bindingStreamingDigestBadge: 'Vínculo por resumo em streaming',
+      bindingNotVerifiedBadge: 'Sem atestação verificada',
+      tabsAriaLabel: 'Secções de inspecção do modelo GGUF',
+      tabOverview: 'Visão geral',
+      tabMetadataKv: 'Metadados KV',
+      tabAttestation: 'Atestação',
+      overviewArchitecture: 'Arquitectura',
+      overviewFileSize: 'Tamanho do ficheiro',
+      overviewFormatVersion: 'Versão GGUF',
+      overviewTensors: 'Tensores',
+      overviewKvCount: 'Pares de metadados KV',
+      overviewBindingMode: 'Modo de vínculo',
+      overviewPath: 'Caminho local',
+      overviewUnknownArchitecture: 'Não declarada',
+      overviewHeaderErrorTitle: 'Diagnóstico do cabeçalho',
+      metadataSearchPlaceholder: 'Filtrar chaves, tipos ou valores…',
+      metadataSearchAriaLabel: 'Filtrar metadados chave-valor',
+      metadataCountSummary: (shown: number, total: number) =>
+        `${shown} de ${total} entradas apresentadas`,
+      metadataColumnKey: 'Chave',
+      metadataColumnType: 'Tipo',
+      metadataColumnValue: 'Valor',
+      metadataEmpty: 'Nenhum par chave-valor extraído deste ficheiro.',
+      metadataNoMatch: 'Nenhuma entrada corresponde ao filtro indicado.',
+      metadataTruncatedNotice:
+        'Os metadados foram truncados ou abreviados para preservar o limite de memória em streaming. O resumo SHA-256 mantém-se exacto sobre o ficheiro inteiro.',
+      metadataErrorNotice: (message: string) =>
+        `Leitura de metadados interrompida: ${message}. O resumo SHA-256 e o cabeçalho permanecem disponíveis.`,
+      metadataEntryTruncatedTag: 'abreviado',
+      attestationDropzoneTitle: 'Carregar atestação e raiz de confiança (.json)',
+      attestationDropzoneDescription:
+        'Arraste ou seleccione os ficheiros JSON de atestação e raiz de confiança para validar a ligação criptográfica com este modelo.',
+      attestationDropzoneButton: 'Seleccionar JSON',
+      attestationJsonLabel: 'Atestação JSON',
+      attestationJsonPlaceholder: 'Cole aqui o conteúdo JSON da atestação do modelo…',
+      attestationTrustRootLabel: 'Raiz de confiança (chaves Ed25519)',
+      attestationTrustRootPlaceholder: 'Cole aqui o JSON da raiz de confiança…',
+      attestationVerifyButton: 'Verificar atestação do modelo',
+      attestationVerifyingButton: 'A verificar atestação…',
+      attestationStreamingNote:
+        'Modelo acima de 256 MiB: a verificação usa vínculo por resumo SHA-256 em streaming sem carregar o modelo inteiro em memória.',
+      attestationFullPayloadNote:
+        'Modelo até 256 MiB: a verificação confirma byte a byte que o conteúdo atestado coincide exactamente com este ficheiro.',
+      attestationDigestLinkLabel: 'Ligação de resumo SHA-256',
+      attestationDigestLinkMatched: 'O resumo do modelo confere com a atestação',
+      attestationDigestLinkMismatch: 'O resumo do modelo diverge da atestação',
+      attestationDigestLinkUnavailable: 'Ligação indisponível (JSON de atestação inválido)',
+      attestationVerdictPassed: 'Modelo e atestação verificados',
+      attestationVerdictFailed: 'A verificação da atestação falhou',
+      attestationPayloadModeLabel: 'Modo de vinculação',
+      attestationPayloadFullValue: 'Carga completa (byte a byte)',
+      attestationPayloadStreamingValue: 'Resumo em streaming (acima de 256 MiB)',
+      footerLocalOnly: 'Verificação 100% local · Zero bytes enviados pela rede',
+      footerSessionOnly: 'Histórico mantido apenas em memória nesta sessão',
+      footerChunkInfo: 'Leitura em streaming de 64 KiB',
     },
   },
   intake: {

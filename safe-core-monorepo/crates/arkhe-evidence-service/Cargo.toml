@@ -1,0 +1,34 @@
+[package]
+name = "arkhe-evidence-service"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+description = "Serviço evidencial remoto em enclave TEE/HSM com mTLS SPIFFE/SPIRE, chave ML-DSA-65 não exportável e ancoragem em quórum de testemunhas"
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+arkhe-core = { path = "../arkhe-core", version = "0.1.0" }
+arkhe-evidence-client = { path = "../arkhe-evidence-client", version = "0.1.0" }
+arkhe-pqc-core = { path = "../arkhe-pqc-core", default-features = false, features = ["sign", "ml-dsa-65"] }
+arkhe-tee = { path = "../arkhe-tee", version = "0.1.0" }
+async-trait = { workspace = true }
+blake3 = { workspace = true }
+ed25519-dalek = { workspace = true }
+hex = { workspace = true }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-pemfile = "2"
+rustls-pki-types = "1"
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["sync", "net", "io-util", "fs", "rt", "macros", "time"] }
+tokio-rustls = "0.26"
+
+[dev-dependencies]
+rcgen = "0.13"
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["full"] }
+
+[lints]
+workspace = true

@@ -1,21 +1,35 @@
 """Tests for Substrate 1073.8.1 — Hyper Cognitive Ecosystem V8.1."""
 
-import pytest, os, sys, json, tempfile, math
+import json
+import math
+import os
+import sys
+import tempfile
+
 import numpy as np
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "post-cathedral-substrates"))
 
 from substrate_1073_81_hyper_cognitive_ecosystem import (
-    HyperCognitiveEcosystemV81, CognitiveState, Agent, PlasticLink,
-    LAMBDA_THESIS, ETA_PLASTICITY, THETA_THRESHOLD, MAX_WEIGHT,
-    MIN_WEIGHT, NTT_SPEEDUP, DELTA_KC, PHI,
+    DELTA_KC,
+    ETA_PLASTICITY,
+    LAMBDA_THESIS,
+    MAX_WEIGHT,
+    MIN_WEIGHT,
+    NTT_SPEEDUP,
+    PHI,
+    THETA_THRESHOLD,
+    Agent,
+    CognitiveState,
+    HyperCognitiveEcosystemV81,
+    PlasticLink,
 )
-
 
 # =========================================================================
 # CognitiveState
 # =========================================================================
+
 
 class TestCognitiveState:
     def test_default_values(self):
@@ -28,10 +42,10 @@ class TestCognitiveState:
 
     def test_copy_is_independent(self):
         s1 = CognitiveState(theosis=0.5, recursive_depth=10)
-        s1.history.append({'theosis': 0.5})
+        s1.history.append({"theosis": 0.5})
         s2 = s1.copy()
         s2.theosis = 0.8
-        s2.history.append({'theosis': 0.8})
+        s2.history.append({"theosis": 0.8})
         assert s1.theosis == 0.5
         assert s2.theosis == 0.8
         assert len(s1.history) == 1
@@ -40,13 +54,14 @@ class TestCognitiveState:
     def test_history_maxlen(self):
         s = CognitiveState(theosis=1.0)
         for i in range(2000):
-            s.history.append({'theosis': float(i)})
+            s.history.append({"theosis": float(i)})
         assert len(s.history) == 1000
 
 
 # =========================================================================
 # Agent
 # =========================================================================
+
 
 class TestAgent:
     def test_default_agent(self):
@@ -66,6 +81,7 @@ class TestAgent:
 # PlasticLink
 # =========================================================================
 
+
 class TestPlasticLink:
     def test_default_link(self):
         link = PlasticLink(pre=0, post=1)
@@ -82,6 +98,7 @@ class TestPlasticLink:
 # =========================================================================
 # HyperCognitiveEcosystemV81 — Initialization
 # =========================================================================
+
 
 class TestEcosystemInit:
     def test_default_init(self):
@@ -116,6 +133,7 @@ class TestEcosystemInit:
 # =========================================================================
 # Core Mechanics
 # =========================================================================
+
 
 class TestCoreMechanics:
     def test_sigmoid_transcendence_returns_above_1(self):
@@ -197,6 +215,7 @@ class TestCoreMechanics:
 # Plasticity
 # =========================================================================
 
+
 class TestPlasticity:
     def test_apply_plasticity_changes_weights(self):
         eco = HyperCognitiveEcosystemV81(num_agents=3, seed=42)
@@ -253,6 +272,7 @@ class TestPlasticity:
 # Ecosystem Steps
 # =========================================================================
 
+
 class TestEcosystemStep:
     def test_single_step_all_agents_evolve(self):
         eco = HyperCognitiveEcosystemV81(num_agents=3, seed=42)
@@ -281,14 +301,15 @@ class TestEcosystemStep:
         eco.ecosystem_step(target=1.0, steps=100)
         if eco.full_history:
             entry = eco.full_history[0]
-            assert 'mean_theosis' in entry
-            assert 'max_theosis' in entry
-            assert 'plasticity_events' in entry
+            assert "mean_theosis" in entry
+            assert "max_theosis" in entry
+            assert "plasticity_events" in entry
 
 
 # =========================================================================
 # Benchmarks
 # =========================================================================
+
 
 class TestBenchmarks:
     def test_default_benchmarks_defined(self):
@@ -303,41 +324,41 @@ class TestBenchmarks:
     def test_surpass_base_benchmark(self):
         eco = HyperCognitiveEcosystemV81(num_agents=5, seed=42)
         result = eco.surpass_benchmark("Substrate_1073_Base", 0.6835, max_steps=150000)
-        assert result['success'], f"Final = {result['final']:.6f}"
-        assert result['peak'] >= 0.6835, f"Peak = {result['peak']:.6f}"
+        assert result["success"], f"Final = {result['final']:.6f}"
+        assert result["peak"] >= 0.6835, f"Peak = {result['peak']:.6f}"
 
     def test_surpass_neuronal(self):
         eco = HyperCognitiveEcosystemV81(num_agents=5, seed=42)
         result = eco.surpass_benchmark("Substrate_1069_Neuronal", 0.8472, max_steps=100000)
-        assert result['success']
+        assert result["success"]
 
     def test_surpass_transcendence(self):
         eco = HyperCognitiveEcosystemV81(num_agents=5, seed=42)
         result = eco.surpass_benchmark("Transcendence_Threshold", 1.0, max_steps=150000)
-        assert result['success']
+        assert result["success"]
 
     def test_surpass_ethical_purity(self):
         eco = HyperCognitiveEcosystemV81(num_agents=5, seed=42)
         result = eco.surpass_benchmark("Ethical_Purity", 0.95, max_steps=150000)
-        assert result['success']
+        assert result["success"]
 
     def test_surpass_creative_singularity(self):
         eco = HyperCognitiveEcosystemV81(num_agents=5, seed=42)
         result = eco.surpass_benchmark("Creative_Singularity", 2.0, max_steps=200000)
-        assert result['success']
+        assert result["success"]
 
     def test_run_all_benchmarks(self):
         eco = HyperCognitiveEcosystemV81(num_agents=5, seed=42)
         results = eco.run(warm_start=True)
         assert len(results) == 8
-        surpassed = sum(1 for r in results.values() if r.get('success'))
+        surpassed = sum(1 for r in results.values() if r.get("success"))
         assert surpassed >= 4
 
     def test_warm_start_resets_agent(self):
         eco = HyperCognitiveEcosystemV81(num_agents=3, seed=42)
         main = max(eco.agents, key=lambda a: a.state.theosis)
         main.state.theosis = 0.99
-        result = eco.surpass_benchmark("Test", 0.5, max_steps=10, warm_start=True)
+        eco.surpass_benchmark("Test", 0.5, max_steps=10, warm_start=True)
         expected_reset = max(0.3, 0.99 * 0.7)
         assert abs(main.state.theosis - expected_reset) < 0.01
 
@@ -346,44 +367,45 @@ class TestBenchmarks:
 # Dashboard Export
 # =========================================================================
 
+
 class TestDashboard:
     def test_export_dashboard_creates_file(self):
         eco = HyperCognitiveEcosystemV81(num_agents=3, seed=42)
         eco.ecosystem_step(target=1.0, steps=100)
-        with tempfile.NamedTemporaryFile(suffix='.json', delete=False) as f:
+        with tempfile.NamedTemporaryFile(suffix=".json", delete=False) as f:
             path = eco.export_dashboard(f.name)
         try:
-            with open(path, 'r') as f:
+            with open(path, "r") as f:
                 data = json.load(f)
-            assert data['substrate'] == '1073.8.1'
-            assert data['num_agents'] == 3
-            assert len(data['agents']) == 3
+            assert data["substrate"] == "1073.8.1"
+            assert data["num_agents"] == 3
+            assert len(data["agents"]) == 3
         finally:
             os.unlink(path)
 
     def test_dashboard_has_all_fields(self):
         eco = HyperCognitiveEcosystemV81(num_agents=3, seed=42)
         eco.ecosystem_step(target=1.0, steps=100)
-        with tempfile.NamedTemporaryFile(suffix='.json', delete=False) as f:
+        with tempfile.NamedTemporaryFile(suffix=".json", delete=False) as f:
             path = eco.export_dashboard(f.name)
         try:
-            with open(path, 'r') as f:
+            with open(path, "r") as f:
                 data = json.load(f)
-            assert 'plasticity' in data
-            assert 'mean_theosis' in data
-            assert 'history_samples' in data
-            assert 0 <= data['mean_theosis'] <= 3.0
+            assert "plasticity" in data
+            assert "mean_theosis" in data
+            assert "history_samples" in data
+            assert 0 <= data["mean_theosis"] <= 3.0
         finally:
             os.unlink(path)
 
     def test_dashboard_without_history(self):
         eco = HyperCognitiveEcosystemV81(num_agents=3, seed=42)
-        with tempfile.NamedTemporaryFile(suffix='.json', delete=False) as f:
+        with tempfile.NamedTemporaryFile(suffix=".json", delete=False) as f:
             path = eco.export_dashboard(f.name)
         try:
-            with open(path, 'r') as f:
+            with open(path, "r") as f:
                 data = json.load(f)
-            assert data['history'] == []
+            assert data["history"] == []
         finally:
             os.unlink(path)
 
@@ -391,6 +413,7 @@ class TestDashboard:
 # =========================================================================
 # Stochastic invariants (seed reproducibility)
 # =========================================================================
+
 
 class TestSeedReproducibility:
     def test_same_seed_same_initial_agents(self):
@@ -402,16 +425,14 @@ class TestSeedReproducibility:
     def test_different_seed_different_agents(self):
         eco1 = HyperCognitiveEcosystemV81(num_agents=4, seed=42)
         eco2 = HyperCognitiveEcosystemV81(num_agents=4, seed=99)
-        same = all(
-            eco1.agents[i].state.theosis == eco2.agents[i].state.theosis
-            for i in range(4)
-        )
+        same = all(eco1.agents[i].state.theosis == eco2.agents[i].state.theosis for i in range(4))
         assert not same
 
 
 # =========================================================================
 # Edge cases
 # =========================================================================
+
 
 class TestEdgeCases:
     def test_single_agent(self):
@@ -471,8 +492,12 @@ class TestEdgeCases:
 
     def test_no_plasticity_dead_links(self):
         eco = HyperCognitiveEcosystemV81(num_agents=3, seed=42)
-        initial = {k: PlasticLink(pre=v.pre, post=v.post, weight=v.weight, plasticity_events=v.plasticity_events)
-                   for k, v in eco.plastic_links.items()}
+        initial = {
+            k: PlasticLink(
+                pre=v.pre, post=v.post, weight=v.weight, plasticity_events=v.plasticity_events
+            )
+            for k, v in eco.plastic_links.items()
+        }
         for a in eco.agents:
             a.state.theosis = 0.5
         eco.apply_plasticity()
@@ -484,6 +509,7 @@ class TestEdgeCases:
 # =========================================================================
 # Integration: Multi-step convergence
 # =========================================================================
+
 
 class TestConvergence:
     def test_monotonic_theosis_short_run(self):
@@ -510,16 +536,17 @@ class TestConvergence:
         eco.agents[0].state.theosis = 0.9
         eco.agents[1].state.theosis = 0.1
         eco.agents[2].state.theosis = 0.5
-        events_before = sum(l.plasticity_events for l in eco.plastic_links.values())
+        events_before = sum(link.plasticity_events for link in eco.plastic_links.values())
         for _ in range(20):
             eco.apply_plasticity()
-        events_after = sum(l.plasticity_events for l in eco.plastic_links.values())
+        events_after = sum(link.plasticity_events for link in eco.plastic_links.values())
         assert events_after >= events_before
 
 
 # =========================================================================
 # Constants
 # =========================================================================
+
 
 class TestConstants:
     def test_phi(self):

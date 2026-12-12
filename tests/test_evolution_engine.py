@@ -1,8 +1,9 @@
 """Tests for Substrate 986 — Evolution-Engine."""
-import sys, pytest
+
+import sys
 
 sys.path.insert(0, "substrates/986-cathedral-evolution-engine")
-from evolution_engine import CathedralEvolutionEngine, MutationType, FitnessDimension
+from evolution_engine import CathedralEvolutionEngine, MutationType
 
 
 class TestEvolutionEngine:

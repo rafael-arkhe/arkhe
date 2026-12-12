@@ -60,7 +60,7 @@ export function ThemeToggle({
       role="group"
       aria-label={catalog.shell.themeToggle.groupAriaLabel}
       className={cn(
-        'inline-flex shrink-0 items-center gap-0.5 rounded-full border border-border-control bg-panel p-0.5',
+        'inline-flex max-w-full flex-wrap items-center gap-0.5 rounded-full border border-border-control bg-panel p-0.5',
         className,
       )}
       {...props}

@@ -685,14 +685,11 @@ mod tests {
 
     #[test]
     fn signature_accepts_ml_dsa_65_via_v2_pqc_and_rejects_unknown_suite() {
-        use fips204::ml_dsa_65;
-        use fips204::traits::{KeyGen, SerDes, Signer as PqcSigner};
-
-        let (pk, sk) = ml_dsa_65::KG::keygen_from_seed(&[0x55u8; 32]);
-        let pk_hex = encode_hex(&pk.into_bytes());
+        let (pk, sk) = arkhe_pqc_core::keygen_ml_dsa_65_from_seed(&[0x55u8; 32]);
+        let pk_hex = encode_hex(&pk.to_bytes());
         let message = b"arkhe-mcp: ml-dsa-65 verification";
         let sig = sk
-            .try_sign_with_seed(&[0x33u8; 32], message, &[])
+            .sign_deterministic(message, &[])
             .expect("assinatura ml-dsa-65");
 
         let outcome = verify_signature(SignatureArgs {
@@ -763,15 +760,10 @@ mod tests {
 
     #[test]
     fn ml_dsa_65_and_suite_tools_verify_valid_and_reject_invalid_suite() {
-        use fips204::ml_dsa_65;
-        use fips204::traits::{KeyGen, SerDes, Signer as PqcSigner};
-
         let message = b"arkhe-mcp: ml-dsa-65 subject";
-        let (pk, sk) = ml_dsa_65::KG::keygen_from_seed(&[19u8; 32]);
-        let pk_hex = encode_hex(&pk.into_bytes());
-        let sig = sk
-            .try_sign_with_seed(&[0u8; 32], message, &[])
-            .expect("sign");
+        let (pk, sk) = arkhe_pqc_core::keygen_ml_dsa_65_from_seed(&[19u8; 32]);
+        let pk_hex = encode_hex(&pk.to_bytes());
+        let sig = sk.sign_deterministic(message, &[]).expect("sign");
         let sig_hex = encode_hex(&sig);
 
         let direct = verify_ml_dsa_65(MlDsa65SignatureArgs {

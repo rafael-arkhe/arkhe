@@ -1,17 +1,30 @@
-import pytest
+import math
+import os
+import sys
+
 import numpy as np
-import sys, os, math
+
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from vector_theosis_1091_1 import (
-    PHI, GOLDEN_RATIO, DEFAULT_K, DEFAULT_LAYER, TEE_EPSILON, DEFAULT_ALPHA,
-    AXIARQUIA_THRESHOLDS, TrajectoryStatus, AxiarquiaGate,
-    HiddenStateSnapshot, TEEReading, TheosisReading,
-    TrajectoryExtrapolationEngine, VectorTheosis, OrchestratorRSI,
+    AXIARQUIA_THRESHOLDS,
+    DEFAULT_ALPHA,
+    DEFAULT_K,
+    DEFAULT_LAYER,
+    GOLDEN_RATIO,
+    PHI,
+    TEE_EPSILON,
+    AxiarquiaGate,
+    HiddenStateSnapshot,
+    OrchestratorRSI,
+    TEEReading,
+    TheosisReading,
+    TrajectoryExtrapolationEngine,
+    TrajectoryStatus,
+    VectorTheosis,
 )
 
 
 class TestConstants:
-
     def test_phi_golden_ratio(self):
         assert math.isclose(PHI, (1 + math.sqrt(5)) / 2)
         assert math.isclose(PHI, GOLDEN_RATIO)
@@ -33,7 +46,6 @@ class TestConstants:
 
 
 class TestTrajectoryStatus:
-
     def test_enum_values(self):
         members = [e.name for e in TrajectoryStatus]
         assert "CONTINUOUS" in members
@@ -45,7 +57,6 @@ class TestTrajectoryStatus:
 
 
 class TestAxiarquiaGate:
-
     def test_enum_values(self):
         members = [e.name for e in AxiarquiaGate]
         assert "OPEN" in members
@@ -57,11 +68,11 @@ class TestAxiarquiaGate:
 
 
 class TestHiddenStateSnapshot:
-
     def test_to_dict_keys(self):
         vec = np.array([0.1, 0.2, 0.3])
-        snap = HiddenStateSnapshot(timestamp=100.0, layer=6, token_id=1,
-                                    token_text="hello", vector=vec)
+        snap = HiddenStateSnapshot(
+            timestamp=100.0, layer=6, token_id=1, token_text="hello", vector=vec
+        )
         d = snap.to_dict()
         assert d["timestamp"] == 100.0
         assert d["layer"] == 6
@@ -72,13 +83,18 @@ class TestHiddenStateSnapshot:
 
 
 class TestTEEReading:
-
     def test_to_dict(self):
         pred = np.array([0.1, 0.2])
         actual = np.array([0.15, 0.22])
-        r = TEEReading(timestamp=1.0, tee=0.05, tee_normalized=0.0123,
-                       predicted_vector=pred, actual_vector=actual,
-                       window_size=3, status=TrajectoryStatus.CONTINUOUS)
+        r = TEEReading(
+            timestamp=1.0,
+            tee=0.05,
+            tee_normalized=0.0123,
+            predicted_vector=pred,
+            actual_vector=actual,
+            window_size=3,
+            status=TrajectoryStatus.CONTINUOUS,
+        )
         d = r.to_dict()
         assert d["tee"] == 0.05
         assert d["tee_normalized"] == 0.0123
@@ -88,11 +104,16 @@ class TestTEEReading:
 
 
 class TestTheosisReading:
-
     def test_to_dict(self):
-        r = TheosisReading(timestamp=1.0, theosis=0.95, raw_fatigue=0.02,
-                           trajectory_error=0.01, refined_fatigue=0.015,
-                           alpha=0.3, gate_status=AxiarquiaGate.OPEN)
+        r = TheosisReading(
+            timestamp=1.0,
+            theosis=0.95,
+            raw_fatigue=0.02,
+            trajectory_error=0.01,
+            refined_fatigue=0.015,
+            alpha=0.3,
+            gate_status=AxiarquiaGate.OPEN,
+        )
         d = r.to_dict()
         assert d["theosis"] == 0.95
         assert d["gate_status"] == "OPEN"
@@ -100,7 +121,6 @@ class TestTheosisReading:
 
 
 class TestTrajectoryExtrapolationEngine:
-
     def test_init(self):
         eng = TrajectoryExtrapolationEngine(window_size=3, layer=6)
         assert eng.window_size == 3
@@ -144,7 +164,6 @@ class TestTrajectoryExtrapolationEngine:
 
 
 class TestVectorTheosis:
-
     def test_update_returns_none_with_insufficient_history(self):
         vt = VectorTheosis(window_size=4)
         r = vt.update(np.array([0.1, 0.2, 0.3]))
@@ -207,7 +226,7 @@ class TestVectorTheosis:
 
     def test_multiple_tokens_processed(self):
         vt = VectorTheosis(window_size=2)
-        vecs = [np.array([0.1 + i*0.1, 0.2 + i*0.1]) for i in range(5)]
+        vecs = [np.array([0.1 + i * 0.1, 0.2 + i * 0.1]) for i in range(5)]
         results = []
         for v in vecs:
             r = vt.update(v)
@@ -218,7 +237,6 @@ class TestVectorTheosis:
 
 
 class TestOrchestratorRSI:
-
     def test_start_cycle(self):
         orch = OrchestratorRSI()
         r = orch.start_cycle()
@@ -284,7 +302,6 @@ class TestOrchestratorRSI:
 
 
 class TestEdgeCases:
-
     def test_trajectory_engine_large_vector(self):
         eng = TrajectoryExtrapolationEngine(window_size=2)
         big = np.random.randn(128)

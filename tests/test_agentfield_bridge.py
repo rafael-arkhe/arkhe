@@ -1,19 +1,18 @@
 """Tests for AgentField-Bridge (989.y.4) with decentralized protocols."""
 
-import pytest
-import hashlib
 import json
-import sys
 import os
+import sys
+
+import pytest
+
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from agentfield_bridge import (
     AgentFieldBridge,
-    BridgeConfig,
     ArkheJobResult,
-    ReasonerContext,
+    BridgeConfig,
     BridgeStatus,
-    BridgePriority,
 )
 
 
@@ -34,6 +33,7 @@ def bridge_with_protocols():
 
 # ── Config / Constants ──
 
+
 def test_substrate_constants(bridge):
     assert bridge.SUBSTRATE_ID == "989.y.4"
     assert bridge.SEAL.startswith("AF-BRIDGE-")
@@ -52,6 +52,7 @@ def test_bridge_config_defaults():
 
 # ── Lifecycle ──
 
+
 @pytest.mark.asyncio
 async def test_connect_disconnect(bridge):
     ok = await bridge.connect()
@@ -62,6 +63,7 @@ async def test_connect_disconnect(bridge):
 
 
 # ── app.ai() ──
+
 
 @pytest.mark.asyncio
 async def test_ai_basic(bridge):
@@ -136,6 +138,7 @@ async def test_ai_call_history(bridge):
 
 # ── Decentralized Protocols ──
 
+
 @pytest.mark.asyncio
 async def test_tor_routing_disabled(bridge):
     ok = await bridge._route_via_tor("test")
@@ -152,6 +155,7 @@ async def test_tor_routing_enabled(bridge_with_protocols):
 async def test_execute_via_tor_enabled(bridge_with_protocols):
     async def dummy():
         return "tor-ok"
+
     result = await bridge_with_protocols._execute_via_tor(dummy)
     assert result == "tor-ok"
 
@@ -160,6 +164,7 @@ async def test_execute_via_tor_enabled(bridge_with_protocols):
 async def test_execute_via_tor_disabled(bridge):
     async def dummy():
         return "tor-ok"
+
     result = await bridge._execute_via_tor(dummy)
     assert result == "tor-ok"  # falls through to direct call
 
@@ -192,9 +197,7 @@ async def test_nostr_publish_disabled(bridge):
 
 @pytest.mark.asyncio
 async def test_nostr_publish_enabled(bridge_with_protocols):
-    event_id = await bridge_with_protocols._publish_to_nostr(
-        "hello cathedral", kind=30078
-    )
+    event_id = await bridge_with_protocols._publish_to_nostr("hello cathedral", kind=30078)
     assert len(event_id) == 16
 
 
@@ -235,6 +238,7 @@ async def test_ai_no_protocols_without_enable(bridge):
 
 
 # ── @app.reasoner ──
+
 
 @pytest.mark.asyncio
 async def test_reasoner_registration(bridge):
@@ -287,6 +291,7 @@ async def test_reasoner_rejection(bridge):
 
 # ── shared_memory ──
 
+
 def test_shared_memory_set_get(bridge):
     bridge.shared_memory("key1", "value1")
     assert bridge.shared_memory("key1") == "value1"
@@ -304,6 +309,7 @@ def test_shared_memory_overwrite(bridge):
 
 # ── app.call() ──
 
+
 @pytest.mark.asyncio
 async def test_call_success(bridge):
     result = await bridge.call("target_reasoner", {"key": "val"}, timeout_ms=3000)
@@ -315,6 +321,7 @@ async def test_call_success(bridge):
 
 
 # ── Metrics and Report ──
+
 
 def test_get_bridge_metrics(bridge):
     m = bridge.get_bridge_metrics()
@@ -356,6 +363,7 @@ def test_generate_report_protocols_active(bridge_with_protocols):
 
 # ── ArkheJobResult ──
 
+
 def test_job_result_compute_seal():
     r = ArkheJobResult(
         job_id="job-001",
@@ -381,6 +389,7 @@ def test_job_result_seal_changes_with_fields():
 
 
 # ── Infer Task Type ──
+
 
 def test_infer_task_type_coding(bridge):
     assert bridge._infer_task_type("Write a python function") == "coding"
@@ -409,6 +418,7 @@ def test_infer_task_type_default(bridge):
 
 # ── Structured Output ──
 
+
 def test_structure_output(bridge):
     class TestSchema:
         pass
@@ -421,6 +431,7 @@ def test_structure_output(bridge):
 
 
 # ── BridgeConfig ──
+
 
 def test_bridge_config_custom():
     cfg = BridgeConfig(

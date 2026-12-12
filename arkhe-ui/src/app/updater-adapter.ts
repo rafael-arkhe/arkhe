@@ -74,11 +74,14 @@
  * enquanto `installUpdate` consegue invocar `Update.downloadAndInstall` com
  * progresso em tempo real e validação estrita da resposta.
  */
-import { isTauri } from '@tauri-apps/api/core';
+import { invoke, isTauri } from '@tauri-apps/api/core';
 
 import { PT_BR } from '../i18n/pt-BR';
 import type { MessageCatalog } from '../i18n/types';
 import { check, type DownloadEvent, type Update } from './hashtree-updater-guest';
+
+/** Versão declarada em `src-tauri/tauri.conf.json` usada antes da primeira consulta. */
+export const DEFAULT_APP_VERSION = '0.2.3';
 
 /**
  * Os factos que a interface mostra, já estreitados — a forma declarada.
@@ -142,6 +145,15 @@ export interface UpdateDownloadProgress {
  */
 export type UpdateInstallResult =
   | { kind: 'installed'; update: UpdateInfo }
+  | { kind: 'unavailable' }
+  | { kind: 'failed'; message: string };
+
+/**
+ * Desfecho de uma tentativa de reinício do processo desktop via
+ * `tauri-plugin-process` (`plugin:process|restart`).
+ */
+export type UpdateRelaunchResult =
+  | { kind: 'relaunching' }
   | { kind: 'unavailable' }
   | { kind: 'failed'; message: string };
 
@@ -431,4 +443,25 @@ export async function installUpdate(
   }
 
   return { kind: 'installed', update: installed };
+}
+
+/**
+ * Solicita ao `tauri-plugin-process` o reinício do aplicativo desktop após a
+ * instalação de uma atualização.
+ *
+ * **Nunca lança.** Fora do Tauri devolve `unavailable` sem chamar `invoke`,
+ * mantendo as instruções de reinício manual como fallback.
+ */
+export async function relaunchApp(): Promise<UpdateRelaunchResult> {
+  if (!isTauri()) return { kind: 'unavailable' };
+
+  try {
+    await invoke<void>('plugin:process|restart');
+    return { kind: 'relaunching' };
+  } catch (error: unknown) {
+    return {
+      kind: 'failed',
+      message: error instanceof Error ? error.message : String(error),
+    };
+  }
 }
