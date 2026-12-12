@@ -126,7 +126,9 @@ pub enum GovernanceError {
     },
 
     /// The voter is not seated in the council recorded in the amendment.
-    #[error("o governador {governor} não tem assento no conselho registrado na emenda {amendment}")]
+    #[error(
+        "o governador {governor} não tem assento no conselho registrado na emenda {amendment}"
+    )]
     NotACouncilMember {
         /// The amendment voted on.
         amendment: AmendmentId,

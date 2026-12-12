@@ -1,0 +1,78 @@
+name: Reusable Workflow Hygiene Guard
+
+on:
+  workflow_call:
+    inputs:
+      workflows_dir:
+        description: "Diretorio de workflows a auditar"
+        type: string
+        default: ".github/workflows"
+      hub_ref:
+        description: "Commit SHA opcional de rafael-arkhe/arkhe para o script auditor"
+        type: string
+        default: ""
+  workflow_dispatch:
+
+concurrency:
+  group: reusable-workflow-hygiene-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  workflow-hygiene:
+    name: Workflow Hygiene Audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout target repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Resolve centralized audit script ref
+        id: hub
+        env:
+          INPUT_HUB_REF: ${{ inputs.hub_ref }}
+          WORKFLOW_REF: ${{ github.workflow_ref }}
+          CURRENT_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$INPUT_HUB_REF" ]]; then
+            echo "use_local=false" >> "$GITHUB_OUTPUT"
+            echo "ref=${INPUT_HUB_REF}" >> "$GITHUB_OUTPUT"
+          elif [[ "$CURRENT_REPO" == "rafael-arkhe/arkhe" && -f "tools/scripts/check_workflow_hygiene.py" ]]; then
+            echo "use_local=true" >> "$GITHUB_OUTPUT"
+            echo "ref=" >> "$GITHUB_OUTPUT"
+          else
+            extracted="${WORKFLOW_REF##*@}"
+            echo "use_local=false" >> "$GITHUB_OUTPUT"
+            echo "ref=${extracted}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout centralized workflow hygiene checker (rafael-arkhe/arkhe)
+        if: steps.hub.outputs.use_local != 'true'
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: rafael-arkhe/arkhe
+          ref: ${{ steps.hub.outputs.ref }}
+          path: .workflow-hygiene-tools
+          sparse-checkout: |
+            tools/scripts/check_workflow_hygiene.py
+          persist-credentials: false
+
+      - name: Run workflow hygiene audit
+        env:
+          USE_LOCAL: ${{ steps.hub.outputs.use_local }}
+          WORKFLOWS_DIR: ${{ inputs.workflows_dir || '.github/workflows' }}
+        run: |
+          set -euo pipefail
+          if [[ "$USE_LOCAL" == "true" ]]; then
+            SCRIPT="tools/scripts/check_workflow_hygiene.py"
+          else
+            SCRIPT=".workflow-hygiene-tools/tools/scripts/check_workflow_hygiene.py"
+          fi
+          python3 "$SCRIPT" --workflows-dir "$WORKFLOWS_DIR"

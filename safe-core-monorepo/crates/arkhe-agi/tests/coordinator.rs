@@ -155,7 +155,10 @@ async fn coordinator_fails_closed_when_evidential_daemon_is_unreachable() {
         .expect_err("process() must fail closed when evidential daemon is unreachable");
     assert!(err.to_string().contains("evidential log failed closed"));
     let (_, turns, _) = coord.stats().await;
-    assert_eq!(turns, 0, "history must not advance on failed evidential write");
+    assert_eq!(
+        turns, 0,
+        "history must not advance on failed evidential write"
+    );
 }
 
 #[tokio::test]
