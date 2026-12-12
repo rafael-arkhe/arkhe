@@ -13,11 +13,11 @@ use serde_json::json;
 /// Status de uma evidência (conforme D5/D6 do `epistemic_v2.py`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EvidenceStatus {
-    Compiled,   // Artefato de compilador
-    Executed,   // Saída de execução registrada
-    Cited,      // Fonte primária com identificador resolvível
-    Asserted,   // Afirmado sem lastro
-    Expected,   // Resultado esperado, não executado
+    Compiled, // Artefato de compilador
+    Executed, // Saída de execução registrada
+    Cited,    // Fonte primária com identificador resolvível
+    Asserted, // Afirmado sem lastro
+    Expected, // Resultado esperado, não executado
 }
 
 impl EvidenceStatus {
@@ -68,7 +68,13 @@ impl EvidenceBank {
     }
 
     /// Adiciona uma evidência.
-    pub fn add(&mut self, claim: &str, status: EvidenceStatus, artifact: Option<&str>, timestamp_ms: u64) {
+    pub fn add(
+        &mut self,
+        claim: &str,
+        status: EvidenceStatus,
+        artifact: Option<&str>,
+        timestamp_ms: u64,
+    ) {
         // Remove entradas antigas
         self.eviction(timestamp_ms);
         self.evidence.push_back(Evidence {
@@ -94,8 +100,12 @@ impl EvidenceBank {
         if self.evidence.is_empty() {
             return 0.0;
         }
-        let weak = self.evidence.iter()
-            .filter(|e| e.status == EvidenceStatus::Asserted || e.status == EvidenceStatus::Expected)
+        let weak = self
+            .evidence
+            .iter()
+            .filter(|e| {
+                e.status == EvidenceStatus::Asserted || e.status == EvidenceStatus::Expected
+            })
             .count();
         weak as f64 / self.evidence.len() as f64
     }
@@ -131,7 +141,7 @@ impl EpistemicAuditor {
         let path = script_path.unwrap_or("audit_epistemic_v2.py").to_string();
         Self {
             script_path: path,
-            evidence_bank: EvidenceBank::new(1000, 3600_000), // 1000 entradas, 1 hora
+            evidence_bank: EvidenceBank::new(1000, 3_600_000), // 1000 entradas, 1 hora
             integrity_threshold: 0.6, // Abaixo disso, ativa fail‑closed (P14 adaptativo)
         }
     }
@@ -178,7 +188,9 @@ impl EpistemicAuditor {
         #[cfg(feature = "std")]
         {
             use std::fs;
-            fs::read_to_string(path).ok().and_then(|content| self.audit_text(&content))
+            fs::read_to_string(path)
+                .ok()
+                .and_then(|content| self.audit_text(&content))
         }
         #[cfg(not(feature = "std"))]
         {
@@ -190,13 +202,27 @@ impl EpistemicAuditor {
     fn parse_result(&self, json_str: &str) -> Option<AuditResult> {
         if let Ok(json) = serde_json::from_str::<serde_json::Value>(json_str) {
             let score = json.get("score").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
-            let tier = json.get("tier").and_then(|v| v.as_str()).unwrap_or("G").to_string();
-            let flags = json.get("flags")
+            let tier = json
+                .get("tier")
+                .and_then(|v| v.as_str())
+                .unwrap_or("G")
+                .to_string();
+            let flags = json
+                .get("flags")
                 .and_then(|v| v.as_array())
-                .map(|arr| arr.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect())
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                        .collect()
+                })
                 .unwrap_or_default();
             let integrity = 1.0 - (score as f64 / 40.0);
-            Some(AuditResult { score, tier, flags, integrity })
+            Some(AuditResult {
+                score,
+                tier,
+                flags,
+                integrity,
+            })
         } else {
             None
         }
@@ -209,8 +235,15 @@ impl EpistemicAuditor {
     }
 
     /// Adiciona uma evidência ao banco.
-    pub fn add_evidence(&mut self, claim: &str, status: EvidenceStatus, artifact: Option<&str>, timestamp_ms: u64) {
-        self.evidence_bank.add(claim, status, artifact, timestamp_ms);
+    pub fn add_evidence(
+        &mut self,
+        claim: &str,
+        status: EvidenceStatus,
+        artifact: Option<&str>,
+        timestamp_ms: u64,
+    ) {
+        self.evidence_bank
+            .add(claim, status, artifact, timestamp_ms);
     }
 
     /// Gera relatório de saúde epistêmica.
@@ -230,7 +263,7 @@ impl EpistemicAuditor {
     /// Retorna o evento serializado em JSON. Apenas disponível com `std`.
     #[cfg(feature = "std")]
     pub fn publish_health_report_nostr(&self, hex_secret_key: &str) -> Option<String> {
-        use nostr::{EventBuilder, JsonUtil, Keys, Kind, SecretKey};
+        use nostr::prelude::{EventBuilder, FinalizeEvent, Keys, Kind, SecretKey};
 
         let secret_key = SecretKey::from_hex(hex_secret_key).ok()?;
         let keys = Keys::new(secret_key);
@@ -242,16 +275,16 @@ impl EpistemicAuditor {
             "is_fail_closed": report.is_fail_closed,
         })
         .to_string();
-        let event = EventBuilder::new(Kind::Custom(42_002), content, [])
-            .to_event(&keys)
+        let event = EventBuilder::new(Kind::Custom(42_002), content)
+            .finalize(&keys)
             .ok()?;
-        Some(event.as_json())
+        serde_json::to_string(&event).ok()
     }
 
     /// Publica uma evidência como evento Nostr assinado (Fase 4).
     #[cfg(feature = "std")]
     pub fn publish_evidence_nostr(&self, hex_secret_key: &str, claim: &str) -> Option<String> {
-        use nostr::{EventBuilder, JsonUtil, Keys, Kind, SecretKey};
+        use nostr::prelude::{EventBuilder, FinalizeEvent, Keys, Kind, SecretKey};
 
         let secret_key = SecretKey::from_hex(hex_secret_key).ok()?;
         let keys = Keys::new(secret_key);
@@ -261,10 +294,10 @@ impl EpistemicAuditor {
             "weak_fraction": self.evidence_bank.fraction_without_lastro(),
         })
         .to_string();
-        let event = EventBuilder::new(Kind::Custom(42_003), content, [])
-            .to_event(&keys)
+        let event = EventBuilder::new(Kind::Custom(42_003), content)
+            .finalize(&keys)
             .ok()?;
-        Some(event.as_json())
+        serde_json::to_string(&event).ok()
     }
 }
 
@@ -397,7 +430,9 @@ mod tests {
     #[test]
     fn test_publish_evidence_nostr_invalid_key() {
         let auditor = EpistemicAuditor::new(None);
-        assert!(auditor.publish_evidence_nostr("not-a-hex-key", "claim").is_none());
+        assert!(auditor
+            .publish_evidence_nostr("not-a-hex-key", "claim")
+            .is_none());
     }
 
     #[test]

@@ -105,7 +105,7 @@ impl TrustRoot {
                 }
                 actual => {
                     return Err(VerifyError::InvalidTrustRoot(format!(
-                        "chave `{entry}`: esperava {PUBLIC_KEY_HEX_LEN} bytes (Ed25519) ou {ML_DSA_65_PK_LEN} bytes (ML-DSA-65), recebeu {actual}"
+                        "chave `{entry}`: tamanho inválido ({actual} bytes; esperava {PUBLIC_KEY_HEX_LEN} bytes para Ed25519 ou {ML_DSA_65_PK_LEN} bytes para ML-DSA-65)"
                     )));
                 }
             }
@@ -152,19 +152,15 @@ impl TrustRoot {
     /// Impressões digitais curtas (`xxxx…yyyy`) de cada chave confiável, em
     /// ordem determinística.
     pub fn short_fingerprints(&self) -> Vec<String> {
-        let mut out: Vec<String> = self
-            .ed25519_keys
+        self.ed25519_keys
             .iter()
+            .map(|key| key.as_slice())
+            .chain(self.ml_dsa_65_keys.iter().map(Vec::as_slice))
             .map(|key| {
                 let hex = encode_hex(key);
                 format!("{}…{}", &hex[..4], &hex[hex.len() - 4..])
             })
-            .collect();
-        out.extend(self.ml_dsa_65_keys.iter().map(|key| {
-            let hex = encode_hex(key);
-            format!("{}…{}", &hex[..4], &hex[hex.len() - 4..])
-        }));
-        out
+            .collect()
     }
 }
 

@@ -31,8 +31,8 @@ use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::tool::ToolCallContext;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{
-    CallToolRequestParams, CallToolResult, Implementation, ListToolsResult, PaginatedRequestParams,
-    ServerCapabilities, ServerInfo, Tool,
+    CallToolRequestParams, CallToolResponse, CallToolResult, Implementation, ListToolsResult,
+    PaginatedRequestParams, ServerCapabilities, ServerInfo, Tool,
 };
 use rmcp::service::RequestContext;
 use rmcp::{tool, tool_handler, tool_router, ErrorData as McpError, RoleServer, ServerHandler};
@@ -198,15 +198,39 @@ impl ArkheMcp {
     }
 }
 
-#[tool_handler(
-    name = "arkhe-mcp",
-    instructions = "Servidor de verificação Arkhe. Cada ferramenta delega à verificação central do Arkhe \
-                    (casca nativa do arkhe-verify) e retorna o relatório da função sem alterações. \
-                    Um relatório com ok=false significa que a verificação foi executada e rejeitada; \
-                    um resultado com stage=\"input\" significa que os argumentos não puderam ser \
-                    interpretados e nenhuma verificação ocorreu."
-)]
-impl ServerHandler for ArkheMcp {}
+impl ServerHandler for ArkheMcp {
+    fn get_info(&self) -> ServerInfo {
+        Self::server_info_for(Locale::from_env())
+    }
+
+    async fn list_tools(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<ListToolsResult, McpError> {
+        let router = Self::localized_tool_router(Locale::from_env());
+        Ok(ListToolsResult {
+            tools: router.list_all(),
+            ..Default::default()
+        })
+    }
+
+    fn get_tool(&self, name: &str) -> Option<Tool> {
+        let router = Self::localized_tool_router(Locale::from_env());
+        router.get(name).cloned()
+    }
+
+    async fn call_tool(
+        &self,
+        request: CallToolRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResponse, McpError> {
+        let router = Self::localized_tool_router(Locale::from_env());
+        router
+            .call(ToolCallContext::new(self, request, context))
+            .await
+    }
+}
 
 /// Traduz o resultado de uma ferramenta na resposta MCP.
 ///

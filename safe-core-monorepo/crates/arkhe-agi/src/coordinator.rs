@@ -24,7 +24,7 @@ use arkhe_inference::{ChatMessage, ChatRole, FinishReason, InferenceEngine, Infe
 use arkhe_orcid::{OrcidClient, OrcidError, OrcidId, OrcidVerification};
 use arkhe_session_evaluator::{SessionEvaluator, SessionTrajectory};
 use std::sync::Arc;
-use tracing::{info, warn};
+use tracing::{error, info, warn};
 
 /// Coordenador AGI — ponto central de orquestração.
 ///
@@ -252,7 +252,11 @@ where
             .map_err(|e| arkhe_core::ArkheError::Internal(e.to_string()))?;
         self.evidence
             .append(artifact.canonical_bytes, now.timestamp() as u64)
-            .await;
+            .await
+            .map_err(|e| {
+                error!(session = %session_id, error = %e, "Evidential log append failed (fail-closed)");
+                arkhe_core::ArkheError::Internal(format!("evidential log failed closed: {e}"))
+            })?;
         let geometric_ms = phase_start.elapsed().as_millis() as u64;
 
         // 4. Armazenar na memória
