@@ -29,5 +29,9 @@ fips204 = { version = "=0.4.6", default-features = false }
 fips203 = { version = "0.4", default-features = false, optional = true }
 thiserror = "1.0"
 
-[lints]
-workspace = true
+[lints.rust]
+unsafe_code = "warn"
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
