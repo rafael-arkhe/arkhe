@@ -41,10 +41,14 @@ export type FileDropzoneProps = Omit<
     onFilesSelected: (files: File[]) => void;
     /** Texto principal e nome acessível do controlo. */
     label: string;
+    /** Atributo `data-testid` opcional aplicado ao texto principal. */
+    labelTestId?: string;
     /** Linha auxiliar por baixo do texto principal (formatos, limite, etc.). */
     description?: string;
-    /** Texto do botão visual de selecção de ficheiros. */
-    buttonLabel?: string;
+    /** Texto do botão visual de selecção de ficheiros. Passe `null` para ocultar quando houver acções explícitas. */
+    buttonLabel?: string | null;
+    /** Acções complementares renderizadas fora do alvo `role="button"` (evita `nested-interactive`). */
+    actions?: React.ReactNode | ((controls: { openPicker: () => void }) => React.ReactNode);
     /** Filtro MIME/extensões encaminhado ao `<input type="file">`. */
     accept?: string;
     /** Permite seleccionar vários ficheiros de uma só vez. Por omissão `true`. */
@@ -72,8 +76,10 @@ export function FileDropzone({
   size,
   onFilesSelected,
   label,
+  labelTestId,
   description,
   buttonLabel,
+  actions,
   accept,
   multiple = true,
   disabled = false,
@@ -86,7 +92,10 @@ export function FileDropzone({
   ...props
 }: FileDropzoneProps) {
   const { catalog } = useLocale();
-  const resolvedButtonLabel = buttonLabel ?? catalog.primitives.fileDropzone.defaultButtonLabel;
+  const resolvedButtonLabel =
+    buttonLabel === null
+      ? null
+      : (buttonLabel ?? catalog.primitives.fileDropzone.defaultButtonLabel);
   const inputRef = React.useRef<HTMLInputElement>(null);
   const dragDepthRef = React.useRef(0);
   const [isDragOver, setIsDragOver] = React.useState(false);
@@ -202,7 +211,7 @@ export function FileDropzone({
           <Upload className="size-5" strokeWidth={1.75} />
         </span>
 
-        <span id={labelId} className="text-sm font-medium text-fg">
+        <span id={labelId} data-testid={labelTestId} className="text-sm font-medium text-fg">
           {label}
         </span>
 
@@ -212,13 +221,24 @@ export function FileDropzone({
           </span>
         )}
 
-        <span
-          aria-hidden="true"
-          className="mt-4 inline-flex items-center justify-center rounded-control border border-border-control bg-control px-3.5 py-1.5 text-xs font-medium text-fg transition-colors"
-        >
-          {resolvedButtonLabel}
-        </span>
+        {resolvedButtonLabel !== null && (
+          <span
+            aria-hidden="true"
+            className="mt-4 inline-flex items-center justify-center rounded-control border border-border-control bg-control px-3.5 py-1.5 text-xs font-medium text-fg transition-colors"
+          >
+            {resolvedButtonLabel}
+          </span>
+        )}
       </div>
+
+      {actions !== undefined && (
+        <div
+          data-slot="file-dropzone-actions"
+          className="mt-3 flex flex-wrap items-center justify-end gap-3"
+        >
+          {typeof actions === 'function' ? actions({ openPicker }) : actions}
+        </div>
+      )}
 
       {statusAnnouncement !== undefined && (
         <p

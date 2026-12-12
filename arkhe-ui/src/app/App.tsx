@@ -14,24 +14,13 @@ import {
   Bug,
   Check,
   CheckCircle2,
-  Package,
   RefreshCw,
   RotateCcw,
   ShieldCheck,
   Upload,
   X,
 } from 'lucide-react';
-import {
-  type ChangeEvent,
-  type DragEvent,
-  type FormEvent,
-  useCallback,
-  useEffect,
-  useId,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
+import { type FormEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 
 import type { MessageCatalog } from '../i18n/types';
 import { type MappedError, mapVerificationError, mapWasmLoadError } from './error-mapper';
@@ -115,9 +104,7 @@ export function App() {
   const [ovbVerifying, setOvbVerifying] = useState(false);
   const [ovbReport, setOvbReport] = useState<OvbVerificationReport | null>(null);
   const [ovbError, setOvbError] = useState<string | null>(null);
-  const [isDraggingOvb, setIsDraggingOvb] = useState(false);
 
-  const ovbFileInputRef = useRef<HTMLInputElement | null>(null);
   const ovbVerifySeqRef = useRef(0);
 
   // --- Secondary workflow: Legacy 4-stage JSON Attestation ---
@@ -239,22 +226,9 @@ export function App() {
     [wasm, runOvbVerification],
   );
 
-  const onOvbInputChange = useCallback(
-    (event: ChangeEvent<HTMLInputElement>) => {
-      const file = event.target.files?.[0];
-      event.target.value = '';
-      if (file) {
-        void loadOvbFile(file);
-      }
-    },
-    [loadOvbFile],
-  );
-
-  const onOvbDrop = useCallback(
-    (event: DragEvent<HTMLDivElement>) => {
-      event.preventDefault();
-      setIsDraggingOvb(false);
-      const file = event.dataTransfer.files?.[0];
+  const onOvbFilesSelected = useCallback(
+    (files: File[]) => {
+      const file = files[0];
       if (file) {
         void loadOvbFile(file);
       }
@@ -489,60 +463,41 @@ export function App() {
                 <span className="ovb-mono-muted">{catalog.app.ovb.bundleFormatTag}</span>
               </div>
 
-              <section
-                aria-label={catalog.app.ovb.dropHint}
-                className={`ovb-dropzone ${isDraggingOvb ? 'ovb-dropzone--dragging' : ''}`}
+              <FileDropzone
                 data-testid="ovb-dropzone"
-                onDragOver={(e) => {
-                  e.preventDefault();
-                  setIsDraggingOvb(true);
-                }}
-                onDragLeave={() => setIsDraggingOvb(false)}
-                onDrop={onOvbDrop}
-              >
-                <div className="ovb-dropzone__info">
-                  <div className="ovb-dropzone__icon" aria-hidden="true">
-                    <Package size={20} strokeWidth={1.75} />
-                  </div>
-                  <div className="ovb-dropzone__meta">
-                    <span className="ovb-mono-strong" data-testid="ovb-bundle-summary">
-                      {bundleName} ({formatBundleSize(activeBundleBytes.length)} · {receiptCount}{' '}
-                      {catalog.app.ovb.receiptsUnit})
-                    </span>
-                    <span className="ovb-text-muted">{catalog.app.ovb.dropHint}</span>
-                  </div>
-                </div>
-
-                <div className="ovb-dropzone__actions">
-                  <button
-                    type="button"
-                    className="ovb-btn ovb-btn--primary"
-                    data-testid="btn-reverify-ovb"
-                    disabled={wasm.kind !== 'ready' || ovbVerifying}
-                    onClick={onReverifyBundle}
-                  >
-                    <RefreshCw size={16} strokeWidth={1.75} aria-hidden="true" />
-                    <span>{catalog.app.ovb.reverifyButton}</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="ovb-btn ovb-btn--secondary"
-                    data-testid="btn-upload-ovb"
-                    onClick={() => ovbFileInputRef.current?.click()}
-                  >
-                    <Upload size={16} strokeWidth={1.75} aria-hidden="true" />
-                    <span>{catalog.app.ovb.loadAnotherButton}</span>
-                  </button>
-                  <input
-                    ref={ovbFileInputRef}
-                    type="file"
-                    accept=".ovb,.zip,application/zip"
-                    className="app__sr-only"
-                    aria-label={catalog.app.ovb.loadAnotherButton}
-                    onChange={onOvbInputChange}
-                  />
-                </div>
-              </section>
+                size="sm"
+                accept=".ovb,.zip,application/zip"
+                multiple={false}
+                label={`${bundleName} (${formatBundleSize(activeBundleBytes.length)} · ${receiptCount} ${catalog.app.ovb.receiptsUnit})`}
+                labelTestId="ovb-bundle-summary"
+                description={catalog.app.ovb.dropHint}
+                buttonLabel={null}
+                invalid={ovbError !== null}
+                onFilesSelected={onOvbFilesSelected}
+                actions={({ openPicker }) => (
+                  <>
+                    <Button
+                      type="button"
+                      variant="primary"
+                      data-testid="btn-reverify-ovb"
+                      disabled={wasm.kind !== 'ready' || ovbVerifying}
+                      onClick={onReverifyBundle}
+                    >
+                      <RefreshCw size={16} strokeWidth={1.75} aria-hidden="true" />
+                      <span>{catalog.app.ovb.reverifyButton}</span>
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      data-testid="btn-upload-ovb"
+                      onClick={openPicker}
+                    >
+                      <Upload size={16} strokeWidth={1.75} aria-hidden="true" />
+                      <span>{catalog.app.ovb.loadAnotherButton}</span>
+                    </Button>
+                  </>
+                )}
+              />
 
               {ovbError !== null && (
                 <p className="ovb-error-banner" role="alert">
@@ -685,16 +640,17 @@ export function App() {
                   </button>
 
                   {isTampered && (
-                    <button
+                    <Button
                       type="button"
-                      className="ovb-btn ovb-btn--secondary ovb-btn--full"
+                      variant="secondary"
+                      className="w-full"
                       data-testid="btn-restore-ovb"
                       disabled={wasm.kind !== 'ready' || ovbVerifying}
                       onClick={onReverifyBundle}
                     >
                       <RotateCcw size={15} strokeWidth={1.75} aria-hidden="true" />
                       <span>{catalog.app.ovb.restoreButton}</span>
-                    </button>
+                    </Button>
                   )}
                 </div>
 

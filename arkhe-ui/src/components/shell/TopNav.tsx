@@ -140,7 +140,7 @@ export function TopNav({
         <ModeToggle
           mode={mode}
           onModeChange={onModeChange}
-          className="order-3 w-full rounded-control border border-border-default bg-panel p-0.5 lg:order-3 lg:w-auto lg:shrink-0 lg:border-0 lg:bg-transparent lg:p-0"
+          className="order-3 w-full rounded-control border border-border-control bg-panel p-0.5 transition-colors hover:border-border-control-strong lg:order-3 lg:w-auto lg:shrink-0 lg:border-0 lg:bg-transparent lg:p-0"
         />
 
         {/* biome-ignore lint/a11y/useSemanticElements: intentional form with search landmark role */}

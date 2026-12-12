@@ -581,65 +581,6 @@
   color: var(--status-error-fg);
 }
 
-.ovb-dropzone {
-  border: 1px dashed var(--border-strong);
-  background-color: var(--surface);
-  border-radius: 0.625rem;
-  padding: 1.25rem;
-  display: flex;
-  flex-direction: column;
-  gap: 1rem;
-  transition: border-color 150ms ease;
-}
-
-@media (min-width: 768px) {
-  .ovb-dropzone {
-    flex-direction: row;
-    align-items: center;
-    justify-content: space-between;
-  }
-}
-
-.ovb-dropzone:hover,
-.ovb-dropzone--dragging {
-  border-color: var(--brand);
-}
-
-.ovb-dropzone__info {
-  display: flex;
-  align-items: center;
-  gap: 1rem;
-  min-width: 0;
-}
-
-.ovb-dropzone__icon {
-  width: 2.75rem;
-  height: 2.75rem;
-  border-radius: 0.5rem;
-  background-color: var(--control);
-  border: 1px solid var(--border-strong);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--brand);
-  flex-shrink: 0;
-}
-
-.ovb-dropzone__meta {
-  display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
-  min-width: 0;
-}
-
-.ovb-dropzone__actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.75rem;
-  flex-shrink: 0;
-}
-
 .ovb-btn {
   display: inline-flex;
   align-items: center;
@@ -670,16 +611,6 @@
 
 .ovb-btn--primary:hover:not(:disabled) {
   background-color: var(--brand-strong);
-}
-
-.ovb-btn--secondary {
-  background-color: var(--control);
-  border-color: var(--border-strong);
-  color: var(--text-primary);
-}
-
-.ovb-btn--secondary:hover:not(:disabled) {
-  background-color: var(--control-strong);
 }
 
 .ovb-btn--danger {

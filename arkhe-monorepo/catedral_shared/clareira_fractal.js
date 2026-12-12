@@ -41,19 +41,39 @@
         }
     }
 
+    let a11yController = null;
+
     function initMotionControls() {
         if (controlsInitialized) return;
         controlsInitialized = true;
 
-        updateMotionButton();
-        const motionBtn = document.getElementById('motion-toggle-btn');
-        if (motionBtn) {
-            motionBtn.addEventListener('click', () => setAnimationPaused(!isPaused));
-        }
-        if (typeof reducedMotionQuery.addEventListener === 'function') {
-            reducedMotionQuery.addEventListener('change', (e) => {
-                if (e.matches) setAnimationPaused(true);
+        if (
+            !a11yController &&
+            global.ArkheDashboardA11y &&
+            typeof global.ArkheDashboardA11y.createController === 'function' &&
+            document.getElementById('a11y-control-bar')
+        ) {
+            a11yController = global.ArkheDashboardA11y.createController({
+                container: '#a11y-control-bar',
+                statusLiveEl: '#a11y-status-live',
+                alertLiveEl: '#a11y-alert-live',
+                toggleButtonId: 'motion-toggle-btn',
+                defaultIntervalMs: config.pollIntervalMs,
+                manageP5: true,
+                onPoll: config.fetchMetrics,
+                runInitialPoll: false,
             });
+        } else {
+            updateMotionButton();
+            const motionBtn = document.getElementById('motion-toggle-btn');
+            if (motionBtn) {
+                motionBtn.addEventListener('click', () => setAnimationPaused(!isPaused));
+            }
+            if (typeof reducedMotionQuery.addEventListener === 'function') {
+                reducedMotionQuery.addEventListener('change', (e) => {
+                    if (e.matches) setAnimationPaused(true);
+                });
+            }
         }
         if (typeof config.onInit === 'function') {
             config.onInit();
