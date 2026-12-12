@@ -92,6 +92,43 @@ pub fn verify_rekor_set_inner(
     .map_err(|err| VerifyError::InvalidSet(err.to_string()))
 }
 
+/// Verifica um Rekor `signedEntryTimestamp` (SET) vinculado a uma atestação.
+///
+/// Além de validar a assinatura do log contra o `trust_root` via
+/// [`verify_rekor_set_inner`], garante que:
+///
+/// 1. Uma atestação `v2-pqc` não seja rebaixada para um SET `v1-classic`.
+/// 2. `input.log_index` seja igual a `expected_log_index` (`merkle_leaf_index`).
+/// 3. `input.body` decodifique em base64 standard exatamente para `expected_payload`.
+pub fn verify_bound_rekor_set_inner(
+    input: &RekorSetInput,
+    expected_payload: &[u8],
+    expected_log_index: u64,
+    attestation_suite: CryptoSuite,
+    trust_root: &TrustRoot,
+) -> Result<(), VerifyError> {
+    if attestation_suite == CryptoSuite::V2Pqc && input.suite != CryptoSuite::V2Pqc {
+        return Err(VerifyError::InvalidSet(format!(
+            "suíte do SET (`{}`) incompatível com atestação `v2-pqc`",
+            input.suite.as_str()
+        )));
+    }
+    if input.log_index != expected_log_index {
+        return Err(VerifyError::InvalidSet(format!(
+            "log_index do SET ({}) não confere com merkle_leaf_index da atestação ({expected_log_index})",
+            input.log_index
+        )));
+    }
+    let decoded_body = decode_base64(&input.body)
+        .map_err(|err| VerifyError::InvalidSet(format!("body do SET em base64 inválido: {err}")))?;
+    if decoded_body != expected_payload {
+        return Err(VerifyError::InvalidSet(
+            "body do SET não confere com o payload da atestação".to_string(),
+        ));
+    }
+    verify_rekor_set_inner(input, trust_root)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -144,7 +181,9 @@ mod tests {
         let trust_root = TrustRoot::parse(&format!("[\"{pk_hex}\"]")).expect("trust root");
 
         let payload = canonical_rekor_set_payload("aGVsbG8=", 1_700_000_001, "pqc1", 9).expect("c");
-        let sig = sk.try_sign_with_seed(&[3u8; 32], &payload, &[]).expect("sign");
+        let sig = sk
+            .try_sign_with_seed(&[3u8; 32], &payload, &[])
+            .expect("sign");
 
         let input = RekorSetInput {
             body: "aGVsbG8=".to_string(),
@@ -156,5 +195,83 @@ mod tests {
             suite: CryptoSuite::V2Pqc,
         };
         assert_eq!(verify_rekor_set_inner(&input, &trust_root), Ok(()));
+    }
+
+    #[test]
+    fn bound_rekor_set_verifies_binding_and_rejects_mismatches() {
+        let sk = SigningKey::from_bytes(&[7u8; 32]);
+        let pk_hex = encode_hex(sk.verifying_key().as_bytes());
+        let trust_root = TrustRoot::parse(&format!("[\"{pk_hex}\"]")).expect("trust root");
+
+        let sign_entry = |body: &str, log_index: u64| -> RekorSetInput {
+            let payload =
+                canonical_rekor_set_payload(body, 1_700_000_000, "abcd", log_index).expect("c");
+            let sig = sk.sign(&payload).to_bytes();
+            RekorSetInput {
+                body: body.to_string(),
+                integrated_time: 1_700_000_000,
+                log_id: "abcd".to_string(),
+                log_index,
+                signed_entry_timestamp_b64: STANDARD.encode(sig),
+                log_public_key_hex: pk_hex.clone(),
+                suite: CryptoSuite::V1Classic,
+            }
+        };
+
+        let expected_payload = b"hello";
+        let valid = sign_entry(&STANDARD.encode(expected_payload), 5);
+        assert_eq!(
+            verify_bound_rekor_set_inner(
+                &valid,
+                expected_payload,
+                5,
+                CryptoSuite::V1Classic,
+                &trust_root
+            ),
+            Ok(())
+        );
+
+        // Mismatched body payload
+        let wrong_body = sign_entry(&STANDARD.encode(b"other"), 5);
+        assert!(verify_bound_rekor_set_inner(
+            &wrong_body,
+            expected_payload,
+            5,
+            CryptoSuite::V1Classic,
+            &trust_root
+        )
+        .is_err());
+
+        // Invalid base64 in SET body
+        let invalid_b64 = sign_entry("!!!", 5);
+        assert!(verify_bound_rekor_set_inner(
+            &invalid_b64,
+            expected_payload,
+            5,
+            CryptoSuite::V1Classic,
+            &trust_root
+        )
+        .is_err());
+
+        // Mismatched log_index
+        let wrong_index = sign_entry(&STANDARD.encode(expected_payload), 99);
+        assert!(verify_bound_rekor_set_inner(
+            &wrong_index,
+            expected_payload,
+            5,
+            CryptoSuite::V1Classic,
+            &trust_root
+        )
+        .is_err());
+
+        // Suite downgrade: v2-pqc attestation with v1-classic SET
+        assert!(verify_bound_rekor_set_inner(
+            &valid,
+            expected_payload,
+            5,
+            CryptoSuite::V2Pqc,
+            &trust_root
+        )
+        .is_err());
     }
 }

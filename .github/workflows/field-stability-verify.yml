@@ -12,6 +12,8 @@ permissions:
   contents: read
 
 env:
+  ELAN_VERSION: v4.5.0
+  ELAN_SHA256: 797beeb1244d07a6887942f85b32b5c03339c5a69adbb24ffa6ca747eb6bd5e4
   TLA_VERSION: v1.7.4
   TLA_SHA1: bee4a54f3ee3d4afc347c3240ec2d9e93b075104
 
@@ -49,10 +51,17 @@ jobs:
       - name: Cargo — e1 regera artefato com eixos Fase 7
         run: cargo run -p arkhe-field-stability --features experiments --bin e1
 
-      - name: Lake — nucleo Lean (v4.32.0)
+      - name: Lake — nucleo Lean (v4.32.0, elan v4.5.0 sha256 verificado)
         working-directory: arkhe-monorepo/src/lean/nuclei
         run: |
-          curl -sSfL "https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh" | sh -s -- -y --default-toolchain none
+          set -euo pipefail
+          tmp_dir="$(mktemp -d)"
+          trap 'rm -rf "$tmp_dir"' EXIT
+          archive="${tmp_dir}/elan-x86_64-unknown-linux-gnu.tar.gz"
+          curl -sSfL -o "$archive" "https://github.com/leanprover/elan/releases/download/${ELAN_VERSION}/elan-x86_64-unknown-linux-gnu.tar.gz"
+          echo "${ELAN_SHA256}  ${archive}" | sha256sum -c -
+          tar -xzf "$archive" -C "$tmp_dir"
+          "${tmp_dir}/elan-init" -y --default-toolchain none
           "$HOME/.elan/bin/lake" build
 
       - name: TLC — model-check ArkheCoherenceLedger (pinned v1.7.4, sha1 verificada)

@@ -27,6 +27,10 @@
 #include <string.h>
 #include <stdio.h>
 
+#ifndef ARKHE_BARE_METAL
+#include "src/Governance/governance_validators.h"
+#endif
+
 #ifndef M_PI
 #define M_PI 3.1415926535897932384626433832795
 #endif
@@ -236,7 +240,26 @@ LikelihoodResult Likelihood_Analyze(const LikelihoodEvent *ev, uint32_t n,
     if (res.p_value_local > 0.5) res.significance_local = 0.0;
     if (res.p_global > 0.5) res.significance_global = 0.0;
 
-    res.is_signal = (res.significance_global > 2.5) && (res.mu_hat > 0.1);
+    uint64_t mu_hat_ppm = (res.mu_hat > 0.0) ? (uint64_t)llround(res.mu_hat * 1000000.0) : 0ULL;
+    uint64_t p_local_ppm = (res.p_value_local > 0.0) ? (uint64_t)llround(res.p_value_local * 1000000.0) : 0ULL;
+    uint64_t p_global_ppm = (res.p_global > 0.0) ? (uint64_t)llround(res.p_global * 1000000.0) : 0ULL;
+    uint64_t chi2_thousandths = (res.chi2 > 0.0) ? (uint64_t)llround(res.chi2 * 1000.0) : 0ULL;
+    uint64_t sig_global_thousandths = (res.significance_global > 0.0)
+        ? (uint64_t)llround(res.significance_global * 1000.0) : 0ULL;
+
+#ifndef ARKHE_BARE_METAL
+    bool report_valid = arkhe_likelihood_validate_report(
+        mu_hat_ppm, p_local_ppm, p_global_ppm, chi2_thousandths, (uint64_t)n) != 0;
+    res.is_signal = report_valid &&
+        (arkhe_likelihood_is_signal(sig_global_thousandths, mu_hat_ppm) != 0);
+#else
+    (void)chi2_thousandths;
+    bool report_valid = (p_local_ppm <= p_global_ppm) &&
+                        (p_global_ppm <= 1000000ULL) &&
+                        (mu_hat_ppm <= 1000000ULL);
+    res.is_signal = report_valid &&
+        (sig_global_thousandths > 2500ULL) && (mu_hat_ppm > 100000ULL);
+#endif
     return res;
 }
 
@@ -304,6 +327,16 @@ int main(void) {
     /* 5. Guardas: entrada vazia não quebra nada. */
     LikelihoodResult r_empty = Likelihood_Analyze(NULL, 0, 0.85, 0);
     assert(!r_empty.is_signal && r_empty.num_events == 0);
+
+#ifndef ARKHE_BARE_METAL
+    /* 6. Contrato Lean: valida p_local <= p_global <= 1 e porta dupla IsSignal. */
+    assert(arkhe_likelihood_validate_report(250000, 1000, 5000, 6250, 42) == 1);
+    assert(arkhe_likelihood_validate_report(250000, 9000, 5000, 6250, 42) == 0);
+    assert(arkhe_likelihood_validate_report(1000001, 1000, 5000, 6250, 42) == 0);
+    assert(arkhe_likelihood_is_signal(3000, 200000) == 1);
+    assert(arkhe_likelihood_is_signal(3000, 50000) == 0);
+    assert(arkhe_likelihood_is_signal(2000, 200000) == 0);
+#endif
 
     printf("[LIK] bg:  μ̂=%.3f χ²=%.2f p_local=%.3e p_global=%.3e Z_l=%.2fσ Z_g=%.2fσ\n",
            r_bg.mu_hat, r_bg.chi2, r_bg.p_value_local, r_bg.p_global,
