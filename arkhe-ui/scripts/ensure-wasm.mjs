@@ -68,10 +68,7 @@ function isPkgWebUpToDate() {
     return false;
   }
 
-  const newestInput = Math.max(
-    statSync(CARGO_TOML_PATH).mtimeMs,
-    newestMtimeInDir(CRATE_SRC_DIR),
-  );
+  const newestInput = Math.max(statSync(CARGO_TOML_PATH).mtimeMs, newestMtimeInDir(CRATE_SRC_DIR));
 
   return oldestOutput >= newestInput;
 }
@@ -144,16 +141,12 @@ function checkWasmTarget() {
 }
 
 function resolveExpectedWasmBindgenVersion() {
-  const res = runCapture(
-    'cargo',
-    ['tree', '-p', CRATE_NAME, '-i', 'wasm-bindgen'],
-    { cwd: MONOREPO_DIR },
-  );
+  const res = runCapture('cargo', ['tree', '-p', CRATE_NAME, '-i', 'wasm-bindgen'], {
+    cwd: MONOREPO_DIR,
+  });
   if (res.error || res.status !== 0) {
     const details = (res.stderr || res.stdout || '').trim();
-    fail(
-      `Failed to resolve expected \`wasm-bindgen\` version via \`cargo tree\`.\n${details}`,
-    );
+    fail(`Failed to resolve expected \`wasm-bindgen\` version via \`cargo tree\`.\n${details}`);
   }
 
   const match = res.stdout.match(/^wasm-bindgen v([0-9.]+)/m);
@@ -206,11 +199,9 @@ function main() {
     `[build:wasm] Building ${CRATE_NAME} (${TARGET_TRIPLE}, wasm-bindgen ${expectedVersion})...`,
   );
 
-  runInherited(
-    'cargo',
-    ['build', '--release', '--target', TARGET_TRIPLE, '-p', CRATE_NAME],
-    { cwd: MONOREPO_DIR },
-  );
+  runInherited('cargo', ['build', '--release', '--target', TARGET_TRIPLE, '-p', CRATE_NAME], {
+    cwd: MONOREPO_DIR,
+  });
 
   mkdirSync(PKG_WEB_DIR, { recursive: true });
 

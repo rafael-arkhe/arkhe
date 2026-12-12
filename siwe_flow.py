@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Optional
 
 from eth_account import Account
-from eth_account.messages import encode_defunct, SignableMessage
+from eth_account.messages import SignableMessage, encode_defunct
 
 DOMAIN = "catedral.os"
 CHAIN_ID = 8453
@@ -114,8 +114,9 @@ class SiweSessionStore:
         self.sessions.pop(session_id, None)
         return None
 
-    def authenticate(self, message: SiweMessage, signature: str,
-                     expected_domain: str = DOMAIN) -> Optional[str]:
+    def authenticate(
+        self, message: SiweMessage, signature: str, expected_domain: str = DOMAIN
+    ) -> Optional[str]:
         if not self.verify(message, signature, expected_domain):
             return None
         return self.create_session(message.address)
@@ -152,7 +153,7 @@ def selftest() -> None:
     assert store.session_address(session) == alice.address
     print("[SIW] alice authenticated, session issued")
 
-    same = SiweMessage(
+    SiweMessage(
         address=alice.address,
         uri="https://catedral.os/",
         nonce=nonce,

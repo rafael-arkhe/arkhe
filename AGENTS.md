@@ -19,11 +19,11 @@ python3 tools/scripts/check_ptbr_hygiene.py
 
 Workflows de CI: `.github/workflows/docs-hygiene.yml` e hook local `ptbr-hygiene` em `.pre-commit-config.yaml`.
 
-## Workspaces Rust (`safe-core-monorepo` e `arkhe-monorepo`)
+## Workspaces Rust (`safe-core-monorepo`, `arkhe-monorepo`, raiz, `verification/arkhe-proof-release` e `arkhe-ui/src-tauri`)
 
-Ambos os workspaces Rust definem regras compartilhadas de formatação em `rustfmt.toml` e políticas de lint via `[workspace.lints]` no `Cargo.toml` raiz (herdadas por todos os membros via `[lints] workspace = true`).
+Os workspaces `safe-core-monorepo` e `arkhe-monorepo` definem regras compartilhadas de formatação em `rustfmt.toml` e políticas de lint via `[workspace.lints]` no `Cargo.toml` raiz (herdadas por todos os membros via `[lints] workspace = true`).
 
-O workflow do GitHub Actions `.github/workflows/rust-lint-format.yml` exige formatação e verificações do Clippy em todo pull request e push para `main`. O workflow `.github/workflows/safe-core-monorepo.yml` compila e testa com avisos estritos do compilador (`RUSTFLAGS="-D warnings"`).
+O workflow do GitHub Actions `.github/workflows/rust-lint-format.yml` exige formatação (`cargo fmt --all -- --check`) e verificações do Clippy (`cargo clippy --workspace --all-targets -- -D warnings`) nos cinco manifestos Rust (`safe-core-monorepo/Cargo.toml`, `arkhe-monorepo/Cargo.toml`, `Cargo.toml`, `verification/arkhe-proof-release/Cargo.toml` e `arkhe-ui/src-tauri/Cargo.toml`) em todo pull request e push para `main`. O workflow `.github/workflows/safe-core-monorepo.yml` compila e testa com avisos estritos do compilador (`RUSTFLAGS="-D warnings"`).
 
 ### Comandos Locais de Lint, Formatação e Testes
 
@@ -56,7 +56,7 @@ git config blame.ignoreRevsFile .git-blame-ignore-revs
 
 ## Guardrails de `pre-commit`
 
-Este repositório utiliza o framework [`pre-commit`](https://pre-commit.com/) configurado em `.pre-commit-config.yaml` para executar verificações locais de higiene `pt-BR`, Ruff, Biome, invariantes do `arkhe-monorepo` e `rustfmt`/`clippy` antes do commit.
+Este repositório utiliza o framework [`pre-commit`](https://pre-commit.com/) configurado em `.pre-commit-config.yaml` (com revisões de hooks externos fixadas por SHA de commit de 40 caracteres e validadas pelo job `pre-commit-validate` em `.github/workflows/lint-guardrails.yml`) para executar verificações locais de higiene `pt-BR`, guarda de idioma `pt-BR` (`check_pt_br_locale.py`), higiene de documentação (`check_docs_hygiene.py`), Ruff, Biome, invariantes do `arkhe-monorepo` e `rustfmt`/`clippy` antes do commit.
 
 ```bash
 pip install pre-commit
@@ -77,7 +77,7 @@ pre-commit validate-config
 
 ## Guardrails de Frontend (`arkhe-ui`)
 
-Workflow de CI: `.github/workflows/arkhe-ui-ci.yml`. Todas as etapas de lint, formatação e verificação de tipos rodam em modo estrito.
+Workflow de CI: `.github/workflows/arkhe-ui-ci.yml`. Todas as etapas de lint (`biome lint --error-on-warnings .`), formatação, verificação de tipos, testes unitários com cobertura, build do Storybook e testes E2E rodam em modo estrito.
 
 ```bash
 cd arkhe-ui
@@ -85,6 +85,9 @@ npm ci
 npm run lint
 npm run format:check
 npm run typecheck
+npx vitest run --coverage
+npm run build-storybook
+npx playwright test
 ```
 
 Para formatar automaticamente arquivos em `arkhe-ui/` com Biome:
@@ -96,20 +99,20 @@ npm run format
 
 Nota: `npm run typecheck` valida tanto `arkhe-ui/tsconfig.json` quanto `arkhe-ui/tsconfig.node.json`. A verificação de `tsconfig.json` exige o artefato `pkg-web` de `arkhe-verify-wasm` compilado a partir de `safe-core-monorepo` (veja `.github/workflows/arkhe-ui-ci.yml`).
 
-## Guardrails de Python (`arkhe-test/`, `tools/scripts/`)
+## Guardrails de Python (`arkhe-test/`, `tools/scripts/`, `tests/`, `lib/`, `*.py`)
 
-Workflow de CI: `.github/workflows/lint-guardrails.yml`. A configuração do Ruff fica no `pyproject.toml` raiz (`[tool.ruff]` e `[tool.ruff.lint]`, mirando Python 3.10).
+Workflow de CI: `.github/workflows/lint-guardrails.yml` (job `python-ruff`). A configuração do Ruff fica no `pyproject.toml` raiz (`[tool.ruff]` e `[tool.ruff.lint]`, mirando Python 3.10), com adesão faseada por diretórios (Onda 0: `arkhe-test/`, `tools/scripts/`; Onda 1: `tests/`, `lib/`, `*.py`; ondas futuras rastreadas em `extend-exclude` no `pyproject.toml`).
 
 ```bash
 pip install ruff==0.17.6
-ruff check arkhe-test tools/scripts
-ruff format --check arkhe-test tools/scripts
+ruff check arkhe-test tools/scripts tests lib *.py
+ruff format --check arkhe-test tools/scripts tests lib *.py
 ```
 
 Para formatar automaticamente os arquivos Python no escopo:
 
 ```bash
-ruff format arkhe-test tools/scripts
+ruff format arkhe-test tools/scripts tests lib *.py
 ```
 
 ## Auditoria de Namespace de Invariantes (`arkhe-monorepo`)

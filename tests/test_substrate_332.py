@@ -1,21 +1,28 @@
-import pytest
 import math
 import sys
 from pathlib import Path
+
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src" / "arkhe"))
 
 from l_m.substrate_332_validation import (
-    HostenTorsionPendulum, PhiCBiosensorIntegrated, KalmanFilter1D,
-    MovingWindowAverager, CorrelatedNoiseModel, LoopsealRiemannCalibrator,
-    BandyopadhyayCrossValidator, run_full_validation,
-    GHOST, LOOPSEAL, SIGNATURE_058, RIEMANN_TOLERANCE,
+    GHOST,
+    LOOPSEAL,
+    RIEMANN_TOLERANCE,
+    SIGNATURE_058,
+    BandyopadhyayCrossValidator,
+    CorrelatedNoiseModel,
+    HostenTorsionPendulum,
+    KalmanFilter1D,
+    LoopsealRiemannCalibrator,
+    MovingWindowAverager,
+    PhiCBiosensorIntegrated,
+    run_full_validation,
 )
 
 
 class TestConstants:
-
     def test_ghost_value(self):
         assert math.isclose(GHOST, 0.577553)
 
@@ -30,7 +37,6 @@ class TestConstants:
 
 
 class TestEpsilonDipolar:
-
     def test_dipole_moment(self):
         p = HostenTorsionPendulum._dipole_moment_tubulin()
         expected = 1000.0 * 3.33564e-30
@@ -49,7 +55,6 @@ class TestEpsilonDipolar:
 
 
 class TestHostenPendulum:
-
     def test_initialization(self):
         p = HostenTorsionPendulum("HOSTEN-TEST")
         assert p.pendulum_id == "HOSTEN-TEST"
@@ -94,7 +99,6 @@ class TestHostenPendulum:
 
 
 class TestKalmanFilter:
-
     def test_initial_state(self):
         kf = KalmanFilter1D()
         x, p = kf.x, kf.p
@@ -111,7 +115,6 @@ class TestKalmanFilter:
 
 
 class TestMovingWindow:
-
     def test_empty_returns_none(self):
         mw = MovingWindowAverager(5)
         assert mw.add(1.0) is None
@@ -133,7 +136,6 @@ class TestMovingWindow:
 
 
 class TestPhiCBiosensor:
-
     def test_initialization(self):
         p = HostenTorsionPendulum("HOSTEN-TEST")
         b = PhiCBiosensorIntegrated("BIOSENSOR-TEST", p)
@@ -188,7 +190,6 @@ class TestPhiCBiosensor:
 
 
 class TestNoiseModel:
-
     def test_1f_noise_generation(self):
         noise = CorrelatedNoiseModel.generate_1f_noise(1000, alpha=1.0, amplitude=1.0)
         assert len(noise) == 1000
@@ -225,7 +226,6 @@ class TestNoiseModel:
 
 
 class TestRiemannCalibrator:
-
     def test_calibrate_best_positive(self):
         c = LoopsealRiemannCalibrator("RIEMANN-TEST")
         result = c.calibrate(candidate_constants=[0.1, 0.5, 1.0], n_steps=200)
@@ -247,7 +247,6 @@ class TestRiemannCalibrator:
 
 
 class TestCrossValidator:
-
     def test_reference_data_present(self):
         assert len(BandyopadhyayCrossValidator.REFERENCE_DATA) == 5
 
@@ -266,10 +265,16 @@ class TestCrossValidator:
 
 
 class TestFullValidation:
-
     def test_run_full_returns_keys(self):
         r = run_full_validation()
-        for key in ["pendulum", "biosensor", "noise", "riemann", "cross_validation", "unified_seal"]:
+        for key in [
+            "pendulum",
+            "biosensor",
+            "noise",
+            "riemann",
+            "cross_validation",
+            "unified_seal",
+        ]:
             assert key in r, f"Missing {key}"
 
     def test_unified_seal_is_sha3_256(self):

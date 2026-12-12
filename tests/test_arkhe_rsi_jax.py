@@ -3,7 +3,6 @@ and deterministic reproducibility in arkhe-rsi-jax scripts."""
 
 import importlib.util
 import json
-import os
 import subprocess
 import sys
 import tempfile
@@ -80,8 +79,9 @@ def test_v3_1_train_splits_loss_pair_and_eval_keys(monkeypatch):
             pair_keys.append(_key_id(key))
         return orig_sample_pair(Lambda, key, pert)
 
-    def wrapped_density_matrix(Lambda, B, W1, b1, W2, b2, key,
-                               n_samples=mod.DEFAULT_ENSEMBLE_N, pert=mod.DEFAULT_PERT):
+    def wrapped_density_matrix(
+        Lambda, B, W1, b1, W2, b2, key, n_samples=mod.DEFAULT_ENSEMBLE_N, pert=mod.DEFAULT_PERT
+    ):
         if not _is_tracer(key) and not in_loss["active"]:
             eval_keys.append(_key_id(key))
         return orig_density_matrix(Lambda, B, W1, b1, W2, b2, key, n_samples, pert)
@@ -144,8 +144,9 @@ def test_v3_3_train_never_overlaps_loss_and_eval_keys(monkeypatch, mode, train_k
             pair_keys.append(_key_id(key))
         return orig_sample_pair(Lambda, key, pert)
 
-    def wrapped_density_matrix(Lambda, B, W1, b1, W2, b2, key,
-                               n_samples=mod.DEFAULT_ENSEMBLE_N, pert=mod.DEFAULT_PERT):
+    def wrapped_density_matrix(
+        Lambda, B, W1, b1, W2, b2, key, n_samples=mod.DEFAULT_ENSEMBLE_N, pert=mod.DEFAULT_PERT
+    ):
         if not _is_tracer(key) and not in_loss["active"]:
             traj_eval_keys.append(_key_id(key))
         return orig_density_matrix(Lambda, B, W1, b1, W2, b2, key, n_samples, pert)
@@ -202,12 +203,14 @@ def test_v3_0_main_uses_distinct_split_keys(monkeypatch):
         recorded["init"].append(_key_id(key))
         return orig_init(self, dim, key)
 
-    def wrapped_train(state, ens_key, eta=0.5, steps=80,
-                      n_samples=mod.ENSEMBLE_N, clip=10.0, eval_key=None):
+    def wrapped_train(
+        state, ens_key, eta=0.5, steps=80, n_samples=mod.ENSEMBLE_N, clip=10.0, eval_key=None
+    ):
         recorded["train_ens"].append(_key_id(ens_key))
         recorded["train_eval"].append(_key_id(eval_key) if eval_key is not None else None)
-        return orig_train(state, ens_key, eta=eta, steps=3,
-                          n_samples=n_samples, clip=clip, eval_key=eval_key)
+        return orig_train(
+            state, ens_key, eta=eta, steps=3, n_samples=n_samples, clip=clip, eval_key=eval_key
+        )
 
     monkeypatch.setattr(mod.RSIState, "__init__", wrapped_init)
     monkeypatch.setattr(mod, "train_min_entropy", wrapped_train)
@@ -318,18 +321,22 @@ def test_v3_3_deterministic_reproducibility(tmp_path, mode):
         "31415",
         "--no-plot",
     ]
-    res_a = subprocess.run([*base_cmd, "--output", str(out_a)],
-                           capture_output=True, text=True, check=True)
-    res_b = subprocess.run([*base_cmd, "--output", str(out_b)],
-                           capture_output=True, text=True, check=True)
+    res_a = subprocess.run(
+        [*base_cmd, "--output", str(out_a)], capture_output=True, text=True, check=True
+    )
+    res_b = subprocess.run(
+        [*base_cmd, "--output", str(out_b)], capture_output=True, text=True, check=True
+    )
 
     # Metric lines in stdout must match identically
     metric_lines_a = [
-        ln for ln in res_a.stdout.splitlines()
+        ln
+        for ln in res_a.stdout.splitlines()
         if any(tok in ln for tok in ("S(rho):", "P:", "eff_rank:", "||grad||:", "Piso de ruido"))
     ]
     metric_lines_b = [
-        ln for ln in res_b.stdout.splitlines()
+        ln
+        for ln in res_b.stdout.splitlines()
         if any(tok in ln for tok in ("S(rho):", "P:", "eff_rank:", "||grad||:", "Piso de ruido"))
     ]
     assert metric_lines_a and metric_lines_a == metric_lines_b

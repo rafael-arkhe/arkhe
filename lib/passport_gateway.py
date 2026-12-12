@@ -14,10 +14,10 @@ import hashlib
 import json
 import os
 import re
-from typing import Dict, Optional, List, Any
-from dataclasses import dataclass, field, asdict
+from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
+from typing import Any, Dict, List, Optional
 
 import aiohttp
 
@@ -62,6 +62,7 @@ class VerificationStatus(Enum):
 @dataclass
 class StampCredential:
     """Credential verificada do Passport."""
+
     provider: str
     issuance_date: Optional[str] = None
     expiration_date: Optional[str] = None
@@ -71,14 +72,15 @@ class StampCredential:
 @dataclass
 class HumanityProof:
     """Prova de humanidade canônica da Catedral."""
+
     address: str
     is_human: bool
-    score: float                    # 0.0 – 1.0
-    raw_passport_score: float       # Score bruto do Passport
+    score: float  # 0.0 – 1.0
+    raw_passport_score: float  # Score bruto do Passport
     stamps: List[StampCredential]
     orcid_verified: bool
     orcid_id: Optional[str] = None
-    sanctions_clear: bool = False   # Proof of Clean Hands (fail-closed)
+    sanctions_clear: bool = False  # Proof of Clean Hands (fail-closed)
     status: VerificationStatus = VerificationStatus.PENDING
     timestamp: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
     seal: str = ""
@@ -107,6 +109,7 @@ class HumanityProof:
 
 class PassportGatewayError(Exception):
     """Erro canônico do Passport Gateway."""
+
     pass
 
 
@@ -133,7 +136,9 @@ class PassportGateway:
         self.api_key = api_key if api_key is not None else PASSPORT_API_KEY
         self.scorer_id = scorer_id if scorer_id is not None else PASSPORT_SCORER_ID
         self.orcid_client_id = orcid_client_id if orcid_client_id is not None else ORCID_CLIENT_ID
-        self.orcid_client_secret = orcid_client_secret if orcid_client_secret is not None else ORCID_CLIENT_SECRET
+        self.orcid_client_secret = (
+            orcid_client_secret if orcid_client_secret is not None else ORCID_CLIENT_SECRET
+        )
         self._session = session
         self._owned_session = session is None
         self._orcid_bindings: Dict[str, str] = {}
@@ -208,12 +213,14 @@ class PassportGateway:
                 for item in items:
                     cred = item.get("credential", {})
                     subj = cred.get("credentialSubject", {})
-                    stamps.append(StampCredential(
-                        provider=subj.get("provider", "unknown"),
-                        issuance_date=cred.get("issuanceDate"),
-                        expiration_date=cred.get("expirationDate"),
-                        metadata=item,
-                    ))
+                    stamps.append(
+                        StampCredential(
+                            provider=subj.get("provider", "unknown"),
+                            issuance_date=cred.get("issuanceDate"),
+                            expiration_date=cred.get("expirationDate"),
+                            metadata=item,
+                        )
+                    )
                 return stamps
             if resp.status == 404:
                 return []
@@ -228,7 +235,7 @@ class PassportGateway:
         payload = {
             "address": address,
             "scorer_id": self.scorer_id,
-            "signature": "",   # preenchido se necessário
+            "signature": "",  # preenchido se necessário
             "nonce": "",
         }
         async with self.session.post(url, json=payload) as resp:
@@ -322,13 +329,23 @@ class PassportGateway:
             stamps = await self.get_passport_stamps(address)
             passport_ok = True
             status = VerificationStatus.VERIFIED
-        except (PassportGatewayError, aiohttp.ClientError, asyncio.TimeoutError, TypeError, ValueError):
+        except (
+            PassportGatewayError,
+            aiohttp.ClientError,
+            asyncio.TimeoutError,
+            TypeError,
+            ValueError,
+        ):
             raw_score = 0.0
             stamps = []
             passport_ok = False
             status = VerificationStatus.ERROR
 
-        normalized = min(raw_score / MIN_PASSPORT_SCORE, 1.0) if (passport_ok and MIN_PASSPORT_SCORE > 0) else 0.0
+        normalized = (
+            min(raw_score / MIN_PASSPORT_SCORE, 1.0)
+            if (passport_ok and MIN_PASSPORT_SCORE > 0)
+            else 0.0
+        )
         passport_verified = passport_ok and (normalized >= threshold)
         orcid_ok = await self.verify_orcid_link(address, orcid_id)
         if not passport_ok and orcid_ok:

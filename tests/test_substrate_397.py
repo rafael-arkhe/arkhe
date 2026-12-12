@@ -1,8 +1,9 @@
 """Tests for Substrate 397: MESH-WORLD Global Mesh Network."""
-import sys, math
+
+import sys
+
 sys.path.insert(0, "substrates/substrate_397")
-from substrate_397_mesh_world import SmartphoneNode, MeshNetwork, GHOST, PHI
-import pytest
+from substrate_397_mesh_world import GHOST, MeshNetwork, SmartphoneNode
 
 
 class TestSmartphoneNode:

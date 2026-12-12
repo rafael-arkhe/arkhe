@@ -44,6 +44,13 @@ vi.mock('../src/app/updater-adapter', () => ({
 import { App, GGUF_INSPECT_TIMEOUT_MS, UPDATE_CHECK_TIMEOUT_MS } from '../src/app/App';
 import { ErrorBoundary } from '../src/app/ErrorBoundary';
 
+function must<T>(value: T | null | undefined): T {
+  if (value == null) {
+    throw new Error('Expected non-null value in test');
+  }
+  return value;
+}
+
 function createDeferred<T>() {
   let resolve!: (value: T) => void;
   let reject!: (reason?: unknown) => void;
@@ -104,10 +111,10 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
     const { container } = render(<App />);
     const badgeRow = container.querySelector('.app__badge-row');
     expect(badgeRow).not.toBeNull();
-    expect(badgeRow!.getAttribute('role')).toBe('status');
-    expect(badgeRow!.getAttribute('aria-live')).toBe('polite');
-    expect(badgeRow!.getAttribute('aria-atomic')).toBe('true');
-    expect(badgeRow!.textContent).toContain('Verificador local: a carregar');
+    expect(badgeRow?.getAttribute('role')).toBe('status');
+    expect(badgeRow?.getAttribute('aria-live')).toBe('polite');
+    expect(badgeRow?.getAttribute('aria-atomic')).toBe('true');
+    expect(badgeRow?.textContent).toContain('Verificador local: a carregar');
 
     await act(async () => {
       readyDeferred.resolve({
@@ -127,13 +134,13 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
     });
 
     expect(container.querySelector('.app__badge-row')).toBe(badgeRow);
-    expect(badgeRow!.textContent).toContain('Verificador local: pronto');
+    expect(badgeRow?.textContent).toContain('Verificador local: pronto');
 
     const failedDeferred = createDeferred<VerifyApi>();
     loadVerifyMock.mockReturnValueOnce(failedDeferred.promise);
 
     const second = render(<App />);
-    const secondBadgeRow = second.container.querySelector('.app__badge-row')!;
+    const secondBadgeRow = must(second.container.querySelector('.app__badge-row'));
     expect(secondBadgeRow.getAttribute('role')).toBe('status');
     expect(secondBadgeRow.getAttribute('aria-live')).toBe('polite');
     expect(secondBadgeRow.getAttribute('aria-atomic')).toBe('true');
@@ -148,19 +155,19 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
 
     const alertCard = second.container.querySelector('[role="alert"]');
     expect(alertCard).not.toBeNull();
-    expect(alertCard!.textContent).toContain('Não foi possível carregar o verificador local');
-    const trigger = alertCard!.querySelector<HTMLButtonElement>('.app-tech-details__trigger');
+    expect(alertCard?.textContent).toContain('Não foi possível carregar o verificador local');
+    const trigger = alertCard?.querySelector<HTMLButtonElement>('.app-tech-details__trigger');
     expect(trigger).not.toBeNull();
-    expect(trigger!.getAttribute('aria-expanded')).toBe('false');
-    const panel = alertCard!.querySelector<HTMLDivElement>('.app-tech-details__panel');
-    expect(panel!.hidden).toBe(true);
-    click(trigger!);
-    expect(trigger!.getAttribute('aria-expanded')).toBe('true');
-    expect(panel!.hidden).toBe(false);
-    const detail = alertCard!.querySelector<HTMLPreElement>('pre.app-failure__detail');
+    expect(trigger?.getAttribute('aria-expanded')).toBe('false');
+    const panel = alertCard?.querySelector<HTMLDivElement>('.app-tech-details__panel');
+    expect(panel?.hidden).toBe(true);
+    click(must(trigger));
+    expect(trigger?.getAttribute('aria-expanded')).toBe('true');
+    expect(panel?.hidden).toBe(false);
+    const detail = alertCard?.querySelector<HTMLPreElement>('pre.app-failure__detail');
     expect(detail).not.toBeNull();
-    expect(detail!.textContent).toBe('wasm load failed');
-    const retryButton = Array.from(alertCard!.querySelectorAll('button')).find((button) =>
+    expect(detail?.textContent).toBe('wasm load failed');
+    const retryButton = Array.from(alertCard?.querySelectorAll('button')).find((button) =>
       button.textContent?.includes('Tentar novamente'),
     );
     expect(retryButton).toBeDefined();
@@ -175,10 +182,10 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
 
     const { container } = render(<App />);
     const attestationForm = container.querySelector('main form') as HTMLFormElement;
-    const badgeRow = container.querySelector('.app__badge-row')!;
-    const wasmHint = container.querySelector(
-      'main span.app__hint[role="status"][aria-live="polite"]',
-    )!;
+    const badgeRow = must(container.querySelector('.app__badge-row'));
+    const wasmHint = must(
+      container.querySelector('main span.app__hint[role="status"][aria-live="polite"]'),
+    );
 
     expect(loadVerifyMock).toHaveBeenCalledTimes(1);
     expect(attestationForm.getAttribute('aria-busy')).toBe('true');
@@ -193,14 +200,14 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
 
     const alertCard = container.querySelector('[role="alert"]');
     expect(alertCard).not.toBeNull();
-    expect(alertCard!.textContent).toContain('Não foi possível carregar o verificador local');
+    expect(alertCard?.textContent).toContain('Não foi possível carregar o verificador local');
 
-    const trigger = alertCard!.querySelector<HTMLButtonElement>('.app-tech-details__trigger')!;
+    const trigger = must(alertCard?.querySelector<HTMLButtonElement>('.app-tech-details__trigger'));
     expect(trigger.getAttribute('aria-expanded')).toBe('false');
     click(trigger);
     expect(trigger.getAttribute('aria-expanded')).toBe('true');
 
-    const detail = alertCard!.querySelector<HTMLPreElement>('pre.app-failure__detail')!;
+    const detail = must(alertCard?.querySelector<HTMLPreElement>('pre.app-failure__detail'));
     expect(detail.textContent).toBe('Failed to fetch arkhe_verify_wasm_bg.wasm (HTTP 404)');
     expect(detail.getAttribute('tabindex')).toBe('0');
     expect(detail.getAttribute('role')).toBe('region');
@@ -208,7 +215,7 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
     detail.focus();
     expect(document.activeElement).toBe(detail);
 
-    const retryButton = Array.from(alertCard!.querySelectorAll('button')).find((button) =>
+    const retryButton = Array.from(alertCard?.querySelectorAll('button')).find((button) =>
       button.textContent?.includes('Tentar novamente'),
     ) as HTMLButtonElement;
     expect(retryButton).toBeDefined();
@@ -274,7 +281,7 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
       '[role="alert"] pre.app-failure__detail',
     );
     expect(detail).not.toBeNull();
-    expect(detail!.textContent).toBe('Sem detalhes técnicos adicionais.');
+    expect(detail?.textContent).toBe('Sem detalhes técnicos adicionais.');
 
     const retryButton = Array.from(container.querySelectorAll('[role="alert"] button')).find(
       (button) => button.textContent?.includes('Tentar novamente'),
@@ -290,7 +297,7 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
       '[role="alert"] pre.app-failure__detail',
     );
     expect(secondDetail).not.toBeNull();
-    expect(secondDetail!.textContent).toBe('falha de rede sem Error');
+    expect(secondDetail?.textContent).toBe('falha de rede sem Error');
   });
 
   it('mantém os hints de carregamento montados como regiões live e actualiza aria-busy em cada fluxo', async () => {
@@ -306,9 +313,9 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
 
     // Fluxo 1: Verificação
     const attestationForm = container.querySelector('main form') as HTMLFormElement;
-    const wasmHint = container.querySelector(
-      'main span.app__hint[role="status"][aria-live="polite"]',
-    )!;
+    const wasmHint = must(
+      container.querySelector('main span.app__hint[role="status"][aria-live="polite"]'),
+    );
     expect(attestationForm.getAttribute('aria-busy')).toBe('true');
     expect(wasmHint.textContent).toBe('A carregar o verificador local…');
 
@@ -355,11 +362,11 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
     expect(wasmHint.textContent).toBe('');
 
     // Fluxo 2: Modelo GGUF
-    click(container.querySelector('[data-testid="nav-gguf"]')!);
+    click(must(container.querySelector('[data-testid="nav-gguf"]')));
     const ggufForm = container.querySelector('main form') as HTMLFormElement;
-    const ggufHint = container.querySelector(
-      'main span.app__hint[role="status"][aria-live="polite"]',
-    )!;
+    const ggufHint = must(
+      container.querySelector('main span.app__hint[role="status"][aria-live="polite"]'),
+    );
     expect(ggufForm.getAttribute('aria-busy')).toBe('false');
     expect(ggufHint.textContent).toBe('');
 
@@ -380,13 +387,13 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
     expect(ggufHint.textContent).toBe('');
 
     // Fluxo 3: Actualizações
-    click(container.querySelector('[data-testid="nav-updates"]')!);
+    click(must(container.querySelector('[data-testid="nav-updates"]')));
     const updateButton = Array.from(container.querySelectorAll('main button')).find((button) =>
       button.textContent?.includes('Procurar atualizações'),
     ) as HTMLButtonElement;
-    const updateHint = container.querySelector(
-      'main span.app__hint[role="status"][aria-live="polite"]',
-    )!;
+    const updateHint = must(
+      container.querySelector('main span.app__hint[role="status"][aria-live="polite"]'),
+    );
     expect(updateButton.getAttribute('aria-busy')).toBe('false');
     expect(updateHint.textContent).toBe('');
 
@@ -432,16 +439,18 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
     });
 
     // 2. Falha de inspecção GGUF
-    click(container.querySelector('[data-testid="nav-gguf"]')!);
+    click(must(container.querySelector('[data-testid="nav-gguf"]')));
     const ggufForm = container.querySelector('main form') as HTMLFormElement;
     const modelInput = container.querySelector('#model-path') as HTMLInputElement;
     setInputValue(modelInput, '/modelos/inexistente.gguf');
     submitForm(ggufForm);
     await flushMicrotasks();
 
-    const ggufTrigger = container.querySelector<HTMLButtonElement>('.app-tech-details__trigger')!;
+    const ggufTrigger = must(
+      container.querySelector<HTMLButtonElement>('.app-tech-details__trigger'),
+    );
     click(ggufTrigger);
-    const ggufDetail = container.querySelector<HTMLPreElement>('pre.app-failure__detail')!;
+    const ggufDetail = must(container.querySelector<HTMLPreElement>('pre.app-failure__detail'));
     expect(ggufDetail.textContent).toContain('erro-gguf:');
     expect(ggufDetail.getAttribute('tabindex')).toBe('0');
     expect(ggufDetail.getAttribute('role')).toBe('region');
@@ -467,12 +476,7 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
     expect(details[1].textContent).toContain('erro-gguf:');
     expect(details[2].textContent).toContain('erro-updater:');
 
-    const expectedLabels = [
-      'Detalhes do erro: verificação',
-      'Detalhes do erro: inspecção',
-      'Detalhes do erro: actualizações',
-    ];
-    for (const [index, detail] of details.entries()) {
+    for (const detail of details) {
       expect(detail.getAttribute('tabindex')).toBe('0');
       expect(detail.getAttribute('role')).toBe('region');
       expect(detail.getAttribute('aria-label')).toContain('Detalhes técnicos');
@@ -540,7 +544,7 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
 
     const { container } = render(<App />);
 
-    const main = container.querySelector('main')!;
+    const main = must(container.querySelector('main'));
     const resultLiveRegions = Array.from(
       main.querySelectorAll<HTMLDivElement>(
         'div.app__sr-only[role="status"][aria-live="polite"][aria-atomic="true"]',
@@ -598,9 +602,11 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
     expect(container.textContent).toContain('Rejeitada');
     expect(reportLive.textContent).toContain('Resultado: Rejeitada.');
 
-    const reportHeading = Array.from(container.querySelectorAll('h2')).find(
-      (heading) => heading.textContent === 'Resultado',
-    )!;
+    const reportHeading = must(
+      Array.from(container.querySelectorAll('h2')).find(
+        (heading) => heading.textContent === 'Resultado',
+      ),
+    );
     expect(reportHeading.closest('[role="status"], [aria-live]')).toBeNull();
 
     // Erro de verificação usa role="alert" e limpa a região status para evitar anúncio duplicado
@@ -614,7 +620,7 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
     );
 
     // GGUF view
-    click(container.querySelector('[data-testid="nav-gguf"]')!);
+    click(must(container.querySelector('[data-testid="nav-gguf"]')));
     const ggufForm = container.querySelector('main form') as HTMLFormElement;
     const modelInput = container.querySelector('#model-path') as HTMLInputElement;
     setInputValue(modelInput, '/modelos/valido.gguf');
@@ -678,7 +684,7 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
     expect(inspectionLive.textContent).toBe('');
 
     // Updates view
-    click(container.querySelector('[data-testid="nav-updates"]')!);
+    click(must(container.querySelector('[data-testid="nav-updates"]')));
     const updateButton = Array.from(container.querySelectorAll('main button')).find((button) =>
       button.textContent?.includes('Procurar atualizações'),
     ) as HTMLButtonElement;
@@ -779,7 +785,7 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
     const { container } = render(<App />);
     await flushMicrotasks();
 
-    click(container.querySelector('[data-testid="nav-updates"]')!);
+    click(must(container.querySelector('[data-testid="nav-updates"]')));
 
     const updateButton = Array.from(container.querySelectorAll('main button')).find((button) =>
       button.textContent?.includes('Procurar atualizações'),
@@ -933,7 +939,7 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
     await flushMicrotasks();
 
     // Alternar para Modelo GGUF e escolher ficheiro
-    click(container.querySelector('[data-testid="nav-gguf"]')!);
+    click(must(container.querySelector('[data-testid="nav-gguf"]')));
     const pickButton = Array.from(container.querySelectorAll('main button')).find((b) =>
       b.textContent?.includes('Escolher ficheiro…'),
     ) as HTMLButtonElement;
@@ -1031,9 +1037,11 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
       await Promise.resolve();
     });
 
-    const disclosureBtn = Array.from(container.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('Editar JSON manualmente'),
-    )!;
+    const disclosureBtn = must(
+      Array.from(container.querySelectorAll('button')).find((b) =>
+        b.textContent?.includes('Editar JSON manualmente'),
+      ),
+    );
     click(disclosureBtn);
 
     const attestationInput = container.querySelector('#attestation') as HTMLTextAreaElement;
@@ -1118,7 +1126,7 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
       attestationForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
       await Promise.resolve();
     });
-    const verifyAlert = container.querySelector('[role="alert"]')!;
+    const verifyAlert = must(container.querySelector('[role="alert"]'));
     expect(verifyAlert.textContent).toContain('Não foi possível verificar a atestação');
     const verifyRetry = Array.from(verifyAlert.querySelectorAll('button')).find((b) =>
       b.textContent?.includes('Tentar novamente'),
@@ -1143,7 +1151,7 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
       ggufForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
       await Promise.resolve();
     });
-    const ggufAlert = container.querySelector('[role="alert"]')!;
+    const ggufAlert = must(container.querySelector('[role="alert"]'));
     expect(ggufAlert.textContent).toContain('Não foi possível inspecionar o modelo');
     const ggufRetry = Array.from(ggufAlert.querySelectorAll('button')).find((b) =>
       b.textContent?.includes('Tentar novamente'),
@@ -1165,7 +1173,7 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
       updateButton.click();
       await Promise.resolve();
     });
-    const updateAlert = container.querySelector('[role="alert"]')!;
+    const updateAlert = must(container.querySelector('[role="alert"]'));
     expect(updateAlert.textContent).toContain('Não foi possível verificar atualizações');
     const updateRetry = Array.from(updateAlert.querySelectorAll('button')).find((b) =>
       b.textContent?.includes('Tentar novamente'),
@@ -1361,12 +1369,12 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
 
     const alertCard = container.querySelector('[role="alert"]');
     expect(alertCard).not.toBeNull();
-    expect(alertCard!.textContent).toContain('Ocorreu um erro inesperado');
-    expect(alertCard!.querySelector('pre.app-failure__detail')?.textContent).toBe(
+    expect(alertCard?.textContent).toContain('Ocorreu um erro inesperado');
+    expect(alertCard?.querySelector('pre.app-failure__detail')?.textContent).toBe(
       'falha fatal na inicialização da UI',
     );
 
-    const reloadButton = Array.from(alertCard!.querySelectorAll('button')).find((b) =>
+    const reloadButton = Array.from(alertCard?.querySelectorAll('button')).find((b) =>
       b.textContent?.includes('Recarregar aplicação'),
     ) as HTMLButtonElement;
     click(reloadButton);
@@ -1376,7 +1384,7 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
     nativeInspectionAvailableMock.mockReset();
     nativeInspectionAvailableMock.mockReturnValue(true);
     loadVerifyMock.mockReturnValueOnce(createDeferred<VerifyApi>().promise);
-    const retryButton = Array.from(alertCard!.querySelectorAll('button')).find((b) =>
+    const retryButton = Array.from(alertCard?.querySelectorAll('button')).find((b) =>
       b.textContent?.includes('Tentar novamente'),
     ) as HTMLButtonElement;
     click(retryButton);

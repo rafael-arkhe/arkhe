@@ -1,4 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" fill="none">
+  <title>Arkhe</title>
   <rect x="32" y="32" width="960" height="960" rx="224" fill="#0b0e12" stroke="#272a2f" stroke-width="24" />
   <path
     d="M512 164L812 338V686L512 860L212 686V338L512 164Z"

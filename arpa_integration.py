@@ -22,9 +22,9 @@
 # (comunicação externa notarizada por TLSNotary). Gap-1: aleatoriedade alimenta
 # sementes (Zeno/QSP/Tardos) que passam pelo Zeno; nunca altera Φ_C diretamente.
 # =============================================================================
+import logging
 import os
 import time
-import logging
 from typing import Optional
 
 logger = logging.getLogger(__name__)
@@ -127,10 +127,12 @@ class ARPARandcastClient:
     decodifica eventos com o ABI real, mas a rede é fake. Zero dependência de RPC.
     """
 
-    def __init__(self, network: str = "base-mainnet",
-                 consumer_address: Optional[str] = None,
-                 private_key: Optional[str] = None):
-        import json as _json
+    def __init__(
+        self,
+        network: str = "base-mainnet",
+        consumer_address: Optional[str] = None,
+        private_key: Optional[str] = None,
+    ):
 
         from web3 import Web3
         from web3.middleware import (  # type: ignore[attr-defined]
@@ -239,8 +241,14 @@ class ARPARandcastClient:
         while time.time() < deadline:
             resp = self._rpc_call(
                 "eth_getLogs",
-                [{"fromBlock": "0x0", "toBlock": "latest",
-                  "address": self.consumer_address, "topics": [None, req_topic]}],
+                [
+                    {
+                        "fromBlock": "0x0",
+                        "toBlock": "latest",
+                        "address": self.consumer_address,
+                        "topics": [None, req_topic],
+                    }
+                ],
             )
             for log in resp["result"]:
                 ev = event_decode(log)
@@ -278,7 +286,7 @@ class ARPARandomnessProvider:
         rnd = self.get_random_bytes32(purpose)
         if rnd is None:
             return None
-        return int.from_bytes(rnd, "big") / (2 ** 256 - 1)
+        return int.from_bytes(rnd, "big") / (2**256 - 1)
 
     def get_random_int(self, purpose: str, lo: int, hi: int) -> Optional[int]:
         rnd = self.get_random_bytes32(purpose)
@@ -309,7 +317,7 @@ def _selftest() -> int:
 
     rnd = client.wait_for_randomness(req_id, timeout_seconds=5)
     assert rnd is not None and len(rnd) == 32, rnd
-    print(f"[ARPA] randomness={rnd.hex()[:32]}… ({int.from_bytes(rnd,'big')})")
+    print(f"[ARPA] randomness={rnd.hex()[:32]}… ({int.from_bytes(rnd, 'big')})")
 
     f = provider.get_random_float("zeno_measurement")
     assert f is not None and 0.0 <= f < 1.0, f

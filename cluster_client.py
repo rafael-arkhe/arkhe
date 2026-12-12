@@ -25,12 +25,12 @@ Endpoint de referência:
     https://api.clusterprotocol.ai/v1/chat/completions
 """
 
+import base64
+import json
+import logging
 import os
 import re
-import json
 import time
-import base64
-import logging
 from typing import Any, Dict, Generator, List, Optional
 
 import requests
@@ -38,8 +38,17 @@ import requests
 logger = logging.getLogger("ClusterClient")
 
 # Provider padronizados pela Cluster Protocol. "zerog" é o provedor 0G.
-PROVIDERS = ("venice", "phala", "zerog", "groq", "together",
-             "fireworks", "deepinfra", "sambanova", "redpill")
+PROVIDERS = (
+    "venice",
+    "phala",
+    "zerog",
+    "groq",
+    "together",
+    "fireworks",
+    "deepinfra",
+    "sambanova",
+    "redpill",
+)
 
 DEFAULT_MODEL = "llama-3.3-70b-instruct"
 DEFAULT_BASE_URL = "https://api.clusterprotocol.ai"
@@ -149,7 +158,7 @@ class ClusterClient:
         return self._cost_accumulator["requests"] * DEFAULT_PRICE_USDC
 
     def _sleep_backoff(self, attempt: int, response: requests.Response = None) -> None:
-        wait = self.config.retry_delay * (2 ** attempt)
+        wait = self.config.retry_delay * (2**attempt)
         if response is not None:
             reset = response.headers.get("X-RateLimit-Reset") or response.headers.get("Retry-After")
             if reset:
@@ -264,7 +273,9 @@ class ClusterClient:
         Base; esta implementação assina off-chain apenas em modo de teste.
         """
         headers = {"Content-Type": "application/json"}
-        response = self.session.post(url, json=payload, headers=headers, timeout=self.config.timeout)
+        response = self.session.post(
+            url, json=payload, headers=headers, timeout=self.config.timeout
+        )
 
         if response.status_code == 402:
             payment_info = None
@@ -278,7 +289,9 @@ class ClusterClient:
             signed = self._sign_payment(payment_info or {})
             if signed is not None:
                 headers["X-PAYMENT"] = signed
-                retry = self.session.post(url, json=payload, headers=headers, timeout=self.config.timeout)
+                retry = self.session.post(
+                    url, json=payload, headers=headers, timeout=self.config.timeout
+                )
                 if retry.status_code == 200:
                     return self._parse_json(retry)
                 return {"error": f"HTTP_{retry.status_code}", "details": retry.text[:400]}
@@ -317,7 +330,9 @@ class ClusterClient:
     # STREAMING (SSE)
     # ------------------------------------------------------------------
 
-    def stream_chunks(self, messages: List[Dict[str, str]], **kwargs: Any) -> Generator[str, None, None]:
+    def stream_chunks(
+        self, messages: List[Dict[str, str]], **kwargs: Any
+    ) -> Generator[str, None, None]:
         """
         Streaming SSE: produz os deltas de conteúdo conforme chegam.
         Uso típico: pesquisa incremental no Arkhe-JAX.
@@ -343,14 +358,14 @@ class ClusterClient:
             for line in response.iter_lines(decode_unicode=True):
                 if not line or not line.startswith("data: "):
                     continue
-                data = line[len("data: "):].strip()
+                data = line[len("data: ") :].strip()
                 if data == "[DONE]":
                     return
                 try:
                     chunk = json.loads(data)
                 except json.JSONDecodeError:
                     continue
-                delta = ((chunk.get("choices") or [{}])[0].get("delta") or {})
+                delta = (chunk.get("choices") or [{}])[0].get("delta") or {}
                 content = delta.get("content")
                 if content:
                     yield content
@@ -362,11 +377,14 @@ class ClusterClient:
     def generate_explanation(self, anomaly: str, context: str, max_tokens: int = 512) -> str:
         """Explicação em linguagem natural para o Observador Primordial."""
         messages = [
-            {"role": "system", "content": (
-                "Você é o Observador Primordial da Catedral OS. Forneça explicações "
-                "claras e concisas sobre anomalias de coerência (Φ_C), sem inventar dados. "
-                "Se o contexto for insuficiente, diga 'dados insuficientes'."
-            )},
+            {
+                "role": "system",
+                "content": (
+                    "Você é o Observador Primordial da Catedral OS. Forneça explicações "
+                    "claras e concisas sobre anomalias de coerência (Φ_C), sem inventar dados. "
+                    "Se o contexto for insuficiente, diga 'dados insuficientes'."
+                ),
+            },
             {"role": "user", "content": f"Anomalia: {anomaly}\nContexto: {context}"},
         ]
         response = self.chat_completion(
@@ -377,14 +395,20 @@ class ClusterClient:
     def suggest_correction(self, anomaly: str, phi_before: float, phi_after: float) -> str:
         """Sugestão de correção para o veto do Zeno (protocolo 233)."""
         messages = [
-            {"role": "system", "content": (
-                "Você é o Zeno da Catedral OS. Dada uma anomalia e a variação de Φ_C "
-                "antes/depois de um handover, sugira UMA correção concreta e acionável, "
-                "mencionando qual invariante (Gap/Exit/Quantum) se aplica."
-            )},
-            {"role": "user", "content": (
-                f"Anomalia: {anomaly}\nΦ_C antes: {phi_before:.4f}\nΦ_C depois: {phi_after:.4f}"
-            )},
+            {
+                "role": "system",
+                "content": (
+                    "Você é o Zeno da Catedral OS. Dada uma anomalia e a variação de Φ_C "
+                    "antes/depois de um handover, sugira UMA correção concreta e acionável, "
+                    "mencionando qual invariante (Gap/Exit/Quantum) se aplica."
+                ),
+            },
+            {
+                "role": "user",
+                "content": (
+                    f"Anomalia: {anomaly}\nΦ_C antes: {phi_before:.4f}\nΦ_C depois: {phi_after:.4f}"
+                ),
+            },
         ]
         response = self.chat_completion(messages, max_tokens=384, temperature=0.4, provider="groq")
         return self._extract_content(response) or f"Erro: {response.get('error', 'resposta vazia')}"
@@ -392,14 +416,19 @@ class ClusterClient:
     def interpret_command(self, user_command: str) -> str:
         """Interpreta comandos naturais para a Litografia Quântica (parâmetros físicos)."""
         messages = [
-            {"role": "system", "content": (
-                "Você é a Litografia Quântica da Catedral OS. Traduza comandos do usuário "
-                "(sliders/intenções) em parâmetros físicos (amplitudes de pulso, fases, "
-                "exposição), em linguagem técnica concisa."
-            )},
+            {
+                "role": "system",
+                "content": (
+                    "Você é a Litografia Quântica da Catedral OS. Traduza comandos do usuário "
+                    "(sliders/intenções) em parâmetros físicos (amplitudes de pulso, fases, "
+                    "exposição), em linguagem técnica concisa."
+                ),
+            },
             {"role": "user", "content": user_command},
         ]
-        response = self.chat_completion(messages, max_tokens=256, temperature=0.5, provider="venice")
+        response = self.chat_completion(
+            messages, max_tokens=256, temperature=0.5, provider="venice"
+        )
         return self._extract_content(response) or ""
 
     # ------------------------------------------------------------------
@@ -414,12 +443,15 @@ class ClusterClient:
         """
         history_str = ", ".join(f"{x:.4f}" for x in phi_history[-20:])
         messages = [
-            {"role": "system", "content": (
-                "Você é o Arquiteto de Governança da Catedral OS. Analise o histórico de "
-                "coerência (Φ) e sugira valores para gamma_B, E0, omega, eta, kappa, mu e xi "
-                "para melhorar a estabilidade. Responda APENAS com linhas no formato "
-                "'gamma_B = 1.20' (uma por parâmetro, sem explicação)."
-            )},
+            {
+                "role": "system",
+                "content": (
+                    "Você é o Arquiteto de Governança da Catedral OS. Analise o histórico de "
+                    "coerência (Φ) e sugira valores para gamma_B, E0, omega, eta, kappa, mu e xi "
+                    "para melhorar a estabilidade. Responda APENAS com linhas no formato "
+                    "'gamma_B = 1.20' (uma por parâmetro, sem explicação)."
+                ),
+            },
             {"role": "user", "content": f"Histórico de Φ: {history_str}"},
         ]
         response = self.chat_completion(messages, max_tokens=256, temperature=0.5)
@@ -445,8 +477,9 @@ class ArkheJAXClusterBridge:
     def run_iteration(self, t: float, phi_history: Optional[List[float]] = None) -> Dict[str, Any]:
         """Um passo do RSI com feedback real da Cluster Protocol."""
         if phi_history is None:
-            phi_history = [m.get("metrics", {}).get("C_surface", 1.0)
-                           for m in self.arkhe.history[-20:]] or [1.0]
+            phi_history = [
+                m.get("metrics", {}).get("C_surface", 1.0) for m in self.arkhe.history[-20:]
+            ] or [1.0]
 
         feedback = self.client.governance_feedback(phi_history)
         if not feedback:
@@ -458,15 +491,16 @@ class ArkheJAXClusterBridge:
             )
         return self.arkhe.run_iteration(feedback, t)
 
-    def run_loop(self, t_values: List[float], phi_history: Optional[List[float]] = None) -> List[Dict[str, Any]]:
+    def run_loop(
+        self, t_values: List[float], phi_history: Optional[List[float]] = None
+    ) -> List[Dict[str, Any]]:
         results = []
         history = list(phi_history) if phi_history else []
         for t in t_values:
             result = self.run_iteration(t, history)
             results.append(result)
             if "error" not in result:
-                history.append(result.get("params", {}).get("gamma_B",
-                                                             self.arkhe.protocol.gamma_B))
+                history.append(result.get("params", {}).get("gamma_B", self.arkhe.protocol.gamma_B))
         return results
 
 
@@ -483,22 +517,30 @@ if __name__ == "__main__":
     client = ClusterClient(config)
 
     phi = [0.92, 0.94, 0.91, 0.95, 0.93]
-    logger.info(f"Provedor default: {config.default_provider}; custo/chamada: ${DEFAULT_PRICE_USDC}")
+    logger.info(
+        f"Provedor default: {config.default_provider}; custo/chamada: ${DEFAULT_PRICE_USDC}"
+    )
 
     # Modo verificação hermética: sem CLUSTER_API_KEY, apenas auto-teste local.
     live = ("--live" in sys.argv) or bool(config.api_key)
     if not live:
-        logger.info("Modo off-line (sem rede): passe --live ou defina CLUSTER_API_KEY para inferência real.")
+        logger.info(
+            "Modo off-line (sem rede): passe --live ou defina CLUSTER_API_KEY para inferência real."
+        )
         sys.exit(0)
 
     feedback = client.governance_feedback(phi)
     if feedback:
         parsed = {}
         for key in ("gamma_B", "E0", "eta", "omega"):
-            m = re.search(rf"(?:{re.escape(key)})\s*=\s*([-+]?[0-9]*\.?[0-9]+(?:[eE][-+]?[0-9]+)?)", feedback)
+            m = re.search(
+                rf"(?:{re.escape(key)})\s*=\s*([-+]?[0-9]*\.?[0-9]+(?:[eE][-+]?[0-9]+)?)", feedback
+            )
             if m:
                 parsed[key] = float(m.group(1))
         logger.info("Feedback Cluster recebido.")
         logger.info(f"Parâmetros parseados: {parsed or 'nenhum (erro de formato)'}")
     else:
-        logger.info("Sem feedback (CLUSTER_API_KEY não definida ou rede indisponível) — modo off-line.")
+        logger.info(
+            "Sem feedback (CLUSTER_API_KEY não definida ou rede indisponível) — modo off-line."
+        )

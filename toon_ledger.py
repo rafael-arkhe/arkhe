@@ -14,7 +14,7 @@ import hashlib
 import json
 import os
 import time
-from typing import Dict, List, Optional
+from typing import Dict, List
 
 
 def sha256text(s: str) -> str:
@@ -27,13 +27,15 @@ class ToonLedger:
         genesis_record = {"type": "genesis", "id": "GENESIS"}
         payload = json.dumps(genesis_record, sort_keys=True)
         genesis_hash = sha256text(f"0|{'0' * 64}|{payload}")
-        self.chain.append({
-            "index": 0,
-            "record": genesis_record,
-            "prev_hash": "0" * 64,
-            "block_hash": genesis_hash,
-            "created_at": 0.0,
-        })
+        self.chain.append(
+            {
+                "index": 0,
+                "record": genesis_record,
+                "prev_hash": "0" * 64,
+                "block_hash": genesis_hash,
+                "created_at": 0.0,
+            }
+        )
 
     def _append(self, record: Dict, prev_hash: str) -> Dict:
         index = len(self.chain)

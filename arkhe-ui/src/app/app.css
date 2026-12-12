@@ -213,15 +213,6 @@
     border-color 150ms ease;
 }
 
-.app-mode__tab:hover:not(:disabled) {
-  color: var(--text-primary);
-}
-
-.app-mode__tab[aria-selected="true"] {
-  color: var(--brand);
-  border-bottom-color: var(--brand);
-}
-
 .app-mode__tab:disabled {
   opacity: 0.5;
   cursor: not-allowed;
