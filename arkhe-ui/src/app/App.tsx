@@ -1,18 +1,46 @@
 import { Button, LocaleSelector, ThemeToggle, useLocale } from '@arkhe/ui';
-import { ArrowLeftRight, ShieldCheck } from 'lucide-react';
-import { useState } from 'react';
+import { ArrowLeftRight, KeyRound, ShieldCheck } from 'lucide-react';
+import { useCallback, useRef, useState } from 'react';
 
-import { VALID_SAMPLE_ATTESTATION_JSON, VALID_SAMPLE_TRUST_ROOT_JSON } from './sample-fixtures';
+import { VALID_SAMPLE_ATTESTATION_JSON } from './sample-fixtures';
+import { TrustRootDrawer } from './TrustRootDrawer';
+import { TrustRootProvider, useOptionalTrustRoots, useTrustRoots } from './TrustRootProvider';
 import { LegacyAttestationPanel } from './verification/LegacyAttestationPanel';
 import { OvbVerifierPanel } from './verification/OvbVerifierPanel';
 import { TechnicalDetails, useWasmVerifier } from './verification/shared-ui';
+import type { TrustRootValidation } from './verify-adapter';
 
 type VerifierMode = 'ovb' | 'legacy-json';
 
-export function App() {
+function AppShell() {
   const { catalog } = useLocale();
+  const { activeProfile } = useTrustRoots();
   const [mode, setMode] = useState<VerifierMode>('ovb');
   const { wasm, onRetryWasm } = useWasmVerifier();
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [validations, setValidations] = useState<Record<string, TrustRootValidation>>({});
+  const topbarTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const inFlightValidationsRef = useRef<Set<string>>(new Set());
+
+  const onEnsureValidated = useCallback(
+    (trustRootJson: string) => {
+      if (wasm.kind !== 'ready' || typeof wasm.api.validateTrustRoot !== 'function') return;
+      if (inFlightValidationsRef.current.has(trustRootJson)) return;
+      inFlightValidationsRef.current.add(trustRootJson);
+      void wasm.api
+        .validateTrustRoot(trustRootJson)
+        .then((result) => {
+          setValidations((prev) =>
+            prev[trustRootJson] ? prev : { ...prev, [trustRootJson]: result },
+          );
+        })
+        .catch(() => undefined)
+        .finally(() => {
+          inFlightValidationsRef.current.delete(trustRootJson);
+        });
+    },
+    [wasm],
+  );
 
   return (
     <div className="ovb-app">
@@ -44,6 +72,18 @@ export function App() {
             </nav>
           </div>
           <div className="ovb-topbar__right">
+            <button
+              ref={topbarTriggerRef}
+              type="button"
+              className="ovb-pill ovb-pill--brand"
+              data-testid="trust-root-topbar-trigger"
+              aria-haspopup="dialog"
+              aria-expanded={drawerOpen}
+              onClick={() => setDrawerOpen(true)}
+            >
+              <KeyRound size={14} strokeWidth={1.75} aria-hidden="true" />
+              <span>{activeProfile.name}</span>
+            </button>
             <span className="ovb-topbar__icon" title={catalog.app.ovb.topbarShieldTitle}>
               <ShieldCheck size={18} strokeWidth={1.75} aria-hidden="true" />
             </span>
@@ -117,16 +157,38 @@ export function App() {
         )}
 
         {mode === 'ovb' ? (
-          <OvbVerifierPanel wasm={wasm} />
+          <OvbVerifierPanel wasm={wasm} trustRootJson={activeProfile.trustRootJson} />
         ) : (
           <LegacyAttestationPanel
             wasm={wasm}
             initialAttestationJson={VALID_SAMPLE_ATTESTATION_JSON}
-            initialTrustRootJson={VALID_SAMPLE_TRUST_ROOT_JSON}
+            trustRootJson={activeProfile.trustRootJson}
             defaultManualEditorOpen
           />
         )}
       </main>
+
+      <TrustRootDrawer
+        open={drawerOpen}
+        mode={mode}
+        verifyApi={wasm.kind === 'ready' ? wasm.api : null}
+        validations={validations}
+        onEnsureValidated={onEnsureValidated}
+        onClose={() => setDrawerOpen(false)}
+        returnFocusRef={topbarTriggerRef}
+      />
     </div>
+  );
+}
+
+export function App() {
+  const existingContext = useOptionalTrustRoots();
+  if (existingContext !== null) {
+    return <AppShell />;
+  }
+  return (
+    <TrustRootProvider>
+      <AppShell />
+    </TrustRootProvider>
   );
 }

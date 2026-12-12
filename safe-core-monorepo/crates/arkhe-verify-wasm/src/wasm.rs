@@ -411,12 +411,20 @@ pub fn attestation_subject_hex(attestation_json: &str) -> String {
 }
 
 /// Verifica um pacote `.ovb` (ZIP offline v2) através das 10 fases canônicas
-/// (Parse ZIP, Manifesto CBOR, ML-DSA-65, Bundle ID BLAKE3, Integridade de
-/// ficheiros, Digest WASM fixado, Política de execução, Recibos AFiR,
-/// Consistência MMR e Veredito final).
+/// **sem validar o signatário contra um trust root**.
+///
+/// # Aviso de segurança (descontinuada)
+///
+/// Esta função verifica apenas a integridade interna do pacote e **não**
+/// autentica a identidade do signatário ML-DSA-65. Prefira sempre
+/// [`verify_ovb_bundle_with_trust_root`] com um `trust_root_json` não vazio.
 ///
 /// Nunca lança nem entra em pânico: entradas inválidas devolvem um relatório
 /// JSON estruturado com `ok: false`.
+#[deprecated(
+    note = "use verify_ovb_bundle_with_trust_root; unanchored verification does not authenticate the signer"
+)]
+#[allow(deprecated)]
 #[wasm_bindgen]
 pub fn verify_ovb_bundle(bundle_bytes: &[u8]) -> String {
     render_ovb_report(&verify_ovb_bundle_inner(bundle_bytes))
@@ -425,15 +433,15 @@ pub fn verify_ovb_bundle(bundle_bytes: &[u8]) -> String {
 /// Verifica um pacote `.ovb` (ZIP offline v2) exigindo que a chave pública
 /// ML-DSA-65 do signatário esteja autorizada no `trust_root_json`.
 ///
-/// Nunca lança nem entra em pânico: trust root malformado ou chave ausente
-/// devolvem relatório JSON com `ok: false`.
+/// Nunca lança nem entra em pânico: trust root vazio, malformado ou chave
+/// ausente devolvem relatório JSON com `ok: false` (fail-closed).
 #[wasm_bindgen]
 pub fn verify_ovb_bundle_with_trust_root(bundle_bytes: &[u8], trust_root_json: &str) -> String {
     let trust_root = match TrustRoot::parse(trust_root_json) {
         Ok(tr) => tr,
         Err(err) => {
             return format!(
-                "{{\"ok\":false,\"passed_phases\":0,\"total_phases\":10,\"passed_checks\":0,\"total_checks\":0,\"phases\":[],\"metadata\":{{\"format_version\":null,\"bundle_id\":null,\"algorithm\":null,\"mmr_root\":null,\"computed_mmr_root\":null,\"wasm_digest\":null,\"policy_digest\":null,\"receipt_count\":0,\"archive_bytes\":{}}},\"receipts\":[],\"error\":\"trust root inválido: {}\"}}",
+                "{{\"ok\":false,\"verdict_kind\":\"invalid_format\",\"passed_phases\":0,\"total_phases\":10,\"passed_checks\":0,\"total_checks\":0,\"phases\":[],\"metadata\":{{\"format_version\":null,\"bundle_id\":null,\"algorithm\":null,\"mmr_root\":null,\"computed_mmr_root\":null,\"wasm_digest\":null,\"policy_digest\":null,\"receipt_count\":0,\"archive_bytes\":{}}},\"receipts\":[],\"error\":\"trust root inválido: {}\"}}",
                 bundle_bytes.len(),
                 err.to_string().replace('"', "'")
             );
@@ -684,5 +692,51 @@ mod tests {
             .as_str()
             .expect("string")
             .contains("esperava 32 bytes"));
+    }
+
+    #[test]
+    fn verify_ovb_bundle_with_trust_root_enforces_authorized_signer_fail_closed() {
+        let bundle = crate::ovb::build_demo_ovb_bundle(2, 2026).expect("build demo bundle");
+        let (demo_pk, _) = crate::pqc::deterministic_mldsa65_keypair(2026);
+        let (other_pk, _) = crate::pqc::deterministic_mldsa65_keypair(4242);
+
+        // Authorized ML-DSA-65 trust root -> passes all 10 phases including check 3.6.
+        let trusted_json = format!("[\"{}\"]", encode_hex(&demo_pk));
+        let ok_report: serde_json::Value =
+            serde_json::from_str(&verify_ovb_bundle_with_trust_root(&bundle, &trusted_json))
+                .expect("valid JSON");
+        assert_eq!(ok_report["ok"], true);
+        assert_eq!(ok_report["passed_phases"], 10);
+        assert_eq!(ok_report["phases"][2]["checks"][5]["id"], "3.6");
+        assert_eq!(ok_report["phases"][2]["checks"][5]["ok"], true);
+
+        // Unlisted ML-DSA-65 signer -> fails Phase 3 check 3.6 with ok: false.
+        let untrusted_json = format!("[\"{}\"]", encode_hex(&other_pk));
+        let untrusted_report: serde_json::Value =
+            serde_json::from_str(&verify_ovb_bundle_with_trust_root(&bundle, &untrusted_json))
+                .expect("valid JSON");
+        assert_eq!(untrusted_report["ok"], false);
+        assert_eq!(untrusted_report["phases"][2]["ok"], false);
+        assert_eq!(untrusted_report["phases"][2]["checks"][5]["id"], "3.6");
+        assert_eq!(untrusted_report["phases"][2]["checks"][5]["ok"], false);
+
+        // Empty trust root array -> fails closed on check 3.6.
+        let empty_report: serde_json::Value =
+            serde_json::from_str(&verify_ovb_bundle_with_trust_root(&bundle, "[]"))
+                .expect("valid JSON");
+        assert_eq!(empty_report["ok"], false);
+        assert_eq!(empty_report["phases"][2]["checks"][5]["ok"], false);
+
+        // Malformed or blank trust root string -> fails closed without panicking.
+        for bad in ["", "não é json", "[\"abcd\"]"] {
+            let bad_report: serde_json::Value =
+                serde_json::from_str(&verify_ovb_bundle_with_trust_root(&bundle, bad))
+                    .expect("valid JSON");
+            assert_eq!(bad_report["ok"], false);
+            assert!(bad_report["error"]
+                .as_str()
+                .expect("error string")
+                .contains("trust root inválido"));
+        }
     }
 }

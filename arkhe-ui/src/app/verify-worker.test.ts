@@ -338,10 +338,14 @@ describe('verify-worker protocol', () => {
       error: null,
     };
 
+    const receivedOvbArgs: Array<{ bytes: Uint8Array; trustRootJson: string }> = [];
     const handler = createVerifyWorkerHandler({
       initWasm: async () => undefined,
       verifyAttestation: () => '{}',
-      verifyOvbBundle: () => JSON.stringify(rawRustOvbJson),
+      verifyOvbBundle: (bytes, trustRootJson) => {
+        receivedOvbArgs.push({ bytes, trustRootJson });
+        return JSON.stringify(rawRustOvbJson);
+      },
       tamperOvbReceiptByte: (bytes, index) => {
         const copy = new Uint8Array(bytes);
         if (copy.length > 0) {
@@ -352,8 +356,14 @@ describe('verify-worker protocol', () => {
       postMessage: (msg) => responses.push(msg),
     });
 
+    const sampleTrustRoot = '["aa"]';
     await handler({ type: 'init' });
-    await handler({ type: 'verify-ovb', id: 10, bundleBytes: new Uint8Array([1, 2, 3]) });
+    await handler({
+      type: 'verify-ovb',
+      id: 10,
+      bundleBytes: new Uint8Array([1, 2, 3]),
+      trustRootJson: sampleTrustRoot,
+    });
     await handler({
       type: 'tamper-ovb',
       id: 11,
@@ -361,6 +371,9 @@ describe('verify-worker protocol', () => {
       receiptIndex: 4,
     });
 
+    expect(receivedOvbArgs).toEqual([
+      { bytes: new Uint8Array([1, 2, 3]), trustRootJson: sampleTrustRoot },
+    ]);
     expect(responses[0]).toEqual({ type: 'ready' });
     expect(responses[1]).toEqual({
       type: 'ovb-result',
@@ -378,13 +391,14 @@ describe('verify-worker protocol', () => {
     fake.emitMessage({ type: 'ready' });
     const api = await apiPromise;
 
-    const verifyPromise = api.verifyOvbBundle(new Uint8Array([9, 8, 7]));
+    const verifyPromise = api.verifyOvbBundle(new Uint8Array([9, 8, 7]), sampleTrustRoot);
     const tamperPromise = api.tamperOvbReceiptByte(new Uint8Array([9, 8, 7]), 4);
 
     expect(fake.posted[1]).toEqual({
       type: 'verify-ovb',
       id: 1,
       bundleBytes: new Uint8Array([9, 8, 7]),
+      trustRootJson: sampleTrustRoot,
     });
     expect(fake.posted[2]).toEqual({
       type: 'tamper-ovb',

@@ -122,6 +122,7 @@ export type VerifyWorkerRequest =
       type: 'verify-ovb';
       id: number;
       bundleBytes: Uint8Array;
+      trustRootJson: string;
     }
   | {
       type: 'tamper-ovb';

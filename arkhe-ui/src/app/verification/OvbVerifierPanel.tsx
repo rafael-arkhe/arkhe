@@ -14,7 +14,8 @@ import {
 import { type ChangeEvent, type DragEvent, useCallback, useEffect, useRef, useState } from 'react';
 
 import type { MessageCatalog } from '../../i18n/types';
-import { DEMO_OVB_FILENAME, getDemoOvbBytes } from '../ovb-demo-fixture';
+import { DEMO_OVB_FILENAME, DEMO_OVB_TRUST_ROOT_JSON, getDemoOvbBytes } from '../ovb-demo-fixture';
+import { useOptionalTrustRoots } from '../TrustRootProvider';
 import type { OvbPhaseReport, OvbVerificationReport, VerifyApi } from '../verify-adapter';
 import type { WasmState } from './shared-ui';
 
@@ -53,10 +54,14 @@ function phaseDisplayLabel(
 
 export interface OvbVerifierPanelProps {
   wasm: WasmState;
+  trustRootJson?: string;
 }
 
-export function OvbVerifierPanel({ wasm }: OvbVerifierPanelProps) {
+export function OvbVerifierPanel({ wasm, trustRootJson }: OvbVerifierPanelProps) {
   const { catalog } = useLocale();
+  const trustRootContext = useOptionalTrustRoots();
+  const effectiveTrustRootJson =
+    trustRootJson ?? trustRootContext?.activeProfile.trustRootJson ?? DEMO_OVB_TRUST_ROOT_JSON;
   const catalogRef = useRef(catalog);
   catalogRef.current = catalog;
 
@@ -74,6 +79,11 @@ export function OvbVerifierPanel({ wasm }: OvbVerifierPanelProps) {
   const mountedRef = useRef(true);
   const ovbFileInputRef = useRef<HTMLInputElement | null>(null);
   const ovbVerifySeqRef = useRef(0);
+  const lastVerifiedRef = useRef<{
+    api: VerifyApi;
+    bytes: Uint8Array;
+    trustRootJson: string;
+  } | null>(null);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -82,32 +92,45 @@ export function OvbVerifierPanel({ wasm }: OvbVerifierPanelProps) {
     };
   }, []);
 
-  const runOvbVerification = useCallback((api: VerifyApi, bytes: Uint8Array) => {
-    if (typeof api.verifyOvbBundle !== 'function') return;
-    const seq = ++ovbVerifySeqRef.current;
-    setOvbVerifying(true);
-    setOvbError(null);
-    void api.verifyOvbBundle(bytes).then(
-      (report) => {
-        if (!mountedRef.current || ovbVerifySeqRef.current !== seq) return;
-        setOvbReport(report);
-        setOvbVerifying(false);
-      },
-      (error: unknown) => {
-        if (!mountedRef.current || ovbVerifySeqRef.current !== seq) return;
-        setOvbReport(null);
-        setOvbError(error instanceof Error ? error.message : String(error));
-        setOvbVerifying(false);
-      },
-    );
-  }, []);
+  const runOvbVerification = useCallback(
+    (api: VerifyApi, bytes: Uint8Array, activeTrustRootJson: string) => {
+      if (typeof api.verifyOvbBundle !== 'function') return;
+      const seq = ++ovbVerifySeqRef.current;
+      lastVerifiedRef.current = { api, bytes, trustRootJson: activeTrustRootJson };
+      setOvbVerifying(true);
+      setOvbError(null);
+      void api.verifyOvbBundle(bytes, activeTrustRootJson).then(
+        (report) => {
+          if (!mountedRef.current || ovbVerifySeqRef.current !== seq) return;
+          setOvbReport(report);
+          setOvbVerifying(false);
+        },
+        (error: unknown) => {
+          if (!mountedRef.current || ovbVerifySeqRef.current !== seq) return;
+          setOvbReport(null);
+          setOvbError(error instanceof Error ? error.message : String(error));
+          setOvbVerifying(false);
+        },
+      );
+    },
+    [],
+  );
 
-  // Auto-verify initial demo.ovb as soon as WASM worker is ready (100% offline)
+  // Auto-verify initial demo.ovb as soon as WASM worker is ready, and re-verify
+  // whenever the active trust root profile changes (100% offline).
   useEffect(() => {
-    if (wasm.kind === 'ready' && ovbReport === null && !ovbVerifying && ovbError === null) {
-      runOvbVerification(wasm.api, activeBundleBytes);
+    if (wasm.kind !== 'ready') return;
+    const prev = lastVerifiedRef.current;
+    if (
+      prev !== null &&
+      prev.api === wasm.api &&
+      prev.bytes === activeBundleBytes &&
+      prev.trustRootJson === effectiveTrustRootJson
+    ) {
+      return;
     }
-  }, [wasm, ovbReport, ovbVerifying, ovbError, activeBundleBytes, runOvbVerification]);
+    runOvbVerification(wasm.api, activeBundleBytes, effectiveTrustRootJson);
+  }, [wasm, activeBundleBytes, effectiveTrustRootJson, runOvbVerification]);
 
   const loadOvbFile = useCallback(
     async (file: File) => {
@@ -125,7 +148,7 @@ export function OvbVerifierPanel({ wasm }: OvbVerifierPanelProps) {
         setIsTampered(false);
         setOvbError(null);
         if (wasm.kind === 'ready') {
-          runOvbVerification(wasm.api, bytes);
+          runOvbVerification(wasm.api, bytes, effectiveTrustRootJson);
         }
       } catch (error: unknown) {
         if (!mountedRef.current) return;
@@ -134,7 +157,7 @@ export function OvbVerifierPanel({ wasm }: OvbVerifierPanelProps) {
         );
       }
     },
-    [wasm, runOvbVerification],
+    [wasm, effectiveTrustRootJson, runOvbVerification],
   );
 
   const onOvbInputChange = useCallback(
@@ -164,8 +187,8 @@ export function OvbVerifierPanel({ wasm }: OvbVerifierPanelProps) {
     if (wasm.kind !== 'ready' || ovbVerifying) return;
     setActiveBundleBytes(originalBundleBytes);
     setIsTampered(false);
-    runOvbVerification(wasm.api, originalBundleBytes);
-  }, [wasm, ovbVerifying, originalBundleBytes, runOvbVerification]);
+    runOvbVerification(wasm.api, originalBundleBytes, effectiveTrustRootJson);
+  }, [wasm, ovbVerifying, originalBundleBytes, effectiveTrustRootJson, runOvbVerification]);
 
   const onSimulateTamper = useCallback(() => {
     if (wasm.kind !== 'ready' || ovbVerifying) return;
@@ -182,9 +205,14 @@ export function OvbVerifierPanel({ wasm }: OvbVerifierPanelProps) {
           setOvbVerifying(false);
           return;
         }
+        lastVerifiedRef.current = {
+          api: wasm.api,
+          bytes: tamperedBytes,
+          trustRootJson: effectiveTrustRootJson,
+        };
         setActiveBundleBytes(tamperedBytes);
         setIsTampered(true);
-        return wasm.api.verifyOvbBundle(tamperedBytes).then((report) => {
+        return wasm.api.verifyOvbBundle(tamperedBytes, effectiveTrustRootJson).then((report) => {
           if (!mountedRef.current || ovbVerifySeqRef.current !== seq) return;
           setOvbReport(report);
           setOvbVerifying(false);
@@ -195,7 +223,7 @@ export function OvbVerifierPanel({ wasm }: OvbVerifierPanelProps) {
         setOvbError(error instanceof Error ? error.message : String(error));
         setOvbVerifying(false);
       });
-  }, [wasm, ovbVerifying, originalBundleBytes]);
+  }, [wasm, ovbVerifying, originalBundleBytes, effectiveTrustRootJson]);
 
   const targetReceipt =
     ovbReport?.receipts[TARGET_TAMPER_RECEIPT_INDEX] ?? ovbReport?.receipts[0] ?? null;

@@ -8,6 +8,8 @@
 use std::fs;
 use std::process::Command;
 
+use arkhe_verify::LocalMlDsa65Signer;
+
 fn arkhe_bin() -> &'static str {
     env!("CARGO_BIN_EXE_arkhe")
 }
@@ -97,6 +99,9 @@ fn verify_namespace_works_offline_and_localizes_info() {
 
     let dir = tempfile::tempdir().expect("tempdir");
     let ovb = dir.path().join("unified.ovb");
+    let trust_root = dir.path().join("unified-trust-root.json");
+    let pub_hex = LocalMlDsa65Signer::from_demo_seed(2026).public_key_hex();
+    fs::write(&trust_root, format!("[\"{pub_hex}\"]")).expect("write trust root");
     let export = Command::new(arkhe_bin())
         .args(["verify", "export-ovb", "--output", ovb.to_str().unwrap()])
         .env("ARKHE_LANG", "en-US")
@@ -106,7 +111,14 @@ fn verify_namespace_works_offline_and_localizes_info() {
     assert!(String::from_utf8_lossy(&export.stdout).contains("Exported .ovb bundle"));
 
     let verify = Command::new(arkhe_bin())
-        .args(["verify", "ovb", ovb.to_str().unwrap(), "--json"])
+        .args([
+            "verify",
+            "ovb",
+            ovb.to_str().unwrap(),
+            "--trust-root",
+            trust_root.to_str().unwrap(),
+            "--json",
+        ])
         .output()
         .expect("run arkhe verify ovb");
     assert_eq!(verify.status.code(), Some(0));
