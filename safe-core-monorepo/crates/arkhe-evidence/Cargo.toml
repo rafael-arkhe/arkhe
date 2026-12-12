@@ -7,6 +7,15 @@ description = "FI-011/FI-017 — hash-chained, tamper-evident evidence log (prev
 license.workspace = true
 repository.workspace = true
 
+[features]
+default = []
+ephemeral-dev = ["dep:tempfile"]
+test-in-process-chain = []
+
+[[bin]]
+name = "arkhe-evidential-daemon"
+path = "src/bin/arkhe-evidential-daemon.rs"
+
 [dependencies]
 arkhe-core = { path = "../arkhe-core", version = "0.1.0" }
 async-trait = { workspace = true }
@@ -15,11 +24,12 @@ fips204 = "0.4"
 hex = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-tempfile = { workspace = true }
-tokio = { workspace = true, features = ["sync", "net", "io-util", "fs", "rt", "macros"] }
+tempfile = { workspace = true, optional = true }
+tokio = { workspace = true, features = ["sync", "net", "io-util", "fs", "rt", "macros", "signal"] }
 thiserror = { workspace = true }
 
 [dev-dependencies]
+tempfile = { workspace = true }
 tokio = { workspace = true, features = ["full"] }
 
 [lints]

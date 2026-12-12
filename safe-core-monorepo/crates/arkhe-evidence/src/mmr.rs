@@ -93,11 +93,17 @@ impl Blake3Mmr {
         idx
     }
 
+    pub(crate) fn pop(&mut self) -> Option<[u8; BLAKE3_LEN]> {
+        self.leaf_hashes.pop()
+    }
+
     pub fn peaks_at(&self, size: u64) -> Vec<[u8; BLAKE3_LEN]> {
         let mut peaks = Vec::new();
         for (start, height) in mountain_ranges(size) {
             let len = 1usize << height;
-            peaks.push(perfect_tree_root(&self.leaf_hashes[start as usize..start as usize + len]));
+            peaks.push(perfect_tree_root(
+                &self.leaf_hashes[start as usize..start as usize + len],
+            ));
         }
         peaks
     }
@@ -124,7 +130,8 @@ impl Blake3Mmr {
 
         for (i, &(start, height)) in ranges.iter().enumerate() {
             let size = 1u64 << height;
-            let peak = perfect_tree_root(&self.leaf_hashes[start as usize..(start + size) as usize]);
+            let peak =
+                perfect_tree_root(&self.leaf_hashes[start as usize..(start + size) as usize]);
             peaks.push(peak);
             if leaf_index >= start && leaf_index < start + size {
                 mountain_idx = i;
@@ -134,9 +141,9 @@ impl Blake3Mmr {
         }
 
         let mountain_size = 1usize << mountain_height;
-        let mut level =
-            self.leaf_hashes[mountain_start as usize..mountain_start as usize + mountain_size]
-                .to_vec();
+        let mut level = self.leaf_hashes
+            [mountain_start as usize..mountain_start as usize + mountain_size]
+            .to_vec();
         let mut pos = (leaf_index - mountain_start) as usize;
         let mut proof =
             Vec::with_capacity(((mountain_height as usize) + peaks.len().saturating_sub(1)) * 32);
@@ -161,7 +168,11 @@ impl Blake3Mmr {
         Some(proof)
     }
 
-    pub fn consistency_proof(&self, first_size: u64, second_size: u64) -> Option<MmrConsistencyProof> {
+    pub fn consistency_proof(
+        &self,
+        first_size: u64,
+        second_size: u64,
+    ) -> Option<MmrConsistencyProof> {
         if first_size > second_size || second_size > self.len() {
             return None;
         }
@@ -214,9 +225,8 @@ impl Blake3Mmr {
             let mut cursor = first_size;
             while cursor < new_end {
                 let step = 1u64 << cursor.trailing_zeros();
-                let right = perfect_tree_root(
-                    &self.leaf_hashes[cursor as usize..(cursor + step) as usize],
-                );
+                let right =
+                    perfect_tree_root(&self.leaf_hashes[cursor as usize..(cursor + step) as usize]);
                 right_siblings_hex.push(hex::encode(right));
                 cursor += step;
             }
@@ -339,7 +349,9 @@ pub fn verify_mmr_consistency(
         }
     }
 
-    if old_idx != old_ranges.len() || right_siblings.next().is_some() || new_only_peaks.next().is_some()
+    if old_idx != old_ranges.len()
+        || right_siblings.next().is_some()
+        || new_only_peaks.next().is_some()
     {
         return false;
     }

@@ -14,7 +14,7 @@ use crate::session::SessionHistory;
 use arkhe_core::{
     AgentMemory, ArkheResult, MemoryEntry, MemoryLayer, SafetyVerdict, SafetyVerifier,
 };
-use arkhe_evidence::EvidenceChain;
+use arkhe_evidence::{EvidentialClient, UnixEvidentialClient};
 use arkhe_geometric_verifier::{
     memory_graph::{self, MemoryEdge, MemoryGraphError, MemoryNode},
     provenance_graph::{self, ProvenanceEdge, ProvenanceError, ProvenanceNode},
@@ -75,7 +75,8 @@ where
     M: AgentMemory,
     I: InferenceEngine,
 {
-    /// Cria um novo coordenador conectado a um daemon evidencial isolado (`I-WG-01`).
+    /// Cria um novo coordenador conectado ao daemon evidencial externo
+    /// configurado via `ARKHE_EVIDENTIAL_SOCKET` em modo fail-closed (`I-WG-01`).
     pub fn new(
         safety: Arc<V>,
         memory: Arc<M>,
@@ -84,8 +85,7 @@ where
         session_id: &str,
         system_prompt: &str,
     ) -> Self {
-        let evidence = spawn_ephemeral_isolated_client()
-            .unwrap_or_else(|e| Arc::new(FailClosedClient::new(e.to_string())));
+        let evidence = UnixEvidentialClient::from_env();
         Self::with_evidential_client(
             safety,
             memory,
@@ -252,7 +252,10 @@ where
             .map_err(|e| arkhe_core::ArkheError::Internal(e.to_string()))?;
         self.evidence
             .append(artifact.canonical_bytes, now.timestamp() as u64)
-            .await;
+            .await
+            .map_err(|e| {
+                arkhe_core::ArkheError::Internal(format!("evidential log failed closed: {e}"))
+            })?;
         let geometric_ms = phase_start.elapsed().as_millis() as u64;
 
         // 4. Armazenar na memória
@@ -403,7 +406,14 @@ where
     pub async fn provenance_graph(
         &self,
     ) -> Result<TypedGraph<ProvenanceNode, ProvenanceEdge>, ProvenanceError> {
-        provenance_graph::build_from_chain(&self.evidence).await
+        let records =
+            self.evidence
+                .all_records()
+                .await
+                .map_err(|e| ProvenanceError::BrokenChain {
+                    reason: e.to_string(),
+                })?;
+        provenance_graph::build_from_records(&records)
     }
 
     /// Builds the memory graph (FI-124) over the working/episodic key

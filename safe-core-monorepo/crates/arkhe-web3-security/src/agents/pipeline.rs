@@ -92,13 +92,19 @@ impl AuditPipeline {
         Ok(AuditReport { verdicts, gaps })
     }
 
-    async fn record(&self, invariant_id: InvariantId, verdict: InvariantVerdict) {
+    async fn record(
+        &self,
+        invariant_id: InvariantId,
+        verdict: InvariantVerdict,
+    ) -> Result<(), AuditError> {
         self.evidence_bus
             .store(AuditEvidence {
                 invariant_id,
                 verdict,
             })
-            .await;
+            .await
+            .map_err(|e| AuditError::EvidentialLogFailed(e.to_string()))?;
+        Ok(())
     }
 
     pub async fn evidence(&self) -> Vec<AuditEvidence> {
@@ -141,7 +147,8 @@ mod tests {
 
     #[tokio::test]
     async fn clean_input_produces_holding_verdicts_and_records_evidence() {
-        let pipeline = AuditPipeline::new();
+        let client = arkhe_evidence::spawn_ephemeral_isolated_client().expect("ephemeral client");
+        let pipeline = AuditPipeline::with_evidence_bus(EvidenceBus::with_client(client));
         let report = pipeline.run(&sample_input()).await.unwrap();
 
         assert!(report.all_hold());
@@ -170,7 +177,8 @@ mod tests {
             },
         ];
 
-        let pipeline = AuditPipeline::new();
+        let client = arkhe_evidence::spawn_ephemeral_isolated_client().expect("ephemeral client");
+        let pipeline = AuditPipeline::with_evidence_bus(EvidenceBus::with_client(client));
         let report = pipeline.run(&input).await.unwrap();
         assert!(!report.all_hold());
     }
