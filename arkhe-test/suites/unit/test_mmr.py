@@ -3,7 +3,6 @@ import os
 import warnings
 
 import pytest
-
 from core.mmr import (
     LEGACY_SHA256_PROFILE,
     LEGACY_SHA256_REMOVAL_DATE,
@@ -101,13 +100,13 @@ def test_mmr_v2_golden_vectors_full_parity():
     for v in neg_vecs:
         inp = v["input"]
         if inp["kind"] == "inclusion":
-            assert not verify_inclusion_proof(
-                inp["leaf_hex"], inp, inp["expected_root_hex"]
-            ), v["id"]
+            assert not verify_inclusion_proof(inp["leaf_hex"], inp, inp["expected_root_hex"]), v[
+                "id"
+            ]
         else:
-            assert not verify_consistency_proof(
-                inp["old_root_hex"], inp["new_root_hex"], inp
-            ), v["id"]
+            assert not verify_consistency_proof(inp["old_root_hex"], inp["new_root_hex"], inp), v[
+                "id"
+            ]
 
 
 def test_mmr_default_rejects_v1_and_missing_profile():
@@ -135,9 +134,25 @@ def test_mmr_default_rejects_v1_and_missing_profile():
     assert not verify_inclusion_proof("00" * 31 + "01", root_v1_proof, root)
 
 
+def test_mmr_golden_vector_peaks():
+    with open("vectors/mmr/golden_mmr.json") as f:
+        vec = json.load(f)
+    assert vec["profile"] == PROFILE_V2
+    mmr = MerkleMountainRange(vec["leaves"])
+    assert mmr.get_root() == vec["root"]
+    assert mmr.get_peaks() == vec["peaks"]
+
+
 def test_mmr_legacy_sha256_opt_in_with_deprecation_warning():
     with open("vectors/mmr/golden_mmr.json") as f:
         vec = json.load(f)
+
+    # Historical SHA-256 peaks and root for the 5 leaves in golden_mmr.json
+    legacy_expected_peaks = [
+        "66f5af81486a4bcc19620951d226b2cc4a7d70de8ed6b0f6097f837eda7af09e",
+        "73a4c951407bf5efc6af875e9a418a217ddc47340bdd81af90974a4fd0a2e79c",
+    ]
+    legacy_expected_root = "daccd06d38abbc3cc17244944283692797af6b8bf1b847de8cbde9aee6013718"
 
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
@@ -146,8 +161,8 @@ def test_mmr_legacy_sha256_opt_in_with_deprecation_warning():
             profile=LEGACY_SHA256_PROFILE,
             allow_legacy_sha256=True,
         )
-        assert mmr.get_root() == vec["root"]
-        assert mmr.get_peaks() == vec["peaks"]
+        assert mmr.get_root() == legacy_expected_root
+        assert mmr.get_peaks() == legacy_expected_peaks
 
     dep_warnings = [w for w in caught if issubclass(w.category, DeprecationWarning)]
     assert len(dep_warnings) >= 1
@@ -172,7 +187,9 @@ def test_mmr_consistency_check():
 
 def test_cross_repo_golden_vectors_if_present():
     cross_repo_path = os.path.abspath(
-        os.path.join(os.path.dirname(__file__), "../../../../quadratic-agi/tests/golden_vectors.json")
+        os.path.join(
+            os.path.dirname(__file__), "../../../../quadratic-agi/tests/golden_vectors.json"
+        )
     )
     if not os.path.exists(cross_repo_path):
         pytest.skip("quadratic-agi sibling checkout not present")

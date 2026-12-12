@@ -9,15 +9,268 @@
 //! [`MissionSafetyKernel::enforce_coma`] always records the failing cycle
 //! before forcing `Coma`.
 
-use std::net::SocketAddr;
+use std::fmt;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use arkhe_recurrency::ArousalRegime;
-use axum::{routing::post, Json, Router};
+use axum::{
+    extract::Request,
+    http::{header, HeaderMap, StatusCode},
+    middleware::{self, Next},
+    response::IntoResponse,
+    routing::post,
+    Json, Router,
+};
+use subtle::ConstantTimeEq;
 
 use crate::daemon::{TemporalRecord, TemporalStateDaemon};
 use crate::error::RecurrencyError;
 use crate::perception::Perception;
+
+/// Default connect timeout for outbound iGuard webhook requests.
+const DEFAULT_WEBHOOK_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+/// Default total request timeout for outbound iGuard webhook requests.
+const DEFAULT_WEBHOOK_REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Configuration for iGuard webhook authentication and outbound SSRF protection.
+///
+/// By default, outbound webhook delivery only permits `https://` URLs resolving
+/// to public, non-reserved IP addresses and attaches `Authorization: Bearer <secret>`.
+/// Local loopback testing can explicitly allowlist loopback hosts (such as
+/// `"127.0.0.1"`, `"::1"`, or `"localhost"`) via
+/// [`IguardWebhookConfig::with_loopback_allowlist`].
+#[derive(Clone)]
+pub struct IguardWebhookConfig {
+    shared_secret: String,
+    allowed_loopback_hosts: Vec<String>,
+    connect_timeout: Duration,
+    request_timeout: Duration,
+}
+
+impl fmt::Debug for IguardWebhookConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("IguardWebhookConfig")
+            .field("shared_secret", &"[REDACTED]")
+            .field("allowed_loopback_hosts", &self.allowed_loopback_hosts)
+            .field("connect_timeout", &self.connect_timeout)
+            .field("request_timeout", &self.request_timeout)
+            .finish()
+    }
+}
+
+impl IguardWebhookConfig {
+    /// Build a webhook configuration with a required non-empty shared secret.
+    pub fn new(shared_secret: impl Into<String>) -> Result<Self, RecurrencyError> {
+        let shared_secret = shared_secret.into();
+        if shared_secret.trim().is_empty() {
+            return Err(RecurrencyError::Transport(
+                "iGuard webhook shared secret must not be empty".into(),
+            ));
+        }
+        Ok(Self {
+            shared_secret,
+            allowed_loopback_hosts: Vec::new(),
+            connect_timeout: DEFAULT_WEBHOOK_CONNECT_TIMEOUT,
+            request_timeout: DEFAULT_WEBHOOK_REQUEST_TIMEOUT,
+        })
+    }
+
+    /// Allow `http://` and loopback IP resolution for the explicitly listed
+    /// loopback hosts (e.g. `"127.0.0.1"`, `"::1"`, `"localhost"`).
+    ///
+    /// Even when a host is listed here, every resolved IP address must still be
+    /// a loopback address; private RFC1918, link-local, metadata, and ULA
+    /// addresses remain blocked.
+    pub fn with_loopback_allowlist(
+        mut self,
+        hosts: impl IntoIterator<Item = impl Into<String>>,
+    ) -> Self {
+        self.allowed_loopback_hosts = hosts
+            .into_iter()
+            .map(|h| normalize_host(&h.into()))
+            .filter(|h| !h.is_empty())
+            .collect();
+        self
+    }
+
+    /// Override the default connect and request timeouts (both must be non-zero).
+    pub fn with_timeouts(
+        mut self,
+        connect_timeout: Duration,
+        request_timeout: Duration,
+    ) -> Result<Self, RecurrencyError> {
+        if connect_timeout.is_zero() || request_timeout.is_zero() {
+            return Err(RecurrencyError::Transport(
+                "iGuard webhook timeouts must be greater than zero".into(),
+            ));
+        }
+        self.connect_timeout = connect_timeout;
+        self.request_timeout = request_timeout;
+        Ok(self)
+    }
+
+    fn is_allowlisted_loopback_host(&self, normalized_host: &str) -> bool {
+        self.allowed_loopback_hosts
+            .iter()
+            .any(|allowed| allowed == normalized_host)
+    }
+}
+
+fn normalize_host(host: &str) -> String {
+    host.trim()
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .to_ascii_lowercase()
+}
+
+fn verify_bearer_header(headers: &HeaderMap, expected_secret: &str) -> bool {
+    let Some(raw) = headers.get(header::AUTHORIZATION) else {
+        return false;
+    };
+    let Ok(value) = raw.to_str() else {
+        return false;
+    };
+    let Some(token) = value.strip_prefix("Bearer ") else {
+        return false;
+    };
+    !token.is_empty() && bool::from(token.as_bytes().ct_eq(expected_secret.as_bytes()))
+}
+
+fn is_loopback_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => v4.is_loopback(),
+        IpAddr::V6(v6) => {
+            v6.is_loopback() || v6.to_ipv4_mapped().is_some_and(|v4| v4.is_loopback())
+        }
+    }
+}
+
+fn is_blocked_ipv4(v4: Ipv4Addr, allow_loopback: bool) -> bool {
+    if v4.is_loopback() {
+        return !allow_loopback;
+    }
+    let octets = v4.octets();
+    let is_cgnat = octets[0] == 100 && (octets[1] & 0b1100_0000) == 64;
+    let is_this_network = octets[0] == 0;
+    let is_benchmarking = octets[0] == 198 && (octets[1] == 18 || octets[1] == 19);
+    let is_reserved_future = octets[0] >= 240;
+
+    v4.is_private()
+        || v4.is_link_local()
+        || v4.is_unspecified()
+        || v4.is_broadcast()
+        || v4.is_multicast()
+        || v4.is_documentation()
+        || is_cgnat
+        || is_this_network
+        || is_benchmarking
+        || is_reserved_future
+}
+
+fn is_blocked_ipv6(v6: Ipv6Addr, allow_loopback: bool) -> bool {
+    if let Some(v4) = v6.to_ipv4_mapped() {
+        return is_blocked_ipv4(v4, allow_loopback);
+    }
+    if v6.is_loopback() {
+        return !allow_loopback;
+    }
+    let segments = v6.segments();
+    let is_ula = (segments[0] & 0xfe00) == 0xfc00;
+    let is_link_local = (segments[0] & 0xffc0) == 0xfe80;
+    let is_site_local = (segments[0] & 0xffc0) == 0xfec0;
+    let is_ipv4_compatible = segments[0..6] == [0, 0, 0, 0, 0, 0];
+
+    v6.is_unspecified()
+        || v6.is_multicast()
+        || is_ula
+        || is_link_local
+        || is_site_local
+        || is_ipv4_compatible
+}
+
+fn is_blocked_ip(ip: IpAddr, allow_loopback: bool) -> bool {
+    match ip {
+        IpAddr::V4(v4) => is_blocked_ipv4(v4, allow_loopback),
+        IpAddr::V6(v6) => is_blocked_ipv6(v6, allow_loopback),
+    }
+}
+
+async fn validate_and_resolve_webhook_url(
+    url: &str,
+    config: &IguardWebhookConfig,
+) -> Result<(reqwest::Url, Option<(String, Vec<SocketAddr>)>), RecurrencyError> {
+    let parsed = reqwest::Url::parse(url)
+        .map_err(|e| RecurrencyError::Transport(format!("invalid webhook URL: {e}")))?;
+
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err(RecurrencyError::Transport(
+            "webhook URL must not contain embedded credentials".into(),
+        ));
+    }
+
+    let raw_host = parsed
+        .host_str()
+        .ok_or_else(|| RecurrencyError::Transport("webhook URL is missing a host".into()))?;
+    let normalized_host = normalize_host(raw_host);
+    let allowlisted_loopback = config.is_allowlisted_loopback_host(&normalized_host);
+
+    match parsed.scheme() {
+        "https" => {}
+        "http" if allowlisted_loopback => {}
+        scheme => {
+            return Err(RecurrencyError::Transport(format!(
+                "blocked webhook URL scheme '{scheme}'"
+            )));
+        }
+    }
+
+    let port = parsed
+        .port_or_known_default()
+        .ok_or_else(|| RecurrencyError::Transport("webhook URL is missing a port".into()))?;
+
+    if let Ok(ip) = normalized_host.parse::<IpAddr>() {
+        if is_blocked_ip(ip, allowlisted_loopback) {
+            return Err(RecurrencyError::Transport(format!(
+                "blocked webhook target IP {ip}"
+            )));
+        }
+        if parsed.scheme() == "http" && !is_loopback_ip(ip) {
+            return Err(RecurrencyError::Transport(format!(
+                "plaintext http webhook is only permitted for loopback targets, got {ip}"
+            )));
+        }
+        return Ok((parsed, None));
+    }
+
+    let resolved: Vec<SocketAddr> = tokio::net::lookup_host((normalized_host.as_str(), port))
+        .await
+        .map_err(|e| RecurrencyError::Transport(format!("failed to resolve webhook host: {e}")))?
+        .collect();
+
+    if resolved.is_empty() {
+        return Err(RecurrencyError::Transport(format!(
+            "webhook host '{normalized_host}' resolved to no addresses"
+        )));
+    }
+
+    for addr in &resolved {
+        let ip = addr.ip();
+        if is_blocked_ip(ip, allowlisted_loopback) {
+            return Err(RecurrencyError::Transport(format!(
+                "blocked webhook resolved IP {ip} for host '{normalized_host}'"
+            )));
+        }
+        if parsed.scheme() == "http" && !is_loopback_ip(ip) {
+            return Err(RecurrencyError::Transport(format!(
+                "plaintext http webhook is only permitted for loopback targets, got {ip}"
+            )));
+        }
+    }
+
+    Ok((parsed, Some((normalized_host, resolved))))
+}
 
 /// Alert raised by the iGuard webhook protocol.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -156,19 +409,54 @@ impl MissionSafetyKernel {
         record
     }
 
-    /// Deliver an alert to an iGuard webhook endpoint over HTTP.
+    /// Deliver an alert to an authenticated iGuard webhook endpoint over HTTP(S).
+    ///
+    /// Validates the URL scheme and resolved IP addresses against SSRF blocklists,
+    /// pins resolved addresses to prevent DNS rebinding, disables HTTP redirects,
+    /// enforces bounded connect/request timeouts, and attaches
+    /// `Authorization: Bearer <secret>`.
     pub async fn notify_webhook(
         &self,
         url: &str,
         alert: IguardAlert,
+        config: &IguardWebhookConfig,
     ) -> Result<IguardResponse, RecurrencyError> {
-        let client = reqwest::Client::new();
+        if config.shared_secret.trim().is_empty() {
+            return Err(RecurrencyError::Transport(
+                "iGuard webhook shared secret must not be empty".into(),
+            ));
+        }
+
+        let (validated_url, pinned_dns) = validate_and_resolve_webhook_url(url, config).await?;
+
+        let mut builder = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(config.connect_timeout)
+            .timeout(config.request_timeout);
+
+        if let Some((host, addrs)) = pinned_dns {
+            builder = builder.resolve_to_addrs(&host, &addrs);
+        }
+
+        let client = builder
+            .build()
+            .map_err(|e| RecurrencyError::Transport(e.to_string()))?;
+
         let response = client
-            .post(url)
+            .post(validated_url)
+            .bearer_auth(&config.shared_secret)
             .json(&alert)
             .send()
             .await
             .map_err(|e| RecurrencyError::Transport(e.to_string()))?;
+
+        if !response.status().is_success() {
+            return Err(RecurrencyError::Transport(format!(
+                "webhook returned HTTP {}",
+                response.status()
+            )));
+        }
+
         response
             .json::<IguardResponse>()
             .await
@@ -178,9 +466,10 @@ impl MissionSafetyKernel {
 
 /// Axum-based iGuard webhook endpoint.
 ///
-/// Serves `POST /iguard`, storing the most recent alert and answering with an
-/// [`IguardResponse`]. The listener itself never changes the regime — the
-/// decision stays in the kernel.
+/// Serves `POST /iguard`, authenticating `Authorization: Bearer <secret>` in
+/// constant time before parsing the payload, storing the most recent alert, and
+/// answering with an [`IguardResponse`]. The listener itself never changes the
+/// regime — the decision stays in the kernel.
 pub struct IguardWebhookListener {
     addr: SocketAddr,
     last: Arc<Mutex<Option<IguardAlert>>>,
@@ -188,24 +477,52 @@ pub struct IguardWebhookListener {
 }
 
 impl IguardWebhookListener {
-    /// Bind and spawn the endpoint on the given address.
-    pub async fn bind(addr: SocketAddr) -> Result<Self, RecurrencyError> {
+    /// Bind and spawn the authenticated endpoint on the given address.
+    pub async fn bind(
+        addr: SocketAddr,
+        config: IguardWebhookConfig,
+    ) -> Result<Self, RecurrencyError> {
+        if config.shared_secret.trim().is_empty() {
+            return Err(RecurrencyError::Transport(
+                "iGuard webhook shared secret must not be empty".into(),
+            ));
+        }
+
+        let expected_secret = Arc::new(config.shared_secret);
         let last: Arc<Mutex<Option<IguardAlert>>> = Arc::new(Mutex::new(None));
         let state = last.clone();
-        let app = Router::new().route(
-            "/iguard",
-            post(move |Json(alert): Json<IguardAlert>| {
-                let state = state.clone();
+
+        let app = Router::new()
+            .route(
+                "/iguard",
+                post(move |Json(alert): Json<IguardAlert>| {
+                    let state = state.clone();
+                    async move {
+                        match state.lock() {
+                            Ok(mut guard) => *guard = Some(alert),
+                            Err(poisoned) => {
+                                tracing::error!("iguard listener mutex poisoned; recovering");
+                                *poisoned.into_inner() = Some(alert);
+                            }
+                        }
+                        Json(IguardResponse {
+                            accepted: true,
+                            confidence: 1.0,
+                            regime: ArousalRegime::Coma,
+                        })
+                    }
+                }),
+            )
+            .route_layer(middleware::from_fn(move |req: Request, next: Next| {
+                let expected = expected_secret.clone();
                 async move {
-                    *state.lock().expect("iguard mutex") = Some(alert);
-                    Json(IguardResponse {
-                        accepted: true,
-                        confidence: 1.0,
-                        regime: ArousalRegime::Coma,
-                    })
+                    if !verify_bearer_header(req.headers(), &expected) {
+                        return StatusCode::UNAUTHORIZED.into_response();
+                    }
+                    next.run(req).await
                 }
-            }),
-        );
+            }));
+
         let listener = tokio::net::TcpListener::bind(addr).await?;
         let addr = listener.local_addr()?;
         let handle = tokio::spawn(async move {
@@ -221,7 +538,13 @@ impl IguardWebhookListener {
 
     /// The most recently received alert, if any.
     pub fn last_alert(&self) -> Option<IguardAlert> {
-        self.last.lock().expect("iguard mutex").clone()
+        match self.last.lock() {
+            Ok(guard) => guard.clone(),
+            Err(poisoned) => {
+                tracing::error!("iguard listener mutex poisoned; recovering");
+                poisoned.into_inner().clone()
+            }
+        }
     }
 }
 
@@ -283,23 +606,188 @@ mod tests {
         assert!(integrity.open_loops >= 1);
     }
 
-    #[tokio::test]
-    async fn webhook_receives_the_alert() {
-        let listener = IguardWebhookListener::bind("127.0.0.1:0".parse().unwrap())
-            .await
-            .expect("bind");
-        let d = Arc::new(TemporalStateDaemon::new(ArousalRegime::Alert));
-        let k = MissionSafetyKernel::new(d);
-        let alert = IguardAlert {
+    fn sample_alert() -> IguardAlert {
+        IguardAlert {
             level: "IMMEDIATE".into(),
             message: "hostile perception".into(),
             confidence: 0.1,
             action_id: "probe".into(),
             regime: ArousalRegime::Coma,
-        };
+        }
+    }
+
+    fn loopback_config(secret: &str) -> IguardWebhookConfig {
+        IguardWebhookConfig::new(secret)
+            .expect("valid secret")
+            .with_loopback_allowlist(["127.0.0.1"])
+    }
+
+    #[test]
+    fn empty_secret_is_rejected() {
+        assert!(matches!(
+            IguardWebhookConfig::new(""),
+            Err(RecurrencyError::Transport(_))
+        ));
+        assert!(matches!(
+            IguardWebhookConfig::new("   "),
+            Err(RecurrencyError::Transport(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn webhook_receives_the_alert() {
+        let config = loopback_config("test-iguard-secret");
+        let listener = IguardWebhookListener::bind("127.0.0.1:0".parse().unwrap(), config.clone())
+            .await
+            .expect("bind");
+        let d = Arc::new(TemporalStateDaemon::new(ArousalRegime::Alert));
+        let k = MissionSafetyKernel::new(d);
+        let alert = sample_alert();
         let url = format!("http://{}/iguard", listener.addr());
-        let resp = k.notify_webhook(&url, alert.clone()).await.expect("notify");
+        let resp = k
+            .notify_webhook(&url, alert, &config)
+            .await
+            .expect("notify");
         assert!(resp.accepted);
         assert_eq!(listener.last_alert().expect("received").action_id, "probe");
+    }
+
+    #[tokio::test]
+    async fn webhook_rejects_missing_or_wrong_credentials_with_401() {
+        let server_config = loopback_config("correct-secret");
+        let listener = IguardWebhookListener::bind("127.0.0.1:0".parse().unwrap(), server_config)
+            .await
+            .expect("bind");
+        let url = format!("http://{}/iguard", listener.addr());
+        let client = reqwest::Client::new();
+
+        // Missing Authorization header (even with malformed JSON -> auth runs before JSON parsing).
+        let missing = client
+            .post(&url)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body("{not-valid-json")
+            .send()
+            .await
+            .expect("send missing auth");
+        assert_eq!(missing.status(), StatusCode::UNAUTHORIZED);
+        assert!(listener.last_alert().is_none());
+
+        // Wrong Bearer token.
+        let wrong = client
+            .post(&url)
+            .bearer_auth("wrong-secret")
+            .json(&sample_alert())
+            .send()
+            .await
+            .expect("send wrong auth");
+        assert_eq!(wrong.status(), StatusCode::UNAUTHORIZED);
+        assert!(listener.last_alert().is_none());
+
+        // Non-Bearer Authorization scheme.
+        let wrong_scheme = client
+            .post(&url)
+            .header(header::AUTHORIZATION, "Basic dXNlcjpwYXNz")
+            .json(&sample_alert())
+            .send()
+            .await
+            .expect("send wrong scheme");
+        assert_eq!(wrong_scheme.status(), StatusCode::UNAUTHORIZED);
+        assert!(listener.last_alert().is_none());
+
+        // notify_webhook with wrong secret surfaces RecurrencyError::Transport.
+        let d = Arc::new(TemporalStateDaemon::new(ArousalRegime::Alert));
+        let k = MissionSafetyKernel::new(d);
+        let wrong_config = loopback_config("wrong-secret");
+        let err = k
+            .notify_webhook(&url, sample_alert(), &wrong_config)
+            .await
+            .expect_err("wrong secret must fail");
+        assert!(matches!(err, RecurrencyError::Transport(msg) if msg.contains("401")));
+        assert!(listener.last_alert().is_none());
+    }
+
+    #[tokio::test]
+    async fn notify_webhook_blocks_disallowed_schemes_and_private_ips() {
+        let d = Arc::new(TemporalStateDaemon::new(ArousalRegime::Alert));
+        let k = MissionSafetyKernel::new(d);
+        let strict_config = IguardWebhookConfig::new("test-secret").expect("valid secret");
+
+        let blocked_urls = [
+            "http://example.com/iguard",
+            "file:///etc/passwd",
+            "ftp://example.com/iguard",
+            "https://user:pass@example.com/iguard",
+            "https://127.0.0.1/iguard",
+            "http://127.0.0.1:8080/iguard",
+            "https://[::1]/iguard",
+            "https://169.254.169.254/latest/meta-data/",
+            "https://[fe80::1]/iguard",
+            "https://10.0.0.1/iguard",
+            "https://172.16.0.1/iguard",
+            "https://192.168.1.1/iguard",
+            "https://[fc00::1]/iguard",
+            "https://[fd12:3456::1]/iguard",
+            "https://0.0.0.0/iguard",
+            "https://[::]/iguard",
+            "https://[::ffff:169.254.169.254]/iguard",
+            "https://[::ffff:127.0.0.1]/iguard",
+        ];
+
+        for url in blocked_urls {
+            let err = k
+                .notify_webhook(url, sample_alert(), &strict_config)
+                .await
+                .unwrap_err();
+            assert!(
+                matches!(err, RecurrencyError::Transport(_)),
+                "expected Transport error for {url}, got {err:?}"
+            );
+        }
+
+        // Even with a loopback allowlist, non-loopback private/metadata targets remain blocked.
+        let allowlisted = IguardWebhookConfig::new("test-secret")
+            .expect("valid secret")
+            .with_loopback_allowlist(["127.0.0.1", "169.254.169.254"]);
+        let err = k
+            .notify_webhook(
+                "http://169.254.169.254/latest/meta-data/",
+                sample_alert(),
+                &allowlisted,
+            )
+            .await
+            .expect_err("metadata IP must remain blocked even if added to loopback allowlist");
+        assert!(matches!(err, RecurrencyError::Transport(_)));
+    }
+
+    #[tokio::test]
+    async fn notify_webhook_does_not_follow_redirects() {
+        let redirect_app = Router::new().route(
+            "/redirect",
+            post(|| async {
+                (
+                    StatusCode::FOUND,
+                    [(header::LOCATION, "https://example.com")],
+                )
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind redirect server");
+        let addr = listener.local_addr().expect("local addr");
+        let handle = tokio::spawn(async move {
+            let _ = axum::serve(listener, redirect_app).await;
+        });
+
+        let d = Arc::new(TemporalStateDaemon::new(ArousalRegime::Alert));
+        let k = MissionSafetyKernel::new(d);
+        let config = loopback_config("test-secret");
+        let url = format!("http://{addr}/redirect");
+        let err = k
+            .notify_webhook(&url, sample_alert(), &config)
+            .await
+            .expect_err("redirect must not be followed");
+        assert!(matches!(err, RecurrencyError::Transport(msg) if msg.contains("302")));
+
+        handle.abort();
     }
 }

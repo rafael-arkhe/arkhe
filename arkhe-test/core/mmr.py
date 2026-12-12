@@ -24,6 +24,7 @@ except ImportError:
     _blake3_ext = None
 
 PROFILE_V2 = "AKG-MMR-v2"
+PROFILE_ID = PROFILE_V2
 LEGACY_SHA256_PROFILE = "LEGACY-SHA256"
 LEGACY_SHA256_REMOVAL_DATE = "2027-06-30"
 
@@ -187,9 +188,7 @@ def empty_root(profile: str = PROFILE_V2, *, allow_legacy_sha256: bool = False) 
     return hashlib.sha256(b"EMPTY_MMR").hexdigest()
 
 
-def hash_leaf(
-    data: bytes, profile: str = PROFILE_V2, *, allow_legacy_sha256: bool = False
-) -> str:
+def hash_leaf(data: bytes, profile: str = PROFILE_V2, *, allow_legacy_sha256: bool = False) -> str:
     _validate_profile(profile, allow_legacy_sha256=allow_legacy_sha256)
     if profile == PROFILE_V2:
         return blake3_hex(DOMAIN_LEAF + data)
@@ -371,9 +370,7 @@ class MerkleMountainRange:
                 profile=LEGACY_SHA256_PROFILE,
                 allow_legacy_sha256=True,
             )
-        return hashlib.sha256(
-            bytes.fromhex(bag) + len(self.leaves).to_bytes(8, "big")
-        ).hexdigest()
+        return hashlib.sha256(bytes.fromhex(bag) + len(self.leaves).to_bytes(8, "big")).hexdigest()
 
     def generate_inclusion_proof(self, leaf_index: int) -> Dict[str, Any]:
         if self.profile != PROFILE_V2:
@@ -431,7 +428,9 @@ class MerkleMountainRange:
             raise ValueError("Consistency proof generation is only supported for AKG-MMR-v2")
         new_size = len(self.leaves)
         if old_size < 0 or old_size > new_size:
-            raise ValueError(f"Invalid consistency range: old_size ({old_size}) > new_size ({new_size})")
+            raise ValueError(
+                f"Invalid consistency range: old_size ({old_size}) > new_size ({new_size})"
+            )
         if old_size == 0 or old_size == new_size:
             return {
                 "profile": PROFILE_V2,
@@ -513,9 +512,7 @@ class MerkleMountainRange:
         )
 
 
-def verify_inclusion_proof(
-    leaf_hex: str, proof: Dict[str, Any], expected_root_hex: str
-) -> bool:
+def verify_inclusion_proof(leaf_hex: str, proof: Dict[str, Any], expected_root_hex: str) -> bool:
     """Strictly verifies an `AKG-MMR-v2` inclusion proof without raising on untrusted input."""
     if not isinstance(proof, dict):
         return False
@@ -595,9 +592,7 @@ def verify_inclusion_proof(
     return recomputed == expected_root_hex.lower()
 
 
-def verify_consistency_proof(
-    old_root_hex: str, new_root_hex: str, proof: Dict[str, Any]
-) -> bool:
+def verify_consistency_proof(old_root_hex: str, new_root_hex: str, proof: Dict[str, Any]) -> bool:
     """Strictly verifies an `AKG-MMR-v2` M-to-N consistency proof without raising."""
     if not isinstance(proof, dict):
         return False
