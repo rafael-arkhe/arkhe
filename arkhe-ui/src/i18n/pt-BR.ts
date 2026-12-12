@@ -9,6 +9,7 @@
 import type { MessageCatalog } from './types';
 
 export const PT_BR: MessageCatalog = {
+  documentTitle: 'Arkhe — Verificação de atestações',
   shell: {
     brand: 'ARKHE // OS',
     modeToggle: {
@@ -265,6 +266,7 @@ export const PT_BR: MessageCatalog = {
       reloadButton: 'Recarregar aplicativo',
     },
     ovb: {
+      skipToMain: 'Pular para o conteúdo principal',
       navAriaLabel: 'Modos de verificação',
       topbarShieldTitle: 'Verificação criptográfica offline',
       navVerifier: 'Verificador Offline',

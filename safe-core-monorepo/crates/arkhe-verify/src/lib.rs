@@ -105,8 +105,9 @@ pub use calibration::{CalibratedDecision, CalibrationError, CalibrationMetadata,
 pub use error::RekorError;
 pub use facade::{
     attestation_subject, tamper_ovb_receipt_byte, verify_attestation, verify_blake3,
-    verify_consistency, verify_inclusion, verify_mmr_consistency, verify_mmr_inclusion,
-    verify_ovb_bundle, verify_rekor_set, verify_sha256, verify_signature, verify_witness_quorum,
+    verify_consistency, verify_inclusion, verify_ml_dsa_65, verify_ml_dsa_65_with_context,
+    verify_mmr_consistency, verify_mmr_inclusion, verify_ovb_bundle, verify_rekor_set,
+    verify_sha256, verify_signature, verify_signature_for_suite, verify_witness_quorum,
 };
 pub use gguf::{
     model_digest, model_digest_reader, parse_header, verify_model_attestation,

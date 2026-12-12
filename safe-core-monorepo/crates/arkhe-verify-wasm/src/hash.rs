@@ -53,7 +53,6 @@ pub fn verify_blake3_digest(
 pub fn verify_blake3_inner(data: &[u8], expected_hex: &str) -> Result<(), VerifyError> {
     verify_blake3_digest(&blake3_bytes(data), expected_hex)
 }
-
 /// Confere `SHA-256(data)` contra `expected_hex`.
 ///
 /// A comparação dos digests é feita com `==`, que **não** é tempo constante.

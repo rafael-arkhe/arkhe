@@ -38,8 +38,8 @@ use rmcp::service::RequestContext;
 use rmcp::{tool, tool_handler, tool_router, ErrorData as McpError, RoleServer, ServerHandler};
 
 use crate::tools::{
-    self, AttestationArgs, ConsistencyArgs, InclusionArgs, RekorSetArgs, Sha256Args, SignatureArgs,
-    ToolOutcome,
+    self, AttestationArgs, ConsistencyArgs, InclusionArgs, MlDsa65SignatureArgs, RekorSetArgs,
+    Sha256Args, SignatureArgs, SuiteSignatureArgs, ToolOutcome,
 };
 
 /// O servidor MCP do Arkhe.
@@ -82,6 +82,14 @@ impl ArkheMcp {
             (
                 "arkhe_verify_rekor_set",
                 "mcp.tool.verify_rekor_set.description",
+            ),
+            (
+                "arkhe_verify_ml_dsa_65",
+                "mcp.tool.verify_ml_dsa_65.description",
+            ),
+            (
+                "arkhe_verify_signature_for_suite",
+                "mcp.tool.verify_signature_for_suite.description",
             ),
         ];
         for (tool_name, key) in descriptions {
@@ -137,6 +145,31 @@ impl ArkheMcp {
         Parameters(args): Parameters<SignatureArgs>,
     ) -> CallToolResult {
         into_response(tools::verify_signature(args))
+    }
+
+    /// Confere uma assinatura ML-DSA-65 (FIPS 204) e que a chave está no trust root.
+    #[tool(
+        description = "Verifica uma assinatura pós-quântica ML-DSA-65 (FIPS 204) sobre uma mensagem \
+                       e se a chave signatária está na raiz de confiança do Arkhe, aceitando \
+                       contexto FIPS 204 opcional em hex."
+    )]
+    fn arkhe_verify_ml_dsa_65(
+        &self,
+        Parameters(args): Parameters<MlDsa65SignatureArgs>,
+    ) -> CallToolResult {
+        into_response(tools::verify_ml_dsa_65(args))
+    }
+
+    /// Confere uma assinatura despachando pela suíte criptográfica declarada (`v1-classic` ou `v2-pqc`).
+    #[tool(
+        description = "Verifica uma assinatura despachando pela suíte criptográfica declarada \
+                       (`v1-classic` Ed25519 ou `v2-pqc` ML-DSA-65) contra a raiz de confiança do Arkhe."
+    )]
+    fn arkhe_verify_signature_for_suite(
+        &self,
+        Parameters(args): Parameters<SuiteSignatureArgs>,
+    ) -> CallToolResult {
+        into_response(tools::verify_signature_for_suite(args))
     }
 
     /// Confere uma prova de inclusão Merkle RFC 6962 contra uma raiz conhecida.
@@ -255,13 +288,15 @@ mod tests {
     use serde_json::Value;
 
     /// Os nomes que o servidor publica — a lista inteira, e nada além dela.
-    const TOOLS: [&str; 6] = [
+    const TOOLS: [&str; 8] = [
         "arkhe_verify_attestation",
         "arkhe_verify_consistency",
         "arkhe_verify_inclusion",
+        "arkhe_verify_ml_dsa_65",
         "arkhe_verify_rekor_set",
         "arkhe_verify_sha256",
         "arkhe_verify_signature",
+        "arkhe_verify_signature_for_suite",
     ];
 
     fn router() -> ToolRouter<ArkheMcp> {
@@ -304,6 +339,21 @@ mod tests {
             let expected: &[&str] = match name {
                 "arkhe_verify_sha256" => &["payload_b64", "expected_hex"],
                 "arkhe_verify_signature" => &[
+                    "message_b64",
+                    "signature_hex",
+                    "public_key_hex",
+                    "trust_root",
+                    "suite",
+                ],
+                "arkhe_verify_ml_dsa_65" => &[
+                    "message_b64",
+                    "signature_hex",
+                    "public_key_hex",
+                    "trust_root",
+                    "fips204_context_hex",
+                ],
+                "arkhe_verify_signature_for_suite" => &[
+                    "suite",
                     "message_b64",
                     "signature_hex",
                     "public_key_hex",

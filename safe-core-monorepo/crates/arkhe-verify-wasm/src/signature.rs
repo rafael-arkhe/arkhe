@@ -1,4 +1,4 @@
-//! §2.1 — `verify_signature`: Ed25519 conferido contra um trust root.
+//! §2.1 — `verify_signature`: Ed25519 e ML-DSA-65 conferidos contra um trust root.
 
 use arkhe_pqc_core::{verify_ml_dsa_65, PqcError};
 use arkhe_verify_primitives::signature::{
@@ -37,13 +37,30 @@ impl CryptoSuite {
     }
 }
 
-/// Confere uma assinatura ML-DSA-65 (FIPS 204) com chave pública já decodificada.
-pub fn verify_ml_dsa_65_with_key(
+fn map_signature_error(err: SignatureError) -> VerifyError {
+    match err {
+        SignatureError::InvalidPublicKey | SignatureError::WeakPublicKey => {
+            VerifyError::InvalidPublicKey
+        }
+        SignatureError::WrongPublicKeyLength { expected, actual }
+        | SignatureError::WrongSignatureLength { expected, actual } => {
+            VerifyError::WrongLength { expected, actual }
+        }
+        SignatureError::UnregisteredContext | SignatureError::InvalidSignature => {
+            VerifyError::InvalidSignature
+        }
+    }
+}
+
+/// Confere uma assinatura ML-DSA-65 (FIPS 204) com chave pública já decodificada
+/// e contexto FIPS 204 explícito.
+pub fn verify_ml_dsa_65_with_context(
     message: &[u8],
     signature: &[u8],
     key_bytes: &[u8],
+    context: &[u8],
 ) -> Result<(), VerifyError> {
-    verify_ml_dsa_65(key_bytes, message, signature, &[]).map_err(|err| match err {
+    verify_ml_dsa_65(key_bytes, message, signature, context).map_err(|err| match err {
         PqcError::InvalidPublicKeyLength { expected, actual }
         | PqcError::InvalidSignatureLength { expected, actual } => {
             VerifyError::WrongLength { expected, actual }
@@ -53,12 +70,24 @@ pub fn verify_ml_dsa_65_with_key(
     })
 }
 
-/// Confere uma assinatura ML-DSA-65 **e** que a chave está no trust root.
-pub fn verify_ml_dsa_65_inner(
+/// Confere uma assinatura ML-DSA-65 (FIPS 204) com chave pública já decodificada
+/// usando o contexto vazio padrão (`&[]`).
+pub fn verify_ml_dsa_65_with_key(
+    message: &[u8],
+    signature: &[u8],
+    key_bytes: &[u8],
+) -> Result<(), VerifyError> {
+    verify_ml_dsa_65_with_context(message, signature, key_bytes, &[])
+}
+
+/// Confere uma assinatura ML-DSA-65 com contexto FIPS 204 explícito **e** que a
+/// chave está no trust root.
+pub fn verify_ml_dsa_65_inner_with_context(
     message: &[u8],
     signature: &[u8],
     public_key_hex: &str,
     trust_root: &crate::encoding::TrustRoot,
+    context: &[u8],
 ) -> Result<(), VerifyError> {
     let key_bytes = decode_hex(public_key_hex)?;
     if key_bytes.len() != ML_DSA_65_PK_LEN {
@@ -70,7 +99,17 @@ pub fn verify_ml_dsa_65_inner(
     if !trust_root.contains_ml_dsa_65(&key_bytes) {
         return Err(VerifyError::UntrustedKey);
     }
-    verify_ml_dsa_65_with_key(message, signature, &key_bytes)
+    verify_ml_dsa_65_with_context(message, signature, &key_bytes, context)
+}
+
+/// Confere uma assinatura ML-DSA-65 **e** que a chave está no trust root.
+pub fn verify_ml_dsa_65_inner(
+    message: &[u8],
+    signature: &[u8],
+    public_key_hex: &str,
+    trust_root: &crate::encoding::TrustRoot,
+) -> Result<(), VerifyError> {
+    verify_ml_dsa_65_inner_with_context(message, signature, public_key_hex, trust_root, &[])
 }
 
 /// Confere uma assinatura despachando pela [`CryptoSuite`] declarada.
@@ -102,15 +141,7 @@ pub fn verify_with_key(
     signature: &[u8],
     key_bytes: &[u8; PUBLIC_KEY_HEX_LEN],
 ) -> Result<(), VerifyError> {
-    verify_ed25519_strict(message, signature, key_bytes).map_err(|err| match err {
-        SignatureError::InvalidPublicKey => VerifyError::InvalidPublicKey,
-        SignatureError::WeakPublicKey | SignatureError::InvalidSignature => {
-            VerifyError::InvalidSignature
-        }
-        SignatureError::WrongSignatureLength { expected, actual } => {
-            VerifyError::WrongLength { expected, actual }
-        }
-    })
+    verify_ed25519_strict(message, signature, key_bytes).map_err(map_signature_error)
 }
 
 /// Confere uma assinatura Ed25519 **e** que a chave está no trust root.

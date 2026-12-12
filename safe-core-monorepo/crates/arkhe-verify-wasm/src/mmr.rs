@@ -1,5 +1,5 @@
-//! Merkle Mountain Range (MMR) sobre BLAKE3 — provas de inclusão e consistência
-//! (atestação v2-pqc, pacotes offline `.ovb` v2 e `AKG-MMR-v2` via `arkhe-mmr`).
+//! Verificação `AKG-MMR-v2` (inclusão e consistência) delegada a `arkhe-mmr`,
+//! mais auxiliares MMR BLAKE3 para pacotes `.ovb` v2 e provas serializáveis.
 
 use serde::{Deserialize, Serialize};
 
@@ -7,20 +7,15 @@ use crate::encoding::decode_fixed_hex;
 use crate::error::VerifyError;
 use crate::hash::{blake3_domain, ct_eq_digest, BLAKE3_LEN};
 
-/// Separador de domínio para bagging de picos da MMR de atestação.
+const MMR_LEAF_PREFIX: &[u8] = &[0x00];
+const MMR_NODE_PREFIX: &[u8] = &[0x01];
+const MMR_BAG_PREFIX: &[u8] = &[0x02];
 const MMR_ROOT_DOMAIN: &[u8] = b"arkhe-mmr/root/v1";
-
-/// Prefixo de domínio para folhas da MMR OVB v2.
-const OVB_MMR_LEAF_PREFIX: &[u8] = &[0x00];
-/// Prefixo de domínio para nós internos da MMR OVB v2.
-const OVB_MMR_NODE_PREFIX: &[u8] = &[0x01];
-/// Prefixo de domínio para bagging de picos da MMR OVB v2.
-const OVB_MMR_BAG_PREFIX: &[u8] = &[0x02];
 
 /// Hash de folha da MMR: `BLAKE3(0x00 ∥ leaf)`.
 #[must_use]
 pub fn mmr_leaf_hash(leaf: &[u8]) -> [u8; BLAKE3_LEN] {
-    blake3_domain(OVB_MMR_LEAF_PREFIX, leaf)
+    blake3_domain(MMR_LEAF_PREFIX, leaf)
 }
 
 /// Hash de nó interno da MMR: `BLAKE3(0x01 ∥ left ∥ right)`.
@@ -29,11 +24,88 @@ pub fn mmr_node_hash(left: &[u8; BLAKE3_LEN], right: &[u8; BLAKE3_LEN]) -> [u8; 
     let mut buf = [0u8; BLAKE3_LEN * 2];
     buf[..BLAKE3_LEN].copy_from_slice(left);
     buf[BLAKE3_LEN..].copy_from_slice(right);
-    blake3_domain(OVB_MMR_NODE_PREFIX, &buf)
+    blake3_domain(MMR_NODE_PREFIX, &buf)
 }
 
-/// Combina os picos (ordenados da maior montanha para a menor) na raiz da MMR de atestação.
-fn bag_attestation_mmr_peaks(leaf_count: u64, peaks: &[[u8; BLAKE3_LEN]]) -> [u8; BLAKE3_LEN] {
+/// Calcula os picos ordenados da MMR (da maior montanha à esquerda para a menor
+/// à direita) para os digests de folha fornecidos (usado pelo verificador `.ovb`).
+#[must_use]
+pub fn compute_mmr_peaks(leaf_digests: &[[u8; BLAKE3_LEN]]) -> Vec<[u8; BLAKE3_LEN]> {
+    let mut stack: Vec<(u32, [u8; BLAKE3_LEN])> = Vec::new();
+    for leaf in leaf_digests {
+        let mut cur_height = 0u32;
+        let mut cur_hash = mmr_leaf_hash(leaf);
+        while let Some(&(top_height, top_hash)) = stack.last() {
+            if top_height == cur_height {
+                stack.pop();
+                cur_hash = mmr_node_hash(&top_hash, &cur_hash);
+                cur_height += 1;
+            } else {
+                break;
+            }
+        }
+        stack.push((cur_height, cur_hash));
+    }
+    stack.into_iter().map(|(_, h)| h).collect()
+}
+
+/// Combina os picos da MMR da direita para a esquerda na raiz canônica de 32 bytes
+/// (usado pelo verificador `.ovb`).
+#[must_use]
+pub fn bag_mmr_peaks(peaks: &[[u8; BLAKE3_LEN]]) -> [u8; BLAKE3_LEN] {
+    let Some((&last, init)) = peaks.split_last() else {
+        return blake3_domain(b"arkhe-mmr-empty/v2", &[]);
+    };
+    let mut acc = last;
+    for peak in init.iter().rev() {
+        let mut buf = [0u8; BLAKE3_LEN * 2];
+        buf[..BLAKE3_LEN].copy_from_slice(peak);
+        buf[BLAKE3_LEN..].copy_from_slice(&acc);
+        acc = blake3_domain(MMR_BAG_PREFIX, &buf);
+    }
+    acc
+}
+
+/// Calcula a raiz canônica MMR para `leaf_digests` (usado pelo verificador `.ovb`).
+#[must_use]
+pub fn compute_mmr_root(leaf_digests: &[[u8; BLAKE3_LEN]]) -> [u8; BLAKE3_LEN] {
+    let peaks = compute_mmr_peaks(leaf_digests);
+    bag_mmr_peaks(&peaks)
+}
+
+/// Verifica que `leaf_digests` produzem tanto `expected_peaks` quanto `expected_root`
+/// (usado pelo verificador `.ovb`).
+pub fn verify_mmr_consistency(
+    leaf_digests: &[[u8; BLAKE3_LEN]],
+    expected_peaks: &[[u8; BLAKE3_LEN]],
+    expected_root: &[u8; BLAKE3_LEN],
+) -> Result<[u8; BLAKE3_LEN], VerifyError> {
+    let computed_peaks = compute_mmr_peaks(leaf_digests);
+    if computed_peaks.len() != expected_peaks.len() {
+        return Err(VerifyError::InvalidMmr(format!(
+            "contagem de picos MMR não confere (esperado {}, calculado {})",
+            expected_peaks.len(),
+            computed_peaks.len()
+        )));
+    }
+    for (idx, (computed, expected)) in computed_peaks.iter().zip(expected_peaks.iter()).enumerate()
+    {
+        if !ct_eq_digest(computed, expected) {
+            return Err(VerifyError::InvalidMmr(format!(
+                "pico MMR #{idx} não confere com o histórico declarado"
+            )));
+        }
+    }
+    let computed_root = bag_mmr_peaks(&computed_peaks);
+    if !ct_eq_digest(&computed_root, expected_root) {
+        return Err(VerifyError::InvalidMmr(
+            "raiz MMR recalculada não confere com o manifesto".to_string(),
+        ));
+    }
+    Ok(computed_root)
+}
+
+fn bag_mmr_peaks_v1(leaf_count: u64, peaks: &[[u8; BLAKE3_LEN]]) -> [u8; BLAKE3_LEN] {
     let mut hasher = blake3::Hasher::new();
     hasher.update(MMR_ROOT_DOMAIN);
     hasher.update(&leaf_count.to_be_bytes());
@@ -90,7 +162,7 @@ pub fn mmr_peaks_from_leaves(leaves: &[Vec<u8>]) -> Vec<[u8; BLAKE3_LEN]> {
 /// Raiz MMR BLAKE3 de uma lista de folhas.
 pub fn mmr_root_from_leaves(leaves: &[Vec<u8>]) -> [u8; BLAKE3_LEN] {
     let peaks = mmr_peaks_from_leaves(leaves);
-    bag_attestation_mmr_peaks(leaves.len() as u64, &peaks)
+    bag_mmr_peaks_v1(leaves.len() as u64, &peaks)
 }
 
 /// Gera a prova de inclusão MMR (bytes concatenados) para `leaf_index` numa lista de folhas.
@@ -149,95 +221,6 @@ pub fn mmr_inclusion_proof_from_leaves(
     }
 
     Ok(proof)
-}
-
-/// Verifica uma prova de inclusão MMR BLAKE3 contra `root_hex`.
-pub fn verify_mmr_inclusion_inner(
-    leaf: &[u8],
-    leaf_index: u64,
-    tree_size: u64,
-    proof: &[u8],
-    root_hex: &str,
-) -> Result<(), VerifyError> {
-    if tree_size == 0 || leaf_index >= tree_size {
-        return Err(VerifyError::InvalidInclusionProof(format!(
-            "índice de folha ({leaf_index}) fora do tamanho da árvore ({tree_size})"
-        )));
-    }
-    if !proof.len().is_multiple_of(BLAKE3_LEN) {
-        return Err(VerifyError::InvalidInclusionProof(format!(
-            "comprimento da prova MMR ({}) não é múltiplo de {BLAKE3_LEN}",
-            proof.len()
-        )));
-    }
-    let expected_root = decode_fixed_hex::<BLAKE3_LEN>(root_hex)?;
-
-    let ranges = mountain_ranges(tree_size);
-    let mut found = None;
-    for (i, &(start, height)) in ranges.iter().enumerate() {
-        let size = 1u64 << height;
-        if leaf_index >= start && leaf_index < start + size {
-            found = Some((i, start, height));
-            break;
-        }
-    }
-    let (mountain_idx, mountain_start, mountain_height) = found.ok_or_else(|| {
-        VerifyError::InvalidInclusionProof("montanha não encontrada para leaf_index".to_string())
-    })?;
-
-    let expected_hashes = (mountain_height as usize) + ranges.len().saturating_sub(1);
-    let provided_hashes = proof.len() / BLAKE3_LEN;
-    if provided_hashes != expected_hashes {
-        return Err(VerifyError::InvalidInclusionProof(format!(
-            "esperava {expected_hashes} hashes na prova MMR, recebeu {provided_hashes}"
-        )));
-    }
-
-    let mut current = mmr_leaf_hash(leaf);
-    let mut pos = leaf_index - mountain_start;
-    let mut chunks = proof.as_chunks::<BLAKE3_LEN>().0.iter();
-
-    for _ in 0..mountain_height {
-        let sibling = chunks
-            .next()
-            .ok_or_else(|| VerifyError::InvalidInclusionProof("prova MMR truncada".to_string()))?;
-        if (pos & 1) == 0 {
-            current = mmr_node_hash(&current, sibling);
-        } else {
-            current = mmr_node_hash(sibling, &current);
-        }
-        pos >>= 1;
-    }
-
-    let mut peaks = Vec::with_capacity(ranges.len());
-    for i in 0..ranges.len() {
-        if i == mountain_idx {
-            peaks.push(current);
-        } else {
-            let peak = chunks.next().ok_or_else(|| {
-                VerifyError::InvalidInclusionProof("prova MMR truncada nos picos".to_string())
-            })?;
-            peaks.push(*peak);
-        }
-    }
-
-    let computed_root = bag_attestation_mmr_peaks(tree_size, &peaks);
-    if computed_root == expected_root {
-        Ok(())
-    } else {
-        Err(VerifyError::InvalidInclusionProof(
-            "raiz MMR reconstruída não confere com a declarada".to_string(),
-        ))
-    }
-}
-
-/// Prova de consistência MMR serializável entre `first_size` e `second_size`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct MmrConsistencyProof {
-    /// Picos da árvore antiga (`first_size`), em hex.
-    pub old_peaks_hex: Vec<String>,
-    /// Hashes auxiliares (irmãos à direita para fusão + novos picos à direita), em hex.
-    pub right_hashes_hex: Vec<String>,
 }
 
 /// Gera uma prova de consistência MMR entre `first_size` e `leaves.len()`.
@@ -300,6 +283,94 @@ pub fn mmr_consistency_proof_from_leaves(
     })
 }
 
+/// Verifica uma prova de inclusão MMR BLAKE3 contra `root_hex`.
+pub fn verify_mmr_inclusion_inner(
+    leaf: &[u8],
+    leaf_index: u64,
+    tree_size: u64,
+    proof: &[u8],
+    root_hex: &str,
+) -> Result<(), VerifyError> {
+    if tree_size == 0 || leaf_index >= tree_size {
+        return Err(VerifyError::InvalidInclusionProof(format!(
+            "índice de folha ({leaf_index}) fora do tamanho da árvore ({tree_size})"
+        )));
+    }
+    if !proof.len().is_multiple_of(BLAKE3_LEN) {
+        return Err(VerifyError::InvalidInclusionProof(format!(
+            "comprimento da prova MMR ({}) não é múltiplo de {BLAKE3_LEN}",
+            proof.len()
+        )));
+    }
+    let expected_root = decode_fixed_hex::<BLAKE3_LEN>(root_hex)?;
+    let ranges = mountain_ranges(tree_size);
+    let mut found = None;
+    for (i, &(start, height)) in ranges.iter().enumerate() {
+        let size = 1u64 << height;
+        if leaf_index >= start && leaf_index < start + size {
+            found = Some((i, start, height));
+            break;
+        }
+    }
+    let (mountain_idx, mountain_start, mountain_height) = found.ok_or_else(|| {
+        VerifyError::InvalidInclusionProof("montanha não encontrada para leaf_index".to_string())
+    })?;
+
+    let expected_hashes = (mountain_height as usize) + ranges.len().saturating_sub(1);
+    let provided_hashes = proof.len() / BLAKE3_LEN;
+    if provided_hashes != expected_hashes {
+        return Err(VerifyError::InvalidInclusionProof(format!(
+            "esperava {expected_hashes} hashes na prova MMR, recebeu {provided_hashes}"
+        )));
+    }
+
+    let mut current = mmr_leaf_hash(leaf);
+    let mut pos = leaf_index - mountain_start;
+    let mut chunks = proof.as_chunks::<BLAKE3_LEN>().0.iter();
+
+    for _ in 0..mountain_height {
+        let sibling = chunks
+            .next()
+            .ok_or_else(|| VerifyError::InvalidInclusionProof("prova MMR truncada".to_string()))?;
+        if (pos & 1) == 0 {
+            current = mmr_node_hash(&current, sibling);
+        } else {
+            current = mmr_node_hash(sibling, &current);
+        }
+        pos >>= 1;
+    }
+
+    let mut peaks = Vec::with_capacity(ranges.len());
+    for i in 0..ranges.len() {
+        if i == mountain_idx {
+            peaks.push(current);
+        } else {
+            let peak = chunks.next().ok_or_else(|| {
+                VerifyError::InvalidInclusionProof("prova MMR truncada nos picos".to_string())
+            })?;
+            peaks.push(*peak);
+        }
+    }
+
+    let computed_root = bag_mmr_peaks_v1(tree_size, &peaks);
+    if computed_root == expected_root {
+        Ok(())
+    } else {
+        Err(VerifyError::InvalidInclusionProof(
+            "raiz MMR reconstruída não confere com a declarada".to_string(),
+        ))
+    }
+}
+
+/// Prova de consistência MMR serializável entre `first_size` e `second_size`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MmrConsistencyProof {
+    /// Picos da árvore antiga (`first_size`), em hex.
+    pub old_peaks_hex: Vec<String>,
+    /// Hashes auxiliares (irmãos à direita para fusão + novos picos à direita), em hex.
+    pub right_hashes_hex: Vec<String>,
+}
+
 /// Verifica uma prova de consistência MMR entre `(first_size, first_root_hex)` e
 /// `(second_size, second_root_hex)`.
 pub fn verify_mmr_consistency_inner(
@@ -334,7 +405,7 @@ pub fn verify_mmr_consistency_inner(
         stack.push((height, peak));
     }
 
-    if bag_attestation_mmr_peaks(first_size, &old_peaks) != first_root {
+    if bag_mmr_peaks_v1(first_size, &old_peaks) != first_root {
         return Err(VerifyError::InvalidConsistencyProof(
             "picos antigos não reconstroem first_root".to_string(),
         ));
@@ -391,7 +462,7 @@ pub fn verify_mmr_consistency_inner(
     }
 
     let new_peaks: Vec<[u8; BLAKE3_LEN]> = stack.into_iter().map(|(_, p)| p).collect();
-    if bag_attestation_mmr_peaks(second_size, &new_peaks) == second_root {
+    if bag_mmr_peaks_v1(second_size, &new_peaks) == second_root {
         Ok(())
     } else {
         Err(VerifyError::InvalidConsistencyProof(
@@ -399,92 +470,6 @@ pub fn verify_mmr_consistency_inner(
         ))
     }
 }
-
-// ---------------------------------------------------------------------------
-// OVB v2 MMR (bagging direita→esquerda com prefixo 0x02)
-// ---------------------------------------------------------------------------
-
-/// Calcula os picos ordenados da MMR (da maior montanha à esquerda para a menor
-/// à direita) para os digests de folha informados.
-#[must_use]
-pub fn compute_mmr_peaks(leaf_digests: &[[u8; BLAKE3_LEN]]) -> Vec<[u8; BLAKE3_LEN]> {
-    let mut stack: Vec<(u32, [u8; BLAKE3_LEN])> = Vec::new();
-    for leaf in leaf_digests {
-        let mut cur_height = 0u32;
-        let mut cur_hash = mmr_leaf_hash(leaf);
-        while let Some(&(top_height, top_hash)) = stack.last() {
-            if top_height == cur_height {
-                stack.pop();
-                cur_hash = mmr_node_hash(&top_hash, &cur_hash);
-                cur_height += 1;
-            } else {
-                break;
-            }
-        }
-        stack.push((cur_height, cur_hash));
-    }
-    stack.into_iter().map(|(_, h)| h).collect()
-}
-
-/// Faz o bagging dos picos da MMR OVB v2 da direita para a esquerda em uma raiz de 32 bytes.
-///
-/// Para uma MMR vazia (0 picos), retorna `BLAKE3(b"arkhe-mmr-empty/v2")`.
-#[must_use]
-pub fn bag_mmr_peaks(peaks: &[[u8; BLAKE3_LEN]]) -> [u8; BLAKE3_LEN] {
-    let Some((&last, init)) = peaks.split_last() else {
-        return blake3_domain(b"arkhe-mmr-empty/v2", &[]);
-    };
-    let mut acc = last;
-    for peak in init.iter().rev() {
-        let mut buf = [0u8; BLAKE3_LEN * 2];
-        buf[..BLAKE3_LEN].copy_from_slice(peak);
-        buf[BLAKE3_LEN..].copy_from_slice(&acc);
-        acc = blake3_domain(OVB_MMR_BAG_PREFIX, &buf);
-    }
-    acc
-}
-
-/// Calcula a raiz MMR canônica OVB v2 para `leaf_digests`.
-#[must_use]
-pub fn compute_mmr_root(leaf_digests: &[[u8; BLAKE3_LEN]]) -> [u8; BLAKE3_LEN] {
-    let peaks = compute_mmr_peaks(leaf_digests);
-    bag_mmr_peaks(&peaks)
-}
-
-/// Verifica se `leaf_digests` produz tanto `expected_peaks` quanto `expected_root` (OVB v2).
-pub fn verify_mmr_consistency(
-    leaf_digests: &[[u8; BLAKE3_LEN]],
-    expected_peaks: &[[u8; BLAKE3_LEN]],
-    expected_root: &[u8; BLAKE3_LEN],
-) -> Result<[u8; BLAKE3_LEN], VerifyError> {
-    let computed_peaks = compute_mmr_peaks(leaf_digests);
-    if computed_peaks.len() != expected_peaks.len() {
-        return Err(VerifyError::InvalidMmr(format!(
-            "contagem de picos MMR não confere (esperado {}, calculado {})",
-            expected_peaks.len(),
-            computed_peaks.len()
-        )));
-    }
-    for (idx, (computed, expected)) in computed_peaks.iter().zip(expected_peaks.iter()).enumerate()
-    {
-        if !ct_eq_digest(computed, expected) {
-            return Err(VerifyError::InvalidMmr(format!(
-                "pico MMR #{idx} não confere com o histórico declarado"
-            )));
-        }
-    }
-    let computed_root = bag_mmr_peaks(&computed_peaks);
-    if !ct_eq_digest(&computed_root, expected_root) {
-        return Err(VerifyError::InvalidMmr(
-            "raiz MMR recalculada não confere com o manifesto".to_string(),
-        ));
-    }
-    Ok(computed_root)
-}
-
-// ---------------------------------------------------------------------------
-// AKG-MMR-v2 (delegado a arkhe-mmr)
-// ---------------------------------------------------------------------------
 
 /// Verifica uma prova de inclusão `AKG-MMR-v2` serializada em JSON.
 pub fn verify_mmr_inclusion_v2_inner(
@@ -544,6 +529,7 @@ mod tests {
         )
         .is_ok());
 
+        // Tampered leaf fails cleanly
         let mut bad_leaf = leaves[2];
         bad_leaf[0] ^= 0xFF;
         assert!(verify_mmr_inclusion_v2_inner(
@@ -564,6 +550,7 @@ mod tests {
         )
         .is_ok());
 
+        // Malformed JSON and forged bounds never panic
         assert!(verify_mmr_inclusion_v2_inner(
             &hex::encode(leaves[2]),
             "not json",
@@ -579,11 +566,12 @@ mod tests {
     }
 
     #[test]
-    fn ovb_mmr_peaks_and_root_detect_single_leaf_tamper() {
+    fn mmr_peaks_and_root_detect_single_leaf_tamper() {
         let leaves: Vec<[u8; 32]> = (0..12u32)
             .map(|i| blake3_bytes(format!("receipt-{i}").as_bytes()))
             .collect();
         let peaks = compute_mmr_peaks(&leaves);
+        assert_eq!(peaks.len(), 2);
         let root = compute_mmr_root(&leaves);
         assert!(verify_mmr_consistency(&leaves, &peaks, &root).is_ok());
 

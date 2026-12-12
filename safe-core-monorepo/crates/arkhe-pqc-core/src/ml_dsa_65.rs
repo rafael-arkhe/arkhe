@@ -74,6 +74,25 @@ pub struct MlDsa65PrivateKey {
 }
 
 impl MlDsa65PrivateKey {
+    /// Decodifica e valida uma chave privada ML-DSA-65 a partir de bytes brutos.
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, PqcError> {
+        let arr: [u8; ML_DSA_65_SK_LEN] =
+            bytes
+                .try_into()
+                .map_err(|_| PqcError::InvalidSecretKeyLength {
+                    expected: ML_DSA_65_SK_LEN,
+                    actual: bytes.len(),
+                })?;
+        let inner =
+            inner::PrivateKey::try_from_bytes(arr).map_err(|_| PqcError::InvalidSecretKey)?;
+        Ok(Self { inner })
+    }
+
+    /// Serializa a chave privada para o formato de bytes FIPS 204.
+    pub fn to_bytes(&self) -> [u8; ML_DSA_65_SK_LEN] {
+        self.inner.clone().into_bytes()
+    }
+
     /// Deriva a chave pública correspondente a esta chave privada.
     pub fn public_key(&self) -> MlDsa65PublicKey {
         MlDsa65PublicKey {

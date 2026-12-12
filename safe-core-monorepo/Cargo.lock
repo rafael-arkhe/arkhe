@@ -234,7 +234,6 @@ dependencies = [
  "arkhe-geometric-verifier",
  "arkhe-inference",
  "arkhe-orcid",
- "arkhe-reflector-agent",
  "arkhe-session-evaluator",
  "async-trait",
  "chrono",
@@ -265,7 +264,6 @@ dependencies = [
  "chrono",
  "serde",
  "serde_json",
- "tracing",
  "uuid 1.23.4",
 ]
 
@@ -289,10 +287,8 @@ dependencies = [
  "chrono",
  "hex",
  "serde",
- "serde_json",
  "thiserror 1.0.69",
  "tokio",
- "tracing",
 ]
 
 [[package]]
@@ -300,6 +296,7 @@ name = "arkhe-crypto-pqc"
 version = "0.1.0"
 dependencies = [
  "arkhe-pqc-core",
+ "arkhe-verify-primitives",
  "blake3",
  "ed25519-dalek",
  "hkdf",
@@ -328,6 +325,7 @@ dependencies = [
  "arkhe-core",
  "arkhe-mmr",
  "arkhe-pqc-core",
+ "arkhe-verify-primitives",
  "async-trait",
  "blake3",
  "hex",
@@ -358,7 +356,6 @@ name = "arkhe-governance"
 version = "0.1.0"
 dependencies = [
  "arkhe-core",
- "arkhe-identity",
  "chrono",
  "serde",
  "serde_json",
@@ -369,33 +366,27 @@ dependencies = [
 name = "arkhe-hallucination"
 version = "0.1.0"
 dependencies = [
- "arkhe-core",
  "serde",
- "tracing",
 ]
 
 [[package]]
 name = "arkhe-health-check"
 version = "0.1.0"
 dependencies = [
- "arkhe-core",
  "chrono",
  "serde",
  "serde_json",
  "thiserror 1.0.69",
  "tokio",
- "tracing",
 ]
 
 [[package]]
 name = "arkhe-identity"
 version = "0.1.0"
 dependencies = [
- "arkhe-core",
  "blake3",
  "bs58",
  "ed25519-dalek",
- "hex",
  "postcard",
  "serde",
  "serde-big-array",
@@ -423,7 +414,6 @@ dependencies = [
  "thiserror 1.0.69",
  "tokio",
  "tracing",
- "uuid 1.23.4",
 ]
 
 [[package]]
@@ -448,6 +438,7 @@ dependencies = [
  "base64 0.22.1",
  "ct-merkle",
  "ed25519-dalek",
+ "fips204",
  "rmcp",
  "schemars 1.2.1",
  "serde",
@@ -460,16 +451,8 @@ dependencies = [
 name = "arkhe-memory"
 version = "0.1.0"
 dependencies = [
- "arkhe-core",
- "chrono",
- "dashmap",
  "rmp-serde",
- "serde",
- "serde_json",
  "sled",
- "thiserror 1.0.69",
- "tracing",
- "uuid 1.23.4",
 ]
 
 [[package]]
@@ -523,16 +506,6 @@ dependencies = [
 [[package]]
 name = "arkhe-pea"
 version = "0.1.0"
-dependencies = [
- "arkhe-core",
- "arkhe-governance",
- "arkhe-identity",
- "async-trait",
- "serde",
- "thiserror 1.0.69",
- "tokio",
- "tracing",
-]
 
 [[package]]
 name = "arkhe-pqc-core"
@@ -547,21 +520,17 @@ dependencies = [
 name = "arkhe-prompt-detector"
 version = "0.1.0"
 dependencies = [
- "arkhe-core",
  "regex",
  "serde",
- "tracing",
 ]
 
 [[package]]
 name = "arkhe-rate-limit"
 version = "0.1.0"
 dependencies = [
- "arkhe-core",
  "chrono",
  "dashmap",
  "serde",
- "thiserror 1.0.69",
  "tokio",
 ]
 
@@ -614,16 +583,13 @@ dependencies = [
 name = "arkhe-session-evaluator"
 version = "0.1.0"
 dependencies = [
- "arkhe-core",
  "chrono",
  "regex",
  "serde",
  "serde_json",
  "strsim 0.11.1",
- "thiserror 1.0.69",
  "tokio",
  "tracing",
- "uuid 1.23.4",
 ]
 
 [[package]]
@@ -660,11 +626,13 @@ dependencies = [
  "anyhow",
  "arkhe-core",
  "arkhe-l10n",
+ "arkhe-tee",
  "arkhe-verify-primitives",
  "arkhe-verify-wasm",
  "base64 0.22.1",
  "clap",
  "ed25519-dalek",
+ "fips204",
  "mockito",
  "reqwest 0.13.4",
  "serde",
@@ -680,6 +648,7 @@ name = "arkhe-verify-primitives"
 version = "0.1.0"
 dependencies = [
  "ed25519-dalek",
+ "fips204",
  "hex",
  "sha2 0.10.9",
 ]
@@ -727,6 +696,7 @@ dependencies = [
  "arkhe-evidence",
  "arkhe-mmr",
  "arkhe-pqc-core",
+ "arkhe-verify-primitives",
  "ed25519-dalek",
  "hex",
  "serde",

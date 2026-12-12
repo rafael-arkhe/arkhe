@@ -322,13 +322,9 @@ dependencies = [
 name = "arkhe-catedral-v152"
 version = "0.1.0"
 dependencies = [
- "ndarray",
  "proptest",
- "rayon",
  "serde",
  "serde_json",
- "thiserror 1.0.69",
- "tracing",
 ]
 
 [[package]]
@@ -392,7 +388,6 @@ dependencies = [
  "num-traits",
  "serde",
  "serde_json",
- "thiserror 2.0.20",
 ]
 
 [[package]]
@@ -463,7 +458,6 @@ dependencies = [
  "console_error_panic_hook",
  "getrandom 0.2.17",
  "getrandom 0.4.3",
- "rand 0.8.8",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -503,7 +497,6 @@ dependencies = [
  "serde",
  "serde_json",
  "sha3",
- "thiserror 1.0.69",
  "tonic 0.11.0",
  "zeroize",
 ]

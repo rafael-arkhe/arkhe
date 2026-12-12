@@ -15,10 +15,9 @@ use ed25519_dalek::{
 };
 use rand::rngs::OsRng;
 
-/// Empty domain-separation context appended to every ML-DSA signature. Kept
-/// as a named constant (rather than an inline `&[]`) so a future revision
-/// can bind a real context string without touching call sites.
-const ML_DSA_CONTEXT: &[u8] = &[];
+/// Empty domain-separation context imported from the canonical FIPS 204
+/// registry in `arkhe-verify-primitives` for transition compatibility.
+const ML_DSA_CONTEXT: &[u8] = arkhe_verify_primitives::signature::FIPS204_CTX_LEGACY_EMPTY;
 
 #[derive(Debug, thiserror::Error)]
 pub enum PqcSignatureError {

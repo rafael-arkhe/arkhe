@@ -1,8 +1,11 @@
-//! Strict Ed25519 key parsing and signature verification.
+//! Strict Ed25519 and FIPS 204 ML-DSA-65 key parsing, canonical context
+//! registry, and signature verification.
 
 use std::fmt;
 
 use ed25519_dalek::{Signature, VerifyingKey};
+use fips204::ml_dsa_65;
+use fips204::traits::{SerDes, Verifier as MlDsaVerifier};
 
 /// Length of an Ed25519 public key in bytes.
 pub const ED25519_PUBLIC_KEY_LEN: usize = 32;
@@ -10,33 +13,149 @@ pub const ED25519_PUBLIC_KEY_LEN: usize = 32;
 /// Length of an Ed25519 signature in bytes.
 pub const ED25519_SIGNATURE_LEN: usize = 64;
 
-/// Error returned when parsing Ed25519 keys or verifying signatures.
+/// Length of an ML-DSA-65 (NIST FIPS 204) public key in bytes.
+pub const ML_DSA_65_PUBLIC_KEY_LEN: usize = ml_dsa_65::PK_LEN;
+
+/// Length of an ML-DSA-65 (NIST FIPS 204) signature in bytes.
+pub const ML_DSA_65_SIGNATURE_LEN: usize = ml_dsa_65::SIG_LEN;
+
+/// Legacy empty FIPS 204 context (`&[]`) retained during transition for
+/// signatures already emitted by `arkhe-crypto-pqc` and `arkhe-verify-wasm`.
+pub const FIPS204_CTX_LEGACY_EMPTY: &[u8] = b"";
+
+/// Canonical FIPS 204 context for `arkhe-wormgraph` signed nodes.
+pub const FIPS204_CTX_WORMGRAPH_V1: &[u8] = b"arkhe-wormgraph-v1";
+
+/// Canonical FIPS 204 context for `arkhe-evidence` signed MMR checkpoints.
+pub const FIPS204_CTX_EVIDENTIAL_V2: &[u8] = b"arkhe-evidential-v2";
+
+/// Canonical FIPS 204 context for AFiR v2 receipts (profiles `0x01` and `0x03`).
+pub const FIPS204_CTX_AFIR_V2: &[u8] = b"arkhe-afir-v2";
+
+/// Canonical FIPS 204 context for AKG-RFC-0002 verification records and envelopes.
+pub const FIPS204_CTX_RFC0002_V1: &[u8] = b"arkhe-rfc0002-v1";
+
+/// Canonical FIPS 204 context for Arkhe C2PA claim signatures.
+pub const FIPS204_CTX_C2PA_CLAIM_V1: &[u8] = b"arkhe-c2pa-claim-v1";
+
+/// Canonical registry of NIST FIPS 204 domain-separation contexts accepted
+/// across Arkhe verification and signing crates.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Fips204Context {
+    /// Legacy empty context (`b""`) for transition compatibility.
+    LegacyEmpty,
+    /// `b"arkhe-wormgraph-v1"` — `arkhe-wormgraph` signed nodes.
+    WormgraphV1,
+    /// `b"arkhe-evidential-v2"` — `arkhe-evidence` signed checkpoints.
+    EvidentialV2,
+    /// `b"arkhe-afir-v2"` — AFiR inference receipts.
+    AfirV2,
+    /// `b"arkhe-rfc0002-v1"` — AKG-RFC-0002 verification records.
+    Rfc0002V1,
+    /// `b"arkhe-c2pa-claim-v1"` — Arkhe C2PA claim signatures.
+    C2paClaimV1,
+}
+
+impl Fips204Context {
+    /// All registered FIPS 204 contexts in canonical order.
+    pub const ALL: &'static [Self] = &[
+        Self::LegacyEmpty,
+        Self::WormgraphV1,
+        Self::EvidentialV2,
+        Self::AfirV2,
+        Self::Rfc0002V1,
+        Self::C2paClaimV1,
+    ];
+
+    /// Raw context bytes passed to FIPS 204 `ML-DSA.Sign` / `ML-DSA.Verify`.
+    pub const fn as_bytes(self) -> &'static [u8] {
+        match self {
+            Self::LegacyEmpty => FIPS204_CTX_LEGACY_EMPTY,
+            Self::WormgraphV1 => FIPS204_CTX_WORMGRAPH_V1,
+            Self::EvidentialV2 => FIPS204_CTX_EVIDENTIAL_V2,
+            Self::AfirV2 => FIPS204_CTX_AFIR_V2,
+            Self::Rfc0002V1 => FIPS204_CTX_RFC0002_V1,
+            Self::C2paClaimV1 => FIPS204_CTX_C2PA_CLAIM_V1,
+        }
+    }
+
+    /// Stable human-readable label for the context.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::LegacyEmpty => "legacy-empty",
+            Self::WormgraphV1 => "arkhe-wormgraph-v1",
+            Self::EvidentialV2 => "arkhe-evidential-v2",
+            Self::AfirV2 => "arkhe-afir-v2",
+            Self::Rfc0002V1 => "arkhe-rfc0002-v1",
+            Self::C2paClaimV1 => "arkhe-c2pa-claim-v1",
+        }
+    }
+
+    /// Resolves raw context bytes against the canonical registry.
+    pub fn from_bytes(ctx: &[u8]) -> Option<Self> {
+        match ctx {
+            FIPS204_CTX_LEGACY_EMPTY => Some(Self::LegacyEmpty),
+            FIPS204_CTX_WORMGRAPH_V1 => Some(Self::WormgraphV1),
+            FIPS204_CTX_EVIDENTIAL_V2 => Some(Self::EvidentialV2),
+            FIPS204_CTX_AFIR_V2 => Some(Self::AfirV2),
+            FIPS204_CTX_RFC0002_V1 => Some(Self::Rfc0002V1),
+            FIPS204_CTX_C2PA_CLAIM_V1 => Some(Self::C2paClaimV1),
+            _ => None,
+        }
+    }
+
+    /// Returns `true` if `ctx` is registered in the canonical FIPS 204 registry.
+    pub fn is_registered(ctx: &[u8]) -> bool {
+        Self::from_bytes(ctx).is_some()
+    }
+}
+
+impl AsRef<[u8]> for Fips204Context {
+    fn as_ref(&self) -> &[u8] {
+        self.as_bytes()
+    }
+}
+
+/// Error returned when parsing keys or verifying Ed25519 / ML-DSA-65 signatures.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SignatureError {
-    /// The bytes do not form a valid Ed25519 public key.
+    /// The bytes do not form a valid public key.
     InvalidPublicKey,
     /// The Ed25519 public key is a small-order (weak) point.
     WeakPublicKey,
-    /// The signature slice does not have the required 64-byte length.
-    WrongSignatureLength {
-        /// Expected byte length (64).
+    /// The public key slice does not have the required byte length.
+    WrongPublicKeyLength {
+        /// Expected byte length.
         expected: usize,
         /// Actual byte length received.
         actual: usize,
     },
-    /// The signature failed strict Ed25519 verification.
+    /// The signature slice does not have the required byte length.
+    WrongSignatureLength {
+        /// Expected byte length.
+        expected: usize,
+        /// Actual byte length received.
+        actual: usize,
+    },
+    /// The supplied FIPS 204 context is not present in [`Fips204Context`].
+    UnregisteredContext,
+    /// The signature failed cryptographic verification.
     InvalidSignature,
 }
 
 impl fmt::Display for SignatureError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::InvalidPublicKey => write!(f, "invalid Ed25519 public key"),
+            Self::InvalidPublicKey => write!(f, "invalid public key"),
             Self::WeakPublicKey => write!(f, "weak Ed25519 public key"),
+            Self::WrongPublicKeyLength { expected, actual } => {
+                write!(f, "expected {expected} public key bytes, got {actual}")
+            }
             Self::WrongSignatureLength { expected, actual } => {
                 write!(f, "expected {expected} signature bytes, got {actual}")
             }
-            Self::InvalidSignature => write!(f, "invalid Ed25519 signature"),
+            Self::UnregisteredContext => write!(f, "unregistered FIPS 204 domain context"),
+            Self::InvalidSignature => write!(f, "invalid signature"),
         }
     }
 }
@@ -77,10 +196,67 @@ pub fn verify_ed25519_strict(
         .map_err(|_| SignatureError::InvalidSignature)
 }
 
+/// Parses an ML-DSA-65 (NIST FIPS 204) public key from raw bytes.
+pub fn parse_ml_dsa_65_public_key(
+    key_bytes: &[u8],
+) -> Result<ml_dsa_65::PublicKey, SignatureError> {
+    let actual = key_bytes.len();
+    if actual != ML_DSA_65_PUBLIC_KEY_LEN {
+        return Err(SignatureError::WrongPublicKeyLength {
+            expected: ML_DSA_65_PUBLIC_KEY_LEN,
+            actual,
+        });
+    }
+    let arr: [u8; ML_DSA_65_PUBLIC_KEY_LEN] = key_bytes
+        .try_into()
+        .map_err(|_| SignatureError::InvalidPublicKey)?;
+    ml_dsa_65::PublicKey::try_from_bytes(arr).map_err(|_| SignatureError::InvalidPublicKey)
+}
+
+/// Verifies an ML-DSA-65 (NIST FIPS 204) signature using a registered
+/// [`Fips204Context`].
+pub fn verify_ml_dsa_65(
+    message: &[u8],
+    signature: &[u8],
+    key_bytes: &[u8],
+    context: Fips204Context,
+) -> Result<(), SignatureError> {
+    let pk = parse_ml_dsa_65_public_key(key_bytes)?;
+    let actual = signature.len();
+    if actual != ML_DSA_65_SIGNATURE_LEN {
+        return Err(SignatureError::WrongSignatureLength {
+            expected: ML_DSA_65_SIGNATURE_LEN,
+            actual,
+        });
+    }
+    let sig_arr: [u8; ML_DSA_65_SIGNATURE_LEN] = signature
+        .try_into()
+        .map_err(|_| SignatureError::InvalidSignature)?;
+    if pk.verify(message, &sig_arr, context.as_bytes()) {
+        Ok(())
+    } else {
+        Err(SignatureError::InvalidSignature)
+    }
+}
+
+/// Verifies an ML-DSA-65 (NIST FIPS 204) signature after checking that
+/// `context_bytes` is present in [`Fips204Context`].
+pub fn verify_ml_dsa_65_with_context_bytes(
+    message: &[u8],
+    signature: &[u8],
+    key_bytes: &[u8],
+    context_bytes: &[u8],
+) -> Result<(), SignatureError> {
+    let context =
+        Fips204Context::from_bytes(context_bytes).ok_or(SignatureError::UnregisteredContext)?;
+    verify_ml_dsa_65(message, signature, key_bytes, context)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use ed25519_dalek::{Signer, SigningKey};
+    use fips204::traits::{KeyGen, Signer as MlDsaSigner};
 
     #[test]
     fn accepts_valid_signature_and_rejects_tampering() {
@@ -116,5 +292,66 @@ mod tests {
             verify_ed25519_strict(b"msg", &[0u8; 64], &weak_key),
             Err(SignatureError::WeakPublicKey)
         );
+    }
+
+    #[test]
+    fn ml_dsa_65_verifies_registered_context_and_rejects_mismatch_or_tampering() {
+        let (pk, sk) = ml_dsa_65::KG::keygen_from_seed(&[0x42u8; 32]);
+        let pk_bytes = pk.into_bytes();
+        let message = b"arkhe-afir-payload";
+        let sig = sk
+            .try_sign_with_seed(&[0u8; 32], message, Fips204Context::AfirV2.as_bytes())
+            .expect("sign");
+
+        assert_eq!(
+            verify_ml_dsa_65(message, &sig, &pk_bytes, Fips204Context::AfirV2),
+            Ok(())
+        );
+        assert_eq!(
+            verify_ml_dsa_65_with_context_bytes(message, &sig, &pk_bytes, FIPS204_CTX_AFIR_V2),
+            Ok(())
+        );
+        // Wrong registered context must fail verification.
+        assert_eq!(
+            verify_ml_dsa_65(message, &sig, &pk_bytes, Fips204Context::WormgraphV1),
+            Err(SignatureError::InvalidSignature)
+        );
+        // Unregistered context must be rejected before verification.
+        assert_eq!(
+            verify_ml_dsa_65_with_context_bytes(message, &sig, &pk_bytes, b"unregistered-ctx"),
+            Err(SignatureError::UnregisteredContext)
+        );
+        // Tampered signature must fail.
+        let mut bad_sig = sig;
+        bad_sig[0] ^= 0x01;
+        assert_eq!(
+            verify_ml_dsa_65(message, &bad_sig, &pk_bytes, Fips204Context::AfirV2),
+            Err(SignatureError::InvalidSignature)
+        );
+        // Wrong lengths must fail cleanly.
+        assert_eq!(
+            verify_ml_dsa_65(message, &sig[..10], &pk_bytes, Fips204Context::AfirV2),
+            Err(SignatureError::WrongSignatureLength {
+                expected: ML_DSA_65_SIGNATURE_LEN,
+                actual: 10
+            })
+        );
+        assert_eq!(
+            verify_ml_dsa_65(message, &sig, &pk_bytes[..10], Fips204Context::AfirV2),
+            Err(SignatureError::WrongPublicKeyLength {
+                expected: ML_DSA_65_PUBLIC_KEY_LEN,
+                actual: 10
+            })
+        );
+    }
+
+    #[test]
+    fn fips204_context_registry_roundtrips_all_entries() {
+        for &ctx in Fips204Context::ALL {
+            assert!(ctx.as_bytes().len() <= 255);
+            assert!(Fips204Context::is_registered(ctx.as_bytes()));
+            assert_eq!(Fips204Context::from_bytes(ctx.as_bytes()), Some(ctx));
+        }
+        assert!(!Fips204Context::is_registered(b"unknown-context"));
     }
 }
