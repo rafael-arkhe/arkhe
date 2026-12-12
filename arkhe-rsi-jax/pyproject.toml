@@ -32,6 +32,7 @@ py-modules = [
     "arkhe_rsi_v3_3",
     "interference_transformer",
     "rsi_evidence",
+    "validate_rsi_artifacts",
 ]
 
 [tool.pytest.ini_options]
