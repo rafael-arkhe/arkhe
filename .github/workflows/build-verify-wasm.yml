@@ -6,6 +6,9 @@ on:
       - 'verification/arkhe-proof-release/**'
       - 'safe-core-monorepo/crates/arkhe-verify-primitives/**'
       - '.github/workflows/build-verify-wasm.yml'
+    tags:
+      - 'v*'
+      - 'wasm-v*'
   pull_request:
     branches: ['main']
     paths:
@@ -31,7 +34,7 @@ jobs:
     env:
       CARGO_TERM_COLOR: never
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
       - name: Setup Rust CI (pinned 1.96.0, rust-cache without sccache)
@@ -146,10 +149,23 @@ jobs:
           files={p.relative_to(root).as_posix():hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(root.rglob('*')) if p.is_file()}
           (root/'release-manifest.json').write_text(json.dumps({'repository':os.environ['GITHUB_REPOSITORY'],'commit':os.environ['GITHUB_SHA'],'workflow_ref':os.environ['GITHUB_WORKFLOW_REF'],'run_id':os.environ['GITHUB_RUN_ID'],'files':files},indent=2)+'\n')
           PY
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: arkhe-production-verified-wasm-${{ github.sha }}
           path: verification/arkhe-proof-release/artifacts/
           if-no-files-found: error
           retention-days: 30
+
+  publish-release:
+    name: Publish verified WASM GitHub Release
+    needs: [sign-and-verify]
+    if: github.event_name != 'pull_request' && startsWith(github.ref, 'refs/tags/')
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/reusable-release-publish.yml
+    with:
+      artifact_pattern: arkhe-production-verified-wasm-${{ github.sha }}
+      release_tag: ${{ github.ref_name }}

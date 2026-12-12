@@ -1,21 +1,20 @@
 //! Executable entrypoint of the ARKHE Recurrency daemon.
 //!
 //! Binds the [`RecurrencyGrpcService`] to `RECURRENCY_GRPC_ADDR` (default
-//! `0.0.0.0:50051`). `lobo-frontal` posts frames via `ProcessStimulus`;
-//! `safe-core` forces the arousal regime via `SetRegime`.
+//! `127.0.0.1:50051`). `lobo-frontal` posts frames via `ProcessStimulus`;
+//! `safe-core` forces the arousal regime via `SetRegime` and subscribes to
+//! `WatchTickets`; `arkhe-observability` subscribes read-only to `WatchTickets`.
 
 use arkhe_recurrency::{
     ArousalRegime, GlobalWorkspace, PerceptionLoop, RecurrencyEngine, StateDaemon,
 };
-use arkhe_recurrency_daemon::{proto, RecurrencyGrpcService};
-use proto::recurrency_service_server::RecurrencyServiceServer;
+use arkhe_recurrency_daemon::{RecurrencyGrpcService, ServerSecurityConfig};
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt::init();
 
-    let addr =
-        std::env::var("RECURRENCY_GRPC_ADDR").unwrap_or_else(|_| "0.0.0.0:50051".to_string());
+    let security = ServerSecurityConfig::from_env()?;
 
     let engine = RecurrencyEngine::new(
         PerceptionLoop::default(),
@@ -23,14 +22,21 @@ async fn main() -> anyhow::Result<()> {
         GlobalWorkspace::new(0.3),
     );
 
-    let addr_parsed: std::net::SocketAddr = addr.parse()?;
-    tracing::info!("arkhe-recurrency-daemon listening on {addr_parsed}");
+    let tls_enabled = security.tls_config.is_some();
+    tracing::info!(
+        addr = %security.bind_addr,
+        tls = tls_enabled,
+        "arkhe-recurrency-daemon listening"
+    );
 
-    tonic::transport::Server::builder()
-        .add_service(RecurrencyServiceServer::new(RecurrencyGrpcService::new(
-            engine,
-        )))
-        .serve(addr_parsed)
+    let mut builder = tonic::transport::Server::builder();
+    if let Some(tls_config) = security.tls_config {
+        builder = builder.tls_config(tls_config)?;
+    }
+
+    builder
+        .add_service(RecurrencyGrpcService::new(engine).into_server(security.auth_policy))
+        .serve(security.bind_addr)
         .await?;
     Ok(())
 }

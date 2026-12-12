@@ -406,6 +406,7 @@ class CathedralV87Core(BaseCathedralCore):
 
     def __init__(self, prolog_file: Optional[str] = None):
         resolved = prolog_file if prolog_file is not None else str(get_prolog_file("v87"))
+        self.auth = AuthManager()
         super().__init__(resolved, version="8.7", init_query="agi_init")
 
     def think(self, context: str) -> Dict[str, Any]:
@@ -453,23 +454,170 @@ class CathedralV87Core(BaseCathedralCore):
         return {"status": "simulated", "alpha": 0.96, "veto": "ACTIVADO"}
 
 
-class CathedralV87Handler(http.server.SimpleHTTPRequestHandler):
+V87_ALLOWED_STATIC_FILES: Dict[str, Tuple[str, str]] = {
+    "/": ("clareira_fractal.html", "text/html; charset=utf-8"),
+    "/index.html": ("clareira_fractal.html", "text/html; charset=utf-8"),
+    "/clareira_fractal.html": ("clareira_fractal.html", "text/html; charset=utf-8"),
+}
+
+V87_ALLOWED_SHARED_STATIC_FILES: Dict[str, Tuple[str, str]] = {
+    "/shared/dashboard_tokens.css": (
+        "dashboard_tokens.css",
+        "text/css; charset=utf-8",
+    ),
+    "/shared/dashboard_a11y_controls.css": (
+        "dashboard_a11y_controls.css",
+        "text/css; charset=utf-8",
+    ),
+    "/shared/dashboard_a11y_controls.js": (
+        "dashboard_a11y_controls.js",
+        "application/javascript; charset=utf-8",
+    ),
+}
+
+V87_ALLOWED_CATEDRAL_SHARED_FILES: Dict[str, Tuple[str, str]] = {
+    "/shared/clareira_fractal.js": (
+        "clareira_fractal.js",
+        "application/javascript; charset=utf-8",
+    ),
+    "/catedral_shared/clareira_fractal.js": (
+        "clareira_fractal.js",
+        "application/javascript; charset=utf-8",
+    ),
+}
+
+
+class CathedralV87Handler(http.server.BaseHTTPRequestHandler):
     core: Optional[CathedralV87Core] = None
     wormgraph: Optional[WormGraph] = None
 
-    def _serve_file(self, file_path: Path, content_type: str) -> None:
-        if not file_path.is_file():
+    def _check_auth(self) -> bool:
+        auth = self.headers.get("Authorization")
+        if not auth or not auth.startswith("Bearer "):
+            return False
+        parts = auth.split(" ")
+        if len(parts) != 2 or not parts[1]:
+            return False
+        return bool(self.core and self.core.auth.verify_token(parts[1]))
+
+    def _handle_login(self) -> None:
+        auth = self.headers.get("Authorization")
+        configured_pass = _get_configured_admin_pass()
+        if auth and auth.startswith("Basic ") and _is_valid_admin_pass(configured_pass):
+            try:
+                decoded = base64.b64decode(auth[6:]).decode("utf-8")
+                user, pwd = decoded.split(":", 1)
+                user_ok = hmac.compare_digest(
+                    user.encode("utf-8"), ADMIN_USER.encode("utf-8")
+                )
+                pass_ok = hmac.compare_digest(
+                    pwd.encode("utf-8"), configured_pass.encode("utf-8")
+                )
+                if user_ok and pass_ok:
+                    token = self.core.auth.create_token(user)
+                    self._json_response({"token": token})
+                    return
+            except Exception:
+                pass
+        self._json_response({"error": "Unauthorized"}, 401)
+
+    def _read_json_body(self) -> Tuple[Optional[Dict[str, Any]], Optional[Tuple[int, str]]]:
+        raw_length = self.headers.get("Content-Length")
+        if raw_length is None:
+            return {}, None
+        try:
+            length = int(raw_length)
+        except ValueError:
+            return None, (400, "Invalid Content-Length")
+        if length < 0:
+            return None, (400, "Invalid Content-Length")
+        if length > MAX_CONTENT_LENGTH:
+            return None, (413, "Payload too large")
+        if length == 0:
+            return {}, None
+        try:
+            body = self.rfile.read(length).decode("utf-8")
+            data = json.loads(body)
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            return None, (400, "Invalid JSON")
+        if not isinstance(data, dict):
+            return None, (400, "Invalid JSON object")
+        return data, None
+
+    def _serve_file_from_dir(self, base_dir: str, filename: str, content_type: str) -> None:
+        real_base = os.path.realpath(base_dir)
+        target_path = os.path.realpath(os.path.join(real_base, filename))
+        if os.path.dirname(target_path) != real_base or not os.path.isfile(target_path):
             self._json_response({"error": "Not found"}, 404)
             return
-        content = file_path.read_bytes()
+        try:
+            with open(target_path, "rb") as f:
+                content = f.read()
+        except OSError:
+            self._json_response({"error": "Not found"}, 404)
+            return
         self.send_response(200)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(content)))
         self.end_headers()
         self.wfile.write(content)
 
+    def _serve_shared_asset(self, req_path: str) -> None:
+        entry = V87_ALLOWED_SHARED_STATIC_FILES.get(req_path)
+        if not entry:
+            self._json_response({"error": "Not found"}, 404)
+            return
+        filename, content_type = entry
+        self._serve_file_from_dir(WEB_SHARED_STATIC_DIR, filename, content_type)
+
+    def do_HEAD(self):
+        req_path = urllib.parse.urlsplit(self.path).path
+        if req_path.startswith("/api/"):
+            if not self._check_auth():
+                self.send_response(401)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            self.send_response(405)
+            self.send_header("Allow", "GET, POST")
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        self.send_response(404)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
     def do_GET(self):
         req_path = urllib.parse.urlsplit(self.path).path
+        if req_path == "/api/login":
+            self._handle_login()
+            return
+
+        if req_path in V87_ALLOWED_STATIC_FILES:
+            filename, content_type = V87_ALLOWED_STATIC_FILES[req_path]
+            self._serve_file_from_dir(str(get_dashboard_dir("v87")), filename, content_type)
+            return
+
+        if req_path in V87_ALLOWED_CATEDRAL_SHARED_FILES:
+            filename, content_type = V87_ALLOWED_CATEDRAL_SHARED_FILES[req_path]
+            self._serve_file_from_dir(SHARED_STATIC_DIR, filename, content_type)
+            return
+
+        if req_path.startswith("/shared/"):
+            self._serve_shared_asset(req_path)
+            return
+
+        if not req_path.startswith("/api/"):
+            self._json_response({"error": "Not found"}, 404)
+            return
+
+        if not self._check_auth():
+            self._json_response({"error": "Unauthorized"}, 401)
+            return
+
         if req_path == "/api/vector_field":
             self._json_response(self.core.get_vector_field(resolution=30, alpha=0.3))
         elif req_path == "/api/metrics":
@@ -485,47 +633,47 @@ class CathedralV87Handler(http.server.SimpleHTTPRequestHandler):
             })
         elif req_path == "/api/eclipse":
             self._json_response(self.core.manifest_eclipse())
-        elif req_path in ("/", "/index.html", "/clareira_fractal.html"):
-            self._serve_file(
-                get_dashboard_dir("v87") / "clareira_fractal.html",
-                "text/html; charset=utf-8",
-            )
-        elif req_path in ("/shared/clareira_fractal.js", "/catedral_shared/clareira_fractal.js"):
-            self._serve_file(
-                DASHBOARDS_DIR / "shared" / "clareira_fractal.js",
-                "application/javascript; charset=utf-8",
-            )
         else:
             self._json_response({"error": "Not found"}, 404)
 
     def do_POST(self):
-        if self.path == "/api/think":
-            length = int(self.headers.get("Content-Length", 0))
-            body = self.rfile.read(length).decode()
-            try:
-                data = json.loads(body) if body else {}
-                if not isinstance(data, dict):
-                    self._json_response({"error": "Invalid JSON object"}, 400)
-                    return
-                user_input = data.get("input", "")
-                if not isinstance(user_input, str):
-                    self._json_response({"error": "Invalid input: expected string"}, 400)
-                    return
-                result = self.core.think(user_input)
-                self._json_response(result)
-            except json.JSONDecodeError:
-                self._json_response({"error": "Invalid JSON"}, 400)
-            except (TypeError, ValueError) as exc:
-                self._json_response({"error": str(exc)}, 400)
-        else:
+        req_path = urllib.parse.urlsplit(self.path).path
+        if req_path == "/api/login":
+            self._handle_login()
+            return
+
+        if not self._check_auth():
+            self._json_response({"error": "Unauthorized"}, 401)
+            return
+
+        if req_path != "/api/think":
             self._json_response({"error": "Not found"}, 404)
+            return
+
+        data, err = self._read_json_body()
+        if err is not None:
+            status_code, message = err
+            self._json_response({"error": message}, status_code)
+            return
+
+        user_input = data.get("input", "")
+        if not isinstance(user_input, str):
+            self._json_response({"error": "Invalid input: expected string"}, 400)
+            return
+
+        try:
+            result = self.core.think(user_input)
+            self._json_response(result)
+        except (TypeError, ValueError) as exc:
+            self._json_response({"error": str(exc)}, 400)
 
     def _json_response(self, data: Any, code: int = 200):
+        body = json.dumps(data, default=str).encode("utf-8")
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
-        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Content-Length", str(len(body)))
         self.end_headers()
-        self.wfile.write(json.dumps(data, default=str).encode())
+        self.wfile.write(body)
 
     def log_message(self, format, *args):
         pass
@@ -1144,7 +1292,21 @@ class ThreadingHTTPServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
 # ============================================================================
 # PROFILE LAUNCHERS
 # ============================================================================
-def run_v87(port: int = 8080, prolog_file: Optional[str] = None) -> None:
+def run_v87(
+    host: Optional[str] = None,
+    port: Optional[int] = None,
+    prolog_file: Optional[str] = None,
+) -> None:
+    configured_pass = _get_configured_admin_pass()
+    if not _is_valid_admin_pass(configured_pass):
+        print(
+            f"ERRO: A variável de ambiente CATHEDRAL_PASS deve estar definida "
+            f"com pelo menos {MIN_ADMIN_PASS_LEN} caracteres antes de iniciar "
+            f"a Catedral OS v8.7.",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+
     core = CathedralV87Core(prolog_file=prolog_file)
     wormgraph = WormGraph()
     CathedralV87Handler.core = core
@@ -1155,8 +1317,14 @@ def run_v87(port: int = 8080, prolog_file: Optional[str] = None) -> None:
         "substrates": list(range(163, 207)),
         "audit_status": "Veto ATIVO em α≥0.95 (não standby)",
     })
-    with socketserver.TCPServer(("", port), CathedralV87Handler) as httpd:
-        logger.info("Catedral OS v8.7 ativo em http://localhost:%d", port)
+    bind_host = host or os.getenv("CATHEDRAL_HOST", "127.0.0.1")
+    bind_port = port or int(os.getenv("CATHEDRAL_PORT", "8080"))
+    with ThreadingHTTPServer((bind_host, bind_port), CathedralV87Handler) as httpd:
+        logger.info("Catedral OS v8.7 ativo em http://%s:%d", bind_host, bind_port)
+        print(
+            f"  HTTP: http://{bind_host}:{bind_port} (usuário: {ADMIN_USER})",
+            flush=True,
+        )
         try:
             httpd.serve_forever()
         except KeyboardInterrupt:

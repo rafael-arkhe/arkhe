@@ -15,6 +15,7 @@ import json
 import logging
 from pathlib import Path
 import math
+from pathlib import Path
 import unicodedata
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -62,6 +63,12 @@ _FALLBACK_PTBR_MESSAGES: Dict[str, str] = {
     "catedral.v280.camera_preset_rotate_left": "Girar Esquerda",
     "catedral.v280.camera_preset_rotate_right": "Girar Direita",
     "catedral.v280.camera_preset_reset": "Redefinir",
+    "catedral.v280.camera_action_zoom_in": "Ampliar",
+    "catedral.v280.camera_action_zoom_out": "Reduzir",
+    "catedral.v280.camera_action_export_png": "Exportar PNG",
+    "catedral.v280.camera_group_presets_aria": "Predefinições de câmera",
+    "catedral.v280.camera_group_rotation_aria": "Controles de rotação",
+    "catedral.v280.camera_group_utilities_aria": "Utilitários do gráfico",
     "catedral.v280.camera_toolbar_aria": "Controles de câmera 3D",
     "catedral.v280.coherence_phi": "Coerência Phi",
     "catedral.v280.empty_table": "Nenhum dado de grade disponível.",
@@ -133,14 +140,34 @@ _PRESET_ROTATE_LEFT: str = _t("catedral.v280.camera_preset_rotate_left")
 _PRESET_ROTATE_RIGHT: str = _t("catedral.v280.camera_preset_rotate_right")
 _PRESET_RESET: str = _t("catedral.v280.camera_preset_reset")
 
-CAMERA_PRESET_ORDER: Tuple[str, ...] = (
+STATEFUL_CAMERA_PRESETS: Tuple[str, ...] = (
     "Vista Padrão",
     "Vista Superior",
     "Vista Frontal",
     "Vista Lateral",
+)
+
+ROTATION_CAMERA_ACTIONS: Tuple[str, ...] = (
     "Girar Esquerda",
     "Girar Direita",
     "Redefinir",
+)
+
+ZOOM_CAMERA_ACTIONS: Tuple[str, ...] = (
+    "Ampliar",
+    "Reduzir",
+)
+
+EXPORT_PNG_ACTION: str = "Exportar PNG"
+
+MOMENTARY_CAMERA_ACTIONS: Tuple[str, ...] = (
+    *ROTATION_CAMERA_ACTIONS,
+    *ZOOM_CAMERA_ACTIONS,
+)
+
+CAMERA_PRESET_ORDER: Tuple[str, ...] = (
+    *STATEFUL_CAMERA_PRESETS,
+    *MOMENTARY_CAMERA_ACTIONS,
 )
 
 CAMERA_PRESET_EYES: Dict[str, Dict[str, float]] = {
@@ -152,6 +179,10 @@ CAMERA_PRESET_EYES: Dict[str, Dict[str, float]] = {
 }
 
 CAMERA_ROTATION_STEP_RAD: float = 0.35
+CAMERA_ZOOM_IN_FACTOR: float = 0.85
+CAMERA_ZOOM_OUT_FACTOR: float = 1.0 / 0.85
+CAMERA_MIN_DISTANCE: float = 0.4
+CAMERA_MAX_DISTANCE: float = 6.0
 
 UPDATE_INTERVAL_OPTIONS: Tuple[Dict[str, Any], ...] = (
     {"label": _t("catedral.v280.interval_1s"), "value": 1000},
@@ -346,6 +377,25 @@ def compute_camera_eye(
         ny = eye["x"] * sin_a + eye["y"] * cos_a
         return {"x": round(nx, 4), "y": round(ny, 4), "z": eye["z"]}, preset
 
+    if preset in ZOOM_CAMERA_ACTIONS:
+        factor = (
+            CAMERA_ZOOM_IN_FACTOR
+            if preset == "Ampliar"
+            else CAMERA_ZOOM_OUT_FACTOR
+        )
+        nx = eye["x"] * factor
+        ny = eye["y"] * factor
+        nz = eye["z"] * factor
+        dist = math.sqrt(nx * nx + ny * ny + nz * nz)
+        if dist > 0.0:
+            clamped = max(CAMERA_MIN_DISTANCE, min(CAMERA_MAX_DISTANCE, dist))
+            if clamped != dist:
+                scale = clamped / dist
+                nx *= scale
+                ny *= scale
+                nz *= scale
+        return {"x": round(nx, 4), "y": round(ny, 4), "z": round(nz, 4)}, preset
+
     target = CAMERA_PRESET_EYES.get(preset, DEFAULT_CAMERA_EYE)
     label = "Vista Padrão" if preset == "Redefinir" else preset
     if preset not in CAMERA_PRESET_EYES:
@@ -477,23 +527,53 @@ def _render_static_table_html(table_data: Dict[str, Any]) -> str:
 
 
 def _render_static_camera_toolbar_html() -> str:
-    """Renderiza a barra de ferramentas de presets de camera operavel por teclado."""
-    buttons_html = []
-    for preset in CAMERA_PRESET_ORDER:
+    """Renderiza a barra de ferramentas nativa de camera, zoom e exportacao."""
+    preset_buttons_html = []
+    for preset in STATEFUL_CAMERA_PRESETS:
         is_default = preset == "Vista Padrão"
         pressed = "true" if is_default else "false"
         active_cls = " camera-btn--active" if is_default else ""
         escaped = html_escape.escape(preset)
-        buttons_html.append(
-            f'<button type="button" class="camera-btn{active_cls}" '
+        preset_buttons_html.append(
+            f'<button type="button" class="camera-btn camera-btn--preset{active_cls}" '
             f'data-preset="{escaped}" aria-pressed="{pressed}">{escaped}</button>'
         )
-    toolbar_aria = html_escape.escape(_t("catedral.v280.camera_toolbar_aria"))
-    camera_active_default = html_escape.escape(_t("catedral.v280.camera_active_default"))
+
+    rotation_buttons_html = []
+    for action in ROTATION_CAMERA_ACTIONS:
+        escaped = html_escape.escape(action)
+        rotation_buttons_html.append(
+            f'<button type="button" class="camera-btn" '
+            f'data-preset="{escaped}">{escaped}</button>'
+        )
+
+    utility_buttons_html = []
+    for action in ZOOM_CAMERA_ACTIONS:
+        escaped = html_escape.escape(action)
+        utility_buttons_html.append(
+            f'<button type="button" class="camera-btn" '
+            f'data-preset="{escaped}">{escaped}</button>'
+        )
+    escaped_export = html_escape.escape(EXPORT_PNG_ACTION)
+    utility_buttons_html.append(
+        f'<button type="button" class="camera-btn" '
+        f'data-action="export-png">{escaped_export}</button>'
+    )
+
     return (
         '<div class="toolbar-row">\n'
         '    <div class="camera-toolbar" role="toolbar" aria-label="Controles de câmera 3D">\n'
-        f'        {" ".join(buttons_html)}\n'
+        '        <div class="toolbar-group" role="group" aria-label="Predefinições de câmera">\n'
+        f'            {" ".join(preset_buttons_html)}\n'
+        "        </div>\n"
+        '        <span class="toolbar-divider" aria-hidden="true"></span>\n'
+        '        <div class="toolbar-group" role="group" aria-label="Controles de rotação">\n'
+        f'            {" ".join(rotation_buttons_html)}\n'
+        "        </div>\n"
+        '        <span class="toolbar-divider" aria-hidden="true"></span>\n'
+        '        <div class="toolbar-group" role="group" aria-label="Utilitários do gráfico">\n'
+        f'            {" ".join(utility_buttons_html)}\n'
+        "        </div>\n"
         "    </div>\n"
         '    <p id="camera-status" class="camera-status" role="status" aria-live="polite">'
         "Câmera ativa: Vista Padrão</p>\n"
@@ -514,7 +594,7 @@ def export_static_html(path: str = "dashboard.html") -> str:
         full_html=False,
         include_plotlyjs="cdn",
         div_id=plot_div_id,
-        config={"responsive": True, "displayModeBar": True, "displaylogo": False},
+        config={"responsive": True, "displayModeBar": False, "displaylogo": False},
     )
 
     page_title = "Catedral OS — Painel do Túnel de Coerência"
@@ -631,8 +711,25 @@ def export_static_html(path: str = "dashboard.html") -> str:
         "        .camera-toolbar {\n"
         "            display: flex;\n"
         "            flex-wrap: wrap;\n"
+        "            align-items: center;\n"
         "            gap: 8px;\n"
         "            max-width: 100%;\n"
+        "        }\n"
+        "        .toolbar-group {\n"
+        "            display: flex;\n"
+        "            flex-wrap: wrap;\n"
+        "            align-items: center;\n"
+        "            gap: 6px;\n"
+        "            max-width: 100%;\n"
+        "        }\n"
+        "        .toolbar-divider {\n"
+        "            width: 1px;\n"
+        "            height: 24px;\n"
+        "            background: #c3c6d7;\n"
+        "            margin: 0 2px;\n"
+        "        }\n"
+        "        @media (max-width: 640px) {\n"
+        "            .toolbar-divider { display: none; }\n"
         "        }\n"
         "        .camera-btn {\n"
         "            appearance: none;\n"
@@ -783,18 +880,25 @@ def export_static_html(path: str = "dashboard.html") -> str:
         f"        const presets = {presets_json};\n"
         f"        let currentEye = {default_eye_json};\n"
         f"        const rotStep = {CAMERA_ROTATION_STEP_RAD};\n"
-        "        const buttons = document.querySelectorAll('.camera-btn');\n"
+        f"        const zoomInFactor = {CAMERA_ZOOM_IN_FACTOR};\n"
+        f"        const zoomOutFactor = {CAMERA_ZOOM_OUT_FACTOR:.6f};\n"
+        f"        const minDist = {CAMERA_MIN_DISTANCE};\n"
+        f"        const maxDist = {CAMERA_MAX_DISTANCE};\n"
+        "        const presetButtons = document.querySelectorAll('.camera-btn[aria-pressed]');\n"
+        "        const cameraButtons = document.querySelectorAll('.camera-btn[data-preset]');\n"
+        "        const exportButton = document.querySelector('.camera-btn[data-action=\"export-png\"]');\n"
         "        const statusEl = document.getElementById('camera-status');\n"
-        "        function setActive(activeBtn) {\n"
-        "            buttons.forEach(function (btn) {\n"
-        "                const active = btn === activeBtn;\n"
+        "        function setActivePreset(activeName) {\n"
+        "            presetButtons.forEach(function (btn) {\n"
+        "                const active = activeName !== null && btn.getAttribute('data-preset') === activeName;\n"
         "                btn.setAttribute('aria-pressed', active ? 'true' : 'false');\n"
         "                btn.classList.toggle('camera-btn--active', active);\n"
         "            });\n"
         "        }\n"
-        "        buttons.forEach(function (btn) {\n"
+        "        cameraButtons.forEach(function (btn) {\n"
         "            btn.addEventListener('click', function () {\n"
         "                const name = btn.getAttribute('data-preset') || 'Vista Padrão';\n"
+        "                let activePresetName = null;\n"
         "                if (name === 'Girar Esquerda' || name === 'Girar Direita') {\n"
         "                    const angle = name === 'Girar Esquerda' ? rotStep : -rotStep;\n"
         "                    const cosA = Math.cos(angle);\n"
@@ -804,8 +908,28 @@ def export_static_html(path: str = "dashboard.html") -> str:
         "                        y: currentEye.x * sinA + currentEye.y * cosA,\n"
         "                        z: currentEye.z\n"
         "                    };\n"
+        "                } else if (name === 'Ampliar' || name === 'Reduzir') {\n"
+        "                    const factor = name === 'Ampliar' ? zoomInFactor : zoomOutFactor;\n"
+        "                    let nx = currentEye.x * factor;\n"
+        "                    let ny = currentEye.y * factor;\n"
+        "                    let nz = currentEye.z * factor;\n"
+        "                    const dist = Math.sqrt(nx * nx + ny * ny + nz * nz);\n"
+        "                    if (dist > 0) {\n"
+        "                        const clamped = Math.max(minDist, Math.min(maxDist, dist));\n"
+        "                        if (clamped !== dist) {\n"
+        "                            const scale = clamped / dist;\n"
+        "                            nx *= scale;\n"
+        "                            ny *= scale;\n"
+        "                            nz *= scale;\n"
+        "                        }\n"
+        "                    }\n"
+        "                    currentEye = { x: nx, y: ny, z: nz };\n"
+        "                } else if (name === 'Redefinir') {\n"
+        "                    currentEye = Object.assign({}, presets['Vista Padrão']);\n"
+        "                    activePresetName = 'Vista Padrão';\n"
         "                } else if (presets[name]) {\n"
         "                    currentEye = Object.assign({}, presets[name]);\n"
+        "                    activePresetName = name;\n"
         "                }\n"
         "                const plotEl = document.getElementById(plotId);\n"
         "                if (typeof Plotly !== 'undefined' && plotEl) {\n"
@@ -815,9 +939,27 @@ def export_static_html(path: str = "dashboard.html") -> str:
         "                if (statusEl) {\n"
         "                    statusEl.textContent = 'Câmera ativa: ' + label;\n"
         "                }\n"
-        "                setActive(btn);\n"
+        "                setActivePreset(activePresetName);\n"
         "            });\n"
         "        });\n"
+        "        if (exportButton) {\n"
+        "            exportButton.addEventListener('click', function () {\n"
+        "                const plotEl = document.getElementById(plotId);\n"
+        "                if (typeof Plotly !== 'undefined' && typeof Plotly.downloadImage === 'function' && plotEl) {\n"
+        "                    Plotly.downloadImage(plotEl, {\n"
+        "                        format: 'png',\n"
+        "                        filename: 'tunel-coerencia-3d',\n"
+        "                        width: 1200,\n"
+        "                        height: 800\n"
+        "                    });\n"
+        "                    if (statusEl) {\n"
+        "                        statusEl.textContent = 'Exportação PNG iniciada.';\n"
+        "                    }\n"
+        "                } else if (statusEl) {\n"
+        "                    statusEl.textContent = 'Exportação PNG indisponível offline.';\n"
+        "                }\n"
+        "            });\n"
+        "        }\n"
         "    })();\n"
         "    </script>\n"
         "</body>\n"
@@ -1097,16 +1239,71 @@ def build_app():
         "revision": 0,
     }
 
-    camera_buttons = [
+    toolbar_group_style = {
+        "display": "flex",
+        "flexWrap": "wrap",
+        "alignItems": "center",
+        "gap": "6px",
+        "maxWidth": "100%",
+    }
+    stateful_buttons = [
         html.Button(
             preset,
             id=_camera_btn_id(preset),
             type="button",
-            className="camera-btn",
+            className="camera-btn camera-btn--preset",
             **{"aria-pressed": "true" if preset == "Vista Padrão" else "false"},
             style=_camera_btn_style(preset == "Vista Padrão"),
         )
-        for preset in CAMERA_PRESET_ORDER
+        for preset in STATEFUL_CAMERA_PRESETS
+    ]
+    rotation_buttons = [
+        html.Button(
+            action,
+            id=_camera_btn_id(action),
+            type="button",
+            className="camera-btn",
+            style=_camera_btn_style(False),
+        )
+        for action in ROTATION_CAMERA_ACTIONS
+    ]
+    utility_buttons = [
+        html.Button(
+            action,
+            id=_camera_btn_id(action),
+            type="button",
+            className="camera-btn",
+            style=_camera_btn_style(False),
+        )
+        for action in ZOOM_CAMERA_ACTIONS
+    ] + [
+        html.Button(
+            EXPORT_PNG_ACTION,
+            id=_camera_btn_id(EXPORT_PNG_ACTION),
+            type="button",
+            className="camera-btn",
+            style=_camera_btn_style(False),
+        )
+    ]
+    camera_toolbar_groups = [
+        html.Div(
+            stateful_buttons,
+            role="group",
+            **{"aria-label": "Predefinições de câmera"},
+            style=toolbar_group_style,
+        ),
+        html.Div(
+            rotation_buttons,
+            role="group",
+            **{"aria-label": "Controles de rotação"},
+            style=toolbar_group_style,
+        ),
+        html.Div(
+            utility_buttons,
+            role="group",
+            **{"aria-label": "Utilitários do gráfico"},
+            style=toolbar_group_style,
+        ),
     ]
 
     app.layout = html.Main(
@@ -1276,12 +1473,13 @@ def build_app():
                             html.Div(
                                 [
                                     html.Div(
-                                        camera_buttons,
+                                        camera_toolbar_groups,
                                         role="toolbar",
                                         **{"aria-label": "Controles de câmera 3D"},
                                         style={
                                             "display": "flex",
                                             "flexWrap": "wrap",
+                                            "alignItems": "center",
                                             "gap": "8px",
                                             "maxWidth": "100%",
                                         },
@@ -1318,7 +1516,7 @@ def build_app():
                                         style={"height": "440px", "width": "100%"},
                                         config={
                                             "responsive": True,
-                                            "displayModeBar": True,
+                                            "displayModeBar": False,
                                             "displaylogo": False,
                                         },
                                     )
@@ -1400,8 +1598,8 @@ def build_app():
     @app.callback(
         Output("camera-state", "data"),
         Output("camera-status", "children"),
-        *[Output(_camera_btn_id(p), "aria-pressed") for p in CAMERA_PRESET_ORDER],
-        *[Output(_camera_btn_id(p), "style") for p in CAMERA_PRESET_ORDER],
+        *[Output(_camera_btn_id(p), "aria-pressed") for p in STATEFUL_CAMERA_PRESETS],
+        *[Output(_camera_btn_id(p), "style") for p in STATEFUL_CAMERA_PRESETS],
         *[Input(_camera_btn_id(p), "n_clicks") for p in CAMERA_PRESET_ORDER],
         State("camera-state", "data"),
         prevent_initial_call=True,
@@ -1411,16 +1609,25 @@ def build_app():
         triggered_id = ctx.triggered_id
         preset = button_id_to_preset.get(triggered_id, "Vista Padrão")
         new_eye, label = compute_camera_eye(preset, current_state.get("eye"))
+        active_preset: Optional[str]
+        if preset == "Redefinir":
+            active_preset = "Vista Padrão"
+        elif preset in STATEFUL_CAMERA_PRESETS:
+            active_preset = preset
+        else:
+            active_preset = None
         next_state = {
             "eye": new_eye,
-            "preset": preset,
+            "preset": active_preset or preset,
             "revision": int(current_state.get("revision", 0)) + 1,
         }
         pressed_values = [
-            "true" if p == preset else "false" for p in CAMERA_PRESET_ORDER
+            "true" if p == active_preset else "false"
+            for p in STATEFUL_CAMERA_PRESETS
         ]
         style_values = [
-            _camera_btn_style(p == preset) for p in CAMERA_PRESET_ORDER
+            _camera_btn_style(p == active_preset)
+            for p in STATEFUL_CAMERA_PRESETS
         ]
         return (
             next_state,
@@ -1428,6 +1635,31 @@ def build_app():
             *pressed_values,
             *style_values,
         )
+
+    app.clientside_callback(
+        """
+        function(nClicks) {
+            if (!nClicks) {
+                return window.dash_clientside.no_update;
+            }
+            const graphRoot = document.getElementById('tunnel-3d');
+            const plotEl = graphRoot ? (graphRoot.querySelector('.js-plotly-plot') || graphRoot) : null;
+            if (typeof window.Plotly !== 'undefined' && typeof window.Plotly.downloadImage === 'function' && plotEl) {
+                window.Plotly.downloadImage(plotEl, {
+                    format: 'png',
+                    filename: 'tunel-coerencia-3d',
+                    width: 1200,
+                    height: 800
+                });
+                return 'Exportação PNG iniciada.';
+            }
+            return 'Exportação PNG indisponível offline.';
+        }
+        """,
+        Output("camera-status", "children", allow_duplicate=True),
+        Input(_camera_btn_id(EXPORT_PNG_ACTION), "n_clicks"),
+        prevent_initial_call=True,
+    )
 
     @app.callback(
         Output("interval", "disabled"),
