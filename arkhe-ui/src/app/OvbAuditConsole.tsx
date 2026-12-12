@@ -23,7 +23,11 @@ import {
   formatReceiptsCsv,
   shortenReceiptDigest,
 } from './ovb-export';
-import type { OvbPhaseReport, OvbVerificationReport } from './verify-protocol';
+import {
+  classifyOvbFailure,
+  type OvbPhaseReport,
+  type OvbVerificationReport,
+} from './verify-protocol';
 
 export type AuditTab = 'phases' | 'receipts' | 'metadata' | 'raw-json';
 type PhaseFilter = 'all' | 'failed';
@@ -38,6 +42,7 @@ export interface OvbAuditConsoleProps {
   verifying: boolean;
   disabled: boolean;
   tamperedReceiptIndex: number | null;
+  showQuickTamper?: boolean;
   catalog: MessageCatalog;
   onSimulateTamper: (receiptIndex: number) => void;
   onRestoreOriginal: () => void;
@@ -58,7 +63,42 @@ function phaseDisplayLabel(
   if (phase.key === 'afir_receipts' && receiptCount > 0) {
     return catalog.app.ovb.phaseAfirReceipts(receiptCount);
   }
-  return phase.label;
+  const localized = (catalog.app.ovb.phases as Record<string, string | undefined>)[phase.key];
+  return localized ?? phase.label;
+}
+
+function formatVerdictText(report: OvbVerificationReport, catalog: MessageCatalog): string {
+  if (report.ok) {
+    return catalog.app.ovb.verdictPassed(
+      report.passedPhases,
+      report.totalPhases,
+      report.passedChecks,
+      report.totalChecks,
+    );
+  }
+  const failureKind = classifyOvbFailure(report);
+  if (failureKind === 'invalid_format') {
+    return catalog.app.ovb.verdictInvalidFormat(
+      report.passedPhases,
+      report.totalPhases,
+      report.passedChecks,
+      report.totalChecks,
+    );
+  }
+  if (failureKind === 'policy_failure') {
+    return catalog.app.ovb.verdictPolicyFailed(
+      report.passedPhases,
+      report.totalPhases,
+      report.passedChecks,
+      report.totalChecks,
+    );
+  }
+  return catalog.app.ovb.verdictFailed(
+    report.passedPhases,
+    report.totalPhases,
+    report.passedChecks,
+    report.totalChecks,
+  );
 }
 
 function computeMmrMatchStatus(report: OvbVerificationReport | null): MmrMatchStatus {
@@ -74,6 +114,7 @@ export function OvbAuditConsole({
   verifying,
   disabled,
   tamperedReceiptIndex,
+  showQuickTamper = true,
   catalog,
   onSimulateTamper,
   onRestoreOriginal,
@@ -314,41 +355,30 @@ export function OvbAuditConsole({
       {/* Unified Top Verdict Bar + Local Export Actions */}
       <div className="ovb-verdict-bar">
         <div className="ovb-verdict-bar__status">
-          {verifying ? (
-            <span className="ovb-pill ovb-pill--pending" data-testid="ovb-verifying-badge">
-              {catalog.app.ovb.verifyingLabel}
-            </span>
-          ) : report ? (
-            <span
-              className={`ovb-pill ${report.ok ? 'ovb-pill--verified' : 'ovb-pill--error'}`}
-              data-testid="ovb-overall-verdict"
-            >
-              {report.ok ? (
-                <CheckCircle2 size={14} strokeWidth={2} aria-hidden="true" />
-              ) : (
-                <AlertCircle size={14} strokeWidth={2} aria-hidden="true" />
-              )}
-              <span>
-                {report.ok
-                  ? catalog.app.ovb.verdictPassed(
-                      report.passedPhases,
-                      report.totalPhases,
-                      report.passedChecks,
-                      report.totalChecks,
-                    )
-                  : catalog.app.ovb.verdictFailed(
-                      report.passedPhases,
-                      report.totalPhases,
-                      report.passedChecks,
-                      report.totalChecks,
-                    )}
+          <div role="status" aria-live="polite" aria-atomic="true">
+            {verifying ? (
+              <span className="ovb-pill ovb-pill--pending" data-testid="ovb-verifying-badge">
+                {catalog.app.ovb.verifyingLabel}
               </span>
-            </span>
-          ) : (
-            <span className="ovb-pill ovb-pill--pending">
-              {catalog.app.ovb.noReportPlaceholder}
-            </span>
-          )}
+            ) : report ? (
+              <span
+                className={`ovb-pill ${report.ok ? 'ovb-pill--verified' : 'ovb-pill--error'}`}
+                data-testid="ovb-overall-verdict"
+                data-verdict={report.ok ? 'verified' : (classifyOvbFailure(report) ?? 'tampering')}
+              >
+                {report.ok ? (
+                  <CheckCircle2 size={14} strokeWidth={2} aria-hidden="true" />
+                ) : (
+                  <AlertCircle size={14} strokeWidth={2} aria-hidden="true" />
+                )}
+                <span>{formatVerdictText(report, catalog)}</span>
+              </span>
+            ) : (
+              <span className="ovb-pill ovb-pill--pending">
+                {catalog.app.ovb.noReportPlaceholder}
+              </span>
+            )}
+          </div>
 
           {isTampered && tamperedReceipt && (
             <code
@@ -365,29 +395,30 @@ export function OvbAuditConsole({
         </div>
 
         <div className="ovb-verdict-bar__actions">
-          {isTampered ? (
-            <button
-              type="button"
-              className="ovb-btn ovb-btn--secondary ovb-btn--compact"
-              data-testid="btn-restore-ovb"
-              disabled={disabled || verifying}
-              onClick={onRestoreOriginal}
-            >
-              <RotateCcw size={14} strokeWidth={1.75} aria-hidden="true" />
-              <span>{catalog.app.ovb.restoreButton}</span>
-            </button>
-          ) : (
-            <button
-              type="button"
-              className="ovb-btn ovb-btn--danger-outline ovb-btn--compact"
-              data-testid="btn-tamper-ovb"
-              disabled={disabled || verifying || receipts.length === 0}
-              onClick={() => onSimulateTamper(defaultTamperIndex)}
-            >
-              <AlertTriangle size={14} strokeWidth={1.75} aria-hidden="true" />
-              <span>{catalog.app.ovb.tamperButton}</span>
-            </button>
-          )}
+          {showQuickTamper &&
+            (isTampered ? (
+              <button
+                type="button"
+                className="ovb-btn ovb-btn--secondary ovb-btn--compact"
+                data-testid="btn-restore-ovb"
+                disabled={disabled || verifying}
+                onClick={onRestoreOriginal}
+              >
+                <RotateCcw size={14} strokeWidth={1.75} aria-hidden="true" />
+                <span>{catalog.app.ovb.restoreButton}</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="ovb-btn ovb-btn--danger-outline ovb-btn--compact"
+                data-testid="btn-tamper-ovb"
+                disabled={disabled || verifying || receipts.length === 0}
+                onClick={() => onSimulateTamper(defaultTamperIndex)}
+              >
+                <AlertTriangle size={14} strokeWidth={1.75} aria-hidden="true" />
+                <span>{catalog.app.ovb.tamperButton}</span>
+              </button>
+            ))}
 
           <button
             type="button"

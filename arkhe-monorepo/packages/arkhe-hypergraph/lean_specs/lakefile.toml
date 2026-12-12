@@ -1,0 +1,8 @@
+name = "arkhe_hypergraph_specs"
+defaultTargets = ["band_iso_core", "band_iso_lattice"]
+
+[[lean_lib]]
+name = "band_iso_core"
+
+[[lean_lib]]
+name = "band_iso_lattice"
