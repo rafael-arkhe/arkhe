@@ -100,13 +100,17 @@ pub mod gguf;
 pub mod rekor;
 pub mod report;
 pub mod sanitize;
+pub mod sarif;
+pub mod signer;
 
 pub use calibration::{CalibratedDecision, CalibrationError, CalibrationMetadata, EvaluationType};
 pub use error::RekorError;
 pub use facade::{
-    attestation_subject, tamper_ovb_receipt_byte, verify_attestation, verify_blake3,
-    verify_consistency, verify_inclusion, verify_mmr_consistency, verify_mmr_inclusion,
-    verify_ovb_bundle, verify_rekor_set, verify_sha256, verify_signature, verify_witness_quorum,
+    attestation_subject, build_ovb_bundle, pack_ovb_bundle, tamper_ovb_receipt_byte,
+    verify_attestation, verify_blake3, verify_consistency, verify_inclusion, verify_ml_dsa_65,
+    verify_ml_dsa_65_with_context, verify_mmr_consistency, verify_mmr_inclusion, verify_ovb_bundle,
+    verify_ovb_bundle_with_trust_root, verify_rekor_set, verify_sha256, verify_signature,
+    verify_signature_for_suite, verify_witness_quorum,
 };
 pub use gguf::{
     model_digest, model_digest_reader, parse_header, verify_model_attestation,
@@ -125,6 +129,10 @@ pub use report::{
 pub use sanitize::{
     sanitize_gguf, sanitize_gguf_reader_with_limits, sanitize_gguf_with_limits, Field, Limit,
     Rejection, SanitizeLimits, SanitizeReport,
+};
+pub use sarif::{build_sarif_report, SarifBundleOutcome, SARIF_SCHEMA_URI, SARIF_VERSION};
+pub use signer::{
+    ExternalOvbSigner, LocalMlDsa65Signer, OvbSigner, ML_DSA_65_PEM_LABEL, ML_DSA_65_SK_LEN,
 };
 
 /// Discriminador de suíte criptográfica (`v1-classic` / `v2-pqc`), do core.
@@ -164,6 +172,9 @@ pub use arkhe_verify_wasm::VerifyError;
 /// casca wasm; ver o módulo `encoding` do core.
 pub use arkhe_verify_wasm::encoding;
 
+/// Auxiliares pós-quânticos ML-DSA-65 (FIPS 204), reexportados do core.
+pub use arkhe_verify_wasm::pqc;
+
 /// A raiz Merkle RFC 6962 de uma lista de folhas, do core.
 ///
 /// É um auxiliar de **integração** (quem produz uma entrada precisa saber a
@@ -175,6 +186,8 @@ pub use arkhe_verify_wasm::merkle_root_from_leaves;
 /// Relatório estruturado e auxiliares de verificação de pacotes `.ovb` v2,
 /// reexportados diretamente do core unificado.
 pub use arkhe_verify_wasm::{
-    blake3_bytes, blake3_hex, build_demo_ovb_bundle, verify_blake3_inner, OvbCheckReport,
-    OvbMetadata, OvbPhaseReport, OvbReceiptSummary, OvbVerificationReport,
+    blake3_bytes, blake3_hex, build_demo_ovb_bundle, build_ovb_bundle_with_signer,
+    verify_blake3_inner, OvbArtifactSpec, OvbBundleSpec, OvbCheckReport, OvbMetadata,
+    OvbPhaseReport, OvbPolicySpec, OvbReceiptSpec, OvbReceiptSummary, OvbVerificationReport,
+    BLAKE3_LEN,
 };

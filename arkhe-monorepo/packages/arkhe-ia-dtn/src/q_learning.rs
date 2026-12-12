@@ -18,7 +18,7 @@ pub struct State {
     pub node_id: usize,
     pub buffer_level: u8,      // 0-9 (discretizado: buffer / cap * 10)
     pub contact_remaining: u8, // 0-9 (discretizado: tempo restante / 360)
-    pub dst_type: u8,            // Tipo do nó destino codificado
+    pub dst_type: u8,          // Tipo do nó destino codificado
 }
 
 impl State {
@@ -93,9 +93,8 @@ impl QLearningAgent {
     ///
     /// **P10 FIX**: ε decai exponencialmente, garantindo convergência.
     pub fn epsilon(&self) -> f64 {
-        self.epsilon_min.max(
-            self.epsilon_init * (-(self.step_counter as f64) / self.epsilon_tau).exp()
-        )
+        self.epsilon_min
+            .max(self.epsilon_init * (-(self.step_counter as f64) / self.epsilon_tau).exp())
     }
 
     /// Retorna o valor Q para um par (estado, ação).

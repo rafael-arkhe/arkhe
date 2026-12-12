@@ -9,11 +9,14 @@
 
 /** O relatório que `verify_attestation` devolve, já interpretado. */
 export interface AttestationReport {
+  suite?: 'v1-classic' | 'v2-pqc' | string;
   ok: boolean;
   sha256: boolean;
   signature: boolean;
   inclusion: boolean;
   quorum: boolean;
+  consistency?: boolean | null;
+  set?: boolean | null;
   error: string | null;
 }
 
@@ -32,6 +35,22 @@ export interface OvbCheckReport {
   ok: boolean;
   detail: string | null;
 }
+
+/** Chaves estáveis das 10 fases canónicas de verificação `.ovb`. */
+export type OvbPhaseKey =
+  | 'zip_parse'
+  | 'manifest_cbor'
+  | 'mldsa65_signature'
+  | 'bundle_id'
+  | 'file_integrity'
+  | 'wasm_digest'
+  | 'execution_policy'
+  | 'afir_receipts'
+  | 'mmr_consistency'
+  | 'final_verdict';
+
+/** Categoria de falha derivada no cliente a partir da primeira fase falhada. */
+export type OvbFailureKind = 'invalid_format' | 'policy_failure' | 'tampering';
 
 /** Uma das 10 fases de verificação de um pacote `.ovb`. */
 export interface OvbPhaseReport {
@@ -69,9 +88,17 @@ export interface OvbMetadata {
   archiveBytes: number;
 }
 
+/** Categoria semântica do veredito de verificação de um pacote `.ovb`. */
+export type OvbVerdictKind =
+  | 'verified'
+  | 'invalid_format'
+  | 'integrity_violation'
+  | 'policy_violation';
+
 /** Relatório estruturado completo de `verify_ovb_bundle`. */
 export interface OvbVerificationReport {
   ok: boolean;
+  verdictKind: OvbVerdictKind;
   passedPhases: number;
   totalPhases: number;
   passedChecks: number;
@@ -124,11 +151,16 @@ export type VerifyWorkerResponse =
 export function parseReport(reportJson: string): AttestationReport {
   const value = JSON.parse(reportJson) as Partial<Record<keyof AttestationReport, unknown>>;
   return {
+    ...(typeof value.suite === 'string' ? { suite: value.suite } : {}),
     ok: value.ok === true,
     sha256: value.sha256 === true,
     signature: value.signature === true,
     inclusion: value.inclusion === true,
     quorum: value.quorum === true,
+    ...('consistency' in value
+      ? { consistency: typeof value.consistency === 'boolean' ? value.consistency : null }
+      : {}),
+    ...('set' in value ? { set: typeof value.set === 'boolean' ? value.set : null } : {}),
     error: typeof value.error === 'string' ? value.error : null,
   };
 }
@@ -147,6 +179,40 @@ export function parseTrustRootValidation(reportJson: string): TrustRootValidatio
     fingerprints,
     error: typeof value.error === 'string' ? value.error : null,
   };
+}
+
+function parseVerdictKind(rawKind: unknown, ok: boolean, phases: OvbPhaseReport[]): OvbVerdictKind {
+  if (
+    rawKind === 'verified' ||
+    rawKind === 'invalid_format' ||
+    rawKind === 'integrity_violation' ||
+    rawKind === 'policy_violation'
+  ) {
+    return rawKind;
+  }
+
+  if (ok) {
+    return 'verified';
+  }
+
+  const hasFailed = (keys: readonly string[], numbers: readonly number[]) =>
+    phases.some((p) => !p.ok && (keys.includes(p.key) || numbers.includes(p.number)));
+
+  if (hasFailed(['zip_parse', 'manifest_cbor'], [1, 2])) {
+    return 'invalid_format';
+  }
+  if (
+    hasFailed(
+      ['mldsa65_signature', 'bundle_id', 'file_integrity', 'afir_receipts', 'mmr_consistency'],
+      [3, 4, 5, 8, 9],
+    )
+  ) {
+    return 'integrity_violation';
+  }
+  if (hasFailed(['wasm_digest', 'execution_policy'], [6, 7])) {
+    return 'policy_violation';
+  }
+  return 'integrity_violation';
 }
 
 /**
@@ -208,8 +274,12 @@ export function parseOvbReport(reportJson: string): OvbVerificationReport {
     archiveBytes: typeof rawMeta.archive_bytes === 'number' ? rawMeta.archive_bytes : 0,
   };
 
+  const ok = raw.ok === true;
+  const verdictKind = parseVerdictKind(raw.verdict_kind, ok, phases);
+
   return {
-    ok: raw.ok === true,
+    ok,
+    verdictKind,
     passedPhases: typeof raw.passed_phases === 'number' ? raw.passed_phases : 0,
     totalPhases: typeof raw.total_phases === 'number' ? raw.total_phases : 10,
     passedChecks: typeof raw.passed_checks === 'number' ? raw.passed_checks : 0,
@@ -219,6 +289,33 @@ export function parseOvbReport(reportJson: string): OvbVerificationReport {
     receipts,
     error: typeof raw.error === 'string' ? raw.error : null,
   };
+}
+
+/**
+ * Classifica um relatório `.ovb` falhado a partir da primeira fase que falhou:
+ * - `zip_parse` e `manifest_cbor` → `'invalid_format'`
+ * - `wasm_digest` e `execution_policy` → `'policy_failure'`
+ * - fases criptográficas e fallback → `'tampering'`
+ *
+ * Devolve `null` quando `report.ok` é `true`.
+ */
+export function classifyOvbFailure(report: OvbVerificationReport): OvbFailureKind | null {
+  if (report.ok) {
+    return null;
+  }
+  const firstFailed =
+    report.phases.find((phase) => !phase.ok && phase.key !== 'final_verdict') ??
+    report.phases.find((phase) => !phase.ok);
+  switch (firstFailed?.key) {
+    case 'zip_parse':
+    case 'manifest_cbor':
+      return 'invalid_format';
+    case 'wasm_digest':
+    case 'execution_policy':
+      return 'policy_failure';
+    default:
+      return 'tampering';
+  }
 }
 
 /** Converte um erro arbitrário numa mensagem legível para atravessar `postMessage`. */

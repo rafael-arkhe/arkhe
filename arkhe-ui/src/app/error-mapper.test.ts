@@ -5,6 +5,7 @@ import { PT_BR } from '../i18n/pt-BR';
 import { PT_PT } from '../i18n/pt-PT';
 import {
   mapGgufError,
+  mapOvbError,
   mapUpdateError,
   mapVerificationError,
   mapWasmLoadError,
@@ -81,6 +82,70 @@ describe('mapVerificationError', () => {
     expect(mapped.category).toBe('verify-unknown');
     expect(mapped.summary).toBe(PT_BR.errors.verification.unknown.summary);
     expect(mapped.rawDetail).toBe('unexpected verifier state');
+  });
+});
+
+describe('mapOvbError', () => {
+  it('classifica arquivo .ovb vazio', () => {
+    const mapped = mapOvbError(new Error('Empty file: empty.ovb (0 bytes)'));
+    expect(mapped.category).toBe('ovb-file-empty');
+    expect(mapped.summary).toBe(PT_BR.errors.ovb.fileEmpty.summary);
+    expect(mapped.hint).toBe(PT_BR.errors.ovb.fileEmpty.hint);
+    expect(mapped.rawDetail).toBe('Empty file: empty.ovb (0 bytes)');
+
+    const mappedEn = mapOvbError('0 bytes', EN);
+    expect(mappedEn.category).toBe('ovb-file-empty');
+    expect(mappedEn.summary).toBe(EN.errors.ovb.fileEmpty.summary);
+  });
+
+  it('classifica arquivo .ovb acima de 32 MB', () => {
+    const mapped = mapOvbError(new Error('File too large: huge.ovb (40.0 MB, max 32 MB)'));
+    expect(mapped.category).toBe('ovb-file-too-large');
+    expect(mapped.summary).toBe(PT_BR.errors.ovb.fileTooLarge.summary);
+    expect(mapped.hint).toBe(PT_BR.errors.ovb.fileTooLarge.hint);
+  });
+
+  it('classifica pacote ZIP/CBOR/.ovb inválido ou corrompido em todos os idiomas', () => {
+    const raw = 'Invalid ZIP central directory signature at byte 0';
+    const mapped = mapOvbError(new Error(raw), EN);
+    expect(mapped.category).toBe('ovb-invalid-archive');
+    expect(mapped.summary).toBe(EN.errors.ovb.invalidArchive.summary);
+    expect(mapped.hint).toBe(EN.errors.ovb.invalidArchive.hint);
+    expect(mapped.rawDetail).toBe(raw);
+
+    const mappedPtPt = mapOvbError('corrupted manifest cbor', PT_PT);
+    expect(mappedPtPt.category).toBe('ovb-invalid-archive');
+    expect(mappedPtPt.summary).toBe(PT_PT.errors.ovb.invalidArchive.summary);
+  });
+
+  it('classifica falha de leitura do arquivo .ovb', () => {
+    const mapped = mapOvbError(new Error('NotReadableError: failed to read file'));
+    expect(mapped.category).toBe('ovb-read-failed');
+    expect(mapped.summary).toBe(PT_BR.errors.ovb.readFailed.summary);
+    expect(mapped.hint).toBe(PT_BR.errors.ovb.readFailed.hint);
+  });
+
+  it('classifica falha na simulação de adulteração .ovb', () => {
+    const mapped = mapOvbError(PT_BR.app.ovb.tamperFailedError);
+    expect(mapped.category).toBe('ovb-tamper-failed');
+    expect(mapped.summary).toBe(PT_BR.errors.ovb.tamperFailed.summary);
+    expect(mapped.hint).toBe(PT_BR.errors.ovb.tamperFailed.hint);
+  });
+
+  it('usa fallbackDetail para valores vazios ou não-Error em mapOvbError', () => {
+    const empty = mapOvbError(new Error('   '));
+    expect(empty.category).toBe('ovb-unknown');
+    expect(empty.summary).toBe(PT_BR.errors.ovb.unknown.summary);
+    expect(empty.hint).toBe(PT_BR.errors.ovb.unknown.hint);
+    expect(empty.rawDetail).toBe(PT_BR.errors.fallbackDetail);
+
+    const nullVal = mapOvbError(null, EN);
+    expect(nullVal.category).toBe('ovb-unknown');
+    expect(nullVal.rawDetail).toBe(EN.errors.fallbackDetail);
+
+    const nonError = mapOvbError(42);
+    expect(nonError.category).toBe('ovb-unknown');
+    expect(nonError.rawDetail).toBe('42');
   });
 });
 

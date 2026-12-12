@@ -38,6 +38,8 @@ fn hostile_perception() -> Perception {
         delta: vec![0.0; 8],
         latency_ms: 900,
         integrity: 0.0,
+        capture_timestamp_ns: None,
+        sensor_timestamps_ns: std::collections::BTreeMap::new(),
     }
 }
 
