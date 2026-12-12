@@ -43,8 +43,14 @@ RUSTFLAGS="-D warnings" cargo test --workspace --no-fail-fast
 cd arkhe-monorepo
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
+cargo nextest run --workspace --profile ci --no-fail-fast
+# Execução fatiada (paridade com os 4 shards do CI):
+cargo nextest run --workspace --profile ci --partition hash:1/4 --no-fail-fast
+# Crates criptográficos auditados (também cobertos por arkhe-crypto-tests.yml):
 cargo test -p arkhe-vss -p arkhe-pacts -p arkhe-stark -p arkhe-crypto
 ```
+
+Nota: `packages/arkhe-ia-dtn` e `packages/arkhe-core` permanecem excluídos de `arkhe-monorepo/Cargo.toml` e não entram nos testes de workspace.
 
 ### `git blame` para Commits de Formatação de Baseline
 
@@ -95,6 +101,17 @@ npm run format
 ```
 
 Nota: `npm run typecheck` valida tanto `arkhe-ui/tsconfig.json` quanto `arkhe-ui/tsconfig.node.json`. A verificação de `tsconfig.json` exige o artefato `pkg-web` de `arkhe-verify-wasm` compilado a partir de `safe-core-monorepo` (veja `.github/workflows/arkhe-ui-ci.yml`).
+
+### Testes Rust do Casco Tauri (`arkhe-ui/src-tauri`)
+
+O job paralelo `tauri-tests` em `.github/workflows/arkhe-ui-ci.yml` executa todos os 19 testes Rust do casco desktop (despacho IPC e configuração de relays). No Linux, instale antes as bibliotecas de desenvolvimento do GTK/WebKit2GTK:
+
+```bash
+sudo apt-get update && sudo apt-get install -y \
+  libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev pkg-config
+cd arkhe-ui/src-tauri
+cargo test --no-fail-fast
+```
 
 ## Guardrails de Python (`arkhe-test/`, `tools/scripts/`)
 
@@ -181,7 +198,7 @@ cargo build --locked --manifest-path loader/Cargo.toml --bin release
 
 ## Despachante Unificado de CI do Monorepo (`.github/workflows/monorepo-ci.yml`)
 
-Todos os pull requests e pushes para `main` são roteados por `.github/workflows/monorepo-ci.yml` para workflows reutilizáveis de componentes sob `.github/workflows/` e agregados pelo único job obrigatório `ci-gate`. Não coloque arquivos de workflow fora da pasta raiz `.github/workflows/`.
+Todos os pull requests e pushes para `main` são roteados por `.github/workflows/monorepo-ci.yml` para workflows reutilizáveis de componentes sob `.github/workflows/` e agregados pelo único job obrigatório `ci-gate`. Além disso, um gatilho noturno (`schedule` diário às `03:00 UTC`) executa todos os componentes com todas as flags ativas para detectar regressões entre subsistemas. Não coloque arquivos de workflow fora da pasta raiz `.github/workflows/`.
 
 ### 1. Higiene do Workspace e Workflows Somente na Raiz (`workspace-hygiene`)
 
@@ -297,35 +314,54 @@ python -m pytest
 
 ### 9. Testes Python Raiz (`root-python`)
 
-Workflow de CI: `.github/workflows/root-python-tests.yml` (dependências centrais de `pyproject.toml`; suítes opcionais de ML rodam em um job de matriz isolado não bloqueante).
+Workflow de CI: `.github/workflows/root-python-tests.yml` (dependências centrais de `pyproject.toml`, descoberta automática de `tests/test_*.py` em paralelo com `pytest-xdist`).
 
 ```bash
-pip install "numpy>=1.24" "pyyaml>=6.0" pytest
-python -m pytest \
-  tests/test_arkhe_stack.py \
-  tests/test_cathedral_auto_canon.py \
-  tests/test_cathedral_universal_arch_1093.py \
-  tests/test_cathedral_windows.py \
-  tests/test_memory_hierarchy_cathedral.py \
-  tests/test_noetic_resonance.py \
-  tests/test_orchestrator_v5.py \
-  tests/test_orchestrator_v5_1.py \
-  tests/test_post_cathedral_internet.py \
-  tests/test_rsi_autonomous_1092.py \
-  tests/test_substrate_1077_goose_mcp.py \
-  tests/test_substrate_1078_antigravity_mcp.py \
-  tests/test_universal_mind.py \
-  tests/test_vector_theosis_1091_1.py
+pip install "numpy>=1.24" "pyyaml>=6.0" pytest pytest-xdist
+python -m pytest -n auto
 ```
 
-Suítes opcionais de ML (não bloqueantes):
+Classificação dos 103 arquivos `tests/test_*.py` na Fase 1 (observar e triar antes de bloquear integralmente):
+
+- **Suítes centrais bloqueantes (`core-tests`)**: descoberta automática via `pyproject.toml`, ignorando apenas os 6 arquivos de ML opcionais e as entradas de `.github/root-python-phase1-triage.txt`. Qualquer novo `tests/test_*.py` entra automaticamente como bloqueante.
+- **Suítes opcionais de ML (`optional-ml-tests`, não bloqueantes)**:
 
 ```bash
-python -m pytest \
+python -m pytest -n auto \
   tests/test_arkhe_rsi_jax.py \
   tests/test_cathedral_integration_full.py \
   tests/test_dkes_ntt.py \
   tests/test_plastic_zkagi_v5.py \
   tests/test_wormgraph_50.py \
   tests/test_zkagi_pipeline.py
+```
+
+- **Triagem de legado da Fase 1 (`legacy-triage`)**: executa em paralelo os arquivos listados em `.github/root-python-phase1-triage.txt` e publica JUnit XML. Ao corrigir um arquivo, remova-o de `.github/root-python-phase1-triage.txt`; ao colocá-lo em quarentena, mova-o para `tests/quarantine/` e remova a entrada correspondente. Critério de saída da Fase 1: zerar `.github/root-python-phase1-triage.txt` em até 14 dias / 2 sprints e promover para a Fase 2.
+
+### 10. Workspace Completo `arkhe-monorepo` com `cargo-nextest` (`arkhe-monorepo-tests`)
+
+Workflow de CI: `.github/workflows/arkhe-monorepo-tests.yml` (configuração JUnit em `arkhe-monorepo/.config/nextest.toml`). Executa todos os 56 crates ativos do workspace em 4 shards paralelos (`--partition hash:i/4`) com artefatos JUnit XML distintos por shard (`nextest-junit-shard-1..4`).
+
+```bash
+cd arkhe-monorepo
+cargo nextest run --workspace \
+  --exclude arkhe-epistemic \
+  --exclude arkhe-gpu \
+  --exclude arkhe-lean-bridge \
+  --exclude arkhe-orchestrator-gate \
+  --exclude arkhe-safe-manifold \
+  --profile ci --no-fail-fast
+```
+
+Na Fase 1, os 51 crates saudáveis bloqueiam imediatamente em `ci-gate`, enquanto os 5 crates com falhas pré-existentes (`arkhe-epistemic`, `arkhe-gpu`, `arkhe-lean-bridge`, `arkhe-orchestrator-gate`, `arkhe-safe-manifold`) rodam no job de triagem `nextest-phase1-triage` com artefato `nextest-junit-phase1-triage`. Critério de saída da Fase 1: 0 falhas por 5 execuções noturnas consecutivas (ou isolamento explícito dos testes Lean) em até 14 dias / 2 sprints para ativar `enforce_triage: true` (Fase 2).
+
+### 11. Contratos Foundry (`arkhe-allo-foundry`)
+
+Workflow de CI: `.github/workflows/arkhe-allo-foundry.yml` (`working-directory: arkhe-allo`). Executa todas as 8 suítes Foundry (42 testes) e valida regressões de gás contra `arkhe-allo/.gas-snapshot`, mantendo `solc = "0.8.24"` e `auto_detect_solc = false` em `arkhe-allo/foundry.toml`.
+
+```bash
+cd arkhe-allo
+forge build
+forge test -vvv
+forge snapshot --check
 ```

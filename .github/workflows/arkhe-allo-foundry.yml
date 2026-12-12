@@ -1,0 +1,44 @@
+# .github/workflows/arkhe-allo-foundry.yml
+# Reusable workflow dispatched by .github/workflows/monorepo-ci.yml.
+#
+# Executa todas as 8 suítes Foundry (42 testes) em arkhe-allo/ e valida
+# regressões de gás contra arkhe-allo/.gas-snapshot mantendo a fixação do
+# compilador em arkhe-allo/foundry.toml (solc = "0.8.24", auto_detect_solc = false).
+name: ARKHE Allo Foundry Tests
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  foundry:
+    name: Foundry build, test & gas snapshot check
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: arkhe-allo
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Install Foundry toolchain
+        uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1.9.2
+
+      - name: Build contracts (pinned solc 0.8.24)
+        run: forge build
+
+      - name: Run Foundry test suites
+        run: forge test -vvv
+
+      - name: Verify gas snapshot (.gas-snapshot)
+        run: forge snapshot --check

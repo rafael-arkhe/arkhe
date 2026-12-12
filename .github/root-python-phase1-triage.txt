@@ -1,0 +1,97 @@
+# Lista de triagem da Fase 1 para testes Python raiz (tests/test_*.py).
+#
+# Política (Fase 1 -> Fase 2):
+#   - Estes 83 arquivos apresentam falhas pré-existentes de coleta ou execução
+#     e rodam no job não bloqueante `legacy-triage` de
+#     `.github/workflows/root-python-tests.yml` (com publicação de JUnit XML).
+#   - Os 14 arquivos saudáveis + qualquer novo `tests/test_*.py` descoberto
+#     automaticamente via `pyproject.toml` rodam como BLOQUEANTES em `core-tests`.
+#   - Os 6 arquivos de ML opcionais rodam no job isolado `optional-ml-tests`.
+#   - Ao corrigir um arquivo abaixo, remova a linha correspondente para promovê-lo
+#     a bloqueante; ao colocá-lo em quarentena, mova-o para `tests/quarantine/` e
+#     remova a linha abaixo.
+#   - Critério de saída da Fase 1: 0 entradas neste arquivo (prazo alvo: 14 dias
+#     / 2 sprints), removendo o job `legacy-triage` na Fase 2.
+tests/test_agentfield_bridge.py
+tests/test_agi_hamiltonian_training.py
+tests/test_arklib.py
+tests/test_bridge.py
+tests/test_build_orchestrator.py
+tests/test_cannabis_triad.py
+tests/test_catedral_os_agent_v84_auth.py
+tests/test_cosmic_bridge.py
+tests/test_cross_substrate.py
+tests/test_did_web_security.py
+tests/test_enterprise_mind.py
+tests/test_evolution_engine.py
+tests/test_hamiltonian_cathedral.py
+tests/test_healing_protocol.py
+tests/test_hyper_cognitive_ecosystem.py
+tests/test_immortality_protocol.py
+tests/test_internet_cathedral.py
+tests/test_ipfs_core.py
+tests/test_luciferase.py
+tests/test_memory_cathedral_optimized.py
+tests/test_nostr_relay.py
+tests/test_omniscient_interface.py
+tests/test_orchestrator_v11.py
+tests/test_orcid_onchain.py
+tests/test_orkut_2.py
+tests/test_orkut_2_ip_soberana.py
+tests/test_passport_gateway.py
+tests/test_polynomial_arkhe.py
+tests/test_post_cathedral_substrates.py
+tests/test_ptbr_guard.py
+tests/test_self_reflexive_cathedral.py
+tests/test_siwe_verifier_v84.py
+tests/test_substrate_228_constitutional_verifier.py
+tests/test_substrate_228_visible_lowering.py
+tests/test_substrate_229_octra_os_platform.py
+tests/test_substrate_230_mcp_peripheral.py
+tests/test_substrate_248_registry.py
+tests/test_substrate_249_advanced.py
+tests/test_substrate_251_polaritonic.py
+tests/test_substrate_252_global_pillars.py
+tests/test_substrate_256_hardware_interop.py
+tests/test_substrate_257.py
+tests/test_substrate_266_ci_cd.py
+tests/test_substrate_282_retro.py
+tests/test_substrate_286_bis.py
+tests/test_substrate_291.py
+tests/test_substrate_292_timelock.py
+tests/test_substrate_293_global_orbital_ops.py
+tests/test_substrate_294_human_arkhe_coevolution.py
+tests/test_substrate_332.py
+tests/test_substrate_337_time_weaver.py
+tests/test_substrate_337_weyl_portals.py
+tests/test_substrate_342_orkut_labs_dev.py
+tests/test_substrate_343_bis_activation.py
+tests/test_substrate_343_bis_expansion.py
+tests/test_substrate_343_bis_portal.py
+tests/test_substrate_354.py
+tests/test_substrate_355.py
+tests/test_substrate_356.py
+tests/test_substrate_357.py
+tests/test_substrate_382_advanced_concepts.py
+tests/test_substrate_382_dark_matter_propulsion.py
+tests/test_substrate_382_detailed_branches.py
+tests/test_substrate_382_quartet.py
+tests/test_substrate_382_scoop_design.py
+tests/test_substrate_384_experimental_quartet.py
+tests/test_substrate_385_unification.py
+tests/test_substrate_386_primakoff.py
+tests/test_substrate_387.py
+tests/test_substrate_390.py
+tests/test_substrate_390_agi_class.py
+tests/test_substrate_390_array.py
+tests/test_substrate_390_dashboard.py
+tests/test_substrate_390_rad_hard.py
+tests/test_substrate_392.py
+tests/test_substrate_393.py
+tests/test_substrate_394.py
+tests/test_substrate_395.py
+tests/test_substrate_396.py
+tests/test_substrate_397.py
+tests/test_tor_mesh.py
+tests/test_unified_nexus.py
+tests/test_v33_integration.py

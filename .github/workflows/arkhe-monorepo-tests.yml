@@ -1,0 +1,197 @@
+# .github/workflows/arkhe-monorepo-tests.yml
+# Reusable workflow dispatched by .github/workflows/monorepo-ci.yml.
+#
+# Executa todos os 56 crates ativos de arkhe-monorepo/Cargo.toml (excluindo
+# packages/arkhe-ia-dtn e packages/arkhe-core conforme arkhe-monorepo/Cargo.toml:L7)
+# em duas fases para evitar interrupção de merges:
+#
+#   Fase 1 (atual, observe-then-enforce):
+#     - `nextest` (BLOQUEANTE): executa os 51 crates saudáveis em 4 shards
+#       paralelos com `cargo-nextest --partition hash:i/4` e publica artefatos
+#       JUnit XML distintos por shard (`nextest-junit-shard-1..4`). Qualquer novo
+#       crate adicionado ao workspace entra automaticamente como bloqueante.
+#     - `nextest-phase1-triage` (NÃO BLOQUEANTE enquanto `enforce_triage != true`):
+#       executa os 5 crates com falhas pré-existentes (4 dependentes de Lean:
+#       `arkhe-epistemic`, `arkhe-gpu`, `arkhe-lean-bridge`,
+#       `arkhe-orchestrator-gate`; e `arkhe-safe-manifold` com SIGABRT em
+#       `prolog_bridge::tests::test_bridge_initializes`), publica o artefato
+#       JUnit XML `nextest-junit-phase1-triage` e grava o resumo em
+#       `$GITHUB_STEP_SUMMARY`.
+#
+#   Critérios de saída da Fase 1 -> promoção para Fase 2:
+#     1. Zero falhas nos 5 crates de triagem (corrigidos ou isolados em runner
+#        com Lean) por 5 execuções noturnas consecutivas.
+#     2. Prazo alvo de promoção: até 14 dias / 2 sprints após a adoção da Fase 1,
+#        definindo `enforce_triage: true` ou removendo os `--exclude` e o job
+#        `nextest-phase1-triage` para que jobs não bloqueantes não permaneçam
+#        de forma permanente.
+name: ARKHE Monorepo Tests (Nextest Sharded)
+
+on:
+  workflow_call:
+    inputs:
+      enforce_triage:
+        description: "Fase 2: tornar o job de triagem bloqueante quando true"
+        type: boolean
+        required: false
+        default: false
+  workflow_dispatch:
+    inputs:
+      enforce_triage:
+        description: "Fase 2: tornar o job de triagem bloqueante quando true"
+        type: boolean
+        required: false
+        default: false
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  nextest:
+    name: Nextest workspace (shard ${{ matrix.shard }}/4)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    defaults:
+      run:
+        working-directory: arkhe-monorepo
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Install Rust toolchain (stable)
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579 # v2.91.0
+        with:
+          tool: nextest
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: arkhe-monorepo
+          shared-key: arkhe-monorepo-nextest
+
+      - name: Run sharded cargo-nextest (51 healthy crates + new crates)
+        run: |
+          cargo nextest run \
+            --workspace \
+            --exclude arkhe-epistemic \
+            --exclude arkhe-gpu \
+            --exclude arkhe-lean-bridge \
+            --exclude arkhe-orchestrator-gate \
+            --exclude arkhe-safe-manifold \
+            --profile ci \
+            --partition "hash:${{ matrix.shard }}/4" \
+            --no-fail-fast
+
+      - name: Upload JUnit XML artifact (shard ${{ matrix.shard }})
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: nextest-junit-shard-${{ matrix.shard }}
+          path: arkhe-monorepo/target/nextest/ci/junit.xml
+          if-no-files-found: warn
+          retention-days: 14
+
+  nextest-phase1-triage:
+    name: Nextest Phase 1 triage (5 pre-existing failing crates)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    continue-on-error: ${{ inputs.enforce_triage != true }}
+    defaults:
+      run:
+        working-directory: arkhe-monorepo
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Install Rust toolchain (stable)
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579 # v2.91.0
+        with:
+          tool: nextest
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: arkhe-monorepo
+          shared-key: arkhe-monorepo-nextest
+
+      - name: Run cargo-nextest on Phase 1 triage crates
+        run: |
+          cargo nextest run \
+            -p arkhe-epistemic \
+            -p arkhe-gpu \
+            -p arkhe-lean-bridge \
+            -p arkhe-orchestrator-gate \
+            -p arkhe-safe-manifold \
+            --profile ci \
+            --no-fail-fast
+
+      - name: Publish Phase 1 triage JUnit summary
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import os
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+
+          junit = Path("target/nextest/ci/junit.xml")
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+          lines = [
+              "### ARKHE Monorepo — Triagem Fase 1 (`cargo-nextest`)",
+              "",
+              "Crates em observação: `arkhe-epistemic`, `arkhe-gpu`, `arkhe-lean-bridge`, `arkhe-orchestrator-gate`, `arkhe-safe-manifold`.",
+              "",
+          ]
+          if junit.exists():
+              root = ET.parse(junit).getroot()
+              tests = int(root.attrib.get("tests", 0))
+              failures = int(root.attrib.get("failures", 0))
+              errors = int(root.attrib.get("errors", 0))
+              lines.append(f"- Total: **{tests}** | Falhas: **{failures}** | Erros: **{errors}**")
+              failing = [
+                  f"`{tc.attrib.get('classname', '')}::{tc.attrib.get('name', '')}`"
+                  for tc in root.iter("testcase")
+                  if tc.find("failure") is not None or tc.find("error") is not None
+              ]
+              if failing:
+                  lines.append("")
+                  lines.append("Testes com falha nesta execução:")
+                  for item in failing[:30]:
+                      lines.append(f"- {item}")
+          else:
+              lines.append("- Arquivo JUnit XML não gerado.")
+          lines.extend([
+              "",
+              "**Critério de saída da Fase 1**: 0 falhas por 5 execuções noturnas consecutivas (ou isolamento explícito dos testes Lean) para promoção à Fase 2 (`enforce_triage: true`).",
+          ])
+          if summary_path:
+              with open(summary_path, "a", encoding="utf-8") as fh:
+                  fh.write("\n".join(lines) + "\n")
+          print("\n".join(lines))
+          PY
+
+      - name: Upload JUnit XML artifact (Phase 1 triage)
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: nextest-junit-phase1-triage
+          path: arkhe-monorepo/target/nextest/ci/junit.xml
+          if-no-files-found: warn
+          retention-days: 14
