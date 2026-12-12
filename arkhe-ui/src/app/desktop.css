@@ -27,6 +27,12 @@
   min-height: 0;
 }
 
+@media (min-width: 1024px) {
+  .app-shell__body {
+    grid-template-columns: 12.5rem minmax(0, 1fr);
+  }
+}
+
 .app-shell__sidenav {
   width: 100%;
   border-right: 0;

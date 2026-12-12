@@ -70,12 +70,12 @@ describe('App OVB accessibility remediation', () => {
     vi.clearAllMocks();
   });
 
-  it('renders a localized skip link before header targeting <main id="ovb-main" tabIndex={-1}>', async () => {
+  it('renders a localized skip link inside TopNav targeting <main id="ovb-main" tabIndex={-1}>', async () => {
     const { container } = render(<App />);
     await flushMicrotasks();
 
-    const skipLink = container.querySelector<HTMLAnchorElement>('a.ovb-skip-link');
-    const header = container.querySelector('header.ovb-topbar');
+    const skipLink = container.querySelector<HTMLAnchorElement>('[data-testid="topnav-skip-link"]');
+    const header = container.querySelector('header[data-slot="top-nav"]');
     const main = container.querySelector<HTMLElement>('main#ovb-main');
 
     expect(skipLink).not.toBeNull();
@@ -86,11 +86,8 @@ describe('App OVB accessibility remediation', () => {
     expect(skipLink?.textContent?.trim()).toBe('Pular para o conteúdo principal');
     expect(main?.getAttribute('tabindex')).toBe('-1');
 
-    // Skip link appears before <header> in DOM order
-    expect(
-      (skipLink as HTMLElement).compareDocumentPosition(header as HTMLElement) &
-        Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
+    // Skip link is the first element inside <header data-slot="top-nav">
+    expect(header?.firstElementChild).toBe(skipLink);
 
     // First focusable control in the document is the skip link
     const focusables = container.querySelectorAll<HTMLElement>(
@@ -164,7 +161,9 @@ describe('App OVB accessibility remediation', () => {
         select.dispatchEvent(new Event('change', { bubbles: true }));
       }
     });
-    expect(container.querySelector('a.ovb-skip-link')?.textContent).toBe('Skip to main content');
+    expect(container.querySelector('[data-testid="topnav-skip-link"]')?.textContent).toBe(
+      'Skip to main content',
+    );
 
     act(() => {
       if (select) {
@@ -172,7 +171,7 @@ describe('App OVB accessibility remediation', () => {
         select.dispatchEvent(new Event('change', { bubbles: true }));
       }
     });
-    expect(container.querySelector('a.ovb-skip-link')?.textContent).toBe(
+    expect(container.querySelector('[data-testid="topnav-skip-link"]')?.textContent).toBe(
       'Saltar para o conteúdo principal',
     );
 

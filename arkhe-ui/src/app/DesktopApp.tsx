@@ -34,6 +34,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -1048,6 +1049,10 @@ export function DesktopApp() {
         rootStatus={wasmBadgeStatus}
         rootLabel={wasmBadgeLabel}
         showLocaleSelector
+        menuExpanded={navDrawerOpen}
+        menuControlsId={navDrawerId}
+        menuTriggerRef={menuTriggerRef}
+        onMenuClick={() => setNavDrawerOpen((open) => !open)}
         actions={<ThemeToggle />}
       />
 
@@ -1057,6 +1062,11 @@ export function DesktopApp() {
           items={navItems}
           active={workflow}
           onSelect={setWorkflow}
+          drawerId={navDrawerId}
+          drawerOpen={navDrawerOpen}
+          onDrawerOpenChange={setNavDrawerOpen}
+          returnFocusRef={menuTriggerRef}
+          showMobileTrigger={false}
           footer={
             <div className="app-shell__rail-footer">
               <span className="app-shell__rail-brand">

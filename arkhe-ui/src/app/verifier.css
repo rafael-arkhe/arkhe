@@ -337,7 +337,7 @@
   width: 100%;
   max-width: 80rem;
   margin: 0 auto;
-  padding: 2rem 1.5rem 3rem;
+  padding: 1.25rem 0.75rem 2.5rem;
   flex: 1 1 auto;
   display: flex;
   flex-direction: column;
@@ -356,6 +356,12 @@
 
   .ovb-main {
     padding: 1.25rem 1rem 2rem;
+  }
+}
+
+@media (min-width: 640px) {
+  .ovb-main {
+    padding: 2rem 1.5rem 3rem;
   }
 }
 
@@ -473,13 +479,20 @@
 }
 
 .ovb-card {
+  min-width: 0;
   background-color: var(--panel);
   border: 1px solid var(--border-strong);
   border-radius: 0.625rem;
-  padding: 1.5rem;
+  padding: 1rem;
   display: flex;
   flex-direction: column;
   gap: 1.125rem;
+}
+
+@media (min-width: 640px) {
+  .ovb-card {
+    padding: 1.5rem;
+  }
 }
 
 .ovb-card--error {
@@ -618,6 +631,8 @@
 
 .ovb-btn {
   display: inline-flex;
+  flex-wrap: wrap;
+  max-width: 100%;
   align-items: center;
   justify-content: center;
   gap: 0.5rem;
@@ -688,7 +703,7 @@
 
 .ovb-grid {
   display: grid;
-  grid-template-columns: 1fr;
+  grid-template-columns: minmax(0, 1fr);
   gap: 1.5rem;
   align-items: start;
 }
