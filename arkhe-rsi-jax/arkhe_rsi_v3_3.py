@@ -693,6 +693,12 @@ def main():
                    help="variavel de ambiente contendo a chave privada secp256k1 (64 hex) para assinatura NIP-01/BIP-340")
     p.add_argument("--evidence-out", default=None,
                    help="caminho para gravar bundle canonico de evidencias step-delta (JSON)")
+    p.add_argument("--envelope-out", default=None,
+                   help="caminho para gravar SignedRsiEvidenceEnvelope assinado com Ed25519 (JSON)")
+    p.add_argument("--signing-key-hex", default=None,
+                   help="semente privada Ed25519 de 32 bytes em hex (64 chars) para assinar o envelope")
+    p.add_argument("--signing-key-file", default=None,
+                   help="arquivo contendo semente privada Ed25519 (32 bytes raw ou 64 chars hex)")
     args = p.parse_args()
     if args.lr is None:
         args.lr = DEFAULT_LR
@@ -779,7 +785,8 @@ def main():
             private_key_hex=nostr_privkey,
         )
 
-    if args.evidence_out:
+    bundle = None
+    if args.evidence_out or args.envelope_out:
         bundle = rsi_evidence.build_evidence_bundle(
             initial_state=state,
             hist=hist,
@@ -792,10 +799,28 @@ def main():
             nostr_event=nostr_ev,
             nostr_private_key_hex=nostr_privkey,
         )
-        ev_path = rsi_evidence.write_evidence_bundle(args.evidence_out, bundle)
         nostr_ev = bundle["nostr_event"]
+
+    if args.evidence_out:
+        ev_path = rsi_evidence.write_evidence_bundle(args.evidence_out, bundle)
         print(f"\n[3b] Evidencia canonica step-delta salva em {ev_path}")
         print(f"     final_accumulator_hash = {bundle['final_accumulator_hash']}")
+
+    if args.envelope_out:
+        key_seed = args.signing_key_hex or os.environ.get("ARKHE_RSI_ED25519_SEED_HEX")
+        if key_seed is None and args.signing_key_file:
+            raw_key = open(args.signing_key_file, "rb").read()
+            key_seed = raw_key if len(raw_key) == 32 else raw_key.decode("utf-8").strip()
+        if not key_seed:
+            raise SystemExit(
+                "Erro: --envelope-out requer --signing-key-hex, --signing-key-file "
+                "ou ARKHE_RSI_ED25519_SEED_HEX"
+            )
+        envelope = rsi_evidence.sign_evidence_envelope(bundle, key_seed)
+        env_path = rsi_evidence.write_signed_envelope(args.envelope_out, envelope)
+        print(f"\n[3c] Envelope assinado (Ed25519) salvo em {env_path}")
+        print(f"     envelope_digest = {envelope['envelope_digest']}")
+        print(f"     public_key_hex  = {envelope['attestation']['public_key_hex']}")
 
     if args.nostr:
         c = rsi_evidence.parse_nostr_content(nostr_ev)
