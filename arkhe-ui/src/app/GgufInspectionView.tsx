@@ -110,15 +110,23 @@ function TechnicalDetails({
         )}
         <span>{toggleLabel}</span>
       </button>
-      <section
+      <div
         id={panelId}
         className="app-tech-details__panel"
-        aria-label={ariaLabel}
         hidden={!open}
         data-testid={`${testIdPrefix}-details-panel`}
       >
-        <pre className="app-failure__detail">{rawDetail}</pre>
-      </section>
+        {/* biome-ignore lint/a11y/useSemanticElements: scrollable <pre> keeps region role for axe scrollable-region-focusable */}
+        <pre
+          className="app-failure__detail"
+          // biome-ignore lint/a11y/noNoninteractiveTabindex: scrollable <pre> must be keyboard-focusable
+          tabIndex={0}
+          role="region"
+          aria-label={ariaLabel}
+        >
+          {rawDetail}
+        </pre>
+      </div>
     </div>
   );
 }
