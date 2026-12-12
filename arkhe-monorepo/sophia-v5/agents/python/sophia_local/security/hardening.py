@@ -23,7 +23,7 @@ class HardeningRules:
     """Conjunto de regras de hardening por família (derivadas dos 19 invariantes)."""
 
     inactive_services: List[str] = field(default_factory=lambda: ["avahi-daemon", "bluetooth"])
-    allowed_ports: List[int] = field(default_factory=lambda: [8080, 22])
+    allowed_ports: list[int] = field(default_factory=lambda: [22])
     input_policy: str = "DROP"
     watch_paths: List[str] = field(default_factory=lambda: ["/opt/sophia"])  # auditctl -w
 

@@ -544,3 +544,61 @@ describe('Topbar update indicator and slide-over UpdatesDrawer', () => {
     }
   });
 });
+
+describe('UpdatesDrawer technical details focus attributes', () => {
+  it('makes <pre className="app-failure__detail"> keyboard-focusable with region role, aria-label, and zero axe violations', async () => {
+    const { UpdatesDrawer } = await import('./UpdatesDrawer');
+    const returnFocusRef = { current: null };
+    const { container } = render(
+      <LocaleProvider defaultLocale="en">
+        <UpdatesDrawer
+          open={true}
+          onClose={vi.fn()}
+          returnFocusRef={returnFocusRef}
+          updater={{
+            runtimeAvailable: true,
+            currentVersion: '0.2.3',
+            checkOnStartup: false,
+            setCheckOnStartup: vi.fn(),
+            isChecking: false,
+            isInstalling: false,
+            checkResult: { kind: 'failed', message: RELAY_ERROR },
+            effectiveResult: { kind: 'failed', message: RELAY_ERROR },
+            hasUpdateAvailable: false,
+            availableVersion: null,
+            installState: { kind: 'idle' },
+            relaunchState: { kind: 'idle' },
+            checkNow: vi.fn(async () => undefined),
+            requestInstall: vi.fn(),
+            cancelConfirmInstall: vi.fn(),
+            confirmInstall: vi.fn(async () => undefined),
+            cancelInstall: vi.fn(),
+            restartNow: vi.fn(async () => undefined),
+          }}
+        />
+      </LocaleProvider>,
+    );
+
+    const toggle = container.querySelector<HTMLButtonElement>(
+      '[data-testid="drawer-check-error-details-toggle"]',
+    );
+    expect(toggle).not.toBeNull();
+    click(toggle as HTMLButtonElement);
+
+    const pre = container.querySelector<HTMLPreElement>(
+      '[data-testid="drawer-check-error-details-panel"] pre.app-failure__detail',
+    );
+    expect(pre).not.toBeNull();
+    expect(pre?.tabIndex).toBe(0);
+    expect(pre?.getAttribute('role')).toBe('region');
+    expect(pre?.getAttribute('aria-label')).toBe(EN.app.updateResultCard.failedDetailsAriaLabel);
+
+    const results = await axe.run(container, {
+      runOnly: {
+        type: 'tag',
+        values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'],
+      },
+    });
+    expect(results.violations).toEqual([]);
+  });
+});
