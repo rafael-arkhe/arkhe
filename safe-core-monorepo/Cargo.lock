@@ -327,6 +327,7 @@ name = "arkhe-evidence"
 version = "0.1.0"
 dependencies = [
  "arkhe-core",
+ "arkhe-mmr",
  "async-trait",
  "blake3",
  "fips204",
