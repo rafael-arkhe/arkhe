@@ -55,13 +55,19 @@ DEFAULT_EXCLUDED_DOC_NAMES = {
     "SECURITY.md",
 }
 
-GLOSSARY_SELF_FILES = {
+HUB_GLOSSARY_SELF_FILES = {
     "docs/GLOSSARIO-PT-BR.md",
     "docs/i18n/ptbr-glossary.json",
     "governance/ptbr-glossary.schema.json",
     "governance/ptbr-glossary.v1.json",
+}
+
+GLOSSARY_SELF_FILES = HUB_GLOSSARY_SELF_FILES | {
     "i18n/glossary/ptbr-glossary.json",
 }
+
+SEMVER_RE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
+WILDCARD_CHARS = set("*?[")
 
 PT_PT_LOCALE_FILE_RE = re.compile(r"^pt[-_]pt\.(ts|tsx|js|mjs|cjs|json)$", re.IGNORECASE)
 EN_CATALOG_NAMES = {"en.json", "en-us.json", "en_us.json"}
@@ -190,6 +196,194 @@ class Finding:
     fingerprint: str
 
 
+@dataclass(frozen=True)
+class GuardConfig:
+    schema_version: str = "1.0.0"
+    glossary_files: tuple[str, ...] = ()
+    html_lang_ignore_globs: tuple[str, ...] = ()
+    html_lang_allowed_placeholders: tuple[str, ...] = ()
+    docs_language_ignore_globs: tuple[str, ...] = ()
+
+
+def _normalize_rel_pattern(pattern: str) -> str:
+    cleaned = pattern.strip().replace("\\", "/")
+    while cleaned.startswith("./"):
+        cleaned = cleaned[2:]
+    return cleaned.rstrip("/")
+
+
+def _is_overly_broad_glob(pattern: str) -> bool:
+    cleaned = _normalize_rel_pattern(pattern)
+    if not cleaned or cleaned == ".":
+        return True
+    parts = cleaned.split("/")
+    first = parts[0]
+    if not first or first in {".", ".."}:
+        return True
+    if any(ch in WILDCARD_CHARS for ch in first):
+        return True
+    return False
+
+
+def _glob_to_regex(pattern: str) -> re.Pattern[str]:
+    cleaned = _normalize_rel_pattern(pattern)
+    i = 0
+    n = len(cleaned)
+    out: list[str] = ["^"]
+    while i < n:
+        if cleaned[i : i + 4] == "/**/":
+            out.append("(?:/|/.+/)")
+            i += 4
+        elif cleaned[i : i + 2] == "**":
+            out.append(".*")
+            i += 2
+        elif cleaned[i] == "*":
+            out.append("[^/]*")
+            i += 1
+        elif cleaned[i] == "?":
+            out.append("[^/]")
+            i += 1
+        else:
+            out.append(re.escape(cleaned[i]))
+            i += 1
+    out.append("$")
+    return re.compile("".join(out))
+
+
+def _matches_any_glob(rel: str, globs: tuple[str, ...]) -> bool:
+    return any(_glob_to_regex(pat).match(rel) is not None for pat in globs)
+
+
+def validate_guard_config(
+    config: Any,
+    schema: dict[str, Any] | None = None,
+) -> list[str]:
+    """Valida .github/ptbr-guard.json de forma determinística usando apenas stdlib."""
+    errors: list[str] = []
+    if not isinstance(config, dict):
+        return ["O manifesto .github/ptbr-guard.json deve ser um objeto JSON."]
+
+    required_keys = ["schemaVersion"]
+    allowed_keys = {
+        "schemaVersion",
+        "glossaryFiles",
+        "htmlLangIgnoreGlobs",
+        "htmlLangAllowedPlaceholders",
+        "docsLanguageIgnoreGlobs",
+    }
+    if schema and isinstance(schema.get("required"), list):
+        required_keys = list(schema["required"])
+    if schema and isinstance(schema.get("properties"), dict):
+        allowed_keys = set(schema["properties"].keys())
+
+    for key in required_keys:
+        if key not in config:
+            errors.append(f"Campo obrigatório ausente no manifesto: '{key}'.")
+
+    extra = sorted(set(config.keys()) - allowed_keys)
+    if extra:
+        errors.append(f"Campos não permitidos no manifesto: {', '.join(extra)}.")
+
+    schema_ver = config.get("schemaVersion")
+    if "schemaVersion" in config and (
+        not isinstance(schema_ver, str) or not SEMVER_RE.match(schema_ver)
+    ):
+        errors.append("Campo 'schemaVersion' do manifesto deve seguir SemVer (ex.: 1.0.0).")
+
+    def _validate_string_list(field_name: str) -> list[str] | None:
+        if field_name not in config:
+            return None
+        val = config[field_name]
+        if not isinstance(val, list):
+            errors.append(f"Campo '{field_name}' deve ser uma lista de strings.")
+            return None
+        seen: set[str] = set()
+        items: list[str] = []
+        for idx, item in enumerate(val):
+            if not isinstance(item, str) or not item.strip():
+                errors.append(
+                    f"Item inválido em '{field_name}[{idx}]': deve ser uma string não vazia."
+                )
+                continue
+            if item in seen:
+                errors.append(f"Valor duplicado em '{field_name}': '{item}'.")
+                continue
+            seen.add(item)
+            items.append(item)
+        return items
+
+    glossary_files = _validate_string_list("glossaryFiles")
+    if glossary_files is not None:
+        for item in glossary_files:
+            if item.startswith("/") or ".." in item.replace("\\", "/").split("/"):
+                errors.append(
+                    f"Caminho inválido em 'glossaryFiles': '{item}' deve ser relativo à raiz."
+                )
+            elif any(ch in WILDCARD_CHARS for ch in item):
+                errors.append(
+                    f"Caminho inválido em 'glossaryFiles': '{item}' não pode conter coringas."
+                )
+
+    for glob_field in ("htmlLangIgnoreGlobs", "docsLanguageIgnoreGlobs"):
+        globs = _validate_string_list(glob_field)
+        if globs is None:
+            continue
+        for pat in globs:
+            normalized = pat.strip().replace("\\", "/")
+            if normalized.startswith("/") or ".." in normalized.split("/"):
+                errors.append(
+                    f"Padrão inválido em '{glob_field}': '{pat}' deve ser relativo à raiz."
+                )
+            elif _is_overly_broad_glob(normalized):
+                errors.append(
+                    f"Padrão excessivamente amplo em '{glob_field}': '{pat}' "
+                    "(exige prefixo de diretório concreto; coringas na raiz são proibidos)."
+                )
+
+    placeholders = _validate_string_list("htmlLangAllowedPlaceholders")
+    if placeholders is not None:
+        for ph in placeholders:
+            if ph.strip() in {"*", "**"}:
+                errors.append(
+                    f"Placeholder inválido em 'htmlLangAllowedPlaceholders': '{ph}' não pode ser coringa."
+                )
+
+    return errors
+
+
+def load_guard_config(
+    path: Path | None,
+    schema: dict[str, Any] | None = None,
+) -> tuple[GuardConfig | None, list[str]]:
+    if path is None or not path.exists():
+        return None, []
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        return None, [f"Falha ao ler manifesto '{path}': {exc}"]
+
+    errors = validate_guard_config(raw, schema)
+    if errors:
+        return None, errors
+
+    return (
+        GuardConfig(
+            schema_version=raw["schemaVersion"],
+            glossary_files=tuple(_normalize_rel_pattern(p) for p in raw.get("glossaryFiles", [])),
+            html_lang_ignore_globs=tuple(
+                _normalize_rel_pattern(p) for p in raw.get("htmlLangIgnoreGlobs", [])
+            ),
+            html_lang_allowed_placeholders=tuple(
+                p.strip() for p in raw.get("htmlLangAllowedPlaceholders", [])
+            ),
+            docs_language_ignore_globs=tuple(
+                _normalize_rel_pattern(p) for p in raw.get("docsLanguageIgnoreGlobs", [])
+            ),
+        ),
+        [],
+    )
+
+
 def _preserve_newlines(match: re.Match[str]) -> str:
     return "\n" * match.group(0).count("\n")
 
@@ -251,7 +445,11 @@ def _is_template_fragment(rel: str) -> bool:
     return rel.startswith("i18n/templates/") and rel.lower().endswith(".tpl.html")
 
 
-def check_html_lang(files: list[Path], repo_root: Path) -> tuple[list[Finding], dict[str, Any]]:
+def check_html_lang(
+    files: list[Path],
+    repo_root: Path,
+    config: GuardConfig | None = None,
+) -> tuple[list[Finding], dict[str, Any]]:
     html_files = [f for f in files if f.suffix.lower() == ".html"]
     findings: list[Finding] = []
     compliant = 0
@@ -261,9 +459,13 @@ def check_html_lang(files: list[Path], repo_root: Path) -> tuple[list[Finding], 
         if text is None:
             continue
         rel = _rel_posix(fpath, repo_root)
+        if config is not None and _matches_any_glob(rel, config.html_lang_ignore_globs):
+            compliant += 1
+            continue
+
         match = HTML_TAG_RE.search(text)
         if not match:
-            if _is_template_fragment(rel):
+            if config is None and _is_template_fragment(rel):
                 compliant += 1
                 continue
             findings.append(
@@ -280,7 +482,10 @@ def check_html_lang(files: list[Path], repo_root: Path) -> tuple[list[Finding], 
         line_no = text[: match.start()].count("\n") + 1
         lang_match = LANG_ATTR_RE.search(match.group(0))
         lang_val = lang_match.group(1).strip() if lang_match else ""
-        is_template_placeholder = lang_val.startswith("{{") and lang_val.endswith("}}")
+        if config is not None:
+            is_template_placeholder = lang_val in config.html_lang_allowed_placeholders
+        else:
+            is_template_placeholder = lang_val.startswith("{{") and lang_val.endswith("}}")
         if not lang_match or (lang_val != "pt-BR" and not is_template_placeholder):
             found = f'lang="{lang_match.group(1)}"' if lang_match else "sem atributo lang"
             findings.append(
@@ -332,9 +537,15 @@ def check_pt_pt_lexicon(
     files: list[Path],
     repo_root: Path,
     glossary: dict[str, Any],
+    config: GuardConfig | None = None,
 ) -> tuple[list[Finding], dict[str, Any]]:
     forbidden: dict[str, str] = glossary.get("forbiddenPtPtTerms") or {}
     preserved: list[str] = glossary.get("preservedTechnicalTerms") or []
+    glossary_files = (
+        HUB_GLOSSARY_SELF_FILES | set(config.glossary_files)
+        if config is not None
+        else GLOSSARY_SELF_FILES
+    )
 
     compiled_terms: list[tuple[str, str, re.Pattern[str]]] = [
         (
@@ -351,7 +562,7 @@ def check_pt_pt_lexicon(
 
     for fpath in files:
         rel = _rel_posix(fpath, repo_root)
-        if rel in GLOSSARY_SELF_FILES or _is_test_file(fpath.name):
+        if rel in glossary_files or _is_test_file(fpath.name):
             continue
 
         suffix = fpath.suffix.lower()
@@ -431,16 +642,25 @@ def _find_json_key_line(raw_text: str, key: str) -> int:
     return 1
 
 
-def check_i18n_catalogs(files: list[Path], repo_root: Path) -> tuple[list[Finding], dict[str, Any]]:
+def check_i18n_catalogs(
+    files: list[Path],
+    repo_root: Path,
+    config: GuardConfig | None = None,
+) -> tuple[list[Finding], dict[str, Any]]:
     findings: list[Finding] = []
     non_ptbr_locale_files = 0
     dirs_by_path: dict[Path, list[Path]] = {}
+    glossary_files = (
+        HUB_GLOSSARY_SELF_FILES | set(config.glossary_files)
+        if config is not None
+        else GLOSSARY_SELF_FILES
+    )
 
     for fpath in files:
         rel = _rel_posix(fpath, repo_root)
         if not _is_i18n_file(rel) or _is_test_file(fpath.name):
             continue
-        if rel in GLOSSARY_SELF_FILES:
+        if rel in glossary_files:
             continue
 
         if PT_PT_LOCALE_FILE_RE.match(fpath.name):
@@ -576,15 +796,24 @@ def check_docs_language(
     files: list[Path],
     repo_root: Path,
     glossary: dict[str, Any],
+    config: GuardConfig | None = None,
 ) -> tuple[list[Finding], dict[str, Any]]:
     preserved: list[str] = glossary.get("preservedTechnicalTerms") or []
+    glossary_files = (
+        HUB_GLOSSARY_SELF_FILES | set(config.glossary_files)
+        if config is not None
+        else GLOSSARY_SELF_FILES
+    )
+    docs_ignore_globs = (
+        config.docs_language_ignore_globs if config is not None else ("docs/en/**",)
+    )
     doc_files = [
         f
         for f in files
         if f.suffix.lower() == ".md"
         and f.name not in DEFAULT_EXCLUDED_DOC_NAMES
-        and _rel_posix(f, repo_root) not in GLOSSARY_SELF_FILES
-        and not _rel_posix(f, repo_root).startswith("docs/en/")
+        and _rel_posix(f, repo_root) not in glossary_files
+        and not _matches_any_glob(_rel_posix(f, repo_root), docs_ignore_globs)
         and (
             _rel_posix(f, repo_root).count("/") == 0 or _rel_posix(f, repo_root).startswith("docs/")
         )
@@ -655,6 +884,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--repo-root", type=Path, default=Path("."))
     parser.add_argument("--glossary", type=Path, required=True)
     parser.add_argument("--schema", type=Path, default=None)
+    parser.add_argument("--config", type=Path, default=None)
+    parser.add_argument("--config-schema", type=Path, default=None)
     parser.add_argument("--baseline", type=Path, default=None)
     parser.add_argument("--report-out", type=Path, default=None)
     parser.add_argument("--check-html-lang", type=_parse_bool, default=True)
@@ -662,6 +893,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--check-i18n-catalogs", type=_parse_bool, default=True)
     parser.add_argument("--check-docs-language", type=_parse_bool, default=True)
     parser.add_argument("--fail-on-regression", type=_parse_bool, default=True)
+    parser.add_argument("--fail-on-stale-baseline", type=_parse_bool, default=False)
     parser.add_argument("--exclude-paths", type=str, default="")
     parser.add_argument("--update-baseline", action="store_true")
     parser.add_argument("--repository-name", type=str, default="")
@@ -686,6 +918,23 @@ def main(argv: list[str] | None = None) -> int:
             print(f"::error file={args.glossary}::{err}")
         return 1
 
+    config_schema_path = args.config_schema
+    if config_schema_path is None:
+        candidate_cfg_schema = args.glossary.parent / "ptbr-guard-config.schema.json"
+        if candidate_cfg_schema.exists():
+            config_schema_path = candidate_cfg_schema
+    config_schema = (
+        json.loads(config_schema_path.read_text(encoding="utf-8"))
+        if config_schema_path and config_schema_path.exists()
+        else None
+    )
+
+    guard_config, config_errors = load_guard_config(args.config, config_schema)
+    if config_errors:
+        for err in config_errors:
+            print(f"::error file={args.config}::{err}")
+        return 1
+
     extra_excludes = [p.strip() for p in args.exclude_paths.split(",") if p.strip()]
     files = _walk_files(repo_root, extra_excludes)
 
@@ -693,22 +942,22 @@ def main(argv: list[str] | None = None) -> int:
     metrics: dict[str, Any] = {}
 
     if args.check_html_lang:
-        f_html, m_html = check_html_lang(files, repo_root)
+        f_html, m_html = check_html_lang(files, repo_root, guard_config)
         all_findings.extend(f_html)
         metrics["html"] = m_html
 
     if args.check_pt_pt_lexicon:
-        f_lex, m_lex = check_pt_pt_lexicon(files, repo_root, glossary)
+        f_lex, m_lex = check_pt_pt_lexicon(files, repo_root, glossary, guard_config)
         all_findings.extend(f_lex)
         metrics["lexicon"] = m_lex
 
     if args.check_i18n_catalogs:
-        f_i18n, m_i18n = check_i18n_catalogs(files, repo_root)
+        f_i18n, m_i18n = check_i18n_catalogs(files, repo_root, guard_config)
         all_findings.extend(f_i18n)
         metrics["i18n"] = m_i18n
 
     if args.check_docs_language:
-        f_docs, m_docs = check_docs_language(files, repo_root, glossary)
+        f_docs, m_docs = check_docs_language(files, repo_root, glossary, guard_config)
         all_findings.extend(f_docs)
         metrics["docs"] = m_docs
 
@@ -734,12 +983,14 @@ def main(argv: list[str] | None = None) -> int:
         print(f"::error file={reg.file},line={reg.line}::[{reg.rule}] {reg.message}")
 
     if resolved_entries:
+        level = "error" if args.fail_on_stale_baseline else "notice"
         print(
-            f"::notice::{len(resolved_entries)} entrada(s) da linha de base foram resolvidas! "
+            f"::{level}::{len(resolved_entries)} entrada(s) da linha de base foram resolvidas! "
             "Atualize .github/ptbr-baseline.json com --update-baseline."
         )
 
-    passed = len(regressions) == 0
+    stale_failed = bool(resolved_entries) and args.fail_on_stale_baseline
+    passed = len(regressions) == 0 and not stale_failed
     report = {
         "schemaVersion": "1.0.0",
         "glossaryVersion": glossary["version"],
@@ -784,7 +1035,7 @@ def main(argv: list[str] | None = None) -> int:
             f"({metrics['i18n']['coveragePct']}%), non-pt-BR locale files={metrics['i18n']['nonPtBrLocaleFiles']}"
         )
 
-    if not passed and args.fail_on_regression:
+    if (len(regressions) > 0 and args.fail_on_regression) or stale_failed:
         return 1
     return 0
 

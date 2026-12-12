@@ -333,6 +333,273 @@ class TestPtBrGuard(unittest.TestCase):
             )
             self.assertNotIn("docs/en/protocol/overview.md", out_fail)
 
+    def test_valid_manifest_applies_per_rule_exemptions_and_preserves_rule_isolation(self) -> None:
+        english_body = (
+            "# English Documentation\n\n"
+            "This document describes the architecture and tests for the repository "
+            "using standard workflow conventions and build checks for all files.\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            cfg_path = repo / ".github" / "ptbr-guard.json"
+            cfg_path.parent.mkdir(parents=True)
+            cfg_path.write_text(
+                json.dumps(
+                    {
+                        "schemaVersion": "1.0.0",
+                        "glossaryFiles": ["i18n/glossary/ptbr-glossary.json"],
+                        "htmlLangIgnoreGlobs": ["i18n/templates/**/*.tpl.html"],
+                        "htmlLangAllowedPlaceholders": ["{{locale}}"],
+                        "docsLanguageIgnoreGlobs": ["docs/en/**", "docs/legacy-en/**"],
+                    },
+                    indent=2,
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+
+            # 1. Local glossary file is exempt from pt-pt-term
+            glossary_dir = repo / "i18n" / "glossary"
+            glossary_dir.mkdir(parents=True)
+            (glossary_dir / "ptbr-glossary.json").write_text(
+                json.dumps({"forbiddenPtPtTerms": {"ficheiro": "arquivo"}}) + "\n",
+                encoding="utf-8",
+            )
+
+            # 2. Fragment under htmlLangIgnoreGlobs passes html-lang
+            tpl_dir = repo / "i18n" / "templates" / "cockpit"
+            tpl_dir.mkdir(parents=True)
+            (tpl_dir / "panel.tpl.html").write_text(
+                "<div><p>Painel de verificação em português do Brasil.</p></div>\n",
+                encoding="utf-8",
+            )
+
+            # 3. Shell with declared placeholder passes html-lang
+            base_dir = repo / "i18n" / "templates" / "base"
+            base_dir.mkdir(parents=True)
+            (base_dir / "stitch-shell.html").write_text(
+                '<!doctype html>\n<html{{htmlAttrs}} lang="{{locale}}">\n<body><p>Olá</p></body>\n</html>\n',
+                encoding="utf-8",
+            )
+
+            # 4. English mirror under docsLanguageIgnoreGlobs passes docs-language
+            en_dir = repo / "docs" / "en" / "guide"
+            en_dir.mkdir(parents=True)
+            (en_dir / "intro.md").write_text(english_body, encoding="utf-8")
+
+            rc_ok, out_ok = self._run_guard(
+                [
+                    "--repo-root",
+                    str(repo),
+                    "--glossary",
+                    str(GLOSSARY_PATH),
+                    "--config",
+                    str(cfg_path),
+                ]
+            )
+            self.assertEqual(rc_ok, 0, msg=out_ok)
+
+            # Isolation 1: pt-pt-term MUST still run on htmlLangIgnoreGlobs files
+            (tpl_dir / "panel.tpl.html").write_text(
+                "<div><p>Carregue o ficheiro de auditoria.</p></div>\n",
+                encoding="utf-8",
+            )
+            rc_tpl_ptpt, out_tpl_ptpt = self._run_guard(
+                [
+                    "--repo-root",
+                    str(repo),
+                    "--glossary",
+                    str(GLOSSARY_PATH),
+                    "--config",
+                    str(cfg_path),
+                ]
+            )
+            self.assertEqual(rc_tpl_ptpt, 1)
+            self.assertIn(
+                "::error file=i18n/templates/cockpit/panel.tpl.html,line=1::[pt-pt-term]",
+                out_tpl_ptpt,
+            )
+            (tpl_dir / "panel.tpl.html").write_text(
+                "<div><p>Carregue o arquivo de auditoria.</p></div>\n",
+                encoding="utf-8",
+            )
+
+            # Isolation 2: pt-pt-term MUST still run on custom docsLanguageIgnoreGlobs outside docs/en/
+            legacy_en = repo / "docs" / "legacy-en"
+            legacy_en.mkdir(parents=True)
+            (legacy_en / "note.md").write_text(
+                english_body + "\nVerifique o ficheiro principal.\n",
+                encoding="utf-8",
+            )
+            rc_doc_ptpt, out_doc_ptpt = self._run_guard(
+                [
+                    "--repo-root",
+                    str(repo),
+                    "--glossary",
+                    str(GLOSSARY_PATH),
+                    "--config",
+                    str(cfg_path),
+                ]
+            )
+            self.assertEqual(rc_doc_ptpt, 1)
+            self.assertIn("::error file=docs/legacy-en/note.md", out_doc_ptpt)
+            self.assertIn("[pt-pt-term]", out_doc_ptpt)
+            self.assertNotIn("[docs-language]", out_doc_ptpt)
+            (legacy_en / "note.md").unlink()
+
+            # Isolation 3: Undeclared placeholder is rejected when manifest specifies allowed list
+            (base_dir / "bad-shell.html").write_text(
+                '<!doctype html>\n<html lang="{{other}}">\n<body><p>Olá</p></body>\n</html>\n',
+                encoding="utf-8",
+            )
+            rc_ph, out_ph = self._run_guard(
+                [
+                    "--repo-root",
+                    str(repo),
+                    "--glossary",
+                    str(GLOSSARY_PATH),
+                    "--config",
+                    str(cfg_path),
+                ]
+            )
+            self.assertEqual(rc_ph, 1)
+            self.assertIn(
+                "::error file=i18n/templates/base/bad-shell.html,line=2::[html-lang]",
+                out_ph,
+            )
+            (base_dir / "bad-shell.html").unlink()
+
+            # Isolation 4: Genuine regression outside docsLanguageIgnoreGlobs is still blocked
+            evidence_dir = repo / "docs" / "evidence" / "2026-12-11-postgres-disposable-gate"
+            evidence_dir.mkdir(parents=True)
+            (evidence_dir / "RESULTS.md").write_text(english_body, encoding="utf-8")
+            rc_reg, out_reg = self._run_guard(
+                [
+                    "--repo-root",
+                    str(repo),
+                    "--glossary",
+                    str(GLOSSARY_PATH),
+                    "--config",
+                    str(cfg_path),
+                ]
+            )
+            self.assertEqual(rc_reg, 1)
+            self.assertIn(
+                "::error file=docs/evidence/2026-12-11-postgres-disposable-gate/RESULTS.md,line=1::[docs-language]",
+                out_reg,
+            )
+
+    def test_invalid_manifest_schema_and_overly_broad_wildcards_fail_fast(self) -> None:
+        config_schema = json.loads(
+            (ROOT / "governance" / "ptbr-guard-config.schema.json").read_text(encoding="utf-8")
+        )
+
+        # Unknown key rejected
+        err_unknown = ptbr_guard.validate_guard_config(
+            {"schemaVersion": "1.0.0", "unknownKey": []},
+            config_schema,
+        )
+        self.assertTrue(any("unknownKey" in e for e in err_unknown), msg=err_unknown)
+
+        # Missing required schemaVersion rejected
+        err_missing = ptbr_guard.validate_guard_config(
+            {"docsLanguageIgnoreGlobs": ["docs/en/**"]},
+            config_schema,
+        )
+        self.assertTrue(any("schemaVersion" in e for e in err_missing), msg=err_missing)
+
+        # Overly broad root wildcards rejected
+        for broad_glob in ("*", "**", "**/*", "*.html", "**/*.html", "*.md", "**/*.md"):
+            errs = ptbr_guard.validate_guard_config(
+                {"schemaVersion": "1.0.0", "htmlLangIgnoreGlobs": [broad_glob]},
+                config_schema,
+            )
+            self.assertGreater(len(errs), 0, msg=f"Expected rejection for {broad_glob}")
+
+        # CLI fails fast with exit code 1 on invalid manifest
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            cfg_path = repo / ".github" / "ptbr-guard.json"
+            cfg_path.parent.mkdir(parents=True)
+            cfg_path.write_text(
+                json.dumps({"schemaVersion": "1.0.0", "bogus": True}) + "\n",
+                encoding="utf-8",
+            )
+            rc, out = self._run_guard(
+                [
+                    "--repo-root",
+                    str(repo),
+                    "--glossary",
+                    str(GLOSSARY_PATH),
+                    "--config",
+                    str(cfg_path),
+                ]
+            )
+            self.assertEqual(rc, 1)
+            self.assertIn("::error file=", out)
+            self.assertIn("bogus", out)
+
+    def test_missing_optional_manifest_and_fail_on_stale_baseline_flag(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            baseline = repo / ".github" / "ptbr-baseline.json"
+            baseline.parent.mkdir(parents=True)
+            baseline.write_text(
+                json.dumps(
+                    {
+                        "schemaVersion": "1.0.0",
+                        "glossaryVersion": "1.0.0",
+                        "entries": ["html-lang:obsolete.html"],
+                    },
+                    indent=2,
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            missing_cfg = repo / ".github" / "ptbr-guard.json"
+
+            # Default fail-on-stale-baseline=false: emits notice and exits 0 even with missing optional config
+            report_notice = repo / "report-notice.json"
+            rc_notice, out_notice = self._run_guard(
+                [
+                    "--repo-root",
+                    str(repo),
+                    "--glossary",
+                    str(GLOSSARY_PATH),
+                    "--config",
+                    str(missing_cfg),
+                    "--baseline",
+                    str(baseline),
+                    "--report-out",
+                    str(report_notice),
+                ]
+            )
+            self.assertEqual(rc_notice, 0)
+            self.assertIn("::notice::1 entrada(s) da linha de base foram resolvidas!", out_notice)
+            self.assertTrue(json.loads(report_notice.read_text(encoding="utf-8"))["summary"]["passed"])
+
+            # With fail-on-stale-baseline=true: emits error, passed=false, exits 1
+            report_fail = repo / "report-fail.json"
+            rc_fail, out_fail = self._run_guard(
+                [
+                    "--repo-root",
+                    str(repo),
+                    "--glossary",
+                    str(GLOSSARY_PATH),
+                    "--config",
+                    str(missing_cfg),
+                    "--baseline",
+                    str(baseline),
+                    "--fail-on-stale-baseline",
+                    "true",
+                    "--report-out",
+                    str(report_fail),
+                ]
+            )
+            self.assertEqual(rc_fail, 1)
+            self.assertIn("::error::1 entrada(s) da linha de base foram resolvidas!", out_fail)
+            self.assertFalse(json.loads(report_fail.read_text(encoding="utf-8"))["summary"]["passed"])
+
 
 if __name__ == "__main__":
     unittest.main()
