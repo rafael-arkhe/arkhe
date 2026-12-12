@@ -88,8 +88,35 @@ _SECP256K1_G = (
 )
 
 
+_RUST_STEP_REASON_RE = re.compile(r"^\[[^\]]+\]\s+step=(\d+):\s*(.+)$")
+
+
 class SchemaValidationError(ValueError):
     """Raised when an RSI evidence bundle or Nostr event violates the canonical contract."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        step_index: int | None = None,
+        reason: str | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.step_index = step_index
+        self.reason = reason if reason is not None else message
+
+
+def _schema_error_from_rust(exc: Exception) -> SchemaValidationError:
+    """Convert an ``arkhe_ann_py`` error into ``SchemaValidationError`` preserving step and reason."""
+    msg = str(exc)
+    match = _RUST_STEP_REASON_RE.match(msg)
+    if match:
+        return SchemaValidationError(
+            msg,
+            step_index=int(match.group(1)),
+            reason=match.group(2),
+        )
+    return SchemaValidationError(msg, reason=msg)
 
 
 def _is_hex_len(value: Any, length: int) -> bool:
@@ -605,6 +632,7 @@ def build_evidence_bundle(
     delta_digests: list[str] = []
 
     prev_state = initial_state
+    prev_loss_e6: int | None = None
     for idx in range(n_steps):
         next_state = hist["states"][idx]
         param_delta_hash = compute_param_delta_hash(prev_state, next_state)
@@ -890,13 +918,21 @@ def validate_evidence_bundle(
 
     for idx, record in enumerate(steps, start=1):
         if not isinstance(record, Mapping):
-            raise SchemaValidationError(f"Step {idx} record must be a JSON object")
+            raise SchemaValidationError(
+                f"Step {idx} record must be a JSON object",
+                step_index=idx,
+            )
         if tuple(sorted(record.keys())) != RECORD_KEYS_ORDERED:
-            raise SchemaValidationError(f"Step {idx} record keys do not match canonical schema")
-
+            raise SchemaValidationError(
+                f"Step {idx} record keys do not match canonical schema",
+                step_index=idx,
+            )
         payload = record["payload"]
         if not isinstance(payload, Mapping):
-            raise SchemaValidationError(f"Step {idx} payload must be a JSON object")
+            raise SchemaValidationError(
+                f"Step {idx} payload must be a JSON object",
+                step_index=idx,
+            )
         if tuple(sorted(payload.keys())) != PAYLOAD_KEYS_ORDERED:
             raise SchemaValidationError(f"Step {idx} payload keys do not match canonical schema")
 
@@ -914,7 +950,8 @@ def validate_evidence_bundle(
             )
         if payload["step_index"] != idx:
             raise SchemaValidationError(
-                f"Step {idx} expected step_index={idx}, got {payload['step_index']!r}"
+                f"Step {idx} payload keys do not match canonical schema",
+                step_index=idx,
             )
         if not _is_hex_digest(payload["param_delta_hash"]):
             raise SchemaValidationError(f"Step {idx} invalid param_delta_hash")
@@ -932,11 +969,10 @@ def validate_evidence_bundle(
         if payload["metric_delta_hash"] != expected_metric_hash:
             raise SchemaValidationError(f"Step {idx} metric_delta_hash mismatch")
 
-        canonical_delta = canonical_json_bytes(payload)
-        computed_delta_digest = blake3_hex(canonical_delta)
-        if record["delta_digest"] != computed_delta_digest:
-            raise SchemaValidationError(f"Step {idx} delta_digest mismatch")
-        delta_digests.append(computed_delta_digest)
+    try:
+        bundle_json = canonical_json_bytes(bundle).decode("utf-8")
+    except (TypeError, ValueError) as exc:
+        raise SchemaValidationError(f"Failed to serialize evidence bundle: {exc}") from exc
 
         prev_hash_hex = acc.accumulator_hash_hex
         if record["previous_accumulator_hash"] != prev_hash_hex:
