@@ -11,6 +11,9 @@ on:
         description: "Run all component workflows regardless of path diff"
         type: boolean
         default: true
+  schedule:
+    # Execução noturna diária às 03:00 UTC cobrindo todos os subsistemas
+    - cron: "0 3 * * *"
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -26,10 +29,15 @@ jobs:
     timeout-minutes: 10
     outputs:
       arkhe-crypto: ${{ steps.filter.outputs.arkhe-crypto }}
+      arkhe-monorepo-tests: ${{ steps.filter.outputs.arkhe-monorepo-tests }}
+      arkhe-allo-foundry: ${{ steps.filter.outputs.arkhe-allo-foundry }}
+      arkhe-ui: ${{ steps.filter.outputs.arkhe-ui }}
       audit-namespace: ${{ steps.filter.outputs.audit-namespace }}
       field-stability: ${{ steps.filter.outputs.field-stability }}
       litho-verifier: ${{ steps.filter.outputs.litho-verifier }}
       bloco-470-stark: ${{ steps.filter.outputs.bloco-470-stark }}
+      arkhe-monorepo-tests: ${{ steps.filter.outputs.arkhe-monorepo-tests }}
+      arkhe-allo: ${{ steps.filter.outputs.arkhe-allo }}
       root-rust: ${{ steps.filter.outputs.root-rust }}
       arkhe-test: ${{ steps.filter.outputs.arkhe-test }}
       root-python: ${{ steps.filter.outputs.root-python }}
@@ -45,6 +53,7 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           BASE_REF: ${{ github.base_ref }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
           BEFORE_SHA: ${{ github.event.before }}
           HEAD_SHA: ${{ github.sha }}
           RUN_ALL: ${{ inputs.run_all }}
@@ -52,27 +61,43 @@ jobs:
           set -euo pipefail
 
           arkhe_crypto=false
+          arkhe_monorepo_tests=false
+          arkhe_allo_foundry=false
+          arkhe_ui=false
           audit_namespace=false
           field_stability=false
           litho_verifier=false
           bloco_470_stark=false
+          arkhe_monorepo_tests=false
+          arkhe_allo=false
           root_rust=false
           arkhe_test=false
           root_python=false
 
-          if [[ "$EVENT_NAME" == "workflow_dispatch" && "${RUN_ALL:-true}" == "true" ]]; then
+          if [[ "$EVENT_NAME" == "schedule" || ( "$EVENT_NAME" == "workflow_dispatch" && "${RUN_ALL:-true}" == "true" ) ]]; then
             arkhe_crypto=true
+            arkhe_monorepo_tests=true
+            arkhe_allo_foundry=true
+            arkhe_ui=true
             audit_namespace=true
             field_stability=true
             litho_verifier=true
             bloco_470_stark=true
+            arkhe_monorepo_tests=true
+            arkhe_allo=true
             root_rust=true
             arkhe_test=true
             root_python=true
           else
             if [[ "$EVENT_NAME" == "pull_request" ]]; then
-              git fetch --no-tags --depth=1 origin "$BASE_REF" 2>/dev/null || true
-              changed_files="$(git diff --name-only "origin/${BASE_REF}...HEAD")"
+              git fetch --no-tags origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}" 2>/dev/null || true
+              if git rev-parse --verify "origin/${BASE_REF}^{commit}" >/dev/null 2>&1 && git merge-base "origin/${BASE_REF}" HEAD >/dev/null 2>&1; then
+                changed_files="$(git diff --name-only "origin/${BASE_REF}...HEAD")"
+              elif [[ -n "${BASE_SHA:-}" ]] && git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
+                changed_files="$(git diff --name-only "${BASE_SHA}...HEAD")"
+              else
+                changed_files="$(git diff-tree --no-commit-id --name-only -r HEAD)"
+              fi
             elif [[ -n "${BEFORE_SHA:-}" && "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ]] && git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
               changed_files="$(git diff --name-only "${BEFORE_SHA}..${HEAD_SHA}")"
             else
@@ -133,6 +158,20 @@ jobs:
               esac
 
               case "$file" in
+                arkhe-monorepo/*|\
+                .github/workflows/arkhe-monorepo-tests.yml)
+                  arkhe_monorepo_tests=true
+                  ;;
+              esac
+
+              case "$file" in
+                arkhe-allo/*|\
+                .github/workflows/arkhe-allo-foundry.yml)
+                  arkhe_allo=true
+                  ;;
+              esac
+
+              case "$file" in
                 Cargo.toml|\
                 Cargo.lock|\
                 kernel/*|\
@@ -150,9 +189,24 @@ jobs:
               esac
 
               case "$file" in
+                arkhe-monorepo/*|\
+                .github/workflows/arkhe-monorepo-tests.yml)
+                  arkhe_monorepo_tests=true
+                  ;;
+              esac
+
+              case "$file" in
+                arkhe-allo/*|\
+                .github/workflows/arkhe-allo-foundry.yml)
+                  arkhe_allo_foundry=true
+                  ;;
+              esac
+
+              case "$file" in
                 pyproject.toml|\
                 tests/*|\
                 lib/*|\
+                .github/root-python-phase1-triage.txt|\
                 .github/workflows/root-python-tests.yml)
                   root_python=true
                   ;;
@@ -165,10 +219,15 @@ jobs:
 
           {
             echo "arkhe-crypto=${arkhe_crypto}"
+            echo "arkhe-monorepo-tests=${arkhe_monorepo_tests}"
+            echo "arkhe-allo-foundry=${arkhe_allo_foundry}"
+            echo "arkhe-ui=${arkhe_ui}"
             echo "audit-namespace=${audit_namespace}"
             echo "field-stability=${field_stability}"
             echo "litho-verifier=${litho_verifier}"
             echo "bloco-470-stark=${bloco_470_stark}"
+            echo "arkhe-monorepo-tests=${arkhe_monorepo_tests}"
+            echo "arkhe-allo=${arkhe_allo}"
             echo "root-rust=${root_rust}"
             echo "arkhe-test=${arkhe_test}"
             echo "root-python=${root_python}"
@@ -176,10 +235,15 @@ jobs:
 
           echo "Component flags:"
           echo "  arkhe-crypto=${arkhe_crypto}"
+          echo "  arkhe-monorepo-tests=${arkhe_monorepo_tests}"
+          echo "  arkhe-allo-foundry=${arkhe_allo_foundry}"
+          echo "  arkhe-ui=${arkhe_ui}"
           echo "  audit-namespace=${audit_namespace}"
           echo "  field-stability=${field_stability}"
           echo "  litho-verifier=${litho_verifier}"
           echo "  bloco-470-stark=${bloco_470_stark}"
+          echo "  arkhe-monorepo-tests=${arkhe_monorepo_tests}"
+          echo "  arkhe-allo=${arkhe_allo}"
           echo "  root-rust=${root_rust}"
           echo "  arkhe-test=${arkhe_test}"
           echo "  root-python=${root_python}"
@@ -202,6 +266,24 @@ jobs:
     needs: changes
     if: needs.changes.outputs.arkhe-crypto == 'true'
     uses: ./.github/workflows/arkhe-crypto-tests.yml
+
+  arkhe-monorepo-tests:
+    name: ARKHE Monorepo Tests (Nextest Sharded)
+    needs: changes
+    if: needs.changes.outputs.arkhe-monorepo-tests == 'true'
+    uses: ./.github/workflows/arkhe-monorepo-tests.yml
+
+  arkhe-allo-foundry:
+    name: ARKHE Allo Foundry Tests
+    needs: changes
+    if: needs.changes.outputs.arkhe-allo-foundry == 'true'
+    uses: ./.github/workflows/arkhe-allo-foundry.yml
+
+  arkhe-ui:
+    name: ARKHE UI & Tauri CI (nightly/dispatch)
+    needs: changes
+    if: needs.changes.outputs.arkhe-ui == 'true'
+    uses: ./.github/workflows/arkhe-ui-ci.yml
 
   audit-namespace:
     name: Audit Namespace
@@ -226,6 +308,18 @@ jobs:
     needs: changes
     if: needs.changes.outputs.bloco-470-stark == 'true'
     uses: ./.github/workflows/bloco-470-stark.yml
+
+  arkhe-monorepo-tests:
+    name: ARKHE Monorepo Workspace Tests
+    needs: changes
+    if: needs.changes.outputs.arkhe-monorepo-tests == 'true'
+    uses: ./.github/workflows/arkhe-monorepo-tests.yml
+
+  arkhe-allo:
+    name: ARKHE Allo Foundry Tests
+    needs: changes
+    if: needs.changes.outputs.arkhe-allo == 'true'
+    uses: ./.github/workflows/arkhe-allo-foundry.yml
 
   root-rust:
     name: Root Rust Workspace Tests
@@ -262,10 +356,15 @@ jobs:
       - workspace-hygiene
       - ptbr-governance
       - arkhe-crypto
+      - arkhe-monorepo-tests
+      - arkhe-allo-foundry
+      - arkhe-ui
       - audit-namespace
       - field-stability
       - litho-verifier
       - bloco-470-stark
+      - arkhe-monorepo-tests
+      - arkhe-allo
       - root-rust
       - arkhe-test
       - root-python
@@ -274,10 +373,15 @@ jobs:
       RES_WORKSPACE_HYGIENE: ${{ needs.workspace-hygiene.result }}
       RES_PTBR_GOVERNANCE: ${{ needs.ptbr-governance.result }}
       RES_ARKHE_CRYPTO: ${{ needs.arkhe-crypto.result }}
+      RES_ARKHE_MONOREPO_TESTS: ${{ needs.arkhe-monorepo-tests.result }}
+      RES_ARKHE_ALLO_FOUNDRY: ${{ needs.arkhe-allo-foundry.result }}
+      RES_ARKHE_UI: ${{ needs.arkhe-ui.result }}
       RES_AUDIT_NAMESPACE: ${{ needs.audit-namespace.result }}
       RES_FIELD_STABILITY: ${{ needs.field-stability.result }}
       RES_LITHO_VERIFIER: ${{ needs.litho-verifier.result }}
       RES_BLOCO_470_STARK: ${{ needs.bloco-470-stark.result }}
+      RES_ARKHE_MONOREPO_TESTS: ${{ needs.arkhe-monorepo-tests.result }}
+      RES_ARKHE_ALLO: ${{ needs.arkhe-allo.result }}
       RES_ROOT_RUST: ${{ needs.root-rust.result }}
       RES_ARKHE_TEST: ${{ needs.arkhe-test.result }}
       RES_ROOT_PYTHON: ${{ needs.root-python.result }}
@@ -313,10 +417,15 @@ jobs:
           check_required "workspace-hygiene" "$RES_WORKSPACE_HYGIENE"
           check_required "ptbr-governance" "$RES_PTBR_GOVERNANCE"
           check_optional "arkhe-crypto" "$RES_ARKHE_CRYPTO"
+          check_optional "arkhe-monorepo-tests" "$RES_ARKHE_MONOREPO_TESTS"
+          check_optional "arkhe-allo-foundry" "$RES_ARKHE_ALLO_FOUNDRY"
+          check_optional "arkhe-ui" "$RES_ARKHE_UI"
           check_optional "audit-namespace" "$RES_AUDIT_NAMESPACE"
           check_optional "field-stability" "$RES_FIELD_STABILITY"
           check_optional "litho-verifier" "$RES_LITHO_VERIFIER"
           check_optional "bloco-470-stark" "$RES_BLOCO_470_STARK"
+          check_optional "arkhe-monorepo-tests" "$RES_ARKHE_MONOREPO_TESTS"
+          check_optional "arkhe-allo" "$RES_ARKHE_ALLO"
           check_optional "root-rust" "$RES_ROOT_RUST"
           check_optional "arkhe-test" "$RES_ARKHE_TEST"
           check_optional "root-python" "$RES_ROOT_PYTHON"
