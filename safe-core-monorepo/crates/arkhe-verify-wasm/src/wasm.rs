@@ -342,7 +342,7 @@ pub fn attestation_subject_hex(attestation_json: &str) -> String {
     subject_hex_inner(attestation_json)
 }
 
-/// Verifica um pacote `.ovb` (ZIP offline v2) através das 10 fases canónicas
+/// Verifica um pacote `.ovb` (ZIP offline v2) através das 10 fases canônicas
 /// (Parse ZIP, Manifesto CBOR, ML-DSA-65, Bundle ID BLAKE3, Integridade de
 /// ficheiros, Digest WASM fixado, Política de execução, Recibos AFiR,
 /// Consistência MMR e Veredito final).

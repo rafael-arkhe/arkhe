@@ -36,32 +36,64 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
-      id-token: write   # sigstore keyless: só este job precisa de um token OIDC
+      id-token: write   # sigstore keyless e atestacao SLSA: so este job precisa de token OIDC
+      attestations: write
       contents: read
-    env:
-      # Este valor é o que o ficheiro tem hoje. Devia passar a variável de
-      # repositório quando o artefacto for reconstruído; enquanto for o mesmo
-      # ficheiro, o literal é a referência mais honesta que existe.
-      EXPECTED_SHA256: 10bf45ab933af59e501b9fa63a0a8a1d26a9ec15adf2f13f7dfbe567dbc07708
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
 
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: '3.11'
+
+      - name: Carregar manifesto versionado do modelo
+        id: manifest
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          import sys
+          from pathlib import Path
+
+          manifest_path = Path("governance/model-manifest.v1.json")
+          data = json.loads(manifest_path.read_text(encoding="utf-8"))
+          sha256 = str(data.get("expected_sha256", "")).strip()
+          source_url = str(data.get("source_url", "")).strip()
+          repo_id = str(data.get("repo_id", "")).strip()
+          sig_name = str(data.get("signature_filename", "arkhe.gguf.sig")).strip()
+
+          if not re.fullmatch(r"[0-9a-f]{64}", sha256):
+              print(f"::error::expected_sha256 invalido no manifesto: {sha256}", file=sys.stderr)
+              sys.exit(1)
+          if not source_url.startswith("https://"):
+              print(f"::error::source_url invalido no manifesto: {source_url}", file=sys.stderr)
+              sys.exit(1)
+          if not repo_id:
+              print("::error::repo_id ausente no manifesto", file=sys.stderr)
+              sys.exit(1)
+
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env_file:
+              env_file.write(f"EXPECTED_SHA256={sha256}\n")
+              env_file.write(f"MODEL_SOURCE_URL={source_url}\n")
+              env_file.write(f"HF_REPO_ID={repo_id}\n")
+              env_file.write(f"MODEL_SIGNATURE_FILENAME={sig_name}\n")
+          PY
 
       - name: Instalar o model-signing
         run: pip install --require-hashes -r .github/workflows/model-sign-requirements.txt
 
-      - name: Descarregar o arkhe.gguf do Hugging Face
+      - name: Baixar o arkhe.gguf do Hugging Face
         run: |
+          set -euo pipefail
           mkdir -p model
           cd model
-          URL=https://huggingface.co/arkhe-os/arkhe/resolve/main/arkhe.gguf
-          # O hub publica o sha256 do ficheiro no cabeçalho; confirmá-lo aqui é a
-          # verificação de origem, antes de gastar uma transferência de 1,5 GB.
+          URL="$MODEL_SOURCE_URL"
+          # O hub publica o sha256 do arquivo no cabecalho; confirma-lo aqui e a
+          # verificacao de origem, antes de gastar uma transferencia de 1,5 GB.
           RAW_ETAG=$(curl -fsSIL -A arkhe-ci "$URL" | tr -d '\r' | awk 'tolower($0) ~ /^x-linked-etag:[[:space:]]*/ { sub(/^[^:]+:[[:space:]]*/, ""); print; exit }')
           ETAG=$(printf '%s' "$RAW_ETAG" | sed -E 's/^[[:space:]]*(W\/)?//; s/^"//; s/"[[:space:]]*$//')
           echo "X-Linked-ETag da origem: $ETAG"
@@ -130,8 +162,15 @@ jobs:
           sha256sum arkhe.gguf.sig > arkhe.gguf.sig.sha256
           cat arkhe.gguf.sig.sha256
 
+      - name: Gerar atestacao SLSA de proveniencia do bundle
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            model/arkhe.gguf.sig
+            model/arkhe.gguf.sig.sha256
+
       - name: Publicar o bundle
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: arkhe-gguf-bundle-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
@@ -140,18 +179,23 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
-      # O passo seguinte seguiria assim que existir um segredo HF_TOKEN no
-      # repositório. O bundle é um ficheiro ao lado do modelo, e o
-      # `anchored.bundle_uri` dentro do GGUF já aponta para ele.
-      #
-      # - name: Publicar o bundle ao lado do modelo
-      #   env:
-      #     HF_TOKEN: ${{ secrets.HF_TOKEN }}
-      #   run: |
-      #     pip install huggingface_hub
-      #     python -c "from huggingface_hub import HfApi; \
-      #       HfApi().upload_file(path_or_fileobj='model/arkhe.gguf.sig', \
-      #         path_in_repo='arkhe.gguf.sig', repo_id='arkhe-os/arkhe')"
+      - name: Publicar o bundle ao lado do modelo no Hugging Face
+        if: env.HF_TOKEN != ''
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          set -euo pipefail
+          python3 -m pip install --quiet huggingface_hub
+          python3 - <<'PY'
+          import os
+          from huggingface_hub import HfApi
+
+          HfApi(token=os.environ["HF_TOKEN"]).upload_file(
+              path_or_fileobj="model/arkhe.gguf.sig",
+              path_in_repo=os.environ["MODEL_SIGNATURE_FILENAME"],
+              repo_id=os.environ["HF_REPO_ID"],
+          )
+          PY
 
       - name: Resumo
         env:
@@ -160,11 +204,32 @@ jobs:
           {
             echo "## Modelo assinado"
             echo ""
-            echo "- origem: huggingface.co/arkhe-os/arkhe"
+            echo "- origem: ${MODEL_SOURCE_URL}"
             echo "- sha256 verificado: ${EXPECTED_SHA256}"
-            echo "- bundle: arkhe.gguf.sig (artefacto da execucao)"
+            echo "- bundle: arkhe.gguf.sig"
             echo "- checksum: arkhe.gguf.sig.sha256"
             echo "- identidade: ${WORKFLOW_REF}"
             echo ""
             echo "O arkhe.gguf publicado NAO foi alterado. O bundle vive ao lado dele."
           } >> "$GITHUB_STEP_SUMMARY"
+
+  publish-release:
+    needs: [sign]
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: arkhe-gguf-bundle-${{ github.run_id }}-${{ github.run_attempt }}
+          path: model
+      - name: Anexar bundle assinado na GitHub Release
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
+        with:
+          tag_name: ${{ github.event.release.tag_name }}
+          fail_on_unmatched_files: true
+          files: |
+            model/arkhe.gguf.sig
+            model/arkhe.gguf.sig.sha256

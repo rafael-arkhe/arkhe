@@ -209,7 +209,10 @@ impl ServerHandler for ArkheMcp {
         _context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, McpError> {
         let router = Self::localized_tool_router(Locale::from_env());
-        Ok(ListToolsResult::with_all_items(router.list_all()))
+        Ok(ListToolsResult {
+            tools: router.list_all(),
+            ..Default::default()
+        })
     }
 
     fn get_tool(&self, name: &str) -> Option<Tool> {

@@ -155,7 +155,7 @@ impl TrustRoot {
         self.ed25519_keys
             .iter()
             .map(|key| key.as_slice())
-            .chain(self.ml_dsa_65_keys.iter().map(|key| key.as_slice()))
+            .chain(self.ml_dsa_65_keys.iter().map(Vec::as_slice))
             .map(|key| {
                 let hex = encode_hex(key);
                 format!("{}…{}", &hex[..4], &hex[hex.len() - 4..])

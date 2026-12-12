@@ -88,7 +88,10 @@ pub use quorum::{
     check_witness_quorum_count, count_valid_witnesses, count_valid_witnesses_for_suite,
     verify_witness_quorum_for_suite_inner, verify_witness_quorum_inner, QUORUM_MIN,
 };
-pub use set::{canonical_rekor_set_payload, verify_rekor_set_inner, RekorSetInput};
+pub use set::{
+    canonical_rekor_set_payload, verify_bound_rekor_set_inner, verify_rekor_set_inner,
+    RekorSetInput,
+};
 pub use signature::{
     verify_ml_dsa_65_inner, verify_ml_dsa_65_with_key, verify_signature_for_suite_inner,
     verify_signature_inner, verify_with_key, CryptoSuite, ML_DSA_65_SIGNATURE_LEN,
