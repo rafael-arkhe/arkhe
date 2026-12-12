@@ -2,9 +2,10 @@ import {
   Badge,
   Button,
   FileDropzone,
-  LocaleSelector,
+  StatusBadge,
   Textarea,
   ThemeToggle,
+  TopNav,
   useLocale,
 } from '@arkhe/ui';
 import {
@@ -14,24 +15,12 @@ import {
   Bug,
   Check,
   CheckCircle2,
-  Package,
   RefreshCw,
   RotateCcw,
   ShieldCheck,
-  Upload,
   X,
 } from 'lucide-react';
-import {
-  type ChangeEvent,
-  type DragEvent,
-  type FormEvent,
-  useCallback,
-  useEffect,
-  useId,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
+import { type FormEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 
 import type { MessageCatalog } from '../i18n/types';
 import { type MappedError, mapVerificationError, mapWasmLoadError } from './error-mapper';
@@ -115,9 +104,7 @@ export function App() {
   const [ovbVerifying, setOvbVerifying] = useState(false);
   const [ovbReport, setOvbReport] = useState<OvbVerificationReport | null>(null);
   const [ovbError, setOvbError] = useState<string | null>(null);
-  const [isDraggingOvb, setIsDraggingOvb] = useState(false);
 
-  const ovbFileInputRef = useRef<HTMLInputElement | null>(null);
   const ovbVerifySeqRef = useRef(0);
 
   // --- Secondary workflow: Legacy 4-stage JSON Attestation ---
@@ -239,22 +226,9 @@ export function App() {
     [wasm, runOvbVerification],
   );
 
-  const onOvbInputChange = useCallback(
-    (event: ChangeEvent<HTMLInputElement>) => {
-      const file = event.target.files?.[0];
-      event.target.value = '';
-      if (file) {
-        void loadOvbFile(file);
-      }
-    },
-    [loadOvbFile],
-  );
-
-  const onOvbDrop = useCallback(
-    (event: DragEvent<HTMLDivElement>) => {
-      event.preventDefault();
-      setIsDraggingOvb(false);
-      const file = event.dataTransfer.files?.[0];
+  const onOvbFilesSelected = useCallback(
+    (files: File[]) => {
+      const file = files[0];
       if (file) {
         void loadOvbFile(file);
       }
@@ -384,45 +358,44 @@ export function App() {
 
   return (
     <div className="ovb-app">
-      {/* Top Navigation Bar */}
-      <header className="ovb-topbar">
-        <div className="ovb-topbar__inner">
-          <div className="ovb-topbar__left">
-            <div className="ovb-brand">
-              <span className="ovb-brand__dot" aria-hidden="true" />
-              <span className="ovb-brand__name">{catalog.shell.brand}</span>
-            </div>
-            <nav className="ovb-nav" aria-label={catalog.app.ovb.navAriaLabel}>
-              <button
-                type="button"
-                className={`ovb-nav__item ${mode === 'ovb' ? 'ovb-nav__item--active' : ''}`}
-                aria-current={mode === 'ovb' ? 'page' : undefined}
-                onClick={() => setMode('ovb')}
-              >
-                {catalog.app.ovb.navVerifier}
-              </button>
-              <button
-                type="button"
-                className={`ovb-nav__item ${mode === 'legacy-json' ? 'ovb-nav__item--active' : ''}`}
-                aria-current={mode === 'legacy-json' ? 'page' : undefined}
-                onClick={() => setMode(mode === 'ovb' ? 'legacy-json' : 'ovb')}
-              >
-                {catalog.app.ovb.navSwitchMode}
-              </button>
-            </nav>
-          </div>
-          <div className="ovb-topbar__right">
-            <span className="ovb-topbar__icon" title={catalog.app.ovb.topbarShieldTitle}>
-              <ShieldCheck size={18} strokeWidth={1.75} aria-hidden="true" />
-            </span>
-            <LocaleSelector />
-            <ThemeToggle />
-          </div>
-        </div>
-      </header>
+      {/* Shared Top Navigation Bar */}
+      <TopNav
+        skipToMainHref="#ovb-main"
+        skipToMainLabel={catalog.shell.topNav.skipToMain}
+        showModeToggle={false}
+        showSearch={false}
+        brandIcon={<ShieldCheck size={16} strokeWidth={2} aria-hidden="true" />}
+        navigation={
+          <nav className="ovb-nav" aria-label={catalog.app.ovb.navAriaLabel}>
+            <button
+              type="button"
+              className={`ovb-nav__item ${mode === 'ovb' ? 'ovb-nav__item--active' : ''}`}
+              aria-current={mode === 'ovb' ? 'page' : undefined}
+              onClick={() => setMode('ovb')}
+            >
+              {catalog.app.ovb.navVerifier}
+            </button>
+            <button
+              type="button"
+              className={`ovb-nav__item ${mode === 'legacy-json' ? 'ovb-nav__item--active' : ''}`}
+              aria-current={mode === 'legacy-json' ? 'page' : undefined}
+              onClick={() => setMode(mode === 'ovb' ? 'legacy-json' : 'ovb')}
+            >
+              {catalog.app.ovb.navSwitchMode}
+            </button>
+          </nav>
+        }
+        statusSlot={
+          <StatusBadge status="verified" dot={false} data-testid="ovb-offline-shield">
+            <ShieldCheck size={14} strokeWidth={1.75} aria-hidden="true" />
+            <span>{catalog.app.ovb.topbarShieldTitle}</span>
+          </StatusBadge>
+        }
+        actions={<ThemeToggle />}
+      />
 
       {/* Main Workspace */}
-      <main className="ovb-main">
+      <main id="ovb-main" tabIndex={-1} className="ovb-main">
         {/* Page Header */}
         <section className="ovb-header">
           <div className="ovb-header__row">
@@ -489,67 +462,35 @@ export function App() {
                 <span className="ovb-mono-muted">{catalog.app.ovb.bundleFormatTag}</span>
               </div>
 
-              <section
-                aria-label={catalog.app.ovb.dropHint}
-                className={`ovb-dropzone ${isDraggingOvb ? 'ovb-dropzone--dragging' : ''}`}
+              <FileDropzone
+                size="compact"
                 data-testid="ovb-dropzone"
-                onDragOver={(e) => {
-                  e.preventDefault();
-                  setIsDraggingOvb(true);
-                }}
-                onDragLeave={() => setIsDraggingOvb(false)}
-                onDrop={onOvbDrop}
-              >
-                <div className="ovb-dropzone__info">
-                  <div className="ovb-dropzone__icon" aria-hidden="true">
-                    <Package size={20} strokeWidth={1.75} />
-                  </div>
-                  <div className="ovb-dropzone__meta">
-                    <span className="ovb-mono-strong" data-testid="ovb-bundle-summary">
-                      {bundleName} ({formatBundleSize(activeBundleBytes.length)} · {receiptCount}{' '}
-                      {catalog.app.ovb.receiptsUnit})
-                    </span>
-                    <span className="ovb-text-muted">{catalog.app.ovb.dropHint}</span>
-                  </div>
-                </div>
+                accept=".ovb,.zip,application/zip"
+                multiple={false}
+                label={catalog.app.ovb.dropHint}
+                description={`${bundleName} (${formatBundleSize(activeBundleBytes.length)} · ${receiptCount} ${catalog.app.ovb.receiptsUnit})`}
+                buttonLabel={catalog.app.ovb.loadAnotherButton}
+                invalid={ovbError !== null}
+                errorAnnouncement={ovbError ?? undefined}
+                onFilesSelected={onOvbFilesSelected}
+              />
 
-                <div className="ovb-dropzone__actions">
-                  <button
-                    type="button"
-                    className="ovb-btn ovb-btn--primary"
-                    data-testid="btn-reverify-ovb"
-                    disabled={wasm.kind !== 'ready' || ovbVerifying}
-                    onClick={onReverifyBundle}
-                  >
-                    <RefreshCw size={16} strokeWidth={1.75} aria-hidden="true" />
-                    <span>{catalog.app.ovb.reverifyButton}</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="ovb-btn ovb-btn--secondary"
-                    data-testid="btn-upload-ovb"
-                    onClick={() => ovbFileInputRef.current?.click()}
-                  >
-                    <Upload size={16} strokeWidth={1.75} aria-hidden="true" />
-                    <span>{catalog.app.ovb.loadAnotherButton}</span>
-                  </button>
-                  <input
-                    ref={ovbFileInputRef}
-                    type="file"
-                    accept=".ovb,.zip,application/zip"
-                    className="app__sr-only"
-                    aria-label={catalog.app.ovb.loadAnotherButton}
-                    onChange={onOvbInputChange}
-                  />
-                </div>
-              </section>
-
-              {ovbError !== null && (
-                <p className="ovb-error-banner" role="alert">
-                  <AlertCircle size={16} strokeWidth={1.75} aria-hidden="true" />
-                  <span>{ovbError}</span>
-                </p>
-              )}
+              <div className="ovb-bundle-bar">
+                <span className="ovb-mono-strong" data-testid="ovb-bundle-summary">
+                  {bundleName} ({formatBundleSize(activeBundleBytes.length)} · {receiptCount}{' '}
+                  {catalog.app.ovb.receiptsUnit})
+                </span>
+                <button
+                  type="button"
+                  className="ovb-btn ovb-btn--primary"
+                  data-testid="btn-reverify-ovb"
+                  disabled={wasm.kind !== 'ready' || ovbVerifying}
+                  onClick={onReverifyBundle}
+                >
+                  <RefreshCw size={16} strokeWidth={1.75} aria-hidden="true" />
+                  <span>{catalog.app.ovb.reverifyButton}</span>
+                </button>
+              </div>
             </section>
 
             {/* Two-Column Results Area (8/4 Split) */}

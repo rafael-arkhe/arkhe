@@ -265,6 +265,16 @@
   border-top: 1px solid var(--border-default);
 }
 
+.app-chamber__footer-actions button {
+  max-width: 100%;
+  height: auto;
+  min-height: 2.25rem;
+  padding-top: 0.375rem;
+  padding-bottom: 0.375rem;
+  white-space: normal;
+  text-align: center;
+}
+
 /* ---------------------------------------------------------------- formulário */
 .app-form__fields {
   display: flex;
@@ -289,50 +299,11 @@
   color: var(--text-primary);
 }
 
-.ovb-topbar {
-  width: 100%;
-  background-color: var(--panel);
-  border-bottom: 1px solid var(--border-default);
-}
-
-.ovb-topbar__inner {
-  max-width: 80rem;
-  width: 100%;
-  margin: 0 auto;
-  padding: 0.875rem 1.5rem;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 1rem;
-}
-
-.ovb-topbar__left {
-  display: flex;
-  align-items: center;
-  gap: 2rem;
-}
-
-.ovb-brand {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.625rem;
-  font-size: 1.375rem;
-  font-weight: 700;
-  letter-spacing: -0.02em;
-  color: var(--text-primary);
-}
-
-.ovb-brand__dot {
-  width: 0.625rem;
-  height: 0.625rem;
-  border-radius: 9999px;
-  background-color: var(--brand);
-}
-
 .ovb-nav {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 1.25rem;
+  gap: 0.5rem 1rem;
 }
 
 .ovb-nav__item {
@@ -359,28 +330,22 @@
   border-bottom-color: var(--brand);
 }
 
-.ovb-topbar__right {
-  display: flex;
-  align-items: center;
-  gap: 0.625rem;
-}
-
-.ovb-topbar__icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--text-secondary);
-}
-
 .ovb-main {
   width: 100%;
   max-width: 80rem;
+  min-width: 0;
   margin: 0 auto;
-  padding: 2rem 1.5rem 3rem;
+  padding: 1.5rem 16px 3rem;
   flex: 1 1 auto;
   display: flex;
   flex-direction: column;
   gap: 1.5rem;
+}
+
+@media (min-width: 768px) {
+  .ovb-main {
+    padding: 2rem 1.5rem 3rem;
+  }
 }
 
 .ovb-header {
@@ -416,6 +381,7 @@
   font-weight: 600;
   letter-spacing: -0.02em;
   color: var(--text-primary);
+  overflow-wrap: break-word;
 }
 
 .ovb-header__subtitle {
@@ -433,6 +399,8 @@
 
 .ovb-pill {
   display: inline-flex;
+  flex-wrap: wrap;
+  max-width: 100%;
   align-items: center;
   gap: 0.375rem;
   padding: 0.375rem 0.75rem;
@@ -441,6 +409,7 @@
   font-size: 0.75rem;
   font-weight: 500;
   border: 1px solid var(--border-strong);
+  overflow-wrap: anywhere;
 }
 
 .ovb-pill--compact {
@@ -497,13 +466,20 @@
 }
 
 .ovb-card {
+  min-width: 0;
   background-color: var(--panel);
   border: 1px solid var(--border-strong);
   border-radius: 0.625rem;
-  padding: 1.5rem;
+  padding: 1.25rem 16px;
   display: flex;
   flex-direction: column;
   gap: 1.125rem;
+}
+
+@media (min-width: 768px) {
+  .ovb-card {
+    padding: 1.5rem;
+  }
 }
 
 .ovb-card--error {
@@ -535,9 +511,11 @@
 
 .ovb-card__title {
   margin: 0;
+  min-width: 0;
   font-size: 1.125rem;
   font-weight: 600;
   color: var(--text-primary);
+  overflow-wrap: break-word;
 }
 
 .ovb-card__eyebrow {
@@ -568,6 +546,7 @@
   font-size: 0.9375rem;
   font-weight: 500;
   color: var(--text-primary);
+  overflow-wrap: anywhere;
 }
 
 .ovb-mono-code {
@@ -581,63 +560,16 @@
   color: var(--status-error-fg);
 }
 
-.ovb-dropzone {
-  border: 1px dashed var(--border-strong);
-  background-color: var(--surface);
-  border-radius: 0.625rem;
-  padding: 1.25rem;
-  display: flex;
-  flex-direction: column;
-  gap: 1rem;
-  transition: border-color 150ms ease;
-}
-
-@media (min-width: 768px) {
-  .ovb-dropzone {
-    flex-direction: row;
-    align-items: center;
-    justify-content: space-between;
-  }
-}
-
-.ovb-dropzone:hover,
-.ovb-dropzone--dragging {
-  border-color: var(--brand);
-}
-
-.ovb-dropzone__info {
-  display: flex;
-  align-items: center;
-  gap: 1rem;
-  min-width: 0;
-}
-
-.ovb-dropzone__icon {
-  width: 2.75rem;
-  height: 2.75rem;
-  border-radius: 0.5rem;
-  background-color: var(--control);
-  border: 1px solid var(--border-strong);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--brand);
-  flex-shrink: 0;
-}
-
-.ovb-dropzone__meta {
-  display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
-  min-width: 0;
-}
-
-.ovb-dropzone__actions {
+.ovb-bundle-bar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  justify-content: space-between;
   gap: 0.75rem;
-  flex-shrink: 0;
+  padding: 0.75rem 1rem;
+  border-radius: 0.5rem;
+  background-color: var(--surface);
+  border: 1px solid var(--border-default);
 }
 
 .ovb-btn {
@@ -711,7 +643,7 @@
 
 .ovb-grid {
   display: grid;
-  grid-template-columns: 1fr;
+  grid-template-columns: minmax(0, 1fr);
   gap: 1.5rem;
   align-items: start;
 }
@@ -751,14 +683,17 @@
 
 .ovb-phase__row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 1rem;
+  gap: 0.5rem 1rem;
 }
 
 .ovb-phase__label {
+  min-width: 0;
   font-size: 0.9375rem;
   color: var(--text-primary);
+  overflow-wrap: break-word;
 }
 
 .ovb-phase__label--strong {
@@ -823,9 +758,10 @@
   padding: 0.625rem 0;
   border-bottom: 1px solid var(--border-default);
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 0.75rem;
+  gap: 0.5rem 0.75rem;
 }
 
 .ovb-meta-list__row:last-child {

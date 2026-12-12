@@ -8,7 +8,7 @@ import { Chamber } from '../src/components/shell/Chamber';
 import { ModeToggle } from '../src/components/shell/ModeToggle';
 import { NAV_TABS, SideNav } from '../src/components/shell/SideNav';
 import { TopNav } from '../src/components/shell/TopNav';
-import { click, render } from './render';
+import { cleanupAll, click, render } from './render';
 
 /**
  * Testes da fundação do blueprint: os componentes que aparecem em todos os
@@ -299,6 +299,103 @@ describe('TopNav', () => {
         value: originalMatchMedia,
       });
     }
+  });
+
+  it('remove classes CSS order-* para preservar ordem visual igual à ordem de foco em todos os breakpoints (SC 2.4.3)', () => {
+    const { container } = render(<TopNav />);
+    const header = q(container, '[data-slot="top-nav"]');
+    const elements = [header, ...header.querySelectorAll('*')];
+    for (const el of elements) {
+      const cls = typeof el.className === 'string' ? el.className : '';
+      expect(cls).not.toMatch(/\b(?:lg:)?order-\d+\b/);
+    }
+  });
+
+  it('renderiza skip link localizado como primeiro elemento focável quando skipToMainHref é definido (SC 2.4.1)', () => {
+    const { container } = render(<TopNav skipToMainHref="#ovb-main" />);
+    const skipLink = q(container, '[data-testid="topnav-skip-link"]') as HTMLAnchorElement;
+    expect(skipLink.tagName).toBe('A');
+    expect(skipLink.getAttribute('href')).toBe('#ovb-main');
+    expect(skipLink.textContent).toBe('Ir para o conteúdo principal');
+    expect(skipLink.className).toContain('sr-only');
+    expect(skipLink.className).toContain('focus-visible:not-sr-only');
+    expect(skipLink.className).toContain('focus-ring');
+
+    const focusables = container.querySelectorAll(
+      'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])',
+    );
+    expect(focusables[0]).toBe(skipLink);
+  });
+
+  it('atualiza --arkhe-header-height via ResizeObserver (altura + 8px) e limpa ao desmontar (SC 2.4.11)', () => {
+    let observerCallback: ResizeObserverCallback | null = null;
+    const observe = vi.fn();
+    const disconnect = vi.fn();
+    const OriginalResizeObserver = globalThis.ResizeObserver;
+
+    class MockResizeObserver {
+      constructor(cb: ResizeObserverCallback) {
+        observerCallback = cb;
+      }
+      observe = observe;
+      unobserve = vi.fn();
+      disconnect = disconnect;
+    }
+
+    globalThis.ResizeObserver = MockResizeObserver as unknown as typeof ResizeObserver;
+    try {
+      const { container } = render(<TopNav />);
+      const header = q(container, '[data-slot="top-nav"]');
+      expect(observe).toHaveBeenCalledWith(header);
+
+      act(() => {
+        observerCallback?.(
+          [
+            {
+              target: header,
+              contentRect: { height: 96 } as DOMRectReadOnly,
+              borderBoxSize: [
+                { blockSize: 104, inlineSize: 320 },
+              ] as unknown as ResizeObserverSize[],
+              contentBoxSize: [] as unknown as ResizeObserverSize[],
+              devicePixelContentBoxSize: [] as unknown as ResizeObserverSize[],
+            },
+          ],
+          {} as ResizeObserver,
+        );
+      });
+
+      expect(document.documentElement.style.getPropertyValue('--arkhe-header-height')).toBe(
+        '112px',
+      );
+
+      cleanupAll();
+      expect(disconnect).toHaveBeenCalledTimes(1);
+      expect(document.documentElement.style.getPropertyValue('--arkhe-header-height')).toBe('');
+    } finally {
+      globalThis.ResizeObserver = OriginalResizeObserver;
+    }
+  });
+
+  it('suporta configuração leve por slots para o verificador sem quebrar o modo padrão', () => {
+    const { container } = render(
+      <TopNav
+        skipToMainHref="#ovb-main"
+        showModeToggle={false}
+        showSearch={false}
+        navigation={<nav aria-label="Modos">Navegação</nav>}
+        statusSlot={<StatusBadge status="verified">Offline</StatusBadge>}
+        actions={<button type="button">Ação</button>}
+      />,
+    );
+
+    expect(container.querySelector('[data-testid="mode-basic"]')).toBeNull();
+    expect(container.querySelector('[data-testid="topnav-search"]')).toBeNull();
+    expect(container.querySelector('[data-testid="topnav-search-toggle"]')).toBeNull();
+    expect(container.querySelector('[data-testid="topnav-root-status"]')).toBeNull();
+    expect(texto(container)).toContain('Navegação');
+    expect(texto(container)).toContain('Offline');
+    expect(texto(container)).toContain('Ação');
   });
 });
 
