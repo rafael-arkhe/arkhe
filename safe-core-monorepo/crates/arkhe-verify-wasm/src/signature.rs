@@ -4,8 +4,12 @@ use arkhe_verify_primitives::ml_dsa_65::{
     verify_ml_dsa_65, MlDsa65Error, ML_DSA_65_SIGNATURE_LEN as PRIMITIVE_ML_DSA_65_SIGNATURE_LEN,
 };
 use arkhe_verify_primitives::signature::{
-    verify_ed25519_strict, SignatureError, ED25519_SIGNATURE_LEN as PRIMITIVE_SIGNATURE_LEN,
+    verify_ed25519_strict, verify_ml_dsa_65, Fips204Context, SignatureError,
+    ED25519_SIGNATURE_LEN as PRIMITIVE_SIGNATURE_LEN,
+    ML_DSA_65_SIGNATURE_LEN as PRIMITIVE_ML_DSA_65_SIGNATURE_LEN,
 };
+use fips204::ml_dsa_65;
+use fips204::traits::{SerDes, Verifier as _};
 use serde::{Deserialize, Serialize};
 
 use crate::encoding::{decode_fixed_hex, decode_hex, ML_DSA_65_PK_LEN, PUBLIC_KEY_HEX_LEN};
@@ -47,14 +51,16 @@ pub fn verify_ml_dsa_65_with_context(
     key_bytes: &[u8],
     context: &[u8],
 ) -> Result<(), VerifyError> {
-    verify_ml_dsa_65(message, signature, key_bytes, context).map_err(|err| match err {
-        MlDsa65Error::WrongPublicKeyLength { expected, actual }
-        | MlDsa65Error::WrongSignatureLength { expected, actual } => {
-            VerifyError::WrongLength { expected, actual }
-        }
-        MlDsa65Error::InvalidPublicKey => VerifyError::InvalidPublicKey,
-        MlDsa65Error::InvalidSignature => VerifyError::InvalidSignature,
-    })
+    verify_ml_dsa_65(message, signature, key_bytes, context).map_err(map_signature_error)
+}
+
+    let pk =
+        ml_dsa_65::PublicKey::try_from_bytes(pk_arr).map_err(|_| VerifyError::InvalidPublicKey)?;
+    if pk.verify(message, &sig_arr, context) {
+        Ok(())
+    } else {
+        Err(VerifyError::InvalidSignature)
+    }
 }
 
 /// Confere uma assinatura ML-DSA-65 (FIPS 204) com chave pública já decodificada
@@ -128,15 +134,7 @@ pub fn verify_with_key(
     signature: &[u8],
     key_bytes: &[u8; PUBLIC_KEY_HEX_LEN],
 ) -> Result<(), VerifyError> {
-    verify_ed25519_strict(message, signature, key_bytes).map_err(|err| match err {
-        SignatureError::InvalidPublicKey => VerifyError::InvalidPublicKey,
-        SignatureError::WeakPublicKey | SignatureError::InvalidSignature => {
-            VerifyError::InvalidSignature
-        }
-        SignatureError::WrongSignatureLength { expected, actual } => {
-            VerifyError::WrongLength { expected, actual }
-        }
-    })
+    verify_ed25519_strict(message, signature, key_bytes).map_err(map_signature_error)
 }
 
 /// Confere uma assinatura Ed25519 **e** que a chave está no trust root.

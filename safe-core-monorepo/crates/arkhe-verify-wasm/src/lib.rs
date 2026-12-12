@@ -61,17 +61,19 @@ pub mod set;
 pub mod signature;
 pub mod wasm;
 
+pub use arkhe_mmr::{ConsistencyProof as MmrConsistencyProof, InclusionProof as MmrInclusionProof};
 pub use attestation::{
     attestation_subject, attestation_subject_for_suite, verify_parsed_attestation_inner,
     Attestation, AttestationConsistencyProof, AttestationReport, ATTESTATION_DOMAIN,
     ATTESTATION_DOMAIN_V2_PQC,
 };
-pub use encoding::{TrustRoot, WitnessJson, ML_DSA_65_PK_LEN};
+pub use blake3_hash::{
+    blake3_bytes, blake3_hex, verify_blake3_digest, verify_blake3_inner, BLAKE3_LEN,
+};
+pub use encoding::{TrustRoot, WitnessJson};
 pub use error::VerifyError;
 pub use hash::{
-    blake3_bytes, blake3_domain, blake3_hex, ct_eq_digest, sha256_bytes, sha256_hex,
-    verify_blake3_digest, verify_blake3_inner, verify_sha256_digest, verify_sha256_inner,
-    Sha256Hasher, BLAKE3_LEN, SHA256_LEN,
+    sha256_bytes, sha256_hex, verify_sha256_digest, verify_sha256_inner, Sha256Hasher, SHA256_LEN,
 };
 pub use merkle::{merkle_root_from_leaves, verify_consistency_inner, verify_inclusion_inner};
 pub use mmr::{

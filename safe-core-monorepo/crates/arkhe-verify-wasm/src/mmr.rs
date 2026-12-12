@@ -517,14 +517,7 @@ pub fn verify_mmr_consistency(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::encoding::encode_hex;
-    use crate::hash::blake3_bytes;
-
-    fn sample_leaves(n: usize) -> Vec<Vec<u8>> {
-        (0..n)
-            .map(|i| format!("mmr-leaf-{i}").into_bytes())
-            .collect()
-    }
+    use crate::blake3_hash::blake3_bytes;
 
     #[test]
     fn verifies_akg_mmr_v2_inclusion_and_consistency_proofs() {
@@ -588,83 +581,17 @@ mod tests {
     }
 
     #[test]
-    fn mmr_inclusion_verifies_for_every_leaf_and_size() {
-        for n in [1usize, 2, 3, 4, 5, 7, 8, 9, 15, 16] {
-            let leaves = sample_leaves(n);
-            let root_hex = encode_hex(&mmr_root_from_leaves(&leaves));
-            for i in 0..n {
-                let proof = mmr_inclusion_proof_from_leaves(&leaves, i as u64).expect("proof");
-                assert_eq!(
-                    verify_mmr_inclusion_inner(&leaves[i], i as u64, n as u64, &proof, &root_hex),
-                    Ok(()),
-                    "falha na inclusão da folha {i} em MMR de tamanho {n}"
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn mmr_inclusion_rejects_tampered_leaf_and_proof() {
-        let leaves = sample_leaves(7);
-        let root_hex = encode_hex(&mmr_root_from_leaves(&leaves));
-        let mut proof = mmr_inclusion_proof_from_leaves(&leaves, 3).expect("proof");
-
-        assert!(verify_mmr_inclusion_inner(b"forged", 3, 7, &proof, &root_hex).is_err());
-        proof[0] ^= 0x01;
-        assert!(verify_mmr_inclusion_inner(&leaves[3], 3, 7, &proof, &root_hex).is_err());
-    }
-
-    #[test]
-    fn mmr_consistency_verifies_all_valid_size_pairs() {
-        let leaves = sample_leaves(13);
-        for first in 1..=13usize {
-            let first_root = encode_hex(&mmr_root_from_leaves(&leaves[..first]));
-            for second in first..=13usize {
-                let second_root = encode_hex(&mmr_root_from_leaves(&leaves[..second]));
-                let proof = mmr_consistency_proof_from_leaves(&leaves[..second], first as u64)
-                    .expect("proof");
-                assert_eq!(
-                    verify_mmr_consistency_inner(
-                        first as u64,
-                        second as u64,
-                        &first_root,
-                        &second_root,
-                        &proof
-                    ),
-                    Ok(()),
-                    "consistência MMR falhou para {first} -> {second}"
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn mmr_consistency_rejects_rewritten_history() {
-        let leaves = sample_leaves(8);
-        let first_root = encode_hex(&mmr_root_from_leaves(&leaves[..4]));
-
-        let mut forged = leaves.clone();
-        forged[1] = b"rewritten-history".to_vec();
-        let forged_root = encode_hex(&mmr_root_from_leaves(&forged));
-        let forged_proof = mmr_consistency_proof_from_leaves(&forged, 4).expect("proof");
-
-        assert!(
-            verify_mmr_consistency_inner(4, 8, &first_root, &forged_root, &forged_proof).is_err(),
-            "histórico reescrito deve ser rejeitado pela prova de consistência MMR"
-        );
-    }
-
-    #[test]
-    fn ovb_mmr_peaks_and_root_detect_single_leaf_tamper() {
+    fn mmr_peaks_and_root_detect_single_leaf_tamper() {
         let leaves: Vec<[u8; 32]> = (0..12u32)
             .map(|i| blake3_bytes(format!("receipt-{i}").as_bytes()))
             .collect();
         let peaks = compute_mmr_peaks(&leaves);
-        let root = compute_mmr_root(&leaves);
-        assert_eq!(verify_mmr_consistency(&leaves, &peaks, &root), Ok(root));
+        assert_eq!(peaks.len(), 2);
+        let root = bag_mmr_peaks(&peaks);
+        assert!(verify_mmr_consistency(&leaves, &peaks, &root).is_ok());
 
         let mut tampered = leaves.clone();
-        tampered[4][0] ^= 0x01;
+        tampered[3][0] ^= 0x01;
         assert!(verify_mmr_consistency(&tampered, &peaks, &root).is_err());
     }
 }

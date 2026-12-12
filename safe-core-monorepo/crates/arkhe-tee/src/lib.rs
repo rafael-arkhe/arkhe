@@ -49,6 +49,7 @@ pub use binding::ProvenanceBinding;
 pub use collateral_cache::{
     load_newest, CachedCollateral, CollateralSource, CollateralValidity, DEFAULT_COLLATERAL_TTL,
 };
+pub use dcap_qvl::QuoteCollateralV3;
 pub use error::{TeeError, TeeResult};
 pub use quote_meta::{parse_tdx_quote, TdReportKind, TdxQuoteMetadata, TEE_TYPE_SGX, TEE_TYPE_TDX};
 pub use report_data::{

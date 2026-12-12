@@ -4,16 +4,59 @@
 //! Signature verification and public key parsing live in
 //! `arkhe_verify_primitives::ml_dsa_65` and are exposed via [`crate::signature`].
 
-use arkhe_verify_primitives::ml_dsa_65::{ML_DSA_65_PUBLIC_KEY_LEN, ML_DSA_65_SIGNATURE_LEN};
+use arkhe_verify_primitives::signature::{
+    parse_ml_dsa_65_public_key, verify_ml_dsa_65, Fips204Context, SignatureError,
+    FIPS204_CTX_LEGACY_EMPTY, ML_DSA_65_PUBLIC_KEY_LEN, ML_DSA_65_SIGNATURE_LEN,
+};
 use fips204::ml_dsa_65;
 use fips204::traits::{KeyGen, SerDes, Signer as MlDsaSigner};
 
 use crate::error::VerifyError;
 use crate::hash::blake3_domain;
 
-/// Empty domain-separation context passed to FIPS 204 sign/verify, matching
-/// `arkhe-crypto-pqc::signature::ML_DSA_CONTEXT`.
-pub const ML_DSA_CONTEXT: &[u8] = &[];
+/// ML-DSA-65 public key length in bytes (FIPS 204).
+pub const ML_DSA_65_PK_LEN: usize = ML_DSA_65_PUBLIC_KEY_LEN;
+
+/// ML-DSA-65 signature length in bytes (FIPS 204).
+pub const ML_DSA_65_SIG_LEN: usize = ML_DSA_65_SIGNATURE_LEN;
+
+/// Empty domain-separation context imported from the canonical FIPS 204
+/// registry in `arkhe-verify-primitives`.
+pub const ML_DSA_CONTEXT: &[u8] = FIPS204_CTX_LEGACY_EMPTY;
+
+/// Decodes and validates an ML-DSA-65 public key from raw bytes.
+pub fn parse_mldsa65_public_key(bytes: &[u8]) -> Result<ml_dsa_65::PublicKey, VerifyError> {
+    parse_ml_dsa_65_public_key(bytes).map_err(|err| match err {
+        SignatureError::WrongPublicKeyLength { expected, actual } => {
+            VerifyError::WrongLength { expected, actual }
+        }
+        _ => VerifyError::InvalidPublicKey,
+    })
+}
+
+/// Verifies an ML-DSA-65 signature over `message` against `public_key_bytes`.
+pub fn verify_mldsa65_inner(
+    message: &[u8],
+    signature_bytes: &[u8],
+    public_key_bytes: &[u8],
+) -> Result<(), VerifyError> {
+    verify_ml_dsa_65(
+        message,
+        signature_bytes,
+        public_key_bytes,
+        Fips204Context::LegacyEmpty,
+    )
+    .map_err(|err| match err {
+        SignatureError::WrongPublicKeyLength { expected, actual }
+        | SignatureError::WrongSignatureLength { expected, actual } => {
+            VerifyError::WrongLength { expected, actual }
+        }
+        SignatureError::InvalidPublicKey => VerifyError::InvalidPublicKey,
+        SignatureError::WeakPublicKey
+        | SignatureError::UnregisteredContext
+        | SignatureError::InvalidSignature => VerifyError::InvalidSignature,
+    })
+}
 
 /// Deterministically derives an ML-DSA-65 keypair `(pk_bytes, sk)` from a
 /// 64-bit seed. Useful for reproducible demo `.ovb` bundles and tests.
