@@ -107,7 +107,7 @@ fn perfect_tree_root(leaf_hashes: &[[u8; BLAKE3_LEN]]) -> [u8; BLAKE3_LEN] {
     let mut level = leaf_hashes.to_vec();
     while level.len() > 1 {
         let mut next = Vec::with_capacity(level.len() / 2);
-        for pair in level.chunks_exact(2) {
+        for pair in level.as_chunks::<2>().0 {
             next.push(mmr_node_hash(&pair[0], &pair[1]));
         }
         level = next;
@@ -175,7 +175,7 @@ pub fn mmr_inclusion_proof_from_leaves(
         let sibling_pos = pos ^ 1;
         proof.extend_from_slice(&level[sibling_pos]);
         let mut next = Vec::with_capacity(level.len() / 2);
-        for pair in level.chunks_exact(2) {
+        for pair in level.as_chunks::<2>().0 {
             next.push(mmr_node_hash(&pair[0], &pair[1]));
         }
         level = next;
@@ -235,18 +235,16 @@ pub fn verify_mmr_inclusion_inner(
 
     let mut current = mmr_leaf_hash(leaf);
     let mut pos = leaf_index - mountain_start;
-    let mut chunks = proof.chunks_exact(BLAKE3_LEN);
+    let mut chunks = proof.as_chunks::<BLAKE3_LEN>().0.iter();
 
     for _ in 0..mountain_height {
-        let sibling_slice = chunks
+        let sibling = chunks
             .next()
             .ok_or_else(|| VerifyError::InvalidInclusionProof("prova MMR truncada".to_string()))?;
-        let mut sibling = [0u8; BLAKE3_LEN];
-        sibling.copy_from_slice(sibling_slice);
         if (pos & 1) == 0 {
-            current = mmr_node_hash(&current, &sibling);
+            current = mmr_node_hash(&current, sibling);
         } else {
-            current = mmr_node_hash(&sibling, &current);
+            current = mmr_node_hash(sibling, &current);
         }
         pos >>= 1;
     }
@@ -256,12 +254,10 @@ pub fn verify_mmr_inclusion_inner(
         if i == mountain_idx {
             peaks.push(current);
         } else {
-            let peak_slice = chunks.next().ok_or_else(|| {
+            let peak = chunks.next().ok_or_else(|| {
                 VerifyError::InvalidInclusionProof("prova MMR truncada nos picos".to_string())
             })?;
-            let mut peak = [0u8; BLAKE3_LEN];
-            peak.copy_from_slice(peak_slice);
-            peaks.push(peak);
+            peaks.push(*peak);
         }
     }
 
@@ -501,10 +497,7 @@ pub fn verify_mmr_consistency(
             computed_peaks.len()
         )));
     }
-    for (idx, (computed, expected)) in computed_peaks
-        .iter()
-        .zip(expected_peaks.iter())
-        .enumerate()
+    for (idx, (computed, expected)) in computed_peaks.iter().zip(expected_peaks.iter()).enumerate()
     {
         if !ct_eq_digest(computed, expected) {
             return Err(VerifyError::InvalidMmr(format!(
@@ -528,7 +521,9 @@ mod tests {
     use crate::hash::blake3_bytes;
 
     fn sample_leaves(n: usize) -> Vec<Vec<u8>> {
-        (0..n).map(|i| format!("mmr-leaf-{i}").into_bytes()).collect()
+        (0..n)
+            .map(|i| format!("mmr-leaf-{i}").into_bytes())
+            .collect()
     }
 
     #[test]
@@ -565,7 +560,9 @@ mod tests {
         )
         .is_err());
 
-        let cons = mmr.generate_consistency_proof(3).expect("consistency proof");
+        let cons = mmr
+            .generate_consistency_proof(3)
+            .expect("consistency proof");
         let cons_json = serde_json::to_string(&cons).expect("serialize");
         assert!(verify_mmr_consistency_v2_inner(
             &hex::encode(root_3),
@@ -662,10 +659,7 @@ mod tests {
             .collect();
         let peaks = compute_mmr_peaks(&leaves);
         let root = compute_mmr_root(&leaves);
-        assert_eq!(
-            verify_mmr_consistency(&leaves, &peaks, &root),
-            Ok(root)
-        );
+        assert_eq!(verify_mmr_consistency(&leaves, &peaks, &root), Ok(root));
 
         let mut tampered = leaves.clone();
         tampered[4][0] ^= 0x01;

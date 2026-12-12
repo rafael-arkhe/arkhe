@@ -9,6 +9,7 @@ repository.workspace = true
 
 [dependencies]
 arkhe-core = { path = "../arkhe-core", version = "0.1.0" }
+arkhe-mmr = { path = "../arkhe-mmr", version = "0.2.0" }
 arkhe-verify-primitives = { path = "../arkhe-verify-primitives", features = ["ml-dsa-65"] }
 async-trait = { workspace = true }
 blake3 = { workspace = true }

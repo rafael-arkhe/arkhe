@@ -105,7 +105,7 @@ impl TrustRoot {
                 }
                 actual => {
                     return Err(VerifyError::InvalidTrustRoot(format!(
-                        "chave `{entry}`: esperava {PUBLIC_KEY_HEX_LEN} bytes (Ed25519) ou {ML_DSA_65_PK_LEN} bytes (ML-DSA-65), recebeu {actual}"
+                        "chave `{entry}`: tamanho inválido ({actual} bytes; esperava {PUBLIC_KEY_HEX_LEN} bytes para Ed25519 ou {ML_DSA_65_PK_LEN} bytes para ML-DSA-65)"
                     )));
                 }
             }

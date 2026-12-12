@@ -28,9 +28,7 @@ use crate::mmr::{
     mmr_root_from_leaves, verify_mmr_consistency_inner, verify_mmr_inclusion_inner,
     MmrConsistencyProof,
 };
-use crate::ovb::{
-    tamper_ovb_receipt_byte_inner, verify_ovb_bundle_inner, OvbVerificationReport,
-};
+use crate::ovb::{tamper_ovb_receipt_byte_inner, verify_ovb_bundle_inner, OvbVerificationReport};
 use crate::quorum::verify_witness_quorum_inner;
 use crate::set::{verify_rekor_set_inner, RekorSetInput};
 use crate::signature::verify_signature_inner;
@@ -56,8 +54,14 @@ pub fn verify_consistency(
     second_root_hex: &str,
     proof: &[u8],
 ) -> bool {
-    verify_consistency_inner(first_size, second_size, first_root_hex, second_root_hex, proof)
-        .is_ok()
+    verify_consistency_inner(
+        first_size,
+        second_size,
+        first_root_hex,
+        second_root_hex,
+        proof,
+    )
+    .is_ok()
 }
 
 /// Confere uma prova de inclusão MMR BLAKE3.
@@ -84,8 +88,14 @@ pub fn verify_mmr_consistency(
     let Ok(proof) = serde_json::from_str::<MmrConsistencyProof>(proof_json) else {
         return false;
     };
-    verify_mmr_consistency_inner(first_size, second_size, first_root_hex, second_root_hex, &proof)
-        .is_ok()
+    verify_mmr_consistency_inner(
+        first_size,
+        second_size,
+        first_root_hex,
+        second_root_hex,
+        &proof,
+    )
+    .is_ok()
 }
 
 /// A raiz MMR BLAKE3 de uma lista de folhas (JSON de strings hex).
@@ -185,11 +195,7 @@ pub fn verify_inclusion(
 ///
 /// Nunca entra em pânico nem lança exceção em entrada malformada; devolve `false`.
 #[wasm_bindgen]
-pub fn verify_mmr_inclusion_v2(
-    leaf_hex: &str,
-    proof_json: &str,
-    expected_root_hex: &str,
-) -> bool {
+pub fn verify_mmr_inclusion_v2(leaf_hex: &str, proof_json: &str, expected_root_hex: &str) -> bool {
     crate::mmr::verify_mmr_inclusion_v2_inner(leaf_hex, proof_json, expected_root_hex).is_ok()
 }
 
@@ -197,11 +203,7 @@ pub fn verify_mmr_inclusion_v2(
 ///
 /// Nunca entra em pânico nem lança exceção em entrada malformada; devolve `false`.
 #[wasm_bindgen]
-pub fn verify_mmr_consistency_v2(
-    old_root_hex: &str,
-    new_root_hex: &str,
-    proof_json: &str,
-) -> bool {
+pub fn verify_mmr_consistency_v2(old_root_hex: &str, new_root_hex: &str, proof_json: &str) -> bool {
     crate::mmr::verify_mmr_consistency_v2_inner(old_root_hex, new_root_hex, proof_json).is_ok()
 }
 
@@ -340,7 +342,7 @@ pub fn attestation_subject_hex(attestation_json: &str) -> String {
     subject_hex_inner(attestation_json)
 }
 
-/// Verifica um pacote `.ovb` (ZIP offline v2) através das 10 fases canónicas
+/// Verifica um pacote `.ovb` (ZIP offline v2) através das 10 fases canônicas
 /// (Parse ZIP, Manifesto CBOR, ML-DSA-65, Bundle ID BLAKE3, Integridade de
 /// ficheiros, Digest WASM fixado, Política de execução, Recibos AFiR,
 /// Consistência MMR e Veredito final).

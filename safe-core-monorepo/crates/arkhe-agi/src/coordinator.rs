@@ -14,9 +14,7 @@ use crate::session::SessionHistory;
 use arkhe_core::{
     AgentMemory, ArkheResult, MemoryEntry, MemoryLayer, SafetyVerdict, SafetyVerifier,
 };
-use arkhe_evidence::{
-    spawn_ephemeral_isolated_client, EvidentialClient, FailClosedClient,
-};
+use arkhe_evidence::{spawn_ephemeral_isolated_client, EvidentialClient, FailClosedClient};
 use arkhe_geometric_verifier::{
     memory_graph::{self, MemoryEdge, MemoryGraphError, MemoryNode},
     provenance_graph::{self, ProvenanceEdge, ProvenanceError, ProvenanceNode},
@@ -409,13 +407,13 @@ where
     pub async fn provenance_graph(
         &self,
     ) -> Result<TypedGraph<ProvenanceNode, ProvenanceEdge>, ProvenanceError> {
-        let records = self
-            .evidence
-            .all_records()
-            .await
-            .map_err(|e| ProvenanceError::BrokenChain {
-                reason: e.to_string(),
-            })?;
+        let records =
+            self.evidence
+                .all_records()
+                .await
+                .map_err(|e| ProvenanceError::BrokenChain {
+                    reason: e.to_string(),
+                })?;
         provenance_graph::build_from_records(&records)
     }
 

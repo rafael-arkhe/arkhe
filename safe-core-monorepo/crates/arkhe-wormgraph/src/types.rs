@@ -181,8 +181,8 @@ impl Node {
             return Err("key_id vazio no envelope de assinatura".to_string());
         }
         let msg = self.canonical_signing_bytes()?;
-        let pk_bytes =
-            hex::decode(&env.public_key_hex).map_err(|e| format!("public_key_hex inválido: {e}"))?;
+        let pk_bytes = hex::decode(&env.public_key_hex)
+            .map_err(|e| format!("public_key_hex inválido: {e}"))?;
         let sig_bytes =
             hex::decode(&env.signature_hex).map_err(|e| format!("signature_hex inválido: {e}"))?;
 
@@ -201,8 +201,8 @@ impl Node {
                     .map_err(|e| format!("assinatura Ed25519 inválida: {e}"))
             }
             SignerAlgorithm::MlDsa65 => {
-                verify_ml_dsa_65(&msg, &sig_bytes, &pk_bytes, ML_DSA_65_CTX).map_err(|err| {
-                    match err {
+                verify_ml_dsa_65(&msg, &sig_bytes, &pk_bytes, ML_DSA_65_CTX).map_err(
+                    |err| match err {
                         MlDsa65Error::WrongPublicKeyLength { .. } => {
                             "chave pública ML-DSA-65 com comprimento inválido".to_string()
                         }
@@ -215,8 +215,8 @@ impl Node {
                         MlDsa65Error::InvalidSignature => {
                             "assinatura ML-DSA-65 inválida".to_string()
                         }
-                    }
-                })
+                    },
+                )
             }
         }
     }
