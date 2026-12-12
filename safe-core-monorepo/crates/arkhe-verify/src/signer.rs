@@ -15,8 +15,9 @@ use std::fs;
 use std::path::Path;
 
 use arkhe_crypto_pqc::HybridSigningKey;
+use arkhe_verify_wasm::encoding::ML_DSA_65_PK_LEN;
 use arkhe_verify_wasm::encoding::{decode_hex, encode_hex};
-use arkhe_verify_wasm::{VerifyError, ML_DSA_65_PK_LEN, ML_DSA_65_SIG_LEN};
+use arkhe_verify_wasm::{VerifyError, ML_DSA_65_SIG_LEN};
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
 use fips204::ml_dsa_65;

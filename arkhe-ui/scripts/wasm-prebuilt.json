@@ -1,0 +1,10 @@
+{
+  "crate": "arkhe-verify-wasm",
+  "crateVersion": "0.1.0",
+  "wasmBindgenVersion": "0.2.126",
+  "releaseTag": "arkhe-verify-wasm-main",
+  "artifactName": "arkhe-verify-wasm-pkg-web-0.1.0-wb0.2.126.tar.gz",
+  "url": "https://github.com/rafael-arkhe/arkhe/releases/download/arkhe-verify-wasm-main/arkhe-verify-wasm-pkg-web-0.1.0-wb0.2.126.tar.gz",
+  "checksumsUrl": "https://github.com/rafael-arkhe/arkhe/releases/download/arkhe-verify-wasm-main/SHA256SUMS",
+  "sha256": "PENDING_FIRST_CI_RELEASE_SHA256_UPDATE_FROM_SHA256SUMS"
+}

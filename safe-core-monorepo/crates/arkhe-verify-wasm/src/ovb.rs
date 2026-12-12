@@ -17,11 +17,93 @@ use crate::blake3_hash::{blake3_bytes, blake3_domain, blake3_hex, ct_eq_digest, 
 use crate::cbor::{decode_canonical, encode_canonical, CborValue, MAX_CBOR_PAYLOAD_BYTES};
 use crate::encoding::{decode_fixed_hex, encode_hex, TrustRoot};
 use crate::error::VerifyError;
-use crate::mmr::{compute_mmr_peaks, compute_mmr_root, verify_mmr_consistency};
 use crate::pqc::{
     deterministic_mldsa65_keypair, deterministic_mldsa65_sign, parse_mldsa65_public_key,
     verify_mldsa65_inner, ML_DSA_65_PK_LEN, ML_DSA_65_SIG_LEN,
 };
+
+const OVB_MMR_LEAF_PREFIX: &[u8] = &[0x00];
+const OVB_MMR_NODE_PREFIX: &[u8] = &[0x01];
+const OVB_MMR_BAG_PREFIX: &[u8] = &[0x02];
+
+fn ovb_mmr_leaf_hash(leaf_digest: &[u8; BLAKE3_LEN]) -> [u8; BLAKE3_LEN] {
+    blake3_domain(OVB_MMR_LEAF_PREFIX, leaf_digest)
+}
+
+fn ovb_mmr_node_hash(left: &[u8; BLAKE3_LEN], right: &[u8; BLAKE3_LEN]) -> [u8; BLAKE3_LEN] {
+    let mut buf = [0u8; BLAKE3_LEN * 2];
+    buf[..BLAKE3_LEN].copy_from_slice(left);
+    buf[BLAKE3_LEN..].copy_from_slice(right);
+    blake3_domain(OVB_MMR_NODE_PREFIX, &buf)
+}
+
+fn compute_mmr_peaks(leaf_digests: &[[u8; BLAKE3_LEN]]) -> Vec<[u8; BLAKE3_LEN]> {
+    let mut stack: Vec<(u32, [u8; BLAKE3_LEN])> = Vec::new();
+    for leaf in leaf_digests {
+        let mut cur_height = 0u32;
+        let mut cur_hash = ovb_mmr_leaf_hash(leaf);
+        while let Some(&(top_height, top_hash)) = stack.last() {
+            if top_height == cur_height {
+                stack.pop();
+                cur_hash = ovb_mmr_node_hash(&top_hash, &cur_hash);
+                cur_height += 1;
+            } else {
+                break;
+            }
+        }
+        stack.push((cur_height, cur_hash));
+    }
+    stack.into_iter().map(|(_, h)| h).collect()
+}
+
+fn bag_mmr_peaks(peaks: &[[u8; BLAKE3_LEN]]) -> [u8; BLAKE3_LEN] {
+    let Some((&last, init)) = peaks.split_last() else {
+        return blake3_domain(b"arkhe-mmr-empty/v2", &[]);
+    };
+    let mut acc = last;
+    for peak in init.iter().rev() {
+        let mut buf = [0u8; BLAKE3_LEN * 2];
+        buf[..BLAKE3_LEN].copy_from_slice(peak);
+        buf[BLAKE3_LEN..].copy_from_slice(&acc);
+        acc = blake3_domain(OVB_MMR_BAG_PREFIX, &buf);
+    }
+    acc
+}
+
+fn compute_mmr_root(leaf_digests: &[[u8; BLAKE3_LEN]]) -> [u8; BLAKE3_LEN] {
+    let peaks = compute_mmr_peaks(leaf_digests);
+    bag_mmr_peaks(&peaks)
+}
+
+fn verify_mmr_consistency(
+    leaf_digests: &[[u8; BLAKE3_LEN]],
+    expected_peaks: &[[u8; BLAKE3_LEN]],
+    expected_root: &[u8; BLAKE3_LEN],
+) -> Result<[u8; BLAKE3_LEN], VerifyError> {
+    let computed_peaks = compute_mmr_peaks(leaf_digests);
+    if computed_peaks.len() != expected_peaks.len() {
+        return Err(VerifyError::InvalidMmr(format!(
+            "contagem de picos MMR não confere (esperado {}, calculado {})",
+            expected_peaks.len(),
+            computed_peaks.len()
+        )));
+    }
+    for (idx, (computed, expected)) in computed_peaks.iter().zip(expected_peaks.iter()).enumerate()
+    {
+        if !ct_eq_digest(computed, expected) {
+            return Err(VerifyError::InvalidMmr(format!(
+                "pico MMR #{idx} não confere com o histórico declarado"
+            )));
+        }
+    }
+    let computed_root = bag_mmr_peaks(&computed_peaks);
+    if !ct_eq_digest(&computed_root, expected_root) {
+        return Err(VerifyError::InvalidMmr(
+            "raiz MMR recalculada não confere com o manifesto".to_string(),
+        ));
+    }
+    Ok(computed_root)
+}
 
 /// Maximum total `.ovb` ZIP archive size accepted (32 MiB).
 pub const MAX_OVB_ARCHIVE_BYTES: usize = 32 * 1024 * 1024;
