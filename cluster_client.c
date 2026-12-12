@@ -33,6 +33,10 @@
 #include <windows.h>
 #endif
 
+#ifndef ARKHE_BARE_METAL
+#include "src/Governance/governance_validators.h"
+#endif
+
 /* ==========================================================================
  * CONFIGURAÇÃO
  * ========================================================================== */
@@ -69,14 +73,17 @@ typedef struct {
     double       temperature;
     int          max_tokens;
     bool         stream;
+    const char  *model;           /* opcional: sobrescreve config->model */
+    const char  *provider;        /* opcional: sobrescreve config->provider */
 } ChatRequest;
 
 typedef struct {
     char   content[4096];
+    char   finish_reason[64];
     int    prompt_tokens;
     int    completion_tokens;
     int    total_tokens;
-    bool   ok;                    /* parse bem-sucedido */
+    bool   ok;                    /* parse e validação contratual bem-sucedidos */
 } ChatResponse;
 
 /* Estado local para o adaptador do Observador (reentrante) */
@@ -204,12 +211,16 @@ static char *cluster_build_json(const ClusterConfig *config, const ChatRequest *
     if (!buf) return NULL;
 
     /* Para streaming/full: `"stream": false`; pay-per-token é $0.003. */
+    const char *model = req->model ? req->model
+        : (config->model ? config->model : CLUSTER_DEFAULT_MODEL);
+    const char *provider = req->provider ? req->provider
+        : (config->provider ? config->provider : CLUSTER_DEFAULT_PROVIDER);
     size_t used = 0;
     used += (size_t)snprintf(buf + used, cap - used,
         "{\"model\":\"%s\",\"provider\":\"%s\",\"temperature\":%.2f,"
         "\"max_tokens\":%d,\"stream\":%s,\"messages\":[",
-        config->model ? config->model : CLUSTER_DEFAULT_MODEL,
-        config->provider ? config->provider : CLUSTER_DEFAULT_PROVIDER,
+        model,
+        provider,
         req->temperature,
         req->max_tokens,
         req->stream ? "true" : "false");
@@ -231,14 +242,40 @@ static char *cluster_build_json(const ClusterConfig *config, const ChatRequest *
  * PARSE DA RESPOSTA
  * ========================================================================== */
 
-static void cluster_parse_response(const char *body, ChatResponse *resp) {
+static void cluster_parse_response_for_request(const char *body, int max_tokens, ChatResponse *resp) {
     if (!body || !resp) return;
     memset(resp, 0, sizeof(*resp));
     json_scan_string(body, "content", resp->content, sizeof(resp->content));
+    json_scan_string(body, "finish_reason", resp->finish_reason, sizeof(resp->finish_reason));
     json_scan_int(body, "prompt_tokens", &resp->prompt_tokens);
     json_scan_int(body, "completion_tokens", &resp->completion_tokens);
     json_scan_int(body, "total_tokens", &resp->total_tokens);
-    resp->ok = (resp->content[0] != '\0');
+    bool non_neg = (max_tokens >= 0) &&
+                   (resp->prompt_tokens >= 0) &&
+                   (resp->completion_tokens >= 0) &&
+                   (resp->total_tokens >= 0);
+    if (!non_neg) {
+        resp->ok = false;
+        return;
+    }
+    uint8_t has_content = (resp->content[0] != '\0') ? 1u : 0u;
+#ifndef ARKHE_BARE_METAL
+    resp->ok = arkhe_cluster_validate_response(
+        (uint64_t)max_tokens,
+        (uint64_t)resp->prompt_tokens,
+        (uint64_t)resp->completion_tokens,
+        (uint64_t)resp->total_tokens,
+        has_content) != 0;
+#else
+    resp->ok = (has_content != 0) &&
+               (resp->completion_tokens <= resp->total_tokens) &&
+               (resp->prompt_tokens <= resp->total_tokens) &&
+               (resp->total_tokens <= max_tokens + 100);
+#endif
+}
+
+static void cluster_parse_response(const char *body, ChatResponse *resp) {
+    cluster_parse_response_for_request(body, 4096, resp);
 }
 
 /* ==========================================================================
@@ -333,7 +370,7 @@ ChatResponse *cluster_chat_completion(const ClusterConfig *config, const ChatReq
     }
 
     if (http == 200 && body) {
-        cluster_parse_response(body, resp);
+        cluster_parse_response_for_request(body, req->max_tokens, resp);
     } else {
         /* 402 (x402/sem saldo) ou falha 5xx: resposta vazia + sinalização */
         resp->ok = false;
@@ -472,6 +509,28 @@ static void test_x402_default_no_key(void) {
     if (resp) { free(resp); }
 }
 
+static void test_lean_response_validation(void) {
+    /* completion_tokens > total_tokens deve falhar no validador Lean */
+    const char *bad_comp =
+        "{\"choices\":[{\"finish_reason\":\"stop\",\"message\":{\"content\":\"x\"}}],"
+        "\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":25,\"total_tokens\":20}}";
+    ChatResponse resp;
+    cluster_parse_response_for_request(bad_comp, 64, &resp);
+    CHECK(resp.ok == false);
+    CHECK(strcmp(resp.finish_reason, "stop") == 0);
+
+    /* total_tokens > max_tokens + 100 deve falhar no validador Lean */
+    const char *over_budget =
+        "{\"choices\":[{\"finish_reason\":\"length\",\"message\":{\"content\":\"x\"}}],"
+        "\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":100,\"total_tokens\":200}}";
+    cluster_parse_response_for_request(over_budget, 64, &resp);
+    CHECK(resp.ok == false);
+
+#ifndef ARKHE_BARE_METAL
+    CHECK(arkhe_cluster_price_per_chat_mills(0) == 3);
+#endif
+}
+
 int main(void) {
     printf("=== CLUSTER CLIENT UNIT TESTS (BLOCO 483) ===\n");
     Cluster_Init();
@@ -481,6 +540,7 @@ int main(void) {
     test_chat_fake_transport();
     test_observador_adapter();
     test_x402_default_no_key();
+    test_lean_response_validation();
     Cluster_Shutdown();
     if (g_fail == 0) {
         printf("=== ALL TESTS PASSED ===\n");

@@ -1003,6 +1003,29 @@ class CathedralV145Handler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _read_json_body(self) -> Tuple[Optional[Dict[str, Any]], Optional[Tuple[int, str]]]:
+        raw_length = self.headers.get("Content-Length")
+        if raw_length is None:
+            return {}, None
+        try:
+            length = int(raw_length)
+        except ValueError:
+            return None, (400, "Invalid Content-Length")
+        if length < 0:
+            return None, (400, "Invalid Content-Length")
+        if length > MAX_CONTENT_LENGTH:
+            return None, (413, "Payload too large")
+        if length == 0:
+            return {}, None
+        try:
+            body = self.rfile.read(length).decode("utf-8")
+            data = json.loads(body)
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            return None, (400, "Invalid JSON")
+        if not isinstance(data, dict):
+            return None, (400, "Invalid JSON object")
+        return data, None
+
     def _handle_login(self):
         auth = self.headers.get("Authorization")
         configured_pass = _get_configured_admin_pass()
@@ -1068,18 +1091,12 @@ class CathedralV145Handler(http.server.BaseHTTPRequestHandler):
             self._json_response({"error": "Unauthorized"}, 401)
             return
 
-        content_length = int(self.headers.get("Content-Length", 0))
-        if content_length > MAX_CONTENT_LENGTH:
-            self._json_response({"error": "Payload too large"}, 413)
+        data, err = self._read_json_body()
+        if err is not None:
+            self._json_response({"error": err[1]}, err[0])
             return
 
         try:
-            body = self.rfile.read(content_length).decode()
-            data = json.loads(body) if body else {}
-            if not isinstance(data, dict):
-                self._json_response({"error": "Invalid JSON object"}, 400)
-                return
-
             if self.path == "/api/think":
                 user_input = data.get("input", "")
                 if not isinstance(user_input, str):
@@ -1112,8 +1129,6 @@ class CathedralV145Handler(http.server.BaseHTTPRequestHandler):
                 )
             else:
                 self._json_response({"error": "Not found"}, 404)
-        except json.JSONDecodeError:
-            self._json_response({"error": "Invalid JSON"}, 400)
         except Exception as exc:
             logger.error("Internal error: %s", exc, exc_info=True)
             self._json_response({"error": "Internal server error"}, 500)

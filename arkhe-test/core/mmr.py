@@ -1,17 +1,45 @@
 """
-Merkle Mountain Range (MMR) implementation for Arkhe-Test.
+Implementação normativa AKG-MMR-v2 (BLAKE3) de Merkle Mountain Range (MMR) para Arkhe-Test.
+
+Parâmetros normativos (spec/mmr-profile-v2.md):
+- Hash: BLAKE3 (32 bytes)
+- Folha: LeafHash = BLAKE3(0x00 || leaf)
+- Nó interno: NodeHash = BLAKE3(0x01 || left || right)
+- Bagging: BagHash = BLAKE3(0x02 || total_leaves_u64_le || right_acc || left_peak)
+- Ordem de bagging: direita para a esquerda sobre picos ordenados da esquerda para a direita
+- Pico único: retornado diretamente sem BagHash
+- Árvore vazia: BLAKE3("")
 """
 
-import hashlib
 from typing import List, Optional, Tuple
+
+from blake3 import blake3
+
+PROFILE_ID = "AKG-MMR-v2"
+DOMAIN_LEAF = b"\x00"
+DOMAIN_NODE = b"\x01"
+DOMAIN_BAG = b"\x02"
 
 
 def hash_leaf(data: bytes) -> str:
-    return hashlib.sha256(b"\x00" + data).hexdigest()
+    return blake3(DOMAIN_LEAF + data).hexdigest()
 
 
 def hash_nodes(left: str, right: str) -> str:
-    return hashlib.sha256(b"\x01" + bytes.fromhex(left) + bytes.fromhex(right)).hexdigest()
+    return blake3(DOMAIN_NODE + bytes.fromhex(left) + bytes.fromhex(right)).hexdigest()
+
+
+def bag_hash(total_leaves: int, right_acc: str, left_peak: str) -> str:
+    return blake3(
+        DOMAIN_BAG
+        + total_leaves.to_bytes(8, "little")
+        + bytes.fromhex(right_acc)
+        + bytes.fromhex(left_peak)
+    ).hexdigest()
+
+
+def empty_root() -> str:
+    return blake3(b"").hexdigest()
 
 
 class MerkleMountainRange:
@@ -43,14 +71,17 @@ class MerkleMountainRange:
         for power in range(len(bits) - 1, -1, -1):
             if bits[power] == 1:
                 size = 1 << power
-                subtree_leaves = self.leaves[current_offset : current_offset + size]
+                subtree_leaves = [
+                    hash_leaf(bytes.fromhex(leaf))
+                    for leaf in self.leaves[current_offset : current_offset + size]
+                ]
                 peaks.append(self._merkle_root(subtree_leaves))
                 current_offset += size
         return peaks
 
     def _merkle_root(self, leaves: List[str]) -> str:
         if not leaves:
-            return hashlib.sha256(b"").hexdigest()
+            return empty_root()
         layer = leaves
         while len(layer) > 1:
             next_layer = []
@@ -64,17 +95,15 @@ class MerkleMountainRange:
 
     def get_root(self) -> str:
         if not self.leaves:
-            return hashlib.sha256(b"EMPTY_MMR").hexdigest()
+            return empty_root()
         peaks = self.get_peaks()
         if len(peaks) == 1:
             return peaks[0]
+        total_leaves = len(self.leaves)
         bag = peaks[-1]
-        for p in reversed(peaks[:-1]):
-            bag = hash_nodes(p, bag)
-        root_final = hashlib.sha256(
-            bytes.fromhex(bag) + len(self.leaves).to_bytes(8, "big")
-        ).hexdigest()
-        return root_final
+        for left_peak in reversed(peaks[:-1]):
+            bag = bag_hash(total_leaves, bag, left_peak)
+        return bag
 
     def verify_consistency(self, previous_snapshot_leaves: List[str]) -> Tuple[bool, str]:
         prev_len = len(previous_snapshot_leaves)
