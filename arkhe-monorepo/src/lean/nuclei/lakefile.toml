@@ -5,4 +5,9 @@ defaultTargets = ["nuclei"]
 
 [[lean_lib]]
 name = "nuclei"
-roots = ["nuclei"]
+roots = [
+  "nuclei",
+  "nuclei.FieldStabilityTLCSpec",
+  "nuclei.SubstrateFieldStabilityLoopseal",
+  "nuclei.SubstrateFieldStabilityValidators",
+]

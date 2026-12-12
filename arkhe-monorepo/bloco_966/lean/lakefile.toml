@@ -1,0 +1,5 @@
+name = "bloco_966_prompt_refinement"
+defaultTargets = ["PromptRefinement"]
+
+[[lean_lib]]
+name = "PromptRefinement"

@@ -14,7 +14,7 @@ use crate::session::SessionHistory;
 use arkhe_core::{
     AgentMemory, ArkheResult, MemoryEntry, MemoryLayer, SafetyVerdict, SafetyVerifier,
 };
-use arkhe_evidence::{spawn_ephemeral_isolated_client, EvidentialClient, FailClosedClient};
+use arkhe_evidence::{EvidentialClient, UnixEvidentialClient};
 use arkhe_geometric_verifier::{
     memory_graph::{self, MemoryEdge, MemoryGraphError, MemoryNode},
     provenance_graph::{self, ProvenanceEdge, ProvenanceError, ProvenanceNode},
@@ -75,7 +75,8 @@ where
     M: AgentMemory,
     I: InferenceEngine,
 {
-    /// Cria um novo coordenador conectado a um daemon evidencial isolado (`I-WG-01`).
+    /// Cria um novo coordenador conectado ao daemon evidencial externo
+    /// configurado via `ARKHE_EVIDENTIAL_SOCKET` em modo fail-closed (`I-WG-01`).
     pub fn new(
         safety: Arc<V>,
         memory: Arc<M>,
@@ -84,8 +85,7 @@ where
         session_id: &str,
         system_prompt: &str,
     ) -> Self {
-        let evidence = spawn_ephemeral_isolated_client()
-            .unwrap_or_else(|e| Arc::new(FailClosedClient::new(e.to_string())));
+        let evidence = UnixEvidentialClient::from_env();
         Self::with_evidential_client(
             safety,
             memory,

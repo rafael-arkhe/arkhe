@@ -666,6 +666,8 @@ example : cosine_similarity example_embedding example_embedding = 1 :=
 #check LLMSystem
 #check @platonic_convergence
 #check @belief_curvature
+#check llm_amend_preserves_audit
+#check llm_amend_preserves_fidelity
 
 -- ============================================================================
 -- 10. LIMITAÇÕES HONESTAS
@@ -681,7 +683,9 @@ example : cosine_similarity example_embedding example_embedding = 1 :=
     - não-negatividade da variância e da curvatura proxy; uniforme → 0;
     - convergência platónica ⇒ convergência consecutiva;
     - SGD reduz a perda (perda > 0, lr ∈ (0,1));
-    - a instância `LLMSystem : BoundarySystem` com TODAS as obrigações provadas.
+    - a instância `LLMSystem : BoundarySystem` com TODAS as obrigações provadas;
+    - anti-trivialidade: `llm_amend` contrai variância preservando a média e a não-nulidade
+      de cada embedding (`llm_amend_preserves_audit`, `llm_amend_preserves_fidelity`), sem zerar embeddings.
 -/
 
 end LLM

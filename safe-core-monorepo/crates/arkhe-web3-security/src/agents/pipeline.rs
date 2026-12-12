@@ -147,7 +147,8 @@ mod tests {
 
     #[tokio::test]
     async fn clean_input_produces_holding_verdicts_and_records_evidence() {
-        let pipeline = AuditPipeline::new();
+        let client = arkhe_evidence::spawn_ephemeral_isolated_client().expect("ephemeral client");
+        let pipeline = AuditPipeline::with_evidence_bus(EvidenceBus::with_client(client));
         let report = pipeline.run(&sample_input()).await.unwrap();
 
         assert!(report.all_hold());
@@ -176,7 +177,8 @@ mod tests {
             },
         ];
 
-        let pipeline = AuditPipeline::new();
+        let client = arkhe_evidence::spawn_ephemeral_isolated_client().expect("ephemeral client");
+        let pipeline = AuditPipeline::with_evidence_bus(EvidenceBus::with_client(client));
         let report = pipeline.run(&input).await.unwrap();
         assert!(!report.all_hold());
     }

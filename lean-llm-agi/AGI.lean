@@ -192,7 +192,6 @@ theorem agi_amend_idempotent (s : AGIBoundaryState) :
   cases s with
   | mk agent history violations =>
     simp only [agi_amend, agi_amend_agent_idempotent]
-
 /-- A emenda constitucional de AGI preserva o histórico e as violações intactos. -/
 theorem agi_amend_preserves_audit (s : AGIBoundaryState) :
     agi_audit (agi_amend s) = agi_audit s :=
@@ -238,18 +237,10 @@ noncomputable def AGISystem : BoundarySystem AGIBoundaryState (Array AgentState 
   amend_idempotent := agi_amend_idempotent
   amend_preserves_audit := agi_amend_preserves_audit
   amend_preserves_fidelity := agi_amend_preserves_fidelity
-  eject_preserves := by
-    intro s h
-    exact h
-  inject_preserves := by
-    intro s h
-    exact h
-  eject_reduces_stress := by
-    intro s
-    exact le_rfl
-  inject_reduces_stress := by
-    intro s
-    exact le_rfl
+  eject_preserves := fun _ h => h
+  inject_preserves := fun _ h => h
+  eject_reduces_stress := fun _ => le_rfl
+  inject_reduces_stress := fun _ => le_rfl
 
 /-- O ciclo de resposta preserva (restaura) a segurança constitucional. -/
 theorem agi_cycle_preserves_safety (s : AGIBoundaryState) :
@@ -288,6 +279,8 @@ example : AGISystem.invariant initial_agi_boundary := by
 #check agi_cycle_preserves_safety
 #check no_unbounded_acceleration
 #check empty_beliefs_not_explainable
+#check agi_amend_preserves_audit
+#check agi_amend_preserves_fidelity
 
 -- ============================================================================
 -- 6. LIMITAÇÕES HONESTAS
@@ -302,7 +295,10 @@ example : AGISystem.invariant initial_agi_boundary := by
     - propriedades de segurança como predicados bem-tipados;
     - a auto-melhoria não diminui a capacidade;
     - não-aceleração ilimitada: toda transição (e sequência finita) de `improve_capability` respeita `CAPABILITY_CEILING`;
-    - a instância `AGISystem : BoundarySystem` com TODAS as obrigações provadas;
+    - a instância `AGISystem : BoundarySystem` com TODAS as obrigações provadas (incluindo preservação de auditoria e fidelidade de estado);
+    - anti-trivialidade: `agi_amend` preserva `history` e `safety_violations`
+      inalterados (`agi_amend_preserves_audit`, `agi_amend_preserves_fidelity`)
+      enquanto reduz o déficit ativo de alinhamento;
     - o ciclo de resposta restaura o invariante de segurança.
 
   O que NÃO está modelado: meta-aprendizagem real, alinhamento profundo,

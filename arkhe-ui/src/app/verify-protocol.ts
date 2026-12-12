@@ -9,7 +9,7 @@
 
 /** O relatório que `verify_attestation` devolve, já interpretado. */
 export interface AttestationReport {
-  suite?: 'v1-classic' | 'v2-pqc';
+  suite?: 'v1-classic' | 'v2-pqc' | string;
   ok: boolean;
   sha256: boolean;
   signature: boolean;
@@ -35,6 +35,22 @@ export interface OvbCheckReport {
   ok: boolean;
   detail: string | null;
 }
+
+/** Chaves estáveis das 10 fases canónicas de verificação `.ovb`. */
+export type OvbPhaseKey =
+  | 'zip_parse'
+  | 'manifest_cbor'
+  | 'mldsa65_signature'
+  | 'bundle_id'
+  | 'file_integrity'
+  | 'wasm_digest'
+  | 'execution_policy'
+  | 'afir_receipts'
+  | 'mmr_consistency'
+  | 'final_verdict';
+
+/** Categoria de falha derivada no cliente a partir da primeira fase falhada. */
+export type OvbFailureKind = 'invalid_format' | 'policy_failure' | 'tampering';
 
 /** Uma das 10 fases de verificação de um pacote `.ovb`. */
 export interface OvbPhaseReport {
@@ -126,19 +142,17 @@ export type VerifyWorkerResponse =
  */
 export function parseReport(reportJson: string): AttestationReport {
   const value = JSON.parse(reportJson) as Partial<Record<keyof AttestationReport, unknown>>;
-  const suite =
-    value.suite === 'v1-classic' || value.suite === 'v2-pqc' ? value.suite : 'v1-classic';
-  const consistency = typeof value.consistency === 'boolean' ? value.consistency : null;
-  const set = typeof value.set === 'boolean' ? value.set : null;
   return {
-    suite,
+    ...(typeof value.suite === 'string' ? { suite: value.suite } : {}),
     ok: value.ok === true,
     sha256: value.sha256 === true,
     signature: value.signature === true,
     inclusion: value.inclusion === true,
     quorum: value.quorum === true,
-    consistency,
-    set,
+    ...('consistency' in value
+      ? { consistency: typeof value.consistency === 'boolean' ? value.consistency : null }
+      : {}),
+    ...('set' in value ? { set: typeof value.set === 'boolean' ? value.set : null } : {}),
     error: typeof value.error === 'string' ? value.error : null,
   };
 }
@@ -229,6 +243,33 @@ export function parseOvbReport(reportJson: string): OvbVerificationReport {
     receipts,
     error: typeof raw.error === 'string' ? raw.error : null,
   };
+}
+
+/**
+ * Classifica um relatório `.ovb` falhado a partir da primeira fase que falhou:
+ * - `zip_parse` e `manifest_cbor` → `'invalid_format'`
+ * - `wasm_digest` e `execution_policy` → `'policy_failure'`
+ * - fases criptográficas e fallback → `'tampering'`
+ *
+ * Devolve `null` quando `report.ok` é `true`.
+ */
+export function classifyOvbFailure(report: OvbVerificationReport): OvbFailureKind | null {
+  if (report.ok) {
+    return null;
+  }
+  const firstFailed =
+    report.phases.find((phase) => !phase.ok && phase.key !== 'final_verdict') ??
+    report.phases.find((phase) => !phase.ok);
+  switch (firstFailed?.key) {
+    case 'zip_parse':
+    case 'manifest_cbor':
+      return 'invalid_format';
+    case 'wasm_digest':
+    case 'execution_policy':
+      return 'policy_failure';
+    default:
+      return 'tampering';
+  }
 }
 
 /** Converte um erro arbitrário numa mensagem legível para atravessar `postMessage`. */

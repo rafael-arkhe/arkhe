@@ -16,7 +16,7 @@ serde_json = "1"
 thiserror = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }
-tracing-subscriber = { workspace = true, features = ["env-filter"] }
+tracing-subscriber = { workspace = true, features = ["env-filter"], optional = true }
 # Timestamps para nome de campo e relatórios.
 chrono = "0.4"
 
@@ -27,7 +27,7 @@ wiremock = "0.6"
 [features]
 # Binários de experimento E1–E4 — desativados por padrão para não inflar o
 # binário de produção. Ativar com `--features experiments`.
-experiments = []
+experiments = ["dep:tracing-subscriber"]
 
 [[bin]]
 name = "e1"
