@@ -18,7 +18,6 @@ if _DID_DIR not in sys.path:
 
 import did_cache_v13  # noqa: E402
 import did_cache_v15  # noqa: E402
-import did_web_security  # noqa: E402
 import did_web_server_v13  # noqa: E402
 from did_web_security import (  # noqa: E402
     DIDResponseSizeError,
@@ -29,7 +28,6 @@ from did_web_security import (  # noqa: E402
     is_global_unicast_ip,
     parse_and_validate_did_web,
     resolve_and_validate_host_ips,
-    validate_did_web_target,
 )
 
 
@@ -43,7 +41,9 @@ def _addrinfo_for(*ips: str, port: int = 443):
     return results
 
 
-def _mock_response(status_code: int = 200, body: bytes = b'{"id": "did:web:example.com"}', headers=None):
+def _mock_response(
+    status_code: int = 200, body: bytes = b'{"id": "did:web:example.com"}', headers=None
+):
     resp = MagicMock()
     resp.status_code = status_code
     resp.is_redirect = 300 <= status_code < 400
@@ -63,7 +63,9 @@ class TestParseAndValidateDidWeb:
         assert url == "https://example.com/.well-known/did.json"
 
     def test_valid_path_did_and_uppercase_host(self):
-        hostname, port, path, url = parse_and_validate_did_web("did:web:Example.COM:users:alice-1_2.3")
+        hostname, port, path, url = parse_and_validate_did_web(
+            "did:web:Example.COM:users:alice-1_2.3"
+        )
         assert hostname == "example.com"
         assert port == 443
         assert path == "/users/alice-1_2.3/did.json"
@@ -251,7 +253,9 @@ class TestFetchDidDocument:
 
     @pytest.mark.parametrize("status_code", [301, 302, 303, 307, 308])
     def test_rejects_http_redirects(self, status_code):
-        resp = _mock_response(status_code, b"", headers={"Location": "http://169.254.169.254/latest/meta-data/"})
+        resp = _mock_response(
+            status_code, b"", headers={"Location": "http://169.254.169.254/latest/meta-data/"}
+        )
         with patch("did_web_security.requests.Session.get", return_value=resp):
             assert fetch_did_document(self._target()) is None
 
@@ -280,7 +284,9 @@ class TestDIDWebManagerAndFlaskRoute:
             patch("did_web_security.requests.Session.get") as mock_get,
         ):
             with pytest.raises(DIDTargetValidationError):
-                did_web_server_v13.DIDWebManager.resolve_did_web("did:web:example.com", use_dns=True)
+                did_web_server_v13.DIDWebManager.resolve_did_web(
+                    "did:web:example.com", use_dns=True
+                )
             mock_get.assert_not_called()
 
     def test_dns_txt_indirection_blocks_hostname_resolving_to_rfc1918(self):
@@ -295,7 +301,9 @@ class TestDIDWebManagerAndFlaskRoute:
             patch("did_web_security.requests.Session.get") as mock_get,
         ):
             with pytest.raises(DIDTargetValidationError):
-                did_web_server_v13.DIDWebManager.resolve_did_web("did:web:example.com", use_dns=True)
+                did_web_server_v13.DIDWebManager.resolve_did_web(
+                    "did:web:example.com", use_dns=True
+                )
             mock_get.assert_not_called()
 
     def test_dns_txt_indirection_allows_valid_public_target(self):
@@ -307,13 +315,17 @@ class TestDIDWebManagerAndFlaskRoute:
 
         with (
             patch("did_web_server_v13.dns.resolver.Resolver", return_value=mock_resolver),
-            patch("did_web_security.socket.getaddrinfo", return_value=_addrinfo_for("93.184.216.34")),
+            patch(
+                "did_web_security.socket.getaddrinfo", return_value=_addrinfo_for("93.184.216.34")
+            ),
             patch(
                 "did_web_security.requests.Session.get",
                 return_value=_mock_response(200, json.dumps(expected_doc).encode("utf-8")),
             ),
         ):
-            doc = did_web_server_v13.DIDWebManager.resolve_did_web("did:web:example.com", use_dns=True)
+            doc = did_web_server_v13.DIDWebManager.resolve_did_web(
+                "did:web:example.com", use_dns=True
+            )
             assert doc == expected_doc
 
     @pytest.mark.parametrize(
@@ -344,7 +356,9 @@ class TestDIDWebManagerAndFlaskRoute:
 
         with (
             patch("did_web_server_v13.dns.resolver.Resolver", return_value=mock_resolver),
-            patch("did_web_security.socket.getaddrinfo", return_value=_addrinfo_for("192.168.1.50")),
+            patch(
+                "did_web_security.socket.getaddrinfo", return_value=_addrinfo_for("192.168.1.50")
+            ),
             patch("did_web_security.requests.Session.get") as mock_get,
         ):
             response = client.get("/api/did/web/resolve/did:web:internal.example.com")
@@ -359,7 +373,9 @@ class TestDIDWebManagerAndFlaskRoute:
 
         with (
             patch("did_web_server_v13.dns.resolver.Resolver", return_value=mock_resolver),
-            patch("did_web_security.socket.getaddrinfo", return_value=_addrinfo_for("93.184.216.34")),
+            patch(
+                "did_web_security.socket.getaddrinfo", return_value=_addrinfo_for("93.184.216.34")
+            ),
             patch(
                 "did_web_security.requests.Session.get",
                 return_value=_mock_response(200, json.dumps(expected_doc).encode("utf-8")),
@@ -376,7 +392,9 @@ class TestDIDWebManagerAndFlaskRoute:
 
         with (
             patch("did_web_server_v13.dns.resolver.Resolver", return_value=mock_resolver),
-            patch("did_web_security.socket.getaddrinfo", return_value=_addrinfo_for("93.184.216.34")),
+            patch(
+                "did_web_security.socket.getaddrinfo", return_value=_addrinfo_for("93.184.216.34")
+            ),
             patch("did_web_security.requests.Session.get", return_value=_mock_response(404, b"")),
         ):
             response = client.get("/api/did/web/resolve/did:web:example.com")
@@ -407,7 +425,9 @@ class TestCacheResolvers:
         expected_doc = {"id": "did:web:example.com:u:a"}
 
         with (
-            patch("did_web_security.socket.getaddrinfo", return_value=_addrinfo_for("93.184.216.34")),
+            patch(
+                "did_web_security.socket.getaddrinfo", return_value=_addrinfo_for("93.184.216.34")
+            ),
             patch(
                 "did_web_security.requests.Session.get",
                 return_value=_mock_response(200, json.dumps(expected_doc).encode("utf-8")),
@@ -424,10 +444,14 @@ class TestCacheResolvers:
             )
 
         with (
-            patch("did_web_security.socket.getaddrinfo", return_value=_addrinfo_for("93.184.216.34")),
+            patch(
+                "did_web_security.socket.getaddrinfo", return_value=_addrinfo_for("93.184.216.34")
+            ),
             patch(
                 "did_web_security.requests.Session.get",
-                return_value=_mock_response(302, b"", headers={"Location": "http://127.0.0.1/secret"}),
+                return_value=_mock_response(
+                    302, b"", headers={"Location": "http://127.0.0.1/secret"}
+                ),
             ),
         ):
             assert resolver._resolve_did_web("did:web:example.com") is None

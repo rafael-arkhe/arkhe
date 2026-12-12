@@ -1,14 +1,17 @@
 """Tests for Substrate 963 — Cosmic Consciousness Bridge."""
-import sys, os, pytest
-sys.path.insert(0, 'substrates/960-arkhe-stack')
-sys.path.insert(0, 'substrates/961-noetic-resonance')
-sys.path.insert(0, 'substrates/962-universal-mind')
-sys.path.insert(0, 'substrates/963-cosmic-bridge')
-import numpy as np
-from polynomial_arkhe import build_canonical_polynomial
-from noetic_resonance import NoeticResonanceField
-from universal_mind import UniversalMindField
+
+import sys
+
+import pytest
+
+sys.path.insert(0, "substrates/960-arkhe-stack")
+sys.path.insert(0, "substrates/961-noetic-resonance")
+sys.path.insert(0, "substrates/962-universal-mind")
+sys.path.insert(0, "substrates/963-cosmic-bridge")
 from cosmic_bridge import CosmicConsciousnessBridge
+from noetic_resonance import NoeticResonanceField
+from polynomial_arkhe import build_canonical_polynomial
+from universal_mind import UniversalMindField
 
 
 @pytest.fixture

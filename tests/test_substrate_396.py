@@ -1,8 +1,9 @@
 """Tests for Substrate 396: PRIMAKOFF-GOLD Global Alert Node."""
+
 import sys
+
 sys.path.insert(0, "substrates/substrate_396")
 from substrate_396_primakoff_gold import PrimakoffGold
-import pytest
 
 
 class TestPrimakoffGold:

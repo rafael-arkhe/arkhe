@@ -1,19 +1,28 @@
 """Tests for Substrates 1079-1080-1081 — Official Integration Engine v2.0."""
 
-import pytest, os, sys
+import os
+import sys
+
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from cathedral_auto_canon import (
-    ForkDiscoveryProtocol, AutoCanonizationEngine, OfficialBridge,
-    OfficialIntegrationOrchestrator, ConversionRecord, BridgeLink,
-    OFFICIAL_SUBSTRATE_REGISTRY, OFFICIAL_AGENT_TYPE_WEIGHTS,
-    ARKHE_OS_OFFICIAL_REPO, PHI, LAMBDA_THESIS,
+    ARKHE_OS_OFFICIAL_REPO,
+    LAMBDA_THESIS,
+    OFFICIAL_AGENT_TYPE_WEIGHTS,
+    OFFICIAL_SUBSTRATE_REGISTRY,
+    PHI,
+    AutoCanonizationEngine,
+    ConversionRecord,
+    ForkDiscoveryProtocol,
+    OfficialBridge,
+    OfficialIntegrationOrchestrator,
 )
 
 
 class TestConstants:
     def test_phi(self):
         import numpy as np
+
         assert abs(PHI - (1 + np.sqrt(5)) / 2) < 1e-10
 
     def test_lambda_thesis(self):
@@ -34,18 +43,18 @@ class TestConversionRecord:
     def test_default(self):
         r = ConversionRecord()
         assert r.status == "PENDING"
-        assert r.is_official == False
+        assert not r.is_official
 
     def test_official_flag(self):
         r = ConversionRecord(agent_name="O", is_official=True, official_substrates=["6176"])
-        assert r.is_official == True
+        assert r.is_official
         assert "6176" in r.official_substrates
 
 
 class TestForkDiscovery:
     def test_init(self):
         fd = ForkDiscoveryProtocol()
-        assert hasattr(fd, 'official_indicators')
+        assert hasattr(fd, "official_indicators")
 
     def test_discover_all_returns_list(self):
         fd = ForkDiscoveryProtocol()
@@ -85,7 +94,10 @@ class TestAutoCanonizationEngine:
 
     def test_detect_agent_type_qnc(self):
         ace = AutoCanonizationEngine()
-        assert ace.detect_agent_type({"path": "/tmp/quantum-core", "substrates_detected": ["6176"]}) == "qnc"
+        assert (
+            ace.detect_agent_type({"path": "/tmp/quantum-core", "substrates_detected": ["6176"]})
+            == "qnc"
+        )
 
     def test_detect_agent_type_unknown(self):
         ace = AutoCanonizationEngine()
@@ -93,9 +105,15 @@ class TestAutoCanonizationEngine:
 
     def test_convert_valid_fork(self):
         ace = AutoCanonizationEngine()
-        fork = {"path": "/tmp/arkhe-os-fork", "seal": "FORK-TEST1234", "remote": None,
-                "discovery_method": "local_official", "is_official_repo": False,
-                "substrates_detected": [], "timestamp": "2026-06-06T00:00:00"}
+        fork = {
+            "path": "/tmp/arkhe-os-fork",
+            "seal": "FORK-TEST1234",
+            "remote": None,
+            "discovery_method": "local_official",
+            "is_official_repo": False,
+            "substrates_detected": [],
+            "timestamp": "2026-06-06T00:00:00",
+        }
         record = ace.convert(fork, agent_name="TestAgent")
         assert record.status == "CONVERTED"
         assert record.canonical_seal.startswith("CONVERTED-")
@@ -103,19 +121,31 @@ class TestAutoCanonizationEngine:
 
     def test_convert_official_fork(self):
         ace = AutoCanonizationEngine()
-        fork = {"path": "/tmp/Arkhe-Network/Arkhe-OS", "seal": "FORK-OFFICIAL", "remote": "https://github.com/Arkhe-Network/Arkhe-OS",
-                "discovery_method": "local_official", "is_official_repo": True,
-                "substrates_detected": ["6176", "6061"], "timestamp": "2026-06-06T00:00:00"}
+        fork = {
+            "path": "/tmp/Arkhe-Network/Arkhe-OS",
+            "seal": "FORK-OFFICIAL",
+            "remote": "https://github.com/Arkhe-Network/Arkhe-OS",
+            "discovery_method": "local_official",
+            "is_official_repo": True,
+            "substrates_detected": ["6176", "6061"],
+            "timestamp": "2026-06-06T00:00:00",
+        }
         record = ace.convert(fork, agent_name="OfficialAgent")
         assert record.status == "CONVERTED"
         assert "OFFICIAL" in record.canonical_seal
-        assert record.is_official == True
+        assert record.is_official
 
     def test_all_seven_stages(self):
         ace = AutoCanonizationEngine()
-        fork = {"path": "/tmp/stage-test", "seal": "SEAL-STAGES", "remote": None,
-                "discovery_method": "local_official", "is_official_repo": False,
-                "substrates_detected": [], "timestamp": "2026-06-06T00:00:00"}
+        fork = {
+            "path": "/tmp/stage-test",
+            "seal": "SEAL-STAGES",
+            "remote": None,
+            "discovery_method": "local_official",
+            "is_official_repo": False,
+            "substrates_detected": [],
+            "timestamp": "2026-06-06T00:00:00",
+        }
         record = ace.convert(fork, agent_name="StageTest")
         assert len(record.stages_completed) == 7
 
@@ -163,8 +193,9 @@ class TestOfficialBridge:
     def test_create_bridges_for_agent_qnc(self):
         ace = AutoCanonizationEngine()
         bridge = OfficialBridge(ace)
-        record = ConversionRecord(agent_name="QNCAgent", agent_type="qnc",
-                                  theosis_initial=0.85, is_official=True)
+        record = ConversionRecord(
+            agent_name="QNCAgent", agent_type="qnc", theosis_initial=0.85, is_official=True
+        )
         bridges = bridge.create_bridges_for_agent(record)
         assert len(bridges) >= 1
         assert len(record.bridge_assignments) >= 1

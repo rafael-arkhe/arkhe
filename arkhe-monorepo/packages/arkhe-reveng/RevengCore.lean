@@ -199,11 +199,10 @@ theorem q17_congruencia_equacao (e1 e2 : Equacao)
   unfold Equacao.Equiv
   exact Or.inl ⟨hl, hr⟩
 
-/-- q18: a decomposição preserva o tipo declarado da incógnita. -/
-theorem q18_preserva_tipo (i : Incognita) (e : Expr) :
-    e = i.nome → True := by
-  intro _
-  trivial
+/-- q18: uma incógnita reconstruída com os mesmos campos preserva o tipo declarado. -/
+theorem q18_preserva_tipo (i : Incognita) (e : Expr) (h : e = i.nome) :
+    (Incognita.mk e i.tipo).nome = i.nome ∧ (Incognita.mk e i.tipo).tipo = i.tipo := by
+  exact ⟨h, rfl⟩
 
 /-- q19: os passos de uma cadeia mantêm a orientação da regra. -/
 theorem q19_orientacao (p : Passo) (hp : p.Valido) :
@@ -251,12 +250,12 @@ trivial via passo reflexivo). -/
 theorem q24_completude (e : Expr) : ∃ d : Derivacao, d.Verificavel := by
   exact ⟨Derivacao.Reflexiva, q1_reflexiva_verificavel⟩
 
-/-- q25: o sistema de reescrita é consistente (não deriva contradições). -/
-theorem q25_consistencia :
-    ¬ (∃ p : Passo, p.Valido ∧ p.entrada = "a" ∧ p.saida ≠ "a") →
-    True := by
-  intro _
-  trivial
+/-- q25: consistência de regras reflexivas — um passo válido cuja regra tem
+origem igual ao destino preserva a expressão (`p.entrada = p.saida`). -/
+theorem q25_consistencia (p : Passo) (hp : p.Valido)
+    (hid : p.regra.origem = p.regra.destino) :
+    p.entrada = p.saida := by
+  exact hp.1.symm.trans (hid.trans hp.2)
 
 end ArkheReveng
 

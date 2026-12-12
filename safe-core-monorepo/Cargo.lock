@@ -211,6 +211,7 @@ dependencies = [
  "arkhe-agi",
  "arkhe-core",
  "arkhe-crypto-pqc",
+ "arkhe-evidence-client",
  "arkhe-health-check",
  "arkhe-identity",
  "arkhe-inference",
@@ -230,11 +231,10 @@ name = "arkhe-agi"
 version = "0.1.0"
 dependencies = [
  "arkhe-core",
- "arkhe-evidence",
+ "arkhe-evidence-client",
  "arkhe-geometric-verifier",
  "arkhe-inference",
  "arkhe-orcid",
- "arkhe-reflector-agent",
  "arkhe-session-evaluator",
  "async-trait",
  "chrono",
@@ -265,7 +265,6 @@ dependencies = [
  "chrono",
  "serde",
  "serde_json",
- "tracing",
  "uuid 1.23.4",
 ]
 
@@ -274,8 +273,11 @@ name = "arkhe-cli"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "arkhe-l10n",
  "arkhe-verify",
+ "arkhe-verify-wasm",
  "clap",
+ "serde",
  "serde_json",
  "tempfile",
 ]
@@ -289,16 +291,15 @@ dependencies = [
  "chrono",
  "hex",
  "serde",
- "serde_json",
  "thiserror 1.0.69",
  "tokio",
- "tracing",
 ]
 
 [[package]]
 name = "arkhe-crypto-pqc"
 version = "0.1.0"
 dependencies = [
+ "arkhe-verify-primitives",
  "blake3",
  "ed25519-dalek",
  "fips203",
@@ -326,16 +327,52 @@ dependencies = [
 name = "arkhe-evidence"
 version = "0.1.0"
 dependencies = [
+ "arkhe-evidence-client",
+]
+
+[[package]]
+name = "arkhe-evidence-client"
+version = "0.1.0"
+dependencies = [
  "arkhe-core",
+ "arkhe-mmr",
  "async-trait",
  "blake3",
+ "ed25519-dalek",
  "fips204",
  "hex",
+ "rustls",
+ "rustls-pemfile",
+ "rustls-pki-types",
+ "serde",
+ "serde_json",
+ "thiserror 1.0.69",
+ "tokio",
+ "tokio-rustls",
+]
+
+[[package]]
+name = "arkhe-evidence-service"
+version = "0.1.0"
+dependencies = [
+ "arkhe-core",
+ "arkhe-evidence-client",
+ "arkhe-tee",
+ "async-trait",
+ "blake3",
+ "ed25519-dalek",
+ "fips204",
+ "hex",
+ "rcgen",
+ "rustls",
+ "rustls-pemfile",
+ "rustls-pki-types",
  "serde",
  "serde_json",
  "tempfile",
  "thiserror 1.0.69",
  "tokio",
+ "tokio-rustls",
 ]
 
 [[package]]
@@ -343,7 +380,7 @@ name = "arkhe-geometric-verifier"
 version = "0.1.0"
 dependencies = [
  "arkhe-core",
- "arkhe-evidence",
+ "arkhe-evidence-client",
  "arkhe-orcid",
  "chrono",
  "mockito",
@@ -358,7 +395,6 @@ name = "arkhe-governance"
 version = "0.1.0"
 dependencies = [
  "arkhe-core",
- "arkhe-identity",
  "chrono",
  "serde",
  "serde_json",
@@ -369,33 +405,27 @@ dependencies = [
 name = "arkhe-hallucination"
 version = "0.1.0"
 dependencies = [
- "arkhe-core",
  "serde",
- "tracing",
 ]
 
 [[package]]
 name = "arkhe-health-check"
 version = "0.1.0"
 dependencies = [
- "arkhe-core",
  "chrono",
  "serde",
  "serde_json",
  "thiserror 1.0.69",
  "tokio",
- "tracing",
 ]
 
 [[package]]
 name = "arkhe-identity"
 version = "0.1.0"
 dependencies = [
- "arkhe-core",
  "blake3",
  "bs58",
  "ed25519-dalek",
- "hex",
  "postcard",
  "serde",
  "serde-big-array",
@@ -423,7 +453,6 @@ dependencies = [
  "thiserror 1.0.69",
  "tokio",
  "tracing",
- "uuid 1.23.4",
 ]
 
 [[package]]
@@ -448,6 +477,7 @@ dependencies = [
  "base64 0.22.1",
  "ct-merkle",
  "ed25519-dalek",
+ "fips204",
  "rmcp",
  "schemars 1.2.1",
  "serde",
@@ -460,16 +490,8 @@ dependencies = [
 name = "arkhe-memory"
 version = "0.1.0"
 dependencies = [
- "arkhe-core",
- "chrono",
- "dashmap",
  "rmp-serde",
- "serde",
- "serde_json",
  "sled",
- "thiserror 1.0.69",
- "tracing",
- "uuid 1.23.4",
 ]
 
 [[package]]
@@ -523,36 +545,22 @@ dependencies = [
 [[package]]
 name = "arkhe-pea"
 version = "0.1.0"
-dependencies = [
- "arkhe-core",
- "arkhe-governance",
- "arkhe-identity",
- "async-trait",
- "serde",
- "thiserror 1.0.69",
- "tokio",
- "tracing",
-]
 
 [[package]]
 name = "arkhe-prompt-detector"
 version = "0.1.0"
 dependencies = [
- "arkhe-core",
  "regex",
  "serde",
- "tracing",
 ]
 
 [[package]]
 name = "arkhe-rate-limit"
 version = "0.1.0"
 dependencies = [
- "arkhe-core",
  "chrono",
  "dashmap",
  "serde",
- "thiserror 1.0.69",
  "tokio",
 ]
 
@@ -605,16 +613,13 @@ dependencies = [
 name = "arkhe-session-evaluator"
 version = "0.1.0"
 dependencies = [
- "arkhe-core",
  "chrono",
  "regex",
  "serde",
  "serde_json",
  "strsim 0.11.1",
- "thiserror 1.0.69",
  "tokio",
  "tracing",
- "uuid 1.23.4",
 ]
 
 [[package]]
@@ -651,20 +656,25 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "arkhe-core",
+ "arkhe-crypto-pqc",
  "arkhe-l10n",
+ "arkhe-tee",
  "arkhe-verify-primitives",
  "arkhe-verify-wasm",
  "base64 0.22.1",
  "clap",
  "ed25519-dalek",
+ "fips204",
  "mockito",
  "reqwest 0.13.4",
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "tempfile",
  "thiserror 1.0.69",
  "tokio",
  "tracing",
+ "zeroize",
 ]
 
 [[package]]
@@ -672,6 +682,7 @@ name = "arkhe-verify-primitives"
 version = "0.1.0"
 dependencies = [
  "ed25519-dalek",
+ "fips204",
  "hex",
  "sha2 0.10.9",
 ]
@@ -704,7 +715,7 @@ version = "0.1.0"
 dependencies = [
  "arkhe-core",
  "arkhe-crypto-pqc",
- "arkhe-evidence",
+ "arkhe-evidence-client",
  "chrono",
  "serde",
  "serde_json",
@@ -717,8 +728,9 @@ name = "arkhe-wormgraph"
 version = "0.1.0"
 dependencies = [
  "arkhe-core",
- "arkhe-evidence",
+ "arkhe-evidence-client",
  "arkhe-mmr",
+ "arkhe-verify-primitives",
  "ed25519-dalek",
  "fips204",
  "hex",
@@ -6022,6 +6034,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "rcgen"
+version = "0.13.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "75e669e5202259b5314d1ea5397316ad400819437857b90861765f24c4cf80a2"
+dependencies = [
+ "pem",
+ "ring",
+ "rustls-pki-types",
+ "time",
+ "yasna",
+]
+
+[[package]]
 name = "realfft"
 version = "3.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6494,6 +6519,15 @@ dependencies = [
  "rustls-pki-types",
  "schannel",
  "security-framework",
+]
+
+[[package]]
+name = "rustls-pemfile"
+version = "2.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dce314e5fee3f39953d46bb63bb8a46d40c2f8fb7cc5a3b6cab2bde9721d6e50"
+dependencies = [
+ "rustls-pki-types",
 ]
 
 [[package]]
@@ -9629,6 +9663,15 @@ name = "y4m"
 version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7a5a4b21e1a62b67a2970e6831bc091d7b87e119e7f9791aef9702e3bef04448"
+
+[[package]]
+name = "yasna"
+version = "0.5.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e17bb3549cc1321ae1296b9cdc2698e2b6cb1992adfa19a8c72e5b7a738f44cd"
+dependencies = [
+ "time",
+]
 
 [[package]]
 name = "yoke"

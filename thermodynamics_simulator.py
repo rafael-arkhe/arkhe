@@ -1,23 +1,23 @@
-""" ============================================================================
-    thermodynamics_simulator.py — BLOCO 485 v45 — Catedral OS
-    Termodinâmica de Informação com CORTE DE ENERGIA EXPLÍCITO por etapa.
+"""============================================================================
+thermodynamics_simulator.py — BLOCO 485 v45 — Catedral OS
+Termodinâmica de Informação com CORTE DE ENERGIA EXPLÍCITO por etapa.
 
-    Revisão vetada (vs. proposta original):
-      * NÃO formalizamos Bell–Landauer / trade-off trabalho↔correlação como
-        teorema. Essas relações físicas ficam como axiomas nomeados documentados
-        (Lean: ExactInequalities.lean) — não deriváveis de primeiro princípios.
-      * O que É garantido e provado: (a) cada etapa registra energy_cut e
-        bits_erased; (b) 2ª lei: energy_cut >= bits_erased (Landauer, unidades
-        do ledger); (c) o ledger acumulado é monotônico e auditável (Loopseal-3);
-        (d) Gap-1: nenhum corte altera PHI_C — a constante do substrato não é
-        entrada nem saída deste simulador.
+Revisão vetada (vs. proposta original):
+  * NÃO formalizamos Bell–Landauer / trade-off trabalho↔correlação como
+    teorema. Essas relações físicas ficam como axiomas nomeados documentados
+    (Lean: ExactInequalities.lean) — não deriváveis de primeiro princípios.
+  * O que É garantido e provado: (a) cada etapa registra energy_cut e
+    bits_erased; (b) 2ª lei: energy_cut >= bits_erased (Landauer, unidades
+    do ledger); (c) o ledger acumulado é monotônico e auditável (Loopseal-3);
+    (d) Gap-1: nenhum corte altera PHI_C — a constante do substrato não é
+    entrada nem saída deste simulador.
 
-    Hermético: apenas stdlib, nenhuma rede. Modo selftest default.
-    ============================================================================
+Hermético: apenas stdlib, nenhuma rede. Modo selftest default.
+============================================================================
 """
+
 from __future__ import annotations
 
-import sys
 from dataclasses import dataclass, field
 
 PHI_C_LOWER = 0.577350

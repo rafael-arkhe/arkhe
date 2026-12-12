@@ -57,7 +57,7 @@ export function LocaleSelector({
       data-slot="locale-selector"
       data-locale={currentLocale}
       className={cn(
-        'inline-flex shrink-0 items-center gap-1.5 rounded-full border border-border-control bg-panel px-2.5 py-1 text-xs font-medium text-fg transition-colors focus-within-ring',
+        'inline-flex max-w-full items-center gap-1.5 rounded-full border border-border-control bg-panel px-2.5 py-1 text-xs font-medium text-fg transition-colors focus-within-ring',
         className,
       )}
       {...props}
@@ -68,10 +68,10 @@ export function LocaleSelector({
         aria-label={catalog.shell.localeSelector.ariaLabel}
         value={currentLocale}
         onChange={handleChange}
-        className="cursor-pointer border-none bg-transparent pr-1 text-xs font-medium text-fg outline-none"
+        className="min-w-0 max-w-full cursor-pointer border-none bg-transparent pr-1 text-xs font-medium text-fg outline-none"
       >
         {SUPPORTED_LOCALES.map((code) => (
-          <option key={code} value={code} className="bg-surface text-fg">
+          <option key={code} value={code} lang={code} className="bg-surface text-fg">
             {catalog.shell.localeSelector.options[code]}
           </option>
         ))}

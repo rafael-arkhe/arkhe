@@ -14,7 +14,7 @@ use crate::session::SessionHistory;
 use arkhe_core::{
     AgentMemory, ArkheResult, MemoryEntry, MemoryLayer, SafetyVerdict, SafetyVerifier,
 };
-use arkhe_evidence::EvidenceChain;
+use arkhe_evidence_client::EvidentialClient;
 use arkhe_geometric_verifier::{
     memory_graph::{self, MemoryEdge, MemoryGraphError, MemoryNode},
     provenance_graph::{self, ProvenanceEdge, ProvenanceError, ProvenanceNode},
@@ -24,7 +24,7 @@ use arkhe_inference::{ChatMessage, ChatRole, FinishReason, InferenceEngine, Infe
 use arkhe_orcid::{OrcidClient, OrcidError, OrcidId, OrcidVerification};
 use arkhe_session_evaluator::{SessionEvaluator, SessionTrajectory};
 use std::sync::Arc;
-use tracing::{info, warn};
+use tracing::{error, info, warn};
 
 /// Coordenador AGI — ponto central de orquestração.
 ///
@@ -75,7 +75,22 @@ where
     M: AgentMemory,
     I: InferenceEngine,
 {
-    /// Cria um novo coordenador conectado a um daemon evidencial isolado (`I-WG-01`).
+    /// Cria um novo coordenador ligado explicitamente a um [`EvidentialClient`]
+    /// remoto compartilhado (mTLS/SPIFFE, modo fail-closed).
+    ///
+    /// # Isolamento em tempo de compilação
+    ///
+    /// `arkhe-agi` depende exclusivamente de `arkhe-evidence-client`, não tendo
+    /// acesso a `EvidenceChain` nem a `arkhe-evidence-service`:
+    ///
+    /// ```compile_fail
+    /// use arkhe_evidence_client::EvidenceChain;
+    /// let _ = EvidenceChain::new();
+    /// ```
+    ///
+    /// ```compile_fail
+    /// use arkhe_evidence_service::TeeEvidentialService;
+    /// ```
     pub fn new(
         safety: Arc<V>,
         memory: Arc<M>,
@@ -83,9 +98,8 @@ where
         evaluator: Arc<SessionEvaluator>,
         session_id: &str,
         system_prompt: &str,
+        evidence: Arc<dyn EvidentialClient>,
     ) -> Self {
-        let evidence = spawn_ephemeral_isolated_client()
-            .unwrap_or_else(|e| Arc::new(FailClosedClient::new(e.to_string())));
         Self::with_evidential_client(
             safety,
             memory,
@@ -97,7 +111,7 @@ where
         )
     }
 
-    /// Cria um novo coordenador ligado explicitamente a um [`EvidentialClient`]
+    /// Alias explícito para [`Self::new`] que exige um [`EvidentialClient`] remoto
     /// append-only (modo fail-closed).
     pub fn with_evidential_client(
         safety: Arc<V>,
@@ -251,8 +265,14 @@ where
             .verify(&turn)
             .map_err(|e| arkhe_core::ArkheError::Internal(e.to_string()))?;
         self.evidence
-            .append(artifact.canonical_bytes, now.timestamp() as u64)
-            .await;
+            .append(artifact.canonical_bytes)
+            .await
+            .map_err(|e| {
+                error!(session = %session_id, error = %e, "Evidential log append failed (fail-closed)");
+                arkhe_core::ArkheError::Internal(format!(
+                    "evidential log failed closed (enclave TEE): {e}"
+                ))
+            })?;
         let geometric_ms = phase_start.elapsed().as_millis() as u64;
 
         // 4. Armazenar na memória
@@ -403,7 +423,7 @@ where
     pub async fn provenance_graph(
         &self,
     ) -> Result<TypedGraph<ProvenanceNode, ProvenanceEdge>, ProvenanceError> {
-        provenance_graph::build_from_chain(&self.evidence).await
+        provenance_graph::build_from_client(self.evidence.as_ref()).await
     }
 
     /// Builds the memory graph (FI-124) over the working/episodic key

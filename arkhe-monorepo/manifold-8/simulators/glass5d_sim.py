@@ -13,8 +13,25 @@ import os
 import time
 import uuid
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from typing import Optional
+from urllib.parse import urlsplit
 
-HOST = "0.0.0.0"
+try:
+    from .http_security import (
+        InvalidContentLengthError,
+        PayloadTooLargeError,
+        parse_content_length,
+        verify_bearer_token,
+    )
+except ImportError:
+    from http_security import (
+        InvalidContentLengthError,
+        PayloadTooLargeError,
+        parse_content_length,
+        verify_bearer_token,
+    )
+
+HOST = os.environ.get("HOST", "127.0.0.1")
 PORT = int(os.environ.get("PORT", "8080"))
 DATA_DIR = os.environ.get("GLASS5D_DATA_DIR", "/tmp/glass5d")
 WORM = os.environ.get("WORM_ENABLED", "true").lower() == "true"
@@ -39,32 +56,49 @@ RECORDS = _load()
 
 
 class Glass5DHandler(BaseHTTPRequestHandler):
-    def _send(self, code: int, payload: dict) -> None:
+    def _send(self, code: int, payload: dict, extra_headers: Optional[dict] = None) -> None:
         body = json.dumps(payload, default=str).encode("utf-8")
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
+        if extra_headers:
+            for key, value in extra_headers.items():
+                self.send_header(key, value)
         self.end_headers()
         self.wfile.write(body)
 
+    def _require_auth(self) -> bool:
+        if not verify_bearer_token(self.headers.get("Authorization")):
+            self._send(401, {"error": "unauthorized"}, {"WWW-Authenticate": "Bearer"})
+            return False
+        return True
+
     def _read_body(self) -> dict:
-        length = int(self.headers.get("Content-Length", 0))
+        length = parse_content_length(self.headers.get("Content-Length"))
         if length == 0:
             return {}
-        return json.loads(self.rfile.read(length) or b"{}")
+        raw = self.rfile.read(length)
+        data = json.loads(raw or b"{}")
+        if not isinstance(data, dict):
+            raise ValueError("JSON body must be an object")
+        return data
 
     def do_GET(self) -> None:
-        if self.path == "/health":
-            return self._send(200, {"status": "ok", "service": "glass5d-sim", "worm": WORM})
+        path = urlsplit(self.path).path
+        if path == "/health":
+            return self._send(200, {"status": "ok"})
 
-        if self.path.startswith("/read/"):
-            record_id = self.path.split("/")[2]
+        if not self._require_auth():
+            return
+
+        if path.startswith("/read/"):
+            record_id = path.split("/")[2]
             record = RECORDS.get(record_id)
             if not record:
                 return self._send(404, {"error": "record not found"})
             return self._send(200, {"record_id": record_id, "data": record["data"]})
 
-        if self.path == "/datasets":
+        if path == "/datasets":
             datasets = [
                 {
                     "dataset": v["dataset"],
@@ -79,8 +113,22 @@ class Glass5DHandler(BaseHTTPRequestHandler):
         self._send(404, {"error": "not found"})
 
     def do_POST(self) -> None:
-        if self.path == "/write":
-            body = self._read_body()
+        if not self._require_auth():
+            return
+
+        path = urlsplit(self.path).path
+        if path == "/write":
+            try:
+                body = self._read_body()
+            except PayloadTooLargeError:
+                self.close_connection = True
+                return self._send(413, {"error": "request body too large"})
+            except InvalidContentLengthError:
+                self.close_connection = True
+                return self._send(400, {"error": "invalid Content-Length header"})
+            except (json.JSONDecodeError, ValueError):
+                return self._send(400, {"error": "invalid JSON body"})
+
             record_id = f"g5d-sim-{uuid.uuid4().hex[:12]}"
             payload_bytes = len(json.dumps(body.get("data", {}), default=str).encode("utf-8"))
             layers = max(1, int(body.get("options", {}).get("layer_count", 1)))

@@ -9,9 +9,8 @@ description = "AGI coordinator with safety, inference, memory, and reflection"
 arkhe-core = { path = "../arkhe-core" }
 arkhe-inference = { path = "../arkhe-inference" }
 arkhe-session-evaluator = { path = "../arkhe-session-evaluator" }
-arkhe-reflector-agent = { path = "../arkhe-reflector-agent" }
 arkhe-geometric-verifier = { path = "../arkhe-geometric-verifier" }
-arkhe-evidence = { path = "../arkhe-evidence" }
+arkhe-evidence-client = { path = "../arkhe-evidence-client" }
 arkhe-orcid = { path = "../arkhe-orcid" }
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -24,6 +23,7 @@ uuid = { workspace = true }
 reqwest = { version = "0.13.4", default-features = false, features = ["json", "rustls"] }
 
 [dev-dependencies]
+arkhe-evidence-client = { path = "../arkhe-evidence-client", features = ["local-dev-simulator"] }
 mockito = "1.7.2"
 tokio = { workspace = true, features = ["full"] }
 
