@@ -16,7 +16,16 @@ import {
   ShieldX,
   Upload,
 } from 'lucide-react';
-import { type FormEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import {
+  type FormEvent,
+  type KeyboardEvent,
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
 import {
   type GgufAttestationReport,
@@ -54,6 +63,7 @@ export interface GgufWorkbenchViewProps {
 }
 
 type DetailTab = 'overview' | 'metadata' | 'attestation';
+const DETAIL_TABS: readonly DetailTab[] = ['overview', 'metadata', 'attestation'];
 
 function fileNameFromPath(filePath: string): string {
   const normalized = filePath.replace(/\\/g, '/');
@@ -128,9 +138,37 @@ export function GgufWorkbenchView({
 
   const mountedRef = useRef(true);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const tabRefs = useRef<Record<DetailTab, HTMLButtonElement | null>>({
+    overview: null,
+    metadata: null,
+    attestation: null,
+  });
+  const tabIdPrefix = useId();
   const searchInputId = useId();
   const attestationInputId = useId();
   const trustRootInputId = useId();
+
+  const handleTabKeyDown = useCallback(
+    (event: KeyboardEvent<HTMLButtonElement>, tab: DetailTab) => {
+      const idx = DETAIL_TABS.indexOf(tab);
+      let nextTab: DetailTab | null = null;
+      if (event.key === 'ArrowRight') {
+        nextTab = DETAIL_TABS[(idx + 1) % DETAIL_TABS.length] ?? null;
+      } else if (event.key === 'ArrowLeft') {
+        nextTab = DETAIL_TABS[(idx - 1 + DETAIL_TABS.length) % DETAIL_TABS.length] ?? null;
+      } else if (event.key === 'Home') {
+        nextTab = DETAIL_TABS[0] ?? null;
+      } else if (event.key === 'End') {
+        nextTab = DETAIL_TABS[DETAIL_TABS.length - 1] ?? null;
+      }
+      if (nextTab !== null) {
+        event.preventDefault();
+        setActiveTab(nextTab);
+        tabRefs.current[nextTab]?.focus();
+      }
+    },
+    [],
+  );
 
   useEffect(() => {
     mountedRef.current = true;
@@ -514,23 +552,37 @@ export function GgufWorkbenchView({
             {/* Detail Tabs */}
             <div className="gguf-tabs" role="tablist" aria-label={wb.tabsAriaLabel}>
               <button
+                ref={(el) => {
+                  tabRefs.current.overview = el;
+                }}
+                id={`${tabIdPrefix}-tab-overview`}
                 type="button"
                 role="tab"
+                tabIndex={activeTab === 'overview' ? 0 : -1}
                 aria-selected={activeTab === 'overview'}
+                aria-controls={`${tabIdPrefix}-panel-overview`}
                 data-testid="gguf-tab-overview"
                 className={`gguf-tabs__btn${activeTab === 'overview' ? ' gguf-tabs__btn--active' : ''}`}
                 onClick={() => setActiveTab('overview')}
+                onKeyDown={(e) => handleTabKeyDown(e, 'overview')}
               >
                 <Layers size={15} strokeWidth={1.75} aria-hidden="true" />
                 <span>{wb.tabOverview}</span>
               </button>
               <button
+                ref={(el) => {
+                  tabRefs.current.metadata = el;
+                }}
+                id={`${tabIdPrefix}-tab-metadata`}
                 type="button"
                 role="tab"
+                tabIndex={activeTab === 'metadata' ? 0 : -1}
                 aria-selected={activeTab === 'metadata'}
+                aria-controls={`${tabIdPrefix}-panel-metadata`}
                 data-testid="gguf-tab-metadata"
                 className={`gguf-tabs__btn${activeTab === 'metadata' ? ' gguf-tabs__btn--active' : ''}`}
                 onClick={() => setActiveTab('metadata')}
+                onKeyDown={(e) => handleTabKeyDown(e, 'metadata')}
               >
                 <HardDrive size={15} strokeWidth={1.75} aria-hidden="true" />
                 <span>
@@ -538,12 +590,19 @@ export function GgufWorkbenchView({
                 </span>
               </button>
               <button
+                ref={(el) => {
+                  tabRefs.current.attestation = el;
+                }}
+                id={`${tabIdPrefix}-tab-attestation`}
                 type="button"
                 role="tab"
+                tabIndex={activeTab === 'attestation' ? 0 : -1}
                 aria-selected={activeTab === 'attestation'}
+                aria-controls={`${tabIdPrefix}-panel-attestation`}
                 data-testid="gguf-tab-attestation"
                 className={`gguf-tabs__btn${activeTab === 'attestation' ? ' gguf-tabs__btn--active' : ''}`}
                 onClick={() => setActiveTab('attestation')}
+                onKeyDown={(e) => handleTabKeyDown(e, 'attestation')}
               >
                 <ShieldCheck size={15} strokeWidth={1.75} aria-hidden="true" />
                 <span>{wb.tabAttestation}</span>
@@ -551,7 +610,12 @@ export function GgufWorkbenchView({
             </div>
 
             {/* Tab Panels */}
-            <div className="gguf-tab-panel" role="tabpanel">
+            <div
+              id={`${tabIdPrefix}-panel-${activeTab}`}
+              className="gguf-tab-panel"
+              role="tabpanel"
+              aria-labelledby={`${tabIdPrefix}-tab-${activeTab}`}
+            >
               {activeTab === 'overview' && (
                 <div className="gguf-overview" data-testid="gguf-panel-overview">
                   {!selectedModel.inspection.header.ok && selectedModel.inspection.header.error && (
@@ -803,6 +867,8 @@ export function GgufWorkbenchView({
                           ? ' gguf-verdict-card--ok'
                           : ' gguf-verdict-card--fail'
                       }`}
+                      role="status"
+                      aria-live="polite"
                       data-testid="gguf-attestation-verdict"
                     >
                       <div className="gguf-verdict-card__header">

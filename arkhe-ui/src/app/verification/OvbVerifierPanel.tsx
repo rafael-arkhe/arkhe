@@ -1,4 +1,4 @@
-import { useLocale } from '@arkhe/ui';
+import { LangText, useLocale } from '@arkhe/ui';
 import {
   AlertCircle,
   AlertTriangle,
@@ -11,7 +11,15 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { type ChangeEvent, type DragEvent, useCallback, useEffect, useRef, useState } from 'react';
+import {
+  type ChangeEvent,
+  type DragEvent,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
 
 import type { MessageCatalog } from '../../i18n/types';
 import { DEMO_OVB_FILENAME, getDemoOvbBytes } from '../ovb-demo-fixture';
@@ -40,25 +48,53 @@ function formatBundleSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+type OvbPhaseKey = keyof MessageCatalog['app']['ovb']['phases'];
+
 function phaseDisplayLabel(
   phase: OvbPhaseReport,
   receiptCount: number,
   catalog: MessageCatalog,
-): string {
+): ReactNode {
   if (phase.key === 'afir_receipts' && receiptCount > 0) {
     return catalog.app.ovb.phaseAfirReceipts(receiptCount);
   }
-  return phase.label;
+  if (Object.hasOwn(catalog.app.ovb.phases, phase.key)) {
+    return catalog.app.ovb.phases[phase.key as OvbPhaseKey];
+  }
+  return <LangText lang="en">{phase.label}</LangText>;
+}
+
+function formatOvbVerdictAnnouncement(
+  report: OvbVerificationReport,
+  catalog: MessageCatalog,
+): string {
+  return report.ok
+    ? catalog.app.ovb.verdictPassed(
+        report.passedPhases,
+        report.totalPhases,
+        report.passedChecks,
+        report.totalChecks,
+      )
+    : catalog.app.ovb.verdictFailed(
+        report.passedPhases,
+        report.totalPhases,
+        report.passedChecks,
+        report.totalChecks,
+      );
 }
 
 export interface OvbVerifierPanelProps {
   wasm: WasmState;
+  /** Callback to announce OVB verification and tamper results in a polite live region. */
+  onAnnounceResult?: (announcement: string) => void;
 }
 
-export function OvbVerifierPanel({ wasm }: OvbVerifierPanelProps) {
+export function OvbVerifierPanel({ wasm, onAnnounceResult }: OvbVerifierPanelProps) {
   const { catalog } = useLocale();
   const catalogRef = useRef(catalog);
   catalogRef.current = catalog;
+  const onAnnounceResultRef = useRef(onAnnounceResult);
+  onAnnounceResultRef.current = onAnnounceResult;
 
   const [bundleName, setBundleName] = useState<string>(DEMO_OVB_FILENAME);
   const [originalBundleBytes, setOriginalBundleBytes] = useState<Uint8Array>(() =>
@@ -92,12 +128,14 @@ export function OvbVerifierPanel({ wasm }: OvbVerifierPanelProps) {
         if (!mountedRef.current || ovbVerifySeqRef.current !== seq) return;
         setOvbReport(report);
         setOvbVerifying(false);
+        onAnnounceResultRef.current?.(formatOvbVerdictAnnouncement(report, catalogRef.current));
       },
       (error: unknown) => {
         if (!mountedRef.current || ovbVerifySeqRef.current !== seq) return;
         setOvbReport(null);
         setOvbError(error instanceof Error ? error.message : String(error));
         setOvbVerifying(false);
+        onAnnounceResultRef.current?.('');
       },
     );
   }, []);
@@ -180,6 +218,7 @@ export function OvbVerifierPanel({ wasm }: OvbVerifierPanelProps) {
         if (tamperedBytes.length === 0) {
           setOvbError(catalogRef.current.app.ovb.tamperFailedError);
           setOvbVerifying(false);
+          onAnnounceResultRef.current?.('');
           return;
         }
         setActiveBundleBytes(tamperedBytes);
@@ -188,12 +227,14 @@ export function OvbVerifierPanel({ wasm }: OvbVerifierPanelProps) {
           if (!mountedRef.current || ovbVerifySeqRef.current !== seq) return;
           setOvbReport(report);
           setOvbVerifying(false);
+          onAnnounceResultRef.current?.(formatOvbVerdictAnnouncement(report, catalogRef.current));
         });
       })
       .catch((error: unknown) => {
         if (!mountedRef.current || ovbVerifySeqRef.current !== seq) return;
         setOvbError(error instanceof Error ? error.message : String(error));
         setOvbVerifying(false);
+        onAnnounceResultRef.current?.('');
       });
   }, [wasm, ovbVerifying, originalBundleBytes]);
 
@@ -281,11 +322,21 @@ export function OvbVerifierPanel({ wasm }: OvbVerifierPanelProps) {
           <div className="ovb-card__header ovb-card__header--bordered">
             <h2 className="ovb-card__title">{catalog.app.ovb.resultsTitle}</h2>
             {ovbVerifying ? (
-              <span className="ovb-pill ovb-pill--pending">{catalog.app.ovb.verifyingLabel}</span>
+              <span
+                className="ovb-pill ovb-pill--pending"
+                role="status"
+                aria-live="polite"
+                aria-atomic="true"
+              >
+                {catalog.app.ovb.verifyingLabel}
+              </span>
             ) : ovbReport ? (
               <span
                 className={`ovb-pill ${ovbReport.ok ? 'ovb-pill--verified' : 'ovb-pill--error'}`}
                 data-testid="ovb-overall-verdict"
+                role={onAnnounceResult ? undefined : 'status'}
+                aria-live={onAnnounceResult ? undefined : 'polite'}
+                aria-atomic={onAnnounceResult ? undefined : 'true'}
               >
                 {ovbReport.ok ? (
                   <CheckCircle2 size={14} strokeWidth={2} aria-hidden="true" />

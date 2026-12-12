@@ -1,3 +1,4 @@
+import { LangText } from '@arkhe/ui';
 import {
   AlertCircle,
   AlertTriangle,
@@ -50,15 +51,20 @@ function formatBundleSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+type OvbPhaseKey = keyof MessageCatalog['app']['ovb']['phases'];
+
 function phaseDisplayLabel(
   phase: OvbPhaseReport,
   receiptCount: number,
   catalog: MessageCatalog,
-): string {
+): { text: string; isLocalized: boolean } {
   if (phase.key === 'afir_receipts' && receiptCount > 0) {
-    return catalog.app.ovb.phaseAfirReceipts(receiptCount);
+    return { text: catalog.app.ovb.phaseAfirReceipts(receiptCount), isLocalized: true };
   }
-  return phase.label;
+  if (Object.hasOwn(catalog.app.ovb.phases, phase.key)) {
+    return { text: catalog.app.ovb.phases[phase.key as OvbPhaseKey], isLocalized: true };
+  }
+  return { text: phase.label, isLocalized: false };
 }
 
 function computeMmrMatchStatus(report: OvbVerificationReport | null): MmrMatchStatus {
@@ -313,7 +319,12 @@ export function OvbAuditConsole({
     <section className="ovb-console" data-testid="ovb-audit-console">
       {/* Unified Top Verdict Bar + Local Export Actions */}
       <div className="ovb-verdict-bar">
-        <div className="ovb-verdict-bar__status">
+        <div
+          className="ovb-verdict-bar__status"
+          role="status"
+          aria-live="polite"
+          aria-atomic="true"
+        >
           {verifying ? (
             <span className="ovb-pill ovb-pill--pending" data-testid="ovb-verifying-badge">
               {catalog.app.ovb.verifyingLabel}
@@ -561,7 +572,7 @@ export function OvbAuditConsole({
                       data-testid={`ovb-phase-toggle-${phase.number}`}
                       aria-expanded={isExpanded}
                       aria-controls={checksPanelId}
-                      aria-label={catalog.app.ovb.phaseExpandAriaLabel(displayLabel)}
+                      aria-label={catalog.app.ovb.phaseExpandAriaLabel(displayLabel.text)}
                       onClick={() => togglePhase(phase.key)}
                     >
                       <span className="ovb-phase__title-group">
@@ -577,7 +588,11 @@ export function OvbAuditConsole({
                             phase.key === 'final_verdict' ? 'ovb-phase__label--strong' : ''
                           }`}
                         >
-                          {displayLabel}
+                          {displayLabel.isLocalized ? (
+                            displayLabel.text
+                          ) : (
+                            <LangText lang="en">{displayLabel.text}</LangText>
+                          )}
                         </span>
                       </span>
                       <span className="ovb-phase__status">

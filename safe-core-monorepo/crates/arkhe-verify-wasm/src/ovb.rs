@@ -182,19 +182,38 @@ fn derive_verdict_kind(ok: bool, phases: &[OvbPhaseReport]) -> OvbVerdictKind {
     }
 }
 
+/// Canonical English phase title for a stable OVB phase key.
+///
+/// Consumers with UI catalogs (such as `@arkhe/ui`) translate phases directly
+/// from [`OvbPhaseReport::key`]; this canonical English fallback keeps JSON
+/// exports and CLI consumers locale-neutral without hardcoded Portuguese titles.
+fn canonical_phase_label(key: &str) -> &str {
+    match key {
+        "zip_parse" => "1. ZIP archive parsing",
+        "manifest_cbor" => "2. CBOR manifest",
+        "mldsa65_signature" => "3. ML-DSA-65 signature",
+        "bundle_id" => "4. Bundle ID (BLAKE3)",
+        "file_integrity" => "5. File integrity",
+        "wasm_digest" => "6. Pinned runtime digest",
+        "execution_policy" => "7. Execution policy",
+        "afir_receipts" => "8. AFiR Receipts",
+        "mmr_consistency" => "9. MMR consistency proof",
+        "final_verdict" => "10. Final verdict",
+        _ => key,
+    }
+}
+
 struct PhaseBuilder {
     number: u8,
     key: &'static str,
-    label: &'static str,
     checks: Vec<OvbCheckReport>,
 }
 
 impl PhaseBuilder {
-    fn new(number: u8, key: &'static str, label: &'static str) -> Self {
+    fn new(number: u8, key: &'static str) -> Self {
         Self {
             number,
             key,
-            label,
             checks: Vec::new(),
         }
     }
@@ -226,7 +245,7 @@ impl PhaseBuilder {
         OvbPhaseReport {
             number: self.number,
             key: self.key.to_string(),
-            label: self.label.to_string(),
+            label: canonical_phase_label(self.key).to_string(),
             ok,
             passed_checks,
             total_checks,
@@ -536,7 +555,7 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
     // -----------------------------------------------------------------------
     // Phase 1: Parse ZIP (3 checks)
     // -----------------------------------------------------------------------
-    let mut p1 = PhaseBuilder::new(1, "zip_parse", "1. Parse ZIP");
+    let mut p1 = PhaseBuilder::new(1, "zip_parse");
     let mut entries: BTreeMap<String, Vec<u8>> = BTreeMap::new();
 
     let archive_size_ok = !bundle_bytes.is_empty() && bundle_bytes.len() <= MAX_OVB_ARCHIVE_BYTES;
@@ -670,7 +689,7 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
     // -----------------------------------------------------------------------
     // Phase 2: Manifesto CBOR (4 checks)
     // -----------------------------------------------------------------------
-    let mut p2 = PhaseBuilder::new(2, "manifest_cbor", "2. Manifesto CBOR");
+    let mut p2 = PhaseBuilder::new(2, "manifest_cbor");
     let manifest_bytes = entries.get("manifest.cbor").map(Vec::as_slice);
     let manifest_size_ok =
         manifest_bytes.is_some_and(|b| !b.is_empty() && b.len() <= MAX_CBOR_PAYLOAD_BYTES);
@@ -795,7 +814,7 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
     // -----------------------------------------------------------------------
     // Phase 3: Assinatura ML-DSA-65 (5 checks)
     // -----------------------------------------------------------------------
-    let mut p3 = PhaseBuilder::new(3, "mldsa65_signature", "3. Assinatura ML-DSA-65");
+    let mut p3 = PhaseBuilder::new(3, "mldsa65_signature");
     let sig_bytes = entries.get("manifest.sig").map(Vec::as_slice);
 
     let alg_ok = parsed_manifest
@@ -893,7 +912,7 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
     // -----------------------------------------------------------------------
     // Phase 4: Bundle ID (BLAKE3) (2 checks)
     // -----------------------------------------------------------------------
-    let mut p4 = PhaseBuilder::new(4, "bundle_id", "4. Bundle ID (BLAKE3)");
+    let mut p4 = PhaseBuilder::new(4, "bundle_id");
     let computed_bundle_id = parsed_manifest.as_ref().map(|m| {
         compute_bundle_id(
             m.version,
@@ -936,7 +955,7 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
     // -----------------------------------------------------------------------
     // Phase 5: Integridade de arquivos (6 checks)
     // -----------------------------------------------------------------------
-    let mut p5 = PhaseBuilder::new(5, "file_integrity", "5. Integridade de arquivos");
+    let mut p5 = PhaseBuilder::new(5, "file_integrity");
     let mut digest_cache: BTreeMap<&str, [u8; BLAKE3_LEN]> = BTreeMap::new();
     let mut check_file_digest = |path: &str| -> Result<(), String> {
         let Some(m) = parsed_manifest.as_ref() else {
@@ -1069,7 +1088,7 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
     // -----------------------------------------------------------------------
     // Phase 6: Digest WASM fixado (2 checks)
     // -----------------------------------------------------------------------
-    let mut p6 = PhaseBuilder::new(6, "wasm_digest", "6. Digest WASM fixado");
+    let mut p6 = PhaseBuilder::new(6, "wasm_digest");
     let wasm_bytes = entries.get("wasm/verify.wasm").map(Vec::as_slice);
     let wasm_magic_ok = wasm_bytes.is_some_and(|b| b.len() >= 8 && &b[0..4] == b"\0asm");
     p6.push(
@@ -1108,7 +1127,7 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
     // -----------------------------------------------------------------------
     // Phase 7: Política de execução (4 checks)
     // -----------------------------------------------------------------------
-    let mut p7 = PhaseBuilder::new(7, "execution_policy", "7. Política de execução");
+    let mut p7 = PhaseBuilder::new(7, "execution_policy");
     let policy_bytes = entries.get("policy.cbor").map(Vec::as_slice);
     let policy_cbor = if let Some(bytes) = policy_bytes {
         match decode_canonical(bytes) {
@@ -1215,7 +1234,7 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
     // -----------------------------------------------------------------------
     // Phase 8: Recibos AFiR (1 check per receipt — 12 checks for 12 receipts)
     // -----------------------------------------------------------------------
-    let mut p8 = PhaseBuilder::new(8, "afir_receipts", "8. Recibos AFiR");
+    let mut p8 = PhaseBuilder::new(8, "afir_receipts");
     let mut receipts_out: Vec<OvbReceiptSummary> = Vec::with_capacity(receipt_paths.len());
     let mut leaf_digests: Vec<[u8; BLAKE3_LEN]> = Vec::with_capacity(receipt_paths.len());
 
@@ -1340,7 +1359,7 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
     // -----------------------------------------------------------------------
     // Phase 9: Prova de consistência MMR (4 checks)
     // -----------------------------------------------------------------------
-    let mut p9 = PhaseBuilder::new(9, "mmr_consistency", "9. Prova de consistência MMR");
+    let mut p9 = PhaseBuilder::new(9, "mmr_consistency");
     let count_matches = parsed_manifest
         .as_ref()
         .is_some_and(|m| m.receipt_count == leaf_digests.len() as u64 && !leaf_digests.is_empty());
@@ -1416,7 +1435,7 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
         phase1, phase2, phase3, phase4, phase5, phase6, phase7, phase8, phase9,
     ];
     let all_earlier_ok = earlier_phases.iter().all(|p| p.ok);
-    let mut p10 = PhaseBuilder::new(10, "final_verdict", "10. Veredito final");
+    let mut p10 = PhaseBuilder::new(10, "final_verdict");
     p10.push(
         "10.1",
         "Zero falhas nas fases 1–9 (fail-closed)",
@@ -2374,7 +2393,25 @@ mod tests {
         assert_eq!(report.total_phases, 10);
         assert_eq!(report.passed_checks, 44);
         assert_eq!(report.total_checks, 44);
-        assert_eq!(report.phases[4].label, "5. Integridade de arquivos");
+        assert_eq!(report.phases[4].label, "5. File integrity");
+        let expected_labels = [
+            ("zip_parse", "1. ZIP archive parsing"),
+            ("manifest_cbor", "2. CBOR manifest"),
+            ("mldsa65_signature", "3. ML-DSA-65 signature"),
+            ("bundle_id", "4. Bundle ID (BLAKE3)"),
+            ("file_integrity", "5. File integrity"),
+            ("wasm_digest", "6. Pinned runtime digest"),
+            ("execution_policy", "7. Execution policy"),
+            ("afir_receipts", "8. AFiR Receipts"),
+            ("mmr_consistency", "9. MMR consistency proof"),
+            ("final_verdict", "10. Final verdict"),
+        ];
+        for (phase, (expected_key, expected_label)) in
+            report.phases.iter().zip(expected_labels.iter())
+        {
+            assert_eq!(phase.key, *expected_key);
+            assert_eq!(phase.label, *expected_label);
+        }
         assert_eq!(report.receipts.len(), 12);
         assert!(report.receipts.iter().all(|r| r.ok));
         assert_eq!(

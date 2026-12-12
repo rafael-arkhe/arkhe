@@ -116,8 +116,10 @@ export function TrustRootDrawer({
   const titleId = useId();
   const subtitleId = useId();
   const editorNameId = useId();
+  const editorNameErrorId = useId();
   const editorDescId = useId();
   const editorJsonId = useId();
+  const editorJsonErrorId = useId();
 
   const [editor, setEditor] = useState<EditorState | null>(null);
   const [editorValidation, setEditorValidation] = useState<TrustRootValidation | null>(null);
@@ -499,6 +501,8 @@ export function TrustRootDrawer({
                       className="ovb-trust-input"
                       data-testid="trust-root-editor-name"
                       value={editor.name}
+                      aria-invalid={editorNameError ? 'true' : undefined}
+                      aria-describedby={editorNameError ? editorNameErrorId : undefined}
                       placeholder={drawerText.editor.namePlaceholder}
                       onChange={(e) => {
                         setEditorNameError(null);
@@ -506,7 +510,7 @@ export function TrustRootDrawer({
                       }}
                     />
                     {editorNameError && (
-                      <p className="ovb-trust-editor__error" role="alert">
+                      <p id={editorNameErrorId} className="ovb-trust-editor__error" role="alert">
                         {editorNameError}
                       </p>
                     )}
@@ -538,6 +542,16 @@ export function TrustRootDrawer({
                   rows={5}
                   data-testid="trust-root-editor-json"
                   value={editor.trustRootJson}
+                  aria-invalid={
+                    verifyApi && !editorValidating && editorValidation && !editorValidation.ok
+                      ? 'true'
+                      : undefined
+                  }
+                  aria-describedby={
+                    verifyApi && !editorValidating && editorValidation && !editorValidation.ok
+                      ? editorJsonErrorId
+                      : undefined
+                  }
                   placeholder={drawerText.editor.jsonPlaceholder}
                   onChange={(e) => setEditor({ ...editor, trustRootJson: e.target.value })}
                 />
@@ -559,6 +573,7 @@ export function TrustRootDrawer({
                   </div>
                 ) : editorValidation ? (
                   <div
+                    id={editorJsonErrorId}
                     className="ovb-drawer__banner ovb-drawer__banner--error"
                     role="alert"
                     data-testid="trust-root-editor-error"
