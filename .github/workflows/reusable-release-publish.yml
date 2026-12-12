@@ -106,7 +106,7 @@ jobs:
           fi
 
       - name: Download build artifacts
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: ${{ inputs.artifact_pattern }}
           path: release-dist
@@ -139,14 +139,14 @@ jobs:
 
       - name: Attest release files (SLSA build provenance)
         id: attest_files
-        uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: release-dist/**
 
       - name: Attest OCI image digest (SLSA build provenance)
         if: inputs.oci_image_name != '' && inputs.oci_image_digest != ''
         id: attest_oci
-        uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-name: ${{ inputs.oci_image_name }}
           subject-digest: ${{ inputs.oci_image_digest }}
