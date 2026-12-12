@@ -1,8 +1,9 @@
 -- =============================================================================
--- ClusterProtocol.lean — Contrato formal da integração Cluster Protocol (v44)
+-- ClusterProtocol.lean — Contrato formal executável da integração Cluster Protocol
 -- BLOCO 483 — Catedral OS (invariantes: Gap-1, Loopseal-1, Ethics-2)
 -- API real: https://api.clusterprotocol.ai/v1/chat/completions (OpenAI-compatible)
--- Status: VERIFIED (`import Init`, zero `sorry`, zero axiomas customizados).
+-- Status: VERIFIED (`import Init`, zero `sorry`, zero axiomas customizados,
+--   zero stubs `: True`, zero campos `Prop` embutidos).
 -- =============================================================================
 
 import Init
@@ -10,13 +11,21 @@ import Init
 namespace ClusterProtocol
 
 /- ---------------------------------------------------------------------------
-   1. CONTRATO DA API (espelho dos tipos de cluster_client.py / .c)
+   1. CONTRATO DA API (dados puros, sem campos Prop embutidos)
 ---------------------------------------------------------------------------- -/
+
+inductive ProviderTier where
+  | e2ee
+  | tee
+  | decentralized
+  | lowLatency
+  | standard
+deriving DecidableEq, Repr
 
 structure ChatMessage where
   role : String
   content : String
-deriving Repr
+deriving DecidableEq, Repr
 
 structure ChatRequest where
   model : String
@@ -34,16 +43,29 @@ structure ChatResponse where
   completion_tokens : Nat
   total_tokens : Nat
   ok : Bool
-  completion_le_total_inv : completion_tokens ≤ total_tokens
+deriving DecidableEq, Repr
 
-/-- Relação de resposta válida para uma requisição específica:
-    o total de tokens respeita o teto `req.max_tokens + 100`. -/
+/-- Teto de margem adicional sobre `max_tokens` (tokens de prompt/overhead). -/
+def TOKEN_BUDGET_SLACK : Nat := 100
+
+/-- Custo unitário da chamada `/v1/chat/completions` (em milésimos de USDC = US$ 0,003). -/
+def pricePerChat_mills : Nat := 3
+
+/-- Relação completa de resposta válida para uma requisição:
+    conteúdo não vazio (`ok = true`), `completion_tokens ≤ total_tokens`,
+    `prompt_tokens ≤ total_tokens` e `total_tokens ≤ req.max_tokens + 100`. -/
 def ValidResponseFor (req : ChatRequest) (resp : ChatResponse) : Prop :=
-  resp.total_tokens ≤ req.max_tokens + 100
+  resp.ok = true ∧
+  resp.completion_tokens ≤ resp.total_tokens ∧
+  resp.prompt_tokens ≤ resp.total_tokens ∧
+  resp.total_tokens ≤ req.max_tokens + TOKEN_BUDGET_SLACK
 
 /- ---------------------------------------------------------------------------
-   2. ROTEAMENTO POR PROVEDOR (predicados do contrato)
+   2. ROTEAMENTO E POLÍTICA DE PROVEDORES (executáveis)
 ---------------------------------------------------------------------------- -/
+
+/-- Margem máxima de sobrecarga de tokens acima de `max_tokens`. -/
+def tokenOverheadMargin : Nat := 100
 
 def veniceProvider (req : ChatRequest) : Bool :=
   decide (req.provider = "venice")
@@ -57,92 +79,140 @@ def zerogProvider (req : ChatRequest) : Bool :=
 def groqProvider (req : ChatRequest) : Bool :=
   decide (req.provider = "groq")
 
-/- Custo unitário da chamada /v1/chat/completions (em milésimos de USDC). -/
-def pricePerChat_mills : Nat := 3  -- US$ 0,003
+def providerTier (provider : String) : ProviderTier :=
+  if provider == "venice" then ProviderTier.e2ee
+  else if provider == "phala" then ProviderTier.tee
+  else if provider == "zerog" then ProviderTier.decentralized
+  else if provider == "groq" then ProviderTier.lowLatency
+  else ProviderTier.standard
 
 /- ---------------------------------------------------------------------------
-   3. GARANTIAS DO CONTRATO (provadas a partir das estruturas e hipóteses)
+   3. VALIDADORES EXECUTÁVEIS E PONTOS DE ENTRADA C (`@[export]`)
 ---------------------------------------------------------------------------- -/
 
-/- A resposta válida da API para `req` é limitada em tamanho: total_tokens ≤ max_tokens + 100. -/
+def validateResponse (req : ChatRequest) (resp : ChatResponse) : Bool :=
+  resp.ok &&
+  decide (resp.completion_tokens ≤ resp.total_tokens) &&
+  decide (resp.prompt_tokens ≤ resp.total_tokens) &&
+  decide (resp.total_tokens ≤ req.max_tokens + TOKEN_BUDGET_SLACK)
+
+/-- Valida resposta de chat em C/Python (sem overflow em `max_tokens + 100`):
+    verifica `has_content`, `completion_tokens ≤ total_tokens`,
+    `prompt_tokens ≤ total_tokens` e `total_tokens ≤ max_tokens + 100`. -/
+@[export arkhe_cluster_validate_response]
+def validateResponseC
+    (max_tokens prompt_tokens completion_tokens total_tokens : UInt64)
+    (has_content : Bool) : Bool :=
+  let withinBudget :=
+    (total_tokens ≤ max_tokens) || (total_tokens - max_tokens ≤ 100)
+  has_content &&
+  (completion_tokens ≤ total_tokens) &&
+  (prompt_tokens ≤ total_tokens) &&
+  withinBudget
+
+/-- Retorna o preço unitário x402 em milésimos de USDC (3 = US$ 0,003). -/
+@[export arkhe_cluster_price_per_chat_mills]
+def pricePerChatMillsC (_unit : UInt8) : UInt64 := 3
+
+/- ---------------------------------------------------------------------------
+   4. TEOREMAS DE CORREÇÃO (SOUNDNESS) E GARANTIAS DO CONTRATO
+---------------------------------------------------------------------------- -/
+
+theorem validateResponse_sound (req : ChatRequest) (resp : ChatResponse) :
+    validateResponse req resp = true ↔ ValidResponseFor req resp := by
+  unfold validateResponse ValidResponseFor
+  simp [Bool.and_eq_true, decide_eq_true_eq, and_assoc]
+
+theorem validateResponseC_sound
+    (max_tokens prompt_tokens completion_tokens total_tokens : UInt64)
+    (has_content : Bool) :
+    validateResponseC max_tokens prompt_tokens completion_tokens total_tokens has_content = true ↔
+      has_content = true ∧
+      completion_tokens.toNat ≤ total_tokens.toNat ∧
+      prompt_tokens.toNat ≤ total_tokens.toNat ∧
+      total_tokens.toNat ≤ max_tokens.toNat + TOKEN_BUDGET_SLACK := by
+  unfold validateResponseC TOKEN_BUDGET_SLACK
+  simp only [Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq, UInt64.le_iff_toNat_le, and_assoc]
+  have h100 : (100 : UInt64).toNat = 100 := by decide
+  constructor
+  · rintro ⟨hc, hcomp, hprompt, hbud⟩
+    refine ⟨hc, hcomp, hprompt, ?_⟩
+    rcases hbud with hle | hdiff
+    · omega
+    · by_cases hlt : max_tokens.toNat ≤ total_tokens.toNat
+      · have hsub : (total_tokens - max_tokens).toNat = total_tokens.toNat - max_tokens.toNat := by
+          rw [UInt64.toNat_sub_of_le]
+          exact UInt64.le_iff_toNat_le.mpr hlt
+        rw [hsub, h100] at hdiff
+        omega
+      · omega
+  · rintro ⟨hc, hcomp, hprompt, hbud⟩
+    refine ⟨hc, hcomp, hprompt, ?_⟩
+    by_cases hle : total_tokens.toNat ≤ max_tokens.toNat
+    · exact Or.inl hle
+    · right
+      have hge : max_tokens ≤ total_tokens := UInt64.le_iff_toNat_le.mpr (by omega)
+      rw [UInt64.toNat_sub_of_le _ _ hge, h100]
+      omega
+
 theorem api_response_bounded (req : ChatRequest) (resp : ChatResponse)
-    (h : ValidResponseFor req resp) :
-    resp.total_tokens ≤ req.max_tokens + 100 :=
-  h
+    (hv : validateResponse req resp = true) :
+    resp.total_tokens ≤ req.max_tokens + TOKEN_BUDGET_SLACK :=
+  ((validateResponse_sound req resp).mp hv).2.2.2
 
-/- Tokens de completamento nunca excedem o total (invariante embutido em ChatResponse). -/
-theorem completion_le_total (resp : ChatResponse) :
+theorem completion_le_total (req : ChatRequest) (resp : ChatResponse)
+    (hv : validateResponse req resp = true) :
     resp.completion_tokens ≤ resp.total_tokens :=
-  resp.completion_le_total_inv
+  ((validateResponse_sound req resp).mp hv).2.1
 
-/- Venice (E2EE): requisições roteadas para Venice satisfazem `req.provider = "venice"`. -/
-theorem venice_privacy_guarantee (req : ChatRequest) (h : veniceProvider req) :
-    req.provider = "venice" := by
-  unfold veniceProvider at h
-  simpa [decide_eq_true_eq] using h
-
-/- Phala (TEE): requisições roteadas para Phala satisfazem `req.provider = "phala"`. -/
-theorem phala_tee_guarantee (req : ChatRequest) (h : phalaProvider req) :
-    req.provider = "phala" := by
-  unfold phalaProvider at h
-  simpa [decide_eq_true_eq] using h
-
-/- x402: uma chamada paga tem custo fixo e é liquidada em USDC na Base. -/
-theorem x402_settlement_fixed_price (_ : Nat) : pricePerChat_mills = 3 :=
-  rfl
-
-/- Testemunhas construtivas garantindo habitabilidade de ChatResponse e ValidResponseFor. -/
-
-def sampleChatRequest : ChatRequest where
-  model := "llama-3.3-70b"
-  provider := "venice"
-  messages := [{ role := "user", content := "ping" }]
-  temperature := 0.0
-  max_tokens := 64
-  stream := false
-
-def sampleChatResponse : ChatResponse where
-  content := "pong"
-  finish_reason := "stop"
-  prompt_tokens := 10
-  completion_tokens := 5
-  total_tokens := 15
-  ok := true
-  completion_le_total_inv := by decide
-
-theorem sample_response_valid : ValidResponseFor sampleChatRequest sampleChatResponse := by
-  unfold ValidResponseFor
-  decide
-
-/- ---------------------------------------------------------------------------
-   4. TEOREMAS DERIVADOS (provados a partir das garantias do contrato)
----------------------------------------------------------------------------- -/
-
-/- Consequência direta: completamento também é limitado pelo teto da resposta. -/
 theorem completion_bounded_by_response (req : ChatRequest) (resp : ChatResponse)
-    (h : ValidResponseFor req resp) :
-  resp.completion_tokens ≤ req.max_tokens + 100 := by
-  exact Nat.le_trans (completion_le_total resp) (api_response_bounded req resp h)
+    (hv : validateResponse req resp = true) :
+    resp.completion_tokens ≤ req.max_tokens + TOKEN_BUDGET_SLACK :=
+  Nat.le_trans (completion_le_total req resp hv) (api_response_bounded req resp hv)
 
-/- Consequência: tokens não são negativos (Nat é não-negativo por construção). -/
-theorem tokens_nonneg (resp : ChatResponse) :
-  0 ≤ resp.prompt_tokens ∧ 0 ≤ resp.completion_tokens ∧ 0 ≤ resp.total_tokens := by
-  repeat constructor
-  · exact Nat.zero_le _
-  · repeat constructor
-    · exact Nat.zero_le _
-    · exact Nat.zero_le _
+/-- Venice roteia exclusivamente para a camada E2EE de privacidade. -/
+theorem venice_routes_to_e2ee (req : ChatRequest) (h : veniceProvider req = true) :
+    providerTier req.provider = ProviderTier.e2ee := by
+  unfold veniceProvider at h
+  simp [decide_eq_true_eq] at h
+  simp [providerTier, h]
 
-/- Consequência do contrato: provedor é determinístico (venice ⇒ phala é falso). -/
-theorem venice_not_phala (req : ChatRequest)
-    (hv : veniceProvider req) :
+/-- Phala roteia exclusivamente para a camada TEE de hardware. -/
+theorem phala_routes_to_tee (req : ChatRequest) (h : phalaProvider req = true) :
+    providerTier req.provider = ProviderTier.tee := by
+  unfold phalaProvider at h
+  simp [decide_eq_true_eq] at h
+  simp [providerTier, h]
+
+/-- Provedor é determinístico: `venice ⇒ phala = false`. -/
+theorem venice_not_phala (req : ChatRequest) (hv : veniceProvider req = true) :
     phalaProvider req = false := by
   unfold veniceProvider at hv
   simp [decide_eq_true_eq] at hv
   simp [phalaProvider, hv]
 
-/- Custo da chamada é igual a $0.003 (idempotente pelo axioma de liquidação). -/
-theorem chat_cost_three_mills : pricePerChat_mills = 3 := by
-  exact x402_settlement_fixed_price 1
+theorem chat_cost_three_mills : pricePerChat_mills = 3 := rfl
+
+theorem price_per_chat_c_matches_spec (u : UInt8) :
+    (pricePerChatMillsC u).toNat = pricePerChat_mills := rfl
+
+def sampleChatRequest : ChatRequest :=
+  { model := "llama-3.3-70b"
+    provider := "venice"
+    messages := [{ role := "user", content := "ping" }]
+    temperature := 0.0
+    max_tokens := 64
+    stream := false }
+
+def sampleChatResponse : ChatResponse :=
+  { content := "pong"
+    finish_reason := "stop"
+    prompt_tokens := 10
+    completion_tokens := 5
+    total_tokens := 15
+    ok := true }
+
+theorem sample_response_valid : validateResponse sampleChatRequest sampleChatResponse = true := by
+  decide
 
 end ClusterProtocol

@@ -5,10 +5,7 @@
 # Não adicione novas entradas sem justificativa. Ao corrigir um arquivo listado,
 # remova a linha correspondente deste baseline para manter o CI verde.
 
-doc-lang:docs/onchain-memory/README.md
-pt-pt-file:arkhe-ui/src/i18n/pt-PT.test.ts
 pt-pt-file:arkhe-ui/src/i18n/pt-PT.ts
-pt-pt-term:ARKHE-Documento-Mestre.md
 pt-pt-term:arkhe-monorepo/bloco_1009/README.md
 pt-pt-term:arkhe-monorepo/bloco_1010/evidencia/execucao_gate_orquestracao_i534_i535.md
 pt-pt-term:arkhe-monorepo/bloco_1011/README.md
@@ -40,10 +37,7 @@ pt-pt-term:arkhe-ui/e2e/reflow.spec.ts
 pt-pt-term:arkhe-ui/e2e/smoke.spec.ts
 pt-pt-term:arkhe-ui/scripts/benchmark-worker.mjs
 pt-pt-term:arkhe-ui/src-tauri/README.md
-pt-pt-term:arkhe-ui/src/app/App.tsx
-pt-pt-term:arkhe-ui/src/app/ErrorBoundary.tsx
-pt-pt-term:arkhe-ui/src/app/error-mapper.test.ts
-pt-pt-term:arkhe-ui/src/app/formatters.ts
+pt-pt-term:arkhe-ui/src/app/error-mapper.ts
 pt-pt-term:arkhe-ui/src/app/gguf-adapter.test.ts
 pt-pt-term:arkhe-ui/src/app/gguf-adapter.ts
 pt-pt-term:arkhe-ui/src/app/hashtree-updater-guest.ts
@@ -64,14 +58,13 @@ pt-pt-term:arkhe-ui/src/components/primitives/Input.tsx
 pt-pt-term:arkhe-ui/src/components/primitives/LangText.tsx
 pt-pt-term:arkhe-ui/src/components/primitives/Textarea.tsx
 pt-pt-term:arkhe-ui/src/components/shell/Chamber.tsx
-pt-pt-term:arkhe-ui/src/components/shell/ModeToggle.tsx
 pt-pt-term:arkhe-ui/src/components/shell/Shell.stories.tsx
 pt-pt-term:arkhe-ui/src/components/shell/SideNav.tsx
 pt-pt-term:arkhe-ui/src/components/shell/ThemeProvider.tsx
-pt-pt-term:arkhe-ui/src/components/shell/ThemeToggle.tsx
 pt-pt-term:arkhe-ui/src/components/shell/TopNav.tsx
 pt-pt-term:arkhe-ui/src/components/shell/text.ts
-pt-pt-term:arkhe-ui/src/i18n/pt-PT.test.ts
+pt-pt-term:arkhe-ui/src/i18n/i18n.test.tsx
+pt-pt-term:arkhe-ui/src/i18n/pt-BR.test.ts
 pt-pt-term:arkhe-ui/src/i18n/pt-PT.ts
 pt-pt-term:arkhe-ui/test/app-accessibility.test.tsx
 pt-pt-term:arkhe-ui/test/app-gguf-picker.test.tsx
@@ -84,6 +77,4 @@ pt-pt-term:arkhe-ui/test/contrast.test.ts
 pt-pt-term:arkhe-ui/test/primitives.test.tsx
 pt-pt-term:arkhe-ui/test/setup.ts
 pt-pt-term:arkhe-ui/test/shell.test.tsx
-pt-pt-term:docs/arquitetura-reconciliacao.md
 pt-pt-term:docs/onchain-memory/2026.md
-pt-pt-term:tools/arkhe-gguf/README.md

@@ -92,9 +92,23 @@ impl TrustRoot {
         let mut ed25519_keys = BTreeSet::new();
         let mut ml_dsa_65_keys = BTreeSet::new();
         for entry in raw {
-            let key = decode_fixed_hex::<PUBLIC_KEY_HEX_LEN>(&entry)
+            let bytes = decode_hex(&entry)
                 .map_err(|err| VerifyError::InvalidTrustRoot(format!("chave `{entry}`: {err}")))?;
-            keys.insert(key);
+            match bytes.len() {
+                PUBLIC_KEY_HEX_LEN => {
+                    let mut fixed = [0u8; PUBLIC_KEY_HEX_LEN];
+                    fixed.copy_from_slice(&bytes);
+                    ed25519_keys.insert(fixed);
+                }
+                ML_DSA_65_PK_LEN => {
+                    ml_dsa_65_keys.insert(bytes);
+                }
+                actual => {
+                    return Err(VerifyError::InvalidTrustRoot(format!(
+                        "chave `{entry}`: tamanho inválido ({actual} bytes; esperava {PUBLIC_KEY_HEX_LEN} bytes para Ed25519 ou {ML_DSA_65_PK_LEN} bytes para ML-DSA-65)"
+                    )));
+                }
+            }
         }
         Ok(Self {
             ed25519_keys,
@@ -138,8 +152,10 @@ impl TrustRoot {
     /// Impressões digitais curtas (`xxxx…yyyy`) de cada chave confiável, em
     /// ordem determinística.
     pub fn short_fingerprints(&self) -> Vec<String> {
-        self.keys
+        self.ed25519_keys
             .iter()
+            .map(|key| key.as_slice())
+            .chain(self.ml_dsa_65_keys.iter().map(Vec::as_slice))
             .map(|key| {
                 let hex = encode_hex(key);
                 format!("{}…{}", &hex[..4], &hex[hex.len() - 4..])

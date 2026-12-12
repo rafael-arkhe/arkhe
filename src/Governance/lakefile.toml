@@ -6,6 +6,7 @@ defaultTargets = ["Governance"]
 
 [[lean_lib]]
 name = "Governance"
+defaultFacets = ["leanArts", "static", "shared"]
 roots = [
   "External.ClusterProtocol",
   "Integrity.ToonLedgerTheorems",

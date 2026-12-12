@@ -200,10 +200,7 @@ impl Ledger {
 
     /// Fail-closed: pode retornar Err se a última entry é inválida (D4).
     pub fn last_hash(&self) -> Result<Option<[u8; 32]>, LedgerError> {
-        self.entries
-            .last()
-            .map(|e| e.compute_hash())
-            .transpose()
+        self.entries.last().map(|e| e.compute_hash()).transpose()
     }
 
     pub fn len(&self) -> usize {
@@ -278,7 +275,11 @@ mod tests {
             "event_kind": "init"
         }"#;
         let result: Result<LedgerEntry, _> = serde_json::from_str(json);
-        assert!(result.is_ok(), "valid entry must deserialize: {:?}", result.err());
+        assert!(
+            result.is_ok(),
+            "valid entry must deserialize: {:?}",
+            result.err()
+        );
     }
 
     #[test]
