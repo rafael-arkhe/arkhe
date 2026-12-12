@@ -268,7 +268,7 @@ export const PT_BR: MessageCatalog = {
       navAriaLabel: 'Modos de verificação',
       topbarShieldTitle: 'Verificação criptográfica offline',
       navVerifier: 'Verificador Offline',
-      navSwitchMode: 'Alternar Modo',
+      navLegacyJson: 'JSON Legado',
       title: 'Verificação Offline Arkhe',
       subtitle: 'Verificação criptográfica local em WebAssembly sem chamadas a servidores.',
       wasmReady: 'verificador WASM: pronto',

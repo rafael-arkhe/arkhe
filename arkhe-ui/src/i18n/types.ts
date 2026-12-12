@@ -264,7 +264,7 @@ export interface MessageCatalog {
       readonly navAriaLabel: string;
       readonly topbarShieldTitle: string;
       readonly navVerifier: string;
-      readonly navSwitchMode: string;
+      readonly navLegacyJson: string;
       readonly title: string;
       readonly subtitle: string;
       readonly wasmReady: string;
