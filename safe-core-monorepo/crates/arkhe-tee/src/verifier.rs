@@ -22,6 +22,8 @@
 
 use std::future::Future;
 use std::path::PathBuf;
+#[cfg(feature = "pccs")]
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 #[cfg(feature = "pccs")]
@@ -170,12 +172,34 @@ impl QuoteVerification {
 }
 
 /// A TDX quote verifier bound to one PCCS URL and one cache policy.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct TdxVerifier {
     pccs_url: String,
     cache_dir: Option<PathBuf>,
     collateral_ttl: Duration,
     network_timeout: Duration,
+    #[cfg(feature = "pccs")]
+    http_client: Arc<Mutex<Option<CollateralClient>>>,
+}
+
+impl std::fmt::Debug for TdxVerifier {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut ds = f.debug_struct("TdxVerifier");
+        ds.field("pccs_url", &self.pccs_url)
+            .field("cache_dir", &self.cache_dir)
+            .field("collateral_ttl", &self.collateral_ttl)
+            .field("network_timeout", &self.network_timeout);
+        #[cfg(feature = "pccs")]
+        {
+            let initialized = self
+                .http_client
+                .lock()
+                .map(|guard| guard.is_some())
+                .unwrap_or(false);
+            ds.field("http_client_initialized", &initialized);
+        }
+        ds.finish()
+    }
 }
 
 impl TdxVerifier {
@@ -195,6 +219,8 @@ impl TdxVerifier {
             cache_dir,
             collateral_ttl,
             network_timeout,
+            #[cfg(feature = "pccs")]
+            http_client: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -252,12 +278,34 @@ impl TdxVerifier {
         self.network_timeout.is_zero()
     }
 
+    /// Return the shared lazily initialized `CollateralClient`, building it on
+    /// first live use and cloning the `Arc`-backed handle before releasing the
+    /// mutex.
+    #[cfg(feature = "pccs")]
+    fn http_client(&self) -> TeeResult<CollateralClient> {
+        let mut guard = self
+            .http_client
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(client) = guard.as_ref() {
+            return Ok(client.clone());
+        }
+        let client = CollateralClient::with_default_http(self.pccs_url.clone()).map_err(|e| {
+            TeeError::CollateralFetch {
+                pccs_url: self.pccs_url.clone(),
+                reason: format!("could not build an HTTP client for the PCCS: {e:#}"),
+            }
+        })?;
+        *guard = Some(client.clone());
+        Ok(client)
+    }
+
     /// Fetch collateral straight from the PCCS.
     ///
-    /// Uses `CollateralClient::with_default_http` and `CollateralClient::fetch`,
-    /// wrapped in a timeout so the configured `network_timeout` is enforced
-    /// (the client builds its own HTTP client with a fixed 180-second timeout
-    /// that callers cannot override).
+    /// Reuses a lazily initialized `CollateralClient::with_default_http` across
+    /// calls and clones, wrapped in a timeout so the configured
+    /// `network_timeout` is enforced (the client builds its own HTTP client
+    /// with a fixed 180-second timeout that callers cannot override).
     ///
     /// Compiled only with the `pccs` feature; see [`Self::fetch_collateral`] for
     /// the offline build.
@@ -267,12 +315,14 @@ impl TdxVerifier {
         raw_quote: &[u8],
         now_unix_us: u64,
     ) -> TeeResult<CachedCollateral> {
-        let client = CollateralClient::with_default_http(self.pccs_url.clone()).map_err(|e| {
-            TeeError::CollateralFetch {
+        if self.is_offline_forced() {
+            return Err(TeeError::CollateralFetch {
                 pccs_url: self.pccs_url.clone(),
-                reason: format!("could not build an HTTP client for the PCCS: {e:#}"),
-            }
-        })?;
+                reason: format!("timed out after {:?}", self.network_timeout),
+            });
+        }
+
+        let client = self.http_client()?;
 
         let collateral = tokio::time::timeout(self.network_timeout, client.fetch(raw_quote))
             .await
@@ -857,5 +907,62 @@ mod tests {
             assert_eq!(decision.validity, CollateralValidity::StaleCache);
             assert!(!decision.source().is_pccs());
         });
+    }
+
+    #[cfg(feature = "pccs")]
+    #[test]
+    fn clones_share_one_lazily_initialized_http_client() {
+        let verifier = TdxVerifier::new("http://127.0.0.1:1", None, TTL, Duration::from_secs(5));
+        let clone = verifier.clone();
+
+        assert!(Arc::ptr_eq(&verifier.http_client, &clone.http_client));
+        assert!(
+            verifier.http_client.lock().unwrap().is_none(),
+            "client must be initialized lazily"
+        );
+        let debug_before = format!("{verifier:?}");
+        assert!(debug_before.contains("TdxVerifier"), "{debug_before}");
+        assert!(
+            debug_before.contains("http_client_initialized: false"),
+            "{debug_before}"
+        );
+
+        let _client = verifier.http_client().expect("builds pooled client");
+
+        assert!(
+            verifier.http_client.lock().unwrap().is_some(),
+            "verifier should store initialized client"
+        );
+        assert!(
+            clone.http_client.lock().unwrap().is_some(),
+            "clone must observe the same initialized client"
+        );
+        let debug_after = format!("{clone:?}");
+        assert!(
+            debug_after.contains("http_client_initialized: true"),
+            "{debug_after}"
+        );
+    }
+
+    #[cfg(feature = "pccs")]
+    #[test]
+    fn offline_mode_avoids_initializing_http_client() {
+        let verifier = TdxVerifier::new("http://127.0.0.1:1", None, TTL, Duration::ZERO);
+        assert!(verifier.is_offline_forced());
+
+        current_thread_rt().block_on(async {
+            match verifier.fetch_collateral(&[0u8; 16], 0).await {
+                Err(TeeError::CollateralFetch { pccs_url, reason }) => {
+                    assert_eq!(pccs_url, "http://127.0.0.1:1");
+                    assert!(reason.contains("timed out"), "{reason}");
+                }
+                other => panic!("expected CollateralFetch, got {other:?}"),
+            }
+        });
+
+        assert!(
+            verifier.http_client.lock().unwrap().is_none(),
+            "offline fetch must not initialize CollateralClient"
+        );
     }
 }

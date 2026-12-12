@@ -8,8 +8,9 @@
 //! [`CollateralSource::LocalCache`]. A cached entry can therefore never be
 //! reported as a live PCCS fetch (invariant `TEE-03`).
 
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, UNIX_EPOCH};
 
 use dcap_qvl::QuoteCollateralV3;
 use serde::{Deserialize, Serialize};
@@ -28,6 +29,87 @@ const CACHE_FILE_PREFIX: &str = "collateral-";
 
 /// File-name suffix for cache entries.
 const CACHE_FILE_SUFFIX: &str = ".json";
+
+/// Metadata index mapping cache filenames to file stamps and fetch timestamps.
+/// Ignored by [`list_cache_files`] because it does not start with `collateral-`.
+const CACHE_INDEX_FILE: &str = "cache-index.json";
+
+/// Lightweight filesystem fingerprint used to invalidate stale index entries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+struct FileStamp {
+    len: u64,
+    modified_secs: u64,
+    modified_nanos: u32,
+}
+
+/// One indexed collateral cache file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+struct CacheIndexEntry {
+    #[serde(flatten)]
+    stamp: FileStamp,
+    fetched_at_unix_us: u64,
+}
+
+/// On-disk index for fast `load_newest` scans without deserializing every file.
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
+struct CacheIndex {
+    entries: BTreeMap<String, CacheIndexEntry>,
+}
+
+/// Minimal header parsed for unindexed cache files to extract `fetched_at_unix_us`
+/// without deserializing the full `QuoteCollateralV3` payload.
+#[derive(Deserialize)]
+struct CollateralTimestampHeader {
+    fetched_at_unix_us: u64,
+}
+
+/// Internal counters for verifying `load_newest` index behavior in tests.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+struct LoadNewestStats {
+    index_hits: usize,
+    header_reads: usize,
+    full_loads: usize,
+}
+
+fn file_stamp(path: &Path) -> Option<FileStamp> {
+    let meta = std::fs::metadata(path).ok()?;
+    let modified = meta.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
+    Some(FileStamp {
+        len: meta.len(),
+        modified_secs: modified.as_secs(),
+        modified_nanos: modified.subsec_nanos(),
+    })
+}
+
+fn load_index(dir: &Path) -> CacheIndex {
+    let path = dir.join(CACHE_INDEX_FILE);
+    let Ok(raw) = std::fs::read_to_string(&path) else {
+        return CacheIndex::default();
+    };
+    serde_json::from_str(&raw).unwrap_or_default()
+}
+
+/// Persist the metadata index best-effort; errors (e.g. read-only cache
+/// directories) are ignored so reads and saves remain functional.
+fn save_index(dir: &Path, index: &CacheIndex) {
+    let Ok(json) = serde_json::to_string(index) else {
+        return;
+    };
+    let _ = std::fs::write(dir.join(CACHE_INDEX_FILE), json);
+}
+
+fn read_fetched_at_header(path: &Path) -> TeeResult<u64> {
+    let raw = std::fs::read_to_string(path).map_err(|e| TeeError::CacheIo {
+        path: path.to_path_buf(),
+        source: e,
+    })?;
+    let header: CollateralTimestampHeader =
+        serde_json::from_str(&raw).map_err(|e| TeeError::CacheCorrupt {
+            path: path.to_path_buf(),
+            reason: e.to_string(),
+        })?;
+    Ok(header.fetched_at_unix_us)
+}
 
 /// Where a collateral set came from.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -197,6 +279,21 @@ impl CachedCollateral {
             path: path.clone(),
             source: e,
         })?;
+
+        if let (Some(name), Some(stamp)) =
+            (path.file_name().and_then(|n| n.to_str()), file_stamp(&path))
+        {
+            let mut index = load_index(dir);
+            index.entries.insert(
+                name.to_string(),
+                CacheIndexEntry {
+                    stamp,
+                    fetched_at_unix_us: self.fetched_at_unix_us,
+                },
+            );
+            save_index(dir, &index);
+        }
+
         Ok(path)
     }
 }
@@ -268,32 +365,101 @@ pub fn load_by_key(dir: &Path, key: &str) -> TeeResult<Option<CachedCollateral>>
 /// Load the most recently fetched entry in `dir`, or `None` when the directory
 /// holds no usable entry.
 ///
-/// Corrupt entries are skipped; if every entry present is corrupt, the last
+/// Uses `cache-index.json` when file length and modification time match, parses
+/// only a minimal timestamp header for unindexed files, and performs a full
+/// `load_file` parse only on the highest-timestamp candidate (falling back down
+/// the sorted list if corrupt). If every entry present is corrupt, the last
 /// failure is returned as [`TeeError::CacheCorrupt`].
 pub fn load_newest(dir: &Path) -> TeeResult<Option<CachedCollateral>> {
+    load_newest_with_stats(dir).map(|(entry, _)| entry)
+}
+
+fn load_newest_with_stats(dir: &Path) -> TeeResult<(Option<CachedCollateral>, LoadNewestStats)> {
     let files = list_cache_files(dir)?;
-    let mut newest: Option<CachedCollateral> = None;
+    let mut stats = LoadNewestStats::default();
+    if files.is_empty() {
+        return Ok((None, stats));
+    }
+
+    let mut index = load_index(dir);
+    let mut index_dirty = false;
+    let mut present_names = HashSet::with_capacity(files.len());
+    let mut candidates: Vec<(u64, String, PathBuf)> = Vec::with_capacity(files.len());
     let mut last_error: Option<TeeError> = None;
 
     for path in files {
-        match load_file(&path) {
-            Ok(entry) => {
-                let replace = match &newest {
-                    Some(current) => entry.fetched_at_unix_us > current.fetched_at_unix_us,
-                    None => true,
-                };
-                if replace {
-                    newest = Some(entry);
-                }
+        let Some(name) = path.file_name().and_then(|n| n.to_str()).map(str::to_owned) else {
+            continue;
+        };
+        present_names.insert(name.clone());
+
+        let stamp = file_stamp(&path);
+        if let (Some(stamp), Some(indexed)) = (stamp, index.entries.get(&name)) {
+            if indexed.stamp == stamp {
+                stats.index_hits += 1;
+                candidates.push((indexed.fetched_at_unix_us, name, path));
+                continue;
             }
-            Err(e) => last_error = Some(e),
+        }
+
+        stats.header_reads += 1;
+        match read_fetched_at_header(&path) {
+            Ok(fetched_at_unix_us) => {
+                if let Some(stamp) = stamp {
+                    index.entries.insert(
+                        name.clone(),
+                        CacheIndexEntry {
+                            stamp,
+                            fetched_at_unix_us,
+                        },
+                    );
+                    index_dirty = true;
+                }
+                candidates.push((fetched_at_unix_us, name, path));
+            }
+            Err(e) => {
+                if index.entries.remove(&name).is_some() {
+                    index_dirty = true;
+                }
+                last_error = Some(e);
+            }
         }
     }
 
+    let before_prune = index.entries.len();
+    index.entries.retain(|name, _| present_names.contains(name));
+    if index.entries.len() != before_prune {
+        index_dirty = true;
+    }
+
+    // Sort newest first; break ties by ascending path to match list_cache_files order.
+    candidates.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.2.cmp(&b.2)));
+
+    let mut newest: Option<CachedCollateral> = None;
+    for (_, name, path) in candidates {
+        stats.full_loads += 1;
+        match load_file(&path) {
+            Ok(entry) => {
+                newest = Some(entry);
+                break;
+            }
+            Err(e) => {
+                if index.entries.remove(&name).is_some() {
+                    index_dirty = true;
+                }
+                last_error = Some(e);
+            }
+        }
+    }
+
+    if index_dirty {
+        save_index(dir, &index);
+    }
+
     match (newest, last_error) {
-        (Some(entry), _) => Ok(Some(entry)),
+        (Some(entry), _) => Ok((Some(entry), stats)),
         (None, Some(e)) => Err(e),
-        (None, None) => Ok(None),
+        (None, None) => Ok((None, stats)),
     }
 }
 
@@ -576,5 +742,131 @@ mod tests {
             entry.fetched_at_rfc3339().as_deref(),
             Some("2023-11-14T22:13:20+00:00")
         );
+    }
+
+    #[test]
+    fn list_cache_files_ignores_cache_index() {
+        let scratch = Scratch::new("ignore-index");
+        let entry = CachedCollateral::new(
+            collateral_with_tcb_info(TCB_INFO_WITH_FMSPC),
+            1_000_000,
+            pccs("https://pccs.example"),
+        );
+        let saved = entry.save(scratch.path()).unwrap();
+        assert!(scratch.path().join(CACHE_INDEX_FILE).exists());
+
+        let listed = list_cache_files(scratch.path()).unwrap();
+        assert_eq!(listed, vec![saved]);
+    }
+
+    #[test]
+    fn load_newest_uses_index_for_single_full_parse_and_skips_corrupt_entries() {
+        let scratch = Scratch::new("indexed-single-parse");
+
+        // Write 5 distinct valid cache files via save() (which updates cache-index.json).
+        for i in 1..=5u64 {
+            let entry = CachedCollateral::new(
+                collateral_with_tcb_info(&format!(r#"{{"seq":{i}}}"#)),
+                i * 1_000_000,
+                pccs("https://pccs.example"),
+            );
+            entry.save(scratch.path()).unwrap();
+        }
+
+        // Warm index: 5 index hits, 0 header reads, and only 1 full load.
+        let (loaded, stats) = load_newest_with_stats(scratch.path()).unwrap();
+        let loaded = loaded.expect("newest entry present");
+        assert_eq!(loaded.fetched_at_unix_us, 5_000_000);
+        assert!(loaded.is_degraded());
+        assert_eq!(stats.index_hits, 5);
+        assert_eq!(stats.header_reads, 0);
+        assert_eq!(stats.full_loads, 1);
+
+        // Add a corrupt file with a HIGHER fetched_at_unix_us header and a totally unparseable file.
+        std::fs::write(
+            scratch.path().join(format!(
+                "{CACHE_FILE_PREFIX}corrupt-newest{CACHE_FILE_SUFFIX}"
+            )),
+            r#"{"fetched_at_unix_us": 999999999, "collateral": "invalid"}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            scratch
+                .path()
+                .join(format!("{CACHE_FILE_PREFIX}corrupt-raw{CACHE_FILE_SUFFIX}")),
+            "{ not json",
+        )
+        .unwrap();
+
+        // First scan after adding corrupt files: falls back from corrupt-newest to entry 5.
+        let (loaded_after_corrupt, stats_corrupt) = load_newest_with_stats(scratch.path()).unwrap();
+        let loaded_after_corrupt = loaded_after_corrupt.expect("falls back to valid entry");
+        assert_eq!(loaded_after_corrupt.fetched_at_unix_us, 5_000_000);
+        assert_eq!(stats_corrupt.index_hits, 5);
+        assert_eq!(stats_corrupt.header_reads, 2);
+        assert_eq!(stats_corrupt.full_loads, 2);
+    }
+
+    #[test]
+    fn external_file_modification_invalidates_stale_index_entry() {
+        let scratch = Scratch::new("index-invalidate");
+        let entry = CachedCollateral::new(
+            collateral_with_tcb_info(TCB_INFO_WITH_FMSPC),
+            1_000_000,
+            pccs("https://pccs.example"),
+        );
+        let path = entry.save(scratch.path()).unwrap();
+
+        let (first, first_stats) = load_newest_with_stats(scratch.path()).unwrap();
+        assert_eq!(first.unwrap().fetched_at_unix_us, 1_000_000);
+        assert_eq!(first_stats.index_hits, 1);
+        assert_eq!(first_stats.header_reads, 0);
+
+        // Externally overwrite the file with a different payload length and newer timestamp.
+        let mut updated = entry.clone();
+        updated.fetched_at_unix_us = 9_000_000;
+        updated.collateral.pck_crl_issuer_chain = "updated-issuer-chain-longer".into();
+        let json = serde_json::to_string_pretty(&updated).unwrap();
+        std::fs::write(&path, json).unwrap();
+
+        let (second, second_stats) = load_newest_with_stats(scratch.path()).unwrap();
+        assert_eq!(second.unwrap().fetched_at_unix_us, 9_000_000);
+        assert_eq!(second_stats.index_hits, 0);
+        assert_eq!(second_stats.header_reads, 1);
+        assert_eq!(second_stats.full_loads, 1);
+
+        // Next read uses the refreshed index entry.
+        let (third, third_stats) = load_newest_with_stats(scratch.path()).unwrap();
+        assert_eq!(third.unwrap().fetched_at_unix_us, 9_000_000);
+        assert_eq!(third_stats.index_hits, 1);
+        assert_eq!(third_stats.header_reads, 0);
+        assert_eq!(third_stats.full_loads, 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn load_newest_succeeds_in_read_only_directory_without_index() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let scratch = Scratch::new("readonly-dir");
+        let entry = CachedCollateral::new(
+            collateral_with_tcb_info(TCB_INFO_WITH_FMSPC),
+            4_200_000,
+            pccs("https://pccs.example"),
+        );
+        let path = scratch.path().join("collateral-direct.json");
+        std::fs::write(&path, serde_json::to_string_pretty(&entry).unwrap()).unwrap();
+
+        let orig_perms = std::fs::metadata(scratch.path()).unwrap().permissions();
+        std::fs::set_permissions(scratch.path(), std::fs::Permissions::from_mode(0o555)).unwrap();
+
+        let loaded = load_newest(scratch.path());
+
+        // Restore write permission before asserting so Drop can clean up scratch.
+        std::fs::set_permissions(scratch.path(), orig_perms).unwrap();
+
+        let loaded = loaded.unwrap().expect("entry loaded from read-only dir");
+        assert_eq!(loaded.fetched_at_unix_us, 4_200_000);
+        assert!(loaded.is_degraded());
     }
 }

@@ -715,6 +715,194 @@ fn async_acquire_collateral_allows_concurrent_task_progress_on_current_thread_ru
     );
 }
 
+#[cfg(feature = "pccs")]
+#[test]
+fn fetch_collateral_reuses_tcp_connection_across_calls() {
+    use std::io::{Read, Write};
+    use std::net::{TcpListener, TcpStream};
+    use std::sync::atomic::{AtomicBool, AtomicUsize};
+    use std::sync::Arc;
+
+    // Build a synthetic TDX v4 quote whose inner certification data uses
+    // PCK_ID_ENCRYPTED_PPID_2048 (cert_type = 2), so CollateralClient::fetch
+    // immediately sends an HTTP GET to /sgx/certification/v4/pckcert.
+    let quote = Quote {
+        header: header(4, TEE_TYPE_TDX),
+        report: Report::TD10(td_report10([[0u8; 48]; 4], [0u8; 48], [0u8; 64])),
+        auth_data: AuthData::V4(AuthDataV4 {
+            ecdsa_signature: [0u8; 64],
+            ecdsa_attestation_key: [0u8; 64],
+            certification_data: CertificationData {
+                cert_type: 5,
+                body: Data::new(Vec::new()),
+            },
+            qe_report_data: QEReportCertificationData {
+                qe_report: [0u8; 384],
+                qe_report_signature: [0u8; 64],
+                qe_auth_data: Data::new(Vec::new()),
+                certification_data: CertificationData {
+                    cert_type: 2,
+                    // 256-byte encrypted PPID + 16-byte cpusvn + 2-byte pcesvn + 2-byte pceid.
+                    body: Data::new(vec![0u8; 276]),
+                },
+            },
+        }),
+    }
+    .encode();
+
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback listener");
+    let addr = listener.local_addr().expect("listener addr");
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let accepted_connections = Arc::new(AtomicUsize::new(0));
+    let handled_requests = Arc::new(AtomicUsize::new(0));
+
+    let stop_srv = Arc::clone(&stop);
+    let accepted_srv = Arc::clone(&accepted_connections);
+    let handled_srv = Arc::clone(&handled_requests);
+
+    let server = std::thread::spawn(move || {
+        while let Ok((mut stream, _)) = listener.accept() {
+            if stop_srv.load(Ordering::SeqCst) {
+                break;
+            }
+            accepted_srv.fetch_add(1, Ordering::SeqCst);
+            let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+
+            let mut buf = Vec::new();
+            let mut chunk = [0u8; 1024];
+            loop {
+                let mut found_end = buf.windows(4).position(|w| w == b"\r\n\r\n");
+                while found_end.is_none() {
+                    match stream.read(&mut chunk) {
+                        Ok(0) => return,
+                        Ok(n) => {
+                            buf.extend_from_slice(&chunk[..n]);
+                            found_end = buf.windows(4).position(|w| w == b"\r\n\r\n");
+                        }
+                        Err(_) => return,
+                    }
+                }
+                let end = found_end.unwrap() + 4;
+                buf.drain(..end);
+                handled_srv.fetch_add(1, Ordering::SeqCst);
+
+                let response = b"HTTP/1.1 500 Internal Server Error\r\n\
+                                 Content-Length: 0\r\n\
+                                 Connection: keep-alive\r\n\r\n";
+                if stream.write_all(response).is_err() || stream.flush().is_err() {
+                    break;
+                }
+            }
+        }
+    });
+
+    {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("current_thread runtime");
+
+        let verifier =
+            TdxVerifier::new(format!("http://{addr}"), None, TTL, Duration::from_secs(5));
+        let verifier_clone = verifier.clone();
+
+        rt.block_on(async {
+            for v in [&verifier, &verifier_clone] {
+                match v.fetch_collateral(&quote, 1_700_000_000_000_000).await {
+                    Err(TeeError::CollateralFetch { reason, .. }) => {
+                        assert!(reason.contains("HTTP 500"), "{reason}");
+                    }
+                    other => panic!("expected CollateralFetch with HTTP 500, got {other:?}"),
+                }
+            }
+        });
+    }
+
+    stop.store(true, Ordering::SeqCst);
+    let _ = TcpStream::connect(addr);
+    server.join().expect("server thread exited cleanly");
+
+    assert_eq!(
+        handled_requests.load(Ordering::SeqCst),
+        2,
+        "expected both fetch_collateral calls to reach the local HTTP server"
+    );
+    assert_eq!(
+        accepted_connections.load(Ordering::SeqCst),
+        1,
+        "expected pooled CollateralClient to reuse a single TCP connection"
+    );
+}
+
+#[test]
+fn async_acquire_collateral_warm_index_scan_over_200_cached_files() {
+    use std::time::Instant;
+
+    let scratch = Scratch::new("async-warm-index-scan");
+    let now = arkhe_tee::now_unix_us();
+    let padding = "x".repeat(16 * 1024);
+
+    for i in 0..200u64 {
+        let mut coll = collateral_with_tcb_info(TCB_INFO_JSON);
+        coll.pck_crl_issuer_chain = padding.clone();
+        let entry = CachedCollateral::new(
+            coll,
+            now.saturating_sub(200 - i),
+            CollateralSource::Pccs {
+                url: "https://pccs.phala.network".into(),
+            },
+        );
+        let path = scratch.path().join(format!("collateral-entry-{i:04}.json"));
+        let json = serde_json::to_string_pretty(&entry).unwrap();
+        std::fs::write(&path, json).unwrap();
+    }
+
+    let verifier = TdxVerifier::new(
+        "http://127.0.0.1:1",
+        Some(scratch.path().to_path_buf()),
+        TTL,
+        Duration::ZERO,
+    );
+    let quote = td10_quote([[0u8; 48]; 4], [0u8; 48], [0u8; 64]);
+
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("current_thread runtime");
+
+    let (cold_elapsed, warm_elapsed) = rt.block_on(async {
+        let cold_start = Instant::now();
+        let first = verifier
+            .acquire_collateral(&quote)
+            .await
+            .expect("cold fallback succeeds");
+        let cold_elapsed = cold_start.elapsed();
+        assert!(first.degraded);
+        assert_eq!(first.cached.fetched_at_unix_us, now.saturating_sub(1));
+
+        let warm_start = Instant::now();
+        let second = verifier
+            .acquire_collateral(&quote)
+            .await
+            .expect("warm fallback succeeds");
+        let warm_elapsed = warm_start.elapsed();
+        assert!(second.degraded);
+        assert_eq!(second.cached.fetched_at_unix_us, now.saturating_sub(1));
+        assert_eq!(second.collateral(), first.collateral());
+
+        (cold_elapsed, warm_elapsed)
+    });
+
+    eprintln!(
+        "acquire_collateral over 200 cached files: cold={cold_elapsed:?}, warm={warm_elapsed:?}"
+    );
+    assert!(
+        warm_elapsed < cold_elapsed,
+        "expected warm indexed scan ({warm_elapsed:?}) to be faster than cold unindexed scan ({cold_elapsed:?})"
+    );
+}
+
 // ---------------------------------------------------------------------------
 // Provenance binding
 // ---------------------------------------------------------------------------
