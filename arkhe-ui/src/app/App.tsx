@@ -381,9 +381,25 @@ export function App() {
       if (file) {
         void loadOvbFile(file);
       }
+      void loadOvbFile(primaryFile);
     },
     [loadOvbFile],
   );
+
+  const onRestoreDemoBundle = useCallback(() => {
+    const demoBytes = getDemoOvbBytes();
+    setBundleName(DEMO_OVB_FILENAME);
+    setOriginalBundleBytes(demoBytes);
+    setActiveBundleBytes(demoBytes);
+    setIsTampered(false);
+    setOvbError(null);
+    setOvbMultiFileNotice(null);
+    if (wasm.kind === 'ready') {
+      runOvbVerification(wasm.api, demoBytes);
+    } else {
+      setOvbReport(null);
+    }
+  }, [wasm, runOvbVerification]);
 
   const onReverifyBundle = useCallback(() => {
     if (wasm.kind !== 'ready' || ovbVerifying) return;

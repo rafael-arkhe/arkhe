@@ -346,6 +346,9 @@ export interface MessageCatalog {
       readonly tamperFailedError: string;
       readonly tamperButton: string;
       readonly restoreButton: string;
+      readonly restoreDemoButton: string;
+      readonly multiFileNotice: (loadedName: string, ignoredCount: number) => string;
+      readonly errorDetailsAriaLabel: string;
       readonly metadataTitle: string;
       readonly metadataBundleId: string;
       readonly metadataAlgorithm: string;
@@ -462,6 +465,14 @@ export interface MessageCatalog {
       readonly invalidSignature: ErrorMessageEntry;
       readonly invalidInclusion: ErrorMessageEntry;
       readonly insufficientQuorum: ErrorMessageEntry;
+      readonly unknown: ErrorMessageEntry;
+    };
+    readonly ovb: {
+      readonly fileEmpty: ErrorMessageEntry;
+      readonly fileTooLarge: ErrorMessageEntry;
+      readonly invalidArchive: ErrorMessageEntry;
+      readonly readFailed: ErrorMessageEntry;
+      readonly tamperFailed: ErrorMessageEntry;
       readonly unknown: ErrorMessageEntry;
     };
     readonly gguf: {

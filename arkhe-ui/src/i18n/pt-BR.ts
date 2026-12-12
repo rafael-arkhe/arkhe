@@ -354,6 +354,14 @@ export const PT_BR: MessageCatalog = {
       tamperFailedError: 'Não foi possível adulterar o recibo alvo neste pacote.',
       tamperButton: 'Simular alteração de 1 byte',
       restoreButton: 'Restaurar pacote original',
+      restoreDemoButton: 'Restaurar pacote de demonstração',
+      multiFileNotice: (loadedName: string, ignoredCount: number) =>
+        `${loadedName} carregado. ${
+          ignoredCount === 1
+            ? '1 arquivo extra foi ignorado'
+            : `${ignoredCount} arquivos extras foram ignorados`
+        } porque apenas um pacote .ovb pode ser verificado por vez.`,
+      errorDetailsAriaLabel: 'Detalhes técnicos — verificação .ovb',
       metadataTitle: 'Metadados Criptográficos',
       metadataBundleId: 'Identificador do pacote',
       metadataAlgorithm: 'Algoritmo',
@@ -517,6 +525,32 @@ export const PT_BR: MessageCatalog = {
       unknown: {
         summary: 'A verificação da atestação não pôde ser concluída.',
         hint: 'Verifique os dados inseridos ou consulte os detalhes técnicos abaixo.',
+      },
+    },
+    ovb: {
+      fileEmpty: {
+        summary: 'O arquivo .ovb selecionado está vazio.',
+        hint: 'Selecione um arquivo .ovb ou .zip não vazio (máx. 32 MB) ou restaure o pacote de demonstração para testar a verificação.',
+      },
+      fileTooLarge: {
+        summary: 'O arquivo .ovb selecionado excede o limite de 32 MB.',
+        hint: 'Escolha um arquivo .ovb ou .zip menor (até 32 MB) ou restaure o pacote de demonstração para testar a verificação.',
+      },
+      invalidArchive: {
+        summary: 'O arquivo enviado não é um pacote .ovb válido.',
+        hint: 'Confirme que o arquivo é um pacote .ovb ou .zip não modificado (máx. 32 MB) ou restaure o pacote de demonstração para testar a verificação.',
+      },
+      readFailed: {
+        summary: 'Não foi possível ler o arquivo .ovb selecionado.',
+        hint: 'Verifique as permissões de leitura do arquivo e tente carregá-lo novamente, ou restaure o pacote de demonstração.',
+      },
+      tamperFailed: {
+        summary: 'Não foi possível simular a adulteração neste pacote .ovb.',
+        hint: 'Verifique se o pacote contém recibos AFiR válidos ou restaure o pacote de demonstração para testar a detecção de adulteração.',
+      },
+      unknown: {
+        summary: 'Não foi possível verificar o pacote .ovb.',
+        hint: 'Consulte os detalhes técnicos abaixo, carregue outro arquivo .ovb ou restaure o pacote de demonstração.',
       },
     },
     gguf: {
