@@ -264,6 +264,8 @@ export interface MessageCatalog {
       readonly navAriaLabel: string;
       readonly topbarShieldTitle: string;
       readonly navVerifier: string;
+      readonly navTamperLab: string;
+      readonly navLegacyJson: string;
       readonly navSwitchMode: string;
       readonly title: string;
       readonly subtitle: string;
@@ -275,6 +277,9 @@ export interface MessageCatalog {
       readonly switchToOvb: string;
       readonly bundleCardTitle: string;
       readonly bundleFormatTag: string;
+      readonly sampleBadge: string;
+      readonly sampleNotice: (bundleName: string) => string;
+      readonly sampleUploadButton: string;
       readonly dropHint: string;
       readonly receiptsUnit: string;
       readonly reverifyButton: string;
@@ -298,7 +303,10 @@ export interface MessageCatalog {
       readonly phaseRejected: string;
       readonly phaseAfirReceipts: (receiptCount: number) => string;
       readonly tamperTitle: string;
-      readonly tamperDescription: string;
+      readonly tamperDescription: (receiptNumber: string) => string;
+      readonly tamperReceiptSelectLabel: string;
+      readonly tamperEmptyReceipts: string;
+      readonly tamperLabBundleSummaryLabel: string;
       readonly tamperReceiptLabel: (receiptNumber: string) => string;
       readonly tamperByteAltered: string;
       readonly tamperFailedError: string;
@@ -308,6 +316,9 @@ export interface MessageCatalog {
       readonly metadataBundleId: string;
       readonly metadataAlgorithm: string;
       readonly metadataMmrRoot: string;
+      readonly metadataReceipts: string;
+      readonly metadataReceiptsVerified: (count: number) => string;
+      readonly openTamperLabLink: string;
       readonly invalidFileError: string;
       readonly legacySubtitle: string;
     };
