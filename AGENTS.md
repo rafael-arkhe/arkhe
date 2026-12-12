@@ -19,11 +19,23 @@ python3 tools/scripts/check_ptbr_hygiene.py
 
 Workflows de CI: `.github/workflows/docs-hygiene.yml` e hook local `ptbr-hygiene` em `.pre-commit-config.yaml`.
 
+## Guarda de Permissões Mínimas em Workflows (`.github/workflows/`)
+
+Todos os workflows do GitHub Actions devem declarar `permissions: { contents: read }` no nível superior e restringir escopos de escrita (`contents: write`, `packages: write`, `pages: write`, `id-token: write`, etc.) apenas a jobs dedicados que não executam em `pull_request`.
+
+Execute o validador localmente após editar qualquer arquivo em `.github/workflows/`:
+
+```bash
+python3 tools/scripts/workflow_permissions_guard.py
+```
+
+Workflows de CI: `.github/workflows/workflow-permissions-guard.yml` (chamador) e `.github/workflows/reusable-workflow-permissions-guard.yml` (reutilizável centralizado).
+
 ## Workspaces Rust (`safe-core-monorepo` e `arkhe-monorepo`)
 
 Ambos os workspaces Rust definem regras compartilhadas de formatação em `rustfmt.toml` e políticas de lint via `[workspace.lints]` no `Cargo.toml` raiz (herdadas por todos os membros via `[lints] workspace = true`).
 
-O workflow do GitHub Actions `.github/workflows/rust-lint-format.yml` exige formatação e verificações do Clippy em todo pull request e push para `main`. O workflow `.github/workflows/safe-core-monorepo.yml` compila e testa com avisos estritos do compilador (`RUSTFLAGS="-D warnings"`).
+O workflow do GitHub Actions `.github/workflows/rust-lint-format.yml` exige formatação e verificações do Clippy em todo pull request e push para `main`, além de executar `cargo test --workspace --no-fail-fast` em `arkhe-monorepo`. O workflow `.github/workflows/safe-core-monorepo.yml` compila e testa com avisos estritos do compilador (`RUSTFLAGS="-D warnings"`).
 
 ### Comandos Locais de Lint, Formatação e Testes
 
@@ -43,7 +55,7 @@ RUSTFLAGS="-D warnings" cargo test --workspace --no-fail-fast
 cd arkhe-monorepo
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
-cargo test -p arkhe-vss -p arkhe-pacts -p arkhe-stark -p arkhe-crypto
+cargo test --workspace --no-fail-fast
 ```
 
 ### `git blame` para Commits de Formatação de Baseline
@@ -106,6 +118,25 @@ npm run format
 ```
 
 Nota: `npm run typecheck` valida tanto `arkhe-ui/tsconfig.json` quanto `arkhe-ui/tsconfig.node.json`. A verificação de `tsconfig.json` exige o artefato `pkg-web` de `arkhe-verify-wasm` compilado a partir de `safe-core-monorepo` via `npm run build:wasm` (veja `.github/workflows/arkhe-ui-ci.yml`).
+
+### Testes Rust do Tauri (`arkhe-ui/src-tauri`)
+
+O job `tauri-tests` em `.github/workflows/arkhe-ui-ci.yml` executa a suíte de testes Rust do casco Tauri. No Linux, instale primeiro as dependências nativas do Tauri (`libwebkit2gtk-4.1-dev`, `libgtk-3-dev`, `libayatana-appindicator3-dev`, `librsvg2-dev` e `patchelf`):
+
+```bash
+cd arkhe-ui/src-tauri
+cargo test
+```
+
+## Contratos Solidity (`arkhe-allo`)
+
+Workflow de CI: `.github/workflows/arkhe-allo.yml` (acionado em alterações de `arkhe-allo/**`). Requer Foundry (`forge`) e os contratos OpenZeppelin 5.x em `arkhe-allo/lib/@openzeppelin/contracts` (mapeados em `arkhe-allo/foundry.toml`):
+
+```bash
+cd arkhe-allo
+forge build
+forge test -vvv
+```
 
 ## Guardrails de Python (`arkhe-test/`, `tools/scripts/`)
 
@@ -308,7 +339,9 @@ python -m pytest
 
 ### 9. Testes Python Raiz (`root-python`)
 
-Workflow de CI: `.github/workflows/root-python-tests.yml` (dependências centrais de `pyproject.toml`; suítes opcionais de ML rodam em modo *fail-closed* no job `optional-ml-tests` e bloqueiam o `ci-gate` em erros de asserção ou coleta, aceitando apenas o código de saída `0` ou `5` quando todos os testes são pulados via `pytest.importorskip`).
+Workflow de CI: `.github/workflows/root-python-tests.yml` (dependências centrais de `pyproject.toml`).
+
+Verificação rápida bloqueante em pull requests (`core-tests`):
 
 ```bash
 pip install "numpy>=1.24" "pyyaml>=6.0" pytest
@@ -329,7 +362,7 @@ python -m pytest \
   tests/test_vector_theosis_1091_1.py
 ```
 
-Suítes opcionais de ML (*fail-closed*; código de saída `5` indica que todos os testes da suíte foram pulados por ausência de dependência opcional):
+Verificação completa agendada / `main` (`optional-ml-tests`, em modo *fail-closed* em `push` para `main`, `schedule` noturno e `workflow_dispatch`; código de saída `5` indica que todos os testes da suíte foram pulados via `pytest.importorskip`):
 
 ```bash
 for suite in \
@@ -345,4 +378,29 @@ for suite in \
     exit "$rc"
   fi
 done
+```
+
+### 10. Interface Web (`arkhe-ui`)
+
+Workflow de CI: `.github/workflows/arkhe-ui-ci.yml`.
+
+Verificação rápida bloqueante em pull requests (`verify`):
+
+```bash
+cd arkhe-ui
+npm ci
+npm run lint
+npm run format:check
+npm run build:wasm
+npm run typecheck
+npx vitest run --coverage
+npm run build-storybook
+npx playwright test
+```
+
+Verificação visual dedicada (`chromatic`, executada após `verify`, pula sem erro quando `CHROMATIC_TOKEN` não está definido e falha fechado quando presente):
+
+```bash
+cd arkhe-ui
+CHROMATIC_PROJECT_TOKEN="$CHROMATIC_TOKEN" npx chromatic
 ```

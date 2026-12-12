@@ -98,6 +98,13 @@ def main() -> int:
             print(f"  - {wf}  (move to root .github/workflows/ or remove)")
         return 1
 
+    workflow_hygiene = subprocess.run(
+        [sys.executable, str(ROOT / "tools/scripts/check_workflow_hygiene.py")],
+        cwd=ROOT,
+    )
+    if workflow_hygiene.returncode != 0:
+        return workflow_hygiene.returncode
+
     members = declared_members(ROOT / MANIFEST)
     committed = committed_member_dirs(ROOT)
     missing = {m for m in members if m not in committed}
