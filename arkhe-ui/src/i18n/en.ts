@@ -472,6 +472,13 @@ export const EN: MessageCatalog = {
         totalChecks: number,
       ) =>
         `Policy violation · ${passedPhases}/${totalPhases} phases (${passedChecks}/${totalChecks} checks)`,
+      verdictUntrustedSigner: (
+        passedPhases: number,
+        totalPhases: number,
+        passedChecks: number,
+        totalChecks: number,
+      ) =>
+        `Untrusted signer · ${passedPhases}/${totalPhases} phases (${passedChecks}/${totalChecks} checks)`,
       verdicts: {
         verified: {
           title: 'Bundle verified',
@@ -482,6 +489,11 @@ export const EN: MessageCatalog = {
           title: 'Invalid file format (not tampering)',
           description:
             'This file could not be read as a valid .ovb archive. Check that the download completed and try loading the file again.',
+        },
+        untrusted_signer: {
+          title: 'Untrusted signer (no authorized trust root)',
+          description:
+            'Internal integrity checks passed, but the ML-DSA-65 signing key is not authorized by any active trust root. Configure a trusted root before trusting this bundle.',
         },
         policy_violation: {
           title: 'Execution policy violation',

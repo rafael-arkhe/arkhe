@@ -1325,7 +1325,7 @@ export function DesktopApp() {
 
                 {verifyMode === 'ovb' && (
                   <div id="panel-ovb" role="tabpanel" aria-labelledby="tab-ovb">
-                    <OvbVerifierPanel wasm={wasm} />
+                    <OvbVerifierPanel wasm={wasm} trustRootJson={trustRootJson} />
                   </div>
                 )}
               </>

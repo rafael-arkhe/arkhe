@@ -15,6 +15,7 @@ import {
   validate_trust_root,
   verify_attestation,
   verify_ovb_bundle,
+  verify_ovb_bundle_with_trust_root,
 } from '../../../safe-core-monorepo/crates/arkhe-verify-wasm/pkg-web/arkhe_verify_wasm.js';
 import {
   type AttestationReport,
@@ -53,7 +54,7 @@ export interface SyncVerifyApi {
   validateTrustRoot(trustRootJson: string): TrustRootValidation;
 
   /** Verifica um pacote `.ovb` (ZIP v2) através das 10 fases canónicas. */
-  verifyOvbBundle(bundleBytes: Uint8Array): OvbVerificationReport;
+  verifyOvbBundle(bundleBytes: Uint8Array, trustRootJson?: string): OvbVerificationReport;
 
   /** Altera deterministicamente 1 byte no recibo indicado de um pacote `.ovb`. */
   tamperOvbReceiptByte(bundleBytes: Uint8Array, receiptIndex: number): Uint8Array;
@@ -65,7 +66,7 @@ export interface VerifyApi {
   verifyAttestation(attestationJson: string, trustRootJson: string): Promise<AttestationReport>;
 
   /** Verifica um pacote `.ovb` (ZIP v2) fora da thread principal. */
-  verifyOvbBundle(bundleBytes: Uint8Array): Promise<OvbVerificationReport>;
+  verifyOvbBundle(bundleBytes: Uint8Array, trustRootJson?: string): Promise<OvbVerificationReport>;
 
   /** Altera 1 byte num recibo `.ovb` em memória fora da thread principal. */
   tamperOvbReceiptByte(bundleBytes: Uint8Array, receiptIndex: number): Promise<Uint8Array>;
@@ -104,7 +105,14 @@ function syncApi(): SyncVerifyApi {
       parseReport(verify_attestation(attestationJson, trustRootJson)),
     validateTrustRoot: (trustRootJson) =>
       parseTrustRootValidation(validate_trust_root(trustRootJson)),
-    verifyOvbBundle: (bundleBytes) => parseOvbReport(verify_ovb_bundle(bundleBytes)),
+    verifyOvbBundle: (bundleBytes, trustRootJson) => {
+      const trimmed = trustRootJson?.trim() ?? '';
+      return parseOvbReport(
+        trimmed.length > 0
+          ? verify_ovb_bundle_with_trust_root(bundleBytes, trimmed)
+          : verify_ovb_bundle(bundleBytes),
+      );
+    },
     tamperOvbReceiptByte: (bundleBytes, receiptIndex) =>
       tamper_ovb_receipt_byte(bundleBytes, receiptIndex),
   };
@@ -221,10 +229,15 @@ export function createWorkerVerifyApi(
                 (resolve, reject) => ({ kind: 'attestation', resolve, reject }),
                 (id) => ({ type: 'verify', id, attestationJson, trustRootJson }),
               ),
-            verifyOvbBundle: (bundleBytes) =>
+            verifyOvbBundle: (bundleBytes, trustRootJson) =>
               sendRequest<OvbVerificationReport>(
                 (resolve, reject) => ({ kind: 'ovb', resolve, reject }),
-                (id) => ({ type: 'verify-ovb', id, bundleBytes }),
+                (id) => ({
+                  type: 'verify-ovb',
+                  id,
+                  bundleBytes,
+                  ...(trustRootJson !== undefined ? { trustRootJson } : {}),
+                }),
               ),
             tamperOvbReceiptByte: (bundleBytes, receiptIndex) =>
               sendRequest<Uint8Array>(

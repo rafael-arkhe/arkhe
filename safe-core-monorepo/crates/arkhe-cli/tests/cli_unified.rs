@@ -8,6 +8,9 @@
 use std::fs;
 use std::process::Command;
 
+use arkhe_verify::encoding::encode_hex;
+use arkhe_verify::{LocalMlDsa65Signer, OvbSigner};
+
 fn arkhe_bin() -> &'static str {
     env!("CARGO_BIN_EXE_arkhe")
 }
@@ -105,14 +108,37 @@ fn verify_namespace_works_offline_and_localizes_info() {
     assert!(export.status.success());
     assert!(String::from_utf8_lossy(&export.stdout).contains("Exported .ovb bundle"));
 
-    let verify = Command::new(arkhe_bin())
+    let verify_unanchored = Command::new(arkhe_bin())
         .args(["verify", "ovb", ovb.to_str().unwrap(), "--json"])
+        .output()
+        .expect("run unanchored arkhe verify ovb");
+    assert_eq!(verify_unanchored.status.code(), Some(1));
+    let unanchored_parsed: serde_json::Value =
+        serde_json::from_slice(&verify_unanchored.stdout).expect("parse unanchored json");
+    assert_eq!(unanchored_parsed["ok"], false);
+    assert_eq!(unanchored_parsed["verdict_kind"], "untrusted_signer");
+
+    let trust_root_path = dir.path().join("unified-trust-root.json");
+    let demo_pk = LocalMlDsa65Signer::from_demo_seed(2026).public_key_bytes();
+    fs::write(&trust_root_path, format!("[\"{}\"]", encode_hex(&demo_pk)))
+        .expect("write trust root");
+
+    let verify = Command::new(arkhe_bin())
+        .args([
+            "verify",
+            "ovb",
+            ovb.to_str().unwrap(),
+            "--trust-root",
+            trust_root_path.to_str().unwrap(),
+            "--json",
+        ])
         .output()
         .expect("run arkhe verify ovb");
     assert_eq!(verify.status.code(), Some(0));
     let parsed: serde_json::Value =
         serde_json::from_slice(&verify.stdout).expect("parse verify ovb json");
     assert_eq!(parsed["ok"], true);
+    assert_eq!(parsed["verdict_kind"], "verified");
 }
 
 #[cfg(unix)]

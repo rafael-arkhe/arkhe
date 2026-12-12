@@ -136,6 +136,9 @@ pub enum OvbVerdictKind {
     IntegrityViolation,
     /// Pinned runtime digest or execution policy failed (phases 6–7).
     PolicyViolation,
+    /// Bundle structure, policy, and self-consistency checks passed, but signer
+    /// key is not authorized by a trust root (check `3.6` failed).
+    UntrustedSigner,
 }
 
 /// Full structured report returned by [`verify_ovb_bundle_inner`].
@@ -172,11 +175,24 @@ fn derive_verdict_kind(ok: bool, phases: &[OvbPhaseReport]) -> OvbVerdictKind {
         |numbers: &[u8]| phases.iter().any(|p| !p.ok && numbers.contains(&p.number));
 
     if has_failed_in(&[1, 2]) {
-        OvbVerdictKind::InvalidFormat
-    } else if has_failed_in(&[3, 4, 5, 8, 9]) {
+        return OvbVerdictKind::InvalidFormat;
+    }
+
+    let phase3_has_non_trust_failure = phases.iter().any(|p| {
+        p.number == 3
+            && !p.ok
+            && (p.checks.is_empty() || p.checks.iter().any(|c| !c.ok && c.id != "3.6"))
+    });
+    let phase3_has_trust_failure = phases
+        .iter()
+        .any(|p| p.number == 3 && p.checks.iter().any(|c| !c.ok && c.id == "3.6"));
+
+    if phase3_has_non_trust_failure || has_failed_in(&[4, 5, 8, 9]) {
         OvbVerdictKind::IntegrityViolation
     } else if has_failed_in(&[6, 7]) {
         OvbVerdictKind::PolicyViolation
+    } else if phase3_has_trust_failure {
+        OvbVerdictKind::UntrustedSigner
     } else {
         OvbVerdictKind::IntegrityViolation
     }
@@ -793,7 +809,7 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
     let phase2 = p2.finish();
 
     // -----------------------------------------------------------------------
-    // Phase 3: Assinatura ML-DSA-65 (5 checks)
+    // Phase 3: Assinatura ML-DSA-65 (6 checks)
     // -----------------------------------------------------------------------
     let mut p3 = PhaseBuilder::new(3, "mldsa65_signature", "3. Assinatura ML-DSA-65");
     let sig_bytes = entries.get("manifest.sig").map(Vec::as_slice);
@@ -870,23 +886,36 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
         },
     );
 
-    if let Some(tr) = trust_root {
-        let signer_trusted = parsed_manifest
-            .as_ref()
-            .is_some_and(|m| tr.contains_ml_dsa_65(&m.signer_public_key));
-        p3.push(
-            "3.6",
-            "Chave pública ML-DSA-65 autorizada no trust root",
-            signer_trusted,
-            if signer_trusted {
-                None
-            } else {
+    match trust_root {
+        Some(tr) => {
+            let signer_trusted = parsed_manifest
+                .as_ref()
+                .is_some_and(|m| tr.contains_ml_dsa_65(&m.signer_public_key));
+            p3.push(
+                "3.6",
+                "Chave pública ML-DSA-65 autorizada no trust root",
+                signer_trusted,
+                if signer_trusted {
+                    None
+                } else {
+                    Some(
+                        "signatário não confiável: chave pública ML-DSA-65 ausente do trust root"
+                            .to_string(),
+                    )
+                },
+            );
+        }
+        None => {
+            p3.push(
+                "3.6",
+                "Chave pública ML-DSA-65 autorizada no trust root",
+                false,
                 Some(
-                    "signatário não confiável: chave pública ML-DSA-65 ausente do trust root"
+                    "signatário não confiável: nenhum trust root fornecido para autorizar a chave pública ML-DSA-65"
                         .to_string(),
-                )
-            },
-        );
+                ),
+            );
+        }
     }
     let phase3 = p3.finish();
 
@@ -2364,16 +2393,43 @@ mod tests {
     use super::*;
 
     #[test]
-    fn valid_12_receipt_ovb_passes_all_10_phases_and_44_checks() {
+    fn valid_12_receipt_ovb_passes_all_10_phases_and_45_checks_with_trust_root() {
         let bundle = build_demo_ovb_bundle(12, 2026).expect("build demo bundle");
-        let report = verify_ovb_bundle_inner(&bundle);
+        let (demo_pk, _) = deterministic_mldsa65_keypair(2026);
+        let tr_demo =
+            TrustRoot::parse(&format!("[\"{}\"]", encode_hex(&demo_pk))).expect("parse demo root");
+
+        // Without trust root: fails closed on check 3.6 with UntrustedSigner verdict.
+        let unanchored = verify_ovb_bundle_inner(&bundle);
+        assert!(!unanchored.ok);
+        assert_eq!(unanchored.verdict_kind, OvbVerdictKind::UntrustedSigner);
+        assert_eq!(unanchored.passed_phases, 8);
+        assert_eq!(unanchored.total_phases, 10);
+        assert_eq!(unanchored.passed_checks, 42);
+        assert_eq!(unanchored.total_checks, 45);
+        assert!(!unanchored.phases[2].ok);
+        assert!(!unanchored.phases[2].checks[5].ok);
+        assert_eq!(unanchored.phases[2].checks[5].id, "3.6");
+        assert!(unanchored.phases[2].checks[5]
+            .detail
+            .as_deref()
+            .unwrap_or("")
+            .contains("nenhum trust root fornecido"));
+        assert!(unanchored
+            .error
+            .as_deref()
+            .unwrap_or("")
+            .contains("trust root"));
+
+        // With matching trust root: passes all 10 phases and 45 checks.
+        let report = verify_ovb_bundle_with_trust_root_inner(&bundle, Some(&tr_demo));
 
         assert!(report.ok, "unexpected failure: {:?}", report.error);
         assert_eq!(report.verdict_kind, OvbVerdictKind::Verified);
         assert_eq!(report.passed_phases, 10);
         assert_eq!(report.total_phases, 10);
-        assert_eq!(report.passed_checks, 44);
-        assert_eq!(report.total_checks, 44);
+        assert_eq!(report.passed_checks, 45);
+        assert_eq!(report.total_checks, 45);
         assert_eq!(report.phases[4].label, "5. Integridade de arquivos");
         assert_eq!(report.receipts.len(), 12);
         assert!(report.receipts.iter().all(|r| r.ok));
@@ -2386,8 +2442,11 @@ mod tests {
     #[test]
     fn tampering_receipt_4_fails_file_integrity_receipts_and_mmr() {
         let bundle = build_demo_ovb_bundle(12, 2026).expect("build demo bundle");
+        let (demo_pk, _) = deterministic_mldsa65_keypair(2026);
+        let tr_demo =
+            TrustRoot::parse(&format!("[\"{}\"]", encode_hex(&demo_pk))).expect("parse demo root");
         let tampered = tamper_ovb_receipt_byte_inner(&bundle, 3).expect("tamper receipt #04");
-        let report = verify_ovb_bundle_inner(&tampered);
+        let report = verify_ovb_bundle_with_trust_root_inner(&tampered, Some(&tr_demo));
 
         assert!(!report.ok);
         assert_eq!(report.verdict_kind, OvbVerdictKind::IntegrityViolation);
@@ -2410,6 +2469,14 @@ mod tests {
             .as_deref()
             .unwrap_or("")
             .contains("receipts/04.cbor"));
+
+        // Even without a trust root, a tampered bundle reports IntegrityViolation (not UntrustedSigner).
+        let tampered_no_tr = verify_ovb_bundle_inner(&tampered);
+        assert!(!tampered_no_tr.ok);
+        assert_eq!(
+            tampered_no_tr.verdict_kind,
+            OvbVerdictKind::IntegrityViolation
+        );
     }
 
     #[test]
@@ -2424,8 +2491,9 @@ mod tests {
 
     #[test]
     fn pack_ovb_bundle_inner_produces_verified_bundle_and_enforces_limits() {
-        let (_, sk) = deterministic_mldsa65_keypair(99);
+        let (pk, sk) = deterministic_mldsa65_keypair(99);
         let sk_bytes = sk.to_bytes();
+        let tr = TrustRoot::parse(&format!("[\"{}\"]", encode_hex(&pk))).expect("parse trust root");
 
         let policy_cbor = encode_canonical(&CborValue::Map(vec![
             (CborValue::Text("max_receipts".into()), CborValue::Uint(256)),
@@ -2455,11 +2523,17 @@ mod tests {
 
         let packed = pack_ovb_bundle_inner(&sk_bytes, &receipts, &policy_cbor, &wasm_bytes)
             .expect("pack valid bundle");
-        let report = verify_ovb_bundle_inner(&packed);
+        let report = verify_ovb_bundle_with_trust_root_inner(&packed, Some(&tr));
         assert!(report.ok, "unexpected failure: {:?}", report.error);
+        assert_eq!(report.verdict_kind, OvbVerdictKind::Verified);
         assert_eq!(report.passed_phases, 10);
         assert_eq!(report.total_phases, 10);
         assert_eq!(report.receipts.len(), 2);
+
+        // Unanchored verification fails closed with UntrustedSigner.
+        let unanchored = verify_ovb_bundle_inner(&packed);
+        assert!(!unanchored.ok);
+        assert_eq!(unanchored.verdict_kind, OvbVerdictKind::UntrustedSigner);
 
         // Wrong signing key length rejected
         assert!(matches!(
@@ -2510,14 +2584,18 @@ mod tests {
         })
         .expect("build custom bundle");
 
-        // Without trust root -> passes all 10 phases.
+        // Without trust root -> fails closed on check 3.6 with UntrustedSigner verdict.
         let report_no_tr = verify_ovb_bundle_inner(&bundle);
-        assert!(
-            report_no_tr.ok,
-            "unexpected error: {:?}",
-            report_no_tr.error
-        );
-        assert_eq!(report_no_tr.passed_phases, 10);
+        assert!(!report_no_tr.ok);
+        assert_eq!(report_no_tr.verdict_kind, OvbVerdictKind::UntrustedSigner);
+        assert!(!report_no_tr.phases[2].ok);
+        assert_eq!(report_no_tr.phases[2].total_checks, 6);
+        assert!(!report_no_tr.phases[2].checks[5].ok);
+        assert!(report_no_tr.phases[2]
+            .error
+            .as_deref()
+            .unwrap_or("")
+            .contains("nenhum trust root fornecido"));
 
         // With matching ML-DSA-65 trust root -> passes all 10 phases including check 3.6.
         let tr_trusted = TrustRoot::parse(&format!("[\"{}\"]", encode_hex(&pk_trusted)))
@@ -2528,6 +2606,7 @@ mod tests {
             "unexpected error: {:?}",
             report_trusted.error
         );
+        assert_eq!(report_trusted.verdict_kind, OvbVerdictKind::Verified);
         assert_eq!(report_trusted.passed_phases, 10);
         assert_eq!(report_trusted.phases[2].total_checks, 6);
 
@@ -2536,6 +2615,10 @@ mod tests {
             .expect("parse other root");
         let report_untrusted = verify_ovb_bundle_with_trust_root_inner(&bundle, Some(&tr_other));
         assert!(!report_untrusted.ok);
+        assert_eq!(
+            report_untrusted.verdict_kind,
+            OvbVerdictKind::UntrustedSigner
+        );
         assert!(!report_untrusted.phases[2].ok);
         assert!(!report_untrusted.phases[9].ok);
         assert!(report_untrusted.phases[2]
@@ -2548,6 +2631,7 @@ mod tests {
         let tr_empty = TrustRoot::default();
         let report_empty = verify_ovb_bundle_with_trust_root_inner(&bundle, Some(&tr_empty));
         assert!(!report_empty.ok);
+        assert_eq!(report_empty.verdict_kind, OvbVerdictKind::UntrustedSigner);
         assert!(!report_empty.phases[2].ok);
     }
 
@@ -2673,7 +2757,10 @@ mod tests {
     #[test]
     fn missing_manifest_file_entry_still_hashes_receipt_on_demand_in_phase8() {
         let bundle = build_demo_ovb_bundle(3, 2026).expect("build demo bundle");
-        let baseline = verify_ovb_bundle_inner(&bundle);
+        let (demo_pk, _) = deterministic_mldsa65_keypair(2026);
+        let tr_demo =
+            TrustRoot::parse(&format!("[\"{}\"]", encode_hex(&demo_pk))).expect("parse demo root");
+        let baseline = verify_ovb_bundle_with_trust_root_inner(&bundle, Some(&tr_demo));
         assert!(baseline.ok);
         let expected_receipt_02_hex = baseline.receipts[1].blake3_hex.clone();
 
