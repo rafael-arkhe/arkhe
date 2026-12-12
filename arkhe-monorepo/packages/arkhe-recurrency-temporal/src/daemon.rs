@@ -218,6 +218,8 @@ mod tests {
             delta: vec![0.5; 8],
             latency_ms,
             integrity,
+            capture_timestamp_ns: None,
+            sensor_timestamps_ns: std::collections::BTreeMap::new(),
         }
     }
 

@@ -3,7 +3,9 @@
 
 use crate::graph::TypedGraph;
 use arkhe_core::ArkheHash;
-use arkhe_evidence::{EvidenceChain, EvidenceRecord, GENESIS_HASH};
+#[cfg(test)]
+use arkhe_evidence::EvidenceChain;
+use arkhe_evidence::{EvidenceRecord, GENESIS_HASH};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -166,6 +168,7 @@ pub enum ProvenanceError {
 /// node count always equals record count.
 ///
 /// ```no_run
+/// # #[cfg(feature = "test-in-process-chain")]
 /// # async fn example() {
 /// use arkhe_evidence::EvidenceChain;
 /// use arkhe_geometric_verifier::provenance_graph::build_from_chain;
@@ -179,6 +182,7 @@ pub enum ProvenanceError {
 /// assert_eq!(graph.edges().len(), 1);
 /// # }
 /// ```
+#[cfg(test)]
 pub async fn build_from_chain(
     chain: &EvidenceChain,
 ) -> Result<TypedGraph<ProvenanceNode, ProvenanceEdge>, ProvenanceError> {

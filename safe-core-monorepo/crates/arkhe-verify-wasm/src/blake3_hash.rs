@@ -50,7 +50,8 @@ pub fn verify_blake3_digest(
 
 /// Verifies that `BLAKE3(data)` matches `expected_hex` in constant time.
 pub fn verify_blake3_inner(data: &[u8], expected_hex: &str) -> Result<(), VerifyError> {
-    verify_blake3_digest(&blake3_bytes(data), expected_hex)
+    let actual = blake3_bytes(data);
+    verify_blake3_digest(&actual, expected_hex)
 }
 
 #[cfg(test)]

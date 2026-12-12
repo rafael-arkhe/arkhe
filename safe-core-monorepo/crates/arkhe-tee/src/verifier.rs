@@ -454,6 +454,30 @@ impl TdxVerifier {
         Ok(verification)
     }
 
+    /// Strict production verification: runs [`Self::verify_async`] and fails
+    /// closed whenever the collateral decision was degraded (`degraded == true`)
+    /// or expired (`CollateralValidity::StaleCache`).
+    pub async fn verify_async_strict(&self, raw_quote: &[u8]) -> TeeResult<QuoteVerification> {
+        let verification = self.verify_async(raw_quote).await?;
+        enforce_strict_collateral(verification)
+    }
+
+    /// Strict production verification with `report_data` claim binding.
+    pub async fn verify_async_strict_with_claim(
+        &self,
+        raw_quote: &[u8],
+        payload: &[u8],
+    ) -> TeeResult<QuoteVerification> {
+        let verification = self.verify_async_strict(raw_quote).await?;
+        if !verification.report_data_matches(payload) {
+            return Err(TeeError::ReportDataMismatch {
+                expected: ReportData64::from(derive_report_data(payload)).to_hex(),
+                observed: verification.report_data.to_hex(),
+            });
+        }
+        Ok(verification)
+    }
+
     /// Synchronous [`Self::verify_async`], driven by a private current-thread
     /// Tokio runtime.
     ///
@@ -483,6 +507,38 @@ impl TdxVerifier {
             .map_err(|e| TeeError::internal(format!("could not start a tokio runtime: {e}")))?;
         Ok(runtime.block_on(future))
     }
+}
+
+/// Enforces the strict production collateral policy on a [`QuoteVerification`],
+/// failing closed whenever `degraded == true` or
+/// `collateral_validity == CollateralValidity::StaleCache`.
+pub fn enforce_strict_collateral(verification: QuoteVerification) -> TeeResult<QuoteVerification> {
+    if verification.degraded || verification.collateral_validity == CollateralValidity::StaleCache {
+        let validity = match verification.collateral_validity {
+            CollateralValidity::Fresh => "fresh",
+            CollateralValidity::LocalCache => "local-cache",
+            CollateralValidity::StaleCache => "stale-cache",
+        }
+        .to_string();
+        let reason = match (verification.degraded, verification.collateral_validity) {
+            (true, CollateralValidity::StaleCache) => {
+                "collateral was served from degraded stale cache"
+            }
+            (true, CollateralValidity::Fresh | CollateralValidity::LocalCache) => {
+                "collateral was served from degraded local cache instead of live PCCS"
+            }
+            (false, CollateralValidity::StaleCache) => {
+                "collateral exceeded configured TTL (StaleCache)"
+            }
+            (false, CollateralValidity::Fresh | CollateralValidity::LocalCache) => unreachable!(),
+        };
+        return Err(TeeError::StrictCollateralRejected {
+            reason: reason.to_string(),
+            degraded: verification.degraded,
+            validity,
+        });
+    }
+    Ok(verification)
 }
 
 #[cfg(test)]
@@ -857,5 +913,62 @@ mod tests {
             assert_eq!(decision.validity, CollateralValidity::StaleCache);
             assert!(!decision.source().is_pccs());
         });
+    }
+
+    #[test]
+    fn enforce_strict_collateral_accepts_live_fresh_and_rejects_degraded_or_stale() {
+        let base = QuoteVerification {
+            valid: true,
+            report_data: ReportData64::from([0u8; 64]),
+            tcb_status: "UpToDate".into(),
+            advisory_ids: vec![],
+            qe_status: "UpToDate".into(),
+            platform_status: "UpToDate".into(),
+            quote_version: 4,
+            report_kind: TdReportKind::Td10,
+            collateral_source: CollateralSource::Pccs {
+                url: DEFAULT_PCCS_URL.into(),
+            },
+            collateral_age: Duration::from_secs(10),
+            collateral_validity: CollateralValidity::Fresh,
+            degraded: false,
+            verified_at_unix_us: 1_700_000_000_000_000,
+        };
+
+        assert!(enforce_strict_collateral(base.clone()).is_ok());
+
+        let mut degraded_fresh = base.clone();
+        degraded_fresh.degraded = true;
+        match enforce_strict_collateral(degraded_fresh) {
+            Err(TeeError::StrictCollateralRejected {
+                degraded: true,
+                validity,
+                ..
+            }) => assert_eq!(validity, "fresh"),
+            other => panic!("expected StrictCollateralRejected for degraded fresh, got {other:?}"),
+        }
+
+        let mut live_stale = base.clone();
+        live_stale.collateral_validity = CollateralValidity::StaleCache;
+        match enforce_strict_collateral(live_stale) {
+            Err(TeeError::StrictCollateralRejected {
+                degraded: false,
+                validity,
+                ..
+            }) => assert_eq!(validity, "stale-cache"),
+            other => panic!("expected StrictCollateralRejected for stale, got {other:?}"),
+        }
+
+        let mut degraded_stale = base;
+        degraded_stale.degraded = true;
+        degraded_stale.collateral_validity = CollateralValidity::StaleCache;
+        match enforce_strict_collateral(degraded_stale) {
+            Err(TeeError::StrictCollateralRejected {
+                degraded: true,
+                validity,
+                ..
+            }) => assert_eq!(validity, "stale-cache"),
+            other => panic!("expected StrictCollateralRejected for degraded stale, got {other:?}"),
+        }
     }
 }
