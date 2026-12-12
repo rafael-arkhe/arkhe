@@ -91,9 +91,7 @@
                 systemAlpha > 0.85 ? I18N.stateEscalate :
                 systemAlpha > 0.70 ? I18N.stateCritical : I18N.stateCoherentIcon;
             document.getElementById('m-veto').textContent = I18N.vetoArmedAuto;
-            if (typeof announceCriticalState === 'function') {
-                announceCriticalState(systemAlpha);
-            }
+            ClareiraFractal.announceCriticalState(systemAlpha);
         }
 
         function fetchAlpha() {
@@ -126,9 +124,7 @@
                     document.getElementById('m-state').textContent = state;
                     document.getElementById('m-veto').textContent =
                         systemAlpha > 0.95 ? I18N.vetoKillswitch : I18N.vetoArmed;
-                    if (typeof announceCriticalState === 'function') {
-                        announceCriticalState(systemAlpha);
-                    }
+                    ClareiraFractal.announceCriticalState(systemAlpha);
                 })
                 .catch(() => {
                     applyAutoFallback(t);

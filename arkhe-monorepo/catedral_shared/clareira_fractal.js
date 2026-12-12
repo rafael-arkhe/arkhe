@@ -12,10 +12,11 @@
     let W = w * 2;
     let systemAlpha = 0.3;
 
-    const reducedMotionQuery = global.matchMedia('(prefers-reduced-motion: reduce)');
-    let isPaused = reducedMotionQuery.matches;
+    let isPaused = typeof global.matchMedia === 'function'
+        ? global.matchMedia('(prefers-reduced-motion: reduce)').matches
+        : false;
     let controlsInitialized = false;
-    let pollTimer = null;
+    let controller = null;
 
     const config = {
         onInit: null,
@@ -24,16 +25,17 @@
         pollIntervalMs: 2000,
     };
 
-    function updateMotionButton() {
-        const btn = document.getElementById('motion-toggle-btn');
-        if (!btn) return;
-        btn.setAttribute('aria-pressed', String(isPaused));
-        btn.textContent = isPaused ? '▶ Retomar Animação' : '⏸ Pausar Animação';
-    }
-
     function setAnimationPaused(paused) {
-        isPaused = paused;
-        updateMotionButton();
+        if (controller) {
+            if (paused) {
+                controller.pause('api');
+            } else {
+                controller.resume('api');
+            }
+            isPaused = controller.isPaused();
+            return;
+        }
+        isPaused = Boolean(paused);
         if (isPaused) {
             if (typeof global.noLoop === 'function') global.noLoop();
         } else {
@@ -41,20 +43,55 @@
         }
     }
 
-    function initMotionControls() {
+    function announceCriticalState(alpha) {
+        if (!controller) return;
+        const value = Number(alpha);
+        if (!Number.isFinite(value)) return;
+        if (value > 0.95) {
+            controller.announceAlert(
+                `Alerta crítico: VETO ATIVADO e INTERRUPTOR DE PARADA (α = ${value.toFixed(3)}).`,
+                'clareira:veto-killswitch'
+            );
+        } else if (value > 0.85) {
+            controller.announceAlert(
+                `Alerta crítico: estado ESCALONAR (α = ${value.toFixed(3)}).`,
+                'clareira:escalonar'
+            );
+        } else if (value > 0.70) {
+            controller.announceAlert(
+                `Alerta crítico: estado CRÍTICO (α = ${value.toFixed(3)}).`,
+                'clareira:critico'
+            );
+        } else {
+            controller.clearAlert();
+        }
+    }
+
+    function initControls() {
         if (controlsInitialized) return;
         controlsInitialized = true;
 
-        updateMotionButton();
-        const motionBtn = document.getElementById('motion-toggle-btn');
-        if (motionBtn) {
-            motionBtn.addEventListener('click', () => setAnimationPaused(!isPaused));
-        }
-        if (typeof reducedMotionQuery.addEventListener === 'function') {
-            reducedMotionQuery.addEventListener('change', (e) => {
-                if (e.matches) setAnimationPaused(true);
+        if (global.ArkheDashboardA11y && typeof global.ArkheDashboardA11y.createController === 'function') {
+            controller = global.ArkheDashboardA11y.createController({
+                container: '#a11y-control-bar',
+                statusLiveEl: '#a11y-status-live',
+                alertLiveEl: '#a11y-alert-live',
+                toggleButtonId: 'motion-toggle-btn',
+                defaultIntervalMs: config.pollIntervalMs,
+                manageP5: true,
+                runInitialPoll: false,
+                onPoll: () => {
+                    if (typeof config.fetchMetrics === 'function') {
+                        config.fetchMetrics();
+                    }
+                },
+                onPauseChange: (paused) => {
+                    isPaused = Boolean(paused);
+                },
             });
+            isPaused = controller.isPaused();
         }
+
         if (typeof config.onInit === 'function') {
             config.onInit();
         }
@@ -62,9 +99,9 @@
 
     function bindDomInit() {
         if (document.readyState === 'loading') {
-            document.addEventListener('DOMContentLoaded', initMotionControls);
+            document.addEventListener('DOMContentLoaded', initControls);
         } else {
-            initMotionControls();
+            initControls();
         }
     }
 
@@ -74,19 +111,29 @@
         if (container) cnv.parent(container);
         global.colorMode(global.HSB);
 
-        if (pollTimer) {
-            clearInterval(pollTimer);
-            pollTimer = null;
+        if (!controlsInitialized) {
+            initControls();
         }
-        if (typeof config.fetchMetrics === 'function') {
-            pollTimer = setInterval(config.fetchMetrics, config.pollIntervalMs);
+
+        if (controller && typeof controller.attachP5 === 'function') {
+            controller.attachP5({
+                pause: () => {
+                    if (typeof global.noLoop === 'function') global.noLoop();
+                },
+                resume: () => {
+                    if (typeof global.loop === 'function') global.loop();
+                },
+                redraw: () => {
+                    if (typeof global.redraw === 'function') global.redraw();
+                },
+            });
+        } else if (isPaused) {
+            if (typeof global.noLoop === 'function') global.noLoop();
+            if (typeof global.redraw === 'function') global.redraw();
         }
+
         if (typeof config.onSetup === 'function') {
             config.onSetup();
-        }
-        if (isPaused) {
-            global.noLoop();
-            global.redraw();
         }
     };
 
@@ -114,7 +161,8 @@
                 }
             }
         }
-        if (!isPaused) {
+        const paused = controller ? controller.isPaused() : isPaused;
+        if (!paused) {
             t++;
         }
     };
@@ -139,8 +187,12 @@
             return t;
         },
         isPaused() {
-            return isPaused;
+            return controller ? controller.isPaused() : isPaused;
         },
         setAnimationPaused,
+        announceCriticalState,
+        getController() {
+            return controller;
+        },
     };
 })(window);

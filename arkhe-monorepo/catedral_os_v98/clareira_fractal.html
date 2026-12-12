@@ -23,7 +23,8 @@
         #canvas-container { position: fixed; inset: 0; display: flex; align-items: center;
                             justify-content: center; z-index: 0; pointer-events: none; }
         #canvas-container canvas { display: block; max-width: 100%; height: auto !important; }
-        #info { position: absolute; top: 64px; left: 16px; z-index: 100;
+        #a11y-control-bar { grid-column: 1 / -1; border-radius: 8px; border: 1px solid #1c2541; }
+        #info { position: absolute; top: 76px; left: 16px; z-index: 100;
                 background: rgba(12,14,18,0.88); padding: 16px; border-radius: 10px;
                 border: 1px solid rgba(100,255,218,0.45); font-size: 12px; line-height: 1.8;
                 max-width: 380px; }
@@ -248,7 +249,7 @@
                     systemAlpha > 0.70 ? I18N.stateCritical : I18N.stateCoherentIcon;
                 document.getElementById('m-veto').textContent =
                     systemAlpha > 0.95 ? I18N.vetoKillswitch : I18N.vetoArmed;
-                announceCriticalState(systemAlpha);
+                ClareiraFractal.announceCriticalState(systemAlpha);
 
                 if (data.network && data.network.quantum) {
                     let q = data.network.quantum;
@@ -265,7 +266,7 @@
                 const systemAlpha = 0.3 + 0.5 * Math.abs(Math.sin(ClareiraFractal.getTime() / 100));
                 ClareiraFractal.setAlpha(systemAlpha);
                 document.getElementById('m-alpha').textContent = systemAlpha.toFixed(3) + ' (auto)';
-                announceCriticalState(systemAlpha);
+                ClareiraFractal.announceCriticalState(systemAlpha);
             }
         }
 
