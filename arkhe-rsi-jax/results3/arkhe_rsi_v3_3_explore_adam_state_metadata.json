@@ -1,0 +1,22 @@
+{
+  "clip_norm": 10.0,
+  "dim": 127,
+  "eig_jitter": 0.0,
+  "git_commit": "ff3b2e62127966cd43cd6098d3fec924996cb659",
+  "lr": 0.02,
+  "mode": "explore",
+  "n_samples": 64,
+  "optimizer": "adam",
+  "pert": 0.5,
+  "script_version": "RSI-v3.3",
+  "seed": 42,
+  "steps": 80,
+  "timestamp_utc": "2026-12-12T16:01:26.208131Z",
+  "train_key_mode": "fixed",
+  "versions": {
+    "jax": "0.12.1",
+    "jaxlib": "0.12.1",
+    "numpy": "2.5.5",
+    "python": "3.12.16"
+  }
+}
