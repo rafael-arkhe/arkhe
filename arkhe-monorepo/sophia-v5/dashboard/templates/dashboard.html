@@ -153,28 +153,20 @@
     }
 
     function renderOrch(o) {
-      if (!o) {
-        $("orch").replaceChildren(createEmptyNote(I18N.noData));
-        return;
-      }
-      $("orch").replaceChildren(
-        createMetricRow("ψ_C (Patch 19)", fmt(o.psi_C)),
-        createMetricRow("Q (Patch 20)", fmt(o.q_coefficient)),
-        createMetricRow(I18N.globalCoherence, fmt(o.global_coherence)),
-        createMetricRow(I18N.decoherence, fmt(o.decoherence_time)),
-        createMetricRow(I18N.state, o.running ? I18N.running : I18N.idle)
-      );
+      $("orch").innerHTML = o ? `
+        <div class="metric"><span>ψ_C (Patch 19)</span><b>${fmt(o.psi_C)}</b></div>
+        <div class="metric"><span>Q (Patch 20)</span><b>${fmt(o.q_coefficient)}</b></div>
+        <div class="metric"><span>${I18N.globalCoherence}</span><b>${fmt(o.global_coherence)}</b></div>
+        <div class="metric"><span>${I18N.decoherence}</span><b>${fmt(o.decoherence_time)}</b></div>
+        <div class="metric"><span>${I18N.state}</span><b>${o.running ? I18N.running : I18N.idle}</b></div>` :
+        `<em>${I18N.noData}</em>`;
     }
     function renderTemporal(t) {
-      if (!t) {
-        $("temporal").replaceChildren(createEmptyNote(I18N.noData));
-        return;
-      }
-      $("temporal").replaceChildren(
-        createMetricRow(I18N.blocks, safeText(t.ledger_entries)),
-        createMetricRow(I18N.verifiedChain, t.ledger_verified ? I18N.ok : I18N.fail),
-        createMetricRow(I18N.lastSeal, safeText(t.last_seal), "hash-wrap hash-value")
-      );
+      $("temporal").innerHTML = t ? `
+        <div class="metric"><span>${I18N.blocks}</span><b>${t.ledger_entries}</b></div>
+        <div class="metric"><span>${I18N.verifiedChain}</span><b>${t.ledger_verified ? I18N.ok : I18N.fail}</b></div>
+        <div class="metric"><span>${I18N.lastSeal}</span><b class="hash-wrap hash-value">${t.last_seal||"-"}</b></div>` :
+        `<em>${I18N.noData}</em>`;
     }
     function renderVision(v) {
       const nodes = [createMetricRow(I18N.source, safeText(v && v.camera_path))];
@@ -220,10 +212,8 @@
           sophiaA11yController.clearAlert();
         }
       }
-      $("security").replaceChildren(
-        ul,
-        createMetricRow(I18N.baseline, safeText(s && s.baseline), "hash-wrap hash-value")
-      );
+      $("security").innerHTML = `<ul class="log">${alerts}</ul>` +
+        `<div class="metric"><span>${I18N.baseline}</span><b class="hash-wrap hash-value">${s?.baseline||"-"}</b></div>`;
     }
     async function refresh() {
       try {
