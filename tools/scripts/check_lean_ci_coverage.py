@@ -313,6 +313,7 @@ def main() -> int:
     errors.extend(manifest_errors)
 
     registered_set = set(registered_by_path)
+    errors.extend(check_no_orphan_lean_files(root, registered_set))
     uncovered = sorted(discovered - registered_set)
     stale = sorted(registered_set - discovered)
 

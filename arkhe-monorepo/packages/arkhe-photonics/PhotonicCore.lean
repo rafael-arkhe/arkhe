@@ -21,7 +21,18 @@ v3.0 changelog:
   (q5, q8, q9, q10) is genuinely provable without differentiability hypotheses.
 -/
 
-import Mathlib
+import Mathlib.Analysis.SpecialFunctions.Trigonometric.Basic
+import Mathlib.Analysis.SpecialFunctions.Trigonometric.DerivHyp
+import Mathlib.Data.Complex.Basic
+import Mathlib.Data.Matrix.Basic
+import Mathlib.LinearAlgebra.LinearIndependent.Defs
+import Mathlib.LinearAlgebra.Matrix.Hermitian
+import Mathlib.LinearAlgebra.Matrix.Trace
+import Mathlib.Tactic.FinCases
+import Mathlib.Tactic.LinearCombination
+import Mathlib.Tactic.Linarith
+import Mathlib.Tactic.NormNum
+import Mathlib.Tactic.Ring
 
 open scoped Matrix
 open Set
@@ -65,7 +76,7 @@ theorem q2_param_box_strict : ∃ a q : ℝ, MathieuParam a q ∧ 0 < a ∧ 0 < 
   · constructor <;> norm_num
   · constructor <;> norm_num
 
-/-- q3: the box is closed under taking both coordinates positive in order. -/
+/-- q3: the origin lies in the parameter box. -/
 theorem q3_param_box_antisym : MathieuParam 0 0 := by
   exact ⟨le_rfl, le_rfl⟩
 
@@ -84,7 +95,6 @@ theorem q4_solution_space_nontrivial (D : D2) (hF : MathieuFloquetBasis D) :
     have hu2zero : u2 = fun _ : ℝ => 0 := by
       funext z
       exact hz2 z
-    -- u1 = u2 = 0 contradicts linear independence of ![u1,u2]
     have hzero : ![u1, u2] = (fun _ : Fin 2 => fun _ : ℝ => 0) := by
       funext i
       fin_cases i <;> simp [hu1zero, hu2zero]
