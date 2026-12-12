@@ -124,7 +124,9 @@ mod tests {
             "vm-1".into(),
             policy_allowing(&["llm_inference"]),
             running_lifecycle().await,
-            Arc::new(EvidenceBus::new()),
+            Arc::new(EvidenceBus::new(
+                arkhe_evidence_client::LocalDevSimulatorClient::new_arc(),
+            )),
         );
         assert_eq!(
             verifier.verify("llm_inference", "hello").await,
@@ -138,7 +140,9 @@ mod tests {
             "vm-1".into(),
             policy_allowing(&["fs.read"]),
             running_lifecycle().await,
-            Arc::new(EvidenceBus::new()),
+            Arc::new(EvidenceBus::new(
+                arkhe_evidence_client::LocalDevSimulatorClient::new_arc(),
+            )),
         );
         assert!(matches!(
             verifier.verify("llm_inference", "hello").await,
@@ -149,7 +153,9 @@ mod tests {
     #[tokio::test]
     async fn action_is_rejected_once_lifecycle_leaves_running() {
         let lifecycle = running_lifecycle().await;
-        let evidence_bus = Arc::new(EvidenceBus::new());
+        let evidence_bus = Arc::new(EvidenceBus::new(
+            arkhe_evidence_client::LocalDevSimulatorClient::new_arc(),
+        ));
         let verifier = PolicyVerifier::new(
             "vm-1".into(),
             policy_allowing(&["llm_inference"]),
@@ -177,7 +183,9 @@ mod tests {
 
     #[tokio::test]
     async fn every_verify_call_is_recorded_as_fi_a04_evidence() {
-        let evidence_bus = Arc::new(EvidenceBus::new());
+        let evidence_bus = Arc::new(EvidenceBus::new(
+            arkhe_evidence_client::LocalDevSimulatorClient::new_arc(),
+        ));
         let verifier = PolicyVerifier::new(
             "vm-1".into(),
             policy_allowing(&["llm_inference"]),

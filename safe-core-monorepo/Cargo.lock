@@ -211,6 +211,7 @@ dependencies = [
  "arkhe-agi",
  "arkhe-core",
  "arkhe-crypto-pqc",
+ "arkhe-evidence-client",
  "arkhe-health-check",
  "arkhe-identity",
  "arkhe-inference",
@@ -230,7 +231,7 @@ name = "arkhe-agi"
 version = "0.1.0"
 dependencies = [
  "arkhe-core",
- "arkhe-evidence",
+ "arkhe-evidence-client",
  "arkhe-geometric-verifier",
  "arkhe-inference",
  "arkhe-orcid",
@@ -326,16 +327,51 @@ dependencies = [
 name = "arkhe-evidence"
 version = "0.1.0"
 dependencies = [
+ "arkhe-evidence-client",
+]
+
+[[package]]
+name = "arkhe-evidence-client"
+version = "0.1.0"
+dependencies = [
  "arkhe-core",
  "async-trait",
  "blake3",
+ "ed25519-dalek",
  "fips204",
  "hex",
+ "rustls",
+ "rustls-pemfile",
+ "rustls-pki-types",
+ "serde",
+ "serde_json",
+ "thiserror 1.0.69",
+ "tokio",
+ "tokio-rustls",
+]
+
+[[package]]
+name = "arkhe-evidence-service"
+version = "0.1.0"
+dependencies = [
+ "arkhe-core",
+ "arkhe-evidence-client",
+ "arkhe-tee",
+ "async-trait",
+ "blake3",
+ "ed25519-dalek",
+ "fips204",
+ "hex",
+ "rcgen",
+ "rustls",
+ "rustls-pemfile",
+ "rustls-pki-types",
  "serde",
  "serde_json",
  "tempfile",
  "thiserror 1.0.69",
  "tokio",
+ "tokio-rustls",
 ]
 
 [[package]]
@@ -343,7 +379,7 @@ name = "arkhe-geometric-verifier"
 version = "0.1.0"
 dependencies = [
  "arkhe-core",
- "arkhe-evidence",
+ "arkhe-evidence-client",
  "arkhe-orcid",
  "chrono",
  "mockito",
@@ -704,7 +740,7 @@ version = "0.1.0"
 dependencies = [
  "arkhe-core",
  "arkhe-crypto-pqc",
- "arkhe-evidence",
+ "arkhe-evidence-client",
  "chrono",
  "serde",
  "serde_json",
@@ -717,7 +753,7 @@ name = "arkhe-wormgraph"
 version = "0.1.0"
 dependencies = [
  "arkhe-core",
- "arkhe-evidence",
+ "arkhe-evidence-client",
  "arkhe-mmr",
  "ed25519-dalek",
  "fips204",
@@ -6022,6 +6058,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "rcgen"
+version = "0.13.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "75e669e5202259b5314d1ea5397316ad400819437857b90861765f24c4cf80a2"
+dependencies = [
+ "pem",
+ "ring",
+ "rustls-pki-types",
+ "time",
+ "yasna",
+]
+
+[[package]]
 name = "realfft"
 version = "3.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6494,6 +6543,15 @@ dependencies = [
  "rustls-pki-types",
  "schannel",
  "security-framework",
+]
+
+[[package]]
+name = "rustls-pemfile"
+version = "2.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dce314e5fee3f39953d46bb63bb8a46d40c2f8fb7cc5a3b6cab2bde9721d6e50"
+dependencies = [
+ "rustls-pki-types",
 ]
 
 [[package]]
@@ -9629,6 +9687,15 @@ name = "y4m"
 version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7a5a4b21e1a62b67a2970e6831bc091d7b87e119e7f9791aef9702e3bef04448"
+
+[[package]]
+name = "yasna"
+version = "0.5.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e17bb3549cc1321ae1296b9cdc2698e2b6cb1992adfa19a8c72e5b7a738f44cd"
+dependencies = [
+ "time",
+]
 
 [[package]]
 name = "yoke"

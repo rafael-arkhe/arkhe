@@ -1,0 +1,242 @@
+//! Testes de integração ponta a ponta para `arkhe-evidence-service` + `arkhe-evidence-client`:
+//! - mTLS com autenticação SPIFFE/SPIRE bilateral;
+//! - Enclave TEE com chave `ML-DSA-65` selada e atestação fixada (`PinnedEnclaveTrust`);
+//! - Ancoragem distribuída em quórum 2-de-3 de testemunhas remotas (`WitnessQuorumAnchor`);
+//! - Carimbos estritamente monotônicos emitidos pelo enclave;
+//! - Rejeição de checkpoints com chave não fixada, atestação inválida ou sem quórum;
+//! - Falha fechada (fail-closed) quando testemunhas ou serviço ficam indisponíveis.
+
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::Duration;
+
+use arkhe_evidence_client::{
+    verify_records_against_anchor, EvidenceClientError, EvidentialClient, MtlsClientConfig,
+    MtlsEvidentialClient, PinnedEnclaveTrust, SpiffeIdentity, TeePlatform,
+};
+use arkhe_evidence_service::{
+    spawn_mtls_service, InMemoryWitness, MtlsServerConfig, RemoteWitness, SealedEnclaveSigner,
+    TeeEvidentialService, WitnessQuorumAnchor,
+};
+use ed25519_dalek::SigningKey;
+use rcgen::{BasicConstraints, CertificateParams, DnType, IsCa, KeyPair, SanType};
+use tempfile::TempDir;
+
+struct TestPki {
+    ca_pem: Vec<u8>,
+    server_cert_pem: Vec<u8>,
+    server_key_pem: Vec<u8>,
+    client_cert_pem: Vec<u8>,
+    client_key_pem: Vec<u8>,
+    rogue_cert_pem: Vec<u8>,
+    rogue_key_pem: Vec<u8>,
+}
+
+fn generate_test_pki(server_spiffe: &str, client_spiffe: &str, rogue_spiffe: &str) -> TestPki {
+    let mut ca_params = CertificateParams::default();
+    ca_params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+    ca_params
+        .distinguished_name
+        .push(DnType::CommonName, "Arkhe Test SPIRE Root CA");
+    let ca_key = KeyPair::generate().expect("ca key");
+    let ca_cert = ca_params.self_signed(&ca_key).expect("ca cert");
+
+    let sign_leaf = |cn: &str, spiffe_uri: &str| -> (Vec<u8>, Vec<u8>) {
+        let mut params = CertificateParams::default();
+        params.distinguished_name.push(DnType::CommonName, cn);
+        params.subject_alt_names = vec![
+            SanType::DnsName("localhost".try_into().expect("dns")),
+            SanType::URI(spiffe_uri.try_into().expect("uri")),
+        ];
+        let key = KeyPair::generate().expect("leaf key");
+        let cert = params
+            .signed_by(&key, &ca_cert, &ca_key)
+            .expect("sign leaf");
+        (cert.pem().into_bytes(), key.serialize_pem().into_bytes())
+    };
+
+    let (server_cert_pem, server_key_pem) = sign_leaf("arkhe-evidence-tee", server_spiffe);
+    let (client_cert_pem, client_key_pem) = sign_leaf("arkhe-agi-workload", client_spiffe);
+    let (rogue_cert_pem, rogue_key_pem) = sign_leaf("rogue-workload", rogue_spiffe);
+
+    TestPki {
+        ca_pem: ca_cert.pem().into_bytes(),
+        server_cert_pem,
+        server_key_pem,
+        client_cert_pem,
+        client_key_pem,
+        rogue_cert_pem,
+        rogue_key_pem,
+    }
+}
+
+#[tokio::test]
+async fn mtls_spiffe_tee_quorum_end_to_end_and_fail_closed() {
+    let server_id = "spiffe://arkhe.local/ns/evidence/sa/tee-log";
+    let client_id = "spiffe://arkhe.local/ns/ops/sa/arkhe-agi";
+    let rogue_id = "spiffe://arkhe.local/ns/untrusted/sa/rogue";
+    let pki = generate_test_pki(server_id, client_id, rogue_id);
+
+    let att_root_key = SigningKey::from_bytes(&[0x42u8; 32]);
+    let signer = Arc::new(
+        SealedEnclaveSigner::generate(
+            TeePlatform::IntelTdx,
+            "tdx-mrtd-00112233445566778899aabbccddeeff",
+            &att_root_key,
+        )
+        .expect("enclave signer"),
+    );
+
+    let w1 = Arc::new(InMemoryWitness::from_seed("witness-alpha", [1u8; 32]));
+    let w2 = Arc::new(InMemoryWitness::from_seed("witness-beta", [2u8; 32]));
+    let w3 = Arc::new(InMemoryWitness::from_seed("witness-gamma", [3u8; 32]));
+
+    let trusted_witnesses = vec![
+        w1.trusted_descriptor(),
+        w2.trusted_descriptor(),
+        w3.trusted_descriptor(),
+    ];
+    let trust: PinnedEnclaveTrust = signer.pinned_trust(trusted_witnesses, 2);
+
+    let witnesses: Vec<Arc<dyn RemoteWitness>> = vec![w1.clone(), w2.clone(), w3.clone()];
+    let quorum_anchor =
+        Arc::new(WitnessQuorumAnchor::new(witnesses, 2, trust.clone()).expect("quorum anchor"));
+
+    let tmp = TempDir::new().expect("tempdir");
+    let wal_path = tmp.path().join("evidence.wal");
+    let service = Arc::new(
+        TeeEvidentialService::open(&wal_path, signer.clone(), quorum_anchor.clone())
+            .await
+            .expect("open service"),
+    );
+
+    let server_tls = MtlsServerConfig {
+        server_cert_chain_pem: pki.server_cert_pem.clone(),
+        server_private_key_pem: pki.server_key_pem.clone(),
+        client_ca_cert_pem: pki.ca_pem.clone(),
+        allowed_client_spiffe_ids: vec![SpiffeIdentity::parse(client_id).expect("client spiffe")],
+    };
+
+    let bind_addr: SocketAddr = "127.0.0.1:0".parse().expect("addr");
+    let handle = spawn_mtls_service(bind_addr, server_tls, service)
+        .await
+        .expect("spawn mtls");
+
+    let client_cfg = MtlsClientConfig {
+        endpoint: handle.addr.to_string(),
+        server_name: "localhost".to_string(),
+        workload_spiffe_id: SpiffeIdentity::parse(client_id).expect("client spiffe"),
+        expected_server_spiffe_id: SpiffeIdentity::parse(server_id).expect("server spiffe"),
+        client_cert_pem: pki.client_cert_pem.clone(),
+        client_key_pem: pki.client_key_pem.clone(),
+        ca_bundle_pem: pki.ca_pem.clone(),
+        pinned_trust: trust.clone(),
+        connect_timeout: Duration::from_secs(5),
+        rpc_timeout: Duration::from_secs(5),
+    };
+    let client = MtlsEvidentialClient::new(client_cfg).expect("mtls client");
+
+    // 1. Append bem-sucedido com 3/3 testemunhas disponíveis e carimbo monotônico do enclave.
+    let r1 = client
+        .append(b"decisao-governanca-1".to_vec())
+        .await
+        .expect("append 1");
+    let r2 = client
+        .append(b"decisao-governanca-2".to_vec())
+        .await
+        .expect("append 2");
+
+    assert_eq!(r1.record.index, 0);
+    assert_eq!(r2.record.index, 1);
+    assert!(
+        r2.record.timestamp > r1.record.timestamp,
+        "carimbos do enclave devem ser estritamente monotônicos"
+    );
+    assert!(r2.checkpoint.witness_cosignatures.len() >= 2);
+    r2.checkpoint.verify_pinned(&trust).expect("pinned verify");
+
+    // 2. Verifica todos os registros contra o checkpoint ancorado.
+    let all = client.all_records().await.expect("all records");
+    assert_eq!(all.len(), 2);
+    verify_records_against_anchor(&all, &r2.checkpoint, &trust, None).expect("anchor verify");
+
+    // 3. Cliente com identidade SPIFFE não autorizada é rejeitado pelo servidor mTLS.
+    let rogue_cfg = MtlsClientConfig {
+        endpoint: handle.addr.to_string(),
+        server_name: "localhost".to_string(),
+        workload_spiffe_id: SpiffeIdentity::parse(rogue_id).expect("rogue spiffe"),
+        expected_server_spiffe_id: SpiffeIdentity::parse(server_id).expect("server spiffe"),
+        client_cert_pem: pki.rogue_cert_pem.clone(),
+        client_key_pem: pki.rogue_key_pem.clone(),
+        ca_bundle_pem: pki.ca_pem.clone(),
+        pinned_trust: trust.clone(),
+        connect_timeout: Duration::from_secs(5),
+        rpc_timeout: Duration::from_secs(5),
+    };
+    let rogue_client = MtlsEvidentialClient::new(rogue_cfg).expect("rogue client");
+    let rogue_err = rogue_client
+        .append(b"tentativa-nao-autorizada".to_vec())
+        .await
+        .expect_err("rogue SPIFFE deve falhar");
+    assert!(matches!(rogue_err, EvidenceClientError::Rejected(_)));
+
+    // 4. Checkpoint com chave não fixada ou sem quórum é rejeitado por verify_pinned.
+    let mut forged_cp = r2.checkpoint.clone();
+    forged_cp.witness_cosignatures.truncate(1);
+    assert!(matches!(
+        forged_cp.verify_pinned(&trust),
+        Err(EvidenceClientError::WitnessQuorumFailed(_))
+    ));
+
+    let mut wrong_key_trust = trust.clone();
+    wrong_key_trust.pinned_public_key_hex = "00".repeat(32);
+    assert!(r2.checkpoint.verify_pinned(&wrong_key_trust).is_err());
+
+    // 5. Falha de quórum (2 de 3 testemunhas offline -> apenas 1 disponível < 2 exigidas):
+    //    append falha fechado e NÃO grava no WAL.
+    w1.set_available(false);
+    w2.set_available(false);
+    let quorum_err = client
+        .append(b"nao-deve-ser-confirmado".to_vec())
+        .await
+        .expect_err("sem quórum deve falhar fechado");
+    assert!(matches!(quorum_err, EvidenceClientError::Rejected(_)));
+    let records_after_quorum_loss = client.all_records().await.expect("all records");
+    assert_eq!(
+        records_after_quorum_loss.len(),
+        2,
+        "nenhum registro pode ser gravado no WAL quando o quórum falha"
+    );
+
+    // 6. Queda total do serviço remoto TEE -> cliente falha fechado.
+    handle.shutdown().await;
+    let outage_err = client
+        .append(b"apos-queda".to_vec())
+        .await
+        .expect_err("serviço fora do ar deve falhar fechado");
+    assert!(matches!(
+        outage_err,
+        EvidenceClientError::Unavailable(_) | EvidenceClientError::Timeout(_)
+    ));
+
+    // 7. Reescrita completa a partir de GENESIS_HASH por runtime comprometido
+    //    é rejeitada contra o checkpoint ancorado no quórum de testemunhas.
+    let forged_chain = arkhe_evidence_service::EvidenceChain::new();
+    forged_chain
+        .append(b"FORGED-0".to_vec(), r1.record.timestamp)
+        .await;
+    forged_chain
+        .append(b"FORGED-1".to_vec(), r2.record.timestamp)
+        .await;
+    forged_chain
+        .verify_chain()
+        .await
+        .expect("forged chain self-consistent");
+    let forged_records = forged_chain.records().await;
+    let rewrite_err = verify_records_against_anchor(&forged_records, &r2.checkpoint, &trust, None)
+        .expect_err("cadeia reescrita a partir de GENESIS_HASH deve ser rejeitada");
+    assert!(matches!(
+        rewrite_err,
+        EvidenceClientError::AnchorMismatch(_)
+    ));
+}

@@ -1,0 +1,255 @@
+//! Simulador explícito de cliente remoto para desenvolvimento local e testes.
+//!
+//! Habilitado somente sob `#[cfg(any(test, feature = "local-dev-simulator"))]`
+//! e proibido em builds de produção (`release`).
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+
+use arkhe_core::ArkheHash;
+use async_trait::async_trait;
+use ed25519_dalek::{Signer as Ed25519Signer, SigningKey};
+use fips204::ml_dsa_65;
+use fips204::traits::{SerDes, Signer as MlDsaSigner};
+use tokio::sync::Mutex;
+
+use crate::client::EvidentialClient;
+use crate::mmr::{Blake3Mmr, MmrConsistencyProof};
+use crate::types::{
+    derive_enclave_report_data, EvidenceClientError, EvidenceRecord, EvidentialReceipt,
+    PinnedEnclaveTrust, SignedCheckpoint, TeeAttestationEvidence, TeePlatform, TrustedWitness,
+    WitnessCosignature, GENESIS_HASH, ML_DSA_65_CTX,
+};
+
+struct SimulatorState {
+    records: Vec<EvidenceRecord>,
+    mmr: Blake3Mmr,
+    next_timestamp: u64,
+    latest_checkpoint: Option<SignedCheckpoint>,
+}
+
+/// Simulador explícito em memória para desenvolvimento local e testes unitários.
+/// Nunca compilado em builds de produção.
+pub struct LocalDevSimulatorClient {
+    state: Mutex<SimulatorState>,
+    available: AtomicBool,
+    signing_key: ml_dsa_65::PrivateKey,
+    attestation: TeeAttestationEvidence,
+    witness_keys: Vec<(String, SigningKey)>,
+    pinned_trust: PinnedEnclaveTrust,
+}
+
+impl LocalDevSimulatorClient {
+    /// Cria um novo simulador local com chave `ML-DSA-65`, atestação simulada
+    /// e quórum de 2 testemunhas simuladas.
+    pub fn new() -> Self {
+        let (pk, sk) = ml_dsa_65::try_keygen().expect("simulated ML-DSA-65 keygen");
+        let pk_bytes = pk.into_bytes();
+        let pk_hex = hex::encode(pk_bytes);
+
+        let attestation_root_sk = SigningKey::from_bytes(&[0xA1; 32]);
+        let attestation_root_pk_hex = hex::encode(attestation_root_sk.verifying_key().to_bytes());
+        let measurement_hex = hex::encode([0x42u8; 48]);
+        let report_data_hex = hex::encode(derive_enclave_report_data(&pk_bytes));
+        let att_msg = TeeAttestationEvidence::signing_bytes(
+            TeePlatform::Simulated,
+            &measurement_hex,
+            &report_data_hex,
+        );
+        let att_sig = attestation_root_sk.sign(&att_msg);
+        let attestation = TeeAttestationEvidence {
+            platform: TeePlatform::Simulated,
+            enclave_measurement_hex: measurement_hex.clone(),
+            report_data_hex,
+            attestation_chain_sig_hex: hex::encode(att_sig.to_bytes()),
+        };
+
+        let witness_keys = vec![
+            (
+                "sim-witness-1".to_string(),
+                SigningKey::from_bytes(&[0x11; 32]),
+            ),
+            (
+                "sim-witness-2".to_string(),
+                SigningKey::from_bytes(&[0x22; 32]),
+            ),
+        ];
+        let trusted_witnesses = witness_keys
+            .iter()
+            .map(|(id, wk)| TrustedWitness {
+                witness_id: id.clone(),
+                public_key_hex: hex::encode(wk.verifying_key().to_bytes()),
+            })
+            .collect();
+
+        let pinned_trust = PinnedEnclaveTrust {
+            expected_platform: TeePlatform::Simulated,
+            expected_measurement_hex: measurement_hex,
+            attestation_root_public_key_hex: attestation_root_pk_hex,
+            pinned_public_key_hex: pk_hex,
+            trusted_witnesses,
+            witness_quorum_threshold: 2,
+        };
+
+        Self {
+            state: Mutex::new(SimulatorState {
+                records: Vec::new(),
+                mmr: Blake3Mmr::new(),
+                next_timestamp: 1_700_000_000,
+                latest_checkpoint: None,
+            }),
+            available: AtomicBool::new(true),
+            signing_key: sk,
+            attestation,
+            witness_keys,
+            pinned_trust,
+        }
+    }
+
+    /// Constrói um `Arc<dyn EvidentialClient>` apontando para um novo simulador local.
+    pub fn new_arc() -> Arc<dyn EvidentialClient> {
+        Arc::new(Self::new())
+    }
+
+    /// Retorna a política de confiança fixada correspondente a este simulador.
+    pub fn pinned_trust(&self) -> &PinnedEnclaveTrust {
+        &self.pinned_trust
+    }
+
+    /// Alterna disponibilidade do simulador para testar comportamento fail-closed.
+    pub fn set_available(&self, available: bool) {
+        self.available.store(available, Ordering::SeqCst);
+    }
+
+    fn ensure_available(&self) -> Result<(), EvidenceClientError> {
+        if !self.available.load(Ordering::SeqCst) {
+            return Err(EvidenceClientError::Unavailable(
+                "simulador local marcado como indisponível".to_string(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+impl Default for LocalDevSimulatorClient {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[async_trait]
+impl EvidentialClient for LocalDevSimulatorClient {
+    async fn append(&self, payload: Vec<u8>) -> Result<EvidentialReceipt, EvidenceClientError> {
+        self.ensure_available()?;
+        let mut state = self.state.lock().await;
+        let index = state.records.len() as u64;
+        let prev_hash = state.records.last().map(|r| r.hash).unwrap_or(GENESIS_HASH);
+        state.next_timestamp += 1;
+        let timestamp = state.next_timestamp;
+        let record = EvidenceRecord::build(index, payload, timestamp, prev_hash);
+
+        state.mmr.push(&record.mmr_leaf_bytes());
+        state.records.push(record.clone());
+
+        let tree_size = state.mmr.len();
+        let mmr_root = state.mmr.root();
+        let inclusion_proof = state
+            .mmr
+            .inclusion_proof(index)
+            .ok_or_else(|| EvidenceClientError::Crypto("erro na prova de inclusão".to_string()))?;
+
+        let msg = SignedCheckpoint::signing_bytes(tree_size, &mmr_root, &record.hash, timestamp);
+        let sig = self
+            .signing_key
+            .try_sign(&msg, ML_DSA_65_CTX)
+            .map_err(|e| EvidenceClientError::Crypto(format!("erro ML-DSA-65: {e}")))?;
+
+        let att_digest = self.attestation.digest();
+        let witness_msg = WitnessCosignature::signing_bytes(&msg, &att_digest);
+        let witness_cosignatures = self
+            .witness_keys
+            .iter()
+            .map(|(id, wk)| WitnessCosignature {
+                witness_id: id.clone(),
+                public_key_hex: hex::encode(wk.verifying_key().to_bytes()),
+                signature_hex: hex::encode(wk.sign(&witness_msg).to_bytes()),
+            })
+            .collect();
+
+        let checkpoint = SignedCheckpoint {
+            tree_size,
+            mmr_root_hex: hex::encode(mmr_root),
+            latest_record_hash_hex: hex::encode(record.hash),
+            timestamp,
+            public_key_hex: self.pinned_trust.pinned_public_key_hex.clone(),
+            signature_hex: hex::encode(sig),
+            attestation: self.attestation.clone(),
+            witness_cosignatures,
+        };
+        checkpoint.verify_pinned(&self.pinned_trust)?;
+        state.latest_checkpoint = Some(checkpoint.clone());
+
+        Ok(EvidentialReceipt {
+            record,
+            tree_size,
+            mmr_root_hex: hex::encode(mmr_root),
+            inclusion_proof_hex: hex::encode(inclusion_proof),
+            checkpoint,
+        })
+    }
+
+    async fn len(&self) -> Result<usize, EvidenceClientError> {
+        self.ensure_available()?;
+        Ok(self.state.lock().await.records.len())
+    }
+
+    async fn record_at(&self, index: u64) -> Result<Option<EvidenceRecord>, EvidenceClientError> {
+        self.ensure_available()?;
+        Ok(self.state.lock().await.records.get(index as usize).cloned())
+    }
+
+    async fn all_records(&self) -> Result<Vec<EvidenceRecord>, EvidenceClientError> {
+        self.ensure_available()?;
+        Ok(self.state.lock().await.records.clone())
+    }
+
+    async fn latest_hash(&self) -> Result<ArkheHash, EvidenceClientError> {
+        self.ensure_available()?;
+        Ok(self
+            .state
+            .lock()
+            .await
+            .records
+            .last()
+            .map(|r| r.hash)
+            .unwrap_or(GENESIS_HASH))
+    }
+
+    async fn latest_checkpoint(&self) -> Result<Option<SignedCheckpoint>, EvidenceClientError> {
+        self.ensure_available()?;
+        Ok(self.state.lock().await.latest_checkpoint.clone())
+    }
+
+    async fn consistency_proof(
+        &self,
+        first_size: u64,
+        second_size: u64,
+    ) -> Result<MmrConsistencyProof, EvidenceClientError> {
+        self.ensure_available()?;
+        self.state
+            .lock()
+            .await
+            .mmr
+            .consistency_proof(first_size, second_size)
+            .ok_or_else(|| {
+                EvidenceClientError::Rejected(format!(
+                    "não foi possível provar consistência {first_size} -> {second_size}"
+                ))
+            })
+    }
+
+    async fn public_key_hex(&self) -> Result<String, EvidenceClientError> {
+        self.ensure_available()?;
+        Ok(self.pinned_trust.pinned_public_key_hex.clone())
+    }
+}

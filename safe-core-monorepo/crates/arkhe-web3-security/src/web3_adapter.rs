@@ -11,7 +11,7 @@
 use arkhe_core::hash::blake3_hash;
 use arkhe_core::ArkheHash;
 
-use crate::agents::{AuditError, AuditInput, AuditPipeline, AuditReport};
+use crate::agents::{AuditError, AuditInput, AuditPipeline, AuditReport, EvidenceBus};
 use crate::wallets::eip712::{verify_domain_and_nonce, Eip712Domain, StructuredSignature};
 
 /// BLAKE3 digest, 32 bytes — see the module doc comment on why this reuses
@@ -34,14 +34,15 @@ impl Web3Evidence {
     }
 }
 
-#[derive(Default)]
 pub struct Web3Adapter {
     pipeline: AuditPipeline,
 }
 
 impl Web3Adapter {
-    pub fn new() -> Self {
-        Self::default()
+    pub fn new(evidence_bus: EvidenceBus) -> Self {
+        Self {
+            pipeline: AuditPipeline::new(evidence_bus),
+        }
     }
 
     /// Runs before a transaction is admitted. No pre-execution invariant is
@@ -107,9 +108,15 @@ mod tests {
         }
     }
 
+    fn test_adapter() -> Web3Adapter {
+        Web3Adapter::new(EvidenceBus::new(
+            arkhe_evidence_client::LocalDevSimulatorClient::new_arc(),
+        ))
+    }
+
     #[tokio::test]
     async fn clean_transaction_produces_clean_evidence() {
-        let adapter = Web3Adapter::new();
+        let adapter = test_adapter();
         adapter.before_transaction("tx-1").await;
         let evidence = adapter
             .after_execution("tx-1", &clean_input(), None)
@@ -121,7 +128,7 @@ mod tests {
 
     #[tokio::test]
     async fn same_input_produces_the_same_content_hash() {
-        let adapter = Web3Adapter::new();
+        let adapter = test_adapter();
         let a = adapter
             .after_execution("tx-1", &clean_input(), None)
             .await
@@ -135,7 +142,7 @@ mod tests {
 
     #[tokio::test]
     async fn different_transaction_ids_produce_different_content_hashes() {
-        let adapter = Web3Adapter::new();
+        let adapter = test_adapter();
         let a = adapter
             .after_execution("tx-1", &clean_input(), None)
             .await
@@ -149,7 +156,7 @@ mod tests {
 
     #[tokio::test]
     async fn failed_domain_check_marks_evidence_unclean() {
-        let adapter = Web3Adapter::new();
+        let adapter = test_adapter();
         let domain = Eip712Domain {
             name: "ArkheDApp".into(),
             version: "1".into(),

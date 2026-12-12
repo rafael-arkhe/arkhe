@@ -3,24 +3,16 @@ name = "arkhe-evidence"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
-description = "FI-011/FI-017 — hash-chained, tamper-evident evidence log (prev_hash-linked BLAKE3 records), distinct from arkhe-web3-security's flat EvidenceBus"
+description = "Fachada operacional compatível reexportando exclusivamente arkhe-evidence-client (sem EvidenceChain nem daemon local)"
 license.workspace = true
 repository.workspace = true
 
 [dependencies]
-arkhe-core = { path = "../arkhe-core", version = "0.1.0" }
-async-trait = { workspace = true }
-blake3 = { workspace = true }
-fips204 = "0.4"
-hex = { workspace = true }
-serde = { workspace = true }
-serde_json = { workspace = true }
-tempfile = { workspace = true }
-tokio = { workspace = true, features = ["sync", "net", "io-util", "fs", "rt", "macros"] }
-thiserror = { workspace = true }
+arkhe-evidence-client = { path = "../arkhe-evidence-client", version = "0.1.0" }
 
-[dev-dependencies]
-tokio = { workspace = true, features = ["full"] }
+[features]
+default = []
+local-dev-simulator = ["arkhe-evidence-client/local-dev-simulator"]
 
 [lints]
 workspace = true
