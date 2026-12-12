@@ -14,10 +14,8 @@ import {
   tamper_ovb_receipt_byte,
   validate_trust_root,
   verify_attestation,
-  verify_consistency,
-  verify_mmr_consistency,
-  verify_rekor_set,
-} from '../../../safe-core-monorepo/crates/arkhe-verify-wasm/pkg-web/arkhe_verify_wasm.js';
+  verify_ovb_bundle,
+} from '@arkhe/verify-wasm';
 import {
   type AttestationReport,
   type OvbVerificationReport,

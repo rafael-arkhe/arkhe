@@ -1,28 +1,23 @@
 import { readFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { act } from 'react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-
+import { createRequire } from 'node:module';
 import initWasm, {
   tamper_ovb_receipt_byte,
-  validate_trust_root_json,
+  validate_trust_root,
   verify_attestation,
   verify_ovb_bundle,
-} from '../../../safe-core-monorepo/crates/arkhe-verify-wasm/pkg-web/arkhe_verify_wasm';
+} from '@arkhe/verify-wasm';
+import { act } from 'react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { click, render } from '../../test/render';
 import { parseOvbReport, parseReport, parseTrustRootValidation } from './verify-protocol';
 
+const require = createRequire(import.meta.url);
 let wasmInitPromise: Promise<unknown> | null = null;
 
 function ensureWasmReady(): Promise<unknown> {
   if (!wasmInitPromise) {
-    const dir = dirname(fileURLToPath(import.meta.url));
-    const wasmPath = resolve(
-      dir,
-      '../../../safe-core-monorepo/crates/arkhe-verify-wasm/pkg-web/arkhe_verify_wasm_bg.wasm',
-    );
+    const wasmPath = require.resolve('@arkhe/verify-wasm/arkhe_verify_wasm_bg.wasm');
     wasmInitPromise = initWasm({ module_or_path: readFileSync(wasmPath) });
   }
   return wasmInitPromise;
@@ -38,7 +33,7 @@ vi.mock('./verify-adapter', async (importOriginal) => {
         verifyAttestation: async (attestationJson: string, trustRootJson: string) =>
           parseReport(verify_attestation(attestationJson, trustRootJson)),
         validateTrustRoot: async (trustRootJson: string) =>
-          parseTrustRootValidation(validate_trust_root_json(trustRootJson)),
+          parseTrustRootValidation(validate_trust_root(trustRootJson)),
         verifyOvbBundle: async (bundleBytes: Uint8Array) =>
           parseOvbReport(verify_ovb_bundle(bundleBytes)),
         tamperOvbReceiptByte: async (bundleBytes: Uint8Array, receiptIndex: number) =>
