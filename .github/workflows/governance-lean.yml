@@ -17,9 +17,12 @@ on:
       - "likelihood_kernel.c"
       - "cluster_client.c"
       - "thermodynamics_kernel.c"
+      - "thermodynamics_simulator.py"
+      - "metatron_unitary_kernel.c"
       - "toon_ledger.py"
       - "likelihood_analysis.py"
       - "cluster_client.py"
+      - "tests/governance/**"
       - "tests/test_governance_validators.py"
   pull_request:
     branches: [main]
@@ -32,9 +35,12 @@ on:
       - "likelihood_kernel.c"
       - "cluster_client.c"
       - "thermodynamics_kernel.c"
+      - "thermodynamics_simulator.py"
+      - "metatron_unitary_kernel.c"
       - "toon_ledger.py"
       - "likelihood_analysis.py"
       - "cluster_client.py"
+      - "tests/governance/**"
       - "tests/test_governance_validators.py"
 
 concurrency:

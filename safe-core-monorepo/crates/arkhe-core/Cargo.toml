@@ -9,12 +9,10 @@ repository.workspace = true
 
 [dependencies]
 serde = { workspace = true }
-serde_json = { workspace = true }
 thiserror = { workspace = true }
 blake3 = { workspace = true }
 hex = { workspace = true }
 chrono = { workspace = true }
-tracing = { workspace = true }
 async-trait = { workspace = true }
 # `uuid` saiu: não era usado em nenhum sítio de `src/` (nem o tipo `Uuid` nem o
 # módulo), e o pin do workspace traz a feature `v4`, que em wasm32-unknown-unknown

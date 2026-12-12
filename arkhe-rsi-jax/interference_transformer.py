@@ -32,10 +32,15 @@ Run:  python interference_transformer.py [--suite {stress,order-trend,all}]
 """
 
 import argparse
+import datetime
 from functools import partial
+from importlib import metadata as importlib_metadata
 import json
 import math
+import os
 from pathlib import Path
+import platform
+import subprocess
 import sys
 
 import jax
@@ -449,12 +454,18 @@ def summarize_paired(
     alpha=DEFAULT_ALPHA,
     n_resamples=DEFAULT_BOOTSTRAP_RESAMPLES,
     bootstrap_seed=DEFAULT_BOOTSTRAP_SEED,
+    n_comparisons=1,
 ):
     """Computes paired per-seed statistics and statistical verdict.
 
     Delta is defined as (baseline_mse - interference_mse), so positive delta
     means interference achieved lower (better) MSE than baseline.
+    When n_comparisons > 1, applies Bonferroni adjustment (alpha / n_comparisons).
     """
+    if n_comparisons < 1:
+        raise ValueError("n_comparisons must be >= 1")
+    alpha_adjusted = float(alpha) / int(n_comparisons)
+
     b = np.asarray(baseline_mses, dtype=np.float64)
     i = np.asarray(interference_mses, dtype=np.float64)
     if b.shape != i.shape:
@@ -466,8 +477,9 @@ def summarize_paired(
     base_mean = float(np.mean(b)) if n > 0 else 0.0
     rel_reduction_pct = 100.0 * mean_delta / (base_mean + 1e-12)
     t_stat, p_value = paired_t_test(deltas)
+    p_value_adjusted = float(min(1.0, p_value * int(n_comparisons)))
     ci_low, ci_high = bootstrap_ci(
-        deltas, n_resamples=n_resamples, alpha=alpha, seed=bootstrap_seed
+        deltas, n_resamples=n_resamples, alpha=alpha_adjusted, seed=bootstrap_seed
     )
     interference_wins = int(np.sum(deltas > 0.0))
     baseline_wins = int(np.sum(deltas < 0.0))
@@ -476,10 +488,10 @@ def summarize_paired(
     if n < 2:
         verdict = "TIE (insufficient seeds)"
         separated = False
-    elif p_value < alpha and ci_low > 0.0:
+    elif p_value < alpha_adjusted and ci_low > 0.0:
         verdict = "interference BETTER"
         separated = True
-    elif p_value < alpha and ci_high < 0.0:
+    elif p_value < alpha_adjusted and ci_high < 0.0:
         verdict = "baseline BETTER"
         separated = True
     else:
@@ -494,12 +506,15 @@ def summarize_paired(
         "rel_reduction_pct": float(rel_reduction_pct),
         "t_stat": float(t_stat),
         "p_value": float(p_value),
+        "p_value_adjusted": p_value_adjusted,
         "ci_95_low": float(ci_low),
         "ci_95_high": float(ci_high),
         "interference_wins": interference_wins,
         "baseline_wins": baseline_wins,
         "ties": ties,
         "alpha": float(alpha),
+        "alpha_adjusted": float(alpha_adjusted),
+        "n_comparisons": int(n_comparisons),
         "verdict": verdict,
         "separated": separated,
     }
@@ -649,7 +664,56 @@ def parse_seeds(seed_tokens=None, num_seeds=None):
                 seeds.append(int(part))
     if not seeds:
         raise ValueError("At least one seed must be specified")
+    seen = set()
+    duplicates = []
+    for s in seeds:
+        if s in seen:
+            duplicates.append(s)
+        seen.add(s)
+    if duplicates:
+        raise ValueError(
+            f"Duplicate seeds are not allowed: {sorted(set(duplicates))}"
+        )
     return seeds
+
+
+def _get_git_commit(repo_dir=None):
+    cwd = repo_dir or os.path.dirname(os.path.abspath(__file__))
+    try:
+        res = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            cwd=cwd,
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=5,
+        )
+        sha = res.stdout.strip()
+        return sha if sha else "unknown"
+    except Exception:
+        return "unknown"
+
+
+def _pkg_version(name, fallback="unknown"):
+    try:
+        return importlib_metadata.version(name)
+    except Exception:
+        return fallback
+
+
+def _build_provenance():
+    return {
+        "git_commit": _get_git_commit(),
+        "timestamp_utc": datetime.datetime.now(datetime.timezone.utc)
+        .isoformat()
+        .replace("+00:00", "Z"),
+        "versions": {
+            "python": platform.python_version(),
+            "jax": _pkg_version("jax", getattr(jax, "__version__", "unknown")),
+            "jaxlib": _pkg_version("jaxlib"),
+            "numpy": _pkg_version("numpy", getattr(np, "__version__", "unknown")),
+        },
+    }
 
 
 def _run_regime(
@@ -662,6 +726,7 @@ def _run_regime(
     alpha=DEFAULT_ALPHA,
     bootstrap_resamples=DEFAULT_BOOTSTRAP_RESAMPLES,
     bootstrap_seed=DEFAULT_BOOTSTRAP_SEED,
+    n_comparisons=1,
 ):
     dim = spec["dim"]
     seq_len = spec["seq_len"]
@@ -717,6 +782,7 @@ def _run_regime(
         alpha=alpha,
         n_resamples=bootstrap_resamples,
         bootstrap_seed=bootstrap_seed,
+        n_comparisons=n_comparisons,
     )
 
     return {
@@ -875,6 +941,12 @@ def main(argv=None):
     except ValueError as exc:
         ap.error(str(exc))
 
+    n_comparisons = (
+        (len(STRESS_REGIMES) if args.suite in ("stress", "all") else 0)
+        + (len(ORDER_TREND_REGIMES) if args.suite in ("order-trend", "all") else 0)
+    )
+    alpha_adjusted = DEFAULT_ALPHA / n_comparisons
+
     hyperparams = {
         "steps": args.steps,
         "batch_size": BATCH,
@@ -883,6 +955,8 @@ def main(argv=None):
         "max_grad_norm": args.max_grad_norm,
         "seq_len": SEQ_LEN,
         "alpha": DEFAULT_ALPHA,
+        "alpha_adjusted": alpha_adjusted,
+        "n_comparisons": n_comparisons,
         "bootstrap_resamples": DEFAULT_BOOTSTRAP_RESAMPLES,
         "bootstrap_seed": DEFAULT_BOOTSTRAP_SEED,
     }
@@ -897,7 +971,8 @@ def main(argv=None):
     emit("PAIRED ABLATION HARNESS: interference term vs param-matched baseline")
     emit(
         f"suite={args.suite} | steps={args.steps} | lr={args.lr:g} | "
-        f"max_grad_norm={args.max_grad_norm:g} | seeds={seeds}"
+        f"max_grad_norm={args.max_grad_norm:g} | seeds={seeds} | "
+        f"alpha={DEFAULT_ALPHA:g} (Bonferroni alpha/{n_comparisons}={alpha_adjusted:.4g})"
     )
     emit("=" * 72)
     emit()
@@ -918,6 +993,7 @@ def main(argv=None):
                     args.steps,
                     lr=args.lr,
                     max_grad_norm=args.max_grad_norm,
+                    n_comparisons=n_comparisons,
                 )
                 stress_results.append(res)
                 all_regimes.append(res)
@@ -936,6 +1012,7 @@ def main(argv=None):
                     args.steps,
                     lr=args.lr,
                     max_grad_norm=args.max_grad_norm,
+                    n_comparisons=n_comparisons,
                 )
                 order_results.append(res)
                 all_regimes.append(res)
@@ -957,6 +1034,7 @@ def main(argv=None):
                     "error": exc.to_dict(),
                     "suites": suites_out,
                     "regimes": all_regimes,
+                    **_build_provenance(),
                 },
             )
         if args.text_out:
@@ -981,6 +1059,7 @@ def main(argv=None):
             "non_finite_count": sum(r["non_finite_count"] for r in all_regimes),
             "suites": suites_out,
             "regimes": all_regimes,
+            **_build_provenance(),
         }
         _write_json(args.json_out, report)
 
