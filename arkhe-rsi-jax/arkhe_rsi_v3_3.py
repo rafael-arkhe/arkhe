@@ -672,8 +672,6 @@ def prepare_nostr_event(state, key, n_samples=DEFAULT_ENSEMBLE_N, pert=DEFAULT_P
         content["accumulator_hash"] = accumulator_hash
     if delta_bundle_digest is not None:
         content["delta_bundle_digest"] = delta_bundle_digest
-    if bundle_header_digest is not None:
-        content["bundle_header_digest"] = bundle_header_digest
     privkey = (
         private_key_hex
         or os.environ.get("ARKHE_NOSTR_PRIVKEY_HEX")
@@ -867,12 +865,12 @@ def main():
               f" o ruido (3*std = {3*nstd:.4f})")
 
     nostr_privkey = os.environ.get(args.nostr_privkey_env)
-    if (args.nostr or args.evidence_out) and not nostr_privkey:
+    if (args.nostr or args.evidence_out or args.envelope_out) and not nostr_privkey:
         nostr_privkey = rsi_evidence.generate_nostr_private_key_hex()
 
     nostr_ev = None
     signing_key_hex = None
-    if args.nostr or args.evidence_out:
+    if args.nostr or args.evidence_out or args.envelope_out:
         nostr_ev = prepare_nostr_event(
             final,
             k_nostr,

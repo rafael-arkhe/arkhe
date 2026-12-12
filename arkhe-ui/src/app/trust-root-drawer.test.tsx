@@ -95,6 +95,7 @@ vi.mock('./verify-adapter', () => ({
 }));
 
 import { App } from './App';
+import { TrustRootDrawer } from './TrustRootDrawer';
 
 function createMemoryStorage(initial: Record<string, string> = {}): Storage {
   const map = new Map<string, string>(Object.entries(initial));
@@ -520,5 +521,141 @@ describe('TrustRootProvider e TrustRootDrawer', () => {
       });
       expect(results.violations).toEqual([]);
     }
+  });
+});
+
+describe('TrustRootDrawer form error ARIA associations', () => {
+  it('links profile name input and JSON textarea to visible role="alert" error IDs via aria-invalid and aria-describedby', async () => {
+    const verifyApi: VerifyApi = {
+      verifyAttestation: mockVerifyAttestation,
+      validateTrustRoot: mockValidateTrustRoot,
+      verifyOvbBundle: mockVerifyOvbBundle,
+      tamperOvbReceiptByte: async (bytes: Uint8Array) => bytes,
+      dispose: () => undefined,
+    };
+
+    const { container } = render(
+      <LocaleProvider defaultLocale="en">
+        <TrustRootProvider>
+          <TrustRootDrawer
+            open
+            mode="web"
+            verifyApi={verifyApi}
+            validations={{}}
+            onEnsureValidated={vi.fn()}
+            onClose={vi.fn()}
+            restoreFocus={false}
+          />
+        </TrustRootProvider>
+      </LocaleProvider>,
+    );
+
+    const createBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="trust-root-new-btn"]',
+    );
+    expect(createBtn).not.toBeNull();
+    click(createBtn as HTMLElement);
+
+    const nameInput = container.querySelector<HTMLInputElement>(
+      '[data-testid="trust-root-editor-name"]',
+    );
+    const jsonTextarea = container.querySelector<HTMLTextAreaElement>(
+      '[data-testid="trust-root-editor-json"]',
+    );
+    expect(nameInput).not.toBeNull();
+    expect(jsonTextarea).not.toBeNull();
+    if (!nameInput || !jsonTextarea) return;
+
+    // 1) Invalid JSON triggers aria-invalid and aria-describedby on JSON textarea
+    const textareaSetter = Object.getOwnPropertyDescriptor(
+      HTMLTextAreaElement.prototype,
+      'value',
+    )?.set;
+    act(() => {
+      textareaSetter?.call(jsonTextarea, '{bad-json');
+      jsonTextarea.dispatchEvent(new Event('input', { bubbles: true }));
+      jsonTextarea.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const jsonErrorEl = container.querySelector<HTMLElement>(
+      '[data-testid="trust-root-editor-error"]',
+    );
+    expect(jsonErrorEl).not.toBeNull();
+    expect(jsonErrorEl?.getAttribute('role')).toBe('alert');
+    expect(jsonErrorEl?.id).toBe(`${jsonTextarea.id}-error`);
+    expect(jsonTextarea.getAttribute('aria-invalid')).toBe('true');
+    expect(jsonTextarea.getAttribute('aria-describedby')).toBe(jsonErrorEl?.id);
+
+    // 2) Valid JSON clears JSON error, and submitting with empty name links editorNameError
+    const validKeyJson = `["${'a'.repeat(64)}"]`;
+    act(() => {
+      textareaSetter?.call(jsonTextarea, validKeyJson);
+      jsonTextarea.dispatchEvent(new Event('input', { bubbles: true }));
+      jsonTextarea.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(jsonTextarea.getAttribute('aria-invalid')).toBeNull();
+    expect(jsonTextarea.getAttribute('aria-describedby')).toBeNull();
+
+    const editorForm = container.querySelector<HTMLFormElement>(
+      '[data-testid="trust-root-editor"]',
+    );
+    expect(editorForm).not.toBeNull();
+    if (!editorForm) return;
+    act(() => {
+      editorForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+
+    const nameErrorId = `${nameInput.id}-error`;
+    const nameErrorEl = container.querySelector<HTMLElement>(`#${CSS.escape(nameErrorId)}`);
+    expect(nameErrorEl).not.toBeNull();
+    expect(nameErrorEl?.getAttribute('role')).toBe('alert');
+    expect(nameInput.getAttribute('aria-invalid')).toBe('true');
+    expect(nameInput.getAttribute('aria-describedby')).toBe(nameErrorId);
+  });
+});
+
+describe('TrustRootDrawer hidden file input focus exclusion', () => {
+  it('excludes the hidden JSON import input from the keyboard tab order and passes axe-core', async () => {
+    const returnFocusRef = { current: null };
+    const { container } = render(
+      <LocaleProvider defaultLocale="pt-BR">
+        <TrustRootProvider>
+          <TrustRootDrawer
+            open={true}
+            mode="ovb"
+            verifyApi={null}
+            validations={{}}
+            onEnsureValidated={vi.fn()}
+            onClose={vi.fn()}
+            returnFocusRef={returnFocusRef}
+          />
+        </TrustRootProvider>
+      </LocaleProvider>,
+    );
+
+    const fileInput = container.querySelector<HTMLInputElement>(
+      '[data-testid="trust-root-import-input"]',
+    );
+    expect(fileInput).not.toBeNull();
+    expect(fileInput?.tabIndex).toBe(-1);
+    expect(fileInput?.getAttribute('aria-hidden')).toBe('true');
+    expect(fileInput?.className).toContain('hidden');
+
+    const results = await axe.run(container, {
+      runOnly: {
+        type: 'tag',
+        values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'],
+      },
+    });
+    expect(results.violations).toEqual([]);
   });
 });

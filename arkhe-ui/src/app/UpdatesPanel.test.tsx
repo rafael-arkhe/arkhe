@@ -1,4 +1,5 @@
 import { LocaleProvider } from '@arkhe/ui';
+import axe from 'axe-core';
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -601,4 +602,38 @@ describe('App Updates navigation mode & UpdatesPanel', () => {
       );
     },
   );
+
+  it('makes <pre className="app-failure__detail"> keyboard-focusable with region role, aria-label, and zero axe violations', async () => {
+    mocks.checkForUpdate.mockResolvedValueOnce({ kind: 'failed', message: RELAY_ERROR });
+
+    const { container } = render(
+      <LocaleProvider defaultLocale="en">
+        <UpdatesPanel />
+      </LocaleProvider>,
+    );
+
+    click(
+      container.querySelector<HTMLButtonElement>(
+        '[data-testid="btn-check-updates"]',
+      ) as HTMLButtonElement,
+    );
+    await flushMicrotasks();
+
+    const toggle = container.querySelector<HTMLButtonElement>(
+      '[data-testid="check-error-details-toggle"]',
+    );
+    expect(toggle).not.toBeNull();
+    click(toggle as HTMLButtonElement);
+
+    const pre = container.querySelector<HTMLPreElement>(
+      '[data-testid="check-error-details-panel"] pre.app-failure__detail',
+    );
+    expect(pre).not.toBeNull();
+    expect(pre?.tabIndex).toBe(0);
+    expect(pre?.getAttribute('role')).toBe('region');
+    expect(pre?.getAttribute('aria-label')).toBe(EN.app.updateResultCard.failedDetailsAriaLabel);
+
+    const results = await axe.run(container);
+    expect(results.violations).toEqual([]);
+  });
 });

@@ -1,0 +1,1132 @@
+//! DAG workflow runtime with concurrent tool execution, iterative tool loops,
+//! per-node safety/geometric/evidential enforcement, and bounded replanning.
+
+use crate::executor::{ToolError, ToolRegistry};
+use crate::geometry::TurnRecord;
+use crate::memory::{ConsolidationCandidate, ConsolidationReport, MemoryOrchestrator};
+use crate::metrics::{MetricsRecorder, PhaseTimings};
+use crate::planner::{GraphPlanner, PlanGraph, PlanNode, PlanNodeKind, DEFAULT_MAX_PLAN_NODES};
+use crate::reflection::{ReflectionAction, ReflectionController, ReflectionReport};
+use crate::session::SessionHistory;
+use crate::trajectory::{build_node_artifact, NodeTurnRecord, TrajectoryStore};
+use arkhe_core::{AgentMemory, ArkheError, ArkheResult, SafetyVerdict, SafetyVerifier};
+use arkhe_evidence_client::EvidentialClient;
+use arkhe_geometric_verifier::GeometricVerifier;
+use arkhe_inference::{
+    ChatMessage, FinishReason, InferenceEngine, InferenceRequest, SamplingParams, TokenUsage,
+    ToolCall,
+};
+use arkhe_orcid::OrcidVerification;
+use arkhe_session_evaluator::{CausalLink, CausalRelation, TurnRole};
+use chrono::{DateTime, Utc};
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+use tokio::sync::Semaphore;
+use tokio::task::JoinSet;
+use tracing::{error, info, warn};
+
+/// Execution bounds and policy switches for [`WorkflowRuntime`].
+#[derive(Debug, Clone)]
+pub struct WorkflowConfig {
+    /// Maximum number of nodes allowed in a single [`PlanGraph`].
+    pub max_nodes: usize,
+    /// Maximum number of independent tool tasks executed concurrently.
+    pub max_concurrency: usize,
+    /// Maximum iterative `ChatMessage::tool` rounds inside a single node.
+    pub max_tool_rounds: usize,
+    /// Maximum number of bounded replan iterations allowed per workflow run.
+    pub max_replans: usize,
+    /// Maximum memory entries retrieved per layer before planning or node execution.
+    pub memory_limit_per_layer: usize,
+    /// Whether to run [`ReflectionController`] after workflow execution.
+    pub enable_reflection: bool,
+    /// Whether to run [`MemoryOrchestrator::consolidate`] after workflow execution.
+    pub enable_consolidation: bool,
+    /// When `true`, tool failures inside [`PlanNodeKind::Tool`] nodes fail the
+    /// node so bounded replanning can recover. When `false`, tool errors are
+    /// folded into the response without failing the node.
+    pub strict_tool_errors: bool,
+}
+
+impl Default for WorkflowConfig {
+    fn default() -> Self {
+        Self {
+            max_nodes: DEFAULT_MAX_PLAN_NODES,
+            max_concurrency: 4,
+            max_tool_rounds: 4,
+            max_replans: 2,
+            memory_limit_per_layer: 4,
+            enable_reflection: true,
+            enable_consolidation: true,
+            strict_tool_errors: true,
+        }
+    }
+}
+
+/// Recorded execution summary of a single DAG node.
+#[derive(Debug, Clone)]
+pub struct NodeExecutionRecord {
+    /// Node ID from the [`PlanGraph`].
+    pub node_id: String,
+    /// Kind of node executed.
+    pub kind: PlanNodeKind,
+    /// Prompt or instruction executed by the node.
+    pub prompt: String,
+    /// Verified output returned by the node.
+    pub output: String,
+    /// Tools successfully invoked during this node.
+    pub tools_used: Vec<String>,
+    /// Confidence score in `[0.0, 1.0]`.
+    pub confidence: f32,
+    /// Hex-encoded geometric coordinate returned by [`GeometricVerifier`].
+    pub geometric_coordinate: String,
+    /// Token usage consumed by this node.
+    pub usage: TokenUsage,
+    /// UTC timestamp when the node completed.
+    pub timestamp: DateTime<Utc>,
+}
+
+/// Complete output of a [`WorkflowRuntime`] execution.
+#[derive(Debug, Clone)]
+pub struct WorkflowOutput {
+    /// Final synthesized response (output of the last executed node).
+    pub final_response: String,
+    /// Ordered execution records for every completed node.
+    pub node_outputs: Vec<NodeExecutionRecord>,
+    /// Number of bounded replan iterations performed.
+    pub replans_used: usize,
+    /// Consolidation report describing promoted `Semantic` and `Procedural` entries.
+    pub consolidation: ConsolidationReport,
+    /// Optional reflection report from [`ReflectionController`].
+    pub reflection: Option<ReflectionReport>,
+    /// Aggregated token usage across all executed nodes.
+    pub total_usage: TokenUsage,
+}
+
+/// Internal classification distinguishing fail-closed errors from recoverable node failures.
+enum NodeExecError {
+    /// Safety rejection or evidential log failure — must fail closed immediately.
+    Fatal(ArkheError),
+    /// Recoverable node failure (e.g. tool failure or transient inference error) that may trigger replanning.
+    Recoverable { node_id: String, reason: String },
+}
+
+/// Context references shared across a workflow run.
+pub struct WorkflowRuntime<V, M, I>
+where
+    V: SafetyVerifier,
+    M: AgentMemory,
+    I: InferenceEngine,
+{
+    safety: Arc<V>,
+    memory: Arc<MemoryOrchestrator<M>>,
+    inference: Arc<I>,
+    planner: Arc<GraphPlanner<I>>,
+    reflection: Arc<ReflectionController>,
+    trajectory: Arc<TrajectoryStore>,
+    evidence: Arc<dyn EvidentialClient>,
+    geometric: Arc<GeometricVerifier>,
+    tools: Arc<ToolRegistry>,
+    system_prompt: String,
+    config: WorkflowConfig,
+}
+
+impl<V, M, I> WorkflowRuntime<V, M, I>
+where
+    V: SafetyVerifier,
+    M: AgentMemory,
+    I: InferenceEngine,
+{
+    /// Constructs a new [`WorkflowRuntime`] from its decoupled subsystems.
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        safety: Arc<V>,
+        memory: Arc<MemoryOrchestrator<M>>,
+        inference: Arc<I>,
+        planner: Arc<GraphPlanner<I>>,
+        reflection: Arc<ReflectionController>,
+        trajectory: Arc<TrajectoryStore>,
+        evidence: Arc<dyn EvidentialClient>,
+        geometric: Arc<GeometricVerifier>,
+        tools: Arc<ToolRegistry>,
+        system_prompt: String,
+        config: WorkflowConfig,
+    ) -> Self {
+        Self {
+            safety,
+            memory,
+            inference,
+            planner,
+            reflection,
+            trajectory,
+            evidence,
+            geometric,
+            tools,
+            system_prompt,
+            config,
+        }
+    }
+
+    /// Returns the active [`WorkflowConfig`].
+    pub fn config(&self) -> &WorkflowConfig {
+        &self.config
+    }
+
+    /// Executes a full workflow for `goal`: retrieves layered memory, compiles a
+    /// [`PlanGraph`] via [`GraphPlanner`], runs the DAG, reflects, and consolidates.
+    pub async fn run_goal(
+        &self,
+        goal: &str,
+        history: &tokio::sync::RwLock<SessionHistory>,
+        metrics: &MetricsRecorder,
+        attestor: &tokio::sync::RwLock<Option<OrcidVerification>>,
+        config_override: Option<WorkflowConfig>,
+    ) -> ArkheResult<WorkflowOutput> {
+        let cfg = config_override.unwrap_or_else(|| self.config.clone());
+        let retrieved = self
+            .memory
+            .retrieve_for_planning(goal, cfg.memory_limit_per_layer)
+            .await;
+        let tool_defs = self.tools.definitions().await;
+        let plan = self
+            .planner
+            .plan(goal, &retrieved.all_entries(), &tool_defs)
+            .await
+            .map_err(|e| ArkheError::InvalidInput(e.to_string()))?;
+
+        self.execute_graph(
+            plan,
+            retrieved.keys(),
+            history,
+            metrics,
+            attestor,
+            Some(cfg),
+        )
+        .await
+    }
+
+    /// Validates and executes an explicit [`PlanGraph`] DAG with concurrent
+    /// ready-tool scheduling, iterative tool loops, bounded replanning,
+    /// reflection, and memory consolidation.
+    pub async fn execute_graph(
+        &self,
+        initial_plan: PlanGraph,
+        mut contributing_memory_keys: Vec<String>,
+        history: &tokio::sync::RwLock<SessionHistory>,
+        metrics: &MetricsRecorder,
+        attestor: &tokio::sync::RwLock<Option<OrcidVerification>>,
+        config_override: Option<WorkflowConfig>,
+    ) -> ArkheResult<WorkflowOutput> {
+        let cfg = config_override.unwrap_or_else(|| self.config.clone());
+        initial_plan
+            .validate(cfg.max_nodes)
+            .map_err(|e| ArkheError::InvalidInput(e.to_string()))?;
+
+        if initial_plan.is_empty() {
+            return Ok(WorkflowOutput {
+                final_response: String::new(),
+                node_outputs: Vec::new(),
+                replans_used: 0,
+                consolidation: ConsolidationReport::default(),
+                reflection: None,
+                total_usage: TokenUsage::default(),
+            });
+        }
+
+        let session_id = {
+            let h = history.read().await;
+            h.session_id().to_string()
+        };
+        let goal = if initial_plan.goal.trim().is_empty() {
+            initial_plan
+                .nodes
+                .first()
+                .map(|n| n.prompt.clone())
+                .unwrap_or_default()
+        } else {
+            initial_plan.goal.clone()
+        };
+
+        let user_turn_id = format!("user-{}", uuid::Uuid::new_v4().simple());
+        self.trajectory
+            .record_user_turn(user_turn_id.clone(), goal.clone(), Utc::now())
+            .await;
+
+        let mut active_plan = initial_plan;
+        let mut replans_used = 0usize;
+        let mut all_outputs: Vec<NodeExecutionRecord> = Vec::new();
+        let mut completed_map: HashMap<String, NodeExecutionRecord> = HashMap::new();
+        let mut total_usage = TokenUsage::default();
+        let mut correction_parent: Option<String> = None;
+
+        // Outer loop supports both failure-driven replanning and reflection-driven replanning.
+        let mut final_reflection: Option<ReflectionReport> = None;
+
+        loop {
+            match self
+                .run_plan_waves(
+                    &session_id,
+                    &active_plan,
+                    &user_turn_id,
+                    correction_parent.as_deref(),
+                    &mut completed_map,
+                    &mut all_outputs,
+                    &mut contributing_memory_keys,
+                    &mut total_usage,
+                    history,
+                    metrics,
+                    attestor,
+                    &cfg,
+                )
+                .await
+            {
+                Ok(()) => {
+                    // Plan finished; run reflection if enabled.
+                    if cfg.enable_reflection {
+                        let traj = self.trajectory.snapshot().await;
+                        let replans_remaining = cfg.max_replans.saturating_sub(replans_used);
+                        let report = self
+                            .reflection
+                            .reflect(
+                                &traj,
+                                &contributing_memory_keys,
+                                self.memory.as_ref(),
+                                replans_remaining,
+                            )
+                            .await;
+
+                        if let ReflectionAction::TriggerReplan {
+                            ref reason,
+                            ref suggestions,
+                        } = report.action
+                        {
+                            if replans_used < cfg.max_replans {
+                                replans_used += 1;
+                                warn!(
+                                    session = %session_id,
+                                    replan = replans_used,
+                                    reason = %reason,
+                                    "Reflection triggered bounded corrective replan"
+                                );
+                                let feedback = format!(
+                                    "Reflection score {:.2}: {} (suggestions: {})",
+                                    report.evaluation.overall_score,
+                                    reason,
+                                    suggestions.join("; ")
+                                );
+                                let completed_pairs: Vec<(String, String)> = all_outputs
+                                    .iter()
+                                    .map(|r| (r.node_id.clone(), r.output.clone()))
+                                    .collect();
+                                let tool_defs = self.tools.definitions().await;
+                                active_plan = self
+                                    .planner
+                                    .replan(&goal, &feedback, &completed_pairs, &tool_defs)
+                                    .await
+                                    .map_err(|e| ArkheError::Internal(e.to_string()))?;
+                                active_plan
+                                    .validate(cfg.max_nodes)
+                                    .map_err(|e| ArkheError::InvalidInput(e.to_string()))?;
+                                correction_parent = all_outputs.last().map(|r| r.node_id.clone());
+                                final_reflection = Some(report);
+                                continue;
+                            }
+                        }
+
+                        final_reflection = Some(report);
+                    }
+                    break;
+                }
+                Err(NodeExecError::Fatal(err)) => {
+                    return Err(err);
+                }
+                Err(NodeExecError::Recoverable { node_id, reason }) => {
+                    if replans_used >= cfg.max_replans {
+                        return Err(ArkheError::Internal(format!(
+                            "node `{node_id}` failed after {replans_used} replan(s): {reason}"
+                        )));
+                    }
+                    replans_used += 1;
+                    warn!(
+                        session = %session_id,
+                        node = %node_id,
+                        replan = replans_used,
+                        reason = %reason,
+                        "Node failed; triggering bounded replan"
+                    );
+                    let completed_pairs: Vec<(String, String)> = all_outputs
+                        .iter()
+                        .map(|r| (r.node_id.clone(), r.output.clone()))
+                        .collect();
+                    let tool_defs = self.tools.definitions().await;
+                    active_plan = self
+                        .planner
+                        .replan(
+                            &goal,
+                            &format!("Node `{node_id}` failed: {reason}"),
+                            &completed_pairs,
+                            &tool_defs,
+                        )
+                        .await
+                        .map_err(|e| ArkheError::Internal(e.to_string()))?;
+                    active_plan
+                        .validate(cfg.max_nodes)
+                        .map_err(|e| ArkheError::InvalidInput(e.to_string()))?;
+                    correction_parent = Some(node_id);
+                }
+            }
+        }
+
+        let consolidation = if cfg.enable_consolidation {
+            let overall_score = final_reflection
+                .as_ref()
+                .map(|r| r.evaluation.overall_score)
+                .unwrap_or(0.8);
+            let candidates: Vec<ConsolidationCandidate> = all_outputs
+                .iter()
+                .map(|rec| ConsolidationCandidate {
+                    node_id: rec.node_id.clone(),
+                    prompt: rec.prompt.clone(),
+                    output: rec.output.clone(),
+                    tools_used: rec.tools_used.clone(),
+                    confidence: rec.confidence,
+                    verified: true,
+                })
+                .collect();
+            self.memory
+                .consolidate(&session_id, &goal, &candidates, overall_score)
+                .await
+        } else {
+            ConsolidationReport::default()
+        };
+
+        let final_response = all_outputs
+            .last()
+            .map(|r| r.output.clone())
+            .unwrap_or_default();
+
+        Ok(WorkflowOutput {
+            final_response,
+            node_outputs: all_outputs,
+            replans_used,
+            consolidation,
+            reflection: final_reflection,
+            total_usage,
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn run_plan_waves(
+        &self,
+        session_id: &str,
+        plan: &PlanGraph,
+        user_turn_id: &str,
+        correction_parent: Option<&str>,
+        completed_map: &mut HashMap<String, NodeExecutionRecord>,
+        all_outputs: &mut Vec<NodeExecutionRecord>,
+        contributing_memory_keys: &mut Vec<String>,
+        total_usage: &mut TokenUsage,
+        history: &tokio::sync::RwLock<SessionHistory>,
+        metrics: &MetricsRecorder,
+        attestor: &tokio::sync::RwLock<Option<OrcidVerification>>,
+        cfg: &WorkflowConfig,
+    ) -> Result<(), NodeExecError> {
+        let mut completed_in_plan: HashSet<String> = HashSet::new();
+        let mut pending: Vec<PlanNode> = plan.nodes.clone();
+
+        while !pending.is_empty() {
+            let mut ready = Vec::new();
+            let mut still_pending = Vec::new();
+
+            for node in pending {
+                let deps_satisfied = plan
+                    .incoming_edges(&node.id)
+                    .iter()
+                    .all(|edge| completed_in_plan.contains(&edge.from));
+                if deps_satisfied {
+                    ready.push(node);
+                } else {
+                    still_pending.push(node);
+                }
+            }
+
+            if ready.is_empty() {
+                return Err(NodeExecError::Fatal(ArkheError::Internal(
+                    "workflow scheduler stalled with unresolved dependencies".to_string(),
+                )));
+            }
+
+            // Partition ready direct-tool nodes to run concurrently via JoinSet.
+            let mut concurrent_tool_nodes = Vec::new();
+            let mut sequential_nodes = Vec::new();
+            for node in ready {
+                if node.kind == PlanNodeKind::Tool && node.tool_name.is_some() {
+                    concurrent_tool_nodes.push(node);
+                } else {
+                    sequential_nodes.push(node);
+                }
+            }
+
+            // 1. Run independent direct Tool nodes concurrently via Tokio JoinSet.
+            if !concurrent_tool_nodes.is_empty() {
+                let batch_records = self
+                    .execute_concurrent_tool_nodes(
+                        session_id,
+                        plan,
+                        user_turn_id,
+                        correction_parent,
+                        &concurrent_tool_nodes,
+                        completed_map,
+                        history,
+                        metrics,
+                        attestor,
+                        cfg,
+                    )
+                    .await?;
+
+                for record in batch_records {
+                    *total_usage = total_usage.add(&record.usage);
+                    completed_in_plan.insert(record.node_id.clone());
+                    completed_map.insert(record.node_id.clone(), record.clone());
+                    all_outputs.push(record);
+                }
+            }
+
+            // 2. Run remaining ready nodes (Reason, Retrieve, Verify, or LLM-driven Tool nodes).
+            for node in sequential_nodes {
+                let record = self
+                    .execute_single_node(
+                        session_id,
+                        plan,
+                        user_turn_id,
+                        correction_parent,
+                        &node,
+                        completed_map,
+                        contributing_memory_keys,
+                        history,
+                        metrics,
+                        attestor,
+                        cfg,
+                    )
+                    .await?;
+
+                *total_usage = total_usage.add(&record.usage);
+                completed_in_plan.insert(record.node_id.clone());
+                completed_map.insert(record.node_id.clone(), record.clone());
+                all_outputs.push(record.clone());
+
+                if cfg.enable_reflection && self.reflection.should_reflect_node(record.confidence) {
+                    let traj = self.trajectory.snapshot().await;
+                    let report = self
+                        .reflection
+                        .reflect(
+                            &traj,
+                            contributing_memory_keys,
+                            self.memory.as_ref(),
+                            cfg.max_replans,
+                        )
+                        .await;
+                    if let ReflectionAction::TriggerReplan { reason, .. } = report.action {
+                        return Err(NodeExecError::Recoverable {
+                            node_id: record.node_id,
+                            reason: format!("low-confidence node reflection: {reason}"),
+                        });
+                    }
+                }
+            }
+
+            pending = still_pending;
+        }
+
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn execute_concurrent_tool_nodes(
+        &self,
+        session_id: &str,
+        plan: &PlanGraph,
+        user_turn_id: &str,
+        correction_parent: Option<&str>,
+        nodes: &[PlanNode],
+        completed_map: &HashMap<String, NodeExecutionRecord>,
+        history: &tokio::sync::RwLock<SessionHistory>,
+        metrics: &MetricsRecorder,
+        attestor: &tokio::sync::RwLock<Option<OrcidVerification>>,
+        cfg: &WorkflowConfig,
+    ) -> Result<Vec<NodeExecutionRecord>, NodeExecError> {
+        let phase_safety_start = std::time::Instant::now();
+        // Verify safety for every node in the batch before spawning any tool I/O.
+        for node in nodes {
+            if let SafetyVerdict::Rejected(reason) =
+                self.safety.verify("llm_inference", &node.prompt).await
+            {
+                warn!(session = %session_id, node = %node.id, reason = %reason, "Safety rejected tool node");
+                return Err(NodeExecError::Fatal(ArkheError::PermissionDenied(reason)));
+            }
+        }
+        let safety_ms = phase_safety_start.elapsed().as_millis() as u64;
+
+        let semaphore = Arc::new(Semaphore::new(cfg.max_concurrency.max(1)));
+        let mut join_set: JoinSet<(usize, String, String, Result<String, ToolError>)> =
+            JoinSet::new();
+
+        for (idx, node) in nodes.iter().enumerate() {
+            let tools = Arc::clone(&self.tools);
+            let sem = Arc::clone(&semaphore);
+            let node_id = node.id.clone();
+            let tool_name = node.tool_name.clone().unwrap_or_default();
+            let args = node
+                .tool_arguments
+                .clone()
+                .unwrap_or_else(|| serde_json::json!({}));
+
+            join_set.spawn(async move {
+                let _permit = sem.acquire_owned().await;
+                let call = ToolCall {
+                    id: format!("call-{node_id}"),
+                    name: tool_name.clone(),
+                    arguments: args,
+                };
+                let result = tools.execute(&call).await;
+                (idx, node_id, tool_name, result)
+            });
+        }
+
+        type ToolBatchItem = (String, String, Result<String, ToolError>);
+        let mut raw_results: Vec<Option<ToolBatchItem>> = (0..nodes.len()).map(|_| None).collect();
+        while let Some(joined) = join_set.join_next().await {
+            match joined {
+                Ok((idx, node_id, tool_name, res)) => {
+                    raw_results[idx] = Some((node_id, tool_name, res));
+                }
+                Err(join_err) => {
+                    return Err(NodeExecError::Recoverable {
+                        node_id: "tool_batch".to_string(),
+                        reason: format!("tool task panicked: {join_err}"),
+                    });
+                }
+            }
+        }
+
+        let mut records = Vec::with_capacity(nodes.len());
+        for (idx, item) in raw_results.into_iter().enumerate() {
+            let node = &nodes[idx];
+            let (node_id, tool_name, tool_res) = item.expect("every spawned task returned");
+            let now = Utc::now();
+            let tool_output = match tool_res {
+                Ok(out) => out,
+                Err(err) => {
+                    self.trajectory
+                        .record_tool_invocation(
+                            format!("{node_id}:tool_err"),
+                            user_turn_id,
+                            &tool_name,
+                            &err.to_string(),
+                            false,
+                            now,
+                        )
+                        .await;
+                    if cfg.strict_tool_errors {
+                        return Err(NodeExecError::Recoverable {
+                            node_id,
+                            reason: err.to_string(),
+                        });
+                    }
+                    format!("[tool:{tool_name} failed] {err}")
+                }
+            };
+
+            let response_text = format!("[tool:{tool_name}] {tool_output}");
+            let (coord_hex, geometric_ms) = self
+                .verify_and_append_evidence(session_id, &node.prompt, &response_text, attestor)
+                .await?;
+
+            let phase_mem = std::time::Instant::now();
+            self.memory
+                .record_turn(session_id, &node.prompt, &response_text, 0.9, now)
+                .await;
+            let memory_ms = phase_mem.elapsed().as_millis() as u64;
+
+            {
+                let mut h = history.write().await;
+                h.push_turn(&node.prompt, &response_text, TokenUsage::default());
+            }
+
+            let causal_links = build_causal_links(
+                plan,
+                &node_id,
+                user_turn_id,
+                correction_parent,
+                completed_map,
+            );
+            let artifact = build_node_artifact(&node_id, &response_text, true, &coord_hex);
+            self.trajectory
+                .record_node(NodeTurnRecord {
+                    id: node_id.clone(),
+                    role: TurnRole::Tool,
+                    content: response_text.clone(),
+                    timestamp: now,
+                    reasoning: Some(format!("Executed tool node `{node_id}` (`{tool_name}`)")),
+                    validation: Some(format!("GeometricVerifier: OK (coord={coord_hex})")),
+                    confidence: Some(0.92),
+                    causal_links,
+                    artifact: Some(artifact),
+                })
+                .await;
+
+            metrics
+                .record(PhaseTimings {
+                    safety_ms,
+                    inference_ms: 0,
+                    geometric_ms,
+                    memory_ms,
+                    total_ms: safety_ms + geometric_ms + memory_ms,
+                })
+                .await;
+
+            records.push(NodeExecutionRecord {
+                node_id,
+                kind: node.kind,
+                prompt: node.prompt.clone(),
+                output: response_text,
+                tools_used: vec![tool_name],
+                confidence: 0.92,
+                geometric_coordinate: coord_hex,
+                usage: TokenUsage::default(),
+                timestamp: now,
+            });
+        }
+
+        Ok(records)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn execute_single_node(
+        &self,
+        session_id: &str,
+        plan: &PlanGraph,
+        user_turn_id: &str,
+        correction_parent: Option<&str>,
+        node: &PlanNode,
+        completed_map: &HashMap<String, NodeExecutionRecord>,
+        contributing_memory_keys: &mut Vec<String>,
+        history: &tokio::sync::RwLock<SessionHistory>,
+        metrics: &MetricsRecorder,
+        attestor: &tokio::sync::RwLock<Option<OrcidVerification>>,
+        cfg: &WorkflowConfig,
+    ) -> Result<NodeExecutionRecord, NodeExecError> {
+        let total_start = std::time::Instant::now();
+
+        // 1. Safety verification (fail closed).
+        let phase_safety = std::time::Instant::now();
+        if let SafetyVerdict::Rejected(reason) =
+            self.safety.verify("llm_inference", &node.prompt).await
+        {
+            warn!(session = %session_id, node = %node.id, reason = %reason, "Safety rejected");
+            return Err(NodeExecError::Fatal(ArkheError::PermissionDenied(reason)));
+        }
+        let safety_ms = phase_safety.elapsed().as_millis() as u64;
+
+        // 2. Retrieve node-relevant memory.
+        let retrieved_entries = self
+            .memory
+            .retrieve_for_node(
+                &node.prompt,
+                &node.memory_layers,
+                cfg.memory_limit_per_layer,
+            )
+            .await;
+        for entry in &retrieved_entries {
+            if !contributing_memory_keys.contains(&entry.key) {
+                contributing_memory_keys.push(entry.key.clone());
+            }
+        }
+
+        // Handle Retrieve nodes directly without an LLM call.
+        if node.kind == PlanNodeKind::Retrieve {
+            let now = Utc::now();
+            let output = if retrieved_entries.is_empty() {
+                format!("No memory entries matched `{}`.", node.prompt)
+            } else {
+                retrieved_entries
+                    .iter()
+                    .map(|e| format!("[{:?}] ({:.2}) {}", e.layer, e.score, e.value))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            };
+
+            let (coord_hex, geometric_ms) = self
+                .verify_and_append_evidence(session_id, &node.prompt, &output, attestor)
+                .await?;
+
+            let causal_links = build_causal_links(
+                plan,
+                &node.id,
+                user_turn_id,
+                correction_parent,
+                completed_map,
+            );
+            let artifact = build_node_artifact(&node.id, &output, true, &coord_hex);
+            self.trajectory
+                .record_node(NodeTurnRecord {
+                    id: node.id.clone(),
+                    role: TurnRole::Assistant,
+                    content: output.clone(),
+                    timestamp: now,
+                    reasoning: Some(format!("Retrieved layered memory for `{}`", node.prompt)),
+                    validation: Some(format!("GeometricVerifier: OK (coord={coord_hex})")),
+                    confidence: Some(if retrieved_entries.is_empty() {
+                        0.6
+                    } else {
+                        0.9
+                    }),
+                    causal_links,
+                    artifact: Some(artifact),
+                })
+                .await;
+
+            metrics
+                .record(PhaseTimings {
+                    safety_ms,
+                    inference_ms: 0,
+                    geometric_ms,
+                    memory_ms: 0,
+                    total_ms: total_start.elapsed().as_millis() as u64,
+                })
+                .await;
+
+            return Ok(NodeExecutionRecord {
+                node_id: node.id.clone(),
+                kind: node.kind,
+                prompt: node.prompt.clone(),
+                output,
+                tools_used: Vec::new(),
+                confidence: if retrieved_entries.is_empty() {
+                    0.6
+                } else {
+                    0.9
+                },
+                geometric_coordinate: coord_hex,
+                usage: TokenUsage::default(),
+                timestamp: now,
+            });
+        }
+
+        // 3. Build messages: system prompt + memory context + upstream DAG outputs + history + node prompt.
+        let mut messages = vec![ChatMessage::system(&self.system_prompt)];
+        if !retrieved_entries.is_empty() {
+            let mem_block = retrieved_entries
+                .iter()
+                .map(|e| format!("- [{:?}] ({:.2}) {}", e.layer, e.score, e.value))
+                .collect::<Vec<_>>()
+                .join("\n");
+            messages.push(ChatMessage::system(&format!(
+                "Relevant memory context:\n{mem_block}"
+            )));
+        }
+
+        let incoming = plan.incoming_edges(&node.id);
+        if !incoming.is_empty() {
+            let mut dep_block = String::from("Upstream DAG node outputs:\n");
+            for edge in &incoming {
+                if let Some(prev) = completed_map.get(&edge.from) {
+                    dep_block.push_str(&format!("- [{}]: {}\n", prev.node_id, prev.output));
+                }
+            }
+            messages.push(ChatMessage::system(&dep_block));
+        }
+
+        {
+            let h = history.read().await;
+            messages.extend(h.to_vec());
+        }
+        messages.push(ChatMessage::user(&node.prompt));
+
+        // 4. Iterative inference + tool execution loop (up to max_tool_rounds).
+        let phase_inf = std::time::Instant::now();
+        let tool_defs = self.tools.definitions().await;
+        let max_rounds = cfg.max_tool_rounds.max(1);
+        let mut node_usage = TokenUsage::default();
+        let mut tools_used = Vec::new();
+        let mut final_content = String::new();
+        let mut final_finish_reason = FinishReason::Stop;
+
+        for round in 0..max_rounds {
+            let request = InferenceRequest {
+                messages: messages.clone(),
+                params: SamplingParams::default(),
+                tools: tool_defs.clone(),
+                session_id: Some(session_id.to_string()),
+            };
+
+            let response =
+                self.inference
+                    .complete(request)
+                    .await
+                    .map_err(|e| NodeExecError::Recoverable {
+                        node_id: node.id.clone(),
+                        reason: e.to_string(),
+                    })?;
+
+            node_usage = node_usage.add(&response.usage);
+            final_finish_reason = response.finish_reason;
+            final_content = response.content.clone();
+
+            if response.tool_calls.is_empty() {
+                break;
+            }
+
+            // Dispatch tool_calls concurrently via JoinSet bounded by max_concurrency.
+            let semaphore = Arc::new(Semaphore::new(cfg.max_concurrency.max(1)));
+            let mut join_set: JoinSet<(usize, ToolCall, Result<String, ToolError>)> =
+                JoinSet::new();
+            for (idx, call) in response.tool_calls.iter().cloned().enumerate() {
+                let tools = Arc::clone(&self.tools);
+                let sem = Arc::clone(&semaphore);
+                join_set.spawn(async move {
+                    let _permit = sem.acquire_owned().await;
+                    let res = tools.execute(&call).await;
+                    (idx, call, res)
+                });
+            }
+
+            let mut results: Vec<Option<(ToolCall, Result<String, ToolError>)>> =
+                (0..response.tool_calls.len()).map(|_| None).collect();
+            while let Some(joined) = join_set.join_next().await {
+                match joined {
+                    Ok((idx, call, res)) => results[idx] = Some((call, res)),
+                    Err(e) => {
+                        return Err(NodeExecError::Recoverable {
+                            node_id: node.id.clone(),
+                            reason: format!("tool task join error: {e}"),
+                        });
+                    }
+                }
+            }
+
+            // Record assistant tool-calling message in conversation.
+            let mut assistant_msg = ChatMessage::assistant(&response.content);
+            assistant_msg.tool_calls = response.tool_calls.clone();
+            messages.push(assistant_msg);
+
+            let mut folded_tool_lines = Vec::new();
+            for (idx, item) in results.into_iter().enumerate() {
+                let (call, res) = item.expect("every tool task returned");
+                let now_tool = Utc::now();
+                match res {
+                    Ok(output) => {
+                        if !tools_used.contains(&call.name) {
+                            tools_used.push(call.name.clone());
+                        }
+                        self.trajectory
+                            .record_tool_invocation(
+                                format!("{}:r{}:t{}", node.id, round, idx),
+                                &node.id,
+                                &call.name,
+                                &output,
+                                true,
+                                now_tool,
+                            )
+                            .await;
+                        messages.push(ChatMessage::tool(&call.name, &output, &call.id));
+                        folded_tool_lines.push(format!("[tool:{}] {}", call.name, output));
+                    }
+                    Err(err) => {
+                        warn!(tool = %call.name, error = %err, "Tool execution failed");
+                        self.trajectory
+                            .record_tool_invocation(
+                                format!("{}:r{}:t{}", node.id, round, idx),
+                                &node.id,
+                                &call.name,
+                                &err.to_string(),
+                                false,
+                                now_tool,
+                            )
+                            .await;
+                        if cfg.strict_tool_errors && node.kind == PlanNodeKind::Tool {
+                            return Err(NodeExecError::Recoverable {
+                                node_id: node.id.clone(),
+                                reason: err.to_string(),
+                            });
+                        }
+                        let err_text = format!("[tool:{} failed] {}", call.name, err);
+                        messages.push(ChatMessage::tool(&call.name, &err_text, &call.id));
+                        folded_tool_lines.push(err_text);
+                    }
+                }
+            }
+
+            // If we exhausted max_tool_rounds and the engine still emitted tool_calls
+            // (e.g. a stub engine like ToolCallingEngine), surface the tool outputs directly.
+            if round + 1 == max_rounds {
+                for line in folded_tool_lines {
+                    final_content = format!("{final_content}\n\n{line}");
+                }
+            }
+        }
+        let inference_ms = phase_inf.elapsed().as_millis() as u64;
+
+        let now = Utc::now();
+
+        // 5. Geometric verification + fail-closed evidential append.
+        let (coord_hex, geometric_ms) = self
+            .verify_and_append_evidence(session_id, &node.prompt, &final_content, attestor)
+            .await?;
+
+        let confidence = match final_finish_reason {
+            FinishReason::Stop => 0.9,
+            FinishReason::ToolCall => 0.75,
+            FinishReason::Length => 0.55,
+            FinishReason::Error => 0.2,
+        };
+
+        // 6. Store working + episodic turn in MemoryOrchestrator.
+        let phase_mem = std::time::Instant::now();
+        self.memory
+            .record_turn(session_id, &node.prompt, &final_content, confidence, now)
+            .await;
+        let memory_ms = phase_mem.elapsed().as_millis() as u64;
+
+        // 7. Update SessionHistory.
+        {
+            let mut h = history.write().await;
+            h.push_turn(&node.prompt, &final_content, node_usage);
+        }
+
+        // 8. Record rich node entry in TrajectoryStore.
+        let causal_links = build_causal_links(
+            plan,
+            &node.id,
+            user_turn_id,
+            correction_parent,
+            completed_map,
+        );
+        let artifact = build_node_artifact(&node.id, &final_content, true, &coord_hex);
+        self.trajectory
+            .record_node(NodeTurnRecord {
+                id: node.id.clone(),
+                role: TurnRole::Assistant,
+                content: final_content.clone(),
+                timestamp: now,
+                reasoning: Some(format!(
+                    "Executed {:?} node `{}`: {}",
+                    node.kind, node.id, node.prompt
+                )),
+                validation: Some(format!("GeometricVerifier: OK (coord={coord_hex})")),
+                confidence: Some(confidence),
+                causal_links,
+                artifact: Some(artifact),
+            })
+            .await;
+
+        let total_ms = total_start.elapsed().as_millis() as u64;
+        metrics
+            .record(PhaseTimings {
+                safety_ms,
+                inference_ms,
+                geometric_ms,
+                memory_ms,
+                total_ms,
+            })
+            .await;
+
+        info!(
+            session = %session_id,
+            node = %node.id,
+            duration_ms = total_ms,
+            tokens = node_usage.total_tokens,
+            "DAG node completed"
+        );
+
+        Ok(NodeExecutionRecord {
+            node_id: node.id.clone(),
+            kind: node.kind,
+            prompt: node.prompt.clone(),
+            output: final_content,
+            tools_used,
+            confidence,
+            geometric_coordinate: coord_hex,
+            usage: node_usage,
+            timestamp: now,
+        })
+    }
+
+    async fn verify_and_append_evidence(
+        &self,
+        session_id: &str,
+        user_input: &str,
+        response: &str,
+        attestor: &tokio::sync::RwLock<Option<OrcidVerification>>,
+    ) -> Result<(String, u64), NodeExecError> {
+        let phase_start = std::time::Instant::now();
+        let attested_by = attestor
+            .read()
+            .await
+            .as_ref()
+            .map(|v| format!("{} ({})", v.display_name, v.id));
+        let turn = TurnRecord {
+            user_input: user_input.to_string(),
+            response: response.to_string(),
+            attested_by,
+        };
+        let artifact = self
+            .geometric
+            .verify(&turn)
+            .map_err(|e| NodeExecError::Fatal(ArkheError::Internal(e.to_string())))?;
+        let coord_hex = format!("{:?}", artifact.coordinate);
+
+        self.evidence
+            .append(artifact.canonical_bytes)
+            .await
+            .map_err(|e| {
+                error!(session = %session_id, error = %e, "Evidential log append failed (fail-closed)");
+                NodeExecError::Fatal(ArkheError::Internal(format!(
+                    "evidential log failed closed (enclave TEE): {e}"
+                )))
+            })?;
+
+        Ok((coord_hex, phase_start.elapsed().as_millis() as u64))
+    }
+}
+
+fn build_causal_links(
+    plan: &PlanGraph,
+    node_id: &str,
+    user_turn_id: &str,
+    correction_parent: Option<&str>,
+    completed_map: &HashMap<String, NodeExecutionRecord>,
+) -> Vec<CausalLink> {
+    let incoming = plan.incoming_edges(node_id);
+    if !incoming.is_empty() {
+        return incoming
+            .into_iter()
+            .map(|edge| CausalLink {
+                from_turn: edge.from.clone(),
+                to_turn: node_id.to_string(),
+                relation: edge.relation.clone(),
+                strength: if completed_map.contains_key(&edge.from) {
+                    0.9
+                } else {
+                    0.6
+                },
+            })
+            .collect();
+    }
+
+    if let Some(parent) = correction_parent {
+        return vec![CausalLink {
+            from_turn: parent.to_string(),
+            to_turn: node_id.to_string(),
+            relation: CausalRelation::Correction,
+            strength: 0.85,
+        }];
+    }
+
+    vec![CausalLink {
+        from_turn: user_turn_id.to_string(),
+        to_turn: node_id.to_string(),
+        relation: CausalRelation::Premise,
+        strength: 0.9,
+    }]
+}

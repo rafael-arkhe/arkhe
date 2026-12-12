@@ -3,6 +3,9 @@ import { act } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { click, render as renderBase } from '../../test/render';
 import { LocaleProvider } from '../i18n';
+import { PT_BR } from '../i18n/pt-BR';
+import { OvbAuditConsole } from './OvbAuditConsole';
+import { OvbVerifierPanel } from './verification/OvbVerifierPanel';
 import type { VerifyApi } from './verify-adapter';
 
 function render(ui: React.ReactElement) {
@@ -180,5 +183,95 @@ describe('App OVB accessibility remediation', () => {
     expect(toggle).not.toBeNull();
     click(toggle as HTMLElement);
     expect(container.querySelector('form.app-chamber__form')).not.toBeNull();
+  });
+});
+
+describe('Targeted focus attributes for OVB verifier and audit console', () => {
+  it('excludes the hidden file input in OvbVerifierPanel from the keyboard tab order', async () => {
+    const { container } = render(<OvbVerifierPanel wasm={{ kind: 'ready', api: mockVerifyApi }} />);
+    await flushMicrotasks();
+
+    const fileInputs = Array.from(
+      container.querySelectorAll<HTMLInputElement>('input[type="file"]'),
+    );
+    expect(fileInputs.length).toBeGreaterThan(0);
+    for (const input of fileInputs) {
+      expect(input.tabIndex).toBe(-1);
+      expect(input.getAttribute('aria-hidden')).toBe('true');
+      expect(input.className).toContain('hidden');
+    }
+  });
+
+  it('makes .ovb-table-wrap and .ovb-json-pre keyboard-focusable regions with localized aria-labels and zero axe violations', async () => {
+    const report = {
+      ok: true,
+      passedPhases: 10,
+      totalPhases: 10,
+      passedChecks: 44,
+      totalChecks: 44,
+      phases: [
+        {
+          number: 1,
+          key: 'manifest',
+          label: '1. Manifesto',
+          ok: true,
+          passedChecks: 4,
+          totalChecks: 4,
+          checks: [],
+          error: null,
+        },
+      ],
+      receipts: [
+        {
+          index: 0,
+          path: 'receipts/000.afir',
+          receiptId: 'rcpt-000',
+          ok: true,
+          actualDigest: 'a'.repeat(64),
+          expectedDigest: 'a'.repeat(64),
+          error: null,
+        },
+      ],
+      metadata: {
+        formatVersion: 2,
+        bundleId: 'deadbeef0123456789abcdef',
+        algorithm: 'ML-DSA-65 / BLAKE3',
+        mmrRoot: 'cafebabe0123456789abcdef',
+        computedMmrRoot: 'cafebabe0123456789abcdef',
+        wasmDigest: null,
+        policyDigest: null,
+        receiptCount: 1,
+        archiveBytes: 2048,
+      },
+      error: null,
+    };
+
+    const { container } = render(
+      <OvbAuditConsole
+        bundleName="sample.ovb"
+        report={report}
+        verifying={false}
+        disabled={false}
+        tamperedReceiptIndex={null}
+        catalog={PT_BR}
+        onSimulateTamper={vi.fn()}
+        onRestoreOriginal={vi.fn()}
+      />,
+    );
+
+    const tableWrap = container.querySelector<HTMLElement>('.ovb-table-wrap');
+    expect(tableWrap).not.toBeNull();
+    expect(tableWrap?.tabIndex).toBe(0);
+    expect(tableWrap?.getAttribute('role')).toBe('region');
+    expect(tableWrap?.getAttribute('aria-label')).toBe(PT_BR.app.ovb.receiptsTableAriaLabel);
+
+    const jsonPre = container.querySelector<HTMLElement>('.ovb-json-pre');
+    expect(jsonPre).not.toBeNull();
+    expect(jsonPre?.tabIndex).toBe(0);
+    expect(jsonPre?.getAttribute('role')).toBe('region');
+    expect(jsonPre?.getAttribute('aria-label')).toBe(PT_BR.app.ovb.rawJsonTitle);
+
+    const results = await axe.run(container);
+    expect(results.violations).toEqual([]);
   });
 });

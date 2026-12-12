@@ -33,6 +33,11 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import (
 )
 import numpy as np
 
+try:
+    import arkhe_ann_py as _arkhe_ann_py
+except ImportError:
+    _arkhe_ann_py = None
+
 SCHEMA_VERSION = "arkhe.rsi.step_delta.v2"
 PROVENANCE_SCHEMA_VERSION = "arkhe.rsi.provenance.v1"
 DEFAULT_QUASI_PERIODIC_MODULUS = 1000
@@ -187,6 +192,21 @@ _SECP256K1_G = (
 
 
 _RUST_STEP_REASON_RE = re.compile(r"^\[[^\]]+\]\s+step=(\d+):\s*(.+)$")
+_RUST_REASON_RE = re.compile(r"^\[[^\]]+\]\s+(.+)$")
+
+
+def has_rust_verifier() -> bool:
+    """Return True when the native Rust ``arkhe_ann_py`` PyO3 extension is importable."""
+    return _arkhe_ann_py is not None
+
+
+def require_rust_verifier_enabled() -> bool:
+    """Return True when CI or caller policy requires the native Rust verifier."""
+    return os.environ.get("ARKHE_REQUIRE_RUST_VERIFIER", "").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+    )
 
 
 class SchemaValidationError(ValueError):
@@ -214,6 +234,9 @@ def _schema_error_from_rust(exc: Exception) -> SchemaValidationError:
             step_index=int(match.group(1)),
             reason=match.group(2),
         )
+    match = _RUST_REASON_RE.match(msg)
+    if match:
+        return SchemaValidationError(msg, reason=match.group(1))
     return SchemaValidationError(msg, reason=msg)
 
 
@@ -358,22 +381,26 @@ class ConvergenceBounds:
         if self.max_weight_norm_fp > policy_ceiling.max_weight_norm_fp:
             raise SchemaValidationError(
                 f"Policy ceiling exceeded: max_weight_norm_fp ({self.max_weight_norm_fp}) > "
-                f"policy ({policy_ceiling.max_weight_norm_fp})"
+                f"policy ({policy_ceiling.max_weight_norm_fp})",
+                reason="policy_ceiling_max_weight_norm_exceeded",
             )
         if self.max_loss_delta_fp > policy_ceiling.max_loss_delta_fp:
             raise SchemaValidationError(
                 f"Policy ceiling exceeded: max_loss_delta_fp ({self.max_loss_delta_fp}) > "
-                f"policy ({policy_ceiling.max_loss_delta_fp})"
+                f"policy ({policy_ceiling.max_loss_delta_fp})",
+                reason="policy_ceiling_max_loss_delta_exceeded",
             )
         if self.min_entropy_fp < policy_ceiling.min_entropy_fp:
             raise SchemaValidationError(
                 f"Policy ceiling exceeded: min_entropy_fp ({self.min_entropy_fp}) < "
-                f"policy ({policy_ceiling.min_entropy_fp})"
+                f"policy ({policy_ceiling.min_entropy_fp})",
+                reason="policy_ceiling_min_entropy_exceeded",
             )
         if self.max_entropy_fp > policy_ceiling.max_entropy_fp:
             raise SchemaValidationError(
                 f"Policy ceiling exceeded: max_entropy_fp ({self.max_entropy_fp}) > "
-                f"policy ({policy_ceiling.max_entropy_fp})"
+                f"policy ({policy_ceiling.max_entropy_fp})",
+                reason="policy_ceiling_max_entropy_exceeded",
             )
 
 
@@ -411,29 +438,40 @@ def _validate_step_physical_bounds(
         raise SchemaValidationError(
             f"Step {step_index} convergence violation: negative entropy_e6 ({payload['entropy_e6']})",
             step_index=step_index,
+            reason="negative_entropy_e6",
+        )
+    if payload["weight_norm_e6"] < 0:
+        raise SchemaValidationError(
+            f"Step {step_index} convergence violation: negative weight_norm_e6 ({payload['weight_norm_e6']})",
+            step_index=step_index,
+            reason="negative_weight_norm_e6",
         )
     if payload["grad_norm_e6"] < 0:
         raise SchemaValidationError(
             f"Step {step_index} convergence violation: negative grad_norm_e6 ({payload['grad_norm_e6']})",
             step_index=step_index,
+            reason="negative_grad_norm_e6",
         )
     if payload["grad_norm_e6"] > max_grad_norm_fp:
         raise SchemaValidationError(
             f"Step {step_index} convergence violation: grad_norm_e6 ({payload['grad_norm_e6']}) > "
             f"max_grad_norm_fp ({max_grad_norm_fp})",
             step_index=step_index,
+            reason="grad_norm_exceeds_max",
         )
     if not (0 <= payload["purity_e6"] <= METRIC_SCALE):
         raise SchemaValidationError(
             f"Step {step_index} convergence violation: purity_e6 ({payload['purity_e6']}) "
             f"outside physical bounds [0, {METRIC_SCALE}]",
             step_index=step_index,
+            reason="purity_out_of_bounds",
         )
     if not (0 <= payload["visibility_e6"] <= METRIC_SCALE):
         raise SchemaValidationError(
             f"Step {step_index} convergence violation: visibility_e6 ({payload['visibility_e6']}) "
             f"outside physical bounds [0, {METRIC_SCALE}]",
             step_index=step_index,
+            reason="visibility_out_of_bounds",
         )
     max_rank_e6 = dim * METRIC_SCALE
     if not (1 <= payload["effective_rank_e6"] <= max_rank_e6):
@@ -441,6 +479,7 @@ def _validate_step_physical_bounds(
             f"Step {step_index} convergence violation: effective_rank_e6 "
             f"({payload['effective_rank_e6']}) outside physical bounds [1, {max_rank_e6}]",
             step_index=step_index,
+            reason="effective_rank_out_of_bounds",
         )
     if prev_loss_e6 is not None:
         computed_loss_delta = payload["loss_e6"] - prev_loss_e6
@@ -449,6 +488,7 @@ def _validate_step_physical_bounds(
                 f"Step {step_index} convergence violation: consecutive loss delta "
                 f"({computed_loss_delta}) exceeds max_loss_delta_fp ({bounds.max_loss_delta_fp})",
                 step_index=step_index,
+                reason="consecutive_loss_delta_exceeds_max",
             )
 
 
@@ -1167,7 +1207,8 @@ def validate_nostr_event(
         )
     if event.get("kind") != NOSTR_KIND_RSI_EVIDENCE:
         raise SchemaValidationError(
-            f"Expected nostr_event.kind == {NOSTR_KIND_RSI_EVIDENCE}, got {event.get('kind')!r}"
+            f"Expected nostr_event.kind == {NOSTR_KIND_RSI_EVIDENCE}, got {event.get('kind')!r}",
+            reason="invalid_nostr_kind",
         )
 
     created_at = event.get("created_at")
@@ -1176,19 +1217,31 @@ def validate_nostr_event(
 
     pubkey = event.get("pubkey")
     if not _is_hex_digest(pubkey):
-        raise SchemaValidationError("Invalid or missing nostr_event.pubkey")
+        raise SchemaValidationError(
+            "Invalid or missing nostr_event.pubkey",
+            reason="invalid_nostr_pubkey",
+        )
 
     if trusted_pubkeys is not None:
         if len(trusted_pubkeys) == 0 or pubkey not in trusted_pubkeys:
-            raise SchemaValidationError(f"Untrusted nostr_event publisher pubkey: {pubkey}")
+            raise SchemaValidationError(
+                f"Untrusted nostr_event publisher pubkey: {pubkey}",
+                reason="untrusted_nostr_pubkey",
+            )
 
     event_id = event.get("id")
     if not _is_hex_digest(event_id):
-        raise SchemaValidationError("Invalid or missing nostr_event.id")
+        raise SchemaValidationError(
+            "Invalid or missing nostr_event.id",
+            reason="invalid_nostr_event_id",
+        )
 
     sig = event.get("sig")
     if not _is_hex_sig(sig):
-        raise SchemaValidationError("Invalid or missing nostr_event.sig")
+        raise SchemaValidationError(
+            "Invalid or missing nostr_event.sig",
+            reason="invalid_nostr_signature",
+        )
 
     tags = event.get("tags")
     if not isinstance(tags, list) or not all(
@@ -1209,11 +1262,15 @@ def validate_nostr_event(
     )
     if event_id != expected_id:
         raise SchemaValidationError(
-            f"nostr_event.id mismatch: expected {expected_id}, got {event_id!r}"
+            f"nostr_event.id mismatch: expected {expected_id}, got {event_id!r}",
+            reason="nostr_event_id_mismatch",
         )
 
     if not bip340_verify(bytes.fromhex(event_id), pubkey, sig):
-        raise SchemaValidationError("Invalid BIP-340 Schnorr signature on nostr_event")
+        raise SchemaValidationError(
+            "Invalid BIP-340 Schnorr signature on nostr_event",
+            reason="invalid_nostr_signature",
+        )
 
     content = parse_nostr_content(event)
     required_fields = (
@@ -1251,7 +1308,8 @@ def validate_nostr_event(
     if content["state_digest"] != expected_state_digest:
         raise SchemaValidationError(
             f"nostr_event.content.state_digest mismatch: expected {expected_state_digest}, "
-            f"got {content['state_digest']!r}"
+            f"got {content['state_digest']!r}",
+            reason="nostr_state_digest_mismatch",
         )
 
     if require_accumulator_binding:
@@ -1271,18 +1329,70 @@ def validate_nostr_event(
     return content
 
 
-def validate_evidence_bundle(
+def validate_evidence_bundle_rust(
     bundle: Mapping[str, Any],
     *,
     trusted_pubkeys: Collection[str] | None = None,
     policy_ceiling: ConvergenceBounds | Mapping[str, Any] | None = None,
     max_grad_norm_fp: int = DEFAULT_MAX_GRAD_NORM_FP,
 ) -> str:
+    """Validate an ``arkhe.rsi.step_delta.v2`` bundle through native Rust ``arkhe_ann_py``.
+
+    Converts any Rust verification error via ``_schema_error_from_rust`` so callers
+    receive a ``SchemaValidationError`` with matching ``step_index`` and ``reason``.
+    """
+    if _arkhe_ann_py is None:
+        raise SchemaValidationError(
+            "Native Rust verifier 'arkhe_ann_py' is not installed",
+            reason="rust_verifier_unavailable",
+        )
+    if trusted_pubkeys is not None:
+        if len(trusted_pubkeys) == 0:
+            raise SchemaValidationError(
+                "trusted_pubkeys allowlist cannot be empty (fail closed)",
+                reason="empty_trusted_pubkeys",
+            )
+    rust_ceiling = None
+    if policy_ceiling is not None:
+        coerced = ConvergenceBounds.coerce(policy_ceiling)
+        rust_ceiling = _arkhe_ann_py.ConvergenceBounds(
+            coerced.max_weight_norm_fp,
+            coerced.max_loss_delta_fp,
+            coerced.min_entropy_fp,
+            coerced.max_entropy_fp,
+        )
+    try:
+        bundle_json = canonical_json_bytes(bundle).decode("utf-8")
+    except (TypeError, ValueError) as exc:
+        raise SchemaValidationError(f"Failed to serialize bundle JSON: {exc}") from exc
+    pubkeys_list = list(trusted_pubkeys) if trusted_pubkeys is not None else None
+    try:
+        return _arkhe_ann_py.verify_rsi_evidence_bundle_json(
+            bundle_json,
+            policy_ceiling=rust_ceiling,
+            max_grad_norm_fp=int(max_grad_norm_fp),
+            trusted_pubkeys=pubkeys_list,
+        )
+    except Exception as exc:
+        raise _schema_error_from_rust(exc) from exc
+
+
+def validate_evidence_bundle(
+    bundle: Mapping[str, Any],
+    *,
+    trusted_pubkeys: Collection[str] | None = None,
+    policy_ceiling: ConvergenceBounds | Mapping[str, Any] | None = None,
+    max_grad_norm_fp: int = DEFAULT_MAX_GRAD_NORM_FP,
+    verify_with_rust: bool | None = None,
+) -> str:
     """Validate a signed v2 canonical RSI evidence bundle and replay its BLAKE3 accumulator chain.
 
     Enforces committed ``convergence_bounds`` against ``policy_ceiling`` (defaults to
     ``ConvergenceBounds.default()``), validates every step's ``StepMetrics`` against the
     committed bounds, and checks integer-only physical and gradient-norm bounds.
+    When ``arkhe_ann_py`` is available (or ``ARKHE_REQUIRE_RUST_VERIFIER=1`` is set),
+    also verifies the bundle through the native Rust ``arkhe-ann-spec`` verifier and
+    asserts byte-for-byte digest parity.
     Returns the verified ``final_accumulator_hash``.
     """
     if trusted_pubkeys is not None:
@@ -1293,7 +1403,10 @@ def validate_evidence_bundle(
 
     schema_version = bundle.get("schema_version")
     if schema_version != SCHEMA_VERSION:
-        raise SchemaValidationError(f"Unsupported schema_version: {schema_version!r}")
+        raise SchemaValidationError(
+            f"Unsupported schema_version: {schema_version!r}",
+            reason="unsupported_schema_version",
+        )
 
     if tuple(sorted(bundle.keys())) != BUNDLE_KEYS_ORDERED:
         raise SchemaValidationError(
@@ -1303,15 +1416,18 @@ def validate_evidence_bundle(
 
     dim = bundle["dim"]
     if not isinstance(dim, int) or isinstance(dim, bool) or dim <= 0:
-        raise SchemaValidationError(f"Invalid dim: {dim!r}")
+        raise SchemaValidationError(f"Invalid dim: {dim!r}", reason="invalid_dim")
 
     n_samples = bundle["n_samples"]
     if not isinstance(n_samples, int) or isinstance(n_samples, bool) or n_samples <= 0:
-        raise SchemaValidationError(f"Invalid n_samples: {n_samples!r}")
+        raise SchemaValidationError(f"Invalid n_samples: {n_samples!r}", reason="invalid_n_samples")
 
     modulus = bundle["quasi_periodic_modulus"]
     if not isinstance(modulus, int) or isinstance(modulus, bool) or modulus <= 0:
-        raise SchemaValidationError(f"Invalid quasi_periodic_modulus: {modulus!r}")
+        raise SchemaValidationError(
+            f"Invalid quasi_periodic_modulus: {modulus!r}",
+            reason="invalid_modulus",
+        )
 
     if not _is_strict_int(max_grad_norm_fp) or not (0 <= max_grad_norm_fp <= U64_MAX):
         raise SchemaValidationError(f"Invalid max_grad_norm_fp: {max_grad_norm_fp!r}")
@@ -1322,7 +1438,10 @@ def validate_evidence_bundle(
 
     steps = bundle["steps"]
     if not isinstance(steps, list) or len(steps) == 0:
-        raise SchemaValidationError("Evidence bundle must contain at least one step record")
+        raise SchemaValidationError(
+            "Evidence bundle must contain at least one step record",
+            reason="empty_steps",
+        )
 
     acc = WindingAccumulator(modulus=modulus, convergence_bounds=bundle_bounds)
     delta_digests: list[str] = []
@@ -1346,41 +1465,49 @@ def validate_evidence_bundle(
                 step_index=idx,
             )
         if tuple(sorted(payload.keys())) != PAYLOAD_KEYS_ORDERED:
-            raise SchemaValidationError(f"Step {idx} payload keys do not match canonical schema")
+            raise SchemaValidationError(
+                f"Step {idx} payload keys do not match canonical schema",
+                step_index=idx,
+            )
 
         # Cross-layer metadata checks: bundle <-> step payload
         if payload["schema_version"] != schema_version:
-            raise SchemaValidationError(f"Step {idx} payload schema_version mismatch")
+            raise SchemaValidationError(
+                f"Step {idx} payload schema_version mismatch",
+                step_index=idx,
+                reason="unsupported_schema_version",
+            )
         if payload["mode"] != bundle["mode"]:
-            raise SchemaValidationError(f"Step {idx} payload mode does not match bundle mode")
+            raise SchemaValidationError(
+                f"Step {idx} payload mode ({payload['mode']!r}) != bundle mode ({bundle['mode']!r})",
+                step_index=idx,
+                reason="step_mode_mismatch",
+            )
         if payload["optimizer"] != bundle["optimizer"]:
             raise SchemaValidationError(
-                f"Step {idx} payload optimizer does not match bundle optimizer"
+                f"Step {idx} payload optimizer ({payload['optimizer']!r}) != bundle optimizer ({bundle['optimizer']!r})",
+                step_index=idx,
+                reason="step_optimizer_mismatch",
             )
         if payload["script_version"] != bundle["script_version"]:
             raise SchemaValidationError(
-                f"Step {idx} payload script_version does not match bundle script_version"
+                f"Step {idx} payload script_version ({payload['script_version']!r}) != "
+                f"bundle script_version ({bundle['script_version']!r})",
+                step_index=idx,
+                reason="step_script_version_mismatch",
             )
         if payload["step_index"] != idx:
             raise SchemaValidationError(
                 f"Step {idx} step_index mismatch: expected {idx}, got {payload['step_index']!r}",
                 step_index=idx,
-            )
-        if payload["mode"] != bundle["mode"]:
-            raise SchemaValidationError(
-                f"Step {idx} payload mode ({payload['mode']!r}) != bundle mode ({bundle['mode']!r})"
-            )
-        if payload["optimizer"] != bundle["optimizer"]:
-            raise SchemaValidationError(
-                f"Step {idx} payload optimizer ({payload['optimizer']!r}) != bundle optimizer ({bundle['optimizer']!r})"
-            )
-        if payload["script_version"] != bundle["script_version"]:
-            raise SchemaValidationError(
-                f"Step {idx} payload script_version ({payload['script_version']!r}) != "
-                f"bundle script_version ({bundle['script_version']!r})"
+                reason="step_index_mismatch",
             )
         if not _is_hex_digest(payload["param_delta_hash"]):
-            raise SchemaValidationError(f"Step {idx} invalid param_delta_hash")
+            raise SchemaValidationError(
+                f"Step {idx} invalid param_delta_hash",
+                step_index=idx,
+                reason="invalid_digest:param_delta_hash",
+            )
 
         _validate_step_physical_bounds(
             payload,
@@ -1402,37 +1529,71 @@ def validate_evidence_bundle(
             weight_norm_e6=payload["weight_norm_e6"],
         )
         if payload["metric_delta_hash"] != expected_metric_hash:
-            raise SchemaValidationError(f"Step {idx} metric_delta_hash mismatch")
+            raise SchemaValidationError(
+                f"Step {idx} metric_delta_hash mismatch",
+                step_index=idx,
+                reason="metric_delta_hash_mismatch",
+            )
 
         canonical_delta = canonical_json_bytes(payload)
         computed_delta_digest = blake3_hex(canonical_delta)
         if record["delta_digest"] != computed_delta_digest:
-            raise SchemaValidationError(f"Step {idx} delta_digest mismatch", step_index=idx)
+            raise SchemaValidationError(
+                f"Step {idx} delta_digest mismatch",
+                step_index=idx,
+                reason="delta_digest_mismatch",
+            )
         delta_digests.append(computed_delta_digest)
 
         prev_hash_hex = acc.accumulator_hash_hex
         if record["previous_accumulator_hash"] != prev_hash_hex:
-            raise SchemaValidationError(f"Step {idx} previous_accumulator_hash mismatch")
+            raise SchemaValidationError(
+                f"Step {idx} previous_accumulator_hash mismatch",
+                step_index=idx,
+                reason="previous_accumulator_hash_mismatch",
+            )
 
         metrics = StepMetrics(
             weight_norm_fp=payload["weight_norm_e6"],
             loss_delta_fp=payload["loss_delta_e6"],
             entropy_fp=payload["entropy_e6"],
         )
-        next_hash_hex = acc.wind_step(canonical_delta, metrics)
+        try:
+            next_hash_hex = acc.wind_step(canonical_delta, metrics)
+        except SchemaValidationError as exc:
+            raise SchemaValidationError(
+                f"Step {idx} {exc}",
+                step_index=idx,
+                reason="step_convergence_bounds_violated",
+            ) from exc
         if record["winding_index"] != acc.winding_index:
-            raise SchemaValidationError(f"Step {idx} winding_index mismatch")
+            raise SchemaValidationError(
+                f"Step {idx} winding_index mismatch",
+                step_index=idx,
+                reason="winding_index_mismatch",
+            )
         if record["accumulator_hash"] != next_hash_hex:
-            raise SchemaValidationError(f"Step {idx} accumulator_hash mismatch")
+            raise SchemaValidationError(
+                f"Step {idx} accumulator_hash mismatch",
+                step_index=idx,
+                reason="accumulator_hash_mismatch",
+            )
         if not acc.verify_state_transition(
             prev_hash_hex, canonical_delta, next_hash_hex, record["winding_index"], metrics
         ):
-            raise SchemaValidationError(f"Step {idx} verify_state_transition failed")
+            raise SchemaValidationError(
+                f"Step {idx} verify_state_transition failed",
+                step_index=idx,
+                reason="state_transition_verification_failed",
+            )
         prev_loss_e6 = payload["loss_e6"]
 
     final_hash_hex = acc.accumulator_hash_hex
     if bundle["final_accumulator_hash"] != final_hash_hex:
-        raise SchemaValidationError("Bundle final_accumulator_hash mismatch")
+        raise SchemaValidationError(
+            "Bundle final_accumulator_hash mismatch",
+            reason="final_accumulator_hash_mismatch",
+        )
 
     nostr_content = validate_nostr_event(
         bundle["nostr_event"],
@@ -1440,22 +1601,38 @@ def validate_evidence_bundle(
         trusted_pubkeys=trusted_pubkeys,
     )
     if nostr_content["dim"] != bundle["dim"]:
-        raise SchemaValidationError("nostr_event.content.dim does not match bundle.dim")
+        raise SchemaValidationError(
+            "nostr_event.content.dim does not match bundle.dim",
+            reason="nostr_dim_mismatch",
+        )
     if nostr_content["mode"] != bundle["mode"]:
-        raise SchemaValidationError("nostr_event.content.mode does not match bundle.mode")
+        raise SchemaValidationError(
+            "nostr_event.content.mode does not match bundle.mode",
+            reason="nostr_mode_mismatch",
+        )
     if nostr_content["version"] != bundle["script_version"]:
         raise SchemaValidationError(
-            "nostr_event.content.version does not match bundle.script_version"
+            "nostr_event.content.version does not match bundle.script_version",
+            reason="nostr_version_mismatch",
         )
     if nostr_content["accumulator_hash"] != final_hash_hex:
-        raise SchemaValidationError("nostr_event accumulator_hash does not match bundle final hash")
+        raise SchemaValidationError(
+            "nostr_event accumulator_hash does not match bundle final hash",
+            reason="nostr_accumulator_hash_mismatch",
+        )
 
     expected_bundle_digest = compute_delta_bundle_digest(delta_digests)
     if nostr_content["delta_bundle_digest"] != expected_bundle_digest:
-        raise SchemaValidationError("nostr_event delta_bundle_digest mismatch")
+        raise SchemaValidationError(
+            "nostr_event delta_bundle_digest mismatch",
+            reason="nostr_delta_bundle_digest_mismatch",
+        )
     expected_policy_digest = compute_policy_digest(bundle_bounds)
     if nostr_content["policy_digest"] != expected_policy_digest:
-        raise SchemaValidationError("nostr_event policy_digest mismatch")
+        raise SchemaValidationError(
+            "nostr_event policy_digest mismatch",
+            reason="nostr_policy_digest_mismatch",
+        )
 
     expected_header_digest = compute_bundle_header_digest(
         dim=bundle["dim"],
@@ -1469,7 +1646,28 @@ def validate_evidence_bundle(
         step_count=len(steps),
     )
     if nostr_content["bundle_header_digest"] != expected_header_digest:
-        raise SchemaValidationError("nostr_event bundle_header_digest mismatch")
+        raise SchemaValidationError(
+            "nostr_event bundle_header_digest mismatch",
+            reason="nostr_bundle_header_digest_mismatch",
+        )
+
+    should_verify_rust = (
+        verify_with_rust
+        if verify_with_rust is not None
+        else (has_rust_verifier() or require_rust_verifier_enabled())
+    )
+    if should_verify_rust:
+        rust_hash = validate_evidence_bundle_rust(
+            bundle,
+            trusted_pubkeys=trusted_pubkeys,
+            policy_ceiling=ceiling,
+            max_grad_norm_fp=max_grad_norm_fp,
+        )
+        if rust_hash != final_hash_hex:
+            raise SchemaValidationError(
+                f"Rust verifier final_accumulator_hash mismatch: expected {final_hash_hex}, got {rust_hash}",
+                reason="rust_parity_mismatch",
+            )
 
     return final_hash_hex
 

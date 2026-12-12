@@ -5,21 +5,24 @@
 # Servidor para hosting e resolução de DIDs did:web com suporte a DNS e DNSSEC.
 #
 # Requer: pip install flask flask-cors dnspython requests
-# Env:    DID_DOMAIN, DID_DOCUMENTS_DIR, DNS_SERVER, DID_ADMIN_TOKEN
+# Env:    DID_DOMAIN, DID_DOCUMENTS_DIR, DNS_SERVER, DID_ADMIN_TOKEN, DID_CORS_ORIGINS
 # Uso:    python did_web_server_v13.py
 # =============================================================================
-from flask import Flask, jsonify, request
-from flask_cors import CORS
+import hashlib
 import hmac
 import json
+import logging
 import os
-import hashlib
 import re
+import urllib.parse
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
-import dns.resolver
+
 import dns.rdatatype
+import dns.resolver
+from flask import Flask, jsonify, request
+from flask_cors import CORS
 
 try:
     from .did_web_security import (
@@ -40,8 +43,86 @@ except ImportError:
         validate_did_web_target,
     )
 
+logger = logging.getLogger(__name__)
+
+
+def _parse_cors_origins(raw: Optional[str]) -> tuple[str, ...]:
+    """Parse comma-separated explicit HTTP(S) CORS origins, rejecting wildcards and malformed entries."""
+    if not raw:
+        return ()
+    origins: list[str] = []
+    seen: set[str] = set()
+    for entry in raw.split(","):
+        trimmed = entry.strip()
+        if not trimmed:
+            continue
+        if "*" in trimmed:
+            logger.warning("Ignoring wildcard CORS origin entry in DID_CORS_ORIGINS: %s", trimmed)
+            continue
+        if any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in trimmed):
+            logger.warning("Ignoring invalid CORS origin entry in DID_CORS_ORIGINS: %s", trimmed)
+            continue
+        if "?" in trimmed or "#" in trimmed:
+            logger.warning("Ignoring invalid CORS origin entry in DID_CORS_ORIGINS: %s", trimmed)
+            continue
+        parsed = urllib.parse.urlsplit(trimmed)
+        try:
+            _ = parsed.port
+        except ValueError:
+            logger.warning("Ignoring invalid CORS origin entry in DID_CORS_ORIGINS: %s", trimmed)
+            continue
+        valid_scheme = parsed.scheme in ("http", "https")
+        has_host = bool(parsed.hostname) and not parsed.netloc.endswith(":")
+        has_userinfo = parsed.username is not None or parsed.password is not None
+        has_no_path_or_query = parsed.path == "" and parsed.query == "" and parsed.fragment == ""
+        if not valid_scheme or not has_host or has_userinfo or not has_no_path_or_query:
+            logger.warning("Ignoring invalid CORS origin entry in DID_CORS_ORIGINS: %s", trimmed)
+            continue
+        if trimmed not in seen:
+            seen.add(trimmed)
+            origins.append(trimmed)
+    return tuple(origins)
+
+
+def _get_allowed_cors_origins() -> tuple[str, ...]:
+    """Return configured explicit CORS allowlist for /api/* routes from DID_CORS_ORIGINS."""
+    return _parse_cors_origins(os.environ.get("DID_CORS_ORIGINS"))
+
+
 app = Flask(__name__)
-CORS(app)
+CORS(
+    app,
+    resources={
+        r"^/\.well-known/did\.json$": {
+            "origins": "*",
+            "methods": ["GET"],
+            "send_wildcard": True,
+        },
+        r"^/(?!api/).+/did\.json$": {
+            "origins": "*",
+            "methods": ["GET"],
+            "send_wildcard": True,
+        },
+    },
+)
+
+
+@app.after_request
+def _apply_api_cors_headers(response):
+    """Apply explicit non-wildcard CORS allowlist to /api/* routes (deny-by-default)."""
+    if not request.path.startswith("/api/"):
+        return response
+    origin = request.headers.get("Origin")
+    if origin and origin in _get_allowed_cors_origins():
+        response.headers["Access-Control-Allow-Origin"] = origin
+        response.vary.add("Origin")
+        if request.method == "OPTIONS":
+            response.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
+            response.headers["Access-Control-Allow-Headers"] = (
+                "Authorization, Content-Type, X-API-Key"
+            )
+    return response
+
 
 # ============================================================================
 # CONFIGURAÇÃO

@@ -1,4 +1,4 @@
-import { LocaleProvider } from '@arkhe/ui';
+import { LiveAnnouncerProvider, LocaleProvider } from '@arkhe/ui';
 import { act, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -109,24 +109,26 @@ function Harness({
 
   return (
     <LocaleProvider defaultLocale={locale}>
-      <GgufWorkbenchView
-        models={models}
-        selectedModelId={selectedId}
-        onAddOrUpdateModel={(next) => {
-          setModels((prev) => {
-            const idx = prev.findIndex((item) => item.id === next.id);
-            if (idx >= 0) {
-              const copy = [...prev];
-              copy[idx] = next;
-              return copy;
-            }
-            return [next, ...prev];
-          });
-        }}
-        onSelectModel={setSelectedId}
-        defaultTrustRootJson='["aa"]'
-        isNativeAvailable={isNativeAvailable}
-      />
+      <LiveAnnouncerProvider>
+        <GgufWorkbenchView
+          models={models}
+          selectedModelId={selectedId}
+          onAddOrUpdateModel={(next) => {
+            setModels((prev) => {
+              const idx = prev.findIndex((item) => item.id === next.id);
+              if (idx >= 0) {
+                const copy = [...prev];
+                copy[idx] = next;
+                return copy;
+              }
+              return [next, ...prev];
+            });
+          }}
+          onSelectModel={setSelectedId}
+          defaultTrustRootJson='["aa"]'
+          isNativeAvailable={isNativeAvailable}
+        />
+      </LiveAnnouncerProvider>
     </LocaleProvider>
   );
 }
@@ -203,6 +205,12 @@ describe('GgufWorkbenchView', () => {
 
     // Open Metadata KV tab and verify truncation notice + search filtering
     click(byTestId(view.container, 'gguf-tab-metadata'));
+    const tableWrap = view.container.querySelector<HTMLElement>('.gguf-table-wrap');
+    expect(tableWrap).not.toBeNull();
+    expect(tableWrap?.tabIndex).toBe(0);
+    expect(tableWrap?.getAttribute('role')).toBe('region');
+    expect(tableWrap?.getAttribute('aria-label')).toBeTruthy();
+
     expect(byTestId(view.container, 'gguf-kv-truncated-notice')).toBeTruthy();
     expect(byTestId(view.container, 'gguf-kv-count-summary').textContent).toContain(
       'Showing 3 of 3 entries',
@@ -254,5 +262,71 @@ describe('GgufWorkbenchView', () => {
     expect(byTestId(view.container, 'gguf-verdict-binding-mode').textContent).toContain(
       'Streaming digest (over 256 MiB)',
     );
+  });
+
+  it('supports shared Tabs ARIA links, roving tabIndex, arrow-key navigation, and LiveAnnouncerProvider attestation verdict announcements', async () => {
+    adapterMocks.verifyModelAttestation.mockResolvedValueOnce({
+      kind: 'verified',
+      report: STREAMING_REPORT,
+    });
+
+    const view = render(
+      <Harness
+        initialModels={[
+          {
+            id: MODEL_LARGE.path,
+            inspection: MODEL_LARGE,
+            attestationReport: null,
+            attestationError: null,
+            attestationJson: '{"payload_sha256_hex":"22"}',
+            trustRootJson: '["aa"]',
+          },
+        ]}
+      />,
+    );
+    unmountCurrent = view.unmount;
+
+    const tabOverview = byTestId(view.container, 'gguf-tab-overview') as HTMLButtonElement;
+    const tabMetadata = byTestId(view.container, 'gguf-tab-metadata') as HTMLButtonElement;
+    const tabAttestation = byTestId(view.container, 'gguf-tab-attestation') as HTMLButtonElement;
+
+    expect(tabOverview.id).toBe('gguf-tab-overview');
+    expect(tabOverview.getAttribute('aria-controls')).toBe('gguf-panel-overview');
+    expect(tabOverview.tabIndex).toBe(0);
+    expect(tabMetadata.tabIndex).toBe(-1);
+    expect(tabAttestation.tabIndex).toBe(-1);
+
+    const overviewPanel = view.container.querySelector<HTMLDivElement>('#gguf-panel-overview');
+    expect(overviewPanel?.getAttribute('role')).toBe('tabpanel');
+    expect(overviewPanel?.getAttribute('aria-labelledby')).toBe('gguf-tab-overview');
+
+    // Keyboard navigation: ArrowRight -> metadata, End -> attestation, Home -> overview
+    tabOverview.focus();
+    act(() => {
+      tabOverview.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }),
+      );
+    });
+    expect(document.activeElement).toBe(tabMetadata);
+    expect(tabMetadata.getAttribute('aria-selected')).toBe('true');
+    expect(tabMetadata.tabIndex).toBe(0);
+
+    act(() => {
+      tabMetadata.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'End', bubbles: true, cancelable: true }),
+      );
+    });
+    expect(document.activeElement).toBe(tabAttestation);
+    expect(tabAttestation.getAttribute('aria-selected')).toBe('true');
+
+    // Submit attestation and verify polite announcement without moving focus
+    const verifyBtn = byTestId(view.container, 'btn-verify-gguf-attestation') as HTMLButtonElement;
+    verifyBtn.focus();
+    click(verifyBtn);
+    await flushMicrotasks();
+
+    expect(document.activeElement).toBe(verifyBtn);
+    const polite = view.container.querySelector('[data-slot="live-announcer-polite"]');
+    expect(polite?.textContent).toContain('Model and attestation verified');
   });
 });
