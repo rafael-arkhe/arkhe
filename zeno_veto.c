@@ -13,13 +13,13 @@
 #include <math.h>
 #include <assert.h>
 #include "coherence.h"
+#include "zeno_params.h"
 
 /* ==========================================================================
  * CONFIGURAÇÃO DO ZENO
  * ========================================================================== */
 
-#define ZENO_TARGET_RATIO          0.618                   /* Limiar φ⁻¹ */
-#define ZENO_TOLERANCE             0.01                    /* Histerese de 1% */
+/* ZENO_TARGET_RATIO, ZENO_TOLERANCE e constantes de reconstrução vêm de zeno_params.h */
 #define ZENO_MAX_VETO_HISTORY      1000                    /* Histórico de vetos */
 #define ZENO_TAU_COHERENCE_US      50                      /* Tempo de coerência (μs) */
 #define ZENO_DECAY_RATE            (1.0 / ZENO_TAU_COHERENCE_US)  /* ~20,000/s */
@@ -84,9 +84,9 @@ void Zeno_Init(ZenoState *zeno, double target_ratio, double tolerance, Coherence
         tolerance = (ZENO_TOLERANCE < target_ratio) ? ZENO_TOLERANCE : 0.0;
     }
 
-    zeno->phi_c = 0.70;
+    zeno->phi_c = ZENO_RESTORE_PHI_C;
     zeno->phi_delta = 1.00;
-    zeno->ratio = 0.70;
+    zeno->ratio = ZENO_RESTORE_RATIO;
     zeno->target_ratio = target_ratio;
     zeno->tolerance = tolerance;
     zeno->measurement_count = 0;
@@ -100,10 +100,10 @@ void Zeno_Init(ZenoState *zeno, double target_ratio, double tolerance, Coherence
     }
 
     /* Estado inicial coerente */
-    coh->phi_c = 0.70;
+    coh->phi_c = ZENO_RESTORE_PHI_C;
     coh->phi_delta = 1.00;
-    coh->ratio = 0.70;
-    coh->entropy = 0.30;
+    coh->ratio = ZENO_RESTORE_RATIO;
+    coh->entropy = ZENO_RESTORE_ENTROPY;
 }
 
 /**
@@ -152,10 +152,10 @@ static void MemHarness_Reconstruct(CoherenceState *coh) {
     if (coh == NULL) {
         return;
     }
-    coh->phi_c = 0.70;
+    coh->phi_c = ZENO_RESTORE_PHI_C;
     coh->phi_delta = 1.00;
-    coh->ratio = 0.70;
-    coh->entropy = 0.30;
+    coh->ratio = ZENO_RESTORE_RATIO;
+    coh->entropy = ZENO_RESTORE_ENTROPY;
 }
 
 /**
@@ -360,9 +360,12 @@ bool Zeno_IsInZenoRegime(const ZenoState *zeno, const CoherenceState *coh) {
 void test_zeno_init(void) {
     ZenoState zeno;
     CoherenceState coh;
-    Zeno_Init(&zeno, 0.618, 0.01, &coh);
-    assert(zeno.target_ratio == 0.618);
-    assert(zeno.tolerance == 0.01);
+    Zeno_Init(&zeno, ZENO_TARGET_RATIO, ZENO_TOLERANCE, &coh);
+    assert(zeno.target_ratio == ZENO_TARGET_RATIO);
+    assert(zeno.tolerance == ZENO_TOLERANCE);
+    assert(coh.phi_c == ZENO_RESTORE_PHI_C);
+    assert(coh.ratio == ZENO_RESTORE_RATIO);
+    assert(coh.entropy == ZENO_RESTORE_ENTROPY);
     assert(zeno.measurement_count == 0);
     assert(zeno.veto_count == 0);
     printf("✅ test_zeno_init PASSED\n");
@@ -371,8 +374,8 @@ void test_zeno_init(void) {
 void test_zeno_measure_no_veto(void) {
     ZenoState zeno;
     CoherenceState coh;
-    Zeno_Init(&zeno, 0.618, 0.01, &coh);
-    coh.phi_c = 0.70;
+    Zeno_Init(&zeno, ZENO_TARGET_RATIO, ZENO_TOLERANCE, &coh);
+    coh.phi_c = ZENO_RESTORE_PHI_C;
     coh.phi_delta = 1.00;
 
     bool veto = Zeno_Measure(&zeno, &coh, 1);
@@ -385,16 +388,20 @@ void test_zeno_measure_no_veto(void) {
 void test_zeno_measure_with_veto(void) {
     ZenoState zeno;
     CoherenceState coh;
-    Zeno_Init(&zeno, 0.618, 0.01, &coh);
-    /* Razão inicial ~0.30 (abaixo do limiar de veto 0.608) —
-       após a evolução o decaimento mantém a razão < 0.608 */
+    Zeno_Init(&zeno, ZENO_TARGET_RATIO, ZENO_TOLERANCE, &coh);
+    /* Razão inicial ~0.30 (abaixo do limiar de veto ZENO_VETO_THRESHOLD) —
+       após a evolução o decaimento mantém a razão < ZENO_VETO_THRESHOLD */
     coh.phi_c = 0.30;
     coh.phi_delta = 1.00;
 
     bool veto = Zeno_Measure(&zeno, &coh, 1);
     assert(veto == true);
     assert(zeno.veto_count == 1);
-    assert(coh.phi_c == 0.70);
+    /* Histórico preserva a razão bruta pré-veto (< limiar), enquanto coh é restaurado */
+    assert(zeno.ratio_history[0] < ZENO_VETO_THRESHOLD);
+    assert(coh.phi_c == ZENO_RESTORE_PHI_C);
+    assert(coh.ratio == ZENO_RESTORE_RATIO);
+    assert(coh.entropy == ZENO_RESTORE_ENTROPY);
     printf("✅ test_zeno_measure_with_veto PASSED\n");
 }
 
