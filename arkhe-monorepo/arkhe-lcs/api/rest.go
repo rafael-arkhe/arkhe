@@ -8,13 +8,43 @@ package api
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"arkhe-lcs/internal/udm"
 )
+
+// MaxAuthVectors is the upper bound on authentication vectors that may be
+// requested in a single GET /v1/vectors/{imsi} call.
+const MaxAuthVectors = 16
+
+// RequireBearerToken wraps next with constant-time Bearer token authentication.
+// It fails closed (HTTP 401) whenever expectedToken is empty or the
+// Authorization header does not match "Bearer <expectedToken>".
+func RequireBearerToken(expectedToken string, next http.Handler) http.Handler {
+	expected := []byte(expectedToken)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		const prefix = "Bearer "
+		auth := r.Header.Get("Authorization")
+		if len(expected) == 0 || !strings.HasPrefix(auth, prefix) {
+			w.Header().Set("WWW-Authenticate", `Bearer realm="udm-bridge"`)
+			writeErr(w, http.StatusUnauthorized, "unauthorized")
+			return
+		}
+		provided := []byte(auth[len(prefix):])
+		if subtle.ConstantTimeCompare(provided, expected) != 1 {
+			w.Header().Set("WWW-Authenticate", `Bearer realm="udm-bridge"`)
+			writeErr(w, http.StatusUnauthorized, "unauthorized")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
 
 // GMLCServer is the auxiliary REST API (subscriber / vectors) used by the
 // udm-bridge Diameter leg.
@@ -74,6 +104,10 @@ func (s *GMLCServer) VectorHandler(w http.ResponseWriter, r *http.Request) {
 		v, err := strconv.Atoi(q)
 		if err != nil {
 			writeErr(w, http.StatusBadRequest, "invalid n")
+			return
+		}
+		if v < 1 || v > MaxAuthVectors {
+			writeErr(w, http.StatusBadRequest, fmt.Sprintf("n must be between 1 and %d", MaxAuthVectors))
 			return
 		}
 		n = v

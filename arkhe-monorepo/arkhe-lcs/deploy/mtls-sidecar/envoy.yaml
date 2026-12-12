@@ -1,0 +1,148 @@
+# Envoy v3 mTLS sidecar configuration for udm-bridge.
+#
+# Terminates mutual TLS (TLS 1.3 + client certificate verification + peer SAN
+# allowlists) for both:
+#   - GMLC HTTP API (external :8443 -> loopback 127.0.0.1:8080)
+#   - Diameter S6a/SLg TCP (external :5868 per RFC 6733 -> loopback 127.0.0.1:3868)
+#
+# Replace the placeholder UDM_BRIDGE_AUTH_TOKEN value via your secret manager
+# or Envoy SDS/templating pipeline before deploying to production.
+static_resources:
+  listeners:
+    - name: udm_bridge_http_mtls
+      address:
+        socket_address:
+          address: 0.0.0.0
+          port_value: 8443
+      filter_chains:
+        - transport_socket:
+            name: envoy.transport_sockets.tls
+            typed_config:
+              "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.DownstreamTlsContext
+              require_client_certificate: true
+              common_tls_context:
+                tls_params:
+                  tls_minimum_protocol_version: TLSv1_3
+                tls_certificates:
+                  - certificate_chain:
+                      filename: /etc/envoy/certs/udm-bridge.crt
+                    private_key:
+                      filename: /etc/envoy/certs/udm-bridge.key
+                validation_context:
+                  trusted_ca:
+                    filename: /etc/envoy/certs/mesh-ca.crt
+                  match_typed_subject_alt_names:
+                    - san_type: URI
+                      matcher:
+                        exact: "spiffe://arkhe.mesh/ns/core/sa/gmlc"
+                    - san_type: DNS
+                      matcher:
+                        exact: "gmlc.core.arkhe.mesh"
+          filters:
+            - name: envoy.filters.network.http_connection_manager
+              typed_config:
+                "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+                stat_prefix: udm_bridge_http
+                codec_type: AUTO
+                forward_client_cert_details: SANITIZE_SET
+                set_current_client_cert_details:
+                  uri: true
+                  dns: true
+                  subject: true
+                route_config:
+                  name: udm_bridge_routes
+                  virtual_hosts:
+                    - name: udm_bridge_local
+                      domains: ["*"]
+                      routes:
+                        - match:
+                            prefix: "/v1/subscriber/"
+                          route:
+                            cluster: udm_bridge_http
+                          request_headers_to_add:
+                            - header:
+                                key: authorization
+                                value: "Bearer REPLACE_WITH_UDM_BRIDGE_AUTH_TOKEN"
+                              append_action: OVERWRITE_IF_EXISTS_OR_ADD
+                        - match:
+                            prefix: "/v1/vectors/"
+                          route:
+                            cluster: udm_bridge_http
+                          request_headers_to_add:
+                            - header:
+                                key: authorization
+                                value: "Bearer REPLACE_WITH_UDM_BRIDGE_AUTH_TOKEN"
+                              append_action: OVERWRITE_IF_EXISTS_OR_ADD
+                http_filters:
+                  - name: envoy.filters.http.router
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+
+    - name: udm_bridge_diameter_mtls
+      address:
+        socket_address:
+          address: 0.0.0.0
+          port_value: 5868
+      filter_chains:
+        - transport_socket:
+            name: envoy.transport_sockets.tls
+            typed_config:
+              "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.DownstreamTlsContext
+              require_client_certificate: true
+              common_tls_context:
+                tls_params:
+                  tls_minimum_protocol_version: TLSv1_3
+                tls_certificates:
+                  - certificate_chain:
+                      filename: /etc/envoy/certs/udm-bridge.crt
+                    private_key:
+                      filename: /etc/envoy/certs/udm-bridge.key
+                validation_context:
+                  trusted_ca:
+                    filename: /etc/envoy/certs/mesh-ca.crt
+                  match_typed_subject_alt_names:
+                    - san_type: URI
+                      matcher:
+                        exact: "spiffe://arkhe.mesh/ns/core/sa/dra"
+                    - san_type: URI
+                      matcher:
+                        exact: "spiffe://arkhe.mesh/ns/core/sa/amf"
+                    - san_type: DNS
+                      matcher:
+                        exact: "dra.core.arkhe.mesh"
+                    - san_type: DNS
+                      matcher:
+                        exact: "amf.core.arkhe.mesh"
+          filters:
+            - name: envoy.filters.network.tcp_proxy
+              typed_config:
+                "@type": type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
+                stat_prefix: udm_bridge_diameter
+                cluster: udm_bridge_diameter
+
+  clusters:
+    - name: udm_bridge_http
+      type: STATIC
+      connect_timeout: 2s
+      load_assignment:
+        cluster_name: udm_bridge_http
+        endpoints:
+          - lb_endpoints:
+              - endpoint:
+                  address:
+                    socket_address:
+                      address: 127.0.0.1
+                      port_value: 8080
+
+    - name: udm_bridge_diameter
+      type: STATIC
+      connect_timeout: 2s
+      load_assignment:
+        cluster_name: udm_bridge_diameter
+        endpoints:
+          - lb_endpoints:
+              - endpoint:
+                  address:
+                    socket_address:
+                      address: 127.0.0.1
+                      port_value: 3868
