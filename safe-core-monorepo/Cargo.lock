@@ -230,6 +230,7 @@ dependencies = [
 name = "arkhe-agi"
 version = "0.1.0"
 dependencies = [
+ "arkhe-agi-lean-bridge",
  "arkhe-core",
  "arkhe-evidence-client",
  "arkhe-geometric-verifier",
@@ -247,6 +248,13 @@ dependencies = [
  "tokio",
  "tracing",
  "uuid 1.23.4",
+]
+
+[[package]]
+name = "arkhe-agi-lean-bridge"
+version = "0.1.0"
+dependencies = [
+ "thiserror 1.0.69",
 ]
 
 [[package]]

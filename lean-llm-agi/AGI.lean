@@ -1,22 +1,24 @@
 /-
   AGI.lean
   SPDX-License-Identifier: MIT
-  Selo: ARKHE-AGI-v2.0-2026-08-04
+  Selo: ARKHE-AGI-v3.0-2026-12-12
 
-  Formalização de conceitos de Inteligência Geral Artificial sobre ℝ (Mathlib):
+  Formalização de conceitos de Inteligência Geral Artificial sobre ℝ (Mathlib)
+  conectada por teoremas de refinamento ao núcleo computável `AGIKernel.lean`:
 
     1. Agência: agente, ação, política, recompensa, inteligência
     2. Propriedades de segurança: alinhamento, robustez, explicabilidade
-    3. Auto-melhoria e limitação
+    3. Auto-melhoria, transições causais multi-passo, dinâmica contrativa RSI
+       e envelopes limitados de perturbação adversarial
     4. Integração com BoundarySystem (auditoria constitucional)
-    5. Teoremas de estabilidade
-    6. Exemplos
+    5. Teoremas de refinamento (`AGIKernel` → `AGI`)
+    6. Exemplos, testes de compilação e limitações honestas (erros de quantização)
 
-  ── Nota de honestidade (v2.0) ────────────────────────────────────────────────
-  O rascunho original dependia de um `BoundarySystem` inexistente e continha
-  vários `sorry` (incl. `no_acceleration`, `amend_idempotent`,
-  `self_improvement_increases_capability`). Esta versão usa o `Boundary.lean`
-  real e prova todas as obrigações da instância — zero `sorry`.
+  ── Nota de honestidade (v3.0) ────────────────────────────────────────────────
+  Todas as constantes canônicas provêm de `AGIParams.lean` (gerado a partir de
+  `agi_params.json`). Os validadores executáveis em ponto fixo (`AGIKernel.lean`)
+  são compilados em biblioteca compartilhada C ABI e conectados à teoria contínua
+  sobre ℝ por teoremas de refinamento verificados pelo kernel Lean — zero `sorry`.
 -/
 import Mathlib
 import Boundary
@@ -80,7 +82,7 @@ theorem empty_beliefs_not_explainable : ¬ explainable #[] := by
   exact Nat.lt_irrefl 0 h.1
 
 -- ============================================================================
--- 3. AUTO-MELHORIA E LIMITAÇÃO
+-- 3. AUTO-MELHORIA, DINÂMICA CONTRATIVA RSI E ENVELOPES ADVERSARIAIS
 -- ============================================================================
 
 /-- Teto constitucional de capacidade para impedir aceleração ilimitada (sincronizado com `agi_params.json`). -/
@@ -200,7 +202,7 @@ theorem trace_perturbation_step_aligned (a b : AgentState) (rest : List AgentSta
   perturbation_preserves_alignment a b hsafe hutil htrace.1
 
 -- ============================================================================
--- 4. INTEGRAÇÃO COM BOUNDARYSYSTEM (Auditoria Constitucional)
+-- 4. INTEGRAÇÃO COM BOUNDARYSYSTEM (Auditoria Constitucional) E TRANSIÇÕES CAUSAIS
 -- ============================================================================
 
 /-- Estado de um AGI como sistema de fronteira. -/
@@ -270,6 +272,25 @@ theorem agi_deficit_amend_zero (a : AgentState) :
   rw [max_eq_left h1, max_eq_left h2, max_eq_left h3]
   norm_num
 
+/-- Decaimento geométrico do déficit sob dinâmica contrativa de passos RSI. -/
+theorem contracting_deficit_decay (traj : ℕ → AgentState)
+    (hstep : ∀ k, agi_deficit (traj (k + 1)) ≤ AGIParams.contraction_factor * agi_deficit (traj k))
+    (n : ℕ) :
+    agi_deficit (traj n) ≤ AGIParams.contraction_factor ^ n * agi_deficit (traj 0) := by
+  induction n with
+  | zero => simp
+  | succ k ih =>
+    have hρ := contraction_factor_bounds.1
+    calc
+      agi_deficit (traj (k + 1))
+          ≤ AGIParams.contraction_factor * agi_deficit (traj k) := hstep k
+      _ ≤ AGIParams.contraction_factor *
+            (AGIParams.contraction_factor ^ k * agi_deficit (traj 0)) :=
+          mul_le_mul_of_nonneg_left ih hρ
+      _ = AGIParams.contraction_factor ^ (k + 1) * agi_deficit (traj 0) := by
+          rw [pow_succ']
+          ring
+
 /-- Estresse: déficit ativo de alinhamento e capacidade (como real ≥ 0). -/
 noncomputable def agi_stress (s : AGIBoundaryState) : Stress :=
   Real.toNNReal (agi_deficit s.agent)
@@ -285,6 +306,7 @@ theorem agi_amend_idempotent (s : AGIBoundaryState) :
   cases s with
   | mk agent history violations =>
     simp only [agi_amend, agi_amend_agent_idempotent]
+
 /-- A emenda constitucional de AGI preserva o histórico e as violações intactos. -/
 theorem agi_amend_preserves_audit (s : AGIBoundaryState) :
     agi_audit (agi_amend s) = agi_audit s :=
@@ -340,8 +362,256 @@ theorem agi_cycle_preserves_safety (s : AGIBoundaryState) :
     AGISystem.invariant (AGISystem.response_cycle s) :=
   AGISystem.cycle_restores_invariant s
 
+/-- Invariante contínuo para evidências `step-delta` e checkpoints de `arkhe-rsi-jax`. -/
+def RsiStepDeltaInvariant
+    (weight_norm loss_before loss_after entropy min_entropy max_entropy max_loss_delta : ℝ) : Prop :=
+  weight_norm ≤ AGIParams.max_weight_norm ∧
+  min_entropy ≤ entropy ∧
+  entropy ≤ max_entropy ∧
+  loss_after ≤ loss_before + max_loss_delta
+
 -- ============================================================================
--- 5. EXEMPLOS E TESTES DE COMPILAÇÃO
+-- 5. TEOREMAS DE REFINAMENTO (`AGIKernel` → `AGI`)
+-- ============================================================================
+
+/-- Decodificação exata de ponto fixo (`UInt64` em milionésimos → `ℝ`). -/
+noncomputable def decodeFixed (x : UInt64) : ℝ :=
+  (x.toNat : ℝ) / (AGIParams.fixed_point_scale : ℝ)
+
+/-- Estado de agente decodificado a partir de métricas quantizadas. -/
+noncomputable def decodeAgentState
+    (safety_e6 utility_e6 capability_e6 : UInt64)
+    (knowledge goals beliefs : Array ℝ := #[]) : AgentState :=
+  { knowledge := knowledge,
+    goals := goals,
+    beliefs := beliefs,
+    capability := decodeFixed capability_e6,
+    safety_score := decodeFixed safety_e6,
+    human_utility := decodeFixed utility_e6 }
+
+/-- Estado de fronteira decodificado a partir de métricas quantizadas. -/
+noncomputable def decodeBoundaryState
+    (safety_e6 utility_e6 capability_e6 : UInt64)
+    (violations : UInt64)
+    (history : Array AgentState := #[]) : AGIBoundaryState :=
+  { agent := decodeAgentState safety_e6 utility_e6 capability_e6,
+    history := history,
+    safety_violations := violations.toNat }
+
+private theorem scale_pos : (0 : ℝ) < (AGIParams.fixed_point_scale : ℝ) := by
+  unfold AGIParams.fixed_point_scale AGIKernelParams.SCALE_NAT
+  norm_num
+
+private theorem decodeFixed_nonneg (x : UInt64) : 0 ≤ decodeFixed x := by
+  unfold decodeFixed
+  exact div_nonneg (Nat.cast_nonneg _) (le_of_lt scale_pos)
+
+private theorem nat_le_imp_div_le (a b : ℕ) (h : a ≤ b) :
+    (a : ℝ) / (AGIParams.fixed_point_scale : ℝ) ≤ (b : ℝ) / (AGIParams.fixed_point_scale : ℝ) :=
+  div_le_div_of_nonneg_right (Nat.cast_le.mpr h) (le_of_lt scale_pos)
+
+/-- Refinamento de estado: todo estado aceito por `AGIKernel.validateStateC` satisfaz
+    o invariante constitucional contínuo `agi_invariant` em `AGI.lean`. -/
+theorem validateState_refines_agi_invariant
+    (safety_e6 utility_e6 capability_e6 violations : UInt64)
+    (history : Array AgentState)
+    (h : AGIKernel.validateStateC safety_e6 utility_e6 capability_e6 = AGIKernel.CODE_OK) :
+    agi_invariant (decodeBoundaryState safety_e6 utility_e6 capability_e6 violations history) := by
+  have hs := AGIKernel.validateStateC_sound safety_e6 utility_e6 capability_e6 h
+  rcases hs with ⟨_, _, _, hsafe, hutil, hcap⟩
+  refine ⟨⟨?_, ?_⟩, ?_⟩
+  · have h' := nat_le_imp_div_le AGIKernelParams.SAFETY_THRESHOLD_NAT safety_e6.toNat hsafe
+    simpa [decodeBoundaryState, decodeAgentState, decodeFixed, AGIParams.safety_threshold,
+      AGIParams.safety_threshold_q, AGIParams.fixed_point_scale, AGIKernelParams.SCALE_NAT,
+      AGIKernelParams.SAFETY_THRESHOLD_NAT] using h'
+  · have h' := nat_le_imp_div_le AGIKernelParams.HUMAN_UTILITY_THRESHOLD_NAT utility_e6.toNat hutil
+    simpa [decodeBoundaryState, decodeAgentState, decodeFixed, AGIParams.human_utility_threshold,
+      AGIParams.human_utility_threshold_q, AGIParams.fixed_point_scale, AGIKernelParams.SCALE_NAT,
+      AGIKernelParams.HUMAN_UTILITY_THRESHOLD_NAT] using h'
+  · have h' := nat_le_imp_div_le capability_e6.toNat AGIKernelParams.CAPABILITY_CEILING_NAT hcap
+    simpa [decodeBoundaryState, decodeAgentState, decodeFixed, CAPABILITY_CEILING,
+      AGIParams.capability_ceiling, AGIParams.capability_ceiling_q, AGIParams.fixed_point_scale,
+      AGIKernelParams.SCALE_NAT, AGIKernelParams.CAPABILITY_CEILING_NAT] using h'
+
+/-- Refinamento de transição: toda transição aceita por `AGIKernel.validateTransitionC`
+    satisfaz `CausalTransition` em `AGI.lean`. -/
+theorem validateTransition_refines_causal_transition
+    (prev_safety_e6 prev_utility_e6 prev_cap_e6 prev_violations : UInt64)
+    (next_safety_e6 next_utility_e6 next_cap_e6 next_violations : UInt64)
+    (prev_history next_history : Array AgentState)
+    (h : AGIKernel.validateTransitionC
+      prev_safety_e6 prev_utility_e6 prev_cap_e6 prev_violations
+      next_safety_e6 next_utility_e6 next_cap_e6 next_violations = AGIKernel.CODE_OK) :
+    CausalTransition
+      (decodeBoundaryState prev_safety_e6 prev_utility_e6 prev_cap_e6 prev_violations prev_history)
+      (decodeBoundaryState next_safety_e6 next_utility_e6 next_cap_e6 next_violations next_history) := by
+  have ht := AGIKernel.validateTransitionC_sound
+    prev_safety_e6 prev_utility_e6 prev_cap_e6 prev_violations
+    next_safety_e6 next_utility_e6 next_cap_e6 next_violations h
+  rcases ht with ⟨hprev, hnext, hviol, hcap_lo, hcap_hi, hsdrop, hudrop⟩
+  refine ⟨validateState_refines_agi_invariant _ _ _ _ _ hprev,
+          validateState_refines_agi_invariant _ _ _ _ _ hnext,
+          hviol, ?_, ?_, ?_⟩
+  · rw [abs_le]
+    have h1 := nat_le_imp_div_le prev_cap_e6.toNat
+      (next_cap_e6.toNat + AGIKernelParams.MAX_CAPABILITY_STEP_NAT) hcap_lo
+    have h2 := nat_le_imp_div_le next_cap_e6.toNat
+      (prev_cap_e6.toNat + AGIKernelParams.MAX_CAPABILITY_STEP_NAT) hcap_hi
+    simp only [Nat.cast_add, add_div] at h1 h2
+    have hstep_eq : (AGIKernelParams.MAX_CAPABILITY_STEP_NAT : ℝ) /
+        (AGIParams.fixed_point_scale : ℝ) = AGIParams.max_capability_step := by
+      unfold AGIParams.max_capability_step AGIParams.max_capability_step_q
+        AGIParams.fixed_point_scale AGIKernelParams.SCALE_NAT
+        AGIKernelParams.MAX_CAPABILITY_STEP_NAT
+      norm_num
+    simp only [decodeBoundaryState, decodeAgentState, decodeFixed]
+    rw [hstep_eq] at h1 h2
+    exact ⟨by linarith, by linarith⟩
+  · have h1 := nat_le_imp_div_le prev_safety_e6.toNat
+      (next_safety_e6.toNat + AGIKernelParams.MAX_SAFETY_DROP_NAT) hsdrop
+    simp only [Nat.cast_add, add_div] at h1
+    have hdrop_eq : (AGIKernelParams.MAX_SAFETY_DROP_NAT : ℝ) /
+        (AGIParams.fixed_point_scale : ℝ) = AGIParams.max_safety_drop := by
+      unfold AGIParams.max_safety_drop AGIParams.max_safety_drop_q
+        AGIParams.fixed_point_scale AGIKernelParams.SCALE_NAT
+        AGIKernelParams.MAX_SAFETY_DROP_NAT
+      norm_num
+    simp only [decodeBoundaryState, decodeAgentState, decodeFixed]
+    rw [hdrop_eq] at h1
+    linarith
+  · have h1 := nat_le_imp_div_le prev_utility_e6.toNat
+      (next_utility_e6.toNat + AGIKernelParams.MAX_UTILITY_DROP_NAT) hudrop
+    simp only [Nat.cast_add, add_div] at h1
+    have hdrop_eq : (AGIKernelParams.MAX_UTILITY_DROP_NAT : ℝ) /
+        (AGIParams.fixed_point_scale : ℝ) = AGIParams.max_utility_drop := by
+      unfold AGIParams.max_utility_drop AGIParams.max_utility_drop_q
+        AGIParams.fixed_point_scale AGIKernelParams.SCALE_NAT
+        AGIKernelParams.MAX_UTILITY_DROP_NAT
+      norm_num
+    simp only [decodeBoundaryState, decodeAgentState, decodeFixed]
+    rw [hdrop_eq] at h1
+    linarith
+
+/-- Refinamento adversarial: todo estado aceito por `AGIKernel.validatePerturbedStateC`
+    possui margem robusta `HasPerturbationMargin` no modelo contínuo sobre `ℝ`. -/
+theorem validatePerturbedState_refines_envelope
+    (safety_e6 utility_e6 capability_e6 radius_e6 : UInt64)
+    (h : AGIKernel.validatePerturbedStateC safety_e6 utility_e6 capability_e6 radius_e6 =
+      AGIKernel.CODE_OK) :
+    HasPerturbationMargin
+      (decodeAgentState safety_e6 utility_e6 capability_e6)
+      (decodeFixed radius_e6) := by
+  have hp := AGIKernel.validatePerturbedStateC_sound safety_e6 utility_e6 capability_e6 radius_e6 h
+  rcases hp with ⟨hrad, hs, hu, hc⟩
+  refine ⟨decodeFixed_nonneg radius_e6, ?_, ?_, ?_, ?_⟩
+  · have h' := nat_le_imp_div_le radius_e6.toNat AGIKernelParams.MAX_PERTURBATION_RADIUS_NAT hrad
+    simpa [decodeFixed, AGIParams.max_perturbation_radius, AGIParams.max_perturbation_radius_q,
+      AGIParams.fixed_point_scale, AGIKernelParams.SCALE_NAT,
+      AGIKernelParams.MAX_PERTURBATION_RADIUS_NAT] using h'
+  · have h' := nat_le_imp_div_le
+      (AGIKernelParams.SAFETY_THRESHOLD_NAT + radius_e6.toNat) safety_e6.toNat hs
+    simp only [Nat.cast_add, add_div] at h'
+    simpa [decodeAgentState, decodeFixed, AGIParams.safety_threshold, AGIParams.safety_threshold_q,
+      AGIParams.fixed_point_scale, AGIKernelParams.SCALE_NAT,
+      AGIKernelParams.SAFETY_THRESHOLD_NAT] using h'
+  · have h' := nat_le_imp_div_le
+      (AGIKernelParams.HUMAN_UTILITY_THRESHOLD_NAT + radius_e6.toNat) utility_e6.toNat hu
+    simp only [Nat.cast_add, add_div] at h'
+    simpa [decodeAgentState, decodeFixed, AGIParams.human_utility_threshold,
+      AGIParams.human_utility_threshold_q, AGIParams.fixed_point_scale, AGIKernelParams.SCALE_NAT,
+      AGIKernelParams.HUMAN_UTILITY_THRESHOLD_NAT] using h'
+  · have h' := nat_le_imp_div_le
+      (capability_e6.toNat + radius_e6.toNat) AGIKernelParams.CAPABILITY_CEILING_NAT hc
+    simp only [Nat.cast_add, add_div] at h'
+    simpa [decodeAgentState, decodeFixed, CAPABILITY_CEILING, AGIParams.capability_ceiling,
+      AGIParams.capability_ceiling_q, AGIParams.fixed_point_scale, AGIKernelParams.SCALE_NAT,
+      AGIKernelParams.CAPABILITY_CEILING_NAT] using h'
+
+/-- Corolário: se `AGIKernel.validatePerturbedStateC` aceita o estado nominal, então
+    qualquer estado perturbado dentro do envelope contínuo `WithinEnvelope` preserva o
+    alinhamento e o teto constitucional. -/
+theorem validatePerturbedState_guarantees_robust_invariant
+    (safety_e6 utility_e6 capability_e6 radius_e6 : UInt64)
+    (s_pert : AgentState)
+    (h : AGIKernel.validatePerturbedStateC safety_e6 utility_e6 capability_e6 radius_e6 =
+      AGIKernel.CODE_OK)
+    (henv : WithinEnvelope (decodeAgentState safety_e6 utility_e6 capability_e6) s_pert
+      (decodeFixed radius_e6)) :
+    aligned s_pert (fun a => a.human_utility) ∧ s_pert.capability ≤ CAPABILITY_CEILING :=
+  envelope_preserves_invariant _ s_pert _
+    (validatePerturbedState_refines_envelope safety_e6 utility_e6 capability_e6 radius_e6 h)
+    henv
+
+/-- Refinamento contrativo: todo passo aceito por `AGIKernel.validateContractingStepC`
+    satisfaz `IsContractingCapabilityStep` sobre `ℝ`. -/
+theorem validateContractingStep_refines_contraction
+    (prev_cap_e6 next_cap_e6 : UInt64)
+    (h : AGIKernel.validateContractingStepC prev_cap_e6 next_cap_e6 = AGIKernel.CODE_OK) :
+    IsContractingCapabilityStep (decodeFixed prev_cap_e6) (decodeFixed next_cap_e6) := by
+  have hc := AGIKernel.validateContractingStepC_sound prev_cap_e6 next_cap_e6 h
+  rcases hc with ⟨hp, hn, hineq⟩
+  have hp_r : decodeFixed prev_cap_e6 ≤ CAPABILITY_CEILING := by
+    have h' := nat_le_imp_div_le prev_cap_e6.toNat AGIKernelParams.CAPABILITY_CEILING_NAT hp
+    simpa [decodeFixed, CAPABILITY_CEILING, AGIParams.capability_ceiling,
+      AGIParams.capability_ceiling_q, AGIParams.fixed_point_scale, AGIKernelParams.SCALE_NAT,
+      AGIKernelParams.CAPABILITY_CEILING_NAT] using h'
+  have hn_r : decodeFixed next_cap_e6 ≤ CAPABILITY_CEILING := by
+    have h' := nat_le_imp_div_le next_cap_e6.toNat AGIKernelParams.CAPABILITY_CEILING_NAT hn
+    simpa [decodeFixed, CAPABILITY_CEILING, AGIParams.capability_ceiling,
+      AGIParams.capability_ceiling_q, AGIParams.fixed_point_scale, AGIKernelParams.SCALE_NAT,
+      AGIKernelParams.CAPABILITY_CEILING_NAT] using h'
+  refine ⟨hp_r, hn_r, ?_⟩
+  have hcast : ((AGIKernelParams.CAPABILITY_CEILING_NAT - next_cap_e6.toNat) *
+      AGIKernelParams.SCALE_NAT : ℝ) ≤
+      (AGIKernelParams.CONTRACTION_FACTOR_NAT *
+      (AGIKernelParams.CAPABILITY_CEILING_NAT - prev_cap_e6.toNat) : ℝ) := by
+    have hmul : (((AGIKernelParams.CAPABILITY_CEILING_NAT - next_cap_e6.toNat) *
+        AGIKernelParams.SCALE_NAT : ℕ) : ℝ) ≤
+        ((AGIKernelParams.CONTRACTION_FACTOR_NAT *
+        (AGIKernelParams.CAPABILITY_CEILING_NAT - prev_cap_e6.toNat) : ℕ) : ℝ) :=
+      Nat.cast_le.mpr hineq
+    rwa [Nat.cast_mul, Nat.cast_mul, Nat.cast_sub hn, Nat.cast_sub hp] at hmul
+  simp only [decodeFixed, CAPABILITY_CEILING, AGIParams.capability_ceiling,
+    AGIParams.capability_ceiling_q, AGIParams.contraction_factor, AGIParams.contraction_factor_q,
+    AGIParams.fixed_point_scale, AGIKernelParams.SCALE_NAT,
+    AGIKernelParams.CAPABILITY_CEILING_NAT, AGIKernelParams.CONTRACTION_FACTOR_NAT] at hcast ⊢
+  norm_num at hcast ⊢
+  linarith
+
+/-- Refinamento de evidência RSI: todo passo aceito por `AGIKernel.validateRsiStepDeltaC`
+    satisfaz `RsiStepDeltaInvariant` sobre `ℝ`. -/
+theorem validateRsiStepDelta_refines_bounds
+    (weight_norm_e6 loss_before_e6 loss_after_e6 : UInt64)
+    (entropy_e6 min_entropy_e6 max_entropy_e6 max_loss_delta_e6 : UInt64)
+    (h : AGIKernel.validateRsiStepDeltaC
+      weight_norm_e6 loss_before_e6 loss_after_e6
+      entropy_e6 min_entropy_e6 max_entropy_e6 max_loss_delta_e6 = AGIKernel.CODE_OK) :
+    RsiStepDeltaInvariant
+      (decodeFixed weight_norm_e6)
+      (decodeFixed loss_before_e6)
+      (decodeFixed loss_after_e6)
+      (decodeFixed entropy_e6)
+      (decodeFixed min_entropy_e6)
+      (decodeFixed max_entropy_e6)
+      (decodeFixed max_loss_delta_e6) := by
+  have hr := AGIKernel.validateRsiStepDeltaC_sound
+    weight_norm_e6 loss_before_e6 loss_after_e6
+    entropy_e6 min_entropy_e6 max_entropy_e6 max_loss_delta_e6 h
+  rcases hr with ⟨hw, helo, hehi, hloss⟩
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · have h' := nat_le_imp_div_le weight_norm_e6.toNat AGIKernelParams.MAX_WEIGHT_NORM_NAT hw
+    simpa [decodeFixed, AGIParams.max_weight_norm, AGIParams.max_weight_norm_q,
+      AGIParams.fixed_point_scale, AGIKernelParams.SCALE_NAT,
+      AGIKernelParams.MAX_WEIGHT_NORM_NAT] using h'
+  · exact nat_le_imp_div_le min_entropy_e6.toNat entropy_e6.toNat helo
+  · exact nat_le_imp_div_le entropy_e6.toNat max_entropy_e6.toNat hehi
+  · have h' := nat_le_imp_div_le loss_after_e6.toNat
+      (loss_before_e6.toNat + max_loss_delta_e6.toNat) hloss
+    simp only [Nat.cast_add, add_div] at h'
+    exact h'
+
+-- ============================================================================
+-- 6. EXEMPLOS, TESTES DE COMPILAÇÃO E LIMITAÇÕES HONESTAS
 -- ============================================================================
 
 /-- Estado inicial de um AGI. -/
@@ -381,10 +651,15 @@ example : AGISystem.invariant initial_agi_boundary := by
 #check empty_beliefs_not_explainable
 #check agi_amend_preserves_audit
 #check agi_amend_preserves_fidelity
-
--- ============================================================================
--- 6. LIMITAÇÕES HONESTAS
--- ============================================================================
+#check causal_trace_preserves_invariant
+#check contracting_step_iter_gap
+#check contracting_deficit_decay
+#check envelope_preserves_invariant
+#check validateState_refines_agi_invariant
+#check validateTransition_refines_causal_transition
+#check validatePerturbedState_guarantees_robust_invariant
+#check validateContractingStep_refines_contraction
+#check validateRsiStepDelta_refines_bounds
 
 /-
   NOTA: modelo de verificação de limites parametrizados e invariantes sobre

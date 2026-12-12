@@ -8,6 +8,7 @@ members = [
     "crates/arkhe-inference",
     "crates/arkhe-session-evaluator",
     "crates/arkhe-reflector-agent",
+    "crates/arkhe-agi-lean-bridge",
     "crates/arkhe-agi",
     "crates/arkhe-cli",
     "crates/arkhe-lean-spec-derive",

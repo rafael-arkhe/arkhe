@@ -6,6 +6,7 @@ license.workspace = true
 description = "AGI coordinator with safety, inference, memory, and reflection"
 
 [dependencies]
+arkhe-agi-lean-bridge = { path = "../arkhe-agi-lean-bridge" }
 arkhe-core = { path = "../arkhe-core" }
 arkhe-inference = { path = "../arkhe-inference" }
 arkhe-session-evaluator = { path = "../arkhe-session-evaluator" }
