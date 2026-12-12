@@ -69,6 +69,11 @@ export const EN: MessageCatalog = {
     },
   },
   app: {
+    documentTitles: {
+      ovb: 'Offline Verification (.ovb) — Arkhe',
+      legacy: 'Legacy JSON attestation — Arkhe',
+      error: 'Unexpected error — Arkhe',
+    },
     shell: {
       runtimeBrowser: 'WebAssembly Engine',
       runtimeDesktop: 'Desktop app',

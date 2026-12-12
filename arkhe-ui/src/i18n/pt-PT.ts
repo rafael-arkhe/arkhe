@@ -70,6 +70,11 @@ export const PT_PT: MessageCatalog = {
     },
   },
   app: {
+    documentTitles: {
+      ovb: 'Verificação Local (.ovb) — Arkhe',
+      legacy: 'Atestação JSON legada — Arkhe',
+      error: 'Erro inesperado — Arkhe',
+    },
     shell: {
       runtimeBrowser: 'Motor WebAssembly',
       runtimeDesktop: 'Ambiente de trabalho',
