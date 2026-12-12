@@ -71,7 +71,7 @@ export function LocaleSelector({
         className="cursor-pointer border-none bg-transparent pr-1 text-xs font-medium text-fg outline-none"
       >
         {SUPPORTED_LOCALES.map((code) => (
-          <option key={code} value={code} className="bg-surface text-fg">
+          <option key={code} value={code} lang={code} className="bg-surface text-fg">
             {catalog.shell.localeSelector.options[code]}
           </option>
         ))}

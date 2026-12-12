@@ -100,8 +100,8 @@ theorem I501_current (y : Nat) (h : 1972 ≤ y) :
   simp [leap_second_offset, Nat.not_lt_of_ge h]
 
 /- certificados concretos (ledger evidence) -/
-theorem I501_1969 : leap_second_offset 1969 = 8  := by native_decide
-theorem I501_2026 : leap_second_offset 2026 = 37 := by native_decide
+theorem I501_1969 : leap_second_offset 1969 = 8  := by decide
+theorem I501_2026 : leap_second_offset 2026 = 37 := by decide
 
 
 /- ==========================================================================
@@ -172,10 +172,10 @@ theorem I503_ceil_covers_rtt (rtt : Nat) :
   exact Nat.add_le_add_left hmod rtt
 
 /- evidência computacional (ledger): rtt ∈ 0..200 → csv_delta·10 ≥ rtt.
-   Testado por native_decide (reflexão compilada no núcleo). -/
+   Testado por decide (reflexão compilada no núcleo). -/
 theorem I503_bounded_certificate :
     (List.range 201).all (fun r => r ≤ csv_delta r * 10) = true := by
-  native_decide
+  decide
 
 
 /- ==========================================================================
