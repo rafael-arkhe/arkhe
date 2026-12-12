@@ -55,6 +55,8 @@ pub mod error;
 pub mod hash;
 pub mod merkle;
 pub mod mmr;
+pub mod ovb;
+pub mod pqc;
 pub mod quorum;
 pub mod set;
 pub mod signature;
@@ -68,20 +70,28 @@ pub use attestation::{
 pub use encoding::{TrustRoot, WitnessJson, ML_DSA_65_PK_LEN};
 pub use error::VerifyError;
 pub use hash::{
-    sha256_bytes, sha256_hex, verify_sha256_digest, verify_sha256_inner, Sha256Hasher, SHA256_LEN,
+    blake3_bytes, blake3_hex, sha256_bytes, sha256_hex, verify_blake3_digest, verify_blake3_inner,
+    verify_sha256_digest, verify_sha256_inner, Sha256Hasher, BLAKE3_LEN, SHA256_LEN,
 };
-pub use merkle::{merkle_root_from_leaves, verify_inclusion_inner};
-pub use mmr::{bag_mmr_peaks, compute_mmr_peaks, compute_mmr_root, verify_mmr_consistency};
+pub use merkle::{merkle_root_from_leaves, verify_consistency_inner, verify_inclusion_inner};
+pub use mmr::{
+    bag_mmr_peaks, compute_mmr_peaks, compute_mmr_root, mmr_consistency_proof_from_leaves,
+    mmr_inclusion_proof_from_leaves, mmr_root_from_leaves, verify_mmr_consistency,
+    verify_mmr_consistency_inner, verify_mmr_inclusion_inner, MmrConsistencyProof,
+};
 pub use ovb::{
     build_demo_ovb_bundle, tamper_ovb_receipt_byte_inner, verify_ovb_bundle_inner, OvbCheckReport,
     OvbMetadata, OvbPhaseReport, OvbReceiptSummary, OvbVerificationReport,
 };
-pub use pqc::{verify_mldsa65_inner, ML_DSA_65_PK_LEN, ML_DSA_65_SIG_LEN};
+pub use pqc::{verify_mldsa65_inner, ML_DSA_65_SIG_LEN};
 pub use quorum::{
     check_witness_quorum_count, count_valid_witnesses, count_valid_witnesses_for_suite,
     verify_witness_quorum_for_suite_inner, verify_witness_quorum_inner, QUORUM_MIN,
 };
-pub use set::{canonical_rekor_set_payload, verify_rekor_set_inner, RekorSetInput};
+pub use set::{
+    canonical_rekor_set_payload, verify_bound_rekor_set_inner, verify_rekor_set_inner,
+    RekorSetInput,
+};
 pub use signature::{
     verify_ml_dsa_65_inner, verify_ml_dsa_65_with_key, verify_signature_for_suite_inner,
     verify_signature_inner, verify_with_key, CryptoSuite, ML_DSA_65_SIGNATURE_LEN,
