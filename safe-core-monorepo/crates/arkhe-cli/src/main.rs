@@ -130,6 +130,18 @@ enum Commands {
         /// Especificação do assinador (file:<caminho>, <caminho>, env:<VAR> ou demo:<seed>)
         #[arg(long)]
         signer: Option<String>,
+        /// Caminho da chave privada ML-DSA-65 (bytes crus ou hex) para assinar artefatos reais
+        #[arg(long = "signing-key")]
+        signing_key: Option<PathBuf>,
+        /// Caminho opcional para arquivo policy.cbor personalizado
+        #[arg(long)]
+        policy: Option<PathBuf>,
+        /// Caminho opcional para binário WebAssembly personalizado (wasm/verify.wasm)
+        #[arg(long)]
+        wasm: Option<PathBuf>,
+        /// Embute os bytes dos artefatos em artifacts/<nome> dentro do arquivo .ovb
+        #[arg(long = "embed-artifacts")]
+        embed_artifacts: bool,
         /// Força a geração de um pacote de demonstração sintético
         #[arg(long)]
         demo: bool,
@@ -599,6 +611,10 @@ fn run(command: Commands, locale: Locale) -> Result<ExitCode> {
             manifest,
             artifacts,
             signer,
+            signing_key,
+            policy,
+            wasm,
+            embed_artifacts,
             demo,
             receipts,
             seed,
@@ -607,6 +623,10 @@ fn run(command: Commands, locale: Locale) -> Result<ExitCode> {
             manifest.as_deref(),
             &artifacts,
             signer.as_deref(),
+            signing_key.as_deref(),
+            policy.as_deref(),
+            wasm.as_deref(),
+            embed_artifacts,
             demo,
             receipts,
             seed,
@@ -1077,29 +1097,115 @@ fn build_spec_from_cli(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run_export_ovb(
     output: &Path,
     manifest: Option<&Path>,
     cli_artifacts: &[PathBuf],
     signer_spec: Option<&str>,
+    signing_key: Option<&Path>,
+    policy: Option<&Path>,
+    wasm: Option<&Path>,
+    embed_artifacts: bool,
     demo: bool,
     receipts: usize,
     seed: u64,
 ) -> Result<ExitCode> {
-    let use_demo =
-        demo || (manifest.is_none() && cli_artifacts.is_empty() && signer_spec.is_none());
+    let has_custom_flags = manifest.is_some()
+        || !cli_artifacts.is_empty()
+        || signer_spec.is_some()
+        || signing_key.is_some()
+        || policy.is_some()
+        || wasm.is_some()
+        || embed_artifacts;
 
-    let bytes = if use_demo {
-        if manifest.is_some() || !cli_artifacts.is_empty() {
-            bail!("--demo não pode ser combinado com --manifest ou --artifact");
-        }
+    if demo && has_custom_flags {
+        bail!(
+            "--demo não pode ser combinado com --manifest, --artifact, --signer, --signing-key, --policy, --wasm ou --embed-artifacts"
+        );
+    }
+
+    if signer_spec.is_some() && signing_key.is_some() {
+        bail!("--signer e --signing-key não podem ser usados simultaneamente");
+    }
+
+    let bytes = if !has_custom_flags {
         build_demo_ovb_bundle(receipts, seed)
             .map_err(|e| anyhow::anyhow!("falha ao construir pacote .ovb: {e}"))?
+    } else if manifest.is_none()
+        && signer_spec.is_none()
+        && (signing_key.is_some() || policy.is_some() || wasm.is_some() || embed_artifacts)
+    {
+        if cli_artifacts.is_empty() {
+            bail!("pelo menos um --artifact é obrigatório ao exportar um pacote personalizado");
+        }
+        let key_path = signing_key.ok_or_else(|| {
+            anyhow::anyhow!(
+                "--signing-key (ou --signer) é obrigatório quando --artifact é informado"
+            )
+        })?;
+        let signing_key_bytes = fs::read(key_path).with_context(|| {
+            format!(
+                "não foi possível ler a chave de assinatura `{}`",
+                key_path.display()
+            )
+        })?;
+
+        let mut artifact_inputs = Vec::with_capacity(cli_artifacts.len());
+        for path in cli_artifacts {
+            let name = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .ok_or_else(|| {
+                    anyhow::anyhow!(
+                        "nome de arquivo inválido para artefato `{}`",
+                        path.display()
+                    )
+                })?
+                .to_string();
+            let artifact_bytes = fs::read(path)
+                .with_context(|| format!("não foi possível ler o artefato `{}`", path.display()))?;
+            artifact_inputs.push(OvbArtifactInput {
+                name,
+                bytes: artifact_bytes,
+            });
+        }
+
+        let policy_cbor =
+            match policy {
+                Some(p) => Some(fs::read(p).with_context(|| {
+                    format!("não foi possível ler a política `{}`", p.display())
+                })?),
+                None => None,
+            };
+
+        let wasm_bytes = match wasm {
+            Some(w) => Some(fs::read(w).with_context(|| {
+                format!("não foi possível ler o binário WASM `{}`", w.display())
+            })?),
+            None => None,
+        };
+
+        let spec = OvbCustomBundleSpec {
+            signing_key_bytes,
+            artifacts: artifact_inputs,
+            receipts: Vec::new(),
+            embed_artifacts,
+            policy_cbor,
+            wasm_bytes,
+        };
+        build_custom_ovb_bundle(&spec)
+            .map_err(|e| anyhow::anyhow!("falha ao construir pacote .ovb: {e}"))?
     } else {
-        let spec = build_spec_from_cli(manifest, cli_artifacts)?;
+        let mut spec = build_spec_from_cli(manifest, cli_artifacts)?;
+        if let Some(w) = wasm {
+            spec.wasm_bytes = Some(fs::read(w).with_context(|| {
+                format!("não foi possível ler o binário WASM `{}`", w.display())
+            })?);
+        }
         let signer_str = signer_spec.ok_or_else(|| {
             anyhow::anyhow!(
-                "--signer <SPEC> é obrigatório ao exportar com --manifest ou --artifact (ex.: --signer file:key.pem)"
+                "--signer <SPEC> ou --signing-key <PATH> é obrigatório ao exportar com --manifest ou --artifact"
             )
         })?;
         let signer = resolve_signer(signer_str)?;
@@ -1171,6 +1277,7 @@ fn collect_ovb_paths(inputs: &[PathBuf]) -> Result<(Vec<PathBuf>, bool)> {
 #[derive(Debug, Serialize)]
 struct BatchItemJson {
     path: String,
+    ok: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     report: Option<OvbVerificationReport>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1337,6 +1444,7 @@ fn run_verify_ovb_batch(args: &VerifyOvbArgs, default_verbose: bool) -> Result<E
                     .into_iter()
                     .map(|e| BatchItemJson {
                         path: e.path.to_string_lossy().into_owned(),
+                        ok: e.report.as_ref().is_some_and(|r| r.ok),
                         report: e.report,
                         error: e.io_error,
                     })
