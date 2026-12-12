@@ -73,7 +73,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
         <main className="app__main">
           <Card variant="surface" role="alert" className="app-failure-card">
             <CardHeader>
-              <CardTitle as="h2">{copy.title}</CardTitle>
+              <CardTitle as="h1">{copy.title}</CardTitle>
               <CardDescription>{copy.description}</CardDescription>
             </CardHeader>
             <CardContent className="app-failure__body">

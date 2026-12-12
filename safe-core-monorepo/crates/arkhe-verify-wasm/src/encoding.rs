@@ -26,7 +26,7 @@ use crate::error::VerifyError;
 pub const PUBLIC_KEY_HEX_LEN: usize = 32;
 
 /// Tamanho de uma chave pública ML-DSA-65 (NIST FIPS 204), em bytes.
-pub const ML_DSA_65_PK_LEN: usize = fips204::ml_dsa_65::PK_LEN;
+pub const ML_DSA_65_PK_LEN: usize = arkhe_verify_primitives::signature::ML_DSA_65_PUBLIC_KEY_LEN;
 
 /// Decodifica hex de tamanho fixo, exigindo exatamente `N` bytes.
 ///
@@ -271,6 +271,45 @@ mod tests {
         .expect("parse");
 
         assert_eq!(root.short_fingerprints(), vec!["1f8f…9a2c", "a30b…4d77"]);
+    }
+
+    #[test]
+    fn trust_root_accepts_ml_dsa_65_and_mixed_keys_and_rejects_invalid_lengths() {
+        let mut ed_key = [0x11u8; 32];
+        ed_key[0] = 0xaa;
+        ed_key[1] = 0xbb;
+        ed_key[30] = 0xcc;
+        ed_key[31] = 0xdd;
+
+        let mut pqc_key = vec![0x22u8; ML_DSA_65_PK_LEN];
+        pqc_key[0] = 0xde;
+        pqc_key[1] = 0xad;
+        pqc_key[ML_DSA_65_PK_LEN - 2] = 0xbe;
+        pqc_key[ML_DSA_65_PK_LEN - 1] = 0xef;
+
+        let ed_hex = encode_hex(&ed_key);
+        let pqc_hex = encode_hex(&pqc_key);
+        let root = TrustRoot::parse(&format!("[\"{pqc_hex}\",\"{ed_hex}\",\"{pqc_hex}\"]"))
+            .expect("parse mixed trust root");
+
+        assert_eq!(root.len(), 2);
+        assert!(!root.is_empty());
+        assert!(root.contains(&ed_key));
+        assert!(root.contains_bytes(&ed_key));
+        assert!(root.contains_ml_dsa_65(&pqc_key));
+        assert!(root.contains_bytes(&pqc_key));
+        assert!(!root.contains_ml_dsa_65(&[0x22u8; 32]));
+        assert_eq!(root.short_fingerprints(), vec!["aabb…ccdd", "dead…beef"]);
+
+        let empty = TrustRoot::parse("[]").expect("empty trust root");
+        assert!(!empty.contains(&ed_key));
+        assert!(!empty.contains_ml_dsa_65(&pqc_key));
+        assert!(!empty.contains_bytes(&ed_key));
+        assert!(!empty.contains_bytes(&pqc_key));
+
+        let bad_len = encode_hex(&[0x33u8; 64]);
+        let err = TrustRoot::parse(&format!("[\"{bad_len}\"]")).unwrap_err();
+        assert!(matches!(err, VerifyError::InvalidTrustRoot(_)));
     }
 
     #[test]
