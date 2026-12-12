@@ -130,7 +130,7 @@ def test_canonical_json_key_ordering_is_strictly_sorted():
     assert positions == sorted(positions)
 
     # Private signing key must never be serialized in the bundle
-    assert TEST_PRIVKEY_HEX not in json.dumps(bundle)
+    assert TEST_NOSTR_PRIVKEY_HEX not in json.dumps(bundle)
 
 
 @pytest.mark.parametrize("mod", [v31, v33])
@@ -199,13 +199,13 @@ def test_validate_evidence_bundle_rejects_tampering_and_metadata_drift():
 
     # 0b. Untrusted publisher pubkey fails closed
     with pytest.raises(rsi_evidence.SchemaValidationError):
-        rsi_evidence.validate_evidence_bundle(bundle, trusted_pubkeys=[OTHER_PUBKEY_HEX])
+        rsi_evidence.validate_evidence_bundle(bundle, trusted_pubkeys=[OTHER_NOSTR_PUBKEY_HEX])
 
     # 1. Tampered metric value
     bad_metric = copy.deepcopy(bundle)
     bad_metric["steps"][1]["payload"]["entropy_e6"] += 1
     with pytest.raises(rsi_evidence.SchemaValidationError):
-        rsi_evidence.validate_evidence_bundle(bad_metric, trusted_pubkeys=[TEST_PUBKEY_HEX])
+        rsi_evidence.validate_evidence_bundle(bad_metric, trusted_pubkeys=[TEST_NOSTR_PUBKEY_HEX])
 
     # 2. Tampered weight_norm_e6 or loss_delta_e6
     bad_weight = copy.deepcopy(bundle)
@@ -222,13 +222,13 @@ def test_validate_evidence_bundle_rejects_tampering_and_metadata_drift():
     bad_acc = copy.deepcopy(bundle)
     bad_acc["steps"][0]["accumulator_hash"] = "ff" * 32
     with pytest.raises(rsi_evidence.SchemaValidationError):
-        rsi_evidence.validate_evidence_bundle(bad_acc, trusted_pubkeys=[TEST_PUBKEY_HEX])
+        rsi_evidence.validate_evidence_bundle(bad_acc, trusted_pubkeys=[TEST_NOSTR_PUBKEY_HEX])
 
     # 4. Tampered winding_index
     bad_idx = copy.deepcopy(bundle)
     bad_idx["steps"][0]["winding_index"] = 99
     with pytest.raises(rsi_evidence.SchemaValidationError):
-        rsi_evidence.validate_evidence_bundle(bad_idx, trusted_pubkeys=[TEST_PUBKEY_HEX])
+        rsi_evidence.validate_evidence_bundle(bad_idx, trusted_pubkeys=[TEST_NOSTR_PUBKEY_HEX])
 
     # 4. Tampered top-level bundle metadata (seed, n_samples, dim) breaks bundle_header_digest
     bad_seed = copy.deepcopy(bundle)
@@ -263,7 +263,7 @@ def test_validate_evidence_bundle_rejects_tampering_and_metadata_drift():
     bad_schema = copy.deepcopy(bundle)
     bad_schema["schema_version"] = "arkhe.rsi.step_delta.v1"
     with pytest.raises(rsi_evidence.SchemaValidationError):
-        rsi_evidence.validate_evidence_bundle(legacy_v1, trusted_pubkeys=[TEST_PUBKEY_HEX])
+        rsi_evidence.validate_evidence_bundle(bad_schema, trusted_pubkeys=[TEST_NOSTR_PUBKEY_HEX])
 
     # 8. Empty steps rejected
     empty_steps = copy.deepcopy(bundle)

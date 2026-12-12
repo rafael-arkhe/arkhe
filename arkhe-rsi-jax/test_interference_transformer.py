@@ -155,6 +155,35 @@ def test_get_git_commit_degrades_gracefully_outside_repo(tmp_path):
     assert it._get_git_commit(str(tmp_path)) == "unknown"
 
 
+@pytest.mark.fast
+def test_holm_bonferroni_and_multi_regime_p_value_adjusted():
+    raw = [0.01, 0.04, 0.03, 0.005]
+    holm = it.holm_bonferroni_adjust(raw)
+    # Sorted: 0.005 (*4=0.02), 0.01 (*3=0.03), 0.03 (*2=0.06), 0.04 (*1=0.04 -> max=0.06)
+    assert holm == pytest.approx([0.03, 0.06, 0.06, 0.02])
+
+    regimes = [
+        {
+            "id": f"R{i}",
+            "paired": {
+                "n_seeds": 10,
+                "p_value": p,
+                "p_value_adjusted": min(1.0, p * len(raw)),
+                "ci_95_low": 0.01,
+                "ci_95_high": 0.05,
+            },
+        }
+        for i, p in enumerate(raw)
+    ]
+    it.apply_multiple_testing_corrections(regimes, alpha=0.05)
+    for res, p_raw, p_expected in zip(regimes, raw, holm):
+        paired = res["paired"]
+        assert paired["p_value"] == pytest.approx(p_raw)
+        assert paired["p_value_raw"] == pytest.approx(p_raw)
+        assert paired["p_value_holm"] == pytest.approx(p_expected)
+        assert paired["p_value_adjusted"] == pytest.approx(p_expected)
+
+
 # ==============================================================================
 # 3. Model parity, gradient clipping, and finiteness guards
 # ==============================================================================
@@ -354,6 +383,9 @@ def test_cli_all_suite_json_and_text_outputs(tmp_path):
     assert isinstance(report["git_commit"], str) and len(report["git_commit"]) > 0
     assert report["timestamp_utc"].endswith("Z")
     assert {"python", "jax", "jaxlib", "numpy"}.issubset(report["versions"].keys())
+    assert report["provenance"]["git_commit"] == report["git_commit"]
+    assert report["provenance"]["timestamp_utc"] == report["timestamp_utc"]
+    assert report["provenance"]["versions"] == report["versions"]
     assert "stress" in report["suites"]
     assert "order-trend" in report["suites"]
     assert len(report["suites"]["stress"]) == 8
@@ -369,6 +401,7 @@ def test_cli_all_suite_json_and_text_outputs(tmp_path):
         p = reg["paired"]
         assert len(p["deltas"]) == 2
         assert "p_value" in p and "ci_95_low" in p and "ci_95_high" in p
+        assert p["p_value_adjusted"] == pytest.approx(p["p_value_holm"])
         assert p["n_comparisons"] == 11
         assert p["alpha_adjusted"] == pytest.approx(it.DEFAULT_ALPHA / 11)
         assert "interference_wins" in p and "verdict" in p
@@ -414,3 +447,6 @@ def test_cli_exits_nonzero_with_diagnostic_on_extreme_lr(tmp_path):
     assert isinstance(fail_report["git_commit"], str) and len(fail_report["git_commit"]) > 0
     assert fail_report["timestamp_utc"].endswith("Z")
     assert {"python", "jax", "jaxlib", "numpy"}.issubset(fail_report["versions"].keys())
+    assert fail_report["provenance"]["git_commit"] == fail_report["git_commit"]
+    assert fail_report["provenance"]["timestamp_utc"] == fail_report["timestamp_utc"]
+    assert fail_report["provenance"]["versions"] == fail_report["versions"]
