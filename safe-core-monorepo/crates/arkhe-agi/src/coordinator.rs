@@ -1,9 +1,10 @@
-//! AgiCoordinator — Facade over the decoupled DAG workflow, layered memory,
-//! trajectory store, and active reflection runtime.
+//! AgiCoordinator — Orquestrador central DESACOPLADO.
 //!
-//! Uses traits from `arkhe-core` (`SafetyVerifier`, `AgentMemory`) instead of
-//! depending directly on `arkhe-pea` or `arkhe-memory`, keeping the runtime
-//! testable, swappable, and free of circular dependencies.
+//! Usa traits de arkhe-core (SafetyVerifier, AgentMemory) em vez de
+//! depender de arkhe-pea e arkhe-memory diretamente. Isso permite:
+//! - Testar com AlwaysAllowVerifier + InMemoryAgentMemory
+//! - Trocar implementações sem recompilar
+//! - Eliminar dependências circulares
 
 use crate::executor::{Tool, ToolRegistry};
 use crate::geometry::{NonEmptyResponse, TurnRecord};
@@ -15,7 +16,7 @@ use arkhe_core::{
 };
 use arkhe_evidence_client::EvidentialClient;
 use arkhe_geometric_verifier::{
-    memory_graph::{MemoryEdge, MemoryGraphError, MemoryNode},
+    memory_graph::{self, MemoryEdge, MemoryGraphError, MemoryNode},
     provenance_graph::{self, ProvenanceEdge, ProvenanceError, ProvenanceNode},
     GeometricVerifier, TypedGraph,
 };
@@ -26,6 +27,7 @@ use arkhe_orcid::{OrcidClient, OrcidError, OrcidId, OrcidVerification};
 use arkhe_session_evaluator::{SessionEvaluator, SessionTrajectory};
 use std::collections::HashSet;
 use std::sync::Arc;
+use tracing::{error, info, warn};
 
 /// Configuration for [`AgiCoordinator`] memory recall, bounded ReAct tool loops,
 /// and evaluation feedback persistence.
@@ -55,24 +57,41 @@ impl Default for AgiConfig {
 
 /// Coordenador AGI — ponto central de orquestração.
 ///
-/// Generic over 3 decoupled components:
-/// - `V`: Safety verifier (e.g. `SafetyEnforcer` or `AlwaysAllowVerifier`)
-/// - `M`: Agent memory (e.g. `EvolutionaryMemory` or `InMemoryAgentMemory`)
-/// - `I`: Inference engine (e.g. `MistralRsEngine`, `CandleEngine`, `NullEngine`)
+/// Genérico sobre 3 componentes:
+/// - `V`: Verificador de segurança (ex: SafetyEnforcer do PEA, ou AlwaysAllowVerifier para dev)
+/// - `M`: Memória do agente (ex: EvolutionaryMemory, ou InMemoryAgentMemory para testes)
+/// - `I`: Motor de inferência (ex: MistralRsEngine, NullEngine, etc.)
 pub struct AgiCoordinator<V, M, I>
 where
     V: SafetyVerifier,
     M: AgentMemory,
     I: InferenceEngine,
 {
-    memory: Arc<MemoryOrchestrator<M>>,
-    planner: Arc<GraphPlanner<I>>,
-    reflection: Arc<ReflectionController>,
-    trajectory: Arc<TrajectoryStore>,
-    runtime: WorkflowRuntime<V, M, I>,
+    safety: Arc<V>,
+    memory: Arc<M>,
+    inference: Arc<I>,
+    evaluator: Arc<SessionEvaluator>,
     history: tokio::sync::RwLock<SessionHistory>,
+    system_prompt: String,
+    /// Append-only client handle to an isolated evidential daemon (`I-WG-01`).
+    /// Operational state holds no signing keys and no direct WAL/MMR storage.
     evidence: Arc<dyn EvidentialClient>,
+    /// Runs `canonicalize -> BLAKE3 -> invariants -> coordinate` (FI-120)
+    /// over each turn before it's admitted into `evidence`.
+    geometric: GeometricVerifier,
+    /// `(working_key, episodic_key, weight)` links recorded per turn, used
+    /// to build [`Self::memory_graph`].
+    memory_links: tokio::sync::RwLock<Vec<(String, String, f32)>>,
+    /// Per-phase timing of recent turns, used by [`Self::latency_stats`]
+    /// to answer "where does time go?" with real numbers instead of
+    /// guesswork.
     metrics: MetricsRecorder,
+    /// The verified researcher identity currently attesting every turn's
+    /// provenance record, if [`Self::attest_with_orcid`] has been called.
+    /// Verified once and cached here rather than re-verified per turn —
+    /// re-hitting the live ORCID API on every `process()` call would add
+    /// real network latency and rate-limit risk for a name that doesn't
+    /// change turn-to-turn.
     attestor: tokio::sync::RwLock<Option<OrcidVerification>>,
     /// Tools this coordinator can dispatch a `ToolCall` to. Empty by
     /// default — register via [`Self::register_tool`].
@@ -89,13 +108,13 @@ where
     M: AgentMemory,
     I: InferenceEngine,
 {
-    /// Creates a new coordinator bound explicitly to an append-only remote
-    /// [`EvidentialClient`] (fail-closed mode).
+    /// Cria um novo coordenador ligado explicitamente a um [`EvidentialClient`]
+    /// remoto compartilhado (mTLS/SPIFFE, modo fail-closed).
     ///
-    /// # Compile-time isolation
+    /// # Isolamento em tempo de compilação
     ///
-    /// `arkhe-agi` depends exclusively on `arkhe-evidence-client` and has no
-    /// access to `EvidenceChain` or `arkhe-evidence-service`:
+    /// `arkhe-agi` depende exclusivamente de `arkhe-evidence-client`, não tendo
+    /// acesso a `EvidenceChain` nem a `arkhe-evidence-service`:
     ///
     /// ```compile_fail
     /// use arkhe_evidence_client::EvidenceChain;
@@ -114,7 +133,7 @@ where
         system_prompt: &str,
         evidence: Arc<dyn EvidentialClient>,
     ) -> Self {
-        Self::with_config(
+        Self::with_evidential_client(
             safety,
             memory,
             inference,
@@ -122,13 +141,11 @@ where
             session_id,
             system_prompt,
             evidence,
-            WorkflowConfig::default(),
-            ReflectionConfig::default(),
         )
     }
 
-    /// Explicit alias for [`Self::new`] requiring an append-only remote
-    /// [`EvidentialClient`] (fail-closed mode).
+    /// Alias explícito para [`Self::new`] que exige um [`EvidentialClient`] remoto
+    /// append-only (modo fail-closed).
     pub fn with_evidential_client(
         safety: Arc<V>,
         memory: Arc<M>,
@@ -138,69 +155,19 @@ where
         system_prompt: &str,
         evidence: Arc<dyn EvidentialClient>,
     ) -> Self {
-        Self::new(
+        let mut geometric = GeometricVerifier::new();
+        geometric.register(NonEmptyResponse);
+        geometric.register(crate::compliance::NoUnredactedCpf);
+        Self {
             safety,
             memory,
             inference,
             evaluator,
-            session_id,
-            system_prompt,
-            evidence,
-        )
-    }
-
-    /// Creates a coordinator with explicit [`WorkflowConfig`] and [`ReflectionConfig`].
-    #[allow(clippy::too_many_arguments)]
-    pub fn with_config(
-        safety: Arc<V>,
-        memory: Arc<M>,
-        inference: Arc<I>,
-        evaluator: Arc<SessionEvaluator>,
-        session_id: &str,
-        system_prompt: &str,
-        evidence: Arc<dyn EvidentialClient>,
-        workflow_config: WorkflowConfig,
-        reflection_config: ReflectionConfig,
-    ) -> Self {
-        let mut geometric = GeometricVerifier::new();
-        geometric.register(NonEmptyResponse);
-        geometric.register(crate::compliance::NoUnredactedCpf);
-        let geometric = Arc::new(geometric);
-
-        let memory_orchestrator = Arc::new(MemoryOrchestrator::new(memory));
-        let planner = Arc::new(GraphPlanner::new(
-            Arc::clone(&inference),
-            workflow_config.max_nodes,
-        ));
-        let reflection = Arc::new(ReflectionController::with_config(
-            evaluator,
-            reflection_config,
-        ));
-        let trajectory = Arc::new(TrajectoryStore::new(session_id, "arkhe:agi"));
-        let tools = Arc::new(ToolRegistry::new());
-
-        let runtime = WorkflowRuntime::new(
-            safety,
-            Arc::clone(&memory_orchestrator),
-            inference,
-            Arc::clone(&planner),
-            Arc::clone(&reflection),
-            Arc::clone(&trajectory),
-            Arc::clone(&evidence),
-            geometric,
-            Arc::clone(&tools),
-            system_prompt.to_string(),
-            workflow_config,
-        );
-
-        Self {
-            memory: memory_orchestrator,
-            planner,
-            reflection,
-            trajectory,
-            runtime,
             history: tokio::sync::RwLock::new(SessionHistory::new(session_id)),
+            system_prompt: system_prompt.to_string(),
             evidence,
+            geometric,
+            memory_links: tokio::sync::RwLock::new(Vec::new()),
             metrics: MetricsRecorder::new(),
             attestor: tokio::sync::RwLock::new(None),
             tools: ToolRegistry::new(),
@@ -231,19 +198,17 @@ where
         &self.evidence
     }
 
-    /// Returns the active [`WorkflowConfig`].
-    pub fn workflow_config(&self) -> &WorkflowConfig {
-        self.runtime.config()
-    }
-
-    /// Registers `tool` so future requests advertise it to the inference engine
-    /// and dispatch any resulting `ToolCall`s to it.
+    /// Registers `tool` so future `process()` calls both advertise it to
+    /// the inference engine (via `InferenceRequest::tools`) and dispatch
+    /// any resulting `ToolCall`s to it.
     pub async fn register_tool(&self, tool: impl Tool + 'static) {
         self.tools.register(tool).await;
     }
 
     /// Verifies `orcid` against the live ORCID public API via `client`
-    /// and caches the result so subsequent turns attest their provenance records.
+    /// and, on success, caches the result so every subsequent
+    /// `process()` call attests its turn's provenance record with it.
+    /// Does not affect turns already processed before this call.
     pub async fn attest_with_orcid(
         &self,
         client: &OrcidClient,
@@ -568,11 +533,10 @@ where
             warn!(error = %e, "Failed to store in episodic memory");
         }
 
-    /// Plans and executes `goal` end-to-end through [`GraphPlanner`],
-    /// [`WorkflowRuntime`], [`ReflectionController`], and [`MemoryOrchestrator`].
-    pub async fn process_workflow(&self, goal: &str) -> ArkheResult<WorkflowOutput> {
-        self.runtime
-            .run_goal(goal, &self.history, &self.metrics, &self.attestor, None)
+        // Registra a associação working <-> episodic para o grafo de
+        // memória (FI-124).
+        self.memory_links
+            .write()
             .await
             .push((turn_key.clone(), episode_key, 1.0));
         let memory_ms = phase_start.elapsed().as_millis() as u64;
@@ -741,13 +705,16 @@ where
         (h.session_id().to_string(), h.turn_count(), *h.total_usage())
     }
 
-    /// Per-phase latency over the most recent turns processed so far.
+    /// Per-phase latency over the most recent turns processed so far —
+    /// see [`crate::metrics::PhaseTimings`] for what each phase covers.
     pub async fn latency_stats(&self) -> LatencyStats {
         self.metrics.stats().await
     }
 
-    /// Builds and validates the provenance graph (FI-122) over every node
-    /// processed so far from the tamper-evident evidence chain.
+    /// Builds and validates the provenance graph (FI-122) over every turn
+    /// processed so far, from the tamper-evident evidence chain each
+    /// `process()` call appends to. `Ok` implies the graph is acyclic and
+    /// every node's `prev_hash` agrees with its predecessor's `hash`.
     pub async fn provenance_graph(
         &self,
     ) -> Result<TypedGraph<ProvenanceNode, ProvenanceEdge>, ProvenanceError> {
@@ -755,11 +722,12 @@ where
     }
 
     /// Builds the memory graph (FI-124) over the working/episodic key
-    /// associations recorded so far.
+    /// associations recorded by every `process()` call so far.
     pub async fn memory_graph(
         &self,
     ) -> Result<TypedGraph<MemoryNode, MemoryEdge>, MemoryGraphError> {
-        self.memory.memory_graph().await
+        let links = self.memory_links.read().await.clone();
+        memory_graph::build_from_memory(self.memory.as_ref(), &links).await
     }
 }
 

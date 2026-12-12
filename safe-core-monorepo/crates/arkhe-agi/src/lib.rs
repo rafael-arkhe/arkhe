@@ -8,6 +8,7 @@ pub mod compliance;
 pub mod coordinator;
 pub mod executor;
 pub mod geometry;
+pub mod graph_planner;
 pub mod memory;
 pub mod metrics;
 pub mod planner;

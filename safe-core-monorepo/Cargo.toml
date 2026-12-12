@@ -52,6 +52,8 @@ members = [
     # verificação é reimplementada. Depende do SDK oficial `rmcp`.
     "crates/arkhe-mcp",
     "crates/arkhe-l10n",
+    "crates/arkhe-federation-proto",
+    "crates/arkhe-federation-services",
 ]
 resolver = "2"
 
