@@ -115,10 +115,10 @@ export function TrustRootDrawer({
   const titleId = useId();
   const subtitleId = useId();
   const editorNameId = useId();
-  const editorNameErrorId = useId();
+  const editorNameErrorId = `${editorNameId}-error`;
   const editorDescId = useId();
   const editorJsonId = useId();
-  const editorJsonErrorId = useId();
+  const editorJsonErrorId = `${editorJsonId}-error`;
 
   const [editor, setEditor] = useState<EditorState | null>(null);
   const [editorValidation, setEditorValidation] = useState<TrustRootValidation | null>(null);
@@ -502,6 +502,8 @@ export function TrustRootDrawer({
                       aria-invalid={editorNameError ? 'true' : undefined}
                       aria-describedby={editorNameError ? editorNameErrorId : undefined}
                       placeholder={drawerText.editor.namePlaceholder}
+                      aria-invalid={editorNameError ? 'true' : undefined}
+                      aria-describedby={editorNameError ? editorNameErrorId : undefined}
                       onChange={(e) => {
                         setEditorNameError(null);
                         setEditor({ ...editor, name: e.target.value });
@@ -551,6 +553,16 @@ export function TrustRootDrawer({
                       : undefined
                   }
                   placeholder={drawerText.editor.jsonPlaceholder}
+                  aria-invalid={
+                    verifyApi && !editorValidating && editorValidation && !editorValidation.ok
+                      ? 'true'
+                      : undefined
+                  }
+                  aria-describedby={
+                    verifyApi && !editorValidating && editorValidation && !editorValidation.ok
+                      ? editorJsonErrorId
+                      : undefined
+                  }
                   onChange={(e) => setEditor({ ...editor, trustRootJson: e.target.value })}
                 />
               </div>

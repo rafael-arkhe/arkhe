@@ -3,8 +3,13 @@ import {
   Button,
   HiddenFileTrigger,
   Input,
+  LiveAnnouncerContext,
   SideNav,
   type SideNavItem,
+  Tab,
+  TabList,
+  TabPanel,
+  Tabs,
   Textarea,
   ThemeToggle,
   TopNav,
@@ -27,6 +32,7 @@ import {
   type FormEvent,
   type KeyboardEvent,
   useCallback,
+  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -461,6 +467,7 @@ function buildUpdateAnnouncement(result: UpdateCheck, catalog: MessageCatalog): 
 
 export function DesktopApp() {
   const { locale, catalog } = useLocale();
+  const liveAnnouncerCtx = useContext(LiveAnnouncerContext);
   const catalogRef = useRef(catalog);
   catalogRef.current = catalog;
   const localeRef = useRef<SupportedLocale>(locale);
@@ -517,15 +524,48 @@ export function DesktopApp() {
     text: '',
   });
 
-  const announceReport = useCallback((text: string) => {
-    setReportAnnouncement((prev) => ({ seq: prev.seq + 1, text }));
-  }, []);
-  const announceInspection = useCallback((text: string) => {
-    setInspectionAnnouncement((prev) => ({ seq: prev.seq + 1, text }));
-  }, []);
-  const announceUpdate = useCallback((text: string) => {
-    setUpdateAnnouncement((prev) => ({ seq: prev.seq + 1, text }));
-  }, []);
+  const announceReport = useCallback(
+    (text: string) => {
+      if (liveAnnouncerCtx) {
+        if (text.trim() === '') {
+          liveAnnouncerCtx.clear('polite');
+        } else {
+          liveAnnouncerCtx.announce(text, 'polite');
+        }
+        return;
+      }
+      setReportAnnouncement((prev) => ({ seq: prev.seq + 1, text }));
+    },
+    [liveAnnouncerCtx],
+  );
+  const announceInspection = useCallback(
+    (text: string) => {
+      if (liveAnnouncerCtx) {
+        if (text.trim() === '') {
+          liveAnnouncerCtx.clear('polite');
+        } else {
+          liveAnnouncerCtx.announce(text, 'polite');
+        }
+        return;
+      }
+      setInspectionAnnouncement((prev) => ({ seq: prev.seq + 1, text }));
+    },
+    [liveAnnouncerCtx],
+  );
+  const announceUpdate = useCallback(
+    (text: string) => {
+      if (liveAnnouncerCtx) {
+        if (text.trim() === '') {
+          liveAnnouncerCtx.clear('polite');
+        } else {
+          liveAnnouncerCtx.announce(text, 'polite');
+        }
+        return;
+      }
+      setUpdateAnnouncement((prev) => ({ seq: prev.seq + 1, text }));
+    },
+    [liveAnnouncerCtx],
+  );
 
   // Unified Model + Attestation tab state
   const [modelAttestationPath, setModelAttestationPath] = useState('');
@@ -803,7 +843,7 @@ export function DesktopApp() {
           ? catalogRef.current.app.reportCard.verdicts.verified
           : catalogRef.current.app.reportCard.verdicts.error;
         announceReport(
-          `${catalogRef.current.app.desktop.modelAttestation.reportTitle}: ${verdict}.`,
+          `${catalogRef.current.app.desktop.modelAttestation.linkedSummaryPrefix} ${verdict}.`,
         );
       } else if (result.kind === 'failed') {
         announceReport(
@@ -1004,6 +1044,7 @@ export function DesktopApp() {
   return (
     <div className="app-shell" data-slot="desktop-app">
       <TopNav
+        skipToMainHref="#desktop-main"
         rootStatus={wasmBadgeStatus}
         rootLabel={wasmBadgeLabel}
         showLocaleSelector
@@ -1027,40 +1068,44 @@ export function DesktopApp() {
         />
 
         <main className="app__main">
-          {/* Three pre-mounted polite live regions for screen readers */}
-          <div
-            className="app__sr-only"
-            role="status"
-            aria-live="polite"
-            aria-atomic="true"
-            data-testid="live-report"
-          >
-            {reportAnnouncement.text ? (
-              <span key={reportAnnouncement.seq}>{reportAnnouncement.text}</span>
-            ) : null}
-          </div>
-          <div
-            className="app__sr-only"
-            role="status"
-            aria-live="polite"
-            aria-atomic="true"
-            data-testid="live-inspection"
-          >
-            {inspectionAnnouncement.text ? (
-              <span key={inspectionAnnouncement.seq}>{inspectionAnnouncement.text}</span>
-            ) : null}
-          </div>
-          <div
-            className="app__sr-only"
-            role="status"
-            aria-live="polite"
-            aria-atomic="true"
-            data-testid="live-update"
-          >
-            {updateAnnouncement.text ? (
-              <span key={updateAnnouncement.seq}>{updateAnnouncement.text}</span>
-            ) : null}
-          </div>
+          {/* Three pre-mounted polite live regions for standalone renders without LiveAnnouncerProvider */}
+          {!liveAnnouncerCtx && (
+            <>
+              <div
+                className="app__sr-only"
+                role="status"
+                aria-live="polite"
+                aria-atomic="true"
+                data-testid="live-report"
+              >
+                {reportAnnouncement.text ? (
+                  <span key={reportAnnouncement.seq}>{reportAnnouncement.text}</span>
+                ) : null}
+              </div>
+              <div
+                className="app__sr-only"
+                role="status"
+                aria-live="polite"
+                aria-atomic="true"
+                data-testid="live-inspection"
+              >
+                {inspectionAnnouncement.text ? (
+                  <span key={inspectionAnnouncement.seq}>{inspectionAnnouncement.text}</span>
+                ) : null}
+              </div>
+              <div
+                className="app__sr-only"
+                role="status"
+                aria-live="polite"
+                aria-atomic="true"
+                data-testid="live-update"
+              >
+                {updateAnnouncement.text ? (
+                  <span key={updateAnnouncement.seq}>{updateAnnouncement.text}</span>
+                ) : null}
+              </div>
+            </>
+          )}
 
           <div className="app__workspace">
             {/* ===================================================== VERIFY */}
@@ -1106,75 +1151,40 @@ export function DesktopApp() {
                   </section>
                 )}
 
-                <div
-                  className="app-mode__tabs"
-                  role="tablist"
-                  aria-label={catalog.app.workflows.verify.title}
-                >
-                  <button
-                    ref={(el) => {
-                      verifyTabRefs.current.attestation = el;
-                    }}
-                    id="tab-attestation"
-                    type="button"
-                    role="tab"
-                    className="app-mode__tab"
-                    tabIndex={verifyMode === 'attestation' ? 0 : -1}
-                    aria-selected={verifyMode === 'attestation'}
-                    aria-controls="panel-attestation"
-                    onClick={() => setVerifyMode('attestation')}
-                    onKeyDown={(e) => handleVerifyTabKeyDown(e, 'attestation')}
+                <Tabs value={verifyMode} onValueChange={setVerifyMode} idPrefix="">
+                  <TabList
+                    className="app-mode__tabs"
+                    aria-label={catalog.app.workflows.verify.title}
                   >
-                    {catalog.app.desktop.verificationTabs.attestation}
-                  </button>
-                  <button
-                    ref={(el) => {
-                      verifyTabRefs.current['model-attestation'] = el;
-                    }}
-                    id="tab-model-attestation"
-                    type="button"
-                    role="tab"
-                    className="app-mode__tab"
-                    tabIndex={verifyMode === 'model-attestation' ? 0 : -1}
-                    aria-selected={verifyMode === 'model-attestation'}
-                    aria-controls="panel-model-attestation"
-                    disabled={!hasNativeInspection}
-                    aria-describedby={
-                      !hasNativeInspection ? 'model-attestation-unavailable-note' : undefined
-                    }
-                    onClick={() => {
-                      if (hasNativeInspection) setVerifyMode('model-attestation');
-                    }}
-                    onKeyDown={(e) => handleVerifyTabKeyDown(e, 'model-attestation')}
-                  >
-                    {catalog.app.desktop.verificationTabs.modelAttestation}
-                  </button>
-                  <button
-                    ref={(el) => {
-                      verifyTabRefs.current.ovb = el;
-                    }}
-                    id="tab-ovb"
-                    type="button"
-                    role="tab"
-                    className="app-mode__tab"
-                    tabIndex={verifyMode === 'ovb' ? 0 : -1}
-                    aria-selected={verifyMode === 'ovb'}
-                    aria-controls="panel-ovb"
-                    onClick={() => setVerifyMode('ovb')}
-                    onKeyDown={(e) => handleVerifyTabKeyDown(e, 'ovb')}
-                  >
-                    {catalog.app.desktop.verificationTabs.ovb}
-                  </button>
-                </div>
+                    <Tab value="attestation" className="app-mode__tab">
+                      {catalog.app.desktop.verificationTabs.attestation}
+                    </Tab>
+                    <Tab
+                      value="model-attestation"
+                      className="app-mode__tab"
+                      disabled={!hasNativeInspection}
+                      aria-describedby={
+                        !hasNativeInspection ? 'model-attestation-unavailable-note' : undefined
+                      }
+                    >
+                      {catalog.app.desktop.verificationTabs.modelAttestation}
+                    </Tab>
+                    <Tab value="ovb" className="app-mode__tab">
+                      {catalog.app.desktop.verificationTabs.ovb}
+                    </Tab>
+                  </TabList>
 
-                {!hasNativeInspection && (
-                  <p id="model-attestation-unavailable-note" className="app-mode__note" role="note">
-                    {catalog.app.desktop.verificationTabs.modelAttestationUnavailableNote}
-                  </p>
-                )}
+                  {!hasNativeInspection && (
+                    <p
+                      id="model-attestation-unavailable-note"
+                      className="app-mode__note"
+                      role="note"
+                    >
+                      {catalog.app.desktop.verificationTabs.modelAttestationUnavailableNote}
+                    </p>
+                  )}
 
-                {verifyMode === 'attestation' && (
-                  <div id="panel-attestation" role="tabpanel" aria-labelledby="tab-attestation">
+                  <TabPanel value="attestation">
                     <LegacyAttestationPanel
                       wasm={wasm}
                       attestationJson={attestationJson}
@@ -1185,16 +1195,9 @@ export function DesktopApp() {
                       trustRootProfilesSlot={trustRootBarElement}
                       onAnnounceResult={announceReport}
                     />
-                  </div>
-                )}
+                  </TabPanel>
 
-                {verifyMode === 'model-attestation' && (
-                  <div
-                    id="panel-model-attestation"
-                    role="tabpanel"
-                    aria-labelledby="tab-model-attestation"
-                    className="ovb-legacy"
-                  >
+                  <TabPanel value="model-attestation" className="ovb-legacy">
                     <section className="ovb-card">
                       <div className="ovb-card__header">
                         <h2 className="ovb-card__title">
@@ -1376,14 +1379,12 @@ export function DesktopApp() {
                         </p>
                       </section>
                     )}
-                  </div>
-                )}
+                  </TabPanel>
 
-                {verifyMode === 'ovb' && (
-                  <div id="panel-ovb" role="tabpanel" aria-labelledby="tab-ovb">
-                    <OvbVerifierPanel wasm={wasm} onAnnounceResult={announceReport} />
-                  </div>
-                )}
+                  <TabPanel value="ovb">
+                    <OvbVerifierPanel wasm={wasm} />
+                  </TabPanel>
+                </Tabs>
               </>
             )}
 

@@ -27,10 +27,15 @@ TEST_PRIVKEY_HEX = "33" * 32
 TEST_PUBKEY_HEX = rsi_evidence.bip340_pubkey_from_seckey(TEST_PRIVKEY_HEX)
 
 
-def test_dead_rust_helper_removed_from_rsi_evidence():
-    """Garante remoção do helper morto ``_schema_error_from_rust`` em ``rsi_evidence``."""
-    assert not hasattr(rsi_evidence, "_schema_error_from_rust")
-    assert not hasattr(rsi_evidence, "_RUST_STEP_REASON_RE")
+def test_rust_error_helper_is_wired_in_rsi_evidence():
+    """Garante que ``_schema_error_from_rust`` está ativo para erros do verificador Rust."""
+    assert callable(rsi_evidence._schema_error_from_rust)
+    step_err = rsi_evidence._schema_error_from_rust(
+        ValueError("[StepMetrics] step=3: loss_delta_mismatch")
+    )
+    assert isinstance(step_err, rsi_evidence.SchemaValidationError)
+    assert step_err.step_index == 3
+    assert step_err.reason == "loss_delta_mismatch"
 
 
 def test_dream_rsi_evaluation_metrics_and_signed_bundle():
