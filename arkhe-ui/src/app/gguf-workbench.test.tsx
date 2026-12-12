@@ -203,6 +203,12 @@ describe('GgufWorkbenchView', () => {
 
     // Open Metadata KV tab and verify truncation notice + search filtering
     click(byTestId(view.container, 'gguf-tab-metadata'));
+    const tableWrap = view.container.querySelector<HTMLElement>('.gguf-table-wrap');
+    expect(tableWrap).not.toBeNull();
+    expect(tableWrap?.tabIndex).toBe(0);
+    expect(tableWrap?.getAttribute('role')).toBe('region');
+    expect(tableWrap?.getAttribute('aria-label')).toBeTruthy();
+
     expect(byTestId(view.container, 'gguf-kv-truncated-notice')).toBeTruthy();
     expect(byTestId(view.container, 'gguf-kv-count-summary').textContent).toContain(
       'Showing 3 of 3 entries',

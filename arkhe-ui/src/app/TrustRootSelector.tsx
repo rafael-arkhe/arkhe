@@ -223,7 +223,9 @@ export function TrustRootSelector({
             ref={fileInputRef}
             type="file"
             accept=".json,application/json"
-            className="app-trust-root__file-input"
+            tabIndex={-1}
+            aria-hidden="true"
+            className="hidden"
             aria-label={picker.importButton}
             data-testid="trust-root-import-input"
             onChange={(e) => {

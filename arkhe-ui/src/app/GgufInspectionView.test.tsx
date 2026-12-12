@@ -1,4 +1,5 @@
 import { LocaleProvider } from '@arkhe/ui';
+import axe from 'axe-core';
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -527,5 +528,40 @@ describe('App GGUF navigation mode & GgufInspectionView', () => {
     expect(mocks.pickGgufModelFile).not.toHaveBeenCalled();
     expect(mocks.inspectGgufModel).not.toHaveBeenCalled();
     expect(mocks.verifyModelAttestation).not.toHaveBeenCalled();
+  });
+
+  it('makes <pre className="app-failure__detail"> keyboard-focusable with region role, aria-label, and zero axe violations', async () => {
+    mocks.inspectGgufModel.mockResolvedValue({
+      kind: 'failed',
+      message: '[ARKHE_GGUF_FILE_NOT_FOUND] /missing.gguf: ENOENT',
+    });
+
+    const { container } = render(
+      <LocaleProvider defaultLocale="pt-BR">
+        <GgufInspectionView />
+      </LocaleProvider>,
+    );
+
+    const pathInput = container.querySelector<HTMLInputElement>('[data-testid="gguf-path-input"]');
+    setInputValue(pathInput as HTMLInputElement, '/missing.gguf');
+    submitForm(pathInput?.closest('form') as HTMLFormElement);
+    await flushMicrotasks();
+
+    const toggle = container.querySelector<HTMLButtonElement>(
+      '[data-testid="gguf-inspection-error-details-toggle"]',
+    );
+    expect(toggle).not.toBeNull();
+    click(toggle as HTMLButtonElement);
+
+    const pre = container.querySelector<HTMLPreElement>(
+      '[data-testid="gguf-inspection-error-details-panel"] pre.app-failure__detail',
+    );
+    expect(pre).not.toBeNull();
+    expect(pre?.tabIndex).toBe(0);
+    expect(pre?.getAttribute('role')).toBe('region');
+    expect(pre?.getAttribute('aria-label')).toBe(PT_BR.app.inspectionCard.failedDetailsAriaLabel);
+
+    const results = await axe.run(container);
+    expect(results.violations).toEqual([]);
   });
 });

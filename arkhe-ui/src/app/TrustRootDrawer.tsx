@@ -416,7 +416,9 @@ export function TrustRootDrawer({
             ref={importInputRef}
             type="file"
             accept=".json,application/json"
-            className="app__sr-only"
+            tabIndex={-1}
+            aria-hidden="true"
+            className="hidden"
             aria-label={drawerText.importInputAriaLabel}
             data-testid="trust-root-import-input"
             onChange={onImportFileChange}

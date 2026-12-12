@@ -860,7 +860,10 @@
   color: var(--text-primary);
 }
 
-.app-failure__detail:focus-visible {
+.app-failure__detail:focus-visible,
+.ovb-table-wrap:focus-visible,
+.ovb-json-pre:focus-visible,
+.gguf-table-wrap:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
