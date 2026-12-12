@@ -1,11 +1,11 @@
 [package]
 name = "arkhe-pqc-core"
-version.workspace = true
-edition.workspace = true
-authors.workspace = true
-description = "Núcleo compartilhado de criptografia pós-quântica (FIPS 204 ML-DSA-65/87 e FIPS 203 ML-KEM-768/1024) em Rust puro para os workspaces Arkhe"
-license.workspace = true
-repository.workspace = true
+version = "0.1.0"
+edition = "2021"
+authors = ["Arkhe OS Architects <arkhe@arkhe-os.org>"]
+description = "Núcleo compartilhado de criptografia pós-quântica (FIPS 204 ML-DSA-44/65/87 e FIPS 203 ML-KEM-768/1024) em Rust puro para os workspaces Arkhe"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/arkhe-os/arkhe"
 keywords = ["pqc", "post-quantum", "ml-dsa", "ml-kem", "fips204"]
 categories = ["cryptography"]
 
