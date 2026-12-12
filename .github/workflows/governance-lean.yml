@@ -1,7 +1,9 @@
 # Blocking CI for formal governance proofs in src/Governance/
 # Verifies zero custom axioms / sorry / admit outside comments,
+# rejects `: True` theorem stubs and pure struct-projection theorems,
 # builds all six Lean modules with Lake (Init-only, no Mathlib),
-# and audits `#print axioms` on every theorem.
+# audits `#print axioms` on every theorem, and runs the shared
+# Lean / C / Python differential test suite.
 name: Governance Lean Proofs CI
 
 on:
@@ -9,11 +11,29 @@ on:
     branches: [main, develop]
     paths:
       - "src/Governance/**"
+      - "toon_ledger.py"
+      - "arpa_randcast.c"
+      - "likelihood_kernel.c"
+      - "likelihood_analysis.py"
+      - "cluster_client.c"
+      - "thermodynamics_kernel.c"
+      - "thermodynamics_simulator.py"
+      - "metatron_unitary_kernel.c"
+      - "tests/governance/**"
       - ".github/workflows/governance-lean.yml"
   pull_request:
     branches: [main]
     paths:
       - "src/Governance/**"
+      - "toon_ledger.py"
+      - "arpa_randcast.c"
+      - "likelihood_kernel.c"
+      - "likelihood_analysis.py"
+      - "cluster_client.c"
+      - "thermodynamics_kernel.c"
+      - "thermodynamics_simulator.py"
+      - "metatron_unitary_kernel.c"
+      - "tests/governance/**"
       - ".github/workflows/governance-lean.yml"
 
 permissions:
@@ -21,7 +41,7 @@ permissions:
 
 jobs:
   lean-check:
-    name: Build and audit src/Governance Lean proofs
+    name: Build, audit, and differentially test src/Governance
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -29,7 +49,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Block axiom, sorry, and admit outside comments
+      - name: Block axiom, sorry, admit, : True stubs, and pure struct-projection theorems
         run: |
           python3 - <<'PY'
           import pathlib
@@ -83,6 +103,15 @@ jobs:
               return "".join(out)
 
           forbidden = re.compile(r"\b(axiom|sorry|admit)\b")
+          decl_start = re.compile(
+              r"^(?:theorem|lemma|def|abbrev|structure|inductive|class|instance|end|namespace|section)\b",
+              re.MULTILINE,
+          )
+          true_target_re = re.compile(r":\s*True\s*:=", re.DOTALL)
+          pure_projection_re = re.compile(
+              r"^(?:trivial|rfl|[a-z_][A-Za-z0-9_']*(?:\.[A-Za-z0-9_']+)*(?:\s+[a-z_][A-Za-z0-9_']*)*)$"
+          )
+
           failures = []
           root = pathlib.Path("src/Governance")
           for path in sorted(root.rglob("*.lean")):
@@ -94,12 +123,35 @@ jobs:
                   if m:
                       failures.append(f"{path}:{lineno}: forbidden keyword '{m.group(1)}'")
 
+              matches = list(decl_start.finditer(cleaned))
+              for idx, m in enumerate(matches):
+                  if not cleaned[m.start():].startswith("theorem "):
+                      continue
+                  end = matches[idx + 1].start() if idx + 1 < len(matches) else len(cleaned)
+                  block = cleaned[m.start():end].strip()
+                  lineno = cleaned[:m.start()].count("\n") + 1
+                  name_m = re.match(r"theorem\s+([A-Za-z0-9_']+)", block)
+                  name = name_m.group(1) if name_m else "<unknown>"
+
+                  if true_target_re.search(block):
+                      failures.append(f"{path}:{lineno}: theorem '{name}' has forbidden ': True' target")
+
+                  if ":=" in block:
+                      body = block.split(":=", 1)[1].strip()
+                      if not re.match(r"^by\b", body) and pure_projection_re.match(body):
+                          failures.append(
+                              f"{path}:{lineno}: theorem '{name}' is a pure projection or trivial stub (':= {body}')"
+                          )
+
           if failures:
-              print("ERROR: Forbidden Lean keywords detected in src/Governance/:")
+              print("ERROR: Governance Lean proof-quality violations detected:")
               for item in failures:
                   print(f"  {item}")
               sys.exit(1)
-          print("OK: Zero axiom, sorry, or admit declarations in src/Governance/.")
+          print(
+              "OK: Zero axiom/sorry/admit, zero ': True' theorem stubs, "
+              "and zero pure struct-projection theorems in src/Governance/."
+          )
           PY
 
       - uses: leanprover/lean-action@ba3fdfe5c4476c925da13bf11a005ddb47e47aee # v1.7.1
@@ -169,3 +221,6 @@ jobs:
 
           print(f"OK: Audited {len(thm_names)} theorems; only standard Lean kernel axioms used.")
           PY
+
+      - name: Run shared differential test suite (Lean, C, Python)
+        run: python3 tests/governance/run_differential_tests.py

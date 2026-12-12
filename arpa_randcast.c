@@ -73,6 +73,16 @@ static uint64_t arpa_bytes_to_u64(const uint8_t b[8]) {
     return v;
 }
 
+static bool arpa_bytes_nonzero(const uint8_t b[32]) {
+    uint8_t acc = 0;
+    for (int i = 0; i < 32; i++) acc |= b[i];
+    return acc != 0;
+}
+
+static uint64_t arpa_seed_bits(const uint8_t randomness[32]) {
+    return arpa_bytes_to_u64(randomness) >> 11;
+}
+
 /* Resto de divisão 64-bit por divisor 32-bit (sem lib __int128 — AURIX seg). */
 static uint64_t arpa_mod_u64(uint64_t v, uint64_t d) {
     while (v >= d) v -= d;
@@ -183,6 +193,21 @@ static void arpa_build_getlogs_body(char *buf, size_t cap, const char *consumer,
         request_topic ? request_topic : "");
 }
 
+static int arpa_parse_randomness_log(ARPAState *state, const char *resp) {
+    if (!state || !resp) return 0;
+    /* extrai "data":"0x<64hex>[timestamp 64hex]" — bytes 0..31 = randomness */
+    char data[600];
+    state->has_randomness = false;
+    if (json_scan_string(resp, "data", data, sizeof(data))) {
+        size_t n = arpa_hex_to_bytes(data, 32, state->randomness, sizeof(state->randomness));
+        state->has_randomness = (n == 32) && arpa_bytes_nonzero(state->randomness);
+        if (!state->has_randomness) {
+            memset(state->randomness, 0, sizeof(state->randomness));
+        }
+    }
+    return state->has_randomness ? 1 : 0;
+}
+
 int arpa_poll_randomness(ARPAState *state, const char *request_id_hex) {
     if (!state) return 0;
     char body[1024];
@@ -197,17 +222,11 @@ int arpa_poll_randomness(ARPAState *state, const char *request_id_hex) {
     state->rpc_calls++;
     if (!ok || !resp) return 0;
 
-    /* extrai "data":"0x<64hex>[timestamp 64hex]" — bytes 0..31 = randomness */
-    char data[600];
-    state->has_randomness = false;
-    if (json_scan_string(resp, "data", data, sizeof(data))) {
-        state->has_randomness =
-            arpa_hex_to_bytes(data, 32, state->randomness, sizeof(state->randomness)) == 32;
-    }
+    arpa_parse_randomness_log(state, resp);
 #ifdef ARPA_REAL_API
     if (resp) free(resp);
 #endif
-    return state->has_randomness;
+    return state->has_randomness ? 1 : 0;
 }
 
 /* ==========================================================================
@@ -216,8 +235,8 @@ int arpa_poll_randomness(ARPAState *state, const char *request_id_hex) {
 
 double arpa_random_float(const ARPAState *state) {
     if (!state || !state->has_randomness) return -1.0;
-    uint64_t top = arpa_bytes_to_u64(state->randomness);
-    double f = (double)(top >> 11) / 9007199254740992.0; /* 53 bits, [0,1) */
+    uint64_t bits = arpa_seed_bits(state->randomness);
+    double f = (double)bits / 9007199254740992.0; /* 53 bits altos, [0,1) */
     if (f >= 1.0) f = 0.9999999999999999;
     return f;
 }
@@ -276,6 +295,18 @@ int main(void) {
     assert(seed == seed2);
     double f2 = arpa_random_float(&st);
     assert(f == f2);
+
+    /* payload todo-zero (32 bytes nulos) deve ser rejeitado */
+    ARPAState zero_st;
+    ARPA_Init(&zero_st);
+    const char *zero_log =
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":[{\"data\":\"0x"
+        "0000000000000000000000000000000000000000000000000000000000000000"
+        "000000000000000000000000000000000000000000000000000000006875a360\"}]}";
+    int zero_ok = arpa_parse_randomness_log(&zero_st, zero_log);
+    assert(zero_ok == 0);
+    assert(zero_st.has_randomness == false);
+    assert(arpa_random_float(&zero_st) < 0.0);
 
     printf("float=%.6f int=%llu bytes=%02x%02x%02x…\n",
            f, (unsigned long long)seed, st.randomness[0], st.randomness[1], st.randomness[2]);

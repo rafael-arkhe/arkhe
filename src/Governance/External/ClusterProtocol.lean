@@ -3,6 +3,12 @@
 -- BLOCO 483 — Catedral OS (invariantes: Gap-1, Loopseal-1, Ethics-2)
 -- API real: https://api.clusterprotocol.ai/v1/chat/completions (OpenAI-compatible)
 -- Status: VERIFIED (`import Init`, zero `sorry`, zero axiomas customizados).
+--
+-- Fronteiras externas de confiança (pré-condições de infraestrutura, NÃO
+-- provadas em Lean `Init`):
+--   * Venice (E2EE): privacidade ponta a ponta e política de não-retenção.
+--   * Phala (TEE): atestação remota e execução isolada em enclave TDX.
+--   * Base/x402: liquidação on-chain em USDC via EIP-3009.
 -- =============================================================================
 
 import Init
@@ -10,13 +16,21 @@ import Init
 namespace ClusterProtocol
 
 /- ---------------------------------------------------------------------------
-   1. CONTRATO DA API (espelho dos tipos de cluster_client.py / .c)
+   1. CONTRATO DA API (espelho exato dos tipos de cluster_client.c / .py)
 ---------------------------------------------------------------------------- -/
 
 structure ChatMessage where
   role : String
   content : String
-deriving Repr
+deriving Repr, BEq
+
+structure ClusterConfig where
+  model : String
+  provider : String
+  use_x402 : Bool
+  has_api_key : Bool
+  price_mills : Nat
+deriving Repr, BEq
 
 structure ChatRequest where
   model : String
@@ -34,16 +48,17 @@ structure ChatResponse where
   completion_tokens : Nat
   total_tokens : Nat
   ok : Bool
-  completion_le_total_inv : completion_tokens ≤ total_tokens
-
-/-- Relação de resposta válida para uma requisição específica:
-    o total de tokens respeita o teto `req.max_tokens + 100`. -/
-def ValidResponseFor (req : ChatRequest) (resp : ChatResponse) : Prop :=
-  resp.total_tokens ≤ req.max_tokens + 100
+deriving Repr, BEq
 
 /- ---------------------------------------------------------------------------
-   2. ROTEAMENTO POR PROVEDOR (predicados do contrato)
+   2. CONSTANTES, ROTEAMENTO E VALIDADORES EXECUTÁVEIS
 ---------------------------------------------------------------------------- -/
+
+/-- Custo unitário da chamada /v1/chat/completions (em milésimos de USDC). -/
+def pricePerChat_mills : Nat := 3  -- US$ 0,003
+
+/-- Margem máxima de sobrecarga de tokens acima de `max_tokens`. -/
+def tokenOverheadMargin : Nat := 100
 
 def veniceProvider (req : ChatRequest) : Bool :=
   decide (req.provider = "venice")
@@ -57,40 +72,105 @@ def zerogProvider (req : ChatRequest) : Bool :=
 def groqProvider (req : ChatRequest) : Bool :=
   decide (req.provider = "groq")
 
-/- Custo unitário da chamada /v1/chat/completions (em milésimos de USDC). -/
-def pricePerChat_mills : Nat := 3  -- US$ 0,003
+/-- Validador executável da resposta da API para `max_tokens` (espelha
+    `cluster_parse_response` em `cluster_client.c`). -/
+def validateResponseBounds (max_tokens : Nat) (resp : ChatResponse) : Bool :=
+  resp.ok &&
+  decide (resp.content ≠ "") &&
+  decide (resp.completion_tokens ≤ resp.total_tokens) &&
+  decide (resp.total_tokens ≤ max_tokens + tokenOverheadMargin)
+
+/-- Validador executável da resposta para uma `ChatRequest` completa. -/
+def validateChatResponse (req : ChatRequest) (resp : ChatResponse) : Bool :=
+  validateResponseBounds req.max_tokens resp
+
+/-- Validador executável da configuração de liquidação/autenticação:
+    em modo x402 exige preço fixo de `pricePerChat_mills` (3 milésimos de USDC);
+    caso contrário exige `has_api_key = true`. -/
+def validateSettlementConfig (cfg : ClusterConfig) : Bool :=
+  if cfg.use_x402 then
+    decide (cfg.price_mills = pricePerChat_mills)
+  else
+    cfg.has_api_key
 
 /- ---------------------------------------------------------------------------
-   3. GARANTIAS DO CONTRATO (provadas a partir das estruturas e hipóteses)
+   3. TEOREMAS DE SOLIDEZ SOBRE OS VALIDADORES EXECUTÁVEIS
 ---------------------------------------------------------------------------- -/
 
-/- A resposta válida da API para `req` é limitada em tamanho: total_tokens ≤ max_tokens + 100. -/
+/-- Toda resposta aceita por `validateChatResponse` tem `total_tokens ≤ max_tokens + 100`. -/
 theorem api_response_bounded (req : ChatRequest) (resp : ChatResponse)
-    (h : ValidResponseFor req resp) :
-    resp.total_tokens ≤ req.max_tokens + 100 :=
-  h
+    (h : validateChatResponse req resp = true) :
+    resp.total_tokens ≤ req.max_tokens + 100 := by
+  unfold validateChatResponse validateResponseBounds tokenOverheadMargin at h
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+  exact h.2
 
-/- Tokens de completamento nunca excedem o total (invariante embutido em ChatResponse). -/
-theorem completion_le_total (resp : ChatResponse) :
-    resp.completion_tokens ≤ resp.total_tokens :=
-  resp.completion_le_total_inv
+/-- Toda resposta aceita por `validateChatResponse` satisfaz `completion_tokens ≤ total_tokens`. -/
+theorem completion_le_total (req : ChatRequest) (resp : ChatResponse)
+    (h : validateChatResponse req resp = true) :
+    resp.completion_tokens ≤ resp.total_tokens := by
+  unfold validateChatResponse validateResponseBounds at h
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+  exact h.1.2
 
-/- Venice (E2EE): prompts e respostas não são logados nem usados p/ treino. -/
-theorem venice_privacy_guarantee (_req : ChatRequest) (_h : veniceProvider _req) : True :=
-  trivial
+/-- Toda resposta aceita por `validateChatResponse` possui conteúdo não-vazio. -/
+theorem validated_response_nonempty (req : ChatRequest) (resp : ChatResponse)
+    (h : validateChatResponse req resp = true) :
+    resp.content ≠ "" := by
+  unfold validateChatResponse validateResponseBounds at h
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+  exact h.1.1.2
 
-/- Phala (TEE): inferência executada em enclave TDX, sem exposição em memória clara. -/
-theorem phala_tee_guarantee (_req : ChatRequest) (_h : phalaProvider _req) : True :=
-  trivial
+/-- Consequência transitiva: completamento também respeita o teto `max_tokens + 100`. -/
+theorem completion_bounded_by_response (req : ChatRequest) (resp : ChatResponse)
+    (h : validateChatResponse req resp = true) :
+    resp.completion_tokens ≤ req.max_tokens + 100 := by
+  exact Nat.le_trans (completion_le_total req resp h) (api_response_bounded req resp h)
 
-/- x402: uma chamada paga tem custo fixo e é liquidada em USDC na Base. -/
-theorem x402_settlement_fixed_price (_ : Nat) : pricePerChat_mills = 3 :=
-  rfl
+/-- Contrato verificado de liquidação x402: se `use_x402 = true` e a configuração
+    passa em `validateSettlementConfig`, então o preço configurado é exatamente
+    3 milésimos de USDC (`pricePerChat_mills`). -/
+theorem x402_settlement_checked_price (cfg : ClusterConfig)
+    (hx : cfg.use_x402 = true)
+    (hv : validateSettlementConfig cfg = true) :
+    cfg.price_mills = 3 := by
+  unfold validateSettlementConfig at hv
+  rw [hx] at hv
+  simp only [ite_true, decide_eq_true_eq] at hv
+  exact hv
 
-/- Testemunhas construtivas garantindo habitabilidade de ChatResponse e ValidResponseFor. -/
+/-- Contrato de autenticação por API key: se `use_x402 = false` e a configuração
+    passa em `validateSettlementConfig`, então `has_api_key = true`. -/
+theorem api_key_settlement_requires_key (cfg : ClusterConfig)
+    (hx : cfg.use_x402 = false)
+    (hv : validateSettlementConfig cfg = true) :
+    cfg.has_api_key = true := by
+  unfold validateSettlementConfig at hv
+  rw [hx] at hv
+  simpa using hv
+
+/-- Roteamento por provedor é mutuamente exclusivo (`venice` ⇒ não `phala`). -/
+theorem venice_not_phala (req : ChatRequest)
+    (hv : veniceProvider req = true) :
+    phalaProvider req = false := by
+  unfold veniceProvider at hv
+  simp [decide_eq_true_eq] at hv
+  simp [phalaProvider, hv]
+
+/-- Roteamento por provedor é mutuamente exclusivo (`phala` ⇒ não `groq`). -/
+theorem phala_not_groq (req : ChatRequest)
+    (hp : phalaProvider req = true) :
+    groqProvider req = false := by
+  unfold phalaProvider at hp
+  simp [decide_eq_true_eq] at hp
+  simp [groqProvider, hp]
+
+/- ---------------------------------------------------------------------------
+   4. TESTEMUNHAS CONSTRUTIVAS
+---------------------------------------------------------------------------- -/
 
 def sampleChatRequest : ChatRequest where
-  model := "llama-3.3-70b"
+  model := "llama-3.3-70b-instruct"
   provider := "venice"
   messages := [{ role := "user", content := "ping" }]
   temperature := 0.0
@@ -104,41 +184,20 @@ def sampleChatResponse : ChatResponse where
   completion_tokens := 5
   total_tokens := 15
   ok := true
-  completion_le_total_inv := by decide
 
-theorem sample_response_valid : ValidResponseFor sampleChatRequest sampleChatResponse := by
-  unfold ValidResponseFor
+def sampleX402Config : ClusterConfig where
+  model := "llama-3.3-70b-instruct"
+  provider := "venice"
+  use_x402 := true
+  has_api_key := false
+  price_mills := 3
+
+theorem sample_response_valid :
+    validateChatResponse sampleChatRequest sampleChatResponse = true := by
   decide
 
-/- ---------------------------------------------------------------------------
-   4. TEOREMAS DERIVADOS (provados a partir das garantias do contrato)
----------------------------------------------------------------------------- -/
-
-/- Consequência direta: completamento também é limitado pelo teto da resposta. -/
-theorem completion_bounded_by_response (req : ChatRequest) (resp : ChatResponse)
-    (h : ValidResponseFor req resp) :
-  resp.completion_tokens ≤ req.max_tokens + 100 := by
-  exact Nat.le_trans (completion_le_total resp) (api_response_bounded req resp h)
-
-/- Consequência: tokens não são negativos (Nat é não-negativo por construção). -/
-theorem tokens_nonneg (resp : ChatResponse) :
-  0 ≤ resp.prompt_tokens ∧ 0 ≤ resp.completion_tokens ∧ 0 ≤ resp.total_tokens := by
-  repeat constructor
-  · exact Nat.zero_le _
-  · repeat constructor
-    · exact Nat.zero_le _
-    · exact Nat.zero_le _
-
-/- Consequência do contrato: provedor é determinístico (venice ⇒ phala é falso). -/
-theorem venice_not_phala (req : ChatRequest)
-    (hv : veniceProvider req) :
-    phalaProvider req = false := by
-  unfold veniceProvider at hv
-  simp [decide_eq_true_eq] at hv
-  simp [phalaProvider, hv]
-
-/- Custo da chamada é igual a $0.003 (idempotente pelo axioma de liquidação). -/
-theorem chat_cost_three_mills : pricePerChat_mills = 3 := by
-  exact x402_settlement_fixed_price 1
+theorem sample_x402_config_valid :
+    validateSettlementConfig sampleX402Config = true := by
+  decide
 
 end ClusterProtocol

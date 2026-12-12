@@ -144,6 +144,7 @@ def analyze(events: list[Event], phi_c: float, toy_seed: int = 0xCACA) -> Result
     p_local = chi2_pvalue_1dof(chi2)
     z_local = norm_ppf(1.0 - p_local)
     p_global = look_elsewhere_toy(events, phi_c, chi2, toy_seed)
+    p_global = min(1.0, max(p_global, p_local))
     z_global = norm_ppf(1.0 - p_global)
     if p_local > 0.5:
         z_local = 0.0

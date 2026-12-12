@@ -230,6 +230,8 @@ LikelihoodResult Likelihood_Analyze(const LikelihoodEvent *ev, uint32_t n,
     res.significance_local = norm_ppf(1.0 - res.p_value_local);
 
     res.p_global = look_elsewhere_toy(ev, n, phi_c, res.chi2, toy_seed, LIK_LEE_TOYS);
+    if (res.p_global < res.p_value_local) res.p_global = res.p_value_local;
+    if (res.p_global > 1.0) res.p_global = 1.0;
     res.significance_global = norm_ppf(1.0 - res.p_global);
 
     /* Convenção HEP: sem excesso (p>0.5) → significância reportada = 0σ. */
