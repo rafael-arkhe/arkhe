@@ -320,6 +320,10 @@ describe('Card', () => {
 
   it('a variante interactive mostra foco nativo para uso por teclado', () => {
     const cls = cardVariants({ variant: 'interactive' });
+    expect(cls).toContain('border-border-control');
+    expect(cls).toContain('hover:border-border-control-strong');
+    expect(cls).not.toContain('border-border-default');
+    expect(cls).not.toContain('border-border-strong');
     expect(cls).toContain('focus-within:outline-2');
     expect(cls).toContain('focus-within:outline-offset-2');
     expect(cls).toContain('focus-within:outline-focus-ring');
