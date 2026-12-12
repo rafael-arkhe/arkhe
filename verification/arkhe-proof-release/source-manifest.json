@@ -258,18 +258,6 @@
       "sha256": "5ea06d5a4cf944414548811ad08e2ae4854282c1a0437942c95afade7226530d"
     },
     {
-      "path": "runtime-reference/Cargo.toml",
-      "sha256": "6a5978df7a618808d1198228e7713641e338773e080711f4d04f209dcefeed5b"
-    },
-    {
-      "path": "runtime-reference/src/authenticated_dispatch.rs",
-      "sha256": "79310f6cbab70488a7310d2a21ac5c7ec20418f015aac948707e15e2badcf99e"
-    },
-    {
-      "path": "runtime-reference/src/lib.rs",
-      "sha256": "9cffd49c801e3be915892afd25fd5bd62ce3166aa94940ee700a6771cee2c9d3"
-    },
-    {
       "path": "rust-toolchain.toml",
       "sha256": "dad73043643ef4285aca2153b3f6e50dd70ebace44c4f913bcd1be2d4403717b"
     },
