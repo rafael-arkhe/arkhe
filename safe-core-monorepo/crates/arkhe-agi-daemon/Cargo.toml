@@ -1,0 +1,62 @@
+[package]
+name = "arkhe-agi-daemon"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Daemon orquestrador canônico da AGI em safe-core-monorepo sobre gRPC (TCP autenticado) e Unix domain socket"
+
+[[bin]]
+name = "arkhe-agi-daemon"
+path = "src/main.rs"
+
+[dependencies]
+arkhe-agent-vm = { path = "../arkhe-agent-vm" }
+arkhe-agi = { path = "../arkhe-agi" }
+arkhe-agi-lean-bridge = { path = "../arkhe-agi-lean-bridge" }
+arkhe-core = { path = "../arkhe-core" }
+# Isolamento de enclave TEE: depende exclusivamente do cliente remoto mTLS/FailClosed.
+# NUNCA importar `arkhe-evidence-service` nem habilitar `local-dev-simulator`.
+arkhe-evidence-client = { path = "../arkhe-evidence-client", default-features = false }
+arkhe-governance = { path = "../arkhe-governance" }
+arkhe-inference = { path = "../arkhe-inference" }
+arkhe-kernel = { path = "../../../kernel" }
+arkhe-rsi = { path = "../arkhe-rsi" }
+arkhe-rsi-core = { path = "../arkhe-rsi-core" }
+arkhe-session-evaluator = { path = "../arkhe-session-evaluator" }
+arkhe-web3-security = { path = "../arkhe-web3-security" }
+
+async-trait = { workspace = true }
+blake3 = { workspace = true }
+chrono = { workspace = true }
+clap = { workspace = true, features = ["env"] }
+hex = { workspace = true }
+prost = "0.13"
+reqwest = { version = "0.13.4", default-features = false, features = ["json", "rustls"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+subtle = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "net", "signal", "sync", "time", "macros", "fs", "io-util"] }
+tokio-stream = { version = "0.1", features = ["net"] }
+tonic = { version = "0.12", features = ["tls"] }
+tracing = { workspace = true }
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+uuid = { workspace = true }
+
+[dev-dependencies]
+# Mesmo em testes de integração, `arkhe-evidence-service` é executado como processo
+# separado — nunca como dependência de biblioteca do daemon.
+hyper-util = { version = "0.1", features = ["tokio"] }
+rcgen = "0.13"
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["full"] }
+tower = "0.5"
+
+[build-dependencies]
+protoc-bin-vendored = "3"
+tonic-build = "0.12"
+
+[lints]
+workspace = true

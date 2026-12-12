@@ -10,6 +10,7 @@ members = [
     "crates/arkhe-reflector-agent",
     "crates/arkhe-agi-lean-bridge",
     "crates/arkhe-agi",
+    "crates/arkhe-agi-daemon",
     "crates/arkhe-cli",
     "crates/arkhe-lean-spec-derive",
     # ✅ F2: 8 crates novos de segurança AISVS
