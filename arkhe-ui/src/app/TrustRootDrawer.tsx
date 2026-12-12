@@ -406,11 +406,7 @@ export function TrustRootDrawer({
         <div className="ovb-drawer__toolbar">
           <HiddenFileTrigger
             accept=".json,application/json"
-            tabIndex={-1}
-            aria-hidden="true"
-            className="hidden"
-            aria-label={drawerText.importInputAriaLabel}
-            data-testid="trust-root-import-input"
+            inputTestId="trust-root-import-input"
             onChange={onImportFileChange}
           >
             {({ open }) => (
@@ -503,6 +499,8 @@ export function TrustRootDrawer({
                       className="ovb-trust-input"
                       data-testid="trust-root-editor-name"
                       value={editor.name}
+                      aria-invalid={editorNameError ? 'true' : undefined}
+                      aria-describedby={editorNameError ? editorNameErrorId : undefined}
                       placeholder={drawerText.editor.namePlaceholder}
                       aria-invalid={editorNameError ? 'true' : undefined}
                       aria-describedby={editorNameError ? editorNameErrorId : undefined}
@@ -544,6 +542,16 @@ export function TrustRootDrawer({
                   rows={5}
                   data-testid="trust-root-editor-json"
                   value={editor.trustRootJson}
+                  aria-invalid={
+                    verifyApi && !editorValidating && editorValidation && !editorValidation.ok
+                      ? 'true'
+                      : undefined
+                  }
+                  aria-describedby={
+                    verifyApi && !editorValidating && editorValidation && !editorValidation.ok
+                      ? editorJsonErrorId
+                      : undefined
+                  }
                   placeholder={drawerText.editor.jsonPlaceholder}
                   aria-invalid={
                     verifyApi && !editorValidating && editorValidation && !editorValidation.ok

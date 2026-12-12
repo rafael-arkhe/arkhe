@@ -122,7 +122,7 @@ export function App() {
         )}
 
         {mode === 'ovb' ? (
-          <OvbVerifierPanel wasm={wasm} />
+          <OvbVerifierPanel wasm={wasm} onAnnounceResult={announce} />
         ) : (
           <LegacyAttestationPanel
             wasm={wasm}

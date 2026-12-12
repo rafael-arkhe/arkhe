@@ -1,4 +1,4 @@
-import { HiddenFileTrigger, useLocale } from '@arkhe/ui';
+import { HiddenFileTrigger, LangText, useLocale } from '@arkhe/ui';
 import {
   AlertCircle,
   AlertTriangle,
@@ -50,14 +50,18 @@ function formatBundleSize(bytes: number): string {
 
 export interface OvbVerifierPanelProps {
   wasm: WasmState;
+  /** Callback to announce OVB verification and tamper results in a polite live region. */
+  onAnnounceResult?: (announcement: string) => void;
 }
 
-export function OvbVerifierPanel({ wasm }: OvbVerifierPanelProps) {
+export function OvbVerifierPanel({ wasm, onAnnounceResult }: OvbVerifierPanelProps) {
   const { catalog } = useLocale();
   const { announce } = useLiveAnnouncer();
   const hasLiveAnnouncer = useContext(LiveAnnouncerContext) !== null;
   const catalogRef = useRef(catalog);
   catalogRef.current = catalog;
+  const onAnnounceResultRef = useRef(onAnnounceResult);
+  onAnnounceResultRef.current = onAnnounceResult;
 
   const [bundleName, setBundleName] = useState<string>(DEMO_OVB_FILENAME);
   const [originalBundleBytes, setOriginalBundleBytes] = useState<Uint8Array>(() =>
@@ -203,6 +207,7 @@ export function OvbVerifierPanel({ wasm }: OvbVerifierPanelProps) {
         if (tamperedBytes.length === 0) {
           setOvbError(catalogRef.current.app.ovb.tamperFailedError);
           setOvbVerifying(false);
+          onAnnounceResultRef.current?.('');
           return;
         }
         setActiveBundleBytes(tamperedBytes);
@@ -218,6 +223,7 @@ export function OvbVerifierPanel({ wasm }: OvbVerifierPanelProps) {
         if (!mountedRef.current || ovbVerifySeqRef.current !== seq) return;
         setOvbError(error instanceof Error ? error.message : String(error));
         setOvbVerifying(false);
+        onAnnounceResultRef.current?.('');
       });
   }, [wasm, ovbVerifying, originalBundleBytes, announceOvbReport]);
 
@@ -270,25 +276,19 @@ export function OvbVerifierPanel({ wasm }: OvbVerifierPanelProps) {
               <RefreshCw size={16} strokeWidth={1.75} aria-hidden="true" />
               <span>{catalog.app.ovb.reverifyButton}</span>
             </button>
-            <button
-              type="button"
-              className="ovb-btn ovb-btn--secondary"
-              data-testid="btn-upload-ovb"
-              onClick={() => ovbFileInputRef.current?.click()}
-            >
-              <Upload size={16} strokeWidth={1.75} aria-hidden="true" />
-              <span>{catalog.app.ovb.loadAnotherButton}</span>
-            </button>
-            <input
-              ref={ovbFileInputRef}
-              type="file"
-              accept=".ovb,.zip,application/zip"
-              tabIndex={-1}
-              aria-hidden="true"
-              className="hidden"
-              aria-label={catalog.app.ovb.loadAnotherButton}
-              onChange={onOvbInputChange}
-            />
+            <HiddenFileTrigger accept=".ovb,.zip,application/zip" onChange={onOvbInputChange}>
+              {({ open }) => (
+                <button
+                  type="button"
+                  className="ovb-btn ovb-btn--secondary"
+                  data-testid="btn-upload-ovb"
+                  onClick={open}
+                >
+                  <Upload size={16} strokeWidth={1.75} aria-hidden="true" />
+                  <span>{catalog.app.ovb.loadAnotherButton}</span>
+                </button>
+              )}
+            </HiddenFileTrigger>
           </div>
         </section>
 
