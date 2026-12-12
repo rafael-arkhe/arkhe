@@ -265,6 +265,7 @@ export const PT_BR: MessageCatalog = {
       reloadButton: 'Recarregar aplicativo',
     },
     ovb: {
+      skipToMain: 'Pular para o conteúdo principal',
       navAriaLabel: 'Modos de verificação',
       topbarShieldTitle: 'Verificação criptográfica offline',
       navVerifier: 'Verificador Offline',

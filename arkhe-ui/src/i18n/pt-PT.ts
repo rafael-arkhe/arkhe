@@ -266,6 +266,7 @@ export const PT_PT: MessageCatalog = {
       reloadButton: 'Recarregar aplicação',
     },
     ovb: {
+      skipToMain: 'Saltar para o conteúdo principal',
       navAriaLabel: 'Modos de verificação',
       topbarShieldTitle: 'Verificação criptográfica local',
       navVerifier: 'Verificador Local',
