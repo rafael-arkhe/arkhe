@@ -15,4 +15,8 @@ pub use daemon::{
     FailClosedClient, FileWitnessAnchor, IsolatedDaemonHandle, MemoryWitnessAnchor,
     SignedCheckpoint, UnixEvidentialClient,
 };
-pub use mmr::{verify_mmr_consistency, Blake3Mmr, MmrConsistencyProof};
+pub use mmr::{
+    verify_consistency_proof, verify_inclusion_proof, ConsistencyProof, InclusionProof, Mmr,
+    MmrConsistencyProof, MmrError, LEGACY_MMR_V1_PROFILE_ID, LEGACY_MMR_V1_REMOVAL_DATE,
+    PROFILE_ID,
+};

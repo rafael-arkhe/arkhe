@@ -30,6 +30,10 @@
 #include <stdlib.h>
 #include <time.h>
 
+#ifndef ARKHE_BARE_METAL
+#include "src/Governance/governance_validators.h"
+#endif
+
 #define ARPA_RPC_URL_ENV         "ARPA_RPC_URL"
 #define ARPA_CONSUMER_ADDR_ENV   "ARPA_CONSUMER_ADDRESS"
 #define ARPA_FULFILLED_TOPIC0    "0x43bb0ea8184311848533a3793417198bab8a0c056ae1842abe24397adfc03b44"
@@ -71,6 +75,28 @@ static uint64_t arpa_bytes_to_u64(const uint8_t b[8]) {
     uint64_t v = 0;
     for (int i = 0; i < 8; i++) v = (v << 8) | b[i];
     return v;
+}
+
+static void arpa_bytes32_to_limbs(const uint8_t b[32], uint64_t out[4]) {
+    for (int i = 0; i < 4; i++) {
+        out[i] = arpa_bytes_to_u64(b + (i * 8));
+    }
+}
+
+static bool arpa_validate_fulfillment_contract(const uint8_t req_bytes[32],
+                                             const uint8_t rnd_bytes[32]) {
+    uint64_t req[4], rnd[4];
+    arpa_bytes32_to_limbs(req_bytes, req);
+    arpa_bytes32_to_limbs(rnd_bytes, rnd);
+#ifndef ARKHE_BARE_METAL
+    return arkhe_arpa_validate_fulfillment(
+        req[0], req[1], req[2], req[3],
+        rnd[0], rnd[1], rnd[2], rnd[3]) != 0;
+#else
+    bool req_nz = (req[0] | req[1] | req[2] | req[3]) != 0;
+    bool rnd_nz = (rnd[0] | rnd[1] | rnd[2] | rnd[3]) != 0;
+    return !req_nz || rnd_nz;
+#endif
 }
 
 /* Resto de divisão 64-bit por divisor 32-bit (sem lib __int128 — AURIX seg). */
@@ -160,9 +186,11 @@ static int arpa_rpc(ARPAState *state, const char *body, char **out) {
 
 #else /* ARPA_UNIT_TEST (fake determinístico, 0 rede) */
 
+static const char *g_arpa_fake_log_override = NULL;
+
 static int arpa_rpc(ARPAState *state, const char *body, char **out) {
     (void)state; (void)body;
-    *out = (char *)ARPA_FAKE_LOG; /* estática — não liberar */
+    *out = (char *)(g_arpa_fake_log_override ? g_arpa_fake_log_override : ARPA_FAKE_LOG); /* estática — não liberar */
     return 1;
 }
 
@@ -183,6 +211,21 @@ static void arpa_build_getlogs_body(char *buf, size_t cap, const char *consumer,
         request_topic ? request_topic : "");
 }
 
+static int arpa_parse_randomness_log(ARPAState *state, const char *resp) {
+    if (!state || !resp) return 0;
+    /* extrai "data":"0x<64hex>[timestamp 64hex]" — bytes 0..31 = randomness */
+    char data[600];
+    state->has_randomness = false;
+    if (json_scan_string(resp, "data", data, sizeof(data))) {
+        size_t n = arpa_hex_to_bytes(data, 32, state->randomness, sizeof(state->randomness));
+        state->has_randomness = (n == 32) && arpa_bytes_nonzero(state->randomness);
+        if (!state->has_randomness) {
+            memset(state->randomness, 0, sizeof(state->randomness));
+        }
+    }
+    return state->has_randomness ? 1 : 0;
+}
+
 int arpa_poll_randomness(ARPAState *state, const char *request_id_hex) {
     if (!state) return 0;
     char body[1024];
@@ -199,15 +242,19 @@ int arpa_poll_randomness(ARPAState *state, const char *request_id_hex) {
 
     /* extrai "data":"0x<64hex>[timestamp 64hex]" — bytes 0..31 = randomness */
     char data[600];
+    uint8_t req_bytes[32];
+    memset(req_bytes, 0, sizeof(req_bytes));
+    arpa_hex_to_bytes(topic, 32, req_bytes, sizeof(req_bytes));
     state->has_randomness = false;
     if (json_scan_string(resp, "data", data, sizeof(data))) {
-        state->has_randomness =
-            arpa_hex_to_bytes(data, 32, state->randomness, sizeof(state->randomness)) == 32;
+        if (arpa_hex_to_bytes(data, 32, state->randomness, sizeof(state->randomness)) == 32) {
+            state->has_randomness = arpa_validate_fulfillment_contract(req_bytes, state->randomness);
+        }
     }
 #ifdef ARPA_REAL_API
     if (resp) free(resp);
 #endif
-    return state->has_randomness;
+    return state->has_randomness ? 1 : 0;
 }
 
 /* ==========================================================================
@@ -217,7 +264,12 @@ int arpa_poll_randomness(ARPAState *state, const char *request_id_hex) {
 double arpa_random_float(const ARPAState *state) {
     if (!state || !state->has_randomness) return -1.0;
     uint64_t top = arpa_bytes_to_u64(state->randomness);
-    double f = (double)(top >> 11) / 9007199254740992.0; /* 53 bits, [0,1) */
+#ifndef ARKHE_BARE_METAL
+    uint64_t seed53 = arkhe_arpa_seed_bits(top);
+#else
+    uint64_t seed53 = top >> 11;
+#endif
+    double f = (double)seed53 / 9007199254740992.0; /* 53 bits, [0,1) */
     if (f >= 1.0) f = 0.9999999999999999;
     return f;
 }
@@ -276,6 +328,16 @@ int main(void) {
     assert(seed == seed2);
     double f2 = arpa_random_float(&st);
     assert(f == f2);
+
+    /* contrato Lean: requestId > 0 com randomness == 0 deve ser rejeitado */
+    uint8_t nz_req[32] = {0};
+    uint8_t zero_rnd[32] = {0};
+    nz_req[31] = 1;
+    assert(!arpa_validate_fulfillment_contract(nz_req, zero_rnd));
+    assert(arpa_validate_fulfillment_contract(nz_req, st.randomness));
+#ifndef ARKHE_BARE_METAL
+    assert(arkhe_arpa_seed_bits(0xFFFFFFFFFFFFFFFFULL) == ((1ULL << 53) - 1ULL));
+#endif
 
     printf("float=%.6f int=%llu bytes=%02x%02x%02x…\n",
            f, (unsigned long long)seed, st.randomness[0], st.randomness[1], st.randomness[2]);
