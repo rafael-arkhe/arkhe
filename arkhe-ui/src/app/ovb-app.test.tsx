@@ -14,6 +14,7 @@ import { PT_BR } from '../i18n/pt-BR';
 import { getDemoOvbBytes } from './ovb-demo-fixture';
 import { classifyOvbFailure, loadVerify, type VerifyApi } from './verify-adapter';
 import {
+  classifyOvbFailure,
   type OvbVerificationReport,
   parseOvbReport,
   parseReport,
@@ -76,6 +77,8 @@ vi.mock('./verify-adapter', async (importOriginal) => {
   };
 });
 
+import { LocaleProvider } from '../i18n/LocaleProvider';
+import { LOCALE_STORAGE_KEY } from '../i18n/types';
 import { App } from './App';
 
 function selectFilesOnInput(input: HTMLInputElement, files: File[]): void {
@@ -186,6 +189,7 @@ function makeSyntheticReport(receiptCount: number, ok = true): OvbVerificationRe
 describe('App .ovb verifier workflow (real WASM)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    window.localStorage.removeItem(LOCALE_STORAGE_KEY);
     overrideVerifyOvbBundle = null;
     overrideTamperOvbReceiptByte = null;
   });
@@ -268,6 +272,11 @@ describe('App .ovb verifier workflow (real WASM)', () => {
       return badge?.textContent?.includes('Adulteração detectada · 6/10 fases') ?? false;
     });
 
+    const tamperBanner = container.querySelector('[data-testid="ovb-verdict-banner"]');
+    expect(tamperBanner?.getAttribute('data-verdict-kind')).toBe('integrity_violation');
+    expect(tamperBanner?.className).toContain('ovb-verdict-banner--error');
+    expect(tamperBanner?.textContent).toContain('Adulteração detectada');
+
     const tamperVerdict = container.querySelector('[data-testid="ovb-overall-verdict"]');
     expect(tamperVerdict?.className).toContain('ovb-pill--error');
     expect(tamperVerdict?.getAttribute('data-verdict')).toBe('tampering');
@@ -344,7 +353,11 @@ describe('App .ovb verifier workflow (real WASM)', () => {
     };
     overrideTamperOvbReceiptByte = tamperSpy;
 
-    const { container } = render(<App />);
+    const { container } = render(
+      <LocaleProvider>
+        <App />
+      </LocaleProvider>,
+    );
 
     await waitForCondition(() => {
       const status = container.querySelector('[data-testid="wasm-status-badge"]');
@@ -410,7 +423,11 @@ describe('App .ovb verifier workflow (real WASM)', () => {
     overrideVerifyOvbBundle = async () => makeSyntheticReport(0, true);
     overrideTamperOvbReceiptByte = tamperSpy;
 
-    const { container } = render(<App />);
+    const { container } = render(
+      <LocaleProvider>
+        <App />
+      </LocaleProvider>,
+    );
 
     await waitForCondition(() => {
       const status = container.querySelector('[data-testid="wasm-status-badge"]');
@@ -445,7 +462,11 @@ describe('App .ovb verifier workflow (real WASM)', () => {
   });
 
   it('preserves secondary legacy JSON attestation tab', async () => {
-    const { container } = render(<App />);
+    const { container } = render(
+      <LocaleProvider>
+        <App />
+      </LocaleProvider>,
+    );
 
     await waitForCondition(() => {
       const status = container.querySelector('[data-testid="wasm-status-badge"]');
@@ -928,5 +949,39 @@ describe('classifyOvbFailure', () => {
     expect(classifyOvbFailure(makeReport(['afir_receipts', 'final_verdict']))).toBe('tampering');
     expect(classifyOvbFailure(makeReport(['mmr_consistency', 'final_verdict']))).toBe('tampering');
     expect(classifyOvbFailure(makeReport(['final_verdict']))).toBe('tampering');
+  });
+
+  it('switches tabs, searches receipts, displays untruncated metadata, and renders CLI-parity JSON', async () => {
+    const { container } = render(<App />);
+
+    await waitForCondition(() => {
+      const badge = container.querySelector('[data-testid="ovb-overall-verdict"]');
+      return badge?.textContent?.includes('Verificada · 10/10 fases (44/44 passos)') ?? false;
+    });
+
+    // Switch to Receipts tab and verify all 12 demo receipts are rendered
+    const receiptsTab = container.querySelector<HTMLElement>('[data-testid="tab-receipts"]');
+    expect(receiptsTab).not.toBeNull();
+    click(receiptsTab as HTMLElement);
+    expect(container.querySelectorAll('[data-testid^="ovb-receipt-row-"]')).toHaveLength(12);
+
+    // Switch to Metadata tab and confirm MMR root matched
+    const metadataTab = container.querySelector<HTMLElement>('[data-testid="tab-metadata"]');
+    expect(metadataTab).not.toBeNull();
+    click(metadataTab as HTMLElement);
+    expect(
+      container.querySelector('[data-testid="ovb-mmr-match-status"]')?.getAttribute('data-status'),
+    ).toBe('matched');
+
+    // Switch to Raw JSON tab and verify snake_case CLI report structure
+    const rawJsonTab = container.querySelector<HTMLElement>('[data-testid="tab-raw-json"]');
+    expect(rawJsonTab).not.toBeNull();
+    click(rawJsonTab as HTMLElement);
+    const jsonText =
+      container.querySelector('[data-testid="ovb-raw-json-code"]')?.textContent ?? '';
+    const parsed = JSON.parse(jsonText) as Record<string, unknown>;
+    expect(parsed.ok).toBe(true);
+    expect(parsed.passed_phases).toBe(10);
+    expect(parsed.total_checks).toBe(44);
   });
 });

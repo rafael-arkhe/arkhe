@@ -1,7 +1,6 @@
 from pathlib import Path
 
 import pytest
-
 from substrate_251.orcid import (
     ArkheOrcidOracle,
     OrcidOAuthConfig,
@@ -10,7 +9,6 @@ from substrate_251.orcid import (
     is_valid_orcid,
 )
 from substrate_251.orcid.orcid_oracle import OrcidOAuthClient
-
 
 WALLET = "0x1111111111111111111111111111111111111111"
 ORCID = "0009-0005-2697-4668"

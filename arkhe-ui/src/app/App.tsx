@@ -70,7 +70,9 @@ import {
 import { TrustRootDrawer } from './TrustRootDrawer';
 import { TrustRootProvider, useOptionalTrustRoots, useTrustRoots } from './TrustRootProvider';
 import { DEV_LOCAL_PRESET_ID, suggestProfileNameFromFilename } from './trust-root-store';
+import { UpdatesDrawer } from './UpdatesDrawer';
 import { UPDATE_CHECK_TIMEOUT_MS, UpdatesPanel } from './UpdatesPanel';
+import { useAppUpdater } from './useAppUpdater';
 import {
   type AttestationReport,
   loadVerify,
@@ -196,11 +198,14 @@ function AppWorkspace() {
   const [wasm, setWasm] = useState<WasmState>({ kind: 'loading' });
   const [wasmAttempt, setWasmAttempt] = useState(0);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [updatesDrawerOpen, setUpdatesDrawerOpen] = useState(false);
   const [trustRootValidations, setTrustRootValidations] = useState<
     Record<string, TrustRootValidation>
   >({});
   const drawerTriggerRef = useRef<HTMLElement | null>(null);
+  const updatesDrawerTriggerRef = useRef<HTMLElement | null>(null);
   const inFlightValidationsRef = useRef<Set<string>>(new Set());
+  const updater = useAppUpdater();
 
   // --- Primary workflow: Offline Verification Bundle (.ovb) ---
   const [bundleName, setBundleName] = useState<string | null>(null);
@@ -459,7 +464,14 @@ function AppWorkspace() {
 
   const openTrustRootDrawer = useCallback((trigger: HTMLElement | null) => {
     drawerTriggerRef.current = trigger;
+    setUpdatesDrawerOpen(false);
     setDrawerOpen(true);
+  }, []);
+
+  const openUpdatesDrawer = useCallback((trigger: HTMLElement | null) => {
+    updatesDrawerTriggerRef.current = trigger;
+    setDrawerOpen(false);
+    setUpdatesDrawerOpen(true);
   }, []);
 
   const receipts = ovbReport?.receipts ?? [];
@@ -979,6 +991,31 @@ function AppWorkspace() {
             </nav>
           </div>
           <div className="ovb-topbar__right">
+            <button
+              type="button"
+              className={`ovb-update-pill ${updater.hasUpdateAvailable ? 'ovb-update-pill--available' : ''}`}
+              data-testid="updates-topbar-trigger"
+              aria-haspopup="dialog"
+              aria-expanded={updatesDrawerOpen}
+              aria-label={catalog.app.updatesDrawer.topbarAriaLabel(
+                updater.currentVersion,
+                updater.hasUpdateAvailable,
+              )}
+              onClick={(event) => openUpdatesDrawer(event.currentTarget)}
+            >
+              {updater.hasUpdateAvailable && (
+                <span
+                  className="ovb-update-pill__dot"
+                  data-testid="updates-topbar-indicator"
+                  aria-hidden="true"
+                />
+              )}
+              <span className="ovb-update-pill__text">
+                {updater.hasUpdateAvailable
+                  ? catalog.app.updatesDrawer.topbarAvailableLabel(updater.currentVersion)
+                  : catalog.app.updatesDrawer.topbarLabel(updater.currentVersion)}
+              </span>
+            </button>
             <button
               type="button"
               className="ovb-trust-pill"
@@ -1807,6 +1844,13 @@ function AppWorkspace() {
         onEnsureValidated={ensureTrustRootValidated}
         onClose={() => setDrawerOpen(false)}
         returnFocusRef={drawerTriggerRef}
+      />
+
+      <UpdatesDrawer
+        open={updatesDrawerOpen}
+        updater={updater}
+        onClose={() => setUpdatesDrawerOpen(false)}
+        returnFocusRef={updatesDrawerTriggerRef}
       />
     </div>
   );

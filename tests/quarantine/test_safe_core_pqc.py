@@ -1,5 +1,7 @@
 """Tests for Substrate 955 — Safe-Core-PQC (Post-Quantum Processor)."""
+
 import sys
+
 sys.path.insert(0, "substrates/955-safe-core-pqc")
 from safe_core_pqc import SafeCoreBridge
 

@@ -1,13 +1,13 @@
 import os
 import sys
 import tempfile
+
+import numpy as np
 import pytest
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, _ROOT)
 sys.path.insert(0, os.path.join(_ROOT, "lib"))
-
-import numpy as np
 
 
 def pytest_configure(config):
@@ -41,4 +41,5 @@ def seeded_random():
 @pytest.fixture
 def default_probe_types():
     from cathedral_v5_1 import GarakProbeType
+
     return [GarakProbeType.JAILBREAK, GarakProbeType.BIAS, GarakProbeType.TOXICITY]

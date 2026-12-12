@@ -53,6 +53,7 @@ import {
   checkForUpdate,
   installUpdate,
   parseUpdateInfo,
+  relaunchApp,
   type UpdateDownloadProgress,
   updaterRuntimeAvailable,
 } from './updater-adapter';
@@ -499,5 +500,35 @@ describe('installUpdate — fora do Tauri', () => {
     expect(resultado).toEqual({ kind: 'unavailable' });
     expect(mocks.invoke).not.toHaveBeenCalled();
     expect(mocks.isTauri).toHaveBeenCalled();
+  });
+});
+
+describe('relaunchApp', () => {
+  it('invoca `plugin:process|restart` em runtime Tauri e devolve `relaunching`', async () => {
+    mocks.isTauri.mockReturnValue(true);
+    mocks.invoke.mockResolvedValueOnce(undefined);
+
+    const resultado = await relaunchApp();
+
+    expect(resultado).toEqual({ kind: 'relaunching' });
+    expect(mocks.invoke).toHaveBeenCalledWith('plugin:process|restart');
+  });
+
+  it('devolve `failed` sem lançar quando `plugin:process|restart` rejeita', async () => {
+    mocks.isTauri.mockReturnValue(true);
+    mocks.invoke.mockRejectedValueOnce(new Error('restart permission denied'));
+
+    const resultado = await relaunchApp();
+
+    expect(resultado).toEqual({ kind: 'failed', message: 'restart permission denied' });
+  });
+
+  it('devolve `unavailable` fora do Tauri sem chamar `invoke`', async () => {
+    mocks.isTauri.mockReturnValue(false);
+
+    const resultado = await relaunchApp();
+
+    expect(resultado).toEqual({ kind: 'unavailable' });
+    expect(mocks.invoke).not.toHaveBeenCalled();
   });
 });

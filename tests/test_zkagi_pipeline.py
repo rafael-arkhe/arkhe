@@ -3,22 +3,33 @@ zkAGI Pipeline Test Suite
 Tests: model instantiation, forward pass, verification, distillation, metadata
 """
 
-import os, sys, json, hashlib, logging
+import json
+import logging
+import os
+import sys
+
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import pytest as _pt; _pt.importorskip("torch")  # dep pesada opcional
-import torch
-import pytest
+import pytest as _pt
 
-from arkhe_zkagi_model import ZkAGI, ZkAGIConfig, create_zkagi, create_validation_model
+_pt.importorskip("torch")  # dep pesada opcional
+import pytest
+import torch
+from arkhe_zkagi_distill import (
+    DistillConfig,
+    SyntheticDataset,
+    ZkDistillationEngine,
+    export_gguf_proto,
+)
+from arkhe_zkagi_model import ZkAGI, ZkAGIConfig, create_validation_model, create_zkagi
 from verify_zkagi import TensorCommitmentVerifier, verify_model
-from arkhe_zkagi_distill import ZkDistillationEngine, DistillConfig, SyntheticDataset, export_gguf_proto
 
 logging.basicConfig(level=logging.ERROR)
 
 # ===========================================================================
 # 1. MODEL TESTS
 # ===========================================================================
+
 
 class TestZkAGIModel:
     def test_validation_model_creation(self):
@@ -75,7 +86,7 @@ class TestZkAGIModel:
         x = torch.randint(0, 100, (1, 16))
         with torch.no_grad():
             out = model(x, pantheon_active=False)
-        assert out["pantheon_active"] == False
+        assert not out["pantheon_active"]
 
     def test_circuit_hash(self):
         model = create_validation_model()
@@ -111,8 +122,13 @@ class TestZkAGIModel:
     def test_theosis_levels(self):
         model = create_validation_model()
         for score, expected_prefix in [
-            (0.05, "P1"), (0.20, "P2"), (0.35, "P3"),
-            (0.50, "P4"), (0.60, "P5"), (0.80, "P6"), (0.95, "P7")
+            (0.05, "P1"),
+            (0.20, "P2"),
+            (0.35, "P3"),
+            (0.50, "P4"),
+            (0.60, "P5"),
+            (0.80, "P6"),
+            (0.95, "P7"),
         ]:
             level = model.theosis_head.classify_p_level(torch.tensor(score))
             assert level.startswith(expected_prefix), f"score={score} -> {level}"
@@ -126,6 +142,7 @@ class TestZkAGIModel:
 # ===========================================================================
 # 2. VERIFICATION TESTS
 # ===========================================================================
+
 
 class TestZkVerification:
     def test_verifier_creation(self):
@@ -171,9 +188,11 @@ class TestZkVerification:
 # 3. DISTILLATION TESTS
 # ===========================================================================
 
+
 class TestZkDistillation:
     def test_distillation_loss(self):
         from arkhe_zkagi_distill import ZkDistillationLoss
+
         loss_fn = ZkDistillationLoss()
         s_logits = torch.randn(2, 4, 32000)
         t_logits = torch.randn(2, 4, 32000)
@@ -203,8 +222,10 @@ class TestZkDistillation:
         s = create_validation_model()
         config = DistillConfig(num_epochs=1, batch_size=2, log_interval=100)
         engine = ZkDistillationEngine(t, s, config)
-        batch = {"input_ids": torch.randint(0, 100, (2, 16)),
-                 "labels": torch.randint(0, 100, (2, 16))}
+        batch = {
+            "input_ids": torch.randint(0, 100, (2, 16)),
+            "labels": torch.randint(0, 100, (2, 16)),
+        }
         losses = engine.train_step(batch)
         assert "loss" in losses
         assert losses["loss"] > 0
@@ -224,11 +245,11 @@ class TestZkDistillation:
 # 4. METADATA TESTS
 # ===========================================================================
 
+
 class TestZkMetadata:
     def test_metadata_file_exists(self):
         path = os.path.join(
-            os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-            "arkhe_zkagi_metadata.json"
+            os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "arkhe_zkagi_metadata.json"
         )
         assert os.path.exists(path)
         with open(path) as f:

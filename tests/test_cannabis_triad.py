@@ -1,4 +1,3 @@
-import pytest
 import math
 import sys
 from pathlib import Path
@@ -6,13 +5,19 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src" / "arkhe"))
 
 from l_m.cannabis_triad import (
-    CannabisTriad, TrichomeExpressionEvent, BiosensorSample, PdtCSession,
-    GHOST, GAP_MAX, LOOPSEAL, PHI, ALPHA_INV, run_full_demonstration,
+    ALPHA_INV,
+    GHOST,
+    LOOPSEAL,
+    PHI,
+    BiosensorSample,
+    CannabisTriad,
+    PdtCSession,
+    TrichomeExpressionEvent,
+    run_full_demonstration,
 )
 
 
 class TestInvariants:
-
     def test_ghost_is_sqrt3_over_3(self):
         assert math.isclose(GHOST, math.sqrt(3) / 3)
 
@@ -27,7 +32,6 @@ class TestInvariants:
 
 
 class TestCannabisTriadReporter:
-
     def test_initial_phi_zero(self):
         triad = CannabisTriad()
         assert triad.reporter_phi == 0.0
@@ -73,7 +77,6 @@ class TestCannabisTriadReporter:
 
 
 class TestCannabisTriadBiosensor:
-
     def test_detection_below_limit(self):
         triad = CannabisTriad()
         sample = triad.analyze_sample("T-001", 45.0)
@@ -129,7 +132,6 @@ class TestCannabisTriadBiosensor:
 
 
 class TestCannabisTriadPDTC:
-
     def test_therapy_reduces_volume(self):
         triad = CannabisTriad()
         session = triad.apply_pdtc("T-001", 50, 10.0, 250)
@@ -193,7 +195,6 @@ class TestCannabisTriadPDTC:
 
 
 class TestCanonicalSeal:
-
     def test_canonical_seal_is_sha3_256(self):
         triad = CannabisTriad()
         seal = triad.canonical_seal_hash()
@@ -208,7 +209,6 @@ class TestCanonicalSeal:
 
 
 class TestFullDemonstration:
-
     def test_all_components_present(self):
         result = run_full_demonstration()
         assert "reporter" in result
@@ -236,48 +236,70 @@ class TestFullDemonstration:
 
 
 class TestDataClasses:
-
     def test_trichome_event_seal(self):
         e = TrichomeExpressionEvent(
-            event_id="EVENT-0001", promoter="THC_synthase_promoter",
-            transcription_activity=0.5, photons_emitted=528.0, cannabinoid_delta=0.005,
+            event_id="EVENT-0001",
+            promoter="THC_synthase_promoter",
+            transcription_activity=0.5,
+            photons_emitted=528.0,
+            cannabinoid_delta=0.005,
         )
         assert len(e.seal) == 64
 
     def test_biosensor_sample_seal(self):
         s = BiosensorSample(
-            sample_id="S-001", thc_pM=150.0,
-            detected=True, risk="POSITIVE", scras=[], phi_c=0.78,
+            sample_id="S-001",
+            thc_pM=150.0,
+            detected=True,
+            risk="POSITIVE",
+            scras=[],
+            phi_c=0.78,
         )
         assert len(s.seal) == 64
 
     def test_pdtc_session_seal(self):
         s = PdtCSession(
-            session_id="PDTC-0001", tumor_id="T-001",
-            cbd_ug=50, ir_j_cm2=10.0, initial_volume_mm3=250,
-            final_volume_mm3=210.88, efficacy_pct=15.65, total_damage=2.4744,
+            session_id="PDTC-0001",
+            tumor_id="T-001",
+            cbd_ug=50,
+            ir_j_cm2=10.0,
+            initial_volume_mm3=250,
+            final_volume_mm3=210.88,
+            efficacy_pct=15.65,
+            total_damage=2.4744,
         )
         assert len(s.seal) == 64
 
     def test_volume_reduction(self):
         s = PdtCSession(
-            session_id="PDTC-0001", tumor_id="T-001",
-            cbd_ug=50, ir_j_cm2=10.0, initial_volume_mm3=250,
-            final_volume_mm3=210.88, efficacy_pct=15.65, total_damage=2.4744,
+            session_id="PDTC-0001",
+            tumor_id="T-001",
+            cbd_ug=50,
+            ir_j_cm2=10.0,
+            initial_volume_mm3=250,
+            final_volume_mm3=210.88,
+            efficacy_pct=15.65,
+            total_damage=2.4744,
         )
         assert s.volume_reduction_pct > 0.0
 
     def test_default_seal_generated(self):
         e = TrichomeExpressionEvent(
-            event_id="EVENT-T", promoter="THC_synthase_promoter",
-            transcription_activity=0.5, photons_emitted=528.0, cannabinoid_delta=0.005,
+            event_id="EVENT-T",
+            promoter="THC_synthase_promoter",
+            transcription_activity=0.5,
+            photons_emitted=528.0,
+            cannabinoid_delta=0.005,
         )
         assert len(e.seal) == 64
 
     def test_explicit_seal_kept(self):
         e = TrichomeExpressionEvent(
-            event_id="EVENT-E", promoter="THC_synthase_promoter",
-            transcription_activity=0.5, photons_emitted=528.0,
-            cannabinoid_delta=0.005, seal="custom-seal",
+            event_id="EVENT-E",
+            promoter="THC_synthase_promoter",
+            transcription_activity=0.5,
+            photons_emitted=528.0,
+            cannabinoid_delta=0.005,
+            seal="custom-seal",
         )
         assert e.seal == "custom-seal"

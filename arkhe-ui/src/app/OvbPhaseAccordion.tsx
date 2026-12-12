@@ -12,10 +12,13 @@ export interface OvbPhaseAccordionProps {
   failedOnlyReceipts: boolean;
   copiedKey: string | null;
   catalog: MessageCatalog;
+  failTone?: 'warning' | 'error';
   onTogglePhase: (phaseNumber: number) => void;
   onToggleFailedOnly: (checked: boolean) => void;
   onCopy: (key: string, value: string, label: string) => void;
 }
+
+type OvbPhaseKey = keyof MessageCatalog['app']['ovb']['phases'];
 
 function phaseDisplayLabel(
   phase: OvbPhaseReport,
@@ -24,6 +27,9 @@ function phaseDisplayLabel(
 ): string {
   if (phase.key === 'afir_receipts' && receiptCount > 0) {
     return catalog.app.ovb.phaseAfirReceipts(receiptCount);
+  }
+  if (Object.hasOwn(catalog.app.ovb.phases, phase.key)) {
+    return catalog.app.ovb.phases[phase.key as OvbPhaseKey];
   }
   return phase.label;
 }
@@ -45,6 +51,7 @@ export function OvbPhaseAccordion({
   failedOnlyReceipts,
   copiedKey,
   catalog,
+  failTone = 'error',
   onTogglePhase,
   onToggleFailedOnly,
   onCopy,
@@ -105,7 +112,7 @@ export function OvbPhaseAccordion({
                 </span>
                 <span
                   className={`ovb-pill ovb-pill--compact ${
-                    phase.ok ? 'ovb-pill--verified' : 'ovb-pill--error'
+                    phase.ok ? 'ovb-pill--verified' : `ovb-pill--${failTone}`
                   }`}
                 >
                   {phase.ok ? (
@@ -125,7 +132,12 @@ export function OvbPhaseAccordion({
                 data-testid={`ovb-phase-${phase.number}-panel`}
               >
                 {!phase.ok && phase.error && (
-                  <p className="ovb-phase__error" role="status">
+                  <p
+                    className={`ovb-phase__error ${
+                      failTone === 'warning' ? 'ovb-phase__error--warning' : ''
+                    }`}
+                    role="status"
+                  >
                     {phase.error}
                   </p>
                 )}

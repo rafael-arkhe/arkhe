@@ -1,21 +1,35 @@
 import pytest
+
 pytest.importorskip("torch")  # dep pesada opcional
+import os
+import sys
+import tempfile
+
 import numpy as np
-import sys, os, json, tempfile
+
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from cathedral_integration_full import (
-    PHI, DEFAULT_K, DEFAULT_ALPHA, DEFAULT_LAYER, TEE_EPSILON,
-    AXIARQUIA_THRESHOLDS, TrajectoryStatus, AxiarquiaGate,
-    Stethoscope1081, SINDyBridge1089, HamiltonianBridge1053,
-    DashboardExporter1064, TrajectoryExtrapolationEngine, VectorTheosis,
-    IntegratedOrchestrator1076, DummyLanguageModel, DummyTransformerLayer,
-    TEEReading, TheosisReading,
-)
 import torch
+from cathedral_integration_full import (
+    AXIARQUIA_THRESHOLDS,
+    DEFAULT_ALPHA,
+    DEFAULT_K,
+    DEFAULT_LAYER,
+    PHI,
+    AxiarquiaGate,
+    DashboardExporter1064,
+    DummyLanguageModel,
+    DummyTransformerLayer,
+    HamiltonianBridge1053,
+    IntegratedOrchestrator1076,
+    SINDyBridge1089,
+    Stethoscope1081,
+    TrajectoryExtrapolationEngine,
+    TrajectoryStatus,
+    VectorTheosis,
+)
 
 
 class TestConstants:
-
     def test_phi_value(self):
         assert np.isclose(PHI, (1 + np.sqrt(5)) / 2)
 
@@ -30,7 +44,6 @@ class TestConstants:
 
 
 class TestEnums:
-
     def test_trajectory_status_values(self):
         assert len(TrajectoryStatus) == 5
         assert TrajectoryStatus.CONTINUOUS.name == "CONTINUOUS"
@@ -42,7 +55,6 @@ class TestEnums:
 
 
 class TestDummyLanguageModel:
-
     def test_forward_output_shape(self):
         model = DummyLanguageModel(vocab_size=100, hidden_dim=64, num_layers=2)
         model.eval()
@@ -61,7 +73,6 @@ class TestDummyLanguageModel:
 
 
 class TestDummyTransformerLayer:
-
     def test_forward(self):
         layer = DummyTransformerLayer(hidden_dim=32, num_heads=4)
         x = torch.randn(1, 5, 32)
@@ -70,7 +81,6 @@ class TestDummyTransformerLayer:
 
 
 class TestStethoscope1081:
-
     def test_init(self):
         s = Stethoscope1081(target_layer=6)
         assert s.target_layer == 6
@@ -126,7 +136,6 @@ class TestStethoscope1081:
 
 
 class TestSINDyBridge1089:
-
     def test_init(self):
         s = SINDyBridge1089(poly_order=2, threshold=0.1)
         assert s.poly_order == 2
@@ -185,7 +194,6 @@ class TestSINDyBridge1089:
 
 
 class TestHamiltonianBridge1053:
-
     def test_init(self):
         h = HamiltonianBridge1053(taylor_order=10, max_backtrack=3)
         assert h.taylor_order == 10
@@ -200,8 +208,8 @@ class TestHamiltonianBridge1053:
 
     def test_reverse_with_insufficient_history_falls_back(self):
         h = HamiltonianBridge1053()
-        r1 = h.reverse(np.array([0.1, 0.2]))
-        r2 = h.reverse(np.array([0.2, 0.3]))
+        h.reverse(np.array([0.1, 0.2]))
+        h.reverse(np.array([0.2, 0.3]))
         assert len(h._history) == 2
 
     def test_reverse_converges_with_sufficient_history(self):
@@ -221,7 +229,6 @@ class TestHamiltonianBridge1053:
 
 
 class TestDashboardExporter1064:
-
     def test_init_creates_dir(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             d = DashboardExporter1064(output_dir=tmpdir, buffer_size=10)
@@ -257,11 +264,10 @@ class TestDashboardExporter1064:
 
 
 class TestTrajectoryExtrapolationEngine:
-
     def test_ingest_and_compute_tee(self):
         eng = TrajectoryExtrapolationEngine(window_size=2)
         for i in range(3):
-            eng.ingest(np.array([float(i), float(i+1)]))
+            eng.ingest(np.array([float(i), float(i + 1)]))
         r = eng.compute_tee()
         assert r is not None
         assert r.tee >= 0
@@ -273,7 +279,6 @@ class TestTrajectoryExtrapolationEngine:
 
 
 class TestVectorTheosis:
-
     def test_update_with_fake_hidden_states(self):
         vt = VectorTheosis(window_size=2)
         for i in range(3):
@@ -283,7 +288,6 @@ class TestVectorTheosis:
 
 
 class TestIntegratedOrchestrator1076:
-
     def test_init(self):
         orch = IntegratedOrchestrator1076()
         assert orch.cycle_count == 0
@@ -318,8 +322,7 @@ class TestIntegratedOrchestrator1076:
             orch = IntegratedOrchestrator1076(
                 dashboard=DashboardExporter1064(output_dir=tmpdir, buffer_size=10)
             )
-            r = orch.process_token("test", token_id=0,
-                                    hidden_state=np.array([0.1, 0.2, 0.3]))
+            r = orch.process_token("test", token_id=0, hidden_state=np.array([0.1, 0.2, 0.3]))
             assert r["action"] == "WARMUP"
 
     def test_process_token_full_cycle(self):
@@ -354,8 +357,7 @@ class TestIntegratedOrchestrator1076:
                 dashboard=DashboardExporter1064(output_dir=tmpdir, buffer_size=10)
             )
             orch.start_cycle()
-            orch.process_token("test", token_id=0,
-                                hidden_state=np.array([0.1, 0.2]))
+            orch.process_token("test", token_id=0, hidden_state=np.array([0.1, 0.2]))
             orch.end_cycle()
             r = orch.get_full_report()
             assert r["orchestrator"] == "IntegratedOrchestrator1076"

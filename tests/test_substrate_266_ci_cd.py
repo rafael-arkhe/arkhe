@@ -1,10 +1,13 @@
 from pathlib import Path
 
 import pytest
-
 from substrate_255 import ArkheCoreImageBuilder, BuildStage
-from substrate_266 import ArkheCICDPipeline, ArkheMultiArchBuilder, SUPPORTED_TARGETS, build_all_arch
-
+from substrate_266 import (
+    SUPPORTED_TARGETS,
+    ArkheCICDPipeline,
+    ArkheMultiArchBuilder,
+    build_all_arch,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -58,7 +61,9 @@ def test_cicd_pipeline_lifecycle_success():
     assert builder._stage_log[-1]["stage"] == BuildStage.CI_CD_PIPELINE.value
 
     for stage in pipeline.stages:
-        cicd.execute_stage(stage.name, success=True, duration_ms=250, artifacts=[f"{stage.name}.json"])
+        cicd.execute_stage(
+            stage.name, success=True, duration_ms=250, artifacts=[f"{stage.name}.json"]
+        )
 
     report = cicd.get_pipeline_report()
     assert report["overall_status"] == "success"
@@ -85,7 +90,13 @@ def test_multi_arch_profiles_and_default_builds():
     multi = ArkheMultiArchBuilder(builder)
     mab = multi.create_multi_arch_build()
 
-    assert [profile.name for profile in mab.architectures] == ["arm64", "amd64", "riscv64", "loongarch64", "s390x"]
+    assert [profile.name for profile in mab.architectures] == [
+        "arm64",
+        "amd64",
+        "riscv64",
+        "loongarch64",
+        "s390x",
+    ]
     assert len(mab.canonical_seal) == 64
     assert builder._stage_log[-1]["stage"] == BuildStage.MULTI_ARCH_BUILD.value
     assert multi.ARCHITECTURE_PROFILES["arm64"].gadget_snap == "pi"
