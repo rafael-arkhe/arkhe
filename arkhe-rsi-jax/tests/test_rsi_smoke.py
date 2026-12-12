@@ -44,7 +44,7 @@ def test_short_step_smoke_finite_metrics_and_trends(mod, grad_key, mode):
     assert hist["aborted"] is False, f"Unexpected abort: {hist['abort_reason']}"
     assert len(hist["S"]) == 18
 
-    for metric_name in ("S", "P", "V", "F", "eff_rank", "loss", grad_key):
+    for metric_name in ("S", "P", "V", "F", "eff_rank", "loss", grad_key, "weight_norm"):
         arr = np.asarray(hist[metric_name], dtype=np.float64)
         assert arr.shape == (18,), f"Unexpected length for {metric_name}"
         assert np.all(np.isfinite(arr)), f"Non-finite values in {metric_name}"

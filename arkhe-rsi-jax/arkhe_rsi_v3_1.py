@@ -367,7 +367,7 @@ def train(state, key, steps=DEFAULT_STEPS, lr=DEFAULT_LR, mode=DEFAULT_MODE,
         opt_state, opt_update = sgd_init(params), sgd_update
 
     hist = {k: [] for k in ("S", "P", "V", "F", "lambda_ratio",
-                            "eff_rank", "loss", "global_norm", "states")}
+                            "eff_rank", "loss", "global_norm", "weight_norm", "states")}
     hist["aborted"] = False
     hist["abort_reason"] = None
 
@@ -425,6 +425,8 @@ def train(state, key, steps=DEFAULT_STEPS, lr=DEFAULT_LR, mode=DEFAULT_MODE,
         hist["eff_rank"].append(float(effective_rank(rho)))
         hist["loss"].append(float(loss))
         hist["global_norm"].append(float(gnorm))
+        weight_norm = float(jnp.sqrt(jnp.sum(B * B) + jnp.sum(W1 * W1) + jnp.sum(W2 * W2)))
+        hist["weight_norm"].append(weight_norm)
         hist["states"].append(st)
 
     if len(hist["states"]) == 0:
@@ -559,7 +561,8 @@ def interactive_plot(hist, out_path=None, n_samples=DEFAULT_ENSEMBLE_N,
 
 def prepare_nostr_event(state, key, n_samples=DEFAULT_ENSEMBLE_N,
                         pert=DEFAULT_PERT, mode="trained",
-                        accumulator_hash=None, delta_bundle_digest=None):
+                        accumulator_hash=None, delta_bundle_digest=None,
+                        policy_digest=None):
     rho = density_matrix(state.Lambda, state.B, state.W1, state.b1,
                          state.W2, state.b2, key, n_samples, pert)
     M = membrane(state.I, state.J, state.B, state.W1, state.b1, state.W2, state.b2)
@@ -595,6 +598,8 @@ def prepare_nostr_event(state, key, n_samples=DEFAULT_ENSEMBLE_N,
         content["accumulator_hash"] = accumulator_hash
     if delta_bundle_digest is not None:
         content["delta_bundle_digest"] = delta_bundle_digest
+    if policy_digest is not None:
+        content["policy_digest"] = policy_digest
     return {
         "kind": 39000,
         "content": content,
