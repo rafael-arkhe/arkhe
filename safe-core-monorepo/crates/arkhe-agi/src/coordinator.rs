@@ -563,7 +563,13 @@ where
         };
         let _ = self
             .memory
-            .record_turn(&session_id, user_input, &response.content, working_score, now)
+            .record_turn(
+                &session_id,
+                user_input,
+                &response.content,
+                working_score,
+                now,
+            )
             .await;
         let memory_ms = phase_start.elapsed().as_millis() as u64;
 

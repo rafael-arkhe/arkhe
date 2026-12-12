@@ -2,7 +2,7 @@
 // ARKHE Ω‑TEMP v6.0.0 — KERNEL TEMPORAL (entry point)
 // ============================================================================
 // O Kernel assume o controle após o bootloader. A lógica vive em `lib.rs`
-// (crate `arkhe_kernel`, no_std + alloc). Este arquivo contém apenas o ponto
+// (crate `arkhe_kernel_baremetal`, no_std + alloc). Este arquivo contém apenas o ponto
 // de entrada bare-metal, compilado somente para alvos freestanding
 // (`target_os = "none"`). Em um alvo hospedado, `main` é trivial — a lógica é
 // verificada via a biblioteca.
@@ -20,10 +20,10 @@ mod bare {
     use core::panic::PanicInfo;
     use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-    use arkhe_kernel::inference_loop::InferenceLoop;
-    use arkhe_kernel::model_loader::ModelLoader;
-    use arkhe_kernel::temporal_chain::TemporalHashChain;
-    use arkhe_kernel::{orbital_mesh, qart_engine, qip_engine, watchdog};
+    use arkhe_kernel_baremetal::inference_loop::InferenceLoop;
+    use arkhe_kernel_baremetal::model_loader::ModelLoader;
+    use arkhe_kernel_baremetal::temporal_chain::TemporalHashChain;
+    use arkhe_kernel_baremetal::{orbital_mesh, qart_engine, qip_engine, watchdog};
 
     static KERNEL_RUNNING: AtomicBool = AtomicBool::new(false);
     static CURRENT_BLOCK: AtomicU64 = AtomicU64::new(0);
@@ -154,13 +154,13 @@ mod bare {
 }
 
 // ─────────────────────────────────────────────────────────────────────────
-// Alvo hospedado — a lógica é verificada via a biblioteca `arkhe_kernel`.
+// Alvo hospedado — a lógica é verificada via a biblioteca `arkhe_kernel_baremetal`.
 // ─────────────────────────────────────────────────────────────────────────
 #[cfg(not(target_os = "none"))]
 fn main() {
     println!(
         "arkhe-kernel: ponto de entrada bare-metal disponível apenas para \
          alvos freestanding (target_os = \"none\"). A lógica está na crate \
-         `arkhe_kernel` e é verificável neste alvo."
+         `arkhe_kernel_baremetal` e é verificável neste alvo."
     );
 }

@@ -12,12 +12,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use arkhe_agi_daemon::{
-    spawn_tcp_server, spawn_unix_server, ArkheChainAdapter, AuthPolicy, CognitiveStage,
-    DeterministicContainment, EvidenceStage, ExecutionStage, FormalGate, HttpArkheChainAdapter,
-    LeanBridgeValidator, OrchestrationPipeline, UnconfiguredArkheChainAdapter,
+    spawn_tcp_server, spawn_unix_server, ArkheChainAdapter, AuthPolicy, CapabilityToken,
+    CognitiveStage, DeterministicContainment, EvidenceStage, ExecutionStage, FormalGate,
+    HttpArkheChainAdapter, LeanBridgeValidator, OrchestrationPipeline,
+    UnconfiguredArkheChainAdapter,
 };
 use arkhe_evidence_client::{MtlsClientConfig, PinnedEnclaveTrust, SpiffeIdentity};
-use arkhe_governance::capability::CapabilityToken;
 use clap::Parser;
 use tonic::transport::{Identity, ServerTlsConfig};
 

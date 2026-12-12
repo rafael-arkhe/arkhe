@@ -16,6 +16,9 @@
 
 pub mod error;
 
+#[cfg(feature = "ml-dsa-44")]
+pub mod ml_dsa_44;
+
 #[cfg(feature = "ml-dsa-65")]
 pub mod ml_dsa_65;
 
@@ -26,6 +29,15 @@ pub mod ml_dsa_87;
 pub mod kem;
 
 pub use error::{PqcError, MAX_FIPS204_CONTEXT_LEN};
+
+#[cfg(feature = "ml-dsa-44")]
+pub use ml_dsa_44::{
+    keygen_ml_dsa_44_from_seed, verify_ml_dsa_44, MlDsa44PrivateKey, MlDsa44PublicKey,
+    ML_DSA_44_PK_LEN, ML_DSA_44_SIG_LEN, ML_DSA_44_SK_LEN,
+};
+
+#[cfg(all(feature = "ml-dsa-44", feature = "sign"))]
+pub use ml_dsa_44::generate_ml_dsa_44_keypair;
 
 #[cfg(feature = "ml-dsa-65")]
 pub use ml_dsa_65::{
@@ -55,6 +67,31 @@ pub use kem::{
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "ml-dsa-44")]
+    #[test]
+    fn ml_dsa_44_deterministic_vectors_and_context_binding() {
+        assert_eq!(ML_DSA_44_PK_LEN, 1312);
+        assert_eq!(ML_DSA_44_SIG_LEN, 2420);
+
+        let seed = [0x44u8; 32];
+        let (pk, sk) = keygen_ml_dsa_44_from_seed(&seed);
+        let pk_bytes = pk.to_bytes();
+        assert_eq!(sk.public_key().to_bytes(), pk_bytes);
+
+        let msg = b"arkhe-pqc-core vector ml-dsa-44";
+        let ctx = b"ARKHE_RBB_EVIDENCE_V3";
+        let sig = sk.sign_deterministic(msg, ctx).expect("sign 44");
+        assert_eq!(verify_ml_dsa_44(&pk_bytes, msg, &sig, ctx), Ok(()));
+        assert_eq!(
+            verify_ml_dsa_44(&pk_bytes, msg, &sig, &[]),
+            Err(PqcError::InvalidSignature)
+        );
+        assert_eq!(
+            verify_ml_dsa_44(&pk_bytes, b"tampered", &sig, ctx),
+            Err(PqcError::InvalidSignature)
+        );
+    }
 
     #[cfg(feature = "ml-dsa-65")]
     #[test]

@@ -36,7 +36,7 @@ pub mod provenance;
 pub use cognition::{
     CognitiveProposal, CognitiveStage, ProposedMetrics, ProposedToolCall, RsiProposalInput,
 };
-pub use containment::{ContainmentDecision, DeterministicContainment};
+pub use containment::{CapabilityToken, ContainmentDecision, DeterministicContainment};
 pub use error::DaemonError;
 pub use execution::{
     ArkheChainAdapter, ExecutionStage, ExecutionTarget, ExternalChainDispatch,

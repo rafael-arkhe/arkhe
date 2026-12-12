@@ -1,14 +1,19 @@
 //! Ponte FFI segura para o núcleo computável `AGIKernel` compilado em Lean 4.
 //!
 //! Isola todas as chamadas FFI (`dlopen`/`dlsym`) em `ffi.rs` para que crates
-//! consumidores (`arkhe-agi`, `arkhe-rsi`) mantenham `#![deny(unsafe_code)]`.
+//! consumidores (`arkhe-agi`, `arkhe-rsi`, `arkhe-kernel`, `arkhe-runtime`)
+//! mantenham `#![deny(unsafe_code)]`.
 
+#![deny(unsafe_code)]
 #![warn(missing_docs)]
 
 mod ffi;
 
 use ffi::{shared_lib_ext, LoadedAgiKernel};
+use sha2::{Digest, Sha256};
 use std::fmt;
+use std::fs::File;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use thiserror::Error;
 
@@ -105,12 +110,39 @@ impl fmt::Display for AgiVerdictCode {
     }
 }
 
-/// Erros de carregamento, paridade ABI ou quantização da ponte Lean 4.
+/// Erros de carregamento, verificação de integridade SHA-256, paridade ABI ou quantização da ponte Lean 4.
 #[derive(Debug, Error)]
 pub enum AgiBridgeError {
     /// Biblioteca compartilhada `libllm__agi_AGIKernel.{so,dylib}` não encontrada.
     #[error("biblioteca AGIKernel não encontrada em '{0}' (execute `lake build AGIKernel` em `lean-llm-agi/`)")]
     LibraryNotFound(PathBuf),
+    /// Biblioteca de runtime `libleanshared.{so,dylib}` ausente quando exigida.
+    #[error("biblioteca libleanshared não encontrada (defina ARKHE_LEAN_LIBDIR ou empacote libleanshared junto ao kernel)")]
+    LeanSharedNotFound,
+    /// Falha ao ler a biblioteca compartilhada para cálculo do hash SHA-256.
+    #[error("falha ao ler '{path}' para verificação SHA-256: {reason}")]
+    ReadFailed {
+        /// Caminho do arquivo.
+        path: PathBuf,
+        /// Motivo do erro de I/O.
+        reason: String,
+    },
+    /// Digest SHA-256 esperado ausente em modo estritamente verificado.
+    #[error("hash SHA-256 esperado ausente (defina ARKHE_AGI_KERNEL_SHA256)")]
+    ChecksumRequired,
+    /// Formato inválido do hash SHA-256 esperado (esperado 64 caracteres hexadecimais).
+    #[error("hash SHA-256 esperado inválido: esperado 64 caracteres hexadecimais, obtido '{0}'")]
+    InvalidChecksumFormat(String),
+    /// Divergência de hash SHA-256 detectada antes de `dlopen` (bloqueio fail-closed).
+    #[error("falha de integridade SHA-256 para '{path}': esperado {expected}, obtido {actual}")]
+    ChecksumMismatch {
+        /// Caminho da biblioteca verificada.
+        path: PathBuf,
+        /// Hash SHA-256 esperado (hex minúsculo).
+        expected: String,
+        /// Hash SHA-256 calculado em disco (hex minúsculo).
+        actual: String,
+    },
     /// Falha ao carregar a biblioteca dinâmica via `dlopen`.
     #[error("falha ao carregar '{path}': {reason}")]
     LoadFailed {
@@ -138,6 +170,51 @@ pub enum AgiBridgeError {
     /// Valor em ponto flutuante fora do domínio finito não-negativo quantizável.
     #[error("valor fora do domínio quantizável [0, 1e6]: {0}")]
     QuantizationError(f64),
+}
+
+/// Calcula o hash SHA-256 hexadecimal (minúsculo) de um arquivo em disco.
+pub fn compute_file_sha256(path: &Path) -> Result<String, AgiBridgeError> {
+    if !path.is_file() {
+        return Err(AgiBridgeError::LibraryNotFound(path.to_path_buf()));
+    }
+    let mut file = File::open(path).map_err(|err| AgiBridgeError::ReadFailed {
+        path: path.to_path_buf(),
+        reason: err.to_string(),
+    })?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 16 * 1024];
+    loop {
+        let read = file
+            .read(&mut buf)
+            .map_err(|err| AgiBridgeError::ReadFailed {
+                path: path.to_path_buf(),
+                reason: err.to_string(),
+            })?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buf[..read]);
+    }
+    Ok(hex::encode(hasher.finalize()))
+}
+
+/// Verifica o hash SHA-256 de um arquivo antes de invocar `dlopen`.
+pub fn verify_file_sha256(path: &Path, expected_hex: &str) -> Result<String, AgiBridgeError> {
+    let normalized = expected_hex.trim().to_ascii_lowercase();
+    if normalized.len() != 64 || !normalized.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(AgiBridgeError::InvalidChecksumFormat(
+            expected_hex.trim().to_owned(),
+        ));
+    }
+    let actual = compute_file_sha256(path)?;
+    if actual != normalized {
+        return Err(AgiBridgeError::ChecksumMismatch {
+            path: path.to_path_buf(),
+            expected: normalized,
+            actual,
+        });
+    }
+    Ok(actual)
 }
 
 /// Quantiza um número real finito não-negativo para milionésimos (`u64`).
@@ -222,8 +299,12 @@ pub fn default_library_path() -> PathBuf {
         return PathBuf::from(override_path);
     }
     let filename = format!("libllm__agi_AGIKernel.{}", shared_lib_ext());
-    let rel = PathBuf::from("lean-llm-agi/.lake/build/lib").join(&filename);
+    let container_default = PathBuf::from("/usr/local/lib/arkhe").join(&filename);
+    if container_default.is_file() {
+        return container_default;
+    }
 
+    let rel = PathBuf::from("lean-llm-agi/.lake/build/lib").join(&filename);
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     for ancestor in manifest_dir.ancestors() {
         let candidate = ancestor.join(&rel);
@@ -237,18 +318,61 @@ pub fn default_library_path() -> PathBuf {
 /// Validador seguro respaldado pela biblioteca compartilhada compilada em Lean 4.
 pub struct AgiKernelValidator {
     inner: LoadedAgiKernel,
+    verified_sha256: String,
 }
 
 impl AgiKernelValidator {
     /// Carrega a biblioteca compartilhada no caminho padrão ou em `ARKHE_AGI_KERNEL_LIB`.
+    /// Se `ARKHE_AGI_KERNEL_SHA256` estiver definida, valida o hash SHA-256 antes de `dlopen`.
     pub fn load_default() -> Result<Self, AgiBridgeError> {
-        Self::load_from_path(default_library_path())
+        let path = default_library_path();
+        if let Ok(expected) = std::env::var("ARKHE_AGI_KERNEL_SHA256") {
+            if !expected.trim().is_empty() {
+                return Self::load_from_path_with_sha256(path, &expected);
+            }
+        }
+        Self::load_from_path(path)
+    }
+
+    /// Carrega a biblioteca compartilhada exigindo `ARKHE_AGI_KERNEL_SHA256` (modo produção fail-closed).
+    pub fn load_verified_from_env() -> Result<Self, AgiBridgeError> {
+        let path = default_library_path();
+        let expected = std::env::var("ARKHE_AGI_KERNEL_SHA256")
+            .ok()
+            .filter(|v| !v.trim().is_empty())
+            .ok_or(AgiBridgeError::ChecksumRequired)?;
+        Self::load_from_path_with_sha256(path, &expected)
     }
 
     /// Carrega a biblioteca compartilhada a partir de um caminho explícito.
     pub fn load_from_path(path: impl AsRef<Path>) -> Result<Self, AgiBridgeError> {
-        let inner = LoadedAgiKernel::load(path.as_ref())?;
-        Ok(Self { inner })
+        let path = path.as_ref();
+        let digest = compute_file_sha256(path)?;
+        let inner = LoadedAgiKernel::load_verified(path, None)?;
+        Ok(Self {
+            inner,
+            verified_sha256: digest,
+        })
+    }
+
+    /// Verifica o hash SHA-256 esperado antes de chamar `dlopen` e carrega a biblioteca.
+    pub fn load_from_path_with_sha256(
+        path: impl AsRef<Path>,
+        expected_sha256: &str,
+    ) -> Result<Self, AgiBridgeError> {
+        let path = path.as_ref();
+        let digest = verify_file_sha256(path, expected_sha256)?;
+        let inner = LoadedAgiKernel::load_verified(path, Some(&digest))?;
+        Ok(Self {
+            inner,
+            verified_sha256: digest,
+        })
+    }
+
+    /// Retorna o hash SHA-256 verificado da biblioteca compartilhada carregada.
+    #[must_use]
+    pub fn verified_sha256(&self) -> &str {
+        &self.verified_sha256
     }
 
     /// Retorna a escala fixa reportada pelo símbolo `arkhe_agi_fixed_point_scale`.
@@ -317,6 +441,7 @@ impl AgiKernelValidator {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     #[test]
     fn quantize_e6_rejects_invalid_floats() {
@@ -331,5 +456,26 @@ mod tests {
     fn load_missing_library_fails_closed() {
         let err = AgiKernelValidator::load_from_path("/tmp/nonexistent_agi_kernel.so");
         assert!(matches!(err, Err(AgiBridgeError::LibraryNotFound(_))));
+    }
+
+    #[test]
+    fn sha256_mismatch_blocks_before_dlopen() {
+        let tmp =
+            std::env::temp_dir().join(format!("arkhe-agi-sha-test-{}.so", std::process::id()));
+        fs::write(&tmp, b"not-even-an-elf-binary").unwrap();
+        let wrong_sha = "0".repeat(64);
+        let err = AgiKernelValidator::load_from_path_with_sha256(&tmp, &wrong_sha);
+        let _ = fs::remove_file(&tmp);
+        assert!(matches!(err, Err(AgiBridgeError::ChecksumMismatch { .. })));
+    }
+
+    #[test]
+    fn invalid_sha256_format_fails_closed() {
+        let tmp =
+            std::env::temp_dir().join(format!("arkhe-agi-sha-fmt-test-{}.so", std::process::id()));
+        fs::write(&tmp, b"dummy").unwrap();
+        let err = AgiKernelValidator::load_from_path_with_sha256(&tmp, "not-a-sha256");
+        let _ = fs::remove_file(&tmp);
+        assert!(matches!(err, Err(AgiBridgeError::InvalidChecksumFormat(_))));
     }
 }

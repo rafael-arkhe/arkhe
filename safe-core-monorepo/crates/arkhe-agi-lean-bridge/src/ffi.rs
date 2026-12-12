@@ -95,9 +95,14 @@ fn find_lean_shared_library(kernel_lib_dir: &Path) -> Option<PathBuf> {
     let filename = format!("libleanshared.{ext}");
     let mut candidates = Vec::new();
 
+    // 1. Prefer explicitly configured libdir or library bundled alongside AGIKernel
+    //    (e.g. production Linux x86_64/aarch64 container without `elan`).
     if let Ok(env_libdir) = std::env::var("ARKHE_LEAN_LIBDIR") {
         candidates.push(PathBuf::from(env_libdir).join(&filename));
     }
+    candidates.push(kernel_lib_dir.join(&filename));
+    candidates.push(PathBuf::from("/usr/local/lib/arkhe").join(&filename));
+    candidates.push(PathBuf::from("/usr/local/lib").join(&filename));
 
     let lean_bins = [
         Some(PathBuf::from("lean")),
@@ -168,14 +173,30 @@ impl Drop for LoadedAgiKernel {
 }
 
 impl LoadedAgiKernel {
-    pub(crate) fn load(path: &Path) -> Result<Self, AgiBridgeError> {
+    pub(crate) fn load_verified(
+        path: &Path,
+        expected_sha256: Option<&str>,
+    ) -> Result<Self, AgiBridgeError> {
         if !path.is_file() {
             return Err(AgiBridgeError::LibraryNotFound(path.to_path_buf()));
         }
+        if let Some(expected) = expected_sha256 {
+            let _ = crate::verify_file_sha256(path, expected)?;
+        }
 
         let lib_dir = path.parent().unwrap_or_else(|| Path::new("."));
-        let lean_shared = find_lean_shared_library(lib_dir)
-            .and_then(|p| open_shared(&p, RTLD_NOW | RTLD_GLOBAL).ok());
+        let require_lean_shared = std::env::var("ARKHE_REQUIRE_LEAN_SHARED")
+            .ok()
+            .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
+        let lean_shared = match find_lean_shared_library(lib_dir) {
+            Some(p) => match open_shared(&p, RTLD_NOW | RTLD_GLOBAL) {
+                Ok(handle) => Some(handle),
+                Err(err) if require_lean_shared => return Err(err),
+                Err(_) => None,
+            },
+            None if require_lean_shared => return Err(AgiBridgeError::LeanSharedNotFound),
+            None => None,
+        };
 
         let params_path = lib_dir.join(format!("libllm__agi_AGIKernelParams.{}", shared_lib_ext()));
         let params_shared = if params_path.is_file() {

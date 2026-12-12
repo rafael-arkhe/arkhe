@@ -1,25 +1,96 @@
-//! Camada 2 — Contenção determinística (`arkhe-kernel` + `arkhe-governance`).
+//! Camada 2 — Contenção determinística (`arkhe-kernel-baremetal` + política constitucional).
 //!
 //! Antes de liberar qualquer ferramenta proposta pela Camada 1:
-//! 1. Verifica a constituição vigente em [`ConstitutionStore`] e os tokens de
-//!    capacidade ([`CapabilityToken`]) de `arkhe-governance`, incluindo
-//!    validade temporal (`expires_at`).
+//! 1. Verifica a integridade da política constitucional vigente e os tokens de
+//!    capacidade ([`CapabilityToken`]), incluindo validade temporal (`expires_at`).
 //! 2. Registra deterministicamente o evento na cadeia temporal
-//!    [`TemporalHashChain`] do `arkhe-kernel` e aciona o `watchdog` de liveness.
+//!    [`TemporalHashChain`] do `arkhe-kernel-baremetal` e aciona o `watchdog` de liveness.
 
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use arkhe_governance::capability::CapabilityToken;
-use arkhe_governance::{paper_defaults, ConstitutionStore};
 use arkhe_kernel::temporal_chain::TemporalHashChain;
 use arkhe_kernel::watchdog;
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
 
 use crate::cognition::CognitiveProposal;
 use crate::error::DaemonError;
+
+/// Token de capacidade concedendo a um sujeito um conjunto de ações sobre recursos.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CapabilityToken {
+    /// Identificador único do token.
+    pub token_id: String,
+    /// Sujeito autorizado pelo token (ou `"*"` para curinga).
+    pub subject: String,
+    /// Ações permitidas pelo token (ex.: `"tool:echo_tool"`).
+    pub actions: Vec<String>,
+    /// Recursos permitidos pelo token (ex.: `"local://echo"`).
+    pub resources: Vec<String>,
+    /// Instante de expiração do token, se houver.
+    pub expires_at: Option<DateTime<Utc>>,
+}
+
+impl CapabilityToken {
+    /// Retorna `true` quando o token autoriza `action` em `resource`.
+    ///
+    /// A expiração temporal é verificada pelo chamador via [`Self::expires_at`].
+    pub fn can(&self, action: &str, resource: &str) -> bool {
+        self.actions.iter().any(|a| a == action) && self.resources.iter().any(|r| r == resource)
+    }
+}
+
+/// Selo determinístico de política constitucional verificado antes de cada decisão.
+#[derive(Debug, Clone)]
+struct ConstitutionalPolicy {
+    version: u64,
+    articles: Vec<&'static str>,
+    seal: [u8; 32],
+}
+
+impl ConstitutionalPolicy {
+    fn default_policy() -> Self {
+        let version = 1;
+        let articles = vec![
+            "I-01: fail-closed em toda falha de contenção, verificação formal ou enclave TEE",
+            "I-02: toda execução de ferramenta exige CapabilityToken válido e não expirado",
+            "I-03: todo evento aprovado é encadeado na TemporalHashChain antes da execução",
+        ];
+        let seal = Self::compute_seal(version, &articles);
+        Self {
+            version,
+            articles,
+            seal,
+        }
+    }
+
+    fn compute_seal(version: u64, articles: &[&str]) -> [u8; 32] {
+        let mut hasher = blake3::Hasher::new();
+        hasher.update(b"arkhe-agi-daemon:constitution:v1:");
+        hasher.update(&version.to_le_bytes());
+        for article in articles {
+            hasher.update(article.as_bytes());
+            hasher.update(&[0u8]);
+        }
+        *hasher.finalize().as_bytes()
+    }
+
+    fn verify(&self) -> Result<(), DaemonError> {
+        let expected = Self::compute_seal(self.version, &self.articles);
+        if expected != self.seal {
+            return Err(DaemonError::ContainmentDenied(
+                "selo de integridade da política constitucional inválido".to_string(),
+            ));
+        }
+        Ok(())
+    }
+
+    fn version(&self) -> u64 {
+        self.version
+    }
+}
 
 /// Decisão determinística emitida pela Camada 2 após aprovação.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -34,30 +105,28 @@ pub struct ContainmentDecision {
     pub approved_tools: Vec<String>,
 }
 
-/// Módulo de contenção determinística combinando `arkhe-kernel` e `arkhe-governance`.
+/// Módulo de contenção determinística combinando `arkhe-kernel-baremetal` e tokens de capacidade.
 pub struct DeterministicContainment {
-    constitution_store: ConstitutionStore,
+    constitution: ConstitutionalPolicy,
     capability_tokens: Vec<CapabilityToken>,
     denied_tools: Vec<String>,
     temporal_chain: Mutex<Box<TemporalHashChain>>,
 }
 
 impl DeterministicContainment {
-    /// Inicializa o módulo de contenção com a constituição padrão (`paper_defaults()`),
-    /// tokens de capacidade autorizados e watchdog do `arkhe-kernel`.
+    /// Inicializa o módulo de contenção com a política constitucional padrão,
+    /// tokens de capacidade autorizados e watchdog do `arkhe-kernel-baremetal`.
     pub fn new(
         capability_tokens: Vec<CapabilityToken>,
         denied_tools: Vec<String>,
         watchdog_timeout: Duration,
     ) -> Result<Self, DaemonError> {
-        let constitution_store =
-            ConstitutionStore::new(paper_defaults(), Utc::now()).map_err(|e| {
-                DaemonError::ContainmentDenied(format!("falha ao carregar constituição: {e}"))
-            })?;
+        let constitution = ConstitutionalPolicy::default_policy();
+        constitution.verify()?;
         watchdog::init(watchdog_timeout);
 
         Ok(Self {
-            constitution_store,
+            constitution,
             capability_tokens,
             denied_tools,
             temporal_chain: Mutex::new(Box::new(TemporalHashChain::new(1))),
@@ -81,17 +150,8 @@ impl DeterministicContainment {
         proposal: &CognitiveProposal,
     ) -> Result<ContainmentDecision, DaemonError> {
         let now = Utc::now();
-        self.constitution_store.verify().map_err(|e| {
-            DaemonError::ContainmentDenied(format!(
-                "cadeia de auditoria constitucional inválida em arkhe-governance: {e}"
-            ))
-        })?;
-        let active_version = self
-            .constitution_store
-            .history()
-            .last()
-            .map(|v| u64::from(v.version()))
-            .unwrap_or(1);
+        self.constitution.verify()?;
+        let active_version = self.constitution.version();
 
         // Valida políticas de contenção para cada ferramenta proposta.
         let mut approved_tools = Vec::with_capacity(proposal.proposed_tools.len());

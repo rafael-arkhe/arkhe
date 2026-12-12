@@ -22,15 +22,14 @@ use arkhe_agi_daemon::proto::{
     StateMetricsProto, ToolInvocation,
 };
 use arkhe_agi_daemon::{
-    spawn_tcp_server, spawn_unix_server, ArkheChainAdapter, AuthPolicy, CognitiveStage,
-    DaemonError, DeterministicContainment, EvidenceStage, ExecutionStage, ExternalChainDispatch,
-    FormalGate, LeanBridgeValidator, OrchestrationPipeline, ToolExecutionOutcome,
-    UnconfiguredArkheChainAdapter,
+    spawn_tcp_server, spawn_unix_server, ArkheChainAdapter, AuthPolicy, CapabilityToken,
+    CognitiveStage, DaemonError, DeterministicContainment, EvidenceStage, ExecutionStage,
+    ExternalChainDispatch, FormalGate, LeanBridgeValidator, OrchestrationPipeline,
+    ToolExecutionOutcome, UnconfiguredArkheChainAdapter,
 };
 use arkhe_evidence_client::{
     EvidentialClient, MtlsClientConfig, PinnedEnclaveTrust, SpiffeIdentity,
 };
-use arkhe_governance::capability::CapabilityToken;
 use arkhe_inference::ToolDefinition;
 use async_trait::async_trait;
 use hyper_util::rt::TokioIo;

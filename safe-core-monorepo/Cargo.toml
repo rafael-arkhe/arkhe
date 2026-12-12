@@ -1,8 +1,11 @@
+# Nota de arquitetura: o binário canônico de produção da AGI está consolidado em
+# `arkhe-chain/orchestration/arkhe-runtime`. Este workspace mantém as ferramentas
+# offline de verificação (`arkhe-cli`, `arkhe-mcp`, `arkhe-verify`) e a ponte
+# formal Lean 4 (`arkhe-agi-lean-bridge`).
 [workspace]
 members = [
-    "crates/arkhe-core",
+    "crates/arkhe-safe-core",
     "crates/arkhe-identity",
-    "crates/arkhe-governance",
     "crates/arkhe-pea",
     "crates/arkhe-memory",
     "crates/arkhe-inference",
@@ -37,7 +40,6 @@ members = [
     "crates/arkhe-orcid",
     # ✅ Plano Arkhe OS — §1.5 (Fase 1.5) grafo causal, §2.1–2.3 (Fase 2) verificação client-side em WASM
     "crates/arkhe-mmr",
-    "crates/arkhe-wormgraph",
     "crates/arkhe-verify-primitives",
     "crates/arkhe-verify-wasm",
     # ✅ §2.3 — a segunda casca do core do `arkhe-verify-wasm`: as cinco
@@ -53,6 +55,8 @@ members = [
     # verificação é reimplementada. Depende do SDK oficial `rmcp`.
     "crates/arkhe-mcp",
     "crates/arkhe-l10n",
+    "crates/arkhe-federation-proto",
+    "crates/arkhe-federation-services",
 ]
 resolver = "2"
 

@@ -10,7 +10,7 @@ keywords = ["web3", "security", "smart-contracts", "reentrancy", "audit"]
 categories = ["cryptography", "development-tools"]
 
 [dependencies]
-arkhe-core = { path = "../arkhe-core", version = "0.1.0" }
+arkhe-core = { package = "arkhe-safe-core", path = "../arkhe-safe-core", version = "0.1.0" }
 arkhe-crypto-pqc = { path = "../arkhe-crypto-pqc", version = "0.1.0" }
 arkhe-evidence-client = { path = "../arkhe-evidence-client", version = "0.1.0" }
 serde = { workspace = true }
