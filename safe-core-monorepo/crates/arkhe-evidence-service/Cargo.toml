@@ -22,7 +22,7 @@ rustls-pki-types = "1"
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
-tokio = { workspace = true, features = ["sync", "net", "io-util", "fs", "rt", "macros", "time"] }
+tokio = { workspace = true, features = ["sync", "net", "io-util", "fs", "rt", "rt-multi-thread", "macros", "time", "signal"] }
 tokio-rustls = "0.26"
 
 [dev-dependencies]

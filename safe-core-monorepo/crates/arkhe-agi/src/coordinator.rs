@@ -1,22 +1,25 @@
-//! AgiCoordinator — Orquestrador central DESACOPLADO.
+//! AgiCoordinator — Facade over the decoupled DAG workflow, layered memory,
+//! trajectory store, bounded ReAct loop, and active reflection runtime.
 //!
-//! Usa traits de arkhe-core (SafetyVerifier, AgentMemory) em vez de
-//! depender de arkhe-pea e arkhe-memory diretamente. Isso permite:
-//! - Testar com AlwaysAllowVerifier + InMemoryAgentMemory
-//! - Trocar implementações sem recompilar
-//! - Eliminar dependências circulares
+//! Uses traits from `arkhe-core` (`SafetyVerifier`, `AgentMemory`) instead of
+//! depending directly on `arkhe-pea` or `arkhe-memory`, keeping the runtime
+//! testable, swappable, and free of circular dependencies.
 
 use crate::executor::{Tool, ToolRegistry};
 use crate::geometry::{NonEmptyResponse, TurnRecord};
+use crate::memory::MemoryOrchestrator;
 use crate::metrics::{LatencyStats, MetricsRecorder, PhaseTimings};
-use crate::planner::{SentencePlanner, TaskPlanner};
+use crate::planner::{GraphPlanner, PlanGraph, SentencePlanner, TaskPlanner};
+use crate::reflection::{ReflectionConfig, ReflectionController, ReflectionReport};
 use crate::session::{RecordedToolTurn, RecordedTurn, SessionHistory};
+use crate::trajectory::TrajectoryStore;
+use crate::workflow::{WorkflowConfig, WorkflowOutput, WorkflowRuntime};
 use arkhe_core::{
-    AgentMemory, ArkheResult, MemoryEntry, MemoryLayer, SafetyVerdict, SafetyVerifier,
+    AgentMemory, ArkheError, ArkheResult, MemoryEntry, MemoryLayer, SafetyVerdict, SafetyVerifier,
 };
 use arkhe_evidence_client::EvidentialClient;
 use arkhe_geometric_verifier::{
-    memory_graph::{self, MemoryEdge, MemoryGraphError, MemoryNode},
+    memory_graph::{MemoryEdge, MemoryGraphError, MemoryNode},
     provenance_graph::{self, ProvenanceEdge, ProvenanceError, ProvenanceNode},
     GeometricVerifier, TypedGraph,
 };
@@ -24,7 +27,7 @@ use arkhe_inference::{
     ChatMessage, ChatRole, FinishReason, InferenceEngine, InferenceRequest, TokenUsage,
 };
 use arkhe_orcid::{OrcidClient, OrcidError, OrcidId, OrcidVerification};
-use arkhe_session_evaluator::{SessionEvaluator, SessionTrajectory};
+use arkhe_session_evaluator::{EvaluationResult, SessionEvaluator, SessionTrajectory};
 use std::collections::HashSet;
 use std::sync::Arc;
 use tracing::{error, info, warn};
@@ -57,10 +60,10 @@ impl Default for AgiConfig {
 
 /// Coordenador AGI — ponto central de orquestração.
 ///
-/// Genérico sobre 3 componentes:
-/// - `V`: Verificador de segurança (ex: SafetyEnforcer do PEA, ou AlwaysAllowVerifier para dev)
-/// - `M`: Memória do agente (ex: EvolutionaryMemory, ou InMemoryAgentMemory para testes)
-/// - `I`: Motor de inferência (ex: MistralRsEngine, NullEngine, etc.)
+/// Generic over 3 decoupled components:
+/// - `V`: Safety verifier (e.g. `SafetyEnforcer` or `AlwaysAllowVerifier`)
+/// - `M`: Agent memory (e.g. `EvolutionaryMemory` or `InMemoryAgentMemory`)
+/// - `I`: Inference engine (e.g. `MistralRsEngine`, `CandleEngine`, `NullEngine`)
 pub struct AgiCoordinator<V, M, I>
 where
     V: SafetyVerifier,
@@ -68,38 +71,27 @@ where
     I: InferenceEngine,
 {
     safety: Arc<V>,
-    memory: Arc<M>,
+    raw_memory: Arc<M>,
+    memory: Arc<MemoryOrchestrator<M>>,
     inference: Arc<I>,
     evaluator: Arc<SessionEvaluator>,
-    history: tokio::sync::RwLock<SessionHistory>,
     system_prompt: String,
-    /// Append-only client handle to an isolated evidential daemon (`I-WG-01`).
-    /// Operational state holds no signing keys and no direct WAL/MMR storage.
+    geometric: Arc<GeometricVerifier>,
+    graph_planner: Arc<GraphPlanner<I>>,
+    reflection: Arc<ReflectionController>,
+    trajectory: Arc<TrajectoryStore>,
+    runtime: WorkflowRuntime<V, M, I>,
+    history: tokio::sync::RwLock<SessionHistory>,
     evidence: Arc<dyn EvidentialClient>,
-    /// Runs `canonicalize -> BLAKE3 -> invariants -> coordinate` (FI-120)
-    /// over each turn before it's admitted into `evidence`.
-    geometric: GeometricVerifier,
-    /// `(working_key, episodic_key, weight)` links recorded per turn, used
-    /// to build [`Self::memory_graph`].
-    memory_links: tokio::sync::RwLock<Vec<(String, String, f32)>>,
-    /// Per-phase timing of recent turns, used by [`Self::latency_stats`]
-    /// to answer "where does time go?" with real numbers instead of
-    /// guesswork.
     metrics: MetricsRecorder,
-    /// The verified researcher identity currently attesting every turn's
-    /// provenance record, if [`Self::attest_with_orcid`] has been called.
-    /// Verified once and cached here rather than re-verified per turn —
-    /// re-hitting the live ORCID API on every `process()` call would add
-    /// real network latency and rate-limit risk for a name that doesn't
-    /// change turn-to-turn.
     attestor: tokio::sync::RwLock<Option<OrcidVerification>>,
     /// Tools this coordinator can dispatch a `ToolCall` to. Empty by
     /// default — register via [`Self::register_tool`].
-    tools: ToolRegistry,
+    tools: Arc<ToolRegistry>,
     /// Runtime configuration for memory recall, bounded tool loops, and eval feedback.
     config: AgiConfig,
     /// Pluggable task planner used by [`Self::process_planned`]. Defaults to [`SentencePlanner`].
-    planner: Arc<dyn TaskPlanner>,
+    task_planner: Arc<dyn TaskPlanner>,
 }
 
 impl<V, M, I> AgiCoordinator<V, M, I>
@@ -108,13 +100,13 @@ where
     M: AgentMemory,
     I: InferenceEngine,
 {
-    /// Cria um novo coordenador ligado explicitamente a um [`EvidentialClient`]
-    /// remoto compartilhado (mTLS/SPIFFE, modo fail-closed).
+    /// Creates a new coordinator bound explicitly to an append-only remote
+    /// [`EvidentialClient`] (fail-closed mode).
     ///
-    /// # Isolamento em tempo de compilação
+    /// # Compile-time isolation
     ///
-    /// `arkhe-agi` depende exclusivamente de `arkhe-evidence-client`, não tendo
-    /// acesso a `EvidenceChain` nem a `arkhe-evidence-service`:
+    /// `arkhe-agi` depends exclusively on `arkhe-evidence-client` and has no
+    /// access to `EvidenceChain` or `arkhe-evidence-service`:
     ///
     /// ```compile_fail
     /// use arkhe_evidence_client::EvidenceChain;
@@ -133,7 +125,31 @@ where
         system_prompt: &str,
         evidence: Arc<dyn EvidentialClient>,
     ) -> Self {
-        Self::with_evidential_client(
+        Self::with_config(
+            safety,
+            memory,
+            inference,
+            evaluator,
+            session_id,
+            system_prompt,
+            evidence,
+            WorkflowConfig::default(),
+            ReflectionConfig::default(),
+        )
+    }
+
+    /// Explicit alias for [`Self::new`] requiring an append-only remote
+    /// [`EvidentialClient`] (fail-closed mode).
+    pub fn with_evidential_client(
+        safety: Arc<V>,
+        memory: Arc<M>,
+        inference: Arc<I>,
+        evaluator: Arc<SessionEvaluator>,
+        session_id: &str,
+        system_prompt: &str,
+        evidence: Arc<dyn EvidentialClient>,
+    ) -> Self {
+        Self::new(
             safety,
             memory,
             inference,
@@ -144,9 +160,9 @@ where
         )
     }
 
-    /// Alias explícito para [`Self::new`] que exige um [`EvidentialClient`] remoto
-    /// append-only (modo fail-closed).
-    pub fn with_evidential_client(
+    /// Creates a coordinator with explicit [`WorkflowConfig`] and [`ReflectionConfig`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn with_config(
         safety: Arc<V>,
         memory: Arc<M>,
         inference: Arc<I>,
@@ -154,37 +170,71 @@ where
         session_id: &str,
         system_prompt: &str,
         evidence: Arc<dyn EvidentialClient>,
+        workflow_config: WorkflowConfig,
+        reflection_config: ReflectionConfig,
     ) -> Self {
         let mut geometric = GeometricVerifier::new();
         geometric.register(NonEmptyResponse);
         geometric.register(crate::compliance::NoUnredactedCpf);
+        let geometric = Arc::new(geometric);
+
+        let memory_orchestrator = Arc::new(MemoryOrchestrator::new(Arc::clone(&memory)));
+        let graph_planner = Arc::new(GraphPlanner::new(
+            Arc::clone(&inference),
+            workflow_config.max_nodes,
+        ));
+        let reflection = Arc::new(ReflectionController::with_config(
+            Arc::clone(&evaluator),
+            reflection_config,
+        ));
+        let trajectory = Arc::new(TrajectoryStore::new(session_id, "arkhe:agi"));
+        let tools = Arc::new(ToolRegistry::new());
+
+        let runtime = WorkflowRuntime::new(
+            Arc::clone(&safety),
+            Arc::clone(&memory_orchestrator),
+            Arc::clone(&inference),
+            Arc::clone(&graph_planner),
+            Arc::clone(&reflection),
+            Arc::clone(&trajectory),
+            Arc::clone(&evidence),
+            Arc::clone(&geometric),
+            Arc::clone(&tools),
+            system_prompt.to_string(),
+            workflow_config,
+        );
+
         Self {
             safety,
-            memory,
+            raw_memory: memory,
+            memory: memory_orchestrator,
             inference,
             evaluator,
-            history: tokio::sync::RwLock::new(SessionHistory::new(session_id)),
             system_prompt: system_prompt.to_string(),
-            evidence,
             geometric,
-            memory_links: tokio::sync::RwLock::new(Vec::new()),
+            graph_planner,
+            reflection,
+            trajectory,
+            runtime,
+            history: tokio::sync::RwLock::new(SessionHistory::new(session_id)),
+            evidence,
             metrics: MetricsRecorder::new(),
             attestor: tokio::sync::RwLock::new(None),
-            tools: ToolRegistry::new(),
+            tools,
             config: AgiConfig::default(),
-            planner: Arc::new(SentencePlanner),
+            task_planner: Arc::new(SentencePlanner),
         }
     }
 
     /// Overrides the coordinator's [`AgiConfig`].
-    pub fn with_config(mut self, config: AgiConfig) -> Self {
+    pub fn with_agi_config(mut self, config: AgiConfig) -> Self {
         self.config = config;
         self
     }
 
     /// Overrides the [`TaskPlanner`] used by [`Self::process_planned`].
     pub fn with_planner(mut self, planner: Arc<dyn TaskPlanner>) -> Self {
-        self.planner = planner;
+        self.task_planner = planner;
         self
     }
 
@@ -198,17 +248,19 @@ where
         &self.evidence
     }
 
-    /// Registers `tool` so future `process()` calls both advertise it to
-    /// the inference engine (via `InferenceRequest::tools`) and dispatch
-    /// any resulting `ToolCall`s to it.
+    /// Returns the active [`WorkflowConfig`].
+    pub fn workflow_config(&self) -> &WorkflowConfig {
+        self.runtime.config()
+    }
+
+    /// Registers `tool` so future requests advertise it to the inference engine
+    /// and dispatch any resulting `ToolCall`s to it.
     pub async fn register_tool(&self, tool: impl Tool + 'static) {
         self.tools.register(tool).await;
     }
 
     /// Verifies `orcid` against the live ORCID public API via `client`
-    /// and, on success, caches the result so every subsequent
-    /// `process()` call attests its turn's provenance record with it.
-    /// Does not affect turns already processed before this call.
+    /// and caches the result so subsequent turns attest their provenance records.
     pub async fn attest_with_orcid(
         &self,
         client: &OrcidClient,
@@ -237,7 +289,7 @@ where
         }
 
         let entries = self
-            .memory
+            .raw_memory
             .search(user_input, self.config.memory_recall_limit)
             .await;
         if entries.is_empty() {
@@ -333,7 +385,7 @@ where
         let verdict = self.safety.verify("llm_inference", user_input).await;
         if let SafetyVerdict::Rejected(reason) = verdict {
             warn!(session = %session_id, reason = %reason, "Safety rejected");
-            return Err(arkhe_core::ArkheError::PermissionDenied(reason));
+            return Err(ArkheError::PermissionDenied(reason));
         }
         let safety_ms = phase_start.elapsed().as_millis() as u64;
 
@@ -367,7 +419,7 @@ where
             .inference
             .complete(request)
             .await
-            .map_err(|e| arkhe_core::ArkheError::Internal(e.to_string()))?;
+            .map_err(|e| ArkheError::Internal(e.to_string()))?;
         let mut total_usage = response.usage;
 
         let mut tool_turns: Vec<RecordedToolTurn> = Vec::new();
@@ -438,7 +490,7 @@ where
                 .inference
                 .complete(followup_request)
                 .await
-                .map_err(|e| arkhe_core::ArkheError::Internal(e.to_string()))?;
+                .map_err(|e| ArkheError::Internal(e.to_string()))?;
             total_usage = total_usage.add(&response.usage);
         }
 
@@ -489,14 +541,14 @@ where
         let artifact = self
             .geometric
             .verify(&turn)
-            .map_err(|e| arkhe_core::ArkheError::Internal(e.to_string()))?;
+            .map_err(|e| ArkheError::Internal(e.to_string()))?;
         let validation_note = format!("geometric_verified:{:?}", artifact.coordinate);
         self.evidence
             .append(artifact.canonical_bytes)
             .await
             .map_err(|e| {
                 error!(session = %session_id, error = %e, "Evidential log append failed (fail-closed)");
-                arkhe_core::ArkheError::Internal(format!(
+                ArkheError::Internal(format!(
                     "evidential log failed closed (enclave TEE): {e}"
                 ))
             })?;
@@ -504,41 +556,21 @@ where
 
         // 4. Armazenar na memória
         let phase_start = std::time::Instant::now();
-        let turn_key = format!("{}:turn-{}", session_id, now.timestamp_millis());
-        let episode_key = format!("{}:ep:{}", session_id, uuid::Uuid::new_v4());
-
-        let working_entry = MemoryEntry {
-            key: turn_key.clone(),
-            value: format!("User: {}\nAssistant: {}", user_input, response.content),
-            score: if response.finish_reason == FinishReason::Stop && !hit_tool_round_cap {
-                0.9
-            } else {
-                0.5
-            },
-            layer: MemoryLayer::Working,
-            timestamp: now,
+        let working_score = if response.finish_reason == FinishReason::Stop && !hit_tool_round_cap {
+            0.9
+        } else {
+            0.5
         };
-        if let Err(e) = self.memory.store(working_entry).await {
-            warn!(error = %e, "Failed to store in working memory");
-        }
-
-        let episode_entry = MemoryEntry {
-            key: episode_key.clone(),
-            value: format!("Query: {}", user_input),
-            score: 0.7,
-            layer: MemoryLayer::Episodic,
-            timestamp: now,
-        };
-        if let Err(e) = self.memory.store(episode_entry).await {
-            warn!(error = %e, "Failed to store in episodic memory");
-        }
-
-        // Registra a associação working <-> episodic para o grafo de
-        // memória (FI-124).
-        self.memory_links
-            .write()
-            .await
-            .push((turn_key.clone(), episode_key, 1.0));
+        let _ = self
+            .memory
+            .record_turn(
+                &session_id,
+                user_input,
+                &response.content,
+                working_score,
+                now,
+            )
+            .await;
         let memory_ms = phase_start.elapsed().as_millis() as u64;
 
         // 5. Atualizar histórico com metadados reais do turno
@@ -546,26 +578,59 @@ where
             .metadata
             .get("reasoning")
             .or_else(|| response.metadata.get("reasoning_summary"))
-            .cloned();
+            .cloned()
+            .or_else(|| Some(format!("direct_turn:{session_id}")));
         let confidence = compute_confidence(
             response.finish_reason,
             all_tools_succeeded,
             hit_tool_round_cap,
         );
-        {
+        let turn_index = {
             let mut h = self.history.write().await;
             h.push_recorded_turn(RecordedTurn {
                 user_input: user_input.to_string(),
                 user_timestamp,
-                tool_turns,
+                tool_turns: tool_turns.clone(),
                 assistant_response: response.content.clone(),
                 assistant_timestamp: now,
-                reasoning,
-                validation: Some(validation_note),
+                reasoning: reasoning.clone(),
+                validation: Some(validation_note.clone()),
                 confidence: Some(confidence),
                 usage: total_usage,
             });
-        }
+            h.turn_count()
+        };
+
+        let user_turn_id = format!("turn:{turn_index}:user");
+        let assistant_turn_id = format!("turn:{turn_index}:assistant");
+        self.trajectory
+            .record_user_turn(user_turn_id.clone(), user_input, user_timestamp)
+            .await;
+        let coord_hex = format!("{:?}", artifact.coordinate);
+        let node_artifact = crate::trajectory::build_node_artifact(
+            &assistant_turn_id,
+            &response.content,
+            all_tools_succeeded,
+            &coord_hex,
+        );
+        self.trajectory
+            .record_node(crate::trajectory::NodeTurnRecord {
+                id: assistant_turn_id.clone(),
+                role: arkhe_session_evaluator::TurnRole::Assistant,
+                content: response.content.clone(),
+                timestamp: now,
+                reasoning,
+                validation: Some(validation_note),
+                confidence: Some(confidence),
+                causal_links: vec![arkhe_session_evaluator::CausalLink {
+                    from_turn: user_turn_id,
+                    to_turn: assistant_turn_id,
+                    relation: arkhe_session_evaluator::CausalRelation::Premise,
+                    strength: 1.0,
+                }],
+                artifact: Some(node_artifact),
+            })
+            .await;
 
         let duration = start.elapsed();
         let timings = PhaseTimings {
@@ -591,25 +656,70 @@ where
         Ok(response.content)
     }
 
+    /// Compiles `goal` into a validated [`PlanGraph`] using [`GraphPlanner`]
+    /// and pre-planning layered memory retrieval.
+    pub async fn plan_goal(&self, goal: &str) -> ArkheResult<PlanGraph> {
+        let retrieved = self
+            .memory
+            .retrieve_for_planning(goal, self.runtime.config().memory_limit_per_layer)
+            .await;
+        let tool_defs = self.tools.definitions().await;
+        self.graph_planner
+            .plan(goal, &retrieved.all_entries(), &tool_defs)
+            .await
+            .map_err(|e| ArkheError::InvalidInput(e.to_string()))
+    }
+
+    /// Executes an explicit validated [`PlanGraph`] through [`WorkflowRuntime`],
+    /// returning the full [`WorkflowOutput`] (node outputs, replan count,
+    /// consolidation report, and reflection report).
+    pub async fn execute_plan(&self, plan: PlanGraph) -> ArkheResult<WorkflowOutput> {
+        let retrieved = self
+            .memory
+            .retrieve_for_planning(&plan.goal, self.runtime.config().memory_limit_per_layer)
+            .await;
+        self.runtime
+            .execute_graph(
+                plan,
+                retrieved.keys(),
+                &self.history,
+                &self.metrics,
+                &self.attestor,
+                None,
+            )
+            .await
+    }
+
+    /// Plans and executes `goal` end-to-end through [`GraphPlanner`],
+    /// [`WorkflowRuntime`], [`ReflectionController`], and [`MemoryOrchestrator`].
+    pub async fn process_workflow(&self, goal: &str) -> ArkheResult<WorkflowOutput> {
+        self.runtime
+            .run_goal(goal, &self.history, &self.metrics, &self.attestor, None)
+            .await
+    }
+
     /// Decomposes `user_input` via the configured [`TaskPlanner`] (defaulting to
     /// [`SentencePlanner`]) into an ordered [`crate::planner::Plan`], then runs
     /// each step through [`Self::process`] in sequence, returning each step's
     /// response in order.
-    ///
-    /// Each step becomes its own fully-attested turn — its own safety check,
-    /// memory recall, inference/tool loop, geometric verification, and
-    /// provenance/memory record.
-    ///
-    /// If any step fails (e.g. safety rejection), processing stops and
-    /// the error is returned; steps already completed keep their history/
-    /// provenance/memory records, they are not rolled back.
     pub async fn process_planned(&self, user_input: &str) -> ArkheResult<Vec<String>> {
-        let plan = self.planner.plan(user_input).await;
+        let plan = self.task_planner.plan(user_input).await;
         let mut responses = Vec::with_capacity(plan.steps.len());
         for step in &plan.steps {
             responses.push(self.process(&step.text).await?);
         }
         Ok(responses)
+    }
+
+    /// Returns a snapshot of the rich [`SessionTrajectory`] recorded by
+    /// [`TrajectoryStore`] (falling back to [`Self::session_trajectory`] when
+    /// only single-turn [`Self::process`] calls were recorded).
+    pub async fn trajectory(&self) -> SessionTrajectory {
+        let snap = self.trajectory.snapshot().await;
+        if !snap.turns.is_empty() {
+            return snap;
+        }
+        self.session_trajectory().await
     }
 
     /// Builds a [`SessionTrajectory`] from the recorded [`SessionHistory`]
@@ -669,8 +779,8 @@ where
     /// Avalia a sessão atual usando a trajetória gravada e, quando configurado
     /// (`store_eval_feedback`), persiste preocupações e sugestões na memória
     /// semântica ([`MemoryLayer::Semantic`]).
-    pub async fn evaluate_session(&self) -> ArkheResult<arkhe_session_evaluator::EvaluationResult> {
-        let trajectory = self.session_trajectory().await;
+    pub async fn evaluate_session(&self) -> ArkheResult<EvaluationResult> {
+        let trajectory = self.trajectory().await;
         let result = self.evaluator.evaluate(&trajectory).await;
 
         if self.config.store_eval_feedback && !result.concerns.is_empty() {
@@ -691,12 +801,25 @@ where
                 layer: MemoryLayer::Semantic,
                 timestamp: now,
             };
-            if let Err(e) = self.memory.store(entry).await {
+            if let Err(e) = self.raw_memory.store(entry).await {
                 warn!(error = %e, "Failed to store evaluation feedback in semantic memory");
             }
         }
 
         Ok(result)
+    }
+
+    /// Runs an explicit [`ReflectionController`] pass over the current session trajectory.
+    pub async fn reflect(&self, contributing_memory_keys: &[String]) -> ReflectionReport {
+        let trajectory = self.trajectory().await;
+        self.reflection
+            .reflect(
+                &trajectory,
+                contributing_memory_keys,
+                self.memory.as_ref(),
+                self.runtime.config().max_replans,
+            )
+            .await
     }
 
     /// Retorna estatísticas da sessão.
@@ -705,16 +828,13 @@ where
         (h.session_id().to_string(), h.turn_count(), *h.total_usage())
     }
 
-    /// Per-phase latency over the most recent turns processed so far —
-    /// see [`crate::metrics::PhaseTimings`] for what each phase covers.
+    /// Per-phase latency over the most recent turns processed so far.
     pub async fn latency_stats(&self) -> LatencyStats {
         self.metrics.stats().await
     }
 
-    /// Builds and validates the provenance graph (FI-122) over every turn
-    /// processed so far, from the tamper-evident evidence chain each
-    /// `process()` call appends to. `Ok` implies the graph is acyclic and
-    /// every node's `prev_hash` agrees with its predecessor's `hash`.
+    /// Builds and validates the provenance graph (FI-122) over every node
+    /// processed so far from the tamper-evident evidence chain.
     pub async fn provenance_graph(
         &self,
     ) -> Result<TypedGraph<ProvenanceNode, ProvenanceEdge>, ProvenanceError> {
@@ -722,12 +842,11 @@ where
     }
 
     /// Builds the memory graph (FI-124) over the working/episodic key
-    /// associations recorded by every `process()` call so far.
+    /// associations recorded so far.
     pub async fn memory_graph(
         &self,
     ) -> Result<TypedGraph<MemoryNode, MemoryEdge>, MemoryGraphError> {
-        let links = self.memory_links.read().await.clone();
-        memory_graph::build_from_memory(self.memory.as_ref(), &links).await
+        self.memory.memory_graph().await
     }
 }
 

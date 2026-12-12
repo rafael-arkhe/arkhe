@@ -626,7 +626,7 @@ async fn process_recalls_matching_memory_and_respects_limits_and_dedup() {
         "You are a research assistant.",
         LocalDevSimulatorClient::new_arc(),
     )
-    .with_config(AgiConfig {
+    .with_agi_config(AgiConfig {
         memory_recall_limit: 2,
         max_memory_chars: 140,
         ..AgiConfig::default()
@@ -843,7 +843,7 @@ async fn process_terminates_cleanly_at_max_tool_rounds_and_attests_bounded_respo
         "sys",
         LocalDevSimulatorClient::new_arc(),
     )
-    .with_config(AgiConfig {
+    .with_agi_config(AgiConfig {
         max_tool_rounds: 2,
         ..AgiConfig::default()
     });

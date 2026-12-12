@@ -43,7 +43,7 @@
 //! ```
 
 pub use crate::graph_planner::{
-    GraphPlanner, PlanGraph, PlanNode, PlanNodeKind, DEFAULT_MAX_PLAN_NODES,
+    GraphPlanner, PlanEdge, PlanError, PlanGraph, PlanNode, PlanNodeKind, DEFAULT_MAX_PLAN_NODES,
 };
 use arkhe_inference::{InferenceEngine, InferenceRequest};
 use serde::Deserialize;
@@ -300,7 +300,9 @@ fn push_step(steps: &mut Vec<PlanStep>, slice: &[char]) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use arkhe_inference::{FinishReason, InferenceResponse, InferenceResult, ModelId, TokenUsage};
+    use arkhe_inference::{
+        FinishReason, InferenceResponse, InferenceResult, ModelId, NullEngine, TokenUsage,
+    };
 
     struct StaticPlannerEngine {
         model_id: ModelId,
