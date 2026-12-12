@@ -15,8 +15,35 @@ permissions:
   contents: read
 
 jobs:
+  changes:
+    name: Detect changed Rust workspaces
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      safe-core: ${{ steps.filter.outputs.safe-core }}
+      arkhe-monorepo: ${{ steps.filter.outputs.arkhe-monorepo }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Filter changed paths
+        id: filter
+        uses: dorny/paths-filter@0e4a8c6effa4802afeda77dc8d303f8176d7dfad # v3.0.4
+        with:
+          filters: |
+            safe-core:
+              - 'safe-core-monorepo/**'
+              - '.github/workflows/rust-lint-format.yml'
+              - '.github/actions/setup-rust-ci/**'
+            arkhe-monorepo:
+              - 'arkhe-monorepo/**'
+              - '.github/workflows/rust-lint-format.yml'
+              - '.github/actions/setup-rust-ci/**'
+
   safe-core-lint-format:
     name: safe-core-monorepo (fmt + clippy)
+    needs: changes
+    if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.safe-core == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     defaults:
@@ -26,9 +53,10 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - name: Install Rust toolchain (stable + rustfmt + clippy)
-        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - name: Setup Rust CI (toolchain + rust-cache + sccache)
+        uses: ./.github/actions/setup-rust-ci
         with:
+          toolchain: stable
           components: rustfmt, clippy
       - name: Cache cargo (safe-core-monorepo)
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -38,9 +66,14 @@ jobs:
         run: cargo fmt --all -- --check
       - name: Run Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Show sccache stats
+        if: always()
+        run: sccache --show-stats
 
   arkhe-monorepo-lint-format:
     name: arkhe-monorepo (fmt + clippy)
+    needs: changes
+    if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.arkhe-monorepo == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     defaults:
@@ -50,9 +83,10 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - name: Install Rust toolchain (stable + rustfmt + clippy)
-        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - name: Setup Rust CI (toolchain + rust-cache + sccache)
+        uses: ./.github/actions/setup-rust-ci
         with:
+          toolchain: stable
           components: rustfmt, clippy
       - name: Cache cargo (arkhe-monorepo)
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -62,3 +96,48 @@ jobs:
         run: cargo fmt --all -- --check
       - name: Run Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Show sccache stats
+        if: always()
+        run: sccache --show-stats
+
+  rust-lint-format-gate:
+    name: Rust Lint and Format Gate
+    needs:
+      - changes
+      - safe-core-lint-format
+      - arkhe-monorepo-lint-format
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      RES_CHANGES: ${{ needs.changes.result }}
+      RES_SAFE_CORE: ${{ needs.safe-core-lint-format.result }}
+      RES_ARKHE_MONOREPO: ${{ needs.arkhe-monorepo-lint-format.result }}
+    steps:
+      - name: Evaluate Rust lint and format gate
+        run: |
+          set -euo pipefail
+          failed=0
+
+          echo "Rust Lint and Format Gate summary:"
+          echo "  changes: ${RES_CHANGES}"
+          echo "  safe-core-lint-format: ${RES_SAFE_CORE}"
+          echo "  arkhe-monorepo-lint-format: ${RES_ARKHE_MONOREPO}"
+
+          if [[ "$RES_CHANGES" != "success" ]]; then
+            echo "::error::Required job 'changes' did not succeed (result=${RES_CHANGES})."
+            failed=1
+          fi
+
+          for pair in "safe-core-lint-format:${RES_SAFE_CORE}" "arkhe-monorepo-lint-format:${RES_ARKHE_MONOREPO}"; do
+            name="${pair%%:*}"
+            result="${pair#*:}"
+            if [[ "$result" != "success" && "$result" != "skipped" ]]; then
+              echo "::error::Lint job '${name}' failed or was cancelled (result=${result})."
+              failed=1
+            fi
+          done
+
+          if [[ "$failed" -ne 0 ]]; then
+            exit 1
+          fi
