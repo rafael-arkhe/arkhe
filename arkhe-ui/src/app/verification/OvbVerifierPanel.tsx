@@ -245,19 +245,25 @@ export function OvbVerifierPanel({ wasm }: OvbVerifierPanelProps) {
               <RefreshCw size={16} strokeWidth={1.75} aria-hidden="true" />
               <span>{catalog.app.ovb.reverifyButton}</span>
             </button>
-            <HiddenFileTrigger accept=".ovb,.zip,application/zip" onChange={onOvbInputChange}>
-              {({ open }) => (
-                <button
-                  type="button"
-                  className="ovb-btn ovb-btn--secondary"
-                  data-testid="btn-upload-ovb"
-                  onClick={open}
-                >
-                  <Upload size={16} strokeWidth={1.75} aria-hidden="true" />
-                  <span>{catalog.app.ovb.loadAnotherButton}</span>
-                </button>
-              )}
-            </HiddenFileTrigger>
+            <button
+              type="button"
+              className="ovb-btn ovb-btn--secondary"
+              data-testid="btn-upload-ovb"
+              onClick={() => ovbFileInputRef.current?.click()}
+            >
+              <Upload size={16} strokeWidth={1.75} aria-hidden="true" />
+              <span>{catalog.app.ovb.loadAnotherButton}</span>
+            </button>
+            <input
+              ref={ovbFileInputRef}
+              type="file"
+              accept=".ovb,.zip,application/zip"
+              tabIndex={-1}
+              aria-hidden="true"
+              className="hidden"
+              aria-label={catalog.app.ovb.loadAnotherButton}
+              onChange={onOvbInputChange}
+            />
           </div>
         </section>
 

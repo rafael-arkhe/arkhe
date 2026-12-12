@@ -728,10 +728,13 @@ export function OvbAuditConsole({
           )}
         </div>
 
-        <ScrollableRegion
-          as="div"
+        {/* biome-ignore lint/a11y/useSemanticElements: scrollable table wrapper keeps region role for axe scrollable-region-focusable */}
+        <div
           className="ovb-table-wrap"
-          ariaLabel={catalog.app.ovb.receiptsTableAriaLabel}
+          // biome-ignore lint/a11y/noNoninteractiveTabindex: scrollable table wrapper must be keyboard-focusable
+          tabIndex={0}
+          role="region"
+          aria-label={catalog.app.ovb.receiptsTableAriaLabel}
         >
           {!report ? (
             <p className="ovb-empty-state">{catalog.app.ovb.noReportPlaceholder}</p>
@@ -998,10 +1001,13 @@ export function OvbAuditConsole({
           {!report ? (
             <p className="ovb-empty-state">{catalog.app.ovb.noReportPlaceholder}</p>
           ) : (
-            <ScrollableRegion
-              as="pre"
+            // biome-ignore lint/a11y/useSemanticElements: scrollable <pre> keeps region role for axe scrollable-region-focusable
+            <pre
               className="ovb-json-pre"
-              ariaLabel={catalog.app.ovb.rawJsonTitle}
+              // biome-ignore lint/a11y/noNoninteractiveTabindex: scrollable <pre> must be keyboard-focusable
+              tabIndex={0}
+              role="region"
+              aria-label={catalog.app.ovb.rawJsonTitle}
             >
               <code data-testid="ovb-raw-json-code">{rawJson}</code>
             </ScrollableRegion>

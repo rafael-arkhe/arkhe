@@ -120,6 +120,69 @@ function CopyDigestButton({
   );
 }
 
+interface TechnicalDetailsProps {
+  toggleLabel: string;
+  ariaLabel: string;
+  rawDetail: string;
+  testIdPrefix: string;
+}
+
+function TechnicalDetails({
+  toggleLabel,
+  ariaLabel,
+  rawDetail,
+  testIdPrefix,
+}: TechnicalDetailsProps) {
+  const [open, setOpen] = useState(false);
+  const panelId = useId();
+  return (
+    <div className="app-tech-details" data-testid={`${testIdPrefix}-details`}>
+      <button
+        type="button"
+        className="app-tech-details__trigger"
+        aria-expanded={open}
+        aria-controls={panelId}
+        data-testid={`${testIdPrefix}-details-toggle`}
+        onClick={() => setOpen((prev) => !prev)}
+      >
+        {open ? (
+          <ChevronDown
+            size={14}
+            strokeWidth={2}
+            className="app-tech-details__chevron"
+            aria-hidden="true"
+          />
+        ) : (
+          <ChevronRight
+            size={14}
+            strokeWidth={2}
+            className="app-tech-details__chevron"
+            aria-hidden="true"
+          />
+        )}
+        <span>{toggleLabel}</span>
+      </button>
+      <div
+        id={panelId}
+        className="app-tech-details__panel"
+        hidden={!open}
+        data-testid={`${testIdPrefix}-details-panel`}
+      >
+        {/* biome-ignore lint/a11y/useSemanticElements: scrollable <pre> keeps region role for axe scrollable-region-focusable */}
+        <pre
+          className="app-failure__detail"
+          // biome-ignore lint/a11y/noNoninteractiveTabindex: scrollable <pre> must be keyboard-focusable
+          tabIndex={0}
+          role="region"
+          aria-label={ariaLabel}
+        >
+          {rawDetail}
+        </pre>
+      </div>
+    </div>
+  );
+}
+
 export interface GgufPanelProps {
   nativeAvailable: boolean;
   modelPath: string;

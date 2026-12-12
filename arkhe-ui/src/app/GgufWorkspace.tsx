@@ -434,13 +434,36 @@ export function GgufWorkspace({ onOpenTrustRoots }: GgufWorkspaceProps) {
                 </strong>{' '}
                 {inspectionResult.inspection.header.error}
               </p>
-              <TechnicalDetails
-                toggleLabel={technicalDetails.toggleLabel}
-                ariaLabel={inspectionCard.headerDetailsAriaLabel}
-                detail={inspectionResult.inspection.header.error}
-                open={headerDetailsOpen}
-                onToggle={() => setHeaderDetailsOpen((open) => !open)}
-              />
+              <button
+                type="button"
+                className="app-tech-details__trigger"
+                aria-expanded={headerDetailsOpen}
+                aria-controls={headerDetailsId}
+                onClick={() => setHeaderDetailsOpen((open) => !open)}
+              >
+                {headerDetailsOpen ? (
+                  <ChevronDown size={14} strokeWidth={2} aria-hidden="true" />
+                ) : (
+                  <ChevronRight size={14} strokeWidth={2} aria-hidden="true" />
+                )}
+                <span>{technicalDetails.toggleLabel}</span>
+              </button>
+              <div
+                id={headerDetailsId}
+                className="app-tech-details__panel"
+                hidden={!headerDetailsOpen}
+              >
+                {/* biome-ignore lint/a11y/useSemanticElements: scrollable <pre> keeps region role for axe scrollable-region-focusable */}
+                <pre
+                  className="app-failure__detail"
+                  // biome-ignore lint/a11y/noNoninteractiveTabindex: scrollable <pre> must be keyboard-focusable
+                  tabIndex={0}
+                  role="region"
+                  aria-label={inspectionCard.headerDetailsAriaLabel}
+                >
+                  {inspectionResult.inspection.header.error}
+                </pre>
+              </div>
             </div>
           )}
         </section>
@@ -475,13 +498,38 @@ export function GgufWorkspace({ onOpenTrustRoots }: GgufWorkspaceProps) {
               <div className="app-failure__body">
                 <p className="app-result__cause">{mapped.summary}</p>
                 <p className="app-error-hint">{mapped.hint}</p>
-                <TechnicalDetails
-                  toggleLabel={technicalDetails.toggleLabel}
-                  ariaLabel={inspectionCard.failedDetailsAriaLabel}
-                  detail={mapped.rawDetail}
-                  open={inspectDetailsOpen}
-                  onToggle={() => setInspectDetailsOpen((open) => !open)}
-                />
+                <div className="app-tech-details">
+                  <button
+                    type="button"
+                    className="app-tech-details__trigger"
+                    aria-expanded={inspectDetailsOpen}
+                    aria-controls={inspectDetailsId}
+                    onClick={() => setInspectDetailsOpen((open) => !open)}
+                  >
+                    {inspectDetailsOpen ? (
+                      <ChevronDown size={14} strokeWidth={2} aria-hidden="true" />
+                    ) : (
+                      <ChevronRight size={14} strokeWidth={2} aria-hidden="true" />
+                    )}
+                    <span>{technicalDetails.toggleLabel}</span>
+                  </button>
+                  <div
+                    id={inspectDetailsId}
+                    className="app-tech-details__panel"
+                    hidden={!inspectDetailsOpen}
+                  >
+                    {/* biome-ignore lint/a11y/useSemanticElements: scrollable <pre> keeps region role for axe scrollable-region-focusable */}
+                    <pre
+                      className="app-failure__detail"
+                      // biome-ignore lint/a11y/noNoninteractiveTabindex: scrollable <pre> must be keyboard-focusable
+                      tabIndex={0}
+                      role="region"
+                      aria-label={inspectionCard.failedDetailsAriaLabel}
+                    >
+                      {mapped.rawDetail}
+                    </pre>
+                  </div>
+                </div>
               </div>
             </section>
           );

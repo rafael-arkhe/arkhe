@@ -676,10 +676,13 @@ export function GgufWorkbenchView({
                   ) : filteredMetadata.length === 0 ? (
                     <p className="gguf-metadata__empty">{wb.metadataNoMatch}</p>
                   ) : (
-                    <ScrollableRegion
-                      as="div"
+                    // biome-ignore lint/a11y/useSemanticElements: scrollable table wrapper keeps region role for axe scrollable-region-focusable
+                    <div
                       className="gguf-table-wrap"
-                      ariaLabel={wb.tabMetadataKv}
+                      // biome-ignore lint/a11y/noNoninteractiveTabindex: scrollable table wrapper must be keyboard-focusable
+                      tabIndex={0}
+                      role="region"
+                      aria-label={wb.tabMetadataKv}
                     >
                       <table className="gguf-kv-table" data-testid="gguf-kv-table">
                         <thead>

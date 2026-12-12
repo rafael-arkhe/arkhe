@@ -27,5 +27,9 @@ arkhe-evidence-client = { path = "../arkhe-evidence-client", features = ["local-
 mockito = "1.7.2"
 tokio = { workspace = true, features = ["full"] }
 
+[features]
+default = []
+real-inference-smoke = ["arkhe-inference/mistralrs-backend"]
+
 [lints]
 workspace = true

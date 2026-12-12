@@ -1,13 +1,18 @@
-use arkhe_agi::{AgiCoordinator, FetchUrlTool, SessionHistory};
-use arkhe_core::{AlwaysAllowVerifier, InMemoryAgentMemory};
+use arkhe_agi::{AgiConfig, AgiCoordinator, FetchUrlTool, LlmTaskPlanner, SessionHistory};
+use arkhe_core::{
+    AgentMemory, AlwaysAllowVerifier, InMemoryAgentMemory, MemoryEntry, MemoryLayer, SafetyVerdict,
+    SafetyVerifier,
+};
 use arkhe_evidence_client::{FailClosedClient, LocalDevSimulatorClient};
 use arkhe_inference::{
-    FinishReason, InferenceEngine, InferenceRequest, InferenceResponse, InferenceResult, ModelId,
-    NullEngine, TokenUsage, ToolCall,
+    ChatRole, FinishReason, InferenceEngine, InferenceRequest, InferenceResponse, InferenceResult,
+    ModelId, NullEngine, TokenUsage, ToolCall,
 };
 use arkhe_orcid::{OrcidClient, OrcidId};
-use arkhe_session_evaluator::SessionEvaluator;
+use arkhe_session_evaluator::{CausalRelation, SessionEvaluator, TurnRole};
+use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
+use tokio::sync::Mutex;
 
 /// A test-only `InferenceEngine` standing in for "a real model decided to
 /// call a tool" — `NullEngine` never emits `tool_calls`, so there is no
@@ -486,4 +491,544 @@ async fn coordinator_fails_closed_when_evidential_client_is_unavailable() {
         .await
         .expect_err("process() deve falhar fechado quando o serviço evidencial estiver fora do ar");
     assert!(err.to_string().contains("evidential log failed closed"));
+}
+
+/// Scripted multi-turn mock engine that records every [`InferenceRequest`]
+/// and returns scripted [`InferenceResponse`] values in FIFO order.
+struct ScriptedEngine {
+    model_id: ModelId,
+    responses: Mutex<VecDeque<InferenceResponse>>,
+    recorded_requests: Mutex<Vec<InferenceRequest>>,
+}
+
+impl ScriptedEngine {
+    fn new(responses: Vec<InferenceResponse>) -> Self {
+        Self {
+            model_id: ModelId::new("test", "scripted"),
+            responses: Mutex::new(responses.into()),
+            recorded_requests: Mutex::new(Vec::new()),
+        }
+    }
+
+    async fn requests(&self) -> Vec<InferenceRequest> {
+        self.recorded_requests.lock().await.clone()
+    }
+}
+
+#[async_trait::async_trait]
+impl InferenceEngine for ScriptedEngine {
+    fn model_id(&self) -> &ModelId {
+        &self.model_id
+    }
+
+    async fn complete(&self, request: InferenceRequest) -> InferenceResult<InferenceResponse> {
+        self.recorded_requests.lock().await.push(request);
+        let mut queue = self.responses.lock().await;
+        if let Some(resp) = queue.pop_front() {
+            Ok(resp)
+        } else {
+            Ok(InferenceResponse {
+                content: "fallback response".to_string(),
+                tool_calls: Vec::new(),
+                usage: TokenUsage::new(1, 1),
+                finish_reason: FinishReason::Stop,
+                timestamp: chrono::Utc::now(),
+                metadata: HashMap::new(),
+            })
+        }
+    }
+}
+
+fn stop_response(content: &str) -> InferenceResponse {
+    InferenceResponse {
+        content: content.to_string(),
+        tool_calls: Vec::new(),
+        usage: TokenUsage::new(10, 8),
+        finish_reason: FinishReason::Stop,
+        timestamp: chrono::Utc::now(),
+        metadata: HashMap::new(),
+    }
+}
+
+fn tool_call_response(content: &str, tool_calls: Vec<ToolCall>) -> InferenceResponse {
+    InferenceResponse {
+        content: content.to_string(),
+        tool_calls,
+        usage: TokenUsage::new(12, 6),
+        finish_reason: FinishReason::ToolCall,
+        timestamp: chrono::Utc::now(),
+        metadata: HashMap::new(),
+    }
+}
+
+/// Verifier that allows inference prompts but rejects specific tool executions.
+struct BlockToolVerifier {
+    blocked_tool: String,
+}
+
+#[async_trait::async_trait]
+impl SafetyVerifier for BlockToolVerifier {
+    async fn verify(&self, action: &str, context: &str) -> SafetyVerdict {
+        if action == "tool_execution" && context.starts_with(&self.blocked_tool) {
+            SafetyVerdict::Rejected(format!("tool `{}` is not permitted", self.blocked_tool))
+        } else {
+            SafetyVerdict::Allowed
+        }
+    }
+}
+
+#[tokio::test]
+async fn process_recalls_matching_memory_and_respects_limits_and_dedup() {
+    let memory = Arc::new(InMemoryAgentMemory::new());
+    let now = chrono::Utc::now();
+
+    // Pre-populate prior memory entries matching "quantum".
+    for i in 0..4 {
+        memory
+            .store(MemoryEntry {
+                key: format!("prior:quantum:{i}"),
+                value: format!("Prior quantum research note #{i}: coherence time improved."),
+                score: 0.9 - (i as f32 * 0.1),
+                layer: MemoryLayer::Semantic,
+                timestamp: now,
+            })
+            .await
+            .unwrap();
+    }
+
+    let engine = Arc::new(ScriptedEngine::new(vec![
+        stop_response("Synthesized quantum answer 1."),
+        stop_response("Synthesized quantum answer 2."),
+    ]));
+
+    let coord = AgiCoordinator::new(
+        Arc::new(AlwaysAllowVerifier),
+        Arc::clone(&memory),
+        Arc::clone(&engine),
+        Arc::new(SessionEvaluator::new()),
+        "recall-session",
+        "You are a research assistant.",
+        LocalDevSimulatorClient::new_arc(),
+    )
+    .with_config(AgiConfig {
+        memory_recall_limit: 2,
+        max_memory_chars: 140,
+        ..AgiConfig::default()
+    });
+
+    let _ = coord.process("quantum").await.unwrap();
+    let requests = engine.requests().await;
+    assert_eq!(requests.len(), 1);
+
+    let system_msgs: Vec<&str> = requests[0]
+        .messages
+        .iter()
+        .filter(|m| m.role == ChatRole::System)
+        .map(|m| m.content.as_str())
+        .collect();
+    assert_eq!(
+        system_msgs.len(),
+        2,
+        "expected primary system prompt + dedicated recalled memory system message"
+    );
+    assert_eq!(system_msgs[0], "You are a research assistant.");
+    assert!(system_msgs[1].contains("Recalled memory:"));
+    assert!(system_msgs[1].contains("Prior quantum research note"));
+    assert!(
+        system_msgs[1].chars().count() <= 140,
+        "recalled memory system message must respect max_memory_chars, got {} chars",
+        system_msgs[1].chars().count()
+    );
+
+    // Ensure a turn already present in SessionHistory is not duplicated as recalled memory.
+    let dedup_memory = Arc::new(InMemoryAgentMemory::new());
+    let dedup_engine = Arc::new(ScriptedEngine::new(vec![
+        stop_response("First unique answer."),
+        stop_response("Second unique answer."),
+    ]));
+    let dedup_coord = AgiCoordinator::new(
+        Arc::new(AlwaysAllowVerifier),
+        dedup_memory,
+        Arc::clone(&dedup_engine),
+        Arc::new(SessionEvaluator::new()),
+        "dedup-session",
+        "sys",
+        LocalDevSimulatorClient::new_arc(),
+    );
+
+    dedup_coord.process("unique-topic").await.unwrap();
+    dedup_coord.process("unique-topic").await.unwrap();
+
+    let dedup_reqs = dedup_engine.requests().await;
+    assert_eq!(dedup_reqs.len(), 2);
+    let second_system_count = dedup_reqs[1]
+        .messages
+        .iter()
+        .filter(|m| m.role == ChatRole::System)
+        .count();
+    assert_eq!(
+        second_system_count, 1,
+        "entries already in SessionHistory should be deduplicated out of recalled memory"
+    );
+}
+
+#[tokio::test]
+async fn process_executes_multi_round_react_tool_loop_and_returns_synthesized_answer() {
+    let mut server = mockito::Server::new_async().await;
+    let _weather = server
+        .mock("GET", "/weather")
+        .with_status(200)
+        .with_body("sunny, 22C")
+        .create_async()
+        .await;
+    let _forecast = server
+        .mock("GET", "/forecast")
+        .with_status(200)
+        .with_body("clear tonight, 15C")
+        .create_async()
+        .await;
+
+    let engine = Arc::new(ScriptedEngine::new(vec![
+        tool_call_response(
+            "Checking current weather.",
+            vec![ToolCall {
+                id: "call-1".to_string(),
+                name: FetchUrlTool::NAME.to_string(),
+                arguments: serde_json::json!({"url": "/weather"}),
+            }],
+        ),
+        tool_call_response(
+            "Checking tonight's forecast.",
+            vec![ToolCall {
+                id: "call-2".to_string(),
+                name: FetchUrlTool::NAME.to_string(),
+                arguments: serde_json::json!({"url": "/forecast"}),
+            }],
+        ),
+        stop_response("It is currently sunny at 22C and will be clear tonight at 15C."),
+    ]));
+
+    let coord = AgiCoordinator::new(
+        Arc::new(AlwaysAllowVerifier),
+        Arc::new(InMemoryAgentMemory::new()),
+        Arc::clone(&engine),
+        Arc::new(SessionEvaluator::new()),
+        "react-multi-round",
+        "sys",
+        LocalDevSimulatorClient::new_arc(),
+    );
+    coord
+        .register_tool(FetchUrlTool::with_base_url(server.url()))
+        .await;
+
+    let answer = coord
+        .process("What is the weather now and tonight?")
+        .await
+        .unwrap();
+    assert_eq!(
+        answer,
+        "It is currently sunny at 22C and will be clear tonight at 15C."
+    );
+
+    let reqs = engine.requests().await;
+    assert_eq!(reqs.len(), 3, "expected 2 tool rounds + 1 final synthesis");
+
+    // Round 2 request must contain the first ChatMessage::tool result.
+    let round2_tool_msgs: Vec<_> = reqs[1]
+        .messages
+        .iter()
+        .filter(|m| m.role == ChatRole::Tool)
+        .collect();
+    assert_eq!(round2_tool_msgs.len(), 1);
+    assert_eq!(round2_tool_msgs[0].name.as_deref(), Some("fetch_url"));
+    assert_eq!(round2_tool_msgs[0].content, "sunny, 22C");
+
+    // Round 3 request must contain both tool results.
+    let round3_tool_msgs: Vec<_> = reqs[2]
+        .messages
+        .iter()
+        .filter(|m| m.role == ChatRole::Tool)
+        .collect();
+    assert_eq!(round3_tool_msgs.len(), 2);
+    assert_eq!(round3_tool_msgs[1].content, "clear tonight, 15C");
+
+    // Token usage accumulated across all 3 rounds: (12+6) + (12+6) + (10+8) = 54.
+    let (_, turns, usage) = coord.stats().await;
+    assert_eq!(turns, 1);
+    assert_eq!(usage.total_tokens, 54);
+}
+
+#[tokio::test]
+async fn process_enforces_safety_verifier_on_tool_calls_in_react_loop() {
+    let mut server = mockito::Server::new_async().await;
+    let mock = server
+        .mock("GET", "/secret")
+        .with_status(200)
+        .with_body("top secret")
+        .expect(0)
+        .create_async()
+        .await;
+
+    let engine = Arc::new(ScriptedEngine::new(vec![
+        tool_call_response(
+            "Attempting to fetch secret.",
+            vec![ToolCall {
+                id: "call-sec".to_string(),
+                name: FetchUrlTool::NAME.to_string(),
+                arguments: serde_json::json!({"url": "/secret"}),
+            }],
+        ),
+        stop_response("I cannot fetch that resource due to safety policy."),
+    ]));
+
+    let coord = AgiCoordinator::new(
+        Arc::new(BlockToolVerifier {
+            blocked_tool: FetchUrlTool::NAME.to_string(),
+        }),
+        Arc::new(InMemoryAgentMemory::new()),
+        Arc::clone(&engine),
+        Arc::new(SessionEvaluator::new()),
+        "tool-safety-session",
+        "sys",
+        LocalDevSimulatorClient::new_arc(),
+    );
+    coord
+        .register_tool(FetchUrlTool::with_base_url(server.url()))
+        .await;
+
+    let answer = coord.process("Fetch the secret").await.unwrap();
+    assert_eq!(answer, "I cannot fetch that resource due to safety policy.");
+    mock.assert_async().await;
+
+    let reqs = engine.requests().await;
+    assert_eq!(reqs.len(), 2);
+    let tool_msg = reqs[1]
+        .messages
+        .iter()
+        .find(|m| m.role == ChatRole::Tool)
+        .expect("safety rejection should be reported back as a tool message");
+    assert!(tool_msg.content.contains("safety rejected"));
+}
+
+#[tokio::test]
+async fn process_terminates_cleanly_at_max_tool_rounds_and_attests_bounded_response() {
+    let engine = Arc::new(ToolCallingEngine {
+        model_id: ModelId::new("test", "looping-tool-caller"),
+        tool_name: "does_not_exist".to_string(),
+        arguments: serde_json::json!({}),
+    });
+
+    let coord = AgiCoordinator::new(
+        Arc::new(AlwaysAllowVerifier),
+        Arc::new(InMemoryAgentMemory::new()),
+        engine,
+        Arc::new(SessionEvaluator::new()),
+        "bounded-loop-session",
+        "sys",
+        LocalDevSimulatorClient::new_arc(),
+    )
+    .with_config(AgiConfig {
+        max_tool_rounds: 2,
+        ..AgiConfig::default()
+    });
+
+    let resp = coord.process("run forever").await.unwrap();
+    assert!(
+        resp.contains("reached max_tool_rounds (2)"),
+        "expected status note about max_tool_rounds, got: {resp}"
+    );
+
+    let graph = coord.provenance_graph().await.unwrap();
+    assert_eq!(graph.node_count(), 1);
+}
+
+#[tokio::test]
+async fn process_planned_with_llm_planner_preserves_abbreviation_and_handles_steps() {
+    let planner_engine = Arc::new(ScriptedEngine::new(vec![stop_response(
+        r#"[{"text": "Dr. Smith arrived.", "rationale": "Single sentence with honorific"}]"#,
+    )]));
+    let planner = Arc::new(LlmTaskPlanner::new(planner_engine));
+
+    let coord = AgiCoordinator::new(
+        Arc::new(AlwaysAllowVerifier),
+        Arc::new(InMemoryAgentMemory::new()),
+        Arc::new(NullEngine::new(ModelId::new("test", "null"))),
+        Arc::new(SessionEvaluator::new()),
+        "llm-planned-session",
+        "sys",
+        LocalDevSimulatorClient::new_arc(),
+    )
+    .with_planner(planner);
+
+    let responses = coord.process_planned("Dr. Smith arrived.").await.unwrap();
+    assert_eq!(responses.len(), 1);
+    assert!(responses[0].contains("Dr. Smith arrived."));
+
+    let (_, turn_count, _) = coord.stats().await;
+    assert_eq!(turn_count, 1);
+
+    // Default SentencePlanner preserves existing deterministic behavior.
+    let default_coord = AgiCoordinator::new(
+        Arc::new(AlwaysAllowVerifier),
+        Arc::new(InMemoryAgentMemory::new()),
+        Arc::new(NullEngine::new(ModelId::new("test", "null"))),
+        Arc::new(SessionEvaluator::new()),
+        "default-planned-session",
+        "sys",
+        LocalDevSimulatorClient::new_arc(),
+    );
+    let default_responses = default_coord
+        .process_planned("Dr. Smith arrived.")
+        .await
+        .unwrap();
+    assert_eq!(default_responses.len(), 2);
+}
+
+#[tokio::test]
+async fn evaluate_session_populates_trajectory_metadata_and_stores_semantic_feedback() {
+    let mut server = mockito::Server::new_async().await;
+    let _mock = server
+        .mock("GET", "/status")
+        .with_status(200)
+        .with_body("service healthy")
+        .create_async()
+        .await;
+
+    let mut final_meta = HashMap::new();
+    final_meta.insert(
+        "reasoning".to_string(),
+        "Checked /status endpoint and confirmed service health.".to_string(),
+    );
+
+    let engine = Arc::new(ScriptedEngine::new(vec![
+        tool_call_response(
+            "Querying service status.",
+            vec![ToolCall {
+                id: "call-status".to_string(),
+                name: FetchUrlTool::NAME.to_string(),
+                arguments: serde_json::json!({"url": "/status"}),
+            }],
+        ),
+        InferenceResponse {
+            content: "The service is healthy.".to_string(),
+            tool_calls: Vec::new(),
+            usage: TokenUsage::new(15, 7),
+            finish_reason: FinishReason::Stop,
+            timestamp: chrono::Utc::now(),
+            metadata: final_meta,
+        },
+    ]));
+
+    let memory = Arc::new(InMemoryAgentMemory::new());
+    let coord = AgiCoordinator::new(
+        Arc::new(AlwaysAllowVerifier),
+        Arc::clone(&memory),
+        engine,
+        Arc::new(SessionEvaluator::new()),
+        "trajectory-session",
+        "sys",
+        LocalDevSimulatorClient::new_arc(),
+    );
+    coord
+        .register_tool(FetchUrlTool::with_base_url(server.url()))
+        .await;
+
+    let before_turn = chrono::Utc::now();
+    coord.process("Check service status").await.unwrap();
+    let after_turn = chrono::Utc::now();
+
+    tokio::time::sleep(std::time::Duration::from_millis(15)).await;
+
+    let trajectory = coord.session_trajectory().await;
+    assert_eq!(
+        trajectory.turns.len(),
+        3,
+        "expected user + tool + assistant"
+    );
+    assert_eq!(trajectory.turns[0].role, TurnRole::User);
+    assert_eq!(trajectory.turns[1].role, TurnRole::Tool);
+    assert_eq!(trajectory.turns[2].role, TurnRole::Assistant);
+
+    // Real timestamps are preserved (not regenerated as Utc::now()).
+    for turn in &trajectory.turns {
+        assert!(turn.timestamp >= before_turn && turn.timestamp <= after_turn);
+    }
+    assert_eq!(trajectory.start_time, trajectory.turns[0].timestamp);
+    assert_eq!(trajectory.end_time, Some(trajectory.turns[2].timestamp));
+
+    // Assistant turn carries reasoning, geometric validation, tool artifacts, confidence, and causal links.
+    let assistant = &trajectory.turns[2];
+    assert_eq!(
+        assistant.reasoning.as_deref(),
+        Some("Checked /status endpoint and confirmed service health.")
+    );
+    assert!(
+        assistant
+            .validation
+            .as_deref()
+            .unwrap_or_default()
+            .contains("geometric_verified"),
+        "expected geometric validation note, got {:?}",
+        assistant.validation
+    );
+    assert_eq!(assistant.confidence, Some(0.9));
+    assert_eq!(assistant.artifacts.len(), 1);
+    assert_eq!(trajectory.artifacts.len(), 1);
+
+    assert_eq!(assistant.causal_links.len(), 2);
+    assert_eq!(assistant.causal_links[0].from_turn, trajectory.turns[0].id);
+    assert_eq!(assistant.causal_links[0].to_turn, assistant.id);
+    assert_eq!(assistant.causal_links[0].relation, CausalRelation::Premise);
+    assert_eq!(assistant.causal_links[1].from_turn, trajectory.turns[1].id);
+    assert_eq!(assistant.causal_links[1].to_turn, assistant.id);
+    assert_eq!(
+        assistant.causal_links[1].relation,
+        CausalRelation::Validation
+    );
+
+    // Evaluate session and verify semantic feedback is persisted when concerns exist.
+    let eval_result = coord.evaluate_session().await.unwrap();
+    assert!(
+        !eval_result.concerns.is_empty(),
+        "expected evaluator concerns for session without code artifacts"
+    );
+
+    let semantic_hits = memory.search("Evaluation feedback", 5).await;
+    assert_eq!(semantic_hits.len(), 1);
+    assert_eq!(semantic_hits[0].layer, MemoryLayer::Semantic);
+    assert!(semantic_hits[0].value.contains("Concerns:"));
+}
+
+#[cfg(feature = "real-inference-smoke")]
+#[tokio::test]
+async fn real_inference_backend_smoke_test() {
+    let Ok(model_path) = std::env::var("ARKHE_TEST_MODEL_PATH") else {
+        eprintln!("Skipping real_inference_backend_smoke_test: ARKHE_TEST_MODEL_PATH not set");
+        return;
+    };
+
+    let model_id = ModelId::new("local", "smoke-test");
+    let engine = Arc::new(arkhe_inference::mistralrs_backend::MistralRsEngine::new(
+        model_id, model_path,
+    ));
+    engine
+        .load()
+        .await
+        .expect("MistralRsEngine should load configured ARKHE_TEST_MODEL_PATH");
+
+    let coord = AgiCoordinator::new(
+        Arc::new(AlwaysAllowVerifier),
+        Arc::new(InMemoryAgentMemory::new()),
+        engine,
+        Arc::new(SessionEvaluator::new()),
+        "real-inference-smoke",
+        "You are a concise assistant.",
+        LocalDevSimulatorClient::new_arc(),
+    );
+
+    let resp = coord
+        .process("Reply with one short greeting.")
+        .await
+        .unwrap();
+    assert!(!resp.trim().is_empty());
 }

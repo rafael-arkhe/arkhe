@@ -291,13 +291,19 @@ function TrustRootProfilesBar({
               </Button>
             </>
           )}
-          <HiddenFileTrigger accept=".json,application/json" onChange={onFileChange}>
-            {({ open }) => (
-              <Button type="button" variant="secondary" onClick={open}>
-                {catalog.app.desktop.trustRootUi.importButton}
-              </Button>
-            )}
-          </HiddenFileTrigger>
+          <Button type="button" variant="secondary" onClick={() => importInputRef.current?.click()}>
+            {catalog.app.desktop.trustRootUi.importButton}
+          </Button>
+          <input
+            ref={importInputRef}
+            type="file"
+            accept=".json,application/json"
+            tabIndex={-1}
+            aria-hidden="true"
+            className="hidden"
+            aria-label={catalog.app.desktop.trustRootUi.importInputAriaLabel}
+            onChange={onFileChange}
+          />
           <Button type="button" variant="secondary" onClick={onExportProfile}>
             {catalog.app.desktop.trustRootUi.exportButton}
           </Button>

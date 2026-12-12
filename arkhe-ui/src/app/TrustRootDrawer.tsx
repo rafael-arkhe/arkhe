@@ -404,7 +404,11 @@ export function TrustRootDrawer({
         <div className="ovb-drawer__toolbar">
           <HiddenFileTrigger
             accept=".json,application/json"
-            inputTestId="trust-root-import-input"
+            tabIndex={-1}
+            aria-hidden="true"
+            className="hidden"
+            aria-label={drawerText.importInputAriaLabel}
+            data-testid="trust-root-import-input"
             onChange={onImportFileChange}
           >
             {({ open }) => (

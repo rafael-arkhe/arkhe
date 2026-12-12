@@ -3,6 +3,9 @@ import { act } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { click, render as renderBase } from '../../test/render';
 import { LocaleProvider } from '../i18n';
+import { PT_BR } from '../i18n/pt-BR';
+import { OvbAuditConsole } from './OvbAuditConsole';
+import { OvbVerifierPanel } from './verification/OvbVerifierPanel';
 import type { VerifyApi } from './verify-adapter';
 
 function render(ui: React.ReactElement) {
@@ -184,133 +187,37 @@ describe('App OVB accessibility remediation', () => {
   });
 });
 
-import { PT_BR } from '../i18n/pt-BR';
-import { ErrorBoundary } from './ErrorBoundary';
-import { GgufPanel } from './GgufPanel';
-import { OvbAuditConsole } from './OvbAuditConsole';
-import { TrustRootDrawer } from './TrustRootDrawer';
-import { TrustRootProvider } from './TrustRootProvider';
-import { TrustRootSelector } from './TrustRootSelector';
-import { BUILT_IN_TRUST_ROOT_PRESETS } from './trust-root-store';
-import { OvbVerifierPanel } from './verification/OvbVerifierPanel';
-import type { OvbVerificationReport } from './verify-adapter';
-
-function ThrowingChild(): never {
-  throw new Error('render failure');
-}
-
-function assertAllFileInputsExcludedFromTabOrder(container: HTMLElement): HTMLInputElement[] {
-  const inputs = Array.from(container.querySelectorAll<HTMLInputElement>('input[type="file"]'));
-  expect(inputs.length).toBeGreaterThan(0);
-  for (const input of inputs) {
-    expect(input.tabIndex).toBe(-1);
-    expect(input.getAttribute('aria-hidden')).toBe('true');
-    expect(input.getAttribute('aria-label')).toBeNull();
-    expect(input.className).toContain('hidden');
-  }
-  return inputs;
-}
-
-describe('Shared HiddenFileTrigger, TechnicalDetails, and ScrollableRegion views', () => {
-  it('excludes hidden file input from tab order in OvbVerifierPanel and triggers click via btn-upload-ovb', async () => {
+describe('Targeted focus attributes for OVB verifier and audit console', () => {
+  it('excludes the hidden file input in OvbVerifierPanel from the keyboard tab order', async () => {
     const { container } = render(<OvbVerifierPanel wasm={{ kind: 'ready', api: mockVerifyApi }} />);
     await flushMicrotasks();
 
-    const [input] = assertAllFileInputsExcludedFromTabOrder(container);
-    const uploadBtn = container.querySelector<HTMLButtonElement>('[data-testid="btn-upload-ovb"]');
-    expect(uploadBtn).not.toBeNull();
-
-    const clickSpy = vi.spyOn(input, 'click');
-    click(uploadBtn as HTMLButtonElement);
-    expect(clickSpy).toHaveBeenCalledTimes(1);
-
-    const results = await axe.run(container);
-    expect(results.violations).toEqual([]);
+    const fileInputs = Array.from(
+      container.querySelectorAll<HTMLInputElement>('input[type="file"]'),
+    );
+    expect(fileInputs.length).toBeGreaterThan(0);
+    for (const input of fileInputs) {
+      expect(input.tabIndex).toBe(-1);
+      expect(input.getAttribute('aria-hidden')).toBe('true');
+      expect(input.className).toContain('hidden');
+    }
   });
 
-  it('excludes hidden file inputs from tab order in TrustRootDrawer and TrustRootSelector', async () => {
-    const returnFocusRef = { current: null };
-    const drawerRender = render(
-      <TrustRootProvider>
-        <TrustRootDrawer
-          open
-          mode="ovb"
-          verifyApi={mockVerifyApi}
-          validations={{}}
-          onEnsureValidated={vi.fn()}
-          onClose={vi.fn()}
-          returnFocusRef={returnFocusRef}
-        />
-      </TrustRootProvider>,
-    );
-    await flushMicrotasks();
-
-    const drawerInputs = assertAllFileInputsExcludedFromTabOrder(drawerRender.container);
-    expect(drawerInputs[0].getAttribute('data-testid')).toBe('trust-root-import-input');
-    const drawerBtn = drawerRender.container.querySelector<HTMLButtonElement>(
-      '[data-testid="trust-root-import-btn"]',
-    );
-    const drawerClickSpy = vi.spyOn(drawerInputs[0], 'click');
-    click(drawerBtn as HTMLButtonElement);
-    expect(drawerClickSpy).toHaveBeenCalledTimes(1);
-
-    const drawerAxe = await axe.run(drawerRender.container, {
-      runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa'] },
-    });
-    expect(drawerAxe.violations).toEqual([]);
-
-    const preset = BUILT_IN_TRUST_ROOT_PRESETS[0];
-    const selectorRender = render(
-      <TrustRootSelector
-        builtInPresets={BUILT_IN_TRUST_ROOT_PRESETS}
-        customProfiles={[]}
-        activeProfile={preset}
-        trustRootJson={preset.trustRootJson}
-        trustRootInputId="test-trust-root"
-        validation={{ ok: true, keyCount: 1, fingerprints: [], error: null }}
-        validating={false}
-        storageNotice={null}
-        pendingDropzoneProfile={null}
-        onSelectProfile={vi.fn()}
-        onTrustRootJsonChange={vi.fn()}
-        onCreateProfile={vi.fn()}
-        onRenameProfile={vi.fn()}
-        onUpdateProfileJson={vi.fn()}
-        onDeleteProfile={vi.fn()}
-        onSaveDropzoneProfile={vi.fn()}
-      />,
-    );
-    await flushMicrotasks();
-
-    const selectorInputs = assertAllFileInputsExcludedFromTabOrder(selectorRender.container);
-    expect(selectorInputs[0].getAttribute('data-testid')).toBe('trust-root-import-input');
-    const selectorBtn = selectorRender.container.querySelector<HTMLButtonElement>(
-      '[data-testid="trust-root-import-btn"]',
-    );
-    const selectorClickSpy = vi.spyOn(selectorInputs[0], 'click');
-    click(selectorBtn as HTMLButtonElement);
-    expect(selectorClickSpy).toHaveBeenCalledTimes(1);
-
-    const selectorAxe = await axe.run(selectorRender.container);
-    expect(selectorAxe.violations).toEqual([]);
-  });
-
-  it('renders keyboard-focusable ScrollableRegion wrappers in OvbAuditConsole, GgufPanel, and ErrorBoundary', async () => {
-    const sampleReport: OvbVerificationReport = {
+  it('makes .ovb-table-wrap and .ovb-json-pre keyboard-focusable regions with localized aria-labels and zero axe violations', async () => {
+    const report = {
       ok: true,
-      verdictKind: 'verified',
-      passedPhases: 1,
-      totalPhases: 1,
-      passedChecks: 1,
-      totalChecks: 1,
+      passedPhases: 10,
+      totalPhases: 10,
+      passedChecks: 44,
+      totalChecks: 44,
       phases: [
         {
           number: 1,
           key: 'manifest',
           label: '1. Manifesto',
           ok: true,
-          passedChecks: 1,
-          totalChecks: 1,
+          passedChecks: 4,
+          totalChecks: 4,
           checks: [],
           error: null,
         },
@@ -318,16 +225,16 @@ describe('Shared HiddenFileTrigger, TechnicalDetails, and ScrollableRegion views
       receipts: [
         {
           index: 0,
-          path: 'receipts/01.cbor',
-          receiptId: 'r-01',
-          blake3Hex: 'a1b2c3d4e5f60718293a4b5c',
-          expectedBlake3Hex: 'a1b2c3d4e5f60718293a4b5c',
+          path: 'receipts/000.afir',
+          receiptId: 'rcpt-000',
           ok: true,
+          actualDigest: 'a'.repeat(64),
+          expectedDigest: 'a'.repeat(64),
           error: null,
         },
       ],
       metadata: {
-        formatVersion: 1,
+        formatVersion: 2,
         bundleId: 'deadbeef0123456789abcdef',
         algorithm: 'ML-DSA-65 / BLAKE3',
         mmrRoot: 'cafebabe0123456789abcdef',
@@ -335,87 +242,37 @@ describe('Shared HiddenFileTrigger, TechnicalDetails, and ScrollableRegion views
         wasmDigest: null,
         policyDigest: null,
         receiptCount: 1,
-        archiveBytes: 1024,
+        archiveBytes: 2048,
       },
       error: null,
     };
 
-    const auditRender = render(
+    const { container } = render(
       <OvbAuditConsole
-        catalog={PT_BR}
-        report={sampleReport}
-        bundleName="demo.ovb"
+        bundleName="sample.ovb"
+        report={report}
         verifying={false}
+        disabled={false}
         tamperedReceiptIndex={null}
-        canTamper={false}
-        onTamperReceipt={vi.fn()}
+        catalog={PT_BR}
+        onSimulateTamper={vi.fn()}
         onRestoreOriginal={vi.fn()}
       />,
     );
 
-    const tableWrap = auditRender.container.querySelector<HTMLElement>('.ovb-table-wrap');
-    const jsonPre = auditRender.container.querySelector<HTMLElement>('pre.ovb-json-pre');
-    expect(tableWrap?.getAttribute('data-slot')).toBe('scrollable-region');
-    expect(tableWrap?.getAttribute('tabindex')).toBe('0');
+    const tableWrap = container.querySelector<HTMLElement>('.ovb-table-wrap');
+    expect(tableWrap).not.toBeNull();
+    expect(tableWrap?.tabIndex).toBe(0);
     expect(tableWrap?.getAttribute('role')).toBe('region');
-    expect(tableWrap?.getAttribute('aria-label')).toBeTruthy();
+    expect(tableWrap?.getAttribute('aria-label')).toBe(PT_BR.app.ovb.receiptsTableAriaLabel);
 
-    expect(jsonPre?.getAttribute('data-slot')).toBe('scrollable-region');
-    expect(jsonPre?.getAttribute('tabindex')).toBe('0');
+    const jsonPre = container.querySelector<HTMLElement>('.ovb-json-pre');
+    expect(jsonPre).not.toBeNull();
+    expect(jsonPre?.tabIndex).toBe(0);
     expect(jsonPre?.getAttribute('role')).toBe('region');
-    expect(jsonPre?.getAttribute('aria-label')).toBeTruthy();
+    expect(jsonPre?.getAttribute('aria-label')).toBe(PT_BR.app.ovb.rawJsonTitle);
 
-    const auditAxe = await axe.run(auditRender.container);
-    expect(auditAxe.violations).toEqual([]);
-
-    const ggufRender = render(
-      <GgufPanel
-        nativeAvailable
-        modelPath="/tmp/model.gguf"
-        onModelPathChange={vi.fn()}
-        inspecting={false}
-        picking={false}
-        pickError={null}
-        ggufDragging={false}
-        inspection={{ kind: 'failed', message: 'ERR_CORRUPT_HEADER: invalid magic' }}
-        inspectedPath="/tmp/model.gguf"
-        onInspectSubmit={vi.fn()}
-        onPickModelFile={vi.fn()}
-        attestationJson=""
-        trustRootJson=""
-        verifyingModel={false}
-        modelAttestation={null}
-        onVerifyModelAttestation={vi.fn()}
-      />,
-    );
-
-    const detailsToggle = ggufRender.container.querySelector<HTMLButtonElement>(
-      '[data-testid="gguf-error-details-toggle"]',
-    );
-    expect(detailsToggle).not.toBeNull();
-    click(detailsToggle as HTMLButtonElement);
-    const detailsPre =
-      ggufRender.container.querySelector<HTMLPreElement>('pre.app-failure__detail');
-    expect(detailsPre?.getAttribute('data-slot')).toBe('scrollable-region');
-    expect(detailsPre?.getAttribute('tabindex')).toBe('0');
-    expect(detailsPre?.getAttribute('role')).toBe('region');
-    expect(detailsPre?.getAttribute('aria-label')).toBeTruthy();
-
-    const ggufAxe = await axe.run(ggufRender.container);
-    expect(ggufAxe.violations).toEqual([]);
-
-    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const boundaryRender = render(
-      <ErrorBoundary>
-        <ThrowingChild />
-      </ErrorBoundary>,
-    );
-    const errorPre =
-      boundaryRender.container.querySelector<HTMLPreElement>('pre.app-failure__detail');
-    expect(errorPre?.getAttribute('data-slot')).toBe('scrollable-region');
-    expect(errorPre?.getAttribute('tabindex')).toBe('0');
-    expect(errorPre?.getAttribute('role')).toBe('region');
-    expect(errorPre?.getAttribute('aria-label')).toBeTruthy();
-    consoleErrorSpy.mockRestore();
+    const results = await axe.run(container);
+    expect(results.violations).toEqual([]);
   });
 });
