@@ -113,6 +113,84 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Block axiom, sorry, and admit outside comments
+        env:
+          PACKAGE_PATH: ${{ matrix.path }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os
+          import pathlib
+          import re
+          import sys
+
+          def strip_lean_comments_and_strings(src: str) -> str:
+              out = []
+              i = 0
+              n = len(src)
+              block_depth = 0
+              in_string = False
+              while i < n:
+                  if in_string:
+                      if src[i] == "\\" and i + 1 < n:
+                          i += 2
+                          continue
+                      if src[i] == '"':
+                          in_string = False
+                          out.append(" ")
+                      i += 1
+                      continue
+                  if block_depth > 0:
+                      if src[i:i+2] == "/-":
+                          block_depth += 1
+                          i += 2
+                          continue
+                      if src[i:i+2] == "-/":
+                          block_depth -= 1
+                          i += 2
+                          continue
+                      if src[i] == "\n":
+                          out.append("\n")
+                      i += 1
+                      continue
+                  if src[i:i+2] == "--":
+                      while i < n and src[i] != "\n":
+                          i += 1
+                      continue
+                  if src[i:i+2] == "/-":
+                      block_depth = 1
+                      i += 2
+                      continue
+                  if src[i] == '"':
+                      in_string = True
+                      out.append(" ")
+                      i += 1
+                      continue
+                  out.append(src[i])
+                  i += 1
+              return "".join(out)
+
+          pkg = os.environ.get("PACKAGE_PATH", ".")
+          forbidden = re.compile(r"\b(axiom|sorry|admit)\b")
+          failures = []
+          root = pathlib.Path(".")
+          for path in sorted(root.rglob("*.lean")):
+              if ".lake" in path.parts:
+                  continue
+              cleaned = strip_lean_comments_and_strings(path.read_text(encoding="utf-8"))
+              for lineno, line in enumerate(cleaned.splitlines(), start=1):
+                  m = forbidden.search(line)
+                  if m:
+                      failures.append(f"{pkg}/{path}:{lineno}: forbidden keyword '{m.group(1)}'")
+
+          if failures:
+              print(f"ERROR: Forbidden Lean keywords detected in {pkg}:")
+              for item in failures:
+                  print(f"  {item}")
+              sys.exit(1)
+          print(f"OK: Zero axiom, sorry, or admit declarations in {pkg}.")
+          PY
+
       - name: Install elan
         run: |
           set -euo pipefail
