@@ -27,19 +27,19 @@ const PHI_ARC_LENGTH = Math.PI * 84; // semicircle radius = 84 in viewBox 0 0 24
 // técnicos (TemporalChain, TLSNotary, etc.) permanecem sem etiqueta.
 const CATEDRAL_INVARIANTS = [
     ['Ghost-1',       'Integridade de substrato',    'manifest.sha3 bate com hashes'],
-    ['Ghost-2',       'Selo de manifesto',           'container sealed'],
-    ['Ghost-3',       'Verificação cross-substrate', 'dependências resolvem'],
+    ['Ghost-2',       'Selo de manifesto',           [{ text: 'container sealed', lang: 'en' }]],
+    ['Ghost-3',       ['Verificação ', { text: 'cross-substrate', lang: 'en' }], 'dependências resolvem'],
     ['Loopseal-1',    'Âncora TemporalChain',        'toda ação ancorada'],
-    ['Loopseal-2',    'Imutabilidade do proof log',  'append-only, tamper-evident'],
-    ['Loopseal-3',    'Audit trail completo',        'rastro integral'],
+    ['Loopseal-2',    ['Imutabilidade do ', { text: 'proof log', lang: 'en' }], [{ text: 'append-only, tamper-evident', lang: 'en' }]],
+    ['Loopseal-3',    [{ text: 'Audit trail', lang: 'en' }, ' completo'], 'rastro integral'],
     ['Gap-1',         'Bound Φ_C',                   '0.577350 < Φ ≤ 0.999900'],
-    ['Gap-2',         'Entropy budget',              'entropia criptográfica'],
+    ['Gap-2',         [{ text: 'Entropy budget', lang: 'en' }], 'entropia criptográfica'],
     ['Gap-3',         'Consistência dimensional',    'invariantes × pesos'],
     ['Runtime-1',     'Isolamento de container',     'runtime isolado'],
     ['Runtime-2',     'Integridade venv',            '/arkhe/venv isolado'],
     ['Runtime-3',     'Healthcheck',                 'passa a cada 60s'],
     ['Ethics-1',      'Alinhamento 227-F',           'constitucional'],
-    ['Ethics-2',      'Data minimization',           'só o necessário'],
+    ['Ethics-2',      [{ text: 'Data minimization', lang: 'en' }], 'só o necessário'],
     ['Simplicity-1',  'Complexidade ciclomática',    'abaixo do limiar'],
     ['Simplicity-2',  'Superfície de dependências',  'árvore mínima auditada'],
     ['Correlation-1', 'Referências cruzadas',        'verificadas'],
@@ -163,13 +163,34 @@ function renderPhiGauge(phi) {
     }
 }
 
+function buildInvariantDescSegments(inv) {
+    const segments = [];
+    if (Array.isArray(inv[1])) {
+        for (let i = 0; i < inv[1].length; i++) segments.push(inv[1][i]);
+    } else {
+        segments.push(inv[1]);
+    }
+    segments.push(' — ');
+    if (Array.isArray(inv[2])) {
+        for (let i = 0; i < inv[2].length; i++) segments.push(inv[2][i]);
+    } else {
+        segments.push(inv[2]);
+    }
+    return segments;
+}
+
 // ─── Camada dos 19 invariantes em CSS Grid nativo ───────────────────────────
 function renderInvariantsGrid() {
     const gridEl = document.getElementById('invariants-grid');
-    if (!gridEl) return;
-
     const invCount = CATEDRAL_INVARIANTS.length;
     let okCount = 0;
+
+    if (!gridEl) {
+        for (let i = 0; i < invCount; i++) {
+            if (state.invariantes[CATEDRAL_INVARIANTS[i][0]] !== false) okCount++;
+        }
+        return { okCount: okCount, invCount: invCount };
+    }
 
     if (gridEl.childElementCount !== invCount) {
         gridEl.textContent = '';
@@ -177,9 +198,11 @@ function renderInvariantsGrid() {
             const ok = state.invariantes[inv[0]] !== false;
             if (ok) okCount++;
 
+            const descSegments = buildInvariantDescSegments(inv);
+
             const li = document.createElement('li');
             li.className = 'invariant-item' + (ok ? '' : ' is-bad');
-            li.title = inv[1] + ' — ' + inv[2];
+            li.title = segmentsToText(descSegments);
 
             const nameWrap = document.createElement('span');
             nameWrap.className = 'invariant-name-wrap';
@@ -194,11 +217,16 @@ function renderInvariantsGrid() {
             name.textContent = inv[0];
             nameWrap.appendChild(name);
 
+            const desc = document.createElement('span');
+            desc.className = 'arkhe-a11y-sr-only';
+            renderLangSegments(desc, [' ('].concat(descSegments, [') ']));
+
             const badge = document.createElement('span');
             badge.className = 'invariant-status ' + (ok ? 'is-ok' : 'is-bad');
             renderLangSegments(badge, ok ? [{ text: 'PASS', lang: 'en' }] : ['VIOLADO']);
 
             li.appendChild(nameWrap);
+            li.appendChild(desc);
             li.appendChild(badge);
             gridEl.appendChild(li);
         });
@@ -338,6 +366,8 @@ function _clampPhi(val, min, max) {
     return Math.max(min, Math.min(max, val));
 }
 
+let _initializingCatedralA11yController = false;
+
 function initCatedralA11yController() {
     if (window.catedralA11yController) {
         return window.catedralA11yController;
@@ -406,14 +436,18 @@ function updateCatedralState(options) {
     }
 
     const ctrl = window.catedralA11yController || initCatedralA11yController();
-    const isPaused = Boolean(ctrl && typeof ctrl.isPaused === 'function' && ctrl.isPaused());
-    const intervalMs = ctrl && typeof ctrl.getIntervalMs === 'function' ? ctrl.getIntervalMs() : 1000;
+    const isPaused = typeof opts.paused === 'boolean'
+        ? opts.paused
+        : Boolean(ctrl && typeof ctrl.isPaused === 'function' && ctrl.isPaused());
+    const intervalMs = typeof opts.intervalMs === 'number'
+        ? opts.intervalMs
+        : (ctrl && typeof ctrl.getIntervalMs === 'function' ? ctrl.getIntervalMs() : 1000);
     const isInitial = !state._catedral.chain;
     const isManual = Boolean(opts.manualRefresh || state._catedral.pendingManualTick);
     state._catedral.pendingManualTick = false;
 
     const now = Date.now();
-    const dueForTick = !isPaused && (now - (state._catedral.lastTickAt || 0) >= intervalMs);
+    const dueForTick = !isPaused && (Boolean(opts.fromPoll) || (now - (state._catedral.lastTickAt || 0) >= intervalMs));
     const shouldMutateTelemetry = isManual || dueForTick;
 
     // Φ_C com leve ruído na banda constitucional (jitter < 10%, faixa operacional)
