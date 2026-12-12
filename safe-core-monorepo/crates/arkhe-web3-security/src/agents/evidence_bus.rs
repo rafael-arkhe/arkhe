@@ -6,8 +6,7 @@
 use std::sync::Arc;
 
 use arkhe_evidence::{
-    spawn_ephemeral_isolated_client, EvidenceClientError, EvidentialClient, EvidentialReceipt,
-    FailClosedClient,
+    EvidenceClientError, EvidentialClient, EvidentialReceipt, UnixEvidentialClient,
 };
 use serde::Serialize;
 
@@ -31,10 +30,10 @@ impl Default for EvidenceBus {
 }
 
 impl EvidenceBus {
+    /// Connects to the external `arkhe-evidential-daemon` configured via
+    /// `ARKHE_EVIDENTIAL_SOCKET` in fail-closed mode.
     pub fn new() -> Self {
-        let client = spawn_ephemeral_isolated_client()
-            .unwrap_or_else(|e| Arc::new(FailClosedClient::new(e.to_string())));
-        Self::with_client(client)
+        Self::with_client(UnixEvidentialClient::from_env())
     }
 
     pub fn with_client(client: Arc<dyn EvidentialClient>) -> Self {
@@ -47,7 +46,10 @@ impl EvidenceBus {
     /// Appends `evidence` to the isolated evidential daemon in fail-closed mode.
     /// If the daemon is unreachable or rejects the write, returns `Err` without
     /// caching the unlogged verdict.
-    pub async fn store(&self, evidence: AuditEvidence) -> Result<EvidentialReceipt, EvidenceClientError> {
+    pub async fn store(
+        &self,
+        evidence: AuditEvidence,
+    ) -> Result<EvidentialReceipt, EvidenceClientError> {
         let payload = serde_json::to_vec(&evidence)
             .map_err(|e| EvidenceClientError::Serialization(e.to_string()))?;
         let ts = chrono::Utc::now().timestamp() as u64;
@@ -71,12 +73,14 @@ mod tests {
 
     #[tokio::test]
     async fn stores_and_returns_evidence_in_order() {
-        let bus = EvidenceBus::new();
+        let client = arkhe_evidence::spawn_ephemeral_isolated_client().expect("ephemeral client");
+        let bus = EvidenceBus::with_client(client);
         bus.store(AuditEvidence {
             invariant_id: "FI-W03",
             verdict: InvariantVerdict::Holds,
         })
-        .await;
+        .await
+        .unwrap();
         bus.store(AuditEvidence {
             invariant_id: "FI-W04",
             verdict: InvariantVerdict::violated("reentrant call detected"),
@@ -93,9 +97,14 @@ mod tests {
 
     #[tokio::test]
     async fn fails_closed_when_evidential_client_is_unavailable() {
-        let bus = EvidenceBus::with_client(Arc::new(FailClosedClient::new("daemon down")));
+        let bus = EvidenceBus::with_client(Arc::new(arkhe_evidence::FailClosedClient::new(
+            "daemon down",
+        )));
         let res = bus
-            .store(AuditEvidence { invariant_id: "FI-W03", verdict: InvariantVerdict::Holds })
+            .store(AuditEvidence {
+                invariant_id: "FI-W03",
+                verdict: InvariantVerdict::Holds,
+            })
             .await;
         assert!(res.is_err());
         assert!(bus.all().await.is_empty());

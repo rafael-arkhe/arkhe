@@ -186,9 +186,11 @@ static int arpa_rpc(ARPAState *state, const char *body, char **out) {
 
 #else /* ARPA_UNIT_TEST (fake determinístico, 0 rede) */
 
+static const char *g_arpa_fake_log_override = NULL;
+
 static int arpa_rpc(ARPAState *state, const char *body, char **out) {
     (void)state; (void)body;
-    *out = (char *)ARPA_FAKE_LOG; /* estática — não liberar */
+    *out = (char *)(g_arpa_fake_log_override ? g_arpa_fake_log_override : ARPA_FAKE_LOG); /* estática — não liberar */
     return 1;
 }
 
@@ -207,6 +209,21 @@ static void arpa_build_getlogs_body(char *buf, size_t cap, const char *consumer,
         consumer ? consumer : "",
         ARPA_FULFILLED_TOPIC0,
         request_topic ? request_topic : "");
+}
+
+static int arpa_parse_randomness_log(ARPAState *state, const char *resp) {
+    if (!state || !resp) return 0;
+    /* extrai "data":"0x<64hex>[timestamp 64hex]" — bytes 0..31 = randomness */
+    char data[600];
+    state->has_randomness = false;
+    if (json_scan_string(resp, "data", data, sizeof(data))) {
+        size_t n = arpa_hex_to_bytes(data, 32, state->randomness, sizeof(state->randomness));
+        state->has_randomness = (n == 32) && arpa_bytes_nonzero(state->randomness);
+        if (!state->has_randomness) {
+            memset(state->randomness, 0, sizeof(state->randomness));
+        }
+    }
+    return state->has_randomness ? 1 : 0;
 }
 
 int arpa_poll_randomness(ARPAState *state, const char *request_id_hex) {
@@ -237,7 +254,7 @@ int arpa_poll_randomness(ARPAState *state, const char *request_id_hex) {
 #ifdef ARPA_REAL_API
     if (resp) free(resp);
 #endif
-    return state->has_randomness;
+    return state->has_randomness ? 1 : 0;
 }
 
 /* ==========================================================================

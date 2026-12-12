@@ -234,6 +234,12 @@ LikelihoodResult Likelihood_Analyze(const LikelihoodEvent *ev, uint32_t n,
     res.significance_local = norm_ppf(1.0 - res.p_value_local);
 
     res.p_global = look_elsewhere_toy(ev, n, phi_c, res.chi2, toy_seed, LIK_LEE_TOYS);
+    if (res.p_global < res.p_value_local) {
+        res.p_global = res.p_value_local;
+    }
+    if (res.p_global > 1.0) {
+        res.p_global = 1.0;
+    }
     res.significance_global = norm_ppf(1.0 - res.p_global);
 
     /* Convenção HEP: sem excesso (p>0.5) → significância reportada = 0σ. */
@@ -319,10 +325,27 @@ int main(void) {
     LikelihoodResult r2 = Likelihood_Analyze(ev, n, 0.85, 0xCACA);
     assert(memcmp(&r_sig, &r2, sizeof(LikelihoodResult)) == 0);
 
-    /* 4. Seed diferente -> toy MC diferente (mas p_global continua no domínio). */
-    LikelihoodResult r3 = Likelihood_Analyze(ev, n, 0.85, 0xF00D);
-    assert(r3.p_global >= 1.0 / (double)(LIK_LEE_TOYS + 1));
-    assert(r3.p_global >= r3.p_value_local - 1e-12);
+    /* 4. Seed diferente -> toy MC diferente (e p_global >= p_value_local em todas as seeds). */
+    const uint64_t seeds[] = { 0x1ULL, 0x42ULL, 0xCACAULL, 0xF00DULL, 0xDEADULL, 0xBEEFULL, 0x12345678ULL };
+    for (size_t s = 0; s < sizeof(seeds) / sizeof(seeds[0]); s++) {
+        LikelihoodResult rs = Likelihood_Analyze(ev, n, 0.85, seeds[s]);
+        assert(rs.p_global >= 1.0 / (double)(LIK_LEE_TOYS + 1));
+        assert(rs.p_global >= rs.p_value_local);
+        assert(rs.p_global <= 1.0);
+        assert(rs.significance_global <= rs.significance_local + 1e-9);
+    }
+
+    /* 4b. Sinal fraco (1 candidato NR): p_local moderado; clamp garante p_global >= p_local. */
+    LikelihoodEvent ev_weak[LIK_MAX_EVENTS];
+    uint32_t n_weak = 0;
+    fill_dataset(ev_weak, &n_weak, false);
+    ev_weak[0].log10_S2c = NR_LOG10S2_MEAN0 + NR_S1_GAIN * ev_weak[0].S1c;
+    for (size_t s = 0; s < sizeof(seeds) / sizeof(seeds[0]); s++) {
+        LikelihoodResult rw = Likelihood_Analyze(ev_weak, n_weak, 0.85, seeds[s]);
+        assert(rw.p_global >= rw.p_value_local);
+        assert(rw.p_global <= 1.0);
+        assert(rw.significance_global <= rw.significance_local + 1e-9);
+    }
 
     /* 5. Guardas: entrada vazia não quebra nada. */
     LikelihoodResult r_empty = Likelihood_Analyze(NULL, 0, 0.85, 0);
