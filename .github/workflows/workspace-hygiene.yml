@@ -16,6 +16,7 @@ on:
       - ".github/workflows/workspace-hygiene.yml"
       - ".github/workspace-hygiene-expected.txt"
       - "tools/scripts/check_workspace_hygiene.py"
+      - "tools/scripts/check_workflow_hygiene.py"
       - "**/.github/workflows/**"
   pull_request:
     paths:
@@ -24,6 +25,7 @@ on:
       - ".github/workflows/workspace-hygiene.yml"
       - ".github/workspace-hygiene-expected.txt"
       - "tools/scripts/check_workspace_hygiene.py"
+      - "tools/scripts/check_workflow_hygiene.py"
       - "**/.github/workflows/**"
   workflow_dispatch:
 
@@ -46,3 +48,6 @@ jobs:
       - name: Workspace hygiene checker
         run: |
           python3 tools/scripts/check_workspace_hygiene.py
+      - name: Workflow hygiene unit tests
+        run: |
+          python3 -m unittest discover -s tools/scripts/tests -p 'test_check_workflow_hygiene.py' -v
