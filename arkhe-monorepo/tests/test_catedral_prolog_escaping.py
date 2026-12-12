@@ -1,22 +1,21 @@
 #!/usr/bin/env python3
-"""Regression tests for Prolog atom escaping across Catedral OS orchestrators (v145, v98, v87)."""
+"""Regression tests for Prolog atom escaping across Catedral OS profiles (v145, v98, v87)."""
 
 import http.server
-import importlib.util
 import json
 import os
-import sys
 import tempfile
 import threading
 import time
-import types
 import unittest
 import urllib.error
 import urllib.request
-from pathlib import Path
+
+from catedral_os.orchestration import cathedral_orchestrator as co
+from catedral_os.persistence import WormGraph
+from catedral_os.validation import _escape_prolog_atom
 
 
-MONOREPO_DIR = Path(__file__).resolve().parent.parent
 INERT_INJECTION_INPUT = "marker\\', _O, _S), Output=injected_marker, Status=ok %"
 DOUBLE_BACKSLASH_INPUT = "marker\\\\', _O, _S), Output=injected_marker, Status=ok %"
 
@@ -68,83 +67,6 @@ def scan_first_single_quoted_atom(query: str, prefix: str = "think('"):
     raise AssertionError(f"Unterminated single-quoted atom in query: {query!r}")
 
 
-def _stub_v145_optional_deps():
-    """Return temporary module stubs for v145 substrates when numpy is absent."""
-    stubs = {}
-
-    class _Dummy:
-        def __init__(self, *args, **kwargs):
-            pass
-
-        def start(self):
-            pass
-
-        def shutdown(self):
-            pass
-
-    substrate_specs = {
-        "substrate_229_dynamics": {"DynamicsEngine": _Dummy},
-        "substrate_230_fractal": {
-            "render_fractal": lambda *a, **kw: None,
-            "image_entropy": lambda *a, **kw: 0.0,
-            "fractal_summary": lambda *a, **kw: {},
-        },
-        "substrate_237_plasma": {"PlasmaRailgunSimulator": _Dummy},
-        "substrate_238_plx": {"PLXSimulator": _Dummy},
-        "substrate_239_magnet": {"KiloteslaMagnet": _Dummy},
-        "substrate_244_qec": {"QuantumErrorCorrection": _Dummy},
-        "substrate_245_wnbn": {"WNBNClient": _Dummy, "WNBNConfig": _Dummy},
-    }
-    for mod_name, attrs in substrate_specs.items():
-        mod = types.ModuleType(mod_name)
-        for k, v in attrs.items():
-            setattr(mod, k, v)
-        stubs[mod_name] = mod
-    return stubs
-
-
-def load_orchestrator_module(version_dir: str):
-    """Load a specific Catedral orchestrator module in isolation."""
-    mod_dir = MONOREPO_DIR / version_dir
-    file_path = mod_dir / "cathedral_orchestrator.py"
-    module_name = f"cathedral_orchestrator_{version_dir}"
-
-    if module_name in sys.modules:
-        return sys.modules[module_name]
-
-    has_numpy = importlib.util.find_spec("numpy") is not None
-    saved_modules = {}
-    added_stubs = []
-
-    sys.path.insert(0, str(mod_dir))
-    try:
-        # Clear colliding sibling modules (e.g., network_orchestrator) between versions
-        for sibling in ("network_orchestrator", "esim_profile"):
-            if sibling in sys.modules:
-                saved_modules[sibling] = sys.modules.pop(sibling)
-
-        if version_dir == "catedral_os_v145" and not has_numpy:
-            for stub_name, stub_mod in _stub_v145_optional_deps().items():
-                if stub_name in sys.modules:
-                    saved_modules[stub_name] = sys.modules[stub_name]
-                sys.modules[stub_name] = stub_mod
-                added_stubs.append(stub_name)
-
-        spec = importlib.util.spec_from_file_location(module_name, str(file_path))
-        mod = importlib.util.module_from_spec(spec)
-        sys.modules[module_name] = mod
-        spec.loader.exec_module(mod)
-        return mod
-    finally:
-        if sys.path and sys.path[0] == str(mod_dir):
-            sys.path.pop(0)
-        for stub_name in added_stubs:
-            if stub_name not in saved_modules:
-                sys.modules.pop(stub_name, None)
-        for name, orig in saved_modules.items():
-            sys.modules[name] = orig
-
-
 def _http_post_json(port: int, path: str, payload, token: str = None):
     url = f"http://127.0.0.1:{port}{path}"
     body = json.dumps(payload).encode("utf-8")
@@ -159,29 +81,25 @@ def _http_post_json(port: int, path: str, payload, token: str = None):
         return err.code, json.loads(err.read().decode("utf-8"))
 
 
-class TestCatedralPrologAtomEscaping(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.mods = {
-            "v145": load_orchestrator_module("catedral_os_v145"),
-            "v98": load_orchestrator_module("catedral_os_v98"),
-            "v87": load_orchestrator_module("catedral_os_v87"),
-        }
+PROFILE_CLASSES = {
+    "v145": (co.CathedralV145Core, co.CathedralV145Handler),
+    "v98": (co.CathedralV98Core, co.CathedralV98Handler),
+    "v87": (co.CathedralV87Core, co.CathedralV87Handler),
+}
 
+
+class TestCatedralPrologAtomEscaping(unittest.TestCase):
     def _make_core(self, version: str, mock_prolog: MockProlog):
-        mod = self.mods[version]
+        core_cls, _ = PROFILE_CLASSES[version]
         if version == "v145":
-            # Avoid writing wormgraph.jsonl into the working tree
-            orig_cwd = os.getcwd()
             tmpdir = tempfile.TemporaryDirectory()
             self.addCleanup(tmpdir.cleanup)
-            os.chdir(tmpdir.name)
-            try:
-                core = mod.CathedralCore(prolog_file="nonexistent.pl")
-            finally:
-                os.chdir(orig_cwd)
+            core = core_cls(
+                prolog_file="nonexistent.pl",
+                wormgraph_file=os.path.join(tmpdir.name, "wormgraph.jsonl"),
+            )
         else:
-            core = mod.CathedralCore(prolog_file="nonexistent.pl")
+            core = core_cls(prolog_file="nonexistent.pl")
         core.prolog = mock_prolog
         return core
 
@@ -197,17 +115,15 @@ class TestCatedralPrologAtomEscaping(unittest.TestCase):
             ("\\\\\\", "\\\\\\\\\\\\"),
             ("line1\nline2\r\t", "line1\\nline2\\r\\t"),
         ]
-        for version, mod in self.mods.items():
-            with self.subTest(version=version):
-                for raw, expected in test_vectors:
-                    self.assertEqual(mod._escape_prolog_atom(raw), expected)
+        for raw, expected in test_vectors:
+            self.assertEqual(_escape_prolog_atom(raw), expected)
 
-                with self.assertRaises(ValueError):
-                    mod._escape_prolog_atom("before\x00after")
+        with self.assertRaises(ValueError):
+            _escape_prolog_atom("before\x00after")
 
-                for bad_type in (None, 123, ["a"], {"a": 1}):
-                    with self.assertRaises(TypeError):
-                        mod._escape_prolog_atom(bad_type)
+        for bad_type in (None, 123, ["a"], {"a": 1}):
+            with self.assertRaises(TypeError):
+                _escape_prolog_atom(bad_type)
 
     def test_think_prevents_atom_breakout_all_versions(self):
         payloads = [
@@ -299,11 +215,11 @@ class TestCatedralPrologAtomEscaping(unittest.TestCase):
 
     def test_http_post_think_all_versions(self):
         for version in ("v145", "v98", "v87"):
-            mod = self.mods[version]
+            _, handler_cls = PROFILE_CLASSES[version]
             mock_prolog = MockProlog()
             core = self._make_core(version, mock_prolog)
 
-            class _IsolatedHandler(mod.CathedralHandler):
+            class _IsolatedHandler(handler_cls):
                 pass
 
             _IsolatedHandler.core = core
@@ -311,11 +227,11 @@ class TestCatedralPrologAtomEscaping(unittest.TestCase):
             if version == "v145":
                 token = core.auth.create_token("tester")
             elif version == "v98":
-                _IsolatedHandler.wormgraph = mod.WormGraph()
+                _IsolatedHandler.wormgraph = WormGraph()
                 _IsolatedHandler.network = None
-                token = mod.JWTManager.create_token({"user": "tester", "exp": int(time.time()) + 300})
+                token = co.JWTManager.create_token({"user": "tester", "exp": int(time.time()) + 300})
             elif version == "v87":
-                _IsolatedHandler.wormgraph = mod.WormGraph()
+                _IsolatedHandler.wormgraph = WormGraph()
                 token = core.auth.create_token("tester")
 
             server = http.server.HTTPServer(("127.0.0.1", 0), _IsolatedHandler)
@@ -323,7 +239,6 @@ class TestCatedralPrologAtomEscaping(unittest.TestCase):
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
             try:
-                # 1. Injection & edge-case strings succeed safely without closing atom early
                 for payload in (
                     INERT_INJECTION_INPUT,
                     DOUBLE_BACKSLASH_INPUT,
@@ -345,7 +260,6 @@ class TestCatedralPrologAtomEscaping(unittest.TestCase):
                         self.assertEqual(remainder, ", Output, Status)")
                         self.assertEqual(decoded, payload)
 
-                # 2. NUL byte rejected with HTTP 400 and never reaches Prolog
                 with self.subTest(version=version, case="http_nul"):
                     mock_prolog.queries.clear()
                     status, body = _http_post_json(
@@ -355,7 +269,6 @@ class TestCatedralPrologAtomEscaping(unittest.TestCase):
                     self.assertIn("error", body)
                     self.assertEqual(mock_prolog.queries, [])
 
-                # 3. Non-string JSON input values rejected with HTTP 400
                 for bad_val in (None, ["a"], {"a": 1}, 123):
                     with self.subTest(version=version, bad_val=bad_val):
                         mock_prolog.queries.clear()
@@ -366,7 +279,6 @@ class TestCatedralPrologAtomEscaping(unittest.TestCase):
                         self.assertIn("error", body)
                         self.assertEqual(mock_prolog.queries, [])
 
-                # 4. Non-object JSON payload rejected with HTTP 400
                 with self.subTest(version=version, case="non_object_json"):
                     mock_prolog.queries.clear()
                     status, body = _http_post_json(
@@ -376,7 +288,6 @@ class TestCatedralPrologAtomEscaping(unittest.TestCase):
                     self.assertIn("error", body)
                     self.assertEqual(mock_prolog.queries, [])
 
-                # 5. v98 /api/manifest_iccid HTTP check
                 if version == "v98":
                     mock_prolog.queries.clear()
                     status, body = _http_post_json(

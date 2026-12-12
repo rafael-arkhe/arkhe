@@ -20,14 +20,14 @@ const axePath = require.resolve('axe-core/axe.min.js');
 const DASHBOARDS = [
   {
     name: 'catedral_os_v98',
-    relPath: 'catedral_os_v98/clareira_fractal.html',
+    relPath: 'packages/catedral_os/catedral_os/assets/dashboards/v98/clareira_fractal.html',
     hasMotionToggle: true,
     hasIccidInput: true,
     liveRegions: ['#luhn-status', '#manifest-result'],
   },
   {
     name: 'catedral_os_v87',
-    relPath: 'catedral_os_v87/clareira_fractal.html',
+    relPath: 'packages/catedral_os/catedral_os/assets/dashboards/v87/clareira_fractal.html',
     hasMotionToggle: true,
     hasIccidInput: false,
     liveRegions: [],
@@ -41,7 +41,7 @@ const DASHBOARDS = [
   },
   {
     name: 'catedral_os_v280',
-    relPath: 'catedral_os_v280/dashboard.html',
+    relPath: 'packages/catedral_os/catedral_os/assets/dashboards/v280/dashboard.html',
     hasMotionToggle: false,
     hasIccidInput: false,
     liveRegions: [],

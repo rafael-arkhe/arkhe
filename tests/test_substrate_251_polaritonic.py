@@ -49,7 +49,10 @@ def test_optical_bus_emits_android_ios_azure_envelopes(tmp_path):
     assert {envelope.target_platform for envelope in envelopes} == {"android", "ios", "azure"}
     assert all(envelope.event_type == "OPTICAL_CONSENSUS_VERIFIED" for envelope in envelopes)
     assert all(len(envelope.canonical_seal) == 64 for envelope in envelopes)
-    assert all(envelope.payload["consensus_seal"].startswith("optical_consensus_") for envelope in envelopes)
+    assert all(
+        envelope.payload["consensus_seal"].startswith("optical_consensus_")
+        for envelope in envelopes
+    )
 
     lines = (tmp_path / "optical_bus.jsonl").read_text(encoding="utf-8").splitlines()
     assert len(lines) == 3
@@ -58,7 +61,9 @@ def test_optical_bus_emits_android_ios_azure_envelopes(tmp_path):
 
 def test_optical_bus_maps_guardrails_p1_to_p7():
     bus = OpticalTokenArkheBus(simulator=QuantumPolaritonicSimulator(num_nodes=16, seed=251))
-    agent = AgentEndpoint("photonic-node-01", AgentPlatform.PHOTONIC, "qpn.photonic", min_phi_c=0.80)
+    agent = AgentEndpoint(
+        "photonic-node-01", AgentPlatform.PHOTONIC, "qpn.photonic", min_phi_c=0.80
+    )
 
     envelope = bus.verify_constitutional_input("P1 P2 P3 P4 P5 P6 P7", [agent])[0]
     guardrails = envelope.payload["guardrails"]

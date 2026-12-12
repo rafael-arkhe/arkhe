@@ -10,7 +10,7 @@ import { cleanupAll } from './render';
  */
 
 // O React 19 exige esta flag para não emitir avisos de `act` em ambiente de teste.
-(globalThis as unknown as Record<string, unknown>)['IS_REACT_ACT_ENVIRONMENT'] = true;
+(globalThis as unknown as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 
 // jsdom não implementa matchMedia; componentes de tema podem vir a usá-lo.
 if (typeof window !== 'undefined' && !window.matchMedia) {

@@ -1,9 +1,15 @@
 import hashlib
 import math
 
-from substrates.substrate_382.wormhole_sim import WormholeSimVerifier, main as wormhole_main, write_markdown_report as write_wormhole
-from substrates.substrate_382.detector_integration import Detector382Verifier, main as detector_main, write_markdown_report as write_detector
-from substrates.substrate_382.quark_strangelet import Quark382Verifier, main as quark_main, write_markdown_report as write_quark
+from substrates.substrate_382.detector_integration import Detector382Verifier
+from substrates.substrate_382.detector_integration import main as detector_main
+from substrates.substrate_382.detector_integration import write_markdown_report as write_detector
+from substrates.substrate_382.quark_strangelet import Quark382Verifier
+from substrates.substrate_382.quark_strangelet import main as quark_main
+from substrates.substrate_382.quark_strangelet import write_markdown_report as write_quark
+from substrates.substrate_382.wormhole_sim import WormholeSimVerifier
+from substrates.substrate_382.wormhole_sim import main as wormhole_main
+from substrates.substrate_382.wormhole_sim import write_markdown_report as write_wormhole
 
 
 def _assert_proofs(verifier):

@@ -20,6 +20,8 @@ export const fileDropzoneVariants = cva(
         disabled: 'cursor-not-allowed border-border-default bg-panel opacity-50',
       },
       size: {
+        compact:
+          'flex-col items-start gap-3 px-4 py-4 text-left sm:flex-row sm:items-center sm:justify-between',
         sm: 'px-4 py-5',
         md: 'px-6 py-8',
         lg: 'px-8 py-10',
@@ -188,6 +190,7 @@ export function FileDropzone({
         onChange={handleInputChange}
       />
 
+      {/* biome-ignore lint/a11y/useSemanticElements: dropzone container handles drag-and-drop and keyboard activation */}
       <div
         id={id}
         data-slot="file-dropzone"
@@ -208,22 +211,27 @@ export function FileDropzone({
         className={cn(fileDropzoneVariants({ state: visualState, size }), className)}
         {...props}
       >
-        <span
-          aria-hidden="true"
-          className="mb-3.5 inline-flex size-10 items-center justify-center rounded-control border border-border-default bg-control text-brand"
-        >
-          <Upload className="size-5" strokeWidth={1.75} />
-        </span>
+        {size === 'compact' ? (
+          <>
+            <div className="flex max-w-full min-w-0 flex-wrap items-center gap-3">
+              <span
+                aria-hidden="true"
+                className="inline-flex size-10 shrink-0 items-center justify-center rounded-control border border-border-default bg-control text-brand"
+              >
+                <Upload className="size-5" strokeWidth={1.75} />
+              </span>
 
         <span id={labelId} data-testid={labelTestId} className="text-sm font-medium text-fg">
           {label}
         </span>
 
-        {description && (
-          <span id={descriptionId} className="mt-1.5 text-xs text-fg-muted">
-            {description}
-          </span>
-        )}
+                {description && (
+                  <span id={descriptionId} className="break-words text-xs text-fg-muted">
+                    {description}
+                  </span>
+                )}
+              </div>
+            </div>
 
         {resolvedButtonLabel !== null && (
           <span

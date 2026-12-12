@@ -2,8 +2,7 @@
 // ARKHE QIP Engine — Kernel Module
 // ============================================================================
 
-
-use sha3::{Sha3_256, Digest};
+use sha3::{Digest, Sha3_256};
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -68,10 +67,10 @@ impl QIPEngine {
 
     fn calculate_influence(&self, block_hash: &[u8; 32]) -> u32 {
         let mut max_sim = 0u32;
-        for entry in &self.gradient_store {
-            if let Some(e) = entry {
-                let sim = Self::cosine_sim_fixed(block_hash, &e.gradient_hash);
-                if sim > max_sim { max_sim = sim; }
+        for e in self.gradient_store.iter().flatten() {
+            let sim = Self::cosine_sim_fixed(block_hash, &e.gradient_hash);
+            if sim > max_sim {
+                max_sim = sim;
             }
         }
         max_sim
@@ -88,19 +87,34 @@ impl QIPEngine {
             norm_a += ai * ai;
             norm_b += bi * bi;
         }
-        if norm_a == 0 || norm_b == 0 { return 0; }
+        if norm_a == 0 || norm_b == 0 {
+            return 0;
+        }
         let product = norm_a.saturating_mul(norm_b);
         let sqrt = Self::isqrt(product);
-        if sqrt == 0 { return 0; }
+        if sqrt == 0 {
+            return 0;
+        }
         ((dot << 16) / sqrt) as u32
     }
 
     fn isqrt(n: u64) -> u64 {
-        if n == 0 { return 0; }
+        if n == 0 {
+            return 0;
+        }
         let mut x = n;
-        let mut y = (x + 1) / 2;
-        while y < x { x = y; y = (x + n / x) / 2; }
+        let mut y = x.div_ceil(2);
+        while y < x {
+            x = y;
+            y = (x + n / x) / 2;
+        }
         x
+    }
+}
+
+impl Default for QIPEngine {
+    fn default() -> Self {
+        Self::new()
     }
 }
 

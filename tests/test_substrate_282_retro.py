@@ -1,7 +1,6 @@
 import json
 
 import pytest
-
 from substrate_282_retro import (
     ArkheRetrocausalEngine,
     ArkheRetrocausalShield,
@@ -42,7 +41,9 @@ class TestRetrocausalEngine:
 
     def test_particle_operator_changes_weak_value(self):
         engine = ArkheRetrocausalEngine(seed=42)
-        wave = engine.create_delayed_choice({"H": 1, "Q": 1, "M": 1}, {"H": 1, "Q": 1, "M": 1}, "wave")
+        wave = engine.create_delayed_choice(
+            {"H": 1, "Q": 1, "M": 1}, {"H": 1, "Q": 1, "M": 1}, "wave"
+        )
         particle = engine.create_delayed_choice(
             {"H": 1, "Q": 1, "M": 1}, {"H": 1, "Q": 1, "M": 1}, "particle"
         )
@@ -122,14 +123,18 @@ class TestRetrocausalDeterminism:
     def test_seeded_reports_have_same_collapse_ids(self):
         first = ArkheRetrocausalShield(seed=42).run_retrocausal_analysis(n_collapses=5)
         second = ArkheRetrocausalShield(seed=42).run_retrocausal_analysis(n_collapses=5)
-        assert [c["collapse_id"] for c in first["collapses"]] == [c["collapse_id"] for c in second["collapses"]]
+        assert [c["collapse_id"] for c in first["collapses"]] == [
+            c["collapse_id"] for c in second["collapses"]
+        ]
 
     def test_event_ids_are_deterministic_under_seed(self):
         first = ArkheRetrocausalShield(seed=42)
         second = ArkheRetrocausalShield(seed=42)
         first.run_retrocausal_analysis(n_collapses=3)
         second.run_retrocausal_analysis(n_collapses=3)
-        assert [e.event_id for e in first.retro_engine.events] == [e.event_id for e in second.retro_engine.events]
+        assert [e.event_id for e in first.retro_engine.events] == [
+            e.event_id for e in second.retro_engine.events
+        ]
 
     def test_zero_collapses_degrades_without_crashing(self):
         report = ArkheRetrocausalShield(seed=42).run_retrocausal_analysis(n_collapses=0)

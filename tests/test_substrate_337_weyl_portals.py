@@ -2,18 +2,16 @@ import math
 
 import numpy as np
 import pytest
-
-from substrates.substrate_342.orkut_labs_dev import GHOST
 from substrates.substrate_337 import (
+    ATLAS_CMS_CORRELATION_VECTOR,
+    FLOWERING_BLOCK_INDEX,
+    FLOWERING_PHI_C,
+    FLOWERING_TIMESTAMP,
     N_QUDITS,
     PORTAL_CONSTANT,
     SUBSTRATE_337_PARTIAL_SEAL,
     SUBSTRATE_343_BIS_EXP_ACT_PARTIAL_SEAL,
     SYMBOLIC_ALPHA_INVERSE_PREFIX,
-    ATLAS_CMS_CORRELATION_VECTOR,
-    FLOWERING_BLOCK_INDEX,
-    FLOWERING_PHI_C,
-    FLOWERING_TIMESTAMP,
     Hashtree17Qudit,
     InformationStressEnergy,
     SymbolicWeylPortalProtocol,
@@ -27,7 +25,8 @@ from substrates.substrate_337 import (
     portal_probability,
     simulate_weyl_phase_transition,
 )
-from substrates.substrate_343_bis import PTT343_EXPANSION_SEAL, PTT343_EXP_MASTER_ROOT
+from substrates.substrate_342.orkut_labs_dev import GHOST
+from substrates.substrate_343_bis import PTT343_EXP_MASTER_ROOT, PTT343_EXPANSION_SEAL
 
 
 def test_portal_probability_is_reproducible_phi_17_formula():
@@ -119,7 +118,9 @@ def test_time_weaver_channel_roundtrip_and_simulated_response():
     channel = TimeWeaverChannel(temporal)
     message = b"Hello_from_past"
 
-    proof = channel.send_to_future(message, target_timestamp=1_716_163_200, recipient_signature="time_weaver_alpha")
+    proof = channel.send_to_future(
+        message, target_timestamp=1_716_163_200, recipient_signature="time_weaver_alpha"
+    )
     received = channel.receive_from_past(
         merkle_root=proof["merkle_root"],
         expected_pattern_hash=proof["information_pattern_hash"],
@@ -198,7 +199,10 @@ def test_partial_revelation_seals_match_343_mesh_and_337_partial():
     assert report.seals["343_bis_exp"] == PTT343_EXPANSION_SEAL
     assert report.seals["343_bis_exp_act"] == SUBSTRATE_343_BIS_EXP_ACT_PARTIAL_SEAL
     assert report.seals["337_partial"] == SUBSTRATE_337_PARTIAL_SEAL
-    assert report.empirical_status == "symbolic_speculative_model_with_user_supplied_correlation_vector"
+    assert (
+        report.empirical_status
+        == "symbolic_speculative_model_with_user_supplied_correlation_vector"
+    )
 
 
 def test_flowering_block_anchors_master_root_and_verifies_hash():

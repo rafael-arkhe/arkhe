@@ -3,12 +3,12 @@ name: Dashboard Accessibility (axe-core)
 on:
   pull_request:
     paths:
-      - "arkhe-monorepo/catedral_os_v98/clareira_fractal.html"
-      - "arkhe-monorepo/catedral_os_v87/clareira_fractal.html"
-      - "arkhe-monorepo/catedral_shared/clareira_fractal.js"
+      - "arkhe-monorepo/packages/catedral_os/catedral_os/assets/dashboards/v98/clareira_fractal.html"
+      - "arkhe-monorepo/packages/catedral_os/catedral_os/assets/dashboards/v87/clareira_fractal.html"
+      - "arkhe-monorepo/packages/catedral_os/catedral_os/assets/dashboards/shared/clareira_fractal.js"
       - "arkhe-monorepo/sophia-v5/dashboard/templates/dashboard.html"
-      - "arkhe-monorepo/catedral_os_v280/dashboard.html"
-      - "arkhe-monorepo/catedral_os_v280/dashboard/dash_app.py"
+      - "arkhe-monorepo/packages/catedral_os/catedral_os/assets/dashboards/v280/dashboard.html"
+      - "arkhe-monorepo/packages/catedral_os/catedral_os/orchestration/v280/dashboard/dash_app.py"
       - "arkhe-monorepo/web/catedral_dashboard.html"
       - "arkhe-ui/index.html"
       - "arkhe-monorepo/tools/ci/check_dashboard_a11y.mjs"
@@ -17,12 +17,12 @@ on:
       - ".github/workflows/dashboard-a11y.yml"
   push:
     paths:
-      - "arkhe-monorepo/catedral_os_v98/clareira_fractal.html"
-      - "arkhe-monorepo/catedral_os_v87/clareira_fractal.html"
-      - "arkhe-monorepo/catedral_shared/clareira_fractal.js"
+      - "arkhe-monorepo/packages/catedral_os/catedral_os/assets/dashboards/v98/clareira_fractal.html"
+      - "arkhe-monorepo/packages/catedral_os/catedral_os/assets/dashboards/v87/clareira_fractal.html"
+      - "arkhe-monorepo/packages/catedral_os/catedral_os/assets/dashboards/shared/clareira_fractal.js"
       - "arkhe-monorepo/sophia-v5/dashboard/templates/dashboard.html"
-      - "arkhe-monorepo/catedral_os_v280/dashboard.html"
-      - "arkhe-monorepo/catedral_os_v280/dashboard/dash_app.py"
+      - "arkhe-monorepo/packages/catedral_os/catedral_os/assets/dashboards/v280/dashboard.html"
+      - "arkhe-monorepo/packages/catedral_os/catedral_os/orchestration/v280/dashboard/dash_app.py"
       - "arkhe-monorepo/web/catedral_dashboard.html"
       - "arkhe-ui/index.html"
       - "arkhe-monorepo/tools/ci/check_dashboard_a11y.mjs"

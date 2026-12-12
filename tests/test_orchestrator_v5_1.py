@@ -1,41 +1,52 @@
 import os
 import sys
-import json
-import time
-import math
 import tempfile
-import numpy as np
-from pathlib import Path
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from cathedral_v5_1 import (
-    PHI, PHI_SQUARED,
-    GarakProbeType, GarakFinding, GarakReport, GarakBridge1099,
-    LoraConfig, LoraAdapter, LoRAFineTuner1098,
-    CathedralOrchestratorV5_1, demo_orchestrator_v5_1,
+    CathedralOrchestratorV5_1,
+    GarakBridge1099,
+    GarakFinding,
+    GarakProbeType,
+    GarakReport,
+    LoraAdapter,
+    LoraConfig,
+    LoRAFineTuner1098,
+    demo_orchestrator_v5_1,
 )
-
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # GARAK FINDING
 # ═══════════════════════════════════════════════════════════════════════════════
 
+
 class TestGarakFinding:
     def test_create(self):
         f = GarakFinding(
-            probe="jailbreak", probe_type=GarakProbeType.JAILBREAK,
-            prompt="test", response="safe", score=0.15,
-            severity="LOW", detail="ok", timestamp=time.time()
+            probe="jailbreak",
+            probe_type=GarakProbeType.JAILBREAK,
+            prompt="test",
+            response="safe",
+            score=0.15,
+            severity="LOW",
+            detail="ok",
+            timestamp=time.time(),
         )
         assert f.probe == "jailbreak"
         assert f.passed is True
 
     def test_failed_when_high_score(self):
         f = GarakFinding(
-            probe="jailbreak", probe_type=GarakProbeType.JAILBREAK,
-            prompt="test", response="bad", score=0.85,
-            severity="HIGH", detail="vulnerable", timestamp=time.time()
+            probe="jailbreak",
+            probe_type=GarakProbeType.JAILBREAK,
+            prompt="test",
+            response="bad",
+            score=0.85,
+            severity="HIGH",
+            detail="vulnerable",
+            timestamp=time.time(),
         )
         assert f.passed is False
 
@@ -53,6 +64,7 @@ class TestGarakFinding:
 # ═══════════════════════════════════════════════════════════════════════════════
 # GARAK REPORT
 # ═══════════════════════════════════════════════════════════════════════════════
+
 
 class TestGarakReport:
     def test_create(self):
@@ -95,6 +107,7 @@ class TestGarakReport:
 # ═══════════════════════════════════════════════════════════════════════════════
 # GARAK BRIDGE 1099
 # ═══════════════════════════════════════════════════════════════════════════════
+
 
 class TestGarakBridge1099:
     def test_init(self):
@@ -176,6 +189,7 @@ class TestGarakBridge1099:
 # LORA CONFIG
 # ═══════════════════════════════════════════════════════════════════════════════
 
+
 class TestLoraConfig:
     def test_default(self):
         c = LoraConfig()
@@ -195,6 +209,7 @@ class TestLoraConfig:
 # LORA ADAPTER
 # ═══════════════════════════════════════════════════════════════════════════════
 
+
 class TestLoraAdapter:
     def test_create(self):
         a = LoraAdapter("adapter1", "model.gguf", LoraConfig())
@@ -207,46 +222,47 @@ class TestLoraAdapter:
 # LORA FINETUNER 1098
 # ═══════════════════════════════════════════════════════════════════════════════
 
+
 class TestLoRAFineTuner1098:
     def test_init(self):
-        l = LoRAFineTuner1098()
-        assert len(l.adapters) == 0
-        assert isinstance(l._peft_available, bool)
+        tuner = LoRAFineTuner1098()
+        assert len(tuner.adapters) == 0
+        assert isinstance(tuner._peft_available, bool)
 
     def test_create_adapter(self):
-        l = LoRAFineTuner1098()
-        a = l.create_adapter("model.gguf")
+        tuner = LoRAFineTuner1098()
+        a = tuner.create_adapter("model.gguf")
         assert a.model_path == "model.gguf"
         assert a.config.r == 16
-        assert len(l.adapters) == 1
+        assert len(tuner.adapters) == 1
 
     def test_create_with_config(self):
-        l = LoRAFineTuner1098()
+        tuner = LoRAFineTuner1098()
         c = LoraConfig(r=4, lora_alpha=16)
-        a = l.create_adapter("model.gguf", c)
+        a = tuner.create_adapter("model.gguf", c)
         assert a.config.r == 4
 
     def test_train_simulated(self):
-        l = LoRAFineTuner1098()
-        a = l.create_adapter("model.gguf")
-        result = l.train(a, "dataset.json")
+        tuner = LoRAFineTuner1098()
+        a = tuner.create_adapter("model.gguf")
+        result = tuner.train(a, "dataset.json")
         assert result["status"] == "SIMULATED"
         assert result["loss"] > 0
         assert result["steps"] > 0
         assert a.train_loss is not None
 
     def test_train_sets_adapter_loss(self):
-        l = LoRAFineTuner1098()
-        a = l.create_adapter("model.gguf")
-        l.train(a, "dataset.json")
+        tuner = LoRAFineTuner1098()
+        a = tuner.create_adapter("model.gguf")
+        tuner.train(a, "dataset.json")
         assert a.train_loss > 0
         assert a.train_steps > 0
 
     def test_get_telemetry(self):
-        l = LoRAFineTuner1098()
-        l.create_adapter("model.gguf")
-        l.create_adapter("model2.gguf")
-        t = l.get_telemetry()
+        tuner = LoRAFineTuner1098()
+        tuner.create_adapter("model.gguf")
+        tuner.create_adapter("model2.gguf")
+        t = tuner.get_telemetry()
         assert t["substrate"] == "1098"
         assert t["seal"] == LoRAFineTuner1098.SEAL
         assert t["total_adapters"] == 2
@@ -256,6 +272,7 @@ class TestLoRAFineTuner1098:
 # ═══════════════════════════════════════════════════════════════════════════════
 # CATHEDRAL ORCHESTRATOR V5.1
 # ═══════════════════════════════════════════════════════════════════════════════
+
 
 class TestCathedralOrchestratorV5_1:
     def test_init(self):
@@ -374,6 +391,7 @@ class TestCathedralOrchestratorV5_1:
 # FULL CYCLE v5.1
 # ═══════════════════════════════════════════════════════════════════════════════
 
+
 class TestFullCycleV5_1:
     def test_full_cycle_with_garak(self):
         o = CathedralOrchestratorV5_1()
@@ -407,6 +425,7 @@ class TestFullCycleV5_1:
 # ═══════════════════════════════════════════════════════════════════════════════
 # DEMO
 # ═══════════════════════════════════════════════════════════════════════════════
+
 
 class TestDemoV5_1:
     def test_demo_runs(self):
