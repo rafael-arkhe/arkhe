@@ -10,6 +10,15 @@ on:
     branches: [main, develop]
     paths:
       - "src/Governance/**"
+      - "toon_ledger.py"
+      - "arpa_randcast.c"
+      - "likelihood_kernel.c"
+      - "likelihood_analysis.py"
+      - "cluster_client.c"
+      - "thermodynamics_kernel.c"
+      - "thermodynamics_simulator.py"
+      - "metatron_unitary_kernel.c"
+      - "tests/governance/**"
       - ".github/workflows/governance-lean.yml"
       - "governance_validators.py"
       - "arpa_randcast.c"
@@ -24,6 +33,15 @@ on:
     branches: [main]
     paths:
       - "src/Governance/**"
+      - "toon_ledger.py"
+      - "arpa_randcast.c"
+      - "likelihood_kernel.c"
+      - "likelihood_analysis.py"
+      - "cluster_client.c"
+      - "thermodynamics_kernel.c"
+      - "thermodynamics_simulator.py"
+      - "metatron_unitary_kernel.c"
+      - "tests/governance/**"
       - ".github/workflows/governance-lean.yml"
       - "governance_validators.py"
       - "arpa_randcast.c"
@@ -119,6 +137,26 @@ jobs:
                       failures.append(f"{path}:{lineno}: forbidden keyword '{m.group(1)}'")
                   if true_stub.search(line):
                       failures.append(f"{path}:{lineno}: forbidden ': True' theorem stub")
+
+              matches = list(decl_start.finditer(cleaned))
+              for idx, m in enumerate(matches):
+                  if not cleaned[m.start():].startswith("theorem "):
+                      continue
+                  end = matches[idx + 1].start() if idx + 1 < len(matches) else len(cleaned)
+                  block = cleaned[m.start():end].strip()
+                  lineno = cleaned[:m.start()].count("\n") + 1
+                  name_m = re.match(r"theorem\s+([A-Za-z0-9_']+)", block)
+                  name = name_m.group(1) if name_m else "<unknown>"
+
+                  if true_target_re.search(block):
+                      failures.append(f"{path}:{lineno}: theorem '{name}' has forbidden ': True' target")
+
+                  if ":=" in block:
+                      body = block.split(":=", 1)[1].strip()
+                      if not re.match(r"^by\b", body) and pure_projection_re.match(body):
+                          failures.append(
+                              f"{path}:{lineno}: theorem '{name}' is a pure projection or trivial stub (':= {body}')"
+                          )
 
           if failures:
               print("ERROR: Forbidden Lean declarations detected in src/Governance/:")
