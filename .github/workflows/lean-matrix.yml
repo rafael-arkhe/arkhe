@@ -59,7 +59,7 @@ env:
   # being registered here.
   LEAN_PACKAGES_JSON: |
     [
-      {"path": "arkhe-monorepo/catedral_os_v304/lean", "mathlib": false},
+      {"path": "arkhe-monorepo/packages/catedral_os/formal/v304/lean", "mathlib": false},
       {"path": "arkhe-monorepo/packages/arkhe-catedral-v152/formal/lean", "mathlib": true},
       {"path": "arkhe-monorepo/packages/arkhe-photonics", "mathlib": true},
       {"path": "arkhe-monorepo/packages/arkhe-reveng", "mathlib": true},
