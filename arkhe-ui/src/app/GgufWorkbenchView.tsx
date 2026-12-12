@@ -24,7 +24,16 @@ import {
   ShieldX,
   Upload,
 } from 'lucide-react';
-import { type FormEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import {
+  type FormEvent,
+  useCallback,
+  useContext,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
 import {
   type GgufAttestationReport,
@@ -122,6 +131,8 @@ export function GgufWorkbenchView({
   isNativeAvailable,
 }: GgufWorkbenchViewProps) {
   const { catalog } = useLocale();
+  const { announce } = useLiveAnnouncer();
+  const hasLiveAnnouncer = useContext(LiveAnnouncerContext) !== null;
   const wb = catalog.app.ggufWorkbench;
   const nativeAvailable = isNativeAvailable ?? nativeInspectionAvailable();
 
@@ -299,6 +310,10 @@ export function GgufWorkbenchView({
           attestationReport: result.report,
           attestationError: null,
         });
+        announce(
+          result.report.ok ? wb.attestationVerdictPassed : wb.attestationVerdictFailed,
+          'polite',
+        );
       } else if (result.kind === 'failed') {
         onAddOrUpdateModel({
           ...selectedModel,
@@ -307,7 +322,15 @@ export function GgufWorkbenchView({
         });
       }
     },
-    [selectedModel, nativeAvailable, verifyingAttestation, catalog, onAddOrUpdateModel],
+    [
+      selectedModel,
+      nativeAvailable,
+      verifyingAttestation,
+      catalog,
+      wb,
+      announce,
+      onAddOrUpdateModel,
+    ],
   );
 
   const statusLabel = (kind: ReturnType<typeof modelStatus>['kind']): string => {
@@ -520,47 +543,38 @@ export function GgufWorkbenchView({
             </header>
 
             {/* Detail Tabs */}
-            <div className="gguf-tabs" role="tablist" aria-label={wb.tabsAriaLabel}>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeTab === 'overview'}
-                data-testid="gguf-tab-overview"
-                className={`gguf-tabs__btn${activeTab === 'overview' ? ' gguf-tabs__btn--active' : ''}`}
-                onClick={() => setActiveTab('overview')}
-              >
-                <Layers size={15} strokeWidth={1.75} aria-hidden="true" />
-                <span>{wb.tabOverview}</span>
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeTab === 'metadata'}
-                data-testid="gguf-tab-metadata"
-                className={`gguf-tabs__btn${activeTab === 'metadata' ? ' gguf-tabs__btn--active' : ''}`}
-                onClick={() => setActiveTab('metadata')}
-              >
-                <HardDrive size={15} strokeWidth={1.75} aria-hidden="true" />
-                <span>
-                  {wb.tabMetadataKv} ({metadataEntries.length})
-                </span>
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeTab === 'attestation'}
-                data-testid="gguf-tab-attestation"
-                className={`gguf-tabs__btn${activeTab === 'attestation' ? ' gguf-tabs__btn--active' : ''}`}
-                onClick={() => setActiveTab('attestation')}
-              >
-                <ShieldCheck size={15} strokeWidth={1.75} aria-hidden="true" />
-                <span>{wb.tabAttestation}</span>
-              </button>
-            </div>
+            <Tabs value={activeTab} onValueChange={setActiveTab} idPrefix="gguf">
+              <TabList className="gguf-tabs" aria-label={wb.tabsAriaLabel}>
+                <Tab
+                  value="overview"
+                  data-testid="gguf-tab-overview"
+                  className={`gguf-tabs__btn${activeTab === 'overview' ? ' gguf-tabs__btn--active' : ''}`}
+                >
+                  <Layers size={15} strokeWidth={1.75} aria-hidden="true" />
+                  <span>{wb.tabOverview}</span>
+                </Tab>
+                <Tab
+                  value="metadata"
+                  data-testid="gguf-tab-metadata"
+                  className={`gguf-tabs__btn${activeTab === 'metadata' ? ' gguf-tabs__btn--active' : ''}`}
+                >
+                  <HardDrive size={15} strokeWidth={1.75} aria-hidden="true" />
+                  <span>
+                    {wb.tabMetadataKv} ({metadataEntries.length})
+                  </span>
+                </Tab>
+                <Tab
+                  value="attestation"
+                  data-testid="gguf-tab-attestation"
+                  className={`gguf-tabs__btn${activeTab === 'attestation' ? ' gguf-tabs__btn--active' : ''}`}
+                >
+                  <ShieldCheck size={15} strokeWidth={1.75} aria-hidden="true" />
+                  <span>{wb.tabAttestation}</span>
+                </Tab>
+              </TabList>
 
-            {/* Tab Panels */}
-            <div className="gguf-tab-panel" role="tabpanel">
-              {activeTab === 'overview' && (
+              {/* Tab Panels */}
+              <TabPanel value="overview" className="gguf-tab-panel">
                 <div className="gguf-overview" data-testid="gguf-panel-overview">
                   {!selectedModel.inspection.header.ok && selectedModel.inspection.header.error && (
                     <div className="ovb-error-banner" role="alert">
@@ -621,9 +635,9 @@ export function GgufWorkbenchView({
                     </div>
                   </dl>
                 </div>
-              )}
+              </TabPanel>
 
-              {activeTab === 'metadata' && (
+              <TabPanel value="metadata" className="gguf-tab-panel">
                 <div className="gguf-metadata" data-testid="gguf-panel-metadata">
                   <div className="gguf-metadata__toolbar">
                     <div className="gguf-search">
@@ -720,9 +734,9 @@ export function GgufWorkbenchView({
                     </ScrollableRegion>
                   )}
                 </div>
-              )}
+              </TabPanel>
 
-              {activeTab === 'attestation' && (
+              <TabPanel value="attestation" className="gguf-tab-panel">
                 <div className="gguf-attestation" data-testid="gguf-panel-attestation">
                   <div className="gguf-notice gguf-notice--info" role="status">
                     <Info size={16} strokeWidth={1.75} aria-hidden="true" />
@@ -818,6 +832,8 @@ export function GgufWorkbenchView({
                           ? ' gguf-verdict-card--ok'
                           : ' gguf-verdict-card--fail'
                       }`}
+                      role={hasLiveAnnouncer ? undefined : 'status'}
+                      aria-live={hasLiveAnnouncer ? undefined : 'polite'}
                       data-testid="gguf-attestation-verdict"
                     >
                       <div className="gguf-verdict-card__header">
@@ -892,8 +908,8 @@ export function GgufWorkbenchView({
                     </div>
                   )}
                 </div>
-              )}
-            </div>
+              </TabPanel>
+            </Tabs>
 
             {/* Footer Strip */}
             <footer className="gguf-footer">
