@@ -69,6 +69,10 @@ type provideLocationRequest struct {
 
 // ServeHTTP implements the single 5G SBI endpoint.
 func (g *GMLCGateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.TLS == nil || len(r.TLS.VerifiedChains) == 0 {
+		http.Error(w, "Client certificate required", http.StatusUnauthorized)
+		return
+	}
 	if r.Method != http.MethodPost {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 		return
