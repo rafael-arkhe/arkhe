@@ -57,10 +57,6 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
 permissions:
   contents: read
 
@@ -74,7 +70,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Block axiom, sorry, admit, and trivial `: True` theorem stubs outside comments
+      - name: "Block axiom, sorry, admit, and trivial `: True` theorem stubs outside comments"
         run: |
           python3 - <<'PY'
           import pathlib

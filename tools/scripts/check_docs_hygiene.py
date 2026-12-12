@@ -27,6 +27,14 @@ DEFAULT_DOCS = (
     "README.md",
     "docs/INDEX.md",
     "arkhe-ui/README.md",
+    "docs/specs/wormgraph-spec.md",
+    "docs/specs/ovb-spec.md",
+    "docs/specs/arkhe-vault.md",
+    "docs/specs/arkhe-recovery.md",
+    "docs/specs/arkhe-genesis.md",
+    "docs/specs/arkhe-situated-agency.md",
+    "docs/specs/tor-arkhe.md",
+    "docs/specs/arkhe-verify-wasm-zk-identity.md",
 )
 
 # Saídas de build não rastreadas pelo git que podem ser citadas legitimamente
@@ -93,6 +101,16 @@ EXTERNAL_SCHEMES = (
 FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})")
 MD_LINK_RE = re.compile(r"!?\[[^\]]*\]\(([^)]+)\)")
 INLINE_CODE_RE = re.compile(r"(?<!`)`([^`\n]+)`(?!`)")
+SHELL_PROMPT_CMD_RE = re.compile(r"^\s*\$\s+([A-Za-z0-9._-]+)")
+CLI_TOKEN_RE = re.compile(r"\b([a-z][a-z0-9-]*-cli)\b")
+
+# External / non-repo CLI tools legitimately referenced in onboarding docs.
+ALLOWED_EXTERNAL_CLI_BINARIES = frozenset(
+    {
+        "stone-cli",
+        "wasm-bindgen-cli",
+    }
+)
 
 
 def build_repo_tree(root: Path) -> set[str]:
@@ -163,7 +181,7 @@ def is_local_path_candidate(token: str) -> bool:
     if token.startswith(EXTERNAL_SCHEMES):
         return False
     if token.startswith(("@", "/", "~", "-", "--", "$", "#", ".")):
-        if not token.startswith(("./", "../", ".github/", ".storybook/")):
+        if not token.startswith(("./", "../", ".github/", ".storybook/", ".devcontainer/")):
             return False
     # Ignore globs, placeholders, ellipses, commands, or expressions.
     if any(ch in token for ch in ("*", "?", "<", ">", "…", ":", "$", "(", ")", "{", "}", "=")):
@@ -206,11 +224,70 @@ def iter_non_fenced_lines(text: str) -> list[tuple[int, str]]:
     return result
 
 
-def check_document(doc_rel: str, root: Path, repo_tree: set[str]) -> list[tuple[int, str, str]]:
+def _parse_cargo_toml_binaries(cargo_path: Path) -> set[str]:
+    """Extract binary target names (`[[bin]]` and `src/main.rs`) without requiring Python 3.11+."""
+    try:
+        text = cargo_path.read_text(encoding="utf-8")
+    except OSError:
+        return set()
+
+    binaries: set[str] = set()
+    section = ""
+    for raw_line in text.splitlines():
+        line = raw_line.split("#", 1)[0].strip()
+        if not line:
+            continue
+        if line.startswith("["):
+            section = line
+            continue
+        if "=" not in line:
+            continue
+        key, val = (part.strip() for part in line.split("=", 1))
+        if key != "name" or not (len(val) >= 2 and val[0] == val[-1] and val[0] in ('"', "'")):
+            continue
+        name = val[1:-1]
+        if section == "[[bin]]":
+            binaries.add(name)
+        elif section == "[package]" and (cargo_path.parent / "src" / "main.rs").is_file():
+            binaries.add(name)
+    return binaries
+
+
+def discover_cargo_binaries(root: Path) -> set[str]:
+    """Collect real Cargo binary target names (`[[bin]]` and `src/main.rs`) across the repo."""
+    binaries: set[str] = set()
+    out = subprocess.run(
+        ["git", "-C", str(root), "ls-files", "--cached", "--others", "--exclude-standard"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+
+    for rel in out.splitlines():
+        rel = rel.strip()
+        if not rel.endswith("Cargo.toml"):
+            continue
+        cargo_path = root / rel
+        if not cargo_path.is_file():
+            continue
+        binaries.update(_parse_cargo_toml_binaries(cargo_path))
+
+    return binaries
+
+
+def check_document(
+    doc_rel: str,
+    root: Path,
+    repo_tree: set[str],
+    cargo_binaries: set[str] | None = None,
+) -> list[tuple[int, str, str]]:
     """Return list of (line_number, kind, raw_target) errors for a single Markdown file."""
     doc_path = root / doc_rel
     if not doc_path.is_file():
         return [(1, "missing-doc", doc_rel)]
+
+    if cargo_binaries is None:
+        cargo_binaries = discover_cargo_binaries(root)
 
     base_dir = "" if doc_path.parent == root else doc_path.parent.relative_to(root).as_posix()
     text = doc_path.read_text(encoding="utf-8")
@@ -254,12 +331,54 @@ def check_document(doc_rel: str, root: Path, repo_tree: set[str]) -> list[tuple[
                 if not (exists_from_doc or exists_from_root):
                     errors.append((lineno, "backtick-path", token))
 
+    # 3. Check `$ <cmd>` invocations inside fenced blocks for nonexistent `*-cli` binaries
+    in_fence = False
+    fence_char = ""
+    fence_len = 0
+    for lineno, line in enumerate(text.splitlines(), start=1):
+        match = FENCE_RE.match(line)
+        if match:
+            marker = match.group(1)
+            if not in_fence:
+                in_fence = True
+                fence_char = marker[0]
+                fence_len = len(marker)
+            elif marker[0] == fence_char and len(marker) >= fence_len:
+                in_fence = False
+                fence_char = ""
+                fence_len = 0
+            continue
+
+        if in_fence:
+            cmd_match = SHELL_PROMPT_CMD_RE.match(line)
+            if cmd_match:
+                cmd = cmd_match.group(1)
+                if (
+                    cmd.endswith("-cli")
+                    and cmd not in cargo_binaries
+                    and cmd not in ALLOWED_EXTERNAL_CLI_BINARIES
+                ):
+                    errors.append((lineno, "missing-cli-binary", cmd))
+        else:
+            for inline_match in INLINE_CODE_RE.finditer(line):
+                token = inline_match.group(1).strip()
+                if "/" in token:
+                    continue
+                for cli_match in CLI_TOKEN_RE.finditer(token):
+                    cli_name = cli_match.group(1)
+                    if (
+                        cli_name == "evidence-cli"
+                        and cli_name not in cargo_binaries
+                        and cli_name not in ALLOWED_EXTERNAL_CLI_BINARIES
+                    ):
+                        errors.append((lineno, "missing-cli-binary", cli_name))
+
     return errors
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Verify relative Markdown links and backticked local paths in onboarding docs."
+        description="Verify relative Markdown links, local paths, and CLI binaries in onboarding docs."
     )
     parser.add_argument(
         "--files",
@@ -270,10 +389,11 @@ def main() -> int:
     parsed = parser.parse_args()
 
     repo_tree = build_repo_tree(ROOT)
+    cargo_binaries = discover_cargo_binaries(ROOT)
     total_errors = 0
 
     for doc_rel in parsed.files:
-        doc_errors = check_document(doc_rel, ROOT, repo_tree)
+        doc_errors = check_document(doc_rel, ROOT, repo_tree, cargo_binaries)
         for lineno, kind, target in doc_errors:
             total_errors += 1
             print(
