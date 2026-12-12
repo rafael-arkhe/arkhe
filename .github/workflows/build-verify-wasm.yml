@@ -6,6 +6,9 @@ on:
       - 'verification/arkhe-proof-release/**'
       - 'safe-core-monorepo/crates/arkhe-verify-primitives/**'
       - '.github/workflows/build-verify-wasm.yml'
+    tags:
+      - 'v*'
+      - 'wasm-v*'
   pull_request:
     branches: ['main']
     paths:
@@ -127,3 +130,16 @@ jobs:
           path: verification/arkhe-proof-release/artifacts/
           if-no-files-found: error
           retention-days: 30
+
+  publish-release:
+    name: Publish verified WASM GitHub Release
+    needs: [build-sign-verify-execute]
+    if: startsWith(github.ref, 'refs/tags/')
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/reusable-release-publish.yml
+    with:
+      artifact_pattern: arkhe-production-verified-wasm-${{ github.sha }}
+      release_tag: ${{ github.ref_name }}

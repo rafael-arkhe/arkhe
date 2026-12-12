@@ -1,0 +1,220 @@
+name: Reusable Rust Binary Release
+
+on:
+  workflow_call:
+    inputs:
+      working_directory:
+        description: "Diretorio relativo do workspace Cargo"
+        type: string
+        required: false
+        default: "."
+      binaries:
+        description: "Lista separada por virgulas dos binarios Cargo a compilar e empacotar"
+        type: string
+        required: true
+      targets_json:
+        description: "Array JSON de objetos {target, os} para a matriz de compilacao"
+        type: string
+        required: false
+        default: '[{"target":"x86_64-unknown-linux-gnu","os":"ubuntu-latest"},{"target":"aarch64-unknown-linux-gnu","os":"ubuntu-latest"},{"target":"x86_64-apple-darwin","os":"macos-latest"},{"target":"aarch64-apple-darwin","os":"macos-latest"}]'
+      rust_toolchain:
+        description: "Versao fixada do toolchain Rust (ex.: 1.96.0)"
+        type: string
+        required: false
+        default: "1.96.0"
+      release_tag:
+        description: "Tag da release no GitHub (padrao: github.ref_name)"
+        type: string
+        required: false
+        default: ""
+      locked:
+        description: "Usar --locked no cargo build"
+        type: boolean
+        required: false
+        default: true
+      release_notes:
+        description: "Notas adicionais opcionais para a GitHub Release"
+        type: string
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    name: Validate Rust release inputs
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      matrix: ${{ steps.validate.outputs.matrix }}
+      release_tag: ${{ steps.validate.outputs.release_tag }}
+      working_directory: ${{ steps.validate.outputs.working_directory }}
+      binaries: ${{ steps.validate.outputs.binaries }}
+      rust_toolchain: ${{ steps.validate.outputs.rust_toolchain }}
+    steps:
+      - name: Validate and normalize inputs
+        id: validate
+        shell: bash
+        env:
+          WORKING_DIRECTORY: ${{ inputs.working_directory }}
+          BINARIES: ${{ inputs.binaries }}
+          TARGETS_JSON: ${{ inputs.targets_json }}
+          RUST_TOOLCHAIN: ${{ inputs.rust_toolchain }}
+          INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+
+          WORK_DIR="${WORKING_DIRECTORY:-.}"
+          if [[ "$WORK_DIR" == /* || "$WORK_DIR" == *".."* || ! "$WORK_DIR" =~ ^(\.|[A-Za-z0-9._/-]+)$ ]]; then
+            echo "::error::working_directory invalido."
+            exit 1
+          fi
+
+          if [[ -z "$BINARIES" || ! "$BINARIES" =~ ^[A-Za-z0-9_-]+(,[A-Za-z0-9_-]+)*$ ]]; then
+            echo "::error::binaries deve ser uma lista separada por virgulas de nomes validos."
+            exit 1
+          fi
+
+          if [[ ! "$RUST_TOOLCHAIN" =~ ^(stable|[0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+            echo "::error::rust_toolchain invalido (esperado versao semver ou stable)."
+            exit 1
+          fi
+
+          TAG="${INPUT_RELEASE_TAG:-$REF_NAME}"
+          if [[ -z "$TAG" || "$TAG" == -* || "$TAG" == *".."* || ! "$TAG" =~ ^[A-Za-z0-9._+-]+$ ]]; then
+            echo "::error::release_tag invalido."
+            exit 1
+          fi
+
+          VALIDATED_MATRIX=$(printf '%s' "$TARGETS_JSON" | jq -ce '
+            if type != "array" or length == 0 then error("targets_json must be a non-empty JSON array") else . end
+            | map(
+                if type != "object" then error("each target entry must be an object") else . end
+                | if ((.target | type) != "string") or ((.os | type) != "string") then error("target and os must be strings") else . end
+                | if (.target | test("^(x86_64-unknown-linux-gnu|aarch64-unknown-linux-gnu|x86_64-unknown-linux-musl|aarch64-unknown-linux-musl|x86_64-apple-darwin|aarch64-apple-darwin|x86_64-pc-windows-msvc)$") | not) then error("unsupported rust target") else . end
+                | if (.os | test("^(ubuntu-latest|ubuntu-24\\.04|ubuntu-22\\.04|macos-latest|macos-14|macos-15|windows-latest)$") | not) then error("unsupported runner os") else . end
+                | {target: .target, os: .os}
+              )
+          ')
+
+          echo "matrix=${VALIDATED_MATRIX}" >> "$GITHUB_OUTPUT"
+          echo "release_tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "working_directory=${WORK_DIR}" >> "$GITHUB_OUTPUT"
+          echo "binaries=${BINARIES}" >> "$GITHUB_OUTPUT"
+          echo "rust_toolchain=${RUST_TOOLCHAIN}" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build ${{ matrix.target }}
+    needs: [prepare]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.prepare.outputs.matrix) }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Install pinned Rust toolchain
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: ${{ needs.prepare.outputs.rust_toolchain }}
+          targets: ${{ matrix.target }}
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: ${{ needs.prepare.outputs.working_directory }}
+
+      - name: Install Linux aarch64 cross-compilation linker
+        if: matrix.target == 'aarch64-unknown-linux-gnu'
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y gcc-aarch64-linux-gnu
+          echo "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc" >> "$GITHUB_ENV"
+
+      - name: Build and archive release binaries
+        shell: bash
+        env:
+          WORK_DIR: ${{ needs.prepare.outputs.working_directory }}
+          BINARIES: ${{ needs.prepare.outputs.binaries }}
+          TARGET: ${{ matrix.target }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}
+          LOCKED: ${{ inputs.locked }}
+        run: |
+          set -euo pipefail
+
+          mkdir -p release-archives
+          ARCHIVE_DIR="$(pwd)/release-archives"
+
+          cd "$WORK_DIR"
+
+          BUILD_ARGS=(build --release --target "$TARGET")
+          if [[ "$LOCKED" == "true" ]]; then
+            BUILD_ARGS+=(--locked)
+          fi
+
+          IFS=',' read -r -a BIN_LIST <<< "$BINARIES"
+          for bin in "${BIN_LIST[@]}"; do
+            BUILD_ARGS+=(--bin "$bin")
+          done
+
+          cargo "${BUILD_ARGS[@]}"
+
+          EXT=""
+          if [[ "$TARGET" == *-windows-* ]]; then
+            EXT=".exe"
+          fi
+
+          for bin in "${BIN_LIST[@]}"; do
+            BIN_PATH="target/${TARGET}/release/${bin}${EXT}"
+            if [[ ! -f "$BIN_PATH" ]]; then
+              echo "::error::Binario esperado nao encontrado: ${BIN_PATH}"
+              exit 1
+            fi
+
+            STAGE_DIR="$(mktemp -d)"
+            cp "$BIN_PATH" "${STAGE_DIR}/${bin}${EXT}"
+
+            if [[ "$TARGET" == *-windows-* ]]; then
+              (cd "$STAGE_DIR" && 7z a -tzip "${ARCHIVE_DIR}/${bin}-${RELEASE_TAG}-${TARGET}.zip" "${bin}${EXT}")
+            else
+              tar -C "$STAGE_DIR" -czf "${ARCHIVE_DIR}/${bin}-${RELEASE_TAG}-${TARGET}.tar.gz" "${bin}${EXT}"
+            fi
+
+            rm -rf "$STAGE_DIR"
+          done
+
+          ls -la "$ARCHIVE_DIR"
+
+      - name: Upload target release archives
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: rust-release-${{ matrix.target }}
+          path: release-archives/*
+          if-no-files-found: error
+          retention-days: 30
+
+  publish:
+    name: Checksum, Attest & Publish Release
+    needs: [prepare, build]
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/reusable-release-publish.yml
+    with:
+      artifact_pattern: "rust-release-*"
+      release_tag: ${{ needs.prepare.outputs.release_tag }}
+      release_notes: ${{ inputs.release_notes }}
