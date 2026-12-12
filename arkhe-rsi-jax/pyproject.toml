@@ -21,7 +21,7 @@ plot = [
 ]
 dev = [
     "pytest>=8.0.0,<10.0.0",
-    "scipy>=1.11.0,<2.0.0",
+    "scipy>=1.13.0,<2.0.0",
 ]
 
 [tool.setuptools]
@@ -34,7 +34,7 @@ py-modules = [
 ]
 
 [tool.pytest.ini_options]
-testpaths = ["."]
+testpaths = ["tests", "."]
 python_files = ["test_*.py"]
 markers = [
     "fast: fast unit, schema, and short smoke tests",

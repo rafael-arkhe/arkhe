@@ -48,9 +48,9 @@ def test_parse_seeds_validation():
     with pytest.raises(ValueError, match="Duplicate seeds"):
         it.parse_seeds(["0", "1", "0"])
     with pytest.raises(ValueError, match="Duplicate seeds"):
-        it.parse_seeds(["0..2", "2..4"])
+        it.parse_seeds(["0,2,2"])
     with pytest.raises(ValueError, match="Duplicate seeds"):
-        it.parse_seeds(["3,5,3"])
+        it.parse_seeds(["0..3", "2..5"])
 
 
 # ==============================================================================
@@ -127,32 +127,32 @@ def test_summarize_paired_detects_consistent_per_seed_gain_despite_seed_variance
     assert summary_tie["separated"] is False
 
 
-@pytest.mark.fast
-def test_multiple_testing_holm_and_bh_adjustments():
-    raw_p = [0.001, 0.04, 0.03, 0.20]
-    holm = it.holm_bonferroni_adjust(raw_p)
-    # Sorted: 0.001*4=0.004, 0.03*3=0.09, 0.04*2=0.08->max(0.09,0.08)=0.09, 0.20*1=0.20
-    assert np.allclose(holm, [0.004, 0.09, 0.09, 0.20], atol=1e-12)
+def test_summarize_paired_bonferroni_adjustment():
+    # Borderline separation: significant at nominal alpha=0.05 (p ~ 0.02),
+    # but NOT significant after Bonferroni adjustment for m=8 regimes (alpha/8 = 0.00625).
+    base = np.zeros(6, dtype=np.float64)
+    deltas = np.array([0.01, 0.03, 0.02, 0.005, 0.04, 0.002], dtype=np.float64)
+    interf = base - deltas
 
-    bh = it.benjamini_hochberg_adjust(raw_p)
-    ref_bh = scipy_stats.false_discovery_control(raw_p, method="bh")
-    assert np.allclose(bh, ref_bh, atol=1e-12)
+    unadj = it.summarize_paired(base, interf, alpha=0.05, n_comparisons=1)
+    assert 0.00625 < unadj["p_value"] < 0.05
+    assert unadj["alpha"] == pytest.approx(0.05)
+    assert unadj["alpha_adjusted"] == pytest.approx(0.05)
+    assert unadj["n_comparisons"] == 1
+    assert unadj["separated"] is True
+    assert unadj["verdict"] == "interference BETTER"
 
-    # Apply to synthetic multi-regime payload
-    regimes = [
-        {"paired": {"n_seeds": 10, "p_value": 0.001, "ci_95_low": 0.01, "ci_95_high": 0.03}},
-        {"paired": {"n_seeds": 10, "p_value": 0.03, "ci_95_low": 0.005, "ci_95_high": 0.02}},
-        {"paired": {"n_seeds": 10, "p_value": 0.04, "ci_95_low": 0.002, "ci_95_high": 0.015}},
-        {"paired": {"n_seeds": 10, "p_value": 0.20, "ci_95_low": -0.01, "ci_95_high": 0.02}},
-    ]
-    it.apply_multiple_testing_corrections(regimes, alpha=0.05)
-    assert regimes[0]["paired"]["p_value_holm"] == pytest.approx(0.004)
-    assert regimes[0]["paired"]["significant_holm"] is True
-    assert regimes[0]["paired"]["verdict_holm"] == "interference BETTER"
-    assert regimes[1]["paired"]["p_value_holm"] == pytest.approx(0.09)
-    assert regimes[1]["paired"]["significant_holm"] is False
-    assert regimes[1]["paired"]["p_value_bh"] == pytest.approx(float(ref_bh[2]))
-    assert regimes[1]["paired"]["n_tests"] == 4
+    adj = it.summarize_paired(base, interf, alpha=0.05, n_comparisons=8)
+    assert adj["alpha"] == pytest.approx(0.05)
+    assert adj["alpha_adjusted"] == pytest.approx(0.05 / 8)
+    assert adj["n_comparisons"] == 8
+    assert adj["p_value_adjusted"] == pytest.approx(min(1.0, unadj["p_value"] * 8))
+    assert adj["separated"] is False
+    assert adj["verdict"] == "TIE (not significant)"
+
+
+def test_get_git_commit_degrades_gracefully_outside_repo(tmp_path):
+    assert it._get_git_commit(str(tmp_path)) == "unknown"
 
 
 # ==============================================================================
@@ -349,10 +349,11 @@ def test_cli_all_suite_json_and_text_outputs(tmp_path):
     assert report["seeds"] == [0, 1]
     assert report["non_finite_count"] == 0
     assert report["hyperparams"]["max_grad_norm"] == 0.5
-    assert "weight_decay" in report["hyperparams"]
-    assert "max_weight_norm" in report["hyperparams"]
-    assert "warmup_steps" in report["hyperparams"]
-    assert "suites" in report
+    assert report["hyperparams"]["n_comparisons"] == 11
+    assert report["hyperparams"]["alpha_adjusted"] == pytest.approx(it.DEFAULT_ALPHA / 11)
+    assert isinstance(report["git_commit"], str) and len(report["git_commit"]) > 0
+    assert report["timestamp_utc"].endswith("Z")
+    assert {"python", "jax", "jaxlib", "numpy"}.issubset(report["versions"].keys())
     assert "stress" in report["suites"]
     assert "order-trend" in report["suites"]
     assert len(report["suites"]["stress"]) == 8
@@ -368,8 +369,8 @@ def test_cli_all_suite_json_and_text_outputs(tmp_path):
         p = reg["paired"]
         assert len(p["deltas"]) == 2
         assert "p_value" in p and "ci_95_low" in p and "ci_95_high" in p
-        assert "p_value_raw" in p and "p_value_holm" in p and "p_value_bh" in p
-        assert "verdict_holm" in p and "verdict_bh" in p
+        assert p["n_comparisons"] == 11
+        assert p["alpha_adjusted"] == pytest.approx(it.DEFAULT_ALPHA / 11)
         assert "interference_wins" in p and "verdict" in p
         assert reg["non_finite_count"] == 0
 
@@ -410,3 +411,6 @@ def test_cli_exits_nonzero_with_diagnostic_on_extreme_lr(tmp_path):
     assert fail_report["non_finite_count"] == 1
     assert fail_report["error"]["regime"] == "R0"
     assert fail_report["error"]["seed"] == 0
+    assert isinstance(fail_report["git_commit"], str) and len(fail_report["git_commit"]) > 0
+    assert fail_report["timestamp_utc"].endswith("Z")
+    assert {"python", "jax", "jaxlib", "numpy"}.issubset(fail_report["versions"].keys())
