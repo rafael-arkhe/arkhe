@@ -23,6 +23,14 @@ on:
         description: "Caminho opcional do arquivo de baseline por repositório"
         type: string
         default: ".github/ptbr-baseline.json"
+      config_path:
+        description: "Caminho opcional do manifesto declarativo de isenções por repositório"
+        type: string
+        default: ".github/ptbr-guard.json"
+      fail_on_stale_baseline:
+        description: "Falhar o job quando existirem entradas obsoletas resolvidas no baseline"
+        type: boolean
+        default: false
       glossary_ref:
         description: "Commit SHA ou tag opcional de rafael-arkhe/arkhe para o glossário e validador"
         type: string
@@ -107,7 +115,9 @@ jobs:
           CHECK_I18N_CATALOGS: ${{ inputs.check_i18n_catalogs }}
           CHECK_DOCS_LANGUAGE: ${{ inputs.check_docs_language }}
           BASELINE_PATH: ${{ inputs.baseline_path }}
+          CONFIG_PATH: ${{ inputs.config_path }}
           FAIL_ON_REGRESSION: ${{ inputs.fail_on_regression }}
+          FAIL_ON_STALE_BASELINE: ${{ inputs.fail_on_stale_baseline }}
           EXCLUDE_PATHS: ${{ inputs.exclude_paths }}
           REPO_NAME: ${{ github.repository }}
         run: |
@@ -129,10 +139,18 @@ jobs:
             "--check-i18n-catalogs" "${CHECK_I18N_CATALOGS:-true}"
             "--check-docs-language" "${CHECK_DOCS_LANGUAGE:-true}"
             "--fail-on-regression" "${FAIL_ON_REGRESSION:-true}"
+            "--fail-on-stale-baseline" "${FAIL_ON_STALE_BASELINE:-false}"
           )
 
           if [[ -n "${BASELINE_PATH:-}" && -f "${BASELINE_PATH}" ]]; then
             ARGS+=("--baseline" "${BASELINE_PATH}")
+          fi
+
+          if [[ -n "${CONFIG_PATH:-}" && -f "${CONFIG_PATH}" ]]; then
+            ARGS+=("--config" "${CONFIG_PATH}")
+            if [[ -f "${TOOL_ROOT}/governance/ptbr-guard-config.schema.json" ]]; then
+              ARGS+=("--config-schema" "${TOOL_ROOT}/governance/ptbr-guard-config.schema.json")
+            fi
           fi
 
           if [[ -n "${EXCLUDE_PATHS:-}" ]]; then

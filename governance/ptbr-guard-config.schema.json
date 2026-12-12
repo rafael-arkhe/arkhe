@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/rafael-arkhe/arkhe/blob/main/governance/ptbr-guard-config.schema.json",
+  "title": "Arkhe pt-BR Guard Repository Configuration Schema",
+  "description": "Schema JSON para validação do manifesto declarativo de isenções por regra (.github/ptbr-guard.json) do ecossistema Arkhe.",
+  "type": "object",
+  "required": [
+    "schemaVersion"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schemaVersion": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$",
+      "description": "Versão SemVer do schema do manifesto (ex.: 1.0.0)."
+    },
+    "glossaryFiles": {
+      "type": "array",
+      "uniqueItems": true,
+      "description": "Caminhos relativos POSIX de arquivos de glossário próprio do repositório isentos das regras de léxico pt-PT, catálogos i18n e idioma de documentação.",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "htmlLangIgnoreGlobs": {
+      "type": "array",
+      "uniqueItems": true,
+      "description": "Padrões glob relativos à raiz isentos exclusivamente da regra html-lang (ex.: fragmentos .tpl.html sem tag raiz <html>).",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "htmlLangAllowedPlaceholders": {
+      "type": "array",
+      "uniqueItems": true,
+      "description": "Placeholders explícitos aceitos no atributo lang de <html lang=\"...\"> (ex.: \"{{locale}}\").",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "docsLanguageIgnoreGlobs": {
+      "type": "array",
+      "uniqueItems": true,
+      "description": "Padrões glob relativos à raiz isentos exclusivamente da regra docs-language (ex.: espelhos em inglês como docs/en/**).",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    }
+  }
+}
