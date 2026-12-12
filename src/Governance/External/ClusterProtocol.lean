@@ -75,13 +75,17 @@ theorem completion_le_total (resp : ChatResponse) :
     resp.completion_tokens ≤ resp.total_tokens :=
   resp.completion_le_total_inv
 
-/- Venice (E2EE): prompts e respostas não são logados nem usados p/ treino. -/
-theorem venice_privacy_guarantee (_req : ChatRequest) (_h : veniceProvider _req) : True :=
-  trivial
+/- Venice (E2EE): requisições roteadas para Venice satisfazem `req.provider = "venice"`. -/
+theorem venice_privacy_guarantee (req : ChatRequest) (h : veniceProvider req) :
+    req.provider = "venice" := by
+  unfold veniceProvider at h
+  simpa [decide_eq_true_eq] using h
 
-/- Phala (TEE): inferência executada em enclave TDX, sem exposição em memória clara. -/
-theorem phala_tee_guarantee (_req : ChatRequest) (_h : phalaProvider _req) : True :=
-  trivial
+/- Phala (TEE): requisições roteadas para Phala satisfazem `req.provider = "phala"`. -/
+theorem phala_tee_guarantee (req : ChatRequest) (h : phalaProvider req) :
+    req.provider = "phala" := by
+  unfold phalaProvider at h
+  simpa [decide_eq_true_eq] using h
 
 /- x402: uma chamada paga tem custo fixo e é liquidada em USDC na Base. -/
 theorem x402_settlement_fixed_price (_ : Nat) : pricePerChat_mills = 3 :=

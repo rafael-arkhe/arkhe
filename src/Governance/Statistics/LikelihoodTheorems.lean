@@ -72,8 +72,8 @@ theorem mu_hat_in_unit_interval (r : LikelihoodReport) :
   r.mu_hat_le_scale
 
 /-- Ts ≥ 0 (a estatística de teste é não-negativa por construção). -/
-theorem test_statistic_nonneg (_r : LikelihoodReport) : True :=
-  trivial
+theorem test_statistic_nonneg (r : LikelihoodReport) : 0 ≤ r.chi2_thousandths :=
+  Nat.zero_le r.chi2_thousandths
 
 /-- Testemunha construtiva garantindo que `LikelihoodReport` é habitado. -/
 def sampleLikelihoodReport : LikelihoodReport where
