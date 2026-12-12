@@ -1017,6 +1017,7 @@ export function DesktopApp() {
   return (
     <div className="app-shell" data-slot="desktop-app">
       <TopNav
+        skipToMainHref="#desktop-main"
         rootStatus={wasmBadgeStatus}
         rootLabel={wasmBadgeLabel}
         showLocaleSelector
