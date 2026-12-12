@@ -48,11 +48,28 @@ import {
   VALID_SAMPLE_ATTESTATION_JSON,
   VALID_SAMPLE_TRUST_ROOT_JSON,
 } from './sample-fixtures';
+import { type PendingDropzoneTrustRoot, TrustRootSelector } from './TrustRootSelector';
+import {
+  createCustomProfile,
+  DEFAULT_PRESET_ID,
+  DEV_LOCAL_PRESET_ID,
+  deleteCustomProfile,
+  findProfileById,
+  getBuiltInTrustRootPresets,
+  getDefaultPreset,
+  loadTrustRootStore,
+  renameCustomProfile,
+  saveTrustRootStore,
+  suggestProfileNameFromFilename,
+  type TrustRootProfile,
+  updateCustomProfileJson,
+} from './trust-root-store';
 import {
   type AttestationReport,
   loadVerify,
   type OvbPhaseReport,
   type OvbVerificationReport,
+  type TrustRootValidation,
   type VerifyApi,
 } from './verify-adapter';
 
@@ -121,8 +138,30 @@ export function App() {
   const ovbVerifySeqRef = useRef(0);
 
   // --- Secondary workflow: Legacy 4-stage JSON Attestation ---
+  const [initialTrustRootStore] = useState(() => loadTrustRootStore(undefined, catalog));
+  const [customProfiles, setCustomProfiles] = useState<TrustRootProfile[]>(
+    () => initialTrustRootStore.customProfiles,
+  );
+  const [activeProfileId, setActiveProfileId] = useState<string>(
+    () => initialTrustRootStore.activeProfileId,
+  );
+  const [trustRootStorageNotice, setTrustRootStorageNotice] = useState<string | null>(
+    () => initialTrustRootStore.notice,
+  );
   const [attestationJson, setAttestationJson] = useState(VALID_SAMPLE_ATTESTATION_JSON);
-  const [trustRootJson, setTrustRootJson] = useState(VALID_SAMPLE_TRUST_ROOT_JSON);
+  const [trustRootJson, setTrustRootJson] = useState<string>(() => {
+    const active =
+      findProfileById(
+        initialTrustRootStore.customProfiles,
+        initialTrustRootStore.activeProfileId,
+        catalog,
+      ) ?? getDefaultPreset(catalog);
+    return active.trustRootJson;
+  });
+  const [trustRootValidation, setTrustRootValidation] = useState<TrustRootValidation | null>(null);
+  const [validatingTrustRoot, setValidatingTrustRoot] = useState(false);
+  const [pendingDropzoneTrustRoot, setPendingDropzoneTrustRoot] =
+    useState<PendingDropzoneTrustRoot | null>(null);
   const [attachedFiles, setAttachedFiles] = useState<AttachedFileMeta[]>([]);
   const [intakeErrors, setIntakeErrors] = useState<string[]>([]);
   const [intakeAnnouncement, setIntakeAnnouncement] = useState('');
@@ -132,8 +171,15 @@ export function App() {
 
   const mountedRef = useRef(true);
   const legacySeqRef = useRef(0);
+  const trustRootValidateSeqRef = useRef(0);
   const attestationInputId = useId();
   const trustRootInputId = useId();
+
+  const builtInPresets = useMemo(() => getBuiltInTrustRootPresets(catalog), [catalog]);
+  const activeTrustRootProfile = useMemo(
+    () => findProfileById(customProfiles, activeProfileId, catalog) ?? builtInPresets[0],
+    [customProfiles, activeProfileId, catalog, builtInPresets],
+  );
 
   const legacyStages = useMemo(
     () =>
@@ -298,6 +344,108 @@ export function App() {
       });
   }, [wasm, ovbVerifying, originalBundleBytes]);
 
+  // Validate active trust root JSON via WASM whenever it changes
+  useEffect(() => {
+    if (wasm.kind !== 'ready') return;
+    const seq = ++trustRootValidateSeqRef.current;
+    setValidatingTrustRoot(true);
+    void wasm.api.validateTrustRoot(trustRootJson).then(
+      (result) => {
+        if (!mountedRef.current || trustRootValidateSeqRef.current !== seq) return;
+        setTrustRootValidation(result);
+        setValidatingTrustRoot(false);
+      },
+      (error: unknown) => {
+        if (!mountedRef.current || trustRootValidateSeqRef.current !== seq) return;
+        setTrustRootValidation({
+          ok: false,
+          keyCount: 0,
+          fingerprints: [],
+          error: error instanceof Error ? error.message : String(error),
+        });
+        setValidatingTrustRoot(false);
+      },
+    );
+  }, [wasm, trustRootJson]);
+
+  const persistTrustRootState = useCallback(
+    (nextProfiles: readonly TrustRootProfile[], nextActiveId: string) => {
+      const result = saveTrustRootStore(
+        { customProfiles: nextProfiles, activeProfileId: nextActiveId },
+        undefined,
+        catalogRef.current,
+      );
+      setTrustRootStorageNotice(result.notice);
+    },
+    [],
+  );
+
+  const onSelectTrustRootProfile = useCallback(
+    (profileId: string) => {
+      const target = findProfileById(customProfiles, profileId, catalogRef.current);
+      if (!target) return;
+      setActiveProfileId(target.id);
+      setTrustRootJson(target.trustRootJson);
+      setPendingDropzoneTrustRoot(null);
+      persistTrustRootState(customProfiles, target.id);
+    },
+    [customProfiles, persistTrustRootState],
+  );
+
+  const onCreateTrustRootProfile = useCallback(
+    (name: string, json: string) => {
+      const created = createCustomProfile(name, json, undefined, catalogRef.current);
+      const nextProfiles = [...customProfiles, created];
+      setCustomProfiles(nextProfiles);
+      setActiveProfileId(created.id);
+      setTrustRootJson(created.trustRootJson);
+      setPendingDropzoneTrustRoot(null);
+      persistTrustRootState(nextProfiles, created.id);
+    },
+    [customProfiles, persistTrustRootState],
+  );
+
+  const onRenameTrustRootProfile = useCallback(
+    (profileId: string, nextName: string) => {
+      const nextProfiles = renameCustomProfile(customProfiles, profileId, nextName);
+      setCustomProfiles(nextProfiles);
+      persistTrustRootState(nextProfiles, activeProfileId);
+    },
+    [customProfiles, activeProfileId, persistTrustRootState],
+  );
+
+  const onUpdateTrustRootProfileJson = useCallback(
+    (profileId: string, nextJson: string) => {
+      const nextProfiles = updateCustomProfileJson(customProfiles, profileId, nextJson);
+      setCustomProfiles(nextProfiles);
+      persistTrustRootState(nextProfiles, activeProfileId);
+    },
+    [customProfiles, activeProfileId, persistTrustRootState],
+  );
+
+  const onDeleteTrustRootProfile = useCallback(
+    (profileId: string) => {
+      const nextProfiles = deleteCustomProfile(customProfiles, profileId);
+      const fallback = getDefaultPreset(catalogRef.current);
+      setCustomProfiles(nextProfiles);
+      setActiveProfileId(DEFAULT_PRESET_ID);
+      setTrustRootJson(fallback.trustRootJson);
+      setPendingDropzoneTrustRoot(null);
+      persistTrustRootState(nextProfiles, DEFAULT_PRESET_ID);
+    },
+    [customProfiles, persistTrustRootState],
+  );
+
+  const onSaveDropzoneProfile = useCallback(() => {
+    if (!pendingDropzoneTrustRoot) return;
+    onCreateTrustRootProfile(pendingDropzoneTrustRoot.suggestedName, pendingDropzoneTrustRoot.json);
+  }, [pendingDropzoneTrustRoot, onCreateTrustRootProfile]);
+
+  const onValidateImportJson = useMemo(
+    () => (wasm.kind === 'ready' ? (json: string) => wasm.api.validateTrustRoot(json) : undefined),
+    [wasm],
+  );
+
   // --- Legacy JSON attestation handlers ---
   const runLegacyVerification = useCallback(
     (api: VerifyApi, nextAttestation: string, nextTrustRoot: string) => {
@@ -330,6 +478,13 @@ export function App() {
       }
       if (result.trustRootJson !== undefined) {
         setTrustRootJson(result.trustRootJson);
+        const trustRootFile = [...result.attached]
+          .reverse()
+          .find((item) => item.role === 'trust-root' || item.role === 'bundle');
+        setPendingDropzoneTrustRoot({
+          json: result.trustRootJson,
+          suggestedName: suggestProfileNameFromFilename(trustRootFile?.name ?? '', activeCatalog),
+        });
       }
       if (result.attached.length > 0) {
         setAttachedFiles(result.attached);
@@ -360,11 +515,14 @@ export function App() {
 
   const onLoadLegacySample = useCallback(() => {
     setAttestationJson(VALID_SAMPLE_ATTESTATION_JSON);
+    setActiveProfileId(DEV_LOCAL_PRESET_ID);
     setTrustRootJson(VALID_SAMPLE_TRUST_ROOT_JSON);
+    setPendingDropzoneTrustRoot(null);
+    persistTrustRootState(customProfiles, DEV_LOCAL_PRESET_ID);
     if (wasm.kind === 'ready' && !legacyVerifying) {
       runLegacyVerification(wasm.api, VALID_SAMPLE_ATTESTATION_JSON, VALID_SAMPLE_TRUST_ROOT_JSON);
     }
-  }, [wasm, legacyVerifying, runLegacyVerification]);
+  }, [wasm, legacyVerifying, customProfiles, persistTrustRootState, runLegacyVerification]);
 
   const onTamperLegacySample = useCallback(() => {
     if (wasm.kind !== 'ready' || legacyVerifying) return;
@@ -774,18 +932,28 @@ export function App() {
                   />
                 </div>
 
-                <div className="app-form__field">
-                  <label htmlFor={trustRootInputId} className="ovb-text-muted">
-                    {catalog.app.attestationForm.trustRootLabel}
-                  </label>
-                  <Textarea
-                    id={trustRootInputId}
-                    rows={3}
-                    value={trustRootJson}
-                    onChange={(e) => setTrustRootJson(e.target.value)}
-                    placeholder={catalog.app.attestationForm.trustRootPlaceholder}
-                  />
-                </div>
+                <TrustRootSelector
+                  builtInPresets={builtInPresets}
+                  customProfiles={customProfiles}
+                  activeProfile={activeTrustRootProfile}
+                  trustRootJson={trustRootJson}
+                  trustRootInputId={trustRootInputId}
+                  validation={trustRootValidation}
+                  validating={validatingTrustRoot}
+                  storageNotice={trustRootStorageNotice}
+                  pendingDropzoneProfile={pendingDropzoneTrustRoot}
+                  onSelectProfile={onSelectTrustRootProfile}
+                  onTrustRootJsonChange={(nextJson) => {
+                    setTrustRootJson(nextJson);
+                    setPendingDropzoneTrustRoot(null);
+                  }}
+                  onCreateProfile={onCreateTrustRootProfile}
+                  onRenameProfile={onRenameTrustRootProfile}
+                  onUpdateProfileJson={onUpdateTrustRootProfileJson}
+                  onDeleteProfile={onDeleteTrustRootProfile}
+                  onSaveDropzoneProfile={onSaveDropzoneProfile}
+                  onValidateImportJson={onValidateImportJson}
+                />
 
                 <div className="app-chamber__footer-actions">
                   <Button type="submit" disabled={wasm.kind !== 'ready' || legacyVerifying}>

@@ -366,6 +366,29 @@ export const PT_PT: MessageCatalog = {
       fileTooLarge: (fileName: string) => `O ficheiro "${fileName}" excede o limite de 5 MB.`,
       readFailed: (fileName: string) => `Não foi possível ler o ficheiro "${fileName}".`,
     },
+    picker: {
+      profileLabel: 'Perfil de raiz de confiança',
+      builtInBadge: 'Predefinido · Só de leitura',
+      customBadge: 'Personalizado',
+      importButton: 'Importar .json',
+      exportButton: 'Exportar .json',
+      renameButton: 'Renomear',
+      deleteButton: 'Eliminar',
+      saveAsProfileButton: 'Guardar como perfil',
+      updateProfileButton: 'Actualizar perfil',
+      saveButton: 'Guardar',
+      cancelButton: 'Cancelar',
+      profileNameLabel: 'Nome do perfil',
+      profileNamePlaceholder: 'Ex.: Chaves da Equipa de Auditoria',
+      validatingKeys: 'A validar chaves…',
+      validKeysCount: (count: number) =>
+        count === 1 ? '1 chave Ed25519 válida' : `${count} chaves Ed25519 válidas`,
+      invalidTrustRoot: 'Raiz de confiança inválida',
+      importValidationFailed: 'O ficheiro importado não é uma raiz de confiança Ed25519 válida.',
+      emptyNameError: 'Indique um nome para o perfil.',
+      dropzoneSavePrompt: (suggestedName: string) =>
+        `Raiz de confiança carregada de "${suggestedName}". Guarde localmente para reutilizar entre sessões.`,
+    },
   },
   errors: {
     adapter: {
