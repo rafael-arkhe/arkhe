@@ -183,6 +183,32 @@ export interface MessageCatalog {
       readonly desktopRequiredNote: string;
       readonly submitButton: string;
       readonly inspectingHint: string;
+      readonly chooseFileButton: string;
+      readonly dropzoneTitle: string;
+      readonly dropzoneSubtitle: string;
+      readonly copyDigestLabel: string;
+      readonly copiedDigestLabel: string;
+      readonly copyDigestAnnouncement: string;
+      readonly copyFailedAnnouncement: string;
+    };
+    readonly ggufAttestation: {
+      readonly title: string;
+      readonly sizeCapNote: string;
+      readonly sizeCapExceededBanner: string;
+      readonly verifyButton: string;
+      readonly verifyingHint: string;
+      readonly verifyAnotherButton: string;
+      readonly manualJsonToggle: string;
+      readonly headerLabel: string;
+      readonly linkLabel: string;
+      readonly linkMatches: string;
+      readonly linkMismatch: string;
+      readonly linkAbsent: string;
+      readonly payloadIsModelLabel: string;
+      readonly yesLabel: string;
+      readonly noLabel: string;
+      readonly failedTitle: string;
+      readonly failedDetailsAriaLabel: string;
     };
     readonly inspectionCard: {
       readonly unavailableTitle: string;
