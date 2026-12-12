@@ -127,3 +127,47 @@ def test_validate_evidence_bundle_rejects_tampering():
     empty_steps["steps"] = []
     with pytest.raises(rsi_evidence.SchemaValidationError):
         rsi_evidence.validate_evidence_bundle(empty_steps)
+
+
+def test_scale_metric_round_half_to_even_and_i64_bounds():
+    assert rsi_evidence.scale_metric(5e-7) == 0
+    assert rsi_evidence.scale_metric(1.5e-6) == 2
+    assert rsi_evidence.scale_metric(2.5e-6) == 2
+    assert rsi_evidence.scale_metric(3.5e-6) == 4
+    assert rsi_evidence.scale_metric(0.9999985) == 999_998
+    assert rsi_evidence.scale_metric(1.0000015) == 1_000_002
+    assert rsi_evidence.scale_metric(-5e-7) == 0
+    assert rsi_evidence.scale_metric(-1.5e-6) == -2
+    assert rsi_evidence.scale_metric(-2.5e-6) == -2
+
+    # Exact i64::MIN boundary (-2^63) and largest f64 below 2^63 are accepted.
+    assert rsi_evidence.scale_metric(-(2**63) / rsi_evidence.METRIC_SCALE) == rsi_evidence.I64_MIN
+    assert rsi_evidence.scale_metric(9_223_372_036_854.774) == 9_223_372_036_854_773_760
+
+    for invalid in (
+        float("nan"),
+        float("inf"),
+        float("-inf"),
+        1e308,
+        -1e308,
+        (2**63) / rsi_evidence.METRIC_SCALE,
+        9_223_372_036_854.776,
+        -9_223_372_036_854.777,
+    ):
+        with pytest.raises(rsi_evidence.SchemaValidationError):
+            rsi_evidence.scale_metric(invalid)
+
+
+def test_compute_nostr_state_digest_halfway_parity_vector():
+    """Matches Rust `arkhe_ann_spec::rsi_evidence::tests::test_compute_nostr_state_digest_matches_python_halfway_vector`."""
+    digest = rsi_evidence.compute_nostr_state_digest(
+        dim=16,
+        effective_rank=1.0000015,
+        mode="sharp",
+        purity=0.9999985,
+        s_measure=5e-7,
+        version="RSI-v3.3",
+        visibility=2.5e-6,
+    )
+    assert digest == "51c7172271eb89fbbb39eaac0c1f8e31004d872444606f8091a422e19320e352"
+

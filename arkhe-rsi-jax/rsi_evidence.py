@@ -21,6 +21,8 @@ SCHEMA_VERSION = "arkhe.rsi.step_delta.v1"
 DEFAULT_QUASI_PERIODIC_MODULUS = 1000
 ZERO_DIGEST_HEX = "00" * 32
 METRIC_SCALE = 1_000_000
+I64_MIN = -(1 << 63)
+I64_MAX = (1 << 63) - 1
 
 PAYLOAD_KEYS_ORDERED = (
     "effective_rank_e6",
@@ -76,7 +78,17 @@ def scale_metric(value: float) -> int:
     fval = float(value)
     if not math.isfinite(fval):
         raise SchemaValidationError(f"Non-finite metric value cannot be serialized: {value!r}")
-    return int(round(fval * METRIC_SCALE))
+    scaled_float = fval * METRIC_SCALE
+    if not math.isfinite(scaled_float):
+        raise SchemaValidationError(
+            f"Scaled metric value overflows finite float range: {value!r}"
+        )
+    scaled = int(round(scaled_float))
+    if scaled < I64_MIN or scaled > I64_MAX:
+        raise SchemaValidationError(
+            f"Scaled metric value exceeds signed 64-bit integer range: {value!r} -> {scaled}"
+        )
+    return scaled
 
 
 def canonical_json_bytes(obj: Any) -> bytes:
