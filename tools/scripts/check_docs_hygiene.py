@@ -103,6 +103,12 @@ MD_LINK_RE = re.compile(r"!?\[[^\]]*\]\(([^)]+)\)")
 INLINE_CODE_RE = re.compile(r"(?<!`)`([^`\n]+)`(?!`)")
 SHELL_PROMPT_CMD_RE = re.compile(r"^\s*\$\s+([A-Za-z0-9._-]+)")
 CLI_TOKEN_RE = re.compile(r"\b([a-z][a-z0-9-]*-cli)\b")
+CARGO_CMD_RE = re.compile(
+    r"(?:^|[\s$`(&|;])cargo\s+(?:\+[A-Za-z0-9._-]+\s+)?"
+    r"(run|test|build|check|clippy|doc|bench|tree|nextest)\b([^\n;&|]*)"
+)
+CARGO_PKG_FLAG_RE = re.compile(r"(?:^|\s)(?:-p|--package)(?:\s+|=)([A-Za-z0-9._<>/${}-]+)")
+CARGO_BIN_FLAG_RE = re.compile(r"(?:^|\s)--bin(?:\s+|=)([A-Za-z0-9._<>/${}-]+)")
 
 # External / non-repo CLI tools legitimately referenced in onboarding docs.
 ALLOWED_EXTERNAL_CLI_BINARIES = frozenset(
@@ -224,13 +230,14 @@ def iter_non_fenced_lines(text: str) -> list[tuple[int, str]]:
     return result
 
 
-def _parse_cargo_toml_binaries(cargo_path: Path) -> set[str]:
-    """Extract binary target names (`[[bin]]` and `src/main.rs`) without requiring Python 3.11+."""
+def _parse_cargo_toml_manifest(cargo_path: Path) -> tuple[set[str], set[str]]:
+    """Extract package names and binary target names without requiring Python 3.11+."""
     try:
         text = cargo_path.read_text(encoding="utf-8")
     except OSError:
-        return set()
+        return set(), set()
 
+    packages: set[str] = set()
     binaries: set[str] = set()
     section = ""
     for raw_line in text.splitlines():
@@ -248,13 +255,22 @@ def _parse_cargo_toml_binaries(cargo_path: Path) -> set[str]:
         name = val[1:-1]
         if section == "[[bin]]":
             binaries.add(name)
-        elif section == "[package]" and (cargo_path.parent / "src" / "main.rs").is_file():
-            binaries.add(name)
+        elif section == "[package]":
+            packages.add(name)
+            if (cargo_path.parent / "src" / "main.rs").is_file():
+                binaries.add(name)
+    return packages, binaries
+
+
+def _parse_cargo_toml_binaries(cargo_path: Path) -> set[str]:
+    """Extract binary target names (`[[bin]]` and `src/main.rs`) without requiring Python 3.11+."""
+    _, binaries = _parse_cargo_toml_manifest(cargo_path)
     return binaries
 
 
-def discover_cargo_binaries(root: Path) -> set[str]:
-    """Collect real Cargo binary target names (`[[bin]]` and `src/main.rs`) across the repo."""
+def discover_cargo_manifests(root: Path) -> tuple[set[str], set[str]]:
+    """Collect Cargo package names and binary target names from tracked `Cargo.toml` files."""
+    packages: set[str] = set()
     binaries: set[str] = set()
     out = subprocess.run(
         ["git", "-C", str(root), "ls-files", "--cached", "--others", "--exclude-standard"],
@@ -270,9 +286,58 @@ def discover_cargo_binaries(root: Path) -> set[str]:
         cargo_path = root / rel
         if not cargo_path.is_file():
             continue
-        binaries.update(_parse_cargo_toml_binaries(cargo_path))
+        pkg_names, bin_names = _parse_cargo_toml_manifest(cargo_path)
+        packages.update(pkg_names)
+        binaries.update(bin_names)
 
+    return packages, binaries
+
+
+def discover_cargo_binaries(root: Path) -> set[str]:
+    """Collect real Cargo binary target names (`[[bin]]` and `src/main.rs`) across the repo."""
+    _, binaries = discover_cargo_manifests(root)
     return binaries
+
+
+def discover_cargo_packages(root: Path) -> set[str]:
+    """Collect real Cargo `[package]` names across tracked `Cargo.toml` files."""
+    packages, _ = discover_cargo_manifests(root)
+    return packages
+
+
+def _is_placeholder(value: str) -> bool:
+    """Return True if a CLI argument token looks like a template placeholder."""
+    return any(ch in value for ch in ("<", ">", "$", "{", "}", "*"))
+
+
+def _check_cargo_flags(
+    lineno: int,
+    text_segment: str,
+    cargo_packages: set[str],
+    cargo_binaries: set[str],
+    errors: list[tuple[int, str, str]],
+) -> None:
+    """Validate `-p`/`--package` and `--bin` flags in Cargo commands against manifests."""
+    for cmd_match in CARGO_CMD_RE.finditer(text_segment):
+        args_part = cmd_match.group(2)
+        # Stop scanning Cargo flags at `--` (arguments passed to the binary/test harness).
+        before_double_dash = args_part.split(" -- ", 1)[0]
+        if before_double_dash.endswith(" --"):
+            before_double_dash = before_double_dash[:-3]
+
+        for pkg_match in CARGO_PKG_FLAG_RE.finditer(before_double_dash):
+            pkg = pkg_match.group(1).strip("'\"`.,")
+            if not pkg or _is_placeholder(pkg):
+                continue
+            if pkg not in cargo_packages:
+                errors.append((lineno, "missing-cargo-package", pkg))
+
+        for bin_match in CARGO_BIN_FLAG_RE.finditer(before_double_dash):
+            bin_name = bin_match.group(1).strip("'\"`.,")
+            if not bin_name or _is_placeholder(bin_name):
+                continue
+            if bin_name not in cargo_binaries:
+                errors.append((lineno, "missing-cargo-bin", bin_name))
 
 
 def check_document(
@@ -280,14 +345,19 @@ def check_document(
     root: Path,
     repo_tree: set[str],
     cargo_binaries: set[str] | None = None,
+    cargo_packages: set[str] | None = None,
 ) -> list[tuple[int, str, str]]:
     """Return list of (line_number, kind, raw_target) errors for a single Markdown file."""
     doc_path = root / doc_rel
     if not doc_path.is_file():
         return [(1, "missing-doc", doc_rel)]
 
-    if cargo_binaries is None:
-        cargo_binaries = discover_cargo_binaries(root)
+    if cargo_binaries is None or cargo_packages is None:
+        discovered_packages, discovered_binaries = discover_cargo_manifests(root)
+        if cargo_binaries is None:
+            cargo_binaries = discovered_binaries
+        if cargo_packages is None:
+            cargo_packages = discovered_packages
 
     base_dir = "" if doc_path.parent == root else doc_path.parent.relative_to(root).as_posix()
     text = doc_path.read_text(encoding="utf-8")
@@ -359,16 +429,18 @@ def check_document(
                     and cmd not in ALLOWED_EXTERNAL_CLI_BINARIES
                 ):
                     errors.append((lineno, "missing-cli-binary", cmd))
+            _check_cargo_flags(lineno, line, cargo_packages, cargo_binaries, errors)
         else:
             for inline_match in INLINE_CODE_RE.finditer(line):
                 token = inline_match.group(1).strip()
+                _check_cargo_flags(lineno, token, cargo_packages, cargo_binaries, errors)
                 if "/" in token:
                     continue
                 for cli_match in CLI_TOKEN_RE.finditer(token):
                     cli_name = cli_match.group(1)
                     if (
-                        cli_name == "evidence-cli"
-                        and cli_name not in cargo_binaries
+                        cli_name not in cargo_binaries
+                        and cli_name not in cargo_packages
                         and cli_name not in ALLOWED_EXTERNAL_CLI_BINARIES
                     ):
                         errors.append((lineno, "missing-cli-binary", cli_name))
@@ -378,7 +450,10 @@ def check_document(
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Verify relative Markdown links, local paths, and CLI binaries in onboarding docs."
+        description=(
+            "Verify relative Markdown links, local paths, Cargo packages, and CLI binaries "
+            "in onboarding docs."
+        )
     )
     parser.add_argument(
         "--files",
@@ -389,11 +464,11 @@ def main() -> int:
     parsed = parser.parse_args()
 
     repo_tree = build_repo_tree(ROOT)
-    cargo_binaries = discover_cargo_binaries(ROOT)
+    cargo_packages, cargo_binaries = discover_cargo_manifests(ROOT)
     total_errors = 0
 
     for doc_rel in parsed.files:
-        doc_errors = check_document(doc_rel, ROOT, repo_tree, cargo_binaries)
+        doc_errors = check_document(doc_rel, ROOT, repo_tree, cargo_binaries, cargo_packages)
         for lineno, kind, target in doc_errors:
             total_errors += 1
             print(

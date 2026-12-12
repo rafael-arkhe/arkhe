@@ -42,7 +42,9 @@ O índice completo das 5 fases (Conceituação, Design, Fabricação, Operação
 | [`../arkhe-ui/src-tauri/README.md`](../arkhe-ui/src-tauri/README.md) | Documentação do casco desktop Tauri v2 (Fase 5: `inspect_gguf_model`, ícones e updater) |
 | [`../verification/arkhe-proof-release/verification/crates/arkhe-verify-core/`](../verification/arkhe-proof-release/verification/crates/arkhe-verify-core/) | Crate biblioteca de verificação de produção (`arkhe-verify-core`, somente `lib.rs`, sem alvo binário) |
 | [`../safe-core-monorepo/crates/arkhe-cli/`](../safe-core-monorepo/crates/arkhe-cli/) | CLI nativo `arkhe` (15 subcomandos de geração de chaves, exportação, inspeção e verificação offline) |
+| [`../safe-core-monorepo/crates/arkhe-verify/`](../safe-core-monorepo/crates/arkhe-verify/) | Fachada nativa e binário CLI `arkhe-verify` (`safe-core-monorepo/crates/arkhe-verify/src/main.rs`) para verificação de modelos GGUF e atestações |
 | [`../safe-core-monorepo/crates/arkhe-verify-wasm/`](../safe-core-monorepo/crates/arkhe-verify-wasm/) | Crate WebAssembly consumido pela aplicação web `arkhe-ui` |
+| [`../tools/scripts/dev_bootstrap.py`](../tools/scripts/dev_bootstrap.py) | Script de preflight e bootstrap local (valida Rust, alvo WASM, `wasm-bindgen-cli`, Node.js e invoca `ensure-wasm.mjs`) |
 
 ---
 
@@ -50,13 +52,13 @@ O índice completo das 5 fases (Conceituação, Design, Fabricação, Operação
 
 As oito especificações abaixo são referenciadas no [`../README.md`](../README.md) (aviso de escopo e Apêndice A) e estão commitadas como **stubs normativos** em `docs/specs/` com catálogo de invariantes, status epistêmico `τ: PENDING` e mapeamento para os crates do repositório (aguardando autoria formal completa):
 
-| Especificação | Família de invariantes | Status neste repositório |
-|---|---|---|
-| [WormGraph (`specs/wormgraph-spec.md`)](./specs/wormgraph-spec.md) | `I-WG-01..I-WG-08` | Stub commitado em `docs/specs/` (`τ: PENDING`) |
-| [Offline Verification Bundle (`specs/ovb-spec.md`)](./specs/ovb-spec.md) | `I-OVB-01..I-OVB-14` | Stub commitado em `docs/specs/` (`τ: PENDING`) |
-| [Vault timelocked (`specs/arkhe-vault.md`)](./specs/arkhe-vault.md) | `I-TV-01..I-TV-08` | Stub commitado em `docs/specs/` (`τ: PENDING`) |
-| [Account Recovery (`specs/arkhe-recovery.md`)](./specs/arkhe-recovery.md) | `I-AR-01..I-AR-09` | Stub commitado em `docs/specs/` (`τ: PENDING`) |
-| [Genesis (`specs/arkhe-genesis.md`)](./specs/arkhe-genesis.md) | `I-GB-01..I-GB-05b` | Stub commitado em `docs/specs/` (`τ: PENDING`) |
-| [Situated Agency & AGI Evidence (`specs/arkhe-situated-agency.md`)](./specs/arkhe-situated-agency.md) | `I-GB-AGI-01..I-12`, `I-SAA-01..49` | Stub commitado em `docs/specs/` (`τ: PENDING`) |
-| [Transporte Tor (`specs/tor-arkhe.md`)](./specs/tor-arkhe.md) | `I-TOR-01..10` | Stub commitado em `docs/specs/` (`τ: PENDING`) |
-| [ZK Identity (`specs/arkhe-verify-wasm-zk-identity.md`)](./specs/arkhe-verify-wasm-zk-identity.md) | `I-ZID-01..10` | Stub commitado em `docs/specs/` (`τ: PENDING`) |
+| Especificação | Família de invariantes | Status neste repositório | Crates / implementação ativa |
+|---|---|---|---|
+| [WormGraph (`specs/wormgraph-spec.md`)](./specs/wormgraph-spec.md) | `I-WG-01..I-WG-08` | Stub commitado em `docs/specs/` (`τ: PENDING`) | [`arkhe-wormgraph`](../safe-core-monorepo/crates/arkhe-wormgraph/), [`arkhe-mmr`](../safe-core-monorepo/crates/arkhe-mmr/), testes MMR em [`arkhe-verify-core`](../verification/arkhe-proof-release/verification/crates/arkhe-verify-core/) |
+| [Offline Verification Bundle (`specs/ovb-spec.md`)](./specs/ovb-spec.md) | `I-OVB-01..I-OVB-14` | Stub commitado em `docs/specs/` (`τ: PENDING`) | [`arkhe-cli`](../safe-core-monorepo/crates/arkhe-cli/), [`arkhe-verify`](../safe-core-monorepo/crates/arkhe-verify/), [`arkhe-verify-wasm`](../safe-core-monorepo/crates/arkhe-verify-wasm/), [`arkhe-verify-core`](../verification/arkhe-proof-release/verification/crates/arkhe-verify-core/) (`afir_bundle.rs`), [`arkhe-ui`](../arkhe-ui/) |
+| [Vault timelocked (`specs/arkhe-vault.md`)](./specs/arkhe-vault.md) | `I-TV-01..I-TV-08` | Stub commitado em `docs/specs/` (`τ: PENDING`) | Não implementado integralmente (commitment placeholder); primitivas de base em [`arkhe-storage`](../safe-core-monorepo/crates/arkhe-storage/), [`arkhe-crypto-pqc`](../safe-core-monorepo/crates/arkhe-crypto-pqc/) e [`arkhe-pacts`](../arkhe-monorepo/packages/arkhe-pacts/) |
+| [Account Recovery (`specs/arkhe-recovery.md`)](./specs/arkhe-recovery.md) | `I-AR-01..I-AR-09` | Stub commitado em `docs/specs/` (`τ: PENDING`) | Não implementado integralmente; primitivas de apoio em [`arkhe-identity`](../safe-core-monorepo/crates/arkhe-identity/), [`arkhe-governance`](../safe-core-monorepo/crates/arkhe-governance/) e [`arkhe-vss`](../arkhe-monorepo/packages/arkhe-vss/) |
+| [Genesis (`specs/arkhe-genesis.md`)](./specs/arkhe-genesis.md) | `I-GB-01..I-GB-05b` | Stub commitado em `docs/specs/` (`τ: PENDING`) | Não implementado integralmente; tipos e registros de apoio em [`arkhe-core`](../safe-core-monorepo/crates/arkhe-core/), [`arkhe-block-registry`](../arkhe-monorepo/packages/arkhe-block-registry/) e [`arkhe-invariant-registry`](../arkhe-monorepo/packages/arkhe-invariant-registry/) |
+| [Situated Agency & AGI Evidence (`specs/arkhe-situated-agency.md`)](./specs/arkhe-situated-agency.md) | `I-GB-AGI-01..I-12`, `I-SAA-01..49` | Stub commitado em `docs/specs/` (`τ: PENDING`) | Não implementado integralmente; primitivas em [`arkhe-agi`](../safe-core-monorepo/crates/arkhe-agi/), [`arkhe-evidence`](../safe-core-monorepo/crates/arkhe-evidence/), [`arkhe-agent-vm`](../safe-core-monorepo/crates/arkhe-agent-vm/) e [`arkhe-tee`](../safe-core-monorepo/crates/arkhe-tee/) |
+| [Transporte Tor (`specs/tor-arkhe.md`)](./specs/tor-arkhe.md) | `I-TOR-01..10` | Stub commitado em `docs/specs/` (`τ: PENDING`) | Não implementado integralmente; camadas de transporte de base em [`arkhe-network`](../safe-core-monorepo/crates/arkhe-network/) e [`arkhe-p2p`](../arkhe-monorepo/packages/arkhe-p2p/) |
+| [ZK Identity (`specs/arkhe-verify-wasm-zk-identity.md`)](./specs/arkhe-verify-wasm-zk-identity.md) | `I-ZID-01..10` | Stub commitado em `docs/specs/` (`τ: PENDING`) | Não implementado integralmente; primitivas de apoio em [`arkhe-identity`](../safe-core-monorepo/crates/arkhe-identity/), [`arkhe-verify-wasm`](../safe-core-monorepo/crates/arkhe-verify-wasm/), [`arkhe-did`](../arkhe-monorepo/packages/arkhe-did/) e [`arkhe-stark`](../arkhe-monorepo/packages/arkhe-stark/) |
