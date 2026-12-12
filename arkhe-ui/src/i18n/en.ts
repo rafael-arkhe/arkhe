@@ -96,7 +96,7 @@ export const EN: MessageCatalog = {
       trustRoots: {
         navLabel: 'Trust Roots',
         title: 'Trust Roots',
-        lede: 'Manage local Ed25519 public key profiles without sending data to external servers.',
+        lede: 'Manage local Ed25519 public key profiles for attestation verification.',
       },
       updates: {
         navLabel: 'Updates',
@@ -250,12 +250,14 @@ export const EN: MessageCatalog = {
       pathPlaceholder: 'Enter the full path of the local model file…',
       desktopRequiredNote:
         'Local model inspection is available in the desktop application. Attestation verification above continues to work in the browser.',
+      selectFileButton: 'Select file',
+      dropzoneTitle: 'Drag and drop a local .gguf file here to populate the path',
+      dropzoneTitleDragging: 'Drop the .gguf file here to inspect',
+      dropzoneSubtitle:
+        'Reading runs locally in the desktop app — model bytes never leave your device.',
       submitButton: 'Inspect',
       inspectingHint: 'Reading file…',
       chooseFileButton: 'Choose .gguf file',
-      dropzoneTitle: 'Drop a .gguf file onto this window or choose from your computer',
-      dropzoneSubtitle:
-        'Only the local file path is sent to the native engine — model bytes never enter the webview.',
       copyDigestLabel: 'Copy SHA-256 digest',
       copiedDigestLabel: 'SHA-256 digest copied',
       copyDigestAnnouncement: 'SHA-256 digest copied to clipboard.',
@@ -290,6 +292,11 @@ export const EN: MessageCatalog = {
       reportTitle: 'Model inspection',
       headerValidBadge: 'valid GGUF header',
       headerInvalidBadge: 'header rejected',
+      staleBadge: 'outdated',
+      copyButton: 'Copy',
+      copiedButton: 'Copied',
+      copyDigestAriaLabel: (label: string) => `Copy ${label}`,
+      copiedAnnouncement: (label: string) => `${label} copied to clipboard.`,
       readFromPrefix: 'File read:',
       absentValue: 'absent',
       facts: {

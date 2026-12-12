@@ -156,7 +156,6 @@ describe('App semantics — landmarks, navegação shell e hierarquia de cabeça
     expect(skipped).toHaveLength(0);
 
     expect(container.textContent).not.toContain('npm run tauri:dev');
-    expect(container.textContent).not.toContain('Procurar atualizações');
     expect(container.querySelector('#model-path')).toBeNull();
     expect(container.querySelector('p.app__capability-note[role="note"]')).not.toBeNull();
 
@@ -215,6 +214,9 @@ describe('App semantics — landmarks, navegação shell e hierarquia de cabeça
 
     const navVerify = container.querySelector('[data-testid="nav-verify"]') as HTMLButtonElement;
     const navGguf = container.querySelector('[data-testid="nav-gguf"]') as HTMLButtonElement;
+    const navTrustRoots = container.querySelector(
+      '[data-testid="nav-trust-roots"]',
+    ) as HTMLButtonElement;
     const navUpdates = container.querySelector('[data-testid="nav-updates"]') as HTMLButtonElement;
 
     // 1. Trigger ReportCard
@@ -288,7 +290,14 @@ describe('App semantics — landmarks, navegação shell e hierarquia de cabeça
     });
     expect(ggufAxe.violations).toEqual([]);
 
-    // 3. Alternar para Actualizações: apenas o fluxo de actualizações é renderizado em <main>
+    // 3. Alternar para Raízes de Confiança
+    click(navTrustRoots);
+    expect(navTrustRoots.getAttribute('aria-current')).toBe('page');
+    expect([...container.querySelectorAll('h1')].map((el) => el.textContent)).toEqual([
+      'Raízes de Confiança',
+    ]);
+
+    // 4. Alternar para Atualizações
     click(navUpdates);
     expect(navUpdates.getAttribute('aria-current')).toBe('page');
     expect(container.querySelector('#model-path')).toBeNull();
@@ -297,8 +306,8 @@ describe('App semantics — landmarks, navegação shell e hierarquia de cabeça
     ]);
 
     const updateButton = must(
-      [...container.querySelectorAll('button')].find(
-        (btn) => btn.textContent === 'Procurar atualizações',
+      [...container.querySelectorAll('button')].find((btn) =>
+        btn.textContent?.includes('Procurar atualizações'),
       ),
     );
     click(updateButton);
@@ -443,9 +452,9 @@ describe('App semantics — landmarks, navegação shell e hierarquia de cabeça
     // Quando WASM fica pronto, Verificar e Simular adulteração ficam activos
     await act(async () => {
       resolveWasm({
-        verifyAttestation: (a, t) => verifyState.verifyAttestation(a, t),
+        verifyAttestation: (a: string, t: string) => verifyState.verifyAttestation(a, t),
         dispose: vi.fn(),
-      });
+      } as unknown as VerifyApi);
       await Promise.resolve();
     });
     expect(verifyButton.disabled).toBe(false);

@@ -394,7 +394,7 @@ describe('Inline TrustRootSelector in legacy verifier form', () => {
     expect(notice?.textContent).toBe(PT_BR.trustRoots.notices.corruptedReset);
 
     // Verification still works normally
-    const form = container.querySelector<HTMLFormElement>('form');
+    const form = container.querySelector<HTMLFormElement>('main form');
     expect(form).not.toBeNull();
     act(() => {
       form?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));

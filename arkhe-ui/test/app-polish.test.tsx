@@ -310,6 +310,7 @@ describe('App polish — transições de estado, progresso, formatação pt-BR e
         },
       });
       await Promise.resolve();
+      await Promise.resolve();
     });
 
     expect(updateButton.querySelector('.app-spinner')).toBeNull();

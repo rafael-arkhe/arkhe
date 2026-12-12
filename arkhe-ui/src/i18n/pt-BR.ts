@@ -95,9 +95,9 @@ export const PT_BR: MessageCatalog = {
         lede: 'Inspecione localmente o resumo SHA-256 e o cabeçalho GGUF de um arquivo de modelo sem enviar bytes pela rede.',
       },
       trustRoots: {
-        navLabel: 'Raízes de confiança',
-        title: 'Raízes de confiança',
-        lede: 'Gerencie perfis locais de chaves públicas Ed25519 sem enviar dados para servidores externos.',
+        navLabel: 'Raízes de Confiança',
+        title: 'Raízes de Confiança',
+        lede: 'Gerencie perfis locais de chaves públicas Ed25519 para verificação de atestações.',
       },
       updates: {
         navLabel: 'Atualizações',
@@ -253,12 +253,14 @@ export const PT_BR: MessageCatalog = {
       pathPlaceholder: 'Informe o caminho completo do arquivo de modelo local…',
       desktopRequiredNote:
         'A inspeção local de modelos está disponível no aplicativo desktop. A verificação de atestações acima continua funcionando no navegador.',
+      selectFileButton: 'Selecionar arquivo…',
+      dropzoneTitle: 'Arraste um arquivo .gguf para esta janela ou selecione do disco',
+      dropzoneTitleDragging: 'Solte o arquivo .gguf aqui para inspecionar',
+      dropzoneSubtitle:
+        'A leitura ocorre localmente no aplicativo desktop — os bytes nunca saem do dispositivo.',
       submitButton: 'Inspecionar',
       inspectingHint: 'Lendo o arquivo…',
       chooseFileButton: 'Escolher arquivo .gguf',
-      dropzoneTitle: 'Arraste um arquivo .gguf para esta janela ou selecione no computador',
-      dropzoneSubtitle:
-        'Apenas o caminho local é enviado ao motor nativo — nenhum byte sai do disco pela webview.',
       copyDigestLabel: 'Copiar resumo SHA-256',
       copiedDigestLabel: 'Resumo SHA-256 copiado',
       copyDigestAnnouncement: 'Resumo SHA-256 copiado para a área de transferência.',
@@ -293,6 +295,11 @@ export const PT_BR: MessageCatalog = {
       reportTitle: 'Inspeção do modelo',
       headerValidBadge: 'cabeçalho GGUF válido',
       headerInvalidBadge: 'cabeçalho recusado',
+      staleBadge: 'desatualizado',
+      copyButton: 'Copiar',
+      copiedButton: 'Copiado',
+      copyDigestAriaLabel: (label: string) => `Copiar ${label}`,
+      copiedAnnouncement: (label: string) => `${label} copiado para a área de transferência.`,
       readFromPrefix: 'Arquivo lido:',
       absentValue: 'ausente',
       facts: {

@@ -1,7 +1,13 @@
 # CATHEDRAL ARKHE v5.1 — Makefile
 # Arquiteto: ORCID 0009-0005-2697-4668
 
-.PHONY: test test-v5 test-v5_1 lint clean demo demo-v5_1
+.PHONY: test test-v5 test-v5_1 lint clean demo demo-v5_1 preflight bootstrap
+
+preflight:
+	python3 tools/scripts/dev_bootstrap.py --check-only
+
+bootstrap:
+	python3 tools/scripts/dev_bootstrap.py
 
 test:
 	python -m pytest tests/ -v --tb=short
