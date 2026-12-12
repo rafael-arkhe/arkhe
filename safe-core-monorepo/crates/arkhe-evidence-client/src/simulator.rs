@@ -7,10 +7,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use arkhe_core::ArkheHash;
+use arkhe_pqc_core::{generate_ml_dsa_65_keypair, MlDsa65PrivateKey};
 use async_trait::async_trait;
 use ed25519_dalek::{Signer as Ed25519Signer, SigningKey};
-use fips204::ml_dsa_65;
-use fips204::traits::{SerDes, Signer as MlDsaSigner};
 use tokio::sync::Mutex;
 
 use crate::client::EvidentialClient;
@@ -33,7 +32,7 @@ struct SimulatorState {
 pub struct LocalDevSimulatorClient {
     state: Mutex<SimulatorState>,
     available: AtomicBool,
-    signing_key: ml_dsa_65::PrivateKey,
+    signing_key: MlDsa65PrivateKey,
     attestation: TeeAttestationEvidence,
     witness_keys: Vec<(String, SigningKey)>,
     pinned_trust: PinnedEnclaveTrust,
@@ -43,8 +42,8 @@ impl LocalDevSimulatorClient {
     /// Cria um novo simulador local com chave `ML-DSA-65`, atestação simulada
     /// e quórum de 2 testemunhas simuladas.
     pub fn new() -> Self {
-        let (pk, sk) = ml_dsa_65::try_keygen().expect("simulated ML-DSA-65 keygen");
-        let pk_bytes = pk.into_bytes();
+        let (pk, sk) = generate_ml_dsa_65_keypair().expect("simulated ML-DSA-65 keygen");
+        let pk_bytes = pk.to_bytes();
         let pk_hex = hex::encode(pk_bytes);
 
         let attestation_root_sk = SigningKey::from_bytes(&[0xA1; 32]);
@@ -162,7 +161,7 @@ impl EvidentialClient for LocalDevSimulatorClient {
         let msg = SignedCheckpoint::signing_bytes(tree_size, &mmr_root, &record.hash, timestamp);
         let sig = self
             .signing_key
-            .try_sign(&msg, ML_DSA_65_CTX)
+            .sign(&msg, ML_DSA_65_CTX)
             .map_err(|e| EvidenceClientError::Crypto(format!("erro ML-DSA-65: {e}")))?;
 
         let att_digest = self.attestation.digest();

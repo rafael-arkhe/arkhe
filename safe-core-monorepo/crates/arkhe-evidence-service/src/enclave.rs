@@ -8,10 +8,9 @@ use arkhe_evidence_client::{
     EvidenceClientError, PinnedEnclaveTrust, SignedCheckpoint, TeeAttestationEvidence, TeePlatform,
     TrustedWitness, ML_DSA_65_CTX,
 };
+use arkhe_pqc_core::{generate_ml_dsa_65_keypair, MlDsa65PrivateKey};
 use arkhe_tee::derive_report_data;
 use ed25519_dalek::{Signer as Ed25519Signer, SigningKey};
-use fips204::ml_dsa_65;
-use fips204::traits::{KeyGen, SerDes, Signer as MlDsaSigner};
 
 /// Relógio estritamente monotônico pertencente ao enclave evidencial.
 ///
@@ -94,7 +93,7 @@ pub struct SealedEnclaveSigner {
     enclave_measurement_hex: String,
     public_key_hex: String,
     /// Chave privada `ML-DSA-65` não exportável (nenhum getter público).
-    secret_key: ml_dsa_65::PrivateKey,
+    secret_key: MlDsa65PrivateKey,
     attestation: TeeAttestationEvidence,
     attestation_root_public_key_hex: String,
 }
@@ -107,10 +106,10 @@ impl SealedEnclaveSigner {
         enclave_measurement_hex: impl Into<String>,
         attestation_root_key: &SigningKey,
     ) -> Result<Self, EvidenceClientError> {
-        let (pk, sk) = ml_dsa_65::KG::try_keygen().map_err(|e| {
+        let (pk, sk) = generate_ml_dsa_65_keypair().map_err(|e| {
             EvidenceClientError::Crypto(format!("falha ao gerar par ML-DSA-65 no enclave: {e}"))
         })?;
-        let pk_bytes = pk.into_bytes();
+        let pk_bytes = pk.to_bytes();
         let public_key_hex = hex::encode(pk_bytes);
 
         let report_data = derive_report_data(&pk_bytes);
@@ -197,14 +196,11 @@ impl EnclaveSigner for SealedEnclaveSigner {
     }
 
     fn sign_checkpoint_bytes(&self, message: &[u8]) -> Result<String, EvidenceClientError> {
-        let sig = self
-            .secret_key
-            .try_sign(message, ML_DSA_65_CTX)
-            .map_err(|e| {
-                EvidenceClientError::Crypto(format!(
-                    "falha na assinatura ML-DSA-65 dentro do enclave: {e}"
-                ))
-            })?;
+        let sig = self.secret_key.sign(message, ML_DSA_65_CTX).map_err(|e| {
+            EvidenceClientError::Crypto(format!(
+                "falha na assinatura ML-DSA-65 dentro do enclave: {e}"
+            ))
+        })?;
         Ok(hex::encode(sig))
     }
 }

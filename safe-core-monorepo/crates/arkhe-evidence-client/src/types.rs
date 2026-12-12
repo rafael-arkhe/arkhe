@@ -5,9 +5,8 @@ use std::collections::HashSet;
 
 use arkhe_core::hash::blake3_hash;
 use arkhe_core::ArkheHash;
+use arkhe_pqc_core::{verify_ml_dsa_65, PqcError};
 use ed25519_dalek::{Signature as Ed25519Signature, Verifier as Ed25519Verifier, VerifyingKey};
-use fips204::ml_dsa_65;
-use fips204::traits::{SerDes, Verifier as MlDsaVerifier};
 use serde::{Deserialize, Serialize};
 
 use crate::mmr::{
@@ -455,31 +454,28 @@ impl SignedCheckpoint {
         let pk_bytes = hex::decode(&trust.pinned_public_key_hex).map_err(|e| {
             EvidenceClientError::Crypto(format!("chave pública fixada inválida: {e}"))
         })?;
-        let pk_arr: [u8; ml_dsa_65::PK_LEN] = pk_bytes.try_into().map_err(|_| {
-            EvidenceClientError::Crypto(
-                "comprimento inválido da chave pública ML-DSA-65".to_string(),
-            )
-        })?;
-        let pk = ml_dsa_65::PublicKey::try_from_bytes(pk_arr).map_err(|e| {
-            EvidenceClientError::Crypto(format!("chave pública ML-DSA-65 inválida: {e}"))
-        })?;
-
         let sig_bytes = hex::decode(&self.signature_hex).map_err(|e| {
             EvidenceClientError::Crypto(format!("assinatura hexadecimal inválida: {e}"))
-        })?;
-        let sig_arr: [u8; ml_dsa_65::SIG_LEN] = sig_bytes.try_into().map_err(|_| {
-            EvidenceClientError::Crypto("comprimento inválido da assinatura ML-DSA-65".to_string())
         })?;
 
         let mmr_root = decode_32(&self.mmr_root_hex)?;
         let latest_hash = decode_32(&self.latest_record_hash_hex)?;
         let msg = Self::signing_bytes(self.tree_size, &mmr_root, &latest_hash, self.timestamp);
 
-        if !pk.verify(&msg, &sig_arr, ML_DSA_65_CTX) {
-            return Err(EvidenceClientError::Crypto(
+        verify_ml_dsa_65(&pk_bytes, &msg, &sig_bytes, ML_DSA_65_CTX).map_err(|err| match err {
+            PqcError::InvalidPublicKeyLength { .. } => EvidenceClientError::Crypto(
+                "comprimento inválido da chave pública ML-DSA-65".to_string(),
+            ),
+            PqcError::InvalidPublicKey => {
+                EvidenceClientError::Crypto("chave pública ML-DSA-65 inválida".to_string())
+            }
+            PqcError::InvalidSignatureLength { .. } => EvidenceClientError::Crypto(
+                "comprimento inválido da assinatura ML-DSA-65".to_string(),
+            ),
+            _ => EvidenceClientError::Crypto(
                 "assinatura ML-DSA-65 do checkpoint falhou contra a chave fixada".to_string(),
-            ));
-        }
+            ),
+        })?;
         Ok(msg)
     }
 

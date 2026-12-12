@@ -9,9 +9,8 @@
 use std::collections::BTreeSet;
 
 use arkhe_core::ArkheHash;
+use arkhe_pqc_core::{verify_ml_dsa_65, MlDsa65PrivateKey, MlDsa65PublicKey, ML_DSA_65_PK_LEN};
 use ed25519_dalek::{Signature as Ed25519Signature, Signer as _, SigningKey, VerifyingKey};
-use fips204::ml_dsa_65;
-use fips204::traits::{SerDes, Signer as _};
 use serde::{Deserialize, Serialize};
 
 const NODE_SIGNING_DOMAIN: &[u8] = b"arkhe-wormgraph/node-sign/v1";
@@ -73,10 +72,10 @@ impl TrustRoot {
 
     /// Fixa uma chave pública ML-DSA-65 (1952 bytes) no trust root.
     pub fn with_ml_dsa_65_key(mut self, key: &[u8]) -> Result<Self, String> {
-        if key.len() != ml_dsa_65::PK_LEN {
+        if key.len() != ML_DSA_65_PK_LEN {
             return Err(format!(
                 "chave pública ML-DSA-65 deve ter {} bytes, recebeu {}",
-                ml_dsa_65::PK_LEN,
+                ML_DSA_65_PK_LEN,
                 key.len()
             ));
         }
@@ -84,19 +83,18 @@ impl TrustRoot {
         Ok(self)
     }
 
-    /// Fixa uma [`ml_dsa_65::PublicKey`] no trust root.
-    pub fn with_ml_dsa_65_public_key(mut self, key: &ml_dsa_65::PublicKey) -> Self {
-        self.ml_dsa_65_keys
-            .insert(key.clone().into_bytes().to_vec());
+    /// Fixa uma [`MlDsa65PublicKey`] no trust root.
+    pub fn with_ml_dsa_65_public_key(mut self, key: &MlDsa65PublicKey) -> Self {
+        self.ml_dsa_65_keys.insert(key.to_bytes().to_vec());
         self
     }
 
     /// Insere uma chave pública ML-DSA-65 (1952 bytes) no trust root.
     pub fn insert_ml_dsa_65_key(&mut self, key: &[u8]) -> Result<(), String> {
-        if key.len() != ml_dsa_65::PK_LEN {
+        if key.len() != ML_DSA_65_PK_LEN {
             return Err(format!(
                 "chave pública ML-DSA-65 deve ter {} bytes, recebeu {}",
-                ml_dsa_65::PK_LEN,
+                ML_DSA_65_PK_LEN,
                 key.len()
             ));
         }
@@ -111,7 +109,7 @@ impl TrustRoot {
 
     /// `true` se a chave ML-DSA-65 está fixada neste trust root.
     pub fn contains_ml_dsa_65(&self, key: &[u8]) -> bool {
-        key.len() == ml_dsa_65::PK_LEN && self.ml_dsa_65_keys.contains(key)
+        key.len() == ML_DSA_65_PK_LEN && self.ml_dsa_65_keys.contains(key)
     }
 
     /// Número total de chaves fixadas (Ed25519 + ML-DSA-65).
@@ -239,8 +237,8 @@ impl Node {
     pub fn sign_ml_dsa_65(
         mut self,
         key_id: impl Into<String>,
-        public_key: &ml_dsa_65::PublicKey,
-        secret_key: &ml_dsa_65::PrivateKey,
+        public_key: &MlDsa65PublicKey,
+        secret_key: &MlDsa65PrivateKey,
     ) -> Result<Self, String> {
         let key_id = key_id.into();
         if key_id.trim().is_empty() {
@@ -248,12 +246,12 @@ impl Node {
         }
         let msg = self.canonical_signing_bytes()?;
         let sig = secret_key
-            .try_sign(&msg, ML_DSA_65_CTX)
+            .sign(&msg, ML_DSA_65_CTX)
             .map_err(|e| format!("falha ao assinar com ML-DSA-65: {e}"))?;
         self.signer = Some(SignerEnvelope {
             key_id,
             algorithm: SignerAlgorithm::MlDsa65,
-            public_key_hex: hex::encode(public_key.clone().into_bytes()),
+            public_key_hex: hex::encode(public_key.to_bytes()),
             signature_hex: hex::encode(sig),
         });
         Ok(self)
@@ -295,22 +293,14 @@ impl Node {
                     .map_err(|e| format!("assinatura Ed25519 inválida: {e}"))
             }
             SignerAlgorithm::MlDsa65 => {
-                let pk_arr: [u8; ml_dsa_65::PK_LEN] = pk_bytes
-                    .try_into()
-                    .map_err(|_| "chave pública ML-DSA-65 com comprimento inválido".to_string())?;
-                if !trust_root.contains_ml_dsa_65(&pk_arr) {
+                if pk_bytes.len() != ML_DSA_65_PK_LEN {
+                    return Err("chave pública ML-DSA-65 com comprimento inválido".to_string());
+                }
+                if !trust_root.contains_ml_dsa_65(&pk_bytes) {
                     return Err("chave pública ML-DSA-65 fora do trust root fixado".to_string());
                 }
-                let sig_arr: [u8; ml_dsa_65::SIG_LEN] = sig_bytes
-                    .try_into()
-                    .map_err(|_| "assinatura ML-DSA-65 com comprimento inválido".to_string())?;
-                let pk = ml_dsa_65::PublicKey::try_from_bytes(pk_arr)
-                    .map_err(|e| format!("chave pública ML-DSA-65 inválida: {e}"))?;
-                if pk.verify(&msg, &sig_arr, ML_DSA_65_CTX) {
-                    Ok(())
-                } else {
-                    Err("assinatura ML-DSA-65 inválida".to_string())
-                }
+                verify_ml_dsa_65(&pk_bytes, &msg, &sig_bytes, ML_DSA_65_CTX)
+                    .map_err(|e| format!("assinatura ML-DSA-65 inválida: {e}"))
             }
         }
     }
@@ -476,7 +466,7 @@ mod tests {
 
     #[test]
     fn node_ml_dsa_65_signer_verifies_and_rejects_tampering() {
-        let (pk, sk) = ml_dsa_65::try_keygen().expect("keygen");
+        let (pk, sk) = arkhe_pqc_core::generate_ml_dsa_65_keypair().expect("keygen");
         let trust_root = TrustRoot::new().with_ml_dsa_65_public_key(&pk);
         let mut node = Node::new("pqc-1", "attestation", 1_700_000_000_000)
             .with_payload(serde_json::json!({ "ok": true }))

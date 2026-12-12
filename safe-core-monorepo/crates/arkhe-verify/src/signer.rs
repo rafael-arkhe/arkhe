@@ -5,9 +5,9 @@
 //!   assinatura ML-DSA-65 (FIPS 204).
 //! - [`LocalMlDsa65Signer`]: chave privada ML-DSA-65 local com geração via
 //!   CSPRNG do sistema, persistência em PEM e zeroização automática em memória
-//!   herdada de `fips204::ml_dsa_65::PrivateKey`.
+//!   herdada de [`arkhe_pqc_core::MlDsa65PrivateKey`].
 //! - Implementação direta de [`OvbSigner`] para
-//!   [`arkhe_crypto_pqc::HybridSigningKey`] e `fips204::ml_dsa_65::PrivateKey`.
+//!   [`arkhe_crypto_pqc::HybridSigningKey`] e [`arkhe_pqc_core::MlDsa65PrivateKey`].
 //! - [`ExternalOvbSigner`]: ponto de extensão baseado em callback para
 //!   provedores KMS ou HSM externos.
 
@@ -15,20 +15,21 @@ use std::fs;
 use std::path::Path;
 
 use arkhe_crypto_pqc::HybridSigningKey;
+use arkhe_pqc_core::{
+    generate_ml_dsa_65_keypair, MlDsa65PrivateKey, ML_DSA_65_SK_LEN as CORE_ML_DSA_65_SK_LEN,
+};
 use arkhe_verify_wasm::encoding::ML_DSA_65_PK_LEN;
 use arkhe_verify_wasm::encoding::{decode_hex, encode_hex};
 use arkhe_verify_wasm::{VerifyError, ML_DSA_65_SIG_LEN};
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
-use fips204::ml_dsa_65;
-use fips204::traits::{SerDes, Signer as MlDsaSigner};
 use zeroize::Zeroize;
 
 /// Rótulo PEM canônico para chaves privadas ML-DSA-65 do Arkhe.
 pub const ML_DSA_65_PEM_LABEL: &str = "ARKHE ML-DSA-65 PRIVATE KEY";
 
 /// Tamanho da chave privada ML-DSA-65 (FIPS 204), em bytes.
-pub const ML_DSA_65_SK_LEN: usize = ml_dsa_65::SK_LEN;
+pub const ML_DSA_65_SK_LEN: usize = CORE_ML_DSA_65_SK_LEN;
 
 /// Contexto vazio de separação de domínio FIPS 204, alinhado com
 /// `arkhe-crypto-pqc::signature::ML_DSA_CONTEXT` e
@@ -54,26 +55,25 @@ pub trait OvbSigner: Send + Sync {
     fn sign(&self, message: &[u8]) -> Result<[u8; ML_DSA_65_SIG_LEN], VerifyError>;
 }
 
-/// Assinador local baseado em uma chave privada ML-DSA-65 (`fips204`).
+/// Assinador local baseado em uma chave privada ML-DSA-65 (`arkhe-pqc-core`).
 ///
-/// Não implementa `Drop` manualmente: `fips204::ml_dsa_65::PrivateKey` já
-/// deriva `Zeroize` e `ZeroizeOnDrop` internamente, garantindo a limpeza do
-/// material secreto em memória ao sair de escopo (ver
-/// `arkhe-crypto-pqc/src/signature.rs`).
+/// Não implementa `Drop` manualmente: [`MlDsa65PrivateKey`] já herda
+/// `ZeroizeOnDrop` internamente, garantindo a limpeza do material secreto em
+/// memória ao sair de escopo.
 pub struct LocalMlDsa65Signer {
-    private_key: ml_dsa_65::PrivateKey,
+    private_key: MlDsa65PrivateKey,
     public_key: [u8; ML_DSA_65_PK_LEN],
 }
 
 impl LocalMlDsa65Signer {
     /// Gera um novo par de chaves ML-DSA-65 usando o CSPRNG do sistema operacional.
     pub fn generate() -> Result<Self, VerifyError> {
-        let (pk, sk) = ml_dsa_65::try_keygen().map_err(|_| {
+        let (pk, sk) = generate_ml_dsa_65_keypair().map_err(|_| {
             VerifyError::InvalidOvb("falha ao gerar par de chaves ML-DSA-65".into())
         })?;
         Ok(Self {
             private_key: sk,
-            public_key: pk.into_bytes(),
+            public_key: pk.to_bytes(),
         })
     }
 
@@ -87,9 +87,9 @@ impl LocalMlDsa65Signer {
         }
     }
 
-    /// Constrói um assinador a partir de uma chave privada `fips204` já carregada.
-    pub fn from_private_key(private_key: ml_dsa_65::PrivateKey) -> Self {
-        let public_key = private_key.get_public_key().into_bytes();
+    /// Constrói um assinador a partir de uma chave privada ML-DSA-65 já carregada.
+    pub fn from_private_key(private_key: MlDsa65PrivateKey) -> Self {
+        let public_key = private_key.public_key().to_bytes();
         Self {
             private_key,
             public_key,
@@ -98,7 +98,7 @@ impl LocalMlDsa65Signer {
 
     /// Constrói um assinador a partir dos bytes brutos da chave privada (4032 bytes).
     pub fn from_private_key_bytes(mut bytes: [u8; ML_DSA_65_SK_LEN]) -> Result<Self, VerifyError> {
-        let sk_res = ml_dsa_65::PrivateKey::try_from_bytes(bytes);
+        let sk_res = MlDsa65PrivateKey::from_bytes(&bytes);
         bytes.zeroize();
         let sk = sk_res.map_err(|_| {
             VerifyError::InvalidOvb("bytes inválidos para chave privada ML-DSA-65".into())
@@ -179,7 +179,7 @@ impl LocalMlDsa65Signer {
 
     /// Serializa a chave privada no formato PEM canônico do Arkhe.
     pub fn to_pem(&self) -> String {
-        let mut raw = self.private_key.clone().into_bytes();
+        let mut raw = self.private_key.to_bytes();
         let b64 = BASE64.encode(raw);
         raw.zeroize();
 
@@ -262,18 +262,18 @@ impl OvbSigner for LocalMlDsa65Signer {
 
     fn sign(&self, message: &[u8]) -> Result<[u8; ML_DSA_65_SIG_LEN], VerifyError> {
         self.private_key
-            .try_sign(message, ML_DSA_CONTEXT)
+            .sign(message, ML_DSA_CONTEXT)
             .map_err(|_| VerifyError::InvalidSignature)
     }
 }
 
-impl OvbSigner for ml_dsa_65::PrivateKey {
+impl OvbSigner for MlDsa65PrivateKey {
     fn public_key_bytes(&self) -> Vec<u8> {
-        self.get_public_key().into_bytes().to_vec()
+        self.public_key().to_bytes().to_vec()
     }
 
     fn sign(&self, message: &[u8]) -> Result<[u8; ML_DSA_65_SIG_LEN], VerifyError> {
-        self.try_sign(message, ML_DSA_CONTEXT)
+        self.sign(message, ML_DSA_CONTEXT)
             .map_err(|_| VerifyError::InvalidSignature)
     }
 }

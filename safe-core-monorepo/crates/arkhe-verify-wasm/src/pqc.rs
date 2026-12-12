@@ -1,37 +1,38 @@
 //! Deterministic ML-DSA-65 (FIPS 204) demo keypair and signing helpers
-//! compatible with `wasm32-unknown-unknown`.
+//! compatible with `wasm32-unknown-unknown`, backed by `arkhe-pqc-core`.
 //!
 //! Signature verification and public key parsing live in
-//! `arkhe_verify_primitives::ml_dsa_65` and are exposed via [`crate::signature`].
+//! `arkhe_verify_primitives::signature` (delegating to `arkhe-pqc-core`) and
+//! are exposed via [`crate::signature`].
 
-use arkhe_verify_primitives::signature::{
-    parse_ml_dsa_65_public_key, SignatureError, FIPS204_CTX_LEGACY_EMPTY, ML_DSA_65_PUBLIC_KEY_LEN,
-    ML_DSA_65_SIGNATURE_LEN,
+use arkhe_pqc_core::{
+    keygen_ml_dsa_65_from_seed, MlDsa65PrivateKey, MlDsa65PublicKey, PqcError,
+    ML_DSA_65_PK_LEN as CORE_ML_DSA_65_PK_LEN, ML_DSA_65_SIG_LEN as CORE_ML_DSA_65_SIG_LEN,
+    ML_DSA_65_SK_LEN as CORE_ML_DSA_65_SK_LEN,
 };
-use fips204::ml_dsa_65;
-use fips204::traits::{KeyGen, SerDes, Signer as MlDsaSigner, Verifier as MlDsaVerifier};
+use arkhe_verify_primitives::signature::FIPS204_CTX_LEGACY_EMPTY;
 
 use crate::encoding::decode_fixed_hex;
 use crate::error::VerifyError;
 use crate::hash::blake3_domain;
 
 /// ML-DSA-65 public key length in bytes (FIPS 204).
-pub const ML_DSA_65_PK_LEN: usize = ML_DSA_65_PUBLIC_KEY_LEN;
+pub const ML_DSA_65_PK_LEN: usize = CORE_ML_DSA_65_PK_LEN;
 
 /// ML-DSA-65 private key length in bytes (FIPS 204).
-pub const ML_DSA_65_SK_LEN: usize = ml_dsa_65::SK_LEN;
+pub const ML_DSA_65_SK_LEN: usize = CORE_ML_DSA_65_SK_LEN;
 
 /// ML-DSA-65 signature length in bytes (FIPS 204).
-pub const ML_DSA_65_SIG_LEN: usize = ML_DSA_65_SIGNATURE_LEN;
+pub const ML_DSA_65_SIG_LEN: usize = CORE_ML_DSA_65_SIG_LEN;
 
 /// Empty domain-separation context imported from the canonical FIPS 204
 /// registry in `arkhe-verify-primitives`.
 pub const ML_DSA_CONTEXT: &[u8] = FIPS204_CTX_LEGACY_EMPTY;
 
 /// Decodes and validates an ML-DSA-65 public key from raw bytes.
-pub fn parse_mldsa65_public_key(bytes: &[u8]) -> Result<ml_dsa_65::PublicKey, VerifyError> {
-    parse_ml_dsa_65_public_key(bytes).map_err(|err| match err {
-        SignatureError::WrongPublicKeyLength { expected, actual } => {
+pub fn parse_mldsa65_public_key(bytes: &[u8]) -> Result<MlDsa65PublicKey, VerifyError> {
+    MlDsa65PublicKey::from_bytes(bytes).map_err(|err| match err {
+        PqcError::InvalidPublicKeyLength { expected, actual } => {
             VerifyError::WrongLength { expected, actual }
         }
         _ => VerifyError::InvalidPublicKey,
@@ -39,19 +40,67 @@ pub fn parse_mldsa65_public_key(bytes: &[u8]) -> Result<ml_dsa_65::PublicKey, Ve
 }
 
 /// Decodes and validates an ML-DSA-65 private key from raw bytes (FIPS 204).
-pub fn parse_mldsa65_private_key(bytes: &[u8]) -> Result<ml_dsa_65::PrivateKey, VerifyError> {
-    let arr: [u8; ML_DSA_65_SK_LEN] = bytes.try_into().map_err(|_| VerifyError::WrongLength {
+pub fn parse_mldsa65_private_key(bytes: &[u8]) -> Result<MlDsa65PrivateKey, VerifyError> {
+    MlDsa65PrivateKey::from_bytes(bytes).map_err(|err| match err {
+        PqcError::InvalidSecretKeyLength { expected, actual } => {
+            VerifyError::WrongLength { expected, actual }
+        }
+        _ => VerifyError::InvalidOvb("chave privada ML-DSA-65 inválida".to_string()),
+    })
+}
+
+/// Decodes an ML-DSA-65 private key from either raw FIPS 204 bytes (`4032` bytes)
+/// or a UTF-8 hex string (with optional leading/trailing whitespace and `0x` prefix),
+/// returning `(pk_bytes, sk)`.
+pub fn parse_mldsa65_private_key_bytes_or_hex(
+    input: &[u8],
+) -> Result<([u8; ML_DSA_65_PK_LEN], MlDsa65PrivateKey), VerifyError> {
+    if input.len() == ML_DSA_65_SK_LEN {
+        let sk = parse_mldsa65_private_key(input)?;
+        return Ok((mldsa65_public_key_bytes(&sk), sk));
+    }
+
+    let as_str = std::str::from_utf8(input).map_err(|_| VerifyError::WrongLength {
         expected: ML_DSA_65_SK_LEN,
-        actual: bytes.len(),
+        actual: input.len(),
     })?;
-    ml_dsa_65::PrivateKey::try_from_bytes(arr)
-        .map_err(|_| VerifyError::InvalidOvb("chave privada ML-DSA-65 inválida".to_string()))
+    let trimmed = as_str.trim();
+    let decoded = decode_fixed_hex::<ML_DSA_65_SK_LEN>(trimmed)?;
+    let sk = parse_mldsa65_private_key(&decoded)?;
+    Ok((mldsa65_public_key_bytes(&sk), sk))
+}
+
+/// Generates a fresh random ML-DSA-65 keypair `(pk_bytes, sk_bytes)` using the
+/// platform CSPRNG.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn generate_mldsa65_keypair(
+) -> Result<([u8; ML_DSA_65_PK_LEN], [u8; ML_DSA_65_SK_LEN]), VerifyError> {
+    let (pk, sk) = arkhe_pqc_core::generate_ml_dsa_65_keypair().map_err(|_| {
+        VerifyError::InvalidOvb("falha ao gerar par de chaves ML-DSA-65".to_string())
+    })?;
+    Ok((pk.to_bytes(), sk.to_bytes()))
 }
 
 /// Derives the raw ML-DSA-65 public key bytes from a parsed private key.
 #[must_use]
-pub fn mldsa65_public_key_bytes(sk: &ml_dsa_65::PrivateKey) -> [u8; ML_DSA_65_PK_LEN] {
-    sk.get_public_key().into_bytes()
+pub fn mldsa65_public_key_bytes(sk: &MlDsa65PrivateKey) -> [u8; ML_DSA_65_PK_LEN] {
+    sk.public_key().to_bytes()
+}
+
+/// Verifies an ML-DSA-65 signature over `message` against an already-parsed
+/// public key, avoiding repeated key deserialization across receipts.
+pub fn verify_mldsa65_with_parsed_key(
+    message: &[u8],
+    signature_bytes: &[u8],
+    pk: &MlDsa65PublicKey,
+) -> Result<(), VerifyError> {
+    pk.verify(message, signature_bytes, ML_DSA_CONTEXT)
+        .map_err(|err| match err {
+            PqcError::InvalidSignatureLength { expected, actual } => {
+                VerifyError::WrongLength { expected, actual }
+            }
+            _ => VerifyError::InvalidSignature,
+        })
 }
 
 /// Verifies an ML-DSA-65 signature over `message` against `public_key_bytes`.
@@ -66,35 +115,33 @@ pub fn verify_mldsa65_inner(
 
 /// Deterministically derives an ML-DSA-65 keypair `(pk_bytes, sk)` from a
 /// 64-bit seed. Useful for reproducible demo `.ovb` bundles and tests.
-pub fn deterministic_mldsa65_keypair(
-    seed: u64,
-) -> ([u8; ML_DSA_65_PUBLIC_KEY_LEN], ml_dsa_65::PrivateKey) {
+pub fn deterministic_mldsa65_keypair(seed: u64) -> ([u8; ML_DSA_65_PK_LEN], MlDsa65PrivateKey) {
     let xi = blake3_domain(b"arkhe-mldsa65-keygen/v2", &seed.to_le_bytes());
-    let (pk, sk) = ml_dsa_65::KG::keygen_from_seed(&xi);
-    (pk.into_bytes(), sk)
+    let (pk, sk) = keygen_ml_dsa_65_from_seed(&xi);
+    (pk.to_bytes(), sk)
 }
 
 /// Deterministically derives raw ML-DSA-65 private key bytes from a 64-bit seed.
 #[must_use]
 pub fn deterministic_mldsa65_secret_key_bytes(seed: u64) -> [u8; ML_DSA_65_SK_LEN] {
     let (_, sk) = deterministic_mldsa65_keypair(seed);
-    sk.into_bytes()
+    sk.to_bytes()
 }
 
-/// Deterministically signs `message` with an ML-DSA-65 private key using
-/// hedged-free FIPS 204 signing (`rnd = [0u8; 32]`).
-pub fn deterministic_mldsa65_sign(
-    sk: &ml_dsa_65::PrivateKey,
+/// Signs `message` with an ML-DSA-65 private key using deterministic FIPS 204
+/// signing (`rnd = [0u8; 32]`).
+pub fn sign_mldsa65_with_private_key(
+    sk: &MlDsa65PrivateKey,
     message: &[u8],
-) -> Result<[u8; ML_DSA_65_SIGNATURE_LEN], VerifyError> {
-    sk.try_sign_with_seed(&[0u8; 32], message, ML_DSA_CONTEXT)
+) -> Result<[u8; ML_DSA_65_SIG_LEN], VerifyError> {
+    sk.sign_deterministic(message, ML_DSA_CONTEXT)
         .map_err(|_| VerifyError::InvalidSignature)
 }
 
 /// Deterministically signs `message` with an ML-DSA-65 private key using
 /// hedged-free FIPS 204 signing (`rnd = [0u8; 32]`).
 pub fn deterministic_mldsa65_sign(
-    sk: &ml_dsa_65::PrivateKey,
+    sk: &MlDsa65PrivateKey,
     message: &[u8],
 ) -> Result<[u8; ML_DSA_65_SIG_LEN], VerifyError> {
     sign_mldsa65_with_private_key(sk, message)
@@ -103,6 +150,7 @@ pub fn deterministic_mldsa65_sign(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(not(target_arch = "wasm32"))]
     use crate::encoding::encode_hex;
     use crate::signature::verify_ml_dsa_65_with_key;
 
@@ -164,6 +212,7 @@ mod tests {
         );
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn mldsa65_keygen_and_private_key_parsing_raw_and_hex() {
         let (pk_bytes, sk_bytes) = generate_mldsa65_keypair().expect("keygen");

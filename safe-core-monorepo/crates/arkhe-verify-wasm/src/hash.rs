@@ -1,4 +1,4 @@
-//! §2.1 — `verify_sha256` e `verify_blake3`: SHA-256, BLAKE3 e conferência contra digests declarados.
+//! §2.1 — `verify_sha256` e `verify_blake3`: SHA-256 e BLAKE3 com conferência contra digest declarado.
 
 pub use arkhe_verify_primitives::hash::{sha256_bytes, sha256_hex, Sha256Hasher, SHA256_LEN};
 use subtle::ConstantTimeEq;
@@ -6,7 +6,7 @@ use subtle::ConstantTimeEq;
 use crate::encoding::{decode_fixed_hex, encode_hex};
 use crate::error::VerifyError;
 
-/// Tamanho do digest BLAKE3, em bytes.
+/// Tamanho de um digest BLAKE3, em bytes.
 pub const BLAKE3_LEN: usize = 32;
 
 /// Calcula o digest BLAKE3 de 32 bytes de `data`.
@@ -21,7 +21,7 @@ pub fn blake3_hex(data: &[u8]) -> String {
     encode_hex(&blake3_bytes(data))
 }
 
-/// Calcula um digest BLAKE3 com separação de domínio sobre `domain || data`.
+/// Calcula um digest BLAKE3 com separação de domínio sobre `domain ∥ data`.
 #[must_use]
 pub fn blake3_domain(domain: &[u8], data: &[u8]) -> [u8; BLAKE3_LEN] {
     let mut hasher = blake3::Hasher::new();
@@ -49,7 +49,7 @@ pub fn verify_blake3_digest(
     }
 }
 
-/// Confere `BLAKE3(data)` contra `expected_hex` em tempo constante.
+/// Confere que `BLAKE3(data)` corresponde a `expected_hex` em tempo constante.
 pub fn verify_blake3_inner(data: &[u8], expected_hex: &str) -> Result<(), VerifyError> {
     verify_blake3_digest(&blake3_bytes(data), expected_hex)
 }

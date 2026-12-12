@@ -17,11 +17,12 @@ use crate::cbor::{decode_canonical, encode_canonical, CborValue, MAX_CBOR_PAYLOA
 use crate::encoding::{decode_fixed_hex, encode_hex, TrustRoot, ML_DSA_65_PK_LEN};
 use crate::error::VerifyError;
 use crate::hash::{blake3_bytes, blake3_domain, blake3_hex, ct_eq_digest, BLAKE3_LEN};
+use crate::mmr::{bag_mmr_peaks, compute_mmr_peaks, compute_mmr_root};
 use crate::pqc::{
     deterministic_mldsa65_keypair, deterministic_mldsa65_sign, mldsa65_public_key_bytes,
-    parse_mldsa65_private_key, parse_mldsa65_public_key, ML_DSA_65_SIG_LEN,
+    parse_mldsa65_private_key, parse_mldsa65_private_key_bytes_or_hex, parse_mldsa65_public_key,
+    sign_mldsa65_with_private_key, verify_mldsa65_with_parsed_key, ML_DSA_65_SIG_LEN,
 };
-use crate::signature::{verify_ml_dsa_65_with_key, ML_DSA_65_SIGNATURE_LEN};
 
 /// Maximum total `.ovb` ZIP archive size accepted (32 MiB).
 pub const MAX_OVB_ARCHIVE_BYTES: usize = 32 * 1024 * 1024;
@@ -936,7 +937,8 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
     // Phase 5: Integridade de arquivos (6 checks)
     // -----------------------------------------------------------------------
     let mut p5 = PhaseBuilder::new(5, "file_integrity", "5. Integridade de arquivos");
-    let check_file_digest = |path: &str| -> Result<(), String> {
+    let mut digest_cache: BTreeMap<&str, [u8; BLAKE3_LEN]> = BTreeMap::new();
+    let mut check_file_digest = |path: &str| -> Result<(), String> {
         let Some(m) = parsed_manifest.as_ref() else {
             return Err("manifesto indisponível".to_string());
         };
@@ -2422,10 +2424,8 @@ mod tests {
 
     #[test]
     fn pack_ovb_bundle_inner_produces_verified_bundle_and_enforces_limits() {
-        use fips204::traits::SerDes;
-
         let (_, sk) = deterministic_mldsa65_keypair(99);
-        let sk_bytes = sk.into_bytes();
+        let sk_bytes = sk.to_bytes();
 
         let policy_cbor = encode_canonical(&CborValue::Map(vec![
             (CborValue::Text("max_receipts".into()), CborValue::Uint(256)),

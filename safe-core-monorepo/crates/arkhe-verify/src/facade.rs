@@ -33,7 +33,6 @@
 //! Nenhuma função daqui falha de forma abrupta: entrada malformada vira um
 //! relatório com `ok: false` e a causa, exatamente como na casca wasm.
 
-use arkhe_verify_primitives::signature::Fips204Context;
 use arkhe_verify_wasm::encoding::{
     decode_fixed_hex, decode_hex, encode_hex, ML_DSA_65_PK_LEN, PUBLIC_KEY_HEX_LEN,
 };
@@ -207,8 +206,9 @@ pub fn verify_signature_for_suite(
     }
 }
 
-/// Confere uma assinatura ML-DSA-65 (FIPS 204) contra o `trust_root` usando o
-/// contexto legado vazio (`Fips204Context::LegacyEmpty`).
+/// Confere uma assinatura ML-DSA-65 (FIPS 204) com contexto vazio (`&[]`) **e**
+/// que a chave pública (1952 bytes) está no trust root, delegando ao core
+/// `arkhe-verify-wasm`.
 pub fn verify_ml_dsa_65(
     message: &[u8],
     signature: &[u8],
@@ -228,14 +228,15 @@ pub fn verify_ml_dsa_65(
     }
 }
 
-/// Confere uma assinatura ML-DSA-65 (FIPS 204) sob um [`Fips204Context`]
-/// registrado contra o `trust_root`.
+/// Confere uma assinatura ML-DSA-65 (FIPS 204) com contexto FIPS 204 explícito
+/// (aceita `&[u8]`, `&Vec<u8>` ou `Fips204Context`) **e** que a chave pública
+/// está no trust root, delegando ao core `arkhe-verify-wasm`.
 pub fn verify_ml_dsa_65_with_context(
     message: &[u8],
     signature: &[u8],
     public_key_hex: &str,
     trust_root: &TrustRoot,
-    context: Fips204Context,
+    context: impl AsRef<[u8]>,
 ) -> SignatureReport {
     let trusted = decode_hex(public_key_hex)
         .map(|key| trust_root.contains_ml_dsa_65(&key))
@@ -246,7 +247,7 @@ pub fn verify_ml_dsa_65_with_context(
         signature,
         public_key_hex,
         trust_root,
-        context.as_bytes(),
+        context.as_ref(),
     );
     SignatureReport {
         ok: outcome.is_ok(),
@@ -527,11 +528,12 @@ mod tests {
 
     #[test]
     fn ml_dsa_65_and_suite_dispatch_verify_trusted_and_reject_tampered_or_untrusted() {
-        let (pk_bytes, sk) = arkhe_verify_wasm::pqc::deterministic_mldsa65_keypair(7);
+        let (pk, sk) = arkhe_pqc_core::keygen_ml_dsa_65_from_seed(&[7u8; 32]);
+        let pk_bytes = pk.to_bytes();
         let pk_hex = encode_hex(&pk_bytes);
         let root = TrustRoot::parse(&format!("[\"{pk_hex}\"]")).expect("parse pqc trust root");
         let message = b"arkhe-afir-mldsa65-test";
-        let sig = arkhe_verify_wasm::pqc::deterministic_mldsa65_sign(&sk, message).expect("sign");
+        let sig = sk.sign_deterministic(message, b"").expect("sign");
 
         let ok_direct = verify_ml_dsa_65(message, &sig, &pk_hex, &root);
         assert!(ok_direct.ok, "erro: {:?}", ok_direct.error);

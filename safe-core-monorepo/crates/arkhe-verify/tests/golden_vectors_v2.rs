@@ -28,8 +28,7 @@ use arkhe_verify_primitives::signature::{
     FIPS204_CTX_RFC0002_V1, FIPS204_CTX_WORMGRAPH_V1, ML_DSA_65_PUBLIC_KEY_LEN,
     ML_DSA_65_SIGNATURE_LEN,
 };
-use fips204::ml_dsa_65;
-use fips204::traits::{KeyGen, SerDes, Signer};
+use arkhe_pqc_core::keygen_ml_dsa_65_from_seed;
 use serde_json::Value;
 
 fn dummy_collateral() -> arkhe_tee::QuoteCollateralV3 {
@@ -97,13 +96,13 @@ fn fips204_context_registry_covers_all_normative_domains() {
 #[test]
 fn golden_v2_ml_dsa_65_contexts_and_tee_policies_hold_standalone() {
     // 1. ML-DSA-65 determinístico para AFiR (contexto arkhe-afir-v2) e rejeição de contexto incorreto.
-    let (pk, sk) = ml_dsa_65::KG::keygen_from_seed(&[0x11u8; 32]);
-    let pk_hex = encode_hex(&pk.into_bytes());
+    let (pk, sk) = keygen_ml_dsa_65_from_seed(&[0x11u8; 32]);
+    let pk_hex = encode_hex(&pk.to_bytes());
     let trust = TrustRoot::parse(&format!(r#"["{pk_hex}"]"#)).expect("trust root ML-DSA-65");
 
     let payload = b"\x01arkhe-afir-golden-v2-payload";
     let sig = sk
-        .try_sign_with_seed(&[0x22u8; 32], payload, Fips204Context::AfirV2.as_bytes())
+        .sign_deterministic(payload, Fips204Context::AfirV2.as_bytes())
         .expect("assinatura AFiR");
 
     let ok_report = verify_ml_dsa_65_with_context(
@@ -138,7 +137,7 @@ fn golden_v2_ml_dsa_65_contexts_and_tee_policies_hold_standalone() {
 
     // 2. Contexto legado vazio continua aceito pela suíte V2Pqc durante a transição.
     let legacy_sig = sk
-        .try_sign_with_seed(&[0x33u8; 32], payload, FIPS204_CTX_LEGACY_EMPTY)
+        .sign_deterministic(payload, FIPS204_CTX_LEGACY_EMPTY)
         .expect("assinatura legada");
     let legacy_report =
         verify_signature_for_suite(CryptoSuite::V2Pqc, payload, &legacy_sig, &pk_hex, &trust);

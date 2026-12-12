@@ -19,6 +19,7 @@ members = [
     "crates/arkhe-rsi-core",
     "crates/arkhe-rsi",
     "crates/arkhe-web3-security",
+    "crates/arkhe-pqc-core",
     "crates/arkhe-crypto-pqc",
     "crates/arkhe-agent-vm",
     "crates/arkhe-evidence",
