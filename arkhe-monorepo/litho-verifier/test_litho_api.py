@@ -4,13 +4,17 @@
 import base64
 import hashlib
 import json
+import os
 import re
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
+import urllib.error
 import urllib.request
 import uuid
 from pathlib import Path
@@ -357,6 +361,225 @@ class TestLithoApiDomXss(unittest.TestCase):
         ):
             self.assertNotIn(raw_tag, rendered["innerHTML"])
             self.assertIn(raw_tag, rendered["textContent"])
+
+
+class TestLithoApiLimitsAndCleanup(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.port = _find_free_port()
+        cls.base_url = f"http://127.0.0.1:{cls.port}"
+        config = uvicorn.Config(
+            litho_api.app,
+            host="127.0.0.1",
+            port=cls.port,
+            log_level="error",
+        )
+        cls.server = uvicorn.Server(config)
+        cls.thread = threading.Thread(target=cls.server.run, daemon=True)
+        cls.thread.start()
+
+        deadline = time.time() + 10.0
+        while time.time() < deadline:
+            try:
+                with urllib.request.urlopen(f"{cls.base_url}/health", timeout=1) as resp:
+                    if resp.status == 200:
+                        return
+            except Exception:
+                time.sleep(0.05)
+        raise RuntimeError("Litho Verifier API server did not start in time")
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.should_exit = True
+        cls.thread.join(timeout=5)
+
+    def _post_json_raw(self, path: str, payload: dict) -> tuple[int, str]:
+        data = json.dumps(payload).encode("utf-8")
+        req = urllib.request.Request(
+            f"{self.base_url}{path}",
+            data=data,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                return resp.status, resp.read().decode("utf-8")
+        except urllib.error.HTTPError as err:
+            return err.code, err.read().decode("utf-8")
+
+    def _post_multipart(
+        self,
+        path: str,
+        fields: list[tuple[str, str]],
+        files: list[tuple[str, str, bytes, str]],
+    ) -> tuple[int, str]:
+        boundary = f"----LithoTestBoundary{uuid.uuid4().hex}"
+        chunks: list[bytes] = []
+        for name, value in fields:
+            chunks.append(
+                (
+                    f"--{boundary}\r\n"
+                    f'Content-Disposition: form-data; name="{name}"\r\n\r\n'
+                    f"{value}\r\n"
+                ).encode("utf-8")
+            )
+        for field_name, filename, content, content_type in files:
+            chunks.append(
+                (
+                    f"--{boundary}\r\n"
+                    f'Content-Disposition: form-data; name="{field_name}"; filename="{filename}"\r\n'
+                    f"Content-Type: {content_type}\r\n\r\n"
+                ).encode("utf-8")
+            )
+            chunks.append(content)
+            chunks.append(b"\r\n")
+        chunks.append(f"--{boundary}--\r\n".encode("utf-8"))
+        body = b"".join(chunks)
+
+        req = urllib.request.Request(
+            f"{self.base_url}{path}",
+            data=body,
+            headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                return resp.status, resp.read().decode("utf-8")
+        except urllib.error.HTTPError as err:
+            return err.code, err.read().decode("utf-8")
+
+    def test_non_utf8_equipment_file_leaves_no_temp_files_or_raw_error(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            with mock.patch.object(tempfile, "tempdir", tmp_dir):
+                before_files = set(os.listdir(tmp_dir))
+                status, body = self._post_multipart(
+                    "/validate/file",
+                    fields=[("output_format", "json")],
+                    files=[
+                        ("file", "spec.txt", b"Quantum X Shape: feature_size_xy = 100 nm\n", "text/plain"),
+                        ("equipment_file", "bad.json", b"\xff\xfe", "application/json"),
+                    ],
+                )
+                self.assertEqual(status, 200)
+                self.assertEqual(set(os.listdir(tmp_dir)) - before_files, set())
+                self.assertNotIn("utf-8", body.lower())
+                self.assertNotIn("codec", body.lower())
+
+    def test_oversized_file_upload_rejected_with_413_and_cleaned_up(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            with mock.patch.object(tempfile, "tempdir", tmp_dir):
+                before_files = set(os.listdir(tmp_dir))
+                status, body = self._post_multipart(
+                    "/validate/file",
+                    fields=[("output_format", "json")],
+                    files=[("file", "large.txt", b"A" * (12 * 1024 * 1024), "text/plain")],
+                )
+                self.assertEqual(status, 413)
+                self.assertEqual(json.loads(body)["detail"], "Payload too large")
+                self.assertEqual(set(os.listdir(tmp_dir)) - before_files, set())
+
+    def test_oversized_equipment_file_cleans_up_both_temp_files(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            with mock.patch.object(tempfile, "tempdir", tmp_dir):
+                before_files = set(os.listdir(tmp_dir))
+                oversized_json = b"{" + b" " * (litho_api.MAX_JSON_BYTES + 1024) + b"}"
+                status, body = self._post_multipart(
+                    "/validate/file",
+                    fields=[("output_format", "json")],
+                    files=[
+                        ("file", "spec.txt", b"Quantum X Shape: feature_size_xy = 100 nm\n", "text/plain"),
+                        ("equipment_file", "huge.json", oversized_json, "application/json"),
+                    ],
+                )
+                self.assertEqual(status, 413)
+                self.assertEqual(json.loads(body)["detail"], "Payload too large")
+                self.assertEqual(set(os.listdir(tmp_dir)) - before_files, set())
+
+    def test_validate_json_payload_limits_rejected_with_413(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            with mock.patch.object(tempfile, "tempdir", tmp_dir):
+                before_files = set(os.listdir(tmp_dir))
+
+                status_text, body_text = self._post_json_raw(
+                    "/validate",
+                    {"text": "A" * (litho_api.MAX_SPEC_BYTES + 1)},
+                )
+                self.assertEqual(status_text, 413)
+                self.assertEqual(json.loads(body_text)["detail"], "Payload too large")
+
+                status_equip, body_equip = self._post_json_raw(
+                    "/validate",
+                    {
+                        "text": "Quantum X Shape: feature_size_xy = 100 nm",
+                        "equipment_db": {"blob": "B" * (litho_api.MAX_JSON_BYTES + 1)},
+                    },
+                )
+                self.assertEqual(status_equip, 413)
+                self.assertEqual(json.loads(body_equip)["detail"], "Payload too large")
+
+                status_tol, body_tol = self._post_json_raw(
+                    "/validate",
+                    {
+                        "text": "Quantum X Shape: feature_size_xy = 100 nm",
+                        "tolerances": {"blob": "C" * (litho_api.MAX_JSON_BYTES + 1)},
+                    },
+                )
+                self.assertEqual(status_tol, 413)
+                self.assertEqual(json.loads(body_tol)["detail"], "Payload too large")
+
+                self.assertEqual(set(os.listdir(tmp_dir)) - before_files, set())
+
+    def test_forced_failure_sanitizes_500_and_cleans_up_temp_files(self):
+        secret_msg = "secret internal stack detail 98765"
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            with (
+                mock.patch.object(tempfile, "tempdir", tmp_dir),
+                mock.patch.object(litho_api, "run", side_effect=RuntimeError(secret_msg)),
+            ):
+                before_files = set(os.listdir(tmp_dir))
+
+                status_json, body_json = self._post_json_raw(
+                    "/validate",
+                    {
+                        "text": "Quantum X Shape: feature_size_xy = 100 nm",
+                        "equipment_db": {"custom": {}},
+                        "tolerances": {"feature_size_xy": {"tolerance_pct": 10}},
+                    },
+                )
+                self.assertEqual(status_json, 500)
+                self.assertEqual(json.loads(body_json)["detail"], "Internal validation error")
+                self.assertNotIn(secret_msg, body_json)
+                self.assertEqual(set(os.listdir(tmp_dir)) - before_files, set())
+
+                status_file, body_file = self._post_multipart(
+                    "/validate/file",
+                    fields=[("output_format", "json")],
+                    files=[
+                        ("file", "spec.txt", b"Quantum X Shape: feature_size_xy = 100 nm\n", "text/plain"),
+                        ("equipment_file", "equip.json", b"{}", "application/json"),
+                    ],
+                )
+                self.assertEqual(status_file, 500)
+                self.assertEqual(json.loads(body_file)["detail"], "Internal validation error")
+                self.assertNotIn(secret_msg, body_file)
+                self.assertEqual(set(os.listdir(tmp_dir)) - before_files, set())
+
+    def test_untrusted_filename_suffix_is_sanitized(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            with mock.patch.object(tempfile, "tempdir", tmp_dir):
+                before_files = set(os.listdir(tmp_dir))
+                for filename in ("evil.exe", "../../bad.sh", "noext"):
+                    status, body = self._post_multipart(
+                        "/validate/file",
+                        fields=[("output_format", "json")],
+                        files=[
+                            ("file", filename, b"Quantum X Shape: feature_size_xy = 100 nm\n", "text/plain"),
+                        ],
+                    )
+                    self.assertEqual(status, 200)
+                    parsed = json.loads(body)
+                    self.assertTrue(parsed["report"]["source_file"].endswith(".txt"))
+                self.assertEqual(set(os.listdir(tmp_dir)) - before_files, set())
 
 
 if __name__ == "__main__":
