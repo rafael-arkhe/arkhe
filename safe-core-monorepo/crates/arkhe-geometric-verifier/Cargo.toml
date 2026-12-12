@@ -9,13 +9,13 @@ repository.workspace = true
 
 [dependencies]
 arkhe-core = { path = "../arkhe-core" }
-arkhe-evidence = { path = "../arkhe-evidence" }
+arkhe-evidence-client = { path = "../arkhe-evidence-client" }
 serde = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
 
 [dev-dependencies]
-arkhe-evidence = { path = "../arkhe-evidence", features = ["test-in-process-chain"] }
+arkhe-evidence-client = { path = "../arkhe-evidence-client", features = ["local-dev-simulator"] }
 arkhe-orcid = { path = "../arkhe-orcid" }
 chrono = { workspace = true }
 mockito = "1.7.2"

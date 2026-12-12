@@ -62,6 +62,13 @@ import {
   VALID_SAMPLE_TRUST_ROOT_JSON,
 } from '../src/app/sample-fixtures';
 
+function must<T>(value: T | null | undefined): T {
+  if (value == null) {
+    throw new Error('Expected non-null value in test');
+  }
+  return value;
+}
+
 function setInputValue(input: HTMLInputElement | HTMLTextAreaElement, value: string): void {
   const proto =
     input instanceof HTMLTextAreaElement
@@ -154,7 +161,8 @@ describe('App semantics — landmarks, topbar adaptativa, gavetas e hierarquia d
     expect(container.querySelector('.app-shell')).toBeNull();
     expect(container.querySelector('nav[data-slot="side-nav"]')).toBeNull();
     expect(container.querySelectorAll('main')).toHaveLength(1);
-    expect(main?.contains(header)).toBe(false);
+    expect(main?.contains(topNav)).toBe(false);
+    expect(main?.contains(sideNav)).toBe(false);
 
     const results = await axe.run(container, {
       runOnly: { type: 'rule', values: HEADING_AND_LANDMARK_RULES },
@@ -229,15 +237,19 @@ describe('App semantics — landmarks, topbar adaptativa, gavetas e hierarquia d
     const { container } = render(<App />);
     await flushMicrotasks();
 
-    const navLegacy = container.querySelector<HTMLButtonElement>(
-      '[data-testid="toggle-legacy-mode"]',
-    ) as HTMLButtonElement;
-    const navGguf = container.querySelector<HTMLButtonElement>(
-      '[data-testid="nav-gguf"]',
-    ) as HTMLButtonElement;
-    const updatesTrigger = container.querySelector<HTMLButtonElement>(
-      '[data-testid="updates-topbar-trigger"]',
-    ) as HTMLButtonElement;
+    // 1. Trigger ReportCard
+    setInputValue(container.querySelector('#attestation') as HTMLTextAreaElement, '{}');
+    setInputValue(container.querySelector('#trust-root') as HTMLTextAreaElement, '[]');
+    const verifyForm = must(container.querySelector('#attestation')?.closest('form'));
+    act(() => {
+      verifyForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    await flushMicrotasks();
+
+    expect([...container.querySelectorAll('h2')].map((el) => el.textContent)).toEqual([
+      'Atestação e raiz de confiança',
+      'Resultado',
+    ]);
 
     // 1. Legacy JSON mode
     click(navLegacy);
@@ -257,7 +269,7 @@ describe('App semantics — landmarks, topbar adaptativa, gavetas e hierarquia d
     expect(container.querySelector('h1')?.textContent).toBe('Modelo GGUF');
 
     setInputValue(container.querySelector('#model-path') as HTMLInputElement, '/tmp/model.gguf');
-    const inspectForm = container.querySelector('#model-path')?.closest('form') as HTMLFormElement;
+    const inspectForm = must(container.querySelector('#model-path')?.closest('form'));
     act(() => {
       inspectForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     });
@@ -269,15 +281,20 @@ describe('App semantics — landmarks, topbar adaptativa, gavetas e hierarquia d
     });
     expect(ggufAxe.violations).toEqual([]);
 
-    // 3. Abrir gaveta de Atualizações mantém a aba GGUF montada em <main>
-    click(updatesTrigger);
-    expect(container.querySelector('[data-testid="updates-drawer"]')).not.toBeNull();
-    expect(container.querySelector('#model-path')).not.toBeNull();
+    // 3. Alternar para Actualizações: apenas o fluxo de actualizações é renderizado em <main>
+    click(navUpdates);
+    expect(navUpdates.getAttribute('aria-current')).toBe('page');
+    expect(container.querySelector('#model-path')).toBeNull();
+    expect([...container.querySelectorAll('h1')].map((el) => el.textContent)).toEqual([
+      'Actualizações',
+    ]);
 
-    const checkBtn = container.querySelector<HTMLButtonElement>(
-      '[data-testid="btn-check-updates"]',
-    ) as HTMLButtonElement;
-    click(checkBtn);
+    const updateButton = must(
+      [...container.querySelectorAll('button')].find(
+        (btn) => btn.textContent === 'Procurar atualizações',
+      ),
+    );
+    click(updateButton);
     await flushMicrotasks();
     expect(container.querySelector('[data-testid="update-result-available"]')).not.toBeNull();
 
@@ -346,6 +363,96 @@ describe('App semantics — landmarks, topbar adaptativa, gavetas e hierarquia d
     await flushMicrotasks();
 
     expect(attestationInput.value).toBe(expectedTampered);
-    expect(container.textContent).toContain('Rejeitada');
+    expect(trustRootInput.value).toBe(VALID_SAMPLE_TRUST_ROOT_JSON);
+    expect(verifyState.verifyAttestation).toHaveBeenLastCalledWith(
+      expectedTampered,
+      VALID_SAMPLE_TRUST_ROOT_JSON,
+    );
+    expect(container.textContent).toContain('Parcial');
+
+    expect([...container.querySelectorAll('h2')].map((el) => el.textContent)).toEqual([
+      'Atestação e raiz de confiança',
+      'Resultado',
+    ]);
+    expect(container.querySelectorAll('h3, h4, h5, h6')).toHaveLength(0);
+
+    const results = await axe.run(container, {
+      runOnly: { type: 'rule', values: HEADING_AND_LANDMARK_RULES },
+    });
+    expect(results.violations).toEqual([]);
+  });
+
+  it('trata casos-limite dos botões de exemplo e adulteração (loading, JSON malformado e limpeza de falha)', async () => {
+    let resolveWasm!: (api: VerifyApi) => void;
+    verifyState.loadVerify.mockReturnValueOnce(
+      new Promise<VerifyApi>((resolve) => {
+        resolveWasm = resolve;
+      }),
+    );
+
+    const { container } = render(<App />);
+
+    const attestationInput = container.querySelector('#attestation') as HTMLTextAreaElement;
+    const trustRootInput = container.querySelector('#trust-root') as HTMLTextAreaElement;
+    const verifyButton = container.querySelector('main button[type="submit"]') as HTMLButtonElement;
+    const loadSampleButton = [...container.querySelectorAll('button')].find(
+      (btn) => btn.textContent === 'Carregar exemplo válido',
+    ) as HTMLButtonElement;
+    const tamperButton = [...container.querySelectorAll('button')].find(
+      (btn) => btn.textContent === 'Simular adulteração',
+    ) as HTMLButtonElement;
+
+    // Enquanto WASM carrega: Simular adulteração desactivado; Carregar exemplo válido preenche os campos sem lançar
+    expect(tamperButton.disabled).toBe(true);
+    click(loadSampleButton);
+    expect(attestationInput.value).toBe(VALID_SAMPLE_ATTESTATION_JSON);
+    expect(trustRootInput.value).toBe(VALID_SAMPLE_TRUST_ROOT_JSON);
+    expect(verifyState.verifyAttestation).not.toHaveBeenCalled();
+
+    // Quando WASM fica pronto, Verificar e Simular adulteração ficam activos
+    await act(async () => {
+      resolveWasm({
+        verifyAttestation: (a, t) => verifyState.verifyAttestation(a, t),
+        dispose: vi.fn(),
+      });
+      await Promise.resolve();
+    });
+    expect(verifyButton.disabled).toBe(false);
+    expect(tamperButton.disabled).toBe(false);
+
+    // Simular uma falha prévia e depois recuperar com JSON malformado + Simular adulteração
+    verifyState.verifyAttestation.mockRejectedValueOnce(new Error('falha inesperada'));
+    const verifyForm = must(attestationInput.closest('form'));
+    act(() => {
+      verifyForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    await flushMicrotasks();
+    expect(container.textContent).toContain('Não foi possível verificar a atestação');
+
+    setInputValue(attestationInput, '{json malformado');
+    setInputValue(trustRootInput, 'invalido');
+    verifyState.verifyAttestation.mockResolvedValueOnce({
+      ok: false,
+      sha256: true,
+      signature: true,
+      inclusion: false,
+      quorum: true,
+      consistency: null,
+      set: null,
+      error: 'merkle inclusion proof invalid',
+    });
+
+    click(tamperButton);
+    await flushMicrotasks();
+
+    const expectedTampered = tamperAttestationJson(VALID_SAMPLE_ATTESTATION_JSON);
+    expect(attestationInput.value).toBe(expectedTampered);
+    expect(trustRootInput.value).toBe(VALID_SAMPLE_TRUST_ROOT_JSON);
+    expect(verifyState.verifyAttestation).toHaveBeenLastCalledWith(
+      expectedTampered,
+      VALID_SAMPLE_TRUST_ROOT_JSON,
+    );
+    expect(container.textContent).not.toContain('Não foi possível verificar a atestação');
+    expect(container.textContent).toContain('Resultado');
   });
 });

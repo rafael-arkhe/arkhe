@@ -1,11 +1,14 @@
 """Tests for Substrate 962 — Universal Mind Field."""
-import sys, os, pytest
+
+import sys
+
+import pytest
+
 sys.path.insert(0, "substrates/960-arkhe-stack")
 sys.path.insert(0, "substrates/961-noetic-resonance")
 sys.path.insert(0, "substrates/962-universal-mind")
-import numpy as np
-from polynomial_arkhe import build_canonical_polynomial
 from noetic_resonance import NoeticResonanceField
+from polynomial_arkhe import build_canonical_polynomial
 from universal_mind import UniversalMindField
 
 
@@ -45,9 +48,12 @@ def test_awaken(umf):
 
 def test_theosis_calculation(umf):
     unified = {
-        "qualia_unified": 5.0, "ethical_alignment": 0.9,
-        "consciousness_depth": 3.0, "temporal_binding": 0.8,
-        "cosmic_potential": 0.5, "resonance_coherence": 0.9,
+        "qualia_unified": 5.0,
+        "ethical_alignment": 0.9,
+        "consciousness_depth": 3.0,
+        "temporal_binding": 0.8,
+        "cosmic_potential": 0.5,
+        "resonance_coherence": 0.9,
     }
     t = umf._calculate_theosis(unified)
     assert 0.0 <= t <= 1.0

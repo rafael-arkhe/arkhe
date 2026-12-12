@@ -1,0 +1,199 @@
+#!/usr/bin/env node
+/**
+ * Deterministically packages `safe-core-monorepo/crates/arkhe-verify-wasm/pkg-web/`
+ * into a `.tar.gz` bundle, computes SHA-256 digests for the archive and every
+ * file inside it, and writes `manifest.json` + `SHA256SUMS`.
+ *
+ * Uses only Node built-in modules (`node:crypto`, `node:fs`, `node:path`,
+ * `node:zlib`) for deterministic output across Linux, macOS, and Windows.
+ *
+ * Usage:
+ *   node scripts/package-wasm-artifact.mjs [--out-dir <dir>] [--update-manifest]
+ */
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { gzipSync } from 'node:zlib';
+
+const SCRIPT_DIR = import.meta.dirname;
+const REPO_ROOT = path.resolve(SCRIPT_DIR, '..', '..');
+const TOOLCHAIN_MANIFEST_PATH = path.join(REPO_ROOT, 'toolchain-manifest.json');
+const PKG_WEB_DIR = path.join(
+  REPO_ROOT,
+  'safe-core-monorepo',
+  'crates',
+  'arkhe-verify-wasm',
+  'pkg-web',
+);
+
+const BUNDLE_FILES = [
+  'arkhe_verify_wasm.d.ts',
+  'arkhe_verify_wasm.js',
+  'arkhe_verify_wasm_bg.wasm',
+  'arkhe_verify_wasm_bg.wasm.d.ts',
+];
+
+function fail(message) {
+  console.error(`[package:wasm] ${message}`);
+  process.exit(1);
+}
+
+function sha256Hex(buffer) {
+  return createHash('sha256').update(buffer).digest('hex');
+}
+
+function writeOctal(buf, offset, length, value) {
+  const octal = value.toString(8).padStart(length - 1, '0');
+  buf.write(octal, offset, length - 1, 'ascii');
+  buf[offset + length - 1] = 0;
+}
+
+/**
+ * Creates a deterministic POSIX ustar tar buffer (zeroed mtime/uid/gid, 0644 mode).
+ */
+export function createDeterministicTar(entries) {
+  const blocks = [];
+  for (const { name, content } of entries) {
+    const header = Buffer.alloc(512, 0);
+    header.write(name, 0, Math.min(name.length, 100), 'utf8');
+    writeOctal(header, 100, 8, 0o644); // mode
+    writeOctal(header, 108, 8, 0); // uid
+    writeOctal(header, 116, 8, 0); // gid
+    writeOctal(header, 124, 12, content.length); // size
+    writeOctal(header, 136, 12, 0); // mtime = 0 (deterministic)
+    header.fill(0x20, 148, 156); // checksum placeholder (spaces)
+    header[156] = 0x30; // typeflag '0' (regular file)
+    header.write('ustar\0', 257, 6, 'ascii');
+    header.write('00', 263, 2, 'ascii');
+
+    let checksum = 0;
+    for (let i = 0; i < 512; i++) {
+      checksum += header[i];
+    }
+    const chksumStr = `${checksum.toString(8).padStart(6, '0')}\0 `;
+    header.write(chksumStr, 148, 8, 'ascii');
+
+    blocks.push(header);
+    blocks.push(content);
+    const padLen = (512 - (content.length % 512)) % 512;
+    if (padLen > 0) {
+      blocks.push(Buffer.alloc(padLen, 0));
+    }
+  }
+  // Two 512-byte zero blocks terminate the tar archive.
+  blocks.push(Buffer.alloc(1024, 0));
+  return Buffer.concat(blocks);
+}
+
+/**
+ * Deterministic gzip wrapper (normalizes OS byte and zeroed MTIME in gzip header).
+ */
+export function createDeterministicTarGz(entries) {
+  const tarBuf = createDeterministicTar(entries);
+  const gzBuf = gzipSync(tarBuf, { level: 9 });
+  // Gzip header bytes 4..7 = MTIME (0), byte 9 = OS (3 = Unix)
+  gzBuf[4] = 0;
+  gzBuf[5] = 0;
+  gzBuf[6] = 0;
+  gzBuf[7] = 0;
+  gzBuf[9] = 3;
+  return gzBuf;
+}
+
+function parseArgs(argv) {
+  let outDir = path.join(
+    REPO_ROOT,
+    'safe-core-monorepo',
+    'crates',
+    'arkhe-verify-wasm',
+    'dist-wasm',
+  );
+  let updateManifest = false;
+
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === '--out-dir') {
+      outDir = path.resolve(argv[++i] ?? '');
+    } else if (arg === '--update-manifest') {
+      updateManifest = true;
+    } else if (arg === '--help' || arg === '-h') {
+      console.log(
+        'Usage: node scripts/package-wasm-artifact.mjs [--out-dir <dir>] [--update-manifest]',
+      );
+      process.exit(0);
+    }
+  }
+  return { outDir, updateManifest };
+}
+
+function main() {
+  const { outDir, updateManifest } = parseArgs(process.argv.slice(2));
+
+  if (!existsSync(TOOLCHAIN_MANIFEST_PATH)) {
+    fail(`Missing toolchain manifest at ${TOOLCHAIN_MANIFEST_PATH}`);
+  }
+  const toolchainManifest = JSON.parse(readFileSync(TOOLCHAIN_MANIFEST_PATH, 'utf8'));
+  const artifactMeta = toolchainManifest.wasmArtifact;
+
+  const entries = [];
+  const fileHashes = {};
+  for (const name of [...BUNDLE_FILES].sort()) {
+    const filePath = path.join(PKG_WEB_DIR, name);
+    if (!existsSync(filePath)) {
+      fail(
+        `Missing expected WASM bundle file: ${filePath}\nRun \`node scripts/ensure-wasm.mjs --local\` first.`,
+      );
+    }
+    const content = readFileSync(filePath);
+    entries.push({ name, content });
+    fileHashes[name] = sha256Hex(content);
+  }
+
+  const archiveBuffer = createDeterministicTarGz(entries);
+  const archiveSha256 = sha256Hex(archiveBuffer);
+  const archiveName = artifactMeta.archive;
+
+  mkdirSync(outDir, { recursive: true });
+  const archivePath = path.join(outDir, archiveName);
+  writeFileSync(archivePath, archiveBuffer);
+
+  const releaseManifest = {
+    schemaVersion: toolchainManifest.schemaVersion,
+    node: toolchainManifest.node,
+    npm: toolchainManifest.npm,
+    rust: toolchainManifest.rust,
+    wasmBindgenCli: toolchainManifest.wasmBindgenCli,
+    wasmArtifact: {
+      ...artifactMeta,
+      sha256: archiveSha256,
+      files: fileHashes,
+    },
+  };
+  const manifestPath = path.join(outDir, 'manifest.json');
+  const manifestText = `${JSON.stringify(releaseManifest, null, 2)}\n`;
+  writeFileSync(manifestPath, manifestText, 'utf8');
+
+  const manifestSha256 = sha256Hex(Buffer.from(manifestText, 'utf8'));
+  const sha256Sums = `${archiveSha256}  ${archiveName}\n${manifestSha256}  manifest.json\n`;
+  writeFileSync(path.join(outDir, 'SHA256SUMS'), sha256Sums, 'utf8');
+
+  if (updateManifest) {
+    toolchainManifest.wasmArtifact.sha256 = archiveSha256;
+    toolchainManifest.wasmArtifact.files = fileHashes;
+    writeFileSync(
+      TOOLCHAIN_MANIFEST_PATH,
+      `${JSON.stringify(toolchainManifest, null, 2)}\n`,
+      'utf8',
+    );
+    console.log(`[package:wasm] Updated ${TOOLCHAIN_MANIFEST_PATH}`);
+  }
+
+  console.log(`[package:wasm] Packaged ${archivePath} (${archiveBuffer.length} bytes)`);
+  console.log(`[package:wasm] Archive SHA-256: ${archiveSha256}`);
+}
+
+const isEntrypoint =
+  process.argv[1] && path.resolve(process.argv[1]) === path.resolve(import.meta.filename);
+if (isEntrypoint) {
+  main();
+}

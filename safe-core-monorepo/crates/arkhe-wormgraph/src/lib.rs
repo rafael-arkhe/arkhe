@@ -58,8 +58,7 @@ pub use arkhe_mmr::{
 };
 pub use error::WormGraphError;
 pub use evidence::{
-    build_from_evidence_chain, evidence_nodes, node_id_for, verify_against_chain,
-    EvidenceBridgeError, EVIDENCE_EDGE_TYPE, EVIDENCE_NODE_TYPE,
+    node_id_for, EvidenceBridgeError, EvidentialWormGraph, EVIDENCE_EDGE_TYPE, EVIDENCE_NODE_TYPE,
 };
 pub use graph::{NodeFilter, WormGraph, GENESIS_HASH};
 pub use types::{Edge, Entry, Node, SignerAlgorithm, SignerEnvelope, TrustRoot, WormEntry};

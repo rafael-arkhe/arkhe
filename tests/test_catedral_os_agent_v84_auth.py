@@ -11,11 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 
-MODULE_PATH = (
-    Path(__file__).resolve().parent.parent
-    / "arkhe-monorepo"
-    / "catedral_os_agent_v84.py"
-)
+MODULE_PATH = Path(__file__).resolve().parent.parent / "arkhe-monorepo" / "catedral_os_agent_v84.py"
 
 
 def _load_v84_module():
@@ -148,12 +144,7 @@ def test_login_rejects_missing_and_invalid_credentials(client):
     # No credentials
     assert client.post("/api/login").status_code == 401
     # Wrong Basic password
-    assert (
-        client.post(
-            "/api/login", headers=_basic_header("operator", "wrong")
-        ).status_code
-        == 401
-    )
+    assert client.post("/api/login", headers=_basic_header("operator", "wrong")).status_code == 401
     # Wrong Basic username
     assert (
         client.post(
@@ -163,16 +154,12 @@ def test_login_rejects_missing_and_invalid_credentials(client):
     )
     # Malformed Basic header
     assert (
-        client.post(
-            "/api/login", headers={"Authorization": "Basic !!!not-base64!!!"}
-        ).status_code
+        client.post("/api/login", headers={"Authorization": "Basic !!!not-base64!!!"}).status_code
         == 401
     )
     # Wrong JSON credentials
     assert (
-        client.post(
-            "/api/login", json={"username": "operator", "password": "wrong"}
-        ).status_code
+        client.post("/api/login", json={"username": "operator", "password": "wrong"}).status_code
         == 401
     )
     # Non-string JSON credentials
@@ -243,9 +230,20 @@ def test_protected_routes_reject_unauthenticated_tampered_and_expired_tokens(
     assert resp.status_code == 401
 
     # 3. Tampered payload
-    tampered_payload = base64.urlsafe_b64encode(
-        json.dumps({"sub": "attacker", "iat": int(base_time), "exp": int(base_time) + 9999, "nonce": "abc"}).encode()
-    ).rstrip(b"=").decode("ascii")
+    tampered_payload = (
+        base64.urlsafe_b64encode(
+            json.dumps(
+                {
+                    "sub": "attacker",
+                    "iat": int(base_time),
+                    "exp": int(base_time) + 9999,
+                    "nonce": "abc",
+                }
+            ).encode()
+        )
+        .rstrip(b"=")
+        .decode("ascii")
+    )
     resp = client.open(
         path,
         method=method,

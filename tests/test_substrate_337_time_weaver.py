@@ -1,7 +1,6 @@
 import math
 
 import pytest
-
 from substrates.substrate_337 import (
     DRAKE_PORTAL_DIMENSIONS,
     DrakePortalEstimate,

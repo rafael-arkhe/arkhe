@@ -1,8 +1,8 @@
 import json
 
 from substrate_293_global_orbital_ops import (
-    CommonCriteriaEAL7Plan,
     CommercialConstellationIntegrator,
+    CommonCriteriaEAL7Plan,
     DedicatedArkheSatellitePlanner,
     FederatedOrbitalHealingEngine,
     OrbitalTelemetrySample,
@@ -44,7 +44,9 @@ def test_common_criteria_eal7_plan_detects_missing_evidence():
 
 def test_common_criteria_eal7_initiation_package_ready():
     plan = CommonCriteriaEAL7Plan()
-    package = plan.initiate_certification_package(plan.baseline_evidence(), evaluation_lab="CC_LAB_TBD")
+    package = plan.initiate_certification_package(
+        plan.baseline_evidence(), evaluation_lab="CC_LAB_TBD"
+    )
     assert package["status"] == "initiated_ready_for_lab_intake"
     assert package["evaluation_lab"] == "CC_LAB_TBD"
     assert len(package["artifact_manifest"]) == package["readiness"]["total_requirements"]
@@ -87,8 +89,12 @@ def test_federated_healing_stable_demo_round():
 def test_federated_healing_critical_failover():
     engine = FederatedOrbitalHealingEngine()
     samples = [
-        OrbitalTelemetrySample("ARKHE-DED-QKD-099", "polar-north-1", 20_000, 0.09, 220, 0.18, 0.55, 0.60),
-        OrbitalTelemetrySample("ARKHE-DED-QKD-100", "eu-west-1", 95_000, 0.02, 40, 0.004, 0.95, 0.94),
+        OrbitalTelemetrySample(
+            "ARKHE-DED-QKD-099", "polar-north-1", 20_000, 0.09, 220, 0.18, 0.55, 0.60
+        ),
+        OrbitalTelemetrySample(
+            "ARKHE-DED-QKD-100", "eu-west-1", 95_000, 0.02, 40, 0.004, 0.95, 0.94
+        ),
     ]
     report = engine.federated_round(samples)
     assert report["fleet_state"] == "critical"
@@ -99,5 +105,7 @@ def test_orbital_ops_reports_are_json_serializable():
     commercial = CommercialConstellationIntegrator().build_integration_plan()
     cc = CommonCriteriaEAL7Plan().evaluate(CommonCriteriaEAL7Plan().baseline_evidence())
     satellites = DedicatedArkheSatellitePlanner().generate_plan()
-    healing = FederatedOrbitalHealingEngine().federated_round(FederatedOrbitalHealingEngine().demo_samples())
+    healing = FederatedOrbitalHealingEngine().federated_round(
+        FederatedOrbitalHealingEngine().demo_samples()
+    )
     assert isinstance(json.dumps([commercial, cc, satellites, healing]), str)

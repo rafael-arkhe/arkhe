@@ -1,10 +1,17 @@
 """Tests for Substrate 392: AGI + FPGA-DAQ Integration."""
-import sys, math
+
+import sys
+
 sys.path.insert(0, "substrates/substrate_392")
-from substrate_392_agi_fpga import (
-    MCPFPGAServer, AGIFPGA, AGIConsensus, run_substrate_392, GHOST, PHI,
-)
 import pytest
+from substrate_392_agi_fpga import (
+    AGIFPGA,
+    GHOST,
+    PHI,
+    AGIConsensus,
+    MCPFPGAServer,
+    run_substrate_392,
+)
 
 
 class TestMCPFPGAServer:
@@ -61,10 +68,7 @@ class TestAGIFPGA:
 
 class TestAGIConsensus:
     def test_consensus_majority(self):
-        agents = [
-            AGIFPGA(f"A{i}", "muon" if i < 7 else "electron")
-            for i in range(10)
-        ]
+        agents = [AGIFPGA(f"A{i}", "muon" if i < 7 else "electron") for i in range(10)]
         engine = AGIConsensus(agents)
         result = engine.classify({"amplitude": 800, "integral": 5000})
         assert result["class"] == "MUON"

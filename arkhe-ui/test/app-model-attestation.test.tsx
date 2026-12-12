@@ -13,7 +13,7 @@ const mocks = vi.hoisted(() => ({
   verifyAttestation: vi.fn<(a: string, t: string) => Promise<AttestationReport>>(),
   nativeAvailable: true,
   inspectGgufModel: vi.fn<(path: string) => Promise<InspectionResult>>(),
-  verifyModelAttestation:
+  verifyGgufAttestation:
     vi.fn<
       (
         path: string,
@@ -262,7 +262,7 @@ describe('App — fluxo unificado Modelo GGUF + Atestação e cópia de resumo',
       })
       .mockResolvedValueOnce({
         kind: 'failed',
-        message: 'arquivo acima do limite de 67108864 bytes',
+        message: 'ficheiro acima do limite de 67108864 bytes',
       })
       .mockResolvedValueOnce({ kind: 'unavailable' });
 
@@ -276,9 +276,7 @@ describe('App — fluxo unificado Modelo GGUF + Atestação e cópia de resumo',
     );
     setFieldValue(container.querySelector('#gguf-attestation-json') as HTMLTextAreaElement, '{}');
 
-    const form = container
-      .querySelector('#gguf-attestation-json')
-      ?.closest('form') as HTMLFormElement;
+    const form = container.querySelector('#attestation')?.closest('form') as HTMLFormElement;
     await act(async () => {
       form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
       await Promise.resolve();
@@ -373,11 +371,16 @@ describe('App — fluxo unificado Modelo GGUF + Atestação e cópia de resumo',
 
     expect(container.querySelector('[data-testid="nav-gguf"]')).toBeNull();
 
-    click(container.querySelector('[data-testid="toggle-legacy-mode"]') as HTMLElement);
-    const textarea = container.querySelector('main textarea') as HTMLTextAreaElement;
-    setFieldValue(textarea, '{"ok":true}');
-    const form = textarea.closest('form') as HTMLFormElement;
-    await act(async () => {
+    expect(attestationTab.getAttribute('aria-selected')).toBe('true');
+    expect(modelTab.disabled).toBe(true);
+    expect(container.querySelector('#model-attestation-unavailable-note')?.textContent).toContain(
+      'indisponível fora do Tauri',
+    );
+
+    // Fluxo WASM continua a funcionar normalmente
+    setInputValue(container.querySelector('#attestation') as HTMLInputElement, '{"ok":true}');
+    const form = container.querySelector('#attestation')?.closest('form') as HTMLFormElement;
+    act(() => {
       form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
       await Promise.resolve();
     });

@@ -1,7 +1,12 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "As permissões da janela principal da app Arkhe. O conjunto `core:default` cobre o IPC do core (eventos, janela, webview, app, recursos); os comandos da aplicação (`inspect_gguf_model`, `verify_model_attestation`) não aparecem aqui de propósito — comandos definidos pela própria app não passam pelo ACL, só os comandos de plugins passam. `hashtree-updater:default` abre `allow-check` e `allow-download-and-install`. `dialog:allow-open` permite apenas abrir o diálogo nativo de selecção de ficheiro — sem permissões arbitrárias de filesystem, porque o processo Rust continua a ser o único dono do I/O.",
+  "description": "As permissões da janela principal da app Arkhe. O conjunto `core:default` cobre o IPC do core (eventos, janela, webview, app, recursos); os comandos da aplicação (`inspect_gguf_model`, `verify_model_attestation`) não aparecem aqui de propósito — comandos definidos pela própria app não passam pelo ACL, só os comandos de plugins passam. `hashtree-updater:default` abre `allow-check` e `allow-download-and-install`. `dialog:allow-open` permite apenas abrir o diálogo nativo de selecção de ficheiro — sem permissões arbitrárias de filesystem, porque o processo Rust continua a ser o único dono do I/O. `process:allow-restart` permite reiniciar a aplicação após instalar uma actualização.",
   "windows": ["main"],
-  "permissions": ["core:default", "hashtree-updater:default", "dialog:allow-open"]
+  "permissions": [
+    "core:default",
+    "hashtree-updater:default",
+    "dialog:allow-open",
+    "process:allow-restart"
+  ]
 }
