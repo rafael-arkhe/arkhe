@@ -18,7 +18,6 @@ use wasm_bindgen::prelude::*;
 use crate::attestation::{
     attestation_subject_hex as subject_hex_inner, verify_attestation_inner, AttestationReport,
 };
-use crate::blake3_hash::blake3_hex as blake3_hex_inner;
 use crate::encoding::{TrustRoot, WitnessJson};
 use crate::hash::{
     blake3_hex as blake3_hex_inner, sha256_hex as sha256_hex_inner, verify_blake3_inner,
@@ -29,9 +28,14 @@ use crate::mmr::{
     mmr_root_from_leaves, verify_mmr_consistency_inner, verify_mmr_inclusion_inner,
     MmrConsistencyProof,
 };
+use crate::ovb::{
+    tamper_ovb_receipt_byte_inner, verify_ovb_bundle_inner, OvbVerificationReport,
+};
 use crate::quorum::verify_witness_quorum_inner;
 use crate::set::{verify_rekor_set_inner, RekorSetInput};
-use crate::signature::verify_signature_inner;
+use crate::signature::{
+    verify_signature_for_suite_inner, verify_signature_inner, CryptoSuite,
+};
 
 /// Confere que `BLAKE3(data)` é igual a `expected_hex`.
 #[wasm_bindgen]
@@ -156,6 +160,27 @@ pub fn verify_signature(
         return false;
     };
     verify_signature_inner(message, signature, public_key_hex, &trust_root).is_ok()
+}
+
+/// Confere uma assinatura despachando pela suíte (`"v1-classic"` ou `"v2-pqc"`).
+#[wasm_bindgen]
+pub fn verify_signature_for_suite(
+    suite: &str,
+    message: &[u8],
+    signature: &[u8],
+    public_key_hex: &str,
+    trust_root_json: &str,
+) -> bool {
+    let parsed_suite = match suite {
+        "v1-classic" => CryptoSuite::V1Classic,
+        "v2-pqc" => CryptoSuite::V2Pqc,
+        _ => return false,
+    };
+    let Ok(trust_root) = TrustRoot::parse(trust_root_json) else {
+        return false;
+    };
+    verify_signature_for_suite_inner(parsed_suite, message, signature, public_key_hex, &trust_root)
+        .is_ok()
 }
 
 /// §2.1 — confere uma prova de inclusão Merkle RFC 6962 (§2.1.1).
@@ -336,12 +361,6 @@ pub fn merkle_root_hex(leaves_hex_json: &str) -> String {
 #[wasm_bindgen]
 pub fn attestation_subject_hex(attestation_json: &str) -> String {
     subject_hex_inner(attestation_json)
-}
-
-/// Calcula o digest BLAKE3 canónico de `data` em hex minúsculo.
-#[wasm_bindgen]
-pub fn blake3_hex(data: &[u8]) -> String {
-    blake3_hex_inner(data)
 }
 
 /// Verifica um pacote `.ovb` (ZIP offline v2) através das 10 fases canónicas

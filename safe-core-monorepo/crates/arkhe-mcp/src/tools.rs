@@ -26,7 +26,7 @@ use serde::Serialize;
 use serde_json::{json, Value};
 
 use arkhe_verify::encoding::{decode_base64, decode_hex};
-use arkhe_verify::TrustRoot;
+use arkhe_verify::{CryptoSuite, TrustRoot};
 
 /// Os argumentos de `arkhe_verify_sha256`.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, schemars::JsonSchema)]
@@ -43,10 +43,14 @@ pub struct Sha256Args {
 pub struct SignatureArgs {
     /// A mensagem assinada, em base64 standard.
     pub message_b64: String,
-    /// A assinatura Ed25519 da mensagem, em hex.
+    /// A assinatura Ed25519 (64 bytes) ou ML-DSA-65 (3309 bytes) da mensagem, em hex.
     pub signature_hex: String,
-    /// A chave pública Ed25519 do signatário, em hex (32 bytes).
+    /// A chave pública Ed25519 (32 bytes) ou ML-DSA-65 (1952 bytes) do signatário, em hex.
     pub public_key_hex: String,
+    /// Suíte criptográfica opcional (`"v1-classic"` ou `"v2-pqc"`). Quando omitida,
+    /// é inferida pelo tamanho da chave pública.
+    #[serde(default)]
+    pub suite: String,
     /// As chaves públicas em que a verificação confia, em hex. Um array vazio é
     /// válido e não confia em nada.
     pub trust_root: Vec<String>,
@@ -206,12 +210,36 @@ pub fn verify_signature(args: SignatureArgs) -> ToolOutcome {
         Err(err) => return invalid("trust_root", &err.to_string()),
     };
 
-    report(&arkhe_verify::verify_signature(
-        &message,
-        &signature,
-        &args.public_key_hex,
-        &trust_root,
-    ))
+    let result = match args.suite.trim() {
+        "" => arkhe_verify::verify_signature(
+            &message,
+            &signature,
+            &args.public_key_hex,
+            &trust_root,
+        ),
+        "v1-classic" => arkhe_verify::verify_signature_for_suite(
+            CryptoSuite::V1Classic,
+            &message,
+            &signature,
+            &args.public_key_hex,
+            &trust_root,
+        ),
+        "v2-pqc" => arkhe_verify::verify_signature_for_suite(
+            CryptoSuite::V2Pqc,
+            &message,
+            &signature,
+            &args.public_key_hex,
+            &trust_root,
+        ),
+        other => {
+            return invalid(
+                "suite",
+                &format!("suíte criptográfica não suportada: `{other}` (use `v1-classic` ou `v2-pqc`)"),
+            );
+        }
+    };
+
+    report(&result)
 }
 
 /// Confere uma prova de inclusão Merkle RFC 6962 contra uma raiz conhecida.
@@ -528,12 +556,49 @@ mod tests {
             signature_hex: encode_hex(&signing_key(1).sign(message).to_bytes()),
             public_key_hex: public_hex(1),
             trust_root: vec![public_hex(1), public_hex(2)],
+            suite: String::new(),
         });
 
         assert!(outcome.ran());
         let value = outcome.value();
         assert!(boolean(value, "ok"), "erro: {}", value["error"]);
         assert!(boolean(value, "trusted"));
+    }
+
+    #[test]
+    fn signature_accepts_ml_dsa_65_via_v2_pqc_and_rejects_unknown_suite() {
+        use fips204::ml_dsa_65;
+        use fips204::traits::{KeyGen, SerDes, Signer as PqcSigner};
+
+        let (pk, sk) = ml_dsa_65::KG::keygen_from_seed(&[0x55u8; 32]);
+        let pk_hex = encode_hex(&pk.into_bytes());
+        let message = b"arkhe-mcp: ml-dsa-65 verification";
+        let sig = sk
+            .try_sign_with_seed(&[0x33u8; 32], message, &[])
+            .expect("assinatura ml-dsa-65");
+
+        let outcome = verify_signature(SignatureArgs {
+            message_b64: base64_encode(message),
+            signature_hex: encode_hex(&sig),
+            public_key_hex: pk_hex.clone(),
+            trust_root: vec![pk_hex.clone()],
+            suite: "v2-pqc".to_string(),
+        });
+        assert!(outcome.ran());
+        let value = outcome.value();
+        assert!(boolean(value, "ok"), "erro: {}", value["error"]);
+        assert!(boolean(value, "trusted"));
+
+        let bad_suite = verify_signature(SignatureArgs {
+            message_b64: base64_encode(message),
+            signature_hex: encode_hex(&sig),
+            public_key_hex: pk_hex.clone(),
+            trust_root: vec![pk_hex],
+            suite: "v99-invalida".to_string(),
+        });
+        assert!(!bad_suite.ran());
+        assert_eq!(text(bad_suite.value(), "stage"), "input");
+        assert_eq!(text(bad_suite.value(), "field"), "suite");
     }
 
     #[test]
@@ -544,6 +609,7 @@ mod tests {
             signature_hex: encode_hex(&signing_key(9).sign(message).to_bytes()),
             public_key_hex: public_hex(9),
             trust_root: vec![public_hex(1)],
+            suite: String::new(),
         });
 
         assert!(
@@ -566,8 +632,9 @@ mod tests {
             message_b64: base64_encode(message),
             signature_hex: encode_hex(&signing_key(1).sign(message).to_bytes()),
             public_key_hex: public_hex(1),
-            // Uma chave de 3 bytes: o `TrustRoot` do core exige 32.
+            // Uma chave de 3 bytes: o `TrustRoot` do core exige 32 (Ed25519) ou 1952 (ML-DSA-65).
             trust_root: vec!["abc".to_string()],
+            suite: String::new(),
         });
 
         assert!(!outcome.ran());

@@ -249,7 +249,7 @@ fn main() -> ExitCode {
     }
 }
 
-fn run(args: &Args) -> Result<ExitCode> {
+fn run(args: &Args, locale: Locale) -> Result<ExitCode> {
     // O I/O vive aqui, e só aqui: o ficheiro é aberto em streaming para que o
     // pico de memória permaneça constante (`O(1)`) independentemente do tamanho
     // do modelo.
@@ -641,9 +641,10 @@ const NOT_RUN_AFTER_GATE_0_REASON: &str =
 /// Nenhuma função dos seis é invocada — não é só a ordem da lista, é a ausência
 /// da chamada. Construído aqui em vez de no `run` para que a decisão fique num só
 /// sítio, com o motivo escrito uma vez.
-fn gate_0_refused_gates() -> Vec<Gate> {
-    let not_run =
-        |name: &'static str| Gate::skipped(name, NOT_RUN_AFTER_GATE_0, NOT_RUN_AFTER_GATE_0_REASON);
+fn gate_0_refused_gates(locale: Locale) -> Vec<Gate> {
+    let not_run = |name: &'static str| {
+        Gate::skipped(locale, name, NOT_RUN_AFTER_GATE_0, NOT_RUN_AFTER_GATE_0_REASON)
+    };
     vec![
         not_run("verify.gate.header"),
         not_run("verify.gate.digest"),

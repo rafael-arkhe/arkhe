@@ -30,7 +30,7 @@ use crate::chain::{ChainError, EvidenceRecord, GENESIS_HASH};
 use crate::mmr::{verify_mmr_consistency, Blake3Mmr, MmrConsistencyProof, BLAKE3_LEN};
 
 const CHECKPOINT_DOMAIN: &[u8] = b"arkhe-evidential/checkpoint/v2-pqc";
-const ML_DSA_65_CTX: &[u8] = b"arkhe-evidential-v2";
+const ML_DSA_65_CTX: &[u8] = arkhe_verify_primitives::signature::FIPS204_CTX_EVIDENTIAL_V2;
 
 /// Errors returned by [`EvidentialClient`], [`EvidentialDaemon`], and anchor verification.
 #[derive(Debug, thiserror::Error)]

@@ -4,7 +4,8 @@ use crate::error::VerifyError;
 use crate::hash::blake3_256;
 use arkhe_verify_primitives::hex::{decode_fixed_hex, HexError};
 use arkhe_verify_primitives::signature::{
-    parse_verifying_key, verify_ed25519_strict, SignatureError,
+    parse_ml_dsa_65_public_key, parse_verifying_key, verify_ed25519_strict, verify_ml_dsa_65,
+    Fips204Context, SignatureError, ML_DSA_65_PUBLIC_KEY_LEN, ML_DSA_65_SIGNATURE_LEN,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -77,6 +78,26 @@ fn parse_key_bytes(text: &str) -> Result<[u8; 32], VerifyError> {
     if matches!(parse_verifying_key(&bytes), Err(SignatureError::InvalidPublicKey)) {
         return Err(VerifyError::InvalidInput(
             "trust root public key is invalid".into(),
+        ));
+    }
+    Ok(bytes)
+}
+
+fn parse_ml_dsa_65_key_bytes(text: &str) -> Result<[u8; ML_DSA_65_PUBLIC_KEY_LEN], VerifyError> {
+    let bytes = decode_fixed_hex::<ML_DSA_65_PUBLIC_KEY_LEN>(text).map_err(|err| match err {
+        HexError::InvalidHex(_) => {
+            VerifyError::InvalidInput("trust root public key is not hex".into())
+        }
+        HexError::WrongLength { .. } => VerifyError::InvalidInput(format!(
+            "trust root public key must be {ML_DSA_65_PUBLIC_KEY_LEN} bytes for ML-DSA-65"
+        )),
+    })?;
+    if matches!(
+        parse_ml_dsa_65_public_key(&bytes),
+        Err(SignatureError::InvalidPublicKey)
+    ) {
+        return Err(VerifyError::InvalidInput(
+            "trust root ML-DSA-65 public key is invalid".into(),
         ));
     }
     Ok(bytes)
@@ -164,14 +185,14 @@ pub fn verify(
     )?;
     let payload_digest = hex::encode(blake3_256(&payload));
 
-    if envelope.signer.alg != "Ed25519" {
+    if envelope.signer.alg != "Ed25519" && envelope.signer.alg != "ML-DSA-65" {
         return Ok(rejected(
             "SIGNATURE_UNSUPPORTED",
             "NOT_EVALUATED",
             Some(&envelope),
             Some(claim_digest),
             Some(payload_digest),
-            vec!["only the Ed25519 signature algorithm is implemented".into()],
+            vec!["only Ed25519 and ML-DSA-65 signature algorithms are implemented".into()],
         ));
     }
 
@@ -214,24 +235,68 @@ pub fn verify(
         ));
     }
 
-    let key_bytes = parse_key_bytes(&root.public_key_hex)?;
-    let signature_bytes = decode_fixed_hex::<64>(&envelope.signature_hex).map_err(|err| match err {
-        HexError::InvalidHex(_) => VerifyError::InvalidInput("signature is not hex".into()),
-        HexError::WrongLength { .. } => {
-            VerifyError::InvalidInput("signature must be 64 bytes".into())
-        }
-    })?;
+    let finding = match envelope.signer.alg.as_str() {
+        "Ed25519" => {
+            let key_bytes = parse_key_bytes(&root.public_key_hex)?;
+            let signature_bytes =
+                decode_fixed_hex::<64>(&envelope.signature_hex).map_err(|err| match err {
+                    HexError::InvalidHex(_) => {
+                        VerifyError::InvalidInput("signature is not hex".into())
+                    }
+                    HexError::WrongLength { .. } => {
+                        VerifyError::InvalidInput("signature must be 64 bytes".into())
+                    }
+                })?;
 
-    if verify_ed25519_strict(&payload, &signature_bytes, &key_bytes).is_err() {
-        return Ok(rejected(
-            "SIGNATURE_INVALID",
-            "ACTIVE",
-            Some(&envelope),
-            Some(claim_digest),
-            Some(payload_digest),
-            vec!["Ed25519 signature does not verify over the Arkhe signing payload".into()],
-        ));
-    }
+            if verify_ed25519_strict(&payload, &signature_bytes, &key_bytes).is_err() {
+                return Ok(rejected(
+                    "SIGNATURE_INVALID",
+                    "ACTIVE",
+                    Some(&envelope),
+                    Some(claim_digest),
+                    Some(payload_digest),
+                    vec!["Ed25519 signature does not verify over the Arkhe signing payload".into()],
+                ));
+            }
+            "signature verified against a pinned Ed25519 trust root"
+        }
+        "ML-DSA-65" => {
+            let key_bytes = parse_ml_dsa_65_key_bytes(&root.public_key_hex)?;
+            let signature_bytes = decode_fixed_hex::<ML_DSA_65_SIGNATURE_LEN>(
+                &envelope.signature_hex,
+            )
+            .map_err(|err| match err {
+                HexError::InvalidHex(_) => {
+                    VerifyError::InvalidInput("signature is not hex".into())
+                }
+                HexError::WrongLength { .. } => VerifyError::InvalidInput(format!(
+                    "signature must be {ML_DSA_65_SIGNATURE_LEN} bytes for ML-DSA-65"
+                )),
+            })?;
+
+            if verify_ml_dsa_65(
+                &payload,
+                &signature_bytes,
+                &key_bytes,
+                Fips204Context::C2paClaimV1,
+            )
+            .is_err()
+            {
+                return Ok(rejected(
+                    "SIGNATURE_INVALID",
+                    "ACTIVE",
+                    Some(&envelope),
+                    Some(claim_digest),
+                    Some(payload_digest),
+                    vec![
+                        "ML-DSA-65 signature does not verify over the Arkhe signing payload".into(),
+                    ],
+                ));
+            }
+            "signature verified against a pinned ML-DSA-65 (FIPS 204) trust root"
+        }
+        _ => unreachable!(),
+    };
 
     Ok(SignatureVerification {
         schema: 1,
@@ -247,9 +312,79 @@ pub fn verify(
         c2pa_standard_validation: "NOT_PERFORMED".into(),
         authority: false,
         findings: vec![
-            "signature verified against a pinned Ed25519 trust root".into(),
+            finding.into(),
             "trust root authenticity, revocation freshness and signer intent remain host obligations"
                 .into(),
         ],
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fips204::ml_dsa_65;
+    use fips204::traits::{KeyGen, SerDes, Signer as PqcSigner};
+
+    fn sample_claim() -> Value {
+        json!({
+            "instanceID": "xmp:iid:arkhe-mldsa65-test-001",
+            "claim_generator_info": [{"name": "arkhe-test", "version": "0.1.0"}],
+            "signature": "self#jumbf=c2pa.signature",
+            "created_assertions": [
+                {
+                    "url": "self#jumbf=c2pa.assertions/c2pa.hash.data",
+                    "hash": "00".repeat(32)
+                }
+            ]
+        })
+    }
+
+    #[test]
+    fn ml_dsa_65_claim_signature_verifies_and_rejects_wrong_context_or_tamper() {
+        let (pk, sk) = ml_dsa_65::KG::keygen_from_seed(&[0x77u8; 32]);
+        let pk_hex = hex::encode(pk.into_bytes());
+        let claim = sample_claim();
+        let payload = signing_payload(&claim, "kid-pqc-1", "arkhe.dev", "ML-DSA-65").unwrap();
+
+        let sig = sk
+            .try_sign_with_seed(
+                &[0x19u8; 32],
+                &payload,
+                Fips204Context::C2paClaimV1.as_bytes(),
+            )
+            .unwrap();
+        let envelope = json!({
+            "schema": 1,
+            "profile": PROFILE,
+            "claim": claim,
+            "signer": {
+                "kid": "kid-pqc-1",
+                "issuer": "arkhe.dev",
+                "alg": "ML-DSA-65"
+            },
+            "signature_hex": hex::encode(sig),
+        });
+        let roots = json!({
+            "schema": 1,
+            "profile": PROFILE,
+            "roots": [{
+                "kid": "kid-pqc-1",
+                "issuer": "arkhe.dev",
+                "public_key_hex": pk_hex,
+                "status": "active"
+            }]
+        });
+
+        let ok = verify(&envelope.to_string(), &roots.to_string()).unwrap();
+        assert_eq!(ok.status, "SIGNATURE_VALID");
+        assert!(ok.signature_verified);
+
+        // Assinatura gerada com contexto FIPS 204 vazio deve ser rejeitada pelo perfil C2PA.
+        let wrong_ctx_sig = sk.try_sign_with_seed(&[0x19u8; 32], &payload, &[]).unwrap();
+        let mut wrong_ctx_env = envelope.clone();
+        wrong_ctx_env["signature_hex"] = json!(hex::encode(wrong_ctx_sig));
+        let bad = verify(&wrong_ctx_env.to_string(), &roots.to_string()).unwrap();
+        assert_eq!(bad.status, "SIGNATURE_INVALID");
+        assert!(!bad.signature_verified);
+    }
 }

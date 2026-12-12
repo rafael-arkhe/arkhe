@@ -13,7 +13,7 @@ use fips204::traits::{SerDes, Signer as _, Verifier as _};
 use serde::{Deserialize, Serialize};
 
 const NODE_SIGNING_DOMAIN: &[u8] = b"arkhe-wormgraph/node-sign/v1";
-const ML_DSA_65_CTX: &[u8] = b"arkhe-wormgraph-v1";
+const ML_DSA_65_CTX: &[u8] = arkhe_verify_primitives::signature::FIPS204_CTX_WORMGRAPH_V1;
 
 /// Algoritmo criptográfico usado no envelope de assinatura de um [`Node`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

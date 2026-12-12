@@ -35,7 +35,7 @@ use rmcp::model::{
     PaginatedRequestParams, ServerCapabilities, ServerInfo, Tool,
 };
 use rmcp::service::RequestContext;
-use rmcp::{tool, tool_router, ErrorData as McpError, RoleServer, ServerHandler};
+use rmcp::{tool, tool_handler, tool_router, ErrorData as McpError, RoleServer, ServerHandler};
 
 use crate::tools::{
     self, AttestationArgs, ConsistencyArgs, InclusionArgs, RekorSetArgs, Sha256Args, SignatureArgs,
@@ -287,6 +287,7 @@ mod tests {
                     "signature_hex",
                     "public_key_hex",
                     "trust_root",
+                    "suite",
                 ],
                 "arkhe_verify_inclusion" => &[
                     "leaf_b64",

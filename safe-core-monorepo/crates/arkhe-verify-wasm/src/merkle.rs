@@ -15,7 +15,7 @@ use crate::hash::SHA256_LEN;
 /// (`second_size`, `second_root_hex`).
 ///
 /// `proof` é a concatenação crua dos digests da prova (n × 32 bytes), conforme
-/// `ct_merkle::ConsistencyProof::as_bytes()`.
+/// o algoritmo normativo RFC 6962 §2.1.2 / RFC 9162 §2.1.4.2.
 pub fn verify_consistency_inner(
     first_size: u64,
     second_size: u64,
@@ -38,8 +38,6 @@ pub fn verify_consistency_inner(
     let second_bytes = decode_fixed_hex::<SHA256_LEN>(second_root_hex)?;
 
     if first_size == 0 {
-        // Árvore vazia é prefixo trivial de qualquer árvore válida se `first_root`
-        // for SHA-256("") e a prova for vazia.
         let empty_root = merkle_root_from_leaves(&[]);
         if first_bytes == empty_root && proof.is_empty() {
             return Ok(());
@@ -58,14 +56,57 @@ pub fn verify_consistency_inner(
         ));
     }
 
-    let ct_proof = CtConsistencyProof::<Sha256>::try_from_bytes(proof.to_vec())
-        .map_err(|err| VerifyError::InvalidConsistencyProof(err.to_string()))?;
-    let first_root = RootHash::<Sha256>::new(first_bytes.into(), first_size);
-    let second_root = RootHash::<Sha256>::new(second_bytes.into(), second_size);
+    let mut nodes: Vec<[u8; SHA256_LEN]> = Vec::with_capacity(proof.len() / SHA256_LEN + 1);
+    if first_size.is_power_of_two() {
+        nodes.push(first_bytes);
+    }
+    for chunk in proof.chunks_exact(SHA256_LEN) {
+        let mut h = [0u8; SHA256_LEN];
+        h.copy_from_slice(chunk);
+        nodes.push(h);
+    }
+    if nodes.is_empty() {
+        return Err(VerifyError::InvalidConsistencyProof(
+            "prova de consistência vazia para tamanhos distintos".to_string(),
+        ));
+    }
 
-    second_root
-        .verify_consistency(&first_root, &ct_proof)
-        .map_err(|err| VerifyError::InvalidConsistencyProof(err.to_string()))
+    let mut fn_idx = first_size - 1;
+    let mut sn_idx = second_size - 1;
+    while (fn_idx & 1) == 1 {
+        fn_idx >>= 1;
+        sn_idx >>= 1;
+    }
+
+    let mut fr = nodes[0];
+    let mut sr = nodes[0];
+    for c in &nodes[1..] {
+        if sn_idx == 0 {
+            return Err(VerifyError::InvalidConsistencyProof(
+                "prova de consistência contém nós excedentes".to_string(),
+            ));
+        }
+        if (fn_idx & 1) == 1 || fn_idx == sn_idx {
+            fr = merkle::node_hash(c, &fr);
+            sr = merkle::node_hash(c, &sr);
+            while (fn_idx & 1) == 0 && fn_idx != 0 {
+                fn_idx >>= 1;
+                sn_idx >>= 1;
+            }
+        } else {
+            sr = merkle::node_hash(&sr, c);
+        }
+        fn_idx >>= 1;
+        sn_idx >>= 1;
+    }
+
+    if sn_idx == 0 && fr == first_bytes && sr == second_bytes {
+        Ok(())
+    } else {
+        Err(VerifyError::InvalidConsistencyProof(
+            "prova de consistência não reconstrói as raízes declaradas".to_string(),
+        ))
+    }
 }
 
 /// Confere uma prova de inclusão contra uma raiz conhecida.
