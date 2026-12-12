@@ -106,8 +106,8 @@ func (s *GMLCServer) VectorHandler(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusBadRequest, "invalid n")
 			return
 		}
-		if v < 1 || v > MaxAuthVectors {
-			writeErr(w, http.StatusBadRequest, fmt.Sprintf("n must be between 1 and %d", MaxAuthVectors))
+		if v < 1 || v > udm.MaxAuthVectors {
+			writeErr(w, http.StatusBadRequest, fmt.Sprintf("n must be between 1 and %d", udm.MaxAuthVectors))
 			return
 		}
 		n = v

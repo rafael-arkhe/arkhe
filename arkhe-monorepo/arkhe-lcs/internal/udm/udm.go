@@ -53,6 +53,10 @@ type Client interface {
 	Name() string
 }
 
+// MaxAuthVectors is the maximum number of AKA authentication vectors that may
+// be requested or synthesized in a single AuthenticationInformation call.
+const MaxAuthVectors = 32
+
 // ErrSubscriberNotFound indicates the UDM has no profile for the IMSI.
 var ErrSubscriberNotFound = errors.New("udm: subscriber not found")
 
@@ -86,6 +90,9 @@ func (c *LocalClient) AuthenticationInformation(ctx context.Context, imsi, snNam
 	}
 	if numVectors <= 0 {
 		numVectors = 1
+	}
+	if numVectors > MaxAuthVectors {
+		numVectors = MaxAuthVectors
 	}
 	vecs := make([]AuthVector, 0, numVectors)
 	for i := 0; i < numVectors; i++ {
