@@ -3,10 +3,14 @@ package sbi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
+
+	"arkhe-lcs/internal/subid"
 )
 
 func TestNrfTokenCached(t *testing.T) {
@@ -94,9 +98,15 @@ func TestUdmDeconcealSUCI(t *testing.T) {
 }
 
 func TestUdmGetAMDataPathEscape(t *testing.T) {
+	var udmCalls atomic.Int32
+	var lastPath string
+	var lastPlmnQuery string
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !strings.HasPrefix(r.URL.Path, "/nudm-sdm/v2/imsi-001010000000001/am-data") {
-			t.Errorf("path: %v", r.URL.Path)
+		udmCalls.Add(1)
+		lastPath = r.URL.Path
+		lastPlmnQuery = r.URL.Query().Get("plmn-id")
+		if r.URL.Query().Get("probe") != "" {
+			t.Errorf("unexpected injected query param probe=%q", r.URL.Query().Get("probe"))
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"gpsis": []string{"msisdn-5511999990001"},
@@ -110,12 +120,61 @@ func TestUdmGetAMDataPathEscape(t *testing.T) {
 	defer nrf.Close()
 
 	c := NewNudmSDMClient(ts.URL, NewNrfClient(nrf.URL, "nf-1", "gmlc", ""))
+
+	// Valid bare numeric IMSI with plmn-id query parameter.
 	am, err := c.GetAMData(context.Background(), "001010000000001", &PlmnId{Mcc: "310", Mnc: "150"})
 	if err != nil {
-		t.Fatalf("GetAMData: %v", err)
+		t.Fatalf("GetAMData bare IMSI: %v", err)
 	}
 	if am == nil || len(am.Gpsis) != 1 {
 		t.Fatalf("amData: %+v", am)
+	}
+	if lastPath != "/nudm-sdm/v2/imsi-001010000000001/am-data" {
+		t.Errorf("unexpected path: %q", lastPath)
+	}
+	if lastPlmnQuery == "" {
+		t.Errorf("expected plmn-id query parameter to be preserved")
+	}
+
+	// Valid imsi- prefixed SUPI.
+	if _, err := c.GetAMData(context.Background(), "imsi-001010000000001", nil); err != nil {
+		t.Fatalf("GetAMData prefixed SUPI: %v", err)
+	}
+	if lastPath != "/nudm-sdm/v2/imsi-001010000000001/am-data" {
+		t.Errorf("unexpected prefixed path: %q", lastPath)
+	}
+
+	// Valid NAI SUPI.
+	if _, err := c.GetAMData(context.Background(), "nai-ue1@3gppnetwork.org", nil); err != nil {
+		t.Fatalf("GetAMData NAI SUPI: %v", err)
+	}
+	if lastPath != "/nudm-sdm/v2/nai-ue1@3gppnetwork.org/am-data" {
+		t.Errorf("unexpected NAI path: %q", lastPath)
+	}
+
+	// Adversarial path traversal, query injection, and fragment injection markers must be rejected before any outbound request.
+	callsBefore := udmCalls.Load()
+	adversarial := []string{
+		"imsi-001010000000001/../../../internal/marker-am?probe=1#",
+		"001010000000001/../../../internal/marker-am?probe=1#",
+		"imsi-001010000000001?probe=1",
+		"imsi-001010000000001#frag",
+		"imsi-001010000000001..extra",
+		"imsi-001010000000001 ",
+		"imsi-abc",
+		"nai-user/../../internal@3gppnetwork.org",
+	}
+	for _, markerSupi := range adversarial {
+		_, err := c.GetAMData(context.Background(), markerSupi, nil)
+		if err == nil {
+			t.Errorf("GetAMData(%q) expected error, got nil", markerSupi)
+		}
+		if !errors.Is(err, subid.ErrInvalidSubscriberID) {
+			t.Errorf("GetAMData(%q) expected ErrInvalidSubscriberID, got %v", markerSupi, err)
+		}
+	}
+	if udmCalls.Load() != callsBefore {
+		t.Errorf("expected 0 outbound UDM requests for malformed SUPIs, got %d", udmCalls.Load()-callsBefore)
 	}
 }
 
@@ -135,9 +194,9 @@ func TestAmfProvidePositioningInfo(t *testing.T) {
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"locationInfo": map[string]any{
-				"cellId": "460-00-1234",
-				"tac":    "1a2b",
-				"plmnId": map[string]string{"mcc": "310", "mnc": "150"},
+				"cellId":            "460-00-1234",
+				"tac":               "1a2b",
+				"plmnId":            map[string]string{"mcc": "310", "mnc": "150"},
 				"ageOfLocationInfo": 12,
 			},
 		})

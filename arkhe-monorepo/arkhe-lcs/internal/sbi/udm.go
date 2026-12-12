@@ -10,8 +10,9 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"strings"
 	"time"
+
+	"arkhe-lcs/internal/subid"
 )
 
 // NudmSDMClient talks to a real UDM over SBI.
@@ -77,8 +78,9 @@ func (c *NudmSDMClient) DeconcealSUCI(ctx context.Context, suci string) (string,
 
 // GetAMData fetches access & mobility subscription data (Nudm_SDM_Get).
 func (c *NudmSDMClient) GetAMData(ctx context.Context, supi string, plmnId *PlmnId) (*AccessAndMobilitySubscriptionData, error) {
-	if !strings.HasPrefix(supi, "imsi-") {
-		supi = "imsi-" + supi
+	normalizedSupi, err := subid.NormalizeSUPI(supi)
+	if err != nil {
+		return nil, fmt.Errorf("invalid supi: %w", err)
 	}
 
 	token, err := c.nrf.GetToken(ctx, "nudm-sdm")
@@ -87,7 +89,8 @@ func (c *NudmSDMClient) GetAMData(ctx context.Context, supi string, plmnId *Plmn
 	}
 
 	// F3: build the URL through url.Parse and set the query via url.Values.
-	u, err := url.Parse(fmt.Sprintf("%s/nudm-sdm/v2/%s/am-data", c.baseURL, supi))
+	safeSupi := url.PathEscape(normalizedSupi)
+	u, err := url.Parse(fmt.Sprintf("%s/nudm-sdm/v2/%s/am-data", c.baseURL, safeSupi))
 	if err != nil {
 		return nil, fmt.Errorf("falha ao parsear URL: %w", err)
 	}

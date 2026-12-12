@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"time"
 
+	"arkhe-lcs/internal/subid"
 	"arkhe-lcs/internal/udm"
 )
 
@@ -43,10 +44,15 @@ func (s *GMLCServer) SubscriberHandler(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "imsi required")
 		return
 	}
+	cleanIMSI, err := subid.NormalizeIMSI(imsi)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid imsi")
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
 	start := time.Now()
-	sd, err := s.client.GetSubscriberData(ctx, imsi)
+	sd, err := s.client.GetSubscriberData(ctx, cleanIMSI)
 	if err != nil {
 		writeErr(w, http.StatusNotFound, err.Error())
 		return
@@ -68,6 +74,11 @@ func (s *GMLCServer) VectorHandler(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "imsi required")
 		return
 	}
+	cleanIMSI, err := subid.NormalizeIMSI(imsi)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid imsi")
+		return
+	}
 	snName := r.URL.Query().Get("snName")
 	n := 1
 	if q := r.URL.Query().Get("n"); q != "" {
@@ -80,7 +91,7 @@ func (s *GMLCServer) VectorHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
-	vecs, err := s.client.AuthenticationInformation(ctx, imsi, snName, n)
+	vecs, err := s.client.AuthenticationInformation(ctx, cleanIMSI, snName, n)
 	if err != nil {
 		writeErr(w, http.StatusNotFound, err.Error())
 		return
