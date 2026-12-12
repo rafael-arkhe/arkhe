@@ -31,7 +31,16 @@ import {
   ShieldCheck,
   Upload,
 } from 'lucide-react';
-import { type FormEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import {
+  type ChangeEvent,
+  type FormEvent,
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
 import { type MappedError, mapVerificationError, mapWasmLoadError } from './error-mapper';
 import {
@@ -72,14 +81,16 @@ import {
 } from './trust-root-store';
 import {
   type AttestationReport,
-  classifyOvbFailure,
   loadVerify,
   type OvbVerificationReport,
   type TrustRootValidation,
   type VerifyApi,
 } from './verify-adapter';
+import { classifyOvbFailure } from './verify-protocol';
 
-type VerifierMode = 'ovb' | 'tamper-lab' | 'legacy-json';
+export { UPDATE_CHECK_TIMEOUT_MS };
+
+type VerifierMode = 'ovb' | 'tamper-lab' | 'legacy-json' | 'updates';
 
 type WasmState =
   | { kind: 'loading' }
@@ -161,7 +172,13 @@ export function App() {
   catalogRef.current = catalog;
 
   const [mode, setMode] = useState<VerifierMode>('ovb');
-  useDocumentTitle(mode === 'ovb' ? 'ovb' : 'legacy');
+  useDocumentTitle(
+    mode === 'ovb' || mode === 'tamper-lab'
+      ? 'ovb'
+      : mode === 'updates'
+        ? (c) => `${c.app.workflows.updates.title} — ${c.shell.brand}`
+        : 'legacy',
+  );
   const [wasm, setWasm] = useState<WasmState>({ kind: 'loading' });
   const [wasmAttempt, setWasmAttempt] = useState(0);
 
@@ -477,7 +494,15 @@ export function App() {
         setOvbVerifying(false);
         clear('polite');
       });
-  }, [wasm, ovbVerifying, hasReceipts, effectiveReceiptIndex, originalBundleBytes]);
+  }, [
+    wasm,
+    ovbVerifying,
+    hasReceipts,
+    effectiveReceiptIndex,
+    originalBundleBytes,
+    announce,
+    clear,
+  ]);
 
   // Validate active trust root JSON via WASM whenever it changes
   useEffect(() => {
@@ -912,6 +937,15 @@ export function App() {
               >
                 {catalog.app.ovb.navLegacyJson}
               </button>
+              <button
+                type="button"
+                className={`ovb-nav__item ${mode === 'updates' ? 'ovb-nav__item--active' : ''}`}
+                aria-current={mode === 'updates' ? 'page' : undefined}
+                data-testid="nav-updates"
+                onClick={() => handleModeChange('updates')}
+              >
+                {catalog.app.workflows.updates.navLabel}
+              </button>
             </nav>
           </div>
           <nav className="ovb-nav" aria-label={catalog.app.ovb.navAriaLabel}>
@@ -1205,98 +1239,83 @@ export function App() {
               )}
             </section>
 
-            <section className="ovb-grid">
-              {/* Left Column: 10-Phase Verification Checklist */}
-              {verificationResultCard}
+            {wasm.kind === 'failed' && (
+              <section className="ovb-card ovb-card--error" role="alert">
+                <div className="ovb-card__header">
+                  <h2 className="ovb-card__title">{catalog.app.wasmFailedCard.title}</h2>
+                  <Button type="button" variant="secondary" onClick={onRetryWasm}>
+                    {catalog.app.wasmFailedCard.retryButton}
+                  </Button>
+                </div>
+                <p className="ovb-text-muted">{wasm.error.summary}</p>
+                <p className="ovb-text-muted">{wasm.error.hint}</p>
+              </section>
+            )}
 
               {/* Right Column: Tamper Controls + Cryptographic Metadata */}
               <aside className="ovb-grid__side">
                 <div className="ovb-card" data-testid="tamper-lab-card">
                   <div className="ovb-card__header">
-                    <h2 className="ovb-card__title">{catalog.app.ovb.tamperTitle}</h2>
-                    <Bug
-                      size={18}
-                      strokeWidth={1.75}
-                      className="ovb-icon-danger"
-                      aria-hidden="true"
-                    />
+                    <h2 className="ovb-card__title">{catalog.app.ovb.bundleCardTitle}</h2>
+                    <span className="ovb-mono-muted">{catalog.app.ovb.bundleFormatTag}</span>
                   </div>
 
-                  {ovbReport !== null && !hasReceipts ? (
-                    <p
-                      className="ovb-empty-notice"
-                      data-testid="tamper-empty-receipts"
+                  {isSampleBundle && (
+                    <div
+                      className="ovb-sample-banner"
+                      data-testid="ovb-sample-banner"
                       role="status"
                     >
-                      {catalog.app.ovb.tamperEmptyReceipts}
-                    </p>
-                  ) : (
-                    <>
-                      <p className="ovb-text-muted" data-testid="tamper-description">
-                        {catalog.app.ovb.tamperDescription(selectedReceiptNumber)}
-                      </p>
-
-                      <div className="ovb-select-field">
-                        <label htmlFor={tamperReceiptSelectId} className="ovb-card__eyebrow">
-                          {catalog.app.ovb.tamperReceiptSelectLabel}
-                        </label>
-                        <select
-                          id={tamperReceiptSelectId}
-                          className="ovb-select"
-                          data-testid="tamper-receipt-select"
-                          value={String(effectiveReceiptIndex)}
-                          disabled={!hasReceipts || wasm.kind !== 'ready' || ovbVerifying}
-                          onChange={(e) => setSelectedReceiptIndex(Number(e.target.value))}
-                        >
-                          {receipts.map((receipt, idx) => {
-                            const num = String(receipt.index + 1).padStart(2, '0');
-                            return (
-                              <option key={`${receipt.path}-${receipt.index}`} value={String(idx)}>
-                                {catalog.app.ovb.tamperReceiptLabel(num)} ·{' '}
-                                {shortenReceiptDigest(receipt.blake3Hex)}
-                              </option>
-                            );
-                          })}
-                        </select>
+                      <div className="ovb-sample-banner__content">
+                        <Info size={16} strokeWidth={1.75} aria-hidden="true" />
+                        <span>{catalog.app.ovb.sampleNotice(bundleName)}</span>
                       </div>
-
-                      {selectedReceipt && (
-                        <div className="ovb-hash-preview">
-                          <code
-                            className={`ovb-mono-code ${
-                              isSelectedReceiptTampered ? 'ovb-mono-code--danger' : ''
-                            }`}
-                            data-testid="tamper-hash-preview"
-                          >
-                            {catalog.app.ovb.tamperReceiptLabel(selectedReceiptNumber)} ·{' '}
-                            {shortenReceiptDigest(selectedReceipt.blake3Hex)}
-                            {isSelectedReceiptTampered
-                              ? ` ${catalog.app.ovb.tamperByteAltered}`
-                              : ''}
-                          </code>
-                          <span
-                            className={`ovb-status-dot ${
-                              isSelectedReceiptTampered
-                                ? 'ovb-status-dot--error'
-                                : 'ovb-status-dot--verified'
-                            }`}
-                            aria-hidden="true"
-                          />
-                        </div>
-                      )}
-                    </>
+                      <button
+                        type="button"
+                        className="ovb-sample-banner__btn"
+                        data-testid="btn-upload-sample-banner"
+                        onClick={() => {
+                          ovbDropzoneContainerRef.current
+                            ?.querySelector<HTMLInputElement>('input[type="file"]')
+                            ?.click();
+                        }}
+                      >
+                        {catalog.app.ovb.sampleUploadButton}
+                      </button>
+                    </div>
                   )}
 
-                  <button
-                    type="button"
-                    className="ovb-btn ovb-btn--danger"
-                    data-testid="btn-tamper-ovb"
-                    disabled={wasm.kind !== 'ready' || ovbVerifying || !hasReceipts}
-                    onClick={onSimulateTamper}
-                  >
-                    <AlertTriangle size={16} strokeWidth={1.75} aria-hidden="true" />
-                    <span>{catalog.app.ovb.tamperButton}</span>
-                  </button>
+                  <div className="ovb-bundle-meta">
+                    <div className="ovb-bundle-meta__icon" aria-hidden="true">
+                      <Package size={20} strokeWidth={1.75} />
+                    </div>
+                    <div className="ovb-dropzone__summary-row">
+                      <span className="ovb-mono-strong" data-testid="ovb-bundle-summary">
+                        {bundleName} ({formatBundleSize(activeBundleBytes.length)} · {receiptCount}{' '}
+                        {catalog.app.ovb.receiptsUnit})
+                      </span>
+                      {isSampleBundle && (
+                        <span
+                          className="ovb-pill ovb-pill--compact ovb-pill--sample"
+                          data-testid="ovb-sample-badge"
+                        >
+                          {catalog.app.ovb.sampleBadge}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div ref={ovbDropzoneContainerRef}>
+                    <FileDropzone
+                      accept=".ovb,.zip,application/zip"
+                      multiple={false}
+                      data-testid="ovb-dropzone"
+                      label={catalog.app.ovb.dropHint}
+                      buttonLabel={catalog.app.ovb.loadAnotherButton}
+                      invalid={ovbError !== null}
+                      onFilesSelected={onOvbFilesSelected}
+                    />
+                  </div>
 
                     <Button
                       type="button"
@@ -1475,7 +1494,7 @@ export function App() {
                 </CardContent>
               </Card>
             )}
-          </section>
+          </>
         )}
       </main>
     </div>
