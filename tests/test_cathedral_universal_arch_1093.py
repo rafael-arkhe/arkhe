@@ -1,15 +1,18 @@
-import pytest
-import sys, os
+import os
+import sys
+
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from cathedral_universal_arch_1093 import (
-    ArchitectureParadigm, MaturityLevel, Deity,
-    ArchitectureSubstrate, CathedralArchitectureCatalog,
+    ArchitectureParadigm,
+    ArchitectureSubstrate,
+    CathedralArchitectureCatalog,
+    Deity,
+    MaturityLevel,
     demo_universal_architecture,
 )
 
 
 class TestArchitectureParadigm:
-
     def test_has_20_values(self):
         assert len(ArchitectureParadigm) == 20
 
@@ -38,7 +41,6 @@ class TestArchitectureParadigm:
 
 
 class TestMaturityLevel:
-
     def test_has_4_values(self):
         assert len(MaturityLevel) == 4
 
@@ -50,7 +52,6 @@ class TestMaturityLevel:
 
 
 class TestDeity:
-
     def test_has_10_values(self):
         assert len(Deity) == 10
 
@@ -68,18 +69,20 @@ class TestDeity:
 
 
 class TestArchitectureSubstrate:
-
     def test_create_with_all_fields(self):
         s = ArchitectureSubstrate(
-            id="1093.99", name="TEST_ARCH",
+            id="1093.99",
+            name="TEST_ARCH",
             paradigm=ArchitectureParadigm.MICROSERVICES,
             maturity=MaturityLevel.CANONIZED,
             deities=[Deity.HERMES, Deity.ATENA],
             description="Test description",
             equation="Test = 1",
-            components=["comp1"], patterns=["pattern1"],
+            components=["comp1"],
+            patterns=["pattern1"],
             anti_patterns=["antip1"],
-            scalability_score=0.8, complexity_score=0.5,
+            scalability_score=0.8,
+            complexity_score=0.5,
             resilience_score=0.9,
         )
         assert s.id == "1093.99"
@@ -93,13 +96,18 @@ class TestArchitectureSubstrate:
 
     def test_seal_auto_generated(self):
         s = ArchitectureSubstrate(
-            id="1093.98", name="NO_SEAL",
+            id="1093.98",
+            name="NO_SEAL",
             paradigm=ArchitectureParadigm.MONOLITHIC,
             maturity=MaturityLevel.PRODUCTION,
             deities=[Deity.HEFESTO],
-            description="desc", equation="eq",
-            components=[], patterns=[], anti_patterns=[],
-            scalability_score=0.5, complexity_score=0.5,
+            description="desc",
+            equation="eq",
+            components=[],
+            patterns=[],
+            anti_patterns=[],
+            scalability_score=0.5,
+            complexity_score=0.5,
             resilience_score=0.5,
         )
         assert s.seal != ""
@@ -108,27 +116,37 @@ class TestArchitectureSubstrate:
 
     def test_custom_seal_not_overwritten(self):
         s = ArchitectureSubstrate(
-            id="1093.97", name="CUSTOM_SEAL",
+            id="1093.97",
+            name="CUSTOM_SEAL",
             paradigm=ArchitectureParadigm.SERVERLESS,
             maturity=MaturityLevel.PILOT,
             deities=[Deity.GAIA],
-            description="desc", equation="eq",
-            components=[], patterns=[], anti_patterns=[],
-            scalability_score=0.5, complexity_score=0.5,
+            description="desc",
+            equation="eq",
+            components=[],
+            patterns=[],
+            anti_patterns=[],
+            scalability_score=0.5,
+            complexity_score=0.5,
             resilience_score=0.5,
-            seal="0xcustom"
+            seal="0xcustom",
         )
         assert s.seal == "0xcustom"
 
     def test_to_dict_format(self):
         s = ArchitectureSubstrate(
-            id="1093.96", name="TO_DICT",
+            id="1093.96",
+            name="TO_DICT",
             paradigm=ArchitectureParadigm.EVENT_DRIVEN,
             maturity=MaturityLevel.RESEARCH,
             deities=[Deity.HERMES, Deity.CRONOS],
-            description="Dict test", equation="D={}",
-            components=["a"], patterns=["b"], anti_patterns=["c"],
-            scalability_score=0.6, complexity_score=0.7,
+            description="Dict test",
+            equation="D={}",
+            components=["a"],
+            patterns=["b"],
+            anti_patterns=["c"],
+            scalability_score=0.6,
+            complexity_score=0.7,
             resilience_score=0.8,
         )
         d = s.to_dict()
@@ -142,7 +160,6 @@ class TestArchitectureSubstrate:
 
 
 class TestCathedralArchitectureCatalog:
-
     def test_init_has_20_substrates(self):
         c = CathedralArchitectureCatalog()
         assert len(c.substrates) == 20

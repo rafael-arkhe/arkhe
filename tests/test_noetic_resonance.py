@@ -1,10 +1,13 @@
 """Tests for Substrate 961 — Noetic Resonance Field."""
-import sys, os, pytest
+
+import sys
+
+import pytest
+
 sys.path.insert(0, "substrates/960-arkhe-stack")
 sys.path.insert(0, "substrates/961-noetic-resonance")
-import numpy as np
-from polynomial_arkhe import PolynomialArkhe, build_canonical_polynomial
 from noetic_resonance import NoeticResonanceField
+from polynomial_arkhe import build_canonical_polynomial
 
 
 @pytest.fixture

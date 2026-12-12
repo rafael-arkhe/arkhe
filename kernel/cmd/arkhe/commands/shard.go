@@ -106,6 +106,7 @@ func shardListCmd() *cobra.Command {
 					"shards": items,
 				})
 			}
+			out := cmd.OutOrStdout()
 			if len(resp.Shards) == 0 {
 				fmt.Fprintln(out, "No shards.")
 				return nil

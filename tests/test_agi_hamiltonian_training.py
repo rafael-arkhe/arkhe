@@ -1,10 +1,19 @@
 """Tests for Substrate 966 — AGI-Hamiltonian-Training."""
-import sys, pytest
+
+import sys
+
+import pytest
+
 sys.path.insert(0, "substrates/966-agi-hamiltonian-training")
 import numpy as np
 from agi_hamiltonian_training import (
-    AGIHamiltonianTraining, AgentState, Momentum, Hamiltonian,
-    SymplecticIntegrator, TrainingTrajectory, EthicalPrinciple,
+    AgentState,
+    AGIHamiltonianTraining,
+    EthicalPrinciple,
+    Hamiltonian,
+    Momentum,
+    SymplecticIntegrator,
+    TrainingTrajectory,
 )
 
 
@@ -19,7 +28,6 @@ def integrator():
 
 
 class TestAgentState:
-
     def test_create(self):
         q = np.array([0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5])
         s = AgentState(q=q)
@@ -58,7 +66,6 @@ class TestAgentState:
 
 
 class TestMomentum:
-
     def test_kinetic_energy_zero(self):
         m = Momentum(p=np.zeros(7))
         assert m.kinetic_energy() == 0.0
@@ -73,7 +80,6 @@ class TestMomentum:
 
 
 class TestHamiltonian:
-
     def test_energy(self):
         s = AgentState(q=np.ones(7))
         m = Momentum(p=np.zeros(7))
@@ -94,7 +100,6 @@ class TestHamiltonian:
 
 
 class TestSymplecticIntegrator:
-
     def test_step_preserves_shape(self, integrator):
         s = AgentState(q=np.random.uniform(-0.1, 0.1, 7))
         m = Momentum(p=np.random.uniform(-0.01, 0.01, 7))
@@ -120,7 +125,6 @@ class TestSymplecticIntegrator:
 
 
 class TestTrainingTrajectory:
-
     def test_append(self):
         t = TrainingTrajectory()
         s = AgentState(q=np.ones(7))
@@ -139,7 +143,6 @@ class TestTrainingTrajectory:
 
 
 class TestAGIHamiltonianTraining:
-
     def test_initialize_agent(self, trainer):
         s, m = trainer.initialize_agent()
         assert np.all(np.abs(s.q) <= 0.1)
@@ -157,7 +160,7 @@ class TestAGIHamiltonianTraining:
 
     def test_compute_external_force_with_data(self, trainer):
         s = AgentState(q=np.zeros(7))
-        batch = [{'reward': 1.0, 'ethical_score': [0.5]*7}]
+        batch = [{"reward": 1.0, "ethical_score": [0.5] * 7}]
         f = trainer.compute_external_force(s, batch)
         assert np.all(np.abs(f) <= 1.0)
 
@@ -170,8 +173,7 @@ class TestAGIHamiltonianTraining:
         assert not trainer.validate_action(s, np.ones(7) * -0.6)
 
     def test_train_simple(self, trainer):
-        stream = [[{'reward': 0.5, 'ethical_score': [0.3]*7}]
-                  for _ in range(10)]
+        stream = [[{"reward": 0.5, "ethical_score": [0.3] * 7}] for _ in range(10)]
         traj = trainer.train(stream, verbose=False)
         assert len(traj.states) > 0
         assert traj.final_alignment() > 0
@@ -179,14 +181,12 @@ class TestAGIHamiltonianTraining:
     def test_train_converges(self, trainer):
         trainer.max_steps = 500
         trainer.target_theosis = -1.4
-        stream = [[{'reward': 2.0, 'ethical_score': [0.5]*7}]
-                  for _ in range(500)]
+        stream = [[{"reward": 2.0, "ethical_score": [0.5] * 7}] for _ in range(500)]
         traj = trainer.train(stream, verbose=False)
         assert traj.final_alignment() > 0.05
 
     def test_generate_seal(self, trainer):
-        stream = [[{'reward': 0.5, 'ethical_score': [0.3]*7}]
-                  for _ in range(5)]
+        stream = [[{"reward": 0.5, "ethical_score": [0.3] * 7}] for _ in range(5)]
         trainer.train(stream, verbose=False)
         seal = trainer.generate_seal()
         assert seal.startswith("966-AGI-HAMILTONIAN-")
@@ -195,16 +195,15 @@ class TestAGIHamiltonianTraining:
     def test_ethics_validator_callback(self, trainer):
         def strict_validator(old_q, new_q):
             return np.all(new_q > 0.0)
+
         trainer.ethics_validator = strict_validator
         trainer.damping = 0.1
-        stream = [[{'reward': -1.0, 'ethical_score': [-0.5]*7}]
-                  for _ in range(20)]
+        stream = [[{"reward": -1.0, "ethical_score": [-0.5] * 7}] for _ in range(20)]
         traj = trainer.train(stream, verbose=False)
         assert traj.final_alignment() > 0
 
 
 class TestEthicalPrinciple:
-
     def test_enum_values(self):
         assert EthicalPrinciple.P1_AUTONOMY.value == "autonomy"
         assert EthicalPrinciple.P7_ACCOUNTABILITY.value == "accountability"

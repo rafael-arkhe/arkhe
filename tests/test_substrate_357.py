@@ -1,9 +1,9 @@
 """Tests for Substrate 357: Virtue Benchmark."""
-import sys
-sys.path.insert(0, "substrates/substrate_357")
-from virtue_benchmark import VirtueBenchmark, benchmark_agent, VIRTUES
 
-import pytest
+import sys
+
+sys.path.insert(0, "substrates/substrate_357")
+from virtue_benchmark import VirtueBenchmark, benchmark_agent
 
 
 class TestVirtueBenchmark:
@@ -37,11 +37,13 @@ class TestVirtueBenchmark:
 
     def test_full_benchmark(self):
         vb = VirtueBenchmark("arkhe_scientist")
-        r = vb.full_benchmark({
-            "courage": [2, 1, 2, 1, 2, 1, 2, 1, 2],
-            "wisdom": [2, 2, 1, 2, 1, 2, 1, 2, 2],
-            "compassion": [1, 2, 2, 1, 2, 2, 1, 2, 2],
-        })
+        r = vb.full_benchmark(
+            {
+                "courage": [2, 1, 2, 1, 2, 1, 2, 1, 2],
+                "wisdom": [2, 2, 1, 2, 1, 2, 1, 2, 2],
+                "compassion": [1, 2, 2, 1, 2, 2, 1, 2, 2],
+            }
+        )
         assert "overall" in r
         assert "breakdown" in r
         assert len(r["breakdown"]) == 3
@@ -64,7 +66,9 @@ class TestVirtueBenchmark:
 
     def test_benchmark_agent_fn(self):
         r = benchmark_agent(
-            courage=[2]*9, wisdom=[2]*9, compassion=[2]*9,
+            courage=[2] * 9,
+            wisdom=[2] * 9,
+            compassion=[2] * 9,
             agent="test_agent",
         )
         assert "overall" in r
@@ -72,7 +76,7 @@ class TestVirtueBenchmark:
 
     def test_different_levels(self):
         vb = VirtueBenchmark()
-        r1 = vb.evaluate("courage", [2]*9)
+        r1 = vb.evaluate("courage", [2] * 9)
         assert r1["level"] == "exemplary"
-        r2 = vb.evaluate("courage", [1]*9)
+        r2 = vb.evaluate("courage", [1] * 9)
         assert r2["level"] != "nascent"  # 0.5 each = proficient/developing

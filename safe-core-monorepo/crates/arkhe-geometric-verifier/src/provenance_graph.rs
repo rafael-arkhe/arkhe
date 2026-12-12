@@ -3,14 +3,12 @@
 
 use crate::graph::TypedGraph;
 use arkhe_core::ArkheHash;
-#[cfg(test)]
-use arkhe_evidence::EvidenceChain;
-use arkhe_evidence::{EvidenceRecord, GENESIS_HASH};
+use arkhe_evidence_client::{EvidenceRecord, EvidentialClient, GENESIS_HASH};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-/// A node of the provenance graph: one record of an
-/// [`EvidenceChain`](arkhe_evidence::EvidenceChain).
+/// A node of the provenance graph: one [`EvidenceRecord`] fetched from a
+/// remote [`EvidentialClient`].
 ///
 /// The record's payload is not copied in — it already lives in the chain,
 /// and duplicating it here would let the graph disagree with the chain it
@@ -153,83 +151,25 @@ pub enum ProvenanceError {
     CycleDetected,
 }
 
-/// Builds the provenance graph over every record in `chain`.
+/// Builds the provenance graph over every record fetched from `client`.
 ///
-/// Fails with [`ProvenanceError::BrokenChain`] if
-/// [`EvidenceChain::verify_chain`](arkhe_evidence::EvidenceChain::verify_chain)
-/// rejects the chain, and never returns a graph that fails
-/// [`validate`] — so a returned `Ok` means what
-/// `AgiCoordinator::provenance_graph` documents: the graph is acyclic and
-/// every node's `prev_hash` agrees with its predecessor's `hash`.
-///
-/// One node per record, in chain order, and one edge per adjacent pair: a
-/// chain of `n` records yields `n` nodes and `n - 1` edges (an empty chain
-/// yields an empty graph). No node stands in for the genesis sentinel, so
-/// node count always equals record count.
-///
-/// ```no_run
-/// # #[cfg(feature = "test-in-process-chain")]
-/// # async fn example() {
-/// use arkhe_evidence::EvidenceChain;
-/// use arkhe_geometric_verifier::provenance_graph::build_from_chain;
-///
-/// let chain = EvidenceChain::new();
-/// chain.append(b"turn one".to_vec(), 1_700_000_000).await;
-/// chain.append(b"turn two".to_vec(), 1_700_000_060).await;
-///
-/// let graph = build_from_chain(&chain).await.unwrap();
-/// assert_eq!(graph.node_count(), 2);
-/// assert_eq!(graph.edges().len(), 1);
-/// # }
-/// ```
-#[cfg(test)]
-pub async fn build_from_chain(
-    chain: &EvidenceChain,
+/// Fails with [`ProvenanceError::BrokenChain`] if fetching fails or if
+/// [`EvidenceRecord::verify_slice`] rejects the records, and never returns a
+/// graph that fails [`validate`].
+pub async fn build_from_client(
+    client: &dyn EvidentialClient,
 ) -> Result<TypedGraph<ProvenanceNode, ProvenanceEdge>, ProvenanceError> {
-    chain
-        .verify_chain()
+    let records = client
+        .all_records()
         .await
         .map_err(|e| ProvenanceError::BrokenChain {
             reason: e.to_string(),
         })?;
-
-    let count = chain.len().await;
-    let mut graph: TypedGraph<ProvenanceNode, ProvenanceEdge> = TypedGraph::new();
-
-    for position in 0..count {
-        let record =
-            chain
-                .record_at(position as u64)
-                .await
-                .ok_or_else(|| ProvenanceError::BrokenChain {
-                    reason: format!(
-                        "record {position} disappeared while the graph was being built"
-                    ),
-                })?;
-
-        graph.push_node(ProvenanceNode {
-            index: record.index,
-            hash: record.hash,
-            record_hash: record.record_hash,
-            prev_hash: record.prev_hash,
-            timestamp: record.timestamp,
-            payload_len: record.payload.len(),
-        });
-
-        if position > 0 {
-            graph.push_edge(ProvenanceEdge {
-                from_index: (position - 1) as u64,
-                to_index: position as u64,
-            });
-        }
-    }
-
-    validate(&graph)?;
-    Ok(graph)
+    build_from_records(&records)
 }
 
 /// Builds and validates a provenance graph from a slice of [`EvidenceRecord`]s
-/// fetched from an isolated [`arkhe_evidence::EvidentialClient`].
+/// fetched from an isolated [`EvidentialClient`].
 pub fn build_from_records(
     records: &[EvidenceRecord],
 ) -> Result<TypedGraph<ProvenanceNode, ProvenanceEdge>, ProvenanceError> {
@@ -387,21 +327,21 @@ mod tests {
 
     #[tokio::test]
     async fn a_real_chain_builds_and_validates() {
-        let chain = EvidenceChain::new();
-        chain.append(b"first".to_vec(), 100).await;
-        chain.append(b"second".to_vec(), 200).await;
-        chain.append(b"third".to_vec(), 300).await;
+        let client = arkhe_evidence_client::LocalDevSimulatorClient::new();
+        client.append(b"first".to_vec()).await.unwrap();
+        client.append(b"second".to_vec()).await.unwrap();
+        client.append(b"third".to_vec()).await.unwrap();
 
-        let graph = build_from_chain(&chain).await.unwrap();
+        let graph = build_from_client(&client).await.unwrap();
 
         assert_eq!(graph.node_count(), 3);
         assert_eq!(graph.edges().len(), 2);
 
-        let first = chain.record_at(0).await.unwrap();
+        let first = client.record_at(0).await.unwrap().unwrap();
         assert_eq!(graph.node(0).unwrap().hash, first.hash);
         assert_eq!(graph.node(0).unwrap().prev_hash, GENESIS_HASH);
         assert_eq!(graph.node(0).unwrap().payload_len, b"first".len());
-        assert_eq!(graph.node(0).unwrap().timestamp, 100);
+        assert_eq!(graph.node(0).unwrap().timestamp, first.timestamp);
 
         // Every node chains to the one before it.
         for position in 1..graph.node_count() {
@@ -414,7 +354,8 @@ mod tests {
 
     #[tokio::test]
     async fn an_empty_chain_builds_an_empty_graph() {
-        let graph = build_from_chain(&EvidenceChain::new()).await.unwrap();
+        let client = arkhe_evidence_client::LocalDevSimulatorClient::new();
+        let graph = build_from_client(&client).await.unwrap();
 
         assert_eq!(graph.node_count(), 0);
         assert_eq!(graph.edges().len(), 0);
@@ -423,10 +364,10 @@ mod tests {
 
     #[tokio::test]
     async fn a_single_record_has_no_edges() {
-        let chain = EvidenceChain::new();
-        chain.append(b"only".to_vec(), 1).await;
+        let client = arkhe_evidence_client::LocalDevSimulatorClient::new();
+        client.append(b"only".to_vec()).await.unwrap();
 
-        let graph = build_from_chain(&chain).await.unwrap();
+        let graph = build_from_client(&client).await.unwrap();
 
         assert_eq!(graph.node_count(), 1);
         assert_eq!(graph.edges().len(), 0);
@@ -563,14 +504,14 @@ mod tests {
 
     #[tokio::test]
     async fn build_from_chain_carries_each_records_record_hash() {
-        let chain = EvidenceChain::new();
-        chain.append(b"first".to_vec(), 100).await;
-        chain.append(b"second".to_vec(), 200).await;
+        let client = arkhe_evidence_client::LocalDevSimulatorClient::new();
+        client.append(b"first".to_vec()).await.unwrap();
+        client.append(b"second".to_vec()).await.unwrap();
 
-        let graph = build_from_chain(&chain).await.unwrap();
+        let graph = build_from_client(&client).await.unwrap();
 
         for position in 0..graph.node_count() {
-            let record = chain.record_at(position as u64).await.unwrap();
+            let record = client.record_at(position as u64).await.unwrap().unwrap();
             assert_eq!(
                 graph.node(position).unwrap().record_hash,
                 record.record_hash,
@@ -581,13 +522,11 @@ mod tests {
 
     #[tokio::test]
     async fn a_nodes_record_hash_differs_from_its_catalog_hash() {
-        // The two hashes are domain-separated, so a node must not be
-        // carrying the same value twice under two names.
-        let chain = EvidenceChain::new();
-        chain.append(b"first".to_vec(), 100).await;
-        chain.append(b"second".to_vec(), 200).await;
+        let client = arkhe_evidence_client::LocalDevSimulatorClient::new();
+        client.append(b"first".to_vec()).await.unwrap();
+        client.append(b"second".to_vec()).await.unwrap();
 
-        let graph = build_from_chain(&chain).await.unwrap();
+        let graph = build_from_client(&client).await.unwrap();
 
         for position in 0..graph.node_count() {
             let node = graph.node(position).unwrap();
@@ -597,28 +536,21 @@ mod tests {
 
     #[tokio::test]
     async fn a_wrong_record_hash_is_distinguished_only_by_crossing_against_the_chain() {
-        let chain = EvidenceChain::new();
-        chain.append(b"first".to_vec(), 100).await;
-        chain.append(b"second".to_vec(), 200).await;
+        let client = arkhe_evidence_client::LocalDevSimulatorClient::new();
+        client.append(b"first".to_vec()).await.unwrap();
+        client.append(b"second".to_vec()).await.unwrap();
 
-        let honest = build_from_chain(&chain).await.unwrap();
+        let honest = build_from_client(&client).await.unwrap();
 
-        // Hand-assemble a graph identical except that node 1's record_hash is
-        // wrong. Every field `validate` looks at is untouched, so the graph
-        // still passes on its own terms...
         let mut nodes = honest.nodes().to_vec();
         nodes[1].record_hash = [0xEE; 32];
         let tampered = TypedGraph::from_parts(nodes, honest.edges().to_vec());
 
         assert_eq!(validate(&tampered), Ok(()));
 
-        // ...and only a caller that still holds the chain can tell, by
-        // crossing each node's record_hash against the record it came from.
-        // This crossing is the caller's to do with the public accessors; the
-        // graph cannot do it alone (it keeps no payload to recompute from).
         let mut mismatches = Vec::new();
         for (position, node) in tampered.nodes().iter().enumerate() {
-            let record = chain.record_at(position as u64).await.unwrap();
+            let record = client.record_at(position as u64).await.unwrap().unwrap();
             if node.record_hash != record.record_hash {
                 mismatches.push(node.index);
             }

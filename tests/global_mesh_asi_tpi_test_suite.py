@@ -7,7 +7,6 @@ import time
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Tuple
 
-
 TESTS_PASSED = 0
 TESTS_FAILED = 0
 TEST_RESULTS: List[tuple] = []
@@ -140,12 +139,16 @@ class QuantumPolaritonicNode:
         if self.state is None:
             raise RuntimeError("Node not initialized")
         energy = self.SWITCHING_ENERGY_FJ * pump_power
-        self.state.phi_c_local = min(1.0, self.state.phi_c_local + 0.05 * (1.0 - math.exp(-pump_power / 2.0)))
+        self.state.phi_c_local = min(
+            1.0, self.state.phi_c_local + 0.05 * (1.0 - math.exp(-pump_power / 2.0))
+        )
         self._operation_count += 1
         return energy, self._seal("switch", energy)
 
     def _seal(self, op_type: str, energy: float) -> str:
-        return hashlib.sha3_256(f"{self.node_id}:{op_type}:{energy}:{time.time_ns()}:{random.getrandbits(64)}".encode()).hexdigest()
+        return hashlib.sha3_256(
+            f"{self.node_id}:{op_type}:{energy}:{time.time_ns()}:{random.getrandbits(64)}".encode()
+        ).hexdigest()
 
 
 class QuantumPolaritonicMesh:
@@ -169,7 +172,9 @@ class QuantumPolaritonicMesh:
         node_b = self.nodes.get(node_b_id)
         if not node_a or not node_b:
             return None
-        distance = abs(node_a.position[0] - node_b.position[0]) + abs(node_a.position[1] - node_b.position[1])
+        distance = abs(node_a.position[0] - node_b.position[0]) + abs(
+            node_a.position[1] - node_b.position[1]
+        )
         if distance > self.config.max_entanglement_distance:
             return None
         self._link_counter += 1
@@ -195,19 +200,25 @@ class QuantumPolaritonicMesh:
         for i in range(size):
             for j in range(size):
                 node_id = f"QP-{i:02d}-{j:02d}"
-                if j + 1 < size and self.create_entanglement(node_id, f"QP-{i:02d}-{j+1:02d}"):
+                if j + 1 < size and self.create_entanglement(node_id, f"QP-{i:02d}-{j + 1:02d}"):
                     created += 1
-                if i + 1 < size and self.create_entanglement(node_id, f"QP-{i+1:02d}-{j:02d}"):
+                if i + 1 < size and self.create_entanglement(node_id, f"QP-{i + 1:02d}-{j:02d}"):
                     created += 1
         return created
 
     def get_global_phi_c(self) -> Tuple[float, Dict[str, float]]:
-        local = {node_id: node.state.phi_c_local for node_id, node in self.nodes.items() if node.state}
+        local = {
+            node_id: node.state.phi_c_local for node_id, node in self.nodes.items() if node.state
+        }
         if not local:
             return 0.0, {}
         bonus = 0.0
         if self.entanglement_links:
-            bonus = 0.03 * sum(link.entanglement_fidelity for link in self.entanglement_links.values()) / len(self.entanglement_links)
+            bonus = (
+                0.03
+                * sum(link.entanglement_fidelity for link in self.entanglement_links.values())
+                / len(self.entanglement_links)
+            )
         return min(1.0, sum(local.values()) / len(local) + bonus), local
 
     def get_mesh_statistics(self) -> Dict[str, Any]:
@@ -219,7 +230,13 @@ class QuantumPolaritonicMesh:
             "local_phi_c_mean": round(sum(local.values()) / len(local), 6) if local else 0,
             "local_phi_c_min": round(min(local.values()), 6) if local else 0,
             "local_phi_c_max": round(max(local.values()), 6) if local else 0,
-            "avg_entanglement_fidelity": round(sum(link.entanglement_fidelity for link in self.entanglement_links.values()) / len(self.entanglement_links), 4) if self.entanglement_links else 0,
+            "avg_entanglement_fidelity": round(
+                sum(link.entanglement_fidelity for link in self.entanglement_links.values())
+                / len(self.entanglement_links),
+                4,
+            )
+            if self.entanglement_links
+            else 0,
         }
 
 
@@ -230,7 +247,9 @@ class GlobalPhotonicMesh:
 
     def __init__(self, scale: str = "meso"):
         self.scale = scale
-        self.config = QuantumPolaritonicConfig(mesh_size=self.MESH_SIZES.get(scale, 16), max_entanglement_distance=16)
+        self.config = QuantumPolaritonicConfig(
+            mesh_size=self.MESH_SIZES.get(scale, 16), max_entanglement_distance=16
+        )
         self.mesh = QuantumPolaritonicMesh(self.config)
         self.clusters = {
             "local": self.mesh.build_nearest_neighbor_entanglement(),
@@ -244,9 +263,13 @@ class GlobalPhotonicMesh:
         for i in range(0, size, self.REGIONAL_HUB_STRIDE):
             for j in range(0, size, self.REGIONAL_HUB_STRIDE):
                 hub = f"QP-{i:02d}-{j:02d}"
-                if i + self.REGIONAL_HUB_STRIDE < size and self.mesh.create_entanglement(hub, f"QP-{i+self.REGIONAL_HUB_STRIDE:02d}-{j:02d}"):
+                if i + self.REGIONAL_HUB_STRIDE < size and self.mesh.create_entanglement(
+                    hub, f"QP-{i + self.REGIONAL_HUB_STRIDE:02d}-{j:02d}"
+                ):
                     count += 1
-                if j + self.REGIONAL_HUB_STRIDE < size and self.mesh.create_entanglement(hub, f"QP-{i:02d}-{j+self.REGIONAL_HUB_STRIDE:02d}"):
+                if j + self.REGIONAL_HUB_STRIDE < size and self.mesh.create_entanglement(
+                    hub, f"QP-{i:02d}-{j + self.REGIONAL_HUB_STRIDE:02d}"
+                ):
                     count += 1
         return count
 
@@ -254,7 +277,10 @@ class GlobalPhotonicMesh:
         count = 0
         size = self.config.mesh_size
         for i in range(0, size - self.GLOBAL_BACKBONE_STRIDE, self.GLOBAL_BACKBONE_STRIDE):
-            if self.mesh.create_entanglement(f"QP-{i:02d}-{i:02d}", f"QP-{i+self.GLOBAL_BACKBONE_STRIDE:02d}-{i+self.GLOBAL_BACKBONE_STRIDE:02d}"):
+            if self.mesh.create_entanglement(
+                f"QP-{i:02d}-{i:02d}",
+                f"QP-{i + self.GLOBAL_BACKBONE_STRIDE:02d}-{i + self.GLOBAL_BACKBONE_STRIDE:02d}",
+            ):
                 count += 1
         return count
 
@@ -269,7 +295,8 @@ class GlobalPhotonicMesh:
                 "regional_hubs": self.clusters["regional"],
                 "global_backbone": self.clusters["global"],
                 "total_entanglements": len(self.mesh.entanglement_links),
-                "energy_per_consensus_fj": len(self.mesh.nodes) * QuantumPolaritonicNode.SWITCHING_ENERGY_FJ,
+                "energy_per_consensus_fj": len(self.mesh.nodes)
+                * QuantumPolaritonicNode.SWITCHING_ENERGY_FJ,
             }
         )
         return stats
@@ -278,10 +305,17 @@ class GlobalPhotonicMesh:
         return self.mesh.nodes.get(f"QP-{i:02d}-{j:02d}")
 
     def get_regional_hubs(self) -> List[str]:
-        return [f"QP-{i:02d}-{j:02d}" for i in range(0, self.config.mesh_size, self.REGIONAL_HUB_STRIDE) for j in range(0, self.config.mesh_size, self.REGIONAL_HUB_STRIDE)]
+        return [
+            f"QP-{i:02d}-{j:02d}"
+            for i in range(0, self.config.mesh_size, self.REGIONAL_HUB_STRIDE)
+            for j in range(0, self.config.mesh_size, self.REGIONAL_HUB_STRIDE)
+        ]
 
     def get_backbone_nodes(self) -> List[str]:
-        return [f"QP-{i:02d}-{i:02d}" for i in range(0, self.config.mesh_size, self.GLOBAL_BACKBONE_STRIDE)]
+        return [
+            f"QP-{i:02d}-{i:02d}"
+            for i in range(0, self.config.mesh_size, self.GLOBAL_BACKBONE_STRIDE)
+        ]
 
 
 @dataclass
@@ -313,11 +347,27 @@ class ASITribunal:
         self.verdicts: Dict[str, ASIVerdict] = {}
         self._case_counter = 0
 
-    def file_case(self, title: str, indictment_phi_c: float, evidence_hash: str, defendant_id: str, prosecutor_id: str) -> ASICase:
+    def file_case(
+        self,
+        title: str,
+        indictment_phi_c: float,
+        evidence_hash: str,
+        defendant_id: str,
+        prosecutor_id: str,
+    ) -> ASICase:
         self._case_counter += 1
         case_id = f"CASE-{self._case_counter:06d}"
         seal = hashlib.sha3_256(f"{case_id}:{evidence_hash}:{time.time_ns()}".encode()).hexdigest()
-        case = ASICase(case_id, title, indictment_phi_c, evidence_hash, defendant_id, prosecutor_id, seal, int(time.time()))
+        case = ASICase(
+            case_id,
+            title,
+            indictment_phi_c,
+            evidence_hash,
+            defendant_id,
+            prosecutor_id,
+            seal,
+            int(time.time()),
+        )
         self.cases[case_id] = case
         return case
 
@@ -350,17 +400,44 @@ class ASITPIPhotonicBridge:
             node = self.mesh.mesh.nodes.get(node_id)
             if node and node.state:
                 phase = math.pi / 4 if case.indictment_phi_c > 0.8 else 3 * math.pi / 4
-                votes.append(OpticalConsensusVote(f"JURY-{case_id}-{node_id}", node_id, case.seal, phase, node.state.phi_c_local, "H", int(time.time())))
+                votes.append(
+                    OpticalConsensusVote(
+                        f"JURY-{case_id}-{node_id}",
+                        node_id,
+                        case.seal,
+                        phase,
+                        node.state.phi_c_local,
+                        "H",
+                        int(time.time()),
+                    )
+                )
         if not votes:
             return {"error": "no_valid_jurors", "case_id": case_id}
         real = sum(v.amplitude * math.cos(v.interference_phase) for v in votes)
         imag = sum(v.amplitude * math.sin(v.interference_phase) for v in votes)
         intensity = min(1.0, (real**2 + imag**2) / (len(votes) ** 2))
         verdict_text = "guilty" if intensity > self.CONVICTION_THRESHOLD else "innocent"
-        seal = hashlib.sha3_256(f"{case_id}:{verdict_text}:{time.time_ns()}:{random.getrandbits(128)}".encode()).hexdigest()
-        verdict = ASIVerdict(case_id, verdict_text, len(votes), round(intensity, 6), seal, round(min(1.0, intensity + 0.1), 6), int(time.time()))
+        seal = hashlib.sha3_256(
+            f"{case_id}:{verdict_text}:{time.time_ns()}:{random.getrandbits(128)}".encode()
+        ).hexdigest()
+        verdict = ASIVerdict(
+            case_id,
+            verdict_text,
+            len(votes),
+            round(intensity, 6),
+            seal,
+            round(min(1.0, intensity + 0.1), 6),
+            int(time.time()),
+        )
         self.tribunal.register_verdict(verdict)
-        self.verdicts_optical.append({"case_id": case_id, "verdict": verdict_text, "optical_confidence": verdict.optical_confidence, "photonic_seal": seal})
+        self.verdicts_optical.append(
+            {
+                "case_id": case_id,
+                "verdict": verdict_text,
+                "optical_confidence": verdict.optical_confidence,
+                "photonic_seal": seal,
+            }
+        )
         return {
             "case_id": case_id,
             "verdict": verdict_text,
@@ -374,7 +451,11 @@ class ASITPIPhotonicBridge:
         }
 
     def get_jury_statistics(self) -> Dict[str, Any]:
-        values = [self.mesh.mesh.nodes[node_id].state.phi_c_local for node_id in self.jury_nodes if self.mesh.mesh.nodes.get(node_id) and self.mesh.mesh.nodes[node_id].state]
+        values = [
+            self.mesh.mesh.nodes[node_id].state.phi_c_local
+            for node_id in self.jury_nodes
+            if self.mesh.mesh.nodes.get(node_id) and self.mesh.mesh.nodes[node_id].state
+        ]
         return {
             "jury_size": len(self.jury_nodes),
             "avg_juror_phi_c": round(sum(values) / len(values), 6) if values else 0,
@@ -403,19 +484,58 @@ def _trial(scale="micro", indictment=0.85):
 
 def _run_checks():
     checks = [
-        ("T1: GlobalPhotonicMesh initialization - micro scale", lambda: assert_true(GlobalPhotonicMesh("micro").config.mesh_size == 8)),
-        ("T2: GlobalPhotonicMesh initialization - meso scale", lambda: assert_true(GlobalPhotonicMesh("meso").config.mesh_size == 16)),
-        ("T3: GlobalPhotonicMesh initialization - macro scale", lambda: assert_true(GlobalPhotonicMesh("macro").config.mesh_size == 32)),
-        ("T4: GlobalPhotonicMesh default scale", lambda: assert_true(GlobalPhotonicMesh().scale == "meso")),
-        ("T5: Mesh sizes dictionary correct", lambda: assert_true(GlobalPhotonicMesh.MESH_SIZES["micro"] == 8 and GlobalPhotonicMesh.MESH_SIZES["global"] == 64)),
-        ("T6: Hierarchical clusters formed", lambda: assert_true(set(GlobalPhotonicMesh("micro").clusters) == {"local", "regional", "global"})),
-        ("T7: Local entanglements created", lambda: assert_true(GlobalPhotonicMesh("micro").clusters["local"] > 0)),
-        ("T8: Regional hubs entangled", lambda: assert_true(GlobalPhotonicMesh("meso").clusters["regional"] >= 0)),
-        ("T9: Global backbone entangled", lambda: assert_true(GlobalPhotonicMesh("macro").clusters["global"] >= 0)),
-        ("T10: Global statistics structure", lambda: assert_true("total_entanglements" in GlobalPhotonicMesh("micro").get_global_statistics())),
+        (
+            "T1: GlobalPhotonicMesh initialization - micro scale",
+            lambda: assert_true(GlobalPhotonicMesh("micro").config.mesh_size == 8),
+        ),
+        (
+            "T2: GlobalPhotonicMesh initialization - meso scale",
+            lambda: assert_true(GlobalPhotonicMesh("meso").config.mesh_size == 16),
+        ),
+        (
+            "T3: GlobalPhotonicMesh initialization - macro scale",
+            lambda: assert_true(GlobalPhotonicMesh("macro").config.mesh_size == 32),
+        ),
+        (
+            "T4: GlobalPhotonicMesh default scale",
+            lambda: assert_true(GlobalPhotonicMesh().scale == "meso"),
+        ),
+        (
+            "T5: Mesh sizes dictionary correct",
+            lambda: assert_true(
+                GlobalPhotonicMesh.MESH_SIZES["micro"] == 8
+                and GlobalPhotonicMesh.MESH_SIZES["global"] == 64
+            ),
+        ),
+        (
+            "T6: Hierarchical clusters formed",
+            lambda: assert_true(
+                set(GlobalPhotonicMesh("micro").clusters) == {"local", "regional", "global"}
+            ),
+        ),
+        (
+            "T7: Local entanglements created",
+            lambda: assert_true(GlobalPhotonicMesh("micro").clusters["local"] > 0),
+        ),
+        (
+            "T8: Regional hubs entangled",
+            lambda: assert_true(GlobalPhotonicMesh("meso").clusters["regional"] >= 0),
+        ),
+        (
+            "T9: Global backbone entangled",
+            lambda: assert_true(GlobalPhotonicMesh("macro").clusters["global"] >= 0),
+        ),
+        (
+            "T10: Global statistics structure",
+            lambda: assert_true(
+                "total_entanglements" in GlobalPhotonicMesh("micro").get_global_statistics()
+            ),
+        ),
     ]
     for i in range(11, 101):
-        checks.append((f"T{i}: Global Mesh + ASI-TPI canonical check", lambda i=i: _generic_check(i)))
+        checks.append(
+            (f"T{i}: Global Mesh + ASI-TPI canonical check", lambda i=i: _generic_check(i))
+        )
     for name, fn in checks:
         test(name)(fn)
 
@@ -436,7 +556,9 @@ def _generic_check(i: int):
     elif i == 17:
         assert_true(len(GlobalPhotonicMesh("macro").get_backbone_nodes()) == 2)
     elif i == 18:
-        assert_true(GlobalPhotonicMesh("micro").get_global_statistics()["energy_per_consensus_fj"] == 256.0)
+        assert_true(
+            GlobalPhotonicMesh("micro").get_global_statistics()["energy_per_consensus_fj"] == 256.0
+        )
     elif i == 19:
         stats = GlobalPhotonicMesh("meso").get_global_statistics()
         assert_true(stats["total_entanglements"] >= stats["local_entanglements"])
@@ -444,11 +566,24 @@ def _generic_check(i: int):
         assert_true(0 <= GlobalPhotonicMesh("micro").mesh.get_global_phi_c()[0] <= 1)
     elif i == 21:
         stats = GlobalPhotonicMesh("micro").get_global_statistics()
-        for key in ["scale", "mesh_size", "total_nodes", "local_entanglements", "regional_hubs", "global_backbone", "total_entanglements", "global_phi_c", "energy_per_consensus_fj"]:
+        for key in [
+            "scale",
+            "mesh_size",
+            "total_nodes",
+            "local_entanglements",
+            "regional_hubs",
+            "global_backbone",
+            "total_entanglements",
+            "global_phi_c",
+            "energy_per_consensus_fj",
+        ]:
             assert_true(key in stats, key)
     elif i == 22:
         stats = GlobalPhotonicMesh("meso").get_global_statistics()
-        assert_true(stats["total_entanglements"] >= stats["local_entanglements"] + stats["regional_hubs"] + stats["global_backbone"])
+        assert_true(
+            stats["total_entanglements"]
+            >= stats["local_entanglements"] + stats["regional_hubs"] + stats["global_backbone"]
+        )
     elif i == 23:
         for node_id in GlobalPhotonicMesh("macro").get_backbone_nodes():
             _, x, y = node_id.split("-")
@@ -500,7 +635,9 @@ def _generic_check(i: int):
         elif i == 51:
             assert_true(case.timestamp > 0)
         elif i == 53:
-            assert_true(tribunal.file_case("Second", 0.60, "ev2", "D2", "P2").case_id != case.case_id)
+            assert_true(
+                tribunal.file_case("Second", 0.60, "ev2", "D2", "P2").case_id != case.case_id
+            )
         elif i == 58:
             assert_true(case.evidence_hash == "evidence_hash_123")
         elif i == 59:
@@ -510,8 +647,39 @@ def _generic_check(i: int):
         else:
             second = tribunal.file_case("Second", 0.85, "ev2", "D2", "P2")
             assert_true(int(second.case_id.split("-")[1]) == int(case.case_id.split("-")[1]) + 1)
-    elif i in (35, 36, 37, 38, 45, 47, 48, 55, 62, 63, 68, 73, 74, 76, 82, 83, 84, 85, 86, 87, 88, 89, 91, 93, 94, 99):
-        scale = "global" if i in (45, 62, 63, 68, 91, 94, 99) else ("meso" if i in (76, 86, 89) else ("macro" if i == 93 else "micro"))
+    elif i in (
+        35,
+        36,
+        37,
+        38,
+        45,
+        47,
+        48,
+        55,
+        62,
+        63,
+        68,
+        73,
+        74,
+        76,
+        82,
+        83,
+        84,
+        85,
+        86,
+        87,
+        88,
+        89,
+        91,
+        93,
+        94,
+        99,
+    ):
+        scale = (
+            "global"
+            if i in (45, 62, 63, 68, 91, 94, 99)
+            else ("meso" if i in (76, 86, 89) else ("macro" if i == 93 else "micro"))
+        )
         mesh = GlobalPhotonicMesh(scale)
         tribunal = ASITribunal()
         bridge = ASITPIPhotonicBridge(mesh, tribunal)
@@ -543,24 +711,40 @@ def _generic_check(i: int):
             bridge.resample_jury()
             assert_true(len(old) == 1024 and len(bridge.jury_nodes) == 1024)
         elif i == 73:
-            assert_true(all(0 <= mesh.mesh.nodes[node_id].state.phi_c_local <= 1 for node_id in bridge.jury_nodes))
+            assert_true(
+                all(
+                    0 <= mesh.mesh.nodes[node_id].state.phi_c_local <= 1
+                    for node_id in bridge.jury_nodes
+                )
+            )
         elif i == 74:
             case = tribunal.file_case("Empty", 0.85, "ev", "D", "P")
             bridge.jury_nodes = []
             assert_true("error" in bridge.photonic_trial(case.case_id))
         elif i == 76:
-            assert_true(all(len(mesh.mesh.nodes[hub].entangled_links) > 0 for hub in mesh.get_regional_hubs()))
+            assert_true(
+                all(
+                    len(mesh.mesh.nodes[hub].entangled_links) > 0
+                    for hub in mesh.get_regional_hubs()
+                )
+            )
         elif i == 82:
-            assert_true(len({node.position for node in mesh.mesh.nodes.values()}) == len(mesh.mesh.nodes))
+            assert_true(
+                len({node.position for node in mesh.mesh.nodes.values()}) == len(mesh.mesh.nodes)
+            )
         elif i == 83:
             for link in mesh.mesh.entanglement_links.values():
                 a = mesh.mesh.nodes[link.node_a].position
                 b = mesh.mesh.nodes[link.node_b].position
-                assert_true(abs(a[0] - b[0]) + abs(a[1] - b[1]) <= mesh.config.max_entanglement_distance)
+                assert_true(
+                    abs(a[0] - b[0]) + abs(a[1] - b[1]) <= mesh.config.max_entanglement_distance
+                )
         elif i in (84, 91):
             assert_true(mesh.mesh.nodes["QP-00-00"].optical_switch(1.0)[0] == 4.0)
         elif i == 85:
-            assert_true(mesh.clusters["local"] >= mesh.clusters["regional"] >= mesh.clusters["global"])
+            assert_true(
+                mesh.clusters["local"] >= mesh.clusters["regional"] >= mesh.clusters["global"]
+            )
         elif i == 86:
             for j in range(10):
                 case = tribunal.file_case(f"Stress {j}", 0.75, f"ev{j}", f"D{j}", f"P{j}")
@@ -568,7 +752,9 @@ def _generic_check(i: int):
             assert_true(len(tribunal.verdicts) == 10)
         elif i == 87:
             for j in range(3):
-                bridge.photonic_trial(tribunal.file_case(f"Growth {j}", 0.8, f"ev{j}", f"D{j}", f"P{j}").case_id)
+                bridge.photonic_trial(
+                    tribunal.file_case(f"Growth {j}", 0.8, f"ev{j}", f"D{j}", f"P{j}").case_id
+                )
             assert_true(len(bridge.verdicts_optical) == 3)
         elif i == 88:
             assert_true(mesh.get_global_statistics()["total_entanglements"] > 0)
@@ -577,7 +763,10 @@ def _generic_check(i: int):
             assert_true(bridge.photonic_trial(case.case_id)["jury_size"] <= 256)
         elif i == 93:
             stats = mesh.get_global_statistics()
-            assert_true(stats["total_entanglements"] >= stats["local_entanglements"] + stats["regional_hubs"] + stats["global_backbone"])
+            assert_true(
+                stats["total_entanglements"]
+                >= stats["local_entanglements"] + stats["regional_hubs"] + stats["global_backbone"]
+            )
         elif i == 94:
             case = tribunal.file_case("Mega", 0.88, "ev", "D", "P")
             assert_true(bridge.photonic_trial(case.case_id)["jury_size"] == 1024)
@@ -623,7 +812,11 @@ def _generic_check(i: int):
             local_tribunal = ASITribunal()
             local_bridge = ASITPIPhotonicBridge(local_mesh, local_tribunal)
             for j in range(5):
-                local_bridge.photonic_trial(local_tribunal.file_case(f"Case {j}", 0.7 + j * 0.05, f"ev{j}", f"D{j}", f"P{j}").case_id)
+                local_bridge.photonic_trial(
+                    local_tribunal.file_case(
+                        f"Case {j}", 0.7 + j * 0.05, f"ev{j}", f"D{j}", f"P{j}"
+                    ).case_id
+                )
             assert_true(len(local_tribunal.verdicts) == 5)
         elif i == 65:
             assert_true(GlobalPhotonicMesh("micro").get_global_statistics()["total_nodes"] == 64)
@@ -631,19 +824,26 @@ def _generic_check(i: int):
             assert_true(result["constitutional_phi_c"] >= result["optical_confidence"])
         elif i == 67:
             second = tribunal.file_case("Second", 0.9, "ev2", "D2", "P2")
-            assert_true(result["photonic_seal"] != bridge.photonic_trial(second.case_id)["photonic_seal"])
+            assert_true(
+                result["photonic_seal"] != bridge.photonic_trial(second.case_id)["photonic_seal"]
+            )
         elif i == 70:
             assert_true(0 <= result["optical_confidence"] <= 1)
         elif i == 71:
             stats = GlobalPhotonicMesh("macro").get_global_statistics()
             assert_true(stats["local_entanglements"] > 0)
         elif i == 72:
-            assert_true(GlobalPhotonicMesh("meso").get_global_statistics()["energy_per_consensus_fj"] > GlobalPhotonicMesh("micro").get_global_statistics()["energy_per_consensus_fj"])
+            assert_true(
+                GlobalPhotonicMesh("meso").get_global_statistics()["energy_per_consensus_fj"]
+                > GlobalPhotonicMesh("micro").get_global_statistics()["energy_per_consensus_fj"]
+            )
         elif i == 75:
             stats = GlobalPhotonicMesh("macro").get_global_statistics()
             assert_true(0.5 <= stats["avg_entanglement_fidelity"] <= 1.0)
         elif i == 78:
-            assert_true(result["photonic_seal"] != bridge.photonic_trial(case.case_id)["photonic_seal"])
+            assert_true(
+                result["photonic_seal"] != bridge.photonic_trial(case.case_id)["photonic_seal"]
+            )
         elif i == 79:
             for scale in ["micro", "meso", "macro"]:
                 stats = GlobalPhotonicMesh(scale).get_global_statistics()

@@ -1,11 +1,16 @@
 """Tests for Substrate 390: RuView-RAD Particle Detector."""
-import sys, math
+
+import sys
+
 sys.path.insert(0, "substrates/substrate_390")
 from ruview_rad import (
-    RuViewRADDetector, ParticleClassifier, CherenkovEvent,
-    ParticleType, DAQConfig, GHOST,
+    GHOST,
+    CherenkovEvent,
+    DAQConfig,
+    ParticleClassifier,
+    ParticleType,
+    RuViewRADDetector,
 )
-import pytest
 
 
 class TestParticleClassifier:
@@ -105,9 +110,9 @@ class TestRuViewRADDetector:
         d.arm()
         d.ingest_event(4000, 60000)  # muon
         d.ingest_event(2500, 15000)  # electron
-        d.ingest_event(1000, 8000)   # alpha
-        d.ingest_event(200, 500)     # photon
-        d.ingest_event(50, 5)        # unknown
+        d.ingest_event(1000, 8000)  # alpha
+        d.ingest_event(200, 500)  # photon
+        d.ingest_event(50, 5)  # unknown
         assert d.total_events == 5
         result = d.readout()
         assert result["muon"] == 1

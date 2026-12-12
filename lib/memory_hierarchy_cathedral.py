@@ -5,11 +5,10 @@
 # Arquiteto ORCID 0009-0005-2697-4668
 # 2026-05-29
 
-import numpy as np
-from typing import Dict, List, Tuple, Optional
-from dataclasses import dataclass, field
-from enum import Enum
 import random
+from dataclasses import dataclass
+from enum import Enum
+from typing import Dict, List
 
 
 class AccessPattern(Enum):
@@ -21,6 +20,7 @@ class AccessPattern(Enum):
 @dataclass
 class CacheLevel:
     """Represents a level in the CPU cache hierarchy."""
+
     name: str
     size_kb: int
     latency_cycles: int
@@ -32,6 +32,7 @@ class CacheLevel:
 @dataclass
 class MemoryAccessPattern:
     """Pattern of memory access for a Cathedral substrate."""
+
     substrate_id: int
     working_set_kb: float
     access_pattern: str  # "sequential", "random", "strided"
@@ -45,6 +46,7 @@ class MemoryAccessPattern:
 @dataclass
 class AccessResult:
     """Result of a single memory access simulation."""
+
     cycle: int
     hit_level: str
     latency: int
@@ -71,8 +73,8 @@ class MemoryHierarchyCathedral:
         """Initialize the memory hierarchy model."""
         # Modern CPU cache hierarchy (2026)
         self.cache_hierarchy = [
-            CacheLevel("L1d", 48, 4, 12, 64, False),   # Data cache
-            CacheLevel("L1i", 32, 4, 8, 64, False),    # Instruction cache
+            CacheLevel("L1d", 48, 4, 12, 64, False),  # Data cache
+            CacheLevel("L1i", 32, 4, 8, 64, False),  # Instruction cache
             CacheLevel("L2", 1024, 12, 16, 64, False),  # Per-core
             CacheLevel("L3", 32768, 40, 16, 64, True),  # Shared (32MB)
         ]
@@ -115,21 +117,25 @@ class MemoryHierarchyCathedral:
 
         for cache in self.cache_hierarchy:
             if working_set <= cache.size_kb:
-                fits_in.append({
-                    "level": cache.name,
-                    "size_kb": cache.size_kb,
-                    "latency_cycles": cache.latency_cycles,
-                    "hit_rate_estimate": self._estimate_hit_rate(profile, cache),
-                })
+                fits_in.append(
+                    {
+                        "level": cache.name,
+                        "size_kb": cache.size_kb,
+                        "latency_cycles": cache.latency_cycles,
+                        "hit_rate_estimate": self._estimate_hit_rate(profile, cache),
+                    }
+                )
 
         # RAM fallback
         if not fits_in:
-            fits_in.append({
-                "level": "RAM",
-                "size_kb": "unlimited",
-                "latency_cycles": self.ram_latency_cycles,
-                "hit_rate_estimate": 0.0,
-            })
+            fits_in.append(
+                {
+                    "level": "RAM",
+                    "size_kb": "unlimited",
+                    "latency_cycles": self.ram_latency_cycles,
+                    "hit_rate_estimate": 0.0,
+                }
+            )
 
         return {
             "substrate_id": substrate_id,
@@ -177,76 +183,94 @@ class MemoryHierarchyCathedral:
 
         # Access pattern based recommendations
         if profile.access_pattern == "sequential":
-            recommendations.append({
-                "priority": "high",
-                "recommendation": "Use SoA (Structure of Arrays) layout",
-                "reason": "Sequential access benefits from spatial locality",
-                "expected_speedup": "2-5x",
-            })
-            recommendations.append({
-                "priority": "medium",
-                "recommendation": "Enable hardware prefetching",
-                "reason": "Sequential patterns are easily predicted",
-                "expected_speedup": "1.5-2x",
-            })
+            recommendations.append(
+                {
+                    "priority": "high",
+                    "recommendation": "Use SoA (Structure of Arrays) layout",
+                    "reason": "Sequential access benefits from spatial locality",
+                    "expected_speedup": "2-5x",
+                }
+            )
+            recommendations.append(
+                {
+                    "priority": "medium",
+                    "recommendation": "Enable hardware prefetching",
+                    "reason": "Sequential patterns are easily predicted",
+                    "expected_speedup": "1.5-2x",
+                }
+            )
 
         elif profile.access_pattern == "random":
-            recommendations.append({
-                "priority": "high",
-                "recommendation": "Use AoS (Array of Structures) layout",
-                "reason": "Random access benefits from co-located fields",
-                "expected_speedup": "1.5-3x",
-            })
-            recommendations.append({
-                "priority": "high",
-                "recommendation": "Implement software prefetching",
-                "reason": "Hardware prefetcher ineffective for random access",
-                "expected_speedup": "1.2-1.5x",
-            })
+            recommendations.append(
+                {
+                    "priority": "high",
+                    "recommendation": "Use AoS (Array of Structures) layout",
+                    "reason": "Random access benefits from co-located fields",
+                    "expected_speedup": "1.5-3x",
+                }
+            )
+            recommendations.append(
+                {
+                    "priority": "high",
+                    "recommendation": "Implement software prefetching",
+                    "reason": "Hardware prefetcher ineffective for random access",
+                    "expected_speedup": "1.2-1.5x",
+                }
+            )
 
         elif profile.access_pattern == "strided":
-            recommendations.append({
-                "priority": "high",
-                "recommendation": "Use SoA with stride-aware prefetching",
-                "reason": "Strided access needs software prefetch distance tuning",
-                "expected_speedup": "2-4x",
-            })
+            recommendations.append(
+                {
+                    "priority": "high",
+                    "recommendation": "Use SoA with stride-aware prefetching",
+                    "reason": "Strided access needs software prefetch distance tuning",
+                    "expected_speedup": "2-4x",
+                }
+            )
 
         # Working set size recommendations
         if profile.working_set_kb > self.cache_hierarchy[-1].size_kb:
-            recommendations.append({
-                "priority": "critical",
-                "recommendation": "Implement tiling/blocking",
-                "reason": "Working set exceeds L3 cache capacity",
-                "expected_speedup": "3-10x",
-            })
+            recommendations.append(
+                {
+                    "priority": "critical",
+                    "recommendation": "Implement tiling/blocking",
+                    "reason": "Working set exceeds L3 cache capacity",
+                    "expected_speedup": "3-10x",
+                }
+            )
 
         # NUMA recommendations
         if profile.working_set_kb > 1024:  # > 1MB
-            recommendations.append({
-                "priority": "medium",
-                "recommendation": "Pin threads to NUMA nodes",
-                "reason": "Large working set benefits from local memory",
-                "expected_speedup": "1.5-2x",
-            })
+            recommendations.append(
+                {
+                    "priority": "medium",
+                    "recommendation": "Pin threads to NUMA nodes",
+                    "reason": "Large working set benefits from local memory",
+                    "expected_speedup": "1.5-2x",
+                }
+            )
 
         # False sharing for multi-threaded substrates
         if profile.read_write_ratio < 0.9 and profile.num_threads > 1:
-            recommendations.append({
-                "priority": "high",
-                "recommendation": "Pad structures to 64-byte cache lines",
-                "reason": "Avoid false sharing between cores",
-                "expected_speedup": "2-10x (multi-threaded)",
-            })
+            recommendations.append(
+                {
+                    "priority": "high",
+                    "recommendation": "Pad structures to 64-byte cache lines",
+                    "reason": "Avoid false sharing between cores",
+                    "expected_speedup": "2-10x (multi-threaded)",
+                }
+            )
 
         # Read-heavy optimization
         if profile.read_write_ratio > 0.95:
-            recommendations.append({
-                "priority": "medium",
-                "recommendation": "Use non-temporal stores for writes",
-                "reason": "Read-heavy workloads should not pollute cache with writes",
-                "expected_speedup": "1.2-1.5x",
-            })
+            recommendations.append(
+                {
+                    "priority": "medium",
+                    "recommendation": "Use non-temporal stores for writes",
+                    "reason": "Read-heavy workloads should not pollute cache with writes",
+                    "expected_speedup": "1.2-1.5x",
+                }
+            )
 
         return {
             "substrate_id": substrate_id,
@@ -273,7 +297,7 @@ class MemoryHierarchyCathedral:
 
         working_set_bytes = int(profile.working_set_kb * 1024)
         line_size = 64
-        num_lines = max(1, working_set_bytes // line_size)
+        max(1, working_set_bytes // line_size)
 
         for i in range(num_accesses):
             # Generate address based on access pattern
@@ -287,7 +311,7 @@ class MemoryHierarchyCathedral:
             line_addr = addr // line_size
 
             # Determine if write or read
-            is_write = random.random() > profile.read_write_ratio
+            random.random() > profile.read_write_ratio
 
             # Check cache hierarchy (simplified)
             if line_addr in self._cache_state["L1d"]:
@@ -354,13 +378,15 @@ class MemoryHierarchyCathedral:
         for sid in substrate_ids:
             sim = self.simulate_access(sid, num_accesses=5000)
             if "error" not in sim:
-                results.append({
-                    "substrate_id": sid,
-                    "hit_rate": sim["hit_rate"],
-                    "avg_latency": sim["avg_latency_cycles"],
-                    "bandwidth": sim["bandwidth_gbps"],
-                    "memory_bound": sim["memory_bound"],
-                })
+                results.append(
+                    {
+                        "substrate_id": sid,
+                        "hit_rate": sim["hit_rate"],
+                        "avg_latency": sim["avg_latency_cycles"],
+                        "bandwidth": sim["bandwidth_gbps"],
+                        "memory_bound": sim["memory_bound"],
+                    }
+                )
 
         # Rank by efficiency (hit_rate / avg_latency)
         results.sort(key=lambda x: x["hit_rate"] / max(x["avg_latency"], 1), reverse=True)
@@ -408,7 +434,9 @@ class MemoryHierarchyCathedral:
 
         for rec in optimization.get("recommendations", []):
             report_lines.append("  [" + rec["priority"].upper() + "] " + rec["recommendation"])
-            report_lines.append("          -> " + rec["reason"] + " (speedup: " + rec["expected_speedup"] + ")")
+            report_lines.append(
+                "          -> " + rec["reason"] + " (speedup: " + rec["expected_speedup"] + ")"
+            )
 
         report_lines.append("=" * 70)
 
@@ -453,6 +481,7 @@ class MemoryHierarchyCathedral:
 # =====================================================================
 # DEMONSTRATION / SELF-TEST
 # =====================================================================
+
 
 def main():
     cathedral = MemoryHierarchyCathedral()
@@ -505,8 +534,10 @@ def main():
     print("  " + "-" * 66)
     comparison = cathedral.compare_substrates([260, 276, 955])
     for r in comparison["comparison"]:
-        print("    Substrato " + str(r["substrate_id"]) + ": hit_rate=" + str(r["hit_rate"]) + ", "
-              "latency=" + str(r["avg_latency"]) + "c, bandwidth=" + str(r["bandwidth"]) + " GB/s")
+        print(
+            "    Substrato " + str(r["substrate_id"]) + ": hit_rate=" + str(r["hit_rate"]) + ", "
+            "latency=" + str(r["avg_latency"]) + "c, bandwidth=" + str(r["bandwidth"]) + " GB/s"
+        )
 
     print("\n    Best Efficiency: Substrato " + str(comparison["best_efficiency"]["substrate_id"]))
     print("    Worst Efficiency: Substrato " + str(comparison["worst_efficiency"]["substrate_id"]))
