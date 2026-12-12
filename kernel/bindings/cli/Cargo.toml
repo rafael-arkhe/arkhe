@@ -1,7 +1,0 @@
-[package]
-name = "arkhe-cli"
-version.workspace = true
-edition.workspace = true
-description = "ARKHE Rust CLI helpers"
-
-[dependencies]

@@ -1,0 +1,21 @@
+# Explicit allowlist of grandfathered zero-byte files in rafael-arkhe/arkhe.
+# Format:
+#   zero-byte:<relative-path>
+#   forbidden-dir:<relative-path>
+# Standard Python __init__.py files are exempted automatically.
+
+zero-byte:agi_core_v112.pl
+zero-byte:arkhe-monorepo/manifold-8/sim_err_glass.txt
+zero-byte:arkhe-monorepo/manifold-8/sim_err_roquo.txt
+zero-byte:arkhe-monorepo/manifold-8/sim_err_sqc.txt
+zero-byte:arkhe-monorepo/manifold-8/sim_log_glass.txt
+zero-byte:arkhe-monorepo/manifold-8/sim_log_roquo.txt
+zero-byte:arkhe-monorepo/manifold-8/sim_log_sqc.txt
+zero-byte:arkhe-monorepo/packages/arkhe-field-stability/spec/states/26-09-06-23-50-33/ArkheCoherenceLedger-0.st
+zero-byte:arkhe-monorepo/packages/arkhe-field-stability/spec/states/26-09-06-23-50-33/ArkheCoherenceLedger.st
+zero-byte:arkhe-monorepo/packages/arkhe-field-stability/spec/states/26-09-06-23-50-33/ArkheCoherenceLedger_0.fp
+zero-byte:arkhe-monorepo/packages/arkhe-field-stability/spec/states/26-09-06-23-50-33/ArkheCoherenceLedger_1.fp
+zero-byte:arkhe-monorepo/packages/arkhe-field-stability/spec/states/26-09-06-23-51-30/ArkheCoherenceLedger-0.st
+zero-byte:arkhe-monorepo/packages/arkhe-field-stability/spec/states/26-09-06-23-51-30/ArkheCoherenceLedger.st
+zero-byte:arkhe-monorepo/packages/arkhe-field-stability/spec/states/26-09-06-23-51-30/ArkheCoherenceLedger_0.fp
+zero-byte:arkhe-monorepo/packages/arkhe-field-stability/spec/states/26-09-06-23-51-30/ArkheCoherenceLedger_1.fp
