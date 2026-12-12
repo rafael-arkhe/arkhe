@@ -83,9 +83,10 @@ namespace PercState
 def giant_component_exists (s : PercState) : Prop :=
   (1 : ℝ) / 2 < s.giantFrac
 
-/-- I50 (lado direito): estado acordado — exige componente gigante E coerência ≥ p_c. -/
+/-- I50 (lado direito): estado acordado — exige componente gigante E coerência
+    acima do limiar efetivo de veto Zeno (`0.608 = pc - zeno_tolerance`). -/
 def is_awake (s : PercState) : Prop :=
-  giant_component_exists s ∧ pc ≤ s.phi
+  giant_component_exists s ∧ zeno_veto_threshold ≤ s.phi
 
 /-- Risco de fragmentação: complemento do componente gigante. -/
 def fragmentation_risk (s : PercState) : ℝ :=
@@ -100,13 +101,19 @@ def should_veto (s : PercState) : Prop :=
 
     Reconstrói o estado com provas válidas para os novos campos. -/
 def zeno (s : PercState) : PercState where
-  phi := max s.phi zeno_phi
+  phi := open Classical in if s.phi < zeno_veto_threshold then zeno_phi else s.phi
   giantFrac := max s.giantFrac 0.9
   nodes := s.nodes
   phi_nonneg := by
-    exact le_trans s.phi_nonneg (le_max_left s.phi zeno_phi)
+    classical
+    split_ifs
+    · unfold zeno_phi; norm_num
+    · exact s.phi_nonneg
   phi_le_one := by
-    exact max_le s.phi_le_one (by unfold zeno_phi; norm_num)
+    classical
+    split_ifs
+    · unfold zeno_phi; norm_num
+    · exact s.phi_le_one
   giant_nonneg := by
     exact le_trans s.giant_nonneg (le_max_left s.giantFrac 0.9)
   giant_le_one := by
@@ -115,13 +122,37 @@ def zeno (s : PercState) : PercState where
 
 /-- `PercState.zeno` é idempotente. -/
 theorem zeno_idempotent (s : PercState) : s.zeno.zeno = s.zeno := by
-  cases s
-  simp [zeno]
+  cases s with
+  | mk phi giantFrac nodes hpn hpl hgn hgl hnn =>
+    have hnot : ¬ zeno_phi < zeno_veto_threshold := by
+      unfold zeno_phi zeno_veto_threshold pc zeno_tolerance
+      norm_num
+    classical
+    by_cases h : phi < zeno_veto_threshold
+    · simp [zeno, h, hnot]
+    · simp [zeno, h]
+
+/-- Quando `s.phi < 0.608`, `PercState.zeno` restaura `phi` para o piso `0.70`. -/
+theorem zeno_veto_resets_to_floor (s : PercState) (h : s.phi < zeno_veto_threshold) :
+    s.zeno.phi = zeno_phi := by
+  classical
+  simp [zeno, h]
+
+/-- `PercState.zeno` preserva coerências já acima do limiar de veto (`0.608`). -/
+theorem zeno_preserves_above_veto (s : PercState) (h : zeno_veto_threshold ≤ s.phi) :
+    s.zeno.phi = s.phi := by
+  classical
+  have hnot : ¬ s.phi < zeno_veto_threshold := not_lt_of_ge h
+  simp [zeno, hnot]
 
 /-- `PercState.zeno` nunca rebaixa coerência já acima de `zeno_phi`. -/
 theorem zeno_preserves_high_phi (s : PercState) (h : zeno_phi ≤ s.phi) :
-    s.zeno.phi = s.phi :=
-  max_eq_left h
+    s.zeno.phi = s.phi := by
+  apply zeno_preserves_above_veto
+  have hle : zeno_veto_threshold ≤ zeno_phi := by
+    unfold zeno_veto_threshold pc zeno_tolerance zeno_phi
+    norm_num
+  exact le_trans hle h
 
 /-- Em particular, um estado com `phi = 0.95` mantém `phi = 0.95` após `zeno`. -/
 theorem zeno_preserves_095 (s : PercState) (h : s.phi = 0.95) :
@@ -179,8 +210,12 @@ theorem zeno_clears_veto (s : PercState) : ¬ s.zeno.should_veto := by
 
 /-- Componente gigante (mais da metade dos nós) e coerência acima de `p_c` ⟹ AWAKE. -/
 theorem giant_implies_awake (s : PercState)
-    (h_giant : s.giant_component_exists) (h_phi : pc ≤ s.phi) : s.is_awake :=
-  ⟨h_giant, h_phi⟩
+    (h_giant : s.giant_component_exists) (h_phi : pc ≤ s.phi) : s.is_awake := by
+  refine ⟨h_giant, ?_⟩
+  have hle : zeno_veto_threshold ≤ pc := by
+    unfold zeno_veto_threshold pc zeno_tolerance
+    norm_num
+  exact le_trans hle h_phi
 
 /-- Se o sistema está acordado, o componente gigante existe. -/
 theorem awake_implies_giant (s : PercState)
@@ -254,6 +289,11 @@ def perc_amend (s : PercBoundaryState) : PercBoundaryState :=
     history := s.history,
     zeno_count := open Classical in if perc_invariant s then s.zeno_count else s.zeno_count + 1 }
 
+/-- Anti-trivialidade: `perc_amend` preserva o histórico de auditoria intacto. -/
+theorem perc_amend_preserves_history (s : PercBoundaryState) :
+    (perc_amend s).history = s.history :=
+  rfl
+
 /-- Ejeção: descarta histórico e zera contagem de Zeno. -/
 def perc_eject (s : PercBoundaryState) : PercBoundaryState :=
   { s with history := #[], zeno_count := 0 }
@@ -266,10 +306,16 @@ def perc_inject (s : PercBoundaryState) : PercBoundaryState :=
 def perc_project (s : PercBoundaryState) : ℝ × ℝ × ℝ × ℝ :=
   (s.perc.giantFrac, s.perc.phi, (s.zeno_count : ℝ), 0)
 
-/-- O Zeno restaura a coerência acima do limiar para qualquer `PercState`. -/
+/-- O Zeno restaura a coerência acima do limiar de veto (`0.608`) para qualquer `PercState`. -/
 theorem perc_state_zeno_coherence (p : PercState) :
-    pc ≤ p.zeno.phi :=
-  le_trans zeno_exceeds_threshold (le_max_right p.phi zeno_phi)
+    zeno_veto_threshold ≤ p.zeno.phi := by
+  classical
+  by_cases h : p.phi < zeno_veto_threshold
+  · rw [PercState.zeno_veto_resets_to_floor p h]
+    exact zeno_exceeds_veto_threshold
+  · have hge : zeno_veto_threshold ≤ p.phi := le_of_not_gt h
+    rw [PercState.zeno_preserves_above_veto p hge]
+    exact hge
 
 /-- O Zeno restaura o estado acordado para qualquer `PercState`. -/
 theorem perc_state_zeno_awake (p : PercState) :
@@ -280,9 +326,9 @@ theorem perc_state_zeno_awake (p : PercState) :
   have hhalf : (1 : ℝ) / 2 < (0.9 : ℝ) := by norm_num
   exact lt_of_lt_of_le hhalf hmax
 
-/-- O Zeno restaura a coerência acima do limiar. -/
+/-- O Zeno restaura a coerência acima do limiar de veto (`0.608`). -/
 theorem zeno_restores_coherence (s : PercBoundaryState) :
-    pc ≤ (perc_amend s).perc.phi :=
+    zeno_veto_threshold ≤ (perc_amend s).perc.phi :=
   perc_state_zeno_coherence s.perc
 
 /-- O Zeno restaura o sistema acordado. -/
@@ -424,9 +470,9 @@ def high_coherence_state : PercState :=
 example : high_coherence_state.zeno.phi = 0.95 :=
   PercState.zeno_preserves_095 high_coherence_state rfl
 
-/-- Exemplo: estado acordado tem componente gigante e coerência ≥ p_c (I50 direto). -/
+/-- Exemplo: estado acordado tem componente gigante e coerência ≥ 0.608 (I50 direto). -/
 example : awake_state.is_awake := by
-  unfold PercState.is_awake PercState.giant_component_exists pc
+  unfold PercState.is_awake PercState.giant_component_exists zeno_veto_threshold pc zeno_tolerance
   norm_num [awake_state]
 
 /-- Exemplo: risco de fragmentação do estado acordado está nos limites (I51). -/
@@ -445,6 +491,7 @@ example : (perc_amend { perc := fragmented_state, history := #[], zeno_count := 
 #check perc_cycle_preserves_invariant
 #check perc_cycle_reduces_stress
 #check fragmented_state_violates_invariant
+#check perc_amend_preserves_history
 
 -- ============================================================================
 -- LIMITAÇÕES HONESTAS

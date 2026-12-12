@@ -45,6 +45,7 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           BASE_REF: ${{ github.base_ref }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
           BEFORE_SHA: ${{ github.event.before }}
           HEAD_SHA: ${{ github.sha }}
           RUN_ALL: ${{ inputs.run_all }}
@@ -71,8 +72,14 @@ jobs:
             root_python=true
           else
             if [[ "$EVENT_NAME" == "pull_request" ]]; then
-              git fetch --no-tags --depth=1 origin "$BASE_REF" 2>/dev/null || true
-              changed_files="$(git diff --name-only "origin/${BASE_REF}...HEAD")"
+              git fetch --no-tags origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}" 2>/dev/null || true
+              if git rev-parse --verify "origin/${BASE_REF}^{commit}" >/dev/null 2>&1 && git merge-base "origin/${BASE_REF}" HEAD >/dev/null 2>&1; then
+                changed_files="$(git diff --name-only "origin/${BASE_REF}...HEAD")"
+              elif [[ -n "${BASE_SHA:-}" ]] && git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
+                changed_files="$(git diff --name-only "${BASE_SHA}...HEAD")"
+              else
+                changed_files="$(git diff-tree --no-commit-id --name-only -r HEAD)"
+              fi
             elif [[ -n "${BEFORE_SHA:-}" && "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ]] && git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
               changed_files="$(git diff --name-only "${BEFORE_SHA}..${HEAD_SHA}")"
             else

@@ -288,6 +288,8 @@ example : AGISystem.invariant initial_agi_boundary := by
 #check agi_cycle_preserves_safety
 #check no_unbounded_acceleration
 #check empty_beliefs_not_explainable
+#check agi_amend_preserves_history
+#check agi_amend_preserves_violations
 
 -- ============================================================================
 -- 6. LIMITAÇÕES HONESTAS
@@ -303,6 +305,9 @@ example : AGISystem.invariant initial_agi_boundary := by
     - a auto-melhoria não diminui a capacidade;
     - não-aceleração ilimitada: toda transição (e sequência finita) de `improve_capability` respeita `CAPABILITY_CEILING`;
     - a instância `AGISystem : BoundarySystem` com TODAS as obrigações provadas;
+    - anti-trivialidade: `agi_amend` preserva `history` e `safety_violations`
+      inalterados (`agi_amend_preserves_history`, `agi_amend_preserves_violations`)
+      enquanto reduz o déficit ativo de alinhamento;
     - o ciclo de resposta restaura o invariante de segurança.
 
   O que NÃO está modelado: meta-aprendizagem real, alinhamento profundo,
