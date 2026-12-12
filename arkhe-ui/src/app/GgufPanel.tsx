@@ -6,20 +6,19 @@ import {
   CardHeader,
   CardTitle,
   Input,
+  TechnicalDetails,
   useLocale,
 } from '@arkhe/ui';
 import {
   AlertCircle,
   Check,
   CheckCircle2,
-  ChevronDown,
-  ChevronRight,
   Copy,
   FileCheck2,
   FolderOpen,
   Upload,
 } from 'lucide-react';
-import { type FormEvent, useCallback, useEffect, useId, useRef, useState } from 'react';
+import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 
 import { mapGgufError } from './error-mapper';
 import { formatByteCount, formatLocaleCount } from './formatters';
@@ -614,7 +613,7 @@ export function GgufPanel({
                       <TechnicalDetails
                         toggleLabel={technicalDetails.toggleLabel}
                         ariaLabel={inspectionCard.headerDetailsAriaLabel}
-                        rawDetail={inspection.inspection.header.error}
+                        detail={inspection.inspection.header.error}
                         testIdPrefix="gguf-header-error"
                       />
                     </div>
@@ -674,7 +673,7 @@ export function GgufPanel({
                     <TechnicalDetails
                       toggleLabel={technicalDetails.toggleLabel}
                       ariaLabel={inspectionCard.failedDetailsAriaLabel}
-                      rawDetail={mapped.rawDetail}
+                      detail={mapped.rawDetail}
                       testIdPrefix="gguf-error"
                     />
                   </CardContent>

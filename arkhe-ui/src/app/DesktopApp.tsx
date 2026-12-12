@@ -1,6 +1,7 @@
 import {
   Badge,
   Button,
+  HiddenFileTrigger,
   Input,
   SideNav,
   type SideNavItem,
@@ -191,7 +192,6 @@ function TrustRootProfilesBar({
   const { catalog } = useLocale();
   const [inlineMode, setInlineMode] = useState<'none' | 'save' | 'rename'>('none');
   const [nameDraft, setNameDraft] = useState('');
-  const importInputRef = useRef<HTMLInputElement | null>(null);
 
   const fingerprints = useMemo(() => parseTrustRootFingerprints(trustRootJson), [trustRootJson]);
   const isCustomActive = activeProfile !== undefined && !activeProfile.readonly;

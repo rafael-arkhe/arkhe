@@ -1,14 +1,6 @@
-import { Badge, Button, useLocale } from '@arkhe/ui';
-import {
-  AlertCircle,
-  CheckCircle2,
-  ChevronDown,
-  ChevronRight,
-  Download,
-  RefreshCw,
-  RotateCcw,
-} from 'lucide-react';
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { Badge, Button, TechnicalDetails, useLocale } from '@arkhe/ui';
+import { AlertCircle, CheckCircle2, Download, RefreshCw, RotateCcw } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { mapUpdateError } from './error-mapper';
 import { formatByteCount, formatPublishedAt } from './formatters';
@@ -452,7 +444,7 @@ export function UpdatesPanel() {
           <TechnicalDetails
             toggleLabel={technicalDetails.toggleLabel}
             ariaLabel={updateResultCard.installFailedDetailsAriaLabel}
-            rawDetail={mappedInstallError.rawDetail}
+            detail={mappedInstallError.rawDetail}
             open={installDetailsOpen}
             onToggle={() => setInstallDetailsOpen((prev) => !prev)}
             testIdPrefix="install-error"
@@ -665,7 +657,7 @@ export function UpdatesPanel() {
                 <TechnicalDetails
                   toggleLabel={technicalDetails.toggleLabel}
                   ariaLabel={updateResultCard.failedDetailsAriaLabel}
-                  rawDetail={mappedError.rawDetail}
+                  detail={mappedError.rawDetail}
                   open={checkDetailsOpen}
                   onToggle={() => setCheckDetailsOpen((prev) => !prev)}
                   testIdPrefix="check-error"

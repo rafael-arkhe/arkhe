@@ -1,3 +1,4 @@
+import { ScrollableRegion } from '@arkhe/ui';
 import {
   AlertCircle,
   AlertTriangle,
@@ -859,7 +860,7 @@ export function OvbAuditConsole({
               </tbody>
             </table>
           )}
-        </div>
+        </ScrollableRegion>
       </div>
 
       {/* Panel 3: Cryptographic Metadata */}
@@ -1009,7 +1010,7 @@ export function OvbAuditConsole({
               aria-label={catalog.app.ovb.rawJsonTitle}
             >
               <code data-testid="ovb-raw-json-code">{rawJson}</code>
-            </pre>
+            </ScrollableRegion>
           )}
         </div>
       </div>

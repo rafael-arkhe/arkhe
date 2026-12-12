@@ -1,9 +1,10 @@
 import { useLocale } from '@arkhe/ui';
-import { ChevronDown, ChevronRight } from 'lucide-react';
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { type MappedError, mapWasmLoadError } from '../error-mapper';
 import { loadVerify, type VerifyApi } from '../verify-adapter';
+
+export { TechnicalDetails, type TechnicalDetailsProps } from '@arkhe/ui';
 
 export type WasmState =
   | { kind: 'loading' }
@@ -81,48 +82,6 @@ export function IndeterminateProgress({ label }: { label: string }) {
   return (
     <div className="app-progress-bar" role="progressbar" aria-label={label} aria-busy="true">
       <div className="app-progress-bar__indicator" />
-    </div>
-  );
-}
-
-export interface TechnicalDetailsProps {
-  detail: string;
-  ariaLabel: string;
-}
-
-export function TechnicalDetails({ detail, ariaLabel }: TechnicalDetailsProps) {
-  const { catalog } = useLocale();
-  const [open, setOpen] = useState(false);
-  const panelId = useId();
-
-  return (
-    <div className="app-tech-details">
-      <button
-        type="button"
-        className="app-tech-details__trigger"
-        aria-expanded={open}
-        aria-controls={panelId}
-        onClick={() => setOpen((prev) => !prev)}
-      >
-        {open ? (
-          <ChevronDown size={14} className="app-tech-details__chevron" aria-hidden="true" />
-        ) : (
-          <ChevronRight size={14} className="app-tech-details__chevron" aria-hidden="true" />
-        )}
-        <span>{catalog.app.technicalDetails.toggleLabel}</span>
-      </button>
-      <div id={panelId} className="app-tech-details__panel" hidden={!open}>
-        {/* biome-ignore lint/a11y/useSemanticElements: scrollable <pre> keeps region role for axe scrollable-region-focusable */}
-        <pre
-          className="app-failure__detail"
-          // biome-ignore lint/a11y/noNoninteractiveTabindex: scrollable <pre> must be keyboard-focusable
-          tabIndex={0}
-          role="region"
-          aria-label={ariaLabel}
-        >
-          {detail}
-        </pre>
-      </div>
     </div>
   );
 }

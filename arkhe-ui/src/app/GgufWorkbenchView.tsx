@@ -1,4 +1,12 @@
-import { Badge, Button, FileDropzone, StatusBadge, Textarea, useLocale } from '@arkhe/ui';
+import {
+  Badge,
+  Button,
+  FileDropzone,
+  ScrollableRegion,
+  StatusBadge,
+  Textarea,
+  useLocale,
+} from '@arkhe/ui';
 import {
   AlertCircle,
   AlertTriangle,
@@ -709,7 +717,7 @@ export function GgufWorkbenchView({
                           ))}
                         </tbody>
                       </table>
-                    </div>
+                    </ScrollableRegion>
                   )}
                 </div>
               )}

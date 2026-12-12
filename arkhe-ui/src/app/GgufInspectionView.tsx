@@ -3,6 +3,7 @@ import {
   Button,
   FileDropzone,
   Input,
+  TechnicalDetails,
   Textarea,
   useLiveAnnouncer,
   useLocale,
@@ -13,8 +14,6 @@ import {
   Box,
   Check,
   CheckCircle2,
-  ChevronDown,
-  ChevronRight,
   Copy,
   FileText,
   FolderOpen,
@@ -634,7 +633,7 @@ export function GgufInspectionView() {
                   <TechnicalDetails
                     toggleLabel={catalog.app.technicalDetails.toggleLabel}
                     ariaLabel={inspectionCard.failedDetailsAriaLabel}
-                    rawDetail={mappedInspectionError.rawDetail}
+                    detail={mappedInspectionError.rawDetail}
                     open={inspectionDetailsOpen}
                     onToggle={() => setInspectionDetailsOpen((prev) => !prev)}
                     testIdPrefix="gguf-inspection-error"
@@ -755,7 +754,7 @@ export function GgufInspectionView() {
                     <TechnicalDetails
                       toggleLabel={catalog.app.technicalDetails.toggleLabel}
                       ariaLabel={inspectionCard.headerDetailsAriaLabel}
-                      rawDetail={inspection.header.error}
+                      detail={inspection.header.error}
                       open={headerDetailsOpen}
                       onToggle={() => setHeaderDetailsOpen((prev) => !prev)}
                       testIdPrefix="gguf-header-error"
@@ -859,7 +858,7 @@ export function GgufInspectionView() {
                   <TechnicalDetails
                     toggleLabel={catalog.app.technicalDetails.toggleLabel}
                     ariaLabel={ggufAttestation.failedDetailsAriaLabel}
-                    rawDetail={mappedAttestationError.rawDetail}
+                    detail={mappedAttestationError.rawDetail}
                     open={attestationDetailsOpen}
                     onToggle={() => setAttestationDetailsOpen((prev) => !prev)}
                     testIdPrefix="gguf-attestation-error"
