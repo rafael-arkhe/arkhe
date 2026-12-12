@@ -20,10 +20,12 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
 	"arkhe-lcs/internal/hss"
+	"arkhe-lcs/internal/subid"
 )
 
 // SubscriberData is the consolidated profile a UDM returns for an IMSI.
@@ -179,9 +181,13 @@ type sdmAMData struct {
 
 // GetSubscriberData performs Nudm_SDM_Get (GET /nudm-sdm/v1/{supi}/am-data).
 func (c *HTTP2Client) GetSubscriberData(ctx context.Context, imsi string) (SubscriberData, error) {
-	supi := "imsi-" + imsi
-	url := fmt.Sprintf("%s/nudm-sdm/v1/%s/am-data", c.baseURL, supi)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	cleanIMSI, err := subid.NormalizeIMSI(imsi)
+	if err != nil {
+		return SubscriberData{}, fmt.Errorf("udm: invalid imsi: %w", err)
+	}
+	safeSupi := url.PathEscape("imsi-" + cleanIMSI)
+	reqURL := fmt.Sprintf("%s/nudm-sdm/v1/%s/am-data", c.baseURL, safeSupi)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
 	if err != nil {
 		return SubscriberData{}, err
 	}
@@ -215,15 +221,19 @@ func (c *HTTP2Client) GetSubscriberData(ctx context.Context, imsi string) (Subsc
 		slice.SST = am.Nssai.DefaultSlices[0].Snssai.SST
 		slice.SD = am.Nssai.DefaultSlices[0].Snssai.SD
 	}
-	return SubscriberData{IMSI: imsi, Slice: slice, Source: c.name}, nil
+	return SubscriberData{IMSI: cleanIMSI, Slice: slice, Source: c.name}, nil
 }
 
 // AuthenticationInformation performs Nudm_UEAU_Get
 // (GET /nudm-ueau/v1/{supi}/security-information/generate-auth-data).
 func (c *HTTP2Client) AuthenticationInformation(ctx context.Context, imsi, snName string, numVectors int) ([]AuthVector, error) {
-	supi := "imsi-" + imsi
-	url := fmt.Sprintf("%s/nudm-ueau/v1/%s/security-information/generate-auth-data", c.baseURL, supi)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	cleanIMSI, err := subid.NormalizeIMSI(imsi)
+	if err != nil {
+		return nil, fmt.Errorf("udm: invalid imsi: %w", err)
+	}
+	safeSupi := url.PathEscape("imsi-" + cleanIMSI)
+	reqURL := fmt.Sprintf("%s/nudm-ueau/v1/%s/security-information/generate-auth-data", c.baseURL, safeSupi)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
 	if err != nil {
 		return nil, err
 	}

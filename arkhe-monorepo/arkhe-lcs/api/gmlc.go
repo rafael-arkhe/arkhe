@@ -16,6 +16,7 @@ import (
 	"arkhe-lcs/internal/ring"
 	"arkhe-lcs/internal/sbi"
 	"arkhe-lcs/internal/sms"
+	"arkhe-lcs/internal/subid"
 )
 
 // GMLCGateway is the northbound SBI gateway.
@@ -90,9 +91,13 @@ func (g *GMLCGateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	ctx := r.Context()
 
-	// 1. SUCI deconcealment via Nudm_UECM.
+	// 1. Validate caller identifier and deconceal SUCI via Nudm_UECM when needed.
 	supi := req.Supi
-	if !strings.HasPrefix(supi, "imsi-") && !strings.HasPrefix(supi, "nai-") {
+	if strings.HasPrefix(supi, "suci-") {
+		if err := subid.ValidateSUCI(supi); err != nil {
+			http.Error(w, "Invalid supi", http.StatusBadRequest)
+			return
+		}
 		deconcealed, err := g.udmClient.DeconcealSUCI(ctx, supi)
 		if err != nil {
 			http.Error(w, fmt.Sprintf("Deconcealment failed: %v", err), http.StatusBadRequest)
@@ -100,6 +105,13 @@ func (g *GMLCGateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		supi = deconcealed
 	}
+
+	normalizedSupi, err := subid.NormalizeSUPI(supi)
+	if err != nil {
+		http.Error(w, "Invalid supi", http.StatusBadRequest)
+		return
+	}
+	supi = normalizedSupi
 
 	// 2. Subscriber check via Nudm_SDM.
 	amData, err := g.udmClient.GetAMData(ctx, supi, nil)
