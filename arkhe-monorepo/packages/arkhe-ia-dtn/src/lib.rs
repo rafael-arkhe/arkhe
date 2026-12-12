@@ -20,14 +20,14 @@
 #![deny(unsafe_code)]
 extern crate alloc;
 
-pub mod cgr;
 #[cfg(feature = "std")]
 pub mod bpv7;
+pub mod cgr;
 pub mod discovery;
 pub mod epistemic_audit;
-pub mod orchestrator;
 #[cfg(feature = "std")]
 pub mod optical_convergence;
+pub mod orchestrator;
 pub mod processing;
 pub mod q_learning;
 
