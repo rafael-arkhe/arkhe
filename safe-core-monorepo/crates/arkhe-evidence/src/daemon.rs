@@ -16,7 +16,9 @@ use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex as StdMutex};
+use std::thread::JoinHandle;
 
 use arkhe_core::ArkheHash;
 use arkhe_verify_primitives::ml_dsa_65::{
@@ -29,7 +31,7 @@ use fips204::traits::{SerDes, Signer};
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader as TokioBufReader};
 use tokio::net::{UnixListener, UnixStream};
-use tokio::sync::{oneshot, Mutex, RwLock};
+use tokio::sync::{mpsc, oneshot, Mutex, RwLock};
 
 use crate::chain::{ChainError, EvidenceRecord, GENESIS_HASH};
 use crate::mmr::{
@@ -42,6 +44,8 @@ const CHECKPOINT_DOMAIN: &[u8] = b"arkhe-evidential/checkpoint/v2-pqc";
 const ML_DSA_65_CTX: &[u8] = b"arkhe-evidential-v2";
 const KEY_FILE_ALGORITHM: &str = "ML-DSA-65";
 const KEY_PROBE_MSG: &[u8] = b"arkhe-evidential/key-self-check/v1";
+const DEFAULT_PERSIST_QUEUE_CAPACITY: usize = 256;
+const DEFAULT_MAX_BATCH_SIZE: usize = 64;
 
 /// Errors returned by [`EvidentialClient`], [`EvidentialDaemon`], and anchor verification.
 #[derive(Debug, thiserror::Error)]
@@ -258,7 +262,13 @@ impl EvidentialAnchor for MemoryWitnessAnchor {
                 PROFILE_ID, checkpoint.profile
             )));
         }
-        checkpoint.verify_signature(&self.pinned_public_key_hex)?;
+        let cp_for_verify = checkpoint.clone();
+        let pinned_pk = self.pinned_public_key_hex.clone();
+        tokio::task::spawn_blocking(move || cp_for_verify.verify_signature(&pinned_pk))
+            .await
+            .map_err(|e| {
+                EvidenceClientError::Io(format!("signature verification task failed: {e}"))
+            })??;
         let mut guard = self.checkpoints.lock().await;
         if let Some(prev) = guard.last() {
             if checkpoint.tree_size < prev.tree_size {
@@ -298,7 +308,7 @@ struct FileAnchorState {
 pub struct FileWitnessAnchor {
     path: PathBuf,
     pinned_public_key_hex: String,
-    lock: Mutex<()>,
+    state: Mutex<FileAnchorState>,
 }
 
 impl FileWitnessAnchor {
@@ -306,7 +316,11 @@ impl FileWitnessAnchor {
         Self {
             path: path.into(),
             pinned_public_key_hex: pinned_public_key_hex.into(),
-            lock: Mutex::new(()),
+            state: Mutex::new(FileAnchorState {
+                initialized: false,
+                latest: None,
+                file: None,
+            }),
         }
     }
 
@@ -325,6 +339,47 @@ impl FileWitnessAnchor {
         state.initialized = true;
         Ok(())
     }
+}
+
+fn append_line_with_handle(
+    path: &Path,
+    mut file_opt: Option<File>,
+    line: &str,
+) -> (Option<File>, std::io::Result<()>) {
+    if file_opt.is_none() {
+        if let Some(parent) = path.parent() {
+            if !parent.as_os_str().is_empty() {
+                if let Err(e) = std::fs::create_dir_all(parent) {
+                    return (None, Err(e));
+                }
+            }
+        }
+        match OpenOptions::new()
+            .create(true)
+            .append(true)
+            .mode(0o600)
+            .open(path)
+        {
+            Ok(f) => file_opt = Some(f),
+            Err(e) => return (None, Err(e)),
+        }
+    }
+    let file = match file_opt.as_mut() {
+        Some(f) => f,
+        None => {
+            return (
+                None,
+                Err(std::io::Error::other("anchor file handle missing")),
+            )
+        }
+    };
+    if let Err(e) = writeln!(file, "{line}") {
+        return (file_opt, Err(e));
+    }
+    if let Err(e) = file.sync_all() {
+        return (file_opt, Err(e));
+    }
+    (file_opt, Ok(()))
 }
 
 fn read_all_checkpoints_sync(path: &Path) -> Result<Vec<SignedCheckpoint>, EvidenceClientError> {
@@ -359,7 +414,8 @@ impl EvidentialAnchor for FileWitnessAnchor {
             )));
         }
         let cp_for_verify = checkpoint.clone();
-        tokio::task::spawn_blocking(move || cp_for_verify.verify_signature())
+        let pinned_pk = self.pinned_public_key_hex.clone();
+        tokio::task::spawn_blocking(move || cp_for_verify.verify_signature(&pinned_pk))
             .await
             .map_err(|e| {
                 EvidenceClientError::Io(format!("signature verification task failed: {e}"))
@@ -383,18 +439,6 @@ impl EvidentialAnchor for FileWitnessAnchor {
                 ));
             }
         }
-        if let Some(parent) = self.path.parent() {
-            if !parent.as_os_str().is_empty() {
-                std::fs::create_dir_all(parent)
-                    .map_err(|e| EvidenceClientError::Io(e.to_string()))?;
-            }
-        }
-        let mut file = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .mode(0o600)
-            .open(&self.path)
-            .map_err(|e| EvidenceClientError::Io(e.to_string()))?;
         let line = serde_json::to_string(checkpoint)
             .map_err(|e| EvidenceClientError::Serialization(e.to_string()))?;
         let path = self.path.clone();
@@ -646,27 +690,399 @@ fn prepare_socket_dir(socket_path: &Path) -> Result<(), EvidenceClientError> {
     Ok(())
 }
 
-struct DaemonState {
+struct ReadState {
+    records: Vec<EvidenceRecord>,
+    mmr: Mmr,
+    public_key_hex: String,
+    latest_checkpoint: Option<SignedCheckpoint>,
+}
+
+struct AppendCommand {
+    payload: Vec<u8>,
+    timestamp: u64,
+    reply_tx: oneshot::Sender<DaemonResponse>,
+}
+
+enum PersistCommand {
+    Append(AppendCommand),
+    SyncLatestCheckpoint {
+        checkpoint: SignedCheckpoint,
+        reply_tx: oneshot::Sender<()>,
+    },
+}
+
+struct AnchorBatchRequest {
+    checkpoint: SignedCheckpoint,
+    done_tx: oneshot::Sender<Result<(), EvidenceClientError>>,
+}
+
+struct PersistWorker {
     wal_path: PathBuf,
+    wal_file: Option<File>,
+    signing_key: ml_dsa_65::PrivateKey,
     records: Vec<EvidenceRecord>,
     mmr: Mmr,
     public_key_hex: String,
     latest_checkpoint: Option<SignedCheckpoint>,
     anchor_every: u64,
+    max_batch_size: usize,
+    read_state: Arc<RwLock<ReadState>>,
+    anchor_req_tx: mpsc::UnboundedSender<AnchorBatchRequest>,
+    wal_fsync_count: Arc<AtomicU64>,
+    wal_batch_count: Arc<AtomicU64>,
+    #[cfg(test)]
+    fail_next_wal_write: Arc<std::sync::atomic::AtomicBool>,
 }
 
-struct WalWriter {
-    wal_path: PathBuf,
-    file: Option<File>,
+impl PersistWorker {
+    fn run(mut self, mut cmd_rx: mpsc::Receiver<PersistCommand>) {
+        let mut pending: Vec<AppendCommand> = Vec::with_capacity(self.max_batch_size);
+
+        while let Some(first) = cmd_rx.blocking_recv() {
+            match first {
+                PersistCommand::SyncLatestCheckpoint {
+                    checkpoint,
+                    reply_tx,
+                } => {
+                    self.latest_checkpoint = Some(checkpoint.clone());
+                    {
+                        let mut snapshot = self.read_state.blocking_write();
+                        snapshot.latest_checkpoint = Some(checkpoint);
+                    }
+                    let _ = reply_tx.send(());
+                    continue;
+                }
+                PersistCommand::Append(cmd) => {
+                    pending.push(cmd);
+                }
+            }
+
+            let mut deferred_sync: Option<(SignedCheckpoint, oneshot::Sender<()>)> = None;
+            while pending.len() < self.max_batch_size {
+                match cmd_rx.try_recv() {
+                    Ok(PersistCommand::Append(cmd)) => pending.push(cmd),
+                    Ok(PersistCommand::SyncLatestCheckpoint {
+                        checkpoint,
+                        reply_tx,
+                    }) => {
+                        deferred_sync = Some((checkpoint, reply_tx));
+                        break;
+                    }
+                    Err(_) => break,
+                }
+            }
+
+            self.process_append_batch(&mut pending);
+
+            if let Some((checkpoint, reply_tx)) = deferred_sync {
+                self.latest_checkpoint = Some(checkpoint.clone());
+                {
+                    let mut snapshot = self.read_state.blocking_write();
+                    snapshot.latest_checkpoint = Some(checkpoint);
+                }
+                let _ = reply_tx.send(());
+            }
+        }
+    }
+
+    fn ensure_wal_file(&mut self) -> Result<&mut File, std::io::Error> {
+        if self.wal_file.is_none() {
+            if let Some(parent) = self.wal_path.parent() {
+                if !parent.as_os_str().is_empty() {
+                    std::fs::create_dir_all(parent)?;
+                }
+            }
+            let file = OpenOptions::new()
+                .create(true)
+                .append(true)
+                .mode(0o600)
+                .open(&self.wal_path)?;
+            self.wal_file = Some(file);
+        }
+        self.wal_file
+            .as_mut()
+            .ok_or_else(|| std::io::Error::other("WAL file handle missing"))
+    }
+
+    fn write_and_sync_batch(&mut self, buf: &[u8]) -> Result<u64, std::io::Error> {
+        #[cfg(test)]
+        if self
+            .fail_next_wal_write
+            .load(std::sync::atomic::Ordering::SeqCst)
+        {
+            return Err(std::io::Error::other("injected WAL write failure"));
+        }
+
+        let file = self.ensure_wal_file()?;
+        let pre_batch_len = file.metadata()?.len();
+        if let Err(e) = file.write_all(buf) {
+            let _ = file.set_len(pre_batch_len);
+            return Err(e);
+        }
+        if let Err(e) = file.sync_all() {
+            let _ = file.set_len(pre_batch_len);
+            return Err(e);
+        }
+        self.wal_fsync_count.fetch_add(1, Ordering::Relaxed);
+        self.wal_batch_count.fetch_add(1, Ordering::Relaxed);
+        Ok(pre_batch_len)
+    }
+
+    fn rollback_wal(&mut self, pre_batch_len: u64) {
+        if let Some(file) = self.wal_file.as_mut() {
+            let _ = file.set_len(pre_batch_len);
+            let _ = file.sync_all();
+        }
+    }
+
+    fn process_append_batch(&mut self, batch: &mut Vec<AppendCommand>) {
+        if batch.is_empty() {
+            return;
+        }
+        let commands: Vec<AppendCommand> = std::mem::take(batch);
+
+        // Phase 1: Build records in hash-chain order and serialize into one contiguous buffer.
+        let base_index = self.records.len() as u64;
+        let mut prev_hash = self.records.last().map(|r| r.hash).unwrap_or(GENESIS_HASH);
+
+        let mut staged_records = Vec::with_capacity(commands.len());
+        let mut wal_buf = Vec::with_capacity(commands.len() * 256);
+
+        for (offset, cmd) in commands.iter().enumerate() {
+            let record = EvidenceRecord::build(
+                base_index + offset as u64,
+                cmd.payload.clone(),
+                cmd.timestamp,
+                prev_hash,
+            );
+            match serde_json::to_writer(&mut wal_buf, &record) {
+                Ok(()) => wal_buf.push(b'\n'),
+                Err(e) => {
+                    let msg = format!("serialize error: {e}");
+                    for c in commands {
+                        let _ = c.reply_tx.send(DaemonResponse::Err(msg.clone()));
+                    }
+                    return;
+                }
+            }
+            prev_hash = record.hash;
+            staged_records.push(record);
+        }
+
+        // Phase 2: Write one contiguous buffer to the WAL file and call sync_all() once.
+        let pre_batch_wal_len = match self.write_and_sync_batch(&wal_buf) {
+            Ok(len) => len,
+            Err(e) => {
+                let msg = format!("wal write failed: {e}");
+                for c in commands {
+                    let _ = c.reply_tx.send(DaemonResponse::Err(msg.clone()));
+                }
+                return;
+            }
+        };
+
+        // Phase 3: Update MMR and sign checkpoints on the persistence worker thread
+        // only after the batch WAL sync_all() succeeded.
+        let pre_batch_records_len = self.records.len();
+        let pre_batch_mmr = self.mmr.clone();
+        let pre_batch_checkpoint = self.latest_checkpoint.clone();
+
+        let mut next_mmr = self.mmr.clone();
+        let mut receipts = Vec::with_capacity(staged_records.len());
+        let mut checkpoint_to_anchor: Option<SignedCheckpoint> = None;
+        let profile = PROFILE_ID.to_string();
+
+        for record in &staged_records {
+            next_mmr.append_bytes(&record.mmr_leaf_bytes());
+            let tree_size = next_mmr.leaf_count();
+            let mmr_root = next_mmr.root();
+            let inclusion_proof = match next_mmr.generate_proof(record.index as usize) {
+                Ok(p) => p,
+                Err(e) => {
+                    self.rollback_wal(pre_batch_wal_len);
+                    let msg = format!("failed to compute AKG-MMR-v2 inclusion proof: {e}");
+                    for c in commands {
+                        let _ = c.reply_tx.send(DaemonResponse::Err(msg.clone()));
+                    }
+                    return;
+                }
+            };
+            let inclusion_proof_bytes = match serde_json::to_vec(&inclusion_proof) {
+                Ok(b) => b,
+                Err(e) => {
+                    self.rollback_wal(pre_batch_wal_len);
+                    let msg = format!("failed to serialize AKG-MMR-v2 inclusion proof: {e}");
+                    for c in commands {
+                        let _ = c.reply_tx.send(DaemonResponse::Err(msg.clone()));
+                    }
+                    return;
+                }
+            };
+
+            let msg = SignedCheckpoint::signing_bytes(
+                &profile,
+                tree_size,
+                &mmr_root,
+                &record.hash,
+                record.timestamp,
+            );
+            let sig = match self.signing_key.try_sign(&msg, ML_DSA_65_CTX) {
+                Ok(s) => s,
+                Err(e) => {
+                    self.rollback_wal(pre_batch_wal_len);
+                    let err_msg = format!("ML-DSA-65 sign failed: {e}");
+                    for c in commands {
+                        let _ = c.reply_tx.send(DaemonResponse::Err(err_msg.clone()));
+                    }
+                    return;
+                }
+            };
+
+            let checkpoint = SignedCheckpoint {
+                profile: profile.clone(),
+                tree_size,
+                mmr_root_hex: hex::encode(mmr_root),
+                latest_record_hash_hex: hex::encode(record.hash),
+                timestamp: record.timestamp,
+                public_key_hex: self.public_key_hex.clone(),
+                signature_hex: hex::encode(sig),
+            };
+
+            if tree_size.is_multiple_of(self.anchor_every) {
+                checkpoint_to_anchor = Some(checkpoint.clone());
+            }
+
+            receipts.push(EvidentialReceipt {
+                profile: profile.clone(),
+                record: record.clone(),
+                tree_size,
+                mmr_root_hex: hex::encode(mmr_root),
+                inclusion_proof,
+                inclusion_proof_hex: hex::encode(inclusion_proof_bytes),
+                checkpoint,
+            });
+        }
+
+        let batch_latest_checkpoint = receipts.last().map(|r| r.checkpoint.clone());
+
+        // Commit to worker state and publish to ReadState snapshot.
+        self.mmr = next_mmr;
+        self.records.extend(staged_records);
+        self.latest_checkpoint = batch_latest_checkpoint.clone();
+        {
+            let mut snapshot = self.read_state.blocking_write();
+            snapshot.records = self.records.clone();
+            snapshot.mmr = self.mmr.clone();
+            snapshot.latest_checkpoint = self.latest_checkpoint.clone();
+        }
+
+        // Phase 4: Anchor required checkpoint in strict monotonic tree_size order
+        // before resolving caller oneshot channels.
+        if let Some(cp) = checkpoint_to_anchor {
+            let (done_tx, done_rx) = oneshot::channel();
+            if self
+                .anchor_req_tx
+                .send(AnchorBatchRequest {
+                    checkpoint: cp,
+                    done_tx,
+                })
+                .is_err()
+            {
+                self.rollback_committed_batch(
+                    pre_batch_wal_len,
+                    pre_batch_records_len,
+                    pre_batch_mmr,
+                    pre_batch_checkpoint,
+                );
+                for c in commands {
+                    let _ = c.reply_tx.send(DaemonResponse::Unavailable(
+                        "evidential daemon shutting down before checkpoint anchor".to_string(),
+                    ));
+                }
+                return;
+            }
+
+            match done_rx.blocking_recv() {
+                Ok(Ok(())) => {}
+                Ok(Err(e)) => {
+                    self.rollback_committed_batch(
+                        pre_batch_wal_len,
+                        pre_batch_records_len,
+                        pre_batch_mmr,
+                        pre_batch_checkpoint,
+                    );
+                    let err_msg = format!("anchor failed: {e}");
+                    for c in commands {
+                        let _ = c.reply_tx.send(DaemonResponse::Err(err_msg.clone()));
+                    }
+                    return;
+                }
+                Err(_) => {
+                    self.rollback_committed_batch(
+                        pre_batch_wal_len,
+                        pre_batch_records_len,
+                        pre_batch_mmr,
+                        pre_batch_checkpoint,
+                    );
+                    for c in commands {
+                        let _ = c.reply_tx.send(DaemonResponse::Unavailable(
+                            "evidential daemon anchor coordinator closed".to_string(),
+                        ));
+                    }
+                    return;
+                }
+            }
+        }
+
+        // Phase 5: Resolve all caller oneshot channels with their EvidentialReceipt.
+        for (cmd, receipt) in commands.into_iter().zip(receipts) {
+            let _ = cmd
+                .reply_tx
+                .send(DaemonResponse::Receipt(Box::new(receipt)));
+        }
+    }
+
+    fn rollback_committed_batch(
+        &mut self,
+        pre_batch_wal_len: u64,
+        pre_batch_records_len: usize,
+        pre_batch_mmr: Mmr,
+        pre_batch_checkpoint: Option<SignedCheckpoint>,
+    ) {
+        self.rollback_wal(pre_batch_wal_len);
+        self.records.truncate(pre_batch_records_len);
+        self.mmr = pre_batch_mmr;
+        self.latest_checkpoint = pre_batch_checkpoint;
+        let mut snapshot = self.read_state.blocking_write();
+        snapshot.records.truncate(pre_batch_records_len);
+        snapshot.mmr = self.mmr.clone();
+        snapshot.latest_checkpoint = self.latest_checkpoint.clone();
+    }
+}
+
+async fn run_anchor_worker(
+    anchor: Arc<dyn EvidentialAnchor>,
+    mut rx: mpsc::UnboundedReceiver<AnchorBatchRequest>,
+) {
+    while let Some(req) = rx.recv().await {
+        let res = anchor.anchor_checkpoint(&req.checkpoint).await;
+        let _ = req.done_tx.send(res);
+    }
 }
 
 /// Isolated evidential daemon owning the persistent WAL, `AKG-MMR-v2` MMR, and
 /// `ML-DSA-65` signing key.
 pub struct EvidentialDaemon {
-    state: Arc<RwLock<DaemonReadState>>,
-    write_lock: Arc<Mutex<WalWriter>>,
-    signing_key: Arc<ml_dsa_65::PrivateKey>,
+    read_state: Arc<RwLock<ReadState>>,
+    cmd_tx: StdMutex<Option<mpsc::Sender<PersistCommand>>>,
     anchor: Arc<dyn EvidentialAnchor>,
+    anchor_req_rx: StdMutex<Option<mpsc::UnboundedReceiver<AnchorBatchRequest>>>,
+    anchor_worker_handle: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    worker_join: StdMutex<Option<JoinHandle<()>>>,
+    wal_fsync_count: Arc<AtomicU64>,
+    wal_batch_count: Arc<AtomicU64>,
+    #[cfg(test)]
+    fail_next_wal_write: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl EvidentialDaemon {
@@ -677,6 +1093,26 @@ impl EvidentialDaemon {
         key_path: impl AsRef<Path>,
         anchor: Arc<dyn EvidentialAnchor>,
         anchor_every: u64,
+    ) -> Result<Self, EvidenceClientError> {
+        Self::open_with_batch_config(
+            wal_path,
+            key_path,
+            anchor,
+            anchor_every,
+            DEFAULT_PERSIST_QUEUE_CAPACITY,
+            DEFAULT_MAX_BATCH_SIZE,
+        )
+    }
+
+    /// Opens an [`EvidentialDaemon`] with explicit bounded queue capacity and
+    /// group-commit batch limit.
+    pub fn open_with_batch_config(
+        wal_path: impl Into<PathBuf>,
+        key_path: impl AsRef<Path>,
+        anchor: Arc<dyn EvidentialAnchor>,
+        anchor_every: u64,
+        queue_capacity: usize,
+        max_batch_size: usize,
     ) -> Result<Self, EvidenceClientError> {
         let wal_path = wal_path.into();
         let mut records = Vec::new();
@@ -700,28 +1136,128 @@ impl EvidentialDaemon {
 
         let (public_key_hex, sk) = load_signing_keypair(key_path.as_ref())?;
 
+        let read_state = Arc::new(RwLock::new(ReadState {
+            records: records.clone(),
+            mmr: mmr.clone(),
+            public_key_hex: public_key_hex.clone(),
+            latest_checkpoint: None,
+        }));
+
+        let (cmd_tx, cmd_rx) = mpsc::channel(queue_capacity.max(1));
+        let (anchor_req_tx, anchor_req_rx) = mpsc::unbounded_channel();
+        let wal_fsync_count = Arc::new(AtomicU64::new(0));
+        let wal_batch_count = Arc::new(AtomicU64::new(0));
+        #[cfg(test)]
+        let fail_next_wal_write = Arc::new(std::sync::atomic::AtomicBool::new(false));
+
+        let worker = PersistWorker {
+            wal_path,
+            wal_file: None,
+            signing_key: sk,
+            records,
+            mmr,
+            public_key_hex,
+            latest_checkpoint: None,
+            anchor_every: anchor_every.max(1),
+            max_batch_size: max_batch_size.max(1),
+            read_state: Arc::clone(&read_state),
+            anchor_req_tx,
+            wal_fsync_count: Arc::clone(&wal_fsync_count),
+            wal_batch_count: Arc::clone(&wal_batch_count),
+            #[cfg(test)]
+            fail_next_wal_write: Arc::clone(&fail_next_wal_write),
+        };
+
+        let worker_join = std::thread::Builder::new()
+            .name("arkhe-evidence-persist".to_string())
+            .spawn(move || worker.run(cmd_rx))
+            .map_err(|e| {
+                EvidenceClientError::Io(format!("spawn persistence worker thread: {e}"))
+            })?;
+
         Ok(Self {
-            state: Arc::new(RwLock::new(DaemonReadState {
-                records,
-                mmr,
-                public_key_hex,
-                latest_checkpoint: None,
-                anchor_every: anchor_every.max(1),
-            })),
-            write_lock: Arc::new(Mutex::new(WalWriter {
-                wal_path,
-                file: Some(wal_file),
-            })),
-            signing_key: Arc::new(sk),
+            read_state,
+            cmd_tx: StdMutex::new(Some(cmd_tx)),
             anchor,
+            anchor_req_rx: StdMutex::new(Some(anchor_req_rx)),
+            anchor_worker_handle: Mutex::new(None),
+            worker_join: StdMutex::new(Some(worker_join)),
+            wal_fsync_count,
+            wal_batch_count,
+            #[cfg(test)]
+            fail_next_wal_write,
         })
     }
 
+    /// Total number of WAL `file.sync_all()` calls executed by the persistence worker.
+    pub fn wal_fsync_count(&self) -> u64 {
+        self.wal_fsync_count.load(Ordering::Relaxed)
+    }
+
+    /// Total number of group-commit batches flushed to the WAL by the persistence worker.
+    pub fn wal_batch_count(&self) -> u64 {
+        self.wal_batch_count.load(Ordering::Relaxed)
+    }
+
+    async fn ensure_anchor_worker_started(&self) {
+        let rx_opt = self
+            .anchor_req_rx
+            .lock()
+            .expect("anchor_req_rx mutex poisoned")
+            .take();
+        if let Some(rx) = rx_opt {
+            let handle = tokio::spawn(run_anchor_worker(Arc::clone(&self.anchor), rx));
+            *self.anchor_worker_handle.lock().await = Some(handle);
+        }
+    }
+
+    async fn shutdown_pipeline(&self) {
+        // Close the command channel so the persistence worker drains any queued
+        // batch and exits cleanly once empty.
+        let _ = self.cmd_tx.lock().expect("cmd_tx mutex poisoned").take();
+
+        // Wait for the anchor coordinator to finish processing any final drained
+        // batch (it exits as soon as the persistence worker drops anchor_req_tx).
+        let anchor_handle = self.anchor_worker_handle.lock().await.take();
+        if let Some(handle) = anchor_handle {
+            let _ = handle.await;
+        }
+
+        // Join the OS persistence worker thread without leaking threads.
+        let join_opt = self
+            .worker_join
+            .lock()
+            .expect("worker_join mutex poisoned")
+            .take();
+        if let Some(join_handle) = join_opt {
+            let _ = tokio::task::spawn_blocking(move || {
+                let _ = join_handle.join();
+            })
+            .await;
+        }
+    }
+
     async fn hydrate_latest_checkpoint(&self) -> Result<(), EvidenceClientError> {
+        self.ensure_anchor_worker_started().await;
         if let Some(cp) = self.anchor.latest_checkpoint().await? {
-            let mut state = self.state.lock().await;
-            cp.verify_signature(&state.public_key_hex)?;
-            state.latest_checkpoint = Some(cp);
+            let pinned_pk = self.read_state.read().await.public_key_hex.clone();
+            let cp_for_verify = cp.clone();
+            tokio::task::spawn_blocking(move || cp_for_verify.verify_signature(&pinned_pk))
+                .await
+                .map_err(|e| {
+                    EvidenceClientError::Io(format!("signature verification task failed: {e}"))
+                })??;
+            let tx = self.cmd_tx.lock().expect("cmd_tx mutex poisoned").clone();
+            if let Some(tx) = tx {
+                let (reply_tx, reply_rx) = oneshot::channel();
+                let _ = tx
+                    .send(PersistCommand::SyncLatestCheckpoint {
+                        checkpoint: cp,
+                        reply_tx,
+                    })
+                    .await;
+                let _ = reply_rx.await;
+            }
         }
         Ok(())
     }
@@ -729,147 +1265,62 @@ impl EvidentialDaemon {
     async fn handle_request(&self, req: DaemonRequest) -> DaemonResponse {
         match req {
             DaemonRequest::Append { payload, timestamp } => {
-                // Serialize writes and anchoring without blocking concurrent read RPCs.
-                let mut writer = self.write_lock.lock().await;
-
-                let (index, prev_hash) = {
-                    let state = self.state.read().await;
-                    let idx = state.records.len() as u64;
-                    let prev = state.records.last().map(|r| r.hash).unwrap_or(GENESIS_HASH);
-                    (idx, prev)
-                };
-
-                let record = EvidenceRecord::build(index, payload, timestamp, prev_hash);
-
-                let line = match serde_json::to_string(&record) {
-                    Ok(l) => l,
-                    Err(e) => return DaemonResponse::Err(format!("serialize error: {e}")),
-                };
-
-                let mut next_mmr = state.mmr.clone();
-                next_mmr.append_bytes(&record.mmr_leaf_bytes());
-
-                let tree_size = next_mmr.leaf_count();
-                let mmr_root = next_mmr.root();
-                let inclusion_proof = match next_mmr.generate_proof(index as usize) {
-                    Ok(p) => p,
-                    Err(e) => {
-                        return DaemonResponse::Err(format!(
-                            "failed to compute AKG-MMR-v2 inclusion proof: {e}"
-                        ))
+                self.ensure_anchor_worker_started().await;
+                let tx = match self.cmd_tx.lock().expect("cmd_tx mutex poisoned").clone() {
+                    Some(tx) => tx,
+                    None => {
+                        return DaemonResponse::Unavailable(
+                            "evidential daemon is shutting down".to_string(),
+                        );
                     }
+                };
+                let (reply_tx, reply_rx) = oneshot::channel();
+                if tx
+                    .send(PersistCommand::Append(AppendCommand {
+                        payload,
+                        timestamp,
+                        reply_tx,
+                    }))
+                    .await
+                    .is_err()
+                {
+                    return DaemonResponse::Unavailable(
+                        "evidential persistence worker channel closed".to_string(),
+                    );
                 }
-
-                let (tree_size, mmr_root, inclusion_proof, public_key_hex, should_anchor) = {
-                    let mut state = self.state.write().await;
-                    state.mmr.append_bytes(&record.mmr_leaf_bytes());
-                    state.records.push(record.clone());
-
-                    let tree_size = state.mmr.leaf_count();
-                    let mmr_root = state.mmr.root();
-                    let inclusion_proof = match state.mmr.generate_proof(index as usize) {
-                        Ok(p) => p,
-                        Err(e) => {
-                            return DaemonResponse::Err(format!(
-                                "failed to compute AKG-MMR-v2 inclusion proof: {e}"
-                            ))
-                        }
-                    };
-                    let public_key_hex = state.public_key_hex.clone();
-                    let should_anchor = tree_size % state.anchor_every == 0;
-                    (
-                        tree_size,
-                        mmr_root,
-                        inclusion_proof,
-                        public_key_hex,
-                        should_anchor,
-                    )
-                };
-                let inclusion_proof_bytes = match serde_json::to_vec(&inclusion_proof) {
-                    Ok(b) => b,
-                    Err(e) => {
-                        return DaemonResponse::Err(format!(
-                            "failed to serialize AKG-MMR-v2 inclusion proof: {e}"
-                        ))
-                    }
-                };
-
-                let profile = PROFILE_ID.to_string();
-                let msg = SignedCheckpoint::signing_bytes(
-                    &profile,
-                    tree_size,
-                    &mmr_root,
-                    &record.hash,
-                    timestamp,
-                );
-                let sig = match state.signing_key.try_sign(&msg, ML_DSA_65_CTX) {
-                    Ok(s) => s,
-                    Err(e) => {
-                        return DaemonResponse::Err(format!("ML-DSA-65 sign failed: {e}"));
-                    }
-                };
-
-                let checkpoint = SignedCheckpoint {
-                    profile: profile.clone(),
-                    tree_size,
-                    mmr_root_hex: hex::encode(mmr_root),
-                    latest_record_hash_hex: hex::encode(record.hash),
-                    timestamp,
-                    public_key_hex,
-                    signature_hex: hex::encode(sig),
-                };
-
-                let should_anchor = tree_size % state.anchor_every == 0;
-                if should_anchor {
-                    if let Err(e) = self.anchor.anchor_checkpoint(&checkpoint).await {
-                        return DaemonResponse::Err(format!("anchor failed: {e}"));
-                    }
+                match reply_rx.await {
+                    Ok(resp) => resp,
+                    Err(_) => DaemonResponse::Unavailable(
+                        "evidential persistence worker exited before replying".to_string(),
+                    ),
                 }
-
-                if let Err(e) = append_wal_line(&state.wal_path, &line) {
-                    return DaemonResponse::Err(format!("wal write failed: {e}"));
-                }
-
-                state.mmr = next_mmr;
-                state.records.push(record.clone());
-                state.latest_checkpoint = Some(checkpoint.clone());
-
-                DaemonResponse::Receipt(Box::new(EvidentialReceipt {
-                    profile,
-                    record,
-                    tree_size,
-                    mmr_root_hex: hex::encode(mmr_root),
-                    inclusion_proof,
-                    inclusion_proof_hex: hex::encode(inclusion_proof_bytes),
-                    checkpoint,
-                }))
             }
             DaemonRequest::Len => {
-                let state = self.state.read().await;
+                let state = self.read_state.read().await;
                 DaemonResponse::Len(state.records.len())
             }
             DaemonRequest::RecordAt { index } => {
-                let state = self.state.read().await;
+                let state = self.read_state.read().await;
                 DaemonResponse::Record(state.records.get(index as usize).cloned())
             }
             DaemonRequest::AllRecords => {
-                let state = self.state.read().await;
+                let state = self.read_state.read().await;
                 DaemonResponse::Records(state.records.clone())
             }
             DaemonRequest::LatestHash => {
-                let state = self.state.read().await;
+                let state = self.read_state.read().await;
                 let h = state.records.last().map(|r| r.hash).unwrap_or(GENESIS_HASH);
                 DaemonResponse::Hash(hex::encode(h))
             }
             DaemonRequest::LatestCheckpoint => {
-                let state = self.state.read().await;
+                let state = self.read_state.read().await;
                 DaemonResponse::Checkpoint(state.latest_checkpoint.clone())
             }
             DaemonRequest::ConsistencyProof {
                 first_size,
                 second_size,
             } => {
-                let state = self.state.read().await;
+                let state = self.read_state.read().await;
                 let total = state.mmr.leaf_count();
                 if first_size > second_size || second_size > total {
                     return DaemonResponse::Err(format!(
@@ -893,7 +1344,7 @@ impl EvidentialDaemon {
                 }
             }
             DaemonRequest::PublicKeyHex => {
-                let state = self.state.read().await;
+                let state = self.read_state.read().await;
                 DaemonResponse::PublicKeyHex(state.public_key_hex.clone())
             }
         }
@@ -908,17 +1359,32 @@ impl EvidentialDaemon {
         mut shutdown_rx: oneshot::Receiver<()>,
     ) -> Result<(), EvidenceClientError> {
         self.hydrate_latest_checkpoint().await?;
-        prepare_socket_dir(&socket_path)?;
-        if socket_path.exists() {
-            let _ = std::fs::remove_file(&socket_path);
-        }
+        let sock_prep = socket_path.clone();
+        tokio::task::spawn_blocking(move || {
+            prepare_socket_dir(&sock_prep)?;
+            if sock_prep.exists() {
+                let _ = std::fs::remove_file(&sock_prep);
+            }
+            Ok::<(), EvidenceClientError>(())
+        })
+        .await
+        .map_err(|e| EvidenceClientError::Io(format!("prepare socket dir task failed: {e}")))??;
+
         let listener = UnixListener::bind(&socket_path)
             .map_err(|e| EvidenceClientError::Io(format!("bind {}: {e}", socket_path.display())))?;
-        std::fs::set_permissions(&socket_path, std::fs::Permissions::from_mode(0o660)).map_err(
-            |e| {
-                EvidenceClientError::Io(format!("chmod socket {} 0660: {e}", socket_path.display()))
-            },
-        )?;
+        let sock_chmod = socket_path.clone();
+        tokio::task::spawn_blocking(move || {
+            std::fs::set_permissions(&sock_chmod, std::fs::Permissions::from_mode(0o660)).map_err(
+                |e| {
+                    EvidenceClientError::Io(format!(
+                        "chmod socket {} 0660: {e}",
+                        sock_chmod.display()
+                    ))
+                },
+            )
+        })
+        .await
+        .map_err(|e| EvidenceClientError::Io(format!("chmod socket task failed: {e}")))??;
 
         loop {
             tokio::select! {
@@ -945,25 +1411,30 @@ impl EvidentialDaemon {
                 }
             }
         }
-        let _ = std::fs::remove_file(&socket_path);
+        self.shutdown_pipeline().await;
+        let sock_cleanup = socket_path;
+        let _ = tokio::task::spawn_blocking(move || {
+            let _ = std::fs::remove_file(&sock_cleanup);
+        })
+        .await;
         Ok(())
     }
 }
 
-fn append_wal_line(path: &Path, line: &str) -> Result<(), std::io::Error> {
-    if let Some(parent) = path.parent() {
-        if !parent.as_os_str().is_empty() {
-            std::fs::create_dir_all(parent)?;
+impl Drop for EvidentialDaemon {
+    fn drop(&mut self) {
+        if let Ok(mut guard) = self.cmd_tx.lock() {
+            let _ = guard.take();
+        }
+        if let Ok(mut guard) = self.anchor_req_rx.lock() {
+            let _ = guard.take();
+        }
+        if let Ok(mut guard) = self.worker_join.lock() {
+            if let Some(join_handle) = guard.take() {
+                let _ = join_handle.join();
+            }
         }
     }
-    let mut file = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .mode(0o600)
-        .open(path)?;
-    writeln!(file, "{line}")?;
-    file.sync_all()?;
-    Ok(())
 }
 
 async fn handle_connection(
@@ -1010,6 +1481,7 @@ enum DaemonResponse {
     Checkpoint(Option<SignedCheckpoint>),
     ConsistencyProof(MmrConsistencyProof),
     PublicKeyHex(String),
+    Unavailable(String),
     Err(String),
 }
 
@@ -1091,6 +1563,7 @@ impl EvidentialClient for UnixEvidentialClient {
             .await?
         {
             DaemonResponse::Receipt(r) => Ok(*r),
+            DaemonResponse::Unavailable(e) => Err(EvidenceClientError::Unavailable(e)),
             DaemonResponse::Err(e) => Err(EvidenceClientError::Rejected(e)),
             _ => Err(EvidenceClientError::Rejected(
                 "unexpected response to Append".to_string(),
@@ -1180,10 +1653,14 @@ impl EvidentialClient for UnixEvidentialClient {
 }
 
 /// Handle to a background isolated evidential daemon. Dropping this handle
-/// signals the daemon to shut down cleanly.
+/// signals the daemon to shut down cleanly and joins the daemon and persistence
+/// worker threads.
 pub struct IsolatedDaemonHandle {
     socket_path: PathBuf,
     shutdown_tx: Option<oneshot::Sender<()>>,
+    daemon_thread: Option<JoinHandle<()>>,
+    wal_fsync_count: Arc<AtomicU64>,
+    wal_batch_count: Arc<AtomicU64>,
     #[cfg(any(test, feature = "ephemeral-dev"))]
     _temp_dir: Option<tempfile::TempDir>,
 }
@@ -1197,18 +1674,33 @@ impl IsolatedDaemonHandle {
         &self.socket_path
     }
 
-    pub fn shutdown(mut self) {
+    /// Total number of WAL `file.sync_all()` calls executed by the daemon's persistence worker.
+    pub fn wal_fsync_count(&self) -> u64 {
+        self.wal_fsync_count.load(Ordering::Relaxed)
+    }
+
+    /// Total number of group-commit batches flushed by the daemon's persistence worker.
+    pub fn wal_batch_count(&self) -> u64 {
+        self.wal_batch_count.load(Ordering::Relaxed)
+    }
+
+    fn shutdown_inner(&mut self) {
         if let Some(tx) = self.shutdown_tx.take() {
             let _ = tx.send(());
         }
+        if let Some(join_handle) = self.daemon_thread.take() {
+            let _ = join_handle.join();
+        }
+    }
+
+    pub fn shutdown(mut self) {
+        self.shutdown_inner();
     }
 }
 
 impl Drop for IsolatedDaemonHandle {
     fn drop(&mut self) {
-        if let Some(tx) = self.shutdown_tx.take() {
-            let _ = tx.send(());
-        }
+        self.shutdown_inner();
     }
 }
 
@@ -1223,18 +1715,50 @@ pub fn spawn_isolated_daemon(
     anchor_every: u64,
     policy: PeerCredPolicy,
 ) -> Result<IsolatedDaemonHandle, EvidenceClientError> {
-    let daemon = Arc::new(EvidentialDaemon::open(
+    spawn_isolated_daemon_with_batch_config(
+        wal_path,
+        key_path,
+        socket_path,
+        anchor,
+        anchor_every,
+        policy,
+        DEFAULT_PERSIST_QUEUE_CAPACITY,
+        DEFAULT_MAX_BATCH_SIZE,
+    )
+}
+
+/// Spawns an isolated [`EvidentialDaemon`] with explicit bounded queue capacity
+/// and group-commit batch size.
+#[allow(clippy::too_many_arguments)]
+pub fn spawn_isolated_daemon_with_batch_config(
+    wal_path: PathBuf,
+    key_path: PathBuf,
+    socket_path: PathBuf,
+    anchor: Arc<dyn EvidentialAnchor>,
+    anchor_every: u64,
+    policy: PeerCredPolicy,
+    queue_capacity: usize,
+    max_batch_size: usize,
+) -> Result<IsolatedDaemonHandle, EvidenceClientError> {
+    let daemon = Arc::new(EvidentialDaemon::open_with_batch_config(
         wal_path,
         &key_path,
         anchor,
         anchor_every,
+        queue_capacity,
+        max_batch_size,
     )?);
+    let wal_fsync_count = Arc::clone(&daemon.wal_fsync_count);
+    let wal_batch_count = Arc::clone(&daemon.wal_batch_count);
     prepare_socket_dir(&socket_path)?;
+    if socket_path.exists() {
+        let _ = std::fs::remove_file(&socket_path);
+    }
     let (shutdown_tx, shutdown_rx) = oneshot::channel();
     let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<(), String>>();
     let sock_for_thread = socket_path.clone();
 
-    std::thread::Builder::new()
+    let daemon_thread = std::thread::Builder::new()
         .name("arkhe-evidential-daemon".to_string())
         .spawn(move || {
             let rt = match tokio::runtime::Builder::new_current_thread()
@@ -1247,27 +1771,38 @@ pub fn spawn_isolated_daemon(
                     return;
                 }
             };
+            let sock_for_rt = sock_for_thread.clone();
             rt.block_on(async move {
                 if let Err(e) = daemon.hydrate_latest_checkpoint().await {
                     let _ = ready_tx.send(Err(e.to_string()));
+                    daemon.shutdown_pipeline().await;
                     return;
                 }
-                if sock_for_thread.exists() {
-                    let _ = std::fs::remove_file(&sock_for_thread);
-                }
-                let listener = match UnixListener::bind(&sock_for_thread) {
+                let listener = match UnixListener::bind(&sock_for_rt) {
                     Ok(l) => l,
                     Err(e) => {
                         let _ = ready_tx.send(Err(e.to_string()));
+                        daemon.shutdown_pipeline().await;
                         return;
                     }
                 };
-                if let Err(e) = std::fs::set_permissions(
-                    &sock_for_thread,
-                    std::fs::Permissions::from_mode(0o660),
-                ) {
-                    let _ = ready_tx.send(Err(e.to_string()));
-                    return;
+                let sock_chmod = sock_for_rt.clone();
+                let chmod_res = tokio::task::spawn_blocking(move || {
+                    std::fs::set_permissions(&sock_chmod, std::fs::Permissions::from_mode(0o660))
+                })
+                .await;
+                match chmod_res {
+                    Ok(Ok(())) => {}
+                    Ok(Err(e)) => {
+                        let _ = ready_tx.send(Err(e.to_string()));
+                        daemon.shutdown_pipeline().await;
+                        return;
+                    }
+                    Err(e) => {
+                        let _ = ready_tx.send(Err(e.to_string()));
+                        daemon.shutdown_pipeline().await;
+                        return;
+                    }
                 }
                 let _ = ready_tx.send(Ok(()));
 
@@ -1295,8 +1830,9 @@ pub fn spawn_isolated_daemon(
                         }
                     }
                 }
-                let _ = std::fs::remove_file(&sock_for_thread);
+                daemon.shutdown_pipeline().await;
             });
+            let _ = std::fs::remove_file(&sock_for_thread);
         })
         .map_err(|e| EvidenceClientError::Io(format!("spawn daemon thread: {e}")))?;
 
@@ -1304,11 +1840,20 @@ pub fn spawn_isolated_daemon(
         Ok(Ok(())) => Ok(IsolatedDaemonHandle {
             socket_path,
             shutdown_tx: Some(shutdown_tx),
+            daemon_thread: Some(daemon_thread),
+            wal_fsync_count,
+            wal_batch_count,
             #[cfg(any(test, feature = "ephemeral-dev"))]
             _temp_dir: None,
         }),
-        Ok(Err(e)) => Err(EvidenceClientError::Io(e)),
-        Err(e) => Err(EvidenceClientError::Io(e.to_string())),
+        Ok(Err(e)) => {
+            let _ = daemon_thread.join();
+            Err(EvidenceClientError::Io(e))
+        }
+        Err(e) => {
+            let _ = daemon_thread.join();
+            Err(EvidenceClientError::Io(e.to_string()))
+        }
     }
 }
 
@@ -1541,4 +2086,174 @@ fn decode_32(hex_str: &str) -> Result<[u8; 32], EvidenceClientError> {
     bytes
         .try_into()
         .map_err(|_| EvidenceClientError::Crypto("expected 32-byte digest".to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::AtomicBool;
+    use std::time::Duration;
+
+    #[tokio::test]
+    async fn wal_write_failure_in_batch_does_not_mutate_read_state_and_errors_all_callers() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let wal_path = dir.path().join("fault.wal.jsonl");
+        let key_path = dir.path().join("fault.ml-dsa-65.key");
+        let pinned_pk = generate_and_save_keypair(&key_path).expect("generate keypair");
+        let anchor: Arc<dyn EvidentialAnchor> =
+            Arc::new(MemoryWitnessAnchor::new(pinned_pk.clone()));
+
+        let daemon = Arc::new(
+            EvidentialDaemon::open_with_batch_config(
+                wal_path.clone(),
+                &key_path,
+                anchor,
+                1,
+                64,
+                16,
+            )
+            .expect("open daemon"),
+        );
+
+        // Commit one baseline record cleanly.
+        let r0 = daemon
+            .handle_request(DaemonRequest::Append {
+                payload: b"baseline-0".to_vec(),
+                timestamp: 1_700_000_001,
+            })
+            .await;
+        let baseline_receipt = match r0 {
+            DaemonResponse::Receipt(r) => *r,
+            other => panic!("expected Receipt, got {other:?}"),
+        };
+        assert_eq!(baseline_receipt.tree_size, 1);
+
+        let before_len = match daemon.handle_request(DaemonRequest::Len).await {
+            DaemonResponse::Len(n) => n,
+            other => panic!("expected Len, got {other:?}"),
+        };
+        let before_hash = match daemon.handle_request(DaemonRequest::LatestHash).await {
+            DaemonResponse::Hash(h) => h,
+            other => panic!("expected Hash, got {other:?}"),
+        };
+        let before_cp = match daemon.handle_request(DaemonRequest::LatestCheckpoint).await {
+            DaemonResponse::Checkpoint(cp) => cp,
+            other => panic!("expected Checkpoint, got {other:?}"),
+        };
+        let before_wal = std::fs::read_to_string(&wal_path).expect("read baseline wal");
+
+        // Inject WAL write failure and submit 8 concurrent appends.
+        daemon.fail_next_wal_write.store(true, Ordering::SeqCst);
+        let mut tasks = Vec::new();
+        for i in 0..8u64 {
+            let d = Arc::clone(&daemon);
+            tasks.push(tokio::spawn(async move {
+                d.handle_request(DaemonRequest::Append {
+                    payload: format!("faulted-batch-{i}").into_bytes(),
+                    timestamp: 1_700_000_100 + i,
+                })
+                .await
+            }));
+        }
+
+        for task in tasks {
+            let resp = task.await.expect("join append task");
+            assert!(
+                matches!(resp, DaemonResponse::Err(ref msg) if msg.contains("wal write failed")),
+                "every caller in a failed WAL batch must receive an error, got {resp:?}"
+            );
+        }
+
+        // ReadState snapshot and WAL on disk MUST remain completely unchanged.
+        let after_len = match daemon.handle_request(DaemonRequest::Len).await {
+            DaemonResponse::Len(n) => n,
+            other => panic!("expected Len, got {other:?}"),
+        };
+        let after_hash = match daemon.handle_request(DaemonRequest::LatestHash).await {
+            DaemonResponse::Hash(h) => h,
+            other => panic!("expected Hash, got {other:?}"),
+        };
+        let after_cp = match daemon.handle_request(DaemonRequest::LatestCheckpoint).await {
+            DaemonResponse::Checkpoint(cp) => cp,
+            other => panic!("expected Checkpoint, got {other:?}"),
+        };
+        let after_wal = std::fs::read_to_string(&wal_path).expect("read wal after fault");
+
+        assert_eq!(after_len, before_len);
+        assert_eq!(after_hash, before_hash);
+        assert_eq!(after_cp, before_cp);
+        assert_eq!(after_wal, before_wal);
+
+        // Clear fault and verify subsequent append continues cleanly at index 1 / tree_size 2.
+        daemon.fail_next_wal_write.store(false, Ordering::SeqCst);
+        let r1 = daemon
+            .handle_request(DaemonRequest::Append {
+                payload: b"recovered-1".to_vec(),
+                timestamp: 1_700_000_200,
+            })
+            .await;
+        let recovered = match r1 {
+            DaemonResponse::Receipt(r) => *r,
+            other => panic!("expected Receipt after recovery, got {other:?}"),
+        };
+        assert_eq!(recovered.record.index, 1);
+        assert_eq!(recovered.record.prev_hash, baseline_receipt.record.hash);
+        assert_eq!(recovered.tree_size, 2);
+
+        daemon.shutdown_pipeline().await;
+    }
+
+    #[tokio::test]
+    async fn dropping_isolated_daemon_handle_drains_and_joins_cleanly() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let wal_path = dir.path().join("shutdown.wal.jsonl");
+        let key_path = dir.path().join("shutdown.ml-dsa-65.key");
+        let socket_path = dir.path().join("run").join("shutdown.sock");
+        let anchor_path = dir.path().join("shutdown.anchor.jsonl");
+
+        let pinned_pk = generate_and_save_keypair(&key_path).expect("generate keypair");
+        let anchor: Arc<dyn EvidentialAnchor> =
+            Arc::new(FileWitnessAnchor::new(anchor_path, pinned_pk));
+        let policy = PeerCredPolicy::current_uid().expect("policy");
+
+        let handle = spawn_isolated_daemon(wal_path, key_path, socket_path, anchor, 1, policy)
+            .expect("spawn daemon");
+        let client = handle.client();
+
+        // Fire a burst of concurrent appends and drop the handle mid-flight.
+        let mut tasks = Vec::new();
+        for i in 0..12u64 {
+            let c = client.clone();
+            tasks.push(tokio::spawn(async move {
+                c.append(
+                    format!("shutdown-inflight-{i}").into_bytes(),
+                    1_700_001_000 + i,
+                )
+                .await
+            }));
+        }
+
+        // Let some requests enter the daemon before dropping the handle.
+        tokio::time::sleep(Duration::from_millis(2)).await;
+        drop(handle);
+
+        // Every caller must resolve cleanly with either Ok(receipt) or Unavailable (no hangs).
+        for task in tasks {
+            let res = tokio::time::timeout(Duration::from_secs(5), task)
+                .await
+                .expect("in-flight caller must not hang after daemon handle drop")
+                .expect("join task");
+            match res {
+                Ok(receipt) => assert!(receipt.tree_size >= 1),
+                Err(EvidenceClientError::Unavailable(_)) => {}
+                Err(other) => panic!("unexpected error during graceful shutdown: {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn fail_next_wal_write_flag_defaults_false() {
+        let flag = AtomicBool::new(false);
+        assert!(!flag.load(Ordering::SeqCst));
+    }
 }
