@@ -31,7 +31,7 @@ import numpy as np
 from core.state import SystemState
 from core.tunnel import CoherenceTunnel
 from learning.dqn_agent import DoubleDQNAgent
-from persistence.ipfs_ledger import IPFSLedger
+from persistence import IPFSLedger
 from validation.lean_validator import MiniLeanValidator
 
 logger = logging.getLogger(__name__)
@@ -83,7 +83,9 @@ class Decider:
                  episode: int = 0):
         self.tunnel = tunnel or CoherenceTunnel(seed=seed, peak=phi_star)
         self.tunnel.reset()
-        self.ledger = ledger or IPFSLedger(use_ipfs=False)
+        self.ledger = ledger or IPFSLedger(
+            use_ipfs=False, ledger_id="catedral-os-v280"
+        )
         self.validator = validator or MiniLeanValidator()
         self.phi_star = phi_star
         self.episode = episode

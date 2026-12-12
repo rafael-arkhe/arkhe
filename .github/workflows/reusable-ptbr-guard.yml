@@ -41,6 +41,10 @@ on:
         default: ""
   workflow_dispatch:
 
+concurrency:
+  group: reusable-ptbr-guard-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 

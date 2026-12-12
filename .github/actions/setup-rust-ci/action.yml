@@ -1,0 +1,91 @@
+name: Setup Rust CI
+description: >-
+  Installs a pinned Rust toolchain, optional prebuilt CLI tools via
+  taiki-e/install-action, Swatinem/rust-cache, and optional sccache GHA
+  compilation caching.
+
+inputs:
+  toolchain:
+    description: "Rust toolchain channel or version passed to dtolnay/rust-toolchain"
+    required: false
+    default: "stable"
+  components:
+    description: "Comma-separated rustup components (e.g. rustfmt, clippy)"
+    required: false
+    default: ""
+  targets:
+    description: "Comma-separated rustup targets (e.g. wasm32-unknown-unknown)"
+    required: false
+    default: ""
+  tools:
+    description: >-
+      Comma- or whitespace-separated prebuilt binaries installed via
+      taiki-e/install-action (e.g. cargo-nextest, sqlx-cli@0.7.4, cross@0.2.5, wasm-pack)
+    required: false
+    default: ""
+  enable-cache:
+    description: "Enable Swatinem/rust-cache for Cargo registry and target caching"
+    required: false
+    default: "true"
+  workspaces:
+    description: "Optional workspaces input passed to Swatinem/rust-cache"
+    required: false
+    default: ""
+  cache-key:
+    description: "Optional key suffix passed to Swatinem/rust-cache"
+    required: false
+    default: ""
+  shared-key:
+    description: "Optional shared-key passed to Swatinem/rust-cache"
+    required: false
+    default: ""
+  enable-sccache:
+    description: >-
+      Enable mozilla-actions/sccache-action with SCCACHE_GHA_ENABLED=true.
+      Set to 'false' for Docker-based cross builds or signed reproducible WASM builds.
+    required: false
+    default: "true"
+  sccache-version:
+    description: "Optional sccache release version for mozilla-actions/sccache-action"
+    required: false
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - name: Install Rust toolchain
+      uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      with:
+        toolchain: ${{ inputs.toolchain }}
+        components: ${{ inputs.components }}
+        targets: ${{ inputs.targets }}
+
+    - name: Install prebuilt Rust CLI tools
+      if: ${{ inputs.tools != '' }}
+      uses: taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579 # v2.91.0
+      with:
+        tool: ${{ inputs.tools }}
+
+    - name: Cache Cargo registry and build state
+      if: ${{ inputs.enable-cache == 'true' }}
+      uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      with:
+        workspaces: ${{ inputs.workspaces }}
+        key: ${{ inputs.cache-key }}
+        shared-key: ${{ inputs.shared-key }}
+
+    - name: Setup sccache
+      if: ${{ inputs.enable-sccache == 'true' }}
+      uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+      with:
+        version: ${{ inputs.sccache-version }}
+
+    - name: Configure sccache environment
+      if: ${{ inputs.enable-sccache == 'true' }}
+      shell: bash
+      run: |
+        {
+          echo "RUSTC_WRAPPER=sccache"
+          echo "SCCACHE_GHA_ENABLED=true"
+          echo "CARGO_INCREMENTAL=0"
+        } >> "$GITHUB_ENV"
