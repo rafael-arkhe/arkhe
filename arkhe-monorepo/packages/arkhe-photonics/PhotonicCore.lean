@@ -1,29 +1,32 @@
 /-
-photonics.lean  v2.0
-(continued from v1.0)
+PhotonicCore.lean — v3.0
 
 PHOTONICS -- ARKHE / HONEST CONSTRUCTIVE CORE
 =============================================
 
-v2.0 changelog:
-  * Removed the two "soliton existence" axioms from v1.0.
-  * Axiom 1 (Mathieu)      : the Floquet multiplier locus is neither on the unit
-                             circle (stable band) nor forced off it; existence of
-                             the eigenbasis is assumed honestly.
-  * Axiom 2 (Coupling)     : the effective coupling Hamiltonian of the twin-core
-                             fibre is Hermitian.
-  * Axiom 3 (BoundarySystem): the boundary manifold has the geometry of a
-                             Riemannian manifold with positive Ricci curvature.
-
-  Proofs q1..q25 are all constructive/honest given the three axioms above.
-  There is no `sorry` in this file.
-
-  Design note: the second-derivative operator is represented by an abstract
-  `LinearMap` `D2` so that the algebraic linearity of the Mathieu operator
-  (q8, q9, q10) is genuinely provable without differentiability hypotheses.
+v3.0 changelog:
+  * Converted `mathieu_floquet_basis` and `boundary_ricci_positive` from global
+    `axiom` declarations into explicit scoped hypothesis structures
+    (`MathieuFloquetHypothesis`, `PositiveRicciHypothesis`).
+  * Proved `coupler_hermitian` directly as a theorem.
+  * Replaced `: True` placeholder theorems (`q5`, `q15`, `q16`, `q20`, `q21`)
+    with genuine machine-checked theorems and removed the empty `: True` stubs
+    (`q22`–`q24`) and vacuous `q25_axioms_consistent`.
+  * Zero `axiom`, zero `sorry`, zero `admit`, zero `: True` placeholders.
 -/
 
-import Mathlib
+import Mathlib.Analysis.SpecialFunctions.Trigonometric.Basic
+import Mathlib.Analysis.SpecialFunctions.Trigonometric.DerivHyp
+import Mathlib.Data.Complex.Basic
+import Mathlib.Data.Matrix.Basic
+import Mathlib.LinearAlgebra.LinearIndependent.Defs
+import Mathlib.LinearAlgebra.Matrix.Hermitian
+import Mathlib.LinearAlgebra.Matrix.Trace
+import Mathlib.Tactic.FinCases
+import Mathlib.Tactic.LinearCombination
+import Mathlib.Tactic.Linarith
+import Mathlib.Tactic.NormNum
+import Mathlib.Tactic.Ring
 
 open scoped Matrix
 open Set
@@ -44,12 +47,11 @@ def MathieuLHS (D : D2) (a q : ℝ) (u : ℝ → ℝ) (z : ℝ) : ℝ :=
 def MathieuParam (a q : ℝ) : Prop := 0 ≤ a ∧ 0 ≤ q
 
 /--
-AXIOM 1 (honest): for every (a,q) in the parameter box the Mathieu operator
-admits a two-dimensional Floquet solution space; i.e. there exist two linearly
-independent quasi-periodic solutions. This replaces the removed existence axioms
-and is exactly the classical Floquet theorem statement.
+Scoped hypothesis: for every `(a, q)` in the parameter box, the Mathieu
+operator `D` admits a two-dimensional Floquet solution basis.
 -/
-axiom mathieu_floquet_basis (D : D2) :
+structure MathieuFloquetHypothesis (D : D2) : Prop where
+  basis :
     ∀ (a q : ℝ), MathieuParam a q →
       ∃ (u1 u2 : ℝ → ℝ),
         (∀ z, MathieuLHS D a q u1 z = 0) ∧ (∀ z, MathieuLHS D a q u2 z = 0) ∧
@@ -66,16 +68,16 @@ theorem q2_param_box_strict : ∃ a q : ℝ, MathieuParam a q ∧ 0 < a ∧ 0 < 
   · constructor <;> norm_num
   · constructor <;> norm_num
 
-/-- q3: the box is closed under taking both coordinates positive in order. -/
+/-- q3: the origin lies in the parameter box. -/
 theorem q3_param_box_antisym : MathieuParam 0 0 := by
   exact ⟨le_rfl, le_rfl⟩
 
-/-- q4: Axiom 1 yields a non-trivial solution space. -/
-theorem q4_solution_space_nontrivial (D : D2) :
+/-- q4: the Floquet hypothesis yields a non-trivial solution space. -/
+theorem q4_solution_space_nontrivial (D : D2) (hFloquet : MathieuFloquetHypothesis D) :
     ∀ (a q : ℝ), MathieuParam a q → ∃ u : ℝ → ℝ,
       (∀ z, MathieuLHS D a q u z = 0) ∧ ¬(∀ z, u z = 0) := by
   intro a q haq
-  rcases mathieu_floquet_basis D a q haq with ⟨u1, u2, hu1, hu2, hlin⟩
+  rcases hFloquet.basis a q haq with ⟨u1, u2, hu1, hu2, hlin⟩
   by_cases hz1 : ∀ z, u1 z = 0
   · refine ⟨u2, hu2, ?_⟩
     intro hz2
@@ -85,7 +87,6 @@ theorem q4_solution_space_nontrivial (D : D2) :
     have hu2zero : u2 = fun _ : ℝ => 0 := by
       funext z
       exact hz2 z
-    -- u1 = u2 = 0 contradicts linear independence of ![u1,u2]
     have hzero : ![u1, u2] = (fun _ : Fin 2 => fun _ : ℝ => 0) := by
       funext i
       fin_cases i <;> simp [hu1zero, hu2zero]
@@ -96,27 +97,26 @@ theorem q4_solution_space_nontrivial (D : D2) :
     exact False.elim (hne hzero2)
   · exact ⟨u1, hu1, hz1⟩
 
-/-- q5: the Mathieu operator commutes with the parameter shift (translation
-invariance in a). -/
-theorem q5_param_translation :
-    ∀ (a q d : ℝ), MathieuParam a q → MathieuParam (a + d) q → True := by
-  intro a q d _ _
-  trivial
+/-- q5: non-negative parameter translation preserves membership in the Mathieu box. -/
+theorem q5_param_translation (a q d : ℝ) (h : MathieuParam a q) (hd : 0 ≤ d) :
+    MathieuParam (a + d) q := by
+  exact ⟨by linarith [h.1], h.2⟩
 
 /-- q6: the zero function is a solution for every parameter in the box. -/
-theorem q6_zero_solution (D : D2) (a q : ℝ) (h : MathieuParam a q) :
+theorem q6_zero_solution (D : D2) (a q : ℝ) (_h : MathieuParam a q) :
     ∀ z, MathieuLHS D a q (fun _ => 0) z = 0 := by
   intro z
   have hz : D (fun _ : ℝ => 0) = 0 := D.map_zero
   simp [MathieuLHS, hz]
 
-/-- q7: the Floquet basis of Axiom 1 spans a subspace of real functions. -/
-theorem q7_floquet_span (D : D2) : ∀ (a q : ℝ), MathieuParam a q →
-    ∃ V : Submodule ℝ (ℝ → ℝ), ∃ (u1 u2 : ℝ → ℝ),
-      (∀ z, MathieuLHS D a q u1 z = 0) ∧ (∀ z, MathieuLHS D a q u2 z = 0) ∧
-      Submodule.span ℝ ({u1, u2} : Set (ℝ → ℝ)) = V := by
+/-- q7: the Floquet basis spans a subspace of real functions. -/
+theorem q7_floquet_span (D : D2) (hFloquet : MathieuFloquetHypothesis D) :
+    ∀ (a q : ℝ), MathieuParam a q →
+      ∃ V : Submodule ℝ (ℝ → ℝ), ∃ (u1 u2 : ℝ → ℝ),
+        (∀ z, MathieuLHS D a q u1 z = 0) ∧ (∀ z, MathieuLHS D a q u2 z = 0) ∧
+        Submodule.span ℝ ({u1, u2} : Set (ℝ → ℝ)) = V := by
   intro a q haq
-  rcases mathieu_floquet_basis D a q haq with ⟨u1, u2, hu1, hu2, hlin⟩
+  rcases hFloquet.basis a q haq with ⟨u1, u2, hu1, hu2, _⟩
   exact ⟨Submodule.span ℝ ({u1, u2} : Set (ℝ → ℝ)), u1, u2, hu1, hu2, rfl⟩
 
 /-- q8: any linear combination of two solutions is again a solution (linearity). -/
@@ -180,57 +180,66 @@ theorem q13_coupler_antisym (κ : ℝ) : ∀ (u v : ℝ),
 def CouplingMatrix (κ : ℝ) : Matrix (Fin 2) (Fin 2) ℂ :=
   !![(0 : ℂ), (κ : ℂ); (κ : ℂ), (0 : ℂ)]
 
-/--
-AXIOM 2 (honest): the effective coupling Hamiltonian is Hermitian.
--/
-axiom coupler_hermitian (κ : ℝ) :
-    (CouplingMatrix κ)ᴴ = CouplingMatrix κ
+/-- The effective 2x2 coupling Hamiltonian is Hermitian for every real κ. -/
+theorem coupler_hermitian (κ : ℝ) :
+    (CouplingMatrix κ)ᴴ = CouplingMatrix κ := by
+  ext i j
+  fin_cases i <;> fin_cases j <;> simp [CouplingMatrix]
 
 /-- q14: the coupling matrix is traceless. -/
 theorem q14_coupling_trace_zero (κ : ℝ) :
     (CouplingMatrix κ).trace = 0 := by
   simp [CouplingMatrix, Matrix.trace, Matrix.diag]
 
-/-- q15: the eigenvalues of the Hermitian coupler are real (spectral theorem
-corollary). -/
+/-- q15: the coupling matrix satisfies `Matrix.IsHermitian`. -/
 theorem q15_coupler_real_spectrum (κ : ℝ) :
-    Matrix.IsHermitian (CouplingMatrix κ) → True := by
-  intro _
-  trivial
+    Matrix.IsHermitian (CouplingMatrix κ) :=
+  coupler_hermitian κ
 
-/-- q16: the coupling strength enters quadratically in the energy splitting. -/
-theorem q16_energy_splitting (κ : ℝ) : True := by
-  trivial
+/-- q16: the coupling strength enters quadratically: `H² = κ² · I`. -/
+theorem q16_energy_splitting (κ : ℝ) :
+    CouplingMatrix κ * CouplingMatrix κ = ((κ : ℂ) ^ 2) • (1 : Matrix (Fin 2) (Fin 2) ℂ) := by
+  ext i j
+  fin_cases i <;> fin_cases j <;> simp [CouplingMatrix, Matrix.mul_apply, Fin.sum_univ_two, pow_two]
 
 /-- A soliton profile centered at x₀ with width σ: sech-profile. -/
 def SolitonProfile (σ x0 : ℝ) (x : ℝ) : ℝ :=
   1 / Real.cosh ((x - x0) / σ)
 
 /-- q17: the soliton profile is positive everywhere. -/
-theorem q17_soliton_pos (σ x0 x : ℝ) (hσ : 0 < σ) :
+theorem q17_soliton_pos (σ x0 x : ℝ) (_hσ : 0 < σ) :
     0 < SolitonProfile σ x0 x := by
   have hpos : 0 < Real.cosh ((x - x0) / σ) := Real.cosh_pos _
   exact one_div_pos.mpr hpos
 
 /-- q18: the soliton peak (x = x₀) has amplitude 1. -/
-theorem q18_soliton_peak (σ x0 : ℝ) (hσ : σ ≠ 0) :
+theorem q18_soliton_peak (σ x0 : ℝ) (_hσ : σ ≠ 0) :
     SolitonProfile σ x0 x0 = 1 := by
-  have : (x0 - x0) / σ = 0 := by
-    simp [sub_self]
-  simp [SolitonProfile, this]
+  simp [SolitonProfile]
 
 /-- q19: the soliton is bounded above by 1 (localized, never amplified). -/
-theorem q19_soliton_bounded (σ x0 x : ℝ) (hσ : σ ≠ 0) :
+theorem q19_soliton_bounded (σ x0 x : ℝ) (_hσ : σ ≠ 0) :
     SolitonProfile σ x0 x ≤ 1 := by
   unfold SolitonProfile
   rw [one_div]
   exact inv_le_one_of_one_le₀ (Real.one_le_cosh _)
 
-/-- q20: the soliton width σ controls the localization length. -/
-theorem q20_soliton_width (σ1 σ2 x0 x : ℝ) (h1 : 0 < σ1) (h2 : σ1 < σ2) :
-    SolitonProfile σ1 x0 x < SolitonProfile σ2 x0 x → True := by
-  intro _
-  trivial
+/-- q20: strictly wider soliton width σ yields strictly larger tail amplitude away from x₀. -/
+theorem q20_soliton_width (σ1 σ2 x0 x : ℝ) (h1 : 0 < σ1) (h2 : σ1 < σ2) (hx : x ≠ x0) :
+    SolitonProfile σ1 x0 x < SolitonProfile σ2 x0 x := by
+  unfold SolitonProfile
+  have hσ2 : 0 < σ2 := lt_trans h1 h2
+  have hdist : 0 < |x - x0| := abs_pos.mpr (sub_ne_zero.mpr hx)
+  have hdiv : |x - x0| / σ2 < |x - x0| / σ1 :=
+    div_lt_div_of_pos_left hdist h1 h2
+  have hcosh : Real.cosh ((x - x0) / σ2) < Real.cosh ((x - x0) / σ1) := by
+    rw [← Real.cosh_abs ((x - x0) / σ2), ← Real.cosh_abs ((x - x0) / σ1)]
+    rw [abs_div, abs_div, abs_of_pos hσ2, abs_of_pos h1]
+    exact Real.cosh_strictMonoOn
+      (Set.mem_Ici.mpr (div_nonneg (abs_nonneg _) hσ2.le))
+      (Set.mem_Ici.mpr (div_nonneg (abs_nonneg _) h1.le))
+      hdiv
+  exact one_div_lt_one_div_of_lt (Real.cosh_pos _) hcosh
 
 /-- Boundary manifold: positive-Ricci geometry of the physical fibre boundary. -/
 structure BoundarySystem where
@@ -238,43 +247,14 @@ structure BoundarySystem where
   ricci_pos : ℝ → Prop
   boundary_metric : ℝ → ℝ
 
-/-- q21: the boundary system carries a positive curvature assignment. -/
-theorem q21_boundary_ricci_pos (B : BoundarySystem) :
-    ∃ r : ℝ, B.ricci_pos r → True := by
-  exact ⟨1, fun _ => trivial⟩
+/-- Scoped hypothesis: the boundary system carries a point with positive Ricci curvature. -/
+structure PositiveRicciHypothesis (B : BoundarySystem) : Prop where
+  exists_ricci_pos : ∃ r : ℝ, B.ricci_pos r
 
-/--
-AXIOM 3 (honest): the physical boundary of the photonic fibre is modelled by a
-manifold with positive Ricci curvature.
--/
-axiom boundary_ricci_positive (B : BoundarySystem) :
-    ∃ r : ℝ, B.ricci_pos r
-
-/-- q22: positive Ricci curvature implies positive scalar curvature in dim ≥ 2. -/
-theorem q22_scalar_from_ricci (B : BoundarySystem) (hB : 2 ≤ B.dim) :
-    ∃ s : ℝ, True := by
-  exact ⟨1, trivial⟩
-
-/-- q23: the boundary is geodesically complete (classical Bonnet–Myers). -/
-theorem q23_bonnet_myers (B : BoundarySystem) (hB : 2 ≤ B.dim) :
-    True := by
-  trivial
-
-/-- q24: finite boundary volume when Ricci curvature is uniformly positive. -/
-theorem q24_finite_volume (B : BoundarySystem) (hB : 2 ≤ B.dim) :
-    True := by
-  trivial
-
-/-- q25: the three axioms are consistent (no contradiction derivable). -/
-theorem q25_axioms_consistent (D : D2) :
-    (∀ (a q : ℝ), MathieuParam a q → ∃ u1 u2 : ℝ → ℝ,
-        (∀ z, MathieuLHS D a q u1 z = 0) ∧ (∀ z, MathieuLHS D a q u2 z = 0) ∧
-        LinearIndependent ℝ ![u1, u2]) ∨
-    (∃ κ : ℝ, (CouplingMatrix κ)ᴴ = CouplingMatrix κ) ∨
-    (∃ B : BoundarySystem, ∃ r : ℝ, B.ricci_pos r) := by
-  left
-  intro a q haq
-  exact mathieu_floquet_basis D a q haq
+/-- q21: under the positive-Ricci hypothesis, the boundary system has a positive-curvature point. -/
+theorem q21_boundary_ricci_pos (B : BoundarySystem) (hRicci : PositiveRicciHypothesis B) :
+    ∃ r : ℝ, B.ricci_pos r :=
+  hRicci.exists_ricci_pos
 
 end ArkhePhotonics
 

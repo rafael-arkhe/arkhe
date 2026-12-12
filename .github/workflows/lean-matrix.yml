@@ -2,12 +2,16 @@
 #
 # Centralizes parallel verification of every Lake package in the repository:
 #   - `discover` runs tools/scripts/check_lean_ci_coverage.py to verify that
-#     every Lake package in the repository is registered below, no relative
+#     every Lake package in the repository is registered below, zero orphan
+#     `.lean` files exist outside registered Lake packages, no relative
 #     `.lake/packages/mathlib` coupling exists, and no `continue-on-error: true`
 #     weakens blocking verification.
-#   - `build` verifies each package independently from its own directory.
+#   - `build` verifies each package independently from its own directory:
 #     Mathlib packages share a single `~/.cache/mathlib` cache key by pinned
 #     Mathlib commit SHA and run `lake exe cache get` before `lake build`.
+#     Every package then runs `tools/scripts/audit_lean_soundness.py` to forbid
+#     `axiom`/`sorry`/`admit`/`: True` placeholders and verify via Lean's kernel
+#     that all theorems depend only on `propext`, `Classical.choice`, `Quot.sound`.
 name: Lean Formal Verification Matrix
 
 on:
@@ -28,6 +32,7 @@ on:
       - "**/*.lean"
       - ".github/workflows/lean-matrix.yml"
       - "tools/scripts/check_lean_ci_coverage.py"
+      - "tools/scripts/audit_lean_soundness.py"
   pull_request:
     branches: [main]
     paths:
@@ -38,6 +43,7 @@ on:
       - "**/*.lean"
       - ".github/workflows/lean-matrix.yml"
       - "tools/scripts/check_lean_ci_coverage.py"
+      - "tools/scripts/audit_lean_soundness.py"
   workflow_dispatch:
     inputs:
       package:
@@ -55,17 +61,28 @@ permissions:
 
 env:
   # Canonical registry of all Lake packages in the repository.
-  # The `discover` job fails automatically if any Lake package is added without
-  # being registered here.
+  # The `discover` job fails automatically if any Lake package or standalone
+  # `.lean` file is added without being registered here.
   LEAN_PACKAGES_JSON: |
     [
+      {"path": "arkhe-monorepo/bloco_517/src/Governance/Metatron", "mathlib": false},
+      {"path": "arkhe-monorepo/bloco_966/lean", "mathlib": false},
+      {"path": "arkhe-monorepo/bloco_997/evidencia", "mathlib": false},
+      {"path": "arkhe-monorepo/catedral_os_v280/invariants", "mathlib": false},
+      {"path": "arkhe-monorepo/catedral_os_v287/invariants", "mathlib": false},
+      {"path": "arkhe-monorepo/catedral_os_v294/invariants", "mathlib": true},
       {"path": "arkhe-monorepo/catedral_os_v304/lean", "mathlib": false},
+      {"path": "arkhe-monorepo/catedral_os_v86", "mathlib": true},
       {"path": "arkhe-monorepo/packages/arkhe-catedral-v152/formal/lean", "mathlib": true},
+      {"path": "arkhe-monorepo/packages/arkhe-epistemic/formal/lean", "mathlib": false},
+      {"path": "arkhe-monorepo/packages/arkhe-hypergraph/lean_specs", "mathlib": false},
       {"path": "arkhe-monorepo/packages/arkhe-photonics", "mathlib": true},
       {"path": "arkhe-monorepo/packages/arkhe-reveng", "mathlib": true},
+      {"path": "arkhe-monorepo/packages/arkhe-safe-manifold/formal/lean", "mathlib": true},
       {"path": "arkhe-monorepo/packages/arkhe-sft", "mathlib": true},
       {"path": "arkhe-monorepo/packages/arkhe-smeasure", "mathlib": true},
       {"path": "arkhe-monorepo/packages/arkhe-web3-bounty", "mathlib": true},
+      {"path": "arkhe-monorepo/src/lean", "mathlib": false},
       {"path": "arkhe-monorepo/src/lean/nuclei", "mathlib": false},
       {"path": "lean-ethereum", "mathlib": false},
       {"path": "lean-llm-agi", "mathlib": true},
@@ -97,7 +114,7 @@ jobs:
           echo "matrix=${matrix_json}" >> "$GITHUB_OUTPUT"
 
   build:
-    name: Build (${{ matrix.path }})
+    name: Build & Audit (${{ matrix.path }})
     needs: discover
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -152,3 +169,8 @@ jobs:
         run: |
           set -euo pipefail
           lake build
+
+      - name: Audit soundness (keywords, placeholders, and kernel axioms)
+        run: |
+          set -euo pipefail
+          python3 "${GITHUB_WORKSPACE}/tools/scripts/audit_lean_soundness.py" --package-dir .

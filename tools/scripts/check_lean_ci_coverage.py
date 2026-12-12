@@ -30,6 +30,7 @@ ROOT = Path(__file__).resolve().parents[2]
 MATRIX_WORKFLOW = ".github/workflows/lean-matrix.yml"
 BLOCKING_WORKFLOWS = (
     ".github/workflows/lean-matrix.yml",
+    ".github/workflows/governance-lean.yml",
     ".github/workflows/web3-security.yml",
     ".github/workflows/agent-vm.yml",
 )
@@ -44,16 +45,20 @@ def _normalize_pkg(raw: str) -> str:
     return raw.strip().strip("'\"").rstrip("/")
 
 
-def discover_lake_packages(root: Path) -> set[str]:
-    """Return all repository-relative directories containing a Lakefile."""
+def _git_visible_files(root: Path) -> list[str]:
     proc = subprocess.run(
         ["git", "-C", str(root), "ls-files", "--cached", "--others", "--exclude-standard"],
         capture_output=True,
         text=True,
         check=True,
     )
+    return proc.stdout.splitlines()
+
+
+def discover_lake_packages(root: Path) -> set[str]:
+    """Return all repository-relative directories containing a Lakefile."""
     packages: set[str] = set()
-    for rel in proc.stdout.splitlines():
+    for rel in _git_visible_files(root):
         path = Path(rel)
         if ".lake" in path.parts:
             continue
@@ -61,6 +66,22 @@ def discover_lake_packages(root: Path) -> set[str]:
             pkg_dir = path.parent.as_posix()
             packages.add("." if pkg_dir == "." else pkg_dir)
     return packages
+
+
+def check_no_orphan_lean_files(root: Path, registered_packages: set[str]) -> list[str]:
+    """Fail if any git-visible ``.lean`` file outside ``.lake`` sits outside a registered Lake package."""
+    errors: list[str] = []
+    for rel in sorted(_git_visible_files(root)):
+        path = Path(rel)
+        if ".lake" in path.parts or path.suffix != ".lean":
+            continue
+        if not (root / path).exists():
+            continue
+        rel_posix = path.as_posix()
+        in_pkg = any(pkg == "." or rel_posix.startswith(f"{pkg}/") for pkg in registered_packages)
+        if not in_pkg:
+            errors.append(f"Orphan .lean file outside any registered Lake package: {rel_posix}")
+    return errors
 
 
 def extract_matrix_entries(workflow_path: Path) -> list[dict[str, Any]]:
@@ -206,6 +227,7 @@ def main() -> int:
     errors.extend(check_no_relative_mathlib_coupling(root, discovered))
 
     registered_set = set(registered_by_path)
+    errors.extend(check_no_orphan_lean_files(root, registered_set))
     uncovered = sorted(discovered - registered_set)
     stale = sorted(registered_set - discovered)
 
