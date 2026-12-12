@@ -528,23 +528,24 @@ describe('contornos de controlo em repouso (SC 1.4.11)', () => {
     expect(modeToggleBlock).toContain('border-border-control');
     expect(modeToggleBlock).not.toMatch(decorativeTokenRe);
 
-    // Regras CSS de controles interativos em app.css
-    const appCss = readRel('../src/app/app.css');
-    const extractRule = (selector: string) => {
+    // Regras CSS de controles interativos em verifier.css e desktop.css
+    const verifierCss = readRel('../src/app/verifier.css');
+    const desktopCss = readRel('../src/app/desktop.css');
+    const extractRule = (css: string, selector: string) => {
       const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      const match = appCss.match(new RegExp(`${escaped}\\s*\\{([^}]*)\\}`, 'm'));
+      const match = css.match(new RegExp(`${escaped}\\s*\\{([^}]*)\\}`, 'm'));
       return match?.[1] ?? '';
     };
 
-    const secondaryBtnRest = extractRule('.ovb-btn--secondary');
+    const secondaryBtnRest = extractRule(verifierCss, '.ovb-btn--secondary');
     expect(secondaryBtnRest).toContain('var(--border-control)');
     expect(secondaryBtnRest).not.toMatch(decorativeTokenRe);
 
-    const secondaryBtnHover = extractRule('.ovb-btn--secondary:hover:not(:disabled)');
+    const secondaryBtnHover = extractRule(verifierCss, '.ovb-btn--secondary:hover:not(:disabled)');
     expect(secondaryBtnHover).toContain('var(--border-control-strong)');
     expect(secondaryBtnHover).not.toMatch(decorativeTokenRe);
 
-    const ggufDropzone = extractRule('.app-gguf-dropzone');
+    const ggufDropzone = extractRule(desktopCss, '.app-gguf-dropzone');
     expect(ggufDropzone).toContain('var(--border-control)');
     expect(ggufDropzone).not.toMatch(decorativeTokenRe);
   });

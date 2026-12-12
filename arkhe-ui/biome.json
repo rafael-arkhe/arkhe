@@ -11,6 +11,7 @@
       "**",
       "!**/dist",
       "!**/dist-app",
+      "!**/dist-desktop",
       "!**/coverage",
       "!**/storybook-static",
       "!**/playwright-report",

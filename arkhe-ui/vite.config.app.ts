@@ -1,5 +1,39 @@
+import { resolve } from 'node:path';
 import react from '@vitejs/plugin-react';
 import { defineConfig, type Plugin } from 'vite';
+
+/**
+ * Em modo desktop (`--mode desktop`), o entrypoint HTML é `desktop.html`.
+ * No servidor de desenvolvimento reescreve `/` para `/desktop.html`, e no
+ * build de produção renomeia `desktop.html` para `index.html` dentro de
+ * `dist-desktop/` para que o Tauri (`frontendDist: "../dist-desktop"`) carregue
+ * a página principal normalmente.
+ */
+function desktopEntryPlugin(): Plugin {
+  return {
+    name: 'arkhe-desktop-entry',
+    enforce: 'post',
+    configureServer(server) {
+      server.middlewares.use((req, _res, next) => {
+        if (req.url === '/' || req.url === '/index.html') {
+          req.url = '/desktop.html';
+        }
+        next();
+      });
+    },
+    generateBundle(_options, bundle) {
+      const desktopHtml = bundle['desktop.html'];
+      if (desktopHtml && desktopHtml.type === 'asset') {
+        this.emitFile({
+          type: 'asset',
+          fileName: 'index.html',
+          source: desktopHtml.source,
+        });
+        delete bundle['desktop.html'];
+      }
+    },
+  };
+}
 
 /**
  * Injecta `<link rel="preload">` para o binário `.wasm` emitido no build de
@@ -58,20 +92,27 @@ function preloadWasmPlugin(): Plugin {
  * build` (a biblioteca) antes deste config. Sem isso, o erro é uma pilha de
  * resolução em vez de uma mensagem.
  */
-export default defineConfig({
-  plugins: [react(), preloadWasmPlugin()],
-  optimizeDeps: {
-    exclude: ['@arkhe/verify-wasm'],
-  },
-  worker: {
-    format: 'es',
-  },
-  build: {
-    outDir: 'dist-app',
-    emptyOutDir: true,
-  },
-  server: {
-    // Permite servir o pacote local do workspace `@arkhe/verify-wasm`.
-    fs: { allow: ['..'] },
-  },
+export default defineConfig(({ mode }) => {
+  const isDesktop = mode === 'desktop';
+
+  return {
+    plugins: [react(), preloadWasmPlugin(), ...(isDesktop ? [desktopEntryPlugin()] : [])],
+    optimizeDeps: {
+      exclude: ['@arkhe/verify-wasm'],
+    },
+    worker: {
+      format: 'es',
+    },
+    build: {
+      outDir: isDesktop ? 'dist-desktop' : 'dist-app',
+      emptyOutDir: true,
+      rollupOptions: {
+        input: resolve(import.meta.dirname, isDesktop ? 'desktop.html' : 'index.html'),
+      },
+    },
+    server: {
+      // Permite servir o pacote local do workspace `@arkhe/verify-wasm` e o `pkg-web`.
+      fs: { allow: ['..'] },
+    },
+  };
 });

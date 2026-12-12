@@ -105,6 +105,79 @@ export const PT_PT: MessageCatalog = {
         lede: 'Verifique se existem novas versões publicadas para a sua aplicação de ambiente de trabalho.',
       },
     },
+    desktop: {
+      brandTitle: 'Arkhe Desktop',
+      versionLabel: 'v0.2.3',
+      railFooter: 'Ed25519 · Offline',
+      activeTrustRootEyebrow: 'Raiz de confiança activa',
+      switchProfileButton: 'Trocar perfil',
+      clearButton: 'Limpar',
+      cancelButton: 'Cancelar',
+      staleBadge: 'desactualizado',
+      copyButton: 'Copiar',
+      copiedButton: 'Copiado',
+      copyAriaLabel: (label: string) => `Copiar ${label}`,
+      copiedAnnouncement: (label: string) => `${label} copiado para a área de transferência.`,
+      inspectionCancelled: 'Inspecção cancelada.',
+      updateCancelled: 'Consulta de actualizações cancelada.',
+      verificationTabs: {
+        attestation: 'Atestação JSON',
+        modelAttestation: 'Modelo + Atestação',
+        ovb: 'Pacote .ovb',
+        modelAttestationUnavailableNote:
+          'A verificação integrada de modelo GGUF com atestação está indisponível fora da aplicação de ambiente de trabalho.',
+      },
+      modelAttestation: {
+        pathLabel: 'Caminho do modelo GGUF',
+        pathPlaceholder: 'Indique o caminho local do ficheiro .gguf…',
+        reportTitle: 'Verificação do modelo e atestação',
+        headerCheck: 'Cabeçalho GGUF',
+        linkCheck: 'Ligação modelo ↔ atestação',
+        pipelineCheck: 'Pipeline da atestação',
+        declaredDigest: 'Resumo declarado na atestação',
+        failedTitle: 'Verificação não produziu resultado',
+        unavailableTitle: 'Verificação de modelo indisponível',
+        unavailableDescription:
+          'A verificação integrada do modelo requer a aplicação de ambiente de trabalho com acesso ao sistema de ficheiros local.',
+        verifyLinkedButton: 'Verificar atestação deste modelo',
+        linkedSummaryPrefix: 'Ligação modelo-atestação:',
+        pipelineStagesCount: (passed: number, total: number) =>
+          `Pipeline (${passed}/${total} estágios)`,
+      },
+      ggufPicker: {
+        browseButton: 'Escolher ficheiro…',
+        dropTitle: 'Arraste um ficheiro .gguf para esta área ou escolha do computador',
+        dropSubtitle: 'A leitura decorre localmente; os bytes do modelo não saem do dispositivo.',
+        dropActive: 'Largue o ficheiro .gguf para inspeccionar',
+        selectedBadge: 'Seleccionado',
+      },
+      trustRootUi: {
+        sectionLabel: 'Perfis de raiz de confiança',
+        validKeysCount: (count: number) =>
+          count === 1 ? '1 chave Ed25519 válida' : `${count} chaves Ed25519 válidas`,
+        emptyError: 'A raiz de confiança está vazia. Indique pelo menos uma chave pública Ed25519.',
+        invalidError: (detail: string | null) =>
+          detail
+            ? `Raiz de confiança inválida (${detail}). Forneça um array JSON de chaves públicas Ed25519 de 32 bytes em hexadecimal.`
+            : 'Raiz de confiança inválida. Forneça um array JSON de chaves públicas Ed25519 de 32 bytes em hexadecimal.',
+        saveProfileButton: 'Guardar perfil',
+        renameButton: 'Renomear',
+        deleteButton: 'Eliminar',
+        importButton: 'Importar JSON',
+        importInputAriaLabel: 'Importar raiz de confiança JSON',
+        exportButton: 'Exportar JSON',
+        profileNamePlaceholder: 'Nome do perfil…',
+        saveConfirmButton: 'Guardar',
+        renameConfirmButton: 'Confirmar',
+      },
+      validation: {
+        attestationEmpty: 'Indique a atestação em JSON.',
+        attestationInvalidJson: 'JSON inválido na atestação.',
+        trustRootEmpty: 'Indique a raiz de confiança em JSON (array de chaves públicas em hex).',
+        trustRootInvalidJson:
+          'JSON inválido na raiz de confiança. Indique um array de chaves públicas em hex.',
+      },
+    },
     header: {
       title: 'Verificação de atestações',
       lede: 'A verificação corre localmente no seu dispositivo. Os dados introduzidos não são enviados para servidores externos.',
@@ -188,9 +261,6 @@ export const PT_PT: MessageCatalog = {
       submitButton: 'Inspeccionar',
       inspectingHint: 'A ler o ficheiro…',
       chooseFileButton: 'Escolher ficheiro .gguf',
-      dropzoneTitle: 'Arraste um ficheiro .gguf para esta janela ou seleccione do computador',
-      dropzoneSubtitle:
-        'Apenas o caminho local é enviado ao motor nativo — nenhum byte passa pela vista web.',
       copyDigestLabel: 'Copiar resumo SHA-256',
       copiedDigestLabel: 'Resumo SHA-256 copiado',
       copyDigestAnnouncement: 'Resumo SHA-256 copiado para a área de transferência.',

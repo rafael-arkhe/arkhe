@@ -8,13 +8,12 @@ import { createRoot } from 'react-dom/client';
 // biblioteca) tem de correr antes de `npm run build:app`.
 import '@arkhe/ui/styles.css';
 
-// Estilos próprios da app. Sem Tailwind de propósito: ver o cabeçalho de
-// `app.css` (utilitários aqui vazariam para o `dist/arkhe-ui.css`).
-import './app.css';
+// Estilos compartilhados do verificador web. Sem Tailwind de propósito:
+// utilitários aqui vazariam para o `dist/arkhe-ui.css`.
+import './verifier.css';
 
 import { App } from './App';
 import { ErrorBoundary } from './ErrorBoundary';
-import { TrustRootProvider } from './TrustRootProvider';
 import { loadVerify } from './verify-adapter';
 
 const container = document.getElementById('root');
@@ -33,9 +32,7 @@ createRoot(container).render(
       <ThemeProvider>
         <LiveAnnouncerProvider>
           <ErrorBoundary>
-            <TrustRootProvider>
-              <App />
-            </TrustRootProvider>
+            <App />
           </ErrorBoundary>
         </LiveAnnouncerProvider>
       </ThemeProvider>
