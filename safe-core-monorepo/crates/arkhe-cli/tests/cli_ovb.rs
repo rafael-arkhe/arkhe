@@ -3,6 +3,9 @@
 
 use std::process::Command;
 
+use arkhe_verify::encoding::encode_hex;
+use arkhe_verify::{LocalMlDsa65Signer, OvbSigner};
+
 fn arkhe_bin() -> &'static str {
     env!("CARGO_BIN_EXE_arkhe")
 }
@@ -12,6 +15,11 @@ fn cli_export_verify_tamper_and_inspect_ovb_end_to_end() {
     let dir = tempfile::tempdir().expect("tempdir");
     let valid_ovb = dir.path().join("demo.ovb");
     let tampered_ovb = dir.path().join("demo-tampered.ovb");
+    let trust_root_path = dir.path().join("demo-trust-root.json");
+
+    let demo_pk = LocalMlDsa65Signer::from_demo_seed(2026).public_key_bytes();
+    std::fs::write(&trust_root_path, format!("[\"{}\"]", encode_hex(&demo_pk)))
+        .expect("write demo trust root");
 
     // 1. Export a real ML-DSA-65 signed 12-receipt .ovb bundle
     let export = Command::new(arkhe_bin())
@@ -32,19 +40,41 @@ fn cli_export_verify_tamper_and_inspect_ovb_end_to_end() {
         String::from_utf8_lossy(&export.stderr)
     );
 
-    // 2. Verify valid .ovb -> exit 0, 10/10 phases, 44/44 checks
-    let verify_ok = Command::new(arkhe_bin())
+    // 2a. Verify valid .ovb WITHOUT --trust-root -> fail closed (exit 1, untrusted_signer)
+    let verify_unanchored = Command::new(arkhe_bin())
         .args(["verify-ovb", valid_ovb.to_str().unwrap(), "--json"])
+        .output()
+        .expect("run unanchored verify-ovb");
+    assert_eq!(verify_unanchored.status.code(), Some(1));
+    let unanchored_json: serde_json::Value =
+        serde_json::from_slice(&verify_unanchored.stdout).expect("parse unanchored json");
+    assert_eq!(unanchored_json["ok"], false);
+    assert_eq!(unanchored_json["verdict_kind"], "untrusted_signer");
+    assert_eq!(unanchored_json["passed_phases"], 8);
+    assert_eq!(unanchored_json["total_phases"], 10);
+    assert_eq!(unanchored_json["passed_checks"], 42);
+    assert_eq!(unanchored_json["total_checks"], 45);
+
+    // 2b. Verify valid .ovb WITH --trust-root -> exit 0, 10/10 phases, 45/45 checks
+    let verify_ok = Command::new(arkhe_bin())
+        .args([
+            "verify-ovb",
+            valid_ovb.to_str().unwrap(),
+            "--trust-root",
+            trust_root_path.to_str().unwrap(),
+            "--json",
+        ])
         .output()
         .expect("run verify-ovb");
     assert_eq!(verify_ok.status.code(), Some(0));
     let ok_json: serde_json::Value =
         serde_json::from_slice(&verify_ok.stdout).expect("parse verify-ovb json");
     assert_eq!(ok_json["ok"], true);
+    assert_eq!(ok_json["verdict_kind"], "verified");
     assert_eq!(ok_json["passed_phases"], 10);
     assert_eq!(ok_json["total_phases"], 10);
-    assert_eq!(ok_json["passed_checks"], 44);
-    assert_eq!(ok_json["total_checks"], 44);
+    assert_eq!(ok_json["passed_checks"], 45);
+    assert_eq!(ok_json["total_checks"], 45);
 
     // 3. Inspect .ovb -> exit 0 with metadata
     let inspect = Command::new(arkhe_bin())
