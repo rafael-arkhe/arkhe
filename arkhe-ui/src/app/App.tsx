@@ -14,12 +14,13 @@ import {
   Bug,
   Check,
   CheckCircle2,
+  Copy,
+  Download,
   Package,
   RefreshCw,
   RotateCcw,
   ShieldCheck,
   Upload,
-  X,
 } from 'lucide-react';
 import {
   type ChangeEvent,
@@ -33,7 +34,6 @@ import {
   useState,
 } from 'react';
 
-import type { MessageCatalog } from '../i18n/types';
 import { type MappedError, mapVerificationError, mapWasmLoadError } from './error-mapper';
 import {
   type AttachedFileMeta,
@@ -41,7 +41,14 @@ import {
   parseIntakeFiles,
   roleLabel,
 } from './intake-parser';
+import { OvbMetadataCard } from './OvbMetadataCard';
+import { OvbPhaseAccordion } from './OvbPhaseAccordion';
 import { DEMO_OVB_FILENAME, getDemoOvbBytes } from './ovb-demo-fixture';
+import {
+  copyTextToClipboard,
+  downloadOvbReportJson,
+  serializeOvbReportToCliJson,
+} from './ovb-report-export';
 import {
   canTamperAttestationJson,
   tamperAttestationJson,
@@ -51,7 +58,6 @@ import {
 import {
   type AttestationReport,
   loadVerify,
-  type OvbPhaseReport,
   type OvbVerificationReport,
   type VerifyApi,
 } from './verify-adapter';
@@ -65,12 +71,7 @@ type WasmState =
 
 const MAX_UPLOAD_BYTES = 32 * 1024 * 1024;
 const TARGET_TAMPER_RECEIPT_INDEX = 3; // recibo #04 (0-based)
-
-function shortenDigest(hex: string | null, prefix: string): string {
-  if (!hex) return '—';
-  if (hex.length <= 12) return `${prefix}:${hex}`;
-  return `${prefix}:${hex.slice(0, 4)}…${hex.slice(-4)}`;
-}
+const COPY_FEEDBACK_MS = 1600;
 
 function shortenReceiptDigest(hex: string | null): string {
   if (!hex) return 'blake3:—';
@@ -83,17 +84,6 @@ function formatBundleSize(bytes: number): string {
   const kb = Math.round(bytes / 1024);
   if (kb < 1024) return `${kb} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
-function phaseDisplayLabel(
-  phase: OvbPhaseReport,
-  receiptCount: number,
-  catalog: MessageCatalog,
-): string {
-  if (phase.key === 'afir_receipts' && receiptCount > 0) {
-    return catalog.app.ovb.phaseAfirReceipts(receiptCount);
-  }
-  return phase.label;
 }
 
 export function App() {
@@ -116,9 +106,14 @@ export function App() {
   const [ovbReport, setOvbReport] = useState<OvbVerificationReport | null>(null);
   const [ovbError, setOvbError] = useState<string | null>(null);
   const [isDraggingOvb, setIsDraggingOvb] = useState(false);
+  const [expandedPhases, setExpandedPhases] = useState<ReadonlySet<number>>(() => new Set());
+  const [failedOnlyReceipts, setFailedOnlyReceipts] = useState(false);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [ovbAnnouncement, setOvbAnnouncement] = useState('');
 
   const ovbFileInputRef = useRef<HTMLInputElement | null>(null);
   const ovbVerifySeqRef = useRef(0);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // --- Secondary workflow: Legacy 4-stage JSON Attestation ---
   const [attestationJson, setAttestationJson] = useState(VALID_SAMPLE_ATTESTATION_JSON);
@@ -150,8 +145,27 @@ export function App() {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      if (copyTimerRef.current !== null) {
+        clearTimeout(copyTimerRef.current);
+      }
     };
   }, []);
+
+  // Auto-expand failing phases whenever a new verification report arrives
+  useEffect(() => {
+    if (!ovbReport) {
+      setExpandedPhases(new Set());
+      return;
+    }
+    const failing = new Set<number>();
+    for (const phase of ovbReport.phases) {
+      if (!phase.ok) {
+        failing.add(phase.number);
+      }
+    }
+    setExpandedPhases(failing);
+    setFailedOnlyReceipts(false);
+  }, [ovbReport]);
 
   // Load unified WASM verifier in dedicated Web Worker
   // biome-ignore lint/correctness/useExhaustiveDependencies: wasmAttempt intentionally retriggers worker initialization
@@ -377,6 +391,78 @@ export function App() {
     runLegacyVerification(wasm.api, tampered, trustRootJson);
   }, [wasm, legacyVerifying, attestationJson, trustRootJson, runLegacyVerification]);
 
+  const allPhasesExpanded = useMemo(() => {
+    const phases = ovbReport?.phases ?? [];
+    return phases.length > 0 && phases.every((phase) => expandedPhases.has(phase.number));
+  }, [ovbReport, expandedPhases]);
+
+  const onTogglePhase = useCallback((phaseNumber: number) => {
+    setExpandedPhases((prev) => {
+      const next = new Set(prev);
+      if (next.has(phaseNumber)) {
+        next.delete(phaseNumber);
+      } else {
+        next.add(phaseNumber);
+      }
+      return next;
+    });
+  }, []);
+
+  const onToggleExpandAll = useCallback(() => {
+    if (!ovbReport) return;
+    if (allPhasesExpanded) {
+      setExpandedPhases(new Set());
+    } else {
+      setExpandedPhases(new Set(ovbReport.phases.map((phase) => phase.number)));
+    }
+  }, [ovbReport, allPhasesExpanded]);
+
+  const triggerCopiedFeedback = useCallback((key: string, announcement: string) => {
+    setCopiedKey(key);
+    setOvbAnnouncement(announcement);
+    if (copyTimerRef.current !== null) {
+      clearTimeout(copyTimerRef.current);
+    }
+    copyTimerRef.current = setTimeout(() => {
+      if (mountedRef.current) {
+        setCopiedKey((current) => (current === key ? null : current));
+      }
+    }, COPY_FEEDBACK_MS);
+  }, []);
+
+  const onCopyValue = useCallback(
+    (key: string, value: string, label: string) => {
+      void copyTextToClipboard(value).then((ok) => {
+        if (!mountedRef.current) return;
+        if (ok) {
+          triggerCopiedFeedback(key, catalogRef.current.app.ovb.copiedAnnouncement(label));
+        } else {
+          setOvbAnnouncement(catalogRef.current.app.ovb.copyFailedAnnouncement);
+        }
+      });
+    },
+    [triggerCopiedFeedback],
+  );
+
+  const onCopyJson = useCallback(() => {
+    if (!ovbReport) return;
+    const json = serializeOvbReportToCliJson(ovbReport);
+    void copyTextToClipboard(json).then((ok) => {
+      if (!mountedRef.current) return;
+      if (ok) {
+        triggerCopiedFeedback('report-json', catalogRef.current.app.ovb.jsonCopiedAnnouncement);
+      } else {
+        setOvbAnnouncement(catalogRef.current.app.ovb.copyFailedAnnouncement);
+      }
+    });
+  }, [ovbReport, triggerCopiedFeedback]);
+
+  const onExportJson = useCallback(() => {
+    if (!ovbReport) return;
+    const { filename } = downloadOvbReportJson(ovbReport, bundleName);
+    setOvbAnnouncement(catalogRef.current.app.ovb.jsonExportedAnnouncement(filename));
+  }, [ovbReport, bundleName]);
+
   const targetReceipt =
     ovbReport?.receipts[TARGET_TAMPER_RECEIPT_INDEX] ?? ovbReport?.receipts[0] ?? null;
   const receiptCount = ovbReport?.metadata.receiptCount ?? 12;
@@ -556,89 +642,107 @@ export function App() {
             <section className="ovb-grid">
               {/* Left Column: 10-Phase Verification Checklist */}
               <div className="ovb-card ovb-grid__main">
-                <div className="ovb-card__header ovb-card__header--bordered">
-                  <h2 className="ovb-card__title">{catalog.app.ovb.resultsTitle}</h2>
-                  {ovbVerifying ? (
-                    <span className="ovb-pill ovb-pill--pending">
-                      {catalog.app.ovb.verifyingLabel}
-                    </span>
-                  ) : ovbReport ? (
-                    <span
-                      className={`ovb-pill ${ovbReport.ok ? 'ovb-pill--verified' : 'ovb-pill--error'}`}
-                      data-testid="ovb-overall-verdict"
+                <div className="ovb-card__header ovb-card__header--bordered ovb-results-header">
+                  <div className="ovb-results-header__title-group">
+                    <h2 className="ovb-card__title">{catalog.app.ovb.resultsTitle}</h2>
+                    {ovbVerifying ? (
+                      <span className="ovb-pill ovb-pill--pending">
+                        {catalog.app.ovb.verifyingLabel}
+                      </span>
+                    ) : ovbReport ? (
+                      <span
+                        className={`ovb-pill ${ovbReport.ok ? 'ovb-pill--verified' : 'ovb-pill--error'}`}
+                        data-testid="ovb-overall-verdict"
+                      >
+                        {ovbReport.ok ? (
+                          <CheckCircle2 size={14} strokeWidth={2} aria-hidden="true" />
+                        ) : (
+                          <AlertCircle size={14} strokeWidth={2} aria-hidden="true" />
+                        )}
+                        <span>
+                          {ovbReport.ok
+                            ? catalog.app.ovb.verdictPassed(
+                                ovbReport.passedPhases,
+                                ovbReport.totalPhases,
+                                ovbReport.passedChecks,
+                                ovbReport.totalChecks,
+                              )
+                            : catalog.app.ovb.verdictFailed(
+                                ovbReport.passedPhases,
+                                ovbReport.totalPhases,
+                                ovbReport.passedChecks,
+                                ovbReport.totalChecks,
+                              )}
+                        </span>
+                      </span>
+                    ) : null}
+                  </div>
+
+                  <div className="ovb-results-header__actions">
+                    <button
+                      type="button"
+                      className="ovb-btn ovb-btn--compact ovb-btn--secondary"
+                      data-testid="btn-toggle-expand-all"
+                      disabled={!ovbReport || ovbVerifying}
+                      onClick={onToggleExpandAll}
                     >
-                      {ovbReport.ok ? (
-                        <CheckCircle2 size={14} strokeWidth={2} aria-hidden="true" />
+                      <span>
+                        {allPhasesExpanded
+                          ? catalog.app.ovb.collapseAllButton
+                          : catalog.app.ovb.expandAllButton}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      className="ovb-btn ovb-btn--compact ovb-btn--secondary"
+                      data-testid="btn-copy-json"
+                      disabled={!ovbReport || ovbVerifying}
+                      onClick={onCopyJson}
+                    >
+                      {copiedKey === 'report-json' ? (
+                        <Check size={14} strokeWidth={2} aria-hidden="true" />
                       ) : (
-                        <AlertCircle size={14} strokeWidth={2} aria-hidden="true" />
+                        <Copy size={14} strokeWidth={1.75} aria-hidden="true" />
                       )}
                       <span>
-                        {ovbReport.ok
-                          ? catalog.app.ovb.verdictPassed(
-                              ovbReport.passedPhases,
-                              ovbReport.totalPhases,
-                              ovbReport.passedChecks,
-                              ovbReport.totalChecks,
-                            )
-                          : catalog.app.ovb.verdictFailed(
-                              ovbReport.passedPhases,
-                              ovbReport.totalPhases,
-                              ovbReport.passedChecks,
-                              ovbReport.totalChecks,
-                            )}
+                        {copiedKey === 'report-json'
+                          ? catalog.app.ovb.copyJsonCopied
+                          : catalog.app.ovb.copyJsonButton}
                       </span>
-                    </span>
-                  ) : null}
+                    </button>
+                    <button
+                      type="button"
+                      className="ovb-btn ovb-btn--compact ovb-btn--outline-brand"
+                      data-testid="btn-export-json"
+                      disabled={!ovbReport || ovbVerifying}
+                      onClick={onExportJson}
+                    >
+                      <Download size={14} strokeWidth={1.75} aria-hidden="true" />
+                      <span>{catalog.app.ovb.exportJsonButton}</span>
+                    </button>
+                  </div>
                 </div>
 
-                <ol className="ovb-phases" data-testid="ovb-phases-list">
-                  {(ovbReport?.phases ?? []).map((phase) => {
-                    const failText =
-                      phase.key === 'final_verdict'
-                        ? catalog.app.ovb.phaseRejected
-                        : catalog.app.ovb.phaseFailed;
-                    return (
-                      <li
-                        key={phase.key}
-                        className="ovb-phase"
-                        data-testid={`ovb-phase-${phase.number}`}
-                        data-ok={String(phase.ok)}
-                      >
-                        <div className="ovb-phase__row">
-                          <span
-                            className={`ovb-phase__label ${
-                              phase.key === 'final_verdict' ? 'ovb-phase__label--strong' : ''
-                            }`}
-                          >
-                            {phaseDisplayLabel(phase, receiptCount, catalog)}
-                          </span>
-                          <div className="ovb-phase__status">
-                            <span className="ovb-mono-muted">
-                              {phase.passedChecks}/{phase.totalChecks}
-                            </span>
-                            <span
-                              className={`ovb-pill ovb-pill--compact ${
-                                phase.ok ? 'ovb-pill--verified' : 'ovb-pill--error'
-                              }`}
-                            >
-                              {phase.ok ? (
-                                <Check size={12} strokeWidth={2.25} aria-hidden="true" />
-                              ) : (
-                                <X size={12} strokeWidth={2.25} aria-hidden="true" />
-                              )}
-                              <span>{phase.ok ? catalog.app.ovb.phasePassed : failText}</span>
-                            </span>
-                          </div>
-                        </div>
-                        {!phase.ok && phase.error && (
-                          <p className="ovb-phase__error" role="status">
-                            {phase.error}
-                          </p>
-                        )}
-                      </li>
-                    );
-                  })}
-                </ol>
+                <output
+                  className="app__sr-only"
+                  aria-live="polite"
+                  data-testid="ovb-live-announcement"
+                >
+                  {ovbAnnouncement}
+                </output>
+
+                <OvbPhaseAccordion
+                  phases={ovbReport?.phases ?? []}
+                  receipts={ovbReport?.receipts ?? []}
+                  receiptCount={receiptCount}
+                  expandedPhases={expandedPhases}
+                  failedOnlyReceipts={failedOnlyReceipts}
+                  copiedKey={copiedKey}
+                  catalog={catalog}
+                  onTogglePhase={onTogglePhase}
+                  onToggleFailedOnly={setFailedOnlyReceipts}
+                  onCopy={onCopyValue}
+                />
               </div>
 
               {/* Right Column: Tamper Mode + Cryptographic Metadata */}
@@ -699,29 +803,13 @@ export function App() {
                 </div>
 
                 {/* Cryptographic Metadata Card */}
-                <div className="ovb-card">
-                  <h3 className="ovb-card__eyebrow">{catalog.app.ovb.metadataTitle}</h3>
-                  <dl className="ovb-meta-list">
-                    <div className="ovb-meta-list__row">
-                      <dt className="ovb-text-muted">{catalog.app.ovb.metadataBundleId}</dt>
-                      <dd className="ovb-mono-code" data-testid="ovb-meta-bundle-id">
-                        {shortenDigest(ovbReport?.metadata.bundleId ?? null, 'blake3')}
-                      </dd>
-                    </div>
-                    <div className="ovb-meta-list__row">
-                      <dt className="ovb-text-muted">{catalog.app.ovb.metadataAlgorithm}</dt>
-                      <dd className="ovb-mono-code" data-testid="ovb-meta-algorithm">
-                        {ovbReport?.metadata.algorithm ?? 'ML-DSA-65 / BLAKE3'}
-                      </dd>
-                    </div>
-                    <div className="ovb-meta-list__row">
-                      <dt className="ovb-text-muted">{catalog.app.ovb.metadataMmrRoot}</dt>
-                      <dd className="ovb-mono-code" data-testid="ovb-meta-mmr-root">
-                        {shortenDigest(ovbReport?.metadata.mmrRoot ?? null, 'mmr')}
-                      </dd>
-                    </div>
-                  </dl>
-                </div>
+                <OvbMetadataCard
+                  metadata={ovbReport?.metadata ?? null}
+                  copiedKey={copiedKey}
+                  catalog={catalog}
+                  formatBundleSize={formatBundleSize}
+                  onCopy={onCopyValue}
+                />
               </div>
             </section>
           </>
