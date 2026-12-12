@@ -137,6 +137,20 @@ forge build
 forge test -vvv
 ```
 
+### Testes Rust do Tauri (`arkhe-ui/src-tauri`)
+
+O job paralelo `tauri-tests` em `.github/workflows/arkhe-ui-ci.yml` executa os testes Rust do aplicativo desktop Tauri v2. No Linux, instale as bibliotecas de sistema antes de executar `cargo test`:
+
+```bash
+sudo apt-get update && sudo apt-get install -y \
+  libwebkit2gtk-4.1-dev \
+  libgtk-3-dev \
+  libayatana-appindicator3-dev \
+  librsvg2-dev
+cd arkhe-ui/src-tauri
+cargo test
+```
+
 ## Guardrails de Python (`arkhe-test/`, `tools/scripts/`)
 
 Workflow de CI: job `python-ruff` em `.github/workflows/lint-guardrails.yml`. A configuração do Ruff fica no `pyproject.toml` raiz (`[tool.ruff]` e `[tool.ruff.lint]`, mirando Python 3.10 em todo o repositório). Além da verificação completa em `arkhe-test/` e `tools/scripts/`, todo pull request executa Ruff com escopo de diff nas linhas modificadas de qualquer arquivo `.py` do repositório.
@@ -319,7 +333,26 @@ for program in governance_consensus policy_evaluation; do
 done
 ```
 
-### 7. Workspace Rust Raiz (`root-rust`)
+### 7. Testes Completos do Workspace `arkhe-monorepo` (`arkhe-monorepo-tests`)
+
+Workflow de CI: `.github/workflows/arkhe-monorepo-tests.yml` (`working-directory: arkhe-monorepo`). Executa todos os 56 crates ativos do workspace (mantendo `packages/arkhe-ia-dtn` e `packages/arkhe-core` excluídos conforme `arkhe-monorepo/Cargo.toml`).
+
+```bash
+cd arkhe-monorepo
+cargo test --workspace --no-fail-fast
+```
+
+### 8. Contratos Solidity `arkhe-allo` com Foundry (`arkhe-allo`)
+
+Workflow de CI: `.github/workflows/arkhe-allo-foundry.yml` (`working-directory: arkhe-allo`, `solc 0.8.24` configurado em `arkhe-allo/foundry.toml`).
+
+```bash
+cd arkhe-allo
+forge build
+forge test -vvv
+```
+
+### 9. Workspace Rust Raiz (`root-rust`)
 
 Workflow de CI: `.github/workflows/root-rust-tests.yml` (6 membros de workspace no `Cargo.toml` raiz).
 
@@ -327,7 +360,7 @@ Workflow de CI: `.github/workflows/root-rust-tests.yml` (6 membros de workspace 
 cargo test --workspace --no-fail-fast
 ```
 
-### 8. Suíte de Testes ARKHE (`arkhe-test`)
+### 10. Suíte de Testes ARKHE (`arkhe-test`)
 
 Workflow de CI: `.github/workflows/arkhe-test.yml` (`working-directory: arkhe-test`, configurado por `arkhe-test/pytest.ini`).
 
@@ -337,7 +370,7 @@ pip install pytest
 python -m pytest
 ```
 
-### 9. Testes Python Raiz (`root-python`)
+### 11. Testes Python Raiz (`root-python`)
 
 Workflow de CI: `.github/workflows/root-python-tests.yml` (dependências centrais de `pyproject.toml`).
 
@@ -346,20 +379,12 @@ Verificação rápida bloqueante em pull requests (`core-tests`):
 ```bash
 pip install "numpy>=1.24" "pyyaml>=6.0" pytest
 python -m pytest \
-  tests/test_arkhe_stack.py \
-  tests/test_cathedral_auto_canon.py \
-  tests/test_cathedral_universal_arch_1093.py \
-  tests/test_cathedral_windows.py \
-  tests/test_memory_hierarchy_cathedral.py \
-  tests/test_noetic_resonance.py \
-  tests/test_orchestrator_v5.py \
-  tests/test_orchestrator_v5_1.py \
-  tests/test_post_cathedral_internet.py \
-  tests/test_rsi_autonomous_1092.py \
-  tests/test_substrate_1077_goose_mcp.py \
-  tests/test_substrate_1078_antigravity_mcp.py \
-  tests/test_universal_mind.py \
-  tests/test_vector_theosis_1091_1.py
+  --ignore=tests/test_arkhe_rsi_jax.py \
+  --ignore=tests/test_cathedral_integration_full.py \
+  --ignore=tests/test_dkes_ntt.py \
+  --ignore=tests/test_plastic_zkagi_v5.py \
+  --ignore=tests/test_wormgraph_50.py \
+  --ignore=tests/test_zkagi_pipeline.py
 ```
 
 Verificação completa agendada / `main` (`optional-ml-tests`, em modo *fail-closed* em `push` para `main`, `schedule` noturno e `workflow_dispatch`; código de saída `5` indica que todos os testes da suíte foram pulados via `pytest.importorskip`):

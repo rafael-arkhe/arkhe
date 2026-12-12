@@ -39,23 +39,15 @@ jobs:
           python -m pip install --upgrade pip
           pip install "numpy>=1.24" "pyyaml>=6.0" pytest
 
-      - name: Run core pytest suites
+      - name: Run core pytest suites (auto-discovery via pyproject.toml)
         run: |
           python -m pytest \
-            tests/test_arkhe_stack.py \
-            tests/test_cathedral_auto_canon.py \
-            tests/test_cathedral_universal_arch_1093.py \
-            tests/test_cathedral_windows.py \
-            tests/test_memory_hierarchy_cathedral.py \
-            tests/test_noetic_resonance.py \
-            tests/test_orchestrator_v5.py \
-            tests/test_orchestrator_v5_1.py \
-            tests/test_post_cathedral_internet.py \
-            tests/test_rsi_autonomous_1092.py \
-            tests/test_substrate_1077_goose_mcp.py \
-            tests/test_substrate_1078_antigravity_mcp.py \
-            tests/test_universal_mind.py \
-            tests/test_vector_theosis_1091_1.py
+            --ignore=tests/test_arkhe_rsi_jax.py \
+            --ignore=tests/test_cathedral_integration_full.py \
+            --ignore=tests/test_dkes_ntt.py \
+            --ignore=tests/test_plastic_zkagi_v5.py \
+            --ignore=tests/test_wormgraph_50.py \
+            --ignore=tests/test_zkagi_pipeline.py
 
   optional-ml-tests:
     name: Optional ML suites (${{ matrix.suite }})
