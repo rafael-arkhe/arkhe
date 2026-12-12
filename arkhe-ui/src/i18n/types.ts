@@ -275,6 +275,11 @@ export interface MessageCatalog {
       readonly switchToOvb: string;
       readonly bundleCardTitle: string;
       readonly bundleFormatTag: string;
+      readonly emptyTitle: string;
+      readonly emptyHint: string;
+      readonly selectBundleButton: string;
+      readonly trySampleButton: string;
+      readonly sampleBadge: string;
       readonly dropHint: string;
       readonly receiptsUnit: string;
       readonly reverifyButton: string;
@@ -298,7 +303,11 @@ export interface MessageCatalog {
       readonly phaseRejected: string;
       readonly phaseAfirReceipts: (receiptCount: number) => string;
       readonly tamperTitle: string;
-      readonly tamperDescription: string;
+      readonly tamperCollapsedHint: string;
+      readonly tamperExpandedHint: string;
+      readonly tamperDescription: (receiptNumber: string) => string;
+      readonly tamperReceiptSelectLabel: string;
+      readonly tamperNoReceiptsNotice: string;
       readonly tamperReceiptLabel: (receiptNumber: string) => string;
       readonly tamperByteAltered: string;
       readonly tamperFailedError: string;

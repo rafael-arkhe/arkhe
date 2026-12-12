@@ -279,6 +279,12 @@ export const PT_BR: MessageCatalog = {
       switchToOvb: 'Voltar ao verificador .ovb',
       bundleCardTitle: 'Pacote de Verificação Offline (.ovb)',
       bundleFormatTag: 'formato v2 · execução local',
+      emptyTitle: 'Arraste um pacote .ovb aqui para verificar',
+      emptyHint:
+        'Selecione um arquivo .ovb local ou carregue o pacote de exemplo para testar a verificação offline.',
+      selectBundleButton: 'Selecionar arquivo .ovb',
+      trySampleButton: 'Testar pacote de exemplo',
+      sampleBadge: 'Pacote de exemplo',
       dropHint: 'Arraste outro arquivo .ovb para esta área ou use os controles ao lado',
       receiptsUnit: 'recibos',
       reverifyButton: 'Reverificar pacote',
@@ -304,8 +310,13 @@ export const PT_BR: MessageCatalog = {
       phaseRejected: 'rejeitado',
       phaseAfirReceipts: (receiptCount: number) => `8. Recibos AFiR (${receiptCount})`,
       tamperTitle: 'Teste de Adulteração',
-      tamperDescription:
-        'Injeta uma modificação determinística de 1 byte no conteúdo do recibo #04 em memória para demonstrar a detecção imediata de adulteração pelo verificador WASM.',
+      tamperCollapsedHint: 'Sandbox opcional · recolhido',
+      tamperExpandedHint: 'Sandbox opcional · expandido',
+      tamperDescription: (receiptNumber: string) =>
+        `Injeta uma modificação determinística de 1 byte no conteúdo do recibo #${receiptNumber} em memória para demonstrar a detecção imediata de adulteração pelo verificador WASM.`,
+      tamperReceiptSelectLabel: 'Recibo alvo',
+      tamperNoReceiptsNotice:
+        'Este pacote não contém recibos AFiR; a simulação de adulteração de 1 byte está desabilitada.',
       tamperReceiptLabel: (receiptNumber: string) => `recibo #${receiptNumber}`,
       tamperByteAltered: ' (1 byte alterado)',
       tamperFailedError: 'Não foi possível adulterar o recibo alvo neste pacote.',

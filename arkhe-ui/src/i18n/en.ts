@@ -277,7 +277,13 @@ export const EN: MessageCatalog = {
       switchToOvb: 'Back to .ovb verifier',
       bundleCardTitle: 'Offline Verification Bundle (.ovb)',
       bundleFormatTag: 'v2 format · local-first',
-      dropHint: 'Drag another .ovb file here or use the controls on the side',
+      emptyTitle: 'Drop an .ovb bundle here to verify',
+      emptyHint:
+        'Select a local .ovb file or load the sample bundle to inspect offline verification.',
+      selectBundleButton: 'Select .ovb file',
+      trySampleButton: 'Try sample bundle',
+      sampleBadge: 'Sample bundle',
+      dropHint: 'Drag another .ovb file here or upload your own',
       receiptsUnit: 'receipts',
       reverifyButton: 'Re-verify bundle',
       loadAnotherButton: 'Load another .ovb',
@@ -302,8 +308,13 @@ export const EN: MessageCatalog = {
       phaseRejected: 'rejected',
       phaseAfirReceipts: (receiptCount: number) => `8. AFiR Receipts (${receiptCount})`,
       tamperTitle: 'Tamper Test',
-      tamperDescription:
-        'Injects a deterministic 1-byte modification into receipt #04 in memory to demonstrate immediate tamper detection by the WASM verifier.',
+      tamperCollapsedHint: 'Optional sandbox · collapsed',
+      tamperExpandedHint: 'Optional sandbox · expanded',
+      tamperDescription: (receiptNumber: string) =>
+        `Injects a deterministic 1-byte modification into receipt #${receiptNumber} in memory to demonstrate immediate tamper detection by the WASM verifier.`,
+      tamperReceiptSelectLabel: 'Target receipt',
+      tamperNoReceiptsNotice:
+        'This bundle contains no AFiR receipts, so 1-byte receipt tamper simulation is disabled.',
       tamperReceiptLabel: (receiptNumber: string) => `receipt #${receiptNumber}`,
       tamperByteAltered: ' (1 byte modified)',
       tamperFailedError: 'Could not tamper with the target receipt in this bundle.',
