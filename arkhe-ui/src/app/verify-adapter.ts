@@ -57,6 +57,7 @@ export {
   VerifyWorkerError,
   type VerifyWorkerErrorCode,
 } from './verify-protocol';
+export type { WorkerLike } from './verify-worker-supervisor';
 export {
   type BatchItemOutcome,
   type BatchRunOptions,

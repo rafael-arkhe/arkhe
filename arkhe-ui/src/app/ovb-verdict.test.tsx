@@ -164,7 +164,6 @@ describe('OVB unified verdicts, technical details disclosure, and metadata diges
           report={report}
           bundleName="demo.ovb"
           verifying={false}
-          isTampered={false}
           tamperedReceiptIndex={null}
           disabled={false}
           catalog={EN}
@@ -187,7 +186,6 @@ describe('OVB unified verdicts, technical details disclosure, and metadata diges
         report={report}
         bundleName="demo.ovb"
         verifying={false}
-        isTampered={true}
         tamperedReceiptIndex={3}
         disabled={false}
         catalog={EN}

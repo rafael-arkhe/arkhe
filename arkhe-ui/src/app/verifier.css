@@ -1851,24 +1851,10 @@
   white-space: nowrap;
 }
 
-.ovb-history-table th:first-child,
-.ovb-history-table td:first-child {
-  padding-left: 1.5rem;
-}
-
-.ovb-history-table th:last-child,
-.ovb-history-table td:last-child {
-  padding-right: 1.5rem;
-}
-
 .ovb-history-table td {
   padding: 0.75rem 1rem;
   vertical-align: middle;
   border-bottom: 1px solid var(--border-default);
-}
-
-.ovb-history-table tbody tr:last-child td {
-  border-bottom: 0;
 }
 
 .ovb-history-row {
@@ -1951,23 +1937,8 @@
     border-color 150ms ease;
 }
 
-.ovb-row-action:hover:not(:disabled) {
-  color: var(--text-primary);
-  background-color: var(--control-strong);
-}
-
 .ovb-row-action--primary {
   color: var(--brand);
-}
-
-.ovb-row-action--primary:hover:not(:disabled) {
-  color: var(--brand-strong);
-  background-color: var(--control-strong);
-}
-
-.ovb-row-action--danger:hover:not(:disabled) {
-  color: var(--status-error-fg);
-  background-color: var(--status-error-bg);
 }
 
 .ovb-row-action:disabled {
@@ -1978,6 +1949,21 @@
 .ovb-row-action:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
+}
+
+.ovb-row-action:hover:not(:disabled) {
+  color: var(--text-primary);
+  background-color: var(--control-strong);
+}
+
+.ovb-row-action--primary:hover:not(:disabled) {
+  color: var(--brand-strong);
+  background-color: var(--control-strong);
+}
+
+.ovb-row-action--danger:hover:not(:disabled) {
+  color: var(--status-error-fg);
+  background-color: var(--status-error-bg);
 }
 
 /* ----------------------------------------------------------------- resultado */
@@ -2204,10 +2190,6 @@
     box-shadow 150ms ease;
 }
 
-.ovb-tabs__item:hover:not(:disabled) {
-  color: var(--text-primary);
-}
-
 .ovb-tabs__item--active {
   background-color: var(--bg-surface, #ffffff);
   color: var(--text-primary);
@@ -2224,6 +2206,10 @@
 .ovb-tabs__item:disabled {
   opacity: 0.5;
   cursor: not-allowed;
+}
+
+.ovb-tabs__item:hover:not(:disabled) {
+  color: var(--text-primary);
 }
 
 /* ------------------------------------------- barra inline recolhível de Trust Root */
@@ -2313,10 +2299,10 @@
     color 150ms ease;
 }
 
-.app-trust-root__action-btn:hover:not(:disabled),
-.app-trust-root__toggle-btn:hover:not(:disabled) {
-  background-color: var(--bg-subtle, #f1f5f9);
-  border-color: var(--border-strong, var(--border-default));
+.app-trust-root__toggle-btn {
+  border-color: transparent;
+  background-color: transparent;
+  color: var(--text-secondary);
 }
 
 .app-trust-root__action-btn:focus-visible,
@@ -2330,10 +2316,10 @@
   cursor: not-allowed;
 }
 
-.app-trust-root__toggle-btn {
-  border-color: transparent;
-  background-color: transparent;
-  color: var(--text-secondary);
+.app-trust-root__action-btn:hover:not(:disabled),
+.app-trust-root__toggle-btn:hover:not(:disabled) {
+  background-color: var(--bg-subtle, #f1f5f9);
+  border-color: var(--border-strong, var(--border-default));
 }
 
 .app-trust-root__body {
@@ -2870,13 +2856,21 @@
 }
 
 .ovb-table th:first-child,
-.ovb-table td:first-child {
+.ovb-table td:first-child,
+.ovb-history-table th:first-child,
+.ovb-history-table td:first-child {
   padding-left: 1.5rem;
 }
 
 .ovb-table th:last-child,
-.ovb-table td:last-child {
+.ovb-table td:last-child,
+.ovb-history-table th:last-child,
+.ovb-history-table td:last-child {
   padding-right: 1.5rem;
+}
+
+.ovb-history-table tbody tr:last-child td {
+  border-bottom: 0;
 }
 
 .ovb-table__row {

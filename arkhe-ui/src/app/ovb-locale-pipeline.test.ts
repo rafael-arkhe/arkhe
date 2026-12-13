@@ -3,7 +3,7 @@ import { EN } from '../i18n/en';
 import { PT_BR } from '../i18n/pt-BR';
 import { PT_PT } from '../i18n/pt-PT';
 import { formatOvbVerdict } from './ovb-verdict';
-import type { WorkerRequest, WorkerResponse } from './verify-protocol';
+import type { VerifyWorkerRequest, VerifyWorkerResponse } from './verify-protocol';
 import { createWorkerVerifyApi as createPoolWorkerVerifyApi } from './verify-worker-pool';
 import {
   createWorkerVerifyApi as createSupervisedWorkerVerifyApi,
@@ -11,19 +11,24 @@ import {
 } from './verify-worker-supervisor';
 
 function createFakeWorker() {
-  const posted: WorkerRequest[] = [];
-  let messageListener: ((ev: MessageEvent<WorkerResponse>) => void) | null = null;
+  const posted: VerifyWorkerRequest[] = [];
+  let messageListener: ((ev: MessageEvent<VerifyWorkerResponse>) => void) | null = null;
 
   const worker: WorkerLike = {
-    postMessage(message: WorkerRequest) {
-      posted.push(message);
+    postMessage(message: unknown) {
+      posted.push(message as VerifyWorkerRequest);
     },
-    addEventListener(type: string, listener: EventListenerOrEventListenerObject) {
-      if (type === 'message' && typeof listener === 'function') {
-        messageListener = listener as (ev: MessageEvent<WorkerResponse>) => void;
+    addEventListener(
+      type: 'message' | 'error' | 'messageerror',
+      listener:
+        | ((event: MessageEvent<VerifyWorkerResponse>) => void)
+        | ((event: ErrorEvent) => void),
+    ) {
+      if (type === 'message') {
+        messageListener = listener as (ev: MessageEvent<VerifyWorkerResponse>) => void;
       }
     },
-    removeEventListener(type: string) {
+    removeEventListener(type: 'message' | 'error' | 'messageerror') {
       if (type === 'message') {
         messageListener = null;
       }
@@ -36,8 +41,8 @@ function createFakeWorker() {
   return {
     worker,
     posted,
-    emit(data: WorkerResponse) {
-      messageListener?.({ data } as MessageEvent<WorkerResponse>);
+    emit(data: VerifyWorkerResponse) {
+      messageListener?.({ data } as MessageEvent<VerifyWorkerResponse>);
     },
   };
 }

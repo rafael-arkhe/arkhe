@@ -452,6 +452,8 @@ export const EN: MessageCatalog = {
       resultsTitle: 'Verification Result',
       reportLocaleLabel: (locale: string) => `Report locale: ${locale}`,
       verifyingLabel: 'Verifying bundle locally…',
+      cancelButton: 'Cancel',
+      configureTrustRootButton: 'Configure trust root',
       retryButton: 'Retry',
       restartVerifierButton: 'Restart verifier',
       dismissErrorButton: 'Dismiss',

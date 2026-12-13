@@ -579,12 +579,13 @@ describe('FileDropzone', () => {
         )}
       />,
     );
-    const zone = container.querySelector('[data-slot="file-dropzone"]')!;
-    const actionsSlot = container.querySelector('[data-slot="file-dropzone-actions"]')!;
-    const uploadBtn = container.querySelector<HTMLButtonElement>(
-      '[data-testid="dropzone-upload"]',
-    )!;
-    const input = container.querySelector<HTMLInputElement>('[data-slot="file-dropzone-input"]')!;
+    const zone = container.querySelector('[data-slot="file-dropzone"]');
+    const actionsSlot = container.querySelector('[data-slot="file-dropzone-actions"]');
+    const uploadBtn = container.querySelector<HTMLButtonElement>('[data-testid="dropzone-upload"]');
+    const input = container.querySelector<HTMLInputElement>('[data-slot="file-dropzone-input"]');
+    if (!zone || !actionsSlot || !uploadBtn || !input) {
+      throw new Error('Expected FileDropzone elements to be rendered');
+    }
     const clickSpy = vi.spyOn(input, 'click');
 
     expect(container.querySelector('[data-testid="dropzone-label"]')?.textContent).toBe(
