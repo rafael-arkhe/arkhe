@@ -165,21 +165,20 @@ cd arkhe-ui/src-tauri
 cargo test
 ```
 
-## Guardrails de Python (`arkhe-test/`, `tools/scripts/`, `tests/`, `lib/`, `*.py`)
+## Guardrails de Python (Ruff em toda a árvore)
 
-Workflow de CI: job `python-ruff` em `.github/workflows/lint-guardrails.yml`. A configuração do Ruff fica no `pyproject.toml` raiz (`[tool.ruff]` e `[tool.ruff.lint]`, mirando Python 3.10), com adesão faseada por diretórios (Onda 0: `arkhe-test/`, `tools/scripts/`; Onda 1: `tests/`, `lib/`, `*.py`; ondas futuras rastreadas em `extend-exclude` no `pyproject.toml`). Além da verificação completa na Onda 0 e na Onda 1, todo pull request executa Ruff com escopo de diff nas linhas modificadas de qualquer arquivo `.py` do repositório.
+Workflow de CI: job `python-ruff` em `.github/workflows/lint-guardrails.yml`. A configuração do Ruff fica no `pyproject.toml` raiz (`[tool.ruff]` e `[tool.ruff.lint]`, mirando Python 3.10) e cobre toda a árvore do repositório sem filtros de diretório ou scripts com escopo de diff.
 
 ```bash
 pip install ruff==0.17.6
-ruff check arkhe-test tools/scripts tests lib *.py
-ruff format --check arkhe-test tools/scripts tests lib *.py
-python3 tools/scripts/ruff_diff_check.py --base origin/main --head HEAD
+ruff check .
+ruff format --check .
 ```
 
-Para formatar automaticamente os arquivos Python no escopo:
+Para formatar automaticamente os arquivos Python do repositório:
 
 ```bash
-ruff format arkhe-test tools/scripts tests lib *.py
+ruff format .
 ```
 
 ## Auditoria de Namespace de Invariantes (`arkhe-monorepo`)

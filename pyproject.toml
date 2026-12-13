@@ -29,25 +29,6 @@ filterwarnings = ["ignore"]
 [tool.ruff]
 target-version = "py310"
 line-length = 100
-include = [
-    # Baseline (Wave 0)
-    "arkhe-test/**/*.py",
-    "tools/scripts/**/*.py",
-    # Wave 1: root tests, shared library, and root scripts
-    "tests/**/*.py",
-    "lib/**/*.py",
-    "*.py",
-]
-# Tracked future onboarding waves and isolated pre-existing syntax-error files:
-extend-exclude = [
-    # Pre-existing syntax-error / malformed notebook files outside typing migration scope
-    "arkhe-monorepo/arkhe_rf/notebooks/02_starlink_hunt_enhanced.ipynb",
-    "arkhe-monorepo/arkhe_rf/notebooks/03_schumann_multimodal.ipynb",
-    "arkhe-monorepo/arkhe_rf/notebooks/04_quantum_parallel.ipynb",
-    "arkhe-monorepo/persistence_analyzer_generic.py",
-    # Tracked future onboarding wave
-    "arkhe-soc-rtl",
-]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "W", "UP"]
