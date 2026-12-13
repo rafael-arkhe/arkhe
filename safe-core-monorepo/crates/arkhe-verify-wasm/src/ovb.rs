@@ -2446,8 +2446,8 @@ mod tests {
         assert_eq!(report.verdict_kind, OvbVerdictKind::Verified);
         assert_eq!(report.passed_phases, 10);
         assert_eq!(report.total_phases, 10);
-        assert_eq!(report.passed_checks, 44);
-        assert_eq!(report.total_checks, 44);
+        assert_eq!(report.passed_checks, 45);
+        assert_eq!(report.total_checks, 45);
         assert_eq!(report.phases[4].label, "5. Integridade de arquivos");
         let expected_labels = [
             ("zip_parse", "1. Leitura do arquivo ZIP"),
