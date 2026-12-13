@@ -54,7 +54,7 @@ export function TrustRootsView({ verifyApi }: TrustRootsViewProps) {
     validation && !validation.ok
       ? validation.error === 'empty'
         ? catalog.app.desktop.trustRootUi.emptyError
-        : catalog.app.desktop.trustRootUi.invalidError(validation.detail)
+        : catalog.app.desktop.trustRootUi.invalidError(validation.error ?? '')
       : null;
 
   return (
@@ -65,7 +65,7 @@ export function TrustRootsView({ verifyApi }: TrustRootsViewProps) {
         <div className="ovb-card__header">
           <h2 className="ovb-card__title">{catalog.app.attestationForm.trustRootLabel}</h2>
           <span className="ovb-pill ovb-pill--brand">
-            {activeProfile.builtIn ? catalog.trustRoots.picker.builtInGroup : activeProfile.name}
+            {activeProfile.readonly ? catalog.trustRoots.picker.builtInBadge : activeProfile.name}
           </span>
         </div>
 
@@ -80,7 +80,7 @@ export function TrustRootsView({ verifyApi }: TrustRootsViewProps) {
           onChange={(event) => {
             const nextValue = event.target.value;
             setDraftJson(nextValue);
-            if (!activeProfile.builtIn) {
+            if (!activeProfile.readonly) {
               updateProfileJson(activeProfile.id, nextValue);
             }
           }}

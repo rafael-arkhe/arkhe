@@ -21,9 +21,10 @@ import re
 import shutil
 import subprocess
 import sys
-from dataclasses import dataclass, field
+from collections.abc import Iterable
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Iterable, Optional
+from typing import Any
 
 # ---------------------------------------------------------------------------
 # Severity ranking and rule vocabulary
@@ -94,7 +95,7 @@ class Finding:
     rule_id: str
     severity: str
     target: str
-    line: Optional[int] = None
+    line: int | None = None
     description: str = ""
     evidence: str = ""
     source: str = "static"
@@ -238,7 +239,7 @@ class BoundaryOrchestrator:
 
     def __init__(
         self,
-        explorers: Optional[Iterable[str]] = None,
+        explorers: Iterable[str] | None = None,
         max_workers: int = 1,
         timeout: int = 900,
     ) -> None:
@@ -300,7 +301,7 @@ class BoundaryOrchestrator:
 
 
 def dedupe_and_rank(findings: Iterable[Finding]) -> list[Finding]:
-    seen: dict[tuple[str, str, Optional[int], str], Finding] = {}
+    seen: dict[tuple[str, str, int | None, str], Finding] = {}
     for f in findings:
         key = (f.rule_id, f.target, f.line, f.description)
         prev = seen.get(key)
@@ -358,7 +359,7 @@ DEFAULT_SECURITY_SPECS: dict[str, dict[str, Any]] = {
 }
 
 
-def load_spec(spec_path: Optional[Path]) -> dict[str, Any]:
+def load_spec(spec_path: Path | None) -> dict[str, Any]:
     if spec_path is not None and spec_path.exists():
         return json.loads(spec_path.read_text(encoding="utf-8"))
     return dict(DEFAULT_SECURITY_SPECS["ERC-20-NoInflation"])
@@ -369,7 +370,7 @@ def load_spec(spec_path: Optional[Path]) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
-def main(argv: Optional[list[str]] = None) -> int:
+def main(argv: list[str] | None = None) -> int:
     import argparse
 
     ap = argparse.ArgumentParser(

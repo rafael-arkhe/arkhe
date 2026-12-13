@@ -26,7 +26,7 @@ export function useWasmVerifier(): {
   useEffect(() => {
     let cancelled = false;
     let activeApi: VerifyApi | null = null;
-    loadVerify().then(
+    loadVerify({ mode: 'ephemeral' }).then(
       (api) => {
         if (cancelled) {
           api.dispose?.();

@@ -16,7 +16,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-from typing import Dict, List
 
 import numpy as np
 
@@ -46,8 +45,9 @@ def _worker_impl(task) -> np.ndarray:
     return null_pd_samples(rng, sQ, sU, I, mu_eff, chunk)
 
 
-def energy_binned_pd(data_dir: str, pi_lo: int = 96, pi_hi: int = 287,
-                     bin_width_pi: int = 24) -> Dict[str, object]:
+def energy_binned_pd(
+    data_dir: str, pi_lo: int = 96, pi_hi: int = 287, bin_width_pi: int = 24
+) -> dict[str, object]:
     """Binned PD(E) profile used for the M1 and Bayesian model comparison."""
     edges = list(range(pi_lo, pi_hi + bin_width_pi, bin_width_pi))
     E, PD, E_lo, E_hi, PDerr, n = [], [], [], [], [], []
@@ -64,8 +64,9 @@ def energy_binned_pd(data_dir: str, pi_lo: int = 96, pi_hi: int = 287,
     return {"E": E, "E_lo": E_lo, "E_hi": E_hi, "PD": PD, "PD_err": PDerr, "n_src": n}
 
 
-def run_null_test(data_dir: str, n_sims: int = 1000, seed: int = 260115452,
-                  pi_lo: int = 96, pi_hi: int = 287) -> Dict[str, object]:
+def run_null_test(
+    data_dir: str, n_sims: int = 1000, seed: int = 260115452, pi_lo: int = 96, pi_hi: int = 287
+) -> dict[str, object]:
     """Run the null hypothesis test against the observed Stokes extraction."""
     obs = extract_stokes(data_dir, pi_lo=pi_lo, pi_hi=pi_hi)
     I = obs["I"]

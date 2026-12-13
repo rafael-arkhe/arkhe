@@ -18,8 +18,9 @@ Não é um simulador MHD completo; fornece estimativas escalares coerentes com
 ordens de grandeza plausíveis para fins de integração/orquestração.
 """
 
+from typing import Optional
+
 import numpy as np
-from typing import Dict, Optional
 
 
 class PlasmaRailgunSimulator:
@@ -34,9 +35,13 @@ class PlasmaRailgunSimulator:
         self.mass = plasma_mass_kg
         self.shots: list = []
 
-    def fire_shot(self, voltage: float = 10e3, capacitance: float = 100e-6,
-                  mass: Optional[float] = None,
-                  record: bool = True) -> Dict:
+    def fire_shot(
+        self,
+        voltage: float = 10e3,
+        capacitance: float = 100e-6,
+        mass: Optional[float] = None,
+        record: bool = True,
+    ) -> dict:
         """Dispara um shot e retorna métricas físicas."""
         m = mass if mass is not None else self.mass
         V = voltage

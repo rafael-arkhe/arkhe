@@ -5,14 +5,14 @@ import sys
 import time
 from dataclasses import dataclass, field
 from enum import Enum, auto
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 # ========================================================================
 # GLOBAL TEST INFRASTRUCTURE
 # ========================================================================
 TESTS_PASSED = 0
 TESTS_FAILED = 0
-TEST_RESULTS: List[tuple] = []
+TEST_RESULTS: list[tuple] = []
 
 
 def test(name: str):
@@ -68,7 +68,7 @@ class PhiCMetric:
     phi_c: float
     timestamp: int
     energy_cost: float = 0.0
-    principle_compliance: Dict[str, bool] = field(default_factory=dict)
+    principle_compliance: dict[str, bool] = field(default_factory=dict)
 
 
 @dataclass
@@ -132,8 +132,8 @@ class FederatedPhiCOptimizer:
         self._uploaded = []
 
     def collect_and_noisify_patterns(
-        self, patterns: List[PhiCPattern], epsilon: float = 1.0, delta: float = 1e-5
-    ) -> List[PhiCPattern]:
+        self, patterns: list[PhiCPattern], epsilon: float = 1.0, delta: float = 1e-5
+    ) -> list[PhiCPattern]:
         if self.privacy_budget_remaining < epsilon:
             return []
         self.privacy_budget_remaining -= epsilon
@@ -155,20 +155,20 @@ class FederatedPhiCOptimizer:
             )
         return noisified
 
-    def upload_to_federated_aggregator(self, patterns: List[PhiCPattern]) -> bool:
+    def upload_to_federated_aggregator(self, patterns: list[PhiCPattern]) -> bool:
         if not patterns:
             return False
         self._uploaded.extend(patterns)
         return True
 
-    def apply_global_optimization_rules(self, rules: List[OptimizationRule]) -> int:
+    def apply_global_optimization_rules(self, rules: list[OptimizationRule]) -> int:
         applied = 0
         for r in rules:
             if r.has_formal_spec and r.expected_phi_c_delta <= 0.05:
                 applied += 1
         return applied
 
-    def get_privacy_report(self) -> Dict[str, Any]:
+    def get_privacy_report(self) -> dict[str, Any]:
         return {
             "privacy_budget_remaining": self.privacy_budget_remaining,
             "collections": self._collection_count,
@@ -193,9 +193,9 @@ class PhiCDashboard:
     }
 
     def __init__(self):
-        self.metrics: List[PhiCMetric] = []
-        self.alerts: List[DashboardAlert] = []
-        self._history: Dict[str, List[PhiCMetric]] = {}
+        self.metrics: list[PhiCMetric] = []
+        self.alerts: list[DashboardAlert] = []
+        self._history: dict[str, list[PhiCMetric]] = {}
         self._alert_counter = 0
 
     def collect_metric(self, component: str, phi_c: float, energy_cost: float = 0.0) -> PhiCMetric:
@@ -243,21 +243,21 @@ class PhiCDashboard:
                 )
             )
 
-    def collect_component_metrics(self, components: List[str]) -> List[PhiCMetric]:
+    def collect_component_metrics(self, components: list[str]) -> list[PhiCMetric]:
         return [self.collect_metric(c, 0.90 + random.random() * 0.08) for c in components]
 
-    def get_historical_trends(self, component: str) -> Dict[str, Any]:
+    def get_historical_trends(self, component: str) -> dict[str, Any]:
         data = self._history.get(component, [])
         return {"data_points": len(data), "component": component}
 
-    def get_compliance_heatmap(self) -> Dict[str, Any]:
+    def get_compliance_heatmap(self) -> dict[str, Any]:
         return {"components": len(set(m.component for m in self.metrics))}
 
-    def get_energy_budget_report(self) -> Dict[str, Any]:
+    def get_energy_budget_report(self) -> dict[str, Any]:
         total = sum(m.energy_cost for m in self.metrics)
         return {"total_energy": total, "metrics_count": len(self.metrics)}
 
-    def export_audit_report(self) -> Dict[str, Any]:
+    def export_audit_report(self) -> dict[str, Any]:
         payload = json.dumps(
             {
                 "metrics": len(self.metrics),
@@ -273,7 +273,7 @@ class PhiCDashboard:
             "metrics_count": len(self.metrics),
         }
 
-    def get_dashboard_summary(self) -> Dict[str, Any]:
+    def get_dashboard_summary(self) -> dict[str, Any]:
         components = set(m.component for m in self.metrics)
         return {
             "total_metrics": len(self.metrics),
@@ -292,10 +292,10 @@ class MobileAutoHealer:
     FEDERATED_CONSENSUS_THRESHOLD = 2
 
     def __init__(self):
-        self.violations: List[ConstitutionalViolation] = []
-        self.fixes_applied: List[CorrectionFix] = []
-        self.fixes_propagated: List[CorrectionFix] = []
-        self._fix_attempts: Dict[str, int] = {}
+        self.violations: list[ConstitutionalViolation] = []
+        self.fixes_applied: list[CorrectionFix] = []
+        self.fixes_propagated: list[CorrectionFix] = []
+        self._fix_attempts: dict[str, int] = {}
 
     def detect_violation(
         self, principle: ViolationType, component: str, current_phi_c: float
@@ -304,7 +304,7 @@ class MobileAutoHealer:
         self.violations.append(v)
         return v
 
-    def generate_candidate_fixes(self, violation: ConstitutionalViolation) -> List[CorrectionFix]:
+    def generate_candidate_fixes(self, violation: ConstitutionalViolation) -> list[CorrectionFix]:
         fixes = []
         if violation.principle == ViolationType.P1_MISSING_SPEC:
             fixes.append(
@@ -345,8 +345,8 @@ class MobileAutoHealer:
         return fixes
 
     def evaluate_fixes(
-        self, fixes: List[CorrectionFix], violation: ConstitutionalViolation
-    ) -> Optional[CorrectionFix]:
+        self, fixes: list[CorrectionFix], violation: ConstitutionalViolation
+    ) -> CorrectionFix | None:
         if not fixes:
             return None
         return max(fixes, key=lambda f: f.expected_phi_c_delta)
@@ -376,14 +376,14 @@ class MobileAutoHealer:
         result = self.apply_fix_with_rollback(best, violation, current_phi_c)
         return result.applied and result.improved
 
-    def get_healing_report(self) -> Dict[str, Any]:
+    def get_healing_report(self) -> dict[str, Any]:
         return {
             "total_violations": len(self.violations),
             "fixes_applied": len(self.fixes_applied),
             "fixes_propagated": len(self.fixes_propagated),
         }
 
-    def _get_violation_breakdown(self) -> Dict[str, int]:
+    def _get_violation_breakdown(self) -> dict[str, int]:
         breakdown = {}
         for v in self.violations:
             name = v.principle.name

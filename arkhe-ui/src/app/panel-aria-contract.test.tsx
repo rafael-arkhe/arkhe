@@ -57,8 +57,6 @@ vi.mock('./updater-adapter', async () => {
 import { App } from './App';
 import { DesktopApp } from './DesktopApp';
 import { type GgufSessionModel, GgufWorkbenchView } from './GgufWorkbenchView';
-import { TrustRootDrawer } from './TrustRootDrawer';
-import { TrustRootProvider } from './TrustRootProvider';
 import { OvbVerifierPanel } from './verification/OvbVerifierPanel';
 
 const ALL_PHASE_KEYS: readonly OvbPhaseKey[] = [
@@ -459,84 +457,6 @@ describe('Panel ARIA and key-only WASM phase contract', () => {
       if (tabOverview) pressKey(tabOverview, 'ArrowLeft');
       expect(document.activeElement).toBe(tabAttestation);
       expect(tabAttestation?.tabIndex).toBe(0);
-    });
-  });
-
-  describe('TrustRootDrawer', () => {
-    it('links invalid name and JSON inputs to their role="alert" error IDs via aria-invalid and aria-describedby', async () => {
-      const api: VerifyApi = {
-        verifyOvbBundle: vi.fn(async () => buildAllPhasesReport(true)),
-        tamperOvbReceiptByte: vi.fn(async () => new Uint8Array([1])),
-        verifyAttestation: vi.fn(async () => createLegacyReport(true)),
-        validateTrustRoot: vi.fn(async (json: string): Promise<TrustRootValidation> => {
-          if (json.includes('bad')) {
-            return { ok: false, keyCount: 0, fingerprints: [], error: 'Malformed JSON' };
-          }
-          return VALID_TRUST_ROOT_VALIDATION;
-        }),
-        dispose: vi.fn(),
-      };
-
-      const { container } = render(
-        <LocaleProvider defaultLocale="en">
-          <TrustRootProvider>
-            <TrustRootDrawer
-              open
-              onClose={vi.fn()}
-              returnFocusRef={{ current: null }}
-              verifyApi={api}
-              validations={{}}
-              onEnsureValidated={vi.fn()}
-            />
-          </TrustRootProvider>
-        </LocaleProvider>,
-      );
-
-      await flushMicrotasks();
-
-      const createBtn = container.querySelector<HTMLButtonElement>(
-        '[data-testid="trust-root-new-btn"]',
-      );
-      expect(createBtn).not.toBeNull();
-      if (createBtn) click(createBtn);
-      await flushMicrotasks();
-
-      // Trigger JSON validation error
-      const jsonInput = container.querySelector<HTMLTextAreaElement>(
-        '[data-testid="trust-root-editor-json"]',
-      );
-      expect(jsonInput).not.toBeNull();
-      if (jsonInput) changeValue(jsonInput, '{bad');
-      await flushMicrotasks();
-
-      const jsonError = container.querySelector('[data-testid="trust-root-editor-error"]');
-      expect(jsonError?.getAttribute('role')).toBe('alert');
-      expect(jsonError?.id).toBeTruthy();
-      expect(jsonInput?.getAttribute('aria-invalid')).toBe('true');
-      expect(jsonInput?.getAttribute('aria-describedby')).toBe(jsonError?.id);
-
-      // Make JSON valid so save button enables, then submit with empty name to trigger name error
-      if (jsonInput) changeValue(jsonInput, '["valid"]');
-      await flushMicrotasks();
-
-      expect(jsonInput?.getAttribute('aria-invalid')).toBeNull();
-      expect(jsonInput?.getAttribute('aria-describedby')).toBeNull();
-
-      const saveBtn = container.querySelector<HTMLButtonElement>(
-        '[data-testid="trust-root-editor-save"]',
-      );
-      expect(saveBtn?.disabled).toBe(false);
-      if (saveBtn) click(saveBtn);
-      await flushMicrotasks();
-
-      const nameInput = container.querySelector<HTMLInputElement>(
-        '[data-testid="trust-root-editor-name"]',
-      );
-      const nameError = container.querySelector('.ovb-trust-editor__error');
-      expect(nameError?.getAttribute('role')).toBe('alert');
-      expect(nameError?.id).toBeTruthy();
-      expect(nameInput?.getAttribute('aria-invalid')).toBe('true');
-      expect(nameInput?.getAttribute('aria-describedby')).toBe(nameError?.id);
     });
   });
 

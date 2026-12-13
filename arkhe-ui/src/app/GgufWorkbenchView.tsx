@@ -53,7 +53,18 @@ import {
   verifyModelAttestation,
 } from './gguf-adapter';
 import { parseIntakeFiles } from './intake-parser';
-import { copyTextToClipboard } from './ovb-report-export';
+
+async function copyTextToClipboard(text: string): Promise<boolean> {
+  if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) {
+    return false;
+  }
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 const STREAMING_THRESHOLD_BYTES = 256 * 1024 * 1024;
 const COPY_FEEDBACK_MS = 1600;
@@ -155,37 +166,9 @@ export function GgufWorkbenchView({
 
   const mountedRef = useRef(true);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const tabRefs = useRef<Record<DetailTab, HTMLButtonElement | null>>({
-    overview: null,
-    metadata: null,
-    attestation: null,
-  });
-  const tabIdPrefix = useId();
   const searchInputId = useId();
   const attestationInputId = useId();
   const trustRootInputId = useId();
-
-  const handleTabKeyDown = useCallback(
-    (event: KeyboardEvent<HTMLButtonElement>, tab: DetailTab) => {
-      const idx = DETAIL_TABS.indexOf(tab);
-      let nextTab: DetailTab | null = null;
-      if (event.key === 'ArrowRight') {
-        nextTab = DETAIL_TABS[(idx + 1) % DETAIL_TABS.length] ?? null;
-      } else if (event.key === 'ArrowLeft') {
-        nextTab = DETAIL_TABS[(idx - 1 + DETAIL_TABS.length) % DETAIL_TABS.length] ?? null;
-      } else if (event.key === 'Home') {
-        nextTab = DETAIL_TABS[0] ?? null;
-      } else if (event.key === 'End') {
-        nextTab = DETAIL_TABS[DETAIL_TABS.length - 1] ?? null;
-      }
-      if (nextTab !== null) {
-        event.preventDefault();
-        setActiveTab(nextTab);
-        tabRefs.current[nextTab]?.focus();
-      }
-    },
-    [],
-  );
 
   useEffect(() => {
     mountedRef.current = true;

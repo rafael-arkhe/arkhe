@@ -3,7 +3,6 @@ import { act } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { click, render as renderBase } from '../../test/render';
 import { LocaleProvider } from '../i18n';
-import { PT_BR } from '../i18n/pt-BR';
 import { OvbVerifierPanel } from './verification/OvbVerifierPanel';
 import type { VerifyApi } from './verify-adapter';
 
@@ -185,7 +184,7 @@ describe('App OVB accessibility remediation', () => {
   });
 });
 
-describe('Targeted focus attributes for OVB verifier and audit console', () => {
+describe('Targeted focus attributes for OVB verifier', () => {
   it('excludes the hidden file input in OvbVerifierPanel from the keyboard tab order', async () => {
     const { container } = render(<OvbVerifierPanel wasm={{ kind: 'ready', api: mockVerifyApi }} />);
     await flushMicrotasks();

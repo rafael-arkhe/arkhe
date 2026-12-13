@@ -9,8 +9,6 @@ Cross-links: 1 (CHAOS), 10 (Número), 11 (Conjunto), 15 (Categoria),
 
 from __future__ import annotations
 
-from typing import List, Optional
-
 import numpy as np
 
 
@@ -29,8 +27,8 @@ class PolynomialArkhe:
     def __init__(
         self,
         adjacency_matrix: np.ndarray,
-        substrate_ids: List[int],
-        cross_link_weights: Optional[dict[tuple[int, int], float]] = None,
+        substrate_ids: list[int],
+        cross_link_weights: dict[tuple[int, int], float] | None = None,
     ) -> None:
         """
         Initialize the Polynomial Arkhe.
