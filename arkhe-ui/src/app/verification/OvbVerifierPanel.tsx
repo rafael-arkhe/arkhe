@@ -324,6 +324,7 @@ export function OvbVerifierPanel({ wasm, trustRootJson, onAnnounceResult }: OvbV
         disabled={wasm.kind !== 'ready'}
         tamperedReceiptIndex={tamperedReceiptIndex}
         catalog={catalog}
+        suppressVerdictLiveRegion={hasLiveAnnouncer || Boolean(onAnnounceResult)}
         onSimulateTamper={onSimulateTamper}
         onRestoreOriginal={onReverifyBundle}
       />

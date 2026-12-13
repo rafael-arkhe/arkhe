@@ -700,6 +700,7 @@ mod tests {
         let (pk, _) = crate::pqc::deterministic_mldsa65_keypair(4242);
         let trust_root_json = format!("[\"{}\"]", encode_hex(&pk));
 
+        #[allow(deprecated)]
         let unanchored: serde_json::Value =
             serde_json::from_str(&verify_ovb_bundle(&bundle)).expect("JSON válido");
         assert_eq!(unanchored["ok"], false);

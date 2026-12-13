@@ -79,7 +79,7 @@ function toCliPhase(phase: OvbPhaseReport): CliOvbPhaseReport {
     ok: phase.ok,
     passed_checks: phase.passedChecks,
     total_checks: phase.totalChecks,
-    checks: phase.checks.map(toCliCheck),
+    checks: (phase.checks ?? []).map(toCliCheck),
     error: phase.error,
   };
 }
@@ -121,9 +121,9 @@ export function toCliOvbReport(report: OvbVerificationReport): CliOvbVerificatio
     total_phases: report.totalPhases,
     passed_checks: report.passedChecks,
     total_checks: report.totalChecks,
-    phases: report.phases.map(toCliPhase),
+    phases: (report.phases ?? []).map(toCliPhase),
     metadata: toCliMetadata(report.metadata),
-    receipts: report.receipts.map(toCliReceipt),
+    receipts: (report.receipts ?? []).map(toCliReceipt),
     error: report.error,
   };
 }
@@ -206,7 +206,7 @@ function resolveReceiptUriForCheck(
   fallbackUri: string,
 ): string {
   const haystack = `${check.id} ${check.label} ${check.detail ?? ''}`.toLowerCase();
-  for (const receipt of report.receipts) {
+  for (const receipt of report.receipts ?? []) {
     if (
       (receipt.path && haystack.includes(receipt.path.toLowerCase())) ||
       (receipt.receiptId && haystack.includes(receipt.receiptId.toLowerCase()))
@@ -226,8 +226,8 @@ export function toOvbSarifLog(report: OvbVerificationReport, bundleName = 'bundl
   const results: SarifResult[] = [];
   const artifactUri = bundleName.trim() || 'bundle.ovb';
 
-  for (const phase of report.phases) {
-    const failedChecks = phase.checks.filter((check) => !check.ok);
+  for (const phase of report.phases ?? []) {
+    const failedChecks = (phase.checks ?? []).filter((check) => !check.ok);
 
     if (failedChecks.length > 0) {
       for (const check of failedChecks) {

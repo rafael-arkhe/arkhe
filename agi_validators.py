@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """agi_validators.py — Camada Python `ctypes` para o kernel computável de AGI em Lean 4.
 
 Carrega `libllm__agi_AGIKernel.{so,dylib}` gerada por `lake build AGIKernel` em
@@ -15,7 +14,6 @@ import pathlib
 import shutil
 import subprocess
 import sys
-from typing import Optional
 
 _U64 = ctypes.c_uint64
 _U8 = ctypes.c_uint8
@@ -55,12 +53,12 @@ VERDICT_NAMES: dict[int, str] = {
     AGI_ERR_LOSS_DELTA: "ERR_LOSS_DELTA",
 }
 
-_LIB: Optional[ctypes.CDLL] = None
-_LEAN_SHARED: Optional[ctypes.CDLL] = None
-_PARAMS_SHARED: Optional[ctypes.CDLL] = None
+_LIB: ctypes.CDLL | None = None
+_LEAN_SHARED: ctypes.CDLL | None = None
+_PARAMS_SHARED: ctypes.CDLL | None = None
 
 
-def _find_lean_shared_library() -> Optional[pathlib.Path]:
+def _find_lean_shared_library() -> pathlib.Path | None:
     ext = ".dylib" if sys.platform == "darwin" else ".so"
     candidates = []
 
@@ -101,7 +99,7 @@ def _find_lean_shared_library() -> Optional[pathlib.Path]:
     return None
 
 
-def _ensure_lean_runtime_loaded(lib_dir: Optional[pathlib.Path] = None) -> None:
+def _ensure_lean_runtime_loaded(lib_dir: pathlib.Path | None = None) -> None:
     global _LEAN_SHARED, _PARAMS_SHARED
     if _LEAN_SHARED is None:
         shared_path = _find_lean_shared_library()
@@ -124,13 +122,13 @@ def default_agi_library_path() -> pathlib.Path:
     return repo_root / "lean-llm-agi" / ".lake" / "build" / "lib" / f"libllm__agi_AGIKernel{ext}"
 
 
-def is_agi_library_available(path: Optional[str | os.PathLike[str]] = None) -> bool:
+def is_agi_library_available(path: str | os.PathLike[str] | None = None) -> bool:
     """Retorna `True` se a biblioteca compartilhada do kernel AGI estiver compilada."""
     lib_path = pathlib.Path(path) if path is not None else default_agi_library_path()
     return lib_path.is_file()
 
 
-def load_agi_kernel_library(path: Optional[str | os.PathLike[str]] = None) -> ctypes.CDLL:
+def load_agi_kernel_library(path: str | os.PathLike[str] | None = None) -> ctypes.CDLL:
     """Carrega (com cache) a biblioteca compartilhada `AGIKernel` compilada em Lean 4."""
     global _LIB
     if path is None and _LIB is not None:

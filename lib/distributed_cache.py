@@ -9,7 +9,7 @@ import json
 import time
 from dataclasses import dataclass
 from enum import Enum
-from typing import Any, Dict, Optional
+from typing import Any
 
 
 class CacheLayer(Enum):
@@ -25,8 +25,8 @@ class CacheEntry:
     timestamp: float
     ttl_seconds: int = 300
     seal: str = ""
-    ipfs_cid: Optional[str] = None
-    nostr_event_id: Optional[str] = None
+    ipfs_cid: str | None = None
+    nostr_event_id: str | None = None
 
     @property
     def is_expired(self) -> bool:
@@ -67,7 +67,7 @@ class DistributedCache:
     def _make_key(self, address: str, check_type: str = "humanity") -> str:
         return f"{check_type}:{address.lower()}"
 
-    async def get(self, address: str, check_type: str = "humanity") -> Optional[Any]:
+    async def get(self, address: str, check_type: str = "humanity") -> Any | None:
         key = self._make_key(address, check_type)
         if key in self.memory_cache:
             e = self.memory_cache[key]
@@ -100,7 +100,7 @@ class DistributedCache:
         key = self._make_key(address, check_type)
         self.memory_cache.pop(key, None)
 
-    def get_stats(self) -> Dict[str, Any]:
+    def get_stats(self) -> dict[str, Any]:
         t = self.hits + self.misses
         return {
             "memory_entries": len(self.memory_cache),

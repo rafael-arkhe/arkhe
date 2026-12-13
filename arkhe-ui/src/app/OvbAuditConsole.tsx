@@ -41,6 +41,8 @@ export interface OvbAuditConsoleProps {
   disabled: boolean;
   tamperedReceiptIndex: number | null;
   catalog: MessageCatalog;
+  /** Suppresses inline role="status" on the verdict pill when an external live announcer handles announcements. */
+  suppressVerdictLiveRegion?: boolean;
   onSimulateTamper: (receiptIndex: number) => void;
   onRestoreOriginal: () => void;
 }
@@ -66,6 +68,7 @@ export function OvbAuditConsole({
   disabled,
   tamperedReceiptIndex,
   catalog,
+  suppressVerdictLiveRegion = false,
   onSimulateTamper,
   onRestoreOriginal,
 }: OvbAuditConsoleProps) {
@@ -298,12 +301,7 @@ export function OvbAuditConsole({
     <section className="ovb-console" data-testid="ovb-audit-console">
       {/* Unified Top Verdict Bar + Local Export Actions */}
       <div className="ovb-verdict-bar">
-        <div
-          className="ovb-verdict-bar__status"
-          role="status"
-          aria-live="polite"
-          aria-atomic="true"
-        >
+        <div className="ovb-verdict-bar__status">
           {verifying ? (
             <span className="ovb-pill ovb-pill--pending" data-testid="ovb-verifying-badge">
               {catalog.app.ovb.verifyingLabel}
@@ -317,8 +315,8 @@ export function OvbAuditConsole({
                     ? 'ovb-pill--warning'
                     : 'ovb-pill--error'
               }`}
-              role="status"
-              aria-live="polite"
+              role={suppressVerdictLiveRegion ? undefined : 'status'}
+              aria-live={suppressVerdictLiveRegion ? undefined : 'polite'}
               data-testid="ovb-overall-verdict"
               data-verdict-kind={report.verdictKind}
             >
@@ -566,10 +564,10 @@ export function OvbAuditConsole({
                           className="ovb-checks"
                           data-testid={`ovb-phase-checks-${phase.number}`}
                         >
-                          {phase.checks.length === 0 ? (
+                          {(phase.checks ?? []).length === 0 ? (
                             <li className="ovb-checks__empty">{catalog.app.ovb.phaseNoChecks}</li>
                           ) : (
-                            phase.checks.map((check) => (
+                            (phase.checks ?? []).map((check) => (
                               <li
                                 key={check.id}
                                 className={`ovb-check ${!check.ok ? 'ovb-check--failed' : ''}`}
@@ -919,7 +917,7 @@ export function OvbAuditConsole({
         >
           <div className="ovb-toolbar">
             <div className="ovb-raw-json__heading">
-              <h3 className="ovb-card__eyebrow">{catalog.app.ovb.rawJsonTitle}</h3>
+              <h2 className="ovb-card__eyebrow">{catalog.app.ovb.rawJsonTitle}</h2>
               <p className="ovb-text-muted">{catalog.app.ovb.rawJsonDescription}</p>
             </div>
             <div className="ovb-raw-json__actions">
