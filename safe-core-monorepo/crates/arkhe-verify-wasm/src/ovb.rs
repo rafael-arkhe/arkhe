@@ -426,12 +426,22 @@ fn parse_manifest_cbor(cbor: &CborValue, locale: Locale) -> Result<ParsedManifes
     for (k, v) in files_map {
         let path = k
             .as_text()
-            .ok_or_else(|| "chave de arquivo não textual em 'files'".to_string())?;
-        let digest_hex = v
-            .as_text()
-            .ok_or_else(|| format!("digest inválido para '{path}' em 'files'"))?;
-        let digest = decode_fixed_hex::<BLAKE3_LEN>(digest_hex)
-            .map_err(|e| format!("digest BLAKE3 inválido para '{path}': {e}"))?;
+            .ok_or_else(|| t_for(locale, "ovb.manifest.non_text_file_key").to_string())?;
+        let digest_hex = v.as_text().ok_or_else(|| {
+            t_fmt_for(
+                locale,
+                "ovb.manifest.invalid_file_digest_entry",
+                &[("path", path)],
+            )
+        })?;
+        let digest = decode_fixed_hex::<BLAKE3_LEN>(digest_hex).map_err(|e| {
+            let detail = e.localized_message(locale);
+            t_fmt_for(
+                locale,
+                "ovb.manifest.invalid_file_blake3",
+                &[("path", path), ("detail", &detail)],
+            )
+        })?;
         files.insert(path.to_string(), digest);
     }
 
@@ -862,18 +872,13 @@ pub fn verify_ovb_bundle_with_locale_inner(
     let manifest_cbor = if let Some(bytes) = manifest_bytes {
         match decode_canonical(bytes) {
             Ok(val) => {
-                p2.push(
-                    "2.2",
-                    "Decodificação CBOR determinística (RFC 8949 §4.2)",
-                    true,
-                    None,
-                );
+                p2.push("2.2", t_for(locale, "ovb.check.2_2.label"), true, None);
                 Some(val)
             }
             Err(err) => {
                 p2.push(
                     "2.2",
-                    "Decodificação CBOR determinística (RFC 8949 §4.2)",
+                    t_for(locale, "ovb.check.2_2.label"),
                     false,
                     Some(err.localized_message(locale)),
                 );
@@ -883,7 +888,7 @@ pub fn verify_ovb_bundle_with_locale_inner(
     } else {
         p2.push(
             "2.2",
-            "Decodificação CBOR determinística (RFC 8949 §4.2)",
+            t_for(locale, "ovb.check.2_2.label"),
             false,
             Some(t_for(locale, "ovb.check.2_2.missing_manifest").to_string()),
         );
@@ -917,7 +922,7 @@ pub fn verify_ovb_bundle_with_locale_inner(
             "2.3",
             t_for(locale, "ovb.check.2_3.label"),
             false,
-            Some("manifesto CBOR não pôde ser decodificado".to_string()),
+            Some(t_for(locale, "ovb.check.2_3.manifest_undecoded").to_string()),
         );
         None
     };
@@ -1018,7 +1023,7 @@ pub fn verify_ovb_bundle_with_locale_inner(
     let manifest_msg = manifest_bytes.map(manifest_signing_message);
     p3.push(
         "3.4",
-        "Payload canônico de assinatura com separação de domínio",
+        t_for(locale, "ovb.check.3_4.label"),
         manifest_msg.is_some(),
         if manifest_msg.is_some() {
             None
@@ -1087,7 +1092,7 @@ pub fn verify_ovb_bundle_with_locale_inner(
     });
     p4.push(
         "4.1",
-        "Cálculo canônico do Bundle ID (BLAKE3)",
+        t_for(locale, "ovb.check.4_1.label"),
         computed_bundle_id.is_some(),
         if computed_bundle_id.is_some() {
             None
@@ -1304,18 +1309,13 @@ pub fn verify_ovb_bundle_with_locale_inner(
     let policy_cbor = if let Some(bytes) = policy_bytes {
         match decode_canonical(bytes) {
             Ok(val) => {
-                p7.push(
-                    "7.1",
-                    "Decodificação CBOR determinística de policy.cbor",
-                    true,
-                    None,
-                );
+                p7.push("7.1", t_for(locale, "ovb.check.7_1.label"), true, None);
                 Some(val)
             }
             Err(err) => {
                 p7.push(
                     "7.1",
-                    "Decodificação CBOR determinística de policy.cbor",
+                    t_for(locale, "ovb.check.7_1.label"),
                     false,
                     Some(err.localized_message(locale)),
                 );
@@ -1325,7 +1325,7 @@ pub fn verify_ovb_bundle_with_locale_inner(
     } else {
         p7.push(
             "7.1",
-            "Decodificação CBOR determinística de policy.cbor",
+            t_for(locale, "ovb.check.7_1.label"),
             false,
             Some(t_for(locale, "ovb.check.7_1.missing_policy").to_string()),
         );

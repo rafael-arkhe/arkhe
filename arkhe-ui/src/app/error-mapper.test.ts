@@ -170,8 +170,8 @@ describe('mapOvbError', () => {
     expect(en.hint).toBe(EN.errors.ovb.workerTimeout.hint);
   });
 
-  it('classifica cancelamento pelo utilizador em pt-BR, pt-PT e en', () => {
-    const abortErr = new Error('[ERR_WORKER_ABORTED] Verificação cancelada pelo utilizador.');
+  it('classifica cancelamento pelo usuário em pt-BR, pt-PT e en', () => {
+    const abortErr = new Error('[ERR_WORKER_ABORTED] Verificação cancelada pelo usuário.');
     abortErr.name = 'AbortError';
 
     const br = mapOvbError(abortErr, PT_BR);

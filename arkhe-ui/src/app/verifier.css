@@ -883,7 +883,6 @@
   width: 2.25rem;
   height: 2.25rem;
   border-radius: 0.5rem;
-  border: 1px solid color-mix(in srgb, var(--danger) 45%, transparent);
   background-color: var(--status-error-bg);
   color: var(--status-error-fg);
   border: 1px solid var(--danger);
