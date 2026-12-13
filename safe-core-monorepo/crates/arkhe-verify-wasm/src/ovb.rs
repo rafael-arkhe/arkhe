@@ -230,18 +230,18 @@ fn derive_verdict_kind(ok: bool, phases: &[OvbPhaseReport]) -> OvbVerdictKind {
 ///
 /// Localized phase title for a stable OVB phase key resolved via `arkhe-l10n`
 /// for the requested `locale` (`pt-BR` default, `pt-PT`, or `en-US`).
-fn canonical_phase_label(key: &str, locale: Locale) -> &str {
+fn canonical_phase_label(key: &str, _locale: Locale) -> &str {
     match key {
-        "zip_parse" => t_for(locale, "ovb.phase.zip_parse"),
-        "manifest_cbor" => t_for(locale, "ovb.phase.manifest_cbor"),
-        "mldsa65_signature" => t_for(locale, "ovb.phase.mldsa65_signature"),
-        "bundle_id" => t_for(locale, "ovb.phase.bundle_id"),
-        "file_integrity" => t_for(locale, "ovb.phase.file_integrity"),
-        "wasm_digest" => t_for(locale, "ovb.phase.wasm_digest"),
-        "execution_policy" => t_for(locale, "ovb.phase.execution_policy"),
-        "afir_receipts" => t_for(locale, "ovb.phase.afir_receipts"),
-        "mmr_consistency" => t_for(locale, "ovb.phase.mmr_consistency"),
-        "final_verdict" => t_for(locale, "ovb.phase.final_verdict"),
+        "zip_parse" => "1. ZIP archive parsing",
+        "manifest_cbor" => "2. CBOR manifest",
+        "mldsa65_signature" => "3. ML-DSA-65 signature",
+        "bundle_id" => "4. Bundle ID (BLAKE3)",
+        "file_integrity" => "5. File integrity",
+        "wasm_digest" => "6. Pinned runtime digest",
+        "execution_policy" => "7. Execution policy",
+        "afir_receipts" => "8. AFiR Receipts",
+        "mmr_consistency" => "9. MMR consistency proof",
+        "final_verdict" => "10. Final verdict",
         _ => key,
     }
 }
@@ -1028,6 +1028,22 @@ fn localize_ovb_diag(
         None
     } else {
         Some(rendered)
+    }
+}
+
+fn static_phase_l10n_key(phase_key: &str) -> Option<&'static str> {
+    match phase_key {
+        "zip_parse" => Some("ovb.phase.zip_parse"),
+        "manifest_cbor" => Some("ovb.phase.manifest_cbor"),
+        "mldsa65_signature" => Some("ovb.phase.mldsa65_signature"),
+        "bundle_id" => Some("ovb.phase.bundle_id"),
+        "file_integrity" => Some("ovb.phase.file_integrity"),
+        "wasm_digest" => Some("ovb.phase.wasm_digest"),
+        "execution_policy" => Some("ovb.phase.execution_policy"),
+        "afir_receipts" => Some("ovb.phase.afir_receipts"),
+        "mmr_consistency" => Some("ovb.phase.mmr_consistency"),
+        "final_verdict" => Some("ovb.phase.final_verdict"),
+        _ => None,
     }
 }
 
@@ -2064,7 +2080,11 @@ pub fn verify_ovb_bundle_with_locale_inner(
             let ok = diag_err.is_none();
             p8.push_result(
                 format!("8.{}", idx + 1),
-                format!("Receipt {} ({path})", receipt_id),
+                t_fmt_for(
+                    locale,
+                    "ovb.receipt.label",
+                    &[("id", receipt_id.as_str()), ("path", path.as_str())],
+                ),
                 ok,
                 diag_err.clone(),
             );
@@ -2221,12 +2241,44 @@ pub fn verify_ovb_bundle_with_locale_inner(
     let mut error = first_failed_phase.and_then(|p| p.error.clone());
     let code = first_failed_phase.and_then(|p| p.code.clone());
     let params = first_failed_phase.and_then(|p| p.params.clone());
+    if locale != Locale::EnUs {
+        if let Some(code_str) = code.as_deref() {
+            if let Some(localized) = localize_ovb_diag(code_str, params.as_ref(), locale) {
+                error = Some(localized);
+            }
+        }
+    }
 
     if locale != Locale::EnUs {
         for phase in &mut phases {
+            if let Some(key) = static_phase_l10n_key(&phase.key) {
+                phase.label = t_for(locale, key).to_string();
+            }
+            if let Some(code_str) = phase.code.as_deref() {
+                if let Some(localized) = localize_ovb_diag(code_str, phase.params.as_ref(), locale)
+                {
+                    phase.error = Some(localized);
+                }
+            }
             for check in &mut phase.checks {
                 if let Some(key) = static_check_l10n_key(&check.id) {
                     check.label = t_for(locale, key).to_string();
+                }
+                if let Some(code_str) = check.code.as_deref() {
+                    if let Some(localized) =
+                        localize_ovb_diag(code_str, check.params.as_ref(), locale)
+                    {
+                        check.detail = Some(localized);
+                    }
+                }
+            }
+        }
+        for receipt in &mut receipts_out {
+            if let Some(code_str) = receipt.code.as_deref() {
+                if let Some(localized) =
+                    localize_ovb_diag(code_str, receipt.params.as_ref(), locale)
+                {
+                    receipt.error = Some(localized);
                 }
             }
         }
@@ -3195,9 +3247,7 @@ mod tests {
             .contains("trust root"));
 
         // With matching trust root: passes all 10 phases and 45 checks.
-        let report = with_locale_env(None, None, || {
-            verify_ovb_bundle_with_locale_inner(&bundle, Some(&tr_demo), Locale::from_env())
-        });
+        let report = verify_ovb_bundle_with_locale_inner(&bundle, Some(&tr_demo), Locale::EnUs);
 
         assert!(report.ok, "unexpected failure: {:?}", report.error);
         assert_eq!(report.verdict_kind, OvbVerdictKind::Verified);
@@ -3658,44 +3708,6 @@ mod tests {
                     "found Portuguese token '{needle}' in canonical OVB report string: {text}"
                 );
             }
-        }
-    }
-
-    fn with_locale_env<T>(
-        arkhe_lang: Option<&str>,
-        lang: Option<&str>,
-        f: impl FnOnce() -> T,
-    ) -> T {
-        static LOCALE_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        let _guard = LOCALE_ENV_LOCK
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let prev_arkhe_lang = std::env::var_os("ARKHE_LANG");
-        let prev_lang = std::env::var_os("LANG");
-
-        match arkhe_lang {
-            Some(v) => std::env::set_var("ARKHE_LANG", v),
-            None => std::env::remove_var("ARKHE_LANG"),
-        }
-        match lang {
-            Some(v) => std::env::set_var("LANG", v),
-            None => std::env::remove_var("LANG"),
-        }
-
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
-
-        match prev_arkhe_lang {
-            Some(v) => std::env::set_var("ARKHE_LANG", v),
-            None => std::env::remove_var("ARKHE_LANG"),
-        }
-        match prev_lang {
-            Some(v) => std::env::set_var("LANG", v),
-            None => std::env::remove_var("LANG"),
-        }
-
-        match result {
-            Ok(val) => val,
-            Err(payload) => std::panic::resume_unwind(payload),
         }
     }
 

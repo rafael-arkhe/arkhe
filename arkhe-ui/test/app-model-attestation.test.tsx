@@ -282,7 +282,7 @@ describe('App — fluxo unificado Modelo GGUF + Atestação e cópia de digest',
     mocks.inspectGgufModel.mockResolvedValueOnce({
       kind: 'inspected',
       inspection: {
-        path: '/modelos/grande.gguf',
+        path: '/modelos/arkhe-q4.gguf',
         bytes: 99999999,
         digest_hex: MODEL_DIGEST,
         header: {

@@ -4,8 +4,9 @@
 //! (mantendo `#![deny(unsafe_code)]`).
 
 use arkhe_agi_lean_bridge::{
-    AgiBridgeError, AgiKernelValidator, AgiPerturbedStateMetrics, AgiRsiStepDeltaBounds,
-    AgiRsiStepDeltaMetrics, AgiStateMetrics, AgiTransitionMetrics, AgiVerdictCode,
+    AgiBridgeError, AgiKernelValidator, AgiNeuralCertificateMetrics, AgiPerturbedStateMetrics,
+    AgiRsiStepDeltaBounds, AgiRsiStepDeltaMetrics, AgiStateMetrics, AgiTransitionMetrics,
+    AgiVerdictCode,
 };
 use std::path::Path;
 use thiserror::Error;

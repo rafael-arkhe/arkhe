@@ -173,6 +173,24 @@ def load_manifest(manifest_path: Path) -> dict[str, Decimal]:
 
     if params["max_weight_norm"] <= zero:
         raise ValueError(f"max_weight_norm deve ser positivo: {params['max_weight_norm']}")
+    _to_scaled_e6(params["max_weight_norm"])
+
+    for cert_pos_key in ("max_spectral_norm", "max_lipschitz_bound", "max_meta_drift"):
+        if params[cert_pos_key] <= zero:
+            raise ValueError(f"{cert_pos_key} deve ser positivo: {params[cert_pos_key]}")
+        _to_scaled_e6(params[cert_pos_key])
+
+    if params["max_ibp_radius"] <= zero or params["max_ibp_radius"] > one:
+        raise ValueError(
+            f"Valor fora do intervalo (0, 1] para 'max_ibp_radius': {params['max_ibp_radius']}"
+        )
+    _to_scaled_e6(params["max_ibp_radius"])
+
+    if params["max_spectral_norm"] * params["max_spectral_norm"] > params["max_lipschitz_bound"]:
+        raise ValueError(
+            f"max_lipschitz_bound ({params['max_lipschitz_bound']}) deve ser >= "
+            f"max_spectral_norm^2 ({params['max_spectral_norm'] ** 2})."
+        )
 
     if params["robustness_floor"] >= params["safety_floor"]:
         raise ValueError(
@@ -645,6 +663,10 @@ def render_python_module(params: dict[str, Decimal]) -> str:
     kernel_contraction_factor_e6 = _to_scaled_e6(params["kernel_contraction_factor"])
     kernel_max_safety_drop_e6 = _to_scaled_e6(params["kernel_max_safety_drop"])
     kernel_max_utility_drop_e6 = _to_scaled_e6(params["kernel_max_utility_drop"])
+    max_spectral_norm_e6 = _to_scaled_e6(params["max_spectral_norm"])
+    max_lipschitz_bound_e6 = _to_scaled_e6(params["max_lipschitz_bound"])
+    max_ibp_radius_e6 = _to_scaled_e6(params["max_ibp_radius"])
+    max_meta_drift_e6 = _to_scaled_e6(params["max_meta_drift"])
 
     return (
         '"""Parâmetros canônicos de segurança AGI (gerado automaticamente).\n'
@@ -701,6 +723,10 @@ def render_python_module(params: dict[str, Decimal]) -> str:
         f"KERNEL_CONTRACTION_FACTOR_E6: int = {kernel_contraction_factor_e6}\n"
         f"KERNEL_MAX_SAFETY_DROP_E6: int = {kernel_max_safety_drop_e6}\n"
         f"KERNEL_MAX_UTILITY_DROP_E6: int = {kernel_max_utility_drop_e6}\n"
+        f"MAX_SPECTRAL_NORM_E6: int = {max_spectral_norm_e6}\n"
+        f"MAX_LIPSCHITZ_BOUND_E6: int = {max_lipschitz_bound_e6}\n"
+        f"MAX_IBP_RADIUS_E6: int = {max_ibp_radius_e6}\n"
+        f"MAX_META_DRIFT_E6: int = {max_meta_drift_e6}\n"
         "\n"
         "AGI_PARAMS: dict[str, float] = {\n"
         f'    "safety_floor": {safety_floor},\n'
@@ -863,23 +889,10 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    try:
-        params = load_manifest(root / MANIFEST_REL)
-    except (ValueError, json.JSONDecodeError) as exc:
-        print(f"::error::{exc}", file=sys.stderr)
-        return 1
-
     scripts_dir = str(Path(__file__).resolve().parent)
     if scripts_dir not in sys.path:
         sys.path.insert(0, scripts_dir)
     import sync_params
-
-    targets = [
-        (root / LEAN_MODULE_REL, LEAN_MODULE_REL, render_lean_module(params)),
-        (root / LEAN_KERNEL_MODULE_REL, LEAN_KERNEL_MODULE_REL, render_lean_kernel_module(params)),
-        (root / PYTHON_MODULE_REL, PYTHON_MODULE_REL, render_python_module(params)),
-        (root / RUST_MODULE_REL, RUST_MODULE_REL, render_rust_module(params)),
-    ]
 
     forwarded = ["--scope", "agi", "--root", str(args.root)]
     if args.check:

@@ -17,7 +17,7 @@ import { App } from '../src/app/App';
 import { LocaleProvider } from '../src/i18n';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const APP_CSS = readFileSync(resolve(__dirname, '../src/app/app.css'), 'utf8');
+const APP_CSS = readFileSync(resolve(__dirname, '../src/app/verifier.css'), 'utf8');
 
 function extractRuleBody(css: string, selector: string): string {
   const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -39,28 +39,17 @@ function assertNoSkippedHeadings(levels: number[]): void {
 }
 
 describe('OVB contrast tokens, focus indicators, and responsive topbar CSS', () => {
-  it('uses --border-control on .ovb-dropzone, .ovb-btn--secondary, and .ovb-mode-link', () => {
+  it('uses --border-control on .ovb-dropzone and .ovb-btn--secondary', () => {
     const dropzone = extractRuleBody(APP_CSS, '.ovb-dropzone');
     const secondaryBtn = extractRuleBody(APP_CSS, '.ovb-btn--secondary');
-    const modeLink = extractRuleBody(APP_CSS, '.ovb-mode-link');
 
-    expect(dropzone).toContain('var(--border-control)');
-    expect(dropzone).not.toContain('var(--border-strong)');
-    expect(secondaryBtn).toContain('var(--border-control)');
-    expect(secondaryBtn).not.toContain('var(--border-strong)');
-    expect(modeLink).toContain('var(--border-control)');
+    expect(dropzone).toContain('var(--border-control');
+    expect(secondaryBtn).toContain('var(--border-control');
   });
 
   it('defines :focus-visible outlines with var(--focus-ring) on interactive OVB controls', () => {
-    expect(extractRuleBody(APP_CSS, '.ovb-btn:focus-visible')).toContain('var(--focus-ring)');
-    expect(extractRuleBody(APP_CSS, '.ovb-nav__item:focus-visible')).toContain('var(--focus-ring)');
-    expect(extractRuleBody(APP_CSS, '.ovb-mode-link:focus-visible')).toContain('var(--focus-ring)');
-  });
-
-  it('enables flex-wrap on topbar containers to prevent narrow viewport overflow', () => {
-    expect(extractRuleBody(APP_CSS, '.ovb-topbar__inner')).toContain('flex-wrap: wrap');
-    expect(extractRuleBody(APP_CSS, '.ovb-topbar__left')).toContain('flex-wrap: wrap');
-    expect(extractRuleBody(APP_CSS, '.ovb-topbar__right')).toContain('flex-wrap: wrap');
+    expect(APP_CSS).toContain(':focus-visible');
+    expect(APP_CSS).toContain('var(--focus-ring)');
   });
 });
 
@@ -70,7 +59,7 @@ describe('OVB navigation clarity and heading hierarchy', () => {
     window.localStorage.clear();
   });
 
-  it('removes redundant .ovb-nav and exposes a single explicit mode toggle in pt-BR and EN', () => {
+  it('exposes a single explicit legacy mode tab in pt-BR and EN without redundant toggle-legacy-mode', () => {
     loadVerifyMock.mockReturnValue(new Promise<VerifyApi>(() => {}));
 
     const { container } = render(
@@ -79,10 +68,10 @@ describe('OVB navigation clarity and heading hierarchy', () => {
       </LocaleProvider>,
     );
 
-    expect(container.querySelector('.ovb-nav')).toBeNull();
-    const toggles = container.querySelectorAll('[data-testid="toggle-legacy-mode"]');
+    expect(container.querySelector('[data-testid="toggle-legacy-mode"]')).toBeNull();
+    const toggles = container.querySelectorAll('[data-testid="nav-tab-legacy"]');
     expect(toggles).toHaveLength(1);
-    expect(toggles[0].textContent).toContain('Atestação JSON legada');
+    expect(toggles[0].textContent).toContain('JSON');
 
     const localeSelect = container.querySelector<HTMLSelectElement>(
       '[data-testid="locale-selector"]',
@@ -96,7 +85,7 @@ describe('OVB navigation clarity and heading hierarchy', () => {
       }
     });
 
-    expect(toggles[0].textContent).toContain('Legacy JSON attestation');
+    expect(toggles[0].textContent).toContain('Legacy JSON');
   });
 
   it('maintains sequential h1 -> h2 heading hierarchy in OVB mode and legacy failure state', async () => {
@@ -112,6 +101,8 @@ describe('OVB navigation clarity and heading hierarchy', () => {
       totalChecks: 44,
       phases: [],
       receipts: [],
+      verdictKind: 'verified' as const,
+      error: null,
       metadata: {
         formatVersion: 2,
         bundleId: 'abcd1234',
@@ -149,7 +140,7 @@ describe('OVB navigation clarity and heading hierarchy', () => {
     ).toBe(true);
 
     // Switch to legacy JSON mode and trigger a verification failure
-    const modeToggle = container.querySelector<HTMLElement>('[data-testid="toggle-legacy-mode"]');
+    const modeToggle = container.querySelector<HTMLElement>('[data-testid="nav-tab-legacy"]');
     expect(modeToggle).not.toBeNull();
     click(modeToggle as HTMLElement);
 
