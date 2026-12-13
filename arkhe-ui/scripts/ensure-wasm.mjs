@@ -69,8 +69,8 @@ const DEFAULT_PREBUILT_MANIFEST_PATH = path.join(SCRIPT_DIR, 'wasm-prebuilt.json
 const REPO_ROOT = path.resolve(SCRIPT_DIR, '..', '..');
 const DEFAULT_MANIFEST_PATH = path.join(REPO_ROOT, 'toolchain-manifest.json');
 const MONOREPO_DIR = path.join(REPO_ROOT, 'safe-core-monorepo');
-const WORKSPACE_CARGO_TOML_PATH = path.join(MONOREPO_DIR, 'Cargo.toml');
-const WORKSPACE_CARGO_LOCK_PATH = path.join(MONOREPO_DIR, 'Cargo.lock');
+const WORKSPACE_CARGO_TOML_PATH = path.join(REPO_ROOT, 'Cargo.toml');
+const WORKSPACE_CARGO_LOCK_PATH = path.join(REPO_ROOT, 'Cargo.lock');
 const CRATE_DIR = path.join(MONOREPO_DIR, 'crates', CRATE_NAME);
 const CARGO_TOML_PATH = path.join(CRATE_DIR, 'Cargo.toml');
 const CRATE_SRC_DIR = path.join(CRATE_DIR, 'src');
@@ -638,7 +638,7 @@ function checkWasmTarget() {
 
 function resolveExpectedWasmBindgenVersion(manifest) {
   const res = runCapture('cargo', ['tree', '-p', CRATE_NAME, '-i', 'wasm-bindgen'], {
-    cwd: MONOREPO_DIR,
+    cwd: REPO_ROOT,
   });
   if (res.error || res.status !== 0) {
     const details = (res.stderr || res.stdout || '').trim();
@@ -936,7 +936,7 @@ async function buildLocalWasm(manifest, { force, prebuilt: forcePrebuilt = false
   );
 
   runInherited('cargo', ['build', '--release', '--target', TARGET_TRIPLE, '-p', CRATE_NAME], {
-    cwd: MONOREPO_DIR,
+    cwd: REPO_ROOT,
   });
 
   mkdirSync(WORKSPACE_DIST_DIR, { recursive: true });
@@ -950,7 +950,7 @@ async function buildLocalWasm(manifest, { force, prebuilt: forcePrebuilt = false
       WORKSPACE_DIST_DIR,
       path.join('target', TARGET_TRIPLE, 'release', 'arkhe_verify_wasm.wasm'),
     ],
-    { cwd: MONOREPO_DIR },
+    { cwd: REPO_ROOT },
   );
 
   for (const fileName of REQUIRED_OUTPUTS) {
