@@ -7,12 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 
-import {
-  installPrebuiltWasm,
-  parseSha256Sums,
-  sha256Hex,
-  verifySha256,
-} from './ensure-wasm.mjs';
+import { installPrebuiltWasm, parseSha256Sums, sha256Hex, verifySha256 } from './ensure-wasm.mjs';
 
 const SCRIPT_DIR = import.meta.dirname;
 const ENSURE_WASM_PATH = path.join(SCRIPT_DIR, 'ensure-wasm.mjs');

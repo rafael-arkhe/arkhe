@@ -12,6 +12,8 @@ export interface HiddenFileTriggerProps {
   accept?: string;
   /** Allows selecting multiple files when true. */
   multiple?: boolean;
+  /** Allows selecting an entire directory (`webkitdirectory`) when true. */
+  directory?: boolean;
   /** Disables the hidden input and prevents opening the file picker. */
   disabled?: boolean;
   /** Change handler forwarded directly to `<input type="file">`. */
@@ -40,6 +42,7 @@ export interface HiddenFileTriggerProps {
 export function HiddenFileTrigger({
   accept,
   multiple = false,
+  directory = false,
   disabled = false,
   onChange,
   inputTestId,
@@ -48,6 +51,18 @@ export function HiddenFileTrigger({
   children,
 }: HiddenFileTriggerProps) {
   const inputRef = React.useRef<HTMLInputElement | null>(null);
+
+  React.useEffect(() => {
+    const input = inputRef.current;
+    if (!input) return;
+    if (directory) {
+      input.setAttribute('webkitdirectory', '');
+      input.setAttribute('directory', '');
+    } else {
+      input.removeAttribute('webkitdirectory');
+      input.removeAttribute('directory');
+    }
+  }, [directory]);
 
   const open = React.useCallback(() => {
     if (disabled) return;
@@ -74,7 +89,7 @@ export function HiddenFileTrigger({
         data-slot="hidden-file-trigger-input"
         type="file"
         accept={accept}
-        multiple={multiple}
+        multiple={multiple || directory}
         disabled={disabled}
         tabIndex={-1}
         aria-hidden="true"
