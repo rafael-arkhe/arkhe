@@ -431,6 +431,7 @@ export interface MessageCatalog {
         readonly retryButton: string;
       };
       readonly resultsTitle: string;
+      readonly reportLocaleLabel: (locale: string) => string;
       readonly verifyingLabel: string;
       readonly verificationFailedBadge: string;
       readonly checklistUnavailableTitle: string;

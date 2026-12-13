@@ -111,6 +111,8 @@ export interface OvbVerificationReport {
   metadata: OvbMetadata;
   receipts: OvbReceiptSummary[];
   error: string | null;
+  /** BCP-47 locale used by WASM to localize check labels and diagnostics. */
+  locale?: string;
 }
 
 /** Mensagens enviadas da thread principal para o worker de verificação. */
@@ -127,6 +129,7 @@ export type VerifyWorkerRequest =
       id: number;
       bundleBytes: Uint8Array;
       trustRootJson?: string;
+      locale?: string;
     }
   | {
       type: 'tamper-ovb';
@@ -302,6 +305,9 @@ export function parseOvbReport(reportJson: string): OvbVerificationReport {
     metadata,
     receipts,
     error: typeof raw.error === 'string' ? raw.error : null,
+    ...(typeof raw.locale === 'string' && raw.locale.trim().length > 0
+      ? { locale: raw.locale }
+      : {}),
   };
 }
 

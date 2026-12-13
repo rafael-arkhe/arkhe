@@ -15,6 +15,7 @@ import {
   validate_trust_root,
   verify_attestation,
   verify_ovb_bundle,
+  verify_ovb_bundle_with_locale,
   verify_ovb_bundle_with_trust_root,
 } from '../../../safe-core-monorepo/crates/arkhe-verify-wasm/pkg-web/arkhe_verify_wasm.js';
 import {
@@ -56,7 +57,11 @@ export interface SyncVerifyApi {
   validateTrustRoot(trustRootJson: string): TrustRootValidation;
 
   /** Verifica um pacote `.ovb` (ZIP v2) através das 10 fases canónicas. */
-  verifyOvbBundle(bundleBytes: Uint8Array, trustRootJson?: string): OvbVerificationReport;
+  verifyOvbBundle(
+    bundleBytes: Uint8Array,
+    trustRootJson?: string,
+    locale?: string,
+  ): OvbVerificationReport;
 
   /** Altera deterministicamente 1 byte no recibo indicado de um pacote `.ovb`. */
   tamperOvbReceiptByte(bundleBytes: Uint8Array, receiptIndex: number): Uint8Array;
@@ -130,8 +135,12 @@ function syncApi(): SyncVerifyApi {
       parseReport(verify_attestation(attestationJson, trustRootJson)),
     validateTrustRoot: (trustRootJson) =>
       parseTrustRootValidation(validate_trust_root(trustRootJson)),
-    verifyOvbBundle: (bundleBytes, trustRootJson) => {
+    verifyOvbBundle: (bundleBytes, trustRootJson, locale) => {
       const trimmed = trustRootJson?.trim() ?? '';
+      const trimmedLocale = locale?.trim() ?? '';
+      if (trimmedLocale.length > 0 && typeof verify_ovb_bundle_with_locale === 'function') {
+        return parseOvbReport(verify_ovb_bundle_with_locale(bundleBytes, trimmed, trimmedLocale));
+      }
       return parseOvbReport(
         trimmed.length > 0
           ? verify_ovb_bundle_with_trust_root(bundleBytes, trimmed)
@@ -254,7 +263,7 @@ export function createWorkerVerifyApi(
                 (resolve, reject) => ({ kind: 'attestation', resolve, reject }),
                 (id) => ({ type: 'verify', id, attestationJson, trustRootJson }),
               ),
-            verifyOvbBundle: (bundleBytes, trustRootJson) =>
+            verifyOvbBundle: (bundleBytes, trustRootJson, locale) =>
               sendRequest<OvbVerificationReport>(
                 (resolve, reject) => ({ kind: 'ovb', resolve, reject }),
                 (id) => ({
@@ -262,6 +271,7 @@ export function createWorkerVerifyApi(
                   id,
                   bundleBytes,
                   ...(trustRootJson !== undefined ? { trustRootJson } : {}),
+                  ...(locale !== undefined ? { locale } : {}),
                 }),
               ),
             tamperOvbReceiptByte: (bundleBytes, receiptIndex) =>

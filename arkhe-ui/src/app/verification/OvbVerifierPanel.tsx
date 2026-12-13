@@ -238,9 +238,10 @@ export function OvbVerifierPanel({ wasm, trustRootJson, onAnnounceResult }: OvbV
     wasm,
     ovbReport,
     ovbVerifying,
-    ovbError,
+    ovbRawError,
     activeBundleBytes,
     effectiveTrustRootJson,
+    wasmLocale,
     runOvbVerification,
   ]);
 
@@ -272,14 +273,14 @@ export function OvbVerifierPanel({ wasm, trustRootJson, onAnnounceResult }: OvbV
         setOvbError(null);
         setRecoveryError(null);
         if (wasm.kind === 'ready') {
-          runOvbVerification(wasm.api, bytes, effectiveTrustRootJson);
+          runOvbVerification(wasm.api, bytes, effectiveTrustRootJson, wasmLocale);
         }
       } catch (error: unknown) {
         if (!mountedRef.current) return;
         setOvbError(mapOvbError(error, catalogRef.current));
       }
     },
-    [wasm, effectiveTrustRootJson, runOvbVerification],
+    [wasm, effectiveTrustRootJson, wasmLocale, runOvbVerification],
   );
 
   const onOvbInputChange = useCallback(

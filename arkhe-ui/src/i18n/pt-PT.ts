@@ -454,6 +454,7 @@ export const PT_PT: MessageCatalog = {
         retryButton: 'Repetir verificação',
       },
       resultsTitle: 'Resultado da Verificação',
+      reportLocaleLabel: (locale: string) => `Idioma do relatório: ${locale}`,
       verifyingLabel: 'A verificar pacote localmente…',
       verificationFailedBadge: 'Verificação falhou',
       checklistUnavailableTitle: 'Lista de verificação indisponível para este pacote',

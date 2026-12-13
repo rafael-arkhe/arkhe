@@ -87,9 +87,10 @@ pub use mmr::{
 pub use ovb::{
     build_custom_ovb_bundle, build_demo_ovb_bundle, build_ovb_bundle_with_signer,
     pack_ovb_bundle_inner, tamper_ovb_receipt_byte_inner, verify_ovb_bundle_inner,
-    verify_ovb_bundle_with_trust_root_inner, OvbArtifactInput, OvbArtifactSpec, OvbBundleSpec,
-    OvbCheckReport, OvbCustomBundleSpec, OvbMetadata, OvbPhaseReport, OvbPolicySpec,
-    OvbReceiptSpec, OvbReceiptSummary, OvbVerdictKind, OvbVerificationReport,
+    verify_ovb_bundle_with_locale_inner, verify_ovb_bundle_with_trust_root_inner, OvbArtifactInput,
+    OvbArtifactSpec, OvbBundleSpec, OvbCheckReport, OvbCustomBundleSpec, OvbMetadata,
+    OvbPhaseReport, OvbPolicySpec, OvbReceiptSpec, OvbReceiptSummary, OvbVerdictKind,
+    OvbVerificationReport,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use pqc::generate_mldsa65_keypair;

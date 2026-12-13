@@ -450,6 +450,7 @@ export const EN: MessageCatalog = {
         retryButton: 'Retry verification',
       },
       resultsTitle: 'Verification Result',
+      reportLocaleLabel: (locale: string) => `Report locale: ${locale}`,
       verifyingLabel: 'Verifying bundle locally…',
       verificationFailedBadge: 'Verification failed',
       checklistUnavailableTitle: 'Checklist unavailable for this bundle',
