@@ -665,6 +665,14 @@ pub struct Mmr {
     leaf_count: u64,
 }
 
+/// Lightweight O(1) checkpoint of an [`Mmr`] backed by structural sharing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MmrCheckpoint {
+    nodes: PersistentHashVec,
+    mountains: Arc<Vec<(usize, u32)>>,
+    leaf_count: u64,
+}
+
 impl Mmr {
     /// Creates a new empty MMR.
     pub fn new() -> Self {
