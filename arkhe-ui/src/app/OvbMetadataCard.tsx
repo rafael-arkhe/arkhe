@@ -203,7 +203,7 @@ export function OvbMetadataCard({
           fieldKey: 'wasmDigest',
           label: catalog.app.ovb.metadataWasmDigest,
           value: metadata?.wasmDigest ?? null,
-          prefix: 'sha256',
+          prefix: 'blake3',
           testId: 'ovb-meta-wasm-digest',
         })}
 

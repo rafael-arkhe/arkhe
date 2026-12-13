@@ -18,7 +18,11 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { MessageCatalog } from '../i18n/types';
-import { resolveOvbCheckLabel, resolveOvbDiagnostic } from './ovb-diagnostics';
+import {
+  OvbDiagnosticCodeDisclosure,
+  resolveOvbCheckLabel,
+  resolveOvbDiagnostic,
+} from './ovb-diagnostics';
 import {
   buildExportFilename,
   downloadTextFile,
@@ -28,6 +32,7 @@ import {
   shortenReceiptDigest,
 } from './ovb-export';
 import { resolveOvbPhaseLabel } from './ovb-phase-label';
+import { formatOvbVerdict } from './ovb-verdict';
 import type { OvbVerificationReport } from './verify-protocol';
 
 export type AuditTab = 'phases' | 'receipts' | 'metadata' | 'raw-json';
@@ -311,42 +316,27 @@ export function OvbAuditConsole({
               {catalog.app.ovb.verifyingLabel}
             </span>
           ) : report ? (
-            <span
-              className={`ovb-pill ${
-                report.ok
-                  ? 'ovb-pill--verified'
-                  : report.verdictKind === 'untrusted_signer'
-                    ? 'ovb-pill--warning'
-                    : 'ovb-pill--error'
-              }`}
-              role={suppressVerdictLiveRegion ? undefined : 'status'}
-              aria-live={suppressVerdictLiveRegion ? undefined : 'polite'}
-              data-testid="ovb-overall-verdict"
-              data-verdict-kind={report.verdictKind}
-            >
-              {report.ok ? (
-                <CheckCircle2 size={14} strokeWidth={2} aria-hidden="true" />
-              ) : report.verdictKind === 'untrusted_signer' ? (
-                <AlertTriangle size={14} strokeWidth={2} aria-hidden="true" />
-              ) : (
-                <AlertCircle size={14} strokeWidth={2} aria-hidden="true" />
-              )}
-              <span>
-                {report.ok
-                  ? catalog.app.ovb.verdictPassed(
-                      report.passedPhases,
-                      report.totalPhases,
-                      report.passedChecks,
-                      report.totalChecks,
-                    )
-                  : catalog.app.ovb.verdictFailed(
-                      report.passedPhases,
-                      report.totalPhases,
-                      report.passedChecks,
-                      report.totalChecks,
-                    )}
-              </span>
-            </span>
+            (() => {
+              const formattedVerdict = formatOvbVerdict(report, catalog);
+              return (
+                <span
+                  className={`ovb-pill ${formattedVerdict.pillClass}`}
+                  role={suppressVerdictLiveRegion ? undefined : 'status'}
+                  aria-live={suppressVerdictLiveRegion ? undefined : 'polite'}
+                  data-testid="ovb-overall-verdict"
+                  data-verdict-kind={report.verdictKind}
+                >
+                  {formattedVerdict.tone === 'verified' ? (
+                    <CheckCircle2 size={14} strokeWidth={2} aria-hidden="true" />
+                  ) : formattedVerdict.tone === 'warning' ? (
+                    <AlertTriangle size={14} strokeWidth={2} aria-hidden="true" />
+                  ) : (
+                    <AlertCircle size={14} strokeWidth={2} aria-hidden="true" />
+                  )}
+                  <span>{formattedVerdict.label}</span>
+                </span>
+              );
+            })()
           ) : (
             <span className="ovb-pill ovb-pill--pending">
               {catalog.app.ovb.noReportPlaceholder}
@@ -567,12 +557,12 @@ export function OvbAuditConsole({
                           <div className="ovb-phase__error" role="status">
                             <span className="ovb-phase__error-text">{resolvedErr.node}</span>
                             {resolvedErr.code && (
-                              <code
-                                className="ovb-diag-code"
-                                data-testid={`ovb-phase-${phase.number}-code`}
-                              >
-                                {resolvedErr.code}
-                              </code>
+                              <OvbDiagnosticCodeDisclosure
+                                code={resolvedErr.code}
+                                catalog={catalog}
+                                codeTestId={`ovb-phase-${phase.number}-code`}
+                                testIdPrefix={`ovb-phase-${phase.number}`}
+                              />
                             )}
                           </div>
                         );
@@ -624,12 +614,16 @@ export function OvbAuditConsole({
                                     </span>
                                   </div>
                                   {resolvedDetail && (
-                                    <p className="ovb-check__detail">
+                                    <div className="ovb-check__detail">
                                       <span>{resolvedDetail.node}</span>
                                       {resolvedDetail.code && (
-                                        <code className="ovb-diag-code">{resolvedDetail.code}</code>
+                                        <OvbDiagnosticCodeDisclosure
+                                          code={resolvedDetail.code}
+                                          catalog={catalog}
+                                          testIdPrefix={`ovb-check-${check.id}`}
+                                        />
                                       )}
-                                    </p>
+                                    </div>
                                   )}
                                 </li>
                               );
@@ -781,12 +775,16 @@ export function OvbAuditConsole({
                             );
                             if (!resolvedReceiptErr) return null;
                             return (
-                              <span className="ovb-table__row-error">
+                              <div className="ovb-table__row-error">
                                 <span>{resolvedReceiptErr.node}</span>
                                 {resolvedReceiptErr.code && (
-                                  <code className="ovb-diag-code">{resolvedReceiptErr.code}</code>
+                                  <OvbDiagnosticCodeDisclosure
+                                    code={resolvedReceiptErr.code}
+                                    catalog={catalog}
+                                    testIdPrefix={`ovb-receipt-${receipt.index}`}
+                                  />
                                 )}
-                              </span>
+                              </div>
                             );
                           })()}
                         </td>

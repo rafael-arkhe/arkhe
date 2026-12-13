@@ -1090,4 +1090,32 @@ describe('OvbVerifierPanel ephemeral isolation, cancel, and recovery modal', () 
     expect(container.querySelector('[data-testid="ovb-recovery-modal"]')).toBeNull();
     expect(clickSpy).toHaveBeenCalledTimes(1);
   });
+
+  it('forwards active UI locale into verifyOvbBundle on initial verification and tamper re-verification', async () => {
+    const verifyOvbBundle = vi.fn(
+      async (_bytes: Uint8Array, _trustRoot?: string, _options?: VerifyCallOptions) =>
+        makeFullReport(false),
+    );
+    const api = makeVerifyApi(verifyOvbBundle);
+
+    const { container } = render(
+      <LocaleProvider defaultLocale="en" storageKey="test-ovb-locale-forward">
+        <OvbVerifierPanel wasm={{ kind: 'ready', api }} />
+      </LocaleProvider>,
+    );
+    await flushAsync();
+
+    expect(verifyOvbBundle).toHaveBeenCalledTimes(1);
+    const initialOptions = verifyOvbBundle.mock.calls[0]?.[2];
+    expect(initialOptions).toMatchObject({ locale: 'en' });
+
+    const tamperBtn = container.querySelector<HTMLButtonElement>('[data-testid="btn-tamper-ovb"]');
+    expect(tamperBtn).not.toBeNull();
+    click(tamperBtn as HTMLElement);
+    await flushAsync();
+
+    expect(verifyOvbBundle).toHaveBeenCalledTimes(2);
+    const tamperOptions = verifyOvbBundle.mock.calls[1]?.[2];
+    expect(tamperOptions).toMatchObject({ locale: 'en' });
+  });
 });
