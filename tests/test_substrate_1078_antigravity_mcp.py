@@ -2,6 +2,8 @@ import json
 import os
 import sys
 
+import pytest
+
 # Adiciona o diretório raiz ao path se necessário
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
@@ -16,6 +18,12 @@ from cathedral_mcp import (
     CathedralPolicies,
     CathedralToolsForAntigravity,
     CathedralTriggers,
+)
+from cathedral_mcp_server import (
+    DKES_MAX_ELEMENTS,
+    DKES_MAX_K,
+    DKES_MAX_T,
+    DKES_MAX_VEC_LEN,
 )
 
 
@@ -172,3 +180,52 @@ def test_integration():
     assert prompt[0] == "Audit this"
     assert prompt[1]["type"] == "Image"
     assert prompt[2]["type"] == "Document"
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        {"input_vector": [1.0], "T": 100000, "K": 100000},
+        {"input_vector": [1.0], "T": DKES_MAX_T + 1, "K": 1},
+        {"input_vector": [1.0], "T": 1, "K": DKES_MAX_K + 1},
+        {"input_vector": [1.0] * 5, "T": DKES_MAX_T, "K": DKES_MAX_K},
+        {"input_vector": [1.0], "T": 0, "K": 4},
+        {"input_vector": [1.0], "T": -1, "K": 4},
+        {"input_vector": [1.0], "T": 4, "K": 0},
+        {"input_vector": [1.0], "T": 4, "K": -2},
+        {"input_vector": [1.0], "T": True, "K": 4},
+        {"input_vector": [1.0], "T": 4, "K": False},
+        {"input_vector": [1.0], "T": 4.5, "K": 2},
+        {"input_vector": [1.0], "T": "4", "K": 2},
+        {"input_vector": [1.0], "T": None, "K": 2},
+        {"input_vector": [], "T": 4, "K": 2},
+        {"input_vector": [0.0] * (DKES_MAX_VEC_LEN + 1), "T": 1, "K": 1},
+        {"input_vector": "not-a-list", "T": 4, "K": 2},
+        {"input_vector": {"a": 1}, "T": 4, "K": 2},
+        {"input_vector": 123, "T": 4, "K": 2},
+        {"input_vector": None, "T": 4, "K": 2},
+        {"input_vector": [True, 1.0], "T": 4, "K": 2},
+        {"input_vector": [1.0, "2.0"], "T": 4, "K": 2},
+        {"input_vector": [float("nan")], "T": 4, "K": 2},
+        {"input_vector": [float("inf")], "T": 4, "K": 2},
+    ],
+)
+def test_dkes_gram_compute_rejects_invalid_and_oversized_inputs(arguments):
+    assert DKES_MAX_T * DKES_MAX_K * 5 > DKES_MAX_ELEMENTS
+
+    direct_res = json.loads(CathedralToolsForAntigravity.dkes_gram_compute(**arguments))
+    assert "error" in direct_res
+    assert "best_trajectory" not in direct_res
+
+    server = AntigravityMCPCathedralServer()
+    mcp_res = server.handle_request(
+        {
+            "method": "tools/call",
+            "params": {"name": "dkes_gram_compute", "arguments": arguments},
+            "id": 99,
+        }
+    )
+    assert "content" in mcp_res
+    payload = json.loads(mcp_res["content"][0]["text"])
+    assert "error" in payload
+    assert "best_trajectory" not in payload

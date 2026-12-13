@@ -120,23 +120,6 @@ impl Blake3Mmr {
         self.inner.generate_proof(idx)
     }
 
-    /// Inicia um overlay especulativo somente leitura sobre este [`Blake3Mmr`]
-    /// para computar raízes e provas de inclusão em lote sem clonar os nós existentes.
-    pub fn begin_batch(&self) -> Blake3MmrBatch<'_> {
-        Blake3MmrBatch {
-            overlay: self.inner.batch_overlay(),
-            leaf_digests: Vec::new(),
-        }
-    }
-
-    /// Aplica um [`Blake3MmrDelta`] pré-computado em tempo `O(B)` sem recalcular
-    /// hashes BLAKE3, estendendo `inner` e `leaves` atomicamente em caso de sucesso.
-    pub fn apply_delta(&mut self, delta: Blake3MmrDelta) -> Result<(), MmrError> {
-        self.inner.apply_delta(delta.inner_delta)?;
-        self.leaves.extend_from_slice(&delta.leaf_digests);
-        Ok(())
-    }
-
     /// Gera uma prova de consistência M-para-N `AKG-MMR-v2` entre `first_size` e `second_size`.
     pub fn consistency_proof(
         &self,
@@ -166,124 +149,44 @@ pub fn verify_mmr_consistency(
     verify_consistency_proof(old_root, new_root, proof)
 }
 
-/// Delta pré-computado de um lote append-only para [`Blake3Mmr::apply_delta`].
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Blake3MmrDelta {
-    inner_delta: MmrBatchDelta,
-    leaf_digests: Vec<[u8; BLAKE3_LEN]>,
-}
-
-impl Blake3MmrDelta {
-    /// Retorna a contagem de nós base esperada no MMR subjacente ao aplicar este delta.
-    pub fn base_nodes_len(&self) -> usize {
-        self.inner_delta.base_nodes_len()
-    }
-
-    /// Retorna o número de novos nós pós-ordem presentes neste delta.
-    pub fn delta_nodes_len(&self) -> usize {
-        self.inner_delta.delta_nodes_len()
-    }
-
-    /// Retorna o número de folhas adicionadas neste lote.
-    pub fn batch_len(&self) -> usize {
-        self.leaf_digests.len()
-    }
-
-    /// Retorna o tamanho total resultante da árvore após aplicar este delta.
-    pub fn tree_size(&self) -> u64 {
-        self.inner_delta.leaf_count()
-    }
-}
-
-/// Overlay especulativo somente leitura sobre [`Blake3Mmr`] para cálculo de lote
-/// sem clonar o vetor histórico de nós nem o vetor de folhas.
-#[derive(Debug)]
-pub struct Blake3MmrBatch<'a> {
-    overlay: MmrBatchOverlay<'a>,
-    leaf_digests: Vec<[u8; BLAKE3_LEN]>,
-}
-
-impl<'a> Blake3MmrBatch<'a> {
-    /// Retorna o número especulativo de folhas na árvore.
-    pub fn len(&self) -> u64 {
-        self.overlay.leaf_count()
-    }
-
-    /// Retorna `true` se o overlay especulativo não contiver folhas.
-    pub fn is_empty(&self) -> bool {
-        self.overlay.is_empty()
-    }
-
-    /// Compromete os bytes canônicos de um registro como folha de 32 bytes no overlay.
-    pub fn push(&mut self, leaf_bytes: &[u8]) -> u64 {
-        let digest = record_leaf_digest(leaf_bytes);
-        self.push_leaf(digest)
-    }
-
-    /// Insere diretamente uma folha de 32 bytes no overlay especulativo.
-    pub fn push_leaf(&mut self, leaf: [u8; BLAKE3_LEN]) -> u64 {
-        self.leaf_digests.push(leaf);
-        self.overlay.append(leaf)
-    }
-
-    /// Retorna a raiz `AKG-MMR-v2` especulativa atual.
-    pub fn root(&self) -> [u8; BLAKE3_LEN] {
-        self.overlay.root()
-    }
-
-    /// Gera uma prova de inclusão `AKG-MMR-v2` O(log N) para `leaf_index` no overlay.
-    pub fn inclusion_proof(&self, leaf_index: u64) -> Result<InclusionProof, MmrError> {
-        let idx = usize::try_from(leaf_index).map_err(|_| MmrError::IndexOutOfBounds {
-            index: leaf_index,
-            len: self.len(),
-        })?;
-        self.overlay.generate_proof(idx)
-    }
-
-    /// Consome o overlay e produz o [`Blake3MmrDelta`] pronto para confirmação em `O(B)`.
-    pub fn into_delta(self) -> Blake3MmrDelta {
-        Blake3MmrDelta {
-            inner_delta: self.overlay.into_delta(),
-            leaf_digests: self.leaf_digests,
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn blake3_mmr_batch_and_apply_delta_match_direct_push() {
+    fn blake3_mmr_persistent_snapshot_clone_isolates_speculative_batch() {
         let mut direct = Blake3Mmr::new();
-        let mut via_delta = Blake3Mmr::new();
+        let mut base = Blake3Mmr::new();
 
         for i in 0..17u64 {
             let bytes = format!("base-record-{i}");
-            assert_eq!(
-                direct.push(bytes.as_bytes()),
-                via_delta.push(bytes.as_bytes())
-            );
+            assert_eq!(direct.push(bytes.as_bytes()), base.push(bytes.as_bytes()));
         }
 
-        let initial_size = direct.len();
-        let initial_root = direct.root();
+        let initial_size = base.len();
+        let initial_root = base.root();
 
         let batch_items: Vec<[u8; 32]> = (0..13u64)
             .map(|j| record_leaf_digest(format!("batch-record-{j}").as_bytes()))
             .collect();
 
-        let mut overlay = via_delta.begin_batch();
+        let mut speculative = base.clone();
         for &digest in &batch_items {
-            assert_eq!(overlay.push_leaf(digest), direct.push_leaf(digest));
+            assert_eq!(speculative.push_leaf(digest), direct.push_leaf(digest));
         }
 
-        assert_eq!(overlay.len(), direct.len());
-        assert_eq!(overlay.root(), direct.root());
+        // O snapshot base permanece inalterado enquanto o lote especulativo diverge.
+        assert_eq!(base.len(), initial_size);
+        assert_eq!(base.root(), initial_root);
+        assert_eq!(base.leaves.len(), initial_size as usize);
+
+        assert_eq!(speculative.len(), direct.len());
+        assert_eq!(speculative.root(), direct.root());
+        assert_eq!(speculative.root_at(initial_size), initial_root);
 
         for idx in 0..direct.len() {
             assert_eq!(
-                overlay.inclusion_proof(idx).unwrap(),
+                speculative.inclusion_proof(idx).unwrap(),
                 direct.inclusion_proof(idx).unwrap()
             );
         }

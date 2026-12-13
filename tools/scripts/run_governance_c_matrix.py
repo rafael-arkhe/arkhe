@@ -62,6 +62,11 @@ def load_manifest(manifest_path: Path) -> dict[str, Any]:
         if src in seen_sources:
             raise ValueError(f"Kernel duplicado no manifesto: {src}")
         seen_sources.add(src)
+        extra_sources = entry.get("extra_sources", [])
+        if not isinstance(extra_sources, list) or not all(
+            isinstance(item, str) for item in extra_sources
+        ):
+            raise ValueError(f"Campo 'extra_sources' inválido para kernel {src}.")
     return data
 
 
@@ -134,6 +139,9 @@ def check_coverage(root: Path, manifest_rel: Path = MANIFEST_REL) -> list[str]:
         src = entry["source"]
         if not (root / src).is_file():
             errors.append(f"Kernel C ausente listado no manifesto: {src}")
+        for extra_src in entry.get("extra_sources", []):
+            if not (root / extra_src).is_file():
+                errors.append(f"Fonte auxiliar C ausente listada no manifesto: {extra_src}")
 
     # Descoberta automática: todo .c na raiz, csrc ou archive/c-kernels que inclui cabeçalhos de governança ou zeno_params.h
     discovered_sources: set[str] = set()
@@ -166,7 +174,12 @@ def check_coverage(root: Path, manifest_rel: Path = MANIFEST_REL) -> list[str]:
         )
 
     wf_paths = _extract_workflow_paths(workflow_text)
-    required_paths = sorted(registered_sources | set(common_headers) | set(REQUIRED_WORKFLOW_PATHS))
+    extra_sources_all = {
+        extra_src for entry in manifest["kernels"] for extra_src in entry.get("extra_sources", [])
+    }
+    required_paths = sorted(
+        registered_sources | extra_sources_all | set(common_headers) | set(REQUIRED_WORKFLOW_PATHS)
+    )
     for event_name in ("push", "pull_request"):
         patterns = wf_paths.get(event_name, [])
         if not patterns:
@@ -238,6 +251,7 @@ def run_matrix(
             for entry in kernels:
                 name = entry["name"]
                 source = entry["source"]
+                extra_sources = list(entry.get("extra_sources", []))
                 macro = entry["test_macro"]
                 links_lean = bool(entry["links_lean_governance"])
                 link_math = bool(entry["link_math"])
@@ -266,7 +280,7 @@ def run_matrix(
                     if links_lean and not (lean_libdir and gov_lib):
                         cmd.append("-DARKHE_BARE_METAL")
 
-                cmd.extend([f"-D{macro}", source])
+                cmd.extend([f"-D{macro}", source, *extra_sources])
 
                 if links_lean and (
                     current_mode == "host-lean"

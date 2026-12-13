@@ -20,6 +20,7 @@ fn main() {
 
     cc::Build::new()
         .include(&csrc)
+        .define("ARKHE_BARE_METAL", None)
         .file(csrc.join("zeno_veto.c"))
         .file(csrc.join("observador_primordial.c"))
         .file(csrc.join("metatron_unitary_kernel.c"))

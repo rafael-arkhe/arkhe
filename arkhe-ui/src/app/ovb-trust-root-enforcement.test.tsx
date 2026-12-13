@@ -26,7 +26,9 @@ const observedTrustRoots: string[] = [];
 function ensureWasmReady(): Promise<unknown> {
   if (!wasmInitPromise) {
     const wasmPath = require.resolve('@arkhe/verify-wasm/arkhe_verify_wasm_bg.wasm');
-    wasmInitPromise = initWasm({ module_or_path: readFileSync(wasmPath) });
+    const initPromise: Promise<unknown> = initWasm({ module_or_path: readFileSync(wasmPath) });
+    wasmInitPromise = initPromise;
+    return initPromise;
   }
   return wasmInitPromise;
 }
@@ -55,6 +57,7 @@ vi.mock('./verify-adapter', async (importOriginal) => {
 });
 
 import { App } from './App';
+import { DesktopApp } from './DesktopApp';
 
 async function waitForCondition(predicate: () => boolean, timeoutMs = 4000): Promise<void> {
   const deadline = Date.now() + timeoutMs;
@@ -65,6 +68,19 @@ async function waitForCondition(predicate: () => boolean, timeoutMs = 4000): Pro
     });
   }
   throw new Error('Timed out waiting for condition');
+}
+
+function selectProfile(container: HTMLElement, profileId: string): void {
+  const select = container.querySelector<HTMLSelectElement>(
+    '[data-testid="trust-root-profile-select"]',
+  );
+  expect(select).not.toBeNull();
+  act(() => {
+    if (select) {
+      select.value = profileId;
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+  });
 }
 
 describe('Aplicação OVB — validação obrigatória de trust root ponta a ponta (WASM real)', () => {
@@ -78,83 +94,96 @@ describe('Aplicação OVB — validação obrigatória de trust root ponta a pon
     window.localStorage.clear();
   });
 
-  it('verifica demo.ovb contra o trust root ativo e reverifica automaticamente ao trocar de perfil', async () => {
-    const { container } = render(
-      <LocaleProvider>
-        <App />
-      </LocaleProvider>,
-    );
-
-    // 1. Verificação inicial com o perfil padrão (inclui chave ML-DSA-65 do demo.ovb) -> 10/10 fases, 45/45 passos
-    await waitForCondition(() => {
-      const verdict = container.querySelector('[data-testid="ovb-overall-verdict"]');
-      return verdict?.className.includes('ovb-pill--verified') ?? false;
-    });
-
-    expect(observedTrustRoots[0]).toBe(OFFICIAL_RELEASE_TRUST_ROOT_JSON);
-    expect(container.querySelector('[data-testid="ovb-overall-verdict"]')?.textContent).toContain(
-      '45/45',
-    );
-
-    // 2. Abre o painel de trust roots e troca para dev-local (sem a chave ML-DSA-65 de demo.ovb)
-    const trigger = container.querySelector<HTMLButtonElement>(
-      '[data-testid="trust-root-topbar-trigger"]',
-    );
-    expect(trigger).not.toBeNull();
-    click(trigger as HTMLElement);
-
-    const devLocalBtn = container.querySelector<HTMLButtonElement>(
-      `[data-testid="trust-root-use-${DEV_LOCAL_PRESET_ID}"]`,
-    );
-    expect(devLocalBtn).not.toBeNull();
-    click(devLocalBtn as HTMLElement);
-
-    // 3. OvbVerifierPanel reverifica automaticamente contra VALID_SAMPLE_TRUST_ROOT_JSON e falha na Fase 3
-    await waitForCondition(() => {
-      const verdict = container.querySelector('[data-testid="ovb-overall-verdict"]');
-      return (
-        (verdict?.className.includes('ovb-pill--warning') ||
-          verdict?.className.includes('ovb-pill--error')) ??
-        false
+  for (const shell of [
+    { name: 'App (web)', Component: App },
+    { name: 'DesktopApp (desktop)', Component: DesktopApp },
+  ]) {
+    it(`${shell.name}: verifica demo.ovb contra o trust root ativo, navega para a aba Raízes de Confiança e reverifica após troca de perfil`, async () => {
+      const { Component } = shell;
+      const { container } = render(
+        <LocaleProvider>
+          <Component />
+        </LocaleProvider>,
       );
+
+      // 1. Verificação inicial com o perfil padrão (inclui chave ML-DSA-65 do demo.ovb) -> 10/10 fases, 45/45 passos
+      await waitForCondition(() => {
+        const verdict = container.querySelector('[data-testid="ovb-overall-verdict"]');
+        return verdict?.className.includes('ovb-pill--verified') ?? false;
+      });
+
+      expect(observedTrustRoots[0]).toBe(OFFICIAL_RELEASE_TRUST_ROOT_JSON);
+      expect(container.querySelector('[data-testid="ovb-overall-verdict"]')?.textContent).toContain(
+        '45/45',
+      );
+
+      // 2. Abre a aba Raízes de Confiança pela faixa de raiz de confiança ativa e troca para dev-local
+      const stripManageBtn = container.querySelector<HTMLButtonElement>(
+        '[data-testid="ovb-active-trust-root-manage-btn"]',
+      );
+      expect(stripManageBtn).not.toBeNull();
+      click(stripManageBtn as HTMLElement);
+
+      expect(container.querySelector('[data-testid="trust-roots-view"]')).not.toBeNull();
+      selectProfile(container, DEV_LOCAL_PRESET_ID);
+
+      // 3. Retorna para a aba .ovb, confirma banner de resultado obsoleto e reverifica contra VALID_SAMPLE_TRUST_ROOT_JSON
+      const ovbTab = container.querySelector<HTMLButtonElement>('[data-testid="nav-tab-ovb"]');
+      expect(ovbTab).not.toBeNull();
+      click(ovbTab as HTMLElement);
+
+      await waitForCondition(
+        () => container.querySelector('[data-testid="ovb-stale-trust-root-banner"]') !== null,
+      );
+
+      const reverifyStaleBtn = container.querySelector<HTMLButtonElement>(
+        '[data-testid="btn-reverify-stale-all"]',
+      );
+      expect(reverifyStaleBtn).not.toBeNull();
+      click(reverifyStaleBtn as HTMLElement);
+
+      await waitForCondition(() => {
+        const verdict = container.querySelector('[data-testid="ovb-overall-verdict"]');
+        return (
+          (verdict?.className.includes('ovb-pill--warning') ||
+            verdict?.className.includes('ovb-pill--error')) ??
+          false
+        );
+      });
+
+      expect(observedTrustRoots.at(-1)).toBe(VALID_SAMPLE_TRUST_ROOT_JSON);
+      expect(
+        container.querySelector('[data-testid="ovb-untrusted-signer-warning"]'),
+      ).not.toBeNull();
+
+      // 4. Abre novamente a aba Raízes de Confiança pelo botão inline no banner de signatário não confiável e restaura o perfil oficial
+      const bannerBtn = container.querySelector<HTMLButtonElement>(
+        '[data-testid="ovb-untrusted-manage-trust-roots-btn"]',
+      );
+      expect(bannerBtn).not.toBeNull();
+      click(bannerBtn as HTMLElement);
+      expect(container.querySelector('[data-testid="trust-roots-view"]')).not.toBeNull();
+
+      selectProfile(container, DEFAULT_PRESET_ID);
+      click(ovbTab as HTMLElement);
+
+      await waitForCondition(
+        () => container.querySelector('[data-testid="ovb-stale-trust-root-banner"]') !== null,
+      );
+
+      const reverifyAgainBtn = container.querySelector<HTMLButtonElement>(
+        '[data-testid="btn-reverify-stale-all"]',
+      );
+      expect(reverifyAgainBtn).not.toBeNull();
+      click(reverifyAgainBtn as HTMLElement);
+
+      await waitForCondition(() => {
+        const verdict = container.querySelector('[data-testid="ovb-overall-verdict"]');
+        return verdict?.className.includes('ovb-pill--verified') ?? false;
+      });
+
+      expect(observedTrustRoots.at(-1)).toBe(OFFICIAL_RELEASE_TRUST_ROOT_JSON);
+      expect(container.querySelector('[data-testid="ovb-untrusted-signer-warning"]')).toBeNull();
     });
-
-    expect(observedTrustRoots.at(-1)).toBe(VALID_SAMPLE_TRUST_ROOT_JSON);
-
-    // Fecha o painel e verifica restauração de foco na pill do cabeçalho
-    act(() => {
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-    });
-    expect(container.querySelector('[data-testid="trust-root-drawer"]')).toBeNull();
-    expect(document.activeElement).toBe(trigger);
-
-    // 4. Abre novamente pelo botão inline no banner de signatário não confiável, restaura o perfil oficial e verifica foco
-    const bannerBtn = container.querySelector<HTMLButtonElement>(
-      '[data-testid="ovb-untrusted-manage-trust-roots-btn"]',
-    );
-    expect(bannerBtn).not.toBeNull();
-    click(bannerBtn as HTMLElement);
-    expect(container.querySelector('[data-testid="trust-root-drawer"]')).not.toBeNull();
-
-    const officialBtn = container.querySelector<HTMLButtonElement>(
-      `[data-testid="trust-root-use-${DEFAULT_PRESET_ID}"]`,
-    );
-    expect(officialBtn).not.toBeNull();
-    click(officialBtn as HTMLElement);
-
-    await waitForCondition(() => {
-      const verdict = container.querySelector('[data-testid="ovb-overall-verdict"]');
-      return verdict?.className.includes('ovb-pill--verified') ?? false;
-    });
-
-    expect(observedTrustRoots.at(-1)).toBe(OFFICIAL_RELEASE_TRUST_ROOT_JSON);
-    expect(container.querySelector('[data-testid="ovb-untrusted-signer-warning"]')).toBeNull();
-
-    // Mesmo após o banner ser desmontado, fechar o painel restaura o foco com segurança para a pill do cabeçalho
-    act(() => {
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-    });
-    expect(container.querySelector('[data-testid="trust-root-drawer"]')).toBeNull();
-    expect(document.activeElement).toBe(trigger);
-  });
+  }
 });
