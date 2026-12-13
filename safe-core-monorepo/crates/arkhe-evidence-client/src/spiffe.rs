@@ -1,4 +1,11 @@
-//! Validação de identidade SPIFFE/SPIRE e extração de SAN URI em certificados X.509.
+//! Validação de identidade SPIFFE/SPIRE e extração estrita de SAN URI em certificados X.509-SVID.
+
+use x509_cert::certificate::Version;
+use x509_cert::der::oid::AssociatedOid;
+use x509_cert::der::Decode;
+use x509_cert::ext::pkix::name::GeneralName;
+use x509_cert::ext::pkix::SubjectAltName;
+use x509_cert::Certificate;
 
 use crate::types::EvidenceClientError;
 
@@ -244,6 +251,26 @@ fn parse_spiffe_id_from_cert_der(der: &[u8]) -> Option<String> {
                 }
                 gn_pos = next_gn_pos;
             }
+            san_ext_value = Some(ext.extn_value.as_bytes());
+        }
+    }
+
+    let san_bytes = san_ext_value.ok_or_else(|| {
+        EvidenceClientError::SpiffeIdentityMismatch(
+            "extensão SubjectAltName (2.5.29.17) ausente no certificado X.509-SVID".to_string(),
+        )
+    })?;
+
+    let san = SubjectAltName::from_der(san_bytes).map_err(|e| {
+        EvidenceClientError::SpiffeIdentityMismatch(format!(
+            "extensão SubjectAltName DER inválida: {e}"
+        ))
+    })?;
+
+    let mut uri_sans = Vec::new();
+    for name in &san.0 {
+        if let GeneralName::UniformResourceIdentifier(uri) = name {
+            uri_sans.push(uri.as_str());
         }
 
         ext_pos = next_ext_pos;

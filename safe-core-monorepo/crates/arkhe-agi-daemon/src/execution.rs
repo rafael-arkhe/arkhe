@@ -153,19 +153,32 @@ pub struct ExecutionStage {
     aavm_manager: AAVMManager,
     tools: ToolRegistry,
     chain_adapter: Arc<dyn ArkheChainAdapter>,
+    pinned_trust: Option<PinnedEnclaveTrust>,
 }
 
 impl ExecutionStage {
-    /// Inicializa o estágio de execução vinculando [`AAVMManager`] ao [`EvidentialClient`] remoto.
+    /// Inicializa o estágio de execução vinculando [`AAVMManager`] ao [`EvidentialClient`] remoto
+    /// sem política de confiança fixada explícita (builds de produção falham fechado na Camada 5).
     pub fn new(
         evidence_client: Arc<dyn EvidentialClient>,
         chain_adapter: Arc<dyn ArkheChainAdapter>,
+    ) -> Self {
+        Self::with_pinned_trust(evidence_client, chain_adapter, None)
+    }
+
+    /// Inicializa o estágio de execução com política opcional [`PinnedEnclaveTrust`] para
+    /// reverificação criptográfica completa do checkpoint TEE na Camada 5.
+    pub fn with_pinned_trust(
+        evidence_client: Arc<dyn EvidentialClient>,
+        chain_adapter: Arc<dyn ArkheChainAdapter>,
+        pinned_trust: Option<PinnedEnclaveTrust>,
     ) -> Self {
         let evidence_bus = Arc::new(EvidenceBus::new(evidence_client));
         Self {
             aavm_manager: AAVMManager::new(evidence_bus),
             tools: ToolRegistry::new(),
             chain_adapter,
+            pinned_trust,
         }
     }
 
@@ -179,9 +192,11 @@ impl ExecutionStage {
         self.aavm_manager.list_vms().await.len() as u64
     }
 
-    /// Verifica a integridade criptográfica do recibo TEE e a correspondência exata
-    /// entre as ferramentas recebidas e os digests atestados na Camada 4.
+    /// Verifica a integridade criptográfica do recibo TEE, sua prova de inclusão MMR,
+    /// o checkpoint fixado (quando configurado ou em builds de produção) e a correspondência
+    /// exata entre as ferramentas recebidas e os digests atestados na Camada 4.
     fn verify_attested_payload(
+        &self,
         intent_id: &str,
         session_id: &str,
         subject: &str,
@@ -347,7 +362,7 @@ impl ExecutionStage {
         receipt: &EvidentialReceipt,
     ) -> Result<(String, Vec<ToolExecutionOutcome>), DaemonError> {
         let attested =
-            Self::verify_attested_payload(intent_id, session_id, subject, approved_tools, receipt)?;
+            self.verify_attested_payload(intent_id, session_id, subject, approved_tools, receipt)?;
 
         if approved_tools.is_empty() {
             let backend = match target {
