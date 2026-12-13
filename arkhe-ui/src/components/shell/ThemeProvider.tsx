@@ -125,7 +125,7 @@ export function ThemeProvider({
 export function useTheme(): ThemeContextValue {
   const context = React.useContext(ThemeContext);
   if (context === null) {
-    throw new Error('useTheme tem de ser usado dentro de um <ThemeProvider>.');
+    throw new Error('useTheme deve ser usado dentro de um <ThemeProvider>.');
   }
   return context;
 }
