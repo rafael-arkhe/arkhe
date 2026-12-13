@@ -41,6 +41,7 @@ logger = logging.getLogger("substrate.tsvf_retrocausal")
 @dataclass
 class TwoStateVector:
     """Estado quântico no formalismo TSVF: par (forward, backward)."""
+
     forward: PauliSpinor
     backward: PauliSpinor
     timestamp: float = field(default_factory=time.time)
@@ -142,17 +143,19 @@ class RetrocausalEngine:
         if decision.executed:
             return False
 
-        angle = decision.data.get('retro_angle', 0.0)
-        phase = decision.data.get('retro_phase', 0.0)
+        angle = decision.data.get("retro_angle", 0.0)
+        phase = decision.data.get("retro_phase", 0.0)
 
         if self.current_state is None:
             return False
 
         bwd = self.current_state.backward
-        alpha_new = (np.cos(angle / 2) * bwd.alpha
-                     - np.sin(angle / 2) * np.exp(1j * phase) * bwd.beta)
-        beta_new = (np.sin(angle / 2) * np.exp(-1j * phase) * bwd.alpha
-                    + np.cos(angle / 2) * bwd.beta)
+        alpha_new = (
+            np.cos(angle / 2) * bwd.alpha - np.sin(angle / 2) * np.exp(1j * phase) * bwd.beta
+        )
+        beta_new = (
+            np.sin(angle / 2) * np.exp(-1j * phase) * bwd.alpha + np.cos(angle / 2) * bwd.beta
+        )
 
         self.current_state.backward = PauliSpinor(alpha_new, beta_new)
         decision.executed = True
@@ -170,29 +173,24 @@ class RetrocausalEngine:
             forward=PauliSpinor(spinor.alpha, spinor.beta),
             backward=PauliSpinor(spinor.alpha, spinor.beta),
         )
-        decision_id = hashlib.sha256(
-            f"{time.time_ns()}-{id(spinor)}".encode()
-        ).hexdigest()[:12]
+        decision_id = hashlib.sha256(f"{time.time_ns()}-{id(spinor)}".encode()).hexdigest()[:12]
 
         self.current_state = state
         self.register_future_decision(decision_id, future_choice)
         applied = self.apply_retroactive_effect(decision_id)
 
         result = {
-            'handover_id': decision_id,
-            'state_before': state.to_dict(),
-            'retroactive_effect': applied,
-            'choice': future_choice,
-            'weak_values': {},
-            'timestamp': time.time(),
+            "handover_id": decision_id,
+            "state_before": state.to_dict(),
+            "retroactive_effect": applied,
+            "choice": future_choice,
+            "weak_values": {},
+            "timestamp": time.time(),
         }
 
         if applied and self.current_state:
-            for name, op in [('sigma_x', SIGMA_X), ('sigma_y', SIGMA_Y),
-                             ('sigma_z', SIGMA_Z)]:
-                result['weak_values'][name] = str(
-                    self.current_state.weak_value(op)
-                )
+            for name, op in [("sigma_x", SIGMA_X), ("sigma_y", SIGMA_Y), ("sigma_z", SIGMA_Z)]:
+                result["weak_values"][name] = str(self.current_state.weak_value(op))
 
         self.history.append(self.current_state)
         return result
@@ -205,9 +203,11 @@ class RetrocausalEngine:
         for state in self.history:
             if state.is_weak_anomalous(operator, eigenvalues):
                 wv = state.weak_value(operator)
-                anomalies.append({
-                    'weak_value': str(wv),
-                    'overlap': str(state.overlap()),
-                    'timestamp': state.timestamp,
-                })
+                anomalies.append(
+                    {
+                        "weak_value": str(wv),
+                        "overlap": str(state.overlap()),
+                        "timestamp": state.timestamp,
+                    }
+                )
         return anomalies

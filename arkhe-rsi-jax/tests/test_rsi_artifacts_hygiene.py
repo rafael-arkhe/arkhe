@@ -13,9 +13,8 @@ RSI_DIR = Path(__file__).resolve().parents[1]
 if str(RSI_DIR) not in sys.path:
     sys.path.insert(0, str(RSI_DIR))
 
-import check_rsi_hygiene as hygiene
-import validate_rsi_artifacts as validator
-
+import check_rsi_hygiene as hygiene  # noqa: E402
+import validate_rsi_artifacts as validator  # noqa: E402
 
 # ==============================================================================
 # 1. Repository hygiene checks (check_rsi_hygiene.py)
@@ -120,9 +119,7 @@ def test_validator_accepts_healthy_checkpoint_and_sidecar(tmp_path):
     npz_path = tmp_path / "results3" / "arkhe_rsi_v3_3_sharp_adam_state.npz"
     _write_synthetic_checkpoint(npz_path, git_commit=commit)
 
-    summary = validator.validate_checkpoint_and_sidecar(
-        npz_path, expected_commit=commit
-    )
+    summary = validator.validate_checkpoint_and_sidecar(npz_path, expected_commit=commit)
     assert summary["git_commit"] == commit
     assert all(v <= 25.0 for v in summary["norms"].values())
     assert summary["sech2"]["layer1"]["mean"] > 1e-3

@@ -48,8 +48,7 @@ class DQNetwork:
         q = a2 @ self.w3 + self.b3
         return q, (x, z1, a1, z2, a2)
 
-    def train_step(self, x: np.ndarray, y_target: np.ndarray,
-                   lr: float = 1e-3) -> float:
+    def train_step(self, x: np.ndarray, y_target: np.ndarray, lr: float = 1e-3) -> float:
         """Um passo de gradiente descendente; retorna a perda media."""
         batch = x.shape[0]
         q, (xs, z1, a1, z2, a2) = self.forward(x)
@@ -68,9 +67,14 @@ class DQNetwork:
         gw1 = xs.T @ dz1
         gb1 = dz1.sum(axis=0)
 
-        for w, g in ((self.w1, gw1), (self.b1, gb1),
-                     (self.w2, gw2), (self.b2, gb2),
-                     (self.w3, gw3), (self.b3, gb3)):
+        for w, g in (
+            (self.w1, gw1),
+            (self.b1, gb1),
+            (self.w2, gw2),
+            (self.b2, gb2),
+            (self.w3, gw3),
+            (self.b3, gb3),
+        ):
             w -= lr * g
         return loss
 
@@ -134,10 +138,16 @@ class DoubleDQNAgent:
             action = int(np.argmax(q))
         return action, q
 
-    def store(self, obs: np.ndarray, action: int, reward: float,
-              next_obs: np.ndarray, done: bool, td_error: float = 0.0) -> None:
-        self.buffer.add((obs.copy(), action, reward, next_obs.copy(), done),
-                        td_error=td_error)
+    def store(
+        self,
+        obs: np.ndarray,
+        action: int,
+        reward: float,
+        next_obs: np.ndarray,
+        done: bool,
+        td_error: float = 0.0,
+    ) -> None:
+        self.buffer.add((obs.copy(), action, reward, next_obs.copy(), done), td_error=td_error)
 
     # ------------------------------------------------------------------ #
     def train_step(self) -> float:
@@ -193,12 +203,18 @@ class DoubleDQNAgent:
     def save(self, path: str) -> None:
         np.savez(
             path,
-            w1=self.online.w1, b1=self.online.b1,
-            w2=self.online.w2, b2=self.online.b2,
-            w3=self.online.w3, b3=self.online.b3,
-            tw1=self.target.w1, tb1=self.target.b1,
-            tw2=self.target.w2, tb2=self.target.b2,
-            tw3=self.target.w3, tb3=self.target.b3,
+            w1=self.online.w1,
+            b1=self.online.b1,
+            w2=self.online.w2,
+            b2=self.online.b2,
+            w3=self.online.w3,
+            b3=self.online.b3,
+            tw1=self.target.w1,
+            tb1=self.target.b1,
+            tw2=self.target.w2,
+            tb2=self.target.b2,
+            tw3=self.target.w3,
+            tb3=self.target.b3,
             eps=self._eps,
         )
 

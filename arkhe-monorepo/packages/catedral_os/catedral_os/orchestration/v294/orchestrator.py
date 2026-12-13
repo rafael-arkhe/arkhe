@@ -29,9 +29,7 @@ from catedral_os.orchestration.v294.quantum.nhse_engine import NHSEngine
 from catedral_os.persistence.ipfs_ledger import IPFSLedger
 from catedral_os.validation.lean_validator import NHSELeanValidator as MiniLeanValidator
 
-logging.basicConfig(
-    level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
-)
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logger = logging.getLogger("catedral_os_v294")
 
 
@@ -91,14 +89,17 @@ class CatedralOSv294:
         phi_nhse = self.nhse.apply_nhse(self.state["phi"])
 
         # 3. Estado para o decisor
-        state_vec = np.array([
-            self.state["phi"],
-            self.state["warp"],
-            self.state["fidelity"],
-            enhancement,
-            phi_nhse,
-            self.state["reward"],
-        ], dtype=np.float32)
+        state_vec = np.array(
+            [
+                self.state["phi"],
+                self.state["warp"],
+                self.state["fidelity"],
+                enhancement,
+                phi_nhse,
+                self.state["reward"],
+            ],
+            dtype=np.float32,
+        )
 
         # 4. Decisor escolhe ação (epsilon-greedy)
         action = self.decider.act(state_vec, epsilon=0.1)
@@ -112,31 +113,36 @@ class CatedralOSv294:
         new_state["enhancement"] = enhancement
 
         # 7. Próximo estado para replay
-        next_state_vec = np.array([
-            phi_nhse,
-            new_state["warp"] + 0.01 * (phi_nhse - 0.5),
-            new_state["fidelity"] + 0.01 * (reward - 0.5),
-            enhancement,
-            phi_nhse + 0.01 * reward,
-            reward,
-        ], dtype=np.float32)
+        next_state_vec = np.array(
+            [
+                phi_nhse,
+                new_state["warp"] + 0.01 * (phi_nhse - 0.5),
+                new_state["fidelity"] + 0.01 * (reward - 0.5),
+                enhancement,
+                phi_nhse + 0.01 * reward,
+                reward,
+            ],
+            dtype=np.float32,
+        )
         self.decider.remember(state_vec, action, reward, next_state_vec, False)
         loss = self.decider.learn()
 
         self.state = new_state
 
         # 8. Ancoragem no ledger (I255, Loopseal-2)
-        cid = self.ledger.append({
-            "type": "nhse_action",
-            "step": self.state["step"],
-            "action": int(action),
-            "phi": phi_nhse,
-            "warp": self.state["warp"],
-            "enhancement": enhancement,
-            "reward": reward,
-            "kappa": self.nhse.kappa,
-            "loss": loss,
-        })
+        cid = self.ledger.append(
+            {
+                "type": "nhse_action",
+                "step": self.state["step"],
+                "action": int(action),
+                "phi": phi_nhse,
+                "warp": self.state["warp"],
+                "enhancement": enhancement,
+                "reward": reward,
+                "kappa": self.nhse.kappa,
+                "loss": loss,
+            }
+        )
 
         entry = {
             "step": self.state["step"],
@@ -172,7 +178,9 @@ class CatedralOSv294:
         self.running = True
         logger.info(
             "Catedral OS v294.0 iniciada (N=%d, κ=%.3f, γ=%.3f)",
-            self.nhse.N, self.nhse.kappa, self.nhse.gamma,
+            self.nhse.N,
+            self.nhse.kappa,
+            self.nhse.gamma,
         )
         for i in range(steps):
             if not self.running:
@@ -181,8 +189,11 @@ class CatedralOSv294:
             if i % 50 == 0:
                 logger.info(
                     "Step %d: Φ=%.4f  E=%.2f  R=%.4f  κ=%.3f",
-                    entry["step"], entry["phi"], entry["enhancement"],
-                    entry["reward"], self.nhse.kappa,
+                    entry["step"],
+                    entry["phi"],
+                    entry["enhancement"],
+                    entry["reward"],
+                    self.nhse.kappa,
                 )
         logger.info("Ciclo concluído: %d passos.", min(steps, len(self.history)))
         return self.history
@@ -200,7 +211,9 @@ class CatedralOSv294:
         snapshot["robustness_ratio"] = phi_robust / phi_0_robust if phi_0_robust > 0 else 0.0
 
         # Enrich com det(F) multi-paramétrico
-        F = self.nhse.compute_cqfi_matrix([self.state["phi"], self.nhse.kappa, snapshot["cqfi_obc"]])
+        F = self.nhse.compute_cqfi_matrix(
+            [self.state["phi"], self.nhse.kappa, snapshot["cqfi_obc"]]
+        )
         snapshot["multi_parameter_det"] = float(np.linalg.det(F))
 
         snapshot["duality_param"] = self.nhse.duality_map_parameter()
@@ -242,13 +255,16 @@ class CatedralOSv294:
             "tipo": "INTEGRACAO_NHSE_CQFI_COMPLETA",
             "artigo_referenciado": {
                 "titulo": "Tunable topological enhancement of covariant "
-                          "quantum Fisher information via non-Bloch skin "
-                          "effect in non-Hermitian SSH lattices",
+                "quantum Fisher information via non-Bloch skin "
+                "effect in non-Hermitian SSH lattices",
                 "arxiv": "2609.03421",
                 "data": "2026-09-03",
                 "autores": [
-                    "Qi-Cheng Wu", "Yan-Hui Zhou", "Tong Liu",
-                    "Dong-Xu Chen", "Chui-Ping Yang",
+                    "Qi-Cheng Wu",
+                    "Yan-Hui Zhou",
+                    "Tong Liu",
+                    "Dong-Xu Chen",
+                    "Chui-Ping Yang",
                 ],
             },
             "invariantes": {
@@ -297,8 +313,12 @@ def main() -> None:
     args = parser.parse_args()
 
     osl = CatedralOSv294(
-        N=args.N, kappa=args.kappa, gamma=args.gamma, phi_0=args.phi0,
-        seed=args.seed, use_ipfs=args.use_ipfs,
+        N=args.N,
+        kappa=args.kappa,
+        gamma=args.gamma,
+        phi_0=args.phi0,
+        seed=args.seed,
+        use_ipfs=args.use_ipfs,
     )
     osl.run(steps=args.steps)
     seal = osl.register_block(args.block)

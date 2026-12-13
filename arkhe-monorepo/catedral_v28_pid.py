@@ -37,12 +37,15 @@ T_PLUTO = 248.09 * 365.25 * 24 * 3600.0
 OMEGA_PLUTO = 2.0 * np.pi / T_PLUTO
 T0_PLUTO = -325.5 * 365.25 * 24 * 3600.0
 
+
 class PlutonianClock:
     def __init__(self, t0=T0_PLUTO):
         self.t0 = t0
         self.omega = OMEGA_PLUTO
+
     def phase(self, t):
         return self.omega * (t - self.t0)
+
 
 # --- Surface Code Robusto (v28) ---
 class SurfaceCodeT0:
@@ -54,8 +57,8 @@ class SurfaceCodeT0:
         self._build_matchers()
 
         # quadros de Pauli (separação física X/Z válida para PyMatching)
-        self.x_plaq = []   # estabilizadores X (detectam erros Z)
-        self.z_plaq = []   # estabilizadores Z (detectam erros X)
+        self.x_plaq = []  # estabilizadores X (detectam erros Z)
+        self.z_plaq = []  # estabilizadores Z (detectam erros X)
         d = L
         for i in range(d - 1):
             for j in range(d - 1):
@@ -81,6 +84,7 @@ class SurfaceCodeT0:
 
         if self.use_pymatching:
             import pymatching
+
             self.matcher_x = pymatching.Matching.from_check_matrix(self.faults_x)
             self.matcher_z = pymatching.Matching.from_check_matrix(self.faults_z)
         else:
@@ -88,11 +92,9 @@ class SurfaceCodeT0:
 
     @staticmethod
     def _pymatching_available():
-        try:
-            import pymatching
-            return True
-        except ImportError:
-            return False
+        import importlib.util
+
+        return importlib.util.find_spec("pymatching") is not None
 
     def _build_matchers(self):
         return None, None
@@ -171,7 +173,7 @@ def run_protocol_for_seed(seed: int, p_error: float = P_ERROR_BASE) -> dict:
     # 1. Surface Code
     code = SurfaceCodeT0(L=L, p_error=p_error, use_pymatching=True)
     sc_result = code.simulate(seed=seed, n_steps=N_STEPS_T0)
-    coherence = sc_result['mean']
+    coherence = sc_result["mean"]
 
     # 2. Handover (Bloch)
     gamma_B = 0.5  # fase fixa para simulação
@@ -179,32 +181,35 @@ def run_protocol_for_seed(seed: int, p_error: float = P_ERROR_BASE) -> dict:
     phi_2026 = gamma_B + clock.phase(t_2026)
     phi_2178 = gamma_B + clock.phase(t_2178)
 
-    ket_2026 = np.array([np.cos(theta/2), np.exp(1j*phi_2026)*np.sin(theta/2)])
-    ket_2178 = np.array([np.cos(theta/2), np.exp(1j*phi_2178)*np.sin(theta/2)])
-    fidelity = np.abs(np.vdot(ket_2026, ket_2178))**2
+    ket_2026 = np.array([np.cos(theta / 2), np.exp(1j * phi_2026) * np.sin(theta / 2)])
+    ket_2178 = np.array([np.cos(theta / 2), np.exp(1j * phi_2178) * np.sin(theta / 2)])
+    fidelity = np.abs(np.vdot(ket_2026, ket_2178)) ** 2
 
     return {
-        'coherence': coherence,
-        'fidelity': fidelity,
-        'theta': theta,
-        'p_error': p_error,
-        'seed': seed
+        "coherence": coherence,
+        "fidelity": fidelity,
+        "theta": theta,
+        "p_error": p_error,
+        "seed": seed,
     }
+
 
 # =============================================================================
 # 2. JANELA NÃO-TAUTOLÓGICA E VALIDADOR
 # =============================================================================
 
+
 @dataclass
 class NonTautologicalWindow:
     """Define a janela de validação: C > 0.99 e 0.94 < F < 1.0"""
+
     coherence_min: float = 0.99
     fidelity_min: float = 0.94
     fidelity_max: float = 1.0  # estritamente menor que 1.0
 
     def is_valid(self, coherence: float, fidelity: float) -> bool:
-        return (coherence > self.coherence_min and
-                self.fidelity_min < fidelity < self.fidelity_max)
+        return coherence > self.coherence_min and self.fidelity_min < fidelity < self.fidelity_max
+
 
 class StochasticResilienceValidator:
     def __init__(self, n_seeds=10, pass_threshold=0.8):
@@ -221,18 +226,14 @@ class StochasticResilienceValidator:
             p_error = max(0.005, min(0.05, p_error))
 
             result = protocol_runner(seed=seed, p_error=p_error)
-            c = result['coherence']
-            f = result['fidelity']
+            c = result["coherence"]
+            f = result["fidelity"]
             valid = self.window.is_valid(c, f)
             results.append(valid)
 
-            self.history.append({
-                'seed': seed,
-                'coherence': c,
-                'fidelity': f,
-                'p_error': p_error,
-                'valid': valid
-            })
+            self.history.append(
+                {"seed": seed, "coherence": c, "fidelity": f, "p_error": p_error, "valid": valid}
+            )
 
             if verbose:
                 status = "✅" if valid else "❌"
@@ -246,16 +247,18 @@ class StochasticResilienceValidator:
             print(f"🔮 Validação geral: {'✅ APROVADA' if final_valid else '❌ REPROVADA'}")
 
         return {
-            'pass_rate': pass_rate,
-            'threshold': self.pass_threshold,
-            'valid': final_valid,
-            'results': results,
-            'history': self.history
+            "pass_rate": pass_rate,
+            "threshold": self.pass_threshold,
+            "valid": final_valid,
+            "results": results,
+            "history": self.history,
         }
+
 
 # =============================================================================
 # 3. CONTROLADOR PID PARA EXPLORAÇÃO DA JANELA
 # =============================================================================
+
 
 class PIDNoiseExplorer:
     """
@@ -265,6 +268,7 @@ class PIDNoiseExplorer:
     Objetivo: F_target = 0.97 (meio da janela 0.94-1.0)
     Ação: ajusta p_error dinamicamente.
     """
+
     def __init__(self, target_f=0.97, kp=0.5, ki=0.1, kd=0.05, dt=1.0):
         self.target = target_f
         self.kp = kp
@@ -282,9 +286,7 @@ class PIDNoiseExplorer:
         self.integral += error * self.dt
         derivative = (error - self.prev_error) / self.dt if self.dt > 0 else 0
 
-        output = (self.kp * error +
-                  self.ki * self.integral +
-                  self.kd * derivative)
+        output = self.kp * error + self.ki * self.integral + self.kd * derivative
 
         # Ajusta o p_error (limita entre 0.005 e 0.05)
         new_p = self.p_error_current + output * 0.01  # ganho de escala
@@ -292,18 +294,17 @@ class PIDNoiseExplorer:
 
         self.prev_error = error
         self.p_error_current = new_p
-        self.history.append({
-            'step': len(self.history),
-            'current_f': current_f,
-            'error': error,
-            'p_error': new_p
-        })
+        self.history.append(
+            {"step": len(self.history), "current_f": current_f, "error": error, "p_error": new_p}
+        )
 
         return new_p
+
 
 # =============================================================================
 # 4. EXECUÇÃO PRINCIPAL — VALIDAÇÃO COMPLETA COM PID
 # =============================================================================
+
 
 def run_catedral_v28_with_pid(n_seeds=10, verbose=True):
     """
@@ -328,8 +329,8 @@ def run_catedral_v28_with_pid(n_seeds=10, verbose=True):
 
         # Executa o protocolo
         result = run_protocol_for_seed(seed=seed, p_error=p_error)
-        c = result['coherence']
-        f = result['fidelity']
+        c = result["coherence"]
+        f = result["fidelity"]
 
         # Atualiza o PID com o F medido
         new_p = pid.update(f)
@@ -343,11 +344,15 @@ def run_catedral_v28_with_pid(n_seeds=10, verbose=True):
         status = "✅" if valid else "❌"
 
         if verbose:
-            print(f"  Seed {seed:2d}: C={c:.6f}, F={f:.6f}, p={p_error:.4f} → {status} (PID ajustou para {new_p:.4f})")
+            print(
+                f"  Seed {seed:2d}: C={c:.6f}, F={f:.6f}, p={p_error:.4f} → {status} (PID ajustou para {new_p:.4f})"
+            )
 
     # Avaliação final
-    pass_rate = sum(validator.window.is_valid(r['coherence'], r['fidelity'])
-                    for r in all_seed_results) / n_seeds
+    pass_rate = (
+        sum(validator.window.is_valid(r["coherence"], r["fidelity"]) for r in all_seed_results)
+        / n_seeds
+    )
     final_valid = pass_rate >= validator.pass_threshold
 
     print("\n" + "=" * 70)
@@ -356,53 +361,66 @@ def run_catedral_v28_with_pid(n_seeds=10, verbose=True):
     print(f"✅ Taxa de aprovação: {pass_rate:.1%} (limiar: 80%)")
     print(f"✅ Média de F: {np.mean(fidelities):.6f}")
     print(f"✅ Desvio padrão de F: {np.std(fidelities):.6f}")
-    print(f"✅ Janela aplicada: 0.94 < F < 1.0 E C > 0.99")
+    print("✅ Janela aplicada: 0.94 < F < 1.0 E C > 0.99")
     print(f"🔮 Resultado: {'✅ VÁLIDO' if final_valid else '❌ INVÁLIDO'}")
 
     # Gera gráficos
     fig, axes = plt.subplots(2, 2, figsize=(14, 10))
-    fig.suptitle('BLOCO 470 v28 — Validação Não-Tautológica com PID')
+    fig.suptitle("BLOCO 470 v28 — Validação Não-Tautológica com PID")
 
     # (a) Evolução do p_error pelo PID
     ax = axes[0, 0]
     pid_history = pid.history
     if pid_history:
-        steps = [h['step'] for h in pid_history]
-        p_vals = [h['p_error'] for h in pid_history]
-        f_vals = [h['current_f'] for h in pid_history]
-        ax.plot(steps, p_vals, 'b-', label='p_error')
-        ax.set_xlabel('Iteração (seed)')
-        ax.set_ylabel('Taxa de erro (p)')
-        ax.set_title('(a) Ajuste do Ruído pelo PID')
+        steps = [h["step"] for h in pid_history]
+        p_vals = [h["p_error"] for h in pid_history]
+        [h["current_f"] for h in pid_history]
+        ax.plot(steps, p_vals, "b-", label="p_error")
+        ax.set_xlabel("Iteração (seed)")
+        ax.set_ylabel("Taxa de erro (p)")
+        ax.set_title("(a) Ajuste do Ruído pelo PID")
         ax.grid(True)
         ax.legend()
 
     # (b) Fidelidades por seed
     ax = axes[0, 1]
     seeds = list(range(n_seeds))
-    colors = ['green' if validator.window.is_valid(all_seed_results[i]['coherence'], all_seed_results[i]['fidelity'])
-              else 'red' for i in range(n_seeds)]
+    colors = [
+        "green"
+        if validator.window.is_valid(
+            all_seed_results[i]["coherence"], all_seed_results[i]["fidelity"]
+        )
+        else "red"
+        for i in range(n_seeds)
+    ]
     ax.bar(seeds, fidelities, color=colors, alpha=0.7)
-    ax.axhline(0.94, color='orange', linestyle='--', label='Limiar inferior (0.94)')
-    ax.axhline(1.0, color='red', linestyle='--', label='Limiar superior (1.0)')
-    ax.axhline(0.97, color='green', linestyle=':', label='Alvo PID (0.97)')
-    ax.set_xlabel('Seed')
-    ax.set_ylabel('Fidelidade F')
-    ax.set_title('(b) Fidelidade por Seed')
+    ax.axhline(0.94, color="orange", linestyle="--", label="Limiar inferior (0.94)")
+    ax.axhline(1.0, color="red", linestyle="--", label="Limiar superior (1.0)")
+    ax.axhline(0.97, color="green", linestyle=":", label="Alvo PID (0.97)")
+    ax.set_xlabel("Seed")
+    ax.set_ylabel("Fidelidade F")
+    ax.set_title("(b) Fidelidade por Seed")
     ax.legend()
-    ax.grid(True, axis='y')
+    ax.grid(True, axis="y")
 
     # (c) Coerência vs Fidelidade (janela)
     ax = axes[1, 0]
-    coherences = [r['coherence'] for r in all_seed_results]
-    ax.scatter(coherences, fidelities, c=seeds, cmap='viridis', s=80)
+    coherences = [r["coherence"] for r in all_seed_results]
+    ax.scatter(coherences, fidelities, c=seeds, cmap="viridis", s=80)
     # Desenha a janela
-    rect = plt.Rectangle((0.99, 0.94), 0.01, 0.06,
-                         edgecolor='green', facecolor='none', linewidth=2, label='Janela Válida')
+    rect = plt.Rectangle(
+        (0.99, 0.94),
+        0.01,
+        0.06,
+        edgecolor="green",
+        facecolor="none",
+        linewidth=2,
+        label="Janela Válida",
+    )
     ax.add_patch(rect)
-    ax.set_xlabel('Coerência C')
-    ax.set_ylabel('Fidelidade F')
-    ax.set_title('(c) Janela Não-Tautológica')
+    ax.set_xlabel("Coerência C")
+    ax.set_ylabel("Fidelidade F")
+    ax.set_title("(c) Janela Não-Tautológica")
     ax.legend()
     ax.grid(True)
     ax.set_xlim(0.97, 1.0)
@@ -411,28 +429,29 @@ def run_catedral_v28_with_pid(n_seeds=10, verbose=True):
     # (d) Evolução do erro do PID
     ax = axes[1, 1]
     if pid_history:
-        errors = [h['error'] for h in pid_history]
-        ax.plot(steps, errors, 'r-', linewidth=2)
-        ax.axhline(0, color='black', linestyle='--')
-        ax.set_xlabel('Iteração (seed)')
-        ax.set_ylabel('Erro (target - F)')
-        ax.set_title('(d) Convergência do PID')
+        errors = [h["error"] for h in pid_history]
+        ax.plot(steps, errors, "r-", linewidth=2)
+        ax.axhline(0, color="black", linestyle="--")
+        ax.set_xlabel("Iteração (seed)")
+        ax.set_ylabel("Erro (target - F)")
+        ax.set_title("(d) Convergência do PID")
         ax.grid(True)
 
     plt.tight_layout()
-    plt.savefig('catedral_v28_pid_validation.png', dpi=150)
+    plt.savefig("catedral_v28_pid_validation.png", dpi=150)
     plt.close(fig)
     print("\n📊 Gráfico salvo: catedral_v28_pid_validation.png")
 
     return {
-        'pass_rate': pass_rate,
-        'valid': final_valid,
-        'pid_history': pid.history,
-        'results': all_seed_results,
-        'seeds': seeds,
-        'fidelities': fidelities,
-        'coherences': coherences
+        "pass_rate": pass_rate,
+        "valid": final_valid,
+        "pid_history": pid.history,
+        "results": all_seed_results,
+        "seeds": seeds,
+        "fidelities": fidelities,
+        "coherences": coherences,
     }
+
 
 # =============================================================================
 # 5. EXECUÇÃO
@@ -440,10 +459,11 @@ def run_catedral_v28_with_pid(n_seeds=10, verbose=True):
 
 if __name__ == "__main__":
     # Verifica PyMatching
-    try:
-        import pymatching
+    import importlib.util
+
+    if importlib.util.find_spec("pymatching") is not None:
         print("✅ PyMatching disponível")
-    except ImportError:
+    else:
         print("❌ PyMatching não encontrado — instale: pip install pymatching")
         exit(1)
 

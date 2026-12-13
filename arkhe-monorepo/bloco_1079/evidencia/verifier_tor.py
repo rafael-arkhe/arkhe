@@ -104,10 +104,16 @@ def run_vectors():
     anchor = chain[-1]["hash"]
     expected = [
         (chain, anchor, Verdict.VALID),
-        ([dict(chain[0], payload={"event": "tampered"}),
-          chain[1], chain[2]], None, Verdict.INVALID),
-        ([chain[0], chain[1],
-          dict(chain[2], timestamp=chain[1]["timestamp"])], anchor, Verdict.INVALID),
+        (
+            [dict(chain[0], payload={"event": "tampered"}), chain[1], chain[2]],
+            None,
+            Verdict.INVALID,
+        ),
+        (
+            [chain[0], chain[1], dict(chain[2], timestamp=chain[1]["timestamp"])],
+            anchor,
+            Verdict.INVALID,
+        ),
         (chain, None, Verdict.NOT_VERIFIABLE),
         (chain, "1" + anchor[1:], Verdict.INVALID),
     ]

@@ -37,6 +37,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import rsi_evidence
+import rsi_numeric_guards
 from jax import jit, random, value_and_grad
 
 BENCHMARK_SCHEMA_VERSION = "arkhe.dream_rsi.benchmark.v1"
@@ -263,9 +264,18 @@ def _train_single_task(
     opt_state = rsi_numeric_guards.adamw_init(cur)
     for step_idx in range(1, steps + 1):
         loss_val, grads = loss_and_grad(cur, x, y)
-        _assert_finite_step("single_task", step_idx, loss_val, grads)
-        cur, m, v = _adam_step(cur, grads, m, v, step_idx, lr)
-        _assert_finite_params("single_task", step_idx, cur)
+        _assert_finite_step(stage, step_idx, loss_val, grads)
+        cur, opt_state, _ = rsi_numeric_guards.guarded_adamw_step(
+            cur,
+            loss_val,
+            grads,
+            opt_state,
+            lr,
+            step=step_idx,
+            stage=stage,
+            config=cfg,
+        )
+        _assert_finite_params(stage, step_idx, cur)
     return cur
 
 
@@ -299,7 +309,16 @@ def _train_dream_consolidation(
     for step_idx in range(1, steps + 1):
         loss_val, grads = loss_and_grad(cur)
         _assert_finite_step("dream_consolidation", step_idx, loss_val, grads)
-        cur, m, v = _adam_step(cur, grads, m, v, step_idx, lr)
+        cur, opt_state, _ = rsi_numeric_guards.guarded_adamw_step(
+            cur,
+            loss_val,
+            grads,
+            opt_state,
+            lr,
+            step=step_idx,
+            stage="dream_consolidation",
+            config=cfg,
+        )
         _assert_finite_params("dream_consolidation", step_idx, cur)
     return cur
 
@@ -333,6 +352,7 @@ def run_dream_rsi_benchmark(
     init_task_a_mse = float(_mse(init_params, xa_ev, ya_ev))
     if not math.isfinite(init_task_a_mse):
         raise ValueError(f"Non-finite initial Task A MSE: {init_task_a_mse!r}")
+    guard_cfg = rsi_numeric_guards.NumericGuardConfig()
 
     # 1. Baseline training on Task A
     baseline_params = _train_single_task(init_params, xa_tr, ya_tr, steps=steps, lr=lr)

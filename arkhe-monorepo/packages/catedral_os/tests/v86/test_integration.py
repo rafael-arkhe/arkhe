@@ -7,11 +7,7 @@ Executa o ciclo completo do organismo e verifica a coesão entre módulos.
 Executar: pytest tests/test_integration.py -v
 """
 
-import sys
-import os
 import json
-import numpy as np
-
 
 from catedral_os.orchestration.v86_orchestrator import CatedralOSv86
 
@@ -25,31 +21,31 @@ class TestCatedralOSv86Integration:
     def test_single_cycle(self):
         cat = CatedralOSv86()
         result = cat.cycle()
-        assert result['cycle'] == 1
-        assert 'coherence' in result
-        assert 'phase' in result
-        assert 'consciousness' in result
-        assert 'retroactive' in result
-        assert 'ferron_mode' in result
-        assert 'teukolsky_ratio' in result
-        assert 'modulation' in result
+        assert result["cycle"] == 1
+        assert "coherence" in result
+        assert "phase" in result
+        assert "consciousness" in result
+        assert "retroactive" in result
+        assert "ferron_mode" in result
+        assert "teukolsky_ratio" in result
+        assert "modulation" in result
 
     def test_multiple_cycles(self):
         cat = CatedralOSv86()
         results = cat.run(n_cycles=5, verbose=False)
         assert len(results) == 5
-        assert results[-1]['cycle'] == 5
+        assert results[-1]["cycle"] == 5
 
     def test_coherence_bounded(self):
         cat = CatedralOSv86()
         for _ in range(10):
             result = cat.cycle()
-            assert -1.0 <= result['coherence'] <= 1.0
+            assert -1.0 <= result["coherence"] <= 1.0
 
     def test_mode_switching(self):
         cat = CatedralOSv86()
         results = cat.run(n_cycles=12, verbose=False)
-        ferron_modes = [r['ferron_mode'] for r in results]
+        ferron_modes = [r["ferron_mode"] for r in results]
         assert len(set(ferron_modes)) > 1
 
     def test_observatory_populated(self):
@@ -71,13 +67,13 @@ class TestCatedralOSv86Integration:
         cat = CatedralOSv86()
         cat.run(n_cycles=5, verbose=False)
         state = cat.get_state()
-        assert 'cycle' in state
-        assert 'spinor' in state
-        assert 'coherence_history' in state
-        assert 'observatory' in state
-        assert 'ferronic' in state
-        assert 'teukolsky' in state
-        assert 'metasurface' in state
+        assert "cycle" in state
+        assert "spinor" in state
+        assert "coherence_history" in state
+        assert "observatory" in state
+        assert "ferronic" in state
+        assert "teukolsky" in state
+        assert "metasurface" in state
 
     def test_state_json_serializable(self):
         cat = CatedralOSv86()

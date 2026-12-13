@@ -48,14 +48,17 @@ import unittest
 
 try:
     import numpy as np
+
     HAS_NUMPY = True
 except ImportError:
     HAS_NUMPY = False
 
 try:
     import matplotlib
-    matplotlib.use('Agg')
+
+    matplotlib.use("Agg")
     import matplotlib.pyplot as plt
+
     HAS_MPL = True
 except ImportError:
     HAS_MPL = False
@@ -105,14 +108,14 @@ def wrap_pi(angle):
 # MODELO DA MALHA NxN
 # ============================================================
 
+
 class HopfionMesh:
     """Malha NxN de tubos de skyrmion com envoltoria de Hopfion fracionario.
 
     kappa e h1 sao constantes do MODELO (ver AVISOS CIENTIFICOS nas docstrings).
     """
 
-    def __init__(self, n=8, q_max=24.0, kappa=1.0, h1=1.0,
-                 sigma0=0.6, coupling=0.9, seed=7):
+    def __init__(self, n=8, q_max=24.0, kappa=1.0, h1=1.0, sigma0=0.6, coupling=0.9, seed=7):
         if n < 2:
             raise ValueError("N deve ser >= 2")
         if q_max is None or q_max <= 0:
@@ -121,10 +124,10 @@ class HopfionMesh:
         self.q_max = float(q_max)
         self.kappa = float(kappa)
         self.h1 = float(h1)
-        self.sigma0 = float(sigma0)      # ruido de fase (rad)
+        self.sigma0 = float(sigma0)  # ruido de fase (rad)
         self.coupling = float(coupling)  # correlacao espacial entre nos (0..1)
         self.seed = int(seed)
-        self.q_total = self.n ** 2 * self.q_max
+        self.q_total = self.n**2 * self.q_max
         self.phi = None
         self.order = None
         self.coherence_perim = None
@@ -140,8 +143,13 @@ class HopfionMesh:
         if HAS_NUMPY:
             rng = np.random.default_rng(self.seed)
             base = rng.normal(0.0, self.sigma0, (self.n, self.n))
-            smooth = (base + np.roll(base, -1, 0) + np.roll(base, 1, 0)
-                      + np.roll(base, -1, 1) + np.roll(base, 1, 1)) / 5.0
+            smooth = (
+                base
+                + np.roll(base, -1, 0)
+                + np.roll(base, 1, 0)
+                + np.roll(base, -1, 1)
+                + np.roll(base, 1, 1)
+            ) / 5.0
             c = float(np.clip(self.coupling, 0.0, 1.0))
             return ((1.0 - c) * base + c * smooth).tolist()
         c = max(0.0, min(1.0, self.coupling))
@@ -172,12 +180,18 @@ class HopfionMesh:
             self.coherence_perim = 0.0
 
         # Lei de modelo: h_zz = (kappa/4*pi) * N^2 * h1 * C
-        self.hzz = (self.kappa / (4.0 * math.pi)) * self.q_total / self.q_max * self.h1 * self.coherence_perim
+        self.hzz = (
+            (self.kappa / (4.0 * math.pi))
+            * self.q_total
+            / self.q_max
+            * self.h1
+            * self.coherence_perim
+        )
         return self
 
     def hzz_nominal(self):
         """h_zz com coerencia perfeita (C=1) — referencia do escalonamento."""
-        return (self.kappa / (4.0 * math.pi)) * self.n ** 2 * self.h1
+        return (self.kappa / (4.0 * math.pi)) * self.n**2 * self.h1
 
     def json(self):
         return {
@@ -198,6 +212,7 @@ class HopfionMesh:
 # PLVR — Phase-Locked Vector Regulation (Invariante #12)
 # ============================================================
 
+
 class PLVR:
     """Malha de realimentacao de fase (PLL) entre cognitivo e laser.
 
@@ -205,17 +220,26 @@ class PLVR:
     Sem separacao de seed do TCC — corrige-se para o default documentado.
     """
 
-    def __init__(self, phi_target=0.8727, f_target=6.0, tol_rad=1e-3,
-                 window_ms=50.0, fs=200.0, kp=640.0, noise_rad=2e-4,
-                 cycles=10, seed=None):
+    def __init__(
+        self,
+        phi_target=0.8727,
+        f_target=6.0,
+        tol_rad=1e-3,
+        window_ms=50.0,
+        fs=200.0,
+        kp=640.0,
+        noise_rad=2e-4,
+        cycles=10,
+        seed=None,
+    ):
         self.phi_target = float(phi_target)
-        self.f_target = float(f_target)   # Hz (theta: 4-8)
-        self.tol_rad = float(tol_rad)     # rad
-        self.window_ms = float(window_ms) # ms -> limiar do veto
+        self.f_target = float(f_target)  # Hz (theta: 4-8)
+        self.tol_rad = float(tol_rad)  # rad
+        self.window_ms = float(window_ms)  # ms -> limiar do veto
         self.fs = float(fs)
         self.dt = 1.0 / self.fs
         self.kp = float(kp)
-        self.ki_dt = self.kp * 0.05 * self.dt * self.fs   # ganho integral por amostra
+        self.ki_dt = self.kp * 0.05 * self.dt * self.fs  # ganho integral por amostra
         self.noise_rad = float(noise_rad)
         self.n_samples = int(cycles * self.fs / self.f_target)
         self.window_samples = int(self.window_ms / 1000.0 * self.fs)
@@ -231,8 +255,8 @@ class PLVR:
         rng = __import__("random").Random(self.seed)
         omega0 = TWOPI * self.f_target
         omega_cog = TWOPI * self.f_target * (1.0 + 0.03 * rng.random())
-        x = 0.0    # fase(laser) - fase(cognitivo); erro = wrap(-x)
-        u = 0.0    # integral (correcao de frequencia)
+        x = 0.0  # fase(laser) - fase(cognitivo); erro = wrap(-x)
+        u = 0.0  # integral (correcao de frequencia)
         kp_dt = self.kp * self.dt
         out_of_lock = 0
         for k in range(self.n_samples):
@@ -243,8 +267,13 @@ class PLVR:
             if k < self.settle:
                 continue
             is_locked = abs(err_true) < self.tol_rad
-            self.trace.append({"t_ms": round(k / self.fs * 1000.0, 3),
-                               "error_rad": round(err_true, 6), "locked": is_locked})
+            self.trace.append(
+                {
+                    "t_ms": round(k / self.fs * 1000.0, 3),
+                    "error_rad": round(err_true, 6),
+                    "locked": is_locked,
+                }
+            )
             if is_locked:
                 self.locked = True
                 out_of_lock = 0
@@ -263,6 +292,7 @@ class PLVR:
 # ============================================================
 # TEMPERATURA / SINTESE
 # ============================================================
+
 
 def temperature_report(material, t_target=320.0):
     """Janela medida vs meta de sintese (Tc > 320 K)."""
@@ -361,6 +391,7 @@ def report_text(mesh, plvr, material_name, material, temp):
 # PLOT OPCIONAL
 # ============================================================
 
+
 def make_plot(mesh, plvr, path):
     if not HAS_MPL or not HAS_NUMPY:
         return False
@@ -408,24 +439,30 @@ def validate_material(name, materials):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(
-        description="Malha NxN de skyrmions/Hopfions (Catedral v8.6)")
+    ap = argparse.ArgumentParser(description="Malha NxN de skyrmions/Hopfions (Catedral v8.6)")
     ap.add_argument("--N", type=int, default=8, help="Dimensao da malha (default 8)")
-    ap.add_argument("--Q", type=float, default=None,
-                    help="Q_max por no (obrigatorio se a liga nao publicou Q)")
+    ap.add_argument(
+        "--Q", type=float, default=None, help="Q_max por no (obrigatorio se a liga nao publicou Q)"
+    )
     ap.add_argument("--material", default="Co8Zn10Mn2", help="Liga Co-Zn-Mn")
-    ap.add_argument("--kappa", type=float, default=1.0,
-                    help="Constante do MODELO na lei h_zz (default 1.0)")
+    ap.add_argument(
+        "--kappa", type=float, default=1.0, help="Constante do MODELO na lei h_zz (default 1.0)"
+    )
     ap.add_argument("--h1", type=float, default=1.0, help="Perturbacao base h_1 (arb.)")
-    ap.add_argument("--noise", type=float, default=0.6,
-                    help="Sigma do ruido de fase (rad); maior -> menor coerencia")
-    ap.add_argument("--coupling", type=float, default=0.9,
-                    help="Correlacao espacial entre nos (0..1)")
-    ap.add_argument("--phi-target", type=float, default=0.8727,
-                    help="Fase alvo do PLVR (rad)")
+    ap.add_argument(
+        "--noise",
+        type=float,
+        default=0.6,
+        help="Sigma do ruido de fase (rad); maior -> menor coerencia",
+    )
+    ap.add_argument(
+        "--coupling", type=float, default=0.9, help="Correlacao espacial entre nos (0..1)"
+    )
+    ap.add_argument("--phi-target", type=float, default=0.8727, help="Fase alvo do PLVR (rad)")
     ap.add_argument("--tol", type=float, default=1e-3, help="Tol. de lock do PLVR (rad)")
-    ap.add_argument("--window-ms", type=float, default=50.0,
-                    help="Janela de coerencia / limiar do veto (ms)")
+    ap.add_argument(
+        "--window-ms", type=float, default=50.0, help="Janela de coerencia / limiar do veto (ms)"
+    )
     ap.add_argument("--seed", type=int, default=7, help="Semente RNG (reprodutibilidade)")
     ap.add_argument("--t-target", type=float, default=320.0, help="Tc meta (K)")
     ap.add_argument("--json", type=str, default=None, help="Salvar relatorio em JSON")
@@ -462,20 +499,24 @@ def main(argv=None):
 
     if args.json:
         meta = dict(material)
-        meta["t_window"] = [lo if math.isfinite(lo) else None
-                            for lo in material["t_window"]]
+        meta["t_window"] = [lo if math.isfinite(lo) else None for lo in material["t_window"]]
         out = {
-            "generated_at": __import__("datetime").datetime.now(
-                __import__("datetime").timezone.utc).isoformat(),
+            "generated_at": __import__("datetime")
+            .datetime.now(__import__("datetime").timezone.utc)
+            .isoformat(),
             "material": args.material,
             "material_meta": meta,
             "temperature": temp,
             "mesh": mesh.json(),
-            "plvr": {"phi_target": plvr.phi_target, "tol_rad": plvr.tol_rad,
-                     "window_ms": plvr.window_ms, "locked": plvr.locked,
-                     "veto": plvr.veto,
-                     "lock_time_ms": plvr.lock_time_ms,
-                     "n_samples": len(plvr.trace)},
+            "plvr": {
+                "phi_target": plvr.phi_target,
+                "tol_rad": plvr.tol_rad,
+                "window_ms": plvr.window_ms,
+                "locked": plvr.locked,
+                "veto": plvr.veto,
+                "lock_time_ms": plvr.lock_time_ms,
+                "n_samples": len(plvr.trace),
+            },
         }
         with open(args.json, "w", encoding="utf-8") as f:
             json.dump(out, f, indent=2, ensure_ascii=False)
@@ -494,6 +535,7 @@ def main(argv=None):
 # ============================================================
 # AUTO-TESTES (--check)
 # ============================================================
+
 
 class TestHopfionMesh(unittest.TestCase):
     def test_q_total_scaling(self):

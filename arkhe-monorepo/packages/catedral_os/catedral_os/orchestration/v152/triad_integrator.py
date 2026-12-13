@@ -33,9 +33,14 @@ logger = logging.getLogger(__name__)
 class TriadIntegrator:
     """Integrador com eventos: prova so e gerada quando novos dados chegam."""
 
-    def __init__(self, target_phi: float = 0.95, decay_rate: float = 0.001,
-                 port: str = "COM3", baud: int = 115200,
-                 ranging_us: int = 1000):
+    def __init__(
+        self,
+        target_phi: float = 0.95,
+        decay_rate: float = 0.001,
+        port: str = "COM3",
+        baud: int = 115200,
+        ranging_us: int = 1000,
+    ):
         self.target_phi = target_phi
         self.decay_rate = decay_rate
         self.port = port
@@ -159,9 +164,7 @@ class TriadIntegrator:
                     self.stats["proof_count"] += 1
 
                 # Handover do Undulator (decaimento) — o nó aplica o Zeno Veto.
-                u_handover = self.undulator.receive_handover(
-                    proof["total"], source="CatedralOS"
-                )
+                u_handover = self.undulator.receive_handover(proof["total"], source="CatedralOS")
                 if u_handover is not None:
                     chain_handover = Handover(
                         phi=u_handover.decayed_phi,
@@ -176,9 +179,7 @@ class TriadIntegrator:
                     self.stats["undulator_count"] += 1
 
                 if self.chain._achieved:
-                    logger.info(
-                        "OBJETIVO ALCANCADO! PHI=%.4f", proof["total"]
-                    )
+                    logger.info("OBJETIVO ALCANCADO! PHI=%.4f", proof["total"])
             except Exception as exc:  # pragma: no cover - fluxo de erro
                 logger.error("Erro na prova: %s", exc)
 

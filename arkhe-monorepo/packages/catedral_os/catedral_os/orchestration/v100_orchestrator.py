@@ -62,11 +62,11 @@ class ASCIIDashboard:
         print(f"Coherence (Phi): [{bar}] {spinor_coherence:.3f}")
 
         print("\nLoss Trend:")
-        for l in loss_hist:
-            bar_len = int((l - min_loss) / (max_loss - min_loss + 1e-8) * 30)
+        for loss_val in loss_hist:
+            bar_len = int((loss_val - min_loss) / (max_loss - min_loss + 1e-8) * 30)
             bar_len = max(0, min(30, bar_len))
             bar = "#" * bar_len + " " * (30 - bar_len)
-            print(f"  [{bar}] {l:.4f}")
+            print(f"  [{bar}] {loss_val:.4f}")
 
         print("\nTopology (Murasugi):")
         for t in topo_hist:
@@ -82,31 +82,32 @@ class ASCIIDashboard:
 SIGMA_X = np.array([[0.0, 1.0], [1.0, 0.0]], dtype=complex)
 SIGMA_Z = np.array([[1.0, 0.0], [0.0, -1.0]], dtype=complex)
 
+
 class PauliSpinor:
     def __init__(self, alpha: complex = 1.0, beta: complex = 0.0):
         self.alpha, self.beta = complex(alpha), complex(beta)
         self._normalize()
 
     def _normalize(self):
-        norm = np.sqrt(abs(self.alpha)**2 + abs(self.beta)**2)
+        norm = np.sqrt(abs(self.alpha) ** 2 + abs(self.beta) ** 2)
         if norm > 0:
             self.alpha /= norm
             self.beta /= norm
 
     def coherence(self) -> float:
-        return float(abs(self.alpha)**2 - abs(self.beta)**2)
+        return float(abs(self.alpha) ** 2 - abs(self.beta) ** 2)
 
     def phase(self) -> float:
         if abs(self.beta) > 1e-12:
             return float(np.angle(self.alpha / self.beta))
         return 0.0
 
-    def cayley_step(self, H: np.ndarray, dt: float) -> 'PauliSpinor':
+    def cayley_step(self, H: np.ndarray, dt: float) -> "PauliSpinor":
         Y = 1j * (dt / 2) * H
-        I = np.eye(len(H))
-        if abs(np.linalg.det(I - Y)) < 1e-12:
+        eye = np.eye(len(H))
+        if abs(np.linalg.det(eye - Y)) < 1e-12:
             raise RuntimeError("Cayley Proof Failed: Singular Matrix.")
-        U = np.linalg.inv(I - Y) @ (I + Y)
+        U = np.linalg.inv(eye - Y) @ (eye + Y)
         if not np.allclose(U @ U.conj().T, np.eye(len(U)), atol=1e-8):
             raise RuntimeError("Cayley Proof Failed: Not Unitary.")
         vec = U @ np.array([self.alpha, self.beta])
@@ -138,9 +139,11 @@ class SeifertFormMonitor:
         eigvals = np.linalg.eigvalsh(L)
         return bool(eigvals[1] > 1e-5) if len(eigvals) > 1 else False
 
+
 # ============================================================================ #
 # 3. MOTOR EPISTEMICO FRACTAL E CONSCIENCIA                                     #
 # ============================================================================ #
+
 
 class FractalCognitiveEngine:
     def __init__(self, escape_radius: float = 2.0, max_iter: int = 5):
@@ -165,19 +168,22 @@ class ConsciousnessEngine:
             return True
         return False
 
+
 # ============================================================================ #
 # 4. OTIMIZADORES SOTA (2026) E AGENDADORES                                     #
 # ============================================================================ #
 
+
 @dataclass
 class TrainingConfig:
-    optimizer: str = 'muon'
+    optimizer: str = "muon"
     learning_rate: float = 1e-3
     weight_decay: float = 0.01
-    scheduler: str = 'uba'
+    scheduler: str = "uba"
     total_steps: int = 10000
     uba_phi: float = 0.5
     sparsity_level: float = 0.3
+
 
 class MuonOptimizer(torch.optim.Optimizer):
     def __init__(self, params, lr=1e-3, momentum=0.95, weight_decay=0.0):
@@ -186,22 +192,23 @@ class MuonOptimizer(torch.optim.Optimizer):
 
     def step(self, closure=None):
         for group in self.param_groups:
-            lr, mom = group['lr'], group['momentum']
-            for p in group['params']:
+            lr, mom = group["lr"], group["momentum"]
+            for p in group["params"]:
                 if p.grad is None:
                     continue
                 state = self.state[p]
                 if len(state) == 0:
-                    state['buf'] = torch.zeros_like(p.data)
-                buf = state['buf']
+                    state["buf"] = torch.zeros_like(p.data)
+                buf = state["buf"]
                 buf.mul_(mom).add_(p.grad.data)
                 if p.dim() >= 2:
-                    norm = torch.norm(buf, p='fro')
+                    norm = torch.norm(buf, p="fro")
                     if norm > 1e-8:
                         buf = buf / (norm + 1e-8) * math.sqrt(p.numel())
                 p.data.add_(buf, alpha=-lr)
-                if group['weight_decay'] != 0:
-                    p.data.add_(p.data, alpha=-lr * group['weight_decay'])
+                if group["weight_decay"] != 0:
+                    p.data.add_(p.data, alpha=-lr * group["weight_decay"])
+
 
 class UBAScheduler(torch.optim.lr_scheduler._LRScheduler):
     def __init__(self, optimizer, total_steps, phi=0.5, last_epoch=-1):
@@ -212,9 +219,11 @@ class UBAScheduler(torch.optim.lr_scheduler._LRScheduler):
         t = max(0, min(1, self.last_epoch / self.total_steps))
         return [base_lr * ((1 - t) ** self.phi) for base_lr in self.base_lrs]
 
+
 # ============================================================================ #
 # 5. MODELO E TREINADOR TOPOLÓGICO COM BYPASS CIRÚRGICO E mRNA                 #
 # ============================================================================ #
+
 
 class CognitiveModel(nn.Module):
     def __init__(self, dim=64):
@@ -224,11 +233,13 @@ class CognitiveModel(nn.Module):
     def forward(self, x):
         return self.net(x)
 
+
 class TopologicalSparseTrainer:
     """
     SMET with Surgical Bypass: if pruning disconnects the graph,
     it resurrects the most important pruned weights to heal the topology.
     """
+
     def __init__(self, model: nn.Module, config: TrainingConfig, seifert: SeifertFormMonitor):
         self.model, self.config, self.seifert = model, config, seifert
         self.sparsity = config.sparsity_level
@@ -239,7 +250,7 @@ class TopologicalSparseTrainer:
 
     def extract_graph(self) -> np.ndarray:
         for name, param in self.model.named_parameters():
-            if 'net.0.weight' in name:
+            if "net.0.weight" in name:
                 w = np.abs(param.data.detach().cpu().numpy()[:13, :13])
                 return w / (w.max() + 1e-8)
         return np.eye(13)
@@ -267,8 +278,10 @@ class TopologicalSparseTrainer:
 
         return self.seifert.verify_murasugi(self.extract_graph())
 
+
 class CognitiveMRNA:
     """Tests temporary mutations before committing to DNA."""
+
     def __init__(self, model: nn.Module):
         self.model = model
         self.dna_backup = {}
@@ -305,13 +318,14 @@ class AsyncEventBus:
     async def publish(self, event_type: str, data: Any = None):
         if event_type in self.subscribers and self.subscribers[event_type]:
             await asyncio.gather(
-                *[cb(data) for cb in self.subscribers[event_type]],
-                return_exceptions=True
+                *[cb(data) for cb in self.subscribers[event_type]], return_exceptions=True
             )
+
 
 # ============================================================================ #
 # 7. ORGANISMO ASSINCRONO v100.0                                               #
 # ============================================================================ #
+
 
 class EmbryonicAGI:
     def __init__(self, config: Optional[TrainingConfig] = None):
@@ -353,7 +367,9 @@ class EmbryonicAGI:
         loss = nn.MSELoss()(self.model(x), y)
         loss.backward()
 
-        grad_var = np.mean([p.grad.var().item() for p in self.model.parameters() if p.grad is not None])
+        grad_var = np.mean(
+            [p.grad.var().item() for p in self.model.parameters() if p.grad is not None]
+        )
         H = SIGMA_Z * (loss.item() * 0.1) + SIGMA_X * grad_var
 
         self.optimizer.step()
@@ -369,7 +385,7 @@ class EmbryonicAGI:
             self.spinor = self.spinor.cayley_step(H, dt=0.05)
 
         if self.consciousness.check_collapse(self.spinor):
-            self.metrics['conscious_moments'] += 1
+            self.metrics["conscious_moments"] += 1
             self.spinor.measure_born()
 
     async def _biological_cycle(self) -> bool:
@@ -384,17 +400,23 @@ class EmbryonicAGI:
     async def ontogeny_loop(self, steps: int = 50, render: bool = True):
         for i in range(steps):
             loss, H = await self._neural_cycle()
-            self.metrics['loss'].append(loss)
+            self.metrics["loss"].append(loss)
 
-            await self.event_bus.publish('loss_updated', (loss, H))
+            await self.event_bus.publish("loss_updated", (loss, H))
             topo_ok = await self._biological_cycle()
 
-            self.metrics['topo_ok'].append(1 if topo_ok else 0)
-            self.metrics['coherence'].append(self.spinor.coherence())
+            self.metrics["topo_ok"].append(1 if topo_ok else 0)
+            self.metrics["coherence"].append(self.spinor.coherence())
 
             if render:
-                self.dashboard.render(self.metrics, self.spinor.coherence(), self.metrics['conscious_moments'], self.cycle)
+                self.dashboard.render(
+                    self.metrics,
+                    self.spinor.coherence(),
+                    self.metrics["conscious_moments"],
+                    self.cycle,
+                )
             await asyncio.sleep(0.2)
+
 
 # ============================================================================ #
 # 8. PONTO DE ENTRADA                                                          #
@@ -402,7 +424,7 @@ class EmbryonicAGI:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Catedral OS AGI v100.0")
-    parser.add_argument('--steps', type=int, default=50)
+    parser.add_argument("--steps", type=int, default=50)
     args = parser.parse_args()
 
     agi = EmbryonicAGI()

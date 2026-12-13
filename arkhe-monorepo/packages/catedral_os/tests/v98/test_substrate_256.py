@@ -2,15 +2,16 @@
 """
 Testes automatizados para Substrato 256 v3.0 (pytest) — Emergent Dynamics Advanced.
 """
+
 import numpy as np
 import pytest
+
 from catedral_os.substrates.v98.substrate_256 import (
-    VARFitter,
-    StateSpaceModel,
+    BootstrapAnalyzer,
     GrassmannOptimizer,
     StructureFragmentationAnalyzer,
-    BootstrapAnalyzer,
     Substrate256EmergentDynamicsV3,
+    VARFitter,
 )
 
 
@@ -32,13 +33,13 @@ def data():
 
 @pytest.fixture
 def var_model(data):
-    fitter = VARFitter(max_lag=4, criterion='aic')
+    fitter = VARFitter(max_lag=4, criterion="aic")
     return fitter.fit(data)
 
 
 @pytest.fixture
 def ss_model(var_model):
-    return VARFitter(max_lag=4, criterion='aic').to_state_space(var_model)
+    return VARFitter(max_lag=4, criterion="aic").to_state_space(var_model)
 
 
 def test_var_fit_shapes(var_model):
@@ -76,11 +77,13 @@ def test_similarity_matrix_symmetric(ss_model):
 
 
 def test_sf_index_adaptive():
-    sim = np.array([
-        [1.0, 0.2, 0.3],
-        [0.2, 1.0, 0.9],
-        [0.3, 0.9, 1.0],
-    ])
+    sim = np.array(
+        [
+            [1.0, 0.2, 0.3],
+            [0.2, 1.0, 0.9],
+            [0.3, 0.9, 1.0],
+        ]
+    )
     sf, thr = StructureFragmentationAnalyzer.compute_sf_index(sim)
     assert isinstance(sf, float)
     assert isinstance(thr, float)
@@ -108,12 +111,13 @@ def test_analyze_and_sweet_spot(data):
     assert substrate.current_sweet_spot in (2, 3)
     assert substrate.sweet_spot_score == pytest.approx(
         max(
-            results[s]['sf_index'] * (1.0 - results[s]['mean_dd'] / (1.0 + abs(results[s]['mean_dd'])))
+            results[s]["sf_index"]
+            * (1.0 - results[s]["mean_dd"] / (1.0 + abs(results[s]["mean_dd"])))
             for s in (2, 3)
         )
     )
     report = substrate.get_sweet_spot_report()
-    assert report['sweet_spot_scale'] == substrate.current_sweet_spot
+    assert report["sweet_spot_scale"] == substrate.current_sweet_spot
 
 
 def test_rsi_fitness(data):

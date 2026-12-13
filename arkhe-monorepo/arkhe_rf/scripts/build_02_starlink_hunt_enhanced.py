@@ -280,8 +280,7 @@ def build() -> None:
     nb = {
         "cells": cells,
         "metadata": {
-            "kernelspec": {"display_name": "Python 3", "language": "python",
-                           "name": "python3"},
+            "kernelspec": {"display_name": "Python 3", "language": "python", "name": "python3"},
             "language_info": {"name": "python"},
         },
         "nbformat": 4,
@@ -292,8 +291,8 @@ def build() -> None:
         json.dump(nb, fh, ensure_ascii=False, indent=1)
     print(f"escrito: {NOTEBOOK}")
 
-    script_body = '"""' + HEADER + '"""' + "\n\n" + "\n\n".join(
-        c["source"] for c in cells if c["cell_type"] == "code"
+    script_body = (
+        '"""' + HEADER + '"""' + "\n\n" + "\n\n".join(c["source"] for c in cells if c["cell_type"] == "code")
     )
     with open(SCRIPT, "w", encoding="utf-8") as fh:
         fh.write(script_body)

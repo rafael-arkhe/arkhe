@@ -46,7 +46,6 @@ from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
-from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
@@ -56,8 +55,8 @@ from urllib.parse import urlparse
 
 logging.basicConfig(
     level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
-    handlers=[logging.StreamHandler()]
+    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
+    handlers=[logging.StreamHandler()],
 )
 logger = logging.getLogger("CatedralOS")
 
@@ -83,8 +82,10 @@ except ImportError:
     # Fallback puro-numpy de convolução circular (para portabilidade)
     def fft(x):
         return np.fft.fft(x)
+
     def ifft(x):
         return np.fft.ifft(x)
+
 
 # Dependências opcionais
 HAS_WEB3 = False
@@ -96,18 +97,21 @@ HAS_WATSONX = False
 
 try:
     from eth_account import Account
+
     HAS_ETH_ACCOUNT = True
 except ImportError:
     logger.warning("eth_account não encontrado. SIWE recusará verificações (fail-closed).")
 
 try:
     from web3 import Web3
+
     HAS_WEB3 = True
 except ImportError:
     logger.warning("web3 não encontrado. TrustGraphs usará simulação honesta.")
 
 try:
-    from prometheus_client import Counter, Gauge, Histogram, start_http_server
+    from prometheus_client import Counter, Gauge, start_http_server
+
     HAS_PROMETHEUS = True
 except ImportError:
     logger.warning("prometheus_client não encontrado. Monitoramento desabilitado.")
@@ -121,6 +125,7 @@ except ImportError:
 
 try:
     import networkx as nx
+
     HAS_NETWORKX = True
 except ImportError:
     logger.warning("networkx não encontrado. PercolationMonitor usará BFS próprio.")
@@ -136,6 +141,7 @@ except ImportError:
 # ====================================================================
 # 2. TENSOR ALGEBRA (TPR / VSA UNIFICADO) — CORREÇÃO C1/C2
 # ====================================================================
+
 
 class VSAModel(Enum):
     FHRR = "FHRR"
@@ -182,8 +188,8 @@ class TensorAlgebra:
     # Bind: preserva dimensionalidade (CORREÇÃO C1)
     # ------------------------------------------------------------------
     def bind(self, filler: Any, role: Any) -> np.ndarray:
-        f = np.asarray(filler, dtype=float).reshape(-1)[:self.dim]
-        r = np.asarray(role, dtype=float).reshape(-1)[:self.dim]
+        f = np.asarray(filler, dtype=float).reshape(-1)[: self.dim]
+        r = np.asarray(role, dtype=float).reshape(-1)[: self.dim]
 
         if self.model == VSAModel.MAP or self.model == VSAModel.BSC:
             # Element-wise multiplication: dim -> dim
@@ -196,8 +202,8 @@ class TensorAlgebra:
     # Unbind: extrai filler aproximado (CORREÇÃO C2)
     # ------------------------------------------------------------------
     def unbind(self, bundle: Any, role: Any) -> np.ndarray:
-        E = np.asarray(bundle, dtype=float).reshape(-1)[:self.dim]
-        r = np.asarray(role, dtype=float).reshape(-1)[:self.dim]
+        E = np.asarray(bundle, dtype=float).reshape(-1)[: self.dim]
+        r = np.asarray(role, dtype=float).reshape(-1)[: self.dim]
 
         if self.model == VSAModel.MAP or self.model == VSAModel.BSC:
             # Element-wise division (com proteção contra divisão por zero)
@@ -226,9 +232,9 @@ class TensorAlgebra:
     # Coerência a partir de um vetor TPR
     # ------------------------------------------------------------------
     def to_coherence(self, E: Any) -> float:
-        E_np = np.asarray(E, dtype=float).reshape(-1)[:self.dim]
-        phi_c = float(np.mean(E_np[:self.dim // 4]))
-        phi_delta = float(np.mean(E_np[self.dim // 4:self.dim // 2]))
+        E_np = np.asarray(E, dtype=float).reshape(-1)[: self.dim]
+        phi_c = float(np.mean(E_np[: self.dim // 4]))
+        phi_delta = float(np.mean(E_np[self.dim // 4 : self.dim // 2]))
         if abs(phi_delta) < 1e-12:
             phi_delta = 1e-12
         return float(max(0.0, min(1.0, phi_c / phi_delta)))
@@ -250,16 +256,18 @@ class TensorAlgebra:
         sim_noise = self.similarity(recovered, self.random(seed=99))
 
         return {
-            'dim_preserved': bool(dim_ok),
-            'shape': list(bound.shape),
-            'sim_recovered': sim_recovered,
-            'sim_noise': sim_noise,
-            'pass': bool(dim_ok and sim_recovered > sim_noise)
+            "dim_preserved": bool(dim_ok),
+            "shape": list(bound.shape),
+            "sim_recovered": sim_recovered,
+            "sim_noise": sim_noise,
+            "pass": bool(dim_ok and sim_recovered > sim_noise),
         }
+
 
 # ====================================================================
 # 3. AQEC (MAPA DE PETZ ESTÁTICO)
 # ====================================================================
+
 
 class AQEC:
     """Correção quântica aproximada via mapa de Petz."""
@@ -273,6 +281,7 @@ class AQEC:
         """Raiz quadrada de matriz: scipy.linalg.sqrtm com fallback eigendecomposição."""
         try:
             from scipy.linalg import sqrtm
+
             return sqrtm(M)
         except Exception:
             vals, vecs = np.linalg.eig(M)
@@ -301,9 +310,11 @@ class AQEC:
             rho_out = rho_out + (trace_diff / dim) * np.eye(dim)
         return rho_out
 
+
 # ====================================================================
 # 4. SIWE (AUTENTICAÇÃO REAL) — CORREÇÃO D4
 # ====================================================================
+
 
 @dataclass
 class NonceStore:
@@ -425,8 +436,8 @@ class SIWEVerifier:
         if not value or not value.strip():
             return None
         raw = value.strip()
-        if raw.endswith('Z') or raw.endswith('z'):
-            raw = raw[:-1] + '+00:00'
+        if raw.endswith("Z") or raw.endswith("z"):
+            raw = raw[:-1] + "+00:00"
         try:
             dt = datetime.fromisoformat(raw)
         except ValueError:
@@ -447,7 +458,7 @@ class SIWEVerifier:
         if parsed.username is not None or parsed.password is not None:
             return False
         expected_lower = expected_domain.lower()
-        if ':' in expected_lower:
+        if ":" in expected_lower:
             if parsed.port is None:
                 return False
             uri_authority = f"{parsed.hostname.lower()}:{parsed.port}"
@@ -464,20 +475,30 @@ class SIWEVerifier:
         if not message or not signature:
             return False, "", {"error": "message e signature são obrigatórios", "valid": False}
 
-        target_domain = (expected_domain if expected_domain is not None else self.expected_domain).strip()
+        target_domain = (
+            expected_domain if expected_domain is not None else self.expected_domain
+        ).strip()
         if not target_domain:
             return False, "", {"error": "expected_domain não configurado", "valid": False}
 
         nonce_store = store if store is not None else self.nonce_store
-        lines = message.split('\n')
+        lines = message.split("\n")
 
         # 1. Cabeçalho EIP-4361 e vinculação de domínio
         header_match = self._HEADER_RE.match(lines[0].strip()) if lines else None
         if not header_match:
-            return False, "", {"error": "formato SIWE inválido: cabeçalho ausente ou malformado", "valid": False}
+            return (
+                False,
+                "",
+                {"error": "formato SIWE inválido: cabeçalho ausente ou malformado", "valid": False},
+            )
         domain = header_match.group(1)
         if domain.lower() != target_domain.lower():
-            return False, "", {"error": "domínio não confiável (phishing)", "domain": domain, "valid": False}
+            return (
+                False,
+                "",
+                {"error": "domínio não confiável (phishing)", "domain": domain, "valid": False},
+            )
 
         # 2. Endereço Ethereum declarado na linha 2 (EIP-4361)
         if len(lines) < 2 or not self._ADDRESS_RE.match(lines[1].strip()):
@@ -489,17 +510,25 @@ class SIWEVerifier:
         if uri_dup or not uri:
             return False, "", {"error": "URI ausente ou duplicada na mensagem SIWE", "valid": False}
         if not self._uri_matches_domain(uri, target_domain):
-            return False, "", {
-                "error": "URI host não corresponde ao domínio esperado",
-                "domain": domain,
-                "uri": uri,
-                "valid": False,
-            }
+            return (
+                False,
+                "",
+                {
+                    "error": "URI host não corresponde ao domínio esperado",
+                    "domain": domain,
+                    "uri": uri,
+                    "valid": False,
+                },
+            )
 
         # 4. Nonce obrigatório
         nonce, nonce_dup = self._parse_unique_field(message, "Nonce")
         if nonce_dup or not nonce or not self._NONCE_RE.match(nonce):
-            return False, "", {"error": "nonce ausente ou inválido", "nonce": nonce or "", "valid": False}
+            return (
+                False,
+                "",
+                {"error": "nonce ausente ou inválido", "nonce": nonce or "", "valid": False},
+            )
 
         # 5. Janela temporal UTC (Expiration Time e Not Before, quando presentes)
         now = datetime.now(timezone.utc)
@@ -510,13 +539,21 @@ class SIWEVerifier:
         if exp_raw is not None:
             exp_dt = self._parse_iso8601_utc(exp_raw)
             if exp_dt is None:
-                return False, "", {
-                    "error": "Expiration Time malformado (esperado ISO-8601 com fuso horário)",
-                    "nonce": nonce,
-                    "valid": False,
-                }
+                return (
+                    False,
+                    "",
+                    {
+                        "error": "Expiration Time malformado (esperado ISO-8601 com fuso horário)",
+                        "nonce": nonce,
+                        "valid": False,
+                    },
+                )
             if now >= exp_dt:
-                return False, "", {"error": "mensagem SIWE expirada", "nonce": nonce, "valid": False}
+                return (
+                    False,
+                    "",
+                    {"error": "mensagem SIWE expirada", "nonce": nonce, "valid": False},
+                )
 
         nbf_raw, nbf_dup = self._parse_unique_field(message, "Not Before")
         if nbf_dup:
@@ -524,56 +561,87 @@ class SIWEVerifier:
         if nbf_raw is not None:
             nbf_dt = self._parse_iso8601_utc(nbf_raw)
             if nbf_dt is None:
-                return False, "", {
-                    "error": "Not Before malformado (esperado ISO-8601 com fuso horário)",
-                    "nonce": nonce,
-                    "valid": False,
-                }
+                return (
+                    False,
+                    "",
+                    {
+                        "error": "Not Before malformado (esperado ISO-8601 com fuso horário)",
+                        "nonce": nonce,
+                        "valid": False,
+                    },
+                )
             if now < nbf_dt:
-                return False, "", {
-                    "error": "mensagem SIWE ainda não válida (Not Before)",
-                    "nonce": nonce,
-                    "valid": False,
-                }
+                return (
+                    False,
+                    "",
+                    {
+                        "error": "mensagem SIWE ainda não válida (Not Before)",
+                        "nonce": nonce,
+                        "valid": False,
+                    },
+                )
 
         # 6. Verificação criptográfica (fail-closed se eth_account ausente)
         if not HAS_ETH_ACCOUNT:
-            return False, "", {
-                "error": "eth_account não instalado — verificação criptográfica indisponível",
-                "nonce": nonce,
-                "valid": False,
-            }
+            return (
+                False,
+                "",
+                {
+                    "error": "eth_account não instalado — verificação criptográfica indisponível",
+                    "nonce": nonce,
+                    "valid": False,
+                },
+            )
 
         try:
             from eth_account.messages import encode_defunct
+
             msg_hash = encode_defunct(text=message)
             recovered = Account.recover_message(msg_hash, signature=signature)
         except Exception as e:
-            return False, "", {"error": f"falha na verificação da assinatura: {e}", "nonce": nonce, "valid": False}
+            return (
+                False,
+                "",
+                {
+                    "error": f"falha na verificação da assinatura: {e}",
+                    "nonce": nonce,
+                    "valid": False,
+                },
+            )
 
         if recovered.lower() != expected.lower():
             return False, recovered, {"error": "identidade forjada", "nonce": nonce, "valid": False}
 
         # 7. Validação e consumo atômico do nonce single-use (anti-replay)
         if not nonce_store.validate(nonce):
-            return False, recovered, {
-                "error": "nonce inválido, reusado ou expirado",
-                "nonce": nonce,
-                "valid": False,
-            }
+            return (
+                False,
+                recovered,
+                {
+                    "error": "nonce inválido, reusado ou expirado",
+                    "nonce": nonce,
+                    "valid": False,
+                },
+            )
 
         issued_at = self._parse_field(message, "Issued At") or ""
-        return True, recovered, {
-            "domain": domain,
-            "uri": uri,
-            "nonce": nonce,
-            "issued_at": issued_at,
-            "valid": True,
-        }
+        return (
+            True,
+            recovered,
+            {
+                "domain": domain,
+                "uri": uri,
+                "nonce": nonce,
+                "issued_at": issued_at,
+                "valid": True,
+            },
+        )
+
 
 # ====================================================================
 # 5. TRUSTGRAPHS (CLIENTE ON-CHAIN) — CORREÇÃO C3
 # ====================================================================
+
 
 class TrustGraphsClient:
     """
@@ -600,9 +668,24 @@ class TrustGraphsClient:
                 self.w3 = Web3(Web3.HTTPProvider(self.rpc_url))
                 self.account = Account.from_key(self.private_key)
                 abi = [
-                    {"inputs": [{"name": "root", "type": "bytes32"}, {"name": "sig", "type": "uint256"}, {"name": "proof", "type": "bytes"}],
-                     "name": "submitProof", "outputs": [{"name": "proofId", "type": "uint256"}], "stateMutability": "nonpayable", "type": "function"},
-                    {"inputs": [{"name": "proofId", "type": "uint256"}], "name": "verifyProof", "outputs": [{"name": "valid", "type": "bool"}], "stateMutability": "view", "type": "function"}
+                    {
+                        "inputs": [
+                            {"name": "root", "type": "bytes32"},
+                            {"name": "sig", "type": "uint256"},
+                            {"name": "proof", "type": "bytes"},
+                        ],
+                        "name": "submitProof",
+                        "outputs": [{"name": "proofId", "type": "uint256"}],
+                        "stateMutability": "nonpayable",
+                        "type": "function",
+                    },
+                    {
+                        "inputs": [{"name": "proofId", "type": "uint256"}],
+                        "name": "verifyProof",
+                        "outputs": [{"name": "valid", "type": "bool"}],
+                        "stateMutability": "view",
+                        "type": "function",
+                    },
                 ]
                 self.contract = self.w3.eth.contract(address=self.contract_address, abi=abi)
             except Exception as e:
@@ -685,8 +768,12 @@ class HyperEVMRecoveryAgent:
             try:
                 url = "https://rpc.goldrushdata.com/v1/hyperevm-mainnet"
                 headers = {"Authorization": f"Bearer {self.goldrush_key}"}
-                payload = {"jsonrpc": "2.0", "id": 1, "method": "trace_replayTransaction",
-                           "params": [tx_hash, ["trace", "stateDiff"]]}
+                payload = {
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "trace_replayTransaction",
+                    "params": [tx_hash, ["trace", "stateDiff"]],
+                }
                 r = requests.post(url, json=payload, headers=headers, timeout=15)
                 return r.json().get("result")
             except Exception:
@@ -707,24 +794,27 @@ class HyperEVMRecoveryAgent:
 
         with tempfile.TemporaryDirectory() as tmpdir:
             alloc = {tx["from"]: {"balance": "0xffffffffffffffff"}}
-            txs = [{
-                "input": tx["input"],
-                "gas": hex(int(tx["gas"], 16) * gas_multiplier),
-                "gasPrice": tx["gasPrice"],
-                "nonce": tx["nonce"],
-                "to": tx["to"],
-                "value": tx["value"],
-            }]
+            txs = [
+                {
+                    "input": tx["input"],
+                    "gas": hex(int(tx["gas"], 16) * gas_multiplier),
+                    "gasPrice": tx["gasPrice"],
+                    "nonce": tx["nonce"],
+                    "to": tx["to"],
+                    "value": tx["value"],
+                }
+            ]
             env = {"currentGasLimit": "0x500000"}
             for name, data in [("alloc", alloc), ("txs", txs), ("env", env)]:
                 with open(f"{tmpdir}/{name}.json", "w") as f:
                     json.dump(data, f)
             cmd = [
-                self.evm_path, "t8n",
+                self.evm_path,
+                "t8n",
                 f"--input.alloc={tmpdir}/alloc.json",
                 f"--input.txs={tmpdir}/txs.json",
                 f"--input.env={tmpdir}/env.json",
-                f"--output.result={tmpdir}/result.json"
+                f"--output.result={tmpdir}/result.json",
             ]
             try:
                 subprocess.run(cmd, check=True, capture_output=True, timeout=10)
@@ -740,15 +830,20 @@ class HyperEVMRecoveryAgent:
         if not tx:
             return {"status": "0x0", "error": "transaction not found"}
         payload = {
-            "jsonrpc": "2.0", "id": 1, "method": "eth_call",
-            "params": [{
-                "from": tx["from"],
-                "to": tx["to"],
-                "data": tx["input"],
-                "gas": hex(int(tx["gas"], 16) * gas_multiplier),
-                "gasPrice": tx["gasPrice"],
-                "value": tx["value"],
-            }, "latest"]
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "eth_call",
+            "params": [
+                {
+                    "from": tx["from"],
+                    "to": tx["to"],
+                    "data": tx["input"],
+                    "gas": hex(int(tx["gas"], 16) * gas_multiplier),
+                    "gasPrice": tx["gasPrice"],
+                    "value": tx["value"],
+                },
+                "latest",
+            ],
         }
         try:
             r = requests.post(self.rpc_url, json=payload, timeout=10)
@@ -765,8 +860,9 @@ class HyperEVMRecoveryAgent:
             return result
         return self.simulate_with_eth_call(tx_hash, gas_multiplier)
 
-    def resend(self, tx_hash: str, private_key: str, gas_multiplier: float = 1.3,
-               chain_id: int = 999) -> str:
+    def resend(
+        self, tx_hash: str, private_key: str, gas_multiplier: float = 1.3, chain_id: int = 999
+    ) -> str:
         if not HAS_ETH_ACCOUNT:
             raise RuntimeError("eth_account não disponível")
         original = self.get_transaction(tx_hash)
@@ -802,17 +898,22 @@ class HyperEVMRecoveryAgent:
                 try:
                     new_hash = self.resend(tx_hash, private_key, m, chain_id)
                 except Exception as e:
-                    return {"status": "unrecoverable", "error": f"resend falhou: {e}", "trace": trace}
+                    return {
+                        "status": "unrecoverable",
+                        "error": f"resend falhou: {e}",
+                        "trace": trace,
+                    }
                 return {
                     "status": "recovered",
                     "old_tx": tx_hash,
                     "new_tx": new_hash,
                     "multiplier": m,
                     "diagnosis": error_msg,
-                    "simulation": sim
+                    "simulation": sim,
                 }
 
         return {"status": "unrecoverable", "error": error_msg, "trace": trace}
+
 
 # ====================================================================
 # 7. PERCOLATION MONITOR — CORREÇÕES C4 E C5
@@ -960,12 +1061,15 @@ class PercolationMonitor:
         self.state.total_nodes = self.n_nodes
         self.state.is_awake = giant_size > self.n_nodes / 2
 
-        self.state.fragmentation_risk = 0.0 if self.n_nodes == 0 else \
-            1.0 - (giant_size / self.n_nodes)
+        self.state.fragmentation_risk = (
+            0.0 if self.n_nodes == 0 else 1.0 - (giant_size / self.n_nodes)
+        )
 
-        self.state.percolation_probability = \
-            0.0 if phi_c < self.state.phi_critical else \
-            (phi_c - self.state.phi_critical) / (1.0 - self.state.phi_critical)
+        self.state.percolation_probability = (
+            0.0
+            if phi_c < self.state.phi_critical
+            else (phi_c - self.state.phi_critical) / (1.0 - self.state.phi_critical)
+        )
 
         if self.state.is_awake:
             self.state.phase = "COHERENT" if phi_c > PHI_AWAKE else "METASTABLE"
@@ -978,14 +1082,16 @@ class PercolationMonitor:
             # global deve refletir o valor curado (escalar == grafo).
             phi_c = self.state.phi_c
 
-        self.history.append({
-            'step': self._step,
-            'phi_c': phi_c,
-            'giant_component': self.state.giant_component_size,
-            'is_awake': self.state.is_awake,
-            'risk': self.state.fragmentation_risk,
-            'phase': self.state.phase
-        })
+        self.history.append(
+            {
+                "step": self._step,
+                "phi_c": phi_c,
+                "giant_component": self.state.giant_component_size,
+                "is_awake": self.state.is_awake,
+                "risk": self.state.fragmentation_risk,
+                "phase": self.state.phase,
+            }
+        )
 
         return self.state
 
@@ -997,8 +1103,10 @@ class PercolationMonitor:
             return
         self._zeno_triggered = True
         prev_phi = self.state.phi_c
-        logger.warning(f"[ZENO] Fragmentação iminente! ΦC={self.state.phi_c:.4f} "
-                       f"< {self.state.phi_critical:.3f} — re-conectando componente gigante")
+        logger.warning(
+            f"[ZENO] Fragmentação iminente! ΦC={self.state.phi_c:.4f} "
+            f"< {self.state.phi_critical:.3f} — re-conectando componente gigante"
+        )
 
         # Seleciona um subconjunto de nós para formar o novo componente gigante
         # (cerca de 80% dos nós), garantindo reconciliação real no grafo.
@@ -1023,18 +1131,23 @@ class PercolationMonitor:
         self.state.total_nodes = self.n_nodes
         self.state.is_awake = giant_size > self.n_nodes / 2
         self.state.fragmentation_risk = 1.0 - (giant_size / self.n_nodes)
-        self.state.percolation_probability = \
-            (PHI_AWAKE - self.state.phi_critical) / (1.0 - self.state.phi_critical)
+        self.state.percolation_probability = (PHI_AWAKE - self.state.phi_critical) / (
+            1.0 - self.state.phi_critical
+        )
         self.state.phase = "COHERENT"
 
-        self.zeno_history.append({
-            'timestamp': time.time(),
-            'step': self._step,
-            'previous_phi': prev_phi,
-            'new_phi': self.state.phi_c,
-            'giant_size': giant_size
-        })
-        logger.info(f"[ZENO] Recuperação aplicada: componente gigante = {giant_size}/{self.n_nodes}")
+        self.zeno_history.append(
+            {
+                "timestamp": time.time(),
+                "step": self._step,
+                "previous_phi": prev_phi,
+                "new_phi": self.state.phi_c,
+                "giant_size": giant_size,
+            }
+        )
+        logger.info(
+            f"[ZENO] Recuperação aplicada: componente gigante = {giant_size}/{self.n_nodes}"
+        )
 
         self._zeno_triggered = False
 
@@ -1083,15 +1196,17 @@ class PercolationMonitor:
         recovered = z.state.giant_component_size > z.n_nodes / 2
 
         return {
-            'deterministic_same_seed': bool(deterministic),
-            'fragmented_at_low_phi': bool(fragmented),
-            'zeno_reconnects_giant': bool(recovered),
-            'pass': bool(deterministic and fragmented and recovered)
+            "deterministic_same_seed": bool(deterministic),
+            "fragmented_at_low_phi": bool(fragmented),
+            "zeno_reconnects_giant": bool(recovered),
+            "pass": bool(deterministic and fragmented and recovered),
         }
+
 
 # ====================================================================
 # 8. TGN STATE MANAGER — CORREÇÃO C6 (serialização robusta)
 # ====================================================================
+
 
 class TGNStateManager:
     def __init__(self, filepath: str = "tgn_state.json"):
@@ -1110,7 +1225,7 @@ class TGNStateManager:
             return {k: TGNStateManager._serialize(v) for k, v in obj.items()}
         if isinstance(obj, (list, tuple)):
             return [TGNStateManager._serialize(o) for o in obj]
-        if hasattr(obj, '__dataclass_fields__'):
+        if hasattr(obj, "__dataclass_fields__"):
             return TGNStateManager._serialize(obj.__dict__)
         if isinstance(obj, (set, frozenset)):
             return [TGNStateManager._serialize(o) for o in obj]
@@ -1145,9 +1260,11 @@ class TGNStateManager:
         except Exception:
             return None
 
+
 # ====================================================================
 # 9. MONITORAMENTO (PROMETHEUS)
 # ====================================================================
+
 
 class PrometheusMetrics:
     _EMPTY = []
@@ -1157,39 +1274,62 @@ class PrometheusMetrics:
         self.enabled = HAS_PROMETHEUS
         self.metrics = {}
         if self.enabled:
-            self.metrics['phi_c'] = Gauge('catedral_phi_c', 'Coerência atual')
-            self.metrics['phi_rel'] = Gauge('catedral_phi_rel', 'Coerência relacional')
-            self.metrics['giant_component'] = Gauge('catedral_giant_component', 'Tamanho do componente gigante')
-            self.metrics['fragmentation_risk'] = Gauge('catedral_fragmentation_risk', 'Risco de fragmentação')
-            self.metrics['handovers'] = Counter('catedral_handovers_total', 'Total de handovers')
-            self.metrics['aqec_applied'] = Counter('catedral_aqec_total', 'Total de correções AQEC')
-            self.metrics['recovery_success'] = Counter('catedral_recovery_success', 'Recuperações bem-sucedidas')
-            self.metrics['recovery_fail'] = Counter('catedral_recovery_fail', 'Recuperações falhas')
+            self.metrics["phi_c"] = Gauge("catedral_phi_c", "Coerência atual")
+            self.metrics["phi_rel"] = Gauge("catedral_phi_rel", "Coerência relacional")
+            self.metrics["giant_component"] = Gauge(
+                "catedral_giant_component", "Tamanho do componente gigante"
+            )
+            self.metrics["fragmentation_risk"] = Gauge(
+                "catedral_fragmentation_risk", "Risco de fragmentação"
+            )
+            self.metrics["handovers"] = Counter("catedral_handovers_total", "Total de handovers")
+            self.metrics["aqec_applied"] = Counter("catedral_aqec_total", "Total de correções AQEC")
+            self.metrics["recovery_success"] = Counter(
+                "catedral_recovery_success", "Recuperações bem-sucedidas"
+            )
+            self.metrics["recovery_fail"] = Counter("catedral_recovery_fail", "Recuperações falhas")
             start_http_server(port)
             logger.info(f"Prometheus metrics server started on port {port}")
         else:
             logger.info("Prometheus desabilitado (biblioteca ausente)")
 
     def set_phi_c(self, value: float):
-        if self.enabled: self.metrics['phi_c'].set(value)
+        if self.enabled:
+            self.metrics["phi_c"].set(value)
+
     def set_phi_rel(self, value: float):
-        if self.enabled: self.metrics['phi_rel'].set(value)
+        if self.enabled:
+            self.metrics["phi_rel"].set(value)
+
     def set_giant_component(self, value: int):
-        if self.enabled: self.metrics['giant_component'].set(value)
+        if self.enabled:
+            self.metrics["giant_component"].set(value)
+
     def set_fragmentation_risk(self, value: float):
-        if self.enabled: self.metrics['fragmentation_risk'].set(value)
+        if self.enabled:
+            self.metrics["fragmentation_risk"].set(value)
+
     def inc_handovers(self, n: int = 1):
-        if self.enabled: self.metrics['handovers'].inc(n)
+        if self.enabled:
+            self.metrics["handovers"].inc(n)
+
     def inc_aqec(self, n: int = 1):
-        if self.enabled: self.metrics['aqec_applied'].inc(n)
+        if self.enabled:
+            self.metrics["aqec_applied"].inc(n)
+
     def inc_recovery_success(self):
-        if self.enabled: self.metrics['recovery_success'].inc()
+        if self.enabled:
+            self.metrics["recovery_success"].inc()
+
     def inc_recovery_fail(self):
-        if self.enabled: self.metrics['recovery_fail'].inc()
+        if self.enabled:
+            self.metrics["recovery_fail"].inc()
+
 
 # ====================================================================
 # 10. EXTRAÇÃO DE ΦC — CORREÇÃO D2 (WatsonX real / fallback determinístico)
 # ====================================================================
+
 
 class CoherenceExtractor:
     """
@@ -1218,7 +1358,7 @@ class CoherenceExtractor:
     def _deterministic_proxy(self, text: str) -> float:
         # Preditor determinístico e documentado: mistura hash do texto com
         # o comprimento normalizado, mapeado para [0.3, 0.98].
-        h = int(hashlib.sha256(text.encode('utf-8')).hexdigest()[:8], 16)
+        h = int(hashlib.sha256(text.encode("utf-8")).hexdigest()[:8], 16)
         norm_hash = (h % 10000) / 10000.0
         len_factor = min(1.0, len(text) / 400.0)
         raw = 0.35 + 0.55 * (0.4 * norm_hash + 0.6 * len_factor)
@@ -1229,13 +1369,12 @@ class CoherenceExtractor:
         if self.nlu and text.strip():
             try:
                 response = self.nlu.analyze(
-                    text=text,
-                    features=['sentiment', 'emotion']
+                    text=text, features=["sentiment", "emotion"]
                 ).get_result()
-                sentiment = response.get('sentiment', {}).get('document', {}).get('score', 0.0)
-                emotion = response.get('emotion', {}).get('document', {})
-                anger = float(emotion.get('anger', 0.0))
-                sadness = float(emotion.get('sadness', 0.0))
+                sentiment = response.get("sentiment", {}).get("document", {}).get("score", 0.0)
+                emotion = response.get("emotion", {}).get("document", {})
+                anger = float(emotion.get("anger", 0.0))
+                sadness = float(emotion.get("sadness", 0.0))
                 # Coerência semântica: sentimento positivo menos emoções destrutivas
                 coherence = max(0.0, min(1.0, (sentiment + 1.0) / 2.0 - 0.5 * (anger + sadness)))
                 return coherence
@@ -1297,17 +1436,19 @@ class CatedralOSAgent:
 
         saved = self.state_manager.load()
         if saved:
-            self.phi_c = saved.get('phi_c', PHI_AWAKE)
-            self.phi_rel = saved.get('phi_rel', PHI_AWAKE)
-            self.handover_count = saved.get('handover_count', 0)
-            self.aqec_count = saved.get('aqec_count', 0)
-            perc = saved.get('percolation', {})
-            self.percolation.state.phi_c = perc.get('phi_c', PHI_AWAKE)
-            self.percolation.state.giant_component_size = perc.get('giant_component_size', 0)
-            self.percolation.state.is_awake = perc.get('is_awake', False)
-            self.percolation.state.fragmentation_risk = perc.get('fragmentation_risk', 1.0)
-            self.percolation.state.phase = perc.get('phase', 'FRAGMENTED')
-            logger.info(f"Estado carregado: ΦC={self.phi_c:.4f}, fase={self.percolation.state.phase}")
+            self.phi_c = saved.get("phi_c", PHI_AWAKE)
+            self.phi_rel = saved.get("phi_rel", PHI_AWAKE)
+            self.handover_count = saved.get("handover_count", 0)
+            self.aqec_count = saved.get("aqec_count", 0)
+            perc = saved.get("percolation", {})
+            self.percolation.state.phi_c = perc.get("phi_c", PHI_AWAKE)
+            self.percolation.state.giant_component_size = perc.get("giant_component_size", 0)
+            self.percolation.state.is_awake = perc.get("is_awake", False)
+            self.percolation.state.fragmentation_risk = perc.get("fragmentation_risk", 1.0)
+            self.percolation.state.phase = perc.get("phase", "FRAGMENTED")
+            logger.info(
+                f"Estado carregado: ΦC={self.phi_c:.4f}, fase={self.percolation.state.phase}"
+            )
 
         self.aqec.init_petz()
         logger.info("Catedral OS Agent (v84) inicializado")
@@ -1422,8 +1563,10 @@ class CatedralOSAgent:
         while self._running:
             try:
                 status = self.update_coherence("")
-                logger.info(f"ΦC={status['phi_c']:.4f}, fase={status['phase']}, "
-                            f"giant={status['giant_component']}, risco={status['fragmentation_risk']:.3f}")
+                logger.info(
+                    f"ΦC={status['phi_c']:.4f}, fase={status['phase']}, "
+                    f"giant={status['giant_component']}, risco={status['fragmentation_risk']:.3f}"
+                )
                 time.sleep(interval)
             except KeyboardInterrupt:
                 self.stop()
@@ -1431,6 +1574,7 @@ class CatedralOSAgent:
             except Exception as e:
                 logger.error(f"Erro no loop: {e}")
                 time.sleep(interval * 2)
+
 
 # ====================================================================
 # 12. API REST (FLASK) — com autenticação HMAC (segurança D5/S4)
@@ -1498,9 +1642,7 @@ if HAS_FLASK:
             "exp": exp,
             "nonce": _secrets.token_hex(16),
         }
-        payload_bytes = json.dumps(
-            payload, separators=(",", ":"), sort_keys=True
-        ).encode("utf-8")
+        payload_bytes = json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("utf-8")
         payload_b64 = _b64.urlsafe_b64encode(payload_bytes).rstrip(b"=").decode("ascii")
         sig = _hmac.new(
             secret.encode("utf-8"), payload_b64.encode("ascii"), hashlib.sha256
@@ -1545,17 +1687,9 @@ if HAS_FLASK:
             return None
         if not isinstance(nonce, str) or not nonce:
             return None
-        if (
-            not isinstance(iat, (int, float))
-            or isinstance(iat, bool)
-            or not _math.isfinite(iat)
-        ):
+        if not isinstance(iat, (int, float)) or isinstance(iat, bool) or not _math.isfinite(iat):
             return None
-        if (
-            not isinstance(exp, (int, float))
-            or isinstance(exp, bool)
-            or not _math.isfinite(exp)
-        ):
+        if not isinstance(exp, (int, float)) or isinstance(exp, bool) or not _math.isfinite(exp):
             return None
         now = time.time()
         if exp <= now or iat > exp or iat > now + _MAX_CLOCK_SKEW_SECONDS:
@@ -1567,7 +1701,7 @@ if HAS_FLASK:
         if auth is not None:
             if not auth.startswith("Basic "):
                 return None, None
-            encoded = auth[len("Basic "):].strip()
+            encoded = auth[len("Basic ") :].strip()
             if not encoded:
                 return None, None
             try:
@@ -1745,38 +1879,41 @@ if HAS_FLASK:
 # 13. PONTO DE ENTRADA PRINCIPAL
 # ====================================================================
 
+
 def main():
-    parser = argparse.ArgumentParser(description="Catedral OS Agent v84 (corrigido, com Percolação)")
-    parser.add_argument('--mode', choices=['loop', 'api', 'recover', 'selftest'], default='loop')
-    parser.add_argument('--tx', help='Hash da transação para recuperação')
-    parser.add_argument('--key', help='Chave privada para reenvio')
-    parser.add_argument('--chain-id', type=int, default=999)
-    parser.add_argument(
-        '--host',
-        default=os.getenv('CATEDRAL_API_HOST') or '127.0.0.1',
-        help='Host da API (padrão: 127.0.0.1 ou CATEDRAL_API_HOST)',
+    parser = argparse.ArgumentParser(
+        description="Catedral OS Agent v84 (corrigido, com Percolação)"
     )
-    parser.add_argument('--port', type=int, default=9120, help='Porta da API')
-    parser.add_argument('--state-file', default='tgn_state.json')
+    parser.add_argument("--mode", choices=["loop", "api", "recover", "selftest"], default="loop")
+    parser.add_argument("--tx", help="Hash da transação para recuperação")
+    parser.add_argument("--key", help="Chave privada para reenvio")
+    parser.add_argument("--chain-id", type=int, default=999)
+    parser.add_argument(
+        "--host",
+        default=os.getenv("CATEDRAL_API_HOST") or "127.0.0.1",
+        help="Host da API (padrão: 127.0.0.1 ou CATEDRAL_API_HOST)",
+    )
+    parser.add_argument("--port", type=int, default=9120, help="Porta da API")
+    parser.add_argument("--state-file", default="tgn_state.json")
     args = parser.parse_args()
 
-    config = {'state_file': args.state_file}
+    config = {"state_file": args.state_file}
 
-    if args.mode == 'selftest':
+    if args.mode == "selftest":
         agent = CatedralOSAgent(config)
         result = agent.selftest()
-        result['status'] = 'PASS' if result['pass'] else 'FAIL'
+        result["status"] = "PASS" if result["pass"] else "FAIL"
         print(json.dumps(result, indent=2))
-        return 0 if result['pass'] else 1
+        return 0 if result["pass"] else 1
 
-    if args.mode == 'loop':
+    if args.mode == "loop":
         agent = CatedralOSAgent(config)
         try:
             agent.run_loop(interval=5.0)
         except KeyboardInterrupt:
             agent.stop()
             logger.info("Agente finalizado")
-    elif args.mode == 'api':
+    elif args.mode == "api":
         if not HAS_FLASK:
             logger.error("Flask não instalado. Execute: pip install flask")
             sys.exit(1)
@@ -1785,7 +1922,7 @@ def main():
         except RuntimeError as exc:
             logger.error(str(exc))
             sys.exit(1)
-    elif args.mode == 'recover':
+    elif args.mode == "recover":
         if not args.tx or not args.key:
             logger.error("--tx e --key são obrigatórios para o modo recover")
             sys.exit(1)

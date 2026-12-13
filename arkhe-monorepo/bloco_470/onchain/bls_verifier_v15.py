@@ -31,7 +31,9 @@ class BLSVerifierOnChain:
         self.verifier_address = os.environ.get("BLS_VERIFIER_ADDRESS")
 
         if not self.verifier_address:
-            raise ValueError("BLS_VERIFIER_ADDRESS é obrigatória (use o deploy do DeployBLSVerifier.s.sol)")
+            raise ValueError(
+                "BLS_VERIFIER_ADDRESS é obrigatória (use o deploy do DeployBLSVerifier.s.sol)"
+            )
 
         self.abi = [
             {
@@ -156,10 +158,12 @@ class BLSVerifierOnChain:
         except Exception:
             # Fallback: precompile responde com 32 bytes (produto vazio = 1)?
             try:
-                out = self.w3.eth.call({
-                    "to": self.w3.to_checksum_address("0x" + "00" * 19 + "11"),
-                    "data": "0x",
-                })
+                out = self.w3.eth.call(
+                    {
+                        "to": self.w3.to_checksum_address("0x" + "00" * 19 + "11"),
+                        "data": "0x",
+                    }
+                )
                 return out == bytes(32) and int.from_bytes(out[31:32], "big") == 1
             except Exception:
                 return False

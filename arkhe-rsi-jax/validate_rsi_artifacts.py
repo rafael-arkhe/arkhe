@@ -556,14 +556,10 @@ def validate_evidence_trajectory_bounds(
         if prev_purity_e6 is not None:
             purity_pert_e6 = abs(purity_e6 - prev_purity_e6)
             step_purity_tol_e6 = (
-                warmup_perturbation_tolerance_e6
-                if in_sharp_warmup
-                else perturbation_tolerance_e6
+                warmup_perturbation_tolerance_e6 if in_sharp_warmup else perturbation_tolerance_e6
             )
             step_purity_tol = (
-                effective_warmup_pert_tol
-                if in_sharp_warmup
-                else effective_perturbation_tolerance
+                effective_warmup_pert_tol if in_sharp_warmup else effective_perturbation_tolerance
             )
             phase_label = "warmup" if in_sharp_warmup else "steady_state"
             if purity_pert_e6 > step_purity_tol_e6:

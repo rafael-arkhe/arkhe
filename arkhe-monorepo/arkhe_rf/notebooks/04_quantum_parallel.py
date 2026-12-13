@@ -16,13 +16,15 @@ Pipeline aqui demonstrado:
  4. **Comparação honesta** QKM vs. SVC-RBF no MESMO feature space.
 """
 
-import matplotlib
-matplotlib.use('Agg')  # headless-safe (o notebook mantém o backend interativo)
-import matplotlib.pyplot as _plt
-_plt.show = lambda *a, **k: None   # sem janela em CLI
+import matplotlib  # noqa: E402
 
-import sys
-from pathlib import Path
+matplotlib.use("Agg")  # headless-safe (o notebook mantém o backend interativo)
+import matplotlib.pyplot as _plt  # noqa: E402
+
+_plt.show = lambda *a, **k: None  # sem janela em CLI
+
+import sys  # noqa: E402
+from pathlib import Path  # noqa: E402
 
 for _base in (Path.cwd(), Path.cwd().parent, Path.cwd().parents[1]):
     if (Path(_base) / "arkhe_rf").is_dir():
@@ -34,25 +36,26 @@ for _base in (Path.cwd(), Path.cwd().parent, Path.cwd().parents[1]):
 else:
     ROOT = Path.cwd()
 
-import numpy as np
-import matplotlib.pyplot as plt
-
-import arkhe_rf
-from arkhe_rf.quantum_pipeline import (
+import arkhe_rf  # noqa: E402
+import matplotlib.pyplot as plt  # noqa: E402
+import numpy as np  # noqa: E402
+from arkhe_rf.config import ELF_FEATURE_DIM, RF_FEATURE_DIM  # noqa: E402
+from arkhe_rf.quantum_pipeline import (  # noqa: E402
     QuantumKernel,
     QuantumSVMPipeline,
     VQClassifier,
     compare_quantum_classical,
 )
-from arkhe_rf.config import RF_FEATURE_DIM, ELF_FEATURE_DIM
 
-print("arkhe_rf", arkhe_rf.__version__,
-      "| qiskit ok:", arkhe_rf.QISKIT_OK and __import__("qiskit").__version__)
+print(
+    "arkhe_rf", arkhe_rf.__version__, "| qiskit ok:", arkhe_rf.QISKIT_OK and __import__("qiskit").__version__
+)
 
 
 # 1) Dataset sintético rotulado (formato RF+ELF da Fase 2)
 DIM = RF_FEATURE_DIM + ELF_FEATURE_DIM
 rng = np.random.default_rng(11)
+
 
 def synthetic_binary(n):
     X = rng.standard_normal((n, DIM))
@@ -61,6 +64,7 @@ def synthetic_binary(n):
     y = (score > 0).astype(int)
     return X, y
 
+
 X_all, y_all = synthetic_binary(240)
 print("X", X_all.shape, "| y classe 1:", y_all.mean().round(3))
 
@@ -68,17 +72,21 @@ plt.figure(figsize=(12, 3))
 plt.subplot(1, 2, 1)
 plt.hist(X_all[y_all == 0, 0], bins=24, alpha=0.5, label="classe 0")
 plt.hist(X_all[y_all == 1, 0], bins=24, alpha=0.5, label="classe 1")
-plt.title("feature[0] por classe (sintético)"); plt.legend(); plt.grid(alpha=0.3)
+plt.title("feature[0] por classe (sintético)")
+plt.legend()
+plt.grid(alpha=0.3)
 plt.subplot(1, 2, 2)
 plt.scatter(X_all[:120, 0], X_all[:120, 1], c=y_all[:120], cmap="coolwarm", s=8)
-plt.title("X[0] vs X[1]"); plt.grid(alpha=0.3)
-plt.tight_layout(); plt.show()
+plt.title("X[0] vs X[1]")
+plt.grid(alpha=0.3)
+plt.tight_layout()
+plt.show()
 
 
 # 2) QKM — kernel e diagnóstico (simetria/PSD)
 N_Q = 24
 qk = QuantumKernel(n_qubits=4, reps=1, seed=1)
-K = qk.kernel(X_all[:N_Q, :4])   # embedding direto p/ demo do kernel
+K = qk.kernel(X_all[:N_Q, :4])  # embedding direto p/ demo do kernel
 
 sym = np.allclose(K, K.T, atol=1e-9)
 eig = np.linalg.eigvalsh(K)
@@ -88,7 +96,8 @@ print("diag = 1:", np.allclose(np.diag(K), 1.0, atol=1e-8))
 plt.figure(figsize=(6, 5))
 im = plt.imshow(K, cmap="viridis", vmin=0, vmax=1)
 plt.colorbar(im, fraction=0.046)
-plt.title(f"QKM K = |<φ|φ>|² — {N_Q} amostras"); plt.grid(alpha=0.2)
+plt.title(f"QKM K = |<φ|φ>|² — {N_Q} amostras")
+plt.grid(alpha=0.2)
 plt.show()
 
 
@@ -104,17 +113,17 @@ rep = q.report(X_test, y_test)
 
 print("acc train =", round(acc_tr, 4))
 print("acc test  =", round(acc_te, 4))
-print("espectro kernel [min,max] =",
-      round(rep["kernel_spectrum_min"], 5),
-      round(rep["kernel_spectrum_max"], 3))
+print(
+    "espectro kernel [min,max] =", round(rep["kernel_spectrum_min"], 5), round(rep["kernel_spectrum_max"], 3)
+)
 print("disclaimer:", rep["disclaimer"])
 
 
 # 4) VQC experimental (ansatz + COBYLA)
 # PCA p/ n_qubits + wrap, igual ao pipeline QKM.
-from sklearn.decomposition import PCA
-from sklearn.preprocessing import StandardScaler
-from arkhe_rf.quantum_pipeline import _wrap_transform
+from arkhe_rf.quantum_pipeline import _wrap_transform  # noqa: E402
+from sklearn.decomposition import PCA  # noqa: E402
+from sklearn.preprocessing import StandardScaler  # noqa: E402
 
 N_QV = 72
 scaler = StandardScaler().fit(X_train[:N_QV])
@@ -142,8 +151,8 @@ plt.figure(figsize=(6, 4))
 bars = plt.bar(labels, vals, color=["#3b82f6", "#f97316"], width=0.55)
 plt.ylim(0, 1)
 for b, v in zip(bars, vals):
-    plt.text(b.get_x() + b.get_width() / 2, v + 0.02, f"{v:.3f}",
-             ha="center")
+    plt.text(b.get_x() + b.get_width() / 2, v + 0.02, f"{v:.3f}", ha="center")
 plt.title("Comparação no MESMO feature space — dados sintéticos")
-plt.ylabel("acurácia de hold-out"); plt.grid(axis="y", alpha=0.3)
+plt.ylabel("acurácia de hold-out")
+plt.grid(axis="y", alpha=0.3)
 plt.show()

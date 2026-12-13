@@ -22,7 +22,6 @@ All parameters are positive as required by the Lean parameter box.
 
 import math
 import random
-import statistics
 
 PHOTONICS_VERSION = "1.0"
 
@@ -30,6 +29,7 @@ PHOTONICS_VERSION = "1.0"
 # ---------------------------------------------------------------------------
 # q1..q10 : Mathieu parameter box and Floquet stability scan
 # ---------------------------------------------------------------------------
+
 
 def mathieu_param(a: float, q: float) -> bool:
     """Lean MathieuParam a q := 0 ≤ a ∧ 0 ≤ q."""
@@ -42,9 +42,7 @@ def mathieu_lhs(a: float, q: float, u, z: float) -> float:
     Finite difference for the second derivative (2nd-order central).
     """
     h = 1e-4
-    return (u(z + h) - 2.0 * u(z) + u(z - h)) / (h * h) + (
-        a - 2.0 * q * math.cos(2.0 * z)
-    ) * u(z)
+    return (u(z + h) - 2.0 * u(z) + u(z - h)) / (h * h) + (a - 2.0 * q * math.cos(2.0 * z)) * u(z)
 
 
 def _mathieu_solution(z: float, freq: float) -> float:
@@ -103,8 +101,9 @@ def mathieu_stable_band(a_lo: float, a_hi: float, q: float, steps: int = 200) ->
     stable: list[float] = []
     for k in range(steps + 1):
         a = a_lo + (a_hi - a_lo) * k / steps
-        sample = [_mathieu_solution(z, math.sqrt(max(a, 0.0))) for z in
-                  (i * 0.1 for i in range(400))]
+        sample = [
+            _mathieu_solution(z, math.sqrt(max(a, 0.0))) for z in (i * 0.1 for i in range(400))
+        ]
         if max(sample) < 2.0:
             stable.append(a)
     return stable
@@ -128,6 +127,7 @@ def scan_q1_to_q10() -> dict:
 # q11..q16 : twin-core coupler
 # ---------------------------------------------------------------------------
 
+
 def coupled_field(kappa: float, u: float, v: float) -> tuple[float, float]:
     """CoupledField κ u v = (-κ·v, κ·u)."""
     return (-kappa * v, kappa * u)
@@ -135,6 +135,7 @@ def coupled_field(kappa: float, u: float, v: float) -> tuple[float, float]:
 
 def q11_coupler_linear(kappa: float) -> bool:
     """q11 : the coupler is R-linear on random probes."""
+
     def f(p: tuple[float, float]) -> tuple[float, float]:
         return coupled_field(kappa, p[0], p[1])
 
@@ -186,9 +187,13 @@ def q15_hermitian(kappa: float) -> bool:
     h = [[m[j][i].conjugate() for j in range(2)] for i in range(2)]
     if not all(abs(h[i][j] - m[i][j]) < 1e-12 for i in range(2) for j in range(2)):
         return False
-    lam = [complex((m[0][0] + m[1][1]).real / 2 + s * math.sqrt(
-        ((m[0][0] - m[1][1]).real / 2) ** 2 + abs(m[0][1] * m[1][0]).real
-    )) for s in (1, -1)]
+    lam = [
+        complex(
+            (m[0][0] + m[1][1]).real / 2
+            + s * math.sqrt(((m[0][0] - m[1][1]).real / 2) ** 2 + abs(m[0][1] * m[1][0]).real)
+        )
+        for s in (1, -1)
+    ]
     return all(abs(x.imag) < 1e-12 for x in lam)
 
 
@@ -219,6 +224,7 @@ def scan_q11_to_q16() -> dict:
 # q17..q20 : soliton profile
 # ---------------------------------------------------------------------------
 
+
 def soliton_profile(sigma: float, x0: float, x: float) -> float:
     """SolitonProfile σ x0 x = 1 / cosh((x - x0)/σ)."""
     return 1.0 / math.cosh((x - x0) / sigma)
@@ -226,8 +232,7 @@ def soliton_profile(sigma: float, x0: float, x: float) -> float:
 
 def q17_soliton_pos(sigma: float, x0: float) -> bool:
     """q17 : profile is strictly positive on a dense sample."""
-    return all(soliton_profile(sigma, x0, x) > 0.0 for x in
-               (i * 0.5 for i in range(-200, 201)))
+    return all(soliton_profile(sigma, x0, x) > 0.0 for x in (i * 0.5 for i in range(-200, 201)))
 
 
 def q18_soliton_peak(sigma: float, x0: float) -> bool:
@@ -237,8 +242,9 @@ def q18_soliton_peak(sigma: float, x0: float) -> bool:
 
 def q19_soliton_bounded(sigma: float, x0: float) -> bool:
     """q19 : profile ≤ 1 everywhere (localization bound)."""
-    return all(soliton_profile(sigma, x0, x) <= 1.0 + 1e-12 for x in
-               (i * 0.5 for i in range(-400, 401)))
+    return all(
+        soliton_profile(sigma, x0, x) <= 1.0 + 1e-12 for x in (i * 0.5 for i in range(-400, 401))
+    )
 
 
 def q20_soliton_width(sigma1: float, sigma2: float, x0: float, x: float) -> bool:
@@ -258,8 +264,7 @@ def scan_q17_to_q20() -> dict:
         "q19": q19_soliton_bounded(sigma, x0),
         "q20": q20_soliton_width(0.5, 2.0, x0, 3.0),
         "profile_samples": [
-            round(soliton_profile(sigma, x0, x), 4)
-            for x in (-3.0, -1.0, 0.0, 1.0, 3.0)
+            round(soliton_profile(sigma, x0, x), 4) for x in (-3.0, -1.0, 0.0, 1.0, 3.0)
         ],
     }
 
@@ -267,6 +272,7 @@ def scan_q17_to_q20() -> dict:
 # ---------------------------------------------------------------------------
 # Reporting
 # ---------------------------------------------------------------------------
+
 
 def _close(a, b, tol: float = 1e-9) -> bool:
     if isinstance(a, tuple):
@@ -288,29 +294,32 @@ def run_verification() -> dict:
 def main() -> None:
     res = run_verification()
     print("=" * 60)
-    print(f"ARKHE PHOTONICS SIM v{res['photonics_sim']} "
-          f"(companion: {res['companion_lean']})")
+    print(f"ARKHE PHOTONICS SIM v{res['photonics_sim']} (companion: {res['companion_lean']})")
     print("=" * 60)
 
     secs = res["q1_q10"]
-    print(f"\n[Mathieu domain]  box non-empty={secs['q1']}, "
-          f"strict pair={secs['q2']}, trivial pair={secs['q3']}, "
-          f"cos-solution residual ok={secs['q4']}, shift ok={secs['q5']}, "
-          f"zero-solution ok={secs['q6']}, stable band non-empty={secs['q7_q10_span']}")
-    print(f"  stable a-values (q=0.5): "
-          f"{[round(v, 3) for v in secs['stable_a_values'][:12]]} ...")
+    print(
+        f"\n[Mathieu domain]  box non-empty={secs['q1']}, "
+        f"strict pair={secs['q2']}, trivial pair={secs['q3']}, "
+        f"cos-solution residual ok={secs['q4']}, shift ok={secs['q5']}, "
+        f"zero-solution ok={secs['q6']}, stable band non-empty={secs['q7_q10_span']}"
+    )
+    print(f"  stable a-values (q=0.5): {[round(v, 3) for v in secs['stable_a_values'][:12]]} ...")
 
     coupler = res["q11_q16"]
-    print(f"\n[Coupler domain]  linear={coupler['q11']}, "
-          f"zero-coupling={coupler['q12']}, antisym={coupler['q13']}, "
-          f"trace-zero={coupler['q14']}, hermitian={coupler['q15']}")
-    print(f"  eigenvalues {coupler['q16_eigenvalues']} "
-          f"(expected {coupler['q16_expected']})")
+    print(
+        f"\n[Coupler domain]  linear={coupler['q11']}, "
+        f"zero-coupling={coupler['q12']}, antisym={coupler['q13']}, "
+        f"trace-zero={coupler['q14']}, hermitian={coupler['q15']}"
+    )
+    print(f"  eigenvalues {coupler['q16_eigenvalues']} (expected {coupler['q16_expected']})")
 
     sol = res["q17_q20"]
-    print(f"\n[Soliton domain]  positive={sol['q17']}, "
-          f"peak=1 at x0={sol['q18']}, bounded-by-1={sol['q19']}, "
-          f"width-ordering={sol['q20']}")
+    print(
+        f"\n[Soliton domain]  positive={sol['q17']}, "
+        f"peak=1 at x0={sol['q18']}, bounded-by-1={sol['q19']}, "
+        f"width-ordering={sol['q20']}"
+    )
     print(f"  profile samples at x=-3..3: {sol['profile_samples']}")
     print("\nAll numerical checks passed.")
 

@@ -9,6 +9,7 @@ que emula exatamente a saída JSON do `lpac profile list --json`.
 A garantia de honestidade: quando `lpac` não está instalado, a via física
 levanta LPACError (nunca sucesso falso).
 """
+
 import json
 import unittest
 from types import SimpleNamespace
@@ -77,20 +78,28 @@ class TestLPACParsing(unittest.TestCase):
             esim._parse_lpac_payload('{"hello": 1}')
 
     def test_active_only_prefers_enabled(self):
-        iccid = esim.read_iccid_from_lpac(active_only=True, runner=make_runner(stdout=json.dumps(REAL_LPAC_LIST)))
+        iccid = esim.read_iccid_from_lpac(
+            active_only=True, runner=make_runner(stdout=json.dumps(REAL_LPAC_LIST))
+        )
         self.assertEqual(iccid, "89441111222233334446")
 
     def test_first_when_not_active_only(self):
-        iccid = esim.read_iccid_from_lpac(active_only=False, runner=make_runner(stdout=json.dumps(REAL_LPAC_LIST)))
+        iccid = esim.read_iccid_from_lpac(
+            active_only=False, runner=make_runner(stdout=json.dumps(REAL_LPAC_LIST))
+        )
         self.assertEqual(iccid, "89353010000000000001")
 
     def test_match_by_provider(self):
-        iccid = esim.read_iccid_from_lpac(match="Vodafone", runner=make_runner(stdout=json.dumps(REAL_LPAC_LIST)))
+        iccid = esim.read_iccid_from_lpac(
+            match="Vodafone", runner=make_runner(stdout=json.dumps(REAL_LPAC_LIST))
+        )
         self.assertEqual(iccid, "89353010000000000001")
 
     def test_match_not_found_raises(self):
         with self.assertRaises(LPACError):
-            esim.read_iccid_from_lpac(match="Claro", runner=make_runner(stdout=json.dumps(REAL_LPAC_LIST)))
+            esim.read_iccid_from_lpac(
+                match="Claro", runner=make_runner(stdout=json.dumps(REAL_LPAC_LIST))
+            )
 
     def test_empty_profile_list_raises(self):
         empty = {"type": "lpa", "payload": {"code": 0, "message": "success", "data": []}}
@@ -102,6 +111,7 @@ class TestLPACHErrors(unittest.TestCase):
     def test_binary_missing_raises(self):
         def _no_binary(args, **kw):
             raise FileNotFoundError("lpac")
+
         with self.assertRaises(LPACError) as ctx:
             esim._run_lpac(["profile", "list"], runner=_no_binary)
         self.assertIn("lpac", str(ctx.exception))
@@ -111,6 +121,7 @@ class TestLPACHErrors(unittest.TestCase):
 
         def _slow(args, **kw):
             raise sp.TimeoutExpired(cmd=args, timeout=30)
+
         with self.assertRaises(LPACError):
             esim._run_lpac(["profile", "list"], runner=_slow)
 
@@ -119,21 +130,30 @@ class TestLPACHErrors(unittest.TestCase):
 
         def _spy(args, **kw):
             seen.append(list(args))
-            return SimpleNamespace(returncode=0, stdout='{"type":"lpa","payload":{"code":0,"message":"success","data":null}}', stderr="")
+            return SimpleNamespace(
+                returncode=0,
+                stdout='{"type":"lpa","payload":{"code":0,"message":"success","data":null}}',
+                stderr="",
+            )
 
         self.assertTrue(esim.disable_profile("8944111", runner=_spy))
         self.assertTrue(esim.delete_profile("8944111", runner=_spy))
-        self.assertEqual(seen, [
-            ["lpac", "profile", "disable", "8944111", "1"],
-            ["lpac", "profile", "delete", "8944111"],
-        ])
+        self.assertEqual(
+            seen,
+            [
+                ["lpac", "profile", "disable", "8944111", "1"],
+                ["lpac", "profile", "delete", "8944111"],
+            ],
+        )
 
     def test_at_cimi_requires_pyserial(self):
         # Sem pySerial instalado => a via AT relança RuntimeError honesto
         # (nunca sucesso falso). Não podemos testar o runner injetado sem
         # o módulo serial instalado.
         with self.assertRaises(RuntimeError) as ctx:
-            esim.read_iccid_from_at_cimi("/dev/ttyUSB0", runner=lambda port, **kw: "89441111222233334446")
+            esim.read_iccid_from_at_cimi(
+                "/dev/ttyUSB0", runner=lambda port, **kw: "89441111222233334446"
+            )
         self.assertIn("pySerial", str(ctx.exception))
 
     def test_virtual_path_untouched(self):

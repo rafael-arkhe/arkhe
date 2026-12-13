@@ -62,4 +62,5 @@ def test_packet_encoding_roundtrip():
 
 def test_phi_reference_universal():
     from catedral_os.orchestration.v152.core.spectral import irreducible_coherence
+
     assert UndulatorNode.phi_reference() == pytest.approx(irreducible_coherence(13))

@@ -61,19 +61,19 @@ class AnubisVeto(_ElaboratableBase):
         self.width = width
 
         # Entradas
-        self.alpha = Signal(width)            # coerência α fixa (0.0..1.0)
+        self.alpha = Signal(width)  # coerência α fixa (0.0..1.0)
         self.d_alpha = Signal(signed(width))  # derivada temporal Δα/Δt
-        self.enable = Signal()                # habilitação do veto
+        self.enable = Signal()  # habilitação do veto
 
         # Saídas
-        self.kill_switch = Signal()           # 1 = VETO ATIVADO (catástrofe)
-        self.armed = Signal()                 # 1 = a partir de α>=0.85
-        self.warning = Signal()               # 1 = α>=0.85 e <0.95
-        self.latency_cycles = Signal(16)      # ciclos até ativação (debug)
+        self.kill_switch = Signal()  # 1 = VETO ATIVADO (catástrofe)
+        self.armed = Signal()  # 1 = a partir de α>=0.85
+        self.warning = Signal()  # 1 = α>=0.85 e <0.95
+        self.latency_cycles = Signal(16)  # ciclos até ativação (debug)
 
         # Registradores internos
-        self.triggered = Signal()             # registrador de kill (set/reset)
-        self.cnt = Signal(16)                 # contador de latência
+        self.triggered = Signal()  # registrador de kill (set/reset)
+        self.cnt = Signal(16)  # contador de latência
 
     def elaborate(self, platform):
         amaranth = _require_amaranth()
@@ -125,10 +125,18 @@ def build_module(width: int = 12, out_file: str = "anubis_veto.v"):
     import amaranth.back.verilog as verilog
 
     veto = AnubisVeto(width=width)
-    top = verilog.convert(veto, ports=[
-        veto.alpha, veto.d_alpha, veto.enable,
-        veto.kill_switch, veto.armed, veto.warning, veto.latency_cycles,
-    ])
+    top = verilog.convert(
+        veto,
+        ports=[
+            veto.alpha,
+            veto.d_alpha,
+            veto.enable,
+            veto.kill_switch,
+            veto.armed,
+            veto.warning,
+            veto.latency_cycles,
+        ],
+    )
 
     with open(out_file, "w", encoding="utf-8") as f:
         f.write("/* Catedral OS v8.7 — Veto de Anúbis (AUDITADO) */\n")

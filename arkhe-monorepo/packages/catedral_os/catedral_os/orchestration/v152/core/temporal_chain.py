@@ -26,6 +26,7 @@ logger = logging.getLogger(__name__)
 @dataclass
 class Handover:
     """Unidade atomica da cadeia temporal."""
+
     phi: float
     source: str
     timestamp: float
@@ -43,9 +44,7 @@ class Handover:
             "timestamp": self.timestamp,
             "metadata": self.metadata,
         }
-        return hashlib.sha256(
-            json.dumps(data, sort_keys=True).encode()
-        ).hexdigest()
+        return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
 
 
 class TemporalChain:

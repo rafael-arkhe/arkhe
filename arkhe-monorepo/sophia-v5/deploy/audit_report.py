@@ -4,6 +4,7 @@
 Coleta: ledger TemporalChain, integridade, hardening aplicado, portas e
 serviços ativos. Saída JSON em /var/log/sophia_audit.log.
 """
+
 from __future__ import annotations
 
 import json
@@ -37,7 +38,8 @@ def audit_report(ledger: Path, output: Path) -> dict:
         "system": {
             "platform": _run(["uname", "-a"]),
             "listening_ports": [
-                ln for ln in _run(["ss", "-tulpn"]).splitlines()
+                ln
+                for ln in _run(["ss", "-tulpn"]).splitlines()
                 if any(p in ln for p in ("8080", "443", "22"))
             ],
         },

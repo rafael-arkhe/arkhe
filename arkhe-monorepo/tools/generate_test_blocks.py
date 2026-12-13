@@ -19,7 +19,6 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
-from typing import Optional
 
 
 def compute_hash(numero: int, tipo: str, parent: str | None = None) -> str:

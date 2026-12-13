@@ -14,6 +14,7 @@ Correções v5 (Auditoria de Física e CCA):
 - C4: Validação estrita de dimensões mantida.
 """
 
+import importlib.util
 import logging
 import secrets
 import time
@@ -24,13 +25,9 @@ import numpy as np
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from scipy.signal import cheby1, filtfilt
 
-try:
-    from scipy.linalg import svd
-    HAS_SCIPY = True
-except ImportError:
-    HAS_SCIPY = False
+HAS_SCIPY = importlib.util.find_spec("scipy.linalg") is not None
 
-logger = logging.getLogger('cathedral.substrate_257_v5')
+logger = logging.getLogger("cathedral.substrate_257_v5")
 
 
 class SSVEPFrequency(Enum):
@@ -52,11 +49,13 @@ class HarmonicChannel(Enum):
 # 1. SSVEP PROCESSOR (FBCCA — DOMÍNIO DO TEMPO)
 # ============================================================================
 
+
 class SSVEPProcessor:
     """Classificador FBCCA no domínio do tempo (correção C1)."""
 
-    def __init__(self, sampling_rate: int = 512, window_sec: float = 4.0,
-                 confidence_threshold: float = 0.3):
+    def __init__(
+        self, sampling_rate: int = 512, window_sec: float = 4.0, confidence_threshold: float = 0.3
+    ):
         self.sampling_rate = sampling_rate
         self.window_sec = window_sec
         self.confidence_threshold = confidence_threshold
@@ -86,9 +85,13 @@ class SSVEPProcessor:
         """Filtros Chebyshev reais aplicados no domínio do tempo."""
         filtered = []
         for bank in self.filter_banks:
-            b, a = cheby1(bank['order'], bank['ripple'],
-                          [bank['low'], bank['high']],
-                          fs=self.sampling_rate, btype='band')
+            b, a = cheby1(
+                bank["order"],
+                bank["ripple"],
+                [bank["low"], bank["high"]],
+                fs=self.sampling_rate,
+                btype="band",
+            )
             y = filtfilt(b, a, signal, axis=0)
             filtered.append(y)
         return filtered
@@ -123,14 +126,14 @@ class SSVEPProcessor:
             total_score = 0.0
             for band_idx, band_sig in enumerate(filtered_bands):
                 n = min(band_sig.shape[0], ref.shape[0])
-                Xn = band_sig[:n, :]   # sinal filtrado (n_samples, n_ch)
-                Rn = ref[:n, :]        # referências (n_samples, 4)
+                Xn = band_sig[:n, :]  # sinal filtrado (n_samples, n_ch)
+                Rn = ref[:n, :]  # referências (n_samples, 4)
                 try:
                     corr = self._cca(Xn, Rn)
                 except np.linalg.LinAlgError:
                     continue
-                weight = self.filter_banks[band_idx]['weight']
-                total_score += weight * (corr ** 2)
+                weight = self.filter_banks[band_idx]["weight"]
+                total_score += weight * (corr**2)
 
             if total_score > best_total_score:
                 best_total_score = total_score
@@ -145,7 +148,7 @@ class SSVEPProcessor:
         assert raw_signal.shape[1] == 2, "Must have exactly 2 channels (O1, O2)"
         assert raw_signal.shape[0] >= self.n_samples, f"Need at least {self.n_samples} samples"
 
-        raw_signal = raw_signal[:self.n_samples, :]
+        raw_signal = raw_signal[: self.n_samples, :]
 
         # Filtros Chebyshev no domínio do tempo
         filtered_bands = self._apply_filter_bank(raw_signal)
@@ -163,16 +166,17 @@ class SSVEPProcessor:
             status = "noise_rejected"
 
         return {
-            'detected_frequency': detected_freq,
-            'confidence': confidence,
-            'command': command,
-            'status': status
+            "detected_frequency": detected_freq,
+            "confidence": confidence,
+            "command": command,
+            "status": status,
         }
 
 
 # ============================================================================
 # 2. STC METASURFACE (FÍSICA CORRIGIDA — C2)
 # ============================================================================
+
 
 class STCMetasurface:
     """
@@ -193,14 +197,13 @@ class STCMetasurface:
     empíricos do artigo (m=±1 -> ~±15°), mantendo a física coerente e sem colapso.
     """
 
-    def __init__(self, grid_size: int = 32, subgrid_size: int = 16,
-                 modulation_index: float = 8.74):
+    def __init__(self, grid_size: int = 32, subgrid_size: int = 16, modulation_index: float = 8.74):
         self.grid_size = grid_size
         self.subgrid_size = subgrid_size
         # Número adimensional de períodos de modulação num ciclo STC completo.
         self.modulation_index_N = modulation_index
-        self.wavelength = 0.043          # 6.9 GHz -> ~43 mm no vácuo
-        self.d = 0.019                   # espaçamento entre elementos (m)
+        self.wavelength = 0.043  # 6.9 GHz -> ~43 mm no vácuo
+        self.d = 0.019  # espaçamento entre elementos (m)
         self._harmonico_ordem = {
             HarmonicChannel.FUNDAMENTAL: 0,
             HarmonicChannel.PLUS_1ST: 1,
@@ -241,13 +244,14 @@ class STCMetasurface:
             "wavelength": self.wavelength,
             "element_spacing_d": self.d,
             "modulation_index_N": self.modulation_index_N,
-            "valid": abs(angle_computed) <= 90.0
+            "valid": abs(angle_computed) <= 90.0,
         }
 
 
 # ============================================================================
 # 3. SSVEP COMMAND ABSTRACÇÃO -> STC
 # ============================================================================
+
 
 @dataclass
 class STCCommandMapping:
@@ -272,6 +276,7 @@ class STCCommandMapping:
 # ============================================================================
 # 4. CRIPTOGRAFIA — HIPERCANAL HARMÔNICO (Cipher Split)
 # ============================================================================
+
 
 class HarmonicCipherSplit:
     """Criptografia AES-GCM com divisão do ciphertext em canais harmônicos."""
@@ -347,18 +352,18 @@ class Substrate257BSTCM:
         self.history.append(entry)
 
         if self.wormgraph:
-            self.wormgraph.commit({
-                "event": "bstcm_v5",
-                "classification": result,
-                "beam": beam,
-                "timestamp": entry["timestamp"],
-            })
+            self.wormgraph.commit(
+                {
+                    "event": "bstcm_v5",
+                    "classification": result,
+                    "beam": beam,
+                    "timestamp": entry["timestamp"],
+                }
+            )
 
         if self.prolog:
             if command >= 0:
-                self.prolog.assertz(
-                    f"bstcm_v5(command({command}), status({result['status']}))"
-                )
+                self.prolog.assertz(f"bstcm_v5(command({command}), status({result['status']}))")
 
         return {"classification": result, "beam": beam}
 
@@ -384,27 +389,35 @@ if __name__ == "__main__":
     fs, duration = 512, 4.0
     t = np.linspace(0, duration, int(fs * duration))
     for target_freq in [7.0, 8.5, 10.0, 11.5]:
-        sig = np.column_stack([
-            0.8 * np.sin(2 * np.pi * target_freq * t) + 0.2 * np.random.randn(len(t)),
-            0.8 * np.sin(2 * np.pi * target_freq * t + 0.2) + 0.2 * np.random.randn(len(t)),
-        ])
+        sig = np.column_stack(
+            [
+                0.8 * np.sin(2 * np.pi * target_freq * t) + 0.2 * np.random.randn(len(t)),
+                0.8 * np.sin(2 * np.pi * target_freq * t + 0.2) + 0.2 * np.random.randn(len(t)),
+            ]
+        )
         sub = Substrate257BSTCM()
         res = sub.process_signal(sig)
-        cl = res['classification']
-        beam = res['beam']
-        print(f"  alvo={target_freq:5.1f}Hz -> detectado={cl['detected_frequency']:5.1f}Hz "
-              f"conf={cl['confidence']:.3f} command={cl['command']} status={cl['status']}")
+        cl = res["classification"]
+        beam = res["beam"]
+        print(
+            f"  alvo={target_freq:5.1f}Hz -> detectado={cl['detected_frequency']:5.1f}Hz "
+            f"conf={cl['confidence']:.3f} command={cl['command']} status={cl['status']}"
+        )
         if beam:
-            print(f"      beam: θ={beam['angle_deg']:+.1f}° "
-                  f"(ref {beam['reference_angle_deg']:+.1f}°), "
-                  f"sin_θ={beam['sin_theta']:+.3f}, válido={beam['valid']}")
+            print(
+                f"      beam: θ={beam['angle_deg']:+.1f}° "
+                f"(ref {beam['reference_angle_deg']:+.1f}°), "
+                f"sin_θ={beam['sin_theta']:+.3f}, válido={beam['valid']}"
+            )
 
     # Harmônicos STC (física)
     print("\n📡 Física STC (N = 8.74 períodos adimensionais, λ=0.043 m, d=0.019 m):")
     for h in HarmonicChannel:
         beam = STCMetasurface().generate_harmonic_beam(h)
-        print(f"  m={h.value:+d}: sin_θ={beam['sin_theta']:+.4f} → "
-              f"θ={beam['angle_deg']:+.2f}°  (ref {beam['reference_angle_deg']:+.1f}°)")
+        print(
+            f"  m={h.value:+d}: sin_θ={beam['sin_theta']:+.4f} → "
+            f"θ={beam['angle_deg']:+.2f}°  (ref {beam['reference_angle_deg']:+.1f}°)"
+        )
 
     # Criptografia
     print("\n🔐 Cifra AES-GCM com split harmônico:")

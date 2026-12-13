@@ -18,15 +18,15 @@ MANIFOLD_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 if MANIFOLD_ROOT not in sys.path:
     sys.path.insert(0, MANIFOLD_ROOT)
 
-from simulators.http_security import (
+from simulators.http_security import (  # noqa: E402
     DEFAULT_MAX_BODY_BYTES,
     InvalidContentLengthError,
     PayloadTooLargeError,
     parse_content_length,
     verify_bearer_token,
 )
-from src.arkhe_bridge import ArkheBridge, ArkhePriority
-from src.config import Settings
+from src.arkhe_bridge import ArkheBridge, ArkhePriority  # noqa: E402
+from src.config import Settings  # noqa: E402
 
 
 def _start_server(handler_cls) -> tuple[HTTPServer, int, threading.Thread]:
@@ -227,16 +227,12 @@ class TestSimulatorHttpHardening:
 
         for port, path in ((glass_port, "/write"), (roquo_server, "/jobs")):
             for bad_cl in ("-5", "not-an-int"):
-                code, _ = _raw_http_request(
-                    port, "POST", path, {**auth, "Content-Length": bad_cl}
-                )
+                code, _ = _raw_http_request(port, "POST", path, {**auth, "Content-Length": bad_cl})
                 assert code == 400
 
             oversized = str(DEFAULT_MAX_BODY_BYTES + 1)
             # Envia apenas cabeçalhos sem corpo: prova que 413 retorna antes de ler do socket
-            code, _ = _raw_http_request(
-                port, "POST", path, {**auth, "Content-Length": oversized}
-            )
+            code, _ = _raw_http_request(port, "POST", path, {**auth, "Content-Length": oversized})
             assert code == 413
 
         assert not store_path.exists()
@@ -302,9 +298,7 @@ class TestEventProcessorHardening:
         assert resp.status_code == 200
         assert resp.json() == {"status": "ok"}
 
-    def test_all_protected_routes_require_valid_bearer(
-        self, event_processor_module, monkeypatch
-    ):
+    def test_all_protected_routes_require_valid_bearer(self, event_processor_module, monkeypatch):
         from fastapi.testclient import TestClient
 
         monkeypatch.setenv("ARKHE_API_KEY", "ep-secret")
@@ -320,8 +314,7 @@ class TestEventProcessorHardening:
 
         monkeypatch.delenv("ARKHE_API_KEY", raising=False)
         assert (
-            client.get("/status", headers={"Authorization": "Bearer ep-secret"}).status_code
-            == 401
+            client.get("/status", headers={"Authorization": "Bearer ep-secret"}).status_code == 401
         )
 
     def test_authorized_routes_succeed_with_expected_schema(
@@ -354,9 +347,7 @@ class TestEventProcessorHardening:
         assert r_status.status_code == 200
         assert "session_id" in r_status.json()
 
-    def test_verbal_analyze_500_does_not_leak_exception(
-        self, event_processor_module, monkeypatch
-    ):
+    def test_verbal_analyze_500_does_not_leak_exception(self, event_processor_module, monkeypatch):
         from fastapi.testclient import TestClient
 
         monkeypatch.setenv("ARKHE_API_KEY", "ep-secret")

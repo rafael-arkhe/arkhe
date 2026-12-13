@@ -12,16 +12,16 @@
 # Requer: pip install streamlit pandas plotly requests
 # Uso:    streamlit run dashboard_bls_v15.py
 # =============================================================================
-import streamlit as st
+import json
+import os
+import sys
+import time
+from datetime import datetime
+
 import pandas as pd
 import plotly.graph_objects as go
-import plotly.express as px
-from plotly.subplots import make_subplots
 import requests
-import json
-from datetime import datetime
-import hashlib
-import time
+import streamlit as st
 
 # ============================================================================
 # CONFIGURAÇÃO
@@ -37,8 +37,6 @@ GOVERNANCE_API = "http://localhost:8008/api/governance"
 PROLOG_API = "http://localhost:8000"
 
 # Permite importar bls_verifier_v15 (em onchain/) independentemente do CWD.
-import os
-import sys
 
 _ONCHAIN_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "onchain")
 if _ONCHAIN_DIR not in sys.path:
@@ -47,6 +45,7 @@ if _ONCHAIN_DIR not in sys.path:
 # ============================================================================
 # FUNÇÕES DE API
 # ============================================================================
+
 
 @st.cache_data(ttl=10)
 def fetch_bls_metrics():
@@ -82,6 +81,7 @@ def fetch_bls_verifier_status():
 # DASHBOARD
 # ============================================================================
 
+
 def main():
     st.title("🔐 BLS12-381 Governance Dashboard")
     st.caption(f"🕒 Última atualização: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
@@ -94,13 +94,17 @@ def main():
         col1, col2, col3, col4 = st.columns(4)
 
         with col1:
-            st.metric("🔐 Provas BLS12-381",
-                      metrics.get("total_bls_proofs", 0),
-                      delta=f"+{metrics.get('bls_delta', 0)}")
+            st.metric(
+                "🔐 Provas BLS12-381",
+                metrics.get("total_bls_proofs", 0),
+                delta=f"+{metrics.get('bls_delta', 0)}",
+            )
         with col2:
-            st.metric("✅ Verificadas On-Chain",
-                      metrics.get("bls_verified", 0),
-                      delta=f"{metrics.get('verification_rate', 0)*100:.1f}%")
+            st.metric(
+                "✅ Verificadas On-Chain",
+                metrics.get("bls_verified", 0),
+                delta=f"{metrics.get('verification_rate', 0) * 100:.1f}%",
+            )
         with col3:
             addr = metrics.get("verifier_address", "0x...")
             st.metric("⛓️ Contrato BLS", (addr[:10] + "..." if len(addr) > 10 else addr))
@@ -114,39 +118,43 @@ def main():
 
     comparison = fetch_curve_comparison()
     if comparison:
-        df_curves = pd.DataFrame([
-            {
-                "Curva": "BN254",
-                "Security Level": "~100 bits",
-                "Gas Cost": "Baixo",
-                "EIP Support": "EIP-196",
-                "Use Case": "Ethereum Mainnet",
-            },
-            {
-                "Curva": "BLS12-381",
-                "Security Level": "~128 bits",
-                "Gas Cost": "Médio-Alto",
-                "EIP Support": "EIP-2537",
-                "Use Case": "Ethereum + L2s",
-            },
-        ])
+        df_curves = pd.DataFrame(
+            [
+                {
+                    "Curva": "BN254",
+                    "Security Level": "~100 bits",
+                    "Gas Cost": "Baixo",
+                    "EIP Support": "EIP-196",
+                    "Use Case": "Ethereum Mainnet",
+                },
+                {
+                    "Curva": "BLS12-381",
+                    "Security Level": "~128 bits",
+                    "Gas Cost": "Médio-Alto",
+                    "EIP Support": "EIP-2537",
+                    "Use Case": "Ethereum + L2s",
+                },
+            ]
+        )
     else:
-        df_curves = pd.DataFrame([
-            {
-                "Curva": "BN254",
-                "Security Level": "~100 bits",
-                "Gas Cost": "Baixo",
-                "EIP Support": "EIP-196",
-                "Use Case": "Ethereum Mainnet",
-            },
-            {
-                "Curva": "BLS12-381",
-                "Security Level": "~128 bits",
-                "Gas Cost": "Médio-Alto",
-                "EIP Support": "EIP-2537",
-                "Use Case": "Ethereum + L2s",
-            },
-        ])
+        df_curves = pd.DataFrame(
+            [
+                {
+                    "Curva": "BN254",
+                    "Security Level": "~100 bits",
+                    "Gas Cost": "Baixo",
+                    "EIP Support": "EIP-196",
+                    "Use Case": "Ethereum Mainnet",
+                },
+                {
+                    "Curva": "BLS12-381",
+                    "Security Level": "~128 bits",
+                    "Gas Cost": "Médio-Alto",
+                    "EIP Support": "EIP-2537",
+                    "Use Case": "Ethereum + L2s",
+                },
+            ]
+        )
         st.info("⚠️ API de comparação indisponível — exibindo valores de referência.")
 
     st.dataframe(df_curves, use_container_width=True)
@@ -163,28 +171,48 @@ def main():
         bn_proofs = [10 + 5 * (i / 30) + 3 * (hash(str(i)) % 5) / 5 for i in range(30)]
 
         fig = go.Figure()
-        fig.add_trace(go.Scatter(
-            x=dates, y=bls_proofs, mode="lines+markers", name="BLS12-381",
-            line=dict(color="#e94560", width=2), marker=dict(size=6),
-        ))
-        fig.add_trace(go.Scatter(
-            x=dates, y=bn_proofs, mode="lines+markers", name="BN254",
-            line=dict(color="#00ff88", width=2, dash="dash"), marker=dict(size=6),
-        ))
+        fig.add_trace(
+            go.Scatter(
+                x=dates,
+                y=bls_proofs,
+                mode="lines+markers",
+                name="BLS12-381",
+                line=dict(color="#e94560", width=2),
+                marker=dict(size=6),
+            )
+        )
+        fig.add_trace(
+            go.Scatter(
+                x=dates,
+                y=bn_proofs,
+                mode="lines+markers",
+                name="BN254",
+                line=dict(color="#00ff88", width=2, dash="dash"),
+                marker=dict(size=6),
+            )
+        )
         fig.update_layout(
-            template="plotly_dark", height=350, margin=dict(l=0, r=0, t=20, b=0),
-            xaxis_title="Data", yaxis_title="Número de Provas",
+            template="plotly_dark",
+            height=350,
+            margin=dict(l=0, r=0, t=20, b=0),
+            xaxis_title="Data",
+            yaxis_title="Número de Provas",
         )
         st.plotly_chart(fig, use_container_width=True)
 
     with col2:
         st.markdown("### 🎯 Distribuição por Curva")
-        fig = go.Figure(data=[go.Pie(
-            labels=["BLS12-381", "BN254"], values=[40, 60], hole=0.4,
-            marker=dict(colors=["#e94560", "#00ff88"]),
-        )])
-        fig.update_layout(template="plotly_dark", height=350,
-                          margin=dict(l=0, r=0, t=20, b=0))
+        fig = go.Figure(
+            data=[
+                go.Pie(
+                    labels=["BLS12-381", "BN254"],
+                    values=[40, 60],
+                    hole=0.4,
+                    marker=dict(colors=["#e94560", "#00ff88"]),
+                )
+            ]
+        )
+        fig.update_layout(template="plotly_dark", height=350, margin=dict(l=0, r=0, t=20, b=0))
         st.plotly_chart(fig, use_container_width=True)
 
     # ========================================================================
@@ -204,14 +232,15 @@ def main():
         with col3:
             st.metric(
                 "EIP-2537",
-                "✅ Suportado" if verifier_status.get("eip2537_supported", False)
+                "✅ Suportado"
+                if verifier_status.get("eip2537_supported", False)
                 else "❌ Não Suportado",
             )
 
         st.code(f"""
-        Verifier Address: {verifier_status.get('address', '0x...')}
-        Deployed At:      {verifier_status.get('deployed_at', 'N/A')}
-        Block:            {verifier_status.get('block', 'N/A')}
+        Verifier Address: {verifier_status.get("address", "0x...")}
+        Deployed At:      {verifier_status.get("deployed_at", "N/A")}
+        Block:            {verifier_status.get("block", "N/A")}
         """)
     else:
         st.code("Sem dados do verificador — execute bls_verifier_v15.py para checar EIP-2537.")
@@ -223,7 +252,7 @@ def main():
         col1, col2 = st.columns(2)
 
         with col1:
-            proof_id = st.text_input("ID da Prova", "bls-001")
+            st.text_input("ID da Prova", "bls-001")
             proof_data = st.text_area(
                 "Dados da Prova (JSON)",
                 '{"proof": {"a": [...], "b": [...], "c": [...]}, "public_signals": {"phi": 85}}',
@@ -241,6 +270,7 @@ def main():
                     if payload and "proof" in payload:
                         # Delega ao verificador on-chain real (bls_verifier_v15)
                         from bls_verifier_v15 import BLSVerifierOnChain
+
                         try:
                             result = BLSVerifierOnChain().verify(payload)
                         except Exception as e:
@@ -265,7 +295,9 @@ def main():
     # FOOTER
     # ========================================================================
     st.markdown("---")
-    st.caption(f"🧬 Bloco 470 v15 — BLS12-381 Dashboard | {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
+    st.caption(
+        f"🧬 Bloco 470 v15 — BLS12-381 Dashboard | {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}"
+    )
 
 
 if __name__ == "__main__":

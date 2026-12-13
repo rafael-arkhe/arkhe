@@ -47,13 +47,18 @@ def fit_m1(
         sigma[sigma <= 0] = 1.0
     p0 = [M1_DEFAULT["A"], M1_DEFAULT["alpha"], M1_DEFAULT["beta"]]
     bounds = ([0.0, -5.0, -5.0], [100.0, 5.0, 5.0])
-    popt, pcov = curve_fit(m1_model, E, P, p0=p0, sigma=sigma, bounds=bounds,
-                           absolute_sigma=True, maxfev=20000)
+    popt, pcov = curve_fit(
+        m1_model, E, P, p0=p0, sigma=sigma, bounds=bounds, absolute_sigma=True, maxfev=20000
+    )
     perr = np.sqrt(np.diag(pcov))
     red_chi2 = float(np.sum(((P - m1_model(E, *popt)) / sigma) ** 2) / max(len(E) - 3, 1))
     return {
-        "A": float(popt[0]), "alpha": float(popt[1]), "beta": float(popt[2]),
-        "A_err": float(perr[0]), "alpha_err": float(perr[1]), "beta_err": float(perr[2]),
+        "A": float(popt[0]),
+        "alpha": float(popt[1]),
+        "beta": float(popt[2]),
+        "A_err": float(perr[0]),
+        "alpha_err": float(perr[1]),
+        "beta_err": float(perr[2]),
         "red_chi2": red_chi2,
         "n_points": int(len(E)),
     }
@@ -106,12 +111,14 @@ class MAGTHOMSCATT:
     def predict(self, energy_kev: Sequence[float]) -> np.ndarray:
         if self.result is None:
             self.fit()
-        return m1_model(np.asarray(energy_kev), self.result["A"],
-                        self.result["alpha"], self.result["beta"])
+        return m1_model(
+            np.asarray(energy_kev), self.result["A"], self.result["alpha"], self.result["beta"]
+        )
 
 
 def main() -> None:
     import argparse
+
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--energy", nargs="+", type=float, required=True)
     ap.add_argument("--pd", nargs="+", type=float, required=True)

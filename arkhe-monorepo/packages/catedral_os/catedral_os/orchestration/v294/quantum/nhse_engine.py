@@ -88,8 +88,7 @@ class NHSEngine:
         # Desordem local (I321) — perturbação hermitiana aleatória nos
         # termos diagonais reais, preservando a não-hermiticidade.
         if disorder > 0.0:
-            H += disorder * self.rng.uniform(
-                -0.5, 0.5, size=(2 * self.N, 2 * self.N))
+            H += disorder * self.rng.uniform(-0.5, 0.5, size=(2 * self.N, 2 * self.N))
             H += H.conj().T
             H *= 0.5
 

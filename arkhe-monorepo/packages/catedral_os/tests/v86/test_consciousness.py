@@ -5,20 +5,16 @@ Testes unitários para o Substrato Orch-OR (Consciência).
 Executar: pytest tests/test_consciousness.py -v
 """
 
-import sys
-import os
 import numpy as np
 
-
-from catedral_os.substrates.v86.substrate_spinor_cayley import PauliSpinor
 from catedral_os.substrates.v86.substrate_orch_or_consciousness import ConsciousnessEngine
+from catedral_os.substrates.v86.substrate_spinor_cayley import PauliSpinor
 
 
 class TestConsciousnessEngine:
     def _make_states(self):
         return [
-            PauliSpinor(np.cos(i * 0.5), np.sin(i * 0.5) * np.exp(1j * i * 0.1))
-            for i in range(5)
+            PauliSpinor(np.cos(i * 0.5), np.sin(i * 0.5) * np.exp(1j * i * 0.1)) for i in range(5)
         ]
 
     def test_create_superposition(self):
@@ -30,14 +26,14 @@ class TestConsciousnessEngine:
     def test_objective_reduction_max_coherence(self):
         engine = ConsciousnessEngine()
         states = self._make_states()
-        selected = engine.conscious_cycle(states, 'max_coherence')
+        selected = engine.conscious_cycle(states, "max_coherence")
         assert selected is not None
         assert 0 <= selected.coherence() <= 1
 
     def test_objective_reduction_random(self):
         engine = ConsciousnessEngine()
         states = self._make_states()
-        selected = engine.conscious_cycle(states, 'random')
+        selected = engine.conscious_cycle(states, "random")
         assert selected is not None
 
     def test_objective_reduction_empty(self):
@@ -60,7 +56,7 @@ class TestConsciousnessEngine:
             engine.conscious_cycle(states)
         history = engine.get_moment_history(5)
         assert len(history) == 3
-        assert all('cycle' in h for h in history)
+        assert all("cycle" in h for h in history)
 
     def test_gravity_discount(self):
         engine = ConsciousnessEngine()

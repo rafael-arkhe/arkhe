@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+import plotly.graph_objs as go  # type: ignore
 
 logger = logging.getLogger(__name__)
 
@@ -30,7 +31,6 @@ try:
 except ImportError:  # pragma: no cover - ambiente sem dash
     DASH_AVAILABLE = False
 
-import plotly.graph_objs as go  # type: ignore
 
 CURRENT_STATE: dict = {
     "phi_total": None,
@@ -262,9 +262,7 @@ UPDATE_INTERVAL_OPTIONS: tuple[dict[str, Any], ...] = (
     {"label": _t("catedral.v280.interval_paused"), "value": 0},
 )
 DEFAULT_UPDATE_INTERVAL_MS: int = 1000
-LEDGER_ALERT_MESSAGE: str = (
-    "Alerta crítico: integridade do ledger comprometida (chain_ok = False)."
-)
+LEDGER_ALERT_MESSAGE: str = "Alerta crítico: integridade do ledger comprometida (chain_ok = False)."
 
 
 def compute_update_controls_state(
@@ -427,9 +425,7 @@ def compute_camera_eye(
     eye = dict(current_eye or DEFAULT_CAMERA_EYE)
     if preset in (_PRESET_ROTATE_LEFT, _PRESET_ROTATE_RIGHT):
         angle = (
-            CAMERA_ROTATION_STEP_RAD
-            if preset == _PRESET_ROTATE_LEFT
-            else -CAMERA_ROTATION_STEP_RAD
+            CAMERA_ROTATION_STEP_RAD if preset == _PRESET_ROTATE_LEFT else -CAMERA_ROTATION_STEP_RAD
         )
         cos_a = math.cos(angle)
         sin_a = math.sin(angle)
@@ -438,11 +434,7 @@ def compute_camera_eye(
         return {"x": round(nx, 4), "y": round(ny, 4), "z": eye["z"]}, preset
 
     if preset in ZOOM_CAMERA_ACTIONS:
-        factor = (
-            CAMERA_ZOOM_IN_FACTOR
-            if preset == "Ampliar"
-            else CAMERA_ZOOM_OUT_FACTOR
-        )
+        factor = CAMERA_ZOOM_IN_FACTOR if preset == "Ampliar" else CAMERA_ZOOM_OUT_FACTOR
         nx = eye["x"] * factor
         ny = eye["y"] * factor
         nz = eye["z"] * factor
@@ -555,19 +547,14 @@ def _render_static_table_html(table_data: dict[str, Any]) -> str:
         )
 
     col_ths = "".join(
-        f'<th scope="col">{html_escape.escape(col)}</th>'
-        for col in table_data["col_headers"]
+        f'<th scope="col">{html_escape.escape(col)}</th>' for col in table_data["col_headers"]
     )
     row_trs = []
     for row_label, values in table_data["body_rows"]:
-        cells = "".join(
-            f"<td>{html_escape.escape(val)}</td>" for val in values
-        )
-        row_trs.append(
-            f'<tr><th scope="row">{html_escape.escape(row_label)}</th>{cells}</tr>'
-        )
+        cells = "".join(f"<td>{html_escape.escape(val)}</td>" for val in values)
+        row_trs.append(f'<tr><th scope="row">{html_escape.escape(row_label)}</th>{cells}</tr>')
     tbody_html = "\n".join(row_trs)
-    table_region_aria = html_escape.escape(_t("catedral.v280.table_region_aria"))
+    html_escape.escape(_t("catedral.v280.table_region_aria"))
     return (
         '<details class="data-disclosure">\n'
         f"    <summary>{summary_label}</summary>\n"
@@ -603,16 +590,14 @@ def _render_static_camera_toolbar_html() -> str:
     for action in ROTATION_CAMERA_ACTIONS:
         escaped = html_escape.escape(action)
         rotation_buttons_html.append(
-            f'<button type="button" class="camera-btn" '
-            f'data-preset="{escaped}">{escaped}</button>'
+            f'<button type="button" class="camera-btn" data-preset="{escaped}">{escaped}</button>'
         )
 
     utility_buttons_html = []
     for action in ZOOM_CAMERA_ACTIONS:
         escaped = html_escape.escape(action)
         utility_buttons_html.append(
-            f'<button type="button" class="camera-btn" '
-            f'data-preset="{escaped}">{escaped}</button>'
+            f'<button type="button" class="camera-btn" data-preset="{escaped}">{escaped}</button>'
         )
     escaped_export = html_escape.escape(EXPORT_PNG_ACTION)
     utility_buttons_html.append(
@@ -624,15 +609,15 @@ def _render_static_camera_toolbar_html() -> str:
         '<div class="toolbar-row">\n'
         '    <div class="camera-toolbar" role="toolbar" aria-label="Controles de câmera 3D">\n'
         '        <div class="toolbar-group" role="group" aria-label="Predefinições de câmera">\n'
-        f'            {" ".join(preset_buttons_html)}\n'
+        f"            {' '.join(preset_buttons_html)}\n"
         "        </div>\n"
         '        <span class="toolbar-divider" aria-hidden="true"></span>\n'
         '        <div class="toolbar-group" role="group" aria-label="Controles de rotação">\n'
-        f'            {" ".join(rotation_buttons_html)}\n'
+        f"            {' '.join(rotation_buttons_html)}\n"
         "        </div>\n"
         '        <span class="toolbar-divider" aria-hidden="true"></span>\n'
         '        <div class="toolbar-group" role="group" aria-label="Utilitários do gráfico">\n'
-        f'            {" ".join(utility_buttons_html)}\n'
+        f"            {' '.join(utility_buttons_html)}\n"
         "        </div>\n"
         "    </div>\n"
         '    <p id="camera-status" class="camera-status" role="status" aria-live="polite">'
@@ -659,9 +644,7 @@ def export_static_html(path: str = "dashboard.html") -> str:
 
     page_title = "Catedral OS — Painel do Túnel de Coerência"
     section_heading = f"Túnel de Coerência 3D — Phi_total = {phi_str}"
-    graph_aria_label = (
-        f"Gráfico de superfície 3D de Coerência Phi com Phi_total igual a {phi_str}"
-    )
+    graph_aria_label = f"Gráfico de superfície 3D de Coerência Phi com Phi_total igual a {phi_str}"
     presets_json = json.dumps(CAMERA_PRESET_EYES, ensure_ascii=False)
     default_eye_json = json.dumps(DEFAULT_CAMERA_EYE)
 
@@ -1164,11 +1147,7 @@ def _build_dash_table(table_data: dict[str, Any]):
 
 
 def _camera_btn_id(preset: str) -> str:
-    ascii_preset = (
-        unicodedata.normalize("NFKD", preset)
-        .encode("ascii", "ignore")
-        .decode("ascii")
-    )
+    ascii_preset = unicodedata.normalize("NFKD", preset).encode("ascii", "ignore").decode("ascii")
     return "camera-btn-" + ascii_preset.lower().replace(" ", "-")
 
 
@@ -1695,13 +1674,9 @@ def build_app():
             "revision": int(current_state.get("revision", 0)) + 1,
         }
         pressed_values = [
-            "true" if p == active_preset else "false"
-            for p in STATEFUL_CAMERA_PRESETS
+            "true" if p == active_preset else "false" for p in STATEFUL_CAMERA_PRESETS
         ]
-        style_values = [
-            _camera_btn_style(p == active_preset)
-            for p in STATEFUL_CAMERA_PRESETS
-        ]
+        style_values = [_camera_btn_style(p == active_preset) for p in STATEFUL_CAMERA_PRESETS]
         return (
             next_state,
             f"Câmera ativa: {label}",
@@ -1803,9 +1778,7 @@ def build_app():
     def update_metrics(_n, _manual_clicks, alert_state):
         metrics = get_metrics()
         prev_ok = (alert_state or {}).get("chain_ok")
-        alert_msg, next_ok = compute_ledger_alert_state(
-            bool(metrics["chain_ok"]), prev_ok
-        )
+        alert_msg, next_ok = compute_ledger_alert_state(bool(metrics["chain_ok"]), prev_ok)
         alert_output = dash.no_update if alert_msg is None else alert_msg
         return (
             _render_dash_metrics(metrics),
@@ -1816,8 +1789,7 @@ def build_app():
     return app
 
 
-def run_dashboard(debug: bool = False, port: int = 8050,
-                  static_fallback: bool = True) -> None:
+def run_dashboard(debug: bool = False, port: int = 8050, static_fallback: bool = True) -> None:
     """Inicia o dashboard (Dash ou fallback estatico)."""
     if DASH_AVAILABLE:
         app = build_app()

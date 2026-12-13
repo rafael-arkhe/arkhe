@@ -25,6 +25,7 @@ import numpy as np
 
 try:
     from scipy.linalg import inv as scipy_inv
+
     HAS_SCIPY = True
 except ImportError:
     HAS_SCIPY = False
@@ -46,14 +47,14 @@ class PauliSpinor:
         self._normalize()
 
     def _normalize(self) -> None:
-        norm = np.sqrt(abs(self.alpha)**2 + abs(self.beta)**2)
+        norm = np.sqrt(abs(self.alpha) ** 2 + abs(self.beta) ** 2)
         if norm > 1e-15:
             self.alpha /= norm
             self.beta /= norm
 
     def coherence(self) -> float:
         """Retorna ⟨σ_z⟩ = |α|² - |β|² ∈ [-1, 1]."""
-        return float(abs(self.alpha)**2 - abs(self.beta)**2)
+        return float(abs(self.alpha) ** 2 - abs(self.beta) ** 2)
 
     def phase(self) -> float:
         """Fase relativa φ = arg(α/β)."""
@@ -72,12 +73,12 @@ class PauliSpinor:
         vec = np.array([self.alpha, self.beta], dtype=complex)
         return np.outer(vec, np.conj(vec))
 
-    def fidelity_with(self, other: 'PauliSpinor') -> float:
+    def fidelity_with(self, other: "PauliSpinor") -> float:
         """Fidelidade F = |⟨ψ|φ⟩|²."""
         overlap = np.conj(self.alpha) * other.alpha + np.conj(self.beta) * other.beta
-        return float(abs(overlap)**2)
+        return float(abs(overlap) ** 2)
 
-    def cayley_step(self, hamiltonian: np.ndarray, dt: float) -> 'PauliSpinor':
+    def cayley_step(self, hamiltonian: np.ndarray, dt: float) -> "PauliSpinor":
         """
         Propaga o spinor usando o propagador de Cayley:
             U = (I - Y)⁻¹ (I + Y),  Y = i·(dt/2)·H
@@ -87,13 +88,13 @@ class PauliSpinor:
         """
         Y = 1j * (dt / 2.0) * hamiltonian
         n = len(hamiltonian)
-        I = np.eye(n, dtype=complex)
+        eye = np.eye(n, dtype=complex)
 
         try:
             if HAS_SCIPY:
-                U = scipy_inv(I - Y) @ (I + Y)
+                U = scipy_inv(eye - Y) @ (eye + Y)
             else:
-                U = np.linalg.inv(I - Y) @ (I + Y)
+                U = np.linalg.inv(eye - Y) @ (eye + Y)
         except np.linalg.LinAlgError:
             logger.warning("Cayley inversão singular — usando decomposição espectral")
             eigvals, eigvecs = np.linalg.eig(hamiltonian)
@@ -114,15 +115,15 @@ class PauliSpinor:
         if u is None:
             u = np.random.random()
 
-        if axis == 'z':
-            prob_up = abs(self.alpha)**2
+        if axis == "z":
+            prob_up = abs(self.alpha) ** 2
             if u < prob_up:
                 return 1, PauliSpinor(1.0, 0.0)
             else:
                 return -1, PauliSpinor(0.0, 1.0)
-        elif axis == 'x':
-            psi_x = (SIGMA_X @ np.array([self.alpha, self.beta], dtype=complex))
-            prob_up = abs(psi_x[0])**2
+        elif axis == "x":
+            psi_x = SIGMA_X @ np.array([self.alpha, self.beta], dtype=complex)
+            prob_up = abs(psi_x[0]) ** 2
             if u < prob_up:
                 return 1, PauliSpinor(1 / np.sqrt(2), 1 / np.sqrt(2))
             else:
@@ -130,9 +131,9 @@ class PauliSpinor:
         else:
             raise ValueError(f"Eixo '{axis}' inválido. Use 'z' ou 'x'.")
 
-    def apply_pauli(self, gate: str) -> 'PauliSpinor':
+    def apply_pauli(self, gate: str) -> "PauliSpinor":
         """Aplica uma porta de Pauli ao spinor."""
-        gates = {'x': SIGMA_X, 'y': SIGMA_Y, 'z': SIGMA_Z}
+        gates = {"x": SIGMA_X, "y": SIGMA_Y, "z": SIGMA_Z}
         if gate not in gates:
             raise ValueError(f"Porta '{gate}' inválida. Use 'x', 'y', ou 'z'.")
         vec = gates[gate] @ np.array([self.alpha, self.beta], dtype=complex)
@@ -163,10 +164,10 @@ def cayley_propagator(hamiltonian: np.ndarray, dt: float) -> np.ndarray:
     """Retorna a matriz unitária U do propagador de Cayley."""
     Y = 1j * (dt / 2.0) * hamiltonian
     n = len(hamiltonian)
-    I = np.eye(n, dtype=complex)
+    eye = np.eye(n, dtype=complex)
     if HAS_SCIPY:
-        return scipy_inv(I - Y) @ (I + Y)
-    return np.linalg.inv(I - Y) @ (I + Y)
+        return scipy_inv(eye - Y) @ (eye + Y)
+    return np.linalg.inv(eye - Y) @ (eye + Y)
 
 
 def random_pauli_hamiltonian(scale: float = 1.0) -> np.ndarray:

@@ -64,9 +64,7 @@ class BodySizeLimitMiddleware:
             return
 
         max_bytes = (
-            self._max_body_bytes
-            if self._max_body_bytes is not None
-            else get_max_body_bytes()
+            self._max_body_bytes if self._max_body_bytes is not None else get_max_body_bytes()
         )
         content_length_values = [
             value.decode("latin-1")

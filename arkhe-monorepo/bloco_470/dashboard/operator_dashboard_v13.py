@@ -7,15 +7,14 @@
 # Requer: pip install streamlit pandas plotly requests
 # Uso:    streamlit run operator_dashboard_v13.py
 # =============================================================================
-import streamlit as st
-import pandas as pd
-import plotly.graph_objects as go
-import plotly.express as px
-from plotly.subplots import make_subplots
-import requests
 import json
-from datetime import datetime, timedelta
-import time
+from datetime import datetime
+
+import pandas as pd
+import plotly.express as px
+import plotly.graph_objects as go
+import requests
+import streamlit as st
 
 # ============================================================================
 # CONFIGURAÇÃO
@@ -34,6 +33,7 @@ PROLOG_API = "http://localhost:8000"
 # ============================================================================
 # AUTENTICAÇÃO OPERADOR
 # ============================================================================
+
 
 def operator_auth():
     """Autenticação específica para operadores."""
@@ -64,6 +64,7 @@ def operator_auth():
 # ============================================================================
 # FUNÇÕES DE API
 # ============================================================================
+
 
 @st.cache_data(ttl=10)
 def fetch_operator_metrics():
@@ -109,6 +110,7 @@ def fetch_zk_stats():
 # DASHBOARD PRINCIPAL
 # ============================================================================
 
+
 def main():
     st.title("⚙️ Catedral OS — Operator Dashboard")
     st.caption(f"🕒 Última atualização: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
@@ -125,21 +127,35 @@ def main():
         col1, col2, col3, col4, col5 = st.columns(5)
 
         with col1:
-            st.metric("🔄 PRs em Análise", metrics.get("pending_prs", 0),
-                      delta=metrics.get("pending_delta", 0))
+            st.metric(
+                "🔄 PRs em Análise",
+                metrics.get("pending_prs", 0),
+                delta=metrics.get("pending_delta", 0),
+            )
         with col2:
-            st.metric("⏳ Tempo Médio", f"{metrics.get('avg_review_time', 0):.1f}m",
-                      delta=f"{metrics.get('review_time_delta', 0):.1f}m")
+            st.metric(
+                "⏳ Tempo Médio",
+                f"{metrics.get('avg_review_time', 0):.1f}m",
+                delta=f"{metrics.get('review_time_delta', 0):.1f}m",
+            )
         with col3:
-            st.metric("📊 Coerência Média", f"{metrics.get('avg_phi', 0)*100:.1f}%",
-                      delta=f"{metrics.get('phi_delta', 0)*100:.1f}%")
+            st.metric(
+                "📊 Coerência Média",
+                f"{metrics.get('avg_phi', 0) * 100:.1f}%",
+                delta=f"{metrics.get('phi_delta', 0) * 100:.1f}%",
+            )
         with col4:
-            st.metric("🚨 Alertas Ativos", metrics.get("active_alerts", 0),
-                      delta=metrics.get("alert_delta", 0))
+            st.metric(
+                "🚨 Alertas Ativos",
+                metrics.get("active_alerts", 0),
+                delta=metrics.get("alert_delta", 0),
+            )
         with col5:
-            st.metric("🌐 Peers Ativos",
-                      f"{metrics.get('active_peers', 0)}/{metrics.get('total_peers', 0)}",
-                      delta=metrics.get("peer_delta", 0))
+            st.metric(
+                "🌐 Peers Ativos",
+                f"{metrics.get('active_peers', 0)}/{metrics.get('total_peers', 0)}",
+                delta=metrics.get("peer_delta", 0),
+            )
     else:
         st.info("⚠️ Sem resposta da API de métricas — exibindo demo.")
 
@@ -157,18 +173,25 @@ def main():
         phi_values = [min(1.0, max(0.0, v)) for v in phi_values]
 
         fig = go.Figure()
-        fig.add_trace(go.Scatter(
-            x=hours, y=phi_values, mode="lines+markers", name="Φ Médio",
-            line=dict(color="#e94560", width=2), marker=dict(size=8),
-        ))
-        fig.add_hline(y=0.85, line_dash="dash", line_color="#00ff88",
-                      annotation_text="Threshold")
-        fig.add_hline(y=0.70, line_dash="dot", line_color="#ffaa00",
-                      annotation_text="Alerta")
+        fig.add_trace(
+            go.Scatter(
+                x=hours,
+                y=phi_values,
+                mode="lines+markers",
+                name="Φ Médio",
+                line=dict(color="#e94560", width=2),
+                marker=dict(size=8),
+            )
+        )
+        fig.add_hline(y=0.85, line_dash="dash", line_color="#00ff88", annotation_text="Threshold")
+        fig.add_hline(y=0.70, line_dash="dot", line_color="#ffaa00", annotation_text="Alerta")
         fig.update_layout(
-            template="plotly_dark", height=300,
+            template="plotly_dark",
+            height=300,
             margin=dict(l=0, r=0, t=20, b=0),
-            xaxis_title="Hora", yaxis_title="Coerência (Φ)", yaxis_range=[0, 1],
+            xaxis_title="Hora",
+            yaxis_title="Coerência (Φ)",
+            yaxis_range=[0, 1],
         )
         st.plotly_chart(fig, use_container_width=True)
 
@@ -180,38 +203,45 @@ def main():
             peers = peer_status.get("peers", {})
 
         if peers:
-            df_peers = pd.DataFrame([
-                {
-                    "Peer": name,
-                    "Trust": info.get("trust_score", 0),
-                    "Status": "🟢 Ativo" if info.get("active", False) else "🔴 Inativo",
-                }
-                for name, info in peers.items()
-            ])
+            df_peers = pd.DataFrame(
+                [
+                    {
+                        "Peer": name,
+                        "Trust": info.get("trust_score", 0),
+                        "Status": "🟢 Ativo" if info.get("active", False) else "🔴 Inativo",
+                    }
+                    for name, info in peers.items()
+                ]
+            )
             fig = px.bar(
-                df_peers, x="Peer", y="Trust", color="Status",
+                df_peers,
+                x="Peer",
+                y="Trust",
+                color="Status",
                 color_discrete_map={"🟢 Ativo": "#00ff88", "🔴 Inativo": "#ff4444"},
                 title="Trust Scores dos Peers",
             )
         else:
             # Demo
-            df_peers = pd.DataFrame([
-                {"Peer": "Catedral-PR", "Trust": 0.92, "Status": "🟢 Ativo"},
-                {"Peer": "Catedral-SP", "Trust": 0.78, "Status": "🟢 Ativo"},
-                {"Peer": "Catedral-RJ", "Trust": 0.45, "Status": "🔴 Inativo"},
-            ])
+            df_peers = pd.DataFrame(
+                [
+                    {"Peer": "Catedral-PR", "Trust": 0.92, "Status": "🟢 Ativo"},
+                    {"Peer": "Catedral-SP", "Trust": 0.78, "Status": "🟢 Ativo"},
+                    {"Peer": "Catedral-RJ", "Trust": 0.45, "Status": "🔴 Inativo"},
+                ]
+            )
             fig = px.bar(
-                df_peers, x="Peer", y="Trust", color="Status",
+                df_peers,
+                x="Peer",
+                y="Trust",
+                color="Status",
                 color_discrete_map={"🟢 Ativo": "#00ff88", "🔴 Inativo": "#ff4444"},
                 title="Trust Scores dos Peers (demo)",
             )
 
-        fig.add_hline(y=0.5, line_dash="dash", line_color="#ffaa00",
-                      annotation_text="Alerta")
-        fig.add_hline(y=0.3, line_dash="dash", line_color="#ff4444",
-                      annotation_text="Crítico")
-        fig.update_layout(template="plotly_dark", height=300,
-                          margin=dict(l=0, r=0, t=30, b=0))
+        fig.add_hline(y=0.5, line_dash="dash", line_color="#ffaa00", annotation_text="Alerta")
+        fig.add_hline(y=0.3, line_dash="dash", line_color="#ff4444", annotation_text="Crítico")
+        fig.update_layout(template="plotly_dark", height=300, margin=dict(l=0, r=0, t=30, b=0))
         st.plotly_chart(fig, use_container_width=True)
 
     # ========================================================================
@@ -220,18 +250,20 @@ def main():
     st.markdown("### 📋 Alertas Ativos")
     alerts = fetch_alert_history()
     if alerts and alerts.get("alerts"):
-        df_alerts = pd.DataFrame([
-            {
-                "ID": a.get("id", ""),
-                "Severidade": a.get("severity", ""),
-                "Peer": a.get("peer", ""),
-                "Trust Score": f"{a.get('trust_score', 0):.2f}",
-                "Threshold": f"{a.get('threshold', 0):.2f}",
-                "Timestamp": a.get("timestamp", ""),
-                "Status": "✅ Reconhecido" if a.get("acknowledged") else "⏳ Pendente",
-            }
-            for a in alerts.get("alerts", [])[:10]
-        ])
+        df_alerts = pd.DataFrame(
+            [
+                {
+                    "ID": a.get("id", ""),
+                    "Severidade": a.get("severity", ""),
+                    "Peer": a.get("peer", ""),
+                    "Trust Score": f"{a.get('trust_score', 0):.2f}",
+                    "Threshold": f"{a.get('threshold', 0):.2f}",
+                    "Timestamp": a.get("timestamp", ""),
+                    "Status": "✅ Reconhecido" if a.get("acknowledged") else "⏳ Pendente",
+                }
+                for a in alerts.get("alerts", [])[:10]
+            ]
+        )
         st.dataframe(df_alerts, use_container_width=True)
     else:
         st.info("Sem alertas no momento (demo: nenhum alerta ativo).")
@@ -255,11 +287,14 @@ def main():
 
         circuits = zk_stats.get("circuit_stats", {})
         if circuits:
-            df_circuits = pd.DataFrame([
-                {"Circuito": k, "Provas": v} for k, v in circuits.items()
-            ])
-            fig = px.pie(df_circuits, values="Provas", names="Circuito",
-                         title="Distribuição de Provas por Circuito", hole=0.4)
+            df_circuits = pd.DataFrame([{"Circuito": k, "Provas": v} for k, v in circuits.items()])
+            fig = px.pie(
+                df_circuits,
+                values="Provas",
+                names="Circuito",
+                title="Distribuição de Provas por Circuito",
+                hole=0.4,
+            )
             fig.update_layout(template="plotly_dark", height=300)
             st.plotly_chart(fig, use_container_width=True)
     else:
@@ -294,7 +329,9 @@ def main():
                 st.success("✅ Alerta de teste enviado (console)")
 
     st.markdown("---")
-    st.caption(f"🧬 Bloco 470 v13 — Operator Dashboard | {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
+    st.caption(
+        f"🧬 Bloco 470 v13 — Operator Dashboard | {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}"
+    )
 
 
 if __name__ == "__main__":

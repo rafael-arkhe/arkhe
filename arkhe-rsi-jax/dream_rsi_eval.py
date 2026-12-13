@@ -359,38 +359,54 @@ def _adam_step(
     grads: tuple[jnp.ndarray, ...],
     opt_state: rsi_numeric_guards.AdamWState,
     lr: float,
-    clip_norm: float = DEFAULT_CLIP_NORM,
-    weight_decay: float = DEFAULT_WEIGHT_DECAY,
-    max_weight_norm: float = DEFAULT_MAX_WEIGHT_NORM,
-    max_spectral_norm: float = DEFAULT_MAX_SPECTRAL_NORM,
-) -> tuple[tuple[jnp.ndarray, ...], tuple[jnp.ndarray, ...], tuple[jnp.ndarray, ...], float]:
-    gnorm = jnp.sqrt(sum(jnp.sum(g * g) for g in grads) + 1e-12)
-    scale = jnp.minimum(1.0, clip_norm / gnorm)
-    clipped = tuple(g * scale for g in grads)
-
-    b1, b2, eps = 0.9, 0.999, 1e-8
-    new_m = tuple(b1 * m + (1.0 - b1) * g for m, g in zip(m_state, clipped))
-    new_v = tuple(b2 * v + (1.0 - b2) * (g * g) for v, g in zip(v_state, clipped))
-    m_hat = tuple(m / (1.0 - b1**step) for m in new_m)
-    v_hat = tuple(v / (1.0 - b2**step) for v in new_v)
-    decay_factor = min(float(lr) * float(weight_decay), 0.5) if weight_decay > 0.0 else 0.0
-    updated = tuple(
-        _cap_param_tensor(
-            p - decay_factor * p - lr * mh / (jnp.sqrt(vh) + eps),
-            max_weight_norm,
-            max_spectral_norm,
-        )
-        for p, mh, vh in zip(params, m_hat, v_hat)
+    *,
+    loss: Any = 0.0,
+    step: int | None = None,
+    stage: str | None = None,
+    config: rsi_numeric_guards.NumericGuardConfig | None = None,
+) -> tuple[tuple[jnp.ndarray, ...], rsi_numeric_guards.AdamWState, float]:
+    return rsi_numeric_guards.guarded_adamw_step(
+        params,
+        loss,
+        grads,
+        opt_state,
+        lr,
+        step=step,
+        stage=stage,
+        config=config,
     )
-    if max_weight_norm > 0.0:
-        total_norm = jnp.sqrt(sum(jnp.sum(p * p) for p in updated) + 1e-12)
-        global_scale = jnp.where(
-            jnp.isfinite(total_norm),
-            jnp.minimum(1.0, max_weight_norm / total_norm),
-            jnp.nan,
+
+
+def _validate_aux_rand(aux_rand: bytes | None) -> bytes | None:
+    if aux_rand is None:
+        return None
+    if not isinstance(aux_rand, (bytes, bytearray)) or len(aux_rand) != 32:
+        raise rsi_evidence.SchemaValidationError(
+            f"aux_rand deve conter exatamente 32 bytes, recebido: {type(aux_rand).__name__}"
         )
-        updated = tuple(p * global_scale for p in updated)
-    return updated, new_m, new_v, float(gnorm)
+    return bytes(aux_rand)
+
+
+def _derive_deterministic_aux_rand(
+    *,
+    private_key_hex: str,
+    created_at: int,
+    seed: int,
+    mode: str,
+    purpose: str,
+    context_digest: str,
+) -> bytes:
+    """Deriva 32 bytes determinísticos de ``aux_rand`` via BLAKE3 com separação de domínio."""
+    hasher = blake3.blake3()
+    hasher.update(DREAM_NOSTR_AUX_RAND_DOMAIN)
+    hasher.update(purpose.encode("utf-8") + b"\0")
+    hasher.update(SCRIPT_VERSION.encode("utf-8") + b"\0")
+    hasher.update(mode.encode("utf-8") + b"\0")
+    hasher.update(int(seed).to_bytes(8, byteorder="big", signed=True))
+    hasher.update(int(created_at).to_bytes(8, byteorder="big", signed=True))
+    hasher.update(private_key_hex.encode("ascii") + b"\0")
+    hasher.update(context_digest.encode("ascii"))
+    return hasher.digest()
 
 
 @jit
@@ -521,6 +537,8 @@ def run_dream_rsi_evaluation(
     aux_rand: bytes | None = None,
 ) -> dict[str, Any]:
     """Executa avaliação determinística Dream-RSI + meta-aprendizagem e monta handoff."""
+    explicit_aux_rand = _validate_aux_rand(aux_rand)
+    guard_cfg = rsi_numeric_guards.NumericGuardConfig()
     if not math.isfinite(lr) or lr <= 0.0:
         raise ValueError(f"lr deve ser finito e positivo, recebido: {lr!r}")
     if not math.isfinite(dream_lr) or dream_lr <= 0.0:
@@ -544,7 +562,16 @@ def run_dream_rsi_evaluation(
     for step in range(1, base_steps + 1):
         loss_val, grads = _grad_mse(params, *benchmarks["base_train"])
         _assert_finite_step("baseline", step, loss_val, grads)
-        params, m_st, v_st, _ = _adam_step(params, grads, m_st, v_st, step, lr)
+        params, opt_st, _ = _adam_step(
+            params,
+            grads,
+            opt_st,
+            lr,
+            loss=loss_val,
+            step=step,
+            stage="baseline",
+            config=guard_cfg,
+        )
         _assert_finite_params("baseline", step, params)
 
     baseline_state = _unpack_params(params, init_state)
@@ -559,7 +586,16 @@ def run_dream_rsi_evaluation(
     for step in range(1, adapt_steps + 1):
         loss_val, grads = _grad_mse(adapted_params, *benchmarks["shift_train"])
         _assert_finite_step("adapt", step, loss_val, grads)
-        adapted_params, m_ad, v_ad, _ = _adam_step(adapted_params, grads, m_ad, v_ad, step, lr)
+        adapted_params, opt_ad, _ = _adam_step(
+            adapted_params,
+            grads,
+            opt_ad,
+            lr,
+            loss=loss_val,
+            step=step,
+            stage="adapt",
+            config=guard_cfg,
+        )
         _assert_finite_params("adapt", step, adapted_params)
 
     adapted_state = _unpack_params(adapted_params, init_state)
@@ -600,8 +636,15 @@ def run_dream_rsi_evaluation(
             anchor_weight,
         )
         _assert_finite_step("dream_consolidation", step, loss_val, grads)
-        dream_params, m_dr, v_dr, gnorm = _adam_step(
-            dream_params, grads, m_dr, v_dr, step, dream_lr
+        dream_params, opt_dr, gnorm = _adam_step(
+            dream_params,
+            grads,
+            opt_dr,
+            dream_lr,
+            loss=loss_val,
+            step=step,
+            stage="consolidation",
+            config=guard_cfg,
         )
         _assert_finite_params("dream_consolidation", step, dream_params)
         step_state = _unpack_params(dream_params, init_state)

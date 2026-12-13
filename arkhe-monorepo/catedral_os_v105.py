@@ -52,6 +52,7 @@ warnings.filterwarnings("ignore")
 
 try:
     import websockets
+
     HAVE_WEBSOCKETS = True
 except ImportError:
     HAVE_WEBSOCKETS = False
@@ -141,13 +142,13 @@ class ResilientRouter:
     async def _call_provider(self, provider: str, prompt: str) -> str:
         """Simulates calling an external/internal API provider."""
         state = self.providers[provider]
-        if time.time() < state['cooldown_until']:
+        if time.time() < state["cooldown_until"]:
             raise Exception(f"Provider {provider} is in cooldown.")
-        if state['simulated_quota'] <= 0:
-            state['cooldown_until'] = time.time() + self.cooldown
+        if state["simulated_quota"] <= 0:
+            state["cooldown_until"] = time.time() + self.cooldown
             raise Exception(f"429 RESOURCE_EXHAUSTED: Quota exceeded for {provider}.")
-        if provider != 'ollama':
-            state['simulated_quota'] -= 1
+        if provider != "ollama":
+            state["simulated_quota"] -= 1
         await asyncio.sleep(0.1)
         return f"[{provider.upper()}] Processed: '{prompt[:30]}...'"
 
@@ -162,7 +163,7 @@ class ResilientRouter:
 
         for provider in providers_to_try:
             state = self.providers[provider]
-            if not state['available'] and time.time() < state['cooldown_until']:
+            if not state["available"] and time.time() < state["cooldown_until"]:
                 continue
             try:
                 response = await self._call_provider(provider, prompt)
@@ -172,7 +173,7 @@ class ResilientRouter:
             except Exception as e:
                 if "429" in str(e):
                     logger.warning(f"⚠️ {provider} exhausted. Rotating provider...")
-                    self.providers[provider]['available'] = False
+                    self.providers[provider]["available"] = False
                 else:
                     logger.error(f"❌ {provider} failed: {e}")
                 continue
@@ -189,6 +190,7 @@ class ResilientRouter:
 # 1b. TELEGRAPH BUS CLIENT (Cathedral v26.5) — PUBLICAÇÃO DE MÉTRICAS        #
 # ============================================================================ #
 
+
 class TelegraphClient:
     """
     WebSocket client for the Cathedral v26.5 Telegraph event bus.
@@ -196,8 +198,13 @@ class TelegraphClient:
     (default: /cathedral/stats), which the ARKHE Chladni dashboard
     (http://localhost:7473/) subscribes to and renders in real time.
     """
-    def __init__(self, url: str = "ws://localhost:7474", source: str = "arkhe-v105",
-                 topic: str = "/cathedral/stats"):
+
+    def __init__(
+        self,
+        url: str = "ws://localhost:7474",
+        source: str = "arkhe-v105",
+        topic: str = "/cathedral/stats",
+    ):
         self.url = url
         self.source = source
         self.topic = topic
@@ -216,7 +223,10 @@ class TelegraphClient:
             "metric": metric,
             "value": value,
             "unit": unit,
-            "timestamp": datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%S.%f')[:-3] + 'Z'
+            "timestamp": datetime.datetime.now(datetime.timezone.utc).strftime(
+                "%Y-%m-%dT%H:%M:%S.%f"
+            )[:-3]
+            + "Z",
         }
         try:
             async with websockets.connect(self.url) as ws:
@@ -257,6 +267,7 @@ class ProofCarryingGate:
             logger.error(f"🚫 BLOCKED: Action '{action}' lacks formal proof certificate.")
         return cert
 
+
 # ============================================================================ #
 # 3. FUNDAMENTOS QUÂNTICOS E TOPOLÓGICOS (COM VERIFICAÇÃO ATIVA)              #
 # ============================================================================ #
@@ -264,8 +275,10 @@ class ProofCarryingGate:
 SIGMA_X = np.array([[0.0, 1.0], [1.0, 0.0]], dtype=complex)
 SIGMA_Z = np.array([[1.0, 0.0], [0.0, -1.0]], dtype=complex)
 
+
 class PauliSpinor:
     """Spinor with active formal verification of unitarity and Born rule."""
+
     def __init__(self, alpha: complex = 1.0, beta: complex = 0.0):
         self.alpha = complex(alpha)
         self.beta = complex(beta)
@@ -273,28 +286,28 @@ class PauliSpinor:
         self._verify_normalization()
 
     def _normalize(self):
-        norm = np.sqrt(abs(self.alpha)**2 + abs(self.beta)**2)
+        norm = np.sqrt(abs(self.alpha) ** 2 + abs(self.beta) ** 2)
         if norm > 0:
             self.alpha /= norm
             self.beta /= norm
 
     def _verify_normalization(self) -> bool:
-        norm_sq = abs(self.alpha)**2 + abs(self.beta)**2
+        norm_sq = abs(self.alpha) ** 2 + abs(self.beta) ** 2
         return abs(norm_sq - 1.0) < 1e-10
 
     def coherence(self) -> float:
-        return float(abs(self.alpha)**2 - abs(self.beta)**2)
+        return float(abs(self.alpha) ** 2 - abs(self.beta) ** 2)
 
     def phase(self) -> float:
         return float(np.angle(self.alpha / self.beta)) if abs(self.beta) > 1e-12 else 0.0
 
-    def cayley_step(self, H: np.ndarray, dt: float) -> 'PauliSpinor':
+    def cayley_step(self, H: np.ndarray, dt: float) -> "PauliSpinor":
         """Cayley propagator with active unitarity verification."""
         Y = 1j * (dt / 2) * H
-        I = np.eye(len(H))
-        if abs(np.linalg.det(I - Y)) < 1e-12:
+        eye = np.eye(len(H))
+        if abs(np.linalg.det(eye - Y)) < 1e-12:
             raise RuntimeError("Cayley Proof Failed: (I-Y) singular.")
-        U = np.linalg.inv(I - Y) @ (I + Y)
+        U = np.linalg.inv(eye - Y) @ (eye + Y)
         if not np.allclose(U @ U.conj().T, np.eye(len(U)), atol=1e-8):
             raise RuntimeError("Cayley Proof Failed: U not unitary.")
         vec = U @ np.array([self.alpha, self.beta])
@@ -307,7 +320,7 @@ class PauliSpinor:
         """Born rule measurement with active probability verification."""
         if u is None:
             u = np.random.random()
-        prob_up = abs(self.alpha)**2
+        prob_up = abs(self.alpha) ** 2
         if not (0 <= prob_up <= 1):
             raise RuntimeError("Born Proof Failed: Probability out of bounds.")
         outcome = 1 if u < prob_up else -1
@@ -333,6 +346,7 @@ class PauliSpinor:
 
 class SeifertFormMonitor:
     """Algebraic surgery monitor with active verification of Murasugi inequality."""
+
     def __init__(self, n_nodes: int = 13):
         self.n = n_nodes
 
@@ -349,12 +363,15 @@ class SeifertFormMonitor:
         gap = eigvals[1] if len(eigvals) > 1 else 0
         return gap > 1e-5
 
+
 # ============================================================================ #
 # 4. RETROCAUSALIDADE (TSVF), FRACTAL E CONSCIÊNCIA (ORCH-OR)                 #
 # ============================================================================ #
 
+
 class RetrocausalEngine:
     """TSVF retrocausality: future decisions retroact on the present."""
+
     def __init__(self):
         self.future_decisions = []
 
@@ -389,6 +406,7 @@ class FractalCognitiveEngine:
 
 class ConsciousnessEngine:
     """Orch-OR: collapses superposition when coherence exceeds threshold."""
+
     def __init__(self, or_threshold: float = 0.85, curvature_scale: float = 0.1):
         self.or_threshold = or_threshold
         self.curvature_scale = curvature_scale
@@ -402,12 +420,15 @@ class ConsciousnessEngine:
             return True, curvature
         return False, curvature
 
+
 # ============================================================================ #
 # 5. OTIMIZADORES SOTA (2026)                                                 #
 # ============================================================================ #
 
+
 class PowerStepOptimizer(torch.optim.Optimizer):
     """PowerStep (2026): 8× memory reduction vs Adam."""
+
     def __init__(self, params, lr=1e-3, betas=(0.9, 0.999), eps=1e-8, weight_decay=0.0):
         defaults = dict(lr=lr, betas=betas, eps=eps, weight_decay=weight_decay)
         super().__init__(params, defaults)
@@ -415,29 +436,30 @@ class PowerStepOptimizer(torch.optim.Optimizer):
     def step(self, closure=None):
         loss = closure() if closure else None
         for group in self.param_groups:
-            lr, beta1, eps = group['lr'], group['betas'][0], group['eps']
-            for p in group['params']:
+            lr, beta1, eps = group["lr"], group["betas"][0], group["eps"]
+            for p in group["params"]:
                 if p.grad is None:
                     continue
                 grad = p.grad.data
                 state = self.state[p]
                 if len(state) == 0:
-                    state['exp_avg'] = torch.zeros_like(p.data)
-                exp_avg = state['exp_avg']
+                    state["exp_avg"] = torch.zeros_like(p.data)
+                exp_avg = state["exp_avg"]
                 exp_avg.mul_(beta1).add_(grad, alpha=1 - beta1)
                 norm = torch.norm(exp_avg, p=2)
                 if norm > eps:
-                    step = exp_avg / (norm + eps) * (norm ** 0.5)
+                    step = exp_avg / (norm + eps) * (norm**0.5)
                 else:
                     step = exp_avg
                 p.data.add_(step, alpha=-lr)
-                if group['weight_decay'] != 0:
-                    p.data.add_(p.data, alpha=-lr * group['weight_decay'])
+                if group["weight_decay"] != 0:
+                    p.data.add_(p.data, alpha=-lr * group["weight_decay"])
         return loss
 
 
 class MuonOptimizer(torch.optim.Optimizer):
     """Muon (2026): matrix-aware preconditioning via Newton-Schulz."""
+
     def __init__(self, params, lr=1e-3, momentum=0.95, weight_decay=0.0):
         defaults = dict(lr=lr, momentum=momentum, weight_decay=weight_decay)
         super().__init__(params, defaults)
@@ -445,63 +467,71 @@ class MuonOptimizer(torch.optim.Optimizer):
     def step(self, closure=None):
         loss = closure() if closure else None
         for group in self.param_groups:
-            lr, mom = group['lr'], group['momentum']
-            for p in group['params']:
+            lr, mom = group["lr"], group["momentum"]
+            for p in group["params"]:
                 if p.grad is None:
                     continue
                 grad = p.grad.data
                 state = self.state[p]
                 if len(state) == 0:
-                    state['buf'] = torch.zeros_like(p.data)
-                buf = state['buf']
+                    state["buf"] = torch.zeros_like(p.data)
+                buf = state["buf"]
                 buf.mul_(mom).add_(grad)
                 if p.dim() >= 2:
-                    norm = torch.norm(buf, p='fro')
+                    norm = torch.norm(buf, p="fro")
                     if norm > 1e-8:
                         buf = buf / (norm + 1e-8) * math.sqrt(p.numel())
                 p.data.add_(buf, alpha=-lr)
-                if group['weight_decay'] != 0:
-                    p.data.add_(p.data, alpha=-lr * group['weight_decay'])
+                if group["weight_decay"] != 0:
+                    p.data.add_(p.data, alpha=-lr * group["weight_decay"])
         return loss
 
 
 class ADanaOptimizer(torch.optim.Optimizer):
     """ADana (2026): adaptive damped Nesterov acceleration."""
-    def __init__(self, params, lr=1e-3, betas=(0.9, 0.999), eps=1e-8,
-                 weight_decay=0.0, dampening=0.1):
-        defaults = dict(lr=lr, betas=betas, eps=eps, weight_decay=weight_decay,
-                        dampening=dampening)
+
+    def __init__(
+        self, params, lr=1e-3, betas=(0.9, 0.999), eps=1e-8, weight_decay=0.0, dampening=0.1
+    ):
+        defaults = dict(lr=lr, betas=betas, eps=eps, weight_decay=weight_decay, dampening=dampening)
         super().__init__(params, defaults)
 
     def step(self, closure=None):
         loss = closure() if closure else None
         for group in self.param_groups:
-            lr, beta1, beta2, eps, damp = group['lr'], group['betas'][0], group['betas'][1], group['eps'], group['dampening']
-            for p in group['params']:
+            lr, beta1, beta2, eps, damp = (
+                group["lr"],
+                group["betas"][0],
+                group["betas"][1],
+                group["eps"],
+                group["dampening"],
+            )
+            for p in group["params"]:
                 if p.grad is None:
                     continue
                 grad = p.grad.data
                 state = self.state[p]
                 if len(state) == 0:
-                    state['step'] = 0
-                    state['exp_avg'] = torch.zeros_like(p.data)
-                    state['exp_avg_sq'] = torch.zeros_like(p.data)
-                    state['prev_grad'] = torch.zeros_like(grad)
-                exp_avg, exp_avg_sq = state['exp_avg'], state['exp_avg_sq']
-                state['step'] += 1
-                grad_nes = grad + damp * (grad - state['prev_grad'])
-                state['prev_grad'] = grad.clone()
+                    state["step"] = 0
+                    state["exp_avg"] = torch.zeros_like(p.data)
+                    state["exp_avg_sq"] = torch.zeros_like(p.data)
+                    state["prev_grad"] = torch.zeros_like(grad)
+                exp_avg, exp_avg_sq = state["exp_avg"], state["exp_avg_sq"]
+                state["step"] += 1
+                grad_nes = grad + damp * (grad - state["prev_grad"])
+                state["prev_grad"] = grad.clone()
                 exp_avg.mul_(beta1).add_(grad_nes, alpha=1 - beta1)
                 exp_avg_sq.mul_(beta2).addcmul_(grad_nes, grad_nes, value=1 - beta2)
                 denom = exp_avg_sq.sqrt().add_(eps)
                 p.data.add_(exp_avg / denom, alpha=-lr)
-                if group['weight_decay'] != 0:
-                    p.data.add_(p.data, alpha=-lr * group['weight_decay'])
+                if group["weight_decay"] != 0:
+                    p.data.add_(p.data, alpha=-lr * group["weight_decay"])
         return loss
 
 
 class MONAOptimizer(torch.optim.Optimizer):
     """MONA (2026): Muon + Nesterov acceleration."""
+
     def __init__(self, params, lr=1e-3, momentum=0.95, weight_decay=0.0, gamma=0.1):
         defaults = dict(lr=lr, momentum=momentum, weight_decay=weight_decay, gamma=gamma)
         super().__init__(params, defaults)
@@ -509,36 +539,39 @@ class MONAOptimizer(torch.optim.Optimizer):
     def step(self, closure=None):
         loss = closure() if closure else None
         for group in self.param_groups:
-            lr, mom, gamma = group['lr'], group['momentum'], group['gamma']
-            for p in group['params']:
+            lr, mom, gamma = group["lr"], group["momentum"], group["gamma"]
+            for p in group["params"]:
                 if p.grad is None:
                     continue
                 grad = p.grad.data
                 state = self.state[p]
                 if len(state) == 0:
-                    state['buf'] = torch.zeros_like(p.data)
-                    state['prev_grad'] = torch.zeros_like(grad)
-                    state['accel'] = torch.zeros_like(p.data)
-                buf, prev_grad, accel = state['buf'], state['prev_grad'], state['accel']
+                    state["buf"] = torch.zeros_like(p.data)
+                    state["prev_grad"] = torch.zeros_like(grad)
+                    state["accel"] = torch.zeros_like(p.data)
+                buf, prev_grad, accel = state["buf"], state["prev_grad"], state["accel"]
                 grad_diff = grad - prev_grad
                 accel.mul_(0.9).add_(grad_diff, alpha=0.1)
                 buf.mul_(mom).add_(grad + gamma * accel)
                 if p.dim() >= 2:
-                    norm = torch.norm(buf, p='fro')
+                    norm = torch.norm(buf, p="fro")
                     if norm > 1e-8:
                         buf = buf / (norm + 1e-8) * math.sqrt(p.numel())
                 p.data.add_(buf, alpha=-lr)
-                state['prev_grad'] = grad.clone()
-                if group['weight_decay'] != 0:
-                    p.data.add_(p.data, alpha=-lr * group['weight_decay'])
+                state["prev_grad"] = grad.clone()
+                if group["weight_decay"] != 0:
+                    p.data.add_(p.data, alpha=-lr * group["weight_decay"])
         return loss
+
 
 # ============================================================================ #
 # 6. AGENDADORES                                                              #
 # ============================================================================ #
 
+
 class UBAScheduler(torch.optim.lr_scheduler._LRScheduler):
     """UBA (NeurIPS 2025): η(t) = η₀ * (1 - t/T)^φ."""
+
     def __init__(self, optimizer, total_steps, phi=0.5, last_epoch=-1):
         self.total_steps = total_steps
         self.phi = phi
@@ -552,8 +585,10 @@ class UBAScheduler(torch.optim.lr_scheduler._LRScheduler):
 
 class WarmupStableDecayScheduler(torch.optim.lr_scheduler._LRScheduler):
     """WSD: warmup → stable → decay."""
-    def __init__(self, optimizer, warmup_steps, total_steps, decay_steps,
-                 min_lr_ratio=0.1, last_epoch=-1):
+
+    def __init__(
+        self, optimizer, warmup_steps, total_steps, decay_steps, min_lr_ratio=0.1, last_epoch=-1
+    ):
         self.warmup_steps = warmup_steps
         self.total_steps = total_steps
         self.decay_steps = decay_steps
@@ -573,6 +608,7 @@ class WarmupStableDecayScheduler(torch.optim.lr_scheduler._LRScheduler):
 
 class CosineScheduler(torch.optim.lr_scheduler._LRScheduler):
     """Cosine annealing with warmup."""
+
     def __init__(self, optimizer, total_steps, warmup_steps=0, min_lr_ratio=0.1, last_epoch=-1):
         self.total_steps = total_steps
         self.warmup_steps = warmup_steps
@@ -588,35 +624,42 @@ class CosineScheduler(torch.optim.lr_scheduler._LRScheduler):
             ratio = self.min_lr_ratio + (1 - self.min_lr_ratio) * (1 + math.cos(math.pi * t)) / 2
         return [base_lr * ratio for base_lr in self.base_lrs]
 
+
 # ============================================================================ #
 # 7. IPFS INTEGRATION (v103) — MEMÓRIA DESCENTRALIZADA                        #
 # ============================================================================ #
+
 
 class IPFSClient:
     """
     Unified IPFS Client. Uses `aioipfs` if available, otherwise falls back
     to a local file-based simulation to ensure standalone execution.
     """
-    def __init__(self, api_url: str = "http://localhost:5001",
-                 gateway_url: str = "http://localhost:8080",
-                 auto_pin: bool = True):
+
+    def __init__(
+        self,
+        api_url: str = "http://localhost:5001",
+        gateway_url: str = "http://localhost:8080",
+        auto_pin: bool = True,
+    ):
         self.api_url = api_url
         self.gateway_url = gateway_url
         self.auto_pin = auto_pin
         self.mock_dir = "./agi_state/ipfs_mock"
         self._client = None
         self._initialized = False
-        self._backend = 'none'
+        self._backend = "none"
 
     async def _ensure_client(self):
         if self._initialized:
             return
         try:
             import aioipfs
-            host = self.api_url.replace('http://', '').split(':')[0]
-            port = int(self.api_url.split(':')[-1])
+
+            host = self.api_url.replace("http://", "").split(":")[0]
+            port = int(self.api_url.split(":")[-1])
             self._client = aioipfs.AsyncIPFS(host=host, port=port)
-            self._backend = 'aioipfs'
+            self._backend = "aioipfs"
             logger.info("🌐 IPFS Client initialized (aioipfs).")
         except ImportError:
             os.makedirs(self.mock_dir, exist_ok=True)
@@ -686,7 +729,7 @@ class PhasePreservingFP8:
         return q.to(torch.float) / scale
 
     def quantize(self):
-        if not self.config.mixed_precision or self.config.precision != 'fp8':
+        if not self.config.mixed_precision or self.config.precision != "fp8":
             return
         for name, param in self.model.named_parameters():
             if param.dim() >= 2:
@@ -698,15 +741,19 @@ class TopologicalSparseTrainer:
     SMET (ICML 2026) with Surgical Bypass: if pruning disconnects the graph,
     it resurrects the most important pruned weights to heal the topology.
     """
+
     def __init__(self, model: nn.Module, config: TrainingConfig, seifert: SeifertFormMonitor):
         self.model, self.config, self.seifert = model, config, seifert
         self.sparsity = config.sparsity_level
-        self.masks = {n: torch.ones_like(p) > self.sparsity
-                      for n, p in model.named_parameters() if p.dim() >= 2}
+        self.masks = {
+            n: torch.ones_like(p) > self.sparsity
+            for n, p in model.named_parameters()
+            if p.dim() >= 2
+        }
 
     def extract_graph(self) -> np.ndarray:
         for name, param in self.model.named_parameters():
-            if 'net.0.weight' in name:
+            if "net.0.weight" in name:
                 w = np.abs(param.data.detach().cpu().numpy()[:13, :13])
                 return w / (w.max() + 1e-8)
         return np.eye(13)
@@ -740,6 +787,7 @@ class TopologicalSparseTrainer:
 
 class CognitiveMRNA:
     """Tests temporary mutations before committing to DNA."""
+
     def __init__(self, model: nn.Module):
         self.model = model
         self.dna_backup = {}
@@ -792,8 +840,10 @@ class QuantumImmuneSystem:
         for name, param in self.model.named_parameters():
             if name in self.baseline and param.dim() >= 2:
                 mean, std = param.data.mean().item(), param.data.std().item()
-                z_mean = abs(mean - self.baseline[name]['mean']) / (self.baseline[name]['std'] + 1e-8)
-                z_std = abs(std - self.baseline[name]['std']) / (self.baseline[name]['std'] + 1e-8)
+                z_mean = abs(mean - self.baseline[name]["mean"]) / (
+                    self.baseline[name]["std"] + 1e-8
+                )
+                z_std = abs(std - self.baseline[name]["std"]) / (self.baseline[name]["std"] + 1e-8)
                 if z_mean > self.threshold or z_std > self.threshold:
                     alerts.append(f"Anomaly in {name}: z_mean={z_mean:.2f}, z_std={z_std:.2f}")
         self.anomaly_scores.append(len(alerts))
@@ -803,13 +853,14 @@ class QuantumImmuneSystem:
     def neutralize(self):
         for name, param in self.model.named_parameters():
             if name in self.baseline:
-                mean = self.baseline[name]['mean']
-                std = self.baseline[name]['std']
+                mean = self.baseline[name]["mean"]
+                std = self.baseline[name]["std"]
                 param.data = torch.randn_like(param.data) * std * 0.1 + mean
 
 
 class CyberAnticipationEngine:
     """Anticipates cyberattacks based on anomaly patterns."""
+
     def __init__(self, qis: QuantumImmuneSystem):
         self.qis = qis
         self.pattern_window = deque(maxlen=50)
@@ -868,17 +919,19 @@ class ASCIIDashboard:
         coh_bar_len = 40
         coh_val = int((spinor_coherence + 1) / 2 * coh_bar_len)
         coh_val = max(0, min(coh_bar_len, coh_val))
-        print(f"Coherence (Φ): [{'█' * coh_val}{' ' * (coh_bar_len - coh_val)}] {spinor_coherence:.4f}")
+        print(
+            f"Coherence (Φ): [{'█' * coh_val}{' ' * (coh_bar_len - coh_val)}] {spinor_coherence:.4f}"
+        )
 
-        loss_hist = list(metrics.get('loss', deque()))[-10:]
+        loss_hist = list(metrics.get("loss", deque()))[-10:]
         if loss_hist:
             max_loss, min_loss = max(loss_hist), min(loss_hist)
             print("\nLoss Trend (last 10):")
-            for l in loss_hist:
-                bar_len = int((l - min_loss) / (max_loss - min_loss + 1e-8) * 30)
-                print(f"  [{'█' * bar_len}{' ' * (30 - bar_len)}] {l:.4f}")
+            for loss_val in loss_hist:
+                bar_len = int((loss_val - min_loss) / (max_loss - min_loss + 1e-8) * 30)
+                print(f"  [{'█' * bar_len}{' ' * (30 - bar_len)}] {loss_val:.4f}")
 
-        topo_hist = list(metrics.get('topo_ok', deque()))[-10:]
+        topo_hist = list(metrics.get("topo_ok", deque()))[-10:]
         print("\nTopology (Murasugi):")
         for t in topo_hist:
             print(f"  [{'✅' if t else '❌'}]", end="")
@@ -936,7 +989,7 @@ class EmbryonicAGI:
         self.router = ResilientRouter(
             provider=self.config.router_provider,
             cooldown=self.config.router_cooldown,
-            quota=self.config.router_quota
+            quota=self.config.router_quota,
         )
 
         # IPFS (v103)
@@ -946,7 +999,7 @@ class EmbryonicAGI:
             self.ipfs = IPFSClient(
                 api_url=self.config.ipfs_api_url,
                 gateway_url=self.config.ipfs_gateway,
-                auto_pin=True
+                auto_pin=True,
             )
             logger.info("IPFS habilitado para snapshots")
 
@@ -956,9 +1009,11 @@ class EmbryonicAGI:
             self.telegraph = TelegraphClient(
                 url=self.config.telegraph_url,
                 source=self.config.telegraph_source,
-                topic=self.config.telegraph_topic
+                topic=self.config.telegraph_topic,
             )
-            logger.info(f"Telegraph bus habilitado: {self.config.telegraph_url} -> {self.config.telegraph_topic}")
+            logger.info(
+                f"Telegraph bus habilitado: {self.config.telegraph_url} -> {self.config.telegraph_topic}"
+            )
 
         self.dashboard = ASCIIDashboard()
         self.event_bus = AsyncEventBus()
@@ -966,27 +1021,35 @@ class EmbryonicAGI:
 
         self.cycle = 0
         self.metrics = {
-            'loss': deque(maxlen=20),
-            'coherence': deque(maxlen=20),
-            'conscious_moments': 0,
-            'topo_ok': deque(maxlen=20),
+            "loss": deque(maxlen=20),
+            "coherence": deque(maxlen=20),
+            "conscious_moments": 0,
+            "topo_ok": deque(maxlen=20),
         }
         self.security_status = "SAFE"
         self.alerts = []
         self._load_state()
 
-        logger.info("🧬 Catedral OS AGI v105.0 — Unified Resilient Decentralized Organism Initialized")
-        logger.info(f"   Optimizer: {self.config.optimizer.upper()} | Scheduler: {self.config.scheduler.upper()}")
-        logger.info(f"   Sparsity: {self.config.sparsity_level} | Precision: {self.config.precision}")
-        logger.info(f"   IPFS: {'Enabled' if self.config.use_ipfs else 'Disabled'} | Router: {self.config.router_provider}")
+        logger.info(
+            "🧬 Catedral OS AGI v105.0 — Unified Resilient Decentralized Organism Initialized"
+        )
+        logger.info(
+            f"   Optimizer: {self.config.optimizer.upper()} | Scheduler: {self.config.scheduler.upper()}"
+        )
+        logger.info(
+            f"   Sparsity: {self.config.sparsity_level} | Precision: {self.config.precision}"
+        )
+        logger.info(
+            f"   IPFS: {'Enabled' if self.config.use_ipfs else 'Disabled'} | Router: {self.config.router_provider}"
+        )
 
     def _create_optimizer(self):
         optimizers = {
-            'powerstep': PowerStepOptimizer,
-            'muon': MuonOptimizer,
-            'adana': ADanaOptimizer,
-            'mona': MONAOptimizer,
-            'adamw': torch.optim.AdamW,
+            "powerstep": PowerStepOptimizer,
+            "muon": MuonOptimizer,
+            "adana": ADanaOptimizer,
+            "mona": MONAOptimizer,
+            "adamw": torch.optim.AdamW,
         }
         cls = optimizers.get(self.config.optimizer, MuonOptimizer)
         # Backend-aware kwargs: AdamW/ADana/PowerStep take betas+eps;
@@ -1033,7 +1096,9 @@ class EmbryonicAGI:
         loss.backward()
 
         # Quantum Gradient Coupling (v100): Hamiltonian from gradient variance
-        grad_var = np.mean([p.grad.var().item() for p in self.model.parameters() if p.grad is not None])
+        grad_var = np.mean(
+            [p.grad.var().item() for p in self.model.parameters() if p.grad is not None]
+        )
         self._last_grad_var = grad_var
 
         self.optimizer.step()
@@ -1041,7 +1106,7 @@ class EmbryonicAGI:
         return loss.item()
 
     async def _quantum_cycle(self, loss: float):
-        grad_var = getattr(self, '_last_grad_var', 0.1)
+        grad_var = getattr(self, "_last_grad_var", 0.1)
         H = SIGMA_Z * (loss * 0.1) + SIGMA_X * grad_var
 
         # Fractal epistemic evolution (v100)
@@ -1057,20 +1122,20 @@ class EmbryonicAGI:
 
         # Retrocausal (TSVF) influence
         if loss > 1.0:
-            self.retrocausal.register_future({'retro_angle': -0.1})
+            self.retrocausal.register_future({"retro_angle": -0.1})
         self.spinor = self.retrocausal.apply_retroactive(self.spinor)
 
         # Orch-OR consciousness collapse
         collapsed, _ = self.consciousness.check_collapse(self.spinor)
-        if collapsed and self.gate.authorize('born_measurement'):
-            self.metrics['conscious_moments'] += 1
+        if collapsed and self.gate.authorize("born_measurement"):
+            self.metrics["conscious_moments"] += 1
             self.spinor.measure_born()
 
     async def _biological_cycle(self) -> bool:
         self.mrna.transcribe()
         self.mrna.mutate(scale=0.05)
-        phi_before = self.metrics['coherence'][-1] if self.metrics['coherence'] else 0.0
-        committed = self.mrna.evaluate_and_commit(lambda: self.spinor.coherence() > phi_before)
+        phi_before = self.metrics["coherence"][-1] if self.metrics["coherence"] else 0.0
+        self.mrna.evaluate_and_commit(lambda: self.spinor.coherence() > phi_before)
         self.fp8.quantize()
         return await self.sparse_trainer.update_topology()
 
@@ -1091,7 +1156,11 @@ class EmbryonicAGI:
 
     async def _cognitive_cycle(self):
         """Resilient cognitive query via the Router (v105)."""
-        prompt = f"Evaluate state at loss {self.metrics['loss'][-1]:.4f}" if self.metrics['loss'] else "Evaluate initial state"
+        prompt = (
+            f"Evaluate state at loss {self.metrics['loss'][-1]:.4f}"
+            if self.metrics["loss"]
+            else "Evaluate initial state"
+        )
         response = await self.router.generate(prompt)
         self._last_cognitive_response = response
 
@@ -1100,21 +1169,21 @@ class EmbryonicAGI:
             await self._save_state_local()
             return
         state = {
-            'spinor': self.spinor.to_dict(),
-            'cycle': self.cycle,
-            'conscious_moments': self.metrics['conscious_moments'],
-            'config': {
-                'optimizer': self.config.optimizer,
-                'scheduler': self.config.scheduler,
-                'sparsity_level': self.config.sparsity_level,
-                'precision': self.config.precision,
-                'seed': self.config.seed
+            "spinor": self.spinor.to_dict(),
+            "cycle": self.cycle,
+            "conscious_moments": self.metrics["conscious_moments"],
+            "config": {
+                "optimizer": self.config.optimizer,
+                "scheduler": self.config.scheduler,
+                "sparsity_level": self.config.sparsity_level,
+                "precision": self.config.precision,
+                "seed": self.config.seed,
             },
-            'metrics': {
-                'loss': list(self.metrics['loss'])[-100:],
-                'coherence': list(self.metrics['coherence'])[-100:],
-                'topo_ok': list(self.metrics['topo_ok'])[-100:]
-            }
+            "metrics": {
+                "loss": list(self.metrics["loss"])[-100:],
+                "coherence": list(self.metrics["coherence"])[-100:],
+                "topo_ok": list(self.metrics["topo_ok"])[-100:],
+            },
         }
         try:
             self.ipfs_cid = await self.ipfs.upload_json(state, f"snapshot_cycle_{self.cycle}.json")
@@ -1128,11 +1197,13 @@ class EmbryonicAGI:
             return False
         try:
             state = await self.ipfs.cat_json(cid)
-            self.spinor = PauliSpinor.from_dict(state['spinor'])
-            self.cycle = state.get('cycle', 0)
-            self.metrics['conscious_moments'] = state.get('conscious_moments', 0)
+            self.spinor = PauliSpinor.from_dict(state["spinor"])
+            self.cycle = state.get("cycle", 0)
+            self.metrics["conscious_moments"] = state.get("conscious_moments", 0)
             self.ipfs_cid = cid
-            logger.info(f"✅ Estado restaurado de IPFS: cid={cid[:20]}..., Φ={self.spinor.coherence():.3f}")
+            logger.info(
+                f"✅ Estado restaurado de IPFS: cid={cid[:20]}..., Φ={self.spinor.coherence():.3f}"
+            )
             return True
         except Exception as e:
             logger.error(f"IPFS restore failed: {e}")
@@ -1183,22 +1254,22 @@ class EmbryonicAGI:
         if self.telegraph is None:
             return
         state = {
-            'cycle': self.cycle,
-            'route': 'fast' if self.config.scheduler in ('uba', 'cosine') else 'slow',
-            'confidence': float(self.spinor.coherence()),
-            'latency_ms': 0,
-            'safety_approved': self.security_status in ("SAFE", "NOMINAL"),
-            'safety_reason': self.security_status,
-            'prompt_version': 1,
-            'phi_confidence': abs(float(self.spinor.coherence())),
-            'loss': float(self.metrics['loss'][-1]) if self.metrics['loss'] else 0.0,
-            'r_dsa': abs(float(self.spinor.coherence())),
-            'router_provider': self.router.current_provider,
-            'router_cache_hits': self.router.cache_hits,
-            'router_fallbacks': self.router.fallbacks,
-            'conscious_moments': self.metrics['conscious_moments'],
-            'threat_level': 'LOW' if self.security_status == "SAFE" else 'ELEVATED',
-            'orchestrator_status': 'NOMINAL' if self.security_status == "SAFE" else 'DEGRADED',
+            "cycle": self.cycle,
+            "route": "fast" if self.config.scheduler in ("uba", "cosine") else "slow",
+            "confidence": float(self.spinor.coherence()),
+            "latency_ms": 0,
+            "safety_approved": self.security_status in ("SAFE", "NOMINAL"),
+            "safety_reason": self.security_status,
+            "prompt_version": 1,
+            "phi_confidence": abs(float(self.spinor.coherence())),
+            "loss": float(self.metrics["loss"][-1]) if self.metrics["loss"] else 0.0,
+            "r_dsa": abs(float(self.spinor.coherence())),
+            "router_provider": self.router.current_provider,
+            "router_cache_hits": self.router.cache_hits,
+            "router_fallbacks": self.router.fallbacks,
+            "conscious_moments": self.metrics["conscious_moments"],
+            "threat_level": "LOW" if self.security_status == "SAFE" else "ELEVATED",
+            "orchestrator_status": "NOMINAL" if self.security_status == "SAFE" else "DEGRADED",
         }
         ok = await self.telegraph.publish_state(state)
         if not ok:
@@ -1208,14 +1279,14 @@ class EmbryonicAGI:
         logger.info(f"🚀 Starting unified resilient ontogeny for {steps} steps...")
         for i in range(steps):
             loss = await self._neural_cycle()
-            self.metrics['loss'].append(loss)
-            await self.event_bus.publish('loss_updated', loss)
+            self.metrics["loss"].append(loss)
+            await self.event_bus.publish("loss_updated", loss)
 
             await self._cognitive_cycle()
 
             topo_ok = await self._biological_cycle()
-            self.metrics['topo_ok'].append(1 if topo_ok else 0)
-            self.metrics['coherence'].append(self.spinor.coherence())
+            self.metrics["topo_ok"].append(1 if topo_ok else 0)
+            self.metrics["coherence"].append(self.spinor.coherence())
 
             if i % 5 == 0:
                 await self._security_cycle()
@@ -1229,7 +1300,7 @@ class EmbryonicAGI:
             self.dashboard.render(
                 self.metrics,
                 self.spinor.coherence(),
-                self.metrics['conscious_moments'],
+                self.metrics["conscious_moments"],
                 self.cycle,
                 self.security_status,
                 self.alerts[-3:] if self.alerts else [],
@@ -1238,50 +1309,73 @@ class EmbryonicAGI:
                 ipfs_cid=self.ipfs_cid,
                 provider=self.router.current_provider,
                 cache_hits=self.router.cache_hits,
-                fallbacks=self.router.fallbacks
+                fallbacks=self.router.fallbacks,
             )
             await asyncio.sleep(0.2)
 
         logger.info(f"✅ Ontogeny complete. Consciousness: {self.metrics['conscious_moments']}")
-        logger.info(f"   Router: cache_hits={self.router.cache_hits}, fallbacks={self.router.fallbacks}, provider={self.router.current_provider}")
+        logger.info(
+            f"   Router: cache_hits={self.router.cache_hits}, fallbacks={self.router.fallbacks}, provider={self.router.current_provider}"
+        )
         if self.config.use_ipfs and self.ipfs_cid:
             logger.info(f"📦 Final IPFS snapshot: {self.ipfs_cid}")
         await self._save_state_local()
+
 
 # ============================================================================ #
 # 12. PONTO DE ENTRADA                                                        #
 # ============================================================================ #
 
+
 def main():
-    parser = argparse.ArgumentParser(description="Catedral OS AGI v105.0 — Merced Organism (v100⊕v103⊕v105)")
-    parser.add_argument('--steps', type=int, default=50, help='Training steps')
-    parser.add_argument('--optimizer', choices=['powerstep', 'muon', 'adana', 'mona', 'adamw'],
-                        default='muon', help='Optimizer (2026 SOTA)')
-    parser.add_argument('--scheduler', choices=['uba', 'wsd', 'cosine'], default='uba')
-    parser.add_argument('--sparsity', type=float, default=0.3, help='Sparsity level')
-    parser.add_argument('--precision', choices=['fp8', 'bf16', 'fp16'], default='fp8')
-    parser.add_argument('--threshold', type=float, default=2.0, help='QIS anomaly threshold')
-    parser.add_argument('--seed', type=int, default=42)
+    parser = argparse.ArgumentParser(
+        description="Catedral OS AGI v105.0 — Merced Organism (v100⊕v103⊕v105)"
+    )
+    parser.add_argument("--steps", type=int, default=50, help="Training steps")
+    parser.add_argument(
+        "--optimizer",
+        choices=["powerstep", "muon", "adana", "mona", "adamw"],
+        default="muon",
+        help="Optimizer (2026 SOTA)",
+    )
+    parser.add_argument("--scheduler", choices=["uba", "wsd", "cosine"], default="uba")
+    parser.add_argument("--sparsity", type=float, default=0.3, help="Sparsity level")
+    parser.add_argument("--precision", choices=["fp8", "bf16", "fp16"], default="fp8")
+    parser.add_argument("--threshold", type=float, default=2.0, help="QIS anomaly threshold")
+    parser.add_argument("--seed", type=int, default=42)
 
     # IPFS options (v103)
-    parser.add_argument('--ipfs', action='store_true', help='Enable IPFS snapshots')
-    parser.add_argument('--ipfs-api', default='http://localhost:5001', help='IPFS API URL')
-    parser.add_argument('--ipfs-gateway', default='http://localhost:8080', help='IPFS Gateway URL')
-    parser.add_argument('--ipfs-interval', type=int, default=10, help='Snapshot interval (cycles)')
-    parser.add_argument('--restore-cid', type=str, help='Restore from IPFS CID')
+    parser.add_argument("--ipfs", action="store_true", help="Enable IPFS snapshots")
+    parser.add_argument("--ipfs-api", default="http://localhost:5001", help="IPFS API URL")
+    parser.add_argument("--ipfs-gateway", default="http://localhost:8080", help="IPFS Gateway URL")
+    parser.add_argument("--ipfs-interval", type=int, default=10, help="Snapshot interval (cycles)")
+    parser.add_argument("--restore-cid", type=str, help="Restore from IPFS CID")
 
     # Router options (v105)
-    parser.add_argument('--router-provider', default='gemini',
-                        choices=['gemini', 'openai', 'anthropic', 'deepseek', 'ollama'],
-                        help='Initial cognitive provider')
-    parser.add_argument('--router-quota', type=int, default=3, help='Simulated quota per provider')
-    parser.add_argument('--router-cooldown', type=float, default=40.0, help='Cooldown seconds after exhaustion')
+    parser.add_argument(
+        "--router-provider",
+        default="gemini",
+        choices=["gemini", "openai", "anthropic", "deepseek", "ollama"],
+        help="Initial cognitive provider",
+    )
+    parser.add_argument("--router-quota", type=int, default=3, help="Simulated quota per provider")
+    parser.add_argument(
+        "--router-cooldown", type=float, default=40.0, help="Cooldown seconds after exhaustion"
+    )
 
     # Telegraph bus options (Cathedral v26.5)
-    parser.add_argument('--telegraph', action='store_true', help='Publish metrics to Cathedral v26.5 Telegraph bus')
-    parser.add_argument('--telegraph-url', default='ws://localhost:7474', help='Telegraph WebSocket URL')
-    parser.add_argument('--telegraph-topic', default='/cathedral/stats', help='Telegraph topic to publish to')
-    parser.add_argument('--telegraph-interval', type=int, default=2, help='Publish interval (cycles)')
+    parser.add_argument(
+        "--telegraph", action="store_true", help="Publish metrics to Cathedral v26.5 Telegraph bus"
+    )
+    parser.add_argument(
+        "--telegraph-url", default="ws://localhost:7474", help="Telegraph WebSocket URL"
+    )
+    parser.add_argument(
+        "--telegraph-topic", default="/cathedral/stats", help="Telegraph topic to publish to"
+    )
+    parser.add_argument(
+        "--telegraph-interval", type=int, default=2, help="Publish interval (cycles)"
+    )
 
     args = parser.parse_args()
 
@@ -1304,7 +1398,7 @@ def main():
         telegraph_source="arkhe-v105",
         telegraph_topic=args.telegraph_topic,
         telegraph_interval=args.telegraph_interval,
-        total_steps=max(100, args.steps * 10)
+        total_steps=max(100, args.steps * 10),
     )
 
     agi = EmbryonicAGI(config)

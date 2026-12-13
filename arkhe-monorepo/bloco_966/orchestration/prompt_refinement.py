@@ -54,11 +54,13 @@ class IterativeRefiner:
             )
             feedback = self.generate(feedback_prompt)
 
-            self.history.append({
-                "iteration": i,
-                "response": response,
-                "feedback": feedback,
-            })
+            self.history.append(
+                {
+                    "iteration": i,
+                    "response": response,
+                    "feedback": feedback,
+                }
+            )
 
             if feedback.strip().upper() == "OK":
                 break  # Convergência declarada pelo modelo (heurística).

@@ -34,7 +34,6 @@ Referencias:
 """
 
 import numpy as np
-from collections import defaultdict
 
 
 def generate_random_pauli_basis(n_qubits, rng):
@@ -71,7 +70,7 @@ def measure_in_pauli_basis(circuit, qubits, basis, backend, shots=1):
     Returns:
         counts: dict {bitstring: frequencia}
     """
-    from qiskit import transpile, ClassicalRegister
+    from qiskit import ClassicalRegister, transpile
 
     qc = circuit.copy()
     if qc.num_clbits < len(qubits):
@@ -85,8 +84,9 @@ def measure_in_pauli_basis(circuit, qubits, basis, backend, shots=1):
     return result.get_counts()
 
 
-def collect_shadows_batch(circuit, qubits_A, N_shadows, backend, rng,
-                          readout_mitigation=None, shots_per_shadow=1):
+def collect_shadows_batch(
+    circuit, qubits_A, N_shadows, backend, rng, readout_mitigation=None, shots_per_shadow=1
+):
     """
     Coleta N_shadows em UM batch (transpile + run unicos no backend).
 
@@ -118,8 +118,7 @@ def collect_shadows_batch(circuit, qubits_A, N_shadows, backend, rng,
     for j, basis in enumerate(bases):
         counts = result.get_counts(j)
         if readout_mitigation is not None and basis in readout_mitigation:
-            counts = apply_readout_mitigation(counts,
-                                              readout_mitigation[basis], k)
+            counts = apply_readout_mitigation(counts, readout_mitigation[basis], k)
         if shots_per_shadow == 1:
             b_str = next(iter(counts))
         else:
@@ -142,20 +141,20 @@ def _purity_from_shadows(shadows, k):
     Returns:
         purity, purity_std (erro padrao da media sobre pares)
     """
-    B = np.array([b for b, _ in shadows], dtype=np.int8)   # (N, k)
-    O = np.array([o for _, o in shadows], dtype=np.int64)  # (N,)
-    N = len(O)
+    B = np.array([b for b, _ in shadows], dtype=np.int8)  # (N, k)
+    outcomes = np.array([o for _, o in shadows], dtype=np.int64)  # (N,)
+    N = len(outcomes)
     if N < 2:
-        return float('nan'), float('nan')
+        return float("nan"), float("nan")
 
-    obits = np.array([(O >> l) & 1 for l in range(k)]).T  # (N, k)
+    obits = np.array([(outcomes >> bit) & 1 for bit in range(k)]).T  # (N, k)
 
     pair_sum = 0.0
     for i in range(N):
         j = slice(i + 1, N)
         contrib = np.ones(N - i - 1)
-        for l in range(k):
-            T = (B[j, l] == B[i, l]) & (obits[j, l] == obits[i, l])
+        for bit in range(k):
+            T = (B[j, bit] == B[i, bit]) & (obits[j, bit] == obits[i, bit])
             contrib *= 9.0 * T.astype(np.float64) - 1.0
         if N - i - 1 > 0:
             pair_sum += float(contrib.sum())
@@ -175,9 +174,9 @@ def _bootstrap_std(shadows, k, n_bootstrap=40, seed=1):
     """
     rng = np.random.default_rng(seed)
     N = len(shadows)
-    B = np.array([b for b, _ in shadows], dtype=np.int8)   # (N, k)
-    O = np.array([o for _, o in shadows], dtype=np.int64)  # (N,)
-    obits = np.array([(O >> l) & 1 for l in range(k)]).T  # (N, k)
+    B = np.array([b for b, _ in shadows], dtype=np.int8)  # (N, k)
+    outcomes = np.array([o for _, o in shadows], dtype=np.int64)  # (N,)
+    obits = np.array([(outcomes >> bit) & 1 for bit in range(k)]).T  # (N, k)
     n_pairs = N * (N - 1) // 2
 
     purities = np.empty(n_bootstrap)
@@ -188,17 +187,17 @@ def _bootstrap_std(shadows, k, n_bootstrap=40, seed=1):
         for i in range(N):
             j = slice(i + 1, N)
             contrib = np.ones(N - i - 1)
-            for l in range(k):
-                T = (Bb[j, l] == Bb[i, l]) & (ob[j, l] == ob[i, l])
+            for bit in range(k):
+                T = (Bb[j, bit] == Bb[i, bit]) & (ob[j, bit] == ob[i, bit])
                 contrib *= 9.0 * T.astype(np.float64) - 1.0
             pair_sum += float(contrib.sum())
         purities[t] = pair_sum / n_pairs
     return float(np.std(purities))
 
 
-def estimate_purity_randomized_pauli(circuit, qubits_A, N_shadows, backend,
-                                     readout_mitigation=None, rng=None,
-                                     shots_per_shadow=1):
+def estimate_purity_randomized_pauli(
+    circuit, qubits_A, N_shadows, backend, readout_mitigation=None, rng=None, shots_per_shadow=1
+):
     """
     Estima Tr(rho_A^2) via randomized Pauli measurements (formula correta).
 
@@ -228,7 +227,11 @@ def estimate_purity_randomized_pauli(circuit, qubits_A, N_shadows, backend,
     # PASSO 1: Coletar shadows (batch unico, rapido)
     # ============================================================
     shadows = collect_shadows_batch(
-        circuit, qubits_A, N_shadows, backend, rng,
+        circuit,
+        qubits_A,
+        N_shadows,
+        backend,
+        rng,
         readout_mitigation=readout_mitigation,
         shots_per_shadow=shots_per_shadow,
     )
@@ -239,10 +242,7 @@ def estimate_purity_randomized_pauli(circuit, qubits_A, N_shadows, backend,
     purity_est, _ = _purity_from_shadows(shadows, k)
 
     if not np.isfinite(purity_est):
-        raise ValueError(
-            "Estimativa nao convergiu. Aumente N_shadows "
-            f"(N={N_shadows}, k={k})."
-        )
+        raise ValueError(f"Estimativa nao convergiu. Aumente N_shadows (N={N_shadows}, k={k}).")
 
     # Clipping no intervalo fisicamente possivel
     purity_est = float(np.clip(purity_est, 1.0 / (2**k), 1.0))
@@ -252,17 +252,17 @@ def estimate_purity_randomized_pauli(circuit, qubits_A, N_shadows, backend,
     # PASSO 3: S2 e incerteza
     # ============================================================
     S2_est = -np.log2(purity_est)
-    S2_std = purity_std / (purity_est * np.log(2)) if purity_est > 0 else float('nan')
+    S2_std = purity_std / (purity_est * np.log(2)) if purity_est > 0 else float("nan")
 
     return {
-        'purity_est': purity_est,
-        'purity_std': purity_std,
-        'S2_est': S2_est,
-        'S2_std': S2_std,
-        'n_bases_observed': len({b for b, _ in shadows}),
-        'n_pairs_total': len(shadows) * (len(shadows) - 1) // 2,
-        'n_shadows': N_shadows,
-        'k': k,
+        "purity_est": purity_est,
+        "purity_std": purity_std,
+        "S2_est": S2_est,
+        "S2_std": S2_std,
+        "n_bases_observed": len({b for b, _ in shadows}),
+        "n_pairs_total": len(shadows) * (len(shadows) - 1) // 2,
+        "n_shadows": N_shadows,
+        "k": k,
     }
 
 
@@ -283,7 +283,7 @@ def apply_readout_mitigation(counts, M_inv, k):
     counts_mit = {}
     for idx in range(n_states):
         if c_mit[idx] > 1e-10:
-            counts_mit[format(idx, f'0{k}b')] = c_mit[idx] * total
+            counts_mit[format(idx, f"0{k}b")] = c_mit[idx] * total
     return counts_mit
 
 
@@ -321,14 +321,19 @@ def build_readout_mitigation_matrix_per_basis(backend, qubits, shots=8192):
     return np.linalg.inv(M_total), M_single
 
 
-def estimate_s2_v2_2(circuit, qubits_A, N_shadows, backend,
-                     readout_mitigation=None, rng=None, shots_per_shadow=1):
+def estimate_s2_v2_2(
+    circuit, qubits_A, N_shadows, backend, readout_mitigation=None, rng=None, shots_per_shadow=1
+):
     """
     Wrapper da API v2.0 usando o estimador CORRETO (v2.2).
     """
     return estimate_purity_randomized_pauli(
-        circuit, qubits_A, N_shadows, backend,
-        readout_mitigation=readout_mitigation, rng=rng,
+        circuit,
+        qubits_A,
+        N_shadows,
+        backend,
+        readout_mitigation=readout_mitigation,
+        rng=rng,
         shots_per_shadow=shots_per_shadow,
     )
 
@@ -336,7 +341,7 @@ def estimate_s2_v2_2(circuit, qubits_A, N_shadows, backend,
 # ============================================================
 # TESTE DE VALIDACAO (simulacao local)
 # ============================================================
-if __name__ == '__main__':
+if __name__ == "__main__":
     from qiskit import QuantumCircuit
     from qiskit_aer import AerSimulator
 
@@ -349,8 +354,10 @@ if __name__ == '__main__':
 
     def show(label, qc, qubits, N):
         res = estimate_purity_randomized_pauli(qc, qubits, N, simulator, rng=rng)
-        print(f"  {label:34s} N={N:4d}: S2={res['S2_est']:.4f} +/- {res['S2_std']:.4f} "
-              f"(purity={res['purity_est']:.4f}, bases={res['n_bases_observed']})")
+        print(
+            f"  {label:34s} N={N:4d}: S2={res['S2_est']:.4f} +/- {res['S2_std']:.4f} "
+            f"(purity={res['purity_est']:.4f}, bases={res['n_bases_observed']})"
+        )
 
     # Teste 1: |0>^6, subconjunto {0,1,2} -> puro -> S2 = 0
     print("\n--- Teste 1: |0>^6, A={0,1,2} (puro) [esperado S2 = 0.00] ---")
@@ -359,7 +366,9 @@ if __name__ == '__main__':
     # Teste 2: GHZ3 completo -> puro -> S2 = 0
     print("\n--- Teste 2: GHZ3 completo (puro) [esperado S2 = 0.00] ---")
     qc_ghz = QuantumCircuit(3)
-    qc_ghz.h(0); qc_ghz.cx(0, 1); qc_ghz.cx(0, 2)
+    qc_ghz.h(0)
+    qc_ghz.cx(0, 1)
+    qc_ghz.cx(0, 2)
     show("GHZ3 completo", qc_ghz, [0, 1, 2], 2000)
 
     # Teste 3: GHZ3, subconjunto {0,1} -> reducao mista -> S2 = 1.00
@@ -369,7 +378,8 @@ if __name__ == '__main__':
     # Teste 4: Bell completo -> puro -> S2 = 0
     print("\n--- Teste 4: Bell completo (puro) [esperado S2 = 0.00] ---")
     qc_bell = QuantumCircuit(2)
-    qc_bell.h(0); qc_bell.cx(0, 1)
+    qc_bell.h(0)
+    qc_bell.cx(0, 1)
     show("Bell completo", qc_bell, [0, 1], 1200)
 
     # Teste 5: Bell, subconjunto {0} -> S2 = 1.00
