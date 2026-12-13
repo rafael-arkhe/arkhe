@@ -152,6 +152,7 @@ function DesktopAppShell() {
       <TabPanel value="ovb">
         <OvbVerifierPanel
           wasm={wasm}
+          onOpenTrustRoots={() => setActiveTab('trust-roots')}
           onRestartVerifier={onRestartVerifier}
           onAnnounceResult={announce}
         />

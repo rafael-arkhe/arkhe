@@ -96,18 +96,26 @@ describe('Aplicação OVB — validação obrigatória de trust root ponta a pon
       '45/45',
     );
 
-    // 2. Abre o painel de trust roots e troca para dev-local (sem a chave ML-DSA-65 de demo.ovb)
-    const trigger = container.querySelector<HTMLButtonElement>(
-      '[data-testid="trust-root-topbar-trigger"]',
+    // 2. Troca o perfil diretamente pelo seletor inline de raiz de confiança para dev-local (sem a chave ML-DSA-65 de demo.ovb)
+    const trustRootBar = container.querySelector<HTMLElement>(
+      '[data-testid="trust-root-selector"]',
     );
-    expect(trigger).not.toBeNull();
-    click(trigger as HTMLElement);
+    expect(trustRootBar).not.toBeNull();
+    const toggleBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="trust-root-toggle-btn"]',
+    );
+    expect(toggleBtn?.getAttribute('aria-expanded')).toBe('false');
 
-    const devLocalBtn = container.querySelector<HTMLButtonElement>(
-      `[data-testid="trust-root-use-${DEV_LOCAL_PRESET_ID}"]`,
+    const profileSelect = container.querySelector<HTMLSelectElement>(
+      '[data-testid="trust-root-profile-select"]',
     );
-    expect(devLocalBtn).not.toBeNull();
-    click(devLocalBtn as HTMLElement);
+    expect(profileSelect).not.toBeNull();
+    act(() => {
+      if (profileSelect) {
+        profileSelect.value = DEV_LOCAL_PRESET_ID;
+        profileSelect.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+    });
 
     // 3. OvbVerifierPanel reverifica automaticamente contra VALID_SAMPLE_TRUST_ROOT_JSON e falha na Fase 3
     await waitForCondition(() => {
@@ -120,27 +128,25 @@ describe('Aplicação OVB — validação obrigatória de trust root ponta a pon
     });
 
     expect(observedTrustRoots.at(-1)).toBe(VALID_SAMPLE_TRUST_ROOT_JSON);
-
-    // Fecha o painel e verifica restauração de foco na pill do cabeçalho
-    act(() => {
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-    });
     expect(container.querySelector('[data-testid="trust-root-drawer"]')).toBeNull();
-    expect(document.activeElement).toBe(trigger);
 
-    // 4. Abre novamente pelo botão inline no banner de signatário não confiável, restaura o perfil oficial e verifica foco
+    // 4. Clica no botão inline no banner de signatário não confiável -> expande a barra e move foco para o <select>
     const bannerBtn = container.querySelector<HTMLButtonElement>(
-      '[data-testid="ovb-untrusted-manage-trust-roots-btn"]',
+      '[data-testid="ovb-configure-trust-root-btn"]',
     );
     expect(bannerBtn).not.toBeNull();
     click(bannerBtn as HTMLElement);
-    expect(container.querySelector('[data-testid="trust-root-drawer"]')).not.toBeNull();
 
-    const officialBtn = container.querySelector<HTMLButtonElement>(
-      `[data-testid="trust-root-use-${DEFAULT_PRESET_ID}"]`,
-    );
-    expect(officialBtn).not.toBeNull();
-    click(officialBtn as HTMLElement);
+    expect(toggleBtn?.getAttribute('aria-expanded')).toBe('true');
+    expect(document.activeElement).toBe(profileSelect);
+
+    // Restaura o perfil oficial pelo seletor inline e confirma que o alerta desaparece
+    act(() => {
+      if (profileSelect) {
+        profileSelect.value = DEFAULT_PRESET_ID;
+        profileSelect.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+    });
 
     await waitForCondition(() => {
       const verdict = container.querySelector('[data-testid="ovb-overall-verdict"]');
@@ -149,12 +155,5 @@ describe('Aplicação OVB — validação obrigatória de trust root ponta a pon
 
     expect(observedTrustRoots.at(-1)).toBe(OFFICIAL_RELEASE_TRUST_ROOT_JSON);
     expect(container.querySelector('[data-testid="ovb-untrusted-signer-warning"]')).toBeNull();
-
-    // Mesmo após o banner ser desmontado, fechar o painel restaura o foco com segurança para a pill do cabeçalho
-    act(() => {
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-    });
-    expect(container.querySelector('[data-testid="trust-root-drawer"]')).toBeNull();
-    expect(document.activeElement).toBe(trigger);
   });
 });

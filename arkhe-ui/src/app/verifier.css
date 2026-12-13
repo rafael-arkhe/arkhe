@@ -2135,8 +2135,8 @@
   gap: 0.25rem;
   padding: 0.25rem;
   border-radius: 0.5rem;
-  background-color: var(--bg-subtle, #f1f5f9);
-  border: 1px solid var(--border-default);
+  background-color: var(--panel);
+  border: 1px solid var(--border-strong);
 }
 
 .ovb-tabs__item {
@@ -2165,10 +2165,10 @@
 }
 
 .ovb-tabs__item--active {
-  background-color: var(--bg-surface, #ffffff);
+  background-color: var(--control);
   color: var(--text-primary);
   font-weight: 600;
-  border-color: var(--border-default);
+  border-color: var(--border-strong);
   box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
 }
 
@@ -2186,8 +2186,8 @@
 .app-trust-root--card {
   padding: 0.75rem 1rem;
   border-radius: 0.75rem;
-  border: 1px solid var(--border-default);
-  background-color: var(--bg-surface, #ffffff);
+  border: 1px solid var(--border-strong);
+  background-color: var(--panel);
   display: flex;
   flex-direction: column;
   gap: 0.75rem;
@@ -2234,8 +2234,8 @@
   height: 2rem;
   padding: 0 0.625rem;
   border-radius: 0.5rem;
-  border: 1px solid var(--border-strong, var(--border-default));
-  background-color: var(--bg-surface, #ffffff);
+  border: 1px solid var(--border-strong);
+  background-color: var(--control);
   color: var(--text-primary);
   font-size: 0.8125rem;
   font-weight: 500;
@@ -2255,8 +2255,8 @@
   height: 2rem;
   padding: 0 0.625rem;
   border-radius: 0.5rem;
-  border: 1px solid var(--border-default);
-  background-color: var(--bg-surface, #ffffff);
+  border: 1px solid var(--border-strong);
+  background-color: var(--control);
   color: var(--text-primary);
   font-size: 0.8125rem;
   font-weight: 500;
@@ -2271,8 +2271,8 @@
 
 .app-trust-root__action-btn:hover:not(:disabled),
 .app-trust-root__toggle-btn:hover:not(:disabled) {
-  background-color: var(--bg-subtle, #f1f5f9);
-  border-color: var(--border-strong, var(--border-default));
+  background-color: var(--control-strong);
+  border-color: var(--border-strong);
 }
 
 .app-trust-root__action-btn:focus-visible,
@@ -2339,8 +2339,8 @@
   align-items: center;
   padding: 0.125rem 0.5rem;
   border-radius: 0.375rem;
-  border: 1px solid var(--border-default);
-  background-color: var(--bg-subtle, #f1f5f9);
+  border: 1px solid var(--border-strong);
+  background-color: var(--control);
   font-family: var(--font-mono);
   font-size: 0.75rem;
   color: var(--text-primary);
@@ -2377,8 +2377,8 @@
   align-items: center;
   padding: 0.125rem 0.5rem;
   border-radius: 999px;
-  background-color: var(--bg-subtle, #f1f5f9);
-  border: 1px solid var(--border-default);
+  background-color: var(--control);
+  border: 1px solid var(--border-strong);
   font-size: 0.75rem;
   font-weight: 500;
   color: var(--text-secondary);
@@ -2387,7 +2387,7 @@
 .app-trust-root__error {
   margin: 0;
   font-size: 0.8125rem;
-  color: var(--error, #dc2626);
+  color: var(--danger);
 }
 
 .app-trust-root__notice {
@@ -2428,8 +2428,8 @@
   gap: 0.875rem;
   padding: 0.875rem 1rem;
   border-radius: 0.625rem;
-  border: 1px solid color-mix(in srgb, var(--warning, #d97706) 40%, var(--border-default));
-  background-color: color-mix(in srgb, var(--warning, #d97706) 10%, var(--bg-surface, #ffffff));
+  border: 1px solid color-mix(in srgb, var(--warning) 45%, var(--border-strong));
+  background-color: var(--status-partial-bg);
   color: var(--text-primary);
 }
 
