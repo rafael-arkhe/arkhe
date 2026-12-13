@@ -9,13 +9,11 @@ import {
   AlertCircle,
   AlertTriangle,
   Bug,
-  Check,
   CheckCircle2,
   Package,
   RefreshCw,
   RotateCcw,
   Upload,
-  X,
 } from 'lucide-react';
 import {
   type ChangeEvent,
@@ -28,24 +26,26 @@ import {
 } from 'react';
 
 import { type MappedError, mapOvbError, type OvbErrorCategory } from '../error-mapper';
+import { OvbMetadataCard } from '../OvbMetadataCard';
+import { OvbPhaseAccordion } from '../OvbPhaseAccordion';
 import { DEMO_OVB_FILENAME, getDemoOvbBytes } from '../ovb-demo-fixture';
-import { resolveOvbPhaseLabel } from '../ovb-phase-label';
+import {
+  buildExportFilename,
+  downloadTextFile,
+  formatCliOvbJson,
+  formatReceiptsCsv,
+} from '../ovb-export';
 import { useOptionalTrustRoots } from '../TrustRootProvider';
 import type { OvbVerificationReport, VerifyApi } from '../verify-adapter';
 import type { WasmState } from './shared-ui';
 
 const MAX_UPLOAD_BYTES = 32 * 1024 * 1024;
 const TARGET_TAMPER_RECEIPT_INDEX = 3; // recibo #04 (0-based)
+const COPY_FEEDBACK_MS = 1500;
 
 function toWasmLocale(uiLocale: string): string {
   if (uiLocale === 'en') return 'en-US';
   return uiLocale;
-}
-
-function shortenDigest(hex: string | null, prefix: string): string {
-  if (!hex) return '—';
-  if (hex.length <= 12) return `${prefix}:${hex}`;
-  return `${prefix}:${hex.slice(0, 4)}…${hex.slice(-4)}`;
 }
 
 function shortenReceiptDigest(hex: string | null): string {
@@ -65,11 +65,18 @@ export interface OvbVerifierPanelProps {
   wasm: WasmState;
   /** Optional explicit trust root JSON array overriding TrustRootProvider. */
   trustRootJson?: string;
+  /** Optional callback to open the trust root profiles drawer from the untrusted-signer banner. */
+  onOpenTrustRoots?: () => void;
   /** Callback to announce OVB verification and tamper results in a polite live region. */
   onAnnounceResult?: (announcement: string) => void;
 }
 
-export function OvbVerifierPanel({ wasm, trustRootJson, onAnnounceResult }: OvbVerifierPanelProps) {
+export function OvbVerifierPanel({
+  wasm,
+  trustRootJson,
+  onOpenTrustRoots,
+  onAnnounceResult,
+}: OvbVerifierPanelProps) {
   const { catalog, locale } = useLocale();
   const wasmLocale = toWasmLocale(locale);
   const trustRootContext = useOptionalTrustRoots();
@@ -86,11 +93,14 @@ export function OvbVerifierPanel({ wasm, trustRootJson, onAnnounceResult }: OvbV
     getDemoOvbBytes(),
   );
   const [activeBundleBytes, setActiveBundleBytes] = useState<Uint8Array>(() => getDemoOvbBytes());
-  const [isTampered, setIsTampered] = useState(false);
+  const [tamperedReceiptIndex, setTamperedReceiptIndex] = useState<number | null>(null);
   const [ovbVerifying, setOvbVerifying] = useState(false);
   const [ovbReport, setOvbReport] = useState<OvbVerificationReport | null>(null);
   const [ovbRawError, setOvbRawError] = useState<unknown>(null);
   const [isDraggingOvb, setIsDraggingOvb] = useState(false);
+  const [expandedPhases, setExpandedPhases] = useState<ReadonlySet<number>>(() => new Set());
+  const [failedOnlyReceipts, setFailedOnlyReceipts] = useState(false);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   const mountedRef = useRef(true);
   const ovbVerifySeqRef = useRef(0);
@@ -98,13 +108,41 @@ export function OvbVerifierPanel({ wasm, trustRootJson, onAnnounceResult }: OvbV
     trustRootJson: string | undefined;
     wasmLocale: string;
   } | null>(null);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      if (copyTimerRef.current !== null) {
+        clearTimeout(copyTimerRef.current);
+      }
     };
   }, []);
+
+  // Auto-expand failed phases whenever a new verification report arrives.
+  useEffect(() => {
+    if (!ovbReport) {
+      setExpandedPhases(new Set());
+      return;
+    }
+    const failedPhaseNumbers = ovbReport.phases
+      .filter((phase) => !phase.ok)
+      .map((phase) => phase.number);
+    setExpandedPhases(new Set(failedPhaseNumbers));
+    setFailedOnlyReceipts(false);
+  }, [ovbReport]);
+
+  const announcePolite = useCallback(
+    (message: string) => {
+      if (onAnnounceResultRef.current) {
+        onAnnounceResultRef.current(message);
+      } else {
+        announce(message, 'polite');
+      }
+    },
+    [announce],
+  );
 
   const announceOvbReport = useCallback(
     (report: OvbVerificationReport) => {
@@ -116,19 +154,36 @@ export function OvbVerifierPanel({ wasm, trustRootJson, onAnnounceResult }: OvbV
             report.passedChecks,
             report.totalChecks,
           )
-        : c.app.ovb.verdictFailed(
-            report.passedPhases,
-            report.totalPhases,
-            report.passedChecks,
-            report.totalChecks,
-          );
-      if (onAnnounceResultRef.current) {
-        onAnnounceResultRef.current(verdict);
-      } else {
-        announce(verdict, 'polite');
-      }
+        : report.verdictKind === 'untrusted_signer'
+          ? c.app.ovb.verdictUntrustedSigner(
+              report.passedPhases,
+              report.totalPhases,
+              report.passedChecks,
+              report.totalChecks,
+            )
+          : report.verdictKind === 'invalid_format'
+            ? c.app.ovb.verdictInvalidFormat(
+                report.passedPhases,
+                report.totalPhases,
+                report.passedChecks,
+                report.totalChecks,
+              )
+            : report.verdictKind === 'policy_violation'
+              ? c.app.ovb.verdictPolicyViolation(
+                  report.passedPhases,
+                  report.totalPhases,
+                  report.passedChecks,
+                  report.totalChecks,
+                )
+              : c.app.ovb.verdictFailed(
+                  report.passedPhases,
+                  report.totalPhases,
+                  report.passedChecks,
+                  report.totalChecks,
+                );
+      announcePolite(verdict);
     },
-    [announce],
+    [announcePolite],
   );
 
   const runOvbVerification = useCallback(
@@ -201,7 +256,7 @@ export function OvbVerifierPanel({ wasm, trustRootJson, onAnnounceResult }: OvbV
         setBundleName(file.name);
         setOriginalBundleBytes(bytes);
         setActiveBundleBytes(bytes);
-        setIsTampered(false);
+        setTamperedReceiptIndex(null);
         setOvbRawError(null);
         if (wasm.kind === 'ready') {
           runOvbVerification(wasm.api, bytes, effectiveTrustRootJson, wasmLocale);
@@ -240,7 +295,7 @@ export function OvbVerifierPanel({ wasm, trustRootJson, onAnnounceResult }: OvbV
   const onReverifyBundle = useCallback(() => {
     if (wasm.kind !== 'ready' || ovbVerifying) return;
     setActiveBundleBytes(originalBundleBytes);
-    setIsTampered(false);
+    setTamperedReceiptIndex(null);
     runOvbVerification(wasm.api, originalBundleBytes, effectiveTrustRootJson, wasmLocale);
   }, [
     wasm,
@@ -272,7 +327,7 @@ export function OvbVerifierPanel({ wasm, trustRootJson, onAnnounceResult }: OvbV
           wasmLocale,
         };
         setActiveBundleBytes(tamperedBytes);
-        setIsTampered(true);
+        setTamperedReceiptIndex(TARGET_TAMPER_RECEIPT_INDEX);
         return wasm.api
           .verifyOvbBundle(tamperedBytes, effectiveTrustRootJson, wasmLocale)
           .then((report) => {
@@ -300,13 +355,78 @@ export function OvbVerifierPanel({ wasm, trustRootJson, onAnnounceResult }: OvbV
   const mappedOvbError: MappedError<OvbErrorCategory> | null =
     ovbRawError !== null ? mapOvbError(ovbRawError, catalog) : null;
 
+  const handleTogglePhase = useCallback((phaseNumber: number) => {
+    setExpandedPhases((prev) => {
+      const next = new Set(prev);
+      if (next.has(phaseNumber)) {
+        next.delete(phaseNumber);
+      } else {
+        next.add(phaseNumber);
+      }
+      return next;
+    });
+  }, []);
+
+  const handleExpandAll = useCallback(() => {
+    if (!ovbReport) return;
+    setExpandedPhases(new Set(ovbReport.phases.map((phase) => phase.number)));
+  }, [ovbReport]);
+
+  const handleCollapseAll = useCallback(() => {
+    setExpandedPhases(new Set());
+  }, []);
+
+  const handleCopy = useCallback(
+    (key: string, value: string, label: string) => {
+      if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) {
+        announcePolite(catalogRef.current.app.ovb.copyFailedAnnouncement);
+        return;
+      }
+      void navigator.clipboard.writeText(value).then(
+        () => {
+          if (!mountedRef.current) return;
+          setCopiedKey(key);
+          if (copyTimerRef.current !== null) {
+            clearTimeout(copyTimerRef.current);
+          }
+          copyTimerRef.current = setTimeout(() => {
+            setCopiedKey((current) => (current === key ? null : current));
+          }, COPY_FEEDBACK_MS);
+          announcePolite(catalogRef.current.app.ovb.copiedAnnouncement(label));
+        },
+        () => {
+          if (!mountedRef.current) return;
+          announcePolite(catalogRef.current.app.ovb.copyFailedAnnouncement);
+        },
+      );
+    },
+    [announcePolite],
+  );
+
+  const handleExportJson = useCallback(() => {
+    if (!ovbReport) return;
+    const filename = buildExportFilename(bundleName, 'report', 'json');
+    downloadTextFile(filename, formatCliOvbJson(ovbReport), 'application/json;charset=utf-8');
+    announcePolite(catalogRef.current.app.ovb.jsonExportedAnnouncement(filename));
+  }, [ovbReport, bundleName, announcePolite]);
+
+  const handleExportCsv = useCallback(() => {
+    if (!ovbReport) return;
+    const filename = buildExportFilename(bundleName, 'receipts', 'csv');
+    downloadTextFile(filename, formatReceiptsCsv(ovbReport.receipts), 'text/csv;charset=utf-8');
+    announcePolite(catalogRef.current.app.ovb.jsonExportedAnnouncement(filename));
+  }, [ovbReport, bundleName, announcePolite]);
+
   const targetReceipt =
     ovbReport?.receipts[TARGET_TAMPER_RECEIPT_INDEX] ?? ovbReport?.receipts[0] ?? null;
   const receiptCount = ovbReport?.metadata.receiptCount ?? 12;
-  const targetReceiptNumber = String((targetReceipt?.index ?? 3) + 1).padStart(2, '0');
   const isUntrustedSigner =
     ovbReport !== null && !ovbReport.ok && ovbReport.verdictKind === 'untrusted_signer';
+  const isTampered = tamperedReceiptIndex !== null;
+  const targetReceiptNumber = TARGET_TAMPER_RECEIPT_INDEX + 1;
   const displayedReportLocale = ovbReport?.locale ?? wasmLocale;
+  const totalPhaseCount = ovbReport?.phases.length ?? 0;
+  const allExpanded = totalPhaseCount > 0 && expandedPhases.size >= totalPhaseCount;
 
   return (
     <>
@@ -400,58 +520,120 @@ export function OvbVerifierPanel({ wasm, trustRootJson, onAnnounceResult }: OvbV
       <section className="ovb-grid">
         {/* Left Column: 10-Phase Verification Checklist */}
         <div className="ovb-card ovb-grid__main">
-          <div className="ovb-card__header ovb-card__header--bordered">
-            <div className="ovb-results-heading">
+          <div className="ovb-card__header ovb-card__header--bordered ovb-results-header">
+            <div className="ovb-results-header__title-group">
               <h2 className="ovb-card__title">{catalog.app.ovb.resultsTitle}</h2>
               {ovbReport !== null && (
                 <span className="ovb-report-locale" data-testid="ovb-report-locale">
                   {catalog.app.ovb.reportLocaleLabel(displayedReportLocale)}
                 </span>
               )}
-            </div>
-            <div
-              role={hasLiveAnnouncer ? undefined : 'status'}
-              aria-live={hasLiveAnnouncer ? undefined : 'polite'}
-              aria-atomic={hasLiveAnnouncer ? undefined : 'true'}
-            >
-              {ovbVerifying ? (
-                <span className="ovb-pill ovb-pill--pending">{catalog.app.ovb.verifyingLabel}</span>
-              ) : ovbReport ? (
-                <span
-                  className={`ovb-pill ${
-                    ovbReport.ok
-                      ? 'ovb-pill--verified'
-                      : isUntrustedSigner
-                        ? 'ovb-pill--warning'
-                        : 'ovb-pill--error'
-                  }`}
-                  data-testid="ovb-overall-verdict"
-                  data-verdict-kind={ovbReport.verdictKind}
-                >
-                  {ovbReport.ok ? (
-                    <CheckCircle2 size={14} strokeWidth={2} aria-hidden="true" />
-                  ) : isUntrustedSigner ? (
-                    <AlertTriangle size={14} strokeWidth={2} aria-hidden="true" />
-                  ) : (
-                    <AlertCircle size={14} strokeWidth={2} aria-hidden="true" />
-                  )}
-                  <span>
-                    {ovbReport.ok
-                      ? catalog.app.ovb.verdictPassed(
-                          ovbReport.passedPhases,
-                          ovbReport.totalPhases,
-                          ovbReport.passedChecks,
-                          ovbReport.totalChecks,
-                        )
-                      : catalog.app.ovb.verdictFailed(
-                          ovbReport.passedPhases,
-                          ovbReport.totalPhases,
-                          ovbReport.passedChecks,
-                          ovbReport.totalChecks,
-                        )}
+              <div
+                role={hasLiveAnnouncer ? undefined : 'status'}
+                aria-live={hasLiveAnnouncer ? undefined : 'polite'}
+                aria-atomic={hasLiveAnnouncer ? undefined : 'true'}
+              >
+                {ovbVerifying ? (
+                  <span className="ovb-pill ovb-pill--pending">
+                    {catalog.app.ovb.verifyingLabel}
                   </span>
-                </span>
-              ) : null}
+                ) : ovbReport ? (
+                  <span
+                    className={`ovb-pill ${
+                      ovbReport.ok
+                        ? 'ovb-pill--verified'
+                        : isUntrustedSigner
+                          ? 'ovb-pill--warning'
+                          : 'ovb-pill--error'
+                    }`}
+                    data-testid="ovb-overall-verdict"
+                    data-verdict-kind={ovbReport.verdictKind}
+                  >
+                    {ovbReport.ok ? (
+                      <CheckCircle2 size={14} strokeWidth={2} aria-hidden="true" />
+                    ) : isUntrustedSigner ? (
+                      <AlertTriangle size={14} strokeWidth={2} aria-hidden="true" />
+                    ) : (
+                      <AlertCircle size={14} strokeWidth={2} aria-hidden="true" />
+                    )}
+                    <span>
+                      {ovbReport.ok
+                        ? catalog.app.ovb.verdictPassed(
+                            ovbReport.passedPhases,
+                            ovbReport.totalPhases,
+                            ovbReport.passedChecks,
+                            ovbReport.totalChecks,
+                          )
+                        : isUntrustedSigner
+                          ? catalog.app.ovb.verdictUntrustedSigner(
+                              ovbReport.passedPhases,
+                              ovbReport.totalPhases,
+                              ovbReport.passedChecks,
+                              ovbReport.totalChecks,
+                            )
+                          : ovbReport.verdictKind === 'invalid_format'
+                            ? catalog.app.ovb.verdictInvalidFormat(
+                                ovbReport.passedPhases,
+                                ovbReport.totalPhases,
+                                ovbReport.passedChecks,
+                                ovbReport.totalChecks,
+                              )
+                            : ovbReport.verdictKind === 'policy_violation'
+                              ? catalog.app.ovb.verdictPolicyViolation(
+                                  ovbReport.passedPhases,
+                                  ovbReport.totalPhases,
+                                  ovbReport.passedChecks,
+                                  ovbReport.totalChecks,
+                                )
+                              : catalog.app.ovb.verdictFailed(
+                                  ovbReport.passedPhases,
+                                  ovbReport.totalPhases,
+                                  ovbReport.passedChecks,
+                                  ovbReport.totalChecks,
+                                )}
+                    </span>
+                  </span>
+                ) : null}
+              </div>
+            </div>
+
+            <div className="ovb-results-header__actions">
+              <button
+                type="button"
+                className="ovb-btn ovb-btn--secondary ovb-btn--compact"
+                data-testid="btn-expand-all"
+                disabled={!ovbReport || totalPhaseCount === 0 || allExpanded}
+                onClick={handleExpandAll}
+              >
+                {catalog.app.ovb.expandAllButton}
+              </button>
+              <button
+                type="button"
+                className="ovb-btn ovb-btn--secondary ovb-btn--compact"
+                data-testid="btn-collapse-all"
+                disabled={!ovbReport || expandedPhases.size === 0}
+                onClick={handleCollapseAll}
+              >
+                {catalog.app.ovb.collapseAllButton}
+              </button>
+              <button
+                type="button"
+                className="ovb-btn ovb-btn--secondary ovb-btn--compact"
+                data-testid="btn-export-csv"
+                disabled={!ovbReport}
+                onClick={handleExportCsv}
+              >
+                {catalog.app.ovb.exportCsvButton}
+              </button>
+              <button
+                type="button"
+                className="ovb-btn ovb-btn--primary ovb-btn--compact"
+                data-testid="btn-export-json"
+                disabled={!ovbReport}
+                onClick={handleExportJson}
+              >
+                {catalog.app.ovb.exportJsonButton}
+              </button>
             </div>
           </div>
 
@@ -461,62 +643,44 @@ export function OvbVerifierPanel({ wasm, trustRootJson, onAnnounceResult }: OvbV
               data-testid="ovb-untrusted-signer-warning"
               role="status"
             >
-              <AlertTriangle size={16} strokeWidth={1.75} aria-hidden="true" />
-              <div className="ovb-warning-banner__body">
-                <strong>{catalog.app.ovb.verdicts.untrusted_signer.title}</strong>
-                <p>{catalog.app.ovb.verdicts.untrusted_signer.description}</p>
+              <div className="ovb-warning-banner__content">
+                <AlertTriangle
+                  size={16}
+                  strokeWidth={1.75}
+                  className="ovb-warning-banner__icon"
+                  aria-hidden="true"
+                />
+                <div className="ovb-warning-banner__body">
+                  <strong>{catalog.app.ovb.verdicts.untrusted_signer.title}</strong>
+                  <p>{catalog.app.ovb.verdicts.untrusted_signer.description}</p>
+                </div>
               </div>
+              {onOpenTrustRoots && (
+                <button
+                  type="button"
+                  className="ovb-btn ovb-btn--secondary ovb-btn--compact ovb-warning-banner__action"
+                  data-testid="ovb-untrusted-manage-trust-roots-btn"
+                  onClick={onOpenTrustRoots}
+                >
+                  {catalog.trustRoots.summaryBar.manageButton}
+                </button>
+              )}
             </div>
           )}
 
-          <ol className="ovb-phases" data-testid="ovb-phases-list">
-            {(ovbReport?.phases ?? []).map((phase) => {
-              const failText =
-                phase.key === 'final_verdict'
-                  ? catalog.app.ovb.phaseRejected
-                  : catalog.app.ovb.phaseFailed;
-              return (
-                <li
-                  key={phase.key}
-                  className="ovb-phase"
-                  data-testid={`ovb-phase-${phase.number}`}
-                  data-ok={String(phase.ok)}
-                >
-                  <div className="ovb-phase__row">
-                    <span
-                      className={`ovb-phase__label ${
-                        phase.key === 'final_verdict' ? 'ovb-phase__label--strong' : ''
-                      }`}
-                    >
-                      {resolveOvbPhaseLabel(phase, receiptCount, catalog).node}
-                    </span>
-                    <div className="ovb-phase__status">
-                      <span className="ovb-mono-muted">
-                        {phase.passedChecks}/{phase.totalChecks}
-                      </span>
-                      <span
-                        className={`ovb-pill ovb-pill--compact ${
-                          phase.ok ? 'ovb-pill--verified' : 'ovb-pill--error'
-                        }`}
-                      >
-                        {phase.ok ? (
-                          <Check size={12} strokeWidth={2.25} aria-hidden="true" />
-                        ) : (
-                          <X size={12} strokeWidth={2.25} aria-hidden="true" />
-                        )}
-                        <span>{phase.ok ? catalog.app.ovb.phasePassed : failText}</span>
-                      </span>
-                    </div>
-                  </div>
-                  {!phase.ok && phase.error && (
-                    <p className="ovb-phase__error" role="status">
-                      {phase.error}
-                    </p>
-                  )}
-                </li>
-              );
-            })}
-          </ol>
+          <OvbPhaseAccordion
+            phases={ovbReport?.phases ?? []}
+            receipts={ovbReport?.receipts ?? []}
+            receiptCount={receiptCount}
+            expandedPhases={expandedPhases}
+            failedOnlyReceipts={failedOnlyReceipts}
+            copiedKey={copiedKey}
+            catalog={catalog}
+            failTone={isUntrustedSigner ? 'warning' : 'error'}
+            onTogglePhase={handleTogglePhase}
+            onToggleFailedOnly={setFailedOnlyReceipts}
+            onCopy={handleCopy}
+          />
         </div>
 
         {/* Right Column: Tamper Mode + Cryptographic Metadata */}
@@ -574,29 +738,13 @@ export function OvbVerifierPanel({ wasm, trustRootJson, onAnnounceResult }: OvbV
           </div>
 
           {/* Cryptographic Metadata Card */}
-          <div className="ovb-card">
-            <h2 className="ovb-card__eyebrow">{catalog.app.ovb.metadataTitle}</h2>
-            <dl className="ovb-meta-list">
-              <div className="ovb-meta-list__row">
-                <dt className="ovb-text-muted">{catalog.app.ovb.metadataBundleId}</dt>
-                <dd className="ovb-mono-code" data-testid="ovb-meta-bundle-id">
-                  {shortenDigest(ovbReport?.metadata.bundleId ?? null, 'blake3')}
-                </dd>
-              </div>
-              <div className="ovb-meta-list__row">
-                <dt className="ovb-text-muted">{catalog.app.ovb.metadataAlgorithm}</dt>
-                <dd className="ovb-mono-code" data-testid="ovb-meta-algorithm">
-                  {ovbReport?.metadata.algorithm ?? 'ML-DSA-65 / BLAKE3'}
-                </dd>
-              </div>
-              <div className="ovb-meta-list__row">
-                <dt className="ovb-text-muted">{catalog.app.ovb.metadataMmrRoot}</dt>
-                <dd className="ovb-mono-code" data-testid="ovb-meta-mmr-root">
-                  {shortenDigest(ovbReport?.metadata.mmrRoot ?? null, 'mmr')}
-                </dd>
-              </div>
-            </dl>
-          </div>
+          <OvbMetadataCard
+            metadata={ovbReport?.metadata ?? null}
+            copiedKey={copiedKey}
+            catalog={catalog}
+            formatBundleSize={formatBundleSize}
+            onCopy={handleCopy}
+          />
         </div>
       </section>
     </>

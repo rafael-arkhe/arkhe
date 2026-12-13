@@ -10,7 +10,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import List
 
 
 class Layer(Enum):
@@ -44,8 +43,8 @@ class StackLayer:
     layer: Layer
     name: str
     description: str
-    substrates: List[SubstrateRef] = field(default_factory=list)
-    technologies: List[str] = field(default_factory=list)
+    substrates: list[SubstrateRef] = field(default_factory=list)
+    technologies: list[str] = field(default_factory=list)
 
 
 class ARKHEStack:
@@ -354,14 +353,14 @@ class ARKHEStack:
         """Get a specific layer of the stack."""
         return self.layers[layer]
 
-    def list_substrates(self) -> List[SubstrateRef]:
+    def list_substrates(self) -> list[SubstrateRef]:
         """List all substrates across all layers."""
         substrates = []
         for layer in self.layers.values():
             substrates.extend(layer.substrates)
         return substrates
 
-    def trace_data_flow(self) -> List[str]:
+    def trace_data_flow(self) -> list[str]:
         """Trace the canonical data flow through all layers."""
         return [
             "Hardware (Qubits, Átomos, PQC)",

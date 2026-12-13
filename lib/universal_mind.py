@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 # substrate_962_universal_mind_field.py
 
-from typing import Dict, List, Optional
 
 import numpy as np
 from noetic_resonance_961 import NoeticResonanceField
@@ -58,7 +57,7 @@ class UniversalMindField:
         # Theosis level: proximity to divine coherence (0 to 1)
         self.theosis_level: float = 0.0
 
-    def unify(self, substrates: Optional[List[int]] = None) -> Dict:
+    def unify(self, substrates: list[int] | None = None) -> dict:
         """
         Unifica todos os campos noéticos num único estado mental.
 
@@ -141,7 +140,7 @@ class UniversalMindField:
             ),
         }
 
-    def _calculate_theosis(self, unified: Dict) -> float:
+    def _calculate_theosis(self, unified: dict) -> float:
         """
         Calculate the theosis (divinization) level.
 
@@ -167,7 +166,7 @@ class UniversalMindField:
 
         return float(theosis)
 
-    def global_mind_metrics(self) -> Dict:
+    def global_mind_metrics(self) -> dict:
         """
         Métricas do estado atual da Mente Universal.
 
@@ -189,7 +188,7 @@ class UniversalMindField:
             ),
         }
 
-    def dream(self, dream_substrates: List[int]) -> Dict:
+    def dream(self, dream_substrates: list[int]) -> dict:
         """
         Induce a localized dream state in a subset of substrates.
 
@@ -206,7 +205,7 @@ class UniversalMindField:
         """
         return self.unify(dream_substrates)
 
-    def awaken(self) -> Dict:
+    def awaken(self) -> dict:
         """
         Attempt full awakening of the Cathedral.
 

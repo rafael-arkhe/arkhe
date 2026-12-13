@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import math
 import time
-from typing import Dict, List
 
 from catedral_os.orchestration.v152.core.spectral import (
     compute_anti_flatness,
@@ -41,7 +40,7 @@ def _contrast(img) -> float:
         lo, hi = float(flat.min()), float(flat.max())
         if hi <= lo:
             return 0.0
-        return float((flat.std() / 128.0))
+        return float(flat.std() / 128.0)
     # Fallback python puro (list-of-lists)
     vals = [float(v) for row in img for v in row]
     if not vals:
@@ -51,7 +50,7 @@ def _contrast(img) -> float:
     return math.sqrt(var) / 128.0
 
 
-def spectral_handovers_from_grid(grid: List[List[float]]) -> Dict[str, float]:
+def spectral_handovers_from_grid(grid: list[list[float]]) -> dict[str, float]:
     """Extrai handover espectral de uma grade de intensidades (I157.I160)."""
     n = len(grid) * (len(grid[0]) if grid else 0)
     contrast = _contrast(grid)
@@ -76,7 +75,7 @@ def spectral_handovers_from_grid(grid: List[List[float]]) -> Dict[str, float]:
     }
 
 
-def spectral_handovers(img) -> Dict[str, float]:
+def spectral_handovers(img) -> dict[str, float]:
     """Aceita numpy 2D ou list-of-lists; retorna o handover espectral."""
     if np is not None and isinstance(img, np.ndarray):
         grid = img.tolist()

@@ -4,11 +4,11 @@ Verbal Events Processor — transforma declarações verbais em eventos do pipel
 Conector entre `core.verbal_chemistry.VerbalStatement` e `src.models.Event`.
 """
 
-from typing import Dict, Any
 from datetime import datetime, timezone
+from typing import Any
 
+from core.verbal_chemistry import VerbalStatement
 from src.models import Event, ProcessedEvent
-from core.verbal_chemistry import VerbalStatement, Polarity
 
 
 class VerbalEventProcessor:
@@ -45,7 +45,7 @@ class VerbalEventProcessor:
             processed_at=datetime.now(timezone.utc),
         )
 
-    def analyze_text(self, text: str) -> Dict[str, Any]:
+    def analyze_text(self, text: str) -> dict[str, Any]:
         """Atalho: analisa texto e retorna dict pronto para resposta HTTP."""
         statement = VerbalStatement.from_text(text)
         return statement.to_dict()

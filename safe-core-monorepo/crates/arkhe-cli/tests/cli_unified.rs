@@ -6,7 +6,8 @@
 //! - zero-network offline `arkhe verify` namespace
 
 use std::fs;
-use std::process::Command;
+use std::io::Write;
+use std::process::{Command, Stdio};
 
 use arkhe_verify::encoding::encode_hex;
 use arkhe_verify::{LocalMlDsa65Signer, OvbSigner};
@@ -232,4 +233,461 @@ fn missing_oracle_helper_returns_structured_json_error_when_json_flag_set() {
         .as_str()
         .unwrap_or("")
         .contains("could not execute"));
+}
+
+#[test]
+fn top_level_help_exposes_init_and_signing_commands_in_both_locales() {
+    for lang in ["pt-BR", "en-US"] {
+        let out = Command::new(arkhe_bin())
+            .arg("--help")
+            .env("ARKHE_LANG", lang)
+            .output()
+            .expect("run arkhe --help");
+        assert!(out.status.success());
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        for cmd in ["init", "keygen", "pack-ovb", "export-ovb"] {
+            assert!(
+                stdout.contains(cmd),
+                "arkhe --help ({lang}) missing visible command `{cmd}`:\n{stdout}"
+            );
+        }
+    }
+}
+
+#[test]
+fn init_initializes_trust_store_and_verify_falls_back_to_default_trust_root() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let arkhe_home = dir.path().join("arkhe-home");
+    let key_path = dir.path().join("signer.key");
+    let pub_path = dir.path().join("signer.pub");
+    let other_key_path = dir.path().join("other.key");
+    let other_pub_path = dir.path().join("other.pub");
+    let artifact_path = dir.path().join("release.bin");
+    let bundle_path = dir.path().join("signed.ovb");
+    let explicit_tr_path = dir.path().join("explicit-trust-root.json");
+
+    fs::write(&artifact_path, b"arkhe-init-test-payload").expect("write artifact");
+
+    // Generate two keypairs
+    for (k, p) in [(&key_path, &pub_path), (&other_key_path, &other_pub_path)] {
+        let kg = Command::new(arkhe_bin())
+            .args([
+                "keygen",
+                "--output-key",
+                k.to_str().unwrap(),
+                "--output-pub",
+                p.to_str().unwrap(),
+            ])
+            .output()
+            .expect("run keygen");
+        assert_eq!(kg.status.code(), Some(0));
+    }
+    let other_pub_hex = fs::read_to_string(&other_pub_path)
+        .expect("read other pub")
+        .trim()
+        .to_string();
+    fs::write(&explicit_tr_path, format!("[\"{other_pub_hex}\"]")).expect("write explicit tr");
+
+    // Export signed bundle using `arkhe verify export-ovb` with real signing flags
+    let export = Command::new(arkhe_bin())
+        .args([
+            "verify",
+            "export-ovb",
+            "--artifact",
+            artifact_path.to_str().unwrap(),
+            "--signer",
+            &format!("file:{}", key_path.display()),
+            "--output",
+            bundle_path.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run arkhe verify export-ovb with signing flags");
+    assert_eq!(
+        export.status.code(),
+        Some(0),
+        "verify export-ovb failed: {}",
+        String::from_utf8_lossy(&export.stderr)
+    );
+
+    // 1. Initialize store from --trust-root (with other key)
+    let init1 = Command::new(arkhe_bin())
+        .args(["init", "--trust-root", explicit_tr_path.to_str().unwrap()])
+        .env("ARKHE_HOME", &arkhe_home)
+        .output()
+        .expect("run arkhe init --trust-root");
+    assert_eq!(
+        init1.status.code(),
+        Some(0),
+        "init failed: {}",
+        String::from_utf8_lossy(&init1.stderr)
+    );
+    assert!(arkhe_home.join("trusted_root.json").exists());
+
+    // 2. Re-running init without --force fails closed (exit 2)
+    let init_dup = Command::new(arkhe_bin())
+        .args(["init", "--public-key", pub_path.to_str().unwrap()])
+        .env("ARKHE_HOME", &arkhe_home)
+        .output()
+        .expect("run duplicate arkhe init");
+    assert_eq!(init_dup.status.code(), Some(2));
+
+    // 3. Re-running init with --public-key <file> --force overwrites with signer's key
+    let init_force = Command::new(arkhe_bin())
+        .args([
+            "init",
+            "--public-key",
+            pub_path.to_str().unwrap(),
+            "--force",
+        ])
+        .env("ARKHE_HOME", &arkhe_home)
+        .output()
+        .expect("run arkhe init --force");
+    assert_eq!(
+        init_force.status.code(),
+        Some(0),
+        "init --force failed: {}",
+        String::from_utf8_lossy(&init_force.stderr)
+    );
+
+    // 4. `arkhe verify ovb` without --trust-root falls back to $ARKHE_HOME/trusted_root.json
+    let verify_default = Command::new(arkhe_bin())
+        .args(["verify", "ovb", bundle_path.to_str().unwrap(), "--json"])
+        .env("ARKHE_HOME", &arkhe_home)
+        .output()
+        .expect("run verify ovb with default trust root");
+    assert_eq!(
+        verify_default.status.code(),
+        Some(0),
+        "verify with default trust root failed: {}",
+        String::from_utf8_lossy(&verify_default.stderr)
+    );
+    let parsed: serde_json::Value =
+        serde_json::from_slice(&verify_default.stdout).expect("parse verify json");
+    assert_eq!(parsed["ok"], true);
+    assert_eq!(parsed["verdict_kind"], "verified");
+
+    // 5. `--allow-untrusted-signer` skips the initialized trust root
+    let verify_untrusted = Command::new(arkhe_bin())
+        .args([
+            "verify",
+            "ovb",
+            bundle_path.to_str().unwrap(),
+            "--allow-untrusted-signer",
+            "--json",
+        ])
+        .env("ARKHE_HOME", &arkhe_home)
+        .output()
+        .expect("run verify ovb with --allow-untrusted-signer");
+    assert_eq!(verify_untrusted.status.code(), Some(0));
+    let untrusted_parsed: serde_json::Value =
+        serde_json::from_slice(&verify_untrusted.stdout).expect("parse untrusted json");
+    assert_eq!(untrusted_parsed["verdict_kind"], "untrusted_signer");
+
+    // 6. `verify attestation` without --trust-root fails with exit 2 when no store is initialized,
+    //    and loads the initialized store when ARKHE_HOME is set
+    let att_path = dir.path().join("att.json");
+    fs::write(&att_path, "{}").expect("write dummy attestation");
+    let empty_home = dir.path().join("empty-home");
+    let att_missing_tr = Command::new(arkhe_bin())
+        .args([
+            "verify",
+            "attestation",
+            att_path.to_str().unwrap(),
+            "--json",
+        ])
+        .env("ARKHE_HOME", &empty_home)
+        .output()
+        .expect("run verify attestation without trust root");
+    assert_eq!(att_missing_tr.status.code(), Some(2));
+
+    let att_with_store = Command::new(arkhe_bin())
+        .args([
+            "verify",
+            "attestation",
+            att_path.to_str().unwrap(),
+            "--json",
+        ])
+        .env("ARKHE_HOME", &arkhe_home)
+        .output()
+        .expect("run verify attestation with initialized trust root");
+    // Dummy JSON fails attestation verification (exit 1), NOT missing trust root (exit 2)
+    assert_eq!(att_with_store.status.code(), Some(1));
+}
+
+#[test]
+fn stdin_piping_works_for_ovb_hashes_and_gguf_and_rejects_duplicate_dash() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let ovb_path = dir.path().join("pipe.ovb");
+    let trust_root_path = dir.path().join("pipe-tr.json");
+    let data_path = dir.path().join("payload.bin");
+    let gguf_path = dir.path().join("minimal.gguf");
+
+    let demo_pk = LocalMlDsa65Signer::from_demo_seed(2026).public_key_bytes();
+    fs::write(&trust_root_path, format!("[\"{}\"]", encode_hex(&demo_pk)))
+        .expect("write trust root");
+
+    let export = Command::new(arkhe_bin())
+        .args([
+            "verify",
+            "export-ovb",
+            "--output",
+            ovb_path.to_str().unwrap(),
+        ])
+        .output()
+        .expect("export ovb");
+    assert_eq!(export.status.code(), Some(0));
+    let ovb_bytes = fs::read(&ovb_path).expect("read ovb");
+
+    // 1. OVB verification via `-` stdin
+    let mut child = Command::new(arkhe_bin())
+        .args([
+            "verify",
+            "ovb",
+            "-",
+            "--trust-root",
+            trust_root_path.to_str().unwrap(),
+            "--json",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn verify ovb -");
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(&ovb_bytes)
+        .expect("write ovb to stdin");
+    let out = child.wait_with_output().expect("wait verify ovb -");
+    assert_eq!(out.status.code(), Some(0));
+    let parsed: serde_json::Value = serde_json::from_slice(&out.stdout).expect("parse json");
+    assert_eq!(parsed["ok"], true);
+    assert_eq!(parsed["verdict_kind"], "verified");
+
+    // 2. Reject multiple `-` arguments in verify ovb with EXIT_INPUT (2)
+    let dup_dash = Command::new(arkhe_bin())
+        .args([
+            "verify",
+            "ovb",
+            "-",
+            "-",
+            "--trust-root",
+            trust_root_path.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run verify ovb - -");
+    assert_eq!(dup_dash.status.code(), Some(2));
+
+    // 3. BLAKE3 and SHA-256 via `-` stdin match disk file digests
+    let payload = b"arkhe-stdin-hash-verification-payload";
+    fs::write(&data_path, payload).expect("write payload");
+
+    let b3_file = Command::new(arkhe_bin())
+        .args(["verify", "blake3", data_path.to_str().unwrap()])
+        .output()
+        .expect("run blake3 file");
+    assert_eq!(b3_file.status.code(), Some(0));
+    let b3_file_hex = String::from_utf8_lossy(&b3_file.stdout)
+        .split_whitespace()
+        .next()
+        .unwrap()
+        .to_string();
+
+    let mut b3_child = Command::new(arkhe_bin())
+        .args(["verify", "blake3", "-"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("spawn blake3 -");
+    b3_child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(payload)
+        .expect("write stdin");
+    let b3_stdin = b3_child.wait_with_output().expect("wait blake3 -");
+    assert_eq!(b3_stdin.status.code(), Some(0));
+    let b3_stdin_hex = String::from_utf8_lossy(&b3_stdin.stdout)
+        .split_whitespace()
+        .next()
+        .unwrap()
+        .to_string();
+    assert_eq!(b3_file_hex, b3_stdin_hex);
+
+    let sha_file = Command::new(arkhe_bin())
+        .args(["verify", "sha256", data_path.to_str().unwrap()])
+        .output()
+        .expect("run sha256 file");
+    assert_eq!(sha_file.status.code(), Some(0));
+    let sha_file_hex = String::from_utf8_lossy(&sha_file.stdout)
+        .split_whitespace()
+        .next()
+        .unwrap()
+        .to_string();
+
+    let mut sha_child = Command::new(arkhe_bin())
+        .args(["verify", "sha256", "-"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("spawn sha256 -");
+    sha_child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(payload)
+        .expect("write stdin");
+    let sha_stdin = sha_child.wait_with_output().expect("wait sha256 -");
+    assert_eq!(sha_stdin.status.code(), Some(0));
+    let sha_stdin_hex = String::from_utf8_lossy(&sha_stdin.stdout)
+        .split_whitespace()
+        .next()
+        .unwrap()
+        .to_string();
+    assert_eq!(sha_file_hex, sha_stdin_hex);
+
+    // 4. GGUF verify and inspect via `-` stdin
+    let mut gguf_bytes = Vec::new();
+    gguf_bytes.extend_from_slice(b"GGUF");
+    gguf_bytes.extend_from_slice(&3u32.to_le_bytes()); // version 3
+    gguf_bytes.extend_from_slice(&0u64.to_le_bytes()); // tensor_count = 0
+    gguf_bytes.extend_from_slice(&0u64.to_le_bytes()); // kv_count = 0
+    fs::write(&gguf_path, &gguf_bytes).expect("write minimal gguf");
+
+    for subcmd in ["gguf", "inspect-gguf"] {
+        let mut gguf_child = Command::new(arkhe_bin())
+            .args(["verify", subcmd, "-", "--json"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn gguf stdin");
+        gguf_child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(&gguf_bytes)
+            .expect("write gguf to stdin");
+        let gguf_out = gguf_child.wait_with_output().expect("wait gguf stdin");
+        assert_eq!(
+            gguf_out.status.code(),
+            Some(0),
+            "verify {subcmd} - failed: {}",
+            String::from_utf8_lossy(&gguf_out.stderr)
+        );
+        let gguf_json: serde_json::Value =
+            serde_json::from_slice(&gguf_out.stdout).expect("parse gguf json");
+        assert_eq!(gguf_json["ok"], true);
+        assert_eq!(gguf_json["header"]["version"], 3);
+    }
+}
+
+#[test]
+fn output_flag_writes_text_json_and_sarif_reports_to_file() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let ovb_path = dir.path().join("report.ovb");
+    let trust_root_path = dir.path().join("report-tr.json");
+    let json_report_path = dir.path().join("report.json");
+    let sarif_report_path = dir.path().join("report.sarif");
+    let text_report_path = dir.path().join("report.txt");
+    let inspect_report_path = dir.path().join("inspect.json");
+
+    let demo_pk = LocalMlDsa65Signer::from_demo_seed(2026).public_key_bytes();
+    fs::write(&trust_root_path, format!("[\"{}\"]", encode_hex(&demo_pk)))
+        .expect("write trust root");
+
+    let export = Command::new(arkhe_bin())
+        .args([
+            "verify",
+            "export-ovb",
+            "--output",
+            ovb_path.to_str().unwrap(),
+        ])
+        .output()
+        .expect("export ovb");
+    assert_eq!(export.status.code(), Some(0));
+
+    // JSON report via -o
+    let out_json = Command::new(arkhe_bin())
+        .args([
+            "verify",
+            "ovb",
+            ovb_path.to_str().unwrap(),
+            "--trust-root",
+            trust_root_path.to_str().unwrap(),
+            "--json",
+            "-o",
+            json_report_path.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run verify ovb -o json");
+    assert_eq!(out_json.status.code(), Some(0));
+    assert!(out_json.stdout.is_empty());
+    let parsed_json: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&json_report_path).expect("read json report"))
+            .expect("parse json report");
+    assert_eq!(parsed_json["ok"], true);
+
+    // SARIF report via --output
+    let out_sarif = Command::new(arkhe_bin())
+        .args([
+            "verify",
+            "ovb",
+            ovb_path.to_str().unwrap(),
+            "--trust-root",
+            trust_root_path.to_str().unwrap(),
+            "--format",
+            "sarif",
+            "--output",
+            sarif_report_path.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run verify ovb --output sarif");
+    assert_eq!(out_sarif.status.code(), Some(0));
+    assert!(out_sarif.stdout.is_empty());
+    let parsed_sarif: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&sarif_report_path).expect("read sarif report"))
+            .expect("parse sarif report");
+    assert_eq!(parsed_sarif["version"], "2.1.0");
+
+    // Text report via -o
+    let out_text = Command::new(arkhe_bin())
+        .args([
+            "verify",
+            "ovb",
+            ovb_path.to_str().unwrap(),
+            "--trust-root",
+            trust_root_path.to_str().unwrap(),
+            "-o",
+            text_report_path.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run verify ovb -o text");
+    assert_eq!(out_text.status.code(), Some(0));
+    assert!(out_text.stdout.is_empty());
+    let text_contents = fs::read_to_string(&text_report_path).expect("read text report");
+    assert!(text_contents.contains("PASS"));
+
+    // Inspect OVB JSON report via -o
+    let out_inspect = Command::new(arkhe_bin())
+        .args([
+            "verify",
+            "inspect-ovb",
+            ovb_path.to_str().unwrap(),
+            "--trust-root",
+            trust_root_path.to_str().unwrap(),
+            "--json",
+            "-o",
+            inspect_report_path.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run inspect-ovb -o");
+    assert_eq!(out_inspect.status.code(), Some(0));
+    assert!(out_inspect.stdout.is_empty());
+    let inspect_json: serde_json::Value = serde_json::from_str(
+        &fs::read_to_string(&inspect_report_path).expect("read inspect report"),
+    )
+    .expect("parse inspect report");
+    assert_eq!(inspect_json["receipt_count"], 12);
 }

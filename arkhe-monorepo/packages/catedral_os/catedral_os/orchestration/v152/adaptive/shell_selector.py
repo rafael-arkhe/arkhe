@@ -6,8 +6,6 @@ maximiza a entropia construtiva (I167), com penalidade de profundidade.
 
 from __future__ import annotations
 
-from typing import List
-
 from catedral_os.orchestration.v152.core.entropy import constructive_entropy
 from catedral_os.orchestration.v152.core.spectral import organize_in_shells
 
@@ -19,11 +17,9 @@ class ShellSelector:
         self.depth_decay = depth_decay
         self.history_window = history_window
         self.last_selected: int = 0
-        self._entropy_history: List[List[float]] = []
+        self._entropy_history: list[list[float]] = []
 
-    def select_shell(self, spectrum: List[float],
-                     n_handovers: int,
-                     alpha: float = 1.5) -> int:
+    def select_shell(self, spectrum: list[float], n_handovers: int, alpha: float = 1.5) -> int:
         """I199: retorna o nivel de casca com maior entropia ajustada."""
         if not spectrum:
             return 0

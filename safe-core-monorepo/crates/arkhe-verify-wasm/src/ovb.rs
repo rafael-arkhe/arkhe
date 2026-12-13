@@ -202,23 +202,22 @@ fn derive_verdict_kind(ok: bool, phases: &[OvbPhaseReport]) -> OvbVerdictKind {
     }
 }
 
-/// Canonical English phase title for a stable OVB phase key.
+/// Rótulo canônico em pt-BR para uma chave estável de fase OVB.
 ///
-/// Consumers with UI catalogs (such as `@arkhe/ui`) translate phases directly
-/// from [`OvbPhaseReport::key`]; this canonical English fallback keeps JSON
-/// exports and CLI consumers locale-neutral without hardcoded Portuguese titles.
+/// Mantém alinhamento com o catálogo `pt-BR` de `arkhe-ui`, a CLI (`verify-ovb`)
+/// e as exportações JSON; chaves desconhecidas retornam a própria chave.
 fn canonical_phase_label(key: &str) -> &str {
     match key {
-        "zip_parse" => "1. ZIP archive parsing",
-        "manifest_cbor" => "2. CBOR manifest",
-        "mldsa65_signature" => "3. ML-DSA-65 signature",
-        "bundle_id" => "4. Bundle ID (BLAKE3)",
-        "file_integrity" => "5. File integrity",
-        "wasm_digest" => "6. Pinned runtime digest",
-        "execution_policy" => "7. Execution policy",
-        "afir_receipts" => "8. AFiR Receipts",
-        "mmr_consistency" => "9. MMR consistency proof",
-        "final_verdict" => "10. Final verdict",
+        "zip_parse" => "1. Leitura do arquivo ZIP",
+        "manifest_cbor" => "2. Manifesto CBOR",
+        "mldsa65_signature" => "3. Assinatura ML-DSA-65",
+        "bundle_id" => "4. Identificador do pacote (BLAKE3)",
+        "file_integrity" => "5. Integridade de arquivos",
+        "wasm_digest" => "6. Resumo fixado do verificador",
+        "execution_policy" => "7. Política de execução",
+        "afir_receipts" => "8. Recibos AFiR",
+        "mmr_consistency" => "9. Prova de consistência MMR",
+        "final_verdict" => "10. Veredito final",
         _ => key,
     }
 }
@@ -2659,18 +2658,18 @@ mod tests {
         assert_eq!(report.total_phases, 10);
         assert_eq!(report.passed_checks, 45);
         assert_eq!(report.total_checks, 45);
-        assert_eq!(report.phases[4].label, "5. File integrity");
+        assert_eq!(report.phases[4].label, "5. Integridade de arquivos");
         let expected_labels = [
-            ("zip_parse", "1. ZIP archive parsing"),
-            ("manifest_cbor", "2. CBOR manifest"),
-            ("mldsa65_signature", "3. ML-DSA-65 signature"),
-            ("bundle_id", "4. Bundle ID (BLAKE3)"),
-            ("file_integrity", "5. File integrity"),
-            ("wasm_digest", "6. Pinned runtime digest"),
-            ("execution_policy", "7. Execution policy"),
-            ("afir_receipts", "8. AFiR Receipts"),
-            ("mmr_consistency", "9. MMR consistency proof"),
-            ("final_verdict", "10. Final verdict"),
+            ("zip_parse", "1. Leitura do arquivo ZIP"),
+            ("manifest_cbor", "2. Manifesto CBOR"),
+            ("mldsa65_signature", "3. Assinatura ML-DSA-65"),
+            ("bundle_id", "4. Identificador do pacote (BLAKE3)"),
+            ("file_integrity", "5. Integridade de arquivos"),
+            ("wasm_digest", "6. Resumo fixado do verificador"),
+            ("execution_policy", "7. Política de execução"),
+            ("afir_receipts", "8. Recibos AFiR"),
+            ("mmr_consistency", "9. Prova de consistência MMR"),
+            ("final_verdict", "10. Veredito final"),
         ];
         for (phase, (expected_key, expected_label)) in
             report.phases.iter().zip(expected_labels.iter())
@@ -2684,6 +2683,60 @@ mod tests {
             report.metadata.algorithm.as_deref(),
             Some("ML-DSA-65 / BLAKE3")
         );
+    }
+
+    #[test]
+    fn canonical_phase_label_and_ovb_checks_use_pt_br_without_pt_pt_terms() {
+        let expected_labels = [
+            ("zip_parse", "1. Leitura do arquivo ZIP"),
+            ("manifest_cbor", "2. Manifesto CBOR"),
+            ("mldsa65_signature", "3. Assinatura ML-DSA-65"),
+            ("bundle_id", "4. Identificador do pacote (BLAKE3)"),
+            ("file_integrity", "5. Integridade de arquivos"),
+            ("wasm_digest", "6. Resumo fixado do verificador"),
+            ("execution_policy", "7. Política de execução"),
+            ("afir_receipts", "8. Recibos AFiR"),
+            ("mmr_consistency", "9. Prova de consistência MMR"),
+            ("final_verdict", "10. Veredito final"),
+        ];
+        for (key, expected) in expected_labels {
+            assert_eq!(canonical_phase_label(key), expected);
+        }
+        assert_eq!(canonical_phase_label("unknown_phase"), "unknown_phase");
+
+        let bundle = build_demo_ovb_bundle(12, 2026).expect("build demo bundle");
+        let (demo_pk, _) = deterministic_mldsa65_keypair(2026);
+        let tr_demo =
+            TrustRoot::parse(&format!("[\"{}\"]", encode_hex(&demo_pk))).expect("parse demo root");
+        let report = verify_ovb_bundle_with_trust_root_inner(&bundle, Some(&tr_demo));
+
+        assert!(report.ok, "unexpected failure: {:?}", report.error);
+        for (phase, (expected_key, expected_label)) in
+            report.phases.iter().zip(expected_labels.iter())
+        {
+            assert_eq!(phase.key, *expected_key);
+            assert_eq!(phase.label, *expected_label);
+            for check in &phase.checks {
+                for forbidden in ["ficheiro", "Descodificação", "descodificado", "canónico"] {
+                    assert!(
+                        !check.label.contains(forbidden),
+                        "check {} label contains pt-PT term '{}': {}",
+                        check.id,
+                        forbidden,
+                        check.label
+                    );
+                    if let Some(detail) = &check.detail {
+                        assert!(
+                            !detail.contains(forbidden),
+                            "check {} detail contains pt-PT term '{}': {}",
+                            check.id,
+                            forbidden,
+                            detail
+                        );
+                    }
+                }
+            }
+        }
     }
 
     #[test]
