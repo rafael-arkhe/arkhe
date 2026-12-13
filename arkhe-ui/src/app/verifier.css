@@ -1127,9 +1127,9 @@
   margin: 0.75rem 0 0;
   padding: 0.75rem 1rem;
   border-radius: 0.5rem;
-  background-color: var(--status-pending-bg);
-  color: var(--status-pending-fg);
-  border: 1px solid var(--status-pending-fg);
+  background-color: var(--status-partial-bg);
+  color: var(--text-primary);
+  border: 1px solid var(--status-partial-fg);
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -1149,12 +1149,14 @@
 .ovb-warning-banner__icon {
   flex-shrink: 0;
   margin-top: 0.125rem;
+  color: var(--status-partial-fg);
 }
 
 .ovb-warning-banner__body {
   display: flex;
   flex-direction: column;
   gap: 0.25rem;
+  flex: 1 1 16rem;
   min-width: 0;
 }
 
@@ -1642,6 +1644,29 @@
   flex-shrink: 0;
 }
 
+.arkhe-digest-field--compact {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.arkhe-digest-field__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.125rem;
+  flex-shrink: 0;
+}
+
+.arkhe-digest-field--bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
 .ovb-mono-code--truncate {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1977,7 +2002,7 @@
 .app-tech-details {
   display: flex;
   flex-direction: column;
-  border: 1px solid var(--border-default);
+  border: 1px solid var(--border-control);
   border-radius: var(--radius-control);
   background-color: var(--surface);
   overflow: hidden;
@@ -2135,8 +2160,8 @@
   gap: 0.25rem;
   padding: 0.25rem;
   border-radius: 0.5rem;
-  background-color: var(--bg-subtle, #f1f5f9);
-  border: 1px solid var(--border-default);
+  background-color: var(--surface);
+  border: 1px solid var(--border-control);
 }
 
 .ovb-tabs__item {
@@ -2165,10 +2190,10 @@
 }
 
 .ovb-tabs__item--active {
-  background-color: var(--bg-surface, #ffffff);
+  background-color: var(--control);
   color: var(--text-primary);
   font-weight: 600;
-  border-color: var(--border-default);
+  border-color: var(--border-control);
   box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
 }
 
@@ -2187,7 +2212,7 @@
   padding: 0.75rem 1rem;
   border-radius: 0.75rem;
   border: 1px solid var(--border-default);
-  background-color: var(--bg-surface, #ffffff);
+  background-color: var(--panel);
   display: flex;
   flex-direction: column;
   gap: 0.75rem;
@@ -2234,8 +2259,8 @@
   height: 2rem;
   padding: 0 0.625rem;
   border-radius: 0.5rem;
-  border: 1px solid var(--border-strong, var(--border-default));
-  background-color: var(--bg-surface, #ffffff);
+  border: 1px solid var(--border-control);
+  background-color: var(--control);
   color: var(--text-primary);
   font-size: 0.8125rem;
   font-weight: 500;
@@ -2255,8 +2280,8 @@
   height: 2rem;
   padding: 0 0.625rem;
   border-radius: 0.5rem;
-  border: 1px solid var(--border-default);
-  background-color: var(--bg-surface, #ffffff);
+  border: 1px solid var(--border-control);
+  background-color: var(--control);
   color: var(--text-primary);
   font-size: 0.8125rem;
   font-weight: 500;
@@ -2271,8 +2296,8 @@
 
 .app-trust-root__action-btn:hover:not(:disabled),
 .app-trust-root__toggle-btn:hover:not(:disabled) {
-  background-color: var(--bg-subtle, #f1f5f9);
-  border-color: var(--border-strong, var(--border-default));
+  background-color: var(--control-strong);
+  border-color: var(--border-control-strong);
 }
 
 .app-trust-root__action-btn:focus-visible,
@@ -2340,7 +2365,7 @@
   padding: 0.125rem 0.5rem;
   border-radius: 0.375rem;
   border: 1px solid var(--border-default);
-  background-color: var(--bg-subtle, #f1f5f9);
+  background-color: var(--control);
   font-family: var(--font-mono);
   font-size: 0.75rem;
   color: var(--text-primary);
@@ -2377,7 +2402,7 @@
   align-items: center;
   padding: 0.125rem 0.5rem;
   border-radius: 999px;
-  background-color: var(--bg-subtle, #f1f5f9);
+  background-color: var(--control);
   border: 1px solid var(--border-default);
   font-size: 0.75rem;
   font-weight: 500;
@@ -2387,7 +2412,7 @@
 .app-trust-root__error {
   margin: 0;
   font-size: 0.8125rem;
-  color: var(--error, #dc2626);
+  color: var(--danger);
 }
 
 .app-trust-root__notice {
@@ -2417,31 +2442,6 @@
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
   border-radius: 0.25rem;
-}
-
-/* ------------------------------------------- alerta de assinante não confiável */
-.ovb-warning-banner {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.875rem;
-  padding: 0.875rem 1rem;
-  border-radius: 0.625rem;
-  border: 1px solid color-mix(in srgb, var(--warning, #d97706) 40%, var(--border-default));
-  background-color: color-mix(in srgb, var(--warning, #d97706) 10%, var(--bg-surface, #ffffff));
-  color: var(--text-primary);
-}
-
-.ovb-warning-banner__body {
-  display: flex;
-  align-items: flex-start;
-  gap: 0.625rem;
-  flex: 1 1 18rem;
-}
-
-.ovb-warning-banner__action {
-  flex-shrink: 0;
 }
 
 /* =====================================================================
@@ -2592,7 +2592,7 @@
   max-width: 100%;
   padding: 0.4375rem 0.75rem 0.4375rem 2.25rem;
   border-radius: 0.5rem;
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--border-control);
   background-color: var(--surface);
   color: var(--text-primary);
   font: inherit;
@@ -2616,7 +2616,7 @@
   padding: 0.1875rem;
   border-radius: 0.5rem;
   background-color: var(--surface);
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--border-control);
   gap: 0.125rem;
 }
 
@@ -2892,7 +2892,7 @@
   justify-content: center;
   padding: 0.25rem 0.625rem;
   border-radius: 0.375rem;
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--border-control);
   background: transparent;
   color: var(--text-secondary);
   font-family: var(--font-mono);
@@ -2901,6 +2901,7 @@
   cursor: pointer;
   transition:
     background-color 150ms ease,
+    border-color 150ms ease,
     color 150ms ease;
 }
 
@@ -2911,6 +2912,7 @@
 
 .ovb-btn-sm:hover:not(:disabled) {
   background-color: var(--control-strong);
+  border-color: var(--border-control-strong);
   color: var(--text-primary);
 }
 
