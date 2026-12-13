@@ -9,6 +9,10 @@ sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
 from cathedral_mcp_server import (
     ALLOWED_DOMAINS,
+    DKES_MAX_ELEMENTS,
+    DKES_MAX_K,
+    DKES_MAX_T,
+    DKES_MAX_VEC_LEN,
     ETA_PLASTICITY,
     LAMBDA_THESIS,
     NTT_SPEEDUP,
@@ -323,3 +327,51 @@ def test_domain_allowlist_rejects_unknown_and_non_string_domains(mcp_server, inv
     assert probe_res["isError"]
     probe = json.loads(probe_res["content"][0]["text"])
     assert "error" in probe
+
+
+def test_dkes_gram_compute_schema_declares_bounds(mcp_server):
+    schema = mcp_server.tools["dkes_gram_compute"]["inputSchema"]
+    props = schema["properties"]
+    assert props["input_vector"]["minItems"] == 1
+    assert props["input_vector"]["maxItems"] == DKES_MAX_VEC_LEN
+    assert props["T"]["minimum"] == 1
+    assert props["T"]["maximum"] == DKES_MAX_T
+    assert props["K"]["minimum"] == 1
+    assert props["K"]["maximum"] == DKES_MAX_K
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        {"input_vector": [1.0], "T": 100000, "K": 100000},
+        {"input_vector": [1.0], "T": DKES_MAX_T + 1, "K": 1},
+        {"input_vector": [1.0], "T": 1, "K": DKES_MAX_K + 1},
+        {"input_vector": [1.0] * 5, "T": DKES_MAX_T, "K": DKES_MAX_K},
+        {"input_vector": [1.0], "T": 0, "K": 4},
+        {"input_vector": [1.0], "T": -1, "K": 4},
+        {"input_vector": [1.0], "T": 4, "K": 0},
+        {"input_vector": [1.0], "T": 4, "K": -2},
+        {"input_vector": [1.0], "T": True, "K": 4},
+        {"input_vector": [1.0], "T": 4, "K": False},
+        {"input_vector": [1.0], "T": 4.5, "K": 2},
+        {"input_vector": [1.0], "T": "4", "K": 2},
+        {"input_vector": [1.0], "T": None, "K": 2},
+        {"input_vector": [], "T": 4, "K": 2},
+        {"input_vector": [0.0] * (DKES_MAX_VEC_LEN + 1), "T": 1, "K": 1},
+        {"input_vector": "not-a-list", "T": 4, "K": 2},
+        {"input_vector": {"a": 1}, "T": 4, "K": 2},
+        {"input_vector": 123, "T": 4, "K": 2},
+        {"input_vector": None, "T": 4, "K": 2},
+        {"input_vector": [True, 1.0], "T": 4, "K": 2},
+        {"input_vector": [1.0, "2.0"], "T": 4, "K": 2},
+        {"input_vector": [float("nan")], "T": 4, "K": 2},
+        {"input_vector": [float("inf")], "T": 4, "K": 2},
+    ],
+)
+def test_dkes_gram_compute_rejects_invalid_and_oversized_inputs(mcp_server, arguments):
+    assert DKES_MAX_T * DKES_MAX_K * 5 > DKES_MAX_ELEMENTS
+    res = mcp_server.handle_tools_call("dkes_gram_compute", arguments)
+    assert res["isError"] is True
+    content = json.loads(res["content"][0]["text"])
+    assert "error" in content
+    assert "trajectories_shape" not in content
