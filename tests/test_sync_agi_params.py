@@ -200,3 +200,15 @@ def test_rejects_regime_perturbation_tolerance_below_base(tmp_path: Path) -> Non
     with pytest.raises(ValueError, match="sharp_warmup_perturbation_tolerance"):
         sync_agi_params.load_manifest(bad_manifest)
 
+
+def test_kernel_params_uses_single_strict_renderer(tmp_path: Path) -> None:
+    assert not hasattr(sync_agi_params, "render_lean_kernel_module")
+
+    ws = _seed_workspace(tmp_path)
+    assert sync_agi_params.main(["--generate", "--root", str(ws)]) == 0
+
+    kernel_text = (ws / sync_agi_params.LEAN_KERNEL_MODULE_REL).read_text(encoding="utf-8")
+    assert "def CONTRACTION_FACTOR_NAT : Nat := 900000" in kernel_text
+    assert "def MAX_SAFETY_DROP_NAT : Nat := 50000" in kernel_text
+    assert "def MAX_UTILITY_DROP_NAT : Nat := 50000" in kernel_text
+    assert sync_agi_params.main(["--check", "--root", str(ws)]) == 0
