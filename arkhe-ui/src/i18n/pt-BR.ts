@@ -442,7 +442,6 @@ export const PT_BR: MessageCatalog = {
       receiptsUnit: 'recibos',
       reverifyButton: 'Reverificar pacote',
       loadAnotherButton: 'Carregar outro .ovb',
-      cancelButton: 'Cancelar',
       dismissErrorAriaLabel: 'Fechar alerta',
       recoveryModal: {
         closeAriaLabel: 'Fechar modal de recuperação',
@@ -656,6 +655,71 @@ export const PT_BR: MessageCatalog = {
       rawJsonDescription:
         'Relatório canônico em snake_case equivalente à saída JSON da linha de comando local.',
       noReportPlaceholder: 'Aguardando relatório de verificação local…',
+      batch: {
+        dropzoneTitle: 'Solte um ou mais pacotes .ovb aqui ou selecione vários arquivos',
+        dropzoneSubtitle:
+          'Suporta verificação em lote de arquivos CBOR/ZIP assinados totalmente em memória',
+        reverifyAllButton: 'Reverificar todos',
+        addFilesButton: 'Adicionar arquivos .ovb',
+        historyTitle: 'Histórico de Verificação da Sessão',
+        historyTableAriaLabel: 'Histórico de verificação da sessão',
+        summaryCounts: (total: number, passed: number, failed: number, pending: number) => {
+          const bundleLabel = total === 1 ? '1 pacote' : `${total} pacotes`;
+          const parts = [bundleLabel, `${passed} verificados`, `${failed} com falha`];
+          if (pending > 0) {
+            parts.push(`${pending} pendentes`);
+          }
+          return parts.join(' · ');
+        },
+        progressLabel: (completed: number, total: number) =>
+          `Verificando ${completed} de ${total} pacotes localmente…`,
+        cancelQueueButton: 'Cancelar fila',
+        clearHistoryButton: 'Limpar histórico',
+        exportJsonButton: 'Exportar JSON',
+        exportCsvButton: 'Exportar CSV',
+        staleNotice:
+          'A raiz de confiança ativa foi alterada. Os resultados anteriores estão desatualizados — reverifique todos os pacotes para avaliá-los com a raiz de confiança atual.',
+        staleBadge: 'Desatualizado',
+        emptyHistory:
+          'Nenhum pacote .ovb nesta sessão ainda. Arraste ou adicione arquivos acima para verificar.',
+        colBundle: 'Pacote',
+        colSize: 'Tamanho',
+        colReceipts: 'Recibos',
+        colVerdict: 'Veredito',
+        colPhases: 'Fases',
+        colActions: 'Ações',
+        statusQueued: 'Na fila',
+        statusVerifying: 'Verificando…',
+        statusVerified: 'Verificado',
+        statusFailed: 'Adulteração detectada',
+        statusUntrustedSigner: 'Signatário não confiável',
+        statusError: 'Arquivo inválido',
+        statusCancelled: 'Cancelado',
+        actionInspect: 'Inspecionar',
+        actionReverify: 'Reverificar',
+        actionRemove: 'Remover',
+        inspectAriaLabel: (name: string) => `Inspecionar ${name}`,
+        reverifyAriaLabel: (name: string) => `Reverificar ${name}`,
+        removeAriaLabel: (name: string) => `Remover ${name} do histórico da sessão`,
+        evictedBytesHint:
+          'Os bytes brutos do pacote foram liberados para respeitar o limite de memória do navegador. Envie este arquivo novamente para reverificar.',
+        announceBatchStart: (count: number) =>
+          count === 1
+            ? 'Iniciada a verificação de 1 pacote.'
+            : `Iniciada a verificação em lote de ${count} pacotes.`,
+        announceItemComplete: (index: number, total: number, name: string, verdict: string) =>
+          `Verificado ${index} de ${total}: ${name} — ${verdict}.`,
+        announceBatchComplete: (total: number, passed: number, failed: number) =>
+          `Verificação em lote concluída: ${passed} verificados, ${failed} com falha de ${total} pacotes.`,
+        announceQueueCancelled: (cancelledCount: number) =>
+          cancelledCount === 1
+            ? '1 pacote restante na fila foi cancelado.'
+            : `${cancelledCount} pacotes restantes na fila foram cancelados.`,
+        announceHistoryCleared: 'Histórico de verificação da sessão limpo.',
+        announceExportedJson: (filename: string) =>
+          `Relatório JSON em lote exportado como ${filename}.`,
+        announceExportedCsv: (filename: string) => `Resumo CSV em lote exportado como ${filename}.`,
+      },
     },
     ggufWorkbench: {
       sidebarTitle: 'Modelos da sessão',
