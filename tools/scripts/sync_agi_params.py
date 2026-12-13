@@ -15,7 +15,6 @@ Usage (from repository root):
 from __future__ import annotations
 
 import argparse
-import difflib
 import json
 import re
 import sys
@@ -645,6 +644,9 @@ def render_python_module(params: dict[str, Decimal]) -> str:
     small_ensemble_explore_perturbation_tolerance_e6 = _to_scaled_e6(
         params["small_ensemble_explore_perturbation_tolerance"]
     )
+    kernel_contraction_factor_e6 = _to_scaled_e6(params["kernel_contraction_factor"])
+    kernel_max_safety_drop_e6 = _to_scaled_e6(params["kernel_max_safety_drop"])
+    kernel_max_utility_drop_e6 = _to_scaled_e6(params["kernel_max_utility_drop"])
     max_spectral_norm_e6 = _to_scaled_e6(params["max_spectral_norm"])
     max_lipschitz_bound_e6 = _to_scaled_e6(params["max_lipschitz_bound"])
     max_ibp_radius_e6 = _to_scaled_e6(params["max_ibp_radius"])
@@ -702,6 +704,9 @@ def render_python_module(params: dict[str, Decimal]) -> str:
         f"PERTURBATION_TOLERANCE_E6: int = {perturbation_tolerance_e6}\n"
         f"SHARP_WARMUP_PERTURBATION_TOLERANCE_E6: int = {sharp_warmup_perturbation_tolerance_e6}\n"
         f"SMALL_ENSEMBLE_EXPLORE_PERTURBATION_TOLERANCE_E6: int = {small_ensemble_explore_perturbation_tolerance_e6}\n"
+        f"KERNEL_CONTRACTION_FACTOR_E6: int = {kernel_contraction_factor_e6}\n"
+        f"KERNEL_MAX_SAFETY_DROP_E6: int = {kernel_max_safety_drop_e6}\n"
+        f"KERNEL_MAX_UTILITY_DROP_E6: int = {kernel_max_utility_drop_e6}\n"
         f"MAX_SPECTRAL_NORM_E6: int = {max_spectral_norm_e6}\n"
         f"MAX_LIPSCHITZ_BOUND_E6: int = {max_lipschitz_bound_e6}\n"
         f"MAX_IBP_RADIUS_E6: int = {max_ibp_radius_e6}\n"
@@ -838,87 +843,12 @@ def render_rust_module(params: dict[str, Decimal]) -> str:
     )
 
 
-def check_target(path: Path, expected: str, root: Path) -> list[str]:
-    """Return error messages if ``path`` is missing or differs from ``expected``."""
-    rel = path.relative_to(root).as_posix()
-    if not path.exists():
-        return [f"Arquivo gerado ausente: {rel} (execute sync_agi_params.py --generate)"]
-
-    actual = path.read_text(encoding="utf-8")
-    if actual == expected:
-        return []
-
-    diff = "".join(
-        difflib.unified_diff(
-            actual.splitlines(keepends=True),
-            expected.splitlines(keepends=True),
-            fromfile=f"a/{rel}",
-            tofile=f"b/{rel} (esperado de agi_params.json)",
-        )
-    )
-    return [
-        f"Desvio detectado em {rel} em relação a agi_params.json:\n{diff}"
-        "Execute: python3 tools/scripts/sync_agi_params.py --generate"
-    ]
-
-
-def check_wiring(root: Path) -> list[str]:
-    """Verify that Lean, Python, and Rust consumers import the generated AGI parameters."""
-    errors: list[str] = []
-
-    lean_agi = root / LEAN_AGI_REL
-    if not lean_agi.exists():
-        errors.append(f"Arquivo Lean ausente: {LEAN_AGI_REL.as_posix()}")
-    elif not LEAN_IMPORT_RE.search(lean_agi.read_text(encoding="utf-8")):
-        errors.append(f"{LEAN_AGI_REL.as_posix()} deve importar `import AGIParams`.")
-
-    lean_agi_kernel = root / LEAN_AGI_KERNEL_REL
-    if not lean_agi_kernel.exists():
-        errors.append(f"Arquivo Lean ausente: {LEAN_AGI_KERNEL_REL.as_posix()}")
-    elif not LEAN_KERNEL_IMPORT_RE.search(lean_agi_kernel.read_text(encoding="utf-8")):
-        errors.append(f"{LEAN_AGI_KERNEL_REL.as_posix()} deve importar `import AGIKernelParams`.")
-
-    lakefile = root / LEAN_LAKEFILE_REL
-    if not lakefile.exists():
-        errors.append(f"Lakefile ausente: {LEAN_LAKEFILE_REL.as_posix()}")
-    else:
-        lakefile_text = lakefile.read_text(encoding="utf-8")
-        if not LAKEFILE_LIB_RE.search(lakefile_text):
-            errors.append(
-                f'{LEAN_LAKEFILE_REL.as_posix()} deve declarar `[[lean_lib]] name = "AGIParams"`.'
-            )
-        if not LAKEFILE_KERNEL_LIB_RE.search(lakefile_text):
-            errors.append(
-                f'{LEAN_LAKEFILE_REL.as_posix()} deve declarar `[[lean_lib]] name = "AGIKernelParams"`.'
-            )
-
-    py_validator = root / PYTHON_VALIDATOR_REL
-    if not py_validator.exists():
-        errors.append(f"Validador Python ausente: {PYTHON_VALIDATOR_REL.as_posix()}")
-    elif not PYTHON_IMPORT_RE.search(py_validator.read_text(encoding="utf-8")):
-        errors.append(f"{PYTHON_VALIDATOR_REL.as_posix()} deve importar `agi_params`.")
-
-    rust_lib = root / RUST_LIB_REL
-    if not rust_lib.exists():
-        errors.append(f"Arquivo Rust ausente: {RUST_LIB_REL.as_posix()}")
-    elif not RUST_MOD_RE.search(rust_lib.read_text(encoding="utf-8")):
-        errors.append(f"{RUST_LIB_REL.as_posix()} deve declarar `pub mod agi_params;`.")
-
-    for rust_consumer_rel in (RUST_VERIFIER_REL, RUST_ROLLBACK_REL):
-        rust_consumer = root / rust_consumer_rel
-        if not rust_consumer.exists():
-            errors.append(f"Arquivo Rust ausente: {rust_consumer_rel.as_posix()}")
-        elif not RUST_USE_RE.search(rust_consumer.read_text(encoding="utf-8")):
-            errors.append(
-                f"{rust_consumer_rel.as_posix()} deve referenciar constantes de `agi_params::`."
-            )
-
-    return errors
-
-
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Gera ou valida módulos Lean, Python e Rust a partir de agi_params.json."
+        description=(
+            "Wrapper fino que delega geração e validação de parâmetros AGI "
+            "para sync_params.py --scope agi."
+        )
     )
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument(
@@ -926,14 +856,14 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help=(
             "Gera lean-llm-agi/AGIParams.lean, lean-llm-agi/AGIKernelParams.lean, "
-            "arkhe-rsi-jax/agi_params.py e "
+            "lean-llm-agi/agi_validators.h, arkhe-rsi-jax/agi_params.py e "
             "safe-core-monorepo/crates/arkhe-rsi/src/agi_params.rs a partir de agi_params.json."
         ),
     )
     mode.add_argument(
         "--check",
         action="store_true",
-        help="Valida que os arquivos gerados e os imports coincidem com agi_params.json.",
+        help="Valida que os arquivos gerados, imports e hashes coincidem com agi_params.json.",
     )
     parser.add_argument(
         "--root",
@@ -942,60 +872,18 @@ def main(argv: list[str] | None = None) -> int:
         help="Diretório raiz do repositório (padrão: raiz detectada automaticamente).",
     )
     args = parser.parse_args(argv)
-    root = args.root.resolve()
 
-    try:
-        params = load_manifest(root / MANIFEST_REL)
-    except (ValueError, json.JSONDecodeError) as exc:
-        print(f"::error::{exc}", file=sys.stderr)
-        return 1
+    scripts_dir = str(Path(__file__).resolve().parent)
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    import sync_params
 
-    targets = [
-        (root / LEAN_MODULE_REL, LEAN_MODULE_REL, render_lean_module(params)),
-        (root / LEAN_KERNEL_MODULE_REL, LEAN_KERNEL_MODULE_REL, render_lean_kernel_module(params)),
-        (root / PYTHON_MODULE_REL, PYTHON_MODULE_REL, render_python_module(params)),
-        (root / RUST_MODULE_REL, RUST_MODULE_REL, render_rust_module(params)),
-    ]
-
+    forwarded = ["--scope", "agi", "--root", str(args.root)]
     if args.check:
-        errors: list[str] = []
-        for target_path, _, expected in targets:
-            errors.extend(check_target(target_path, expected, root))
-        errors.extend(check_wiring(root))
-        if (root / C_HEADER_REL).exists() or (root / "lean-llm-agi/build-manifest.json").exists():
-            errors.extend(check_target(root / C_HEADER_REL, render_c_header(params), root))
-        if (root / "lean-llm-agi/build-manifest.json").exists():
-            import sync_params
-
-            errors.extend(sync_params.check_wiring(root, scope="agi"))
-            errors.extend(sync_params.check_build_manifest_hashes(root))
-        if errors:
-            for err in errors:
-                print(f"::error::{err}", file=sys.stderr)
-            return 1
-        print(
-            "ok: lean-llm-agi/AGIParams.lean, lean-llm-agi/AGIKernelParams.lean, "
-            "lean-llm-agi/agi_validators.h, arkhe-rsi-jax/agi_params.py e "
-            "safe-core-monorepo/crates/arkhe-rsi/src/agi_params.rs estão sincronizados com "
-            "agi_params.json."
-        )
-        return 0
-
-    for target_path, rel_path, content in targets:
-        target_path.parent.mkdir(parents=True, exist_ok=True)
-        target_path.write_text(content, encoding="utf-8")
-        print(f"Gerado: {rel_path.as_posix()}")
-    if (root / C_HEADER_REL).exists() or (root / "lean-llm-agi/build-manifest.json").exists():
-        c_header_path = root / C_HEADER_REL
-        c_header_path.parent.mkdir(parents=True, exist_ok=True)
-        c_header_path.write_text(render_c_header(params), encoding="utf-8")
-        print(f"Gerado: {C_HEADER_REL.as_posix()}")
-    if (root / "lean-llm-agi/build-manifest.json").exists():
-        import sync_params
-
-        if sync_params.update_build_manifest_hashes(root):
-            print(f"Atualizado: {sync_params.BUILD_MANIFEST_REL.as_posix()}")
-    return 0
+        forwarded.append("--check")
+    else:
+        forwarded.append("--generate")
+    return sync_params.main(forwarded)
 
 
 if __name__ == "__main__":
