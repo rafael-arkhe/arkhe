@@ -6,7 +6,7 @@
 //! auditoria externo (`EvidentialClient`) e nunca devem ser persistidas na
 //! memória do agente.
 
-use crate::types::{Artifact, SessionTrajectory, Turn};
+use crate::types::{Artifact, SessionTrajectory, Turn, ValidationOutcome};
 use arkhe_inference::{ChatMessage, InferenceEngine, InferenceRequest, SamplingParams};
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
@@ -144,11 +144,7 @@ impl SanitizedTrajectory {
 
 fn sanitize_turn(turn: &Turn, max_turn_chars: usize) -> SanitizedTurn {
     let content: String = turn.content.chars().take(max_turn_chars).collect();
-    let has_validation_telemetry = turn
-        .validation
-        .as_deref()
-        .map(|v| !v.trim().is_empty())
-        .unwrap_or(false);
+    let has_validation_telemetry = matches!(turn.validation, Some(ValidationOutcome::Verified));
     SanitizedTurn {
         id: turn.id.clone(),
         role: turn.role.to_string(),
