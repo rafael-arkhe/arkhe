@@ -1,7 +1,11 @@
 import { cva, type VariantProps } from 'class-variance-authority';
+import { AlertCircle, AlertTriangle } from 'lucide-react';
 import type * as React from 'react';
 
 import { cn } from '../../lib/cn';
+import styles from './AlertBanner.module.css';
+
+export type AlertBannerVariant = 'warning' | 'error';
 
 export const alertBannerVariants = cva(
   ['flex flex-wrap items-center justify-between gap-3 rounded-lg border px-4 py-3 text-sm'],
@@ -28,43 +32,77 @@ export const alertBannerVariants = cva(
 export interface AlertBannerProps
   extends Omit<React.ComponentPropsWithRef<'div'>, 'title'>,
     VariantProps<typeof alertBannerVariants> {
-  /** Optional leading decorative icon (pass `aria-hidden="true"` on the icon). */
-  icon?: React.ReactNode;
-  /** Optional bold heading rendered above the banner message. */
+  /** Variante semântica do banner (`warning` para aviso/parcial, `error` para erro). */
+  variant?: AlertBannerVariant;
+  /** Título opcional exibido em destaque acima da descrição. */
   title?: React.ReactNode;
-  /** Optional trailing action button or control. */
+  /** Descrição ou mensagem principal do alerta. */
+  description?: React.ReactNode;
+  /** Ícone opcional para substituir o ícone padrão da variante (use `aria-hidden="true"`). */
+  icon?: React.ReactNode;
+  /** Slot de ação alinhado à direita (por exemplo, botão de gerenciamento). */
   action?: React.ReactNode;
 }
 
 /**
- * Shared accessible alert/status banner backed by opaque semantic status tokens.
+ * Banner de alerta reutilizável estilizado exclusivamente com tokens semânticos
+ * da Camada 2 (`--status-partial-*`, `--warning`, `--status-error-*`, `--danger`).
  */
 export function AlertBanner({
-  className,
+  variant,
   tone,
-  icon,
   title,
+  description,
+  icon,
   action,
-  role = 'status',
+  role,
+  className,
   children,
   ...props
 }: AlertBannerProps) {
+  const useScopedModule = variant !== undefined && tone === undefined;
+  const resolvedTone = tone ?? variant ?? 'warning';
+  const resolvedRole = role ?? (resolvedTone === 'error' ? 'alert' : 'status');
+  const resolvedIcon =
+    icon !== undefined ? (
+      icon
+    ) : useScopedModule ? (
+      variant === 'error' ? (
+        <AlertCircle size={18} strokeWidth={1.75} aria-hidden="true" />
+      ) : (
+        <AlertTriangle size={18} strokeWidth={1.75} aria-hidden="true" />
+      )
+    ) : null;
+
   return (
     <div
       data-slot="alert-banner"
-      data-tone={tone ?? 'warning'}
-      role={role}
-      className={cn(alertBannerVariants({ tone }), className)}
+      data-tone={resolvedTone}
+      data-variant={variant ?? resolvedTone}
+      role={resolvedRole}
+      className={cn(
+        useScopedModule
+          ? [styles.banner, variant === 'error' ? styles.error : styles.warning]
+          : alertBannerVariants({ tone: resolvedTone }),
+        className,
+      )}
       {...props}
     >
-      <div className="flex min-w-0 flex-1 items-start gap-2.5">
-        {icon && <span className="mt-0.5 shrink-0">{icon}</span>}
-        <div className="flex min-w-0 flex-col gap-1">
-          {title && <strong className="font-semibold">{title}</strong>}
+      <div className={useScopedModule ? styles.content : 'flex min-w-0 flex-1 items-start gap-2.5'}>
+        {resolvedIcon && (
+          <span className={useScopedModule ? styles.icon : 'mt-0.5 shrink-0'}>{resolvedIcon}</span>
+        )}
+        <div className={useScopedModule ? styles.body : 'flex min-w-0 flex-col gap-1'}>
+          {title && (
+            <strong className={useScopedModule ? styles.title : 'font-semibold'}>{title}</strong>
+          )}
+          {description && (
+            <p className={useScopedModule ? styles.description : 'm-0'}>{description}</p>
+          )}
           {children}
         </div>
       </div>
-      {action && <div className="shrink-0">{action}</div>}
+      {action && <div className={useScopedModule ? styles.action : 'shrink-0'}>{action}</div>}
     </div>
   );
 }
