@@ -217,18 +217,12 @@ export function mapOvbError(
   const lower = rawDetail.toLowerCase();
   const workerCode = getWorkerErrorCode(error);
 
-  const isAbortError = error instanceof Error && error.name === 'AbortError';
   if (
     workerCode === 'worker-aborted' ||
-    isAbortError ||
+    (error instanceof Error && error.name === 'AbortError') ||
     lower.includes('[err_worker_aborted]') ||
     lower.includes('aborterror') ||
-    lower.includes('verificação cancelada') ||
     lower.includes('cancelada') ||
-    lower.includes('verification cancelled') ||
-    lower.includes('verification canceled') ||
-    lower.includes('cancelled by the user') ||
-    lower.includes('canceled by the user') ||
     lower.includes('cancelled') ||
     lower.includes('canceled') ||
     lower.includes('aborted')
@@ -244,8 +238,8 @@ export function mapOvbError(
   if (
     workerCode === 'worker-timeout' ||
     lower.includes('[err_worker_timeout]') ||
-    lower.includes('timed out') ||
     lower.includes('timeout') ||
+    lower.includes('timed out') ||
     lower.includes('time limit') ||
     lower.includes('tempo limite') ||
     lower.includes('tempo esgotado')
@@ -269,6 +263,8 @@ export function mapOvbError(
     lower.includes('crashed') ||
     lower.includes('wasm') ||
     lower.includes('webassembly') ||
+    lower.includes('sigsegv') ||
+    lower.includes('crashed') ||
     lower.includes('unreachable') ||
     lower.includes('out of memory') ||
     lower.includes('messageerror') ||

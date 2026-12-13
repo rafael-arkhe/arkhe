@@ -1,0 +1,181 @@
+//! Testes automatizados da configuração de empacotamento Android (`.apk`) e
+//! Windows (`.msi` via WiX / `.exe` via NSIS) em `arkhe-ui/src-tauri/`.
+
+use std::path::Path;
+
+fn manifest_dir() -> &'static Path {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+}
+
+fn read_json(relative: &str) -> serde_json::Value {
+    let full = manifest_dir().join(relative);
+    let raw = std::fs::read_to_string(&full)
+        .unwrap_or_else(|err| panic!("falha ao ler {}: {err}", full.display()));
+    serde_json::from_str(&raw)
+        .unwrap_or_else(|err| panic!("JSON inválido em {}: {err}", full.display()))
+}
+
+#[test]
+fn tauri_conf_declara_windows_wix_e_nsis_validos() {
+    let doc = read_json("tauri.conf.json");
+    let bundle = &doc["bundle"];
+
+    assert_eq!(bundle["active"].as_bool(), Some(true));
+
+    let targets: Vec<&str> = bundle["targets"]
+        .as_array()
+        .expect("bundle.targets deve ser uma lista explícita")
+        .iter()
+        .map(|v| v.as_str().expect("alvo de bundle deve ser string"))
+        .collect();
+    assert!(targets.contains(&"msi"), "bundle.targets deve conter msi");
+    assert!(targets.contains(&"nsis"), "bundle.targets deve conter nsis");
+    assert!(
+        targets.contains(&"deb") && targets.contains(&"appimage"),
+        "bundle.targets deve preservar alvos Linux"
+    );
+    assert!(
+        targets.contains(&"app") && targets.contains(&"dmg"),
+        "bundle.targets deve preservar alvos macOS"
+    );
+
+    let windows = &bundle["windows"];
+    assert_eq!(
+        windows["webviewInstallMode"]["type"].as_str(),
+        Some("downloadBootstrapper")
+    );
+    assert_eq!(
+        windows["webviewInstallMode"]["silent"].as_bool(),
+        Some(true)
+    );
+
+    let wix = &windows["wix"];
+    let wix_languages: Vec<&str> = match &wix["language"] {
+        serde_json::Value::String(lang) => vec![lang.as_str()],
+        serde_json::Value::Array(langs) => langs
+            .iter()
+            .map(|v| v.as_str().expect("idioma WiX deve ser string"))
+            .collect(),
+        other => panic!("bundle.windows.wix.language inesperado: {other}"),
+    };
+    assert!(
+        wix_languages.contains(&"pt-BR"),
+        "WiX deve incluir o idioma pt-BR"
+    );
+    assert!(
+        wix["upgradeCode"]
+            .as_str()
+            .is_some_and(|code| code.len() == 36 && code.contains('-')),
+        "WiX deve declarar um upgradeCode UUID válido"
+    );
+
+    let nsis = &windows["nsis"];
+    assert!(
+        matches!(nsis["installMode"].as_str(), Some("currentUser" | "both")),
+        "NSIS installMode deve ser currentUser ou both"
+    );
+    let nsis_languages: Vec<&str> = nsis["languages"]
+        .as_array()
+        .expect("bundle.windows.nsis.languages deve ser lista")
+        .iter()
+        .map(|v| v.as_str().expect("idioma NSIS deve ser string"))
+        .collect();
+    assert!(
+        nsis_languages.contains(&"PortugueseBR"),
+        "NSIS deve incluir PortugueseBR"
+    );
+    assert!(
+        nsis_languages.contains(&"English"),
+        "NSIS deve incluir English"
+    );
+    let installer_icon = nsis["installerIcon"]
+        .as_str()
+        .expect("NSIS deve definir installerIcon");
+    assert!(
+        manifest_dir().join(installer_icon).is_file(),
+        "ícone NSIS ausente no disco: {installer_icon}"
+    );
+}
+
+#[test]
+fn tauri_conf_declara_android_e_icones_existem_no_disco() {
+    let doc = read_json("tauri.conf.json");
+    let bundle = &doc["bundle"];
+
+    let android = &bundle["android"];
+    let min_sdk = android["minSdkVersion"]
+        .as_u64()
+        .expect("bundle.android.minSdkVersion deve ser inteiro");
+    assert!(
+        min_sdk >= 24,
+        "Tauri v2 Android requer minSdkVersion >= 24 (atual: {min_sdk})"
+    );
+    assert!(
+        android["versionCode"]
+            .as_u64()
+            .is_some_and(|code| (1..=2_100_000_000).contains(&code)),
+        "bundle.android.versionCode deve estar na faixa válida do Android"
+    );
+
+    let icons = bundle["icon"]
+        .as_array()
+        .expect("bundle.icon deve ser uma lista");
+    assert!(!icons.is_empty(), "bundle.icon não pode estar vazio");
+    for icon in icons {
+        let rel = icon.as_str().expect("caminho de ícone deve ser string");
+        assert!(
+            manifest_dir().join(rel).is_file(),
+            "ícone declarado ausente no disco: {rel}"
+        );
+    }
+
+    assert!(
+        manifest_dir().join("icons/android").is_dir(),
+        "diretório icons/android deve existir"
+    );
+    assert!(
+        manifest_dir().join("android/proguard-rules.pro").is_file(),
+        "android/proguard-rules.pro deve existir"
+    );
+    assert!(
+        manifest_dir()
+            .join("android/keystore.properties.example")
+            .is_file(),
+        "android/keystore.properties.example deve existir"
+    );
+}
+
+#[test]
+fn capabilities_separam_permissoes_comuns_e_exclusivas_de_desktop() {
+    let default_cap = read_json("capabilities/default.json");
+    let default_perms: Vec<&str> = default_cap["permissions"]
+        .as_array()
+        .expect("capabilities/default.json permissions deve ser lista")
+        .iter()
+        .map(|v| v.as_str().expect("permissão deve ser string"))
+        .collect();
+    assert!(default_perms.contains(&"core:default"));
+    assert!(default_perms.contains(&"dialog:allow-open"));
+    assert!(
+        !default_perms.contains(&"hashtree-updater:default"),
+        "hashtree-updater deve ficar isolado em capabilities/desktop.json para não quebrar Android"
+    );
+
+    let desktop_cap = read_json("capabilities/desktop.json");
+    let desktop_platforms: Vec<&str> = desktop_cap["platforms"]
+        .as_array()
+        .expect("capabilities/desktop.json platforms deve ser lista")
+        .iter()
+        .map(|v| v.as_str().expect("plataforma deve ser string"))
+        .collect();
+    assert_eq!(desktop_platforms, vec!["linux", "macOS", "windows"]);
+
+    let desktop_perms: Vec<&str> = desktop_cap["permissions"]
+        .as_array()
+        .expect("capabilities/desktop.json permissions deve ser lista")
+        .iter()
+        .map(|v| v.as_str().expect("permissão deve ser string"))
+        .collect();
+    assert!(desktop_perms.contains(&"hashtree-updater:default"));
+    assert!(desktop_perms.contains(&"process:allow-restart"));
+}
