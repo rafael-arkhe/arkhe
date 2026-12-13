@@ -42,6 +42,7 @@ import { useOptionalTrustRoots } from '../TrustRootProvider';
 import { TrustRootSelector } from '../TrustRootSelector';
 import type { OvbVerificationReport, VerifyApi } from '../verify-adapter';
 import { DEFAULT_EPHEMERAL_TIMEOUT_MS } from '../verify-protocol';
+import { defaultWorkerPoolConcurrency } from '../verify-worker-pool';
 import type { WasmState } from './shared-ui';
 
 const MAX_UPLOAD_BYTES = 32 * 1024 * 1024;
@@ -265,8 +266,6 @@ export function OvbVerifierPanel({
         announce(message, 'polite');
       } else if (onAnnounceResultRef.current) {
         onAnnounceResultRef.current(message);
-      } else if (hasLiveAnnouncer) {
-        announce(message, 'polite');
       }
     },
     [announce, hasLiveAnnouncer],
