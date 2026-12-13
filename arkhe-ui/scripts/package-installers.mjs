@@ -246,7 +246,7 @@ export function verifyManifestDir(targetDir, requireExtensions = []) {
   }
 
   for (const line of sumsLines) {
-    const match = /^([0-9a-f]{64})  (.+)$/.exec(line);
+    const match = /^([0-9a-f]{64}) {2}(.+)$/.exec(line);
     if (!match) {
       throw new Error(`Linha inválida em SHA256SUMS: ${line}`);
     }

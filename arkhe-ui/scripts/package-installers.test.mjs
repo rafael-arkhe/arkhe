@@ -4,11 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import {
-  collectAndManifest,
-  sha256FileHex,
-  verifyManifestDir,
-} from './package-installers.mjs';
+import { collectAndManifest, sha256FileHex, verifyManifestDir } from './package-installers.mjs';
 
 const SCRIPT_DIR = import.meta.dirname;
 const UI_ROOT = path.resolve(SCRIPT_DIR, '..');
