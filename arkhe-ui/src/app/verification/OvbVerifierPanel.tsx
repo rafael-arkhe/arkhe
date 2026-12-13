@@ -44,6 +44,7 @@ import { useOptionalTrustRoots } from '../TrustRootProvider';
 import { TrustRootSelector } from '../TrustRootSelector';
 import type { OvbVerificationReport, VerifyApi } from '../verify-adapter';
 import { DEFAULT_EPHEMERAL_TIMEOUT_MS } from '../verify-protocol';
+import { defaultWorkerPoolConcurrency } from '../verify-worker-pool';
 import type { WasmState } from './shared-ui';
 
 const MAX_UPLOAD_BYTES = 32 * 1024 * 1024;
@@ -267,8 +268,6 @@ export function OvbVerifierPanel({
         announce(message, 'polite');
       } else if (onAnnounceResultRef.current) {
         onAnnounceResultRef.current(message);
-      } else if (hasLiveAnnouncer) {
-        announce(message, 'polite');
       }
     },
     [announce, hasLiveAnnouncer],
@@ -1606,12 +1605,12 @@ export function OvbVerifierPanel({
           </div>
         )}
 
-        {mappedOvbError !== null && (
+        {ovbError !== null && (
           <div
             className="ovb-error-banner"
             role="alert"
             data-testid="ovb-error-banner"
-            data-error-category={mappedOvbError.category}
+            data-error-category={ovbError.category}
           >
             <div className="ovb-error-banner__header">
               <div className="ovb-error-banner__copy">
@@ -1622,8 +1621,8 @@ export function OvbVerifierPanel({
                   aria-hidden="true"
                 />
                 <div className="ovb-error-banner__text">
-                  <strong className="ovb-error-banner__summary">{mappedOvbError.summary}</strong>
-                  <p className="ovb-error-banner__hint">{mappedOvbError.hint}</p>
+                  <strong className="ovb-error-banner__summary">{ovbError.summary}</strong>
+                  <p className="ovb-error-banner__hint">{ovbError.hint}</p>
                 </div>
               </div>
               <div className="ovb-error-banner__actions">
@@ -1640,19 +1639,18 @@ export function OvbVerifierPanel({
                   </button>
                 )}
                 <button
-                  key={filterKey}
                   type="button"
                   className="ovb-error-banner__dismiss"
                   data-testid="btn-dismiss-ovb-error"
                   aria-label={catalog.app.ovb.dismissErrorAriaLabel}
-                  onClick={() => setOvbErrorRaw(null)}
+                  onClick={() => setOvbError(null)}
                 >
                   <X size={15} strokeWidth={2} aria-hidden="true" />
                 </button>
               </div>
             </div>
             <TechnicalDetails
-              detail={mappedOvbError.rawDetail}
+              detail={ovbError.rawDetail}
               ariaLabel={catalog.app.ovb.errorDetailsAriaLabel}
             />
           </div>
