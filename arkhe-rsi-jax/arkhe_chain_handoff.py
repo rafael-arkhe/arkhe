@@ -12,6 +12,7 @@ Todos os digests utilizam BLAKE3 (64 caracteres hexadecimais minúsculos), e o
 from __future__ import annotations
 
 import json
+import math
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -27,6 +28,7 @@ DEFAULT_UNCERTAINTY_NOTE = "proposal only; requires containment review and shado
 LEARNING_PROPOSAL_DOMAIN = b"AKG:LEARNING:PROPOSAL:v0\0"
 CHECKPOINT_DIGEST_DOMAIN = b"AKG:LEARNING:CHECKPOINT:v0\0"
 ROLLBACK_CHECKPOINT_DOMAIN = b"AKG:LEARNING:ROLLBACK:v0\0"
+EWC_METADATA_DOMAIN = b"AKG:LEARNING:EWC_METADATA:v0\0"
 
 REQUIRED_WORKER_RECORD_FIELDS = (
     "module_id",
@@ -143,6 +145,49 @@ def compute_learning_proposal_digest(
     return blake3_domain_hex(LEARNING_PROPOSAL_DOMAIN, payload)
 
 
+def validate_ewc_metadata(ewc_metadata: Mapping[str, Any]) -> None:
+    """Valida metadados EWC/replay exportados para avaliação pelo MetacognitiveGate."""
+    if not isinstance(ewc_metadata, Mapping):
+        raise HandoffValidationError("ewc_metadata deve ser um objeto JSON.")
+
+    for bool_field in ("ewc_active", "replay_active"):
+        if bool_field not in ewc_metadata or not isinstance(ewc_metadata[bool_field], bool):
+            raise HandoffValidationError(f"ewc_metadata.{bool_field} deve ser booleano.")
+
+    for float_field in (
+        "ewc_lambda",
+        "fisher_trace",
+        "parameter_delta_l2",
+        "mean_ewc_penalty",
+        "max_ewc_penalty",
+        "replay_weight",
+    ):
+        val = ewc_metadata.get(float_field)
+        if (
+            isinstance(val, bool)
+            or not isinstance(val, (int, float))
+            or not math.isfinite(float(val))
+            or float(val) < 0.0
+        ):
+            raise HandoffValidationError(
+                f"ewc_metadata.{float_field} deve ser número finito não negativo: {val!r}"
+            )
+
+    for int_field in ("replay_buffer_size", "replay_capacity"):
+        val = ewc_metadata.get(int_field)
+        if isinstance(val, bool) or not isinstance(val, int) or val < 0:
+            raise HandoffValidationError(
+                f"ewc_metadata.{int_field} deve ser inteiro não negativo: {val!r}"
+            )
+
+
+def compute_ewc_metadata_digest(ewc_metadata: Mapping[str, Any]) -> str:
+    """Calcula digest BLAKE3 canônico separado por domínio dos metadados EWC/replay."""
+    validate_ewc_metadata(ewc_metadata)
+    canonical = rsi_evidence.canonical_json_bytes(dict(ewc_metadata))
+    return blake3_domain_hex(EWC_METADATA_DOMAIN, canonical)
+
+
 def build_worker_execution_record(
     *,
     baseline_ref: str,
@@ -153,6 +198,7 @@ def build_worker_execution_record(
     module_version: str = DEFAULT_MODULE_VERSION,
     confidence_bps: int | None = None,
     uncertainty_note: str | None = DEFAULT_UNCERTAINTY_NOTE,
+    ewc_metadata: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Constrói um ``WorkerExecutionRecord`` compatível com ``arkhe-chain``."""
     output_digest = compute_learning_proposal_digest(
@@ -171,6 +217,10 @@ def build_worker_execution_record(
         "uncertainty_note": uncertainty_note,
         "execution_id": f"learn:{output_digest}",
     }
+    if ewc_metadata is not None:
+        validate_ewc_metadata(ewc_metadata)
+        record["ewc_metadata"] = dict(ewc_metadata)
+        record["ewc_metadata_digest"] = compute_ewc_metadata_digest(ewc_metadata)
     validate_worker_execution_record(record)
     return record
 
@@ -221,6 +271,20 @@ def validate_worker_execution_record(record: Mapping[str, Any]) -> None:
     uncertainty_note = record.get("uncertainty_note")
     if uncertainty_note is not None and not isinstance(uncertainty_note, str):
         raise HandoffValidationError("uncertainty_note deve ser string ou null.")
+
+    if "ewc_metadata" in record and record["ewc_metadata"] is not None:
+        validate_ewc_metadata(record["ewc_metadata"])
+        expected_ewc_digest = compute_ewc_metadata_digest(record["ewc_metadata"])
+        actual_ewc_digest = record.get("ewc_metadata_digest")
+        if actual_ewc_digest != expected_ewc_digest:
+            raise HandoffValidationError(
+                "ewc_metadata_digest ausente ou divergente de ewc_metadata."
+            )
+    elif "ewc_metadata_digest" in record and record["ewc_metadata_digest"] is not None:
+        if not _is_hex64(record["ewc_metadata_digest"]):
+            raise HandoffValidationError(
+                "ewc_metadata_digest deve corresponder a ^[0-9a-f]{64}$."
+            )
 
 
 def write_worker_execution_record(path: str | Path, record: Mapping[str, Any]) -> Path:
