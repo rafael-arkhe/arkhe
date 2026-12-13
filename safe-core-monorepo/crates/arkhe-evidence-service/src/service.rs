@@ -13,18 +13,20 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 
 use arkhe_evidence_client::{
-    extract_spiffe_id_from_cert_der, record_leaf_digest, Blake3Mmr, DaemonRequest, DaemonResponse,
-    EvidenceClientError, EvidenceRecord, EvidentialReceipt, InclusionProof, SignedCheckpoint,
-    SpiffeClientCertVerifier, SpiffeIdentity, GENESIS_HASH, PROFILE_ID,
+    extract_spiffe_id_from_cert_der, read_bounded_line, record_leaf_digest, Blake3Mmr,
+    Blake3MmrDelta, BoundedLineRead, DaemonRequest, DaemonResponse, EvidenceClientError,
+    EvidenceRecord, EvidentialReceipt, InclusionProof, SignedCheckpoint, SpiffeClientCertVerifier,
+    SpiffeIdentity, DEFAULT_MAX_NDJSON_LINE_BYTES, GENESIS_HASH, PROFILE_ID,
 };
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use rustls::server::WebPkiClientVerifier;
 use rustls::{RootCertStore, ServerConfig};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
-use tokio::sync::{mpsc, oneshot, Mutex, RwLock};
+use tokio::sync::{mpsc, oneshot, watch, Mutex, RwLock};
 use tokio_rustls::TlsAcceptor;
 
 use crate::enclave::{EnclaveSigner, MonotonicEnclaveClock};
@@ -35,6 +37,36 @@ pub const DEFAULT_PERSIST_QUEUE_CAPACITY: usize = 256;
 
 /// Tamanho máximo padrão de lote para group-commit no worker de persistência.
 pub const DEFAULT_MAX_BATCH_SIZE: usize = 64;
+
+/// Tempo limite padrão de ociosidade para leitura em conexões mTLS keep-alive do servidor.
+pub const DEFAULT_SERVER_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Tempo de vida máximo padrão de uma conexão mTLS keep-alive no servidor (abaixo da janela de rotação SPIRE).
+pub const DEFAULT_SERVER_MAX_CONN_LIFETIME: Duration = Duration::from_secs(300);
+
+/// Limite máximo padrão de bytes aceito por linha NDJSON no servidor (16 MiB).
+pub const DEFAULT_SERVER_MAX_LINE_BYTES: usize = DEFAULT_MAX_NDJSON_LINE_BYTES;
+
+/// Configuração de keep-alive NDJSON para servidores mTLS (`arkhe-evidence-service` e `arkhe-witness-node`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MtlsKeepAliveConfig {
+    /// Tempo máximo de ociosidade aguardando a próxima linha NDJSON antes de encerrar o socket.
+    pub idle_timeout: Duration,
+    /// Tempo de vida máximo de uma conexão mTLS aceita antes de forçar encerramento limpo.
+    pub max_connection_lifetime: Duration,
+    /// Limite máximo de bytes permitido por linha NDJSON recebida.
+    pub max_line_bytes: usize,
+}
+
+impl Default for MtlsKeepAliveConfig {
+    fn default() -> Self {
+        Self {
+            idle_timeout: DEFAULT_SERVER_IDLE_TIMEOUT,
+            max_connection_lifetime: DEFAULT_SERVER_MAX_CONN_LIFETIME,
+            max_line_bytes: DEFAULT_SERVER_MAX_LINE_BYTES,
+        }
+    }
+}
 
 /// Configuração do pipeline de persistência com group-commit de [`TeeEvidentialService`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -165,6 +197,7 @@ struct PendingAppend {
 enum PersistCommand {
     Append(PendingAppend),
     #[cfg(test)]
+    #[allow(dead_code)]
     InspectWorkerMmr(oneshot::Sender<Blake3Mmr>),
 }
 
@@ -175,6 +208,8 @@ struct PreparedBatch {
     mmr_root_hex: String,
     tree_size: u64,
     anchored_checkpoint: SignedCheckpoint,
+    mmr_delta: Blake3MmrDelta,
+    pre_batch_wal_len: u64,
 }
 
 struct AnchorBatchRequest {
@@ -209,7 +244,7 @@ impl PersistenceWorker {
                 PersistCommand::Append(item) => batch.push(item),
                 #[cfg(test)]
                 PersistCommand::InspectWorkerMmr(reply_tx) => {
-                    let _ = reply_tx.send(self.mmr.clone());
+                    let _ = reply_tx.send(self.read_state.blocking_read().mmr.clone());
                     continue;
                 }
             }
@@ -230,7 +265,7 @@ impl PersistenceWorker {
 
             #[cfg(test)]
             for reply_tx in inspect_waiters {
-                let _ = reply_tx.send(self.mmr.clone());
+                let _ = reply_tx.send(self.read_state.blocking_read().mmr.clone());
             }
         }
     }
@@ -240,7 +275,6 @@ impl PersistenceWorker {
             return;
         }
 
-        let mmr_checkpoint = self.mmr.checkpoint();
         let mut payloads = Vec::with_capacity(batch.len());
         let mut reply_senders = Vec::with_capacity(batch.len());
         for item in batch {
@@ -251,7 +285,6 @@ impl PersistenceWorker {
         let prepared = match self.prepare_and_anchor_batch(payloads) {
             Ok(prepared) => prepared,
             Err(msg) => {
-                self.mmr.rollback(mmr_checkpoint);
                 reply_err_all(reply_senders, &msg);
                 return;
             }
@@ -259,17 +292,21 @@ impl PersistenceWorker {
 
         // 5. Confirma em memória e publica atualização incremental O(B) em ReadState
         //    apenas após WAL sync_all + quórum.
-        self.records.extend(prepared.built_records.iter().cloned());
-        self.latest_checkpoint = Some(prepared.anchored_checkpoint.clone());
-
         {
             let mut guard = self.read_state.blocking_write();
-            guard.records.extend(prepared.built_records.iter().cloned());
-            for &digest in &prepared.leaf_digests {
-                guard.mmr.push_leaf(digest);
+            if let Err(e) = guard.mmr.apply_delta(prepared.mmr_delta) {
+                drop(guard);
+                self.rollback_wal(prepared.pre_batch_wal_len);
+                let msg = format!("erro ao aplicar delta AKG-MMR-v2 no estado de leitura: {e}");
+                reply_err_all(reply_senders, &msg);
+                return;
             }
+            guard.records.extend(prepared.built_records.iter().cloned());
             guard.latest_checkpoint = Some(prepared.anchored_checkpoint.clone());
         }
+
+        self.records.extend(prepared.built_records.iter().cloned());
+        self.latest_checkpoint = Some(prepared.anchored_checkpoint.clone());
 
         // 6. Entrega recibos individuais verificáveis a todos os chamadores do lote.
         for (((record, leaf_digest), inclusion_proof), reply_tx) in prepared
@@ -334,10 +371,7 @@ impl PersistenceWorker {
                 match overlay.inclusion_proof(record.index) {
                     Ok(proof) => inclusion_proofs.push(proof),
                     Err(e) => {
-                        let msg = format!("erro ao gerar prova de inclusão AKG-MMR-v2: {e}");
-                        drop(guard);
-                        reply_err_all(reply_senders, &msg);
-                        return;
+                        return Err(format!("erro ao gerar prova de inclusão AKG-MMR-v2: {e}"));
                     }
                 }
             }
@@ -418,49 +452,16 @@ impl PersistenceWorker {
             }
         };
 
-        // 5. Confirma em memória e publica snapshot em ReadState apenas após WAL sync_all + quórum.
-        self.records.extend(built_records.iter().cloned());
-        self.mmr = speculative_mmr;
-        self.latest_checkpoint = Some(anchored_checkpoint.clone());
-
-        let next_mmr_snapshot = self.mmr.clone();
-        let old_mmr_snapshot = {
-            let mut guard = self.read_state.blocking_write();
-            if let Err(e) = guard.mmr.apply_delta(mmr_delta) {
-                drop(guard);
-                self.rollback_wal(pre_batch_wal_len);
-                let msg = format!("erro ao aplicar delta AKG-MMR-v2 no estado de leitura: {e}");
-                reply_err_all(reply_senders, &msg);
-                return;
-            }
-            guard.records.extend(built_records.iter().cloned());
-            let prev_mmr = std::mem::replace(&mut guard.mmr, next_mmr_snapshot);
-            guard.latest_checkpoint = Some(anchored_checkpoint.clone());
-            prev_mmr
-        };
-        drop(old_mmr_snapshot);
-
-        self.records.extend(built_records.iter().cloned());
-        self.latest_checkpoint = Some(anchored_checkpoint.clone());
-
-        // 6. Entrega recibos individuais verificáveis a todos os chamadores do lote.
-        for (((record, leaf_digest), inclusion_proof), reply_tx) in built_records
-            .into_iter()
-            .zip(leaf_digests)
-            .zip(inclusion_proofs)
-            .zip(reply_senders)
-        {
-            let receipt = EvidentialReceipt {
-                record,
-                tree_size,
-                mmr_profile: PROFILE_ID.to_string(),
-                mmr_root_hex: mmr_root_hex.clone(),
-                leaf_digest_hex: hex::encode(leaf_digest),
-                inclusion_proof,
-                checkpoint: anchored_checkpoint.clone(),
-            };
-            let _ = reply_tx.send(DaemonResponse::Receipt(Box::new(receipt)));
-        }
+        Ok(PreparedBatch {
+            built_records,
+            leaf_digests,
+            inclusion_proofs,
+            mmr_root_hex,
+            tree_size,
+            anchored_checkpoint,
+            mmr_delta,
+            pre_batch_wal_len,
+        })
     }
 
     fn ensure_wal_open(&mut self) -> Result<&mut File, EvidenceClientError> {
@@ -844,6 +845,7 @@ impl TeeEvidentialService {
     }
 
     #[cfg(test)]
+    #[allow(dead_code)]
     async fn inspect_worker_mmr(&self) -> Blake3Mmr {
         let tx = self
             .cmd_tx
@@ -880,11 +882,17 @@ impl Drop for TeeEvidentialService {
 pub struct MtlsServerHandle {
     /// Endereço TCP local onde o servidor mTLS está escutando.
     pub addr: SocketAddr,
+    accepted_handshakes: Arc<AtomicU64>,
     shutdown_tx: Option<oneshot::Sender<()>>,
     task: Option<tokio::task::JoinHandle<()>>,
 }
 
 impl MtlsServerHandle {
+    /// Retorna o total acumulado de handshakes mTLS aceitos por este servidor.
+    pub fn accepted_handshakes(&self) -> u64 {
+        self.accepted_handshakes.load(Ordering::Relaxed)
+    }
+
     /// Encerra graciosamente o servidor mTLS.
     pub async fn shutdown(mut self) {
         if let Some(tx) = self.shutdown_tx.take() {
@@ -904,11 +912,29 @@ impl Drop for MtlsServerHandle {
     }
 }
 
-/// Inicia o servidor mTLS/SPIFFE do [`TeeEvidentialService`] escutando em `bind_addr`.
+/// Inicia o servidor mTLS/SPIFFE do [`TeeEvidentialService`] escutando em `bind_addr`
+/// com a política padrão de keep-alive NDJSON ([`MtlsKeepAliveConfig::default`]).
 pub async fn spawn_mtls_service(
     bind_addr: SocketAddr,
     tls_config: MtlsServerConfig,
     service: Arc<TeeEvidentialService>,
+) -> Result<MtlsServerHandle, EvidenceClientError> {
+    spawn_mtls_service_with_config(
+        bind_addr,
+        tls_config,
+        service,
+        MtlsKeepAliveConfig::default(),
+    )
+    .await
+}
+
+/// Inicia o servidor mTLS/SPIFFE do [`TeeEvidentialService`] escutando em `bind_addr`
+/// com política explícita de keep-alive NDJSON ([`MtlsKeepAliveConfig`]).
+pub async fn spawn_mtls_service_with_config(
+    bind_addr: SocketAddr,
+    tls_config: MtlsServerConfig,
+    service: Arc<TeeEvidentialService>,
+    keepalive: MtlsKeepAliveConfig,
 ) -> Result<MtlsServerHandle, EvidenceClientError> {
     let rustls_cfg = tls_config.build_rustls_config()?;
     let acceptor = TlsAcceptor::from(rustls_cfg);
@@ -920,9 +946,13 @@ pub async fn spawn_mtls_service(
         .map_err(|e| EvidenceClientError::Io(format!("falha ao obter endereço local: {e}")))?;
 
     let tls_config = Arc::new(tls_config);
+    let accepted_handshakes = Arc::new(AtomicU64::new(0));
+    let accepted_handshakes_loop = Arc::clone(&accepted_handshakes);
     let (shutdown_tx, mut shutdown_rx) = oneshot::channel::<()>();
 
     let task = tokio::spawn(async move {
+        let (conn_shutdown_tx, conn_shutdown_rx) = watch::channel(false);
+        let (drain_tx, mut drain_rx) = mpsc::channel::<()>(1);
         loop {
             tokio::select! {
                 _ = &mut shutdown_rx => {
@@ -932,14 +962,20 @@ pub async fn spawn_mtls_service(
                     let Ok((tcp_stream, _peer)) = accept_res else {
                         continue;
                     };
+                    let _ = tcp_stream.set_nodelay(true);
                     let acceptor = acceptor.clone();
                     let service = Arc::clone(&service);
                     let tls_config = Arc::clone(&tls_config);
+                    let accepted_handshakes = Arc::clone(&accepted_handshakes_loop);
+                    let mut conn_shutdown = conn_shutdown_rx.clone();
+                    let _drain_guard = drain_tx.clone();
 
                     tokio::spawn(async move {
+                        let _guard = _drain_guard;
                         let Ok(tls_stream) = acceptor.accept(tcp_stream).await else {
                             return;
                         };
+                        accepted_handshakes.fetch_add(1, Ordering::Relaxed);
 
                         // Extrai o certificado folha apresentado pelo cliente e valida URI SAN SPIFFE.
                         let spiffe_ok = tls_stream
@@ -960,37 +996,91 @@ pub async fn spawn_mtls_service(
                                 let _ = writer_half.write_all(body.as_bytes()).await;
                                 let _ = writer_half.flush().await;
                             }
+                            let _ = writer_half.shutdown().await;
                             return;
                         }
 
                         let mut reader = BufReader::new(reader_half);
-                        let mut line = String::new();
-                        let Ok(n) = reader.read_line(&mut line).await else {
-                            return;
-                        };
-                        if n == 0 {
-                            return;
+                        let mut buf = Vec::new();
+                        let conn_deadline =
+                            tokio::time::Instant::now() + keepalive.max_connection_lifetime;
+
+                        loop {
+                            if *conn_shutdown.borrow() {
+                                break;
+                            }
+                            let now = tokio::time::Instant::now();
+                            if now >= conn_deadline {
+                                break;
+                            }
+                            let remaining = conn_deadline.saturating_duration_since(now);
+                            let read_timeout = keepalive.idle_timeout.min(remaining);
+
+                            let read_res = tokio::select! {
+                                _ = conn_shutdown.changed() => break,
+                                res = tokio::time::timeout(
+                                    read_timeout,
+                                    read_bounded_line(&mut reader, &mut buf, keepalive.max_line_bytes),
+                                ) => res,
+                            };
+
+                            match read_res {
+                                Ok(Ok(BoundedLineRead::Eof)) => break,
+                                Ok(Ok(BoundedLineRead::TooLong)) => {
+                                    let err = DaemonResponse::Err(
+                                        "linha de requisição NDJSON excede o limite máximo permitido"
+                                            .to_string(),
+                                    );
+                                    if let Ok(mut encoded) = serde_json::to_string(&err) {
+                                        encoded.push('\n');
+                                        let _ = writer_half.write_all(encoded.as_bytes()).await;
+                                        let _ = writer_half.flush().await;
+                                    }
+                                    break;
+                                }
+                                Ok(Ok(BoundedLineRead::Line)) => {
+                                    let response = match std::str::from_utf8(&buf) {
+                                        Ok(line) => match serde_json::from_str::<DaemonRequest>(
+                                            line.trim(),
+                                        ) {
+                                            Ok(req) => service.handle_request(req).await,
+                                            Err(e) => DaemonResponse::Err(format!(
+                                                "requisição JSON inválida: {e}"
+                                            )),
+                                        },
+                                        Err(e) => DaemonResponse::Err(format!(
+                                            "requisição UTF-8 inválida: {e}"
+                                        )),
+                                    };
+
+                                    let Ok(mut encoded) = serde_json::to_string(&response) else {
+                                        break;
+                                    };
+                                    encoded.push('\n');
+                                    if writer_half.write_all(encoded.as_bytes()).await.is_err()
+                                        || writer_half.flush().await.is_err()
+                                    {
+                                        break;
+                                    }
+                                }
+                                Ok(Err(_)) | Err(_) => break,
+                            }
                         }
 
-                        let response = match serde_json::from_str::<DaemonRequest>(line.trim()) {
-                            Ok(req) => service.handle_request(req).await,
-                            Err(e) => DaemonResponse::Err(format!("requisição JSON inválida: {e}")),
-                        };
-
-                        if let Ok(mut encoded) = serde_json::to_string(&response) {
-                            encoded.push('\n');
-                            let _ = writer_half.write_all(encoded.as_bytes()).await;
-                            let _ = writer_half.flush().await;
-                        }
+                        let _ = writer_half.shutdown().await;
                     });
                 }
             }
         }
+        let _ = conn_shutdown_tx.send(true);
+        drop(drain_tx);
+        let _ = drain_rx.recv().await;
         service.shutdown_pipeline().await;
     });
 
     Ok(MtlsServerHandle {
         addr,
+        accepted_handshakes,
         shutdown_tx: Some(shutdown_tx),
         task: Some(task),
     })

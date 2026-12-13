@@ -12,31 +12,46 @@ compile_error!("a feature `local-dev-simulator` nunca pode ser habilitada em bui
 
 pub mod chain;
 pub mod enclave;
+pub mod keys;
 pub mod kms;
 pub mod service;
 pub mod witness;
 pub mod witness_node;
+pub mod witness_socket;
 
 pub use chain::EvidenceChain;
 #[cfg(any(test, feature = "local-dev-simulator"))]
 pub use enclave::SealedEnclaveSigner;
 pub use enclave::{EnclaveSigner, MonotonicEnclaveClock};
+pub use keys::{
+    load_auth_token_file, load_ed25519_signing_key_file, load_ml_dsa_65_signing_key_file,
+    load_secret_bytes_strict,
+};
 pub use kms::{
-    KmsEnclaveSigner, KmsSignRequest, KmsSignResponse, KmsSignerConfig,
-    DEFAULT_KMS_CONNECT_TIMEOUT, DEFAULT_KMS_RPC_TIMEOUT,
+    KmsEnclaveSigner, KmsSessionConfig, KmsSignRequest, KmsSignResponse, KmsSignerConfig,
+    DEFAULT_KMS_CONNECT_TIMEOUT, DEFAULT_KMS_IDLE_TIMEOUT, DEFAULT_KMS_MAX_CONNECTION_AGE,
+    DEFAULT_KMS_RPC_TIMEOUT,
 };
 pub use service::{
-    spawn_mtls_service, MtlsServerConfig, MtlsServerHandle, PersistWorkerConfig,
-    TeeEvidentialService, DEFAULT_MAX_BATCH_SIZE, DEFAULT_PERSIST_QUEUE_CAPACITY,
+    spawn_mtls_service, spawn_mtls_service_with_config, MtlsKeepAliveConfig, MtlsServerConfig,
+    MtlsServerHandle, PersistWorkerConfig, TeeEvidentialService, DEFAULT_MAX_BATCH_SIZE,
+    DEFAULT_PERSIST_QUEUE_CAPACITY, DEFAULT_SERVER_IDLE_TIMEOUT, DEFAULT_SERVER_MAX_CONN_LIFETIME,
+    DEFAULT_SERVER_MAX_LINE_BYTES,
 };
 #[cfg(any(test, feature = "local-dev-simulator"))]
 pub use witness::InMemoryWitness;
 pub use witness::{
-    RemoteMtlsWitness, RemoteMtlsWitnessConfig, RemoteWitness, WitnessQuorumAnchor,
-    WitnessRpcRequest, WitnessRpcResponse, DEFAULT_WITNESS_CONNECT_TIMEOUT,
-    DEFAULT_WITNESS_RPC_TIMEOUT,
+    default_witness_pool_config, RemoteMtlsWitness, RemoteMtlsWitnessConfig, RemoteWitness,
+    WitnessQuorumAnchor, WitnessRpcRequest, WitnessRpcResponse, DEFAULT_WITNESS_CONNECT_TIMEOUT,
+    DEFAULT_WITNESS_MAX_CONNECTION_AGE, DEFAULT_WITNESS_POOL_IDLE_TIMEOUT,
+    DEFAULT_WITNESS_POOL_MAX_SIZE, DEFAULT_WITNESS_RPC_TIMEOUT,
 };
 pub use witness_node::{
-    load_ed25519_signing_key_from_path, spawn_witness_mtls_server, WitnessDiskState,
-    WitnessNodeServerHandle, WitnessNodeService,
+    load_ed25519_signing_key_from_path, spawn_witness_mtls_server,
+    spawn_witness_mtls_server_with_config, WitnessDiskState, WitnessNodeServerHandle,
+    WitnessNodeService,
+};
+pub use witness_socket::{
+    current_process_uid, load_witness_state, spawn_witness_unix_server, RemoteSocketWitness,
+    WitnessPersistedState, WitnessServerConfig, WitnessServerHandle, DEFAULT_WITNESS_IO_TIMEOUT,
 };

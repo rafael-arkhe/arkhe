@@ -13,8 +13,8 @@ use std::sync::Arc;
 
 use arkhe_evidence_client::{PinnedEnclaveTrust, SpiffeIdentity};
 use arkhe_evidence_service::{
-    load_ed25519_signing_key_from_path, spawn_witness_mtls_server, MtlsServerConfig,
-    WitnessNodeService,
+    load_ed25519_signing_key_from_path, spawn_witness_mtls_server_with_config, MtlsKeepAliveConfig,
+    MtlsServerConfig, WitnessNodeService,
 };
 use serde::Serialize;
 
@@ -92,9 +92,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         allowed_client_spiffe_ids,
     };
 
-    let handle = spawn_witness_mtls_server(bind_addr, server_tls, Arc::clone(&node))
-        .await
-        .map_err(|e| format!("falha ao iniciar servidor mTLS da testemunha: {e}"))?;
+    let handle = spawn_witness_mtls_server_with_config(
+        bind_addr,
+        server_tls,
+        Arc::clone(&node),
+        MtlsKeepAliveConfig::default(),
+    )
+    .await
+    .map_err(|e| format!("falha ao iniciar servidor mTLS da testemunha: {e}"))?;
 
     if let Ok(ready_path) = std::env::var("ARKHE_WITNESS_READY_FILE") {
         let meta = WitnessReadyMetadata {

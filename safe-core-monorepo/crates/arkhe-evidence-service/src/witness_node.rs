@@ -5,20 +5,21 @@ use std::fs::OpenOptions;
 use std::io::Write;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use arkhe_evidence_client::{
-    decode_32, EvidenceClientError, PinnedEnclaveTrust, SignedCheckpoint, TrustedWitness,
-    WitnessCosignature,
+    decode_32, read_bounded_line, BoundedLineRead, EvidenceClientError, PinnedEnclaveTrust,
+    SignedCheckpoint, TrustedWitness, WitnessCosignature,
 };
 use ed25519_dalek::{Signer as Ed25519Signer, SigningKey};
 use serde::{Deserialize, Serialize};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
-use tokio::sync::{oneshot, Mutex};
+use tokio::sync::{mpsc, oneshot, watch, Mutex};
 use tokio_rustls::TlsAcceptor;
 
-use crate::service::MtlsServerConfig;
+use crate::service::{MtlsKeepAliveConfig, MtlsServerConfig};
 use crate::witness::{WitnessRpcRequest, WitnessRpcResponse};
 
 /// Estado durável persistido em disco por cada nó `arkhe-witness-node`.
@@ -239,11 +240,17 @@ impl WitnessNodeService {
 pub struct WitnessNodeServerHandle {
     /// Endereço TCP local onde o nó testemunha está escutando.
     pub addr: SocketAddr,
+    accepted_handshakes: Arc<AtomicU64>,
     shutdown_tx: Option<oneshot::Sender<()>>,
     task: Option<tokio::task::JoinHandle<()>>,
 }
 
 impl WitnessNodeServerHandle {
+    /// Retorna o total acumulado de handshakes mTLS aceitos por este nó testemunha.
+    pub fn accepted_handshakes(&self) -> u64 {
+        self.accepted_handshakes.load(Ordering::Relaxed)
+    }
+
     /// Encerra graciosamente o servidor mTLS do nó testemunha.
     pub async fn shutdown(mut self) {
         if let Some(tx) = self.shutdown_tx.take() {
@@ -263,11 +270,29 @@ impl Drop for WitnessNodeServerHandle {
     }
 }
 
-/// Inicia o servidor mTLS + SPIFFE do nó testemunha em `bind_addr`.
+/// Inicia o servidor mTLS + SPIFFE do nó testemunha em `bind_addr`
+/// com a política padrão de keep-alive NDJSON ([`MtlsKeepAliveConfig::default`]).
 pub async fn spawn_witness_mtls_server(
     bind_addr: SocketAddr,
     tls_config: MtlsServerConfig,
     node: Arc<WitnessNodeService>,
+) -> Result<WitnessNodeServerHandle, EvidenceClientError> {
+    spawn_witness_mtls_server_with_config(
+        bind_addr,
+        tls_config,
+        node,
+        MtlsKeepAliveConfig::default(),
+    )
+    .await
+}
+
+/// Inicia o servidor mTLS + SPIFFE do nó testemunha em `bind_addr`
+/// com política explícita de keep-alive NDJSON ([`MtlsKeepAliveConfig`]).
+pub async fn spawn_witness_mtls_server_with_config(
+    bind_addr: SocketAddr,
+    tls_config: MtlsServerConfig,
+    node: Arc<WitnessNodeService>,
+    keepalive: MtlsKeepAliveConfig,
 ) -> Result<WitnessNodeServerHandle, EvidenceClientError> {
     let rustls_cfg = tls_config.build_rustls_config()?;
     let acceptor = TlsAcceptor::from(rustls_cfg);
@@ -279,9 +304,13 @@ pub async fn spawn_witness_mtls_server(
         .map_err(|e| EvidenceClientError::Io(format!("falha ao obter endereço local: {e}")))?;
 
     let tls_config = Arc::new(tls_config);
+    let accepted_handshakes = Arc::new(AtomicU64::new(0));
+    let accepted_handshakes_loop = Arc::clone(&accepted_handshakes);
     let (shutdown_tx, mut shutdown_rx) = oneshot::channel::<()>();
 
     let task = tokio::spawn(async move {
+        let (conn_shutdown_tx, conn_shutdown_rx) = watch::channel(false);
+        let (drain_tx, mut drain_rx) = mpsc::channel::<()>(1);
         loop {
             tokio::select! {
                 _ = &mut shutdown_rx => {
@@ -291,14 +320,20 @@ pub async fn spawn_witness_mtls_server(
                     let Ok((tcp_stream, _peer)) = accept_res else {
                         continue;
                     };
+                    let _ = tcp_stream.set_nodelay(true);
                     let acceptor = acceptor.clone();
                     let node = Arc::clone(&node);
                     let tls_config = Arc::clone(&tls_config);
+                    let accepted_handshakes = Arc::clone(&accepted_handshakes_loop);
+                    let mut conn_shutdown = conn_shutdown_rx.clone();
+                    let _drain_guard = drain_tx.clone();
 
                     tokio::spawn(async move {
+                        let _guard = _drain_guard;
                         let Ok(tls_stream) = acceptor.accept(tcp_stream).await else {
                             return;
                         };
+                        accepted_handshakes.fetch_add(1, Ordering::Relaxed);
 
                         let spiffe_ok = tls_stream
                             .get_ref()
@@ -319,39 +354,90 @@ pub async fn spawn_witness_mtls_server(
                                 let _ = writer_half.write_all(body.as_bytes()).await;
                                 let _ = writer_half.flush().await;
                             }
+                            let _ = writer_half.shutdown().await;
                             return;
                         }
 
                         let mut reader = BufReader::new(reader_half);
-                        let mut line = String::new();
-                        let Ok(n) = reader.read_line(&mut line).await else {
-                            return;
-                        };
-                        if n == 0 {
-                            return;
-                        }
+                        let mut buf = Vec::new();
+                        let conn_deadline =
+                            tokio::time::Instant::now() + keepalive.max_connection_lifetime;
 
-                        let response = match serde_json::from_str::<WitnessRpcRequest>(line.trim())
-                        {
-                            Ok(req) => node.handle_request(req).await,
-                            Err(e) => {
-                                WitnessRpcResponse::Err(format!("requisição JSON inválida: {e}"))
+                        loop {
+                            if *conn_shutdown.borrow() {
+                                break;
                             }
-                        };
+                            let now = tokio::time::Instant::now();
+                            if now >= conn_deadline {
+                                break;
+                            }
+                            let remaining = conn_deadline.saturating_duration_since(now);
+                            let read_timeout = keepalive.idle_timeout.min(remaining);
 
-                        if let Ok(mut encoded) = serde_json::to_string(&response) {
-                            encoded.push('\n');
-                            let _ = writer_half.write_all(encoded.as_bytes()).await;
-                            let _ = writer_half.flush().await;
+                            let read_res = tokio::select! {
+                                _ = conn_shutdown.changed() => break,
+                                res = tokio::time::timeout(
+                                    read_timeout,
+                                    read_bounded_line(&mut reader, &mut buf, keepalive.max_line_bytes),
+                                ) => res,
+                            };
+
+                            match read_res {
+                                Ok(Ok(BoundedLineRead::Eof)) => break,
+                                Ok(Ok(BoundedLineRead::TooLong)) => {
+                                    let err = WitnessRpcResponse::Err(
+                                        "linha de requisição NDJSON excede o limite máximo permitido"
+                                            .to_string(),
+                                    );
+                                    if let Ok(mut encoded) = serde_json::to_string(&err) {
+                                        encoded.push('\n');
+                                        let _ = writer_half.write_all(encoded.as_bytes()).await;
+                                        let _ = writer_half.flush().await;
+                                    }
+                                    break;
+                                }
+                                Ok(Ok(BoundedLineRead::Line)) => {
+                                    let response = match std::str::from_utf8(&buf) {
+                                        Ok(line) => match serde_json::from_str::<WitnessRpcRequest>(
+                                            line.trim(),
+                                        ) {
+                                            Ok(req) => node.handle_request(req).await,
+                                            Err(e) => WitnessRpcResponse::Err(format!(
+                                                "requisição JSON inválida: {e}"
+                                            )),
+                                        },
+                                        Err(e) => WitnessRpcResponse::Err(format!(
+                                            "requisição UTF-8 inválida: {e}"
+                                        )),
+                                    };
+
+                                    let Ok(mut encoded) = serde_json::to_string(&response) else {
+                                        break;
+                                    };
+                                    encoded.push('\n');
+                                    if writer_half.write_all(encoded.as_bytes()).await.is_err()
+                                        || writer_half.flush().await.is_err()
+                                    {
+                                        break;
+                                    }
+                                }
+                                Ok(Err(_)) | Err(_) => break,
+                            }
                         }
+
+                        let _ = writer_half.shutdown().await;
                     });
                 }
             }
         }
+        let _ = conn_shutdown_tx.send(true);
+        drop(drain_tx);
+        let _ = drain_rx.recv().await;
     });
 
     Ok(WitnessNodeServerHandle {
         addr,
+        accepted_handshakes,
         shutdown_tx: Some(shutdown_tx),
         task: Some(task),
     })

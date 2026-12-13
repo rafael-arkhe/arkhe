@@ -19,10 +19,11 @@ use std::time::Duration;
 
 use arkhe_evidence_client::{PinnedEnclaveTrust, SpiffeIdentity, TeeAttestationEvidence};
 use arkhe_evidence_service::{
-    spawn_mtls_service, KmsEnclaveSigner, KmsSignerConfig, MtlsServerConfig, RemoteMtlsWitness,
-    RemoteMtlsWitnessConfig, RemoteWitness, TeeEvidentialService, WitnessQuorumAnchor,
-    DEFAULT_KMS_CONNECT_TIMEOUT, DEFAULT_KMS_RPC_TIMEOUT, DEFAULT_WITNESS_CONNECT_TIMEOUT,
-    DEFAULT_WITNESS_RPC_TIMEOUT,
+    default_witness_pool_config, load_secret_bytes_strict, spawn_mtls_service_with_config,
+    KmsEnclaveSigner, KmsSessionConfig, KmsSignerConfig, MtlsKeepAliveConfig, MtlsServerConfig,
+    RemoteMtlsWitness, RemoteMtlsWitnessConfig, RemoteWitness, TeeEvidentialService,
+    WitnessQuorumAnchor, DEFAULT_KMS_CONNECT_TIMEOUT, DEFAULT_KMS_RPC_TIMEOUT,
+    DEFAULT_WITNESS_CONNECT_TIMEOUT, DEFAULT_WITNESS_RPC_TIMEOUT,
 };
 use serde::{Deserialize, Serialize};
 
@@ -153,21 +154,24 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .map_err(|e| format!("JSON de atestação KMS inválido: {e}"))?;
 
     let signer = Arc::new(
-        KmsEnclaveSigner::new(KmsSignerConfig {
-            endpoint: kms_endpoint,
-            server_name: kms_server_name,
-            workload_spiffe_id: workload_spiffe_id.clone(),
-            expected_kms_spiffe_id,
-            client_cert_pem: outbound_cert_pem.clone(),
-            client_key_pem: outbound_key_pem.clone(),
-            ca_bundle_pem: outbound_ca_pem.clone(),
-            key_id: kms_key_id,
-            public_key_hex: kms_public_key_hex,
-            attestation,
-            attestation_root_public_key_hex,
-            connect_timeout: kms_connect_timeout,
-            rpc_timeout: kms_rpc_timeout,
-        })
+        KmsEnclaveSigner::with_session_config(
+            KmsSignerConfig {
+                endpoint: kms_endpoint,
+                server_name: kms_server_name,
+                workload_spiffe_id: workload_spiffe_id.clone(),
+                expected_kms_spiffe_id,
+                client_cert_pem: outbound_cert_pem.clone(),
+                client_key_pem: outbound_key_pem.clone(),
+                ca_bundle_pem: outbound_ca_pem.clone(),
+                key_id: kms_key_id,
+                public_key_hex: kms_public_key_hex,
+                attestation,
+                attestation_root_public_key_hex,
+                connect_timeout: kms_connect_timeout,
+                rpc_timeout: kms_rpc_timeout,
+            },
+            KmsSessionConfig::default(),
+        )
         .map_err(|e| format!("falha ao inicializar assinador KMS/HSM: {e}"))?,
     );
 
@@ -209,19 +213,22 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 )
             })?;
         let witness = Arc::new(
-            RemoteMtlsWitness::new(RemoteMtlsWitnessConfig {
-                witness_id: entry.witness_id,
-                public_key_hex: entry.public_key_hex,
-                endpoint: entry.endpoint,
-                server_name: entry.server_name,
-                workload_spiffe_id: workload_spiffe_id.clone(),
-                expected_witness_spiffe_id,
-                client_cert_pem: outbound_cert_pem.clone(),
-                client_key_pem: outbound_key_pem.clone(),
-                ca_bundle_pem: outbound_ca_pem.clone(),
-                connect_timeout: witness_connect_timeout,
-                rpc_timeout: witness_rpc_timeout,
-            })
+            RemoteMtlsWitness::with_pool_config(
+                RemoteMtlsWitnessConfig {
+                    witness_id: entry.witness_id,
+                    public_key_hex: entry.public_key_hex,
+                    endpoint: entry.endpoint,
+                    server_name: entry.server_name,
+                    workload_spiffe_id: workload_spiffe_id.clone(),
+                    expected_witness_spiffe_id,
+                    client_cert_pem: outbound_cert_pem.clone(),
+                    client_key_pem: outbound_key_pem.clone(),
+                    ca_bundle_pem: outbound_ca_pem.clone(),
+                    connect_timeout: witness_connect_timeout,
+                    rpc_timeout: witness_rpc_timeout,
+                },
+                default_witness_pool_config(),
+            )
             .map_err(|e| format!("falha ao configurar testemunha mTLS: {e}"))?,
         );
         trusted_witnesses.push(witness.trusted_descriptor());
@@ -252,9 +259,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         allowed_client_spiffe_ids,
     };
 
-    let handle = spawn_mtls_service(bind_addr, server_tls, service)
-        .await
-        .map_err(|e| format!("falha ao iniciar servidor mTLS do enclave: {e}"))?;
+    let handle = spawn_mtls_service_with_config(
+        bind_addr,
+        server_tls,
+        service,
+        MtlsKeepAliveConfig::default(),
+    )
+    .await
+    .map_err(|e| format!("falha ao iniciar servidor mTLS do enclave: {e}"))?;
 
     if let Ok(ready_path) = std::env::var("ARKHE_EVIDENCE_READY_FILE") {
         let meta = ReadyMetadata {

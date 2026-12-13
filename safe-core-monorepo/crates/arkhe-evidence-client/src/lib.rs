@@ -30,7 +30,11 @@ pub use arkhe_evidence_verify::{
     BLAKE3_LEN, CHECKPOINT_DOMAIN, GENESIS_HASH, ML_DSA_65_CTX, PROFILE_ID, RECORD_HASH_DOMAIN,
     REPORT_DATA_DOMAIN, WITNESS_COSIGN_DOMAIN,
 };
-pub use client::{EvidentialClient, FailClosedClient, MtlsClientConfig, MtlsEvidentialClient};
+pub use client::{
+    read_bounded_line, BoundedLineRead, EvidentialClient, FailClosedClient, MtlsClientConfig,
+    MtlsEvidentialClient, MtlsPoolConfig, DEFAULT_MAX_NDJSON_LINE_BYTES,
+    DEFAULT_MTLS_MAX_CONNECTION_AGE, DEFAULT_MTLS_POOL_IDLE_TIMEOUT, DEFAULT_MTLS_POOL_MAX_SIZE,
+};
 pub use types::{
     decode_32, verify_records_against_anchor, DaemonRequest, DaemonResponse, EvidenceClientError,
 };

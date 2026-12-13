@@ -1,8 +1,10 @@
 //! Cliente remoto assíncrono mTLS + SPIFFE/SPIRE para [`EvidentialClient`].
 
+use std::collections::VecDeque;
 use std::io::Cursor;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use arkhe_core::ArkheHash;
 use arkhe_evidence_verify::{
@@ -13,8 +15,10 @@ use async_trait::async_trait;
 use rustls::client::WebPkiServerVerifier;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName};
 use rustls::{ClientConfig, RootCertStore};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader as TokioBufReader};
+use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWriteExt, BufReader as TokioBufReader};
 use tokio::net::TcpStream;
+use tokio::sync::{Mutex as TokioMutex, OwnedSemaphorePermit, Semaphore};
+use tokio_rustls::client::TlsStream;
 use tokio_rustls::TlsConnector;
 
 use crate::mmr::MmrConsistencyProof;
@@ -22,6 +26,90 @@ use crate::types::{
     decode_32, DaemonRequest, DaemonResponse, EvidenceClientError, EvidenceRecord,
     PinnedEnclaveTrust, SignedCheckpoint,
 };
+
+/// Número máximo padrão de conexões mTLS simultâneas no pool do cliente evidencial.
+pub const DEFAULT_MTLS_POOL_MAX_SIZE: usize = 16;
+
+/// Tempo máximo padrão de ociosidade antes de descartar uma conexão mTLS do pool.
+pub const DEFAULT_MTLS_POOL_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Tempo máximo padrão de vida de uma conexão mTLS no pool antes de exigir novo handshake SPIFFE.
+pub const DEFAULT_MTLS_MAX_CONNECTION_AGE: Duration = Duration::from_secs(240);
+
+/// Limite máximo padrão de bytes aceito por linha NDJSON de resposta RPC (16 MiB).
+pub const DEFAULT_MAX_NDJSON_LINE_BYTES: usize = 16 * 1024 * 1024;
+
+/// Configuração do pool limitado de conexões mTLS persistentes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MtlsPoolConfig {
+    /// Número máximo de conexões mTLS simultâneas (em uso + ociosas) no pool.
+    pub max_pool_size: usize,
+    /// Tempo máximo de ociosidade antes de descartar uma conexão do pool.
+    pub idle_timeout: Duration,
+    /// Tempo de vida máximo de uma conexão mTLS antes de forçar reconexão e nova verificação SPIFFE.
+    pub max_connection_age: Duration,
+    /// Limite máximo de bytes por linha NDJSON recebida na conexão.
+    pub max_line_bytes: usize,
+}
+
+impl Default for MtlsPoolConfig {
+    fn default() -> Self {
+        Self {
+            max_pool_size: DEFAULT_MTLS_POOL_MAX_SIZE,
+            idle_timeout: DEFAULT_MTLS_POOL_IDLE_TIMEOUT,
+            max_connection_age: DEFAULT_MTLS_MAX_CONNECTION_AGE,
+            max_line_bytes: DEFAULT_MAX_NDJSON_LINE_BYTES,
+        }
+    }
+}
+
+/// Resultado da leitura limitada de uma linha NDJSON.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BoundedLineRead {
+    /// Fim do fluxo (EOF) sem dados pendentes.
+    Eof,
+    /// Linha completa lida dentro do limite configurado.
+    Line,
+    /// Linha excedeu o limite máximo de bytes permitido.
+    TooLong,
+}
+
+/// Lê uma linha delimitada por `\n` em `buf` sem ultrapassar `max_bytes`.
+pub async fn read_bounded_line<R: AsyncBufRead + Unpin>(
+    reader: &mut R,
+    buf: &mut Vec<u8>,
+    max_bytes: usize,
+) -> std::io::Result<BoundedLineRead> {
+    buf.clear();
+    let limit = max_bytes.max(1);
+    loop {
+        let available = reader.fill_buf().await?;
+        if available.is_empty() {
+            return if buf.is_empty() {
+                Ok(BoundedLineRead::Eof)
+            } else {
+                Ok(BoundedLineRead::Line)
+            };
+        }
+        if let Some(pos) = available.iter().position(|&b| b == b'\n') {
+            let take = pos + 1;
+            if buf.len().saturating_add(take) > limit {
+                reader.consume(take);
+                return Ok(BoundedLineRead::TooLong);
+            }
+            buf.extend_from_slice(&available[..take]);
+            reader.consume(take);
+            return Ok(BoundedLineRead::Line);
+        }
+        let avail_len = available.len();
+        if buf.len().saturating_add(avail_len) > limit {
+            reader.consume(avail_len);
+            return Ok(BoundedLineRead::TooLong);
+        }
+        buf.extend_from_slice(available);
+        reader.consume(avail_len);
+    }
+}
 
 /// Interface append-only usada pelos runtimes operacionais (`AgiCoordinator`,
 /// `EvidenceBus`, verificadores de grafo).
@@ -128,11 +216,18 @@ pub struct MtlsClientConfig {
     pub rpc_timeout: Duration,
 }
 
+struct PooledTlsConn {
+    stream: TokioBufReader<TlsStream<TcpStream>>,
+    created_at: Instant,
+    last_used: Instant,
+}
+
 /// Cliente remoto mTLS autenticado por certificados SPIFFE/SPIRE.
 ///
 /// Valida a identidade SPIFFE X.509-SVID do servidor durante o handshake TLS,
-/// constrói [`VerifiedReceipt`] via [`arkhe_evidence_verify`] e mantém estado
-/// monotônico de âncora ([`MonotonicAnchorState`]) contra replay e rollback.
+/// reutiliza conexões NDJSON persistentes em um pool limitado, constrói
+/// [`VerifiedReceipt`] via [`arkhe_evidence_verify`] e mantém estado monotônico
+/// de âncora ([`MonotonicAnchorState`]) contra replay e rollback.
 pub struct MtlsEvidentialClient {
     endpoint: String,
     server_name: ServerName<'static>,
@@ -140,14 +235,28 @@ pub struct MtlsEvidentialClient {
     connector: TlsConnector,
     connect_timeout: Duration,
     rpc_timeout: Duration,
+    pool_config: MtlsPoolConfig,
+    pool_permits: Arc<Semaphore>,
+    idle_conns: TokioMutex<VecDeque<PooledTlsConn>>,
+    dial_count: AtomicU64,
+    reuse_count: AtomicU64,
     anchor_state: MonotonicAnchorState,
     verify_consistency_on_advance: bool,
 }
 
 impl MtlsEvidentialClient {
-    /// Constrói um cliente mTLS validando o certificado SVID SPIFFE local, a raiz
-    /// CA configurada e instalando [`SpiffeServerCertVerifier`] no handshake TLS.
+    /// Constrói um cliente mTLS com política padrão de pool de conexões persistentes
+    /// ([`MtlsPoolConfig::default`]), validando o certificado SVID SPIFFE local,
+    /// a raiz CA configurada e instalando [`SpiffeServerCertVerifier`] no handshake TLS.
     pub fn new(cfg: MtlsClientConfig) -> Result<Self, EvidenceClientError> {
+        Self::with_pool_config(cfg, MtlsPoolConfig::default())
+    }
+
+    /// Constrói um cliente mTLS com configuração explícita do pool de conexões persistentes.
+    pub fn with_pool_config(
+        cfg: MtlsClientConfig,
+        pool_config: MtlsPoolConfig,
+    ) -> Result<Self, EvidenceClientError> {
         let mut root_store = RootCertStore::empty();
         let mut ca_cursor = Cursor::new(&cfg.ca_bundle_pem);
         let ca_certs: Vec<CertificateDer<'static>> = rustls_pemfile::certs(&mut ca_cursor)
@@ -220,6 +329,12 @@ impl MtlsEvidentialClient {
         let server_name = ServerName::try_from(cfg.server_name.clone())
             .map_err(|e| EvidenceClientError::Crypto(format!("SNI inválido: {e}")))?;
 
+        let max_pool_size = pool_config.max_pool_size.max(1);
+        let normalized_pool = MtlsPoolConfig {
+            max_pool_size,
+            ..pool_config
+        };
+
         Ok(Self {
             endpoint: cfg.endpoint,
             server_name,
@@ -227,6 +342,11 @@ impl MtlsEvidentialClient {
             connector: TlsConnector::from(Arc::new(tls_config)),
             connect_timeout: cfg.connect_timeout,
             rpc_timeout: cfg.rpc_timeout,
+            pool_config: normalized_pool,
+            pool_permits: Arc::new(Semaphore::new(max_pool_size)),
+            idle_conns: TokioMutex::new(VecDeque::with_capacity(max_pool_size)),
+            dial_count: AtomicU64::new(0),
+            reuse_count: AtomicU64::new(0),
             anchor_state: MonotonicAnchorState::new(),
             verify_consistency_on_advance: false,
         })
@@ -249,7 +369,17 @@ impl MtlsEvidentialClient {
         &self.anchor_state
     }
 
-    async fn rpc(&self, req: DaemonRequest) -> Result<DaemonResponse, EvidenceClientError> {
+    /// Retorna o total acumulado de conexões TCP + handshakes mTLS estabelecidos.
+    pub fn connection_dials(&self) -> u64 {
+        self.dial_count.load(Ordering::Relaxed)
+    }
+
+    /// Retorna o total acumulado de chamadas RPC atendidas em conexões reutilizadas do pool.
+    pub fn connection_reuses(&self) -> u64 {
+        self.reuse_count.load(Ordering::Relaxed)
+    }
+
+    async fn dial_connection(&self) -> Result<PooledTlsConn, EvidenceClientError> {
         let tcp = tokio::time::timeout(self.connect_timeout, TcpStream::connect(&self.endpoint))
             .await
             .map_err(|_| {
@@ -264,6 +394,7 @@ impl MtlsEvidentialClient {
                     self.endpoint
                 ))
             })?;
+        let _ = tcp.set_nodelay(true);
 
         let tls_stream = tokio::time::timeout(
             self.connect_timeout,
@@ -278,34 +409,100 @@ impl MtlsEvidentialClient {
         })?
         .map_err(map_tls_handshake_error)?;
 
-        let (read_half, mut write_half) = tokio::io::split(tls_stream);
-        let mut payload = serde_json::to_string(&req)
-            .map_err(|e| EvidenceClientError::Serialization(e.to_string()))?;
-        payload.push('\n');
+        self.dial_count.fetch_add(1, Ordering::Relaxed);
+        let now = Instant::now();
+        Ok(PooledTlsConn {
+            stream: TokioBufReader::new(tls_stream),
+            created_at: now,
+            last_used: now,
+        })
+    }
 
+    fn is_conn_expired(&self, conn: &PooledTlsConn, now: Instant) -> bool {
+        now.saturating_duration_since(conn.last_used) >= self.pool_config.idle_timeout
+            || now.saturating_duration_since(conn.created_at) >= self.pool_config.max_connection_age
+    }
+
+    async fn acquire_permit(&self) -> Result<OwnedSemaphorePermit, EvidenceClientError> {
+        tokio::time::timeout(
+            self.connect_timeout,
+            Arc::clone(&self.pool_permits).acquire_owned(),
+        )
+        .await
+        .map_err(|_| {
+            EvidenceClientError::Timeout(format!(
+                "tempo limite aguardando conexão disponível no pool mTLS para `{}`",
+                self.endpoint
+            ))
+        })?
+        .map_err(|_| {
+            EvidenceClientError::Unavailable(
+                "pool mTLS do cliente evidencial encerrado".to_string(),
+            )
+        })
+    }
+
+    async fn checkout_idle(&self) -> Option<PooledTlsConn> {
+        let now = Instant::now();
+        let mut guard = self.idle_conns.lock().await;
+        while let Some(conn) = guard.pop_back() {
+            if !self.is_conn_expired(&conn, now) {
+                return Some(conn);
+            }
+        }
+        None
+    }
+
+    async fn return_conn(&self, mut conn: PooledTlsConn) {
+        let now = Instant::now();
+        if self.pool_config.idle_timeout.is_zero()
+            || self.pool_config.max_connection_age.is_zero()
+            || now.saturating_duration_since(conn.created_at) >= self.pool_config.max_connection_age
+        {
+            return;
+        }
+        conn.last_used = now;
+        let mut guard = self.idle_conns.lock().await;
+        if guard.len() < self.pool_config.max_pool_size {
+            guard.push_back(conn);
+        }
+    }
+
+    async fn exchange_on_conn(
+        &self,
+        conn: &mut PooledTlsConn,
+        payload: &[u8],
+    ) -> Result<DaemonResponse, EvidenceClientError> {
+        let max_line_bytes = self.pool_config.max_line_bytes;
         let rpc_fut = async {
-            write_half
-                .write_all(payload.as_bytes())
+            conn.stream
+                .write_all(payload)
                 .await
                 .map_err(|e| EvidenceClientError::Unavailable(e.to_string()))?;
-            write_half
+            conn.stream
                 .flush()
                 .await
                 .map_err(|e| EvidenceClientError::Unavailable(e.to_string()))?;
 
-            let mut reader = TokioBufReader::new(read_half);
-            let mut line = String::new();
-            let n = reader
-                .read_line(&mut line)
+            let mut buf = Vec::new();
+            match read_bounded_line(&mut conn.stream, &mut buf, max_line_bytes)
                 .await
-                .map_err(|e| EvidenceClientError::Unavailable(e.to_string()))?;
-            if n == 0 {
-                return Err(EvidenceClientError::Unavailable(
+                .map_err(|e| EvidenceClientError::Unavailable(e.to_string()))?
+            {
+                BoundedLineRead::Eof => Err(EvidenceClientError::Unavailable(
                     "serviço evidencial encerrou a conexão sem resposta".to_string(),
-                ));
+                )),
+                BoundedLineRead::TooLong => Err(EvidenceClientError::Serialization(
+                    "resposta NDJSON do serviço evidencial excedeu o limite máximo de bytes"
+                        .to_string(),
+                )),
+                BoundedLineRead::Line => {
+                    let line = std::str::from_utf8(&buf)
+                        .map_err(|e| EvidenceClientError::Serialization(e.to_string()))?;
+                    serde_json::from_str::<DaemonResponse>(line.trim())
+                        .map_err(|e| EvidenceClientError::Serialization(e.to_string()))
+                }
             }
-            serde_json::from_str::<DaemonResponse>(line.trim())
-                .map_err(|e| EvidenceClientError::Serialization(e.to_string()))
         };
 
         tokio::time::timeout(self.rpc_timeout, rpc_fut)
@@ -317,6 +514,59 @@ impl MtlsEvidentialClient {
                 ))
             })?
     }
+
+    async fn rpc(&self, req: DaemonRequest) -> Result<DaemonResponse, EvidenceClientError> {
+        let idempotent = is_idempotent_request(&req);
+        let mut payload = serde_json::to_string(&req)
+            .map_err(|e| EvidenceClientError::Serialization(e.to_string()))?;
+        payload.push('\n');
+
+        let _permit = self.acquire_permit().await?;
+
+        let (mut conn, reused) = match self.checkout_idle().await {
+            Some(c) => {
+                self.reuse_count.fetch_add(1, Ordering::Relaxed);
+                (c, true)
+            }
+            None => (self.dial_connection().await?, false),
+        };
+
+        match self.exchange_on_conn(&mut conn, payload.as_bytes()).await {
+            Ok(resp) => {
+                self.return_conn(conn).await;
+                Ok(resp)
+            }
+            Err(err) => {
+                // Descarta a conexão com erro em vez de devolvê-la ao pool.
+                drop(conn);
+                let retryable = reused
+                    && idempotent
+                    && matches!(
+                        err,
+                        EvidenceClientError::Unavailable(_) | EvidenceClientError::Io(_)
+                    );
+                if retryable {
+                    let mut fresh = self.dial_connection().await?;
+                    match self.exchange_on_conn(&mut fresh, payload.as_bytes()).await {
+                        Ok(resp) => {
+                            self.return_conn(fresh).await;
+                            Ok(resp)
+                        }
+                        Err(retry_err) => {
+                            drop(fresh);
+                            Err(retry_err)
+                        }
+                    }
+                } else {
+                    Err(err)
+                }
+            }
+        }
+    }
+}
+
+fn is_idempotent_request(req: &DaemonRequest) -> bool {
+    !matches!(req, DaemonRequest::Append { .. })
 }
 
 fn map_tls_handshake_error(err: std::io::Error) -> EvidenceClientError {

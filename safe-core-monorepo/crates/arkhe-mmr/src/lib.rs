@@ -505,6 +505,77 @@ impl PersistentHashVec {
         }
     }
 
+    /// Appends all hashes from `slice` using copy-on-write path copying.
+    pub fn extend_from_slice(&mut self, slice: &[[u8; 32]]) {
+        for &hash in slice {
+            self.push(hash);
+        }
+    }
+
+    /// Truncates the vector to `new_len` elements (no-op if `new_len >= self.len`).
+    pub fn truncate(&mut self, new_len: usize) {
+        if new_len >= self.len {
+            return;
+        }
+        if new_len == 0 {
+            self.root = None;
+            self.len = 0;
+            self.shift = 0;
+            return;
+        }
+        let mut target_shift = 0u32;
+        while ((new_len - 1) >> target_shift) >= RADIX_SIZE {
+            target_shift += RADIX_BITS;
+        }
+        while self.shift > target_shift {
+            let root = self
+                .root
+                .take()
+                .expect("non-empty PersistentHashVec must have a root");
+            match root.as_ref() {
+                HashNode::Branch(branch) => {
+                    self.root = branch.children[0].clone();
+                }
+                HashNode::Leaf(_) => unreachable!("branch chunk expected at shift > 0"),
+            }
+            self.shift -= RADIX_BITS;
+        }
+        if let Some(root) = self.root.as_mut() {
+            Self::truncate_at(root, self.shift, new_len);
+        }
+        self.len = new_len;
+    }
+
+    fn truncate_at(node: &mut Arc<HashNode>, level: u32, new_len: usize) {
+        let last_idx = new_len - 1;
+        if level == 0 {
+            match Arc::make_mut(node) {
+                HashNode::Leaf(leaf) => {
+                    let keep = (last_idx & RADIX_MASK) + 1;
+                    for item in &mut leaf.items[keep..leaf.len as usize] {
+                        *item = [0u8; 32];
+                    }
+                    leaf.len = keep as u8;
+                }
+                HashNode::Branch(_) => unreachable!("leaf chunk expected at level 0"),
+            }
+            return;
+        }
+        let last_slot = (last_idx >> level) & RADIX_MASK;
+        match Arc::make_mut(node) {
+            HashNode::Branch(branch) => {
+                for slot in (last_slot + 1)..branch.len as usize {
+                    branch.children[slot] = None;
+                }
+                branch.len = (last_slot + 1) as u8;
+                if let Some(child) = branch.children[last_slot].as_mut() {
+                    Self::truncate_at(child, level - RADIX_BITS, new_len);
+                }
+            }
+            HashNode::Leaf(_) => unreachable!("branch chunk expected at level > 0"),
+        }
+    }
+
     #[cfg(test)]
     fn leaf_chunk_ptr(&self, index: usize) -> Option<*const HashNode> {
         if index >= self.len {
@@ -533,6 +604,21 @@ impl Index<usize> for PersistentHashVec {
     fn index(&self, index: usize) -> &Self::Output {
         self.get(index)
             .expect("PersistentHashVec index out of bounds")
+    }
+}
+
+/// Lightweight O(log N) rollback checkpoint for [`Mmr`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MmrCheckpoint {
+    nodes_len: usize,
+    mountains: Arc<Vec<(usize, u32)>>,
+    leaf_count: u64,
+}
+
+impl MmrCheckpoint {
+    /// Returns the leaf count recorded in this checkpoint.
+    pub fn leaf_count(&self) -> u64 {
+        self.leaf_count
     }
 }
 
@@ -801,7 +887,7 @@ impl Mmr {
             });
         }
         self.nodes.extend_from_slice(&delta.delta_nodes);
-        self.mountains = delta.mountains;
+        self.mountains = Arc::new(delta.mountains);
         self.leaf_count = delta.leaf_count;
         Ok(())
     }
@@ -1075,7 +1161,7 @@ impl<'a> MmrBatchOverlay<'a> {
             base,
             base_nodes_len: base.nodes.len(),
             delta_nodes: Vec::new(),
-            mountains: base.mountains.clone(),
+            mountains: base.mountains.as_ref().clone(),
             leaf_count: base.leaf_count,
         }
     }
