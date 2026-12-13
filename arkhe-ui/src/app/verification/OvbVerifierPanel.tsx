@@ -40,7 +40,6 @@ import {
   downloadBatchOvbReportCsv,
   downloadBatchOvbReportJson,
 } from '../ovb-export';
-import { formatOvbVerdict } from '../ovb-verdict';
 import { useOptionalTrustRoots } from '../TrustRootProvider';
 import type { OvbVerificationReport, TrustRootValidation, VerifyApi } from '../verify-adapter';
 import { DEFAULT_EPHEMERAL_TIMEOUT_MS } from '../verify-protocol';
@@ -186,7 +185,7 @@ export interface OvbVerifierPanelProps {
   onRestartVerifier?: () => void;
   /** Optional per-verification timeout in milliseconds (defaults to DEFAULT_EPHEMERAL_TIMEOUT_MS). */
   timeoutMs?: number;
-  /** Optional override for directory selection support detection (primarily for tests). */
+  /** Optional override for whether directory selection is supported in the current browser. */
   directorySelectionSupported?: boolean;
 }
 
@@ -197,15 +196,13 @@ export function OvbVerifierPanel({
   onAnnounceResult,
   timeoutMs = DEFAULT_EPHEMERAL_TIMEOUT_MS,
 }: OvbVerifierPanelProps) {
-  const { catalog, locale } = useLocale();
+  const { catalog } = useLocale();
   const trustRootContext = useOptionalTrustRoots();
   const effectiveTrustRootJson = trustRootJson ?? trustRootContext?.activeProfile.trustRootJson;
   const { announce } = useLiveAnnouncer();
   const hasLiveAnnouncer = useContext(LiveAnnouncerContext) !== null;
   const catalogRef = useRef(catalog);
   catalogRef.current = catalog;
-  const localeRef = useRef(locale);
-  localeRef.current = locale;
   const onAnnounceResultRef = useRef(onAnnounceResult);
   onAnnounceResultRef.current = onAnnounceResult;
   const effectiveTrustRootRef = useRef<string | undefined>(effectiveTrustRootJson);
@@ -360,10 +357,47 @@ export function OvbVerifierPanel({
     };
   }, [recoveryError, dismissRecoveryModal]);
 
-  const formatVerdictAnnouncement = useCallback(
-    (report: OvbVerificationReport): string => formatOvbVerdict(report, catalogRef.current).label,
-    [],
-  );
+  const formatVerdictAnnouncement = useCallback((report: OvbVerificationReport): string => {
+    const c = catalogRef.current;
+    if (report.ok) {
+      return c.app.ovb.verdictPassed(
+        report.passedPhases,
+        report.totalPhases,
+        report.passedChecks,
+        report.totalChecks,
+      );
+    }
+    if (report.verdictKind === 'untrusted_signer') {
+      return c.app.ovb.verdictUntrustedSigner(
+        report.passedPhases,
+        report.totalPhases,
+        report.passedChecks,
+        report.totalChecks,
+      );
+    }
+    if (report.verdictKind === 'invalid_format') {
+      return c.app.ovb.verdictInvalidFormat(
+        report.passedPhases,
+        report.totalPhases,
+        report.passedChecks,
+        report.totalChecks,
+      );
+    }
+    if (report.verdictKind === 'policy_violation') {
+      return c.app.ovb.verdictPolicyViolation(
+        report.passedPhases,
+        report.totalPhases,
+        report.passedChecks,
+        report.totalChecks,
+      );
+    }
+    return c.app.ovb.verdictFailed(
+      report.passedPhases,
+      report.totalPhases,
+      report.passedChecks,
+      report.totalChecks,
+    );
+  }, []);
 
   // Re-verify automatically when switching profiles in a single-bundle inline trust-root session,
   // while preserving the stale-entry banner for multi-bundle sessions and controlled trustRootJson props.
@@ -480,7 +514,6 @@ export function OvbVerifierPanel({
             const report = await api.verifyOvbBundle(bytesToVerify, trustRootSnapshot, {
               timeoutMs,
               signal: controller.signal,
-              locale: localeRef.current,
             });
             if (activeAbortRef.current === controller) {
               activeAbortRef.current = null;
@@ -932,7 +965,6 @@ export function OvbVerifierPanel({
             .verifyOvbBundle(tamperedBytes, trustRootSnapshot, {
               timeoutMs,
               signal: controller.signal,
-              locale: localeRef.current,
             })
             .then((report) => {
               if (activeAbortRef.current === controller) {
@@ -1700,11 +1732,19 @@ export function OvbVerifierPanel({
               <p id={modalDescId} className="ovb-recovery-modal__hint">
                 {recoveryError.error.hint}
               </p>
-              <TechnicalDetails
-                detail={recoveryError.error.rawDetail}
-                ariaLabel={catalog.app.ovb.errorDetailsAriaLabel}
-                testIdPrefix="ovb-recovery-error"
-              />
+              <div className="ovb-error-meta">
+                {recoveryError.error.docsUrl && (
+                  <TroubleshootingLink
+                    href={recoveryError.error.docsUrl}
+                    testId="ovb-recovery-error-docs-link"
+                  />
+                )}
+                <TechnicalDetails
+                  detail={recoveryError.error.rawDetail}
+                  ariaLabel={catalog.app.ovb.errorDetailsAriaLabel}
+                  testIdPrefix="ovb-recovery-error"
+                />
+              </div>
             </div>
 
             <div className="ovb-recovery-modal__footer">

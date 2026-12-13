@@ -38,6 +38,8 @@ export const EN: MessageCatalog = {
       closeSearchAriaLabel: 'Close search',
       rootValidated: 'Trust root validated',
       hitlOverride: 'Human control (safe lock)',
+      docsLinkLabel: 'Docs',
+      docsLinkAriaLabel: 'Open documentation (opens in a new tab)',
       actions: {
         terminal: 'System terminal',
         shield: 'Kernel shield',
@@ -395,6 +397,8 @@ export const EN: MessageCatalog = {
     },
     technicalDetails: {
       toggleLabel: 'Technical details',
+      troubleshootingLinkLabel: 'Troubleshooting guide',
+      troubleshootingLinkAriaLabel: 'Open troubleshooting guide (opens in a new tab)',
     },
     errorBoundary: {
       title: 'An unexpected error occurred',
@@ -438,7 +442,10 @@ export const EN: MessageCatalog = {
       receiptsUnit: 'receipts',
       reverifyButton: 'Re-verify bundle',
       loadAnotherButton: 'Load another .ovb',
+      cancelButton: 'Cancel',
       dismissErrorAriaLabel: 'Dismiss alert',
+      diagnosticDocsAriaLabel: (code: string) =>
+        `Open documentation for ${code} (opens in a new tab)`,
       recoveryModal: {
         closeAriaLabel: 'Close recovery modal',
         timeoutLimitTag: (bundleName: string, timeoutSeconds: number) =>

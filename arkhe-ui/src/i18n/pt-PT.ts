@@ -39,6 +39,8 @@ export const PT_PT: MessageCatalog = {
       closeSearchAriaLabel: 'Fechar pesquisa',
       rootValidated: 'Raiz de confiança validada',
       hitlOverride: 'Controlo humano (bloqueio seguro)',
+      docsLinkLabel: 'Documentação',
+      docsLinkAriaLabel: 'Abrir documentação (abre num novo separador)',
       actions: {
         terminal: 'Terminal do sistema',
         shield: 'Protecção do núcleo',
@@ -401,6 +403,9 @@ export const PT_PT: MessageCatalog = {
     },
     technicalDetails: {
       toggleLabel: 'Detalhes técnicos',
+      troubleshootingLinkLabel: 'Guia de resolução de problemas',
+      troubleshootingLinkAriaLabel:
+        'Abrir guia de resolução de problemas (abre num novo separador)',
     },
     errorBoundary: {
       title: 'Ocorreu um erro inesperado',
@@ -444,7 +449,10 @@ export const PT_PT: MessageCatalog = {
       receiptsUnit: 'recibos',
       reverifyButton: 'Re-verificar pacote',
       loadAnotherButton: 'Carregar outro .ovb',
+      cancelButton: 'Cancelar',
       dismissErrorAriaLabel: 'Fechar alerta',
+      diagnosticDocsAriaLabel: (code: string) =>
+        `Abrir documentação de ${code} (abre num novo separador)`,
       recoveryModal: {
         closeAriaLabel: 'Fechar modal de recuperação',
         timeoutLimitTag: (bundleName: string, timeoutSeconds: number) =>

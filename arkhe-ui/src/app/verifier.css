@@ -871,6 +871,36 @@
   outline-offset: 2px;
 }
 
+.ovb-error-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 0.5rem 1rem;
+}
+
+.ovb-docs-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3125rem;
+  min-height: 1.75rem;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: var(--brand);
+  text-decoration: none;
+  border-radius: 0.25rem;
+  transition: color 150ms ease;
+}
+
+.ovb-docs-link:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.ovb-docs-link:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
 /* ----------------------------------------------------- modal de recuperação */
 .ovb-recovery-backdrop {
   position: fixed;
@@ -1259,6 +1289,7 @@
 .ovb-diag-code {
   display: inline-flex;
   align-items: center;
+  gap: 0.3125rem;
   padding: 0.125rem 0.4375rem;
   border-radius: 0.25rem;
   background-color: color-mix(in srgb, var(--status-error-fg) 12%, transparent);
@@ -1270,6 +1301,32 @@
   letter-spacing: 0.02em;
   white-space: nowrap;
   flex-shrink: 0;
+}
+
+.ovb-diag-code--link {
+  text-decoration: none;
+  background-color: var(--panel);
+  border-color: var(--border-strong);
+  color: var(--brand);
+  transition:
+    border-color 150ms ease,
+    background-color 150ms ease;
+}
+
+.ovb-diag-code--link code {
+  font: inherit;
+  color: inherit;
+}
+
+.ovb-diag-code--link:hover {
+  border-color: var(--brand);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.ovb-diag-code--link:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
 }
 
 .ovb-diag-disclosure {
@@ -1315,7 +1372,6 @@
 .ovb-diag-disclosure__panel[hidden] {
   display: none;
 }
-
 .ovb-phase__error--warning {
   background-color: var(--status-pending-bg);
   color: var(--status-pending-fg);
@@ -1827,6 +1883,23 @@
   background-color: var(--surface);
 }
 
+.ovb-table th {
+  padding: 0.75rem 1rem;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.ovb-table td {
+  padding: 0.8125rem 1rem;
+  border-bottom: 1px solid var(--border-default);
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
 .ovb-history-table th {
   padding: 0.625rem 1rem;
   font-family: var(--font-mono);
@@ -2001,6 +2074,11 @@
   margin: 0;
   font-size: 0.875rem;
   color: var(--text-secondary);
+}
+
+.ovb-error-meta > [data-slot="technical-details"] {
+  min-width: 0;
+  max-width: 100%;
 }
 
 .app-failure__detail {
