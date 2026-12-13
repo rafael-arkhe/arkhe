@@ -249,211 +249,119 @@ def verify_bridge_with_arkhe_chain_rust(
         tmp_path.unlink(missing_ok=True)
 
 
-def _quantize_fixed_point(value: float, scale: int = FIXED_POINT_SCALE) -> int:
-    if isinstance(value, bool) or not math.isfinite(float(value)):
-        raise ValueError(f"metric must be a finite real number, got {value!r}")
-    fval = float(value)
-    if fval < 0.0:
-        raise ValueError(f"metric must be non-negative, got {value!r}")
-    return int(round(fval * scale))
+RSI_JAX_BASELINE_DOMAIN = b"AKG:RSI_JAX:BASELINE:v1\0"
+RSI_JAX_CANDIDATE_DOMAIN = b"AKG:RSI_JAX:CANDIDATE:v1\0"
+RSI_JAX_EVALUATION_DOMAIN = b"AKG:RSI_JAX:EVALUATION:v1\0"
+RSI_JAX_ROLLBACK_DOMAIN = b"AKG:RSI_JAX:ROLLBACK:v1\0"
 
 
-def compute_params_digest(params: Sequence[Any] | Mapping[str, Any]) -> tuple[str, str]:
-    """Return canonical ``(sha256_hex, blake3_hex)`` digests over float64 parameter arrays."""
-    if isinstance(params, Mapping):
-        if not params:
-            raise ValueError("params mapping must not be empty")
-        items = [
-            (str(k), np.asarray(params[k], dtype="<f8")) for k in sorted(params.keys(), key=str)
-        ]
-    else:
-        arr_list = list(params)
-        if not arr_list:
-            raise ValueError("params sequence must not be empty")
-        items = [(f"param_{idx}", np.asarray(arr, dtype="<f8")) for idx, arr in enumerate(arr_list)]
-
-    canonical_items = []
-    for name, arr in items:
-        if arr.size == 0 or not np.all(np.isfinite(arr)):
-            raise ValueError(f"parameter {name!r} must be non-empty and finite")
-        normalized = np.where(arr == 0.0, 0.0, arr)
-        canonical_items.append(
-            [
-                name,
-                {
-                    "shape": list(normalized.shape),
-                    "data_le_hex": np.ascontiguousarray(normalized.reshape(-1), dtype="<f8")
-                    .tobytes()
-                    .hex(),
-                },
-            ]
-        )
-
-    canonical_bytes = json.dumps(
-        {"kind": "mapping", "items": canonical_items},
-        sort_keys=True,
-        separators=(",", ":"),
-        allow_nan=False,
-    ).encode("utf-8")
-    return (
-        hashlib.sha256(canonical_bytes).hexdigest(),
-        _domain_blake3_hex(CONTINUAL_TRANSITION_DOMAIN, canonical_bytes),
-    )
+def _maybe_hex64(value: Any) -> str | None:
+    if isinstance(value, str) and len(value) == 64 and all(c in "0123456789abcdef" for c in value):
+        return value
+    return None
 
 
-@dataclass(frozen=True)
-class ContinualTransitionBundle:
-    """Offline-auditable continual learning transition bundle compatible with ``MetacognitiveGate.sol``."""
-
-    proposal_id: str
-    target_scope: str
-    model_hash_before: str
-    model_hash_after: str
-    blake3_hash_before: str
-    blake3_hash_after: str
-    delta_norm: float
-    budget_ratio: float
-    forgetting_estimate: float
-    delta_norm_fp: int
-    budget_ratio_fp: int
-    forgetting_estimate_fp: int
-    fixed_point_scale: int
-    ewc_lambda: float
-    replay_buffer_size: int
-    replay_weight: float
-    steps: int
-    bundle_digest: str
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "schema": "arkhe.continual_transition.v1",
-            "proposal_id": self.proposal_id,
-            "target_scope": self.target_scope,
-            "model_hash_before": self.model_hash_before,
-            "model_hash_after": self.model_hash_after,
-            "blake3_hash_before": self.blake3_hash_before,
-            "blake3_hash_after": self.blake3_hash_after,
-            "delta_norm": self.delta_norm,
-            "budget_ratio": self.budget_ratio,
-            "forgetting_estimate": self.forgetting_estimate,
-            "fixed_point": {
-                "scale": self.fixed_point_scale,
-                "delta_norm": self.delta_norm_fp,
-                "recomputed_delta_norm": self.delta_norm_fp,
-                "budget_ratio": self.budget_ratio_fp,
-                "forgetting_estimate": self.forgetting_estimate_fp,
-            },
-            "continual_learning": {
-                "ewc_lambda": self.ewc_lambda,
-                "replay_buffer_size": self.replay_buffer_size,
-                "replay_weight": self.replay_weight,
-                "steps": self.steps,
-            },
-            "bundle_digest": self.bundle_digest,
-        }
-
-
-def build_transition_bundle(
+def propose_from_telemetry(
+    telemetry: Mapping[str, Any],
     *,
-    proposal_id: str,
-    params_before: Sequence[Any] | Mapping[str, Any],
-    params_after: Sequence[Any] | Mapping[str, Any],
-    budget_ratio: float,
-    forgetting_estimate: float,
-    target_scope: str = "lifelong_projector.encoder",
-    ewc_lambda: float = 0.0,
-    replay_buffer_size: int = 0,
-    replay_weight: float = 0.0,
-    steps: int = 0,
-) -> ContinualTransitionBundle:
-    """Build a deterministic continual learning transition bundle for offline audit and on-chain gating."""
-    if not isinstance(proposal_id, str) or not proposal_id.strip():
-        raise ValueError("proposal_id must be a non-empty string")
-    if not isinstance(target_scope, str) or not target_scope.strip():
-        raise ValueError("target_scope must be a non-empty string")
+    external_goal: str | None = None,
+    module_version: str = "0.1.0",
+) -> dict[str, Any]:
+    """Generate a bounded cognitive proposal from host telemetry using ``world_model_simulate``
+    and ``arkhe_chain_handoff.build_worker_execution_record`` without writing files to disk.
+    """
+    from arkhe_chain_handoff import build_worker_execution_record
 
-    sha_before, b3_before = compute_params_digest(params_before)
-    sha_after, b3_after = compute_params_digest(params_after)
+    cpu_usage = float(telemetry.get("cpu_usage", 0.0))
+    network_latency = float(telemetry.get("network_latency", 0.0))
+    active_connections = float(telemetry.get("active_connections", 0.0))
+    memory_usage = float(telemetry.get("memory_usage", 0.0))
+    scenario_id = telemetry.get("scenario_id")
+    scenario_metadata = telemetry.get("scenario_metadata")
+    if not isinstance(scenario_metadata, Mapping):
+        scenario_metadata = {}
 
-    if isinstance(params_before, Mapping) and isinstance(params_after, Mapping):
-        if sorted(params_before.keys()) != sorted(params_after.keys()):
-            raise ValueError("params_before and params_after must have identical keys")
-        before_vecs = [
-            np.asarray(params_before[k], dtype=np.float64).reshape(-1)
-            for k in sorted(params_before.keys())
-        ]
-        after_vecs = [
-            np.asarray(params_after[k], dtype=np.float64).reshape(-1)
-            for k in sorted(params_after.keys())
-        ]
-    elif not isinstance(params_before, Mapping) and not isinstance(params_after, Mapping):
-        before_vecs = [np.asarray(x, dtype=np.float64).reshape(-1) for x in params_before]
-        after_vecs = [np.asarray(x, dtype=np.float64).reshape(-1) for x in params_after]
-        if len(before_vecs) != len(after_vecs):
-            raise ValueError("params_before and params_after must have identical lengths")
+    scenario_payload = {
+        "cpu_usage": cpu_usage,
+        "network_latency": network_latency,
+        "active_connections": active_connections,
+        "memory_usage": memory_usage,
+        "external_goal": external_goal,
+        "scenario_id": scenario_id,
+        "scenario_metadata": dict(scenario_metadata),
+    }
+    scenario_bytes = json.dumps(scenario_payload, sort_keys=True, separators=(",", ":")).encode(
+        "utf-8"
+    )
+
+    forecast, world_record = world_model_simulate(
+        scenario_bytes,
+        module_version=module_version,
+    )
+
+    baseline_ref = _maybe_hex64(scenario_metadata.get("baseline_ref")) or _domain_blake3_hex(
+        RSI_JAX_BASELINE_DOMAIN,
+        bytes.fromhex(forecast.scenario_digest),
+    )
+    candidate_ref = _maybe_hex64(scenario_metadata.get("candidate_ref")) or _domain_blake3_hex(
+        RSI_JAX_CANDIDATE_DOMAIN,
+        bytes.fromhex(forecast.forecast_digest),
+    )
+    evaluation_ref = _maybe_hex64(scenario_metadata.get("evaluation_ref")) or _domain_blake3_hex(
+        RSI_JAX_EVALUATION_DOMAIN,
+        scenario_bytes,
+    )
+    rollback_ref = _maybe_hex64(scenario_metadata.get("rollback_ref")) or _domain_blake3_hex(
+        RSI_JAX_ROLLBACK_DOMAIN,
+        bytes.fromhex(baseline_ref),
+    )
+
+    worker_record = build_worker_execution_record(
+        baseline_ref=baseline_ref,
+        candidate_ref=candidate_ref,
+        evaluation_ref=evaluation_ref,
+        rollback_ref=rollback_ref,
+        module_version=module_version,
+    )
+    validate_learning_record_policy(worker_record)
+
+    if cpu_usage > 85.0 or network_latency > 400.0:
+        anchor = "CRITICAL_STRESS"
+        action = "SHED_LIGHT_LOAD"
+        saturation = min(1.0, max(0.85, max(cpu_usage / 100.0, network_latency / 500.0)))
+        horizon = 1
+    elif cpu_usage < 15.0 and network_latency < 50.0:
+        anchor = "NOMINAL_IDLE"
+        action = "MAINTAIN_STEADY_STATE"
+        saturation = max(0.0, min(1.0, cpu_usage / 100.0))
+        horizon = 3
     else:
-        raise ValueError("params_before and params_after must have matching container types")
+        anchor = "NOMINAL_ACTIVE"
+        action = "RSI_WORLD_MODEL_PROPOSE"
+        saturation = max(0.0, min(1.0, (cpu_usage + memory_usage) / 200.0))
+        horizon = 2
 
-    sq_sum = 0.0
-    for b_vec, a_vec in zip(before_vecs, after_vecs):
-        if b_vec.shape != a_vec.shape:
-            raise ValueError(f"parameter shape mismatch: {b_vec.shape} vs {a_vec.shape}")
-        sq_sum += float(np.sum((a_vec - b_vec) ** 2))
-    delta_norm = float(math.sqrt(sq_sum))
+    prediction_error = round(forecast.uncertainty_bps / 10_000.0, 6)
+    goal = (
+        external_goal.strip()
+        if isinstance(external_goal, str) and external_goal.strip()
+        else "VIABILITY"
+    )
 
-    delta_norm_fp = _quantize_fixed_point(delta_norm)
-    budget_ratio_fp = _quantize_fixed_point(budget_ratio)
-    forgetting_estimate_fp = _quantize_fixed_point(forgetting_estimate)
-
-    core_payload = json.dumps(
-        {
-            "proposal_id": proposal_id,
-            "target_scope": target_scope,
-            "model_hash_before": sha_before,
-            "model_hash_after": sha_after,
-            "delta_norm_fp": delta_norm_fp,
-            "budget_ratio_fp": budget_ratio_fp,
-            "forgetting_estimate_fp": forgetting_estimate_fp,
-            "fixed_point_scale": FIXED_POINT_SCALE,
-            "ewc_lambda": float(ewc_lambda),
-            "replay_buffer_size": int(replay_buffer_size),
-            "replay_weight": float(replay_weight),
-            "steps": int(steps),
+    return {
+        "anchor": anchor,
+        "action": action,
+        "saturation": saturation,
+        "goal": goal,
+        "prediction_error": prediction_error,
+        "horizon": horizon,
+        "backend": "rsi_jax",
+        "scenario_id": scenario_id,
+        "world_model_forecast": {
+            "scenario_digest": forecast.scenario_digest,
+            "forecast_digest": forecast.forecast_digest,
+            "uncertainty_bps": forecast.uncertainty_bps,
         },
-        sort_keys=True,
-        separators=(",", ":"),
-        allow_nan=False,
-    ).encode("utf-8")
-    bundle_digest = _domain_blake3_hex(CONTINUAL_TRANSITION_DOMAIN, core_payload)
-
-    return ContinualTransitionBundle(
-        proposal_id=proposal_id,
-        target_scope=target_scope,
-        model_hash_before=sha_before,
-        model_hash_after=sha_after,
-        blake3_hash_before=b3_before,
-        blake3_hash_after=b3_after,
-        delta_norm=delta_norm,
-        budget_ratio=float(budget_ratio),
-        forgetting_estimate=float(forgetting_estimate),
-        delta_norm_fp=delta_norm_fp,
-        budget_ratio_fp=budget_ratio_fp,
-        forgetting_estimate_fp=forgetting_estimate_fp,
-        fixed_point_scale=FIXED_POINT_SCALE,
-        ewc_lambda=float(ewc_lambda),
-        replay_buffer_size=int(replay_buffer_size),
-        replay_weight=float(replay_weight),
-        steps=int(steps),
-        bundle_digest=bundle_digest,
-    )
-
-
-def export_transition_bundle(bundle: ContinualTransitionBundle, output_path: str | Path) -> Path:
-    """Write a ``ContinualTransitionBundle`` to disk as deterministic canonical JSON."""
-    out = Path(output_path)
-    out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(
-        json.dumps(bundle.to_dict(), indent=2, sort_keys=True, allow_nan=False) + "\n",
-        encoding="utf-8",
-    )
-    return out
+        "world_model_record": world_record,
+        "worker_record": worker_record,
+    }

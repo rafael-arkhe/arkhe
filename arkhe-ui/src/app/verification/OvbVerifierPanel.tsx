@@ -9,9 +9,9 @@ import {
 } from '@arkhe/ui';
 import {
   AlertCircle,
-  AlertTriangle,
   Download,
   Eye,
+  KeyRound,
   Package,
   RefreshCw,
   Trash2,
@@ -40,11 +40,9 @@ import {
   downloadBatchOvbReportCsv,
   downloadBatchOvbReportJson,
 } from '../ovb-export';
-import { formatOvbVerdict } from '../ovb-verdict';
 import { useOptionalTrustRoots } from '../TrustRootProvider';
-import type { OvbVerificationReport, VerifyApi } from '../verify-adapter';
+import type { OvbVerificationReport, TrustRootValidation, VerifyApi } from '../verify-adapter';
 import { DEFAULT_EPHEMERAL_TIMEOUT_MS } from '../verify-protocol';
-import { defaultWorkerPoolConcurrency } from '../verify-worker-pool';
 import type { WasmState } from './shared-ui';
 
 const MAX_UPLOAD_BYTES = 32 * 1024 * 1024;
@@ -162,11 +160,24 @@ function getFocusableElements(container: HTMLElement): HTMLElement[] {
   return Array.from(nodes).filter((el) => !el.hidden && el.getAttribute('aria-hidden') !== 'true');
 }
 
+function countJsonTrustRootKeys(json: string): number | null {
+  try {
+    const parsed: unknown = JSON.parse(json);
+    if (!Array.isArray(parsed)) return null;
+    if (parsed.every((item) => typeof item === 'string' && item.trim().length > 0)) {
+      return parsed.length;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 export interface OvbVerifierPanelProps {
   wasm: WasmState;
   /** Optional trust root JSON override; falls back to active TrustRootProvider profile when present. */
   trustRootJson?: string;
-  /** Optional callback to open the trust-root management drawer from inline warnings. */
+  /** Optional callback to open the shared Trust Roots tab from inline controls and warnings. */
   onOpenTrustRoots?: () => void;
   /** Callback to announce OVB verification and tamper results in a polite live region. */
   onAnnounceResult?: (announcement: string) => void;
@@ -174,7 +185,7 @@ export interface OvbVerifierPanelProps {
   onRestartVerifier?: () => void;
   /** Optional per-verification timeout in milliseconds (defaults to DEFAULT_EPHEMERAL_TIMEOUT_MS). */
   timeoutMs?: number;
-  /** Optional override for directory selection support detection (primarily for tests). */
+  /** Optional override for whether directory selection is supported in the current browser. */
   directorySelectionSupported?: boolean;
 }
 
@@ -185,15 +196,13 @@ export function OvbVerifierPanel({
   onAnnounceResult,
   timeoutMs = DEFAULT_EPHEMERAL_TIMEOUT_MS,
 }: OvbVerifierPanelProps) {
-  const { catalog, locale } = useLocale();
+  const { catalog } = useLocale();
   const trustRootContext = useOptionalTrustRoots();
   const effectiveTrustRootJson = trustRootJson ?? trustRootContext?.activeProfile.trustRootJson;
   const { announce } = useLiveAnnouncer();
   const hasLiveAnnouncer = useContext(LiveAnnouncerContext) !== null;
   const catalogRef = useRef(catalog);
   catalogRef.current = catalog;
-  const localeRef = useRef(locale);
-  localeRef.current = locale;
   const onAnnounceResultRef = useRef(onAnnounceResult);
   onAnnounceResultRef.current = onAnnounceResult;
   const effectiveTrustRootRef = useRef<string | undefined>(effectiveTrustRootJson);
@@ -216,7 +225,40 @@ export function OvbVerifierPanel({
     total: number;
   } | null>(null);
   const [tamperRunning, setTamperRunning] = useState(false);
+  const [trustRootValidation, setTrustRootValidation] = useState<TrustRootValidation | null>(null);
 
+  const activeProfileJson = trustRootContext?.activeProfile.trustRootJson;
+  const fallbackTrustRootKeyCount = useMemo(
+    () => (activeProfileJson ? countJsonTrustRootKeys(activeProfileJson) : null),
+    [activeProfileJson],
+  );
+
+  useEffect(() => {
+    if (
+      !activeProfileJson ||
+      wasm.kind !== 'ready' ||
+      typeof wasm.api.validateTrustRoot !== 'function'
+    ) {
+      setTrustRootValidation(null);
+      return;
+    }
+    let cancelled = false;
+    void wasm.api
+      .validateTrustRoot(activeProfileJson)
+      .then((result) => {
+        if (!cancelled) {
+          setTrustRootValidation(result);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setTrustRootValidation(null);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeProfileJson, wasm]);
   const mountedRef = useRef(true);
   const entriesRef = useRef(entries);
   const updateEntries = useCallback(
@@ -237,6 +279,7 @@ export function OvbVerifierPanel({
   const prevTrustRootRef = useRef<string | undefined>(effectiveTrustRootJson);
   const rowButtonRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
   const reverifyButtonRef = useRef<HTMLButtonElement | null>(null);
+  const trustRootSelectRef = useRef<HTMLSelectElement | null>(null);
   const openFilePickerRef = useRef<(() => void) | null>(null);
   const modalRef = useRef<HTMLDivElement | null>(null);
   const modalCloseBtnRef = useRef<HTMLButtonElement | null>(null);
@@ -314,15 +357,83 @@ export function OvbVerifierPanel({
     };
   }, [recoveryError, dismissRecoveryModal]);
 
-  const formatVerdictAnnouncement = useCallback(
-    (report: OvbVerificationReport): string => formatOvbVerdict(report, catalogRef.current).label,
-    [],
-  );
+  const formatVerdictAnnouncement = useCallback((report: OvbVerificationReport): string => {
+    const c = catalogRef.current;
+    if (report.ok) {
+      return c.app.ovb.verdictPassed(
+        report.passedPhases,
+        report.totalPhases,
+        report.passedChecks,
+        report.totalChecks,
+      );
+    }
+    if (report.verdictKind === 'untrusted_signer') {
+      return c.app.ovb.verdictUntrustedSigner(
+        report.passedPhases,
+        report.totalPhases,
+        report.passedChecks,
+        report.totalChecks,
+      );
+    }
+    if (report.verdictKind === 'invalid_format') {
+      return c.app.ovb.verdictInvalidFormat(
+        report.passedPhases,
+        report.totalPhases,
+        report.passedChecks,
+        report.totalChecks,
+      );
+    }
+    if (report.verdictKind === 'policy_violation') {
+      return c.app.ovb.verdictPolicyViolation(
+        report.passedPhases,
+        report.totalPhases,
+        report.passedChecks,
+        report.totalChecks,
+      );
+    }
+    return c.app.ovb.verdictFailed(
+      report.passedPhases,
+      report.totalPhases,
+      report.passedChecks,
+      report.totalChecks,
+    );
+  }, []);
 
-  // Mark prior verified/failed entries stale whenever the active trust root changes.
+  // Re-verify automatically when switching profiles in a single-bundle inline trust-root session,
+  // while preserving the stale-entry banner for multi-bundle sessions and controlled trustRootJson props.
+  const hasInlineTrustRoot = trustRootContext !== null && trustRootJson === undefined;
   useEffect(() => {
     if (prevTrustRootRef.current === effectiveTrustRootJson) return;
     prevTrustRootRef.current = effectiveTrustRootJson;
+
+    const current = entriesRef.current;
+    if (
+      hasInlineTrustRoot &&
+      current.length === 1 &&
+      current[0] &&
+      current[0].originalBytes !== null &&
+      current[0].status !== 'queued' &&
+      current[0].status !== 'verifying'
+    ) {
+      cancelRequestedRef.current = false;
+      setOvbError(null);
+      setRecoveryError(null);
+      updateEntries((prev) =>
+        prev.map((entry, idx) =>
+          idx === 0 && entry.originalBytes !== null
+            ? {
+                ...entry,
+                stale: false,
+                error: null,
+                status: 'queued',
+              }
+            : entry,
+        ),
+      );
+      setQueueTick((t) => t + 1);
+      return;
+    }
+
     updateEntries((prev) =>
       prev.map((entry) =>
         entry.report !== null && entry.verifiedTrustRootJson !== effectiveTrustRootJson
@@ -330,7 +441,7 @@ export function OvbVerifierPanel({
           : entry,
       ),
     );
-  }, [effectiveTrustRootJson, updateEntries]);
+  }, [effectiveTrustRootJson, hasInlineTrustRoot, updateEntries]);
 
   // Sequential queue runner: processes queued bundles one by one through VerifyApi.verifyOvbBundle.
   const drainQueue = useCallback(
@@ -403,7 +514,6 @@ export function OvbVerifierPanel({
             const report = await api.verifyOvbBundle(bytesToVerify, trustRootSnapshot, {
               timeoutMs,
               signal: controller.signal,
-              locale: localeRef.current,
             });
             if (activeAbortRef.current === controller) {
               activeAbortRef.current = null;
@@ -855,7 +965,6 @@ export function OvbVerifierPanel({
             .verifyOvbBundle(tamperedBytes, trustRootSnapshot, {
               timeoutMs,
               signal: controller.signal,
-              locale: localeRef.current,
             })
             .then((report) => {
               if (activeAbortRef.current === controller) {
@@ -999,30 +1108,7 @@ export function OvbVerifierPanel({
     [entries],
   );
 
-  const handleExportJson = useCallback(() => {
-    if (!ovbReport) return;
-    const filename = buildExportFilename(bundleName, 'report', 'json');
-    downloadTextFile(
-      filename,
-      formatCliOvbJson(ovbReport, catalogRef.current),
-      'application/json;charset=utf-8',
-    );
-    announcePolite(catalogRef.current.app.ovb.jsonExportedAnnouncement(filename));
-  }, [inspectedReport, inspectedBundleName, announcePolite]);
-
-  const handleExportCsv = useCallback(() => {
-    if (!inspectedReport) return;
-    const filename = buildExportFilename(inspectedBundleName, 'receipts', 'csv');
-    downloadTextFile(
-      filename,
-      formatReceiptsCsv(inspectedReport.receipts),
-      'text/csv;charset=utf-8',
-    );
-    announcePolite(catalogRef.current.app.ovb.jsonExportedAnnouncement(filename));
-  }, [inspectedReport, inspectedBundleName, announcePolite]);
-
-  // Derived batch counts
-  const batchCounts = useMemo(() => {
+  const summary = useMemo(() => {
     let passed = 0;
     let failed = 0;
     let pending = 0;
@@ -1035,91 +1121,22 @@ export function OvbVerifierPanel({
       if (entry.stale) staleCount += 1;
       if (entry.originalBytes !== null) reverifiableCount += 1;
     }
-    return batchItems.filter((item) => item.status === 'skipped');
-  }, [batchItems, batchFilter]);
-
-  const canExportBatch = isBatchMode ? batchCounts.completed > 0 : ovbReport !== null;
-
-  // Active inspector target (selected batch item in batch mode, or single-bundle state)
-  const inspectedError = isBatchMode ? (selectedBatchItem?.error ?? null) : null;
-  const inspectedVerifying = isBatchMode
-    ? itemReverifying || selectedBatchItem?.status === 'verifying'
-    : ovbVerifying;
-  const inspectedIsTampered = isBatchMode ? Boolean(selectedBatchItem?.isTampered) : isTampered;
-
-  const mappedOvbError = ovbErrorRaw !== null ? mapOvbError(ovbErrorRaw, catalog) : null;
-
-  // Move focus into the recovery modal when it opens, and restore focus to the
-  // triggering control when it is dismissed.
-  useEffect(() => {
-    const isOpen = recoveryErrorRaw !== null;
-    if (isOpen && !wasRecoveryOpenRef.current) {
-      wasRecoveryOpenRef.current = true;
-      skipRestoreFocusRef.current = false;
-      previousFocusRef.current = document.activeElement as HTMLElement | null;
-      modalCloseBtnRef.current?.focus();
-    } else if (!isOpen && wasRecoveryOpenRef.current) {
-      wasRecoveryOpenRef.current = false;
-      const shouldRestore = !skipRestoreFocusRef.current;
-      skipRestoreFocusRef.current = false;
-      if (shouldRestore) {
-        const previous = previousFocusRef.current;
-        if (previous && document.contains(previous)) {
-          previous.focus();
-        } else {
-          reverifyButtonRef.current?.focus();
-        }
-      }
-      previousFocusRef.current = null;
-    }
-  }, [recoveryErrorRaw]);
-
-  // Trap keyboard focus inside the recovery modal and close it on Escape.
-  useEffect(() => {
-    if (recoveryErrorRaw === null) return;
-
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        dismissRecoveryModal();
-        return;
-      }
-
-      if (event.key !== 'Tab') return;
-      const container = modalRef.current;
-      if (!container) return;
-
-      const focusable = getFocusableElements(container);
-      if (focusable.length === 0) {
-        event.preventDefault();
-        return;
-      }
-
-      const first = focusable[0];
-      const last = focusable[focusable.length - 1];
-      const active = document.activeElement as HTMLElement | null;
-
-      if (event.shiftKey) {
-        if (!active || active === first || !container.contains(active)) {
-          event.preventDefault();
-          last.focus();
-        }
-      } else if (!active || active === last || !container.contains(active)) {
-        event.preventDefault();
-        first.focus();
-      }
+    return {
+      total: entries.length,
+      passed,
+      failed,
+      pending,
+      staleCount,
+      reverifiableCount,
     };
   }, [entries]);
 
   const passedPct = summary.total > 0 ? Math.round((summary.passed / summary.total) * 100) : 0;
   const failedPct = summary.total > 0 ? Math.round((summary.failed / summary.total) * 100) : 0;
 
-  const isTampered = tamperedReceiptIndex !== null;
-
-  const targetReceipt =
-    inspectedReport?.receipts[TARGET_TAMPER_RECEIPT_INDEX] ?? inspectedReport?.receipts[0] ?? null;
-  const receiptCount = inspectedReport?.metadata.receiptCount ?? 12;
-  const targetReceiptNumber = String((targetReceipt?.index ?? 3) + 1).padStart(2, '0');
+  const ovbReport = selectedEntry?.report ?? null;
+  const ovbVerifying =
+    selectedEntry?.status === 'verifying' || selectedEntry?.status === 'queued' || tamperRunning;
   const isUntrustedSigner =
     ovbReport !== null && !ovbReport.ok && ovbReport.verdictKind === 'untrusted_signer';
 
@@ -1146,144 +1163,86 @@ export function OvbVerifierPanel({
     }
   };
 
-  const verdictPillClass = inspectedReport
-    ? inspectedReport.ok
-      ? 'ovb-pill--verified'
-      : isUntrustedSigner
-        ? 'ovb-pill--warning'
-        : 'ovb-pill--error'
-    : 'ovb-pill--pending';
+  const trustRootStatusBadge =
+    trustRootValidation !== null ? (
+      <span
+        className={`ovb-pill ovb-pill--compact ${
+          trustRootValidation.ok ? 'ovb-pill--verified ovb-tabular-nums' : 'ovb-pill--error'
+        }`}
+        data-testid="ovb-active-trust-root-status"
+      >
+        {trustRootValidation.ok
+          ? catalog.trustRoots.summaryBar.validKeys(trustRootValidation.keyCount)
+          : catalog.trustRoots.summaryBar.invalidProfile}
+      </span>
+    ) : fallbackTrustRootKeyCount !== null ? (
+      <span
+        className="ovb-pill ovb-pill--compact ovb-pill--verified ovb-tabular-nums"
+        data-testid="ovb-active-trust-root-status"
+      >
+        {catalog.trustRoots.summaryBar.validKeys(fallbackTrustRootKeyCount)}
+      </span>
+    ) : wasm.kind === 'loading' ? (
+      <span
+        className="ovb-pill ovb-pill--compact ovb-pill--pending"
+        data-testid="ovb-active-trust-root-status"
+      >
+        {catalog.trustRoots.summaryBar.validating}
+      </span>
+    ) : null;
 
-  const verdictText = inspectedReport
-    ? inspectedReport.ok
-      ? catalog.app.ovb.verdictPassed(
-          inspectedReport.passedPhases,
-          inspectedReport.totalPhases,
-          inspectedReport.passedChecks,
-          inspectedReport.totalChecks,
-        )
-      : isUntrustedSigner
-        ? catalog.app.ovb.verdictUntrustedSigner(
-            inspectedReport.passedPhases,
-            inspectedReport.totalPhases,
-            inspectedReport.passedChecks,
-            inspectedReport.totalChecks,
-          )
-        : inspectedReport.verdictKind === 'invalid_format'
-          ? catalog.app.ovb.verdictInvalidFormat(
-              inspectedReport.passedPhases,
-              inspectedReport.totalPhases,
-              inspectedReport.passedChecks,
-              inspectedReport.totalChecks,
-            )
-          : inspectedReport.verdictKind === 'policy_violation'
-            ? catalog.app.ovb.verdictPolicyViolation(
-                inspectedReport.passedPhases,
-                inspectedReport.totalPhases,
-                inspectedReport.passedChecks,
-                inspectedReport.totalChecks,
-              )
-            : catalog.app.ovb.verdictFailed(
-                inspectedReport.passedPhases,
-                inspectedReport.totalPhases,
-                inspectedReport.passedChecks,
-                inspectedReport.totalChecks,
-              )
-    : null;
-
-  const inlineStatusProps =
-    onAnnounceResult !== undefined || hasLiveAnnouncer
-      ? {}
-      : { role: 'status' as const, 'aria-live': 'polite' as const, 'aria-atomic': 'true' as const };
-
-  const renderChecklistAndMetadata = () => (
+  return (
     <>
-      {isUntrustedSigner && (
-        <AlertBanner
-          variant="warning"
-          role="status"
-          data-testid="ovb-untrusted-signer-warning"
-          title={catalog.app.ovb.verdicts.untrusted_signer.title}
-          description={catalog.app.ovb.verdicts.untrusted_signer.description}
-          action={
-            onOpenTrustRoots ? (
-              <Button
-                type="button"
-                variant="secondary"
-                size="sm"
-                data-testid="ovb-untrusted-manage-trust-roots-btn"
-                onClick={onOpenTrustRoots}
+      {trustRootContext !== null && (
+        <div className="ovb-trust-root-strip" data-testid="ovb-active-trust-root-strip">
+          <div className="ovb-trust-root-strip__info">
+            <KeyRound
+              size={16}
+              strokeWidth={1.75}
+              className="ovb-trust-root-strip__icon"
+              aria-hidden="true"
+            />
+            <span className="ovb-trust-root-strip__text">
+              {catalog.trustRoots.summaryBar.label}{' '}
+              <strong
+                className="ovb-trust-root-strip__name"
+                data-testid="ovb-active-trust-root-name"
               >
-                {catalog.trustRoots.summaryBar.manageButton}
-              </Button>
-            ) : undefined
-          }
-        />
-      )}
-
-      {isBatchMode && selectedBatchItem?.status === 'skipped' && (
-        <div className="ovb-batch-placeholder" data-testid="batch-inspector-skipped">
-          <AlertCircle size={18} strokeWidth={1.75} aria-hidden="true" />
-          <div>
-            <strong>{catalog.app.ovb.batch.skippedInspectorTitle}</strong>
-            <p className="ovb-text-muted">
-              {selectedBatchItem.skipReason === 'cancelled'
-                ? catalog.app.ovb.batch.skippedCancelledDescription
-                : catalog.app.ovb.batch.skippedFailFastDescription}
-            </p>
+                {trustRootContext.activeProfile.name}
+              </strong>
+            </span>
+            {trustRootStatusBadge}
           </div>
+          {onOpenTrustRoots && (
+            <button
+              type="button"
+              className="ovb-trust-root-strip__action"
+              data-testid="ovb-active-trust-root-manage-btn"
+              onClick={onOpenTrustRoots}
+            >
+              {catalog.trustRoots.summaryBar.manageButton}
+            </button>
+          )}
         </div>
       )}
 
-      {isBatchMode && selectedBatchItem?.status === 'queued' && (
-        <div className="ovb-batch-placeholder" data-testid="batch-inspector-queued">
-          <Layers size={18} strokeWidth={1.75} aria-hidden="true" />
-          <p className="ovb-text-muted">{catalog.app.ovb.batch.queuedInspectorDescription}</p>
-        </div>
-      )}
-
-      {isBatchMode && inspectedError !== null && (
-        <p className="ovb-error-banner" role="alert" data-testid="batch-inspector-error">
-          <AlertCircle size={16} strokeWidth={1.75} aria-hidden="true" />
-          <span>{inspectedError}</span>
-        </p>
-      )}
-
-      <OvbPhaseAccordion
-        phases={inspectedReport?.phases ?? []}
-        receipts={inspectedReport?.receipts ?? []}
-        receiptCount={receiptCount}
-        expandedPhases={expandedPhases}
-        failedOnlyReceipts={failedOnlyReceipts}
-        copiedKey={copiedKey}
-        catalog={catalog}
-        failTone={isUntrustedSigner ? 'warning' : 'error'}
-        onTogglePhase={handleTogglePhase}
-        onToggleFailedOnly={setFailedOnlyReceipts}
-        onCopy={handleCopy}
-      />
-    </>
-  );
-
-  const renderTamperAndMetadataCards = () => (
-    <>
       {/* Top Card: Multi-File .ovb Drag-and-Drop Dropzone */}
-      <div className="ovb-card">
+      <section className="ovb-card">
         <div className="ovb-card__header">
           <h2 className="ovb-card__title">{catalog.app.ovb.bundleCardTitle}</h2>
           <span className="ovb-mono-muted">{catalog.app.ovb.bundleFormatTag}</span>
         </div>
 
-        <button
-          type="button"
-          className="ovb-btn ovb-btn--danger ovb-btn--full"
-          data-testid="btn-tamper-ovb"
-          disabled={
-            wasm.kind !== 'ready' ||
-            inspectedVerifying ||
-            (isBatchMode && (!selectedBatchItem || selectedBatchItem.status === 'skipped'))
-          }
-          onClick={onSimulateTamper}
+        <section
+          aria-label={catalog.app.ovb.batch.dropzoneTitle}
+          className={`ovb-dropzone ${isDraggingOvb ? 'ovb-dropzone--dragging' : ''}`}
+          data-testid="ovb-dropzone"
+          onDragOver={(e) => {
+            e.preventDefault();
+            setIsDraggingOvb(true);
+          }}
+          onDragLeave={() => setIsDraggingOvb(false)}
+          onDrop={onOvbDrop}
         >
           <div className="ovb-dropzone__info">
             <div className="ovb-dropzone__icon" aria-hidden="true">
@@ -1347,8 +1306,7 @@ export function OvbVerifierPanel({
               }}
             </HiddenFileTrigger>
           </div>
-          </section>
-        </div>
+        </section>
 
         {ovbError !== null && (
           <div className="ovb-error-banner" data-testid="ovb-error-banner" role="alert">
@@ -1369,70 +1327,8 @@ export function OvbVerifierPanel({
               aria-label={catalog.app.ovb.dismissErrorAriaLabel}
               onClick={() => setOvbError(null)}
             >
-              <div
-                className="ovb-batch-progress__seg ovb-batch-progress__seg--passed"
-                style={{ width: `${batchCounts.passedPct}%` }}
-              />
-              <div
-                className="ovb-batch-progress__seg ovb-batch-progress__seg--failed"
-                style={{ width: `${batchCounts.failedPct}%` }}
-              />
-              <div
-                className="ovb-batch-progress__seg ovb-batch-progress__seg--skipped"
-                style={{ width: `${batchCounts.skippedPct}%` }}
-              />
-            </div>
-          </div>
-        )}
-
-        {ovbError !== null && (
-          <div
-            className="ovb-error-banner"
-            role="alert"
-            data-testid="ovb-error-banner"
-            data-error-category={ovbError.category}
-          >
-            <div className="ovb-error-banner__header">
-              <div className="ovb-error-banner__copy">
-                <AlertCircle
-                  size={16}
-                  strokeWidth={1.75}
-                  className="ovb-error-banner__icon"
-                  aria-hidden="true"
-                />
-                <div className="ovb-error-banner__text">
-                  <strong className="ovb-error-banner__summary">{ovbError.summary}</strong>
-                  <p className="ovb-error-banner__hint">{ovbError.hint}</p>
-                </div>
-              </div>
-              <div className="ovb-error-banner__actions">
-                {wasm.kind === 'ready' && (
-                  <button
-                    type="button"
-                    className="ovb-btn ovb-btn--secondary ovb-btn--compact"
-                    data-testid="btn-error-restore-ovb"
-                    disabled={ovbVerifying}
-                    onClick={onReverifyBundle}
-                  >
-                    <RotateCcw size={14} strokeWidth={1.75} aria-hidden="true" />
-                    <span>{catalog.app.ovb.restoreButton}</span>
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className="ovb-error-banner__dismiss"
-                  data-testid="btn-dismiss-ovb-error"
-                  aria-label={catalog.app.ovb.dismissErrorAriaLabel}
-                  onClick={() => setOvbError(null)}
-                >
-                  <X size={15} strokeWidth={2} aria-hidden="true" />
-                </button>
-              </div>
-            </div>
-            <TechnicalDetails
-              detail={ovbError.rawDetail}
-              ariaLabel={catalog.app.ovb.errorDetailsAriaLabel}
-            />
+              <X size={15} strokeWidth={2} aria-hidden="true" />
+            </button>
           </div>
         )}
       </section>
@@ -1599,9 +1495,10 @@ export function OvbVerifierPanel({
                   const phasesText = entry.report
                     ? `${entry.report.passedPhases}/${entry.report.totalPhases}`
                     : '—';
-                  const receiptsText = entry.report
-                    ? `${entry.report.metadata.receiptCount} ${catalog.app.ovb.receiptsUnit}`
-                    : '—';
+                  const receiptsText =
+                    entry.report?.metadata != null
+                      ? `${entry.report.metadata.receiptCount} ${catalog.app.ovb.receiptsUnit}`
+                      : '—';
                   const canReverify =
                     wasm.kind === 'ready' &&
                     entry.originalBytes !== null &&
@@ -1738,16 +1635,31 @@ export function OvbVerifierPanel({
           title={catalog.app.ovb.verdicts.untrusted_signer.title}
           description={catalog.app.ovb.verdicts.untrusted_signer.description}
           action={
-            onOpenTrustRoots ? (
-              <Button
-                type="button"
-                variant="secondary"
-                size="sm"
-                data-testid="ovb-untrusted-manage-trust-roots-btn"
-                onClick={onOpenTrustRoots}
-              >
-                {catalog.trustRoots.summaryBar.manageButton}
-              </Button>
+            trustRootContext !== null || onOpenTrustRoots ? (
+              <div className="flex flex-wrap items-center gap-2">
+                {trustRootContext !== null && (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    data-testid="ovb-configure-trust-root-btn"
+                    onClick={onConfigureTrustRoot}
+                  >
+                    {catalog.app.ovb.configureTrustRootButton}
+                  </Button>
+                )}
+                {onOpenTrustRoots && (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    data-testid="ovb-untrusted-manage-trust-roots-btn"
+                    onClick={onOpenTrustRoots}
+                  >
+                    {catalog.trustRoots.summaryBar.manageButton}
+                  </Button>
+                )}
+              </div>
             ) : undefined
           }
         />
@@ -1820,11 +1732,19 @@ export function OvbVerifierPanel({
               <p id={modalDescId} className="ovb-recovery-modal__hint">
                 {recoveryError.error.hint}
               </p>
-              <TechnicalDetails
-                detail={recoveryError.error.rawDetail}
-                ariaLabel={catalog.app.ovb.errorDetailsAriaLabel}
-                testIdPrefix="ovb-recovery-error"
-              />
+              <div className="ovb-error-meta">
+                {recoveryError.error.docsUrl && (
+                  <TroubleshootingLink
+                    href={recoveryError.error.docsUrl}
+                    testId="ovb-recovery-error-docs-link"
+                  />
+                )}
+                <TechnicalDetails
+                  detail={recoveryError.error.rawDetail}
+                  ariaLabel={catalog.app.ovb.errorDetailsAriaLabel}
+                  testIdPrefix="ovb-recovery-error"
+                />
+              </div>
             </div>
 
             <div className="ovb-recovery-modal__footer">
