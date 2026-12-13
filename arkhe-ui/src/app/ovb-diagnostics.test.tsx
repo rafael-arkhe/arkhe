@@ -4,10 +4,11 @@ import { EN } from '../i18n/en';
 import { PT_BR } from '../i18n/pt-BR';
 import { PT_PT } from '../i18n/pt-PT';
 import { OvbAuditConsole } from './OvbAuditConsole';
+import { OvbMetadataCard } from './OvbMetadataCard';
 import { OvbPhaseAccordion } from './OvbPhaseAccordion';
 import { resolveOvbCheckLabel, resolveOvbDiagnostic } from './ovb-diagnostics';
 import { resolveOvbPhaseLabel } from './ovb-phase-label';
-import { type OvbVerificationReport, parseOvbReport } from './verify-protocol';
+import { type OvbVerdictKind, type OvbVerificationReport, parseOvbReport } from './verify-protocol';
 
 const TAMPERED_RAW_JSON = JSON.stringify({
   ok: false,
@@ -239,7 +240,6 @@ describe('OVB structured diagnostics and localization', () => {
         report={report}
         bundleName="demo.ovb"
         verifying={false}
-        isTampered={true}
         tamperedReceiptIndex={3}
         disabled={false}
         catalog={EN}
@@ -253,5 +253,221 @@ describe('OVB structured diagnostics and localization', () => {
     expect(text).toContain('OVB_DIGEST_MISMATCH');
     expect(text).toContain('Invalid ML-DSA-65 signature on receipt AFIR-04');
     expect(text).toContain('OVB_RECEIPT_TAMPERED');
+
+    // Primary error text omits inline uppercase diagnostic codes while keeping them in secondary ref badges.
+    const phaseErrorText = container.querySelector('[data-testid="ovb-phase-5-error-text"]');
+    const phaseCodeBadge = container.querySelector('[data-testid="ovb-phase-5-code"]');
+    expect(phaseErrorText?.textContent).toBe('BLAKE3 digest mismatch on receipts/04.cbor');
+    expect(phaseErrorText?.textContent).not.toMatch(/OVB_[A-Z_]+/);
+    expect(phaseCodeBadge?.textContent).toBe('OVB_DIGEST_MISMATCH');
+
+    const checkDetail = container.querySelector('[data-testid="ovb-check-5.4-detail"]');
+    const checkCode = container.querySelector('[data-testid="ovb-check-5.4-code"]');
+    expect(checkDetail?.textContent).toBe('BLAKE3 digest mismatch on receipts/04.cbor');
+    expect(checkDetail?.textContent).not.toMatch(/OVB_[A-Z_]+/);
+    expect(checkCode?.textContent).toBe('OVB_DIGEST_MISMATCH');
+
+    const receiptError = container.querySelector('[data-testid="ovb-receipt-error-3"]');
+    const receiptCode = container.querySelector('[data-testid="ovb-receipt-code-3"]');
+    expect(receiptError?.textContent).toBe(
+      'Invalid ML-DSA-65 signature on receipt AFIR-04 (receipts/04.cbor)',
+    );
+    expect(receiptError?.textContent).not.toMatch(/OVB_[A-Z_]+/);
+    expect(receiptCode?.textContent).toBe('OVB_RECEIPT_TAMPERED');
+  });
+
+  it('OvbAuditConsole renders distinct localized verdict labels, callouts, and tones for all five verdict kinds', () => {
+    const baseReport = parseOvbReport(TAMPERED_RAW_JSON);
+    const cases: ReadonlyArray<{
+      kind: OvbVerdictKind;
+      ok: boolean;
+      expectedTone: string;
+      expectedPill: string;
+      expectedTitle: string;
+      expectedDescription: string;
+    }> = [
+      {
+        kind: 'verified',
+        ok: true,
+        expectedTone: 'verified',
+        expectedPill: EN.app.ovb.verdictPassed(10, 10, 45, 45),
+        expectedTitle: EN.app.ovb.verdicts.verified.title,
+        expectedDescription: EN.app.ovb.verdicts.verified.description,
+      },
+      {
+        kind: 'untrusted_signer',
+        ok: false,
+        expectedTone: 'warning',
+        expectedPill: EN.app.ovb.verdictUntrustedSigner(9, 10, 42, 45),
+        expectedTitle: EN.app.ovb.verdicts.untrusted_signer.title,
+        expectedDescription: EN.app.ovb.verdicts.untrusted_signer.description,
+      },
+      {
+        kind: 'invalid_format',
+        ok: false,
+        expectedTone: 'invalid',
+        expectedPill: EN.app.ovb.verdictInvalidFormat(1, 10, 4, 45),
+        expectedTitle: EN.app.ovb.verdicts.invalid_format.title,
+        expectedDescription: EN.app.ovb.verdicts.invalid_format.description,
+      },
+      {
+        kind: 'policy_violation',
+        ok: false,
+        expectedTone: 'policy',
+        expectedPill: EN.app.ovb.verdictPolicyViolation(8, 10, 41, 45),
+        expectedTitle: EN.app.ovb.verdicts.policy_violation.title,
+        expectedDescription: EN.app.ovb.verdicts.policy_violation.description,
+      },
+      {
+        kind: 'integrity_violation',
+        ok: false,
+        expectedTone: 'error',
+        expectedPill: EN.app.ovb.verdictFailed(6, 10, 40, 45),
+        expectedTitle: EN.app.ovb.verdicts.integrity_violation.title,
+        expectedDescription: EN.app.ovb.verdicts.integrity_violation.description,
+      },
+    ];
+
+    const phaseCounts: Record<OvbVerdictKind, [number, number]> = {
+      verified: [10, 45],
+      untrusted_signer: [9, 42],
+      invalid_format: [1, 4],
+      policy_violation: [8, 41],
+      integrity_violation: [6, 40],
+    };
+
+    for (const testCase of cases) {
+      const [passedPhases, passedChecks] = phaseCounts[testCase.kind];
+      const report: OvbVerificationReport = {
+        ...baseReport,
+        ok: testCase.ok,
+        verdictKind: testCase.kind,
+        passedPhases,
+        totalPhases: 10,
+        passedChecks,
+        totalChecks: 45,
+      };
+      const { container } = render(
+        <OvbAuditConsole
+          report={report}
+          bundleName="demo.ovb"
+          verifying={false}
+          tamperedReceiptIndex={null}
+          disabled={false}
+          catalog={EN}
+          onSimulateTamper={vi.fn()}
+          onRestoreOriginal={vi.fn()}
+        />,
+      );
+
+      const pill = container.querySelector('[data-testid="ovb-overall-verdict"]');
+      expect(pill?.getAttribute('data-verdict-kind')).toBe(testCase.kind);
+      expect(pill?.getAttribute('data-verdict-tone')).toBe(testCase.expectedTone);
+      expect(pill?.textContent).toContain(testCase.expectedPill);
+
+      const callout = container.querySelector('[data-testid="ovb-verdict-callout"]');
+      expect(callout?.getAttribute('data-verdict-kind')).toBe(testCase.kind);
+      expect(callout?.getAttribute('data-verdict-tone')).toBe(testCase.expectedTone);
+      expect(
+        container.querySelector('[data-testid="ovb-verdict-callout-title"]')?.textContent,
+      ).toBe(testCase.expectedTitle);
+      expect(
+        container.querySelector('[data-testid="ovb-verdict-callout-description"]')?.textContent,
+      ).toBe(testCase.expectedDescription);
+    }
+  });
+
+  it('OvbMetadataCard labels wasmDigest with blake3: instead of sha256:', () => {
+    const report: OvbVerificationReport = parseOvbReport(TAMPERED_RAW_JSON);
+    const { container } = render(
+      <OvbMetadataCard
+        metadata={{
+          ...report.metadata,
+          wasmDigest: 'e21d9a04c8b7f312e5a901c4d8e7f2a1b6c3d9e0f4a2b8c1d7e3f5a9b0c24f80',
+        }}
+        copiedKey={null}
+        catalog={EN}
+        formatBundleSize={(bytes) => `${bytes} B`}
+        onCopy={vi.fn()}
+      />,
+    );
+
+    const wasmDigest = container.querySelector('[data-testid="ovb-meta-wasm-digest"]');
+    expect(wasmDigest?.textContent).toBe('blake3:e21d…4f80');
+    expect(wasmDigest?.textContent).not.toContain('sha256:');
+  });
+
+  it('translates known hardcoded Portuguese WASM fallback strings into EN, PT_BR, and PT_PT without leaking Portuguese into EN', () => {
+    const samples: ReadonlyArray<{
+      raw: string;
+      enExpected: string;
+      ptBrExpected: string;
+      ptPtExpected: string;
+    }> = [
+      {
+        raw: "digest inválido para 'policy.cbor' em 'files'",
+        enExpected: "Invalid BLAKE3 digest for 'policy.cbor'",
+        ptBrExpected: PT_BR.app.ovb.diagnostics.OVB_MANIFEST_FILE_DIGEST_INVALID({
+          path: 'policy.cbor',
+        }),
+        ptPtExpected: PT_PT.app.ovb.diagnostics.OVB_MANIFEST_FILE_DIGEST_INVALID({
+          path: 'policy.cbor',
+        }),
+      },
+      {
+        raw: "digest BLAKE3 inválido para 'receipts/01.cbor': invalid hex",
+        enExpected: "Invalid BLAKE3 digest for 'receipts/01.cbor': invalid hex",
+        ptBrExpected: PT_BR.app.ovb.diagnostics.OVB_MANIFEST_FILE_DIGEST_INVALID({
+          path: 'receipts/01.cbor',
+          reason: 'invalid hex',
+        }),
+        ptPtExpected: PT_PT.app.ovb.diagnostics.OVB_MANIFEST_FILE_DIGEST_INVALID({
+          path: 'receipts/01.cbor',
+          reason: 'invalid hex',
+        }),
+      },
+      {
+        raw: 'policy.cbor vazio ou acima do limite permitido',
+        enExpected: EN.app.ovb.diagnostics.OVB_POLICY_CBOR_INVALID({}),
+        ptBrExpected: PT_BR.app.ovb.diagnostics.OVB_POLICY_CBOR_INVALID({}),
+        ptPtExpected: PT_PT.app.ovb.diagnostics.OVB_POLICY_CBOR_INVALID({}),
+      },
+      {
+        raw: 'wasm/verify.wasm inválido ou acima do limite permitido',
+        enExpected: EN.app.ovb.diagnostics.OVB_WASM_HEADER_INVALID({}),
+        ptBrExpected: PT_BR.app.ovb.diagnostics.OVB_WASM_HEADER_INVALID({}),
+        ptPtExpected: PT_PT.app.ovb.diagnostics.OVB_WASM_HEADER_INVALID({}),
+      },
+      {
+        raw: 'tamanho do pacote fora dos limites',
+        enExpected: 'Archive size is out of allowed bounds',
+        ptBrExpected: PT_BR.app.ovb.diagnostics.OVB_ARCHIVE_SIZE_OUT_OF_BOUNDS({}),
+        ptPtExpected: PT_PT.app.ovb.diagnostics.OVB_ARCHIVE_SIZE_OUT_OF_BOUNDS({}),
+      },
+      {
+        raw: 'ZIP inválido: invalid Zip archive: Could not find central directory end',
+        enExpected: EN.app.ovb.diagnostics.OVB_INVALID_ZIP({}),
+        ptBrExpected: PT_BR.app.ovb.diagnostics.OVB_INVALID_ZIP({}),
+        ptPtExpected: PT_PT.app.ovb.diagnostics.OVB_INVALID_ZIP({}),
+      },
+      {
+        raw: 'número de entradas ZIP fora dos limites',
+        enExpected: 'ZIP entry count is out of allowed bounds',
+        ptBrExpected: PT_BR.app.ovb.diagnostics.OVB_ENTRY_COUNT_OUT_OF_BOUNDS({}),
+        ptPtExpected: PT_PT.app.ovb.diagnostics.OVB_ENTRY_COUNT_OUT_OF_BOUNDS({}),
+      },
+    ];
+
+    for (const sample of samples) {
+      const enResolved = resolveOvbDiagnostic({ message: sample.raw }, EN);
+      const ptBrResolved = resolveOvbDiagnostic({ message: sample.raw }, PT_BR);
+      const ptPtResolved = resolveOvbDiagnostic({ message: sample.raw }, PT_PT);
+
+      expect(enResolved?.isFallback).toBe(false);
+      expect(enResolved?.text).toBe(sample.enExpected);
+      expect(enResolved?.text).not.toMatch(/inválido|pacote|entradas|limites|vazio/i);
+      expect(ptBrResolved?.text).toBe(sample.ptBrExpected);
+      expect(ptPtResolved?.text).toBe(sample.ptPtExpected);
+    }
   });
 });
