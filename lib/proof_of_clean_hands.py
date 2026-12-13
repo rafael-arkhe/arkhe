@@ -9,7 +9,7 @@ import json
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
-from typing import Any, Dict, Optional
+from typing import Any
 
 
 class RiskLevel(Enum):
@@ -56,9 +56,7 @@ class ProofOfCleanHands:
     def __init__(self):
         self.checks = {}
 
-    async def check_address(
-        self, address: str, jurisdiction: Optional[str] = None
-    ) -> SanctionsCheck:
+    async def check_address(self, address: str, jurisdiction: str | None = None) -> SanctionsCheck:
         h = int(hashlib.sha3_256(address.encode()).hexdigest(), 16)
         if h % 100 < 5:
             risk, score, _sanctioned = RiskLevel.HIGH, 0.85, False
@@ -102,7 +100,7 @@ class ProofOfCleanHands:
             return False
         return self.checks[address].risk_level in {RiskLevel.CLEAR, RiskLevel.LOW, RiskLevel.MEDIUM}
 
-    def get_risk_summary(self) -> Dict[str, Any]:
+    def get_risk_summary(self) -> dict[str, Any]:
         t = len(self.checks)
         if t == 0:
             return {"total": 0, "clear": 0, "blocked": 0, "risk_score": 0.0}

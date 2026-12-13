@@ -34,6 +34,8 @@
 #include <windows.h>
 #endif
 
+#include "src/Governance/governance_common.h"
+
 #ifndef ARKHE_BARE_METAL
 #include "src/Governance/governance_validators.h"
 #endif
@@ -84,7 +86,7 @@ typedef struct {
     uint32_t prompt_tokens;
     uint32_t completion_tokens;
     uint32_t total_tokens;
-    bool     ok;                  /* parse e validação contratual bem-sucedidos */
+    bool     ok;                    /* parse e validação contratual bem-sucedidos */
 } ChatResponse;
 
 /* Estado local para o adaptador do Observador (reentrante) */
@@ -119,6 +121,8 @@ static char *cluster_strdup(const char *src) {
 static void cluster_sleep_sec(uint32_t seconds) {
 #if defined(_WIN32)
     Sleep(seconds * 1000u);
+#elif defined(ARKHE_BARE_METAL)
+    (void)seconds;
 #else
     struct timespec ts = { .tv_sec = seconds, .tv_nsec = 0 };
     nanosleep(&ts, NULL);
@@ -138,70 +142,6 @@ static size_t write_cb(void *contents, size_t size, size_t nmemb, void *userp) {
     return total;
 }
 #endif /* CLUSTER_REAL_API */
-
-/* Procura `"key":"<valor>"` (strings) num corpo JSON simples. */
-static int json_scan_string(const char *body, const char *key, char *out, size_t out_size) {
-    /* formato esperado do payload Cluster: `"key":"value"` */
-    size_t key_len = strlen(key);
-    const char *c = body;
-    while ((c = strstr(c, key)) != NULL) {
-        const char *before = c - 1;
-        const char *after = c + key_len;
-        if (before >= body && *before == '"' && *after == '"') {
-            const char *sep = after + 1;
-            while (*sep && (*sep == ' ' || *sep == '\t')) sep++;
-            if (*sep == ':') {
-                sep++;
-                while (*sep && (*sep == ' ' || *sep == '\t')) sep++;
-                if (*sep == '"') {
-                    size_t n = 0;
-                    sep++;
-                    while (*sep && *sep != '"' && n + 1 < out_size) out[n++] = *sep++;
-                    out[n] = '\0';
-                    return 1;
-                }
-            }
-        }
-        c = after;
-    }
-    if (out_size > 0) out[0] = '\0';
-    return 0;
-}
-
-/* Procura `"key":<número>` (usage) — inteiro sem sinal sem aspas. */
-static int json_scan_uint32(const char *body, const char *key, uint32_t *out) {
-    size_t key_len = strlen(key);
-    const char *c = body;
-    while ((c = strstr(c, key)) != NULL) {
-        const char *before = c - 1;
-        const char *after = c + key_len;
-        if (before >= body && *before == '"' && *after == '"') {
-            const char *sep = after + 1;
-            while (*sep && (*sep == ' ' || *sep == '\t')) sep++;
-            if (*sep == ':') {
-                sep++;
-                while (*sep && (*sep == ' ' || *sep == '\t')) sep++;
-                if (*sep == '-') {
-                    return -1;
-                }
-                if (*sep >= '0' && *sep <= '9') {
-                    char tmp[64];
-                    size_t n = 0;
-                    while (*sep && *sep >= '0' && *sep <= '9' && n + 1 < sizeof(tmp)) tmp[n++] = *sep++;
-                    tmp[n] = '\0';
-                    errno = 0;
-                    unsigned long val = strtoul(tmp, NULL, 10);
-                    if (errno == ERANGE || val > UINT32_MAX) return -1;
-                    *out = (uint32_t)val;
-                    return 1;
-                }
-                return -1;
-            }
-        }
-        c = after;
-    }
-    return 0;
-}
 
 /* ==========================================================================
  * CONSTRUÇÃO DO PAYLOAD JSON
@@ -250,7 +190,7 @@ static char *cluster_build_json(const ClusterConfig *config, const ChatRequest *
  * PARSE DA RESPOSTA
  * ========================================================================== */
 
-static void cluster_parse_response(const char *body, uint32_t max_tokens, ChatResponse *resp) {
+static void cluster_parse_response_for_request(const char *body, uint32_t max_tokens, ChatResponse *resp) {
     if (!body || !resp) return;
     memset(resp, 0, sizeof(*resp));
     json_scan_string(body, "content", resp->content, sizeof(resp->content));
@@ -278,8 +218,8 @@ static void cluster_parse_response(const char *body, uint32_t max_tokens, ChatRe
 #endif
 }
 
-static void cluster_parse_response_for_request(const char *body, uint32_t max_tokens, ChatResponse *resp) {
-    cluster_parse_response(body, max_tokens, resp);
+static void cluster_parse_response(const char *body, uint32_t max_tokens, ChatResponse *resp) {
+    cluster_parse_response_for_request(body, max_tokens, resp);
 }
 
 /* ==========================================================================
@@ -426,7 +366,8 @@ void Cluster_ObservadorExplainAnomaly(ClusterObservadorContext *ctx,
 
     ChatResponse *resp = cluster_chat_completion(config, &req);
     const char *txt = cluster_extract_content(resp);
-    snprintf(ctx->last_explanation, sizeof(ctx->last_explanation), "%s", txt);
+    snprintf(ctx->last_explanation, sizeof(ctx->last_explanation), "%.*s",
+             (int)(sizeof(ctx->last_explanation) - 1u), txt);
     if (resp) {
         free(resp);
     }

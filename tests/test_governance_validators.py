@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """Testes de integração Python `ctypes` para validadores compilados em Lean 4."""
 
 from __future__ import annotations

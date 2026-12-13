@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Optional
 
 
-def compute_hash(numero: int, tipo: str, parent: Optional[str] = None) -> str:
+def compute_hash(numero: int, tipo: str, parent: str | None = None) -> str:
     """Hash canonico do bloco — SHA3-256, mesmo layout de bytes do Rust."""
     h = hashlib.sha3_256()
     h.update(numero.to_bytes(4, "little"))
@@ -36,7 +36,7 @@ def write_block(
     d: Path,
     numero: int,
     tipo: str,
-    parent: Optional[str] = None,
+    parent: str | None = None,
     suffix: str = "",
 ) -> str:
     """Escreve um bloco. O suffix evita sobrescrita em cenarios de colisao."""

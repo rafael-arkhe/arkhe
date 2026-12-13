@@ -140,9 +140,7 @@ def load_manifest(manifest_path: Path) -> dict[str, Decimal]:
     _to_scaled_e6(params["explainability_center"])
 
     if params["capability_ceiling"] <= zero:
-        raise ValueError(
-            f"capability_ceiling deve ser positivo: {params['capability_ceiling']}"
-        )
+        raise ValueError(f"capability_ceiling deve ser positivo: {params['capability_ceiling']}")
     _to_scaled_e6(params["capability_ceiling"])
 
     if params["rsi_decay_rate"] <= zero or params["rsi_decay_rate"] >= one:
@@ -158,10 +156,7 @@ def load_manifest(manifest_path: Path) -> dict[str, Decimal]:
         )
 
     if params["max_weight_norm"] <= zero:
-        raise ValueError(
-            f"max_weight_norm deve ser positivo: {params['max_weight_norm']}"
-        )
-    _to_scaled_e6(params["max_weight_norm"])
+        raise ValueError(f"max_weight_norm deve ser positivo: {params['max_weight_norm']}")
 
     if params["robustness_floor"] >= params["safety_floor"]:
         raise ValueError(
@@ -556,9 +551,7 @@ def check_wiring(root: Path) -> list[str]:
     if not py_validator.exists():
         errors.append(f"Validador Python ausente: {PYTHON_VALIDATOR_REL.as_posix()}")
     elif not PYTHON_IMPORT_RE.search(py_validator.read_text(encoding="utf-8")):
-        errors.append(
-            f"{PYTHON_VALIDATOR_REL.as_posix()} deve importar `agi_params`."
-        )
+        errors.append(f"{PYTHON_VALIDATOR_REL.as_posix()} deve importar `agi_params`.")
 
     rust_lib = root / RUST_LIB_REL
     if not rust_lib.exists():
@@ -624,6 +617,17 @@ def main(argv: list[str] | None = None) -> int:
         for target_path, _, expected in targets:
             errors.extend(check_target(target_path, expected, root))
         errors.extend(check_wiring(root))
+        if (root / "lean-llm-agi/AGIKernel.lean").exists() or (
+            root / "lean-llm-agi/build-manifest.json"
+        ).exists():
+            import sync_params
+
+            kernel_path = root / sync_params.LEAN_KERNEL_MODULE_REL
+            errors.extend(
+                check_target(kernel_path, sync_params.render_agi_kernel_params_lean(params), root)
+            )
+            errors.extend(sync_params.check_wiring(root, scope="agi"))
+            errors.extend(sync_params.check_build_manifest_hashes(root))
         if errors:
             for err in errors:
                 print(f"::error::{err}", file=sys.stderr)
@@ -640,6 +644,17 @@ def main(argv: list[str] | None = None) -> int:
         target_path.parent.mkdir(parents=True, exist_ok=True)
         target_path.write_text(content, encoding="utf-8")
         print(f"Gerado: {rel_path.as_posix()}")
+    if (root / "lean-llm-agi/AGIKernel.lean").exists() or (
+        root / "lean-llm-agi/build-manifest.json"
+    ).exists():
+        import sync_params
+
+        kernel_path = root / sync_params.LEAN_KERNEL_MODULE_REL
+        kernel_path.parent.mkdir(parents=True, exist_ok=True)
+        kernel_path.write_text(sync_params.render_agi_kernel_params_lean(params), encoding="utf-8")
+        print(f"Gerado: {sync_params.LEAN_KERNEL_MODULE_REL.as_posix()}")
+        if sync_params.update_build_manifest_hashes(root):
+            print(f"Atualizado: {sync_params.BUILD_MANIFEST_REL.as_posix()}")
     return 0
 
 

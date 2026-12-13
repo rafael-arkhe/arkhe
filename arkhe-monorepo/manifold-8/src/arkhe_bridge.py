@@ -6,20 +6,21 @@ Integra ROQUO, Glass5D, SQC Interface e Skyrmions.
 [STATUS]: ✅ OPERACIONAL (modo simulação quando serviços reais indisponíveis)
 """
 
-import json
 import hashlib
+import json
 import os
+import time
 import uuid
+from dataclasses import asdict, dataclass
+from datetime import datetime, timezone
+from enum import Enum
+from typing import Any
+
+import numpy as np
 import requests
 from requests.adapters import HTTPAdapter
-from urllib3.util.retry import Retry
-import numpy as np
-import time
-from typing import Dict, Any, Optional, List, Union
-from datetime import datetime, timezone
-from dataclasses import dataclass, asdict
-from enum import Enum
 from scipy.signal import hilbert
+from urllib3.util.retry import Retry
 
 from .config import settings
 from .logger import get_logger
@@ -29,7 +30,7 @@ logger = get_logger("arkhe_bridge")
 
 # Cache de conectividade entre instâncias (evita 3×timeout por health check
 # quando os serviços estão offline — comum em modo simulação).
-_LAST_CONNECT_CHECK: Dict[str, float] = {}
+_LAST_CONNECT_CHECK: dict[str, float] = {}
 _CONNECT_CHECK_INTERVAL = 10.0
 
 
@@ -56,11 +57,11 @@ class EngramMetadata:
     created_at: str
     source: str
     topological_winding: float
-    roquo_job_id: Optional[str] = None
-    glass5d_record_id: Optional[str] = None
-    data_hash: Optional[str] = None
+    roquo_job_id: str | None = None
+    glass5d_record_id: str | None = None
+    data_hash: str | None = None
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         return asdict(self)
 
 
@@ -108,11 +109,11 @@ class ArkheBridge:
             self.headers["Authorization"] = f"Bearer {api_key}"
 
         # Cache de jobs / leituras simuladas
-        self._job_cache: Dict[str, Dict] = {}
-        self._glass5d_cache: Dict[str, Dict] = {}
+        self._job_cache: dict[str, dict] = {}
+        self._glass5d_cache: dict[str, dict] = {}
 
         # Estado do bridge
-        self.status: Dict[str, Any] = {
+        self.status: dict[str, Any] = {
             "initialized_at": datetime.now(timezone.utc).isoformat(),
             "roquo_connected": False,
             "glass5d_connected": False,
@@ -176,12 +177,12 @@ class ArkheBridge:
 
     def submit_job_to_roquo(
         self,
-        job_payload: Dict[str, Any],
-        priority: Union[str, ArkhePriority] = ArkhePriority.NORMAL,
+        job_payload: dict[str, Any],
+        priority: str | ArkhePriority = ArkhePriority.NORMAL,
         quantum_backend: str = "auto",
-        resources: Optional[Dict[str, int]] = None,
+        resources: dict[str, int] | None = None,
         timeout_seconds: int = 3600,
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """Submete um job para execução no ROQUO via SQC Interface RESTful."""
         if isinstance(priority, ArkhePriority):
             priority = priority.value
@@ -253,12 +254,12 @@ class ArkheBridge:
 
     def _simulate_roquo_job(
         self,
-        job_payload: Dict[str, Any],
+        job_payload: dict[str, Any],
         priority: str,
         quantum_backend: str,
-        resources: Optional[Dict[str, int]],
+        resources: dict[str, int] | None,
         timeout_seconds: int,
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """Simula submissão de job no ROQUO."""
         job_id = f"roquo-sim-{uuid.uuid4().hex[:8]}"
         self._job_cache[job_id] = {
@@ -277,7 +278,7 @@ class ArkheBridge:
             "timeout_seconds": timeout_seconds,
         }
 
-    def get_job_status(self, job_id: str) -> Dict[str, Any]:
+    def get_job_status(self, job_id: str) -> dict[str, Any]:
         """Consulta status de um job no ROQUO."""
         if job_id in self._job_cache and self._job_cache[job_id].get("simulated"):
             return {"job_id": job_id, "status": "completed", "simulated": True}
@@ -302,7 +303,7 @@ class ArkheBridge:
 
     def poll_job_until_complete(
         self, job_id: str, poll_interval: int = 10, timeout: int = 3600
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """Aguarda a conclusão de um job no ROQUO."""
         if job_id in self._job_cache and self._job_cache[job_id].get("simulated"):
             logger.info(f"✅ Job {job_id} concluído (simulação)")
@@ -334,12 +335,12 @@ class ArkheBridge:
 
     def write_to_glass5d(
         self,
-        data: Dict[str, Any],
-        dataset_name: Optional[str] = None,
-        metadata: Optional[Dict[str, Any]] = None,
+        data: dict[str, Any],
+        dataset_name: str | None = None,
+        metadata: dict[str, Any] | None = None,
         compression: str = "zstd",
         layer_count: int = 1,
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """Grava dados no Glass5D — 360 TB, >100.000 anos, WORM."""
         if not self.status["glass5d_connected"]:
             logger.warning("Glass5D não conectado. Tentando reconectar...")
@@ -420,12 +421,12 @@ class ArkheBridge:
 
     def _simulate_glass5d_write(
         self,
-        data: Dict[str, Any],
-        dataset_name: Optional[str],
-        metadata: Optional[Dict[str, Any]],
+        data: dict[str, Any],
+        dataset_name: str | None,
+        metadata: dict[str, Any] | None,
         compression: str,
         layer_count: int,
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """Simula gravação no Glass5D."""
         if dataset_name is None:
             dataset_name = f"engram_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')}"
@@ -454,7 +455,7 @@ class ArkheBridge:
             "lifetime_years": 100_000,
         }
 
-    def read_from_glass5d(self, record_id: str) -> Dict[str, Any]:
+    def read_from_glass5d(self, record_id: str) -> dict[str, Any]:
         """Recupera dados do Glass5D pelo ID do registro."""
         if record_id in self._glass5d_cache:
             entry = self._glass5d_cache[record_id]
@@ -475,7 +476,7 @@ class ArkheBridge:
                 return {"record_id": record_id, "data": None, "simulated": True}
             raise
 
-    def glass5d_list_datasets(self, limit: int = 100, offset: int = 0) -> Dict[str, Any]:
+    def glass5d_list_datasets(self, limit: int = 100, offset: int = 0) -> dict[str, Any]:
         """Lista datasets disponíveis no Glass5D."""
         if settings.SIMULATION_MODE and not self.status["glass5d_connected"]:
             datasets = [
@@ -509,7 +510,7 @@ class ArkheBridge:
     # 3. VALIDAÇÃO TOPOLÓGICA COM SKYRMIONS
     # ========================================================================
 
-    def validate_topological(self, signal: np.ndarray) -> Dict[str, Any]:
+    def validate_topological(self, signal: np.ndarray) -> dict[str, Any]:
         """
         Aplica o protocolo de skyrmions quânticos para verificar resiliência
         topológica do sinal.
@@ -614,13 +615,13 @@ class ArkheBridge:
 
     def process_engram(
         self,
-        raw_data: Dict[str, Any],
-        signal: Optional[np.ndarray] = None,
-        dataset_name: Optional[str] = None,
-        priority: Union[str, ArkhePriority] = ArkhePriority.NORMAL,
+        raw_data: dict[str, Any],
+        signal: np.ndarray | None = None,
+        dataset_name: str | None = None,
+        priority: str | ArkhePriority = ArkhePriority.NORMAL,
         validate_topology: bool = True,
         wait_for_roquo: bool = True,
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """
         Fluxo completo de processamento de um engrama:
         1. Validação topológica (opcional)
@@ -636,7 +637,7 @@ class ArkheBridge:
             topological_winding=0.0,
         )
 
-        result: Dict[str, Any] = {
+        result: dict[str, Any] = {
             "session": self.session_id,
             "timestamp": datetime.now(timezone.utc).isoformat(),
             "engram_id": hashlib.sha256(
@@ -734,7 +735,7 @@ class ArkheBridge:
     # 5. MÉTODOS UTILITÁRIOS
     # ========================================================================
 
-    def get_status(self) -> Dict[str, Any]:
+    def get_status(self) -> dict[str, Any]:
         """Retorna o status atual do bridge."""
         return {
             **self.status,
@@ -743,7 +744,7 @@ class ArkheBridge:
             "cached_glass5d": len(self._glass5d_cache),
         }
 
-    def health_check(self) -> Dict[str, Any]:
+    def health_check(self) -> dict[str, Any]:
         """Health check completo de todos os serviços."""
         self._check_connectivity()
         return {

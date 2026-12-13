@@ -2,7 +2,11 @@
   "schema_version": 1,
   "package": "llm_agi",
   "target": "AGIKernel",
-  "facets": ["leanArts", "static", "shared"],
+  "facets": [
+    "leanArts",
+    "static",
+    "shared"
+  ],
   "lean_toolchain": "leanprover/lean4:v4.32.0",
   "fixed_point_scale": 1000000,
   "max_safe_fixed": 1000000000000,

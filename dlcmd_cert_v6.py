@@ -40,7 +40,7 @@ import time
 from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum, auto
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 import numpy as np
 
@@ -87,11 +87,11 @@ class EvaluationFailure(Exception):
         super().__init__(detail)
 
     @classmethod
-    def domain_error(cls, detail: str = "") -> "EvaluationFailure":
+    def domain_error(cls, detail: str = "") -> EvaluationFailure:
         return cls(1, detail)
 
     @classmethod
-    def internal_error(cls, detail: str = "") -> "EvaluationFailure":
+    def internal_error(cls, detail: str = "") -> EvaluationFailure:
         return cls(8, detail)
 
 
@@ -139,10 +139,10 @@ class PlasmaData:
     tau_coh_s: float  # s
     lambda_ikeda: float  # expoente de Lyapunov calibrado
     lambda_error: float  # erro de calibração
-    sources: Tuple[str, ...]  # DOIs
-    limitations: Tuple[str, ...] = ()
+    sources: tuple[str, ...]  # DOIs
+    limitations: tuple[str, ...] = ()
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         return {
             "name": self.name,
             "density_cm3": self.density_cm3,
@@ -155,7 +155,7 @@ class PlasmaData:
         }
 
 
-PLASMA_DATABASE: Tuple[PlasmaData, ...] = (
+PLASMA_DATABASE: tuple[PlasmaData, ...] = (
     PlasmaData(
         name="BEC_Rb87",
         density_cm3=2.5e12,
@@ -213,10 +213,10 @@ PLASMA_DATABASE: Tuple[PlasmaData, ...] = (
 class DecisionMatrix:
     """Matriz de decisão com pesos e análise de sensibilidade."""
 
-    criteria: Tuple[str, ...]
-    weights: Tuple[float, ...]
-    alternatives: Tuple[str, ...]
-    scores: Dict[str, Tuple[float, ...]]  # alternative -> (score_per_criterion,)
+    criteria: tuple[str, ...]
+    weights: tuple[float, ...]
+    alternatives: tuple[str, ...]
+    scores: dict[str, tuple[float, ...]]  # alternative -> (score_per_criterion,)
 
     def __post_init__(self):
         if abs(sum(self.weights) - 1.0) > 1e-6:
@@ -231,7 +231,7 @@ class DecisionMatrix:
 
     def sensitivity_analysis(
         self, delta: float = 0.05
-    ) -> Dict[str, List[Tuple[int, float, float]]]:
+    ) -> dict[str, list[tuple[int, float, float]]]:
         """Análise de sensibilidade: varia cada peso em ±delta.
         Retorna: {alternative: [(criterion_idx, new_weight, new_score), ...]}
         """
@@ -315,7 +315,7 @@ class DLCDMReport:
     content_id: ContentId
     model_status: ModelStatus
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         return {
             "report_id": self.report_id,
             "current_plasma": self.current_plasma,
@@ -365,8 +365,8 @@ class DLCDMRealTimeValidator:
         self.stability_timeout = stability_timeout
 
         self._current_plasma = reference_plasma
-        self._history: List[DLCDMReport] = []
-        self._lambda_history: List[float] = []
+        self._history: list[DLCDMReport] = []
+        self._lambda_history: list[float] = []
 
     @property
     def current_plasma(self) -> str:
@@ -472,15 +472,15 @@ class ArkheNodePayload:
     status: str
     timestamp: float
     content_id: str
-    model_status: Dict[str, bool]
+    model_status: dict[str, bool]
 
 
 class ArkheDLCDMBridge:
     """Ponte entre DLCMD e ARKHE Hypergraph."""
 
-    def __init__(self, api_url: Optional[str] = None):
+    def __init__(self, api_url: str | None = None):
         self.api_url = api_url or "https://arkhe.internal/api/v1"
-        self._submitted: List[ArkheNodePayload] = []
+        self._submitted: list[ArkheNodePayload] = []
 
     def report_to_payload(self, report: DLCDMReport) -> ArkheNodePayload:
         """Converte relatório DLCMD em payload ARKHE."""
@@ -503,7 +503,7 @@ class ArkheDLCDMBridge:
             },
         )
 
-    def submit(self, payload: ArkheNodePayload) -> Dict[str, Any]:
+    def submit(self, payload: ArkheNodePayload) -> dict[str, Any]:
         """Submete payload ao ARKHE.
         Em produção: HTTP POST. Aqui: simulação com validação de invariantes."""
         self._submitted.append(payload)
@@ -529,7 +529,7 @@ class ArkheDLCDMBridge:
             "node_id": f"arkhe-{payload.content_id[:16]}",
         }
 
-    def get_submitted(self) -> Tuple[ArkheNodePayload, ...]:
+    def get_submitted(self) -> tuple[ArkheNodePayload, ...]:
         return tuple(self._submitted)
 
 
@@ -543,9 +543,9 @@ class ContingencyProcedure:
 
     def __init__(self, validator: DLCDMRealTimeValidator):
         self.validator = validator
-        self._events: List[Dict[str, Any]] = []
+        self._events: list[dict[str, Any]] = []
 
-    def _check_backup_integrity(self, backup_name: str) -> Dict[str, Any]:
+    def _check_backup_integrity(self, backup_name: str) -> dict[str, Any]:
         """Verifica integridade do plasma de backup."""
         for pd in PLASMA_DATABASE:
             if pd.name == backup_name:
@@ -575,12 +575,12 @@ class ContingencyProcedure:
             time.sleep(check_interval)
         return False
 
-    def _log_event(self, event: Dict[str, Any]) -> None:
+    def _log_event(self, event: dict[str, Any]) -> None:
         """Registra evento."""
         event["logged_at"] = datetime.now().isoformat()
         self._events.append(event)
 
-    def execute(self) -> Dict[str, Any]:
+    def execute(self) -> dict[str, Any]:
         """Executa procedimento de contingência."""
         print("🚨 EXECUTANDO CONTINGÊNCIA")
 

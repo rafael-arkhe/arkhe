@@ -9,7 +9,6 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
-from typing import Dict
 
 try:
     from qiskit import QuantumCircuit
@@ -48,7 +47,7 @@ class QuantumResilienceValidatorV3:
         qc.measure(range(n), range(n))
         return qc, n, marked
 
-    def validate(self, latent_vector=None, shots: int = 8192, iters: int = 6) -> Dict:
+    def validate(self, latent_vector=None, shots: int = 8192, iters: int = 6) -> dict:
         target = "011001"
         if latent_vector and len(latent_vector) == 6:
             target = "".join(str(1 if v > 0.5 else 0) for v in latent_vector)

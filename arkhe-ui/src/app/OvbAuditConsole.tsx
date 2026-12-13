@@ -1,4 +1,4 @@
-import { LangText, ScrollableRegion } from '@arkhe/ui';
+import { ScrollableRegion, Tab, TabList, TabPanel, Tabs, useLiveAnnouncer } from '@arkhe/ui';
 import {
   AlertCircle,
   AlertTriangle,
@@ -8,6 +8,7 @@ import {
   ChevronRight,
   Copy,
   Download,
+  FileCode2,
   FileSpreadsheet,
   Printer,
   RotateCcw,
@@ -21,6 +22,7 @@ import {
   buildExportFilename,
   downloadTextFile,
   formatCliOvbJson,
+  formatOvbSarif,
   formatReceiptsCsv,
   shortenReceiptDigest,
 } from './ovb-export';
@@ -39,6 +41,8 @@ export interface OvbAuditConsoleProps {
   disabled: boolean;
   tamperedReceiptIndex: number | null;
   catalog: MessageCatalog;
+  /** Suppresses inline role="status" on the verdict pill when an external live announcer handles announcements. */
+  suppressVerdictLiveRegion?: boolean;
   onSimulateTamper: (receiptIndex: number) => void;
   onRestoreOriginal: () => void;
 }
@@ -64,9 +68,11 @@ export function OvbAuditConsole({
   disabled,
   tamperedReceiptIndex,
   catalog,
+  suppressVerdictLiveRegion = false,
   onSimulateTamper,
   onRestoreOriginal,
 }: OvbAuditConsoleProps) {
+  const { announce } = useLiveAnnouncer();
   const [activeTab, setActiveTab] = useState<AuditTab>('phases');
   const [phaseFilter, setPhaseFilter] = useState<PhaseFilter>('all');
   const [expandedPhases, setExpandedPhases] = useState<ReadonlySet<string>>(() => new Set());
@@ -102,18 +108,24 @@ export function OvbAuditConsole({
     }
   }, [report]);
 
-  const copyToClipboard = useCallback((key: string, value: string) => {
-    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-      void navigator.clipboard.writeText(value).catch(() => undefined);
-    }
-    setCopiedKey(key);
-    if (copyTimerRef.current !== null) {
-      clearTimeout(copyTimerRef.current);
-    }
-    copyTimerRef.current = setTimeout(() => {
-      setCopiedKey((current) => (current === key ? null : current));
-    }, 1500);
-  }, []);
+  const copyToClipboard = useCallback(
+    (key: string, value: string, announcementLabel?: string) => {
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        void navigator.clipboard.writeText(value).catch(() => undefined);
+      }
+      setCopiedKey(key);
+      if (announcementLabel) {
+        announce(catalog.app.ovb.copiedAnnouncement(announcementLabel), 'polite');
+      }
+      if (copyTimerRef.current !== null) {
+        clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = setTimeout(() => {
+        setCopiedKey((current) => (current === key ? null : current));
+      }, 1500);
+    },
+    [announce, catalog],
+  );
 
   const togglePhase = useCallback((phaseKey: string) => {
     setExpandedPhases((prev) => {
@@ -178,7 +190,8 @@ export function OvbAuditConsole({
       rawJson,
       'application/json;charset=utf-8',
     );
-  }, [report, bundleName, rawJson]);
+    announce(catalog.app.ovb.exportJsonButton, 'polite');
+  }, [report, bundleName, rawJson, announce, catalog]);
 
   const onExportCsv = useCallback(() => {
     if (!report) return;
@@ -187,7 +200,18 @@ export function OvbAuditConsole({
       formatReceiptsCsv(report.receipts),
       'text/csv;charset=utf-8',
     );
-  }, [report, bundleName]);
+    announce(catalog.app.ovb.exportCsvButton, 'polite');
+  }, [report, bundleName, announce, catalog]);
+
+  const onExportSarif = useCallback(() => {
+    if (!report) return;
+    downloadTextFile(
+      buildExportFilename(bundleName, 'report', 'sarif'),
+      formatOvbSarif(report, bundleName),
+      'application/sarif+json;charset=utf-8',
+    );
+    announce(catalog.app.ovb.exportSarifButton, 'polite');
+  }, [report, bundleName, announce, catalog]);
 
   const onPrintSummary = useCallback(() => {
     if (!report || typeof window === 'undefined' || typeof window.print !== 'function') return;
@@ -277,23 +301,29 @@ export function OvbAuditConsole({
     <section className="ovb-console" data-testid="ovb-audit-console">
       {/* Unified Top Verdict Bar + Local Export Actions */}
       <div className="ovb-verdict-bar">
-        <div
-          className="ovb-verdict-bar__status"
-          role="status"
-          aria-live="polite"
-          aria-atomic="true"
-        >
+        <div className="ovb-verdict-bar__status">
           {verifying ? (
             <span className="ovb-pill ovb-pill--pending" data-testid="ovb-verifying-badge">
               {catalog.app.ovb.verifyingLabel}
             </span>
           ) : report ? (
             <span
-              className={`ovb-pill ${report.ok ? 'ovb-pill--verified' : 'ovb-pill--error'}`}
+              className={`ovb-pill ${
+                report.ok
+                  ? 'ovb-pill--verified'
+                  : report.verdictKind === 'untrusted_signer'
+                    ? 'ovb-pill--warning'
+                    : 'ovb-pill--error'
+              }`}
+              role={suppressVerdictLiveRegion ? undefined : 'status'}
+              aria-live={suppressVerdictLiveRegion ? undefined : 'polite'}
               data-testid="ovb-overall-verdict"
+              data-verdict-kind={report.verdictKind}
             >
               {report.ok ? (
                 <CheckCircle2 size={14} strokeWidth={2} aria-hidden="true" />
+              ) : report.verdictKind === 'untrusted_signer' ? (
+                <AlertTriangle size={14} strokeWidth={2} aria-hidden="true" />
               ) : (
                 <AlertCircle size={14} strokeWidth={2} aria-hidden="true" />
               )}
@@ -367,6 +397,17 @@ export function OvbAuditConsole({
           >
             <FileSpreadsheet size={14} strokeWidth={1.75} aria-hidden="true" />
             <span>{catalog.app.ovb.exportCsvButton}</span>
+          </button>
+
+          <button
+            type="button"
+            className="ovb-btn ovb-btn--secondary ovb-btn--compact"
+            data-testid="btn-export-sarif"
+            disabled={!report}
+            onClick={onExportSarif}
+          >
+            <FileCode2 size={14} strokeWidth={1.75} aria-hidden="true" />
+            <span>{catalog.app.ovb.exportSarifButton}</span>
           </button>
 
           <button
@@ -523,10 +564,10 @@ export function OvbAuditConsole({
                           className="ovb-checks"
                           data-testid={`ovb-phase-checks-${phase.number}`}
                         >
-                          {phase.checks.length === 0 ? (
+                          {(phase.checks ?? []).length === 0 ? (
                             <li className="ovb-checks__empty">{catalog.app.ovb.phaseNoChecks}</li>
                           ) : (
-                            phase.checks.map((check) => (
+                            (phase.checks ?? []).map((check) => (
                               <li
                                 key={check.id}
                                 className={`ovb-check ${!check.ok ? 'ovb-check--failed' : ''}`}
@@ -565,11 +606,37 @@ export function OvbAuditConsole({
                     </li>
                   );
                 })}
-              </tbody>
-            </table>
-          )}
-        </ScrollableRegion>
-      </div>
+              </ol>
+            )}
+          </div>
+        </TabPanel>
+
+        {/* Panel 2: Receipts */}
+        <TabPanel
+          value="receipts"
+          keepMounted
+          className="ovb-console__panel ovb-console__panel--printable"
+          data-testid="panel-receipts"
+        >
+          <div className="ovb-toolbar">
+            <div className="ovb-toolbar__controls">
+              <div className="ovb-search">
+                <Search
+                  size={15}
+                  strokeWidth={1.75}
+                  className="ovb-search__icon"
+                  aria-hidden="true"
+                />
+                <input
+                  type="search"
+                  className="ovb-search__input"
+                  data-testid="receipt-search-input"
+                  value={receiptSearch}
+                  onChange={(e) => setReceiptSearch(e.target.value)}
+                  placeholder={catalog.app.ovb.receiptsSearchPlaceholder}
+                  aria-label={catalog.app.ovb.receiptsSearchAriaLabel}
+                />
+              </div>
 
               <fieldset
                 className="ovb-segmented"
@@ -711,7 +778,13 @@ export function OvbAuditConsole({
                               title={
                                 isCopied ? catalog.app.ovb.copiedLabel : catalog.app.ovb.copyButton
                               }
-                              onClick={() => copyToClipboard(copyId, receipt.blake3Hex)}
+                              onClick={() =>
+                                copyToClipboard(
+                                  copyId,
+                                  receipt.blake3Hex,
+                                  receipt.receiptId || receipt.path,
+                                )
+                              }
                             >
                               {isCopied ? (
                                 <Check size={14} strokeWidth={2} aria-hidden="true" />
@@ -816,7 +889,7 @@ export function OvbAuditConsole({
                               title={
                                 isCopied ? catalog.app.ovb.copiedLabel : catalog.app.ovb.copyButton
                               }
-                              onClick={() => copyToClipboard(copyId, copyValue)}
+                              onClick={() => copyToClipboard(copyId, copyValue, row.label)}
                             >
                               {isCopied ? (
                                 <Check size={14} strokeWidth={2} aria-hidden="true" />
@@ -844,7 +917,7 @@ export function OvbAuditConsole({
         >
           <div className="ovb-toolbar">
             <div className="ovb-raw-json__heading">
-              <h3 className="ovb-card__eyebrow">{catalog.app.ovb.rawJsonTitle}</h3>
+              <h2 className="ovb-card__eyebrow">{catalog.app.ovb.rawJsonTitle}</h2>
               <p className="ovb-text-muted">{catalog.app.ovb.rawJsonDescription}</p>
             </div>
             <div className="ovb-raw-json__actions">
@@ -853,7 +926,7 @@ export function OvbAuditConsole({
                 className="ovb-btn ovb-btn--secondary ovb-btn--compact"
                 data-testid="btn-copy-raw-json"
                 disabled={!report}
-                onClick={() => copyToClipboard('raw-json', rawJson)}
+                onClick={() => copyToClipboard('raw-json', rawJson, catalog.app.ovb.tabRawJson)}
               >
                 {copiedKey === 'raw-json' ? (
                   <Check size={14} strokeWidth={2} aria-hidden="true" />
@@ -880,20 +953,21 @@ export function OvbAuditConsole({
             </div>
           </div>
 
-        <div className="ovb-panel-body">
-          {!report ? (
-            <p className="ovb-empty-state">{catalog.app.ovb.noReportPlaceholder}</p>
-          ) : (
-            <ScrollableRegion
-              as="pre"
-              className="ovb-json-pre"
-              ariaLabel={catalog.app.ovb.rawJsonTitle}
-            >
-              <code data-testid="ovb-raw-json-code">{rawJson}</code>
-            </ScrollableRegion>
-          )}
-        </div>
-      </div>
+          <div className="ovb-panel-body">
+            {!report ? (
+              <p className="ovb-empty-state">{catalog.app.ovb.noReportPlaceholder}</p>
+            ) : (
+              <ScrollableRegion
+                as="pre"
+                className="ovb-json-pre"
+                ariaLabel={catalog.app.ovb.rawJsonTitle}
+              >
+                <code data-testid="ovb-raw-json-code">{rawJson}</code>
+              </ScrollableRegion>
+            )}
+          </div>
+        </TabPanel>
+      </Tabs>
     </section>
   );
 }

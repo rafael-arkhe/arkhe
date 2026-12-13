@@ -38,8 +38,8 @@ typedef volatile bool ObsProcessingFlag;
  * CONFIGURAÇÃO DO OBSERVADOR
  * ========================================================================== */
 
-/* ZENO_VETO_THRESHOLD (0.608 = ZENO_TARGET_RATIO - ZENO_TOLERANCE) vem de zeno_params.h */
-#define OBSERVADOR_MAX_HISTORY   1024                     /* Histórico circular */
+#define OBSERVADOR_MAX_HISTORY     1024                   /* Histórico circular */
+#define OBSERVADOR_CONSISTENCY_EPS 1e-9                   /* Tolerância de consistência numérica */
 
 static const CoherenceState OBSERVADOR_FAIL_CLOSED_STATE = {
     .phi_c = 0.0,
@@ -50,13 +50,32 @@ static const CoherenceState OBSERVADOR_FAIL_CLOSED_STATE = {
 
 static bool ObservadorPrimordial_IsStateCoherent(const CoherenceState *state) {
     if (state == NULL) return false;
-    return isfinite(state->phi_c) &&
-           isfinite(state->phi_delta) &&
-           isfinite(state->ratio) &&
-           isfinite(state->entropy) &&
-           (state->phi_delta > 0.0) &&
-           (state->ratio >= ZENO_VETO_THRESHOLD) &&
-           (state->ratio <= 1.0);
+    if (!isfinite(state->phi_c) ||
+        !isfinite(state->phi_delta) ||
+        !isfinite(state->ratio) ||
+        !isfinite(state->entropy)) {
+        return false;
+    }
+    if (state->phi_delta <= 0.0 ||
+        state->phi_c < 0.0 ||
+        state->phi_c > state->phi_delta) {
+        return false;
+    }
+    if (state->ratio < ZENO_VETO_THRESHOLD || state->ratio > 1.0) {
+        return false;
+    }
+    if (state->entropy < 0.0 || state->entropy > 1.0) {
+        return false;
+    }
+    double expected_ratio = state->phi_c / state->phi_delta;
+    if (!isfinite(expected_ratio) ||
+        fabs(state->ratio - expected_ratio) > OBSERVADOR_CONSISTENCY_EPS) {
+        return false;
+    }
+    if (fabs(state->entropy - (1.0 - state->ratio)) > OBSERVADOR_CONSISTENCY_EPS) {
+        return false;
+    }
+    return true;
 }
 
 /* ==========================================================================
@@ -95,26 +114,20 @@ typedef struct {
 void ObservadorPrimordial_Init(PrimordialState *obs) {
     if (obs == NULL) return;
     memset(obs, 0, sizeof(PrimordialState));
+    obs->last_awake_start = NAN;
     OBS_PROCESSING_RELEASE(&obs->is_processing);
 }
 
-/**
- * @brief Testemunha o estado de coerência (não o modifica)
- * @param obs Estado local do observador
- * @param state Estado de coerência observado
- * @param time_ms Instante da observação (ms)
- * @return true se o observador está desperto
- */
-bool ObservadorPrimordial_Observe(PrimordialState *obs, const CoherenceState *state, double time_ms) {
-    if (obs == NULL || state == NULL) return false;
-
+static bool ObservadorPrimordial_ObserveUnlocked(PrimordialState *obs, const CoherenceState *state, double time_ms) {
     bool coherent = ObservadorPrimordial_IsStateCoherent(state);
     double ratio = (isfinite(state->ratio) && state->ratio > 0.0 && state->ratio <= 1.0) ? state->ratio : 0.0;
     double phi_c = isfinite(state->phi_c) ? state->phi_c : 0.0;
     double phi_delta = isfinite(state->phi_delta) ? state->phi_delta : 0.0;
     double safe_time = isfinite(time_ms) ? time_ms : 0.0;
 
-    obs->observation_count++;
+    if (obs->observation_count < UINT32_MAX) {
+        obs->observation_count++;
+    }
     obs->last_coherence = ratio;
 
     bool was_awake = obs->was_awake;
@@ -122,13 +135,24 @@ bool ObservadorPrimordial_Observe(PrimordialState *obs, const CoherenceState *st
     obs->was_awake = obs->is_awake;
 
     if (obs->is_awake && !was_awake) {
-        obs->awake_count++;
-        obs->last_awake_start = safe_time;
-    } else if (!obs->is_awake && was_awake) {
-        obs->asleep_count++;
-        if (isfinite(time_ms) && isfinite(obs->last_awake_start) && time_ms >= obs->last_awake_start) {
-            obs->total_awake_time += (time_ms - obs->last_awake_start);
+        if (obs->awake_count < UINT32_MAX) {
+            obs->awake_count++;
         }
+        obs->last_awake_start = isfinite(time_ms) ? time_ms : NAN;
+    } else if (!obs->is_awake && was_awake) {
+        if (obs->asleep_count < UINT32_MAX) {
+            obs->asleep_count++;
+        }
+        if (isfinite(time_ms) && isfinite(obs->last_awake_start) && time_ms >= obs->last_awake_start) {
+            double delta = time_ms - obs->last_awake_start;
+            if (isfinite(delta) && delta >= 0.0) {
+                double next_total = obs->total_awake_time + delta;
+                if (isfinite(next_total)) {
+                    obs->total_awake_time = next_total;
+                }
+            }
+        }
+        obs->last_awake_start = NAN;
     }
 
     uint32_t ptr = obs->history_ptr % OBSERVADOR_MAX_HISTORY;
@@ -140,6 +164,23 @@ bool ObservadorPrimordial_Observe(PrimordialState *obs, const CoherenceState *st
 
     obs->history_ptr = (ptr + 1U) % OBSERVADOR_MAX_HISTORY;
     return obs->is_awake;
+}
+
+/**
+ * @brief Testemunha o estado de coerência (não o modifica)
+ * @param obs Estado local do observador
+ * @param state Estado de coerência observado
+ * @param time_ms Instante da observação (ms)
+ * @return true se o observador está desperto
+ */
+bool ObservadorPrimordial_Observe(PrimordialState *obs, const CoherenceState *state, double time_ms) {
+    if (obs == NULL || state == NULL) return false;
+    if (!OBS_PROCESSING_TRY_ACQUIRE(&obs->is_processing)) {
+        return false;
+    }
+    bool awake = ObservadorPrimordial_ObserveUnlocked(obs, state, time_ms);
+    OBS_PROCESSING_RELEASE(&obs->is_processing);
+    return awake;
 }
 
 bool ObservadorPrimordial_IsAwake(const PrimordialState *obs) {
@@ -195,7 +236,7 @@ CoherenceState ObservadorPrimordial_Cycle(PrimordialState *obs, CoherenceState s
     }
 
     /* Observação única do estado final do ciclo */
-    ObservadorPrimordial_Observe(obs, &state, time_ms);
+    ObservadorPrimordial_ObserveUnlocked(obs, &state, time_ms);
 
     OBS_PROCESSING_RELEASE(&obs->is_processing);
     return state;
@@ -208,6 +249,11 @@ uint32_t ObservadorPrimordial_ExportToProtocol(const PrimordialState *obs, char 
     bool awake_flag;
 
     ObservadorPrimordial_GetStats(obs, &obs_count, &awake, &asleep, &awake_time, &last_coh, &awake_flag);
+
+    if (!isfinite(awake_time) || !isfinite(last_coh)) {
+        buffer[0] = '\0';
+        return 0;
+    }
 
     int len = snprintf(buffer, size,
         "{\"observation_count\": %lu, "
@@ -237,6 +283,7 @@ uint32_t ObservadorPrimordial_ExportToProtocol(const PrimordialState *obs, char 
 #ifdef OBSERVADOR_UNIT_TEST
 
 #include <stdlib.h>
+#include <float.h>
 
 #define OBS_TEST_CHECK(cond) do { \
     if (!(cond)) { \
@@ -285,7 +332,7 @@ void test_obs_sustained_awake(void) {
     PrimordialState obs;
     ObservadorPrimordial_Init(&obs);
 
-    CoherenceState st = { .phi_c = 0.70, .phi_delta = 1.00, .ratio = 0.80, .entropy = 0.20 };
+    CoherenceState st = { .phi_c = 0.80, .phi_delta = 1.00, .ratio = 0.80, .entropy = 0.20 };
     for (int i = 0; i < 150; i++) {
         ObservadorPrimordial_Observe(&obs, &st, (double)i);
     }
@@ -513,32 +560,114 @@ void test_obs_strict_coherence_oob_and_truncation(void) {
     printf("✅ test_obs_strict_coherence_oob_and_truncation PASSED\n");
 }
 
-void test_obs_zeno_threshold_hysteresis_band(void) {
+void test_obs_threshold_parity_and_consistency(void) {
+    /* Paridade na faixa [0.608, 0.618] com ZENO_VETO_THRESHOLD (inclusive) */
+    CoherenceState at_threshold = {
+        .phi_c = ZENO_VETO_THRESHOLD,
+        .phi_delta = 1.0,
+        .ratio = ZENO_VETO_THRESHOLD,
+        .entropy = 1.0 - ZENO_VETO_THRESHOLD
+    };
+    CoherenceState in_band = {
+        .phi_c = 0.613,
+        .phi_delta = 1.0,
+        .ratio = 0.613,
+        .entropy = 1.0 - 0.613
+    };
+    CoherenceState at_target = {
+        .phi_c = ZENO_TARGET_RATIO,
+        .phi_delta = 1.0,
+        .ratio = ZENO_TARGET_RATIO,
+        .entropy = 1.0 - ZENO_TARGET_RATIO
+    };
+    CoherenceState below_threshold = {
+        .phi_c = ZENO_VETO_THRESHOLD - 1e-4,
+        .phi_delta = 1.0,
+        .ratio = ZENO_VETO_THRESHOLD - 1e-4,
+        .entropy = 1.0 - (ZENO_VETO_THRESHOLD - 1e-4)
+    };
+    CoherenceState scaled_valid = {
+        .phi_c = 1.5,
+        .phi_delta = 2.0,
+        .ratio = 0.75,
+        .entropy = 0.25
+    };
+
+    OBS_TEST_CHECK(ObservadorPrimordial_IsStateCoherent(&at_threshold) == true);
+    OBS_TEST_CHECK(ObservadorPrimordial_IsStateCoherent(&in_band) == true);
+    OBS_TEST_CHECK(ObservadorPrimordial_IsStateCoherent(&at_target) == true);
+    OBS_TEST_CHECK(ObservadorPrimordial_IsStateCoherent(&below_threshold) == false);
+    OBS_TEST_CHECK(ObservadorPrimordial_IsStateCoherent(&scaled_valid) == true);
+
+    /* Estados inconsistentes ou fora dos limites devem ser rejeitados */
+    CoherenceState bad_ratio = { .phi_c = 0.70, .phi_delta = 1.0, .ratio = 0.80, .entropy = 0.20 };
+    CoherenceState bad_entropy = { .phi_c = 0.80, .phi_delta = 1.0, .ratio = 0.80, .entropy = 0.10 };
+    CoherenceState neg_phi_c = { .phi_c = -0.80, .phi_delta = 1.0, .ratio = 0.80, .entropy = 0.20 };
+    CoherenceState phi_gt_delta = { .phi_c = 1.20, .phi_delta = 1.0, .ratio = 0.80, .entropy = 0.20 };
+    CoherenceState neg_entropy = { .phi_c = 1.0, .phi_delta = 1.0, .ratio = 1.0, .entropy = -0.10 };
+
+    OBS_TEST_CHECK(ObservadorPrimordial_IsStateCoherent(&bad_ratio) == false);
+    OBS_TEST_CHECK(ObservadorPrimordial_IsStateCoherent(&bad_entropy) == false);
+    OBS_TEST_CHECK(ObservadorPrimordial_IsStateCoherent(&neg_phi_c) == false);
+    OBS_TEST_CHECK(ObservadorPrimordial_IsStateCoherent(&phi_gt_delta) == false);
+    OBS_TEST_CHECK(ObservadorPrimordial_IsStateCoherent(&neg_entropy) == false);
+
+    printf("✅ test_obs_threshold_parity_and_consistency PASSED\n");
+}
+
+void test_obs_lock_saturation_nan_and_export(void) {
     PrimordialState obs;
     ObservadorPrimordial_Init(&obs);
+    CoherenceState valid = { .phi_c = 0.80, .phi_delta = 1.0, .ratio = 0.80, .entropy = 0.20 };
+    CoherenceState decoh = { .phi_c = 0.20, .phi_delta = 1.0, .ratio = 0.20, .entropy = 0.80 };
 
-    /* Limite inferior inclusivo: ratio == 0.608 (ZENO_VETO_THRESHOLD) deve acordar */
-    CoherenceState at_min = { .phi_c = 0.608, .phi_delta = 1.00, .ratio = 0.608, .entropy = 0.392 };
-    OBS_TEST_CHECK(ObservadorPrimordial_IsStateCoherent(&at_min) == true);
-    CoherenceState out = ObservadorPrimordial_Cycle(&obs, at_min, 1.0, NULL);
-    OBS_TEST_CHECK(out.ratio == 0.608);
-    OBS_TEST_CHECK(obs.is_awake == true);
-
-    /* Limite alvo: ratio == 0.618 (ZENO_TARGET_RATIO) deve permanecer acordado */
-    CoherenceState at_target = { .phi_c = 0.618, .phi_delta = 1.00, .ratio = 0.618, .entropy = 0.382 };
-    OBS_TEST_CHECK(ObservadorPrimordial_IsStateCoherent(&at_target) == true);
-    out = ObservadorPrimordial_Cycle(&obs, at_target, 2.0, NULL);
-    OBS_TEST_CHECK(out.ratio == 0.618);
-    OBS_TEST_CHECK(obs.is_awake == true);
-
-    /* Abaixo do limiar: ratio == 0.6079 deve falhar fechado */
-    CoherenceState below_min = { .phi_c = 0.6079, .phi_delta = 1.00, .ratio = 0.6079, .entropy = 0.3921 };
-    OBS_TEST_CHECK(ObservadorPrimordial_IsStateCoherent(&below_min) == false);
-    out = ObservadorPrimordial_Cycle(&obs, below_min, 3.0, NULL);
-    OBS_TEST_CHECK(out.phi_c == 0.0 && out.phi_delta == 1.0 && out.ratio == 0.0 && out.entropy == 1.0);
+    /* Contenção de trava em Observe deve falhar fechado sem mutar estado */
+    OBS_TEST_CHECK(OBS_PROCESSING_TRY_ACQUIRE(&obs.is_processing) == true);
+    OBS_TEST_CHECK(ObservadorPrimordial_Observe(&obs, &valid, 10.0) == false);
+    OBS_TEST_CHECK(obs.observation_count == 0);
+    OBS_TEST_CHECK(obs.awake_count == 0);
     OBS_TEST_CHECK(obs.is_awake == false);
+    OBS_PROCESSING_RELEASE(&obs.is_processing);
 
-    printf("✅ test_obs_zeno_threshold_hysteresis_band PASSED\n");
+    /* Timestamp NaN ao despertar mantém last_awake_start como NaN e não soma tempo falso */
+    OBS_TEST_CHECK(ObservadorPrimordial_Observe(&obs, &valid, NAN) == true);
+    OBS_TEST_CHECK(isnan(obs.last_awake_start));
+    OBS_TEST_CHECK(ObservadorPrimordial_Observe(&obs, &decoh, 50.0) == false);
+    OBS_TEST_CHECK(obs.total_awake_time == 0.0);
+    OBS_TEST_CHECK(isnan(obs.last_awake_start));
+
+    /* Guarda contra overflow não-finito em total_awake_time */
+    obs.total_awake_time = DBL_MAX;
+    OBS_TEST_CHECK(ObservadorPrimordial_Observe(&obs, &valid, 0.0) == true);
+    OBS_TEST_CHECK(ObservadorPrimordial_Observe(&obs, &decoh, DBL_MAX) == false);
+    OBS_TEST_CHECK(isfinite(obs.total_awake_time) && obs.total_awake_time == DBL_MAX);
+
+    /* Saturação de contadores uint32_t em UINT32_MAX sem wraparound */
+    ObservadorPrimordial_Init(&obs);
+    obs.observation_count = UINT32_MAX;
+    obs.awake_count = UINT32_MAX;
+    obs.asleep_count = UINT32_MAX;
+    OBS_TEST_CHECK(ObservadorPrimordial_Observe(&obs, &valid, 1.0) == true);
+    OBS_TEST_CHECK(obs.observation_count == UINT32_MAX);
+    OBS_TEST_CHECK(obs.awake_count == UINT32_MAX);
+    OBS_TEST_CHECK(ObservadorPrimordial_Observe(&obs, &decoh, 2.0) == false);
+    OBS_TEST_CHECK(obs.observation_count == UINT32_MAX);
+    OBS_TEST_CHECK(obs.asleep_count == UINT32_MAX);
+
+    /* ExportToProtocol falha fechado se total_awake_time ou last_coherence for não-finito */
+    char buf[256];
+    buf[0] = 'X';
+    obs.total_awake_time = NAN;
+    OBS_TEST_CHECK(ObservadorPrimordial_ExportToProtocol(&obs, buf, sizeof(buf)) == 0);
+    OBS_TEST_CHECK(buf[0] == '\0');
+
+    buf[0] = 'Y';
+    obs.total_awake_time = 1.0;
+    obs.last_coherence = INFINITY;
+    OBS_TEST_CHECK(ObservadorPrimordial_ExportToProtocol(&obs, buf, sizeof(buf)) == 0);
+    OBS_TEST_CHECK(buf[0] == '\0');
+
+    printf("✅ test_obs_lock_saturation_nan_and_export PASSED\n");
 }
 
 int main(void) {
@@ -553,7 +682,8 @@ int main(void) {
     test_obs_nan_and_clock_rollback();
     test_obs_null_pointer_guards();
     test_obs_strict_coherence_oob_and_truncation();
-    test_obs_zeno_threshold_hysteresis_band();
+    test_obs_threshold_parity_and_consistency();
+    test_obs_lock_saturation_nan_and_export();
     printf("=== ALL TESTS PASSED ===\n");
     return 0;
 }

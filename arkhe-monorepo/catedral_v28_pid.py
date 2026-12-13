@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """
 BLOCO 470 v28 — IMPLEMENTAÇÃO DO CRITÉRIO NÃO-TAUTOLÓGICO E PID NOISE EXPLORER
 ================================================================================
@@ -10,15 +9,15 @@ Integra:
 ================================================================================
 """
 
-import numpy as np
 import matplotlib
-matplotlib.use('Agg')
-import matplotlib.pyplot as plt
-import json
-import time
-from typing import Dict, List, Tuple
-from dataclasses import dataclass, field
+import numpy as np
+
+matplotlib.use("Agg")
 import warnings
+from dataclasses import dataclass
+
+import matplotlib.pyplot as plt
+
 warnings.filterwarnings("ignore")
 
 # =============================================================================
@@ -154,15 +153,16 @@ class SurfaceCodeT0:
             coherences.append(1.0 - residual / (2.0 * self.n_qubits))
 
         return {
-            'mean': np.mean(coherences),
-            'std': np.std(coherences),
-            'history': np.array(coherences),
-            'L': self.L,
-            'p_error': self.p_error
+            "mean": np.mean(coherences),
+            "std": np.std(coherences),
+            "history": np.array(coherences),
+            "L": self.L,
+            "p_error": self.p_error,
         }
 
+
 # --- Handover e demais componentes (adaptados do v26) ---
-def run_protocol_for_seed(seed: int, p_error: float = P_ERROR_BASE) -> Dict:
+def run_protocol_for_seed(seed: int, p_error: float = P_ERROR_BASE) -> dict:
     """Executa uma rodada completa do protocolo para um dado seed e p_error."""
     clock = PlutonianClock()
     t_2026 = (2026 - 2000.0) * 365.25 * 24 * 3600.0
