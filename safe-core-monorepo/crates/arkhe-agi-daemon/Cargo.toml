@@ -30,6 +30,7 @@ async-trait = { workspace = true }
 blake3 = { workspace = true }
 chrono = { workspace = true }
 clap = { workspace = true, features = ["env"] }
+ed25519-dalek = { workspace = true }
 hex = { workspace = true }
 prost = "0.13"
 reqwest = { version = "0.13.4", default-features = false, features = ["json", "rustls"] }

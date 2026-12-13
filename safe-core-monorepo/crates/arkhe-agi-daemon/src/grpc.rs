@@ -11,7 +11,8 @@ use tokio_stream::wrappers::{TcpListenerStream, UnixListenerStream};
 use tonic::transport::{Server, ServerTlsConfig};
 use tonic::{Request, Response, Status};
 
-use crate::cognition::{ProposedMetrics, ProposedToolCall, RsiProposalInput};
+use crate::attestation::{MeasuredRsiDelta, SignedMetricAttestation};
+use crate::cognition::{ProposedMetrics, ProposedToolCall};
 use crate::error::DaemonError;
 use crate::execution::ExecutionTarget;
 use crate::pipeline::{IntentRequest, SharedPipeline};
@@ -92,12 +93,36 @@ impl AgiControlPlaneService {
 
 #[tonic::async_trait]
 impl AgiControlPlane for AgiControlPlaneService {
+    #[allow(deprecated)]
     async fn execute_intent(
         &self,
         request: Request<ExecuteIntentRequest>,
     ) -> Result<Response<ExecuteIntentResponse>, Status> {
         self.auth.authorize(&request)?;
         let inner = request.into_inner();
+
+        if inner.proposed_metrics.is_some() {
+            return Err(Status::invalid_argument(
+                "campo obsoleto `proposed_metrics` sem assinatura é rejeitado; envie `metric_attestation` assinada ou use dry-run em LocalAavm",
+            ));
+        }
+
+        if let Some(rsi) = &inner.rsi_proposal {
+            let has_caller_bounds = rsi.min_entropy != 0.0
+                || rsi.max_entropy != 0.0
+                || rsi.max_loss_delta != 0.0
+                || !rsi.min_entropy.is_finite()
+                || !rsi.max_entropy.is_finite()
+                || !rsi.max_loss_delta.is_finite();
+            if has_caller_bounds {
+                return Err(Status::invalid_argument(
+                    "limites RSI fornecidos pelo chamador em `rsi_proposal` são rejeitados; use limites constitucionais fixados no daemon via `metric_attestation.measured_rsi`",
+                ));
+            }
+            return Err(Status::invalid_argument(
+                "campo obsoleto `rsi_proposal` sem assinatura é rejeitado; forneça deltas RSI em `metric_attestation.measured_rsi`",
+            ));
+        }
 
         let requested_tools: Vec<ProposedToolCall> = inner
             .requested_tools
@@ -109,32 +134,45 @@ impl AgiControlPlane for AgiControlPlaneService {
             })
             .collect();
 
-        let proposed_metrics = inner
-            .proposed_metrics
-            .map(|m| ProposedMetrics {
-                safety: m.safety,
-                utility: m.utility,
-                capability: m.capability,
-                violations: m.violations,
-            })
-            .unwrap_or_default();
-
         let execution_target = match ProtoExecutionTarget::try_from(inner.execution_target) {
             Ok(ProtoExecutionTarget::ExternalArkheChain) => ExecutionTarget::ExternalArkheChain,
             _ => ExecutionTarget::LocalAavm,
         };
 
-        let rsi_proposal = inner.rsi_proposal.map(|r| RsiProposalInput {
-            candidate_label: r.candidate_label,
-            score: r.score,
-            weight_norm: r.weight_norm,
-            loss_before: r.loss_before,
-            loss_after: r.loss_after,
-            entropy: r.entropy,
-            min_entropy: r.min_entropy,
-            max_entropy: r.max_entropy,
-            max_loss_delta: r.max_loss_delta,
-        });
+        let metric_attestation = match inner.metric_attestation {
+            Some(att) => {
+                let measured = att.measured_metrics.ok_or_else(|| {
+                    Status::invalid_argument(
+                        "campo `measured_metrics` obrigatório em `metric_attestation`",
+                    )
+                })?;
+                let measured_rsi = att.measured_rsi.map(|r| MeasuredRsiDelta {
+                    candidate_label: r.candidate_label,
+                    score: r.score,
+                    weight_norm: r.weight_norm,
+                    loss_before: r.loss_before,
+                    loss_after: r.loss_after,
+                    entropy: r.entropy,
+                });
+                Some(SignedMetricAttestation {
+                    attestation_id: att.attestation_id,
+                    evaluator_key_id: att.evaluator_key_id,
+                    intent_hash: att.intent_hash,
+                    tool_arguments_hashes: att.tool_arguments_hashes,
+                    measured_metrics: ProposedMetrics {
+                        safety: measured.safety,
+                        utility: measured.utility,
+                        capability: measured.capability,
+                        violations: measured.violations,
+                    },
+                    measured_rsi,
+                    nonce: att.nonce,
+                    issued_at: att.issued_at,
+                    signature: att.signature,
+                })
+            }
+            None => None,
+        };
 
         let outcome = self
             .pipeline
@@ -143,9 +181,8 @@ impl AgiControlPlane for AgiControlPlaneService {
                 subject: inner.subject,
                 intent: inner.intent,
                 requested_tools,
-                proposed_metrics,
                 execution_target,
-                rsi_proposal,
+                metric_attestation,
             })
             .await?;
 

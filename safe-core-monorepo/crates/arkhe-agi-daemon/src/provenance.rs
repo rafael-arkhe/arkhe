@@ -9,28 +9,54 @@ use std::sync::Arc;
 use arkhe_evidence_client::{
     EvidentialClient, EvidentialReceipt, FailClosedClient, MtlsClientConfig, MtlsEvidentialClient,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::cognition::CognitiveProposal;
 use crate::containment::ContainmentDecision;
 use crate::error::DaemonError;
 use crate::formal::FormalVerificationReceipt;
 
-#[derive(Serialize)]
-struct CanonicalIntentEvidence<'a> {
-    intent_id: &'a str,
-    subject: &'a str,
-    session_id: &'a str,
-    plan_summary: &'a str,
-    approved_tools: &'a [String],
-    constitution_version: u64,
-    containment_block_hash_hex: &'a str,
-    lean_verdict: String,
-    safety_e6: u64,
-    utility_e6: u64,
-    capability_e6: u64,
-    violations: u64,
-    rsi_record_hash_hex: Option<&'a str>,
+/// Registro canônico de evidência da intenção comprometido no enclave TEE antes da Camada 5.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CanonicalIntentEvidence {
+    /// Identificador único da intenção.
+    pub intent_id: String,
+    /// Sujeito autenticado.
+    pub subject: String,
+    /// Identificador de sessão.
+    pub session_id: String,
+    /// Resumo do plano cognitivo.
+    pub plan_summary: String,
+    /// Ferramentas aprovadas pela Camada 2.
+    pub approved_tools: Vec<String>,
+    /// Versão da política constitucional aplicada.
+    pub constitution_version: u64,
+    /// Hash do bloco gravado na `TemporalHashChain` na Camada 2.
+    pub containment_block_hash_hex: String,
+    /// Veredito formal do kernel Lean 4.
+    pub lean_verdict: String,
+    /// Pontuação de segurança quantizada (e6).
+    pub safety_e6: u64,
+    /// Utilidade quantizada (e6).
+    pub utility_e6: u64,
+    /// Capacidade quantizada (e6).
+    pub capability_e6: u64,
+    /// Contador acumulado de violações.
+    pub violations: u64,
+    /// Hash do registro RSI, quando aplicável.
+    pub rsi_record_hash_hex: Option<String>,
+    /// Identificador da atestação empírica verificada.
+    pub attestation_id: String,
+    /// Identificador da chave do avaliador (ou `"local-aavm-dry-run"`).
+    pub evaluator_key_id: String,
+    /// Digest BLAKE3 hexadecimal da atestação empírica verificada.
+    pub attestation_digest_hex: String,
+    /// Hash BLAKE3 hexadecimal da intenção vinculada.
+    pub intent_hash: String,
+    /// Hashes BLAKE3 hexadecimais de cada chamada de ferramenta vinculada.
+    pub tool_arguments_hashes: Vec<String>,
+    /// Digest BLAKE3 hexadecimal agregado do payload canônico.
+    pub payload_digest_hex: String,
 }
 
 /// Estágio de proveniência fail-closed conectado exclusivamente a [`EvidentialClient`].
@@ -76,19 +102,29 @@ impl EvidenceStage {
         formal: &FormalVerificationReceipt,
     ) -> Result<EvidentialReceipt, DaemonError> {
         let record = CanonicalIntentEvidence {
-            intent_id,
-            subject,
-            session_id: &proposal.session_id,
-            plan_summary: &proposal.plan_summary,
-            approved_tools: &containment.approved_tools,
+            intent_id: intent_id.to_string(),
+            subject: subject.to_string(),
+            session_id: proposal.session_id.clone(),
+            plan_summary: proposal.plan_summary.clone(),
+            approved_tools: containment.approved_tools.clone(),
             constitution_version: containment.constitution_version,
-            containment_block_hash_hex: &containment.temporal_block_hash_hex,
+            containment_block_hash_hex: containment.temporal_block_hash_hex.clone(),
             lean_verdict: formal.verdict.to_string(),
             safety_e6: formal.transition.next.safety_e6,
             utility_e6: formal.transition.next.utility_e6,
             capability_e6: formal.transition.next.capability_e6,
             violations: formal.transition.next_violations,
-            rsi_record_hash_hex: proposal.rsi_record_hash_hex.as_deref(),
+            rsi_record_hash_hex: proposal.rsi_record_hash_hex.clone(),
+            attestation_id: proposal.attestation.attestation_id.clone(),
+            evaluator_key_id: proposal.attestation.evaluator_key_id.clone(),
+            attestation_digest_hex: proposal.attestation.attestation_digest_hex.clone(),
+            intent_hash: proposal.attestation.payload_digest.intent_hash.clone(),
+            tool_arguments_hashes: proposal
+                .attestation
+                .payload_digest
+                .tool_arguments_hashes
+                .clone(),
+            payload_digest_hex: proposal.attestation.payload_digest.payload_digest.clone(),
         };
 
         let payload = serde_json::to_vec(&record).map_err(|e| {

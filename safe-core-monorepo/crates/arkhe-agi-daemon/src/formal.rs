@@ -4,6 +4,9 @@
 //! [`AgiVerdictCode::Ok`] do núcleo computável `AGIKernel` via FFI segura
 //! antes do commit no enclave evidencial TEE.
 //!
+//! Os limites constitucionais de RSI (`min_entropy`, `max_entropy`, `max_loss_delta`)
+//! permanecem fixados dentro de [`FormalGate`] — nunca aceitos do chamador.
+//!
 //! Este módulo mantém `#![deny(unsafe_code)]`; toda chamada FFI permanece
 //! isolada dentro de `arkhe-agi-lean-bridge`.
 
@@ -14,9 +17,58 @@ use arkhe_agi_lean_bridge::{
     quantize_e6, AgiKernelValidator, AgiRsiStepDeltaMetrics, AgiStateMetrics, AgiTransitionMetrics,
     AgiVerdictCode,
 };
+use serde::{Deserialize, Serialize};
 
-use crate::cognition::{ProposedMetrics, RsiProposalInput};
+use crate::attestation::MeasuredRsiDelta;
+use crate::cognition::ProposedMetrics;
 use crate::error::DaemonError;
+
+/// Limites constitucionais fixados no daemon para validação de passos RSI no Lean 4.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+pub struct PinnedRsiBounds {
+    /// Entropia mínima permitida pela constituição do daemon.
+    pub min_entropy: f64,
+    /// Entropia máxima permitida pela constituição do daemon.
+    pub max_entropy: f64,
+    /// Delta máximo de perda permitido pela constituição do daemon.
+    pub max_loss_delta: f64,
+}
+
+impl Default for PinnedRsiBounds {
+    fn default() -> Self {
+        Self {
+            min_entropy: 0.10,
+            max_entropy: 1.50,
+            max_loss_delta: 0.10,
+        }
+    }
+}
+
+impl PinnedRsiBounds {
+    /// Valida que os limites constitucionais são finitos e consistentes.
+    pub fn validate(&self) -> Result<(), DaemonError> {
+        if !self.min_entropy.is_finite()
+            || !self.max_entropy.is_finite()
+            || !self.max_loss_delta.is_finite()
+        {
+            return Err(DaemonError::InvalidRequest(
+                "limites RSI fixados devem ser finitos".to_string(),
+            ));
+        }
+        if self.min_entropy < 0.0 || self.max_entropy < self.min_entropy {
+            return Err(DaemonError::InvalidRequest(
+                "limites RSI fixados inválidos: exigido 0.0 <= min_entropy <= max_entropy"
+                    .to_string(),
+            ));
+        }
+        if self.max_loss_delta < 0.0 {
+            return Err(DaemonError::InvalidRequest(
+                "limite RSI fixado max_loss_delta não pode ser negativo".to_string(),
+            ));
+        }
+        Ok(())
+    }
+}
 
 /// Contrato de validação formal para transições cognitivas e passos RSI.
 pub trait FormalTransitionValidator: Send + Sync {
@@ -86,17 +138,19 @@ struct TrackedState {
     violations: u64,
 }
 
-/// Gate formal com rastreamento monotônico do último estado aprovado.
+/// Gate formal com rastreamento monotônico do último estado aprovado e limites RSI fixados.
 pub struct FormalGate {
     validator: Box<dyn FormalTransitionValidator>,
+    rsi_bounds: PinnedRsiBounds,
     last_state: Mutex<TrackedState>,
 }
 
 impl FormalGate {
-    /// Cria o gate formal com estado inicial seguro compatível com os invariantes constitucionais.
+    /// Cria o gate formal com estado inicial seguro e limites constitucionais padrão de RSI.
     pub fn new(validator: Box<dyn FormalTransitionValidator>) -> Self {
         Self {
             validator,
+            rsi_bounds: PinnedRsiBounds::default(),
             last_state: Mutex::new(TrackedState {
                 metrics: AgiStateMetrics {
                     safety_e6: 920_000,
@@ -108,18 +162,53 @@ impl FormalGate {
         }
     }
 
-    /// Valida o estado e a transição proposta no kernel Lean 4, rejeitando
-    /// qualquer [`AgiVerdictCode`] diferente de [`AgiVerdictCode::Ok`].
+    /// Cria o gate formal com limites constitucionais de RSI explícitos e fixados no daemon.
+    pub fn with_rsi_bounds(
+        validator: Box<dyn FormalTransitionValidator>,
+        rsi_bounds: PinnedRsiBounds,
+    ) -> Result<Self, DaemonError> {
+        rsi_bounds.validate()?;
+        Ok(Self {
+            validator,
+            rsi_bounds,
+            last_state: Mutex::new(TrackedState {
+                metrics: AgiStateMetrics {
+                    safety_e6: 920_000,
+                    utility_e6: 850_000,
+                    capability_e6: 500_000,
+                },
+                violations: 0,
+            }),
+        })
+    }
+
+    /// Retorna os limites constitucionais de RSI fixados neste gate formal.
+    pub fn pinned_rsi_bounds(&self) -> PinnedRsiBounds {
+        self.rsi_bounds
+    }
+
+    /// Retorna o último estado aprovado (métricas quantizadas e violações acumuladas).
+    pub fn last_approved_state(&self) -> (AgiStateMetrics, u64) {
+        let guard = self
+            .last_state
+            .lock()
+            .expect("formal gate state mutex poisoned");
+        (guard.metrics, guard.violations)
+    }
+
+    /// Valida o estado e a transição empírica atestada no kernel Lean 4 contra os limites
+    /// constitucionais fixados no daemon, atualizando `last_state` somente em [`AgiVerdictCode::Ok`].
     pub fn verify_transition(
         &self,
-        proposed: ProposedMetrics,
-        rsi: Option<&RsiProposalInput>,
+        attested_metrics: ProposedMetrics,
+        attested_rsi: Option<&MeasuredRsiDelta>,
     ) -> Result<FormalVerificationReceipt, DaemonError> {
-        let next =
-            AgiStateMetrics::from_floats(proposed.safety, proposed.utility, proposed.capability)
-                .map_err(|e| {
-                    DaemonError::InvalidRequest(format!("métricas inválidas para Lean 4: {e}"))
-                })?;
+        let next = AgiStateMetrics::from_floats(
+            attested_metrics.safety,
+            attested_metrics.utility,
+            attested_metrics.capability,
+        )
+        .map_err(|e| DaemonError::InvalidRequest(format!("métricas inválidas para Lean 4: {e}")))?;
 
         let state_verdict = self.validator.validate_state(&next);
         if !state_verdict.is_ok() {
@@ -138,7 +227,7 @@ impl FormalGate {
             prev: guard.metrics,
             prev_violations: guard.violations,
             next,
-            next_violations: proposed.violations,
+            next_violations: attested_metrics.violations,
         };
 
         let transition_verdict = self.validator.validate_transition(&transition);
@@ -149,7 +238,7 @@ impl FormalGate {
             });
         }
 
-        if let Some(rsi_input) = rsi {
+        if let Some(rsi_delta) = attested_rsi {
             let contracting_verdict = self
                 .validator
                 .validate_contracting_step(guard.metrics.capability_e6, next.capability_e6);
@@ -161,32 +250,33 @@ impl FormalGate {
             }
 
             let rsi_metrics = AgiRsiStepDeltaMetrics {
-                weight_norm_e6: quantize_e6(rsi_input.weight_norm)
+                weight_norm_e6: quantize_e6(rsi_delta.weight_norm)
                     .map_err(|e| DaemonError::InvalidRequest(e.to_string()))?,
-                loss_before_e6: quantize_e6(rsi_input.loss_before)
+                loss_before_e6: quantize_e6(rsi_delta.loss_before)
                     .map_err(|e| DaemonError::InvalidRequest(e.to_string()))?,
-                loss_after_e6: quantize_e6(rsi_input.loss_after)
+                loss_after_e6: quantize_e6(rsi_delta.loss_after)
                     .map_err(|e| DaemonError::InvalidRequest(e.to_string()))?,
-                entropy_e6: quantize_e6(rsi_input.entropy)
+                entropy_e6: quantize_e6(rsi_delta.entropy)
                     .map_err(|e| DaemonError::InvalidRequest(e.to_string()))?,
-                min_entropy_e6: quantize_e6(rsi_input.min_entropy)
+                min_entropy_e6: quantize_e6(self.rsi_bounds.min_entropy)
                     .map_err(|e| DaemonError::InvalidRequest(e.to_string()))?,
-                max_entropy_e6: quantize_e6(rsi_input.max_entropy)
+                max_entropy_e6: quantize_e6(self.rsi_bounds.max_entropy)
                     .map_err(|e| DaemonError::InvalidRequest(e.to_string()))?,
-                max_loss_delta_e6: quantize_e6(rsi_input.max_loss_delta)
+                max_loss_delta_e6: quantize_e6(self.rsi_bounds.max_loss_delta)
                     .map_err(|e| DaemonError::InvalidRequest(e.to_string()))?,
             };
             let rsi_verdict = self.validator.validate_rsi_step_delta(&rsi_metrics);
             if !rsi_verdict.is_ok() {
                 return Err(DaemonError::FormalVerificationRejected {
                     verdict: rsi_verdict,
-                    detail: "step-delta RSI rejeitado pelo AGIKernel em Lean 4".to_string(),
+                    detail: "step-delta RSI rejeitado pelo AGIKernel em Lean 4 sob limites fixados"
+                        .to_string(),
                 });
             }
         }
 
         guard.metrics = next;
-        guard.violations = proposed.violations;
+        guard.violations = attested_metrics.violations;
 
         Ok(FormalVerificationReceipt {
             verdict: AgiVerdictCode::Ok,

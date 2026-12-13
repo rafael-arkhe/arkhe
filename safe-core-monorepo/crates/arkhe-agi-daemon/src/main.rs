@@ -12,9 +12,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use arkhe_agi_daemon::{
-    spawn_tcp_server, spawn_unix_server, ArkheChainAdapter, AuthPolicy, CapabilityToken,
-    CognitiveStage, DeterministicContainment, EvidenceStage, ExecutionStage, FormalGate,
-    HttpArkheChainAdapter, LeanBridgeValidator, OrchestrationPipeline,
+    spawn_tcp_server, spawn_unix_server, ArkheChainAdapter, AttestationVerifier,
+    AttestationVerifierConfig, AuthPolicy, CapabilityToken, CognitiveStage,
+    DeterministicContainment, EvidenceStage, ExecutionStage, FormalGate, HttpArkheChainAdapter,
+    LeanBridgeValidator, OrchestrationPipeline, PinnedEvaluatorKey, PinnedRsiBounds,
     UnconfiguredArkheChainAdapter,
 };
 use arkhe_evidence_client::{MtlsClientConfig, PinnedEnclaveTrust, SpiffeIdentity};
@@ -103,6 +104,55 @@ struct Cli {
     /// Endpoint HTTP opcional para encaminhamento governado externo a `arkhe-chain`.
     #[arg(long, env = "ARKHE_CHAIN_ENDPOINT")]
     arkhe_chain_endpoint: Option<String>,
+
+    /// Caminho do arquivo JSON com chaves públicas Ed25519 de avaliadores fixadas no daemon.
+    #[arg(long, env = "ARKHE_EVALUATOR_KEYS_JSON")]
+    evaluator_keys_json: Option<PathBuf>,
+
+    /// Idade máxima aceita para uma `MetricAttestation` assinada em segundos.
+    #[arg(long, env = "ARKHE_ATTESTATION_MAX_AGE_SECS", default_value_t = 300)]
+    attestation_max_age_secs: u64,
+
+    /// Entropia mínima constitucional fixada no daemon para passos RSI.
+    #[arg(long, env = "ARKHE_RSI_MIN_ENTROPY", default_value_t = 0.10)]
+    rsi_min_entropy: f64,
+
+    /// Entropia máxima constitucional fixada no daemon para passos RSI.
+    #[arg(long, env = "ARKHE_RSI_MAX_ENTROPY", default_value_t = 1.50)]
+    rsi_max_entropy: f64,
+
+    /// Delta máximo de perda constitucional fixado no daemon para passos RSI.
+    #[arg(long, env = "ARKHE_RSI_MAX_LOSS_DELTA", default_value_t = 0.10)]
+    rsi_max_loss_delta: f64,
+}
+
+fn build_attestation_verifier(cli: &Cli) -> Result<Arc<AttestationVerifier>, String> {
+    let config = AttestationVerifierConfig {
+        max_age_secs: cli.attestation_max_age_secs,
+        ..AttestationVerifierConfig::default()
+    };
+
+    let Some(keys_path) = &cli.evaluator_keys_json else {
+        tracing::warn!(
+            "ARKHE_EVALUATOR_KEYS_JSON não configurado — atestações externas serão rejeitadas (fail-closed); apenas dry-run local em LocalAavm habilitado"
+        );
+        return Ok(Arc::new(
+            AttestationVerifier::new(Vec::new(), config).map_err(|e| e.to_string())?,
+        ));
+    };
+
+    let raw = std::fs::read(keys_path)
+        .map_err(|e| format!("falha ao ler arquivo JSON de chaves de avaliadores: {e}"))?;
+    let keys: Vec<PinnedEvaluatorKey> = serde_json::from_slice(&raw)
+        .map_err(|e| format!("JSON de chaves de avaliadores inválido: {e}"))?;
+
+    let verifier = AttestationVerifier::new(keys, config).map_err(|e| e.to_string())?;
+    tracing::info!(
+        pinned_keys = verifier.pinned_key_count(),
+        max_age_secs = cli.attestation_max_age_secs,
+        "chaves públicas de avaliadores fixadas no daemon"
+    );
+    Ok(Arc::new(verifier))
 }
 
 fn build_evidence_stage(cli: &Cli) -> Result<EvidenceStage, String> {
@@ -175,12 +225,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Some(path) => LeanBridgeValidator::load_from_path(path)?,
         None => LeanBridgeValidator::load_default()?,
     };
-    let formal = FormalGate::new(Box::new(lean_validator));
+    let rsi_bounds = PinnedRsiBounds {
+        min_entropy: cli.rsi_min_entropy,
+        max_entropy: cli.rsi_max_entropy,
+        max_loss_delta: cli.rsi_max_loss_delta,
+    };
+    let formal = FormalGate::with_rsi_bounds(Box::new(lean_validator), rsi_bounds)?;
 
     let evidence = build_evidence_stage(&cli)?;
     let evidence_client = evidence.client();
 
-    let cognition = CognitiveStage::new("arkhe-agi-daemon");
+    let attestation_verifier = build_attestation_verifier(&cli)?;
+    let cognition =
+        CognitiveStage::with_attestation_verifier("arkhe-agi-daemon", attestation_verifier);
     let default_tokens = vec![CapabilityToken {
         token_id: "cap-operator-default".to_string(),
         subject: "operator".to_string(),

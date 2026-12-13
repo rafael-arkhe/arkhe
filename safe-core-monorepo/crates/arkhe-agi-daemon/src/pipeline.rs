@@ -1,18 +1,20 @@
 //! Pipeline canônico de 5 camadas do `arkhe-agi-daemon`.
 //!
 //! Ordem imutável e fail-closed:
-//! 1. **Cognição** (`arkhe-agi` + `arkhe-rsi`)
-//! 2. **Contenção determinística** (`arkhe-kernel` + `arkhe-governance`)
-//! 3. **Verificação formal Lean 4** (`arkhe-agi-lean-bridge` exigindo `AgiVerdictCode::Ok`)
+//! 1. **Cognição e atestação empírica** (`arkhe-agi` + `AttestedDryRunVerifier` + `arkhe-rsi`)
+//! 2. **Contenção determinística** (`arkhe-kernel` + `arkhe-governance` + validação de schema)
+//! 3. **Verificação formal Lean 4** (`arkhe-agi-lean-bridge` exigindo `AgiVerdictCode::Ok` sob limites fixados)
 //! 4. **Proveniência em enclave TEE** (`arkhe-evidence-client` via `MtlsEvidentialClient`/`FailClosedClient`)
-//! 5. **Execução confinada** (`arkhe-agent-vm` ou adaptador de saída `arkhe-chain`)
+//! 5. **Execução confinada** (`arkhe-agent-vm` ou adaptador de saída `arkhe-chain` com conferência de digests)
 
 use std::sync::Arc;
 
 use arkhe_agi::Tool;
+use arkhe_inference::ToolDefinition;
 use uuid::Uuid;
 
-use crate::cognition::{CognitiveStage, ProposedMetrics, ProposedToolCall, RsiProposalInput};
+use crate::attestation::SignedMetricAttestation;
+use crate::cognition::{CognitiveStage, ProposedToolCall};
 use crate::containment::DeterministicContainment;
 use crate::error::DaemonError;
 use crate::execution::{ExecutionStage, ExecutionTarget, ToolExecutionOutcome};
@@ -30,12 +32,10 @@ pub struct IntentRequest {
     pub intent: String,
     /// Ferramentas solicitadas pela intenção.
     pub requested_tools: Vec<ProposedToolCall>,
-    /// Métricas propostas para validação formal no kernel Lean 4.
-    pub proposed_metrics: ProposedMetrics,
     /// Alvo de execução da Camada 5.
     pub execution_target: ExecutionTarget,
-    /// Proposta opcional de autoaperfeiçoamento RSI.
-    pub rsi_proposal: Option<RsiProposalInput>,
+    /// Atestação empírica assinada por avaliador externo fixado (opcional para `LocalAavm` sem RSI).
+    pub metric_attestation: Option<SignedMetricAttestation>,
 }
 
 /// Resultado completo do ciclo das 5 camadas.
@@ -103,9 +103,21 @@ impl OrchestrationPipeline {
         }
     }
 
-    /// Registra uma ferramenta elegível para execução dentro de `arkhe-agent-vm`.
+    /// Registra uma ferramenta elegível para execução dentro de `arkhe-agent-vm`,
+    /// propagando sua definição de parâmetros para dry-run (Camada 1) e contenção (Camada 2).
     pub async fn register_tool(&self, tool: impl Tool + 'static) {
+        let definition = tool.definition();
+        self.cognition
+            .register_tool_definition(definition.clone())
+            .await;
+        self.containment.register_tool_definition(definition).await;
         self.execution.register_tool(tool).await;
+    }
+
+    /// Registra a definição de parâmetros de uma ferramenta externa (ex.: `arkhe-chain`)
+    /// para validação de schema na Camada 2.
+    pub async fn register_tool_schema(&self, definition: ToolDefinition) {
+        self.containment.register_tool_definition(definition).await;
     }
 
     /// Executa o ciclo completo das 5 camadas em modo estritamente fail-closed.
@@ -124,25 +136,26 @@ impl OrchestrationPipeline {
             req.subject.clone()
         };
 
-        // Camada 1 — Cognição (arkhe-agi + arkhe-rsi)
+        // Camada 1 — Cognição + Atestação assinada / Dry-run isolado + RSI
         let proposal = self
             .cognition
             .propose(
                 &session_id,
                 &req.intent,
                 req.requested_tools,
-                req.proposed_metrics,
-                req.rsi_proposal.as_ref(),
+                req.execution_target,
+                req.metric_attestation.as_ref(),
             )
             .await?;
 
-        // Camada 2 — Contenção determinística (arkhe-kernel + arkhe-governance)
+        // Camada 2 — Contenção determinística (arkhe-kernel + arkhe-governance + schema JSON)
         let containment = self.containment.evaluate(&subject, &proposal).await?;
 
         // Camada 3 — Verificação formal Lean 4 (arkhe-agi-lean-bridge -> AgiVerdictCode::Ok)
-        let formal = self
-            .formal
-            .verify_transition(proposal.proposed_metrics, req.rsi_proposal.as_ref())?;
+        let formal = self.formal.verify_transition(
+            proposal.attestation.measured_metrics,
+            proposal.attestation.measured_rsi.as_ref(),
+        )?;
 
         // Camada 4 — Proveniência assinada em enclave TEE (arkhe-evidence-client, fail-closed)
         // IMPORTANTE: somente após este recibo assinado a Camada 5 pode ser invocada.
@@ -158,8 +171,10 @@ impl OrchestrationPipeline {
                 &intent_id,
                 &session_id,
                 &subject,
+                &req.intent,
                 req.execution_target,
                 &proposal.proposed_tools,
+                &proposal.attestation,
                 &receipt,
             )
             .await?;

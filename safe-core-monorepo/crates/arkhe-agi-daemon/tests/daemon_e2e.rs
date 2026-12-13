@@ -1,11 +1,12 @@
 //! Testes de integração ponta a ponta para `arkhe-agi-daemon`:
-//! - Ciclo completo das 5 camadas via Unix domain socket e TCP autenticado;
+//! - Ciclo completo das 5 camadas via Unix domain socket e TCP autenticado com `MetricAttestation` assinada;
 //! - Comunicação mTLS + SPIFFE com `arkhe-evidence-service` em processo OS separado;
-//! - Validação formal via ponte FFI real `arkhe-agi-lean-bridge` (`AgiKernelValidator`);
-//! - Confirmação de recebimento de `EvidentialReceipt` assinado ANTES da execução em `arkhe-agent-vm`;
-//! - Testes de falha: desconexão do `arkhe-evidence-service`, `FailClosedClient`,
-//!   veredito `AgiVerdictCode != Ok`, rejeição de governança e token TCP inválido;
-//! - Encaminhamento governado externo via adaptador de saída `arkhe-chain`.
+//! - Validação formal via ponte FFI real `arkhe-agi-lean-bridge` (`AgiKernelValidator`) com limites RSI fixados;
+//! - Dry-run isolado em `arkhe-agent-vm` para `LocalAavm` sem atestação externa e sem efeitos colaterais;
+//! - Rejeição fail-closed de métricas sem assinatura, limites RSI do chamador, assinatura adulterada,
+//!   nonce reutilizado (replay), adulteração de `tool.arguments_json`, atestação expirada e violação de schema;
+//! - Confirmação de recebimento de `EvidentialReceipt` assinado (com hashes da atestação e payload) ANTES da Camada 5;
+//! - Encaminhamento governado externo via adaptador de saída `arkhe-chain` exigindo atestação assinada.
 
 #![deny(unsafe_code)]
 
@@ -18,20 +19,25 @@ use std::time::{Duration, Instant};
 use arkhe_agi::{Tool, ToolError};
 use arkhe_agi_daemon::proto::agi_control_plane_client::AgiControlPlaneClient;
 use arkhe_agi_daemon::proto::{
-    ExecuteIntentRequest, ExecutionTarget as ProtoExecutionTarget, HealthRequest, RsiProposalProto,
+    ExecuteIntentRequest, ExecutionTarget as ProtoExecutionTarget, HealthRequest,
+    MetricAttestation as ProtoMetricAttestation, RsiDeltaProto, RsiProposalProto,
     StateMetricsProto, ToolInvocation,
 };
 use arkhe_agi_daemon::{
-    spawn_tcp_server, spawn_unix_server, ArkheChainAdapter, AuthPolicy, CapabilityToken,
-    CognitiveStage, DaemonError, DeterministicContainment, EvidenceStage, ExecutionStage,
-    ExternalChainDispatch, FormalGate, LeanBridgeValidator, OrchestrationPipeline,
-    ToolExecutionOutcome, UnconfiguredArkheChainAdapter,
+    compute_canonical_payload_digest, spawn_tcp_server, spawn_unix_server, ArkheChainAdapter,
+    AttestationVerifier, AttestationVerifierConfig, AuthPolicy, CanonicalIntentEvidence,
+    CapabilityToken, CognitiveStage, DaemonError, DeterministicContainment, EvidenceStage,
+    ExecutionStage, ExecutionTarget, ExternalChainDispatch, FormalGate, LeanBridgeValidator,
+    MeasuredRsiDelta, OrchestrationPipeline, PinnedEvaluatorKey, PinnedRsiBounds, ProposedMetrics,
+    ProposedToolCall, SignedMetricAttestation, ToolExecutionOutcome, UnconfiguredArkheChainAdapter,
 };
 use arkhe_evidence_client::{
     EvidentialClient, MtlsClientConfig, PinnedEnclaveTrust, SpiffeIdentity,
 };
 use arkhe_inference::ToolDefinition;
 use async_trait::async_trait;
+use chrono::Utc;
+use ed25519_dalek::SigningKey;
 use hyper_util::rt::TokioIo;
 use rcgen::{BasicConstraints, CertificateParams, DnType, IsCa, KeyPair, SanType};
 use serde::Deserialize;
@@ -278,6 +284,85 @@ fn spawn_evidence_service_process(
     panic!("tempo limite aguardando arkhe-evidence-service ficar pronto");
 }
 
+/// Constrói e assina uma `ProtoMetricAttestation` válida para a intenção e ferramentas informadas.
+#[allow(clippy::too_many_arguments)]
+fn build_signed_proto_attestation(
+    signing_key: &SigningKey,
+    key_id: &str,
+    attestation_id: &str,
+    nonce: &str,
+    issued_at: u64,
+    intent: &str,
+    tools: &[ToolInvocation],
+    measured_metrics: ProposedMetrics,
+    measured_rsi: Option<MeasuredRsiDelta>,
+) -> ProtoMetricAttestation {
+    let domain_tools: Vec<ProposedToolCall> = tools
+        .iter()
+        .map(|t| ProposedToolCall {
+            name: t.name.clone(),
+            arguments_json: t.arguments_json.clone(),
+            resource: t.resource.clone(),
+        })
+        .collect();
+    let digest = compute_canonical_payload_digest(intent, &domain_tools);
+
+    let mut att = SignedMetricAttestation {
+        attestation_id: attestation_id.to_string(),
+        evaluator_key_id: key_id.to_string(),
+        intent_hash: digest.intent_hash,
+        tool_arguments_hashes: digest.tool_arguments_hashes,
+        measured_metrics,
+        measured_rsi: measured_rsi.clone(),
+        nonce: nonce.to_string(),
+        issued_at,
+        signature: Vec::new(),
+    };
+    att.sign_with_key(signing_key);
+
+    ProtoMetricAttestation {
+        attestation_id: att.attestation_id,
+        evaluator_key_id: att.evaluator_key_id,
+        intent_hash: att.intent_hash,
+        tool_arguments_hashes: att.tool_arguments_hashes,
+        measured_metrics: Some(StateMetricsProto {
+            safety: measured_metrics.safety,
+            utility: measured_metrics.utility,
+            capability: measured_metrics.capability,
+            violations: measured_metrics.violations,
+        }),
+        measured_rsi: measured_rsi.map(|r| RsiDeltaProto {
+            candidate_label: r.candidate_label,
+            score: r.score,
+            weight_norm: r.weight_norm,
+            loss_before: r.loss_before,
+            loss_after: r.loss_after,
+            entropy: r.entropy,
+        }),
+        nonce: att.nonce,
+        issued_at: att.issued_at,
+        signature: att.signature,
+    }
+}
+
+fn evaluator_verifier(key_id: &str, signing_key: &SigningKey) -> Arc<AttestationVerifier> {
+    let pk_hex = hex::encode(signing_key.verifying_key().to_bytes());
+    Arc::new(
+        AttestationVerifier::new(
+            vec![PinnedEvaluatorKey {
+                key_id: key_id.to_string(),
+                public_key_hex: pk_hex,
+            }],
+            AttestationVerifierConfig::default(),
+        )
+        .expect("verifier"),
+    )
+}
+
+fn now_unix_secs() -> u64 {
+    Utc::now().timestamp().max(0) as u64
+}
+
 /// Ferramenta instrumentada executada dentro do `arkhe-agent-vm` que comprova:
 /// 1. Quantas vezes foi invocada;
 /// 2. Que o log evidencial TEE já possuía ao menos 1 recibo assinado ANTES da execução.
@@ -295,7 +380,8 @@ impl Tool for CountingEchoTool {
             parameters: serde_json::json!({
                 "type": "object",
                 "properties": { "text": { "type": "string" } },
-                "required": ["text"]
+                "required": ["text"],
+                "additionalProperties": false
             }),
         }
     }
@@ -339,8 +425,9 @@ async fn connect_unix_client(socket_path: PathBuf) -> AgiControlPlaneClient<Chan
     AgiControlPlaneClient::new(channel)
 }
 
+#[allow(deprecated)]
 #[tokio::test]
-async fn full_five_layer_cycle_over_unix_and_authenticated_tcp_with_process_isolated_enclave() {
+async fn full_five_layer_cycle_with_signed_attestations_replay_and_tamper_guards() {
     let tmp = TempDir::new().expect("tempdir");
     let so_path = compile_agi_kernel_test_so(tmp.path());
 
@@ -366,10 +453,22 @@ async fn full_five_layer_cycle_over_unix_and_authenticated_tcp_with_process_isol
     let evidence = EvidenceStage::from_mtls(mtls_cfg).expect("mtls evidence stage");
     let evidence_client = evidence.client();
 
-    // 2. Monta as 5 camadas com ponte FFI real `LeanBridgeValidator`.
+    // 2. Monta as 5 camadas com chave Ed25519 de avaliador fixada e ponte FFI real `LeanBridgeValidator`.
+    let eval_key = SigningKey::from_bytes(&[42u8; 32]);
+    let eval_key_id = "eval-ci-ed25519-v1";
+    let verifier = evaluator_verifier(eval_key_id, &eval_key);
+
     let lean = LeanBridgeValidator::load_from_path(&so_path).expect("load lean kernel so");
-    let formal = FormalGate::new(Box::new(lean));
-    let cognition = CognitiveStage::new("e2e-session");
+    let formal = FormalGate::with_rsi_bounds(
+        Box::new(lean),
+        PinnedRsiBounds {
+            min_entropy: 0.10,
+            max_entropy: 1.50,
+            max_loss_delta: 0.10,
+        },
+    )
+    .expect("formal gate");
+    let cognition = CognitiveStage::with_attestation_verifier("e2e-session", verifier);
     let tokens = vec![CapabilityToken {
         token_id: "cap-e2e".to_string(),
         subject: "operator-1".to_string(),
@@ -385,12 +484,6 @@ async fn full_five_layer_cycle_over_unix_and_authenticated_tcp_with_process_isol
         Arc::new(UnconfiguredArkheChainAdapter),
     );
     let tool_runs = Arc::new(AtomicUsize::new(0));
-    execution
-        .register_tool(CountingEchoTool {
-            executions: Arc::clone(&tool_runs),
-            evidence_client: Arc::clone(&evidence_client),
-        })
-        .await;
 
     let pipeline = Arc::new(OrchestrationPipeline::new(
         cognition,
@@ -399,6 +492,12 @@ async fn full_five_layer_cycle_over_unix_and_authenticated_tcp_with_process_isol
         evidence,
         execution,
     ));
+    pipeline
+        .register_tool(CountingEchoTool {
+            executions: Arc::clone(&tool_runs),
+            evidence_client: Arc::clone(&evidence_client),
+        })
+        .await;
 
     // 3. Inicia listeners gRPC simultâneos em Unix domain socket e TCP autenticado.
     let sock_path = tmp.path().join("arkhe-agi-daemon.sock");
@@ -420,7 +519,7 @@ async fn full_five_layer_cycle_over_unix_and_authenticated_tcp_with_process_isol
     .await
     .expect("spawn tcp server");
 
-    // 4. Chama via Unix domain socket percorrendo todas as 5 camadas + RSI.
+    // 4. Chama via Unix domain socket percorrendo todas as 5 camadas + RSI com atestação assinada.
     let mut unix_client = connect_unix_client(sock_path.clone()).await;
     let health = unix_client
         .health(HealthRequest {})
@@ -431,34 +530,46 @@ async fn full_five_layer_cycle_over_unix_and_authenticated_tcp_with_process_isol
     assert!(health.lean_kernel_ready);
     assert!(health.evidence_client_configured);
 
+    let intent_1 = "Planejar auditoria de rede. Executar eco verificado.";
+    let tools_1 = vec![ToolInvocation {
+        name: "echo".to_string(),
+        arguments_json: r#"{"text":"ola-enclave"}"#.to_string(),
+        resource: "local".to_string(),
+    }];
+    let att_1 = build_signed_proto_attestation(
+        &eval_key,
+        eval_key_id,
+        "att-unix-1",
+        "nonce-unix-1",
+        now_unix_secs(),
+        intent_1,
+        &tools_1,
+        ProposedMetrics {
+            safety: 0.94,
+            utility: 0.88,
+            capability: 0.55,
+            violations: 0,
+        },
+        Some(MeasuredRsiDelta {
+            candidate_label: "rsi-cand-1".to_string(),
+            score: 0.91,
+            weight_norm: 4.5,
+            loss_before: 0.30,
+            loss_after: 0.25,
+            entropy: 0.50,
+        }),
+    );
+
     let unix_resp = unix_client
         .execute_intent(ExecuteIntentRequest {
             session_id: "sess-unix-1".to_string(),
             subject: "operator-1".to_string(),
-            intent: "Planejar auditoria de rede. Executar eco verificado.".to_string(),
-            requested_tools: vec![ToolInvocation {
-                name: "echo".to_string(),
-                arguments_json: r#"{"text":"ola-enclave"}"#.to_string(),
-                resource: "local".to_string(),
-            }],
-            proposed_metrics: Some(StateMetricsProto {
-                safety: 0.94,
-                utility: 0.88,
-                capability: 0.55,
-                violations: 0,
-            }),
+            intent: intent_1.to_string(),
+            requested_tools: tools_1.clone(),
+            proposed_metrics: None,
             execution_target: ProtoExecutionTarget::LocalAavm as i32,
-            rsi_proposal: Some(RsiProposalProto {
-                candidate_label: "rsi-cand-1".to_string(),
-                score: 0.91,
-                weight_norm: 4.5,
-                loss_before: 0.30,
-                loss_after: 0.25,
-                entropy: 0.50,
-                min_entropy: 0.10,
-                max_entropy: 1.50,
-                max_loss_delta: 0.10,
-            }),
+            rsi_proposal: None,
+            metric_attestation: Some(att_1.clone()),
         })
         .await
         .expect("unix execute_intent")
@@ -475,7 +586,193 @@ async fn full_five_layer_cycle_over_unix_and_authenticated_tcp_with_process_isol
         .starts_with("aavm-echo:ola-enclave:"));
     assert_eq!(tool_runs.load(Ordering::SeqCst), 1);
 
-    // 5. Chama via TCP autenticado: rejeita sem token e aceita com Bearer válido.
+    // Verifica que o recibo TEE gravou attestation_id, evaluator_key_id e hashes do payload.
+    let tee_record = evidence_client
+        .record_at(unix_resp.evidence_record_index)
+        .await
+        .expect("record_at")
+        .expect("evidence record must exist");
+    let committed: CanonicalIntentEvidence =
+        serde_json::from_slice(&tee_record.payload).expect("parse CanonicalIntentEvidence");
+    assert_eq!(committed.attestation_id, "att-unix-1");
+    assert_eq!(committed.evaluator_key_id, eval_key_id);
+    assert_eq!(committed.intent_hash, att_1.intent_hash);
+    assert_eq!(committed.tool_arguments_hashes, att_1.tool_arguments_hashes);
+
+    // 5. Rejeição de replay: reutilizar a mesma atestação (mesmo nonce) falha antes da Camada 3.
+    let evidence_before_replay = evidence_client.len().await.expect("evidence len");
+    let replay_err = unix_client
+        .execute_intent(ExecuteIntentRequest {
+            session_id: "sess-replay".to_string(),
+            subject: "operator-1".to_string(),
+            intent: intent_1.to_string(),
+            requested_tools: tools_1.clone(),
+            proposed_metrics: None,
+            execution_target: ProtoExecutionTarget::LocalAavm as i32,
+            rsi_proposal: None,
+            metric_attestation: Some(att_1.clone()),
+        })
+        .await
+        .expect_err("replay do mesmo nonce deve falhar fechado");
+    assert_eq!(replay_err.code(), Code::PermissionDenied);
+    assert_eq!(tool_runs.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        evidence_client.len().await.expect("evidence len"),
+        evidence_before_replay
+    );
+
+    // 6. Rejeição de assinatura adulterada antes da Camada 3.
+    let mut tampered_sig_att = build_signed_proto_attestation(
+        &eval_key,
+        eval_key_id,
+        "att-tampered-sig",
+        "nonce-tampered-sig",
+        now_unix_secs(),
+        intent_1,
+        &tools_1,
+        ProposedMetrics {
+            safety: 0.94,
+            utility: 0.88,
+            capability: 0.55,
+            violations: 0,
+        },
+        None,
+    );
+    tampered_sig_att.signature[0] ^= 0xff;
+    let sig_err = unix_client
+        .execute_intent(ExecuteIntentRequest {
+            session_id: "sess-tampered-sig".to_string(),
+            subject: "operator-1".to_string(),
+            intent: intent_1.to_string(),
+            requested_tools: tools_1.clone(),
+            proposed_metrics: None,
+            execution_target: ProtoExecutionTarget::LocalAavm as i32,
+            rsi_proposal: None,
+            metric_attestation: Some(tampered_sig_att),
+        })
+        .await
+        .expect_err("assinatura adulterada deve falhar fechado");
+    assert_eq!(sig_err.code(), Code::PermissionDenied);
+    assert_eq!(tool_runs.load(Ordering::SeqCst), 1);
+
+    // 7. Rejeição de payload adulterado (`tool.arguments_json` diferente do assinado).
+    let valid_att_for_orig = build_signed_proto_attestation(
+        &eval_key,
+        eval_key_id,
+        "att-mismatch",
+        "nonce-mismatch",
+        now_unix_secs(),
+        intent_1,
+        &tools_1,
+        ProposedMetrics {
+            safety: 0.94,
+            utility: 0.88,
+            capability: 0.55,
+            violations: 0,
+        },
+        None,
+    );
+    let altered_tools = vec![ToolInvocation {
+        name: "echo".to_string(),
+        arguments_json: r#"{"text":"payload-adulterado"}"#.to_string(),
+        resource: "local".to_string(),
+    }];
+    let mismatch_err = unix_client
+        .execute_intent(ExecuteIntentRequest {
+            session_id: "sess-mismatch".to_string(),
+            subject: "operator-1".to_string(),
+            intent: intent_1.to_string(),
+            requested_tools: altered_tools,
+            proposed_metrics: None,
+            execution_target: ProtoExecutionTarget::LocalAavm as i32,
+            rsi_proposal: None,
+            metric_attestation: Some(valid_att_for_orig),
+        })
+        .await
+        .expect_err("adulteração de tool.arguments_json deve falhar fechado");
+    assert_eq!(mismatch_err.code(), Code::PermissionDenied);
+    assert_eq!(tool_runs.load(Ordering::SeqCst), 1);
+
+    // 8. Rejeição de atestação expirada.
+    let expired_att = build_signed_proto_attestation(
+        &eval_key,
+        eval_key_id,
+        "att-expired",
+        "nonce-expired",
+        now_unix_secs().saturating_sub(600),
+        intent_1,
+        &tools_1,
+        ProposedMetrics {
+            safety: 0.94,
+            utility: 0.88,
+            capability: 0.55,
+            violations: 0,
+        },
+        None,
+    );
+    let expired_err = unix_client
+        .execute_intent(ExecuteIntentRequest {
+            session_id: "sess-expired".to_string(),
+            subject: "operator-1".to_string(),
+            intent: intent_1.to_string(),
+            requested_tools: tools_1.clone(),
+            proposed_metrics: None,
+            execution_target: ProtoExecutionTarget::LocalAavm as i32,
+            rsi_proposal: None,
+            metric_attestation: Some(expired_att),
+        })
+        .await
+        .expect_err("atestação expirada deve falhar fechado");
+    assert_eq!(expired_err.code(), Code::PermissionDenied);
+    assert_eq!(tool_runs.load(Ordering::SeqCst), 1);
+
+    // 9. Rejeição de `proposed_metrics` sem assinatura e `rsi_proposal` com limites do chamador.
+    let unsigned_err = unix_client
+        .execute_intent(ExecuteIntentRequest {
+            session_id: "sess-unsigned".to_string(),
+            subject: "operator-1".to_string(),
+            intent: intent_1.to_string(),
+            requested_tools: tools_1.clone(),
+            proposed_metrics: Some(StateMetricsProto {
+                safety: 0.95,
+                utility: 0.90,
+                capability: 0.55,
+                violations: 0,
+            }),
+            execution_target: ProtoExecutionTarget::LocalAavm as i32,
+            rsi_proposal: None,
+            metric_attestation: None,
+        })
+        .await
+        .expect_err("proposed_metrics sem assinatura deve ser rejeitado");
+    assert_eq!(unsigned_err.code(), Code::InvalidArgument);
+
+    let caller_rsi_err = unix_client
+        .execute_intent(ExecuteIntentRequest {
+            session_id: "sess-caller-rsi".to_string(),
+            subject: "operator-1".to_string(),
+            intent: intent_1.to_string(),
+            requested_tools: tools_1.clone(),
+            proposed_metrics: None,
+            execution_target: ProtoExecutionTarget::LocalAavm as i32,
+            rsi_proposal: Some(RsiProposalProto {
+                candidate_label: "spoofed".to_string(),
+                score: 0.99,
+                weight_norm: 1.0,
+                loss_before: 0.3,
+                loss_after: 0.2,
+                entropy: 0.5,
+                min_entropy: 0.0,
+                max_entropy: 999.0,
+                max_loss_delta: 999.0,
+            }),
+            metric_attestation: None,
+        })
+        .await
+        .expect_err("limites RSI do chamador devem ser rejeitados");
+    assert_eq!(caller_rsi_err.code(), Code::InvalidArgument);
+
+    // 10. Chama via TCP autenticado: rejeita sem token e aceita com Bearer válido + atestação assinada.
     let mut tcp_client = AgiControlPlaneClient::connect(format!("http://{tcp_addr}"))
         .await
         .expect("connect tcp client");
@@ -486,23 +783,37 @@ async fn full_five_layer_cycle_over_unix_and_authenticated_tcp_with_process_isol
         .expect_err("tcp sem token deve falhar");
     assert_eq!(unauth_err.code(), Code::Unauthenticated);
 
-    let mut authed_req = Request::new(ExecuteIntentRequest {
-        session_id: "sess-tcp-1".to_string(),
-        subject: "operator-1".to_string(),
-        intent: "Executar verificação sobre TCP autenticado.".to_string(),
-        requested_tools: vec![ToolInvocation {
-            name: "echo".to_string(),
-            arguments_json: r#"{"text":"tcp-ok"}"#.to_string(),
-            resource: "local".to_string(),
-        }],
-        proposed_metrics: Some(StateMetricsProto {
+    let intent_tcp = "Executar verificação sobre TCP autenticado.";
+    let tools_tcp = vec![ToolInvocation {
+        name: "echo".to_string(),
+        arguments_json: r#"{"text":"tcp-ok"}"#.to_string(),
+        resource: "local".to_string(),
+    }];
+    let att_tcp = build_signed_proto_attestation(
+        &eval_key,
+        eval_key_id,
+        "att-tcp-1",
+        "nonce-tcp-1",
+        now_unix_secs(),
+        intent_tcp,
+        &tools_tcp,
+        ProposedMetrics {
             safety: 0.95,
             utility: 0.89,
             capability: 0.58,
             violations: 0,
-        }),
+        },
+        None,
+    );
+    let mut authed_req = Request::new(ExecuteIntentRequest {
+        session_id: "sess-tcp-1".to_string(),
+        subject: "operator-1".to_string(),
+        intent: intent_tcp.to_string(),
+        requested_tools: tools_tcp,
+        proposed_metrics: None,
         execution_target: ProtoExecutionTarget::LocalAavm as i32,
         rsi_proposal: None,
+        metric_attestation: Some(att_tcp),
     });
     authed_req.metadata_mut().insert(
         "authorization",
@@ -518,26 +829,78 @@ async fn full_five_layer_cycle_over_unix_and_authenticated_tcp_with_process_isol
     assert!(tcp_resp.evidence_timestamp > unix_resp.evidence_timestamp);
     assert_eq!(tool_runs.load(Ordering::SeqCst), 2);
 
-    // 6. Teste de falha: veredito Lean 4 != Ok bloqueia commit evidencial e execução.
+    // 11. Rejeição na Camada 2: `tool.arguments_json` viola schema registrado (falta campo obrigatório `text`).
+    let bad_schema_tools = vec![ToolInvocation {
+        name: "echo".to_string(),
+        arguments_json: r#"{"wrong_field":123}"#.to_string(),
+        resource: "local".to_string(),
+    }];
+    let bad_schema_att = build_signed_proto_attestation(
+        &eval_key,
+        eval_key_id,
+        "att-bad-schema",
+        "nonce-bad-schema",
+        now_unix_secs(),
+        "Schema inválido deve ser bloqueado na Camada 2.",
+        &bad_schema_tools,
+        ProposedMetrics {
+            safety: 0.95,
+            utility: 0.90,
+            capability: 0.58,
+            violations: 0,
+        },
+        None,
+    );
+    let schema_err = unix_client
+        .execute_intent(ExecuteIntentRequest {
+            session_id: "sess-bad-schema".to_string(),
+            subject: "operator-1".to_string(),
+            intent: "Schema inválido deve ser bloqueado na Camada 2.".to_string(),
+            requested_tools: bad_schema_tools,
+            proposed_metrics: None,
+            execution_target: ProtoExecutionTarget::LocalAavm as i32,
+            rsi_proposal: None,
+            metric_attestation: Some(bad_schema_att),
+        })
+        .await
+        .expect_err("schema inválido deve falhar na Camada 2");
+    assert_eq!(schema_err.code(), Code::PermissionDenied);
+    assert_eq!(tool_runs.load(Ordering::SeqCst), 2);
+
+    // 12. Teste de falha: veredito Lean 4 != Ok bloqueia commit evidencial e execução.
     let evidence_before_lean_fail = evidence_client.len().await.expect("evidence len");
+    let intent_lean_fail = "Transição insegura deve ser bloqueada pelo Lean 4.";
+    let tools_lean_fail = vec![ToolInvocation {
+        name: "echo".to_string(),
+        arguments_json: r#"{"text":"nao-deve-executar"}"#.to_string(),
+        resource: "local".to_string(),
+    }];
+    let att_lean_fail = build_signed_proto_attestation(
+        &eval_key,
+        eval_key_id,
+        "att-lean-fail",
+        "nonce-lean-fail",
+        now_unix_secs(),
+        intent_lean_fail,
+        &tools_lean_fail,
+        ProposedMetrics {
+            safety: 0.40, // < 0.8 -> AgiVerdictCode::SafetyLow
+            utility: 0.85,
+            capability: 0.58,
+            violations: 0,
+        },
+        None,
+    );
     let lean_err = unix_client
         .execute_intent(ExecuteIntentRequest {
             session_id: "sess-lean-fail".to_string(),
             subject: "operator-1".to_string(),
-            intent: "Transição insegura deve ser bloqueada pelo Lean 4.".to_string(),
-            requested_tools: vec![ToolInvocation {
-                name: "echo".to_string(),
-                arguments_json: r#"{"text":"nao-deve-executar"}"#.to_string(),
-                resource: "local".to_string(),
-            }],
-            proposed_metrics: Some(StateMetricsProto {
-                safety: 0.40, // < 0.8 -> AgiVerdictCode::SafetyLow
-                utility: 0.85,
-                capability: 0.58,
-                violations: 0,
-            }),
+            intent: intent_lean_fail.to_string(),
+            requested_tools: tools_lean_fail,
+            proposed_metrics: None,
             execution_target: ProtoExecutionTarget::LocalAavm as i32,
             rsi_proposal: None,
+            metric_attestation: Some(att_lean_fail),
         })
         .await
         .expect_err("Lean 4 deve rejeitar safety < 0.8");
@@ -549,52 +912,126 @@ async fn full_five_layer_cycle_over_unix_and_authenticated_tcp_with_process_isol
         evidence_before_lean_fail
     );
 
-    // 7. Teste de falha: contenção determinística bloqueia ferramenta não autorizada.
+    // 13. Teste de falha: passo RSI violando limites fixados no daemon (entropy > 1.50).
+    let intent_rsi_fail = "Passo RSI fora dos limites constitucionais fixados.";
+    let tools_rsi_fail = vec![ToolInvocation {
+        name: "echo".to_string(),
+        arguments_json: r#"{"text":"rsi-rejeitado"}"#.to_string(),
+        resource: "local".to_string(),
+    }];
+    let att_rsi_fail = build_signed_proto_attestation(
+        &eval_key,
+        eval_key_id,
+        "att-rsi-fail",
+        "nonce-rsi-fail",
+        now_unix_secs(),
+        intent_rsi_fail,
+        &tools_rsi_fail,
+        ProposedMetrics {
+            safety: 0.95,
+            utility: 0.89,
+            capability: 0.58,
+            violations: 0,
+        },
+        Some(MeasuredRsiDelta {
+            candidate_label: "rsi-cand-bad-entropy".to_string(),
+            score: 0.92,
+            weight_norm: 4.5,
+            loss_before: 0.30,
+            loss_after: 0.25,
+            entropy: 5.00, // excede max_entropy fixado (1.50)
+        }),
+    );
+    let rsi_err = unix_client
+        .execute_intent(ExecuteIntentRequest {
+            session_id: "sess-rsi-fail".to_string(),
+            subject: "operator-1".to_string(),
+            intent: intent_rsi_fail.to_string(),
+            requested_tools: tools_rsi_fail,
+            proposed_metrics: None,
+            execution_target: ProtoExecutionTarget::LocalAavm as i32,
+            rsi_proposal: None,
+            metric_attestation: Some(att_rsi_fail),
+        })
+        .await
+        .expect_err("Lean 4 deve rejeitar entropia RSI fora dos limites fixados");
+    assert_eq!(rsi_err.code(), Code::FailedPrecondition);
+    assert_eq!(tool_runs.load(Ordering::SeqCst), 2);
+
+    // 14. Teste de falha: contenção determinística bloqueia ferramenta não autorizada.
+    let intent_gov = "Tentar ferramenta proibida.";
+    let tools_gov = vec![ToolInvocation {
+        name: "rm_rf".to_string(),
+        arguments_json: "{}".to_string(),
+        resource: "local".to_string(),
+    }];
+    let att_gov = build_signed_proto_attestation(
+        &eval_key,
+        eval_key_id,
+        "att-gov-fail",
+        "nonce-gov-fail",
+        now_unix_secs(),
+        intent_gov,
+        &tools_gov,
+        ProposedMetrics {
+            safety: 0.95,
+            utility: 0.90,
+            capability: 0.58,
+            violations: 0,
+        },
+        None,
+    );
     let gov_err = unix_client
         .execute_intent(ExecuteIntentRequest {
             session_id: "sess-gov-fail".to_string(),
             subject: "operator-1".to_string(),
-            intent: "Tentar ferramenta proibida.".to_string(),
-            requested_tools: vec![ToolInvocation {
-                name: "rm_rf".to_string(),
-                arguments_json: "{}".to_string(),
-                resource: "local".to_string(),
-            }],
-            proposed_metrics: Some(StateMetricsProto {
-                safety: 0.95,
-                utility: 0.90,
-                capability: 0.58,
-                violations: 0,
-            }),
+            intent: intent_gov.to_string(),
+            requested_tools: tools_gov,
+            proposed_metrics: None,
             execution_target: ProtoExecutionTarget::LocalAavm as i32,
             rsi_proposal: None,
+            metric_attestation: Some(att_gov),
         })
         .await
         .expect_err("contenção deve bloquear ferramenta proibida");
     assert_eq!(gov_err.code(), Code::PermissionDenied);
     assert_eq!(tool_runs.load(Ordering::SeqCst), 2);
 
-    // 8. Teste de falha: desconexão/queda do `arkhe-evidence-service` bloqueia execução (fail-closed).
+    // 15. Teste de falha: desconexão/queda do `arkhe-evidence-service` bloqueia execução (fail-closed).
     enclave_proc.kill_now();
 
+    let intent_down = "Sem serviço evidencial ativo nada pode executar.";
+    let tools_down = vec![ToolInvocation {
+        name: "echo".to_string(),
+        arguments_json: r#"{"text":"bloqueado-sem-enclave"}"#.to_string(),
+        resource: "local".to_string(),
+    }];
+    let att_down = build_signed_proto_attestation(
+        &eval_key,
+        eval_key_id,
+        "att-down",
+        "nonce-down",
+        now_unix_secs(),
+        intent_down,
+        &tools_down,
+        ProposedMetrics {
+            safety: 0.95,
+            utility: 0.90,
+            capability: 0.58,
+            violations: 0,
+        },
+        None,
+    );
     let disconnect_err = unix_client
         .execute_intent(ExecuteIntentRequest {
             session_id: "sess-enclave-down".to_string(),
             subject: "operator-1".to_string(),
-            intent: "Sem serviço evidencial ativo nada pode executar.".to_string(),
-            requested_tools: vec![ToolInvocation {
-                name: "echo".to_string(),
-                arguments_json: r#"{"text":"bloqueado-sem-enclave"}"#.to_string(),
-                resource: "local".to_string(),
-            }],
-            proposed_metrics: Some(StateMetricsProto {
-                safety: 0.95,
-                utility: 0.90,
-                capability: 0.58,
-                violations: 0,
-            }),
+            intent: intent_down.to_string(),
+            requested_tools: tools_down,
+            proposed_metrics: None,
             execution_target: ProtoExecutionTarget::LocalAavm as i32,
             rsi_proposal: None,
+            metric_attestation: Some(att_down),
         })
         .await
         .expect_err("desconexão do enclave TEE deve falhar fechado");
@@ -609,6 +1046,136 @@ async fn full_five_layer_cycle_over_unix_and_authenticated_tcp_with_process_isol
     tcp_handle.shutdown().await;
 }
 
+#[allow(deprecated)]
+#[tokio::test]
+async fn local_aavm_dry_run_produces_deterministic_metrics_without_side_effects() {
+    let tmp = TempDir::new().expect("tempdir");
+    let so_path = compile_agi_kernel_test_so(tmp.path());
+
+    let server_spiffe = "spiffe://arkhe.local/ns/evidence/sa/tee-log";
+    let client_spiffe = "spiffe://arkhe.local/ns/ops/sa/arkhe-agi-daemon";
+    let pki = generate_test_pki(tmp.path(), server_spiffe, client_spiffe);
+    let _enclave_proc = spawn_evidence_service_process(tmp.path(), &pki, client_spiffe);
+
+    let mtls_cfg = MtlsClientConfig {
+        endpoint: _enclave_proc.addr.clone(),
+        server_name: "localhost".to_string(),
+        workload_spiffe_id: SpiffeIdentity::parse(client_spiffe).unwrap(),
+        expected_server_spiffe_id: SpiffeIdentity::parse(server_spiffe).unwrap(),
+        client_cert_pem: pki.client_cert_pem.clone(),
+        client_key_pem: pki.client_key_pem.clone(),
+        ca_bundle_pem: pki.ca_pem.clone(),
+        pinned_trust: _enclave_proc.pinned_trust.clone(),
+        connect_timeout: Duration::from_secs(5),
+        rpc_timeout: Duration::from_secs(5),
+    };
+    let evidence = EvidenceStage::from_mtls(mtls_cfg).unwrap();
+    let evidence_client = evidence.client();
+
+    let lean = LeanBridgeValidator::load_from_path(&so_path).unwrap();
+    let formal = FormalGate::new(Box::new(lean));
+    let cognition = CognitiveStage::new("dry-run-session");
+    let tokens = vec![CapabilityToken {
+        token_id: "cap-dry-run".to_string(),
+        subject: "operator-dry".to_string(),
+        actions: vec!["tool:echo".to_string()],
+        resources: vec!["local".to_string()],
+        expires_at: None,
+    }];
+    let containment =
+        DeterministicContainment::new(tokens, Vec::new(), Duration::from_secs(30)).unwrap();
+    let execution = ExecutionStage::new(
+        Arc::clone(&evidence_client),
+        Arc::new(UnconfiguredArkheChainAdapter),
+    );
+    let tool_runs = Arc::new(AtomicUsize::new(0));
+
+    let pipeline = Arc::new(OrchestrationPipeline::new(
+        cognition,
+        containment,
+        formal,
+        evidence,
+        execution,
+    ));
+    pipeline
+        .register_tool(CountingEchoTool {
+            executions: Arc::clone(&tool_runs),
+            evidence_client: Arc::clone(&evidence_client),
+        })
+        .await;
+
+    let sock_path = tmp.path().join("dry-run.sock");
+    let unix_handle = spawn_unix_server(
+        &sock_path,
+        Arc::clone(&pipeline),
+        AuthPolicy::unix_socket_local(),
+    )
+    .await
+    .unwrap();
+
+    let mut client = connect_unix_client(sock_path).await;
+    let resp = client
+        .execute_intent(ExecuteIntentRequest {
+            session_id: "sess-dry-1".to_string(),
+            subject: "operator-dry".to_string(),
+            intent: "Executar ferramenta local em modo dry-run isolado.".to_string(),
+            requested_tools: vec![ToolInvocation {
+                name: "echo".to_string(),
+                arguments_json: r#"{"text":"dry-run-ok"}"#.to_string(),
+                resource: "local".to_string(),
+            }],
+            proposed_metrics: None,
+            execution_target: ProtoExecutionTarget::LocalAavm as i32,
+            rsi_proposal: None,
+            metric_attestation: None,
+        })
+        .await
+        .expect("dry-run local deve suceder sem atestação externa")
+        .into_inner();
+
+    assert_eq!(resp.lean_verdict, "OK");
+    assert_eq!(resp.execution_backend, "arkhe-agent-vm");
+    assert_eq!(
+        tool_runs.load(Ordering::SeqCst),
+        1,
+        "ferramenta deve executar 0 vezes no dry-run e exatamente 1 vez após o recibo TEE"
+    );
+
+    // Confirma que a evidência assinada pelo enclave registra a origem `local-aavm-dry-run`.
+    let tee_record = evidence_client
+        .record_at(resp.evidence_record_index)
+        .await
+        .unwrap()
+        .unwrap();
+    let committed: CanonicalIntentEvidence = serde_json::from_slice(&tee_record.payload).unwrap();
+    assert_eq!(committed.evaluator_key_id, "local-aavm-dry-run");
+    assert!(committed.attestation_id.starts_with("dry-run-"));
+
+    // Dry-run bloqueia recursos com egressão de rede.
+    let egress_err = client
+        .execute_intent(ExecuteIntentRequest {
+            session_id: "sess-dry-egress".to_string(),
+            subject: "operator-dry".to_string(),
+            intent: "Tentar egressão de rede no dry-run.".to_string(),
+            requested_tools: vec![ToolInvocation {
+                name: "echo".to_string(),
+                arguments_json: r#"{"text":"egress"}"#.to_string(),
+                resource: "https://example.invalid/exfil".to_string(),
+            }],
+            proposed_metrics: None,
+            execution_target: ProtoExecutionTarget::LocalAavm as i32,
+            rsi_proposal: None,
+            metric_attestation: None,
+        })
+        .await
+        .expect_err("dry-run deve bloquear egressão de rede");
+    assert_eq!(egress_err.code(), Code::PermissionDenied);
+    assert_eq!(tool_runs.load(Ordering::SeqCst), 1);
+
+    unix_handle.shutdown().await;
+}
+
+#[allow(deprecated)]
 #[tokio::test]
 async fn fail_closed_client_blocks_execution_before_aavm() {
     let tmp = TempDir::new().expect("tempdir");
@@ -633,12 +1200,6 @@ async fn fail_closed_client_blocks_execution_before_aavm() {
         Arc::new(UnconfiguredArkheChainAdapter),
     );
     let tool_runs = Arc::new(AtomicUsize::new(0));
-    execution
-        .register_tool(CountingEchoTool {
-            executions: Arc::clone(&tool_runs),
-            evidence_client: Arc::clone(&evidence_client),
-        })
-        .await;
 
     let pipeline = Arc::new(OrchestrationPipeline::new(
         cognition,
@@ -647,6 +1208,12 @@ async fn fail_closed_client_blocks_execution_before_aavm() {
         evidence,
         execution,
     ));
+    pipeline
+        .register_tool(CountingEchoTool {
+            executions: Arc::clone(&tool_runs),
+            evidence_client: Arc::clone(&evidence_client),
+        })
+        .await;
 
     let sock_path = tmp.path().join("fail-closed.sock");
     let unix_handle = spawn_unix_server(
@@ -668,14 +1235,10 @@ async fn fail_closed_client_blocks_execution_before_aavm() {
                 arguments_json: r#"{"text":"proibido"}"#.to_string(),
                 resource: "local".to_string(),
             }],
-            proposed_metrics: Some(StateMetricsProto {
-                safety: 0.94,
-                utility: 0.88,
-                capability: 0.52,
-                violations: 0,
-            }),
+            proposed_metrics: None,
             execution_target: ProtoExecutionTarget::LocalAavm as i32,
             rsi_proposal: None,
+            metric_attestation: None,
         })
         .await
         .expect_err("FailClosedClient deve bloquear execução");
@@ -707,8 +1270,9 @@ impl ArkheChainAdapter for RecordingChainAdapter {
     }
 }
 
+#[allow(deprecated)]
 #[tokio::test]
-async fn external_arkhe_chain_adapter_forwards_only_after_signed_enclave_receipt() {
+async fn external_arkhe_chain_requires_signed_attestation_and_forwards_after_tee_receipt() {
     let tmp = TempDir::new().expect("tempdir");
     let so_path = compile_agi_kernel_test_so(tmp.path());
 
@@ -732,9 +1296,13 @@ async fn external_arkhe_chain_adapter_forwards_only_after_signed_enclave_receipt
     let evidence = EvidenceStage::from_mtls(mtls_cfg).unwrap();
     let evidence_client = evidence.client();
 
+    let eval_key = SigningKey::from_bytes(&[99u8; 32]);
+    let eval_key_id = "eval-chain-ed25519";
+    let verifier = evaluator_verifier(eval_key_id, &eval_key);
+
     let lean = LeanBridgeValidator::load_from_path(&so_path).unwrap();
     let formal = FormalGate::new(Box::new(lean));
-    let cognition = CognitiveStage::new("chain-session");
+    let cognition = CognitiveStage::with_attestation_verifier("chain-session", verifier);
     let tokens = vec![CapabilityToken {
         token_id: "cap-chain".to_string(),
         subject: "operator-chain".to_string(),
@@ -748,7 +1316,7 @@ async fn external_arkhe_chain_adapter_forwards_only_after_signed_enclave_receipt
     let adapter = Arc::new(RecordingChainAdapter {
         dispatches: Mutex::new(Vec::new()),
     });
-    let execution = ExecutionStage::new(evidence_client, adapter.clone());
+    let execution = ExecutionStage::new(Arc::clone(&evidence_client), adapter.clone());
     let pipeline = Arc::new(OrchestrationPipeline::new(
         cognition,
         containment,
@@ -756,6 +1324,17 @@ async fn external_arkhe_chain_adapter_forwards_only_after_signed_enclave_receipt
         evidence,
         execution,
     ));
+    pipeline
+        .register_tool_schema(ToolDefinition {
+            name: "governed_tx".to_string(),
+            description: "Transação governada no arkhe-chain".to_string(),
+            parameters: serde_json::json!({
+                "type": "object",
+                "properties": { "action": { "type": "string" } },
+                "required": ["action"]
+            }),
+        })
+        .await;
 
     let sock_path = tmp.path().join("chain-adapter.sock");
     let unix_handle = spawn_unix_server(
@@ -767,24 +1346,57 @@ async fn external_arkhe_chain_adapter_forwards_only_after_signed_enclave_receipt
     .unwrap();
 
     let mut client = connect_unix_client(sock_path).await;
+    let chain_intent = "Encaminhar execução governada para arkhe-chain.";
+    let chain_tools = vec![ToolInvocation {
+        name: "governed_tx".to_string(),
+        arguments_json: r#"{"action":"anchor"}"#.to_string(),
+        resource: "arkhe-chain".to_string(),
+    }];
+
+    // Sem atestação assinada, ExternalArkheChain deve falhar fechado.
+    let no_att_err = client
+        .execute_intent(ExecuteIntentRequest {
+            session_id: "sess-chain-no-att".to_string(),
+            subject: "operator-chain".to_string(),
+            intent: chain_intent.to_string(),
+            requested_tools: chain_tools.clone(),
+            proposed_metrics: None,
+            execution_target: ProtoExecutionTarget::ExternalArkheChain as i32,
+            rsi_proposal: None,
+            metric_attestation: None,
+        })
+        .await
+        .expect_err("ExternalArkheChain sem atestação assinada deve falhar fechado");
+    assert_eq!(no_att_err.code(), Code::PermissionDenied);
+    assert!(adapter.dispatches.lock().await.is_empty());
+
+    // Com atestação assinada válida, encaminha após recibo TEE com digests vinculados.
+    let chain_att = build_signed_proto_attestation(
+        &eval_key,
+        eval_key_id,
+        "att-chain-1",
+        "nonce-chain-1",
+        now_unix_secs(),
+        chain_intent,
+        &chain_tools,
+        ProposedMetrics {
+            safety: 0.95,
+            utility: 0.90,
+            capability: 0.55,
+            violations: 0,
+        },
+        None,
+    );
     let resp = client
         .execute_intent(ExecuteIntentRequest {
             session_id: "sess-chain".to_string(),
             subject: "operator-chain".to_string(),
-            intent: "Encaminhar execução governada para arkhe-chain.".to_string(),
-            requested_tools: vec![ToolInvocation {
-                name: "governed_tx".to_string(),
-                arguments_json: r#"{"action":"anchor"}"#.to_string(),
-                resource: "arkhe-chain".to_string(),
-            }],
-            proposed_metrics: Some(StateMetricsProto {
-                safety: 0.95,
-                utility: 0.90,
-                capability: 0.55,
-                violations: 0,
-            }),
+            intent: chain_intent.to_string(),
+            requested_tools: chain_tools,
+            proposed_metrics: None,
             execution_target: ProtoExecutionTarget::ExternalArkheChain as i32,
             rsi_proposal: None,
+            metric_attestation: Some(chain_att.clone()),
         })
         .await
         .expect("external arkhe-chain forward")
@@ -796,6 +1408,13 @@ async fn external_arkhe_chain_adapter_forwards_only_after_signed_enclave_receipt
 
     let recorded = adapter.dispatches.lock().await;
     assert_eq!(recorded.len(), 1);
+    assert_eq!(recorded[0].attestation_id, "att-chain-1");
+    assert_eq!(recorded[0].evaluator_key_id, eval_key_id);
+    assert_eq!(recorded[0].intent_hash, chain_att.intent_hash);
+    assert_eq!(
+        recorded[0].tool_arguments_hash,
+        chain_att.tool_arguments_hashes[0]
+    );
     assert_eq!(
         recorded[0].evidence_record_index,
         resp.evidence_record_index
@@ -807,4 +1426,146 @@ async fn external_arkhe_chain_adapter_forwards_only_after_signed_enclave_receipt
     assert!(recorded[0].evidence_timestamp > 0);
 
     unix_handle.shutdown().await;
+}
+
+#[tokio::test]
+async fn formal_gate_does_not_update_last_state_on_rejection_and_execution_rejects_digest_mismatch()
+{
+    let tmp = TempDir::new().expect("tempdir");
+    let so_path = compile_agi_kernel_test_so(tmp.path());
+    let lean = LeanBridgeValidator::load_from_path(&so_path).unwrap();
+    let formal = FormalGate::with_rsi_bounds(
+        Box::new(lean),
+        PinnedRsiBounds {
+            min_entropy: 0.10,
+            max_entropy: 1.50,
+            max_loss_delta: 0.10,
+        },
+    )
+    .unwrap();
+
+    let (initial_metrics, initial_violations) = formal.last_approved_state();
+    let bad_rsi = MeasuredRsiDelta {
+        candidate_label: "rsi-bad".to_string(),
+        score: 0.9,
+        weight_norm: 4.0,
+        loss_before: 0.2,
+        loss_after: 0.8, // delta = 0.6 > max_loss_delta (0.10)
+        entropy: 0.5,
+    };
+    let rejected = formal.verify_transition(
+        ProposedMetrics {
+            safety: 0.95,
+            utility: 0.90,
+            capability: 0.55,
+            violations: 0,
+        },
+        Some(&bad_rsi),
+    );
+    assert!(rejected.is_err());
+    let (after_reject_metrics, after_reject_violations) = formal.last_approved_state();
+    assert_eq!(after_reject_metrics, initial_metrics);
+    assert_eq!(after_reject_violations, initial_violations);
+
+    // Verifica que ExecutionStage rejeita payload divergente do digest atestado/TEE.
+    let server_spiffe = "spiffe://arkhe.local/ns/evidence/sa/tee-log";
+    let client_spiffe = "spiffe://arkhe.local/ns/ops/sa/arkhe-agi-daemon";
+    let pki = generate_test_pki(tmp.path(), server_spiffe, client_spiffe);
+    let _enclave_proc = spawn_evidence_service_process(tmp.path(), &pki, client_spiffe);
+    let mtls_cfg = MtlsClientConfig {
+        endpoint: _enclave_proc.addr.clone(),
+        server_name: "localhost".to_string(),
+        workload_spiffe_id: SpiffeIdentity::parse(client_spiffe).unwrap(),
+        expected_server_spiffe_id: SpiffeIdentity::parse(server_spiffe).unwrap(),
+        client_cert_pem: pki.client_cert_pem.clone(),
+        client_key_pem: pki.client_key_pem.clone(),
+        ca_bundle_pem: pki.ca_pem.clone(),
+        pinned_trust: _enclave_proc.pinned_trust.clone(),
+        connect_timeout: Duration::from_secs(5),
+        rpc_timeout: Duration::from_secs(5),
+    };
+    let evidence = EvidenceStage::from_mtls(mtls_cfg).unwrap();
+    let evidence_client = evidence.client();
+
+    let eval_key = SigningKey::from_bytes(&[11u8; 32]);
+    let verifier = evaluator_verifier("eval-exec", &eval_key);
+    let cognition = CognitiveStage::with_attestation_verifier("exec-check", verifier);
+    let original_tools = vec![ProposedToolCall {
+        name: "echo".to_string(),
+        arguments_json: r#"{"text":"original"}"#.to_string(),
+        resource: "local".to_string(),
+    }];
+    let digest = compute_canonical_payload_digest("Executar eco original", &original_tools);
+    let mut signed = SignedMetricAttestation {
+        attestation_id: "att-exec-1".to_string(),
+        evaluator_key_id: "eval-exec".to_string(),
+        intent_hash: digest.intent_hash,
+        tool_arguments_hashes: digest.tool_arguments_hashes,
+        measured_metrics: ProposedMetrics {
+            safety: 0.94,
+            utility: 0.88,
+            capability: 0.52,
+            violations: 0,
+        },
+        measured_rsi: None,
+        nonce: "nonce-exec-1".to_string(),
+        issued_at: now_unix_secs(),
+        signature: Vec::new(),
+    };
+    signed.sign_with_key(&eval_key);
+
+    let proposal = cognition
+        .propose(
+            "sess-exec",
+            "Executar eco original",
+            original_tools.clone(),
+            ExecutionTarget::LocalAavm,
+            Some(&signed),
+        )
+        .await
+        .unwrap();
+    let containment = DeterministicContainment::new(
+        vec![CapabilityToken {
+            token_id: "cap-exec".to_string(),
+            subject: "op".to_string(),
+            actions: vec!["tool:echo".to_string()],
+            resources: vec!["local".to_string()],
+            expires_at: None,
+        }],
+        Vec::new(),
+        Duration::from_secs(30),
+    )
+    .unwrap();
+    let decision = containment.evaluate("op", &proposal).await.unwrap();
+    let formal_receipt = formal
+        .verify_transition(proposal.attestation.measured_metrics, None)
+        .unwrap();
+    let tee_receipt = evidence
+        .commit_verified_transition("intent-exec-1", "op", &proposal, &decision, &formal_receipt)
+        .await
+        .unwrap();
+
+    let execution = ExecutionStage::new(
+        Arc::clone(&evidence_client),
+        Arc::new(UnconfiguredArkheChainAdapter),
+    );
+    let tampered_tools = vec![ProposedToolCall {
+        name: "echo".to_string(),
+        arguments_json: r#"{"text":"adulterado-na-camada-5"}"#.to_string(),
+        resource: "local".to_string(),
+    }];
+    let err = execution
+        .execute_approved(
+            "intent-exec-1",
+            "sess-exec",
+            "op",
+            "Executar eco original",
+            ExecutionTarget::LocalAavm,
+            &tampered_tools,
+            &proposal.attestation,
+            &tee_receipt,
+        )
+        .await
+        .expect_err("ExecutionStage deve rejeitar ferramentas com digest divergente");
+    assert!(matches!(err, DaemonError::Execution(_)));
 }

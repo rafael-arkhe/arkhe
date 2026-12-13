@@ -2,13 +2,17 @@
 //!
 //! Expõe um plano de controle gRPC sobre TCP autenticado e Unix domain socket,
 //! conectando as cinco camadas canônicas em modo estritamente fail-closed:
-//! 1. **Cognição**: `arkhe-agi` (`AgiCoordinator`) + `arkhe-rsi` (`Registry`)
+//! 1. **Cognição e atestação empírica**: `arkhe-agi` (`AgiCoordinator`) +
+//!    `AttestedDryRunVerifier` (assinatura Ed25519 ou dry-run isolado em `arkhe-agent-vm`)
+//!    + `arkhe-rsi` (`Registry`)
 //! 2. **Contenção determinística**: `arkhe-kernel` (`TemporalHashChain`, `watchdog`)
-//!    + `arkhe-governance` (`ConstitutionStore`, `CapabilityToken`)
+//!    + `arkhe-governance` (`ConstitutionStore`, `CapabilityToken`, validação de schema)
 //! 3. **Verificação formal**: `arkhe-agi-lean-bridge` (`AgiKernelValidator`, `AgiVerdictCode::Ok`)
+//!    com limites constitucionais de RSI fixados no daemon
 //! 4. **Proveniência TEE**: `arkhe-evidence-client` (`MtlsEvidentialClient`, `FailClosedClient`)
 //!    comunicando com `arkhe-evidence-service` em processo separado
-//! 5. **Execução**: `arkhe-agent-vm` (`AAVMManager`) ou adaptador de saída para `arkhe-chain`.
+//! 5. **Execução**: `arkhe-agent-vm` (`AAVMManager`) ou adaptador de saída para `arkhe-chain`
+//!    com verificação criptográfica de correspondência de digests.
 //!
 //! # Isolamento de enclave e segurança de memória
 //!
@@ -24,6 +28,7 @@ pub mod proto {
     tonic::include_proto!("arkhe.agi.daemon.v1");
 }
 
+pub mod attestation;
 pub mod cognition;
 pub mod containment;
 pub mod error;
@@ -33,8 +38,13 @@ pub mod grpc;
 pub mod pipeline;
 pub mod provenance;
 
+pub use attestation::{
+    compute_canonical_payload_digest, compute_intent_hash, compute_tool_arguments_hash,
+    AttestationSource, AttestationVerifier, AttestationVerifierConfig, CanonicalPayloadDigest,
+    MeasuredRsiDelta, PinnedEvaluatorKey, SignedMetricAttestation, VerifiedAttestation,
+};
 pub use cognition::{
-    CognitiveProposal, CognitiveStage, ProposedMetrics, ProposedToolCall, RsiProposalInput,
+    AttestedDryRunVerifier, CognitiveProposal, CognitiveStage, ProposedMetrics, ProposedToolCall,
 };
 pub use containment::{CapabilityToken, ContainmentDecision, DeterministicContainment};
 pub use error::DaemonError;
@@ -44,6 +54,7 @@ pub use execution::{
 };
 pub use formal::{
     FormalGate, FormalTransitionValidator, FormalVerificationReceipt, LeanBridgeValidator,
+    PinnedRsiBounds,
 };
 pub use grpc::{
     spawn_tcp_server, spawn_unix_server, AgiControlPlaneService, AuthPolicy, ServerHandle,
@@ -51,4 +62,4 @@ pub use grpc::{
 pub use pipeline::{
     IntentOutcome, IntentRequest, OrchestrationPipeline, PipelineHealth, SharedPipeline,
 };
-pub use provenance::EvidenceStage;
+pub use provenance::{CanonicalIntentEvidence, EvidenceStage};
