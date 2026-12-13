@@ -441,6 +441,17 @@ export const PT_BR: MessageCatalog = {
       receiptsUnit: 'recibos',
       reverifyButton: 'Reverificar pacote',
       loadAnotherButton: 'Carregar outro .ovb',
+      cancelButton: 'Cancelar',
+      dismissErrorAriaLabel: 'Fechar alerta',
+      recoveryModal: {
+        closeAriaLabel: 'Fechar modal de recuperação',
+        timeoutLimitTag: (bundleName: string, timeoutSeconds: number) =>
+          `${bundleName} · limite de ${timeoutSeconds}s`,
+        crashTag: (bundleName: string) => `${bundleName} · worker isolado`,
+        dismissButton: 'Dispensar',
+        loadAnotherButton: 'Carregar outro .ovb',
+        retryButton: 'Tentar verificação novamente',
+      },
       resultsTitle: 'Resultado da Verificação',
       verifyingLabel: 'Verificando pacote localmente…',
       verificationFailedBadge: 'Verificação falhou',
@@ -930,6 +941,18 @@ export const PT_BR: MessageCatalog = {
       tamperFailed: {
         summary: 'Não foi possível simular a adulteração neste pacote .ovb.',
         hint: 'Verifique se o pacote contém recibos AFiR válidos ou restaure o pacote de demonstração para testar a detecção de adulteração.',
+      },
+      workerCrash: {
+        summary: 'O worker isolado de verificação foi encerrado inesperadamente',
+        hint: 'O worker isolado falhou e foi encerrado automaticamente. Seu espaço de trabalho continua seguro e não foi afetado.',
+      },
+      workerTimeout: {
+        summary: 'A verificação excedeu o tempo limite no worker isolado',
+        hint: 'O worker isolado de verificação excedeu o limite de tempo e foi encerrado automaticamente. Seu espaço de trabalho continua seguro e não foi afetado.',
+      },
+      cancelled: {
+        summary: 'Verificação cancelada.',
+        hint: 'O worker isolado de verificação foi encerrado imediatamente. Você pode tentar novamente ou carregar outro pacote .ovb.',
       },
       unknown: {
         summary: 'Não foi possível verificar o pacote .ovb.',

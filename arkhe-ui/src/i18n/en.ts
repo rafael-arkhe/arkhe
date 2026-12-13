@@ -438,6 +438,17 @@ export const EN: MessageCatalog = {
       receiptsUnit: 'receipts',
       reverifyButton: 'Re-verify bundle',
       loadAnotherButton: 'Load another .ovb',
+      cancelButton: 'Cancel',
+      dismissErrorAriaLabel: 'Dismiss alert',
+      recoveryModal: {
+        closeAriaLabel: 'Close recovery modal',
+        timeoutLimitTag: (bundleName: string, timeoutSeconds: number) =>
+          `${bundleName} · ${timeoutSeconds}s limit`,
+        crashTag: (bundleName: string) => `${bundleName} · worker isolated`,
+        dismissButton: 'Dismiss',
+        loadAnotherButton: 'Load another .ovb',
+        retryButton: 'Retry verification',
+      },
       resultsTitle: 'Verification Result',
       verifyingLabel: 'Verifying bundle locally…',
       verificationFailedBadge: 'Verification failed',
@@ -917,6 +928,18 @@ export const EN: MessageCatalog = {
       tamperFailed: {
         summary: 'Could not simulate tampering on this .ovb bundle.',
         hint: 'Ensure the bundle contains valid AFiR receipts, or restore the demo bundle to test tamper detection.',
+      },
+      workerCrash: {
+        summary: 'Isolated verification worker stopped unexpectedly',
+        hint: 'The isolated verification worker crashed and was terminated automatically. Your workspace remains safe and unaffected.',
+      },
+      workerTimeout: {
+        summary: 'Verification timed out in isolated worker',
+        hint: 'The isolated verification worker exceeded the time limit and was terminated automatically. Your workspace remains safe and unaffected.',
+      },
+      cancelled: {
+        summary: 'Verification cancelled.',
+        hint: 'The isolated verification worker was terminated immediately. You can retry or load another .ovb bundle.',
       },
       unknown: {
         summary: 'Could not verify the .ovb bundle.',

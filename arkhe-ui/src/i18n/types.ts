@@ -420,6 +420,16 @@ export interface MessageCatalog {
       readonly receiptsUnit: string;
       readonly reverifyButton: string;
       readonly loadAnotherButton: string;
+      readonly cancelButton: string;
+      readonly dismissErrorAriaLabel: string;
+      readonly recoveryModal: {
+        readonly closeAriaLabel: string;
+        readonly timeoutLimitTag: (bundleName: string, timeoutSeconds: number) => string;
+        readonly crashTag: (bundleName: string) => string;
+        readonly dismissButton: string;
+        readonly loadAnotherButton: string;
+        readonly retryButton: string;
+      };
       readonly resultsTitle: string;
       readonly verifyingLabel: string;
       readonly verificationFailedBadge: string;
@@ -809,6 +819,9 @@ export interface MessageCatalog {
       readonly invalidArchive: ErrorMessageEntry;
       readonly readFailed: ErrorMessageEntry;
       readonly tamperFailed: ErrorMessageEntry;
+      readonly workerCrash: ErrorMessageEntry;
+      readonly workerTimeout: ErrorMessageEntry;
+      readonly cancelled: ErrorMessageEntry;
       readonly unknown: ErrorMessageEntry;
     };
     readonly gguf: {
