@@ -105,11 +105,13 @@ jobs:
               )
           ')
 
-          echo "matrix=${VALIDATED_MATRIX}" >> "$GITHUB_OUTPUT"
-          echo "release_tag=${TAG}" >> "$GITHUB_OUTPUT"
-          echo "working_directory=${WORK_DIR}" >> "$GITHUB_OUTPUT"
-          echo "binaries=${BINARIES}" >> "$GITHUB_OUTPUT"
-          echo "rust_toolchain=${RUST_TOOLCHAIN}" >> "$GITHUB_OUTPUT"
+          {
+            echo "matrix=${VALIDATED_MATRIX}"
+            echo "release_tag=${TAG}"
+            echo "working_directory=${WORK_DIR}"
+            echo "binaries=${BINARIES}"
+            echo "rust_toolchain=${RUST_TOOLCHAIN}"
+          } >> "$GITHUB_OUTPUT"
 
   build:
     name: Build ${{ matrix.target }}

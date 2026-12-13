@@ -336,7 +336,11 @@ describe('Tabbed OVB Audit Console', () => {
       return badge?.textContent?.includes('6/10') ?? false;
     });
 
-    expect(tamperSpy).toHaveBeenCalledWith(expect.any(Uint8Array), 1);
+    expect(tamperSpy).toHaveBeenCalledWith(
+      expect.any(Blob),
+      1,
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
     expect(container.querySelector('[data-testid="badge-tampered-receipt-1"]')).not.toBeNull();
     expect(container.querySelector('[data-testid="receipts-mmr-mismatch"]')).not.toBeNull();
 

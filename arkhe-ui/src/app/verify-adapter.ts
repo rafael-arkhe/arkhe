@@ -145,7 +145,7 @@ export interface LoadVerifyOptions {
 }
 
 function createAbortError(
-  message = '[ERR_WORKER_ABORTED] Verificação cancelada pelo utilizador.',
+  message = '[ERR_WORKER_ABORTED] Verificação cancelada pelo usuário.',
 ): Error {
   const error = new Error(message);
   error.name = 'AbortError';

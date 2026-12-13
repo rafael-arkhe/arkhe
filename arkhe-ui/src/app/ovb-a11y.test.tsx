@@ -7,7 +7,12 @@ import { click, render } from '../../test/render';
 import { EN } from '../i18n/en';
 import { PT_BR } from '../i18n/pt-BR';
 import { DEFAULT_LOCALE, LOCALE_STORAGE_KEY } from '../i18n/types';
-import type { AttestationReport, OvbVerificationReport, VerifyApi } from './verify-adapter';
+import type {
+  AttestationReport,
+  OvbBundleInput,
+  OvbVerificationReport,
+  VerifyApi,
+} from './verify-adapter';
 
 const loadVerifyMock = vi.fn<() => Promise<VerifyApi>>();
 
@@ -18,7 +23,7 @@ vi.mock('./verify-adapter', () => ({
 import { App } from './App';
 import { resolveOvbPhaseLabel } from './ovb-phase-label';
 import { OvbVerifierPanel } from './verification/OvbVerifierPanel';
-import type { OvbPhaseReport } from './verify-protocol';
+import { type OvbPhaseReport, readOvbBundleBytes } from './verify-protocol';
 
 function createOvbReport(ok: boolean): OvbVerificationReport {
   return {
@@ -105,7 +110,7 @@ describe('App accessibility — announcer, headings, dropzone errors, and docume
 
   it('anuncia verificação OVB, simulação de adulteração e verificação legada via LiveAnnouncerProvider sem mover foco', async () => {
     const verifyOvbBundle = vi
-      .fn<(bytes: Uint8Array) => Promise<OvbVerificationReport>>()
+      .fn<(bundle: OvbBundleInput) => Promise<OvbVerificationReport>>()
       .mockResolvedValueOnce(createOvbReport(true))
       .mockResolvedValueOnce(createOvbReport(false));
     const tamperOvbReceiptByte = vi.fn(async () => new Uint8Array([1, 2, 3, 4]));
@@ -476,7 +481,7 @@ describe('OVB phase label resolver and LangText fallback', () => {
               kind: 'ready',
               api: {
                 verifyOvbBundle: async () => report,
-                tamperOvbReceiptByte: async (bytes) => bytes,
+                tamperOvbReceiptByte: async (bundle) => readOvbBundleBytes(bundle),
                 verifyAttestation: async () => createLegacyReport(true),
                 validateTrustRoot: async () => VALID_TRUST_ROOT_RESULT,
                 dispose: vi.fn(),
@@ -494,6 +499,76 @@ describe('OVB phase label resolver and LangText fallback', () => {
     const verifierFallbackLang = verifierView.container.querySelector(
       '[data-testid="ovb-phase-11"] [data-slot="lang-text"][lang="en"]',
     );
-    expect(verifierFallbackLang?.textContent).toBe('11. Fase experimental em português');
+    expect(verifierFallbackLang?.textContent).toBe('11. Experimental custom phase');
+  });
+
+  it('supports keyboard navigation across session history table rows in OvbVerifierPanel with zero axe violations', async () => {
+    const report = createAllTenPhasesReport(false);
+    const { container } = render(
+      <LocaleProvider defaultLocale="en">
+        <LiveAnnouncerProvider>
+          <OvbVerifierPanel
+            wasm={{
+              kind: 'ready',
+              api: {
+                verifyOvbBundle: async () => report,
+                tamperOvbReceiptByte: async (bundle) => readOvbBundleBytes(bundle),
+                verifyAttestation: async () => createLegacyReport(true),
+                validateTrustRoot: async () => VALID_TRUST_ROOT_RESULT,
+                dispose: vi.fn(),
+              },
+            }}
+            trustRootJson='["abcd"]'
+          />
+        </LiveAnnouncerProvider>
+      </LocaleProvider>,
+    );
+    await flushMicrotasks();
+
+    const fileInput = container.querySelector<HTMLInputElement>('[data-testid="ovb-file-input"]');
+    const extraFile = new File([new Uint8Array([1, 2, 3, 4])], 'release-v2.ovb', {
+      type: 'application/zip',
+    });
+    Object.defineProperty(extraFile, 'arrayBuffer', {
+      value: async () => new Uint8Array([1, 2, 3, 4]).buffer,
+    });
+    Object.defineProperty(fileInput, 'files', { value: [extraFile], configurable: true });
+    await act(async () => {
+      fileInput?.dispatchEvent(new Event('change', { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 20));
+    });
+
+    const rowButtons = container.querySelectorAll<HTMLButtonElement>('.ovb-history-row__select');
+    expect(rowButtons).toHaveLength(2);
+    rowButtons[0]?.focus();
+    expect(document.activeElement).toBe(rowButtons[0]);
+
+    act(() => {
+      rowButtons[0]?.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }),
+      );
+    });
+    expect(document.activeElement).toBe(rowButtons[1]);
+
+    act(() => {
+      rowButtons[1]?.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true }),
+      );
+    });
+    expect(document.activeElement).toBe(rowButtons[0]);
+
+    const axeResults = await axe.run(container, {
+      runOnly: {
+        type: 'rule',
+        values: [
+          'aria-valid-attr',
+          'aria-valid-attr-value',
+          'nested-interactive',
+          'button-name',
+          'heading-order',
+        ],
+      },
+    });
+    expect(axeResults.violations).toEqual([]);
   });
 });
