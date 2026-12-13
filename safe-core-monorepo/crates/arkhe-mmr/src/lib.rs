@@ -389,6 +389,76 @@ impl PartialEq for PersistentHashVec {
 }
 
 impl PersistentHashVec {
+    /// Appends all hashes from `slice` in order.
+    pub fn extend_from_slice(&mut self, slice: &[[u8; 32]]) {
+        for &hash in slice {
+            self.push(hash);
+        }
+    }
+
+    /// Truncates the vector to `new_len` elements in `O(log_32 N)` copy-on-write time.
+    ///
+    /// If `new_len >= self.len()`, this is a no-op. Existing clones of this
+    /// `PersistentHashVec` remain untouched via copy-on-write path copying.
+    pub fn truncate(&mut self, new_len: usize) {
+        if new_len >= self.len {
+            return;
+        }
+        if new_len == 0 {
+            self.root = None;
+            self.len = 0;
+            self.shift = 0;
+            return;
+        }
+
+        // Shrink tree height back to the canonical shift for `new_len`.
+        while self.shift > 0 && new_len <= (1usize << self.shift) {
+            let next_root = match self.root.as_deref() {
+                Some(HashNode::Branch(branch)) => branch.children[0]
+                    .clone()
+                    .expect("non-empty PersistentHashVec branch must have child 0"),
+                _ => unreachable!("branch chunk expected when shift > 0"),
+            };
+            self.root = Some(next_root);
+            self.shift -= RADIX_BITS;
+        }
+
+        let root = self
+            .root
+            .as_mut()
+            .expect("non-empty PersistentHashVec must have a root");
+        Self::truncate_into(root, self.shift, new_len - 1);
+        self.len = new_len;
+    }
+
+    fn truncate_into(node: &mut Arc<HashNode>, level: u32, last_index: usize) {
+        if level == 0 {
+            match Arc::make_mut(node) {
+                HashNode::Leaf(leaf) => {
+                    let new_leaf_len = ((last_index & RADIX_MASK) + 1) as u8;
+                    leaf.len = new_leaf_len;
+                }
+                HashNode::Branch(_) => unreachable!("leaf chunk expected at level 0"),
+            }
+            return;
+        }
+
+        let last_slot = (last_index >> level) & RADIX_MASK;
+        match Arc::make_mut(node) {
+            HashNode::Branch(branch) => {
+                for slot in (last_slot + 1)..(branch.len as usize) {
+                    branch.children[slot] = None;
+                }
+                branch.len = (last_slot + 1) as u8;
+                let child = branch.children[last_slot]
+                    .as_mut()
+                    .expect("expected child at last_slot during truncate");
+                Self::truncate_into(child, level - RADIX_BITS, last_index);
+            }
+            HashNode::Leaf(_) => unreachable!("branch chunk expected at level > 0"),
+        }
+    }
+
     /// Creates a new empty persistent hash vector with zero heap allocations.
     pub fn new() -> Self {
         Self::default()
@@ -533,6 +603,24 @@ impl Index<usize> for PersistentHashVec {
     fn index(&self, index: usize) -> &Self::Output {
         self.get(index)
             .expect("PersistentHashVec index out of bounds")
+    }
+}
+
+/// Lightweight O(log N) rollback checkpoint for [`Mmr`].
+///
+/// Captures only the post-order node count, active mountain descriptors (at most
+/// 64 entries for `u64` leaf counts), and leaf count without copying the `nodes` buffer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MmrCheckpoint {
+    nodes_len: usize,
+    mountains: Arc<Vec<(usize, u32)>>,
+    leaf_count: u64,
+}
+
+impl MmrCheckpoint {
+    /// Returns the number of leaves captured in this checkpoint.
+    pub fn leaf_count(&self) -> u64 {
+        self.leaf_count
     }
 }
 
@@ -801,7 +889,7 @@ impl Mmr {
             });
         }
         self.nodes.extend_from_slice(&delta.delta_nodes);
-        self.mountains = delta.mountains;
+        self.mountains = Arc::new(delta.mountains);
         self.leaf_count = delta.leaf_count;
         Ok(())
     }
@@ -1075,7 +1163,7 @@ impl<'a> MmrBatchOverlay<'a> {
             base,
             base_nodes_len: base.nodes.len(),
             delta_nodes: Vec::new(),
-            mountains: base.mountains.clone(),
+            mountains: base.mountains.as_ref().clone(),
             leaf_count: base.leaf_count,
         }
     }

@@ -11,8 +11,9 @@ pub use arkhe_mmr::{
     bag_hash, bag_peaks, empty_root, leaf_hash, mountain_layout, node_hash,
     verify_consistency_proof, verify_consistency_proof_checked, verify_inclusion_proof,
     verify_inclusion_proof_bytes_checked, verify_inclusion_proof_checked, ConsistencyProof,
-    InclusionProof, Mmr, MmrError, PersistentHashVec, MAX_CONSISTENCY_PROOF_VECTOR_LEN,
-    MAX_INCLUSION_PROOF_HASHES, PROFILE_DIGEST_HEX, PROFILE_ID, PROFILE_VERSION,
+    InclusionProof, Mmr, MmrBatchDelta, MmrBatchOverlay, MmrCheckpoint, MmrError,
+    PersistentHashVec, MAX_CONSISTENCY_PROOF_VECTOR_LEN, MAX_INCLUSION_PROOF_HASHES,
+    PROFILE_DIGEST_HEX, PROFILE_ID, PROFILE_VERSION,
 };
 
 pub const BLAKE3_LEN: usize = 32;
