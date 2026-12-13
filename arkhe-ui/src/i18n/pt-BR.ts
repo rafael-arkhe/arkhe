@@ -366,9 +366,9 @@ export const PT_BR: MessageCatalog = {
       confirmInstallNotice: (version: string) =>
         `A versão ${version} será baixada e instalada para substituir a versão em execução.`,
       downloadingLabel: 'Baixando atualização…',
-      startingDownloadLabel: 'Iniciando transferência…',
+      startingDownloadLabel: 'Iniciando download…',
       finalizingInstallLabel: 'Concluindo instalação…',
-      progressAriaLabel: 'Progresso da transferência da atualização',
+      progressAriaLabel: 'Progresso do download da atualização',
       installedBadge: 'Instalada',
       installedRestartNotice: (version: string) =>
         `Atualização para a versão ${version} instalada. Reinicie o aplicativo manualmente para executar a nova versão.`,
@@ -832,7 +832,7 @@ export const PT_BR: MessageCatalog = {
     },
     picker: {
       profileLabel: 'Perfil de raiz de confiança',
-      builtInBadge: 'Predefinido · Somente leitura',
+      builtInBadge: 'Padrão · Somente leitura',
       customBadge: 'Personalizado',
       importButton: 'Importar .json',
       exportButton: 'Exportar .json',
