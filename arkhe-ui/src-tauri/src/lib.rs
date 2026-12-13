@@ -375,10 +375,14 @@ pub fn registar_comandos<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri
 pub fn run() {
     let _ = rustls::crypto::ring::default_provider().install_default();
 
-    registar_comandos(tauri::Builder::default())
-        .plugin(tauri_plugin_dialog::init())
+    let builder = registar_comandos(tauri::Builder::default()).plugin(tauri_plugin_dialog::init());
+
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    let builder = builder
         .plugin(tauri_plugin_process::init())
-        .plugin(tauri_plugin_hashtree_updater::init())
+        .plugin(tauri_plugin_hashtree_updater::init());
+
+    builder
         .run(tauri::generate_context!())
         .expect("falha ao arrancar a janela da app Arkhe");
 }
