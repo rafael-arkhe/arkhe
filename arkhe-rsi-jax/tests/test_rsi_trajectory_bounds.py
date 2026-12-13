@@ -80,7 +80,10 @@ def test_high_dim_sharp_early_steps_respect_purity_perturbation_tolerance(mod):
     assert hist["P"][-1] > hist["P"][0]
 
     bundle = _build_bundle(mod, state, hist, mode="sharp", dim=dim, n_samples=n_samples, seed=seed)
-    rsi_evidence.validate_evidence_bundle(bundle)
+    rsi_evidence.validate_evidence_bundle(
+        bundle,
+        trusted_pubkeys=[bundle["nostr_event"]["pubkey"]],
+    )
     compliance = validator.validate_evidence_trajectory_bounds(bundle)
     assert compliance["compliant"] is True
     assert compliance["observed"]["max_purity_perturbation"] <= agi_params.PERTURBATION_TOLERANCE
@@ -122,7 +125,10 @@ def test_explore_small_ensemble_respects_convergence_bounds(mod):
     bundle = _build_bundle(
         mod, state, hist, mode="explore", dim=dim, n_samples=n_samples, seed=seed
     )
-    rsi_evidence.validate_evidence_bundle(bundle)
+    rsi_evidence.validate_evidence_bundle(
+        bundle,
+        trusted_pubkeys=[bundle["nostr_event"]["pubkey"]],
+    )
     compliance = validator.validate_evidence_trajectory_bounds(bundle)
     assert compliance["compliant"] is True
     assert compliance["observed"]["max_loss_delta"] <= agi_params.MAX_STEP_DELTA

@@ -1353,7 +1353,10 @@ def _validate_trusted_pubkeys(
     normalized: set[str] = set()
     for pk in trusted_pubkeys:
         if not _is_hex_digest(pk):
-            raise SchemaValidationError(f"Invalid trusted publisher pubkey: {pk!r}")
+            raise SchemaValidationError(
+                f"Invalid trusted publisher pubkey: {pk!r}",
+                reason="invalid_nostr_pubkey",
+            )
         normalized.add(pk)
     revoked: set[str] = set()
     if revoked_pubkeys is not None:
@@ -1539,19 +1542,20 @@ def validate_evidence_bundle_rust(
 ) -> str:
     """Validate an ``arkhe.rsi.step_delta.v2`` bundle through native Rust ``arkhe_ann_py``.
 
-    Converts any Rust verification error via ``_schema_error_from_rust`` so callers
-    receive a ``SchemaValidationError`` with matching ``step_index`` and ``reason``.
-    Fails closed when ``trusted_pubkeys`` is omitted unless ``allow_untrusted_pubkeys=True``
-    is explicitly opted in for non-production lab testing.
+    Requires a non-empty ``trusted_pubkeys`` allowlist by default (fail closed)
+    unless ``allow_untrusted_pubkeys=True`` is explicitly opted in for non-production
+    lab testing. Converts any Rust verification error via ``_schema_error_from_rust``
+    so callers receive a ``SchemaValidationError`` with matching ``step_index`` and ``reason``.
     """
     if trusted_pubkeys is None:
         if not allow_untrusted_pubkeys:
             raise SchemaValidationError(
-                "trusted_pubkeys allowlist is required in strict mode (fail closed)",
+                "trusted_pubkeys allowlist is required (fail closed)",
                 reason="missing_trusted_pubkeys",
             )
+        normalized_pubkeys: set[str] | None = None
     else:
-        _validate_trusted_pubkeys(trusted_pubkeys)
+        normalized_pubkeys = _validate_trusted_pubkeys(trusted_pubkeys)
     if _arkhe_ann_py is None:
         raise SchemaValidationError(
             "Native Rust verifier 'arkhe_ann_py' is not installed",
@@ -1575,9 +1579,9 @@ def validate_evidence_bundle_rust(
     try:
         return _arkhe_ann_py.verify_rsi_evidence_bundle_json(
             bundle_json,
+            trusted_pubkeys=pubkeys_list,
             policy_ceiling=rust_ceiling,
             max_grad_norm_fp=int(max_grad_norm_fp),
-            trusted_pubkeys=pubkeys_list,
         )
     except Exception as exc:
         raise _schema_error_from_rust(exc) from exc
@@ -1595,13 +1599,13 @@ def validate_evidence_bundle(
 ) -> str:
     """Validate a signed v2 canonical RSI evidence bundle and replay its BLAKE3 accumulator chain.
 
+    Requires an explicit non-empty ``trusted_pubkeys`` allowlist by default (fail closed)
+    unless ``allow_untrusted_pubkeys=True`` is explicitly passed for lab testing.
     Enforces committed ``convergence_bounds`` against ``policy_ceiling`` (defaults to
     ``ConvergenceBounds.default()``), requires pinned ``trusted_pubkeys`` by default
     (fail closed unless ``allow_untrusted_pubkeys=True`` is explicitly requested for
     non-production tests), validates every step's ``StepMetrics`` against the
     committed bounds, and checks integer-only physical and gradient-norm bounds.
-    Requires an explicit non-empty ``trusted_pubkeys`` allowlist by default (fail closed)
-    unless ``allow_untrusted_pubkeys=True`` is explicitly passed for lab testing.
     When ``arkhe_ann_py`` is available (or ``ARKHE_REQUIRE_RUST_VERIFIER=1`` is set),
     also verifies the bundle through the native Rust ``arkhe-ann-spec`` verifier and
     asserts byte-for-byte digest parity.
@@ -1610,11 +1614,12 @@ def validate_evidence_bundle(
     if trusted_pubkeys is None:
         if not allow_untrusted_pubkeys:
             raise SchemaValidationError(
-                "trusted_pubkeys allowlist is required in strict mode (fail closed)",
+                "trusted_pubkeys allowlist is required (fail closed)",
                 reason="missing_trusted_pubkeys",
             )
+        normalized_pubkeys: set[str] | None = None
     else:
-        _validate_trusted_pubkeys(trusted_pubkeys)
+        normalized_pubkeys = _validate_trusted_pubkeys(trusted_pubkeys)
 
     if not isinstance(bundle, Mapping):
         raise SchemaValidationError("Evidence bundle must be a JSON object")
@@ -1883,7 +1888,7 @@ def validate_evidence_bundle(
     if should_verify_rust:
         rust_hash = validate_evidence_bundle_rust(
             bundle,
-            trusted_pubkeys=trusted_pubkeys,
+            trusted_pubkeys=normalized_pubkeys,
             allow_untrusted_pubkeys=allow_untrusted_pubkeys,
             policy_ceiling=ceiling,
             max_grad_norm_fp=max_grad_norm_fp,
@@ -1897,6 +1902,18 @@ def validate_evidence_bundle(
     return final_hash_hex
 
 
+def _producer_self_pubkeys(bundle: Mapping[str, Any]) -> list[str] | None:
+    """Extrai a chave pública do próprio produtor para autoverificação local ao gravar/selar."""
+    if not isinstance(bundle, Mapping):
+        return None
+    nostr_event = bundle.get("nostr_event")
+    if isinstance(nostr_event, Mapping):
+        pk = nostr_event.get("pubkey")
+        if isinstance(pk, str) and pk:
+            return [pk]
+    return None
+
+
 def write_evidence_bundle(
     path: str | Path,
     bundle: Mapping[str, Any],
@@ -1905,11 +1922,9 @@ def write_evidence_bundle(
     policy_ceiling: ConvergenceBounds | Mapping[str, Any] | None = None,
 ) -> Path:
     """Validate and write a canonical JSON evidence bundle to disk."""
-    effective_pubkeys = trusted_pubkeys
-    if effective_pubkeys is None and isinstance(bundle, Mapping):
-        nostr_event = bundle.get("nostr_event")
-        if isinstance(nostr_event, Mapping) and isinstance(nostr_event.get("pubkey"), str):
-            effective_pubkeys = [nostr_event["pubkey"]]
+    effective_pubkeys = (
+        trusted_pubkeys if trusted_pubkeys is not None else _producer_self_pubkeys(bundle)
+    )
     validate_evidence_bundle(
         bundle,
         trusted_pubkeys=effective_pubkeys,
@@ -2271,11 +2286,9 @@ def sign_evidence_envelope(
     trusted_pubkeys: Collection[str] | None = None,
 ) -> dict[str, Any]:
     """Validate an RSI evidence bundle and seal it in an Ed25519 ``SignedRsiEvidenceEnvelope``."""
-    effective_pubkeys = trusted_pubkeys
-    if effective_pubkeys is None and isinstance(bundle, Mapping):
-        nostr_event = bundle.get("nostr_event")
-        if isinstance(nostr_event, Mapping) and isinstance(nostr_event.get("pubkey"), str):
-            effective_pubkeys = [nostr_event["pubkey"]]
+    effective_pubkeys = (
+        trusted_pubkeys if trusted_pubkeys is not None else _producer_self_pubkeys(bundle)
+    )
     validate_evidence_bundle(bundle, trusted_pubkeys=effective_pubkeys)
     seed_bytes = _parse_hex_bytes(private_key_seed, 32, "ed25519_private_key_seed")
     priv_key = Ed25519PrivateKey.from_private_bytes(seed_bytes)
@@ -2387,7 +2400,6 @@ def verify_evidence_envelope(
     return validate_evidence_bundle(
         bundle,
         trusted_pubkeys=trusted_nostr_pubkeys,
-        allow_untrusted_pubkeys=(trusted_nostr_pubkeys is None),
         policy_ceiling=policy_ceiling,
         max_grad_norm_fp=max_grad_norm_fp,
         verify_with_rust=verify_with_rust,
@@ -2490,7 +2502,16 @@ def write_signed_envelope(path: str | Path, envelope: Mapping[str, Any]) -> Path
     attestation = envelope.get("attestation")
     if not isinstance(attestation, Mapping) or "public_key_hex" not in attestation:
         raise SchemaValidationError("Signed envelope missing attestation.public_key_hex")
-    verify_evidence_envelope(envelope, trusted_ed25519_pubkeys=[attestation["public_key_hex"]])
+    effective_nostr_pubkeys = (
+        trusted_nostr_pubkeys
+        if trusted_nostr_pubkeys is not None
+        else _producer_self_pubkeys(envelope.get("bundle", {}))
+    )
+    verify_evidence_envelope(
+        envelope,
+        trusted_ed25519_pubkeys=[attestation["public_key_hex"]],
+        trusted_nostr_pubkeys=effective_nostr_pubkeys,
+    )
     out_path = Path(path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_bytes(canonical_json_bytes(envelope) + b"\n")
@@ -2501,11 +2522,16 @@ def load_and_verify_envelope_file(
     path: str | Path,
     *,
     trusted_ed25519_pubkeys: Sequence[str | bytes],
+    trusted_nostr_pubkeys: Collection[str] | None = None,
 ) -> dict[str, Any]:
     """Load and verify a ``SignedRsiEvidenceEnvelope`` JSON file against pinned trust roots."""
     raw_text = Path(path).read_text(encoding="utf-8")
     data = json.loads(raw_text)
-    verify_evidence_envelope(data, trusted_ed25519_pubkeys=trusted_ed25519_pubkeys)
+    verify_evidence_envelope(
+        data,
+        trusted_ed25519_pubkeys=trusted_ed25519_pubkeys,
+        trusted_nostr_pubkeys=trusted_nostr_pubkeys,
+    )
     return data
 
 
