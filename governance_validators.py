@@ -15,16 +15,15 @@ import pathlib
 import shutil
 import subprocess
 import sys
-from typing import Optional, Tuple
 
 _U64 = ctypes.c_uint64
 _U8 = ctypes.c_uint8
 
-_LIB: Optional[ctypes.CDLL] = None
-_LEAN_SHARED: Optional[ctypes.CDLL] = None
+_LIB: ctypes.CDLL | None = None
+_LEAN_SHARED: ctypes.CDLL | None = None
 
 
-def _find_lean_shared_library() -> Optional[pathlib.Path]:
+def _find_lean_shared_library() -> pathlib.Path | None:
     ext = ".dylib" if sys.platform == "darwin" else ".so"
     candidates = []
 
@@ -91,7 +90,7 @@ def _default_library_path() -> pathlib.Path:
     )
 
 
-def load_governance_library(path: Optional[str | os.PathLike[str]] = None) -> ctypes.CDLL:
+def load_governance_library(path: str | os.PathLike[str] | None = None) -> ctypes.CDLL:
     """Carrega (com cache) a biblioteca compartilhada compilada a partir do Lean 4."""
     global _LIB
     if path is None and _LIB is not None:
@@ -160,7 +159,7 @@ def load_governance_library(path: Optional[str | os.PathLike[str]] = None) -> ct
     return lib
 
 
-def hex256_to_limbs(hex_str: str) -> Tuple[int, int, int, int]:
+def hex256_to_limbs(hex_str: str) -> tuple[int, int, int, int]:
     """Converte um digest hexadecimal de 256 bits (64 caracteres hex) em 4 limbs uint64 big-endian."""
     if not isinstance(hex_str, str):
         raise ValueError("Digest hexadecimal deve ser uma string.")

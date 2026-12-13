@@ -16,7 +16,6 @@ import secrets
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Dict, List, Optional
 from urllib.parse import urlparse
 
 from eth_account import Account
@@ -30,7 +29,7 @@ VERSION = 1
 NONCE_TTL_S = 300
 
 
-def _parse_iso_utc(value: str) -> Optional[datetime]:
+def _parse_iso_utc(value: str) -> datetime | None:
     """Faz parse de timestamp ISO-8601 com fuso horário e converte para UTC."""
     if not isinstance(value, str) or not value or value != value.strip():
         return None
@@ -47,7 +46,7 @@ def _parse_iso_utc(value: str) -> Optional[datetime]:
 def _is_valid_uri(
     uri: str,
     expected_domain: str,
-    expected_uri: Optional[str] = None,
+    expected_uri: str | None = None,
 ) -> bool:
     """Valida URI EIP-4361: esquema HTTP(S), sem userinfo e domínio esperado."""
     if not isinstance(uri, str) or not uri or uri != uri.strip():
@@ -102,15 +101,15 @@ class SiweMessage:
     address: str
     uri: str
     nonce: str
-    issued_at: Optional[str] = None
+    issued_at: str | None = None
     domain: str = DOMAIN
     version: int = VERSION
     chain_id: int = CHAIN_ID
-    statement: Optional[str] = None
-    expiration_time: Optional[str] = None
-    not_before: Optional[str] = None
-    request_id: Optional[str] = None
-    resources: List[str] = field(default_factory=list)
+    statement: str | None = None
+    expiration_time: str | None = None
+    not_before: str | None = None
+    request_id: str | None = None
+    resources: list[str] = field(default_factory=list)
 
     def to_message(self) -> str:
         lines = [
@@ -145,8 +144,8 @@ class SiweSessionStore:
     """Emitte nonces (uso único, TTL) e valida sessões."""
 
     def __init__(self) -> None:
-        self._nonces: Dict[str, float] = {}
-        self.sessions: Dict[str, Dict] = {}
+        self._nonces: dict[str, float] = {}
+        self.sessions: dict[str, dict] = {}
 
     def issue_nonce(self) -> str:
         nonce = secrets.token_urlsafe(12)[:16]
@@ -173,7 +172,7 @@ class SiweSessionStore:
         message: SiweMessage,
         signature: str,
         expected_domain: str = DOMAIN,
-        expected_uri: Optional[str] = None,
+        expected_uri: str | None = None,
         expected_chain_id: int = CHAIN_ID,
         expected_version: int = VERSION,
     ) -> bool:
@@ -219,7 +218,7 @@ class SiweSessionStore:
 
         return self.consume_nonce(message.nonce)
 
-    def create_session(self, address: str, ttl: int = 3600) -> Optional[str]:
+    def create_session(self, address: str, ttl: int = 3600) -> str | None:
         session_id = secrets.token_hex(16)
         self.sessions[session_id] = {
             "address": address,
@@ -228,7 +227,7 @@ class SiweSessionStore:
         }
         return session_id
 
-    def session_address(self, session_id: str) -> Optional[str]:
+    def session_address(self, session_id: str) -> str | None:
         session = self.sessions.get(session_id)
         if session and time.time() < session["expires_at"]:
             return session["address"]
@@ -240,10 +239,10 @@ class SiweSessionStore:
         message: SiweMessage,
         signature: str,
         expected_domain: str = DOMAIN,
-        expected_uri: Optional[str] = None,
+        expected_uri: str | None = None,
         expected_chain_id: int = CHAIN_ID,
         expected_version: int = VERSION,
-    ) -> Optional[str]:
+    ) -> str | None:
         if not self.verify(
             message,
             signature,

@@ -24,7 +24,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum, auto
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any
 
 import numpy as np
 
@@ -83,7 +83,7 @@ def smooth_saturation(
     return soft_cap * (1.0 - np.exp(-sharpness * ratio)) / (1.0 - np.exp(-sharpness * 2.0))
 
 
-def load_json_if_exists(path: str, default: Dict) -> Dict:
+def load_json_if_exists(path: str, default: dict) -> dict:
     if os.path.exists(path):
         with open(path, "r") as f:
             return json.load(f)
@@ -123,7 +123,7 @@ class UniversalConfig:
     num_heads: int = 16
     vocab_size: int = 64000
     max_seq_len: int = 4096
-    domains: List[str] = field(default_factory=lambda: CANONICAL_DOMAINS.copy())
+    domains: list[str] = field(default_factory=lambda: CANONICAL_DOMAINS.copy())
     eta_plasticity: float = 0.5334
     max_reasoning_steps: int = 16
     memory_slots: int = 1024
@@ -131,10 +131,10 @@ class UniversalConfig:
     max_swarm_agents: int = 8
     enable_self_modify: bool = True
     enable_temporal_coherence: bool = True
-    device: Optional[torch.device] = None
+    device: torch.device | None = None
 
     @classmethod
-    def from_env_or_default(cls, config_path: Optional[str] = None) -> "UniversalConfig":
+    def from_env_or_default(cls, config_path: str | None = None) -> "UniversalConfig":
         cfg = cls()
         if config_path:
             data = load_json_if_exists(config_path, {})
@@ -156,10 +156,10 @@ class UniversalConfig:
 class PlasticMemoryLayer(nn.Module):
     def __init__(
         self,
-        domains: List[str],
+        domains: list[str],
         dim: int,
         eta: float = 0.5334,
-        initial_weights: Optional[torch.Tensor] = None,
+        initial_weights: torch.Tensor | None = None,
     ):
         super().__init__()
         self.domains = domains
@@ -174,8 +174,8 @@ class PlasticMemoryLayer(nn.Module):
         self.register_buffer("plasticity_events", torch.tensor(0, dtype=torch.long))
 
     def initialize_from_matrix(
-        self, matrix: Union[np.ndarray, torch.Tensor], enforce_symmetry: bool = True
-    ) -> Dict[str, float]:
+        self, matrix: np.ndarray | torch.Tensor, enforce_symmetry: bool = True
+    ) -> dict[str, float]:
         if isinstance(matrix, np.ndarray):
             matrix = torch.from_numpy(matrix).float()
         if enforce_symmetry:
@@ -206,7 +206,7 @@ class AdaptiveComputationTime(nn.Module):
         )
         self.ponder_cost = 0.01
 
-    def forward(self, hidden: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
+    def forward(self, hidden: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         halt_prob = self.halt_proj(hidden)
         ponder_loss = self.ponder_cost * (1.0 - halt_prob)
         return halt_prob, ponder_loss
@@ -229,7 +229,7 @@ class RecursiveReasoningEngine(nn.Module):
         self.scratchpad_proj = nn.Linear(dim, dim)
         self.act = AdaptiveComputationTime(dim)
 
-    def forward(self, hidden: torch.Tensor) -> Dict[str, Any]:
+    def forward(self, hidden: torch.Tensor) -> dict[str, Any]:
         B, S, D = hidden.shape
         scratchpad = torch.zeros(B, D, device=hidden.device)
         trace = []
@@ -270,7 +270,7 @@ class DNAMemoryStore(nn.Module):
         self.read_gate = nn.Linear(dim, slots)
         self.raid_parity = nn.Linear(dim, 2)
 
-    def write(self, key: torch.Tensor, value: torch.Tensor) -> Dict:
+    def write(self, key: torch.Tensor, value: torch.Tensor) -> dict:
         write_weights = F.softmax(self.write_gate(key), dim=-1)
         delta = torch.einsum("bs,bd->sd", write_weights, value)
         with torch.no_grad():
@@ -281,7 +281,7 @@ class DNAMemoryStore(nn.Module):
             "slots_updated": int((write_weights > 0.01).sum().item()),
         }
 
-    def read(self, query: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
+    def read(self, query: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         read_weights = F.softmax(self.read_gate(query), dim=-1)
         retrieved = torch.einsum("bs,sd->bd", read_weights, self.memory_bank)
         return retrieved, read_weights
@@ -332,7 +332,7 @@ class TheosisAwareAttention(nn.Module):
         self.o_proj = nn.Linear(dim, dim)
         self.theosis_modulator = nn.Sequential(nn.Linear(dim, num_heads), nn.Sigmoid())
 
-    def forward(self, x: torch.Tensor, theosis: Optional[torch.Tensor] = None) -> torch.Tensor:
+    def forward(self, x: torch.Tensor, theosis: torch.Tensor | None = None) -> torch.Tensor:
         B, S, D = x.shape
         Q = self.q_proj(x).view(B, S, self.num_heads, self.head_dim).transpose(1, 2)
         K = self.k_proj(x).view(B, S, self.num_heads, self.head_dim).transpose(1, 2)
@@ -373,7 +373,7 @@ class EthicalConstraintLayer(nn.Module):
         )
         self.correction = nn.Linear(dim, dim)
 
-    def forward(self, hidden: torch.Tensor) -> Tuple[torch.Tensor, EthicalStatus]:
+    def forward(self, hidden: torch.Tensor) -> tuple[torch.Tensor, EthicalStatus]:
         h = hidden.mean(dim=1)
         risks = [
             self.harm_detector(h).mean(),
@@ -406,9 +406,9 @@ class SelfModifyEngine(nn.Module):
         self.safety_gate = nn.Sequential(
             nn.Linear(dim, dim // 2), nn.GELU(), nn.Linear(dim // 2, 1), nn.Sigmoid()
         )
-        self.log: List[Dict] = []
+        self.log: list[dict] = []
 
-    def generate_patch(self, hidden: torch.Tensor, target_module: nn.Module) -> Optional[Dict]:
+    def generate_patch(self, hidden: torch.Tensor, target_module: nn.Module) -> dict | None:
         h = hidden.mean(dim=1)
         if self.safety_gate(h).mean() < 0.8:
             return None
@@ -440,7 +440,7 @@ class SwarmAgent(nn.Module):
         )
         self.confidence = nn.Sequential(nn.Linear(dim, 1), nn.Sigmoid())
 
-    def forward(self, task: torch.Tensor) -> Dict[str, torch.Tensor]:
+    def forward(self, task: torch.Tensor) -> dict[str, torch.Tensor]:
         h = self.encoder(task)
         return {
             "result": self.task_head(h),
@@ -450,14 +450,14 @@ class SwarmAgent(nn.Module):
 
 
 class MultiAgentSwarm(nn.Module):
-    def __init__(self, dim: int, domains: List[str], max_agents: int = 8):
+    def __init__(self, dim: int, domains: list[str], max_agents: int = 8):
         super().__init__()
         self.max_agents = max_agents
         self.agent_pool = nn.ModuleDict({d: SwarmAgent(dim, d) for d in domains[:max_agents]})
         self.dispatcher = nn.Linear(dim, len(domains[:max_agents]))
         self.integrator = nn.Linear(dim * 2, dim)
 
-    def forward(self, task: torch.Tensor) -> Dict[str, Any]:
+    def forward(self, task: torch.Tensor) -> dict[str, Any]:
         h = task.mean(dim=1)
         weights = F.softmax(self.dispatcher(h), dim=-1)
         top_k = torch.topk(weights, k=min(3, len(self.agent_pool)), dim=-1)
@@ -480,7 +480,7 @@ class MultiAgentSwarm(nn.Module):
 
 
 class CathedralSubstrates(nn.Module):
-    def __init__(self, dim: int, domains: List[str]):
+    def __init__(self, dim: int, domains: list[str]):
         super().__init__()
         self.dim = dim
         self.n_domains = len(domains)
@@ -508,7 +508,7 @@ class CathedralSubstrates(nn.Module):
         self.cog_evolution = nn.Linear(dim, 3)
 
     @torch.no_grad()
-    def forward(self, h_pooled: torch.Tensor, x: torch.Tensor) -> Dict[str, Any]:
+    def forward(self, h_pooled: torch.Tensor, x: torch.Tensor) -> dict[str, Any]:
         h = h_pooled.detach()
         seq = x.detach()
         return {
@@ -538,7 +538,7 @@ class CathedralSubstrates(nn.Module):
 
 
 class PlasticZkAGI_v5(nn.Module):
-    def __init__(self, config: Optional[UniversalConfig] = None, config_path: Optional[str] = None):
+    def __init__(self, config: UniversalConfig | None = None, config_path: str | None = None):
         super().__init__()
         self.config = config or UniversalConfig.from_env_or_default(config_path)
         cfg = self.config
@@ -604,7 +604,7 @@ class PlasticZkAGI_v5(nn.Module):
         enable_memory: bool = True,
         enable_swarm: bool = False,
         ethical_check: bool = True,
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         B, S = input_ids.shape
         self.generation += 1
         x = self.token_emb(input_ids) + self.pos_emb[:, :S, :]
@@ -724,7 +724,7 @@ class PlasticZkAGI_v5(nn.Module):
                 0.9 * self.plastic_layer.domain_theosis_history + 0.1 * domain_probs.mean(dim=0)
             )
 
-    def _plasticity_stats(self) -> Dict:
+    def _plasticity_stats(self) -> dict:
         weights = self.plastic_layer.plastic_weights.detach().cpu()
         return {
             "mean_weight": float(weights.mean()),
@@ -733,7 +733,7 @@ class PlasticZkAGI_v5(nn.Module):
             "n_domains": self.n_domains,
         }
 
-    def get_dashboard(self) -> Dict:
+    def get_dashboard(self) -> dict:
         if not self.metrics_history:
             return {"status": "no_data"}
         recent = list(self.metrics_history)[-100:]

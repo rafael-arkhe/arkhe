@@ -14,7 +14,6 @@ import hashlib
 import json
 import os
 import time
-from typing import Dict, List
 
 import governance_validators
 
@@ -25,7 +24,7 @@ def sha256text(s: str) -> str:
 
 class ToonLedger:
     def __init__(self) -> None:
-        self.chain: List[Dict] = []
+        self.chain: list[dict] = []
         genesis_record = {"type": "genesis", "id": "GENESIS"}
         payload = json.dumps(genesis_record, sort_keys=True)
         genesis_hash = sha256text(f"0|{'0' * 64}|{payload}")
@@ -39,7 +38,7 @@ class ToonLedger:
             }
         )
 
-    def _append(self, record: Dict, prev_hash: str) -> Dict:
+    def _append(self, record: dict, prev_hash: str) -> dict:
         index = len(self.chain)
         payload = json.dumps(record, sort_keys=True)
         block_hash = sha256text(f"{index}|{prev_hash}|{payload}")
@@ -53,7 +52,7 @@ class ToonLedger:
         self.chain.append(block)
         return block
 
-    def append(self, record: Dict) -> str:
+    def append(self, record: dict) -> str:
         prev = self.chain[-1]["block_hash"] if self.chain else "0" * 64
         block = self._append(record, prev)
         return block["block_hash"]
