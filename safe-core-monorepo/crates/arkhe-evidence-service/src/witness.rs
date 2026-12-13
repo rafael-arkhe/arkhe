@@ -414,16 +414,10 @@ impl RemoteWitness for InMemoryWitness {
             )));
         }
 
-        // Verifica atestação de hardware + assinatura ML-DSA-65 fixada fora da thread Tokio antes de coassinar.
-        let cp_clone = checkpoint.clone();
-        let trust_clone = trust.clone();
-        tokio::task::spawn_blocking(move || cp_clone.verify_enclave_signature_pinned(&trust_clone))
-            .await
-            .map_err(|e| {
-                EvidenceClientError::Unavailable(format!(
-                    "falha na tarefa bloqueante de verificação da testemunha: {e}"
-                ))
-            })??;
+        // Verifica atestação de hardware + assinatura ML-DSA-65 fixada (incluindo DCAP TDX assíncrono) antes de coassinar.
+        checkpoint
+            .verify_enclave_signature_pinned_async(trust)
+            .await?;
 
         let mut last = self.last_tree_size.write().await;
         if checkpoint.tree_size < *last {
@@ -580,15 +574,7 @@ impl WitnessQuorumAnchor {
 
         let mut anchored = checkpoint.clone();
         anchored.witness_cosignatures = cosigs;
-        let anchored_for_verify = anchored.clone();
-        let trust_for_verify = self.trust.clone();
-        tokio::task::spawn_blocking(move || anchored_for_verify.verify_pinned(&trust_for_verify))
-            .await
-            .map_err(|e| {
-                EvidenceClientError::Unavailable(format!(
-                    "falha na tarefa bloqueante de verificação do quórum: {e}"
-                ))
-            })??;
+        anchored.verify_pinned_async(&self.trust).await?;
 
         *self.latest.write().await = Some(anchored.clone());
         Ok(anchored)

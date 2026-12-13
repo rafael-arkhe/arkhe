@@ -187,6 +187,12 @@ impl KmsEnclaveSigner {
             pinned_public_key_hex: cfg.public_key_hex.clone(),
             trusted_witnesses: Vec::new(),
             witness_quorum_threshold: 1,
+            expected_rtmr_hex: None,
+            tdx_pccs_url: None,
+            tdx_collateral_cache_dir: None,
+            tdx_collateral_ttl_secs: None,
+            tdx_offline_cache_only: false,
+            require_hardware_tdx_quote: false,
         };
         cfg.attestation.verify(&bootstrap_trust)?;
 
@@ -240,6 +246,12 @@ impl KmsEnclaveSigner {
             pinned_public_key_hex: self.public_key_hex.clone(),
             trusted_witnesses,
             witness_quorum_threshold,
+            expected_rtmr_hex: None,
+            tdx_pccs_url: None,
+            tdx_collateral_cache_dir: None,
+            tdx_collateral_ttl_secs: None,
+            tdx_offline_cache_only: false,
+            require_hardware_tdx_quote: false,
         }
     }
 

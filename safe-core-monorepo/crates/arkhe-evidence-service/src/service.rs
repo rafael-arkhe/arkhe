@@ -295,6 +295,9 @@ impl PersistenceWorker {
         self.records.extend(prepared.built_records.iter().cloned());
         self.latest_checkpoint = Some(prepared.anchored_checkpoint.clone());
 
+        self.records.extend(prepared.built_records.iter().cloned());
+        self.latest_checkpoint = Some(prepared.anchored_checkpoint.clone());
+
         // 6. Entrega recibos individuais verificáveis a todos os chamadores do lote.
         for (((record, leaf_digest), inclusion_proof), reply_tx) in prepared
             .built_records

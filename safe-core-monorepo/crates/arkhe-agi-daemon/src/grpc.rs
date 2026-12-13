@@ -400,13 +400,6 @@ pub async fn spawn_unix_server(
     pipeline: SharedPipeline,
     auth: AuthPolicy,
 ) -> Result<ServerHandle, DaemonError> {
-    if !auth.require_peer_cred {
-        return Err(DaemonError::Unauthorized(
-            "spawn_unix_server exige AuthPolicy::require_unix_peer_and_bearer_token (SO_PEERCRED + Bearer)"
-                .to_string(),
-        ));
-    }
-
     let path = socket_path.as_ref();
     let allowed_uids = match auth.allowed_unix_uids() {
         Some(uids) if !uids.is_empty() => uids.to_vec(),
