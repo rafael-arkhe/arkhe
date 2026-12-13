@@ -509,7 +509,9 @@ def run_training_loop(
         anchor_params = None
         fisher_diag = None
 
-    replay_buffer: deque = deque(maxlen=replay_config.capacity) if replay_active else deque(maxlen=0)
+    replay_buffer: deque = (
+        deque(maxlen=replay_config.capacity) if replay_active else deque(maxlen=0)
+    )
 
     if eval_key is None:
         key, eval_key = random.split(key)
@@ -591,8 +593,7 @@ def run_training_loop(
             if replay_active and replay_keys:
                 step_replay_loss = float(
                     sum(
-                        loss_fn(params, rk, n_samples, pert, *loss_extra_args)
-                        for rk in replay_keys
+                        loss_fn(params, rk, n_samples, pert, *loss_extra_args) for rk in replay_keys
                     )
                     / float(len(replay_keys))
                 )
