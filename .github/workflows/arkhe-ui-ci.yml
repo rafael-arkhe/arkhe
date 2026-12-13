@@ -17,8 +17,8 @@ on:
       - 'safe-core-monorepo/crates/arkhe-mmr/**'
       - 'safe-core-monorepo/crates/arkhe-verify-primitives/**'
       - 'safe-core-monorepo/crates/arkhe-verify/**'
-      - 'safe-core-monorepo/Cargo.toml'
-      - 'safe-core-monorepo/Cargo.lock'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
       - 'toolchain-manifest.json'
       - '.github/workflows/arkhe-ui-ci.yml'
     tags:
@@ -32,8 +32,8 @@ on:
       - 'safe-core-monorepo/crates/arkhe-mmr/**'
       - 'safe-core-monorepo/crates/arkhe-verify-primitives/**'
       - 'safe-core-monorepo/crates/arkhe-verify/**'
-      - 'safe-core-monorepo/Cargo.toml'
-      - 'safe-core-monorepo/Cargo.lock'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
       - 'toolchain-manifest.json'
       - '.github/workflows/arkhe-ui-ci.yml'
 
@@ -177,7 +177,7 @@ jobs:
           WASM_BINDGEN_VERSION: ${{ needs.toolchain.outputs.wasm-bindgen-version }}
         run: |
           set -euo pipefail
-          CRATE_VERSION="$(python3 -c 'import tomllib; print(tomllib.load(open("safe-core-monorepo/Cargo.toml", "rb"))["workspace"]["package"]["version"])')"
+          CRATE_VERSION="$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')"
           ARTIFACT_NAME="arkhe-verify-wasm-pkg-web-${CRATE_VERSION}-wb${WASM_BINDGEN_VERSION}.tar.gz"
           OUT_DIR="arkhe-ui/dist-wasm-release"
           rm -rf "${OUT_DIR}"

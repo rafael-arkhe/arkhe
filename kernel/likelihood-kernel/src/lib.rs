@@ -1,0 +1,413 @@
+//! Núcleo `no_std` da análise de verossimilhança (BLOCO 501 v61 — Catedral OS).
+//!
+//! Substitui `likelihood_kernel.c` com perfil PLR, Wilks 1 dof, correção
+//! Look-Elsewhere (Gross-Vitells) via toy MC determinístico (`xorshift64*`)
+//! e validadores de contrato de governança em ponto fixo (ppm / milésimos).
+
+#![no_std]
+
+#[cfg(test)]
+extern crate std;
+
+use core::f64::consts::PI;
+
+pub const LIK_MAX_EVENTS: usize = 4096;
+pub const LIK_GRID_STEPS: usize = 101;
+pub const LIK_LEE_TOYS: u32 = 256;
+
+pub const ER_LOG10S2_MEAN0: f64 = 3.80;
+pub const ER_LOG10S2_SIGMA0: f64 = 0.05;
+pub const ER_S1_GAIN: f64 = 0.002;
+pub const NR_LOG10S2_MEAN0: f64 = 3.60;
+pub const NR_LOG10S2_SIGMA0: f64 = 0.08;
+pub const NR_S1_GAIN: f64 = 0.0015;
+
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct LikelihoodEvent {
+    pub s1c: f64,
+    pub log10_s2c: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct LikelihoodResult {
+    pub mu_hat: f64,
+    pub p_value_local: f64,
+    pub p_global: f64,
+    pub significance_local: f64,
+    pub significance_global: f64,
+    pub chi2: f64,
+    pub is_signal: bool,
+    pub num_events: u32,
+}
+
+/// Valida o contrato formal do relatório de verossimilhança (espelha `arkhe_likelihood_validate_report`).
+#[inline]
+pub fn validate_report(
+    mu_hat_ppm: u64,
+    p_local_ppm: u64,
+    p_global_ppm: u64,
+    _chi2_thousandths: u64,
+    num_events: u64,
+) -> bool {
+    num_events > 0
+        && p_local_ppm <= p_global_ppm
+        && p_global_ppm <= 1_000_000
+        && mu_hat_ppm <= 1_000_000
+}
+
+/// Porta dupla de sinal (espelha `arkhe_likelihood_is_signal`).
+#[inline]
+pub fn is_signal_gate(sig_global_thousandths: u64, mu_hat_ppm: u64) -> bool {
+    sig_global_thousandths > 2_500 && mu_hat_ppm > 100_000
+}
+
+struct LikRng {
+    s: u64,
+}
+
+impl LikRng {
+    fn next_u64(&mut self) -> u64 {
+        let mut x = self.s;
+        x ^= x >> 12;
+        x ^= x << 25;
+        x ^= x >> 27;
+        self.s = x;
+        x.wrapping_mul(2_685_821_657_736_338_717_u64)
+    }
+
+    fn unit(&mut self) -> f64 {
+        ((self.next_u64() & 0xFFFF_FFFF_FFFF_u64) as f64) / 9_007_199_254_740_992.0
+    }
+
+    fn gauss(&mut self) -> f64 {
+        let mut u1 = self.unit();
+        let u2 = self.unit();
+        if u1 < 1e-15 {
+            u1 = 1e-15;
+        }
+        libm::sqrt(-2.0 * libm::log(u1)) * libm::cos(2.0 * PI * u2)
+    }
+}
+
+fn pdf_nr(s1: f64, log_s2: f64, phi_c: f64) -> f64 {
+    let mean = NR_LOG10S2_MEAN0 + NR_S1_GAIN * s1 + 0.05 * (phi_c - 0.85);
+    let mut sigma = NR_LOG10S2_SIGMA0;
+    if phi_c > 0.9 {
+        sigma *= 0.9;
+    }
+    let z = (log_s2 - mean) / (sigma + 1e-12);
+    libm::exp(-0.5 * z * z) / (sigma * libm::sqrt(2.0 * PI))
+}
+
+fn pdf_er(mut s1: f64, log_s2: f64, phi_c: f64) -> f64 {
+    let mean = ER_LOG10S2_MEAN0 + ER_S1_GAIN * s1 - 0.1 * (1.0 - phi_c);
+    let sigma = ER_LOG10S2_SIGMA0 + 0.02 * (1.0 - phi_c);
+    if s1 < 0.0 {
+        s1 = 0.0;
+    }
+    let _ = s1;
+    let z = (log_s2 - mean) / (sigma + 1e-12);
+    libm::exp(-0.5 * z * z) / (sigma * libm::sqrt(2.0 * PI))
+}
+
+#[inline]
+fn mix_tail(p: f64, floor: f64) -> f64 {
+    if p < floor { floor } else { p }
+}
+
+fn loglik(events: &[LikelihoodEvent], mu: f64, phi_c: f64) -> f64 {
+    let mut ll = 0.0;
+    for ev in events {
+        let p_sig = pdf_nr(ev.s1c, ev.log10_s2c, phi_c);
+        let p_bg = pdf_er(ev.s1c, ev.log10_s2c, phi_c);
+        let prob = mu * p_sig + (1.0 - mu) * p_bg;
+        ll += libm::log(mix_tail(prob, 1e-300));
+    }
+    ll
+}
+
+fn profile_llh(events: &[LikelihoodEvent], phi_c: f64) -> (f64, f64) {
+    let mut best_ll = -1e300;
+    let mut best_mu = 0.0;
+    for k in 0..LIK_GRID_STEPS {
+        let mu = (k as f64) / ((LIK_GRID_STEPS - 1) as f64);
+        let ll = loglik(events, mu, phi_c);
+        if ll > best_ll {
+            best_ll = ll;
+            best_mu = mu;
+        }
+    }
+    (best_ll, best_mu)
+}
+
+fn chi2_pvalue_1dof(ts: f64) -> f64 {
+    if ts < 0.0 {
+        return 1.0;
+    }
+    1.0 - libm::erf(libm::sqrt(ts / 2.0))
+}
+
+fn norm_ppf(p: f64) -> f64 {
+    if p <= 0.0 {
+        return 8.0;
+    }
+    if p >= 1.0 {
+        return -8.0;
+    }
+    const A: [f64; 4] = [
+        2.50662823884,
+        -18.61500062529,
+        41.39119773534,
+        -25.44106049637,
+    ];
+    const B: [f64; 4] = [
+        -8.47351093090,
+        23.08336743743,
+        -21.06224101826,
+        3.13082909833,
+    ];
+    const C: [f64; 4] = [
+        0.3374754822726147,
+        0.9761690190917186,
+        0.1607979714918209,
+        0.0276438810333863,
+    ];
+    const D: [f64; 4] = [
+        0.0032915721918257,
+        0.0002198789931803,
+        0.0000199943176875,
+        0.0000002752296141,
+    ];
+    let q = p - 0.5;
+    if q.abs() < 0.42 {
+        let r = q * q;
+        return q * (((A[3] * r + A[2]) * r + A[1]) * r + A[0])
+            / ((((B[3] * r + B[2]) * r + B[1]) * r + B[0]) * r + 1.0);
+    }
+    let mut rv = if p > 0.5 { 1.0 - p } else { p };
+    if rv < 1e-300 {
+        return if p > 0.5 { 8.0 } else { -8.0 };
+    }
+    rv = libm::sqrt(-2.0 * libm::log(rv));
+    let z = (((C[3] * rv + C[2]) * rv + C[1]) * rv + C[0])
+        / ((((D[3] * rv + D[2]) * rv + D[1]) * rv + D[0]) * rv + 1.0);
+    if p > 0.5 { z } else { -z }
+}
+
+fn look_elsewhere_toy(
+    events: &[LikelihoodEvent],
+    phi_c: f64,
+    ts_obs: f64,
+    seed: u64,
+    toys: u32,
+) -> f64 {
+    let mut n_extreme: u32 = 0;
+    let mut rng = LikRng {
+        s: if seed != 0 {
+            seed
+        } else {
+            0xCACA_1234_5678_u64
+        },
+    };
+    let n = events.len().min(LIK_MAX_EVENTS);
+    let mut toy = [LikelihoodEvent::default(); LIK_MAX_EVENTS];
+
+    for _ in 0..toys {
+        for i in 0..n {
+            let sigma = ER_LOG10S2_SIGMA0 + 0.02 * (1.0 - phi_c);
+            let mean = ER_LOG10S2_MEAN0 + ER_S1_GAIN * events[i].s1c - 0.1 * (1.0 - phi_c);
+            toy[i] = LikelihoodEvent {
+                s1c: events[i].s1c,
+                log10_s2c: mean + sigma * rng.gauss(),
+            };
+        }
+        let slice = &toy[..n];
+        let (ll_max, _) = profile_llh(slice, phi_c);
+        let ll_0 = loglik(slice, 0.0, phi_c);
+        let mut ts_t = -2.0 * (ll_0 - ll_max);
+        if ts_t < 0.0 {
+            ts_t = 0.0;
+        }
+        if ts_t >= ts_obs {
+            n_extreme += 1;
+        }
+    }
+    ((n_extreme as f64) + 1.0) / ((toys as f64) + 1.0)
+}
+
+/// Executa análise completa de verossimilhança (PLR + Wilks + Gross-Vitells determinístico).
+pub fn analyze(events: &[LikelihoodEvent], phi_c: f64, toy_seed: u64) -> LikelihoodResult {
+    let n = events.len();
+    if n == 0 || n > LIK_MAX_EVENTS {
+        return LikelihoodResult {
+            mu_hat: 0.0,
+            chi2: 0.0,
+            p_value_local: 1.0,
+            p_global: 1.0,
+            significance_local: 0.0,
+            significance_global: 0.0,
+            is_signal: false,
+            num_events: n as u32,
+        };
+    }
+
+    let (ll_max, mu_hat) = profile_llh(events, phi_c);
+    let ll_0 = loglik(events, 0.0, phi_c);
+    let mut chi2 = -2.0 * (ll_0 - ll_max);
+    if chi2 < 0.0 {
+        chi2 = 0.0;
+    }
+
+    let p_value_local = chi2_pvalue_1dof(chi2);
+    let mut significance_local = norm_ppf(1.0 - p_value_local);
+
+    let mut p_global = look_elsewhere_toy(events, phi_c, chi2, toy_seed, LIK_LEE_TOYS);
+    if p_global < p_value_local {
+        p_global = p_value_local;
+    }
+    if p_global > 1.0 {
+        p_global = 1.0;
+    }
+    let mut significance_global = norm_ppf(1.0 - p_global);
+
+    if p_value_local > 0.5 {
+        significance_local = 0.0;
+    }
+    if p_global > 0.5 {
+        significance_global = 0.0;
+    }
+
+    let mu_hat_ppm = if mu_hat > 0.0 {
+        libm::round(mu_hat * 1_000_000.0) as u64
+    } else {
+        0
+    };
+    let p_local_ppm = if p_value_local > 0.0 {
+        libm::round(p_value_local * 1_000_000.0) as u64
+    } else {
+        0
+    };
+    let p_global_ppm = if p_global > 0.0 {
+        libm::round(p_global * 1_000_000.0) as u64
+    } else {
+        0
+    };
+    let chi2_thousandths = if chi2 > 0.0 {
+        libm::round(chi2 * 1_000.0) as u64
+    } else {
+        0
+    };
+    let sig_global_thousandths = if significance_global > 0.0 {
+        libm::round(significance_global * 1_000.0) as u64
+    } else {
+        0
+    };
+
+    let report_valid = validate_report(
+        mu_hat_ppm,
+        p_local_ppm,
+        p_global_ppm,
+        chi2_thousandths,
+        n as u64,
+    );
+    let is_signal = report_valid && is_signal_gate(sig_global_thousandths, mu_hat_ppm);
+
+    LikelihoodResult {
+        mu_hat,
+        p_value_local,
+        p_global,
+        significance_local,
+        significance_global,
+        chi2,
+        is_signal,
+        num_events: n as u32,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::vec::Vec;
+
+    fn fill_dataset(with_signal: bool) -> Vec<LikelihoodEvent> {
+        let s1 = [12.0, 15.0, 18.0, 21.0, 24.0, 27.0, 30.0, 34.0];
+        let phi_c = 0.85;
+        let mut ev = Vec::new();
+        for _ in 0..5 {
+            for &s in &s1 {
+                ev.push(LikelihoodEvent {
+                    s1c: s,
+                    log10_s2c: ER_LOG10S2_MEAN0 + ER_S1_GAIN * s - 0.1 * (1.0 - phi_c),
+                });
+            }
+        }
+        if with_signal {
+            for &s in &s1 {
+                ev.push(LikelihoodEvent {
+                    s1c: s,
+                    log10_s2c: NR_LOG10S2_MEAN0 + NR_S1_GAIN * s + 0.05 * (phi_c - 0.85),
+                });
+            }
+        }
+        ev
+    }
+
+    #[test]
+    fn test_likelihood_background_and_signal() {
+        let ev_bg = fill_dataset(false);
+        let r_bg = analyze(&ev_bg, 0.85, 0xCACA);
+        assert!((0.0..=1.0).contains(&r_bg.mu_hat));
+        assert_eq!(r_bg.chi2, 0.0);
+        assert!(!r_bg.is_signal);
+        assert!(r_bg.p_value_local >= r_bg.p_global - 1e-12);
+        assert!(r_bg.significance_global <= r_bg.significance_local + 1e-9);
+
+        let ev_sig = fill_dataset(true);
+        let r_sig = analyze(&ev_sig, 0.85, 0xCACA);
+        assert!(r_sig.chi2 >= 0.0);
+        assert!((0.0..=1.0).contains(&r_sig.mu_hat));
+        assert!((0.0..=1.0).contains(&r_sig.p_value_local));
+        assert!(r_sig.p_global >= 1.0 / ((LIK_LEE_TOYS + 1) as f64));
+        assert!(r_sig.p_global >= r_sig.p_value_local - 1e-12);
+        assert!(r_sig.chi2 > r_bg.chi2);
+
+        let r2 = analyze(&ev_sig, 0.85, 0xCACA);
+        assert_eq!(r_sig, r2);
+    }
+
+    #[test]
+    fn test_likelihood_seeds_and_weak_signal() {
+        let ev_sig = fill_dataset(true);
+        let seeds = [0x1, 0x42, 0xCACA, 0xF00D, 0xDEAD, 0xBEEF, 0x1234_5678];
+        for &seed in &seeds {
+            let rs = analyze(&ev_sig, 0.85, seed);
+            assert!(rs.p_global >= 1.0 / ((LIK_LEE_TOYS + 1) as f64));
+            assert!(rs.p_global >= rs.p_value_local);
+            assert!(rs.p_global <= 1.0);
+            assert!(rs.significance_global <= rs.significance_local + 1e-9);
+        }
+
+        let mut ev_weak = fill_dataset(false);
+        ev_weak[0].log10_s2c = NR_LOG10S2_MEAN0 + NR_S1_GAIN * ev_weak[0].s1c;
+        for &seed in &seeds {
+            let rw = analyze(&ev_weak, 0.85, seed);
+            assert!(rw.p_global >= rw.p_value_local);
+            assert!(rw.p_global <= 1.0);
+            assert!(rw.significance_global <= rw.significance_local + 1e-9);
+        }
+    }
+
+    #[test]
+    fn test_likelihood_empty_and_contract_gates() {
+        let r_empty = analyze(&[], 0.85, 0);
+        assert!(!r_empty.is_signal);
+        assert_eq!(r_empty.num_events, 0);
+
+        assert!(validate_report(250_000, 1_000, 5_000, 6_250, 42));
+        assert!(!validate_report(250_000, 9_000, 5_000, 6_250, 42));
+        assert!(!validate_report(1_000_001, 1_000, 5_000, 6_250, 42));
+        assert!(is_signal_gate(3_000, 200_000));
+        assert!(!is_signal_gate(3_000, 50_000));
+        assert!(!is_signal_gate(2_000, 200_000));
+    }
+}

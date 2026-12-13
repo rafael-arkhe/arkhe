@@ -13,7 +13,7 @@ permissions:
 
 jobs:
   test:
-    name: Cargo workspace tests (6 root members)
+    name: Cargo root & no_std safety kernel tests
     runs-on: ubuntu-latest
     timeout-minutes: 30
     defaults:
@@ -33,5 +33,23 @@ jobs:
         with:
           shared-key: root-rust-workspace
 
-      - name: Run workspace tests
-        run: cargo test --workspace --no-fail-fast
+      - name: Verify Zeno parameter sync
+        run: python3 tools/scripts/sync_zeno_params.py --check
+
+      - name: Run no_std safety kernel tests (debug & release)
+        run: |
+          set -euo pipefail
+          cargo test --locked \
+            -p arkhe-zeno-veto \
+            -p arkhe-observador-primordial \
+            -p arkhe-metatron-unitary-kernel \
+            -p arkhe-no-cloning \
+            -p arkhe-likelihood-kernel \
+            -p arkhe-thermodynamics-kernel
+          cargo test --locked --release \
+            -p arkhe-zeno-veto \
+            -p arkhe-observador-primordial \
+            -p arkhe-metatron-unitary-kernel \
+            -p arkhe-no-cloning \
+            -p arkhe-likelihood-kernel \
+            -p arkhe-thermodynamics-kernel

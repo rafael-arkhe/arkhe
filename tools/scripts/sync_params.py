@@ -41,7 +41,6 @@ ROOT = Path(__file__).resolve().parents[2]
 LEAN_KERNEL_MODULE_REL = Path("lean-llm-agi/AGIKernelParams.lean")
 LEAN_KERNEL_AGI_REL = Path("lean-llm-agi/AGIKernel.lean")
 BUILD_MANIFEST_REL = Path("lean-llm-agi/build-manifest.json")
-OBSERVADOR_C_REL = Path("observador_primordial.c")
 
 MAX_SAFE_FIXED = 1_000_000_000_000
 
@@ -57,24 +56,18 @@ class WiringRule:
 
 
 WIRING_RULES: tuple[WiringRule, ...] = (
-    # Consumidores Zeno (C + Lean)
+    # Consumidores Zeno (Rust no_std + Lean)
     WiringRule(
         scope="zeno",
-        consumer_rel=OBSERVADOR_C_REL,
-        pattern=re.compile(r'^\s*#\s*include\s+"zeno_params\.h"\s*$', re.MULTILINE),
-        description='incluir `#include "zeno_params.h"`',
-    ),
-    WiringRule(
-        scope="zeno",
-        consumer_rel=OBSERVADOR_C_REL,
+        consumer_rel=sync_zeno_params.RUST_OBSERVADOR_LIB_REL,
         pattern=re.compile(r"\bZENO_VETO_THRESHOLD\b"),
-        description="referenciar `ZENO_VETO_THRESHOLD` de `zeno_params.h`",
+        description="referenciar `ZENO_VETO_THRESHOLD` de `arkhe_zeno_veto::zeno_params`",
     ),
     WiringRule(
         scope="zeno",
-        consumer_rel=sync_zeno_params.C_SOURCE_REL,
-        pattern=re.compile(r'^\s*#\s*include\s+"zeno_params\.h"\s*$', re.MULTILINE),
-        description='incluir `#include "zeno_params.h"`',
+        consumer_rel=sync_zeno_params.RUST_ZENO_LIB_REL,
+        pattern=re.compile(r"^\s*pub\s+mod\s+zeno_params\s*;\s*$", re.MULTILINE),
+        description="declarar `pub mod zeno_params;`",
     ),
     WiringRule(
         scope="zeno",
@@ -339,9 +332,9 @@ def build_targets(root: Path, scope: str = "all") -> list[tuple[Path, Path, str,
         targets.extend(
             [
                 (
-                    root / sync_zeno_params.C_HEADER_REL,
-                    sync_zeno_params.C_HEADER_REL,
-                    sync_zeno_params.render_c_header(zeno_params),
+                    root / sync_zeno_params.RUST_MODULE_REL,
+                    sync_zeno_params.RUST_MODULE_REL,
+                    sync_zeno_params.render_rust_module(zeno_params),
                     sync_zeno_params.MANIFEST_REL.as_posix(),
                 ),
                 (

@@ -1,0 +1,11 @@
+[package]
+name = "arkhe-no-cloning"
+version = "1.0.0"
+edition = "2024"
+license = "Apache-2.0"
+description = "Implementação no_std do Teorema do No-Cloning como invariante constitucional no Kernel AQ2"
+
+[dependencies]
+
+[lints]
+workspace = true

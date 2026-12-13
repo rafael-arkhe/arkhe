@@ -1,5 +1,4 @@
-# Standalone crate — not part of the repo-root workspace.
-[workspace]
+# Membro do workspace raiz unificado.
 
 [package]
 name = "arkhe-soc-tlm"

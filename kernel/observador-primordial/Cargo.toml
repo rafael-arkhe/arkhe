@@ -1,0 +1,12 @@
+[package]
+name = "arkhe-observador-primordial"
+version = "1.0.0"
+edition = "2024"
+license = "Apache-2.0"
+description = "Observador Primordial no_std no Kernel AQ2 com guarda atômica anti-reentrância"
+
+[dependencies]
+arkhe-zeno-veto = { path = "../zeno-veto" }
+
+[lints]
+workspace = true

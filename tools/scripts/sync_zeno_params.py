@@ -2,7 +2,7 @@
 """Deterministic generator and CI drift checker for shared Zeno safety parameters.
 
 Reads the canonical ``zeno_params.json`` manifest and generates or validates:
-  - ``zeno_params.h`` (C99 / AURIX TC4x-compatible header included by ``zeno_veto.c``)
+  - ``kernel/zeno-veto/src/zeno_params.rs`` (Rust ``no_std`` constants for ``arkhe-zeno-veto``)
   - ``lean-llm-agi/ZenoParams.lean`` (Lean 4 constants imported by ``Percolation.lean``)
 
 Usage (from repository root):
@@ -23,10 +23,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 
 MANIFEST_REL = Path("zeno_params.json")
-C_HEADER_REL = Path("zeno_params.h")
+RUST_MODULE_REL = Path("kernel/zeno-veto/src/zeno_params.rs")
 LEAN_MODULE_REL = Path("lean-llm-agi/ZenoParams.lean")
-C_SOURCE_REL = Path("zeno_veto.c")
-OBSERVADOR_C_REL = Path("observador_primordial.c")
+RUST_ZENO_LIB_REL = Path("kernel/zeno-veto/src/lib.rs")
+RUST_OBSERVADOR_LIB_REL = Path("kernel/observador-primordial/src/lib.rs")
 LEAN_PERCOLATION_REL = Path("lean-llm-agi/Percolation.lean")
 
 REQUIRED_KEYS = (
@@ -37,7 +37,8 @@ REQUIRED_KEYS = (
     "restore_entropy",
 )
 
-INCLUDE_RE = re.compile(r'^\s*#\s*include\s+"zeno_params\.h"\s*$', re.MULTILINE)
+RUST_MOD_RE = re.compile(r"^\s*pub\s+mod\s+zeno_params\s*;\s*$", re.MULTILINE)
+RUST_OBS_USE_RE = re.compile(r"\bZENO_VETO_THRESHOLD\b")
 IMPORT_RE = re.compile(r"^\s*import\s+ZenoParams\s*$", re.MULTILINE)
 
 
@@ -102,8 +103,8 @@ def load_manifest(manifest_path: Path) -> dict[str, Decimal]:
     return params
 
 
-def render_c_header(params: dict[str, Decimal]) -> str:
-    """Render the C99 / AURIX TC4x-compatible Zeno parameter header."""
+def render_rust_module(params: dict[str, Decimal]) -> str:
+    """Render the Rust no_std Zeno parameter module."""
     target_ratio = _format_decimal(params["target_ratio"])
     tolerance = _format_decimal(params["tolerance"])
     restore_phi_c = _format_decimal(params["restore_phi_c"])
@@ -111,24 +112,28 @@ def render_c_header(params: dict[str, Decimal]) -> str:
     restore_entropy = _format_decimal(params["restore_entropy"])
 
     return (
-        "/*\n"
-        " * zeno_params.h — Parâmetros canônicos do Efeito Zeno (gerado automaticamente)\n"
-        " * Fonte canônica: zeno_params.json\n"
-        " * Gerador: python3 tools/scripts/sync_zeno_params.py --generate\n"
-        " * NÃO EDITE MANUALMENTE — altere zeno_params.json e execute o gerador.\n"
-        " */\n"
+        "// zeno_params.rs — Parâmetros canônicos do Efeito Zeno (gerado automaticamente)\n"
+        "// Fonte canônica: zeno_params.json\n"
+        "// Gerador: python3 tools/scripts/sync_zeno_params.py --generate\n"
+        "// NÃO EDITE MANUALMENTE — altere zeno_params.json e execute o gerador.\n"
         "\n"
-        "#ifndef ZENO_PARAMS_H\n"
-        "#define ZENO_PARAMS_H\n"
+        "/// Limiar alvo de coerência φ⁻¹ (`ZENO_TARGET_RATIO`).\n"
+        f"pub const ZENO_TARGET_RATIO: f64 = {target_ratio};\n"
         "\n"
-        f"#define ZENO_TARGET_RATIO    {target_ratio}\n"
-        f"#define ZENO_TOLERANCE       {tolerance}\n"
-        f"#define ZENO_RESTORE_PHI_C   {restore_phi_c}\n"
-        f"#define ZENO_RESTORE_RATIO   {restore_ratio}\n"
-        f"#define ZENO_RESTORE_ENTROPY {restore_entropy}\n"
-        "#define ZENO_VETO_THRESHOLD  (ZENO_TARGET_RATIO - ZENO_TOLERANCE)\n"
+        "/// Margem de histerese do veto Zeno (`ZENO_TOLERANCE`).\n"
+        f"pub const ZENO_TOLERANCE: f64 = {tolerance};\n"
         "\n"
-        "#endif /* ZENO_PARAMS_H */\n"
+        "/// Coerência Φ_C restaurada pelo MemHarness (`ZENO_RESTORE_PHI_C`).\n"
+        f"pub const ZENO_RESTORE_PHI_C: f64 = {restore_phi_c};\n"
+        "\n"
+        "/// Razão de coerência restaurada pelo MemHarness (`ZENO_RESTORE_RATIO`).\n"
+        f"pub const ZENO_RESTORE_RATIO: f64 = {restore_ratio};\n"
+        "\n"
+        "/// Entropia restaurada pelo MemHarness (`ZENO_RESTORE_ENTROPY`).\n"
+        f"pub const ZENO_RESTORE_ENTROPY: f64 = {restore_entropy};\n"
+        "\n"
+        "/// Limiar efetivo de disparo de veto (`ZENO_TARGET_RATIO - ZENO_TOLERANCE`).\n"
+        "pub const ZENO_VETO_THRESHOLD: f64 = ZENO_TARGET_RATIO - ZENO_TOLERANCE;\n"
     )
 
 
@@ -198,14 +203,22 @@ def check_target(path: Path, expected: str, root: Path) -> list[str]:
 
 
 def check_wiring(root: Path) -> list[str]:
-    """Verify that zeno_veto.c and observador_primordial.c include zeno_params.h and Percolation.lean imports ZenoParams."""
+    """Verify that Rust no_std kernels and Percolation.lean consume generated Zeno params."""
     errors: list[str] = []
-    for c_rel in (C_SOURCE_REL, OBSERVADOR_C_REL):
-        c_source = root / c_rel
-        if not c_source.exists():
-            errors.append(f"Arquivo C ausente: {c_rel.as_posix()}")
-        elif not INCLUDE_RE.search(c_source.read_text(encoding="utf-8")):
-            errors.append(f'{c_rel.as_posix()} deve incluir #include "zeno_params.h".')
+
+    zeno_lib = root / RUST_ZENO_LIB_REL
+    if not zeno_lib.exists():
+        errors.append(f"Arquivo Rust ausente: {RUST_ZENO_LIB_REL.as_posix()}")
+    elif not RUST_MOD_RE.search(zeno_lib.read_text(encoding="utf-8")):
+        errors.append(f"{RUST_ZENO_LIB_REL.as_posix()} deve declarar `pub mod zeno_params;`.")
+
+    obs_lib = root / RUST_OBSERVADOR_LIB_REL
+    if not obs_lib.exists():
+        errors.append(f"Arquivo Rust ausente: {RUST_OBSERVADOR_LIB_REL.as_posix()}")
+    elif not RUST_OBS_USE_RE.search(obs_lib.read_text(encoding="utf-8")):
+        errors.append(
+            f"{RUST_OBSERVADOR_LIB_REL.as_posix()} deve referenciar `ZENO_VETO_THRESHOLD`."
+        )
 
     lean_perc = root / LEAN_PERCOLATION_REL
     if not lean_perc.exists():
@@ -218,13 +231,13 @@ def check_wiring(root: Path) -> list[str]:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Gera ou valida cabeçalho C e módulo Lean a partir de zeno_params.json."
+        description="Gera ou valida módulo Rust no_std e módulo Lean a partir de zeno_params.json."
     )
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument(
         "--generate",
         action="store_true",
-        help="Gera zeno_params.h e lean-llm-agi/ZenoParams.lean a partir de zeno_params.json.",
+        help="Gera kernel/zeno-veto/src/zeno_params.rs e lean-llm-agi/ZenoParams.lean.",
     )
     mode.add_argument(
         "--check",
@@ -246,14 +259,14 @@ def main(argv: list[str] | None = None) -> int:
         print(f"::error::{exc}", file=sys.stderr)
         return 1
 
-    c_header_content = render_c_header(params)
+    rust_module_content = render_rust_module(params)
     lean_module_content = render_lean_module(params)
-    c_header_path = root / C_HEADER_REL
+    rust_module_path = root / RUST_MODULE_REL
     lean_module_path = root / LEAN_MODULE_REL
 
     if args.check:
         errors = []
-        errors.extend(check_target(c_header_path, c_header_content, root))
+        errors.extend(check_target(rust_module_path, rust_module_content, root))
         errors.extend(check_target(lean_module_path, lean_module_content, root))
         errors.extend(check_wiring(root))
         if errors:
@@ -261,14 +274,15 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"::error::{err}", file=sys.stderr)
             return 1
         print(
-            "ok: zeno_params.h e lean-llm-agi/ZenoParams.lean estão sincronizados com "
-            "zeno_params.json."
+            "ok: kernel/zeno-veto/src/zeno_params.rs e lean-llm-agi/ZenoParams.lean estão "
+            "sincronizados com zeno_params.json."
         )
         return 0
 
-    c_header_path.write_text(c_header_content, encoding="utf-8")
+    rust_module_path.parent.mkdir(parents=True, exist_ok=True)
+    rust_module_path.write_text(rust_module_content, encoding="utf-8")
     lean_module_path.write_text(lean_module_content, encoding="utf-8")
-    print(f"Gerado: {C_HEADER_REL.as_posix()}")
+    print(f"Gerado: {RUST_MODULE_REL.as_posix()}")
     print(f"Gerado: {LEAN_MODULE_REL.as_posix()}")
     return 0
 

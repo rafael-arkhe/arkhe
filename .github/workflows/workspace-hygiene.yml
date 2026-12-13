@@ -1,6 +1,6 @@
 # .github/workflows/workspace-hygiene.yml — guard de integridade (bloco 1078, 2026-09-12)
 # Contrato explícito (auditoria 0c1ffd8): .github/workspace-hygiene-expected.txt
-# lista os membros declarados em arkhe-monorepo/Cargo.toml que NAO estao
+# lista os membros declarados em Cargo.toml que NAO estao
 # commitados (dívida conhecida). O checker falha SOMENTE em desvio do contrato:
 #   - membro ausente que nao consta no ficheiro  => regressao (vermelho)
 #   - membro do ficheiro que ja foi commitado    => exigencia de limpar a linha
@@ -11,8 +11,8 @@ name: Workspace Hygiene (fresh checkout)
 on:
   push:
     paths:
-      - "arkhe-monorepo/Cargo.toml"
-      - "arkhe-monorepo/Cargo.lock"
+      - "Cargo.toml"
+      - "Cargo.lock"
       - ".github/workflows/workspace-hygiene.yml"
       - ".github/workspace-hygiene-expected.txt"
       - "tools/scripts/check_workspace_hygiene.py"
@@ -24,8 +24,8 @@ on:
       - "**/.github/workflows/**"
   pull_request:
     paths:
-      - "arkhe-monorepo/Cargo.toml"
-      - "arkhe-monorepo/Cargo.lock"
+      - "Cargo.toml"
+      - "Cargo.lock"
       - ".github/workflows/workspace-hygiene.yml"
       - ".github/workspace-hygiene-expected.txt"
       - "tools/scripts/check_workspace_hygiene.py"
