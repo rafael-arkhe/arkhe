@@ -37,7 +37,7 @@ permissions:
   contents: read
 
 env:
-  ARKHE_CHAIN_PIN: 3a2d5cea48afbb0fc3b76fdbd39b6155d12e6f12
+  ARKHE_CHAIN_PIN: 1559e6cdd67b0763086e010afcb6ae5a09613548
 
 jobs:
   rsi-fast-tests:
@@ -59,7 +59,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: rafael-arkhe/arkhe-chain
-          ref: 3a2d5cea48afbb0fc3b76fdbd39b6155d12e6f12
+          ref: 1559e6cdd67b0763086e010afcb6ae5a09613548
           path: .vendor/arkhe-chain
           persist-credentials: false
 
