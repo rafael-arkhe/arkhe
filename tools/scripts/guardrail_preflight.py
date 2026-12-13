@@ -59,7 +59,7 @@ def main() -> int:
     failed: list[str] = []
     for name, cmd in PREFLIGHT_STEPS:
         print(f"[guardrail-preflight] running {name}...")
-        proc = subprocess.run(cmd, cwd=ROOT)
+        proc = subprocess.run(cmd, cwd=ROOT, check=False)
         if proc.returncode != 0:
             failed.append(name)
 

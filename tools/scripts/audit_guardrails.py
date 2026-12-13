@@ -586,7 +586,16 @@ def discover_ci_python_guardrails(
                     continue
                 if any(
                     token in rest
-                    for token in ("$", "${{", "/tmp/", "--output", "--emit-matrix", "--base")
+                    for token in (
+                        "$",
+                        "${{",
+                        "/tmp/",
+                        "--output",
+                        "--emit-matrix",
+                        "--base",
+                        "--behavioral-report",
+                        "--nightly-report",
+                    )
                 ):
                     continue
                 discovered.setdefault(script_rel, (wf_rel, line_no))
