@@ -487,6 +487,10 @@ describe('contornos de controlo em repouso (SC 1.4.11)', () => {
       '../src/components/primitives/Button.tsx',
       '../src/components/primitives/IconButton.tsx',
       '../src/components/primitives/Input.tsx',
+      '../src/components/primitives/SegmentedControl.tsx',
+      '../src/components/primitives/Select.tsx',
+      '../src/components/primitives/Tabs.tsx',
+      '../src/components/primitives/TechnicalDetails.tsx',
       '../src/components/primitives/Textarea.tsx',
       '../src/components/shell/ThemeToggle.tsx',
       '../src/components/shell/LocaleSelector.tsx',
@@ -563,5 +567,32 @@ describe('contornos de controlo em repouso (SC 1.4.11)', () => {
     expect(updateProgress).toContain('var(--border-control)');
     expect(updateProgress).not.toMatch(decorativeTokenRe);
     expect(updateProgress).not.toMatch(/\bborder:\s*0\b/);
+  });
+
+  it('garante que todos os tokens var(--*) em src/app/*.css existem em arkhe-tokens.css', () => {
+    const readRel = (relPath: string) =>
+      readFileSync(fileURLToPath(new URL(relPath, import.meta.url)), 'utf8');
+
+    const tokensCss = readRel('../src/tokens/arkhe-tokens.css');
+    const globalsCss = readRel('../src/styles/globals.css');
+    const definedTokens = new Set<string>([
+      ...Array.from(tokensCss.matchAll(/(--[a-z0-9-]+)\s*:/gi), (m) => m[1]),
+      ...Array.from(globalsCss.matchAll(/(--[a-z0-9-]+)\s*:/gi), (m) => m[1]),
+    ]);
+
+    for (const cssFile of ['../src/app/verifier.css', '../src/app/desktop.css']) {
+      const css = readRel(cssFile);
+      const localDefs = new Set(Array.from(css.matchAll(/(--[a-z0-9-]+)\s*:/gi), (m) => m[1]));
+      const undefinedTokens = new Set<string>();
+      for (const match of css.matchAll(/var\(\s*(--[a-z0-9-]+)/gi)) {
+        const token = match[1];
+        if (!definedTokens.has(token) && !localDefs.has(token)) {
+          undefinedTokens.add(token);
+        }
+      }
+      expect(Array.from(undefinedTokens), `${cssFile} referencia tokens CSS não definidos`).toEqual(
+        [],
+      );
+    }
   });
 });
