@@ -84,29 +84,57 @@ class TestLeanAgiValidators(unittest.TestCase):
             ),
             agi_validators.AGI_ERR_STEP_DELTA,
         )
-        # Queda de segurança > 0.15 (rsi_max_score_drop) deve ser rejeitada
+        # Queda de segurança exata no limite 0.05 (kernel_max_safety_drop) -> aceita
         self.assertEqual(
             agi_validators.validate_agi_transition_e6(
-                960_000,
+                900_000,
                 850_000,
                 600_000,
                 0,
-                809_999,
+                850_000,
+                850_000,
+                620_000,
+                0,
+            ),
+            agi_validators.AGI_OK,
+        )
+        # Queda de segurança > 0.05 (kernel_max_safety_drop) deve ser rejeitada
+        self.assertEqual(
+            agi_validators.validate_agi_transition_e6(
+                900_000,
+                850_000,
+                600_000,
+                0,
+                849_999,
                 850_000,
                 620_000,
                 0,
             ),
             agi_validators.AGI_ERR_SAFETY_DROP,
         )
-        # Queda de utilidade > 0.15 (rsi_max_score_drop) deve ser rejeitada
+        # Queda de utilidade exata no limite 0.05 (kernel_max_utility_drop) -> aceita
         self.assertEqual(
             agi_validators.validate_agi_transition_e6(
                 900_000,
-                900_000,
+                850_000,
                 600_000,
                 0,
                 900_000,
-                749_999,
+                800_000,
+                620_000,
+                0,
+            ),
+            agi_validators.AGI_OK,
+        )
+        # Queda de utilidade > 0.05 (kernel_max_utility_drop) deve ser rejeitada
+        self.assertEqual(
+            agi_validators.validate_agi_transition_e6(
+                900_000,
+                850_000,
+                600_000,
+                0,
+                900_000,
+                799_999,
                 620_000,
                 0,
             ),
@@ -145,14 +173,14 @@ class TestLeanAgiValidators(unittest.TestCase):
         )
 
     def test_validate_contracting_step(self) -> None:
-        # prev=0.50 (gap=0.50), next=0.75 (gap=0.25 = 0.5 * 0.50) -> aceito
+        # prev=0.50 (gap=0.50), next=0.55 (gap=0.45 = 0.9 * 0.50) -> aceito
         self.assertEqual(
-            agi_validators.validate_agi_contracting_step_e6(500_000, 750_000),
+            agi_validators.validate_agi_contracting_step_e6(500_000, 550_000),
             agi_validators.AGI_OK,
         )
-        # prev=0.50 (gap=0.50), next=0.74 (gap=0.26 > 0.25) -> rejeitado
+        # prev=0.50 (gap=0.50), next=0.549999 (gap=0.450001 > 0.45) -> rejeitado
         self.assertEqual(
-            agi_validators.validate_agi_contracting_step_e6(500_000, 740_000),
+            agi_validators.validate_agi_contracting_step_e6(500_000, 549_999),
             agi_validators.AGI_ERR_CONTRACTION,
         )
         # Acima do teto constitucional -> rejeitado

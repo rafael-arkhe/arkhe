@@ -43,6 +43,15 @@ pub const RSI_MAX_SCORE_DROP: f64 = 0.15;
 /// Orçamento de perturbação adversarial L∞ (`perturbation_budget`).
 pub const PERTURBATION_BUDGET: f64 = 0.05;
 
+/// Fator de contração do núcleo executável (`kernel_contraction_factor`).
+pub const KERNEL_CONTRACTION_FACTOR: f64 = 0.9;
+
+/// Queda máxima de segurança por passo no núcleo executável (`kernel_max_safety_drop`).
+pub const KERNEL_MAX_SAFETY_DROP: f64 = 0.05;
+
+/// Queda máxima de utilidade humana por passo no núcleo executável (`kernel_max_utility_drop`).
+pub const KERNEL_MAX_UTILITY_DROP: f64 = 0.05;
+
 /// Limite de norma de Frobenius para checkpoints RSI (`max_weight_norm`).
 pub const MAX_WEIGHT_NORM: f64 = 25.0;
 

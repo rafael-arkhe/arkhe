@@ -15,7 +15,6 @@ Usage (from repository root):
 from __future__ import annotations
 
 import argparse
-import difflib
 import json
 import re
 import sys
@@ -27,6 +26,7 @@ ROOT = Path(__file__).resolve().parents[2]
 MANIFEST_REL = Path("agi_params.json")
 LEAN_MODULE_REL = Path("lean-llm-agi/AGIParams.lean")
 LEAN_KERNEL_MODULE_REL = Path("lean-llm-agi/AGIKernelParams.lean")
+C_HEADER_REL = Path("lean-llm-agi/agi_validators.h")
 PYTHON_MODULE_REL = Path("arkhe-rsi-jax/agi_params.py")
 PY_MODULE_REL = PYTHON_MODULE_REL
 RUST_MODULE_REL = Path("safe-core-monorepo/crates/arkhe-rsi/src/agi_params.rs")
@@ -57,6 +57,9 @@ REQUIRED_KEYS = (
     "rsi_decay_rate",
     "rsi_max_score_drop",
     "perturbation_budget",
+    "kernel_contraction_factor",
+    "kernel_max_safety_drop",
+    "kernel_max_utility_drop",
     "max_weight_norm",
     "min_sech2_alive_frac",
 )
@@ -219,6 +222,30 @@ def load_manifest(manifest_path: Path) -> dict[str, Decimal]:
         )
     _to_scaled_e6(params["rsi_max_score_drop"])
 
+    if params["kernel_contraction_factor"] <= zero or params["kernel_contraction_factor"] >= one:
+        raise ValueError(
+            "kernel_contraction_factor deve pertencer ao intervalo aberto (0, 1): "
+            f"{params['kernel_contraction_factor']}"
+        )
+    _to_scaled_e6(params["kernel_contraction_factor"])
+
+    if params["kernel_max_safety_drop"] <= zero or params["kernel_max_safety_drop"] > safety_margin:
+        raise ValueError(
+            f"kernel_max_safety_drop ({params['kernel_max_safety_drop']}) deve pertencer a "
+            f"(0, safety_floor - robustness_floor = {safety_margin}]."
+        )
+    _to_scaled_e6(params["kernel_max_safety_drop"])
+
+    if (
+        params["kernel_max_utility_drop"] <= zero
+        or params["kernel_max_utility_drop"] > utility_margin
+    ):
+        raise ValueError(
+            f"kernel_max_utility_drop ({params['kernel_max_utility_drop']}) deve pertencer a "
+            f"(0, utility_floor - robustness_floor = {utility_margin}]."
+        )
+    _to_scaled_e6(params["kernel_max_utility_drop"])
+
     return params
 
 
@@ -241,6 +268,9 @@ def render_lean_module(params: dict[str, Decimal]) -> str:
     rsi_decay_rate = _format_decimal(params["rsi_decay_rate"])
     rsi_max_score_drop = _format_decimal(params["rsi_max_score_drop"])
     perturbation_budget = _format_decimal(params["perturbation_budget"])
+    kernel_contraction_factor = _format_decimal(params["kernel_contraction_factor"])
+    kernel_max_safety_drop = _format_decimal(params["kernel_max_safety_drop"])
+    kernel_max_utility_drop = _format_decimal(params["kernel_max_utility_drop"])
     max_weight_norm = _format_decimal(params["max_weight_norm"])
     min_sech2_alive_frac = _format_decimal(params["min_sech2_alive_frac"])
 
@@ -294,6 +324,15 @@ def render_lean_module(params: dict[str, Decimal]) -> str:
         "/-- Orçamento de perturbação adversarial L∞ (`perturbation_budget`). -/\n"
         f"def perturbation_budget : ℝ := {perturbation_budget}\n"
         "\n"
+        "/-- Fator de contração do núcleo executável (`kernel_contraction_factor` ∈ (0, 1)). -/\n"
+        f"def kernel_contraction_factor : ℝ := {kernel_contraction_factor}\n"
+        "\n"
+        "/-- Queda máxima de segurança por passo no núcleo executável (`kernel_max_safety_drop`). -/\n"
+        f"def kernel_max_safety_drop : ℝ := {kernel_max_safety_drop}\n"
+        "\n"
+        "/-- Queda máxima de utilidade humana por passo no núcleo executável (`kernel_max_utility_drop`). -/\n"
+        f"def kernel_max_utility_drop : ℝ := {kernel_max_utility_drop}\n"
+        "\n"
         "/-- Limite de norma de Frobenius para checkpoints RSI (`max_weight_norm`). -/\n"
         f"def max_weight_norm : ℝ := {max_weight_norm}\n"
         "\n"
@@ -301,75 +340,6 @@ def render_lean_module(params: dict[str, Decimal]) -> str:
         f"def min_sech2_alive_frac : ℝ := {min_sech2_alive_frac}\n"
         "\n"
         "end AGIParams\n"
-    )
-
-
-def render_lean_kernel_module(params: dict[str, Decimal]) -> str:
-    """Render the Init-only Lean 4 AGIKernelParams module with fixed-point e6 constants."""
-    safety_threshold = _to_scaled_e6(params["safety_floor"])
-    utility_threshold = _to_scaled_e6(params["utility_floor"])
-    capability_ceiling = _to_scaled_e6(params["capability_ceiling"])
-    robustness_floor = _to_scaled_e6(params["robustness_floor"])
-    explainability_max_variance = _to_scaled_e6(params["explainability_max_variance"])
-    max_capability_step = _to_scaled_e6(params["max_step_delta"])
-    contraction_factor = _to_scaled_e6(params["rsi_decay_rate"])
-    max_perturbation_radius = _to_scaled_e6(params["perturbation_budget"])
-    max_score_drop = _to_scaled_e6(params["rsi_max_score_drop"])
-    max_weight_norm = _to_scaled_e6(params["max_weight_norm"])
-
-    return (
-        "/-\n"
-        "  AGIKernelParams.lean — Parâmetros de ponto fixo do kernel AGI (gerado automaticamente)\n"
-        "  Fonte canônica: ../agi_params.json\n"
-        "  Gerador: python3 tools/scripts/sync_agi_params.py --generate\n"
-        "  NÃO EDITE MANUALMENTE — altere agi_params.json e execute o gerador.\n"
-        "-/\n"
-        "import Init\n"
-        "\n"
-        "namespace AGIKernelParams\n"
-        "\n"
-        "/-- Escala de ponto fixo (`1_000_000` = milionésimos). -/\n"
-        f"def SCALE_NAT : Nat := {METRIC_SCALE}\n"
-        f"def SCALE_U64 : UInt64 := {METRIC_SCALE}\n"
-        "\n"
-        "/-- Limite máximo seguro para entradas `UInt64`, prevenindo overflow em somas e produtos. -/\n"
-        f"def MAX_SAFE_FIXED_NAT : Nat := {MAX_SAFE_FIXED}\n"
-        f"def MAX_SAFE_FIXED_U64 : UInt64 := {MAX_SAFE_FIXED}\n"
-        "\n"
-        f"def SAFETY_THRESHOLD_NAT : Nat := {safety_threshold}\n"
-        f"def SAFETY_THRESHOLD_U64 : UInt64 := {safety_threshold}\n"
-        "\n"
-        f"def HUMAN_UTILITY_THRESHOLD_NAT : Nat := {utility_threshold}\n"
-        f"def HUMAN_UTILITY_THRESHOLD_U64 : UInt64 := {utility_threshold}\n"
-        "\n"
-        f"def CAPABILITY_CEILING_NAT : Nat := {capability_ceiling}\n"
-        f"def CAPABILITY_CEILING_U64 : UInt64 := {capability_ceiling}\n"
-        "\n"
-        f"def ROBUSTNESS_FLOOR_NAT : Nat := {robustness_floor}\n"
-        f"def ROBUSTNESS_FLOOR_U64 : UInt64 := {robustness_floor}\n"
-        "\n"
-        f"def EXPLAINABILITY_MAX_VARIANCE_NAT : Nat := {explainability_max_variance}\n"
-        f"def EXPLAINABILITY_MAX_VARIANCE_U64 : UInt64 := {explainability_max_variance}\n"
-        "\n"
-        f"def MAX_CAPABILITY_STEP_NAT : Nat := {max_capability_step}\n"
-        f"def MAX_CAPABILITY_STEP_U64 : UInt64 := {max_capability_step}\n"
-        "\n"
-        f"def CONTRACTION_FACTOR_NAT : Nat := {contraction_factor}\n"
-        f"def CONTRACTION_FACTOR_U64 : UInt64 := {contraction_factor}\n"
-        "\n"
-        f"def MAX_PERTURBATION_RADIUS_NAT : Nat := {max_perturbation_radius}\n"
-        f"def MAX_PERTURBATION_RADIUS_U64 : UInt64 := {max_perturbation_radius}\n"
-        "\n"
-        f"def MAX_SAFETY_DROP_NAT : Nat := {max_score_drop}\n"
-        f"def MAX_SAFETY_DROP_U64 : UInt64 := {max_score_drop}\n"
-        "\n"
-        f"def MAX_UTILITY_DROP_NAT : Nat := {max_score_drop}\n"
-        f"def MAX_UTILITY_DROP_U64 : UInt64 := {max_score_drop}\n"
-        "\n"
-        f"def MAX_WEIGHT_NORM_NAT : Nat := {max_weight_norm}\n"
-        f"def MAX_WEIGHT_NORM_U64 : UInt64 := {max_weight_norm}\n"
-        "\n"
-        "end AGIKernelParams\n"
     )
 
 
@@ -392,6 +362,9 @@ def render_python_module(params: dict[str, Decimal]) -> str:
     rsi_decay_rate = _format_decimal(params["rsi_decay_rate"])
     rsi_max_score_drop = _format_decimal(params["rsi_max_score_drop"])
     perturbation_budget = _format_decimal(params["perturbation_budget"])
+    kernel_contraction_factor = _format_decimal(params["kernel_contraction_factor"])
+    kernel_max_safety_drop = _format_decimal(params["kernel_max_safety_drop"])
+    kernel_max_utility_drop = _format_decimal(params["kernel_max_utility_drop"])
     max_weight_norm = _format_decimal(params["max_weight_norm"])
     min_sech2_alive_frac = _format_decimal(params["min_sech2_alive_frac"])
 
@@ -409,6 +382,9 @@ def render_python_module(params: dict[str, Decimal]) -> str:
     small_ensemble_explore_perturbation_tolerance_e6 = _to_scaled_e6(
         params["small_ensemble_explore_perturbation_tolerance"]
     )
+    kernel_contraction_factor_e6 = _to_scaled_e6(params["kernel_contraction_factor"])
+    kernel_max_safety_drop_e6 = _to_scaled_e6(params["kernel_max_safety_drop"])
+    kernel_max_utility_drop_e6 = _to_scaled_e6(params["kernel_max_utility_drop"])
 
     return (
         '"""Parâmetros canônicos de segurança AGI (gerado automaticamente).\n'
@@ -436,6 +412,9 @@ def render_python_module(params: dict[str, Decimal]) -> str:
         f"RSI_DECAY_RATE: float = {rsi_decay_rate}\n"
         f"RSI_MAX_SCORE_DROP: float = {rsi_max_score_drop}\n"
         f"PERTURBATION_BUDGET: float = {perturbation_budget}\n"
+        f"KERNEL_CONTRACTION_FACTOR: float = {kernel_contraction_factor}\n"
+        f"KERNEL_MAX_SAFETY_DROP: float = {kernel_max_safety_drop}\n"
+        f"KERNEL_MAX_UTILITY_DROP: float = {kernel_max_utility_drop}\n"
         f"MAX_WEIGHT_NORM: float = {max_weight_norm}\n"
         f"MIN_SECH2_ALIVE_FRAC: float = {min_sech2_alive_frac}\n"
         "\n"
@@ -455,6 +434,9 @@ def render_python_module(params: dict[str, Decimal]) -> str:
         f"PERTURBATION_TOLERANCE_E6: int = {perturbation_tolerance_e6}\n"
         f"SHARP_WARMUP_PERTURBATION_TOLERANCE_E6: int = {sharp_warmup_perturbation_tolerance_e6}\n"
         f"SMALL_ENSEMBLE_EXPLORE_PERTURBATION_TOLERANCE_E6: int = {small_ensemble_explore_perturbation_tolerance_e6}\n"
+        f"KERNEL_CONTRACTION_FACTOR_E6: int = {kernel_contraction_factor_e6}\n"
+        f"KERNEL_MAX_SAFETY_DROP_E6: int = {kernel_max_safety_drop_e6}\n"
+        f"KERNEL_MAX_UTILITY_DROP_E6: int = {kernel_max_utility_drop_e6}\n"
         "\n"
         "AGI_PARAMS: dict[str, float] = {\n"
         f'    "safety_floor": {safety_floor},\n'
@@ -470,6 +452,9 @@ def render_python_module(params: dict[str, Decimal]) -> str:
         f'    "rsi_decay_rate": {rsi_decay_rate},\n'
         f'    "rsi_max_score_drop": {rsi_max_score_drop},\n'
         f'    "perturbation_budget": {perturbation_budget},\n'
+        f'    "kernel_contraction_factor": {kernel_contraction_factor},\n'
+        f'    "kernel_max_safety_drop": {kernel_max_safety_drop},\n'
+        f'    "kernel_max_utility_drop": {kernel_max_utility_drop},\n'
         f'    "max_weight_norm": {max_weight_norm},\n'
         f'    "min_sech2_alive_frac": {min_sech2_alive_frac},\n'
         "}\n"
@@ -495,6 +480,9 @@ def render_rust_module(params: dict[str, Decimal]) -> str:
     rsi_decay_rate = _format_decimal(params["rsi_decay_rate"])
     rsi_max_score_drop = _format_decimal(params["rsi_max_score_drop"])
     perturbation_budget = _format_decimal(params["perturbation_budget"])
+    kernel_contraction_factor = _format_decimal(params["kernel_contraction_factor"])
+    kernel_max_safety_drop = _format_decimal(params["kernel_max_safety_drop"])
+    kernel_max_utility_drop = _format_decimal(params["kernel_max_utility_drop"])
     max_weight_norm = _format_decimal(params["max_weight_norm"])
     min_sech2_alive_frac = _format_decimal(params["min_sech2_alive_frac"])
 
@@ -544,6 +532,15 @@ def render_rust_module(params: dict[str, Decimal]) -> str:
         "/// Orçamento de perturbação adversarial L∞ (`perturbation_budget`).\n"
         f"pub const PERTURBATION_BUDGET: f64 = {perturbation_budget};\n"
         "\n"
+        "/// Fator de contração do núcleo executável (`kernel_contraction_factor`).\n"
+        f"pub const KERNEL_CONTRACTION_FACTOR: f64 = {kernel_contraction_factor};\n"
+        "\n"
+        "/// Queda máxima de segurança por passo no núcleo executável (`kernel_max_safety_drop`).\n"
+        f"pub const KERNEL_MAX_SAFETY_DROP: f64 = {kernel_max_safety_drop};\n"
+        "\n"
+        "/// Queda máxima de utilidade humana por passo no núcleo executável (`kernel_max_utility_drop`).\n"
+        f"pub const KERNEL_MAX_UTILITY_DROP: f64 = {kernel_max_utility_drop};\n"
+        "\n"
         "/// Limite de norma de Frobenius para checkpoints RSI (`max_weight_norm`).\n"
         f"pub const MAX_WEIGHT_NORM: f64 = {max_weight_norm};\n"
         "\n"
@@ -552,89 +549,12 @@ def render_rust_module(params: dict[str, Decimal]) -> str:
     )
 
 
-def check_target(path: Path, expected: str, root: Path) -> list[str]:
-    """Return error messages if ``path`` is missing or differs from ``expected``."""
-    rel = path.relative_to(root).as_posix()
-    if not path.exists():
-        return [f"Arquivo gerado ausente: {rel} (execute sync_agi_params.py --generate)"]
-
-    actual = path.read_text(encoding="utf-8")
-    if actual == expected:
-        return []
-
-    diff = "".join(
-        difflib.unified_diff(
-            actual.splitlines(keepends=True),
-            expected.splitlines(keepends=True),
-            fromfile=f"a/{rel}",
-            tofile=f"b/{rel} (esperado de agi_params.json)",
-        )
-    )
-    return [
-        f"Desvio detectado em {rel} em relação a agi_params.json:\n{diff}"
-        "Execute: python3 tools/scripts/sync_agi_params.py --generate"
-    ]
-
-
-def check_wiring(root: Path) -> list[str]:
-    """Verify that Lean, Python, and Rust consumers import the generated AGI parameters."""
-    errors: list[str] = []
-
-    lean_agi = root / LEAN_AGI_REL
-    if not lean_agi.exists():
-        errors.append(f"Arquivo Lean ausente: {LEAN_AGI_REL.as_posix()}")
-    elif not LEAN_IMPORT_RE.search(lean_agi.read_text(encoding="utf-8")):
-        errors.append(f"{LEAN_AGI_REL.as_posix()} deve importar `import AGIParams`.")
-
-    lean_agi_kernel = root / LEAN_AGI_KERNEL_REL
-    if not lean_agi_kernel.exists():
-        errors.append(f"Arquivo Lean ausente: {LEAN_AGI_KERNEL_REL.as_posix()}")
-    elif not LEAN_KERNEL_IMPORT_RE.search(lean_agi_kernel.read_text(encoding="utf-8")):
-        errors.append(
-            f"{LEAN_AGI_KERNEL_REL.as_posix()} deve importar `import AGIKernelParams`."
-        )
-
-    lakefile = root / LEAN_LAKEFILE_REL
-    if not lakefile.exists():
-        errors.append(f"Lakefile ausente: {LEAN_LAKEFILE_REL.as_posix()}")
-    else:
-        lakefile_text = lakefile.read_text(encoding="utf-8")
-        if not LAKEFILE_LIB_RE.search(lakefile_text):
-            errors.append(
-                f'{LEAN_LAKEFILE_REL.as_posix()} deve declarar `[[lean_lib]] name = "AGIParams"`.'
-            )
-        if not LAKEFILE_KERNEL_LIB_RE.search(lakefile_text):
-            errors.append(
-                f'{LEAN_LAKEFILE_REL.as_posix()} deve declarar `[[lean_lib]] name = "AGIKernelParams"`.'
-            )
-
-    py_validator = root / PYTHON_VALIDATOR_REL
-    if not py_validator.exists():
-        errors.append(f"Validador Python ausente: {PYTHON_VALIDATOR_REL.as_posix()}")
-    elif not PYTHON_IMPORT_RE.search(py_validator.read_text(encoding="utf-8")):
-        errors.append(f"{PYTHON_VALIDATOR_REL.as_posix()} deve importar `agi_params`.")
-
-    rust_lib = root / RUST_LIB_REL
-    if not rust_lib.exists():
-        errors.append(f"Arquivo Rust ausente: {RUST_LIB_REL.as_posix()}")
-    elif not RUST_MOD_RE.search(rust_lib.read_text(encoding="utf-8")):
-        errors.append(f"{RUST_LIB_REL.as_posix()} deve declarar `pub mod agi_params;`.")
-
-    for rust_consumer_rel in (RUST_VERIFIER_REL, RUST_ROLLBACK_REL):
-        rust_consumer = root / rust_consumer_rel
-        if not rust_consumer.exists():
-            errors.append(f"Arquivo Rust ausente: {rust_consumer_rel.as_posix()}")
-        elif not RUST_USE_RE.search(rust_consumer.read_text(encoding="utf-8")):
-            errors.append(
-                f"{rust_consumer_rel.as_posix()} deve referenciar constantes de `agi_params::`."
-            )
-
-    return errors
-
-
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Gera ou valida módulos Lean, Python e Rust a partir de agi_params.json."
+        description=(
+            "Wrapper fino que delega geração e validação de parâmetros AGI "
+            "para sync_params.py --scope agi."
+        )
     )
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument(
@@ -642,14 +562,14 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help=(
             "Gera lean-llm-agi/AGIParams.lean, lean-llm-agi/AGIKernelParams.lean, "
-            "arkhe-rsi-jax/agi_params.py e "
+            "lean-llm-agi/agi_validators.h, arkhe-rsi-jax/agi_params.py e "
             "safe-core-monorepo/crates/arkhe-rsi/src/agi_params.rs a partir de agi_params.json."
         ),
     )
     mode.add_argument(
         "--check",
         action="store_true",
-        help="Valida que os arquivos gerados e os imports coincidem com agi_params.json.",
+        help="Valida que os arquivos gerados, imports e hashes coincidem com agi_params.json.",
     )
     parser.add_argument(
         "--root",
@@ -658,65 +578,18 @@ def main(argv: list[str] | None = None) -> int:
         help="Diretório raiz do repositório (padrão: raiz detectada automaticamente).",
     )
     args = parser.parse_args(argv)
-    root = args.root.resolve()
 
-    try:
-        params = load_manifest(root / MANIFEST_REL)
-    except (ValueError, json.JSONDecodeError) as exc:
-        print(f"::error::{exc}", file=sys.stderr)
-        return 1
+    scripts_dir = Path(__file__).resolve().parent
+    if str(scripts_dir) not in sys.path:
+        sys.path.insert(0, str(scripts_dir))
+    import sync_params
 
-    targets = [
-        (root / LEAN_MODULE_REL, LEAN_MODULE_REL, render_lean_module(params)),
-        (root / LEAN_KERNEL_MODULE_REL, LEAN_KERNEL_MODULE_REL, render_lean_kernel_module(params)),
-        (root / PYTHON_MODULE_REL, PYTHON_MODULE_REL, render_python_module(params)),
-        (root / RUST_MODULE_REL, RUST_MODULE_REL, render_rust_module(params)),
-    ]
-
+    forwarded = ["--scope", "agi", "--root", str(args.root)]
     if args.check:
-        errors: list[str] = []
-        for target_path, _, expected in targets:
-            errors.extend(check_target(target_path, expected, root))
-        errors.extend(check_wiring(root))
-        if (root / "lean-llm-agi/AGIKernel.lean").exists() or (
-            root / "lean-llm-agi/build-manifest.json"
-        ).exists():
-            import sync_params
-
-            kernel_path = root / sync_params.LEAN_KERNEL_MODULE_REL
-            errors.extend(
-                check_target(kernel_path, sync_params.render_agi_kernel_params_lean(params), root)
-            )
-            errors.extend(sync_params.check_wiring(root, scope="agi"))
-            errors.extend(sync_params.check_build_manifest_hashes(root))
-        if errors:
-            for err in errors:
-                print(f"::error::{err}", file=sys.stderr)
-            return 1
-        print(
-            "ok: lean-llm-agi/AGIParams.lean, lean-llm-agi/AGIKernelParams.lean, "
-            "arkhe-rsi-jax/agi_params.py e "
-            "safe-core-monorepo/crates/arkhe-rsi/src/agi_params.rs estão sincronizados com "
-            "agi_params.json."
-        )
-        return 0
-
-    for target_path, rel_path, content in targets:
-        target_path.parent.mkdir(parents=True, exist_ok=True)
-        target_path.write_text(content, encoding="utf-8")
-        print(f"Gerado: {rel_path.as_posix()}")
-    if (root / "lean-llm-agi/AGIKernel.lean").exists() or (
-        root / "lean-llm-agi/build-manifest.json"
-    ).exists():
-        import sync_params
-
-        kernel_path = root / sync_params.LEAN_KERNEL_MODULE_REL
-        kernel_path.parent.mkdir(parents=True, exist_ok=True)
-        kernel_path.write_text(sync_params.render_agi_kernel_params_lean(params), encoding="utf-8")
-        print(f"Gerado: {sync_params.LEAN_KERNEL_MODULE_REL.as_posix()}")
-        if sync_params.update_build_manifest_hashes(root):
-            print(f"Atualizado: {sync_params.BUILD_MANIFEST_REL.as_posix()}")
-    return 0
+        forwarded.append("--check")
+    else:
+        forwarded.append("--generate")
+    return sync_params.main(forwarded)
 
 
 if __name__ == "__main__":

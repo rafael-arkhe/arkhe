@@ -1,7 +1,7 @@
 /* =============================================================================
  * agi_validators.h — Declarações C dos validadores computáveis de AGI em Lean 4
  * Fonte canônica: agi_params.json
- * Gerador: python3 tools/scripts/sync_agi_params.py --generate
+ * Gerador: python3 tools/scripts/sync_params.py --generate
  * NÃO EDITE MANUALMENTE — altere agi_params.json e execute o gerador.
  *
  * Vinculação em host:

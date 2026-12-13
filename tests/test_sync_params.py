@@ -63,11 +63,24 @@ def test_generate_and_check_roundtrip_updates_build_manifest(tmp_path: Path) -> 
     agi_manifest = ws / sync_agi_params.MANIFEST_REL
     data = json.loads(agi_manifest.read_text(encoding="utf-8"))
     data["safety_floor"] = 0.85
+    data["kernel_contraction_factor"] = 0.85
+    data["kernel_max_safety_drop"] = 0.04
+    data["kernel_max_utility_drop"] = 0.03
     agi_manifest.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
 
     assert sync_params.main(["--check", "--root", str(ws)]) == 1
     assert sync_params.main(["--generate", "--root", str(ws)]) == 0
     assert sync_params.main(["--check", "--root", str(ws)]) == 0
+
+    header_text = (ws / sync_params.AGI_C_HEADER_REL).read_text(encoding="utf-8")
+    assert "#define ARKHE_AGI_CONTRACTION_FACTOR_E6    850000ULL" in header_text
+    assert "#define ARKHE_AGI_MAX_SAFETY_DROP_E6       40000ULL" in header_text
+    assert "#define ARKHE_AGI_MAX_UTILITY_DROP_E6      30000ULL" in header_text
+
+    kernel_text = (ws / sync_params.LEAN_KERNEL_MODULE_REL).read_text(encoding="utf-8")
+    assert "def CONTRACTION_FACTOR_NAT : Nat := 850000" in kernel_text
+    assert "def MAX_SAFETY_DROP_NAT : Nat := 40000" in kernel_text
+    assert "def MAX_UTILITY_DROP_NAT : Nat := 30000" in kernel_text
 
 
 @pytest.mark.parametrize(
@@ -77,6 +90,7 @@ def test_generate_and_check_roundtrip_updates_build_manifest(tmp_path: Path) -> 
         sync_zeno_params.LEAN_MODULE_REL,
         sync_agi_params.LEAN_MODULE_REL,
         sync_params.LEAN_KERNEL_MODULE_REL,
+        sync_params.AGI_C_HEADER_REL,
         sync_agi_params.PYTHON_MODULE_REL,
         sync_agi_params.RUST_MODULE_REL,
     ],
