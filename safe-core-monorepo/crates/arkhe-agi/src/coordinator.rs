@@ -324,6 +324,9 @@ where
         if max_chars <= wrapper_chars {
             let mut seen = HashSet::new();
             for entry in entries {
+                if is_evaluation_memory_entry(&entry) {
+                    continue;
+                }
                 let value = entry.value.trim();
                 if value.is_empty()
                     || is_duplicate_of_history(value, &history_contents)
@@ -358,6 +361,9 @@ where
         let mut seen = HashSet::new();
 
         for entry in entries {
+            if is_evaluation_memory_entry(&entry) {
+                continue;
+            }
             let value = entry.value.trim();
             if value.is_empty()
                 || is_duplicate_of_history(value, &history_contents)
@@ -912,6 +918,20 @@ where
     ) -> Result<TypedGraph<MemoryNode, MemoryEdge>, MemoryGraphError> {
         self.memory.memory_graph().await
     }
+}
+
+/// Returns `true` when a recalled [`MemoryEntry`] is an evaluation feedback
+/// record that must never be injected into subsequent inference prompts.
+fn is_evaluation_memory_entry(entry: &MemoryEntry) -> bool {
+    if entry.key.contains(":eval:") || entry.key.starts_with("eval:") {
+        return true;
+    }
+    let trimmed = entry.value.trim_start();
+    let prefix = "evaluation feedback";
+    trimmed.len() >= prefix.len()
+        && trimmed
+            .get(..prefix.len())
+            .is_some_and(|head| head.eq_ignore_ascii_case(prefix))
 }
 
 /// Checks whether a recalled memory entry already duplicates recent messages in `SessionHistory`.

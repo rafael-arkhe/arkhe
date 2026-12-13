@@ -967,7 +967,11 @@ async fn evaluate_session_populates_trajectory_metadata_and_stores_semantic_feed
         "trajectory-session",
         "sys",
         LocalDevSimulatorClient::new_arc(),
-    );
+    )
+    .with_agi_config(AgiConfig {
+        store_eval_feedback: true,
+        ..AgiConfig::default()
+    });
     coord
         .register_tool(FetchUrlTool::with_base_url(server.url()))
         .await;

@@ -16,5 +16,6 @@ pub mod types;
 /// Module `validation_detector`.
 pub mod validation_detector;
 
+pub use contradiction::ContradictionScorer;
 pub use evaluator::SessionEvaluator;
 pub use types::*;
