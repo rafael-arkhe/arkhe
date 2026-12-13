@@ -177,7 +177,6 @@ struct PersistenceWorker {
     signer: Arc<dyn EnclaveSigner>,
     clock: MonotonicEnclaveClock,
     records: Vec<EvidenceRecord>,
-    mmr: Blake3Mmr,
     latest_checkpoint: Option<SignedCheckpoint>,
     read_state: Arc<RwLock<ReadState>>,
     cmd_rx: mpsc::Receiver<PersistCommand>,
@@ -216,7 +215,6 @@ impl PersistenceWorker {
 
         // 1. Constrói todos os registros do lote em ordem estrita de cadeia de hashes
         //    e carimbos monotônicos internos do enclave.
-        let mut speculative_mmr = self.mmr.clone();
         let mut prev_hash = self.records.last().map(|r| r.hash).unwrap_or(GENESIS_HASH);
         let base_index = self.records.len() as u64;
 
@@ -231,28 +229,42 @@ impl PersistenceWorker {
             prev_hash = record.hash;
 
             let leaf_digest = record_leaf_digest(&record.mmr_leaf_bytes());
-            speculative_mmr.push_leaf(leaf_digest);
 
             built_records.push(record);
             leaf_digests.push(leaf_digest);
             reply_senders.push(item.reply_tx);
         }
 
-        let mmr_root = speculative_mmr.root();
-        let tree_size = speculative_mmr.len();
-        let mmr_root_hex = hex::encode(mmr_root);
+        // Calcula raiz especulativa, provas de inclusão e delta sobre o único MMR
+        // compartilhado em ReadState sob bloqueio de leitura curto, liberando-o antes
+        // de assinatura ML-DSA-65, E/S de WAL e ancoragem em quórum.
+        let (mmr_root, tree_size, inclusion_proofs, mmr_delta) = {
+            let guard = self.read_state.blocking_read();
+            let mut overlay = guard.mmr.begin_batch();
+            for &leaf_digest in &leaf_digests {
+                overlay.push_leaf(leaf_digest);
+            }
 
-        let mut inclusion_proofs = Vec::with_capacity(built_records.len());
-        for record in &built_records {
-            match speculative_mmr.inclusion_proof(record.index) {
-                Ok(proof) => inclusion_proofs.push(proof),
-                Err(e) => {
-                    let msg = format!("erro ao gerar prova de inclusão AKG-MMR-v2: {e}");
-                    reply_err_all(reply_senders, &msg);
-                    return;
+            let mmr_root = overlay.root();
+            let tree_size = overlay.len();
+
+            let mut inclusion_proofs = Vec::with_capacity(built_records.len());
+            for record in &built_records {
+                match overlay.inclusion_proof(record.index) {
+                    Ok(proof) => inclusion_proofs.push(proof),
+                    Err(e) => {
+                        let msg = format!("erro ao gerar prova de inclusão AKG-MMR-v2: {e}");
+                        drop(guard);
+                        reply_err_all(reply_senders, &msg);
+                        return;
+                    }
                 }
             }
-        }
+
+            let delta = overlay.into_delta();
+            (mmr_root, tree_size, inclusion_proofs, delta)
+        };
+        let mmr_root_hex = hex::encode(mmr_root);
 
         // 2. Assina o checkpoint do lote com ML-DSA-65 fora do executor Tokio.
         let last_record = match built_records.last() {
@@ -351,17 +363,23 @@ impl PersistenceWorker {
             }
         };
 
-        // 5. Confirma em memória e publica snapshot em ReadState apenas após WAL sync_all + quórum.
-        self.records.extend(built_records.iter().cloned());
-        self.mmr = speculative_mmr;
-        self.latest_checkpoint = Some(anchored_checkpoint.clone());
-
+        // 5. Aplica o delta pré-computado em O(B) no único MMR em ReadState e confirma
+        //    em memória apenas após WAL sync_all + quórum.
         {
             let mut guard = self.read_state.blocking_write();
+            if let Err(e) = guard.mmr.apply_delta(mmr_delta) {
+                drop(guard);
+                self.rollback_wal(pre_batch_wal_len);
+                let msg = format!("erro ao aplicar delta AKG-MMR-v2 no estado de leitura: {e}");
+                reply_err_all(reply_senders, &msg);
+                return;
+            }
             guard.records.extend(built_records.iter().cloned());
-            guard.mmr = self.mmr.clone();
             guard.latest_checkpoint = Some(anchored_checkpoint.clone());
         }
+
+        self.records.extend(built_records.iter().cloned());
+        self.latest_checkpoint = Some(anchored_checkpoint.clone());
 
         // 6. Entrega recibos individuais verificáveis a todos os chamadores do lote.
         for (((record, leaf_digest), inclusion_proof), reply_tx) in built_records
@@ -556,7 +574,7 @@ impl TeeEvidentialService {
 
         let read_state = Arc::new(RwLock::new(ReadState {
             records: records.clone(),
-            mmr: mmr.clone(),
+            mmr,
             latest_checkpoint: latest_checkpoint.clone(),
         }));
 
@@ -576,7 +594,6 @@ impl TeeEvidentialService {
             signer: Arc::clone(&signer),
             clock,
             records,
-            mmr,
             latest_checkpoint,
             read_state: Arc::clone(&read_state),
             cmd_rx,
@@ -907,7 +924,13 @@ mod tests {
     use ed25519_dalek::SigningKey;
     use tempfile::TempDir;
 
-    async fn build_test_service(wal_path: &Path) -> Arc<TeeEvidentialService> {
+    async fn build_test_service_with_witnesses(
+        wal_path: &Path,
+    ) -> (
+        Arc<TeeEvidentialService>,
+        Arc<InMemoryWitness>,
+        Arc<InMemoryWitness>,
+    ) {
         let att_root_key = SigningKey::from_bytes(&[0x55u8; 32]);
         let signer = Arc::new(
             SealedEnclaveSigner::generate(
@@ -920,14 +943,22 @@ mod tests {
         let w1 = Arc::new(InMemoryWitness::from_seed("w1", [11u8; 32]));
         let w2 = Arc::new(InMemoryWitness::from_seed("w2", [12u8; 32]));
         let trust = signer.pinned_trust(vec![w1.trusted_descriptor(), w2.trusted_descriptor()], 2);
-        let witnesses: Vec<Arc<dyn RemoteWitness>> = vec![w1, w2];
+        let witnesses: Vec<Arc<dyn RemoteWitness>> = vec![
+            Arc::clone(&w1) as Arc<dyn RemoteWitness>,
+            Arc::clone(&w2) as Arc<dyn RemoteWitness>,
+        ];
         let quorum =
             Arc::new(WitnessQuorumAnchor::new(witnesses, 2, trust).expect("quorum anchor"));
-        Arc::new(
+        let service = Arc::new(
             TeeEvidentialService::open(wal_path, signer, quorum)
                 .await
                 .expect("open service"),
-        )
+        );
+        (service, w1, w2)
+    }
+
+    async fn build_test_service(wal_path: &Path) -> Arc<TeeEvidentialService> {
+        build_test_service_with_witnesses(wal_path).await.0
     }
 
     #[tokio::test]
@@ -1018,5 +1049,143 @@ mod tests {
             })
             .await;
         assert!(matches!(after, DaemonResponse::Err(_)));
+    }
+
+    #[tokio::test]
+    async fn witness_quorum_failure_leaves_read_state_untouched_and_allows_recovery() {
+        use arkhe_evidence_client::{decode_32, verify_mmr_consistency, verify_mmr_inclusion};
+
+        let tmp = TempDir::new().expect("tempdir");
+        let wal_path = tmp.path().join("quorum-fault.wal");
+        let (service, w1, w2) = build_test_service_with_witnesses(&wal_path).await;
+
+        // 1. Confirma registro inicial com quórum saudável.
+        let first_receipt = match service
+            .handle_request(DaemonRequest::Append {
+                payload: b"initial-record".to_vec(),
+            })
+            .await
+        {
+            DaemonResponse::Receipt(r) => *r,
+            other => panic!("esperado recibo inicial, obtido: {other:?}"),
+        };
+        assert_eq!(first_receipt.record.index, 0);
+        assert_eq!(first_receipt.tree_size, 1);
+
+        let hash_before = service.handle_request(DaemonRequest::LatestHash).await;
+        let cp_before = service
+            .handle_request(DaemonRequest::LatestCheckpoint)
+            .await;
+
+        // 2. Simula indisponibilidade do quórum de testemunhas.
+        w1.set_available(false);
+        w2.set_available(false);
+
+        let mut handles = Vec::new();
+        for i in 0..4usize {
+            let svc = Arc::clone(&service);
+            handles.push(tokio::spawn(async move {
+                svc.handle_request(DaemonRequest::Append {
+                    payload: format!("quorum-failed-{i}").into_bytes(),
+                })
+                .await
+            }));
+        }
+        for h in handles {
+            let resp = h.await.expect("join");
+            assert!(
+                matches!(resp, DaemonResponse::Err(_)),
+                "esperado erro de quórum, obtido: {resp:?}"
+            );
+        }
+
+        // 3. ReadState e WAL devem permanecer intactos (delta descartado sem mutação).
+        assert!(matches!(
+            service.handle_request(DaemonRequest::Len).await,
+            DaemonResponse::Len(1)
+        ));
+        assert!(matches!(
+            service
+                .handle_request(DaemonRequest::RecordAt { index: 1 })
+                .await,
+            DaemonResponse::Record(None)
+        ));
+        assert_eq!(
+            format!(
+                "{:?}",
+                service.handle_request(DaemonRequest::LatestHash).await
+            ),
+            format!("{:?}", hash_before)
+        );
+        assert_eq!(
+            format!(
+                "{:?}",
+                service
+                    .handle_request(DaemonRequest::LatestCheckpoint)
+                    .await
+            ),
+            format!("{:?}", cp_before)
+        );
+        let wal_lines = std::fs::read_to_string(&wal_path)
+            .expect("read wal")
+            .lines()
+            .filter(|l| !l.trim().is_empty())
+            .count();
+        assert_eq!(
+            wal_lines, 1,
+            "WAL deve ter sofrido rollback após falha de quórum"
+        );
+
+        // 4. Restaura quórum e verifica que novas anexações produzem recibos e provas consistentes.
+        w1.set_available(true);
+        w2.set_available(true);
+
+        let rec_1 = match service
+            .handle_request(DaemonRequest::Append {
+                payload: b"recovered-1".to_vec(),
+            })
+            .await
+        {
+            DaemonResponse::Receipt(r) => *r,
+            other => panic!("esperado recibo após recuperação, obtido: {other:?}"),
+        };
+        assert_eq!(rec_1.record.index, 1);
+        assert_eq!(rec_1.tree_size, 2);
+
+        let rec_2 = match service
+            .handle_request(DaemonRequest::Append {
+                payload: b"recovered-2".to_vec(),
+            })
+            .await
+        {
+            DaemonResponse::Receipt(r) => *r,
+            other => panic!("esperado segundo recibo após recuperação, obtido: {other:?}"),
+        };
+        assert_eq!(rec_2.record.index, 2);
+        assert_eq!(rec_2.tree_size, 3);
+
+        // Valida inclusão e consistência contra o único MMR compartilhado em ReadState.
+        let leaf_2 = decode_32(&rec_2.leaf_digest_hex).expect("leaf2");
+        let root_2 = decode_32(&rec_2.mmr_root_hex).expect("root2");
+        assert!(verify_mmr_inclusion(
+            &leaf_2,
+            &rec_2.inclusion_proof,
+            &root_2
+        ));
+
+        let root_0 = decode_32(&first_receipt.mmr_root_hex).expect("root0");
+        let cproof = match service
+            .handle_request(DaemonRequest::ConsistencyProof {
+                first_size: 1,
+                second_size: 3,
+            })
+            .await
+        {
+            DaemonResponse::ConsistencyProof(p) => p,
+            other => panic!("esperada prova de consistência, obtido: {other:?}"),
+        };
+        assert!(verify_mmr_consistency(&root_0, &root_2, &cproof));
+
+        service.shutdown_pipeline().await;
     }
 }
