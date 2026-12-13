@@ -3,16 +3,14 @@
  *
  * Costura Cubo de Metatron -> Observador Primordial.
  *
- * Vetagem (contrato REAL de coherence.h / observador_primordial.h, BLOCO 507/M2):
- *  - O struct REAL de coherence.h tem apenas {phi_c, phi_delta, ratio, entropy};
- *    a costura usa somente esses campos e chama ObservadorPrimordial_Observe(obs, &state, time_ms).
+ * Vetagem (contrato REAL de coherence.h, BLOCO 507/M2):
+ *  - A proposta v77 escrevia campos inexistentes {phi_sync, timestamp_us}
+ *    e obtia phi_sync via carg(psi[0]). O struct REAL de coherence.h tem
+ *    apenas {phi_c, phi_delta, ratio, entropy}; a costura usa somente esses
+ *    campos e chama ObservadorPrimordial_Observe(obs, &state, time_ms).
  *  - handover vem do kernel (metatron_unitary_kernel_ppu.c).
- *
- * Compilação e vínculo com o kernel real:
- *   gcc -std=c99 -Wall -Wextra -Werror -I. -DMETATRON_BRIDGE_UNIT_TEST \
- *       arkhe-monorepo/bloco_517/metatron_observer_bridge.c \
- *       arkhe-monorepo/bloco_517/metatron_unitary_kernel_ppu.c \
- *       observador_primordial.c -lm -o /tmp/met_bridge
+ *  - Vinculado diretamente contra libarkhe_safety.a usando coherence.h e
+ *    observador_primordial.h (sem shim).
  */
 
 #include <stdint.h>
@@ -28,40 +26,32 @@
 double metatron_handover(const double complex psi[METATRON_N]); /* kernel */
 
 /*
- * Converte o estado do cubo no CoherenceState REAL e observa (fail-closed).
+ * Converte o estado do cubo no CoherenceState REAL e observa.
  * phi_c  = handover (|psi[0]|^2 / ||psi||^2) — alimenta Gap-1 (0.577350..0.999900);
- * phi_delta = 1.0 (denominador canônico de coherence.h);
+ * phi_delta = 1.0 (denominador canonico de coherence.h);
  * ratio = handover (escala [0,1]);
  * entropy = 1 - ratio.
- * time_ms: carimbo fornecido pelo chamador (não derivado de clock interno).
+ * time_ms: carimbo fornecido pelo chamador (nao derivado de clock interno).
+ * Rejeita handover nao-finito em modo fail-closed e propaga o retorno bool de
+ * ObservadorPrimordial_Observe.
  */
 bool ObservadorPrimordial_UpdateFromMetatron(PrimordialState *obs,
                                              const double complex psi[METATRON_N],
                                              double gamma_b,
                                              double time_ms) {
-    (void)gamma_b; /* paramétrico para uso de calibração futura; não altera contrato */
-    if (obs == NULL || psi == NULL) {
-        return false;
-    }
-
+    if (!obs || !psi) return false;
+    (void)gamma_b; /* parametrico para uso de calibracao futura; nao altera contrato */
     double phi_c = metatron_handover(psi);
-    if (!isfinite(phi_c) || phi_c < 0.0 || phi_c > 1.0) {
-        CoherenceState fail_closed = {
-            .phi_c = 0.0,
-            .phi_delta = 1.0,
-            .ratio = 0.0,
-            .entropy = 1.0
-        };
-        (void)ObservadorPrimordial_Observe(obs, &fail_closed, time_ms);
+    if (!isfinite(phi_c)) {
         return false;
     }
-
-    CoherenceState coh = {
-        .phi_c = phi_c,
-        .phi_delta = 1.0,
-        .ratio = phi_c,
-        .entropy = 1.0 - phi_c
-    };
+    if (phi_c < 0.0) phi_c = 0.0;
+    if (phi_c > 1.0) phi_c = 1.0;
+    CoherenceState coh;
+    coh.phi_c = phi_c;
+    coh.phi_delta = 1.0;
+    coh.ratio = phi_c;
+    coh.entropy = 1.0 - phi_c;
     return ObservadorPrimordial_Observe(obs, &coh, time_ms);
 }
 
@@ -70,9 +60,9 @@ bool ObservadorPrimordial_UpdateFromMetatron(PrimordialState *obs,
 #include <stdio.h>
 #include <stdlib.h>
 
-#define MBR_TEST_CHECK(cond) do { \
+#define BRIDGE_CHECK(cond) do { \
     if (!(cond)) { \
-        fprintf(stderr, "[MBR] FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); \
+        fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); \
         exit(1); \
     } \
 } while (0)
@@ -80,51 +70,38 @@ bool ObservadorPrimordial_UpdateFromMetatron(PrimordialState *obs,
 int main(void) {
     PrimordialState obs;
     ObservadorPrimordial_Init(&obs);
-
     double complex psi[METATRON_N];
-    for (int i = 0; i < METATRON_N; i++) {
-        psi[i] = (i == 0) ? (1.0 + 0.0 * I) : (0.0 + 0.0 * I);
-    }
 
-    /* Handover completo (~1.0) deve despertar o observador e retornar true */
-    MBR_TEST_CHECK(ObservadorPrimordial_UpdateFromMetatron(&obs, psi, 255.0, 1000.0) == true);
-    MBR_TEST_CHECK(ObservadorPrimordial_IsAwake(&obs) == true);
+    /* NULL guards */
+    for (int i = 0; i < METATRON_N; i++) psi[i] = (i == 0) ? (1.0 + 0.0 * I) : (0.0 + 0.0 * I);
+    BRIDGE_CHECK(ObservadorPrimordial_UpdateFromMetatron(NULL, psi, 255.0, 1000.0) == false);
+    BRIDGE_CHECK(ObservadorPrimordial_UpdateFromMetatron(&obs, NULL, 255.0, 1000.0) == false);
 
-    /* Estado misto/incoerente (handover < ZENO_VETO_THRESHOLD) deve falhar fechado retornando false */
-    for (int i = 0; i < METATRON_N; i++) {
-        psi[i] = ((double)((i * 11) % 7) - 3.0) / 21.0;
-    }
-    MBR_TEST_CHECK(ObservadorPrimordial_UpdateFromMetatron(&obs, psi, 255.0, 2000.0) == false);
-    MBR_TEST_CHECK(ObservadorPrimordial_IsAwake(&obs) == false);
+    /* Handover completo (~1.0): observador desperto -> retorna true */
+    BRIDGE_CHECK(ObservadorPrimordial_UpdateFromMetatron(&obs, psi, 255.0, 1000.0) == true);
+    BRIDGE_CHECK(ObservadorPrimordial_IsAwake(&obs) == true);
 
-    /* Volta a coerente e testa handover não-finito (INFINITY gera NaN em p0/nrm) */
-    for (int i = 0; i < METATRON_N; i++) {
-        psi[i] = (i == 0) ? (1.0 + 0.0 * I) : (0.0 + 0.0 * I);
-    }
-    MBR_TEST_CHECK(ObservadorPrimordial_UpdateFromMetatron(&obs, psi, 255.0, 3000.0) == true);
-    psi[0] = INFINITY + 0.0 * I;
-    MBR_TEST_CHECK(ObservadorPrimordial_UpdateFromMetatron(&obs, psi, 255.0, 4000.0) == false);
-    MBR_TEST_CHECK(ObservadorPrimordial_IsAwake(&obs) == false);
+    /* Estado decoerente (handover 0.0): observacao falha -> retorna false */
+    for (int i = 0; i < METATRON_N; i++) psi[i] = (i == 1) ? (1.0 + 0.0 * I) : (0.0 + 0.0 * I);
+    BRIDGE_CHECK(ObservadorPrimordial_UpdateFromMetatron(&obs, psi, 255.0, 2000.0) == false);
+    BRIDGE_CHECK(ObservadorPrimordial_IsAwake(&obs) == false);
 
-    /* Ponteiros NULL devem retornar false */
-    MBR_TEST_CHECK(ObservadorPrimordial_UpdateFromMetatron(NULL, psi, 255.0, 5000.0) == false);
-    MBR_TEST_CHECK(ObservadorPrimordial_UpdateFromMetatron(&obs, NULL, 255.0, 5000.0) == false);
+    /* Handover nao-finito (INF/INF = NaN via overflow de norma): falha fechado sem mutar contador */
+    uint32_t before_count = 0U;
+    ObservadorPrimordial_GetStats(&obs, &before_count, NULL, NULL, NULL, NULL, NULL);
+    for (int i = 0; i < METATRON_N; i++) psi[i] = (i == 0) ? (1e308 + 0.0 * I) : (0.0 + 0.0 * I);
+    BRIDGE_CHECK(ObservadorPrimordial_UpdateFromMetatron(&obs, psi, 255.0, 3000.0) == false);
+    uint32_t after_count = 0U;
+    ObservadorPrimordial_GetStats(&obs, &after_count, NULL, NULL, NULL, NULL, NULL);
+    BRIDGE_CHECK(after_count == before_count);
 
-    /* Estado do observador sob contenção deve falhar fechado retornando false sem mutar estado */
-    for (int i = 0; i < METATRON_N; i++) {
-        psi[i] = (i == 0) ? (1.0 + 0.0 * I) : (0.0 + 0.0 * I);
-    }
-    uint32_t count_before = 0;
-    MBR_TEST_CHECK(ObservadorPrimordial_GetStats(&obs, &count_before, NULL, NULL, NULL, NULL, NULL) == true);
-    MBR_TEST_CHECK(OBS_PROCESSING_TRY_ACQUIRE(&obs.is_processing) == true);
-    MBR_TEST_CHECK(ObservadorPrimordial_UpdateFromMetatron(&obs, psi, 255.0, 6000.0) == false);
+    /* Contencao de is_processing: retorna false */
+    for (int i = 0; i < METATRON_N; i++) psi[i] = (i == 0) ? (1.0 + 0.0 * I) : (0.0 + 0.0 * I);
+    BRIDGE_CHECK(OBS_PROCESSING_TRY_ACQUIRE(&obs.is_processing) == true);
+    BRIDGE_CHECK(ObservadorPrimordial_UpdateFromMetatron(&obs, psi, 255.0, 4000.0) == false);
     OBS_PROCESSING_RELEASE(&obs.is_processing);
 
-    uint32_t count_after = 0;
-    MBR_TEST_CHECK(ObservadorPrimordial_GetStats(&obs, &count_after, NULL, NULL, NULL, NULL, NULL) == true);
-    MBR_TEST_CHECK(count_after == count_before);
-
-    printf("[MBR] ALL CHECKS PASS\n");
+    printf("✅ [MBR] ALL BRIDGE LINK CHECKS PASSED\n");
     return 0;
 }
 

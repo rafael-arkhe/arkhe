@@ -212,7 +212,9 @@ jobs:
               fi
 
               case "$file" in
+                Makefile|\
                 coherence.h|\
+                safety_kernel_contract.h|\
                 zeno_params.h|\
                 zeno_params.json|\
                 tools/scripts/sync_zeno_params.py|\

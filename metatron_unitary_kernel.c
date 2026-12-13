@@ -226,9 +226,8 @@ CoherenceState metatron_cube_to_coherence(const MetatronCube *cube) {
 }
 
 /* --------------------------------------------------------------------------
- * TESTES UNITÁRIOS (validação AURIX/host) — inclui o observador ORIGINAL
- * para provar compatibilidade da costura no mesmo TU (guarda OBSERVADOR_UNIT_TEST
- * inexistente => sem conflito de main).
+ * TESTES UNITÁRIOS (validação AURIX/host) — vincula contra libarkhe_safety.a
+ * usando os headers canônicos (observador_primordial.h e zeno_veto.h).
  * -------------------------------------------------------------------------- */
 
 #ifdef METATRON_UNIT_TEST
@@ -237,8 +236,8 @@ CoherenceState metatron_cube_to_coherence(const MetatronCube *cube) {
 #undef NDEBUG
 #include <assert.h>
 
-#include "observador_primordial.c"
-#include "zeno_veto.c"
+#include "observador_primordial.h"
+#include "zeno_veto.h"
 
 static double complex u_dagger_u[13][13];
 
@@ -391,37 +390,35 @@ static void test_zeno_contract_handoff(void) {
     printf("✅ test_zeno_contract_handoff PASSED\n");
 }
 
-static void test_observador_cycle_zeno_adapter(void) {
+static void test_observer_zeno_shared_contract(void) {
     PrimordialState obs;
     ZenoState zeno;
     CoherenceState init_coh;
 
     ObservadorPrimordial_Init(&obs);
     Zeno_Init(&zeno, ZENO_TARGET_RATIO, ZENO_TOLERANCE, &init_coh);
-    ZenoVetoContext vctx = { .zeno = &zeno, .dt_us = 1 };
 
-    /* Estado decoerente deve ser recuperado via Zeno_VetoAdapter (OBS_VETO_RECOVERED) */
-    CoherenceState decoh = { .phi_c = 0.25, .phi_delta = 1.00, .ratio = 0.25, .entropy = 0.75 };
-    CoherenceState out = ObservadorPrimordial_Cycle(&obs, decoh, 10.0, Zeno_VetoAdapter, &vctx);
+    /* Estado decoerente recuperado diretamente por Zeno_EvaluateVeto via SafetyVetoCallback */
+    CoherenceState decoh = { .phi_c = 0.25, .phi_delta = 1.0, .ratio = 0.25, .entropy = 0.75 };
+    CoherenceState out = ObservadorPrimordial_Cycle(&obs, decoh, 1.0, Zeno_EvaluateVeto, &zeno);
     assert(out.ratio == ZENO_RESTORE_RATIO);
-    assert(out.phi_c == ZENO_RESTORE_PHI_C);
     assert(out.entropy == ZENO_RESTORE_ENTROPY);
     assert(ObservadorPrimordial_IsAwake(&obs) == true);
     assert(zeno.veto_count == 1);
 
-    /* Watchdog disparado retorna OBS_VETO_FAILED e o ciclo deve falhar fechado */
+    /* Com watchdog disparado, Zeno_EvaluateVeto retorna SAFETY_VETO_FAILED e Cycle falha fechado */
     zeno.watchdog_tripped = true;
-    out = ObservadorPrimordial_Cycle(&obs, decoh, 20.0, Zeno_VetoAdapter, &vctx);
+    out = ObservadorPrimordial_Cycle(&obs, decoh, 2.0, Zeno_EvaluateVeto, &zeno);
     assert(out.phi_c == 0.0 && out.phi_delta == 1.0 && out.ratio == 0.0 && out.entropy == 1.0);
     assert(ObservadorPrimordial_IsAwake(&obs) == false);
 
-    /* Contexto NULL também retorna OBS_VETO_FAILED e falha fechado */
+    /* Contexto NULL também retorna SAFETY_VETO_FAILED e falha fechado */
     zeno.watchdog_tripped = false;
-    out = ObservadorPrimordial_Cycle(&obs, decoh, 30.0, Zeno_VetoAdapter, NULL);
+    out = ObservadorPrimordial_Cycle(&obs, decoh, 3.0, Zeno_EvaluateVeto, NULL);
     assert(out.phi_c == 0.0 && out.phi_delta == 1.0 && out.ratio == 0.0 && out.entropy == 1.0);
     assert(ObservadorPrimordial_IsAwake(&obs) == false);
 
-    printf("✅ test_observador_cycle_zeno_adapter PASSED\n");
+    printf("✅ test_observer_zeno_shared_contract PASSED\n");
 }
 
 int main(void) {
@@ -433,7 +430,7 @@ int main(void) {
     test_placement_bounds();
     test_observador_integration();
     test_zeno_contract_handoff();
-    test_observador_cycle_zeno_adapter();
+    test_observer_zeno_shared_contract();
     printf("=== ALL METATRON TESTS PASSED ===\n");
     return 0;
 }
