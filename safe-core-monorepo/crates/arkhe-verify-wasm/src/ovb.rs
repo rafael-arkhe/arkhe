@@ -2235,6 +2235,16 @@ pub fn verify_ovb_bundle_with_locale_inner(
     let code = first_failed_phase.and_then(|p| p.code.clone());
     let params = first_failed_phase.and_then(|p| p.params.clone());
 
+    if locale != Locale::EnUs {
+        for phase in &mut phases {
+            for check in &mut phase.checks {
+                if let Some(key) = static_check_l10n_key(&check.id) {
+                    check.label = t_for(locale, key).to_string();
+                }
+            }
+        }
+    }
+
     OvbVerificationReport {
         ok,
         verdict_kind,
