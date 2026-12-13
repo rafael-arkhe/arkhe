@@ -40,7 +40,7 @@ import { App } from './App';
 import { TrustRootProvider } from './TrustRootProvider';
 
 function createAbortError(): Error {
-  const err = new Error('[ERR_WORKER_ABORTED] Verificação cancelada pelo utilizador.');
+  const err = new Error('[ERR_WORKER_ABORTED] Verificação cancelada pelo usuário.');
   err.name = 'AbortError';
   return err;
 }

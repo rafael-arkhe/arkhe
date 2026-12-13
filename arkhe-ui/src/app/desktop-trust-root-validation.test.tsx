@@ -50,7 +50,7 @@ function setTextareaValue(el: HTMLTextAreaElement, value: string): void {
 }
 
 function createAbortError(): Error {
-  const err = new Error('[ERR_WORKER_ABORTED] Verificação cancelada pelo utilizador.');
+  const err = new Error('[ERR_WORKER_ABORTED] Verificação cancelada pelo usuário.');
   err.name = 'AbortError';
   return err;
 }
