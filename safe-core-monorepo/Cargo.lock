@@ -235,6 +235,7 @@ dependencies = [
  "arkhe-geometric-verifier",
  "arkhe-inference",
  "arkhe-orcid",
+ "arkhe-prompt-detector",
  "arkhe-safe-core",
  "arkhe-session-evaluator",
  "async-trait",
