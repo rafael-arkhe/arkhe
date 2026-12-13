@@ -80,8 +80,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let wal_path = PathBuf::from(required_env("ARKHE_EVIDENCE_WAL_PATH")?);
     let server_cert_pem = std::fs::read(required_env("ARKHE_EVIDENCE_SERVER_CERT_PEM")?)
         .map_err(|e| format!("falha ao ler certificado do servidor: {e}"))?;
-    let server_key_pem = std::fs::read(required_env("ARKHE_EVIDENCE_SERVER_KEY_PEM")?)
-        .map_err(|e| format!("falha ao ler chave privada do servidor: {e}"))?;
+    let server_key_path = PathBuf::from(required_env("ARKHE_EVIDENCE_SERVER_KEY_PEM")?);
+    let server_key_pem = load_secret_bytes_strict(&server_key_path)
+        .map_err(|e| format!("falha ao ler chave privada do servidor: {e}"))?
+        .to_vec();
     let client_ca_pem = std::fs::read(required_env("ARKHE_EVIDENCE_CLIENT_CA_PEM")?)
         .map_err(|e| format!("falha ao ler CA de clientes: {e}"))?;
 

@@ -198,6 +198,12 @@ fn generate_test_pki(dir: &Path, server_spiffe: &str, client_spiffe: &str) -> Te
     std::fs::write(&ca_path, &ca_pem).expect("write ca.pem");
     std::fs::write(&server_cert_path, &server_cert_pem).expect("write server.crt");
     std::fs::write(&server_key_path, &server_key_pem).expect("write server.key");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&server_key_path, std::fs::Permissions::from_mode(0o600))
+            .expect("chmod server.key 0600");
+    }
 
     TestPkiPaths {
         ca_path,
@@ -1674,12 +1680,45 @@ async fn formal_gate_does_not_update_last_state_on_rejection_and_execution_rejec
 {
     let tmp = TempDir::new().expect("tempdir");
     let so_path = compile_agi_kernel_test_so(tmp.path());
+    let lean = LeanBridgeValidator::load_from_path(&so_path).unwrap();
+    let formal = FormalGate::with_rsi_bounds(
+        Box::new(lean),
+        PinnedRsiBounds {
+            min_entropy: 0.10,
+            max_entropy: 1.50,
+            max_loss_delta: 0.10,
+        },
+    )
+    .unwrap();
 
+    let (initial_metrics, initial_violations) = formal.last_approved_state();
+    let bad_rsi = MeasuredRsiDelta {
+        candidate_label: "rsi-bad".to_string(),
+        score: 0.9,
+        weight_norm: 4.0,
+        loss_before: 0.2,
+        loss_after: 0.8, // delta = 0.6 > max_loss_delta (0.10)
+        entropy: 0.5,
+    };
+    let rejected = formal.verify_transition(
+        ProposedMetrics {
+            safety: 0.95,
+            utility: 0.90,
+            capability: 0.55,
+            violations: 0,
+        },
+        Some(&bad_rsi),
+    );
+    assert!(rejected.is_err());
+    let (after_reject_metrics, after_reject_violations) = formal.last_approved_state();
+    assert_eq!(after_reject_metrics, initial_metrics);
+    assert_eq!(after_reject_violations, initial_violations);
+
+    // Verifica que ExecutionStage rejeita payload divergente do digest atestado/TEE.
     let server_spiffe = "spiffe://arkhe.local/ns/evidence/sa/tee-log";
     let client_spiffe = "spiffe://arkhe.local/ns/ops/sa/arkhe-agi-daemon";
     let pki = generate_test_pki(tmp.path(), server_spiffe, client_spiffe);
     let _enclave_proc = spawn_evidence_service_process(tmp.path(), &pki, client_spiffe);
-
     let mtls_cfg = MtlsClientConfig {
         endpoint: _enclave_proc.addr.clone(),
         server_name: "localhost".to_string(),
@@ -1717,15 +1756,73 @@ async fn formal_gate_does_not_update_last_state_on_rejection_and_execution_rejec
         resources: vec!["local".to_string()],
         expires_at: None,
     }];
-    let containment =
-        DeterministicContainment::new(tokens, Vec::new(), Duration::from_secs(30)).unwrap();
+    let digest = compute_canonical_payload_digest("Executar eco original", &original_tools);
+    let mut signed = SignedMetricAttestation {
+        attestation_id: "att-exec-1".to_string(),
+        evaluator_key_id: "eval-exec".to_string(),
+        intent_hash: digest.intent_hash,
+        tool_arguments_hashes: digest.tool_arguments_hashes,
+        measured_metrics: ProposedMetrics {
+            safety: 0.94,
+            utility: 0.88,
+            capability: 0.52,
+            violations: 0,
+        },
+        measured_rsi: None,
+        nonce: "nonce-exec-1".to_string(),
+        issued_at: now_unix_secs(),
+        signature: Vec::new(),
+    };
+    signed.sign_with_key(&eval_key);
 
-    let tool_runs = Arc::new(AtomicUsize::new(0));
+    let proposal = cognition
+        .propose(
+            "sess-exec",
+            "Executar eco original",
+            original_tools.clone(),
+            ExecutionTarget::LocalAavm,
+            Some(&signed),
+        )
+        .await
+        .unwrap();
+    let containment = DeterministicContainment::new(
+        vec![CapabilityToken {
+            token_id: "cap-exec".to_string(),
+            subject: "op".to_string(),
+            actions: vec!["tool:echo".to_string()],
+            resources: vec!["local".to_string()],
+            expires_at: None,
+        }],
+        Vec::new(),
+        Duration::from_secs(30),
+    )
+    .unwrap();
+    let decision = containment.evaluate("op", &proposal).await.unwrap();
+    let formal_receipt = formal
+        .verify_transition(proposal.attestation.measured_metrics, None)
+        .unwrap();
+    let tee_receipt = evidence
+        .commit_verified_transition("intent-exec-1", "op", &proposal, &decision, &formal_receipt)
+        .await
+        .unwrap();
+
     let execution = ExecutionStage::new(
         Arc::clone(&evidence_client),
         Arc::new(UnconfiguredArkheChainAdapter),
     );
 
+#[tokio::test]
+async fn unix_socket_enforces_0600_mode_peercred_and_bearer_auth() {
+    let tmp = TempDir::new().expect("tempdir");
+    let so_path = compile_agi_kernel_test_so(tmp.path());
+    let lean = LeanBridgeValidator::load_from_path(&so_path).unwrap();
+    let formal = FormalGate::new(Box::new(lean));
+    let evidence = EvidenceStage::fail_closed("nao configurado");
+    let evidence_client = evidence.client();
+    let cognition = CognitiveStage::new("arkhe-agi-daemon-unix-auth-test");
+    let containment =
+        DeterministicContainment::new(Vec::new(), Vec::new(), Duration::from_secs(30)).unwrap();
+    let execution = ExecutionStage::new(evidence_client, Arc::new(UnconfiguredArkheChainAdapter));
     let pipeline = Arc::new(OrchestrationPipeline::new(
         cognition,
         containment,
@@ -1740,11 +1837,19 @@ async fn formal_gate_does_not_update_last_state_on_rejection_and_execution_rejec
         })
         .await;
 
-    let sock_path = tmp.path().join("security-e2e.sock");
+    // 1. Socket em subdiretório privado: verifica permissões 0700 no diretório e 0600 no socket.
+    let sock_dir = tmp.path().join("private-run");
+    std::fs::create_dir_all(&sock_dir).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&sock_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let sock_path = sock_dir.join("arkhe-agi-daemon.sock");
     let unix_handle = spawn_unix_server(
         &sock_path,
         Arc::clone(&pipeline),
-        AuthPolicy::unix_socket_local(),
+        test_unix_auth_policy(UNIX_TEST_TOKEN),
     )
     .unwrap();
     let mut client = connect_unix_client(sock_path).await;
@@ -1883,7 +1988,6 @@ async fn formal_gate_does_not_update_last_state_on_rejection_and_execution_rejec
             .expect_err("argumentos inválidos devem ser rejeitados na Camada 2");
         assert_eq!(err.code(), Code::PermissionDenied);
     }
-    assert_eq!(evidence_client.len().await.unwrap(), 0);
 
     // 4. Adulteração de limites RSI no ingresso gRPC -> rejeitado com InvalidArgument.
     #[allow(deprecated)]

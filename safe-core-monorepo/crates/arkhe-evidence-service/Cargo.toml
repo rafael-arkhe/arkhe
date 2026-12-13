@@ -39,11 +39,14 @@ rustls-pemfile = "2"
 rustls-pki-types = "1"
 serde = { workspace = true }
 serde_json = { workspace = true }
+subtle = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["sync", "net", "io-util", "fs", "rt", "rt-multi-thread", "macros", "time", "signal"] }
 tokio-rustls = "0.26"
+zeroize = { workspace = true }
 
 [dev-dependencies]
+arkhe-evidence-service = { path = ".", features = ["local-dev-simulator"] }
 rcgen = "0.13"
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["full"] }

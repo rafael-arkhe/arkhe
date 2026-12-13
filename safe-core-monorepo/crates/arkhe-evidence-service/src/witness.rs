@@ -10,6 +10,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
+#[cfg(any(test, feature = "local-dev-simulator"))]
+use arkhe_evidence_client::decode_32;
 use arkhe_evidence_client::{
     decode_32, extract_spiffe_ids_from_cert_der, EvidenceClientError, PinnedEnclaveTrust,
     SignedCheckpoint, SpiffeIdentity, TrustedWitness, WitnessCosignature,

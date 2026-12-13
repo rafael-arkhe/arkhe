@@ -295,7 +295,7 @@ where
     /// `recent_history`, screens each entry through [`PromptGuard`], and formats
     /// an explicitly delimited untrusted `ChatMessage::user` block within
     /// `self.config.max_memory_chars`.
-    async fn build_recalled_memory_message(
+    async fn build_recalled_memory_block(
         &self,
         user_input: &str,
         recent_history: &[ChatMessage],

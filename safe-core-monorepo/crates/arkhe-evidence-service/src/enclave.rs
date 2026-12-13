@@ -106,17 +106,15 @@ pub struct SealedEnclaveSigner {
 
 #[cfg(any(test, feature = "local-dev-simulator"))]
 impl SealedEnclaveSigner {
-    /// Gera uma nova identidade selada `ML-DSA-65` vinculada a uma plataforma TEE/HSM,
-    /// medição do enclave (`MRTD`/`PCR0`) e chave raiz de atestação de hardware.
-    pub fn generate(
+    /// Constrói um assinador selado a partir de uma chave privada `ML-DSA-65`
+    /// e de uma chave raiz de atestação provisionadas externamente.
+    pub fn from_provisioned_keys(
         platform: TeePlatform,
         enclave_measurement_hex: impl Into<String>,
+        secret_key: MlDsa65PrivateKey,
         attestation_root_key: &SigningKey,
     ) -> Result<Self, EvidenceClientError> {
-        let (pk, sk) = generate_ml_dsa_65_keypair().map_err(|e| {
-            EvidenceClientError::Crypto(format!("falha ao gerar par ML-DSA-65 no enclave: {e}"))
-        })?;
-        let pk_bytes = pk.to_bytes();
+        let pk_bytes = secret_key.public_key().to_bytes();
         let public_key_hex = hex::encode(pk_bytes);
 
         let report_data = derive_report_data(&pk_bytes);
@@ -140,12 +138,26 @@ impl SealedEnclaveSigner {
             platform,
             enclave_measurement_hex,
             public_key_hex,
-            secret_key: sk,
+            secret_key,
             attestation,
             attestation_root_public_key_hex: hex::encode(
                 attestation_root_key.verifying_key().to_bytes(),
             ),
         })
+    }
+
+    /// Gera uma nova identidade selada `ML-DSA-65` em memória apenas para desenvolvimento
+    /// local e testes (`test` ou feature `local-dev-simulator`).
+    #[cfg(any(test, feature = "local-dev-simulator"))]
+    pub fn generate(
+        platform: TeePlatform,
+        enclave_measurement_hex: impl Into<String>,
+        attestation_root_key: &SigningKey,
+    ) -> Result<Self, EvidenceClientError> {
+        let (_pk, sk) = generate_ml_dsa_65_keypair().map_err(|e| {
+            EvidenceClientError::Crypto(format!("falha ao gerar par ML-DSA-65 no enclave: {e}"))
+        })?;
+        Self::from_provisioned_keys(platform, enclave_measurement_hex, sk, attestation_root_key)
     }
 
     /// Constrói a política [`PinnedEnclaveTrust`] correspondente a este enclave
