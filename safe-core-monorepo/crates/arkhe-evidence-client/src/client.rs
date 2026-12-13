@@ -353,6 +353,7 @@ impl EvidentialClient for MtlsEvidentialClient {
         {
             DaemonResponse::Receipt(receipt) => {
                 let verified =
+                    // arkhe-tee:allow-verify-async: VerifiedReceipt::verify_async delega para TeeAttestationEvidence::verify_async (TdxVerifier::verify_async_with_claim com CollateralPolicy::FailClosedOnStale)
                     VerifiedReceipt::verify_async(*receipt, &payload, &self.pinned_trust).await?;
                 let consistency_proof = if self.verify_consistency_on_advance
                     && snapshot.tree_size > 0

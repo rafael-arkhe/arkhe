@@ -161,10 +161,6 @@
   "cli.verify.blake3.about": "Calcula o digest BLAKE3 canónico de um ficheiro",
   "cli.verify.sha256.about": "Calcula o digest SHA-256 de um ficheiro",
   "cli.verify.info.about": "Apresenta a versão e as primitivas criptográficas ativas do verificador",
-  "cli.export_ovb.about": "Exporta um pacote .ovb v2 assinado com ML-DSA-65, BLAKE3, CBOR determinístico e MMR",
-  "cli.init.about": "Inicializa o trust root local em ~/.arkhe/trusted_root.json (ou $ARKHE_HOME/trusted_root.json)",
-  "cli.keygen.about": "Gera um par de chaves ML-DSA-65 (FIPS 204) usando o CSPRNG do sistema",
-  "cli.pack_ovb.about": "Empacota artefatos reais em um pacote .ovb v2 assinado com ML-DSA-65",
 
   "cli.oracle.flag.oracle": "Endereço do daemon do oráculo (ex.: localhost:50051)",
   "cli.oracle.flag.json": "Emite saída estruturada em JSON",
