@@ -1,4 +1,10 @@
-import { HiddenFileTrigger, LangText, useLocale } from '@arkhe/ui';
+import {
+  HiddenFileTrigger,
+  LiveAnnouncerContext,
+  TechnicalDetails,
+  useLiveAnnouncer,
+  useLocale,
+} from '@arkhe/ui';
 import {
   AlertCircle,
   AlertTriangle,
@@ -17,18 +23,39 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useId,
   useRef,
   useState,
 } from 'react';
 
-import { DEMO_OVB_FILENAME, DEMO_OVB_TRUST_ROOT_JSON, getDemoOvbBytes } from '../ovb-demo-fixture';
+import { type MappedError, mapOvbError, type OvbErrorCategory } from '../error-mapper';
+import { DEMO_OVB_FILENAME, getDemoOvbBytes } from '../ovb-demo-fixture';
 import { resolveOvbPhaseLabel } from '../ovb-phase-label';
 import { useOptionalTrustRoots } from '../TrustRootProvider';
 import type { OvbVerificationReport, VerifyApi } from '../verify-adapter';
+import { DEFAULT_EPHEMERAL_TIMEOUT_MS } from '../verify-protocol';
 import type { WasmState } from './shared-ui';
 
 const MAX_UPLOAD_BYTES = 32 * 1024 * 1024;
 const TARGET_TAMPER_RECEIPT_INDEX = 3; // recibo #04 (0-based)
+const FOCUSABLE_SELECTOR = [
+  'button:not([disabled])',
+  'input:not([disabled])',
+  'textarea:not([disabled])',
+  'select:not([disabled])',
+  'a[href]',
+  '[tabindex]:not([tabindex="-1"])',
+].join(', ');
+
+function getFocusableElements(container: HTMLElement): HTMLElement[] {
+  return Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
+    (el) => !el.hasAttribute('aria-hidden') && el.tabIndex !== -1,
+  );
+}
+
+function isFatalWorkerCategory(category: OvbErrorCategory): boolean {
+  return category === 'ovb-worker-crash' || category === 'ovb-worker-timeout';
+}
 
 function shortenDigest(hex: string | null, prefix: string): string {
   if (!hex) return '—';
@@ -51,21 +78,32 @@ function formatBundleSize(bytes: number): string {
 
 export interface OvbVerifierPanelProps {
   wasm: WasmState;
+  /** Optional explicit trust root JSON (overrides TrustRootProvider when provided). */
+  trustRootJson?: string;
+  /** Optional wall-clock timeout (ms) enforced per ephemeral worker call. */
+  timeoutMs?: number;
   /** Callback to announce OVB verification and tamper results in a polite live region. */
   onAnnounceResult?: (announcement: string) => void;
 }
 
-export function OvbVerifierPanel({ wasm, onAnnounceResult }: OvbVerifierPanelProps) {
+export function OvbVerifierPanel({
+  wasm,
+  trustRootJson,
+  timeoutMs = DEFAULT_EPHEMERAL_TIMEOUT_MS,
+  onAnnounceResult,
+}: OvbVerifierPanelProps) {
   const { catalog } = useLocale();
   const trustRootContext = useOptionalTrustRoots();
-  const effectiveTrustRootJson =
-    trustRootJson ?? trustRootContext?.activeProfile.trustRootJson ?? DEMO_OVB_TRUST_ROOT_JSON;
+  const effectiveTrustRootJson = trustRootJson ?? trustRootContext?.activeProfile.trustRootJson;
   const { announce } = useLiveAnnouncer();
   const hasLiveAnnouncer = useContext(LiveAnnouncerContext) !== null;
   const catalogRef = useRef(catalog);
   catalogRef.current = catalog;
   const onAnnounceResultRef = useRef(onAnnounceResult);
   onAnnounceResultRef.current = onAnnounceResult;
+
+  const modalTitleId = useId();
+  const modalDescId = useId();
 
   const [bundleName, setBundleName] = useState<string>(DEMO_OVB_FILENAME);
   const [originalBundleBytes, setOriginalBundleBytes] = useState<Uint8Array>(() =>
@@ -75,19 +113,43 @@ export function OvbVerifierPanel({ wasm, onAnnounceResult }: OvbVerifierPanelPro
   const [isTampered, setIsTampered] = useState(false);
   const [ovbVerifying, setOvbVerifying] = useState(false);
   const [ovbReport, setOvbReport] = useState<OvbVerificationReport | null>(null);
-  const [ovbError, setOvbError] = useState<string | null>(null);
+  const [ovbError, setOvbError] = useState<MappedError<OvbErrorCategory> | null>(null);
+  const [recoveryError, setRecoveryError] = useState<MappedError<OvbErrorCategory> | null>(null);
   const [isDraggingOvb, setIsDraggingOvb] = useState(false);
 
   const mountedRef = useRef(true);
   const ovbVerifySeqRef = useRef(0);
   const lastVerifiedTrustRootRef = useRef<string | undefined>(undefined);
+  const initialAutoVerifyDoneRef = useRef(false);
+  const activeAbortRef = useRef<AbortController | null>(null);
+  const lastFailedOpRef = useRef<'verify' | 'tamper'>('verify');
+  const openFilePickerRef = useRef<(() => void) | null>(null);
+  const modalRef = useRef<HTMLDivElement | null>(null);
+  const modalCloseBtnRef = useRef<HTMLButtonElement | null>(null);
+  const reverifyButtonRef = useRef<HTMLButtonElement | null>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+  const wasRecoveryOpenRef = useRef(false);
+  const skipRestoreFocusRef = useRef(false);
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      activeAbortRef.current?.abort();
+      activeAbortRef.current = null;
     };
   }, []);
+
+  const announcePolite = useCallback(
+    (message: string) => {
+      if (hasLiveAnnouncer) {
+        announce(message, 'polite');
+      } else {
+        onAnnounceResultRef.current?.(message);
+      }
+    },
+    [announce, hasLiveAnnouncer],
+  );
 
   const announceOvbReport = useCallback(
     (report: OvbVerificationReport) => {
@@ -105,43 +167,93 @@ export function OvbVerifierPanel({ wasm, onAnnounceResult }: OvbVerifierPanelPro
             report.passedChecks,
             report.totalChecks,
           );
-      announce(verdict, 'polite');
+      announcePolite(verdict);
     },
-    [announce],
+    [announcePolite],
+  );
+
+  const handleOvbCaughtError = useCallback(
+    (error: unknown, operation: 'verify' | 'tamper') => {
+      const mapped = mapOvbError(error, catalogRef.current);
+      if (mapped.category === 'ovb-cancelled') {
+        announcePolite(mapped.summary);
+        return;
+      }
+      if (isFatalWorkerCategory(mapped.category)) {
+        lastFailedOpRef.current = operation;
+        setRecoveryError(mapped);
+        announcePolite(mapped.summary);
+        return;
+      }
+      setOvbError(mapped);
+    },
+    [announcePolite],
   );
 
   const runOvbVerification = useCallback(
-    (api: VerifyApi, bytes: Uint8Array, activeTrustRootJson: string) => {
+    (api: VerifyApi, bytes: Uint8Array, activeTrustRootJson?: string) => {
       if (typeof api.verifyOvbBundle !== 'function') return;
+      activeAbortRef.current?.abort();
+      const controller = new AbortController();
+      activeAbortRef.current = controller;
+
       const seq = ++ovbVerifySeqRef.current;
-      lastVerifiedRef.current = { api, bytes, trustRootJson: activeTrustRootJson };
+      lastVerifiedTrustRootRef.current = activeTrustRootJson;
       setOvbVerifying(true);
       setOvbError(null);
-      void api.verifyOvbBundle(bytes, activeTrustRootJson).then(
-        (report) => {
-          if (!mountedRef.current || ovbVerifySeqRef.current !== seq) return;
-          setOvbReport(report);
-          setOvbVerifying(false);
-          announceOvbReport(report);
-        },
-        (error: unknown) => {
-          if (!mountedRef.current || ovbVerifySeqRef.current !== seq) return;
-          setOvbReport(null);
-          setOvbError(error instanceof Error ? error.message : String(error));
-          setOvbVerifying(false);
-        },
-      );
+      setRecoveryError(null);
+
+      void api
+        .verifyOvbBundle(bytes, activeTrustRootJson, {
+          timeoutMs,
+          signal: controller.signal,
+        })
+        .then(
+          (report) => {
+            if (!mountedRef.current || ovbVerifySeqRef.current !== seq) return;
+            if (activeAbortRef.current === controller) {
+              activeAbortRef.current = null;
+            }
+            setOvbReport(report);
+            setOvbVerifying(false);
+            announceOvbReport(report);
+          },
+          (error: unknown) => {
+            if (!mountedRef.current || ovbVerifySeqRef.current !== seq) return;
+            if (activeAbortRef.current === controller) {
+              activeAbortRef.current = null;
+            }
+            setOvbReport(null);
+            setOvbVerifying(false);
+            handleOvbCaughtError(error, 'verify');
+          },
+        );
     },
-    [announceOvbReport],
+    [announceOvbReport, handleOvbCaughtError, timeoutMs],
   );
 
-  // Auto-verify initial demo.ovb as soon as WASM worker is ready (100% offline),
+  const onCancelVerification = useCallback(() => {
+    if (!ovbVerifying) return;
+    ovbVerifySeqRef.current += 1;
+    const controller = activeAbortRef.current;
+    activeAbortRef.current = null;
+    controller?.abort();
+    setOvbVerifying(false);
+    announcePolite(catalogRef.current.errors.ovb.cancelled.summary);
+  }, [ovbVerifying, announcePolite]);
+
+  // Auto-verify initial demo.ovb once when WASM is ready (100% offline),
   // and re-verify whenever the active trust root changes.
   useEffect(() => {
     if (wasm.kind !== 'ready' || ovbVerifying) return;
     const trustRootChanged =
       ovbReport !== null && lastVerifiedTrustRootRef.current !== effectiveTrustRootJson;
-    if ((ovbReport === null && ovbError === null) || trustRootChanged) {
+    if (!initialAutoVerifyDoneRef.current && ovbReport === null && ovbError === null) {
+      initialAutoVerifyDoneRef.current = true;
+      runOvbVerification(wasm.api, activeBundleBytes, effectiveTrustRootJson);
+      return;
+    }
+    if (trustRootChanged) {
       runOvbVerification(wasm.api, activeBundleBytes, effectiveTrustRootJson);
     }
   }, [
@@ -156,8 +268,19 @@ export function OvbVerifierPanel({ wasm, onAnnounceResult }: OvbVerifierPanelPro
 
   const loadOvbFile = useCallback(
     async (file: File) => {
-      if (file.size === 0 || file.size > MAX_UPLOAD_BYTES) {
-        setOvbError(catalogRef.current.app.ovb.invalidFileError);
+      if (file.size === 0) {
+        setOvbError(
+          mapOvbError(new Error(`Empty file: ${file.name} (0 bytes)`), catalogRef.current),
+        );
+        return;
+      }
+      if (file.size > MAX_UPLOAD_BYTES) {
+        setOvbError(
+          mapOvbError(
+            new Error(`File too large: ${file.name} (${formatBundleSize(file.size)}, max 32 MB)`),
+            catalogRef.current,
+          ),
+        );
         return;
       }
       try {
@@ -169,14 +292,13 @@ export function OvbVerifierPanel({ wasm, onAnnounceResult }: OvbVerifierPanelPro
         setActiveBundleBytes(bytes);
         setIsTampered(false);
         setOvbError(null);
+        setRecoveryError(null);
         if (wasm.kind === 'ready') {
           runOvbVerification(wasm.api, bytes, effectiveTrustRootJson);
         }
       } catch (error: unknown) {
         if (!mountedRef.current) return;
-        setOvbError(
-          error instanceof Error ? error.message : catalogRef.current.app.ovb.invalidFileError,
-        );
+        setOvbError(mapOvbError(error, catalogRef.current));
       }
     },
     [wasm, effectiveTrustRootJson, runOvbVerification],
@@ -215,40 +337,160 @@ export function OvbVerifierPanel({ wasm, onAnnounceResult }: OvbVerifierPanelPro
   const onSimulateTamper = useCallback(() => {
     if (wasm.kind !== 'ready' || ovbVerifying) return;
     if (typeof wasm.api.tamperOvbReceiptByte !== 'function') return;
+
+    activeAbortRef.current?.abort();
+    const controller = new AbortController();
+    activeAbortRef.current = controller;
+
     const seq = ++ovbVerifySeqRef.current;
     setOvbVerifying(true);
     setOvbError(null);
+    setRecoveryError(null);
+
     void wasm.api
-      .tamperOvbReceiptByte(originalBundleBytes, TARGET_TAMPER_RECEIPT_INDEX)
+      .tamperOvbReceiptByte(originalBundleBytes, TARGET_TAMPER_RECEIPT_INDEX, {
+        timeoutMs,
+        signal: controller.signal,
+      })
       .then((tamperedBytes) => {
         if (!mountedRef.current || ovbVerifySeqRef.current !== seq) return;
         if (tamperedBytes.length === 0) {
-          setOvbError(catalogRef.current.app.ovb.tamperFailedError);
+          if (activeAbortRef.current === controller) {
+            activeAbortRef.current = null;
+          }
+          setOvbError(
+            mapOvbError(
+              new Error(catalogRef.current.app.ovb.tamperFailedError),
+              catalogRef.current,
+            ),
+          );
           setOvbVerifying(false);
           onAnnounceResultRef.current?.('');
           return;
         }
-        lastVerifiedRef.current = {
-          api: wasm.api,
-          bytes: tamperedBytes,
-          trustRootJson: effectiveTrustRootJson,
-        };
+        lastVerifiedTrustRootRef.current = effectiveTrustRootJson;
         setActiveBundleBytes(tamperedBytes);
         setIsTampered(true);
-        return wasm.api.verifyOvbBundle(tamperedBytes, effectiveTrustRootJson).then((report) => {
-          if (!mountedRef.current || ovbVerifySeqRef.current !== seq) return;
-          setOvbReport(report);
-          setOvbVerifying(false);
-          announceOvbReport(report);
-        });
+        return wasm.api
+          .verifyOvbBundle(tamperedBytes, effectiveTrustRootJson, {
+            timeoutMs,
+            signal: controller.signal,
+          })
+          .then((report) => {
+            if (!mountedRef.current || ovbVerifySeqRef.current !== seq) return;
+            if (activeAbortRef.current === controller) {
+              activeAbortRef.current = null;
+            }
+            setOvbReport(report);
+            setOvbVerifying(false);
+            announceOvbReport(report);
+          });
       })
       .catch((error: unknown) => {
         if (!mountedRef.current || ovbVerifySeqRef.current !== seq) return;
-        setOvbError(error instanceof Error ? error.message : String(error));
+        if (activeAbortRef.current === controller) {
+          activeAbortRef.current = null;
+        }
         setOvbVerifying(false);
-        onAnnounceResultRef.current?.('');
+        handleOvbCaughtError(error, 'tamper');
       });
-  }, [wasm, ovbVerifying, originalBundleBytes, effectiveTrustRootJson, announceOvbReport]);
+  }, [
+    wasm,
+    ovbVerifying,
+    originalBundleBytes,
+    effectiveTrustRootJson,
+    timeoutMs,
+    announceOvbReport,
+    handleOvbCaughtError,
+  ]);
+
+  const dismissRecoveryModal = useCallback(() => {
+    setRecoveryError(null);
+  }, []);
+
+  const onRecoveryRetry = useCallback(() => {
+    skipRestoreFocusRef.current = true;
+    setRecoveryError(null);
+    if (wasm.kind !== 'ready') return;
+    if (lastFailedOpRef.current === 'tamper') {
+      onSimulateTamper();
+    } else {
+      runOvbVerification(wasm.api, activeBundleBytes, effectiveTrustRootJson);
+    }
+  }, [wasm, activeBundleBytes, effectiveTrustRootJson, onSimulateTamper, runOvbVerification]);
+
+  const onRecoveryLoadAnother = useCallback(() => {
+    skipRestoreFocusRef.current = true;
+    setRecoveryError(null);
+    openFilePickerRef.current?.();
+  }, []);
+
+  // Move focus into the recovery modal when it opens, and restore focus to the
+  // triggering control when it is dismissed.
+  useEffect(() => {
+    const isOpen = recoveryError !== null;
+    if (isOpen && !wasRecoveryOpenRef.current) {
+      wasRecoveryOpenRef.current = true;
+      skipRestoreFocusRef.current = false;
+      previousFocusRef.current = document.activeElement as HTMLElement | null;
+      modalCloseBtnRef.current?.focus();
+    } else if (!isOpen && wasRecoveryOpenRef.current) {
+      wasRecoveryOpenRef.current = false;
+      const shouldRestore = !skipRestoreFocusRef.current;
+      skipRestoreFocusRef.current = false;
+      if (shouldRestore) {
+        const previous = previousFocusRef.current;
+        if (previous && document.contains(previous)) {
+          previous.focus();
+        } else {
+          reverifyButtonRef.current?.focus();
+        }
+      }
+      previousFocusRef.current = null;
+    }
+  }, [recoveryError]);
+
+  // Trap keyboard focus inside the recovery modal and close it on Escape.
+  useEffect(() => {
+    if (recoveryError === null) return;
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        dismissRecoveryModal();
+        return;
+      }
+
+      if (event.key !== 'Tab') return;
+      const container = modalRef.current;
+      if (!container) return;
+
+      const focusable = getFocusableElements(container);
+      if (focusable.length === 0) {
+        event.preventDefault();
+        return;
+      }
+
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      const active = document.activeElement as HTMLElement | null;
+
+      if (event.shiftKey) {
+        if (!active || active === first || !container.contains(active)) {
+          event.preventDefault();
+          last.focus();
+        }
+      } else if (!active || active === last || !container.contains(active)) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [recoveryError, dismissRecoveryModal]);
 
   const targetReceipt =
     ovbReport?.receipts[TARGET_TAMPER_RECEIPT_INDEX] ?? ovbReport?.receipts[0] ?? null;
@@ -292,6 +534,7 @@ export function OvbVerifierPanel({ wasm, onAnnounceResult }: OvbVerifierPanelPro
 
           <div className="ovb-dropzone__actions">
             <button
+              ref={reverifyButtonRef}
               type="button"
               className="ovb-btn ovb-btn--primary"
               data-testid="btn-reverify-ovb"
@@ -302,26 +545,47 @@ export function OvbVerifierPanel({ wasm, onAnnounceResult }: OvbVerifierPanelPro
               <span>{catalog.app.ovb.reverifyButton}</span>
             </button>
             <HiddenFileTrigger accept=".ovb,.zip,application/zip" onChange={onOvbInputChange}>
-              {({ open }) => (
-                <button
-                  type="button"
-                  className="ovb-btn ovb-btn--secondary"
-                  data-testid="btn-upload-ovb"
-                  onClick={open}
-                >
-                  <Upload size={16} strokeWidth={1.75} aria-hidden="true" />
-                  <span>{catalog.app.ovb.loadAnotherButton}</span>
-                </button>
-              )}
+              {({ open }) => {
+                openFilePickerRef.current = open;
+                return (
+                  <button
+                    type="button"
+                    className="ovb-btn ovb-btn--secondary"
+                    data-testid="btn-upload-ovb"
+                    disabled={ovbVerifying}
+                    onClick={open}
+                  >
+                    <Upload size={16} strokeWidth={1.75} aria-hidden="true" />
+                    <span>{catalog.app.ovb.loadAnotherButton}</span>
+                  </button>
+                );
+              }}
             </HiddenFileTrigger>
           </div>
         </section>
 
         {ovbError !== null && (
-          <p className="ovb-error-banner" role="alert">
-            <AlertCircle size={16} strokeWidth={1.75} aria-hidden="true" />
-            <span>{ovbError}</span>
-          </p>
+          <div className="ovb-error-banner" data-testid="ovb-error-banner" role="alert">
+            <AlertCircle
+              size={16}
+              strokeWidth={1.75}
+              className="ovb-error-banner__icon"
+              aria-hidden="true"
+            />
+            <div className="ovb-error-banner__content">
+              <strong className="ovb-error-banner__summary">{ovbError.summary}</strong>
+              <span className="ovb-error-banner__hint">{ovbError.hint}</span>
+            </div>
+            <button
+              type="button"
+              className="ovb-error-banner__dismiss"
+              data-testid="btn-dismiss-ovb-error"
+              aria-label={catalog.app.ovb.dismissErrorAriaLabel}
+              onClick={() => setOvbError(null)}
+            >
+              <X size={15} strokeWidth={2} aria-hidden="true" />
+            </button>
+          </div>
         )}
       </section>
 
@@ -332,16 +596,37 @@ export function OvbVerifierPanel({ wasm, onAnnounceResult }: OvbVerifierPanelPro
           <div className="ovb-card__header ovb-card__header--bordered">
             <h2 className="ovb-card__title">{catalog.app.ovb.resultsTitle}</h2>
             <div
+              className="ovb-verifying-controls"
               role={hasLiveAnnouncer ? undefined : 'status'}
               aria-live={hasLiveAnnouncer ? undefined : 'polite'}
               aria-atomic={hasLiveAnnouncer ? undefined : 'true'}
             >
               {ovbVerifying ? (
-                <span className="ovb-pill ovb-pill--pending">{catalog.app.ovb.verifyingLabel}</span>
+                <>
+                  <span className="ovb-pill ovb-pill--pending" data-testid="ovb-verifying-pill">
+                    {catalog.app.ovb.verifyingLabel}
+                  </span>
+                  <button
+                    type="button"
+                    className="ovb-btn ovb-btn--secondary ovb-btn--compact"
+                    data-testid="btn-cancel-ovb"
+                    onClick={onCancelVerification}
+                  >
+                    <X size={14} strokeWidth={2} aria-hidden="true" />
+                    <span>{catalog.app.ovb.cancelButton}</span>
+                  </button>
+                </>
               ) : ovbReport ? (
                 <span
-                  className={`ovb-pill ${ovbReport.ok ? 'ovb-pill--verified' : 'ovb-pill--error'}`}
+                  className={`ovb-pill ${
+                    ovbReport.ok
+                      ? 'ovb-pill--verified'
+                      : isUntrustedSigner
+                        ? 'ovb-pill--warning'
+                        : 'ovb-pill--error'
+                  }`}
                   data-testid="ovb-overall-verdict"
+                  data-verdict-kind={ovbReport.verdictKind}
                 >
                   {ovbReport.ok ? (
                     <CheckCircle2 size={14} strokeWidth={2} aria-hidden="true" />
@@ -512,6 +797,91 @@ export function OvbVerifierPanel({ wasm, onAnnounceResult }: OvbVerifierPanelPro
           </div>
         </div>
       </section>
+
+      {recoveryError !== null && (
+        <div
+          className="ovb-recovery-backdrop"
+          data-testid="ovb-recovery-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby={modalTitleId}
+          aria-describedby={modalDescId}
+        >
+          <div ref={modalRef} className="ovb-recovery-modal" data-testid="ovb-recovery-modal">
+            <div className="ovb-recovery-modal__header">
+              <div className="ovb-recovery-modal__heading">
+                <div className="ovb-recovery-modal__icon" aria-hidden="true">
+                  <AlertCircle size={20} strokeWidth={1.75} />
+                </div>
+                <div className="ovb-recovery-modal__titles">
+                  <h2 id={modalTitleId} className="ovb-recovery-modal__title">
+                    {recoveryError.summary}
+                  </h2>
+                  <span className="ovb-recovery-modal__tag" data-testid="ovb-recovery-context-tag">
+                    {recoveryError.category === 'ovb-worker-timeout'
+                      ? catalog.app.ovb.recoveryModal.timeoutLimitTag(
+                          bundleName,
+                          Math.max(1, Math.round(timeoutMs / 1000)),
+                        )
+                      : catalog.app.ovb.recoveryModal.crashTag(bundleName)}
+                  </span>
+                </div>
+              </div>
+              <button
+                ref={modalCloseBtnRef}
+                type="button"
+                className="ovb-recovery-modal__close"
+                data-testid="btn-recovery-close"
+                aria-label={catalog.app.ovb.recoveryModal.closeAriaLabel}
+                onClick={dismissRecoveryModal}
+              >
+                <X size={18} strokeWidth={1.75} aria-hidden="true" />
+              </button>
+            </div>
+
+            <div className="ovb-recovery-modal__body">
+              <p id={modalDescId} className="ovb-recovery-modal__hint">
+                {recoveryError.hint}
+              </p>
+              <TechnicalDetails
+                detail={recoveryError.rawDetail}
+                ariaLabel={catalog.app.ovb.errorDetailsAriaLabel}
+                testIdPrefix="ovb-recovery-error"
+              />
+            </div>
+
+            <div className="ovb-recovery-modal__footer">
+              <button
+                type="button"
+                className="ovb-btn ovb-btn--ghost"
+                data-testid="btn-recovery-dismiss"
+                onClick={dismissRecoveryModal}
+              >
+                {catalog.app.ovb.recoveryModal.dismissButton}
+              </button>
+              <div className="ovb-recovery-modal__actions">
+                <button
+                  type="button"
+                  className="ovb-btn ovb-btn--secondary"
+                  data-testid="btn-recovery-load-another"
+                  onClick={onRecoveryLoadAnother}
+                >
+                  {catalog.app.ovb.recoveryModal.loadAnotherButton}
+                </button>
+                <button
+                  type="button"
+                  className="ovb-btn ovb-btn--primary"
+                  data-testid="btn-recovery-retry"
+                  disabled={wasm.kind !== 'ready'}
+                  onClick={onRecoveryRetry}
+                >
+                  {catalog.app.ovb.recoveryModal.retryButton}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </>
   );
 }

@@ -21,10 +21,10 @@ if (container === null) {
   throw new Error('index.html não tem <div id="root"> — a app não tem onde montar.');
 }
 
-// Inicia o carregamento do WASM em paralelo com a montagem do React; o `App`
-// liga-se à mesma `Promise` partilhada em `loadVerify()`. O `.catch` evita
-// avisos de rejeição não tratada se a inicialização falhar antes do mount.
-void loadVerify().catch(() => undefined);
+// Valida o suporte a Web Worker e WebAssembly em paralelo com a montagem do React;
+// o `App` liga-se à mesma fachada efêmera de `loadVerify({ mode: 'ephemeral' })`.
+// O `.catch` evita avisos de rejeição não tratada se o ambiente não suportar Workers/WASM.
+void loadVerify({ mode: 'ephemeral' }).catch(() => undefined);
 
 createRoot(container).render(
   <StrictMode>
