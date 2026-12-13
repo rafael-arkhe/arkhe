@@ -1,6 +1,13 @@
-import { Button, LocaleSelector, ThemeToggle, useLiveAnnouncer, useLocale } from '@arkhe/ui';
-import { ArrowLeftRight, KeyRound, ShieldCheck } from 'lucide-react';
-import { useCallback, useRef, useState } from 'react';
+import {
+  Button,
+  LocaleSelector,
+  ThemeToggle,
+  TopNav,
+  useLiveAnnouncer,
+  useLocale,
+} from '@arkhe/ui';
+import { ArrowLeftRight } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { VALID_SAMPLE_ATTESTATION_JSON } from './sample-fixtures';
 import { TrustRootDrawer } from './TrustRootDrawer';
@@ -22,6 +29,11 @@ function AppShell() {
   const [validations, setValidations] = useState<Record<string, TrustRootValidation>>({});
   const topbarTriggerRef = useRef<HTMLButtonElement | null>(null);
   const inFlightValidationsRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    document.title =
+      mode === 'ovb' ? catalog.app.documentTitles.ovb : catalog.app.documentTitles.legacy;
+  }, [mode, catalog]);
 
   const onEnsureValidated = useCallback(
     (trustRootJson: string) => {
@@ -77,7 +89,12 @@ function AppShell() {
             </button>
           </nav>
         }
-        actions={<ThemeToggle />}
+        actions={
+          <>
+            <LocaleSelector />
+            <ThemeToggle />
+          </>
+        }
       />
 
       {/* Main Workspace */}

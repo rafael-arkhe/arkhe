@@ -589,6 +589,60 @@ export interface MessageCatalog {
       readonly rawJsonTitle: string;
       readonly rawJsonDescription: string;
       readonly noReportPlaceholder: string;
+      readonly batch: {
+        readonly dropzoneTitle: string;
+        readonly dropzoneSubtitle: string;
+        readonly reverifyAllButton: string;
+        readonly addFilesButton: string;
+        readonly historyTitle: string;
+        readonly historyTableAriaLabel: string;
+        readonly summaryCounts: (
+          total: number,
+          passed: number,
+          failed: number,
+          pending: number,
+        ) => string;
+        readonly progressLabel: (completed: number, total: number) => string;
+        readonly cancelQueueButton: string;
+        readonly clearHistoryButton: string;
+        readonly exportJsonButton: string;
+        readonly exportCsvButton: string;
+        readonly staleNotice: string;
+        readonly staleBadge: string;
+        readonly emptyHistory: string;
+        readonly colBundle: string;
+        readonly colSize: string;
+        readonly colReceipts: string;
+        readonly colVerdict: string;
+        readonly colPhases: string;
+        readonly colActions: string;
+        readonly statusQueued: string;
+        readonly statusVerifying: string;
+        readonly statusVerified: string;
+        readonly statusFailed: string;
+        readonly statusUntrustedSigner: string;
+        readonly statusError: string;
+        readonly statusCancelled: string;
+        readonly actionInspect: string;
+        readonly actionReverify: string;
+        readonly actionRemove: string;
+        readonly inspectAriaLabel: (name: string) => string;
+        readonly reverifyAriaLabel: (name: string) => string;
+        readonly removeAriaLabel: (name: string) => string;
+        readonly evictedBytesHint: string;
+        readonly announceBatchStart: (count: number) => string;
+        readonly announceItemComplete: (
+          index: number,
+          total: number,
+          name: string,
+          verdict: string,
+        ) => string;
+        readonly announceBatchComplete: (total: number, passed: number, failed: number) => string;
+        readonly announceQueueCancelled: (cancelledCount: number) => string;
+        readonly announceHistoryCleared: string;
+        readonly announceExportedJson: (filename: string) => string;
+        readonly announceExportedCsv: (filename: string) => string;
+      };
     };
     readonly ggufWorkbench: {
       readonly sidebarTitle: string;
