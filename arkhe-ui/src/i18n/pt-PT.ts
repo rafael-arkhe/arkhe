@@ -657,6 +657,71 @@ export const PT_PT: MessageCatalog = {
       rawJsonDescription:
         'Relatório canónico em snake_case equivalente à saída JSON da linha de comandos local.',
       noReportPlaceholder: 'A aguardar relatório de verificação local…',
+      batch: {
+        dropzoneTitle: 'Largue um ou mais pacotes .ovb aqui ou seleccione vários ficheiros',
+        dropzoneSubtitle:
+          'Suporta verificação em lote de ficheiros CBOR/ZIP assinados totalmente em memória',
+        reverifyAllButton: 'Re-verificar todos',
+        addFilesButton: 'Adicionar ficheiros .ovb',
+        historyTitle: 'Histórico de Verificação da Sessão',
+        historyTableAriaLabel: 'Histórico de verificação da sessão',
+        summaryCounts: (total: number, passed: number, failed: number, pending: number) => {
+          const bundleLabel = total === 1 ? '1 pacote' : `${total} pacotes`;
+          const parts = [bundleLabel, `${passed} verificados`, `${failed} com falha`];
+          if (pending > 0) {
+            parts.push(`${pending} pendentes`);
+          }
+          return parts.join(' · ');
+        },
+        progressLabel: (completed: number, total: number) =>
+          `A verificar ${completed} de ${total} pacotes localmente…`,
+        cancelQueueButton: 'Cancelar fila',
+        clearHistoryButton: 'Limpar histórico',
+        exportJsonButton: 'Exportar JSON',
+        exportCsvButton: 'Exportar CSV',
+        staleNotice:
+          'A raiz de confiança activa foi alterada. Os resultados anteriores estão desactualizados — re-verifique todos os pacotes para os avaliar com a raiz de confiança actual.',
+        staleBadge: 'Desactualizado',
+        emptyHistory:
+          'Nenhum pacote .ovb nesta sessão ainda. Arraste ou adicione ficheiros acima para verificar.',
+        colBundle: 'Pacote',
+        colSize: 'Tamanho',
+        colReceipts: 'Recibos',
+        colVerdict: 'Veredito',
+        colPhases: 'Fases',
+        colActions: 'Acções',
+        statusQueued: 'Em fila',
+        statusVerifying: 'A verificar…',
+        statusVerified: 'Verificado',
+        statusFailed: 'Adulteração detectada',
+        statusUntrustedSigner: 'Signatário não confiável',
+        statusError: 'Ficheiro inválido',
+        statusCancelled: 'Cancelado',
+        actionInspect: 'Inspeccionar',
+        actionReverify: 'Re-verificar',
+        actionRemove: 'Remover',
+        inspectAriaLabel: (name: string) => `Inspeccionar ${name}`,
+        reverifyAriaLabel: (name: string) => `Re-verificar ${name}`,
+        removeAriaLabel: (name: string) => `Remover ${name} do histórico da sessão`,
+        evictedBytesHint:
+          'Os bytes em bruto do pacote foram libertados para respeitar o limite de memória do navegador. Carregue este ficheiro novamente para re-verificar.',
+        announceBatchStart: (count: number) =>
+          count === 1
+            ? 'Iniciada a verificação de 1 pacote.'
+            : `Iniciada a verificação em lote de ${count} pacotes.`,
+        announceItemComplete: (index: number, total: number, name: string, verdict: string) =>
+          `Verificado ${index} de ${total}: ${name} — ${verdict}.`,
+        announceBatchComplete: (total: number, passed: number, failed: number) =>
+          `Verificação em lote concluída: ${passed} verificados, ${failed} com falha de ${total} pacotes.`,
+        announceQueueCancelled: (cancelledCount: number) =>
+          cancelledCount === 1
+            ? '1 pacote restante em fila foi cancelado.'
+            : `${cancelledCount} pacotes restantes em fila foram cancelados.`,
+        announceHistoryCleared: 'Histórico de verificação da sessão limpo.',
+        announceExportedJson: (filename: string) =>
+          `Relatório JSON em lote exportado como ${filename}.`,
+        announceExportedCsv: (filename: string) => `Resumo CSV em lote exportado como ${filename}.`,
+      },
     },
     ggufWorkbench: {
       sidebarTitle: 'Modelos da sessão',

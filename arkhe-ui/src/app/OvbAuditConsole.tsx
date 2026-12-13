@@ -181,7 +181,10 @@ export function OvbAuditConsole({
     });
   }, [receipts, receiptSearch, receiptStatusFilter]);
 
-  const rawJson = useMemo(() => (report ? formatCliOvbJson(report) : ''), [report]);
+  const rawJson = useMemo(
+    () => (report ? formatCliOvbJson(report, catalog) : ''),
+    [report, catalog],
+  );
 
   const onExportJson = useCallback(() => {
     if (!report) return;

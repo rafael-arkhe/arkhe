@@ -650,6 +650,69 @@ export const EN: MessageCatalog = {
       rawJsonDescription:
         'Canonical snake_case verification report matching the local CLI JSON output.',
       noReportPlaceholder: 'Waiting for local verification report…',
+      batch: {
+        dropzoneTitle: 'Drop one or more .ovb bundles here or select multiple files',
+        dropzoneSubtitle:
+          'Supports batch verification of signed CBOR/ZIP archives entirely in-memory',
+        reverifyAllButton: 'Re-verify all',
+        addFilesButton: 'Add .ovb files',
+        historyTitle: 'Session Verification History',
+        historyTableAriaLabel: 'Session verification history',
+        summaryCounts: (total: number, passed: number, failed: number, pending: number) => {
+          const bundleLabel = total === 1 ? '1 bundle' : `${total} bundles`;
+          const parts = [bundleLabel, `${passed} verified`, `${failed} failed`];
+          if (pending > 0) {
+            parts.push(`${pending} pending`);
+          }
+          return parts.join(' · ');
+        },
+        progressLabel: (completed: number, total: number) =>
+          `Verifying ${completed} of ${total} bundles locally…`,
+        cancelQueueButton: 'Cancel remaining',
+        clearHistoryButton: 'Clear history',
+        exportJsonButton: 'Export JSON',
+        exportCsvButton: 'Export CSV',
+        staleNotice:
+          'The active trust root changed. Prior verification results are stale — re-verify all bundles to evaluate them against the current trust root.',
+        staleBadge: 'Stale',
+        emptyHistory: 'No .ovb bundles in this session yet. Drop or add files above to verify.',
+        colBundle: 'Bundle',
+        colSize: 'Size',
+        colReceipts: 'Receipts',
+        colVerdict: 'Verdict',
+        colPhases: 'Phases',
+        colActions: 'Actions',
+        statusQueued: 'Queued',
+        statusVerifying: 'Verifying…',
+        statusVerified: 'Verified',
+        statusFailed: 'Tampering detected',
+        statusUntrustedSigner: 'Untrusted signer',
+        statusError: 'Invalid file',
+        statusCancelled: 'Cancelled',
+        actionInspect: 'Inspect',
+        actionReverify: 'Re-verify',
+        actionRemove: 'Remove',
+        inspectAriaLabel: (name: string) => `Inspect ${name}`,
+        reverifyAriaLabel: (name: string) => `Re-verify ${name}`,
+        removeAriaLabel: (name: string) => `Remove ${name} from session history`,
+        evictedBytesHint:
+          'Raw bundle bytes were released to stay within browser memory limits. Re-upload this file to re-verify.',
+        announceBatchStart: (count: number) =>
+          count === 1
+            ? 'Started verifying 1 bundle.'
+            : `Started batch verification of ${count} bundles.`,
+        announceItemComplete: (index: number, total: number, name: string, verdict: string) =>
+          `Verified ${index} of ${total}: ${name} — ${verdict}.`,
+        announceBatchComplete: (total: number, passed: number, failed: number) =>
+          `Batch verification complete: ${passed} verified, ${failed} failed out of ${total} bundles.`,
+        announceQueueCancelled: (cancelledCount: number) =>
+          cancelledCount === 1
+            ? 'Cancelled 1 remaining queued bundle.'
+            : `Cancelled ${cancelledCount} remaining queued bundles.`,
+        announceHistoryCleared: 'Session verification history cleared.',
+        announceExportedJson: (filename: string) => `Exported batch JSON report as ${filename}.`,
+        announceExportedCsv: (filename: string) => `Exported batch CSV summary as ${filename}.`,
+      },
     },
     ggufWorkbench: {
       sidebarTitle: 'Session models',
