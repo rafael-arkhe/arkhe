@@ -374,6 +374,7 @@ export function LegacyAttestationPanel({
             description={catalog.app.attestationForm.dropzoneDescription}
             buttonLabel={catalog.app.attestationForm.dropzoneButton}
             invalid={intakeErrors.length > 0}
+            errorAnnouncement={intakeErrors.length > 0 ? intakeErrors.join(' ') : undefined}
             statusAnnouncement={intakeAnnouncement}
             onFilesSelected={onFilesSelected}
           />

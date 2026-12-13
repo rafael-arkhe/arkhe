@@ -604,6 +604,135 @@ class TestPtBrGuard(unittest.TestCase):
                 json.loads(report_fail.read_text(encoding="utf-8"))["summary"]["passed"]
             )
 
+    def test_lexicon_source_extensions_ignore_globs_include_tests_and_pt_pt_file(self) -> None:
+        config_schema = json.loads(
+            (ROOT / "governance" / "ptbr-guard-config.schema.json").read_text(encoding="utf-8")
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            cfg_path = repo / ".github" / "ptbr-guard.json"
+            cfg_path.parent.mkdir(parents=True)
+            cfg_path.write_text(
+                json.dumps(
+                    {
+                        "schemaVersion": "1.0.0",
+                        "lexiconSourceExtensions": [".ts", ".tsx", ".js", ".vue"],
+                        "lexiconIgnoreGlobs": ["legacy/ignored/**"],
+                        "includeTestsInLexicon": False,
+                    },
+                    indent=2,
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+
+            # Source file with pt-PT term must be detected
+            src_dir = repo / "src" / "app"
+            src_dir.mkdir(parents=True)
+            (src_dir / "export.ts").write_text(
+                'export const label = "Baixar ficheiro canónico";\n',
+                encoding="utf-8",
+            )
+            # Test file with pt-PT term is skipped when includeTestsInLexicon=false
+            (src_dir / "export.test.ts").write_text(
+                'export const testLabel = "Integridade de ficheiros";\n',
+                encoding="utf-8",
+            )
+            # Ignored glob file with pt-PT term and pt-PT filename is skipped
+            ignored_dir = repo / "legacy" / "ignored"
+            ignored_dir.mkdir(parents=True)
+            (ignored_dir / "pt-PT.ts").write_text(
+                'export const ignored = "utilizador";\n',
+                encoding="utf-8",
+            )
+            # pt-PT filename outside i18n/ must trigger pt-pt-file
+            (src_dir / "manual-pt-PT.md").write_text("# Guia\n", encoding="utf-8")
+            # Minified JS must be ignored
+            (src_dir / "vendor.min.js").write_text('var x="ficheiro";\n', encoding="utf-8")
+
+            rc, out = self._run_guard(
+                [
+                    "--repo-root",
+                    str(repo),
+                    "--glossary",
+                    str(GLOSSARY_PATH),
+                    "--config",
+                    str(cfg_path),
+                ]
+            )
+            self.assertEqual(rc, 1)
+            self.assertIn("::error file=src/app/export.ts,line=1::[pt-pt-term]", out)
+            self.assertIn("::error file=src/app/manual-pt-PT.md,line=1::[pt-pt-file]", out)
+            self.assertNotIn("src/app/export.test.ts", out)
+            self.assertNotIn("legacy/ignored/pt-PT.ts", out)
+            self.assertNotIn("vendor.min.js", out)
+
+            # Enabling includeTestsInLexicon=true must also scan export.test.ts
+            cfg_path.write_text(
+                json.dumps(
+                    {
+                        "schemaVersion": "1.0.0",
+                        "lexiconSourceExtensions": [".ts", ".tsx", ".js", ".vue"],
+                        "lexiconIgnoreGlobs": ["legacy/ignored/**"],
+                        "includeTestsInLexicon": True,
+                    },
+                    indent=2,
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            rc_tests, out_tests = self._run_guard(
+                [
+                    "--repo-root",
+                    str(repo),
+                    "--glossary",
+                    str(GLOSSARY_PATH),
+                    "--config",
+                    str(cfg_path),
+                ]
+            )
+            self.assertEqual(rc_tests, 1)
+            self.assertIn("::error file=src/app/export.test.ts,line=1::[pt-pt-term]", out_tests)
+
+        # Validation rejects invalid extensions, overly broad lexiconIgnoreGlobs, and non-bool includeTestsInLexicon
+        self.assertGreater(
+            len(
+                ptbr_guard.validate_guard_config(
+                    {"schemaVersion": "1.0.0", "lexiconSourceExtensions": ["ts"]},
+                    config_schema,
+                )
+            ),
+            0,
+        )
+        self.assertGreater(
+            len(
+                ptbr_guard.validate_guard_config(
+                    {"schemaVersion": "1.0.0", "lexiconIgnoreGlobs": ["**/*.ts"]},
+                    config_schema,
+                )
+            ),
+            0,
+        )
+        self.assertGreater(
+            len(
+                ptbr_guard.validate_guard_config(
+                    {"schemaVersion": "1.0.0", "includeTestsInLexicon": "true"},
+                    config_schema,
+                )
+            ),
+            0,
+        )
+
+    def test_reusable_workflow_defaults_fail_on_stale_baseline_to_true(self) -> None:
+        workflow_text = (ROOT / ".github" / "workflows" / "reusable-ptbr-guard.yml").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("fail_on_stale_baseline:", workflow_text)
+        idx = workflow_text.index("fail_on_stale_baseline:")
+        snippet = workflow_text[idx : idx + 220]
+        self.assertIn("default: true", snippet)
+        self.assertIn('"--fail-on-stale-baseline" "${FAIL_ON_STALE_BASELINE:-true}"', workflow_text)
+
 
 if __name__ == "__main__":
     unittest.main()

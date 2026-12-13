@@ -13,3 +13,6 @@
 # Gerado pelo `tauri-build` a partir do `tauri.conf.json` (inclui os esquemas
 # JSON do ACL referenciados pelos `$schema` das capabilities).
 /gen/schemas
+
+# Projeto Android gerado pelo `tauri android init` (Gradle, APK, caches).
+/gen/android/
