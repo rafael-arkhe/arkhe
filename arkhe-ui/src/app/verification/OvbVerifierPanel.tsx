@@ -435,11 +435,27 @@ export function OvbVerifierPanel({
     }
 
     updateEntries((prev) =>
-      prev.map((entry) =>
-        entry.report !== null && entry.verifiedTrustRootJson !== effectiveTrustRootJson
+      prev.map((entry) => {
+        if (
+          autoReverifySelected &&
+          entry.id === activeEntryId &&
+          entry.originalBytes !== null &&
+          entry.status !== 'verifying' &&
+          entry.status !== 'queued'
+        ) {
+          queuedSelected = true;
+          return {
+            ...entry,
+            status: 'queued',
+            stale: false,
+            error: null,
+          };
+        }
+
+        return entry.report !== null && entry.verifiedTrustRootJson !== effectiveTrustRootJson
           ? { ...entry, stale: true }
-          : entry,
-      ),
+          : entry;
+      }),
     );
   }, [effectiveTrustRootJson, hasInlineTrustRoot, updateEntries]);
 

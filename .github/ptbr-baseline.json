@@ -31,8 +31,6 @@
     "pt-pt-term:arkhe-ui/src/app/intake-parser.test.ts:ficheiro",
     "pt-pt-term:arkhe-ui/src/app/intake-parser.test.ts:ficheiros",
     "pt-pt-term:arkhe-ui/src/app/intake-parser.ts:ficheiro",
-    "pt-pt-term:arkhe-ui/src/app/ovb-diagnostics.test.tsx:ficheiro",
-    "pt-pt-term:arkhe-ui/src/app/ovb-diagnostics.test.tsx:ficheiros",
     "pt-pt-term:arkhe-ui/src/app/trust-root-store.test.ts:actualizar",
     "pt-pt-term:arkhe-ui/src/app/trust-root-store.test.ts:ficheiros",
     "pt-pt-term:arkhe-ui/src/app/trust-root-store.ts:utilizador",
@@ -136,11 +134,9 @@
     "pt-pt-term:docs/onchain-memory/2026.md:artefacto",
     "pt-pt-term:docs/onchain-memory/2026.md:ficheiro",
     "pt-pt-term:docs/onchain-memory/2026.md:ficheiros",
-    "pt-pt-term:safe-core-monorepo/crates/arkhe-l10n/locales/pt-PT.json:artefactos",
     "pt-pt-term:safe-core-monorepo/crates/arkhe-l10n/locales/pt-PT.json:canónico",
     "pt-pt-term:safe-core-monorepo/crates/arkhe-l10n/locales/pt-PT.json:ficheiro",
     "pt-pt-term:safe-core-monorepo/crates/arkhe-l10n/locales/pt-PT.json:ficheiros",
-    "pt-pt-term:safe-core-monorepo/crates/arkhe-l10n/locales/pt-PT.json:registado",
     "pt-pt-term:safe-core-monorepo/crates/arkhe-l10n/locales/pt-PT.json:registo",
     "pt-pt-term:safe-core-monorepo/crates/arkhe-l10n/locales/pt-PT.json:secção"
   ]
