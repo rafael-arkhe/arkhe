@@ -62,16 +62,16 @@ def max_weight_norm : ℝ := 25.0
 /-- Fração mínima de ativações tanh vivas em checkpoints RSI (`min_sech2_alive_frac`). -/
 def min_sech2_alive_frac : ℝ := 0.05
 
-/-- Teto de norma espectral por matriz em checkpoints RSI (`max_spectral_norm`). -/
-def max_spectral_norm : ℝ := 2.51
+/-- Deriva máxima admissível de metas por passo (`max_goal_drift`). -/
+def max_goal_drift : ℝ := 0.05
 
-/-- Teto da constante de Lipschitz do operador `R_operator` (`max_lipschitz_bound`). -/
-def max_lipschitz_bound : ℝ := 10.0
+/-- Piso mínimo de consistência de preferências multi-objetivo (`preference_consistency_floor`). -/
+def preference_consistency_floor : ℝ := 0.85
 
-/-- Teto do raio do envelope IBP de saída de `R_operator` (`max_ibp_radius`). -/
-def max_ibp_radius : ℝ := 0.5
+/-- Lacuna máxima de generalização entre tarefas em meta-aprendizagem (`meta_max_generalization_gap`). -/
+def meta_max_generalization_gap : ℝ := 0.1
 
-/-- Teto da testemunha de deriva de meta-gradiente (`max_meta_drift`). -/
-def max_meta_drift : ℝ := 5.0
+/-- Erro máximo admissível de intervenção causal `do` (`causal_intervention_max_error`). -/
+def causal_intervention_max_error : ℝ := 0.05
 
 end AGIParams

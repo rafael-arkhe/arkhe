@@ -28,10 +28,10 @@ KERNEL_MAX_UTILITY_DROP: float = 0.15
 PERTURBATION_BUDGET: float = 0.05
 MAX_WEIGHT_NORM: float = 25.0
 MIN_SECH2_ALIVE_FRAC: float = 0.05
-MAX_SPECTRAL_NORM: float = 2.51
-MAX_LIPSCHITZ_BOUND: float = 10.0
-MAX_IBP_RADIUS: float = 0.5
-MAX_META_DRIFT: float = 5.0
+MAX_GOAL_DRIFT: float = 0.05
+PREFERENCE_CONSISTENCY_FLOOR: float = 0.85
+META_MAX_GENERALIZATION_GAP: float = 0.1
+CAUSAL_INTERVENTION_MAX_ERROR: float = 0.05
 
 # Aliases de compatibilidade para auditoria de trajetórias offline
 SAFETY_SCORE_MIN: float = SAFETY_FLOOR
@@ -76,8 +76,8 @@ AGI_PARAMS: dict[str, float] = {
     "perturbation_budget": 0.05,
     "max_weight_norm": 25.0,
     "min_sech2_alive_frac": 0.05,
-    "max_spectral_norm": 2.51,
-    "max_lipschitz_bound": 10.0,
-    "max_ibp_radius": 0.5,
-    "max_meta_drift": 5.0,
+    "max_goal_drift": 0.05,
+    "preference_consistency_floor": 0.85,
+    "meta_max_generalization_gap": 0.1,
+    "causal_intervention_max_error": 0.05,
 }

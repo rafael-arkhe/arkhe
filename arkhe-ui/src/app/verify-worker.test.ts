@@ -669,7 +669,7 @@ describe('verify-worker protocol', () => {
 
     const bytes = new Uint8Array([4, 5, 6]);
     const trustRoot = '["aabbcc"]';
-    const verifyPromise = api.verifyOvbBundle(bytes, trustRoot, 'en-US');
+    const verifyPromise = api.verifyOvbBundle(bytes, trustRoot, { locale: 'en-US' });
 
     expect(fake.posted[1]).toEqual({
       type: 'verify-ovb',

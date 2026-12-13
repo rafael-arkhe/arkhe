@@ -1,4 +1,4 @@
-import { Hexagon, Lock, Menu, Search, Shield, Terminal } from 'lucide-react';
+import { ExternalLink, Hexagon, Lock, Menu, Search, Shield, Terminal } from 'lucide-react';
 import * as React from 'react';
 import { useLocale } from '../../i18n';
 import { cn } from '../../lib/cn';
@@ -55,6 +55,10 @@ export type TopNavProps = Omit<React.ComponentPropsWithRef<'header'>, 'onChange'
   skipToMainHref?: string;
   /** Rótulo localizado do link de salto para o conteúdo principal. */
   skipToMainLabel?: string;
+  /** URL externa de documentação exibida na barra superior. */
+  docsHref?: string;
+  /** Rótulo opcional do link de documentação. */
+  docsLabel?: string;
   /** Botão personalizado para abrir a navegação lateral em telas estreitas. */
   menuTrigger?: React.ReactNode;
   /** Indica se a gaveta de navegação lateral está aberta (`aria-expanded`). */
@@ -91,6 +95,8 @@ export function TopNav({
   showLocaleSelector = true,
   skipToMainHref,
   skipToMainLabel,
+  docsHref,
+  docsLabel,
   menuTrigger,
   menuExpanded = false,
   menuControlsId,
@@ -371,6 +377,24 @@ export function TopNav({
           )}
 
           {showLocaleSelector && <LocaleSelector />}
+
+          {docsHref && (
+            <a
+              href={docsHref}
+              target="_blank"
+              rel="noopener noreferrer"
+              data-slot="top-nav-docs-link"
+              data-testid="topnav-docs-link"
+              title={catalog.shell.topNav.docsLinkAriaLabel}
+              className={cn(
+                TEXT.label,
+                'inline-flex min-h-8 shrink-0 items-center gap-1 rounded-control px-2.5 py-1 text-fg-muted transition-colors hover:bg-control hover:text-fg focus-ring',
+              )}
+            >
+              <span>{docsLabel ?? catalog.shell.topNav.docsLinkLabel}</span>
+              <ExternalLink className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+            </a>
+          )}
 
           {actions ?? (
             <div className="flex items-center gap-1">

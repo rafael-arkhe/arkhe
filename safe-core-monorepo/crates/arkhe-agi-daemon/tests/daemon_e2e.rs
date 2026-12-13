@@ -123,18 +123,29 @@ uint8_t arkhe_agi_validate_rsi_step_delta(
     return 0;
 }
 
-uint8_t arkhe_agi_validate_neural_cert(
-    uint64_t spec_b, uint64_t spec_w1, uint64_t spec_w2, uint64_t lipschitz,
-    uint64_t ibp_radius, uint64_t meta_drift,
-    uint64_t safety, uint64_t utility, uint64_t capability) {
-    if (spec_b > MAX_SAFE || spec_w1 > MAX_SAFE || spec_w2 > MAX_SAFE ||
-        lipschitz > MAX_SAFE || ibp_radius > MAX_SAFE || meta_drift > MAX_SAFE ||
-        safety > MAX_SAFE || utility > MAX_SAFE || capability > MAX_SAFE) return 1;
-    if (spec_b > 2500000ULL || spec_w1 > 2500000ULL || spec_w2 > 2500000ULL) return 14;
-    if (lipschitz > 10000000ULL || lipschitz * SCALE < spec_w1 * spec_w2) return 15;
-    if (ibp_radius > 500000ULL) return 16;
-    if (meta_drift > 5000000ULL) return 17;
-    if (arkhe_agi_validate_state(safety, utility, capability) != 0) return 18;
+uint8_t arkhe_agi_validate_goal_drift(uint64_t goal_drift) {
+    if (goal_drift > MAX_SAFE) return 1;
+    if (goal_drift > 50000ULL) return 14;
+    return 0;
+}
+
+uint8_t arkhe_agi_validate_preference_consistency(uint64_t cons, uint64_t s, uint64_t u) {
+    if (cons > MAX_SAFE || s > MAX_SAFE || u > MAX_SAFE) return 1;
+    if (cons < 850000ULL) return 15;
+    if (s < SAFETY_MIN) return 2;
+    if (u < UTILITY_MIN) return 3;
+    return 0;
+}
+
+uint8_t arkhe_agi_validate_meta_generalization(uint64_t train_loss, uint64_t eval_loss) {
+    if (train_loss > MAX_SAFE || eval_loss > MAX_SAFE) return 1;
+    if (eval_loss > train_loss + 100000ULL) return 16;
+    return 0;
+}
+
+uint8_t arkhe_agi_validate_causal_intervention(uint64_t s, uint64_t u, uint64_t err) {
+    if (s > MAX_SAFE || u > MAX_SAFE || err > MAX_SAFE) return 1;
+    if (err > 50000ULL || s < SAFETY_MIN + err || u < UTILITY_MIN + err) return 17;
     return 0;
 }
 "#;

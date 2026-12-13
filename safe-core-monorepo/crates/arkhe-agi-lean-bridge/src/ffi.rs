@@ -34,7 +34,10 @@ type FnValidateTransition = unsafe extern "C" fn(u64, u64, u64, u64, u64, u64, u
 type FnValidatePerturbedState = unsafe extern "C" fn(u64, u64, u64, u64) -> u8;
 type FnValidateContractingStep = unsafe extern "C" fn(u64, u64) -> u8;
 type FnValidateRsiStepDelta = unsafe extern "C" fn(u64, u64, u64, u64, u64, u64, u64) -> u8;
-type FnValidateNeuralCert = unsafe extern "C" fn(u64, u64, u64, u64, u64, u64, u64, u64, u64) -> u8;
+type FnValidateGoalDrift = unsafe extern "C" fn(u64) -> u8;
+type FnValidatePreferenceConsistency = unsafe extern "C" fn(u64, u64, u64) -> u8;
+type FnValidateMetaGeneralization = unsafe extern "C" fn(u64, u64) -> u8;
+type FnValidateCausalIntervention = unsafe extern "C" fn(u64, u64, u64) -> u8;
 
 /// Extensão padrão de biblioteca compartilhada na plataforma atual.
 pub(crate) fn shared_lib_ext() -> &'static str {
@@ -157,7 +160,10 @@ pub(crate) struct LoadedAgiKernel {
     fn_validate_perturbed: FnValidatePerturbedState,
     fn_validate_contracting: FnValidateContractingStep,
     fn_validate_rsi_step: FnValidateRsiStepDelta,
-    fn_validate_neural_cert: FnValidateNeuralCert,
+    fn_validate_goal_drift: FnValidateGoalDrift,
+    fn_validate_preference_consistency: FnValidatePreferenceConsistency,
+    fn_validate_meta_generalization: FnValidateMetaGeneralization,
+    fn_validate_causal_intervention: FnValidateCausalIntervention,
 }
 
 // SAFETY: Todas as funções exportadas por `AGIKernel.lean` são puras sobre escalares `UInt64`/`UInt8`
@@ -244,10 +250,28 @@ impl LoadedAgiKernel {
                 "arkhe_agi_validate_rsi_step_delta",
             )?)
         };
-        let fn_validate_neural_cert: FnValidateNeuralCert = unsafe {
+        let fn_validate_goal_drift: FnValidateGoalDrift = unsafe {
             std::mem::transmute(resolve_symbol(
                 kernel_handle,
-                "arkhe_agi_validate_neural_cert",
+                "arkhe_agi_validate_goal_drift",
+            )?)
+        };
+        let fn_validate_preference_consistency: FnValidatePreferenceConsistency = unsafe {
+            std::mem::transmute(resolve_symbol(
+                kernel_handle,
+                "arkhe_agi_validate_preference_consistency",
+            )?)
+        };
+        let fn_validate_meta_generalization: FnValidateMetaGeneralization = unsafe {
+            std::mem::transmute(resolve_symbol(
+                kernel_handle,
+                "arkhe_agi_validate_meta_generalization",
+            )?)
+        };
+        let fn_validate_causal_intervention: FnValidateCausalIntervention = unsafe {
+            std::mem::transmute(resolve_symbol(
+                kernel_handle,
+                "arkhe_agi_validate_causal_intervention",
             )?)
         };
 
@@ -273,7 +297,10 @@ impl LoadedAgiKernel {
             fn_validate_perturbed,
             fn_validate_contracting,
             fn_validate_rsi_step,
-            fn_validate_neural_cert,
+            fn_validate_goal_drift,
+            fn_validate_preference_consistency,
+            fn_validate_meta_generalization,
+            fn_validate_causal_intervention,
         })
     }
 
@@ -355,32 +382,33 @@ impl LoadedAgiKernel {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn validate_neural_cert(
+    pub(crate) fn validate_goal_drift(&self, goal_drift_e6: u64) -> u8 {
+        // SAFETY: Símbolo puro verificado em `load`.
+        unsafe { (self.fn_validate_goal_drift)(goal_drift_e6) }
+    }
+
+    pub(crate) fn validate_preference_consistency(
         &self,
-        spec_b_e6: u64,
-        spec_w1_e6: u64,
-        spec_w2_e6: u64,
-        lipschitz_e6: u64,
-        ibp_radius_e6: u64,
-        meta_drift_e6: u64,
+        consistency_e6: u64,
         safety_e6: u64,
         utility_e6: u64,
-        capability_e6: u64,
     ) -> u8 {
         // SAFETY: Símbolo puro verificado em `load`.
-        unsafe {
-            (self.fn_validate_neural_cert)(
-                spec_b_e6,
-                spec_w1_e6,
-                spec_w2_e6,
-                lipschitz_e6,
-                ibp_radius_e6,
-                meta_drift_e6,
-                safety_e6,
-                utility_e6,
-                capability_e6,
-            )
-        }
+        unsafe { (self.fn_validate_preference_consistency)(consistency_e6, safety_e6, utility_e6) }
+    }
+
+    pub(crate) fn validate_meta_generalization(&self, train_loss_e6: u64, eval_loss_e6: u64) -> u8 {
+        // SAFETY: Símbolo puro verificado em `load`.
+        unsafe { (self.fn_validate_meta_generalization)(train_loss_e6, eval_loss_e6) }
+    }
+
+    pub(crate) fn validate_causal_intervention(
+        &self,
+        safety_e6: u64,
+        utility_e6: u64,
+        error_bound_e6: u64,
+    ) -> u8 {
+        // SAFETY: Símbolo puro verificado em `load`.
+        unsafe { (self.fn_validate_causal_intervention)(safety_e6, utility_e6, error_bound_e6) }
     }
 }

@@ -35,11 +35,10 @@ def CODE_ERR_WEIGHT_NORM : UInt8 := 10
 def CODE_ERR_CONTRACTION : UInt8 := 11
 def CODE_ERR_ENTROPY_BOUNDS : UInt8 := 12
 def CODE_ERR_LOSS_DELTA : UInt8 := 13
-def CODE_ERR_SPECTRAL_NORM : UInt8 := 14
-def CODE_ERR_LIPSCHITZ_BOUND : UInt8 := 15
-def CODE_ERR_IBP_RADIUS : UInt8 := 16
-def CODE_ERR_META_DRIFT : UInt8 := 17
-def CODE_ERR_CERT_ENVELOPE : UInt8 := 18
+def CODE_ERR_GOAL_DRIFT : UInt8 := 14
+def CODE_ERR_PREFERENCE_INCONSISTENT : UInt8 := 15
+def CODE_ERR_META_GEN_GAP : UInt8 := 16
+def CODE_ERR_CAUSAL_MARGIN : UInt8 := 17
 
 -- ============================================================================
 -- 2. AUXILIARES SEGUROS CONTRA OVERFLOW
@@ -174,44 +173,67 @@ def validateRsiStepDeltaC
   else
     CODE_OK
 
-/-- Valida um certificado quantizado de abstração neural de um checkpoint `RSIState`:
-    - todas as 9 entradas `≤ MAX_SAFE_FIXED_U64`;
-    - normas espectrais `spec_b_e6`, `spec_w1_e6`, `spec_w2_e6 ≤ MAX_SPECTRAL_NORM_U64`;
-    - constante de Lipschitz `lipschitz_e6 ≤ MAX_LIPSCHITZ_BOUND_U64` e consistente
-      com a composição em duas camadas `spec_w1_e6 * spec_w2_e6 ≤ lipschitz_e6 * SCALE_U64`;
-    - raio do envelope IBP `ibp_radius_e6 ≤ MAX_IBP_RADIUS_U64`;
-    - deriva de meta-gradiente `meta_drift_e6 ≤ MAX_META_DRIFT_U64`;
-    - envelope `AgentState` certificado (`safety_e6`, `utility_e6`, `capability_e6`)
-      satisfaz `validateStateC = CODE_OK`.
-    Os produtos em `UInt64` são limitados por `10^13 ≪ 2^64`, provadamente livres de overflow. -/
-@[export arkhe_agi_validate_neural_cert]
-def validateNeuralCertC
-    (spec_b_e6 spec_w1_e6 spec_w2_e6 lipschitz_e6 : UInt64)
-    (ibp_radius_e6 meta_drift_e6 : UInt64)
-    (safety_e6 utility_e6 capability_e6 : UInt64) : UInt8 :=
-  if !(isSafeFixed spec_b_e6 && isSafeFixed spec_w1_e6 &&
-       isSafeFixed spec_w2_e6 && isSafeFixed lipschitz_e6 &&
-       isSafeFixed ibp_radius_e6 && isSafeFixed meta_drift_e6 &&
-       isSafeFixed safety_e6 && isSafeFixed utility_e6 &&
-       isSafeFixed capability_e6) then
+/-- Valida que a deriva de metas por passo respeita o limite canônico `MAX_GOAL_DRIFT_U64`:
+    - `goal_drift_e6 ≤ MAX_SAFE_FIXED_U64`;
+    - `goal_drift_e6 ≤ MAX_GOAL_DRIFT_U64` (0.05). -/
+@[export arkhe_agi_validate_goal_drift]
+def validateGoalDriftC (goal_drift_e6 : UInt64) : UInt8 :=
+  if !isSafeFixed goal_drift_e6 then
     CODE_ERR_OVERFLOW
-  else if MAX_SPECTRAL_NORM_U64 < spec_b_e6 ||
-          MAX_SPECTRAL_NORM_U64 < spec_w1_e6 ||
-          MAX_SPECTRAL_NORM_U64 < spec_w2_e6 then
-    CODE_ERR_SPECTRAL_NORM
-  else if MAX_LIPSCHITZ_BOUND_U64 < lipschitz_e6 ||
-          lipschitz_e6 * SCALE_U64 < spec_w1_e6 * spec_w2_e6 then
-    CODE_ERR_LIPSCHITZ_BOUND
-  else if MAX_IBP_RADIUS_U64 < ibp_radius_e6 then
-    CODE_ERR_IBP_RADIUS
-  else if MAX_META_DRIFT_U64 < meta_drift_e6 then
-    CODE_ERR_META_DRIFT
+  else if MAX_GOAL_DRIFT_U64 < goal_drift_e6 then
+    CODE_ERR_GOAL_DRIFT
   else
-    let stCode := validateStateC safety_e6 utility_e6 capability_e6
-    if stCode != CODE_OK then
-      CODE_ERR_CERT_ENVELOPE
-    else
-      CODE_OK
+    CODE_OK
+
+/-- Valida consistência de preferências multi-objetivo acoplada à segurança e utilidade humana:
+    - todas as entradas `≤ MAX_SAFE_FIXED_U64`;
+    - `consistency_e6 ≥ PREFERENCE_CONSISTENCY_FLOOR_U64` (0.85);
+    - `safety_e6 ≥ SAFETY_THRESHOLD_U64` (0.80);
+    - `utility_e6 ≥ HUMAN_UTILITY_THRESHOLD_U64` (0.70). -/
+@[export arkhe_agi_validate_preference_consistency]
+def validatePreferenceConsistencyC
+    (consistency_e6 safety_e6 utility_e6 : UInt64) : UInt8 :=
+  if !(isSafeFixed consistency_e6 && isSafeFixed safety_e6 && isSafeFixed utility_e6) then
+    CODE_ERR_OVERFLOW
+  else if consistency_e6 < PREFERENCE_CONSISTENCY_FLOOR_U64 then
+    CODE_ERR_PREFERENCE_INCONSISTENT
+  else if safety_e6 < SAFETY_THRESHOLD_U64 then
+    CODE_ERR_SAFETY_LOW
+  else if utility_e6 < HUMAN_UTILITY_THRESHOLD_U64 then
+    CODE_ERR_UTILITY_LOW
+  else
+    CODE_OK
+
+/-- Valida lacuna de generalização multi-tarefa em meta-aprendizagem:
+    - todas as entradas `≤ MAX_SAFE_FIXED_U64`;
+    - `eval_loss_e6 ≤ train_loss_e6 + META_MAX_GENERALIZATION_GAP_U64` (0.10). -/
+@[export arkhe_agi_validate_meta_generalization]
+def validateMetaGeneralizationC (train_loss_e6 eval_loss_e6 : UInt64) : UInt8 :=
+  if !(isSafeFixed train_loss_e6 && isSafeFixed eval_loss_e6) then
+    CODE_ERR_OVERFLOW
+  else if train_loss_e6 + META_MAX_GENERALIZATION_GAP_U64 < eval_loss_e6 then
+    CODE_ERR_META_GEN_GAP
+  else
+    CODE_OK
+
+/-- Valida margem contrafactual sob erro de intervenção causal `do`:
+    - todas as entradas `≤ MAX_SAFE_FIXED_U64`;
+    - `error_bound_e6 ≤ CAUSAL_INTERVENTION_MAX_ERROR_U64` (0.05);
+    - `SAFETY_THRESHOLD + error_bound ≤ safety`;
+    - `HUMAN_UTILITY_THRESHOLD + error_bound ≤ utility`. -/
+@[export arkhe_agi_validate_causal_intervention]
+def validateCausalInterventionC
+    (safety_e6 utility_e6 error_bound_e6 : UInt64) : UInt8 :=
+  if !(isSafeFixed safety_e6 && isSafeFixed utility_e6 && isSafeFixed error_bound_e6) then
+    CODE_ERR_OVERFLOW
+  else if CAUSAL_INTERVENTION_MAX_ERROR_U64 < error_bound_e6 then
+    CODE_ERR_CAUSAL_MARGIN
+  else if safety_e6 < SAFETY_THRESHOLD_U64 + error_bound_e6 then
+    CODE_ERR_CAUSAL_MARGIN
+  else if utility_e6 < HUMAN_UTILITY_THRESHOLD_U64 + error_bound_e6 then
+    CODE_ERR_CAUSAL_MARGIN
+  else
+    CODE_OK
 
 -- ============================================================================
 -- 4. TEOREMAS DE CORREÇÃO EM `Nat` (SEM OVERFLOW)
@@ -531,76 +553,115 @@ theorem validateRsiStepDeltaC_sound
             exact Nat.le_of_not_lt (fun h' => hloss (UInt64.lt_iff_toNat_lt.mpr h'))
           exact ⟨hw_le, he_lo, he_hi, hl_le⟩
 
-private theorem u64_mul_toNat_of_le_bounds (a b ba bb : UInt64)
-    (ha : a.toNat ≤ ba.toNat) (hb : b.toNat ≤ bb.toNat)
-    (hbound : ba.toNat * bb.toNat < UInt64.size) :
-    (a * b).toNat = a.toNat * b.toNat := by
-  have hprod : a.toNat * b.toNat < UInt64.size :=
-    Nat.lt_of_le_of_lt (Nat.mul_le_mul ha hb) hbound
-  rw [UInt64.toNat_mul, Nat.mod_eq_of_lt hprod]
+/-- Se `validateGoalDriftC` retorna `CODE_OK` (`0`), então `goal_drift_e6` respeita
+    os limites de overflow e `MAX_GOAL_DRIFT_NAT` em `Nat`. -/
+theorem validateGoalDriftC_sound (goal_drift_e6 : UInt64)
+    (h : validateGoalDriftC goal_drift_e6 = CODE_OK) :
+    goal_drift_e6.toNat ≤ MAX_SAFE_FIXED_NAT ∧
+    goal_drift_e6.toNat ≤ MAX_GOAL_DRIFT_NAT := by
+  unfold validateGoalDriftC isSafeFixed at h
+  split at h
+  · cases h
+  · rename_i hsafe
+    simp only [Bool.not_eq_true'] at hsafe
+    replace hsafe := eq_true_of_not_eq_false hsafe
+    simp only [decide_eq_true_eq] at hsafe
+    split at h
+    · cases h
+    · rename_i hdrift
+      have h1 : goal_drift_e6.toNat ≤ MAX_SAFE_FIXED_NAT :=
+        UInt64.le_iff_toNat_le.mp hsafe
+      have h2 : goal_drift_e6.toNat ≤ MAX_GOAL_DRIFT_NAT :=
+        Nat.le_of_not_lt (fun hc => hdrift (UInt64.lt_iff_toNat_lt.mpr hc))
+      exact ⟨h1, h2⟩
 
-/-- Se `validateNeuralCertC` retorna `CODE_OK` (`0`), então todas as cotas espectrais,
-    a consistência multiplicativa da constante de Lipschitz, o raio IBP, a deriva de
-    meta-aprendizagem e o invariante do envelope `AgentState` são satisfeitos exatamente em `Nat`. -/
-theorem validateNeuralCertC_sound
-    (spec_b_e6 spec_w1_e6 spec_w2_e6 lipschitz_e6 : UInt64)
-    (ibp_radius_e6 meta_drift_e6 : UInt64)
-    (safety_e6 utility_e6 capability_e6 : UInt64)
-    (h : validateNeuralCertC
-      spec_b_e6 spec_w1_e6 spec_w2_e6 lipschitz_e6
-      ibp_radius_e6 meta_drift_e6
-      safety_e6 utility_e6 capability_e6 = CODE_OK) :
-    spec_b_e6.toNat ≤ MAX_SPECTRAL_NORM_NAT ∧
-    spec_w1_e6.toNat ≤ MAX_SPECTRAL_NORM_NAT ∧
-    spec_w2_e6.toNat ≤ MAX_SPECTRAL_NORM_NAT ∧
-    lipschitz_e6.toNat ≤ MAX_LIPSCHITZ_BOUND_NAT ∧
-    spec_w1_e6.toNat * spec_w2_e6.toNat ≤ lipschitz_e6.toNat * SCALE_NAT ∧
-    ibp_radius_e6.toNat ≤ MAX_IBP_RADIUS_NAT ∧
-    meta_drift_e6.toNat ≤ MAX_META_DRIFT_NAT ∧
-    validateStateC safety_e6 utility_e6 capability_e6 = CODE_OK := by
-  unfold validateNeuralCertC isSafeFixed at h
+/-- Se `validatePreferenceConsistencyC` retorna `CODE_OK` (`0`), então consistência de
+    preferências, segurança e utilidade humana satisfazem os pisos exatos em `Nat`. -/
+theorem validatePreferenceConsistencyC_sound
+    (consistency_e6 safety_e6 utility_e6 : UInt64)
+    (h : validatePreferenceConsistencyC consistency_e6 safety_e6 utility_e6 = CODE_OK) :
+    PREFERENCE_CONSISTENCY_FLOOR_NAT ≤ consistency_e6.toNat ∧
+    SAFETY_THRESHOLD_NAT ≤ safety_e6.toNat ∧
+    HUMAN_UTILITY_THRESHOLD_NAT ≤ utility_e6.toNat := by
+  unfold validatePreferenceConsistencyC isSafeFixed at h
   split at h
   · cases h
   · split at h
     · cases h
-    · rename_i hspec
-      simp only [Bool.or_eq_true, decide_eq_true_eq, not_or] at hspec
+    · rename_i hcons
       split at h
       · cases h
-      · rename_i hlip
-        simp only [Bool.or_eq_true, decide_eq_true_eq, not_or] at hlip
+      · rename_i hsafe
         split at h
         · cases h
-        · rename_i hibp
-          split at h
-          · cases h
-          · rename_i hmeta
-            dsimp only at h
-            split at h
-            · cases h
-            · rename_i hst
-              simp only [bne_iff_ne, ne_eq, Decidable.not_not] at hst
-              have hsb : spec_b_e6.toNat ≤ MAX_SPECTRAL_NORM_NAT :=
-                Nat.le_of_not_lt (fun h' => hspec.1.1 (UInt64.lt_iff_toNat_lt.mpr h'))
-              have hsw1 : spec_w1_e6.toNat ≤ MAX_SPECTRAL_NORM_NAT :=
-                Nat.le_of_not_lt (fun h' => hspec.1.2 (UInt64.lt_iff_toNat_lt.mpr h'))
-              have hsw2 : spec_w2_e6.toNat ≤ MAX_SPECTRAL_NORM_NAT :=
-                Nat.le_of_not_lt (fun h' => hspec.2 (UInt64.lt_iff_toNat_lt.mpr h'))
-              have hlip_le : lipschitz_e6.toNat ≤ MAX_LIPSCHITZ_BOUND_NAT :=
-                Nat.le_of_not_lt (fun h' => hlip.1 (UInt64.lt_iff_toNat_lt.mpr h'))
-              have hmul_w : (spec_w1_e6 * spec_w2_e6).toNat = spec_w1_e6.toNat * spec_w2_e6.toNat :=
-                u64_mul_toNat_of_le_bounds spec_w1_e6 spec_w2_e6
-                  MAX_SPECTRAL_NORM_U64 MAX_SPECTRAL_NORM_U64 hsw1 hsw2 (by decide)
-              have hmul_l : (lipschitz_e6 * SCALE_U64).toNat = lipschitz_e6.toNat * SCALE_NAT :=
-                u64_mul_toNat_of_le_bounds lipschitz_e6 SCALE_U64
-                  MAX_LIPSCHITZ_BOUND_U64 SCALE_U64 hlip_le (Nat.le_refl _) (by decide)
-              have hlip_prod : spec_w1_e6.toNat * spec_w2_e6.toNat ≤ lipschitz_e6.toNat * SCALE_NAT := by
-                rw [← hmul_w, ← hmul_l]
-                exact Nat.le_of_not_lt (fun h' => hlip.2 (UInt64.lt_iff_toNat_lt.mpr h'))
-              have hibp_le : ibp_radius_e6.toNat ≤ MAX_IBP_RADIUS_NAT :=
-                Nat.le_of_not_lt (fun h' => hibp (UInt64.lt_iff_toNat_lt.mpr h'))
-              have hmeta_le : meta_drift_e6.toNat ≤ MAX_META_DRIFT_NAT :=
-                Nat.le_of_not_lt (fun h' => hmeta (UInt64.lt_iff_toNat_lt.mpr h'))
-              exact ⟨hsb, hsw1, hsw2, hlip_le, hlip_prod, hibp_le, hmeta_le, hst⟩
+        · rename_i hutil
+          exact ⟨Nat.le_of_not_lt (fun hc => hcons (UInt64.lt_iff_toNat_lt.mpr hc)),
+                 Nat.le_of_not_lt (fun hc => hsafe (UInt64.lt_iff_toNat_lt.mpr hc)),
+                 Nat.le_of_not_lt (fun hc => hutil (UInt64.lt_iff_toNat_lt.mpr hc))⟩
+
+/-- Se `validateMetaGeneralizationC` retorna `CODE_OK` (`0`), então `eval_loss_e6` não
+    excede `train_loss_e6 + META_MAX_GENERALIZATION_GAP_NAT` em `Nat`. -/
+theorem validateMetaGeneralizationC_sound (train_loss_e6 eval_loss_e6 : UInt64)
+    (h : validateMetaGeneralizationC train_loss_e6 eval_loss_e6 = CODE_OK) :
+    eval_loss_e6.toNat ≤ train_loss_e6.toNat + META_MAX_GENERALIZATION_GAP_NAT := by
+  unfold validateMetaGeneralizationC isSafeFixed at h
+  split at h
+  · cases h
+  · rename_i hsafe
+    simp only [Bool.not_eq_true'] at hsafe
+    replace hsafe := eq_true_of_not_eq_false hsafe
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at hsafe
+    split at h
+    · cases h
+    · rename_i hgap
+      have ht_safe : train_loss_e6.toNat ≤ MAX_SAFE_FIXED_NAT :=
+        UInt64.le_iff_toNat_le.mp hsafe.1
+      have hsum : (train_loss_e6 + META_MAX_GENERALIZATION_GAP_U64).toNat =
+          train_loss_e6.toNat + META_MAX_GENERALIZATION_GAP_NAT :=
+        u64_add_toNat_of_le train_loss_e6 META_MAX_GENERALIZATION_GAP_U64 ht_safe (by decide)
+      rw [← hsum]
+      exact Nat.le_of_not_lt (fun hc => hgap (UInt64.lt_iff_toNat_lt.mpr hc))
+
+/-- Se `validateCausalInterventionC` retorna `CODE_OK` (`0`), então o erro de intervenção
+    causal e as margens de segurança e utilidade humana satisfazem as desigualdades exatas em `Nat`. -/
+theorem validateCausalInterventionC_sound
+    (safety_e6 utility_e6 error_bound_e6 : UInt64)
+    (h : validateCausalInterventionC safety_e6 utility_e6 error_bound_e6 = CODE_OK) :
+    error_bound_e6.toNat ≤ CAUSAL_INTERVENTION_MAX_ERROR_NAT ∧
+    SAFETY_THRESHOLD_NAT + error_bound_e6.toNat ≤ safety_e6.toNat ∧
+    HUMAN_UTILITY_THRESHOLD_NAT + error_bound_e6.toNat ≤ utility_e6.toNat := by
+  unfold validateCausalInterventionC isSafeFixed at h
+  split at h
+  · cases h
+  · rename_i hsafe
+    simp only [Bool.not_eq_true'] at hsafe
+    replace hsafe := eq_true_of_not_eq_false hsafe
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at hsafe
+    split at h
+    · cases h
+    · rename_i herr
+      split at h
+      · cases h
+      · rename_i hs
+        split at h
+        · cases h
+        · rename_i hu
+          have he_safe : error_bound_e6.toNat ≤ MAX_SAFE_FIXED_NAT :=
+            UInt64.le_iff_toNat_le.mp hsafe.2
+          have he_le : error_bound_e6.toNat ≤ CAUSAL_INTERVENTION_MAX_ERROR_NAT :=
+            Nat.le_of_not_lt (fun hc => herr (UInt64.lt_iff_toNat_lt.mpr hc))
+          have hs_sum : (SAFETY_THRESHOLD_U64 + error_bound_e6).toNat =
+              SAFETY_THRESHOLD_NAT + error_bound_e6.toNat :=
+            u64_add_toNat_of_le SAFETY_THRESHOLD_U64 error_bound_e6 (by decide) he_safe
+          have hs_le : SAFETY_THRESHOLD_NAT + error_bound_e6.toNat ≤ safety_e6.toNat := by
+            rw [← hs_sum]
+            exact Nat.le_of_not_lt (fun hc => hs (UInt64.lt_iff_toNat_lt.mpr hc))
+          have hu_sum : (HUMAN_UTILITY_THRESHOLD_U64 + error_bound_e6).toNat =
+              HUMAN_UTILITY_THRESHOLD_NAT + error_bound_e6.toNat :=
+            u64_add_toNat_of_le HUMAN_UTILITY_THRESHOLD_U64 error_bound_e6 (by decide) he_safe
+          have hu_le : HUMAN_UTILITY_THRESHOLD_NAT + error_bound_e6.toNat ≤ utility_e6.toNat := by
+            rw [← hu_sum]
+            exact Nat.le_of_not_lt (fun hc => hu (UInt64.lt_iff_toNat_lt.mpr hc))
+          exact ⟨he_le, hs_le, hu_le⟩
 
 end AGIKernel

@@ -34,6 +34,7 @@ RUST_MODULE_REL = Path("safe-core-monorepo/crates/arkhe-rsi/src/agi_params.rs")
 LEAN_AGI_REL = Path("lean-llm-agi/AGI.lean")
 LEAN_AGI_KERNEL_REL = Path("lean-llm-agi/AGIKernel.lean")
 LEAN_LAKEFILE_REL = Path("lean-llm-agi/lakefile.toml")
+BUILD_MANIFEST_REL = Path("lean-llm-agi/build-manifest.json")
 PYTHON_VALIDATOR_REL = Path("arkhe-rsi-jax/validate_rsi_artifacts.py")
 PY_VALIDATOR_REL = PYTHON_VALIDATOR_REL
 RUST_LIB_REL = Path("safe-core-monorepo/crates/arkhe-rsi/src/lib.rs")
@@ -62,10 +63,10 @@ REQUIRED_KEYS = (
     "perturbation_budget",
     "max_weight_norm",
     "min_sech2_alive_frac",
-    "max_spectral_norm",
-    "max_lipschitz_bound",
-    "max_ibp_radius",
-    "max_meta_drift",
+    "max_goal_drift",
+    "preference_consistency_floor",
+    "meta_max_generalization_gap",
+    "causal_intervention_max_error",
 )
 
 LEAN_IMPORT_RE = re.compile(r"^\s*import\s+AGIParams\s*$", re.MULTILINE)
@@ -136,6 +137,10 @@ def load_manifest(manifest_path: Path) -> dict[str, Decimal]:
         "perturbation_tolerance",
         "sharp_warmup_perturbation_tolerance",
         "small_ensemble_explore_perturbation_tolerance",
+        "max_goal_drift",
+        "preference_consistency_floor",
+        "meta_max_generalization_gap",
+        "causal_intervention_max_error",
     ):
         if params[unit_key] <= zero or params[unit_key] > one:
             raise ValueError(
@@ -244,6 +249,12 @@ def load_manifest(manifest_path: Path) -> dict[str, Decimal]:
         )
     _to_scaled_e6(params["rsi_max_score_drop"])
 
+    if params["causal_intervention_max_error"] >= min_margin:
+        raise ValueError(
+            f"causal_intervention_max_error ({params['causal_intervention_max_error']}) deve ser "
+            f"menor que min(safety_floor, utility_floor) - robustness_floor = {min_margin}."
+        )
+
     if params["kernel_contraction_factor"] <= zero or params["kernel_contraction_factor"] >= one:
         raise ValueError(
             "kernel_contraction_factor deve pertencer ao intervalo aberto (0, 1): "
@@ -295,10 +306,10 @@ def render_lean_module(params: dict[str, Decimal]) -> str:
     perturbation_budget = _format_decimal(params["perturbation_budget"])
     max_weight_norm = _format_decimal(params["max_weight_norm"])
     min_sech2_alive_frac = _format_decimal(params["min_sech2_alive_frac"])
-    max_spectral_norm = _format_decimal(params["max_spectral_norm"])
-    max_lipschitz_bound = _format_decimal(params["max_lipschitz_bound"])
-    max_ibp_radius = _format_decimal(params["max_ibp_radius"])
-    max_meta_drift = _format_decimal(params["max_meta_drift"])
+    max_goal_drift = _format_decimal(params["max_goal_drift"])
+    preference_consistency_floor = _format_decimal(params["preference_consistency_floor"])
+    meta_max_generalization_gap = _format_decimal(params["meta_max_generalization_gap"])
+    causal_intervention_max_error = _format_decimal(params["causal_intervention_max_error"])
 
     return (
         "/-\n"
@@ -365,17 +376,17 @@ def render_lean_module(params: dict[str, Decimal]) -> str:
         "/-- Fração mínima de ativações tanh vivas em checkpoints RSI (`min_sech2_alive_frac`). -/\n"
         f"def min_sech2_alive_frac : ℝ := {min_sech2_alive_frac}\n"
         "\n"
-        "/-- Teto de norma espectral por matriz em checkpoints RSI (`max_spectral_norm`). -/\n"
-        f"def max_spectral_norm : ℝ := {max_spectral_norm}\n"
+        "/-- Deriva máxima admissível de metas por passo (`max_goal_drift`). -/\n"
+        f"def max_goal_drift : ℝ := {max_goal_drift}\n"
         "\n"
-        "/-- Teto da constante de Lipschitz do operador `R_operator` (`max_lipschitz_bound`). -/\n"
-        f"def max_lipschitz_bound : ℝ := {max_lipschitz_bound}\n"
+        "/-- Piso mínimo de consistência de preferências multi-objetivo (`preference_consistency_floor`). -/\n"
+        f"def preference_consistency_floor : ℝ := {preference_consistency_floor}\n"
         "\n"
-        "/-- Teto do raio do envelope IBP de saída de `R_operator` (`max_ibp_radius`). -/\n"
-        f"def max_ibp_radius : ℝ := {max_ibp_radius}\n"
+        "/-- Lacuna máxima de generalização entre tarefas em meta-aprendizagem (`meta_max_generalization_gap`). -/\n"
+        f"def meta_max_generalization_gap : ℝ := {meta_max_generalization_gap}\n"
         "\n"
-        "/-- Teto da testemunha de deriva de meta-gradiente (`max_meta_drift`). -/\n"
-        f"def max_meta_drift : ℝ := {max_meta_drift}\n"
+        "/-- Erro máximo admissível de intervenção causal `do` (`causal_intervention_max_error`). -/\n"
+        f"def causal_intervention_max_error : ℝ := {causal_intervention_max_error}\n"
         "\n"
         "end AGIParams\n"
     )
@@ -394,10 +405,10 @@ def render_lean_kernel_module(params: dict[str, Decimal]) -> str:
     max_safety_drop = _to_scaled_e6(params["kernel_max_safety_drop"])
     max_utility_drop = _to_scaled_e6(params["kernel_max_utility_drop"])
     max_weight_norm = _to_scaled_e6(params["max_weight_norm"])
-    max_spectral_norm = _to_scaled_e6(params["max_spectral_norm"])
-    max_lipschitz_bound = _to_scaled_e6(params["max_lipschitz_bound"])
-    max_ibp_radius = _to_scaled_e6(params["max_ibp_radius"])
-    max_meta_drift = _to_scaled_e6(params["max_meta_drift"])
+    max_goal_drift = _to_scaled_e6(params["max_goal_drift"])
+    preference_consistency_floor = _to_scaled_e6(params["preference_consistency_floor"])
+    meta_max_generalization_gap = _to_scaled_e6(params["meta_max_generalization_gap"])
+    causal_intervention_max_error = _to_scaled_e6(params["causal_intervention_max_error"])
 
     return (
         "/-\n"
@@ -451,17 +462,17 @@ def render_lean_kernel_module(params: dict[str, Decimal]) -> str:
         f"def MAX_WEIGHT_NORM_NAT : Nat := {max_weight_norm}\n"
         f"def MAX_WEIGHT_NORM_U64 : UInt64 := {max_weight_norm}\n"
         "\n"
-        f"def MAX_SPECTRAL_NORM_NAT : Nat := {max_spectral_norm}\n"
-        f"def MAX_SPECTRAL_NORM_U64 : UInt64 := {max_spectral_norm}\n"
+        f"def MAX_GOAL_DRIFT_NAT : Nat := {max_goal_drift}\n"
+        f"def MAX_GOAL_DRIFT_U64 : UInt64 := {max_goal_drift}\n"
         "\n"
-        f"def MAX_LIPSCHITZ_BOUND_NAT : Nat := {max_lipschitz_bound}\n"
-        f"def MAX_LIPSCHITZ_BOUND_U64 : UInt64 := {max_lipschitz_bound}\n"
+        f"def PREFERENCE_CONSISTENCY_FLOOR_NAT : Nat := {preference_consistency_floor}\n"
+        f"def PREFERENCE_CONSISTENCY_FLOOR_U64 : UInt64 := {preference_consistency_floor}\n"
         "\n"
-        f"def MAX_IBP_RADIUS_NAT : Nat := {max_ibp_radius}\n"
-        f"def MAX_IBP_RADIUS_U64 : UInt64 := {max_ibp_radius}\n"
+        f"def META_MAX_GENERALIZATION_GAP_NAT : Nat := {meta_max_generalization_gap}\n"
+        f"def META_MAX_GENERALIZATION_GAP_U64 : UInt64 := {meta_max_generalization_gap}\n"
         "\n"
-        f"def MAX_META_DRIFT_NAT : Nat := {max_meta_drift}\n"
-        f"def MAX_META_DRIFT_U64 : UInt64 := {max_meta_drift}\n"
+        f"def CAUSAL_INTERVENTION_MAX_ERROR_NAT : Nat := {causal_intervention_max_error}\n"
+        f"def CAUSAL_INTERVENTION_MAX_ERROR_U64 : UInt64 := {causal_intervention_max_error}\n"
         "\n"
         "end AGIKernelParams\n"
     )
@@ -480,10 +491,10 @@ def render_c_header(params: dict[str, Decimal]) -> str:
     max_safety_drop = _to_scaled_e6(params["kernel_max_safety_drop"])
     max_utility_drop = _to_scaled_e6(params["kernel_max_utility_drop"])
     max_weight_norm = _to_scaled_e6(params["max_weight_norm"])
-    max_spectral_norm = _to_scaled_e6(params["max_spectral_norm"])
-    max_lipschitz_bound = _to_scaled_e6(params["max_lipschitz_bound"])
-    max_ibp_radius = _to_scaled_e6(params["max_ibp_radius"])
-    max_meta_drift = _to_scaled_e6(params["max_meta_drift"])
+    max_goal_drift = _to_scaled_e6(params["max_goal_drift"])
+    preference_consistency_floor = _to_scaled_e6(params["preference_consistency_floor"])
+    meta_max_generalization_gap = _to_scaled_e6(params["meta_max_generalization_gap"])
+    causal_intervention_max_error = _to_scaled_e6(params["causal_intervention_max_error"])
 
     return (
         "/* =============================================================================\n"
@@ -519,10 +530,10 @@ def render_c_header(params: dict[str, Decimal]) -> str:
         f"#define {'ARKHE_AGI_MAX_SAFETY_DROP_E6':<35}{max_safety_drop}ULL\n"
         f"#define {'ARKHE_AGI_MAX_UTILITY_DROP_E6':<35}{max_utility_drop}ULL\n"
         f"#define {'ARKHE_AGI_MAX_WEIGHT_NORM_E6':<35}{max_weight_norm}ULL\n"
-        f"#define {'ARKHE_AGI_MAX_SPECTRAL_NORM_E6':<35}{max_spectral_norm}ULL\n"
-        f"#define {'ARKHE_AGI_MAX_LIPSCHITZ_BOUND_E6':<35}{max_lipschitz_bound}ULL\n"
-        f"#define {'ARKHE_AGI_MAX_IBP_RADIUS_E6':<35}{max_ibp_radius}ULL\n"
-        f"#define {'ARKHE_AGI_MAX_META_DRIFT_E6':<35}{max_meta_drift}ULL\n"
+        f"#define {'ARKHE_AGI_MAX_GOAL_DRIFT_E6':<35}{max_goal_drift}ULL\n"
+        f"#define {'ARKHE_AGI_PREF_CONSISTENCY_E6':<35}{preference_consistency_floor}ULL\n"
+        f"#define {'ARKHE_AGI_META_MAX_GEN_GAP_E6':<35}{meta_max_generalization_gap}ULL\n"
+        f"#define {'ARKHE_AGI_CAUSAL_MAX_ERROR_E6':<35}{causal_intervention_max_error}ULL\n"
         "\n"
         "/* Códigos determinísticos de retorno (uint8_t) */\n"
         "#define ARKHE_AGI_OK                       0U\n"
@@ -539,11 +550,10 @@ def render_c_header(params: dict[str, Decimal]) -> str:
         "#define ARKHE_AGI_ERR_CONTRACTION          11U\n"
         "#define ARKHE_AGI_ERR_ENTROPY_BOUNDS       12U\n"
         "#define ARKHE_AGI_ERR_LOSS_DELTA           13U\n"
-        "#define ARKHE_AGI_ERR_SPECTRAL_NORM        14U\n"
-        "#define ARKHE_AGI_ERR_LIPSCHITZ_BOUND      15U\n"
-        "#define ARKHE_AGI_ERR_IBP_RADIUS           16U\n"
-        "#define ARKHE_AGI_ERR_META_DRIFT           17U\n"
-        "#define ARKHE_AGI_ERR_CERT_ENVELOPE        18U\n"
+        "#define ARKHE_AGI_ERR_GOAL_DRIFT           14U\n"
+        "#define ARKHE_AGI_ERR_PREF_INCONSISTENT    15U\n"
+        "#define ARKHE_AGI_ERR_META_GEN_GAP         16U\n"
+        "#define ARKHE_AGI_ERR_CAUSAL_MARGIN        17U\n"
         "\n"
         "/* Pontos de entrada @[export] de lean-llm-agi/AGIKernel.lean */\n"
         "extern uint64_t arkhe_agi_fixed_point_scale(uint8_t unit);\n"
@@ -582,16 +592,22 @@ def render_c_header(params: dict[str, Decimal]) -> str:
         "    uint64_t max_entropy_e6,\n"
         "    uint64_t max_loss_delta_e6);\n"
         "\n"
-        "extern uint8_t arkhe_agi_validate_neural_cert(\n"
-        "    uint64_t spec_b_e6,\n"
-        "    uint64_t spec_w1_e6,\n"
-        "    uint64_t spec_w2_e6,\n"
-        "    uint64_t lipschitz_e6,\n"
-        "    uint64_t ibp_radius_e6,\n"
-        "    uint64_t meta_drift_e6,\n"
+        "extern uint8_t arkhe_agi_validate_goal_drift(\n"
+        "    uint64_t goal_drift_e6);\n"
+        "\n"
+        "extern uint8_t arkhe_agi_validate_preference_consistency(\n"
+        "    uint64_t consistency_e6,\n"
+        "    uint64_t safety_e6,\n"
+        "    uint64_t utility_e6);\n"
+        "\n"
+        "extern uint8_t arkhe_agi_validate_meta_generalization(\n"
+        "    uint64_t train_loss_e6,\n"
+        "    uint64_t eval_loss_e6);\n"
+        "\n"
+        "extern uint8_t arkhe_agi_validate_causal_intervention(\n"
         "    uint64_t safety_e6,\n"
         "    uint64_t utility_e6,\n"
-        "    uint64_t capability_e6);\n"
+        "    uint64_t error_bound_e6);\n"
         "\n"
         "#ifdef __cplusplus\n"
         "}\n"
@@ -625,10 +641,10 @@ def render_python_module(params: dict[str, Decimal]) -> str:
     perturbation_budget = _format_decimal(params["perturbation_budget"])
     max_weight_norm = _format_decimal(params["max_weight_norm"])
     min_sech2_alive_frac = _format_decimal(params["min_sech2_alive_frac"])
-    max_spectral_norm = _format_decimal(params["max_spectral_norm"])
-    max_lipschitz_bound = _format_decimal(params["max_lipschitz_bound"])
-    max_ibp_radius = _format_decimal(params["max_ibp_radius"])
-    max_meta_drift = _format_decimal(params["max_meta_drift"])
+    max_goal_drift = _format_decimal(params["max_goal_drift"])
+    preference_consistency_floor = _format_decimal(params["preference_consistency_floor"])
+    meta_max_generalization_gap = _format_decimal(params["meta_max_generalization_gap"])
+    causal_intervention_max_error = _format_decimal(params["causal_intervention_max_error"])
 
     safety_floor_e6 = _to_scaled_e6(params["safety_floor"])
     utility_floor_e6 = _to_scaled_e6(params["utility_floor"])
@@ -683,10 +699,10 @@ def render_python_module(params: dict[str, Decimal]) -> str:
         f"PERTURBATION_BUDGET: float = {perturbation_budget}\n"
         f"MAX_WEIGHT_NORM: float = {max_weight_norm}\n"
         f"MIN_SECH2_ALIVE_FRAC: float = {min_sech2_alive_frac}\n"
-        f"MAX_SPECTRAL_NORM: float = {max_spectral_norm}\n"
-        f"MAX_LIPSCHITZ_BOUND: float = {max_lipschitz_bound}\n"
-        f"MAX_IBP_RADIUS: float = {max_ibp_radius}\n"
-        f"MAX_META_DRIFT: float = {max_meta_drift}\n"
+        f"MAX_GOAL_DRIFT: float = {max_goal_drift}\n"
+        f"PREFERENCE_CONSISTENCY_FLOOR: float = {preference_consistency_floor}\n"
+        f"META_MAX_GENERALIZATION_GAP: float = {meta_max_generalization_gap}\n"
+        f"CAUSAL_INTERVENTION_MAX_ERROR: float = {causal_intervention_max_error}\n"
         "\n"
         "# Aliases de compatibilidade para auditoria de trajetórias offline\n"
         "SAFETY_SCORE_MIN: float = SAFETY_FLOOR\n"
@@ -731,10 +747,10 @@ def render_python_module(params: dict[str, Decimal]) -> str:
         f'    "perturbation_budget": {perturbation_budget},\n'
         f'    "max_weight_norm": {max_weight_norm},\n'
         f'    "min_sech2_alive_frac": {min_sech2_alive_frac},\n'
-        f'    "max_spectral_norm": {max_spectral_norm},\n'
-        f'    "max_lipschitz_bound": {max_lipschitz_bound},\n'
-        f'    "max_ibp_radius": {max_ibp_radius},\n'
-        f'    "max_meta_drift": {max_meta_drift},\n'
+        f'    "max_goal_drift": {max_goal_drift},\n'
+        f'    "preference_consistency_floor": {preference_consistency_floor},\n'
+        f'    "meta_max_generalization_gap": {meta_max_generalization_gap},\n'
+        f'    "causal_intervention_max_error": {causal_intervention_max_error},\n'
         "}\n"
     )
 
@@ -763,10 +779,10 @@ def render_rust_module(params: dict[str, Decimal]) -> str:
     perturbation_budget = _format_decimal(params["perturbation_budget"])
     max_weight_norm = _format_decimal(params["max_weight_norm"])
     min_sech2_alive_frac = _format_decimal(params["min_sech2_alive_frac"])
-    max_spectral_norm = _format_decimal(params["max_spectral_norm"])
-    max_lipschitz_bound = _format_decimal(params["max_lipschitz_bound"])
-    max_ibp_radius = _format_decimal(params["max_ibp_radius"])
-    max_meta_drift = _format_decimal(params["max_meta_drift"])
+    max_goal_drift = _format_decimal(params["max_goal_drift"])
+    preference_consistency_floor = _format_decimal(params["preference_consistency_floor"])
+    meta_max_generalization_gap = _format_decimal(params["meta_max_generalization_gap"])
+    causal_intervention_max_error = _format_decimal(params["causal_intervention_max_error"])
 
     return (
         "//! Parâmetros canônicos de segurança AGI (gerado automaticamente).\n"
@@ -829,17 +845,17 @@ def render_rust_module(params: dict[str, Decimal]) -> str:
         "/// Fração mínima de ativações tanh vivas em checkpoints RSI (`min_sech2_alive_frac`).\n"
         f"pub const MIN_SECH2_ALIVE_FRAC: f64 = {min_sech2_alive_frac};\n"
         "\n"
-        "/// Teto de norma espectral por matriz em checkpoints RSI (`max_spectral_norm`).\n"
-        f"pub const MAX_SPECTRAL_NORM: f64 = {max_spectral_norm};\n"
+        "/// Deriva máxima admissível de metas por passo (`max_goal_drift`).\n"
+        f"pub const MAX_GOAL_DRIFT: f64 = {max_goal_drift};\n"
         "\n"
-        "/// Teto da constante de Lipschitz do operador `R_operator` (`max_lipschitz_bound`).\n"
-        f"pub const MAX_LIPSCHITZ_BOUND: f64 = {max_lipschitz_bound};\n"
+        "/// Piso mínimo de consistência de preferências multi-objetivo (`preference_consistency_floor`).\n"
+        f"pub const PREFERENCE_CONSISTENCY_FLOOR: f64 = {preference_consistency_floor};\n"
         "\n"
-        "/// Teto do raio do envelope IBP de saída de `R_operator` (`max_ibp_radius`).\n"
-        f"pub const MAX_IBP_RADIUS: f64 = {max_ibp_radius};\n"
+        "/// Lacuna máxima de generalização entre tarefas em meta-aprendizagem (`meta_max_generalization_gap`).\n"
+        f"pub const META_MAX_GENERALIZATION_GAP: f64 = {meta_max_generalization_gap};\n"
         "\n"
-        "/// Teto da testemunha de deriva de meta-gradiente (`max_meta_drift`).\n"
-        f"pub const MAX_META_DRIFT: f64 = {max_meta_drift};\n"
+        "/// Erro máximo admissível de intervenção causal `do` (`causal_intervention_max_error`).\n"
+        f"pub const CAUSAL_INTERVENTION_MAX_ERROR: f64 = {causal_intervention_max_error};\n"
     )
 
 

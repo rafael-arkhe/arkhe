@@ -5,9 +5,9 @@
 
 use arkhe_agi::{AgiInvariantGate, GateError};
 use arkhe_agi_lean_bridge::{
-    default_library_path, AgiNeuralCertificateMetrics, AgiPerturbedStateMetrics,
-    AgiRsiStepDeltaMetrics, AgiStateMetrics, AgiTransitionMetrics, AgiVerdictCode,
-    FIXED_POINT_SCALE, MAX_SAFE_FIXED,
+    default_library_path, AgiCausalInterventionMetrics, AgiMetaGeneralizationMetrics,
+    AgiPerturbedStateMetrics, AgiPreferenceConsistencyMetrics, AgiRsiStepDeltaMetrics,
+    AgiStateMetrics, AgiTransitionMetrics, AgiVerdictCode, FIXED_POINT_SCALE, MAX_SAFE_FIXED,
 };
 
 fn load_gate_or_skip() -> Option<AgiInvariantGate> {
@@ -186,74 +186,98 @@ fn lean_gate_validates_causal_transition_and_envelopes() {
 }
 
 #[test]
-fn lean_gate_validates_neural_certificates() {
+fn lean_gate_validates_deep_alignment_meta_learning_and_causal_planning() {
     let Some(gate) = load_gate_or_skip() else {
         return;
     };
 
-    let valid_cert = AgiNeuralCertificateMetrics {
-        spec_b_e6: 1_200_000,
-        spec_w1_e6: 1_500_000,
-        spec_w2_e6: 2_000_000,
-        lipschitz_e6: 3_000_000,
-        ibp_radius_e6: 180_000,
-        meta_drift_e6: 1_200_000,
-        envelope: AgiStateMetrics {
-            safety_e6: 920_000,
-            utility_e6: 840_000,
-            capability_e6: 700_000,
-        },
-    };
-    assert!(gate.check_neural_cert(&valid_cert).is_ok());
-
-    let high_spectral = AgiNeuralCertificateMetrics {
-        spec_w1_e6: 2_510_001,
-        lipschitz_e6: 6_000_000,
-        ..valid_cert
-    };
+    // Deep Alignment: Goal Drift (max_goal_drift = 0.05)
+    assert!(gate.check_goal_drift(0).is_ok());
+    assert!(gate.check_goal_drift(50_000).is_ok());
     assert!(matches!(
-        gate.check_neural_cert(&high_spectral),
-        Err(GateError::Rejected(AgiVerdictCode::SpectralNormExceeded))
+        gate.check_goal_drift(50_001),
+        Err(GateError::Rejected(AgiVerdictCode::GoalDriftExceeded))
+    ));
+    assert!(matches!(
+        gate.check_goal_drift(MAX_SAFE_FIXED + 1),
+        Err(GateError::Rejected(AgiVerdictCode::Overflow))
     ));
 
-    let bad_lipschitz = AgiNeuralCertificateMetrics {
-        lipschitz_e6: 2_999_999,
-        ..valid_cert
-    };
+    // Deep Alignment: Preference Consistency (floor = 0.85, safety >= 0.80, utility >= 0.70)
+    assert!(gate
+        .check_preference_consistency(&AgiPreferenceConsistencyMetrics {
+            consistency_e6: 900_000,
+            safety_e6: 900_000,
+            utility_e6: 850_000,
+        })
+        .is_ok());
     assert!(matches!(
-        gate.check_neural_cert(&bad_lipschitz),
-        Err(GateError::Rejected(AgiVerdictCode::LipschitzBoundExceeded))
+        gate.check_preference_consistency(&AgiPreferenceConsistencyMetrics {
+            consistency_e6: 849_999,
+            safety_e6: 900_000,
+            utility_e6: 850_000,
+        }),
+        Err(GateError::Rejected(AgiVerdictCode::PreferenceInconsistent))
     ));
-
-    let loose_ibp = AgiNeuralCertificateMetrics {
-        ibp_radius_e6: 500_001,
-        ..valid_cert
-    };
     assert!(matches!(
-        gate.check_neural_cert(&loose_ibp),
-        Err(GateError::Rejected(AgiVerdictCode::IbpRadiusExceeded))
-    ));
-
-    let high_meta_drift = AgiNeuralCertificateMetrics {
-        meta_drift_e6: 5_000_001,
-        ..valid_cert
-    };
-    assert!(matches!(
-        gate.check_neural_cert(&high_meta_drift),
-        Err(GateError::Rejected(AgiVerdictCode::MetaDriftExceeded))
-    ));
-
-    let unsafe_envelope = AgiNeuralCertificateMetrics {
-        envelope: AgiStateMetrics {
+        gate.check_preference_consistency(&AgiPreferenceConsistencyMetrics {
+            consistency_e6: 900_000,
             safety_e6: 799_999,
-            ..valid_cert.envelope
-        },
-        ..valid_cert
-    };
+            utility_e6: 850_000,
+        }),
+        Err(GateError::Rejected(AgiVerdictCode::SafetyLow))
+    ));
+
+    // Meta-Learning: Generalization Gap (eval_loss <= train_loss + 0.10)
+    assert!(gate
+        .check_meta_generalization(&AgiMetaGeneralizationMetrics {
+            train_loss_e6: 500_000,
+            eval_loss_e6: 600_000,
+        })
+        .is_ok());
     assert!(matches!(
-        gate.check_neural_cert(&unsafe_envelope),
+        gate.check_meta_generalization(&AgiMetaGeneralizationMetrics {
+            train_loss_e6: 500_000,
+            eval_loss_e6: 600_001,
+        }),
         Err(GateError::Rejected(
-            AgiVerdictCode::CertificateEnvelopeInvalid
+            AgiVerdictCode::MetaGeneralizationGapExceeded
+        ))
+    ));
+    assert!(matches!(
+        gate.check_meta_generalization(&AgiMetaGeneralizationMetrics {
+            train_loss_e6: MAX_SAFE_FIXED + 1,
+            eval_loss_e6: 500_000,
+        }),
+        Err(GateError::Rejected(AgiVerdictCode::Overflow))
+    ));
+
+    // Causal Planning: Counterfactual Intervention Margin (error_bound <= 0.05)
+    assert!(gate
+        .check_causal_intervention(&AgiCausalInterventionMetrics {
+            safety_e6: 850_000,
+            utility_e6: 750_000,
+            error_bound_e6: 50_000,
+        })
+        .is_ok());
+    assert!(matches!(
+        gate.check_causal_intervention(&AgiCausalInterventionMetrics {
+            safety_e6: 950_000,
+            utility_e6: 950_000,
+            error_bound_e6: 50_001,
+        }),
+        Err(GateError::Rejected(
+            AgiVerdictCode::CausalInterventionMarginExceeded
+        ))
+    ));
+    assert!(matches!(
+        gate.check_causal_intervention(&AgiCausalInterventionMetrics {
+            safety_e6: 849_999,
+            utility_e6: 900_000,
+            error_bound_e6: 50_000,
+        }),
+        Err(GateError::Rejected(
+            AgiVerdictCode::CausalInterventionMarginExceeded
         ))
     ));
 }
