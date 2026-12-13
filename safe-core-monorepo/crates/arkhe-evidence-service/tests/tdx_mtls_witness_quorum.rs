@@ -14,8 +14,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use arkhe_evidence_client::{EvidenceClientError, SignedCheckpoint, SpiffeIdentity, TeePlatform};
 use arkhe_evidence_service::{
     spawn_witness_mtls_server, EnclaveSigner, HardwareSealingKeyProvider, MtlsServerConfig,
-    RemoteMtlsWitness, RemoteMtlsWitnessConfig, RemoteWitness, TdxEnclaveSigner, TdxQuoteProvider,
-    WitnessNodeService, WitnessStateStore,
+    RemoteMtlsWitness, RemoteMtlsWitnessConfig, RemoteWitness, SealedEnclaveSigner,
+    TdxEnclaveSigner, TdxQuoteProvider, WitnessNodeService,
 };
 use arkhe_tee::collateral_cache::{CachedCollateral, CollateralSource};
 use arkhe_tee::quote_meta::TEE_TYPE_TDX;
@@ -80,7 +80,7 @@ fn synthetic_td10_quote(mr_td: [u8; 48], rtmrs: [[u8; 48]; 4], report_data: [u8;
 }
 
 fn sign_test_checkpoint(
-    signer: &TdxEnclaveSigner,
+    signer: &dyn EnclaveSigner,
     tree_size: u64,
     mmr_root: &[u8; 32],
     latest_record_hash: &[u8; 32],
@@ -374,21 +374,34 @@ async fn witness_state_store_persists_monotonically_and_rejects_regression_or_eq
     let tmp = TempDir::new().expect("tempdir");
     let state_path = tmp.path().join("witness-alpha.state.json");
 
+    let att_root = SigningKey::from_bytes(&[0x33u8; 32]);
+    let signer =
+        SealedEnclaveSigner::generate(TeePlatform::Simulated, "meas-witness-state", &att_root)
+            .expect("gera SealedEnclaveSigner");
+    let witness_key = SigningKey::from_bytes(&[0x44u8; 32]);
+    let trust = signer.pinned_trust(Vec::new(), 1);
+
+    let cp1 = sign_test_checkpoint(&signer, 1, &[0xAAu8; 32], &[0x01u8; 32]);
+    let cp2 = sign_test_checkpoint(&signer, 2, &[0xBBu8; 32], &[0x02u8; 32]);
+    let cp2_equiv = sign_test_checkpoint(&signer, 2, &[0xCCu8; 32], &[0x03u8; 32]);
+
     {
-        let store = WitnessStateStore::open(&state_path).expect("open store");
-        store
-            .check_and_advance("witness-alpha", 1, &"aa".repeat(32))
-            .await
-            .expect("advance to 1");
-        store
-            .check_and_advance("witness-alpha", 2, &"bb".repeat(32))
-            .await
-            .expect("advance to 2");
+        let svc = WitnessNodeService::open(
+            "witness-alpha",
+            witness_key.clone(),
+            trust.clone(),
+            &state_path,
+        )
+        .expect("open witness service");
+        svc.cosign_checkpoint(&cp1).await.expect("advance to 1");
+        svc.cosign_checkpoint(&cp2).await.expect("advance to 2");
         // Idempotência para mesmo (tree_size, mmr_root) é permitida.
-        store
-            .check_and_advance("witness-alpha", 2, &"bb".repeat(32))
+        svc.cosign_checkpoint(&cp2)
             .await
             .expect("idempotent same root at 2");
+        let st = svc.current_state().await;
+        assert_eq!(st.last_tree_size, 2);
+        assert_eq!(st.last_mmr_root_hex, cp2.mmr_root_hex);
     }
 
     // Verifica permissão 0o600 no arquivo persistido.
@@ -400,15 +413,16 @@ async fn witness_state_store_persists_monotonically_and_rejects_regression_or_eq
     assert_eq!(mode, 0o600, "estado da testemunha deve ter permissão 0o600");
 
     // Reabre após reinício e confirma proteção contra regressão e equivocação.
-    let reopened = WitnessStateStore::open(&state_path).expect("reopen store");
+    let reopened = WitnessNodeService::open("witness-alpha", witness_key, trust, &state_path)
+        .expect("reopen witness service");
     let reg_err = reopened
-        .check_and_advance("witness-alpha", 1, &"aa".repeat(32))
+        .cosign_checkpoint(&cp1)
         .await
         .expect_err("regressão de tree_size após reinício deve ser rejeitada");
     assert!(matches!(reg_err, EvidenceClientError::AnchorMismatch(_)));
 
     let eq_err = reopened
-        .check_and_advance("witness-alpha", 2, &"cc".repeat(32))
+        .cosign_checkpoint(&cp2_equiv)
         .await
         .expect_err("equivocação em tree_size 2 após reinício deve ser rejeitada");
     assert!(matches!(eq_err, EvidenceClientError::AnchorMismatch(_)));

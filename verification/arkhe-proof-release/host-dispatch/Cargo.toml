@@ -4,6 +4,6 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 [dependencies]
-arkhe-kernel = { git = "https://github.com/rafael-arkhe/arkhe-chain.git", rev = "df9ca646c9c6cdf0c76fc503962cade19ad17711", features = ["sqlite-broker"] }
-arkhe-governance = { git = "https://github.com/rafael-arkhe/arkhe-chain.git", rev = "df9ca646c9c6cdf0c76fc503962cade19ad17711" }
-arkhe-verify-core = { git = "https://github.com/rafael-arkhe/arkhe-chain.git", rev = "df9ca646c9c6cdf0c76fc503962cade19ad17711" }
+arkhe-kernel = { git = "https://github.com/rafael-arkhe/arkhe-chain.git", rev = "2cd2b22e0b542139da693bc4baf18cf465951ab1", features = ["sqlite-broker"] }
+arkhe-governance = { git = "https://github.com/rafael-arkhe/arkhe-chain.git", rev = "2cd2b22e0b542139da693bc4baf18cf465951ab1" }
+arkhe-verify-core = { git = "https://github.com/rafael-arkhe/arkhe-chain.git", rev = "2cd2b22e0b542139da693bc4baf18cf465951ab1" }

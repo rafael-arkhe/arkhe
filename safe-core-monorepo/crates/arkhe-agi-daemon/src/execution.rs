@@ -17,7 +17,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use subtle::ConstantTimeEq;
 
-use crate::attestation::{compute_tool_arguments_hash, VerifiedAttestation};
+use crate::attestation::{
+    compute_canonical_payload_digest, compute_tool_arguments_hash, VerifiedAttestation,
+};
 use crate::cognition::ProposedToolCall;
 use crate::containment::canonical_tool_arguments_hash_hex;
 use crate::error::DaemonError;
@@ -58,6 +60,16 @@ pub struct ExternalChainDispatch {
     pub tool: ProposedToolCall,
     /// Hash BLAKE3 hexadecimal canônico de `tool.arguments_json` verificado contra o recibo TEE.
     pub arguments_hash_hex: String,
+    /// Identificador da atestação empírica verificada.
+    pub attestation_id: String,
+    /// Identificador da chave do avaliador.
+    pub evaluator_key_id: String,
+    /// Digest BLAKE3 hexadecimal da atestação empírica verificada.
+    pub attestation_digest_hex: String,
+    /// Hash BLAKE3 hexadecimal da intenção vinculada pela atestação.
+    pub intent_hash: String,
+    /// Hash BLAKE3 hexadecimal dos argumentos desta ferramenta vinculados pela atestação.
+    pub tool_arguments_hash: String,
     /// Índice do recibo assinado no enclave TEE.
     pub evidence_record_index: u64,
     /// Hash hexadecimal do recibo assinado no enclave TEE.
@@ -175,14 +187,24 @@ impl ExecutionStage {
     }
 
     /// Verifica a integridade criptográfica do recibo TEE e a correspondência exata
-    /// entre as ferramentas recebidas e os digests atestados na Camada 4.
+    /// entre as ferramentas recebidas, a atestação verificada e os digests atestados na Camada 4.
     fn verify_attested_payload(
         intent_id: &str,
         session_id: &str,
         subject: &str,
+        intent: &str,
         approved_tools: &[ProposedToolCall],
+        attestation: &VerifiedAttestation,
         receipt: &EvidentialReceipt,
     ) -> Result<CanonicalIntentEvidence, DaemonError> {
+        let actual_digest = compute_canonical_payload_digest(intent, approved_tools);
+        if actual_digest != attestation.payload_digest {
+            return Err(DaemonError::Execution(
+                "digest do payload na Camada 5 diverge da atestação empírica verificada"
+                    .to_string(),
+            ));
+        }
+
         let rec = &receipt.record;
         let expected_hash = EvidenceRecord::compute_hash(&rec.prev_hash, &rec.payload);
         if !bool::from(expected_hash.ct_eq(&rec.hash)) {
@@ -214,9 +236,16 @@ impl ExecutionStage {
             || attested.session_id != session_id
             || attested.subject != subject
             || attested.lean_verdict != "OK"
+            || attested.attestation_id != attestation.attestation_id
+            || attested.evaluator_key_id != attestation.evaluator_key_id
+            || attested.attestation_digest_hex != attestation.attestation_digest_hex
+            || attested.intent_hash != actual_digest.intent_hash
+            || attested.tool_arguments_hashes != actual_digest.tool_arguments_hashes
+            || attested.payload_digest_hex != actual_digest.payload_digest
         {
             return Err(DaemonError::Execution(
-                "metadados da execução divergem do recibo TEE atestado na Camada 4".to_string(),
+                "metadados ou hashes da execução divergem do recibo TEE atestado na Camada 4"
+                    .to_string(),
             ));
         }
 
@@ -271,14 +300,21 @@ impl ExecutionStage {
         intent_id: &str,
         session_id: &str,
         subject: &str,
-        _intent: &str,
+        intent: &str,
         target: ExecutionTarget,
         approved_tools: &[ProposedToolCall],
         attestation: &VerifiedAttestation,
         receipt: &EvidentialReceipt,
     ) -> Result<(String, Vec<ToolExecutionOutcome>), DaemonError> {
-        let attested =
-            Self::verify_attested_payload(intent_id, session_id, subject, approved_tools, receipt)?;
+        let attested = Self::verify_attested_payload(
+            intent_id,
+            session_id,
+            subject,
+            intent,
+            approved_tools,
+            attestation,
+            receipt,
+        )?;
 
         if approved_tools.is_empty() {
             let backend = match target {
@@ -390,9 +426,28 @@ impl ExecutionStage {
             }
             ExecutionTarget::ExternalArkheChain => {
                 let mut outcomes = Vec::with_capacity(approved_tools.len());
-                for (tool, attested_tool) in
-                    approved_tools.iter().zip(attested.attested_tools.iter())
+                for (idx, (tool, attested_tool)) in approved_tools
+                    .iter()
+                    .zip(attested.attested_tools.iter())
+                    .enumerate()
                 {
+                    let expected_tool_hash = attestation
+                        .payload_digest
+                        .tool_arguments_hashes
+                        .get(idx)
+                        .ok_or_else(|| {
+                            DaemonError::Execution(format!(
+                                "hash atestado ausente para ferramenta externa no índice {idx}"
+                            ))
+                        })?;
+                    let actual_tool_hash = compute_tool_arguments_hash(tool);
+                    if actual_tool_hash != *expected_tool_hash {
+                        return Err(DaemonError::Execution(format!(
+                            "hash de argumentos da ferramenta externa '{}' diverge do hash atestado",
+                            tool.name
+                        )));
+                    }
+
                     let dispatch = ExternalChainDispatch {
                         intent_id: intent_id.to_string(),
                         session_id: session_id.to_string(),
@@ -400,6 +455,11 @@ impl ExecutionStage {
                         intent_hash_hex: attested.intent_hash_hex.clone(),
                         tool: tool.clone(),
                         arguments_hash_hex: attested_tool.arguments_hash_hex.clone(),
+                        attestation_id: attestation.attestation_id.clone(),
+                        evaluator_key_id: attestation.evaluator_key_id.clone(),
+                        attestation_digest_hex: attestation.attestation_digest_hex.clone(),
+                        intent_hash: attestation.payload_digest.intent_hash.clone(),
+                        tool_arguments_hash: actual_tool_hash,
                         evidence_record_index: receipt.record.index,
                         evidence_record_hash_hex: hex::encode(receipt.record.hash),
                         evidence_timestamp: receipt.record.timestamp,

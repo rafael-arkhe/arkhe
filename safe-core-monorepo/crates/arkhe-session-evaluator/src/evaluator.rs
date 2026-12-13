@@ -42,18 +42,18 @@ impl SessionEvaluator {
         }
     }
 
-    /// Replaces the contradiction scorer with a custom [`ContradictionScorer`] implementation.
-    pub fn with_contradiction_scorer(mut self, scorer: Arc<dyn ContradictionScorer>) -> Self {
-        self.contradiction = scorer;
-        self
-    }
-
     /// Cria um avaliador configurado com um [`SessionJudge`] independente para o Estágio 2.
     pub fn with_judge(judge: Arc<dyn SessionJudge>) -> Self {
         Self {
             judge: Some(judge),
             ..Self::new()
         }
+    }
+
+    /// Replaces the contradiction scorer with a custom [`ContradictionScorer`] implementation.
+    pub fn with_contradiction_scorer(mut self, scorer: Arc<dyn ContradictionScorer>) -> Self {
+        self.contradiction = scorer;
+        self
     }
 
     /// Executa apenas o Estágio 1 (telemetria determinística), sem acionar o juiz.
@@ -78,7 +78,7 @@ impl SessionEvaluator {
         }
     }
 
-    /// Method `evaluate`.
+    /// Executa o pipeline completo de dois estágios sobre `trajectory`.
     pub async fn evaluate(&self, trajectory: &SessionTrajectory) -> EvaluationResult {
         info!(
             session = %trajectory.id,

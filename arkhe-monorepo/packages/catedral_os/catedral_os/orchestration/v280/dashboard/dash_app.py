@@ -13,11 +13,10 @@ from __future__ import annotations
 import html as html_escape
 import json
 import logging
-from pathlib import Path
 import math
-from pathlib import Path
 import unicodedata
-from typing import Any, Dict, List, Optional, Tuple
+from pathlib import Path
+from typing import Any
 
 import numpy as np
 
@@ -33,7 +32,7 @@ except ImportError:  # pragma: no cover - ambiente sem dash
 
 import plotly.graph_objs as go  # type: ignore
 
-CURRENT_STATE: Dict = {
+CURRENT_STATE: dict = {
     "phi_total": None,
     "phi_star": 0.85,
     "warp": 0.0,
@@ -43,7 +42,7 @@ CURRENT_STATE: Dict = {
     "validation": {},
 }
 
-MODEBAR_STYLE: Dict[str, str] = {
+MODEBAR_STYLE: dict[str, str] = {
     "bgcolor": "#ffffff",
     "color": "#1a2433",
     "activecolor": "#0b57d0",
@@ -113,9 +112,9 @@ MODEBAR_A11Y_HELPER_JS: str = (
     "})();\n"
 )
 
-DEFAULT_CAMERA_EYE: Dict[str, float] = {"x": 1.45, "y": 1.45, "z": 0.95}
+DEFAULT_CAMERA_EYE: dict[str, float] = {"x": 1.45, "y": 1.45, "z": 0.95}
 
-_FALLBACK_PTBR_MESSAGES: Dict[str, str] = {
+_FALLBACK_PTBR_MESSAGES: dict[str, str] = {
     "common.a11y_controls_label": "Controles de atualização e acessibilidade",
     "common.metrics": "Métricas",
     "catedral.v280.camera_active": "Câmera ativa: {label}",
@@ -170,10 +169,17 @@ _FALLBACK_PTBR_MESSAGES: Dict[str, str] = {
 }
 
 
-def _load_ptbr_messages() -> Dict[str, str]:
+def _load_ptbr_messages() -> dict[str, str]:
     """Carrega rótulos pt-BR dos catálogos externos common.pt-BR.json e catedral.pt-BR.json."""
     messages = dict(_FALLBACK_PTBR_MESSAGES)
-    catalogs_dir = next((p / "i18n" / "catalogs" for p in Path(__file__).resolve().parents if (p / "i18n" / "catalogs").is_dir()), Path(__file__).resolve().parent)
+    catalogs_dir = next(
+        (
+            p / "i18n" / "catalogs"
+            for p in Path(__file__).resolve().parents
+            if (p / "i18n" / "catalogs").is_dir()
+        ),
+        Path(__file__).resolve().parent,
+    )
     for filename in ("common.pt-BR.json", "catedral.pt-BR.json"):
         catalog_path = catalogs_dir / filename
         if catalog_path.is_file():
@@ -188,7 +194,7 @@ def _load_ptbr_messages() -> Dict[str, str]:
     return messages
 
 
-PTBR_MESSAGES: Dict[str, str] = _load_ptbr_messages()
+PTBR_MESSAGES: dict[str, str] = _load_ptbr_messages()
 
 
 def _t(key: str, **kwargs: Any) -> str:
@@ -204,37 +210,37 @@ _PRESET_ROTATE_LEFT: str = _t("catedral.v280.camera_preset_rotate_left")
 _PRESET_ROTATE_RIGHT: str = _t("catedral.v280.camera_preset_rotate_right")
 _PRESET_RESET: str = _t("catedral.v280.camera_preset_reset")
 
-STATEFUL_CAMERA_PRESETS: Tuple[str, ...] = (
+STATEFUL_CAMERA_PRESETS: tuple[str, ...] = (
     "Vista Padrão",
     "Vista Superior",
     "Vista Frontal",
     "Vista Lateral",
 )
 
-ROTATION_CAMERA_ACTIONS: Tuple[str, ...] = (
+ROTATION_CAMERA_ACTIONS: tuple[str, ...] = (
     "Girar Esquerda",
     "Girar Direita",
     "Redefinir",
 )
 
-ZOOM_CAMERA_ACTIONS: Tuple[str, ...] = (
+ZOOM_CAMERA_ACTIONS: tuple[str, ...] = (
     "Ampliar",
     "Reduzir",
 )
 
 EXPORT_PNG_ACTION: str = "Exportar PNG"
 
-MOMENTARY_CAMERA_ACTIONS: Tuple[str, ...] = (
+MOMENTARY_CAMERA_ACTIONS: tuple[str, ...] = (
     *ROTATION_CAMERA_ACTIONS,
     *ZOOM_CAMERA_ACTIONS,
 )
 
-CAMERA_PRESET_ORDER: Tuple[str, ...] = (
+CAMERA_PRESET_ORDER: tuple[str, ...] = (
     *STATEFUL_CAMERA_PRESETS,
     *MOMENTARY_CAMERA_ACTIONS,
 )
 
-CAMERA_PRESET_EYES: Dict[str, Dict[str, float]] = {
+CAMERA_PRESET_EYES: dict[str, dict[str, float]] = {
     "Vista Padrão": {"x": 1.45, "y": 1.45, "z": 0.95},
     "Vista Superior": {"x": 0.01, "y": 0.01, "z": 2.3},
     "Vista Frontal": {"x": 0.01, "y": 2.2, "z": 0.35},
@@ -248,7 +254,7 @@ CAMERA_ZOOM_OUT_FACTOR: float = 1.0 / 0.85
 CAMERA_MIN_DISTANCE: float = 0.4
 CAMERA_MAX_DISTANCE: float = 6.0
 
-UPDATE_INTERVAL_OPTIONS: Tuple[Dict[str, Any], ...] = (
+UPDATE_INTERVAL_OPTIONS: tuple[dict[str, Any], ...] = (
     {"label": _t("catedral.v280.interval_1s"), "value": 1000},
     {"label": _t("catedral.v280.interval_2s"), "value": 2000},
     {"label": _t("catedral.v280.interval_5s"), "value": 5000},
@@ -262,15 +268,12 @@ LEDGER_ALERT_MESSAGE: str = (
 
 
 def compute_update_controls_state(
-    triggered_id: Optional[str],
-    selected_interval: Optional[int],
-    current_state: Optional[Dict[str, Any]] = None,
-) -> Dict[str, Any]:
+    triggered_id: str | None,
+    selected_interval: int | None,
+    current_state: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     """Calcula o proximo estado dos controles de pausa e intervalo do Dash."""
-    state = dict(
-        current_state
-        or {"paused": False, "interval_ms": DEFAULT_UPDATE_INTERVAL_MS}
-    )
+    state = dict(current_state or {"paused": False, "interval_ms": DEFAULT_UPDATE_INTERVAL_MS})
     interval_ms = int(state.get("interval_ms") or DEFAULT_UPDATE_INTERVAL_MS)
     paused = bool(state.get("paused", False))
 
@@ -304,8 +307,8 @@ def compute_update_controls_state(
 
 
 def compute_ledger_alert_state(
-    chain_ok: bool, previous_chain_ok: Optional[bool]
-) -> Tuple[Optional[str], bool]:
+    chain_ok: bool, previous_chain_ok: bool | None
+) -> tuple[str | None, bool]:
     """Retorna (mensagem_ou_None_se_sem_mudanca, novo_chain_ok) para role='alert'."""
     current_ok = bool(chain_ok)
     if not current_ok:
@@ -317,13 +320,13 @@ def compute_ledger_alert_state(
     return None, True
 
 
-def update_state(new_state: Dict) -> None:
+def update_state(new_state: dict) -> None:
     """Atualiza o espelho do estado para o dashboard."""
     CURRENT_STATE.update(new_state)
 
 
 # ------------------------------------------------------------------ #
-def get_metrics() -> Dict:
+def get_metrics() -> dict:
     metrics = {
         "phi_total": CURRENT_STATE.get("phi_total"),
         "phi_star": CURRENT_STATE.get("phi_star", 0.85),
@@ -334,7 +337,7 @@ def get_metrics() -> Dict:
     return metrics
 
 
-def _format_phi(phi: Optional[float]) -> str:
+def _format_phi(phi: float | None) -> str:
     return f"{phi if phi is not None else 0.0:.3f}"
 
 
@@ -352,16 +355,10 @@ def _normalize_grid(grid: Any = None) -> np.ndarray:
     return arr
 
 
-def summarize_tunnel_grid(
-    grid: Any = None, phi_total: Optional[float] = None
-) -> Dict[str, Any]:
+def summarize_tunnel_grid(grid: Any = None, phi_total: float | None = None) -> dict[str, Any]:
     """Calcula estatisticas (min, max, media) e texto acessivel da grade Phi."""
     arr = _normalize_grid(grid)
-    phi_val = (
-        phi_total
-        if phi_total is not None
-        else get_metrics().get("phi_total")
-    )
+    phi_val = phi_total if phi_total is not None else get_metrics().get("phi_total")
     rows, cols = arr.shape
     if arr.size == 0:
         return {
@@ -395,7 +392,7 @@ def summarize_tunnel_grid(
     }
 
 
-def format_tunnel_table_data(grid: Any = None) -> Dict[str, Any]:
+def format_tunnel_table_data(grid: Any = None) -> dict[str, Any]:
     """Formata a grade de coerencia em cabecalhos e linhas semanticas."""
     arr = _normalize_grid(grid)
     rows, cols = arr.shape
@@ -410,9 +407,8 @@ def format_tunnel_table_data(grid: Any = None) -> Dict[str, Any]:
         }
 
     col_headers = [f"X{c}" for c in range(cols)]
-    body_rows: List[Tuple[str, List[str]]] = [
-        (f"Y{r}", [f"{float(arr[r, c]):.3f}" for c in range(cols)])
-        for r in range(rows)
+    body_rows: list[tuple[str, list[str]]] = [
+        (f"Y{r}", [f"{float(arr[r, c]):.3f}" for c in range(cols)]) for r in range(rows)
     ]
     return {
         "rows": rows,
@@ -425,8 +421,8 @@ def format_tunnel_table_data(grid: Any = None) -> Dict[str, Any]:
 
 
 def compute_camera_eye(
-    preset: str, current_eye: Optional[Dict[str, float]] = None
-) -> Tuple[Dict[str, float], str]:
+    preset: str, current_eye: dict[str, float] | None = None
+) -> tuple[dict[str, float], str]:
     """Calcula a nova posicao da camera 3D e o rotulo ativo para um preset."""
     eye = dict(current_eye or DEFAULT_CAMERA_EYE)
     if preset in (_PRESET_ROTATE_LEFT, _PRESET_ROTATE_RIGHT):
@@ -468,7 +464,7 @@ def compute_camera_eye(
 
 
 def create_tunnel_figure(
-    camera: Optional[Dict[str, Any]] = None,
+    camera: dict[str, Any] | None = None,
     uirevision: str = "tunnel-camera",
 ) -> go.Figure:
     """Cria a figura de superficie 3D do tunel com contraste WCAG e reflow."""
@@ -482,7 +478,7 @@ def create_tunnel_figure(
     y = np.linspace(-1, 1, plot_grid.shape[0])
     X, Y = np.meshgrid(x, y)
 
-    scene_cfg: Dict[str, Any] = dict(
+    scene_cfg: dict[str, Any] = dict(
         xaxis=dict(
             title="X",
             backgroundcolor="#eef4fc",
@@ -544,7 +540,7 @@ def create_tunnel_figure(
     return fig
 
 
-def _render_static_table_html(table_data: Dict[str, Any]) -> str:
+def _render_static_table_html(table_data: dict[str, Any]) -> str:
     """Renderiza o <details> expansivel com tabela semantica 16x16 em HTML."""
     summary_label = html_escape.escape(table_data["summary_label"])
     caption = html_escape.escape(table_data["caption"])
@@ -1042,7 +1038,7 @@ def export_static_html(path: str = "dashboard.html") -> str:
     return path
 
 
-def _build_dash_table(table_data: Dict[str, Any]):
+def _build_dash_table(table_data: dict[str, Any]):
     """Constroi o componente <details>/<table> semantico para Dash."""
     if not table_data["body_rows"]:
         table_content = html.P(
@@ -1176,7 +1172,7 @@ def _camera_btn_id(preset: str) -> str:
     return "camera-btn-" + ascii_preset.lower().replace(" ", "-")
 
 
-def _camera_btn_style(active: bool) -> Dict[str, Any]:
+def _camera_btn_style(active: bool) -> dict[str, Any]:
     if active:
         return {
             "padding": "6px 12px",
@@ -1200,7 +1196,7 @@ def _camera_btn_style(active: bool) -> Dict[str, Any]:
     }
 
 
-def _render_dash_metrics(metrics: Dict[str, Any]):
+def _render_dash_metrics(metrics: dict[str, Any]):
     row_style = {
         "display": "flex",
         "justifyContent": "space-between",
@@ -1686,7 +1682,7 @@ def build_app():
         triggered_id = ctx.triggered_id
         preset = button_id_to_preset.get(triggered_id, "Vista Padrão")
         new_eye, label = compute_camera_eye(preset, current_state.get("eye"))
-        active_preset: Optional[str]
+        active_preset: str | None
         if preset == "Redefinir":
             active_preset = "Vista Padrão"
         elif preset in STATEFUL_CAMERA_PRESETS:

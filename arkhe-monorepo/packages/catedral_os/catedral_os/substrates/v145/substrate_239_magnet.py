@@ -18,7 +18,6 @@ ordens de grandeza e integração, não uma garantia de máquina real.
 """
 
 import numpy as np
-from typing import Dict, Optional
 
 MU0 = 4e-7 * np.pi  # 4π×10⁻⁷ H/m
 
@@ -29,9 +28,9 @@ class KiloteslaMagnet:
     def __init__(self):
         self.pulses: list = []
 
-    def generate_pulse(self, initial_field: float = 10.0,
-                       compression_ratio: float = 100.0,
-                       record: bool = True) -> Dict:
+    def generate_pulse(
+        self, initial_field: float = 10.0, compression_ratio: float = 100.0, record: bool = True
+    ) -> dict:
         """
         Gera um pulso: campo final por conservação de fluxo e pressão magnética.
         """

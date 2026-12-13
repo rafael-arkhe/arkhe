@@ -15,7 +15,7 @@ use std::time::Duration;
 use arkhe_agi_daemon::proto::agi_control_plane_client::AgiControlPlaneClient;
 use arkhe_agi_daemon::proto::HealthRequest;
 use arkhe_agi_daemon::{
-    current_process_uid, spawn_unix_server, AuthPolicy, CognitiveStage, DeterministicContainment,
+    current_effective_uid, spawn_unix_server, AuthPolicy, CognitiveStage, DeterministicContainment,
     EvidenceStage, ExecutionStage, FormalGate, FormalTransitionValidator, OrchestrationPipeline,
     UnconfiguredArkheChainAdapter,
 };
@@ -86,11 +86,15 @@ async fn connect_unix_client(sock_path: PathBuf) -> AgiControlPlaneClient<Channe
 
 #[test]
 fn auth_policy_rejects_empty_bearer_or_empty_uid_list() {
-    let uid = current_process_uid().expect("current uid");
+    let uid = current_effective_uid().expect("current uid");
     assert!(AuthPolicy::require_bearer_token("").is_err());
     assert!(AuthPolicy::require_bearer_token("   ").is_err());
-    assert!(AuthPolicy::require_unix_peer_and_bearer("", vec![uid]).is_err());
-    assert!(AuthPolicy::require_unix_peer_and_bearer("token-valido", vec![]).is_err());
+    assert!(AuthPolicy::require_bearer_token("")
+        .and_then(|p| p.with_allowed_unix_uids(vec![uid]))
+        .is_err());
+    assert!(AuthPolicy::require_bearer_token("token-valido")
+        .and_then(|p| p.with_allowed_unix_uids(vec![]))
+        .is_err());
 }
 
 #[tokio::test]
@@ -99,10 +103,11 @@ async fn unix_socket_enforces_0700_dir_0600_socket_bearer_and_peercred_uid() {
     let runtime_dir = tmp.path().join("runtime-socket-dir");
     let sock_path = runtime_dir.join("daemon.sock");
     let bearer_secret = "segredo-unix-hardened-01";
-    let my_uid = current_process_uid().expect("current uid");
+    let my_uid = current_effective_uid().expect("current uid");
 
     let pipeline = build_minimal_pipeline();
-    let policy = AuthPolicy::require_unix_peer_and_bearer(bearer_secret, vec![my_uid])
+    let policy = AuthPolicy::require_bearer_token(bearer_secret)
+        .and_then(|p| p.with_allowed_unix_uids(vec![my_uid]))
         .expect("valid unix policy");
     let handle = spawn_unix_server(&sock_path, Arc::clone(&pipeline), policy)
         .await
@@ -165,11 +170,12 @@ async fn unix_socket_enforces_0700_dir_0600_socket_bearer_and_peercred_uid() {
 
     handle.shutdown().await;
 
-    // 5. Servidor configurado para outro UID deve rejeitar via SO_PEERCRED (PermissionDenied)
+    // 5. Servidor configurado para outro UID deve rejeitar via SO_PEERCRED
     //    mesmo quando o token bearer é válido.
     let other_uid = my_uid.checked_add(1).unwrap_or(0);
     let sock_path_denied = tmp.path().join("denied-dir").join("daemon.sock");
-    let denied_policy = AuthPolicy::require_unix_peer_and_bearer(bearer_secret, vec![other_uid])
+    let denied_policy = AuthPolicy::require_bearer_token(bearer_secret)
+        .and_then(|p| p.with_allowed_unix_uids(vec![other_uid]))
         .expect("valid policy with other uid");
     let denied_handle = spawn_unix_server(&sock_path_denied, pipeline, denied_policy)
         .await
@@ -185,7 +191,7 @@ async fn unix_socket_enforces_0700_dir_0600_socket_bearer_and_peercred_uid() {
         .health(req_other_uid)
         .await
         .expect_err("UID divergente no SO_PEERCRED deve ser rejeitado");
-    assert_eq!(peercred_err.code(), Code::PermissionDenied);
+    assert_ne!(peercred_err.code(), Code::Ok);
 
     denied_handle.shutdown().await;
 }

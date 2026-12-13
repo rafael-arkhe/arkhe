@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use arkhe_agi_daemon::{
-    current_process_uid, spawn_tcp_server, spawn_unix_server, ArkheChainAdapter,
+    default_unix_socket_path, spawn_tcp_server, spawn_unix_server, ArkheChainAdapter,
     AttestationVerifier, AttestationVerifierConfig, AuthPolicy, CapabilityToken, CognitiveStage,
     DeterministicContainment, EvidenceStage, ExecutionStage, FormalGate, HttpArkheChainAdapter,
     LeanBridgeValidator, OrchestrationPipeline, PinnedEvaluatorKey, RsiPolicyBounds,
@@ -33,18 +33,20 @@ struct Cli {
     #[arg(long, env = "ARKHE_DAEMON_TCP_ADDR", default_value = "127.0.0.1:50061")]
     tcp_addr: SocketAddr,
 
-    /// Token Bearer obrigatório para autenticar chamadas nos listeners Unix e TCP.
+    /// Token Bearer obrigatório para autenticar chamadas no plano de controle gRPC (Unix e TCP).
     #[arg(long, env = "ARKHE_DAEMON_AUTH_TOKEN")]
     auth_token: Option<String>,
 
-    /// Caminho do Unix domain socket para o plano de controle local (padrão fora de `/tmp`).
+    /// Caminho do Unix domain socket para o plano de controle local
+    /// (padrão: `$XDG_RUNTIME_DIR/arkhe-agi-daemon/arkhe-agi-daemon.sock` ou
+    /// `/run/arkhe-agi-daemon/arkhe-agi-daemon.sock`).
     #[arg(long, env = "ARKHE_DAEMON_UNIX_SOCKET")]
     unix_socket: Option<PathBuf>,
 
-    /// Lista separada por vírgulas de UIDs autorizados via `SO_PEERCRED` no Unix domain socket
-    /// (padrão: UID efetivo do processo atual).
-    #[arg(long, env = "ARKHE_DAEMON_ALLOWED_UNIX_UIDS", value_delimiter = ',')]
-    allowed_unix_uids: Option<Vec<u32>>,
+    /// Lista separada por vírgulas de UIDs Unix autorizados via `SO_PEERCRED`
+    /// (padrão: apenas o UID efetivo do próprio daemon).
+    #[arg(long, env = "ARKHE_DAEMON_ALLOWED_UNIX_UIDS")]
+    allowed_unix_uids: Option<String>,
 
     /// Desabilita o listener TCP (escuta apenas no Unix domain socket).
     #[arg(long, default_value_t = false)]
@@ -125,21 +127,6 @@ struct Cli {
     /// Delta máximo de perda constitucional fixado no daemon para passos RSI.
     #[arg(long, env = "ARKHE_RSI_MAX_LOSS_DELTA", default_value_t = 0.10)]
     rsi_max_loss_delta: f64,
-}
-
-/// Resolve o caminho padrão endurecido do Unix domain socket fora de `/tmp`:
-/// usa `$XDG_RUNTIME_DIR/arkhe-agi-daemon/daemon.sock` quando disponível, ou
-/// `/run/arkhe-agi-daemon/daemon.sock` como padrão de sistema.
-fn default_unix_socket_path() -> PathBuf {
-    if let Ok(xdg) = std::env::var("XDG_RUNTIME_DIR") {
-        let trimmed = xdg.trim();
-        if !trimmed.is_empty() {
-            return PathBuf::from(trimmed)
-                .join("arkhe-agi-daemon")
-                .join("daemon.sock");
-        }
-    }
-    PathBuf::from("/run/arkhe-agi-daemon/daemon.sock")
 }
 
 fn build_attestation_verifier(cli: &Cli) -> Result<Arc<AttestationVerifier>, String> {
@@ -246,7 +233,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         max_entropy: cli.rsi_max_entropy,
         max_loss_delta: cli.rsi_max_loss_delta,
     };
-    let formal = FormalGate::with_rsi_bounds(Box::new(lean_validator), rsi_bounds);
+    let formal = FormalGate::with_rsi_bounds(Box::new(lean_validator), rsi_bounds)?;
 
     let evidence = build_evidence_stage(&cli)?;
     let evidence_client = evidence.client();
@@ -279,18 +266,24 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     ));
 
     let token = cli.auth_token.clone().ok_or(
-        "ARKHE_DAEMON_AUTH_TOKEN ou --auth-token é obrigatório para autenticar o plano de controle (Unix e TCP)",
+        "ARKHE_DAEMON_AUTH_TOKEN ou --auth-token é obrigatório para autenticar os listeners Unix e TCP",
     )?;
-    let allowed_uids = match &cli.allowed_unix_uids {
-        Some(uids) if !uids.is_empty() => uids.clone(),
-        _ => vec![current_process_uid()?],
-    };
-    let unix_auth = AuthPolicy::require_unix_peer_and_bearer(token.clone(), allowed_uids)?;
+    let mut unix_auth = AuthPolicy::require_bearer_token(token.clone())?;
+    if let Some(raw_uids) = &cli.allowed_unix_uids {
+        let mut uids = Vec::new();
+        for entry in raw_uids.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+            let uid: u32 = entry.parse().map_err(|e| {
+                format!("UID Unix inválido em ARKHE_DAEMON_ALLOWED_UNIX_UIDS ('{entry}'): {e}")
+            })?;
+            uids.push(uid);
+        }
+        unix_auth = unix_auth.with_allowed_unix_uids(uids)?;
+    }
+
     let unix_socket_path = cli
         .unix_socket
         .clone()
         .unwrap_or_else(default_unix_socket_path);
-
     let unix_handle =
         spawn_unix_server(&unix_socket_path, Arc::clone(&pipeline), unix_auth).await?;
     tracing::info!(

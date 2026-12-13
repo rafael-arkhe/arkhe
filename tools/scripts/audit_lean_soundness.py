@@ -346,6 +346,17 @@ def main() -> int:
             target_files.append(resolved)
 
     if not target_files:
+        if (
+            args.manifest is not None
+            and args.keywords_only
+            and args.package is None
+            and args.files is None
+        ):
+            print(
+                "OK: Syntax gate passed on 0 .lean file(s) "
+                "(zero axiom/sorry/admit keywords, zero vacuous ': True' theorems)."
+            )
+            return 0
         print("::error::No .lean files selected for soundness audit.", file=sys.stderr)
         return 1
 

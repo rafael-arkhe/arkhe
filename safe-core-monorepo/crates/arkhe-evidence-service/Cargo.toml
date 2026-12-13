@@ -6,11 +6,34 @@ authors.workspace = true
 description = "Serviço evidencial remoto em enclave TEE/HSM com mTLS SPIFFE/SPIRE, chave ML-DSA-65 não exportável e ancoragem em quórum de testemunhas"
 license.workspace = true
 repository.workspace = true
+autobins = false
+autotests = false
 
 [features]
 default = []
 # Simulador explícito apenas para desenvolvimento local e testes — proibido em builds de produção.
 local-dev-simulator = []
+
+[[bin]]
+name = "arkhe-evidence-service"
+path = "src/bin/arkhe-evidence-service.rs"
+
+[[bin]]
+name = "arkhe-witness-node"
+path = "src/bin/arkhe-witness-node.rs"
+
+[[test]]
+name = "kms_mtls_witness_e2e"
+path = "tests/kms_mtls_witness_e2e.rs"
+
+[[test]]
+name = "tdx_mtls_witness_quorum"
+path = "tests/tdx_mtls_witness_quorum.rs"
+
+[[test]]
+name = "tee_mtls_service"
+path = "tests/tee_mtls_service.rs"
+required-features = ["local-dev-simulator"]
 
 [dependencies]
 arkhe-core = { package = "arkhe-safe-core", path = "../arkhe-safe-core", version = "0.1.0" }
@@ -34,6 +57,7 @@ tokio-rustls = "0.26"
 zeroize = { workspace = true }
 
 [dev-dependencies]
+arkhe-evidence-service = { path = ".", features = ["local-dev-simulator"] }
 dcap-qvl = { version = "0.6.3", default-features = false, features = ["std", "rustcrypto", "default-x509"] }
 rcgen = "0.13"
 scale = { package = "parity-scale-codec", version = "3.7.5", features = ["std"] }
@@ -42,7 +66,3 @@ tokio = { workspace = true, features = ["full"] }
 
 [lints]
 workspace = true
-
-[[test]]
-name = "tee_mtls_service"
-required-features = ["local-dev-simulator"]

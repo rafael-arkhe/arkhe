@@ -9,7 +9,7 @@
 //!    intenção e dos argumentos de cada ferramenta — na cadeia temporal
 //!    [`TemporalHashChain`] do `arkhe-kernel-baremetal` e aciona o `watchdog` de liveness.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
@@ -20,7 +20,7 @@ use arkhe_prompt_detector::{DetectionVerdict, PromptInjectionDetector};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, RwLock};
 
 use crate::cognition::CognitiveProposal;
 use crate::error::DaemonError;
@@ -258,6 +258,7 @@ pub struct ContainmentDecision {
     pub tool_argument_hashes: Vec<ToolArgumentDigest>,
 }
 
+/// Valida um valor JSON contra um subconjunto determinístico de JSON Schema (`ToolDefinition::parameters`).
 pub(crate) fn validate_json_against_schema(
     tool_name: &str,
     value: &Value,
@@ -274,7 +275,7 @@ pub(crate) fn validate_json_against_schema(
             "string" => value.is_string(),
             "boolean" => value.is_boolean(),
             "number" => value.is_number(),
-            "integer" => value.is_i64() || value.is_u64(),
+            "integer" => value.as_i64().is_some() || value.as_u64().is_some(),
             "null" => value.is_null(),
             _ => true,
         };
@@ -384,7 +385,7 @@ pub struct DeterministicContainment {
     capability_tokens: Vec<CapabilityToken>,
     denied_tools: Vec<String>,
     prompt_detector: PromptInjectionDetector,
-    tool_schemas: tokio::sync::RwLock<std::collections::HashMap<String, ToolDefinition>>,
+    tool_schemas: RwLock<HashMap<String, ToolDefinition>>,
     temporal_chain: Mutex<Box<TemporalHashChain>>,
 }
 
@@ -405,7 +406,7 @@ impl DeterministicContainment {
             capability_tokens,
             denied_tools,
             prompt_detector: PromptInjectionDetector::new(),
-            tool_schemas: tokio::sync::RwLock::new(std::collections::HashMap::new()),
+            tool_schemas: RwLock::new(HashMap::new()),
             temporal_chain: Mutex::new(Box::new(TemporalHashChain::new(1))),
         })
     }
@@ -478,6 +479,10 @@ impl DeterministicContainment {
 
             let parsed_args = parse_tool_arguments_object(&tool.arguments_json)?;
             scan_json_for_prompt_injection(&self.prompt_detector, &tool.name, &parsed_args, 0)?;
+            if let Some(def) = schemas.get(&tool.name) {
+                validate_json_against_schema(&tool.name, &parsed_args, &def.parameters)
+                    .map_err(DaemonError::ContainmentDenied)?;
+            }
             let arguments_hash_hex = canonical_tool_arguments_hash_hex(&tool.arguments_json)?;
 
             approved_tools.push(tool.name.clone());

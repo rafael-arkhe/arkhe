@@ -136,7 +136,8 @@ impl OrchestrationPipeline {
             req.subject.clone()
         };
 
-        // Camada 1 — Cognição + Atestação assinada / Dry-run isolado + RSI
+        // Camada 1 — Cognição (arkhe-agi + detecção de prompt injection + atestação/dry-run + arkhe-rsi)
+        let current_violations = self.formal.violations();
         let proposal = self
             .cognition
             .propose(
@@ -144,6 +145,7 @@ impl OrchestrationPipeline {
                 &req.intent,
                 req.requested_tools,
                 req.execution_target,
+                current_violations,
                 req.metric_attestation.as_ref(),
             )
             .await?;
@@ -153,7 +155,7 @@ impl OrchestrationPipeline {
 
         // Camada 3 — Verificação formal Lean 4 (arkhe-agi-lean-bridge -> AgiVerdictCode::Ok)
         let formal = self.formal.verify_transition(
-            proposal.attestation.measured_metrics,
+            proposal.measured_metrics,
             proposal.attestation.measured_rsi.as_ref(),
         )?;
 

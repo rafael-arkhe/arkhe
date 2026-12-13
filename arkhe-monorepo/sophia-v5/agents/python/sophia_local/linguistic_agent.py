@@ -9,10 +9,9 @@ import json
 import math
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, List, Optional
 
 # Glifos fenícios base → letras gregas mapeadas
-PHOENICIAN_TO_GREEK: Dict[str, str] = {
+PHOENICIAN_TO_GREEK: dict[str, str] = {
     "aleph": "alpha",
     "beth": "beta",
     "gimel": "gamma",
@@ -48,7 +47,9 @@ class LinguisticAgent:
     output_dir: Path = field(default_factory=lambda: Path("output"))
     cycles: int = 0
 
-    def run_iteration(self, *, psi_c: float, q: float, detections: Optional[List[str]] = None) -> Dict[str, Dict[str, float]]:
+    def run_iteration(
+        self, *, psi_c: float, q: float, detections: list[str] | None = None
+    ) -> dict[str, dict[str, float]]:
         """Executa uma iteração e devolve o resultado por glifo detectado.
 
         Maior ψ_C → mais inovação vocálica (vowel_bias).
@@ -58,8 +59,8 @@ class LinguisticAgent:
         vowel_bias = clamp(self.vowel_bias_base + self.vowel_bias_psi_scale * psi_c, 0.0, 1.0)
         glyphs = sorted(set(detections or []) or [k for k in PHOENICIAN_TO_GREEK.keys()][:8])
 
-        results: Dict[str, Dict[str, float]] = {}
-        entropy: List[float] = []
+        results: dict[str, dict[str, float]] = {}
+        entropy: list[float] = []
         for glyph in glyphs:
             conf = 0.5 + 0.4 * psi_c * (1.0 - 0.5 * q)
             innovation = vowel_bias if self._is_vowel(glyph) else vowel_bias * 0.5
@@ -78,8 +79,9 @@ class LinguisticAgent:
     def _is_vowel(glyph: str) -> bool:
         return PHOENICIAN_TO_GREEK.get(glyph, "") in {"alpha", "epsilon", "omicron", "upsilon", "eta"}
 
-    def _write_report(self, results: Dict[str, Dict[str, float]], psi_c: float,
-                      q: float, entropy: List[float]) -> None:
+    def _write_report(
+        self, results: dict[str, dict[str, float]], psi_c: float, q: float, entropy: list[float]
+    ) -> None:
         self.output_dir.mkdir(parents=True, exist_ok=True)
         report = {
             "cycle": self.cycles,

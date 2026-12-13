@@ -10,7 +10,7 @@ use arkhe_pqc_core::{
     ML_DSA_65_PK_LEN as CORE_ML_DSA_65_PK_LEN, ML_DSA_65_SIG_LEN as CORE_ML_DSA_65_SIG_LEN,
     ML_DSA_65_SK_LEN as CORE_ML_DSA_65_SK_LEN,
 };
-use arkhe_verify_primitives::signature::FIPS204_CTX_LEGACY_EMPTY;
+use arkhe_verify_primitives::signature::FIPS204_CTX_HYBRID_PQC_V1;
 
 use crate::encoding::decode_fixed_hex;
 use crate::error::VerifyError;
@@ -25,9 +25,9 @@ pub const ML_DSA_65_SK_LEN: usize = CORE_ML_DSA_65_SK_LEN;
 /// ML-DSA-65 signature length in bytes (FIPS 204).
 pub const ML_DSA_65_SIG_LEN: usize = CORE_ML_DSA_65_SIG_LEN;
 
-/// Empty domain-separation context imported from the canonical FIPS 204
-/// registry in `arkhe-verify-primitives`.
-pub const ML_DSA_CONTEXT: &[u8] = FIPS204_CTX_LEGACY_EMPTY;
+/// Contexto canônico não vazio de separação de domínio FIPS 204 importado
+/// do registro em `arkhe-verify-primitives`.
+pub const ML_DSA_CONTEXT: &[u8] = FIPS204_CTX_HYBRID_PQC_V1;
 
 /// Decodes and validates an ML-DSA-65 public key from raw bytes.
 pub fn parse_mldsa65_public_key(bytes: &[u8]) -> Result<MlDsa65PublicKey, VerifyError> {

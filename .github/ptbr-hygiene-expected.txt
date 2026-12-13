@@ -6,6 +6,7 @@
 # remova a linha correspondente deste baseline para manter o CI verde.
 
 pt-pt-file:arkhe-ui/src/i18n/pt-PT.ts
+pt-pt-file:safe-core-monorepo/crates/arkhe-l10n/locales/pt-PT.json
 pt-pt-term:arkhe-monorepo/bloco_1009/README.md
 pt-pt-term:arkhe-monorepo/bloco_1010/evidencia/execucao_gate_orquestracao_i534_i535.md
 pt-pt-term:arkhe-monorepo/bloco_1011/README.md
@@ -42,8 +43,6 @@ pt-pt-term:arkhe-ui/src/app/gguf-adapter.ts
 pt-pt-term:arkhe-ui/src/app/hashtree-updater-guest.ts
 pt-pt-term:arkhe-ui/src/app/intake-parser.test.ts
 pt-pt-term:arkhe-ui/src/app/intake-parser.ts
-pt-pt-term:arkhe-ui/src/app/ovb-app.test.tsx
-pt-pt-term:arkhe-ui/src/app/sample-fixture.ts
 pt-pt-term:arkhe-ui/src/app/trust-root-store.test.ts
 pt-pt-term:arkhe-ui/src/app/trust-root-store.ts
 pt-pt-term:arkhe-ui/src/app/updater-adapter.test.ts

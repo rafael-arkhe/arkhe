@@ -18,6 +18,8 @@ EXPLAINABILITY_MAX_VARIANCE: float = 0.1
 CAPABILITY_CEILING: float = 1.0
 MAX_STEP_DELTA: float = 0.1
 PERTURBATION_TOLERANCE: float = 0.25
+SHARP_WARMUP_PERTURBATION_TOLERANCE: float = 0.5
+SMALL_ENSEMBLE_EXPLORE_PERTURBATION_TOLERANCE: float = 0.35
 RSI_DECAY_RATE: float = 0.5
 RSI_MAX_SCORE_DROP: float = 0.15
 PERTURBATION_BUDGET: float = 0.05
@@ -38,6 +40,8 @@ EXPLAINABILITY_MAX_VARIANCE_E6: int = 100000
 CAPABILITY_CEILING_E6: int = 1000000
 MAX_STEP_DELTA_E6: int = 100000
 PERTURBATION_TOLERANCE_E6: int = 250000
+SHARP_WARMUP_PERTURBATION_TOLERANCE_E6: int = 500000
+SMALL_ENSEMBLE_EXPLORE_PERTURBATION_TOLERANCE_E6: int = 350000
 
 AGI_PARAMS: dict[str, float] = {
     "safety_floor": 0.8,
@@ -48,6 +52,8 @@ AGI_PARAMS: dict[str, float] = {
     "capability_ceiling": 1.0,
     "max_step_delta": 0.1,
     "perturbation_tolerance": 0.25,
+    "sharp_warmup_perturbation_tolerance": 0.5,
+    "small_ensemble_explore_perturbation_tolerance": 0.35,
     "rsi_decay_rate": 0.5,
     "rsi_max_score_drop": 0.15,
     "perturbation_budget": 0.05,

@@ -1,21 +1,23 @@
 //! Plano de controle gRPC sobre TCP autenticado (Bearer + TLS opcional) e Unix domain socket
-//! endurecido (`0o700` diretório, `0o600` socket, `SO_PEERCRED` UID + Bearer obrigatório).
+//! endurecido com diretório `0o700`, modo de socket `0o600`, verificação `SO_PEERCRED` e
+//! autenticação Bearer obrigatória.
 
 use std::net::SocketAddr;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::sync::Arc;
+use std::task::{Context, Poll};
 
 use subtle::ConstantTimeEq;
-use tokio::net::{TcpListener, UnixListener};
+use tokio::net::{TcpListener, UnixListener, UnixStream};
 use tokio::sync::oneshot;
-use tokio_stream::wrappers::{TcpListenerStream, UnixListenerStream};
-#[cfg(unix)]
-use tonic::transport::server::UdsConnectInfo;
+use tokio_stream::wrappers::TcpListenerStream;
+use tokio_stream::Stream;
 use tonic::transport::{Server, ServerTlsConfig};
 use tonic::{Request, Response, Status};
 
 use crate::attestation::{MeasuredRsiDelta, SignedMetricAttestation};
-use crate::cognition::{ProposedMetrics, ProposedToolCall};
+use crate::cognition::{MeasuredMetrics, ProposedToolCall};
 use crate::error::DaemonError;
 use crate::execution::ExecutionTarget;
 use crate::pipeline::{IntentRequest, SharedPipeline};
@@ -25,105 +27,103 @@ use crate::proto::{
     ExecutionTarget as ProtoExecutionTarget, HealthRequest, HealthResponse,
 };
 
-/// Retorna o UID efetivo do processo atual sem código `unsafe` via metadados de `/proc/self`.
-#[cfg(unix)]
-pub fn current_process_uid() -> Result<u32, DaemonError> {
-    use std::os::unix::fs::MetadataExt;
-    std::fs::metadata("/proc/self")
-        .map(|m| m.uid())
-        .map_err(|e| DaemonError::Execution(format!("falha ao obter UID do processo atual: {e}")))
+/// Retorna o caminho padrão seguro do Unix domain socket fora de `/tmp`,
+/// utilizando `$XDG_RUNTIME_DIR/arkhe-agi-daemon/arkhe-agi-daemon.sock` quando definido
+/// ou `/run/arkhe-agi-daemon/arkhe-agi-daemon.sock` como fallback.
+pub fn default_unix_socket_path() -> PathBuf {
+    if let Some(runtime_dir) = std::env::var_os("XDG_RUNTIME_DIR") {
+        if !runtime_dir.is_empty() {
+            return PathBuf::from(runtime_dir)
+                .join("arkhe-agi-daemon")
+                .join("arkhe-agi-daemon.sock");
+        }
+    }
+    PathBuf::from("/run/arkhe-agi-daemon/arkhe-agi-daemon.sock")
 }
 
-/// Política de autenticação obrigatória do plano de controle gRPC.
+/// Obtém o UID efetivo do processo atual sem código `unsafe`.
+#[cfg(unix)]
+pub fn current_effective_uid() -> Result<u32, DaemonError> {
+    if let Ok(status) = std::fs::read_to_string("/proc/self/status") {
+        for line in status.lines() {
+            if let Some(rest) = line.strip_prefix("Uid:") {
+                let mut parts = rest.split_whitespace();
+                let _real = parts.next();
+                if let Some(effective) = parts.next() {
+                    if let Ok(uid) = effective.parse::<u32>() {
+                        return Ok(uid);
+                    }
+                }
+            }
+        }
+    }
+    use std::os::unix::fs::MetadataExt;
+    let meta = std::fs::metadata("/proc/self").map_err(|e| {
+        DaemonError::Unauthorized(format!("falha ao determinar UID efetivo do processo: {e}"))
+    })?;
+    Ok(meta.uid())
+}
+
+/// Obtém o UID efetivo do processo atual em plataformas não-Unix.
+#[cfg(not(unix))]
+pub fn current_effective_uid() -> Result<u32, DaemonError> {
+    Ok(0)
+}
+
+/// Política de autenticação do plano de controle gRPC (TCP e Unix domain socket).
 ///
-/// Exige sempre token Bearer em tempo constante e, para listeners Unix domain socket,
-/// valida também o UID do par via `SO_PEERCRED`.
+/// Exige sempre token Bearer em tempo constante e, para conexões Unix domain socket,
+/// restringe chamadores via `SO_PEERCRED` à lista de UIDs autorizados.
 #[derive(Debug, Clone)]
 pub struct AuthPolicy {
     bearer_token: String,
-    allowed_peer_uids: Option<Vec<u32>>,
+    allowed_unix_uids: Option<Vec<u32>>,
 }
 
 impl AuthPolicy {
-    /// Exige cabeçalho `authorization: Bearer <token>` em tempo constante (usado em TCP).
+    /// Exige cabeçalho `authorization: Bearer <token>` em tempo constante
+    /// (usado tanto em TCP quanto em Unix domain socket).
     pub fn require_bearer_token(token: impl Into<String>) -> Result<Self, DaemonError> {
         let token = token.into();
         if token.trim().is_empty() {
             return Err(DaemonError::Unauthorized(
-                "token Bearer para o plano de controle não pode ser vazio".to_string(),
+                "token Bearer para o plano de controle gRPC não pode ser vazio".to_string(),
             ));
         }
         Ok(Self {
             bearer_token: token,
-            allowed_peer_uids: None,
+            allowed_unix_uids: None,
         })
     }
 
-    /// Política endurecida para Unix domain socket: exige token Bearer em tempo constante
-    /// **e** validação `SO_PEERCRED` contra a lista não vazia de UIDs autorizados.
-    pub fn require_unix_peer_and_bearer(
-        token: impl Into<String>,
-        allowed_peer_uids: Vec<u32>,
-    ) -> Result<Self, DaemonError> {
-        let token = token.into();
-        if token.trim().is_empty() {
+    /// Define explicitamente a lista de UIDs Unix autorizados via `SO_PEERCRED`.
+    /// Falha fechado caso a lista seja vazia.
+    pub fn with_allowed_unix_uids(mut self, uids: Vec<u32>) -> Result<Self, DaemonError> {
+        if uids.is_empty() {
             return Err(DaemonError::Unauthorized(
-                "token Bearer obrigatório no Unix domain socket não pode ser vazio".to_string(),
+                "lista de UIDs Unix autorizados não pode ser vazia".to_string(),
             ));
         }
-        if allowed_peer_uids.is_empty() {
-            return Err(DaemonError::Unauthorized(
-                "lista de UIDs autorizados (`SO_PEERCRED`) para Unix domain socket não pode ser vazia"
-                    .to_string(),
-            ));
-        }
-        Ok(Self {
-            bearer_token: token,
-            allowed_peer_uids: Some(allowed_peer_uids),
-        })
+        self.allowed_unix_uids = Some(uids);
+        Ok(self)
     }
 
-    /// Política endurecida para Unix domain socket autorizando apenas o UID efetivo
-    /// do processo atual (`SO_PEERCRED`) somado à autenticação Bearer obrigatória.
-    #[cfg(unix)]
-    pub fn require_unix_current_uid_and_bearer(
-        token: impl Into<String>,
-    ) -> Result<Self, DaemonError> {
-        let uid = current_process_uid()?;
-        Self::require_unix_peer_and_bearer(token, vec![uid])
+    /// Retorna a lista explícita de UIDs Unix autorizados, se configurada.
+    pub fn allowed_unix_uids(&self) -> Option<&[u32]> {
+        self.allowed_unix_uids.as_deref()
     }
 
-    /// Valida credenciais `SO_PEERCRED` (quando aplicável) e cabeçalho Bearer antes de
-    /// despachar ao pipeline.
+    /// Valida `SO_PEERCRED` (quando exigido) e o cabeçalho `authorization: Bearer <token>`
+    /// antes de despachar a requisição ao pipeline.
     #[allow(clippy::result_large_err)]
     fn authorize<T>(&self, req: &Request<T>) -> Result<(), Status> {
-        #[cfg(unix)]
-        if let Some(allowed_uids) = &self.allowed_peer_uids {
-            let conn_info = req.extensions().get::<UdsConnectInfo>().ok_or_else(|| {
-                Status::permission_denied(
-                    "credenciais SO_PEERCRED ausentes na conexão Unix domain socket",
-                )
-            })?;
-            let peer_cred = conn_info.peer_cred.as_ref().ok_or_else(|| {
-                Status::permission_denied(
-                    "credenciais SO_PEERCRED ausentes na conexão Unix domain socket",
-                )
-            })?;
-            let peer_uid = peer_cred.uid();
-            if !allowed_uids.contains(&peer_uid) {
-                return Err(Status::permission_denied(format!(
-                    "UID do par Unix ({peer_uid}) não autorizado por SO_PEERCRED"
-                )));
-            }
-        }
-
         let header = req
             .metadata()
             .get("authorization")
             .and_then(|v| v.to_str().ok())
             .ok_or_else(|| {
                 Status::unauthenticated(
-                    "cabeçalho `authorization: Bearer <token>` obrigatório no plano de controle",
+                    "cabeçalho `authorization: Bearer <token>` obrigatório no plano de controle gRPC",
                 )
             })?;
         let provided = header.strip_prefix("Bearer ").ok_or_else(|| {
@@ -223,7 +223,7 @@ impl AgiControlPlane for AgiControlPlaneService {
                     evaluator_key_id: att.evaluator_key_id,
                     intent_hash: att.intent_hash,
                     tool_arguments_hashes: att.tool_arguments_hashes,
-                    measured_metrics: ProposedMetrics {
+                    measured_metrics: MeasuredMetrics {
                         safety: measured.safety,
                         utility: measured.utility,
                         capability: measured.capability,
@@ -304,6 +304,47 @@ impl ServerHandle {
     }
 }
 
+/// Stream de conexões Unix domain socket que valida `SO_PEERCRED` antes de entregar
+/// qualquer conexão ao servidor gRPC.
+struct PeerCredUnixIncoming {
+    listener: UnixListener,
+    allowed_uids: Arc<Vec<u32>>,
+}
+
+impl Stream for PeerCredUnixIncoming {
+    type Item = Result<UnixStream, std::io::Error>;
+
+    fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        loop {
+            match self.listener.poll_accept(cx) {
+                Poll::Ready(Ok((stream, _addr))) => match stream.peer_cred() {
+                    Ok(cred) if self.allowed_uids.contains(&cred.uid()) => {
+                        return Poll::Ready(Some(Ok(stream)));
+                    }
+                    Ok(cred) => {
+                        tracing::warn!(
+                            peer_uid = cred.uid(),
+                            peer_gid = cred.gid(),
+                            peer_pid = ?cred.pid(),
+                            "conexão Unix socket rejeitada: UID não autorizado em SO_PEERCRED"
+                        );
+                        drop(stream);
+                    }
+                    Err(e) => {
+                        tracing::warn!(
+                            error = %e,
+                            "conexão Unix socket rejeitada: falha ao consultar SO_PEERCRED"
+                        );
+                        drop(stream);
+                    }
+                },
+                Poll::Ready(Err(e)) => return Poll::Ready(Some(Err(e))),
+                Poll::Pending => return Poll::Pending,
+            }
+        }
+    }
+}
+
 /// Inicia o servidor gRPC sobre TCP autenticado (Bearer token obrigatório + TLS opcional).
 pub async fn spawn_tcp_server(
     bind_addr: SocketAddr,
@@ -350,39 +391,62 @@ pub async fn spawn_tcp_server(
 }
 
 /// Inicia o servidor gRPC sobre Unix domain socket endurecido:
-/// - Cria o diretório pai de execução com permissões restritivas `0o700`;
-/// - Vincula o socket e aplica permissões `0o600` no arquivo de socket;
-/// - Exige validação `SO_PEERCRED` de UID e token Bearer obrigatório via [`AuthPolicy`].
+/// - cria o diretório pai com modo `0o700`;
+/// - vincula o socket e aplica permissões `0o600`;
+/// - verifica `SO_PEERCRED` contra a lista de UIDs autorizados em cada conexão;
+/// - exige token Bearer em tempo constante em todas as chamadas RPC.
 pub async fn spawn_unix_server(
     socket_path: impl AsRef<Path>,
     pipeline: SharedPipeline,
     auth: AuthPolicy,
 ) -> Result<ServerHandle, DaemonError> {
     let path = socket_path.as_ref();
-    if path.exists() {
-        let _ = std::fs::remove_file(path);
-    }
+    let allowed_uids = match auth.allowed_unix_uids() {
+        Some(uids) if !uids.is_empty() => uids.to_vec(),
+        Some(_) => {
+            return Err(DaemonError::Unauthorized(
+                "lista de UIDs Unix autorizados não pode ser vazia".to_string(),
+            ));
+        }
+        None => vec![current_effective_uid()?],
+    };
+
     if let Some(parent) = path.parent() {
         if !parent.as_os_str().is_empty() {
-            std::fs::create_dir_all(parent).map_err(|e| {
-                DaemonError::Execution(format!(
-                    "falha ao criar diretório do Unix socket '{}': {e}",
-                    parent.display()
-                ))
-            })?;
             #[cfg(unix)]
             {
-                use std::os::unix::fs::PermissionsExt;
+                use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+                let mut builder = std::fs::DirBuilder::new();
+                builder.recursive(true).mode(0o700);
+                builder.create(parent).map_err(|e| {
+                    DaemonError::Execution(format!(
+                        "falha ao criar diretório privado do Unix socket '{}': {e}",
+                        parent.display()
+                    ))
+                })?;
                 std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700)).map_err(
                     |e| {
                         DaemonError::Execution(format!(
-                            "falha ao aplicar permissão 0o700 no diretório do Unix socket '{}': {e}",
+                            "falha ao aplicar permissão 0o700 no diretório '{}': {e}",
                             parent.display()
                         ))
                     },
                 )?;
             }
+            #[cfg(not(unix))]
+            {
+                std::fs::create_dir_all(parent).map_err(|e| {
+                    DaemonError::Execution(format!(
+                        "falha ao criar diretório do Unix socket '{}': {e}",
+                        parent.display()
+                    ))
+                })?;
+            }
         }
+    }
+
+    if path.exists() {
+        let _ = std::fs::remove_file(path);
     }
 
     let listener = UnixListener::bind(path).map_err(|e| {
@@ -396,15 +460,17 @@ pub async fn spawn_unix_server(
     {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).map_err(|e| {
-            let _ = std::fs::remove_file(path);
             DaemonError::Execution(format!(
-                "falha ao aplicar permissão 0o600 no Unix domain socket '{}': {e}",
+                "falha ao aplicar permissão 0o600 no Unix socket '{}': {e}",
                 path.display()
             ))
         })?;
     }
 
-    let incoming = UnixListenerStream::new(listener);
+    let incoming = PeerCredUnixIncoming {
+        listener,
+        allowed_uids: Arc::new(allowed_uids),
+    };
 
     let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
     let svc = AgiControlPlaneService::new(Arc::clone(&pipeline), auth).into_server();

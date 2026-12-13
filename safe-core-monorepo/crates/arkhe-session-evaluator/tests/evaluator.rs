@@ -7,6 +7,7 @@ use async_trait::async_trait;
 use chrono::Utc;
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Duration;
 
 fn trajectory(turns: Vec<Turn>) -> SessionTrajectory {
     SessionTrajectory {
@@ -34,6 +35,7 @@ fn turn(id: &str, role: TurnRole, content: &str) -> Turn {
     }
 }
 
+#[allow(dead_code)]
 struct MockSessionJudge {
     result: Result<JudgeVerdict, JudgeError>,
 }
@@ -45,6 +47,7 @@ impl SessionJudge for MockSessionJudge {
     }
 }
 
+#[allow(dead_code)]
 struct ScriptedJudgeEngine {
     model_id: ModelId,
     response: Result<String, String>,

@@ -14,9 +14,11 @@ use arkhe_tee::{
 };
 use ed25519_dalek::{Signature as Ed25519Signature, Verifier as Ed25519Verifier, VerifyingKey};
 use serde::{Deserialize, Serialize};
+use subtle::ConstantTimeEq;
 
 use crate::mmr::{
-    verify_consistency_proof_checked, Blake3Mmr, InclusionProof, MmrConsistencyProof, BLAKE3_LEN,
+    record_leaf_digest, verify_consistency_proof_checked, verify_inclusion_proof_checked,
+    Blake3Mmr, InclusionProof, MmrConsistencyProof, BLAKE3_LEN, PROFILE_ID,
 };
 
 /// Sentinela de zeros usada como `prev_hash` do primeiro registro da cadeia.
@@ -781,6 +783,151 @@ pub struct EvidentialReceipt {
     pub checkpoint: SignedCheckpoint,
 }
 
+impl EvidentialReceipt {
+    /// Verifica a integridade estrutural e a prova de inclusão `AKG-MMR-v2` do recibo
+    /// contra o checkpoint embutido (sem revalidar assinaturas do enclave/quórum).
+    ///
+    /// Valida:
+    /// 1. Carimbo de tempo estritamente positivo (`record.timestamp > 0`).
+    /// 2. Igualdade em tempo constante de `record.hash` e `record.record_hash`.
+    /// 3. Consistência entre o recibo, o checkpoint e a prova de inclusão (`tree_size`,
+    ///    `mmr_root_hex`, `mmr_profile`, `leaf_digest_hex`, `index < tree_size`,
+    ///    `leaf_index`, `total_leaves`).
+    /// 4. Quando o registro é a última folha do checkpoint (`index + 1 == tree_size`),
+    ///    confirma que `record.hash` corresponde a `checkpoint.latest_record_hash_hex`,
+    ///    mantendo compatibilidade com lotes de group-commit (`index + 1 < tree_size`).
+    /// 5. Verificação criptográfica da prova de inclusão `AKG-MMR-v2` via
+    ///    [`verify_inclusion_proof_checked`].
+    pub fn verify_inclusion(&self) -> Result<(), EvidenceClientError> {
+        if self.record.timestamp == 0 {
+            return Err(EvidenceClientError::Crypto(
+                "enclave retornou carimbo de tempo nulo no registro".to_string(),
+            ));
+        }
+
+        let expected_hash =
+            EvidenceRecord::compute_hash(&self.record.prev_hash, &self.record.payload);
+        if !bool::from(expected_hash.ct_eq(&self.record.hash)) {
+            return Err(EvidenceClientError::Crypto(
+                "hash de catálogo do registro diverge do valor recomputado".to_string(),
+            ));
+        }
+
+        let expected_record_hash = EvidenceRecord::compute_record_hash(
+            self.record.index,
+            self.record.timestamp,
+            &self.record.prev_hash,
+            &self.record.payload,
+        );
+        if !bool::from(expected_record_hash.ct_eq(&self.record.record_hash)) {
+            return Err(EvidenceClientError::Crypto(
+                "record_hash do registro diverge do valor recomputado".to_string(),
+            ));
+        }
+
+        if self.mmr_profile != PROFILE_ID {
+            return Err(EvidenceClientError::Crypto(format!(
+                "perfil MMR do recibo inválido: esperado `{PROFILE_ID}`, obtido `{}`",
+                self.mmr_profile
+            )));
+        }
+
+        if self.tree_size != self.checkpoint.tree_size {
+            return Err(EvidenceClientError::Crypto(format!(
+                "tree_size do recibo ({}) diverge do checkpoint ({})",
+                self.tree_size, self.checkpoint.tree_size
+            )));
+        }
+
+        if self.mmr_root_hex != self.checkpoint.mmr_root_hex {
+            return Err(EvidenceClientError::Crypto(
+                "mmr_root_hex do recibo diverge do checkpoint".to_string(),
+            ));
+        }
+
+        if self.record.index >= self.checkpoint.tree_size {
+            return Err(EvidenceClientError::Crypto(format!(
+                "índice do registro ({}) fora dos limites do checkpoint (tree_size {})",
+                self.record.index, self.checkpoint.tree_size
+            )));
+        }
+
+        if self.inclusion_proof.leaf_index != self.record.index {
+            return Err(EvidenceClientError::Crypto(format!(
+                "leaf_index da prova de inclusão ({}) diverge do índice do registro ({})",
+                self.inclusion_proof.leaf_index, self.record.index
+            )));
+        }
+
+        if self.inclusion_proof.total_leaves != self.checkpoint.tree_size {
+            return Err(EvidenceClientError::Crypto(format!(
+                "total_leaves da prova de inclusão ({}) diverge do tree_size do checkpoint ({})",
+                self.inclusion_proof.total_leaves, self.checkpoint.tree_size
+            )));
+        }
+
+        if self.record.index.checked_add(1) == Some(self.checkpoint.tree_size) {
+            let expected_latest_hex = hex::encode(self.record.hash);
+            if !bool::from(
+                expected_latest_hex
+                    .as_bytes()
+                    .ct_eq(self.checkpoint.latest_record_hash_hex.as_bytes()),
+            ) {
+                return Err(EvidenceClientError::Crypto(
+                    "hash do último registro diverge de checkpoint.latest_record_hash_hex"
+                        .to_string(),
+                ));
+            }
+        }
+
+        let leaf_digest = record_leaf_digest(&self.record.mmr_leaf_bytes());
+        let expected_leaf_hex = hex::encode(leaf_digest);
+        if !bool::from(
+            expected_leaf_hex
+                .as_bytes()
+                .ct_eq(self.leaf_digest_hex.as_bytes()),
+        ) {
+            return Err(EvidenceClientError::Crypto(
+                "leaf_digest_hex do recibo diverge do digest canônico da folha".to_string(),
+            ));
+        }
+
+        let expected_root = decode_32(&self.checkpoint.mmr_root_hex)?;
+        verify_inclusion_proof_checked(&leaf_digest, &self.inclusion_proof, &expected_root)
+            .map_err(|e| {
+                EvidenceClientError::Crypto(format!(
+                    "prova de inclusão AKG-MMR-v2 inválida no recibo: {e}"
+                ))
+            })?;
+
+        Ok(())
+    }
+
+    /// Verifica integralmente o recibo contra o `expected_payload` submetido e a
+    /// política de confiança fixada [`PinnedEnclaveTrust`].
+    pub fn verify(
+        &self,
+        expected_payload: &[u8],
+        trust: &PinnedEnclaveTrust,
+    ) -> Result<(), EvidenceClientError> {
+        self.checkpoint.verify_pinned(trust)?;
+
+        if self.record.timestamp == 0 {
+            return Err(EvidenceClientError::Crypto(
+                "enclave retornou carimbo de tempo nulo no registro".to_string(),
+            ));
+        }
+
+        if !bool::from(self.record.payload.as_slice().ct_eq(expected_payload)) {
+            return Err(EvidenceClientError::Crypto(
+                "payload retornado no recibo diverge do payload submetido".to_string(),
+            ));
+        }
+
+        self.verify_inclusion()
+    }
+}
+
 /// Requisição RPC enviada pelo cliente mTLS ao serviço evidencial remoto.
 #[derive(Debug, Serialize, Deserialize)]
 pub enum DaemonRequest {
@@ -919,4 +1066,108 @@ fn decode_ed25519_sig(hex_str: &str) -> Result<Ed25519Signature, EvidenceClientE
         EvidenceClientError::Crypto("esperada assinatura Ed25519 de 64 bytes".to_string())
     })?;
     Ok(Ed25519Signature::from_bytes(&arr))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::client::EvidentialClient;
+    use crate::simulator::LocalDevSimulatorClient;
+
+    #[tokio::test]
+    async fn receipt_verify_accepts_valid_and_rejects_every_tampered_field() {
+        let sim = LocalDevSimulatorClient::new();
+        let trust = sim.pinned_trust().clone();
+        let payload = b"intent-payload-canonical-v1".to_vec();
+        let valid = sim.append(payload.clone()).await.expect("append 1");
+        valid.verify(&payload, &trust).expect("valid receipt");
+
+        // 1. Payload divergente do submetido
+        assert!(matches!(
+            valid.verify(b"other-payload", &trust),
+            Err(EvidenceClientError::Crypto(_))
+        ));
+
+        // 2. Mutação em record.payload
+        let mut tampered = valid.clone();
+        tampered.record.payload.push(0xFF);
+        assert!(matches!(
+            tampered.verify(&tampered.record.payload, &trust),
+            Err(EvidenceClientError::Crypto(_))
+        ));
+
+        // 3. Mutação em record.hash
+        let mut tampered = valid.clone();
+        tampered.record.hash[0] ^= 0x01;
+        assert!(matches!(
+            tampered.verify(&payload, &trust),
+            Err(EvidenceClientError::Crypto(_))
+        ));
+
+        // 4. Mutação em record.record_hash
+        let mut tampered = valid.clone();
+        tampered.record.record_hash[0] ^= 0x01;
+        assert!(matches!(
+            tampered.verify(&payload, &trust),
+            Err(EvidenceClientError::Crypto(_))
+        ));
+
+        // 5. Mutação em tree_size
+        let mut tampered = valid.clone();
+        tampered.tree_size += 1;
+        assert!(matches!(
+            tampered.verify(&payload, &trust),
+            Err(EvidenceClientError::Crypto(_))
+        ));
+
+        // 6. Mutação em mmr_root_hex
+        let mut tampered = valid.clone();
+        tampered.mmr_root_hex = hex::encode([0xAAu8; 32]);
+        assert!(matches!(
+            tampered.verify(&payload, &trust),
+            Err(EvidenceClientError::Crypto(_))
+        ));
+
+        // 7. Mutação em mmr_profile
+        let mut tampered = valid.clone();
+        tampered.mmr_profile = "AKG-MMR-v1".to_string();
+        assert!(matches!(
+            tampered.verify(&payload, &trust),
+            Err(EvidenceClientError::Crypto(_))
+        ));
+
+        // 8. Mutação em leaf_digest_hex
+        let mut tampered = valid.clone();
+        tampered.leaf_digest_hex = hex::encode([0xBBu8; 32]);
+        assert!(matches!(
+            tampered.verify(&payload, &trust),
+            Err(EvidenceClientError::Crypto(_))
+        ));
+
+        // 9. Mutação em inclusion_proof
+        let mut tampered = valid.clone();
+        tampered.inclusion_proof.leaf_index = 99;
+        assert!(matches!(
+            tampered.verify(&payload, &trust),
+            Err(EvidenceClientError::Crypto(_))
+        ));
+
+        // 10. Registro forjado autoconsistente pareado com checkpoint reaproveitado
+        let second_payload = b"second-valid-payload".to_vec();
+        let second = sim.append(second_payload.clone()).await.expect("append 2");
+        let forged_record = EvidenceRecord::build(
+            second.record.index,
+            b"forged-payload".to_vec(),
+            second.record.timestamp,
+            second.record.prev_hash,
+        );
+        let mut replayed = second.clone();
+        replayed.record = forged_record;
+        replayed.leaf_digest_hex =
+            hex::encode(record_leaf_digest(&replayed.record.mmr_leaf_bytes()));
+        assert!(matches!(
+            replayed.verify_inclusion(),
+            Err(EvidenceClientError::Crypto(_))
+        ));
+    }
 }

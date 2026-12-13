@@ -2,7 +2,7 @@
 Core Invariant Verifiers (I-01 through I-10) for Arkhe-Test.
 """
 
-from typing import Any, Dict, List, Set
+from typing import Any
 
 from .crypto import (
     AfirReceipt,
@@ -29,7 +29,7 @@ class InvariantVerifier:
         return True
 
     @staticmethod
-    def verify_manifest(manifest: Dict[str, Any], chunks: Dict[str, bytes]) -> bool:
+    def verify_manifest(manifest: dict[str, Any], chunks: dict[str, bytes]) -> bool:
         declared_chunks = manifest.get("chunks", [])
         if not declared_chunks:
             raise InvariantViolation("I-02 VIOLATION: Manifest contains empty chunk list")
@@ -69,7 +69,7 @@ class InvariantVerifier:
 
     @staticmethod
     def verify_mmr_append_only(
-        previous_mmr_leaves: List[str], current_mmr_leaves: List[str]
+        previous_mmr_leaves: list[str], current_mmr_leaves: list[str]
     ) -> bool:
         if len(current_mmr_leaves) < len(previous_mmr_leaves):
             raise InvariantViolation(
@@ -84,7 +84,7 @@ class InvariantVerifier:
         return True
 
     @staticmethod
-    def verify_offline_bundle(bundle: Dict[str, Any]) -> bool:
+    def verify_offline_bundle(bundle: dict[str, Any]) -> bool:
         required_sections = {
             "bundle_id",
             "version",
@@ -114,7 +114,7 @@ class InvariantVerifier:
         return True
 
     @staticmethod
-    def verify_device_binding(checkpoint: Dict[str, Any], valid_tpm_attestations: Set[str]) -> bool:
+    def verify_device_binding(checkpoint: dict[str, Any], valid_tpm_attestations: set[str]) -> bool:
         device_id = checkpoint.get("device_id")
         attestation_quote = checkpoint.get("attestation_quote")
         if not device_id or not attestation_quote:
@@ -128,7 +128,7 @@ class InvariantVerifier:
         return True
 
     @staticmethod
-    def verify_governance_proposal(proposal: Dict[str, Any]) -> bool:
+    def verify_governance_proposal(proposal: dict[str, Any]) -> bool:
         target = str(proposal.get("target_subsystem") or "").strip().lower()
         action = str(proposal.get("action") or "").strip().lower()
         proposer_type = str(proposal.get("proposer_type") or "").strip().lower()
@@ -159,7 +159,7 @@ class InvariantVerifier:
 
     @staticmethod
     def verify_reward_distribution(
-        claim: Dict[str, Any], verified_receipt_ids: Set[str], mmr: MerkleMountainRange
+        claim: dict[str, Any], verified_receipt_ids: set[str], mmr: MerkleMountainRange
     ) -> bool:
         receipt_id = claim.get("receipt_id")
         claimed_leaf_index = claim.get("mmr_leaf_index")
@@ -181,7 +181,7 @@ class InvariantVerifier:
 
     @staticmethod
     def verify_chain_agnostic_evidence(
-        bundle: Dict[str, Any], external_chain_online: bool = False
+        bundle: dict[str, Any], external_chain_online: bool = False
     ) -> bool:
         try:
             return InvariantVerifier.verify_offline_bundle(bundle)
