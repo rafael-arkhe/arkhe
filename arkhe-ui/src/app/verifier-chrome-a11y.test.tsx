@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { createRequire } from 'node:module';
+import { dirname, resolve } from 'node:path';
 import { AlertBanner, Button, LocaleProvider, TabPanel, ThemeProvider } from '@arkhe/ui';
 import axe from 'axe-core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -17,7 +18,22 @@ type ThemeMode = 'dark' | 'light';
 type TokenMap = Record<string, string>;
 
 const SRC_ROOT = resolve(process.cwd(), 'src');
-const TOKENS_CSS = readFileSync(resolve(SRC_ROOT, 'tokens/arkhe-tokens.css'), 'utf8');
+const requireFromTest = createRequire(import.meta.url);
+
+function readCssWithImports(filePath: string, seen = new Set<string>()): string {
+  const absPath = resolve(filePath);
+  if (seen.has(absPath)) return '';
+  seen.add(absPath);
+  const content = readFileSync(absPath, 'utf8');
+  return content.replace(/@import\s+["']([^"']+)["']\s*;/g, (_match, specifier: string) => {
+    const targetPath = specifier.startsWith('.')
+      ? resolve(dirname(absPath), specifier)
+      : requireFromTest.resolve(specifier);
+    return readCssWithImports(targetPath, seen);
+  });
+}
+
+const TOKENS_CSS = readCssWithImports(resolve(SRC_ROOT, 'tokens/arkhe-tokens.css'));
 const VERIFIER_CSS = readFileSync(resolve(SRC_ROOT, 'app/verifier.css'), 'utf8');
 
 const SCOPED_MODULES = [
