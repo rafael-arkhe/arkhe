@@ -4,7 +4,9 @@ import { act, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { cleanupAll, click, render } from '../../../test/render';
-import type { VerifyApi } from '../verify-adapter';
+import { EN } from '../../i18n/en';
+import { PT_BR } from '../../i18n/pt-BR';
+import type { VerifyApi, VerifyCallOptions } from '../verify-adapter';
 import {
   type OvbPhaseReport,
   type OvbReceiptSummary,
@@ -158,8 +160,30 @@ function makeReport(overrides: Partial<OvbVerificationReport>): OvbVerificationR
   };
 }
 
+function makeVerifiedReport(): OvbVerificationReport {
+  return makeReport({
+    ok: true,
+    verdictKind: 'verified',
+    passedPhases: 10,
+    totalPhases: 10,
+    passedChecks: 45,
+    totalChecks: 45,
+    phases: [],
+    error: null,
+  });
+}
+
 function makeVerifyApi(
-  verifyOvbBundle: (bytes: Uint8Array, trustRootJson?: string) => Promise<OvbVerificationReport>,
+  verifyOvbBundle: (
+    bytes: Uint8Array,
+    trustRootJson?: string,
+    options?: VerifyCallOptions,
+  ) => Promise<OvbVerificationReport>,
+  tamperOvbReceiptByte: (
+    bytes: Uint8Array,
+    receiptIndex: number,
+    options?: VerifyCallOptions,
+  ) => Promise<Uint8Array> = async (bytes) => bytes,
 ): VerifyApi {
   return {
     verifyAttestation: async () => ({
@@ -177,7 +201,7 @@ function makeVerifyApi(
       error: null,
     }),
     verifyOvbBundle,
-    tamperOvbReceiptByte: async (bytes) => bytes,
+    tamperOvbReceiptByte,
     dispose: () => undefined,
   };
 }
@@ -214,18 +238,7 @@ describe('OvbVerifierPanel trust-root enforcement', () => {
   it('forwards trustRootJson and renders verified state only when the trust root authorizes the signer', async () => {
     const trustRootJson = '["abcd1234"]';
     const verifyOvbBundle = vi.fn(async (_bytes: Uint8Array, tr?: string) =>
-      tr === trustRootJson
-        ? makeReport({
-            ok: true,
-            verdictKind: 'verified',
-            passedPhases: 10,
-            totalPhases: 10,
-            passedChecks: 45,
-            totalChecks: 45,
-            phases: [],
-            error: null,
-          })
-        : makeReport({}),
+      tr === trustRootJson ? makeVerifiedReport() : makeReport({}),
     );
     const api = makeVerifyApi(verifyOvbBundle);
 
@@ -549,6 +562,7 @@ function TrustRootHarness({ api }: { api: VerifyApi }) {
 describe('OvbVerifierPanel batch queue and session history table', () => {
   afterEach(() => {
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   });
 
   it('enables multiple on HiddenFileTrigger and verifies 5 dropped .ovb files sequentially', async () => {
@@ -640,9 +654,11 @@ describe('OvbVerifierPanel batch queue and session history table', () => {
     expect(container.querySelector('[data-testid="ovb-selected-bundle-name"]')?.textContent).toBe(
       'release-billing-v2.4.ovb',
     );
+    click(container.querySelector('[data-testid="tab-metadata"]') as HTMLElement);
     expect(container.querySelector('[data-testid="ovb-meta-bundle-id"]')?.textContent).toContain(
       'id000000000003ff',
     );
+    click(container.querySelector('[data-testid="tab-phases"]') as HTMLElement);
     expect(container.querySelector('[data-testid="ovb-phase-5"]')?.getAttribute('data-ok')).toBe(
       'false',
     );
@@ -747,7 +763,11 @@ describe('OvbVerifierPanel batch queue and session history table', () => {
     expect(
       container.querySelector('[data-testid="ovb-history-row"]')?.getAttribute('data-status'),
     ).toBe('verified');
-    expect(verifyOvbBundle).toHaveBeenLastCalledWith(expect.any(Uint8Array), '["root-2"]');
+    expect(verifyOvbBundle).toHaveBeenLastCalledWith(
+      expect.any(Uint8Array),
+      '["root-2"]',
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
   });
 
   it('exports BatchReportJson matching arkhe-cli schema and supports cancel, remove, and keyboard navigation', async () => {
@@ -859,5 +879,221 @@ describe('OvbVerifierPanel batch queue and session history table', () => {
     expect(exported.passed).toBe(2);
     expect(exported.failed).toBe(0);
     expect(exported.ok).toBe(true);
+  });
+});
+
+describe('OvbVerifierPanel ephemeral isolation, cancel, and recovery modal', () => {
+  it('opens the accessible recovery modal on worker timeout and recovers via Retry verification', async () => {
+    let calls = 0;
+    const verifyOvbBundle = vi.fn(async () => {
+      calls += 1;
+      if (calls === 1) {
+        throw new Error(
+          '[ERR_WORKER_TIMEOUT] Isolated verification worker exceeded the 15000ms time limit.',
+        );
+      }
+      return makeVerifiedReport();
+    });
+    const api = makeVerifyApi(verifyOvbBundle);
+
+    const { container } = render(
+      <LocaleProvider defaultLocale="en" storageKey="test-ovb-en">
+        <OvbVerifierPanel wasm={{ kind: 'ready', api }} trustRootJson='["abcd"]' />
+      </LocaleProvider>,
+    );
+    await flushAsync();
+
+    const backdrop = container.querySelector<HTMLElement>(
+      '[data-testid="ovb-recovery-modal-backdrop"]',
+    );
+    expect(backdrop).not.toBeNull();
+    expect(backdrop?.getAttribute('role')).toBe('dialog');
+    expect(backdrop?.getAttribute('aria-modal')).toBe('true');
+    expect(backdrop?.textContent).toContain(EN.errors.ovb.workerTimeout.summary);
+    expect(backdrop?.textContent).toContain(EN.errors.ovb.workerTimeout.hint);
+    expect(container.querySelector('[data-testid="ovb-recovery-context-tag"]')?.textContent).toBe(
+      'demo.ovb · 15s limit',
+    );
+
+    // Technical details start collapsed and expand on toggle
+    const detailsPanel = container.querySelector<HTMLElement>(
+      '[data-testid="ovb-recovery-error-details-panel"]',
+    );
+    const detailsToggle = container.querySelector<HTMLElement>(
+      '[data-testid="ovb-recovery-error-details-toggle"]',
+    );
+    expect(detailsPanel?.hidden).toBe(true);
+    click(detailsToggle as HTMLElement);
+    expect(detailsPanel?.hidden).toBe(false);
+    expect(detailsPanel?.textContent).toContain('ERR_WORKER_TIMEOUT');
+
+    // Retry verification closes modal and succeeds on a fresh worker call
+    const retryBtn = container.querySelector<HTMLElement>('[data-testid="btn-recovery-retry"]');
+    click(retryBtn as HTMLElement);
+    await flushAsync();
+
+    expect(verifyOvbBundle).toHaveBeenCalledTimes(2);
+    expect(container.querySelector('[data-testid="ovb-recovery-modal-backdrop"]')).toBeNull();
+    expect(
+      container
+        .querySelector('[data-testid="ovb-overall-verdict"]')
+        ?.getAttribute('data-verdict-kind'),
+    ).toBe('verified');
+  });
+
+  it('opens the recovery modal on worker crash during tamper, traps focus, closes on Escape, and restores focus', async () => {
+    const verifyOvbBundle = vi.fn(async () => makeVerifiedReport());
+    const tamperOvbReceiptByte = vi.fn(async () => {
+      throw new Error('[ERR_WORKER_CRASH] RuntimeError: unreachable');
+    });
+    const api = makeVerifyApi(verifyOvbBundle, tamperOvbReceiptByte);
+
+    const { container } = render(<OvbVerifierPanel wasm={{ kind: 'ready', api }} />);
+    await flushAsync();
+
+    const tamperBtn = container.querySelector<HTMLButtonElement>('[data-testid="btn-tamper-ovb"]');
+    expect(tamperBtn).not.toBeNull();
+    tamperBtn?.focus();
+    expect(document.activeElement).toBe(tamperBtn);
+
+    click(tamperBtn as HTMLElement);
+    await flushAsync();
+
+    const modal = container.querySelector<HTMLElement>('[data-testid="ovb-recovery-modal"]');
+    expect(modal).not.toBeNull();
+    expect(modal?.textContent).toContain(PT_BR.errors.ovb.workerCrash.summary);
+
+    // Initial focus moves into the modal close button
+    const closeBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="btn-recovery-close"]',
+    );
+    const retryBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="btn-recovery-retry"]',
+    );
+    expect(document.activeElement).toBe(closeBtn);
+
+    // Shift+Tab from first focusable element wraps to the last focusable element inside the modal
+    act(() => {
+      document.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: 'Tab',
+          shiftKey: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+    expect(document.activeElement).toBe(retryBtn);
+
+    // Tab from last focusable element wraps back to the first focusable element
+    act(() => {
+      document.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }),
+      );
+    });
+    expect(document.activeElement).toBe(closeBtn);
+
+    // Escape closes the modal and restores focus to the triggering tamper button
+    act(() => {
+      document.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+      );
+    });
+    expect(container.querySelector('[data-testid="ovb-recovery-modal"]')).toBeNull();
+    expect(document.activeElement).toBe(tamperBtn);
+  });
+
+  it('shows inline Cancel button while verifying, aborts the signal immediately, and unlocks panel actions', async () => {
+    let capturedSignal: AbortSignal | undefined;
+    const verifyOvbBundle = vi.fn(
+      (_bytes: Uint8Array, _trustRoot?: string, options?: VerifyCallOptions) => {
+        capturedSignal = options?.signal;
+        return new Promise<OvbVerificationReport>((_resolve, reject) => {
+          options?.signal?.addEventListener('abort', () => {
+            const abortError = new Error('[ERR_WORKER_ABORTED] Cancelled');
+            abortError.name = 'AbortError';
+            reject(abortError);
+          });
+        });
+      },
+    );
+    const api = makeVerifyApi(verifyOvbBundle);
+
+    const { container } = render(<OvbVerifierPanel wasm={{ kind: 'ready', api }} />);
+    await flushAsync();
+
+    const cancelBtn = container.querySelector<HTMLButtonElement>('[data-testid="btn-cancel-ovb"]');
+    const reverifyBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="btn-reverify-ovb"]',
+    );
+    expect(cancelBtn).not.toBeNull();
+    expect(reverifyBtn?.disabled).toBe(true);
+    expect(capturedSignal?.aborted).toBe(false);
+
+    click(cancelBtn as HTMLElement);
+    await flushAsync();
+
+    expect(capturedSignal?.aborted).toBe(true);
+    expect(container.querySelector('[data-testid="btn-cancel-ovb"]')).toBeNull();
+    expect(reverifyBtn?.disabled).toBe(false);
+    // Cancel must not open the recovery modal or trigger an auto-verify loop
+    expect(container.querySelector('[data-testid="ovb-recovery-modal"]')).toBeNull();
+    expect(verifyOvbBundle).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps file validation errors in a dismissible inline alert banner instead of the recovery modal', async () => {
+    const verifyOvbBundle = vi.fn(async () => makeVerifiedReport());
+    const api = makeVerifyApi(verifyOvbBundle);
+
+    const { container } = render(<OvbVerifierPanel wasm={{ kind: 'ready', api }} />);
+    await flushAsync();
+
+    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"]');
+    expect(fileInput).not.toBeNull();
+
+    const emptyFile = new File([], 'empty.ovb', { type: 'application/zip' });
+    await act(async () => {
+      Object.defineProperty(fileInput, 'files', {
+        configurable: true,
+        value: [emptyFile],
+      });
+      fileInput?.dispatchEvent(new Event('change', { bubbles: true }));
+      await Promise.resolve();
+    });
+
+    expect(container.querySelector('[data-testid="ovb-recovery-modal"]')).toBeNull();
+    const banner = container.querySelector<HTMLElement>('[data-testid="ovb-error-banner"]');
+    expect(banner).not.toBeNull();
+    expect(banner?.getAttribute('role')).toBe('alert');
+    expect(banner?.textContent).toContain(PT_BR.errors.ovb.fileEmpty.summary);
+
+    const dismissBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="btn-dismiss-ovb-error"]',
+    );
+    click(dismissBtn as HTMLElement);
+    expect(container.querySelector('[data-testid="ovb-error-banner"]')).toBeNull();
+  });
+
+  it('Load another .ovb button in the recovery modal closes the modal and triggers the file picker', async () => {
+    const verifyOvbBundle = vi.fn(async () => {
+      throw new Error('[ERR_WORKER_CRASH] Worker crashed');
+    });
+    const api = makeVerifyApi(verifyOvbBundle);
+
+    const { container } = render(<OvbVerifierPanel wasm={{ kind: 'ready', api }} />);
+    await flushAsync();
+
+    expect(container.querySelector('[data-testid="ovb-recovery-modal"]')).not.toBeNull();
+
+    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"]');
+    const clickSpy = vi.spyOn(fileInput as HTMLInputElement, 'click');
+
+    const loadAnotherBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="btn-recovery-load-another"]',
+    );
+    click(loadAnotherBtn as HTMLElement);
+
+    expect(container.querySelector('[data-testid="ovb-recovery-modal"]')).toBeNull();
+    expect(clickSpy).toHaveBeenCalledTimes(1);
   });
 });

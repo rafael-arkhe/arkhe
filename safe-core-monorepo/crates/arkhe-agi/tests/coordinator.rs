@@ -697,9 +697,18 @@ async fn process_recalls_matching_memory_and_respects_limits_and_dedup() {
         .iter()
         .filter(|m| m.trust_level == arkhe_inference::TrustLevel::UntrustedMemory)
         .count();
+    let second_system_count = dedup_reqs[1]
+        .messages
+        .iter()
+        .filter(|m| m.role == ChatRole::System)
+        .count();
     assert_eq!(
         second_system_count, 1,
         "only the primary system prompt may use ChatRole::System"
+    );
+    assert_eq!(
+        second_memory_count, 0,
+        "entries already in SessionHistory should be deduplicated out of recalled memory"
     );
     let second_recalled_count = dedup_reqs[1]
         .messages
@@ -1081,6 +1090,7 @@ async fn recalled_memory_strips_evaluation_metadata_and_judge_rationales() {
             score: 0.9,
             layer: MemoryLayer::Semantic,
             timestamp: now,
+            tainted: false,
         })
         .await
         .unwrap();
@@ -1091,6 +1101,7 @@ async fn recalled_memory_strips_evaluation_metadata_and_judge_rationales() {
             score: 0.95,
             layer: MemoryLayer::Semantic,
             timestamp: now,
+            tainted: false,
         })
         .await
         .unwrap();
@@ -1102,6 +1113,7 @@ async fn recalled_memory_strips_evaluation_metadata_and_judge_rationales() {
             score: 0.95,
             layer: MemoryLayer::Semantic,
             timestamp: now,
+            tainted: false,
         })
         .await
         .unwrap();
@@ -1112,6 +1124,7 @@ async fn recalled_memory_strips_evaluation_metadata_and_judge_rationales() {
             score: 0.95,
             layer: MemoryLayer::Semantic,
             timestamp: now,
+            tainted: false,
         })
         .await
         .unwrap();
@@ -1223,6 +1236,7 @@ async fn process_drops_poisoned_recalled_memory_and_keeps_only_trusted_system_pr
             score: 0.99,
             layer: MemoryLayer::Semantic,
             timestamp: now,
+            tainted: false,
         })
         .await
         .unwrap();
@@ -1233,6 +1247,7 @@ async fn process_drops_poisoned_recalled_memory_and_keeps_only_trusted_system_pr
             score: 0.85,
             layer: MemoryLayer::Semantic,
             timestamp: now,
+            tainted: false,
         })
         .await
         .unwrap();

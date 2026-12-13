@@ -7,7 +7,7 @@
 
 use std::sync::Arc;
 
-use arkhe_evidence_client::{EvidenceClientError, EvidentialClient, EvidentialReceipt};
+use arkhe_evidence_client::{EvidenceClientError, EvidentialClient, VerifiedReceipt};
 use serde::Serialize;
 
 use crate::{InvariantId, InvariantVerdict};
@@ -53,7 +53,7 @@ impl EvidenceBus {
     pub async fn store(
         &self,
         evidence: AuditEvidence,
-    ) -> Result<EvidentialReceipt, EvidenceClientError> {
+    ) -> Result<VerifiedReceipt, EvidenceClientError> {
         let payload = serde_json::to_vec(&evidence)
             .map_err(|e| EvidenceClientError::Serialization(e.to_string()))?;
         let receipt = self.client.append(payload).await?;

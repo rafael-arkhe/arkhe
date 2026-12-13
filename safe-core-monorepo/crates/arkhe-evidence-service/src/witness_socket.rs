@@ -1,0 +1,883 @@
+//! Testemunha remota isolada sobre Unix domain socket autenticado com estado persistente.
+//!
+//! Cada testemunha executa em processo OS independente com:
+//! - Chave privada Ed25519 carregada de arquivo `0o600` (sem compartilhamento de memória com o enclave);
+//! - Estado persistente `(tree_size, mmr_root_hex)` gravado atomicamente em disco (`sync_all` + rename)
+//!   para impedir regressão de altura ou equivocação entre reinicializações;
+//! - Autenticação de clientes via `SO_PEERCRED` (UIDs permitidos) + token Bearer em tempo constante.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use arkhe_evidence_client::{
+    decode_32, EvidenceClientError, PinnedEnclaveTrust, SignedCheckpoint, TrustedWitness,
+    WitnessCosignature,
+};
+use async_trait::async_trait;
+use ed25519_dalek::{Signer as Ed25519Signer, SigningKey};
+use serde::{Deserialize, Serialize};
+use subtle::ConstantTimeEq;
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::net::{UnixListener, UnixStream};
+use tokio::sync::{oneshot, Mutex};
+use zeroize::Zeroizing;
+
+use crate::witness::RemoteWitness;
+
+/// Tempo limite padrão de E/S para chamadas RPC à testemunha via socket local.
+pub const DEFAULT_WITNESS_IO_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Estado persistido em disco por uma testemunha independente para detecção de
+/// regressão de `tree_size` e equivocação entre reinicializações.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct WitnessPersistedState {
+    /// Último `tree_size` coassinado com sucesso pela testemunha.
+    pub tree_size: u64,
+    /// Raiz MMR em hexadecimal correspondente ao `tree_size` acima.
+    pub mmr_root_hex: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+enum WitnessRpcRequest {
+    Describe {
+        auth_token: String,
+    },
+    Cosign {
+        auth_token: String,
+        checkpoint: Box<SignedCheckpoint>,
+        trust: Box<PinnedEnclaveTrust>,
+    },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+enum WitnessRpcResponse {
+    Descriptor {
+        descriptor: TrustedWitness,
+    },
+    Cosignature {
+        cosignature: WitnessCosignature,
+    },
+    Error {
+        kind: WitnessErrorKind,
+        message: String,
+    },
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+enum WitnessErrorKind {
+    Rejected,
+    AnchorMismatch,
+    Unavailable,
+    Io,
+}
+
+/// Retorna o UID efetivo do processo atual sem `unsafe` (via `/proc/self` em Linux/Unix).
+#[cfg(unix)]
+pub fn current_process_uid() -> Result<u32, EvidenceClientError> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = std::fs::metadata("/proc/self").map_err(|e| {
+        EvidenceClientError::Io(format!("falha ao consultar UID do processo atual: {e}"))
+    })?;
+    Ok(meta.uid())
+}
+
+/// Retorna o UID efetivo do processo atual (fallback não-Unix).
+#[cfg(not(unix))]
+pub fn current_process_uid() -> Result<u32, EvidenceClientError> {
+    Ok(0)
+}
+
+/// Configuração do servidor de testemunha independente sobre Unix domain socket.
+pub struct WitnessServerConfig {
+    /// Identificador único da testemunha.
+    pub witness_id: String,
+    /// Chave privada Ed25519 exclusiva desta testemunha.
+    pub signing_key: SigningKey,
+    /// Token Bearer exigido em cada requisição (comparação em tempo constante).
+    pub auth_token: Zeroizing<String>,
+    /// Caminho do Unix domain socket de escuta.
+    pub socket_path: PathBuf,
+    /// Caminho do arquivo de estado persistente `(tree_size, mmr_root_hex)`.
+    pub state_path: PathBuf,
+    /// Lista de UIDs autorizados via `SO_PEERCRED` (padrão: UID atual).
+    pub allowed_peer_uids: Vec<u32>,
+    /// Permissões POSIX aplicadas ao arquivo do socket (padrão: `0o600`; aceita `0o660` para grupo dedicado).
+    pub socket_mode: u32,
+}
+
+/// Handle de controle de um servidor de testemunha em execução.
+pub struct WitnessServerHandle {
+    /// Descritor público da testemunha (`witness_id` + `public_key_hex`).
+    pub descriptor: TrustedWitness,
+    /// Caminho do Unix domain socket ativo.
+    pub socket_path: PathBuf,
+    shutdown_tx: Option<oneshot::Sender<()>>,
+    task: Option<tokio::task::JoinHandle<()>>,
+}
+
+impl WitnessServerHandle {
+    /// Encerra graciosamente o servidor da testemunha e remove o arquivo de socket.
+    pub async fn shutdown(mut self) {
+        if let Some(tx) = self.shutdown_tx.take() {
+            let _ = tx.send(());
+        }
+        if let Some(task) = self.task.take() {
+            let _ = task.await;
+        }
+        let _ = std::fs::remove_file(&self.socket_path);
+    }
+}
+
+struct WitnessRuntime {
+    witness_id: String,
+    signing_key: SigningKey,
+    auth_token: Zeroizing<String>,
+    state_path: PathBuf,
+    state: Mutex<Option<WitnessPersistedState>>,
+}
+
+impl WitnessRuntime {
+    fn descriptor(&self) -> TrustedWitness {
+        TrustedWitness {
+            witness_id: self.witness_id.clone(),
+            public_key_hex: hex::encode(self.signing_key.verifying_key().to_bytes()),
+        }
+    }
+
+    fn verify_token(&self, provided: &str) -> bool {
+        bool::from(provided.as_bytes().ct_eq(self.auth_token.as_bytes()))
+    }
+
+    async fn handle_request(&self, req: WitnessRpcRequest) -> WitnessRpcResponse {
+        match req {
+            WitnessRpcRequest::Describe { auth_token } => {
+                if !self.verify_token(&auth_token) {
+                    return WitnessRpcResponse::Error {
+                        kind: WitnessErrorKind::Rejected,
+                        message: "token de autenticação da testemunha inválido".to_string(),
+                    };
+                }
+                WitnessRpcResponse::Descriptor {
+                    descriptor: self.descriptor(),
+                }
+            }
+            WitnessRpcRequest::Cosign {
+                auth_token,
+                checkpoint,
+                trust,
+            } => {
+                if !self.verify_token(&auth_token) {
+                    return WitnessRpcResponse::Error {
+                        kind: WitnessErrorKind::Rejected,
+                        message: "token de autenticação da testemunha inválido".to_string(),
+                    };
+                }
+
+                // Verifica atestação de hardware + assinatura ML-DSA-65 fixada fora da thread Tokio.
+                let cp_clone = checkpoint.clone();
+                let trust_clone = trust.clone();
+                let verify_res = tokio::task::spawn_blocking(move || {
+                    cp_clone.verify_enclave_signature_pinned(&trust_clone)
+                })
+                .await;
+                match verify_res {
+                    Ok(Ok(_)) => {}
+                    Ok(Err(e)) => {
+                        return WitnessRpcResponse::Error {
+                            kind: WitnessErrorKind::Rejected,
+                            message: e.to_string(),
+                        };
+                    }
+                    Err(e) => {
+                        return WitnessRpcResponse::Error {
+                            kind: WitnessErrorKind::Unavailable,
+                            message: format!(
+                                "falha na tarefa bloqueante de verificação da testemunha: {e}"
+                            ),
+                        };
+                    }
+                }
+
+                let mmr_root = match decode_32(&checkpoint.mmr_root_hex) {
+                    Ok(r) => r,
+                    Err(e) => {
+                        return WitnessRpcResponse::Error {
+                            kind: WitnessErrorKind::Rejected,
+                            message: e.to_string(),
+                        };
+                    }
+                };
+                let latest_hash = match decode_32(&checkpoint.latest_record_hash_hex) {
+                    Ok(h) => h,
+                    Err(e) => {
+                        return WitnessRpcResponse::Error {
+                            kind: WitnessErrorKind::Rejected,
+                            message: e.to_string(),
+                        };
+                    }
+                };
+
+                let mut state_guard = self.state.lock().await;
+                if let Some(prev) = state_guard.as_ref() {
+                    if checkpoint.tree_size < prev.tree_size {
+                        return WitnessRpcResponse::Error {
+                            kind: WitnessErrorKind::AnchorMismatch,
+                            message: format!(
+                                "testemunha '{}' detectou regressão de tree_size: {} < {}",
+                                self.witness_id, checkpoint.tree_size, prev.tree_size
+                            ),
+                        };
+                    }
+                    if checkpoint.tree_size == prev.tree_size
+                        && checkpoint.mmr_root_hex != prev.mmr_root_hex
+                    {
+                        return WitnessRpcResponse::Error {
+                            kind: WitnessErrorKind::AnchorMismatch,
+                            message: format!(
+                                "testemunha '{}' detectou equivocação em tree_size {}: raiz divergente",
+                                self.witness_id, checkpoint.tree_size
+                            ),
+                        };
+                    }
+                }
+
+                let new_state = WitnessPersistedState {
+                    tree_size: checkpoint.tree_size,
+                    mmr_root_hex: checkpoint.mmr_root_hex.clone(),
+                };
+
+                // Persiste o novo estado em disco ANTES de emitir a coassinatura.
+                let state_path = self.state_path.clone();
+                let state_to_save = new_state.clone();
+                let save_res = tokio::task::spawn_blocking(move || {
+                    save_witness_state_atomic(&state_path, &state_to_save)
+                })
+                .await;
+                match save_res {
+                    Ok(Ok(())) => {}
+                    Ok(Err(e)) => {
+                        return WitnessRpcResponse::Error {
+                            kind: WitnessErrorKind::Io,
+                            message: format!("falha ao persistir estado da testemunha: {e}"),
+                        };
+                    }
+                    Err(e) => {
+                        return WitnessRpcResponse::Error {
+                            kind: WitnessErrorKind::Unavailable,
+                            message: format!("falha na tarefa de persistência da testemunha: {e}"),
+                        };
+                    }
+                }
+
+                let cp_bytes = SignedCheckpoint::signing_bytes(
+                    checkpoint.tree_size,
+                    &mmr_root,
+                    &latest_hash,
+                    checkpoint.timestamp,
+                );
+                let att_digest = checkpoint.attestation.digest();
+                let witness_msg = WitnessCosignature::signing_bytes(&cp_bytes, &att_digest);
+                let sig = self.signing_key.sign(&witness_msg);
+
+                *state_guard = Some(new_state);
+
+                WitnessRpcResponse::Cosignature {
+                    cosignature: WitnessCosignature {
+                        witness_id: self.witness_id.clone(),
+                        public_key_hex: hex::encode(self.signing_key.verifying_key().to_bytes()),
+                        signature_hex: hex::encode(sig.to_bytes()),
+                    },
+                }
+            }
+        }
+    }
+}
+
+/// Carrega o estado persistido da testemunha a partir de `path`, se existir.
+pub fn load_witness_state(
+    path: &Path,
+) -> Result<Option<WitnessPersistedState>, EvidenceClientError> {
+    if !path.exists() {
+        return Ok(None);
+    }
+    let bytes = std::fs::read(path).map_err(|e| {
+        EvidenceClientError::Io(format!(
+            "falha ao ler estado persistido da testemunha '{}': {e}",
+            path.display()
+        ))
+    })?;
+    let state: WitnessPersistedState = serde_json::from_slice(&bytes).map_err(|e| {
+        EvidenceClientError::Serialization(format!(
+            "estado persistido da testemunha '{}' corrompido: {e}",
+            path.display()
+        ))
+    })?;
+    Ok(Some(state))
+}
+
+fn save_witness_state_atomic(
+    path: &Path,
+    state: &WitnessPersistedState,
+) -> Result<(), std::io::Error> {
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)?;
+        }
+    }
+    let payload = serde_json::to_vec_pretty(state)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+    let tmp_path = path.with_extension("state.tmp");
+    {
+        use std::io::Write;
+        let mut opts = std::fs::OpenOptions::new();
+        opts.create(true).write(true).truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let mut file = opts.open(&tmp_path)?;
+        file.write_all(&payload)?;
+        file.flush()?;
+        file.sync_all()?;
+    }
+    std::fs::rename(&tmp_path, path)?;
+    Ok(())
+}
+
+/// Inicia um servidor de testemunha independente sobre Unix domain socket autenticado
+/// com `SO_PEERCRED`, permissões restritas (`0o600` por padrão) e estado persistido em disco.
+pub async fn spawn_witness_unix_server(
+    config: WitnessServerConfig,
+) -> Result<WitnessServerHandle, EvidenceClientError> {
+    if config.witness_id.trim().is_empty() {
+        return Err(EvidenceClientError::Rejected(
+            "witness_id não pode ser vazio".to_string(),
+        ));
+    }
+    if config.auth_token.trim().is_empty() {
+        return Err(EvidenceClientError::Rejected(
+            "token de autenticação da testemunha não pode ser vazio".to_string(),
+        ));
+    }
+    if config.allowed_peer_uids.is_empty() {
+        return Err(EvidenceClientError::Rejected(
+            "lista de UIDs autorizados (SO_PEERCRED) não pode ser vazia".to_string(),
+        ));
+    }
+
+    // Rejeita modos de socket que permitam acesso a "outros" (world-readable/writable).
+    if (config.socket_mode & 0o007) != 0 {
+        return Err(EvidenceClientError::Rejected(format!(
+            "modo do socket da testemunha {:04o} permite acesso a outros usuários",
+            config.socket_mode
+        )));
+    }
+
+    let initial_state = load_witness_state(&config.state_path)?;
+
+    if config.socket_path.exists() {
+        let _ = std::fs::remove_file(&config.socket_path);
+    }
+    if let Some(parent) = config.socket_path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent).map_err(|e| {
+                EvidenceClientError::Io(format!(
+                    "falha ao criar diretório do socket da testemunha '{}': {e}",
+                    parent.display()
+                ))
+            })?;
+        }
+    }
+
+    let listener = UnixListener::bind(&config.socket_path).map_err(|e| {
+        EvidenceClientError::Io(format!(
+            "falha ao abrir Unix socket da testemunha '{}': {e}",
+            config.socket_path.display()
+        ))
+    })?;
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(
+            &config.socket_path,
+            std::fs::Permissions::from_mode(config.socket_mode),
+        )
+        .map_err(|e| {
+            EvidenceClientError::Io(format!(
+                "falha ao aplicar permissões {:04o} ao socket '{}': {e}",
+                config.socket_mode,
+                config.socket_path.display()
+            ))
+        })?;
+    }
+
+    let runtime = Arc::new(WitnessRuntime {
+        witness_id: config.witness_id,
+        signing_key: config.signing_key,
+        auth_token: config.auth_token,
+        state_path: config.state_path,
+        state: Mutex::new(initial_state),
+    });
+    let descriptor = runtime.descriptor();
+    let allowed_uids = Arc::new(config.allowed_peer_uids);
+    let socket_path = config.socket_path;
+
+    let (shutdown_tx, mut shutdown_rx) = oneshot::channel::<()>();
+
+    let task = tokio::spawn(async move {
+        loop {
+            tokio::select! {
+                _ = &mut shutdown_rx => break,
+                accepted = listener.accept() => {
+                    let Ok((stream, _)) = accepted else {
+                        continue;
+                    };
+                    let runtime = Arc::clone(&runtime);
+                    let allowed_uids = Arc::clone(&allowed_uids);
+                    tokio::spawn(async move {
+                        handle_witness_connection(stream, runtime, allowed_uids).await;
+                    });
+                }
+            }
+        }
+    });
+
+    Ok(WitnessServerHandle {
+        descriptor,
+        socket_path,
+        shutdown_tx: Some(shutdown_tx),
+        task: Some(task),
+    })
+}
+
+async fn handle_witness_connection(
+    mut stream: UnixStream,
+    runtime: Arc<WitnessRuntime>,
+    allowed_uids: Arc<Vec<u32>>,
+) {
+    #[cfg(unix)]
+    {
+        let cred = match stream.peer_cred() {
+            Ok(c) => c,
+            Err(_) => {
+                let resp = WitnessRpcResponse::Error {
+                    kind: WitnessErrorKind::Rejected,
+                    message: "falha ao verificar credenciais SO_PEERCRED do cliente".to_string(),
+                };
+                let _ = write_witness_response(&mut stream, &resp).await;
+                return;
+            }
+        };
+        if !allowed_uids.contains(&cred.uid()) {
+            let resp = WitnessRpcResponse::Error {
+                kind: WitnessErrorKind::Rejected,
+                message: format!("UID {} não autorizado via SO_PEERCRED", cred.uid()),
+            };
+            let _ = write_witness_response(&mut stream, &resp).await;
+            return;
+        }
+    }
+
+    let (reader_half, mut writer_half) = stream.split();
+    let mut reader = BufReader::new(reader_half);
+    let mut line = String::new();
+    match reader.read_line(&mut line).await {
+        Ok(0) | Err(_) => return,
+        Ok(_) => {}
+    }
+
+    let resp = match serde_json::from_str::<WitnessRpcRequest>(line.trim()) {
+        Ok(req) => runtime.handle_request(req).await,
+        Err(e) => WitnessRpcResponse::Error {
+            kind: WitnessErrorKind::Rejected,
+            message: format!("requisição JSON inválida para testemunha: {e}"),
+        },
+    };
+
+    let _ = write_witness_response(&mut writer_half, &resp).await;
+}
+
+async fn write_witness_response<W: AsyncWriteExt + Unpin>(
+    writer: &mut W,
+    resp: &WitnessRpcResponse,
+) -> std::io::Result<()> {
+    let mut payload = serde_json::to_vec(resp)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+    payload.push(b'\n');
+    writer.write_all(&payload).await?;
+    writer.flush().await
+}
+
+/// Cliente [`RemoteWitness`] que comunica com um processo de testemunha isolado
+/// sobre Unix domain socket local autenticado.
+pub struct RemoteSocketWitness {
+    descriptor: TrustedWitness,
+    socket_path: PathBuf,
+    auth_token: Zeroizing<String>,
+    io_timeout: Duration,
+}
+
+impl RemoteSocketWitness {
+    /// Constrói um cliente de testemunha remota com descritor fixado explicitamente.
+    pub fn new(
+        descriptor: TrustedWitness,
+        socket_path: impl Into<PathBuf>,
+        auth_token: Zeroizing<String>,
+        io_timeout: Duration,
+    ) -> Self {
+        Self {
+            descriptor,
+            socket_path: socket_path.into(),
+            auth_token,
+            io_timeout,
+        }
+    }
+
+    /// Conecta à testemunha isolada no socket especificado para obter e validar seu
+    /// [`TrustedWitness`] (identificador + chave pública Ed25519).
+    pub async fn connect_and_describe(
+        socket_path: impl Into<PathBuf>,
+        auth_token: Zeroizing<String>,
+        io_timeout: Duration,
+        expected_witness_id: Option<&str>,
+        expected_public_key_hex: Option<&str>,
+    ) -> Result<Self, EvidenceClientError> {
+        let socket_path = socket_path.into();
+        let req = WitnessRpcRequest::Describe {
+            auth_token: (*auth_token).clone(),
+        };
+        let resp = send_witness_rpc(&socket_path, &req, io_timeout).await?;
+        let descriptor = match resp {
+            WitnessRpcResponse::Descriptor { descriptor } => descriptor,
+            WitnessRpcResponse::Error { kind, message } => {
+                return Err(map_witness_error(kind, message));
+            }
+            WitnessRpcResponse::Cosignature { .. } => {
+                return Err(EvidenceClientError::Rejected(
+                    "resposta inesperada da testemunha ao consultar descritor".to_string(),
+                ));
+            }
+        };
+
+        if let Some(expected_id) = expected_witness_id {
+            if descriptor.witness_id != expected_id {
+                return Err(EvidenceClientError::Rejected(format!(
+                    "witness_id divergente no socket '{}': esperado '{}', recebido '{}'",
+                    socket_path.display(),
+                    expected_id,
+                    descriptor.witness_id
+                )));
+            }
+        }
+        if let Some(expected_pk) = expected_public_key_hex {
+            if descriptor.public_key_hex != expected_pk {
+                return Err(EvidenceClientError::Rejected(format!(
+                    "chave pública divergente na testemunha '{}'",
+                    descriptor.witness_id
+                )));
+            }
+        }
+
+        Ok(Self {
+            descriptor,
+            socket_path,
+            auth_token,
+            io_timeout,
+        })
+    }
+}
+
+#[async_trait]
+impl RemoteWitness for RemoteSocketWitness {
+    fn witness_id(&self) -> &str {
+        &self.descriptor.witness_id
+    }
+
+    fn trusted_descriptor(&self) -> TrustedWitness {
+        self.descriptor.clone()
+    }
+
+    async fn cosign(
+        &self,
+        checkpoint: &SignedCheckpoint,
+        trust: &PinnedEnclaveTrust,
+    ) -> Result<WitnessCosignature, EvidenceClientError> {
+        let req = WitnessRpcRequest::Cosign {
+            auth_token: (*self.auth_token).clone(),
+            checkpoint: Box::new(checkpoint.clone()),
+            trust: Box::new(trust.clone()),
+        };
+        let resp = send_witness_rpc(&self.socket_path, &req, self.io_timeout).await?;
+        match resp {
+            WitnessRpcResponse::Cosignature { cosignature } => {
+                if cosignature.witness_id != self.descriptor.witness_id
+                    || cosignature.public_key_hex != self.descriptor.public_key_hex
+                {
+                    return Err(EvidenceClientError::Rejected(format!(
+                        "coassinatura retornada pela testemunha '{}' não corresponde ao descritor fixado",
+                        self.descriptor.witness_id
+                    )));
+                }
+                Ok(cosignature)
+            }
+            WitnessRpcResponse::Error { kind, message } => Err(map_witness_error(kind, message)),
+            WitnessRpcResponse::Descriptor { .. } => Err(EvidenceClientError::Rejected(
+                "resposta inesperada da testemunha durante coassinatura".to_string(),
+            )),
+        }
+    }
+}
+
+fn map_witness_error(kind: WitnessErrorKind, message: String) -> EvidenceClientError {
+    match kind {
+        WitnessErrorKind::Rejected => EvidenceClientError::Rejected(message),
+        WitnessErrorKind::AnchorMismatch => EvidenceClientError::AnchorMismatch(message),
+        WitnessErrorKind::Unavailable => EvidenceClientError::Unavailable(message),
+        WitnessErrorKind::Io => EvidenceClientError::Io(message),
+    }
+}
+
+async fn send_witness_rpc(
+    socket_path: &Path,
+    req: &WitnessRpcRequest,
+    io_timeout: Duration,
+) -> Result<WitnessRpcResponse, EvidenceClientError> {
+    let fut = async {
+        let mut stream = UnixStream::connect(socket_path).await.map_err(|e| {
+            EvidenceClientError::Unavailable(format!(
+                "falha ao conectar ao socket da testemunha '{}': {e}",
+                socket_path.display()
+            ))
+        })?;
+
+        let mut payload = serde_json::to_vec(req)
+            .map_err(|e| EvidenceClientError::Serialization(e.to_string()))?;
+        payload.push(b'\n');
+        stream.write_all(&payload).await.map_err(|e| {
+            EvidenceClientError::Unavailable(format!(
+                "falha ao enviar requisição para testemunha '{}': {e}",
+                socket_path.display()
+            ))
+        })?;
+        stream.flush().await.map_err(|e| {
+            EvidenceClientError::Unavailable(format!(
+                "falha ao descarregar requisição para testemunha '{}': {e}",
+                socket_path.display()
+            ))
+        })?;
+
+        let mut reader = BufReader::new(stream);
+        let mut line = String::new();
+        let n = reader.read_line(&mut line).await.map_err(|e| {
+            EvidenceClientError::Unavailable(format!(
+                "falha ao ler resposta da testemunha '{}': {e}",
+                socket_path.display()
+            ))
+        })?;
+        if n == 0 {
+            return Err(EvidenceClientError::Unavailable(format!(
+                "testemunha '{}' encerrou conexão sem resposta",
+                socket_path.display()
+            )));
+        }
+
+        serde_json::from_str::<WitnessRpcResponse>(line.trim()).map_err(|e| {
+            EvidenceClientError::Serialization(format!(
+                "resposta JSON inválida da testemunha '{}': {e}",
+                socket_path.display()
+            ))
+        })
+    };
+
+    tokio::time::timeout(io_timeout, fut).await.map_err(|_| {
+        EvidenceClientError::Unavailable(format!(
+            "tempo limite excedido ao comunicar com testemunha '{}'",
+            socket_path.display()
+        ))
+    })?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::enclave::SealedEnclaveSigner;
+    use arkhe_evidence_client::TeePlatform;
+    use arkhe_pqc_core::keygen_ml_dsa_65_from_seed;
+    use tempfile::TempDir;
+
+    fn non_trivial_seed(tag: u8) -> [u8; 32] {
+        let mut out = [0u8; 32];
+        for (i, b) in out.iter_mut().enumerate() {
+            *b = tag
+                .wrapping_mul(37)
+                .wrapping_add((i as u8).wrapping_mul(13));
+        }
+        out
+    }
+
+    #[tokio::test]
+    async fn witness_socket_persists_state_across_restarts_and_rejects_equivocation() {
+        let dir = TempDir::new().expect("tempdir");
+        let sock_path = dir.path().join("w1.sock");
+        let state_path = dir.path().join("w1.state.json");
+        let uid = current_process_uid().expect("uid");
+        let token = Zeroizing::new("witness-secret-token-1".to_string());
+
+        let att_root = SigningKey::from_bytes(&non_trivial_seed(1));
+        let (_pk, sk) = keygen_ml_dsa_65_from_seed(&non_trivial_seed(2));
+        let signer = SealedEnclaveSigner::from_provisioned_keys(
+            TeePlatform::IntelTdx,
+            "tdx-mrtd-socket-test",
+            sk,
+            &att_root,
+        )
+        .expect("signer");
+
+        let witness_key = SigningKey::from_bytes(&non_trivial_seed(3));
+
+        // 1. Primeira execução da testemunha.
+        let handle = spawn_witness_unix_server(WitnessServerConfig {
+            witness_id: "witness-sock-1".to_string(),
+            signing_key: witness_key.clone(),
+            auth_token: token.clone(),
+            socket_path: sock_path.clone(),
+            state_path: state_path.clone(),
+            allowed_peer_uids: vec![uid],
+            socket_mode: 0o600,
+        })
+        .await
+        .expect("spawn witness");
+
+        // Verifica permissões 0600 do socket.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&sock_path)
+                .expect("sock meta")
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+
+        // Token inválido deve ser rejeitado.
+        let bad_client = RemoteSocketWitness::connect_and_describe(
+            &sock_path,
+            Zeroizing::new("wrong-token".to_string()),
+            DEFAULT_WITNESS_IO_TIMEOUT,
+            None,
+            None,
+        )
+        .await;
+        assert!(matches!(bad_client, Err(EvidenceClientError::Rejected(_))));
+
+        // Cliente válido obtém descritor e coassina checkpoint tree_size = 2.
+        let client = RemoteSocketWitness::connect_and_describe(
+            &sock_path,
+            token.clone(),
+            DEFAULT_WITNESS_IO_TIMEOUT,
+            Some("witness-sock-1"),
+            None,
+        )
+        .await
+        .expect("connect witness");
+        let trust = signer.pinned_trust(vec![client.trusted_descriptor()], 1);
+
+        let cp2 = signer
+            .sign_checkpoint(2, &[0xaa; 32], &[0x11; 32], 100)
+            .expect("sign cp2");
+        let cosig = client.cosign(&cp2, &trust).await.expect("cosign cp2");
+        assert_eq!(cosig.witness_id, "witness-sock-1");
+
+        // Encerra e reinicia a testemunha com o mesmo state_path.
+        handle.shutdown().await;
+        let persisted = load_witness_state(&state_path)
+            .expect("load state")
+            .expect("state exists");
+        assert_eq!(persisted.tree_size, 2);
+        assert_eq!(persisted.mmr_root_hex, hex::encode([0xaa; 32]));
+
+        let handle2 = spawn_witness_unix_server(WitnessServerConfig {
+            witness_id: "witness-sock-1".to_string(),
+            signing_key: witness_key,
+            auth_token: token.clone(),
+            socket_path: sock_path.clone(),
+            state_path: state_path.clone(),
+            allowed_peer_uids: vec![uid],
+            socket_mode: 0o600,
+        })
+        .await
+        .expect("respawn witness");
+
+        // Após reinício, equivocação em tree_size = 2 com raiz diferente é rejeitada.
+        let cp2_equiv = signer
+            .sign_checkpoint(2, &[0xbb; 32], &[0x12; 32], 101)
+            .expect("sign equiv");
+        let eq_err = client
+            .cosign(&cp2_equiv, &trust)
+            .await
+            .expect_err("equivocation must fail after restart");
+        assert!(matches!(eq_err, EvidenceClientError::AnchorMismatch(_)));
+
+        // Regressão para tree_size = 1 é rejeitada.
+        let cp1_reg = signer
+            .sign_checkpoint(1, &[0xcc; 32], &[0x13; 32], 102)
+            .expect("sign reg");
+        let reg_err = client
+            .cosign(&cp1_reg, &trust)
+            .await
+            .expect_err("regression must fail after restart");
+        assert!(matches!(reg_err, EvidenceClientError::AnchorMismatch(_)));
+
+        // Avanço monotônico para tree_size = 3 é aceito.
+        let cp3 = signer
+            .sign_checkpoint(3, &[0xdd; 32], &[0x14; 32], 103)
+            .expect("sign cp3");
+        client
+            .cosign(&cp3, &trust)
+            .await
+            .expect("cosign cp3 after restart");
+
+        handle2.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn witness_socket_rejects_disallowed_peer_uid() {
+        let dir = TempDir::new().expect("tempdir");
+        let sock_path = dir.path().join("w-uid.sock");
+        let state_path = dir.path().join("w-uid.state.json");
+        let current_uid = current_process_uid().expect("uid");
+        let disallowed_uid = current_uid.wrapping_add(1);
+        let token = Zeroizing::new("witness-secret-token-uid".to_string());
+
+        let handle = spawn_witness_unix_server(WitnessServerConfig {
+            witness_id: "witness-uid-check".to_string(),
+            signing_key: SigningKey::from_bytes(&non_trivial_seed(9)),
+            auth_token: token.clone(),
+            socket_path: sock_path.clone(),
+            state_path,
+            allowed_peer_uids: vec![disallowed_uid],
+            socket_mode: 0o600,
+        })
+        .await
+        .expect("spawn witness");
+
+        let err = RemoteSocketWitness::connect_and_describe(
+            &sock_path,
+            token,
+            DEFAULT_WITNESS_IO_TIMEOUT,
+            None,
+            None,
+        )
+        .await;
+        assert!(matches!(err, Err(EvidenceClientError::Rejected(_))));
+
+        handle.shutdown().await;
+    }
+}

@@ -126,6 +126,42 @@ def _loss(params, key, n_samples, pert, mode, eig_jitter):
     return purity(rho)
 
 
+def _scheduled_step_lr(lr, step, warmup_steps, mode, dim):
+    """Cronograma de learning rate com warmup gradual para sharp em alta dimensao."""
+    if warmup_steps <= 0:
+        return lr
+    eff_warmup = warmup_steps
+    if mode == "sharp" and dim >= HIGH_DIM_SHARP_WARMUP_THRESHOLD:
+        eff_warmup = max(warmup_steps, HIGH_DIM_SHARP_MIN_WARMUP_STEPS)
+    if step >= eff_warmup:
+        return lr
+    frac = (step + 1) / eff_warmup
+    if mode == "sharp":
+        return lr * (frac * frac)
+    return lr * frac
+
+
+def _eval_ensemble_entropy_and_purity(
+    Lambda,
+    B,
+    W1,
+    b1,
+    W2,
+    b2,
+    key,
+    n_samples=DEFAULT_ENSEMBLE_N,
+    pert=DEFAULT_PERT,
+    eig_jitter=DEFAULT_EIG_JITTER,
+):
+    """Avalia S(rho) e P=Tr(rho^2) em uma unica passagem (Gram dual quando N < dim)."""
+    dim = Lambda.shape[0]
+    if n_samples < dim:
+        mat = gram_matrix(Lambda, B, W1, b1, W2, b2, key, n_samples, pert)
+    else:
+        mat = density_matrix(Lambda, B, W1, b1, W2, b2, key, n_samples, pert)
+    return von_neumann_entropy(mat, eig_jitter), purity(mat)
+
+
 # ==============================================================================
 # TREINO
 # ==============================================================================
@@ -149,6 +185,7 @@ def train(
     warmup_steps=DEFAULT_WARMUP_STEPS,
     eval_key=None,
     train_key_mode=None,
+    max_backtrack_steps=DEFAULT_MAX_BACKTRACK_STEPS,
 ):
     if train_key_mode is None:
         train_key_mode = "fixed" if mode == "explore" else "stochastic"
@@ -487,7 +524,12 @@ def main():
         )
 
     bundle = None
+    policy_profile = None
+    convergence_bounds = None
     if args.evidence_out or args.envelope_out:
+        policy_profile, convergence_bounds = rsi_evidence.select_convergence_bounds_profile(
+            args.mode, args.ensemble
+        )
         bundle = rsi_evidence.build_evidence_bundle(
             initial_state=state,
             hist=hist,
@@ -498,13 +540,19 @@ def main():
             n_samples=args.ensemble,
             seed=args.seed,
             nostr_event=nostr_ev,
+            convergence_bounds=convergence_bounds,
             nostr_private_key_hex=nostr_privkey,
         )
         nostr_ev = bundle["nostr_event"]
 
     if args.evidence_out:
-        ev_path = rsi_evidence.write_evidence_bundle(args.evidence_out, bundle)
+        ev_path = rsi_evidence.write_evidence_bundle(
+            args.evidence_out,
+            bundle,
+            policy_ceiling=convergence_bounds,
+        )
         print(f"\n[3b] Evidencia canonica step-delta salva em {ev_path}")
+        print(f"     policy_profile         = {policy_profile}")
         print(f"     final_accumulator_hash = {bundle['final_accumulator_hash']}")
 
     if args.envelope_out:
